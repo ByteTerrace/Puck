@@ -190,9 +190,9 @@ positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
   let code = if told != "" then told else if is_read then d.text_of(0, "Code") else ""
   let _ = Exchanges.refuse(&j, &q.reply, q.what, code, if is_read then d.text_of(0, "Message") else "")
   if code == "AuthorizationPermissionMismatch" {
-    j.add(". The principal has no role that lets it do that here, or a condition of its role does not hold for this name")
+    j.add(" (the principal has no role that lets it do that here, or a condition of its role does not hold for this name)")
   } else if code == "AuthorizationFailure" or code == "PublicAccessNotPermitted" {
-    j.add(". The network rules of the account may keep this machine out, or the signature is not good for that")
+    j.add(" (the network rules of the account may keep this machine out, or the signature is not good for that)")
   }
   return false
 }
@@ -467,7 +467,8 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let key = stack(Secrets.Secret)
   let account = AzureSignatures.key_of(&s.who, &key)
   let d = stack(AzureSignatures.Delegation)
-  if account == "" and not delegation(&j, &s, now, &d) { return false }
+  if account == "" and not delegation(&j, &s, now, terms.expiry, &d) { return false }
+  terms.expiry = min(terms.expiry, Dates.read_rfc3339(text = d.expiry) else terms.expiry)
   let pairs = AzureSignatures.signed(&j, &terms, &d, if account != "" then Secrets.reveal(key) else d.value)
   if pairs == "" { return j.fail(.unsupported, ["a link: the system could not sign it"]) }
   c.url = address_of(&j, &s, c.name, pairs)
@@ -475,13 +476,41 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   return not j.room.short or j.short()
 }
 
-// Gets the key of a user delegation for this account, a kept one if that holds for a day more. The role of the principal
+/// Returns the address of the blob or the container that [terms] say, with a signature by the principal of [box] in it
+/// (a user delegation SAS), for what [Storage.link] has no word for: a start, whom the service takes for the one who
+/// asks ([AzureSignatures.Terms.agent]), or the only user who may take it. The account and the container are those of
+/// [box], and it ends after seven days at the latest. An empty text once the job says why not.
+export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &AzureSignatures.Terms) -> [u8] {
+  j.clear()
+  if box.does != u64(address(act)) {
+    let _ = j.fail(.wrong, ["a link: the box is none of Blob Storage"])
+    return ""
+  }
+  let s = &view_from_pointer(&[Service], ptr(box.own), 1)[0]
+  let now = j.now()
+  let own = stack(terms)
+  own.account = s.account
+  own.container = s.container
+  own.expiry = min(if terms.expiry == 0 then sat(now + 3600) else terms.expiry, sat(now + longest_link))
+  own.is_open = Texts.starts_with(text = s.origin, front = "http:")
+  let d = stack(AzureSignatures.Delegation)
+  if not delegation(&j, &s, now, own.expiry, &d) { return "" }
+  own.expiry = min(own.expiry, Dates.read_rfc3339(text = d.expiry) else own.expiry)
+  let pairs = AzureSignatures.signed(&j, &own, &d, d.value)
+  if pairs == "" {
+    let _ = j.fail(.unsupported, ["a link: the system could not sign it"])
+    return ""
+  }
+  return address_of(&j, &s, own.blob, pairs)
+}
+
+// Gets the key of a user delegation for this account, a kept one if that holds until [until]. The role of the principal
 // has to allow `generateUserDelegationKey` on the account, which is more than a role on a container.
-positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, d: &AzureSignatures.Delegation) -> bool {
+positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &AzureSignatures.Delegation) -> bool {
   let want = stack(Credentials.Want(scope = "user delegation key", origin = s.origin))
   let name = Credentials.name_of(&s.who, &want, s.origin)
   let kept = stack(Admissions.Grant)
-  if not Credentials.recall(&j, name, &kept) or kept.refresh_at < now {
+  if not Credentials.recall(&j, name, &kept) or kept.expires < until {
     let expiry = min(sat(now + (longest_link - 60)), Dates.seconds_end - 1)
     let body = stack(Lists.List(u8))
     j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><KeyInfo>")
@@ -500,8 +529,6 @@ positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, d: &AzureSignature
     }
     kept.value = Secrets.lying(q.reply.body)
     kept.expires = expiry
-    // A link can be asked for that holds for a day, so a key with less left than that is replaced.
-    kept.refresh_at = sat(expiry - 86400)
     Credentials.remember(&j, name, &kept, false)
   }
   let answer = stack(Xml.Document)

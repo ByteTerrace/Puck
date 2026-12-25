@@ -144,6 +144,16 @@ cell given
 /// Takes the functions of the [Table] at [table], which has to stay where it is until the program ends.
 export positional fn take(table: ptr) { store(ptr, address(given), table) }
 
+/// Has the table in use do [task] by the function at [does] from now on, and returns the one before: for a trial that
+/// wants to be the browser, the user at the keyboard or the clock.
+export positional fn swap(task: Task, does: ptr) -> ptr {
+  let all = &table()
+  if length(all) == 0 { return null }
+  let before = all[0].functions[u32(task)]
+  all[0].functions[u32(task)] = does
+  return before
+}
+
 fn table() -> &[Table] {
   let from = load(ptr, address(given))
   return view_from_pointer(&[Table], from, if from == null then 0 else 1)

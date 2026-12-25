@@ -33,7 +33,7 @@ export flags Without: u32 {
 
 /// How the chain is made.
 export struct Options {
-  without: Without                 /// Those that it does without.
+  without: Without = Without(0)    /// Those that it does without.
   with_browser: bool = false       /// Whether a sign-in with a browser stands at its end.
   machine_last: bool = false       /// Whether the managed identity comes behind the tools of a developer.
   tenant: [u8] = ""                /// The tenant for the tools and the workload identity, else that of the variables.

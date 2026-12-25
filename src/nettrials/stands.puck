@@ -1,0 +1,586 @@
+/// The ground on which the stand-ins of the trials stand: a small web server on this machine, with what all of them
+/// remember. It takes requests at seven doors, one for each service with an address of its own, checks every one with
+/// code apart from that of the library, and keeps what it is given.
+///
+/// All that it knows is made up, and good for nothing anywhere else. It answers a page of any origin (CORS), since that
+/// is what the rules of a real account have to allow the page, and shows how much: see [cross].
+///
+/// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`.
+raw module Stands
+import Base64
+import Jobs
+import JsonTexts
+import Judges
+import Lists
+import Sha256
+import Supplies
+import Surroundings
+import Texts
+import Urls
+import Wires
+import Xml
+
+/// The services, each with an address of its own. The number of the door is what is added to the first port.
+export enum Door: u32 { entra = 0 blobs = 1 vault = 2 host = 3 cloud = 4 buckets = 5 page = 6 }
+
+/// How many there are.
+export const doors: u32 = 7
+
+/// A key of the cloud of [Door.cloud] that somebody was given.
+export struct Key { id: [u8] secret: [u8] session: [u8] expires: u64 who: [u8] }
+
+/// What a sign-in waits for: a code, a refresh token or the code of a device.
+export struct Pending {
+  kind: [u8]
+  code: [u8]
+  client: [u8]
+  challenge: [u8]
+  redirect: [u8]
+  nonce: [u8]
+  scope: [u8]
+  claims: [u8]
+  polls: u32
+  is_used: bool
+}
+
+/// A piece of a thing, on its way up or in its place.
+export struct Piece { door: Door box: [u8] name: [u8] upload: [u8] id: [u8] number: u32 bytes: [u8] etag: [u8] }
+
+/// A thing in a container.
+export struct Thing {
+  door: Door
+  box: [u8]
+  name: [u8]
+  pieces: [[u8]]
+  size: u64
+  etag: [u8]
+  kind: [u8]
+  modified: u64
+  metadata: [Wires.Header]
+  sum: [u8]
+  is_there: bool
+}
+
+/// How often something happened, or a setting of a trial.
+export struct Count { name: [u8] count: u64 text: [u8] }
+
+/// What the stand-ins remember, under the lock of their base.
+export struct Stand {
+  base: ptr
+  folder: [u8]                   /// Where the files lie that a host leaves for its programs.
+  origins: &[[u8]]
+  secret: [u8; 32]
+  serial: u64
+  revoked: u64                   /// Tokens up to this number are turned down with a challenge for claims.
+  keys: Lists.List(Key)
+  pendings: Lists.List(Pending)
+  pieces: Lists.List(Piece)
+  things: Lists.List(Thing)
+  counts: Lists.List(Count)
+  door: [u64; 7]
+  is_loud: bool
+}
+
+/// A request and its answer.
+export struct Talk {
+  stand: ptr
+  job: ptr
+  door: Door
+  method: [u8]
+  target: [u8]
+  path: [u8]
+  query: [u8]
+  headers: [Wires.Header]
+  body: [u8]
+  status: u32
+  out: Lists.List(u8)
+  heads: Lists.List(Wires.Header)
+}
+
+struct Visitor { stand: ptr door: Door link: u64 }
+
+/// The stand of [t].
+export positional fn stand_of(t: &Talk) -> &[Stand] where length(result) == 1 {
+  return view_from_pointer(&[Stand], t.stand, 1)
+}
+
+/// The job of [t], whose memory holds until its answer is out.
+export positional fn job_of(t: &Talk) -> &[Jobs.Job] where length(result) == 1 { return Jobs.at_address(t.job) }
+
+positional fn base_of(s: &Stand) -> &[Jobs.Base] where length(result) == 1 {
+  return view_from_pointer(&[Jobs.Base], s.base, 1)
+}
+
+/// Copies [text] to where the stand keeps it.
+export positional fn keep(s: &Stand, text: [u8]) -> [u8] { return base_of(&s)[0].room.copy(text) }
+
+/// The memory of the stand, for what its lists hold.
+export positional fn room_of(s: &Stand) -> &[Supplies.Supply] where length(result) == 1 {
+  let b = &base_of(&s)[0]
+  return view_from_pointer(&[Supplies.Supply], address(b.room), 1)
+}
+
+// ---- What a request has
+
+/// Returns the header [name], or an empty text.
+export positional fn header(t: &Talk, name: [u8]) -> [u8] {
+  for one in t.headers { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
+  return ""
+}
+
+/// Returns the value of [name] in [pairs], decoded, or an empty text.
+export positional fn pair(t: &Talk, pairs: [u8], name: [u8]) -> [u8] {
+  let j = &job_of(&t)[0]
+  let text = Urls.value_of(pairs = pairs, name = name) else ""
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = true, to = &to) else ""
+}
+
+/// The same of the address of the request.
+export positional fn asked(t: &Talk, name: [u8]) -> [u8] { return pair(&t, t.query, name) }
+
+/// The same of a form in its body.
+export positional fn field(t: &Talk, name: [u8]) -> [u8] { return pair(&t, t.body, name) }
+
+/// Returns the seconds since 1970, as the stand-ins count them.
+export positional fn now(t: &Talk) -> u64 { return job_of(&t)[0].now() }
+
+// ---- What an answer has
+
+/// Puts a header on the answer.
+export positional fn put_header(t: &Talk, name: [u8], value: [u8]) {
+  job_of(&t)[0].room.push(&t.heads, Wires.Header(name = name, value = value))
+}
+
+/// Puts [parts] behind the body of the answer.
+export positional fn put(t: &Talk, parts: [[u8]]) { for text in parts { job_of(&t)[0].room.push_all(&t.out, text) } }
+
+/// Answers with [status] and a body of [kind]. Returns `false`, for whoever refuses with it.
+export positional fn answer(t: &Talk, status: u32, kind: [u8], body: [u8]) -> bool {
+  t.status = status
+  t.out.clear()
+  if kind != "" { put_header(&t, "Content-Type", kind) }
+  put(&t, [body])
+  return false
+}
+
+/// Refuses in the words of OAuth, and writes down why, for whoever looks at a trial that fails.
+export positional fn refuse_grant(t: &Talk, status: u32, code: [u8], why: [u8]) -> bool {
+  let j = &job_of(&t)[0]
+  note(&t, why)
+  let body = stack(Lists.List(u8))
+  j.room.push(&body, '{')
+  JsonTexts.put_member(&j.room, &body, "error", code)
+  JsonTexts.put_member(&j.room, &body, "error_description", why)
+  j.room.push(&body, '}')
+  return answer(&t, status, "application/json", body.used())
+}
+
+/// Refuses as the storage services do, in XML.
+export positional fn refuse_xml(t: &Talk, status: u32, code: [u8], why: [u8]) -> bool {
+  let j = &job_of(&t)[0]
+  note(&t, why)
+  let body = stack(Lists.List(u8))
+  j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error>")
+  Xml.put_element(&j.room, &body, "Code", code)
+  Xml.put_element(&j.room, &body, "Message", why)
+  j.room.push_all(&body, "</Error>")
+  if t.door == .blobs { put_header(&t, "x-ms-error-code", code) }
+  return answer(&t, status, "application/xml", body.used())
+}
+
+/// Keeps [text] as the last thing that a stand-in found wrong.
+export positional fn note(t: &Talk, text: [u8]) {
+  let s = &stand_of(&t)[0]
+  let j = &job_of(&t)[0]
+  if s.is_loud { Surroundings.say(j.room.joined(["  stand-in: ", t.method, " ", t.path, ": ", text, "\n"])) }
+}
+
+// ---- What the stand remembers
+
+/// Returns the row of counts named [name], a new one if there is none.
+export positional fn count_of(s: &Stand, name: [u8]) -> &[Count] {
+  for i in 0..s.counts.count {
+    let rest = &s.counts.used()[i..i + 1] else { break }
+    if length(rest) == 1 and rest[0].name == name { return rest }
+  }
+  let at = s.counts.count
+  room_of(&s)[0].push(&s.counts, Count(name = keep(&s, name), count = 0, text = ""))
+  return &s.counts.used()[at..] else []
+}
+
+/// Counts that [name] happened once more.
+export positional fn tally(t: &Talk, name: [u8]) {
+  let s = &stand_of(&t)[0]
+  let row = &count_of(&s, name)
+  if length(row) > 0 { row[0].count = sat(row[0].count + 1) }
+}
+
+/// Returns the text that a trial set for [name], or an empty one.
+export positional fn text_of(s: &Stand, name: [u8]) -> [u8] {
+  let row = &count_of(&s, name)
+  return if length(row) > 0 then row[0].text else ""
+}
+
+/// Returns the address of [door].
+export positional fn origin_of(s: &Stand, door: Door) -> [u8] { return s.origins[u32(door)] else "" }
+
+/// Returns a number that nobody had before.
+export positional fn next(t: &Talk) -> u64 {
+  let s = &stand_of(&t)[0]
+  s.serial = sat(s.serial + 1)
+  return s.serial
+}
+
+// ---- Tokens
+
+/// What a token says.
+export struct Ticket {
+  audience: [u8] = "" subject: [u8] = "" kind: [u8] = "" scope: [u8] = "" nonce: [u8] = "" life: u64 = 3600
+}
+
+positional fn put_base64(t: &Talk, to: &Lists.List(u8), bytes: [u8]) {
+  let j = &job_of(&t)[0]
+  let space: &[u8] = j.room.zeros(Base64.encoded_length(length(bytes), .url))
+  j.room.push_all(&to, Base64.encode(bytes = bytes, to = &space, form = .url) else "")
+}
+
+/// Makes a token of the form of a JWT, which this stand signs with a key of its own.
+export positional fn issue(t: &Talk, ticket: &Ticket) -> [u8] {
+  let j = &job_of(&t)[0]
+  let s = &stand_of(&t)[0]
+  let claims = stack(Lists.List(u8))
+  let at = now(&t)
+  j.room.push(&claims, '{')
+  JsonTexts.put_member(&j.room, &claims, "aud", ticket.audience)
+  JsonTexts.put_member(&j.room, &claims, "sub", ticket.subject)
+  JsonTexts.put_member(&j.room, &claims, "kind", ticket.kind)
+  if ticket.scope != "" { JsonTexts.put_member(&j.room, &claims, "scp", ticket.scope) }
+  if ticket.nonce != "" { JsonTexts.put_member(&j.room, &claims, "nonce", ticket.nonce) }
+  JsonTexts.put_number(&j.room, &claims, "nbf", at)
+  JsonTexts.put_number(&j.room, &claims, "exp", sat(at + ticket.life))
+  JsonTexts.put_number(&j.room, &claims, "serial", next(&t))
+  j.room.push(&claims, '}')
+  let all = stack(Lists.List(u8))
+  put_base64(&t, &all, "{\"alg\":\"HS256\",\"typ\":\"JWT\",\"note\":\"made up\"}")
+  j.room.push(&all, '.')
+  put_base64(&t, &all, claims.used())
+  let mac = stack([u8; 32])
+  Judges.mac(s.secret, all.used(), &mac)
+  j.room.push(&all, '.')
+  put_base64(&t, &all, mac)
+  return all.used()
+}
+
+/// Reads [token] into [d] if this stand signed it and it holds now.
+export positional fn is_ticket(t: &Talk, token: [u8], d: &JsonTexts.Document) -> bool {
+  let j = &job_of(&t)[0]
+  let s = &stand_of(&t)[0]
+  let signature = Texts.nth_part(token, '.', 2)
+  if signature == "" { return false }
+  let mac = stack([u8; 32])
+  Judges.mac(s.secret, token[0..sat(length(token) - length(signature) - 1)] else "", &mac)
+  let made = stack(Lists.List(u8))
+  put_base64(&t, &made, mac)
+  if made.used() != signature { return false }
+  let body = Texts.nth_part(token, '.', 1)
+  let space: &[u8] = j.room.zeros(length(body))
+  let text = Base64.decode(text = body, to = &space, form = .url) else ""
+  if not d.read(text, &j.room) { return false }
+  let at = now(&t)
+  return (d.number_of("nbf") else greatest(u64)) <= sat(at + 300) and (d.number_of("exp") else 0) > at
+}
+
+/// Returns the token that a request has behind `Bearer`, or an empty text.
+export positional fn bearer(t: &Talk) -> [u8] {
+  let text = header(&t, "Authorization")
+  return if Texts.starts_with(text = text, front = "Bearer ") then (text[7..] else "") else ""
+}
+
+/// Returns [bytes] in Base64.
+export positional fn base64(t: &Talk, bytes: [u8]) -> [u8] {
+  let j = &job_of(&t)[0]
+  let space: &[u8] = j.room.zeros(Base64.encoded_length(length(bytes), .plain))
+  return Base64.encode(bytes = bytes, to = &space, form = .plain) else ""
+}
+
+/// Returns the bytes of [text], or nothing if it is no Base64.
+export positional fn from_base64(t: &Talk, text: [u8], form: Base64.Form) -> [u8] {
+  let j = &job_of(&t)[0]
+  let space: &[u8] = j.room.zeros(length(text))
+  return Base64.decode(text = text, to = &space, form = form) else ""
+}
+
+/// Returns the SHA-256 of [bytes] in hexadecimal digits.
+export positional fn digest(t: &Talk, bytes: [u8]) -> [u8] {
+  let made = stack([u8; 32])
+  Sha256.hash(data = bytes, out = made)
+  return job_of(&t)[0].room.hex(made)
+}
+
+// ---- The server
+
+/// Opens the doors, from the port [first] on, or at any ports if that is 0, and has [serve], a `fn(talk: ptr)`, answer.
+/// The files of the hosts go to [folder]. Returns an empty view if a door does not open.
+export positional fn open(folder: [u8], first: u32 in 0..=65000, serve: ptr, is_loud: bool) -> &[Stand] {
+  let base = &Jobs.open_base()
+  if length(base) == 0 { return [] }
+  let b = &base[0]
+  b.is_alone = true
+  let place: &[u64] = b.room.zeros((size(Stand) + 7) / 8)
+  if length(place) == 0 { return [] }
+  let own = &view_from_pointer(&[Stand], address(place), 1)
+  let s = &own[0]
+  s.base = address(b)
+  s.folder = b.room.copy(folder)
+  s.is_loud = is_loud
+  s.origins = b.room.zeros(doors)
+  if length(s.origins) < doors { return [] }
+  if not Surroundings.random(&s.secret) { return [] }
+  let port = stack([u32; 1])
+  for i in 0..doors {
+    s.door[i] = Surroundings.listen(if first == 0 then 0 else first + i, port)
+    if s.door[i] == 0 { return [] }
+    let origin = &s.origins[i..] else { return [] }
+    if length(origin) > 0 { origin[0] = b.room.joined(["http://127.0.0.1:", b.room.decimal(port[0])]) }
+  }
+  store(ptr, address(serving), serve)
+  for i in 0..doors {
+    let way = visitor(&b, address(s), i, s.door[i])
+    if way == null or not Surroundings.thread(address(keep_door), way, 1 << 18) { return [] }
+  }
+  return own
+}
+
+// A visitor in the memory of the stand, as its thread takes it.
+positional fn visitor(b: &Jobs.Base, stand: ptr, door: u32, link: u64) -> ptr {
+  let place: &[u64] = b.room.zeros(size(Visitor) / 8 + 1)
+  if length(place) == 0 { return null }
+  let one = &view_from_pointer(&[Visitor], address(place), 1)[0]
+  one.stand = stand
+  one.door = Door(door) else .page
+  one.link = link
+  return address(place)
+}
+
+cell serving
+
+foreign puck { fn serve(talk: ptr) }
+
+fn keep_door(given: ptr) -> u32 {
+  let way = &view_from_pointer(&[Visitor], given, 1)[0]
+  let s = &view_from_pointer(&[Stand], way.stand, 1)[0]
+  while true unbounded {
+    let link = Surroundings.accept(way.link, sat(Surroundings.now() + 3600000000000))
+    if link == 0 { continue }
+    let b = &base_of(&s)[0]
+    b.lock()
+    let one = visitor(&b, way.stand, u32(way.door), link)
+    b.unlock()
+    if one == null or not Surroundings.thread(address(attend), one, 1 << 21) {
+      Surroundings.hang_up(link)
+    }
+  }
+  return 0
+}
+
+fn attend(given: ptr) -> u32 {
+  let way = &view_from_pointer(&[Visitor], given, 1)[0]
+  let s = &view_from_pointer(&[Stand], way.stand, 1)[0]
+  let b = &base_of(&s)[0]
+  if let j = &Jobs.open(&b)[0] {
+    while attend_one(&s, way.door, way.link, &j) unbounded { j.begin() }
+    j.close()
+  }
+  Surroundings.hang_up(way.link)
+  return 0
+}
+
+const patience: u64 = 120000000000
+
+positional fn reason_of(status: u32) -> [u8] {
+  return if status < 300 then "Fine" else if status < 400 then "Elsewhere" else "Refused"
+}
+
+// Reads one request and answers it. Returns `false` once the connection is over.
+positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool {
+  let head: &[u8] = j.room.zeros(65536)
+  var count: u64 = 0
+  var end: u64 = 0
+  while end == 0 bound 65536 {
+    let rest = &head[count..] else { return false }
+    let got = Surroundings.receive(link, &rest, sat(Surroundings.now() + patience)) else 0
+    if got == 0 { return false }
+    count = min(sat(count + got), length(head))
+    if let at = Texts.find(text = head[0..count], part = "\r\n\r\n") { end = at + 4 }
+  }
+  let text: [u8] = head[0..end]
+  let lines = stack(Texts.Cursor(rest = text))
+  let first = lines.read_part('\n')
+  let t = stack(Talk(
+    stand = address(s),
+    job = address(j),
+    door = door,
+    method = Texts.nth_part(first, ' ', 0),
+    target = Texts.nth_part(first, ' ', 1),
+    path = "",
+    query = "",
+    headers = [],
+    body = "",
+    status = 0,
+    out = Lists.List(memory = []),
+    heads = Lists.List(memory = []),
+  ))
+  t.path = Texts.nth_part(t.target, '?', 0)
+  t.query = t.target[length(t.path) + 1..] else ""
+  let headers = stack(Lists.List(Wires.Header))
+  while lines.rest != "" bound 1000 {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if line == "" { continue }
+    let name = Texts.nth_part(line, ':', 0)
+    j.room.push(&headers, Wires.Header(name = name, value = Texts.trimmed(line[length(name)..][1..] else "")))
+  }
+  t.headers = headers.used()
+  let size = Texts.parse_u64(text = header(&t, "Content-Length")) else 0
+  if size > 1 << 28 { return false }
+  let body: &[u8] = j.room.zeros(size)
+  if length(body) != size { return false }
+  var have = min(sat(count - end), size)
+  for i in 0..have { body[i] = head[end + i] else 0 }
+  while have < size bound greatest(u32) {
+    let rest = &body[have..] else { return false }
+    let got = Surroundings.receive(link, &rest, sat(Surroundings.now() + patience)) else 0
+    if got == 0 { return false }
+    have = min(sat(have + got), size)
+  }
+  t.body = body
+  let is_whole = respond(&s, &t)
+  let answer = stack(Lists.List(u8))
+  let kept = if Texts.is_same_word(a = header(&t, "Connection"), b = "close") then "close" else "keep-alive"
+  j.room.reserve(&answer, sat(length(t.out.used()) + 4096))
+  let has_size = any(for one in t.heads.used() { one.name == "Content-Length" })
+  for part in stack([
+    "HTTP/1.1 ",
+    j.room.decimal(t.status),
+    " ",
+    reason_of(t.status),
+    "\r\nConnection: ",
+    kept,
+    "\r\n"
+  ]) {
+    j.room.push_all(&answer, part)
+  }
+  if not has_size {
+    for part in stack(["Content-Length: ", j.room.decimal(t.out.count), "\r\n"]) { j.room.push_all(&answer, part) }
+  }
+  for one in t.heads.used() {
+    for part in stack([one.name, ": ", one.value, "\r\n"]) { j.room.push_all(&answer, part) }
+  }
+  j.room.push_all(&answer, "\r\n")
+  if t.method != "HEAD" {
+    let whole = t.out.used()
+    j.room.push_all(&answer, if is_whole then whole else whole[0..length(whole) / 2])
+  }
+  let is_out = Surroundings.send(link, answer.used(), sat(Surroundings.now() + patience))
+  return is_out and is_whole and kept != "close"
+}
+
+// Answers [t], and returns `false` if the connection has to break in the middle of the body.
+positional fn respond(s: &Stand, t: &Talk) -> bool {
+  let b = &base_of(&s)[0]
+  let j = &job_of(&t)[0]
+  b.lock()
+  cross(&t)
+  var is_whole = true
+  if t.method == "OPTIONS" and header(&t, "Origin") != "" {
+    t.status = 204
+  } else if Texts.starts_with(text = t.path, front = "/stand/") {
+    control(&s, &t)
+  } else {
+    let fails = &count_of(&s, j.room.joined(["fail", j.room.decimal(u32(t.door))]))
+    let cuts = &count_of(&s, j.room.joined(["cut", j.room.decimal(u32(t.door))]))
+    if length(fails) > 0 and fails[0].count > 0 {
+      fails[0].count = sat(fails[0].count - 1)
+      let status = u32(Texts.parse_u64(text = Texts.nth_part(fails[0].text, ' ', 0)) else 503) else 503
+      let after = Texts.nth_part(fails[0].text, ' ', 1)
+      if after != "" { put_header(&t, "Retry-After", after) }
+      let _ = answer(&t, status, "text/plain", "made to fail")
+      tally(&t, "failed")
+    } else {
+      let f = load(ptr, address(serving))
+      serve(at = f, talk = address(t))
+      if t.status == 0 {
+        note(&t, "no stand-in knows this address")
+        let _ = answer(&t, 404, "text/plain", "no such thing")
+      }
+      if length(cuts) > 0 and cuts[0].count > 0 and t.method == "GET" and t.out.count > 1000 {
+        cuts[0].count = sat(cuts[0].count - 1)
+        is_whole = false
+      }
+    }
+  }
+  b.unlock()
+  return is_whole
+}
+
+// What a page needs of a service of another origin (the CORS protocol of the Fetch standard): its own origin by name, the
+// methods, the headers of the request, and the names of the headers that it may read in the answer.
+positional fn cross(t: &Talk) {
+  let origin = header(&t, "Origin")
+  // A host has no page, and the services for secrets answer none either.
+  if origin == "" or t.door == .vault or t.door == .host { return }
+  put_header(&t, "Access-Control-Allow-Origin", origin)
+  put_header(&t, "Vary", "Origin")
+  put_header(
+    &t,
+    "Access-Control-Expose-Headers",
+    "ETag, Content-Range, Content-Length, Last-Modified, Date, Retry-After, WWW-Authenticate, x-ms-error-code, x-ms-request-id, x-ms-version-id, x-ms-meta-maker, x-amz-meta-maker, x-amz-checksum-crc64nvme, x-amz-version-id, x-amz-bucket-region",
+  )
+  if t.method != "OPTIONS" { return }
+  put_header(&t, "Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE")
+  put_header(&t, "Access-Control-Allow-Headers", header(&t, "Access-Control-Request-Headers"))
+  put_header(&t, "Access-Control-Max-Age", "600")
+}
+
+// What a trial sets and asks: `/stand/fail?status=503&times=2&after=1`, `/stand/cut?times=1`, `/stand/clock?ahead=60`,
+// `/stand/revoke` and `/stand/count?name=...`.
+positional fn control(s: &Stand, t: &Talk) {
+  let j = &job_of(&t)[0]
+  let act = Texts.nth_part(t.path, '/', 2)
+  let times = Texts.parse_u64(text = asked(&t, "times")) else 1
+  if act == "fail" or act == "cut" {
+    let row = &count_of(&s, j.room.joined([act, j.room.decimal(u32(t.door))]))
+    if length(row) > 0 {
+      row[0].count = times
+      row[0].text = keep(&s, j.room.joined([asked(&t, "status"), " ", asked(&t, "after")]))
+    }
+  } else if act == "clock" {
+    base_of(&s)[0].ahead = i64(Texts.parse_u64(text = asked(&t, "ahead")) else 0) else 0
+  } else if act == "revoke" {
+    s.revoked = s.serial
+  } else if act == "count" {
+    let row = &count_of(&s, asked(&t, "name"))
+    let _ = answer(&t, 200, "text/plain", if length(row) > 0 then j.room.decimal(row[0].count) else "0")
+    return
+  } else if act == "over" {
+    for i in 0..s.keys.count { if let one = &s.keys.used()[i..] { if length(one) > 0 { one[0].expires = 1 } } }
+  } else if act == "issue" {
+    // The issuer of a federation, or whoever signed the caller of a server in.
+    let ticket = stack(Ticket(
+      audience = asked(&t, "audience"),
+      subject = asked(&t, "subject"),
+      kind = asked(&t, "kind"),
+      life = 86400,
+    ))
+    let _ = answer(&t, 200, "text/plain", issue(&t, &ticket))
+    return
+  } else if act == "set" {
+    let row = &count_of(&s, asked(&t, "name"))
+    if length(row) > 0 { row[0].text = keep(&s, asked(&t, "text")) }
+  } else if act == "text" {
+    let row = &count_of(&s, asked(&t, "name"))
+    let _ = answer(&t, 200, "text/plain", if length(row) > 0 then row[0].text else "")
+    return
+  }
+  let _ = answer(&t, 200, "text/plain", "done")
+}

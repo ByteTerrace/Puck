@@ -76,20 +76,20 @@ export positional fn once(j: &Jobs.Job, ask: &Ask, reply: &Reply) -> bool {
   var count: u64 = 0
   if length(ask.into) > 0 and reply.status < 300 {
     while count < length(ask.into) bound greatest(u32) {
-      let got = j.wire.read(&ask.into[count..]) else { return broke(&j, host) }
+      let got = j.wire.read(&ask.into[count..]) else { return broke(&j, host, &reply) }
       if got == 0 { break }
       count = min(sat(count + got), length(ask.into))
     }
     let spare: &[u8] = j.room.zeros(1)
     // One byte more says whether there is more than there is room for.
-    let more = if count < length(ask.into) then 0 else j.wire.read(&spare) else { return broke(&j, host) }
+    let more = if count < length(ask.into) then 0 else j.wire.read(&spare) else { return broke(&j, host, &reply) }
     if more != 0 { return too_long(&j, host) }
     reply.body = ask.into[0..count] else ""
   } else {
     let all = stack(Lists.List(u8))
     let part: &[u8] = j.room.zeros(65536)
     while true bound greatest(u32) {
-      let got = j.wire.read(&part) else { return broke(&j, host) }
+      let got = j.wire.read(&part) else { return broke(&j, host, &reply) }
       if got == 0 { break }
       if all.count + got > ask.most { return too_long(&j, host) }
       let come: [u8] = part[0..got] else ""
@@ -102,7 +102,9 @@ export positional fn once(j: &Jobs.Job, ask: &Ask, reply: &Reply) -> bool {
   return true
 }
 
-positional fn broke(j: &Jobs.Job, host: [u8]) -> bool {
+// Half an answer is none.
+positional fn broke(j: &Jobs.Job, host: [u8], reply: &Reply) -> bool {
+  reply = Reply()
   let _ = j.fail_wire(host)
   j.wire.close()
   return false
