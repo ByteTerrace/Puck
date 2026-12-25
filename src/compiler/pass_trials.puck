@@ -995,6 +995,22 @@ fn @step(%v: ptr, %w: ptr, %to: ptr) -> () effect sim {
 
 example { chooses(loaded_again) }
 
+// Of two vectors, `vpblendvb` takes the lanes of one.
+const either_vector: [u8] = """
+module m
+
+fn @either(%v: ptr, %x: u64, %y: u64) -> () effect sim {
+  %a = load u64x4, %v + 0
+  %b = load u64x4, %v + 32
+  %is_less = lt %x, %y
+  %one = select %is_less, %a, %b
+  store %one, %v + 0
+  return
+}
+"""
+
+example { has_code(either_vector, [0x4C, 0xC0, 0x20]) }
+
 // A rule is found however deep its left side goes.
 example {
   let kept = stack(Arenas.Arena)
