@@ -145,6 +145,14 @@ than `--by` percent (1), the most first, with how many they are. `puckc prices -
 same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
 are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
 
+Each line has four fields and what the counts were, with two blanks or more between them: the name, the usual time, the
+longest one, and a mark. The mark is `-` where the usual time was counted, by a `workload`, by a record of the worlds or
+by the code itself. `guess` stands where a loop that nobody counted got 100 turns, 10 or its limit, also in a function
+that is called, `depth` where a function calls itself as often as nobody knows, and `stale` where a record of
+[the worlds](../../spec/records) names other branches than the code has. Then the time is that of any call. Marked lines
+that rose or fell are listed behind the others and counted by themselves. A board without the fourth field can still be
+compared: there a time by turns or elements with nothing behind it counts as a guess.
+
 A line can move though its code is not slower:
 
 - `each` is a turn of the dearest loop, and not one thing that a caller gives. A loop that takes four words a turn where

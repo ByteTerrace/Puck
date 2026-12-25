@@ -552,8 +552,14 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "                                          of spec/prices.txt, the most first, with how many they are."
+    "                                          of spec/prices.txt, the most first, with how many they are. A line whose usual"
   ),
+  (
+    "prices",
+    true,
+    "                                          time nobody counted has a mark behind its times (guess, depth or stale), and"
+  ),
+  ("prices", true, "                                          those come behind the others."),
   ("prices", true, "                                          --keep updates spec/prices.txt."),
   ("prices", true, "puckc prices --between <board> <board> [--by <percent>]"),
   (

@@ -1360,6 +1360,32 @@ positional fn packed(w: &Writer.Work) {
         else .word_pack)
     return
   }
+  let named: Forms.Form = match vector {
+    to_floats { .whole_floats }
+    roots { .whole_roots }
+    to_doubles { .whole_doubles }
+    roots_of_words { .whole_roots_of_words }
+    less_if_over { .whole_less_if_over }
+    else { .none }
+  }
+  if named != .none {
+    w.run(named)
+    return
+  }
+  if vector == .odd_lanes {
+    w.run(.whole_odd)
+    return
+  }
+  if vector == .multiply_upper or vector == .multiply_upper_signed {
+    w.run(if vector == .multiply_upper then .whole_upper else .whole_upper_signed)
+    return
+  }
+  if vector == .words_and or vector == .words_or or vector == .words_xor {
+    w.run(if vector == .words_and then .whole_words_and
+        else if vector == .words_or then .whole_words_or
+        else .whole_words_xor)
+    return
+  }
   if vector == .shift_left_each or vector == .shift_right_each or vector == .shift_right_each_signed {
     w.lane = sat(lanes - 2)
     w.run(if vector == .shift_left_each then .whole_shift_left_each
@@ -1425,10 +1451,22 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
           else if o.vector == .shift_right_each then .broad_shift_right_each
           else .broad_shift_right_each_signed)
     }
+    multiply_upper { w.run(.broad_upper) }
+    multiply_upper_signed { w.run(.broad_upper_signed) }
+    words_and { w.run(.broad_words_and) }
+    words_or { w.run(.broad_words_or) }
+    words_xor { w.run(.broad_words_xor) }
     rotate_each {
       w.lane = sat(lanes - 2)
       w.run(.broad_rotate_each)
     }
+    zeros {
+      w.lane = sat(lanes - 2)
+      w.run(.broad_zeros_above)
+    }
+    roots { w.run(.broad_roots) }
+    roots_of_words { w.run(.broad_roots_of_words) }
+    less_if_over { w.run(.broad_less_if_over) }
     complement { w.run(.broad_complement) }
     sums { w.run(.broad_sums_bytes) }
     ones { w.run(.broad_counts) }
