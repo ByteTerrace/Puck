@@ -640,21 +640,28 @@ example {
   Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
 }
 
-// A bit that two operations read goes into both. This is `(x & ((1 << n) - 1)) | (1 << n)`: `bzhi rax, rdi, rsi`,
-// `bts rax, rsi` and `ret`.
-const end_marked: [u8] = [0xC4, 0xE2, 0xC8, 0xF5, 0xC7, 0x48, 0x0F, 0xAB, 0xF0, 0xC3]
-
-example {
+// Whether the code of the only function in [text] has [part] in it.
+positional fn has_code(text: [u8], part: [u8]) -> bool {
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 1048576]))
   let supply = stack(Supplies.Supply)
   supply.open(&kept.source)
   let m = stack(Pir.Module)
   let of = stack(Linker.Linker)
-  let text = "module m\n\nfn @marked(%x: u64, %n: u64) -> (u64) effect pure {\n  %one = const u64 1\n  %bit = shl.wrap %one, %n\n  %mask = sub.wrap %bit, %one\n  %low = and %x, %mask\n  %y = or %low, %bit\n  return %y\n}\n"
-  prepared(&of, &m, text, OperatorRules.table, &supply)
+  if not prepared(&of, &m, text, OperatorRules.table, &supply) { return false }
   let buffer = stack([u8; parts * part_bytes])
-  Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = end_marked) != none
+  return Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = part) != none
+}
+
+// A bit that two operations read goes into both. This is `(x & ((1 << n) - 1)) | (1 << n)`: `bzhi rax, rdi, rsi`,
+// `bts rax, rsi` and `ret`.
+const end_marked: [u8] = [0xC4, 0xE2, 0xC8, 0xF5, 0xC7, 0x48, 0x0F, 0xAB, 0xF0, 0xC3]
+
+example {
+  has_code(
+    "module m\n\nfn @marked(%x: u64, %n: u64) -> (u64) effect pure {\n  %one = const u64 1\n  %bit = shl.wrap %one, %n\n  %mask = sub.wrap %bit, %one\n  %low = and %x, %mask\n  %y = or %low, %bit\n  return %y\n}\n",
+    end_marked,
+  )
 }
 
 // A bit that goes into two numbers in memory is made once, for each `or` is one instruction there: `or [rdi], rcx`,
@@ -662,16 +669,30 @@ example {
 const marked_in_memory: [u8] = [0x48, 0x09, 0x0F, 0x48, 0x09, 0x4F, 0x08, 0xC3]
 
 example {
-  let kept = stack(Arenas.Arena)
-  kept.over(stack([u8; 1048576]))
-  let supply = stack(Supplies.Supply)
-  supply.open(&kept.source)
-  let m = stack(Pir.Module)
-  let of = stack(Linker.Linker)
-  let text = "module m\n\nfn @marks(%own: ptr) -> () effect sim {\n  %n = load u64, %own + 16\n  %one = const u64 1\n  %bit = shl.wrap %one, %n\n  %a = load u64, %own + 0\n  %x = or %a, %bit\n  store %x, %own + 0\n  %b = load u64, %own + 8\n  %y = or %b, %bit\n  store %y, %own + 8\n  return\n}\n"
-  prepared(&of, &m, text, OperatorRules.table, &supply)
-  let buffer = stack([u8; parts * part_bytes])
-  Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = marked_in_memory) != none
+  has_code(
+    "module m\n\nfn @marks(%own: ptr) -> () effect sim {\n  %n = load u64, %own + 16\n  %one = const u64 1\n  %bit = shl.wrap %one, %n\n  %a = load u64, %own + 0\n  %x = or %a, %bit\n  store %x, %own + 0\n  %b = load u64, %own + 8\n  %y = or %b, %bit\n  store %y, %own + 8\n  return\n}\n",
+    marked_in_memory,
+  )
+}
+
+// It is also made once where `bts` would need a copy that `or` does not. This is `(x & ~(1 << n), y ^ (1 << n))`, of
+// which neither lies where it is returned: `andn rax, rdx, rdi`, `xor rdx, rsi` and `ret`.
+const marked_elsewhere: [u8] = [0xC4, 0xE2, 0xE8, 0xF2, 0xC7, 0x48, 0x33, 0xD6, 0xC3]
+
+example {
+  has_code(
+    "module m\n\nfn @over(%x: u64, %y: u64, %n: u64) -> (u64, u64) effect pure {\n  %one = const u64 1\n  %bit = shl.wrap %one, %n\n  %all = not %bit\n  %a = and %x, %all\n  %b = xor %y, %bit\n  return %a, %b\n}\n",
+    marked_elsewhere,
+  )
+}
+
+// A bit of one byte takes a `movzx` too, and two operations read the mask below it. So the number goes into all of them,
+// even where that takes a store of its own: there is a `bts`.
+example {
+  has_code(
+    "module m\n\nfn @below(%own: ptr, %y: u8) -> (u8) effect sim {\n  %of = load u8, %own + 2\n  %seven = const u8 7\n  %n = and %of, %seven\n  %one = const u8 1\n  %bit = shl.wrap %one, %n\n  %a = load u8, %own + 0\n  %x = or %a, %bit\n  store %x, %own + 0\n  %mask = sub %bit, %one\n  %b = load u8, %own + 1\n  %c = and %b, %mask\n  %d = and %y, %mask\n  %e = xor %c, %d\n  return %e\n}\n",
+    [0x0F, 0xAB],
+  )
 }
 
 // A rule is found however deep its left side goes.
