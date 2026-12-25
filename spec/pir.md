@@ -71,6 +71,7 @@ to the effect limits in §4.
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
   byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane,
   and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together.
+- `lanes.upper` gives the upper half of the product of each two lanes of 16 or 32 bits, by the sign of their type.
 - `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the

@@ -480,6 +480,7 @@ const rows: [Row] = [
   (1, 0xD5, 0xD5, .always, packs, (3, f0), (3, f0 | f1)),
   (1, 0xF6, 0xF6, .always, packs, (3, f0), (3, f0 | f1)),
   (1, 0xF4, 0xF4, .always, packs, (3, f0), (3, f0 | f1)),
+  (1, 0xE4, 0xE5, .always, packs, (3, f0), (3, f0 | f1)),
   (3, 0x02, 0x02, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (3, 0x0E, 0x0E, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (1, 0x50, 0x50, .always, into | rm_vector, (5, f2), (5, f1 | f2)),

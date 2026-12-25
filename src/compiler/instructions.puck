@@ -254,6 +254,8 @@ const lines = [
   "pmuludq rx,vx,mx 66.0FF4 lxyEb",
   "pmullq rx,vx,mx 66.0F3840 eWb",
   "pmuldq rx,vx,mx 66.0F3828 lxyEb",
+  "pmulhuw rx,vx,mx 66.0FE4 lxye",
+  "pmulhw rx,vx,mx 66.0FE5 lxye",
   "pmaddwd rx,vx,mx 66.0FF5 lxye",
   "psadbw rx,vx,mx 66.0FF6 lxye",
   "pabsb rx,mx 66.0F381C lxye",

@@ -245,6 +245,18 @@ g0 0 @short_at g1 0 @short_at * g0 16 @short_at g1 16 @short_at * + 0xffffffff &
 g0 32 @short_at g1 32 @short_at * g0 48 @short_at g1 48 @short_at * + 32 << |
 fn v186 llll ll _
 g0 g2 @short_dot g1 g3 @short_dot
+fn half_product_s lll l _
+g0 48 g2 - << 48 >>s g1 48 g2 - << 48 >>s * 0xffffffff &
+fn half_product lll l _
+g0 g2 >>u 65535 & g1 g2 >>u 65535 & *
+fn v188 llll ll _
+g0 g2 0 @half_product_s g0 g2 16 @half_product_s 32 << | g0 g2 32 @half_product_s g0 g2 48 @half_product_s 32 << |
+fn v189 llll ll _
+g1 g3 0 @half_product_s g1 g3 16 @half_product_s 32 << | g1 g3 32 @half_product_s g1 g3 48 @half_product_s 32 << |
+fn v190 llll ll _
+g0 g2 0 @half_product g0 g2 16 @half_product 32 << | g0 g2 32 @half_product g0 g2 48 @half_product 32 << |
+fn v191 llll ll _
+g1 g3 0 @half_product g1 g3 16 @half_product 32 << | g1 g3 32 @half_product g1 g3 48 @half_product 32 << |
 fn long_products ll ll _
 g0 32 << 32 >>s g1 32 << 32 >>s * g0 32 >>s g1 32 >>s *
 fn wide_products ll ll _

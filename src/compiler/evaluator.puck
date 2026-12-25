@@ -147,6 +147,11 @@ export fn evaluate(
       out[k] = bits(type.kind, x)
       continue
     }
+    if op == .lanes_upper {
+      let product: i256 = x * y else { return 0 }
+      out[k] = bits(type.kind, product >> (width(type.kind) & 127))
+      continue
+    }
     if op == .clamp and a.type.kind.is_fixed() and y > z { return 0 }
     let kinds = Sides(kind = type.kind, first = a.type.kind, second = b.type.kind)
     let made = one(op, step.mode, kinds, x, y) else { return 0 }

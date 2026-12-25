@@ -628,6 +628,95 @@ positional fn bits_turned(c: &Edited.Code, b: &Block, value: u32) -> u32 {
   return two(&c, &b, .bits_or, one, put(&c, &b, Pir.Step(op = .lanes_lookup), [tables[1], high], b.all))
 }
 
+// ---- By a constant
+
+// A number and a shift that divide: the upper half of the product with [by], shifted down by [down].
+struct Inverse { by: i256 = 0 down: u32 = 0 found: bool = false }
+
+// The factor for numbers without a sign of [bits] bits, of which the upper [free] are zeros, if it has no more bits
+// itself (Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994).
+positional fn inverse(bits: u32 in 8..=64, by: i256 in 1..=1 << 64, free: u32 in 0..=64) -> Inverse {
+  for down in 0..=bits {
+    let size = 1i256 << (bits + down)
+    let more = (size + by - 1) / by
+    if more < 1i256 << bits and more * by - size <= 1i256 << (down + free) {
+      return Inverse(by = more, down = down, found = true)
+    }
+  }
+  return Inverse()
+}
+
+// The same for numbers with a sign (Warren, Hacker's Delight, 10-1). The factor may be past the end of a lane, which
+// takes it for less than zero.
+positional fn inverse_signed(bits: u32 in 8..=64, by: i256 in -(1 << 63)..=1 << 63) -> Inverse {
+  let size = max(abs(by), 1)
+  let limit = (1i256 << (bits - 1)) + (if by < 0 then 1 else 0)
+  // The greatest size of a number that leaves the most.
+  let most = limit - 1 - limit % size
+  for down in 0..=bits {
+    let all = 1i256 << (bits + down)
+    let rest = size - all % size
+    if all > most * rest {
+      let factor = (all + rest) / size
+      return Inverse(by = if by < 0 then -factor else factor, down = down, found = true)
+    }
+  }
+  return Inverse()
+}
+
+// The quotient of the number [x] in lanes of 16 or 32 bits and the constant [y], or what is left, as [op] says.
+positional fn divided(c: &Edited.Code, l: &Apart.Loop, b: &Block, op: Pir.Op, x: u32, y: u32) -> u32 {
+  let by = Facts.constant(&c, y) else { return refuse(&b) }
+  let size = clamp(b.bytes, 1, 8)
+  if (size != 2 and size != 4) or by == 0 or by == 1 or by == -1 { return refuse(&b) }
+  let bits = 8 * size
+  let from = low(&c, &l, &b, x)
+  let range = l.facts.range(&c, x)
+  let signed = c.type(x).kind.is_signed() and (by < 0 or range.is_empty() or range.low.near() < 0)
+  let divisor: i256 = by
+  if divisor > b.top or divisor < -(1i256 << 31) { return refuse(&b) }
+  var quotient = nowhere
+  if signed {
+    let how = inverse_signed(bits, clamp(divisor, -(1 << 63), 1 << 63))
+    let half = 1i256 << (bits - 1)
+    let factor = all(&c, &b, Evaluator.bits(b.lane.kind, how.by))
+    quotient = two_signed(&c, &b, Pir.Step(op = .lanes_upper), from, factor)
+    if how.by >= half { quotient = two(&c, &b, .add, quotient, from) }
+    if how.by < -half { quotient = two(&c, &b, .subtract, quotient, from) }
+    if how.down != 0 { quotient = shifted_signed(&c, &b, quotient, how.down) }
+    // It is rounded down, and below zero that is one too few.
+    let sign = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, bits - 1))
+    quotient = two(&c, &b, .add, quotient, sign)
+  } else {
+    let own = clamp(divisor, 1, 1 << 64)
+    let how = inverse(bits, own, 0)
+    let even: u32 in 0..=64 = tzcnt(wrap(u64(own)))
+    let less = if how.found then how else inverse(bits, clamp(own >> even, 1, 1 << 64), even)
+    if less.found {
+      let first = if how.found or even == 0 then from else two(&c, &b, .shift_right, from, number(&c, &b, b.lane, even))
+      let factor = all(&c, &b, Evaluator.bits(b.lane.kind, less.by))
+      quotient = put(&c, &b, Pir.Step(op = .lanes_upper), [first, factor], b.all)
+      if less.down != 0 { quotient = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, less.down)) }
+    } else {
+      // The factor has one more bit, which stands for the number itself.
+      let down = clamp(128 - lzcnt(wrap(u128(own - 1))), 1, 64)
+      let factor = ((1i256 << (bits + down)) + own - 1) / own - (1i256 << bits)
+      let part = put(
+        &c,
+        &b,
+        Pir.Step(op = .lanes_upper),
+        [from, all(&c, &b, Evaluator.bits(b.lane.kind, factor))],
+        b.all,
+      )
+      let rest = two(&c, &b, .shift_right, two(&c, &b, .subtract, from, part), number(&c, &b, b.lane, 1))
+      quotient = two(&c, &b, .shift_right, two(&c, &b, .add, rest, part), number(&c, &b, b.lane, down - 1))
+    }
+  }
+  if op == .divide { return quotient }
+  let whole = two(&c, &b, .multiply, quotient, all(&c, &b, Evaluator.bits(b.lane.kind, divisor)))
+  return two(&c, &b, .subtract, from, whole)
+}
+
 // Half of the sum [value] of two numbers that lanes hold, rounded down, or up where the sum has one more, though lanes do
 // not hold the sum: the bits that both have, and half of those that one has. Anything else is [Pir.nowhere].
 positional fn mean_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> u32 {
@@ -732,6 +821,7 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     }
   }
   if whole and op == .complement { return low(&c, &l, &b, value) }
+  if whole and (op == .divide or op == .remainder) { return low(&c, &l, &b, value) }
   if whole and op == .swap_bytes { return bytes_turned(&c, &b, exact(&c, &l, &b, x)) }
   if not whole and op.within(.add, .multiply) and step.mode != .saturate {
     // Of a number that a lane holds the low bits are all.
@@ -853,6 +943,9 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
   }
   if op == .shift_left { return shifted(&c, &l, &b, op, low(&c, &l, &b, x), y) }
   if op == .multiply { return refuse(&b) }
+  if (op == .divide or op == .remainder) and whole and type.kind.bytes() == b.bytes {
+    return divided(&c, &l, &b, op, x, y)
+  }
   if op == .negate and whole { return two(&c, &b, .subtract, all(&c, &b, 0), low(&c, &l, &b, x)) }
   if op == .complement and whole { return two(&c, &b, .bits_xor, low(&c, &l, &b, x), all(&c, &b, b.top)) }
   if op == .select {
@@ -2533,6 +2626,7 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   let bytes = type.kind.bytes()
   if op == .multiply { return if bytes == 2 then 1 else 9 }
   if op == .least or op == .greatest { return if bytes == 8 then 9 else 1 }
+  if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
   return if op == .lanes_pairs or op == .lanes_sum then 3 else 1
 }
 

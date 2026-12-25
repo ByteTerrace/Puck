@@ -1702,6 +1702,20 @@ positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
     w.op(&room, 0x74)
     w.op(&room, 0x72)
     w.set(&room, w.slot_of(v, 0))
+  } else if op == .lanes_upper {
+    let b = w.operand(step, 1)
+    let first: u8 = if size == 1 then (if has_sign(kind) then 0xBC else 0xBE) else if has_sign(kind) then 0xDC else 0xDE
+    let each: u32 = if size == 1 then 2 else 4
+    for half in 0..2 {
+      for k in 0..2 {
+        w.get_half(&room, a, half)
+        w.get_half(&room, b, half)
+        w.on_vectors(&room, first + u8(k))
+      }
+      w.on_vectors(&room, 0x0D)
+      for i: u32 in 0..16 { w.op(&room, u8(2 * each * (i / each) + each + i % each)) }
+      w.set(&room, w.slot_of(v, half))
+    }
   } else if op.within(.lanes_and, .lanes_xor) {
     let code: u8 = if op == .lanes_and then 0x4E else if op == .lanes_or then 0x50 else 0x51
     let held = w.scratch(&room, .v128)
@@ -2224,7 +2238,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
     w.direct(&room, step)
   } else if op.within(.lanes_equal, .lanes_least)
       or op.within(.lanes_above, .lanes_squeeze)
-      or op.within(.lanes_and, .lanes_xor) {
+      or op.within(.lanes_and, .lanes_upper) {
     w.across(&room, step)
   } else if op == .vector or op == .insert {
     w.assemble(&room, step)

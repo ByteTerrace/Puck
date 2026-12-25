@@ -155,6 +155,7 @@ export const all: [Row] = [
   ("lanes.and", .lanes_and, " v", .lane, "A"),
   ("lanes.or", .lanes_or, " v", .lane, "A"),
   ("lanes.xor", .lanes_xor, " v", .lane, "A"),
+  ("lanes.upper", .lanes_upper, " v, v", .first, "A="),
   ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),
   ("crc32", .checksum, " v, v", .half_word, "hw"),
   ("neg", .negate, " v", .first, "G"),

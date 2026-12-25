@@ -2118,6 +2118,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op == .lanes_least { s.give_broad(value, kind, .least_lane, 0, [s.one(a)]) }
   if op == .lanes_total { s.give_broad(value, .u64, .total, 0, [s.one(a)]) }
   if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
+  if op == .lanes_upper { s.upper_halves(step) }
   if op == .lanes_first { s.give_broad(value, kind, .first_lanes, 0, [s.one(a)]) }
   if op == .lanes_which { s.give_broad(value, kind, .which, 0, [s.one(a)]) }
   if op == .lanes_pack { s.give_broad(value, kind, .pack, 0, [s.one(b), s.one(a)]) }
@@ -2140,7 +2141,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
-      or op.within(.lanes_and, .lanes_xor)
+      or op.within(.lanes_and, .lanes_upper)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2267,6 +2268,10 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     s.join_lanes(step)
     return true
   }
+  if op == .lanes_upper {
+    s.upper_halves(step)
+    return true
+  }
   if op == .bytes_pack {
     s.pack_bytes(value, a, b)
     return true
@@ -2386,6 +2391,50 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     return true
   }
   return false
+}
+
+// The upper halves of the products of lanes. For those of 32 bits there are only whole products, of every second lane.
+positional fn upper_halves(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let (a, b) = (s.read_at(step, 0), s.read_at(step, 1))
+  let from = s.type_of(a)
+  let signed = from.kind.is_signed()
+  let broad = from.is_broad()
+  let kind = held(from)
+  let x = if broad then s.broad(a, from) else s.whole(a, kind, from.lanes)
+  let y = if broad then s.broad(b, from) else s.whole(b, kind, from.lanes)
+  if from.kind.bytes() == 2 {
+    let how: Operations.Vector = if signed then .multiply_upper_signed else .multiply_upper
+    if broad { s.give_broad(value, kind, how, 0, [x, y]) } else { s.set(value, [s.pack(kind, how, 0, [x, y])]) }
+    return
+  }
+  let word = Pir.vector(kind = .u64, lanes = if broad then 8 else 4)
+  let traits: Operations.Trait = if broad then .broad else .none
+  let whole: Operations.Vector = if signed then .multiply_signed else .multiply_halves
+  let product = Operations.Operation(traits = traits, code = .packed, kind = .u64, vector = whole)
+  let down = Operations.Operation(number = 32, traits = traits, code = .packed, kind = .u64, vector = .shift_right)
+  let row = Operations.Operation(traits = traits, code = .packed, kind = .u64)
+  let made = stack([Operations.Operand; 6])
+  for k in 0..6 { made[k] = s.new_like(word) }
+  // A factor that all lanes have needs no moving.
+  let by = s.maker(b)
+  let numbers = by.extra.of(s.b.numbers) else []
+  let is_one = by.op == .constant and length(numbers) != 0 and all(for one in numbers { one == numbers[0] })
+  s.add(product, [made[0]], [x, y])
+  s.add(down, [made[1]], [x])
+  if not is_one { s.add(down, [made[2]], [y]) }
+  s.add(product, [made[3]], [made[1], if is_one then y else made[2]])
+  s.add(down, [made[4]], [made[0]])
+  if not broad {
+    s.set(value, [s.pack(.u64, .odd_lanes, 0, [made[4], made[3]])])
+    return
+  }
+  let ups = stack([u64; 8])
+  for k in 0..8 { ups[k] = 0xFFFFFFFF00000000 }
+  var last = row
+  last.vector = .bits_and
+  s.add(last, [made[5]], [made[3], s.broad_constant(.u64, ups)])
+  s.give_broad(value, .u64, .bits_or, 0, [made[4], made[5]])
 }
 
 // What all lanes of a vector give together by [Pir.Op.lanes_and] and the two behind it: first its words, and then the

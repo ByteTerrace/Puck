@@ -904,3 +904,315 @@ property(n: u32 in 0..=1100) { gives_bits(n = n, like = 0u8) and gives_bits(n = 
 property(n: u32 in 0..=1100) { gives_bits(n = n, like = 0u16) and gives_bits(n = n, like = 0i16) }
 property(n: u32 in 0..=700) { gives_bits(n = n, like = 0u32) and gives_bits(n = n, like = 0i32) }
 property(n: u32 in 0..=700) { gives_bits(n = n, like = 0u64) and gives_bits(n = n, like = 0i64) }
+
+// ---- Division by a constant
+
+fn divide_u16(which: u32 in 0..11, to: &[u16], rest: &[u16], a: [u16]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / 11 }
+      for i in 0..m { rest[i] = a[i] % 11 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 28 }
+      for i in 0..m { rest[i] = a[i] % 28 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / 641 }
+      for i in 0..m { rest[i] = a[i] % 641 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / 14 }
+      for i in 0..m { rest[i] = a[i] % 14 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / 60000 }
+      for i in 0..m { rest[i] = a[i] % 60000 }
+    }
+    10 {
+      for i in 0..n { to[i] = a[i] / 65535 }
+      for i in 0..m { rest[i] = a[i] % 65535 }
+    }
+  }
+}
+const by_u16: [i64] = [3, 5, 7, 10, 11, 28, 641, 1000, 14, 60000, 65535]
+
+fn divide_i16(which: u32 in 0..10, to: &[i16], rest: &[i16], a: [i16]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / -3 }
+      for i in 0..m { rest[i] = a[i] % -3 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / -7 }
+      for i in 0..m { rest[i] = a[i] % -7 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / -125 }
+      for i in 0..m { rest[i] = a[i] % -125 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / -32768 }
+      for i in 0..m { rest[i] = a[i] % -32768 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / 32767 }
+      for i in 0..m { rest[i] = a[i] % 32767 }
+    }
+  }
+}
+const by_i16: [i64] = [3, -3, 5, 7, -7, 10, -125, 1000, -32768, 32767]
+
+fn divide_u32(which: u32 in 0..12, to: &[u32], rest: &[u32], a: [u32]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / 11 }
+      for i in 0..m { rest[i] = a[i] % 11 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 28 }
+      for i in 0..m { rest[i] = a[i] % 28 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / 641 }
+      for i in 0..m { rest[i] = a[i] % 641 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / 14 }
+      for i in 0..m { rest[i] = a[i] % 14 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / 1000003 }
+      for i in 0..m { rest[i] = a[i] % 1000003 }
+    }
+    10 {
+      for i in 0..n { to[i] = a[i] / 4294967295 }
+      for i in 0..m { rest[i] = a[i] % 4294967295 }
+    }
+    11 {
+      for i in 0..n { to[i] = a[i] / 3000000000 }
+      for i in 0..m { rest[i] = a[i] % 3000000000 }
+    }
+  }
+}
+const by_u32: [i64] = [3, 5, 7, 10, 11, 28, 641, 1000, 14, 1000003, 4294967295, 3000000000]
+
+fn divide_i32(which: u32 in 0..11, to: &[i32], rest: &[i32], a: [i32]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / -3 }
+      for i in 0..m { rest[i] = a[i] % -3 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / -7 }
+      for i in 0..m { rest[i] = a[i] % -7 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / -125 }
+      for i in 0..m { rest[i] = a[i] % -125 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / 1000003 }
+      for i in 0..m { rest[i] = a[i] % 1000003 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / -2147483648 }
+      for i in 0..m { rest[i] = a[i] % -2147483648 }
+    }
+    10 {
+      for i in 0..n { to[i] = a[i] / 2147483647 }
+      for i in 0..m { rest[i] = a[i] % 2147483647 }
+    }
+  }
+}
+const by_i32: [i64] = [3, -3, 5, 7, -7, 10, -125, 1000, 1000003, -2147483648, 2147483647]
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_u16(which: u32 in 0..11, a: [u16]) -> bool where length(a) <= 4096 {
+  let to = stack([u16; 4096])
+  let rest = stack([u16; 4096])
+  let n = length(a)
+  divide_u16(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_u16[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_i16(which: u32 in 0..10, a: [i16]) -> bool where length(a) <= 4096 {
+  let to = stack([i16; 4096])
+  let rest = stack([i16; 4096])
+  let n = length(a)
+  divide_i16(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_i16[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_u32(which: u32 in 0..12, a: [u32]) -> bool where length(a) <= 4096 {
+  let to = stack([u32; 4096])
+  let rest = stack([u32; 4096])
+  let n = length(a)
+  divide_u32(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_u32[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_i32(which: u32 in 0..11, a: [i32]) -> bool where length(a) <= 4096 {
+  let to = stack([i32; 4096])
+  let rest = stack([i32; 4096])
+  let n = length(a)
+  divide_i32(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_i32[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Every number of 16 bits.
+property(which: u32 in 0..11, part: u32 in 0..16) {
+  let a = stack([u16; 4096])
+  for i in 0..4096 { a[i] = wrap(u16(part * 4096 + i)) }
+  divides_u16(which = which, a = a)
+}
+
+// Every number of 16 bits.
+property(which: u32 in 0..10, part: u32 in 0..16) {
+  let a = stack([i16; 4096])
+  for i in 0..4096 { a[i] = wrap(i16(part * 4096 + i)) }
+  divides_i16(which = which, a = a)
+}
+
+property(which: u32 in 0..11, n: u32 in 0..=most) {
+  let a = stack([u16; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_u16(which = which, a = a[0..n])
+}
+
+property(which: u32 in 0..10, n: u32 in 0..=most) {
+  let a = stack([i16; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_i16(which = which, a = a[0..n])
+}
+
+property(which: u32 in 0..12, n: u32 in 0..=most) {
+  let a = stack([u32; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_u32(which = which, a = a[0..n])
+}
+
+property(which: u32 in 0..11, n: u32 in 0..=most) {
+  let a = stack([i32; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_i32(which = which, a = a[0..n])
+}

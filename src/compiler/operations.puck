@@ -149,6 +149,10 @@ export enum Vector: u8 {
   words_and = 71
   words_or = 72
   words_xor = 73
+  multiply_upper = 74          /// The upper halves of the products of lanes of 2 bytes,
+  multiply_upper_signed = 75   /// and of those with a sign.
+  /// The lower half of each word from the first vector of 32 bytes, and the upper one from the second.
+  odd_lanes = 76
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
