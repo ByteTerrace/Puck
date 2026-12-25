@@ -648,7 +648,7 @@ positional fn line_of(m: &Shell.Shell, p: &Program, cause: [u8]) -> [u8] {
       let unit = &units[0]
       unit.path = source.path
       unit.text = source.text
-      unit.lines = Slices.lines_of(&m.room, source.text)
+      unit.lines = m.room.line_starts(source.text)
       let site = stack(Slices.Site)
       Slices.find_site(units, 0, s.file_of(at)[0].tree.start(mark.step), &site)
       return without_brace(Slices.told(&m.room, units, &site))

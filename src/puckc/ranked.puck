@@ -10,6 +10,7 @@ import Lists
 import Measured
 import Often
 import Shell
+import Texts
 import Usage
 import Views
 import Workspace
@@ -220,7 +221,7 @@ positional fn tell(
     }
     a.say("  ")
     a.say(one.path)
-    if one.byte != nowhere { a.say_count(":", line_of(one.text, one.byte), "") }
+    if one.byte != nowhere { a.say_count(":", Texts.line_of(one.text, one.byte), "") }
     a.say("\n")
     tell_twins(&a, parts, column, .same, "same     ", one.same.used())
     tell_twins(&a, parts, column, .alike, "alike    ", one.alike.used())
@@ -252,20 +253,13 @@ positional fn tell_twins(
   a.say("\n")
 }
 
-// The number of the line at [byte] of [text], from 1.
-positional fn line_of(text: [u8], byte: u32) -> u64 {
-  let before = text[0..byte] else ""
-  return wrap(count(for x in before where x == '\n') + 1)
-}
-
 // The line at [byte] of [text] without the blanks around it.
 positional fn text_at(text: [u8], byte: u32) -> [u8] {
   var from: u64 = min(byte, length(text))
   while from > 0 and (text[from - 1] else '\n') != '\n' bound nowhere { from -= 1 }
   while (text[from] else 'x') == ' ' bound nowhere { from += 1 }
-  var end = from
-  while (text[end] else '\n') != '\n' bound nowhere { end += 1 }
-  return text[from..end] else ""
+  let rest = text[from..] else ""
+  return rest[0..Texts.end_of_part(rest, '\n')]
 }
 
 positional fn tell_spots(
@@ -279,12 +273,12 @@ positional fn tell_spots(
   for k in 0..length(spots) {
     let one = spots[k]
     // The same thing on the same line is told once.
-    let line = line_of(one.text, one.byte)
+    let line = Texts.line_of(one.text, one.byte)
     var times: u64 = 0
     var is_first = true
     for n in 0..length(spots) {
       let other = spots[n]
-      if other.what != one.what or other.path != one.path or line_of(other.text, other.byte) != line { continue }
+      if other.what != one.what or other.path != one.path or Texts.line_of(other.text, other.byte) != line { continue }
       if n < k { is_first = false }
       wrap(times += 1)
     }

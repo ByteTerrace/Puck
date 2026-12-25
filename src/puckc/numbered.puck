@@ -18,6 +18,7 @@ import Symbols
 import Texts
 import Uses
 import Views
+import Workloads
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
@@ -424,10 +425,7 @@ positional fn name_twice(a: &Answers.Answer, most: u32) {
 positional fn share(a: &Answers.Answer, part: u64, whole: u64) -> [u8] {
   let r = &a.table.room
   let all = stack(Lists.List(u8))
-  let tenths = (u128(part) * 1000 + whole / 2) / max(whole, 1)
-  r.push_all(&all, Columns.grouped(&r, sat(u64(tenths / 10))))
-  r.push(&all, '.')
-  r.push_all(&all, Columns.grouped(&r, wrap(u64(tenths % 10))))
+  Workloads.put_ratio(&r, &all, u128(part) * 100, whole, 1)
   r.push(&all, '%')
   return all.used()
 }

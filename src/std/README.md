@@ -23,10 +23,14 @@ Which of two neighbours to take:
   known to fit needs an `else`. [Bytes](memory/bytes.puck) takes pointers without lengths in `raw` code, and nothing checks them.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.
-- [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, a
-  search, and numbers from digits and to them. A text with a greatest length, such as a number, goes into a room of that
-  length and cannot fail. One that grows is a [list](collections/lists.puck) of bytes with a supply. A `Texts.Writer` is
-  for a room whose size something else has set, such as a line of a log, and says whether anything is missing.
+- [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, one
+  part by its number, the line and the column of a byte, a search for a text or a whole word, and numbers from digits and
+  to them. Of the numbers with a point, `decimal_steps` is for who counts in steps such as hundredths, and rounds nothing.
+  `rounded_fixed64` rounds a `fixed64` to so many places, `without_zeros` drops the zeros at the end, and
+  `decimal_fixed64` and `decimal_unit64` write the shortest text that reads back as the same number. A text with a
+  greatest length, such as a number, goes into a room of that length and cannot fail. One that grows is a
+  [list](collections/lists.puck) of bytes with a supply. A `Texts.Writer` is for a room whose size something else has
+  set, such as a line of a log, and says whether anything is missing.
   [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on.
@@ -55,10 +59,11 @@ Which of two neighbours to take:
   from `used()`, without a copy between. Work that has to stay known once it is done is a list and the index of the next
   one, and what is found by its number is an array.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
-- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, and what is
-  reached from some of them.
+- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
+  reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
-  [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies and joined texts.
+  [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
+  places where the lines of a text begin.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.
 - [Sorts](collections/sorts.puck) for a stable order. Use `sort` up to 4,096 elements or give `sort_with_scratch`
   two scratch numbers per element. If the checker cannot prove they fit, the call needs an `else`.

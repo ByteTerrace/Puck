@@ -1567,56 +1567,41 @@ positional fn note_edges(c: &Check) {
 
 positional fn function_at(c: &Check, at: u32) -> Pir.Function { return c.module.functions.get(at) else Pir.Function() }
 
-// Numbers the cycles that the calls which [counts] takes make, into [cycle], and returns how many there are. Without
-// memory for the search it returns `none`, and marks the supply as short: a cycle that nobody looked for has to stop the
-// module as one that was found does.
-fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u32? {
+// Makes [to] the graph of the calls that [counts] takes, or marks the supply as short.
+fn join(c: &Check, to: &Graphs.Graph, counts: fn(edge: Edge) -> bool) {
   let calls = stack(Lists.List(Graphs.Edge))
   for edge in c.edges.used() {
     if counts(edge = edge) { c.supply.push(&calls, Graphs.Edge(from = edge.from, to = edge.to)) }
   }
-  let from = &c.supply.from
-  let graph = stack(Graphs.Graph)
-  if graph.join(edges = calls.used(), count = c.module.functions.count, from = &from) {
-    if let found = graph.cycles(numbers = &cycle, from = &from) { return found }
+  if not to.join(edges = calls.used(), count = c.module.functions.count, from = &c.supply.from) {
+    c.supply.mark_short()
   }
+}
+
+// Numbers the cycles that the calls which [counts] takes make, into [cycle], and returns how many there are. Without
+// memory for the search it returns `none`, and marks the supply as short: a cycle that nobody looked for has to stop the
+// module as one that was found does.
+fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u32? {
+  let graph = stack(Graphs.Graph)
+  join(c = &c, to = &graph, counts = counts)
+  if c.supply.short { return none }
+  if let found = graph.cycles(numbers = &cycle, from = &c.supply.from) { return found }
   c.supply.mark_short()
   return none
 }
 
-// Writes the shortest way from the function [from] back to itself through functions that [within] takes.
+// Writes the shortest way from the function [from], which [within] takes, back to itself through others that it takes.
 fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
-  let edges = c.edges.used()
-  let count = c.module.functions.count
-  // One more than the function from which the search reached each, and the functions in the order in which it did.
-  let before: &[u32] = c.supply.zeros(count)
-  let waiting: &[u32] = c.supply.zeros(u64(count) + 1)
-  if length(waiting) != u64(count) + 1 { return }
-  waiting[0] = from
-  var known: u64 = 1
-  for k in 0..u64(count) + 1 {
-    if k >= known { break }
-    let at = waiting[k]
-    for edge in edges {
-      if edge.from != at or not within(at = edge.to) or (before[edge.to] else 1) != 0 { continue }
-      before[edge.to] = wrap(at + 1) else { continue }
-      waiting[known] = edge.to else { break }
-      known += 1
-    }
+  let graph = stack(Graphs.Graph)
+  join(c = &c, to = &graph, counts = (edge) { within(at = edge.from) and within(at = edge.to) })
+  if c.supply.short { return }
+  let way = graph.way(start = from, goal = from, from = &c.supply.from) else {
+    c.supply.mark_short()
+    return
   }
-  // Back from the end, which is the beginning too.
-  waiting[0] = from
-  var length: u64 = 1
-  var at = from
-  for _ in 0..count {
-    at = wrap((before[at] else 0) - 1)
-    waiting[length] = at else { break }
-    length += 1
-    if at == from { break }
-  }
-  for k in 0..length {
+  for k in 0..length(way) {
     c.told.write(if k == 0 then "@" else " -> @")
-    c.put_symbol(c.function_at(waiting[wrap(length - 1 - k)]).name)
+    c.put_symbol(c.function_at(way[k]).name)
   }
 }
 

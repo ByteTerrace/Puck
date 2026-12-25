@@ -105,8 +105,8 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
-| `fixed64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.write_fixed64` uses the shortest round-tripping decimal (up to five fractional digits), nearest with ties to even. One raw step prints `0.00002`. `Texts.parse_fixed64` accepts up to nine fractional digits. |
-| [decimal text](../src/std/text/texts.puck) → `unit64` | `Texts.parse_unit64` accepts up to 18 fractional digits and returns `RNE(d × 2^62)`. Out of range is refused. |
+| `fixed64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.write_fixed64` uses the shortest round-tripping decimal (up to five fractional digits), nearest with ties to even. One raw step prints `0.00002`. `Texts.rounded_fixed64` returns `RNE(value × 10^n) / 10^n` with `n` fractional digits, up to nine. `Texts.parse_fixed64` accepts up to nine fractional digits. |
+| `unit64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.decimal_unit64` does the same with up to 19 fractional digits. `Texts.parse_unit64` accepts as many and returns `RNE(d × 2^62)`. Out of range is refused. |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 ### Turns

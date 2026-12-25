@@ -6,6 +6,7 @@
 /// then made from the bits of the first.
 module Polynomials
 import Arenas
+import Bits
 import Chance
 import Circuits
 import Lists
@@ -37,8 +38,6 @@ export struct Sums {
 
 struct Sum { terms: Lists.List(Term) plus: u256 }
 
-positional fn mask(count: u32) -> u256 { return u256(greatest(u256)) >> ((256 - min(count, 256)) & 255) }
-
 positional fn are_same(c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) -> bool {
   if a.count != b.count { return false }
   if a.at == b.at { return true }
@@ -47,7 +46,7 @@ positional fn are_same(c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) -> bo
 
 // Adds the sum of [word], [times] as often, to [to]. A word without one is a product of itself alone.
 positional fn read(s: &Sums, c: &Circuits.Circuit, word: Spans.Span, times: u256, to: &Sum) {
-  let all = mask(word.count)
+  let all: u256 = Bits.low_mask(count = min(word.count, 256))
   if let number = Circuits.known(&c, word) {
     to.plus = wrap(to.plus + number * times) & all
     return
@@ -118,22 +117,24 @@ positional fn comes_first(a: [u32], b: [u32]) -> bool {
 // Takes products out that are there no time, modulo what [count] bits hold.
 positional fn tidy(to: &Sum, count: u32) {
   let all = to.terms.used()
+  let mask: u256 = Bits.low_mask(count = min(count, 256))
   var kept: u32 = 0
   for k in 0..length(all) {
     var one = all[k]
-    one.times = one.times & mask(count)
+    one.times = one.times & mask
     if one.times == 0 { continue }
     all[kept] = one else { break }
     sat(kept += 1)
   }
   to.terms.truncate(kept)
-  to.plus = to.plus & mask(count)
+  to.plus = to.plus & mask
 }
 
 // The word of [count] bits with the sum [of], made from one that is there, or `none`.
 positional fn find(s: &Sums, c: &Circuits.Circuit, of: &Sum, count: u32) -> Spans.Span? {
   if of.terms.count == 0 { return Circuits.number(&c, of.plus, count) }
   let own = of.terms.used()
+  let mask: u256 = Bits.low_mask(count = min(count, 256))
   for k in 0..s.words.count {
     let one = s.words.get(k) else { break }
     if one.bits.count != count or one.terms.count != length(own) { continue }
@@ -150,10 +151,10 @@ positional fn find(s: &Sums, c: &Circuits.Circuit, of: &Sum, count: u32) -> Span
         break
       }
       if mine.times != other.times { is_same = false }
-      if wrap(mine.times + other.times) & mask(count) != 0 { is_opposite = false }
+      if wrap(mine.times + other.times) & mask != 0 { is_opposite = false }
     }
     if is_same {
-      let more = wrap(of.plus - one.plus) & mask(count)
+      let more = wrap(of.plus - one.plus) & mask
       return if more == 0 then one.bits else Circuits.sum(&c, one.bits, Circuits.number(&c, more, count), Circuits.no)
     }
     if is_opposite {
@@ -299,6 +300,7 @@ export positional fn invert(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Sp
 positional fn composed(s: &Sums, c: &Circuits.Circuit, of: &Sum, count: u32) -> Spans.Span? {
   if of.terms.count > most_added { return none }
   var all = Circuits.number(&c, of.plus, count)
+  let mask: u256 = Bits.low_mask(count = min(count, 256))
   for one in of.terms.used() {
     let own = parts_of(&s, one.of)
     var bits = Spans.Span()
@@ -309,8 +311,8 @@ positional fn composed(s: &Sums, c: &Circuits.Circuit, of: &Sum, count: u32) -> 
       if term.times == 1 and parts_of(&s, term.of) == own { bits = word.bits }
     }
     if bits.count != count { return none }
-    let takes = one.times > mask(count) / 2
-    let times = if takes then wrap(0u256 - one.times) & mask(count) else one.times
+    let takes = one.times > mask / 2
+    let times = if takes then wrap(0u256 - one.times) & mask else one.times
     all = apart(&c, all, Circuits.product(&c, bits, Circuits.number(&c, times, count), count), takes)
   }
   return all

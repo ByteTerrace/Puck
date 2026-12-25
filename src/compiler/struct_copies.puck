@@ -20,6 +20,7 @@
 /// ([Pir.Traits]) are joined.
 module StructCopies
 import Arenas
+import Bits
 import Edited
 import Lists
 import Pir
@@ -189,16 +190,14 @@ positional fn add(c: &Edited.Code, w: &Work, at: u32) {
   } else if made.op == .constant and not type.kind.is_float() and own.bytes <= 16 {
     own.from = .number
     let each: u32 = 8 * u32(type.kind.bytes())
+    let lane: u128 = Bits.low_mask(count = min(each, 128))
     for k in 0..u32(type.lanes) {
       let bits = c.numbers.get(made.extra.at + k) else 0
-      own.number = own.number | wrap((bits & low(each)) << min(each * k, 127))
+      own.number = own.number | wrap((bits & lane) << min(each * k, 127))
     }
   }
   c.room.push(&w.all, own)
 }
-
-// The lowest [bits] bits.
-positional fn low(bits: u32) -> u128 { return if bits >= 128 then greatest(u128) else (1u128 << bits) - 1 }
 
 /// The largest size of a piece that [left] bytes have room for.
 export positional fn piece_of(left: u32) -> u32 in 1..=32 {

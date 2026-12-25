@@ -15,6 +15,7 @@ import Sessions
 import Shell
 import Shelves
 import Symbols
+import Texts
 import Workloads
 import Workspace
 
@@ -55,8 +56,8 @@ export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, na
 // The text from [at] to the end of its line.
 positional fn line_at(text: [u8], at: u32) -> [u8] {
   let rest = text[at..] else ""
-  for k in 0..length(rest) { if rest[k] == '\n' or rest[k] == '\r' { return rest[0..k] } }
-  return rest
+  let line = rest[0..Texts.end_of_part(rest, '\n')]
+  return line[0..Texts.end_of_part(line, '\r')]
 }
 
 /// Puts the lines of that function that take most of the time behind [p], five at most, of what [time] said that it
@@ -75,23 +76,23 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
     let from = s.sources.get(one.source) else Sessions.Source()
     // Code in front of the first statement counts for the declaration.
     let own = function_start(&s, part, name)
-    let rows = stack(Lists.List(Excerpts.Position))
+    let rows = stack(Lists.List(u32))
     let times = stack(Lists.List(Priced.Spent))
     var whole: u64 = 0
     for x in all.used() {
       let byte = if x.byte == 0 then own else x.byte
-      let line = Excerpts.position(from.text, byte).line
+      let line = Texts.line_of(from.text, byte)
       sat(whole += x.cycles)
       var is_there = false
       for k in 0..rows.count {
-        if (rows.get(k) else Excerpts.Position(line = 0, column = 0)).line != line { continue }
+        if (rows.get(k) else 0) != line { continue }
         let had = &times.used()[k] else { break }
         had.cycles = sat(had.cycles + x.cycles)
         had.byte = min(had.byte, byte)
         is_there = true
       }
       if is_there { continue }
-      s.room.push(&rows, Excerpts.Position(line = line, column = 0))
+      s.room.push(&rows, line)
       s.room.push(&times, Priced.Spent(byte = byte, cycles = x.cycles))
     }
     for _ in 0..5 {
@@ -110,7 +111,7 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
       p.write(" %  ")
       p.write(from.path)
       p.write(":")
-      p.write_number((rows.get(best) else Excerpts.Position(line = 0, column = 0)).line)
+      p.write_number(rows.get(best) else 0)
       p.write("  ")
       p.write(line_at(from.text, row.byte))
       p.write("\n")
@@ -165,21 +166,13 @@ export positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
 /// Puts the usual cycles of a statement behind [p], from 8 fractional bits to one digit after the point.
 export positional fn write_cycles(p: &Excerpts.Page, cycles: u64) {
   let tenths = wrap(u64((u128(cycles) * 10 + 128) >> 8))
-  p.write_number(tenths / 10)
-  p.write(".")
-  p.write_number(tenths % 10)
+  p.write_steps(tenths, 1)
   p.write(if tenths == 10 then " usual cycle" else " usual cycles")
 }
 
-// Puts [part] of [whole], with [digits] after the point, behind [p].
-export positional fn write_ratio(p: &Excerpts.Page, part: u128, whole: u128, digits: u32 in 0..=2) {
-  let unit: u128 = if digits == 0 then 1 else if digits == 1 then 10 else 100
-  let made = wrap(u64((min(part, 1 << 110) * unit * 2 + min(whole, 1 << 110)) / max(min(whole, 1 << 110) * 2, 1)))
-  p.write_number(made / max(u64(unit), 1))
-  if digits == 0 { return }
-  p.write(".")
-  if digits == 2 { p.write_number(made / 10 % 10) }
-  p.write_number(made % 10)
+/// Puts [part] of [whole] behind [p] as [Workloads.put_ratio] does, with [places] behind the point.
+export positional fn write_ratio(p: &Excerpts.Page, part: u128, whole: u128, places: u32 in 0..=2) {
+  Workloads.put_ratio(&p.room, &p.text, part, whole, places)
 }
 
 /// The function that an instruction names: what it calls, or what lies outside of the code.
@@ -464,7 +457,7 @@ positional fn say_listing(
       p.write("\n")
       p.write(from.path)
       p.write(":")
-      p.write_number(Excerpts.position(from.text, byte).line)
+      p.write_number(Texts.line_of(from.text, byte))
       p.write("  ")
       write_statement(&p, from.text, byte)
       var cycles: u64 = 0

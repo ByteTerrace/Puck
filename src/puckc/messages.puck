@@ -150,7 +150,7 @@ positional fn write_member(p: &Excerpts.Page, name: [u8], text: [u8]) {
 }
 
 positional fn write_where(p: &Excerpts.Page, source: [u8], start: u32, end: u32) {
-  let at = Excerpts.position(source, start)
+  let at = Texts.position(source, start)
   p.write("\"line\":")
   p.write_number(at.line)
   p.write(",\"column\":")

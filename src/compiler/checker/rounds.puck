@@ -312,37 +312,32 @@ export positional fn text(c: &Checking.Checking, at: u32, in_all: bool, keeps: b
 // Writes the shortest way from the function [at] back to itself, as `a -> b -> a`.
 positional fn way(c: &Checking.Checking, at: u32) {
   let count = c.functions.count
-  let cycle = (c.functions.get(at) else Checking.Function(outside = "")).cycle
-  // The function from which each was reached, and one more, and the functions in the order in which they were.
-  let before: &[u32] = c.kept.zeros(count)
-  let from = c.args.count
-  c.kept.push(&c.args, at)
-  var next = from
-  while next < c.args.count and (before[at] else 1) == 0 bound nowhere {
-    let one = c.args.get(next) else { break }
-    wrap(next += 1)
+  let cycle = cycle_of(&c, at)
+  let calls = stack(Lists.List(Graphs.Edge))
+  for one in 0..count {
+    if cycle_of(&c, one) != cycle { continue }
     for to in leads(&c, one) {
-      let is_in = (c.functions.get(to) else Checking.Function(outside = "")).cycle == cycle
-      if not is_in or (before[to] else 1) != 0 { continue }
-      before[to] = wrap(one + 1) else { break }
-      c.kept.push(&c.args, to)
+      if cycle_of(&c, to) == cycle { c.kept.push(&calls, Graphs.Edge(from = one, to = to)) }
     }
   }
-  c.args.truncate(from)
-  c.kept.push(&c.args, at)
-  var one = at
-  for _ in 0..count {
-    one = wrap((before[one] else 1) - 1)
-    c.kept.push(&c.args, one)
-    if one == at { break }
+  let from = &c.kept.from
+  let graph = stack(Graphs.Graph)
+  if graph.join(edges = calls.used(), count = count, from = &from) {
+    if let way = graph.way(start = at, goal = at, from = &from) {
+      for k in 0..length(way) {
+        if k != 0 { c.kept.push_all(&c.module.data, " -> ") }
+        let name = (c.functions.get(way[k]) else Checking.Function(outside = "")).name
+        c.kept.push_all(&c.module.data, c.names.text(name))
+      }
+      return
+    }
   }
-  while c.args.count > from bound nowhere {
-    let last = c.args.get(c.args.count - 1) else { break }
-    c.args.count = sat(c.args.count - 1)
-    let name = (c.functions.get(last) else Checking.Function(outside = "")).name
-    c.kept.push_all(&c.module.data, c.names.text(name))
-    if c.args.count > from { c.kept.push_all(&c.module.data, " -> ") }
-  }
+  c.kept.mark_short()
+}
+
+// The number of the cycle on which the function [at] lies, or 0.
+positional fn cycle_of(c: &Checking.Checking, at: u32) -> u32 {
+  return (c.functions.get(at) else Checking.Function(outside = "")).cycle
 }
 
 // ---- The function that begins the counts

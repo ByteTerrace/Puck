@@ -1,6 +1,7 @@
 /// The x86-64 instructions that the compiler uses (Intel SDM Vol. 2): one table that Assembler writes them by, [read]
 /// reads them by and Listing prints them by.
 module Instructions
+import Texts
 import Views
 
 // A line of the table is a name, the operands, the code and the forms, and after `>` what general registers it writes.
@@ -316,20 +317,6 @@ export struct Row {
 export const by_member: u8 = 8
 export const no_extension: u8 = 9
 
-// Column [k] of [line].
-positional fn column(line: [u8], k: u32) -> [u8] {
-  var from: u64 = 0
-  var left = k
-  for i in 0..length(line) {
-    if line[i] == ' ' {
-      if left == 0 { return line[from..i] else "" }
-      sat(left -= 1)
-      from = i + 1
-    }
-  }
-  return if left == 0 then line[from..] else ""
-}
-
 /// Up to sixteen letters as one number, as [Row.name] holds them.
 export positional fn letters(text: [u8]) -> u128 {
   return Views.read_number(text, 0, 16, 0u128)
@@ -381,7 +368,7 @@ positional fn row_at(i: u32) -> Row {
   r.shorter = r.taken_by(true)
   r.sizes = r.sizes_of()
   for k in i..length(lines) {
-    if letters(column(lines[k], 0)) != r.name { break }
+    if letters(Texts.nth_part(lines[k], ' ', 0)) != r.name { break }
     r.last = wrap(k)
   }
   return r
@@ -389,7 +376,7 @@ positional fn row_at(i: u32) -> Row {
 
 // What a line says.
 positional fn row(line: [u8]) -> Row {
-  let name = column(line, 0)
+  let name = Texts.nth_part(line, ' ', 0)
   var r = Row(
     name = letters(name),
     operands = 0,
@@ -415,7 +402,7 @@ positional fn row(line: [u8]) -> Row {
   for i in 0..length(name) {
     if name[i] == '$' { r.members = if (name[i + 1] else ' ') == 'c' then 16 else 8 }
   }
-  let shape = column(line, 1)
+  let shape = Texts.nth_part(line, ' ', 1)
   var place: u32 in 0..=64 = 0
   for i in 0..length(shape) {
     let field = shape[i]
@@ -431,7 +418,7 @@ positional fn row(line: [u8]) -> Row {
     place = min(place + 16, 64)
   }
   var code: u32 = 0
-  let coded = column(line, 2)
+  let coded = Texts.nth_part(line, ' ', 2)
   for i in 0..length(coded) {
     let c = coded[i]
     let next = coded[i + 1] else '0'
@@ -456,7 +443,7 @@ positional fn row(line: [u8]) -> Row {
   r.map = if map == 0 then 0 else if map == 0x0F then 1 else if map == 0x0F38 then 2 else 3
   var writes = false
   for k in 3..5 {
-    let more = column(line, k)
+    let more = Texts.nth_part(line, ' ', k)
     for i in 0..length(more) {
       let c = more[i]
       if c == '>' {
@@ -523,7 +510,7 @@ const members = [
 ]
 
 /// Word number [k] of [text], whose words end with a space.
-export positional fn word(text: [u8], k: u32) -> [u8] { return column(text, k) }
+export positional fn word(text: [u8], k: u32) -> [u8] { return Texts.nth_part(text, ' ', k) }
 
 /// What the member [member] of the family [letter] puts in place of that in its name.
 export positional fn member_name(letter: u8, member: u8) -> [u8] {

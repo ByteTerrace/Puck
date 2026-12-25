@@ -418,7 +418,11 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
         let is_case = (rest[0..8] else "") == "// says "
             and is_upper(rest[8] else 0)
             and Texts.is_digit(c = rest[9] else 0)
-        if is_code or is_case { at = wrap(at + skip_line(rest)) } else { at = sat(at + (if is_doc then 3 else 2)) }
+        if is_code or is_case {
+          at = wrap(u32(at + Texts.end_of_part(rest, '\n')))
+        } else {
+          at = sat(at + (if is_doc then 3 else 2))
+        }
         continue
       }
       at = wrap(at + 1)
@@ -466,11 +470,6 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
 }
 
 positional fn is_upper(b: u8) -> bool { return b >= 'A' and b <= 'Z' }
-
-positional fn skip_line(text: [u8]) -> u32 {
-  for k in 0..length(text) { if text[k] == '\n' { return wrap(u32(k)) } }
-  return wrap(u32(length(text)))
-}
 
 // Where the code in backticks ends that [text] begins with, or `none` where that is not closed.
 positional fn code_end(text: [u8]) -> u32? {
@@ -523,7 +522,7 @@ positional fn place(c: &Check, above: &[bool], beside: &[bool], i: u32, is_besid
   while at < of.end bound nowhere {
     if (text[at..at + 3] else "") == "///" {
       b.more(at, sat(at + 3), "\nfix: //")
-      at = sat(at + skip_line(text[at..] else ""))
+      at = sat(u32(at + Texts.end_of_part(text[at..] else "", '\n')))
     }
     at = wrap(at + 1)
   }
@@ -543,7 +542,7 @@ positional fn place_all(
   var now = Lines()
   while at < length(text) bound nowhere {
     let line = text[at..]
-    let end = wrap(at + skip_line(line))
+    let end = wrap(u32(at + Texts.end_of_part(line, '\n')))
     var comment = nowhere
     for k in at..end {
       if (text[k..k + 2] else "") == "//" {

@@ -3,6 +3,7 @@
 /// It reads instructions and nothing else, so no constant is followed to the instruction that carries it.
 module Held
 import Arenas
+import Bits
 import Growable
 import Indexes
 import Instructions
@@ -10,6 +11,7 @@ import Listing
 import Lists
 import Memory
 import Uses
+import Views
 
 /// A form that is longer than its number needs, by the shape of that or because the function has the number already.
 export enum Case: u8 {
@@ -133,15 +135,9 @@ example {
 
 // The place in [steps] of the instruction that begins at [at], or `none`.
 positional fn step_at(steps: [Instructions.Step], at: i64) -> u64? {
-  var low: u64 = 0
-  var high = length(steps)
-  while low < high bound 64 else { return none } {
-    let middle = low + (high - low) / 2
-    let here = steps[middle].at
-    if here == at { return middle }
-    if here < at { low = middle + 1 } else { high = middle }
-  }
-  return none
+  let place = Views.partition_point(items = steps, before = (it) { it.at < at })
+  let own = steps[place] else { return none }
+  return if own.at == at then place else none
 }
 
 // How many moves of ten bytes load a number that some register holds on every way to the move, by what the instructions
@@ -245,7 +241,7 @@ positional fn count_held(
   // In the width of the operation: a count of bits is 8 bits wide, and a full 64-bit number is itself.
   let bits_counted = counts_bits(op)
   let width = if bits_counted then 1 else if bytes == 8 then 8 else i.size
-  let mask: u64 = if width >= 8 then greatest(u64) else (1u64 << (8 * width)) - 1
+  let mask: u64 = Bits.low_mask(count = 8 * u32(min(width, 8)))
   let value = wrap(u64(i.immediate)) & mask
   let shape = Uses.shape(value = value)
   let row = &found.held[u32(shape)]

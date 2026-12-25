@@ -7,6 +7,7 @@ import Elses
 import Enums
 import Evaluator
 import Gathers
+import Integers
 import Kinds
 import Lanes
 import Leads
@@ -35,15 +36,6 @@ export positional fn moment(name: [u8]) -> Checking.Moment {
       else .between
 }
 
-// Round right to the nearest integer, breaking ties towards an even low bit.
-positional fn rounded(n: u64, by: u32 in 0..=52) -> u64 {
-  if by == 0 { return n }
-  let half = 1u64 << (by - 1)
-  let high = n >> by
-  let rest = n & ((1u64 << by) - 1)
-  return if rest > half or (rest == half and high & 1 != 0) then wrap(high + 1) else high
-}
-
 // AsShown converts via binary64 (53 significant bits), then binary32 (24). Each scale is a power of two,
 // so only the significand rounds. An extra bit on rounding carries into the biased exponent.
 positional fn real(kind: Kinds.Kind, bits: u128) -> u128 {
@@ -52,8 +44,9 @@ positional fn real(kind: Kinds.Kind, bits: u128) -> u128 {
   if n == 0 { return 0 }
   let top: u32 = 63 - min(63, lzcnt(n))
   let first = sat(top - 52)
-  let wide = rounded(n, clamp(first))
-  let digits = if top < 23 then wrap(n << (23 - top)) else rounded(wide, clamp(sat(top - 23 - first)))
+  let wide = Integers.nearest_shift(a = n, b = 1 << first)
+  let digits = if top < 23 then wrap(n << (23 - top))
+      else Integers.nearest_shift(a = wide, b = 1 << min(sat(top - 23 - first), 63))
   let places: u32 = if kind == .unit64 then 62 else 16
   let exponent = u64(126 + top - places) << 23
   let sign: u64 = if signed < 0 then 1u64 << 31 else 0
