@@ -426,10 +426,10 @@ fn @other(%n: u64) -> (u64) effect sim {
 const parts: u32 = 5
 // Where the memories end in one buffer. The first one holds the code on its way through all passes, and the third one
 // what becomes the machine code.
-const passed_end: u64 = 393216
-const chosen_end: u64 = 557056
-const emitted_end: u64 = 851968
-const linked_end: u64 = 950272
+const passed_end: u64 = 458752
+const chosen_end: u64 = 589824
+const emitted_end: u64 = 884736
+const linked_end: u64 = 966656
 const all_bytes: u64 = 1048576
 
 // What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of
