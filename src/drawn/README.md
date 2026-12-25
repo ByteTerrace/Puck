@@ -17,6 +17,7 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type, also in the arms of a `match` or the ways of an `if` with one `else` behind all |
 | `widecmp` | Compare wide numbers with each other and with constants |
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
+| `rows` | Go over views of 0 to 200 elements in larger buffers: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets` |
 
 ## A model that shares a fault with the compiler
 
@@ -120,9 +121,27 @@ the cut too 41 times. `checked` finds the last one 38 times and the first one on
 
 [A case](../../cases/goes-on.puck) keeps the two about loops, which no other one saw.
 
+`rows` finds these in [several turns at once](../compiler/abreast.puck) and in
+[what says that turns are free of each other](../compiler/apart.puck), here in 3,000 programs:
+
+| Planted | Found |
+|---|---|
+| The last whole block of a loop that may leave, or that moves numbers, ends one past the end | 1,076 |
+| That block is left out where one turn is left | 234 |
+| Its lanes that leave are told wrongly | 315 |
+| A move writes before it has read the last block | 316 |
+| Turns that go down have their block one element too low | 253 |
+| The bits of one word in four are not counted | 176 |
+| No turn counts as reading what an earlier one wrote | 293 |
+| The distance between the two is asked one turn too short | 121 |
+
+The last one passed every other trial, and [a case](../../cases/sum-of-the-turn-before.puck) keeps it. A
+view lies between numbers that would change the answer, and in one of four programs at the
+end of its buffer. A read past the end that changes nothing is not seen: no page behind
+the buffer is missing.
+
 In [jumps](../compiler/jumps.puck) `checked` finds a carry that is asked the wrong way round where the
-sum that fits jumps on, 28 times in 3,000 programs. No kind finds a comparison of a `fixed64` with a
-constant at its end that [is taken apart](../compiler/values.puck) as if the type had no ends.
+sum that fits jumps on, 28 times in 3,000 programs.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a
