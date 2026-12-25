@@ -30,12 +30,14 @@ export enum Does: u8 {
   store = 17
   set = 18              // Sets, clears or turns over a flag.
   jump = 19
-  asked = 20            // Goes on at `end` if the answer is no.
-  go = 21               // Goes on at `end`.
-  leave = 22            // Ends the loop,
-  next = 23             // or this turn.
+  call = 20             // One of three functions, which stays a call,
+  look = 21             // or one of three tables: the arms differ in nothing but whom they mean.
+  asked = 22            // Goes on at `end` if the answer is no.
+  go = 23               // Goes on at `end`.
+  leave = 24            // Ends the loop,
+  next = 25             // or this turn.
 }
-const drawn_steps: u32 = 20
+const drawn_steps: u32 = 22
 
 // Where a second number comes from. The first three are the registers.
 export enum From: u8 { a = 0 b = 1 c = 2 given = 3 literal = 4 }
@@ -256,6 +258,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2, last: bool) depth 4 bo
   one.sets = if p.drawn.is_so(20) then p.drawn.below(32) else 31
   one.form = p.drawn.below(5040)
   if one.does == .jump { one.k = p.drawn.below(clamp(p.code.count, 1, 64)) }
+  if one.does == .call or one.does == .look { one.form = one.form % 3 }
   if one.does == .set { one.k = p.drawn.below(3) }
   // The compiler refuses a shift by a constant that is too large also where a condition keeps it from being done,
   // and it follows a constant through a register.
@@ -387,6 +390,18 @@ positional fn write_step(p: &Program, one: Step, own: u32, level: u32) {
       p.body.count(" = ", one.k)
       p.body.put("\n")
     }
+    call {
+      indent(&p, level)
+      p.body.put(name_of(&p, one.to))
+      p.body.count(" = called", form)
+      spell(&p, one, own, "(x = A, y = B, left = 0)\n")
+    }
+    look {
+      indent(&p, level)
+      p.body.put(name_of(&p, one.to))
+      p.body.count(" = table", form)
+      spell(&p, one, own, "[u32(B) & 7]\n")
+    }
     asked, go, leave, next { }
   }
 }
@@ -420,7 +435,7 @@ positional fn write_shift(p: &Program, one: Step, own: u32, level: u32) {
     turn_up { "let V = if C == 0 then A else (A << C) | (A >> (N - C))" }
     turn_down { "let V = if C == 0 then A else (A >> C) | (A << (N - C))" }
     move, sum, difference, sum_with, difference_with, both, either, one_of, carry_up, carry_down, product { "" }
-    load, store, set, jump, asked, go, leave, next { "" }
+    load, store, set, jump, call, look, asked, go, leave, next { "" }
   }
   line(&p, level, one, own, text)
   let out = if one.does == .down_signed then "if C == 0 then F else (wrap(I(A)) >> min(C - 1, N - 1)) & 1 != 0"
@@ -553,6 +568,9 @@ positional fn draw_arms(p: &Program, count: u32) {
   if p.is_worth { for _ in 0..count { p.room.push(&p.worth, p.drawn.below(if count & 1 == 0 then 4 else 25)) } }
 }
 
+// What the table [k] holds.
+positional fn table_at(p: &Program, k: u32, i: u32) -> u32 { return wrap((k * 8 + i + 1) * 0x9E3779B1) & p.most() }
+
 positional fn put_type(p: &Program, before: [u8]) { p.sheet.count(before, p.bits) }
 
 positional fn put_name(p: &Program, before: [u8], name: [u8]) {
@@ -578,6 +596,20 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     p.sheet.put(") -> ")
     p.sheet.put(p.names)
     p.sheet.put(" { return op }\n")
+  }
+  for k in 0..3 {
+    p.sheet.count("fn called", k)
+    put_type(&p, "(x: u")
+    put_type(&p, ", y: u")
+    put_type(&p, ", left: u32) -> u")
+    p.sheet.count(" depth 3 bound 8 {\n  if left != 0 { return called", k)
+    p.sheet.put("(x = x, y = y, left = left / 8) }\n  return ")
+    p.sheet.put(if k == 0 then "x ^ y" else if k == 1 then "x & y" else "x | y")
+    p.sheet.count("\n}\nconst table", k)
+    p.sheet.count(": [u", p.bits)
+    p.sheet.put("] = [")
+    for i in 0..cells { p.sheet.count(if i == 0 then "" else ", ", table_at(&p, k, i)) }
+    p.sheet.put("]\n")
   }
   if p.is_worth {
     p.sheet.put("fn worth(op: ")
@@ -810,6 +842,8 @@ positional fn work(p: &Program, op: u32, given: u32) -> Does {
       store { p.memory[b & 7] = a }
       set { p.is_set[one.form % flags] = if one.k == 2 then not p.is_set[one.form % flags] else one.k == 1 }
       jump { p.at = one.k }
+      call { p.regs[one.to % 3] = if one.form == 0 then a ^ b else if one.form == 1 then a & b else a | b }
+      look { p.regs[one.to % 3] = table_at(&p, one.form, b & 7) }
       asked { if not is_so(&p, one, a, b) { at = one.end } }
       go { at = one.end }
       leave, next { return one.does }
