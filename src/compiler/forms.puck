@@ -394,7 +394,7 @@ const texts: [Named] = [
   ),
   (.absolute, "mov d a; neg d; cmovs d a"),
   (.swap, "mov d a; bswap.s d"),
-  (.count, "lzcnt+.s d !a"),
+  (.count, "lzcnt+.s d a"),
   (.complement, "mov d a; not.s d"),
   (.turn_bits, "mov d a; xor.s d n"),
   (.opposite, "mov d a; neg d"),
