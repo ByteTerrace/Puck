@@ -1026,17 +1026,17 @@ positional fn write_from(
     vector {
       let one = c.entered(Types.Type(form = .plain, kind = is.kind, lanes = 1, low = is.low, high = is.high))
       for k in 0..min(is.lanes, 4) {
-        put(&w, &c, ["at = w.put_front(at, \"", if k == 0 then "[" else ",", "\")\n"])
+        put(&w, &c, ["at = ", led_by(&c, if k == 0 then "[" else ","), "\n"])
         write_from(&w, &c, c.kept.joined([place, ".", "xyzw"[k..k + 1]]), one)
       }
-      put(&w, &c, ["at = w.put_end(at, \"]\")\n"])
+      put(&w, &c, ["at = w.put_close(at, ']')\n"])
     }
     word {
-      put(&w, &c, ["at = w.put(at, match ", place, " {\n"])
+      put(&w, &c, ["at = match ", place, " {\n"])
       for one in c.variants(it) {
-        put(&w, &c, [c.text(one.name), " { ", quoted(&c, named(&c, called(&c, one))), " }\n"])
+        put(&w, &c, [c.text(one.name), " { ", said(&c, named(&c, called(&c, one))), " }\n"])
       }
-      put(&w, &c, ["})\n"])
+      put(&w, &c, ["}\n"])
     }
     flags {
       let n = fresh(&w, &c, "n")
@@ -1045,22 +1045,22 @@ positional fn write_from(
       for k in in_order(&w, &c, all) {
         let one = all[k] else { continue }
         put(&w, &c, ["if ", place, " & .", c.text(one.name), " != ", type_name(&w, &c, it), "(0) {\n"])
-        put(&w, &c, ["at = w.put_front(at, if ", n, " == 0 then \"[\" else \",\")\n", n, " += 1\n"])
-        put(&w, &c, ["at = w.put(at, ", quoted(&c, named(&c, called(&c, one))), ")\n}\n"])
+        put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " += 1\n"])
+        put(&w, &c, ["at = ", said(&c, named(&c, called(&c, one))), "\n}\n"])
       }
-      put(&w, &c, ["at = if ", n, " == 0 then w.put(at, \"[]\") else w.put_end(at, \"]\")\n"])
+      put(&w, &c, ["at = if ", n, " == 0 then ", said(&c, "[]"), " else w.put_close(at, ']')\n"])
     }
     optional {
       let v = fresh(&w, &c, "v")
       put(&w, &c, ["if let ", v, " = ", place, " {\n"])
       write_from(&w, &c, v, inner(&c, it))
-      put(&w, &c, ["} else {\nat = w.put(at, \"null\")\n}\n"])
+      put(&w, &c, ["} else {\nat = ", said(&c, "null"), "\n}\n"])
     }
     perhaps {
       let v = fresh(&w, &c, "v")
       put(&w, &c, ["let ", v, " = ", place, ".of\nif length(", v, ") != 0 {\n"])
       write_from(&w, &c, c.kept.joined([v, "[0]"]), given(&c, it, 0))
-      put(&w, &c, ["} else {\nat = w.put(at, \"null\")\n}\n"])
+      put(&w, &c, ["} else {\nat = ", said(&c, "null"), "\n}\n"])
     }
     variant { write_variant(&w, &c, place, it) }
     text { put(&w, &c, ["at = w.put_text(at, ", if is.form == .view then place else used(&c, place), ")\n"]) }
@@ -1068,6 +1068,21 @@ positional fn write_from(
     map { write_map(&w, &c, place, it) }
     object { put(&w, &c, ["at = ", function(&w, &c, Job(type = it)), "(&w, ", place, ", at)\n"]) }
   }
+}
+
+// The call that writes [piece] at `at`, as one or two words if it is no longer than these.
+positional fn said(c: &Checking.Checking, piece: [u8]) -> [u8] { return piece_of(&c, "w.put", piece) }
+
+// Does that for what goes in front of a member or an element.
+positional fn led_by(c: &Checking.Checking, piece: [u8]) -> [u8] { return piece_of(&c, "w.put_front", piece) }
+
+positional fn piece_of(c: &Checking.Checking, by: [u8], piece: [u8]) -> [u8] {
+  let n = length(piece)
+  if n == 0 or n > 16 { return c.kept.joined([by, "(at, ", quoted(&c, piece), ")"]) }
+  let first = number(&c, ByteBlocks.first_word(piece[0..min(n, 8)]))
+  if n <= 8 { return c.kept.joined([by, "_word(at, ", first, ", ", number(&c, n), ")"]) }
+  let last = number(&c, ByteBlocks.first_word(piece[n - 8..]))
+  return c.kept.joined([by, "_words(at, ", first, ", ", last, ", ", number(&c, n), ")"])
 }
 
 // The elements of the list [place] of the library, which may be a value that lies nowhere.
@@ -1083,11 +1098,11 @@ positional fn write_variant(w: &Work, c: &Checking.Checking, place: [u8], type: 
     if one.type == 0 {
       put(&w, &c, [c.text(one.name), " {\n"])
       if tag == 0 {
-        put(&w, &c, ["at = w.put(at, ", quoted(&c, name), ")\n}\n"])
+        put(&w, &c, ["at = ", said(&c, name), "\n}\n"])
       } else {
         let front = c.kept.joined(["{", named(&c, c.text(tag)), ":"])
-        put(&w, &c, ["at = w.put_front(at, ", quoted(&c, front), ")\nat = w.put(at, ", quoted(&c, name), ")\n"])
-        put(&w, &c, ["at = w.put_end(at, \"}\")\n}\n"])
+        put(&w, &c, ["at = ", led_by(&c, front), "\nat = ", said(&c, name), "\n"])
+        put(&w, &c, ["at = w.put_close(at, '}')\n}\n"])
       }
       continue
     }
@@ -1098,9 +1113,9 @@ positional fn write_variant(w: &Work, c: &Checking.Checking, place: [u8], type: 
       put(&w, &c, ["at = ", own, "(&w, ", v, ", at)\n}\n"])
       continue
     }
-    put(&w, &c, ["at = w.put_front(at, ", quoted(&c, c.kept.joined(["{", name, ":"])), ")\n"])
+    put(&w, &c, ["at = ", led_by(&c, c.kept.joined(["{", name, ":"])), "\n"])
     write_from(&w, &c, v, one.type) else { c.stop(.deep_types, 0) }
-    put(&w, &c, ["at = w.put_end(at, \"}\")\n}\n"])
+    put(&w, &c, ["at = w.put_close(at, '}')\n}\n"])
   }
   put(&w, &c, ["}\n"])
 }
@@ -1134,15 +1149,15 @@ positional fn write_each(w: &Work, c: &Checking.Checking, place: [u8], type: u32
   } else {
     if is_crowd or c.row(of).traits & .in_place == .none {
       put(&w, &c, ["for ", one, " in ", if is.form == .record then used(&c, place) else place, " {\n"])
-      put(&w, &c, ["at = w.put_front(at, if ", n, " == 0 then \"[\" else \",\")\n", n, " = 1\n"])
+      put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " = 1\n"])
       write_from(&w, &c, one, of) else { c.stop(.deep_types, 0) }
     } else {
       put(&w, &c, ["for ", one, " in 0..length(", place, ") {\n"])
-      put(&w, &c, ["at = w.put_front(at, if ", n, " == 0 then \"[\" else \",\")\n", n, " = 1\n"])
+      put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " = 1\n"])
       write_from(&w, &c, c.kept.joined([place, "[", one, "]"]), of) else { c.stop(.deep_types, 0) }
     }
   }
-  put(&w, &c, ["}\nat = if ", n, " == 0 then w.put(at, \"", ends, "\") else w.put_end(at, \"", ends[1..], "\")\n"])
+  put(&w, &c, ["}\nat = if ", n, " == 0 then ", said(&c, ends), " else w.put_close(at, '", ends[1..], "')\n"])
 }
 
 positional fn write_map(w: &Work, c: &Checking.Checking, place: [u8], type: u32) {
@@ -1163,7 +1178,7 @@ positional fn write_map(w: &Work, c: &Checking.Checking, place: [u8], type: u32)
         write_from(&w, &c, c.kept.joined([one, ".value"]), value) else { c.stop(.deep_types, 0) }
         put(&w, &c, ["}\n"])
       }
-      put(&w, &c, ["at = if ", n, " == 0 then w.put(at, \"{}\") else w.put_end(at, \"}\")\n"])
+      put(&w, &c, ["at = if ", n, " == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n"])
       return
     }
     put(&w, &c, ["for ", one, " in ", entries, " {\nat = w.put_name(at, ", n, " == 0, match ", one, ".key {\n"])
@@ -1184,7 +1199,7 @@ positional fn write_map(w: &Work, c: &Checking.Checking, place: [u8], type: u32)
     put(&w, &c, ["at = w.put_key(at, ", n, " == 0, ", one, ".key)\n", n, " = 1\n"])
   }
   write_from(&w, &c, c.kept.joined([one, ".value"]), value) else { c.stop(.deep_types, 0) }
-  put(&w, &c, ["}\nat = if ", n, " == 0 then w.put(at, \"{}\") else w.put_end(at, \"}\")\n"])
+  put(&w, &c, ["}\nat = if ", n, " == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n"])
 }
 
 // Writes the function that writes the struct of [job].
@@ -1200,8 +1215,8 @@ positional fn write_struct(w: &Work, c: &Checking.Checking, job: Job) {
   if job.tag != 0 {
     let front = c.kept.joined(["{", named(&c, c.text(job.tag)), ":"])
     if w.does != .write_canonical {
-      put(&w, &c, ["at = w.put_front(at, ", quoted(&c, front), ")\n"])
-      put(&w, &c, ["at = w.put(at, ", quoted(&c, named(&c, c.text(job.says))), ")\n"])
+      put(&w, &c, ["at = ", led_by(&c, front), "\n"])
+      put(&w, &c, ["at = ", said(&c, named(&c, c.text(job.says))), "\n"])
       is_first = false
     }
   }
@@ -1211,7 +1226,7 @@ positional fn write_struct(w: &Work, c: &Checking.Checking, job: Job) {
     if is_hidden(&c, one) { continue }
     if has_tag and Json.is_name_before(c.text(job.tag), called(&c, one)) {
       put_member(&w, &c, c.text(job.tag), is_first, counts)
-      put(&w, &c, ["at = w.put(at, ", quoted(&c, named(&c, c.text(job.says))), ")\n"])
+      put(&w, &c, ["at = ", said(&c, named(&c, c.text(job.says))), "\n"])
       has_tag = false
       is_first = false
     }
@@ -1230,33 +1245,33 @@ positional fn write_struct(w: &Work, c: &Checking.Checking, job: Job) {
   }
   if has_tag {
     put_member(&w, &c, c.text(job.tag), is_first, counts)
-    put(&w, &c, ["at = w.put(at, ", quoted(&c, named(&c, c.text(job.says))), ")\n"])
+    put(&w, &c, ["at = ", said(&c, named(&c, c.text(job.says))), "\n"])
     is_first = false
   }
   if is_list {
     for one in all {
-      put(&w, &c, ["at = w.put_front(at, \"", if is_first then "[" else ",", "\")\n"])
+      put(&w, &c, ["at = ", led_by(&c, if is_first then "[" else ","), "\n"])
       is_first = false
       write_from(&w, &c, c.kept.joined(["value.", c.text(one.name)]), one.type) else { c.stop(.deep_types, 0) }
     }
   }
   if is_first and counts {
-    put(&w, &c, ["return if n == 0 then w.put(at, \"{}\") else w.put_end(at, \"}\")\n}\n"])
+    put(&w, &c, ["return if n == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n}\n"])
   } else if is_first {
-    put(&w, &c, ["return w.put(at, \"{}\")\n}\n"])
+    put(&w, &c, ["return ", said(&c, "{}"), "\n}\n"])
   } else {
-    put(&w, &c, ["return w.put_end(at, \"", if is_list then "]" else "}", "\")\n}\n"])
+    put(&w, &c, ["return w.put_close(at, '", if is_list then "]" else "}", "')\n}\n"])
   }
 }
 
 // Writes the name of a member, of which `n` says whether it is the first one where that [counts].
 positional fn put_member(w: &Work, c: &Checking.Checking, name: [u8], is_first: bool, counts: bool) {
-  let first = quoted(&c, c.kept.joined(["{", named(&c, name), ":"]))
-  let next = quoted(&c, c.kept.joined([",", named(&c, name), ":"]))
+  let first = led_by(&c, c.kept.joined(["{", named(&c, name), ":"]))
+  let next = led_by(&c, c.kept.joined([",", named(&c, name), ":"]))
   if is_first and counts {
-    put(&w, &c, ["at = w.put_front(at, if n == 0 then ", first, " else ", next, ")\n"])
+    put(&w, &c, ["at = if n == 0 then ", first, " else ", next, "\n"])
   } else {
-    put(&w, &c, ["at = w.put_front(at, ", if is_first then first else next, ")\n"])
+    put(&w, &c, ["at = ", if is_first then first else next, "\n"])
   }
 }
 

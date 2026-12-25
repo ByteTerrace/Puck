@@ -365,18 +365,18 @@ positional fn put(
       end = w.put_name(end, k == 0, name_of(&t, order[k]))
       end = put(&t, order[k], &w, end, &more, left - 1)
     }
-    return w.put_end(end, "}")
+    return w.put_close(end, '}')
   }
   var one = first_of(&t, at)
   var is_first = true
   while one != nowhere bound Views.most {
     end = if is_object then w.put_name(end, is_first, name_of(&t, one))
-        else w.put_front(end, if is_first then "[" else ",")
+        else w.put_front_word(end, if is_first then '[' else ',', 1)
     end = put(&t, one, &w, end, &more, left - 1)
     is_first = false
     one = next(&t, at, one)
   }
-  return w.put_end(end, if is_object then "}" else "]")
+  return w.put_close(end, if is_object then '}' else ']')
 }
 
 struct Tried { arena: Arenas.Arena more: Supplies.Supply tree: Tree }

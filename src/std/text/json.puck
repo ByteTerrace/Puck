@@ -784,6 +784,12 @@ positional fn pass_number(r: &Reader, at: u64) -> u64 {
 
 positional fn past_digits(text: [u8], from: u64) -> u64 where from <= result {
   var at = from
+  while at < length(text) bound Views.most {
+    let eight = text[at..][0..8] else { break }
+    let n = ByteBlocks.place_of(~ByteBlocks.marks_of_digits(load(u64, eight)) & ByteBlocks.eight_times(128))
+    at += n
+    if n < 8 { return at }
+  }
   while at < length(text) and Texts.is_digit(c = text[at]) bound Views.most { at += 1 }
   return at
 }
@@ -1024,10 +1030,47 @@ export positional fn put(w: &Writer, at: u64, piece: [u8]) -> u64 {
   return sat(at + n)
 }
 
+/// Writes the first [n] bytes of [word]. That is what the code for a type does with every piece that it knows, since a
+/// store of eight bytes takes no more than one of a single one.
+export positional fn put_word(w: &Writer, at: u64, word: u64, n: u32 in 1..=8) -> u64 {
+  if let there = &w.to[at..][0..8] {
+    store(u64, there, word)
+    return sat(at + n)
+  }
+  return put(&w, at, first_bytes(word, 0, n, stack([u8; 16])))
+}
+
+/// Writes [n] bytes, which begin with [first] and end with [last].
+export positional fn put_words(w: &Writer, at: u64, first: u64, last: u64, n: u32 in 9..=16) -> u64 {
+  if let there = &w.to[at..][0..16] {
+    store(u64, there, first)
+    store(u64, there[n - 8..], last)
+    return sat(at + n)
+  }
+  return put(&w, at, first_bytes(first, last, n, stack([u8; 16])))
+}
+
+positional fn first_bytes(first: u64, last: u64, n: u32 in 1..=16, to: &[u8; 16]) -> [u8] {
+  if n > 8 { store(u64, to[n - 8..], last) }
+  store(u64, to, first)
+  return to[0..n]
+}
+
 /// Writes what goes in front of a member or an element: a `,` or the `{` or `[` of what it is in, and then [piece], the
 /// name with its quotes and its colon, or nothing.
 export positional fn put_front(w: &Writer, at: u64, piece: [u8]) -> u64 {
   return if w.indent == 0 then put(&w, at, piece) else put_line(&w, at, piece)
+}
+
+/// Does that for a piece of up to eight bytes, as [put_word] has them,
+export positional fn put_front_word(w: &Writer, at: u64, word: u64, n: u32 in 1..=8) -> u64 {
+  return if w.indent == 0 then put_word(&w, at, word, n) else put_line(&w, at, first_bytes(word, 0, n, stack([u8; 16])))
+}
+
+/// and for one of up to sixteen, as [put_words] has them.
+export positional fn put_front_words(w: &Writer, at: u64, first: u64, last: u64, n: u32 in 9..=16) -> u64 {
+  if w.indent == 0 { return put_words(&w, at, first, last, n) }
+  return put_line(&w, at, first_bytes(first, last, n, stack([u8; 16])))
 }
 
 positional fn put_line(w: &Writer, at: u64, piece: [u8]) -> u64 {
@@ -1040,25 +1083,33 @@ positional fn put_line(w: &Writer, at: u64, piece: [u8]) -> u64 {
 
 positional fn new_line(w: &Writer, at: u64) -> u64 {
   var end = put(&w, at, "\n")
-  for _ in 0..min(u64(w.deep) * w.indent, 4096) { end = put(&w, end, " ") }
+  for _ in 0..min(u64(w.deep) * w.indent, 4096) { end = put_word(&w, end, ' ', 1) }
   return end
 }
 
-/// Writes the `}` or the `]` of an object or a list that holds something.
-export positional fn put_end(w: &Writer, at: u64, piece: [u8]) -> u64 {
-  if w.indent == 0 { return put(&w, at, piece) }
+/// Writes [closes], the `}` or the `]` of an object or a list that holds something.
+export positional fn put_close(w: &Writer, at: u64, closes: u8) -> u64 {
+  if w.indent == 0 { return put_word(&w, at, closes, 1) }
   w.deep = sat(w.deep - 1)
-  return put(&w, new_line(&w, at), piece)
+  return put_word(&w, new_line(&w, at), closes, 1)
 }
 
 /// Writes `true` or `false`.
 export positional fn put_truth(w: &Writer, at: u64, is_so: bool) -> u64 {
-  return if is_so then put(&w, at, "true") else put(&w, at, "false")
+  return put_word(&w, at, if is_so then true_word else 'f' | (u64(alse) << 8), if is_so then 4 else 5)
 }
 
 /// Writes the whole number [value].
 export positional fn put_whole(w: &Writer, at: u64, value: T) -> u64 where T in integer {
+  // Most are short, and look the same in the canonical form.
+  if value >= 0 and value < 100000000 { return put_short(&w, at, u32(value)) }
   return put_number(&w, at, Texts.decimal(value, stack([u8; Texts.longest_number])))
+}
+
+positional fn put_short(w: &Writer, at: u64, value: u32 in 0..100000000) -> u64 {
+  let digits = ByteBlocks.digits_of(value)
+  let zeros = min(ByteBlocks.place_of(ByteBlocks.marks_of_some(digits ^ ByteBlocks.eight_times('0'))), 7)
+  return put_word(&w, at, digits >> (8 * zeros), 8 - zeros)
 }
 
 /// Writes the number [value] with as few digits as read back as it.
@@ -1111,6 +1162,47 @@ positional fn without_zeros(of: Decimals.Decimal) -> Same {
 
 /// Writes [text] in quotes, with the escapes that it needs and no others.
 export positional fn put_text(w: &Writer, at: u64, text: [u8]) -> u64 {
+  if length(text) <= 32 {
+    let end = put_short_text(&w, at, text)
+    if end != 0 { return end }
+  }
+  return put_long_text(&w, at, text)
+}
+
+// Writes a text of up to 32 bytes that is plain ASCII without an escape, or returns 0. Two blocks of the same size cover
+// all of it, which overlap in the middle.
+positional fn put_short_text(w: &Writer, at: u64, text: [u8]) -> u64 {
+  let n = length(text)
+  let there = &w.to[at..][0..34] else { return 0 }
+  if n > 32 { return 0 }
+  if n > 16 {
+    let first = text[0..16]
+    let last = text[n - 16..]
+    let stops = positions(for b in first where b == '"' or b == '\\' or b < ' ' or b >= 128)
+        | positions(for b in last where b == '"' or b == '\\' or b < ' ' or b >= 128)
+    if stops != 0 { return 0 }
+    let one = load(u128, first)
+    let other = load(u128, last)
+    store(u128, there[1..], one)
+    store(u128, there[n - 15..], other)
+  } else if n > 8 {
+    let first = load(u64, text)
+    let last = load(u64, text[n - 8..])
+    if stops_in(first) | stops_in(last) != 0 { return 0 }
+    store(u64, there[1..], first)
+    store(u64, there[n - 7..], last)
+  } else {
+    let word = ByteBlocks.first_word(text)
+    // What lies behind the end is no control character.
+    if stops_in(word | (if n == 8 then 0 else ByteBlocks.eight_times(' ') << (8 * n))) != 0 { return 0 }
+    store(u64, there[1..], word)
+  }
+  there[0] = '"'
+  there[n + 1] = '"'
+  return sat(at + n + 2)
+}
+
+positional fn put_long_text(w: &Writer, at: u64, text: [u8]) -> u64 {
   var end = put(&w, at, "\"")
   var from: u64 = 0
   var is_wide = false
@@ -1163,10 +1255,10 @@ example {
   at = w.put_whole(at, 1u32)
   at = w.put_front(at, ",")
   at = w.put_fixed(at, 0.5fixed64)
-  at = w.put_end(at, "]")
+  at = w.put_close(at, ']')
   at = w.put_front(at, ",\"b\":")
   at = w.put_truth(at, true)
-  w.used = w.put_end(at, "}")
+  w.used = w.put_close(at, '}')
   w.written() == "{\n  \"a\": [\n    1,\n    0.5\n  ],\n  \"b\": true\n}"
   let c = stack(Writer(to = stack([u8; 100]), is_canonical = true))
   c.used = c.put_whole(0, 9007199254740992u64)
@@ -1673,9 +1765,9 @@ export positional fn only_tag(r: &Reader, at: u64, name: [u8]) -> u64 {
 
 /// Writes the name [name] of a member and its colon, behind a `{` if it [is_first] and else behind a `,`.
 export positional fn put_name(w: &Writer, at: u64, is_first: bool, name: [u8]) -> u64 {
-  var end = put_front(&w, at, if is_first then "{" else ",")
-  end = put(&w, put_text(&w, end, name), ":")
-  return if w.indent == 0 then end else put(&w, end, " ")
+  var end = put_front_word(&w, at, if is_first then '{' else ',', 1)
+  end = put_word(&w, put_text(&w, end, name), ':', 1)
+  return if w.indent == 0 then end else put_word(&w, end, ' ', 1)
 }
 
 /// Does that for a whole number, whose digits are the name.
