@@ -97,8 +97,8 @@ export flags Traits: u8 {
   ends = 4             /// The [Op.loop] ends by its own condition no later than by its bound.
   variadic = 8         /// The function that [Op.call_pointer] calls takes any number of arguments.
   nonzero = 16         /// [Op.prove] excludes zero too.
-  /// The [Op.load] or [Op.store] is one of those that read or write a struct whole. No other thread has to do with
-  /// these bytes meanwhile, so those that lie beside each other have no order.
+  /// The [Op.load] or [Op.store] is one of those that read or write a struct whole, or a number of 256 bits. No other
+  /// thread has to do with these bytes meanwhile, so those that lie beside each other have no order.
   loose = 32
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.

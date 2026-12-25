@@ -1,0 +1,148 @@
+/// Numbers of 256 bits in rows are compared as two vectors, and how often that holds is added up by the carry. The
+/// answer is that of the words one after the other, from the highest on: also with a sign, where one number stands
+/// still, where a turn writes what it compared, and where something else reads the numbers too.
+module RowsOf256Bits
+import Chance
+
+const size: u32 = 12
+
+struct Told { less: u32 at_most: u64 greater: i64 at_least: u32 same: u32 other: u64 }
+
+fn tell(a: [u256; 12], b: [u256; 12]) -> Told {
+  var t = Told(less = 0, at_most = 0, greater = 0, at_least = 0, same = 0, other = 0)
+  for i in 0..size { if a[i] < b[i] { wrap(t.less += 1) } }
+  for i in 0..size { if a[i] <= b[i] { wrap(t.at_most += 1) } }
+  for i in 0..size { if a[i] > b[i] { wrap(t.greater += 1) } }
+  for i in 0..size { if a[i] >= b[i] { wrap(t.at_least += 1) } }
+  for i in 0..size { if a[i] == b[i] { wrap(t.same += 1) } }
+  for i in 0..size { if a[i] != b[i] { wrap(t.other += 1) } }
+  return t
+}
+fn tell_signed(a: [i256; 12], b: [i256; 12]) -> Told {
+  var t = Told(less = 0, at_most = 0, greater = 0, at_least = 0, same = 0, other = 0)
+  for i in 0..size { if a[i] < b[i] { wrap(t.less += 1) } }
+  for i in 0..size { if a[i] <= b[i] { wrap(t.at_most += 1) } }
+  for i in 0..size { if a[i] > b[i] { wrap(t.greater += 1) } }
+  for i in 0..size { if a[i] >= b[i] { wrap(t.at_least += 1) } }
+  for i in 0..size { if a[i] == b[i] { wrap(t.same += 1) } }
+  for i in 0..size { if a[i] != b[i] { wrap(t.other += 1) } }
+  return t
+}
+
+fn word(x: u256, k: u32 in 0..4) -> u64 { return wrap(u64(x >> (64 * k))) }
+
+// Less than 0 for less, and more for more. `flip` turns the sign.
+fn order(x: u256, y: u256, flip: u64) -> i32 {
+  let (p, q) = (word(x = x, k = 3) ^ flip, word(x = y, k = 3) ^ flip)
+  if p != q { return if p < q then -1 else 1 }
+  for back in 0..3 {
+    let k = 2 - back
+    if word(x = x, k = k) != word(x = y, k = k) {
+      return if word(x = x, k = k) < word(x = y, k = k) then -1 else 1
+    }
+  }
+  return 0
+}
+
+// The first row on its place, sorted by pairs with the second, so that each turn writes what it compared.
+fn put_in_order(a: &[u256; 12], b: &[u256; 12]) {
+  for i in 0..size {
+    if b[i] < a[i] {
+      let kept = a[i]
+      a[i] = b[i]
+      b[i] = kept
+    }
+  }
+}
+fn below(a: [u256; 12], limit: u256) -> u32 {
+  var n: u32 = 0
+  for x in a { if x < limit { wrap(n += 1) } }
+  return n
+}
+fn rises(a: [u256; 12]) -> u32 {
+  var n: u32 = 0
+  for i in 1..size { if a[i - 1] < a[i] { wrap(n += 1) } }
+  return n
+}
+fn place(a: [u256; 12], x: u256) -> u32 {
+  for i in 0..size { if a[i] == x { return i } }
+  return size
+}
+// Writes between the reads of the two numbers.
+fn moved(a: &[u256; 12], b: &[u256; 12]) -> u32 {
+  var n: u32 = 0
+  for i in 0..size {
+    let x = a[i]
+    b[i] = b[i] ^ 1
+    if x < b[i] { wrap(n += 1) }
+    a[i] = x ^ 2
+  }
+  return n
+}
+
+fn least_of(x: u256, y: u256) -> u256 { return if order(x = x, y = y, flip = 0) < 0 then x else y }
+
+// Words that are often the same, and the ends of what they hold.
+fn some(seed: u64, at: u64) -> u256 {
+  var x: u256 = 0
+  for k in 0..4 {
+    let own = Chance.splitmix64(seed = seed, index = wrap(at * 4 + k))
+    let next: u64 = match own >> 61 {
+      0 { own }
+      1 { 0 }
+      2 { greatest(u64) }
+      3 { 1u64 << 63 }
+      4 { (1u64 << 63) - 1 }
+      else { 1 }
+    }
+    x = wrap(x << 64) | next
+  }
+  return x
+}
+
+property(seed: u64) {
+  let a = stack([u256; 12])
+  let b = stack([u256; 12])
+  let p = stack([i256; 12])
+  let q = stack([i256; 12])
+  for i in 0..size {
+    a[i] = some(seed = seed, at = i)
+    b[i] = if (seed >> i) & 3 == 0 then a[i] else some(seed = seed, at = 100 + i)
+    // Half of them differ in the lowest word alone.
+    if i & 1 == 1 { b[i] = a[i] ^ (b[i] & 3) }
+    p[i] = wrap(i256(a[i]))
+    q[i] = wrap(i256(b[i]))
+  }
+  let sign = 1u64 << 63
+  let t = tell(a = a, b = b)
+  t.less == count(for i in 0..size where order(x = a[i], y = b[i], flip = 0) < 0)
+  t.at_most == count(for i in 0..size where order(x = a[i], y = b[i], flip = 0) <= 0)
+  t.greater == count(for i in 0..size where order(x = a[i], y = b[i], flip = 0) > 0)
+  t.at_least == count(for i in 0..size where order(x = a[i], y = b[i], flip = 0) >= 0)
+  t.same == count(for i in 0..size where order(x = a[i], y = b[i], flip = 0) == 0)
+  t.other == count(for i in 0..size where order(x = a[i], y = b[i], flip = 0) != 0)
+  let s = tell_signed(a = p, b = q)
+  s.less == count(for i in 0..size where order(x = a[i], y = b[i], flip = sign) < 0)
+  s.at_most == count(for i in 0..size where order(x = a[i], y = b[i], flip = sign) <= 0)
+  s.greater == count(for i in 0..size where order(x = a[i], y = b[i], flip = sign) > 0)
+  s.at_least == count(for i in 0..size where order(x = a[i], y = b[i], flip = sign) >= 0)
+  s.same == t.same
+  s.other == t.other
+  below(a = a, limit = b[3]) == count(for i in 0..size where order(x = a[i], y = b[3], flip = 0) < 0)
+  rises(a = a) == count(for i in 1..size where order(x = a[i - 1], y = a[i], flip = 0) < 0)
+  place(a = a, x = b[7]) == (first(for i in 0..size where order(x = a[i], y = b[7], flip = 0) == 0) else size)
+  let x = stack([u256; 12])
+  let y = stack([u256; 12])
+  for i in 0..size {
+    x[i] = a[i]
+    y[i] = b[i]
+  }
+  moved(a = &x, b = &y) == count(for i in 0..size where order(x = a[i], y = b[i] ^ 1, flip = 0) < 0)
+  all(for i in 0..size { x[i] == a[i] ^ 2 and y[i] == b[i] ^ 1 })
+  for i in 0..size {
+    x[i] = a[i]
+    y[i] = b[i]
+  }
+  put_in_order(a = &x, b = &y)
+  all(for i in 0..size { x[i] == least_of(x = a[i], y = b[i]) and y[i] == a[i] ^ b[i] ^ x[i] })
+}

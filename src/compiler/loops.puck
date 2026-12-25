@@ -379,15 +379,17 @@ positional fn is_alike(c: &Edited.Code, a: u32, b: u32, pairs: [Pair], deep: u32
 }
 
 // What a turn of the loop with the body [region] costs, or `none` for one that is not repeated. The machine code widens
-// whole numbers and adds to addresses for nothing.
+// whole numbers and adds to addresses for nothing. A vector counts by its lanes, for [Abreast] takes as many blocks in a
+// turn as are worth it, but as one where [FourWords] has it stand for a number.
 positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
+  let has_marks = any(for at in c.order(region) { c.step(at).op == .lanes_marks })
   var cost: u32 = 0
   for at in c.order(region) {
     let op = c.step(at).op
     if op == .loop or op == .call or op == .call_pointer or op == .split or op == .stack { return none }
     let widens = op == .convert and is_whole(c.type(c.result(at)).kind) and is_whole(c.type(c.read_at(at, 0)).kind)
     let own = if op == .branch then 1 else if widens or op == .offset or op == .index then 0 else c.cost(at)
-    wrap(cost += own)
+    wrap(cost += if has_marks then min(own, 1) else own)
   }
   return min(cost, most_with_lookup + 1)
 }

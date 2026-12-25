@@ -33,22 +33,22 @@ positional fn asks(r: &Revisions.Revision, o: Operations.Operation, value: i32) 
 }
 
 // What gives `o`, a sum or a difference of a word and the truth value `value`, where that is what the comparison `by` says
-// and stands in the carry: the same with that flag in the place of the value, or `none`.
+// or the carry of the long sum `by`, and stands in the carry: the same with that flag in the place of the value, or `none`.
 positional fn counting(
   r: &Revisions.Revision,
   by: Operations.Operation,
   o: Operations.Operation,
   value: i32,
 ) -> Operations.Operation? {
+  let is_sum = by.code == .carry and by.kind == .u64 and by.op != .multiply
   let kind = Operations.compares(by)
-  if by.code != .compare
-      or by.traits & (.tests | .bit) != .none
-      or (by.op != .less and by.op != .at_least)
-      or kind == .float32
-      or Revisions.is_pair(kind)
-      or Revisions.is_signed(kind) {
-    return none
-  }
+  let is_order = by.code == .compare
+      and by.traits & (.tests | .bit) == .none
+      and (by.op == .less or by.op == .at_least)
+      and kind != .float32
+      and not Revisions.is_pair(kind)
+      and not Revisions.is_signed(kind)
+  if not is_sum and not is_order { return none }
   if o.code != .arithmetic
       or (o.op != .add and o.op != .subtract)
       or o.mode == .saturate
@@ -64,7 +64,7 @@ positional fn counting(
   if other.value == value or other.value < 0 { return none }
   // The carry is set where the comparison says less. Where it says the opposite, 1 is added in any case and the carry
   // taken away from that, or the other way round.
-  let turned = by.op == .at_least
+  let turned = is_order and by.op == .at_least
   let all: u64 = if o.kind == .u32 then greatest(u32) else greatest(u64)
   var made = r.with(o, [other, Revisions.number(if turned then all else 0), Revisions.number(0)])
   made.code = .carry
