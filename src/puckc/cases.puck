@@ -207,7 +207,7 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
 export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool, told: &Tried.Told) -> bool {
   if not Shelves.check_here(&m, &s, alone) { return false }
   let is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
-  if not is_wrong { let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes) }
+  if not is_wrong and Runs.host(to = &s.host, stack = Shell.stack_bytes) and m.lessens { Runs.lessen(to = &s.host) }
   if not alone and not is_wrong { Shelves.hold(&m, &s) }
   for k in s.order.used() {
     let part = s.parts.get(k) else { continue }

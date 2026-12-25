@@ -510,10 +510,25 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions"
+    "puckc prices [--keep] [--by <percent>]    Print estimated usual and longest Steam Deck times for standard functions"
   ),
-  ("prices", true, "                                          and world ticks, and compare with spec/prices.txt."),
+  (
+    "prices",
+    true,
+    "                                          and world ticks, and which lines rose or fell by more than so many percent (1)"
+  ),
+  (
+    "prices",
+    true,
+    "                                          of spec/prices.txt, the most first, with how many they are."
+  ),
   ("prices", true, "                                          --keep updates spec/prices.txt."),
+  ("prices", true, "puckc prices --between <board> <board> [--by <percent>]"),
+  (
+    "prices",
+    true,
+    "                                          Say the same of two such files, the older one first, and price nothing."
+  ),
   ("prices", true, "puckc prices --weave [--upper] [<Module>...]"),
   (
     "prices",

@@ -1,0 +1,181 @@
+// Memory that ends in a call, or behind a mark that was made before one, and reads that are right beside that: of what
+// was there before the mark, of what was put there since, and of the other one of two structs.
+module KeptMarks
+import Arenas
+import Lists
+
+struct Desk { a: Arenas.Arena b: Arenas.Arena text: [u8] other: [u8] row: [[u8]; 3] }
+
+positional fn fill(d: &Desk, with: u8) {
+  d.text = ""
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = with
+  d.text = new
+}
+positional fn copy(d: &Desk) { d.other = d.text }
+positional fn read_after(d: &Desk, mark: u64) -> u8 {
+  d.a.reset(mark)
+  return d.text[0] else 0
+}
+
+// The mark is made behind the call, also where another function resets to it and reads, or copies the view after it.
+export positional fn mark_behind(d: &Desk) -> u8 {
+  fill(&d, 3)
+  let mark = d.a.mark()
+  copy(&d)
+  d.a.reset(mark)
+  return max(d.other[0] else 0, read_after(&d, mark))
+}
+
+// The reset stands before the call, in each turn of a loop.
+export positional fn reset_before(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  var last: u8 = 0
+  for k in 0u8..4 {
+    d.a.reset(mark)
+    fill(&d, k)
+    last = d.text[0] else 9
+  }
+  return last
+}
+
+// The member is written again before the read, by the function or by one that it calls.
+export positional fn written_again(d: &Desk, text: [u8]) -> u8 {
+  let mark = d.a.mark()
+  fill(&d, 3)
+  d.a.reset(mark)
+  d.text = text
+  let one = d.text[0] else 0
+  d.a.reset(mark)
+  fill(&d, 4)
+  return max(one, d.text[0] else 0)
+}
+
+// The outer one of two marks still holds what was taken before the inner one.
+positional fn fill_other(d: &Desk) { d.other = room([u8; 4], &d.a.source) else { return } }
+export positional fn outer(d: &Desk) -> u8 {
+  fill(&d, 5)
+  let mark = d.a.mark()
+  fill_other(&d)
+  d.a.reset(mark)
+  return d.text[0] else 0
+}
+
+example {
+  let d = stack(Desk)
+  d.a.over(stack([u8; 256]))
+  mark_behind(&d) == 3
+  reset_before(&d) == 3
+  written_again(&d, "abc") == 'a'
+  outer(&d) == 5
+}
+
+// A function says by its result whether it took memory, and who calls it reads the member on both ways.
+positional fn fits(d: &Desk) -> bool {
+  d.text = ""
+  let new = room([u8; 4], &d.a.source) else { return false }
+  new[0] = 6
+  d.text = new
+  return true
+}
+export positional fn by_the_result(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  if fits(&d) { return d.text[0] else 0 }
+  d.a.reset(mark)
+  return d.text[0] else 1
+}
+
+// Of two structs the one whose memory ends is not the one that is read: the same is asked of the number.
+export positional fn other_struct(d: &Desk, e: &Desk) -> u8 {
+  fill(&d, 7)
+  let first = d.text
+  for k in 0..3u32 {
+    let one = if k == 0 then &d else &e
+    if k > 0 {
+      one.a.reset(0)
+      fill(&one, 8)
+    }
+  }
+  return first[0] else 0
+}
+
+// A row takes memory, one element is written, and the memory ends: on either way that element is what was put there.
+export positional fn beside_the_row(d: &Desk, i: u32 in 0..3, c: bool, text: [u8]) -> u8 {
+  d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
+  if c {
+    d.row[1] = text
+    d.a.reset(0)
+  } else {
+    d.a.reset(0)
+    d.row[1] = text
+  }
+  return d.row[1][0] else 0
+}
+
+example {
+  let d = stack(Desk)
+  let e = stack(Desk)
+  d.a.over(stack([u8; 256]))
+  e.a.over(stack([u8; 256]))
+  by_the_result(&d) == 6
+  other_struct(&d, &e) == 7
+  beside_the_row(&d, 1, true, "abc") == 'a'
+  beside_the_row(&d, 2, false, "abc") == 'a'
+}
+
+struct Source { text: [u8] = "" count: u32 = 0 }
+struct Session { all: Lists.List(Source) turn: u32 = 0 }
+
+// An element is changed for a while and then put back, beside a push that may have moved the list.
+positional fn with(s: &Session, at: u32, text: [u8]) {
+  let was = s.all.get(at) else { return }
+  if let one = &s.all.used()[at] { one.text = text }
+  s.turn = wrap(s.turn + 1)
+  let _ = s.all.push(Source())
+  let _ = s.all.set(index = at, item = was)
+}
+export positional fn put_back(s: &Session, b: &Arenas.Arena) -> u8 {
+  let new = room([u8; 4], &b.source) else { return 0 }
+  with(&s, 0, new)
+  b.reset(0)
+  let one = s.all.get(0) else Source()
+  return one.text[0] else 0
+}
+
+example {
+  let s = stack(Session(all = Lists.List(memory = stack([Source; 4]))))
+  let b = stack(Arenas.Arena)
+  b.over(stack([u8; 64]))
+  s.all.push(Source(text = "abc")) and s.all.push(Source())
+  put_back(&s, &b) == 'a'
+}
+
+struct Hall { desks: [Desk; 3] }
+
+// A function fills one desk of a row by a number that it does not know, and the memory of another desk ends.
+positional fn fill_one(h: &Hall, at: u32 in 0..3) { fill(&h.desks[at], 5) }
+export positional fn other_desk(h: &Hall) -> u8 {
+  fill_one(&h, 1)
+  h.desks[0].a.reset(0)
+  return h.desks[1].text[0] else 0
+}
+
+// Each desk in turn has a mark, is filled, read and emptied.
+positional fn in_turn(all: &[Desk]) -> u32 {
+  var sum: u32 = 0
+  for k in 0..length(all) {
+    let mark = all[k].a.mark()
+    fill(&all[k], 2)
+    sum = wrap(sum + (all[k].text[0] else 0))
+    all[k].a.reset(mark)
+    all[k].text = ""
+  }
+  return sum
+}
+
+example {
+  let h = stack(Hall)
+  for k in 0..3 { h.desks[k].a.over(stack([u8; 64])) }
+  other_desk(&h) == 5
+  in_turn(&h.desks) == 6
+}
