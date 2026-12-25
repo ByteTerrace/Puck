@@ -914,6 +914,9 @@ export fn words_of(state: &Connected, words: &Typings.Words) {
   words.caret = u8(min(k.caret, count))
 }
 
+/// Forgets what was typed, where nobody wrote.
+export fn forget_words(state: &Connected) { state.keys.typed = 0 }
+
 /// Ends a turn of [player] at [now]: whoever asks next gets what happens from here on.
 export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
   let slot = &state.entries[player]

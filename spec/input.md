@@ -359,7 +359,7 @@ Only recordings admit other seat types (`NOD03`).
 | [`Gamepads.Gamepad`](../src/std/hands/gamepads.puck) | A pad, whatever the player holds. For the first player the arrows and WASD are the left stick, the space bar, Enter, E and Q the buttons south, east, north and west, both Shift keys the shoulders, Z and C the triggers, Backspace and Escape the small buttons; a finger, or the mouse, is a stick around the place where it went down, a short tap is south and a second finger east. |
 | [`Desks.Desk`](../src/std/hands/desks.puck) | Everything at hand as it is: keys, mouse, pad, fingers and pens, motion, the last eight presses with their time in the tick, a new letter of the layout, and which device the player took up. A finger still is a stick of its pad. |
 | [`Bindings.Given`](../src/std/hands/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. The recording has no key that somebody typed. |
-| [`Typings.Words`](../src/std/hands/typings.puck) | What the first player writes, as text, and what an input method has not decided yet. No player sits there. |
+| [`Typings.Words`](../src/std/hands/typings.puck) | What the first player writes, as text, and what an input method has not decided yet, as long as the world is `writing` (§8). No player sits there. |
 | [`Mails.Box`](../src/std/mails.puck) | The letters that came (§9). No player sits there. |
 
 The first three can also be `[T?; n]`, with one place for each of n players. A place without a player, or whose player has

@@ -99,6 +99,8 @@ export fn commands(
   var count: u32 = 0
   let has_first = players.places[0].mark != 0 and players.places[0].world == world
   let moves = says(p = &p, state = state, name = "motion")
+  let writing = exported(p = &p, state = state, name = "writing")
+  let writes = length(writing) == size(Typings.Writing) and Typings.Writing(address(writing)).on
   let table = exported(p = &p, state = state, name = "commands")
   let rows = length(table) / size(Bindings.Bind)
   let binds = view_from_pointer(
@@ -117,7 +119,12 @@ export fn commands(
       if length(mail) == bytes { Views.copy(to = to, from = mail) }
       is_told = length(mail) == bytes
     } else if seat.record == words[..] {
-      if has_first { devices.words_of(words = &Typings.Words(address(to))) }
+      // What somebody types while no text is asked for is keys and nothing else, on every system.
+      if has_first and writes {
+        devices.words_of(words = &Typings.Words(address(to)))
+      } else if has_first {
+        devices.forget_words()
+      }
       is_told = not Views.is_zero(of = to)
     } else {
       let of = if seat.record == pad[..] then size(Gamepads.Gamepad)
