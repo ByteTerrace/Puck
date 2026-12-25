@@ -2695,12 +2695,12 @@ positional fn check_world(s: &Session, at: u32) -> bool {
 }
 
 // Tells the first instance that brings along a raw module: a world can use none, and a node those that the module of its
-// first instance allows. [names] are the parts that the numbers of [Worlds.Work.known] stand for.
+// `entry` allows. [names] are the parts that the numbers of [Worlds.Work.known] stand for.
 positional fn permit(s: &Session, w: &Worlds.Work, names: [u32]) {
   let all = w.world.instances.used()
   let is_node = w.tree.kind(w.at) == .Node
-  let first = all[0] else { return }
-  let entry = if is_node then (names[first.module] else nowhere) else nowhere
+  let entry = if is_node then (names[w.entry_of()] else nowhere) else nowhere
+  if is_node and entry == nowhere { return }
   let reached = stack(Lists.List(u32))
   for i in all {
     let from = reached.count
