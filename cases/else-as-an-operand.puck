@@ -1,0 +1,87 @@
+// A value with an `else` stands as an operand, or goes to a name without a type. Its type is that of what it is worked
+// out from: not that of what a choice in it asks, or of what a call in it takes.
+module ElseAsAnOperand
+fn far(from: i8) -> u32 { return if from > 0 then 4000000000 else 7 }
+fn picked(at: u32, x: i8) -> i8 { return if at > 3 then x else 1 }
+
+// The value of a sum in an `i8`, or [other].
+fn kept(all: i32, other: i8) -> i8 { return if all >= -128 and all <= 127 then i8(all) else other }
+
+// In a loop, whose counter is of another type.
+fn turned(x: i8, y: i8) -> i8 {
+  var z = x
+  for i: u32 in 0..3 { z = z ^ (x + (if i != 0 then x else y) else y) }
+  return z
+}
+property(x: i8, y: i8) {
+  let first = kept(all = i32(x) + y, other = y)
+  let other = kept(all = i32(x) + x, other = y)
+  turned(x = x, y = y) == x ^ first ^ other ^ other
+}
+
+// Each operation, with a choice on either side, and an operator in front.
+fn added(x: i8, y: i8, at: u32) -> i8 { return x ^ (x + (if at > 3 then x else y) else 3) }
+fn less(x: i8, y: i8, at: u32) -> i8 { return x | ((if at > 3 then x else y) - y else 3) }
+fn times(x: i8, y: i8, at: u32) -> i8 { return x & ((if at > 3 then x else y) * x else 3) }
+fn parted(x: i8, y: i8, at: u32) -> i8 { return ~(x / (if at > 3 then x else y) else 3) }
+fn below(x: i8, y: i8, at: u32) -> bool { return (x + (if at > 3 then x else y) else 3) < y }
+property(x: i8, y: i8, at: u32 in 0..8) {
+  let c = if at > 3 then x else y
+  added(x = x, y = y, at = at) == x ^ kept(all = i32(x) + c, other = 3)
+  less(x = x, y = y, at = at) == x | kept(all = i32(c) - y, other = 3)
+  times(x = x, y = y, at = at) == x & kept(all = i32(c) * x, other = 3)
+  parted(x = x, y = y, at = at) == ~(if c == 0 then 3 else kept(all = i32(x) / c, other = 3))
+  below(x = x, y = y, at = at) == (kept(all = i32(x) + c, other = 3) < y)
+}
+
+// What gives a number of the type of what it takes.
+fn opposite(x: i8) -> i8 { return x ^ (-x else 3) }
+fn size(x: i8, y: i8) -> i8 { return x ^ (abs(x - y) else 3) }
+fn greater(x: i8, y: i8) -> i8 { return x ^ (max(x + y, y) else 3) }
+fn matched(x: i8, y: i8, at: u32) -> i8 { return x ^ (x + (match at { 0 { x } else { y } }) else 3) }
+fn called(x: i8, y: i8, at: u32) -> i8 { return x ^ (x + picked(at = at, x = y) else 3) }
+property(x: i8, y: i8, at: u32 in 0..8) {
+  opposite(x = x) == x ^ kept(all = -i32(x), other = 3)
+  size(x = x, y = y) == x ^ kept(all = abs(i32(x) - y), other = 3)
+  greater(x = x, y = y) == x ^ kept(all = max(i32(x) + y, i32(y)), other = 3)
+  matched(x = x, y = y, at = at) == x ^ kept(all = i32(x) + (if at == 0 then x else y), other = 3)
+  called(x = x, y = y, at = at) == x ^ kept(all = i32(x) + (if at > 3 then y else 1), other = 3)
+}
+
+// Inside of what works in the type of its operands the `else` is for the operands too.
+fn mixed(x: i8, y: i8) -> i8 { return (x + y) ^ y else 3 }
+fn moved(x: i8, y: i8) -> i8 { return (x * y) << 1 else 3 }
+fn others(x: i8, y: i8) -> i8 { return ~(x / y) else 3 }
+fn sized(x: i8, y: i8) -> i8 { return abs(x) ^ y else 3 }
+property(x: i8, y: i8) {
+  let sum = i32(x) + y
+  mixed(x = x, y = y) == (if sum >= -128 and sum <= 127 then kept(all = sum, other = 0) ^ y else 3)
+  let product = i32(x) * y
+  moved(x = x, y = y) == (if product >= -128 and product <= 127 then wrap(kept(all = product, other = 0) * 2) else 3)
+  let part = if y == 0 then 128 else i32(x) / y
+  others(x = x, y = y) == (if part == 128 then 3 else ~kept(all = part, other = 0))
+  sized(x = x, y = y) == (if x == -128 then 3 else kept(all = abs(i32(x)), other = 0) ^ y)
+}
+
+// The wider of two types, and the longest ones.
+fn wider(x: i8, y: i16) -> i16 { return y ^ (x + y else 3) }
+fn long(x: i128, y: i128, at: u32) -> i128 { return x ^ (x * (if at > 3 then x else y) else y) }
+fn longest(x: u256, y: u256) -> u256 { return x ^ (x + y else y) }
+property(x: i8, y: i16, a: i128, b: i128, at: u32 in 0..8) {
+  let sum = i32(x) + y
+  wider(x = x, y = y) == y ^ (if sum >= -32768 and sum <= 32767 then i16(sum) else 3)
+  let all = i256(a) * (if at > 3 then a else b)
+  long(x = a, y = b, at = at) == a ^ (if all >= least(i128) and all <= greatest(i128) then i128(all) else b)
+}
+fn distance(x: i256) -> i256 { return x ^ (abs(x) else 3) }
+property(x: i256) { distance(x = x) == x ^ (if x == least(i256) then 3 else abs(x)) }
+property(x: u256, y: u256) {
+  let low = wrap(x + y)
+  longest(x = x, y = y) == x ^ (if low < x then y else low)
+}
+
+// A name without a type has that of what the call gives.
+example {
+  let q = far(from = 1) + 1 else 0
+  q == 4000000001
+}

@@ -1,0 +1,87 @@
+/// An arm of a `match` that is a value ends with a value, or with another `match` or an `if` whose arms do.
+module MatchesInArms
+
+enum Kind { a b(u32) c }
+struct Box { n: u32 = 0 }
+
+// To any depth, with statements in front of the choice and arms that leave.
+fn deep(kind: Kind, n: u32) -> u32 {
+  return match n >> 30 {
+    0 { match kind { a { 1 } b(k) { k } else { if n > 3 then 3 else 4 } } }
+    1 { if n & 1 == 0 { 5 } else if n & 2 == 0 { match kind { a { 6 } else { 7 } } } else { 8 } }
+    else {
+      let m = n & 3
+      match m {
+        0 { return 9 }
+        1..=2 { m + 10 }
+        3 {
+          match kind {
+            c { 13 }
+            else {
+              let k = m * 5
+              k - 1
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// In the middle of an expression, in one that says no type, as a place and as what is handed over.
+fn middle(kind: Kind, n: u32) -> u32 {
+  return n / 2 + (match n & 1 { 0 { match kind { a { 1 } b(k) { k & 7 } c { 3 } } } 1 { 4 } })
+}
+fn untyped(kind: Kind, n: u32) -> u64 {
+  let one = match kind { a { match n { 0 { 5u64 } else { 6 } } } else { if n == 0 { 7 } else { 8 } } }
+  return one
+}
+fn put(to: &Box) { to.n = 7 }
+fn lent(kind: Kind, a: &Box, b: &Box, n: u32) {
+  put(to = match kind { a { match n { 0 { &a } else { &b } } } else { &b } })
+}
+fn perhaps(kind: Kind, n: u32) -> u32? {
+  return match kind { a { match n { 0 { none } else { n } } } else { none } }
+}
+
+// In a loop, whose turn an inner arm ends.
+fn turns(kind: Kind) -> u32 {
+  var sum: u32 = 0
+  for i in 0..8u32 {
+    let one = match i & 3 {
+      0 { match kind { a { continue } else { 1 } } }
+      1, 2 { i }
+      else { if i > 6 { break } else { 2 } }
+    }
+    sum = min(sum + one, 100)
+  }
+  return sum
+}
+
+example {
+  deep(kind = .b(70), n = 0) == 70
+  deep(kind = .c, n = 9) == 3
+  deep(kind = .c, n = 0x40000000) == 5
+  deep(kind = .c, n = 0x40000001) == 7
+  deep(kind = .c, n = 0x40000003) == 8
+  deep(kind = .c, n = 0x80000000) == 9
+  deep(kind = .c, n = 0x80000002) == 12
+  deep(kind = .c, n = 0x80000003) == 13
+  deep(kind = .a, n = 0xC0000003) == 14
+  middle(kind = .b(6), n = 6) == 9
+  middle(kind = .a, n = 7) == 7
+  untyped(kind = .a, n = 0) == 5
+  untyped(kind = .c, n = 1) == 8
+  perhaps(kind = .a, n = 3) == 3
+  perhaps(kind = .a, n = 0) == none
+  perhaps(kind = .c, n = 3) == none
+  turns(kind = .a) == 16
+  turns(kind = .c) == 18
+}
+
+example {
+  let a = stack(Box)
+  let b = stack(Box)
+  lent(kind = .a, a = &a, b = &b, n = 0)
+  a.n == 7 and b.n == 0
+}

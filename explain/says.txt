@@ -6,11 +6,10 @@ A005 `break` and `continue` are allowed only inside a loop.
 A006 A statement after `return`, `break` or `continue` on every path can never run.
 A007 A function with a return type must return a value on every path, and a graphics stage must return its output.
 A008 A binding requires a type or an initial value.
-A010.variant A `match` over an enum has an arm for every variant, or an `else` for many.
+A010.variant A `match` over an enum has an arm for every variant, or an `else` for the rest.
 A010.number A `match` over a number has an arm for every number that can come there, or an `else` for the rest.
 A011 The `else` block of a fallible binding must exit on every path with `return`, `break`, or `continue`.
 A012.idle An `else` in a `match` takes something: a variant or a number that no arm names and that can come there.
-A012.few An `else` over an enum takes at least five variants. Fewer are named, so that the checker tells of a variant that is added later.
 A012.last An `else` is the last arm of a `match`.
 A013 A local that a script reads after a `wait` is saved until then, so it declares its type, as a state field does.
 A014 No two arms of a `match` take the same number.
