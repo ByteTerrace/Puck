@@ -289,7 +289,7 @@ struct Notes {
   used: Lists.List(u32)  // and the last of these in which each value was used.
   names: &[u32]          // What the source calls each value, or 0.
   asked: Lists.List(u32)  // The truth values that were asked, each once,
-  elements: Lists.List(u32)  // and the addresses of elements.
+  elements: Lists.List(Element)  // and the addresses of elements.
 }
 
 /// Notes where the addresses go in the code of the function [Checking.Checking.function].
@@ -723,14 +723,41 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
 // Notes that the step [at], which gives the address of an element, gives the one that a step before it does.
 positional fn alike_element(c: &Checking.Checking, n: &Notes, at: u32) {
   let own = c.draft.code.result(at)
+  let like = like_of(&c, own) else { return }
   for one in n.elements.used() {
-    let is_same = is_same_value(&c, one, own) else false
+    if one.like != like { continue }
+    let is_same = is_same_value(&c, one.value, own) else false
     if is_same {
-      tell(&c, .alike, one, own, 0)
+      tell(&c, .alike, one.value, own, 0)
       return
     }
   }
-  if n.elements.count < most_asked { c.draft.code.room.push(&n.elements, own) }
+  c.draft.code.room.push(&n.elements, Element(value = own, like = like))
+}
+
+// The address of an element, and a hash of what makes it ([like_of]).
+struct Element { value: u32 like: u64 }
+
+// A hash that is the same for two values if [is_same_value] says that they are one. It looks at each step once.
+positional fn like_of(c: &Checking.Checking, value: u32) -> u64 depth 8 bound 256 {
+  let code = &c.draft.code
+  let maker = code.maker(value)
+  if maker == nowhere { return hash(value) }
+  let own = code.step(maker)
+  if own.op == .constant { return hash(u8(own.op)) }
+  if not is_plain(own) { return hash(value) }
+  var all = hash(own.number, u8(own.op))
+  for nth in 0..min(own.operands.count, 2) { all = hash(like_of(&c, code.read_at(maker, nth)) else 1, all) }
+  return all
+}
+
+// Whether the step [own] gives the same whenever it reads the same, as far as [is_same_value] follows such.
+positional fn is_plain(own: Pir.Step) -> bool {
+  let is_one = own.op == .index
+      or own.op == .convert
+      or own.op == .prove
+      or (own.op == .offset and own.extra.count == 0)
+  return is_one and own.operands.count <= 2
 }
 
 // Whether the values [a] and [b] are one number or address, whatever the code read before: the same steps make them of
@@ -748,11 +775,7 @@ positional fn is_same_value(c: &Checking.Checking, a: u32, b: u32) -> bool depth
     let range = c.draft.known(a)[0].range
     return range.low == range.high and range == c.draft.known(b)[0].range
   }
-  let is_plain = x.op == .index
-      or x.op == .convert
-      or x.op == .prove
-      or (x.op == .offset and x.extra.count + y.extra.count == 0)
-  if not is_plain or x.operands.count != y.operands.count or x.operands.count > 2 { return false }
+  if not is_plain(x) or not is_plain(y) or x.operands.count != y.operands.count { return false }
   for nth in 0..x.operands.count {
     if not (is_same_value(&c, code.read_at(one, nth), code.read_at(two, nth)) else false) { return false }
   }
