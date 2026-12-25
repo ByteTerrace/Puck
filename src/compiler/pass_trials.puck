@@ -787,6 +787,15 @@ example {
   )
 }
 
+// One more where a number is less than another is the carry of their comparison: `cmp rdi, rsi`, `mov rax, rdx`,
+// `adc rax, 0` and `ret`.
+example {
+  has_code(
+    "module m\n\nfn @counted(%x: u64, %y: u64, %n: u64) -> (u64) effect pure {\n  %is_less = lt %x, %y\n  %one = const u64 1\n  %zero = const u64 0\n  %more = select %is_less, %one, %zero\n  %sum = add.wrap %n, %more\n  return %sum\n}\n",
+    [0x48, 0x3B, 0xFE, 0x48, 0x8B, 0xC2, 0x48, 0x83, 0xD0, 0x00, 0xC3],
+  )
+}
+
 // A bit that two operations read goes into both. This is `(x & ((1 << n) - 1)) | (1 << n)`: `bzhi rax, rdi, rsi`,
 // `bts rax, rsi` and `ret`.
 const end_marked: [u8] = [0xC4, 0xE2, 0xC8, 0xF5, 0xC7, 0x48, 0x0F, 0xAB, 0xF0, 0xC3]

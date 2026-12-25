@@ -32,6 +32,49 @@ positional fn asks(r: &Revisions.Revision, o: Operations.Operation, value: i32) 
       and Revisions.is(r.use(o, 1), 0)
 }
 
+// What gives `o`, a sum or a difference of a word and the truth value `value`, where that is what the comparison `by` says
+// and stands in the carry: the same with that flag in the place of the value, or `none`.
+positional fn counting(
+  r: &Revisions.Revision,
+  by: Operations.Operation,
+  o: Operations.Operation,
+  value: i32,
+) -> Operations.Operation? {
+  let kind = Operations.compares(by)
+  if by.code != .compare
+      or by.traits & (.tests | .bit) != .none
+      or (by.op != .less and by.op != .at_least)
+      or kind == .float32
+      or Revisions.is_pair(kind)
+      or Revisions.is_signed(kind) {
+    return none
+  }
+  if o.code != .arithmetic
+      or (o.op != .add and o.op != .subtract)
+      or o.mode == .saturate
+      or (o.from != .none and o.from != o.kind)
+      or (o.kind != .u64 and o.kind != .i64 and o.kind != .u32)
+      or o.uses != 2 {
+    return none
+  }
+  let first = r.use(o, 0)
+  let second = r.use(o, 1)
+  if second.value != value and (first.value != value or o.op == .subtract) { return none }
+  let other = if second.value == value then first else second
+  if other.value == value or other.value < 0 { return none }
+  // The carry is set where the comparison says less. Where it says the opposite, 1 is added in any case and the carry
+  // taken away from that, or the other way round.
+  let turned = by.op == .at_least
+  let all: u64 = if o.kind == .u32 then greatest(u32) else greatest(u64)
+  var made = r.with(o, [other, Revisions.number(if turned then all else 0), Revisions.number(0)])
+  made.code = .carry
+  made.op = if (o.op == .add) != turned then .add else .subtract
+  made.mode = .wrap
+  made.from = .none
+  made.traits = .by_flag
+  return made
+}
+
 // Has what asks for the truth value `value` behind operation `i`, which gives that and leaves it in the flags, take it
 // from there. The value stays for whoever else reads it.
 positional fn tell(r: &Revisions.Revision, i: u32, value: i32) {
@@ -52,6 +95,17 @@ positional fn tell(r: &Revisions.Revision, i: u32, value: i32) {
         r.set(j, between)
       }
       told = k
+    } else if let made = counting(&r, r.at(i), o, value) {
+      // The sum writes the flags itself, so it is the last one.
+      r.set(k, made)
+      r.count(value, -1)
+      for j: u32 in sat(told + 1)..k {
+        var between = r.at(j)
+        between.traits = between.traits | .keeps_carry
+        r.set(j, between)
+      }
+      told = k
+      break
     } else if not keeps(o) {
       break
     }
@@ -65,13 +119,17 @@ positional fn tell(r: &Revisions.Revision, i: u32, value: i32) {
 
 /// Has each step of a long sum take its carry from the flag that the one before it left, where nothing between them
 /// writes that, and a comparison of numbers without a sign ask one flag and not two. What asks for a truth value right
-/// behind the comparison or the sum that made it takes it from the flags too.
+/// behind the comparison or the sum that made it takes it from the flags too, and so does a sum that counts how often
+/// such a comparison holds: that is its carry.
 export positional fn run(r: &Revisions.Revision) {
   r.count_reads()
   let n = r.operations.count
   for i: u32 in 0..n {
-    let o = r.at(i)
-    if o.code == .select { r.set(i, by_carry(&r, o)) }
+    var o = r.at(i)
+    if o.code == .select or o.code == .compare {
+      o = by_carry(&r, o)
+      r.set(i, o)
+    }
     if o.code == .compare and o.kind != .float32 {
       let truth = r.define(o, 0)
       tell(&r, i, truth)
@@ -118,7 +176,7 @@ export positional fn run(r: &Revisions.Revision) {
 
 // `a > b` and `a <= b` without a sign ask two flags, which takes Zen 2 a cycle more than `b < a` or `a >= b + 1`.
 positional fn by_carry(r: &Revisions.Revision, o: Operations.Operation) -> Operations.Operation {
-  let kind = o.from
+  let kind = Operations.compares(o)
   if (o.op != .greater and o.op != .at_most)
       or o.traits & .tests != .none
       or kind == .float32
