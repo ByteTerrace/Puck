@@ -769,6 +769,9 @@ const many: u64 = 1 << 14
 // So many pairs may be [alike] where the highest digits are taken first. A choice.
 const most_alike: u64 = 2
 
+// How many keys [insert] goes past at once where they are in order.
+const stride: u64 = 16
+
 // How many keys [near] looks at before it asks whether too many descend.
 const part_keys: u64 = 64
 // The most keys in a test.
@@ -1192,54 +1195,64 @@ property(keys: [u64]) {
   told == falls and falls <= length(keys) / nearly
 }
 
-// Insertion sort, which gives up after the key with which the keys moved more than [places_each] places on average, so
-// that a call stays linear. Equal keys never pass one another, so whatever goes on from there keeps them in order too.
+// Insertion sort, which gives up where the keys have moved [places_each] places on average, so that a call stays linear:
+// one loop does all, and each of its turns goes past keys in order, begins with one that has to move, moves another one
+// out of its way or puts it down. Equal keys never pass one another, so whatever goes on from there keeps them in order
+// too.
 fn insert(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> bool where T in any, I in any {
   let keys = all.keys
+  let ids = all.ids
   let n = length(keys)
-  var gone: u64 = 0
-  for block in 0..n / part_keys + 1 {
-    let part = keys[block * part_keys..min(block * part_keys + part_keys + 1, n)] else { break }
-    // Most blocks are in order, and so is all before them by now.
-    if length(part) == 0 or falls_in(part = part, number = number) == 0 { continue }
-    var last = number(it = part[0])  // that of the key before the next one
-    for k in 1..min(length(part), part_keys + 1) {
-      let key = number(it = part[k])
-      if key >= last {
-        last = key
+  if n < 2 { return true }
+  var left = n * places_each
+  var i: u64 = 1     // Those before it are in order, so that the one right before it is the greatest of them.
+  var free: u64 = 1  // Where the one that moves goes unless the key to its left is greater,
+  var moves = false  // if one does.
+  var own = keys[0]
+  var id = ids[0]
+  for _ in 0..min(n * (places_each + 1), Views.most) {
+    if moves {
+      let before = wrap(free - 1)
+      let other = keys[before] else own
+      if left != 0 and number(it = other) > number(it = own) {
+        keys[free] = other else { return false }
+        if carries() { ids[free] = ids[before] else { return false } }
+        free = before
+        left -= 1
         continue
       }
-      let went = sink(all = all, i = block * part_keys + k, number = number, carries = carries) else { return false }
-      wrap(gone += went)
-      if gone > n * places_each { return false }
+      keys[free] = own else { return false }
+      if carries() { ids[free] = id }
+      if left == 0 { return false }
+      moves = false
+      wrap(i += 1)
+      continue
+    }
+    if i >= n { return true }
+    // Most are in order.
+    if let some = keys[i - 1..i + stride] {
+      let falls = positions(for k in 0..stride where number(it = some[k + 1]) < number(it = some[k]))
+      if falls == 0 {
+        wrap(i += stride)
+        continue
+      }
+      wrap(i += tzcnt(falls))
+    }
+    let before = wrap(i - 1)
+    let last = keys[before] else { return false }
+    own = keys[i]
+    if number(it = own) < number(it = last) {
+      id = ids[i]
+      keys[i] = last
+      if carries() { ids[i] = ids[before] else { return false } }
+      free = before
+      moves = true
+      left = sat(left - 1)
+    } else {
+      i += 1
     }
   }
-  return true
-}
-
-// Moves the key [i] down behind the last one before it that is not greater, and returns how many places that are.
-fn sink(
-  all: Pairs(T, I),
-  i: u64,
-  number: fn(it: T) -> u64,
-  carries: fn() -> bool,
-) -> u64 where T in any, I in any where i < length(all.keys) {
-  let keys = all.keys
-  let ids = all.ids
-  let own = keys[i]
-  let key = number(it = own)
-  let id = ids[i]
-  var free: u64 = i  // the free slot, where it goes unless the key to its left is greater
-  for _ in 0..length(keys) {
-    let left = keys[free - 1] else { break }
-    if number(it = left) <= key { break }
-    keys[free] = left else { break }
-    if carries() { ids[free] = ids[free - 1] }
-    free -= 1
-  }
-  keys[free] = own else { return 0 }
-  if carries() { ids[free] = id }
-  return wrap(i - free)
+  return i >= n
 }
 
 // Sorts few keys and their ids as one.
