@@ -40,11 +40,11 @@ pass. No reader can see that from the code. Three things stand against it:
 
 ## Decisions
 
-All that chance settles is one [list of decisions](decisions.puck), and 0 is always the
+All that chance settles is one [list of decisions](../std/trials/decisions.puck), and 0 is always the
 simplest choice. The same seed gives the same bytes on each system. `drawn` prints a
 digest of all programs, so that two machines can compare.
 
-`--shrink` [leaves decisions out](smaller.puck) or lowers them, and draws the program
+`--shrink` [leaves decisions out](../std/trials/smaller.puck) or lowers them, and draws the program
 again. It keeps what fails with the same message. Two faults with one message can
 change places while it works, so try the small program on the compiler that you mean.
 
