@@ -432,6 +432,90 @@ pass fox: graphics(screen) {
   draw 3
 }
 
+// Where a place of the handheld is in the globe: it lies in the snow, a little aslant. Its case is 2.1 to a side.
+fn on_deck(p: float32x2) -> float32x2 { return turned(p = p * 0.054, turns = 0.012) + (0.27, -0.68) }
+
+// Whether `p`, a place of the globe, lies on the fir `fir`.
+fn is_fir(p: float32x2, fir: float32) -> bool {
+  let size: float32 = if fir == 1 then 1 else 0.66
+  let x = abs(p.x - (fir - 1) * 0.46) / size
+  let y = (p.y + 0.56) / size
+  let low = y > 0 and x < 0.31 * (1 - y / 0.34)
+  let middle = y > 0.2 and x < 0.235 * (1 - (y - 0.2) / 0.3)
+  let high = y > 0.4 and x < 0.16 * (1 - (y - 0.4) / 0.26)
+  return low or middle or high
+}
+
+// The handheld that somebody left in the snow, for the Deck. On its screen is this globe, with the same snow and the
+// same turn, and in that lies a handheld. The rings of its sticks have the colour and the brightness of the Deck's
+// bulb, the first one on the tall fir. It reads all of that and adds no state.
+pass handheld: graphics(screen) {
+  vertex(i: vertex_index) -> (position, place: float32x2, inner: float32x2, ink: float32x3, snow: float32) {
+    let q = square(at = corner(i)) * (2.3, 1.2)
+    let up = shown(lean)
+    let fallen = shown(heap[39]) + shown(heap[40]) + shown(heap[41]) + shown(heap[42])
+    let larger: float32 = 1.4516
+    let at = q * larger
+    return (
+      (seen(p = on_deck(p = q), lean = up, size = screen_size), 0, 1),
+      q,
+      // The place in the little globe, which stands on the screen as this one stands in the room.
+      (at.x * up.y - at.y * up.x, at.x * up.x + at.y * up.y),
+      hue(turns = 1.89) * (0.25 + 0.75 * float32(shown(glow[9])) / 255),
+      min(float32(fallen) / 32, 1)
+    )
+  }
+  fragment(place: float32x2, inner: float32x2, ink: float32x3, snow: float32) -> color0 {
+    let x = abs(place.x)
+    let y = abs(place.y)
+    // The corners are round.
+    let edge = (max(x - 1.75, 0), max(y - 0.55, 0))
+    if edge.x * edge.x + edge.y * edge.y > 0.1225 { discard }
+    // The screen, and the little globe on it.
+    if x < 1.12 and y < 0.68 {
+      let far = inner.x * inner.x + inner.y * inner.y
+      if far > 0.81 { return (0.004, 0.005, 0.01, 1) }
+      if far > 0.74 { return (0.05, 0.07, 0.11, 1) }
+      if is_in(p = inner, middle = (0.27, -0.68), wide = 0.12, high = 0.06) { return (ink, 1) }
+      if inner.y < -0.62 { return (0.7, 0.76, 0.88, 1) }
+      if is_in(p = inner, middle = (0, 0.15), wide = 0.045, high = 0.045) { return (1, 0.74, 0.2, 1) }
+      if is_fir(p = inner, fir = 0) or is_fir(p = inner, fir = 1) { return (0.02, 0.17, 0.07, 1) }
+      if is_fir(p = inner, fir = 2) { return (0.03, 0.09, 0.12, 1) }
+      return (0.01, 0.025, 0.09, 1)
+    }
+    // As much snow lies along its upper edge as came down there.
+    if place.y > 0.92 - snow * (0.2 + 0.05 * sin_turns(place.x * 0.7)) { return (0.86, 0.9, 1, 1) }
+    // The sticks with their rings, the pads below them, a cross to the left and four buttons to the right.
+    let stick = (x - 1.42) * (x - 1.42) + (place.y - 0.3) * (place.y - 0.3)
+    if stick < 0.021 { return (0.03, 0.03, 0.035, 1) }
+    if stick < 0.042 { return (ink, 1) }
+    if abs(x - 1.45) < 0.2 and abs(place.y + 0.32) < 0.2 { return (0.02, 0.02, 0.024, 1) }
+    let off = (x - 1.83, place.y - 0.36)
+    let is_cross = min(abs(off.x), abs(off.y)) < 0.04 and max(abs(off.x), abs(off.y)) < 0.13
+    let is_button = abs(abs(off.x) + abs(off.y) - 0.1) < 0.035 and abs(abs(off.x) - abs(off.y)) > 0.05
+    if place.x < 0 and is_cross { return (0.12, 0.12, 0.14, 1) }
+    if place.x > 0 and is_button { return (0.12, 0.12, 0.14, 1) }
+    return (0.012, 0.013, 0.016, 1)
+  }
+  draw 3
+}
+
+// The flakes of this globe once more, in the little one on the screen of the handheld.
+pass little_snow: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, place: float32x2) {
+    let q = square(at = corner(i))
+    let up = shown(lean)
+    let at = shown(flakes[n].pos) * 0.6889
+    let there: float32x2 = (at.x * up.y + at.y * up.x, at.y * up.y - at.x * up.x)
+    return ((seen(p = on_deck(p = there + q * 0.022), lean = up, size = screen_size), 0, 1), q)
+  }
+  fragment(place: float32x2) -> color0 {
+    if place.x * place.x + place.y * place.y > 1 { discard }
+    return (0.8, 0.85, 0.94, 1)
+  }
+  draw 3, instances = count
+}
+
 // The glass itself: a rim, and the light of a window on its upper left, which stays where the room is.
 pass shine: graphics(screen, blend = add) {
   vertex(i: vertex_index) -> (position, place: float32x2) {
