@@ -60,6 +60,9 @@ export struct Step {
 
 const four: [[u8]] = ["(a: ", ", b: ", ", c: ", ", d: "]
 const params: u32 = 3
+
+// What the numbers are. Those with a fixed point have 64 bits and a sign, and their steps are counted as whole numbers.
+export enum Sort: u8 { whole = 0 fixed = 1 unit = 2 }
 // The number that changes, and the one that a loop counts.
 const changing: u32 = 100
 const counting: u32 = 101
@@ -71,6 +74,7 @@ export struct Program {
   drawn: Decisions.Decisions
   bits: u32 in 0..=64
   signed: bool
+  sort: Sort
   is_far: bool
   values: Lists.List(Value)
   steps: Lists.List(Step)
@@ -92,6 +96,8 @@ export struct Program {
 // ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
 
 positional fn cut(p: &Program, a: u64) -> u64 {
+  // A `fixed64` has no least number that is one further from 0 than its greatest: that one counts as the next.
+  if p.sort == .fixed and a == 1 << 63 { return a + 1 }
   let away = 64 - max(p.bits, 1)
   return if p.signed then wrap(u64(wrap(i64(a << away)) >> away)) else (a << away) >> away
 }
@@ -130,7 +136,30 @@ positional fn draw_number(p: &Program) -> u64 {
 
 // ---- Values
 
-positional fn put_type(p: &Program, to: &Sheets.Sheet) { to.count(if p.signed then "i" else "u", p.bits) }
+positional fn put_type(p: &Program, to: &Sheets.Sheet) {
+  match p.sort {
+    whole { to.count(if p.signed then "i" else "u", p.bits) }
+    fixed { to.put("fixed64") }
+    unit { to.put("unit64") }
+  }
+}
+
+// Puts what makes a number of the steps behind it, up to a bracket, and what tells the steps of a number.
+positional fn put_from(p: &Program, to: &Sheets.Sheet) {
+  to.put(if p.sort == .fixed then "from_raw(" else if p.sort == .unit then "unit_from_raw(" else "(")
+}
+positional fn put_steps(p: &Program, to: &Sheets.Sheet, name: [u8]) {
+  if p.sort != .whole { to.put("raw(") }
+  to.put(name)
+  if p.sort != .whole { to.put(")") }
+}
+
+// Puts the number [a] as one of the type.
+positional fn put_given(p: &Program, to: &Sheets.Sheet, a: u64) {
+  if p.sort != .whole { put_from(&p, &to) }
+  put_number(&p, &to, a)
+  if p.sort != .whole { to.put(")") }
+}
 
 positional fn put_name(p: &Program, to: &Sheets.Sheet, at: u32) {
   if at == changing {
@@ -213,19 +242,29 @@ positional fn draw_value(p: &Program) {
   let text: [u8] = match one.makes {
     given { "a" }
     clamped { "clamp(a, K, L)" }
-    masked { "a & K" }
-    down { "a >> K" }
-    rest { "a % K" }
+    masked { "F(A & k)" }
+    down { "F(A >> k)" }
+    rest { "F(A % k)" }
     smaller { "min(a, b)" }
     greater { "max(a, b)" }
-    next { "wrap(a + 1)" }
-    before { "wrap(a - 1)" }
-    plus { "wrap(a + K)" }
+    next { "F(wrap(A + 1))" }
+    before { "F(wrap(A - 1))" }
+    plus { "F(wrap(A + k))" }
     chosen { "if a < b then b else a" }
   }
   for i in 0..length(text) {
-    if text[i] == 'K' or text[i] == 'L' {
-      put_number(&p, &p.sheet, if text[i] == 'K' then one.k else one.l)
+    let c = text[i]
+    if c == 'K' {
+      put_given(&p, &p.sheet, one.k)
+    } else if c == 'L' {
+      put_given(&p, &p.sheet, one.l)
+    } else if c == 'k' {
+      put_number(&p, &p.sheet, one.k)
+    } else if c == 'A' {
+      put_steps(&p, &p.sheet, "a")
+    } else if c == 'F' {
+      // The bracket stands in the text.
+      if p.sort != .whole { to.put(if p.sort == .fixed then "from_raw" else "unit_from_raw") }
     } else {
       to.put(text[i..=i])
     }
@@ -239,7 +278,7 @@ positional fn work_value(p: &Program, one: Value) -> u64 {
   return match one.makes {
     given { a }
     clamped { if is_less(&p, a, one.k) then one.k else if is_less(&p, one.l, a) then one.l else a }
-    masked { a & one.k }
+    masked { cut(&p, a & one.k) }
     down { if p.signed then wrap(u64(wrap(i64(a)) >> min(one.k, 63))) else a >> min(one.k, 63) }
     rest { a % max(one.k, 1) }
     smaller { if is_less(&p, b, a) then b else a }
@@ -287,7 +326,7 @@ positional fn draw_question(p: &Program) -> Question {
 positional fn spell(p: &Program, one: Question, a: [u8], b: [u8]) {
   p.sheet.put(a)
   p.sheet.put(orders[one.order])
-  if one.is_given { put_number(&p, &p.sheet, one.k) } else { p.sheet.put(b) }
+  if one.is_given { put_given(&p, &p.sheet, one.k) } else { p.sheet.put(b) }
 }
 
 // Nobody can say what is no smaller than the least number of all, so such a question goes through a function.
@@ -302,7 +341,7 @@ positional fn put_question(p: &Program, one: Question) {
   put_type(&p, &p.sheet)
   to.put(") -> bool { return a")
   to.put(orders[one.order])
-  if one.is_given { put_number(&p, &p.sheet, one.k) } else { to.put("b") }
+  if one.is_given { put_given(&p, &p.sheet, one.k) } else { to.put("b") }
   to.put(" }\n")
   p.body.count("is", own)
   p.body.put("(a = ")
@@ -420,9 +459,9 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
   let to = &p.body
   match one.does {
     mixed {
-      to.put("h = wrap(h * 31 + wrap(u32(")
+      to.put(if p.sort == .whole then "h = wrap(h * 31 + wrap(u32(" else "h = wrap(h * 31 + wrap(u32(raw(")
       put_name(&p, &p.body, one.a)
-      to.put(")))\n")
+      to.put(if p.sort == .whole then ")))\n" else "))))\n")
       p.room.push(&p.steps, one)
     }
     stored {
@@ -434,7 +473,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
     given {
       one.k = draw_number(&p)
       to.put("w = ")
-      put_number(&p, &p.body, one.k)
+      put_given(&p, &p.body, one.k)
       to.put("\n")
       p.room.push(&p.steps, one)
     }
@@ -473,8 +512,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
     }
     halved {
       one.k = u64(1 + p.drawn.below(4))
-      to.count("w = w >> ", wrap(u32(one.k)))
-      to.put("\n")
+      put_halved(&p, wrap(u32(one.k)))
       p.room.push(&p.steps, one)
     }
     turned { if level < 3 { draw_turned(&p, &one, level) } }
@@ -492,9 +530,13 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
       put_type(&p, &p.sheet)
       sheet.put(") -> ")
       put_type(&p, &p.sheet)
-      sheet.put(" { return (a & 7) + ")
+      sheet.put(" { return ")
+      put_from(&p, &p.sheet)
+      sheet.put("(")
+      put_steps(&p, &p.sheet, "a")
+      sheet.put(" & 7) + ")
       put_number(&p, &p.sheet, one.k)
-      sheet.put(" }\n")
+      sheet.put(") }\n")
       to.count("var p", number)
       to.count(" = start", number)
       to.put("(a = ")
@@ -503,7 +545,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
       indent(&p, level)
       to.count("while p", number)
       to.put(" != ")
-      put_number(&p, &p.body, one.l)
+      put_given(&p, &p.body, one.l)
       to.put(" bound 20 {\n")
       p.in_loop = true
       p.loop = number
@@ -511,14 +553,33 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
       if level < 3 { draw_steps(&p, 1 + p.drawn.below(4), level + 1) }
       p.in_loop = false
       indent(&p, min(level + 1, 6))
-      to.count("p", number)
-      to.count(" = wrap(p", number)
-      to.put(if one.is_up then " + 1)\n" else " - 1)\n")
+      put_step(&p, number, one.is_up)
       indent(&p, level)
       to.put("}\n")
       if let own = &p.steps.used()[at] { own.end = p.steps.count }
     }
   }
+}
+
+positional fn put_halved(p: &Program, by: u32) {
+  let to = &p.body
+  to.put("w = ")
+  put_from(&p, &p.body)
+  put_steps(&p, &p.body, "w")
+  to.count(" >> ", by)
+  to.put(")\n")
+}
+
+// Puts the step by one of the number of the loop [number].
+positional fn put_step(p: &Program, number: u32, is_up: bool) {
+  let to = &p.body
+  to.count("p", number)
+  to.put(" = ")
+  put_from(&p, &p.body)
+  to.put(if p.sort == .whole then "wrap(p" else "wrap(raw(p")
+  to.count("", number)
+  to.put(if p.sort == .whole then "" else ")")
+  to.put(if is_up then " + 1))\n" else " - 1))\n")
 }
 
 // A loop that asks at the end of a turn, so that what goes on need not hold in the first one. Its limit can be a number
@@ -565,8 +626,7 @@ positional fn draw_turned(p: &Program, one: &Step, level: u32 in 0..3) depth 10 
     let by = 1 + p.drawn.below(clamp(p.bits / 3, 1, 32))
     p.room.push(&p.steps, Step(does = .halved, k = u64(by)))
     indent(&p, level + 1)
-    to.count("w = w >> ", by)
-    to.put("\n")
+    put_halved(&p, by)
   }
   draw_steps(&p, 1 + p.drawn.below(4), level + 1)
   var asks = draw_question(&p)
@@ -580,9 +640,7 @@ positional fn draw_turned(p: &Program, one: &Step, level: u32 in 0..3) depth 10 
   p.in_loop = false
   p.is_moving = false
   indent(&p, level + 1)
-  to.count("p", number)
-  to.count(" = wrap(p", number)
-  to.put(if one.is_up then " + 1)\n" else " - 1)\n")
+  put_step(&p, number, one.is_up)
   indent(&p, level + 1)
   // The loop says itself what goes on, for its limit is what the passes look for.
   if one.is_flagged {
@@ -595,7 +653,7 @@ positional fn draw_turned(p: &Program, one: &Step, level: u32 in 0..3) depth 10 
     to.count("if not (p", number)
   }
   to.put(orders[asks.order])
-  if asks.is_given { put_number(&p, &p.body, asks.k) } else { put_name(&p, &p.body, asks.b) }
+  if asks.is_given { put_given(&p, &p.body, asks.k) } else { put_name(&p, &p.body, asks.b) }
   if one.is_flagged {
     to.count(" and n", number)
     to.put(" < 20\n")
@@ -701,6 +759,12 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let size = p.drawn.below(10)
   p.bits = if size < 4 then 64 else if size < 7 then 32 else if size < 9 then 16 else 8
   p.signed = p.drawn.is_so(40)
+  let sort = p.drawn.below(20)
+  p.sort = if sort < 14 then .whole else if sort < 18 then .fixed else .unit
+  if p.sort != .whole {
+    p.bits = 64
+    p.signed = true
+  }
   p.is_far = not p.drawn.is_so(25)
   p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
   for _ in 0..params { p.room.push(&p.values, Value(least = lowest(&p), most = highest(&p))) }
@@ -720,7 +784,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   }
   p.sheet.put("  var w = y\n  var h: u32 = 0\n")
   p.sheet.put(p.body.text.used())
-  p.sheet.put("  return wrap(h * 31 + wrap(u32(w)))\n}\n")
+  p.sheet.put(if p.sort == .whole then "  return wrap(h * 31 + wrap(u32(w)))\n}\n"
+      else "  return wrap(h * 31 + wrap(u32(raw(w))))\n}\n")
   if p.is_far {
     write_head(&p, "fn far")
     p.sheet.put(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
@@ -742,7 +807,7 @@ positional fn draw_call(p: &Program) {
     p.held[i] = one
     p.sheet.put(names[i])
     p.sheet.put(" = ")
-    put_number(&p, &p.sheet, one)
+    put_given(&p, &p.sheet, one)
     p.sheet.put(if i == 2 then "" else ", ")
   }
   for i in params..min(p.values.count, 16) { p.held[i] = work_value(&p, p.values.get(i) else Value()) }

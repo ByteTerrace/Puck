@@ -14,9 +14,9 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
-| `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type |
+| `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type, also in the arms of a `match` or the ways of an `if` with one `else` behind all |
 | `widecmp` | Compare wide numbers with each other and with constants |
-| `edges` | Ask numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
+| `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 
 ## A model that shares a fault with the compiler
 
@@ -119,6 +119,10 @@ the cut too 41 times. `checked` finds the last one 38 times and the first one on
 | A loop learns that of a limit which the turn changes | Seldom: 2 |
 
 [A case](../../cases/goes-on.puck) keeps the two about loops, which no other one saw.
+
+In [jumps](../compiler/jumps.puck) `checked` finds a carry that is asked the wrong way round where the
+sum that fits jumps on, 28 times in 3,000 programs. No kind finds a comparison of a `fixed64` with a
+constant at its end that [is taken apart](../compiler/values.puck) as if the type had no ends.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a
