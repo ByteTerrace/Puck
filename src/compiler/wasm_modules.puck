@@ -291,19 +291,16 @@ positional fn read_code(
   let twins = w.twins
   for k in 0..length(twins) {
     let one = twins[k]
-    let code = stack(Lists.List(u8))
-    WasmHelps.write(&room, &code, w.twins, wrap(u32(k)), w.first_twin, false)
-    let body = stack(WasmBytes.Reader(all = code.used()))
     room.push(
       &w.functions,
       WasmReader.Function(
         shape = WasmReader.Shape(takes = one.takes, gives = one.gives),
-        code = body.text_of(),
         name = Merged.symbol_in(&room, &m, room.joined(["twin ", one.name])),
       ),
     )
   }
-  for k in w.others..w.functions.count { w.find_calls(&room, k) }
+  // No twin uses the stack.
+  for k in w.others..w.first_twin { w.find_calls(&room, k) }
   for at in w.elements.used() {
     let own = &w.functions.used()[at] else { break }
     own.stacks = true
@@ -335,12 +332,22 @@ positional fn read_code(
       if not (w.functions.get(k) else WasmReader.Function()).asked or (made[k] else true) { continue }
       made[k] = true else { break }
       again = true
+      write_twin(&w, &room, k)
       w.read_function(&room, &c, &to, &m, k)
       if w.refusal != "" { return }
     }
   }
   w.at = 0
   for k in 0..length(names) { put_export(&w, &room, &c, &to, &m, names[k], parts.exports.get(k) else 0) }
+}
+
+// Gives the function [at], which is a twin, its code. Few modules ask for more than some of them.
+positional fn write_twin(w: &WasmReader.Work, room: &Supplies.Supply, at: u32) {
+  let code = stack(Lists.List(u8))
+  WasmHelps.write(&room, &code, w.twins, sat(at - w.first_twin), w.first_twin, false)
+  let body = stack(WasmBytes.Reader(all = code.used()))
+  let own = &w.functions.used()[at] else { return }
+  own.code = body.text_of()
 }
 
 // Puts the function [name] behind the others, which brings a stack and calls the function [at].

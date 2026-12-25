@@ -1,0 +1,113 @@
+/// The frame program of a world as a node reads it (`spec/frame.md` §4): the composer writes one, and the threads that
+/// draw go over its bytes where they lie. The module is raw because of that.
+raw module FramePrograms
+
+const magic_puck: u32 = 0x4B435550      // PUCK
+const magic_frame: u32 = 0x044D5246     // FRM 04
+
+/// What takes the shaders: a card by Vulkan, which has them as SPIR-V, or a page of the web, which has them as WGSL.
+export enum Target: u32 { vulkan = 1 web = 2 }
+
+/// The head of a program. Its passes follow ([pass_at]).
+export struct Program { puck: u32 frame: u32 target: u32 passes: u32 clear: [float32; 4] }
+
+/// How the colour of a pass goes over what is there.
+export enum Blend: u32 { none = 0 over = 1 add = 2 }
+
+/// One pass. A kernel has its shader as [vertex], and in the place of vertices and instances its elements and the words
+/// of each.
+export struct Pass {
+  vertex: [u8; 32]
+  fragment: [u8; 32]
+  vertices: u32
+  instances: u32
+  shown: u32           /// Where its fields begin in what the world shows, or [nothing].
+  mode: u32            /// 0 for colour, [tests_depth] or [is_kernel].
+  blend: Blend
+}
+
+export const tests_depth: u32 = 1
+export const is_kernel: u32 = 2
+/// What [Pass.shown] has for a pass that reads no field.
+export const nothing: u32 = greatest(u32)
+export const most_passes: u32 = 16
+/// The elements in one group of a kernel.
+export const group_size: u32 = 64
+
+/// What a pass gets of the frame beside the buffers (`spec/frame.md` §3): the words where its fields begin at the last
+/// tick and at the one before, how far the frame is between the two, the size of the picture, and where the results of
+/// the next kernel begin.
+export struct Pushed { now: u32 before: u32 between: float32 width: float32 height: float32 work: u32 }
+
+/// Why bytes are no program that can be drawn.
+export enum Fault { none truncated not_a_program unsupported }
+
+/// The words that all kernels give, and whether a pass tests depth.
+export struct Needs { words: u32 = 0 depth: bool = false }
+
+/// The pass [i] of [program], as the address of a [Pass].
+export fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
+
+/// Looks at the [length] bytes at [program], which is to be one for [target] and a world that shows [fields] bytes, and
+/// tells in [to] what it needs.
+export fn check(program: ptr, length: u64, target: Target, fields: u32, to: &Needs) -> Fault {
+  to = Needs()
+  if length < size(Program) { return .truncated }
+  let head = &Program(program)
+  if head.puck != magic_puck or head.frame != magic_frame or head.target != u32(target) { return .not_a_program }
+  if head.passes > most_passes { return .unsupported }
+  if length < size(Program) + u64(head.passes) * size(Pass) { return .truncated }
+  for i in 0..head.passes {
+    let pass = &Pass(pass_at(program = program, i = i))
+    if (pass.shown != nothing and pass.shown >= fields) or pass.mode > is_kernel or u32(pass.blend) > 2 {
+      return .not_a_program
+    }
+    if pass.mode == tests_depth { to.depth = true }
+    if pass.mode != is_kernel { continue }
+    let count = pass.vertices
+    let stride = pass.instances
+    if count == 0
+        or count > group_size * greatest(u16)
+        or stride == 0
+        or stride > 8
+        or stride == 5
+        or stride == 7
+        or pass.blend != .none {
+      return .not_a_program
+    }
+    sat(to.words += sat(count * stride))
+  }
+  return .none
+}
+
+// A program of one kernel and one pass that tests depth, and what is wrong with others.
+example {
+  let bytes = stack([u8; 512])
+  let at = address(bytes)
+  let whole = size(Program) + 2 * size(Pass)
+  let head = &Program(at)
+  head.puck = magic_puck
+  head.frame = magic_frame
+  head.target = 2
+  head.passes = 2
+  let first = &Pass(pass_at(program = at, i = 0))
+  first.vertices = 100
+  first.instances = 3
+  first.shown = nothing
+  first.mode = is_kernel
+  let second = &Pass(pass_at(program = at, i = 1))
+  second.vertices = 3
+  second.instances = 1
+  second.shown = 16
+  second.mode = tests_depth
+  let needs = stack(Needs)
+  check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .none
+  needs == Needs(words = 300, depth = true)
+  check(program = at, length = whole - 1, target = .web, fields = 32, to = &needs) == .truncated
+  check(program = at, length = whole, target = .vulkan, fields = 32, to = &needs) == .not_a_program
+  check(program = at, length = whole, target = .web, fields = 16, to = &needs) == .not_a_program
+  first.instances = 5
+  check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .not_a_program
+  head.passes = most_passes + 1
+  check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .unsupported
+}

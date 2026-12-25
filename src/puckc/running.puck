@@ -144,9 +144,10 @@ export positional fn node(
   if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, objects) }
   let declared = m.room.joined([home, "/", Systems.declared_of(system)])
   let text = Workspace.text_at(&m, &l, declared) else { return "" }
-  if headless {
-    let windows = m.room.joined(["\n  ", Systems.windows_of(system), "\n"])
-    Workspace.replace(&l, declared, replaced(&m, text, windows, "\n  Headless()\n"))
+  let windows = Systems.windows_of(system)
+  if headless and windows != "" {
+    let line = m.room.joined(["\n  ", windows, "\n"])
+    Workspace.replace(&l, declared, replaced(&m, text, line, "\n  Headless()\n"))
   }
   let paths = stack(Lists.List(Shell.Path))
   Systems.node(&m, home, system, &paths)

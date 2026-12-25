@@ -4,24 +4,25 @@
 /// The platform thread opens the window and writes input events to the node ring (`spec/input.md` §7). The swapchain
 /// thread prepares frame programs and rebuilds swapchains; the frame thread only draws (`spec/frame.md` §5). Shared
 /// state lives in one [Area] in the scratch pool. Data fields are written before their handoff words (`spec/pir.md`
-/// §3.4); [Area.left] is atomically incremented by exiting helper threads, and [Area.spare_free] transfers slot
-/// ownership between the frame and swapchain threads.
+/// §3.4); [Area.left] is atomically incremented by exiting helper threads, and [Scenes] hands the places of programs
+/// from the swapchain thread to the frame thread and back.
 raw module Frames
 import Drawing
+import FramePrograms
 import Gpu
 import Os
 import PassTimes
 import Pacer
 import PresentSlots
 import Refusals
+import Scenes
 import Swapchains
 import Texts
 import Device
 
-const none: u32 = greatest(u32)
-const frames_in_flight: u64 = 3
+/// What the frame programs of a window are for.
+export const target: FramePrograms.Target = .vulkan
 const report_every: u64 = 300
-const publish_slack: u64 = 3000000   // Grace window (ns) after a tick's due time for wait rounding and tick execution.
 
 enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 
@@ -45,24 +46,8 @@ struct Area {
   quit: u32                          // Set to 1 to end the swapchain thread, once the frame thread has exited.
   left: u32                          // Count of helper threads that have exited; incremented atomically by each.
   size_seen: u64                     // Last window size observed by the platform thread.
-  // Request fields written by the frame thread before updating asked.
-  asked: u64
-  digest: [u8; 32]
-  schema: [u8; 32]                   // Present-field schema digest.
-  present: u32                       // Present-field size in bytes.
-  // Response fields written by the swapchain thread before updating ready or refused.
-  ready: u64
-  ready_slot: u32
-  refused: u64                       // Scene number of the most recently refused frame program.
-  spare_free: u32                    // 1 when the inactive slot is unused; worker clears, frame/hold or failed prepare sets.
+  scene: Scenes.Scene
   slowest_step: u64                  // Slowest swapchain worker step observed (ns, e.g., pipeline build); never reset.
-  // Frame-thread-owned fields (swapchain worker reads drawing).
-  drawing: u32                       // Active program slot (0 or 1), or none before the first program.
-  drawing_number: u64                // Scene number currently being drawn, or 0 for the program without a region.
-  drawing_made: u64                  // Scene number the active program slot was prepared for.
-  region: ptr                        // Presentation region for drawing_number.
-  held: u64                          // Oldest scene number still referenced by frames in flight.
-  shown: u64                         // Frames presented for drawing_number since last switch.
   most: u64                          // Frames to draw as fast as the card can and then no more, or 0 for a display's pace.
   tally: Tally
 }
@@ -88,8 +73,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
     atomic_exchange(Window, address(a.opened), .failed)
     return why_not(opened = opened)
   }
-  a.drawing = none
-  atomic_exchange(u32, address(a.spare_free), 1)
+  Scenes.begin(s = &a.scene)
   atomic_exchange(Window, address(a.opened), .open)
   return .none
 }
@@ -122,22 +106,20 @@ export fn swapchain(host: Host, a: &Area) -> bool {
 
 // Prepares the requested program into the inactive slot once no frame in flight references it.
 fn prepare(host: Host, a: &Area) {
-  let want = a.asked
-  if want == 0 or want == a.ready or want == a.refused or a.spare_free != 1 { return }
-  // A zero digest means the world has no pass; log that and refuse without calling host.object.
-  let no_program = stack([u8; 32])
-  if a.digest == no_program {
+  let scene = &a.scene
+  let want = Scenes.wanted(s = &scene)
+  if want == 0 { return }
+  if Scenes.is_empty(s = &scene) {
     let line = "this world draws nothing: it has no pass"
     host.log(text = address(line), length = length(line))
-    atomic_exchange(u64, address(a.refused), want)
+    Scenes.refuse(s = &scene, want = want)
     return
   }
-  let into: u32 = if a.drawing == 0 then 1 else 0
-  atomic_exchange(u32, address(a.spare_free), 0)
+  let into = Scenes.take_spare(s = &scene)
   let previous = a.gpu.drawing.programs[into].program
   if previous != null { host.release(object = previous) }
   let length = stack(16)
-  let bytes = host.object(digest = address(a.digest), length = length)
+  let bytes = host.object(digest = address(scene.digest), length = length)
   if Drawing.prepare(
     host = host,
     d = &a.gpu.device,
@@ -145,17 +127,15 @@ fn prepare(host: Host, a: &Area) {
     which = into,
     program = bytes,
     length = load(u64, length),
-    present = a.present,
-    schema = address(a.schema),
+    present = scene.present,
+    schema = address(scene.schema),
   ) == .ready
       and (not a.gpu.drawing.programs[into].depth or Swapchains.give_depth(d = &a.gpu.device, s = &a.gpu.swapchains)) {
-    atomic_exchange(u32, address(a.ready_slot), into)
-    atomic_exchange(u64, address(a.ready), want)
+    Scenes.give(s = &scene, want = want, into = into)
   } else {
     a.gpu.drawing.programs[into].program = null      // Clear before release, even if only depth allocation failed.
     if bytes != null { host.release(object = bytes) }
-    atomic_exchange(u64, address(a.refused), want)
-    atomic_exchange(u32, address(a.spare_free), 1)
+    Scenes.refuse(s = &scene, want = want)
   }
 }
 
@@ -189,54 +169,34 @@ export fn frame(
   rate: u32,
   origin: u64,
 ) -> u64 {
+  let scene = &a.scene
   if number == 0 {
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
-    return a.held
+    return scene.held
   }
-  // Hold digest, schema, and present size unchanged until the worker answers.
-  // A scene switch can overtake an earlier prepared program before any frame activates its slot.
-  let prepared = a.ready
-  // Matching schemas reuse the currently active program immediately without waiting for the swapchain worker.
-  let same = a.drawing != none and a.gpu.drawing.programs[a.drawing & 1].schema == schema
-  if number != a.asked and not same and (a.asked == prepared or a.asked == a.refused) {
-    if a.asked == prepared and prepared != a.drawing_made { atomic_exchange(u32, address(a.spare_free), 1) }
-    a.digest = program
-    a.schema = schema
-    a.present = present
-    atomic_exchange(u64, address(a.asked), number)
-  }
-  // Switch to the prepared program on a frame boundary; the displaced slot stays live until frames in flight retire.
-  if number != a.drawing_number and (same or prepared == number) {
-    if not same {
-      atomic_exchange(u32, address(a.drawing), a.ready_slot)
-      a.drawing_made = prepared
-      a.gpu.drawing.times.forget()
-    }
-    a.drawing_number = number
-    a.region = region
-    a.shown = 0
-  }
-  // The scene drawn until now gives its region back after a refusal.
-  if a.refused == number and a.drawing_number != number {
-    a.drawing_number = 0
-    a.held = 0
-    a.region = null
-  }
-  if a.drawing == none {
+  let did = Scenes.follow(
+    s = &scene,
+    number = number,
+    region = region,
+    schema = schema,
+    program = program,
+    present = present,
+    drawn = a.gpu.drawing.programs[scene.drawing & 1].schema,
+  )
+  if did & .switched != .none { a.gpu.drawing.times.forget() }
+  if scene.drawing == Scenes.none {
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
-    return a.held
+    return scene.held
   }
-  let since = sat(Gpu.pace(host = host, g = &a.gpu) - wrap(origin + publish_slack))
-  let ticks = min(rate, 1000)
-  let at = wrap((wrap(since / 1000000000 * ticks) << 16) + since % 1000000000 * ticks * 65536 / 1000000000)
+  let at = Scenes.world_time(now = Gpu.pace(host = host, g = &a.gpu), origin = origin, rate = rate)
   if Gpu.begin_frame(host = host, g = &a.gpu) {
     let drawn = Drawing.execute(
       host = host,
       d = &a.gpu.device,
       w = &a.gpu.drawing,
       v = &a.gpu.view,
-      which = a.drawing,
-      region = a.region,      // Of the previous scene until the new program is ready.
+      which = scene.drawing,
+      region = scene.region,      // Of the previous scene until the new program is ready.
       at = at,
     )
     let before = a.gpu.pacer.presented
@@ -244,37 +204,27 @@ export fn frame(
     // An out-of-date present was submitted. A failed submit leaves the older frames in flight.
     if a.gpu.pacer.presented != before {
       count_frame(host = host, a = &a, region = region, present = present, rate = rate)
-      a.hold()
+      let _ = Scenes.hold(s = &scene)
     }
   } else if a.gpu.pacer.next.tries > 1 and a.gpu.pacer.display.cycle == 0 {
     // Wait briefly when a minimized window yields no image and the display cycle is unknown. Retry the first miss
     // immediately, because a swapchain replaced for a new size has images then.
     let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
   }
-  return a.held
+  return scene.held
 }
 
 /// Returns the scene generation of the most recently refused frame program, or `0` if none has been refused. After a
 /// refusal, [frame] draws the active program with a null region so the previous scene's region can be released.
-export fn refused(a: &Area) -> u64 { return a.refused }
+export fn refused(a: &Area) -> u64 { return a.scene.refused }
 
 /// Returns `true` once all frames that [open] was given are drawn, or if there is nothing to draw.
 export fn is_done(a: &Area) -> bool {
-  return a.most != 0 and (a.gpu.frames >= a.most or (a.drawing == none and a.refused != 0))
+  return a.most != 0 and (a.gpu.frames >= a.most or (a.scene.drawing == Scenes.none and a.scene.refused != 0))
 }
 
 /// Returns `true` once the Vulkan device enters the lost state; recovery requires ending the session and reopening.
 export fn device_lost(a: &Area) -> bool { return a.gpu.device.health == .lost }
-
-// Releases the previous scene and inactive program slot after frames_in_flight presentations of the new scene.
-fn hold(a: &Area) {
-  if a.held == a.drawing_number { return }
-  wrap(a.shown += 1)
-  if a.shown < frames_in_flight { return }
-  a.held = a.drawing_number
-  a.shown = 0
-  atomic_exchange(u32, address(a.spare_free), 1)
-}
 
 // Accumulates one presented frame, and logs a line about pacing and one about the passes every report_every frames.
 fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
@@ -293,7 +243,7 @@ fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
   report(w = &line, g = &a.gpu, t = &a.tally, region = region, present = present)
   host.log(text = address(line.shortened()), length = length(line.shortened()))
   line.clear()
-  let program = &a.gpu.drawing.programs[a.drawing & 1]
+  let program = &a.gpu.drawing.programs[a.scene.drawing & 1]
   if a.gpu.drawing.times.report(w = &line, schema = program.schema) {
     host.log(text = address(line.shortened()), length = length(line.shortened()))
   }

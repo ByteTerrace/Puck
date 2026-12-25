@@ -157,6 +157,8 @@ export struct Code {
   upper: Linker.Linked           // and this is that for the upper instructions.
   web: TrialDesks.Desk           // The same blocks for WebAssembly, and what a browser has of them.
   placed: TrialPages.Placed
+  /// Whether [web] has code of its own from the beginning on: that asks the processor, and in a page there is none.
+  is_apart: bool
   images: Lists.List(Image)      /// One for each instruction set, or one for both. None until [make] has made them.
   frame: &[u8]                   /// What the next call reads, and its report. [take_places] takes it.
   system: ptr                    // The [Pages.System] that gives the places.
@@ -195,8 +197,12 @@ export fn close(c: &Code) {
 /// Begins with the module [m], which has the blocks and all that they call.
 export positional fn begin(c: &Code, m: &Pir.Module) {
   c.desk.begin(&m)
+  c.is_apart = c.host.web
+      and (not has_processor(c.host) or any(for step in m.steps.used() {
+        step.op == .processor or step.op == .enabled_state
+      }))
   Answered.tell(&c.desk.merge.to, c.host.answers, &c.desk.merge.room)
-  if c.host.web { c.web.begin(&m) }
+  if c.is_apart { c.web.begin(&m) }
 }
 
 /// Whether all that the code calls is there. A function of an interface has no body here.
@@ -207,7 +213,7 @@ export fn is_whole(c: &Code) -> bool {
 /// Puts a function around the block [name] ([TrialDesks.put]). Behind the frame it finds the addresses that [lend] puts
 /// there. Returns the number of the block for [run].
 export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
-  if c.host.web { let _ = c.web.put(name, leaves, bytes) }
+  if c.is_apart { let _ = c.web.put(name, leaves, bytes) }
   return c.desk.put(name, leaves, bytes)
 }
 
@@ -228,7 +234,12 @@ positional fn make_web(c: &Code, told: &Texts.Writer) -> bool {
   let d = &c.web
   let m = &d.merge.to
   let room = &d.merge.room
-  if not d.weave([], &told) { return false }
+  if c.is_apart {
+    if not d.weave([], &told) { return false }
+  } else {
+    // Both have the same functions, which are woven already.
+    d.take_over(&c.desk)
+  }
   let is_page = not has_processor(c.host)
   let exports = Wasm.numbered(&room, d.blocks.used())
   let order = Wasm.Order(is_wide = is_page and c.host.upper, counts = is_page)

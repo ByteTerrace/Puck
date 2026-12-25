@@ -13,8 +13,8 @@ positional struct System {
   word: [u8]           // For who names one, as in `--platform windows`,
   name: [u8]           // and in the folders of the checkout, the keys and a release ([Os.system]).
   suffix: [u8]         // What the names of its programs end in.
-  node: [u8]           // The name of its node, and what stands there for its windows.
-  windows: [u8]
+  node: [u8]           // The name of its node,
+  windows: [u8]        // and what stands there for its windows, or nothing where a run says whether it draws.
   declared: [u8]       // The file that declares that node.
   nodes: [u8]
   launcher: [u8]
@@ -36,7 +36,7 @@ const all: [System; Programs.System] = [
   ),
   // A page has a map of images and frames of its own.
   web = (
-    "web", "web", ".wasm", "Page", "Web()", "src/page/node.puck",
+    "web", "web", ".wasm", "Page", "", "src/page/node.puck",
     "src/node/* !src/node/frames.puck src/page src/os/os.puck",
     "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",
     "src/stub/web/os.puck"
@@ -63,7 +63,7 @@ export positional fn name_of(system: Programs.System) -> [u8] { return all[syste
 /// What the names of its programs end in.
 export positional fn suffix_of(system: Programs.System) -> [u8] { return all[system].suffix }
 
-/// The name of its node, the instance in that which opens windows, and the file that says both.
+/// The name of its node, the instance in that which opens windows, or nothing, and the file that says both.
 export positional fn node_of(system: Programs.System) -> [u8] { return all[system].node }
 export positional fn windows_of(system: Programs.System) -> [u8] { return all[system].windows }
 export positional fn declared_of(system: Programs.System) -> [u8] { return all[system].declared }

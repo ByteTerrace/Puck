@@ -19,10 +19,11 @@ import Texts
 import Wasm
 import Workspace
 
+const first_world: [u8] = "pinball"
 const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
-// What a launcher needs of a store to begin: the objects, and which of them the release is. The rest is of the machine
-// that made it.
-const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b"]
+// What a launcher needs of a store to begin: the objects, which of them the release is, and the file that brings edits.
+// The rest is of the machine that made it.
+const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit"]
 
 /// Does the command with these arguments and returns its exit code.
 export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -122,7 +123,10 @@ positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 
   let sources = stack(Lists.List(u8))
   let files = stack(Lists.List(Shell.Path))
   m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
-  for one in files.used() { add(&m.room, &sources, one.text[length(home)..] else one.text, m.read(one.text) else "") }
+  for one in files.used() {
+    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+    add(&m.room, &sources, one.text[length(home)..] else one.text, text)
+  }
   if not put(&m, m.room.joined([out, "/worlds"]), sources.used()) { return 1 }
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)
@@ -132,6 +136,12 @@ positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 
   m.list_all(m.room.joined([work, "/run"]), "", &before)
   for one in before.used() { Shell.remove(one.text) }
   let plays = stack(Lists.List(u8))
+  // The page begins with the one that stands first.
+  let first = m.room.joined([home, "/worlds/", first_world])
+  if let k = first_position(for it in folders.used() where it.text == first) {
+    let _ = folders.remove(k)
+    let _ = folders.insert(index = 0, item = Shell.Path(text = first))
+  }
   for one in folders.used() {
     let root = Running.prepare(&m, one.text, work, .web) else { return 1 }
     let own = stack(Lists.List(Shell.Path))
@@ -141,7 +151,8 @@ positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 
     for file in own.used() {
       let rest = file.text[length(root)..] else ""
       if not any(for name in of_store { Texts.starts_with(text = rest, front = name) }) { continue }
-      add(&m.room, &bundle, m.room.joined([folder, rest]), m.read(file.text) else "")
+      let text = m.read(file.text) else { return Workspace.cannot(&m, "read", file.text) }
+      add(&m.room, &bundle, m.room.joined([folder, rest]), text)
     }
     let name = Paths.name_of(one.text)
     if not put(&m, m.room.joined([out, "/play/", name]), bundle.used()) { return 1 }

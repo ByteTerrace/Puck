@@ -6,6 +6,7 @@ raw module Map
 import Bytes
 import Cas
 import Cpu
+import ModuleHeads
 import Os
 import Pictures
 import Pkm
@@ -38,12 +39,21 @@ export struct Image {
 
 const most_images: u32 = 4096
 
+// The page goes over the rows by these places ([system.js](../system.js)).
+example {
+  let one = stack(Image)
+  let at = address(one)
+  size(Image) == 64 and address(one.stamp) == at and address(one.bytes) == at + 8 and address(one.count) == at + 16
+  address(one.base) == at + 24 and address(one.first) == at + 32 and address(one.places) == at + 40
+  address(one.exports) == at + 44 and address(one.slots) == at + 48 and address(one.slot_count) == at + 56
+}
+
 struct State { rows: ptr last: u64 table: u64 }
 cell state
 
 // Header for a mapped plan stored in reserved memory, followed by a [Entry] for each code image.
 struct Mapping { plan: Plan.Plan file: [u8] slots: ptr memory: ptr }
-struct Entry { file: [u8] row: u32 placed: bool }
+struct Entry { file: [u8] head: ModuleHeads.Head row: u32 placed: bool }
 
 positional fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
   return view_from_pointer(&[Mapping], mapping, 1)
@@ -67,16 +77,9 @@ fn rows() -> &[Image] {
   return view_from_pointer(&[Image], s.rows, if s.rows == null then 0 else most_images)
 }
 
-// The number at [nth] of what the first section of a module says that it needs (`spec/web.md` §4), or none for bytes
-// that do not begin so.
-positional fn needs(file: [u8], nth: u32 in 0..8) -> u32? {
-  let head = file[0..8] else { return none }
-  if load(u64, head) != 0x16D736100 or (file[8] else 1) != 0 { return none }
-  var at: u64 = 9
-  while (file[at] else 0) >= 128 bound 5 { at += 1 }
-  let name = file[at + 1..at + 6] else { return none }
-  if name != "\u{4}puck" { return none }
-  return load(u32, file[at + 6 + 4 * nth..] else "") else none
+// The bytes that the constants and cells of a module take, up to where those of the next one begin.
+positional fn room_of(head: ModuleHeads.Head) -> u64 in 0..=1 << 33 {
+  return (u64(head.bytes) + (ModuleHeads.align - 1)) / ModuleHeads.align * ModuleHeads.align
 }
 
 /// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the [file],
@@ -111,8 +114,8 @@ fn place(m: &Mapping, entries: &[Entry]) -> Pkm.Refusal {
     let found = Cas.open_object(folder = .objects, name = name, to = &opened)
     if found != .good { return if found == .refused then .pages else .unverified }
     entries[i].file = opened.rest
-    let need = needs(opened.rest, 0) else { return .magic }
-    bytes = sat(bytes + (u64(need) + 63) / 64 * 64)
+    entries[i].head = ModuleHeads.read(file = opened.rest) else { return .magic }
+    bytes = sat(bytes + room_of(entries[i].head))
     sat(slots += length(next.slots) / 8)
   }
   m.memory = Os.reserve(bytes = bytes)
@@ -134,11 +137,10 @@ fn place(m: &Mapping, entries: &[Entry]) -> Pkm.Refusal {
   for i in 0..length(entries) {
     Plan.next_code(r = &r, isa = Cpu.isa_level(), code = &next)
     let image = &all[entries[i].row] else { return .slot }
-    let own = entries[i].file
     image.base = at
-    at += (u64(needs(own, 0) else 0) + 63) / 64 * 64
-    image.places = needs(own, 1) else 0
-    image.exports = needs(own, 3) else 0
+    at += room_of(entries[i].head)
+    image.places = entries[i].head.places
+    image.exports = entries[i].head.exports
     image.take_places()
     image.slots = slot
     image.slot_count = 0
@@ -148,9 +150,7 @@ fn place(m: &Mapping, entries: &[Entry]) -> Pkm.Refusal {
       let code = pairs.word()
       let ordinal = pairs.word()
       let other = &entries[code] else { return .slot }
-      let there = &all[other.row] else { return .slot }
-      if ordinal >= (needs(other.file, 3) else 0) { return .slot }
-      let _ = there
+      if ordinal >= other.head.exports { return .slot }
       store(u32, slot, other.row)
       store(u32, slot + 4, ordinal)
       slot += 8

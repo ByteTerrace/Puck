@@ -64,6 +64,16 @@ positional fn put_value(g: &Merged.Merge, f: &Pir.Function, number: u32, type: P
   g.room.push(&g.to.values, Pir.Value(type = type, name = name, step = step))
 }
 
+/// Begins with what [from] has once its small functions are in those that call them ([weave]), and with its blocks.
+export positional fn take_over(d: &Desk, from: &Desk) {
+  let m = &from.merge.to
+  d.begin(&m)
+  for one in from.blocks.used() {
+    let name = Merged.symbol_in(&d.merge.room, &d.merge.to, Pir.text(of = &m, symbol = one))
+    d.merge.room.push(&d.blocks, name)
+  }
+}
+
 /// Puts a function around the block [name]. It takes the address of a frame, reads there what [leaves] say, and calls
 /// the block with that and the address of the frame, where the report lies. Behind the [bytes] of the frame it finds
 /// the addresses of what the block gets by an address. Returns the number of the block.

@@ -60,7 +60,6 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.tells_kept = m.proves_kept or kept == "1"
   let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
   m.lessens = processor == "least"
-  m.tries_web = processor == "web"
   m.last = now()
   m.start = start
   m.most = 0
