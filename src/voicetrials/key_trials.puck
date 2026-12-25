@@ -6,7 +6,11 @@
 ///     key_trials groups <rounds>       members come and go, and all have to end with the same keys
 ///
 /// It ends with 0 if all held.
-raw module KeyTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+///
+/// [keys.html](keys.html) runs it with the ciphers of a browser. For that link it with
+/// `src/voice/ways/web/native.puck`, `src/net/web` and `src/stub/web/os.puck` for `--platform web`, and serve
+/// `key_trials.wasm`, `system.js` and `net.js` beside the page.
+raw module KeyTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, PageSide, Pages, Processes, Sockets, Surroundings, Tls
 import Arenas
 import Hpke
 import MlsGroups

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>keys</title>
+<link rel="icon" href="data:,">
+<pre id="said"></pre>
+<script type="module">
+  // The keys of groups with the ciphers of this browser, which refuses what other libraries let pass: an empty key of
+  // HMAC, and a length in DER that is longer than it needs to be. `key_trials.puck` says how to link what runs here.
+  import { Files, Program } from './system.js';
+  import { net } from './net.js';
+  const out = document.getElementById('said');
+  const say = (kind, text) => { out.textContent += text; };
+  let all_held = true;
+  for (const args of [['basics'], ['groups', '150']]) {
+    const program = new Program(new Files(), ['key_trials', ...args], { variables: {}, say, imports: { net: net(() => program) } });
+    const begun = performance.now();
+    let code;
+    try { code = await program.run(new Uint8Array(await (await fetch('key_trials.wasm')).arrayBuffer())); } catch (error) { code = error.message; }
+    out.textContent += `${args.join(' ')}: ended with ${code} after ${Math.round(performance.now() - begun)} ms\n`;
+    all_held &&= code === 0;
+  }
+  document.title = all_held ? 'held' : 'failed';
+  fetch('/said', { method: 'POST', body: `${out.textContent}${document.title}\n` }).catch(() => {});
+</script>

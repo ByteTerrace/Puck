@@ -40,7 +40,7 @@ export function net(program) {
     return crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', d: letters(copy(at, 32)), x: letters(own.subarray(1, 33)), y: letters(own.subarray(33)) }, { name, namedCurve: 'P-256' }, false, uses);
   };
   // PKCS #8 for a private number without its point, which the browser works out (RFC 5915, RFC 5958).
-  const front = Uint8Array.from('308141020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420'.match(/../g), pair => parseInt(pair, 16));
+  const front = Uint8Array.from('3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420'.match(/../g), pair => parseInt(pair, 16));
   const signs = { name: 'ECDSA', hash: 'SHA-256' };
 
   // The key that seals what this browser keeps. It cannot be taken out of the browser, only used.
@@ -203,7 +203,9 @@ export function net(program) {
 
     hmac_sha256: waits(async (key, key_count, data, count, to) => {
       try {
-        const own = await crypto.subtle.importKey('raw', copy(key, key_count), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        // A browser takes no empty key. HMAC fills keys up with zeros, so one zero is the same key.
+        const given = key_count ? copy(key, key_count) : new Uint8Array(1);
+        const own = await crypto.subtle.importKey('raw', given, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
         const made = new Uint8Array(await crypto.subtle.sign('HMAC', own, copy(data, count)));
         // The memory can have grown meanwhile, so nothing looks into it before.
         program().view(to, 32).set(made);
