@@ -55,7 +55,7 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
   while part != nowhere and part != rest and c.goes_on() bound nowhere {
     let from = named
     var one = c.first(part)
-    while c.kind(one) != .Block and c.goes_on() bound nowhere {
+    while one != nowhere and c.kind(one) != .Block and c.goes_on() bound nowhere {
       if c.kind(one) != .Name {
         let last = c.tree.tokens.text(References.last(&c, one))
         let is_variant = c.kind(one) == .Select and Enums.find(&c, found.type, last) != none

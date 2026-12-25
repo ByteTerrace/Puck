@@ -2072,7 +2072,7 @@ export positional fn stretches(c: &Checking.Checking, node: u32, own: Subject) -
   part = c.after(node, c.first(node))
   while part != nowhere and c.goes_on() bound nowhere {
     var one = c.first(part)
-    while c.kind(one) != .Block and c.goes_on() bound nowhere {
+    while one != nowhere and c.kind(one) != .Block and c.goes_on() bound nowhere {
       if c.kind(one) == .Bindings {
         TellNames.no_payload(&c, one, c.tree.text_of(c.first(part)))
         break
