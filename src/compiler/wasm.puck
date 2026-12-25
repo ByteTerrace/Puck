@@ -12,9 +12,13 @@
 ///     env.fault               what hears the message of a program that stops
 ///     m.0 m.1 …               the functions of other modules that an image calls, in the order of its slots
 ///
-/// The section `puck` says before all others how many bytes and how many places in the table it needs, each as a `u32`.
+/// The section `puck` says before all others what it needs, each number a `u32`: how many bytes for constants and
+/// cells, how many places in the table, and how many bytes of the stack in memory. Behind these comes how many
+/// functions can call themselves, and for each its number, how many of its calls can be open at once, and in two
+/// numbers, the low one first, how many there can be in all.
 module Wasm
 import Arenas
+import Graphs
 import Lists
 import Memory
 import Pir
@@ -24,14 +28,16 @@ import Supplies
 import Texts
 import WasmBytes
 import WasmCode
+import WasmDepths
 import WasmHelps
 
 /// A function that the page or another module finds by [name].
 export struct Export { name: [u8] = "" symbol: u32 = 0 }
 
 /// What [write] made beside the bytes: where each table lies in the constants, by its symbol and from 1, and where the
-/// constants begin in the file.
-export struct Made { bytes: &[u8] tables_at: [u32] constants_at: u32 }
+/// constants begin in the file. [needs] has what each function takes of the stacks, by its row. [cells_at] is where the
+/// cells begin behind the constants.
+export struct Made { bytes: &[u8] tables_at: [u32] constants_at: u32 cells_at: u32 needs: [WasmDepths.Need] }
 
 const crc_bytes: u32 = 8192
 const cell_bytes: u32 = 64
@@ -83,7 +89,7 @@ export positional fn write(
   let w = stack(WasmCode.Work)
   w.lasting.open(&room.from)
   w.names = Selection.index(&room, &m)
-  w.helps = WasmHelps.list(&room)
+  w.helps = WasmHelps.list(&room, WasmHelps.lines)
   // The constants: what the checksum looks up, the tables, and behind them the cells, which are zero.
   let constants = stack(Lists.List(u8))
   if any(for step in m.steps.used() { step.op == .checksum }) { put_crc(&room, &constants) }
@@ -135,14 +141,16 @@ export positional fn write(
   room.push_all(&imports, [3, 0x7E, 0])
   w.first_function = sat(m.externals.count + 1)
   w.first_help = sat(w.first_function + m.functions.count)
-  let count: u32 = sat(m.functions.count + length(w.helps))
+  let in_all: u32 = sat(m.functions.count + length(w.helps))
   // The code, and with it the signature of each function.
   let functions = stack(Lists.List(u8))
   let code = stack(Lists.List(u8))
   let hints = stack(Lists.List(u8))
   var hinted: u32 = 0
-  WasmBytes.number(&room, &functions, count)
-  WasmBytes.number(&room, &code, count)
+  WasmBytes.number(&room, &functions, in_all)
+  WasmBytes.number(&room, &code, in_all)
+  let frames: &[WasmDepths.Frame] = room.zeros(m.functions.count)
+  let calls = stack(Lists.List(Graphs.Edge))
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     let takes = stack(Lists.List(u8))
@@ -166,6 +174,17 @@ export positional fn write(
       told.write("the system gives no memory for the code")
       return false
     }
+    let numbers_kept = u64(takes.count) + gives.count + w.locals.count
+    var frame = WasmDepths.Frame(memory = w.frame, kept = WasmDepths.kept_of(numbers_kept))
+    frame.depth = f.depth
+    frame.counted = f.counted
+    for step in f.steps.each(m.steps.used()) {
+      if step.op == .call_pointer { frame.points = true }
+      if step.op != .call and step.op != .split { continue }
+      let to = w.names[step.symbol] else Selection.Entry()
+      if to.what == .function { room.push(&calls, Graphs.Edge(from = k, to = to.row)) }
+    }
+    frames[k] = frame else { break }
     if w.hints.count == 0 { continue }
     hinted = sat(hinted + 1)
     WasmBytes.number(&room, &hints, w.first_function + k)
@@ -205,12 +224,29 @@ export positional fn write(
     }
     WasmBytes.number(&room, &shown, w.first_function + what.row)
   }
+  let needs = WasmDepths.work_out(&room, frames, calls.used()) else {
+    told.write("the system gives no memory for the code")
+    return false
+  }
+  var most: u64 = 0
+  for one in exports {
+    most = max(most, (needs[(w.names[one.symbol] else Selection.Entry()).row] else WasmDepths.Need()).memory)
+  }
   let out = stack(Lists.List(u8))
   room.push_all(&out, "\0asm\u{1}\0\0\0")
   let head = stack(Lists.List(u8))
   WasmBytes.text(&room, &head, "puck")
   put_word(&room, &head, clamp(cells + u64(m.cells.count) * cell_bytes))
   put_word(&room, &head, w.elements.count)
+  put_word(&room, &head, clamp(most))
+  put_word(&room, &head, count(for f in m.functions.used() where f.depth != 0))
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.depth == 0 { continue }
+    for n in stack([sat(w.first_function + k), f.depth, wrap(f.calls), wrap(f.calls >> 32)]) {
+      put_word(&room, &head, n)
+    }
+  }
   WasmBytes.section(&room, &out, 0, head.used())
   WasmBytes.section(&room, &out, 1, types.used())
   WasmBytes.section(&room, &out, 2, imports.used())
@@ -244,6 +280,8 @@ export positional fn write(
   put_names(&room, &m, &w, &out)
   made.bytes = &out.used()
   made.tables_at = by_symbol
+  made.cells_at = cells
+  made.needs = needs
   if room.short or w.lasting.short {
     told.write("the system gives no memory for the program")
     return false

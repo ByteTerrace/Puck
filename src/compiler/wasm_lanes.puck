@@ -1,0 +1,24 @@
+/// What the steps of WebAssembly on vectors of 128 bits do, said on words: a vector is two of them, the low one first.
+/// [WasmReader] calls these in the place of such a step, so that what a vector step has to give stands here once more,
+/// and in another way than any processor works it out. They are written as [WasmHelps] says.
+module WasmLanes
+import Texts
+
+/// The name of what fills memory: an address, a byte and a count.
+export const fill: [u8] = "fill"
+
+/// The name of the twin of the step whose code behind the prefix is [code].
+export positional fn name_of(code: u32, room: &[u8; 8]) -> [u8] {
+  let w = stack(Texts.Writer(to = room))
+  w.write("v")
+  w.write_number(code)
+  return w.shortened()
+}
+
+/// The lines of all of them.
+export const lines: [u8] = """
+fn fill lil _ l
+g1 wide 255 & 0x0101010101010101 * s3
+block loop g2 8 <u ?b1 g0 g3 store g0 8 + s0 g2 8 - s2 b0 end end
+block loop g2 eqz ?b1 g0 g3 low store8 g0 1 + s0 g2 1 - s2 b0 end end
+"""

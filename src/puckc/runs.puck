@@ -52,6 +52,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     upper = Cpu.isa_level() == 2,
     sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
+    web = true,
     answers = Answered.told(asked()),
   )
   return true

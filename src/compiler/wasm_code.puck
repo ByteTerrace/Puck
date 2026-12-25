@@ -1597,8 +1597,10 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
       w.set(&room, w.slot_of(v, i))
     }
   } else if op.within(.sha_rounds, .sha_second) {
-    // Nobody gets here, since the processor said that it does not have them.
-    w.op(&room, 0x00)
+    // The processor says that it does not have them, so only a test asks for these.
+    for nth in 0..step.operands.count { w.get_all(&room, w.operand(step, nth)) }
+    w.help(&room, if op == .sha_rounds then "sha_rounds" else if op == .sha_first then "sha_first" else "sha_second")
+    w.set_all(&room, v)
   } else if op.within(.add, .rotate_right)
       or op.within(.negate, .trailing_zeros)
       or op.is_comparison()

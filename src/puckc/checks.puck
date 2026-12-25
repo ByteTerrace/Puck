@@ -71,7 +71,11 @@ positional fn praise(told: Tried.Told) {
     count_of(told.coded, "of them ran", "of them ran")
     Shell.say(" not only in the interpreter but")
   }
-  Shell.say(if told.upper then " as machine code for ISA 1 and ISA 2.\n" else " as machine code for ISA 1.\n")
+  if told.low {
+    Shell.say(if told.upper then " as machine code for ISA 1 and ISA 2" else " as machine code for ISA 1")
+    if told.web { Shell.say(" and") }
+  }
+  Shell.say(if told.web then " as WebAssembly.\n" else ".\n")
 }
 
 /// Does the command with the words behind its name. Returns the exit code.

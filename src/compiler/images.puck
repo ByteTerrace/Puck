@@ -36,6 +36,7 @@ import Supplies
 import Swaps
 import Texts
 import Wasm
+import WasmReader
 import Worked
 
 const nowhere: u32 = Pir.nowhere
@@ -56,6 +57,9 @@ export struct Work {
   roots: Lists.List(u32)
   system: Programs.System
   web: Wasm.Made       // The module of WebAssembly, for a page.
+  /// Whether the code goes through WebAssembly and back before it becomes machine code, for whoever wants to see what
+  /// that comes to without a browser.
+  is_through: bool
   is_two: bool         /// Whether the code for the upper instructions is another one.
   spent: Spent         /// How long each part of the work took, if [Linker.Linker.clock] of [linker] says the time.
   last: u64
@@ -147,8 +151,10 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
   w.spent.passes = lap(&w)
   if w.system == .web { return w.make_web(&told, &by) }
-  // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
-  if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
+  if w.is_through and not w.go_through(&told, &by) { return false }
+  // Only a world has loops that several cores share: whoever runs its ticks has brought the cores. In a page each has
+  // one.
+  if not w.is_through and any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
     if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
@@ -189,6 +195,21 @@ positional fn make_web(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool
   work.close()
   w.spent.coding = lap(&w)
   return is_made
+}
+
+// Has the module be what a reader makes of the WebAssembly that is written of it, under the names that it had.
+positional fn go_through(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool {
+  if not w.make_web(&told, &by) { return false }
+  let m = &w.merge.to
+  let room = &w.merge.room
+  let names: &[[u8]] = room.zeros(w.roots.count)
+  for k in 0..length(names) { names[k] = Pir.text(of = &m, symbol = w.roots.get(k) else 0) }
+  let read = stack(Pir.Module)
+  if not WasmReader.read(&room, &w.code, &w.made, w.web.bytes, names, &m, &read, &told) { return false }
+  m = read
+  for k in 0..length(names) { let _ = w.roots.set(index = k, item = Merged.symbol_in(&room, &m, names[k])) }
+  Merged.keep(&w.code, &m, w.roots.used(), false)
+  return true
 }
 
 /// Writes the digest of [text] to a text of its own in [room].
@@ -398,11 +419,46 @@ positional fn named(w: &Work, first: [u8], last: [u8]) -> u32 {
   return Merged.symbol_in(&w.linker.room, &w.merge.to, all.used())
 }
 
+// The function [k] of a module of WebAssembly. Of the two stacks of a page the one that takes more counts, as a budget
+// knows one. Whatever it calls of others is called at its deepest.
+positional fn web_function(w: &Work, k: u32, to: &Supplies.Supply) -> Composer.Function {
+  let m = &w.merge.to
+  let need = w.web.needs[k] else { return Composer.Function(name = "", stack = 0, calls = []) }
+  let bytes = max(need.memory, need.kept)
+  let calls = stack(Lists.List(Composer.Call))
+  let open = stack(Lists.List(u32))
+  let met: &[bool] = to.zeros(m.symbols.count)
+  let first = (m.functions.get(k) else Pir.Function()).name
+  to.push(&open, first)
+  while open.count > 0 bound nowhere {
+    let symbol = open.pop() else { break }
+    for e in m.externals.used() {
+      if e.name != symbol or e.convention != .puck { continue }
+      let module = to.copy(Pir.text(of = &m, symbol = e.library))
+      to.push(
+        &calls,
+        Composer.Call(module = module, name = to.copy(Pir.text(of = &m, symbol = e.symbol)), stack = bytes),
+      )
+    }
+    let f = Pir.function(of = &m, symbol = symbol) else { continue }
+    for step in f.steps.each(m.steps.used()) {
+      if (step.op != .call and step.op != .split) or (met[step.symbol] else true) { continue }
+      met[step.symbol] = true else { break }
+      to.push(&open, step.symbol)
+    }
+  }
+  return Composer.Function(name = to.copy(Pir.text(of = &m, symbol = first)), stack = bytes, calls = calls.used())
+}
+
 /// The functions of the image in the room [to], with the most stack that each takes.
 export positional fn functions(w: &Work, upper: bool, to: &Supplies.Supply) -> [Composer.Function] {
   let linked = if upper then &w.upper else &w.low
   let m = &w.merge.to
   let all = stack(Lists.List(Composer.Function))
+  if w.system == .web {
+    for k in 0..m.functions.count { to.push(&all, w.web_function(k, &to)) }
+    return all.used()
+  }
   for one in linked.functions.used() {
     let calls = stack(Lists.List(Composer.Call))
     for k in one.outside.at..one.outside.end() {

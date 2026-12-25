@@ -52,6 +52,7 @@ struct Options {
   ticks: u64
   frames: u64
   low: bool
+  web: bool
 }
 
 // What plays: its store, and the program that runs it on a thread of its own.
@@ -64,6 +65,7 @@ struct Play {
   process: u32
   done: u32
   code: u32
+  web: bool      // Whether the images of the worlds go through WebAssembly.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
@@ -335,6 +337,7 @@ positional fn remake(
       if follows and from != "" { let _ = Building.accept(&m, &s, one.world, from, p.objects) }
     }
     s.makes = true
+    b.is_through = p.web
     if Shelves.check(&m, &s, p.out) and not Messages.say(&m, &s) {
       let _ = compose_all(&m, &s, &b, stack(Lists.List(Builds.World)))
     }
@@ -599,6 +602,7 @@ positional fn edit(
   let b = stack(Builds.Build)
   if not s.open(by = &m.system) or not b.open(&m, p.out, p.objects) { return false }
   s.follow(&before)
+  b.is_through = p.web
   var is_done = false
   if Workspace.give(&m, &l, &s, paths) {
     Workspace.keep_library(&l, &library, &kept)
@@ -700,6 +704,8 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.frames = number
     } else if word == "--end" and next == "low" {
       to.low = true
+    } else if word == "--end" and next == "web" {
+      to.web = true
     } else {
       let _ = Workspace.refuse(
         first = "cannot take the option `",
@@ -772,6 +778,7 @@ positional fn play_in(
   p.out = out
   p.root = store_of(&m.room, out, names)
   p.objects = m.room.joined([p.root, "/objects"])
+  p.web = o.web
   if length(p.root) + Installs.deepest > Os.longest_path {
     return Workspace.refuse(
       first = "the paths of the files in `",
@@ -847,6 +854,7 @@ positional fn play_in(
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  b.is_through = o.web
   let worlds = stack(Lists.List(Builds.World))
   if not compose_all(&m, &s, &b, &worlds) { return 1 }
   let plan = node(&m, &l, home, out, p.objects, o.headless)
