@@ -284,7 +284,12 @@ positional fn script(c: &Checking.Checking, of: u32, nth: u32) -> Types.Part {
 positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let type = Expressions.said(&c, c.part(node, 0))
   let name = c.run(c.word(node, 0))
-  var own = Types.Part(name = name, type = type.type, was = Lineages.earlier(&c, node, false))
+  var own = Types.Part(
+    name = name,
+    type = type.type,
+    was = Lineages.earlier(&c, node, false),
+    called = Lineages.called(&c, node),
+  )
   let value = begun(&c, node)
   if value == nowhere or not c.goes_on() { return own }
   if Entries.holds(&c, type.type) {
@@ -369,7 +374,12 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
       else not is_unsaid(&c, type) and (can_start or not is_array or (is_said and not is_zero))
   if is_apart or not is_known { TellResults.begins(&c, node, is_said) }
   c.kept.push(&c.starts, run)
-  return Types.Part(name = c.run(c.word(node, 0)), type = type, was = Lineages.earlier(&c, node, false))
+  return Types.Part(
+    name = c.run(c.word(node, 0)),
+    type = type,
+    was = Lineages.earlier(&c, node, false),
+    called = Lineages.called(&c, node),
+  )
 }
 
 // Whether [type] is an enum of which somebody has to say with which variant a value begins.

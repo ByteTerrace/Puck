@@ -64,6 +64,7 @@ export flags Marks: u32 {
   names = 4096         /// What names one of the `count` members of a population.
   fails = 8192         /// A struct whose start values are not as its facts say.
   fails_zero = 16384   /// A struct of which zeros are not as its facts say.
+  data = 32768         /// An open type for which the compiler writes the code of each function ([Derived]).
 }
 
 /// What follows for a type from what it is made of.
@@ -114,6 +115,8 @@ export struct Type {
   retired: u32 = 0
   given: u32 = 0
   facts: u32 = 0
+  /// Of an enum the member in which JSON has the name of the variant, beside those of what that holds, or 0.
+  called: u32 = 0
 }
 
 /// A member of a struct, a variant of an enum, or what a behaviour takes.
@@ -129,6 +132,8 @@ export struct Part {
   /// The number of a variant, as [Type.low], and whether its payload can be left out.
   number: u32 = 0
   begins: u32 = 0
+  /// What it is called in JSON, if that is not [name].
+  called: u32 = 0
 }
 
 /// A type, and what is known of it.

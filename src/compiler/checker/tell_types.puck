@@ -334,7 +334,12 @@ export positional fn start_over(c: &Checking.Checking, node: u32) {
 }
 
 export positional fn raw(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T001, "`raw` needs a 64-bit fixed-point value or a vector of them\nplaceholder: 0")
+  stop(
+    &c,
+    node,
+    .T001,
+    "`raw` needs a 64-bit fixed-point value, a vector of them or a `float32`, and `float32_from_raw` a `u32`\nplaceholder: 0",
+  )
 }
 
 export positional fn root(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -1698,6 +1703,25 @@ export positional fn no_member_of_open(c: &Checking.Checking, node: u32, open: u
   let at = c.tree.span(node)
   let words = "`{b}` cannot stand for `{a}`\nhelp: Hand over its parts, or write a function for this type.\nplaceholder: 0"
   c.told.book.tell(.T011, at.start, at.end, words, c.text(c.row(open).is.name), name(&c, type))
+}
+
+export positional fn no_data(c: &Checking.Checking, node: u32, type: u32, why: [u8]) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let words = "`{b}` has no form in JSON: {a}\nhelp: Hand over what it holds in another form, or give its module functions `read_json` and `write_json`.\nplaceholder: false"
+  c.told.book.tell(.T011, at.start, at.end, words, why, name(&c, type))
+}
+
+export positional fn no_file(c: &Checking.Checking, node: u32, why: [u8]) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(.N004, at.start, at.end, "This file cannot be read: {a}\nplaceholder: \"\"", why, "")
+}
+
+export positional fn no_constant(c: &Checking.Checking, node: u32, why: [u8]) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(.T001, at.start, at.end, "The constant cannot be made of this: {a}\nplaceholder: \"\"", why, "")
 }
 
 export positional fn no_view_of_table(c: &Checking.Checking, node: u32) -> Checking.Found {

@@ -1,0 +1,1439 @@
+/// The code that reads and writes values of a type as JSON, which the compiler writes for each type that a module asks
+/// for. A function of the library with a type that is left open as `data` says what is asked:
+///
+///     export fn read(r: &Reader, to: &T) -> bool where T in data { }       // in Json
+///     let is_right = r.read(&config)                                       // calls `json__read_1` of this module
+///
+/// It has no code. The first check of a module notes with which types such functions are called ([stand_in]), and
+/// [write] makes a source of Puck of that, with a function for each type and for each struct, enum and list in it. The
+/// module is checked again with this behind its own items, as [Sessions] does it, and then each call goes to the
+/// function that was made for it. So what is made is code like any other: the checker proves it, each back end makes
+/// it, and what a type says of its values is what the code tests.
+///
+/// A type has the name `json__type_1` there, by its place in the list that goes along, since not every type has a name
+/// that this module can write.
+///
+/// A struct is read member by member, in whatever order they come. The name of each is made into a number
+/// ([Json.word_of]), and a `match` goes to the member that has it, which then compares the name itself.
+module Derived
+import Bounds
+import ByteBlocks
+import Checking
+import Decimals
+import Edges
+import Json
+import Kinds
+import Lists
+import Literals
+import Pir
+import Rows
+import Said
+import Scripts
+import Spans
+import TellTypes
+import Texts
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// What a function of the library with an open `data` does.
+export enum Does { nothing read read_next write write_canonical read_in read_next_in text_of canonical_of }
+
+struct Named { module: [u8] name: [u8] does: Does }
+const functions: [Named] = [
+  Named(module = "Json", name = "read", does = .read),
+  Named(module = "Json", name = "read_next", does = .read_next),
+  Named(module = "Json", name = "write", does = .write),
+  Named(module = "Json", name = "write_canonical", does = .write_canonical),
+  Named(module = "JsonRooms", name = "read_in", does = .read_in),
+  Named(module = "JsonRooms", name = "read_next_in", does = .read_next_in),
+  Named(module = "JsonRooms", name = "text_of", does = .text_of),
+  Named(module = "JsonRooms", name = "canonical_of", does = .canonical_of)
+]
+
+/// Whether the function [own] leaves a type open as data, so that the compiler writes it for each.
+export positional fn is_one(c: &Checking.Checking, own: Checking.Function) -> bool {
+  let opens = own.opens.of(c.opens.used()) else []
+  return any(for open in opens { c.row(open).is.marks & .data != .none })
+}
+
+// The type that [type] is or leads to.
+positional fn led(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  return if is.form == .reference then is.of else type
+}
+
+/// Returns the function that stands for the instance [at] of one of these in the call [node], or [Pir.nowhere] while
+/// there is none. Then it is noted, and [write] makes it. Any other function stands for itself.
+export positional fn stand_in(c: &Checking.Checking, at: u32, node: u32) -> u32 {
+  let to = c.functions.get(at) else { return at }
+  if to.with == 0 { return at }
+  let whole = c.functions.get(to.whole) else { return at }
+  if not is_one(&c, whole) { return at }
+  let types = &c.types[0] else { return at }
+  let type = types.types(to.with)[0] else 0
+  // What the type is was told where it is wrong.
+  if type == 0 {
+    c.stop(.fault, node)
+    return nowhere
+  }
+  let name = c.names.text(whole.name)
+  for one in c.derived { if one.name == name and one.type == type { return c.meaning(c.name(one.made)).at } }
+  let asks = stack(Work)
+  asks.does = does_of(name)
+  if asks.does == .nothing {
+    TellTypes.no_data(&c, node, type, "`Json.constant` is the whole value of a constant that says its type")
+    return nowhere
+  }
+  let is_struct = c.row(led(&c, type)).is.form == .record
+  let why = if reads(asks.does) and not is_struct then "it is no struct: read one that has it as a member"
+      else asks.why_not(&c, type)
+  if why != "" {
+    TellTypes.no_data(&c, node, type, why)
+    return at
+  }
+  if not any(for one in c.wants.used() { one.name == name and one.type == type }) {
+    c.kept.push(&c.wants, Checking.Derived(name = name, type = type, made = ""))
+  }
+  return nowhere
+}
+
+positional fn does_of(name: [u8]) -> Does {
+  let dot = first_position(for it in name where it == '.') else { return .nothing }
+  return first(for one in functions where one.module == name[0..dot] and one.name == name[dot + 1..] { one.does })
+      else .nothing
+}
+
+// ---- Which types are data
+
+// What is made, and of what by now. [types] are those with a name in the source, and [jobs] the functions for them.
+export struct Work {
+  does: Does = .nothing
+  types: Lists.List(u32)
+  jobs: Lists.List(Job)
+  text: Lists.List(u8)
+  /// How many names the function in work took for its variables.
+  names: u32 = 0
+}
+
+// A function for [type]: it reads or writes a value. With a [tag], the run of a name, it is a
+// struct that lies in the object of an enum, whose member of that name says the variant.
+// For writing, [says] is the name of the variant.
+export struct Job { type: u32 tag: u32 = 0 says: u32 = 0 }
+
+// How a type looks in JSON.
+export enum Shape {
+  nothing whole wide fixed unit float truth vector word flags variant optional text list grown object entries map any
+  crowd own perhaps
+}
+
+positional fn text_type(c: &Checking.Checking, type: u32) -> bool {
+  let row = c.row(type).is
+  return row.form == .plain and row.kind == .u8 and row.lanes == 1
+}
+
+// Whether [type] is the struct [name] of the module [home] of the library.
+positional fn is_named(c: &Checking.Checking, type: u32, home: [u8], name: [u8]) -> bool {
+  let is = c.row(type).is
+  return is.form == .record and c.text(is.name) == name and c.text(is.home) == home
+}
+
+/// The type that [type], a struct of the library, was given for the open one at [nth].
+export positional fn given(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  return types.types(c.row(type).is.given)[nth] else 0
+}
+
+// The function `read_json` or `write_json` that the module of [type] has for it, whether its form is right or not, or
+// [nowhere].
+positional fn own_place(c: &Checking.Checking, type: u32, name: [u8]) -> u32 {
+  let is = c.row(type).is
+  if (is.form != .record and is.form != .choice) or is.name == 0 { return nowhere }
+  let home = c.text(is.home)
+  let what = c.meaning(c.name(if home == "" then name else c.kept.joined([home, ".", name])))
+  let to = c.functions.get(what.at) else { return nowhere }
+  let second = c.params_of(to.params)[1] else { return nowhere }
+  return if what.means == .function and led(&c, second.type.type) == type then what.at else nowhere
+}
+
+// Its name, if it has the right form.
+positional fn own_function(c: &Checking.Checking, type: u32, name: [u8]) -> [u8] {
+  let to = c.functions.get(own_place(&c, type, name)) else { return "" }
+  if not has_right_form(&c, to, name == "read_json") { return "" }
+  let home = c.text(c.row(type).is.home)
+  return if home == "" then name else c.kept.joined([home, ".", name])
+}
+
+positional fn has_right_form(c: &Checking.Checking, of: Checking.Function, is_reader: bool) -> bool {
+  let params = c.params_of(of.params)
+  if length(params) != 3 or not of.is_positional { return false }
+  let first = c.row(params[0].type.type).is
+  let second = c.row(params[1].type.type).is
+  let word = c.plain(.u64)
+  return first.form == .reference
+      and is_named(&c, first.of, "Json", if is_reader then "Reader" else "Writer")
+      and (second.form == .reference) == is_reader
+      and params[2].type.type == word
+      and of.gives.type == word
+}
+
+export positional fn shape_of(w: &Work, c: &Checking.Checking, type: u32) -> Shape {
+  let row = c.row(type)
+  let is = row.is
+  if own_function(&c, type, own_name(w.does)) != "" { return .own }
+  if is.form == .plain {
+    if is.lanes > 1 { return .vector }
+    if is.kind == .bool { return .truth }
+    if is.kind == .fixed64 { return .fixed }
+    if is.kind == .unit64 { return .unit }
+    if is.kind == .float32 { return .float }
+    if is.kind.is_integer() { return if is.kind.bytes() <= 8 then .whole else .wide }
+    return .nothing
+  }
+  if is.form == .maybe { return .optional }
+  if is.form == .choice {
+    if is.marks & .optional != .none { return .optional }
+    if is.marks & .set != .none { return .flags }
+    return if any(for one in c.variants(type) { one.type != 0 }) or is.called != 0 then .variant else .word
+  }
+  if is.form == .view {
+    if is.marks & (.sized | .one) != .none { return .nothing }
+    return if text_type(&c, is.of) then .text else .grown
+  }
+  if is.form == .array { return .list }
+  if is.form == .population { return .crowd }
+  if is.form != .record { return .nothing }
+  if is_named(&c, type, "Json", "Value") { return .any }
+  if is_named(&c, type, "Json", "Perhaps") { return .perhaps }
+  if is_named(&c, type, "Lists", "List") { return if text_type(&c, given(&c, type, 0)) then .text else .entries }
+  if is_named(&c, type, "Maps", "Map") { return .map }
+  return .object
+}
+
+positional fn own_name(does: Does) -> [u8] { return if reads(does) then "read_json" else "write_json" }
+
+positional fn reads(does: Does) -> bool {
+  return does == .read or does == .read_next or does == .read_in or does == .read_next_in
+}
+
+positional fn takes_room(does: Does) -> bool { return does == .read_in or does == .read_next_in }
+
+// Why [type] cannot be read or written, or nothing if it can.
+positional fn why_not(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+  return nested_why(&w, &c, type) else "its structs stand in each other too deep"
+}
+
+positional fn nested_why(
+  w: &Work,
+  c: &Checking.Checking,
+  type: u32,
+) -> [u8] depth Checking.most_nested bound Views.most {
+  let it = led(&c, type)
+  let row = c.row(it)
+  if row.traits & .open != .none { return "a type that is left open is known only where the function is called" }
+  let own = own_name(w.does)
+  if own_place(&c, it, own) != nowhere and own_function(&c, it, own) == "" {
+    let name = TellTypes.name(&c, it)
+    return c.kept.joined([
+      "`", own, "` of `", name, "` has to be `export positional fn ", own,
+      if reads(w.does) then "(r: &Json.Reader, to: &" else "(w: &Json.Writer, value: ", name, ", at: u64) -> u64`"
+    ])
+  }
+  let of = row.is.of
+  let needs = reads(w.does)
+  match shape_of(&w, &c, it) {
+    nothing { return c.kept.joined(["nothing in JSON stands for `", TellTypes.name(&c, it), "`"]) }
+    whole, wide, fixed, unit, float, truth, vector, word, flags, text, any, own { return "" }
+    optional { return nested_why(&w, &c, inner(&c, it)) }
+    list, crowd { return nested_why(&w, &c, of) }
+    grown, perhaps {
+      let each = if row.is.form == .view then of else given(&c, it, 0)
+      if needs and not takes_room(w.does) {
+        return "a view of many elements needs memory: read it with `JsonRooms.read_in` and a supply"
+      }
+      if needs and c.row(each).traits & .has_zero == .none {
+        return "its elements begin as zeros, which are no value of their type"
+      }
+      return nested_why(&w, &c, each)
+    }
+    entries { return nested_why(&w, &c, given(&c, it, 0)) }
+    map {
+      let key = shape_of(&w, &c, given(&c, it, 0))
+      if key != .word and key != .whole {
+        return "the keys of a map are names in JSON, so they have to be whole numbers or an enum"
+      }
+      return nested_why(&w, &c, given(&c, it, 1))
+    }
+    variant {
+      for one in c.variants(it) {
+        if one.type == 0 { continue }
+        if row.is.called != 0 and shape_of(&w, &c, one.type) != .object {
+          return "a variant that stands beside its name has to hold a struct"
+        }
+        let why = nested_why(&w, &c, one.type)
+        if why != "" { return why }
+      }
+      return ""
+    }
+    object {
+      let all = c.members(it)
+      for k in 0..length(all) {
+        let one = all[k]
+        if is_hidden(&c, one) { continue }
+        for before in 0..k {
+          if called(&c, all[before]) == called(&c, one) {
+            return c.kept.joined(["two members are called `", called(&c, one), "`"])
+          }
+        }
+        let why = nested_why(&w, &c, one.type)
+        if why != "" { return why }
+      }
+      return ""
+    }
+  }
+}
+
+export positional fn inner(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form == .maybe { return is.of }
+  return first(for one in c.variants(type) where one.type != 0 { one.type }) else 0
+}
+
+// Whether nobody wrote the member [one]: what a state keeps of its scripts.
+positional fn is_hidden(c: &Checking.Checking, one: Types.Part) -> bool {
+  let name = c.text(one.name)
+  return name == Scripts.clock_name or name == Rows.name or Rows.is_script(&c, one.type)
+}
+
+// The name of a member or a variant in JSON.
+export positional fn called(c: &Checking.Checking, one: Types.Part) -> [u8] {
+  return c.text(if one.called != 0 then one.called else one.name)
+}
+
+// ---- Writing source
+
+export positional fn put(w: &Work, c: &Checking.Checking, parts: [[u8]]) {
+  for part in parts { c.kept.push_all(&w.text, part) }
+}
+
+positional fn number(c: &Checking.Checking, n: T) -> [u8] where T in integer { return c.kept.decimal(n) }
+
+// A new name for a variable of the function in work.
+positional fn fresh(w: &Work, c: &Checking.Checking, first: [u8]) -> [u8] {
+  w.names = sat(w.names + 1)
+  return c.kept.joined([first, number(&c, w.names)])
+}
+
+// The name of [type] in the source.
+export positional fn type_name(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+  let at = first_position(for one in w.types.used() where one == type) else w.types.count
+  if at == w.types.count { c.kept.push(&w.types, type) }
+  return c.kept.joined(["json__type_", number(&c, at + 1)])
+}
+
+// The name of the function that does [job], which is made if it is not there.
+positional fn function(w: &Work, c: &Checking.Checking, job: Job) -> [u8] {
+  let at = first_position(for one in w.jobs.used() where one == job) else w.jobs.count
+  if at == w.jobs.count { c.kept.push(&w.jobs, job) }
+  return c.kept.joined([prefix(w.does), number(&c, at + 1)])
+}
+
+positional fn prefix(does: Does) -> [u8] {
+  return match does {
+    write { "json__put_" }
+    write_canonical { "json__sorted_" }
+    read_in, read_next_in { "json__take_in_" }
+    else { "json__take_" }
+  }
+}
+
+// [text] as a string of Puck, in its quotes.
+export positional fn quoted(c: &Checking.Checking, text: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  c.kept.push(&to, '"')
+  for b in text {
+    if b == '"' or b == '\\' { c.kept.push(&to, '\\') }
+    if b == '\n' or b == '\t' or b == '\r' or b == 0 {
+      c.kept.push(&to, '\\')
+      c.kept.push(&to, if b == '\n' then 'n' else if b == '\t' then 't' else if b == '\r' then 'r' else '0')
+    } else {
+      c.kept.push(&to, b)
+    }
+  }
+  c.kept.push(&to, '"')
+  return to.used()
+}
+
+// [name] as a text of JSON, in its quotes.
+positional fn named(c: &Checking.Checking, name: [u8]) -> [u8] {
+  let room: &[u8] = c.kept.zeros(sat(6 * length(name) + 2))
+  let own = stack(Json.Writer(to = room))
+  own.used = own.put_text(0, name)
+  return own.written() else "\"\""
+}
+
+// What may stand for a [type], as a message says it.
+export positional fn wanted(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+  let it = led(&c, type)
+  let is = c.row(it).is
+  return match shape_of(&w, &c, it) {
+    whole, wide { c.kept.joined(["a whole number in ", ends(&c, it)]) }
+    fixed, unit, float { if is.low == 0 then "a number" else c.kept.joined(["a number in ", ends(&c, it)]) }
+    truth { "`true` or `false`" }
+    vector {
+      let one = c.entered(Types.Type(form = .plain, kind = is.kind, lanes = 1, low = is.low, high = is.high))
+      c.kept.joined(["a list of ", number(&c, is.lanes), " values, each ", wanted_one(&w, &c, one)])
+    }
+    word { c.kept.joined(["one of ", listed(&c, it, false)]) }
+    flags { c.kept.joined(["a list of some of ", listed(&c, it, false)]) }
+    variant { c.kept.joined(["one of ", listed(&c, it, false)]) }
+    optional { c.kept.joined([wanted_one(&w, &c, inner(&c, it)), " or `null`"]) }
+    perhaps { c.kept.joined([wanted_one(&w, &c, given(&c, it, 0)), " or `null`"]) }
+    text { "a text" }
+    list { c.kept.joined(["a list of ", number(&c, is.count), " elements"]) }
+    crowd { c.kept.joined(["a list of at most ", number(&c, is.count), " elements"]) }
+    grown, entries { if is_entry(&c, element_of(&c, it)) then "an object" else "a list" }
+    object { if is.marks & .positional != .none then "a list" else "an object" }
+    map { "an object" }
+    any, own, nothing { "a value" }
+  }
+}
+
+// The same for a type in another one.
+positional fn wanted_one(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+  let is = c.row(type).is
+  if is.form == .plain and is.lanes == 1 {
+    if is.kind == .bool { return "`true` or `false`" }
+    let what = if is.kind.is_integer() then "a whole number" else "a number"
+    return if is.low == 0 and not is.kind.is_integer() then what else c.kept.joined([what, " in ", ends(&c, type)])
+  }
+  let shape = shape_of(&w, &c, type)
+  if shape == .word { return c.kept.joined(["one of ", listed(&c, type, false)]) }
+  return if shape == .text then "a text" else if shape == .object then "an object" else "a value"
+}
+
+// The type of what a view or a list of the library holds.
+positional fn element_of(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  return if is.form == .view then is.of else given(&c, type, 0)
+}
+
+// Whether [type] is a value with a name: a list of these is an object.
+positional fn is_entry(c: &Checking.Checking, type: u32) -> bool { return is_named(&c, type, "Json", "Entry") }
+
+// The limits of the numbers of [type].
+positional fn ends(c: &Checking.Checking, type: u32) -> [u8] {
+  let is = c.row(type).is
+  let all = c.limits(type).meet(Bounds.full(is.kind))
+  return c.kept.joined([end_text(&c, is.kind, all.low), "..=", end_text(&c, is.kind, all.high)])
+}
+
+// The names of the variants of [type] in JSON, in quotes with commas, or for [is_bare] with a blank between them.
+positional fn listed(c: &Checking.Checking, type: u32, is_bare: bool) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for one in c.variants(type) {
+    if to.count != 0 { c.kept.push_all(&to, if is_bare then " " else ", ") }
+    c.kept.push_all(&to, if is_bare then called(&c, one) else named(&c, called(&c, one)))
+  }
+  return to.used()
+}
+
+positional fn end_text(c: &Checking.Checking, kind: Kinds.Kind, end: Edges.End) -> [u8] {
+  if kind.is_integer() { return c.kept.copy(Edges.decimal(end, stack([u8; Edges.most_digits]))) }
+  let bits = Bounds.bits(kind, end.near())
+  return c.kept.copy(Literals.text(bits = bits, kind = kind, to = stack([u8; Literals.longest_text])))
+}
+
+// A value of [type] in the source, for a variable that is written before anybody reads it. What begins with something
+// has that.
+positional fn some_value(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+  return nested_value(&w, &c, type) else "0"
+}
+
+positional fn nested_value(
+  w: &Work,
+  c: &Checking.Checking,
+  type: u32,
+) -> [u8] depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .plain {
+    let all = c.limits(type).meet(Bounds.full(is.kind))
+    let has_zero = Bounds.exactly(0).within(all)
+    let one = if is.kind == .bool then "false"
+        else if is.kind == .float32 then "0.0"
+        else if has_zero then "0"
+        else end_text(&c, is.kind, if all.low.near() > 0 then all.low else all.high)
+    if is.lanes <= 1 { return one }
+    let to = stack(Lists.List(u8))
+    for k in 0..is.lanes {
+      c.kept.push_all(&to, if k == 0 then "(" else ", ")
+      c.kept.push_all(&to, one)
+    }
+    c.kept.push(&to, ')')
+    return to.used()
+  }
+  if is.form == .maybe or (is.form == .choice and is.marks & .optional != .none) { return "none" }
+  if is.form == .choice {
+    if is.marks & .set != .none { return c.kept.joined([type_name(&w, &c, type), "(0)"]) }
+    // One that holds nothing says it with less.
+    let all = c.variants(type)
+    let bare = first(for one in all where one.type == 0) else Types.Part()
+    let first = if bare.name != 0 then bare else (all[0] else bare)
+    if first.type == 0 { return c.kept.joined([".", c.text(first.name)]) }
+    return c.kept.joined([".", c.text(first.name), "(", nested_value(&w, &c, first.type), ")"])
+  }
+  if is.form == .view { return if text_type(&c, is.of) then "\"\"" else "[]" }
+  if is.form != .record { return "0" }
+  let to = stack(Lists.List(u8))
+  c.kept.push_all(&to, type_name(&w, &c, type))
+  c.kept.push(&to, '(')
+  var count: u32 = 0
+  for one in c.members(type) {
+    if may_lack(&c, one) { continue }
+    if count != 0 { c.kept.push_all(&to, ", ") }
+    count = sat(count + 1)
+    if is.marks & .positional == .none {
+      c.kept.push_all(&to, c.text(one.name))
+      c.kept.push_all(&to, " = ")
+    }
+    c.kept.push_all(&to, nested_value(&w, &c, one.type))
+  }
+  c.kept.push(&to, ')')
+  return to.used()
+}
+
+// Whether a text can leave the member [one] out.
+export positional fn may_lack(c: &Checking.Checking, one: Types.Part) -> bool {
+  return one.start != 0 or c.row(one.type).traits & .begins != .none
+}
+
+// The test that the member [place], which is as [one] says, is no less than what a text without it says: a value where
+// it begins with `none`, or something in a view that begins empty. Of any other it is "", and that is always written.
+positional fn is_there(w: &Work, c: &Checking.Checking, type: u32, one: Types.Part, place: [u8]) -> [u8] {
+  if one.start == 0 or (c.state != 0 and type == c.state) { return "" }
+  let shape = shape_of(&w, &c, one.type)
+  if c.row(one.type).is.form == .view { return c.kept.joined(["length(", place, ") != 0"]) }
+  if shape != .optional and shape != .perhaps { return "" }
+  if any(for b in c.text(one.start) { b != 0 }) { return "" }
+  return if shape == .optional then c.kept.joined([place, " != none"])
+      else c.kept.joined(["length(", place, ".of) != 0"])
+}
+
+// ---- Reading
+
+// Writes code that reads the value at `at` into [place], which is of [type], and has `at` go behind it. Where something
+// is wrong it returns 0, and says that it is about the member [name].
+positional fn read_into(
+  w: &Work,
+  c: &Checking.Checking,
+  place: [u8],
+  type: u32,
+  name: [u8],
+) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  let about = c.kept.joined([quoted(&c, name), ", ", quoted(&c, wanted(&w, &c, type))])
+  let fails = c.kept.joined(["{ return r.stop_in(", about, ") }\n"])
+  let lies_out = c.kept.joined(["{ return r.outside(at, ", about, ") }\n"])
+  let shape = shape_of(&w, &c, type)
+  match shape {
+    nothing { return }
+    own {
+      let of = own_function(&c, type, "read_json")
+      put(&w, &c, ["at = ", of, "(&r, &", place, ", at)\nif at == 0 ", fails])
+    }
+    any {
+      let end = fresh(&w, &c, "end")
+      put(&w, &c, [place, " = Json.Value(text = r.text, at = at)\nlet ", end, " = r.pass(at)\n"])
+      put(&w, &c, ["if ", end, " == 0 { return 0 }\nat = ", end, "\n"])
+    }
+    truth {
+      let v = fresh(&w, &c, "v")
+      put(&w, &c, ["let ", v, " = r.read_truth(at)\nif ", v, ".end == 0 ", fails])
+      put(&w, &c, [place, " = ", v, ".is_so\nat = ", v, ".end\n"])
+    }
+    whole, wide, fixed, unit, float { read_number(&w, &c, place, type, fails, lies_out) }
+    vector {
+      let one = c.entered(Types.Type(form = .plain, kind = is.kind, lanes = 1, low = is.low, high = is.high))
+      let all = stack([[u8]; 4])
+      put(&w, &c, ["at = r.into_list(at)\nif at == 0 ", fails])
+      for k in 0..min(is.lanes, 4) {
+        all[k] = fresh(&w, &c, "v")
+        put(&w, &c, ["if r.is_end(at) ", lies_out])
+        put(&w, &c, ["var ", all[k], ": ", type_name(&w, &c, one), " = ", some_value(&w, &c, one), "\n"])
+        read_into(&w, &c, all[k], one, name)
+        put(&w, &c, ["at = r.next_element(at)\nif at == 0 { return 0 }\n"])
+      }
+      put(&w, &c, ["if not r.is_end(at) ", lies_out, "at = r.out_of(at)\n", place, " = ("])
+      for k in 0..min(is.lanes, 4) { put(&w, &c, [if k == 0 then "" else ", ", all[k]]) }
+      put(&w, &c, [")\n"])
+    }
+    word {
+      let v = fresh(&w, &c, "v")
+      put(&w, &c, ["let ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, place, " = "])
+      match_words(&w, &c, v, type, lies_out)
+      put(&w, &c, ["at = ", v, ".end\n"])
+    }
+    flags {
+      let v = fresh(&w, &c, "v")
+      let bits = fresh(&w, &c, "bits")
+      let one = fresh(&w, &c, "one")
+      let own = type_name(&w, &c, type)
+      put(&w, &c, ["var ", bits, " = ", own, "(0)\nat = r.into_list(at)\nif at == 0 ", fails])
+      put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
+      put(&w, &c, ["let ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, "let ", one, ": ", own, " = "])
+      match_words(&w, &c, v, type, lies_out)
+      put(&w, &c, [bits, " = ", bits, " | ", one, "\nat = r.next_element(", v, ".end)\nif at == 0 { return 0 }\n}\n"])
+      put(&w, &c, ["at = r.out_of(at)\n", place, " = ", bits, "\n"])
+    }
+    optional {
+      let of = inner(&c, type)
+      put(&w, &c, ["if r.is_null(at) {\n", place, " = none\nat = sat(at + 4)\n} else {\n"])
+      let v = local(&w, &c, of)
+      read_into(&w, &c, v, of, name)
+      put(&w, &c, [place, " = ", v, "\n}\n"])
+    }
+    perhaps {
+      let of = given(&c, type, 0)
+      let one = fresh(&w, &c, "one")
+      put(&w, &c, ["if r.is_null(at) {\n", place, ".of = []\nat = sat(at + 4)\n} else {\n"])
+      put(&w, &c, ["let ", one, ": &[", type_name(&w, &c, of), "] = more.zeros(1)\n"])
+      let v = local(&w, &c, of)
+      read_into(&w, &c, v, of, name)
+      put(&w, &c, ["if length(", one, ") == 1 { ", one, "[0] = ", v, " }\n", place, ".of = ", one, "\n}\n"])
+    }
+    text {
+      let v = fresh(&w, &c, "v")
+      let reads = if takes_room(w.does) then "JsonRooms.read_text(&r, at, &more)" else "r.read_text(at)"
+      put(&w, &c, ["let ", v, " = ", reads, "\nif ", v, ".end == 0 ", fails])
+      if is.form == .view {
+        put(&w, &c, [place, " = ", v, ".text\n"])
+      } else {
+        put(&w, &c, [place, ".clear()\n"])
+        push_all(&w, &c, place, c.kept.joined([v, ".text"]))
+      }
+      put(&w, &c, ["at = ", v, ".end\n"])
+    }
+    list {
+      let k = fresh(&w, &c, "k")
+      put(&w, &c, ["var ", k, ": u32 = 0\nat = r.into_list(at)\nif at == 0 ", fails])
+      put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\nif ", k, " >= ", number(&c, is.count), " ", lies_out])
+      read_into(&w, &c, c.kept.joined([place, "[", k, "]"]), is.of, name)
+      put(&w, &c, [k, " += 1\nat = r.next_element(at)\nif at == 0 { return 0 }\n}\n"])
+      put(&w, &c, ["if ", k, " != ", number(&c, is.count), " ", lies_out, "at = r.out_of(at)\n"])
+    }
+    crowd {
+      put(&w, &c, [place, ".clear()\nat = r.into_list(at)\nif at == 0 ", fails])
+      put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
+      let v = local(&w, &c, is.of)
+      read_into(&w, &c, v, is.of, name)
+      put(&w, &c, ["let _ = ", place, ".add(", v, ") else ", lies_out])
+      put(&w, &c, ["at = r.next_element(at)\nif at == 0 { return 0 }\n}\nat = r.out_of(at)\n"])
+    }
+    grown, entries {
+      let of = element_of(&c, type)
+      var to = place
+      if shape == .grown {
+        to = fresh(&w, &c, "all")
+        put(&w, &c, ["let ", to, " = stack(Lists.List(", type_name(&w, &c, of), "))\n"])
+      } else {
+        put(&w, &c, [place, ".clear()\n"])
+      }
+      read_each(&w, &c, to, of, name, fails)
+      if shape == .grown { put(&w, &c, [place, " = ", to, ".used()\n"]) }
+    }
+    map { read_map(&w, &c, place, type, name, fails, lies_out) }
+    variant { read_variant(&w, &c, place, type, name, fails, lies_out) }
+    object {
+      let own = function(&w, &c, Job(type = type))
+      put(&w, &c, ["at = ", own, "(&r, &", place, ", at", behind(w.does), ")\nif at == 0 ", fails])
+    }
+  }
+}
+
+positional fn behind(does: Does) -> [u8] { return if takes_room(does) then ", &more" else "" }
+
+// Declares a variable for a value of [type], and returns its name.
+positional fn local(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+  let v = fresh(&w, &c, "v")
+  let value = some_value(&w, &c, type)
+  let is = c.row(type).is
+  if is.form == .record {
+    put(&w, &c, ["let ", v, " = stack(", value, ")\n"])
+  } else {
+    put(&w, &c, ["var ", v, ": ", type_name(&w, &c, type), " = ", value, "\n"])
+  }
+  return v
+}
+
+positional fn push_all(w: &Work, c: &Checking.Checking, place: [u8], text: [u8]) {
+  if takes_room(w.does) {
+    put(&w, &c, ["more.push_all(&", place, ", ", text, ")\n"])
+  } else {
+    put(&w, &c, ["if not ", place, ".push_all(", text, ") { return r.stop(.room, at) }\n"])
+  }
+}
+
+// Reads the elements of a list, or the members of an object into a list of values with names, behind the list [to].
+positional fn read_each(w: &Work, c: &Checking.Checking, to: [u8], of: u32, name: [u8], fails: [u8]) {
+  let is_named = is_entry(&c, of)
+  put(&w, &c, ["at = r.into_", if is_named then "object" else "list", "(at)\nif at == 0 ", fails])
+  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
+  let v = local(&w, &c, of)
+  if is_named {
+    let n = fresh(&w, &c, "n")
+    let reads = if takes_room(w.does) then "JsonRooms.read_name(&r, at, &more)" else "r.read_name(at)"
+    put(&w, &c, ["let ", n, " = ", reads, "\nif ", n, ".end == 0 { return 0 }\n"])
+    put(&w, &c, ["for one in ", to, ".used() { if one.name == ", n, ".text { return r.again(", n, ".text, at) } }\n"])
+    put(&w, &c, [v, ".name = ", n, ".text\nat = ", n, ".end\n"])
+    let part = first(for one in c.members(of) where c.text(one.name) == "value" { one.type }) else 0
+    read_into(&w, &c, c.kept.joined([v, ".value"]), part, name)
+  } else {
+    read_into(&w, &c, v, of, name)
+  }
+  if takes_room(w.does) {
+    put(&w, &c, ["more.push(&", to, ", ", v, ")\n"])
+  } else {
+    put(&w, &c, ["if not ", to, ".push(", v, ") { return r.stop(.room, at) }\n"])
+  }
+  put(&w, &c, ["at = r.next_", if is_named then "member" else "element", "(at)\nif at == 0 { return 0 }\n}\n"])
+  put(&w, &c, ["at = r.out_of(at)\n"])
+}
+
+positional fn read_map(
+  w: &Work,
+  c: &Checking.Checking,
+  place: [u8],
+  type: u32,
+  name: [u8],
+  fails: [u8],
+  lies_out: [u8],
+) {
+  let key = given(&c, type, 0)
+  let value = given(&c, type, 1)
+  let n = fresh(&w, &c, "n")
+  put(&w, &c, [place, ".clear()\nat = r.into_object(at)\nif at == 0 ", fails])
+  put(
+    &w,
+    &c,
+    ["while not r.is_end(at) bound 4294967295 {\nlet ", n, " = r.read_name(at)\nif ", n, ".end == 0 { return 0 }\n"],
+  )
+  let k = local(&w, &c, key)
+  if shape_of(&w, &c, key) == .word {
+    put(&w, &c, [k, " = "])
+    match_words(&w, &c, n, key, lies_out)
+  } else {
+    let whole = fresh(&w, &c, "whole")
+    put(&w, &c, ["let ", whole, " = Json.key_of(", n, ".text)\nif ", whole, ".end == 0 ", lies_out])
+    whole_into(&w, &c, k, whole, key, lies_out)
+  }
+  put(&w, &c, ["if ", place, ".contains(", k, ") and r.allows & .repeated_names == .none "])
+  put(&w, &c, ["{ return r.again(", n, ".text, at) }\nat = ", n, ".end\n"])
+  let v = local(&w, &c, value)
+  read_into(&w, &c, v, value, name)
+  if takes_room(w.does) {
+    put(&w, &c, ["JsonRooms.put_in(&", place, ", ", k, ", ", v, ", &more)\n"])
+  } else {
+    put(&w, &c, ["if not ", place, ".put(key = ", k, ", value = ", v, ") { return r.stop(.room, at) }\n"])
+  }
+  put(&w, &c, ["at = r.next_member(at)\nif at == 0 { return 0 }\n}\nat = r.out_of(at)\n"])
+}
+
+positional fn read_number(w: &Work, c: &Checking.Checking, place: [u8], type: u32, fails: [u8], lies_out: [u8]) {
+  let is = c.row(type).is
+  let v = fresh(&w, &c, "v")
+  if is.kind.is_integer() {
+    let reads = if is.kind.bytes() <= 8 then "r.read_whole(at)" else "r.read_wide(at)"
+    put(&w, &c, ["let ", v, " = ", reads, "\nif ", v, ".end == 0 ", fails])
+    whole_into(&w, &c, place, v, type, lies_out)
+    put(&w, &c, ["at = ", v, ".end\n"])
+    return
+  }
+  let x = fresh(&w, &c, "x")
+  let turns = if is.kind == .fixed64 then "r.fixed_at(" else if is.kind == .unit64 then "r.unit_at(" else "r.float_at("
+  put(&w, &c, ["let ", v, " = r.read_decimal(at)\nif ", v, ".end == 0 ", fails])
+  put(&w, &c, ["let ", x, " = ", turns, v, ") else ", lies_out])
+  put(&w, &c, [place, " = ", x, if is.low == 0 then "\n" else " else ", if is.low == 0 then "" else lies_out])
+  put(&w, &c, ["at = ", v, ".end\n"])
+}
+
+// Puts the whole number [v], as Json reads it, into [place].
+positional fn whole_into(w: &Work, c: &Checking.Checking, place: [u8], v: [u8], type: u32, lies_out: [u8]) {
+  let is = c.row(type).is
+  let is_wide = is.kind.bytes() > 8
+  let widest: Kinds.Kind = if is.kind.is_signed() then (if is_wide then .i256 else .i64)
+      else if is_wide then .u256
+      else .u64
+  // What the type has no limits for cannot fail.
+  let fits = Bounds.full(widest).within(c.limits(type).meet(Bounds.full(is.kind)))
+  var from = c.kept.joined([v, ".size"])
+  if is.kind.is_signed() {
+    from = fresh(&w, &c, "x")
+    put(&w, &c, ["let ", from, " = Json.", if is_wide then "signed_wide" else "signed", "(", v, ") else ", lies_out])
+  } else {
+    put(&w, &c, ["if ", v, ".is_negative and ", v, ".size != 0 ", lies_out])
+  }
+  put(&w, &c, [place, " = ", from, if fits then "\n" else " else ", if fits then "" else lies_out])
+}
+
+// Writes the `match` that gives the variant of [type] whose name the text of [v] is.
+positional fn match_words(w: &Work, c: &Checking.Checking, v: [u8], type: u32, lies_out: [u8]) {
+  put(&w, &c, ["match Json.word_of(", v, ".text) {\n"])
+  let all = c.variants(type)
+  for k in 0..length(all) {
+    if all[k].type != 0 { continue }
+    arm(&w, &c, called(&c, all[k]), v, lies_out)
+    put(&w, &c, [".", c.text(all[k].name), " }\n"])
+  }
+  put(&w, &c, ["else ", lies_out, "}\n"])
+}
+
+// Begins the arm for [name], behind which the text of [v] is that. Of a short name the number says all but the length.
+positional fn arm(w: &Work, c: &Checking.Checking, name: [u8], v: [u8], lies_out: [u8]) {
+  put(&w, &c, [number(&c, Json.word_of(name)), " { if "])
+  if length(name) <= 8 {
+    put(&w, &c, ["length(", v, ".text) != ", number(&c, length(name)), " ", lies_out])
+  } else {
+    put(&w, &c, [v, ".text != ", quoted(&c, name), " ", lies_out])
+  }
+}
+
+// Reads an enum of which some variants hold something: the name of one that holds nothing, or an object with one member,
+// which has the name of the variant. If the enum says in which member that name stands, it is that object itself.
+positional fn read_variant(
+  w: &Work,
+  c: &Checking.Checking,
+  place: [u8],
+  type: u32,
+  name: [u8],
+  fails: [u8],
+  lies_out: [u8],
+) {
+  let all = c.variants(type)
+  let tag = c.row(type).is.called
+  let v = fresh(&w, &c, "v")
+  if tag != 0 {
+    let word = quoted(&c, c.text(tag))
+    put(&w, &c, ["let ", v, " = r.tag_of(at, ", word, ")\nif ", v, ".end == 0 ", fails])
+    put(&w, &c, ["match Json.word_of(", v, ".text) {\n"])
+    for one in all {
+      arm(&w, &c, called(&c, one), v, lies_out)
+      if one.type == 0 {
+        put(&w, &c, ["at = r.only_tag(at, ", word, ")\nif at == 0 { return 0 }\n"])
+        put(&w, &c, [place, " = .", c.text(one.name), "\n}\n"])
+        continue
+      }
+      let held = local(&w, &c, one.type)
+      let own = function(&w, &c, Job(type = one.type, tag = tag))
+      put(&w, &c, ["at = ", own, "(&r, &", held, ", at", behind(w.does), ")\nif at == 0 { return 0 }\n"])
+      put(&w, &c, [place, " = .", c.text(one.name), "(", held, ")\n}\n"])
+    }
+    put(&w, &c, ["else ", lies_out, "}\n"])
+    return
+  }
+  let has_bare = any(for one in all { one.type == 0 })
+  if has_bare {
+    put(
+      &w,
+      &c,
+      ["if (r.text[at] else 0) == '\"' {\nlet ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, place, " = "],
+    )
+    match_words(&w, &c, v, type, lies_out)
+    put(&w, &c, ["at = ", v, ".end\n} else {\n"])
+  }
+  let n = fresh(&w, &c, "n")
+  put(&w, &c, ["at = r.into_object(at)\nif at == 0 ", fails, "if r.is_end(at) ", lies_out])
+  put(&w, &c, ["let ", n, " = r.read_name(at)\nif ", n, ".end == 0 { return 0 }\n"])
+  put(&w, &c, ["match ", n, ".word {\n"])
+  for one in all {
+    if one.type == 0 { continue }
+    arm(&w, &c, called(&c, one), n, lies_out)
+    put(&w, &c, ["at = ", n, ".end\n"])
+    let held = local(&w, &c, one.type)
+    read_into(&w, &c, held, one.type, called(&c, one)) else { c.stop(.deep_types, 0) }
+    put(&w, &c, [place, " = .", c.text(one.name), "(", held, ")\n}\n"])
+  }
+  put(&w, &c, ["else ", lies_out, "}\nat = r.next_member(at)\nif at == 0 { return 0 }\n"])
+  put(&w, &c, ["if not r.is_end(at) ", lies_out, "at = r.out_of(at)\n"])
+  if has_bare { put(&w, &c, ["}\n"]) }
+}
+
+// Writes the function that reads the struct of [job].
+positional fn read_struct(w: &Work, c: &Checking.Checking, job: Job) {
+  let is = c.row(job.type).is
+  let more = if takes_room(w.does) then ", more: &Supplies.Supply" else ""
+  put(&w, &c, ["positional fn ", function(&w, &c, job), "(r: &Json.Reader, to: &", type_name(&w, &c, job.type)])
+  put(&w, &c, [", from: u64", more, ") -> u64 {\n"])
+  // The members of one that says something of them beside each other are put there together.
+  let is_tied = is.facts != 0
+  let all = c.members(job.type)
+  let places: &[[u8]] = c.kept.zeros(length(all))
+  for k in 0..min(length(places), length(all)) {
+    if is_hidden(&c, all[k]) { continue }
+    places[k] = c.kept.joined(["to.", c.text(all[k].name)])
+    if not is_tied { continue }
+    let v = fresh(&w, &c, "v")
+    let own = type_name(&w, &c, all[k].type)
+    if c.row(all[k].type).is.form == .record {
+      put(&w, &c, ["let ", v, " = stack(", places[k], ")\n"])
+    } else {
+      put(&w, &c, ["var ", v, ": ", own, " = ", places[k], "\n"])
+    }
+    places[k] = v
+  }
+  if is.marks & .positional != .none {
+    read_by_order(&w, &c, all, places)
+  } else {
+    read_by_name(&w, &c, job, all, places)
+  }
+  if is_tied {
+    put(&w, &c, ["to = ", type_name(&w, &c, job.type), "("])
+    for k in 0..min(length(places), length(all)) {
+      let front = if is.marks & .positional != .none then "" else c.kept.joined([c.text(all[k].name), " = "])
+      put(&w, &c, [if k == 0 then "" else ", ", front, places[k]])
+    }
+    put(&w, &c, [") else { return r.stop(.promise, from) }\n"])
+  }
+  put(&w, &c, ["return r.out_of(at)\n}\n"])
+}
+
+positional fn read_by_order(w: &Work, c: &Checking.Checking, all: [Types.Part], places: [[u8]]) {
+  put(&w, &c, ["var at = r.into_list(from)\nif at == 0 { return 0 }\n"])
+  var open: u32 = 0
+  for k in 0..min(length(all), length(places)) {
+    let name = called(&c, all[k])
+    // What follows can only be missing if this can be too.
+    let can_lack = not any(for i in k..length(all) { not may_lack(&c, all[i]) })
+    if can_lack {
+      put(&w, &c, ["if not r.is_end(at) {\n"])
+      open = sat(open + 1)
+    } else {
+      put(&w, &c, ["if r.is_end(at) { return r.outside(from, ", quoted(&c, name), ", \"more elements\") }\n"])
+    }
+    read_into(&w, &c, places[k], all[k].type, name) else { c.stop(.deep_types, 0) }
+    put(&w, &c, ["at = r.next_element(at)\nif at == 0 { return 0 }\n"])
+  }
+  for _ in 0..open { put(&w, &c, ["}\n"]) }
+  put(&w, &c, ["if not r.is_end(at) { return r.outside(from, \"\", \"fewer elements\") }\n"])
+}
+
+// Most texts have the members in the order of the declaration. So the code for them stands in that order too, each behind
+// a comparison with its name, and a member that comes where it is expected takes no more than that. One that does not is
+// looked up by its name, which gives `nth` its number, and the loop comes to its code from the start: so each member has
+// its code once.
+positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Types.Part], places: [[u8]]) {
+  let count = u32(min(length(all), greatest(u16)))
+  let many = number(&c, count)
+  put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\nvar before = at\n"])
+  put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = ", many, "\n"])
+  for k in 0..(count + 63) / 64 { put(&w, &c, ["var seen", number(&c, k), ": u64 = 0\n"]) }
+  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
+  let names = stack(Lists.List(u8))
+  for k in 0..count {
+    if is_hidden(&c, all[k]) { continue }
+    let name = called(&c, all[k])
+    if names.count != 0 { c.kept.push(&names, ' ') }
+    c.kept.push_all(&names, name)
+    let seen = c.kept.joined(["seen", number(&c, k / 64)])
+    let bit = number(&c, 1u64 << (k % 64))
+    let v = fresh(&w, &c, "v")
+    put(&w, &c, ["let ", v, " = if nth == ", many, " then ", front_of(&c, name), " else if nth == ", number(&c, k)])
+    put(
+      &w,
+      &c,
+      [" then at else 0\nif ", v, " != 0 {\nif ", seen, " & ", bit, " != 0 and r.allows & .repeated_names == .none "],
+    )
+    put(&w, &c, ["{ return r.again(", quoted(&c, name), ", before) }\n", seen, " = ", seen, " | ", bit, "\nat = ", v])
+    put(&w, &c, ["\nnth = ", many, "\n"])
+    // Where a text or a list may be left out, `null` says that there is none.
+    let is_view = c.row(all[k].type).is.form == .view and all[k].start != 0
+    let place = places[k] else ""
+    if is_view {
+      let empty = if text_type(&c, c.row(all[k].type).is.of) then "\"\"" else "[]"
+      put(&w, &c, ["if r.is_null(at) {\n", place, " = ", empty, "\nat = sat(at + 4)\n} else {\n"])
+    }
+    read_into(&w, &c, place, all[k].type, name) else { c.stop(.deep_types, 0) }
+    put(&w, &c, [if is_view then "}\n" else "", "at = r.next_member(at)\nif at == 0 { return 0 }\nbefore = at\n}\n"])
+  }
+  put(&w, &c, ["if r.is_end(at) { break }\nlet name = r.read_name(at)\nif name.end == 0 { return 0 }\nbefore = at\n"])
+  put(&w, &c, ["at = name.end\nmatch name.word {\n"])
+  for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
+  if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
+  put(&w, &c, ["else { }\n}\nif nth >= ", many, " {\nat = "])
+  if job.tag != 0 { put(&w, &c, ["if nth != ", many, " then r.pass(at) else "]) }
+  put(&w, &c, ["r.unknown(name.text, before, at, ", quoted(&c, names.used()), ")\nif at == 0 { return 0 }\n"])
+  put(&w, &c, ["at = r.next_member(at)\nif at == 0 { return 0 }\nnth = ", many, "\nbefore = at\n}\n}\n"])
+  for word in 0..(count + 63) / 64 {
+    var needs: u64 = 0
+    let missing = stack(Lists.List(u8))
+    for k in word * 64..min(word * 64 + 64, count) {
+      if k != word * 64 { c.kept.push(&missing, '\n') }
+      c.kept.push_all(&missing, called(&c, all[k]))
+      let is_state = c.state != 0 and job.type == c.state
+      if not is_hidden(&c, all[k]) and not may_lack(&c, all[k]) and not is_state { needs = needs | (1u64 << (k % 64)) }
+    }
+    if needs == 0 { continue }
+    let seen = c.kept.joined(["seen", number(&c, word)])
+    let bits = number(&c, needs)
+    put(&w, &c, ["if ", seen, " & ", bits, " != ", bits, " { return r.lacks(at, ~", seen, " & ", bits, ", "])
+    put(&w, &c, [quoted(&c, missing.used()), ") }\n"])
+  }
+}
+
+// The call that goes past the member [name] to its value, if that stands at `at`: with its bytes as one word, as two, or
+// as many as it takes.
+positional fn front_of(c: &Checking.Checking, name: [u8]) -> [u8] {
+  let front = c.kept.joined([named(&c, name), ":"])
+  let n = length(front)
+  let first = number(&c, ByteBlocks.first_word(front[0..min(n, 8)]))
+  if n <= 8 { return c.kept.joined(["r.past_word(at, ", first, ", ", number(&c, n), ")"]) }
+  if n <= 16 {
+    let last = number(&c, ByteBlocks.first_word(front[n - 8..]))
+    return c.kept.joined(["r.past_words(at, ", first, ", ", last, ", ", number(&c, n), ")"])
+  }
+  return c.kept.joined(["r.past_long(at, ", first, ", ", quoted(&c, front), ")"])
+}
+
+// The arm that gives the member [name] its number.
+positional fn name_arm(w: &Work, c: &Checking.Checking, name: [u8], nth: u32) {
+  put(&w, &c, [number(&c, Json.word_of(name)), " { if "])
+  if length(name) <= 8 {
+    put(&w, &c, ["length(name.text) == ", number(&c, length(name))])
+  } else {
+    put(&w, &c, ["name.text == ", quoted(&c, name)])
+  }
+  put(&w, &c, [" { nth = ", number(&c, nth), " } }\n"])
+}
+
+// ---- Writing
+
+// The variants or members of [all] in the order in which they are written: that of the declaration, or for the canonical
+// form that of their names.
+positional fn in_order(w: &Work, c: &Checking.Checking, all: [Types.Part]) -> [u32] {
+  let order: &[u32] = c.kept.zeros(length(all))
+  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  if w.does != .write_canonical { return order }
+  for k in 1..max(length(order), 1) {
+    var at = k
+    while at > 0 bound Views.most {
+      let one = order[at] else { break }
+      let before = order[at - 1] else { break }
+      if not Json.is_name_before(called(&c, all[one] else Types.Part()), called(&c, all[before] else Types.Part())) {
+        break
+      }
+      order[at] = before else { break }
+      order[at - 1] = one else { break }
+      at -= 1
+    }
+  }
+  return order
+}
+
+// Writes code that writes the value [place] of [type] at `at`, and has `at` go behind it.
+positional fn write_from(
+  w: &Work,
+  c: &Checking.Checking,
+  place: [u8],
+  type: u32,
+) depth Checking.most_nested bound Views.most {
+  let it = led(&c, type)
+  let is = c.row(it).is
+  match shape_of(&w, &c, it) {
+    nothing { return }
+    own { put(&w, &c, ["at = ", own_function(&c, it, "write_json"), "(&w, ", place, ", at)\n"]) }
+    any { put(&w, &c, ["at = w.put_value(at, ", place, ")\n"]) }
+    truth { put(&w, &c, ["at = w.put_truth(at, ", place, ")\n"]) }
+    whole, wide { put(&w, &c, ["at = w.put_whole(at, ", place, ")\n"]) }
+    fixed { put(&w, &c, ["at = w.put_fixed(at, ", place, ")\n"]) }
+    unit { put(&w, &c, ["at = w.put_unit(at, ", place, ")\n"]) }
+    float { put(&w, &c, ["at = w.put_float(at, ", place, ")\n"]) }
+    vector {
+      let one = c.entered(Types.Type(form = .plain, kind = is.kind, lanes = 1, low = is.low, high = is.high))
+      for k in 0..min(is.lanes, 4) {
+        put(&w, &c, ["at = ", led_by(&c, if k == 0 then "[" else ","), "\n"])
+        write_from(&w, &c, c.kept.joined([place, ".", "xyzw"[k..k + 1]]), one)
+      }
+      put(&w, &c, ["at = w.put_close(at, ']')\n"])
+    }
+    word {
+      put(&w, &c, ["at = match ", place, " {\n"])
+      for one in c.variants(it) {
+        put(&w, &c, [c.text(one.name), " { ", said(&c, named(&c, called(&c, one))), " }\n"])
+      }
+      put(&w, &c, ["}\n"])
+    }
+    flags {
+      let n = fresh(&w, &c, "n")
+      put(&w, &c, ["var ", n, ": u32 = 0\n"])
+      let all = c.variants(it)
+      for k in in_order(&w, &c, all) {
+        let one = all[k] else { continue }
+        put(&w, &c, ["if ", place, " & .", c.text(one.name), " != ", type_name(&w, &c, it), "(0) {\n"])
+        put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " += 1\n"])
+        put(&w, &c, ["at = ", said(&c, named(&c, called(&c, one))), "\n}\n"])
+      }
+      put(&w, &c, ["at = if ", n, " == 0 then ", said(&c, "[]"), " else w.put_close(at, ']')\n"])
+    }
+    optional {
+      let v = fresh(&w, &c, "v")
+      put(&w, &c, ["if let ", v, " = ", place, " {\n"])
+      write_from(&w, &c, v, inner(&c, it))
+      put(&w, &c, ["} else {\nat = ", said(&c, "null"), "\n}\n"])
+    }
+    perhaps {
+      let v = fresh(&w, &c, "v")
+      put(&w, &c, ["let ", v, " = ", place, ".of\nif length(", v, ") != 0 {\n"])
+      write_from(&w, &c, c.kept.joined([v, "[0]"]), given(&c, it, 0))
+      put(&w, &c, ["} else {\nat = ", said(&c, "null"), "\n}\n"])
+    }
+    variant { write_variant(&w, &c, place, it) }
+    text { put(&w, &c, ["at = w.put_text(at, ", if is.form == .view then place else used(&c, place), ")\n"]) }
+    list, grown, entries, crowd { write_each(&w, &c, place, it) }
+    map { write_map(&w, &c, place, it) }
+    object { put(&w, &c, ["at = ", function(&w, &c, Job(type = it)), "(&w, ", place, ", at)\n"]) }
+  }
+}
+
+// The call that writes [piece] at `at`, as one or two words if it is no longer than these.
+positional fn said(c: &Checking.Checking, piece: [u8]) -> [u8] { return piece_of(&c, "w.put", piece) }
+
+// Does that for what goes in front of a member or an element.
+positional fn led_by(c: &Checking.Checking, piece: [u8]) -> [u8] { return piece_of(&c, "w.put_front", piece) }
+
+positional fn piece_of(c: &Checking.Checking, by: [u8], piece: [u8]) -> [u8] {
+  let n = length(piece)
+  if n == 0 or n > 16 { return c.kept.joined([by, "(at, ", quoted(&c, piece), ")"]) }
+  let first = number(&c, ByteBlocks.first_word(piece[0..min(n, 8)]))
+  if n <= 8 { return c.kept.joined([by, "_word(at, ", first, ", ", number(&c, n), ")"]) }
+  let last = number(&c, ByteBlocks.first_word(piece[n - 8..]))
+  return c.kept.joined([by, "_words(at, ", first, ", ", last, ", ", number(&c, n), ")"])
+}
+
+// The elements of the list [place] of the library, which may be a value that lies nowhere.
+positional fn used(c: &Checking.Checking, place: [u8]) -> [u8] {
+  return c.kept.joined([place, ".memory[0..", place, ".count]"])
+}
+
+positional fn write_variant(w: &Work, c: &Checking.Checking, place: [u8], type: u32) {
+  let tag = c.row(type).is.called
+  put(&w, &c, ["match ", place, " {\n"])
+  for one in c.variants(type) {
+    let name = named(&c, called(&c, one))
+    if one.type == 0 {
+      put(&w, &c, [c.text(one.name), " {\n"])
+      if tag == 0 {
+        put(&w, &c, ["at = ", said(&c, name), "\n}\n"])
+      } else {
+        let front = c.kept.joined(["{", named(&c, c.text(tag)), ":"])
+        put(&w, &c, ["at = ", led_by(&c, front), "\nat = ", said(&c, name), "\n"])
+        put(&w, &c, ["at = w.put_close(at, '}')\n}\n"])
+      }
+      continue
+    }
+    let v = fresh(&w, &c, "v")
+    put(&w, &c, [c.text(one.name), "(", v, ") {\n"])
+    if tag != 0 {
+      let own = function(&w, &c, Job(type = one.type, tag = tag, says = c.run(called(&c, one))))
+      put(&w, &c, ["at = ", own, "(&w, ", v, ", at)\n}\n"])
+      continue
+    }
+    put(&w, &c, ["at = ", led_by(&c, c.kept.joined(["{", name, ":"])), "\n"])
+    write_from(&w, &c, v, one.type) else { c.stop(.deep_types, 0) }
+    put(&w, &c, ["at = w.put_close(at, '}')\n}\n"])
+  }
+  put(&w, &c, ["}\n"])
+}
+
+// Writes the elements of [place]: an array, a view, a list of the library or a population.
+positional fn write_each(w: &Work, c: &Checking.Checking, place: [u8], type: u32) {
+  let is = c.row(type).is
+  let is_crowd = is.form == .population
+  let of = if is.form == .record then given(&c, type, 0) else is.of
+  let is_named = is_entry(&c, of)
+  let n = fresh(&w, &c, "n")
+  let one = fresh(&w, &c, "one")
+  let all = fresh(&w, &c, "all")
+  let ends = if is_named then "{}" else "[]"
+  put(&w, &c, ["var ", n, ": u32 = 0\n"])
+  if is_named {
+    let value = first(for part in c.members(of) where c.text(part.name) == "value" { part.type }) else 0
+    let i = fresh(&w, &c, "i")
+    put(&w, &c, ["let ", all, " = ", if is.form == .record then used(&c, place) else place, "\n"])
+    put(&w, &c, ["for ", i, " in 0..length(", all, ") {\n"])
+    if w.does == .write_canonical {
+      // The one whose name comes next, each time from the start: there is no room to sort them in.
+      let least = fresh(&w, &c, "least")
+      put(&w, &c, ["let ", least, " = Json.next_entry(", all, ", ", i, ") else {\nw.fault = .repeated\nreturn at\n}\n"])
+      put(&w, &c, ["let ", one, " = ", all, "[", least, "]\n"])
+    } else {
+      put(&w, &c, ["let ", one, " = ", all, "[", i, "]\n"])
+    }
+    put(&w, &c, ["at = w.put_name(at, ", n, " == 0, ", one, ".name)\n", n, " = 1\n"])
+    write_from(&w, &c, c.kept.joined([one, ".value"]), value) else { c.stop(.deep_types, 0) }
+  } else {
+    if is_crowd or c.row(of).traits & .in_place == .none {
+      put(&w, &c, ["for ", one, " in ", if is.form == .record then used(&c, place) else place, " {\n"])
+      put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " = 1\n"])
+      write_from(&w, &c, one, of) else { c.stop(.deep_types, 0) }
+    } else {
+      put(&w, &c, ["for ", one, " in 0..length(", place, ") {\n"])
+      put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " = 1\n"])
+      write_from(&w, &c, c.kept.joined([place, "[", one, "]"]), of) else { c.stop(.deep_types, 0) }
+    }
+  }
+  put(&w, &c, ["}\nat = if ", n, " == 0 then ", said(&c, ends), " else w.put_close(at, '", ends[1..], "')\n"])
+}
+
+positional fn write_map(w: &Work, c: &Checking.Checking, place: [u8], type: u32) {
+  let key = given(&c, type, 0)
+  let value = given(&c, type, 1)
+  let n = fresh(&w, &c, "n")
+  let one = fresh(&w, &c, "one")
+  let v = fresh(&w, &c, "v")
+  let entries = used(&c, c.kept.joined([place, ".entries"]))
+  put(&w, &c, ["var ", n, ": u32 = 0\n"])
+  if shape_of(&w, &c, key) == .word {
+    let all = c.variants(key)
+    if w.does == .write_canonical {
+      for k in in_order(&w, &c, all) {
+        let own = all[k] else { continue }
+        put(&w, &c, ["for ", one, " in ", entries, " {\nif ", one, ".key != .", c.text(own.name), " { continue }\n"])
+        put(&w, &c, ["at = w.put_name(at, ", n, " == 0, ", quoted(&c, called(&c, own)), ")\n", n, " = 1\n"])
+        write_from(&w, &c, c.kept.joined([one, ".value"]), value) else { c.stop(.deep_types, 0) }
+        put(&w, &c, ["}\n"])
+      }
+      put(&w, &c, ["at = if ", n, " == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n"])
+      return
+    }
+    put(&w, &c, ["for ", one, " in ", entries, " {\nat = w.put_name(at, ", n, " == 0, match ", one, ".key {\n"])
+    for own in all { put(&w, &c, [c.text(own.name), " { ", quoted(&c, called(&c, own)), " }\n"]) }
+    put(&w, &c, ["})\n", n, " = 1\n"])
+  } else {
+    let i = fresh(&w, &c, "i")
+    let all = fresh(&w, &c, "all")
+    put(&w, &c, ["let ", all, " = ", entries, "\nfor ", i, " in 0..length(", all, ") {\n"])
+    if w.does == .write_canonical {
+      put(&w, &c, ["let ", v, " = Json.next_of(length(", all, "), ", i, ", (a, b) {\n"])
+      put(&w, &c, ["if a >= length(", all, ") or b >= length(", all, ") { false } else "])
+      put(&w, &c, ["{ Json.is_number_before(", all, "[a].key, ", all, "[b].key) }\n}) else { break }\n"])
+      put(&w, &c, ["let ", one, " = ", all, "[", v, "]\n"])
+    } else {
+      put(&w, &c, ["let ", one, " = ", all, "[", i, "]\n"])
+    }
+    put(&w, &c, ["at = w.put_key(at, ", n, " == 0, ", one, ".key)\n", n, " = 1\n"])
+  }
+  write_from(&w, &c, c.kept.joined([one, ".value"]), value) else { c.stop(.deep_types, 0) }
+  put(&w, &c, ["}\nat = if ", n, " == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n"])
+}
+
+// Writes the function that writes the struct of [job].
+positional fn write_struct(w: &Work, c: &Checking.Checking, job: Job) {
+  let is = c.row(job.type).is
+  put(&w, &c, ["positional fn ", function(&w, &c, job), "(w: &Json.Writer, value: ", type_name(&w, &c, job.type)])
+  put(&w, &c, [", from: u64) -> u64 {\nvar at = from\n"])
+  let is_list = is.marks & .positional != .none
+  let all = c.members(job.type)
+  var is_first = true
+  // Whether `n` counts the members that are written, since the first of them may be left out.
+  var counts = false
+  if job.tag != 0 {
+    let front = c.kept.joined(["{", named(&c, c.text(job.tag)), ":"])
+    if w.does != .write_canonical {
+      put(&w, &c, ["at = ", led_by(&c, front), "\n"])
+      put(&w, &c, ["at = ", said(&c, named(&c, c.text(job.says))), "\n"])
+      is_first = false
+    }
+  }
+  var has_tag = job.tag != 0 and w.does == .write_canonical
+  for k in in_order(&w, &c, if is_list then [] else all) {
+    let one = all[k] else { continue }
+    if is_hidden(&c, one) { continue }
+    if has_tag and Json.is_name_before(c.text(job.tag), called(&c, one)) {
+      put_member(&w, &c, c.text(job.tag), is_first, counts)
+      put(&w, &c, ["at = ", said(&c, named(&c, c.text(job.says))), "\n"])
+      has_tag = false
+      is_first = false
+    }
+    let place = c.kept.joined(["value.", c.text(one.name)])
+    let test = is_there(&w, &c, job.type, one, place)
+    if test != "" {
+      if is_first and not counts {
+        put(&w, &c, ["var n: u32 = 0\n"])
+        counts = true
+      }
+      put(&w, &c, ["if ", test, " {\n"])
+    }
+    put_member(&w, &c, called(&c, one), is_first, counts)
+    write_from(&w, &c, place, one.type) else { c.stop(.deep_types, 0) }
+    if test == "" { is_first = false } else { put(&w, &c, [if is_first then "n = 1\n}\n" else "}\n"]) }
+  }
+  if has_tag {
+    put_member(&w, &c, c.text(job.tag), is_first, counts)
+    put(&w, &c, ["at = ", said(&c, named(&c, c.text(job.says))), "\n"])
+    is_first = false
+  }
+  if is_list {
+    for one in all {
+      put(&w, &c, ["at = ", led_by(&c, if is_first then "[" else ","), "\n"])
+      is_first = false
+      write_from(&w, &c, c.kept.joined(["value.", c.text(one.name)]), one.type) else { c.stop(.deep_types, 0) }
+    }
+  }
+  if is_first and counts {
+    put(&w, &c, ["return if n == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n}\n"])
+  } else if is_first {
+    put(&w, &c, ["return ", said(&c, "{}"), "\n}\n"])
+  } else {
+    put(&w, &c, ["return w.put_close(at, '", if is_list then "]" else "}", "')\n}\n"])
+  }
+}
+
+// Writes the name of a member, of which `n` says whether it is the first one where that [counts].
+positional fn put_member(w: &Work, c: &Checking.Checking, name: [u8], is_first: bool, counts: bool) {
+  let first = led_by(&c, c.kept.joined(["{", named(&c, name), ":"]))
+  let next = led_by(&c, c.kept.joined([",", named(&c, name), ":"]))
+  if is_first and counts {
+    put(&w, &c, ["at = if n == 0 then ", first, " else ", next, "\n"])
+  } else {
+    put(&w, &c, ["at = ", if is_first then first else next, "\n"])
+  }
+}
+
+// ---- All of it
+
+/// What goes along to the next check of a module: the source of the functions, which function stands for which, and the
+/// types that have a name in it.
+export struct Made {
+  text: [u8] = ""
+  functions: [Checking.Derived] = []
+  types: [u32] = []
+  at: u32 = 0              /// The byte of the source where [text] stands, once it does.
+}
+
+/// Has each mistake in what [write] wrote say so, with the line that is wrong. It is no mistake of the author, whose
+/// source has no place for it.
+export positional fn tell(c: &Checking.Checking) {
+  let b = &c.told.book
+  let source = c.tree.tokens.source
+  for one in 0..b.mistakes.count {
+    let it = &b.mistakes.used()[one] else { return }
+    if it.start < c.derived_at { continue }
+    let from = Texts.line_start(source, it.start)
+    let line = source[from..from + Texts.end_of_part(source[from..], '\n')]
+    let all: [u8] = b.words.used()
+    let said = all[it.problem.start..][0..it.problem.length] else ""
+    let words = c.kept.joined([
+      "puckc wrote code for a type as JSON that it refuses itself, which is its fault: ", said, " in `", line, "`"
+    ])
+    it.problem = (b.words.count, sat(u32(min(length(words), Views.most))))
+    c.kept.push_all(&b.words, words)
+    it.start = 0
+    it.end = 0
+    it.edits = Said.Run()
+  }
+}
+
+/// Has the name for the type [type], number [nth] of [Made.types], stand for it.
+export positional fn name_type(c: &Checking.Checking, nth: u64, type: u32) {
+  let name = c.name(c.kept.joined(["json__type_", number(&c, sat(wrap(u32(nth)) + 1))]))
+  c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = type)))
+}
+
+/// Writes the source of all functions that the module asked for into [w], those of the check before and those that this
+/// one noted, and returns which stands for which. All lies in memory of the checker.
+export positional fn write(w: &Work, c: &Checking.Checking) -> [Checking.Derived] {
+  let all = stack(Lists.List(Checking.Derived))
+  c.kept.push_all(&all, c.derived)
+  c.kept.push_all(&all, c.wants.used())
+  for k in 0..all.count { if let one = &all.used()[k] { one.made = c.kept.joined(["json__", number(&c, k + 1)]) } }
+  // Functions of one kind share those for the structs in their values.
+  for does in stack([Does.read, .read_in, .write, .write_canonical]) {
+    w.does = does
+    w.jobs = Lists.List(memory = [])
+    for one in all.used() {
+      let own = does_of(one.name)
+      let kind: Does = match own {
+        read_next { .read }
+        read_next_in { .read_in }
+        text_of { .write }
+        canonical_of { .write_canonical }
+        else { own }
+      }
+      if kind == does { top(&w, &c, one, own) }
+    }
+    var next: u32 = 0
+    while next < w.jobs.count bound nowhere {
+      let job = w.jobs.get(next) else { break }
+      next += 1
+      w.names = 0
+      if reads(does) { read_struct(&w, &c, job) } else { write_struct(&w, &c, job) }
+    }
+  }
+  return all.used()
+}
+
+/// The names of the members or variants of [type] in JSON, with a blank between them.
+export positional fn names_of(c: &Checking.Checking, type: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for one in if c.row(type).is.form == .choice then c.variants(type) else c.members(type) {
+    if to.count != 0 { c.kept.push(&to, ' ') }
+    c.kept.push_all(&to, called(&c, one))
+  }
+  return to.used()
+}
+
+/// The number [of] in decimal digits without an exponent, as the source of Puck has it.
+export positional fn plain_decimal(w: &Work, c: &Checking.Checking, of: Decimals.Shortest, is_negative: bool) -> [u8] {
+  let _ = w
+  let digits = c.kept.decimal(of.digits)
+  let to = stack(Lists.List(u8))
+  if is_negative { c.kept.push(&to, '-') }
+  let front = i64(length(digits)) + of.power
+  if front <= 0 { c.kept.push_all(&to, "0.") }
+  for _ in 0..clamp(-front, 0, 400) { c.kept.push(&to, '0') }
+  for k in 0..length(digits) {
+    if k != 0 and i64(k) == front { c.kept.push(&to, '.') }
+    c.kept.push(&to, digits[k])
+  }
+  for _ in 0..clamp(of.power, 0, 400) { c.kept.push(&to, '0') }
+  if of.power >= 0 { c.kept.push_all(&to, ".0") }
+  return to.used()
+}
+
+// Writes the function that is called, which does [own] with a value of the type of [one].
+positional fn top(w: &Work, c: &Checking.Checking, one: Checking.Derived, own: Does) {
+  let type = type_name(&w, &c, one.type)
+  let it = led(&c, one.type)
+  if not reads(own) {
+    let part = c.kept.joined([one.made, "_value"])
+    put(&w, &c, ["positional fn ", part, "(w: &Json.Writer, value: ", type, ", from: u64) -> u64 {\nvar at = from\n"])
+    write_from(&w, &c, "value", one.type) else { c.stop(.deep_types, 0) }
+    put(&w, &c, ["return at\n}\n"])
+    if own == .text_of or own == .canonical_of {
+      let is_plain = own == .text_of
+      put(&w, &c, ["fn ", one.made, "(value: ", type, if is_plain then ", indent: u32 in 0..=16" else ""])
+      put(&w, &c, [", more: &Supplies.Supply) -> [u8]? {\nlet w = stack(JsonRooms.writer("])
+      put(&w, &c, [if is_plain then "indent, false" else "0, true", ", &more))\nw.used = ", part, "(&w, value, 0)\n"])
+      put(&w, &c, ["if JsonRooms.makes_room(&w, &more) { w.used = ", part, "(&w, value, 0) }\n"])
+      put(&w, &c, ["if more.short { return none }\nreturn w.written()\n}\n"])
+      return
+    }
+    put(&w, &c, ["fn ", one.made, "(w: &Json.Writer, value: ", type, ") -> bool {\n"])
+    if own == .write_canonical { put(&w, &c, ["w.is_canonical = true\nw.indent = 0\n"]) }
+    put(&w, &c, ["w.used = ", part, "(&w, value, w.used)\n"])
+    if own == .write_canonical { put(&w, &c, ["w.is_canonical = false\n"]) }
+    put(&w, &c, ["return w.fault == .none\n}\n"])
+    return
+  }
+  let is_all = own == .read or own == .read_in
+  let more = if takes_room(own) then ", more: &Supplies.Supply" else ""
+  // The code below leaves with 0 where something is wrong, so it is a function of its own.
+  let part = c.kept.joined([one.made, "_value"])
+  put(&w, &c, ["positional fn ", part, "(r: &Json.Reader, to: &", type, ", from: u64", more, ") -> u64 {\n"])
+  put(&w, &c, ["var at = from\n"])
+  read_into(&w, &c, "to", it, "") else { c.stop(.deep_types, 0) }
+  put(&w, &c, ["return at\n}\nfn ", one.made, "(r: &Json.Reader, to: &", type, more, ") -> bool {\n"])
+  put(&w, &c, ["let from = r.begin() else { return false }\nlet end = ", part, "(&r, &to, from", behind(own), ")\n"])
+  if takes_room(own) { put(&w, &c, ["if more.short { r.runs_short(from) }\n"]) }
+  put(&w, &c, ["return r.finish(end, ", if is_all then "true" else "false", ")\n}\n"])
+}

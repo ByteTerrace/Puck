@@ -744,6 +744,10 @@ positional fn convert(w: &Writer.Work) {
 
 positional fn to_float(w: &Writer.Work) {
   let from = w.o.from
+  if w.o.op == .raw {
+    w.run(.move)
+    return
+  }
   if from == .u64 {
     w.run(.word_to_float)
     return

@@ -22,6 +22,8 @@ import Commands
 import Excerpts
 import KeptModules
 import KeptProofs
+import Json
+import JsonRooms
 import Lists
 import Messages
 import Os
@@ -1709,134 +1711,165 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
 
 // ---- The same as JSON
 
-positional fn put_text(p: &Excerpts.Page, name: [u8], text: [u8]) {
-  p.write("\"")
-  p.write(name)
-  p.write("\":")
-  Messages.write_text(&p, text)
+// What `--json` says of a row, a line for each. Numbers are cycles, or `null` where nothing was measured, and [why] says
+// why. The loop of empty calls is still in [least] and [middle], and not in the events of a call.
+struct ToldLoop {
+  samples: u32
+  least: fixed64?
+  middle: fixed64?
+  why: [u8] = ""
+  empty: fixed64?
+  model: fixed64?
+  ns: fixed64?
+  passes: fixed64?
+  events: ToldEvents
 }
 
-// A number of thousandths with three digits behind the point, or `null`.
-positional fn put_number(p: &Excerpts.Page, name: [u8], thousandths: i64) {
-  p.write("\"")
-  p.write(name)
-  p.write("\":")
-  if thousandths == nothing {
-    p.write("null")
-    return
-  }
-  p.write(Texts.decimal_steps(thousandths, 3, stack([u8; Texts.longest_number])))
+struct ToldEvents { instructions: fixed64? jumps: fixed64? wrong: fixed64? fills: fixed64? held: fixed64? }
+
+struct ToldSide {
+  name: [u8]
+  bytes: u32
+  alone: ToldLoop
+  waiting: Json.Perhaps(ToldLoop) = Json.Perhaps(of = [])
+  longest: ToldLoop
 }
 
-positional fn put_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, around: Loop, model: i64) {
-  p.write("\"")
-  p.write(name)
-  p.write("\":{\"samples\":")
-  p.write_number(loop.count)
-  p.write(",")
-  put_number(&p, "least", loop.least)
-  p.write(",")
-  put_number(&p, "middle", loop.middle)
-  if loop.why != "" {
-    p.write(",")
-    put_text(&p, "why", loop.why)
-  }
-  p.write(",")
-  put_number(&p, "empty", around.middle)
-  p.write(",")
-  put_number(&p, "model", model)
-  p.write(",")
-  put_number(&p, "ns", w.time_of(loop.ticks))
-  p.write(",")
-  put_number(&p, "passes", if loop.apart == nothing then nothing else loop.apart / 1000)
-  // Without those of the empty loop.
-  p.write(",\"events\":{")
-  for e in 0..Probes.most_events {
-    if e != 0 { p.write(",") }
-    put_number(&p, told_events[e].key, net_event(loop, around, e))
-  }
-  p.write("}}")
+struct ToldCompared {
+  pairs: u32
+  middle: fixed64?
+  low: fixed64?
+  high: fixed64?
+  same_low: fixed64?
+  same_high: fixed64?
+  ratio: fixed64?
+  verdict: [u8]
 }
 
-positional fn put_side_json(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
-  p.write("{")
-  put_text(&p, "name", side.name)
-  p.write(",\"bytes\":")
-  p.write_number(side.bytes)
-  p.write(",")
-  w.put_loop(&p, "alone", side.alone, row.empty, side.usual)
-  p.write(",")
-  if side.has_chain {
-    w.put_loop(&p, "waiting", side.chained, row.link, side.chains)
-    p.write(",")
-  }
-  w.put_loop(&p, "longest", side.longest, row.empty, side.long)
-  p.write("}")
+struct ToldRow {
+  name: [u8]
+  cycles: [u8]        // Whether they are those of the core or were worked out from the time.
+  fits_model: bool
+  target: [u8]
+  cases: u32
+  longest: u32
+  left_out: u32
+  calls: u64
+  rounds: u32
+  sides: [ToldSide]
+  alone: Json.Perhaps(ToldCompared) = Json.Perhaps(of = [])
+  waiting: Json.Perhaps(ToldCompared) = Json.Perhaps(of = [])
 }
 
-positional fn put_compared(p: &Excerpts.Page, name: [u8], c: Compared, first: i64) {
-  p.write("\"")
-  p.write(name)
-  p.write("\":{\"pairs\":")
-  p.write_number(c.pairs)
-  p.write(",")
-  put_number(&p, "middle", c.middle)
-  p.write(",")
-  put_number(&p, "low", c.low)
-  p.write(",")
-  put_number(&p, "high", c.high)
-  p.write(",")
-  put_number(&p, "same_low", c.same_low)
-  p.write(",")
-  put_number(&p, "same_high", c.same_high)
-  p.write(",")
-  put_number(&p, "ratio", if c.ratio == 0 then nothing else c.ratio / 1000)
-  p.write(",")
-  put_text(&p, "verdict", verdict(c, first))
-  p.write("}")
+struct NotTold { name: [u8] why: [u8] }
+
+// A number of thousandths. A `fixed64` has steps that are fine enough to be written with the same three digits.
+positional fn told_number(thousandths: i64) -> fixed64? {
+  if thousandths == nothing { return none }
+  let steps = i128(thousandths) * raw(fixed64(1))
+  let nearest = (if steps < 0 then steps - 500 else steps + 500) / 1000
+  return from_raw(i64(clamp(nearest, least(i64), greatest(i64))))
+}
+
+example {
+  let events = ToldEvents(
+    instructions = told_number(12345),
+    jumps = told_number(-1),
+    wrong = told_number(1000),
+    fills = told_number(nothing),
+    held = told_number(1),
+  )
+  let w = stack(Json.Writer(to = stack([u8; 100])))
+  w.write(events)
+  w.written() == "{\"instructions\":12.345,\"jumps\":-0.001,\"wrong\":1,\"fills\":null,\"held\":0.001}"
+}
+
+positional fn told_loop(w: &Work, loop: Loop, around: Loop, model: i64) -> ToldLoop {
+  return ToldLoop(
+    samples = loop.count,
+    least = told_number(loop.least),
+    middle = told_number(loop.middle),
+    why = loop.why,
+    empty = told_number(around.middle),
+    model = told_number(model),
+    ns = told_number(w.time_of(loop.ticks)),
+    passes = told_number(if loop.apart == nothing then nothing else loop.apart / 1000),
+    events = ToldEvents(
+      instructions = told_number(net_event(loop, around, 0)),
+      jumps = told_number(net_event(loop, around, 1)),
+      wrong = told_number(net_event(loop, around, 2)),
+      fills = told_number(net_event(loop, around, 3)),
+      held = told_number(net_event(loop, around, 4)),
+    ),
+  )
+}
+
+positional fn told_side(w: &Work, room: &Supplies.Supply, row: &Row, side: &Side) -> ToldSide {
+  var waiting: Json.Perhaps(ToldLoop) = Json.Perhaps(of = [])
+  if side.has_chain { waiting = JsonRooms.some(told_loop(&w, side.chained, row.link, side.chains), &room) }
+  return ToldSide(
+    name = side.name,
+    bytes = side.bytes,
+    alone = told_loop(&w, side.alone, row.empty, side.usual),
+    waiting = waiting,
+    longest = told_loop(&w, side.longest, row.empty, side.long),
+  )
+}
+
+positional fn told_compared(c: Compared, first: i64) -> ToldCompared {
+  return ToldCompared(
+    pairs = c.pairs,
+    middle = told_number(c.middle),
+    low = told_number(c.low),
+    high = told_number(c.high),
+    same_low = told_number(c.same_low),
+    same_high = told_number(c.same_high),
+    ratio = told_number(if c.ratio == 0 then nothing else c.ratio / 1000),
+    verdict = verdict(c, first),
+  )
 }
 
 // One line for [row].
 positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
-  p.write("{")
-  put_text(&p, "name", row.name)
+  let room = &p.room
   if row.why != "" {
-    p.write(",")
-    put_text(&p, "why", row.why)
-    p.write("}\n")
+    let line: [u8] = JsonRooms.text_of(value = NotTold(name = row.name, why = row.why), indent = 0, more = &room)
+        else ""
+    p.write(line)
+    p.write("\n")
     return
   }
   w.rows = sat(w.rows + 1)
-  p.write(",\"cycles\":\"")
-  p.write(if w.counts then "core" else "time")
-  p.write("\",\"fits_model\":")
-  p.write(if w.fits then "true" else "false")
-  p.write(",\"target\":\"")
-  p.write(if row.isa == 2 then "upper" else if row.isa == 1 then "baseline" else "both")
-  p.write("\",\"cases\":")
-  p.write_number(row.cases)
-  p.write(",\"longest\":")
-  p.write_number(row.longest)
-  p.write(",\"left_out\":")
-  p.write_number(row.unclear)
-  p.write(",\"calls\":")
-  p.write_number(row.batch)
-  p.write(",\"rounds\":")
-  p.write_number(row.rounds)
-  p.write(",\"sides\":[")
-  w.put_side_json(&p, &row, &row.first)
+  let sides = stack(Lists.List(ToldSide))
+  room.push(&sides, told_side(&w, &room, &row, &row.first))
+  if row.has_second { room.push(&sides, told_side(&w, &room, &row, &row.second)) }
+  var alone: Json.Perhaps(ToldCompared) = Json.Perhaps(of = [])
+  var waiting = alone
   if row.has_second {
-    p.write(",")
-    w.put_side_json(&p, &row, &row.second)
-  }
-  p.write("]")
-  if row.has_second {
-    p.write(",")
-    put_compared(&p, "alone", row.alone, row.first.alone.middle)
+    alone = JsonRooms.some(told_compared(row.alone, row.first.alone.middle), &room)
     if row.chained.is_there {
-      p.write(",")
-      put_compared(&p, "waiting", row.chained, row.first.chained.middle)
+      waiting = JsonRooms.some(told_compared(row.chained, row.first.chained.middle), &room)
     }
   }
-  p.write("}\n")
+  let line: [u8] = JsonRooms.text_of(
+    value = ToldRow(
+      name = row.name,
+      cycles = if w.counts then "core" else "time",
+      fits_model = w.fits,
+      target = if row.isa == 2 then "upper" else if row.isa == 1 then "baseline" else "both",
+      cases = row.cases,
+      longest = row.longest,
+      left_out = row.unclear,
+      calls = row.batch,
+      rounds = row.rounds,
+      sides = sides.used(),
+      alone = alone,
+      waiting = waiting,
+    ),
+    indent = 0,
+    more = &room,
+  )
+      else ""
+  p.write(line)
+  p.write("\n")
 }

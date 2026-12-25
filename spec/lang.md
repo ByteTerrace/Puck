@@ -423,6 +423,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 | explicit list | e.g. `where T in u32, u64` |
 | `any` | [every value type](#a-type-left-open) |
 | `zeroed` | `any` types whose all-zero bytes are valid ([`room`](#room-from-a-source)) |
+| `data` | types that have a [form in JSON](#values-as-json), in Json and JsonRooms alone |
 
 - `fractional`/`number` drop `float32` if a `T` parameter declares a range. Groups drop `u256`/`i256` when the function uses vectors of `T`.
 - Arguments determine `T` and must agree (`T001`). The expected result comes
@@ -570,6 +571,41 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   A property uses `T = u32`. Equal [memory shapes](../src/compiler/closed.puck)
   share one version, including in shaders.
 - Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
+
+### Values as JSON
+
+[Json](../src/std/text/json.puck) reads and writes a value of any type by the type alone:
+
+```puck
+struct Item { id: u32 name: [u8] price: fixed64 in 0..=1000 is_new: bool = false as "is-new" }
+```
+
+```puck
+let r = stack(Json.Reader(text = text))
+if not r.read(&item) { return r.message(&line) }   // 1:20: /price: `price` takes a number in 0..=1000, and this is -1
+let is_written = w.write(item)
+```
+
+- `Json.read`, `read_next`, `write` and `write_canonical`, and `JsonRooms.read_in`, `read_next_in`, `text_of` and
+  `canonical_of` leave their type open in `data`. They have no body. The compiler writes a function of Puck for each type
+  that a module asks for and checks it with the module, so it is proved and runs like any other code. No other module can
+  leave a type open so (`T040`), and a body with an open type cannot call them.
+- `as "text"` as the last part of a member or a variant is its name in JSON.
+  `enum Event as "kind" { ... }` puts the name of the variant into the member `kind` of an object.
+- A type of which a part has no form is refused where it is asked for (`T011`). A module gives its type a form of its own
+  by the functions `read_json` and `write_json`. [The contract](json.md#types) has all forms.
+
+**Constants from a file.** `file("page.txt")` is the text of a file, and only a constant can be that. The name goes from
+the folder of the source down. `Json.constant` reads the value of a constant from such a file or from a text in quotes:
+
+```puck
+export const page: [u8] = file("page.txt")
+const levels: [Level] = Json.constant(file("levels.json"))
+```
+
+The file is read while the module is checked, by the same rules, and it is a part of what the module is made from: whoever
+changes it makes the program anew. A mistake in it is told at the constant with its line and column in the file
+(`T001`), and a file that is not there is `N004`.
 
 ### Match
 
@@ -1088,7 +1124,7 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 ## 10. Exports, enums and flag sets
 
-`export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, array-free structs of these, struct refs, and [views](#11-views). A parameter can also be a struct with an array, which the function only reads.
+`export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, [views](#11-views), array-free structs of [all these](../cases/structs-with-views-across-modules.puck), and struct refs. A parameter can also be a struct with an array, which the function only reads.
 
 An unnumbered enum has 1 to 256 variants, as in `enum At { shelf deck(u8 in 0..4) }`.
 Use `At.shelf` without a type context and `.shelf` with one (`T037`).

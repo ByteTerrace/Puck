@@ -66,7 +66,7 @@ export positional fn declare(c: &Checking.Checking, node: u32) -> Spans.Span {
 
 positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   let group = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
-  if group != "any" and group != "zeroed" {
+  if group != "any" and group != "zeroed" and group != "data" {
     TellCalls.choices(&c, node, .open)
     return
   }
@@ -76,7 +76,9 @@ positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
     TellDeclared.duplicate_name(&c, node, c.names.text(name))
   }
   if number > 63 { c.stop(.more_than_64_open_types, node) }
-  let marks: Types.Marks = if group == "zeroed" then .zeroed else .none
+  let marks: Types.Marks = if group == "zeroed" then .zeroed else if group == "data" then .data else .none
+  // Only those that the compiler writes can leave it open so.
+  if marks == .data and not Checking.has_data_functions(c.own_name()) { TellCalls.choices(&c, node, .open) }
   let type = c.entered(Types.Type(form = .open, count = number, name = c.run(text), marks = marks))
   c.kept.push(&c.opens, type)
   call_it(&c, name, type)
@@ -238,6 +240,7 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   let marks = c.row(open).is.marks
   let traits = c.row(type).traits
   if not c.goes_on() { return false }
+  if marks & .data != .none { return true }
   if traits & .stands == .none { TellTypes.no_member_of_open(&c, node, open, type) }
   if marks & .zeroed != .none and traits & .has_zero == .none {
     TellTypes.required(&c, node, open, type, true)
@@ -338,8 +341,15 @@ export positional fn decided(
   let with: &[u32] = c.kept.zeros(opens.count)
   for k in 0..length(with) {
     if not c.goes_on() { return 0 }
-    with[k] = of_open(&c, c.opens.get(opens.at + k) else 0, from, gives, want, node)
-    Records.shades(&c, c.function, with[k])
+    let open = c.opens.get(opens.at + k) else 0
+    with[k] = of_open(&c, open, from, gives, want, node)
+    // A struct that lies somewhere is that struct as data.
+    let own = c.row(with[k]).is
+    if c.row(open).is.marks & .data != .none {
+      if own.form == .reference { with[k] = own.of }
+    } else {
+      Records.shades(&c, c.function, with[k])
+    }
   }
   c.says.truncate(from)
   return if c.goes_on() then listed(&c, with) else 0

@@ -18,7 +18,7 @@ import Credentials
 import Entra
 import Exchanges
 import Jobs
-import JsonTexts
+import JsonTrees
 import ManagedIdentities
 import Secrets
 import Surroundings
@@ -170,8 +170,8 @@ fn give_job_token(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   ))
   let reply = stack(Exchanges.Reply)
   if not Exchanges.send(&j, &ask, &reply) { return 0 }
-  let d = stack(JsonTexts.Document)
-  let token = if d.read(reply.body, &j.room) then d.text_of("oidcToken") else ""
+  let d = stack(JsonTrees.Tree)
+  let token = if d.read_from(reply.body, &j.room) then d.text_of("oidcToken") else ""
   if reply.status != 200 or token == "" {
     let _ = Exchanges.refuse(&j, &reply, "Azure Pipelines", "", "there is no token in the answer")
     if j.why == .refused { j.why = .signed_out }

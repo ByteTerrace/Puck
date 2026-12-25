@@ -600,6 +600,15 @@ export positional fn line_of(text: [u8], at: u64) -> u32 in 1.. {
   return sat(u32(count(for c in text[0..min(at, length(text))] where c == '\n')) + 1)
 }
 
+/// Returns the place where the line begins that has the byte [at] of [text].
+export positional fn line_start(text: [u8], at: u64) -> u64 where result <= length(text) {
+  var from = min(at, length(text))
+  while from > 0 and text[from - 1] != '\n' bound Views.most { from -= 1 }
+  return from
+}
+
+example { line_start("ab\ncd", 4) == 3 and line_start("ab\ncd", 2) == 0 and line_start("ab\n", 9) == 3 }
+
 /// Writes where each line of [text] begins into [to], or as many as fit, the first one 0. [line_of] says for the end of
 /// [text] how many there are.
 export positional fn line_starts(text: [u8], to: &[u32]) {
@@ -1565,11 +1574,90 @@ fn shortest_text(
   return w.to[0..w.used]
 }
 
+// Where the point of a `fixed64` stands in the room for it.
+const point_at: u32 = 24
+
+// Five digits behind a point, of which the first [count] are no zeros that could be left out.
+struct Fraction { value: u32 in 0..100000 count: u32 in 1..=most_shortest }
+
+// Does what [shortest] does for the [part] of a `fixed64`, with a product for each number of digits and no jump that hangs
+// on them.
+positional fn short_fraction(part: u32 in 1..one_raw) -> Fraction {
+  let one = rounded_part(part, 10)
+  let two = rounded_part(part, 100)
+  let three = rounded_part(part, 1000)
+  let four = rounded_part(part, 10000)
+  let five = nearest_part(part * 100000u64)
+  let fits: u32 = (if one.fits then 1 else 0)
+      | (if two.fits then 2 else 0)
+      | (if three.fits then 4 else 0)
+      | (if four.fits then 8 else 0)
+      | 16
+  let value = if one.fits then one.value * 10000
+      else if two.fits then two.value * 1000
+      else if three.fits then three.value * 100
+      else if four.fits then four.value * 10
+      else five
+  return Fraction(value = min(value, 99999), count = clamp(tzcnt(fits) + 1, 1, most_shortest))
+}
+
+struct Rounded { value: u32 in 0..=one_raw fits: bool }
+
+// [part] of 2^16 in steps of 1 / [ten], and whether that reads back.
+positional fn rounded_part(part: u32 in 1..one_raw, ten: u32 in 10..=10000) -> Rounded {
+  let exact = part * ten
+  let value = nearest_part(exact)
+  let off = abs(i64(value) * one_raw - exact)
+  return Rounded(value = min(value, one_raw), fits = off * 2 < ten)
+}
+
+// [exact] / 2^16, rounded to the nearest and the even one of two.
+positional fn nearest_part(exact: u64 in 0..1 << 33) -> u32 in 0..=1 << 17 {
+  return (exact + one_raw / 2 - 1 + ((exact >> raw_bits) & 1)) >> raw_bits
+}
+
+property(part: u64 in 1..one_raw) {
+  let own = short_fraction(u32(part))
+  let want = shortest(part = part, point = raw_bits, most = most_shortest)
+  own.count == want.count and u64(own.value) == want.value * unit_tens[most_shortest - min(want.count, most_shortest)]
+}
+
 /// Returns the shortest decimal that rounds back to [value] as a literal does, with a `-` in front if it is below zero:
 /// at most 5 fractional digits, of those the nearest, and the even one of two. A whole number has no point. The text
 /// stands in [to], as that of [decimal] does, and it cannot fail either.
 export positional fn decimal_fixed64(value: fixed64, to: &[u8; longest_number]) -> [u8] {
-  return shortest_text(steps = raw(value), point = raw_bits, most = most_shortest, to = &to)
+  let steps = raw(value)
+  let size = abs(steps)
+  let whole = size >> raw_bits
+  if whole >= 100000000 { return shortest_text(steps = steps, point = raw_bits, most = most_shortest, to = &to) }
+  // The point has a place of its own, and what stands around it is written as words of eight digits.
+  let digits = ByteBlocks.digits_of(whole)
+  store(u64, to[point_at - 8..], digits)
+  var from: u32 in 0..=point_at = point_at
+      - 8
+      + min(ByteBlocks.place_of(ByteBlocks.marks_of_some(digits ^ zero_digits)), 7)
+  if steps < 0 {
+    from -= 1
+    to[from] = '-'
+  }
+  let part = size & (one_raw - 1)
+  if part == 0 { return to[from..point_at] }
+  let fraction = short_fraction(u32(part))
+  to[point_at] = '.'
+  // Five digits, the first ones first, and three that nobody reads.
+  store(u64, to[point_at + 1..], ByteBlocks.digits_of(fraction.value) >> 24)
+  return to[from..point_at + 1 + fraction.count]
+}
+
+// The short way and the long one write the same.
+property(value: fixed64) {
+  let to = stack([u8; longest_number])
+  decimal_fixed64(value, stack([u8; longest_number])) == shortest_text(
+        steps = raw(value),
+        point = raw_bits,
+        most = most_shortest,
+        to = &to,
+      )
 }
 
 identity(value: fixed64) { parse_fixed64(text = decimal_fixed64(value, stack([u8; longest_number]))) == value }

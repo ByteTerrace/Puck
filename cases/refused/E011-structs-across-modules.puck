@@ -1,0 +1,21 @@
+module Parts
+export struct Part { text: [u8] end: u64 = 0 }
+export struct Row { count: u64 boxes: &[Part] }
+export positional fn part(of: [u8], end: u64) -> Part { return Part(text = of[0..end] else "", end = end) }
+export fn put(row: Row, text: [u8]) {
+  let boxes = &row.boxes
+  if length(boxes) > 0 { boxes[0].text = text }
+}
+
+module Uses
+import Parts
+fn given() -> Parts.Part {
+  let own = stack([u8; 4])
+  // says E011 placeholder
+  return Parts.part(own, 2)
+}
+fn stored(to: &[Parts.Part]) {
+  let own = stack([u8; 4])
+  // says E011 placeholder
+  Parts.put(row = Parts.Row(count = 1, boxes = &to), text = own)
+}

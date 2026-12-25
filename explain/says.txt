@@ -125,7 +125,7 @@ T014 A type name is undeclared or cannot be used as a type here.
 T015 A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.
 T016.count A table or array value has as many elements as its type, written in brackets.
 T016.variant A constant table by an enum has an element for each variant.
-T017 Values crossing module boundaries or `entry` must have fixed layouts: no view inside a returned struct, and `entry` takes one `ptr` and returns `u32`.
+T017 A program begins at an `entry` that takes one `ptr`, what the system hands it, and returns a `u32`, the code that it ends with.
 T018.missing Supply each missing argument in declaration order.
 T018.extra Remove extra arguments.
 T018.clamp Use `clamp` with a bounded destination or give both limits.

@@ -267,6 +267,7 @@ export positional fn give_files(
     let shown = m.shown(path)
     let text = text_at(&m, &l, path) else ""
     s.name_source(path = shown, text = text, standard = is_standard(&l, path), named = k < count)
+    give_beside(&m, &l, &s, path, text)
   }
   if let wrong = s.read_sources(Commands.crew(&m)) {
     let path = (s.sources.get(wrong) else Sessions.Source()).path
@@ -274,6 +275,37 @@ export positional fn give_files(
     return false
   }
   give_others(&m, &l, &s, files, count)
+  return true
+}
+
+// Gives [s] what the files hold that constants name in [text], the source at [path], as `file("levels.json")`. They lie in
+// its folder or below that, so a program that somebody sends reads nothing else.
+positional fn give_beside(m: &Shell.Shell, l: &Library, s: &Sessions.Session, path: [u8], text: [u8]) {
+  let folder = Paths.folder_of(path)
+  let r = stack(Texts.Cursor(rest = text))
+  while true bound greatest(u32) {
+    let at = Texts.find(text = r.rest, part = beside) else { return }
+    r.rest = r.rest[at + length(beside)..] else ""
+    let name = r.read_until('"') else { return }
+    if not is_below(name) { continue }
+    if let there = text_at(&m, &l, m.room.joined([folder, "/", name])) {
+      s.name_file(name = name, text = there, is_there = true)
+    } else {
+      s.name_file(name = name, text = "", is_there = false)
+    }
+  }
+}
+
+const beside: [u8] = "file(\""
+
+// Whether [name] leads from a folder down, and nowhere else.
+positional fn is_below(name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = name))
+  if name == "" or any(for c in name { c < ' ' or c == ':' or c == '\\' }) { return false }
+  while r.rest != "" bound 1024 else { return false } {
+    let part = r.read_part('/')
+    if part == "" or part == "." or part == ".." { return false }
+  }
   return true
 }
 

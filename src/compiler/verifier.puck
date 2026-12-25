@@ -617,7 +617,7 @@ positional fn converts(op: Pir.Op, from: Pir.Type, to: Pir.Type) -> bool {
     return ((a == .fixed64 or a == .unit64) and b == .i64)
         or (a == .i64 and (b == .fixed64 or b == .unit64))
         or (a == .fixed32 and b == .i32)
-        or (a == .float32 and b == .u32 and from.lanes == 1)
+        or (((a == .float32 and b == .u32) or (a == .u32 and b == .float32)) and from.lanes == 1)
   }
   if op == .round or op == .floor { return a.is_fixed() and b.is_integer() }
   if op == .narrow { return (a == .fixed64 and b == .fixed32) or (whole and (wide > wider or not same_sign)) }

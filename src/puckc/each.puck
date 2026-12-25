@@ -18,11 +18,12 @@ import Arenas
 import Cases
 import Commands
 import Coverage
+import Json
+import JsonRooms
 import Lists
 import Messages
 import Os
 import Paths
-import Pens
 import Runs
 import Shell
 import Supplies
@@ -42,10 +43,15 @@ const share: u32 = 16
 
 // ---- Records
 
-// What stands first in a record.
-const is_head: u32 = 1    // Then the compiler that the worker is: the digest of its program.
-const is_begin: u32 = 2   // Then the number and the path of a file that it begins.
-const is_end: u32 = 3     // Then the number of the file that it ended, and what it [Found].
+// What a worker writes, each as a line of JSON: first the digest of the program that it is, and then the number and the
+// path of each file that it begins and the number of each that it ended, with what it [Found].
+struct Record {
+  compiler: [u8] = ""
+  begins: u32? = none
+  path: [u8] = ""
+  ends: u32? = none
+  found: Json.Perhaps(Found) = Json.Perhaps(of = [])
+}
 
 // What a worker found of a file.
 struct Found {
@@ -54,7 +60,7 @@ struct Found {
   lines: [u8]        // With `--json`, the diagnostics of a program that is no case.
   let_go: [u8]       // The functions that the memory check let go.
   told: Tried.Told   // What came of its blocks.
-  kind: u32          // Which [Cases.Kind] the file is of,
+  kind: Cases.Kind   // Which one the file is of,
   ns: u64            // and how long the worker took for it.
 }
 
@@ -65,81 +71,28 @@ struct Outcome {
   found: Found
 }
 
-positional fn pass_told(p: &Pens.Pen, it: Tried.Told) -> Tried.Told {
-  return Tried.Told(
-    examples = p.word(it.examples),
-    properties = p.word(it.properties),
-    identities = p.word(it.identities),
-    whole = p.word(it.whole),
-    inputs = p.long(it.inputs),
-    cut = p.word(it.cut),
-    cut_inputs = p.long(it.cut_inputs),
-    no_sha = p.word(it.no_sha),
-    coded = p.word(it.coded),
-    low = p.flag(it.low),
-    upper = p.flag(it.upper),
-    web = p.flag(it.web),
-  )
-}
-
-positional fn pass_found(p: &Pens.Pen, it: Found) -> Found {
-  return Found(
-    wrong = p.flag(it.wrong),
-    text = p.long_text(it.text),
-    lines = p.long_text(it.lines),
-    let_go = p.long_text(it.let_go),
-    told = pass_told(&p, it.told),
-    kind = p.byte(it.kind),
-    ns = p.long(it.ns),
-  )
-}
-
-// What [body] wrote as it lies in the file of a worker: behind its length, so that a record that was cut off shows. It
-// is empty where there was no memory for it.
-positional fn framed(room: &Supplies.Supply, body: &Pens.Pen) -> [u8] {
-  if not body.is_whole() { return "" }
-  let p = stack(Pens.Pen)
-  p.write(&room.from)
-  let _ = p.long_text(body.text.used())
-  if not p.is_whole() { return "" }
-  return p.text.used()
-}
-
-positional fn head_record(room: &Supplies.Supply, compiler: [u8]) -> [u8] {
-  let p = stack(Pens.Pen)
-  p.write(&room.from)
-  let _ = p.byte(is_head)
-  let _ = p.digest(compiler)
-  return framed(&room, &p)
+// [it] as a line, or nothing where there was no memory for it.
+positional fn line_of(room: &Supplies.Supply, it: Record) -> [u8] {
+  let text: [u8] = JsonRooms.text_of(value = it, indent = 0, more = &room) else ""
+  return if text == "" then "" else room.joined([text, "\n"])
 }
 
 positional fn begin_record(room: &Supplies.Supply, number: u32, path: [u8]) -> [u8] {
-  let p = stack(Pens.Pen)
-  p.write(&room.from)
-  let _ = p.byte(is_begin)
-  let _ = p.word(number)
-  let _ = p.string(path)
-  return framed(&room, &p)
+  return line_of(&room, Record(begins = number, path = JsonRooms.as_text(path, &room)))
 }
 
 positional fn end_record(room: &Supplies.Supply, number: u32, it: Found) -> [u8] {
-  let p = stack(Pens.Pen)
-  p.write(&room.from)
-  let _ = p.byte(is_end)
-  let _ = p.word(number)
-  let _ = pass_found(&p, it)
-  return framed(&room, &p)
+  var own = it
+  own.text = JsonRooms.as_text(it.text, &room)
+  own.let_go = JsonRooms.as_text(it.let_go, &room)
+  return line_of(&room, Record(ends = number, found = JsonRooms.some(own, &room)))
 }
 
 // The compiler that the records [bytes] of a worker begin with, or nothing.
 positional fn compiler_of(room: &Supplies.Supply, bytes: [u8]) -> [u8] {
-  let all = stack(Pens.Pen)
-  all.read(bytes, &room.from)
-  let p = stack(Pens.Pen)
-  p.read(all.long_text(""), &room.from)
-  if p.byte(0) != is_head { return "" }
-  let digest = p.digest("")
-  return if all.is_whole() and p.is_whole() then digest else ""
+  let r = stack(Json.Reader(text = bytes))
+  let one = stack(Record)
+  return if JsonRooms.read_next_in(r = &r, to = &one, more = &room) then one.compiler else ""
 }
 
 // What the records of a worker say beside what it found.
@@ -154,33 +107,26 @@ struct Taken {
 // those before it ends the reading: a worker that was ended wrote no more than a part of its last one.
 positional fn take(room: &Supplies.Supply, bytes: [u8], counts: bool, paths: [Shell.Path], all: &[Outcome]) -> Taken {
   let made = stack(Taken)
-  let blank = stack(Found)
-  let frames = stack(Pens.Pen)
-  frames.read(bytes, &room.from)
-  while frames.bytes.rest != "" bound greatest(u32) {
-    let p = stack(Pens.Pen)
-    p.read(frames.long_text(""), &room.from)
-    if not frames.is_whole() { break }
-    let kind = p.byte(0)
-    if kind == is_head { continue }
-    let number = p.word(0)
-    if kind == is_begin {
-      let path = p.string("")
-      if made.is_open or not p.is_whole() or path != (paths[number] else Shell.Path()).text { break }
+  let r = stack(Json.Reader(text = bytes))
+  while not r.is_done() bound greatest(u32) {
+    let it = stack(Record)
+    if not JsonRooms.read_next_in(r = &r, to = &it, more = &room) { break }
+    if let number = it.begins {
+      if made.is_open or it.path != JsonRooms.as_text((paths[number] else Shell.Path()).text, &room) { break }
       made.is_open = true
       made.open = number
       continue
     }
-    if kind != is_end or not made.is_open or made.open != number { break }
-    let it = pass_found(&p, blank)
-    if not p.is_whole() { break }
+    let number = it.ends else { continue }
+    let found = it.found.of[0] else { break }
+    if not made.is_open or made.open != number { break }
     made.is_open = false
     sat(made.ended += 1)
     if not counts { continue }
     if let one = &all[number] {
       if not one.is_known {
         one.is_known = true
-        one.found = it
+        one.found = found
       }
     }
   }
@@ -200,12 +146,12 @@ example {
   found.told.examples = 3
   found.ns = 7
   let written = stack(Lists.List(u8))
-  room.push_all(&written, head_record(&room, ""))
+  room.push_all(&written, line_of(&room, Record(compiler = "0123")))
   room.push_all(&written, begin_record(&room, 0, "a.puck"))
   room.push_all(&written, end_record(&room, 0, found))
   room.push_all(&written, begin_record(&room, 1, "b.puck"))
   let bytes: [u8] = written.used()
-  not room.short and length(compiler_of(&room, bytes)) == Pens.digest_bytes
+  not room.short and compiler_of(&room, bytes) == "0123"
 
   // A worker that counts: the run knows what it found of the first file, and that it left the second.
   let all = stack([Outcome; 2])
@@ -312,7 +258,10 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
   let scratch = m.room.joined([own, ".d"])
   let ranges = (u64(jobs.count) + each - 1) / each
   var next: u64 = 0
-  var is_written = Os.write(file = records, bytes = head_record(&m.room, Commands.own_digest(&m)))
+  var is_written = Os.write(
+    file = records,
+    bytes = line_of(&m.room, Record(compiler = m.room.hex(Commands.own_digest(&m)))),
+  )
   while is_written bound greatest(u32) {
     let nth = next_range(&m, folder, Paths.name_of(own), next, ranges) else { break }
     next = sat(nth + 1)
@@ -333,7 +282,7 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
       it.lines = report.lines.used()
       it.let_go = report.let_go.used()
       it.told = report.told
-      it.kind = u8(report.kind)
+      it.kind = report.kind
       it.ns = sat(Shell.now() - began)
       let after = m.arena.mark()
       is_written = Os.write(file = records, bytes = end_record(&m.room, job.number, it))
@@ -393,7 +342,7 @@ struct Run {
   cores: u32            // How many workers run at a time.
   folder: [u8]          // The folder of the run,
   program: [u8]         // the path of `puckc` with a NUL behind it,
-  compiler: [u8]        // and the digest of this one.
+  compiler: [u8]        // and the digest of this one, in hexadecimal.
   files: [Shell.Path]   // The files by their numbers,
   all: &[Outcome]       // and what the run knows of each.
   why: [u8]             // Why the first worker of the round that does not count does not.
@@ -424,7 +373,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
   }
   if files.count > 0 {
     r.program = m.room.joined([m.own_path(), "\0"])
-    r.compiler = Commands.own_digest(&m)
+    r.compiler = m.room.hex(Commands.own_digest(&m))
     if r.compiler == "" {
       return Workspace.refuse(
         first = "`check --each` cannot tell whether its processes are this puckc: ",
@@ -652,7 +601,7 @@ positional fn tell(r: &Run, m: &Shell.Shell) {
   let counts = stack([u32; 6])
   let times = stack([u64; 6])
   for one in r.all {
-    let kind = one.found.kind
+    let kind = u8(one.found.kind)
     // What no worker ended took no time that anybody knows.
     if kind >= 6 or one.found.ns == 0 { continue }
     counts[kind] = sat(counts[kind] + 1)

@@ -1,0 +1,15 @@
+/// A function that reads a type in a form of its own calls itself through the code that the compiler writes for another
+/// type, which holds that one.
+module JsonCallsItself
+import Json
+
+export struct Node { n: u32 = 0 }
+struct Holder { node: Node }
+
+export positional fn read_json(r: &Json.Reader, to: &Node, at: u64) -> u64 {  // says E004 "without a depth limit"
+  let h = stack(Holder(node = Node()))
+  let inner = stack(Json.Reader(text = r.text, at = at))
+  if not inner.read_next(&h) { return 0 }
+  to.n = h.node.n
+  return inner.at
+}

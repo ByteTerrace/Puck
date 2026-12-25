@@ -733,6 +733,16 @@ export positional fn claim_name(one: &Claim, nth: u32, name: Claimed) {
   if nth == 3 { one.fourth = name }
 }
 
+/// That the function [made] of this module does for [type] what the function [name] of the library does for any type
+/// that is data, such as `Json.read` ([Derived]).
+export struct Derived { name: [u8] type: u32 made: [u8] }
+
+/// A file that lies beside the source of the module, by the [name] that this has for it, and whether there is one.
+export struct Neighbour { name: [u8] text: [u8] = "" is_there: bool = false }
+
+/// Whether the module [name] of the library has functions that the compiler writes for each type.
+export positional fn has_data_functions(name: [u8]) -> bool { return name == "Json" or name == "JsonRooms" }
+
 /// Functions that call each other: how many calls of those that count theirs can be open, and how many calls there can
 /// be of those that bound them, or 0 where none does.
 export struct Cycle { depth: u32 = 0 total: u32 = 0 }
@@ -1147,6 +1157,11 @@ export struct Checking {
   chosen: u32                    /// Which instance is checked, or [nowhere].
   span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
+  derived: [Derived]             /// The functions that [Derived] wrote for this module, which stand in its tree
+  derived_at: u32                /// from this byte of the source on, or 0 if there are none,
+  wants: Lists.List(Derived)     /// and those that it has to write besides.
+  wants_constants: bool          /// Whether a constant waits for [Embedded] to write its value.
+  files: [Neighbour]                /// The files that its constants name.
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
   says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.

@@ -1,6 +1,7 @@
 /// Says what a check found, in the order of the files and the places in them, and each missing name once.
 raw module Messages
 import Excerpts
+import JsonRooms
 import Lists
 import Said
 import Sessions
@@ -120,62 +121,46 @@ export positional fn write(p: &Excerpts.Page, s: &Sessions.Session, at: u32, als
   Excerpts.show(&p, &shown, others.used())
 }
 
-/// Writes [text] behind [p] as a string of JSON, in its quotes.
-export positional fn write_text(p: &Excerpts.Page, text: [u8]) {
-  p.write("\"")
-  for c in text {
-    if c == '"' or c == '\\' {
-      p.write("\\")
-      p.write([c])
-    } else if c == '\n' {
-      p.write("\\n")
-    } else if c == '\t' {
-      p.write("\\t")
-    } else if c < 32 {
-      p.write("\\u")
-      p.write(Texts.hexadecimal(value = c, least = 4, capitals = false, to = stack([u8; Texts.longest_number])))
-    } else {
-      p.write([c])
-    }
-  }
-  p.write("\"")
+// A message as `--json` says it. Places are bytes of UTF-8, and lines and columns count from 1. What differs from the
+// expectations of a case has none, since it belongs to the case as a whole.
+struct Diagnostic {
+  code: [u8]
+  path: [u8]
+  line: u32? = none
+  column: u32? = none
+  start: u32? = none
+  end: u32? = none
+  problem: [u8]
+  note: [u8] = ""
+  help: [u8] = ""
+  severity: [u8]
+  trust: [u8]
+  fix: [Edit]
 }
 
-positional fn write_member(p: &Excerpts.Page, name: [u8], text: [u8]) {
-  p.write("\"")
-  p.write(name)
-  p.write("\":")
-  write_text(&p, text)
-  p.write(",")
+// Bytes of a source to be replaced.
+struct Edit { line: u32 column: u32 start: u32 end: u32 text: [u8] }
+
+// Writes [one] behind [p] as a line of its own.
+positional fn write_line(p: &Excerpts.Page, one: Diagnostic) {
+  var own = one
+  own.path = JsonRooms.as_text(one.path, &p.room)
+  own.problem = JsonRooms.as_text(one.problem, &p.room)
+  let line: [u8] = JsonRooms.text_of(value = own, indent = 0, more = &p.room) else ""
+  p.write(line)
+  p.write("\n")
 }
 
-positional fn write_where(p: &Excerpts.Page, source: [u8], start: u32, end: u32) {
-  let at = Texts.position(source, start)
-  p.write("\"line\":")
-  p.write_number(at.line)
-  p.write(",\"column\":")
-  p.write_number(at.column)
-  p.write(",\"start\":")
-  p.write_number(start)
-  p.write(",\"end\":")
-  p.write_number(end)
-  p.write(",")
-}
-
-// A difference belongs to the case as a whole. There may be no diagnostic at all where one was expected.
 positional fn write_case(p: &Excerpts.Page, path: [u8], problem: [u8]) {
-  p.write("{")
-  write_member(&p, "code", "CASE")
-  write_member(&p, "path", path)
-  write_member(&p, "problem", problem)
-  write_member(&p, "severity", "error")
-  write_member(&p, "trust", "no edit")
-  p.write("\"fix\":[]}\n")
+  write_line(
+    &p,
+    Diagnostic(code = "CASE", path = path, problem = problem, severity = "error", trust = "no edit", fix = []),
+  )
 }
 
 example {
   let p = stack(Excerpts.Page)
-  p.arena.over(stack([u8; 2048]))
+  p.arena.over(stack([u8; 4096]))
   p.room.open(&p.arena.source)
   write_case(&p, "a.puck", "expected \"x\"\n")
   p.text.used() == "{\"code\":\"CASE\",\"path\":\"a.puck\",\"problem\":\"expected \\\"x\\\"\\n\",\"severity\":\"error\",\"trust\":\"no edit\",\"fix\":[]}\n"
@@ -209,26 +194,32 @@ export positional fn write_lines(m: &Shell.Shell, s: &Sessions.Session, p: &Exce
     let one = s.messages.get(k) else { break }
     let from = s.sources.get(one.source) else { break }
     if not one.remark { is_wrong = true }
-    p.write("{")
-    write_member(&p, "code", Said.name_of(one.said.code))
-    write_member(&p, "path", from.path)
-    write_where(&p, from.text, one.said.start, one.said.end)
-    write_member(&p, "problem", text_of(one, one.said.problem))
-    if one.said.note.length > 0 { write_member(&p, "note", text_of(one, one.said.note)) }
-    if one.said.help.length > 0 { write_member(&p, "help", text_of(one, one.said.help)) }
-    write_member(&p, "severity", if one.remark then "info" else "error")
-    write_member(&p, "trust", trust(&m, &s, k))
-    p.write("\"fix\":[")
-    var is_first = true
+    let at = Texts.position(from.text, one.said.start)
+    let edits = stack(Lists.List(Edit))
     for e in Excerpts.mends(&m.room, one.said, one.edits) {
-      p.write(if is_first then "{" else ",{")
-      is_first = false
-      write_where(&p, from.text, e.start, e.end)
-      p.write("\"text\":")
-      write_text(&p, text_of(one, e.text))
-      p.write("}")
+      let place = Texts.position(from.text, e.start)
+      p.room.push(
+        &edits,
+        Edit(line = place.line, column = place.column, start = e.start, end = e.end, text = text_of(one, e.text)),
+      )
     }
-    p.write("]}\n")
+    write_line(
+      &p,
+      Diagnostic(
+        code = Said.name_of(one.said.code),
+        path = from.path,
+        line = at.line,
+        column = at.column,
+        start = one.said.start,
+        end = one.said.end,
+        problem = text_of(one, one.said.problem),
+        note = text_of(one, one.said.note),
+        help = text_of(one, one.said.help),
+        severity = if one.remark then "info" else "error",
+        trust = trust(&m, &s, k),
+        fix = edits.used(),
+      ),
+    )
   }
   return is_wrong or s.stops.count > 0
 }

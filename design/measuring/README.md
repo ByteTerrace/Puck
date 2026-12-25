@@ -11,10 +11,23 @@ or .NET, as their endings say, and write into `out/measuring` alone.
 | [lengths.js](lengths.js) | From how many elements on is a function faster than before, and what does it lose below that? |
 | [kept.sh](kept.sh) | Does a kept result notice an edit of what it follows from? |
 | [crash.ps1](crash.ps1) | What does a run say of a worker that is ended from outside? |
+| [json](json/speed.puck) | How many megabytes of JSON are read, checked and written in a second, by document and by way? |
 | [ends.js](listing/ends.js) | How many equal ends of blocks and jumps to an end does the code of a program have? |
 | [hot.js](listing/hot.js) | Which functions, and which instructions in one, take the time of a run? |
 
-The last two read a listing, which [Program.cs](listing/Program.cs) makes of a Windows program:
+[json/small.puck](json/small.puck) has documents of 44 and 205 bytes that `puckc measure` and `puckc ask` take, and a
+reader for the first one that is written by hand. For the large ones link [json/speed.puck](json/speed.puck) with the
+folder that holds `twitter.json`, `canada.json` and `citm_catalog.json` of
+[nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark):
+
+```sh
+puckc measure Small design/measuring/json/small.puck src/std
+stubs=$(ls src/stub/{gates,faults,cas,installs,terminal}.puck src/stub/test-root/root.puck)
+puckc link design/measuring/json src/puckc/shell.puck src/std $stubs src/stub/linux --platform linux --out out/measuring/speed
+out/measuring/speed out/measuring/documents
+```
+
+The last two scripts read a listing, which [Program.cs](listing/Program.cs) makes of a Windows program:
 
 ```sh
 dotnet build design/measuring/listing/listing.csproj -c Release --artifacts-path out/measuring/listing

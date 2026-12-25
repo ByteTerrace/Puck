@@ -80,6 +80,7 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
         for k in 0..all.count { note(&c, first, count, wrap(all.at + k)) }
         note(&c, first, count, (c.functions.get(what.at) else own).twin)
       }
+      if length(c.derived) != 0 { by_type(&c, last, first, count) }
       if c.dispatches.count != 0 { by_name(&c, own.node, last, first, count) }
     }
     if node < end and c.kind(node) == .Invoke { c.kept.push(&c.args, node) }
@@ -88,6 +89,18 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
   c.forget(meanings)
   c.locals.truncate(locals)
   if let row = &c.functions.used()[at] { row.leads = Spans.since(at = first, end = c.leads.count) }
+}
+
+// Notes the functions that [Derived] made for calls of the same name as the call [node], as one of a type calls the
+// `read_json` of a module, which may read another value itself.
+positional fn by_type(c: &Checking.Checking, node: u32, first: u32, count: u32) {
+  let callee = c.part(node, 0)
+  if c.kind(callee) != .Select { return }
+  let word = Records.selected(&c, callee)
+  for one in c.derived {
+    let dot = first_position(for it in one.name where it == '.') else { continue }
+    if one.name[dot + 1..] == word { note(&c, first, count, c.meaning(c.name(one.made)).at) }
+  }
 }
 
 // Notes each function that chooses among those of a constant by what the call [node] of a member, or of a name that is

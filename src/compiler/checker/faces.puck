@@ -191,7 +191,12 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
   let fields = members(&c, &f, c.row(c.state).is.parts)
   let bare: &[Interfaces.Member] = c.kept.zeros(length(fields))
   for k in 0..min(length(bare), length(fields)) {
-    bare[k] = Interfaces.Member(name = fields[k].name, type = fields[k].type, was = fields[k].was)
+    bare[k] = Interfaces.Member(
+      name = fields[k].name,
+      type = fields[k].type,
+      was = fields[k].was,
+      called = fields[k].called,
+    )
   }
   made.members = bare
   made.gone = Lineages.names(&c, c.row(c.state).is.retired)
@@ -416,8 +421,7 @@ positional fn nested_crosses(c: &Checking.Checking, type: u32) -> bool depth Che
   let row = c.row(type)
   if row.is.form == .plain { return row.is.kind != .float16 }
   if row.is.form == .record {
-    return row.traits & (.in_place | .holds_view) == .none
-        and not any(for one in c.members(type) { not crosses(&c, one.type) })
+    return row.traits & .in_place == .none and not any(for one in c.members(type) { not crosses(&c, one.type) })
   }
   if row.is.form == .maybe { return crosses(&c, row.is.of) }
   return row.is.form == .none
@@ -704,6 +708,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
         else if row.is.marks & .optional == .optional then Interfaces.is_optional
         else if row.traits & .holds == .holds then Interfaces.holds_values
         else 0
+    made.called = c.text(row.is.called)
     made.variants = variants(&c, &f, row.is.parts)
     made.retired = variants(&c, &f, row.is.retired)
   } else if row.is.form == .owner {
@@ -737,7 +742,8 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
   } else if row.is.form == .open {
     let is_zeroed = row.is.marks & .zeroed != .none
     let is_compared = row.is.marks & .compared != .none
-    made.form = if is_zeroed and is_compared then .zeroed_and_compared
+    made.form = if row.is.marks & .data != .none then .data
+        else if is_zeroed and is_compared then .zeroed_and_compared
         else if is_zeroed then .zeroed
         else if is_compared then .compared
         else .open
@@ -771,6 +777,7 @@ positional fn variants(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces
       type = if one.type == 0 then 0 else wrap(type(&c, &f, one.type) + 1),
       begins = one.begins != 0,
       lanes = lanes(&c, one.start),
+      called = c.text(one.called),
     )
   }
   return all
@@ -797,6 +804,7 @@ positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.
       was = Lineages.names(&c, parts[k].was),
       begins = begins(&c, parts[k]),
       lanes = lanes(&c, parts[k].start),
+      called = c.text(parts[k].called),
     )
   }
   return all
