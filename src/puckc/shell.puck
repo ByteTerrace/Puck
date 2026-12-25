@@ -31,7 +31,7 @@ export struct Shell {
   arena: Arenas.Arena
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
-  tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
+  tells_memory: bool  /// Whether to say after each phase what memory holds.
   tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]).
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
@@ -229,7 +229,7 @@ export positional fn make_lasting_folders(path: [u8]) {
 }
 
 /// Whether the command got no memory for something. Then what it makes can lack a part, so it writes no more files, and
-/// ends with that ([MemoryMap.say_full]).
+/// ends with that.
 export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
 
 // For how long (ns) a file waits for its place while another program has the one there open. Windows lets nobody take the

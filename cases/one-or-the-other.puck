@@ -1,0 +1,128 @@
+/// Two structs that change places at the end of a turn, of which a branch made one from the other before. Behind the
+/// branch that struct lies where the branch chose: in its own block, or in the block of the other one. The end of the
+/// turn wrote that block first and read the struct through the address then, so both were the same afterwards, and
+/// machine code gave a wrong member without a word. The address misled two more that write the block of a turn before
+/// the turn ends: a branch whose side hands such a struct on, and a loop within the turn that takes the block for a
+/// struct of its own.
+module OneOrTheOther
+struct S3 { m0: u64 m1: u64 m2: u64 m3: u64 m4: u64 m5: u64 m6: u64 m7: u64 }
+
+fn made(from: u64 in 0..1000) -> S3 {
+  return S3(
+    m0 = from,
+    m1 = from + 1,
+    m2 = from + 2,
+    m3 = from + 3,
+    m4 = from + 4,
+    m5 = from + 5,
+    m6 = from + 6,
+    m7 = from + 7,
+  )
+}
+
+fn is_made(s: S3, from: u64 in 0..1000) -> bool {
+  return s.m0 == from
+      and s.m1 == from + 1
+      and s.m2 == from + 2
+      and s.m3 == from + 3
+      and s.m4 == from + 4
+      and s.m5 == from + 5
+      and s.m6 == from + 6
+      and s.m7 == from + 7
+}
+
+// The program of the find, without what it does not need. The buffer keeps each of these functions a call, which
+// takes a struct by its address.
+fn all(v0_in: S3, v1_in: S3, c: bool, is0: u64 in 0..1000, is1: u64 in 0..1000) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  let v3 = stack([S3; 1])
+  v3[0] = v0_in
+  for _ in 0..1 {
+    if c {
+      v0 = S3(m0 = v1.m0, m1 = v1.m1, m2 = v1.m2, m3 = v1.m3, m4 = v1.m4, m5 = v1.m5, m6 = v1.m6, m7 = v1.m7)
+    }
+    let t8 = v0
+    v0 = v1
+    v1 = t8
+  }
+  var bad: u32 = 0
+  if not is_made(s = v0, from = is0) { bad = bad | 1 }
+  if not is_made(s = v1, from = is1) { bad = bad | 2 }
+  if not is_made(s = v3[0], from = 10) { bad = bad | 4 }
+  return bad
+}
+
+example {
+  all(v0_in = made(from = 10), v1_in = made(from = 20), c = false, is0 = 20, is1 = 10) == 0
+  all(v0_in = made(from = 10), v1_in = made(from = 20), c = true, is0 = 20, is1 = 20) == 0
+}
+
+// A branch chose `w` from the block of `v`, and a side of the next branch hands `w` on and gives `v` anew.
+fn handed_on(
+  v_in: S3,
+  fresh: S3,
+  other: S3,
+  last: S3,
+  a: bool,
+  b: bool,
+  v_is: u64 in 0..1000,
+  w_is: u64 in 0..1000,
+) -> u32 {
+  var v = v_in
+  let v3 = stack([S3; 1])
+  v3[0] = v_in
+  var bad: u32 = 0
+  for _ in 0..1 {
+    var w = other
+    if a { w = v }
+    if b { v = fresh } else { w = last }
+    if not is_made(s = w, from = w_is) { bad = bad | 2 }
+  }
+  if not is_made(s = v, from = v_is) { bad = bad | 1 }
+  if not is_made(s = v3[0], from = 10) { bad = bad | 4 }
+  return bad
+}
+
+example {
+  let v = made(from = 10)
+  let fresh = made(from = 20)
+  let other = made(from = 30)
+  let last = made(from = 40)
+  handed_on(v_in = v, fresh = fresh, other = other, last = last, a = true, b = true, v_is = 20, w_is = 10) == 0
+  handed_on(v_in = v, fresh = fresh, other = other, last = last, a = false, b = true, v_is = 20, w_is = 30) == 0
+  handed_on(v_in = v, fresh = fresh, other = other, last = last, a = true, b = false, v_is = 10, w_is = 40) == 0
+}
+
+// The loop within carries `u`, which the turn hands on as `v`, and `w`, which a branch chose from the block of `v`.
+fn within(v_in: S3, fresh: S3, other: S3, a: bool, times: u32, v_is: u64 in 0..1000, w_is: u64 in 0..1000) -> u32 {
+  var v = v_in
+  let v3 = stack([S3; 1])
+  v3[0] = v_in
+  var bad: u32 = 0
+  for _ in 0..1 {
+    var u = fresh
+    var w = other
+    if a { w = v }
+    for _ in 0..times {
+      let t = u
+      u = w
+      w = t
+    }
+    v = u
+    if not is_made(s = w, from = w_is) { bad = bad | 2 }
+  }
+  if not is_made(s = v, from = v_is) { bad = bad | 1 }
+  if not is_made(s = v3[0], from = 10) { bad = bad | 4 }
+  return bad
+}
+
+example {
+  let v = made(from = 10)
+  let fresh = made(from = 20)
+  let other = made(from = 30)
+  within(v_in = v, fresh = fresh, other = other, a = true, times = 0, v_is = 20, w_is = 10) == 0
+  within(v_in = v, fresh = fresh, other = other, a = true, times = 1, v_is = 10, w_is = 20) == 0
+  within(v_in = v, fresh = fresh, other = other, a = true, times = 2, v_is = 20, w_is = 10) == 0
+  within(v_in = v, fresh = fresh, other = other, a = false, times = 1, v_is = 30, w_is = 20) == 0
+}
