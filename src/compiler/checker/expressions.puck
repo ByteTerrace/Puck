@@ -1959,7 +1959,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   let was = c.draft.open()
   let outer = Elses.aside(&c)
   var a = valued(&c, c.part(node, 1), way(&c, c.part(node, 1), want.type, to, cut))
-  a.range = c.range(a)
+  a.range = c.noted(a)
   Records.reach(&c, a)
   let yes = Counts.shut(&c, was)
   let after_yes = c.learned.leave(&c.draft, mark)
@@ -1970,10 +1970,11 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   let other = if is_told then beside(&c, want, a) else want
   var b = valued(&c, c.part(node, 2), way(&c, c.part(node, 2), want.type, other, cut))
   Elses.rejoin(&c, outer)
-  b.range = c.range(b)
+  b.range = c.noted(b)
   Records.reach(&c, b)
   let no = Counts.shut(&c, was)
-  c.learned.either_memory(&c.draft, after_yes, c.learned.leave(&c.draft, mark))
+  let after_no = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, after_yes, after_no)
   if a.gives == .parts or b.gives == .parts {
     if not c.goes_on() { return Checking.Found() }
     if Optionals.is_one(&c, a.type) or Payloads.is_optional(&c, a.type) {
@@ -1991,7 +1992,19 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   }
   if c.goes_on() and a.gives == .nothing and b.gives == .nothing { return TellTypes.no_value(&c, node) }
   if c.goes_on() and (a.gives == .nothing or b.gives == .nothing) { return TellTypes.missing_operand(&c, node) }
-  return choice(&c, ask, a, b, yes, no, want, node)
+  let made = choice(&c, ask, a, b, yes, no, want, node)
+  if after_yes.is_idle == after_no.is_idle { return made }
+  return only_way(&c, made, if after_yes.is_idle then b else a)
+}
+
+// What the choice [made] gives, which is [one], as nothing gets to the other way.
+positional fn only_way(c: &Checking.Checking, made: Checking.Found, one: Checking.Found) -> Checking.Found {
+  let is_same = made.kind == one.kind or (made.kind.is_integer() and one.gives == .whole)
+  if made.gives != .value or not is_same or not c.goes_on() { return made }
+  var own = made
+  own.range = one.range
+  c.draft.set_range(made.value, one.range)
+  return own
 }
 
 // ---- A `match` in an expression
@@ -2266,6 +2279,7 @@ positional fn among(
   var made = if one.gives == .parts then Records.choice(&c, ask, one, two, yes, no, .guessed)
       else choice(&c, ask, one, two, yes, no, want, all.node)
   if not c.goes_on() { return made }
+  if after_yes.is_idle != after_no.is_idle { made = only_way(&c, made, if after_yes.is_idle then two else one) }
   // Each number lies to others as those of both ways do, and to the ones in front of it in the same value.
   let these = stack([u32; Learned.most_beside])
   let those = stack([u32; Learned.most_beside])
@@ -2319,7 +2333,7 @@ positional fn arm_value(c: &Checking.Checking, all: &Arms, nth: u32) -> Checking
   found = if found.gives == .parts then Records.held(&c, found) else Operators.held(&c, found)
   found.is_formula = false
   found.plan = 0
-  found.range = c.range(found)
+  found.range = c.noted(found)
   Records.reach(&c, found)
   return found
 }
@@ -7601,7 +7615,7 @@ positional fn following(
       then fit_wrap(&c, next, ungrouped(&c, next), to)
       else strict_fitted(&c, next, to)
   Elses.rejoin(&c, outer)
-  other.range = c.range(other)
+  other.range = c.noted(other)
   Records.reach(&c, other)
   c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, mark), Learned.Kept())
   if c.goes_on() and (other.kind != to.kind or (other.gives == .parts and not is_same(&c, other.type, to.type))) {
@@ -7631,7 +7645,7 @@ positional fn checked(
     c.turn.is_sure = true
     return one
   }
-  one.range = c.range(one)
+  one.range = c.noted(one)
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)
   let promised = Counts.promise(&c, from)

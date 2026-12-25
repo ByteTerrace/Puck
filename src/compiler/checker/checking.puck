@@ -1893,6 +1893,12 @@ export positional fn range(c: &Checking, found: Found) -> Bounds.Range {
   return if found.gives == .value then c.learned.range(&c.draft, found.value) else found.range
 }
 
+/// What [found] notes as its [Found.range] to be told elsewhere where it lies. A number is what it says there, also
+/// where nothing gets.
+export positional fn noted(c: &Checking, found: Found) -> Bounds.Range {
+  return if found.gives == .value then c.range(found) else found.range
+}
+
 /// Where [found] lies by all that is known of it, as [Learned.proved] says.
 export positional fn proved(c: &Checking, found: Found) -> Bounds.Range {
   if c.learned.is_idle { return Bounds.nothing }

@@ -109,7 +109,14 @@ fn behind(v: [u8; 4], i: u32 in 0..4) -> u8 {
   let n = u32(9)
   var at = i
   if n < 4 { at = 1000 }
-  return v[at]
+  let other = if n < 4 then 1000 else i
+  return max(v[at], v[other])
+}
+
+// Text and what else is known has its address there too.
+fn view(n: u32) -> [u8] {
+  let k = u32(9)
+  return if k < 4 then "" else if n < k then "less" else "more"
 }
 
 example {
@@ -126,5 +133,6 @@ example {
   upper(x = 5u8) == 0
   upper(x = 5u64 << 32) == 5
   asked(v = [], i = 70) == 8
+  view(n = 3) == "less"
   behind(v = [1, 2, 3, 4], i = 3) == 4
 }

@@ -932,7 +932,7 @@ export positional fn limited(
   return found
 }
 
-/// The root of [a], which is not negative.
+/// The root of [of], which is not negative.
 export positional fn root(c: &Checking.Checking, of: Checking.Found, node: u32) -> Checking.Found {
   if not has_operators(&c, of, of, node) { return of }
   let a = Operators.taken(&c, .root, of)

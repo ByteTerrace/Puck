@@ -791,12 +791,12 @@ positional fn either(
   let yes = begin(&c)
   Expressions.learn(&c, ask, true)
   var a = answered(&c, node, one)
-  a.range = c.range(a)
+  a.range = c.noted(a)
   let first = finish(&c, yes, none)
   let no = begin(&c)
   Expressions.learn(&c, ask, false)
   var b = answered(&c, node, rest)
-  b.range = c.range(b)
+  b.range = c.noted(b)
   let second = finish(&c, no, none)
   if is_asked(&c, a) or is_asked(&c, b) or not c.goes_on() { return Checking.Found(ease = .asked) }
   if a.gives == .parts { return Records.choice(&c, ask, a, b, first.region, second.region, .learnt) }
@@ -1698,7 +1698,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
     c.checks.truncate(from)
     return own
   }
-  found.range = c.range(found)
+  found.range = c.noted(found)
   Records.reach(&c, found)
   own.kept = Elses.back(&c, from)
   let all = Gathers.gathered(&c, from, found, Checking.Found(), true, c.name(c.word(node, 1)))
@@ -1789,7 +1789,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
   if own.type.type == 0 { own.type = Expressions.said_of(found) }
   if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
     // One block for all of them.
-    found.range = c.range(found)
+    found.range = c.noted(found)
     Records.reach(&c, found)
     let kept = Elses.back(&c, from)
     found = Gathers.joined(&c, from, found)
