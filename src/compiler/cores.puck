@@ -103,6 +103,8 @@ export struct Core {
   stores: u32          /// that store,
   given: u8            /// how many cycles later than the vector it gets that,
   indexed: u32         /// those of which a store with an index takes one for its address,
+  addressed: u32       /// those of which any store takes one,
+  parts: u32 in 0..=1  /// how many operations more a store with an index is,
   data: u32            /// those of which a store takes one more,
   jumps: u32           /// and those that run a comparison with its jump.
   kept: u32 in 1..=64            /// How many stores a load is compared with.
@@ -172,6 +174,8 @@ export const low: Core = Core(
   stores = 0x80,
   given = 3,
   indexed = 0x30,
+  addressed = 0,
+  parts = 0,
   data = 0xF,
   jumps = 9,
   kept = 48,
@@ -211,9 +215,10 @@ export const low: Core = Core(
 /// stands behind each of the two: `same` and `chained` of spec/shapes.puck. A jump took 1.05 cycles among 16 and 1.16
 /// among 256 of its kind, which is less than the model can say. The end of a loop costs no more than its jump: 32 loops
 /// of 4 and of 8 turns took 158 and 286 cycles, and from 32 turns on each was 2 to 3 more. A vector of 64 bytes that
-/// lies across two lines took 1.5 cycles to load and 3 to store, in place of 1 and 2 (all of 2026-12-25). Whether an
-/// index costs a store something was not measured there. Only a load by itself takes nothing behind a store, not one
-/// within another instruction. By uops.info it loads two vectors of 16 or 32 bytes in a cycle and stores one.
+/// lies across two lines took 1.5 cycles to load and 3 to store, in place of 1 and 2 (all of 2026-12-25). Only a load
+/// by itself takes nothing behind a store, not one within another instruction. By uops.info it loads two vectors of 16
+/// or 32 bytes in a cycle and stores one, and a store with an index is two operations. That each operation of a store
+/// takes one of the three units that load is what `turned`, `translated`, `indexed` and `unindexed` say there.
 export const high: Core = Core(
   picoseconds = 625,
   cycles = 3,
@@ -228,7 +233,9 @@ export const high: Core = Core(
   widely = 0x30,
   stores = 0x180,
   given = 3,
-  indexed = 0,
+  indexed = 0x70,
+  addressed = 0x70,
+  parts = 1,
   data = 0,
   jumps = 0x600,
   kept = 64,
