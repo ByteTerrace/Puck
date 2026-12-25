@@ -78,6 +78,7 @@ export struct Work {
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
   tells: Tells
+  left: Notes.Condition  /// The condition that holds where the last operation with [Operations.Trait.asked] gives 1.
   short: u32           /// The operation, and 1, that needs more than it asked for ([lacks]).
   locals: [Local; 4]   // The labels of the texts.
   lent: [Lent; 4]      // By register of the texts' own what its last `take` left.

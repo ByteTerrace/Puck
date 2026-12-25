@@ -60,8 +60,8 @@ positional fn gives(c: &Checking.Checking, walk: &Walk, node: u32) -> bool depth
     let other = no != nowhere and gives(&c, &walk, no)
     return one and other
   }
-  // The first name of an arm is that of a variant.
-  if kind == .Arm { return rest(&c, &walk, node, c.after(node, first)) }
+  // What stands in front of the block of an arm names variants, constants and the payload.
+  if kind == .Arm { return rest(&c, &walk, node, c.child(node, .Block)) }
   if kind == .While or kind == .Conditional or kind == .Instead or kind == .Until or is_short(&c, node) {
     // What stands behind the first part may never run.
     if gives(&c, &walk, first) { return true }

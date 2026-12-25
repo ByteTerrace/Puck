@@ -854,6 +854,15 @@ positional fn stands(w: &Writer.Work, count: u32) -> bool {
   return w.tells == .sign or is_zero_or_not(c)
 }
 
+/// Whether the operation at hand, which only moves something to or from memory, leaves alone what the flags still tell
+/// of.
+export positional fn keeps_comparison(w: &Writer.Work) -> bool {
+  if w.o.code != .load and w.o.code != .store { return false }
+  let by = w.f.operations[w.stands - 1] else { return false }
+  let had = Operations.used(by, &w.f)
+  return not any(for d in w.defines { any(for u in had { u.value == d.value }) })
+}
+
 // The condition for a comparison with zero that the sign of a number answers, or whether it is zero.
 positional fn by_sign(o: Operations.Operation, signed: bool) -> Notes.Condition? {
   if o.op == .equal or (o.op == .at_most and not signed) { return .equal }
@@ -882,6 +891,7 @@ export positional fn leaves_flags(f: &Operations.Function, o: Operations.Operati
 // registers knows of no read of what was compared, so it may not compare after all.
 positional fn tested(w: &Writer.Work) -> Notes.Condition {
   let o = w.o
+  if o.traits & .by_flag != .none { return if o.op == .unequal then w.left else Notes.other(w.left) }
   let kind = Operations.compares(o)
   let count: u32 = if is_pair(kind) then 4 else 2
   let taken = w.takes_flags()
@@ -912,10 +922,16 @@ positional fn set(w: &Writer.Work) {
     w.run(if o.op == .equal then .float_same else if o.op == .unequal then .float_other else .set_late)
     return
   }
+  if o.defines == 0 {
+    // Only those that take it from the flags ask for it.
+    w.left = compared(&w)
+    return
+  }
   // Where the flags tell it already, `xor` in front would write them.
   let ready = is_told(&w)
   if not ready { w.run(.zero) }
-  w.how = u8(compared(&w))
+  w.left = compared(&w)
+  w.how = u8(w.left)
   w.run(if ready then .set_late else .set)
 }
 
@@ -941,7 +957,8 @@ positional fn begins_with_second(w: &Writer.Work) -> bool {
 // the result first only if nothing that the choice reads lies there, and the other one if the comparison needs no
 // register of its own. [Assembler] then loads no zero behind it.
 positional fn clear_ahead(w: &Writer.Work, first: u8 in 2..=4) {
-  if w.asking or w.o.kind == .float32 or stands(&w, first) or is_told(&w) { return }
+  let is_ready = w.o.traits & .by_flag != .none
+  if w.asking or is_ready or w.o.kind == .float32 or stands(&w, first) or is_told(&w) { return }
   var is_read = any(for k: u8 in 0..4 { w.is_in(k, 0) })
   w.take(2, first)
   w.take(3, first + 1)
@@ -1121,18 +1138,45 @@ positional fn deposit(w: &Writer.Work) {
 
 positional fn carry(w: &Writer.Work) {
   let o = w.o
+  w.left = if spread(o.kind) then .overflow else if o.op == .multiply then .unequal else .below
+  w.size = if bytes(o.kind) == 4 then 4 else 8
+  if o.op == .multiply {
+    product_or_past(&w)
+    give_past(&w)
+    return
+  }
   let adds = o.op == .add
   var carried = o.traits & .by_flag != .none
   if not carried and not is_zero(&w, 2) {
     w.run(if is_number(&w, 2) then .carry_set else .carry_in)
     carried = true
   }
-  w.size = 8
   w.how = if adds then (if carried then with_carry else add_member)
       else if carried then with_borrow
       else subtract_member
   w.run(if adds then .over else .difference)
-  if o.defines > 1 { w.run(.carry_out) }
+  give_past(&w)
+}
+
+positional fn give_past(w: &Writer.Work) {
+  // An `i32` has its sign in the upper half of the register too. This leaves the flags alone.
+  if w.o.kind == .i32 { w.run(.widen_half) }
+  w.how = u8(w.left)
+  if w.o.defines > 1 { w.run(.past_end) }
+}
+
+// Has the flags say whether the product of two words is past an end of their type.
+positional fn product_or_past(w: &Writer.Work) {
+  // One operand goes into rdx in any case: a number, which would need a register of its own as the other.
+  if is_number(&w, if spread(w.o.kind) then 0 else 1) { w.swap(0, 1) }
+  if not spread(w.o.kind) {
+    w.run(.product_word)
+  } else if is_number(&w, 1) and Notes.is_small(number(&w, 1)) {
+    w.n = wrap(number(&w, 1))
+    w.run(.times_number)
+  } else {
+    w.run(.times)
+  }
 }
 
 positional fn pair_arithmetic(w: &Writer.Work) {

@@ -1,0 +1,8 @@
+module Cartridge
+fn banks(kind: u8) -> u32 {
+  match kind {
+    0x00 { return 2 }
+    0x01..=0x08 { return 4 }
+    else { return 0 }
+  }
+}

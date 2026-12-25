@@ -478,7 +478,7 @@ positional fn check_step(a: &Audit, c: &Circuits.Circuit, values: [Spans.Span], 
     }
     return
   }
-  let has_carry = step.op == .add_carry or step.op == .subtract_borrow
+  let has_carry = step.op.has_carry()
   if gives.count != 1 and not has_carry { return }
   let o = stack(Operands)
   for k in 0..min(length(reads), 3) {
@@ -501,7 +501,7 @@ positional fn check_step(a: &Audit, c: &Circuits.Circuit, values: [Spans.Span], 
     }
     let count = worked(&o, step, type, nth, numbers, &to)
     if has_carry {
-      if count == 2 and (to[0] != read(&own, 0, 64, nth) or to[1] != number(&a, &c, more, nth)) {
+      if count == 2 and (to[0] != read(&own, 0, wide, nth) or to[1] != number(&a, &c, more, nth)) {
         tell(&a, a.here, .value)
         return
       }

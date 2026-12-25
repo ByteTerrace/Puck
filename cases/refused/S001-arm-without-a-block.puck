@@ -1,0 +1,4 @@
+// An arm that breaks off says so once, and nothing else.
+module Module
+enum Op { load(u8) store add }
+fn f(op: Op) -> u32 { return match op { load(n); store, add { 2 } } } // says S001 placeholder "Expected `{`"

@@ -695,6 +695,78 @@ example {
   )
 }
 
+// A search for one of three arms, of which the last test chooses between two numbers. The arms are too large to be
+// written into both its sides.
+const three_arms: [u8] = """
+module m
+
+fn @arms(%to: ptr, %x: u32, %a: u32, %b: u32) -> () effect sim {
+  %one = const u32 1
+  %two = const u32 2
+  %three = const u32 3
+  %is_low = lt %x, %a
+  %way = if guessed %is_low -> (u32) {
+    yield %one
+  } else {
+    %is_less = lt %x, %b
+    %other = if guessed %is_less -> (u32) {
+      yield %two
+    } else {
+      yield %three
+    }
+    yield %other
+  }
+  %is_first = eq %way, %one
+  if guessed %is_first {
+    store %a, %to + 0
+    store %a, %to + 8
+    store %a, %to + 16
+    store %a, %to + 24
+    store %a, %to + 32
+    yield
+  } else {
+    %is_second = eq %way, %two
+    if guessed %is_second {
+      store %b, %to + 0
+      store %b, %to + 8
+      store %b, %to + 16
+      store %b, %to + 24
+      store %b, %to + 32
+      yield
+    } else {
+      store %x, %to + 0
+      store %x, %to + 8
+      store %x, %to + 16
+      store %x, %to + 24
+      store %x, %to + 32
+      yield
+    }
+    yield
+  }
+  return
+}
+"""
+
+// The code for a `cmovb` or a `cmovae`, or one with its operands the other way round.
+positional fn chooses(text: [u8]) -> bool {
+  return any(for sign in stack([u8(0x42), 0x43, 0x46, 0x47]) { has_code(text, [0x0F, sign]) })
+}
+
+// Each number goes straight to its arm, as nothing stands before the tests of it, and so the branch between two numbers
+// stays. A store there runs on both ways: the number is asked for behind it, and is chosen without a guess.
+example {
+  let place = Texts.find(text = three_arms, part = "  %is_first") else 0
+  let before = three_arms[0..place] else ""
+  let behind = three_arms[place..] else ""
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 4096]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let apart = supply.joined([before, "  store %x, %to + 40\n", behind])
+  chooses(three_arms) == false
+  chooses(apart)
+}
+
 // A rule is found however deep its left side goes.
 example {
   let kept = stack(Arenas.Arena)
