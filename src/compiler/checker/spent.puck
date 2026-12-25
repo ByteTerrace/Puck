@@ -4936,6 +4936,9 @@ positional fn found_gone(c: &Checking.Checking, w: &Work, one: Checking.Told, se
       let by = behind_by(&c, held, near.at, first)
       let far = by / 8
       if (one.mask != 0 or by != 0) and (far >= 256 or one.mask & (u256(1) << (far % 256)) == 0) { continue }
+      // Where another view lies by now that one is given back, and not what it showed before.
+      let cell = w.now.cells.get(cell_at(&w.now, of, near.at)) else Cell(of = of, at = near.at)
+      if not w.sets.has(beside(&w, cell), inside.at) { continue }
       gone = w.sets.both(gone, bit(inside.at))
       // What lies deeper goes with what it lies in.
       if not w.sets.has(set, inside.at) { gone = w.sets.both(gone, near.inside) }
@@ -4988,16 +4991,17 @@ positional fn ending_in(
     return Ending(pools = pools, since = since.at)
   }
   // What the view at a place showed ends where nothing was read there yet: the place holds it still.
+  var held: u64 = 0
   if one.from.deep == 1 and since.at == 0 {
     note_places(&c, &w, set, first, one.mask)
-    end_held(&c, &w, one, set, first)
+    held = end_held(&c, &w, one, set, first)
   }
-  let gone = found_gone(&c, &w, one, set, at, first)
-  var by: u64 = 0
+  let gone = w.sets.both(found_gone(&c, &w, one, set, at, first), held)
+  var by = note_held_ends(&c, &w, held)
   let params = stack(PlaceSets.walk(set))
   while w.sets.next(&params) bound nowhere {
     let k = params.at
-    if w.thing(k).sort != .param { continue }
+    if w.thing(k).sort != .param or (one.from.deep == 1 and found_there(&w, k, first, one.mask) == 0) { continue }
     by = w.sets.both(by, bit(if one.from.deep == 0 then k else number(&c, &w, Thing(sort = .span, of = k, at = first))))
   }
   let what = Ending(gone = gone, by = known(&w, by), since = since.at)
@@ -5008,24 +5012,42 @@ positional fn ending_in(
     let own = w.thing(k)
     if own.sort != .param or first >= anywhere { continue }
     let key = own.of
+    // What the function put there itself is no memory that callers know.
+    let mask = if one.from.deep == 0 then 1 else found_there(&w, k, first, one.mask)
+    if mask == 0 { continue }
+    let bits = if one.mask == 0 then 0 else mask
     let from = if one.from.deep == 0 then Checking.Spot(key = key) else Checking.Spot(key = key, deep = 1, at = first)
     note(
       &c,
       &w,
-      Checking.Told(does = .drops, from = from, into = Checking.Spot(at = w.asks), when = since.when, mask = one.mask),
+      Checking.Told(does = .drops, from = from, into = Checking.Spot(at = w.asks), when = since.when, mask = bits),
     )
     let of = if one.from.deep == 0 then k else number(&c, &w, Thing(sort = .span, of = k, at = first))
-    note_over(&c, &w, .lost, Near(at = from, bits = one.mask, of = bit(of)), since.when)
+    note_over(&c, &w, .lost, Near(at = from, bits = bits, of = bit(of)), since.when)
   }
   return what
 }
 
+// Those of the places from [first] on in the thing [of], as [Checking.Told.mask], that may still show what they did as
+// the function began, or 1 for the one there if [mask] is 0.
+positional fn found_there(w: &Work, of: u32, first: u32, mask: u256) -> u256 {
+  var some = max(mask, 1)
+  var left = some
+  while left != 0 bound 256 {
+    let nth: u32 = tzcnt(left)
+    left = left & (left - 1)
+    let cell = w.now.cells.get(cell_at(&w.now, of, plus(first, 8 * nth))) else { continue }
+    if cell.is_new and cell.when == 0 { some = some & ~(u256(1) << (nth % 256)) }
+  }
+  return some
+}
+
 // Has the views be over that somebody put at the places in the things [set] which [one] drops: at [first], and where its
-// mask has a bit from there on. What else shows the same is as it was: who gives back what a place shows often does so
-// only where that is its own, and nobody says that.
-positional fn end_held(c: &Checking.Checking, w: &Work, one: Checking.Told, set: u64, first: u32) {
+// mask has a bit from there on. Returns the things that these show whole, which end with them, whoever shows them too.
+positional fn end_held(c: &Checking.Checking, w: &Work, one: Checking.Told, set: u64, first: u32) -> u64 {
   let if_ = here(&w.now, w.asks_here)
-  if if_ == nowhere { return }
+  if if_ == nowhere { return 0 }
+  var held: u64 = 0
   let left = stack(PlaceSets.walk(known(&w, set)))
   while w.sets.next(&left) bound nowhere {
     let own = w.thing(left.at)
@@ -5033,11 +5055,36 @@ positional fn end_held(c: &Checking.Checking, w: &Work, one: Checking.Told, set:
     while next != 0 bound nowhere {
       let cell = &w.now.cells.used()[next - 1] else { break }
       next = cell.next
-      if cell.set == 0 or is_spared(&w, cell) { continue }
-      if nth_place(&c, own, first, max(one.mask, 1), cell.at) == nowhere { continue }
-      be_over(&c, &w, &cell, if_, false)
+      if cell.set == 0 or nth_place(&c, own, first, max(one.mask, 1), cell.at) == nowhere { continue }
+      // A place that shows nothing of that as the call returns showed it until then.
+      if not is_spared(&w, cell) { be_over(&c, &w, &cell, if_, false) }
+      let shown = stack(PlaceSets.walk(known(&w, cell.set)))
+      while w.sets.next(&shown) bound nowhere {
+        let sort = w.thing(shown.at).sort
+        // What only a part of it shows, or what it shows only if something is so, is not all that the view showed.
+        if cell.far != 0 or sort == .part or sort == .own { continue }
+        held = w.sets.both(held, bit(shown.at))
+      }
     }
   }
+  return held
+}
+
+// Notes for who calls this function that it gives back the things [all], as far as they were what it was given or what
+// lay in that. Returns those that it says so of, as [Ending.by] has them.
+positional fn note_held_ends(c: &Checking.Checking, w: &Work, all: u64) -> u64 {
+  var by: u64 = 0
+  let left = stack(PlaceSets.walk(all))
+  while w.sets.next(&left) bound nowhere {
+    let from = spot_of(&w, left.at)
+    if from.key == nowhere or from.deep > 1 { continue }
+    let of = if from.deep == 0 then left.at
+        else number(&c, &w, Thing(sort = .span, of = w.thing(left.at).of, at = from.at))
+    note(&c, &w, Checking.Told(does = .drops, from = from, into = Checking.Spot(at = w.asks)))
+    note_over(&c, &w, .lost, Near(at = from, of = bit(of)), 0)
+    by = w.sets.both(by, bit(of))
+  }
+  return by
 }
 
 // Notes for who calls this function that it gives back what the sources [all] gave, as far as they lay in what it was

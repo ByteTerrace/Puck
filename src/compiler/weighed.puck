@@ -661,7 +661,7 @@ positional fn work(
   for k in 0..m.functions.count { if let one = &m.functions.used()[k] { one.holds = false } }
   let roots = stack(Lists.List(u32))
   r.push(&roots, of.name)
-  Merged.keep(&c, &m, roots.used(), false)
+  let _ = Merged.keep_shared(&c, &m, roots.used(), false)
   Edited.own_names(&r, &m)
   let own = row_of(&m, of.name)
   let line = m.functions.get(wrap(own - 1)) else { return }
@@ -680,7 +680,7 @@ positional fn work(
   roots.count = 0
   r.push(&roots, one)
   r.push(&roots, other)
-  Merged.keep(&c, &m, roots.used(), false)
+  let _ = Merged.keep_shared(&c, &m, roots.used(), false)
   // A side has the arms that are dead for what is given, as it has where [Swaps] puts it. With nothing given each arm
   // is as the line has it, and what does not fit there is a mistake.
   if any(for it in given { it.knows != .nothing }) {
