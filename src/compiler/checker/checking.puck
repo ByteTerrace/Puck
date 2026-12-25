@@ -1076,6 +1076,9 @@ export struct Checking {
   /// The bytes of the only items whose blocks are walked, or an empty span for all. Of the others only what they
   /// declare is known then, for somebody who asks of one place.
   only: Grammar.Span
+  /// Beside [only], the functions that somebody needs, a name on each line: their blocks count, and those of all of
+  /// this module that they call.
+  needs: [u8]
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool
   implements: u32                /// The name in [shown] of the interface that the module implements, or 0,

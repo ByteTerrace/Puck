@@ -481,6 +481,7 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
       let one = c.functions.get(k) else { break }
       if is_over and c.kind(one.node) == .Migrate { continue }
       if one.versions.count != 0 or (one.whole == nowhere) != (is_version == 0) { continue }
+      if c.needs != "" and not has_line(c.needs, c.names.text(one.name)) { continue }
       if is_version == 0 or one.is_exported or one.cycle != 0 { is_asked(&c, k) }
     }
   }
@@ -491,7 +492,8 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
     body(&c, k, &to)
     let done = c.functions.get(k) else { break }
     for called in c.calls_of(done.calls) {
-      if called < functions and (c.functions.get(called) else done).whole != nowhere { is_asked(&c, called) }
+      let is_needed = c.needs != "" or (c.functions.get(called) else done).whole != nowhere
+      if called < functions and is_needed { is_asked(&c, called) }
     }
   }
   if SnapshotReads.repack(&c) {
@@ -686,6 +688,13 @@ positional fn uncovered(c: &Checking.Checking, node: u32) {
   TellEarlier.uncovered(&c, node, names[0..count] else [], " ")
 }
 
+// Whether one of [lines] is [line].
+positional fn has_line(lines: [u8], line: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = lines))
+  while rest.rest != "" bound nowhere { if rest.read_part('\n') == line { return true } }
+  return false
+}
+
 // Whether nobody wants to know what the block of the item [node] does: what is asked for lies elsewhere, or the check is
 // to end.
 positional fn is_passed_over(c: &Checking.Checking, node: u32) -> bool {
@@ -699,7 +708,8 @@ positional fn is_passed_over(c: &Checking.Checking, node: u32) -> bool {
 // Checks what the function [at] does, or notes what stopped that.
 positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let one = c.functions.get(at) else { return }
-  if is_passed_over(&c, one.node) { return }
+  let is_run = c.needs != "" and Watches.goes_on(&c.watch) and any(for k in c.order.used() { k == at })
+  if not is_run and is_passed_over(&c, one.node) { return }
   if c.kind(one.node) == .Migrate and c.before == "" {
     draft(&c, at, &to)
     return

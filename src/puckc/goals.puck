@@ -364,7 +364,7 @@ export positional fn uses(d: &Desks.Desk, of: u32, goal: &Goal, room: &Supplies.
   }
 }
 
-/// Whether the file at [path], which a check read, is neither open nor on the disk any more.
+// Whether the file at [path], which a check read, is neither open nor on the disk any more.
 positional fn is_gone(d: &Desks.Desk, path: [u8]) -> bool {
   if let own = &d.document(d.find_path(path))[0] { if own.is_open { return false } }
   return not Shell.is_file(path)

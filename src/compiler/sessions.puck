@@ -131,6 +131,7 @@ export struct Part {
   /// that import whole makes, so no later session takes it over.
   is_cut: bool = false
   is_doubled: bool = false  // Whether another has its name, so that nobody looks into it.
+  runs: [u8] = ""  // The functions that are there all the same, a name on each line.
   is_bare: bool = false  // Whether only what it declares was looked at ([Session.is_early]).
   is_alike: bool = false  /// Whether it shows what it showed there, though it may be made anew.
 }
@@ -197,6 +198,7 @@ export struct Session {
   // The arenas that one check after another takes: what it works out ([Checker.Checked]), by its address or 0, the
   // draft, and scratch room. To clear them costs less than to give them back and take new ones.
   spare: u64
+  runs: [u8]                            // The functions whose blocks count beside these ([complete]).
   walks: Grammar.Span                   // The bytes of the only items whose blocks are walked ([look_at]).
   draft: Arenas.Arena
   scratch: Arenas.Arena
@@ -1041,6 +1043,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     }
     c.watch = s.wanted
     c.only = s.walks
+    c.needs = s.runs
     let is_done = Checker.check(
       of = &made,
       tree = &tree,
@@ -1759,7 +1762,9 @@ positional fn declared_only(s: &Session, at: u32) -> u64 {
   // No item stands in these bytes.
   let nothing = stack(Grammar.Span(greatest(u32), greatest(u32)))
   s.walks = nothing
+  s.runs = (s.parts.get(at) else Part()).runs
   let checked = s.ask(at, .none)
+  s.runs = ""
   let all = stack(Grammar.Span(0, 0))
   s.walks = all
   if checked == 0 { return 0 }
@@ -2442,7 +2447,7 @@ positional fn check_early(s: &Session) -> bool {
     let is_last = at == last
     var is_there = is_declared_early(&s, at, is_last)
     if not is_there and s.lent != "" {
-      let _ = s.complete(s.room.copy(s.lent)) else { return false }
+      if not s.complete(s.room.copy(s.lent)) { return false }
       is_there = is_declared_early(&s, at, is_last)
     }
     if s.wanted.is_over or s.room.short { return false }
@@ -2470,43 +2475,59 @@ positional fn stands_alone(s: &Session, at: u32) -> bool {
   return checked != 0
 }
 
-// Checks the modules of the functions [names], a name such as `Primes.next` on each line, and of all that these call,
-// where only the declarations are known. Returns how many these were, or `none` if somebody ended it or there is no
-// memory.
-positional fn complete(s: &Session, names: [u8]) -> u32? {
-  let all = stack(Lists.List(u32))
+struct Run { part: u32 = nowhere name: [u8] = "" is_there: bool = false }
+
+// Checks the functions [names], a name such as `Primes.next` on each line, and all that these call, in the modules of
+// which only the declarations are known. Returns `false` if somebody ended it or there is no memory.
+positional fn complete(s: &Session, names: [u8]) -> bool {
+  let all = stack(Lists.List(Run))
   let rest = stack(Texts.Cursor(rest = names))
   while rest.rest != "" bound nowhere {
     let line = rest.read_part('\n')
     let dot = first_position(for it in line where it == '.') else { continue }
-    let first = find(&s, line[0..dot]) else { continue }
-    if not any(for k in all.used() { k == first }) { s.room.push(&all, first) }
+    s.put_run(&all, line[0..dot], line[dot + 1..])
   }
-  var count: u32 = 0
-  var next: u32 = 0
-  while next < all.count bound nowhere {
-    let at = all.used()[next] else { break }
-    next += 1
-    if let one = &s.parts.used()[at] {
-      if one.is_bare {
-        close_made(one.made)
-        one.made = 0
+  while true bound nowhere {
+    let next = first(for one in all.used() where not one.is_there { one.part }) else { break }
+    let at = next
+    let one = &s.parts.used()[at] else { break }
+    let runs = stack(Lists.List(u8))
+    s.room.push_all(&runs, one.runs)
+    for k in 0..all.count {
+      let own = &all.used()[k] else { break }
+      if own.part != at or own.is_there { continue }
+      own.is_there = true
+      s.room.push_all(&runs, own.name)
+      s.room.push(&runs, '\n')
+    }
+    if one.is_bare {
+      one.runs = runs.used()
+      close_made(one.made)
+      one.made = 0
+      one.state = .waiting
+      s.is_bare = true
+      let goes_on = s.check_next(at)
+      s.is_bare = false
+      if not goes_on { return false }
+      if one.state == .waiting {
         one.is_bare = false
-        one.state = .waiting
-        count += 1
-        if not s.check_next(at) { return none }
+        if not s.check_next(at) { return false }
       }
     }
-    let one = s.parts.get(at) else { break }
     if one.made == 0 { continue }
     let m = &KeptModules.made_at(one.made)[0].module
     for e in m.externals.used() {
       if e.convention != .puck { continue }
-      let other = find(&s, Pir.text(of = &m, symbol = e.library)) else { continue }
-      if not any(for k in all.used() { k == other }) { s.room.push(&all, other) }
+      s.put_run(&all, Pir.text(of = &m, symbol = e.library), Pir.text(of = &m, symbol = e.symbol))
     }
   }
-  return if s.room.short then none else count
+  return not s.room.short
+}
+
+positional fn put_run(s: &Session, to: &Lists.List(Run), module: [u8], name: [u8]) {
+  let part = find(&s, module) else { return }
+  if any(for one in to.used() { one.part == part and one.name == name }) { return }
+  s.room.push(&to, Run(part = part, name = s.room.copy(name)))
 }
 
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.wanted]
