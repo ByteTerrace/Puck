@@ -212,7 +212,7 @@ export positional fn all(c: &Checking.Checking) {
         one.is_kept = true
         changed = true
       }
-      if (one.is_kept or one.is_early) and tell_parts(&c, by, one) { changed = true }
+      if tell_parts(&c, by, one) { changed = true }
     }
   }
   each(&c, (region) { put_in(&c, by, region) })
@@ -272,7 +272,7 @@ positional fn find(c: &Checking.Checking, by: &[u32], region: u32) {
       }
       let first = code.maker(if one.low != nowhere then one.low else one.high)
       if at == first { one.is_asked = true }
-      let is_there = one.is_asked and code.within(at, code.place(first).region)
+      let is_there = one.is_asked and brought(&c, one, nowhere, at) != none
       if not is_there and not is_parted(&c, by, made) { one.is_early = true }
       if made == one.low
           or made == one.high
@@ -299,6 +299,125 @@ positional fn is_parted(c: &Checking.Checking, by: [u32], made: u32) -> bool {
   return one.is_parted
 }
 
+// The first comparison that asks whether [one] fits, or [nowhere] if nobody asks by itself.
+positional fn asks_of(one: Draft.Over) -> u32 { return if one.low != nowhere then one.low else one.high }
+
+// Whether the word of [one] is made right in front of what asks for its flag, and not where the wide number was.
+positional fn is_late(one: Draft.Over) -> bool { return not one.is_early and asks_of(one) != nowhere }
+
+// The step in front of which the word of [one] is made.
+positional fn code_of(c: &Checking.Checking, one: Draft.Over) -> u32 {
+  return c.draft.code.maker(if is_late(one) then asks_of(one) else one.value)
+}
+
+// How many checks are looked through that were made one.
+const most_checks: u32 = 32
+
+// Whether the truth value [value] only holds if [flag] does: it is that, or what a check gives that was joined with others,
+// which says no where it did not hold. Or it asks whether nothing left, where the block for what fails says how it leaves.
+positional fn follows(c: &Checking.Checking, value: u32, flag: u32) -> bool {
+  let code = &c.draft.code
+  var here = code.stand(value)
+  for _ in 0..most_checks {
+    if here == flag { return true }
+    var at = code.maker(here)
+    if code.step(at).op == .equal and is_number(&c, code.read_at(at, 1), true) {
+      let left = code.stand(code.read_at(at, 0))
+      at = code.maker(left)
+      let step = code.step(at)
+      if step.op == .branch and step.other != 0 {
+        if not is_number(&c, code.end_read(step.other, Edited.place_in(code.gives(at), left)), false) { return false }
+      } else if step.op != .select or not is_number(&c, code.read_at(at, 2), false) {
+        return false
+      }
+    } else {
+      let step = code.step(at)
+      if step.op != .branch or step.other == 0 { return false }
+      if not says_no(&c, at, Edited.place_in(code.gives(at), here)) { return false }
+    }
+    here = code.stand(code.read_at(at, 0))
+  }
+  return false
+}
+
+// Whether [value] is a constant that is 0 if [is_zero], or another one if not.
+positional fn is_number(c: &Checking.Checking, value: u32, is_zero: bool) -> bool {
+  let one = c.draft.code.stand(value)
+  let range = c.draft.known(one)[0].range
+  return Numerals.is_constant(&c, one) and range.is_one() and (range == Bounds.exactly(0)) == is_zero
+}
+
+// Whether the branch [at] gives `false` at [nth] where its condition does not hold: that, or the condition itself.
+positional fn says_no(c: &Checking.Checking, at: u32, nth: u32) -> bool {
+  let code = &c.draft.code
+  let one = code.stand(code.end_read(code.step(at).other, nth))
+  return one == code.stand(code.read_at(at, 0)) or is_number(&c, one, true)
+}
+
+// What the step [at] reads for the word of [one], which stands with the question whether it fits. Where several checks were
+// made one (`Gathers.joined`), the next one stands beside the way in which the first held, and not in it. Then that way
+// gives the word too, and the other one zero: whatever goes on by the answer of all of them goes on only with the word.
+//
+// `none` if [at] can be reached where nobody asked. For a [word] that is [nowhere] it is only looked for a way.
+positional fn brought(c: &Checking.Checking, one: Draft.Over, word: u32, at: u32) -> u32? {
+  let code = &c.draft.code
+  var now = word
+  var flag = code.stand(asks_of(one))
+  var region = code.place(code.maker(flag)).region
+  var is_out = false
+  for _ in 0..most_checks {
+    if code.within(at, region) {
+      if not is_out { return now }
+      // It is in a way that only leads on if the word is there.
+      var here = code.place(at).region
+      while here != region and here != nowhere bound nowhere {
+        let owner = (code.regions.get(here) else Pir.Region()).owner
+        let step = code.step(owner)
+        if step.op == .branch and step.region == here and follows(&c, code.read_at(owner, 0), flag) { return now }
+        here = code.place(owner).region
+      }
+      return none
+    }
+    let owner = (code.regions.get(region) else Pir.Region()).owner
+    let step = code.step(owner)
+    if step.op != .branch or step.region != region or step.other == 0 { return none }
+    let last = code.ends(region).last
+    let nth = first(for k in 0..code.step(last).operands.count where code.stand(code.read_at(last, k)) == flag) else {
+      return none
+    }
+    if not says_no(&c, owner, nth) { return none }
+    flag = code.stand(code.give_at(owner, nth))
+    if word != nowhere { now = given_too(&c, owner, now) }
+    region = code.place(owner).region
+    is_out = true
+  }
+  return none
+}
+
+// The number that the check [at] gives where it holds and [word] is there, and 0 where not.
+positional fn given_too(c: &Checking.Checking, at: u32, word: u32) -> u32 {
+  let code = &c.draft.code
+  let step = code.step(at)
+  let kind = Numerals.kind(&c, word)
+  for side in stack([step.region, step.other]) {
+    let last = code.ends(side).last
+    c.draft.put_before(last)
+    let own = if side == step.region then word else Numerals.constant(&c, kind, 0)
+    let from = c.args.count
+    for k in 0..code.step(last).operands.count { c.kept.push(&c.args, code.read_at(last, k)) }
+    c.kept.push(&c.args, own)
+    code.set_reads(last, Checking.args_of(&c, from, c.args.count))
+    c.args.truncate(from)
+  }
+  let made = Numerals.made(&c, kind, "word")
+  let from = c.args.count
+  for k in 0..code.give_count(at) { c.kept.push(&c.args, code.give_at(at, k)) }
+  c.kept.push(&c.args, made)
+  code.set_gives(at, Checking.args_of(&c, from, c.args.count))
+  c.args.truncate(from)
+  return made
+}
+
 // Whether the row at [k] stays a wide number: something else reads it, nobody does, or a part of it is no number of its
 // type.
 positional fn is_left(c: &Checking.Checking, by: [u32], k: u32) -> bool {
@@ -314,16 +433,20 @@ positional fn is_left(c: &Checking.Checking, by: [u32], k: u32) -> bool {
   return false
 }
 
-// Has the parts of [one] be kept and early where that is. Returns whether one was not.
+// Has the parts of [one] be kept and early where that is, and early too if it could not read them where it stands. Returns
+// whether one was not.
 positional fn tell_parts(c: &Checking.Checking, by: [u32], one: Draft.Over) -> bool {
   if not has_parts(&c, one) { return false }
   var changed = false
   for nth in 0..2 {
     let which = by[operand(&c, one.value, nth)] else 0
     let own = &c.draft.overs.used()[which - 1] else { continue }
-    if (own.is_kept or not one.is_kept) and (own.is_early or not one.is_early) { continue }
+    let at = code_of(&c, one)
+    let is_apart = is_late(one) and is_late(own) and brought(&c, own, nowhere, at) == none
+    let is_early = one.is_early or is_apart
+    if (own.is_kept or not one.is_kept) and (own.is_early or not is_early) { continue }
     own.is_kept = own.is_kept or one.is_kept
-    own.is_early = own.is_early or one.is_early
+    own.is_early = own.is_early or is_early
     changed = true
   }
   return changed
@@ -398,12 +521,16 @@ positional fn put_in(c: &Checking.Checking, by: [u32], region: u32) {
 // A number of the type of a row, and whether it stands for one that leaves that, or [nowhere] if it cannot.
 positional struct Word { word: u32 past: u32 }
 
-// What there is for the operand [value] of a row for [kind].
-positional fn word_of(c: &Checking.Checking, by: [u32], value: u32, kind: Kinds.Kind) -> Word {
+// What there is for the operand [value] of a row for [kind], where the step [at] stands.
+positional fn word_of(c: &Checking.Checking, by: [u32], value: u32, kind: Kinds.Kind, at: u32) -> Word {
   let which = by[value] else 0
   if which == 0 or is_held(&c, value, kind) { return (part(&c, value, kind), nowhere) }
   let one = c.draft.overs.get(which - 1) else { return (nowhere, nowhere) }
-  return (one.word, one.past)
+  if not is_late(one) { return (one.word, one.past) }
+  let before = c.draft.before
+  let word = brought(&c, one, one.word, at) else one.word
+  c.draft.put_before(before)
+  return (word, one.past)
 }
 
 // Whether [a] holds or [b], of which one may be [nowhere] and never does.
@@ -418,10 +545,10 @@ positional fn put(c: &Checking.Checking, by: [u32], one: &Draft.Over) {
   let op = code.step(at).op
   let parts = stack([operand(&c, one.value, 0), operand(&c, one.value, 1)])
   // A carry is asked best right behind the sum, and what is made of a part behind that.
-  let is_late = not one.is_early and (one.low != nowhere or one.high != nowhere)
-  c.draft.put_before(if is_late then code.maker(if one.low != nowhere then one.low else one.high) else at)
-  let a = word_of(&c, by, parts[0], one.kind)
-  let b = word_of(&c, by, parts[1], one.kind)
+  let here = code_of(&c, one)
+  c.draft.put_before(here)
+  let a = word_of(&c, by, parts[0], one.kind, here)
+  let b = word_of(&c, by, parts[1], one.kind, here)
   if a.word == nowhere or b.word == nowhere { return }
   let no = Numerals.constant(&c, .bool, 0)
   var past = nowhere
@@ -453,8 +580,8 @@ positional fn put_choice(c: &Checking.Checking, by: [u32], one: &Draft.Over) {
   let parts = stack([operand(&c, one.value, 0), operand(&c, one.value, 1)])
   if step.op == .select {
     c.draft.put_before(at)
-    let a = word_of(&c, by, parts[0], one.kind)
-    let b = word_of(&c, by, parts[1], one.kind)
+    let a = word_of(&c, by, parts[0], one.kind, at)
+    let b = word_of(&c, by, parts[1], one.kind, at)
     let ask = code.stand(code.read_at(at, 0))
     one.word = Numerals.take(&c, ask, a.word, b.word)
     if a.past == nowhere and b.past == nowhere {
@@ -477,7 +604,7 @@ positional fn put_choice(c: &Checking.Checking, by: [u32], one: &Draft.Over) {
     for way in 0..2 {
       let last = code.ends(if way == 0 then step.region else step.other).last
       c.draft.put_before(last)
-      let own = word_of(&c, by, parts[way], one.kind)
+      let own = word_of(&c, by, parts[way], one.kind, last)
       let past = if own.past == nowhere then Numerals.constant(&c, .bool, 0) else own.past
       let from = c.args.count
       for k in 0..code.step(last).operands.count {
@@ -530,11 +657,12 @@ positional fn take(c: &Checking.Checking, by: [u32], region: u32) {
     if of == 0 and step.op == .wrap {
       // It is known to lie where the wide number did.
       let range = c.draft.known(made)[0].range
+      let word = if is_late(one) then (brought(&c, one, one.word, at) else one.word) else one.word
       c.draft.put_before(at)
       code.replace(
         made,
-        if range.is_empty() or Bounds.full(one.kind).within(range) then one.word
-            else Numerals.proved(&c, one.word, range, "word"),
+        if range.is_empty() or Bounds.full(one.kind).within(range) then word
+            else Numerals.proved(&c, word, range, "word"),
       )
     }
     code.remove(at)
