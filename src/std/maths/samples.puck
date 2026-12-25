@@ -1,5 +1,5 @@
-/// What `puckc measure` says of numbers that it took one after another: the one in the middle, and between which two
-/// numbers the middle of others like them lies.
+/// What there is to say of numbers that somebody took one after another, such as times: the one in the middle, and
+/// between which two numbers the middle of others like them lies.
 module Samples
 import Chance
 

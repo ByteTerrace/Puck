@@ -482,7 +482,7 @@ positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
 }
 
 // Drawn clauses beside a trial of all 256 choices. A proof holds, and does not with one clause less asked or without
-// its end. What comes of memory that runs short is tried in [ProofTrials].
+// its end. What comes of memory that runs short is tried where somebody asks.
 property(seed: u64, count: u32 in 0..=60) {
   let a = stack(Asked)
   open(&a, &stack([u8; 400000]))
