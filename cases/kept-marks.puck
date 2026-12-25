@@ -99,6 +99,19 @@ export positional fn other_struct(d: &Desk, e: &Desk) -> u8 {
   return first[0] else 0
 }
 
+// A row takes memory, one element is written, and the memory ends: on either way that element is what was put there.
+export positional fn beside_the_row(d: &Desk, i: u32 in 0..3, c: bool, text: [u8]) -> u8 {
+  d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
+  if c {
+    d.row[1] = text
+    d.a.reset(0)
+  } else {
+    d.a.reset(0)
+    d.row[1] = text
+  }
+  return d.row[1][0] else 0
+}
+
 example {
   let d = stack(Desk)
   let e = stack(Desk)
@@ -106,6 +119,8 @@ example {
   e.a.over(stack([u8; 256]))
   by_the_result(&d) == 6
   other_struct(&d, &e) == 7
+  beside_the_row(&d, 1, true, "abc") == 'a'
+  beside_the_row(&d, 2, false, "abc") == 'a'
 }
 
 struct Source { text: [u8] = "" count: u32 = 0 }
