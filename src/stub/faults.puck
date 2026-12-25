@@ -44,6 +44,8 @@ export struct Call {
   high: u64
   below: u64           /// stack pointer when the instruction faulted
   writes: bool         /// whether the access of [Cause.memory] was one to write
+  steps: u64           /// how many instructions of the next call at its place run one at a time, or 0 ([step])
+  left: u64            /// how many more of this one do
 }
 
 // Calls `target(a, b, c, d)`. It saves the registers that a Puck function preserves and stores in `call` how the thread can
@@ -71,6 +73,16 @@ const protected_call: [u8] = [
   0xC3                                        // ret
 ]
 
+// Has the processor stop behind each instruction from here on: it sets the trap flag. It stands in front of the call of
+// a copy of [protected_call], which knows how far it is to the address behind that.
+const begin_steps: [u8] = [
+  0x9C,                                       // pushfq
+  0x81, 0x0C, 0x24, 0x00, 0x01, 0x00, 0x00,   // `or dword [rsp], 0x100`
+  0x9D                                        // popfq
+]
+const calls_at: u64 = 46                      // Offset of `call rax` in [protected_call],
+const resume_at: u64 = 23                     // and of the distance to the address after it.
+
 // Continues behind the running protected call `call` of this thread, as a handler does after a fault.
 const end_call: [u8] = [
   0x48, 0x8B, 0x27,                           // `mov rsp, [rdi]`        call.stack
@@ -95,6 +107,7 @@ const move_back: [u8] = [
 ]
 const moves_at: u64 = 256                     // Offset of the copies in the code page, and from one to the next.
 const move_stride: u64 = 32
+const steps_at: u64 = moves_at + ranges * move_stride  // Offset of the copy of [protected_call] with [begin_steps].
 
 struct Move { top: u64 target: ptr context: ptr }
 
@@ -111,8 +124,9 @@ export const code_room: u64 = page
 
 // [run], [tick] and [leave] do what [protected_call] and [end_call] do, which lie there but for a system that has functions
 // of its own ([through]).
-// [moves] is where the copies of [move_stack] are, or null where there is no stack to move to.
-struct State { run: ptr tick: ptr leave: ptr calls: ptr event: ptr moves: ptr }
+// [moves] is where the copies of [move_stack] are, or null where there is no stack to move to. [steps] is where a call
+// begins whose instructions run one at a time, or null where none can.
+struct State { run: ptr tick: ptr leave: ptr calls: ptr event: ptr moves: ptr steps: ptr }
 cell state
 
 foreign puck {
@@ -133,11 +147,18 @@ export fn begin(memory: ptr) {
     store(ptr, to + length(move_stack), call_at(place))
     Bytes.copy(to = to + length(move_stack) + 8, from = address(move_back), count = length(move_back))
   }
+  let steps = memory + steps_at
+  let behind = calls_at + length(begin_steps)
+  Bytes.copy(to = steps, from = address(protected_call), count = calls_at)
+  Bytes.copy(to = steps + calls_at, from = address(begin_steps), count = length(begin_steps))
+  Bytes.copy(to = steps + behind, from = address(protected_call) + calls_at, count = length(protected_call) - calls_at)
+  store(i32, steps + resume_at, wrap(load(i32, steps + resume_at) + i32(length(begin_steps))))
   if s.run != null { return }
   s.run = memory
   s.tick = memory
   s.leave = memory + end_call_at
   s.moves = memory + moves_at
+  s.steps = steps
 }
 
 /// Has functions of the system make and leave protected calls, where the processor is none that runs the machine code
@@ -153,6 +174,23 @@ export fn through(run: ptr, tick: ptr, leave: ptr) {
 /// Takes the address of a `u64` that says which iteration has left the loop that is running ([per_step]), or holds the
 /// greatest number.
 export fn watch(event: ptr) { State(address(state)).event = event }
+
+/// Has the next [run] or [run_trial] at [place] run its first [count] instructions one at a time. Behind each the
+/// memory below the stack pointer is overwritten, which no code may count on ([stepped]). Returns `false` where the
+/// system cannot do that.
+export fn step(place: u32 in 0..ranges, count: u64) -> bool {
+  if State(address(state)).steps == null { return false }
+  Call(call_at(place)).steps = count
+  return true
+}
+
+// Where the call begins, which takes what [step] asked for.
+positional fn way_in(call: &Call) -> ptr {
+  let s = &State(address(state))
+  call.left = call.steps
+  call.steps = 0
+  return if call.left != 0 then s.steps else s.run
+}
 
 positional fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * stride }
 
@@ -170,7 +208,7 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
   call.from = from
   atomic_exchange(u64, address(call.thread), thread)
   let result = protect(
-    at = State(address(state)).run,
+    at = call.way_in(),
     call = address(call),
     target = target,
     context = context,
@@ -200,7 +238,7 @@ export fn run_trial(
   let call = &Call(call_at(place))
   call.cause = .none
   call.stack = null
-  // [stop] knows the code of the call by this, so it is not the way there.
+  // `stop` knows the code of the call by this, so it is not the way there.
   call.target = target
   call.from = number
   call.low = if moves then low else 0
@@ -208,7 +246,7 @@ export fn run_trial(
   let move = stack(Move(top = high, target = target, context = context))
   atomic_exchange(u64, address(call.thread), thread)
   let result = protect(
-    at = s.run,
+    at = call.way_in(),
     call = address(call),
     target = if moves then s.moves + u64(place) * move_stride else target,
     context = if moves then address(move) else context,
@@ -302,6 +340,7 @@ export fn ended(thread: u64, stack: ptr, next: ptr) -> bool {
 positional fn leave_by(call: &Call, stack: ptr, next: ptr) {
   store(ptr, stack, call.stack)
   store(ptr, next, call.resume)
+  call.left = 0
 }
 
 /// Hears the [fault] that the system reports, with its thread, cause, instruction and address. The handler that calls
@@ -323,6 +362,31 @@ export fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
   Call(call).leave_by(stack, next)
   return true
 }
+
+// What is written below the stack pointer. No address is one like this.
+const scribble: u8 = 0xCC
+
+/// Hears that the processor stopped behind an instruction, on the thread that runs it, which has the identifier
+/// [thread]. The system keeps the stack pointer at [stack], the next instruction at [next], and the flags at [flags].
+/// It uses nothing of the [free] bytes below the stack pointer. In a protected call they are overwritten, and the next
+/// instruction runs alone too, or the rest at once behind the last one that [step] asked for. Returns `false` if this
+/// thread runs no such call.
+export fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64) -> bool {
+  let at = running(thread = thread, from = 0, to = ranges)
+  if at == null { return false }
+  let call = &Call(at)
+  let left = if load(ptr, next) == call.resume then 0 else call.left
+  store(u32, flags, if left > 1 then load(u32, flags) | trap else load(u32, flags) & ~trap)
+  // Behind a fault the flag is still set, and the call is over.
+  call.left = left - 1 else { return true }
+  let now = load(u64, stack)
+  let low: u64 = if call.low != 0 then sat(now - call.low) else free
+  let count = min(free, low)
+  if now > count { Bytes.fill(to = ptr(now - count), value = scribble, count = count) }
+  return true
+}
+
+const trap: u32 = 0x100                       // The trap flag of the processor.
 
 // The longest name of a place in a program that [describe] reads.
 const text_most: u64 = 160
