@@ -14,8 +14,8 @@
 /// Behind a branch a place holds what its sides left there, which is a result of the branch where they differ. In a
 /// loop it holds what it held before if no turn writes it, and what the turn before left if the turns write it by its
 /// own address alone: then the loop carries that beside the memory, which still gets each write. Such a place is read
-/// once before the loop ([hoist]) where each turn began with that. Loops take a second round over the code, behind the
-/// one that takes out the writes that change nothing: those count for none.
+/// once before the loop ([hoist]) where the turns read it. Loops take a second round over the code, behind the one that
+/// takes out the writes that change nothing: those count for none.
 ///
 /// Another thread may write between two reads of code of a node. Only steps that are loose ([Pir.Traits]) are looked at
 /// there, and everything else that has to do with memory ends what is known: behind it, others may have written what
@@ -514,22 +514,17 @@ positional fn fate(c: &Edited.Code, w: &Work, cell: Cell) -> Fate {
   return found
 }
 
-// Has what each turn of the loop [at] reads first be read before it, where the turns leave that alone or write it by
-// the same address. Returns how many those are.
+// Has what the turns of the loop [at] read be read before it, where they leave that alone or write it by the same
+// address. Each turn has to come to that read, or the bytes are there for sure. Returns how many those are.
 positional fn hoist(c: &Edited.Code, w: &Work, at: u32) -> u32 in 0..=most_kept {
   let body = c.step(at).region
   var count: u32 in 0..=most_kept = 0
   // Whether each turn comes this far.
   var is_sure = true
-  for one in c.own(body) {
+  for one in c.order(body) {
     let step = c.step(one)
-    if step.region != 0 {
-      is_sure = is_sure
-          and not any(for it in c.order(step.region) { ends(c.step(it)) })
-          and not (step.other != 0 and any(for it in c.order(step.other) { ends(c.step(it)) }))
-    }
     is_sure = is_sure and not ends(step)
-    if step.op != .load { continue }
+    if step.op != .load or loop_of(&c, one) != at { continue }
     let result = c.result(one)
     let is_new = (w.same[result] else 1) == 0
     if not (w.asked[result] else false) or not is_held(c.type(result)) or not is_new { continue }
@@ -541,7 +536,7 @@ positional fn hoist(c: &Edited.Code, w: &Work, at: u32) -> u32 in 0..=most_kept 
     let is_inside = if maker == nowhere then region == body else c.within(maker, body)
     if is_inside { continue }
     let way = fate(&c, &w, cell)
-    if way == .gone or not (is_sure or is_there(&c, &w, cell)) { continue }
+    if way == .gone or not ((is_sure and c.place(one).region == body) or is_there(&c, &w, cell)) { continue }
     if count == most_kept { break }
     count += 1
     let value = c.fresh(c.type(result), nowhere, "held", wrap(c.values.count))
@@ -553,6 +548,16 @@ positional fn hoist(c: &Edited.Code, w: &Work, at: u32) -> u32 in 0..=most_kept 
     w.is_changed = true
   }
   return count
+}
+
+// The innermost loop that the step [at] stands in.
+positional fn loop_of(c: &Edited.Code, at: u32) -> u32 {
+  var here = at
+  for _ in 0..nowhere {
+    here = (c.regions.get(c.place(here).region) else Pir.Region(owner = nowhere)).owner
+    if c.step(here).op == .loop or here == nowhere { break }
+  }
+  return here
 }
 
 // Whether what lies at [cell] can be read for as long as the function runs, as whoever calls it says.
