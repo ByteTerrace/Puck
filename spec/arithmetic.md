@@ -191,9 +191,9 @@ each tick:  c = (j >> 2, low32(tick), high32(tick), s)      for j in u32
 timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 ```
 
-The [node](../src/std/contracts/origins.puck) uses the [WorldId](input.md#1-identities)
+[Origins](../src/std/contracts/origins.puck) makes both. The node gives it the [WorldId](input.md#1-identities)
 and the instance's oldest [plan key](plan.md#the-sim-section-in-order).
-The [compiler](../src/compiler/drawn.puck) uses the source's oldest
+The [compiler](../src/compiler/checker/draws.puck) gives it the source's oldest
 name and `begin`, `tick` or the script's oldest name. For a timeless source
 the block name is empty. The tick comes from [TickEnv](abi.md#entry-points).
 Examples use `SHA-256("example")` and the module name.

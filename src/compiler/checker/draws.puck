@@ -19,20 +19,19 @@ import Chance
 import Checking
 import Counts
 import Kinds
-import Lists
 import Locals
 import Operators
+import Origins
 import Pir
 import TellEffects
 import TellNames
 import Quotes
 import Records
 import Repeats
-import Sha256
 import Spans
 import TellScripts
-import TickEnvs
 import TellTypes
+import TickEnvs
 
 const nowhere: u32 = Pir.nowhere
 
@@ -41,26 +40,12 @@ const drawn_by_one: u32 = 1 << 16
 
 // ---- The words that a name stands for
 
-/// The first three words of the SHA-256 of a text that [begin_line] began.
+/// The draw words that [Origins] gives, as numbers.
 export positional struct Words { a: u32 b: u32 c: u32 }
 
-/// Begins the text [line] of which [words] makes numbers, with [tag].
-export positional fn begin_line(c: &Checking.Checking, line: &Lists.List(u8), tag: [u8]) {
-  c.kept.push_all(&line, tag)
-  c.kept.push(&line, 0)
-}
-
-/// Writes the length of [name] and then [name].
-export positional fn write_name(c: &Checking.Checking, line: &Lists.List(u8), name: [u8]) {
-  c.kept.push_all(&line, [wrap(u8(length(name))), wrap(u8(length(name) >> 8))])
-  c.kept.push_all(&line, name)
-}
-
-/// The numbers that [line] stands for.
-export positional fn words(line: [u8]) -> Words {
-  let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash_software(data = line, out = digest)
-  return (load(u32, digest[0..4]), load(u32, digest[4..8]), load(u32, digest[8..12]))
+/// The numbers of the draw words [of].
+export positional fn words(of: [u8; 12]) -> Words {
+  return (load(u32, of[0..4]), load(u32, of[4..8]), load(u32, of[8..12]))
 }
 
 // ---- Sources
@@ -228,11 +213,9 @@ positional fn philox(c: &Checking.Checking, own: Checking.RandomSource, index: u
   let by = c.functions.get(c.function) else { return index }
   let block = if own.is_timeless then "" else c.names.text(by.name)
   let name = c.names.text(own.oldest)
-  let line = stack(Lists.List(u8))
-  begin_line(&c, &line, "puck.source.v1")
-  write_name(&c, &line, name)
-  write_name(&c, &line, block)
-  let source = words(line.used())
+  let drawn = stack([u8; 12])
+  Origins.source_draws(out = drawn, source = name, block = block)
+  let source = words(drawn)
   var key_a = mixed(&c, c.drawing.a, c.draft.constant(.u32, source.a, c.labels.c))
   var key_b = mixed(&c, c.drawing.b, c.draft.constant(.u32, source.b, c.labels.c))
   var w3 = mixed(&c, c.drawing.c, c.draft.constant(.u32, source.c, c.labels.c))
