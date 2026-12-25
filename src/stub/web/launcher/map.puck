@@ -10,14 +10,15 @@ import Pictures
 import Pkm
 import Plan
 import Readers
+import Team
 import Texts
 
 foreign sysv "page" {
   // Places the image of the row [nth], whose stamp is set, for this thread, or takes it away where the stamp is 0.
   // Returns 0 where the bytes are no module that the browser takes.
   fn place_image(nth: u32) -> u32
-  // Says where the rows are.
-  fn images_at(rows: ptr, count: u32, last: ptr)
+  // Says where the rows are, and which function runs the loops of images on several threads.
+  fn images_at(rows: ptr, count: u32, last: ptr, split: ptr)
 }
 
 /// An image that is placed. The page reads this.
@@ -58,7 +59,7 @@ fn rows() -> &[Image] {
   if s.rows == null {
     Os.find_symbols(find = address(find_symbol))
     s.rows = Os.reserve(bytes = most_images * size(Image))
-    if s.rows != null { images_at(rows = s.rows, count = most_images, last = address(s.last)) }
+    if s.rows != null { images_at(rows = s.rows, count = most_images, last = address(s.last), split = Team.split_steps()) }
   }
   return view_from_pointer(&[Image], s.rows, if s.rows == null then 0 else most_images)
 }

@@ -374,6 +374,8 @@ example {
     place = null,
     release = null,
     call = ptr(8),
+    module = null,
+    drop = null,
     stack = 1 << 28,
     sha = true,
     upper = true,

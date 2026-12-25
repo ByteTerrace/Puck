@@ -84,6 +84,7 @@ struct Work {
   others: u32
   globals: u32
   has_table: bool
+  has_split: bool
   elements: Lists.List(u32)
   edges: Lists.List(Edge)
   twins: [WasmHelps.Help]
@@ -738,6 +739,12 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &Wasm
       // The one of the page that hears why a program stops.
       let text = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
       if w.live { let _ = c.append(Pir.Step(op = .fault), stack([text]), [], w.here) }
+    } else if n.number == 1 and w.has_split {
+      // One range has all steps of the loop, at place 0.
+      let to = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
+      let _ = w.take_whole(&c, 'i')
+      w.push(&c, 'i', w.number_here(&c, 0, half))
+      w.call_shape(&c, Shape(takes = "liii", gives = "i"), Pir.Step(op = .call_pointer), to, true)
     } else {
       w.call_shape(&c, own.shape, Pir.Step(op = .call, symbol = own.name), nowhere, own.stacks)
     }
@@ -1219,7 +1226,13 @@ positional fn read_imports(w: &Work, room: &Supplies.Supply, b: &WasmRules.Bytes
         room.push(&w.functions, Function(shape = shape))
         continue
       }
-      let nth: u32 = w.functions.count - 1
+      if library == "env" and name == "split" {
+        w.must(w.functions.count == 1 and shape.takes == "liiil" and shape.gives == "i", "it takes another `split`")
+        room.push(&w.functions, Function(shape = shape))
+        w.has_split = true
+        continue
+      }
+      let nth: u32 = m.externals.count
       let one = of.externals.get(nth) else Pir.External()
       if one.convention == .puck {
         w.must(library == "m" and name == room.decimal(slot), "it takes a function of a module that nobody has")

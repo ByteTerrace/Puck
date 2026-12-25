@@ -4,9 +4,9 @@
 /// The page has the files, all in its memory, and keeps those of a game for the next visit. A file has a number from 1
 /// on, and 0 stands for none. There is no socket.
 ///
-/// The threads of a program take turns on the one thread of the page: one goes on until it waits, and then the page runs
-/// another one whose wait is over, or draws. Only [helper] starts one that works beside the others, if the page can. The
-/// module is raw since the page takes addresses.
+/// The threads of a program take turns on the one thread of the page: one goes on until it waits, and then the page
+/// runs another one whose wait is over, or draws. Only [helper] starts one that works beside the others, if the page
+/// can. The module is raw since the page takes addresses.
 raw module Os
 import Bytes
 import Faults
@@ -48,6 +48,10 @@ foreign sysv "page" {
   fn take_code()
   fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
   fn end_attempt(call: ptr)
+  // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so on,
+  // to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
+  fn place_trial(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
+  fn drop_trial(module: u64)
   // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
   fn run_program_at(path: ptr, arguments: ptr, count: u64, started: ptr) -> i64
   fn hear_end(quit: ptr)
@@ -573,6 +577,16 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was placed since it last worked.
 export fn catch_up() { take_code() }
 
+/// Has the browser run the module of WebAssembly at [bytes] beside this program, with its constants and cells at
+/// [base]. Writes the addresses of its first [exports] functions to [to], and returns a number for [drop_module], or
+/// `0` if the browser refuses it.
+export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
+  return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
+}
+
+/// Takes such a module away.
+export fn drop_module(module: u64) { drop_trial(module = module) }
+
 /// Waits need no better clock.
 export fn steady_waits() { }
 
@@ -633,8 +647,8 @@ export fn follow_owner(bond: u64) -> bool { return true }
 /// How often the page asked for the end.
 export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
 
-/// Has the page ask for the end by [quit_cell]: it sets the first word, counts in the one behind the bell, and wakes the
-/// bell.
+/// Has the page ask for the end by [quit_cell]: it sets the first word, counts in the one behind the bell, and wakes
+/// the bell.
 export fn listen_quit() -> [u8] {
   hear_end(quit = address(quitting))
   let _ = hear_faults()

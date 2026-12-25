@@ -10,15 +10,18 @@
 ///     env.base                where the constants and the cells of this module go
 ///     env.first               from where on its functions go into the table
 ///     env.fault               what hears the message of a program that stops
+///     env.split               what runs the steps of a loop on several threads, where the module has such a loop
 ///     m.0 m.1 …               the functions of other modules that an image calls, in the order of its slots
 ///
 /// The section `puck` says before all others what it needs, each number a `u32`: how many bytes for constants and
-/// cells, how many places in the table, and how many bytes of the stack in memory. Behind these comes how many
-/// functions can call themselves, and for each its number, how many of its calls can be open at once, and in two
+/// cells, how many places in the table, how many bytes of the stack in memory, how many exports it has, and at which
+/// byte the flags of the memory stand, which are 5, or 7 where threads share it. Behind these comes how many functions
+/// can call themselves, and for each its number, how many of its calls can be open at once, and in two
 /// numbers, the low one first, how many there can be in all.
 module Wasm
 import Arenas
 import Graphs
+import Linker
 import Lists
 import Memory
 import Pir
@@ -36,9 +39,21 @@ export struct Export { name: [u8] = "" symbol: u32 = 0 }
 
 /// What [write] made beside the bytes: where each table lies in the constants, by its symbol and from 1, and where the
 /// constants begin in the file. [needs] has what each function takes of the stacks, by its row. [cells_at] is where the
-/// cells begin behind the constants.
-export struct Made { bytes: &[u8] tables_at: [u32] constants_at: u32 cells_at: u32 needs: [WasmDepths.Need] }
+/// cells begin behind the constants. It takes [needs_bytes] for both. With [counts], which whoever calls [write] sets,
+/// each turn of a loop takes one from the `i64` at [turns_at] behind the constants, and the code stops when that is
+/// below zero.
+export struct Made {
+  bytes: &[u8]
+  tables_at: [u32]
+  constants_at: u32
+  cells_at: u32
+  needs_bytes: u32
+  counts: bool
+  turns_at: u32
+  needs: [WasmDepths.Need]
+}
 
+const nowhere: u32 = Pir.nowhere
 const crc_bytes: u32 = 8192
 const cell_bytes: u32 = 64
 // The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
@@ -70,6 +85,9 @@ positional fn put_name(room: &Supplies.Supply, to: &Lists.List(u8), of: [u8], na
   WasmBytes.text(&room, &to, of)
   WasmBytes.text(&room, &to, name)
 }
+
+// What `env.split` takes: the context, the first step and the end, how many a range has at least, and the function.
+const split_takes: [u8] = "\u{7E}\u{7F}\u{7F}\u{7F}\u{7E}"
 
 // What an external takes or gives, with a byte for each number.
 positional fn types_of(room: &Supplies.Supply, m: &Pir.Module, span: Spans.Span) -> [u8] {
@@ -108,14 +126,24 @@ export positional fn write(
   let cells: u32 = clamp((u64(constants.count) + (cell_bytes - 1)) / cell_bytes * cell_bytes)
   let cells_at: &[u32] = room.zeros(m.cells.count)
   for k in 0..length(cells_at) { cells_at[k] = clamp(cells + k * cell_bytes) }
+  let turns_at: u32 = clamp(cells + u64(m.cells.count) * cell_bytes)
+  let whole: u32 = sat(turns_at + (if made.counts then cell_bytes else 0))
+  w.turns_at = if made.counts then turns_at else nowhere
   w.tables_at = tables_at
   w.cells_at = cells_at
   // The functions that it takes: first the one for faults.
   let imports = stack(Lists.List(u8))
-  WasmBytes.number(&room, &imports, u64(m.externals.count) + 6)
+  let splits = any(for step in m.steps.used() { step.op == .split })
+  WasmBytes.number(&room, &imports, u64(m.externals.count) + (if splits then 7 else 6))
   put_name(&room, &imports, "env", "fault")
   room.push(&imports, 0)
   WasmBytes.number(&room, &imports, w.signature("\u{7E}", ""))
+  if splits {
+    put_name(&room, &imports, "env", "split")
+    room.push(&imports, 0)
+    WasmBytes.number(&room, &imports, w.signature(split_takes, "\u{7F}"))
+    w.split_at = 1
+  }
   let numbers: &[u32] = room.zeros(m.externals.count)
   let foreign: &[bool] = room.zeros(m.externals.count)
   var slot: u32 = 0
@@ -130,7 +158,7 @@ export positional fn write(
     }
     room.push(&imports, 0)
     WasmBytes.number(&room, &imports, w.signature(types_of(&room, &m, one.takes), types_of(&room, &m, one.gives)))
-    numbers[k] = k + 1 else { break }
+    numbers[k] = sat(w.split_at + 1 + k) else { break }
   }
   w.imports = numbers
   w.foreign = foreign
@@ -148,7 +176,7 @@ export positional fn write(
   room.push_all(&imports, [3, 0x7E, 0])
   put_name(&room, &imports, "env", "first")
   room.push_all(&imports, [3, 0x7E, 0])
-  w.first_function = sat(m.externals.count + 1)
+  w.first_function = sat(m.externals.count + 1 + w.split_at)
   w.first_help = sat(w.first_function + m.functions.count)
   let in_all: u32 = sat(m.functions.count + length(w.helps))
   // The code, and with it the signature of each function.
@@ -184,7 +212,9 @@ export positional fn write(
       return false
     }
     let numbers_kept = u64(takes.count) + gives.count + w.locals.count
-    var frame = WasmDepths.Frame(memory = w.frame, kept = WasmDepths.kept_of(numbers_kept))
+    let shares = any(for step in f.steps.each(m.steps.used()) { step.op == .split })
+    let memory = sat(w.frame + (if shares then Linker.split_stack else 0))
+    var frame = WasmDepths.Frame(memory = memory, kept = WasmDepths.kept_of(numbers_kept))
     frame.depth = f.depth
     frame.counted = f.counted
     for step in f.steps.each(m.steps.used()) {
@@ -245,7 +275,7 @@ export positional fn write(
   room.push_all(&out, "\0asm\u{1}\0\0\0")
   let head = stack(Lists.List(u8))
   WasmBytes.text(&room, &head, "puck")
-  put_word(&room, &head, clamp(cells + u64(m.cells.count) * cell_bytes))
+  put_word(&room, &head, whole)
   put_word(&room, &head, w.elements.count)
   put_word(&room, &head, clamp(most))
   put_word(&room, &head, wrap(u32(length(exports))))
@@ -296,6 +326,8 @@ export positional fn write(
   made.bytes = &out.used()
   made.tables_at = by_symbol
   made.cells_at = cells
+  made.needs_bytes = whole
+  made.turns_at = turns_at
   made.needs = needs
   if room.short or w.lasting.short {
     told.write("the system gives no memory for the program")

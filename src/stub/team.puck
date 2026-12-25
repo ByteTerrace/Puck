@@ -75,6 +75,9 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
   return made
 }
 
+/// Returns the address of the function that runs the steps of a loop.
+export fn split_steps() -> ptr { return address(split) }
+
 /// Returns the address of the function that runs the steps of a loop, for the slot of an image that asks for one with
 /// [signature], or null if this is another.
 export fn entry_point(signature: [u8]) -> ptr {

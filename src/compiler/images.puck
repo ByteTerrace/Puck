@@ -150,14 +150,13 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   Supplied.run(&w.code, &w.made, &m)
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
   w.spent.passes = lap(&w)
-  if w.system == .web { return w.make_web(&told, &by) }
-  if w.is_through and not w.go_through(&told, &by) { return false }
-  // Only a world has loops that several cores share: whoever runs its ticks has brought the cores. In a page each has
-  // one.
-  if not w.is_through and any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
+  // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
+  if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
     if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
+  if w.system == .web { return w.make_web(&told, &by) }
+  if w.is_through and not w.go_through(&told, &by) { return false }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &store, &told) { return false }
   w.spent.inlining = lap(&w)
   let l = &w.linker
@@ -175,8 +174,8 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   return true
 }
 
-// Makes the module of WebAssembly, whose functions `e0`, `e1` and so on are the exports. A page runs each loop on one
-// core. What a store has is code for another processor, so it takes none.
+// Makes the module of WebAssembly, whose functions `e0`, `e1` and so on are the exports. What a store has is code for
+// another processor, so it takes none.
 positional fn make_web(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool {
   let m = &w.merge.to
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, stack(Stores.Store), &told) { return false }

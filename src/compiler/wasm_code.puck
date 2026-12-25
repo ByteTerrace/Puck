@@ -46,6 +46,7 @@ export struct Work {
   lasting: Supplies.Supply       /// Where what stays from one function to the next lies.
   names: [Selection.Entry]       /// What each symbol of the module is.
   helps: [WasmHelps.Help]
+  split_at: u32                  /// The number of the function that runs a loop on several threads, or 0.
   first_function: u32            /// The number of the module's first function, behind those that it takes.
   first_help: u32                /// The number of the first helper.
   imports: [u32]                 /// By row of an external, the number of the function that stands for it.
@@ -75,6 +76,8 @@ export struct Work {
   spare: Lists.List(u32)         // Locals that one step needs for itself.
   opens: Lists.List(Open)
   foreign: &[bool]               /// Which externals are functions of the page.
+  /// Where behind the constants the turns are counted that the loops may still take, or [Pir.nowhere] for no count.
+  turns_at: u32
   has_atomics: bool              // Whether the function has a step on a word that threads share, and
   waits: u32                     // how many loops are open that have no limit.
   frame: u64                     // The bytes of its stack in memory, and the local with its lowest address.
@@ -1101,7 +1104,7 @@ positional fn call_pointer(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   w.set_results(&room, step)
 }
 
-// One range has all steps of the loop, at place 0.
+// The page's own [split] hands ranges to every thread that helps.
 positional fn split(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let count = w.lane_of(w.operand(step, 1), 0).low
   let own = w.slot_of(step.results.at, 0)
@@ -1113,10 +1116,10 @@ positional fn split(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   w.get(&room, w.lane_of(w.operand(step, 0), 0).low)
   w.word(&room, 0)
   w.get(&room, count)
-  w.word(&room, 0)
-  let function = w.function_of(step.symbol)
+  w.word(&room, wrap(u32(step.number)))
+  w.address(&room, step.symbol)
   w.op(&room, 0x10)
-  w.number(&room, function)
+  w.number(&room, w.split_at)
   w.set(&room, own)
   w.op(&room, 0x0B)
 }
@@ -1149,6 +1152,26 @@ positional fn open_loop(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32
   if step.number == 0 { sat(w.waits += 1) }
   w.op(&room, 0x03)
   w.op(&room, 0x40)
+  if w.turns_at == nowhere { return }
+  let place = w.scratch(&room, .i64)
+  let left = w.scratch(&room, .i64)
+  w.get_constant(&room, w.turns_at)
+  w.set(&room, place)
+  w.get(&room, place)
+  w.reach(&room, 0x29, 0)
+  w.long(&room, 1)
+  w.op(&room, 0x7D)
+  w.set(&room, left)
+  w.get(&room, place)
+  w.get(&room, left)
+  w.reach(&room, 0x37, 0)
+  w.get(&room, left)
+  w.long(&room, 0)
+  w.op(&room, 0x53)
+  w.op(&room, 0x04)
+  w.op(&room, 0x40)
+  w.op(&room, 0x00)
+  w.op(&room, 0x0B)
 }
 
 positional fn close_loop(w: &Work, room: &Supplies.Supply, next: Pir.Step) {

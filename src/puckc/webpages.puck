@@ -1,5 +1,5 @@
-/// `puckc page`: writes a page that has the compiler, the launcher and the worlds of the checkout in it, and gives it to
-/// a browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
+/// `puckc page`: writes a page that has the compiler, the launcher and the worlds of the checkout in it, and gives it
+/// to a browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
 raw module WebPages
 import Builds
 import Images
@@ -22,7 +22,21 @@ import Workspace
 const compiler: [u8] = "/src/puckc /src/compiler /src/std /src/stub/gates.puck /src/stub/faults.puck /src/stub/cas.puck /src/stub/installs.puck /src/stub/terminal.puck /src/stub/test-root/root.puck /src/stub/web/os.puck"
 const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
 // What of a store is of the machine that made it, and not of the release.
-const own_of_store: [[u8]] = ["/running", "/log.txt", "/process", "/round", "/index-a", "/index-b", "/worlds/", "/w/", "/saves/", "/asleep-a", "/asleep-b", "/puck.wasm", "/puck.exe"]
+const own_of_store: [[u8]] = [
+  "/running",
+  "/log.txt",
+  "/process",
+  "/round",
+  "/index-a",
+  "/index-b",
+  "/worlds/",
+  "/w/",
+  "/saves/",
+  "/asleep-a",
+  "/asleep-b",
+  "/puck.wasm",
+  "/puck.exe",
+]
 
 /// Does the command with these arguments and returns its exit code.
 export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -49,7 +63,9 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       at = sat(at + 1)
     } else if word == "--port" and next != "" {
       port = Texts.parse_u64(text = next) else 0
-      if port == 0 or port > 65535 { return Workspace.refuse(first = "`--port` takes a number from 1 to 65535", second = "", third = "") }
+      if port == 0 or port > 65535 {
+        return Workspace.refuse(first = "`--port` takes a number from 1 to 65535", second = "", third = "")
+      }
       serves = true
       at = sat(at + 1)
     } else {
@@ -65,6 +81,8 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
   let work = m.room.joined([out, "/work"])
+  let known = lines_of(&m, home, work)
+  if known == "" { return 1 }
   let program = link(&m, home, compiler, work)
   if program == "" or not put(&m, m.room.joined([out, "/puckc.wasm"]), program) { return 1 }
   let l = stack(Workspace.Library)
@@ -86,12 +104,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
     let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
     add(&m.room, &all, one.text[length(home)..] else one.text, text)
   }
-  // What this compiler found out of the lines with `=>` of the library, where a checkout has it ([Shelves]). The page
-  // would need ten seconds to find it out again.
-  let lines = m.room.joined([out, "/lines"])
-  if not Shelves.write_lines(&m, lines) { return Workspace.cannot(&m, "write", lines) }
-  add(&m.room, &all, "/bootstrap/seed/lines", m.read(lines) else "")
-  Shell.remove(lines)
+  add(&m.room, &all, "/bootstrap/seed/lines", known)
   let objects = m.room.joined([work, "/node"])
   Shell.make_folders(m.room.joined([objects, "/"]))
   let before = stack(Lists.List(Shell.Path))
@@ -163,6 +176,52 @@ positional fn put(m: &Shell.Shell, path: [u8], bytes: [u8]) -> bool {
   return true
 }
 
+// Opens [s] with the sources of [paths], and returns the digest of their texts, or nothing once it said what is wrong.
+positional fn open_all(m: &Shell.Shell, s: &Sessions.Session, paths: [Shell.Path]) -> [u8] {
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  if not s.open(by = &m.system) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return ""
+  }
+  if not Workspace.give(&m, &l, &s, paths) { return "" }
+  let texts = stack(Lists.List(u8))
+  for one in s.sources.used() { add(&m.room, &texts, one.path, one.text) }
+  return KeptDigests.digest(&m.room, texts.used())
+}
+
+// What this compiler finds out of the lines with `=>` of the library and the worlds ([Shelves]), or nothing once it said
+// why there is none. The page would need ten seconds and a gigabyte to find it out again.
+positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  for part in stack(["/src/std", "/worlds"]) { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
+  let s = stack(Sessions.Session)
+  let key = open_all(&m, &s, paths.used())
+  if key == "" { return "" }
+  let b = stack(Builds.Build)
+  if not b.open(&m, work, "") { return "" }
+  let name = "the lines of a page"
+  var lines = b.program_of(name, key)
+  if lines == "" {
+    Shelves.hold_lines(&m, &s)
+    if not s.check() {
+      let _ = Workspace.refuse(first = "the system gives no memory to check the library", second = "", third = "")
+      return ""
+    }
+    if Messages.say(&m, &s) { return "" }
+    let path = m.room.joined([work, "/lines"])
+    if not Shelves.write_lines(&m, path) {
+      let _ = Workspace.cannot(&m, "write", path)
+      return ""
+    }
+    lines = m.read(path) else ""
+    b.put_program(name, key, lines)
+  }
+  b.close()
+  s.close()
+  return lines
+}
+
 // The program of the paths [parts] of the checkout as WebAssembly, or nothing once it said why there is none. The last one
 // stays under [work], and is taken again for the same sources.
 positional fn link(m: &Shell.Shell, home: [u8], parts: [u8], work: [u8]) -> [u8] {
@@ -171,21 +230,11 @@ positional fn link(m: &Shell.Shell, home: [u8], parts: [u8], work: [u8]) -> [u8]
   while length(rest.rest) > 0 bound 64 {
     m.room.push(&paths, Shell.Path(text = m.room.joined([home, rest.read_part(' ')])))
   }
-  let l = stack(Workspace.Library)
-  Workspace.open_library(&m, &l)
   let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-    return ""
-  }
-  if not Workspace.give(&m, &l, &s, paths.used()) { return "" }
-  let texts = stack(Lists.List(u8))
-  for one in s.sources.used() {
-    add(&m.room, &texts, one.path, one.text)
-  }
+  let key = open_all(&m, &s, paths.used())
+  if key == "" { return "" }
   let b = stack(Builds.Build)
   if not b.open(&m, work, "") { return "" }
-  let key = KeptDigests.digest(&m.room, texts.used())
   let name = "the compiler of a page"
   let there = b.program_of(name, key)
   if there != "" {

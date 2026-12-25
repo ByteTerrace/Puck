@@ -90,7 +90,7 @@ export class Program {
   place(module, base, first, called = {}) {
     const constant = value => new WebAssembly.Global({ value: 'i64' }, BigInt(value));
     return new WebAssembly.Instance(module, {
-      env: { memory: this.memory, table: this.table, stack: this.stack, base: constant(base), first: constant(first), fault: at => { throw new Fault(at); } },
+      env: { memory: this.memory, table: this.table, stack: this.stack, base: constant(base), first: constant(first), fault: at => { throw new Fault(at); }, split: this.split },
       m: called, page: this.system(), ...this.more.imports,
     });
   }
@@ -167,6 +167,18 @@ export class Program {
     for (let k = 0; k < exports; k++) this.table.set(BigInt(first + places + k), instance.exports['e' + k]);
     return 1;
   }
+  // Places a module that the compiler tries, and writes where its functions are. Its places are taken again by the next one.
+  trial(bytes, base, to, exports) {
+    const need = needs(bytes), size = need.places + exports;
+    let own = (this.trials ??= []).find(one => one.free && one.size >= size);
+    if (!own) { own = { first: Number(this.table.length), size: size + 64 }; this.table.grow(BigInt(own.size)); this.trials.push(own); }
+    own.free = false;
+    const instance = this.place(module_of(bytes, this.shared), Number(base), own.first), out = new BigUint64Array(this.memory.buffer, Number(to), exports);
+    for (let k = 0; k < exports; k++) { this.table.set(BigInt(own.first + need.places + k), instance.exports['e' + k]); out[k] = BigInt(own.first + need.places + k); }
+    return BigInt(this.trials.indexOf(own) + 1);
+  }
+  drop(module) { const own = this.trials[Number(module) - 1]; own.free = true; for (let k = 0; k < own.size; k++) this.table.set(BigInt(own.first + k), null); }
+
   // Places what other threads have placed since the last time, in that order: an image calls only those before it.
   catch_up() {
     if (!this.rows) return;
@@ -221,9 +233,11 @@ export class Program {
         return 1;
       },
       // Helpers find it in a place that every program leaves free.
-      images_at: (at, count, last) => { this.rows = { at, count, last }; const own = this.data(); own.setBigUint64(unit, at, true); own.setUint32(unit + 8, count, true); own.setBigUint64(unit + 16, last, true); },
+      images_at: (at, count, last, split) => { this.rows = { at, count, last }; this.split = this.table.get(split); const own = this.data(); own.setBigUint64(unit, at, true); own.setUint32(unit + 8, count, true); own.setBigUint64(unit + 16, last, true); own.setBigUint64(unit + 24, split, true); },
       place_image: nth => { try { return this.image(nth); } catch (error) { this.more.say?.(2, `${error?.stack ?? error}\n`); return 0; } },
       take_code: () => this.catch_up(),
+      place_trial: (bytes, count, base, to, exports) => { try { return this.trial(this.view(bytes, count).slice(), base, to, exports); } catch (error) { this.more.say?.(2, `${error?.message ?? error}\n`); return 0n; } },
+      drop_trial: module => this.drop(module),
       attempt: (...all) => this.attempt(...all),
       end_attempt: call => { throw new Left(call); },
       hear_end: quit => { this.quit = quit; },
@@ -306,7 +320,7 @@ function help({ module, memory, base, places, start, given, end, id }) {
   const calls = own.system();
   calls.wait = (at, expected, time) => Atomics.wait(new Int32Array(memory.buffer), Number(at) / 4, expected | 0, time === never ? Infinity : Number(time) / 1e6) === 'timed-out' ? 2 : 0;
   calls.wake_up = (at, count) => { Atomics.notify(new Int32Array(memory.buffer), Number(at) / 4, count >>> 0); };
-  calls.take_code = () => { const at = own.data(), rows = at.getBigUint64(unit, true); if (rows) { own.rows = { at: rows, count: at.getUint32(unit + 8, true), last: at.getBigUint64(unit + 16, true) }; own.catch_up(); } };
+  calls.take_code = () => { const at = own.data(), rows = at.getBigUint64(unit, true); if (rows) { own.rows = { at: rows, count: at.getUint32(unit + 8, true), last: at.getBigUint64(unit + 16, true) }; own.split ??= own.table.get(at.getBigUint64(unit + 24, true)); own.catch_up(); } };
   own.end = base;
   own.stack.value = end;
   own.place(module, base, 1);

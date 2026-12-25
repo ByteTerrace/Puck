@@ -61,6 +61,11 @@ export struct Host {
   release: ptr         /// `fn(copy: ptr)`: gives a copy back.
   /// `fn(target: ptr, frame: ptr, ended: ptr) -> u32`: calls it, and tells in an [Ended] how it ended.
   call: ptr
+  /// In a page, `fn(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64`: has the browser run a module of
+  /// WebAssembly with its constants at `base`, and writes the addresses of its functions to `to`. Returns a number, or
+  /// 0. There the WebAssembly is all that is tried. Elsewhere it is null.
+  module: ptr
+  drop: ptr            /// `fn(module: u64)`: takes that away.
   stack: u64           /// How much stack the thread has.
   sha: bool            /// Whether the processor has the x86 SHA instructions.
   upper: bool          /// Whether the processor runs the code of the upper target.
@@ -137,6 +142,8 @@ foreign puck {
   fn place(bytes: ptr, count: u64, executable: u64) -> ptr
   fn release(copy: ptr)
   fn call(target: ptr, frame: ptr, ended: ptr) -> u32
+  fn module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
+  fn drop(module: u64)
 }
 
 /// The code for one instruction set.
@@ -159,6 +166,8 @@ export struct Web {
   linked: Linker.Linked
   blocks: Lists.List(u32)
   written: Wasm.Made
+  module: u64            // What the browser has of it,
+  turns: ptr             // and where the turns of its loops are counted.
 }
 
 /// The code of the blocks of a module. It is large and stays where it is while it is open.
@@ -220,6 +229,8 @@ export fn close(c: &Code) {
   c.code.arena.close()
   c.merge.close()
   if not c.host.web { return }
+  if c.web.module != 0 { drop(at = c.host.drop, module = c.web.module) }
+  c.web.module = 0
   c.web.linker.close()
   c.web.code.arena.close()
   c.web.merge.close()
@@ -320,7 +331,8 @@ export positional fn is_short(c: &Code) -> bool {
 
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
-  return c.weave([], &told) and c.link(&told) and (not c.host.web or c.make_web(&told))
+  let has_processor = c.host.module == null
+  return (not has_processor or (c.weave([], &told) and c.link(&told))) and (not c.host.web or c.make_web(&told))
 }
 
 // Makes the module of WebAssembly of all blocks, reads it back, and puts the machine code of that behind the others.
@@ -334,7 +346,7 @@ positional fn make_web(c: &Code, told: &Texts.Writer) -> bool {
   for k in 0..length(names) {
     let symbol = w.blocks.get(k) else { break }
     names[k] = Pir.text(of = &m, symbol = symbol)
-    exports[k] = Wasm.Export(name = names[k], symbol = symbol) else { break }
+    exports[k] = Wasm.Export(name = room.joined(["e", room.decimal(k)]), symbol = symbol) else { break }
   }
   let by = &Weighed.system_of(&w.code.arena)[0] else { return false }
   let work = stack(Arenas.Arena)
@@ -342,9 +354,11 @@ positional fn make_web(c: &Code, told: &Texts.Writer) -> bool {
     told.write("the system gives no memory for the code")
     return false
   }
+  w.written.counts = c.host.module != null
   let is_made = Wasm.write(&room, &work, &m, exports, &told, &w.written)
   work.close()
   if not is_made { return false }
+  if c.host.module != null { return c.place_web(&told) }
   let read = stack(Pir.Module)
   if not WasmReader.read(&room, &w.code, &w.made, w.written.bytes, names, &m, &read, &told) { return false }
   let cells = m.cells.count
@@ -357,6 +371,42 @@ positional fn make_web(c: &Code, told: &Texts.Writer) -> bool {
   let at = sat(sat(from - 1) + w.written.cells_at)
   return c.lay_out(&m, &w.linked, w.blocks.used(), web_isa, at, cells * cell_bytes, &told)
 }
+
+// Has the browser run the module, with its constants in memory of the code.
+positional fn place_web(c: &Code, told: &Texts.Writer) -> bool {
+  let w = &c.web
+  let room = &w.merge.room
+  let bytes: &[u8] = room.zeros(u64(w.written.needs_bytes) + cell_bytes)
+  let skip = wrap(0 - u64(address(bytes))) % cell_bytes
+  let count = w.blocks.count
+  let to: &[u64] = room.zeros(count)
+  let offsets: &[u32] = room.zeros(count)
+  if room.short {
+    told.write("the system gives no memory for the code")
+    return false
+  }
+  let base = address(bytes) + skip
+  w.module = module(
+    at = c.host.module,
+    bytes = address(w.written.bytes),
+    count = length(w.written.bytes),
+    base = base,
+    to = address(to),
+    exports = count,
+  )
+  if w.module == 0 {
+    told.write("WEB02 The browser refuses the WebAssembly")
+    return false
+  }
+  w.turns = base + w.written.turns_at
+  for k in 0..count { offsets[k] = wrap(u32(to[k] else 0) + 1) else { break } }
+  let own = view_from_pointer(&[u8], base + w.written.cells_at, cell_bytes * u64(min(w.merge.to.cells.count, 1 << 20)))
+  c.merge.room.push(&c.images, Image(base = 0, isa = web_isa, offsets = offsets, cells = own))
+  return not c.merge.room.short
+}
+
+// How many turns the loops of a call may take together in a page, some seconds of them.
+const most_turns: i64 = 1 << 31
 
 /// Puts small functions into those that call them, as a program has it. The functions [apart] stay what they are.
 /// Returns `false`, and tells why, where the code is wrong then.
@@ -483,7 +533,10 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   let offset = one.offsets[nth] else 0
   if offset == 0 { return }
   let target = ptr(one.base) + (offset - 1)
+  let turns = if c.host.module == null then null else c.web.turns
+  if turns != null { store(i64, turns, most_turns) }
   c.ended.line = call(at = c.host.call, target = target, frame = address(c.frame), ended = address(c.ended))
+  if turns != null and c.ended.way == .fault and load(i64, turns) < 0 { c.ended.way = .endless }
 }
 
 /// The address of the code of the block [nth] in [image], or null where this thread has no stack for it.

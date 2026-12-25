@@ -143,15 +143,17 @@ const launcher_bytes = later(() => load('launcher.wasm'));
 
 let card, player, kept;
 
-// The world of the store [name] under /out/run, and the program that plays it.
+// The world of the store [name] under /out/run, and the program that plays it: with a picture, and kept for the next
+// visit, unless it is only a run of a command.
 class Player {
-  constructor(name, files) {
-    this.name = name; this.files = files; this.root = '/out/run/' + name;
-    files.listeners.push(all => kept.write(all.filter(([path]) => !path.endsWith('/running') && !path.endsWith('/log.txt'))));
+  constructor(name, files, card) {
+    this.name = name; this.files = files; this.root = '/out/run/' + name; this.card = card;
+    if (card !== null) files.listeners.push(all => kept.write(all.filter(([path]) => !path.endsWith('/running') && !path.endsWith('/log.txt'))));
   }
   async start(words) {
+    const { card } = this;
     const program = this.program = new Program(this.files, ['puck', ...words], {
-      shared: isolated && !asks.has('alone'), say, events, imports: { gpu: card ? card.calls(() => program) : { ...Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0])), begin: () => 2 } }, stopping: () => card?.release(),
+      shared: isolated && !asks.has('alone'), say, events: card === null ? undefined : events, imports: { gpu: card ? card.calls(() => program) : { ...Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0])), begin: () => 2 } }, stopping: () => card?.release(),
     });
     this.ended = program.run(await launcher_bytes()).catch(error => { say(2, `${error.stack ?? error}\n`); return 1; });
     this.ended.then(code => { this.over = true; if (code !== 0) say(2, `the world ended with ${code}\n`); });
@@ -203,7 +205,7 @@ async function start() {
         own.files.take(all.filter(([path]) => path.startsWith(own.root)));
         kept.write(all.filter(([path]) => path.startsWith('/out/c/') || (path.startsWith(own.root) && !path.endsWith('/running'))));
       },
-      run: async ({ words }) => { const code = await (own.program && !own.over ? own.ended : own.start(words)); made.worker.postMessage({ ended: { code } }); },
+      run: async ({ words }) => { const code = await (own.program && !own.over ? own.ended : own.start(words)); own.files.tell(); made.worker.postMessage({ ended: { code } }); },
       end: hard => own.program?.stop(hard === 'hard'),
     });
     if (mine !== turn) { made.worker.terminate(); return; }
@@ -223,7 +225,7 @@ async function start() {
     const files = new Files(), saved = fresh ? [] : await kept.read(root);
     unpack(await load(`play/${folder}`), files);
     files.take(saved);
-    player = new Player(name, files);
+    player = new Player(name, files, card);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
     if ((saved.length && is_new) || is_changed) await author(); else player.start(['run', `/out/run/${name}`, '--follow', ...(card ? [] : ['--ticks', asks.get('ticks') ?? '36000'])]);
@@ -256,12 +258,18 @@ async function start() {
   at('file').onchange = read;
   at('fresh').onclick = () => play(at('world').value, true);
 
+  const made_there = new Files();
   // A command of `puckc`. What it changes in the sources counts as an edit.
   const command = async line => {
     say(3, `puckc ${line}\n`);
     const parts = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^"|"$/g, '')), all = await author_parts();
-    const { done } = await puckc(parts, [...all_of(all.files), ...edits], { files: changed => { for (const [path, bytes] of changed) if (path.startsWith('/worlds/') && bytes && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit(path, bytes); read(); }, run: () => {} });
-    const { code } = await done;
+    // A run plays without a picture. What commands write under /out stays for the next one.
+    const own = new Player('', new Files(), null);
+    own.files.take(all_of(made_there));
+    own.files.listeners.push(changed => made.worker.postMessage({ files: changed }));
+    const made = await puckc(parts, [...all_of(all.files), ...edits, ...all_of(made_there)], { files: changed => { own.files.take(changed.filter(([path]) => path.startsWith('/out/'))); for (const [path, bytes] of changed) if (path.startsWith('/worlds/') && bytes && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit(path, bytes); read(); }, run: async ({ words }) => { const code = await own.start(words); own.files.tell(); made.worker.postMessage({ ended: { code } }); }, end: hard => own.program?.stop(hard === 'hard') });
+    const { code } = await made.done;
+    made_there.take(all_of(own.files));
     if (code !== 0) say(3, `ended with ${code}\n`);
     return code;
   };
