@@ -354,6 +354,29 @@ positional fn longer(kind: Kinds.Kind, count: Bounds.Range, grows: bool) -> Kind
       else .none
 }
 
+// [found], which a trial has for what [op] gives of a number in [x] where the other operand is not proved to be one that
+// it takes. What is worked out exactly may lie outside of its type: `-128i8 / -1`, or a number that is shifted up.
+positional fn anywhere(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  op: Pir.Op,
+  x: Bounds.Range,
+  want: Checking.Want,
+) -> Checking.Found {
+  if not c.tries or not want.exact or not c.goes_on() or found.gives != .value { return found }
+  let far = if op == .shift_left
+      then x.high.greater(x.low.turned()).times(Edges.power(clamp(Operators.width(found.kind), 0, 255)))
+      else x.high.greater(x.low.turned())
+  let range = Bounds.Range(
+    low = if x.low.near() < 0 or found.kind.is_signed() then far.turned() else Edges.End(),
+    high = far,
+  )
+  c.draft.set_range(found.value, range)
+  var own = found
+  own.range = range
+  return own
+}
+
 positional fn worked(
   c: &Checking.Checking,
   op: Pir.Op,
@@ -385,10 +408,10 @@ positional fn worked(
     Witnesses.within(&c, .guard, b, y)
   }
   if own.shifts and not y.within(Bounds.between(0, i256(Operators.width(kind)) - 1)) {
-    return TellMath.shift(&c, node, a, b, Operators.width(kind))
+    return anywhere(&c, TellMath.shift(&c, node, a, b, Operators.width(kind)), op, x, want)
   }
   if own.divides and not y.excludes_zero() {
-    return TellMath.divisor(&c, node, a, b, true)
+    return anywhere(&c, TellMath.divisor(&c, node, a, b, true), op, x, want)
   }
   // The least number of a signed type has no opposite there.
   // The four-word remainder is taken on unsigned magnitudes. No signed quotient has to fit.
@@ -437,8 +460,11 @@ positional fn worked(
     return a
   }
   if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
-  // A trial goes on as if a sum that is to be proved fitted. One that wraps lies anywhere there too.
-  let range = if fits or (c.tries and mode == .proved) then made
+  // A trial goes on where a sum is not proved to fit. An exact one is what it is. Of any other the walk behind the trial
+  // asks that proof, so where the program goes on it is what fits. One that wraps lies anywhere there too.
+  let asked = if c.tries and mode == .proved then made.meet(full) else Bounds.nothing
+  let range = if fits or (c.tries and want.exact and mode == .proved) then made
+      else if not asked.is_empty() then asked
       else if mode == .saturate then made.saturate(full)
       else full
   let ease: Checking.Ease = if own.checks and (mode == .wrap or (want.mode == .wrap and c.fails)) then .always

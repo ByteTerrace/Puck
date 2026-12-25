@@ -1,0 +1,41 @@
+/// An index that is made anew in each turn, such as `t % 3`: the address does not go on by one element a turn, so the
+/// loop cannot run in lanes. The code in lanes read far outside the row and the program stopped.
+module IndexesMadeInALoop
+
+fn sum_round(all: [u32; 8]) -> u32 {
+  var s: u32 = 0
+  for t in 0u32..100 { s = wrap(s + all[t % 3]) }
+  return s
+}
+
+example { sum_round(all = [1, 2, 3, 4, 5, 6, 7, 8]) == 199 }
+
+fn store_round(to: &[u32; 8]) {
+  for t in 0u32..100 { to[t % 5] = wrap(to[t % 5] + t) }
+}
+
+example {
+  let to = stack([u32; 8])
+  store_round(to = to)
+  to[0] == 950 and to[1] == 970 and to[4] == 1030 and to[5] == 0
+}
+
+fn sum_halves(all: [u32; 8]) -> u32 {
+  var s: u32 = 0
+  for t in 0u32..100 { s = wrap(s + all[(t >> 1) & 7] + all[t & 3]) }
+  return s
+}
+
+example { sum_halves(all = [1, 2, 3, 4, 5, 6, 7, 8]) == 688 }
+
+property(all: [u32; 8], n: u32 in 0..=300, by: u32 in 1..=8) {
+  var lanes: u32 = 0
+  for t in 0u32..n { lanes = wrap(lanes + all[t % by]) }
+  var plain: u32 = 0
+  var at: u32 in 0..8 = 0
+  for t in 0u32..n {
+    plain = wrap(plain + all[at])
+    at = if at + 1 >= by then 0 else at + 1
+  }
+  lanes == plain
+}

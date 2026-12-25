@@ -248,7 +248,8 @@ canvas.addEventListener('pointerdown', event => {
     event.preventDefault();
     focus();
   }
-  canvas.setPointerCapture(event.pointerId);
+  // A browser refuses this for a mouse that is locked, and the mouse is told by its own events.
+  if (event.pointerType !== 'mouse') canvas.setPointerCapture(event.pointerId);
   point(begins)(event);
 });
 canvas.addEventListener('pointermove', event => { if (event.buttons) point(moves)(event); });

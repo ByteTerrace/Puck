@@ -225,7 +225,8 @@ export positional fn clamped(
       low = first.b
       high = second.b
     }
-    if value.kind != low.kind or value.kind != high.kind { return never(&c, .clamp_of_other_types, node) }
+    if value.kind != low.kind { return TellTypes.together(&c, node, value, low) }
+    if value.kind != high.kind { return TellTypes.together(&c, node, value, high) }
   } else if value.kind != low.kind or value.kind != high.kind {
     let part = Numbers.meeting(&c, value, low, want)
     if part == .none { return TellMath.together(&c, node) }

@@ -1,3 +1,4 @@
+// puckc check --why
 // References of which an `if`, an `else` or a `match` gives one of several, and that lead into members with scripts: a
 // start through one has to run, whichever it was. The rows say after three ticks that no script is due.
 module ChosenMembers
@@ -89,10 +90,17 @@ fn pick(own: &State, ids: Ids, way: Way, of: u32) {
     let z = if which then &x else &y
     let w = if own.list[0].barks == 0 then &z else &x
     run(do = () { w.bark() })
+  } else if of == 12 {
+    // Neither way can run ahead, so the choice stays one, and the block has to be given the row that it gives too.
+    let z = if which then (&own.pack[ids.a] else &y) else &y
+    run(do = () { z.bark() })
+  } else if of == 13 {
+    let z = if which then (&own.others[ids.o] else &y) else &y
+    run(do = () { run(do = () { z.bark() }) })
   }
 }
 example {
-  for of in 0..12 {
+  for of in 0..14 {
     let own = stack(State)
     let ids = fill(own = &own)
     for i in 0..3 { tick(own = &own) }

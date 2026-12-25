@@ -251,10 +251,15 @@ export positional fn values(c: &Checking.Checking, found: Checking.Found, proved
 export positional fn anything(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
   let values = values(&c, found, true)
   if not c.goes_on() { return found }
+  let all = leaves(&c, found.type)
   for nth in 0..values.count {
     let at: u32 = wrap(values.at + nth)
     let type = c.draft.code.type(c.args.get(at) else Pir.nowhere)
-    let _ = c.args.set(index = at, item = c.draft.value(type, Bounds.full(type.kind), c.labels.t))
+    // How many a view shows is no more than any view does.
+    let limits = if all.count == values.count then (c.numbers.get(all.at + nth) else Checking.Said()).limits
+        else Bounds.any
+    let range = Bounds.full(type.kind).meet(limits)
+    let _ = c.args.set(index = at, item = c.draft.value(type, range, c.labels.t))
   }
   let type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   let own = given(&c, type, Checking.args_of(&c, values.at, c.args.count), c.draft.here())

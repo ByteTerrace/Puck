@@ -514,8 +514,9 @@ positional fn add_name(c: &Checking.Checking, own: Checking.Function, sum: &Sum,
   var name = Checking.Claimed(of = of, times = clamp(times))
   while count > 0 and c.goes_on() bound most_read {
     count = sat(count - 1)
-    let text = Records.selected(&c, path[count] else nowhere)
-    References.member(&c, References.last(&c, path[count] else node), type.type, text)
+    let read = path[min(count, most_read - 1)]
+    let text = Records.selected(&c, read)
+    References.member(&c, References.last(&c, read), type.type, text)
     if c.row(type.type).is.form == .reference {
       TellInvariants.memory_fact(&c, sum.ask)
     } else if let one = Records.member(&c, type.type, text) {
@@ -525,9 +526,9 @@ positional fn add_name(c: &Checking.Checking, own: Checking.Function, sum: &Sum,
       name.lane = sat(Lanes.nth(text) + 1)
       type = Lanes.of_one(&c, type.type)
     } else if c.row(type.type).is.form == .record or Lanes.count(&c, type.type) > 1 {
-      let _ = TellNames.missing_member(&c, type.type, text, path[count] else node)
+      let _ = TellNames.missing_member(&c, type.type, text, read)
     } else {
-      let _ = TellNames.not_member_base(&c, Checking.Found(type = type.type), path[count] else node)
+      let _ = TellNames.not_member_base(&c, Checking.Found(type = type.type), read)
     }
   }
   if not c.goes_on() { return false }

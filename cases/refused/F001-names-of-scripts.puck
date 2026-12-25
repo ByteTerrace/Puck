@@ -1,0 +1,40 @@
+/// A script has a field in what it belongs to, so a name that it had is one of that.
+module NamesOfScripts
+state { x: u32 = 0 }
+script two() from three {  // says F001
+  wait 1
+  x = 2
+}
+script three() {
+  wait 1
+  x = 2
+}
+tick {
+  two()
+  three()
+}
+
+module AndOfFields
+state { x: u32 = 0 from y }
+script one() from y {  // says F001
+  wait 1
+  x = 2
+}
+tick { one() }
+
+module AndOfMembers
+struct Car { at: u32 = 0 from place }
+state { cars: [Car; 3] }
+// The name of a member is another one than that of a field of the state.
+script ride(car: &Car, n: u32) from cars {
+  wait 1
+  car.at = n
+}
+script fly(car: &Car, n: u32) from place {  // says F001
+  wait 1
+  car.at = n
+}
+tick {
+  cars[1].ride(n = 1)
+  cars[1].fly(n = 1)
+}

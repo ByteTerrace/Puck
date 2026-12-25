@@ -213,7 +213,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     part = c.after(own.node, part)
   }
   c.forget(meanings)
-  let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member)
+  let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member, if is_state then 0 else own.name)
   if not c.goes_on() { return }
   for open in Opens.list(&c, given) {
     if not any(for one in parts { Opens.has(&c, one.type, open) }) {

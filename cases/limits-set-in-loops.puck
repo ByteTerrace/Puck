@@ -95,3 +95,42 @@ property(from: u32 in 0..=3) {
   turns_round(from = from) == (if from == 3 then greatest(u32) else 0)
   stops(from = from) == (if from == 0 then 0 else greatest(u32))
 }
+
+// The name of a sum that no type holds stands for all of it, and a `wrap` of that for its low bits, in a trial too.
+fn by_name(from: u32 in 0..=3) -> u32 {
+  var at = from
+  var most: u32 = 0
+  for turn in 0..4 {
+    if at > 5 { most = max(most, at) }
+    let near = at & 3
+    let left = near - 2
+    at = if left < 0 and turn == 2 then 100 else wrap(left)
+  }
+  return most
+}
+fn adds_name(from: u32 in 0..=3) -> u64 {
+  var all: u64 = 0
+  for turn in 0..4 {
+    let left = from - 2
+    let low = wrap(left)
+    let more = u64(low)
+    all += more
+  }
+  return if all > 1000 then all else 0
+}
+// What takes the place of a promise that does not hold counts as well.
+fn below(n: u32) -> u32 where n < 8 { return n }
+fn promised(step: u32) -> u32 {
+  var at: u32 = 0
+  var most: u32 = 0
+  for turn in 0..4 {
+    if at > 7 { most = at }
+    at = below(n = wrap(turn * step) & 63) else 50
+  }
+  return most
+}
+property(from: u32 in 0..=3) {
+  by_name(from = from) == (if from < 2 then greatest(u32) - 1 + from else greatest(u32) - 1 + (from & 1))
+  adds_name(from = from) == (if from < 2 then 4 * (4294967294u64 + from) else 0)
+}
+example { promised(step = 9) == 50 and promised(step = 1) == 0 }

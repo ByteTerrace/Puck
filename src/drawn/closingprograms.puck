@@ -52,6 +52,7 @@ export struct Loop {
   falls: Step = Step()
   most_turns: u32 in 0..=1000 = 1000
   has_else: bool = false
+  from_one: bool = false      // Whether 0 as the start of the count that goes up is made 1, so that the other one is never 0.
   to_end: bool = false        // Whether the count that goes down may begin behind the last element.
   up_known: bool = false      // Whether each count is known to be a place of both rows where the statements stand.
   down_known: bool = false
@@ -130,12 +131,16 @@ positional fn draw_loop(p: &Program, l: &Loop) {
       else if p.drawn.is_so(75) then .stays
       else .wraps
   l.falls.is_first = p.drawn.is_so(40)
+  // Up to where both are equal, with steps that are known to fit.
+  l.from_one = l.meets and p.wide >= 32 and l.up.plus == 0 and l.down.plus == 0 and p.drawn.is_so(60)
+  if l.from_one { l.falls = Step() }
   l.rises.mode = if strict and up_plain and l.down.plus == 0 and p.drawn.is_so(70) then .plain
       else if p.drawn.is_so(75) then .wraps
       else .stays
   l.rises.is_first = p.drawn.is_so(15)
-  if p.drawn.is_so(8) { l.rises = Step(by = 2, mode = .wraps, is_first = l.rises.is_first) }
-  if p.drawn.is_so(8) { l.falls = Step(by = 2, mode = .stays, is_first = l.falls.is_first) }
+  if l.from_one { l.rises = Step() }
+  if p.drawn.is_so(8) and not l.from_one { l.rises = Step(by = 2, mode = .wraps, is_first = l.rises.is_first) }
+  if p.drawn.is_so(8) and not l.from_one { l.falls = Step(by = 2, mode = .stays, is_first = l.falls.is_first) }
   l.to_end = strict and l.falls.is_first and l.falls.mode == .plain
   l.down_known = l.falls.mode != .wraps
   l.up_known = l.down_known and up_plain and l.down.plus == 0 and not l.rises.is_first
@@ -294,7 +299,9 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   to.put("(v = &v, w = &w, from = from, end = end, k = k, deep = deep - 1)\n  }\n")
   let than = if l.to_end then ">" else ">="
   for text in stack(["  if end ", than, " length(v) or end ", than, " length(w) { return 1 }\n"]) { to.put(text) }
-  to.put("  var i = from\n  var j = end\n")
+  if l.from_one { to.put("  if end > 1000 { return 1 }\n") }
+  to.put(if l.from_one then "  var i = max(from, 1)\n" else "  var i = from\n")
+  to.put("  var j = end\n")
   if any(for k in 0..l.count { l.all[k].sums }) { to.count("  var sum: u", p.bits) to.put(" = 0\n") }
   to.put("  while ")
   if l.is_turned {
@@ -472,7 +479,7 @@ positional fn is_out(l: &Loop, end: u64, count: u32) -> bool { return if l.to_en
 positional fn is_whole(p: &Program, l: &Loop, from: u64, end: u64, count: u32) -> bool {
   if is_out(&l, end, count) { return true }
   let at = stack(Counts)
-  at.i = from
+  at.i = if l.from_one then max(from, 1) else from
   at.j = end
   for turn in 0..=l.most_turns {
     let more = goes_on(&p, &l, at)
@@ -517,7 +524,7 @@ positional fn joined(p: &Program, op: Op, x: u64, y: u64) -> u64 {
 positional fn run(p: &Program, l: &Loop, rows: [View; 2], from: u64, end: u64, k: u64) -> u64 {
   if is_out(&l, end, rows[0].count) { return 1 }
   let at = stack(Counts)
-  at.i = from
+  at.i = if l.from_one then max(from, 1) else from
   at.j = end
   var sum: u64 = 0
   for turn in 0..=l.most_turns {

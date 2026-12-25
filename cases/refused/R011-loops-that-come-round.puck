@@ -1,0 +1,435 @@
+/// Each function gives `at` a number that can lie outside of the row, by a step that a trial of the loop must not take
+/// for one that fits: a sum that comes round or stops at an end, also by a name, what is worked out exactly, the way of
+/// an `else`, a call that writes, a loop within and one that ends early.
+module LoopsThatComeRound
+
+struct Cell { n: u32 }
+struct Pair { a: u32 b: u32 }
+fn put(to: &Cell, n: u32) { to.n = n }
+fn each(do: fn(i: u32)) { for i in 0..3 { do(i = i) } }
+fn low(n: u32) -> u32 where n < 8 { return n }
+fn maybe(n: u32) -> u32? { if n < 8 { return n } return none }
+fn count(n: u32, d: u32 in 0..=3) -> u32 depth d + 1 { if d == 0 { return n } return wrap(count(n = n, d = d - 1) + 9) }
+
+fn wrap_named(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    let k = at & 3
+    let d = k - 2
+    at = wrap(d)
+  }
+  return sum
+}
+
+fn asks_deferred(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    let k = at & 3
+    let d = k - 2
+    at = if d < 0 then 100 else 1
+  }
+  return sum
+}
+
+fn deferred_if(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    let k = at & 3
+    let d = k - 2
+    if d < 0 { at = 100 } else { at = 1 }
+  }
+  return sum
+}
+
+fn claims_else(v: [u8; 8], from: u32 in 0..=3, step: u32) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = low(n = wrap(turn * step) & 63) else 50
+  }
+  return sum
+}
+
+fn claims_block(v: [u8; 8], from: u32 in 0..=3, step: u32) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    let one = low(n = wrap(turn * step) & 63) else { at = 50 continue }
+    at = one
+  }
+  return sum
+}
+
+fn divided(v: [u8; 8], a: i8, b: i8) -> u64 {
+  var by: i8 = b
+  var at: i32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    if by == 0 { by = -1 }
+    at = max((a / by) - 120, 0)
+    by = -1
+  }
+  return sum
+}
+
+fn size_of(v: [u8; 8], a: i8, b: i8) -> u64 {
+  var at: i32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = max(abs(a) - 120, 0)
+  }
+  return sum
+}
+
+fn shift(v: [u8; 8], a: u32, n: u32) -> u64 {
+  var by: u32 = n % 8
+  var at: u64 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = (u64(a) << by) >> 28
+    by = 4
+  }
+  return sum
+}
+
+fn shifted_low(v: [u8; 8], a: u8, n: u32) -> u64 {
+  var by: u32 = n % 8
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = u32(a << by) / 16
+    by = 4
+  }
+  return sum
+}
+
+fn sum_exact(v: [u8; 8], a: u8, n: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = (u32(a) + a) / 60
+  }
+  return sum
+}
+
+fn added_by_name(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u64 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    let k = from & 3
+    let d = k - 2
+    let low = wrap(d)
+    let much = u64(low)
+    at = at + much
+  }
+  return sum
+}
+
+fn added_round(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u64 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    let much = u64(wrap(from - 2))
+    at = at + much
+  }
+  return sum
+}
+
+fn sat_up(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = sat(at * 100000)
+  }
+  return sum
+}
+
+fn sat_down(v: [u8; 8], from: i32 in 0..=3) -> u64 {
+  var at: i32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = sat(at - 3)
+  }
+  return sum
+}
+
+fn wrap_down(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = wrap(at - 1)
+  }
+  return sum
+}
+
+fn wrap_step(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    wrap(at -= 1)
+  }
+  return sum
+}
+
+fn wrap_conv(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = wrap(u8(from))
+  }
+  return sum
+}
+
+fn wrap_neg(v: [u8; 8], from: i32 in 0..=3) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = wrap(u32(-from))
+  }
+  return sum
+}
+
+fn complement(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = ~from
+  }
+  return sum
+}
+
+fn by_address(v: [u8; 8], from: u32) -> u64 {
+  let cell = stack(Cell)
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    cell.n = 3
+    put(to = &cell, n = from)
+    at = cell.n
+  }
+  return sum
+}
+
+fn by_member(v: [u8; 8], from: u32) -> u64 {
+  let cell = stack(Cell)
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    cell.n = 3
+    put(to = &cell, n = from)
+    at = min(cell.n, 9)
+  }
+  return sum
+}
+
+fn by_block(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = 3
+    each(do = (i) { if i == 2 { at = from } })
+  }
+  return sum
+}
+
+fn nested_break(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    var k: u32 = 5
+    while k > 0 bound 3 else { break } {
+      k -= 1
+      at = if k == 2 then from else k
+    }
+  }
+  return sum
+}
+
+fn nested_for(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    for k in 0..2 { at = wrap(at - 1) }
+  }
+  return sum
+}
+
+fn nested_limit(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    var k: u32 = 0
+    while k < 90 bound 40 else { at = 1 break } { k += 1 at = k / 5 }
+  }
+  return sum
+}
+
+fn nested_unbounded(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    var k: u32 = 0
+    while k < from unbounded { k += 1 }
+    at = k
+  }
+  return sum
+}
+
+fn else_way(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = from - 5 else 60
+  }
+  return sum
+}
+
+fn else_index(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = v[from] % 8 else 60
+  }
+  return sum
+}
+
+fn else_match(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = match from { 0 { 1 } 1 { from - 5 } else { 2 } } else 60
+  }
+  return sum
+}
+
+fn else_continue(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    let one = v[from] else { at = 60 continue }
+    at = one % 8
+  }
+  return sum
+}
+
+fn converted(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = u8(from) else 255
+  }
+  return sum
+}
+
+fn opt(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = maybe(n = from) else 60
+  }
+  return sum
+}
+
+fn two(v: [u8; 8], from: u32) -> u64 {
+  var there: u32 = 0
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = there
+    there = from
+  }
+  return sum
+}
+
+fn member(v: [u8; 8], from: u32) -> u64 {
+  var pair = Pair(a = 0, b = 0)
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = pair.a
+    pair = Pair(a = from, b = 1)
+  }
+  return sum
+}
+
+fn recursion(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    // says R011
+    sum = wrap(sum + v[at])
+    at = count(n = 3, d = 2)
+  }
+  return sum
+}
