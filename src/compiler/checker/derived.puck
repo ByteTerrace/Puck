@@ -478,6 +478,18 @@ export positional fn may_lack(c: &Checking.Checking, one: Types.Part) -> bool {
   return one.start != 0 or c.row(one.type).traits & .begins != .none
 }
 
+// The test that the member [place], which is as [one] says, is no less than what a text without it says: a value where
+// it begins with `none`, or something in a view that begins empty. Of any other it is "", and that is always written.
+positional fn is_there(w: &Work, c: &Checking.Checking, type: u32, one: Types.Part, place: [u8]) -> [u8] {
+  if one.start == 0 or (c.state != 0 and type == c.state) { return "" }
+  let shape = shape_of(&w, &c, one.type)
+  if c.row(one.type).is.form == .view { return c.kept.joined(["length(", place, ") != 0"]) }
+  if shape != .optional and shape != .perhaps { return "" }
+  if any(for b in c.text(one.start) { b != 0 }) { return "" }
+  return if shape == .optional then c.kept.joined([place, " != none"])
+      else c.kept.joined(["length(", place, ".of) != 0"])
+}
+
 // ---- Reading
 
 // Writes code that reads the value at `at` into [place], which is of [type], and has `at` go behind it. Where something
@@ -1032,8 +1044,8 @@ positional fn write_from(
     }
     perhaps {
       let v = fresh(&w, &c, "v")
-      put(&w, &c, ["if let ", v, " = ", place, ".of[0] {\n"])
-      write_from(&w, &c, v, given(&c, it, 0))
+      put(&w, &c, ["let ", v, " = ", place, ".of\nif length(", v, ") != 0 {\n"])
+      write_from(&w, &c, c.kept.joined([v, "[0]"]), given(&c, it, 0))
       put(&w, &c, ["} else {\nat = w.put(at, \"null\")\n}\n"])
     }
     variant { write_variant(&w, &c, place, it) }
@@ -1169,6 +1181,8 @@ positional fn write_struct(w: &Work, c: &Checking.Checking, job: Job) {
   let is_list = is.marks & .positional != .none
   let all = c.members(job.type)
   var is_first = true
+  // Whether `n` counts the members that are written, since the first of them may be left out.
+  var counts = false
   if job.tag != 0 {
     let front = c.kept.joined(["{", named(&c, c.text(job.tag)), ":"])
     if w.does != .write_canonical {
@@ -1182,17 +1196,27 @@ positional fn write_struct(w: &Work, c: &Checking.Checking, job: Job) {
     let one = all[k] else { continue }
     if is_hidden(&c, one) { continue }
     if has_tag and Json.is_name_before(c.text(job.tag), called(&c, one)) {
-      put_tag(&w, &c, job, is_first)
+      put_member(&w, &c, c.text(job.tag), is_first, counts)
+      put(&w, &c, ["at = w.put(at, ", quoted(&c, named(&c, c.text(job.says))), ")\n"])
       has_tag = false
       is_first = false
     }
-    let front = c.kept.joined([if is_first then "{" else ",", named(&c, called(&c, one)), ":"])
-    is_first = false
-    put(&w, &c, ["at = w.put_front(at, ", quoted(&c, front), ")\n"])
-    write_from(&w, &c, c.kept.joined(["value.", c.text(one.name)]), one.type) else { c.stop(.deep_types, 0) }
+    let place = c.kept.joined(["value.", c.text(one.name)])
+    let test = is_there(&w, &c, job.type, one, place)
+    if test != "" {
+      if is_first and not counts {
+        put(&w, &c, ["var n: u32 = 0\n"])
+        counts = true
+      }
+      put(&w, &c, ["if ", test, " {\n"])
+    }
+    put_member(&w, &c, called(&c, one), is_first, counts)
+    write_from(&w, &c, place, one.type) else { c.stop(.deep_types, 0) }
+    if test == "" { is_first = false } else { put(&w, &c, [if is_first then "n = 1\n}\n" else "}\n"]) }
   }
   if has_tag {
-    put_tag(&w, &c, job, is_first)
+    put_member(&w, &c, c.text(job.tag), is_first, counts)
+    put(&w, &c, ["at = w.put(at, ", quoted(&c, named(&c, c.text(job.says))), ")\n"])
     is_first = false
   }
   if is_list {
@@ -1202,17 +1226,24 @@ positional fn write_struct(w: &Work, c: &Checking.Checking, job: Job) {
       write_from(&w, &c, c.kept.joined(["value.", c.text(one.name)]), one.type) else { c.stop(.deep_types, 0) }
     }
   }
-  if is_first {
+  if is_first and counts {
+    put(&w, &c, ["return if n == 0 then w.put(at, \"{}\") else w.put_end(at, \"}\")\n}\n"])
+  } else if is_first {
     put(&w, &c, ["return w.put(at, \"{}\")\n}\n"])
   } else {
     put(&w, &c, ["return w.put_end(at, \"", if is_list then "]" else "}", "\")\n}\n"])
   }
 }
 
-positional fn put_tag(w: &Work, c: &Checking.Checking, job: Job, is_first: bool) {
-  let front = c.kept.joined([if is_first then "{" else ",", named(&c, c.text(job.tag)), ":"])
-  put(&w, &c, ["at = w.put_front(at, ", quoted(&c, front), ")\n"])
-  put(&w, &c, ["at = w.put(at, ", quoted(&c, named(&c, c.text(job.says))), ")\n"])
+// Writes the name of a member, of which `n` says whether it is the first one where that [counts].
+positional fn put_member(w: &Work, c: &Checking.Checking, name: [u8], is_first: bool, counts: bool) {
+  let first = quoted(&c, c.kept.joined(["{", named(&c, name), ":"]))
+  let next = quoted(&c, c.kept.joined([",", named(&c, name), ":"]))
+  if is_first and counts {
+    put(&w, &c, ["at = w.put_front(at, if n == 0 then ", first, " else ", next, ")\n"])
+  } else {
+    put(&w, &c, ["at = w.put_front(at, ", if is_first then first else next, ")\n"])
+  }
 }
 
 // ---- All of it

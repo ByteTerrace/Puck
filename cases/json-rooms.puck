@@ -28,10 +28,11 @@ example {
   shop.name == "a\tb" and length(shop.all) == 2 and shop.all[1].name == "\u{E9}" and length(shop.all[1].tags) == 2
   shop.counts.get(2) == 7 and shop.line.used() == "0123456789" and length(shop.rows) == 3 and length(shop.rows[2]) == 2
   length(shop.by_name) == 1 and (shop.all[1].tags[1] else "") == "\\" and (shop.rows[2][1] else 0) == 2
+  // A list that begins empty is left out while it is empty.
   let back = JsonRooms.text_of(value = shop, indent = 0, more = &own.more) else { return false }
-  back == "{\"name\":\"a\\tb\",\"all\":[{\"name\":\"saw\",\"price\":4,\"sort\":\"tool\",\"tags\":[]},{\"name\":\"\u{E9}\",\"price\":5,\"sort\":{\"food\":2},\"tags\":[\"x\",\"\\\\\"]}],\"counts\":{\"3\":1,\"2\":7},\"line\":\"0123456789\",\"rows\":[[],[1],[1,2]],\"by_name\":{\"k\":1}}"
+  back == "{\"name\":\"a\\tb\",\"all\":[{\"name\":\"saw\",\"price\":4,\"sort\":\"tool\"},{\"name\":\"\u{E9}\",\"price\":5,\"sort\":{\"food\":2},\"tags\":[\"x\",\"\\\\\"]}],\"counts\":{\"3\":1,\"2\":7},\"line\":\"0123456789\",\"rows\":[[],[1],[1,2]],\"by_name\":{\"k\":1}}"
   let own_text = JsonRooms.canonical_of(value = shop.all[0], more = &own.more) else { return false }
-  own_text == "{\"name\":\"saw\",\"price\":4,\"sort\":\"tool\",\"tags\":[]}"
+  own_text == "{\"name\":\"saw\",\"price\":4,\"sort\":\"tool\"}"
   let lines = JsonRooms.text_of(value = shop.all[1], indent = 2, more = &own.more) else { return false }
   lines == "{\n  \"name\": \"\u{E9}\",\n  \"price\": 5,\n  \"sort\": {\n    \"food\": 2\n  },\n  \"tags\": [\n    \"x\",\n    \"\\\\\"\n  ]\n}"
 }

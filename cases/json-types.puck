@@ -18,6 +18,7 @@ struct Points { a: fixed64 b: unit64 c: fixed64x3 in -5..=5 d: unit64x2 }
 struct Limits { percent: u32 in 0..=100 below: i32 in -10..0 part: fixed64 in 0.5..=1 }
 struct Choices { a: Sort b: Sort c: Sort d: Number e: Use f: Use g: Event h: Event i: Event }
 struct Perhaps { a: u32? = none b: u32? = none c: Sort? = none d: Span? = none }
+struct Lacking { a: u32? = none b: [u8] = "" c: [u32] = [] d: u32? e: Json.Perhaps([u8]) = Json.Perhaps(of = []) }
 struct Grid { cells: [[u8; 3]; 2] pairs: [Pair; 2] = [(1, 2), (3, 4)] spans: [Span; 2] }
 struct Texts { name: [u8] other: [u8] as "the \"other\"" }
 struct Held { numbers: Lists.List(u32) texts: Lists.List([u8]) line: Lists.List(u8) }
@@ -75,7 +76,18 @@ example {
   let nothing = stack(Json.Reader(text = "{\"b\":null,\"d\":null}"))
   nothing.read(&v) and v.a == 1 and v.b == none and v.d == none
   let w = stack(Json.Writer(to = stack([u8; 1000])))
-  w.write(v) and w.written() == "{\"a\":1,\"b\":null,\"c\":{\"food\":3},\"d\":null}"
+  // A member that begins with `none` is left out while it is that, and one that begins with nothing at all is written.
+  w.write(v) and w.written() == "{\"a\":1,\"c\":{\"food\":3}}"
+}
+
+example {
+  let w = stack(Json.Writer(to = stack([u8; 100])))
+  w.write(Lacking(b = "x", d = none)) and w.written() == "{\"b\":\"x\",\"d\":null}"
+  w.clear()
+  w.write_canonical(Lacking(a = 1, c = [2], d = 3, e = Json.Perhaps(of = ["y"])))
+  w.written() == "{\"a\":1,\"c\":[2],\"d\":3,\"e\":\"y\"}"
+  w.clear()
+  w.write(Perhaps()) and w.written() == "{}"
 }
 
 example {
