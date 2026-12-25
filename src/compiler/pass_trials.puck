@@ -766,6 +766,86 @@ example {
   Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
 }
 
+// Three steps of a sum, whose second operands are worked out between them or in front of all, and two products by one
+// number, which stands behind or in front.
+const chains: [u8] = """
+module chains
+
+fn @inside(%a: ptr 32, %b: ptr 32, %flip: u64) -> (u64, u64, u64) effect sim {
+  %none = const bool false
+  %b0 = load u64, %b + 0
+  %x0 = xor %b0, %flip
+  %a0 = load u64, %a + 0
+  %s0, %c0 = add.carry %a0, %x0, %none
+  %b1 = load u64, %b + 8
+  %x1 = xor %b1, %flip
+  %a1 = load u64, %a + 8
+  %s1, %c1 = add.carry %a1, %x1, %c0
+  %b2 = load u64, %b + 16
+  %x2 = xor %b2, %flip
+  %a2 = load u64, %a + 16
+  %s2, %c2 = add.carry %a2, %x2, %c1
+  return %s0, %s1, %s2
+}
+
+fn @before(%a: ptr 32, %b: ptr 32, %flip: u64) -> (u64, u64, u64) effect sim {
+  %none = const bool false
+  %b0 = load u64, %b + 0
+  %x0 = xor %b0, %flip
+  %b1 = load u64, %b + 8
+  %x1 = xor %b1, %flip
+  %b2 = load u64, %b + 16
+  %x2 = xor %b2, %flip
+  %a0 = load u64, %a + 0
+  %s0, %c0 = add.carry %a0, %x0, %none
+  %a1 = load u64, %a + 8
+  %s1, %c1 = add.carry %a1, %x1, %c0
+  %a2 = load u64, %a + 16
+  %s2, %c2 = add.carry %a2, %x2, %c1
+  return %s0, %s1, %s2
+}
+
+fn @first(%x: ptr 16, %by: u64) -> (u128) effect sim {
+  %x0 = load u64, %x + 0
+  %p0 = mul.wide %x0, %by
+  %x1 = load u64, %x + 8
+  %p1 = mul.wide %x1, %by
+  %y = xor %p0, %p1
+  return %y
+}
+
+fn @last(%x: ptr 16, %by: u64) -> (u128) effect sim {
+  %x0 = load u64, %x + 0
+  %p0 = mul.wide %by, %x0
+  %x1 = load u64, %x + 8
+  %p1 = mul.wide %by, %x1
+  %y = xor %p0, %p1
+  return %y
+}
+"""
+
+// The carry goes from `add` to `adc` and `adc` in the flag either way. A word in memory is read where the product is
+// made, and the other factor stays in rdx for both: `mov rdx, rsi`, `mulx`, `mulx`.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  prepared(&of, &m, chains, OperatorRules.table, &supply)
+  let buffer = stack([u8; all_bytes])
+  let made: &[[u8]] = supply.zeros(4)
+  if length(made) != 4 { return false }
+  for row in 0..4 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
+  not supply.short and all(for one in made { one != "" })
+  made[0] == made[1] and made[2] == made[3]
+  let moved = Texts.find(text = made[2], part = factor_moved) else { return false }
+  Texts.find(text = made[2][moved + 1..] else "", part = factor_moved) == none
+}
+
+const factor_moved: [u8] = [0x48, 0x8B, 0xD6]
+
 // Whether the code of the only function in [text] has [part] in it.
 positional fn has_code(text: [u8], part: [u8]) -> bool {
   let kept = stack(Arenas.Arena)
