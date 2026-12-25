@@ -747,6 +747,7 @@ positional fn spare(k: &Walk) -> Moves.Spare {
   // Around the part with the frame nothing saves a register, nor is there room.
   return Moves.Spare(
     free = if w.bare then given.free & ~Registers.preserved else given.free,
+    kept = Registers.preserved & ~w.choice.saved,
     parked = parked and not w.bare,
     disp = if parked then sat(i32(-8 * (i64(w.saved) + 1 + last))) else 0,
   )

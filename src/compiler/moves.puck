@@ -17,6 +17,9 @@ export struct Move { to: Notes.Spot from: Notes.Spot }
 /// What moves can work in.
 export struct Spare {
   free: u64            /// The registers that hold nothing.
+  /// Those that hold what the caller has there and that the function does not save. None is borrowed, since whoever
+  /// unwinds the frame at that moment would not find the caller's.
+  kept: u64
   parked: bool         /// Whether there is room in the frame ([Registers.park_slots]), for a register of each kind and
   disp: i32            /// a value of each. This is its offset from rbp.
 }
@@ -86,7 +89,7 @@ positional fn through(w: &Work, n: &Notes.Notes, kind: u64) -> u8 {
   let vector = kind != general
   let had = if vector then min(w.borrowed_vector, w.lent_vector) else min(w.borrowed, w.lent)
   if had != none_such { return had }
-  let aside = kind & ~frame & ~(if w.making then mentions(w.now) else 0)
+  let aside = kind & ~frame & ~w.spare.kept & ~(if w.making then mentions(w.now) else 0)
   let dead = lowest(aside & w.written_later() & ~w.read_later())
   if dead != none_such { return dead }
   // No move names the register that a value of a ring waits in, but one to come reads it: it is not taken until then.
@@ -208,7 +211,8 @@ positional fn word(register: u8) -> u32 { return register & 15 }
 positional fn word_at(disp: i32) -> u32 { return 16 + (u32(clamp(sat(-disp), 0, 255)) >> 3) }
 
 // Whether each of eight places gets what the one that three bits of `drawn` name held, if one more says so, and nothing
-// else is another afterwards. The registers in `free` can be used, and room in the frame only if it is `parked`.
+// else is another afterwards. The registers in `free` can be used, room in the frame only if it is `parked`, and none but
+// these and the places is written.
 positional fn arrives(drawn: u32, free: u64, parked: bool) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
@@ -222,14 +226,16 @@ positional fn arrives(drawn: u32, free: u64, parked: bool) -> bool {
       count += 1
     }
   }
+  let kept: u64 = 0xFFF0 & ~free
   var made_all = false
   let fits = n.supply.run(from = &arena.source, work = () {
-    let spare = Spare(free = free, parked = parked, disp = if parked then -200 else 0)
+    let spare = Spare(free = free, kept = kept, parked = parked, disp = if parked then -200 else 0)
     made_all = make_all(&n, &moves[0..count], spare, false)
   })
   if not made_all { return false }
 
-  // What each register and each slot holds, told by the number of the one that had it first.
+  // What each register and each slot holds, told by the number of the one that had it first. No register that the
+  // function has to leave alone holds something else for a moment.
   let holds = stack([u32; 48])
   for i: u32 in 0..48 { holds[i] = i }
   let made = n.body.used()
@@ -237,6 +243,7 @@ positional fn arrives(drawn: u32, free: u64, parked: bool) -> bool {
     let to = (if one.a == Assembler.memory then word_at(one.disp) else word(one.a)) % 48
     let from = (if one.b == Assembler.memory then word_at(one.disp) else word(one.b)) % 48
     let had = holds[to]
+    if to < 16 and (kept >> to) & 1 != 0 { return false }
     holds[to] = holds[from]
     if one.row != Notes.mov { holds[from] = had }
   }
@@ -345,7 +352,7 @@ positional fn wide_arrives(held: Held, drawn: u32, free: u64, parked: bool) -> b
   let room_begins: i32 = -1184
   var made_all = false
   let fits = n.supply.run(from = &arena.source, work = () {
-    let spare = Spare(free = free, parked = parked, disp = if parked then room_begins else 0)
+    let spare = Spare(free = free, kept = 0, parked = parked, disp = if parked then room_begins else 0)
     made_all = make_all(&n, &moves[0..count], spare, false)
   })
   if not made_all { return false }
