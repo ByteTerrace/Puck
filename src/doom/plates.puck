@@ -1,0 +1,40 @@
+/// Words in letters of three by five points, for what is to be said where no data file has letters: that there is none,
+/// and what a timed demo came to. The letters are of this port and not of the game.
+module Plates
+import Pictures
+
+// The points of the signs from the blank to the underline, the upper left one highest.
+const signs: [u16; 64] = [
+  0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0014, 0x01C0,
+  0x0002, 0x12A4, 0x7B6F, 0x2C97, 0x73E7, 0x72CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x0410, 0x0000,
+  0x0000, 0x0E38, 0x0000, 0x0000, 0x0000, 0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B, 0x5BED, 0x7497,
+  0x126A, 0x5BAD, 0x4927, 0x5FED, 0x6B6D, 0x2B6A, 0x6BA4, 0x2B7B, 0x6BAD, 0x388E, 0x7492, 0x5B6F, 0x5B6A, 0x5BFD,
+  0x5AAD, 0x5A92, 0x72A7, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000
+]
+
+/// Writes [text] with its middle in the middle of the frame, from the row [y] on, each point of a letter two wide.
+export positional fn write(to: &[u8; Pictures.frame_bytes], y: u32 in 0..180, text: [u8], color: u8) {
+  let count = min(length(text), 40)
+  let left = 160 - count * 4
+  for i in 0..count {
+    let c = text[i]
+    let sign: u32 in 0..64 = if c >= 'a' and c <= 'z' then c - 64 else if c >= 32 and c < 96 then c - 32 else 0
+    for row in 0..5 {
+      for column in 0..3 {
+        if (signs[sign] >> (14 - row * 3 - column)) & 1 == 0 { continue }
+        let at = (y + row * 2) * 320 + left + i * 8 + column * 2
+        if at + 321 >= Pictures.frame_bytes { continue }
+        to[at] = color
+        to[at + 1] = color
+        to[at + 320] = color
+        to[at + 321] = color
+      }
+    }
+  }
+}
+
+example {
+  let to = stack([u8; Pictures.frame_bytes])
+  write(&to, 10, "i", 7)
+  to[10 * 320 + 156] == 7 and to[10 * 320 + 161] == 7 and to[12 * 320 + 156] == 0 and to[12 * 320 + 158] == 7
+}

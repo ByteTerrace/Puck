@@ -14,9 +14,11 @@ import Heads
 import Keys
 import Letters
 import Menus
+import MulCrc
 import Noises
 import Palettes
 import Pictures
+import Plates
 import Rounds
 import Saves
 import Sayings
@@ -24,6 +26,7 @@ import Scenes
 import Sounds
 import States
 import Tallies
+import Texts
 import Wads
 import Wipes
 
@@ -39,7 +42,7 @@ export struct Wish {
   map: i32 = -1
   demo: u64 = 0                /// the lump of a demo to play
   alone: bool = false          /// whether nothing comes behind that demo
-  no_picture: bool = false     /// whether it plays without one, as fast as it goes
+  is_timed: bool = false       /// whether it plays as fast as it goes, and says what it came to
   records: bool = false
   new_chip: bool = false       /// whether the music has a chip with 18 voices, as `DMXOPTION=-opl3` said
   no_noises: bool = false
@@ -92,15 +95,64 @@ export struct Program {
   shown_stage: i32 = -1
   fuzz: u32 in 0..50 = 0
   palette: i32 = -1
-  saves: [[u8; save_bytes]; 6]
-  save_counts: [u32; 6]
+  report: Report = Report()
   recorded: [u8; demo_bytes]
   recorded_count: u32 = 0
   // Of each player's command, a number from the tic that it was made for, by which others find out if they differ.
   checks: [[i16; 16]; 4]
 }
 
+/// What stays when the game is started again: the saved games and what the player chose, as it stayed in files.
+export struct Shelf {
+  given: u64 = 0             /// the data and the words that the game was started with
+  saves: [[u8; save_bytes]; 6]
+  counts: [u32; 6]
+  has_choices: bool = false
+  noise_volume: i32 in 0..=15 = 8
+  music_volume: i32 in 0..=15 = 8
+  messages: bool = true
+  low: bool = false
+  size: i32 in 0..=8 = 7
+  mouse: i32 in 0..=9 = 5
+  gamma: u32 in 0..5 = 0
+}
+
+/// What a timed demo came to: its tics, the digest of the game when it ended, and one of all frames that were drawn.
+export struct Report { shows: bool = false tics: u32 = 0 state: u64 = 0 pictures: u64 = 0 }
+
 // ---- The start
+
+// Puts what the player chose on the shelf, and takes it from there after a new start.
+positional fn put_choices(k: &Shelf, m: &Menus.Menu, g: &Games.Game) {
+  k.has_choices = true
+  k.noise_volume = g.noise_volume
+  k.music_volume = g.music_volume
+  k.messages = m.messages
+  k.low = m.low
+  k.size = m.size
+  k.mouse = m.mouse
+  k.gamma = m.gamma
+}
+positional fn take_choices(k: &Shelf, m: &Menus.Menu, g: &Games.Game) {
+  if not k.has_choices { return }
+  g.noise_volume = k.noise_volume
+  g.music_volume = k.music_volume
+  m.messages = k.messages
+  m.low = k.low
+  m.size = k.size
+  m.mouse = k.mouse
+  m.gamma = k.gamma
+}
+
+// A number that differs for other data or other words.
+positional fn given_by(wad: [u8], pwad: [u8], words: [u8]) -> u64 {
+  var h = hash(length(wad), hash(length(pwad), 1))
+  for file in stack([Wads.u32_at(wad, 4), Wads.u32_at(wad, 8), Wads.u32_at(pwad, 4), Wads.u32_at(pwad, 8)]) {
+    h = hash(file, h)
+  }
+  for c in words { h = hash(c, h) }
+  return max(h, 1)
+}
 
 // The word [nth] of the text, which has a blank between two of them.
 positional fn word_of(words: [u8], nth: u32) -> [u8] {
@@ -164,16 +216,18 @@ positional fn read_words(w: &Wish, words: [u8], second: bool) {
     if word == "-playdemo" or word == "-timedemo" {
       w.demo = Wads.name(next)
       w.alone = true
-      if word == "-timedemo" { w.no_picture = true }
+      w.is_timed = word == "-timedemo"
     }
   }
 }
 
-positional fn begin(p: &Program, g: &Games.Game, of: &Wads.Files, words: [u8]) {
+positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, words: [u8]) {
   p.begun = true
   Wads.note_names(&p.index, &of)
   p.works = Rounds.open(&g, &of)
   Menus.begin(&p.menu)
+  for i in 0..6 { if k.counts[i] != 0 { Menus.set_name(&p.menu, i, Letters.until_zero(k.saves[i][0..24])) } }
+  take_choices(&k, &p.menu, &g)
   Scenes.size_view(&p.view, p.menu.size + 3, p.menu.low)
   if not p.works { return }
   g.playing[0] = true
@@ -620,24 +674,24 @@ export positional fn command(p: &Program, g: &Games.Game) -> Games.Command {
 
 // ---- A tic
 
-positional fn save_now(p: &Program, g: &Games.Game) {
+positional fn save_now(p: &Program, k: &Shelf, g: &Games.Game) {
   let slot = min(g.slot, 5)
   let name = stack([u8; 24])
   for i in 0..24 { name[i] = p.menu.names[slot][i] }
-  p.save_counts[slot] = Saves.write(&g, &p.saves[slot], Letters.until_zero(name))
+  k.counts[slot] = Saves.write(&g, &k.saves[slot], Letters.until_zero(name))
   g.action = .nothing
   g.players[g.console].message = Sayings.GGSAVED
 }
 
-positional fn load_now(p: &Program, g: &Games.Game, of: &Wads.Files) {
+positional fn load_now(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files) {
   let slot = min(g.slot, 5)
   g.action = .nothing
-  if p.save_counts[slot] == 0 { return }
-  if not Saves.read(&g, &of, &p.saves[slot]) { begin_title(&p, &g) }
+  if k.counts[slot] == 0 { return }
+  if not Saves.read(&g, &of, &k.saves[slot]) { begin_title(&p, &g) }
 }
 
 // Does all that was asked for before this tic.
-positional fn act(p: &Program, g: &Games.Game, of: &Wads.Files) {
+positional fn act(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files) {
   for turn in 0..16 {
     match g.action {
       nothing { return }
@@ -646,8 +700,8 @@ positional fn act(p: &Program, g: &Games.Game, of: &Wads.Files) {
         Rounds.begin_alone(&g)
         if not Rounds.begin_game(&g, &of, g.next_skill, g.next_episode, g.next_map) { begin_title(&p, &g) }
       }
-      load_game { load_now(&p, &g, &of) }
-      save_game { save_now(&p, &g) }
+      load_game { load_now(&p, &k, &g, &of) }
+      save_game { save_now(&p, &k, &g) }
       play_demo {
         if not Rounds.begin_demo(&g, &of, g.demo) {
           Rounds.end_demo(&g)
@@ -665,9 +719,14 @@ positional fn act(p: &Program, g: &Games.Game, of: &Wads.Files) {
 }
 
 positional fn end_demo(p: &Program, g: &Games.Game) {
+  if p.wish.is_timed {
+    p.report.shows = true
+    p.report.tics = wrap(u32(g.tic))
+    p.report.state = Rounds.digest(&g)
+  }
   Rounds.end_demo(&g)
   g.demo_playing = false
-  if p.wish.alone { g.over = true } else { p.goes_on = true }
+  if not p.wish.alone { p.goes_on = true } else if not p.wish.is_timed { g.over = true }
 }
 
 // Whether the end of this level tells a story before the next begins.
@@ -692,13 +751,13 @@ positional fn special_buttons(p: &Program, g: &Games.Game) {
 }
 
 /// One tic of all, with the commands [cmds] of the players for it.
-export positional fn turn_game(p: &Program, g: &Games.Game, of: &Wads.Files, cmds: [Games.Command; 4]) {
+export positional fn turn_game(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, cmds: [Games.Command; 4]) {
   if p.goes_on { advance(&p, &g, &of) }
   Menus.turn(&p.menu)
   for i in 0..4 {
     if g.playing[i] and g.players[i].living == .reborn and g.stage == .level { Rounds.bring_back(&g, i) }
   }
-  act(&p, &g, &of)
+  act(&p, &k, &g, &of)
   let slot = wrap(u32(g.tic)) % 16
   for i in 0..4 {
     if not g.playing[i] { continue }
@@ -817,10 +876,44 @@ export positional fn draw(
   }
 }
 
+// The words for a player who gave no data file, or one that is none of a game.
+positional fn say_nothing_there(wad: [u8], to: &[u8; Pictures.frame_bytes], colors: &[u32; 256]) {
+  to = 0
+  colors[0] = 0
+  colors[1] = 0xC0C0C0
+  Plates.write(&to, 80, if wad == "" then "no data file" else "this is no data file of the game", 1)
+  Plates.write(&to, 100, "puckc run src/doom --data wad=doom1.wad", 1)
+}
+
+positional fn say_report(r: Report, to: &[u8; Pictures.frame_bytes], colors: &[u32; 256]) {
+  to = 0
+  colors[0] = 0
+  colors[1] = 0xC0C0C0
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  line.write("timed ")
+  line.write_number(r.tics)
+  line.write(" gametics")
+  Plates.write(&to, 60, line.shortened(), 1)
+  say_digest(&to, 90, "state", r.state)
+  say_digest(&to, 110, "pictures", r.pictures)
+}
+positional fn say_digest(to: &[u8; Pictures.frame_bytes], y: u32 in 0..180, name: [u8], digest: u64) {
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  line.write(name)
+  line.write(" ")
+  for i in 0..16 { line.write(["0123456789abcdef"[u32((digest >> (60 - i * 4)) & 15)]]) }
+  Plates.write(&to, y, line.shortened(), 1)
+}
+
+// Of a timed demo that many tics go by in one, each with its picture.
+const timed_tics: u32 = 16
+
 /// Takes what the player did, goes one tic on and draws the frame to [to], all from the data of the game [wad] and what
-/// changes it, [pwad], which may be nothing.
+/// changes it, [pwad], which may be nothing. The game starts again, as [words] say, once it was over and with other
+/// data or words.
 export positional fn turn(
   p: &Program,
+  k: &Shelf,
   g: &Games.Game,
   wad: [u8],
   pwad: [u8],
@@ -829,9 +922,41 @@ export positional fn turn(
   to: &[u8; Pictures.frame_bytes],
   colors: &[u32; 256],
 ) {
+  let given = given_by(wad, pwad, words)
+  if given != k.given or g.over {
+    if p.works { put_choices(&k, &p.menu, &g) }
+    k.given = given
+    p = Program()
+    g = Games.Game()
+  }
   let of = stack(Wads.Files(main = wad, extra = pwad, index = p.index))
-  if not p.begun { begin(&p, &g, &of, words) }
-  if not p.works or g.over { return }
+  if not p.begun { begin(&p, &k, &g, &of, words) }
+  if not p.works {
+    say_nothing_there(wad, &to, &colors)
+    return
+  }
+  if p.report.shows {
+    say_report(p.report, &to, &colors)
+    if d.struck != u64x4(0) or d.clicked != 0 or d.pressed != 0 { g.over = true }
+    return
+  }
+  for part in 0..(if p.wish.is_timed then timed_tics else 1) {
+    if p.report.shows { return }
+    one_tic(&p, &k, &g, &of, d, &to, &colors)
+    if not p.wish.is_timed { continue }
+    p.report.pictures = MulCrc.hash(data = to[0..64000], seed = hash(colors[0], hash(colors[176], p.report.pictures)))
+  }
+}
+
+positional fn one_tic(
+  p: &Program,
+  k: &Shelf,
+  g: &Games.Game,
+  of: &Wads.Files,
+  d: Desks.Desk,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+) {
   take_desk(&p, &g, &of, d)
   if p.held['q'] and g.demo_recording { end_record(&p, &g) }
   if g.to_title {
@@ -842,10 +967,10 @@ export positional fn turn(
     let cmds = stack([Games.Command; 4])
     let own = command(&p, &g)
     for i in 0..4 { cmds[i] = if i == g.console then own else Games.Command() }
-    turn_game(&p, &g, &of, cmds)
+    turn_game(&p, &k, &g, &of, cmds)
     Sounds.follow(&g)
   }
-  if not p.wish.no_picture { draw(&p, &g, &of, &to, &colors) }
+  if not p.report.shows { draw(&p, &g, &of, &to, &colors) }
 }
 
 /// Whether the player walks and looks around, so that the mouse is for that alone.

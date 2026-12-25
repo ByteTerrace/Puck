@@ -20,6 +20,7 @@ export state {
   colors: [u32; 256]
   game: Games.Game
   program: Programs.Program
+  shelf: Programs.Shelf
   mouse: bool = false  // Whether the player steers with the mouse, so that no pointer is to be seen.
   over: bool = false
   mixer: Mixers.Mixer
@@ -27,8 +28,8 @@ export state {
 }
 
 tick {
-  Programs.turn(&program, &game, wad, pwad, words, desk, &points, &colors)
-  if program.works and not program.wish.no_picture {
+  Programs.turn(&program, &shelf, &game, wad, pwad, words, desk, &points, &colors)
+  if program.works and not program.wish.is_timed {
     let files = stack(Wads.Files(main = wad, extra = pwad, index = program.index))
     Mixers.turn(
       &mixer,
