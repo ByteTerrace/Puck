@@ -1,29 +1,29 @@
 module Magnitude
-const bad: i8 = wrap(128i8) // says T002
+const bad: i8 = wrap(128i8)  // says T002
 
 module Below
-const bad: i8 = wrap(-129i8) // says T002
+const bad: i8 = wrap(-129i8)  // says T002
 
 module Outside
-const bad: i8 = sat(-129i8) // says T002
+const bad: i8 = sat(-129i8)  // says T002
 
 module Count
-const bad: i8 = wrap(-128i8 << 8) // says R004
+const bad: i8 = wrap(-128i8 << 8)  // says R004
 
 module Shift
-const bad: i8 = sat(-128i8 << 1) // says T019
+const bad: i8 = sat(-128i8 << 1)  // says T019
 
 module Width
-const bad: u256 = wrap(1 << 255) // says T039
+const bad: u256 = wrap(1 << 255)  // says T039
 
 module Exact
-const bad: i256 = greatest(i256) * greatest(i256) // says R001
+const bad: i256 = greatest(i256) * greatest(i256)  // says R001
 
 module BeforeDivision
-const bad: i256 = wrap((greatest(i256) * greatest(i256)) / 2) // says R001
+const bad: i256 = wrap((greatest(i256) * greatest(i256)) / 2)  // says R001
 
 module BeforeShift
-const bad: i256 = wrap((greatest(i256) * greatest(i256)) >> 1) // says R001
+const bad: i256 = wrap((greatest(i256) * greatest(i256)) >> 1)  // says R001
 
 module Operand
-const bad: i256 = sat(greatest(i256) * greatest(i256) + 1) // says R001
+const bad: i256 = sat(greatest(i256) * greatest(i256) + 1)  // says R001
