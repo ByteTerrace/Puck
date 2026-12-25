@@ -457,7 +457,10 @@ positional fn put_choice(c: &Checking.Checking, by: [u32], one: &Draft.Over) {
     let b = word_of(&c, by, parts[1], one.kind)
     let ask = code.stand(code.read_at(at, 0))
     one.word = Numerals.take(&c, ask, a.word, b.word)
-    if b.past == nowhere and not code.step(code.maker(ask)).op.is_comparison() {
+    if a.past == nowhere and b.past == nowhere {
+      // Neither way can leave the type, as where a way within gives numbers that fit in the type of the ones around.
+      one.past = nowhere
+    } else if b.past == nowhere and not code.step(code.maker(ask)).op.is_comparison() {
       one.past = Numerals.term(&c, .bits_and, ask, a.past)
     } else {
       // The flags of a comparison choose twice.
@@ -503,7 +506,8 @@ positional fn fits(c: &Checking.Checking, one: &Draft.Over) {
   let first = if one.low != nowhere then one.low else one.high
   c.draft.put_before(code.maker(first))
   let no = Numerals.constant(&c, .bool, 0)
-  code.replace(first, Numerals.test(&c, .equal, one.past, no))
+  let past = if one.past == nowhere then no else one.past
+  code.replace(first, Numerals.test(&c, .equal, past, no))
   if one.low != nowhere and one.high != nowhere { code.replace(one.high, Numerals.constant(&c, .bool, 1)) }
 }
 
