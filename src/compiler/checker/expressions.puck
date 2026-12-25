@@ -3917,9 +3917,7 @@ positional fn native(
 positional fn rounding_argument(c: &Checking.Checking, node: u32) -> Checking.Found {
   let a = laned(&c, node, Checking.Want())
   if a.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, a, .float32, node) }
-  if a.kind.is_fixed() and is_untyped(&c, node) and Shading.stage(&c) == .none {
-    TellTypes.untyped_decimal(&c, node)
-  }
+  if a.kind.is_fixed() { meets_type(&c, node, a) }
   return a
 }
 
@@ -4671,10 +4669,13 @@ positional fn is_choice(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(node) == .Conditional or c.kind(node) == .Match
 }
 
-// Where what [node] gives begins, if that is a choice or an arm of one: what it asks says nothing of what it gives.
+// Where what [node] gives begins, if that is a choice or a way of one: what it asks says nothing of what it gives, and
+// nor do the statements in front of its value, or one that leaves.
 positional fn behind_question(c: &Checking.Checking, node: u32) -> u32 {
-  if c.kind(node) == .Arm { return c.child(node, .Block) }
-  return if is_choice(&c, node) then c.tree.node(wrap(node + 1)).next else node
+  let kind = c.kind(node)
+  if kind == .Arm or kind == .Otherwise or kind == .Block { return Matches.last_of(&c, node) }
+  if kind == .Return { return c.tree.node(node).next }
+  return if is_choice(&c, node) or kind == .If then c.tree.node(wrap(node + 1)).next else node
 }
 
 /// Where a loop from [low] to [high] begins and ends, if it names no type for them. Between numbers without one it
@@ -6918,6 +6919,16 @@ export positional fn binding(c: &Checking.Checking, node: u32) -> Checking.Found
   return settled_value(&c, node, Shading.stage(&c) != .none)
 }
 
+/// Stops the checker if [found], which [node] gives where no place says a type, is a decimal of which it says none.
+/// Between two of them nothing is chosen in a type that nobody wrote.
+export positional fn meets_type(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  if not c.goes_on() or Shading.stage(&c) != .none { return }
+  let kind = if Lanes.is_one(&c, found) then c.row(found.type).is.kind else found.kind
+  if (found.gives == .fraction or kind.is_fixed()) and is_untyped(&c, node) {
+    TellTypes.untyped_decimal(&c, node)
+  }
+}
+
 positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> Checking.Found {
   let from = c.draft.here()
   let named = kind_in(&c, node)
@@ -6927,6 +6938,7 @@ positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> 
       else Checking.Want(several = true, is_base = binding)
   let found = expression(&c, node, want)
   if found.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, found, .float32, node) }
+  meets_type(&c, node, found)
   if c.goes_on() { return if Numbers.is_bare(found) then Numbers.settled(&c, found, named, node) else found }
   let why = c.why
   let where_ = c.where
