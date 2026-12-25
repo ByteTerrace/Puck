@@ -18,6 +18,7 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `widecmp` | Compare wide numbers with each other and with constants |
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 | `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
+| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends |
 | `rows` | Go over views of 0 to 200 elements in larger buffers: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets` |
 
 ## A model that shares a fault with the compiler
@@ -145,6 +146,11 @@ the buffer is missing.
 divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong
 value as the machine code, since the steps were wrong already, so only a model could see it. Of
 6,000 programs on that compiler about 440 stopped and 60 to 80 gave a wrong value.
+
+`steps` found that a choice with an `else` around it rounded each of its ways before the rest was worked
+out: `(if k == 0 then a / 2 else b / c) * 4 else 1` gave 8 steps for 3, not 6. It leaves out a constant beside
+a `unit64` behind a `fixed64`, as in `a * sqrt(w * 0.5)`: there the constant counts as a `fixed64`, and in
+`sqrt(w * 0.5) * a` it does not.
 
 In [jumps](../compiler/jumps.puck) `checked` finds a carry that is asked the wrong way round where the
 sum that fits jumps on, 28 times in 3,000 programs.
