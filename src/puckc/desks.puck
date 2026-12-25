@@ -546,6 +546,17 @@ export positional fn hold(d: &Desk, at: u32, first: u32) -> bool {
   d.doing = .nothing
   if not is_done and not d.is_ended {
     // There is no memory, or a path leads nowhere. Another text may help.
+    begin(&d)
+    write(&d, "\"method\":\"window/showMessage\",\"params\":{\"type\":1,\"message\":")
+    let words = stack(Lists.List(u8))
+    m.room.push_all(&words, "Puck cannot check this program, and the output `Puck` says why:")
+    for one in p.words {
+      m.room.push(&words, ' ')
+      m.room.push_all(&words, m.shown(one.text))
+    }
+    write_text(&d, words.used())
+    write(&d, "}")
+    send(&d)
     p.is_stale = false
     for k in 0..d.documents.count { if let one = &document(&d, k)[0] { if one.program == at { one.is_new = false } } }
   }

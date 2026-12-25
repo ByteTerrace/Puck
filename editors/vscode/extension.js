@@ -3,11 +3,12 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { LanguageClient, State } = require('vscode-languageclient/node');
+const { LanguageClient } = require('vscode-languageclient/node');
 const { blocksOf } = require('./blocks');
 
 let client;
 let blocks;
+let programWatcher;
 let pending = Promise.resolve();
 
 const program = process.platform === 'win32' ? 'puckc.exe' : 'puckc';
@@ -25,15 +26,33 @@ function answers(file) {
   return new Promise(done => execFile(file, ['help', 'language'], { timeout: 10000 }, (error, out) => done(!error && /puckc language/.test(out))));
 }
 
+// A copy of the compiler at `file`. Windows lets nobody replace a program that runs, and a checkout gets new ones.
+function copied(context, file) {
+  const { size, mtimeMs } = fs.statSync(file);
+  const folder = path.join(context.globalStorageUri.fsPath, 'servers');
+  const own = path.join(folder, `${size}-${Math.trunc(mtimeMs)}`);
+  const to = path.join(own, program);
+  if (!fs.existsSync(to)) {
+    fs.mkdirSync(own, { recursive: true });
+    fs.copyFileSync(file, `${to}.new`);
+    fs.renameSync(`${to}.new`, to);
+  }
+  for (const one of fs.readdirSync(folder)) {
+    // One that still runs in another window stays.
+    if (path.join(folder, one) !== own) try { fs.rmSync(path.join(folder, one), { recursive: true }); } catch { /* It runs. */ }
+  }
+  return to;
+}
+
 async function serverFor(context, folder) {
   const own = vscode.workspace.getConfiguration('puck').get('server.path', '');
   const checkout = folder && checkoutOf(folder);
   const bundled = path.join(context.extensionPath, 'server', `${process.platform}-${process.arch}`, program);
   // What is kept of checks goes into the checkout, and for others where VS Code keeps things of an extension.
   const args = checkout ? ['language'] : ['language', '--out', path.join(context.globalStorageUri.fsPath, 'kept')];
-  if (own) return { command: own, args };
+  if (own) return { command: own, args, from: own };
   const seed = checkout && path.join(checkout, 'bootstrap/seed', program);
-  if (seed && fs.existsSync(seed) && await answers(seed)) return { command: seed, args };
+  if (seed && fs.existsSync(seed) && await answers(seed)) return { command: copied(context, seed), args, from: seed };
   if (fs.existsSync(bundled)) {
     if (process.platform !== 'win32') fs.chmodSync(bundled, 0o755);
     return { command: bundled, args };
@@ -41,7 +60,22 @@ async function serverFor(context, folder) {
   throw new Error(`no puckc for ${process.platform} on ${process.arch} comes with this extension. Set puck.server.path to one`);
 }
 
+// Starts anew once somebody puts another compiler in the place of `file`.
+function watchProgram(context, file) {
+  programWatcher?.dispose();
+  programWatcher = undefined;
+  if (!file) return;
+  let timer;
+  const soon = () => { clearTimeout(timer); timer = setTimeout(() => void restart(context), 2000); };
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)));
+  watcher.onDidChange(soon);
+  watcher.onDidCreate(soon);
+  programWatcher = { dispose() { clearTimeout(timer); watcher.dispose(); } };
+}
+
 async function stop() {
+  programWatcher?.dispose();
+  programWatcher = undefined;
   blocks?.dispose();
   blocks = undefined;
   const was = client;
@@ -67,7 +101,8 @@ async function start(context) {
       triesOnSave: settings.get('tryOnSave', true)
     }
   });
-  client.outputChannel.appendLine(`Starts ${server.command} ${server.args.join(' ')}`);
+  client.outputChannel.appendLine(`Starts ${server.from ?? server.command} ${server.args.join(' ')}`);
+  watchProgram(context, server.from);
   await client.start();
   blocks = blocksOf(vscode, client);
 }
@@ -96,4 +131,4 @@ async function deactivate() {
   await stop();
 }
 
-module.exports = { activate, deactivate, State };
+module.exports = { activate, deactivate };

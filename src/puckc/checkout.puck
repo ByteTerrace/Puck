@@ -24,6 +24,14 @@ const ours: [[u8]] = [
   "src/puckc src/compiler src/std src/stub/win src/stub/test-root src/stub/faults.puck src/stub/gates.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck",
 ]
 
+// Programs that only say something of the others, which no command reads by itself.
+const beside: [[u8]] = [
+  "src/drawn src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux",
+  "src/pages src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux",
+  "src/bindings src/compiler src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/win",
+  "src/channel src/compiler src/std src/puckc/shell.puck src/node/plans.puck src/node/refusals.puck src/stub/cas.puck src/stub/faults.puck src/stub/gates.puck src/stub/http.puck src/stub/release.puck src/stub/win",
+]
+
 // Puts the paths in [line], with a blank between them, behind [to], each below [root].
 positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
   var from: u64 = 0
@@ -64,9 +72,9 @@ export positional fn put_program_of(m: &Shell.Shell, root: [u8], path: [u8], to:
     m.room.push(&to, Shell.Path(text = m.room.joined([root, "/src/std"])))
     return true
   }
-  for k in 0..length(ours) {
+  for k in 0..length(ours) + length(beside) {
     let paths = stack(Lists.List(Shell.Path))
-    put_paths(&m, root, ours[k], &paths)
+    put_paths(&m, root, if k < length(ours) then ours[k] else beside[k - length(ours)], &paths)
     let is_its = any(for one in paths.used() {
       one.text == path or (Texts.starts_with(text = path, front = one.text) and (path[length(one.text)] else 0) == '/')
     })
