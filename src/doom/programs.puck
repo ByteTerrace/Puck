@@ -29,6 +29,7 @@ import Sounds
 import States
 import Tallies
 import Texts
+import Traces
 import Wads
 import Wipes
 
@@ -36,6 +37,7 @@ const unit: i32 = Fixeds.unit
 /// The room for a saved game, and for a demo that is recorded.
 export const save_bytes: u32 = 393216
 export const demo_bytes: u32 = 131072
+export const trace_bytes: u32 = 524288
 
 /// What the words of the start ask for.
 export struct Wish {
@@ -45,6 +47,8 @@ export struct Wish {
   demo: u64 = 0                /// the lump of a demo to play
   alone: bool = false          /// whether nothing comes behind that demo
   is_timed: bool = false       /// whether it plays as fast as it goes, and says what it came to
+  traces: bool = false         /// whether it writes a digest of each tic then, and draws nothing
+  traced: i32 = -1             /// the tic of which all words are written instead, or -1
   records: bool = false
   new_chip: bool = false       /// whether the music has a chip with 18 voices, as `DMXOPTION=-opl3` said
   no_noises: bool = false
@@ -98,6 +102,8 @@ export struct Program {
   fuzz: u32 in 0..50 = 0
   palette: i32 = -1
   report: Report = Report()
+  // How much [Traces] wrote of a timed demo.
+  trace_count: u32 in 0..=trace_bytes = 0
   recorded: [u8; demo_bytes]
   recorded_count: u32 = 0
   /// Whether a demo is done that nobody took yet.
@@ -206,6 +212,10 @@ positional fn read_words(w: &Wish, words: [u8], second: bool) {
     if word == "-loadgame" and n >= 0 { w.load = min(n, 5) }
     if word == "-turbo" { w.turbo = if n < 10 then 200 else min(n, 400) }
     if word == "-record" { w.records = true }
+    if word == "-states" {
+      w.traces = true
+      w.traced = n
+    }
     if word == "-episode" and n >= 1 {
       w.episode = n
       w.map = max(w.map, 1)
@@ -941,8 +951,8 @@ positional fn say_digest(to: &[u8; Pictures.frame_bytes], y: u32 in 0..180, name
 const timed_tics: u32 = 16
 
 /// Takes what the player did, goes one tic on and draws the frame to [to], all from the data of the game [wad] and what
-/// changes it, [pwad], which may be nothing. The game starts again, as [words] say, once it was over and with other
-/// data or words.
+/// changes it, [pwad], which may be nothing. [states] gets the digests of a timed demo if the words ask for them. The
+/// game starts again, as [words] say, once it was over and with other data or words.
 export positional fn turn(
   p: &Program,
   k: &Shelf,
@@ -955,6 +965,7 @@ export positional fn turn(
   mail: &Mails.Box,
   to: &[u8; Pictures.frame_bytes],
   colors: &[u32; 256],
+  states: &[u8; trace_bytes],
 ) {
   mail = Mails.Box()
   if g.over and Nets.leaves(&p.net, &mail) {
@@ -990,6 +1001,10 @@ export positional fn turn(
     if p.report.shows { return }
     one_tic(&p, &k, &g, &of, d, &to, &colors)
     if not p.wish.is_timed { continue }
+    if p.wish.traces {
+      trace(&p, &g, &states)
+      continue
+    }
     p.report.pictures = MulCrc.hash(data = to[0..64000], seed = hash(colors[0], hash(colors[176], p.report.pictures)))
   }
 }
@@ -1098,6 +1113,16 @@ export positional fn is_over(p: &Program, g: &Games.Game) -> bool {
   return g.over and (not p.net.on or p.net.leaving >= 4)
 }
 
+positional fn trace(p: &Program, g: &Games.Game, states: &[u8; trace_bytes]) {
+  if p.report.shows { return }
+  wrap(p.report.tics += 1)
+  let shows = p.wish.traced >= 0
+  if shows and i32(p.report.tics & 0x7FFFFFFF) != p.wish.traced { return }
+  let to = stack(Texts.Writer(to = &states[p.trace_count..]))
+  Traces.write(&g, &to, p.report.tics, shows)
+  p.trace_count = min(sat(p.trace_count + u32(min(to.used, trace_bytes))), trace_bytes)
+}
+
 positional fn one_tic(
   p: &Program,
   k: &Shelf,
@@ -1120,7 +1145,7 @@ positional fn one_tic(
     turn_game(&p, &k, &g, &of, cmds)
     Sounds.follow(&g)
   }
-  if not p.report.shows { draw(&p, &g, &of, &to, &colors) }
+  if not p.report.shows and not p.wish.traces { draw(&p, &g, &of, &to, &colors) }
 }
 
 /// Whether the player walks and looks around, so that the mouse is for that alone.

@@ -24,6 +24,7 @@ too. Saved games and what the menu chooses stay in the run directory, or in the 
 | `-nomonsters` `-fast` `-respawn` `-turbo 200` | as they say |
 | `-playdemo demo1` | plays a demo, and leaves |
 | `-timedemo demo1` | plays it as fast as it goes, with all its frames, and shows how many tics it had and what they came to |
+| `-states` | with `-timedemo`, writes a digest of each tic, which `--keep states=file` takes out ([reference](reference/README.md)) |
 | `-record x` | records one until Q. `--keep demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
 | `-loadgame 0` | begins with a saved game |
 | `-nosound` `-nosfx` `-nomusic` `-opl3` | silence, or music on a chip with 18 voices |

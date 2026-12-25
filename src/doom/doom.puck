@@ -27,12 +27,13 @@ export state {
   over: bool = false
   mail: Mails.Box
   demo: [u8; Programs.demo_bytes]  // The last one that was recorded.
+  states: [u8; Programs.trace_bytes]  // What [Traces] says of a demo.
   mixer: Mixers.Mixer
   sound: [i16x2; Mixers.tick]
 }
 
 tick {
-  Programs.turn(&program, &shelf, &game, wad, pwad, words, desk, post, &mail, &points, &colors)
+  Programs.turn(&program, &shelf, &game, wad, pwad, words, desk, post, &mail, &points, &colors, &states)
   if program.works and not program.wish.is_timed {
     let files = stack(Wads.Files(main = wad, extra = pwad, index = program.index))
     Mixers.turn(
@@ -126,6 +127,7 @@ world doom {
   export sound = Doom.sound
   export mail = Doom.mail
   export demo = Doom.demo
+  export states = Doom.states
   export mouse = Doom.mouse
   export over = Doom.over
   budget { cpu 64 MiB, gpu 4 MiB }
