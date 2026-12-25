@@ -135,6 +135,23 @@ Compiler and node estimates reuse one time for calls with the same arguments
 across callers. The build cache keeps estimates until the function or a
 callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
+## The price board
+
+`puckc prices` makes [spec/prices.txt](../../spec/prices.txt) anew and says which lines rose and which fell by more
+than `--by` percent (1), the most first, with how many they are. `puckc prices --between <older> <newer>` says the
+same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
+are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
+
+A line can move though its code is not slower:
+
+- A loop that never settles goes on at the mean of a few thousand instructions. That is within about 2 %, and more in
+  loops within each other.
+- A function without a `workload` has the time of its dearer way. Where a choice becomes a jump, the ways are priced
+  apart, and the cheaper one does not show.
+- The plain functions of a module share a program. A function that another one calls too can go into its callers or
+  stay apart by what else the module has.
+- A line for `by the worlds` and one for `usual` also follow the recorded calls and the cases of the block.
+
 ## Measuring
 
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
