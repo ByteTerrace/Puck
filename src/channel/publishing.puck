@@ -3,6 +3,7 @@
 /// it starts over from that one. The module is raw because [Signing] and the connection are.
 raw module Publishing
 import Connections
+import Http
 import Keys
 import Lists
 import P384
@@ -51,7 +52,10 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
   m.room.push_all(&text, "\r\n")
   for _ in 0..2 {
     // A server may close a connection that waited for long, and then the first try fails.
-    if p.connection.socket == 0 and not p.connection.open(p.server) { continue }
+    if p.connection.socket == 0 {
+      let there = Http.endpoint(server = p.server) else { break }
+      if not p.connection.open(there.ipv4, there.port) { continue }
+    }
     if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, method, &to) { return true }
     p.connection.close()
   }
