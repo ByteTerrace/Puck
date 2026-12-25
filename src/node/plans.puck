@@ -8,11 +8,12 @@ import Integers
 import Layouts
 import Migrations
 import Origins
+import PlanDigests
 import Readers
 import Refusals
 import Sha256
-import Views
 import TickEnvs
+import Views
 
 /// Execution plan target kind.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
@@ -36,7 +37,6 @@ export struct Plan {
   deepest: u64         /// maximum proved stack depth across entry points in bytes (`spec/budget.md` §2)
   worlds: u32 retiring: u32
   entry: u32 run: u32
-  simulation: [u8] presentation: [u8]
   rest: u32            /// seconds of play that a world with a key runs on after the last question to it, or 0
   before: [u8]         /// digest of the plan that this one was composed against, or zeros
   programs: [u8] program_count: u32
@@ -226,9 +226,8 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
     return .plan_kind
   }
   let rest = r.rest
-  p.simulation = rest[0..simulated] else { return .plan_cut }
   let after = rest[simulated..] else { return .plan_cut }
-  p.presentation = after[0..presented] else { return .plan_cut }
+  if length(after) < presented { return .plan_cut }
   if zero != 0 or length(after) != u64(presented) + u64(budgeted) { return .plan_rest }
   var why = simulation(p = &p, r = &r)
   if r.cut { return .plan_cut }
@@ -926,30 +925,20 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
 /// Computes the SHA-256 digests for [p]'s simulation section, presentation section, and arena layout (`spec/plan.md`
 /// §2, §3).
 export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
-  let h = stack(Sha256.Hasher)
-  h.update("puck.simplan.v1\0")
-  let kind = p.bytes[8..16] else { return }
-  h.update(kind)
-  h.update(p.simulation)
-  h.finish(simulated)
-  h.update("puck.present.v1\0")
-  h.update(p.presentation)
-  h.finish(present)
-  h.update("puck.arena.v1\0")
+  PlanDigests.simulation(plan = p.bytes, out = simulated)
+  PlanDigests.presentation(plan = p.bytes, out = present)
   let blocks = p.blocks
-  let words = stack([u8; 8])
-  store(u32, words, p.arena)
-  store(u32, words[4..], wrap(u32(length(blocks))))
-  h.update(words)
+  let h = stack(Sha256.Hasher)
+  PlanDigests.begin_arena(h = &h, bytes = p.arena, count = wrap(length(blocks)))
   for i in 0..length(blocks) {
-    let key = p.text(blocks[i].key)
-    store(u16, words, wrap(u16(length(key))))
-    h.update(words[0..2])
-    h.update(key)
-    h.update(blocks[i].layout.name)
-    store(u32, words, blocks[i].offset)
-    store(u32, words[4..], blocks[i].bytes)
-    h.update(words)
+    let one = &blocks[i]
+    PlanDigests.add_block(
+      h = &h,
+      key = p.text(one.key),
+      layout = one.layout.name,
+      offset = one.offset,
+      bytes = one.bytes,
+    )
   }
   h.finish(arena)
 }
@@ -974,7 +963,6 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   for i in 0..length(steps) {
     let block = &p.blocks[steps[i].block] else { return }
     steps[i].self = base + block.offset
-    at += TickEnvs.input_at(nth = block.input_count)
     steps[i].env = at
     let head = &TickEnvs.TickEnv(at)
     head.tick = 0
@@ -986,6 +974,7 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     for k in 0..block.input_count {
       store(ptr, at + TickEnvs.input_at(nth = k), base + p.word(list = block.inputs, i = k))
     }
+    at += TickEnvs.input_at(nth = block.input_count)
   }
 }
 
