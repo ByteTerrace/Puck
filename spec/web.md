@@ -99,7 +99,8 @@ module is a custom one with the name `puck`, all of it `u32`:
 
 There are two forms of an image, the images of [ISA 1 and ISA 2](abi.md#1-the-puck-abi) in the plan. The upper one is
 for browsers with the wide arithmetic of 128 bits. `level` says 2 where `WebAssembly.validate` takes an `i64.add128`.
-Both give the same bits, and an image that would be the same in both has one.
+Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --upper` makes a
+program of that form, which other browsers refuse.
 
 `puckc` reads its own modules back ([`WasmReader`](../src/compiler/wasm_reader.puck)): it checks them as a browser does
 and makes machine code of them. So `puckc check` runs every test as WebAssembly too, and `puckc states` and
