@@ -1,40 +1,139 @@
-/// Two stable sorts. [sort] puts anything in the order of a rule, such as units by their distance. [sort_by_key] sorts
-/// `u64` keys with parallel `u32` indices, and is the faster one where the rule is a number: insertion sort for nearly
-/// sorted input, rank sort for few keys, LSD radix sort for the rest.
+/// Two stable sorts. [sort] puts anything in the order of a rule, such as units by their distance: it merges runs from
+/// both of their ends. [sort_by_key] sorts `u64` keys with parallel `u32` indices, and is the faster one where the rule
+/// is a number and the keys are many: insertion sort for nearly sorted input, [sort] for few keys, radix sort for the
+/// rest.
 module Sorts
 import Multipliers
+import Views
 
 // ---- By a rule
 
-// Runs this short are sorted on the elements themselves. Their pairs are no more than the calls promised below.
-const short: u64 = 7
-/// The most elements that [sort] takes. It is a choice: their numbers then take 32 KiB of the stack.
-export const max_length_without_scratch: u64 = 4096
+/// The most elements that [sort_places] takes. It is a choice: their places then take 32 KiB of the stack.
+export const most_places: u64 = 4096
+// Up to so many bytes both elements of a question are in registers, where one of them is chosen.
+const most_in_registers: u64 = 16
 
-// The tests sort up to this many elements of so few different ranks that many are equal.
-const tried: u64 = 64
-const ranks: u8 = 5
+// The first runs have up to so many elements.
+const first_run: u64 = 4
+// Behind a run in order, one new element in so many of all goes to its place by itself. A choice.
+const few_behind: u64 = 32
+
+// The tests sort up to this many elements.
+const tried: u64 = 200
 // How many numbers [questions] sorts at most.
 const most_asked: u32 = 300
 
+// Numbers in no order, each its own.
+fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) } }
+
 /// Puts the elements in the order of the rule [less], asking it at most n log2 n times (the logarithm rounded up) for n
 /// elements. Equal elements keep their order. The rule says whether the first of two elements comes before the second.
-/// Above 7 elements each of them moves once. For more than 4,096 use [sort_with_scratch], and hand over scratch memory.
+/// [room] is memory for as many elements that lies elsewhere. What it holds then is of no use. Where its length is not
+/// known, the call needs an `else`, and on that path nothing has moved.
 ///
-///     Sorts.sort(items = hand, less = (a, b) { a.rank < b.rank })
+/// What is in order already, or in the opposite one, or has a few new elements at its end, takes little more than a
+/// look at each. No jump depends on what the rule says of other elements, so a rule without `and` and `or` never has
+/// the processor guess.
+///
+///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.rank < b.rank })
 export fn sort(
   items: &[T],
+  room: &[T],
   less: fn(a: T, b: T) -> bool,
-) where T in any where length(items) <= max_length_without_scratch {
-  sort_with_scratch(items = items, scratch = stack([u32; length(items) * 2]), less = less)
+) where T in any where length(items) <= length(room) {
+  merged(items = items, room = room, before = less)
+}
+
+// A hand or a list of units on a screen, by a number that each has.
+workload usual(seed: u32) {
+  let units = stack([u8x4; 32])
+  for i in 0..32 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
+  sort(items = units, room = stack([u8x4; 32]), less = (a, b) { a.x < b.x })
+}
+
+// A few of them.
+workload short(seed: u32, n: u32 in 1..=8) {
+  let units = stack([u8x4; 8])
+  for i in 0..8 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
+  sort(items = units[0..n], room = stack([u8x4; 8]), less = (a, b) { a.x < b.x })
+}
+
+// Numbers: in no order, in order, in the opposite one, few of them different, and ten new ones behind 990 in order.
+workload thousand(seed: u64) {
+  let all = stack([u64; 1000])
+  draw(seed = seed, to = all)
+  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+}
+workload hundred(seed: u64) {
+  let all = stack([u64; 100])
+  draw(seed = seed, to = all)
+  sort(items = all, room = stack([u64; 100]), less = (a, b) { a < b })
+}
+workload sixteen(seed: u64) {
+  let all = stack([u64; 16])
+  draw(seed = seed, to = all)
+  sort(items = all, room = stack([u64; 16]), less = (a, b) { a < b })
+}
+workload in_order(step: u64 in 1..=1000) {
+  let all = stack([u64; 1000])
+  for i in 0..1000 { all[i] = i * step }
+  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+}
+workload turned_around(step: u64 in 1..=1000) {
+  let all = stack([u64; 1000])
+  for i in 0..1000 { all[i] = (1000 - i) * step }
+  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+}
+workload few_values(seed: u64) {
+  let all = stack([u64; 1000])
+  draw(seed = seed, to = all)
+  for i in 0..1000 { all[i] = all[i] % 8 }
+  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+}
+workload some_new(seed: u64) {
+  let all = stack([u64; 1000])
+  draw(seed = seed, to = all)
+  for i in 0..990 { all[i] = u64(i) << 54 }
+  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+}
+
+// What the workload of [sort_places] sorts.
+struct Large { one: u64x4 other: u64x4 rank: u64 }
+
+/// Does what [sort] does for up to 4,096 elements, without room for them. It sorts their places, and then each element
+/// moves once. Take it for elements of more than some 64 bytes, or in a function that does not know their type.
+export fn sort_places(items: &[T], less: fn(a: T, b: T) -> bool) where T in any where length(items) <= most_places {
+  let n = length(items)
+  let places = stack([u32; n])
+  for i in 0..n { places[i] = i }
+  merged(items = places, room = stack([u32; n]), before = (a, b) {
+    if a < length(items) and b < length(items) then less(a = items[a], b = items[b]) else false
+  })
+  place(of = items, from = places)
+}
+
+example {
+  let small = stack([u32; 9])
+  small[8] = 1
+  let room = stack([u32; 9])
+  var refused = false
+  sort(items = small, room = room[1..], less = (a, b) { a > b }) else { refused = true }
+  refused and small[8] == 1
+  sort(items = small, room = room, less = (a, b) { a > b })
+  small[0] == 1 and small[8] == 0
 }
 
 // Each element is still there, none stands before one that belongs before it, and equals keep the order that they had.
-property(all: [u8x2]) {
+// Few of so many ranks differ, so that many are equal.
+property(all: [u8x2], ranks: u8 in 1..=9, large: bool) {
   let n = min(length(all), tried)
   let sorted = stack([u8x2; tried])
   for i in 0..n { sorted[i] = (all[i].x % ranks, i) }
-  sort(items = sorted[0..n], less = (a, b) { a.x < b.x })
+  if large {
+    sort_places(items = sorted[0..n], less = (a, b) { a.x < b.x })
+  } else {
+    sort(items = sorted[0..n], room = stack([u8x2; tried]), less = (a, b) { a.x < b.x })
+  }
   for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
   for i in 0..n {
     let was = all[sorted[i].y] else { return false }
@@ -42,131 +141,348 @@ property(all: [u8x2]) {
   }
 }
 
-// A hand or a list of units on a screen, by a number that each has.
-workload usual(seed: u32) {
-  let units = stack([u8x4; 32])
-  for i in 0..32 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
-  sort(items = units, less = (a, b) { a.x < b.x })
+// All orders of up to eight elements of three ranks.
+property(ranks: u32 in 0..6561, n: u32 in 0..=8) {
+  let all = stack([u8x2; 8])
+  var left = ranks
+  for i in 0..n {
+    all[i] = (u8(left % 3), i)
+    left /= 3
+  }
+  let sorted = stack([u8x2; 8])
+  for i in 0..n { sorted[i] = all[i] }
+  sort(items = sorted[0..n], room = stack([u8x2; 8]), less = (a, b) { a.x < b.x })
+  for i in 1..n { sorted[i - 1].x < sorted[i].x or (sorted[i - 1].x == sorted[i].x and sorted[i - 1].y < sorted[i].y) }
+  for i in 0..n { all[sorted[i].y & 7].x == sorted[i].x }
 }
 
-// A few of them.
-workload short(seed: u32, n: u32 in 1..=8) {
-  let units = stack([u8x4; 8])
-  for i in 0..8 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
-  sort(items = units[0..n], less = (a, b) { a.x < b.x })
+// Large elements, by a number that each has.
+workload hundred(seed: u64) {
+  let all = stack([Large; 100])
+  for i in 0..100 { all[i].rank = hash(i, seed) }
+  sort_places(items = all, less = (a, b) { a.rank < b.rank })
 }
 
-// How often the rule is asked where [n] mixed numbers are sorted by their tens. 7919 and 211 are primes, so that the
-// numbers below 211 come once each, in no order, and then again.
-fn questions(n: u32 in 0..=most_asked) -> u32 {
-  let numbers = stack([u32; most_asked])
-  for i in 0..n { numbers[i] = i * 7919 % 211 }
+// How often the rule is asked for [n] numbers, of which the first [rising] are in order and the others in none.
+fn questions(seed: u64, n: u32 in 0..=most_asked, rising: u32) -> u32 {
+  let numbers = stack([u64; most_asked])
+  for i in 0..n { numbers[i] = if i < rising then u64(i) << 50 else hash(i, seed) >> 4 }
   var asked: u32 = 0
-  sort(items = numbers[0..n], less = (a, b) {
+  sort(items = numbers[0..n], room = stack([u64; most_asked]), less = (a, b) {
     wrap(asked += 1)
-    a / 10 < b / 10
+    a < b
   })
   return asked
 }
 
-property(n: u32 in 1..=most_asked) { questions(n = n) <= n * (bits(u32) - lzcnt(n - 1)) }
+property(seed: u64, n: u32 in 1..=most_asked, rising: u32 in 0..=most_asked) {
+  questions(seed = seed, n = n, rising = rising) <= n * (bits(u32) - lzcnt(n - 1))
+}
 
-/// Does what [sort] does with two numbers of [scratch] per element. Keep the two views disjoint. Where the length is
-/// not known, the call needs an `else`. On that path nothing has moved.
-export fn sort_with_scratch(
-  items: &[T],
-  scratch: &[u32],
-  less: fn(a: T, b: T) -> bool,
-) where T in any where length(items) * 2 <= length(scratch) {
+// Sorts [items] in memory for as many in [room]: the runs of up to four that [first_runs] makes go together two by two,
+// from one memory to the other, until one is left.
+fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(items) <= length(room) {
   let n = length(items)
-  if n <= short {
-    settle(of = items, before = less)
+  if n < 2 { return }
+  // Much is in order already, or in the opposite one. This asks for each element at most once.
+  let falls = before(a = items[1], b = items[0])
+  var done = n
+  for i in 2..n {
+    if before(a = items[i], b = items[i - 1]) == falls { continue }
+    done = i
+    break
+  }
+  // None that falls equals the one before it, so that no equals change places.
+  if falls and done > n / 2 { turn_around(items = &items[0..done]) }
+  if done == n { return }
+  if n - done <= n / few_behind and (done > n / 2 or not falls) {
+    for i in done..n {
+      let one = items[i]
+      let at = Views.partition_point(items = items[0..i], before = (it) { not before(a = one, b = it) })
+      let _ = Views.copy_within(items = items, to = i64(at) + 1, from = i64(at), count = i64(i) - i64(at))
+      items[at] = one else { return }
+    }
     return
   }
-  let here = &scratch[0..n]
-  let there = &scratch[n..n * 2]
-  for i in 0..n { here[i] = i }
-  var away = false
-  for step in 0..bits(u32) {
-    let width: u64 = 1 << step
-    if width >= n { break }
-    if away {
-      merge(of = items, from = there, to = here, width = width, before = less)
+  // As many levels as it takes from runs of up to four. Each run is as long as any other, or longer by one.
+  let levels = bits(u64) - u64(lzcnt((n - 1) / first_run))
+  let there = &room[0..n]
+  if levels % 2 == 1 {
+    first_runs(from = items, to = there, levels = levels, before = before)
+  } else {
+    first_runs(from = items, to = items, levels = levels, before = before)
+  }
+  for k in 0..levels {
+    let left = levels - k
+    if left % 2 == 1 {
+      merge_level(from = there, to = items, levels = left, before = before)
     } else {
-      merge(of = items, from = here, to = there, width = width, before = less)
+      merge_level(from = items, to = there, levels = left, before = before)
     }
-    away = not away
-  }
-  if away { place(of = items, from = there) } else { place(of = items, from = here) }
-}
-
-example {
-  let small = stack([u32; short + 1])
-  small[short] = 1
-  let room = stack([u32; 2 * (short + 1)])
-  var refused = false
-  sort_with_scratch(items = small, scratch = room[1..], less = (a, b) { a > b }) else { refused = true }
-  refused and small[short] == 1
-  sort_with_scratch(items = small, scratch = room, less = (a, b) { a > b })
-  small[0] == 1 and small[short] == 0
-
-  let most = max_length_without_scratch
-  let many = stack([u32; max_length_without_scratch])
-  // Falling numbers: each merge has all its work to do.
-  for i in 0..most { many[i] = most - i }
-  sort(items = many[0..most], less = (a, b) { a < b })
-  for i in 0..most { many[i] == i + 1 }
-}
-
-// Insertion sort. Equal elements never pass one another.
-fn settle(of: &[T], before: fn(a: T, b: T) -> bool) where T in any {
-  for i in 1..length(of) {
-    let held = of[i]
-    var free: u64 = i
-    while free > 0 bound greatest(u32) {
-      let left = of[free - 1] else { break }
-      if not before(a = held, b = left) { break }
-      of[free] = left else { break }
-      free -= 1
-    }
-    of[free] = held else { return }
   }
 }
 
-// Merges each two neighbouring runs of [width] places. Of equals the left one goes first. Runs in order already are only
-// copied.
-fn merge(
-  of: [T],
-  from: [u32],
-  to: &[u32],
-  width: u64 in 1..,
+fn turn_around(items: &[T]) where T in any {
+  let n = length(items)
+  for i in 0..n / 2 {
+    let one = items[i]
+    items[i] = items[n - 1 - i]
+    items[n - 1 - i] = one
+  }
+}
+
+// Cuts [from] into 1 << [levels] parts of two to four elements, and writes each in order to its place in [to], which
+// may be [from]. No jump depends on what the rule says.
+fn first_runs(
+  from: [T],
+  to: &[T],
+  levels: u64,
   before: fn(a: T, b: T) -> bool,
 ) where T in any where length(to) == length(from) {
   let n = length(from)
-  var at: u64 = 0       // the next place of the left run
-  var end = min(width, n)      // where the left run ends
-  var right = end  // the next place of the right run
-  var last: u64 = min(2 * width, n)  // where the right run ends
-  for k in 0..n {
-    if at == end and right == last {
-      at = last
-      end = min(at + width, n)
-      right = end
-      last = min(right + width, n)
+  let by = levels & (bits(u64) - 1)
+  var start: u64 = 0
+  var ends: u64 = 0
+  for _ in 0..min(u64(1) << by, n) {
+    wrap(ends += n)
+    let end = ends >> by
+    let own = from[start..end] else { return }
+    let there = &to[start..end] else { return }
+    start = end
+    if length(own) == 4 and length(there) == 4 {
+      let v0 = own[0]
+      let v1 = own[1]
+      let v2 = own[2]
+      let v3 = own[3]
+      let turn = before(a = v1, b = v0)
+      let turn_too = before(a = v3, b = v2)
+      let a = if turn then v1 else v0
+      let b = if turn then v0 else v1
+      let c = if turn_too then v3 else v2
+      let d = if turn_too then v2 else v3
+      let c_first = before(a = c, b = a)
+      let b_last = before(a = d, b = b)
+      // The two between the least and the greatest, in the order that they came in.
+      let one = if c_first then a else if b_last then c else b
+      let other = if b_last then d else if c_first then b else c
+      let turn_middle = before(a = other, b = one)
+      there[0] = if c_first then c else a
+      there[1] = if turn_middle then other else one
+      there[2] = if turn_middle then one else other
+      there[3] = if b_last then b else d
+    } else if length(own) == 3 and length(there) == 3 {
+      let v0 = own[0]
+      let v1 = own[1]
+      let c = own[2]
+      let turn = before(a = v1, b = v0)
+      let a = if turn then v1 else v0
+      let b = if turn then v0 else v1
+      let c_first = before(a = c, b = a)
+      let b_last = before(a = c, b = b)
+      there[0] = if c_first then c else a
+      there[1] = if c_first then a else if b_last then c else b
+      there[2] = if b_last then b else c
+    } else if length(own) == 2 and length(there) == 2 {
+      let v0 = own[0]
+      let v1 = own[1]
+      let turn = before(a = v1, b = v0)
+      there[0] = if turn then v1 else v0
+      there[1] = if turn then v0 else v1
     }
-    var takes = at == end
-    if at < end and right < last {
-      let one = of[from[at]] else { return }
-      let other = of[from[right]] else { return }
-      takes = before(a = other, b = one)
+  }
+}
+
+// Two runs that lie behind each other in [from], and where they go together: into [low] and [high], which lie so too.
+struct Pair { from: [T] left: [T] right: [T] low: &[T] high: &[T] } where T in any where length(low) == length(left)
+    and length(high) == length(right)
+
+// Merges each two neighbours of the 1 << [levels] runs of [from] into [to]. Two pairs go at a time, each from both of its
+// ends: the processor has four merges to do that do not wait for one another, and no jump depends on what the rule says.
+fn merge_level(
+  from: [T],
+  to: &[T],
+  levels: u64,
+  before: fn(a: T, b: T) -> bool,
+) where T in any where length(to) == length(from) {
+  let n = length(from)
+  let by = levels & (bits(u64) - 1)
+  if by == 1 {
+    let half = n / 2
+    let a = Pair(from = from, left = from[0..half], right = from[half..], low = &to[0..half], high = &to[half..])
+    if half == 0 { return }
+    if goes_on(of = a, before = before) {
+      Views.copy_items(to = to, from = from)
+      return
     }
-    if takes {
-      to[k] = from[right] else { return }
-      right += 1
-    } else {
-      to[k] = from[at] else { return }
-      at += 1
+    var low: u64 = 0
+    var high: u64 = 0
+    for k in 0..half {
+      let low_one = give_low(of = a, k = k, taken = low, before = before)
+      low += if low_one then 1 else 0
+      let high_one = give_high(of = a, k = k, taken = high, before = before)
+      high += if high_one then 1 else 0
     }
+    give_middle(of = a, m = half, low = low, high = high, before = before)
+    return
+  }
+  var start: u64 = 0
+  var ends: u64 = 0
+  for _ in 0..min(u64(1) << by, n) / 4 {
+    let first = start
+    wrap(ends += n)
+    let p1 = ends >> by
+    wrap(ends += n)
+    let p2 = ends >> by
+    wrap(ends += n)
+    let p3 = ends >> by
+    wrap(ends += n)
+    start = ends >> by
+    let a = Pair(
+      from = from[first..p2],
+      left = from[first..p1],
+      right = from[p1..p2],
+      low = &to[first..p1],
+      high = &to[p1..p2],
+    ) else { return }
+    let b = Pair(
+      from = from[p2..start],
+      left = from[p2..p3],
+      right = from[p3..start],
+      low = &to[p2..p3],
+      high = &to[p3..start],
+    ) else { return }
+    let m = min(min(length(a.left), length(a.right)), min(length(b.left), length(b.right)))
+    if m == 0 { return }
+    if goes_together(a = a, b = b, m = m, before = before) { continue }
+    let whole = &to[first..start] else { return }
+    Views.copy_items(to = whole, from = from[first..start])
+  }
+}
+
+// Merges [a] and [b], of whose runs each has at least [m] elements and at most one more. Returns `false`, and does
+// nothing, if both pairs are in order as they lie.
+fn goes_together(
+  a: Pair(T),
+  b: Pair(T),
+  m: u64 in 1..,
+  before: fn(a: T, b: T) -> bool,
+) -> bool where T in any where m <= length(a.left)
+    and m <= length(a.right)
+    and m <= length(b.left)
+    and m <= length(b.right) {
+  if goes_on(of = a, before = before) and goes_on(of = b, before = before) { return false }
+  var a_low: u64 = 0
+  var a_high: u64 = 0
+  var b_low: u64 = 0
+  var b_high: u64 = 0
+  for k in 0..m {
+    let a_low_one = give_low(of = a, k = k, taken = a_low, before = before)
+    a_low += if a_low_one then 1 else 0
+    let a_high_one = give_high(of = a, k = k, taken = a_high, before = before)
+    a_high += if a_high_one then 1 else 0
+    let b_low_one = give_low(of = b, k = k, taken = b_low, before = before)
+    b_low += if b_low_one then 1 else 0
+    let b_high_one = give_high(of = b, k = k, taken = b_high, before = before)
+    b_high += if b_high_one then 1 else 0
+  }
+  give_middle(of = a, m = m, low = a_low, high = a_high, before = before)
+  give_middle(of = b, m = m, low = b_low, high = b_high, before = before)
+  return true
+}
+
+// Whether the right run begins where the left one ends, so that they are in order as they lie.
+fn goes_on(of: Pair(T), before: fn(a: T, b: T) -> bool) -> bool where T in any where 1 <= length(of.left)
+    and 1 <= length(of.right) {
+  return not before(a = of.right[0], b = of.left[length(of.left) - 1])
+}
+
+// Puts the next least element at [k], when [taken] of those before it came from the right run, and returns
+// whether this one does too. Of equals the left one goes first.
+fn give_low(
+  of: Pair(T),
+  k: u64,
+  taken: u64,
+  before: fn(a: T, b: T) -> bool,
+) -> bool where T in any where k < length(of.left) and k < length(of.right) and taken <= k {
+  let one = of.left[k - taken]
+  let other = of.right[taken]
+  let right = before(a = other, b = one)
+  let j = wrap(length(of.left) + taken)
+  put(to = of.low, at = k, from = of.from, one = other, i = j, other = one, j = k - taken, takes = right)
+  return right
+}
+
+// Puts the next greatest element at [k] from the end, when [taken] of those behind it came from the left run,
+// and returns whether this one does too.
+fn give_high(
+  of: Pair(T),
+  k: u64,
+  taken: u64,
+  before: fn(a: T, b: T) -> bool,
+) -> bool where T in any where k < length(of.left) and k < length(of.right) and taken <= k {
+  let at = length(of.left) - 1 - taken
+  let from = length(of.right) - 1 - k
+  let one = of.left[at]
+  let other = of.right[from + taken]
+  let left = before(a = other, b = one)
+  let j = wrap(length(of.left) + from + taken)
+  put(to = of.high, at = from, from = of.from, one = one, i = at, other = other, j = j, takes = left)
+  return left
+}
+
+// Writes one of two elements to to[at]: [one], which lies at from[i], or [other], which lies at from[j]. Numbers and
+// small structs are in registers, as the rule was asked of them. Of larger ones the place is chosen.
+fn put(
+  to: &[T],
+  at: u64,
+  from: [T],
+  one: T,
+  i: u64,
+  other: T,
+  j: u64,
+  takes: bool,
+) where T in any where at < length(to) {
+  if size(to[at..at + 1]) <= most_in_registers {
+    to[at] = if takes then one else other
+  } else {
+    to[at] = from[if takes then i else j] else { return }
+  }
+}
+
+// Puts what [m] elements from either end left in the middle: none, or one, or two where each run has one more than [m].
+// Of those from the lower end [low] came from the right run, and of those from the upper one [high] from the left run.
+fn give_middle(
+  of: Pair(T),
+  m: u64,
+  low: u64,
+  high: u64,
+  before: fn(a: T, b: T) -> bool,
+) where T in any where 1 <= length(of.left) and 1 <= length(of.right) {
+  let n = length(of.left)
+  if n == m and length(of.right) == m { return }
+  // The next of either run, of which one may have come to its end.
+  let end = wrap(n - high)
+  var next = wrap(m - low)
+  var next_right = low
+  if n > m and length(of.right) > m {
+    let i = min(next, n - 1)
+    let j = min(next_right, length(of.right) - 1)
+    let one = of.left[i]
+    let other = of.right[j]
+    let right = before(a = other, b = one)
+    put(to = of.low, at = m, from = of.from, one = other, i = wrap(n + j), other = one, j = i, takes = right)
+    wrap(next += (if right then 0 else 1))
+    wrap(next_right += (if right then 1 else 0))
+  }
+  let i = min(next, n - 1)
+  let j = min(next_right, length(of.right) - 1)
+  let one = of.left[i]
+  let other = of.right[j]
+  let left = next < end
+  if n > m and length(of.right) == m {
+    put(to = of.low, at = m, from = of.from, one = one, i = i, other = other, j = wrap(n + j), takes = left)
+  } else {
+    put(to = of.high, at = 0, from = of.from, one = one, i = i, other = other, j = wrap(n + j), takes = left)
   }
 }
 
@@ -193,179 +509,278 @@ fn place(of: &[T], from: &[u32]) where T in any where length(from) == length(of)
 
 // ---- By a key
 
-// Use rank sort up to this many keys when insertion sort does not finish. The number comes
-// from timings on a Steam Machine.
-const few: u64 = 24
-// Allow this many keys plus one per deciding bit before switching from rank sort to radix sort: a key more is one
-// comparison more for each key, and eight bits more are one pass more. No reason was kept for the number itself.
-const few_beside_bits: u64 = 18
-const most_ranked: u64 = few_beside_bits + bits(u64)
+// Up to so many keys go together with their ids by [sort]. Radix sort counts 256 places for each digit, however few the
+// keys are.
+const few: u64 = 48
 
-// So few keys need no question whether they are nearly in order: in the worst order, [insert] takes 4 + 6 of the 12
-// steps that it has.
+// So few keys need no question whether they are nearly in order: in the worst order they go 6 places of the 8 that
+// [insert] allows.
 const always_inserted: u64 = 4
 // Of keys that are nearly in order, at most one in this many is less than the key before it. A choice.
 const nearly: u64 = 8
-// How many steps [insert] has for each key: one puts it down, so that keys move two places on average. A choice.
-const steps_each: u64 = 3
+// How many places the keys that [insert] moves may go on average over all keys. A choice.
+const places_each: u64 = 2
 
 // A digit of radix sort is a byte.
 const digit_bits: u64 = bits(u8)
 const buckets: u64 = 1 << digit_bits
+const most_digits: u64 = bits(u64) / digit_bits
+// Drawn keys that differ in their highest 16 bits hardly ever share these where they are up to so many: then one key in
+// eight has to move at most. More keys need a digit more.
+const many: u64 = 1 << 14
+// So many pairs may be [alike] where the highest digits are taken first. A choice.
+const most_alike: u64 = 2
 
 const lanes: u64 = size(u64x4) / size(u64)
 // How many keys [near] looks at before it asks whether too many descend.
 const part_keys: u64 = 64
-// Keys in a test, more than any that rank sort takes where few bits decide.
-const tried_keys: u32 = 80
+// The most keys in a test.
+const tried_keys: u32 = 300
 
 struct Pairs { keys: &[u64] ids: &[u32] } where length(ids) == length(keys)
+
+// What [sort_by_key] is tried with, each kind to go another way through it: keys that differ everywhere, in two groups of
+// three bits, in high bits only rarely, in few of the highest and much below, and nearly in order.
+fn tried_key(seed: u64, i: u32, kind: u32 in 0..5) -> u64 {
+  let drawn = hash(i, seed)
+  return match kind {
+    0 { drawn }
+    1 { drawn & ((7 << 40) | 7) }
+    2 { if drawn % 8 == 0 then drawn else drawn >> 32 }
+    3 { drawn & ((3 << 62) | greatest(u32)) }
+    else { (u64(i ^ (if drawn % 16 == 0 then 1 else 0)) << 40) | (drawn >> 32) }
+  }
+}
+
+// Mixed numbers of so many bits, each its own.
+fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32]) where length(ids) == length(keys) {
+  for i in 0..length(keys) {
+    keys[i] = hash(i, seed) >> (bits(u64) - width)
+    ids[i] = i
+  }
+}
 
 /// Sorts [keys] in ascending order and moves [ids] with them, preserving ties. Use disjoint views. [keys] and [ids]
 /// need equal lengths. [room] and [room_ids] each need at least that many elements. Check the lengths before calling.
 /// Where just one of these facts is missing, an `else` on the call can handle it.
 ///
-/// Nearly sorted input costs about half as much as random input, so keep the order of the last tick if you have it.
-/// Other input uses rank sort through max(24, 18 + k) keys (where k is the count of deciding bits), then radix sort.
-/// Each radix pass counts then scatters on 8 bits starting at the lowest remaining deciding bit.
+/// Nearly sorted input costs about a fifth of random input, so keep the order of the last tick if you have it. Up to 48
+/// other keys go through [sort], and more through radix sort by digits of 8 bits, of which it leaves out what is the
+/// same in all keys. It takes the highest two digits, or three of more than 16,384 keys, and the few keys that these
+/// leave in the wrong order go to their places by insertion. Only where many keys differ in lower digits alone does it
+/// take all of them.
 export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) where length(keys) == length(ids)
     and length(keys) <= length(room)
     and length(keys) <= length(room_ids) {
   let n = length(keys)
   let all = Pairs(keys = keys, ids = ids)
-  if (n <= always_inserted or near(keys = keys)) and all.insert() { return }
-  let spare = Pairs(keys = room[0..n], ids = room_ids[0..n])
-  if n <= few { all.rank(spare) return }
-  var left = deciding(keys = keys)
-  if n <= few_beside_bits + popcount(left) { all.rank(spare) return }
-  var away = false
-  while left != 0 bound bits(u64) / digit_bits {
-    let first = tzcnt(left) & (bits(u64) - 1)
-    left = left & ~((buckets - 1) << first)
-    if away { spare.scatter(to = all, first = first) } else { all.scatter(to = spare, first = first) }
-    away = not away
+  if n <= always_inserted {
+    if all.insert() { return }
+  } else if let falls = near(keys = keys) {
+    if falls == 0 or all.insert() { return }
   }
-  if away { spare.copy(all) }
+  if n <= few { all.together() return }
+  let spare = Pairs(keys = room[0..n], ids = room_ids[0..n])
+  var left = deciding(keys = keys)
+  let firsts = stack([u64 in 0..bits(u64); most_digits])
+  var digits: u64 in 0..=most_digits = 0
+  while left != 0 and digits < most_digits bound most_digits {
+    let first = (bits(u64) - 1 - lzcnt(left | (buckets - 1))) - (digit_bits - 1)
+    firsts[digits] = first
+    digits += 1
+    left = left & ((1 << first) - 1)
+  }
+  let enough: u64 = if n <= many then 2 else 3
+  if digits > enough and not alike(keys = keys, first = firsts[enough - 1]) {
+    all.by_digits(spare = spare, firsts = firsts[0..enough])
+    if let falls = near(keys = keys) { if falls == 0 or all.insert() { return } }
+  }
+  all.by_digits(spare = spare, firsts = firsts[0..digits])
 }
 
 // Each key comes with its id, in order, and those of one key as they came. That leaves no key out: no id comes twice.
-// Where [alike], keys differ in two groups of three bits only, so that radix sort takes those that rank sort would
-// take otherwise.
-property(keys: [u64], alike: bool) {
-  let n = min(length(keys), tried_keys)
-  let mask = if alike then (7u64 << 40) | 7 else greatest(u64)
+property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..5) {
   let sorted = stack([u64; tried_keys])
-  let ids = stack([u32; tried_keys + 1])
-  let room = stack([u64; tried_keys])
-  let room_ids = stack([u32; tried_keys])
+  let ids = stack([u32; tried_keys])
   for i in 0..n {
-    sorted[i] = keys[i] & mask
+    sorted[i] = tried_key(seed = seed, i = i, kind = kind)
     ids[i] = i
   }
-  var refused = false
-  sort_by_key(keys = sorted[0..n], ids = ids[0..n + 1], room = room, room_ids = room_ids) else { refused = true }
-  refused
-  refused = false
-  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room[0..0], room_ids = room_ids) else { refused = true }
-  refused == (n > 0)
-  refused = false
-  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids[0..0]) else { refused = true }
-  refused == (n > 0)
-  for i in 0..n { sorted[i] == keys[i] & mask and ids[i] == i }
-  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids)
-  for i in 0..n {
-    let key = keys[ids[i]] else { return false }
-    sorted[i] == key & mask
-  }
+  let room = stack([u64; tried_keys])
+  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = stack([u32; tried_keys]))
+  for i in 0..n { ids[i] < n and sorted[i] == tried_key(seed = seed, i = ids[i], kind = kind) }
   for i in 1..n { sorted[i - 1] < sorted[i] or (sorted[i - 1] == sorted[i] and ids[i - 1] < ids[i]) }
 }
 
-// Insertion sort begins with these, since few of them descend, and has to give up.
 example {
-  let keys = stack([u64; tried_keys])
-  for i in 0..tried_keys { keys[i] = i % 8 }
-  property(keys = keys, alike = false)
+  let keys = stack([u64; 2])
+  keys[0] = 1
+  let ids = stack([u32; 3])
+  let room = stack([u64; 2])
+  let room_ids = stack([u32; 2])
+  var refused = false
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids) else { refused = true }
+  refused
+  refused = false
+  sort_by_key(keys = keys, ids = ids[0..2], room = room[0..1], room_ids = room_ids) else { refused = true }
+  refused
+  refused = false
+  sort_by_key(keys = keys, ids = ids[0..2], room = room, room_ids = room_ids[0..1]) else { refused = true }
+  refused and keys[0] == 1
+}
+
+workload thousand(seed: u64) {
+  let keys = stack([u64; 1000])
+  let ids = stack([u32; 1000])
+  draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
+  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+}
+workload of_16_bits(seed: u64) {
+  let keys = stack([u64; 1000])
+  let ids = stack([u32; 1000])
+  draw_pairs(seed = seed, width = 16, keys = keys, ids = ids)
+  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+}
+workload of_24_bits(seed: u64) {
+  let keys = stack([u64; 1000])
+  let ids = stack([u32; 1000])
+  draw_pairs(seed = seed, width = 24, keys = keys, ids = ids)
+  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+}
+workload hundred(seed: u64) {
+  let keys = stack([u64; 100])
+  let ids = stack([u32; 100])
+  draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
+  sort_by_key(keys = keys, ids = ids, room = stack([u64; 100]), room_ids = stack([u32; 100]))
+}
+workload thirty(seed: u64) {
+  let keys = stack([u64; 30])
+  let ids = stack([u32; 30])
+  draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
+  sort_by_key(keys = keys, ids = ids, room = stack([u64; 30]), room_ids = stack([u32; 30]))
+}
+workload nearly(seed: u64) {
+  let keys = stack([u64; 1000])
+  let ids = stack([u32; 1000])
+  draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
+  for i in 0..1000 { keys[i] = (u64(i) << 48) | (keys[i] >> 16) }
+  for k in 0..20 {
+    let at = keys[k] % 999
+    let one = keys[at]
+    keys[at] = keys[at + 1]
+    keys[at + 1] = one
+  }
+  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
+}
+workload low_bits(seed: u64) {
+  let keys = stack([u64; 1000])
+  let ids = stack([u32; 1000])
+  draw_pairs(seed = seed, width = 64, keys = keys, ids = ids)
+  // Few of the highest bits differ, and much below them: the look at the highest digits is for nothing.
+  for i in 0..1000 { keys[i] = if keys[i] % 64 == 0 then keys[i] else keys[i] >> 32 }
+  sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
 }
 
 fn copy(from: Pairs, to: Pairs) where length(to.keys) == length(from.keys) {
-  for i in 0..length(from.keys) {
-    to.keys[i] = from.keys[i]
-    to.ids[i] = from.ids[i]
-  }
+  Views.copy_items(to = to.keys, from = from.keys)
+  Views.copy_items(to = to.ids, from = from.ids)
 }
 
-// Returns whether at most one of [nearly] adjacent pairs descends. In random input without ties, half descend.
-fn near(keys: [u64]) -> bool {
+// Whether many of [keys] are the same from the bit [first] on and differ below it, as far as pairs of them tell that lie
+// half of all apart: with c such pairs, a key has some c / 2 places to go behind a sort from [first] on.
+fn alike(keys: [u64], first: u64 in 0..bits(u64)) -> bool {
+  let half = length(keys) / 2
+  let one = keys[0..half]
+  let other = keys[half..half * 2]
+  let high = ~((u64(1) << first) - 1)
+  var same: u64 = 0
+  for i in 0..half {
+    let differ = one[i] ^ other[i]
+    same += (if differ & high == 0 then 1 else 0) & (if differ != 0 then 1 else 0)
+  }
+  return same > most_alike
+}
+
+// Sorts [all] by the digits that begin at the bits [firsts], the highest first, with the lowest one before all others.
+fn by_digits(all: Pairs, spare: Pairs, firsts: [u64 in 0..bits(u64)]) where length(spare.keys) == length(all.keys) {
+  let count = length(firsts)
+  for k in 0..count {
+    let first = firsts[count - 1 - k]
+    if k % 2 == 0 { all.scatter(to = spare, first = first) } else { spare.scatter(to = all, first = first) }
+  }
+  if count % 2 == 1 { spare.copy(all) }
+}
+
+// Returns how many adjacent pairs descend, or `none` if that is more than one of [nearly]. In random input without ties,
+// half descend.
+fn near(keys: [u64]) -> u64? {
   let n = length(keys)
   var down: u64 = 0
   for block in 0..n / part_keys + 1 {
     let part = keys[block * part_keys..min(block * part_keys + part_keys + 1, n)] else { break }
     // The key after a part is in it too. That it has no more, its length alone does not say to the price model.
     for i in 1..min(length(part), part_keys + 1) { down += (if part[i] < part[i - 1] then 1 else 0) }
-    if down > n / nearly { return false }
+    if down > n / nearly { return none }
+  }
+  return down
+}
+
+property(keys: [u64]) {
+  let falls = count(for i in 1..length(keys) where keys[i] < keys[i - 1])
+  let told = near(keys = keys) else { return falls > length(keys) / nearly }
+  told == falls and falls <= length(keys) / nearly
+}
+
+// Insertion sort, which gives up after the key with which the keys moved more than [places_each] places on average, so
+// that a call stays linear. Equal keys never pass one another, so whatever goes on from there keeps them in order too.
+fn insert(all: Pairs) -> bool {
+  let keys = all.keys
+  let n = length(keys)
+  var gone: u64 = 0
+  var last = keys[0] else { return true }  // the key before the next one
+  for i in 1..n {
+    let key = keys[i]
+    if key >= last {
+      last = key
+      continue
+    }
+    wrap(gone += all.sink(i))
+    if gone > n * places_each { return false }
   }
   return true
 }
 
-identity(keys: [u64]) {
-  near(keys = keys) == (count(for i in 1..length(keys) where keys[i] < keys[i - 1]) <= length(keys) / nearly)
-}
-
-// Insertion sort bounded to [steps_each] * n steps (each step places a key or shifts one right) so a call stays linear.
-// Stopping early writes the held key back into its free slot, preserving ties for the fallback stable sort.
-fn insert(all: Pairs) -> bool {
+// Moves the key [i] down behind the last one before it that is not greater, and returns how many places that are.
+fn sink(all: Pairs, i: u64) -> u64 where i < length(all.keys) {
   let keys = all.keys
   let ids = all.ids
-  let n = length(keys)
-  if n == 0 { return true }
-  var i: u64 = 0     // the key being placed
-  var free: u64 = 0  // the free slot, where it goes unless the key to its left is greater
-  var key = keys[0]
-  var id = ids[0]
-  for _ in 0..n * steps_each {
-    if free > 0 {
-      let left = keys[free - 1] else { return false }
-      if left > key {
-        keys[free] = left else { return false }
-        ids[free] = ids[free - 1]
-        free -= 1
-        continue
-      }
-    }
-    keys[free] = key else { return false }
-    ids[free] = id
-    i += 1
-    if i >= n { return true }
-    key = keys[i]
-    id = ids[i]
-    free = i
+  let key = keys[i]
+  let id = ids[i]
+  var free: u64 = i  // the free slot, where it goes unless the key to its left is greater
+  for _ in 0..i {
+    let left = keys[free - 1] else { break }
+    if left <= key { break }
+    keys[free] = left else { break }
+    ids[free] = ids[free - 1]
+    free -= 1
   }
-  keys[free] = key else { return false }
+  keys[free] = key else { return 0 }
   ids[free] = id
-  return false
+  return wrap(i - free)
 }
 
-// Rank sort: each key's rank is the count of keys before it (equal keys earlier in input count as smaller).
-// Compares every pair without branching on key values, avoiding mispredictions on random input.
-fn rank(all: Pairs, scratch: Pairs) where length(all.keys) == length(scratch.keys) and length(all.keys) <= most_ranked {
-  let keys = all.keys
-  let places = stack([u32; most_ranked])
-  for i in 0..length(keys) {
-    let key = keys[i]
-    var later: u32 = 0
-    for j in 0..i {
-      let less = if key < keys[j] then 1u32 else 0
-      wrap(places[j] += less)
-      later += less
-    }
-    places[i] = i - later
+struct Keyed { key: u64 id: u32 }
+
+// Sorts few keys and their ids as one.
+fn together(all: Pairs) where length(all.keys) <= few {
+  let n = length(all.keys)
+  let own = stack([Keyed; n])
+  for i in 0..n { own[i] = Keyed(key = all.keys[i], id = all.ids[i]) }
+  sort(items = own, room = stack([Keyed; n]), less = (a, b) { a.key < b.key })
+  for i in 0..n {
+    all.keys[i] = own[i].key
+    all.ids[i] = own[i].id
   }
-  for i in 0..length(keys) {
-    let place = places[i]
-    scratch.keys[place] = keys[i] else { return }
-    scratch.ids[place] = all.ids[i]
-  }
-  scratch.copy(all)
 }
 
 // Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a
@@ -431,10 +846,11 @@ fn scatter(from: Pairs, to: Pairs, first: u64 in 0..bits(u64)) {
     wrap(sum += count)
   }
   for i in 0..length(from.keys) {
-    let d = digit(key = from.keys[i], first = first)
+    let key = from.keys[i]
+    let d = digit(key = key, first = first)
     let at = starts[d]
     starts[d] = wrap(at + 1)
-    to.keys[at] = from.keys[i] else { return }
+    to.keys[at] = key else { return }
     to.ids[at] = from.ids[i]
   }
 }

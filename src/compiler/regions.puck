@@ -221,7 +221,8 @@ positional fn size(c: &Edited.Code, region: u32) -> u32 {
 // ---- Choices
 
 // The most steps that both sides of a branch have together where it becomes choices. Only one result may differ between
-// them: with two, as in the halves of a binary search, each turn of a loop waits for the one before.
+// them: with two, as in the halves of a binary search, each turn of a loop waits for the one before. But two values that
+// change places, as in the first step of a sort, are two choices: a jump around three moves would save nothing.
 const most_chosen: u32 = 5
 
 /// Turns a branch whose sides only work out a few numbers into those steps and a [Pir.Op.select] for each result:
@@ -327,7 +328,20 @@ positional fn chosen(c: &Edited.Code, at: u32) -> bool {
         step.other,
         k,
       )))
-  return wrap(first + second) <= most_chosen and differ <= 1
+  return wrap(first + second) <= most_chosen and (differ <= 1 or (differ == 2 and trade_places(&c, at)))
+}
+
+// Whether two results of the branch [at] are the same two values on both sides, the one in the place of the other.
+positional fn trade_places(c: &Edited.Code, at: u32) -> bool {
+  let step = c.step(at)
+  let n = c.give_count(at)
+  let k = first(for i in 0..n where c.now(c.end_read(step.region, i)) != c.now(c.end_read(step.other, i)) { i }) else n
+  for j in k..n {
+    if c.now(c.end_read(step.region, j)) == c.now(c.end_read(step.other, j)) or j == k { continue }
+    return c.now(c.end_read(step.region, j)) == c.now(c.end_read(step.other, k))
+        and c.now(c.end_read(step.other, j)) == c.now(c.end_read(step.region, k))
+  }
+  return false
 }
 
 // What the steps of the side [region] cost, or `none` where one of them cannot always run.

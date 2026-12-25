@@ -613,13 +613,13 @@ positional fn fill(d: &Desk, p: Program, to: &Held, first: u32) -> bool {
   Workspace.give_others(&m, &l, &s, files.used(), count)
   s.asked = .names
   if let own = &document(&d, first)[0] { s.first = module_in(own.file) }
-  s.watch = Watches.Watch(call = u64(address(is_wanted)), given = u64(address(d)))
+  s.wanted = Watches.Watch(call = u64(address(is_wanted)), given = u64(address(d)))
   d.is_ended = false
-  if not Shelves.check(&m, &s, d.out) or s.watch.is_over {
-    d.is_ended = s.watch.is_over
+  if not Shelves.check(&m, &s, d.out) or s.wanted.is_over {
+    d.is_ended = s.wanted.is_over
     return false
   }
-  s.watch = Watches.Watch()
+  s.wanted = Watches.Watch()
   if not s.check_comments() { return false }
   s.settle_texts()
   // The memory of the shell goes back now, and the session stays.
@@ -884,10 +884,10 @@ positional fn walk(d: &Desk, s: &Sessions.Session, source: u32, file: u64, only:
   s.messages = Lists.List(memory = [])
   let links = s.links
   d.doing = .looking
-  s.watch = Watches.Watch(call = u64(address(is_wanted)), given = u64(address(d)))
+  s.wanted = Watches.Watch(call = u64(address(is_wanted)), given = u64(address(d)))
   let found = stack(Lists.List(Sessions.Look))
   let is_done = s.look_at(source, file, .names | .tests | .worths, only, &found)
-  s.watch = Watches.Watch()
+  s.wanted = Watches.Watch()
   if is_done {
     clear_facts(&d, &to)
     use(&d, file)

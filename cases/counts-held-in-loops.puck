@@ -1,0 +1,118 @@
+/// Places in memory that each turn of a loop reads and writes. Where nothing else in the loop can be the same bytes,
+/// the machine code has them in a register, and writes them once behind the loop: also where a turn leaves early, and
+/// where only one way of a turn writes. Where another address may be the same, it asks first, and the elements that a
+/// turn reads and writes can be the place itself.
+module CountsHeldInLoops
+import Lists
+
+struct Told { sum: u64 = 0 count: u32 = 0 last: u32 = 0 }
+
+fn tell(to: &Told, all: [u32]) {
+  for x in all {
+    wrap(to.sum += x)
+    if x & 3 == 0 { wrap(to.count += 1) }
+    to.last = x
+  }
+}
+
+// A turn can leave, and what it wrote before that stays.
+fn tell_until(to: &Told, all: [u32], end: u32) {
+  for x in all {
+    wrap(to.count += 1)
+    if x == end { break }
+    wrap(to.sum += x)
+  }
+}
+
+// The sum lies in the row that it is the sum of.
+fn gather(row: &[u64], at: u64) {
+  for k in 0..length(row) { row[at] = wrap(row[at] + row[k]) else { return } }
+}
+
+fn take_all(from: &Lists.List(u32)) -> u64 {
+  var sum: u64 = 0
+  while from.count > 0 bound 1000 { sum = wrap(sum + (from.pop() else 0)) }
+  return sum
+}
+
+fn take(from: &Lists.List(u32), most: u32 in 0..=300) -> u64 {
+  var sum: u64 = 0
+  for _ in 0..most { sum = wrap(sum + (from.pop() else 0)) }
+  return sum
+}
+
+property(size: u32 in 0..=200, end: u32 in 0..=250, first: u64 in 0..1 << 40) {
+  let row = stack([u32; 200])
+  for k in 0..200 { row[k] = k }
+  let all = row[0..size]
+  let told = stack(Told(sum = first, count = 7, last = 5))
+  tell(to = &told, all = all)
+  let whole = u64(size) * (sat(size - 1)) / 2
+  told.sum == first + whole
+  told.count == 7 + (size + 3) / 4
+  told.last == (if size == 0 then 5 else size - 1)
+
+  let until = stack(Told(sum = first, count = 7))
+  tell_until(to = &until, all = all, end = end)
+  let seen = min(size, end)
+  until.sum == first + u64(seen) * (sat(seen - 1)) / 2
+  until.count == 7 + (if end < size then end + 1 else size)
+}
+
+// Each turn adds what is there by then: from its own turn on the sum has itself twice.
+property(at: u64 in 0..40, size: u64 in 0..=40) {
+  let row = stack([u64; 40])
+  let same = stack([u64; 40])
+  for k in 0..40 {
+    row[k] = k + 1
+    same[k] = k + 1
+  }
+  gather(row = &row[0..size], at = at)
+  if at < size {
+    var sum = at + 1
+    for k in 0..size { sum = wrap(sum + (if k == at then sum else k + 1)) }
+    same[at] = sum
+  }
+  for k in 0..40 { row[k] == same[k] }
+}
+
+property(size: u32 in 0..=200, most: u32 in 0..=300) {
+  let list = stack(Lists.List(memory = stack([u32; 200])))
+  for k in 0..size { let _ = list.push(k + 1) }
+  let taken = min(size, most)
+  let left = size - taken
+  take(from = &list, most = most) == u64(size) * (size + 1) / 2 - u64(left) * (left + 1) / 2
+  list.count == left
+  take_all(from = &list) == u64(left) * (left + 1) / 2
+  list.count == 0
+}
+
+// A `while` whose turns are few enough goes without the question for its `bound` in each: the last turn that it allows is
+// one of them.
+fn sum_up_to(v: [u32], to: u32) -> u64 {
+  let end = min(to, u32(min(length(v), 1 << 30)))
+  var sum: u64 = 0
+  var i: u32 = 0
+  while i < end bound 200 {
+    sum = wrap(sum + v[i])
+    i += 1
+  }
+  return sum
+}
+
+fn sum_down_from(v: [u32], from: u32) -> u64 {
+  var sum: u64 = 0
+  var i = min(from, u32(min(length(v), 1 << 30)))
+  while i > 0 bound 200 {
+    i -= 1
+    sum = wrap(sum + v[i])
+  }
+  return sum
+}
+
+property(size: u32 in 0..=200) {
+  let row = stack([u32; 200])
+  for k in 0..200 { row[k] = k + 1 }
+  sum_up_to(v = row, to = size) == u64(size) * (size + 1) / 2
+  sum_down_from(v = row, from = size) == u64(size) * (size + 1) / 2
+}

@@ -171,6 +171,16 @@ export struct Shelf { call: u64 = 0 given: u64 = 0 }
 
 foreign puck { fn offer_nth(given: ptr, part: u32, nth: u32) -> u32 }
 
+/// Where the check of a module or interface stands: it begins, it goes on to the lines with `=>` and is through with
+/// them, and it ends. One that was kept has none of these.
+export enum Moment: u32 { begins = 0 lines = 1 settled = 2 ends = 3 }
+
+/// Whom to tell of each [Moment]: the address of a `fn(given: ptr, part: u32, moment: u32) -> u32` whose result says
+/// nothing, or 0 for nobody, and what it gets as `given`.
+export struct Watch { call: u64 = 0 given: u64 = 0 }
+
+foreign puck { fn tell_moment(given: ptr, part: u32, moment: u32) -> u32 }
+
 /// A program that is read and checked. It is large and stays where it is while it is open.
 export struct Session {
   arena: Arenas.Arena
@@ -186,9 +196,10 @@ export struct Session {
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   shelf: Shelf                          /// Who has more for [offer] while it checks.
-  watch: Watches.Watch                  /// Whom to ask whether the check goes on.
+  wanted: Watches.Watch                 /// Whom to ask whether the check goes on.
   first: [u8]                           /// The module that somebody waits for: it is checked as soon as it can be.
   tries: Grammar.Span                   /// The bytes of the only blocks that [test] tries, or an empty span for all.
+  watch: Watch                          /// Who measures how long that takes.
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
   lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
@@ -1014,7 +1025,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       s.draft.move(&c.draft.code.arena)
       s.scratch.move(&c.scratch)
     }
-    c.watch = s.watch
+    c.watch = s.wanted
     c.only = s.walks
     let is_done = Checker.check(
       of = &made,
@@ -1037,8 +1048,8 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       s.draft.lacks = false
       s.scratch.lacks = false
     }
-    s.watch.is_over = c.watch.is_over
-    if not is_done or s.watch.is_over {
+    s.wanted.is_over = c.watch.is_over
+    if not is_done or s.wanted.is_over {
       close_at(place)
       return 0
     }
@@ -1717,7 +1728,13 @@ positional fn asked_of(s: &Session, sort: Sort) -> Checker.Asked {
 }
 
 // Does [check_one] if whoever waits for it still does.
-positional fn check_next(s: &Session, at: u32) -> bool { return Watches.goes_on(&s.watch) and s.check_one(at) }
+positional fn check_next(s: &Session, at: u32) -> bool { return Watches.goes_on(&s.wanted) and s.check_one(at) }
+
+// Tells the [Watch] that the check of the part at [at] is at [moment].
+positional fn pass(s: &Session, at: u32, moment: Moment) {
+  if s.watch.call == 0 { return }
+  let _ = tell_moment(at = ptr(s.watch.call), given = ptr(s.watch.given), part = at, moment = u32(moment))
+}
 
 // Checks the module or interface at [at], whose imports are checked.
 positional fn check_one(s: &Session, at: u32) -> bool {
@@ -1742,6 +1759,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if place != 0 and s.proves and not s.prove(at, place) { return false }
   var is_done = true
   if place == 0 {
+    s.pass(at, .begins)
     let checked = s.ask(at, asked_of(&s, one.sort))
     wrap(s.anew += 1)
     if checked == 0 { return false }
@@ -1760,6 +1778,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     if is_done and one.sort == .module and not s.look_at_tests(at, checked) { return false }
     let settles = is_done and not cut and not one.is_broken
     place = s.taken(at, checked, is_done, settles, s.keeps, s.proofs_before(at), false) else { return false }
+    s.pass(at, .ends)
     if place == 0 { return true }
   }
   one.made = place
@@ -1864,10 +1883,12 @@ positional fn taken(
     if not is_aside and Settled.is_needed(&c) {
       // What [finish] has room for at most, which is all of the proofs or none.
       let most = if made.arena.ranges <= 1 then sat(made.arena.most - made.arena.used) else 0
+      s.pass(at, .lines)
       let is_held = s.settle_lines(at, &c, &made.module, before, most) else {
         close_made(place)
         return none
       }
+      s.pass(at, .settled)
       made.lines = if is_held then .hold else .fail
     }
   }
@@ -2344,7 +2365,7 @@ positional fn number(
 /// so that [accept] can say what they run before their modules are checked.
 export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() } }
 
-/// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.watch]
+/// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.wanted]
 /// ended it. Then only what was checked by then is there, for [lasting].
 export fn check(s: &Session) -> bool {
   s.list()
@@ -2820,7 +2841,7 @@ export struct Look { part: u32 made: u64 = 0 own: u64 = 0 }
 /// [Session.messages] then. One that [s] does not have is passed over.
 ///
 /// With [only] just the blocks of the items in these bytes are walked. Returns `false` if the system gives no memory or
-/// [Session.watch] ended it. In any case the caller gives [to] to [forget], which also takes the messages back.
+/// [Session.wanted] ended it. In any case the caller gives [to] to [forget], which also takes the messages back.
 export positional fn look_at(
   s: &Session,
   source: u32,
