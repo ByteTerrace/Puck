@@ -1,0 +1,42 @@
+/// A test of one bit whose answer is compared once more, beside another reader of the same bit. The bit goes into both
+/// readers by its number, and where the test then goes into what asks about its answer, it has to stay a test of that
+/// bit: it became a comparison of the number with the bit's number once.
+module ComparedBits
+
+export struct Own { x: u64 y: u64 n: u32 }
+
+/// In a loop, the answer compared with `false`.
+export fn marked(from: [Own]) -> u64 {
+  var all: u64 = 0
+  for own in from {
+    let bit = 1u64 << (own.n & 63)
+    let e: u64 = if (own.x & bit != 0) == false then 3 else 5
+    all = wrap(all * 7 + ((own.y | bit) ^ e))
+  }
+  return all
+}
+
+fn is_set(x: u64, bit: u64) -> bool { return x & bit != 0 }
+
+/// The same through a function that gives the answer, and with the bit taken away from the other number.
+export fn cleared(from: [Own]) -> u64 {
+  var all: u64 = 0
+  for own in from {
+    let bit = 1u64 << (own.n & 63)
+    let e: u64 = if is_set(x = own.x, bit = bit) == false then 3 else 5
+    all = wrap(all * 7 + ((own.y & ~bit) ^ e))
+  }
+  return all
+}
+
+property(x: u64, y: u64, n: u32) {
+  let by = n % 64
+  let e: u64 = if x / (1u64 << by) % 2 == 0 then 3 else 5
+  marked(from = stack([Own(x = x, y = y, n = n)])) == (y | (1u64 << by)) ^ e
+  cleared(from = stack([Own(x = x, y = y, n = n)])) == (y & ~(1u64 << by)) ^ e
+}
+
+example {
+  marked(from = stack([Own(x = 0, y = 0, n = 1)])) == 1
+  cleared(from = stack([Own(x = 2, y = 3, n = 1)])) == 4
+}

@@ -309,6 +309,8 @@ positional fn ask_itself(r: &Revisions.Revision, i: u32) {
       for k in 2..o.uses bound 8 { r.put(r.use(o, k)) }
       if o.code == .select { made.from = own.kind } else { made.kind = own.kind }
       made.op = if o.op == .unequal then own.op else own.op.opposite()
+      // How the comparison asks goes with it: one that tests bits, or one bit by its number, is no comparison of the two.
+      made.traits = made.traits | (own.traits & (.tests | .bit))
     } else {
       return
     }
@@ -903,7 +905,8 @@ positional fn change(r: &Revisions.Revision, h: &Handed, i: u32, found: Found) -
   return true
 }
 
-// Whether `x`, which operation `i` reads, or what that is made of, may come from the last turn of a loop.
+// Whether `x`, which operation `i` reads, or what that is made of, may come from the last turn of a loop. It asks for the
+// time that such a value would take ([is_early]): what a program gives is the same without it.
 positional fn may_turn(r: &Revisions.Revision, i: u32, x: Operations.Operand) -> bool {
   if is_copied(&r, x) { return true }
   let at = giver(&r, i, x) else { return false }
