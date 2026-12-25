@@ -608,6 +608,7 @@ positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
     step.number = s.whole(step.number, 0, greatest(i64))
     let _ = s.marks(&step, " ends", .ends)
   }
+  let _ = s.marks(&step, " quiet", .quiet)
   let counters: u32 = if is_indexed then 1 else 0
   let rest = params.after(counters)
   if s.has(" carry(", params.count > counters) {

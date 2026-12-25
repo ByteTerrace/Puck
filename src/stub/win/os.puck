@@ -1158,7 +1158,7 @@ const stack_pointer_at: u64 = 152
 const instruction_pointer_at: u64 = 248
 // Exception codes (winnt.h).
 enum Exception: u32 {
-  access_violation = 0xC0000005 in_page_error = 0xC0000006 illegal_instruction = 0xC000001D
+  access_violation = 0xC0000005 in_page_error = 0xC0000006 illegal_instruction = 0xC000001D guard_page = 0x80000001
   integer_divide_by_zero = 0xC0000094 integer_overflow = 0xC0000095 privileged_instruction = 0xC0000096
 }
 
@@ -1174,11 +1174,15 @@ foreign win64 {
     fault.thread = thread_id()
     fault.instruction = load(ptr, record + 16)
     fault.cause = match exception {
-      access_violation, in_page_error { .memory }
+      access_violation, in_page_error, guard_page { .memory }
       integer_divide_by_zero, integer_overflow { .division }
       illegal_instruction, privileged_instruction { .instruction }
     }
-    if fault.cause == .memory { fault.address = load(ptr, record + 40) }       // ExceptionInformation[1]
+    if fault.cause == .memory {
+      // ExceptionInformation: 1 for a write, and the address.
+      fault.writes = load(u64, record + 32) == 1
+      fault.address = load(ptr, record + 40)
+    }
     if fault.raised(stack = registers + stack_pointer_at, next = registers + instruction_pointer_at) {
       return -1
     }
@@ -1290,6 +1294,21 @@ fn watch_quit(event: ptr) -> u32 {
   if WaitForSingleObject(handle = event, milliseconds = 0xFFFFFFFF) == 0 { raise_quit() }
   return 0
 }
+
+/// How many bytes below a stack of our own have to be usable for a fault on it to be heard: Windows puts what it says
+/// of the fault there, and the handler runs behind that.
+export const heard_below: u64 = 65536
+
+/// Has the first access to the page at [at] be a fault that leaves the page usable for what [heard_below] says. Returns
+/// `false` on failure.
+export fn guard_page(at: ptr) -> bool {
+  // PAGE_READWRITE | PAGE_GUARD
+  return VirtualProtect(address = at, size = 4096, protect = 0x104, previous = stack(8)) != 0
+}
+
+/// Has the handlers of this thread run on a stack of their own, which Windows gives nobody: they run on that of the
+/// fault ([heard_below]).
+export fn hear_on(at: ptr, bytes: u64) -> bool { return true }
 
 /// Installs the handler that hears faults (once per process). Returns `false` if Windows does not take it.
 export fn hear_faults() -> bool {

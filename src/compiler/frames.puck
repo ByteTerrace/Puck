@@ -1,57 +1,111 @@
-/// Finds the part of a function that needs its frame, so that the ways around it pay for none (shrink wrapping: Chow,
+/// Finds the parts of a function that need its frame, so that the ways around them pay for none (shrink wrapping: Chow,
 /// Minimizing Register Usage Penalty at Procedure Calls, 1988).
 ///
 ///     frames.open(count, &supply)
-///     ... goes, falls, needs, begins and the rest, by operation
-///     if frames.find() { ... frames.first, frames.is_inside(i) ... }
+///     ... frames.all[i] = Frames.Operation(...) for each operation ...
+///     if frames.find(&supply) { ... frames.part_at(i) ... }
 ///
-/// The part begins at the last operation that every way to one with a need passes, and in no turn of a loop that began
-/// before it. So the frame is made once at most. All that is reached through that operation alone belongs to the part.
-/// The frame is given back at a return in it, where the last need is behind on the way to what others reach too, or on
-/// a jump there.
+/// A part begins at an operation, in no turn of a loop that began before it, and has all that is only reached through
+/// that. So its frame is made in one place, and once at most. It is given back at a return in the part, where the last
+/// need is behind on the way to what others reach too, or on a jump there.
+///
+/// Blocks that need the frame can have one part together, which begins where every way to them passes (their nearest
+/// common dominator), or more than one, so that a way without a need makes none. What each choice costs is estimated
+/// from how often its ways run, and the least is taken. A frame that somebody pays who needs none weighs more than one
+/// beside a call. But no way makes several frames that take more together than the one: nobody knows how often each way
+/// runs, and behind tests that mostly hold two frames took 10 to 30 % more than one.
 module Frames
 import Arenas
+import Lists
 import Supplies
+import Unwinding
 
 /// In place of the number of an operation: there is none.
 export const nowhere: u32 = greatest(u32)
 
+/// The most parts of a function.
+export const most_parts: u32 = Unwinding.most_parts
+
+/// What an operation needs, as a set: it calls,
+export const calls: u64 = 1
+/// it reads or writes memory of the frame,
+export const memory: u64 = 2
+/// it works with a buffer there, whose bytes others find again,
+export const buffer: u64 = 4
+/// and from this bit on each register that the function has to save, or each value that would take one.
+export const first_kept: u64 = 8
+
+/// An [Operation.share] of all runs, and one that nobody counted.
+export const always: u32 = 1 << 31
+export const unknown: u32 = greatest(u32)
+
 /// An operation, as far as the ways through a function go.
 export struct Operation {
+  needs: u64 = 0
   goes: u32 = nowhere  /// The one that it can jump to, or [nowhere],
+  share: u32 = unknown  /// how often it does,
   falls: bool = false  /// whether the next one can come behind it,
-  needs: bool = false  /// whether it needs the frame,
-  begins: bool = false  /// whether the frame may be made in front of it,
   is_label: bool = false  /// whether others may jump to it,
-  returns: bool = false  /// and whether it returns.
+  returns: bool = false  /// whether it returns,
+  is_seldom: bool = false  /// whether what stands from here on seldom runs,
+  /// and whether something lies in the frame or a saved register when it is reached. No part begins there.
+  is_held: bool = false
 }
+
+/// Operations that run one after another.
+export struct Block {
+  first: u32 = 0
+  last: u32 = 0
+  goes: u32 = nowhere  // The blocks behind it,
+  falls: u32 = nowhere
+  order: u32 = nowhere  // its place among those that some way leads to, each before those behind it but for loops,
+  above: u32 = nowhere  // and the one that every way to it passes last (its immediate dominator).
+  child: u32 = nowhere  // The first of those that have this one there, and the next one beside this.
+  beside: u32 = nowhere
+  ends: bool = false   // Whether a return is on some way from here.
+  in_loop: bool = false  // Whether it lies in a loop that begins in another block.
+  splits: bool = false  // Whether the blocks below have parts of their own.
+  own: u64 = 0         // What its operations need, and what those below do too.
+  below: u64 = 0
+  often: u64 = 0       // How often it runs, in parts of [whole] of the runs of the function,
+  spared: u64 = 0      // and how many of these come to a return without a need.
+  cost: u64 = 0
+  most: u64 = 0        // The instructions for frames on the way that has the most of them,
+  way: u64 = 0         // and the same from here on, while a block above is decided.
+  parts: u32 = 0
+}
+const whole: u64 = 1 << 20
+const no_way: u64 = 1 << 60
 
 /// The operations of a function in the order of its code, and what [find] says of them.
 export struct Ways {
   all: &[Operation]
-  reached: &[bool]     /// By operation whether it can run.
-  ahead: &[bool]       // Whether it needs the frame, or one that may come behind it.
-  around: &[bool]      /// Whether a way comes to it that has no frame,
-  done: &[bool]        /// or the frame is given back before it, though each way came through the part.
-  first: u32           /// Where the part begins, if there is one.
+  reached: &[bool]     /// By operation whether it can run,
+  part: &[u8]          /// the part to which it belongs, from 1, or 0 for one around them,
+  done: &[bool]        /// and whether the frame is given back before it, though it belongs to one.
+  heads: [u32; most_parts + 1]     /// By part where it begins.
+  parts: u32 in 0..=most_parts
+  // By operation its block.
+  block_of: &[u32]
+  blocks: Lists.List(Block)
+  order: Lists.List(u32)
 }
 
 /// Begins with [count] operations of which nothing is known. Returns `false` if [supply] is short.
 export positional fn open(w: &Ways, count: u32, supply: &Supplies.Supply) -> bool {
   w.all = supply.zeros(count)
   w.reached = supply.zeros(count)
-  w.ahead = supply.zeros(count)
-  w.around = supply.zeros(count)
+  w.part = supply.zeros(count)
   w.done = supply.zeros(count)
-  w.first = nowhere
+  w.block_of = supply.zeros(count)
   return not supply.short
 }
 
 /// Operation [i], or one that does nothing.
 export positional fn at(w: &Ways, i: u32) -> Operation { return w.all[i] else Operation() }
 
-/// Puts into [to] all that may come behind what is in it, but for the operation [except] and what only that leads to.
-export positional fn spread(w: &Ways, to: &[bool], except: u32) {
+/// Puts into [to] all that may come behind what is in it.
+export positional fn spread(w: &Ways, to: &[bool]) {
   let count = length(to)
   var again = true
   while again bound nowhere {
@@ -60,92 +114,433 @@ export positional fn spread(w: &Ways, to: &[bool], except: u32) {
       if not to[i] { continue }
       let own = w.at(i)
       let next = u64(i) + 1
-      if own.falls and next < count and next != except { to[next] = true }
-      if own.goes >= count or own.goes == except or to[own.goes] { continue }
+      if own.falls and next < count { to[next] = true }
+      if own.goes >= count or to[own.goes] { continue }
       to[own.goes] = true
       if own.goes <= i { again = true }
     }
   }
 }
 
-/// Whether the operation [i] runs with the frame, once [find] found the part.
-export positional fn is_inside(w: &Ways, i: u32) -> bool {
-  return (w.reached[i] else false) and not (w.around[i] else true) and not (w.done[i] else true)
+/// The part whose frame stands where operation [i] runs, once [find] found some, or 0.
+export positional fn stands_at(w: &Ways, i: u32) -> u32 {
+  return if (w.done[i] else true) then 0 else u32(w.part[i] else 0)
 }
 
-// Marks what still leads to a need.
-positional fn look_ahead(w: &Ways) {
-  let ahead = w.ahead
-  let count = length(ahead)
+/// The part to which operation [i] belongs, with or without its frame, or 0.
+export positional fn part_at(w: &Ways, i: u32) -> u32 { return w.part[i] else 0 }
+
+/// The part that begins at operation [i], or 0.
+export positional fn begins_at(w: &Ways, i: u32) -> u32 {
+  for k in 1..=w.parts { if w.heads[k] == i { return k } }
+  return 0
+}
+
+/// Whether some run of the function comes to a return without a need, as far as [find] knows.
+export positional fn spares(w: &Ways) -> bool { return w.block(0).spared != 0 }
+
+/// What the operations of the part [part] need, or all of them if it is 0.
+export positional fn needs_of(w: &Ways, part: u32) -> u64 {
+  var all: u64 = 0
+  for i: u32 in 0..length(w.all) {
+    if (w.reached[i] else false) and (part == 0 or w.part_at(i) == part) { all = all | w.at(i).needs }
+  }
+  return all
+}
+
+/// The instructions that make and undo a frame for what [needs] says.
+export positional fn price(needs: u64) -> u64 in 0..=16 {
+  let kept = min(popcount(needs / first_kept), 5)
+  let based: u64 = if needs & (calls | memory) != 0 then 3 else 0
+  // The room that something has, or that aligns the stack for a call.
+  let room: u64 = if needs & memory != 0 or (needs & calls != 0 and kept % 2 == 1) then 2 else 0
+  return based + 2 * kept + room
+}
+
+// ---- the blocks
+
+positional fn block(w: &Ways, k: u32) -> Block { return w.blocks.get(k) else Block() }
+
+// Cuts what can run into blocks.
+positional fn cut(w: &Ways, supply: &Supplies.Supply) {
+  w.blocks.count = 0
+  var starts = true
+  for i: u32 in 0..length(w.all) {
+    if not (w.reached[i] else false) {
+      starts = true
+      continue
+    }
+    let own = w.at(i)
+    if starts or own.is_label { supply.push(&w.blocks, Block(first = i, ends = own.returns)) }
+    let last = &w.blocks.used()[i64(w.blocks.count) - 1] else { return }
+    last.last = i
+    last.own = last.own | own.needs
+    last.ends = last.ends or own.returns
+    w.block_of[i] = sat(w.blocks.count - 1) else { return }
+    starts = own.goes != nowhere or not own.falls
+  }
+  let blocks = w.blocks.used()
+  for k in 0..length(blocks) {
+    let end = w.at(blocks[k].last)
+    if end.falls { blocks[k].falls = w.block_of[u64(blocks[k].last) + 1] else nowhere }
+    if end.goes != nowhere { blocks[k].goes = w.block_of[end.goes] else nowhere }
+  }
+}
+
+// Orders the blocks so that each stands before those behind it, but for the ways back of loops (the reverse of the order
+// in which a walk leaves them).
+positional fn line_up(w: &Ways, supply: &Supplies.Supply) {
+  let count = w.blocks.count
+  let seen: &[u8] = supply.zeros(count)
+  let open = stack(Lists.List(u32))
+  let left = stack(Lists.List(u32))
+  supply.push(&open, 0)
+  while open.count != 0 bound nowhere {
+    let now = open.last() else { break }
+    let was = seen[now] else 3
+    if was == 0 or was == 1 {
+      seen[now] = was + 1 else { break }
+      let own = w.block(now)
+      let next = if was == 0 then own.goes else own.falls
+      if next < count and (seen[next] else 1) == 0 { supply.push(&open, next) }
+      continue
+    }
+    let _ = open.pop()
+    if was == 2 {
+      seen[now] = 3 else { break }
+      supply.push(&left, now)
+    }
+  }
+  w.order.count = 0
+  for k in 0..left.count {
+    let own = left.get(i64(left.count) - 1 - k) else { break }
+    supply.push(&w.order, own)
+    if let row = &w.blocks.used()[own] { row.order = k }
+  }
+}
+
+// The last block that all ways to [a] and to [b] pass.
+positional fn meet(w: &Ways, a: u32, b: u32) -> u32 {
+  var (x, y) = (a, b)
+  while x != y bound nowhere {
+    let p = w.block(x)
+    let q = w.block(y)
+    if p.order > q.order { x = p.above } else { y = q.above }
+    if x == nowhere or y == nowhere { return 0 }
+  }
+  return x
+}
+
+// Finds for each block the one above it (Cooper, Harvey and Kennedy, A Simple, Fast Dominance Algorithm, 2001).
+positional fn climb(w: &Ways) {
+  let blocks = w.blocks.used()
+  if let first = &blocks[0] { first.above = 0 }
   var again = true
   while again bound nowhere {
     again = false
-    for k in 0..count {
-      let i = count - 1 - k
-      if ahead[i] or not (w.reached[i] else false) { continue }
-      let own = w.at(wrap(i))
-      if not own.needs and not (own.falls and (ahead[i + 1] else false)) and not (ahead[own.goes] else false) {
-        continue
+    for k in w.order.used() {
+      let own = w.block(k)
+      if own.above == nowhere { continue }
+      for next in stack([own.goes, own.falls]) {
+        let to = &blocks[next] else { continue }
+        let above = if to.above == nowhere then k else w.meet(to.above, k)
+        if next != 0 and above != to.above {
+          to.above = above
+          again = true
+        }
       }
-      ahead[i] = true
-      // Who jumps back to it was asked before it.
-      if own.is_label { again = true }
+    }
+  }
+  if let first = &blocks[0] { first.above = nowhere }
+  for j in 0..w.order.count {
+    let k = w.order.get(i64(w.order.count) - 1 - j) else { break }
+    let own = &blocks[k] else { continue }
+    let above = &blocks[own.above] else { continue }
+    own.beside = above.child
+    above.child = k
+  }
+}
+
+positional fn is_above(w: &Ways, a: u32, b: u32) -> bool {
+  var x = b
+  while x != nowhere bound nowhere {
+    if x == a { return true }
+    x = w.block(x).above
+  }
+  return false
+}
+
+// Marks the blocks that lie in a loop which begins in another block. A way back to where a loop does not begin
+// makes no part of anything but the start.
+positional fn mark_loops(w: &Ways, supply: &Supplies.Supply) {
+  let count = w.blocks.count
+  let blocks = w.blocks.used()
+  // The ways to each block: the first of them, and the next one of the same block, from 1.
+  let firsts: &[u32] = supply.zeros(count)
+  let others: &[u32] = supply.zeros(2 * u64(count) + 2)
+  let stamps: &[u32] = supply.zeros(count)
+  let open = stack(Lists.List(u32))
+  if supply.short { return }
+  for k: u32 in 0..count {
+    let from = w.block(k)
+    for turn: u32 in 0..2 {
+      let next = if turn == 0 then from.goes else from.falls
+      let way = wrap(2 * k + turn + 1)
+      let first = firsts[next] else { continue }
+      others[way] = first else { return }
+      firsts[next] = way
+    }
+  }
+  var stamp: u32 = 0
+  for k: u32 in 0..count {
+    let from = w.block(k)
+    for head in stack([from.goes, from.falls]) {
+      if head >= count or w.block(head).order > from.order { continue }
+      if not w.is_above(head, k) {
+        for one in 1..length(blocks) { blocks[one].in_loop = true }
+        return
+      }
+      sat(stamp += 1)
+      open.count = 0
+      supply.push(&open, k)
+      while open.count != 0 bound nowhere {
+        let now = open.pop() else { break }
+        if now == head or (stamps[now] else stamp) == stamp { continue }
+        stamps[now] = stamp else { break }
+        if let row = &blocks[now] { row.in_loop = true }
+        var way = firsts[now] else 0
+        while way != 0 bound nowhere {
+          supply.push(&open, (way - 1) / 2)
+          way = others[way] else 0
+        }
+      }
     }
   }
 }
 
-// The last operation that all ways to a need pass, or [nowhere]: no jump on such a way goes over it, forward or back.
-positional fn place(w: &Ways, supply: &Supplies.Supply) -> u32 {
-  let count = length(w.all)
-  // By operation how many more jumps begin to go over it than go over the one before for the last time.
-  let begun: &[u32] = supply.zeros(count + 1)
-  let ended: &[u32] = supply.zeros(count + 1)
-  if supply.short { return nowhere }
-  for i in 0..count {
-    let own = w.at(wrap(i))
-    if not (w.ahead[i] else false) or not (w.ahead[own.goes] else false) { continue }
-    // One that is jumped back to is not gone over: the frame stands before its label.
-    let from = u64(min(i, own.goes)) + 1
-    let to = if own.goes <= i then i + 1 else u64(own.goes)
-    let one = begun[from] else { continue }
-    begun[from] = sat(one + 1)
-    let other = ended[to] else { continue }
-    ended[to] = sat(other + 1)
-  }
-  var over: i64 = 0
-  var found = nowhere
-  for i: u32 in 0..count {
-    let own = w.at(i)
-    sat(over += (begun[i] else 0))
-    sat(over -= (ended[i] else 0))
-    if over == 0 and own.begins and (w.ahead[i] else false) { found = i }
-    if own.needs and (w.reached[i] else false) { break }
-  }
-  return found
+// How often a way is taken, beside another one: no way that only stops the program, and seldom one that is said to
+// run seldom.
+positional fn weight(w: &Ways, from: Block, to: u32) -> u64 {
+  if to == nowhere { return 0 }
+  let own = w.block(to)
+  if own.order <= from.order or not own.ends { return 0 }
+  return if w.at(own.first).is_seldom then 1 else 16
 }
 
-/// Finds the part. Returns `false` if there is no way around it to a return, so that the frame can as well stand where
-/// the function begins, and if [supply] is short.
-export positional fn find(w: &Ways, supply: &Supplies.Supply) -> bool {
-  let count = length(w.all)
-  w.look_ahead()
-  w.first = w.place(&supply)
-  if w.first == nowhere or w.first == 0 { return false }
-  let around = w.around
-  around[0] = true else { return false }
-  w.spread(around, w.first)
-  if not any(for i: u32 in 0..count { (around[i] else false) and w.at(i).returns }) { return false }
+// So much of [n], in parts of [whole].
+positional fn part_of(n: u64, share: u64) -> u64 { return min(n, 1 << 40) * min(share, whole) / whole }
+
+// The share of the runs of [own] that jumps, in parts of [whole]. The others go on to the next block, but for those that
+// do neither.
+positional fn jumping(w: &Ways, own: Block) -> u64 {
+  let (a, b) = (min(w.weight(own, own.goes), 16), min(w.weight(own, own.falls), 16))
+  if a + b == 0 { return 0 }
+  let share = w.at(own.last).share
+  if a != 0 and b != 0 and share <= always { return u64(share) * whole / always }
+  return a * whole / (a + b)
+}
+
+// Works out how often each block runs, and how many of its runs come to a return without a need.
+positional fn count_runs(w: &Ways) {
+  let blocks = w.blocks.used()
+  let order = w.order.used()
+  for back in 0..length(order) {
+    let k = order[length(order) - 1 - back]
+    let own = w.block(k)
+    let goes_on = w.block(own.goes).ends or w.block(own.falls).ends
+    // A way back leads out of the loop somewhere.
+    let turns = (own.goes != nowhere and w.block(own.goes).order <= own.order)
+        or (own.falls != nowhere and w.block(own.falls).order <= own.order)
+    if let row = &blocks[k] { row.ends = own.ends or goes_on or turns }
+  }
+  if let first = &blocks[0] { first.often = whole }
+  for k in order {
+    let own = w.block(k)
+    let share = w.jumping(own)
+    let there = part_of(own.often, share)
+    if w.weight(own, own.goes) != 0 { if let to = &blocks[own.goes] { sat(to.often += there) } }
+    if w.weight(own, own.falls) != 0 { if let to = &blocks[own.falls] { sat(to.often += sat(own.often - there)) } }
+  }
+  for back in 0..length(order) {
+    let k = order[length(order) - 1 - back]
+    let own = w.block(k)
+    let share = w.jumping(own)
+    let (a, b) = (w.weight(own, own.goes) != 0, w.weight(own, own.falls) != 0)
+    var spared: u64 = 0
+    if a { spared = part_of(w.block(own.goes).spared, share) }
+    if b { sat(spared += part_of(w.block(own.falls).spared, sat(whole - share))) }
+    if not a and not b { spared = whole }
+    if own.own != 0 { spared = 0 }
+    if let row = &blocks[k] { row.spared = min(spared, whole) }
+  }
+}
+
+// ---- the parts
+
+// What one more part costs beside its instructions, as so much of one: its code.
+const beside: u64 = whole / 8
+
+// What a frame for all below a block costs the runs of the function: a run that needs it pays a quarter, since a call or
+// what else needs it takes long beside it.
+positional fn alone(own: Block) -> u64 {
+  let spared = min(own.spared, whole)
+  return min(part_of(own.often, spared + (whole - spared) / 4), 1 << 40) * price(own.below)
+}
+
+// What a way pays below the first of [child] and those beside it that has a need.
+positional fn most_below(w: &Ways, child: u32) -> u64 {
+  var next = child
+  while next != nowhere bound nowhere {
+    let own = w.block(next)
+    if own.below != 0 { return own.most }
+    next = own.beside
+  }
+  return 0
+}
+
+// The most that a way pays that passes some of the parts below the block [k] one behind the other.
+positional fn longest(w: &Ways, k: u32, supply: &Supplies.Supply) -> u64 {
+  let blocks = w.blocks.used()
+  let below = stack(Lists.List(u32))
+  var next = w.block(k).child
+  while next != nowhere bound nowhere {
+    if w.block(next).below != 0 { supply.push(&below, next) }
+    next = w.block(next).beside
+  }
+  let seen: &[bool] = supply.zeros(length(blocks))
+  if supply.short { return no_way }
+  let open = stack(Lists.List(u32))
+  var most: u64 = 0
+  // They stand in the order in which ways come to them.
+  for back in 0..below.count {
+    let one = below.get(i64(below.count) - 1 - back) else { break }
+    for i in 0..length(seen) { seen[i] = false }
+    open.count = 0
+    supply.push(&open, one)
+    var behind: u64 = 0
+    while open.count != 0 bound nowhere {
+      let now = open.pop() else { break }
+      let was = seen[now] else true
+      if was { continue }
+      seen[now] = true else { break }
+      let own = w.block(now)
+      if now != one and any(for other in below.used() { other == now }) { behind = max(behind, own.way) }
+      for to in stack([own.goes, own.falls]) { if to != nowhere { supply.push(&open, to) } }
+    }
+    let way = min(min(w.block(one).most, no_way) + min(behind, no_way), no_way)
+    if let row = &blocks[one] { row.way = way }
+    most = max(most, way)
+  }
+  return most
+}
+
+// Decides from the last blocks to the first whether what is below each has one part or several.
+positional fn decide(w: &Ways, supply: &Supplies.Supply) {
+  let blocks = w.blocks.used()
+  let order = w.order.used()
+  for back in 0..length(order) {
+    let k = order[length(order) - 1 - back]
+    let row = &blocks[k] else { continue }
+    var all = row.own
+    var sum: u64 = 0
+    var parts: u32 = 0
+    var buffers: u32 = 0
+    var next = row.child
+    while next != nowhere bound nowhere {
+      let one = w.block(next)
+      next = one.beside
+      if one.below == 0 { continue }
+      all = all | one.below
+      sum = min(sum + one.cost, no_way)
+      parts = sat(parts + one.parts)
+      if one.below & buffer != 0 { sat(buffers += 1) }
+    }
+    row.below = all
+    if all == 0 { continue }
+    if row.own != 0 or buffers > 1 or parts > most_parts { sum = no_way }
+    sum = min(sum + beside * u64(clamp(i64(parts) - 1, 0, most_parts)), no_way)
+    let is_open = k == 0 or not (row.in_loop or w.at(row.first).is_held)
+    let one = if is_open then alone(row) else no_way
+    // One that costs the same begins as late as it can, but at the start of the function rather than behind that.
+    row.splits = sum < one or (sum == one and k != 0)
+    row.most = price(all)
+    if row.splits and parts > 1 {
+      let most = w.longest(k, &supply)
+      if most > row.most and one != no_way { row.splits = false } else { row.most = most }
+    } else if row.splits {
+      row.most = w.most_below(row.child)
+    }
+    row.cost = if row.splits then sum else one
+    row.parts = if row.splits then parts else 1
+  }
+}
+
+// Where the part that has all below the block [k] begins: at its first need, or at its end where only what comes
+// behind it has one. A loop that begins there goes back behind the frame. With [touches] the flags do not stay, so it
+// begins where the block does.
+positional fn head_of(w: &Ways, k: u32, touches: bool) -> u32 {
+  let own = w.block(k)
+  let starts = w.at(own.first)
+  if any(for one in w.blocks.used() { (one.goes == k or one.falls == k) and one.order >= own.order }) {
+    return own.first
+  }
+  let first = first(for i: u32 in own.first..own.last where w.at(i).needs != 0) else own.last
+  let start = if starts.is_label and own.first < own.last then own.first + 1 else own.first
+  return if touches then start else max(first, start)
+}
+
+/// Finds the parts. Returns `false` if the frame can as well stand where the function begins, since every way to a
+/// return has a need, and if [supply] is short. [touches] says that making the frame writes the flags.
+export positional fn find(w: &Ways, touches: bool, supply: &Supplies.Supply) -> bool {
+  w.parts = 0
+  let part = w.part
   let done = w.done
-  for k in 0..count {
-    let i = count - 1 - k
-    let own = w.at(wrap(i))
-    let is_there = (w.reached[i] else false) and not (around[i] else true) and not (w.ahead[i] else true)
-    if not is_there or own.is_label or (not own.falls and own.goes == nowhere) { continue }
-    if own.falls and not (around[i + 1] else false) and not (done[i + 1] else false) { continue }
-    if own.goes != nowhere and not (around[own.goes] else false) { continue }
-    done[i] = true else { continue }
+  for i in 0..length(part) { part[i] = 0 }
+  for i in 0..length(done) { done[i] = false }
+  w.cut(&supply)
+  if w.blocks.count < 2 { return false }
+  w.line_up(&supply)
+  w.climb()
+  w.mark_loops(&supply)
+  if supply.short { return false }
+  w.count_runs()
+  w.decide(&supply)
+  let first = w.block(0)
+  if first.below == 0 or not first.splits { return false }
+  // By block the part that it belongs to, from the first ones on.
+  let owners: &[u8] = supply.zeros(w.blocks.count)
+  if supply.short { return false }
+  for k in w.order.used() {
+    let own = w.block(k)
+    var owner = owners[own.above] else 0
+    if owner == 0 and own.below != 0 and not own.splits {
+      if w.parts >= most_parts { return false }
+      w.parts += 1
+      owner = u8(w.parts)
+      w.heads[w.parts] = w.head_of(k, touches)
+    }
+    owners[k] = owner else { return false }
+    if owner == 0 { continue }
+    // What stands in front of the head in its block is around the part.
+    let head = w.heads[min(owner, most_parts)]
+    let from = if head > own.first and head <= own.last then head else own.first
+    for i in from..sat(own.last + 1) { part[i] = owner else { return false } }
+  }
+  for back in 0..length(part) {
+    let i: u32 = wrap(length(part) - 1 - back)
+    let own = w.at(i)
+    let mine = w.part_at(i)
+    if mine == 0 or own.needs != 0 or own.is_label or (not own.falls and own.goes == nowhere) { continue }
+    if own.falls and not w.leaves(mine, u64(i) + 1) { continue }
+    if own.goes != nowhere and not w.leaves(mine, own.goes) { continue }
+    done[i] = true else { return false }
   }
   return true
+}
+
+// Whether the frame of [part] stands no more at the operation [i], which comes behind one of it.
+positional fn leaves(w: &Ways, part: u32, i: u64) -> bool {
+  return (w.part[i] else 0) != part or (w.done[i] else false)
 }
 
 // A function of [text], a letter for each operation: `n` needs the frame, `r` returns, `f` faults and `l` is a label. The
@@ -154,16 +549,15 @@ positional fn read(w: &Ways, text: [u8], supply: &Supplies.Supply) -> bool {
   if not w.open(u32(length(text)), &supply) { return false }
   for i in 0..length(text) {
     let c = text[i]
-    let always = c >= 'A' and c <= 'Z'
+    let always_goes = c >= 'A' and c <= 'Z'
     var own = Operation(
-      falls = c != 'r' and c != 'f' and not always,
-      needs = c == 'n',
-      begins = true,
+      needs = if c == 'n' then calls else 0,
+      falls = c != 'r' and c != 'f' and not always_goes,
       is_label = c == 'l',
       returns = c == 'r',
     )
-    if always or (c >= '0' and c <= '9') {
-      let nth: u8 = if always then c - 'A' else sat(c - '0')
+    if always_goes or (c >= '0' and c <= '9') {
+      let nth: u8 = if always_goes then c - 'A' else sat(c - '0')
       var met: u8 = 0
       for j: u32 in 0..length(text) {
         if text[j] != 'l' { continue }
@@ -174,23 +568,24 @@ positional fn read(w: &Ways, text: [u8], supply: &Supplies.Supply) -> bool {
     w.all[i] = own else { return false }
   }
   w.reached[0] = true else { return false }
-  w.spread(w.reached, nowhere)
+  w.spread(w.reached)
   return true
 }
 
-// Whether [says] has a `(` for each operation that runs with the frame, a `)` for one of the part behind that, and a `.`
-// for one without. It is empty if the whole function is the part.
+// Whether [says] has for each operation the number of the part whose frame stands there, a `)` for one of a part behind
+// that, and a `.` for one without. It is empty if the frame stands where the function begins.
 fn is_part(text: [u8], says: [u8]) -> bool {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 16384]))
+  arena.over(stack([u8; 65536]))
   let supply = stack(Supplies.Supply)
   supply.open(&arena.source)
   let w = stack(Ways)
   if not read(&w, text, &supply) { return false }
-  if not w.find(&supply) { return says == "" and not supply.short }
+  if not w.find(false, &supply) { return says == "" and not supply.short }
   if length(says) != length(text) { return false }
   for i: u32 in 0..length(says) {
-    let own: u8 = if w.is_inside(i) then '(' else if (w.done[i] else false) then ')' else '.'
+    let stands = w.stands_at(i)
+    let own: u8 = if stands != 0 then u8('0' + (stands & 7)) else if (w.done[i] else false) then ')' else '.'
     if own != says[i] { return false }
   }
   return true
@@ -198,13 +593,17 @@ fn is_part(text: [u8], says: [u8]) -> bool {
 
 example {
   // A return in front of the need, and one in front of the loop that has it.
-  is_part(text = ".0rl.nr", says = ".....((")
-  is_part(text = ".0rl.lnn1r", says = ".....(((((")
+  is_part(text = ".0rl.nr", says = ".....11")
+  is_part(text = ".0rl.lnn1r", says = ".....11111")
   // Two ways meet in front of both.
-  is_part(text = ".0.l1rl.nr", says = "........((")
+  is_part(text = ".0.l1rl.nr", says = "........11")
   // The part ends before the last operations that only it leads to, or on a jump, where others come too.
-  is_part(text = ".0n.lr", says = "..()..")
-  is_part(text = ".0n0nlr", says = "..(((..")
+  is_part(text = ".0n.lr", says = "..1)..")
+  is_part(text = ".0n0nlr", says = "..111..")
+  // Two ways that never meet have a part each. Two needs one behind the other, each of which a way can leave out, have
+  // one together.
+  is_part(text = ".0nrl1nrlr", says = "..11..22..") or is_part(text = ".0nrl1nrlr", says = "..22..11..")
+  is_part(text = ".0nl1nlr", says = "")
   // Every way has the need, or no way returns without it.
   is_part(text = "n0lr", says = "")
   is_part(text = ".0nrlf", says = "")

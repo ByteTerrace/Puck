@@ -228,6 +228,18 @@ export positional fn begin(c: &Checking.Checking, at: Checking.Found) -> u32 {
   return from
 }
 
+/// Adds the stride for the element [nth] of the type [of], which goes by the value that it is, and returns how far that
+/// lies beside it, for [step]. It is `none` where nothing is known of the value: then such an element is no other one that
+/// a name leads to, and above all not the first.
+export positional fn by_value(c: &Checking.Checking, nth: Checking.Found, of: u32) -> i256? {
+  if nth.gives != .value { return none }
+  let far = Records.stride(&c, of)
+  let own = Learned.term(&c.draft, nth.value)
+  if own.of == nowhere { return none }
+  c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.of | Learned.is_value, own.of, far))
+  return sat(own.plus * far)
+}
+
 /// The element [nth] of the type [of] from the address or place [at] on. [nth] is a number, or a value of the type u64.
 /// In what goes by names it lies [plus] and the strides from [by] on further, if that is known.
 export positional fn step(

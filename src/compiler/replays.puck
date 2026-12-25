@@ -379,6 +379,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
   if h.counts {
     r.calls = c.merge.room.zeros(c.merge.to.functions.count)
     r.seen = c.merge.room.zeros(c.merge.to.steps.count)
+    r.led = c.merge.room.zeros(c.merge.to.steps.count)
   }
   if not r.open(&c.code.room.from) { return nowhere }
   c.ways = c.merge.room.zeros(c.merge.to.functions.count)

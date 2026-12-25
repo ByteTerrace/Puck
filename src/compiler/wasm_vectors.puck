@@ -260,14 +260,34 @@ export positional fn across_packed(w: &WasmDesk.Work, step: Pir.Step) {
       w.set(w.slot_of(v, 0))
     }
     lanes_least {
-      if nth_size(kind) == 3 { least_long(&w, a, kind, v) } else { in_one(&w, a, kind, code_for(.least, false, kind), v) }
+      if nth_size(kind) == 3 {
+        least_long(&w, a, kind, v)
+      } else {
+        in_one(&w, a, kind, code_for(.least, false, kind), v)
+      }
     }
     lanes_and { in_one(&w, a, kind, .v128_and, v) }
     lanes_or { in_one(&w, a, kind, .v128_or, v) }
     lanes_xor { in_one(&w, a, kind, .v128_xor, v) }
     lanes_upper { for half in 0..2 { upper_halves(&w, a, w.operand(step, 1), kind, half, v) } }
-    lanes_zeros { for half in 0..2 { zeros_above(&w, a, half, v) } }
-    lanes_roots { roots(&w, a, v) }
+    lanes_zeros {
+      if nth_size(kind) == 3 { one_by_one(&w, a, v, false) } else { for half in 0..2 { zeros_above(&w, a, half, v) } }
+    }
+    lanes_roots { one_by_one(&w, a, v, true) }
+    lanes_reversed {
+      let size: u32 = clamp(kind.bytes(), 1, 8)
+      let held = w.scratch(.v128)
+      for half in 0..2 {
+        get_half(&w, a, 1 - half)
+        w.set(held)
+        w.get(held)
+        w.get(held)
+        w.op(.i8x16_shuffle)
+        for i: u32 in 0..16 { w.byte(u8((i ^ (16 - size)) & 15)) }
+        w.set(w.slot_of(v, half))
+      }
+    }
+    lanes_bits_turned { w.refuse("takes a step on lanes for other vectors than those of 32 bytes") }
     lanes_pairs { for half in 0..2 { pairs(&w, a, w.operand(step, 1), kind, half, v) } }
     else { sums(&w, a, if step.op == .lanes_ones then 0 else nth_size(kind), step.op == .lanes_ones, v) }
   }
@@ -353,8 +373,8 @@ positional fn zeros_above(w: &WasmDesk.Work, a: u32, half: u32, v: u32) {
   w.set(to)
 }
 
-// The square roots of the lanes, rounded down, one after the other.
-positional fn roots(w: &WasmDesk.Work, a: u32, v: u32) {
+// The square roots of the lanes, rounded down, or the zero bits from the top of each word, one after the other.
+positional fn one_by_one(w: &WasmDesk.Work, a: u32, v: u32, is_root: bool) {
   let type = w.value_type(v)
   let is_long = nth_size(type.kind) == 3
   let made: &[WasmDesk.Slot] = w.room.zeros(type.lanes)
@@ -362,8 +382,12 @@ positional fn roots(w: &WasmDesk.Work, a: u32, v: u32) {
   for k in 0..length(made) {
     w.get(w.any_lane(a, k).low)
     if not is_long { w.widen(false) }
-    w.long(0)
-    w.help("isqrt")
+    if is_root {
+      w.long(0)
+      w.help("isqrt")
+    } else {
+      w.op(.i64_clz)
+    }
     if not is_long { w.op(.i32_wrap_i64) }
     w.set(made[k])
   }

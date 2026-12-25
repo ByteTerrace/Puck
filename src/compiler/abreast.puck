@@ -117,7 +117,8 @@ struct Block {
   marking: bool             // Whether a word that gathers by `or` gets a bit of each turn.
   upper: bool               // Whether the processor counts the bits of lanes.
   singly: bool              // Whether each turn of a block has registers of its own.
-  back: bool                // Whether each turn reads and writes in front of the one before.
+  back: bool                // Whether each turn reads and writes in front of the one before,
+  mixed: bool               // or one row does so and another one goes on.
   follows: bool             // Whether all of these agree on what the number of a turn decides.
   deep: u32                 // How many conditions that differ from lane to lane are around.
   open: u32
@@ -608,6 +609,7 @@ positional fn bits_turned_of(c: &Edited.Code, value: u32) -> u32 {
 
 // The lanes [value] with the bits of each byte the other way round, a half at a time out of a table of 16.
 positional fn bits_turned(c: &Edited.Code, b: &Block, value: u32) -> u32 {
+  if b.masks { return put(&c, &b, Pir.Step(op = .lanes_bits_turned), [value], b.all) }
   let tables = stack([nowhere, nowhere])
   for upper in 0..2 {
     let numbers = Spans.Span(at = c.numbers.count, count = b.width)
@@ -828,7 +830,7 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
       and (b.bytes == 8 or (b.bytes == 4 and l.facts.range(&c, x).within(Bounds.between(0, i256(b.top))))) {
     return put(&c, &b, Pir.Step(op = .lanes_roots), [low(&c, &l, &b, x)], b.all)
   }
-  if op == .leading_zeros and c.type(x).kind.bytes() == b.bytes and (b.bytes == 4 or (b.bytes == 8 and b.masks)) {
+  if op == .leading_zeros and c.type(x).kind.bytes() == b.bytes and (b.bytes == 4 or b.bytes == 8) {
     return put(&c, &b, Pir.Step(op = .lanes_zeros), [low(&c, &l, &b, x)], b.all)
   }
   if whole and op == .swap_bytes { return bytes_turned(&c, &b, exact(&c, &l, &b, x)) }
@@ -1357,7 +1359,7 @@ positional fn address(c: &Edited.Code, l: &Apart.Loop, b: &Block, line: Apart.Li
   var left = line.terms.count
   // The term that counts the numbers from which on they go down, if there is one.
   var top = nowhere
-  if b.back {
+  if b.back or line.turn < 0 {
     top = first(for k in 0..left where l.term_at(line, k).by == b.bytes) else nowhere
     if top != nowhere { left = sat(left - 1) }
     first = two(
@@ -1435,7 +1437,9 @@ positional fn access_at(l: &Apart.Loop, at: u32) -> Apart.Access? {
 // Whether the access [a] goes from number to number, by values that are known before the loop.
 positional fn is_plain(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Access) -> bool {
   let line = a.near
-  if not line.known or line.turn != (if b.back then -i256(b.bytes) else b.bytes) { return false }
+  if not line.known or line.turn != (if b.back or (b.mixed and line.turn < 0) then -i256(b.bytes) else b.bytes) {
+    return false
+  }
   if line.plus < -(1 << 30) or line.plus > 1 << 30 { return false }
   return all(for k in 0..line.terms.count { is_index(&c, l.term_at(line, k).of) })
 }
@@ -1533,6 +1537,13 @@ positional fn give_lanes(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Ac
   b.since = b.loaded.count
 }
 
+// What the row of [a] has at the address [from], with the lane of the first turn in front also where it goes back beside
+// one that goes on.
+positional fn whole_row(c: &Edited.Code, b: &Block, a: Apart.Access, from: u32, mark: u32) -> u32 {
+  let made = put(&c, &b, Pir.Step(op = .load, mark = mark), [from], b.all)
+  return if b.mixed and a.near.turn < 0 then put(&c, &b, Pir.Step(op = .lanes_reversed), [made], b.all) else made
+}
+
 positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   if b.masks {
     take_lanes(&c, &l, &b, at)
@@ -1557,7 +1568,7 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   if certain { c.room.push(&b.sure, a.row) }
   var made = loaded_row(&b, a.row)
   if made == nowhere {
-    made = put(&c, &b, Pir.Step(op = .load, mark = c.step(at).mark), [place_at(&c, &l, &b, row)], b.all)
+    made = whole_row(&c, &b, a, place_at(&c, &l, &b, row), c.step(at).mark)
     c.room.push(&b.loaded, Lanes(row = a.row, value = made))
   }
   let _ = note(&c, &b, c.result(at), known_by(&b, c.type(c.result(at))), made)
@@ -1581,7 +1592,7 @@ positional fn take_half(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32, a: 
     found = true
     if gap.plus < 0 { low = one }
   }
-  if b.back or written or not found or not kind.is_integer() or kind.is_signed() {
+  if b.back or b.mixed or written or not found or not kind.is_integer() or kind.is_signed() {
     b.unfit = true
     return
   }
@@ -1656,7 +1667,9 @@ positional fn give(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Access, 
     b.unfit = true
     return
   }
-  let what = low(&c, &l, &b, value)
+  var what = low(&c, &l, &b, value)
+  // The first turn has the last lane where the row goes back.
+  if b.mixed and a.near.turn < 0 { what = put(&c, &b, Pir.Step(op = .lanes_reversed), [what], b.all) }
   let mark = c.step(a.at).mark
   let one = Held(value = what, to = to, by = nowhere, mark = mark)
   if b.holds { c.room.push(&b.held, one) } else { stores(&c, &b, one) }
@@ -1768,7 +1781,7 @@ positional fn both(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     if stands != nowhere {
       var was = loaded_row(&b, one.row)
       if was == nowhere {
-        was = put(&c, &b, Pir.Step(op = .load, mark = c.step(one.at).mark), [to], b.all)
+        was = whole_row(&c, &b, a, to, c.step(one.at).mark)
         c.room.push(&b.loaded, Lanes(row = one.row, value = was))
       }
       let _ = note(&c, &b, stands, known_by(&b, type), was)
@@ -1902,7 +1915,7 @@ positional fn marked(
   let at = c.maker(value)
   let type = c.type(value)
   let bits: u32 = if type.kind.bytes() == 8 then 64 else 32
-  if left == 0 or b.back or not is_whole(type) or bits != 8 * type.kind.bytes() {
+  if left == 0 or b.back or b.mixed or not is_whole(type) or bits != 8 * type.kind.bytes() {
     b.unfit = true
     return
   }
@@ -2661,7 +2674,7 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   // One unit chooses, and the same one alone tells which of two words is greater.
   if op == .select or (op.within(.less, .at_least) and c.type(c.read_at(at, 0)).kind.bytes() == 8) { return 3 }
   if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
-  if op == .lanes_zeros { return 7 }
+  if op == .lanes_zeros { return if bytes == 4 then 7 else 9 }
   if op == .lanes_roots { return 9 }
   return if op == .lanes_pairs or op == .lanes_sum then 3 else 1
 }
@@ -2695,11 +2708,12 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, begins_anew: b
   for lanes in begun.used() { if lanes < length(far) { far[lanes] = 1 } }
   for at in c.own(trial) {
     let step = c.step(at)
-    if step.op == .load {
+    // Those through a mask too: who holds stores back has to know of every load behind one.
+    if step.op == .load or step.op == .load_lanes {
       wrap(made.loads += 1)
       if made.stores != 0 { made.late = true }
     }
-    if step.op == .store { wrap(made.stores += 1) }
+    if step.op == .store or step.op == .store_lanes { wrap(made.stores += 1) }
     if step.op == .branch or step.op == .loop { made.other = true }
     let all = weight(&c, at)
     wrap(made.lanes += all)
@@ -2731,20 +2745,29 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, begins_anew: b
 // The way in asks once more, the registers have to begin and to come together, and one more loop ends. 32 blocks bring
 // that in where half a cycle a block is saved or where a block stores, and 64 where less is.
 //
-// A loop that reads two buffers or copies one has one block a turn. The model gives it 154 cycles in place of 205 for the
-// sum of two rows, and 160 in place of 191 for a copy, but a Steam Deck takes 420 and 427, and 373 and 377 (2026-12-25).
+// A Steam Deck timed bare loops over 4,032 bytes a row, with one block a turn and with two (2026-12-25). Two rows that are
+// read and tested take 227 cycles and 131 where they lie in the first cache, and as long either way in the second. So what
+// reads two rows and stores nothing has two blocks. A row that is added to another one takes 149 and 190, so it has one,
+// and so has all that reads two rows and stores. A copy takes 148 and 130, and 297 and 286 out of the second cache: it has
+// two where the count is known, for then they cost no question.
 //
 // On the upper target a block of 64 bytes takes the only unit that loads or stores so many for as long as the rest of a
 // turn takes. By the model two or four of them a turn are no faster, at any length.
 positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several {
-  if b.upper { return Several() }
+  if b.upper or b.mixed { return Several() }
   let long = 32 * i64(b.width)
   if b.singly { return Several(by = 2, line = 2 * long) }
   // A word with a bit for each turn has no more than two blocks.
   if b.marking { return Several() }
   let does = work_of(&c, &l, &b, false)
   if does.other or b.unfit { return Several() }
-  if reads_two(&l) or (does.stores != 0 and does.loads != 0 and does.lanes == 0) { return Several() }
+  let two_rows = reads_two(&l)
+  if two_rows and does.stores != 0 { return Several() }
+  if does.stores != 0 and does.loads != 0 and does.lanes == 0 {
+    let known = l.last.terms.count == 0
+    return if known then Several(by = 2, line = long, aligns = not does.late) else Several()
+  }
+  if two_rows and l.leaves { return Several(by = 2, line = 2 * long) }
   if l.leaves {
     return if does.lanes <= 3 and does.lanes >= does.loads then Several(by = 4, line = 2 * long) else Several()
   }
@@ -2760,7 +2783,8 @@ positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several 
   }
   // In sixths of a cycle: three units work on lanes, and two load.
   let less = 6 * i64(does.chain) - max(2 * i64(does.lanes), 3 * i64(does.loads))
-  return if less < 2 then Several() else Several(by = 4, sums = 2, line = if less >= 3 then long else 2 * long)
+  if less < 2 { return Several() }
+  return Several(by = if two_rows then 2 else 4, sums = 2, line = if less >= 3 then long else 2 * long)
 }
 
 // One block of turns from [index] on, by lanes or by registers.
@@ -2906,8 +2930,8 @@ positional fn several(
   return gives.get(0) else nowhere
 }
 
-// The turns from the first one to one whose store begins at a multiple of 32 bytes: as few as make up [room] bytes, 32
-// or 64, or up to 31 bytes less.
+// The turns from the first one to one whose store begins at a multiple of [room] bytes, 32 or 64: as few as make up so
+// many or less.
 positional fn to_line(c: &Edited.Code, l: &Apart.Loop, b: &Block, room: u32) -> u32 {
   let a = first(for one in l.accesses.used() where one.writes) else { return refuse(&b) }
   let half = Pir.single(kind = .u32)
@@ -2917,7 +2941,7 @@ positional fn to_line(c: &Edited.Code, l: &Apart.Loop, b: &Block, room: u32) -> 
   let place = turned(&c, &b, .wrap, turned(&c, &b, .convert, address(&c, &l, &b, a.near, b.width), word), half)
   // Where turns go down the store ends at such a place.
   let way = if b.back then two(&c, &b, .subtract, first, place) else place
-  let past = two(&c, &b, .bits_and, way, count(&c, &b, 31))
+  let past = two(&c, &b, .bits_and, way, count(&c, &b, i64(room) - 1))
   let left = two(&c, &b, .subtract, count(&c, &b, room), past)
   return if b.bytes == 1 then left else two(&c, &b, .shift_right, left, count(&c, &b, trailing(b.bytes)))
 }
@@ -2936,6 +2960,11 @@ positional fn no_lane(c: &Edited.Code, b: &Block, of: Answered) -> u32 {
 }
 
 // ---- The loop
+
+// Whether something is to be asked in front of the loop about where its rows lie.
+positional fn asks_apart_of(l: &Apart.Loop) -> bool {
+  return l.meetings.count != 0 or l.crossings.count != 0 or l.rows.count != 0
+}
 
 // Whether no two views that may overlap do, up to the turn [last].
 positional fn all_apart(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32) -> u32 {
@@ -2958,6 +2987,26 @@ positional fn all_apart(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32) -
       reads[if first then 1 else 3] = far
     }
     holds = two(&c, &b, .bits_and, holds, put(&c, &b, Pir.Step(op = .disjoint), reads, Pir.single(kind = .bool)))
+  }
+  for one in l.rows.used() {
+    let reads = stack([u32; 4])
+    for nth: u32 in 0..2 {
+      let line = if nth == 0 then one.a else one.b
+      // Going back, a row begins where the last turn is.
+      b.index = if line.turn < 0 then turned(&c, &b, .wrap, last, Pir.single(kind = .u32)) else count(&c, &b, 0)
+      reads[2 * nth] = address(&c, &l, &b, line, 1)
+      let far = two(&c, &b, .multiply, last, word(&c, &b, one.bytes))
+      reads[2 * nth + 1] = two(&c, &b, .add, far, word(&c, &b, one.bytes))
+    }
+    holds = two(&c, &b, .bits_and, holds, put(&c, &b, Pir.Step(op = .disjoint), reads, Pir.single(kind = .bool)))
+  }
+  // In the last turn the one that goes on has not come to the one that goes back.
+  for one in l.crossings.used() {
+    b.index = turned(&c, &b, .wrap, last, Pir.single(kind = .u32))
+    let word_of_it = Pir.single(kind = .u64)
+    let up = turned(&c, &b, .convert, address(&c, &l, &b, one.up, 1), word_of_it)
+    let down = turned(&c, &b, .convert, address(&c, &l, &b, one.down, 1), word_of_it)
+    holds = two(&c, &b, .bits_and, holds, two(&c, &b, .at_most, two(&c, &b, .add, up, word(&c, &b, one.bytes)), down))
   }
   return holds
 }
@@ -3077,6 +3126,7 @@ export positional fn run(
     b.all = Pir.vector(kind = lane.kind, lanes = u8(b.width))
     b.top = Evaluator.bits(lane.kind, -1)
     l.packs = upper
+    l.crosses = true
     if not l.ask(&c, at) { continue }
     // Where each turn reads two neighbours and writes nothing, a lane has room for both.
     let by_two = lane.kind.bytes() <= 4 and all(for one in l.accesses.used() {
@@ -3090,6 +3140,7 @@ export positional fn run(
       b.top = Evaluator.bits(b.lane.kind, -1)
     }
     b.back = all(for one in l.accesses.used() { one.near.turn < 0 })
+    b.mixed = not b.back and any(for one in l.accesses.used() { one.near.turn < 0 })
     b.marking = is_marking(&c, &l)
     b.singly = false
     if upper {
@@ -3107,7 +3158,7 @@ export positional fn run(
       any = true
       continue
     }
-    if not is_for_registers(&c, &l) { continue }
+    if b.mixed or not is_for_registers(&c, &l) { continue }
     b.singly = true
     b.width = registers
     if turns(&c, &l, &b) { any = true }
@@ -3202,6 +3253,7 @@ positional fn copies(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let from = if one.writes then two else one
   let to = if one.writes then one else two
   return to.writes
+      and not b.mixed
       and not from.writes
       and c.read_at(to.at, 0) == c.result(from.at)
       and c.place(from.at).region == l.body
@@ -3364,7 +3416,7 @@ positional fn few_numbers(c: &Edited.Code, l: &Apart.Loop, b: &Block, starts: [u
   let mark = c.step(l.at).mark
   let forks = stack(Lists.List(u32))
   let around = stack(Lists.List(u32))
-  let asks_apart = l.meetings.count != 0 and sizes.count != 0
+  let asks_apart = asks_apart_of(&l) and sizes.count != 0
   if asks_apart {
     let more = fork(&c, &b, last_is(&c, &l, &b, .less, 1), Pir.Step(mark = mark))
     c.room.push(&forks, more)
@@ -3435,7 +3487,7 @@ positional fn part_ways(
   let seldom: fixed64 = if step.mean == 0 then 0 else if is_usual then 1 else 2
   if known {
     let final = sum(&c, &l, &b, l.last, l.last.plus, nowhere)
-    let goes = if l.meetings.count == 0 then truth(&c, &b, true) else all_apart(&c, &l, &b, final)
+    let goes = if not asks_apart_of(&l) then truth(&c, &b, true) else all_apart(&c, &l, &b, final)
     let main = fork(&c, &b, goes, Pir.Step(answers = .mostly, mark = step.mark, mean = often))
     return Ways(main = main, laned = c.step(main).region, few = c.step(main).other, final = final)
   }
@@ -3454,12 +3506,12 @@ positional fn part_ways(
   let final = sum(&c, &l, &b, l.last, l.last.plus, nowhere)
   let many = less != nowhere and ends.high.near() >= most and step.traits & .ends != .ends
   let made = Ways(main = main, laned = b.to, few = c.step(main).region, final = final)
-  if not many and l.meetings.count == 0 {
+  if not many and not asks_apart_of(&l) {
     b.to = front
     return made
   }
   var fits = if many then two(&c, &b, .less, final, word(&c, &b, most)) else truth(&c, &b, true)
-  if l.meetings.count != 0 { fits = two(&c, &b, .bits_and, fits, all_apart(&c, &l, &b, final)) }
+  if asks_apart_of(&l) { fits = two(&c, &b, .bits_and, fits, all_apart(&c, &l, &b, final)) }
   let inner = fork(&c, &b, fits, Pir.Step(mark = step.mark, mean = if step.mean == 0 then 0 else 2))
   b.to = front
   return Ways(main = main, laned = c.step(inner).region, few = made.few, inner = inner, final = final)
@@ -3562,7 +3614,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       and not stays
       and not any(for one in l.carries.used() { one.way == .gathers and (one.op == .add or one.op == .bits_xor) })
       and (moves or repeats(&l))
-  if not l.last.known or (l.leaves and (gathers or b.back)) { return false }
+  if not l.last.known or (l.leaves and (gathers or b.back or b.mixed)) { return false }
   if not all(for k in 0..l.last.terms.count { is_index(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)
   let least: i64 = if stays then width + 1 else width
@@ -3906,7 +3958,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   join_ways(&c, &l, &b, ways, front, starts.used(), few_too)
   if b.unfit or c.room.short { return false }
 
-  let free = l.meetings.count == 0
+  let free = not asks_apart_of(&l)
   let few = if not free or not (known or step.traits & .ends == .ends) then most
       else if known and not l.leaves then max(turns - (if again then limit else behind), 1)
       else max(width, enough)
@@ -4211,13 +4263,13 @@ positional fn is_close(c: &Edited.Code, l: &Apart.Loop, to: Apart.Access, at: u3
 }
 
 // Where a loop with masks begins its blocks, whose last turn is [last]: at the turn [first], or where it is long and
-// stores at the first one whose store begins at a multiple of 32 bytes. A store of 64 bytes takes Zen 4 3 cycles in
-// place of 2 where it begins anywhere else, and a long row 183 in place of 146 (a Steam Machine, 2026-12-25).
+// stores at the first one whose store begins at a multiple of 64 bytes. A Steam Machine filled 4,096 bytes in 136 cycles
+// from there, in 146 from the middle of a line and in 183 from anywhere else (2026-12-25).
 //
 // What reads nothing that it writes does one whole block ahead, which the next one overlaps. By the model that takes 2 to
 // 6 cycles, and it pays from 1 KiB on. Any other loop has both of these worked out before it stores one, so the turns
 // that they share are done from what stood there. The Steam Machine raised 950 to 1,003 `u32` where they stand in 193
-// cycles by 64 bytes from any place on, and in 164 by 32 bytes that begin at such a place.
+// cycles from any place on, and in 156 from a multiple of 32. A row that begins at a line stays there.
 positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32, first: u32) -> u32 {
   let stores = any(for one in l.accesses.used() { one.writes })
   if not stores or l.leaves or l.pack != nowhere or any(for one in l.carries.used() { one.way == .gathers }) {
@@ -4238,7 +4290,7 @@ positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u3
     Pir.Step(mark = mark, mean = if mean == 0 then 0 else if mean - 1 > line then 2 else 1),
   )
   b.to = c.step(asks).region
-  var from = to_line(&c, &l, &b, if is_whole then 64 else 32)
+  var from = to_line(&c, &l, &b, 64)
   if is_whole {
     block(&c, &l, &b, first)
   } else {
@@ -4265,9 +4317,11 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let step = c.step(at)
   let indexed = step.traits & .indexed == .indexed
   // Where elements move together, the last turn leaves behind them what it read, and it alone does.
-  let stays = l.pack != nowhere or any(for one in l.carries.used() { one.way == .stays }) or asks_for_last(&c, &l)
+  let stays = (l.pack != nowhere and not l.pack_asks)
+      or any(for one in l.carries.used() { one.way == .stays })
+      or asks_for_last(&c, &l)
   let gathers = any(for one in l.carries.used() { one.way == .gathers })
-  if not l.last.known or (l.leaves and (gathers or b.back)) { return false }
+  if not l.last.known or b.mixed or (l.leaves and (gathers or b.back)) { return false }
   if l.pack != nowhere and (l.leaves or b.back) { return false }
   if not all(for k in 0..l.last.terms.count { is_index(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)
@@ -4445,7 +4499,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   join_ways(&c, &l, &b, ways, front, starts.used(), is_short)
   if b.unfit or c.room.short { return false }
 
-  let free = l.meetings.count == 0
+  let free = not asks_apart_of(&l)
   let few = if not free or not (known or step.traits & .ends == .ends) then most
       else if known and not l.leaves then max(turns - limit, 1)
       else enough

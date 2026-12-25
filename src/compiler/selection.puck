@@ -2120,6 +2120,15 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
   if op == .lanes_upper { s.upper_halves(step) }
   if op == .lanes_roots { s.roots_of(step) }
+  if op == .lanes_bits_turned {
+    s.give_broad(
+      value,
+      .u64,
+      .bits_turned,
+      0,
+      [s.broad(a, s.type_of(a)), s.one_for_all(.u64, Pir.vector(kind = .u64, lanes = 8), 0x8040201008040201)],
+    )
+  }
   if op == .lanes_zeros {
     s.give_broad(result(step), held(s.type_of(a)), .zeros, 0, [s.broad(a, s.type_of(a))])
   }
@@ -2145,7 +2154,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
-      or op.within(.lanes_and, .lanes_roots)
+      or op.within(.lanes_and, .lanes_bits_turned)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2282,6 +2291,10 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .lanes_roots {
     s.roots_of(step)
+    return true
+  }
+  if op == .lanes_reversed {
+    s.lanes_turned(step)
     return true
   }
   if op == .bytes_pack {
@@ -2449,24 +2462,44 @@ positional fn upper_halves(s: &Work, step: Pir.Step) {
   s.give_broad(value, .u64, .bits_or, 0, [made[4], made[5]])
 }
 
-// The zero bits from the top of each `u32`. The exponent of a float says where its highest bit is. Without the bit below
-// that one no lane is rounded up to the next power of two. What is read as a number below zero has the bit of the sign
-// above its exponent, and gives 0 where the difference of 16 bits stops.
+// The zero bits from the top of each `u32` or `u64`. The exponent of a float says where the highest bit of a `u32` is.
+// Without the bit below that one no lane is rounded up to the next power of two. What is read as a number below zero has
+// the bit of the sign above its exponent, and gives 0 where the difference of 16 bits stops.
 positional fn zeros_above(s: &Work, step: Pir.Step) {
-  let kind = held(s.type_of(result(step)))
-  let x = s.whole(s.read_at(step, 0), kind, 8)
-  let half = s.pack(kind, .bits_and, 0, [x, s.pack(kind, .shift_right, 1, [x])])
-  let near = s.pack(kind, .to_floats, 0, [s.pack(kind, .bits_xor, 0, [x, half])])
+  let from = s.type_of(result(step))
+  let half = Pir.vector(kind = .u32, lanes = 8)
+  let kind = held(half)
+  let x = s.whole(s.read_at(step, 0), held(from), from.lanes)
+  let below = s.pack(kind, .bits_and, 0, [x, s.pack(kind, .shift_right, 1, [x])])
+  let near = s.pack(kind, .to_floats, 0, [s.pack(kind, .bits_xor, 0, [x, below])])
   let exponent = s.pack(kind, .shift_right, 23, [near])
-  let tops = stack([u64; 8])
-  let all = stack([u64; 8])
-  for k in 0..8 {
-    tops[k] = 158
-    all[k] = 32
+  let held_at = s.pack(.u16, .subtract_held, 0, [s.one_for_all(kind, half, 158), exponent])
+  let zeros = s.pack(kind, .least, 0, [held_at, s.one_for_all(kind, half, 32)])
+  if from.kind.bytes() == 4 {
+    s.set(result(step), [zeros])
+    return
   }
-  let top = s.vector_constant(kind, tops)
-  let most = s.vector_constant(kind, all)
-  s.set(result(step), [s.pack(kind, .least, 0, [s.pack(.u16, .subtract_held, 0, [top, exponent]), most])])
+  // Those of the lower half count where the upper one has nothing else.
+  let upper = s.pack(.u64, .shift_right, 32, [zeros])
+  let empty = s.pack(.u64, .matches, 0, [upper, s.one_for_all(.u64, from, 32)])
+  let lower = s.pack(.u64, .bits_and, 0, [zeros, s.pack(.u64, .shift_right, 32, [empty])])
+  s.set(result(step), [s.pack(.u64, .add, 0, [upper, lower])])
+}
+
+// The lanes from the last to the first: in each half by a look-up of bytes, and then the halves.
+positional fn lanes_turned(s: &Work, step: Pir.Step) {
+  let from = s.type_of(result(step))
+  let x = s.whole(s.read_at(step, 0), held(from), from.lanes)
+  let size: u64 = clamp(from.kind.bytes(), 1, 8)
+  let order = stack([u64; 4])
+  for k: u64 in 0..32 {
+    let at = k % 16
+    // Each lane is a power of two.
+    let byte = at ^ (16 - size)
+    order[k / 8] = order[k / 8] | (byte << (8 * (k % 8)))
+  }
+  let turned = s.pack(.u64, .lookup, 0, [x, s.vector_constant(.u64, order)])
+  s.set(result(step), [s.pack(.u64, .halves_turned, 0, [turned])])
 }
 
 // The same number in each lane.

@@ -95,6 +95,13 @@ export enum Does: u8 {
   quotients = 78    // Divides by a constant,
   remainders = 79
   quotients_total = 80
+  folds_and = 81    // What all of them have,
+  folds_or = 82     // or one of them,
+  folds_xor = 83    // or an odd number of them.
+  zeros = 84        // How many zeros each begins with,
+  zeros_total = 85  // or all together.
+  roots = 86        // The whole root of each,
+  roots_total = 87  // or of all sizes of two together.
 }
 
 enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 turned = 5 swapped = 6 }
@@ -276,6 +283,21 @@ const shapes: [Shape] = [
   Shape(
     does = .quotients_total,
     text = "var s: #t = 0\n  for i in 0..#m { s = wrap(s + #a[i] / #y + #b[i] % #y) }\n  return wrap(u32(s))",
+  ),
+  Shape(
+    does = .folds_and,
+    text = "var m: #t = #k\n  for x in #a { m = m & (x | 3) }\n  return wrap(u32(m))",
+    of = .unsigned,
+  ),
+  Shape(does = .folds_or, text = "var m: #t = #k\n  for x in #a { m = m | x }\n  return wrap(u32(m))", of = .unsigned),
+  Shape(does = .folds_xor, text = "var m: #t = #k\n  for x in #a { m = m ^ x }\n  return wrap(u32(m))", of = .unsigned),
+  Shape(does = .zeros, text = "for i in 0..length(#a) { #a[i] = #t(lzcnt(#a[i])) }\n  return 0", of = .unsigned),
+  Shape(does = .zeros_total, text = "return wrap(u32(sum(for x in #a { u64(lzcnt(x)) })))", of = .unsigned),
+  Shape(does = .roots, text = "for i in 0..length(#a) { #a[i] = #t(isqrt(#a[i])) }\n  return 0", of = .unsigned),
+  Shape(
+    does = .roots_total,
+    text = "var s: #t = 0\n  for i in 0..#m { s = wrap(s + #t(isqrt(#a[i] ^ #b[i]))) }\n  return wrap(u32(s))",
+    of = .unsigned,
   )
 ]
 
@@ -619,6 +641,8 @@ positional fn is_writer(does: Does) -> bool {
       or does == .high_products
       or does == .quotients
       or does == .remainders
+      or does == .zeros
+      or does == .roots
       or (own >= u8(Does.shifts) and own <= u8(Does.fields) and does != .downs_total)
 }
 
@@ -935,6 +959,26 @@ positional fn part_of(p: &Program, x: u64, one: Row, is_rest: bool) -> u64 {
   return if is_below then wrap(0 - all) else all
 }
 
+// How many of the bits of the type in front of the first one that is set are none.
+positional fn zeros_of(p: &Program, x: u64) -> u64 {
+  var all: u64 = 0
+  for b in 0..p.bits {
+    if (x >> min(sat(p.bits - wrap(b + 1)), 63)) & 1 == 1 { break }
+    all = wrap(all + 1)
+  }
+  return all
+}
+
+// The greatest number whose square is no more than [x], found bit by bit.
+positional fn root_of(x: u64) -> u64 {
+  var all: u64 = 0
+  for b in 0..32u32 {
+    let next = all | (1u64 << (31 - b))
+    if u128(next) * next <= x { all = next }
+  }
+  return all
+}
+
 positional fn upper_half(p: &Program, x: u64, y: u64) -> u64 {
   let half: u64 = 0xFFFFFFFF
   let low_ones = wrap((x & half) * (y & half))
@@ -1127,6 +1171,26 @@ positional fn work(p: &Program, one: Row) -> u32 {
       let by = min(shift_of(&p, one), 63)
       let there: u64 = wrap(5 << by)
       for i in 0..pairs { put_a(&p, i, (of_a(&p, i) & ~there) | wrap((of_b(&p, i) & 5) << by)) }
+    }
+    folds_and, folds_or, folds_xor {
+      var all = k
+      for i in 0..n {
+        let x = of_a(&p, i)
+        all = if one.does == .folds_and then all & (x | 3) else if one.does == .folds_or then all | x else all ^ x
+      }
+      return low(cut(&p, all))
+    }
+    zeros { for i in 0..n { put_a(&p, i, zeros_of(&p, of_a(&p, i))) } }
+    zeros_total {
+      var all: u64 = 0
+      for i in 0..n { all = wrap(all + zeros_of(&p, of_a(&p, i))) }
+      return low(all)
+    }
+    roots { for i in 0..n { put_a(&p, i, root_of(of_a(&p, i))) } }
+    roots_total {
+      var all: u64 = 0
+      for i in 0..pairs { all = wrap(all + root_of(of_a(&p, i) ^ of_b(&p, i))) }
+      return low(cut(&p, all))
     }
     quotients, remainders { for i in 0..n { put_a(&p, i, part_of(&p, of_a(&p, i), one, one.does == .remainders)) } }
     quotients_total {
