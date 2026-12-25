@@ -1413,6 +1413,23 @@ export positional fn held(l: &Learned, spot: Spot, type: u32) -> Held? {
   return none
 }
 
+/// Between which numbers the place lies of which [one] says what it holds. Each value that goes by the name of [one] is
+/// that number, so what is known now of any of them counts. The one that was read last can know less than those before
+/// it: what it learned behind a condition ended there, and with it what it had taken over from them.
+///
+///     if y > 0 and v[i] > 2 { return 1 }     // v[i] is read behind `y > 0`, and what is known of it before stays.
+export positional fn lies(l: &Learned, d: &Draft.Draft, one: Held) -> Bounds.Range {
+  var all = l.range(&d, one.value)
+  var k = if one.name == 0 then 0 else l.memory.count
+  while k > 0 bound nowhere {
+    k -= 1
+    let other = l.memory.get(k) else { break }
+    if other.name == 0 { break }
+    if other.name == one.name and other.value != one.value { all = all.meet(l.range(&d, other.value)) }
+  }
+  return all
+}
+
 /// Notes what a place holds, by the name [Held.name].
 export positional fn hold(l: &Learned, d: &Draft.Draft, it: Held) {
   if it.spot.root == 0 or it.name == 0 { return }

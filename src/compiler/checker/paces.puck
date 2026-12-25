@@ -98,7 +98,7 @@ positional fn can_be(c: &Checking.Checking, place: Learned.Held) -> bool {
 // that is one step more.
 positional fn start_of(c: &Checking.Checking, place: Learned.Held, gain: Bounds.Range) -> Bounds.Range {
   var all = Bounds.nothing
-  if let held = c.learned.held(place.spot, place.type) { all = c.learned.range(&c.draft, held.value) }
+  if let held = c.learned.held(place.spot, place.type) { all = c.learned.lies(&c.draft, held) }
   for one in c.paces.used() {
     if Places.is_same(one.spot, place.spot) {
       let known = one.reach(gain)
