@@ -249,11 +249,26 @@ export positional fn here(d: &Draft) -> u32 {
   return d.code.append(Pir.Step(), d.code.no_values(), d.code.no_values(), d.region)
 }
 
-/// Puts a step like [row] behind the step [after], and returns its number.
+/// Puts a step like [row] behind the step [after], and returns its number. What makes one of [reads] can have moved
+/// behind that since ([lower]). Then it goes behind that one.
 export positional fn put_after(d: &Draft, after: u32, row: Pir.Step, reads: [u32], gives: [u32]) -> u32 {
-  let place = d.code.place(after)
+  var last = after
+  for value in reads { last = d.last_of(last, d.code.maker(d.code.stand(value))) }
+  let place = d.code.place(last)
   if place.after != nowhere { return d.code.add(row, reads, gives, place.after) }
   return d.code.append(row, reads, gives, place.region)
+}
+
+// The step [at] if it stands behind [after], and else [after]. Whoever goes on can read both, so that one region is in
+// the other where they differ, and that was opened later.
+positional fn last_of(d: &Draft, after: u32, at: u32) -> u32 {
+  if at == nowhere or at == after { return after }
+  let inner = d.code.place(at).region
+  let outer = d.code.place(after).region
+  if inner != outer { return if inner != nowhere and inner > outer then at else after }
+  var here = d.code.place(after).after
+  while here != nowhere and here != at bound nowhere { here = d.code.place(here).after }
+  return if here == at then at else after
 }
 
 /// Takes out all that was put behind the mark [after], in the region where steps are put.
