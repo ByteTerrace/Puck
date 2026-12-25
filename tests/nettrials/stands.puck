@@ -465,7 +465,7 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   let body: &[u8] = j.room.zeros(size)
   if length(body) != size { return false }
   var have = min(sat(count - end), size)
-  for i in 0..have { body[i] = head[end + i] else 0 }
+  for i in 0..have { body[i] = head[end + i] }
   while have < size bound greatest(u32) {
     let rest = &body[have..] else { return false }
     let got = Surroundings.receive(link, &rest, sat(Surroundings.now() + patience)) else 0

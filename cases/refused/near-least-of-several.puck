@@ -1,0 +1,84 @@
+// A `min` or a `max` of several numbers of which not each one keeps the index inside. Each module is a program of its
+// own, and has to be refused.
+module Several1
+fn f(b: [u32], c: [u32], d: [u32], i: u64) -> u32 {
+  if i < max(length(b), length(c), length(d)) and i < 1 {
+    // says R011 placeholder
+    return b[i]
+  }
+  return 0
+}
+module Several2
+fn f(b: [u32], c: [u32], d: [u32], i: u64) -> u32 {
+  if i < min(length(c), length(d)) and i < 1 {
+    // says R011 placeholder
+    return b[i]
+  }
+  return 0
+}
+module Several3
+fn f(b: [u32], c: [u32], d: [u32], i: u64) -> u32 {
+  if i < max(length(b), min(length(c), length(d))) and i < 1 {
+    // says R011 placeholder
+    return c[i]
+  }
+  return 0
+}
+module Several4
+fn f(b: [u32], c: [u32], d: [u32], i: u64) -> u32 {
+  if i < min(max(length(b), length(c)), length(d)) and i < 1 {
+    // says R011 placeholder
+    return b[i]
+  }
+  return 0
+}
+module Several5
+fn f(b: [u32], c: [u32], d: [u32], i: u64) -> u32 {
+  if i <= min(length(b), length(c), length(d)) and i < 1 {
+    // says R011 placeholder
+    return b[i]
+  }
+  return 0
+}
+module Several6
+fn f(b: [u32], c: [u32], d: [u32]) -> u32 {
+  for i in 0..max(length(b), length(c), length(d)) {
+    // says R011 placeholder
+    if i < 1 { return d[i] }
+  }
+  return 0
+}
+module Several7
+fn f(i: u64, j: u64, k: u64) -> u32 {
+  let row = stack([10u32, 11, 12, 13])
+  // says R011 placeholder
+  if min(i, j, k) < 4 { return row[i] }
+  return 0
+}
+module Several8
+fn f(b: [u32], c: [u32], d: [u32], i: u64) -> u32 {
+  let shared = b[0..min(length(b), length(c), length(d))]
+  // says R011 placeholder
+  if i < length(b) and i < length(d) { return shared[i] }
+  return 0
+}
+module Several9
+fn f(b: [u32], i: u64, j: u64, k: u64) -> u32 {
+  // says R011 placeholder
+  if i < length(b) and k < length(b) { return b[max(i, j, k)] }
+  return 0
+}
+module Several10
+positional fn part(b: [u32], at: u64, count: u64) -> [u32] where at + count <= length(b) { return b[at..at + count] }
+fn f(b: [u32], i: u64 in 0..9, j: u64 in 0..9, k: u64 in 0..9, count: u64 in 0..9) -> u64 {
+  // says R020
+  if i + count <= length(b) and k + count <= length(b) { return length(part(b, max(i, j, k), count)) }
+  return 0
+}
+module Several11
+positional fn left(room: u64, at: u64 in 0..9, count: u64 in 0..9) -> u64 where at + count <= room { return room - at - count }
+fn f(a: u64, b: u64, c: u64, at: u64 in 0..9, count: u64 in 0..9) -> u64 {
+  // says R020
+  if at + count <= a and at + count <= c { return left(min(a, b, c), at, count) }
+  return 0
+}
