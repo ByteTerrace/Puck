@@ -54,7 +54,7 @@ the library with `=>`.
 
 ## Build it
 
-    bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/compiler/crews.puck src/compiler/kept_digests.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
+    bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
 
 For Windows take `src/stub/win`, `--platform windows` and `out/drawn/drawn.exe`.
 To check it, give `check` the same paths and `src/compiler` and `src/puckc`.

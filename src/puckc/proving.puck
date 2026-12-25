@@ -7,6 +7,7 @@
 raw module Proving
 import Arenas
 import Arrows
+import Commands
 import Excerpts
 import KeptDigests
 import Lists
@@ -79,7 +80,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     one.is_known = has(known, one.key)
     if not one.is_known { m.room.push(&all, u64(address(one))) }
   }
-  m.together(address(work_on), all.used())
+  Commands.together(&m, address(work_on), all.used())
   var whole: u64 = 0
   var is_wrong = false
   let keys = stack(Lists.List(u8))
@@ -114,7 +115,7 @@ positional fn put_key(m: &Shell.Shell, one: &Task) {
   p.write(&m.room.from)
   let _ = p.string("rule")
   let _ = p.string(one.text)
-  let _ = p.string(m.own_digest())
+  let _ = p.string(Commands.own_digest(&m))
   KeptDigests.hash(p.text.used(), &one.key)
 }
 

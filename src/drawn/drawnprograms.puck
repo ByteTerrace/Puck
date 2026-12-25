@@ -2,7 +2,7 @@
 /// [README](README.md).
 ///
 ///     drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
-raw module DrawnPrograms takes Arenas, Boots, Bytes, Crews, Faults, Gates, Judging, Memory, Os, Pages, Shell
+raw module DrawnPrograms takes Arenas, Boots, Bytes, Faults, Gates, Judging, Memory, Os, Pages, Shell
 import Arenas
 import Decisions
 import Judging

@@ -1,5 +1,6 @@
 /// The sources that a command works on: the files of its paths, and those of the standard library that these ask for.
 raw module Workspace
+import Commands
 import Comments
 import Files
 import Growable
@@ -216,7 +217,7 @@ export positional fn give_files(
     let text = text_at(&m, &l, path) else ""
     s.name_source(path = shown, text = text, standard = is_standard(&l, path), named = k < count)
   }
-  if let wrong = s.read_sources(m.crew()) {
+  if let wrong = s.read_sources(Commands.crew(&m)) {
     let path = (s.sources.get(wrong) else Sessions.Source()).path
     let _ = refuse(first = "the system gives no memory to read `", second = path, third = "`")
     return false
