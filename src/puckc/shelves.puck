@@ -31,6 +31,7 @@ import Questions
 import Sessions
 import Shell
 import Supplies
+import Texts
 import Workspace
 
 // How many files a module with one text has at most where checkouts share them. Each of them follows from other
@@ -65,7 +66,7 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   let kept = &Commands.kept_of(&m)[0]
   let folder = m.kept_in(out)
   s.crew = Commands.deep_crew(&m)
-  if folder == "" { return s.check() }
+  if folder == "" { return check_all(&m, &s) }
   s.own = Commands.own_digest(&m)
   let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
   let reads = Folders.Folder(call = u64(address(write_one)), given = u64(address(asked)))
@@ -101,10 +102,74 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   if m.shared != "" and s.before == 0 {
     s.shelf = Sessions.Shelf(call = u64(address(offer_more)), given = u64(address(more)))
   }
-  let is_checked = s.check()
+  let is_checked = check_all(&m, &s)
   s.shelf = Sessions.Shelf()
   s.lines.folder = Folders.Folder()
   return is_checked
+}
+
+// How many modules [check_all] names.
+const most_dear: u32 = 5
+
+// What the check of the module or interface at [part] took in nanoseconds.
+struct Dear { part: u32 = 0 took: u64 = 0 }
+
+// When the check of each part began, and what it took then. Several are checked at the same time, each by one thread.
+struct Clock { begun: &[u64] took: &[u64] }
+
+// Checks [s], and says which modules took longest if `PUCK_KEPT` asks for that. What their lines with `=>` took does
+// not count: it hangs on which of them are known, and not on the module.
+positional fn check_all(m: &Shell.Shell, s: &Sessions.Session) -> bool {
+  if not m.tells_kept { return s.check() }
+  s.list()
+  let clock = stack(Clock)
+  clock.begun = m.room.zeros(s.parts.count)
+  clock.took = m.room.zeros(s.parts.count)
+  s.watch = Sessions.Watch(call = u64(address(note)), given = u64(address(clock)))
+  let is_checked = s.check()
+  s.watch = Sessions.Watch()
+  let said = stack(Lists.List(u8))
+  let dear = stack([Dear; most_dear])
+  find_longest(clock.took, &dear)
+  for one in dear {
+    if one.took == 0 { break }
+    m.room.push_all(&said, if said.count == 0 then "dearest to check: " else ", ")
+    m.room.push_all(&said, (s.parts.get(one.part) else Sessions.Part()).name)
+    m.room.push(&said, ' ')
+    m.room.push_all(&said, Texts.decimal_steps(one.took / 100000, 1, stack([u8; Texts.longest_number])))
+    m.room.push_all(&said, " ms")
+  }
+  if said.count != 0 {
+    m.room.push(&said, '\n')
+    Shell.warn(said.used())
+  }
+  return is_checked
+}
+
+// Has [made], which is empty, be the parts that took longest, from the longest on.
+positional fn find_longest(took: [u64], made: &[Dear; most_dear]) {
+  for part in 0..length(took) {
+    var one = Dear(part = wrap(u32(part)), took = took[part])
+    for k in 0..most_dear {
+      if one.took > made[k].took {
+        let less = made[k]
+        made[k] = one
+        one = less
+      }
+    }
+  }
+}
+
+// Takes down for the [Clock] at [given] that the check of [part] is at [moment].
+fn note(given: ptr, part: u32, moment: u32) -> u32 {
+  let c = &view_from_pointer(&[Clock], given, 1)[0]
+  let time = Shell.now()
+  if moment == u32(Sessions.Moment.begins) {
+    c.begun[part] = time else { return 0 }
+  } else {
+    c.took[part] = sat(time - (c.begun[part] else time)) else { return 0 }
+  }
+  return 0
 }
 
 // Where what was asked about the lines with `=>` goes, for somebody who reads it.

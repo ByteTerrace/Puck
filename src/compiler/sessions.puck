@@ -170,6 +170,16 @@ export struct Shelf { call: u64 = 0 given: u64 = 0 }
 
 foreign puck { fn offer_nth(given: ptr, part: u32, nth: u32) -> u32 }
 
+/// Where the check of a module or interface stands: it begins, and it ends, up to its lines with `=>`. One that was
+/// kept has none of these.
+export enum Moment: u32 { begins = 0 ends = 1 }
+
+/// Whom to tell of each [Moment], on the thread that is there: the address of a `fn(given: ptr, part: u32, moment: u32)
+/// -> u32` whose result says nothing, or 0 for nobody, and what it gets as `given`.
+export struct Watch { call: u64 = 0 given: u64 = 0 }
+
+foreign puck { fn tell_moment(given: ptr, part: u32, moment: u32) -> u32 }
+
 /// A program that is read and checked. It is large and stays where it is while it is open.
 export struct Session {
   arena: Arenas.Arena
@@ -184,6 +194,7 @@ export struct Session {
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   shelf: Shelf                          /// Who has more for [offer] while it checks.
+  watch: Watch                          /// Who measures how long that takes.
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
   lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
@@ -1735,6 +1746,12 @@ positional fn asked_of(s: &Session, sort: Sort) -> Checker.Asked {
   return if sort == .module then s.asked | .passes else .none
 }
 
+// Tells the [Watch] that the check of the part at [at] is at [moment].
+positional fn pass(s: &Session, at: u32, moment: Moment) {
+  if s.watch.call == 0 { return }
+  let _ = tell_moment(at = ptr(s.watch.call), given = ptr(s.watch.given), part = at, moment = u32(moment))
+}
+
 // The check of a module or an interface, which can wait while its lines with `=>` are settled ([begin_check]).
 struct Check {
   at: u32
@@ -1804,6 +1821,7 @@ positional fn begin_check(s: &Session, x: &Check) -> bool {
     x.taking.place = place
     return true
   }
+  s.pass(at, .begins)
   let checked = s.ask(at, asked_of(&s, one.sort))
   wrap(s.anew += 1)
   if checked == 0 { return false }
@@ -1821,7 +1839,9 @@ positional fn begin_check(s: &Session, x: &Check) -> bool {
   x.taking.checked = checked
   x.taking.keeps = s.keeps
   x.taking.before = s.proofs_before(at)
-  return s.begin_taking(&x.taking, x.is_done, x.is_done and not x.cut and not one.is_broken)
+  let has_begun = s.begin_taking(&x.taking, x.is_done, x.is_done and not x.cut and not one.is_broken)
+  s.pass(at, .ends)
+  return has_begun
 }
 
 // Ends the check, once its lines are settled. Returns `false` if the system gives no memory.
@@ -3102,6 +3122,7 @@ positional fn open_desk(s: &Session, of: &Session) -> bool {
   s.makes = of.makes
   s.before = of.before
   s.shelf = of.shelf
+  s.watch = of.watch
   s.held = of.held
   s.proves = of.proves
   s.host = of.host
