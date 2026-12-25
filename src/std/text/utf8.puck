@@ -50,6 +50,9 @@ const in_three = (1 << 4) - 1
 const in_four = (1 << 3) - 1
 const longest = 4
 
+/// How many bytes [faults_in] takes at a time.
+export const size_of_block: u32 = 32
+
 // The first scalars that need two, three and four bytes. Those before [from_two] are ASCII.
 const from_two = 1 << 7
 const from_three = 1 << (5 + tail_bits)
@@ -139,8 +142,8 @@ export const before: u32 = longest - 1
 
 /// Returns a bit for each byte of `text[before..]` that cannot stand behind those in front of it. The first [before]
 /// bytes of [text] are taken as they are. Of a scalar that goes on behind the end nothing is said ([is_cut]).
-export positional fn faults_in(text: [u8; before + 32]) -> u32 {
-  return positions(for i in 0..32 where fault_of(
+export positional fn faults_in(text: [u8; before + size_of_block]) -> u32 {
+  return positions(for i in 0..size_of_block where fault_of(
     byte = text[i + 3],
     one = text[i + 2],
     two = text[i + 1],
@@ -179,26 +182,26 @@ fn fault_from(bytes: [u8], from: u32) -> u32? {
 
 // Goes over the blocks from [from] on, where a scalar begins, and returns where one begins that has a fault, or the
 // length of [bytes] if none has.
-fn sound_until(bytes: [u8], from: u32) -> u32 where length(bytes) >= before + 32 {
+fn sound_until(bytes: [u8], from: u32) -> u32 where length(bytes) >= before + size_of_block {
   let n = length(bytes)
   var at: u64 = from
   while at < n bound greatest(u32) {
     // The last block ends with the text, and looks at some bytes again.
-    let here = clamp(min(at, n - 32), before, n - 32)
+    let here = clamp(min(at, n - size_of_block), before, n - size_of_block)
     // Nothing goes on into ASCII behind ASCII.
-    let past = positions(for byte in bytes[here..here + 32] where byte >= from_two)
+    let past = positions(for byte in bytes[here..here + size_of_block] where byte >= from_two)
     if past != 0 or bytes[here - 1] >= from_two {
-      if faults_in(bytes[here - before..here + 32]) != 0 { return wrap(u32(at)) }
+      if faults_in(bytes[here - before..here + size_of_block]) != 0 { return wrap(u32(at)) }
     }
-    at = here + 32
+    at = here + size_of_block
   }
   return wrap(u32(n))
 }
 
 // Whether a text that is too short for a block is well formed, asked where it stands among zeros. The end cannot cut a
 // scalar short there.
-fn is_sound(bytes: [u8]) -> bool where length(bytes) < before + 32 {
-  let room = stack([u8; before + 64])
+fn is_sound(bytes: [u8]) -> bool where length(bytes) < before + size_of_block {
+  let room = stack([u8; before + 2 * size_of_block])
   for i in 0..length(bytes) { room[before + i] = bytes[i] }
   return sound_until(bytes = room, from = before) >= length(room)
 }
@@ -211,7 +214,7 @@ export fn fault(bytes: [u8]) -> u32? {
   if at >= n { return none }
   // Of a short word each scalar is read sooner than a block is made of it.
   if n < 8 { return fault_from(bytes = bytes, from = wrap(u32(at))) }
-  if n < before + 32 {
+  if n < before + size_of_block {
     return if is_sound(bytes = bytes) then none else fault_from(bytes = bytes, from = wrap(u32(at)))
   }
   // The first bytes stand behind nothing.
@@ -335,7 +338,9 @@ export fn count(bytes: [u8]) -> u32 {
   }
   var at = past_ascii(bytes = bytes, from = 0)
   if at >= n { return u32(n) }
-  if n >= before + 32 and valid(bytes = bytes) { return u32(count(for byte in bytes where not is_tail(byte))) }
+  if n >= before + size_of_block and valid(bytes = bytes) {
+    return u32(count(for byte in bytes where not is_tail(byte)))
+  }
   var scalars: u32 = at
   while at < n bound greatest(u32) {
     let read = decode(bytes = bytes, at = at)
@@ -403,8 +408,15 @@ const edges: [u8] = [
 
 const edge_count: u32 = length(edges)
 
-// The bytes that a drawn text can have before its last scalar.
-const most_text = 1600
+// The bytes that a drawn text can have before its last scalar: fifty blocks, a choice. At least it has to hold a few runs
+// of ASCII, of which each is up to [most_run] long, with other blocks between them.
+const most_text = 50 * size_of_block
+
+// How long such a run is at most: it passes whole blocks, wherever it begins.
+const most_run: u32 = 3 * size_of_block + longest
+
+// How many bytes break a drawn text at most. This is a choice: two can stand in one block, and a third elsewhere.
+const most_breaks = 3
 
 // The least scalar of each length, and how many there are, up to the surrogates.
 const spans: [u32x2] = [
@@ -412,29 +424,34 @@ const spans: [u32x2] = [
   (from_four, scalar_end - from_four)
 ]
 
-// Around the border of a block: any such bytes at each place there, among ASCII and among scalars of two bytes, against
-// one scalar after the other.
+// How many blocks there are where a test puts something at each place, a choice: at least two, for a border between them.
+// Behind them one more scalar fits, so that the last block ends within one and overlaps the block before it.
+const blocks_tried = 3
+const placed: u32 = blocks_tried * size_of_block
+const placed_end: u32 = placed + longest
+
+// Any such bytes at each place, among ASCII and among scalars of two bytes, against one scalar after the other.
 property(
   a: u32 in 0..edge_count,
   b: u32 in 0..edge_count,
   c: u32 in 0..edge_count,
   d: u32 in 0..edge_count,
-  at: u32 in 0..=96,
-  n: u32 in 0..=100,
+  at: u32 in 0..=placed,
+  n: u32 in 0..=placed_end,
   plain: bool,
 ) {
-  let text = stack([u8; 100])
-  for i in 0..100 { text[i] = if plain then 'a' else if i % 2 == 0 then 0xC3 else 0xA9 }
+  let text = stack([u8; placed_end])
+  for i in 0..placed_end { text[i] = if plain then 'a' else if i % 2 == 0 then 0xC3 else 0xA9 }
   let own = stack([edges[a], edges[b], edges[c], edges[d]])
-  for i in 0..4 { text[at + i] = own[i] }
-  agrees(bytes = text[0..max(n, at + 4)])
+  for i in 0..longest { text[at + i] = own[i] }
+  agrees(bytes = text[0..max(n, at + longest)])
 }
 
-// Every scalar at every place there, whole and without its last byte.
-property(scalar: u32 in 0..scalar_end, at: u32 in 0..=96, n: u32 in 40..=100) {
-  let text = stack([u8; 100])
+// Every scalar at every place, whole and without its last byte, in texts that are long enough for blocks.
+property(scalar: u32 in 0..scalar_end, at: u32 in 0..=placed, n: u32 in before + size_of_block..=placed_end) {
+  let text = stack([u8; placed_end])
   let made = encode(scalar = scalar)
-  for i in 0..100 { text[i] = 'a' }
+  for i in 0..placed_end { text[i] = 'a' }
   for i in 0..made.length { text[at + i] = made.byte(i) }
   let size = max(n, at + made.length)
   if not agrees(bytes = text[0..size]) or valid(bytes = text[0..size]) == is_surrogate(scalar) { return false }
@@ -445,22 +462,30 @@ property(scalar: u32 in 0..scalar_end, at: u32 in 0..=96, n: u32 in 40..=100) {
   not valid(bytes = text[0..size]) and agrees(bytes = text[0..size])
 }
 
-// All texts of two such bytes and two at the ends of the tails, which is what all bytes after the second are: alone, and
-// behind a scalar past ASCII, where the machine runs.
-property(a: u32 in 0..edge_count, b: u32 in 0..edge_count, c: u32 in 0..4, d: u32 in 0..4) {
-  let tails: u32 = 0xC0BF807F
-  let text = stack([0xC3, 0xA9, edges[a], edges[b], u8((tails >> (8 * c)) & 0xFF), u8((tails >> (8 * d)) & 0xFF)])
+// The ends of the tails, and what lies beside them.
+const by_tails: [u8] = [tail - 1, tail, tail | in_tail, (tail | in_tail) + 1]
+
+// All texts of two such bytes and two of [by_tails], which is what all bytes after the second are: alone, and behind a
+// scalar past ASCII, where the machine runs.
+property(
+  a: u32 in 0..edge_count,
+  b: u32 in 0..edge_count,
+  c: u32 in 0..length(by_tails),
+  d: u32 in 0..length(by_tails),
+) {
+  let text = stack([0xC3, 0xA9, edges[a], edges[b], by_tails[c], by_tails[d]])
   agrees(bytes = text) and agrees(bytes = text[2..])
 }
 
-// Texts from nearly all ASCII to hardly any, in runs, with up to three bytes that break them.
-property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=most_text, breaks: u32 in 0..=3) {
+// Texts from nearly all ASCII to hardly any, by the percentage of draws that give a run of it, with some bytes that break
+// them.
+property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=most_text, breaks: u32 in 0..=most_breaks) {
   let text = stack([u8; most_text + longest])
   var at: u32 in 0..=most_text + longest = 0
   while at < size bound most_text {
     let draw = Chance.splitmix64(seed = seed, index = at)
     if (draw >> 8) % 100 < ascii {
-      for _ in 0..1 + (draw >> 16) % 100 {
+      for _ in 0..1 + (draw >> 16) % most_run {
         if at >= size { break }
         text[at] = 'a'
         at += 1
