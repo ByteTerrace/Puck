@@ -7795,7 +7795,9 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   if is_type and type == c.state { c.stop(.states_of_other_modules_in_tests, node) }
   if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
-  let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
+  // No floating-point number and no address lies in the memory of a simulation. A view may, as nothing shows its address.
+  let is_plain = c.row(type).traits & .floating == .none and not Records.is_bare(&c, type)
+  let at = frame(&c, if is_plain then .sim else .node, c.row(type).bytes, c.draft.code.no_values())
   c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = type))
   if is_type { Begins.elements(&c, at, type, 1) }
   if constructed != 0 {
