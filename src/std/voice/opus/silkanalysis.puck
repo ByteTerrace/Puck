@@ -1,0 +1,771 @@
+/// See the reference.
+module SilkAnalysis
+
+
+const freq_table_q16: [i16] = [12111, 9804, 8235, 7100, 6239, 5565, 5022, 4575, 4202, 3885, 3612, 3375, 3167, 2984,
+  2820, 2674, 2542, 2422, 2313, 2214, 2123, 2038, 1961, 1889, 1822, 1760, 1702]
+
+/// See `silk_apply_sine_window` of the reference.
+export positional fn apply_sine_window(px_win: &[i16], px: [i16], win_type: i32, length_: i32) {
+  // Length must be in a range from 16 to 120 and a multiple of 4
+  // Frequency
+  var k: i32 = wrap((length_ >> 2) - 4)
+  let f_q16: i32 = freq_table_q16[k] else 0
+  // Factor used for cosine approximation
+  let c_q16: i32 = OpusMaths.smulwb(f_q16, wrap(-f_q16))
+  var s0_q16: i32
+  var s1_q16: i32
+  // initialize state
+  if win_type == 1 {
+    // start from 0
+    s0_q16 = 0
+    // approximation of sin(f)
+    s1_q16 = wrap(f_q16 + (length_ >> 3))
+  } else {
+    // start from 1
+    s0_q16 = 65536
+    // approximation of cos(f)
+    s1_q16 = wrap(65536 + (c_q16 >> 1) + (length_ >> 4))
+  }
+  // Uses the recursive equation:   sin(n*f) = 2 * cos(f) * sin((n-1)*f) - sin((n-2)*f)
+  // 4 samples at a time
+  k = 0
+  while k < length_ bound 65536 else { return } {
+    px_win[k] = wrap(OpusMaths.smulwb(wrap(s0_q16 + s1_q16) >> 1, px[k])) else { return }
+    px_win[k + 1] = wrap(OpusMaths.smulwb(s1_q16, px[k + 1])) else { return }
+    s0_q16 = wrap(OpusMaths.smulwb(s1_q16, c_q16) + (s1_q16 << 1) - s0_q16 + 1)
+    s0_q16 = min(s0_q16, 65536)
+    px_win[k + 2] = wrap(OpusMaths.smulwb(wrap(s0_q16 + s1_q16) >> 1, px[k + 2])) else { return }
+    px_win[k + 3] = wrap(OpusMaths.smulwb(s0_q16, px[k + 3])) else { return }
+    s1_q16 = wrap(OpusMaths.smulwb(s0_q16, c_q16) + (s0_q16 << 1) - s1_q16)
+    s1_q16 = min(s1_q16, 65536)
+    k = wrap(k + 4)
+  }
+}
+
+/// Compute autocorrelation
+export positional fn autocorr(results: &[i32], scale: &[i32], input_data: [i16], input_data_size: i32, correlation_count: i32) {
+  let corr_count: i32 = min(input_data_size, correlation_count)
+  scale[0] = OpusPitches.celt_autocorr(input_data, &results, [], 0, wrap(corr_count - 1), input_data_size) else { return }
+}
+
+/// Compute reflection coefficients from input signal
+export positional fn burg_modified(res_nrg: &[i32], res_nrg_q: &[i32], a_q16: &[i32], x: [i16], min_inv_gain_q30: i32, subfr_length: i32, nb_subfr: i32, d: i32) {
+  let c_first_row = stack([i32; OpusSizes.silk_max_order_lpc])
+  let c_last_row = stack([i32; OpusSizes.silk_max_order_lpc])
+  let af_qa = stack([i32; OpusSizes.silk_max_order_lpc])
+  let caf = stack([i32; 25])
+  let cab = stack([i32; 25])
+  let xcorr = stack([i32; OpusSizes.silk_max_order_lpc])
+  // Compute autocorrelations, added over subframes
+  let c0_64: i64 = SilkMaths.inner_prod16(x, x, wrap(subfr_length * nb_subfr))
+  var lz: i32 = OpusMaths.clz64(c0_64)
+  var rshifts: i32 = wrap(36 - lz)
+  if rshifts > 7 {
+    rshifts = 7
+  }
+  if rshifts < -16 {
+    rshifts = -16
+  }
+  var c0: i32
+  if rshifts > 0 {
+    c0 = wrap(c0_64 >> rshifts)
+  } else {
+    c0 = wrap(wrap(i32(c0_64)) << wrap(-rshifts))
+  }
+  // Q(-rshifts)
+  caf[0] = wrap(c0 + OpusMaths.smmul(42950, c0) + 1)        // 42950 is 1e-05 in Q32
+  cab[0] = caf[0]
+  OpusMaths.clear(&c_first_row, OpusSizes.silk_max_order_lpc)
+  var x_ptr_at: i32
+  if rshifts > 0 {
+    for s_ in 0..nb_subfr {
+      x_ptr_at = wrap(s_ * subfr_length)
+      for n in 1..wrap(d + 1) {
+        let x_1 = x[x_ptr_at..] else { return }
+        let x_2 = x[x_ptr_at + n..] else { return }
+        c_first_row[n - 1] = wrap(c_first_row[n - 1] + wrap(i32(SilkMaths.inner_prod16(x_1, x_2, wrap(subfr_length - n)) >> rshifts))) else { return }
+      }
+    }
+  } else {
+    for s_ in 0..nb_subfr {
+      x_ptr_at = wrap(s_ * subfr_length)
+      let x_3 = x[x_ptr_at..] else { return }
+      let x_4 = x[x_ptr_at + 1..] else { return }
+      let _ = OpusPitches.pitch_xcorr(x_3, x_4, &xcorr, wrap(subfr_length - d), d)
+      for n in 1..wrap(d + 1) {
+        var i: i32
+        var d_2: i32
+        i = wrap(n + subfr_length - d)
+        d_2 = 0
+        while i < subfr_length bound 65536 else { return } {
+          d_2 = OpusMaths.mac16_16(d_2, x[x_ptr_at + i], x[x_ptr_at + (i - n)]) else 0
+          wrap(i += 1)
+        }
+        xcorr[n - 1] = wrap(xcorr[n - 1] + d_2) else { return }
+      }
+      for n in 1..wrap(d + 1) {
+        c_first_row[n - 1] = wrap(c_first_row[n - 1] + (xcorr[n - 1] << wrap(-rshifts))) else { return }
+      }
+    }
+  }
+  OpusMaths.copy(&c_last_row, c_first_row, OpusSizes.silk_max_order_lpc)
+  // Initialize
+  // Q(-rshifts)
+  caf[0] = wrap(c0 + OpusMaths.smmul(42950, c0) + 1)        // 42950 is 1e-05 in Q32
+  cab[0] = caf[0]
+  var inv_gain_q30: i32 = 1073741824
+  var reached_max_gain: i32 = 0
+  var nrg: i32
+  var atmp1: i32
+  var tmp1: i32
+  for n in 0..d {
+    var atmp_qa: i32
+    var tmp2: i32
+    var x1: i32
+    var x2: i32
+    // Update first row of correlation matrix (without first element)
+    // Update last row of correlation matrix (without last element, stored in reversed order)
+    // Update C * Af
+    // Update C * flipud(Af) (stored in reversed order)
+    if rshifts > -2 {
+      for s_ in 0..nb_subfr {
+        x_ptr_at = wrap(s_ * subfr_length)
+        // Q(16-rshifts)
+        x1 = wrap(-(i32(x[x_ptr_at + n]) << wrap(16 - rshifts))) else 0
+        // Q(16-rshifts)
+        x2 = wrap(-(i32(x[x_ptr_at + (subfr_length - n - 1)]) << wrap(16 - rshifts))) else 0
+        // Q(QA-16)
+        tmp1 = wrap(i32(x[x_ptr_at + n]) << 9) else 0
+        // Q(QA-16)
+        tmp2 = wrap(i32(x[x_ptr_at + (subfr_length - n - 1)]) << 9) else 0
+        for k in 0..n {
+          // Q( -rshifts )
+          c_first_row[k] = OpusMaths.smlawb(c_first_row[k], x1, x[x_ptr_at + (n - k - 1)]) else { return }
+          // Q( -rshifts )
+          c_last_row[k] = OpusMaths.smlawb(c_last_row[k], x2, x[x_ptr_at + (subfr_length - n + k)]) else { return }
+          atmp_qa = af_qa[k]
+          // Q(QA-16)
+          tmp1 = OpusMaths.smlawb(tmp1, atmp_qa, x[x_ptr_at + (n - k - 1)]) else 0
+          // Q(QA-16)
+          tmp2 = OpusMaths.smlawb(tmp2, atmp_qa, x[x_ptr_at + (subfr_length - n + k)]) else 0
+        }
+        // Q(16-rshifts)
+        tmp1 = wrap(wrap(-tmp1) << wrap(7 - rshifts))
+        // Q(16-rshifts)
+        tmp2 = wrap(wrap(-tmp2) << wrap(7 - rshifts))
+        for k in 0..=n {
+          // Q( -rshift )
+          caf[k] = OpusMaths.smlawb(caf[k], tmp1, x[x_ptr_at + (n - k)]) else { return }
+          // Q( -rshift )
+          cab[k] = OpusMaths.smlawb(cab[k], tmp2, x[x_ptr_at + (subfr_length - n + k - 1)]) else { return }
+        }
+      }
+    } else {
+      for s_ in 0..nb_subfr {
+        x_ptr_at = wrap(s_ * subfr_length)
+        // Q( -rshifts )
+        x1 = wrap(-(i32(x[x_ptr_at + n]) << wrap(-rshifts))) else 0
+        // Q( -rshifts )
+        x2 = wrap(-(i32(x[x_ptr_at + (subfr_length - n - 1)]) << wrap(-rshifts))) else 0
+        // Q17
+        tmp1 = wrap(i32(x[x_ptr_at + n]) << 17) else 0
+        // Q17
+        tmp2 = wrap(i32(x[x_ptr_at + (subfr_length - n - 1)]) << 17) else 0
+        for k in 0..n {
+          // Q( -rshifts )
+          c_first_row[k] = wrap(c_first_row[k] + x1 * x[x_ptr_at + (n - k - 1)]) else { return }
+          // Q( -rshifts )
+          c_last_row[k] = wrap(c_last_row[k] + x2 * x[x_ptr_at + (subfr_length - n + k)]) else { return }
+          // Q17
+          atmp1 = OpusMaths.rshift_round(af_qa[k], 8)
+          // We sometimes get overflows in the multiplications (even beyond +/- 2^32),
+          // but they cancel each other and the real result seems to always fit in a 32-bit
+          // signed integer. This was determined experimentally, not theoretically (unfortunately).
+          // Q17
+          tmp1 = wrap(tmp1 + x[x_ptr_at + (n - k - 1)] * atmp1) else 0
+          // Q17
+          tmp2 = wrap(tmp2 + x[x_ptr_at + (subfr_length - n + k)] * atmp1) else 0
+        }
+        // Q17
+        tmp1 = wrap(-tmp1)
+        // Q17
+        tmp2 = wrap(-tmp2)
+        for k in 0..=n {
+          caf[k] = OpusMaths.smlaww(caf[k], tmp1, wrap(i32(x[x_ptr_at + (n - k)]) << wrap(-rshifts - 1))) else { return }
+          // Q( -rshift )
+          cab[k] = OpusMaths.smlaww(cab[k], tmp2, wrap(i32(x[x_ptr_at + (subfr_length - n + k - 1)]) << wrap(-rshifts - 1))) else { return }
+        }
+      }
+    }
+    // Q( -rshift )
+    // Calculate nominator and denominator for the next order reflection (parcor) coefficient
+    // Q( -rshifts )
+    tmp1 = c_first_row[n] else 0
+    // Q( -rshifts )
+    tmp2 = c_last_row[n] else 0
+    // Q( -rshifts )
+    var num: i32 = 0
+    // Q( 1-rshifts )
+    nrg = wrap(cab[0] + caf[0])
+    for k in 0..n {
+      atmp_qa = af_qa[k] else 0
+      lz = wrap(OpusMaths.clz32(wrap(abs(atmp_qa))) - 1)
+      lz = min(7, lz)
+      // Q( QA + lz )
+      atmp1 = wrap(atmp_qa << (lz & 31))
+      // Q( -rshifts )
+      tmp1 = wrap(tmp1 + (OpusMaths.smmul(c_last_row[n - k - 1], atmp1) << wrap(7 - lz))) else 0
+      // Q( -rshifts )
+      tmp2 = wrap(tmp2 + (OpusMaths.smmul(c_first_row[n - k - 1], atmp1) << wrap(7 - lz))) else 0
+      // Q( -rshifts )
+      num = wrap(num + (OpusMaths.smmul(cab[n - k], atmp1) << wrap(7 - lz))) else 0
+      nrg = wrap(nrg + (OpusMaths.smmul(wrap(cab[k + 1] + caf[k + 1]), atmp1) << wrap(7 - lz))) else 0
+    }
+    // Q( 1-rshifts )
+    // Q( -rshifts )
+    caf[n + 1] = tmp1 else { return }
+    // Q( -rshifts )
+    cab[n + 1] = tmp2 else { return }
+    // Q( -rshifts )
+    num = wrap(num + tmp2)
+    // Q( 1-rshifts )
+    num = wrap(wrap(-num) << 1)
+    var rc_q31: i32
+    // Calculate the next order reflection (parcor) coefficient
+    if abs(num) < nrg {
+      rc_q31 = OpusMaths.div32_var_q(num, nrg, 31)
+    } else {
+      rc_q31 = if num > 0 then 2147483647 else -2147483648
+    }
+    // Update inverse prediction gain
+    tmp1 = wrap(1073741824 - OpusMaths.smmul(rc_q31, rc_q31))
+    tmp1 = wrap(OpusMaths.smmul(inv_gain_q30, tmp1) << 2)
+    if tmp1 <= min_inv_gain_q30 {
+      // Max prediction gain exceeded; set reflection coefficient such that max prediction gain is exactly hit
+      // Q30
+      tmp2 = wrap(1073741824 - OpusMaths.div32_var_q(min_inv_gain_q30, inv_gain_q30, 30))
+      // Q15
+      rc_q31 = OpusMaths.sqrt_approx(tmp2)
+      if rc_q31 > 0 {
+        // Newton-Raphson iteration
+        // Q15
+        rc_q31 = wrap(rc_q31 + tmp2 / rc_q31) >> 1
+        // Q31
+        rc_q31 = wrap(rc_q31 << 16)
+        if num < 0 {
+          // Ensure adjusted reflection coefficients has the original sign
+          rc_q31 = wrap(-rc_q31)
+        }
+      }
+      inv_gain_q30 = min_inv_gain_q30
+      reached_max_gain = 1
+    } else {
+      inv_gain_q30 = tmp1
+    }
+    // Update the AR coefficients
+    for k in 0..wrap(n + 1) >> 1 {
+      // QA
+      tmp1 = af_qa[k]
+      // QA
+      tmp2 = af_qa[n - k - 1]
+      // QA
+      af_qa[k] = wrap(tmp1 + (OpusMaths.smmul(tmp2, rc_q31) << 1)) else { return }
+      // QA
+      af_qa[n - k - 1] = wrap(tmp2 + (OpusMaths.smmul(tmp1, rc_q31) << 1)) else { return }
+    }
+    // QA
+    af_qa[n] = rc_q31 >> 6 else { return }
+    if reached_max_gain != 0 {
+      // Reached max prediction gain; set remaining coefficients to zero and exit loop
+      for k in wrap(n + 1)..d {
+        af_qa[k] = 0 else { return }
+      }
+      break
+    }
+    // Update C * Af and C * Ab
+    for k in 0..=wrap(n + 1) {
+      // Q( -rshifts )
+      tmp1 = caf[k]
+      // Q( -rshifts )
+      tmp2 = cab[n - k + 1]
+      // Q( -rshifts )
+      caf[k] = wrap(tmp1 + (OpusMaths.smmul(tmp2, rc_q31) << 1)) else { return }
+      // Q( -rshifts )
+      cab[n - k + 1] = wrap(tmp2 + (OpusMaths.smmul(tmp1, rc_q31) << 1)) else { return }
+    }
+  }
+  if reached_max_gain != 0 {
+    for k in 0..d {
+      // Scale coefficients
+      a_q16[k] = wrap(-OpusMaths.rshift_round(af_qa[k], 9)) else { return }
+    }
+    // Subtract energy of preceding samples from C0
+    if rshifts > 0 {
+      for s_ in 0..nb_subfr {
+        x_ptr_at = wrap(s_ * subfr_length)
+        let x_5 = x[x_ptr_at..] else { return }
+        let x_6 = x[x_ptr_at..] else { return }
+        c0 = wrap(c0 - wrap(i32(SilkMaths.inner_prod16(x_5, x_6, d) >> rshifts)))
+      }
+    } else {
+      for s_ in 0..nb_subfr {
+        x_ptr_at = wrap(s_ * subfr_length)
+        let x_7 = x[x_ptr_at..] else { return }
+        let x_8 = x[x_ptr_at..] else { return }
+        c0 = wrap(c0 - (SilkMaths.inner_prod_aligned(x_7, x_8, d) << wrap(-rshifts)))
+      }
+    }
+    // Approximate residual energy
+    res_nrg[0] = wrap(OpusMaths.smmul(inv_gain_q30, c0) << 2) else { return }
+    res_nrg_q[0] = wrap(-rshifts) else { return }
+  } else {
+    // Return residual energy
+    // Q( -rshifts )
+    nrg = caf[0]
+    // Q16
+    tmp1 = 65536
+    for k in 0..d {
+      // Q16
+      atmp1 = OpusMaths.rshift_round(af_qa[k], 9) else 0
+      // Q( -rshifts )
+      nrg = OpusMaths.smlaww(nrg, caf[k + 1], atmp1) else 0
+      // Q16
+      tmp1 = OpusMaths.smlaww(tmp1, atmp1, atmp1)
+      a_q16[k] = wrap(-atmp1) else { return }
+    }
+    // Q( -rshifts )
+    res_nrg[0] = OpusMaths.smlaww(nrg, OpusMaths.smmul(42950, c0), wrap(-tmp1)) else { return }        // 42950 is 1e-05 in Q32
+    res_nrg_q[0] = wrap(-rshifts) else { return }
+  }
+}
+
+/// Step up function, converts reflection coefficients to prediction coefficients
+export positional fn k2a(a_q24: &[i32], rc_q15: [i16], order: i32) {
+  for k in 0..order {
+    let rc: i32 = rc_q15[k] else 0
+    for n in 0..wrap(k + 1) >> 1 {
+      let tmp1: i32 = a_q24[n] else 0
+      let tmp2: i32 = a_q24[k - n - 1] else 0
+      a_q24[n] = OpusMaths.smlawb(tmp1, wrap(tmp2 << 1), rc) else { return }
+      a_q24[k - n - 1] = OpusMaths.smlawb(tmp2, wrap(tmp1 << 1), rc) else { return }
+    }
+    a_q24[k] = wrap(-(i32(rc_q15[k]) << 9)) else { return }
+  }
+}
+
+/// Step up function, converts reflection coefficients to prediction coefficients
+export positional fn k2a_q16(a_q24: &[i32], rc_q16: [i32], order: i32) {
+  for k in 0..order {
+    let rc: i32 = rc_q16[k] else 0
+    for n in 0..wrap(k + 1) >> 1 {
+      let tmp1: i32 = a_q24[n] else 0
+      let tmp2: i32 = a_q24[k - n - 1] else 0
+      a_q24[n] = OpusMaths.smlaww(tmp1, tmp2, rc) else { return }
+      a_q24[k - n - 1] = OpusMaths.smlaww(tmp2, tmp1, rc) else { return }
+    }
+    a_q24[k] = wrap(-(rc << 8)) else { return }
+  }
+}
+
+/// Faster than schur64(), but much less accurate.
+/// uses SMLAWB(), requiring armv5E and higher.
+export positional fn schur(rc_q15: &[i16], c: [i32], order: i32) -> i32 {
+  let c_2 = stack([[i32; 2]; 25])
+  // Get number of leading zeros
+  var lz: i32 = OpusMaths.clz32(c[0]) else 0
+  // Copy correlations and adjust level to Q30
+  var k: i32 = 0
+  if lz < 2 {
+    while true bound 65536 else { return 0 } {
+      // lz must be 1, so shift one to the right
+      c_2[k][1] = c[k] >> 1 else { return 0 }
+      c_2[k][0] = c_2[k][1] else { return 0 }
+      wrap(k += 1)
+      if k > order { break }
+    }
+  } else {
+    if lz > 2 {
+      // Shift to the left
+      lz = wrap(lz - 2)
+      while true bound 65536 else { return 0 } {
+        c_2[k][1] = wrap(c[k] << lz) else { return 0 }
+        c_2[k][0] = c_2[k][1] else { return 0 }
+        wrap(k += 1)
+        if k > order { break }
+      }
+    } else {
+      while true bound 65536 else { return 0 } {
+        // No need to shift
+        c_2[k][1] = c[k] else { return 0 }
+        c_2[k][0] = c_2[k][1] else { return 0 }
+        wrap(k += 1)
+        if k > order { break }
+      }
+    }
+  }
+  k = 0
+  while k < order bound 65536 else { return 0 } {
+    // Check that we won't be getting an unstable rc, otherwise stop here.
+    let is_1 = (abs(c_2[k + 1][0]) >= c_2[0][1]) else false
+    if is_1 {
+      let is_2 = (c_2[k + 1][0] > 0) else false
+      if is_2 {
+        rc_q15[k] = -32440 else { return 0 }
+      } else {
+        rc_q15[k] = 32440 else { return 0 }        // 32440 is 0.99 in Q15
+      }
+      wrap(k += 1)
+      break
+    }
+    // Get reflection coefficient
+    var rc_tmp_q15: i32 = wrap(-(c_2[k + 1][0] / max(c_2[0][1] >> 15, 1))) else 0
+    // Clip (shouldn't happen for properly conditioned inputs)
+    rc_tmp_q15 = OpusMaths.sat16(rc_tmp_q15)
+    // Store
+    rc_q15[k] = wrap(rc_tmp_q15) else { return 0 }
+    // Update correlations
+    for n in 0..wrap(order - k) {
+      let ctmp1: i32 = c_2[n + k + 1][0] else 0
+      let ctmp2: i32 = c_2[n][1] else 0
+      c_2[n + k + 1][0] = OpusMaths.smlawb(ctmp1, wrap(ctmp2 << 1), rc_tmp_q15) else { return 0 }
+      c_2[n][1] = OpusMaths.smlawb(ctmp2, wrap(ctmp1 << 1), rc_tmp_q15) else { return 0 }
+    }
+    wrap(k += 1)
+  }
+  while k < order bound 65536 else { return 0 } {
+    rc_q15[k] = 0 else { return 0 }
+    wrap(k += 1)
+  }
+  // return residual energy
+  return max(1, c_2[0][1])
+}
+
+/// Slower than schur(), but more accurate.
+/// Uses SMULL(), available on armv4
+export positional fn schur64(rc_q16: &[i32], c: [i32], order: i32) -> i32 {
+  let c_2 = stack([[i32; 2]; 25])
+  // Check for invalid input
+  let is_1 = (c[0] <= 0) else false
+  if is_1 {
+    OpusMaths.clear(&rc_q16, order)
+    return 0
+  }
+  var k: i32 = 0
+  while true bound 65536 else { return 0 } {
+    c_2[k][1] = c[k] else { return 0 }
+    c_2[k][0] = c_2[k][1] else { return 0 }
+    wrap(k += 1)
+    if k > order { break }
+  }
+  k = 0
+  while k < order bound 65536 else { return 0 } {
+    // Check that we won't be getting an unstable rc, otherwise stop here.
+    let is_2 = (abs(c_2[k + 1][0]) >= c_2[0][1]) else false
+    if is_2 {
+      let is_3 = (c_2[k + 1][0] > 0) else false
+      if is_3 {
+        rc_q16[k] = -64881 else { return 0 }
+      } else {
+        rc_q16[k] = 64881 else { return 0 }        // 64881 is 0.99 in Q16
+      }
+      wrap(k += 1)
+      break
+    }
+    // Get reflection coefficient: divide two Q30 values and get result in Q31
+    let rc_tmp_q31: i32 = OpusMaths.div32_var_q(wrap(-c_2[k + 1][0]), c_2[0][1], 31) else 0
+    // Save the output
+    rc_q16[k] = OpusMaths.rshift_round(rc_tmp_q31, 15) else { return 0 }
+    // Update correlations
+    for n in 0..wrap(order - k) {
+      let ctmp1_q30: i32 = c_2[n + k + 1][0] else 0
+      let ctmp2_q30: i32 = c_2[n][1] else 0
+      // Multiply and add the highest int32
+      c_2[n + k + 1][0] = wrap(ctmp1_q30 + OpusMaths.smmul(wrap(ctmp2_q30 << 1), rc_tmp_q31)) else { return 0 }
+      c_2[n][1] = wrap(ctmp2_q30 + OpusMaths.smmul(wrap(ctmp1_q30 << 1), rc_tmp_q31)) else { return 0 }
+    }
+    wrap(k += 1)
+  }
+  while k < order bound 65536 else { return 0 } {
+    rc_q16[k] = 0 else { return 0 }
+    wrap(k += 1)
+  }
+  return max(1, c_2[0][1])
+}
+
+/// Autocorrelations for a warped frequency axis
+export positional fn warped_autocorrelation_fix(corr: &[i32], scale: &[i32], input_: [i16], warping_q16: i32, length_: i32, order: i32) {
+  let state_qs = stack([i32; 25])
+  let corr_qc = stack([i64; 25])
+  var i: i32
+  // Order must be even
+  // Loop over samples
+  for n in 0..length_ {
+    var tmp1_qs: i32 = wrap(i32(input_[n]) << 13) else 0
+    // Loop over allpass sections
+    i = 0
+    while i < order bound 65536 else { return } {
+      // Output of allpass section
+      let tmp2_qs: i32 = OpusMaths.smlawb(state_qs[i], wrap(state_qs[i + 1] - tmp1_qs), warping_q16) else 0
+      state_qs[i] = tmp1_qs else { return }
+      corr_qc[i] = wrap(corr_qc[i] + (wrap(i64(tmp1_qs) * state_qs[0]) >> 16)) else { return }
+      // Output of allpass section
+      tmp1_qs = OpusMaths.smlawb(state_qs[i + 1], wrap(state_qs[i + 2] - tmp2_qs), warping_q16) else 0
+      state_qs[i + 1] = tmp2_qs else { return }
+      corr_qc[i + 1] = wrap(corr_qc[i + 1] + (wrap(i64(tmp2_qs) * state_qs[0]) >> 16)) else { return }
+      i = wrap(i + 2)
+    }
+    state_qs[order] = tmp1_qs else { return }
+    corr_qc[order] = wrap(corr_qc[order] + (wrap(i64(tmp1_qs) * state_qs[0]) >> 16)) else { return }
+  }
+  var lsh: i32 = wrap(OpusMaths.clz64(corr_qc[0]) - 35)
+  lsh = OpusMaths.limit(lsh, -22, 20)
+  scale[0] = wrap(-(10 + lsh)) else { return }
+  if lsh >= 0 {
+    i = 0
+    while i < order + 1 bound 65536 else { return } {
+      corr[i] = wrap(corr_qc[i] << (lsh & 63)) else { return }
+      wrap(i += 1)
+    }
+  } else {
+    i = 0
+    while i < order + 1 bound 65536 else { return } {
+      corr[i] = wrap(corr_qc[i] >> (wrap(-lsh) & 63)) else { return }
+      wrap(i += 1)
+    }
+  }
+}
+
+/// See `silk_LTP_analysis_filter_FIX` of the reference.
+export positional fn ltp_analysis_filter(ltp_res: &[i16], x: [i16], ltpcoef_q14: [i16], pitch_l: [i32], inv_gains_q16: [i32], subfr_length: i32, nb_subfr: i32, pre_length: i32) {
+  let btmp_q14 = stack([i16; OpusSizes.ltp_order])
+  var x_ptr_at: i32 = 0
+  var ltp_res_ptr_at: i32 = 0
+  for k in 0..nb_subfr {
+    var x_lag_ptr_at: i32 = wrap(x_ptr_at - pitch_l[k]) else 0
+    btmp_q14[0] = ltpcoef_q14[k * OpusSizes.ltp_order] else { return }
+    btmp_q14[1] = ltpcoef_q14[k * OpusSizes.ltp_order + 1] else { return }
+    btmp_q14[2] = ltpcoef_q14[k * OpusSizes.ltp_order + 2] else { return }
+    btmp_q14[3] = ltpcoef_q14[k * OpusSizes.ltp_order + 3] else { return }
+    btmp_q14[4] = ltpcoef_q14[k * OpusSizes.ltp_order + 4] else { return }
+    // LTP analysis FIR filter
+    for i in 0..wrap(subfr_length + pre_length) {
+      ltp_res[ltp_res_ptr_at + i] = x[x_ptr_at + i] else { return }
+      // Long-term prediction
+      var ltp_est: i32 = OpusMaths.smulbb(x[x_lag_ptr_at + 2], btmp_q14[0]) else 0
+      ltp_est = OpusMaths.smlabb(ltp_est, x[x_lag_ptr_at + 1], btmp_q14[1]) else 0
+      ltp_est = OpusMaths.smlabb(ltp_est, x[x_lag_ptr_at], btmp_q14[2]) else 0
+      ltp_est = OpusMaths.smlabb(ltp_est, x[x_lag_ptr_at - 1], btmp_q14[3]) else 0
+      ltp_est = OpusMaths.smlabb(ltp_est, x[x_lag_ptr_at - 2], btmp_q14[4]) else 0
+      // round and -> Q0
+      ltp_est = OpusMaths.rshift_round(ltp_est, 14)
+      // Subtract long-term prediction
+      ltp_res[ltp_res_ptr_at + i] = OpusMaths.sat16(wrap(i32(x[x_ptr_at + i]) - ltp_est)) else { return }
+      // Scale residual
+      ltp_res[ltp_res_ptr_at + i] = wrap(OpusMaths.smulwb(inv_gains_q16[k], ltp_res[ltp_res_ptr_at + i])) else { return }
+      wrap(x_lag_ptr_at += 1)
+    }
+    // Update pointers
+    ltp_res_ptr_at = wrap(ltp_res_ptr_at + (subfr_length + pre_length))
+    x_ptr_at = wrap(x_ptr_at + subfr_length)
+  }
+}
+
+/// Calculates correlation vector X'*t
+export positional fn corr_vector(x: [i16], t: [i16], l: i32, order: i32, xt: &[i32], rshifts: i32) {
+  // Points to first sample of column 0 of X: X(:,0)
+  var ptr1_at: i32 = wrap(order - 1)
+  let ptr2_at: i32 = 0
+  // Calculate X'*t
+  if rshifts > 0 {
+    // Right shifting used
+    for lag in 0..order {
+      var inner_prod: i32 = 0
+      for i in 0..l {
+        inner_prod = wrap(inner_prod + (OpusMaths.smulbb(x[ptr1_at + i], t[ptr2_at + i]) >> (rshifts & 31))) else 0
+      }
+      // X(:,lag)'*t
+      xt[lag] = inner_prod else { return }
+      // Go to next column of X
+      wrap(ptr1_at -= 1)
+    }
+  } else {
+    for lag in 0..order {
+      // X(:,lag)'*t
+      let x_1 = x[ptr1_at..] else { return }
+      let t_2 = t[ptr2_at..]
+      xt[lag] = SilkMaths.inner_prod_aligned(x_1, t_2, l) else { return }
+      // Go to next column of X
+      wrap(ptr1_at -= 1)
+    }
+  }
+}
+
+/// Calculates correlation matrix X'*X
+export positional fn corr_matrix(x: [i16], l: i32, order: i32, xx: &[i32], nrg: &[i32], rshifts: &[i32]) {
+  // Calculate energy to find shift used to fit in 32 bits
+  SilkMaths.sum_sqr_shift(&nrg, &rshifts, x, wrap(l + order - 1))
+  var energy: i32 = nrg[0] else 0
+  // Calculate energy of first column (0) of X: X(:,0)'*X(:,0)
+  // Remove contribution of first order - 1 samples
+  for i in 0..wrap(order - 1) {
+    energy = wrap(energy - (OpusMaths.smulbb(x[i], x[i]) >> (rshifts[0] & 31))) else 0
+  }
+  // Calculate energy of remaining columns of X: X(:,j)'*X(:,j)
+  // Fill out the diagonal of the correlation matrix
+  xx[0 * order + 0] = energy else { return }
+  // First sample of column 0 of X
+  let ptr1_at: i32 = wrap(order - 1)
+  for j in 1..order {
+    energy = wrap(energy - (OpusMaths.smulbb(x[ptr1_at + (l - j)], x[ptr1_at + (l - j)]) >> (rshifts[0] & 31))) else 0
+    energy = wrap(energy + (OpusMaths.smulbb(x[ptr1_at + (-j)], x[ptr1_at + (-j)]) >> (rshifts[0] & 31))) else 0
+    xx[j * order + j] = energy else { return }
+  }
+  // First sample of column 1 of X
+  var ptr2_at: i32 = wrap(order - 2)
+  // Calculate the remaining elements of the correlation matrix
+  let is_1 = (rshifts[0] > 0) else false
+  if is_1 {
+    // Right shifting used
+    for lag in 1..order {
+      // Inner product of column 0 and column lag: X(:,0)'*X(:,lag)
+      energy = 0
+      for i in 0..l {
+        energy = wrap(energy + (OpusMaths.smulbb(x[ptr1_at + i], x[ptr2_at + i]) >> (rshifts[0] & 31))) else 0
+      }
+      // Calculate remaining off diagonal: X(:,j)'*X(:,j + lag)
+      xx[lag * order + 0] = energy else { return }
+      xx[0 * order + lag] = energy else { return }
+      for j in 1..wrap(order - lag) {
+        energy = wrap(energy - (OpusMaths.smulbb(x[ptr1_at + (l - j)], x[ptr2_at + (l - j)]) >> (rshifts[0] & 31))) else 0
+        energy = wrap(energy + (OpusMaths.smulbb(x[ptr1_at + (-j)], x[ptr2_at + (-j)]) >> (rshifts[0] & 31))) else 0
+        xx[(lag + j) * order + j] = energy else { return }
+        xx[j * order + (lag + j)] = energy else { return }
+      }
+      // Update pointer to first sample of next column (lag) in X
+      wrap(ptr2_at -= 1)
+    }
+  } else {
+    for lag in 1..order {
+      // Inner product of column 0 and column lag: X(:,0)'*X(:,lag)
+      let x_2 = x[ptr1_at..] else { return }
+      let x_3 = x[ptr2_at..] else { return }
+      energy = SilkMaths.inner_prod_aligned(x_2, x_3, l)
+      xx[lag * order + 0] = energy else { return }
+      xx[0 * order + lag] = energy else { return }
+      // Calculate remaining off diagonal: X(:,j)'*X(:,j + lag)
+      for j in 1..wrap(order - lag) {
+        energy = wrap(energy - OpusMaths.smulbb(x[ptr1_at + (l - j)], x[ptr2_at + (l - j)])) else 0
+        energy = OpusMaths.smlabb(energy, x[ptr1_at + (-j)], x[ptr2_at + (-j)]) else 0
+        xx[(lag + j) * order + j] = energy else { return }
+        xx[j * order + (lag + j)] = energy else { return }
+      }
+      // Update pointer to first sample of next column (lag) in X
+      wrap(ptr2_at -= 1)
+    }
+  }
+}
+
+// Add noise to matrix diagonal
+positional fn regularize_correlations(xx: &[i32], xx_2: &[i32], noise: i32, d: i32) {
+  for i in 0..d {
+    xx[0 + (i * d + i)] = wrap(xx[0 + (i * d + i)] + noise) else { return }
+  }
+  xx_2[0] = wrap(xx_2[0] + noise) else { return }
+}
+
+// Residual energy: nrg = wxx - 2 * wXx * c + c' * wXX * c
+positional fn residual_energy16_covar(c: [i16], w_xx: [i32], w_xx_2: [i32], wxx: i32, d: i32, c_q: i32) -> i32 {
+  let cn = stack([i32; OpusSizes.max_lpc_order])
+  // Safety checks
+  var lshifts: i32 = wrap(16 - c_q)
+  var qxtra: i32 = lshifts
+  var c_max: i32 = 0
+  for i in 0..d {
+    c_max = max(c_max, wrap(abs(i32(c[i])))) else 0
+  }
+  qxtra = min(qxtra, wrap(OpusMaths.clz32(c_max) - 17))
+  let w_max: i32 = max(w_xx[0], w_xx[d * d - 1]) else 0
+  qxtra = min(qxtra, wrap(OpusMaths.clz32(wrap(d * (OpusMaths.smulwb(w_max, c_max) >> 4))) - 5))
+  qxtra = max(qxtra, 0)
+  for i in 0..d {
+    cn[i] = wrap(i32(c[i]) << qxtra) else { return 0 }
+  }
+  // Check that silk_SMLAWB can be used
+  lshifts = wrap(lshifts - qxtra)
+  // Compute wxx - 2 * wXx * c
+  var tmp: i32 = 0
+  for i in 0..d {
+    tmp = OpusMaths.smlawb(tmp, w_xx_2[i], cn[i]) else 0
+  }
+  // Q: -lshifts - 1
+  var nrg: i32 = wrap((wxx >> (wrap(1 + lshifts) & 31)) - tmp)
+  // Add c' * wXX * c, assuming wXX is symmetric
+  var tmp2: i32 = 0
+  for i in 0..d {
+    tmp = 0
+    let p_row_at: i32 = wrap(i * d)
+    for j in wrap(i + 1)..d {
+      tmp = OpusMaths.smlawb(tmp, w_xx[p_row_at + j], cn[j]) else 0
+    }
+    tmp = OpusMaths.smlawb(tmp, w_xx[p_row_at + i] >> 1, cn[i]) else 0
+    tmp2 = OpusMaths.smlawb(tmp2, tmp, cn[i]) else 0
+  }
+  // Q: -lshifts - 1
+  nrg = wrap(nrg + (tmp2 << (lshifts & 31)))
+  // Keep one bit free always, because we add them for LSF interpolation
+  if nrg < 1 {
+    nrg = 1
+  } else {
+    if nrg > i32(2147483647) >> (wrap(lshifts + 2) & 31) {
+      nrg = 1073741823
+    } else {
+      // Q0
+      nrg = wrap(nrg << (wrap(lshifts + 1) & 31))
+    }
+  }
+  return nrg
+}
+
+/// Calculates residual energies of input subframes where all subframes have `LPC_order`
+/// of preceding samples
+export positional fn residual_energy(nrgs: &[i32], nrgs_q: &[i32], x: [i16], a_q12: &[[i16; OpusSizes.max_lpc_order]], gains: [i32], subfr_length: i32, nb_subfr: i32, lpc_order: i32) {
+  var x_ptr_at: i32 = 0
+  let offset: i32 = wrap(lpc_order + subfr_length)
+  // Filter input to create the LPC residual for each frame half, and measure subframe energies
+  let lpc_res = stack([i16; 192])
+  for i in 0..nb_subfr >> 1 {
+    // Calculate half frame LPC residual signal including preceding samples
+    let x_1 = x[x_ptr_at..] else { return }
+    SilkPredictors.lpc_analysis_filter(&lpc_res, x_1, a_q12[i], wrap(2 * offset), lpc_order) else { return }
+    // Point to first subframe of the just calculated LPC residual signal
+    var lpc_res_ptr_at: i32 = lpc_order
+    for j in 0..2 {
+      let rshift = stack([i32; 1])
+      // Measure subframe energy
+      let nrgs_2 = &nrgs[i * 2 + j..] else { return }
+      let lpc_res_3 = lpc_res[lpc_res_ptr_at..] else { return }
+      SilkMaths.sum_sqr_shift(&nrgs_2, &rshift, lpc_res_3, subfr_length)
+      // Set Q values for the measured energy
+      nrgs_q[i * 2 + j] = wrap(-rshift[0]) else { return }
+      // Move to next subframe
+      lpc_res_ptr_at = wrap(lpc_res_ptr_at + offset)
+    }
+    // Move to next frame half
+    x_ptr_at = wrap(x_ptr_at + 2 * offset)
+  }
+  // Apply the squared subframe gains
+  for i in 0..nb_subfr {
+    // Fully upscale gains and energies
+    let lz1: i32 = wrap(OpusMaths.clz32(nrgs[i]) - 1) else 0
+    let lz2: i32 = wrap(OpusMaths.clz32(gains[i]) - 1) else 0
+    var tmp32: i32 = wrap(gains[i] << (lz2 & 31)) else 0
+    // Find squared gains
+    // Q( 2 * lz2 - 32 )
+    tmp32 = OpusMaths.smmul(tmp32, tmp32)
+    // Scale energies
+    // Q( nrgsQ( i ) + lz1 + 2 * lz2 - 32 - 32 )
+    nrgs[i] = OpusMaths.smmul(tmp32, wrap(nrgs[i] << (lz1 & 31))) else { return }
+    nrgs_q[i] = wrap(nrgs_q[i] + (lz1 + 2 * lz2 - 32 - 32)) else { return }
+  }
+}

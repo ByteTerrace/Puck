@@ -1,0 +1,1362 @@
+/// See the reference.
+module OpusBands
+
+
+/// See `band_ctx` of the reference.
+export struct Context {
+  encode: i32 = 0
+  resynth: i32 = 0
+  i: i32 = 0
+  intensity: i32 = 0
+  spread: i32 = 0
+  tf_change: i32 = 0
+  ec: OpusCoder.Coder
+  remaining_bits: i32 = 0
+  band_e: [i32] = []
+  seed: u32 = 0
+  theta_round: i32 = 0
+  disable_inv: i32 = 0
+  avoid_split_noise: i32 = 0
+}
+
+/// See `split_ctx` of the reference.
+export struct Split {
+  inv: i32 = 0
+  imid: i32 = 0
+  iside: i32 = 0
+  delta: i32 = 0
+  itheta: i32 = 0
+  qalloc: i32 = 0
+}
+
+/// See `hysteresis_decision` of the reference.
+export positional fn hysteresis_decision(val: i16, thresholds: [i16], hysteresis: [i16], n: i32, prev: i32) -> i32 {
+  var i: i32
+  i = 0
+  while i < n bound 65536 else { return 0 } {
+    let is_1 = (val < thresholds[i]) else false
+    if is_1 {
+      break
+    }
+    wrap(i += 1)
+  }
+  if i > prev and ((val < i32(thresholds[prev]) + hysteresis[prev]) else false) {
+    i = prev
+  }
+  if i < prev and ((val > i32(thresholds[prev - 1]) - hysteresis[prev - 1]) else false) {
+    i = prev
+  }
+  return i
+}
+
+/// See `celt_lcg_rand` of the reference.
+export positional fn lcg_rand(seed: u32) -> u32 {
+  return wrap(1664525 * seed + 1013904223)
+}
+
+// This is a cos() approximation designed to be bit-exact on any platform. Bit exactness
+// with this approximation is important because it has an impact on the bit allocation
+positional fn bitexact_cos(x: i16) -> i16 {
+  let tmp: i32 = wrap(4096 + i32(x) * x) >> 13
+  var x2: i16 = wrap(tmp)
+  x2 = wrap(32767 - i32(x2) + OpusMaths.frac_mul16(x2, wrap(-7651 + OpusMaths.frac_mul16(x2, wrap(8277 + OpusMaths.frac_mul16(-626, x2))))))
+  return wrap(1 + i32(x2))
+}
+
+positional fn bitexact_log2tan(given_isin: i32, given_icos: i32) -> i32 {
+  var isin = given_isin
+  var icos = given_icos
+  let lc: i32 = OpusMaths.ilog(wrap(icos))
+  let ls: i32 = OpusMaths.ilog(wrap(isin))
+  icos = wrap(icos << (wrap(15 - lc) & 31))
+  isin = wrap(isin << (wrap(15 - ls) & 31))
+  return wrap((ls - lc) * 2048 + OpusMaths.frac_mul16(isin, wrap(OpusMaths.frac_mul16(isin, -2597) + 7932)) - OpusMaths.frac_mul16(icos, wrap(OpusMaths.frac_mul16(icos, -2597) + 7932)))
+}
+
+/// Compute the amplitude (sqrt energy) in each of the bands
+export positional fn compute_band_energies(x: [i32], band_e: &[i32], end: i32, c: i32, lm: i32) {
+  let e_bands_at: i32 = 0
+  let n: i32 = wrap(i32(120) << (lm & 31))
+  var c_2: i32 = 0
+  while true bound 65536 else { return } {
+    for i in 0..end {
+      var maxval: i32 = 0
+      var sum_: i32 = 0
+      let x_1 = x[c_2 * n + (i32(OpusModes.e_bands[e_bands_at + i]) << (lm & 31))..] else { return }
+      maxval = OpusRoots.maxabs32(x_1, wrap(wrap(i32(OpusModes.e_bands[e_bands_at + (i + 1)]) - OpusModes.e_bands[e_bands_at + i]) << (lm & 31))) else 0
+      if maxval > 0 {
+        let shift: i32 = wrap(OpusMaths.ilog2(maxval) - 14 + (wrap((OpusModes.log_n[i] >> OpusSizes.bitres) + lm + 1) >> 1)) else 0
+        var j: i32 = wrap(i32(OpusModes.e_bands[e_bands_at + i]) << (lm & 31))
+        if shift > 0 {
+          while true bound 65536 else { return } {
+            sum_ = OpusMaths.mac16_16(sum_, wrap(i16(x[j + c_2 * n] >> (shift & 31))), wrap(i16(x[j + c_2 * n] >> (shift & 31)))) else 0
+            wrap(j += 1)
+            let is_2 = (j >= i32(OpusModes.e_bands[e_bands_at + (i + 1)]) << (lm & 31)) else false
+            if is_2 { break }
+          }
+        } else {
+          while true bound 65536 else { return } {
+            sum_ = OpusMaths.mac16_16(sum_, wrap(i16(x[j + c_2 * n] << (wrap(-shift) & 31))), wrap(i16(x[j + c_2 * n] << (wrap(-shift) & 31)))) else 0
+            wrap(j += 1)
+            let is_3 = (j >= i32(OpusModes.e_bands[e_bands_at + (i + 1)]) << (lm & 31)) else false
+            if is_3 { break }
+          }
+        }
+        // We're adding one here to ensure the normalized band isn't larger than unity norm
+        band_e[i + c_2 * 21] = wrap(1 + OpusMaths.vshr32(OpusRoots.sqrt(sum_), wrap(-shift))) else { return }
+      } else {
+        band_e[i + c_2 * 21] = 1 else { return }
+      }
+    }
+    wrap(c_2 += 1)
+    if c_2 >= c { break }
+  }
+}
+
+/// printf ("\n");
+/// Normalise each band such that the energy is one.
+export positional fn normalise_bands(freq: [i32], x: &[i16], band_e: [i32], end: i32, c: i32, m: i32) {
+  let e_bands_at: i32 = 0
+  let n: i32 = wrap(m * 120)
+  var c_2: i32 = 0
+  while true bound 65536 else { return } {
+    var i: i32 = 0
+    while true bound 65536 else { return } {
+      let shift: i32 = wrap(OpusMaths.zlog2(band_e[i + c_2 * 21]) - 13) else 0
+      let e: i16 = wrap(OpusMaths.vshr32(band_e[i + c_2 * 21], shift)) else 0
+      let g: i16 = wrap(OpusRoots.rcp(wrap(i32(e) << 3)))
+      var j: i32 = wrap(m * OpusModes.e_bands[e_bands_at + i]) else 0
+      while true bound 65536 else { return } {
+        x[j + c_2 * n] = wrap(OpusMaths.mult16_16_q15(wrap(OpusMaths.vshr32(freq[j + c_2 * n], wrap(shift - 1))), g)) else { return }
+        wrap(j += 1)
+        let is_1 = (j >= m * OpusModes.e_bands[e_bands_at + (i + 1)]) else false
+        if is_1 { break }
+      }
+      wrap(i += 1)
+      if i >= end { break }
+    }
+    wrap(c_2 += 1)
+    if c_2 >= c { break }
+  }
+}
+
+/// `FIXED_POINT`
+/// De-normalise the energy to produce the synthesis from the unit-energy bands
+export positional fn denormalise_bands(x: [i16], freq: &[i32], band_log_e: [i16], given_start: i32, given_end: i32, m: i32, downsample: i32, silence: i32) {
+  var start = given_start
+  var end = given_end
+  let e_bands_at: i32 = 0
+  let n: i32 = wrap(m * 120)
+  var bound_: i32 = wrap(m * OpusModes.e_bands[e_bands_at + end]) else 0
+  if downsample != 1 {
+    bound_ = min(bound_, n / downsample) else 0
+  }
+  if silence != 0 {
+    bound_ = 0
+    end = 0
+    start = end
+  }
+  var f_at: i32 = 0
+  var x_2_at: i32 = wrap(m * OpusModes.e_bands[e_bands_at + start]) else 0
+  let end_1: i32 = wrap(m * OpusModes.e_bands[e_bands_at + start]) else 0
+  for i in 0..end_1 {
+    freq[f_at] = 0 else { return }
+    wrap(f_at += 1)
+  }
+  for i in start..end {
+    var j: i32 = wrap(m * OpusModes.e_bands[e_bands_at + i]) else 0
+    let band_end: i32 = wrap(m * OpusModes.e_bands[e_bands_at + (i + 1)]) else 0
+    let lg: i16 = OpusMaths.sat16(wrap(band_log_e[i] + (i32(OpusEnergies.e_means[i]) << 6))) else 0
+    // Handle the integer part of the log energy
+    var shift: i32 = wrap(16 - i32(lg >> 10))
+    var g: i16
+    if shift > 31 {
+      shift = 0
+      g = 0
+    } else {
+      // Handle the fractional part.
+      g = wrap(OpusRoots.exp2_frac(lg & 1023))
+    }
+    // Handle extreme gains with negative shift.
+    if shift < 0 {
+      // For shift <= -2 and g > 16384 we'd be likely to overflow, so we're
+      // capping the gain here, which is equivalent to a cap of 18 on lg.
+      // This shouldn't trigger unless the bitstream is already corrupted.
+      if shift <= -2 {
+        g = 16384
+        shift = -2
+      }
+      while true bound 65536 else { return } {
+        freq[f_at] = wrap(OpusMaths.mult16_16(x[x_2_at], g) << wrap(-shift)) else { return }
+        wrap(x_2_at += 1)
+        wrap(f_at += 1)
+        wrap(j += 1)
+        if j >= band_end { break }
+      }
+    } else {
+      while true bound 65536 else { return } {
+        // Be careful of the fixed-point "else" just above when changing this code
+        freq[f_at] = OpusMaths.mult16_16(x[x_2_at], g) >> shift else { return }
+        wrap(x_2_at += 1)
+        wrap(f_at += 1)
+        wrap(j += 1)
+        if j >= band_end { break }
+      }
+    }
+  }
+  let to_2 = &freq[bound_..] else { return }
+  OpusMaths.clear(&to_2, wrap(n - bound_))
+}
+
+/// This prevents energy collapse for transients with multiple short MDCTs
+export positional fn anti_collapse(x_: &[i16], collapse_masks: &[u8], lm: i32, c: i32, size_: i32, start: i32, end: i32, log_e: [i16], prev1log_e: [i16], prev2log_e: [i16], pulses: [i32], given_seed: u32) {
+  var seed = given_seed
+  for i in start..end {
+    let n0: i32 = wrap(i32(OpusModes.e_bands[i + 1]) - OpusModes.e_bands[i]) else 0
+    // depth in 1/8 bits
+    let depth_: i32 = wrap(OpusCoder.udiv(wrap(1 + pulses[i]), wrap(i32(OpusModes.e_bands[i + 1]) - OpusModes.e_bands[i])) >> (lm & 31)) else 0
+    let thresh32: i32 = OpusRoots.exp2(wrap(-i32(wrap(i16(depth_ << 7))))) >> 1
+    let thresh: i16 = wrap(OpusMaths.mult16_32_q15(16384, min(32767, thresh32)))        // 16384 is 0.5 in Q15
+    var sqrt_1: i16
+    var shift: i32
+    var t: i32 = wrap(n0 << (lm & 31))
+    shift = OpusMaths.ilog2(t) >> 1
+    t = wrap(t << (wrap(wrap(7 - shift) << 1) & 31))
+    sqrt_1 = OpusRoots.rsqrt_norm(t)
+    var c_2: i32 = 0
+    while true bound 65536 else { return } {
+      var renormalize: i32 = 0
+      var prev1: i16 = prev1log_e[c_2 * 21 + i] else 0
+      var prev2: i16 = prev2log_e[c_2 * 21 + i] else 0
+      if c == 1 {
+        prev1 = max(prev1, prev1log_e[21 + i]) else 0
+        prev2 = max(prev2, prev2log_e[21 + i]) else 0
+      }
+      var ediff: i32 = wrap(i32(log_e[c_2 * 21 + i]) - i32(min(prev1, prev2))) else 0
+      ediff = max(0, ediff)
+      var r: i16
+      if ediff < 16384 {
+        let r32: i32 = OpusRoots.exp2(wrap(-i32(wrap(i16(ediff))))) >> 1
+        r = wrap(2 * min(16383, r32))
+      } else {
+        r = 0
+      }
+      if lm == 3 {
+        r = wrap(OpusMaths.mult16_16_q14(23170, min(23169, r)))
+      }
+      r = min(thresh, r) >> 1
+      r = wrap(OpusMaths.mult16_16_q15(sqrt_1, r) >> (shift & 31))
+      // r needs to be multiplied by 2 or 2*sqrt(2) depending on LM because
+      // short blocks don't have the same energy as long
+      let x_at: i32 = wrap(c_2 * size_ + (i32(OpusModes.e_bands[i]) << (lm & 31))) else 0
+      for k in 0..wrap(i32(1) << (lm & 31)) {
+        // Detect collapse
+        let is_1 = (i32(collapse_masks[i * c + c_2]) & wrap(i32(1) << (k & 31)) == 0) else false
+        if is_1 {
+          // Fill with noise
+          for j in 0..n0 {
+            seed = lcg_rand(seed)
+            x_[x_at + ((j << (lm & 31)) + k)] = wrap(if seed & 32768 != 0 then r else wrap(-i32(r))) else { return }
+          }
+          renormalize = 1
+        }
+      }
+      // We just added some energy, so we need to renormalise
+      if renormalize != 0 {
+        let x__2 = &x_[x_at..] else { return }
+        OpusPulses.renormalise_vector(&x__2, wrap(n0 << (lm & 31)), 32767)
+      }
+      wrap(c_2 += 1)
+      if c_2 >= c { break }
+    }
+  }
+}
+
+// Compute the weights to use for optimizing normalized distortion across
+// channels. We use the amplitude to weight square distortion, which means
+// that we use the square root of the value we would have been using if we
+// wanted to minimize the MSE in the non-normalized domain. This roughly
+// corresponds to some quick-and-dirty perceptual experiments I ran to
+// measure inter-aural masking (there doesn't seem to be any published data
+// on the topic).
+positional fn compute_channel_weights(given_ex: i32, given_ey: i32, w: &[i16]) {
+  var ex = given_ex
+  var ey = given_ey
+  let min_e: i32 = min(ex, ey)
+  // Adjustment to make the weights a bit more conservative.
+  ex = wrap(ex + min_e / 3)
+  ey = wrap(ey + min_e / 3)
+  let shift: i32 = wrap(OpusMaths.ilog2(wrap(1 + max(ex, ey))) - 14)
+  w[0] = wrap(OpusMaths.vshr32(ex, shift)) else { return }
+  w[1] = wrap(OpusMaths.vshr32(ey, shift)) else { return }
+}
+
+positional fn intensity_stereo(x: &[i16], y: [i16], band_e: [i32], band_id: i32, n: i32) {
+  let i: i32 = band_id
+  let shift: i32 = wrap(OpusMaths.zlog2(max(band_e[i], band_e[i + 21])) - 13) else 0
+  let left: i16 = wrap(OpusMaths.vshr32(band_e[i], shift)) else 0
+  let right: i16 = wrap(OpusMaths.vshr32(band_e[i + 21], shift)) else 0
+  let norm: i16 = wrap(1 + OpusRoots.sqrt(wrap(1 + OpusMaths.mult16_16(left, left) + OpusMaths.mult16_16(right, right))))
+  let a1: i16 = wrap(wrap(i32(left) << 14) / norm) else 0
+  let a2: i16 = wrap(wrap(i32(right) << 14) / norm) else 0
+  for j in 0..n {
+    let l: i16 = x[j] else 0
+    let r: i16 = y[j] else 0
+    x[j] = wrap(OpusMaths.mac16_16(OpusMaths.mult16_16(a1, l), a2, r) >> 14) else { return }
+  }
+}
+
+// Side is not encoded, no need to calculate
+positional fn stereo_split(x: &[i16], y: &[i16], n: i32) {
+  for j in 0..n {
+    let l: i32 = OpusMaths.mult16_16(23170, x[j]) else 0        // 23170 is 0.707107 in Q15
+    let r: i32 = OpusMaths.mult16_16(23170, y[j]) else 0        // 23170 is 0.707107 in Q15
+    x[j] = wrap(wrap(l + r) >> 15) else { return }
+    y[j] = wrap(wrap(r - l) >> 15) else { return }
+  }
+}
+
+positional fn stereo_merge(x: &[i16], y: &[i16], mid: i16, n: i32) {
+  let xp = stack([i32(0)])
+  let side = stack([i32(0)])
+  // Compute the norm of X+Y and X-Y as |X|^2 + |Y|^2 +/- sum(xy)
+  OpusPitches.dual_inner_prod(y, x, y, n, &xp, &side)
+  // Compensating for the mid normalization
+  xp[0] = OpusMaths.mult16_32_q15(mid, xp[0])
+  // mid and side are in Q15, not Q14 like X and Y
+  let mid2: i16 = mid >> 1
+  let el: i32 = wrap(OpusMaths.mult16_16(mid2, mid2) + side[0] - 2 * xp[0])
+  let er: i32 = wrap(OpusMaths.mult16_16(mid2, mid2) + side[0] + 2 * xp[0])
+  // 161061 is 0.0006 in Q28
+  if er < 161061 or el < 161061 {
+    OpusMaths.copy(&y, x, n)
+    return
+  }
+  var kl: i32 = OpusMaths.ilog2(el) >> 1
+  var kr: i32 = OpusMaths.ilog2(er) >> 1
+  var t: i32 = OpusMaths.vshr32(el, wrap(wrap(kl - 7) << 1))
+  let lgain: i32 = OpusRoots.rsqrt_norm(t)
+  t = OpusMaths.vshr32(er, wrap(wrap(kr - 7) << 1))
+  let rgain: i32 = OpusRoots.rsqrt_norm(t)
+  if kl < 7 {
+    kl = 7
+  }
+  if kr < 7 {
+    kr = 7
+  }
+  for j in 0..n {
+    // Apply mid scaling (side is already scaled)
+    let l: i16 = wrap(OpusMaths.mult16_16_p15(mid, x[j])) else 0
+    let r: i16 = y[j] else 0
+    x[j] = wrap(OpusMaths.pshr32(OpusMaths.mult16_16(wrap(lgain), wrap(i32(l) - r)), wrap(kl + 1))) else { return }
+    y[j] = wrap(OpusMaths.pshr32(OpusMaths.mult16_16(wrap(rgain), wrap(i16(i32(l) + r))), wrap(kr + 1))) else { return }
+  }
+}
+
+/// Decide whether we should spread the pulses in the current frame
+export positional fn spreading_decision(x: [i16], average: &[i32], last_decision: i32, hf_average: &[i32], tapset_decision: &[i32], update_hf: i32, end: i32, c: i32, m: i32, spread_weight: [i32]) -> i32 {
+  var sum_: i32 = 0
+  var nb_bands: i32 = 0
+  let e_bands_at: i32 = 0
+  var hf_sum: i32 = 0
+  let n0: i32 = wrap(m * 120)
+  let is_1 = (m * (i32(OpusModes.e_bands[e_bands_at + end]) - OpusModes.e_bands[e_bands_at + (end - 1)]) <= 8) else false
+  if is_1 {
+    return OpusSizes.spread_none
+  }
+  var c_2: i32 = 0
+  while true bound 65536 else { return 0 } {
+    for i in 0..end {
+      var tmp: i32 = 0
+      let tcount = stack([i32; 3])
+      let x_2_at: i32 = wrap(m * OpusModes.e_bands[e_bands_at + i] + c_2 * n0) else 0
+      let n: i32 = wrap(m * (i32(OpusModes.e_bands[e_bands_at + (i + 1)]) - OpusModes.e_bands[e_bands_at + i])) else 0
+      if n <= 8 {
+        continue
+      }
+      // Compute rough CDF of |x(j)|
+      for j in 0..n {
+        // Q13
+        let x2n: i32 = OpusMaths.mult16_16(wrap(OpusMaths.mult16_16_q15(x[x_2_at + j], x[x_2_at + j])), wrap(n)) else 0
+        // 2048 is 0.25 in Q13
+        if x2n < 2048 {
+          wrap(tcount[0] += 1)
+        }
+        // 512 is 0.0625 in Q13
+        if x2n < 512 {
+          wrap(tcount[1] += 1)
+        }
+        // 128 is 0.015625 in Q13
+        if x2n < 128 {
+          wrap(tcount[2] += 1)
+        }
+      }
+      // Only include four last bands (8 kHz and up)
+      if i > 17 {
+        hf_sum = wrap(wrap(u32(hf_sum)) + OpusCoder.udiv(wrap(32 * (tcount[1] + tcount[0])), wrap(n)))
+      }
+      tmp = wrap((if 2 * tcount[2] >= n then i32(1) else 0) + (if 2 * tcount[1] >= n then i32(1) else 0) + (if 2 * tcount[0] >= n then i32(1) else 0))
+      sum_ = wrap(sum_ + tmp * spread_weight[i]) else 0
+      nb_bands = wrap(nb_bands + spread_weight[i]) else 0
+    }
+    wrap(c_2 += 1)
+    if c_2 >= c { break }
+  }
+  if update_hf != 0 {
+    if hf_sum != 0 {
+      hf_sum = wrap(OpusCoder.udiv(wrap(hf_sum), wrap(c * (-17 + end))))
+    }
+    hf_average[0] = wrap(hf_average[0] + hf_sum) >> 1 else { return 0 }
+    hf_sum = hf_average[0]
+    let is_2 = (tapset_decision[0] == 2) else false
+    if is_2 {
+      hf_sum = wrap(hf_sum + 4)
+    } else {
+      let is_3 = (tapset_decision[0] == 0) else false
+      if is_3 {
+        hf_sum = wrap(hf_sum - 4)
+      }
+    }
+    if hf_sum > 22 {
+      tapset_decision[0] = 2 else { return 0 }
+    } else {
+      if hf_sum > 18 {
+        tapset_decision[0] = 1 else { return 0 }
+      } else {
+        tapset_decision[0] = 0 else { return 0 }
+      }
+    }
+  }
+  // printf("%d %d %d\n", hf_sum, *hf_average, *tapset_decision);
+  // end has to be non-zero
+  sum_ = wrap(OpusCoder.udiv(wrap(sum_ << 8), wrap(nb_bands)))
+  // Recursive averaging
+  sum_ = wrap(sum_ + average[0]) >> 1 else 0
+  average[0] = sum_ else { return 0 }
+  // Hysteresis
+  sum_ = wrap(3 * sum_ + ((wrap(3 - last_decision) << 7) + 64) + 2) >> 2
+  var decision: i32
+  if sum_ < 80 {
+    decision = OpusSizes.spread_aggressive
+  } else {
+    if sum_ < 256 {
+      decision = OpusSizes.spread_normal
+    } else {
+      if sum_ < 384 {
+        decision = OpusSizes.spread_light
+      } else {
+        decision = OpusSizes.spread_none
+      }
+    }
+  }
+  return decision
+}
+
+const ordery_table: [i32] = [1, 0, 3, 0, 2, 1, 7, 0, 4, 3, 6, 1, 5, 2, 15, 0, 8, 7, 12, 3, 11, 4, 14, 1, 9, 6, 13,
+  2, 10, 5]
+
+positional fn deinterleave_hadamard(x: &[i16], n0: i32, stride: i32, hadamard: i32) {
+  let n: i32 = wrap(n0 * stride)
+  let tmp = stack([i16; 176])
+  if hadamard != 0 {
+    let ordery_at: i32 = wrap(stride - 2)
+    for i in 0..stride {
+      for j in 0..n0 {
+        tmp[ordery_table[ordery_at + i] * n0 + j] = x[j * stride + i] else { return }
+      }
+    }
+  } else {
+    for i in 0..stride {
+      for j in 0..n0 {
+        tmp[i * n0 + j] = x[j * stride + i] else { return }
+      }
+    }
+  }
+  OpusMaths.copy(&x, tmp, n)
+}
+
+positional fn interleave_hadamard(x: &[i16], n0: i32, stride: i32, hadamard: i32) {
+  let n: i32 = wrap(n0 * stride)
+  let tmp = stack([i16; 176])
+  if hadamard != 0 {
+    let ordery_at: i32 = wrap(stride - 2)
+    for i in 0..stride {
+      for j in 0..n0 {
+        tmp[j * stride + i] = x[ordery_table[ordery_at + i] * n0 + j] else { return }
+      }
+    }
+  } else {
+    for i in 0..stride {
+      for j in 0..n0 {
+        tmp[j * stride + i] = x[i * n0 + j] else { return }
+      }
+    }
+  }
+  OpusMaths.copy(&x, tmp, n)
+}
+
+/// See `haar1` of the reference.
+export positional fn haar1(x: &[i16], given_n0: i32, stride: i32) {
+  var n0 = given_n0
+  n0 = n0 >> 1
+  for i in 0..stride {
+    for j in 0..n0 {
+      let tmp1: i32 = OpusMaths.mult16_16(23170, x[stride * 2 * j + i]) else 0        // 23170 is 0.707107 in Q15
+      let tmp2: i32 = OpusMaths.mult16_16(23170, x[stride * (2 * j + 1) + i]) else 0        // 23170 is 0.707107 in Q15
+      x[stride * 2 * j + i] = wrap(OpusMaths.pshr32(wrap(tmp1 + tmp2), 15)) else { return }
+      x[stride * (2 * j + 1) + i] = wrap(OpusMaths.pshr32(wrap(tmp1 - tmp2), 15)) else { return }
+    }
+  }
+}
+
+const exp2_table8: [i16] = [16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048]
+
+positional fn compute_qn(n: i32, b_: i32, offset: i32, pulse_cap: i32, stereo: i32) -> i32 {
+  var n2: i32 = wrap(2 * n - 1)
+  if stereo != 0 and n == 2 {
+    wrap(n2 -= 1)
+  }
+  // The upper limit ensures that in a stereo split with itheta==16384, we'll
+  // always have enough bits left over to code at least one pulse in the
+  // side; otherwise it would collapse, since it doesn't get folded.
+  var qb: i32 = OpusCoder.sudiv(wrap(b_ + n2 * offset), n2)
+  qb = min(wrap(b_ - pulse_cap - 32), qb)
+  qb = min(64, qb)
+  var qn: i32
+  if qb < 4 {
+    qn = 1
+  } else {
+    qn = exp2_table8[qb & 7] >> wrap(14 - (qb >> OpusSizes.bitres))
+    qn = wrap((wrap(qn + 1) >> 1) << 1)
+  }
+  return qn
+}
+
+positional fn compute_theta(ctx: &Context, sctx: &Split, x: &[i16], y: &[i16], n: i32, b_: &[i32], b__2: i32, b0: i32, lm: i32, stereo: i32, fill: &[i32]) {
+  var itheta: i32 = 0
+  var inv: i32 = 0
+  var encode: i32
+  encode = ctx.encode
+  var i: i32
+  i = ctx.i
+  var intensity: i32
+  intensity = ctx.intensity
+  let ec = &ctx.ec
+  var band_e_at: i32
+  band_e_at = 0
+  // Decide on the resolution to give to the split parameter theta
+  let pulse_cap: i32 = wrap(OpusModes.log_n[i] + lm * 8) else 0
+  let offset: i32 = wrap((pulse_cap >> 1) - (if stereo != 0 and n == 2 then OpusSizes.qtheta_offset_twophase else OpusSizes.qtheta_offset))
+  var qn: i32 = compute_qn(n, b_[0], offset, pulse_cap, stereo) else 0
+  if stereo != 0 and i >= intensity {
+    qn = 1
+  }
+  if encode != 0 {
+    // theta is the atan() of the ratio between the (normalized)
+    // side and mid. With just that parameter, we can re-scale both
+    // mid and side because we know that 1) they have unit norm and
+    // 2) they are orthogonal.
+    itheta = OpusPulses.stereo_itheta(x, y, stereo, n)
+  }
+  let tell: i32 = wrap(OpusCoder.ec_tell_frac(&ec))
+  var delta: i32
+  var imid: i32
+  var iside: i32
+  if qn != 1 {
+    if encode != 0 {
+      if stereo == 0 or ctx.theta_round == 0 {
+        itheta = wrap(itheta * qn + 8192) >> 14
+        if stereo == 0 and ctx.avoid_split_noise != 0 and itheta > 0 and itheta < qn {
+          // Check if the selected value of theta will cause the bit allocation
+          // to inject noise on one side. If so, make sure the energy of that side
+          // is zero.
+          let unquantized: i32 = wrap(OpusCoder.udiv(wrap(itheta * 16384), wrap(qn)))
+          imid = bitexact_cos(wrap(i16(unquantized)))
+          iside = bitexact_cos(wrap(i16(16384 - unquantized)))
+          delta = OpusMaths.frac_mul16(wrap(wrap(n - 1) << 7), bitexact_log2tan(iside, imid))
+          let is_1 = (delta > b_[0]) else false
+          if is_1 {
+            itheta = qn
+          } else {
+            let is_2 = (delta < -b_[0]) else false
+            if is_2 {
+              itheta = 0
+            }
+          }
+        }
+      } else {
+        // Bias quantization towards itheta=0 and itheta=16384.
+        let bias: i32 = if itheta > 8192 then i32(32767) / qn else i32(-32767) / qn else 0
+        let down: i32 = min(wrap(qn - 1), max(0, wrap(itheta * qn + bias) >> 14))
+        if ctx.theta_round < 0 {
+          itheta = down
+        } else {
+          itheta = wrap(down + 1)
+        }
+      }
+    }
+    var ft: i32
+    var fs: i32
+    // Entropy coding of the angle. We use a uniform pdf for the
+    // time split, a step for stereo, and a triangular one for the rest.
+    if stereo != 0 and n > 2 {
+      let p0: i32 = 3
+      var x_2: i32 = itheta
+      let x0: i32 = qn / 2
+      ft = wrap(p0 * (x0 + 1) + x0)
+      // Use a probability of p0 up to itheta=8192 and then use 1 after
+      if encode != 0 {
+        OpusCoder.ec_encode(&ec, wrap((if x_2 <= x0 then wrap(p0 * x_2) else wrap(x_2 - 1 - x0 + (x0 + 1) * p0))), wrap((if x_2 <= x0 then wrap(p0 * (x_2 + 1)) else wrap(x_2 - x0 + (x0 + 1) * p0))), wrap(ft))
+      } else {
+        fs = wrap(OpusCoder.ec_decode(&ec, wrap(ft)))
+        if fs < (x0 + 1) * p0 {
+          x_2 = fs / p0
+        } else {
+          x_2 = wrap(x0 + 1 + (fs - (x0 + 1) * p0))
+        }
+        OpusCoder.ec_dec_update(&ec, wrap((if x_2 <= x0 then wrap(p0 * x_2) else wrap(x_2 - 1 - x0 + (x0 + 1) * p0))), wrap((if x_2 <= x0 then wrap(p0 * (x_2 + 1)) else wrap(x_2 - x0 + (x0 + 1) * p0))), wrap(ft))
+        itheta = x_2
+      }
+    } else {
+      if b0 > 1 or stereo != 0 {
+        // Uniform pdf
+        if encode != 0 {
+          OpusCoder.ec_enc_uint(&ec, wrap(itheta), wrap(qn + 1))
+        } else {
+          itheta = wrap(OpusCoder.ec_dec_uint(&ec, wrap(qn + 1)))
+        }
+      } else {
+        fs = 1
+        ft = wrap(((qn >> 1) + 1) * ((qn >> 1) + 1))
+        var fl: i32
+        if encode != 0 {
+          fs = if itheta <= qn >> 1 then wrap(itheta + 1) else wrap(qn + 1 - itheta)
+          fl = if itheta <= qn >> 1 then wrap(itheta * (itheta + 1)) >> 1 else wrap(ft - (wrap((qn + 1 - itheta) * (qn + 2 - itheta)) >> 1))
+          OpusCoder.ec_encode(&ec, wrap(fl), wrap(fl + fs), wrap(ft))
+        } else {
+          // Triangular pdf
+          fl = 0
+          let fm: i32 = wrap(OpusCoder.ec_decode(&ec, wrap(ft)))
+          if fm < wrap((qn >> 1) * ((qn >> 1) + 1)) >> 1 {
+            itheta = wrap(wrap(OpusRoots.isqrt32(wrap(8 * wrap(u32(fm)) + 1)) - 1) >> 1)
+            fs = wrap(itheta + 1)
+            fl = wrap(itheta * (itheta + 1)) >> 1
+          } else {
+            itheta = wrap(wrap(wrap(u32(2 * (qn + 1))) - OpusRoots.isqrt32(wrap(8 * wrap(u32(ft - fm - 1)) + 1))) >> 1)
+            fs = wrap(qn + 1 - itheta)
+            fl = wrap(ft - (wrap((qn + 1 - itheta) * (qn + 2 - itheta)) >> 1))
+          }
+          OpusCoder.ec_dec_update(&ec, wrap(fl), wrap(fl + fs), wrap(ft))
+        }
+      }
+    }
+    itheta = wrap(OpusCoder.udiv(wrap(itheta * 16384), wrap(qn)))
+    if encode != 0 and stereo != 0 {
+      if itheta == 0 {
+        let band_e_3 = ctx.band_e[band_e_at..]
+        intensity_stereo(&x, y, band_e_3, i, n)
+      } else {
+        stereo_split(&x, &y, n)
+      }
+    }
+  } else {
+    // NOTE: Renormalising X and Y *may* help fixed-point a bit at very high rate.
+    // Let's do that at higher complexity
+    if stereo != 0 {
+      if encode != 0 {
+        inv = if itheta > 8192 and ctx.disable_inv == 0 then 1 else 0
+        if inv != 0 {
+          for j in 0..n {
+            y[j] = wrap(-i32(y[j])) else { return }
+          }
+        }
+        let band_e_4 = ctx.band_e[band_e_at..]
+        intensity_stereo(&x, y, band_e_4, i, n)
+      }
+      let is_5 = (b_[0] > 16 and ctx.remaining_bits > 16) else false
+      if is_5 {
+        if encode != 0 {
+          OpusCoder.ec_enc_bit_logp(&ec, inv, 2)
+        } else {
+          inv = OpusCoder.ec_dec_bit_logp(&ec, 2)
+        }
+      } else {
+        inv = 0
+      }
+      // inv flag override to avoid problems with downmixing.
+      if ctx.disable_inv != 0 {
+        inv = 0
+      }
+      itheta = 0
+    }
+  }
+  let qalloc: i32 = wrap(OpusCoder.ec_tell_frac(&ec) - wrap(u32(tell)))
+  b_[0] = wrap(b_[0] - qalloc) else { return }
+  if itheta == 0 {
+    imid = 32767
+    iside = 0
+    fill[0] = fill[0] & wrap((i32(1) << (b__2 & 31)) - 1) else { return }
+    delta = -16384
+  } else {
+    if itheta == 16384 {
+      imid = 0
+      iside = 32767
+      fill[0] = fill[0] & wrap(wrap((i32(1) << (b__2 & 31)) - 1) << (b__2 & 31)) else { return }
+      delta = 16384
+    } else {
+      imid = bitexact_cos(wrap(i16(itheta)))
+      iside = bitexact_cos(wrap(i16(16384 - itheta)))
+      // This is the mid vs side allocation that minimizes squared error
+      // in that band.
+      delta = OpusMaths.frac_mul16(wrap(wrap(n - 1) << 7), bitexact_log2tan(iside, imid))
+    }
+  }
+  sctx.inv = inv
+  sctx.imid = imid
+  sctx.iside = iside
+  sctx.delta = delta
+  sctx.itheta = itheta
+  sctx.qalloc = qalloc
+}
+
+positional fn quant_band_n1(ctx: &Context, x: &[i16], y: &[i16], lowband_out: &[i16]) -> u32 {
+  var x_2: &[i16] = &x
+  var encode: i32
+  encode = ctx.encode
+  let ec = &ctx.ec
+  let stereo: i32 = if length(y) != 0 then 1 else 0
+  var c: i32 = 0
+  while true bound 65536 else { return 0 } {
+    var sign: i32 = 0
+    if ctx.remaining_bits >= 8 {
+      if encode != 0 {
+        sign = if x_2[0] < 0 then 1 else 0 else 0
+        OpusCoder.ec_enc_bits(&ec, wrap(sign), 1)
+      } else {
+        sign = wrap(OpusCoder.ec_dec_bits(&ec, 1))
+      }
+      ctx.remaining_bits = wrap(ctx.remaining_bits - 8)
+    }
+    if ctx.resynth != 0 {
+      x_2[0] = if sign != 0 then -16384 else 16384 else { return 0 }
+    }
+    x_2 = &y
+    wrap(c += 1)
+    if c >= 1 + stereo { break }
+  }
+  if length(lowband_out) != 0 {
+    lowband_out[0] = x[0] >> 4 else { return 0 }
+  }
+  return 1
+}
+
+// This function is responsible for encoding and decoding a mono partition.
+// It can split the band in two and transmit the energy difference with
+// the two half-bands. It can be called recursively so bands can end up being
+// split in 8 parts.
+positional fn quant_partition(ctx: &Context, x: &[i16], given_n: i32, given_b_: i32, given_b__2: i32, lowband: &[i16], given_lm: i32, gain: i16, given_fill: i32) -> u32 depth 8 {
+  var n = given_n
+  let b_ = stack([given_b_])
+  var b__2 = given_b__2
+  var lm = given_lm
+  let fill = stack([given_fill])
+  var imid: i32 = 0
+  var iside: i32 = 0
+  let b0: i32 = b__2
+  var mid: i16 = 0
+  var side: i16 = 0
+  var cm: u32 = 0
+  var y: &[i16] = []
+  var encode: i32
+  encode = ctx.encode
+  var i: i32
+  i = ctx.i
+  var spread: i32
+  spread = ctx.spread
+  let ec = &ctx.ec
+  var cache_at: i32
+  // If we need 1.5 more bit than we can produce, split the band in two.
+  cache_at = OpusModes.cache_index50[(lm + 1) * 21 + i] else 0
+  if lm != -1 and ((b_[0] > i32(OpusModes.cache_bits50[cache_at + OpusModes.cache_bits50[cache_at]]) + 12) else false) and n > 2 {
+    let sctx = stack(Split)
+    var next_lowband2: &[i16] = []
+    n = n >> 1
+    y = &x[n..] else { return 0 }
+    lm = wrap(lm - 1)
+    if b__2 == 1 {
+      fill[0] = (fill[0] & 1) | wrap(fill[0] << 1)
+    }
+    b__2 = wrap(b__2 + 1) >> 1
+    compute_theta(&ctx, &sctx, &x, &y, n, &b_, b__2, b0, lm, 0, &fill)
+    imid = sctx.imid
+    iside = sctx.iside
+    var delta: i32
+    delta = sctx.delta
+    var itheta: i32
+    itheta = sctx.itheta
+    var qalloc: i32
+    qalloc = sctx.qalloc
+    mid = wrap(imid)
+    side = wrap(iside)
+    // Give more bits to low-energy MDCTs than they would otherwise deserve
+    if b0 > 1 and itheta & 16383 != 0 {
+      if itheta > 8192 {
+        // Rough approximation for pre-echo masking
+        delta = wrap(delta - (delta >> (wrap(4 - lm) & 31)))
+      } else {
+        // Corresponds to a forward-masking slope of 1.5 dB per 10 ms
+        delta = min(0, wrap(delta + (wrap(n << (OpusSizes.bitres & 31)) >> (wrap(5 - lm) & 31))))
+      }
+    }
+    var mbits: i32 = max(0, min(b_[0], wrap(b_[0] - delta) / 2))
+    var sbits: i32 = wrap(b_[0] - mbits)
+    ctx.remaining_bits = wrap(ctx.remaining_bits - qalloc)
+    if length(lowband) != 0 {
+      // >32-bit split case
+      next_lowband2 = &lowband[n..] else { return 0 }
+    }
+    var rebalance: i32 = ctx.remaining_bits
+    if mbits >= sbits {
+      cm = quant_partition(&ctx, &x, n, mbits, b__2, &lowband, lm, wrap(OpusMaths.mult16_16_p15(gain, mid)), fill[0])
+      rebalance = wrap(mbits - (rebalance - ctx.remaining_bits))
+      if rebalance > 24 and itheta != 0 {
+        sbits = wrap(sbits + (rebalance - 24))
+      }
+      cm = cm | wrap(quant_partition(&ctx, &y, n, sbits, b__2, &next_lowband2, lm, wrap(OpusMaths.mult16_16_p15(gain, side)), fill[0] >> (b__2 & 31)) << ((b0 >> 1) & 31))
+    } else {
+      cm = wrap(quant_partition(&ctx, &y, n, sbits, b__2, &next_lowband2, lm, wrap(OpusMaths.mult16_16_p15(gain, side)), fill[0] >> (b__2 & 31)) << ((b0 >> 1) & 31))
+      rebalance = wrap(sbits - (rebalance - ctx.remaining_bits))
+      if rebalance > 24 and itheta != 16384 {
+        mbits = wrap(mbits + (rebalance - 24))
+      }
+      cm = cm | quant_partition(&ctx, &x, n, mbits, b__2, &lowband, lm, wrap(OpusMaths.mult16_16_p15(gain, mid)), fill[0])
+    }
+  } else {
+    // This is the basic no-split case
+    var q: i32 = OpusRates.bits2pulses(i, lm, b_[0])
+    var curr_bits: i32 = OpusRates.pulses2bits(i, lm, q)
+    ctx.remaining_bits = wrap(ctx.remaining_bits - curr_bits)
+    // Ensures we can never bust the budget
+    while ctx.remaining_bits < 0 and q > 0 bound 65536 else { return 0 } {
+      ctx.remaining_bits = wrap(ctx.remaining_bits + curr_bits)
+      wrap(q -= 1)
+      curr_bits = OpusRates.pulses2bits(i, lm, q)
+      ctx.remaining_bits = wrap(ctx.remaining_bits - curr_bits)
+    }
+    if q != 0 {
+      let k: i32 = OpusRates.get_pulses(q)
+      // Finally do the actual quantization
+      if encode != 0 {
+        cm = OpusPulses.alg_quant(&x, n, k, spread, b__2, &ec, gain, ctx.resynth)
+      } else {
+        cm = OpusPulses.alg_unquant(&x, n, k, spread, b__2, &ec, gain)
+      }
+    } else {
+      // If there's no pulse, fill the band anyway
+      if ctx.resynth != 0 {
+        // B can be as large as 16, so this shift might overflow an int on a
+        // 16-bit platform; use a long to get defined behavior.
+        let cm_mask: u32 = wrap(wrap(u32(i32(1) << (b__2 & 31))) - 1)
+        fill[0] = wrap(wrap(u32(fill[0])) & cm_mask)
+        if fill[0] == 0 {
+          OpusMaths.clear(&x, n)
+        } else {
+          if length(lowband) == 0 {
+            // Noise
+            for j in 0..n {
+              ctx.seed = lcg_rand(ctx.seed)
+              x[j] = wrap(wrap(i32(ctx.seed)) >> 20) else { return 0 }
+            }
+            cm = cm_mask
+          } else {
+            // Folded spectrum
+            for j in 0..n {
+              ctx.seed = lcg_rand(ctx.seed)
+              // About 48 dB below the "normal" folding level
+              var tmp: i16 = 4        // 4 is 0.00390625 in Q10
+              tmp = wrap(if ctx.seed & 32768 != 0 then tmp else wrap(-i32(tmp)))
+              x[j] = wrap(i32(lowband[j]) + tmp) else { return 0 }
+            }
+            cm = wrap(fill[0])
+          }
+          OpusPulses.renormalise_vector(&x, n, gain)
+        }
+      }
+    }
+  }
+  return cm
+}
+
+const bit_interleave_table: [u8] = [0, 1, 1, 1, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3]
+
+const bit_deinterleave_table: [u8] = [0, 3, 12, 15, 48, 51, 60, 63, 192, 195, 204, 207, 240, 243, 252, 255]
+
+// This function is responsible for encoding and decoding a band for the mono case.
+positional fn quant_band(ctx: &Context, x: &[i16], n: i32, b_: i32, given_b__2: i32, given_lowband: &[i16], lm: i32, lowband_out: &[i16], gain: i16, lowband_scratch: &[i16], given_fill: i32) -> u32 {
+  var b__2 = given_b__2
+  var lowband: &[i16] = given_lowband
+  var fill = given_fill
+  var lowband_at: i32 = 0
+  let n0: i32 = n
+  var n_b: i32 = n
+  var b0: i32 = b__2
+  var time_divide: i32 = 0
+  var recombine: i32 = 0
+  var cm: u32 = 0
+  var encode: i32
+  encode = ctx.encode
+  var tf_change: i32
+  tf_change = ctx.tf_change
+  let long_blocks: i32 = if b0 == 1 then 1 else 0
+  n_b = wrap(OpusCoder.udiv(wrap(n_b), wrap(b__2)))
+  // Special case for one sample
+  if n == 1 {
+    return quant_band_n1(&ctx, &x, [], &lowband_out)
+  }
+  if tf_change > 0 {
+    recombine = tf_change
+  }
+  // Band recombining to increase frequency resolution
+  if length(lowband_scratch) != 0 and length(lowband) != 0 and (recombine != 0 or (n_b & 1 == 0 and tf_change < 0) or b0 > 1) {
+    let from_1 = lowband[lowband_at..]
+    OpusMaths.copy(&lowband_scratch, from_1, n)
+    lowband = &lowband_scratch
+    lowband_at = 0
+  }
+  for k in 0..recombine {
+    if encode != 0 {
+      haar1(&x, n >> (k & 31), wrap(i32(1) << (k & 31)))
+    }
+    if length(lowband) != 0 {
+      let lowband_2 = &lowband[lowband_at..]
+      haar1(&lowband_2, n >> (k & 31), wrap(i32(1) << (k & 31)))
+    }
+    fill = i32(bit_interleave_table[fill & 15]) | wrap(i32(bit_interleave_table[fill >> 4]) << 2) else 0
+  }
+  b__2 = b__2 >> (recombine & 31)
+  n_b = wrap(n_b << (recombine & 31))
+  // Increasing the time resolution
+  while n_b & 1 == 0 and tf_change < 0 bound 65536 else { return 0 } {
+    if encode != 0 {
+      haar1(&x, n_b, b__2)
+    }
+    if length(lowband) != 0 {
+      let lowband_3 = &lowband[lowband_at..]
+      haar1(&lowband_3, n_b, b__2)
+    }
+    fill = fill | wrap(fill << (b__2 & 31))
+    b__2 = wrap(b__2 << 1)
+    n_b = n_b >> 1
+    wrap(time_divide += 1)
+    wrap(tf_change += 1)
+  }
+  b0 = b__2
+  let n_b0: i32 = n_b
+  // Reorganize the samples in time order instead of frequency order
+  if b0 > 1 {
+    if encode != 0 {
+      deinterleave_hadamard(&x, n_b >> (recombine & 31), wrap(b0 << (recombine & 31)), long_blocks)
+    }
+    if length(lowband) != 0 {
+      let lowband_4 = &lowband[lowband_at..]
+      deinterleave_hadamard(&lowband_4, n_b >> (recombine & 31), wrap(b0 << (recombine & 31)), long_blocks)
+    }
+  }
+  let lowband_5 = &lowband[lowband_at..]
+  cm = quant_partition(&ctx, &x, n, b_, b__2, &lowband_5, lm, gain, fill)
+  // This code is used by the decoder and by the resynthesis-enabled encoder
+  if ctx.resynth != 0 {
+    // Undo the sample reorganization going from time order to frequency order
+    if b0 > 1 {
+      interleave_hadamard(&x, n_b >> (recombine & 31), wrap(b0 << (recombine & 31)), long_blocks)
+    }
+    // Undo time-freq changes that we did earlier
+    n_b = n_b0
+    b__2 = b0
+    for k in 0..time_divide {
+      b__2 = b__2 >> 1
+      n_b = wrap(n_b << 1)
+      cm = cm | (cm >> (b__2 & 31))
+      haar1(&x, n_b, b__2)
+    }
+    for k in 0..recombine {
+      cm = bit_deinterleave_table[cm] else 0
+      haar1(&x, n0 >> (k & 31), wrap(i32(1) << (k & 31)))
+    }
+    b__2 = wrap(b__2 << (recombine & 31))
+    // Scale output for later folding
+    if length(lowband_out) != 0 {
+      let n_2: i16 = wrap(OpusRoots.sqrt(wrap(n0 << 22)))
+      for j in 0..n0 {
+        lowband_out[j] = wrap(OpusMaths.mult16_16_q15(n_2, x[j])) else { return 0 }
+      }
+    }
+    cm = cm & wrap(u32(wrap((i32(1) << (b__2 & 31)) - 1)))
+  }
+  return cm
+}
+
+// This function is responsible for encoding and decoding a band for the stereo case.
+positional fn quant_band_stereo(ctx: &Context, x: &[i16], y: &[i16], n: i32, given_b_: i32, b__2: i32, lowband: &[i16], lm: i32, lowband_out: &[i16], lowband_scratch: &[i16], given_fill: i32) -> u32 {
+  let b_ = stack([given_b_])
+  let fill = stack([given_fill])
+  var imid: i32 = 0
+  var iside: i32 = 0
+  var inv: i32 = 0
+  var mid: i16 = 0
+  var side: i16 = 0
+  var cm: u32 = 0
+  let sctx = stack(Split)
+  var encode: i32
+  encode = ctx.encode
+  let ec = &ctx.ec
+  // Special case for one sample
+  if n == 1 {
+    return quant_band_n1(&ctx, &x, &y, &lowband_out)
+  }
+  let orig_fill: i32 = fill[0]
+  compute_theta(&ctx, &sctx, &x, &y, n, &b_, b__2, b__2, lm, 1, &fill)
+  inv = sctx.inv
+  imid = sctx.imid
+  iside = sctx.iside
+  var delta: i32
+  delta = sctx.delta
+  var itheta: i32
+  itheta = sctx.itheta
+  var qalloc: i32
+  qalloc = sctx.qalloc
+  mid = wrap(imid)
+  side = wrap(iside)
+  var mbits: i32
+  var sbits: i32
+  // This is a special case for N=2 that only works for stereo and takes
+  // advantage of the fact that mid and side are orthogonal to encode
+  // the side with just one bit.
+  if n == 2 {
+    var sign: i32 = 0
+    mbits = b_[0]
+    sbits = 0
+    // Only need one bit for the side.
+    if itheta != 0 and itheta != 16384 {
+      sbits = 8
+    }
+    mbits = wrap(mbits - sbits)
+    let c: i32 = if itheta > 8192 then 1 else 0
+    ctx.remaining_bits = wrap(ctx.remaining_bits - (qalloc + sbits))
+    let x2: &[i16] = (if c != 0 then y else x)
+    let y2: &[i16] = (if c != 0 then x else y)
+    if sbits != 0 {
+      if encode != 0 {
+        // Here we only need to encode a sign for the side.
+        sign = if i32(x2[0]) * y2[1] - i32(x2[1]) * y2[0] < 0 then 1 else 0 else 0
+        OpusCoder.ec_enc_bits(&ec, wrap(sign), 1)
+      } else {
+        sign = wrap(OpusCoder.ec_dec_bits(&ec, 1))
+      }
+    }
+    sign = wrap(1 - 2 * sign)
+    // We use orig_fill here because we want to fold the side, but if
+    // itheta==16384, we'll have cleared the low bits of fill.
+    cm = quant_band(&ctx, &x2, n, mbits, b__2, &lowband, lm, &lowband_out, 32767, &lowband_scratch, orig_fill)
+    // We don't split N=2 bands, so cm is either 1 or 0 (for a fold-collapse),
+    // and there's no need to worry about mixing with the other channel.
+    y2[0] = wrap((-sign) * x2[1]) else { return 0 }
+    y2[1] = wrap(sign * x2[0]) else { return 0 }
+    if ctx.resynth != 0 {
+      x[0] = wrap(OpusMaths.mult16_16_q15(mid, x[0])) else { return 0 }
+      x[1] = wrap(OpusMaths.mult16_16_q15(mid, x[1])) else { return 0 }
+      y[0] = wrap(OpusMaths.mult16_16_q15(side, y[0])) else { return 0 }
+      y[1] = wrap(OpusMaths.mult16_16_q15(side, y[1])) else { return 0 }
+      var tmp: i16 = x[0]
+      x[0] = wrap(i32(tmp) - y[0]) else { return 0 }
+      y[0] = wrap(i32(tmp) + y[0]) else { return 0 }
+      tmp = x[1]
+      x[1] = wrap(i32(tmp) - y[1]) else { return 0 }
+      y[1] = wrap(i32(tmp) + y[1]) else { return 0 }
+    }
+  } else {
+    // "Normal" split code
+    mbits = max(0, min(b_[0], wrap(b_[0] - delta) / 2))
+    sbits = wrap(b_[0] - mbits)
+    ctx.remaining_bits = wrap(ctx.remaining_bits - qalloc)
+    var rebalance: i32 = ctx.remaining_bits
+    if mbits >= sbits {
+      // In stereo mode, we do not apply a scaling to the mid because we need the normalized
+      // mid for folding later.
+      cm = quant_band(&ctx, &x, n, mbits, b__2, &lowband, lm, &lowband_out, 32767, &lowband_scratch, fill[0])
+      rebalance = wrap(mbits - (rebalance - ctx.remaining_bits))
+      if rebalance > 24 and itheta != 0 {
+        sbits = wrap(sbits + (rebalance - 24))
+      }
+      // For a stereo split, the high bits of fill are always zero, so no
+      // folding will be done to the side.
+      cm = cm | quant_band(&ctx, &y, n, sbits, b__2, [], lm, [], side, [], fill[0] >> (b__2 & 31))
+    } else {
+      // For a stereo split, the high bits of fill are always zero, so no
+      // folding will be done to the side.
+      cm = quant_band(&ctx, &y, n, sbits, b__2, [], lm, [], side, [], fill[0] >> (b__2 & 31))
+      rebalance = wrap(sbits - (rebalance - ctx.remaining_bits))
+      if rebalance > 24 and itheta != 16384 {
+        mbits = wrap(mbits + (rebalance - 24))
+      }
+      // In stereo mode, we do not apply a scaling to the mid because we need the normalized
+      // mid for folding later.
+      cm = cm | quant_band(&ctx, &x, n, mbits, b__2, &lowband, lm, &lowband_out, 32767, &lowband_scratch, fill[0])
+    }
+  }
+  // This code is used by the decoder and by the resynthesis-enabled encoder
+  if ctx.resynth != 0 {
+    if n != 2 {
+      stereo_merge(&x, &y, mid, n)
+    }
+    if inv != 0 {
+      for j in 0..n {
+        y[j] = wrap(-i32(y[j])) else { return 0 }
+      }
+    }
+  }
+  return cm
+}
+
+positional fn special_hybrid_folding(norm: &[i16], norm2: &[i16], start: i32, m: i32, dual_stereo: i32) {
+  let e_bands_at: i32 = 0
+  let n1: i32 = wrap(m * (i32(OpusModes.e_bands[e_bands_at + (start + 1)]) - OpusModes.e_bands[e_bands_at + start])) else 0
+  let n2: i32 = wrap(m * (i32(OpusModes.e_bands[e_bands_at + (start + 2)]) - OpusModes.e_bands[e_bands_at + (start + 1)])) else 0
+  // Duplicate enough of the first band folding data to be able to fold the second band.
+  // Copies no data for CELT-only mode.
+  OpusMaths.move_within(&norm, n1, wrap(2 * n1 - n2), wrap(n2 - n1))
+  if dual_stereo != 0 {
+    OpusMaths.move_within(&norm2, n1, wrap(2 * n1 - n2), wrap(n2 - n1))
+  }
+}
+
+/// See `quant_all_bands` of the reference.
+export positional fn quant_all_bands(encode: i32, start: i32, end: i32, x_: &[i16], y_: &[i16], collapse_masks: &[u8], band_e: [i32], pulses: &[i32], short_blocks: i32, spread: i32, given_dual_stereo: i32, intensity: i32, tf_res: &[i32], total_bits: i32, given_balance: i32, ec: &OpusCoder.Coder, lm: i32, coded_bands: i32, seed: &[u32], complexity: i32, disable_inv: i32) {
+  var dual_stereo = given_dual_stereo
+  var balance = given_balance
+  let e_bands_at: i32 = 0
+  var update_lowband: i32 = 1
+  let c: i32 = if length(y_) != 0 then 2 else 1
+  let theta_rdo: i32 = if encode != 0 and length(y_) != 0 and dual_stereo == 0 and complexity >= 8 then 1 else 0
+  let resynth: i32 = if encode == 0 or theta_rdo != 0 then 1 else 0
+  let ctx = stack(Context)
+  let m: i32 = wrap(i32(1) << (lm & 31))
+  let b_: i32 = if short_blocks != 0 then m else 1
+  let norm_offset: i32 = wrap(m * OpusModes.e_bands[e_bands_at + start]) else 0
+  // No need to allocate norm for the last band because we don't need an
+  // output in that band.
+  let norm_2 = stack([i16; 1600])
+  let norm_at: i32 = 0
+  let norm2_at: i32 = wrap(norm_at + m * OpusModes.e_bands[e_bands_at + 20] - norm_offset)
+  var resynth_alloc: i32
+  // For decoding, we can use the last band as scratch space because we don't need that
+  // scratch space for the last band and we don't care about the data there until we're
+  // decoding the last band.
+  if encode != 0 and resynth != 0 {
+    resynth_alloc = wrap(m * (i32(OpusModes.e_bands[e_bands_at + 21]) - OpusModes.e_bands[e_bands_at + 20]))
+  } else {
+    resynth_alloc = 1
+  }
+  let lowband_scratch_2 = stack([i16; 176])
+  var lowband_scratch: &[i16]
+  if encode != 0 and resynth != 0 {
+    lowband_scratch = &lowband_scratch_2
+  } else {
+    lowband_scratch = &x_[m * OpusModes.e_bands[e_bands_at + 20]..] else { return }
+  }
+  let x_save = stack([i16; 176])
+  let y_save = stack([i16; 176])
+  let x_save2 = stack([i16; 176])
+  let y_save2 = stack([i16; 176])
+  let norm_save2 = stack([i16; 176])
+  var lowband_offset: i32 = 0
+  ctx.band_e = band_e
+  ctx.ec = ec
+  ctx.encode = encode
+  ctx.intensity = intensity
+  ctx.seed = seed[0] else 0
+  ctx.spread = spread
+  ctx.disable_inv = disable_inv
+  ctx.resynth = resynth
+  ctx.theta_round = 0
+  // Avoid injecting noise in the first band on transients.
+  ctx.avoid_split_noise = if b_ > 1 then 1 else 0
+  for i in start..end {
+    var effective_lowband: i32 = -1
+    var tf_change: i32 = 0
+    ctx.i = i
+    let last: i32 = if i == end - 1 then 1 else 0
+    var x: &[i16] = &x_[m * OpusModes.e_bands[e_bands_at + i]..] else { return }
+    var y: &[i16]
+    if length(y_) != 0 {
+      y = &y_[m * OpusModes.e_bands[e_bands_at + i]..] else { return }
+    } else {
+      y = []
+    }
+    let n: i32 = wrap(m * OpusModes.e_bands[e_bands_at + (i + 1)] - m * OpusModes.e_bands[e_bands_at + i]) else 0
+    let tell: i32 = wrap(OpusCoder.ec_tell_frac(&ctx.ec))
+    // Compute how many bits we want to allocate to this band
+    if i != start {
+      balance = wrap(balance - tell)
+    }
+    let remaining_bits: i32 = wrap(total_bits - tell - 1)
+    ctx.remaining_bits = remaining_bits
+    var b__2: i32
+    if i <= coded_bands - 1 {
+      let curr_balance: i32 = OpusCoder.sudiv(balance, min(3, wrap(coded_bands - i)))
+      b__2 = max(0, min(16383, min(wrap(remaining_bits + 1), wrap(pulses[i] + curr_balance)))) else 0
+    } else {
+      b__2 = 0
+    }
+    if resynth != 0 and (((m * OpusModes.e_bands[e_bands_at + i] - n >= m * OpusModes.e_bands[e_bands_at + start]) else false) or i == start + 1) and (update_lowband != 0 or lowband_offset == 0) {
+      lowband_offset = i
+    }
+    if i == start + 1 {
+      let norm_2_1 = &norm_2[norm_at..]
+      let norm_2_2 = &norm_2[norm2_at..] else { return }
+      special_hybrid_folding(&norm_2_1, &norm_2_2, start, m, dual_stereo)
+    }
+    tf_change = tf_res[i] else 0
+    ctx.tf_change = tf_change
+    if i >= 21 {
+      x = &norm_2[norm_at..]
+      if length(y_) != 0 {
+        y = &norm_2[norm_at..]
+      }
+      lowband_scratch = []
+    }
+    if last != 0 and theta_rdo == 0 {
+      lowband_scratch = []
+    }
+    var x_cm: u32
+    var y_cm: u32
+    // Get a conservative estimate of the collapse_mask's for the bands we're
+    // going to be folding from.
+    if lowband_offset != 0 and (spread != OpusSizes.spread_aggressive or b_ > 1 or tf_change < 0) {
+      // This ensures we never repeat spectral content within one band
+      effective_lowband = max(0, wrap(m * OpusModes.e_bands[e_bands_at + lowband_offset] - norm_offset - n)) else 0
+      var fold_start: i32 = lowband_offset
+      while true bound 65536 else { return } {
+        let goes_3 = (m * OpusModes.e_bands[e_bands_at + (fold_start - 1)] > effective_lowband + norm_offset) else false
+        wrap(fold_start -= 1)
+        if not goes_3 { break }
+      }
+      var fold_end: i32 = wrap(lowband_offset - 1)
+      while true bound 65536 else { return } {
+        let goes_4 = fold_end + 1 < i and ((m * OpusModes.e_bands[e_bands_at + fold_end] < effective_lowband + norm_offset + n) else false)
+        wrap(fold_end += 1)
+        if not goes_4 { break }
+      }
+      y_cm = 0
+      x_cm = y_cm
+      var fold_i: i32 = fold_start
+      while true bound 65536 else { return } {
+        x_cm = x_cm | u32(collapse_masks[fold_i * c + 0]) else 0
+        y_cm = y_cm | u32(collapse_masks[fold_i * c + c - 1]) else 0
+        wrap(fold_i += 1)
+        if fold_i >= fold_end { break }
+      }
+    } else {
+      // Otherwise, we'll be using the LCG to fold, so all blocks will (almost
+      // always) be non-zero.
+      y_cm = wrap((i32(1) << (b_ & 31)) - 1)
+      x_cm = y_cm
+    }
+    if dual_stereo != 0 and i == intensity {
+      // Switch off dual stereo to do intensity.
+      dual_stereo = 0
+      if resynth != 0 {
+        for j in 0..wrap(m * OpusModes.e_bands[e_bands_at + i] - norm_offset) {
+          norm_2[norm_at + j] = wrap(wrap(i32(norm_2[norm_at + j]) + norm_2[norm2_at + j]) >> 1) else { return }
+        }
+      }
+    }
+    if dual_stereo != 0 {
+      x_cm = quant_band(&ctx, &x, n, b__2 / 2, b_, &(if effective_lowband != -1 then (norm_2[norm_at + effective_lowband..] else []) else []), lm, &(if last != 0 then [] else (norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])), 32767, &lowband_scratch, wrap(x_cm))
+      y_cm = quant_band(&ctx, &y, n, b__2 / 2, b_, &(if effective_lowband != -1 then (norm_2[norm2_at + effective_lowband..] else []) else []), lm, &(if last != 0 then [] else (norm_2[norm2_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])), 32767, &lowband_scratch, wrap(y_cm))
+    } else {
+      if length(y) != 0 {
+        if theta_rdo != 0 and i < intensity {
+          let ec_save = stack(OpusCoder.Coder)
+          let ec_save2 = stack(OpusCoder.Coder)
+          let ctx_save = stack(Context)
+          let ctx_save2 = stack(Context)
+          let bytes_save = stack([u8; 1275])
+          let w = stack([i16; 2])
+          let ex_5: i32 = band_e[i] else 0
+          let ey_6: i32 = band_e[i + 21] else 0
+          compute_channel_weights(ex_5, ey_6, &w)
+          // Make a copy.
+          let cm: u32 = x_cm | y_cm
+          ec_save = ctx.ec
+          ctx_save = ctx
+          OpusMaths.copy(&x_save, x, n)
+          OpusMaths.copy(&y_save, y, n)
+          // Encode and round down.
+          ctx.theta_round = -1
+          x_cm = quant_band_stereo(&ctx, &x, &y, n, b__2, b_, &(if effective_lowband != -1 then (norm_2[norm_at + effective_lowband..] else []) else []), lm, &(if last != 0 then [] else (norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])), &lowband_scratch, wrap(cm))
+          let dist0: i32 = wrap(OpusMaths.mult16_32_q15(w[0], OpusPitches.inner_prod(x_save, x, n)) + OpusMaths.mult16_32_q15(w[1], OpusPitches.inner_prod(y_save, y, n)))
+          // Save first result.
+          let cm2: u32 = x_cm
+          ec_save2 = ctx.ec
+          ctx_save2 = ctx
+          OpusMaths.copy(&x_save2, x, n)
+          OpusMaths.copy(&y_save2, y, n)
+          if last == 0 {
+            let from_7 = norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else { return }
+            OpusMaths.copy(&norm_save2, from_7, n)
+          }
+          let nstart_bytes: i32 = wrap(ec_save.offs)
+          let nend_bytes: i32 = wrap(ec_save.storage)
+          let bytes_buf_at: i32 = nstart_bytes
+          let save_bytes: i32 = wrap(nend_bytes - nstart_bytes)
+          let from_8 = ec_save.buf[bytes_buf_at..] else { return }
+          OpusMaths.copy(&bytes_save, from_8, save_bytes)
+          // Restore
+          ctx.ec = ec_save
+          ctx = ctx_save
+          OpusMaths.copy(&x, x_save, n)
+          OpusMaths.copy(&y, y_save, n)
+          if i == start + 1 {
+            let norm_2_9 = &norm_2[norm_at..] else { return }
+            let norm_2_10 = &norm_2[norm2_at..] else { return }
+            special_hybrid_folding(&norm_2_9, &norm_2_10, start, m, dual_stereo)
+          }
+          // Encode and round up.
+          ctx.theta_round = 1
+          x_cm = quant_band_stereo(&ctx, &x, &y, n, b__2, b_, &(if effective_lowband != -1 then (norm_2[norm_at + effective_lowband..] else []) else []), lm, &(if last != 0 then [] else (norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])), &lowband_scratch, wrap(cm))
+          let dist1: i32 = wrap(OpusMaths.mult16_32_q15(w[0], OpusPitches.inner_prod(x_save, x, n)) + OpusMaths.mult16_32_q15(w[1], OpusPitches.inner_prod(y_save, y, n)))
+          if dist0 >= dist1 {
+            x_cm = cm2
+            ctx.ec = ec_save2
+            ctx = ctx_save2
+            OpusMaths.copy(&x, x_save2, n)
+            OpusMaths.copy(&y, y_save2, n)
+            if last == 0 {
+              let to_11 = &norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else { return }
+              OpusMaths.copy(&to_11, norm_save2, n)
+            }
+            let to_12 = &ec_save.buf[bytes_buf_at..] else { return }
+            OpusMaths.copy(&to_12, bytes_save, save_bytes)
+          }
+        } else {
+          ctx.theta_round = 0
+          x_cm = quant_band_stereo(&ctx, &x, &y, n, b__2, b_, &(if effective_lowband != -1 then (norm_2[norm_at + effective_lowband..] else []) else []), lm, &(if last != 0 then [] else (norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])), &lowband_scratch, wrap(x_cm | y_cm))
+        }
+      } else {
+        x_cm = quant_band(&ctx, &x, n, b__2, b_, &(if effective_lowband != -1 then (norm_2[norm_at + effective_lowband..] else []) else []), lm, &(if last != 0 then [] else (norm_2[norm_at + m * OpusModes.e_bands[e_bands_at + i] - norm_offset..] else [])), 32767, &lowband_scratch, wrap(x_cm | y_cm))
+      }
+      y_cm = x_cm
+    }
+    collapse_masks[i * c + 0] = wrap(x_cm) else { return }
+    collapse_masks[i * c + c - 1] = wrap(y_cm) else { return }
+    balance = wrap(balance + (pulses[i] + tell)) else 0
+    // Update the folding position only as long as we have 1 bit/sample depth.
+    update_lowband = if b__2 > n << OpusSizes.bitres then 1 else 0
+    // We only need to avoid noise on a split for the first band. After that, we
+    // have folding.
+    ctx.avoid_split_noise = 0
+  }
+  seed[0] = ctx.seed else { return }
+  ec = ctx.ec
+}

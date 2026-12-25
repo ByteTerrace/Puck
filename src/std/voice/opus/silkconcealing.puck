@@ -1,0 +1,430 @@
+/// See the reference.
+module SilkConcealing
+
+
+const harm_att_q15: [i16] = [32440, 31130]
+
+const plc_rand_attenuate_v_q15: [i16] = [31130, 26214]
+
+const plc_rand_attenuate_uv_q15: [i16] = [32440, 29491]
+
+/// I  Run-time architecture
+export positional fn plc_reset(ps_dec: &SilkStates.DecoderState) {
+  ps_dec.s_plc.pitch_l_q8 = wrap(ps_dec.frame_length << 7)
+  ps_dec.s_plc.prev_gain_q16[0] = 65536        // 65536 is 1 in Q16
+  ps_dec.s_plc.prev_gain_q16[1] = 65536        // 65536 is 1 in Q16
+  ps_dec.s_plc.subfr_length = 20
+  ps_dec.s_plc.nb_subfr = 2
+}
+
+/// See `silk_PLC` of the reference.
+export positional fn plc(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkStates.DecoderControl, frame: &[i16], lost: i32) {
+  // PLC control function
+  if ps_dec.fs_k_hz != ps_dec.s_plc.fs_k_hz {
+    plc_reset(&ps_dec)
+    ps_dec.s_plc.fs_k_hz = ps_dec.fs_k_hz
+  }
+  if lost != 0 {
+    // Generate Signal
+    plc_conceal(&ps_dec, &ps_dec_ctrl, &frame)
+    wrap(ps_dec.loss_cnt += 1)
+  } else {
+    // Update state
+    plc_update(&ps_dec, &ps_dec_ctrl)
+  }
+}
+
+// Update state of PLC
+positional fn plc_update(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkStates.DecoderControl) {
+  let ps_plc = &ps_dec.s_plc
+  // Update parameters used in case of packet loss
+  ps_dec.prev_signal_type = ps_dec.indices.signal_type
+  var ltp_gain_q14: i32 = 0
+  if ps_dec.indices.signal_type == OpusSizes.type_voiced {
+    var j: i32
+    // Find the parameters for the last subframe which contains a pitch pulse
+    j = 0
+    while true bound 65536 else { return } {
+      let goes_1 = (j * ps_dec.subfr_length < ps_dec_ctrl.pitch_l[ps_dec.nb_subfr - 1]) else false
+      if not goes_1 { break }
+      if j == ps_dec.nb_subfr {
+        break
+      }
+      var temp_ltp_gain_q14: i32 = 0
+      for i in 0..OpusSizes.ltp_order {
+        temp_ltp_gain_q14 = wrap(temp_ltp_gain_q14 + ps_dec_ctrl.ltpcoef_q14[(ps_dec.nb_subfr - 1 - j) * OpusSizes.ltp_order + i]) else 0
+      }
+      if temp_ltp_gain_q14 > ltp_gain_q14 {
+        ltp_gain_q14 = temp_ltp_gain_q14
+        let from_2 = ps_dec_ctrl.ltpcoef_q14[OpusMaths.smulbb(wrap(ps_dec.nb_subfr - 1 - j), OpusSizes.ltp_order)..] else { return }
+        OpusMaths.copy(&ps_plc.ltpcoef_q14, from_2, OpusSizes.ltp_order)
+        ps_plc.pitch_l_q8 = wrap(ps_dec_ctrl.pitch_l[ps_dec.nb_subfr - 1 - j] << 8) else 0
+      }
+      wrap(j += 1)
+    }
+    OpusMaths.clear(&ps_plc.ltpcoef_q14, OpusSizes.ltp_order)
+    ps_plc.ltpcoef_q14[2] = wrap(ltp_gain_q14)
+    var tmp: i32
+    // Limit LT coefs
+    if ltp_gain_q14 < OpusSizes.v_pitch_gain_start_min_q14 {
+      tmp = 11744256
+      let scale_q10: i32 = tmp / max(ltp_gain_q14, 1)
+      for i in 0..OpusSizes.ltp_order {
+        ps_plc.ltpcoef_q14[i] = wrap(OpusMaths.smulbb(ps_plc.ltpcoef_q14[i], scale_q10) >> 10)
+      }
+    } else {
+      if ltp_gain_q14 > OpusSizes.v_pitch_gain_start_max_q14 {
+        tmp = 255016960
+        let scale_q14: i32 = tmp / max(ltp_gain_q14, 1)
+        for i in 0..OpusSizes.ltp_order {
+          ps_plc.ltpcoef_q14[i] = wrap(OpusMaths.smulbb(ps_plc.ltpcoef_q14[i], scale_q14) >> 14)
+        }
+      }
+    }
+  } else {
+    ps_plc.pitch_l_q8 = wrap(OpusMaths.smulbb(ps_dec.fs_k_hz, 18) << 8)
+    OpusMaths.clear(&ps_plc.ltpcoef_q14, OpusSizes.ltp_order)
+  }
+  // Save LPC coeficients
+  OpusMaths.copy(&ps_plc.prev_lpc_q12, ps_dec_ctrl.pred_coef_q12[1], ps_dec.lpc_order)
+  ps_plc.prev_ltp_scale_q14 = wrap(ps_dec_ctrl.ltp_scale_q14)
+  // Save last two gains
+  let from_3 = ps_dec_ctrl.gains_q16[ps_dec.nb_subfr - 2..] else { return }
+  OpusMaths.copy(&ps_plc.prev_gain_q16, from_3, 2)
+  ps_plc.subfr_length = ps_dec.subfr_length
+  ps_plc.nb_subfr = ps_dec.nb_subfr
+}
+
+positional fn plc_energy(energy1: &[i32], shift1: &[i32], energy2: &[i32], shift2: &[i32], exc_q14: [i32], prev_gain_q10: [i32], subfr_length: i32, nb_subfr: i32) {
+  let exc_buf = stack([i16; 160])
+  // Find random noise component
+  // Scale previous excitation signal
+  var exc_buf_ptr_at: i32 = 0
+  for k in 0..2 {
+    for i in 0..subfr_length {
+      exc_buf[exc_buf_ptr_at + i] = OpusMaths.sat16(OpusMaths.smulww(exc_q14[i + (k + nb_subfr - 2) * subfr_length], prev_gain_q10[k]) >> 8) else { return }
+    }
+    exc_buf_ptr_at = wrap(exc_buf_ptr_at + subfr_length)
+  }
+  // Find the subframe with lowest energy of the last two and use that as random noise generator
+  SilkMaths.sum_sqr_shift(&energy1, &shift1, exc_buf, subfr_length)
+  let exc_buf_1 = exc_buf[subfr_length..] else { return }
+  SilkMaths.sum_sqr_shift(&energy2, &shift2, exc_buf_1, subfr_length)
+}
+
+positional fn plc_conceal(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkStates.DecoderControl, frame: &[i16]) {
+  let a_q12 = stack([i16; OpusSizes.max_lpc_order])
+  let ps_plc = &ps_dec.s_plc
+  let prev_gain_q10 = stack([i32; 2])
+  let s_ltp_q14 = stack([i32; 640])
+  // Ugly hack that breaks aliasing rules to save stack: put sLTP at the very end of sLTP_Q14.
+  let s_ltp = stack([i16; 320])
+  prev_gain_q10[0] = ps_plc.prev_gain_q16[0] >> 6
+  prev_gain_q10[1] = ps_plc.prev_gain_q16[1] >> 6
+  if ps_dec.first_frame_after_reset != 0 {
+    ps_plc.prev_lpc_q12 = 0
+  }
+  let shift1 = stack([i32; 1])
+  let shift2 = stack([i32; 1])
+  let energy1 = stack([i32; 1])
+  let energy2 = stack([i32; 1])
+  plc_energy(&energy1, &shift1, &energy2, &shift2, ps_dec.exc_q14, prev_gain_q10, ps_dec.subfr_length, ps_dec.nb_subfr)
+  var rand_ptr_at: i32
+  if energy1[0] >> (shift2[0] & 31) < energy2[0] >> (shift1[0] & 31) {
+    // First sub-frame has lowest energy
+    rand_ptr_at = max(0, wrap((ps_plc.nb_subfr - 1) * ps_plc.subfr_length - OpusSizes.rand_buf_size))
+  } else {
+    // Second sub-frame has lowest energy
+    rand_ptr_at = max(0, wrap(ps_plc.nb_subfr * ps_plc.subfr_length - OpusSizes.rand_buf_size))
+  }
+  // Set up Gain to random noise component
+  let b_q14_at: i32 = 0
+  var rand_scale_q14: i16 = ps_plc.rand_scale_q14
+  // Set up attenuation gains
+  let harm_gain_q15: i32 = harm_att_q15[min(1, ps_dec.loss_cnt)] else 0
+  var rand_gain_q15: i32
+  if ps_dec.prev_signal_type == OpusSizes.type_voiced {
+    rand_gain_q15 = plc_rand_attenuate_v_q15[min(1, ps_dec.loss_cnt)] else 0
+  } else {
+    rand_gain_q15 = plc_rand_attenuate_uv_q15[min(1, ps_dec.loss_cnt)] else 0
+  }
+  // LPC concealment. Apply BWE to previous LPC
+  SilkMaths.bwexpander(&ps_plc.prev_lpc_q12, ps_dec.lpc_order, 64881)        // 64881 is 0.99 in Q16
+  // Preload LPC coeficients to array on stack. Gives small performance gain
+  OpusMaths.copy(&a_q12, ps_plc.prev_lpc_q12, ps_dec.lpc_order)
+  // First Lost frame
+  if ps_dec.loss_cnt == 0 {
+    rand_scale_q14 = 16384
+    // Reduce random noise Gain for voiced frames
+    if ps_dec.prev_signal_type == OpusSizes.type_voiced {
+      for i in 0..OpusSizes.ltp_order {
+        rand_scale_q14 = wrap(i32(rand_scale_q14) - ps_plc.ltpcoef_q14[b_q14_at + i])
+      }
+      // 0.2
+      rand_scale_q14 = max(3277, rand_scale_q14)
+      rand_scale_q14 = wrap(OpusMaths.smulbb(rand_scale_q14, ps_plc.prev_ltp_scale_q14) >> 14)
+    } else {
+      // Reduce random noise for unvoiced frames with high LPC gain
+      let inv_gain_q30_2: i32 = SilkPredictors.lpc_inverse_pred_gain(ps_plc.prev_lpc_q12, ps_dec.lpc_order)
+      var down_scale_q30: i32 = min(134217728, inv_gain_q30_2)
+      down_scale_q30 = max(4194304, down_scale_q30)
+      down_scale_q30 = wrap(down_scale_q30 << OpusSizes.log2_inv_lpc_gain_high_thres)
+      rand_gain_q15 = OpusMaths.smulwb(down_scale_q30, rand_gain_q15) >> 14
+    }
+  }
+  var rand_seed: i32
+  rand_seed = ps_plc.rand_seed
+  var lag: i32 = OpusMaths.rshift_round(ps_plc.pitch_l_q8, 8)
+  var s_ltp_buf_idx: i32 = ps_dec.ltp_mem_length
+  // Rewhiten LTP state
+  var idx: i32 = wrap(ps_dec.ltp_mem_length - lag - ps_dec.lpc_order - 2)
+  let s_ltp_1 = &s_ltp[idx..] else { return }
+  let out_buf_2 = ps_dec.out_buf[idx..] else { return }
+  SilkPredictors.lpc_analysis_filter(&s_ltp_1, out_buf_2, a_q12, wrap(ps_dec.ltp_mem_length - idx), ps_dec.lpc_order)
+  // Scale LTP state
+  var inv_gain_q30: i32 = OpusMaths.inverse32_var_q(ps_plc.prev_gain_q16[1], 46)
+  inv_gain_q30 = min(inv_gain_q30, 1073741823)
+  for i in wrap(idx + ps_dec.lpc_order)..ps_dec.ltp_mem_length {
+    s_ltp_q14[i] = OpusMaths.smulwb(inv_gain_q30, s_ltp[i]) else { return }
+  }
+  // LTP synthesis filtering
+  for k in 0..ps_dec.nb_subfr {
+    // Set up pointer
+    var pred_lag_ptr_at: i32 = wrap(s_ltp_buf_idx - lag + 2)
+    for i in 0..ps_dec.subfr_length {
+      // Unrolled loop
+      // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
+      var ltp_pred_q12: i32 = 2
+      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at], ps_plc.ltpcoef_q14[b_q14_at]) else 0
+      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 1], ps_plc.ltpcoef_q14[b_q14_at + 1]) else 0
+      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 2], ps_plc.ltpcoef_q14[b_q14_at + 2]) else 0
+      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 3], ps_plc.ltpcoef_q14[b_q14_at + 3]) else 0
+      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 4], ps_plc.ltpcoef_q14[b_q14_at + 4]) else 0
+      wrap(pred_lag_ptr_at += 1)
+      // Generate LPC excitation
+      rand_seed = wrap(907633515 + rand_seed * 196314165)
+      idx = (rand_seed >> 25) & OpusSizes.rand_buf_mask
+      s_ltp_q14[s_ltp_buf_idx] = wrap(OpusMaths.smlawb(ltp_pred_q12, ps_dec.exc_q14[rand_ptr_at + idx], rand_scale_q14) << 2) else { return }
+      wrap(s_ltp_buf_idx += 1)
+    }
+    // Gradually reduce LTP gain
+    for j in 0..OpusSizes.ltp_order {
+      ps_plc.ltpcoef_q14[b_q14_at + j] = wrap(OpusMaths.smulbb(harm_gain_q15, ps_plc.ltpcoef_q14[b_q14_at + j]) >> 15)
+    }
+    // Gradually reduce excitation gain
+    rand_scale_q14 = wrap(OpusMaths.smulbb(rand_scale_q14, rand_gain_q15) >> 15)
+    // Slowly increase pitch lag
+    ps_plc.pitch_l_q8 = OpusMaths.smlawb(ps_plc.pitch_l_q8, ps_plc.pitch_l_q8, OpusSizes.pitch_drift_fac_q16)
+    ps_plc.pitch_l_q8 = min(ps_plc.pitch_l_q8, wrap(OpusMaths.smulbb(OpusSizes.max_pitch_lag_ms, ps_dec.fs_k_hz) << 8))
+    lag = OpusMaths.rshift_round(ps_plc.pitch_l_q8, 8)
+  }
+  // LPC synthesis filtering
+  let s_lpc_q14_ptr_at: i32 = wrap(ps_dec.ltp_mem_length - OpusSizes.max_lpc_order)
+  // Copy LPC state
+  let to_3 = &s_ltp_q14[s_lpc_q14_ptr_at..] else { return }
+  OpusMaths.copy(&to_3, ps_dec.s_lpc_q14_buf, OpusSizes.max_lpc_order)
+  // check that unrolling works
+  for i in 0..ps_dec.frame_length {
+    // partly unrolled
+    // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
+    var lpc_pred_q10: i32 = ps_dec.lpc_order >> 1
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 1)], a_q12[0]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 2)], a_q12[1]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 3)], a_q12[2]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 4)], a_q12[3]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 5)], a_q12[4]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 6)], a_q12[5]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 7)], a_q12[6]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 8)], a_q12[7]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 9)], a_q12[8]) else 0
+    lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 10)], a_q12[9]) else 0
+    for j in 10..ps_dec.lpc_order {
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - j - 1)], a_q12[j]) else 0
+    }
+    // Add prediction to LPC excitation
+    s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i)] = OpusMaths.add_sat32(s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i)], OpusMaths.lshift_sat32(lpc_pred_q10, 4)) else { return }
+    // Scale with Gain
+    frame[i] = OpusMaths.sat16(OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i)], prev_gain_q10[1]), 8))) else { return }
+  }
+  // We *should* be able to copy only from psDec->frame_length-MAX_LPC_ORDER, i.e. the last MAX_LPC_ORDER samples.
+  // Save LPC state
+  let from_4 = s_ltp_q14[s_lpc_q14_ptr_at + ps_dec.frame_length..] else { return }
+  OpusMaths.copy(&ps_dec.s_lpc_q14_buf, from_4, OpusSizes.max_lpc_order)
+  // Update states
+  ps_plc.rand_seed = rand_seed
+  ps_plc.rand_scale_q14 = rand_scale_q14
+  for i in 0..OpusSizes.max_nb_subfr {
+    ps_dec_ctrl.pitch_l[i] = lag
+  }
+}
+
+/// Glues concealed frames with new good received frames
+export positional fn plc_glue_frames(ps_dec: &SilkStates.DecoderState, frame: &[i16], length_: i32) {
+  let ps_plc = &ps_dec.s_plc
+  if ps_dec.loss_cnt != 0 {
+    // Calculate energy in concealed residual
+    let own_1 = stack([ps_plc.conc_energy])
+    let own_2 = stack([ps_plc.conc_energy_shift])
+    SilkMaths.sum_sqr_shift(&own_1, &own_2, frame, length_)
+    ps_plc.conc_energy = own_1[0]
+    ps_plc.conc_energy_shift = own_2[0]
+    ps_plc.last_frame_lost = 1
+  } else {
+    if ps_dec.s_plc.last_frame_lost != 0 {
+      let energy_shift = stack([i32; 1])
+      let energy = stack([i32; 1])
+      // Calculate residual in decoded signal if last frame was lost
+      SilkMaths.sum_sqr_shift(&energy, &energy_shift, frame, length_)
+      // Normalize energies
+      if energy_shift[0] > ps_plc.conc_energy_shift {
+        ps_plc.conc_energy = ps_plc.conc_energy >> (wrap(energy_shift[0] - ps_plc.conc_energy_shift) & 31)
+      } else {
+        if energy_shift[0] < ps_plc.conc_energy_shift {
+          energy[0] = energy[0] >> (wrap(ps_plc.conc_energy_shift - energy_shift[0]) & 31)
+        }
+      }
+      // Fade in the energy difference
+      if energy[0] > ps_plc.conc_energy {
+        var lz: i32 = OpusMaths.clz32(ps_plc.conc_energy)
+        lz = wrap(lz - 1)
+        ps_plc.conc_energy = wrap(ps_plc.conc_energy << (lz & 31))
+        energy[0] = energy[0] >> max(wrap(24 - lz), 0)
+        let frac_q24: i32 = ps_plc.conc_energy / max(energy[0], 1)
+        var gain_q16: i32 = wrap(OpusMaths.sqrt_approx(frac_q24) << 4)
+        var slope_q16: i32 = wrap(65536 - gain_q16) / length_ else 0
+        // Make slope 4x steeper to avoid missing onsets after DTX
+        slope_q16 = wrap(slope_q16 << 2)
+        for i in 0..length_ {
+          frame[i] = wrap(OpusMaths.smulwb(gain_q16, frame[i])) else { return }
+          gain_q16 = wrap(gain_q16 + slope_q16)
+          if gain_q16 > 65536 {
+            break
+          }
+        }
+      }
+    }
+    ps_plc.last_frame_lost = 0
+  }
+}
+
+// Generates excitation for CNG LPC synthesis
+positional fn cng_exc(exc_q14: &[i32], exc_buf_q14: &[i32], length_: i32, rand_seed: &[i32]) {
+  var exc_mask: i32 = OpusSizes.cng_buf_mask_max
+  while exc_mask > length_ bound 65536 else { return } {
+    exc_mask = exc_mask >> 1
+  }
+  var seed: i32 = rand_seed[0] else 0
+  for i in 0..length_ {
+    seed = wrap(907633515 + seed * 196314165)
+    let idx: i32 = (seed >> 24) & exc_mask
+    exc_q14[i] = exc_buf_q14[idx] else { return }
+  }
+  rand_seed[0] = seed else { return }
+}
+
+/// See `silk_CNG_Reset` of the reference.
+export positional fn cng_reset(ps_dec: &SilkStates.DecoderState) {
+  let nlsf_step_q15: i32 = i32(32767) / wrap(ps_dec.lpc_order + 1) else 0
+  var nlsf_acc_q15: i32 = 0
+  for i in 0..ps_dec.lpc_order {
+    nlsf_acc_q15 = wrap(nlsf_acc_q15 + nlsf_step_q15)
+    ps_dec.s_cng.cng_smth_nlsf_q15[i] = wrap(nlsf_acc_q15) else { return }
+  }
+  ps_dec.s_cng.cng_smth_gain_q16 = 0
+  ps_dec.s_cng.rand_seed = 3176576
+}
+
+/// Updates CNG estimate, and applies the CNG when packet was lost
+export positional fn cng(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkStates.DecoderControl, frame: &[i16], length_: i32) {
+  let a_q12 = stack([i16; OpusSizes.max_lpc_order])
+  let ps_cng = &ps_dec.s_cng
+  if ps_dec.fs_k_hz != ps_cng.fs_k_hz {
+    // Reset state
+    cng_reset(&ps_dec)
+    ps_cng.fs_k_hz = ps_dec.fs_k_hz
+  }
+  if ps_dec.loss_cnt == 0 and ps_dec.prev_signal_type == OpusSizes.type_no_voice_activity {
+    // Update CNG parameters
+    // Smoothing of LSF's
+    for i in 0..ps_dec.lpc_order {
+      ps_cng.cng_smth_nlsf_q15[i] = wrap(ps_cng.cng_smth_nlsf_q15[i] + OpusMaths.smulwb(wrap(i32(ps_dec.prev_nlsf_q15[i]) - i32(ps_cng.cng_smth_nlsf_q15[i])), OpusSizes.cng_nlsf_smth_q16)) else { return }
+    }
+    // Find the subframe with the highest gain
+    var max_gain_q16: i32 = 0
+    var subfr: i32 = 0
+    for i in 0..ps_dec.nb_subfr {
+      let is_1 = (ps_dec_ctrl.gains_q16[i] > max_gain_q16) else false
+      if is_1 {
+        max_gain_q16 = ps_dec_ctrl.gains_q16[i] else 0
+        subfr = i
+      }
+    }
+    // Update CNG excitation buffer with excitation from this subframe
+    OpusMaths.move_within(&ps_cng.cng_exc_buf_q14, ps_dec.subfr_length, 0, wrap((ps_dec.nb_subfr - 1) * ps_dec.subfr_length))
+    let from_2 = ps_dec.exc_q14[subfr * ps_dec.subfr_length..] else { return }
+    OpusMaths.copy(&ps_cng.cng_exc_buf_q14, from_2, ps_dec.subfr_length)
+    // Smooth gains
+    for i in 0..ps_dec.nb_subfr {
+      ps_cng.cng_smth_gain_q16 = wrap(ps_cng.cng_smth_gain_q16 + OpusMaths.smulwb(wrap(ps_dec_ctrl.gains_q16[i] - ps_cng.cng_smth_gain_q16), OpusSizes.cng_gain_smth_q16)) else 0
+      // If the smoothed gain is 3 dB greater than this subframe's gain, use this subframe's gain to adapt faster.
+      let is_3 = (OpusMaths.smulww(ps_cng.cng_smth_gain_q16, OpusSizes.cng_gain_smth_threshold_q16) > ps_dec_ctrl.gains_q16[i]) else false
+      if is_3 {
+        ps_cng.cng_smth_gain_q16 = ps_dec_ctrl.gains_q16[i] else 0
+      }
+    }
+  }
+  // Add CNG when packet is lost or during DTX
+  if ps_dec.loss_cnt != 0 {
+    let cng_sig_q14 = stack([i32; 336])
+    // Generate CNG excitation
+    var gain_q16: i32 = OpusMaths.smulww(ps_dec.s_plc.rand_scale_q14, ps_dec.s_plc.prev_gain_q16[1])
+    if gain_q16 >= 2097152 or ps_cng.cng_smth_gain_q16 > 8388608 {
+      gain_q16 = OpusMaths.smultt(gain_q16, gain_q16)
+      gain_q16 = wrap(OpusMaths.smultt(ps_cng.cng_smth_gain_q16, ps_cng.cng_smth_gain_q16) - (gain_q16 << 5))
+      gain_q16 = wrap(OpusMaths.sqrt_approx(gain_q16) << 16)
+    } else {
+      gain_q16 = OpusMaths.smulww(gain_q16, gain_q16)
+      gain_q16 = wrap(OpusMaths.smulww(ps_cng.cng_smth_gain_q16, ps_cng.cng_smth_gain_q16) - (gain_q16 << 5))
+      gain_q16 = wrap(OpusMaths.sqrt_approx(gain_q16) << 8)
+    }
+    let gain_q10: i32 = gain_q16 >> 6
+    let own_5 = stack([ps_cng.rand_seed])
+    let cng_sig_q14_4 = &cng_sig_q14[OpusSizes.max_lpc_order..]
+    cng_exc(&cng_sig_q14_4, &ps_cng.cng_exc_buf_q14, length_, &own_5)
+    ps_cng.rand_seed = own_5[0]
+    // Convert CNG NLSF to filter representation
+    SilkPredictors.nlsf2a(&a_q12, ps_cng.cng_smth_nlsf_q15, ps_dec.lpc_order)
+    // Generate CNG signal, by synthesis filtering
+    OpusMaths.copy(&cng_sig_q14, ps_cng.cng_synth_state, OpusSizes.max_lpc_order)
+    for i in 0..length_ {
+      // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
+      var lpc_pred_q10: i32 = ps_dec.lpc_order >> 1
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 1], a_q12[0]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 2], a_q12[1]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 3], a_q12[2]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 4], a_q12[3]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 5], a_q12[4]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 6], a_q12[5]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 7], a_q12[6]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 8], a_q12[7]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 9], a_q12[8]) else 0
+      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 10], a_q12[9]) else 0
+      if ps_dec.lpc_order == 16 {
+        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 11], a_q12[10]) else 0
+        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 12], a_q12[11]) else 0
+        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 13], a_q12[12]) else 0
+        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 14], a_q12[13]) else 0
+        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 15], a_q12[14]) else 0
+        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 16], a_q12[15]) else 0
+      }
+      // Update states
+      cng_sig_q14[OpusSizes.max_lpc_order + i] = OpusMaths.add_sat32(cng_sig_q14[OpusSizes.max_lpc_order + i], OpusMaths.lshift_sat32(lpc_pred_q10, 4)) else { return }
+      // Scale with Gain and add to input signal
+      frame[i] = OpusMaths.sat16(wrap(i32(frame[i]) + OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(cng_sig_q14[OpusSizes.max_lpc_order + i], gain_q10), 8)))) else { return }
+    }
+    let from_6 = cng_sig_q14[length_..] else { return }
+    OpusMaths.copy(&ps_cng.cng_synth_state, from_6, OpusSizes.max_lpc_order)
+  } else {
+    OpusMaths.clear(&ps_cng.cng_synth_state, ps_dec.lpc_order)
+  }
+}

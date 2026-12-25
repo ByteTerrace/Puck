@@ -1,0 +1,134 @@
+/// See the reference.
+module OpusLaplace
+
+
+// The minimum number of guaranteed representable energy deltas (in one
+// direction).
+// When called, decay is positive and at most 11456.
+positional fn ec_laplace_get_freq1(fs0: u32, decay: i32) -> u32 {
+  let ft: u32 = wrap(32736 - fs0)
+  return wrap(ft * wrap(u32(wrap(i32(16384 - decay))))) >> 15
+}
+
+/// See `ec_laplace_encode` of the reference.
+export positional fn ec_laplace_encode(enc: &OpusCoder.Coder, value: &[i32], given_fs: u32, decay: i32) {
+  var fs = given_fs
+  var val: i32 = value[0] else 0
+  var fl: u32 = 0
+  if val != 0 {
+    let s_: i32 = wrap(-(if val < 0 then i32(1) else 0))
+    val = wrap(val + s_) ^ s_
+    fl = fs
+    fs = ec_laplace_get_freq1(fs, decay)
+    var i: i32
+    // Search the decaying part of the PDF.
+    i = 1
+    while fs > 0 and i < val bound 65536 else { return } {
+      fs = wrap(fs * 2)
+      fl = wrap(fl + (fs + 2))
+      fs = wrap(fs * wrap(u32(decay))) >> 15
+      wrap(i += 1)
+    }
+    // Everything beyond that has probability LAPLACE_MINP.
+    if fs == 0 {
+      var ndi_max: i32 = wrap(wrap(32768 - fl + OpusSizes.laplace_minp - 1) >> OpusSizes.laplace_log_minp)
+      ndi_max = wrap(ndi_max - s_) >> 1
+      let di: i32 = min(wrap(val - i), wrap(ndi_max - 1))
+      fl = wrap(fl + wrap(u32((2 * di + 1 + s_) * OpusSizes.laplace_minp)))
+      fs = min(OpusSizes.laplace_minp, wrap(32768 - fl))
+      value[0] = wrap(i + di + s_) ^ s_ else { return }
+    } else {
+      fs = wrap(fs + OpusSizes.laplace_minp)
+      fl = wrap(fl + (fs & wrap(u32(~s_))))
+    }
+  }
+  OpusCoder.ec_encode_bin(&enc, fl, wrap(fl + fs), 15)
+}
+
+/// See `ec_laplace_decode` of the reference.
+export positional fn ec_laplace_decode(dec: &OpusCoder.Coder, given_fs: u32, decay: i32) -> i32 {
+  var fs = given_fs
+  var val: i32 = 0
+  let fm: u32 = OpusCoder.ec_decode_bin(&dec, 15)
+  var fl: u32 = 0
+  if fm >= fs {
+    wrap(val += 1)
+    fl = fs
+    fs = wrap(ec_laplace_get_freq1(fs, decay) + OpusSizes.laplace_minp)
+    // Search the decaying part of the PDF.
+    while fs > OpusSizes.laplace_minp and fm >= fl + 2 * fs bound 65536 else { return 0 } {
+      fs = wrap(fs * 2)
+      fl = wrap(fl + fs)
+      fs = wrap((fs - 2) * wrap(u32(decay))) >> 15
+      fs = wrap(fs + OpusSizes.laplace_minp)
+      wrap(val += 1)
+    }
+    // Everything beyond that has probability LAPLACE_MINP.
+    if fs <= OpusSizes.laplace_minp {
+      let di: i32 = wrap(wrap(fm - fl) >> 1)
+      val = wrap(val + di)
+      fl = wrap(fl + wrap(u32(2 * di * OpusSizes.laplace_minp)))
+    }
+    if fm < fl + fs {
+      val = wrap(-val)
+    } else {
+      fl = wrap(fl + fs)
+    }
+  }
+  OpusCoder.ec_dec_update(&dec, fl, min(wrap(fl + fs), 32768), 32768)
+  return val
+}
+
+positional fn ec_laplace_encode_p0(enc: &OpusCoder.Coder, given_value: i32, p0: u16, decay: u16) {
+  var value = given_value
+  let sign_icdf = stack([u16; 3])
+  sign_icdf[0] = wrap(32768 - i32(p0))
+  sign_icdf[1] = wrap(sign_icdf[0] / 2)
+  sign_icdf[2] = 0
+  let s_: i32 = if value == 0 then 0 else (if value > 0 then 1 else 2)
+  OpusCoder.ec_enc_icdf16(&enc, s_, sign_icdf, 15)
+  value = wrap(abs(value))
+  if value != 0 {
+    let icdf = stack([u16; 8])
+    icdf[0] = max(7, decay)
+    for i in 1..7 {
+      icdf[i] = wrap(max(wrap(7 - i), wrap(icdf[i - 1] * i32(decay)) >> 15))
+    }
+    icdf[7] = 0
+    wrap(value -= 1)
+    while true bound 65536 else { return } {
+      OpusCoder.ec_enc_icdf16(&enc, min(value, 7), icdf, 15)
+      value = wrap(value - 7)
+      if value < 0 { break }
+    }
+  }
+}
+
+positional fn ec_laplace_decode_p0(dec: &OpusCoder.Coder, p0: u16, decay: u16) -> i32 {
+  let sign_icdf = stack([u16; 3])
+  sign_icdf[0] = wrap(32768 - i32(p0))
+  sign_icdf[1] = wrap(sign_icdf[0] / 2)
+  sign_icdf[2] = 0
+  var s_: i32 = OpusCoder.ec_dec_icdf16(&dec, sign_icdf, 15)
+  if s_ == 2 {
+    s_ = -1
+  }
+  if s_ != 0 {
+    let icdf = stack([u16; 8])
+    icdf[0] = max(7, decay)
+    for i in 1..7 {
+      icdf[i] = wrap(max(wrap(7 - i), wrap(icdf[i - 1] * i32(decay)) >> 15))
+    }
+    icdf[7] = 0
+    var value: i32 = 1
+    var v: i32
+    while true bound 65536 else { return 0 } {
+      v = OpusCoder.ec_dec_icdf16(&dec, icdf, 15)
+      value = wrap(value + v)
+      if v != 7 { break }
+    }
+    return wrap(s_ * value)
+  } else {
+    return 0
+  }
+}

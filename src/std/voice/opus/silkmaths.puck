@@ -1,0 +1,395 @@
+/// See the reference.
+module SilkMaths
+
+
+/// See `silk_CLZ_FRAC` of the reference.
+export positional fn clz_frac(in_: i32, lz: &[i32], frac_q7: &[i32]) {
+  let lzeros: i32 = OpusMaths.clz32(in_)
+  lz[0] = lzeros else { return }
+  frac_q7[0] = OpusMaths.ror32(in_, wrap(24 - lzeros)) & 127 else { return }
+}
+
+/// See `silk_lin2log` of the reference.
+export positional fn lin2log(in_lin: i32) -> i32 {
+  let lz = stack([i32; 1])
+  let frac_q7 = stack([i32; 1])
+  clz_frac(in_lin, &lz, &frac_q7)
+  // Piece-wise parabolic approximation
+  return wrap(OpusMaths.smlawb(frac_q7[0], wrap(frac_q7[0] * (128 - frac_q7[0])), 179) + (wrap(31 - lz[0]) << 7))
+}
+
+/// Approximation of 2^() (very close inverse of `silk_lin2log`())
+/// Convert input to a linear scale
+export positional fn log2lin(in_log_q7: i32) -> i32 {
+  if in_log_q7 < 0 {
+    return 0
+  } else {
+    if in_log_q7 >= 3967 {
+      return 2147483647
+    }
+  }
+  var out: i32 = wrap(i32(1) << (in_log_q7 >> 7))
+  let frac_q7: i32 = in_log_q7 & 127
+  if in_log_q7 < 2048 {
+    // Piece-wise parabolic approximation
+    out = wrap(out + (wrap(out * OpusMaths.smlawb(frac_q7, OpusMaths.smulbb(frac_q7, wrap(128 - frac_q7)), -174)) >> 7))
+  } else {
+    // Piece-wise parabolic approximation
+    out = wrap(out + (out >> 7) * OpusMaths.smlawb(frac_q7, OpusMaths.smulbb(frac_q7, wrap(128 - frac_q7)), -174))
+  }
+  return out
+}
+
+const sigm_lut_slope_q10: [i32] = [237, 153, 73, 30, 12, 7]
+
+const sigm_lut_pos_q15: [i32] = [16384, 23955, 28861, 31213, 32178, 32548]
+
+const sigm_lut_neg_q15: [i32] = [16384, 8812, 3906, 1554, 589, 219]
+
+/// See `silk_sigm_Q15` of the reference.
+export positional fn sigm_q15(given_in_q5: i32) -> i32 {
+  var in_q5 = given_in_q5
+  var ind: i32
+  if in_q5 < 0 {
+    // Negative input
+    in_q5 = wrap(-in_q5)
+    if in_q5 >= 192 {
+      // Clip
+      return 0
+    } else {
+      // Linear interpolation of look up table
+      ind = in_q5 >> 5
+      return wrap(sigm_lut_neg_q15[ind] - OpusMaths.smulbb(sigm_lut_slope_q10[ind], in_q5 & 31)) else 0
+    }
+  } else {
+    // Positive input
+    if in_q5 >= 192 {
+      // clip
+      return 32767
+    } else {
+      // Linear interpolation of look up table
+      ind = in_q5 >> 5
+      return wrap(sigm_lut_pos_q15[ind] + OpusMaths.smulbb(sigm_lut_slope_q10[ind], in_q5 & 31))
+    }
+  }
+}
+
+/// Compute number of bits to right shift the sum of squares of a vector
+/// of int16s to make it fit in an int32
+export positional fn sum_sqr_shift(energy: &[i32], shift: &[i32], x: [i16], len: i32) {
+  // Do a first run with the maximum shift we could have.
+  var shft: i32 = wrap(31 - OpusMaths.clz32(len))
+  // Let's be conservative with rounding and start with nrg=len.
+  var nrg: i32 = len
+  var i: i32
+  var nrg_tmp: u32
+  i = 0
+  while i < len - 1 bound 65536 else { return } {
+    nrg_tmp = wrap(OpusMaths.smulbb(x[i], x[i])) else 0
+    nrg_tmp = wrap(OpusMaths.smlabb(wrap(nrg_tmp), x[i + 1], x[i + 1])) else 0
+    nrg = wrap(wrap(u32(nrg)) + (nrg_tmp >> (shft & 31)))
+    i = wrap(i + 2)
+  }
+  if i < len {
+    // One sample left to process
+    nrg_tmp = wrap(OpusMaths.smulbb(x[i], x[i])) else 0
+    nrg = wrap(wrap(u32(nrg)) + (nrg_tmp >> (shft & 31)))
+  }
+  // Make sure the result will fit in a 32-bit signed integer with two bits
+  // of headroom.
+  shft = max(0, wrap(shft + 3 - OpusMaths.clz32(nrg)))
+  nrg = 0
+  i = 0
+  while i < len - 1 bound 65536 else { return } {
+    nrg_tmp = wrap(OpusMaths.smulbb(x[i], x[i])) else 0
+    nrg_tmp = wrap(OpusMaths.smlabb(wrap(nrg_tmp), x[i + 1], x[i + 1])) else 0
+    nrg = wrap(wrap(u32(nrg)) + (nrg_tmp >> (shft & 31)))
+    i = wrap(i + 2)
+  }
+  if i < len {
+    // One sample left to process
+    nrg_tmp = wrap(OpusMaths.smulbb(x[i], x[i])) else 0
+    nrg = wrap(wrap(u32(nrg)) + (nrg_tmp >> (shft & 31)))
+  }
+  // Output arguments
+  shift[0] = shft else { return }
+  energy[0] = nrg else { return }
+}
+
+/// See `silk_inner_prod_aligned_scale` of the reference.
+export positional fn inner_prod_aligned_scale(in_vec1: [i16], in_vec2: [i16], scale: i32, len: i32) -> i32 {
+  var sum_: i32 = 0
+  for i in 0..len {
+    sum_ = wrap(sum_ + (OpusMaths.smulbb(in_vec1[i], in_vec2[i]) >> (scale & 31))) else 0
+  }
+  return sum_
+}
+
+/// Shell short:    https://en.wikipedia.org/wiki/`Shell_sort`
+export positional fn insertion_sort_increasing(a_: &[i32], idx: &[i32], l: i32, k: i32) {
+  // Safety checks
+  // Write start indices in index vector
+  for i in 0..k {
+    idx[i] = i else { return }
+  }
+  var value: i32
+  var j: i32
+  // Sort vector elements by value, increasing order
+  for i in 1..k {
+    value = a_[i] else 0
+    j = wrap(i - 1)
+    while j >= 0 and ((value < a_[j]) else false) bound 65536 else { return } {
+      // Shift value
+      a_[j + 1] = a_[j] else { return }
+      // Shift index
+      idx[j + 1] = idx[j] else { return }
+      wrap(j -= 1)
+    }
+    // Write value
+    a_[j + 1] = value else { return }
+    // Write index
+    idx[j + 1] = i else { return }
+  }
+  // If less than L values are asked for, check the remaining values,
+  // but only spend CPU to ensure that the K first values are correct
+  for i in k..l {
+    value = a_[i] else 0
+    let is_1 = (value < a_[k - 1]) else false
+    if is_1 {
+      j = wrap(k - 2)
+      while j >= 0 and ((value < a_[j]) else false) bound 65536 else { return } {
+        // Shift value
+        a_[j + 1] = a_[j] else { return }
+        // Shift index
+        idx[j + 1] = idx[j] else { return }
+        wrap(j -= 1)
+      }
+      // Write value
+      a_[j + 1] = value else { return }
+      // Write index
+      idx[j + 1] = i else { return }
+    }
+  }
+}
+
+/// This function is only used by the fixed-point build
+export positional fn insertion_sort_decreasing_int16(a_: &[i16], idx: &[i32], l: i32, k: i32) {
+  // Safety checks
+  // Write start indices in index vector
+  for i in 0..k {
+    idx[i] = i else { return }
+  }
+  var j: i32
+  var value: i32
+  // Sort vector elements by value, decreasing order
+  for i in 1..k {
+    value = a_[i] else 0
+    j = wrap(i - 1)
+    while j >= 0 and ((value > a_[j]) else false) bound 65536 else { return } {
+      // Shift value
+      a_[j + 1] = a_[j] else { return }
+      // Shift index
+      idx[j + 1] = idx[j] else { return }
+      wrap(j -= 1)
+    }
+    // Write value
+    a_[j + 1] = wrap(value) else { return }
+    // Write index
+    idx[j + 1] = i else { return }
+  }
+  // If less than L values are asked for, check the remaining values,
+  // but only spend CPU to ensure that the K first values are correct
+  for i in k..l {
+    value = a_[i] else 0
+    let is_1 = (value > a_[k - 1]) else false
+    if is_1 {
+      j = wrap(k - 2)
+      while j >= 0 and ((value > a_[j]) else false) bound 65536 else { return } {
+        // Shift value
+        a_[j + 1] = a_[j] else { return }
+        // Shift index
+        idx[j + 1] = idx[j] else { return }
+        wrap(j -= 1)
+      }
+      // Write value
+      a_[j + 1] = wrap(value) else { return }
+      // Write index
+      idx[j + 1] = i else { return }
+    }
+  }
+}
+
+/// See `silk_insertion_sort_increasing_all_values_int16` of the reference.
+export positional fn insertion_sort_increasing_all_values_int16(a_: &[i16], l: i32) {
+  // Safety checks
+  // Sort vector elements by value, increasing order
+  for i in 1..l {
+    let value: i32 = a_[i] else 0
+    var j: i32
+    j = wrap(i - 1)
+    while j >= 0 and ((value < a_[j]) else false) bound 65536 else { return } {
+      // Shift value
+      a_[j + 1] = a_[j] else { return }
+      wrap(j -= 1)
+    }
+    // Write value
+    a_[j + 1] = wrap(value) else { return }
+  }
+}
+
+/// Chirp (bandwidth expand) LP AR filter
+export positional fn bwexpander(ar: &[i16], d: i32, given_chirp_q16: i32) {
+  var chirp_q16 = given_chirp_q16
+  let chirp_minus_one_q16: i32 = wrap(chirp_q16 - 65536)
+  // NB: Dont use silk_SMULWB, instead of silk_RSHIFT_ROUND( silk_MUL(), 16 ), below.
+  // Bias in silk_SMULWB can lead to unstable filters
+  for i in 0..wrap(d - 1) {
+    ar[i] = wrap(OpusMaths.rshift_round(wrap(chirp_q16 * ar[i]), 16)) else { return }
+    chirp_q16 = wrap(chirp_q16 + OpusMaths.rshift_round(wrap(chirp_q16 * chirp_minus_one_q16), 16))
+  }
+  ar[d - 1] = wrap(OpusMaths.rshift_round(wrap(chirp_q16 * ar[d - 1]), 16)) else { return }
+}
+
+/// Chirp (bandwidth expand) LP AR filter.
+/// This logic is reused in `_celt_lpc`(). Any bug fixes should also be applied there.
+export positional fn bwexpander_32(ar: &[i32], d: i32, given_chirp_q16: i32) {
+  var chirp_q16 = given_chirp_q16
+  let chirp_minus_one_q16: i32 = wrap(chirp_q16 - 65536)
+  for i in 0..wrap(d - 1) {
+    ar[i] = OpusMaths.smulww(chirp_q16, ar[i]) else { return }
+    chirp_q16 = wrap(chirp_q16 + OpusMaths.rshift_round(wrap(chirp_q16 * chirp_minus_one_q16), 16))
+  }
+  ar[d - 1] = OpusMaths.smulww(chirp_q16, ar[d - 1]) else { return }
+}
+
+const a_fb1_20: i16 = 10788
+
+const a_fb1_21: i16 = -24290
+
+/// (`opus_int16`)(20623 << 1)
+/// Split signal into two decimated bands using first-order allpass filters
+export positional fn ana_filt_bank_1(in_: [i16], s_: &[i32], out_l: &[i16], out_h: &[i16], n: i32) {
+  let n2: i32 = n >> 1
+  // Internal variables and state are in Q10 format
+  for k in 0..n2 {
+    // Convert to Q10
+    var in32: i32 = wrap(i32(in_[2 * k]) << 10) else 0
+    // All-pass section for even input sample
+    var y: i32 = wrap(in32 - s_[0]) else 0
+    var x: i32 = OpusMaths.smlawb(y, y, a_fb1_21)
+    let out_1: i32 = wrap(s_[0] + x) else 0
+    s_[0] = wrap(in32 + x) else { return }
+    // Convert to Q10
+    in32 = wrap(i32(in_[2 * k + 1]) << 10) else 0
+    // All-pass section for odd input sample, and add to output of previous section
+    y = wrap(in32 - s_[1]) else 0
+    x = OpusMaths.smulwb(y, a_fb1_20)
+    let out_2: i32 = wrap(s_[1] + x) else 0
+    s_[1] = wrap(in32 + x) else { return }
+    // Add/subtract, convert back to int16 and store to output
+    out_l[k] = OpusMaths.sat16(OpusMaths.rshift_round(wrap(out_2 + out_1), 11)) else { return }
+    out_h[k] = OpusMaths.sat16(OpusMaths.rshift_round(wrap(out_2 - out_1), 11)) else { return }
+  }
+}
+
+/// Second order ARMA filter, alternative implementation
+export positional fn biquad_alt_stride1(in_: [i16], b_q28: [i32], a_q28: [i32], s_: &[i32], out: &[i16], len: i32) {
+  // DIRECT FORM II TRANSPOSED (uses 2 element state vector)
+  // Negate A_Q28 values and split in two parts
+  // lower part
+  let a0_l_q28: i32 = wrap(-a_q28[0]) & 16383 else 0
+  // upper part
+  let a0_u_q28: i32 = wrap(-a_q28[0]) >> 14 else 0
+  // lower part
+  let a1_l_q28: i32 = wrap(-a_q28[1]) & 16383 else 0
+  // upper part
+  let a1_u_q28: i32 = wrap(-a_q28[1]) >> 14 else 0
+  for k in 0..len {
+    // S( 0 ), S( 1 ): Q12
+    let inval: i32 = in_[k] else 0
+    let out32_q14: i32 = wrap(OpusMaths.smlawb(s_[0], b_q28[0], inval) << 2) else 0
+    s_[0] = wrap(s_[1] + OpusMaths.rshift_round(OpusMaths.smulwb(out32_q14, a0_l_q28), 14)) else { return }
+    s_[0] = OpusMaths.smlawb(s_[0], out32_q14, a0_u_q28) else { return }
+    s_[0] = OpusMaths.smlawb(s_[0], b_q28[1], inval) else { return }
+    s_[1] = OpusMaths.rshift_round(OpusMaths.smulwb(out32_q14, a1_l_q28), 14) else { return }
+    s_[1] = OpusMaths.smlawb(s_[1], out32_q14, a1_u_q28) else { return }
+    s_[1] = OpusMaths.smlawb(s_[1], b_q28[2], inval) else { return }
+    // Scale back to Q0 and saturate
+    out[k] = OpusMaths.sat16(wrap(out32_q14 + 16384 - 1) >> 14) else { return }
+  }
+}
+
+/// See `silk_biquad_alt_stride2_c` of the reference.
+export positional fn biquad_alt_stride2(in_: [i16], b_q28: [i32], a_q28: [i32], s_: &[i32], out: &[i16], len: i32) {
+  // DIRECT FORM II TRANSPOSED (uses 2 element state vector)
+  let out32_q14 = stack([i32; 2])
+  // Negate A_Q28 values and split in two parts
+  // lower part
+  let a0_l_q28: i32 = wrap(-a_q28[0]) & 16383 else 0
+  // upper part
+  let a0_u_q28: i32 = wrap(-a_q28[0]) >> 14 else 0
+  // lower part
+  let a1_l_q28: i32 = wrap(-a_q28[1]) & 16383 else 0
+  // upper part
+  let a1_u_q28: i32 = wrap(-a_q28[1]) >> 14 else 0
+  for k in 0..len {
+    // S( 0 ), S( 1 ), S( 2 ), S( 3 ): Q12
+    out32_q14[0] = wrap(OpusMaths.smlawb(s_[0], b_q28[0], in_[2 * k + 0]) << 2) else { return }
+    out32_q14[1] = wrap(OpusMaths.smlawb(s_[2], b_q28[0], in_[2 * k + 1]) << 2) else { return }
+    s_[0] = wrap(s_[1] + OpusMaths.rshift_round(OpusMaths.smulwb(out32_q14[0], a0_l_q28), 14)) else { return }
+    s_[2] = wrap(s_[3] + OpusMaths.rshift_round(OpusMaths.smulwb(out32_q14[1], a0_l_q28), 14)) else { return }
+    s_[0] = OpusMaths.smlawb(s_[0], out32_q14[0], a0_u_q28) else { return }
+    s_[2] = OpusMaths.smlawb(s_[2], out32_q14[1], a0_u_q28) else { return }
+    s_[0] = OpusMaths.smlawb(s_[0], b_q28[1], in_[2 * k + 0]) else { return }
+    s_[2] = OpusMaths.smlawb(s_[2], b_q28[1], in_[2 * k + 1]) else { return }
+    s_[1] = OpusMaths.rshift_round(OpusMaths.smulwb(out32_q14[0], a1_l_q28), 14) else { return }
+    s_[3] = OpusMaths.rshift_round(OpusMaths.smulwb(out32_q14[1], a1_l_q28), 14) else { return }
+    s_[1] = OpusMaths.smlawb(s_[1], out32_q14[0], a1_u_q28) else { return }
+    s_[3] = OpusMaths.smlawb(s_[3], out32_q14[1], a1_u_q28) else { return }
+    s_[1] = OpusMaths.smlawb(s_[1], b_q28[2], in_[2 * k + 0]) else { return }
+    s_[3] = OpusMaths.smlawb(s_[3], b_q28[2], in_[2 * k + 1]) else { return }
+    // Scale back to Q0 and saturate
+    out[2 * k + 0] = OpusMaths.sat16(wrap(out32_q14[0] + 16384 - 1) >> 14) else { return }
+    out[2 * k + 1] = OpusMaths.sat16(wrap(out32_q14[1] + 16384 - 1) >> 14) else { return }
+  }
+}
+
+/// Interpolate two vectors
+export positional fn interpolate(xi: &[i16], x0: [i16], x1: [i16], ifact_q2: i32, d: i32) {
+  for i in 0..d {
+    xi[i] = wrap(x0[i] + (OpusMaths.smulbb(wrap(i32(x1[i]) - x0[i]), ifact_q2) >> 2)) else { return }
+  }
+}
+
+/// Copy and multiply a vector by a constant
+export positional fn scale_copy_vector16(data_out: &[i16], data_in: [i16], gain_q16: i32, data_size: i32) {
+  for i in 0..data_size {
+    let tmp32: i32 = OpusMaths.smulwb(gain_q16, data_in[i]) else 0
+    data_out[i] = wrap(tmp32) else { return }
+  }
+}
+
+// Multiply a vector by a constant
+positional fn scale_vector32_q26_lshift_18(data1: &[i32], gain_q26: i32, data_size: i32) {
+  for i in 0..data_size {
+    // OUTPUT: Q18
+    data1[i] = wrap(wrap(i64(data1[i]) * gain_q26) >> 8) else { return }
+  }
+}
+
+/// Note for ARM asm:
+/// inVec1 and inVec2 should be at least 2 byte aligned.
+/// len should be positive 16bit integer.
+/// only when len>6, memory access can be reduced by half.
+export positional fn inner_prod_aligned(in_vec1: [i16], in_vec2: [i16], len: i32) -> i32 {
+  return OpusPitches.inner_prod(in_vec1, in_vec2, len)
+}
+
+/// See `silk_inner_prod16_c` of the reference.
+export positional fn inner_prod16(in_vec1: [i16], in_vec2: [i16], len: i32) -> i64 {
+  var sum_: i64 = 0
+  for i in 0..len {
+    sum_ = OpusMaths.smlalbb(sum_, in_vec1[i], in_vec2[i]) else 0
+  }
+  return sum_
+}

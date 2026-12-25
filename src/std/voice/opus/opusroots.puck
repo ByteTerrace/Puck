@@ -1,0 +1,227 @@
+/// See the reference.
+module OpusRoots
+
+
+/// 16-bit reciprocal
+export positional fn maxabs16(x: [i16], len: i32) -> i32 {
+  var maxval: i16 = 0
+  var minval: i16 = 0
+  for i in 0..len {
+    maxval = max(maxval, x[i]) else 0
+    minval = min(minval, x[i]) else 0
+  }
+  return max(i32(maxval), wrap(-i32(minval)))
+}
+
+/// See `celt_maxabs32` of the reference.
+export positional fn maxabs32(x: [i32], len: i32) -> i32 {
+  var maxval: i32 = 0
+  var minval: i32 = 0
+  for i in 0..len {
+    maxval = max(maxval, x[i]) else 0
+    minval = min(minval, x[i]) else 0
+  }
+  return max(maxval, wrap(-minval))
+}
+
+const log2_exp_c: [i16] = [-6793, 15746, -5217, 2545, -1401]
+
+/// We subtract an extra 1 in the second iteration to avoid overflow; it also
+/// neatly compensates for truncation error in the rest of the process.
+export positional fn log2(x: i32) -> i16 {
+  if x == 0 {
+    return -32767
+  }
+  let i: i32 = OpusMaths.ilog2(x)
+  let n: i16 = wrap(OpusMaths.vshr32(x, wrap(i - 15)) - 32768 - 16384)
+  let frac: i16 = wrap(log2_exp_c[0] + OpusMaths.mult16_16_q15(n, wrap(i16(log2_exp_c[1] + OpusMaths.mult16_16_q15(n, wrap(i16(log2_exp_c[2] + OpusMaths.mult16_16_q15(n, wrap(i16(log2_exp_c[3] + OpusMaths.mult16_16_q15(n, log2_exp_c[4])))))))))))
+  return wrap(i32(wrap(i16(wrap(i - 13) << 10))) + (frac >> 4))
+}
+
+/// See `celt_exp2_frac` of the reference.
+export positional fn exp2_frac(x: i16) -> i32 {
+  let frac: i16 = wrap(i32(x) << 4)
+  return wrap(i16(16383 + OpusMaths.mult16_16_q15(frac, wrap(i16(22804 + OpusMaths.mult16_16_q15(frac, wrap(i16(14819 + OpusMaths.mult16_16_q15(10204, frac)))))))))
+}
+
+/// See `celt_exp2` of the reference.
+export positional fn exp2(x: i16) -> i32 {
+  let integer: i32 = x >> 10
+  if integer > 14 {
+    return 2130706432
+  } else {
+    if integer < -15 {
+      return 0
+    }
+  }
+  let frac: i16 = wrap(exp2_frac(wrap(i32(x) - i32(wrap(i16(integer << 10))))))
+  return OpusMaths.vshr32(i32(frac), wrap(-integer - 2))
+}
+
+/// See `celt_atan01` of the reference.
+export positional fn atan01(x: i16) -> i16 {
+  return wrap(OpusMaths.mult16_16_p15(x, wrap(32767 + OpusMaths.mult16_16_p15(x, wrap(-21 + OpusMaths.mult16_16_p15(x, wrap(-11943 + OpusMaths.mult16_16_p15(4936, x))))))))
+}
+
+/// See `celt_atan2p` of the reference.
+export positional fn atan2p(y: i16, x: i16) -> i16 {
+  var arg: i32
+  if y < x {
+    arg = OpusMaths.mult32_32_q31(wrap(i32(i32(y) << 15)), rcp(x))
+    if arg >= 32767 {
+      arg = 32767
+    }
+    return atan01(wrap(i16(arg))) >> 1
+  } else {
+    arg = OpusMaths.mult32_32_q31(wrap(i32(i32(x) << 15)), rcp(y))
+    if arg >= 32767 {
+      arg = 32767
+    }
+    return wrap(25736 - i32(atan01(wrap(i16(arg))) >> 1))
+  }
+}
+
+/// See `isqrt32` of the reference.
+export positional fn isqrt32(given_val: u32) -> u32 {
+  var val = given_val
+  // Uses the second method from
+  // http://www.azillionmonkeys.com/qed/sqroot.html
+  // The main idea is to search for the largest binary digit b such that
+  // (g+b)*(g+b) <= _val, and add it to the solution g.
+  var g: u32 = 0
+  var bshift: i32 = wrap(OpusMaths.ilog(val) - 1) >> 1
+  var b_: u32 = wrap(i32(1) << (bshift & 31))
+  while true bound 65536 else { return 0 } {
+    let t: u32 = wrap(wrap((g << 1) + b_) << (bshift & 31))
+    if t <= val {
+      g = wrap(g + b_)
+      val = wrap(val - t)
+    }
+    b_ = b_ >> 1
+    wrap(bshift -= 1)
+    if bshift < 0 { break }
+  }
+  return g
+}
+
+/// See `frac_div32` of the reference.
+export positional fn frac_div32(given_a_: i32, given_b_: i32) -> i32 {
+  var a_ = given_a_
+  var b_ = given_b_
+  let shift: i32 = wrap(OpusMaths.ilog2(b_) - 29)
+  a_ = OpusMaths.vshr32(a_, shift)
+  b_ = OpusMaths.vshr32(b_, shift)
+  // 16-bit reciprocal
+  let rcp: i16 = OpusMaths.round16(rcp(OpusMaths.round16(b_, 16)), 3)
+  var result: i32 = OpusMaths.mult16_32_q15(rcp, a_)
+  let rem: i32 = wrap(OpusMaths.pshr32(a_, 2) - OpusMaths.mult32_32_q31(result, b_))
+  result = wrap(result + (OpusMaths.mult16_32_q15(rcp, rem) << 2))
+  // 2^29
+  if result >= 536870912 {
+    // 2^31 - 1
+    return 2147483647
+  } else {
+    // -2^29
+    if result <= -536870912 {
+      // -2^31
+      return -2147483647
+    } else {
+      return wrap(result << 2)
+    }
+  }
+}
+
+/// Reciprocal sqrt approximation in the range (0.25,1) (Q16 in, Q14 out)
+export positional fn rsqrt_norm(x: i32) -> i16 {
+  // Range of n is (-16384,32767) ([-0.5,1) in Q15).
+  let n: i16 = wrap(x - 32768)
+  // Get a rough initial guess for the root.
+  // The optimal minimax quadratic approximation (using relative error) is
+  // r = 1.437799046117536+n*(-0.823394375837328+n*0.4096419668459485).
+  // Coefficients here, and the final result r, are Q14.
+  let r: i16 = wrap(23557 + OpusMaths.mult16_16_q15(n, wrap(i16(-13490 + OpusMaths.mult16_16_q15(n, 6713)))))
+  // We want y = x*r*r-1 in Q15, but x is 32-bit Q16 and r is Q14.
+  // We can compute the result from n and r using Q15 multiplies with some
+  // adjustment, carefully done to avoid overflow.
+  // Range of y is (-1564,1594).
+  let r2: i16 = wrap(OpusMaths.mult16_16_q15(r, r))
+  let y: i16 = wrap(wrap(i32(wrap(i16(OpusMaths.mult16_16_q15(r2, n) + r2))) - 16384) << 1)
+  // Apply a 2nd-order Householder iteration: r += r*y*(y*0.375-0.5).
+  // This yields the Q14 reciprocal square root of the Q16 x, with a maximum
+  // relative error of 1.04956E-4, a (relative) RMSE of 2.80979E-5, and a
+  // peak absolute error of 2.26591/16384.
+  return wrap(r + OpusMaths.mult16_16_q15(r, wrap(OpusMaths.mult16_16_q15(y, wrap(OpusMaths.mult16_16_q15(y, 12288) - 16384)))))
+}
+
+const sqrt_exp_c: [i16] = [23175, 11561, -3011, 1699, -664]
+
+/// Sqrt approximation (QX input, QX/2 output)
+export positional fn sqrt(given_x: i32) -> i32 {
+  var x = given_x
+  if x == 0 {
+    return 0
+  } else {
+    if x >= 1073741824 {
+      return 32767
+    }
+  }
+  let k: i32 = wrap((OpusMaths.ilog2(x) >> 1) - 7)
+  x = OpusMaths.vshr32(x, wrap(2 * k))
+  let n: i16 = wrap(x - 32768)
+  var rt: i32 = wrap(i16(sqrt_exp_c[0] + OpusMaths.mult16_16_q15(n, wrap(i16(sqrt_exp_c[1] + OpusMaths.mult16_16_q15(n, wrap(i16(sqrt_exp_c[2] + OpusMaths.mult16_16_q15(n, wrap(i16(sqrt_exp_c[3] + OpusMaths.mult16_16_q15(n, sqrt_exp_c[4]))))))))))))
+  rt = OpusMaths.vshr32(rt, wrap(7 - k))
+  return rt
+}
+
+positional fn celt_cos_pi_2(x: i16) -> i16 {
+  let x2: i16 = wrap(OpusMaths.mult16_16_p15(x, x))
+  return wrap(1 + min(32766, wrap(32767 - i32(x2) + OpusMaths.mult16_16_p15(x2, wrap(-7651 + OpusMaths.mult16_16_p15(x2, wrap(8277 + OpusMaths.mult16_16_p15(-626, x2))))))))
+}
+
+/// See `celt_cos_norm` of the reference.
+export positional fn cos_norm(given_x: i32) -> i16 {
+  var x = given_x
+  x = x & 131071
+  if x > 65536 {
+    x = wrap(131072 - x)
+  }
+  if x & 32767 != 0 {
+    if x < 32768 {
+      return celt_cos_pi_2(wrap(i16(x)))
+    } else {
+      return wrap(-i32(celt_cos_pi_2(wrap(i16(65536 - x)))))
+    }
+  } else {
+    if x & 65535 != 0 {
+      return 0
+    } else {
+      if x & 131071 != 0 {
+        return -32767
+      } else {
+        return 32767
+      }
+    }
+  }
+}
+
+/// Reciprocal approximation (Q15 input, Q16 output)
+export positional fn rcp(x: i32) -> i32 {
+  let i: i32 = OpusMaths.ilog2(x)
+  // n is Q15 with range [0,1).
+  let n: i16 = wrap(OpusMaths.vshr32(x, wrap(i - 15)) - 32768)
+  // Start with a linear approximation:
+  // r = 1.8823529411764706-0.9411764705882353*n.
+  // The coefficients and the result are Q14 in the range (15420,30840).
+  var r: i16 = wrap(30840 + OpusMaths.mult16_16_q15(-15420, n))
+  // Perform two Newton iterations:
+  // r -= r*((r*n)-1.Q15)
+  // = r*((r*n)+(r-1.Q15)).
+  r = wrap(r - OpusMaths.mult16_16_q15(r, wrap(i16(OpusMaths.mult16_16_q15(r, n) + i32(wrap(i16(i32(r) - 32768)))))))
+  // We subtract an extra 1 in the second iteration to avoid overflow; it also
+  // neatly compensates for truncation error in the rest of the process.
+  r = wrap(i32(r) - i32(wrap(i16(1 + OpusMaths.mult16_16_q15(r, wrap(i16(OpusMaths.mult16_16_q15(r, n) + i32(wrap(i16(i32(r) - 32768))))))))))
+  // r is now the Q15 solution to 2/(n+1), with a maximum relative error
+  // of 7.05346E-5, a (relative) RMSE of 2.14418E-5, and a peak absolute
+  // error of 1.24665/32768.
+  return OpusMaths.vshr32(i32(r), wrap(i - 16))
+}

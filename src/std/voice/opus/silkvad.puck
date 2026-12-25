@@ -1,0 +1,312 @@
+/// See the reference.
+module SilkVad
+
+
+/// Initialization of the Silk VAD
+export positional fn vad_init(ps_silk_vad: &SilkStates.VadState) -> i32 {
+  let ret: i32 = 0
+  // reset state memory
+  ps_silk_vad = SilkStates.VadState()
+  // init noise levels
+  // Initialize array with approx pink noise levels (psd proportional to inverse of frequency)
+  for b_ in 0..OpusSizes.vad_n_bands {
+    ps_silk_vad.noise_level_bias[b_] = max(i32(OpusSizes.vad_noise_levels_bias) / wrap(b_ + 1), 1)
+  }
+  // Initialize state
+  for b_ in 0..OpusSizes.vad_n_bands {
+    ps_silk_vad.nl[b_] = wrap(100 * ps_silk_vad.noise_level_bias[b_])
+    ps_silk_vad.inv_nl[b_] = i32(2147483647) / ps_silk_vad.nl[b_] else { return 0 }
+  }
+  ps_silk_vad.counter = 15
+  // init smoothed energy-to-noise ratio
+  for b_ in 0..OpusSizes.vad_n_bands {
+    // 100 * 256 --> 20 dB SNR
+    ps_silk_vad.nrg_ratio_smth_q8[b_] = 25600
+  }
+  return ret
+}
+
+const tilt_weights: [i32] = [30000, 6000, -12000, -12000]
+
+/// Get the speech activity level in Q8
+export positional fn vad_get_sa_q8(ps_enc_c: &SilkStates.EncoderState, p_in: [i16]) -> i32 {
+  let xnrg = stack([i32; OpusSizes.vad_n_bands])
+  let nrg_to_noise_ratio_q8 = stack([i32; OpusSizes.vad_n_bands])
+  let x_offset = stack([i32; OpusSizes.vad_n_bands])
+  let ret: i32 = 0
+  let ps_silk_vad = &ps_enc_c.s_vad
+  // Safety checks
+  // Filter and Decimate
+  let decimated_framelength1: i32 = ps_enc_c.frame_length >> 1
+  let decimated_framelength2: i32 = ps_enc_c.frame_length >> 2
+  var decimated_framelength: i32 = ps_enc_c.frame_length >> 3
+  // Decimate into 4 bands:
+  // 0       L      3L       L              3L                             5L
+  // -      --       -              --                             --
+  // 8       8       2               4                              4
+  // [0-1 kHz| temp. |1-2 kHz|    2-4 kHz    |            4-8 kHz           |
+  // They're arranged to allow the minimal ( frame_length / 4 ) extra
+  // scratch space during the downsampling process
+  x_offset[0] = 0
+  x_offset[1] = wrap(decimated_framelength + decimated_framelength2)
+  x_offset[2] = wrap(x_offset[1] + decimated_framelength)
+  x_offset[3] = wrap(x_offset[2] + decimated_framelength2)
+  let x = stack([i16; 360])
+  // 0-8 kHz to 0-4 kHz and 4-8 kHz
+  let ana_state_1 = &ps_silk_vad.ana_state[0..]
+  let x_2 = &x[x_offset[3]..] else { return 0 }
+  SilkMaths.ana_filt_bank_1(p_in, &ana_state_1, &x, &x_2, ps_enc_c.frame_length)
+  // 0-4 kHz to 0-2 kHz and 2-4 kHz
+  let ana_state1_3 = &ps_silk_vad.ana_state1[0..]
+  let x_4 = &x[x_offset[2]..] else { return 0 }
+  SilkMaths.ana_filt_bank_1(x, &ana_state1_3, &x, &x_4, decimated_framelength1)
+  // 0-2 kHz to 0-1 kHz and 1-2 kHz
+  let ana_state2_5 = &ps_silk_vad.ana_state2[0..]
+  let x_6 = &x[x_offset[1]..] else { return 0 }
+  SilkMaths.ana_filt_bank_1(x, &ana_state2_5, &x, &x_6, decimated_framelength2)
+  // HP filter on lowest band (differentiator)
+  x[decimated_framelength - 1] = x[decimated_framelength - 1] >> 1 else { return 0 }
+  let hpstate_tmp: i16 = x[decimated_framelength - 1]
+  for i_down in 0..=wrap(wrap(decimated_framelength - 1) - 1) {
+    let i: i32 = wrap(wrap(decimated_framelength - 1) - i_down)
+    x[i - 1] = x[i - 1] >> 1 else { return 0 }
+    x[i] = wrap(i32(x[i]) - x[i - 1]) else { return 0 }
+  }
+  x[0] = wrap(i32(x[0]) - ps_silk_vad.hpstate)
+  ps_silk_vad.hpstate = hpstate_tmp
+  var sum_squared: i32 = 0
+  // Calculate the energy in each band
+  for b_ in 0..OpusSizes.vad_n_bands {
+    // Find the decimated framelength in the non-uniformly divided bands
+    decimated_framelength = ps_enc_c.frame_length >> min(wrap(OpusSizes.vad_n_bands - b_), 3)
+    // Split length into subframe lengths
+    let dec_subframe_length: i32 = decimated_framelength >> OpusSizes.vad_internal_subframes_log2
+    var dec_subframe_offset: i32 = 0
+    // Compute energy per sub-frame
+    // initialize with summed energy of last subframe
+    xnrg[b_] = ps_silk_vad.xnrg_subfr[b_]
+    for s_ in 0..OpusSizes.vad_internal_subframes {
+      sum_squared = 0
+      for i in 0..dec_subframe_length {
+        // The energy will be less than dec_subframe_length * ( silk_int16_MIN / 8 ) ^ 2.
+        // Therefore we can accumulate with no risk of overflow (unless dec_subframe_length > 128)
+        let x_tmp: i32 = x[x_offset[b_] + i + dec_subframe_offset] >> 3 else 0
+        sum_squared = OpusMaths.smlabb(sum_squared, x_tmp, x_tmp)
+      }
+      // Safety check
+      // Add/saturate summed energy of current subframe
+      if s_ < 3 {
+        xnrg[b_] = OpusMaths.add_pos_sat32(xnrg[b_], sum_squared)
+      } else {
+        // Look-ahead subframe
+        xnrg[b_] = OpusMaths.add_pos_sat32(xnrg[b_], sum_squared >> 1)
+      }
+      dec_subframe_offset = wrap(dec_subframe_offset + dec_subframe_length)
+    }
+    ps_silk_vad.xnrg_subfr[b_] = sum_squared
+  }
+  // Noise estimation
+  let xnrg_7 = xnrg[0..]
+  vad_get_noise_levels(xnrg_7, &ps_silk_vad)
+  // Signal-plus-noise to noise ratio estimation
+  sum_squared = 0
+  var input_tilt: i32 = 0
+  var snr_q7: i32
+  var speech_nrg: i32
+  for b_ in 0..OpusSizes.vad_n_bands {
+    speech_nrg = wrap(xnrg[b_] - ps_silk_vad.nl[b_])
+    if speech_nrg > 0 {
+      // Divide, with sufficient resolution
+      if xnrg[b_] & (-8388608) == 0 {
+        nrg_to_noise_ratio_q8[b_] = wrap(xnrg[b_] << 8) / wrap(ps_silk_vad.nl[b_] + 1) else { return 0 }
+      } else {
+        nrg_to_noise_ratio_q8[b_] = xnrg[b_] / wrap((ps_silk_vad.nl[b_] >> 8) + 1) else { return 0 }
+      }
+      // Convert to log domain
+      snr_q7 = wrap(SilkMaths.lin2log(nrg_to_noise_ratio_q8[b_]) - 1024)
+      // Sum-of-squares
+      // Q14
+      sum_squared = OpusMaths.smlabb(sum_squared, snr_q7, snr_q7)
+      // Tilt measure
+      if speech_nrg < 1048576 {
+        // Scale down SNR value for small subband speech energies
+        snr_q7 = OpusMaths.smulwb(wrap(OpusMaths.sqrt_approx(speech_nrg) << 6), snr_q7)
+      }
+      input_tilt = OpusMaths.smlawb(input_tilt, tilt_weights[b_], snr_q7)
+    } else {
+      nrg_to_noise_ratio_q8[b_] = 256
+    }
+  }
+  // Mean-of-squares
+  // Q14
+  sum_squared = sum_squared / OpusSizes.vad_n_bands
+  // Root-mean-square approximation, scale to dBs, and write to output pointer
+  // Q7
+  let p_snr_d_b_q7: i32 = wrap(i16(3 * OpusMaths.sqrt_approx(sum_squared)))
+  // Speech Probability Estimation
+  var sa_q15: i32 = SilkMaths.sigm_q15(wrap(OpusMaths.smulwb(OpusSizes.vad_snr_factor_q16, p_snr_d_b_q7) - OpusSizes.vad_negative_offset_q5))
+  // Frequency Tilt Measure
+  ps_enc_c.input_tilt_q15 = wrap(wrap(SilkMaths.sigm_q15(input_tilt) - 16384) << 1)
+  // Scale the sigmoid output based on power levels
+  speech_nrg = 0
+  for b_ in 0..OpusSizes.vad_n_bands {
+    // Accumulate signal-without-noise energies, higher frequency bands have more weight
+    speech_nrg = wrap(speech_nrg + (b_ + 1) * (wrap(xnrg[b_] - ps_silk_vad.nl[b_]) >> 4))
+  }
+  if ps_enc_c.frame_length == 20 * ps_enc_c.fs_k_hz {
+    speech_nrg = speech_nrg >> 1
+  }
+  // Power scaling
+  if speech_nrg <= 0 {
+    sa_q15 = sa_q15 >> 1
+  } else {
+    if speech_nrg < 16384 {
+      speech_nrg = wrap(speech_nrg << 16)
+      // square-root
+      speech_nrg = OpusMaths.sqrt_approx(speech_nrg)
+      sa_q15 = OpusMaths.smulwb(wrap(32768 + speech_nrg), sa_q15)
+    }
+  }
+  // Copy the resulting speech activity in Q8
+  ps_enc_c.speech_activity_q8 = min(sa_q15 >> 7, 255)
+  // Energy Level and SNR estimation
+  // Smoothing coefficient
+  var smooth_coef_q16: i32 = OpusMaths.smulwb(OpusSizes.vad_snr_smooth_coef_q18, OpusMaths.smulwb(sa_q15, sa_q15))
+  if ps_enc_c.frame_length == 10 * ps_enc_c.fs_k_hz {
+    smooth_coef_q16 = smooth_coef_q16 >> 1
+  }
+  for b_ in 0..OpusSizes.vad_n_bands {
+    // compute smoothed energy-to-noise ratio per band
+    ps_silk_vad.nrg_ratio_smth_q8[b_] = OpusMaths.smlawb(ps_silk_vad.nrg_ratio_smth_q8[b_], wrap(nrg_to_noise_ratio_q8[b_] - ps_silk_vad.nrg_ratio_smth_q8[b_]), smooth_coef_q16)
+    // signal to noise ratio in dB per band
+    snr_q7 = wrap(3 * (SilkMaths.lin2log(ps_silk_vad.nrg_ratio_smth_q8[b_]) - 1024))
+    // quality = sigmoid( 0.25 * ( SNR_dB - 16 ) );
+    ps_enc_c.input_quality_bands_q15[b_] = SilkMaths.sigm_q15(wrap(snr_q7 - 2048) >> 4)
+  }
+  return ret
+}
+
+positional fn vad_get_noise_levels(p_x: [i32], ps_silk_vad: &SilkStates.VadState) {
+  var min_coef: i32
+  // Initially faster smoothing
+  // 1000 = 20 sec
+  if ps_silk_vad.counter < 1000 {
+    min_coef = i32(32767) / wrap((ps_silk_vad.counter >> 4) + 1) else 0
+    // Increment frame counter
+    wrap(ps_silk_vad.counter += 1)
+  } else {
+    min_coef = 0
+  }
+  for k in 0..OpusSizes.vad_n_bands {
+    // Get old noise level estimate for current band
+    var nl: i32 = ps_silk_vad.nl[k]
+    // Add bias
+    let nrg: i32 = OpusMaths.add_pos_sat32(p_x[k], ps_silk_vad.noise_level_bias[k]) else 0
+    // Invert energies
+    let inv_nrg: i32 = i32(2147483647) / nrg else 0
+    var coef: i32
+    // Less update when subband energy is high
+    if nrg > nl << 3 {
+      coef = 128
+    } else {
+      if nrg < nl {
+        coef = OpusSizes.vad_noise_level_smooth_coef_q16
+      } else {
+        coef = OpusMaths.smulwb(OpusMaths.smulww(inv_nrg, nl), 2048)
+      }
+    }
+    // Initially faster smoothing
+    coef = max(coef, min_coef)
+    // Smooth inverse energies
+    ps_silk_vad.inv_nl[k] = OpusMaths.smlawb(ps_silk_vad.inv_nl[k], wrap(inv_nrg - ps_silk_vad.inv_nl[k]), coef)
+    // Compute noise level by inverting again
+    nl = i32(2147483647) / ps_silk_vad.inv_nl[k] else 0
+    // Limit noise levels (guarantee 7 bits of head room)
+    nl = min(nl, 16777215)
+    // Store as part of state
+    ps_silk_vad.nl[k] = nl
+  }
+}
+
+/// High-pass filter with cutoff frequency adaptation based on pitch lag statistics
+export positional fn hp_variable_cutoff(state_fxx: &[SilkStates.EncoderChannel]) {
+  let ps_enc_c1 = &state_fxx[0].s_cmn else { return }
+  // Adaptive cutoff frequency: estimate low end of pitch frequency range
+  if ps_enc_c1.prev_signal_type == OpusSizes.type_voiced {
+    // difference, in log domain
+    let pitch_freq_hz_q16: i32 = wrap(wrap(ps_enc_c1.fs_k_hz * 1000) << 16) / ps_enc_c1.prev_lag else 0
+    var pitch_freq_log_q7: i32 = wrap(SilkMaths.lin2log(pitch_freq_hz_q16) - 2048)
+    // adjustment based on quality
+    let quality_q15: i32 = ps_enc_c1.input_quality_bands_q15[0]
+    pitch_freq_log_q7 = OpusMaths.smlawb(pitch_freq_log_q7, OpusMaths.smulwb(wrap(wrap(-quality_q15) << 2), quality_q15), wrap(pitch_freq_log_q7 - (SilkMaths.lin2log(3932160) - 2048)))        // 3932160 is 60 in Q16
+    // delta_freq = pitch_freq_log - psEnc->variable_HP_smth1;
+    var delta_freq_q7: i32 = wrap(pitch_freq_log_q7 - (ps_enc_c1.variable_hp_smth1_q15 >> 8))
+    if delta_freq_q7 < 0 {
+      // less smoothing for decreasing pitch frequency, to track something close to the minimum
+      delta_freq_q7 = wrap(delta_freq_q7 * 3)
+    }
+    // limit delta, to reduce impact of outliers in pitch estimation
+    delta_freq_q7 = OpusMaths.limit(delta_freq_q7, -51, 51)        // 51 is 0.4 in Q7
+    // update smoother
+    ps_enc_c1.variable_hp_smth1_q15 = OpusMaths.smlawb(ps_enc_c1.variable_hp_smth1_q15, OpusMaths.smulbb(ps_enc_c1.speech_activity_q8, delta_freq_q7), 6554)        // 6554 is 0.1 in Q16
+    // limit frequency range
+    ps_enc_c1.variable_hp_smth1_q15 = OpusMaths.limit(ps_enc_c1.variable_hp_smth1_q15, wrap(SilkMaths.lin2log(60) << 8), wrap(SilkMaths.lin2log(100) << 8))
+  }
+}
+
+// Helper function, interpolates the filter taps
+positional fn lp_interpolate_filter_taps(b_q28: &[i32], a_q28: &[i32], ind: i32, fac_q16: i32) {
+  if ind < 4 {
+    if fac_q16 > 0 {
+      // fac_Q16 is in range of a 16-bit int
+      if fac_q16 < 32768 {
+        // Piece-wise linear interpolation of B and A
+        for nb in 0..OpusSizes.transition_nb {
+          b_q28[nb] = OpusMaths.smlawb(SilkTables.transition_lp_b_q28[ind][nb], wrap(SilkTables.transition_lp_b_q28[ind + 1][nb] - SilkTables.transition_lp_b_q28[ind][nb]), fac_q16) else { return }
+        }
+        for na in 0..OpusSizes.transition_na {
+          a_q28[na] = OpusMaths.smlawb(SilkTables.transition_lp_a_q28[ind][na], wrap(SilkTables.transition_lp_a_q28[ind + 1][na] - SilkTables.transition_lp_a_q28[ind][na]), fac_q16) else { return }
+        }
+      } else {
+        // ( fac_Q16 - ( 1 << 16 ) ) is in range of a 16-bit int
+        // Piece-wise linear interpolation of B and A
+        for nb in 0..OpusSizes.transition_nb {
+          b_q28[nb] = OpusMaths.smlawb(SilkTables.transition_lp_b_q28[ind + 1][nb], wrap(SilkTables.transition_lp_b_q28[ind + 1][nb] - SilkTables.transition_lp_b_q28[ind][nb]), wrap(fac_q16 - 65536)) else { return }
+        }
+        for na in 0..OpusSizes.transition_na {
+          a_q28[na] = OpusMaths.smlawb(SilkTables.transition_lp_a_q28[ind + 1][na], wrap(SilkTables.transition_lp_a_q28[ind + 1][na] - SilkTables.transition_lp_a_q28[ind][na]), wrap(fac_q16 - 65536)) else { return }
+        }
+      }
+    } else {
+      OpusMaths.copy(&b_q28, SilkTables.transition_lp_b_q28[ind], OpusSizes.transition_nb) else { return }
+      OpusMaths.copy(&a_q28, SilkTables.transition_lp_a_q28[ind], OpusSizes.transition_na)
+    }
+  } else {
+    OpusMaths.copy(&b_q28, SilkTables.transition_lp_b_q28[4], OpusSizes.transition_nb)
+    OpusMaths.copy(&a_q28, SilkTables.transition_lp_a_q28[4], OpusSizes.transition_na)
+  }
+}
+
+/// Low-pass filter with variable cutoff frequency based on
+/// piece-wise linear interpolation between elliptic filters
+/// Start by setting psEncC->mode <> 0;
+/// Deactivate by setting psEncC->mode = 0;
+export positional fn lp_variable_cutoff(ps_lp: &SilkStates.LpState, frame: &[i16], frame_length: i32) {
+  let b_q28 = stack([i32; OpusSizes.transition_nb])
+  let a_q28 = stack([i32; OpusSizes.transition_na])
+  var fac_q16: i32 = 0
+  var ind: i32 = 0
+  // Run filter if needed
+  if ps_lp.mode != 0 {
+    // Calculate index and interpolation factor for interpolation
+    fac_q16 = wrap(wrap(OpusSizes.transition_frames - ps_lp.transition_frame_no) << 16) / OpusSizes.transition_frames
+    ind = fac_q16 >> 16
+    fac_q16 = wrap(fac_q16 - (ind << 16))
+    // Interpolate filter coefficients
+    lp_interpolate_filter_taps(&b_q28, &a_q28, ind, fac_q16)
+    // Update transition frame number for next frame
+    ps_lp.transition_frame_no = OpusMaths.limit(wrap(ps_lp.transition_frame_no + ps_lp.mode), 0, OpusSizes.transition_frames)
+    // ARMA low-pass filtering
+    SilkMaths.biquad_alt_stride1(frame, b_q28, a_q28, &ps_lp.in_lp_state, &frame, frame_length)
+  }
+}

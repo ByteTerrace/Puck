@@ -1,0 +1,412 @@
+/// See the reference.
+module OpusRates
+
+
+/// See `get_pulses` of the reference.
+export positional fn get_pulses(i: i32) -> i32 {
+  return if i < 8 then i else wrap(wrap(8 + (i & 7)) << (wrap((i >> 3) - 1) & 31))
+}
+
+/// See `bits2pulses` of the reference.
+export positional fn bits2pulses(band: i32, given_lm: i32, given_bits: i32) -> i32 {
+  var lm = given_lm
+  var bits = given_bits
+  wrap(lm += 1)
+  var cache_at: i32
+  cache_at = OpusModes.cache_index50[lm * 21 + band] else 0
+  var lo: i32 = 0
+  var hi: i32 = OpusModes.cache_bits50[cache_at] else 0
+  wrap(bits -= 1)
+  for i in 0..OpusSizes.log_max_pseudo {
+    let mid: i32 = wrap(lo + hi + 1) >> 1
+    let is_1 = (i32(OpusModes.cache_bits50[cache_at + mid]) >= bits) else false
+    if is_1 {
+      hi = mid
+    } else {
+      lo = mid
+    }
+  }
+  let is_2 = (bits - (if lo == 0 then -1 else i32(OpusModes.cache_bits50[cache_at + lo])) <= i32(OpusModes.cache_bits50[cache_at + hi]) - bits) else false
+  if is_2 {
+    return lo
+  } else {
+    return hi
+  }
+}
+
+/// See `pulses2bits` of the reference.
+export positional fn pulses2bits(band: i32, given_lm: i32, pulses: i32) -> i32 {
+  var lm = given_lm
+  wrap(lm += 1)
+  var cache_at: i32
+  cache_at = OpusModes.cache_index50[lm * 21 + band] else 0
+  return if pulses == 0 then 0 else wrap(i32(OpusModes.cache_bits50[cache_at + pulses]) + 1) else 0
+}
+
+const log2_frac_table: [u8] = [0, 8, 13, 16, 19, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 32, 33, 34, 34, 35, 36, 36,
+  37, 37]
+
+// CUSTOM_MODES
+positional fn interp_bits2pulses(start: i32, end: i32, skip_start: i32, bits1: [i32], bits2: [i32], thresh: [i32], cap: [i32], given_total: i32, balance: &[i32], skip_rsv: i32, intensity: &[i32], given_intensity_rsv: i32, dual_stereo: &[i32], given_dual_stereo_rsv: i32, bits: &[i32], ebits: &[i32], fine_priority: &[i32], c: i32, lm: i32, ec: &OpusCoder.Coder, encode: i32, prev: i32, signal_bandwidth: i32) -> i32 {
+  var total = given_total
+  var intensity_rsv = given_intensity_rsv
+  var dual_stereo_rsv = given_dual_stereo_rsv
+  var coded_bands: i32 = -1
+  let alloc_floor: i32 = wrap(c << OpusSizes.bitres)
+  let stereo: i32 = if c > 1 then 1 else 0
+  let log_m: i32 = wrap(lm << OpusSizes.bitres)
+  var lo: i32 = 0
+  var hi: i32 = 64
+  var psum: i32
+  var j: i32
+  var done: i32
+  var tmp: i32
+  for i in 0..OpusSizes.alloc_steps {
+    let mid: i32 = wrap(lo + hi) >> 1
+    psum = 0
+    done = 0
+    j = end
+    while true bound 65536 else { return 0 } {
+      let goes_1 = j > start
+      wrap(j -= 1)
+      if not goes_1 { break }
+      tmp = wrap(bits1[j] + (wrap(mid * bits2[j]) >> OpusSizes.alloc_steps)) else 0
+      let is_2 = (tmp >= thresh[j] or done != 0) else false
+      if is_2 {
+        done = 1
+        // Don't allocate more than we can actually use
+        psum = wrap(psum + min(tmp, cap[j])) else 0
+      } else {
+        if tmp >= alloc_floor {
+          psum = wrap(psum + alloc_floor)
+        }
+      }
+    }
+    if psum > total {
+      hi = mid
+    } else {
+      lo = mid
+    }
+  }
+  psum = 0
+  // printf ("interp bisection gave %d\n", lo);
+  done = 0
+  j = end
+  while true bound 65536 else { return 0 } {
+    let goes_3 = j > start
+    wrap(j -= 1)
+    if not goes_3 { break }
+    tmp = wrap(bits1[j] + (wrap(lo * bits2[j]) >> OpusSizes.alloc_steps)) else 0
+    let is_4 = (tmp < thresh[j] and done == 0) else false
+    if is_4 {
+      if tmp >= alloc_floor {
+        tmp = alloc_floor
+      } else {
+        tmp = 0
+      }
+    } else {
+      done = 1
+    }
+    // Don't allocate more than we can actually use
+    tmp = min(tmp, cap[j]) else 0
+    bits[j] = tmp else { return 0 }
+    psum = wrap(psum + tmp)
+  }
+  var left: i32
+  var percoeff: i32
+  // Decide which bands to skip, working backwards from the end.
+  coded_bands = end
+  while true bound 65536 else { return 0 } {
+    j = wrap(coded_bands - 1)
+    // Never skip the first band, nor a band that has been boosted by
+    // dynalloc.
+    // In the first case, we'd be coding a bit to signal we're going to waste
+    // all the other bits.
+    // In the second case, we'd be coding a bit to redistribute all the bits
+    // we just signaled should be cocentrated in this band.
+    if j <= skip_start {
+      // Give the bit we reserved to end skipping back.
+      total = wrap(total + skip_rsv)
+      break
+    }
+    // Figure out how many left-over bits we would be adding to this band.
+    // This can include bits we've stolen back from higher, skipped bands.
+    left = wrap(total - psum)
+    percoeff = wrap(OpusCoder.udiv(wrap(left), wrap(i32(OpusModes.e_bands[coded_bands]) - OpusModes.e_bands[start]))) else 0
+    left = wrap(left - (i32(OpusModes.e_bands[coded_bands]) - OpusModes.e_bands[start]) * percoeff) else 0
+    let rem: i32 = max(wrap(left - (i32(OpusModes.e_bands[j]) - OpusModes.e_bands[start])), 0) else 0
+    let band_width: i32 = wrap(i32(OpusModes.e_bands[coded_bands]) - OpusModes.e_bands[j]) else 0
+    var band_bits: i32 = wrap(bits[j] + percoeff * band_width + rem) else 0
+    // Only code a skip decision if we're above the threshold for this band.
+    // Otherwise it is force-skipped.
+    // This ensures that we have enough bits to code the skip flag.
+    let is_5 = (band_bits >= max(thresh[j], wrap(alloc_floor + 8))) else false
+    if is_5 {
+      if encode != 0 {
+        var depth_threshold: i32
+        // This if() block is the only part of the allocation function that
+        // is not a mandatory part of the bitstream: any bands we choose to
+        // skip here must be explicitly signaled.
+        // We choose a threshold with some hysteresis to keep bands from
+        // fluctuating in and out, but we try not to fold below a certain point.
+        if coded_bands > 17 {
+          depth_threshold = if j < prev then 7 else 9
+        } else {
+          depth_threshold = 0
+        }
+        if coded_bands <= start + 2 or (band_bits > wrap(wrap(wrap(depth_threshold * band_width) << (lm & 31)) << (OpusSizes.bitres & 31)) >> 4 and j <= signal_bandwidth) {
+          OpusCoder.ec_enc_bit_logp(&ec, 1, 1)
+          break
+        }
+        OpusCoder.ec_enc_bit_logp(&ec, 0, 1)
+      } else {
+        if OpusCoder.ec_dec_bit_logp(&ec, 1) != 0 {
+          break
+        }
+      }
+      // We used a bit to skip this band.
+      psum = wrap(psum + 8)
+      band_bits = wrap(band_bits - 8)
+    }
+    // Reclaim the bits originally allocated to this band.
+    psum = wrap(psum - (bits[j] + intensity_rsv)) else 0
+    if intensity_rsv > 0 {
+      intensity_rsv = log2_frac_table[j - start] else 0
+    }
+    psum = wrap(psum + intensity_rsv)
+    if band_bits >= alloc_floor {
+      // If we have enough for a fine energy bit per channel, use it.
+      psum = wrap(psum + alloc_floor)
+      bits[j] = alloc_floor else { return 0 }
+    } else {
+      // Otherwise this band gets nothing at all.
+      bits[j] = 0 else { return 0 }
+    }
+    wrap(coded_bands -= 1)
+  }
+  // Code the intensity and dual stereo parameters.
+  if intensity_rsv > 0 {
+    if encode != 0 {
+      intensity[0] = min(intensity[0], coded_bands) else { return 0 }
+      OpusCoder.ec_enc_uint(&ec, wrap(intensity[0] - start), wrap(coded_bands + 1 - start))
+    } else {
+      intensity[0] = wrap(wrap(u32(start)) + OpusCoder.ec_dec_uint(&ec, wrap(coded_bands + 1 - start))) else { return 0 }
+    }
+  } else {
+    intensity[0] = 0 else { return 0 }
+  }
+  if intensity[0] <= start {
+    total = wrap(total + dual_stereo_rsv)
+    dual_stereo_rsv = 0
+  }
+  if dual_stereo_rsv > 0 {
+    if encode != 0 {
+      OpusCoder.ec_enc_bit_logp(&ec, dual_stereo[0], 1) else { return 0 }
+    } else {
+      dual_stereo[0] = OpusCoder.ec_dec_bit_logp(&ec, 1) else { return 0 }
+    }
+  } else {
+    dual_stereo[0] = 0 else { return 0 }
+  }
+  // Allocate the remaining bits
+  left = wrap(total - psum)
+  percoeff = wrap(OpusCoder.udiv(wrap(left), wrap(i32(OpusModes.e_bands[coded_bands]) - OpusModes.e_bands[start]))) else 0
+  left = wrap(left - (i32(OpusModes.e_bands[coded_bands]) - OpusModes.e_bands[start]) * percoeff) else 0
+  j = start
+  while j < coded_bands bound 65536 else { return 0 } {
+    bits[j] = wrap(bits[j] + percoeff * (i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j])) else { return 0 }
+    wrap(j += 1)
+  }
+  j = start
+  while j < coded_bands bound 65536 else { return 0 } {
+    tmp = min(left, wrap(i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j])) else 0
+    bits[j] = wrap(bits[j] + tmp) else { return 0 }
+    left = wrap(left - tmp)
+    wrap(j += 1)
+  }
+  // for (j=0;j<end;j++)printf("%d ", bits(j));printf("\n");
+  var balance_2: i32 = 0
+  j = start
+  while j < coded_bands bound 65536 else { return 0 } {
+    let n0: i32 = wrap(i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j]) else 0
+    let n: i32 = wrap(n0 << (lm & 31))
+    let bit: i32 = wrap(bits[j] + balance_2) else 0
+    var excess: i32
+    if n > 1 {
+      excess = max(wrap(bit - cap[j]), 0) else 0
+      bits[j] = wrap(bit - excess) else { return 0 }
+      // Compensate for the extra DoF in stereo
+      let den: i32 = wrap(c * n + (if c == 2 and n > 2 and dual_stereo[0] == 0 and j < intensity[0] then 1 else 0))
+      let nclog_n: i32 = wrap(den * (OpusModes.log_n[j] + log_m)) else 0
+      // Offset for the number of fine bits by log2(N)/2 + FINE_OFFSET
+      // compared to their "fair share" of total/N
+      var offset: i32 = wrap((nclog_n >> 1) - den * OpusSizes.fine_offset)
+      // N=2 is the only point that doesn't match the curve
+      if n == 2 {
+        offset = wrap(offset + (wrap(den << OpusSizes.bitres) >> 2))
+      }
+      // Changing the offset for allocating the second and third
+      // fine energy bit
+      if bits[j] + offset < wrap(den * 2) << OpusSizes.bitres {
+        offset = wrap(offset + (nclog_n >> 2))
+      } else {
+        if bits[j] + offset < wrap(den * 3) << OpusSizes.bitres {
+          offset = wrap(offset + (nclog_n >> 3))
+        }
+      }
+      // Divide with rounding
+      ebits[j] = max(0, wrap(bits[j] + offset + (den << 2))) else { return 0 }
+      ebits[j] = wrap(OpusCoder.udiv(wrap(ebits[j]), wrap(den)) >> OpusSizes.bitres) else { return 0 }
+      // Make sure not to bust
+      if c * ebits[j] > bits[j] >> OpusSizes.bitres {
+        ebits[j] = (bits[j] >> stereo) >> OpusSizes.bitres
+      }
+      // More than that is useless because that's about as far as PVQ can go
+      ebits[j] = min(ebits[j], OpusSizes.max_fine_bits) else { return 0 }
+      // If we rounded down or capped this band, make it a candidate for the
+      // final fine energy pass
+      fine_priority[j] = if ebits[j] * (den << OpusSizes.bitres) >= bits[j] + offset then 1 else 0 else { return 0 }
+      // Remove the allocated fine bits; the rest are assigned to PVQ
+      bits[j] = wrap(bits[j] - (wrap(c * ebits[j]) << OpusSizes.bitres)) else { return 0 }
+    } else {
+      // For N=1, all bits go to fine energy except for a single sign bit
+      excess = max(0, wrap(bit - (c << OpusSizes.bitres)))
+      bits[j] = wrap(bit - excess) else { return 0 }
+      ebits[j] = 0 else { return 0 }
+      fine_priority[j] = 1 else { return 0 }
+    }
+    // Fine energy can't take advantage of the re-balancing in
+    // quant_all_bands().
+    // Instead, do the re-balancing here.
+    if excess > 0 {
+      let extra_fine: i32 = min(excess >> wrap(stereo + OpusSizes.bitres), wrap(OpusSizes.max_fine_bits - ebits[j]))
+      ebits[j] = wrap(ebits[j] + extra_fine) else { return 0 }
+      let extra_bits: i32 = wrap(wrap(extra_fine * c) << OpusSizes.bitres)
+      fine_priority[j] = if extra_bits >= excess - balance_2 then 1 else 0 else { return 0 }
+      excess = wrap(excess - extra_bits)
+    }
+    balance_2 = excess
+    wrap(j += 1)
+  }
+  // Save any remaining bits over the cap for the rebalancing in
+  // quant_all_bands().
+  balance[0] = balance_2 else { return 0 }
+  // The skipped bands use all their bits for fine energy.
+  while j < end bound 65536 else { return 0 } {
+    ebits[j] = (bits[j] >> stereo) >> OpusSizes.bitres else { return 0 }
+    bits[j] = 0 else { return 0 }
+    fine_priority[j] = if ebits[j] < 1 then 1 else 0 else { return 0 }
+    wrap(j += 1)
+  }
+  return coded_bands
+}
+
+/// See `clt_compute_allocation` of the reference.
+export positional fn clt_compute_allocation(start: i32, end: i32, offsets: [i32], cap: [i32], alloc_trim: i32, intensity: &[i32], dual_stereo: &[i32], given_total: i32, balance: &[i32], pulses: &[i32], ebits: &[i32], fine_priority: &[i32], c: i32, lm: i32, ec: &OpusCoder.Coder, encode: i32, prev: i32, signal_bandwidth: i32) -> i32 {
+  var total = given_total
+  total = max(total, 0)
+  let len: i32 = 21
+  var skip_start: i32 = start
+  // Reserve a bit to signal the end of manually skipped bands.
+  let skip_rsv: i32 = if total >= 8 then 8 else 0
+  total = wrap(total - skip_rsv)
+  var intensity_rsv: i32
+  var dual_stereo_rsv: i32
+  // Reserve bits for the intensity and dual stereo parameters.
+  dual_stereo_rsv = 0
+  intensity_rsv = dual_stereo_rsv
+  if c == 2 {
+    intensity_rsv = log2_frac_table[end - start] else 0
+    if intensity_rsv > total {
+      intensity_rsv = 0
+    } else {
+      total = wrap(total - intensity_rsv)
+      dual_stereo_rsv = if total >= 8 then 8 else 0
+      total = wrap(total - dual_stereo_rsv)
+    }
+  }
+  let bits1 = stack([i32; 21])
+  let bits2 = stack([i32; 21])
+  let thresh = stack([i32; 21])
+  let trim_offset = stack([i32; 21])
+  var j: i32
+  j = start
+  while j < end bound 65536 else { return 0 } {
+    // Below this threshold, we're sure not to allocate any PVQ bits
+    thresh[j] = max(wrap(c << (OpusSizes.bitres & 31)), wrap(wrap(wrap(3 * (i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j])) << (lm & 31)) << (OpusSizes.bitres & 31)) >> 4) else { return 0 }
+    // Tilt of the allocation curve
+    trim_offset[j] = wrap(c * (i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j]) * (alloc_trim - 5 - lm) * (end - j - 1) * (i32(1) << (wrap(lm + OpusSizes.bitres) & 31))) >> 6 else { return 0 }
+    // Giving less resolution to single-coefficient bands because they get
+    // more benefit from having one coarse value per coefficient
+    if wrap(i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j]) << (lm & 31) == 1 {
+      trim_offset[j] = wrap(trim_offset[j] - (c << OpusSizes.bitres))
+    }
+    wrap(j += 1)
+  }
+  var lo: i32 = 1
+  var hi: i32 = 10
+  var n: i32
+  while true bound 65536 else { return 0 } {
+    var done: i32 = 0
+    var psum: i32 = 0
+    let mid: i32 = wrap(lo + hi) >> 1
+    j = end
+    while true bound 65536 else { return 0 } {
+      let goes_1 = j > start
+      wrap(j -= 1)
+      if not goes_1 { break }
+      n = wrap(i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j]) else 0
+      var bitsj: i32 = wrap(wrap(c * n * OpusModes.band_allocation[mid * len + j]) << (lm & 31)) >> 2 else 0
+      if bitsj > 0 {
+        bitsj = max(0, wrap(bitsj + trim_offset[j])) else 0
+      }
+      bitsj = wrap(bitsj + offsets[j]) else 0
+      let is_2 = (bitsj >= thresh[j] or done != 0) else false
+      if is_2 {
+        done = 1
+        // Don't allocate more than we can actually use
+        psum = wrap(psum + min(bitsj, cap[j])) else 0
+      } else {
+        if bitsj >= c << OpusSizes.bitres {
+          psum = wrap(psum + (c << OpusSizes.bitres))
+        }
+      }
+    }
+    if psum > total {
+      hi = wrap(mid - 1)
+    } else {
+      lo = wrap(mid + 1)
+    }
+    if lo > hi { break }
+  }
+  // printf ("lo = %d, hi = %d\n", lo, hi);
+  hi = lo
+  wrap(lo -= 1)
+  // printf ("interp between %d and %d\n", lo, hi);
+  j = start
+  while j < end bound 65536 else { return 0 } {
+    n = wrap(i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j]) else 0
+    var bits1j: i32 = wrap(wrap(c * n * OpusModes.band_allocation[lo * len + j]) << (lm & 31)) >> 2 else 0
+    var bits2j: i32 = if hi >= 11 then cap[j] else wrap(wrap(c * n * OpusModes.band_allocation[hi * len + j]) << (lm & 31)) >> 2 else 0
+    if bits1j > 0 {
+      bits1j = max(0, wrap(bits1j + trim_offset[j])) else 0
+    }
+    if bits2j > 0 {
+      bits2j = max(0, wrap(bits2j + trim_offset[j])) else 0
+    }
+    if lo > 0 {
+      bits1j = wrap(bits1j + offsets[j]) else 0
+    }
+    bits2j = wrap(bits2j + offsets[j]) else 0
+    let is_3 = (offsets[j] > 0) else false
+    if is_3 {
+      skip_start = j
+    }
+    bits2j = max(0, wrap(bits2j - bits1j))
+    bits1[j] = bits1j else { return 0 }
+    bits2[j] = bits2j else { return 0 }
+    wrap(j += 1)
+  }
+  let coded_bands: i32 = interp_bits2pulses(start, end, skip_start, bits1, bits2, thresh, cap, total, &balance, skip_rsv, &intensity, intensity_rsv, &dual_stereo, dual_stereo_rsv, &pulses, &ebits, &fine_priority, c, lm, &ec, encode, prev, signal_bandwidth)
+  return coded_bands
+}

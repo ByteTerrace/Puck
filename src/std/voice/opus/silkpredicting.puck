@@ -1,0 +1,396 @@
+/// See the reference.
+module SilkPredicting
+
+
+// Finds LPC vector from correlations, and converts to NLSF
+positional fn find_lpc(ps_enc_c: &SilkStates.EncoderState, nlsf_q15: &[i16], x: [i16], min_inv_gain_q30: i32) {
+  let a_q16 = stack([i32; OpusSizes.max_lpc_order])
+  // Used only for LSF interpolation
+  let a_tmp_q16 = stack([i32; OpusSizes.max_lpc_order])
+  let a_tmp_q12 = stack([i16; OpusSizes.max_lpc_order])
+  let nlsf0_q15 = stack([i16; OpusSizes.max_lpc_order])
+  var subfr_length: i32
+  subfr_length = wrap(ps_enc_c.subfr_length + ps_enc_c.predict_lpcorder)
+  // Default: no interpolation
+  ps_enc_c.indices.nlsfinterp_coef_q2 = 4
+  let res_nrg = stack([i32; 1])
+  let res_nrg_q = stack([i32; 1])
+  // Burg AR analysis for the full frame
+  SilkAnalysis.burg_modified(&res_nrg, &res_nrg_q, &a_q16, x, min_inv_gain_q30, subfr_length, ps_enc_c.nb_subfr, ps_enc_c.predict_lpcorder)
+  if ps_enc_c.use_interpolated_nlsfs != 0 and ps_enc_c.first_frame_after_reset == 0 and ps_enc_c.nb_subfr == OpusSizes.max_nb_subfr {
+    let res_tmp_nrg = stack([i32; 1])
+    let res_tmp_nrg_q = stack([i32; 1])
+    // Optimal solution for last 10 ms
+    let x_1 = x[2 * subfr_length..] else { return }
+    SilkAnalysis.burg_modified(&res_tmp_nrg, &res_tmp_nrg_q, &a_tmp_q16, x_1, min_inv_gain_q30, subfr_length, 2, ps_enc_c.predict_lpcorder)
+    // subtract residual energy here, as that's easier than adding it to the
+    // residual energy of the first 10 ms in each iteration of the search below
+    var shift: i32 = wrap(res_tmp_nrg_q[0] - res_nrg_q[0])
+    if shift >= 0 {
+      if shift < 32 {
+        res_nrg[0] = wrap(res_nrg[0] - (res_tmp_nrg[0] >> shift))
+      }
+    } else {
+      res_nrg[0] = wrap((res_nrg[0] >> (wrap(-shift) & 31)) - res_tmp_nrg[0])
+      res_nrg_q[0] = res_tmp_nrg_q[0]
+    }
+    // Convert to NLSFs
+    SilkPredictors.a2nlsf(&nlsf_q15, &a_tmp_q16, ps_enc_c.predict_lpcorder)
+    let lpc_res = stack([i16; 192])
+    // Search over interpolation indices to find the one with lowest residual energy
+    for k_down in 0..=3 {
+      let k: i32 = wrap(3 - k_down)
+      // Interpolate NLSFs for first half
+      SilkMaths.interpolate(&nlsf0_q15, ps_enc_c.prev_nlsfq_q15, nlsf_q15, k, ps_enc_c.predict_lpcorder)
+      // Convert to LPC for residual energy evaluation
+      SilkPredictors.nlsf2a(&a_tmp_q12, nlsf0_q15, ps_enc_c.predict_lpcorder)
+      // Calculate residual energy with NLSF interpolation
+      SilkPredictors.lpc_analysis_filter(&lpc_res, x, a_tmp_q12, wrap(2 * subfr_length), ps_enc_c.predict_lpcorder)
+      let res_nrg0 = stack([i32; 1])
+      let rshift0 = stack([i32; 1])
+      let lpc_res_2 = lpc_res[ps_enc_c.predict_lpcorder..] else { return }
+      SilkMaths.sum_sqr_shift(&res_nrg0, &rshift0, lpc_res_2, wrap(subfr_length - ps_enc_c.predict_lpcorder))
+      let res_nrg1 = stack([i32; 1])
+      let rshift1 = stack([i32; 1])
+      let lpc_res_3 = lpc_res[ps_enc_c.predict_lpcorder + subfr_length..] else { return }
+      SilkMaths.sum_sqr_shift(&res_nrg1, &rshift1, lpc_res_3, wrap(subfr_length - ps_enc_c.predict_lpcorder))
+      // Add subframe energies from first half frame
+      shift = wrap(rshift0[0] - rshift1[0])
+      var res_nrg_interp_q: i32
+      if shift >= 0 {
+        res_nrg1[0] = res_nrg1[0] >> (shift & 31)
+        res_nrg_interp_q = wrap(-rshift0[0])
+      } else {
+        res_nrg0[0] = res_nrg0[0] >> (wrap(-shift) & 31)
+        res_nrg_interp_q = wrap(-rshift1[0])
+      }
+      let res_nrg_interp: i32 = wrap(res_nrg0[0] + res_nrg1[0])
+      // Compare with first half energy without NLSF interpolation, or best interpolated value so far
+      shift = wrap(res_nrg_interp_q - res_nrg_q[0])
+      var is_interp_lower: i32
+      if shift >= 0 {
+        if res_nrg_interp >> (shift & 31) < res_nrg[0] {
+          is_interp_lower = 1
+        } else {
+          is_interp_lower = 0
+        }
+      } else {
+        if -shift < 32 {
+          if res_nrg_interp < res_nrg[0] >> (wrap(-shift) & 31) {
+            is_interp_lower = 1
+          } else {
+            is_interp_lower = 0
+          }
+        } else {
+          is_interp_lower = 0
+        }
+      }
+      // Determine whether current interpolated NLSFs are best so far
+      if is_interp_lower == 1 {
+        // Interpolation has lower residual energy
+        res_nrg[0] = res_nrg_interp
+        res_nrg_q[0] = res_nrg_interp_q
+        ps_enc_c.indices.nlsfinterp_coef_q2 = wrap(k)
+      }
+    }
+  }
+  if ps_enc_c.indices.nlsfinterp_coef_q2 == 4 {
+    // NLSF interpolation is currently inactive, calculate NLSFs from full frame AR coefficients
+    SilkPredictors.a2nlsf(&nlsf_q15, &a_q16, ps_enc_c.predict_lpcorder)
+  }
+}
+
+positional fn find_ltp(xxltp_q17: &[i32], x_xltp_q17: &[i32], r_ptr: [i16], lag: [i32], subfr_length: i32, nb_subfr: i32) {
+  var r_ptr_at: i32 = 0
+  var x_xltp_q17_ptr_at: i32 = 0
+  var xxltp_q17_ptr_at: i32 = 0
+  for k in 0..nb_subfr {
+    let lag_ptr_at: i32 = wrap(r_ptr_at - (lag[k] + 2)) else 0
+    let xx_shifts = stack([i32; 1])
+    let xx = stack([i32; 1])
+    // xx in Q( -xx_shifts )
+    let r_ptr_1 = r_ptr[r_ptr_at..] else { return }
+    SilkMaths.sum_sqr_shift(&xx, &xx_shifts, r_ptr_1, wrap(subfr_length + OpusSizes.ltp_order))
+    let xx_shifts_2 = stack([i32; 1])
+    let nrg = stack([i32; 1])
+    // XXLTP_Q17_ptr and nrg in Q( -XX_shifts )
+    let r_ptr_2 = r_ptr[lag_ptr_at..] else { return }
+    let xxltp_q17_3 = &xxltp_q17[xxltp_q17_ptr_at..] else { return }
+    SilkAnalysis.corr_matrix(r_ptr_2, subfr_length, OpusSizes.ltp_order, &xxltp_q17_3, &nrg, &xx_shifts_2)
+    let extra_shifts: i32 = wrap(xx_shifts[0] - xx_shifts_2[0])
+    var x_x_shifts: i32
+    if extra_shifts > 0 {
+      // Shift XX
+      x_x_shifts = xx_shifts[0]
+      for i in 0..25 {
+        // Q( -xX_shifts )
+        xxltp_q17[xxltp_q17_ptr_at + i] = xxltp_q17[xxltp_q17_ptr_at + i] >> (extra_shifts & 31) else { return }
+      }
+      // Q( -xX_shifts )
+      nrg[0] = nrg[0] >> (extra_shifts & 31)
+    } else {
+      if extra_shifts < 0 {
+        // Shift xx
+        x_x_shifts = xx_shifts_2[0]
+        // Q( -xX_shifts )
+        xx[0] = xx[0] >> (wrap(-extra_shifts) & 31)
+      } else {
+        x_x_shifts = xx_shifts[0]
+      }
+    }
+    // xXLTP_Q17_ptr in Q( -xX_shifts )
+    let r_ptr_4 = r_ptr[lag_ptr_at..] else { return }
+    let r_ptr_5 = r_ptr[r_ptr_at..] else { return }
+    let x_xltp_q17_6 = &x_xltp_q17[x_xltp_q17_ptr_at..] else { return }
+    SilkAnalysis.corr_vector(r_ptr_4, r_ptr_5, subfr_length, OpusSizes.ltp_order, &x_xltp_q17_6, x_x_shifts)
+    // At this point all correlations are in Q(-xX_shifts)
+    var temp: i32 = OpusMaths.smlawb(1, nrg[0], 1966)        // 1966 is 0.03 in Q16
+    temp = max(temp, xx[0])
+    for i in 0..25 {
+      xxltp_q17[xxltp_q17_ptr_at + i] = wrap(wrap(i64(xxltp_q17[xxltp_q17_ptr_at + i]) << 17) / temp) else { return }
+    }
+    for i in 0..OpusSizes.ltp_order {
+      x_xltp_q17[x_xltp_q17_ptr_at + i] = wrap(wrap(i64(x_xltp_q17[x_xltp_q17_ptr_at + i]) << 17) / temp) else { return }
+    }
+    r_ptr_at = wrap(r_ptr_at + subfr_length)
+    xxltp_q17_ptr_at = wrap(xxltp_q17_ptr_at + 25)
+    x_xltp_q17_ptr_at = wrap(x_xltp_q17_ptr_at + OpusSizes.ltp_order)
+  }
+}
+
+positional fn quant_ltp_gains(b_q14: &[i16], cbk_index: &[i8], periodicity_index: &[i8], sum_log_gain_q7: &[i32], pred_gain_d_b_q7: &[i32], xx_q17: [i32], x_x_q17: [i32], subfr_len: i32, nb_subfr: i32) {
+  let temp_idx = stack([i8; OpusSizes.max_nb_subfr])
+  // iterate over different codebooks with different
+  // rates/distortions, and choose best
+  var min_rate_dist_q7: i32 = 2147483647
+  var best_sum_log_gain_q7: i32 = 0
+  var cbk_ptr_q7: [i8]
+  var res_nrg_q15: i32 = 0
+  for k in 0..3 {
+    // Safety margin for pitch gain control, to take into account factors
+    // such as state rescaling/rewhitening.
+    let gain_safety: i32 = 51        // 51 is 0.4 in Q7
+    let cl_ptr_q5: [u8] = SilkTables.ltp_gain_bits_q5_ptrs[k]
+    cbk_ptr_q7 = SilkTables.ltp_vq(k)
+    let cbk_gain_ptr_q7: [u8] = SilkTables.ltp_vq_gain_ptrs_q7[k]
+    let cbk_size: i32 = SilkTables.ltp_vq_sizes[k]
+    // Set up pointers to first subframe
+    var xx_q17_ptr_at: i32 = 0
+    var x_x_q17_ptr_at: i32 = 0
+    res_nrg_q15 = 0
+    var rate_dist_q7: i32 = 0
+    var sum_log_gain_tmp_q7: i32 = sum_log_gain_q7[0] else 0
+    for j in 0..nb_subfr {
+      let max_gain_q7: i32 = wrap(SilkMaths.log2lin(wrap(5333 - sum_log_gain_tmp_q7 + 896)) - gain_safety)        // 5333 is 41.6667 in Q7, 896 is 7 in Q7
+      let res_nrg_q15_subfr = stack([i32; 1])
+      let rate_dist_q7_subfr = stack([i32; 1])
+      let gain_q7 = stack([i32; 1])
+      let temp_idx_1 = &temp_idx[j..] else { return }
+      let xx_q17_2 = xx_q17[xx_q17_ptr_at..] else { return }
+      let x_x_q17_3 = x_x_q17[x_x_q17_ptr_at..] else { return }
+      vq_wmat_ec(&temp_idx_1, &res_nrg_q15_subfr, &rate_dist_q7_subfr, &gain_q7, xx_q17_2, x_x_q17_3, cbk_ptr_q7, cbk_gain_ptr_q7, cl_ptr_q5, subfr_len, max_gain_q7, cbk_size)
+      // O    index of best codebook vector
+      // O    residual energy
+      // O    best weighted quantization error + mu * rate
+      // O    sum of absolute LTP coefficients
+      // I    correlation matrix
+      // I    correlation vector
+      // I    codebook
+      // I    codebook effective gains
+      // I    code length for each codebook vector
+      // I    number of samples per subframe
+      // I    maximum sum of absolute LTP coefficients
+      // I    number of vectors in codebook
+      // I    Run-time architecture
+      res_nrg_q15 = OpusMaths.add_pos_sat32(res_nrg_q15, res_nrg_q15_subfr[0])
+      rate_dist_q7 = OpusMaths.add_pos_sat32(rate_dist_q7, rate_dist_q7_subfr[0])
+      sum_log_gain_tmp_q7 = max(0, wrap(sum_log_gain_tmp_q7 + SilkMaths.lin2log(wrap(gain_safety + gain_q7[0])) - 896))        // 896 is 7 in Q7
+      xx_q17_ptr_at = wrap(xx_q17_ptr_at + 25)
+      x_x_q17_ptr_at = wrap(x_x_q17_ptr_at + OpusSizes.ltp_order)
+    }
+    if rate_dist_q7 <= min_rate_dist_q7 {
+      min_rate_dist_q7 = rate_dist_q7
+      periodicity_index[0] = wrap(k) else { return }
+      OpusMaths.copy(&cbk_index, temp_idx, nb_subfr)
+      best_sum_log_gain_q7 = sum_log_gain_tmp_q7
+    }
+  }
+  cbk_ptr_q7 = SilkTables.ltp_vq(periodicity_index[0]) else { return }
+  for j in 0..nb_subfr {
+    for k in 0..OpusSizes.ltp_order {
+      b_q14[j * OpusSizes.ltp_order + k] = wrap(i32(cbk_ptr_q7[i32(cbk_index[j]) * OpusSizes.ltp_order + k]) << 7) else { return }
+    }
+  }
+  if nb_subfr == 2 {
+    res_nrg_q15 = res_nrg_q15 >> 1
+  } else {
+    res_nrg_q15 = res_nrg_q15 >> 2
+  }
+  sum_log_gain_q7[0] = best_sum_log_gain_q7 else { return }
+  pred_gain_d_b_q7[0] = OpusMaths.smulbb(-3, wrap(SilkMaths.lin2log(res_nrg_q15) - 1920)) else { return }
+}
+
+// Entropy constrained matrix-weighted VQ, hard-coded to 5-element vectors, for a single input data vector
+positional fn vq_wmat_ec(ind: &[i8], res_nrg_q15: &[i32], rate_dist_q8: &[i32], gain_q7: &[i32], xx_q17: [i32], x_x_q17: [i32], cb_q7: [i8], cb_gain_q7: [u8], cl_q5: [u8], subfr_len: i32, max_gain_q7: i32, l: i32) {
+  let neg_x_x_q24 = stack([i32; 5])
+  // Negate and convert to new Q domain
+  neg_x_x_q24[0] = wrap(-(x_x_q17[0] << 7)) else { return }
+  neg_x_x_q24[1] = wrap(-(x_x_q17[1] << 7)) else { return }
+  neg_x_x_q24[2] = wrap(-(x_x_q17[2] << 7)) else { return }
+  neg_x_x_q24[3] = wrap(-(x_x_q17[3] << 7)) else { return }
+  neg_x_x_q24[4] = wrap(-(x_x_q17[4] << 7)) else { return }
+  // Loop over codebook
+  rate_dist_q8[0] = 2147483647 else { return }
+  res_nrg_q15[0] = 2147483647 else { return }
+  var cb_row_q7_at: i32 = 0
+  // If things go really bad, at least *ind is set to something safe.
+  ind[0] = 0 else { return }
+  for k in 0..l {
+    let gain_tmp_q7: i32 = cb_gain_q7[k] else 0
+    // Weighted rate
+    // Quantization error: 1 - 2 * xX * cb + cb' * XX * cb
+    var sum1_q15: i32 = 32801        // 32801 is 1.001 in Q15
+    // Penalty for too large gain
+    let penalty: i32 = wrap(max(wrap(gain_tmp_q7 - max_gain_q7), 0) << 11)
+    // first row of XX_Q17
+    var sum2_q24: i32 = wrap(neg_x_x_q24[0] + xx_q17[1] * cb_q7[cb_row_q7_at + 1]) else 0
+    sum2_q24 = wrap(sum2_q24 + xx_q17[2] * cb_q7[cb_row_q7_at + 2]) else 0
+    sum2_q24 = wrap(sum2_q24 + xx_q17[3] * cb_q7[cb_row_q7_at + 3]) else 0
+    sum2_q24 = wrap(sum2_q24 + xx_q17[4] * cb_q7[cb_row_q7_at + 4]) else 0
+    sum2_q24 = wrap(sum2_q24 << 1)
+    sum2_q24 = wrap(sum2_q24 + xx_q17[0] * cb_q7[cb_row_q7_at]) else 0
+    sum1_q15 = OpusMaths.smlawb(sum1_q15, sum2_q24, cb_q7[cb_row_q7_at]) else 0
+    // second row of XX_Q17
+    sum2_q24 = wrap(neg_x_x_q24[1] + xx_q17[7] * cb_q7[cb_row_q7_at + 2]) else 0
+    sum2_q24 = wrap(sum2_q24 + xx_q17[8] * cb_q7[cb_row_q7_at + 3]) else 0
+    sum2_q24 = wrap(sum2_q24 + xx_q17[9] * cb_q7[cb_row_q7_at + 4]) else 0
+    sum2_q24 = wrap(sum2_q24 << 1)
+    sum2_q24 = wrap(sum2_q24 + xx_q17[6] * cb_q7[cb_row_q7_at + 1]) else 0
+    sum1_q15 = OpusMaths.smlawb(sum1_q15, sum2_q24, cb_q7[cb_row_q7_at + 1]) else 0
+    // third row of XX_Q17
+    sum2_q24 = wrap(neg_x_x_q24[2] + xx_q17[13] * cb_q7[cb_row_q7_at + 3]) else 0
+    sum2_q24 = wrap(sum2_q24 + xx_q17[14] * cb_q7[cb_row_q7_at + 4]) else 0
+    sum2_q24 = wrap(sum2_q24 << 1)
+    sum2_q24 = wrap(sum2_q24 + xx_q17[12] * cb_q7[cb_row_q7_at + 2]) else 0
+    sum1_q15 = OpusMaths.smlawb(sum1_q15, sum2_q24, cb_q7[cb_row_q7_at + 2]) else 0
+    // fourth row of XX_Q17
+    sum2_q24 = wrap(neg_x_x_q24[3] + xx_q17[19] * cb_q7[cb_row_q7_at + 4]) else 0
+    sum2_q24 = wrap(sum2_q24 << 1)
+    sum2_q24 = wrap(sum2_q24 + xx_q17[18] * cb_q7[cb_row_q7_at + 3]) else 0
+    sum1_q15 = OpusMaths.smlawb(sum1_q15, sum2_q24, cb_q7[cb_row_q7_at + 3]) else 0
+    // last row of XX_Q17
+    sum2_q24 = wrap(neg_x_x_q24[4] << 1)
+    sum2_q24 = wrap(sum2_q24 + xx_q17[24] * cb_q7[cb_row_q7_at + 4]) else 0
+    sum1_q15 = OpusMaths.smlawb(sum1_q15, sum2_q24, cb_q7[cb_row_q7_at + 4]) else 0
+    // find best
+    if sum1_q15 >= 0 {
+      // Translate residual energy to bits using high-rate assumption (6 dB ==> 1 bit/sample)
+      let bits_res_q8: i32 = OpusMaths.smulbb(subfr_len, wrap(SilkMaths.lin2log(wrap(sum1_q15 + penalty)) - 1920))
+      // In the following line we reduce the codelength component by half ("-1"); seems to slightly improve quality
+      let bits_tot_q8: i32 = wrap(bits_res_q8 + (i32(cl_q5[k]) << 2)) else 0
+      if bits_tot_q8 <= rate_dist_q8[0] {
+        rate_dist_q8[0] = bits_tot_q8
+        res_nrg_q15[0] = wrap(sum1_q15 + penalty)
+        ind[0] = wrap(k)
+        gain_q7[0] = gain_tmp_q7 else { return }
+      }
+    }
+    // Go to next cbk vector
+    cb_row_q7_at = wrap(cb_row_q7_at + OpusSizes.ltp_order)
+  }
+}
+
+// Calculation of LTP state scaling
+positional fn ltp_scale_ctrl(ps_enc: &SilkStates.EncoderChannel, ps_enc_ctrl: &SilkStates.EncoderControl, cond_coding: i32) {
+  if cond_coding == OpusSizes.code_independently {
+    // Only scale if first frame in packet
+    var round_loss: i32 = wrap(ps_enc.s_cmn.packet_loss_perc * ps_enc.s_cmn.n_frames_per_packet)
+    if ps_enc.s_cmn.lbrr_flag != 0 {
+      // LBRR reduces the effective loss. In practice, it does not square the loss because
+      // losses aren't independent, but that still seems to work best. We also never go below 2%.
+      round_loss = wrap(2 + OpusMaths.smulbb(round_loss, round_loss) / 100)
+    }
+    ps_enc.s_cmn.indices.ltp_scale_index = if OpusMaths.smulbb(ps_enc_ctrl.ltpred_cod_gain_q7, round_loss) > SilkMaths.log2lin(wrap(3796 - ps_enc.s_cmn.snr_d_b_q7)) then 1 else 0
+    ps_enc.s_cmn.indices.ltp_scale_index = wrap(ps_enc.s_cmn.indices.ltp_scale_index + (if OpusMaths.smulbb(ps_enc_ctrl.ltpred_cod_gain_q7, round_loss) > SilkMaths.log2lin(wrap(4796 - ps_enc.s_cmn.snr_d_b_q7)) then i32(1) else 0))
+  } else {
+    // Default is minimum scaling
+    ps_enc.s_cmn.indices.ltp_scale_index = 0
+  }
+  ps_enc_ctrl.ltp_scale_q14 = SilkTables.ltpscales_table_q14[ps_enc.s_cmn.indices.ltp_scale_index] else 0
+}
+
+/// See `silk_find_pred_coefs_FIX` of the reference.
+export positional fn find_pred_coefs(ps_enc: &SilkStates.EncoderChannel, ps_enc_ctrl: &SilkStates.EncoderControl, res_pitch: [i16], x: [i16], cond_coding: i32) {
+  let inv_gains_q16 = stack([i32; OpusSizes.max_nb_subfr])
+  let local_gains = stack([i32; OpusSizes.max_nb_subfr])
+  // Set to NLSF_Q15 to zero so we don't copy junk to the state.
+  let nlsf_q15 = stack([i16; OpusSizes.max_lpc_order])
+  // weighting for weighted least squares
+  var min_gain_q16: i32 = 33554431
+  for i in 0..ps_enc.s_cmn.nb_subfr {
+    min_gain_q16 = min(min_gain_q16, ps_enc_ctrl.gains_q16[i]) else 0
+  }
+  for i in 0..ps_enc.s_cmn.nb_subfr {
+    // Divide to Q16
+    // Invert and normalize gains, and ensure that maximum invGains_Q16 is within range of a 16 bit int
+    inv_gains_q16[i] = OpusMaths.div32_var_q(min_gain_q16, ps_enc_ctrl.gains_q16[i], 14) else { return }
+    // Limit inverse
+    inv_gains_q16[i] = max(inv_gains_q16[i], 100) else { return }
+    // Square the inverted gains
+    // Invert the inverted and normalized gains
+    local_gains[i] = i32(65536) / inv_gains_q16[i] else { return }
+  }
+  let lpc_in_pre = stack([i16; 384])
+  if ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
+    // VOICED
+    let x_xltp_q17 = stack([i32; 20])
+    let xxltp_q17 = stack([i32; 100])
+    // LTP analysis
+    find_ltp(&xxltp_q17, &x_xltp_q17, res_pitch, ps_enc_ctrl.pitch_l, ps_enc.s_cmn.subfr_length, ps_enc.s_cmn.nb_subfr)
+    // Quantize LTP gain parameters
+    let own_1 = stack([ps_enc.s_cmn.indices.perindex])
+    let own_2 = stack([ps_enc.s_cmn.sum_log_gain_q7])
+    let own_3 = stack([ps_enc_ctrl.ltpred_cod_gain_q7])
+    quant_ltp_gains(&ps_enc_ctrl.ltpcoef_q14, &ps_enc.s_cmn.indices.ltpindex, &own_1, &own_2, &own_3, xxltp_q17, x_xltp_q17, ps_enc.s_cmn.subfr_length, ps_enc.s_cmn.nb_subfr)
+    ps_enc.s_cmn.indices.perindex = own_1[0]
+    ps_enc.s_cmn.sum_log_gain_q7 = own_2[0]
+    ps_enc_ctrl.ltpred_cod_gain_q7 = own_3[0]
+    // Control LTP scaling
+    ltp_scale_ctrl(&ps_enc, &ps_enc_ctrl, cond_coding)
+    // Create LTP residual
+    let x_4 = x[-ps_enc.s_cmn.predict_lpcorder..] else { return }
+    SilkAnalysis.ltp_analysis_filter(&lpc_in_pre, x_4, ps_enc_ctrl.ltpcoef_q14, ps_enc_ctrl.pitch_l, inv_gains_q16, ps_enc.s_cmn.subfr_length, ps_enc.s_cmn.nb_subfr, ps_enc.s_cmn.predict_lpcorder)
+  } else {
+    // UNVOICED
+    // Create signal with prepended subframes, scaled by inverse gains
+    var x_ptr_at: i32 = wrap(-ps_enc.s_cmn.predict_lpcorder)
+    var x_pre_ptr_at: i32 = 0
+    for i in 0..ps_enc.s_cmn.nb_subfr {
+      let lpc_in_pre_5 = &lpc_in_pre[x_pre_ptr_at..] else { return }
+      let x_6 = x[x_ptr_at..] else { return }
+      SilkMaths.scale_copy_vector16(&lpc_in_pre_5, x_6, inv_gains_q16[i], wrap(ps_enc.s_cmn.subfr_length + ps_enc.s_cmn.predict_lpcorder)) else { return }
+      x_pre_ptr_at = wrap(x_pre_ptr_at + (ps_enc.s_cmn.subfr_length + ps_enc.s_cmn.predict_lpcorder))
+      x_ptr_at = wrap(x_ptr_at + ps_enc.s_cmn.subfr_length)
+    }
+    OpusMaths.clear(&ps_enc_ctrl.ltpcoef_q14, wrap(ps_enc.s_cmn.nb_subfr * OpusSizes.ltp_order))
+    ps_enc_ctrl.ltpred_cod_gain_q7 = 0
+    ps_enc.s_cmn.sum_log_gain_q7 = 0
+  }
+  var min_inv_gain_q30: i32
+  // Limit on total predictive coding gain
+  if ps_enc.s_cmn.first_frame_after_reset != 0 {
+    min_inv_gain_q30 = 10737418        // 10737418 is 0.01 in Q30
+  } else {
+    // Q16
+    min_inv_gain_q30 = SilkMaths.log2lin(OpusMaths.smlawb(2048, ps_enc_ctrl.ltpred_cod_gain_q7, 21845))        // 21845 is 0.333333 in Q16
+    min_inv_gain_q30 = OpusMaths.div32_var_q(min_inv_gain_q30, OpusMaths.smulww(10000, OpusMaths.smlawb(65536, 196608, ps_enc_ctrl.coding_quality_q14)), 14)        // 10000 is 10000 in Q0, 65536 is 0.25 in Q18, 196608 is 0.75 in Q18
+  }
+  // LPC_in_pre contains the LTP-filtered input for voiced, and the unfiltered input for unvoiced
+  find_lpc(&ps_enc.s_cmn, &nlsf_q15, lpc_in_pre, min_inv_gain_q30)
+  // Quantize LSFs
+  SilkNlsfs.process_nlsfs(&ps_enc.s_cmn, &ps_enc_ctrl.pred_coef_q12, &nlsf_q15, ps_enc.s_cmn.prev_nlsfq_q15)
+  // Calculate residual energy using quantized LPC coefficients
+  SilkAnalysis.residual_energy(&ps_enc_ctrl.res_nrg, &ps_enc_ctrl.res_nrg_q, lpc_in_pre, &ps_enc_ctrl.pred_coef_q12, local_gains, ps_enc.s_cmn.subfr_length, ps_enc.s_cmn.nb_subfr, ps_enc.s_cmn.predict_lpcorder)
+  // Copy to prediction struct for use in next frame for interpolation
+  ps_enc.s_cmn.prev_nlsfq_q15 = nlsf_q15
+}

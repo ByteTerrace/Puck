@@ -1,0 +1,287 @@
+/// The arithmetic in which the codec of RFC 6716 is written: products of 16 and 32 bits that keep their upper part,
+/// shifts that round, and sums that stop at their ends. Every function gives the bits that the fixed-point form of the
+/// reference gives (`celt/fixed_generic.h`, `silk/macros.h`, `silk/SigProc_FIX.h` and `silk/Inlines.h`), and its name
+/// is the one there. `Qn` in a name says that a number counts steps of one 2^n-th. See `NOTICE.md`.
+module OpusMaths
+import Views
+
+// ---- Products
+
+/// Returns `a * b`.
+export positional fn mult16_16(a: i16, b: i16) -> i32 { return i32(a) * b }
+
+/// Returns `a * b >> 15`.
+export positional fn mult16_32_q15(a: i16, b: i32) -> i32 { return wrap((i64(a) * b) >> 15) }
+
+/// Returns `a * b >> 16`.
+export positional fn mult16_32_q16(a: i16, b: i32) -> i32 { return wrap((i64(a) * b) >> 16) }
+
+/// Returns `a * b >> 16`, rounded to the nearest.
+export positional fn mult16_32_p16(a: i16, b: i32) -> i32 { return wrap((i64(a) * b + 32768) >> 16) }
+
+/// Returns `a * b >> 31`.
+export positional fn mult32_32_q31(a: i32, b: i32) -> i32 { return wrap((i64(a) * b) >> 31) }
+
+/// Returns `a * b >> 16`.
+export positional fn mult32_32_q16(a: i32, b: i32) -> i32 { return wrap((i64(a) * b) >> 16) }
+
+/// Returns `c + a * b`.
+export positional fn mac16_16(c: i32, a: i16, b: i16) -> i32 { return wrap(c + i32(a) * b) }
+
+/// Returns `c + (a * b >> 15)`.
+export positional fn mac16_32_q15(c: i32, a: i16, b: i32) -> i32 { return wrap(c + ((i64(a) * b) >> 15)) }
+
+/// Returns `c + (a * b >> 16)`.
+export positional fn mac16_32_q16(c: i32, a: i16, b: i32) -> i32 { return wrap(c + ((i64(a) * b) >> 16)) }
+
+/// Returns `a * b >> 11`.
+export positional fn mult16_16_q11(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 11 }
+
+/// Returns `a * b >> 13`.
+export positional fn mult16_16_q13(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 13 }
+
+/// Returns `a * b >> 14`.
+export positional fn mult16_16_q14(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 14 }
+
+/// Returns `a * b >> 15`.
+export positional fn mult16_16_q15(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 15 }
+
+/// Returns `a * b >> 13`, rounded to the nearest.
+export positional fn mult16_16_p13(a: i16, b: i16) -> i32 { return (i32(a) * b + 4096) >> 13 }
+
+/// Returns `a * b >> 14`, rounded to the nearest.
+export positional fn mult16_16_p14(a: i16, b: i16) -> i32 { return (i32(a) * b + 8192) >> 14 }
+
+/// Returns `a * b >> 15`, rounded to the nearest.
+export positional fn mult16_16_p15(a: i16, b: i16) -> i32 { return (i32(a) * b + 16384) >> 15 }
+
+/// Returns the product of the low halves of [a] and [b] in Q15, rounded.
+export positional fn frac_mul16(a: i32, b: i32) -> i32 { return (i32(low(a)) * low(b) + 16384) >> 15 }
+
+// The low 16 bits.
+positional fn low(a: i32) -> i16 { return wrap(a) }
+// The high 16 bits.
+positional fn high(a: i32) -> i16 { return wrap(a >> 16) }
+
+/// Returns `a * low(b) >> 16`.
+export positional fn smulwb(a: i32, b: i32) -> i32 { return wrap((i64(a) * low(b)) >> 16) }
+
+/// Returns `a + (b * low(c) >> 16)`.
+export positional fn smlawb(a: i32, b: i32, c: i32) -> i32 { return wrap(a + ((i64(b) * low(c)) >> 16)) }
+
+/// Returns `a * high(b) >> 16`.
+export positional fn smulwt(a: i32, b: i32) -> i32 { return wrap((i64(a) * high(b)) >> 16) }
+
+/// Returns `a + (b * high(c) >> 16)`.
+export positional fn smlawt(a: i32, b: i32, c: i32) -> i32 { return wrap(a + ((i64(b) * high(c)) >> 16)) }
+
+/// Returns `low(a) * low(b)`.
+export positional fn smulbb(a: i32, b: i32) -> i32 { return i32(low(a)) * low(b) }
+
+/// Returns `a + low(b) * low(c)`.
+export positional fn smlabb(a: i32, b: i32, c: i32) -> i32 { return wrap(a + i32(low(b)) * low(c)) }
+
+/// Returns `low(a) * high(b)`.
+export positional fn smulbt(a: i32, b: i32) -> i32 { return i32(low(a)) * high(b) }
+
+/// Returns `a + low(b) * high(c)`.
+export positional fn smlabt(a: i32, b: i32, c: i32) -> i32 { return wrap(a + i32(low(b)) * high(c)) }
+
+/// Returns `high(a) * high(b)`.
+export positional fn smultt(a: i32, b: i32) -> i32 { return i32(high(a)) * high(b) }
+
+/// Returns `a + high(b) * high(c)`.
+export positional fn smlatt(a: i32, b: i32, c: i32) -> i32 { return wrap(a + i32(high(b)) * high(c)) }
+
+/// Returns `a * b >> 16`.
+export positional fn smulww(a: i32, b: i32) -> i32 { return wrap((i64(a) * b) >> 16) }
+
+/// Returns `a + (b * c >> 16)`.
+export positional fn smlaww(a: i32, b: i32, c: i32) -> i32 { return wrap(a + ((i64(b) * c) >> 16)) }
+
+/// Returns `a * b >> 32`.
+export positional fn smmul(a: i32, b: i32) -> i32 { return wrap((i64(a) * b) >> 32) }
+
+/// Returns `a + low(b) * low(c)`.
+export positional fn smlalbb(a: i64, b: i32, c: i32) -> i64 { return wrap(a + i64(low(b)) * low(c)) }
+
+example {
+  mult16_32_q15(16384, 7) == 3 and mult16_32_q15(-16384, 7) == -4
+  smulwb(65536, 0x12345678) == 0x5678 and smulwt(65536, 0x12345678) == 0x1234
+  smulbb(0x10003, 0x20005) == 15 and smultt(0x10003, 0x20005) == 2
+}
+
+// ---- Shifts
+
+/// Returns `a >> by`, rounded to the nearest. [by] is in 0..=31.
+export positional fn pshr32(a: i32, by: i32) -> i32 {
+  let n = by & 31
+  return wrap(a + ((i32(1) << n) >> 1)) >> n
+}
+
+/// Returns `a >> by`, or `a << -by` if [by] is negative.
+export positional fn vshr32(a: i32, by: i32) -> i32 {
+  return if by > 0 then a >> (by & 31) else wrap(a << (wrap(-by) & 31))
+}
+
+/// Returns `a >> by`, rounded to the nearest. [by] is in 1..=31.
+export positional fn rshift_round(a: i32, by: i32) -> i32 {
+  return if by == 1 then wrap((a >> 1) + (a & 1)) else wrap((a >> (wrap(by - 1) & 31)) + 1) >> 1
+}
+
+/// Returns `a >> by`, rounded to the nearest. [by] is in 1..=63.
+export positional fn rshift_round64(a: i64, by: i32) -> i64 {
+  return if by == 1 then wrap((a >> 1) + (a & 1)) else wrap((a >> (wrap(by - 1) & 63)) + 1) >> 1
+}
+
+/// Returns `a << by`, or the end of the range that it would leave.
+export positional fn lshift_sat32(a: i32, by: i32) -> i32 {
+  let n = by & 31
+  return wrap(limit(a, least(i32) >> n, greatest(i32) >> n) << n)
+}
+
+/// Returns [a] with its bits turned to the right by [by], or to the left if that is negative.
+export positional fn ror32(a: i32, by: i32) -> i32 { return wrap(i32(rotr(wrap(u32(a)), wrap(u32(by))))) }
+
+example {
+  pshr32(5, 1) == 3 and pshr32(-5, 1) == -2 and vshr32(3, -2) == 12 and rshift_round(7, 2) == 2
+  lshift_sat32(1 << 30, 3) == (greatest(i32) >> 3) << 3 and ror32(1, 1) == least(i32) and ror32(1, -1) == 2
+}
+
+// ---- Ends
+
+/// Returns [x], or the nearest of [-a] and [a] if it lies beyond.
+export positional fn saturate(x: i32, a: i32) -> i32 { return if x > a then a else if x < -a then wrap(-a) else x }
+
+/// Returns [x], or the nearest number that has 16 bits.
+export positional fn sat16(x: i32) -> i16 { return clamp(x, -32768, 32767) }
+
+/// Returns [x], or the nearest number that has 8 bits.
+export positional fn sat8(x: i32) -> i8 { return clamp(x, -128, 127) }
+
+/// Returns [x], or the nearest number that has 32 bits.
+export positional fn sat32(x: i64) -> i32 { return clamp(x, -2147483648, 2147483647) }
+
+/// Returns `x >> by`, rounded, in its low 16 bits.
+export positional fn round16(x: i32, by: i32) -> i16 { return low(pshr32(x, by)) }
+
+/// Returns `x >> by`, rounded, and at most 32767 away from 0.
+export positional fn sround16(x: i32, by: i32) -> i16 { return clamp(pshr32(x, by), -32767, 32767) }
+
+/// Returns a sample of 16 bits for one with 12 bits behind the point.
+export positional fn sig2word16(x: i32) -> i16 { return sat16(pshr32(x, 12)) }
+
+/// Returns `a + b`, or the end of the range that it would leave.
+export positional fn add_sat32(a: i32, b: i32) -> i32 { return sat(a + b) }
+
+/// Returns `a - b`, or the end of the range that it would leave.
+export positional fn sub_sat32(a: i32, b: i32) -> i32 { return sat(a - b) }
+
+/// Returns `a + b` for two numbers that are not negative, or the greatest one.
+export positional fn add_pos_sat32(a: i32, b: i32) -> i32 {
+  let all: i32 = wrap(a + b)
+  return if all < 0 then greatest(i32) else all
+}
+
+/// Returns [a], or the nearest of two limits, whose order does not matter.
+export positional fn limit(a: i32, one: i32, other: i32) -> i32 {
+  return if one > other then max(min(a, one), other) else max(min(a, other), one)
+}
+
+/// Returns 1, 0 or -1.
+export positional fn sign(a: i32) -> i32 { return if a > 0 then 1 else if a < 0 then -1 else 0 }
+
+// ---- Logarithms, roots and quotients
+
+/// Returns how many bits [x] needs, 0 for 0.
+export positional fn ilog(x: u32) -> i32 in 0..=32 { return 32 - i32(lzcnt(x)) }
+
+/// Returns the place of the highest bit of [x], which is above 0.
+export positional fn ilog2(x: i32) -> i32 in -1..=31 { return ilog(wrap(u32(x))) - 1 }
+
+/// Returns [ilog2], and 0 for what is not above 0.
+export positional fn zlog2(x: i32) -> i32 in 0..=31 { return max(ilog2(max(x, 1)), 0) }
+
+/// Returns how many zeros stand in front of the bits of [x].
+export positional fn clz32(x: i32) -> i32 in 0..=32 { return i32(lzcnt(u32(wrap(u32(x))))) }
+
+/// Does the same for 16 bits, of which the lowest counts as one.
+export positional fn clz16(x: i16) -> i32 in 0..=32 { return clz32((i32(x) << 16) | 0x8000) }
+
+/// Does the same for 64 bits.
+export positional fn clz64(x: i64) -> i32 in 0..=64 {
+  let upper: i32 = wrap(x >> 32)
+  return if upper == 0 then 32 + clz32(wrap(x)) else clz32(upper)
+}
+
+/// Returns about the root of [x], at most 1 % off for a large one, and 0 for what is not above 0.
+export positional fn sqrt_approx(x: i32) -> i32 {
+  if x <= 0 { return 0 }
+  let zeros = clz32(x)
+  let part = ror32(x, 24 - zeros) & 0x7F
+  let y: i32 = (if zeros & 1 != 0 then i32(32768) else 46214) >> ((zeros >> 1) & 31)     // 46214 is the root of 2 in Q15
+  return smlawb(y, y, smulbb(213, part))
+}
+
+/// Returns about `(a << q) / b` with 32 bits of it, for a [b] that is not 0 and a [q] that is not negative.
+export positional fn div32_var_q(a: i32, b: i32, q: i32) -> i32 {
+  let a_head: i32 = clz32(wrap(abs(a))) - 1
+  let b_head: i32 = clz32(wrap(abs(b))) - 1
+  let rest: i32 = wrap(a << (a_head & 31))
+  let by: i32 = wrap(b << (b_head & 31))
+  let inverse: i32 = i32(greatest(i32) >> 2) / (by >> 16) else 0
+  let first = smulwb(rest, inverse)
+  let left: i32 = wrap(rest - (smmul(by, first) << 3))
+  return scaled(smlawb(first, left, inverse), wrap(29 + a_head - b_head - q))
+}
+
+/// Returns about `(1 << q) / b` with 32 bits of it, for a [b] that is not 0 and a [q] above 0.
+export positional fn inverse32_var_q(b: i32, q: i32) -> i32 {
+  let head: i32 = clz32(wrap(abs(b))) - 1
+  let by: i32 = wrap(b << (head & 31))
+  let inverse: i32 = i32(greatest(i32) >> 2) / (by >> 16) else 0
+  let first: i32 = wrap(inverse << 16)
+  let left: i32 = wrap(((i32(1) << 29) - smulwb(by, inverse)) << 3)
+  return scaled(smlaww(first, left, inverse), wrap(61 - head - q))
+}
+
+// Shifts to the right by [by], or to the left if that is not above 0.
+positional fn scaled(x: i32, by: i32) -> i32 {
+  if by <= 0 { return lshift_sat32(x, wrap(-by)) }
+  return if by < 32 then x >> by else 0
+}
+
+example {
+  ilog(0) == 0 and ilog(1) == 1 and ilog(255) == 8 and ilog2(256) == 8 and clz32(1) == 31 and clz64(1) == 63
+  sqrt_approx(10000) == 98
+  abs(div32_var_q(1000, 10, 4) - 1600) <= 1 and abs(inverse32_var_q(4, 16) - 16384) <= 1
+}
+
+// ---- Rows of numbers
+
+/// Copies the first [count] of [from] to [to]. What does not fit is left out. Within one row take
+/// [move_within].
+export positional fn copy(to: &[T], from: [T], count: i32) where T in integer {
+  let n = min(min(u64(max(count, 0)), length(to)), length(from))
+  Views.copy_items(to = &to, from = from[0..n])
+}
+
+/// Copies [count] numbers of [items] from [from] to [to] as they were before, also where the two overlap. Copies none if
+/// they do not all lie there.
+export positional fn move_within(items: &[T], to: i32, from: i32, count: i32) where T in integer {
+  let _ = Views.copy_within(items = &items, to = to, from = from, count = count)
+}
+
+/// Puts zeros into the first [count] of [to].
+export positional fn clear(to: &[T], count: i32) where T in integer {
+  let n = min(u64(max(count, 0)), length(to))
+  Views.fill(to = &to[0..n], value = 0)
+}
+
+example {
+  let row = stack([i16(1), 2, 3, 4, 5])
+  copy(&row[1..], [i16(7), 8, 9], 2)
+  row[1] == 7 and row[2] == 8 and row[3] == 4 and row[4] == 5
+  clear(&row, 9)
+  row[4] == 0
+}

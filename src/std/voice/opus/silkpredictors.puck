@@ -1,0 +1,597 @@
+/// See the reference.
+module SilkPredictors
+
+
+/// OPT: Using `celt_fir`() for this function should be faster, but it may cause
+/// integer overflows in intermediate values (not final results), which the
+/// current implementation silences by casting to unsigned. Enabling
+/// this should be safe in pretty much all cases, even though it is not technically
+/// C89-compliant.
+export positional fn lpc_analysis_filter(out: &[i16], in_: [i16], b_: [i16], len: i32, d: i32) {
+  for ix in d..len {
+    let in_ptr_at: i32 = wrap(ix - 1)
+    var out32_q12: i32 = OpusMaths.smulbb(in_[in_ptr_at], b_[0]) else 0
+    // Allowing wrap around so that two wraps can cancel each other. The rare
+    // cases where the result wraps around can only be triggered by invalid streams
+    out32_q12 = OpusMaths.smlabb(out32_q12, in_[in_ptr_at - 1], b_[1]) else 0
+    out32_q12 = OpusMaths.smlabb(out32_q12, in_[in_ptr_at - 2], b_[2]) else 0
+    out32_q12 = OpusMaths.smlabb(out32_q12, in_[in_ptr_at - 3], b_[3]) else 0
+    out32_q12 = OpusMaths.smlabb(out32_q12, in_[in_ptr_at - 4], b_[4]) else 0
+    out32_q12 = OpusMaths.smlabb(out32_q12, in_[in_ptr_at - 5], b_[5]) else 0
+    var j: i32
+    j = 6
+    while j < d bound 65536 else { return } {
+      out32_q12 = OpusMaths.smlabb(out32_q12, in_[in_ptr_at + (-j)], b_[j]) else 0
+      out32_q12 = OpusMaths.smlabb(out32_q12, in_[in_ptr_at + (-j - 1)], b_[j + 1]) else 0
+      j = wrap(j + 2)
+    }
+    // Subtract prediction
+    out32_q12 = wrap((i32(in_[in_ptr_at + 1]) << 12) - out32_q12) else 0
+    // Scale to Q0
+    let out32: i32 = OpusMaths.rshift_round(out32_q12, 12)
+    // Saturate output
+    out[ix] = OpusMaths.sat16(out32) else { return }
+  }
+  // Set first d output samples to zero
+  OpusMaths.clear(&out, d)
+}
+
+/// Convert int32 coefficients to int16 coefs and make sure there's no wrap-around.
+/// This logic is reused in `_celt_lpc`(). Any bug fixes should also be applied there.
+export positional fn lpc_fit(a_qout: &[i16], a_qin: &[i32], qout: i32, qin: i32, d: i32) {
+  var idx: i32 = 0
+  var i: i32
+  // Limit the maximum absolute value of the prediction coefficients, so that they'll fit in int16
+  i = 0
+  while i < 10 bound 65536 else { return } {
+    // Find maximum absolute value and its index
+    var maxabs: i32 = 0
+    for k in 0..d {
+      let absval: i32 = wrap(abs(a_qin[k])) else 0
+      if absval > maxabs {
+        maxabs = absval
+        idx = k
+      }
+    }
+    maxabs = OpusMaths.rshift_round(maxabs, wrap(qin - qout))
+    if maxabs > 32767 {
+      // Reduce magnitude of prediction coefficients
+      // ( silk_int32_MAX >> 14 ) + silk_int16_MAX = 163838
+      maxabs = min(maxabs, 163838)
+      let chirp_q16: i32 = wrap(65470 - wrap(wrap(maxabs - 32767) << 14) / (wrap(maxabs * (idx + 1)) >> 2)) else 0        // 65470 is 0.999 in Q16
+      SilkMaths.bwexpander_32(&a_qin, d, chirp_q16)
+    } else {
+      break
+    }
+    wrap(i += 1)
+  }
+  if i == 10 {
+    // Reached the last iteration, clip the coefficients
+    for k in 0..d {
+      a_qout[k] = OpusMaths.sat16(OpusMaths.rshift_round(a_qin[k], wrap(qin - qout))) else { return }
+      a_qin[k] = wrap(i32(a_qout[k]) << (wrap(qin - qout) & 31)) else { return }
+    }
+  } else {
+    for k in 0..d {
+      a_qout[k] = wrap(OpusMaths.rshift_round(a_qin[k], wrap(qin - qout))) else { return }
+    }
+  }
+}
+
+// Compute inverse of LPC prediction gain, and
+// test if LPC coefficients are stable (all poles within unit circle)
+positional fn lpc_inverse_pred_gain_qa(a_qa: &[i32], order: i32) -> i32 {
+  var inv_gain_q30: i32 = 1073741824        // 1073741824 is 1 in Q30
+  var k: i32
+  var rc_q31: i32
+  var rc_mult1_q30: i32
+  k = wrap(order - 1)
+  while k > 0 bound 65536 else { return 0 } {
+    // Check for stability
+    let is_1 = (a_qa[k] > 16773022 or a_qa[k] < -16773022) else false        // 16773022 is 0.99975 in Q24
+    if is_1 {
+      return 0
+    }
+    // Set RC equal to negated AR coef
+    rc_q31 = wrap(-(a_qa[k] << 7)) else 0
+    // rc_mult1_Q30 range: ( 1 : 2^30 )
+    rc_mult1_q30 = wrap(1073741824 - OpusMaths.smmul(rc_q31, rc_q31))        // 1073741824 is 1 in Q30
+    // reduce A_LIMIT if fails
+    // Update inverse gain
+    // invGain_Q30 range: ( 0 : 2^30 )
+    inv_gain_q30 = wrap(OpusMaths.smmul(inv_gain_q30, rc_mult1_q30) << 2)
+    // 107374 is 0.0001 in Q30
+    if inv_gain_q30 < 107374 {
+      return 0
+    }
+    // rc_mult2 range: ( 2^30 : silk_int32_MAX )
+    let mult2q: i32 = wrap(32 - OpusMaths.clz32(wrap(abs(rc_mult1_q30))))
+    let rc_mult2: i32 = OpusMaths.inverse32_var_q(rc_mult1_q30, wrap(mult2q + 30))
+    // Update AR coefficient
+    for n in 0..wrap(k + 1) >> 1 {
+      let tmp1: i32 = a_qa[n] else 0
+      let tmp2: i32 = a_qa[k - n - 1] else 0
+      var tmp64: i64 = OpusMaths.rshift_round64(wrap(i64(OpusMaths.sub_sat32(tmp1, wrap(i32(OpusMaths.rshift_round64(wrap(i64(tmp2) * rc_q31), 31))))) * rc_mult2), mult2q)
+      if tmp64 > 2147483647 or tmp64 < -2147483648 {
+        return 0
+      }
+      a_qa[n] = wrap(tmp64) else { return 0 }
+      tmp64 = OpusMaths.rshift_round64(wrap(i64(OpusMaths.sub_sat32(tmp2, wrap(i32(OpusMaths.rshift_round64(wrap(i64(tmp1) * rc_q31), 31))))) * rc_mult2), mult2q)
+      if tmp64 > 2147483647 or tmp64 < -2147483648 {
+        return 0
+      }
+      a_qa[k - n - 1] = wrap(tmp64) else { return 0 }
+    }
+    wrap(k -= 1)
+  }
+  // Check for stability
+  let is_2 = (a_qa[k] > 16773022 or a_qa[k] < -16773022) else false        // 16773022 is 0.99975 in Q24
+  if is_2 {
+    return 0
+  }
+  // Set RC equal to negated AR coef
+  rc_q31 = wrap(-(a_qa[0] << 7)) else 0
+  // Range: ( 1 : 2^30 )
+  rc_mult1_q30 = wrap(1073741824 - OpusMaths.smmul(rc_q31, rc_q31))        // 1073741824 is 1 in Q30
+  // Update inverse gain
+  // Range: ( 0 : 2^30 )
+  inv_gain_q30 = wrap(OpusMaths.smmul(inv_gain_q30, rc_mult1_q30) << 2)
+  // 107374 is 0.0001 in Q30
+  if inv_gain_q30 < 107374 {
+    return 0
+  }
+  return inv_gain_q30
+}
+
+/// For input in Q12 domain
+export positional fn lpc_inverse_pred_gain(a_q12: [i16], order: i32) -> i32 {
+  let atmp_qa = stack([i32; OpusSizes.silk_max_order_lpc])
+  var dc_resp: i32 = 0
+  // Increase Q domain of the AR coefficients
+  for k in 0..order {
+    dc_resp = wrap(dc_resp + i32(a_q12[k])) else 0
+    atmp_qa[k] = wrap(i32(a_q12[k]) << 12) else { return 0 }
+  }
+  // If the DC is unstable, we don't even need to do the full calculations
+  if dc_resp >= 4096 {
+    return 0
+  }
+  return lpc_inverse_pred_gain_qa(&atmp_qa, order)
+}
+
+// helper function for NLSF2A(..)
+positional fn nlsf2a_find_poly(out: &[i32], c_lsf: [i32], dd: i32) {
+  out[0] = 65536 else { return }
+  out[1] = wrap(-c_lsf[0]) else { return }
+  for k in 1..dd {
+    // QA
+    let ftmp: i32 = c_lsf[2 * k] else 0
+    out[k + 1] = wrap((out[k - 1] << 1) - wrap(i32(OpusMaths.rshift_round64(wrap(i64(ftmp) * out[k]), 16)))) else { return }
+    for n_down in 0..=wrap(k - 2) {
+      let n: i32 = wrap(k - n_down)
+      out[n] = wrap(out[n] + (out[n - 2] - wrap(i32(OpusMaths.rshift_round64(wrap(i64(ftmp) * out[n - 1]), 16))))) else { return }
+    }
+    out[1] = wrap(out[1] - ftmp) else { return }
+  }
+}
+
+const ordering16: [u8] = [0, 15, 8, 7, 4, 11, 12, 3, 2, 13, 10, 5, 6, 9, 14, 1]
+
+const ordering10: [u8] = [0, 9, 6, 3, 4, 5, 8, 1, 2, 7]
+
+/// compute whitening filter coefficients from normalized line spectral frequencies
+export positional fn nlsf2a(a_q12: &[i16], nlsf: [i16], d: i32) {
+  // This ordering was found to maximize quality. It improves numerical accuracy of
+  // silk_NLSF2A_find_poly() compared to "standard" ordering.
+  let cos_lsf_qa = stack([i32; OpusSizes.silk_max_order_lpc])
+  let p = stack([i32; 13])
+  let q = stack([i32; 13])
+  let a32_qa1 = stack([i32; OpusSizes.silk_max_order_lpc])
+  // convert LSFs to 2*cos(LSF), using piecewise linear curve from table
+  let ordering: [u8] = if d == 16 then ordering16 else ordering10
+  for k in 0..d {
+    // f_int on a scale 0-127 (rounded down)
+    let f_int: i32 = nlsf[k] >> 8 else 0
+    // f_frac, range: 0..255
+    let f_frac: i32 = wrap(nlsf[k] - (f_int << 8)) else 0
+    // Read start and end value from table
+    // Q12
+    let cos_val: i32 = SilkTables.lsfcos_tab_fix_q12[f_int] else 0
+    // Q12, with a range of 0..200
+    let delta: i32 = wrap(SilkTables.lsfcos_tab_fix_q12[f_int + 1] - cos_val) else 0
+    // Linear interpolation
+    // QA
+    cos_lsf_qa[ordering[k]] = OpusMaths.rshift_round(wrap((cos_val << 8) + delta * f_frac), 4) else { return }
+  }
+  let dd: i32 = d >> 1
+  // generate even and odd polynomials using convolution
+  let cos_lsf_qa_1 = cos_lsf_qa[0..]
+  nlsf2a_find_poly(&p, cos_lsf_qa_1, dd)
+  let cos_lsf_qa_2 = cos_lsf_qa[1..]
+  nlsf2a_find_poly(&q, cos_lsf_qa_2, dd)
+  // convert even and odd polynomials to opus_int32 Q12 filter coefs
+  for k in 0..dd {
+    let ptmp: i32 = wrap(p[k + 1] + p[k]) else 0
+    let qtmp: i32 = wrap(q[k + 1] - q[k]) else 0
+    // the Ptmp and Qtmp values at this stage need to fit in int32
+    // QA+1
+    a32_qa1[k] = wrap(-qtmp - ptmp) else { return }
+    // QA+1
+    a32_qa1[d - k - 1] = wrap(qtmp - ptmp) else { return }
+  }
+  // Convert int32 coefficients to Q12 int16 coefs
+  lpc_fit(&a_q12, &a32_qa1, 12, 17, d)
+  var i: i32
+  i = 0
+  while lpc_inverse_pred_gain(a_q12, d) == 0 and i < 16 bound 65536 else { return } {
+    // Prediction coefficients are (too close to) unstable; apply bandwidth expansion
+    // on the unscaled coefficients, convert to Q12 and measure again
+    SilkMaths.bwexpander_32(&a32_qa1, d, wrap(65536 - (i32(2) << (i & 31))))
+    for k in 0..d {
+      // QA+1 -> Q12
+      a_q12[k] = wrap(OpusMaths.rshift_round(a32_qa1[k], 5)) else { return }
+    }
+    wrap(i += 1)
+  }
+}
+
+// Helper function for A2NLSF(..)
+// Transforms polynomials from cos(n*f) to cos(f)^n
+positional fn a2nlsf_trans_poly(p: &[i32], dd: i32) {
+  for k in 2..=dd {
+    for n_down in 0..=wrap(dd - (k + 1)) {
+      let n: i32 = wrap(dd - n_down)
+      p[n - 2] = wrap(p[n - 2] - p[n]) else { return }
+    }
+    p[k - 2] = wrap(p[k - 2] - (p[k] << 1)) else { return }
+  }
+}
+
+// Helper function for A2NLSF(..)
+// Polynomial evaluation
+positional fn a2nlsf_eval_poly(p: &[i32], x: i32, dd: i32) -> i32 {
+  // Q16
+  var y32: i32 = p[dd] else 0
+  let x_q16: i32 = wrap(x << 4)
+  if 8 == dd {
+    y32 = OpusMaths.smlaww(p[7], y32, x_q16) else 0
+    y32 = OpusMaths.smlaww(p[6], y32, x_q16) else 0
+    y32 = OpusMaths.smlaww(p[5], y32, x_q16) else 0
+    y32 = OpusMaths.smlaww(p[4], y32, x_q16) else 0
+    y32 = OpusMaths.smlaww(p[3], y32, x_q16) else 0
+    y32 = OpusMaths.smlaww(p[2], y32, x_q16) else 0
+    y32 = OpusMaths.smlaww(p[1], y32, x_q16) else 0
+    y32 = OpusMaths.smlaww(p[0], y32, x_q16) else 0
+  } else {
+    for n_down in 0..dd {
+      let n: i32 = wrap(wrap(dd - 1) - n_down)
+      // Q16
+      y32 = OpusMaths.smlaww(p[n], y32, x_q16) else 0
+    }
+  }
+  return y32
+}
+
+positional fn a2nlsf_init(a_q16: [i32], p: &[i32], q: &[i32], dd: i32) {
+  // Convert filter coefs to even and odd polynomials
+  p[dd] = 65536 else { return }
+  q[dd] = 65536 else { return }
+  for k in 0..dd {
+    // Q16
+    p[k] = wrap(-a_q16[dd - k - 1] - a_q16[dd + k]) else { return }
+    // Q16
+    q[k] = wrap(-a_q16[dd - k - 1] + a_q16[dd + k]) else { return }
+  }
+  // Divide out zeros as we have that for even filter orders,
+  // z =  1 is always a root in Q, and
+  // z = -1 is always a root in P
+  for k_down in 0..=wrap(dd - 1) {
+    let k: i32 = wrap(dd - k_down)
+    p[k - 1] = wrap(p[k - 1] - p[k]) else { return }
+    q[k - 1] = wrap(q[k - 1] + q[k]) else { return }
+  }
+  // Transform polynomials from cos(n*f) to cos(f)^n
+  a2nlsf_trans_poly(&p, dd)
+  a2nlsf_trans_poly(&q, dd)
+}
+
+/// Compute Normalized Line Spectral Frequencies (NLSFs) from whitening filter coefficients
+/// If not all roots are found, the `a_Q16` coefficients are bandwidth expanded until convergence.
+export positional fn a2nlsf(nlsf: &[i16], a_q16: &[i32], d: i32) {
+  let pq = stack([[i32; 13]; 2])
+  // Store pointers to array
+  let dd: i32 = d >> 1
+  a2nlsf_init(a_q16, &pq[0], &pq[1], dd)
+  // Find roots, alternating between P and Q
+  // Pointer to polynomial
+  var p: &[i32] = &pq[0]
+  // Q12
+  var xlo: i32 = SilkTables.lsfcos_tab_fix_q12[0]
+  var ylo: i32 = a2nlsf_eval_poly(&p, xlo, dd)
+  var root_ix: i32
+  if ylo < 0 {
+    // Set the first NLSF to zero and move on to the next
+    nlsf[0] = 0 else { return }
+    // Pointer to polynomial
+    p = &pq[1]
+    ylo = a2nlsf_eval_poly(&p, xlo, dd)
+    // Index of current root
+    root_ix = 1
+  } else {
+    // Index of current root
+    root_ix = 0
+  }
+  // Loop counter
+  var k: i32 = 1
+  // Counter for bandwidth expansions applied
+  var i: i32 = 0
+  var thr: i32 = 0
+  while true bound 65536 else { return } {
+    // Evaluate polynomial
+    // Q12
+    var xhi: i32 = SilkTables.lsfcos_tab_fix_q12[k] else 0
+    var yhi: i32 = a2nlsf_eval_poly(&p, xhi, dd)
+    // Detect zero crossing
+    if (ylo <= 0 and yhi >= thr) or (ylo >= 0 and yhi <= -thr) {
+      if yhi == 0 {
+        // If the root lies exactly at the end of the current
+        // interval, look for the next root in the next interval
+        thr = 1
+      } else {
+        thr = 0
+      }
+      // Binary division
+      var ffrac: i32 = -256
+      for m in 0..3 {
+        // Evaluate polynomial
+        let xmid: i32 = OpusMaths.rshift_round(wrap(xlo + xhi), 1)
+        let ymid: i32 = a2nlsf_eval_poly(&p, xmid, dd)
+        // Detect zero crossing
+        if (ylo <= 0 and ymid >= 0) or (ylo >= 0 and ymid <= 0) {
+          // Reduce frequency
+          xhi = xmid
+          yhi = ymid
+        } else {
+          // Increase frequency
+          xlo = xmid
+          ylo = ymid
+          ffrac = wrap(ffrac + (i32(128) >> m))
+        }
+      }
+      // Interpolate
+      if abs(ylo) < 65536 {
+        // Avoid dividing by zero
+        let den: i32 = wrap(ylo - yhi)
+        let nom: i32 = wrap((ylo << 5) + (den >> 1))
+        if den != 0 {
+          ffrac = wrap(ffrac + nom / den)
+        }
+      } else {
+        // No risk of dividing by zero because abs(ylo - yhi) >= abs(ylo) >= 65536
+        ffrac = wrap(ffrac + ylo / (wrap(ylo - yhi) >> 5)) else 0
+      }
+      nlsf[root_ix] = wrap(min(wrap((k << 8) + ffrac), 32767)) else { return }
+      // Next root
+      wrap(root_ix += 1)
+      if root_ix >= d {
+        break
+      }
+      // Found all roots
+      // Alternate pointer to polynomial
+      p = &pq[root_ix & 1]
+      // Evaluate polynomial
+      // Q12
+      xlo = SilkTables.lsfcos_tab_fix_q12[k - 1] else 0
+      ylo = wrap(wrap(1 - (root_ix & 2)) << 12)
+    } else {
+      // Increment loop counter
+      wrap(k += 1)
+      xlo = xhi
+      ylo = yhi
+      thr = 0
+      if k > 128 {
+        wrap(i += 1)
+        if i > 16 {
+          // Set NLSFs to white spectrum and exit
+          nlsf[0] = wrap(i32(32768) / wrap(d + 1)) else { return }
+          k = 1
+          while k < d bound 65536 else { return } {
+            nlsf[k] = wrap(i32(nlsf[k - 1]) + nlsf[0]) else { return }
+            wrap(k += 1)
+          }
+          return
+        }
+        // Error: Apply progressively more bandwidth expansion and run again
+        SilkMaths.bwexpander_32(&a_q16, d, wrap(65536 - (i32(1) << (i & 31))))
+        a2nlsf_init(a_q16, &pq[0], &pq[1], dd)
+        // Pointer to polynomial
+        p = &pq[0]
+        // Q12
+        xlo = SilkTables.lsfcos_tab_fix_q12[0]
+        ylo = a2nlsf_eval_poly(&p, xlo, dd)
+        if ylo < 0 {
+          // Set the first NLSF to zero and move on to the next
+          nlsf[0] = 0 else { return }
+          // Pointer to polynomial
+          p = &pq[1]
+          ylo = a2nlsf_eval_poly(&p, xlo, dd)
+          // Index of current root
+          root_ix = 1
+        } else {
+          // Index of current root
+          root_ix = 0
+        }
+        // Reset loop counter
+        k = 1
+      }
+    }
+  }
+}
+
+/// Constant Definitions
+/// NLSF stabilizer, for a single input data vector
+export positional fn nlsf_stabilize(nlsf_q15: &[i16], ndelta_min_q15: [i16], l: i32) {
+  var i_2: i32 = 0
+  var loops: i32
+  // This is necessary to ensure an output within range of a opus_int16
+  loops = 0
+  while loops < 20 bound 65536 else { return } {
+    // Find smallest distance
+    // First element
+    var min_diff_q15: i32 = wrap(i32(nlsf_q15[0]) - ndelta_min_q15[0]) else 0
+    i_2 = 0
+    var diff_q15: i32
+    // Middle elements
+    for i in 1..=wrap(l - 1) {
+      diff_q15 = wrap(nlsf_q15[i] - (i32(nlsf_q15[i - 1]) + ndelta_min_q15[i])) else 0
+      if diff_q15 < min_diff_q15 {
+        min_diff_q15 = diff_q15
+        i_2 = i
+      }
+    }
+    // Last element
+    diff_q15 = wrap(32768 - (i32(nlsf_q15[l - 1]) + ndelta_min_q15[l])) else 0
+    if diff_q15 < min_diff_q15 {
+      min_diff_q15 = diff_q15
+      i_2 = l
+    }
+    // Now check if the smallest distance non-negative
+    if min_diff_q15 >= 0 {
+      return
+    }
+    if i_2 == 0 {
+      // Move away from lower limit
+      nlsf_q15[0] = ndelta_min_q15[0] else { return }
+    } else {
+      if i_2 == l {
+        // Move away from higher limit
+        nlsf_q15[l - 1] = wrap(32768 - i32(ndelta_min_q15[l])) else { return }
+      } else {
+        // Find the lower extreme for the location of the current center frequency
+        var min_center_q15: i32 = 0
+        for k in 0..i_2 {
+          min_center_q15 = wrap(min_center_q15 + ndelta_min_q15[k]) else 0
+        }
+        min_center_q15 = wrap(min_center_q15 + (ndelta_min_q15[i_2] >> 1)) else 0
+        // Find the upper extreme for the location of the current center frequency
+        var max_center_q15: i32 = 32768
+        for k_down in 0..=wrap(l - (i_2 + 1)) {
+          let k: i32 = wrap(l - k_down)
+          max_center_q15 = wrap(max_center_q15 - ndelta_min_q15[k]) else 0
+        }
+        max_center_q15 = wrap(max_center_q15 - (ndelta_min_q15[i_2] >> 1)) else 0
+        // Move apart, sorted by value, keeping the same center frequency
+        let center_freq_q15: i16 = wrap(OpusMaths.limit(OpusMaths.rshift_round(wrap(i32(nlsf_q15[i_2 - 1]) + i32(nlsf_q15[i_2])), 1), min_center_q15, max_center_q15)) else 0
+        nlsf_q15[i_2 - 1] = wrap(i32(center_freq_q15) - (ndelta_min_q15[i_2] >> 1)) else { return }
+        nlsf_q15[i_2] = wrap(i32(nlsf_q15[i_2 - 1]) + ndelta_min_q15[i_2]) else { return }
+      }
+    }
+    wrap(loops += 1)
+  }
+  // Safe and simple fall back method, which is less ideal than the above
+  if loops == 20 {
+    // Insertion sort (fast for already almost sorted arrays):
+    // Best case:  O(n)   for an already sorted array
+    // Worst case: O(n^2) for an inversely sorted array
+    let nlsf_q15_1 = &nlsf_q15[0..]
+    SilkMaths.insertion_sort_increasing_all_values_int16(&nlsf_q15_1, l)
+    // First NLSF should be no less than NDeltaMin(0)
+    nlsf_q15[0] = max(nlsf_q15[0], ndelta_min_q15[0]) else { return }
+    // Keep delta_min distance between the NLSFs
+    for i in 1..l {
+      nlsf_q15[i] = max(nlsf_q15[i], OpusMaths.sat16(wrap(i32(nlsf_q15[i - 1]) + ndelta_min_q15[i]))) else { return }
+    }
+    // Last NLSF should be no higher than 1 - NDeltaMin(L)
+    nlsf_q15[l - 1] = wrap(min(i32(nlsf_q15[l - 1]), wrap(32768 - i32(ndelta_min_q15[l])))) else { return }
+    // Keep NDeltaMin distance between the NLSFs
+    for i_down in 0..=wrap(l - 2) {
+      let i: i32 = wrap(wrap(l - 2) - i_down)
+      nlsf_q15[i] = wrap(min(i32(nlsf_q15[i]), wrap(i32(nlsf_q15[i + 1]) - ndelta_min_q15[i + 1]))) else { return }
+    }
+  }
+}
+
+/// R. Laroia, N. Phamdo and N. Farvardin, "Robust and Efficient Quantization of Speech LSP
+/// Parameters Using Structured Vector Quantization", Proc. IEEE Int. Conf. Acoust., Speech,
+/// Signal Processing, pp. 641-644, 1991.
+/// Laroia low complexity NLSF weights
+export positional fn nlsf_vq_weights_laroia(p_nlsfw_q_out: &[i16], p_nlsf_q15: [i16], d: i32) {
+  // First value
+  var tmp1_int: i32 = max(p_nlsf_q15[0], 1) else 0
+  tmp1_int = i32(131072) / tmp1_int else 0
+  var tmp2_int: i32 = max(wrap(i32(p_nlsf_q15[1]) - p_nlsf_q15[0]), 1) else 0
+  tmp2_int = i32(131072) / tmp2_int else 0
+  p_nlsfw_q_out[0] = wrap(min(wrap(tmp1_int + tmp2_int), 32767)) else { return }
+  var k: i32
+  // Main loop
+  k = 1
+  while k < d - 1 bound 65536 else { return } {
+    tmp1_int = max(wrap(i32(p_nlsf_q15[k + 1]) - p_nlsf_q15[k]), 1) else 0
+    tmp1_int = i32(131072) / tmp1_int else 0
+    p_nlsfw_q_out[k] = wrap(min(wrap(tmp1_int + tmp2_int), 32767)) else { return }
+    tmp2_int = max(wrap(i32(p_nlsf_q15[k + 2]) - p_nlsf_q15[k + 1]), 1) else 0
+    tmp2_int = i32(131072) / tmp2_int else 0
+    p_nlsfw_q_out[k + 1] = wrap(min(wrap(tmp1_int + tmp2_int), 32767)) else { return }
+    k = wrap(k + 2)
+  }
+  // Last value
+  tmp1_int = max(wrap(32768 - i32(p_nlsf_q15[d - 1])), 1) else 0
+  tmp1_int = i32(131072) / tmp1_int else 0
+  p_nlsfw_q_out[d - 1] = wrap(min(wrap(tmp1_int + tmp2_int), 32767)) else { return }
+}
+
+/// Unpack predictor values and indices for entropy coding tables
+export positional fn nlsf_unpack(ec_ix: &[i16], pred_q8: &[u8], ps_nlsf_cb: &SilkTables.NlsfBook, cb1_index: i32) {
+  var ec_sel_ptr_at: i32 = wrap(cb1_index * ps_nlsf_cb.order) / 2
+  var i: i32
+  i = 0
+  while i < ps_nlsf_cb.order bound 65536 else { return } {
+    let entry_: u8 = ps_nlsf_cb.ec_sel[ec_sel_ptr_at] else 0
+    wrap(ec_sel_ptr_at += 1)
+    ec_ix[i] = wrap(OpusMaths.smulbb((entry_ >> 1) & 7, 9)) else { return }
+    pred_q8[i] = ps_nlsf_cb.pred_q8[i + (entry_ & 1) * (i32(ps_nlsf_cb.order) - 1)] else { return }
+    ec_ix[i + 1] = wrap(OpusMaths.smulbb((entry_ >> 5) & 7, 9)) else { return }
+    pred_q8[i + 1] = ps_nlsf_cb.pred_q8[i + ((entry_ >> 4) & 1) * (i32(ps_nlsf_cb.order) - 1) + 1] else { return }
+    i = wrap(i + 2)
+  }
+}
+
+// Predictive dequantizer for NLSF residuals
+positional fn nlsf_residual_dequant(x_q10: &[i16], indices: [i8], pred_coef_q8: [u8], quant_step_size_q16: i32, order: i16) {
+  var out_q10: i32 = 0
+  for i_down in 0..wrap(i32(order)) {
+    let i: i32 = wrap(wrap(i32(order) - 1) - i_down)
+    let pred_q10: i32 = OpusMaths.smulbb(out_q10, i16(pred_coef_q8[i])) >> 8 else 0
+    out_q10 = wrap(i32(indices[i]) << 10) else 0
+    if out_q10 > 0 {
+      out_q10 = wrap(out_q10 - 102)        // 102 is 0.1 in Q10
+    } else {
+      if out_q10 < 0 {
+        out_q10 = wrap(out_q10 + 102)        // 102 is 0.1 in Q10
+      }
+    }
+    out_q10 = OpusMaths.smlawb(pred_q10, out_q10, quant_step_size_q16)
+    x_q10[i] = wrap(out_q10) else { return }
+  }
+}
+
+/// NLSF vector decoder
+export positional fn nlsf_decode(p_nlsf_q15: &[i16], nlsfindices: &[i8], ps_nlsf_cb: &SilkTables.NlsfBook) {
+  let pred_q8 = stack([u8; OpusSizes.max_lpc_order])
+  let ec_ix = stack([i16; OpusSizes.max_lpc_order])
+  let res_q10 = stack([i16; OpusSizes.max_lpc_order])
+  // Unpack entropy table indices and predictor for current CB1 index
+  nlsf_unpack(&ec_ix, &pred_q8, &ps_nlsf_cb, nlsfindices[0]) else { return }
+  // Predictive residual dequantizer
+  let nlsfindices_1 = nlsfindices[1..] else { return }
+  nlsf_residual_dequant(&res_q10, nlsfindices_1, pred_q8, ps_nlsf_cb.quant_step_size_q16, ps_nlsf_cb.order)
+  // Apply inverse square-rooted weights to first stage and add to output
+  let p_cb_element_at: i32 = wrap(i32(nlsfindices[0]) * ps_nlsf_cb.order)
+  let p_cb_wght_q9_at: i32 = wrap(i32(nlsfindices[0]) * ps_nlsf_cb.order)
+  for i in 0..ps_nlsf_cb.order {
+    let nlsf_q15_tmp: i32 = wrap(wrap(i32(res_q10[i]) << 14) / ps_nlsf_cb.cb1_wght_q9[p_cb_wght_q9_at + i] + (i32(i16(ps_nlsf_cb.cb1_nlsf_q8[p_cb_element_at + i])) << 7)) else 0
+    p_nlsf_q15[i] = wrap(OpusMaths.limit(nlsf_q15_tmp, 0, 32767)) else { return }
+  }
+  // NLSF stabilization
+  nlsf_stabilize(&p_nlsf_q15, ps_nlsf_cb.delta_min_q15, ps_nlsf_cb.order)
+}

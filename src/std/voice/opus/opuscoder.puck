@@ -1,0 +1,535 @@
+/// The range coder of RFC 6716 §4.1 and §5.1: numbers with given chances become bytes from the front of a packet, and
+/// plain bits lie at its end. What `celt/entcode.c`, `celt/entenc.c` and `celt/entdec.c` of the reference do. A read
+/// past the end gives zeros, and a write past it sets [Coder.error]. See `NOTICE.md`.
+module OpusCoder
+
+
+
+/// See `ec_ctx` of the reference.
+export struct Coder {
+  buf: &[u8] = []
+  from: [u8] = []        /// What is read.
+  storage: u32 = 0
+  end_offs: u32 = 0
+  end_window: u32 = 0
+  nend_bits: i32 = 0
+  nbits_total: i32 = 0
+  offs: u32 = 0
+  rng: u32 = 0
+  val: u32 = 0
+  ext: u32 = 0
+  rem: i32 = 0
+  error: i32 = 0
+}
+
+/// See `ec_range_bytes` of the reference.
+export positional fn ec_range_bytes(this: &Coder) -> u32 {
+  return this.offs
+}
+
+/// See `ec_get_error` of the reference.
+export positional fn ec_get_error(this: &Coder) -> i32 {
+  return this.error
+}
+
+/// See `ec_tell` of the reference.
+export positional fn ec_tell(this: &Coder) -> i32 {
+  return wrap(this.nbits_total - OpusMaths.ilog(this.rng))
+}
+
+/// See `celt_udiv` of the reference.
+export positional fn udiv(n: u32, d: u32) -> u32 {
+  return n / d else 0
+}
+
+/// See `celt_sudiv` of the reference.
+export positional fn sudiv(n: i32, d: i32) -> i32 {
+  return n / d else 0
+}
+
+const correction: [u32] = [35733, 38967, 42495, 46340, 50535, 55109, 60097, 65535]
+
+/// See `ec_tell_frac` of the reference.
+export positional fn ec_tell_frac(this: &Coder) -> u32 {
+  let nbits: u32 = wrap(this.nbits_total << OpusSizes.bitres)
+  var l: i32 = OpusMaths.ilog(this.rng)
+  let r: u32 = this.rng >> (wrap(l - 16) & 31)
+  var b_: u32 = wrap((r >> 12) - 8)
+  b_ = wrap(b_ + wrap(u32((if r > correction[b_] then i32(1) else 0)))) else 0
+  l = wrap(wrap(u32(l << 3)) + b_)
+  return wrap(nbits - wrap(u32(l)))
+}
+
+// A range encoder.
+// See entdec.c and the references for implementation details \cite{Mar79,MNW98}.
+// @INPROCEEDINGS{Mar79,
+// author="Martin, G.N.N.",
+// title="Range encoding: an algorithm for removing redundancy from a digitised
+// message",
+// booktitle="Video \& Data Recording Conference",
+// year=1979,
+// address="Southampton",
+// month=Jul
+// }
+// @ARTICLE{MNW98,
+// author="Alistair Moffat and Radford Neal and Ian H. Witten",
+// title="Arithmetic Coding Revisited",
+// journal="{ACM} Transactions on Information Systems",
+// year=1998,
+// volume=16,
+// number=3,
+// pages="256--294",
+// month=Jul,
+// URL="http://www.stanford.edu/class/ee398/handouts/papers/Moffat98ArithmCoding.pdf"
+// }
+positional fn ec_write_byte(this: &Coder, value: u32) -> i32 {
+  if this.offs + this.end_offs >= this.storage {
+    return -1
+  }
+  this.buf[this.offs] = wrap(value) else { return 0 }
+  wrap(this.offs += 1)
+  return 0
+}
+
+positional fn ec_write_byte_at_end(this: &Coder, value: u32) -> i32 {
+  if this.offs + this.end_offs >= this.storage {
+    return -1
+  }
+  this.buf[this.storage - (this.end_offs + 1)] = wrap(value) else { return 0 }
+  wrap(this.end_offs += 1)
+  return 0
+}
+
+// Outputs a symbol, with a carry bit.
+// If there is a potential to propagate a carry over several symbols, they are
+// buffered until it can be determined whether or not an actual carry will
+// occur.
+// If the counter for the buffered symbols overflows, then the stream becomes
+// undecodable.
+// This gives a theoretical limit of a few billion symbols in a single packet on
+// 32-bit systems.
+// The alternative is to truncate the range in order to force a carry, but
+// requires similar carry tracking in the decoder, needlessly slowing it down.
+positional fn ec_enc_carry_out(this: &Coder, c: i32) {
+  if c != OpusSizes.ec_sym_max {
+    // No further carry propagation possible, flush buffer.
+    let carry: i32 = c >> OpusSizes.ec_sym_bits
+    // Don't output a byte on the first write.
+    // This compare should be taken care of by branch-prediction thereafter.
+    if this.rem >= 0 {
+      this.error = this.error | ec_write_byte(&this, wrap(this.rem + carry))
+    }
+    if this.ext > 0 {
+      let sym: u32 = wrap(wrap(OpusSizes.ec_sym_max + carry) & OpusSizes.ec_sym_max)
+      while true bound 65536 else { return } {
+        this.error = this.error | ec_write_byte(&this, sym)
+        wrap(this.ext -= 1)
+        if this.ext <= 0 { break }
+      }
+    }
+    this.rem = c & OpusSizes.ec_sym_max
+  } else {
+    wrap(this.ext += 1)
+  }
+}
+
+positional fn ec_enc_normalize(this: &Coder) {
+  // If the range is too small, output some bits and rescale it.
+  while this.rng <= OpusSizes.ec_code_bot bound 65536 else { return } {
+    ec_enc_carry_out(&this, wrap(i32(this.val >> OpusSizes.ec_code_shift)))
+    // Move the next-to-high-order symbol into the high-order position.
+    this.val = wrap(this.val << OpusSizes.ec_sym_bits) & 2147483647
+    this.rng = wrap(this.rng << OpusSizes.ec_sym_bits)
+    this.nbits_total = wrap(this.nbits_total + OpusSizes.ec_sym_bits)
+  }
+}
+
+/// See `ec_encode` of the reference.
+export positional fn ec_encode(this: &Coder, fl: u32, fh: u32, ft: u32) {
+  let r: u32 = udiv(this.rng, ft)
+  if fl > 0 {
+    this.val = wrap(this.val + (this.rng - r * (ft - fl)))
+    this.rng = wrap(r * (fh - fl))
+  } else {
+    this.rng = wrap(this.rng - r * (ft - fh))
+  }
+  ec_enc_normalize(&this)
+}
+
+/// See `ec_encode_bin` of the reference.
+export positional fn ec_encode_bin(this: &Coder, fl: u32, fh: u32, bits: u32) {
+  let r: u32 = this.rng >> (bits & 31)
+  if fl > 0 {
+    this.val = wrap(this.val + (this.rng - r * (wrap(u32(i32(1) << (bits & 31))) - fl)))
+    this.rng = wrap(r * (fh - fl))
+  } else {
+    this.rng = wrap(this.rng - r * (wrap(u32(i32(1) << (bits & 31))) - fh))
+  }
+  ec_enc_normalize(&this)
+}
+
+/// The probability of having a "one" is 1/(1<<`_logp`).
+export positional fn ec_enc_bit_logp(this: &Coder, val: i32, logp: u32) {
+  var r: u32 = this.rng
+  let l: u32 = this.val
+  let s_: u32 = r >> (logp & 31)
+  r = wrap(r - s_)
+  if val != 0 {
+    this.val = wrap(l + r)
+  }
+  this.rng = if val != 0 then s_ else r
+  ec_enc_normalize(&this)
+}
+
+/// See `ec_enc_icdf` of the reference.
+export positional fn ec_enc_icdf(this: &Coder, s_: i32, icdf: [u8], ftb: u32) {
+  let r: u32 = this.rng >> (ftb & 31)
+  if s_ > 0 {
+    this.val = wrap(this.val + (this.rng - r * icdf[s_ - 1])) else 0
+    this.rng = wrap(r * wrap(u32(i32(icdf[s_ - 1]) - icdf[s_]))) else 0
+  } else {
+    this.rng = wrap(this.rng - r * icdf[s_]) else 0
+  }
+  ec_enc_normalize(&this)
+}
+
+/// See `ec_enc_icdf16` of the reference.
+export positional fn ec_enc_icdf16(this: &Coder, s_: i32, icdf: [u16], ftb: u32) {
+  let r: u32 = this.rng >> (ftb & 31)
+  if s_ > 0 {
+    this.val = wrap(this.val + (this.rng - r * icdf[s_ - 1])) else 0
+    this.rng = wrap(r * wrap(u32(i32(icdf[s_ - 1]) - icdf[s_]))) else 0
+  } else {
+    this.rng = wrap(this.rng - r * icdf[s_]) else 0
+  }
+  ec_enc_normalize(&this)
+}
+
+/// See `ec_enc_uint` of the reference.
+export positional fn ec_enc_uint(this: &Coder, fl: u32, given_ft: u32) {
+  var ft = given_ft
+  // In order to optimize EC_ILOG(), it is undefined for the value 0.
+  wrap(ft -= 1)
+  var ftb: i32 = OpusMaths.ilog(ft)
+  if ftb > OpusSizes.ec_uint_bits {
+    ftb = wrap(ftb - OpusSizes.ec_uint_bits)
+    let ft_2: u32 = wrap((ft >> ftb) + 1)
+    let fl_2: u32 = fl >> ftb
+    ec_encode(&this, fl_2, wrap(fl_2 + 1), ft_2)
+    ec_enc_bits(&this, fl & wrap(u32(wrap((i32(1) << ftb) - 1))), wrap(ftb))
+  } else {
+    ec_encode(&this, fl, wrap(fl + 1), wrap(ft + 1))
+  }
+}
+
+/// See `ec_enc_bits` of the reference.
+export positional fn ec_enc_bits(this: &Coder, fl: u32, bits: u32) {
+  var window: u32 = this.end_window
+  var used: i32 = this.nend_bits
+  if wrap(u32(used)) + bits > OpusSizes.ec_window_size {
+    while true bound 65536 else { return } {
+      this.error = this.error | ec_write_byte_at_end(&this, window & OpusSizes.ec_sym_max)
+      window = window >> OpusSizes.ec_sym_bits
+      used = wrap(used - OpusSizes.ec_sym_bits)
+      if used < OpusSizes.ec_sym_bits { break }
+    }
+  }
+  window = window | wrap(fl << (used & 31))
+  used = wrap(wrap(u32(used)) + bits)
+  this.end_window = window
+  this.nend_bits = used
+  this.nbits_total = wrap(wrap(u32(this.nbits_total)) + bits)
+}
+
+/// See `ec_enc_patch_initial_bits` of the reference.
+export positional fn ec_enc_patch_initial_bits(this: &Coder, val: u32, nbits: u32) {
+  let shift: i32 = wrap(OpusSizes.ec_sym_bits - nbits)
+  let mask: u32 = wrap(wrap((i32(1) << (nbits & 31)) - 1) << (shift & 31))
+  if this.offs > 0 {
+    // The first byte has been finalized.
+    this.buf[0] = wrap((u32(this.buf[0]) & (~mask)) | wrap(val << (shift & 31))) else { return }
+  } else {
+    if this.rem >= 0 {
+      // The first byte is still awaiting carry propagation.
+      this.rem = wrap((wrap(u32(this.rem)) & (~mask)) | wrap(val << (shift & 31)))
+    } else {
+      if this.rng <= u32(OpusSizes.ec_code_top) >> (nbits & 31) {
+        // The renormalization loop has never been run.
+        this.val = (this.val & (~wrap(mask << (OpusSizes.ec_code_shift & 31)))) | wrap(val << (wrap(OpusSizes.ec_code_shift + shift) & 31))
+      } else {
+        // The encoder hasn't even encoded _nbits of data yet.
+        this.error = -1
+      }
+    }
+  }
+}
+
+/// See `ec_enc_shrink` of the reference.
+export positional fn ec_enc_shrink(this: &Coder, size_: u32) {
+  OpusMaths.move_within(&this.buf, wrap(size_ - this.end_offs), wrap(this.storage - this.end_offs), this.end_offs) else { return }
+  this.storage = size_
+}
+
+/// See `ec_enc_done` of the reference.
+export positional fn ec_enc_done(this: &Coder) {
+  // We output the minimum number of bits that ensures that the symbols encoded
+  // thus far will be decoded correctly regardless of the bits that follow.
+  var l: i32 = wrap(OpusSizes.ec_code_bits - OpusMaths.ilog(this.rng))
+  var msk: u32 = wrap(i32(2147483647) >> (l & 31))
+  var end: u32 = wrap(this.val + msk) & (~msk)
+  if end | msk >= this.val + this.rng {
+    wrap(l += 1)
+    msk = msk >> 1
+    end = wrap(this.val + msk) & (~msk)
+  }
+  while l > 0 bound 65536 else { return } {
+    ec_enc_carry_out(&this, wrap(i32(end >> OpusSizes.ec_code_shift)))
+    end = wrap(end << OpusSizes.ec_sym_bits) & 2147483647
+    l = wrap(l - OpusSizes.ec_sym_bits)
+  }
+  // If we have a buffered byte flush it into the output buffer.
+  if this.rem >= 0 or this.ext > 0 {
+    ec_enc_carry_out(&this, 0)
+  }
+  // If we have buffered extra bits, flush them as well.
+  var window: u32 = this.end_window
+  var used: i32 = this.nend_bits
+  while used >= OpusSizes.ec_sym_bits bound 65536 else { return } {
+    this.error = this.error | ec_write_byte_at_end(&this, window & OpusSizes.ec_sym_max)
+    window = window >> OpusSizes.ec_sym_bits
+    used = wrap(used - OpusSizes.ec_sym_bits)
+  }
+  // Clear any excess space and add any remaining extra bits to the last byte.
+  if this.error == 0 {
+    let to_1 = &this.buf[this.offs..] else { return }
+    OpusMaths.clear(&to_1, wrap(this.storage - this.offs - this.end_offs))
+    if used > 0 {
+      // If there's no range coder data at all, give up.
+      if this.end_offs >= this.storage {
+        this.error = -1
+      } else {
+        l = wrap(-l)
+        // If we've busted, don't add too many extra bits to the last byte; it
+        // would corrupt the range coder data, and that's more important.
+        if this.offs + this.end_offs >= this.storage and l < used {
+          window = window & wrap(u32(wrap((i32(1) << (l & 31)) - 1)))
+          this.error = -1
+        }
+        this.buf[this.storage - this.end_offs - 1] = wrap(this.buf[this.storage - this.end_offs - 1] | wrap(u8(window))) else { return }
+      }
+    }
+  }
+}
+
+// A range decoder.
+// This is an entropy decoder based upon \cite{Mar79}, which is itself a
+// rediscovery of the FIFO arithmetic code introduced by \cite{Pas76}.
+// It is very similar to arithmetic encoding, except that encoding is done with
+// digits in any base, instead of with bits, and so it is faster when using
+// larger bases (i.e.: a byte).
+// The author claims an average waste of $\frac{1}{2}\log_b(2b)$ bits, where $b$
+// is the base, longer than the theoretical optimum, but to my knowledge there
+// is no published justification for this claim.
+// This only seems true when using near-infinite precision arithmetic so that
+// the process is carried out with no rounding errors.
+// An excellent description of implementation details is available at
+// http://www.arturocampos.com/ac_range.html
+// A recent work \cite{MNW98} which proposes several changes to arithmetic
+// encoding for efficiency actually re-discovers many of the principles
+// behind range encoding, and presents a good theoretical analysis of them.
+// End of stream is handled by writing out the smallest number of bits that
+// ensures that the stream will be correctly decoded regardless of the value of
+// any subsequent bits.
+// ec_tell() can be used to determine how many bits were needed to decode
+// all the symbols thus far; other data can be packed in the remaining bits of
+// the input buffer.
+// @PHDTHESIS{Pas76,
+// author="Richard Clark Pasco",
+// title="Source coding algorithms for fast data compression",
+// school="Dept. of Electrical Engineering, Stanford University",
+// address="Stanford, CA",
+// month=May,
+// year=1976
+// }
+// @INPROCEEDINGS{Mar79,
+// author="Martin, G.N.N.",
+// title="Range encoding: an algorithm for removing redundancy from a digitised
+// message",
+// booktitle="Video & Data Recording Conference",
+// year=1979,
+// address="Southampton",
+// month=Jul
+// }
+// @ARTICLE{MNW98,
+// author="Alistair Moffat and Radford Neal and Ian H. Witten",
+// title="Arithmetic Coding Revisited",
+// journal="{ACM} Transactions on Information Systems",
+// year=1998,
+// volume=16,
+// number=3,
+// pages="256--294",
+// month=Jul,
+// URL="http://www.stanford.edu/class/ee398a/handouts/papers/Moffat98ArithmCoding.pdf"
+// }
+positional fn ec_read_byte(this: &Coder) -> i32 {
+  let given: i32 = if this.offs < this.storage then this.buf[this.offs] else 0 else 0
+  wrap(this.offs += 1)
+  return given
+}
+
+positional fn ec_read_byte_from_end(this: &Coder) -> i32 {
+  let given: i32 = if this.end_offs < this.storage then this.buf[this.storage - (this.end_offs + 1)] else 0 else 0
+  wrap(this.end_offs += 1)
+  return given
+}
+
+// Normalizes the contents of val and rng so that rng lies entirely in the
+// high-order symbol.
+positional fn ec_dec_normalize(this: &Coder) {
+  // If the range is too small, rescale it and input some bits.
+  while this.rng <= OpusSizes.ec_code_bot bound 65536 else { return } {
+    this.nbits_total = wrap(this.nbits_total + OpusSizes.ec_sym_bits)
+    this.rng = wrap(this.rng << OpusSizes.ec_sym_bits)
+    // Use up the remaining bits from our last symbol.
+    var sym: i32 = this.rem
+    // Read the next value from the input.
+    this.rem = ec_read_byte(&this)
+    // Take the rest of the bits we need from this new symbol.
+    sym = (wrap(sym << OpusSizes.ec_sym_bits) | this.rem) >> 1
+    // And subtract them from val, capped to be less than EC_CODE_TOP.
+    this.val = wrap((this.val << OpusSizes.ec_sym_bits) + wrap(u32(OpusSizes.ec_sym_max & (~sym)))) & 2147483647
+  }
+}
+
+/// Normalize the interval.
+export positional fn ec_decode(this: &Coder, ft: u32) -> u32 {
+  this.ext = udiv(this.rng, ft)
+  let s_: u32 = this.val / this.ext else 0
+  return wrap(ft - (s_ + 1 + (wrap(ft - (s_ + 1)) & wrap(u32(wrap(-(if ft < s_ + 1 then i32(1) else 0)))))))
+}
+
+/// See `ec_decode_bin` of the reference.
+export positional fn ec_decode_bin(this: &Coder, bits: u32) -> u32 {
+  this.ext = this.rng >> (bits & 31)
+  let s_: u32 = this.val / this.ext else 0
+  return wrap(wrap(u32(i32(1) << (bits & 31))) - (s_ + 1 + (wrap(wrap(u32(i32(1) << (bits & 31))) - (s_ + 1)) & wrap(u32(wrap(-(if i32(1) << (bits & 31) < s_ + 1 then i32(1) else 0)))))))
+}
+
+/// See `ec_dec_update` of the reference.
+export positional fn ec_dec_update(this: &Coder, fl: u32, fh: u32, ft: u32) {
+  let s_: u32 = wrap(this.ext * (ft - fh))
+  this.val = wrap(this.val - s_)
+  this.rng = if fl > 0 then wrap(this.ext * (fh - fl)) else wrap(this.rng - s_)
+  ec_dec_normalize(&this)
+}
+
+/// The probability of having a "one" is 1/(1<<`_logp`).
+export positional fn ec_dec_bit_logp(this: &Coder, logp: u32) -> i32 {
+  let r: u32 = this.rng
+  let d: u32 = this.val
+  let s_: u32 = r >> (logp & 31)
+  let ret: i32 = if d < s_ then 1 else 0
+  if ret == 0 {
+    this.val = wrap(d - s_)
+  }
+  this.rng = if ret != 0 then s_ else wrap(r - s_)
+  ec_dec_normalize(&this)
+  return ret
+}
+
+/// See `ec_dec_icdf` of the reference.
+export positional fn ec_dec_icdf(this: &Coder, icdf: [u8], ftb: u32) -> i32 {
+  var s_: u32 = this.rng
+  let d: u32 = this.val
+  let r: u32 = s_ >> (ftb & 31)
+  var ret: i32 = -1
+  var t: u32 = 0
+  while true bound 65536 else { return 0 } {
+    t = s_
+    s_ = wrap(r * icdf[ret + 1]) else 0
+    wrap(ret += 1)
+    if d >= s_ { break }
+  }
+  this.val = wrap(d - s_)
+  this.rng = wrap(t - s_)
+  ec_dec_normalize(&this)
+  return ret
+}
+
+/// See `ec_dec_icdf16` of the reference.
+export positional fn ec_dec_icdf16(this: &Coder, icdf: [u16], ftb: u32) -> i32 {
+  var s_: u32 = this.rng
+  let d: u32 = this.val
+  let r: u32 = s_ >> (ftb & 31)
+  var ret: i32 = -1
+  var t: u32 = 0
+  while true bound 65536 else { return 0 } {
+    t = s_
+    s_ = wrap(r * icdf[ret + 1]) else 0
+    wrap(ret += 1)
+    if d >= s_ { break }
+  }
+  this.val = wrap(d - s_)
+  this.rng = wrap(t - s_)
+  ec_dec_normalize(&this)
+  return ret
+}
+
+/// See `ec_dec_uint` of the reference.
+export positional fn ec_dec_uint(this: &Coder, given_ft: u32) -> u32 {
+  var ft = given_ft
+  // In order to optimize EC_ILOG(), it is undefined for the value 0.
+  wrap(ft -= 1)
+  var ftb: i32 = OpusMaths.ilog(ft)
+  var s_: u32
+  if ftb > OpusSizes.ec_uint_bits {
+    ftb = wrap(ftb - OpusSizes.ec_uint_bits)
+    let ft_2: u32 = wrap((ft >> ftb) + 1)
+    s_ = ec_decode(&this, ft_2)
+    ec_dec_update(&this, s_, wrap(s_ + 1), ft_2)
+    let t: u32 = wrap(s_ << ftb) | ec_dec_bits(&this, wrap(ftb))
+    if t <= ft {
+      return t
+    }
+    this.error = 1
+    return ft
+  } else {
+    wrap(ft += 1)
+    s_ = ec_decode(&this, ft)
+    ec_dec_update(&this, s_, wrap(s_ + 1), ft)
+    return s_
+  }
+}
+
+/// See `ec_dec_bits` of the reference.
+export positional fn ec_dec_bits(this: &Coder, bits: u32) -> u32 {
+  var window: u32 = this.end_window
+  var available: i32 = this.nend_bits
+  if wrap(u32(available)) < bits {
+    while true bound 65536 else { return 0 } {
+      window = window | wrap(wrap(u32(ec_read_byte_from_end(&this))) << (available & 31))
+      available = wrap(available + OpusSizes.ec_sym_bits)
+      if available > 24 { break }
+    }
+  }
+  let ret: u32 = window & wrap(u32(wrap((i32(1) << (bits & 31)) - 1)))
+  window = window >> (bits & 31)
+  available = wrap(wrap(u32(available)) - bits)
+  this.end_window = window
+  this.nend_bits = available
+  this.nbits_total = wrap(wrap(u32(this.nbits_total)) + bits)
+  return ret
+}
+
+/// Begins to write a packet into [buf], and has room for [size] bytes of it.
+export positional fn enc_init(this: &Coder, buf: &[u8], size: u32) {
+  this = Coder(buf = buf, storage = size, end_offs = 0, end_window = 0, nend_bits = 0, nbits_total = 33, offs = 0, rng = 1 << 31, val = 0, ext = 0, rem = -1, error = 0)
+}
+
+/// Begins to read the packet [buf].
+export positional fn dec_init(this: &Coder, buf: [u8]) {
+  this = Coder(buf = [], from = buf, storage = u32(length(buf)), end_offs = 0, end_window = 0, nend_bits = 0, nbits_total = 9, offs = 0, rng = 128, val = 0, ext = 0, rem = 0, error = 0)
+  this.rem = ec_read_byte(&this)
+  this.val = wrap(this.rng - 1 - u32(wrap(u32(this.rem)) >> 1))
+  ec_dec_normalize(&this)
+}

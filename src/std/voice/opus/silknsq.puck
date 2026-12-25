@@ -1,0 +1,843 @@
+/// See the reference.
+module SilkNsq
+
+
+/// See `NSQ_del_dec_struct` of the reference.
+export struct Path {
+  s_lpc_q14: [i32; 96]
+  rand_state: [i32; OpusSizes.decision_delay]
+  q_q10: [i32; OpusSizes.decision_delay]
+  xq_q14: [i32; OpusSizes.decision_delay]
+  pred_q15: [i32; OpusSizes.decision_delay]
+  shape_q14: [i32; OpusSizes.decision_delay]
+  s_ar2_q14: [i32; OpusSizes.max_shape_lpc_order]
+  lf_ar_q14: i32 = 0
+  diff_q14: i32 = 0
+  seed: i32 = 0
+  seed_init: i32 = 0
+  rd_q10: i32 = 0
+}
+
+/// See `NSQ_sample_struct` of the reference.
+export struct Sample {
+  q_q10: i32 = 0
+  rd_q10: i32 = 0
+  xq_q14: i32 = 0
+  lf_ar_q14: i32 = 0
+  diff_q14: i32 = 0
+  s_ltp_shp_q14: i32 = 0
+  lpc_exc_q14: i32 = 0
+}
+
+positional fn noise_shape_quantizer_short_prediction(buf32: [i32], buf32_at: i32, coef16: [i16], order: i32) -> i32 {
+  var out: i32 = order >> 1
+  out = OpusMaths.smlawb(out, buf32[buf32_at], coef16[0]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 1], coef16[1]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 2], coef16[2]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 3], coef16[3]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 4], coef16[4]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 5], coef16[5]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 6], coef16[6]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 7], coef16[7]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 8], coef16[8]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 9], coef16[9]) else 0
+  if order == 16 {
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 10], coef16[10]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 11], coef16[11]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 12], coef16[12]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 13], coef16[13]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 14], coef16[14]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 15], coef16[15]) else 0
+  }
+  return out
+}
+
+// I
+// I    Spectral tilt
+// I
+// I
+positional fn nsq_noise_shape_feedback_loop(data0: [i32], data1: &[i32], coef: [i16], order: i32) -> i32 {
+  var tmp2: i32 = data0[0] else 0
+  var tmp1: i32 = data1[0] else 0
+  data1[0] = tmp2 else { return 0 }
+  var out: i32 = order >> 1
+  out = OpusMaths.smlawb(out, tmp2, coef[0]) else 0
+  var j: i32
+  j = 2
+  while j < order bound 65536 else { return 0 } {
+    tmp2 = data1[j - 1] else 0
+    data1[j - 1] = tmp1 else { return 0 }
+    out = OpusMaths.smlawb(out, tmp1, coef[j - 1]) else 0
+    tmp1 = data1[j + 0] else 0
+    data1[j + 0] = tmp2 else { return 0 }
+    out = OpusMaths.smlawb(out, tmp2, coef[j]) else 0
+    j = wrap(j + 2)
+  }
+  data1[order - 1] = tmp1 else { return 0 }
+  out = OpusMaths.smlawb(out, tmp1, coef[order - 1]) else 0
+  out = wrap(out << 1)
+  return out
+}
+
+/// I    Architecture
+export positional fn nsq(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, ps_indices: &SilkStates.Indices, x16: [i16], pulses: &[i8], pred_coef_q12: [i16], ltpcoef_q14: [i16], ar_q13: [i16], harm_shape_gain_q14: [i32], tilt_q14: [i32], lf_shp_q14: [i32], gains_q16: [i32], pitch_l: [i32], lambda_q10: i32, ltp_scale_q14: i32) {
+  var x16_at: i32 = 0
+  var pulses_at: i32 = 0
+  nsq.rand_seed = ps_indices.seed
+  // Set unvoiced lag to the previous one, overwrite later for voiced
+  var lag: i32 = nsq.lag_prev
+  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_indices.signal_type >> 1][ps_indices.quant_offset_type] else 0
+  var lsf_interpolation_flag: i32
+  if ps_indices.nlsfinterp_coef_q2 == 4 {
+    lsf_interpolation_flag = 0
+  } else {
+    lsf_interpolation_flag = 1
+  }
+  let s_ltp_q15 = stack([i32; 640])
+  let s_ltp = stack([i16; 640])
+  let x_sc_q10 = stack([i32; 80])
+  // Set up pointers to start of sub frame
+  nsq.s_ltp_shp_buf_idx = ps_enc_c.ltp_mem_length
+  nsq.s_ltp_buf_idx = ps_enc_c.ltp_mem_length
+  var pxq_at: i32 = ps_enc_c.ltp_mem_length
+  for k in 0..ps_enc_c.nb_subfr {
+    let a_q12_at: i32 = wrap(((k >> 1) | wrap(1 - lsf_interpolation_flag)) * OpusSizes.max_lpc_order)
+    let b_q14_at: i32 = wrap(k * OpusSizes.ltp_order)
+    let ar_shp_q13_at: i32 = wrap(k * OpusSizes.max_shape_lpc_order)
+    // Noise shape parameters
+    var harm_shape_firpacked_q14: i32 = harm_shape_gain_q14[k] >> 2 else 0
+    harm_shape_firpacked_q14 = harm_shape_firpacked_q14 | wrap((harm_shape_gain_q14[k] >> 1) << 16) else 0
+    nsq.rewhite_flag = 0
+    if ps_indices.signal_type == OpusSizes.type_voiced {
+      // Voiced
+      lag = pitch_l[k] else 0
+      // Re-whitening
+      if k & wrap(3 - (lsf_interpolation_flag << 1)) == 0 {
+        // Rewhiten with new A coefs
+        let start_idx: i32 = wrap(ps_enc_c.ltp_mem_length - lag - ps_enc_c.predict_lpcorder - 2)
+        let s_ltp_1 = &s_ltp[start_idx..] else { return }
+        let xq_2 = nsq.xq[start_idx + k * ps_enc_c.subfr_length..] else { return }
+        let pred_coef_q12_3 = pred_coef_q12[a_q12_at..] else { return }
+        SilkPredictors.lpc_analysis_filter(&s_ltp_1, xq_2, pred_coef_q12_3, wrap(ps_enc_c.ltp_mem_length - start_idx), ps_enc_c.predict_lpcorder)
+        nsq.rewhite_flag = 1
+        nsq.s_ltp_buf_idx = ps_enc_c.ltp_mem_length
+      }
+    }
+    let x16_4 = x16[x16_at..] else { return }
+    nsq_scale_states(&ps_enc_c, &nsq, x16_4, &x_sc_q10, s_ltp, &s_ltp_q15, k, ltp_scale_q14, gains_q16, pitch_l, ps_indices.signal_type)
+    let pulses_5 = &pulses[pulses_at..] else { return }
+    let xq_6 = &nsq.xq[pxq_at..] else { return }
+    let pred_coef_q12_7 = pred_coef_q12[a_q12_at..] else { return }
+    let ltpcoef_q14_8 = ltpcoef_q14[b_q14_at..] else { return }
+    let ar_q13_9 = ar_q13[ar_shp_q13_at..] else { return }
+    let tilt_q14_10: i32 = tilt_q14[k] else 0
+    let lf_shp_q14_11: i32 = lf_shp_q14[k] else 0
+    let gain_q16_12: i32 = gains_q16[k] else 0
+    noise_shape_quantizer(&nsq, ps_indices.signal_type, x_sc_q10, &pulses_5, &xq_6, &s_ltp_q15, pred_coef_q12_7, ltpcoef_q14_8, ar_q13_9, lag, harm_shape_firpacked_q14, tilt_q14_10, lf_shp_q14_11, gain_q16_12, lambda_q10, offset_q10, ps_enc_c.subfr_length, ps_enc_c.shaping_lpcorder, ps_enc_c.predict_lpcorder)
+    x16_at = wrap(x16_at + ps_enc_c.subfr_length)
+    pulses_at = wrap(pulses_at + ps_enc_c.subfr_length)
+    pxq_at = wrap(pxq_at + ps_enc_c.subfr_length)
+  }
+  // Update lagPrev for next frame
+  nsq.lag_prev = pitch_l[ps_enc_c.nb_subfr - 1] else 0
+  // Save quantized speech and noise shaping signals
+  OpusMaths.move_within(&nsq.xq, 0, ps_enc_c.frame_length, ps_enc_c.ltp_mem_length)
+  OpusMaths.move_within(&nsq.s_ltp_shp_q14, 0, ps_enc_c.frame_length, ps_enc_c.ltp_mem_length)
+}
+
+positional fn noise_shape_quantizer(nsq: &SilkStates.NsqState, signal_type: i32, x_sc_q10: [i32], pulses: &[i8], xq: &[i16], s_ltp_q15: &[i32], a_q12: [i16], b_q14: [i16], ar_shp_q13: [i16], lag: i32, harm_shape_firpacked_q14: i32, tilt_q14: i32, lf_shp_q14: i32, gain_q16: i32, lambda_q10: i32, offset_q10: i32, length_: i32, shaping_lpcorder: i32, predict_lpcorder: i32) {
+  var shp_lag_ptr_at: i32 = wrap(nsq.s_ltp_shp_buf_idx - lag + 1)
+  var pred_lag_ptr_at: i32 = wrap(nsq.s_ltp_buf_idx - lag + 2)
+  let gain_q10: i32 = gain_q16 >> 6
+  // Set up short term AR state
+  var ps_lpc_q14_at: i32 = 15
+  for i in 0..length_ {
+    // Generate dither
+    nsq.rand_seed = wrap(907633515 + nsq.rand_seed * 196314165)
+    // Short-term prediction
+    let lpc_pred_q10: i32 = noise_shape_quantizer_short_prediction(nsq.s_lpc_q14, ps_lpc_q14_at, a_q12, predict_lpcorder)
+    var ltp_pred_q13: i32
+    // Long-term prediction
+    if signal_type == OpusSizes.type_voiced {
+      // Unrolled loop
+      // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
+      ltp_pred_q13 = 2
+      ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at], b_q14[0]) else 0
+      ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 1], b_q14[1]) else 0
+      ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 2], b_q14[2]) else 0
+      ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 3], b_q14[3]) else 0
+      ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 4], b_q14[4]) else 0
+      wrap(pred_lag_ptr_at += 1)
+    } else {
+      ltp_pred_q13 = 0
+    }
+    // Noise shape feedback
+    // check that order is even
+    let own_1 = stack([nsq.s_diff_shp_q14])
+    var n_ar_q12: i32 = nsq_noise_shape_feedback_loop(own_1, &nsq.s_ar2_q14, ar_shp_q13, shaping_lpcorder)
+    nsq.s_diff_shp_q14 = own_1[0]
+    var s_lf_ar_shp_q14: i32
+    n_ar_q12 = OpusMaths.smlawb(n_ar_q12, nsq.s_lf_ar_shp_q14, tilt_q14)
+    var n_lf_q12: i32 = OpusMaths.smulwb(nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - 1], lf_shp_q14) else 0
+    n_lf_q12 = OpusMaths.smlawt(n_lf_q12, nsq.s_lf_ar_shp_q14, lf_shp_q14)
+    // Combine prediction and noise shaping signals
+    // Q12
+    var tmp1: i32 = wrap((lpc_pred_q10 << 2) - n_ar_q12)
+    // Q12
+    tmp1 = wrap(tmp1 - n_lf_q12)
+    if lag > 0 {
+      // Symmetric, packed FIR coefficients
+      var n_ltp_q13: i32 = OpusMaths.smulwb(OpusMaths.add_sat32(nsq.s_ltp_shp_q14[shp_lag_ptr_at], nsq.s_ltp_shp_q14[shp_lag_ptr_at - 2]), harm_shape_firpacked_q14) else 0
+      n_ltp_q13 = OpusMaths.smlawt(n_ltp_q13, nsq.s_ltp_shp_q14[shp_lag_ptr_at - 1], harm_shape_firpacked_q14) else 0
+      n_ltp_q13 = wrap(n_ltp_q13 << 1)
+      wrap(shp_lag_ptr_at += 1)
+      // Q13
+      let tmp2: i32 = wrap(ltp_pred_q13 - n_ltp_q13)
+      // Q13
+      tmp1 = wrap(tmp2 + (tmp1 << 1))
+      // Q10
+      tmp1 = OpusMaths.rshift_round(tmp1, 3)
+    } else {
+      // Q10
+      tmp1 = OpusMaths.rshift_round(tmp1, 2)
+    }
+    // residual error Q10
+    var r_q10: i32 = wrap(x_sc_q10[i] - tmp1) else 0
+    // Flip sign depending on dither
+    if nsq.rand_seed < 0 {
+      r_q10 = wrap(-r_q10)
+    }
+    r_q10 = OpusMaths.limit(r_q10, -31744, 30720)
+    // Find two quantization level candidates and measure their rate-distortion
+    var q1_q10: i32 = wrap(r_q10 - offset_q10)
+    var q1_q0: i32 = q1_q10 >> 10
+    if lambda_q10 > 2048 {
+      // For aggressive RDO, the bias becomes more than one pulse.
+      let rdo_offset: i32 = wrap(lambda_q10 / 2 - 512)
+      if q1_q10 > rdo_offset {
+        q1_q0 = wrap(q1_q10 - rdo_offset) >> 10
+      } else {
+        if q1_q10 < -rdo_offset {
+          q1_q0 = wrap(q1_q10 + rdo_offset) >> 10
+        } else {
+          if q1_q10 < 0 {
+            q1_q0 = -1
+          } else {
+            q1_q0 = 0
+          }
+        }
+      }
+    }
+    var q2_q10: i32
+    var rd1_q20: i32
+    var rd2_q20: i32
+    if q1_q0 > 0 {
+      q1_q10 = wrap((q1_q0 << 10) - 80)
+      q1_q10 = wrap(q1_q10 + offset_q10)
+      q2_q10 = wrap(q1_q10 + 1024)
+      rd1_q20 = OpusMaths.smulbb(q1_q10, lambda_q10)
+      rd2_q20 = OpusMaths.smulbb(q2_q10, lambda_q10)
+    } else {
+      if q1_q0 == 0 {
+        q1_q10 = offset_q10
+        q2_q10 = wrap(q1_q10 + 944)
+        rd1_q20 = OpusMaths.smulbb(q1_q10, lambda_q10)
+        rd2_q20 = OpusMaths.smulbb(q2_q10, lambda_q10)
+      } else {
+        if q1_q0 == -1 {
+          q2_q10 = offset_q10
+          q1_q10 = wrap(q2_q10 - 944)
+          rd1_q20 = OpusMaths.smulbb(wrap(-q1_q10), lambda_q10)
+          rd2_q20 = OpusMaths.smulbb(q2_q10, lambda_q10)
+        } else {
+          // Q1_Q0 < -1
+          q1_q10 = wrap((q1_q0 << 10) + 80)
+          q1_q10 = wrap(q1_q10 + offset_q10)
+          q2_q10 = wrap(q1_q10 + 1024)
+          rd1_q20 = OpusMaths.smulbb(wrap(-q1_q10), lambda_q10)
+          rd2_q20 = OpusMaths.smulbb(wrap(-q2_q10), lambda_q10)
+        }
+      }
+    }
+    var rr_q10: i32 = wrap(r_q10 - q1_q10)
+    rd1_q20 = OpusMaths.smlabb(rd1_q20, rr_q10, rr_q10)
+    rr_q10 = wrap(r_q10 - q2_q10)
+    rd2_q20 = OpusMaths.smlabb(rd2_q20, rr_q10, rr_q10)
+    if rd2_q20 < rd1_q20 {
+      q1_q10 = q2_q10
+    }
+    pulses[i] = wrap(OpusMaths.rshift_round(q1_q10, 10)) else { return }
+    // Excitation
+    var exc_q14: i32 = wrap(q1_q10 << 4)
+    if nsq.rand_seed < 0 {
+      exc_q14 = wrap(-exc_q14)
+    }
+    // Add predictions
+    let lpc_exc_q14: i32 = wrap(exc_q14 + (ltp_pred_q13 << 1))
+    let xq_q14: i32 = wrap(lpc_exc_q14 + (lpc_pred_q10 << 4))
+    // Scale XQ back to normal level before saving
+    xq[i] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(xq_q14, gain_q10), 8)) else { return }
+    // Update states
+    wrap(ps_lpc_q14_at += 1)
+    nsq.s_lpc_q14[ps_lpc_q14_at] = xq_q14 else { return }
+    nsq.s_diff_shp_q14 = wrap(xq_q14 - (x_sc_q10[i] << 4)) else 0
+    s_lf_ar_shp_q14 = wrap(nsq.s_diff_shp_q14 - (n_ar_q12 << 2))
+    nsq.s_lf_ar_shp_q14 = s_lf_ar_shp_q14
+    nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx] = wrap(s_lf_ar_shp_q14 - (n_lf_q12 << 2)) else { return }
+    s_ltp_q15[nsq.s_ltp_buf_idx] = wrap(lpc_exc_q14 << 1) else { return }
+    wrap(nsq.s_ltp_shp_buf_idx += 1)
+    wrap(nsq.s_ltp_buf_idx += 1)
+    // Make dither dependent on quantized signal
+    nsq.rand_seed = wrap(nsq.rand_seed + pulses[i])
+  }
+  // Update LPC synth buffer
+  OpusMaths.move_within(&nsq.s_lpc_q14, 0, length_, OpusSizes.nsq_lpc_buf_length)
+}
+
+positional fn nsq_scale_states(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, x16: [i16], x_sc_q10: &[i32], s_ltp: [i16], s_ltp_q15: &[i32], subfr: i32, ltp_scale_q14: i32, gains_q16: [i32], pitch_l: [i32], signal_type: i32) {
+  let lag: i32 = pitch_l[subfr] else 0
+  var inv_gain_q31: i32 = OpusMaths.inverse32_var_q(max(gains_q16[subfr], 1), 47) else 0
+  // Scale input
+  let inv_gain_q26: i32 = OpusMaths.rshift_round(inv_gain_q31, 5)
+  for i in 0..ps_enc_c.subfr_length {
+    x_sc_q10[i] = OpusMaths.smulww(x16[i], inv_gain_q26) else { return }
+  }
+  // After rewhitening the LTP state is un-scaled, so scale with inv_gain_Q16
+  if nsq.rewhite_flag != 0 {
+    if subfr == 0 {
+      // Do LTP downscaling
+      inv_gain_q31 = wrap(OpusMaths.smulwb(inv_gain_q31, ltp_scale_q14) << 2)
+    }
+    for i in wrap(nsq.s_ltp_buf_idx - lag - 2)..nsq.s_ltp_buf_idx {
+      s_ltp_q15[i] = OpusMaths.smulwb(inv_gain_q31, s_ltp[i]) else { return }
+    }
+  }
+  // Adjust for changing gain
+  let is_1 = (gains_q16[subfr] != nsq.prev_gain_q16) else false
+  if is_1 {
+    let gain_adj_q16: i32 = OpusMaths.div32_var_q(nsq.prev_gain_q16, gains_q16[subfr], 16) else 0
+    // Scale long-term shaping state
+    for i in wrap(nsq.s_ltp_shp_buf_idx - ps_enc_c.ltp_mem_length)..nsq.s_ltp_shp_buf_idx {
+      nsq.s_ltp_shp_q14[i] = OpusMaths.smulww(gain_adj_q16, nsq.s_ltp_shp_q14[i]) else { return }
+    }
+    // Scale long-term prediction state
+    if signal_type == OpusSizes.type_voiced and nsq.rewhite_flag == 0 {
+      for i in wrap(nsq.s_ltp_buf_idx - lag - 2)..nsq.s_ltp_buf_idx {
+        s_ltp_q15[i] = OpusMaths.smulww(gain_adj_q16, s_ltp_q15[i]) else { return }
+      }
+    }
+    nsq.s_lf_ar_shp_q14 = OpusMaths.smulww(gain_adj_q16, nsq.s_lf_ar_shp_q14)
+    nsq.s_diff_shp_q14 = OpusMaths.smulww(gain_adj_q16, nsq.s_diff_shp_q14)
+    // Scale short-term prediction and shaping states
+    for i in 0..OpusSizes.nsq_lpc_buf_length {
+      nsq.s_lpc_q14[i] = OpusMaths.smulww(gain_adj_q16, nsq.s_lpc_q14[i])
+    }
+    for i in 0..OpusSizes.max_shape_lpc_order {
+      nsq.s_ar2_q14[i] = OpusMaths.smulww(gain_adj_q16, nsq.s_ar2_q14[i])
+    }
+    // Save inverse gain
+    nsq.prev_gain_q16 = gains_q16[subfr] else 0
+  }
+}
+
+/// I
+/// I
+export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, ps_indices: &SilkStates.Indices, x16: [i16], pulses: &[i8], pred_coef_q12: [i16], ltpcoef_q14: [i16], ar_q13: [i16], harm_shape_gain_q14: [i32], tilt_q14: [i32], lf_shp_q14: [i32], gains_q16: [i32], pitch_l: [i32], lambda_q10: i32, ltp_scale_q14: i32) {
+  var x16_at: i32 = 0
+  var pulses_at: i32 = 0
+  // Set unvoiced lag to the previous one, overwrite later for voiced
+  var lag: i32 = nsq.lag_prev
+  // Initialize delayed decision states
+  let ps_del_dec = stack([Path; 4])
+  ps_del_dec = Path()
+  for k in 0..ps_enc_c.n_states_delayed_decision {
+    let ps_dd = &ps_del_dec[k] else { return }
+    ps_dd.seed = wrap(k + ps_indices.seed) & 3
+    ps_dd.seed_init = ps_dd.seed
+    ps_dd.rd_q10 = 0
+    ps_dd.lf_ar_q14 = nsq.s_lf_ar_shp_q14
+    ps_dd.diff_q14 = nsq.s_diff_shp_q14
+    ps_dd.shape_q14[0] = nsq.s_ltp_shp_q14[ps_enc_c.ltp_mem_length - 1] else { return }
+    OpusMaths.copy(&ps_dd.s_lpc_q14, nsq.s_lpc_q14, OpusSizes.nsq_lpc_buf_length)
+    ps_dd.s_ar2_q14 = nsq.s_ar2_q14
+  }
+  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_indices.signal_type >> 1][ps_indices.quant_offset_type] else 0
+  let smpl_buf_idx = stack([i32; 1])
+  // index of oldest samples
+  smpl_buf_idx[0] = 0
+  var decision_delay: i32 = min(OpusSizes.decision_delay, ps_enc_c.subfr_length)
+  // For voiced frames limit the decision delay to lower than the pitch lag
+  if ps_indices.signal_type == OpusSizes.type_voiced {
+    for k in 0..ps_enc_c.nb_subfr {
+      decision_delay = min(decision_delay, wrap(pitch_l[k] - 2 - 1)) else 0
+    }
+  } else {
+    if lag > 0 {
+      decision_delay = min(decision_delay, wrap(lag - 2 - 1))
+    }
+  }
+  var lsf_interpolation_flag: i32
+  if ps_indices.nlsfinterp_coef_q2 == 4 {
+    lsf_interpolation_flag = 0
+  } else {
+    lsf_interpolation_flag = 1
+  }
+  let s_ltp_q15 = stack([i32; 640])
+  let s_ltp = stack([i16; 640])
+  let x_sc_q10 = stack([i32; 80])
+  let delayed_gain_q10 = stack([i32; OpusSizes.decision_delay])
+  // Set up pointers to start of sub frame
+  var pxq_at: i32 = ps_enc_c.ltp_mem_length
+  nsq.s_ltp_shp_buf_idx = ps_enc_c.ltp_mem_length
+  nsq.s_ltp_buf_idx = ps_enc_c.ltp_mem_length
+  var subfr: i32 = 0
+  var winner_ind: i32
+  var last_smple_idx: i32
+  var rdmin_q10: i32
+  for k in 0..ps_enc_c.nb_subfr {
+    let a_q12_at: i32 = wrap(((k >> 1) | wrap(1 - lsf_interpolation_flag)) * OpusSizes.max_lpc_order)
+    let b_q14_at: i32 = wrap(k * OpusSizes.ltp_order)
+    let ar_shp_q13_at: i32 = wrap(k * OpusSizes.max_shape_lpc_order)
+    // Noise shape parameters
+    var harm_shape_firpacked_q14: i32 = harm_shape_gain_q14[k] >> 2 else 0
+    harm_shape_firpacked_q14 = harm_shape_firpacked_q14 | wrap((harm_shape_gain_q14[k] >> 1) << 16) else 0
+    nsq.rewhite_flag = 0
+    if ps_indices.signal_type == OpusSizes.type_voiced {
+      // Voiced
+      lag = pitch_l[k] else 0
+      // Re-whitening
+      if k & wrap(3 - (lsf_interpolation_flag << 1)) == 0 {
+        if k == 2 {
+          // RESET DELAYED DECISIONS
+          // Find winner
+          rdmin_q10 = ps_del_dec[0].rd_q10
+          winner_ind = 0
+          for i in 1..ps_enc_c.n_states_delayed_decision {
+            let is_1 = (ps_del_dec[i].rd_q10 < rdmin_q10) else false
+            if is_1 {
+              rdmin_q10 = ps_del_dec[i].rd_q10 else 0
+              winner_ind = i
+            }
+          }
+          for i in 0..ps_enc_c.n_states_delayed_decision {
+            if i != winner_ind {
+              ps_del_dec[i].rd_q10 = wrap(ps_del_dec[i].rd_q10 + 134217727) else { return }
+            }
+          }
+          // Copy final part of signals from winner state to output and long-term filter states
+          let ps_dd_2 = &ps_del_dec[winner_ind] else { return }
+          last_smple_idx = wrap(smpl_buf_idx[0] + decision_delay)
+          for i in 0..decision_delay {
+            last_smple_idx = wrap(last_smple_idx - 1) % OpusSizes.decision_delay
+            if last_smple_idx < 0 {
+              last_smple_idx = wrap(last_smple_idx + OpusSizes.decision_delay)
+            }
+            pulses[pulses_at + (i - decision_delay)] = wrap(OpusMaths.rshift_round(ps_dd_2.q_q10[last_smple_idx], 10)) else { return }
+            nsq.xq[pxq_at + (i - decision_delay)] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(ps_dd_2.xq_q14[last_smple_idx], gains_q16[1]), 14)) else { return }
+            nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay + i] = ps_dd_2.shape_q14[last_smple_idx] else { return }
+          }
+          subfr = 0
+        }
+        // Rewhiten with new A coefs
+        let start_idx: i32 = wrap(ps_enc_c.ltp_mem_length - lag - ps_enc_c.predict_lpcorder - 2)
+        let s_ltp_2 = &s_ltp[start_idx..] else { return }
+        let xq_3 = nsq.xq[start_idx + k * ps_enc_c.subfr_length..] else { return }
+        let pred_coef_q12_4 = pred_coef_q12[a_q12_at..] else { return }
+        SilkPredictors.lpc_analysis_filter(&s_ltp_2, xq_3, pred_coef_q12_4, wrap(ps_enc_c.ltp_mem_length - start_idx), ps_enc_c.predict_lpcorder)
+        nsq.s_ltp_buf_idx = ps_enc_c.ltp_mem_length
+        nsq.rewhite_flag = 1
+      }
+    }
+    let x16_5 = x16[x16_at..] else { return }
+    nsq_del_dec_scale_states(&ps_enc_c, &nsq, &ps_del_dec, x16_5, &x_sc_q10, s_ltp, &s_ltp_q15, k, ps_enc_c.n_states_delayed_decision, ltp_scale_q14, gains_q16, pitch_l, ps_indices.signal_type, decision_delay)
+    let pulses_6 = &pulses[pulses_at..] else { return }
+    let xq_7 = &nsq.xq[pxq_at..] else { return }
+    let pred_coef_q12_8 = pred_coef_q12[a_q12_at..] else { return }
+    let ltpcoef_q14_9 = ltpcoef_q14[b_q14_at..] else { return }
+    let ar_q13_10 = ar_q13[ar_shp_q13_at..] else { return }
+    let tilt_q14_11: i32 = tilt_q14[k] else 0
+    let lf_shp_q14_12: i32 = lf_shp_q14[k] else 0
+    let gain_q16_13: i32 = gains_q16[k] else 0
+    noise_shape_quantizer_del_dec(&nsq, &ps_del_dec, ps_indices.signal_type, x_sc_q10, &pulses_6, &xq_7, &s_ltp_q15, &delayed_gain_q10, pred_coef_q12_8, ltpcoef_q14_9, ar_q13_10, lag, harm_shape_firpacked_q14, tilt_q14_11, lf_shp_q14_12, gain_q16_13, lambda_q10, offset_q10, ps_enc_c.subfr_length, subfr, ps_enc_c.shaping_lpcorder, ps_enc_c.predict_lpcorder, ps_enc_c.warping_q16, ps_enc_c.n_states_delayed_decision, &smpl_buf_idx, decision_delay)
+    wrap(subfr += 1)
+    x16_at = wrap(x16_at + ps_enc_c.subfr_length)
+    pulses_at = wrap(pulses_at + ps_enc_c.subfr_length)
+    pxq_at = wrap(pxq_at + ps_enc_c.subfr_length)
+  }
+  // Find winner
+  rdmin_q10 = ps_del_dec[0].rd_q10
+  winner_ind = 0
+  for k in 1..ps_enc_c.n_states_delayed_decision {
+    let is_14 = (ps_del_dec[k].rd_q10 < rdmin_q10) else false
+    if is_14 {
+      rdmin_q10 = ps_del_dec[k].rd_q10 else 0
+      winner_ind = k
+    }
+  }
+  // Copy final part of signals from winner state to output and long-term filter states
+  let ps_dd_3 = &ps_del_dec[winner_ind] else { return }
+  ps_indices.seed = wrap(ps_dd_3.seed_init)
+  last_smple_idx = wrap(smpl_buf_idx[0] + decision_delay)
+  let gain_q10: i32 = gains_q16[ps_enc_c.nb_subfr - 1] >> 6 else 0
+  for i in 0..decision_delay {
+    last_smple_idx = wrap(last_smple_idx - 1) % OpusSizes.decision_delay
+    if last_smple_idx < 0 {
+      last_smple_idx = wrap(last_smple_idx + OpusSizes.decision_delay)
+    }
+    pulses[pulses_at + (i - decision_delay)] = wrap(OpusMaths.rshift_round(ps_dd_3.q_q10[last_smple_idx], 10)) else { return }
+    nsq.xq[pxq_at + (i - decision_delay)] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(ps_dd_3.xq_q14[last_smple_idx], gain_q10), 8)) else { return }
+    nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay + i] = ps_dd_3.shape_q14[last_smple_idx] else { return }
+  }
+  let from_15 = ps_dd_3.s_lpc_q14[ps_enc_c.subfr_length..] else { return }
+  OpusMaths.copy(&nsq.s_lpc_q14, from_15, OpusSizes.nsq_lpc_buf_length)
+  nsq.s_ar2_q14 = ps_dd_3.s_ar2_q14
+  // Update states
+  nsq.s_lf_ar_shp_q14 = ps_dd_3.lf_ar_q14
+  nsq.s_diff_shp_q14 = ps_dd_3.diff_q14
+  nsq.lag_prev = pitch_l[ps_enc_c.nb_subfr - 1] else 0
+  // Save quantized speech signal
+  OpusMaths.move_within(&nsq.xq, 0, ps_enc_c.frame_length, ps_enc_c.ltp_mem_length)
+  OpusMaths.move_within(&nsq.s_ltp_shp_q14, 0, ps_enc_c.frame_length, ps_enc_c.ltp_mem_length)
+}
+
+// Noise shape quantizer for one subframe
+positional fn noise_shape_quantizer_del_dec(nsq: &SilkStates.NsqState, ps_del_dec: &[Path], signal_type: i32, x_q10: [i32], pulses: &[i8], xq: &[i16], s_ltp_q15: &[i32], delayed_gain_q10: &[i32], a_q12: [i16], b_q14: [i16], ar_shp_q13: [i16], lag: i32, harm_shape_firpacked_q14: i32, tilt_q14: i32, lf_shp_q14: i32, gain_q16: i32, lambda_q10: i32, offset_q10: i32, length_: i32, subfr: i32, shaping_lpcorder: i32, predict_lpcorder: i32, warping_q16: i32, n_states_delayed_decision: i32, smpl_buf_idx: &[i32], decision_delay: i32) {
+  let ps_sample_state = stack([[Sample; 2]; 4])
+  var shp_lag_ptr_at: i32 = wrap(nsq.s_ltp_shp_buf_idx - lag + 1)
+  var pred_lag_ptr_at: i32 = wrap(nsq.s_ltp_buf_idx - lag + 2)
+  let gain_q10: i32 = gain_q16 >> 6
+  for i in 0..length_ {
+    var ltp_pred_q14: i32
+    // Perform common calculations used in all states
+    // Long-term prediction
+    if signal_type == OpusSizes.type_voiced {
+      // Unrolled loop
+      // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
+      ltp_pred_q14 = 2
+      ltp_pred_q14 = OpusMaths.smlawb(ltp_pred_q14, s_ltp_q15[pred_lag_ptr_at], b_q14[0]) else 0
+      ltp_pred_q14 = OpusMaths.smlawb(ltp_pred_q14, s_ltp_q15[pred_lag_ptr_at - 1], b_q14[1]) else 0
+      ltp_pred_q14 = OpusMaths.smlawb(ltp_pred_q14, s_ltp_q15[pred_lag_ptr_at - 2], b_q14[2]) else 0
+      ltp_pred_q14 = OpusMaths.smlawb(ltp_pred_q14, s_ltp_q15[pred_lag_ptr_at - 3], b_q14[3]) else 0
+      ltp_pred_q14 = OpusMaths.smlawb(ltp_pred_q14, s_ltp_q15[pred_lag_ptr_at - 4], b_q14[4]) else 0
+      // Q13 -> Q14
+      ltp_pred_q14 = wrap(ltp_pred_q14 << 1)
+      wrap(pred_lag_ptr_at += 1)
+    } else {
+      ltp_pred_q14 = 0
+    }
+    var n_ltp_q14: i32
+    // Long-term shaping
+    if lag > 0 {
+      // Symmetric, packed FIR coefficients
+      n_ltp_q14 = OpusMaths.smulwb(OpusMaths.add_sat32(nsq.s_ltp_shp_q14[shp_lag_ptr_at], nsq.s_ltp_shp_q14[shp_lag_ptr_at - 2]), harm_shape_firpacked_q14) else 0
+      n_ltp_q14 = OpusMaths.smlawt(n_ltp_q14, nsq.s_ltp_shp_q14[shp_lag_ptr_at - 1], harm_shape_firpacked_q14) else 0
+      // Q12 -> Q14
+      n_ltp_q14 = wrap(ltp_pred_q14 - (n_ltp_q14 << 2))
+      wrap(shp_lag_ptr_at += 1)
+    } else {
+      n_ltp_q14 = 0
+    }
+    var lpc_exc_q14: i32
+    var xq_q14: i32
+    for k in 0..n_states_delayed_decision {
+      // Delayed decision state
+      let ps_dd = &ps_del_dec[k] else { return }
+      // Sample state
+      let ps_ss = &ps_sample_state[k] else { return }
+      // Generate dither
+      ps_dd.seed = wrap(907633515 + ps_dd.seed * 196314165)
+      // Pointer used in short term prediction and shaping
+      let ps_lpc_q14_at: i32 = wrap(15 + i)
+      // Short-term prediction
+      var lpc_pred_q14: i32 = noise_shape_quantizer_short_prediction(ps_dd.s_lpc_q14, ps_lpc_q14_at, a_q12, predict_lpcorder)
+      // Q10 -> Q14
+      lpc_pred_q14 = wrap(lpc_pred_q14 << 4)
+      // Noise shape feedback
+      // check that order is even
+      // Output of lowpass section
+      var tmp2: i32 = OpusMaths.smlawb(ps_dd.diff_q14, ps_dd.s_ar2_q14[0], warping_q16)
+      // Output of allpass section
+      var tmp1: i32 = OpusMaths.smlawb(ps_dd.s_ar2_q14[0], wrap(ps_dd.s_ar2_q14[1] - tmp2), warping_q16)
+      ps_dd.s_ar2_q14[0] = tmp2
+      var n_ar_q14: i32 = shaping_lpcorder >> 1
+      n_ar_q14 = OpusMaths.smlawb(n_ar_q14, tmp2, ar_shp_q13[0]) else 0
+      var j: i32
+      // Loop over allpass sections
+      j = 2
+      while j < shaping_lpcorder bound 65536 else { return } {
+        // Output of allpass section
+        tmp2 = OpusMaths.smlawb(ps_dd.s_ar2_q14[j - 1], wrap(ps_dd.s_ar2_q14[j + 0] - tmp1), warping_q16) else 0
+        ps_dd.s_ar2_q14[j - 1] = tmp1 else { return }
+        n_ar_q14 = OpusMaths.smlawb(n_ar_q14, tmp1, ar_shp_q13[j - 1]) else 0
+        // Output of allpass section
+        tmp1 = OpusMaths.smlawb(ps_dd.s_ar2_q14[j + 0], wrap(ps_dd.s_ar2_q14[j + 1] - tmp2), warping_q16) else 0
+        ps_dd.s_ar2_q14[j + 0] = tmp2 else { return }
+        n_ar_q14 = OpusMaths.smlawb(n_ar_q14, tmp2, ar_shp_q13[j]) else 0
+        j = wrap(j + 2)
+      }
+      ps_dd.s_ar2_q14[shaping_lpcorder - 1] = tmp1 else { return }
+      n_ar_q14 = OpusMaths.smlawb(n_ar_q14, tmp1, ar_shp_q13[shaping_lpcorder - 1]) else 0
+      // Q11 -> Q12
+      n_ar_q14 = wrap(n_ar_q14 << 1)
+      // Q12
+      n_ar_q14 = OpusMaths.smlawb(n_ar_q14, ps_dd.lf_ar_q14, tilt_q14)
+      // Q12 -> Q14
+      n_ar_q14 = wrap(n_ar_q14 << 2)
+      // Q12
+      var n_lf_q14: i32 = OpusMaths.smulwb(ps_dd.shape_q14[smpl_buf_idx[0]], lf_shp_q14) else 0
+      // Q12
+      n_lf_q14 = OpusMaths.smlawt(n_lf_q14, ps_dd.lf_ar_q14, lf_shp_q14)
+      // Q12 -> Q14
+      n_lf_q14 = wrap(n_lf_q14 << 2)
+      // Input minus prediction plus noise feedback
+      // r = x( i ) - LTP_pred - LPC_pred + n_AR + n_Tilt + n_LF + n_LTP
+      // Q14
+      tmp1 = OpusMaths.add_sat32(n_ar_q14, n_lf_q14)
+      // Q13
+      tmp2 = wrap(n_ltp_q14 + lpc_pred_q14)
+      // Q13
+      tmp1 = OpusMaths.sub_sat32(tmp2, tmp1)
+      // Q10
+      tmp1 = OpusMaths.rshift_round(tmp1, 4)
+      // residual error Q10
+      var r_q10: i32 = wrap(x_q10[i] - tmp1) else 0
+      // Flip sign depending on dither
+      if ps_dd.seed < 0 {
+        r_q10 = wrap(-r_q10)
+      }
+      r_q10 = OpusMaths.limit(r_q10, -31744, 30720)
+      // Find two quantization level candidates and measure their rate-distortion
+      var q1_q10: i32 = wrap(r_q10 - offset_q10)
+      var q1_q0: i32 = q1_q10 >> 10
+      if lambda_q10 > 2048 {
+        // For aggressive RDO, the bias becomes more than one pulse.
+        let rdo_offset: i32 = wrap(lambda_q10 / 2 - 512)
+        if q1_q10 > rdo_offset {
+          q1_q0 = wrap(q1_q10 - rdo_offset) >> 10
+        } else {
+          if q1_q10 < -rdo_offset {
+            q1_q0 = wrap(q1_q10 + rdo_offset) >> 10
+          } else {
+            if q1_q10 < 0 {
+              q1_q0 = -1
+            } else {
+              q1_q0 = 0
+            }
+          }
+        }
+      }
+      var rd1_q10: i32
+      var rd2_q10: i32
+      var q2_q10: i32
+      if q1_q0 > 0 {
+        q1_q10 = wrap((q1_q0 << 10) - 80)
+        q1_q10 = wrap(q1_q10 + offset_q10)
+        q2_q10 = wrap(q1_q10 + 1024)
+        rd1_q10 = OpusMaths.smulbb(q1_q10, lambda_q10)
+        rd2_q10 = OpusMaths.smulbb(q2_q10, lambda_q10)
+      } else {
+        if q1_q0 == 0 {
+          q1_q10 = offset_q10
+          q2_q10 = wrap(q1_q10 + 944)
+          rd1_q10 = OpusMaths.smulbb(q1_q10, lambda_q10)
+          rd2_q10 = OpusMaths.smulbb(q2_q10, lambda_q10)
+        } else {
+          if q1_q0 == -1 {
+            q2_q10 = offset_q10
+            q1_q10 = wrap(q2_q10 - 944)
+            rd1_q10 = OpusMaths.smulbb(wrap(-q1_q10), lambda_q10)
+            rd2_q10 = OpusMaths.smulbb(q2_q10, lambda_q10)
+          } else {
+            // q1_Q0 < -1
+            q1_q10 = wrap((q1_q0 << 10) + 80)
+            q1_q10 = wrap(q1_q10 + offset_q10)
+            q2_q10 = wrap(q1_q10 + 1024)
+            rd1_q10 = OpusMaths.smulbb(wrap(-q1_q10), lambda_q10)
+            rd2_q10 = OpusMaths.smulbb(wrap(-q2_q10), lambda_q10)
+          }
+        }
+      }
+      var rr_q10: i32 = wrap(r_q10 - q1_q10)
+      rd1_q10 = OpusMaths.smlabb(rd1_q10, rr_q10, rr_q10) >> 10
+      rr_q10 = wrap(r_q10 - q2_q10)
+      rd2_q10 = OpusMaths.smlabb(rd2_q10, rr_q10, rr_q10) >> 10
+      if rd1_q10 < rd2_q10 {
+        ps_ss[0].rd_q10 = wrap(ps_dd.rd_q10 + rd1_q10)
+        ps_ss[1].rd_q10 = wrap(ps_dd.rd_q10 + rd2_q10)
+        ps_ss[0].q_q10 = q1_q10
+        ps_ss[1].q_q10 = q2_q10
+      } else {
+        ps_ss[0].rd_q10 = wrap(ps_dd.rd_q10 + rd2_q10)
+        ps_ss[1].rd_q10 = wrap(ps_dd.rd_q10 + rd1_q10)
+        ps_ss[0].q_q10 = q2_q10
+        ps_ss[1].q_q10 = q1_q10
+      }
+      // Update states for best quantization
+      // Quantized excitation
+      var exc_q14: i32 = wrap(ps_ss[0].q_q10 << 4)
+      if ps_dd.seed < 0 {
+        exc_q14 = wrap(-exc_q14)
+      }
+      // Add predictions
+      lpc_exc_q14 = wrap(exc_q14 + ltp_pred_q14)
+      xq_q14 = wrap(lpc_exc_q14 + lpc_pred_q14)
+      // Update states
+      ps_ss[0].diff_q14 = wrap(xq_q14 - (x_q10[i] << 4)) else { return }
+      var s_lf_ar_shp_q14: i32 = wrap(ps_ss[0].diff_q14 - n_ar_q14)
+      ps_ss[0].s_ltp_shp_q14 = OpusMaths.sub_sat32(s_lf_ar_shp_q14, n_lf_q14)
+      ps_ss[0].lf_ar_q14 = s_lf_ar_shp_q14
+      ps_ss[0].lpc_exc_q14 = lpc_exc_q14
+      ps_ss[0].xq_q14 = xq_q14
+      // Update states for second best quantization
+      // Quantized excitation
+      exc_q14 = wrap(ps_ss[1].q_q10 << 4)
+      if ps_dd.seed < 0 {
+        exc_q14 = wrap(-exc_q14)
+      }
+      // Add predictions
+      lpc_exc_q14 = wrap(exc_q14 + ltp_pred_q14)
+      xq_q14 = wrap(lpc_exc_q14 + lpc_pred_q14)
+      // Update states
+      ps_ss[1].diff_q14 = wrap(xq_q14 - (x_q10[i] << 4)) else { return }
+      s_lf_ar_shp_q14 = wrap(ps_ss[1].diff_q14 - n_ar_q14)
+      ps_ss[1].s_ltp_shp_q14 = OpusMaths.sub_sat32(s_lf_ar_shp_q14, n_lf_q14)
+      ps_ss[1].lf_ar_q14 = s_lf_ar_shp_q14
+      ps_ss[1].lpc_exc_q14 = lpc_exc_q14
+      ps_ss[1].xq_q14 = xq_q14
+    }
+    smpl_buf_idx[0] = wrap(smpl_buf_idx[0] - 1) % OpusSizes.decision_delay else { return }
+    if smpl_buf_idx[0] < 0 {
+      smpl_buf_idx[0] = wrap(smpl_buf_idx[0] + OpusSizes.decision_delay)
+    }
+    let last_smple_idx: i32 = wrap(smpl_buf_idx[0] + decision_delay) % OpusSizes.decision_delay
+    // Find winner
+    var rdmin_q10: i32 = ps_sample_state[0][0].rd_q10
+    var winner_ind: i32 = 0
+    for k in 1..n_states_delayed_decision {
+      let is_1 = (ps_sample_state[k][0].rd_q10 < rdmin_q10) else false
+      if is_1 {
+        rdmin_q10 = ps_sample_state[k][0].rd_q10 else 0
+        winner_ind = k
+      }
+    }
+    // Increase RD values of expired states
+    let winner_rand_state: i32 = ps_del_dec[winner_ind].rand_state[last_smple_idx] else 0
+    for k in 0..n_states_delayed_decision {
+      let is_2 = (ps_del_dec[k].rand_state[last_smple_idx] != winner_rand_state) else false
+      if is_2 {
+        ps_sample_state[k][0].rd_q10 = wrap(ps_sample_state[k][0].rd_q10 + 134217727) else { return }
+        ps_sample_state[k][1].rd_q10 = wrap(ps_sample_state[k][1].rd_q10 + 134217727) else { return }
+      }
+    }
+    // Find worst in first set and best in second set
+    var rdmax_q10: i32 = ps_sample_state[0][0].rd_q10
+    rdmin_q10 = ps_sample_state[0][1].rd_q10
+    var rdmax_ind: i32 = 0
+    var rdmin_ind: i32 = 0
+    for k in 1..n_states_delayed_decision {
+      // find worst in first set
+      let is_3 = (ps_sample_state[k][0].rd_q10 > rdmax_q10) else false
+      if is_3 {
+        rdmax_q10 = ps_sample_state[k][0].rd_q10 else 0
+        rdmax_ind = k
+      }
+      // find best in second set
+      let is_4 = (ps_sample_state[k][1].rd_q10 < rdmin_q10) else false
+      if is_4 {
+        rdmin_q10 = ps_sample_state[k][1].rd_q10 else 0
+        rdmin_ind = k
+      }
+    }
+    // Replace a state if best from second set outperforms worst in first set
+    if rdmin_q10 < rdmax_q10 {
+      ps_del_dec[rdmax_ind] = ps_del_dec[rdmin_ind] else { return }
+      ps_sample_state[rdmax_ind][0] = ps_sample_state[rdmin_ind][1] else { return }
+    }
+    // Write samples from winner to output and long-term filter states
+    let ps_dd_2 = &ps_del_dec[winner_ind] else { return }
+    if subfr > 0 or i >= decision_delay {
+      pulses[i - decision_delay] = wrap(OpusMaths.rshift_round(ps_dd_2.q_q10[last_smple_idx], 10)) else { return }
+      xq[i - decision_delay] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(ps_dd_2.xq_q14[last_smple_idx], delayed_gain_q10[last_smple_idx]), 8)) else { return }
+      nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay] = ps_dd_2.shape_q14[last_smple_idx] else { return }
+      s_ltp_q15[nsq.s_ltp_buf_idx - decision_delay] = ps_dd_2.pred_q15[last_smple_idx] else { return }
+    }
+    wrap(nsq.s_ltp_shp_buf_idx += 1)
+    wrap(nsq.s_ltp_buf_idx += 1)
+    // Update states
+    for k in 0..n_states_delayed_decision {
+      let ps_dd_3 = &ps_del_dec[k] else { return }
+      let ps_ss_2 = &ps_sample_state[k][0] else { return }
+      ps_dd_3.lf_ar_q14 = ps_ss_2.lf_ar_q14
+      ps_dd_3.diff_q14 = ps_ss_2.diff_q14
+      ps_dd_3.s_lpc_q14[OpusSizes.nsq_lpc_buf_length + i] = ps_ss_2.xq_q14 else { return }
+      ps_dd_3.xq_q14[smpl_buf_idx[0]] = ps_ss_2.xq_q14 else { return }
+      ps_dd_3.q_q10[smpl_buf_idx[0]] = ps_ss_2.q_q10 else { return }
+      ps_dd_3.pred_q15[smpl_buf_idx[0]] = wrap(ps_ss_2.lpc_exc_q14 << 1) else { return }
+      ps_dd_3.shape_q14[smpl_buf_idx[0]] = ps_ss_2.s_ltp_shp_q14 else { return }
+      ps_dd_3.seed = wrap(ps_dd_3.seed + OpusMaths.rshift_round(ps_ss_2.q_q10, 10))
+      ps_dd_3.rand_state[smpl_buf_idx[0]] = ps_dd_3.seed else { return }
+      ps_dd_3.rd_q10 = ps_ss_2.rd_q10
+    }
+    delayed_gain_q10[smpl_buf_idx[0]] = gain_q10 else { return }
+  }
+  // Update LPC states
+  for k in 0..n_states_delayed_decision {
+    let ps_dd_4 = &ps_del_dec[k] else { return }
+    OpusMaths.move_within(&ps_dd_4.s_lpc_q14, 0, length_, OpusSizes.nsq_lpc_buf_length)
+  }
+}
+
+// OVERRIDE_silk_noise_shape_quantizer_del_dec
+positional fn nsq_del_dec_scale_states(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, ps_del_dec: &[Path], x16: [i16], x_sc_q10: &[i32], s_ltp: [i16], s_ltp_q15: &[i32], subfr: i32, n_states_delayed_decision: i32, ltp_scale_q14: i32, gains_q16: [i32], pitch_l: [i32], signal_type: i32, decision_delay: i32) {
+  let lag: i32 = pitch_l[subfr] else 0
+  var inv_gain_q31: i32 = OpusMaths.inverse32_var_q(max(gains_q16[subfr], 1), 47) else 0
+  // Scale input
+  let inv_gain_q26: i32 = OpusMaths.rshift_round(inv_gain_q31, 5)
+  for i in 0..ps_enc_c.subfr_length {
+    x_sc_q10[i] = OpusMaths.smulww(x16[i], inv_gain_q26) else { return }
+  }
+  // After rewhitening the LTP state is un-scaled, so scale with inv_gain_Q16
+  if nsq.rewhite_flag != 0 {
+    if subfr == 0 {
+      // Do LTP downscaling
+      inv_gain_q31 = wrap(OpusMaths.smulwb(inv_gain_q31, ltp_scale_q14) << 2)
+    }
+    for i in wrap(nsq.s_ltp_buf_idx - lag - 2)..nsq.s_ltp_buf_idx {
+      s_ltp_q15[i] = OpusMaths.smulwb(inv_gain_q31, s_ltp[i]) else { return }
+    }
+  }
+  // Adjust for changing gain
+  let is_1 = (gains_q16[subfr] != nsq.prev_gain_q16) else false
+  if is_1 {
+    let gain_adj_q16: i32 = OpusMaths.div32_var_q(nsq.prev_gain_q16, gains_q16[subfr], 16) else 0
+    // Scale long-term shaping state
+    for i in wrap(nsq.s_ltp_shp_buf_idx - ps_enc_c.ltp_mem_length)..nsq.s_ltp_shp_buf_idx {
+      nsq.s_ltp_shp_q14[i] = OpusMaths.smulww(gain_adj_q16, nsq.s_ltp_shp_q14[i]) else { return }
+    }
+    // Scale long-term prediction state
+    if signal_type == OpusSizes.type_voiced and nsq.rewhite_flag == 0 {
+      for i in wrap(nsq.s_ltp_buf_idx - lag - 2)..wrap(nsq.s_ltp_buf_idx - decision_delay) {
+        s_ltp_q15[i] = OpusMaths.smulww(gain_adj_q16, s_ltp_q15[i]) else { return }
+      }
+    }
+    for k in 0..n_states_delayed_decision {
+      let ps_dd = &ps_del_dec[k] else { return }
+      // Scale scalar states
+      ps_dd.lf_ar_q14 = OpusMaths.smulww(gain_adj_q16, ps_dd.lf_ar_q14)
+      ps_dd.diff_q14 = OpusMaths.smulww(gain_adj_q16, ps_dd.diff_q14)
+      // Scale short-term prediction and shaping states
+      for i in 0..OpusSizes.nsq_lpc_buf_length {
+        ps_dd.s_lpc_q14[i] = OpusMaths.smulww(gain_adj_q16, ps_dd.s_lpc_q14[i])
+      }
+      for i in 0..OpusSizes.max_shape_lpc_order {
+        ps_dd.s_ar2_q14[i] = OpusMaths.smulww(gain_adj_q16, ps_dd.s_ar2_q14[i])
+      }
+      for i in 0..OpusSizes.decision_delay {
+        ps_dd.pred_q15[i] = OpusMaths.smulww(gain_adj_q16, ps_dd.pred_q15[i])
+        ps_dd.shape_q14[i] = OpusMaths.smulww(gain_adj_q16, ps_dd.shape_q14[i])
+      }
+    }
+    // Save inverse gain
+    nsq.prev_gain_q16 = gains_q16[subfr] else 0
+  }
+}

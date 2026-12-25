@@ -1,0 +1,350 @@
+/// See the reference.
+module SilkShaping
+
+
+// Compute gain to make warped filter coefficients have a zero mean log frequency response on a
+// non-warped frequency scale. (So that it can be implemented with a minimum-phase monic filter.)
+// Note: A monic filter is one with the first coefficient equal to 1.0. In Silk we omit the first
+// coefficient in an array of coefficients, for monic filters.
+positional fn warped_gain(coefs_q24: [i32], given_lambda_q16: i32, order: i32) -> i32 {
+  var lambda_q16 = given_lambda_q16
+  lambda_q16 = wrap(-lambda_q16)
+  var gain_q24: i32 = coefs_q24[order - 1] else 0
+  for i_down in 0..=wrap(order - 2) {
+    let i: i32 = wrap(wrap(order - 2) - i_down)
+    gain_q24 = OpusMaths.smlawb(coefs_q24[i], gain_q24, lambda_q16) else 0
+  }
+  gain_q24 = OpusMaths.smlawb(16777216, gain_q24, wrap(-lambda_q16))        // 16777216 is 1 in Q24
+  return OpusMaths.inverse32_var_q(gain_q24, 40)
+}
+
+// Convert warped filter coefficients to monic pseudo-warped coefficients and limit maximum
+// amplitude of monic warped coefficients by using bandwidth expansion on the true coefficients
+positional fn limit_warped_coefs(coefs_q24: &[i32], given_lambda_q16: i32, limit_q24: i32, order: i32) {
+  var lambda_q16 = given_lambda_q16
+  var ind: i32 = 0
+  // Convert to monic coefficients
+  lambda_q16 = wrap(-lambda_q16)
+  for i_down in 0..=wrap(wrap(order - 1) - 1) {
+    let i: i32 = wrap(wrap(order - 1) - i_down)
+    coefs_q24[i - 1] = OpusMaths.smlawb(coefs_q24[i - 1], coefs_q24[i], lambda_q16) else { return }
+  }
+  lambda_q16 = wrap(-lambda_q16)
+  var nom_q16: i32 = OpusMaths.smlawb(65536, wrap(-lambda_q16), lambda_q16)        // 65536 is 1 in Q16
+  var den_q24: i32 = OpusMaths.smlawb(16777216, coefs_q24[0], lambda_q16) else 0        // 16777216 is 1 in Q24
+  var gain_q16: i32 = OpusMaths.div32_var_q(nom_q16, den_q24, 24)
+  for i in 0..order {
+    coefs_q24[i] = OpusMaths.smulww(gain_q16, coefs_q24[i]) else { return }
+  }
+  let limit_q20: i32 = limit_q24 >> 4
+  for iter in 0..10 {
+    // Find maximum absolute value
+    var maxabs_q24: i32 = -1
+    for i in 0..order {
+      let tmp: i32 = wrap(abs(coefs_q24[i])) else 0
+      if tmp > maxabs_q24 {
+        maxabs_q24 = tmp
+        ind = i
+      }
+    }
+    // Use Q20 to avoid any overflow when multiplying by (ind + 1) later.
+    let maxabs_q20: i32 = maxabs_q24 >> 4
+    if maxabs_q20 <= limit_q20 {
+      // Coefficients are within range - done
+      return
+    }
+    // Convert back to true warped coefficients
+    for i in 1..order {
+      coefs_q24[i - 1] = OpusMaths.smlawb(coefs_q24[i - 1], coefs_q24[i], lambda_q16) else { return }
+    }
+    gain_q16 = OpusMaths.inverse32_var_q(gain_q16, 32)
+    for i in 0..order {
+      coefs_q24[i] = OpusMaths.smulww(gain_q16, coefs_q24[i]) else { return }
+    }
+    // Apply bandwidth expansion
+    let chirp_q16: i32 = wrap(64881 - OpusMaths.div32_var_q(OpusMaths.smulwb(wrap(maxabs_q20 - limit_q20), OpusMaths.smlabb(819, 102, iter)), wrap(maxabs_q20 * (ind + 1)), 22))        // 64881 is 0.99 in Q16, 819 is 0.8 in Q10, 102 is 0.1 in Q10
+    SilkMaths.bwexpander_32(&coefs_q24, order, chirp_q16)
+    // Convert to monic warped coefficients
+    lambda_q16 = wrap(-lambda_q16)
+    for i_down in 0..=wrap(wrap(order - 1) - 1) {
+      let i: i32 = wrap(wrap(order - 1) - i_down)
+      coefs_q24[i - 1] = OpusMaths.smlawb(coefs_q24[i - 1], coefs_q24[i], lambda_q16) else { return }
+    }
+    lambda_q16 = wrap(-lambda_q16)
+    nom_q16 = OpusMaths.smlawb(65536, wrap(-lambda_q16), lambda_q16)        // 65536 is 1 in Q16
+    den_q24 = OpusMaths.smlawb(16777216, coefs_q24[0], lambda_q16) else 0        // 16777216 is 1 in Q24
+    gain_q16 = OpusMaths.div32_var_q(nom_q16, den_q24, 24)
+    for i in 0..order {
+      coefs_q24[i] = OpusMaths.smulww(gain_q16, coefs_q24[i]) else { return }
+    }
+  }
+}
+
+/// Compute noise shaping coefficients and initial gain values
+export positional fn noise_shape_analysis(ps_enc: &SilkStates.EncoderChannel, ps_enc_ctrl: &SilkStates.EncoderControl, pitch_res: [i16], x: [i16]) {
+  let ps_shape_st = &ps_enc.s_shape
+  let scale = stack([i32(0)])
+  let auto_corr = stack([i32; 25])
+  let refl_coef_q16 = stack([i32; OpusSizes.max_shape_lpc_order])
+  let ar_q24 = stack([i32; OpusSizes.max_shape_lpc_order])
+  // Point to start of first LPC analysis block
+  var x_ptr_at: i32 = wrap(-ps_enc.s_cmn.la_shape)
+  // GAIN CONTROL
+  var snr_adj_d_b_q7: i32 = ps_enc.s_cmn.snr_d_b_q7
+  // Input quality is the average of the quality in the lowest two VAD bands
+  ps_enc_ctrl.input_quality_q14 = wrap(ps_enc.s_cmn.input_quality_bands_q15[0] + ps_enc.s_cmn.input_quality_bands_q15[1]) >> 2
+  // Coding quality level, between 0.0_Q0 and 1.0_Q0, but in Q14
+  ps_enc_ctrl.coding_quality_q14 = SilkMaths.sigm_q15(OpusMaths.rshift_round(wrap(snr_adj_d_b_q7 - 2560), 4)) >> 1        // 2560 is 20 in Q7
+  // Reduce coding SNR during low speech activity
+  if ps_enc.s_cmn.use_cbr == 0 {
+    var b_q8: i32 = wrap(256 - ps_enc.s_cmn.speech_activity_q8)        // 256 is 1 in Q8
+    b_q8 = OpusMaths.smulwb(wrap(b_q8 << 8), b_q8)
+    snr_adj_d_b_q7 = OpusMaths.smlawb(snr_adj_d_b_q7, OpusMaths.smulbb(-8, b_q8), OpusMaths.smulwb(wrap(16384 + ps_enc_ctrl.input_quality_q14), ps_enc_ctrl.coding_quality_q14))        // 16384 is 1 in Q14
+  }
+  // Q11
+  // Q12
+  if ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
+    // Reduce gains for periodic signals
+    snr_adj_d_b_q7 = OpusMaths.smlawb(snr_adj_d_b_q7, 512, ps_enc.ltpcorr_q15)        // 512 is 2 in Q8
+  } else {
+    // For unvoiced signals and low-quality input, adjust the quality slower than SNR_dB setting
+    snr_adj_d_b_q7 = OpusMaths.smlawb(snr_adj_d_b_q7, OpusMaths.smlawb(3072, -104858, ps_enc.s_cmn.snr_d_b_q7), wrap(16384 - ps_enc_ctrl.input_quality_q14))        // 3072 is 6 in Q9, 16384 is 1 in Q14
+  }
+  let nrg = stack([i32; 1])
+  // SPARSENESS PROCESSING
+  // Set quantizer offset
+  if ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
+    // Initially set to 0; may be overruled in process_gains(..)
+    ps_enc.s_cmn.indices.quant_offset_type = 0
+  } else {
+    // Sparseness measure, based on relative fluctuations of energy per 2 milliseconds
+    let n_samples: i32 = wrap(ps_enc.s_cmn.fs_k_hz << 1)
+    var energy_variation_q7: i32 = 0
+    var log_energy_prev_q7: i32 = 0
+    var pitch_res_ptr_at: i32 = 0
+    let n_segs: i32 = OpusMaths.smulbb(OpusSizes.sub_frame_length_ms, ps_enc.s_cmn.nb_subfr) / 2
+    for k in 0..n_segs {
+      let pitch_res_1 = pitch_res[pitch_res_ptr_at..] else { return }
+      SilkMaths.sum_sqr_shift(&nrg, &scale, pitch_res_1, n_samples)
+      // Q(-scale)
+      nrg[0] = wrap(nrg[0] + (n_samples >> (scale[0] & 31)))
+      let log_energy_q7: i32 = SilkMaths.lin2log(nrg[0])
+      if k > 0 {
+        energy_variation_q7 = wrap(energy_variation_q7 + abs(log_energy_q7 - log_energy_prev_q7))
+      }
+      log_energy_prev_q7 = log_energy_q7
+      pitch_res_ptr_at = wrap(pitch_res_ptr_at + n_samples)
+    }
+    // Set quantization offset depending on sparseness measure
+    // 77 is 0.6 in Q7
+    if energy_variation_q7 > 77 * (n_segs - 1) {
+      ps_enc.s_cmn.indices.quant_offset_type = 0
+    } else {
+      ps_enc.s_cmn.indices.quant_offset_type = 1
+    }
+  }
+  // Control bandwidth expansion
+  // More BWE for signals with high prediction gain
+  var strength_q16: i32 = OpusMaths.smulwb(ps_enc_ctrl.pred_gain_q16, 66)        // 66 is 0.001 in Q16
+  let bwexp_q16: i32 = OpusMaths.div32_var_q(61604, OpusMaths.smlaww(65536, strength_q16, strength_q16), 16)        // 61604 is 0.94 in Q16, 65536 is 1 in Q16
+  var warping_q16: i32
+  if ps_enc.s_cmn.warping_q16 > 0 {
+    // Slightly more warping in analysis will move quantization noise up in frequency, where it's better masked
+    warping_q16 = OpusMaths.smlawb(ps_enc.s_cmn.warping_q16, ps_enc_ctrl.coding_quality_q14, 2621)        // 2621 is 0.01 in Q18
+  } else {
+    warping_q16 = 0
+  }
+  // Compute noise shaping AR coefs and gains
+  let x_windowed = stack([i16; 240])
+  var gain_mult_q16: i32
+  for k in 0..ps_enc.s_cmn.nb_subfr {
+    // Apply window: sine slope followed by flat part followed by cosine slope
+    let flat_part: i32 = wrap(ps_enc.s_cmn.fs_k_hz * 3)
+    let slope_part: i32 = wrap(ps_enc.s_cmn.shape_win_length - flat_part) >> 1
+    let x_2 = x[x_ptr_at..] else { return }
+    SilkAnalysis.apply_sine_window(&x_windowed, x_2, 1, slope_part)
+    var shift: i32 = slope_part
+    let to_3 = &x_windowed[shift..] else { return }
+    let from_4 = x[x_ptr_at + shift..] else { return }
+    OpusMaths.copy(&to_3, from_4, flat_part)
+    shift = wrap(shift + flat_part)
+    let x_windowed_5 = &x_windowed[shift..] else { return }
+    let x_6 = x[x_ptr_at + shift..] else { return }
+    SilkAnalysis.apply_sine_window(&x_windowed_5, x_6, 2, slope_part)
+    // Update pointer: next LPC analysis block
+    x_ptr_at = wrap(x_ptr_at + ps_enc.s_cmn.subfr_length)
+    if ps_enc.s_cmn.warping_q16 > 0 {
+      // Calculate warped auto correlation
+      SilkAnalysis.warped_autocorrelation_fix(&auto_corr, &scale, x_windowed, warping_q16, ps_enc.s_cmn.shape_win_length, ps_enc.s_cmn.shaping_lpcorder)
+    } else {
+      // Calculate regular auto correlation
+      SilkAnalysis.autocorr(&auto_corr, &scale, x_windowed, ps_enc.s_cmn.shape_win_length, wrap(ps_enc.s_cmn.shaping_lpcorder + 1))
+    }
+    // Add white noise, as a fraction of energy
+    auto_corr[0] = wrap(auto_corr[0] + max(OpusMaths.smulwb(auto_corr[0] >> 4, 31), 1))        // 31 is 3e-05 in Q20
+    // Calculate the reflection coefficients using schur
+    nrg[0] = SilkAnalysis.schur64(&refl_coef_q16, auto_corr, ps_enc.s_cmn.shaping_lpcorder)
+    // Convert reflection coefficients to prediction coefficients
+    SilkAnalysis.k2a_q16(&ar_q24, refl_coef_q16, ps_enc.s_cmn.shaping_lpcorder)
+    // range: -12...30
+    var qnrg: i32 = wrap(-scale[0])
+    // Make sure that Qnrg is an even number
+    if qnrg & 1 != 0 {
+      qnrg = wrap(qnrg - 1)
+      nrg[0] = nrg[0] >> 1
+    }
+    let tmp32: i32 = OpusMaths.sqrt_approx(nrg[0])
+    // range: -6...15
+    qnrg = qnrg >> 1
+    ps_enc_ctrl.gains_q16[k] = OpusMaths.lshift_sat32(tmp32, wrap(16 - qnrg)) else { return }
+    if ps_enc.s_cmn.warping_q16 > 0 {
+      // Adjust gain for warping
+      gain_mult_q16 = warped_gain(ar_q24, warping_q16, ps_enc.s_cmn.shaping_lpcorder)
+      // 16384 is 0.25 in Q16
+      if ps_enc_ctrl.gains_q16[k] < 16384 {
+        ps_enc_ctrl.gains_q16[k] = OpusMaths.smulww(ps_enc_ctrl.gains_q16[k], gain_mult_q16)
+      } else {
+        ps_enc_ctrl.gains_q16[k] = OpusMaths.smulww(OpusMaths.rshift_round(ps_enc_ctrl.gains_q16[k], 1), gain_mult_q16)
+        if ps_enc_ctrl.gains_q16[k] >= 1073741823 {
+          ps_enc_ctrl.gains_q16[k] = 2147483647
+        } else {
+          ps_enc_ctrl.gains_q16[k] = wrap(ps_enc_ctrl.gains_q16[k] << 1)
+        }
+      }
+    }
+    // Bandwidth expansion
+    SilkMaths.bwexpander_32(&ar_q24, ps_enc.s_cmn.shaping_lpcorder, bwexp_q16)
+    if ps_enc.s_cmn.warping_q16 > 0 {
+      // Convert to monic warped prediction coefficients and limit absolute values
+      limit_warped_coefs(&ar_q24, warping_q16, 67092087, ps_enc.s_cmn.shaping_lpcorder)        // 67092087 is 3.999 in Q24
+      // Convert from Q24 to Q13 and store in int16
+      for i in 0..ps_enc.s_cmn.shaping_lpcorder {
+        ps_enc_ctrl.ar_q13[k * OpusSizes.max_shape_lpc_order + i] = OpusMaths.sat16(OpusMaths.rshift_round(ar_q24[i], 11)) else { return }
+      }
+    } else {
+      let ar_q13_7 = &ps_enc_ctrl.ar_q13[k * OpusSizes.max_shape_lpc_order..] else { return }
+      SilkPredictors.lpc_fit(&ar_q13_7, &ar_q24, 13, 24, ps_enc.s_cmn.shaping_lpcorder)
+    }
+  }
+  // Gain tweaking
+  // Increase gains during low speech activity and put lower limit on gains
+  gain_mult_q16 = SilkMaths.log2lin(wrap(-OpusMaths.smlawb(-2048, snr_adj_d_b_q7, 10486)))        // 10486 is 0.16 in Q16
+  let gain_add_q16: i32 = SilkMaths.log2lin(OpusMaths.smlawb(2048, 256, 10486))        // 2048 is 16 in Q7, 256 is 2 in Q7, 10486 is 0.16 in Q16
+  for k in 0..ps_enc.s_cmn.nb_subfr {
+    ps_enc_ctrl.gains_q16[k] = OpusMaths.smulww(ps_enc_ctrl.gains_q16[k], gain_mult_q16) else { return }
+    ps_enc_ctrl.gains_q16[k] = OpusMaths.add_pos_sat32(ps_enc_ctrl.gains_q16[k], gain_add_q16) else { return }
+  }
+  // Control low-frequency shaping and noise tilt
+  // Less low frequency shaping for noisy inputs
+  strength_q16 = wrap(64 * OpusMaths.smlawb(4096, 4096, wrap(ps_enc.s_cmn.input_quality_bands_q15[0] - 32768)))        // 64 is 4 in Q4, 4096 is 1 in Q12, 4096 is 0.5 in Q13, 32768 is 1 in Q15
+  strength_q16 = wrap(strength_q16 * ps_enc.s_cmn.speech_activity_q8) >> 8
+  var b_q14: i32
+  var tilt_q16: i32
+  if ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
+    // Reduce low frequencies quantization noise for periodic signals, depending on pitch lag
+    // f = 400; freqz((1, -0.98 + 2e-4 * f), (1, -0.97 + 7e-4 * f), 2^12, Fs); axis((0, 1000, -10, 1))
+    let fs_k_hz_inv: i32 = i32(3277) / ps_enc.s_cmn.fs_k_hz else 0        // 3277 is 0.2 in Q14
+    for k in 0..ps_enc.s_cmn.nb_subfr {
+      b_q14 = wrap(fs_k_hz_inv + i32(49152) / ps_enc_ctrl.pitch_l[k]) else 0        // 49152 is 3 in Q14
+      // Pack two coefficients in one int32
+      ps_enc_ctrl.lf_shp_q14[k] = wrap(wrap(16384 - b_q14 - OpusMaths.smulwb(strength_q16, b_q14)) << 16) else { return }        // 16384 is 1 in Q14
+      ps_enc_ctrl.lf_shp_q14[k] = ps_enc_ctrl.lf_shp_q14[k] | i32(wrap(u16(b_q14 - 16384))) else { return }        // 16384 is 1 in Q14
+    }
+    // Guarantees that second argument to SMULWB() is within range of an opus_int16
+    tilt_q16 = wrap(-16384 - OpusMaths.smulwb(49152, OpusMaths.smulwb(5872026, ps_enc.s_cmn.speech_activity_q8)))        // 5872026 is 0.35 in Q24
+  } else {
+    // 1.3_Q0 = 21299_Q14
+    b_q14 = i32(21299) / ps_enc.s_cmn.fs_k_hz else 0
+    // Pack two coefficients in one int32
+    ps_enc_ctrl.lf_shp_q14[0] = wrap(wrap(16384 - b_q14 - OpusMaths.smulwb(strength_q16, OpusMaths.smulwb(39322, b_q14))) << 16)        // 16384 is 1 in Q14, 39322 is 0.6 in Q16
+    ps_enc_ctrl.lf_shp_q14[0] = ps_enc_ctrl.lf_shp_q14[0] | i32(wrap(u16(b_q14 - 16384)))        // 16384 is 1 in Q14
+    for k in 1..ps_enc.s_cmn.nb_subfr {
+      ps_enc_ctrl.lf_shp_q14[k] = ps_enc_ctrl.lf_shp_q14[0] else { return }
+    }
+    tilt_q16 = -16384
+  }
+  var harm_shape_gain_q16: i32
+  // HARMONIC SHAPING CONTROL
+  if true and ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
+    // More harmonic noise shaping for high bitrates or noisy input
+    harm_shape_gain_q16 = OpusMaths.smlawb(19661, wrap(65536 - OpusMaths.smulwb(wrap(262144 - (ps_enc_ctrl.coding_quality_q14 << 4)), ps_enc_ctrl.input_quality_q14)), 13107)        // 19661 is 0.3 in Q16, 65536 is 1 in Q16, 262144 is 1 in Q18, 13107 is 0.2 in Q16
+    // Less harmonic noise shaping for less periodic signals
+    harm_shape_gain_q16 = OpusMaths.smulwb(wrap(harm_shape_gain_q16 << 1), OpusMaths.sqrt_approx(wrap(ps_enc.ltpcorr_q15 << 15)))
+  } else {
+    harm_shape_gain_q16 = 0
+  }
+  // Smooth over subframes
+  for k in 0..OpusSizes.max_nb_subfr {
+    ps_shape_st.harm_shape_gain_smth_q16 = OpusMaths.smlawb(ps_shape_st.harm_shape_gain_smth_q16, wrap(harm_shape_gain_q16 - ps_shape_st.harm_shape_gain_smth_q16), 26214)        // 26214 is 0.4 in Q16
+    ps_shape_st.tilt_smth_q16 = OpusMaths.smlawb(ps_shape_st.tilt_smth_q16, wrap(tilt_q16 - ps_shape_st.tilt_smth_q16), 26214)        // 26214 is 0.4 in Q16
+    ps_enc_ctrl.harm_shape_gain_q14[k] = OpusMaths.rshift_round(ps_shape_st.harm_shape_gain_smth_q16, 2)
+    ps_enc_ctrl.tilt_q14[k] = OpusMaths.rshift_round(ps_shape_st.tilt_smth_q16, 2)
+  }
+}
+
+/// Processing of gains
+export positional fn process_gains(ps_enc: &SilkStates.EncoderChannel, ps_enc_ctrl: &SilkStates.EncoderControl, cond_coding: i32) {
+  let ps_shape_st = &ps_enc.s_shape
+  // Gain reduction when LTP coding gain is high
+  if ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
+    // s = -0.5f * silk_sigmoid( 0.25f * ( psEncCtrl->LTPredCodGain - 12.0f ) );
+    let s_q16: i32 = wrap(-SilkMaths.sigm_q15(OpusMaths.rshift_round(wrap(ps_enc_ctrl.ltpred_cod_gain_q7 - 1536), 4)))        // 1536 is 12 in Q7
+    for k in 0..ps_enc.s_cmn.nb_subfr {
+      ps_enc_ctrl.gains_q16[k] = OpusMaths.smlawb(ps_enc_ctrl.gains_q16[k], ps_enc_ctrl.gains_q16[k], s_q16)
+    }
+  }
+  // Limit the quantized signal
+  // InvMaxSqrVal = pow( 2.0f, 0.33f * ( 21.0f - SNR_dB ) ) / subfr_length;
+  let inv_max_sqr_val_q16: i32 = SilkMaths.log2lin(OpusMaths.smulwb(wrap(8894 - ps_enc.s_cmn.snr_d_b_q7), 21627)) / ps_enc.s_cmn.subfr_length        // 8894 is 69.4848 in Q7, 21627 is 0.33 in Q16
+  for k in 0..ps_enc.s_cmn.nb_subfr {
+    var res_nrg: i32
+    // Soft limit on ratio residual energy and squared gains
+    res_nrg = ps_enc_ctrl.res_nrg[k]
+    var res_nrg_part: i32 = OpusMaths.smulww(res_nrg, inv_max_sqr_val_q16)
+    if ps_enc_ctrl.res_nrg_q[k] > 0 {
+      res_nrg_part = OpusMaths.rshift_round(res_nrg_part, ps_enc_ctrl.res_nrg_q[k])
+    } else {
+      if res_nrg_part >= i32(2147483647) >> wrap(-ps_enc_ctrl.res_nrg_q[k]) {
+        res_nrg_part = 2147483647
+      } else {
+        res_nrg_part = wrap(res_nrg_part << wrap(-ps_enc_ctrl.res_nrg_q[k]))
+      }
+    }
+    var gain: i32 = ps_enc_ctrl.gains_q16[k]
+    var gain_squared: i32 = OpusMaths.add_sat32(res_nrg_part, OpusMaths.smmul(gain, gain))
+    if gain_squared < 32767 {
+      // recalculate with higher precision
+      gain_squared = OpusMaths.smlaww(wrap(res_nrg_part << 16), gain, gain)
+      // Q8
+      gain = OpusMaths.sqrt_approx(gain_squared)
+      gain = min(gain, 8388607)
+      // Q16
+      ps_enc_ctrl.gains_q16[k] = OpusMaths.lshift_sat32(gain, 8)
+    } else {
+      // Q0
+      gain = OpusMaths.sqrt_approx(gain_squared)
+      gain = min(gain, 32767)
+      // Q16
+      ps_enc_ctrl.gains_q16[k] = OpusMaths.lshift_sat32(gain, 16)
+    }
+  }
+  // Save unquantized gains and gain Index
+  OpusMaths.copy(&ps_enc_ctrl.gains_unq_q16, ps_enc_ctrl.gains_q16, ps_enc.s_cmn.nb_subfr)
+  ps_enc_ctrl.last_gain_index_prev = ps_shape_st.last_gain_index
+  // Quantize gains
+  let own_1 = stack([ps_shape_st.last_gain_index])
+  SilkCoding.gains_quant(&ps_enc.s_cmn.indices.gains_indices, &ps_enc_ctrl.gains_q16, &own_1, (if cond_coding == OpusSizes.code_conditionally then i32(1) else 0), ps_enc.s_cmn.nb_subfr)
+  ps_shape_st.last_gain_index = own_1[0]
+  // Set quantizer offset for voiced signals. Larger offset when LTP coding gain is low or tilt is high (ie low-pass)
+  if ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
+    // 128 is 1 in Q7
+    if ps_enc_ctrl.ltpred_cod_gain_q7 + (ps_enc.s_cmn.input_tilt_q15 >> 8) > 128 {
+      ps_enc.s_cmn.indices.quant_offset_type = 0
+    } else {
+      ps_enc.s_cmn.indices.quant_offset_type = 1
+    }
+  }
+  // Quantizer boundary adjustment
+  let quant_offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_enc.s_cmn.indices.signal_type >> 1][ps_enc.s_cmn.indices.quant_offset_type]
+  ps_enc_ctrl.lambda_q10 = wrap(1229 + OpusMaths.smulbb(-50, ps_enc.s_cmn.n_states_delayed_decision) + OpusMaths.smulwb(-52428, ps_enc.s_cmn.speech_activity_q8) + OpusMaths.smulwb(-409, ps_enc_ctrl.input_quality_q14) + OpusMaths.smulwb(-818, ps_enc_ctrl.coding_quality_q14) + OpusMaths.smulwb(52429, quant_offset_q10))        // 1229 is 1.2 in Q10, -50 is -0.05 in Q10, -52428 is -0.2 in Q18, -409 is -0.1 in Q12, -818 is -0.2 in Q12, 52429 is 0.8 in Q16
+}

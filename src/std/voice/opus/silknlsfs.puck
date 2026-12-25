@@ -1,0 +1,297 @@
+/// See the reference.
+module SilkNlsfs
+
+
+// Compute quantization errors for an LPC_order element input vector for a VQ codebook
+positional fn nlsf_vq(err_q24: &[i32], in_q15: [i16], p_cb_q8: [u8], p_wght_q9: [i16], k: i32, lpc_order: i32) {
+  // Loop over codebook
+  var cb_q8_ptr_at: i32 = 0
+  var w_q9_ptr_at: i32 = 0
+  for i in 0..k {
+    var sum_error_q24: i32 = 0
+    var pred_q24: i32 = 0
+    var m: i32
+    m = wrap(lpc_order - 2)
+    while m >= 0 bound 65536 else { return } {
+      // Compute weighted absolute predictive quantization error for index m + 1
+      // range: ( -32767 : 32767 )
+      var diff_q15: i32 = wrap(in_q15[m + 1] - (i32(p_cb_q8[cb_q8_ptr_at + (m + 1)]) << 7)) else 0
+      var diffw_q24: i32 = OpusMaths.smulbb(diff_q15, p_wght_q9[w_q9_ptr_at + (m + 1)]) else 0
+      sum_error_q24 = wrap(sum_error_q24 + abs(diffw_q24 - (pred_q24 >> 1)))
+      pred_q24 = diffw_q24
+      // Compute weighted absolute predictive quantization error for index m
+      // range: ( -32767 : 32767 )
+      diff_q15 = wrap(in_q15[m] - (i32(p_cb_q8[cb_q8_ptr_at + m]) << 7)) else 0
+      diffw_q24 = OpusMaths.smulbb(diff_q15, p_wght_q9[w_q9_ptr_at + m]) else 0
+      sum_error_q24 = wrap(sum_error_q24 + abs(diffw_q24 - (pred_q24 >> 1)))
+      pred_q24 = diffw_q24
+      m = wrap(m - 2)
+    }
+    err_q24[i] = sum_error_q24 else { return }
+    cb_q8_ptr_at = wrap(cb_q8_ptr_at + lpc_order)
+    w_q9_ptr_at = wrap(w_q9_ptr_at + lpc_order)
+  }
+}
+
+// Delayed-decision quantizer for NLSF residuals
+positional fn nlsf_del_dec_quant(indices: &[i8], x_q10: [i16], w_q5: [i16], pred_coef_q8: [u8], ec_ix: [i16], ec_rates_q5: [u8], quant_step_size_q16: i32, inv_quant_step_size_q6: i16, mu_q20: i32, order: i16) -> i32 {
+  let ind_sort = stack([i32; OpusSizes.nlsf_quant_del_dec_states])
+  let ind = stack([[i8; OpusSizes.max_lpc_order]; OpusSizes.nlsf_quant_del_dec_states])
+  let prev_out_q10 = stack([i16; 8])
+  let rd_q25 = stack([i32; 8])
+  let rd_min_q25 = stack([i32; OpusSizes.nlsf_quant_del_dec_states])
+  let rd_max_q25 = stack([i32; OpusSizes.nlsf_quant_del_dec_states])
+  let out0_q10_table = stack([i32; 20])
+  let out1_q10_table = stack([i32; 20])
+  var out0_q10: i16
+  var out1_q10: i16
+  for i in -10..=9 {
+    out0_q10 = wrap(i << 10)
+    out1_q10 = wrap(i32(out0_q10) + 1024)
+    if i > 0 {
+      out0_q10 = wrap(i32(out0_q10) - 102)        // 102 is 0.1 in Q10
+      out1_q10 = wrap(i32(out1_q10) - 102)        // 102 is 0.1 in Q10
+    } else {
+      if i == 0 {
+        out1_q10 = wrap(i32(out1_q10) - 102)        // 102 is 0.1 in Q10
+      } else {
+        if i == -1 {
+          out0_q10 = wrap(i32(out0_q10) + 102)        // 102 is 0.1 in Q10
+        } else {
+          out0_q10 = wrap(i32(out0_q10) + 102)        // 102 is 0.1 in Q10
+          out1_q10 = wrap(i32(out1_q10) + 102)        // 102 is 0.1 in Q10
+        }
+      }
+    }
+    out0_q10_table[i + OpusSizes.nlsf_quant_max_amplitude_ext] = OpusMaths.smulbb(out0_q10, quant_step_size_q16) >> 16
+    out1_q10_table[i + OpusSizes.nlsf_quant_max_amplitude_ext] = OpusMaths.smulbb(out1_q10, quant_step_size_q16) >> 16
+  }
+  // must be power of two
+  var n_states: i32 = 1
+  rd_q25[0] = 0
+  prev_out_q10[0] = 0
+  var ind_tmp: i32
+  for i_down in 0..wrap(i32(order)) {
+    let i: i32 = wrap(wrap(i32(order) - 1) - i_down)
+    let rates_q5_at: i32 = ec_ix[i] else 0
+    let in_q10: i32 = x_q10[i] else 0
+    for j in 0..n_states {
+      let pred_q10: i32 = OpusMaths.smulbb(i16(pred_coef_q8[i]), prev_out_q10[j]) >> 8 else 0
+      let res_q10: i32 = wrap(in_q10 - pred_q10)
+      ind_tmp = OpusMaths.smulbb(inv_quant_step_size_q6, res_q10) >> 16
+      ind_tmp = OpusMaths.limit(ind_tmp, -10, 9)
+      ind[j][i] = wrap(ind_tmp) else { return 0 }
+      // compute outputs for ind_tmp and ind_tmp + 1
+      out0_q10 = wrap(out0_q10_table[ind_tmp + OpusSizes.nlsf_quant_max_amplitude_ext]) else 0
+      out1_q10 = wrap(out1_q10_table[ind_tmp + OpusSizes.nlsf_quant_max_amplitude_ext]) else 0
+      out0_q10 = wrap(out0_q10 + pred_q10)
+      out1_q10 = wrap(out1_q10 + pred_q10)
+      prev_out_q10[j] = out0_q10 else { return 0 }
+      prev_out_q10[j + n_states] = out1_q10 else { return 0 }
+      var rate0_q5: i32
+      var rate1_q5: i32
+      // compute RD for ind_tmp and ind_tmp + 1
+      if ind_tmp + 1 >= OpusSizes.nlsf_quant_max_amplitude {
+        if ind_tmp + 1 == OpusSizes.nlsf_quant_max_amplitude {
+          rate0_q5 = ec_rates_q5[rates_q5_at + (ind_tmp + OpusSizes.nlsf_quant_max_amplitude)] else 0
+          rate1_q5 = 280
+        } else {
+          rate0_q5 = OpusMaths.smlabb(108, 43, ind_tmp)
+          rate1_q5 = wrap(rate0_q5 + 43)
+        }
+      } else {
+        if ind_tmp <= -4 {
+          if ind_tmp == -4 {
+            rate0_q5 = 280
+            rate1_q5 = ec_rates_q5[rates_q5_at + (ind_tmp + 1 + OpusSizes.nlsf_quant_max_amplitude)] else 0
+          } else {
+            rate0_q5 = OpusMaths.smlabb(108, -43, ind_tmp)
+            rate1_q5 = wrap(rate0_q5 - 43)
+          }
+        } else {
+          rate0_q5 = ec_rates_q5[rates_q5_at + (ind_tmp + OpusSizes.nlsf_quant_max_amplitude)] else 0
+          rate1_q5 = ec_rates_q5[rates_q5_at + (ind_tmp + 1 + OpusSizes.nlsf_quant_max_amplitude)] else 0
+        }
+      }
+      let rd_tmp_q25: i32 = rd_q25[j]
+      var diff_q10: i32 = wrap(in_q10 - out0_q10)
+      rd_q25[j] = OpusMaths.smlabb(wrap(rd_tmp_q25 + OpusMaths.smulbb(diff_q10, diff_q10) * w_q5[i]), mu_q20, rate0_q5) else { return 0 }
+      diff_q10 = wrap(in_q10 - out1_q10)
+      rd_q25[j + n_states] = OpusMaths.smlabb(wrap(rd_tmp_q25 + OpusMaths.smulbb(diff_q10, diff_q10) * w_q5[i]), mu_q20, rate1_q5) else { return 0 }
+    }
+    if n_states <= 2 {
+      // double number of states and copy
+      for j in 0..n_states {
+        ind[j + n_states][i] = wrap(i32(ind[j][i]) + 1) else { return 0 }
+      }
+      n_states = wrap(n_states << 1)
+      for j in n_states..OpusSizes.nlsf_quant_del_dec_states {
+        ind[j][i] = ind[j - n_states][i] else { return 0 }
+      }
+    } else {
+      // sort lower and upper half of RD_Q25, pairwise
+      for j in 0..OpusSizes.nlsf_quant_del_dec_states {
+        if rd_q25[j] > rd_q25[j + OpusSizes.nlsf_quant_del_dec_states] {
+          rd_max_q25[j] = rd_q25[j]
+          rd_min_q25[j] = rd_q25[j + OpusSizes.nlsf_quant_del_dec_states]
+          rd_q25[j] = rd_min_q25[j]
+          rd_q25[j + OpusSizes.nlsf_quant_del_dec_states] = rd_max_q25[j]
+          // swap prev_out values
+          out0_q10 = prev_out_q10[j]
+          prev_out_q10[j] = prev_out_q10[j + OpusSizes.nlsf_quant_del_dec_states]
+          prev_out_q10[j + OpusSizes.nlsf_quant_del_dec_states] = out0_q10
+          ind_sort[j] = wrap(j + OpusSizes.nlsf_quant_del_dec_states)
+        } else {
+          rd_min_q25[j] = rd_q25[j]
+          rd_max_q25[j] = rd_q25[j + OpusSizes.nlsf_quant_del_dec_states]
+          ind_sort[j] = j
+        }
+      }
+      // compare the highest RD values of the winning half with the lowest one in the losing half, and copy if necessary
+      // afterwards ind_sort() will contain the indices of the NLSF_QUANT_DEL_DEC_STATES winning RD values
+      while true bound 65536 else { return 0 } {
+        var min_max_q25: i32 = 2147483647
+        var max_min_q25: i32 = 0
+        var ind_min_max: i32 = 0
+        var ind_max_min: i32 = 0
+        for j in 0..OpusSizes.nlsf_quant_del_dec_states {
+          if min_max_q25 > rd_max_q25[j] {
+            min_max_q25 = rd_max_q25[j]
+            ind_min_max = j
+          }
+          if max_min_q25 < rd_min_q25[j] {
+            max_min_q25 = rd_min_q25[j]
+            ind_max_min = j
+          }
+        }
+        if min_max_q25 >= max_min_q25 {
+          break
+        }
+        // copy ind_min_max to ind_max_min
+        ind_sort[ind_max_min] = ind_sort[ind_min_max] ^ OpusSizes.nlsf_quant_del_dec_states else { return 0 }
+        rd_q25[ind_max_min] = rd_q25[ind_min_max + OpusSizes.nlsf_quant_del_dec_states] else { return 0 }
+        prev_out_q10[ind_max_min] = prev_out_q10[ind_min_max + OpusSizes.nlsf_quant_del_dec_states] else { return 0 }
+        rd_min_q25[ind_max_min] = 0 else { return 0 }
+        rd_max_q25[ind_min_max] = 2147483647 else { return 0 }
+        OpusMaths.copy(&ind[ind_max_min], ind[ind_min_max], OpusSizes.max_lpc_order)
+      }
+      // increment index if it comes from the upper half
+      for j in 0..OpusSizes.nlsf_quant_del_dec_states {
+        ind[j][i] = wrap(ind[j][i] + (ind_sort[j] >> OpusSizes.nlsf_quant_del_dec_states_log2)) else { return 0 }
+      }
+    }
+  }
+  // last sample: find winner, copy indices and return RD value
+  ind_tmp = 0
+  var min_q25: i32 = 2147483647
+  for j in 0..8 {
+    if min_q25 > rd_q25[j] {
+      min_q25 = rd_q25[j]
+      ind_tmp = j
+    }
+  }
+  for j in 0..order {
+    indices[j] = ind[ind_tmp & 3][j] else { return 0 }
+  }
+  indices[0] = wrap(indices[0] + (ind_tmp >> OpusSizes.nlsf_quant_del_dec_states_log2)) else { return 0 }
+  return min_q25
+}
+
+// NLSF vector encoder
+positional fn nlsf_encode(nlsfindices: &[i8], p_nlsf_q15: &[i16], ps_nlsf_cb: &SilkTables.NlsfBook, p_w_q2: [i16], nlsf_mu_q20: i32, n_survivors: i32, signal_type: i32) -> i32 {
+  let res_q10 = stack([i16; OpusSizes.max_lpc_order])
+  let nlsf_tmp_q15 = stack([i16; OpusSizes.max_lpc_order])
+  let w_adj_q5 = stack([i16; OpusSizes.max_lpc_order])
+  let pred_q8 = stack([u8; OpusSizes.max_lpc_order])
+  let ec_ix = stack([i16; OpusSizes.max_lpc_order])
+  // NLSF stabilization
+  SilkPredictors.nlsf_stabilize(&p_nlsf_q15, ps_nlsf_cb.delta_min_q15, ps_nlsf_cb.order)
+  // First stage: VQ
+  let err_q24 = stack([i32; 32])
+  nlsf_vq(&err_q24, p_nlsf_q15, ps_nlsf_cb.cb1_nlsf_q8, ps_nlsf_cb.cb1_wght_q9, ps_nlsf_cb.n_vectors, ps_nlsf_cb.order)
+  // Sort the quantization errors
+  let temp_indices1 = stack([i32; 32])
+  SilkMaths.insertion_sort_increasing(&err_q24, &temp_indices1, ps_nlsf_cb.n_vectors, n_survivors)
+  let rd_q25 = stack([i32; 32])
+  let temp_indices2 = stack([i8; 512])
+  // Loop over survivors
+  for s_ in 0..n_survivors {
+    let ind1: i32 = temp_indices1[s_] else 0
+    // Residual after first stage
+    let p_cb_element_at: i32 = wrap(ind1 * ps_nlsf_cb.order)
+    let p_cb_wght_q9_at: i32 = wrap(ind1 * ps_nlsf_cb.order)
+    for i in 0..ps_nlsf_cb.order {
+      nlsf_tmp_q15[i] = wrap(i32(i16(ps_nlsf_cb.cb1_nlsf_q8[p_cb_element_at + i])) << 7) else { return 0 }
+      let w_tmp_q9: i32 = ps_nlsf_cb.cb1_wght_q9[p_cb_wght_q9_at + i] else 0
+      res_q10[i] = wrap(OpusMaths.smulbb(wrap(i32(p_nlsf_q15[i]) - nlsf_tmp_q15[i]), w_tmp_q9) >> 14) else { return 0 }
+      w_adj_q5[i] = wrap(OpusMaths.div32_var_q(i32(p_w_q2[i]), OpusMaths.smulbb(w_tmp_q9, w_tmp_q9), 21)) else { return 0 }
+    }
+    // Unpack entropy table indices and predictor for current CB1 index
+    SilkPredictors.nlsf_unpack(&ec_ix, &pred_q8, &ps_nlsf_cb, ind1)
+    // Trellis quantizer
+    let temp_indices2_1 = &temp_indices2[s_ * OpusSizes.max_lpc_order..] else { return 0 }
+    rd_q25[s_] = nlsf_del_dec_quant(&temp_indices2_1, res_q10, w_adj_q5, pred_q8, ec_ix, ps_nlsf_cb.ec_rates_q5, ps_nlsf_cb.quant_step_size_q16, ps_nlsf_cb.inv_quant_step_size_q6, nlsf_mu_q20, ps_nlsf_cb.order) else { return 0 }
+    // Add rate for first stage
+    let icdf_ptr_at: i32 = wrap((signal_type >> 1) * ps_nlsf_cb.n_vectors)
+    var prob_q8: i32
+    if ind1 == 0 {
+      prob_q8 = wrap(256 - i32(ps_nlsf_cb.cb1_icdf[icdf_ptr_at + ind1])) else 0
+    } else {
+      prob_q8 = wrap(i32(ps_nlsf_cb.cb1_icdf[icdf_ptr_at + (ind1 - 1)]) - ps_nlsf_cb.cb1_icdf[icdf_ptr_at + ind1]) else 0
+    }
+    let bits_q7: i32 = wrap(1024 - SilkMaths.lin2log(prob_q8))
+    rd_q25[s_] = OpusMaths.smlabb(rd_q25[s_], bits_q7, nlsf_mu_q20 >> 2) else { return 0 }
+  }
+  let best_index = stack([i32; 1])
+  // Find the lowest rate-distortion error
+  SilkMaths.insertion_sort_increasing(&rd_q25, &best_index, n_survivors, 1)
+  nlsfindices[0] = wrap(temp_indices1[best_index[0]]) else { return 0 }
+  let to_2 = &nlsfindices[1..] else { return 0 }
+  let from_3 = temp_indices2[best_index[0] * OpusSizes.max_lpc_order..] else { return 0 }
+  OpusMaths.copy(&to_2, from_3, ps_nlsf_cb.order)
+  // Decode
+  SilkPredictors.nlsf_decode(&p_nlsf_q15, &nlsfindices, &ps_nlsf_cb)
+  let ret: i32 = rd_q25[0]
+  return ret
+}
+
+/// Limit, stabilize, convert and quantize NLSFs
+export positional fn process_nlsfs(ps_enc_c: &SilkStates.EncoderState, pred_coef_q12: &[[i16; OpusSizes.max_lpc_order]], p_nlsf_q15: &[i16], prev_nlsfq_q15: [i16]) {
+  let p_nlsf0_temp_q15 = stack([i16; OpusSizes.max_lpc_order])
+  let p_nlsfw_qw = stack([i16; OpusSizes.max_lpc_order])
+  let p_nlsfw0_temp_qw = stack([i16; OpusSizes.max_lpc_order])
+  // Calculate mu values
+  // NLSF_mu  = 0.003 - 0.0015 * psEnc->speech_activity;
+  var nlsf_mu_q20: i32 = OpusMaths.smlawb(3146, -268434, ps_enc_c.speech_activity_q8)        // 3146 is 0.003 in Q20, -268434 is -0.001 in Q28
+  if ps_enc_c.nb_subfr == 2 {
+    // Multiply by 1.5 for 10 ms packets
+    nlsf_mu_q20 = wrap(nlsf_mu_q20 + (nlsf_mu_q20 >> 1))
+  }
+  // Calculate NLSF weights
+  SilkPredictors.nlsf_vq_weights_laroia(&p_nlsfw_qw, p_nlsf_q15, ps_enc_c.predict_lpcorder)
+  // Update NLSF weights for interpolated NLSFs
+  let do_interpolate: i32 = if ps_enc_c.use_interpolated_nlsfs == 1 and ps_enc_c.indices.nlsfinterp_coef_q2 < 4 then 1 else 0
+  if do_interpolate != 0 {
+    // Calculate the interpolated NLSF vector for the first half
+    SilkMaths.interpolate(&p_nlsf0_temp_q15, prev_nlsfq_q15, p_nlsf_q15, ps_enc_c.indices.nlsfinterp_coef_q2, ps_enc_c.predict_lpcorder)
+    // Calculate first half NLSF weights for the interpolated NLSFs
+    SilkPredictors.nlsf_vq_weights_laroia(&p_nlsfw0_temp_qw, p_nlsf0_temp_q15, ps_enc_c.predict_lpcorder)
+    // Update NLSF weights with contribution from first half
+    let i_sqr_q15: i16 = wrap(OpusMaths.smulbb(ps_enc_c.indices.nlsfinterp_coef_q2, ps_enc_c.indices.nlsfinterp_coef_q2) << 11)
+    for i in 0..ps_enc_c.predict_lpcorder {
+      p_nlsfw_qw[i] = wrap((p_nlsfw_qw[i] >> 1) + (OpusMaths.smulbb(p_nlsfw0_temp_qw[i], i_sqr_q15) >> 16)) else { return }
+    }
+  }
+  let _ = nlsf_encode(&ps_enc_c.indices.nlsfindices, &p_nlsf_q15, &ps_enc_c.nlsf_book, p_nlsfw_qw, nlsf_mu_q20, ps_enc_c.nlsf_msvq_survivors, ps_enc_c.indices.signal_type)
+  // Convert quantized NLSFs back to LPC coefficients
+  SilkPredictors.nlsf2a(&pred_coef_q12[1], p_nlsf_q15, ps_enc_c.predict_lpcorder) else { return }
+  if do_interpolate != 0 {
+    // Calculate the interpolated, quantized LSF vector for the first half
+    SilkMaths.interpolate(&p_nlsf0_temp_q15, prev_nlsfq_q15, p_nlsf_q15, ps_enc_c.indices.nlsfinterp_coef_q2, ps_enc_c.predict_lpcorder)
+    // Convert back to LPC coefficients
+    SilkPredictors.nlsf2a(&pred_coef_q12[0], p_nlsf0_temp_q15, ps_enc_c.predict_lpcorder)
+  } else {
+    // Copy LPC coefficients for first half from second half
+    OpusMaths.copy(&pred_coef_q12[0], pred_coef_q12[1], ps_enc_c.predict_lpcorder)
+  }
+}
