@@ -258,6 +258,11 @@ for one. No browser is needed to try them: `check --web` runs each test as WebAs
 that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
 what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
 
+`check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
+all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that
+memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
+apart too.
+
 ## What a save does again
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes

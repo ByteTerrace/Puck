@@ -346,7 +346,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
-  if not Runs.host_of_trials(to = &w.host, stack = Shell.stack_bytes, web = false) {
+  if not Runs.host_of_trials(to = &w.host, stack = Shell.stack_bytes, web = false, scribbles = false) {
     return Workspace.refuse(
       first = "this system does not let puckc run code that it has just made",
       second = "",

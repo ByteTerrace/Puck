@@ -1,7 +1,7 @@
 /// `drawn`: programs that chance makes, each with the answer that it has to give, to try a compiler with. See the
 /// [README](README.md).
 ///
-///     drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
+///     drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
 raw module DrawnPrograms takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Judging, Memory, Os, Pages, Shell
 import Arenas
 import ChoicePrograms
@@ -27,11 +27,11 @@ import Xxh128
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
 const usage: [u8] = """
-drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
+drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
 
 Draws <n> programs of <kind> from the seed <s> and writes them under <dir>/<kind>-<s> (out/drawn). The same seed
 gives the same bytes on each system. With --puckc that compiler checks them, and what it gets wrong is told. With --web
-it runs them as WebAssembly too. --only draws the program <k> alone, and --shrink then makes it as small as it can while
+it runs them as WebAssembly too, and with --scribble as `check` does it. --only draws the program <k> alone, and --shrink then makes it as small as it can while
 the compiler fails in the same way.
 
 structs   Whole structs of many shapes: copied, changed, swapped, chosen, lent, in rows, optional and in enums.
@@ -129,7 +129,11 @@ positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
       continue
     }
     if word == "--web" {
-      wish.words = "--web\0"
+      wish.words = m.room.joined([wish.words, "--web\0"])
+      continue
+    }
+    if word == "--scribble" {
+      wish.words = m.room.joined([wish.words, "--scribble\0"])
       continue
     }
     let next = (all[at] else Shell.Path()).text
