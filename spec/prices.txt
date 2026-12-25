@@ -665,6 +665,14 @@ KeptResults.put                                 22746.1 at 100 each  22746.1 at 
 KeptResults.read                                4113080.7 at 100 each  4113080.7 at 100 each  guess/guess
 KeptResults.settle                              1.54 + 3.00 each    1.54 + 3.00 each    guess/guess
 KeptResults.write                               404412293.0 at 100 each  404412293.0 at 100 each  guess/guess
+KeptStores.begin                                7542.3 at 100 each  7542.3 at 100 each  guess/guess
+KeptStores.close                                0.01 + 898.5 each   0.01 + 898.5 each   guess/guess
+KeptStores.find                                 7688.7 at 100 each  7688.7 at 100 each  guess/guess
+KeptStores.forget                               2.23 + 0.63 each    2.23 + 0.63 each    guess/guess
+KeptStores.open                                 12567.6 + 20.6 each  12567.6 + 20.6 each  guess/guess
+KeptStores.put                                  14193.3 at 100 each  14193.3 at 100 each  guess/guess
+KeptStores.read                                 1454167.8 at 100 each  1454167.8 at 100 each  guess/guess
+KeptStores.write                                64347.4 at 100 each  64347.4 at 100 each  guess/guess
 Lattices.hash2 for 1 lanes                      6.86                6.86                -
 Lattices.hash2 for 1 lanes by the worlds        6.86                6.86                -            43.09 a tick
 Lattices.hash2 for 2 lanes                      8.06                8.06                -
@@ -1056,14 +1064,6 @@ Storage.remove                                  47.1                47.1        
 Storage.thing_of                                1.14                1.14                -
 Storage.upload                                  0.09 + 9329125.9 each  0.09 + 9330841.0 each  guess/guess
 Storage.upload_file                             0.06 + 9336167.3 each  0.10 + 9336167.4 each  guess/guess
-Stores.begin                                    7542.3 at 100 each  7542.3 at 100 each  guess/guess
-Stores.close                                    0.01 + 898.5 each   0.01 + 898.5 each   guess/guess
-Stores.find                                     7688.7 at 100 each  7688.7 at 100 each  guess/guess
-Stores.forget                                   2.23 + 0.63 each    2.23 + 0.63 each    guess/guess
-Stores.open                                     12567.6 + 20.6 each  12567.6 + 20.6 each  guess/guess
-Stores.put                                      14193.3 at 100 each  14193.3 at 100 each  guess/guess
-Stores.read                                     1454167.8 at 100 each  1454167.8 at 100 each  guess/guess
-Stores.write                                    64347.4 at 100 each  64347.4 at 100 each  guess/guess
 Supplies.copy usual                             11.3                9.21 + 0.37 each    -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 32.6 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Supplies.decimal usual                          21.7                no limit known      -            jumps 1.00 1.00 0.84 0.53 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00, turns 0.0 2.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.1
 Supplies.hex usual                              24.7                21.4 + 2.22 each    -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 4.2 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
