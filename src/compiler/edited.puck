@@ -571,6 +571,45 @@ export positional fn claimed(c: &Code, at: u32, nth: u32) -> i256 in Evaluator.l
   return clamp(Evaluator.number(c.type(c.read_at(at, 0)).kind, bits), Evaluator.least, Evaluator.most)
 }
 
+/// Has the `Op.prove` at [at] give a number that it claims, if what it reads contradicts that: a constant, or an
+/// earlier claim. Such a step stands in an arm that is dead here. Its claim held for all that came there, and then a
+/// pass put something in the place of its operand for which the condition around it sends nothing there:
+///
+///     if y != 0 then x / y else x      // for a `y` of 0
+///
+/// The arm may stay until a later pass drops it, but the claim must not. The passes behind trust a claim without a look
+/// at the condition around, and [Verifier] sees a step and no reason, so it takes such a claim for the mistake that it
+/// mostly is. A number of the claim passes wherever the claim did, and nothing that runs reads it.
+export positional fn settle_claim(c: &Code, at: u32) {
+  let step = c.step(at)
+  if step.op != .prove { return }
+  let least = c.claimed(at, 0)
+  let most = c.claimed(at, 1)
+  let nonzero = step.traits & .nonzero == .nonzero
+  let from = c.read_at(at, 0)
+  let kind = c.type(from).kind
+  var holds = true
+  for lane in c.known(from) {
+    let number = Evaluator.number(kind, lane)
+    if number < least or number > most or (number == 0 and nonzero) { holds = false }
+  }
+  let before = c.maker(from)
+  if c.step(before).op == .prove {
+    let low = c.claimed(before, 0)
+    let high = c.claimed(before, 1)
+    if least > high or most < low or (nonzero and low == 0 and high == 0) { holds = false }
+  }
+  if holds { return }
+  let bits = Evaluator.bits(kind, if least == 0 and nonzero then 1 else least)
+  c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, c.type(c.result(at)))), c.no_values())
+}
+
+/// The same for all of the code, once a pass has put constants or other values in the place of what steps read.
+export positional fn settle_claims(c: &Code) {
+  c.begin()
+  for at in c.order(0) { c.settle_claim(at) }
+}
+
 /// Works out the results of the step [at] from what is known of its operands, and notes them for this turn.
 export positional fn work_out(c: &Code, at: u32) {
   let step = c.step(at)

@@ -1281,6 +1281,7 @@ The compiler uses a line before it puts functions into each other, and only wher
   that place. For `over(a = a, b = 1u32 << n)` a product can be better than a division, and
   for an `n` of 3 the left side is one shift. Then the call stays as it is, and nothing is
   said. Of two that take the same time the one with fewer bytes is taken, and else the right.
+  Where the model has no price for one of them the call stays as well.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
 for it. Shaders are not changed.
