@@ -191,7 +191,7 @@ positional fn integer(w: &Writer.Work) {
   if o.op == .shift_left or o.op == .shift_right {
     let left = o.op == .shift_left
     if is_number(&w, 1) {
-      w.n = wrap(number(&w, 1))
+      w.n = count_of(&w, 1)
       w.how = if left then up else if spread(kind) then down_signed else down
       w.run(if w.n == 0 then .move
           else if left and w.n == 1 and w.held(0) and not w.is_in(0, 0) then .twice
@@ -274,11 +274,19 @@ positional fn by_number(w: &Writer.Work, word: bool) -> bool {
   return true
 }
 
+// The number of bits that argument [k] says, or of one of them, as an instruction with it in a register takes it. On a way
+// that is never taken it can be any number, since all that rules it out is the condition of that way: then no instruction
+// holds it, and what comes of it is nobody's.
+positional fn count_of(w: &Writer.Work, k: u8) -> i64 {
+  return i64(number(&w, k) & (8 * u64(clamp(w.size, 4, 8)) - 1))
+}
+
 // ---- single bits
 
 positional fn bits(w: &Writer.Work) {
   w.size = if is_half(w.o.kind) then 4 else 8
   let counted = is_number(&w, 1)
+  if counted and (w.o.bit == .set or w.o.bit == .clear or w.o.bit == .flip) { w.put(1, wrap(count_of(&w, 1))) }
   if counted { w.n = wrap(number(&w, 1)) }
   match w.o.bit {
     without { w.run(.without) }
@@ -813,6 +821,7 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
   if is_memory(&w, 1) and o.traits & .tests != .none { w.swap(0, 1) }
   w.size = if size == 8 then 8 else 4
   if o.traits & .bit != .none {
+    if is_number(&w, 1) { w.put(1, wrap(count_of(&w, 1))) }
     w.run(.test_bit)
     return condition_of(o, kind)
   }

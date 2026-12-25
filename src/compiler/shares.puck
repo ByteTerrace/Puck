@@ -418,14 +418,32 @@ positional fn touch(
   past: i256,
 ) -> bool {
   let place = l.address(&c, p, false)
-  if not place.known { return false }
-  let base = c.step(c.maker(place.base))
-  if base.op == .stack or (base.op == .address and (l.tables[base.symbol] else false)) { return true }
-  let param = Edited.place_in(c.params(0), place.base)
-  if param == nowhere { return false }
+  if not place.known {
+    // It was chosen from several. Nothing says where in each.
+    let all = stack(Lists.List(u32))
+    if not l.origins(&c, p, &all) { return false }
+    for base in all.used() { if not add_touch(&c, &l, &to, base, writes, least(i64), greatest(i64)) { return false } }
+    return true
+  }
   let all = l.reach(&c, place, Bounds.Range(), not writes)
-  let low = sat(all.low.near() + from)
-  let high = sat(all.high.near() + past)
+  return add_touch(&c, &l, &to, place.base, writes, sat(all.low.near() + from), sat(all.high.near() + past))
+}
+
+// Notes that the bytes from [low] up to [high] behind the pointer [start] are touched, which begins a buffer. Returns
+// `false` where nobody handed that over.
+positional fn add_touch(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  to: &Lists.List(Apart.Touch),
+  start: u32,
+  writes: bool,
+  low: i256,
+  high: i256,
+) -> bool {
+  let base = c.step(c.maker(start))
+  if base.op == .stack or (base.op == .address and (l.tables[base.symbol] else false)) { return true }
+  let param = Edited.place_in(c.params(0), start)
+  if param == nowhere { return false }
   for k in 0..to.count {
     let one = &to.used()[k] else { break }
     if one.param == param and one.writes == writes {

@@ -356,10 +356,16 @@ positional fn summary_of(c: &Edited.Code, l: &Loop, at: u32) -> Summary {
 /// The one buffer that the pointer [p] lies in, whichever way branches and loops went and whatever a call gave back, or
 /// [Pir.nowhere] if nothing says that it is one alone. A constant stands for `none`, through which nothing is reached.
 export positional fn origin(l: &Loop, c: &Edited.Code, p: u32) -> u32 {
+  let all = stack(Lists.List(u32))
+  return if origins(&l, &c, p, &all) and all.count == 1 then all.get(0) else nowhere else nowhere
+}
+
+/// Puts the buffers that the pointer [p] may lie in into [to], each once, as [origin] finds the one. Returns `false` if
+/// nothing says which they are.
+export positional fn origins(l: &Loop, c: &Edited.Code, p: u32, to: &Lists.List(u32)) -> bool {
   let open = stack(Lists.List(u32))
   let seen = stack(Lists.List(u32))
   c.room.push(&open, p)
-  var found = nowhere
   while open.count != 0 bound nowhere {
     let v = open.pop() else { break }
     if any(for one in seen.used() { one == v }) { continue }
@@ -374,7 +380,7 @@ export positional fn origin(l: &Loop, c: &Edited.Code, p: u32) -> u32 {
         c.room.push(&open, c.end_read(c.step(owner).region, place))
         continue
       }
-      if owner != nowhere { return nowhere }
+      if owner != nowhere { return false }
     } else if step.op == .constant {
       continue
     } else if step.op == .offset or step.op == .index {
@@ -397,16 +403,15 @@ export positional fn origin(l: &Loop, c: &Edited.Code, p: u32) -> u32 {
     } else if step.op == .call {
       let gives = summary_of(&c, &l, at).gives
       let param = gives.each(l.gives.used())[Edited.place_in(c.gives(at), v)] else nowhere
-      if param == nowhere { return nowhere }
+      if param == nowhere { return false }
       c.room.push(&open, c.read_at(at, param))
       continue
     } else if step.op != .stack and step.op != .address and (step.op != .load or l.is_inside(&c, v)) {
-      return nowhere
+      return false
     }
-    if found != nowhere and found != v { return nowhere }
-    found = v
+    if not any(for one in to.used() { one == v }) { c.room.push(&to, v) }
   }
-  return found
+  return not c.room.short
 }
 
 /// Where the address [p] lies: from the buffer on, or if [near] says so from a pointer that is known before the loop.

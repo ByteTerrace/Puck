@@ -40,11 +40,6 @@ const root: [u8] = "out/each"
 // a worker left that ended badly, and a file that ends its worker again should take no other with it.
 const share: u32 = 16
 
-// The most workers at a time where nobody said a number: as many as a command has threads then ([Commands.together]).
-// Each holds the memory of a command. No number of them makes a run shorter than its longest file, and with more of
-// them than cores a test can come to the seconds after which [Runs] ends it.
-const most_workers: u32 = 4
-
 // ---- Records
 
 // What stands first in a record.
@@ -293,6 +288,8 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
   // A fault of `puckc` tells its line from here on. A check hears faults only once a program has no mistake, and
   // [Runs] is who asks for that, once in a process.
   let _ = Runs.host(to = stack(TrialCode.Host), stack = Shell.stack_bytes)
+  // The run has a worker for each core.
+  let _ = m.hold("1")
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let folder = Paths.folder_of(own)
@@ -416,7 +413,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
   if not Cases.files(&m, paths, &files) { return 2 }
   let r = stack(Run)
   r.json = json
-  r.cores = min(Os.cores(), if m.most == 0 then most_workers else m.most)
+  // Each holds the memory of a command, and no number of them makes a run shorter than its longest file.
+  r.cores = Commands.cores(&m)
   r.files = files.used()
   r.all = m.room.zeros(files.count)
   r.began = Shell.now()

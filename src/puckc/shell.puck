@@ -39,6 +39,8 @@ export struct Shell {
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
+  /// Whether the command takes what is kept and keeps nothing itself, as one does that works on a copy which goes.
+  only_takes: bool
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
   kept: ptr       /// What the program has beside this as long as the command lives, or `null`.
@@ -64,6 +66,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.start = start
   m.most = 0
   m.shared = ""
+  m.only_takes = false
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
@@ -313,7 +316,9 @@ export positional fn write_program(m: &Shell, path: [u8], bytes: [u8], aside: [u
 
 /// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
 /// until it lies on the disk, or for who reads what is there. If it cannot be written, it is made again another time.
-export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false, 0, "") }
+export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) {
+  if not m.only_takes { let _ = m.placed(path, bytes, false, false, 0, "") }
+}
 
 /// The same for a file that has to be there: it waits for who reads the one before, and returns whether it is written.
 export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
