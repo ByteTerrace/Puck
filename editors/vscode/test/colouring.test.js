@@ -3,10 +3,14 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const textmate = require('vscode-textmate');
-const oniguruma = require('vscode-oniguruma');
+
+// Everything else here needs nothing but Node and the compiler.
+let textmate, oniguruma;
+try { textmate = require('vscode-textmate'); oniguruma = require('vscode-oniguruma'); } catch { }
+const skip = textmate && oniguruma ? false : 'it needs `npm ci`';
 
 const ready = (async () => {
+  if (skip) return undefined;
   const wasm = fs.readFileSync(require.resolve('vscode-oniguruma/release/onig.wasm'));
   await oniguruma.loadWASM(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));
   const registry = new textmate.Registry({
@@ -53,9 +57,9 @@ const cases = [
   ['example { clear(1) == 1 }', 'example', 'keyword.declaration.block.puck'],
   ['  for k in 0..count {', 'in', 'keyword.control.puck']
 ];
-for (const [line, word, wanted] of cases) test(`${word.trim()} in \`${line.trim()}\``, async () => assert.equal(await scope(line, word), wanted));
+for (const [line, word, wanted] of cases) test(`${word.trim()} in \`${line.trim()}\``, { skip }, async () => assert.equal(await scope(line, word), wanted));
 
-test('a text that is not closed ends with its line', async () => {
+test('a text that is not closed ends with its line', { skip }, async () => {
   const grammar = await ready;
   const first = grammar.tokenizeLine('let a = "open');
   assert.equal(grammar.tokenizeLine('return', first.ruleStack).tokens[0].scopes.at(-1), 'keyword.control.puck');

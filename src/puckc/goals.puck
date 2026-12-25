@@ -132,6 +132,7 @@ positional fn module(d: &Desks.Desk, program: u32, name: [u8]) -> Goal {
   for one in s.parts.used() {
     if one.name != name or u8(one.sort) > u8(Sessions.Sort.platform) { continue }
     let entry = from.entries.get(one.source) else Desks.Entry()
+    if is_gone(&d, entry.path) { return Goal() }
     return module_in(&d, entry.path, entry.file, name)
   }
   // It may be one that nothing imports yet.
@@ -364,7 +365,7 @@ export positional fn uses(d: &Desks.Desk, of: u32, goal: &Goal, room: &Supplies.
 }
 
 /// Whether the file at [path], which a check read, is neither open nor on the disk any more.
-export positional fn is_gone(d: &Desks.Desk, path: [u8]) -> bool {
+positional fn is_gone(d: &Desks.Desk, path: [u8]) -> bool {
   if let own = &d.document(d.find_path(path))[0] { if own.is_open { return false } }
   return not Shell.is_file(path)
 }

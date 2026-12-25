@@ -243,7 +243,7 @@ positional fn write_location(d: &Desks.Desk, path: [u8], file: u64, start: u32, 
 export positional fn definition(d: &Desks.Desk, of: u32, at: u32) -> bool {
   let goal = stack(Goals.Goal)
   Goals.find(&d, of, at, &goal)
-  if not goal.is_there or Goals.is_gone(&d, goal.path) { return nothing(&d) }
+  if not goal.is_there { return nothing(&d) }
   let path = goal.path
   d.write(",\"result\":")
   write_location(&d, path, goal.file, goal.start, goal.end)
