@@ -4300,7 +4300,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let step = c.step(at)
   let indexed = step.traits & .indexed == .indexed
   // Where elements move together, the last turn leaves behind them what it read, and it alone does.
-  let stays = l.pack != nowhere
+  let stays = (l.pack != nowhere and not l.pack_asks)
       or any(for one in l.carries.used() { one.way == .stays })
       or asks_for_last(&c, &l)
   let gathers = any(for one in l.carries.used() { one.way == .gathers })

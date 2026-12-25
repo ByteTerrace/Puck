@@ -120,6 +120,7 @@ export struct Loop {
   packs: bool
   pack: u32
   pack_carry: u32
+  pack_asks: bool                  /// Whether only the turns whose element stays store it.
   summaries: &[Summary]            /// By the symbols of the functions.
   tables: &[bool]                  /// The symbols of the tables, which nothing writes.
   touches: Lists.List(Touch)
@@ -588,11 +589,12 @@ positional fn leads_to_pack(c: &Edited.Code, l: &Loop, at: u32) -> bool {
 positional fn find_pack(c: &Edited.Code, l: &Loop, slots: [Edited.Slot]) {
   l.pack = nowhere
   l.pack_carry = nowhere
+  l.pack_asks = false
   if not l.packs { return }
   var found = nowhere
   for at in c.order(l.body) {
     if c.step(at).op != .store { continue }
-    if found != nowhere or c.place(at).region != l.body { return }
+    if found != nowhere { return }
     found = at
   }
   if found == nowhere { return }
@@ -605,6 +607,11 @@ positional fn find_pack(c: &Edited.Code, l: &Loop, slots: [Edited.Slot]) {
   for _ in 0..2 { if c.step(c.maker(number)).op == .convert { number = c.read_at(c.maker(number), 0) } }
   let place = first_position(for slot in slots where slot.param == number) else { return }
   if (Facts.constant(&c, slots[place].start) else 1) != 0 { return }
+  let region = c.place(found).region
+  if region != l.body {
+    if not counts_in(&c, &l, region, number, slots[place].next) { return }
+    l.pack_asks = true
+  }
   l.pack = found
   for at in c.order(l.body) {
     if leads_to_pack(&c, &l, at) { continue }
@@ -621,6 +628,23 @@ positional fn find_pack(c: &Edited.Code, l: &Loop, slots: [Edited.Slot]) {
 // Whether the loop may move elements together as [Loop.pack] does: the row is one that each turn reads one element on,
 // from the first place that the store has. So no turn reads what was stored before, for there are never more elements
 // together than turns. What else is read must lie apart from that row.
+// Whether the turns that go through [region], one side of a branch, are those that make [number] one more, which is [next]
+// for the turn behind.
+positional fn counts_in(c: &Edited.Code, l: &Loop, region: u32, number: u32, next: u32) -> bool {
+  let at = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+  let step = c.step(at)
+  if step.op != .branch or c.place(at).region != l.body or c.maker(next) != at { return false }
+  let nth = Edited.place_in(c.gives(at), next)
+  let other = if step.region == region then step.other else step.region
+  if nth == nowhere or c.end_read(other, nth) != number { return false }
+  var made = c.maker(c.end_read(region, nth))
+  if c.step(made).op == .prove { made = c.maker(c.read_at(made, 0)) }
+  if c.step(made).op != .add { return false }
+  let x = c.read_at(made, 0)
+  let y = c.read_at(made, 1)
+  return (x == number and (Facts.constant(&c, y) else 0) == 1) or (y == number and (Facts.constant(&c, x) else 0) == 1)
+}
+
 positional fn may_pack(c: &Edited.Code, l: &Loop) -> bool {
   let place = l.address(&c, c.read_at(l.pack, 1), true)
   let start = sat(place.plus + c.step(l.pack).number)
@@ -635,11 +659,15 @@ positional fn may_pack(c: &Edited.Code, l: &Loop) -> bool {
       return false
     }
   }
-  let own = l.accesses.get(row) else { return false }
+  // The elements go together in the row that they come from, or in another one, where each turn writes no further than
+  // its own number says.
+  let bytes = c.type(c.read_at(l.pack, 0)).kind.bytes()
+  if row == nowhere and (start < -(1 << 30) or start > 1 << 30) { return false }
   for other in l.accesses.used() {
     if other.whole.base == from { continue }
     if lies_apart(&c, &l, from, other.whole.base) or lies_apart(&c, &l, other.whole.base, from) { continue }
-    let x = spanned(&c, &l, own) else { return false }
+    var x = Span(base = place.base, from = start, past = sat(start + bytes), step = bytes)
+    if let own = l.accesses.get(row) { x = spanned(&c, &l, own) else { return false } }
     let y = spanned(&c, &l, other) else { return false }
     meeting(&c, &l, x, y)
   }
