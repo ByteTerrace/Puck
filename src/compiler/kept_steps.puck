@@ -66,7 +66,10 @@ export struct Keys {
   room: Supplies.Supply     /// Who opens it says where this lies. It has to stay as long as [codes].
   names: CodeKeys.Reader    /// What the key that is under way names.
   own: CodeKeys.Reader      // The same of the text of one function.
-  codes: &[Code]            /// By the symbols of the functions.
+  codes: [Code]             /// By the symbols of the functions.
+  // The same for the one that has them in its room, and nothing for one that shares them: that never writes there, as
+  // its room can end before.
+  written: &[Code]
   keeps: bool               /// Whether passes keep what they make, and so have to make keys.
   /// Whether something may have been kept. Then a function that others need the steps of has to be found again after a
   /// pass changed it, or once nobody calls it any more.
@@ -91,7 +94,8 @@ export positional fn open(k: &Keys, m: &Pir.Module, store: &Stores.Store) {
   k.keeps = store.is_open and m.marks.count <= 1
   k.takes = k.keeps and store.items.count != 0 and not store.proves
   k.wrong = 0
-  k.codes = k.room.zeros(m.symbols.count)
+  k.written = k.room.zeros(m.symbols.count)
+  k.codes = k.written
   CodeKeys.begin(&k.names, &m, &k.room)
   CodeKeys.begin(&k.own, &m, &k.room)
   if not k.takes { return }
@@ -103,6 +107,7 @@ export positional fn open(k: &Keys, m: &Pir.Module, store: &Stores.Store) {
 /// Opens [k], which has a room, for keys of functions that [of] knows ([know]), with none of what is kept of steps.
 export positional fn share(k: &Keys, of: &Keys, m: &Pir.Module) {
   k.codes = of.codes
+  k.written = []
   CodeKeys.begin(&k.names, &m, &k.room)
   CodeKeys.begin(&k.own, &m, &k.room)
 }
@@ -154,7 +159,7 @@ positional fn code_of(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
   let there = k.codes[f.name] else Code()
   if there.digest != "" { return there }
   let made = k.write(&m, f)
-  if let own = &k.codes[f.name] { own = made }
+  if let own = &k.written[f.name] { own = made }
   return made
 }
 
@@ -247,7 +252,7 @@ export positional fn take(
     if length(met) != length(places) or length(calls) != length(called) { return false }
     for i in 0..length(met) { met[i] = k.symbol_at(places[i]) }
     for i in 0..length(calls) { calls[i] = wrap(2 * k.symbol_at(called[i] / 2) + called[i] % 2) }
-    if let own = &k.codes[f.name] {
+    if let own = &k.written[f.name] {
       own = Code(digest = made.digest, met = met, calls = calls, hashes = made.hashes)
     }
   }
@@ -263,7 +268,7 @@ export positional fn give(k: &Keys, store: &Stores.Store, m: &Pir.Module, row: u
   let f = m.functions.get(row) else { return }
   let made = stack(Made(numbers = numbers, changed = changed))
   if changed {
-    let own = &k.codes[f.name] else { return }
+    let own = &k.written[f.name] else { return }
     own = k.write(&m, f)
     // One that leaves something open is none that a pass gets.
     if k.key == "" or own.digest == "" or f.takes.count != 0 or f.fillers.count != 0 { return }
