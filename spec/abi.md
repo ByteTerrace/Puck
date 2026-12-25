@@ -159,9 +159,10 @@ off        field
 ```
 
 Hash the entries below as ASCII including
-the final LF. The [checker](../src/compiler/checker/hosts.puck) and
-[stub](../src/stub/host.puck) use this order. Before calling even `log`,
-compare the digest to `host_interface_hash`. Return 5 on mismatch (`ABI01`).
+the final LF. [HostTables](../src/std/contracts/hosttables.puck) holds these fields, the
+entries and their digest. The [checker](../src/compiler/checker/hosts.puck) and
+[stub](../src/stub/host.puck) take them from there. Before calling even `log`,
+compare the digest to `host_interface_hash`, which is that of the compiler. Return 5 on mismatch (`ABI01`).
 
 ```
 0 log fn(ptr,u64)->()
