@@ -106,7 +106,11 @@ export struct Bench {
 }
 
 /// Opens [b], which holds nothing. Returns `false` if the system gives no memory.
-export fn open(b: &Bench, host: TrialCode.Host, by: &Pages.System) -> bool { return b.code.open(host = host, by = &by) }
+export fn open(b: &Bench, host: TrialCode.Host, by: &Pages.System) -> bool {
+  if not b.code.open(host = host, by = &by) { return false }
+  b.code.enter_seat()
+  return true
+}
 
 /// Gives back what [open] and [make] took.
 export fn close(b: &Bench) {
@@ -534,6 +538,7 @@ export positional fn make(
   let apart = stack(Lists.List(u32))
   for one in b.sides.used() { room.push(&apart, one.name) }
   room.push(&apart, b.none)
+  c.desk.keep(Workloads.roots_of(&room, &m, &cases, []))
   if not c.weave(apart.used(), &told) { return false }
   let did = stack(Workloads.Measured)
   let nothing: &[u64] = room.zeros(0)
@@ -550,10 +555,14 @@ export positional fn make(
       return false
     }
   }
+  if did.broken > 0 {
+    told.write("a case does not come to its end in the interpreter either")
+    return false
+  }
   Interpreter.note(&m, did.seen)
   let roots = stack(Lists.List(u32))
   for k in 0..b.asked { if let side = b.sides.get(k) { room.push(&roots, side.name) } }
-  let passed = Workloads.passes(&m, &room, did.seen, roots.used(), cases.stacks.count)
+  let passed = Workloads.passes(&m, &room, did.seen, did.led, roots.used(), cases.stacks.count)
   if not c.link(&told) { return false }
   b.image = if baseline then sat(c.images.count - 1) else 0
   b.core = if c.host.upper then Cores.high else Cores.low
@@ -618,6 +627,7 @@ export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Wr
   b.cases = count
   b.records = room.zeros(u64(count) * stride)
   b.fixed = room.zeros(count)
+  var next: u32 = 0
   for k in 0..count {
     let begins = sat(u64(k) * stride)
     let record = &b.records[begins..sat(begins + stride)] else { return false }
@@ -632,7 +642,7 @@ export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Wr
         var value = cases.given.get(wrap(u64(k) * cases.count + lane)) else 0
         lane = sat(lane + 1)
         let place = sat(at + n * each)
-        if type.kind == .ptr {
+        if type.kind == .ptr and value < Interpreter.functions_at {
           let there = b.moved(wrap(u64(value)), length(open)) else {
             told.write("a case hands over an address that lies in no buffer of the block and in no table")
             return false
@@ -652,10 +662,34 @@ export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Wr
       if there.own { room.push(&b.fixes, place) }
       Views.write_number(&record, place, 8, there.to)
     }
+    // A function lies at the same address for all records.
+    while next < cases.pointed.count bound Pir.nowhere {
+      let one = cases.pointed.get(next) else { break }
+      if one.of != k { break }
+      sat(next += 1)
+      let name = cases.functions.get(one.nth) else ""
+      let there = b.code.function_at(b.image, name)
+      if there == 0 {
+        told.write("a case hands over the address of a function that has no code here")
+        return false
+      }
+      Views.write_number(&record, if one.is_given then b.place_of(one.at) else sat(b.stack_at + one.at), 8, there)
+    }
     b.fixed[k] = Spans.since(at = first, end = b.fixes.count) else { break }
   }
   if room.short { told.write("the system gives no memory for the records of the cases") }
   return not room.short
+}
+
+// Where the number [lane] of what the call takes lies in a record.
+positional fn place_of(b: &Bench, lane: u32) -> u32 {
+  var left = lane
+  for j in 0..b.takes.count {
+    let type = b.takes.get(j) else { break }
+    if left < type.lanes { return sat((b.places.get(j) else 0) + left * type.kind.bytes()) }
+    left -= min(u32(type.lanes), left)
+  }
+  return 0
 }
 
 /// Puts the records of the cases [order] behind each other into [to], which has room for them, with the addresses of

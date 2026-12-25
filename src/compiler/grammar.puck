@@ -1447,7 +1447,8 @@ positional fn parameter(p: &Parser, what: [u8], sample: [u8]) {
 // Whether a type stands here in place of the name of a parameter, as in `fn(u32) -> bool`.
 positional fn lacks_name(p: &Parser) -> bool {
   if p.kind == .Ampersand or p.kind == .OpenBracket { return true }
-  if p.kind != .Name or p.next == .Colon { return false }
+  // A word such as `let` is no type, and who took it for one would read nothing.
+  if p.kind != .Name or p.next == .Colon or is_reserved(p.word) { return false }
   let first = p.word[0] else { return false }
   // A vector such as `u32x4` goes by the kind of its lanes.
   let kind = first(for k in 1..length(p.word) where p.word[k] == 'x' { p.word[0..k] }) else p.word

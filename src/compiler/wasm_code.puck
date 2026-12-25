@@ -542,7 +542,7 @@ positional fn across(w: &WasmDesk.Work, step: Pir.Step) {
     WasmVectors.across_packed(&w, step)
     return
   }
-  if step.op.within(.lanes_above, .lanes_squeeze) or step.op.within(.lanes_and, .lanes_roots) {
+  if step.op.within(.lanes_above, .lanes_squeeze) or step.op.within(.lanes_and, .lanes_bits_turned) {
     w.refuse("takes a step on lanes for other vectors than those of 32 bytes")
     return
   }
@@ -783,7 +783,7 @@ positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
     else {
       if op.within(.lanes_equal, .lanes_least)
           or op.within(.lanes_above, .lanes_squeeze)
-          or op.within(.lanes_and, .lanes_roots) {
+          or op.within(.lanes_and, .lanes_bits_turned) {
         across(&w, step)
       } else if op.within(.add, .rotate_right)
           or op.within(.negate, .trailing_zeros)

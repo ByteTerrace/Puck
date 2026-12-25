@@ -387,6 +387,13 @@ export positional fn can_always(c: &Edited.Code, at: u32) -> bool {
       or op == .convert
 }
 
+/// Has [step], which [can_always] allows or which is a product, say no more than what holds where nothing is known of
+/// the conditions around it: a sum that was proved to fit may wrap there, and so may a number in a smaller type.
+export positional fn loosen(step: &Pir.Step) {
+  if step.op == .add or step.op == .subtract or step.op == .multiply or step.op == .shift_left { step.mode = .wrap }
+  if step.op == .convert { step.op = .wrap }
+}
+
 // Moves the steps of the side [region] before the branch [at], as they are where nothing is known of its condition.
 positional fn always(c: &Edited.Code, at: u32, region: u32) {
   for here in c.own(region) {
@@ -396,8 +403,7 @@ positional fn always(c: &Edited.Code, at: u32, region: u32) {
       c.operands.used()[u64(row.operands.at) + k] = c.now(c.read_at(here, k)) else { return }
     }
     if let step = &c.steps.used()[here] {
-      if step.op == .add or step.op == .subtract or step.op == .shift_left { step.mode = .wrap }
-      if step.op == .convert { step.op = .wrap }
+      loosen(&step)
     }
     c.move(here, at)
   }

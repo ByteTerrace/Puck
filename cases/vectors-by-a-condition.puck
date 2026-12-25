@@ -1,0 +1,30 @@
+/// One of two vectors by a comparison of numbers is a blend, whose mask is the answer in every lane. The processor
+/// would guess a jump wrong as often as the data says something else.
+module VectorsByACondition
+fn one(a: [u64x4; 2], x: u64, y: u64, to: &[u64x4; 1]) {
+  let first = a[0]
+  let second = a[1]
+  to[0] = if x < y then first else second
+}
+fn half(a: [u32x4; 2], x: u64, y: u64, to: &[u32x4; 1]) {
+  let first = a[0]
+  let second = a[1]
+  to[0] = if x < y then first else second
+}
+fn arms(a: [u64x4; 2], x: u64, y: u64, to: &[u64x4; 1]) { to[0] = if x < y then a[0] else a[1] }
+property(k: u64, x: u64 in 0..3, y: u64 in 0..3) {
+  let a = stack([u64x4; 2])
+  a[0] = (k, 1, 2, 3)
+  a[1] = (4, 5, k, 7)
+  let to = stack([u64x4; 1])
+  one(a = a, x = x, y = y, to = &to)
+  to[0] == (if x < y then a[0] else a[1])
+  arms(a = a, x = x, y = y, to = &to)
+  to[0] == (if x < y then a[0] else a[1])
+  let b = stack([u32x4; 2])
+  b[0] = (1, 2, wrap(u32(k)), 3)
+  b[1] = (wrap(u32(k)), 4, 5, 6)
+  let too = stack([u32x4; 1])
+  half(a = b, x = x, y = y, to = &too)
+  too[0].x == (if x < y then b[0].x else b[1].x) and too[0].z == (if x < y then b[0].z else b[1].z)
+}

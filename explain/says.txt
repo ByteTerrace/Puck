@@ -204,7 +204,8 @@ X005 `stack(State)` in an example runs `begin` only when it reads no owner; give
 X007 `workload` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.
 X008 A `workload` block ends by calling the function it follows.
 X009 A function with more than one `workload` block names each one.
-X010 A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
+X010.draws A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
+X010.end A call of a `workload` block that ends with a fault, or takes more than ten million steps, says nothing of the time that one takes which ends well.
 X011 A line of an `identity` has two sides that speak of the function before it. The right side of `=>` calls fewer functions, repeats no name and can take the place of the left one. That needs a proof by the compiler, or so few inputs that it tries them all, and the right side may not cost clearly more. `via` works out the middle of a round trip `g(f(x))` without its two functions.
 X012.module Only the module `OperatorRules` of the library declares `rules`. A program says what a function gives in an `identity`.
 X012.line A rule is `left => right when condition`. The left side has all names, both sides are of one type, and behind `when` stand constants and what is known of a value.

@@ -31,8 +31,8 @@ export struct Function {
   size: u32
   /// Where its name begins in the names of the image.
   name: u32
-  /// Its elements of the stands of the image. A function that has none never moves the stack pointer.
-  stands: Spans.Span
+  /// Its bytes of the call frames of the image. A function that has none never moves the stack pointer.
+  frames: Spans.Span
 }
 
 /// A function of the system: its library, its name there, and the version that an ELF file can ask for. Each is a run
@@ -64,8 +64,8 @@ export struct Image {
   rows: [Unwinding.Row]
   unwind: [u8]
   chains: [u32]
-  /// Where in each function its frame changes, in the order of its code.
-  stands: [Unwinding.Stand]
+  /// What .eh_frame says of each function behind what holds for all ([Unwinding.tell]).
+  frames: [u8]
   imports: [Import]
   texts: [u8]
   fixups: [Fixup]

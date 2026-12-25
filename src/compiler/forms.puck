@@ -392,10 +392,12 @@ export enum Form: u16 {
   broad_roots_of_words = 336
   whole_less_if_over = 337
   broad_less_if_over = 338
+  whole_halves_turned = 339
+  broad_bits_turned = 340
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 339
+export const named: u32 = 341
 
 positional struct Named { form: Form text: [u8] }
 
@@ -835,7 +837,9 @@ const texts: [Named] = [
   (.whole_roots_of_words, "sqrtpd.32 x a; minpd.32 x x b; addpd.32 x x c; pxor.32 d x c"),
   (.broad_roots_of_words, "cvtuqq2pd.64 x a; sqrtpd.64 x x; minpd.64 x x b; cvttpd2uqq.64 d x"),
   (.whole_less_if_over, "pmuludq.32 y b b; psubq.32 y a y; psrlq.32 y y 63; psubq.32 d b y"),
-  (.broad_less_if_over, "pmuludq.64 y b b; psubq.64 y a y; psrlq.64 y y 63; psubq.64 d b y")
+  (.broad_less_if_over, "pmuludq.64 y b b; psubq.64 y a y; psrlq.64 y y 63; psubq.64 d b y"),
+  (.whole_halves_turned, "perm2i128.32 d a a 1"),
+  (.broad_bits_turned, "gf2p8affineqb.64 d a b 0")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
@@ -900,8 +904,8 @@ const vectors = [
   "",
   "mov d a; shufps.16 d b n",
   "",
-  "test !a a; je 1; mov d b; jmp 2; 1:; mov d ~c; 2:",
-  "test !a a; je 1; mov d b; jmp 2; 1:; mov d ~c; 2:",
+  "mov t a; neg t; movd.4 x t; pshufd.16 x x 0; mov y c; pxor.16 y b; pand.16 y x; mov d c; pxor.16 d y",
+  "mov t a; neg t; movq x t; pbroadcastq.32 x x; pblendvb.32 d c b @x",
   "mov xmm0 c; mov d a; sha256rnds2.16 d b",
   "",
   "mov d a; sha256msg1.16 d b",

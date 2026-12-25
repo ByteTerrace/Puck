@@ -158,6 +158,8 @@ export const all: [Row] = [
   ("lanes.upper", .lanes_upper, " v, v", .first, "A="),
   ("lanes.zeros", .lanes_zeros, " v", .first, "A"),
   ("lanes.roots", .lanes_roots, " v", .first, "A"),
+  ("lanes.reversed", .lanes_reversed, " v", .first, "A"),
+  ("lanes.bitsturned", .lanes_bits_turned, " v", .first, "A"),
   ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),
   ("crc32", .checksum, " v, v", .half_word, "hw"),
   ("neg", .negate, " v", .first, "G"),

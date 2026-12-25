@@ -7,10 +7,12 @@ import Arenas
 import ChoicePrograms
 import Decisions
 import EdgePrograms
+import FieldPrograms
 import Judging
 import Lists
 import MachinePrograms
 import NumberPrograms
+import OrderPrograms
 import Paths
 import RowPrograms
 import Sheets
@@ -46,6 +48,8 @@ choices   A `match` or an `if` inside sums and products, with one `else` around 
 steps     Formulas of `fixed64` and `unit64`, between two steps and at the ends.
 rows      Loops and functions of the library over views in larger buffers: search, count, copy and move.
 shared    Two names for one struct, one part of it or one place of a view, across branches, loops and calls.
+fields    Loops that do one thing to all fields of a struct, or to all but one, over rows that may overlap.
+orders    Loops whose turns store several things one after the other and read what they have stored.
 """
 
 enum Kind: u8 {
@@ -53,6 +57,8 @@ enum Kind: u8 {
   choices = 10
   steps = 11
   shared = 12
+  fields = 13
+  orders = 14
 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
@@ -68,7 +74,9 @@ const kinds: [Named] = [
   Named(kind = .rows, name = "rows", front = "r"),
   Named(kind = .choices, name = "choices", front = "h"),
   Named(kind = .steps, name = "steps", front = "f"),
-  Named(kind = .shared, name = "shared", front = "a")
+  Named(kind = .shared, name = "shared", front = "a"),
+  Named(kind = .fields, name = "fields", front = "g"),
+  Named(kind = .orders, name = "orders", front = "o")
 ]
 
 struct Wish {
@@ -169,6 +177,8 @@ struct Desk {
   edge: EdgePrograms.Program
   row: RowPrograms.Program
   share: SharedPrograms.Program
+  field: FieldPrograms.Program
+  order: OrderPrograms.Program
   choice: ChoicePrograms.Program
   step: StepPrograms.Program
 }
@@ -211,6 +221,18 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.share.draw(desk.room)
     desk.drawn = desk.share.drawn
     return desk.share.sheet.text.used()
+  }
+  if kind == .fields {
+    desk.field.drawn = desk.drawn
+    desk.field.draw(desk.room)
+    desk.drawn = desk.field.drawn
+    return desk.field.sheet.text.used()
+  }
+  if kind == .orders {
+    desk.order.drawn = desk.drawn
+    desk.order.draw(desk.room)
+    desk.drawn = desk.order.drawn
+    return desk.order.sheet.text.used()
   }
   if kind == .rows {
     desk.row.drawn = desk.drawn
