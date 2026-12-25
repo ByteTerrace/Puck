@@ -239,6 +239,7 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   let blinks = v.field != 0 and not v.still
   let needs = v.is_new or not f.is_painted or Sights.is_moving(v) or blinks or (is_talking and not is_small)
   if needs and not is_small { paint(&own, &pixels) }
+  open_first(&own)
   tend_files(&own)
   tend_world(&own, is_talking)
   show_strip(&own, &strip_pixels, is_talking)
@@ -281,6 +282,20 @@ positional fn paint(own: &Room, pixels: &[u32]) {
   }
   // The last picture of a movement shows where all of it ended.
   if was_moving and not Sights.is_moving(v) { v.is_new = true }
+}
+
+// Whoever opens the program sees a room, and does not have to choose one first. A pad begins there as well.
+positional fn open_first(own: &Room) {
+  let v = &own.ui
+  let c = &own.engine.circle
+  if v.has_room or v.page != .talk { return }
+  for i in 0..Circles.rooms_most {
+    if not c.rooms[i].is_there { continue }
+    press(&own, Sights.Target(act = .open_room, a = i))
+    v.focus = Sights.Target(act = .open_room, a = i, part = Sights.rooms_part)
+    v.is_new = true
+    return
+  }
 }
 
 // ---- Files
@@ -1045,7 +1060,12 @@ positional fn go_to(own: &Room, dx: i32 in -1..=1, dy: i32 in -1..=1) {
     // Aside counts only by how far it lies beside, not by where its middle is.
     let gap = if dx != 0 then max(t.area.y - (from.y + from.h), from.y - (t.area.y + t.area.h), 0)
         else max(t.area.x - (from.x + from.w), from.x - (t.area.x + t.area.w), 0)
-    let far = ahead + 3 * i64(gap) + i64(abs(tx * dy) + abs(ty * dx)) / 8
+    // What lies in the thing itself, like a button in its row, is nearer than what lies beside it.
+    let is_within = t.area.x >= from.x
+        and t.area.y >= from.y
+        and t.area.x + t.area.w <= from.x + from.w
+        and t.area.y + t.area.h <= from.y + from.h
+    let far = (if is_within and dx != 0 then ahead / 4 else ahead) + 3 * i64(gap) + i64(abs(tx * dy) + abs(ty * dx)) / 8
     if far < best {
       best = far
       at = i
@@ -1060,6 +1080,8 @@ positional fn go_to(own: &Room, dx: i32 in -1..=1, dy: i32 in -1..=1) {
 positional fn pad(own: &Room, bit: u16, down: bool, time: u32) {
   let v = &own.ui
   let now = Os.now_ns()
+  // Who takes up the pad does not go on writing with the keys, and the letters would only hide half of the picture.
+  if v.by != .pad { v.field = 0 }
   v.by = .pad
   if bit == 10 {
     // View: a tap lets the stage and the part beside it trade, and holding it opens what moves the parts.
@@ -1073,8 +1095,21 @@ positional fn pad(own: &Room, bit: u16, down: bool, time: u32) {
   if not down { return }
   note_press(&own)
   v.is_new = true
+  if v.field != 0 {
+    // While somebody writes, the buttons are what is used most there.
+    match bit {
+      3 { press(&own, Sights.Target(act = .letter, a = 8)) }
+      4 { press(&own, Sights.Target(act = .letter, a = 32)) }
+      11 { press(&own, Sights.Target(act = .letter, a = 13)) }
+      else { }
+    }
+    if bit == 3 or bit == 4 or bit == 11 { return }
+  }
   match bit {
-    0 { press(&own, v.focus) }
+    0 {
+      press(&own, v.focus)
+      if v.focus.act == .field and v.field != 0 { v.focus = Sights.Target(act = .letter, a = 'g') }
+    }
     1 { step_back(&own) }
     3 { press(&own, Sights.Target(act = .mute)) }
     4 { press(&own, Sights.Target(act = .deafen)) }
@@ -1095,11 +1130,20 @@ positional fn next_part(own: &Room, back: bool) {
   var part = v.focus.part
   for _ in 0..6 {
     part = if back then (if part <= 1 then 5 else part - 1) else (if part >= 5 then 1 else part + 1)
+    // First to what a part is for: writing, muting, or else what stands at its top.
+    let wanted: Sights.Act = if part == Sights.words_part then .field
+        else if part == Sights.you_part then .mute
+        else .none
+    var found: u32 in 0..=Sights.targets_most = Sights.targets_most
     for i in 0..v.count {
-      if v.targets[i].part == part and v.targets[i].act != .edge {
-        v.focus = v.targets[i]
-        return
-      }
+      let one = v.targets[i]
+      if one.part != part or one.act == .edge { continue }
+      if found == Sights.targets_most or one.act == wanted { found = i }
+      if one.act == wanted { break }
+    }
+    if found < Sights.targets_most {
+      v.focus = v.targets[found]
+      return
     }
   }
 }
@@ -1126,7 +1170,11 @@ positional fn press(own: &Room, t: Sights.Target) {
   v.is_new = true
   match t.act {
     none, edge { }
-    open_room { open_room(&own, t.a & 31) }
+    open_room {
+      open_room(&own, t.a & 31)
+      // Without keys the letters come up only for who wants to write.
+      if v.by == .pad or v.by == .finger { v.field = 0 }
+    }
     talk_here { talk_in(&own, t.a & 31) }
     leave {
       Engines.take(&e.lock)

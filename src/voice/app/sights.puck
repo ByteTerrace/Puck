@@ -301,7 +301,10 @@ positional fn target(v: &Ui, a: Painters.Area, act: Act, first: u32, second: u32
     v.targets[n] = t
     v.count = n + 1
   }
-  return is_on(v, t)
+  // The mark goes along when its thing moves, so the next step begins where it is seen.
+  let is_marked = is_on(v, t)
+  if v.focus.act == act and v.focus.a == first and v.focus.b == second { v.focus.area = t.area }
+  return is_marked
 }
 
 // The mark of what the arrows are on: two pixels inside its edge, in the color of nothing else.
@@ -1856,13 +1859,33 @@ positional fn draw_letters(v: &Ui, f: &Faces.Face, a: Painters.Area) {
     }
   }
   let y = a.y + u(v, 8) + 4 * h
-  button(&v, &f, at(a.x + u(v, 10), y, 6 * w - u(v, 4), h - u(v, 4)), "space", .letter, 32, 0, raised, ink)
-  button(&v, &f, at(a.x + u(v, 10) + 6 * w, y, 2 * w - u(v, 4), h - u(v, 4)), "back", .letter, 8, 0, raised, ink)
+  button(
+    &v,
+    &f,
+    at(a.x + u(v, 10), y, 6 * w - u(v, 4), h - u(v, 4)),
+    if v.by == .pad then "space (Y)" else "space",
+    .letter,
+    32,
+    0,
+    raised,
+    ink,
+  )
+  button(
+    &v,
+    &f,
+    at(a.x + u(v, 10) + 6 * w, y, 2 * w - u(v, 4), h - u(v, 4)),
+    if v.by == .pad then "back (X)" else "back",
+    .letter,
+    8,
+    0,
+    raised,
+    ink,
+  )
   button(
     &v,
     &f,
     at(a.x + u(v, 10) + 8 * w, y, 2 * w - u(v, 4), h - u(v, 4)),
-    "enter",
+    if v.by == .pad then "enter (Menu)" else "enter",
     .letter,
     13,
     0,
@@ -2024,7 +2047,33 @@ export positional fn draw(
     Painters.fill(&v.painter, box, u(v, 20), 0xF0303E4C)
     let _ = write(&v, &f, box, v.told[0..v.told_count], u(v, 14), true, ink, .middle)
   }
-  if v.focus.act == .none and v.count > 0 { v.focus = v.targets[0] }
+  keep_mark(&v)
+}
+
+// The mark stays where it is seen: if its thing has gone, it goes to what is there now, or to what is nearest.
+positional fn keep_mark(v: &Ui) {
+  if v.count == 0 { return }
+  let was = v.focus
+  if was.act == .none {
+    v.focus = v.targets[0]
+    return
+  }
+  var best: u32 in 0..targets_most = 0
+  var least: i64 = greatest(i64)
+  for i in 0..v.count {
+    let t = v.targets[i]
+    if t.act == was.act and t.a == was.a and t.b == was.b { return }
+    if t.act == .edge { continue }
+    let x = i64(t.area.x + t.area.w / 2) - (was.area.x + was.area.w / 2)
+    let y = i64(t.area.y + t.area.h / 2) - (was.area.y + was.area.h / 2)
+    let far = abs(clamp(x, -100000, 100000)) + abs(clamp(y, -100000, 100000))
+    if far < least {
+      least = far
+      best = i
+    }
+  }
+  v.focus = v.targets[best]
+  v.is_new = true
 }
 
 // A world on this machine wants to know who is here, which it only does once the user says so.
