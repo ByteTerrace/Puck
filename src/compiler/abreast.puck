@@ -2234,9 +2234,60 @@ positional fn go_on(c: &Edited.Code, l: &Apart.Loop, b: &Block, front: u32, main
 
 // ---- With masks
 
-// The turns from which on a loop over lanes of [bytes] with masks is faster than one turn after the other, by the
-// prices of Zen 4.
-positional fn masks_from(l: &Apart.Loop, bytes: u32) -> i64 in 1..=16 { return 1 }
+// Whether [value] is the parameter [p] and constants that some turns add to it, so that masks alone say the sum.
+positional fn only_counts(c: &Edited.Code, value: u32, p: u32, left: u32 in 0..=40) -> bool depth 41 bound 65536 {
+  if value == p or Facts.constant(&c, value) != none { return true }
+  if left == 0 { return false }
+  let at = c.maker(value)
+  let step = c.step(at)
+  let x = c.read_at(at, 0)
+  if step.op == .branch and step.other != 0 {
+    let place = Edited.place_in(c.gives(at), value)
+    return only_counts(&c, c.end_read(step.region, place), p, left - 1)
+        and only_counts(&c, c.end_read(step.other, place), p, left - 1)
+  }
+  if step.op == .convert and c.type(x).kind == .bool { return true }
+  if step.op == .convert or step.op == .prove { return only_counts(&c, x, p, left - 1) }
+  if step.op == .add or step.op == .subtract {
+    return only_counts(&c, x, p, left - 1) and only_counts(&c, c.read_at(at, 1), p, left - 1)
+  }
+  return step.op == .select
+      and only_counts(&c, c.read_at(at, 1), p, left - 1)
+      and only_counts(&c, c.read_at(at, 2), p, left - 1)
+}
+
+// What a loop does that says from where on masks pay.
+enum Doing: u8 { copies = 0 stores = 1 counts = 2 asks = 3 chooses = 4 adds = 5 }
+
+positional fn doing(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Doing {
+  let indexed: u32 = if c.step(l.at).traits & .indexed == .indexed then 1 else 0
+  var does: Doing = if l.leaves then .asks else if copies(&c, &l, &b) then .copies else .stores
+  for k in 0..l.carries.count {
+    let one = l.carries.get(k) else { break }
+    if one.way != .gathers { continue }
+    let param = c.params(l.body)[k + indexed] else nowhere
+    let own: Doing = if one.op != .add then .chooses
+        else if only_counts(&c, c.end_read(l.body, k), param, 40) then .counts
+        else .adds
+    if u8(own) > u8(does) { does = own }
+  }
+  return does
+}
+
+// The turns from which on a loop with masks is faster than one turn after the other. By the prices of Zen 4 it takes
+// about as long as so many turns that are foreseen ([foreseen]), however few it has, and one that nobody foresees is
+// worth as many turns as [missed] says. Where no workload tells how often that is, it is two times in five, and never
+// where the turns are `known`.
+const foreseen: [[i64; 4]; 6] = [[1, 1, 1, 1], [5, 5, 5, 5], [6, 6, 6, 6], [10, 9, 8, 7], [9, 8, 7, 4], [14, 19, 15, 13]]
+const missed: [i64; 6] = [0, 16, 9, 10, 9, 16]
+positional fn masks_from(c: &Edited.Code, l: &Apart.Loop, b: &Block, known: bool) -> i64 in 1..=19 {
+  let step = c.step(l.at)
+  let does = u8(doing(&c, &l, &b))
+  let turns = foreseen[min(does, 5)][min(trailing(b.bytes), 3)]
+  // In hundredths.
+  let often: i64 = if known then 0 else if step.mean == 0 then 40 else i64(sat(step.wrong - 1)) * 100 / 65534
+  return clamp(turns - often * missed[min(does, 5)] / 100, 1, 19)
+}
 
 // What goes from block to block: the turn from which on it goes on, for a loop that a turn may leave the bits of the
 // lanes that did in the block before that, and what the lanes gather, of a sum also the count beside it.
@@ -2329,9 +2380,9 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   if not all(for k in 0..l.last.terms.count { is_index(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)
   let own: i64 = if stays then 1 else 0  // The turns that the loop keeps for itself.
-  let enough = masks_from(&l, b.bytes) + own
-  let most = if step.number <= 0 then i64(nowhere) else min(step.number, nowhere)
   let known = l.last.terms.count == 0
+  let enough = masks_from(&c, &l, &b, known) + own
+  let most = if step.number <= 0 then i64(nowhere) else min(step.number, nowhere)
   let ends = l.reach(&c, l.last, Bounds.Range(), true)
   let is_positive = l.is_positive(&c, l.last, Bounds.Range())
   // In 64 bits no number below zero may look like one of a turn.
@@ -2349,7 +2400,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   }
   // The turns up to this one are for blocks. Where they fill no more than 32 bytes, a block of these needs no mask.
   let limit = if stays then min(b.past, turns - 1) else b.past
-  if known and (limit - b.from) * b.bytes <= 32 { return false }
+  if known and ((limit - b.from) * b.bytes <= 32 or turns < enough) { return false }
 
   b.unfit = false
   b.open = 0

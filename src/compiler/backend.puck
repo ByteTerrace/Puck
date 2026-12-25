@@ -169,7 +169,7 @@ positional fn pass(
   Unused.remove(&c)
   let _ = Rooms.run(&c)
   // Other threads may look at what code of a node writes, one word after the other.
-  let _ = StructCopies.run(&c, is_shared)
+  if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }
   Regions.group(&c)
   Packed.widen(&c)
   if Packed.tabulate(&c, false) {
