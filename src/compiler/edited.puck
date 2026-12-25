@@ -906,6 +906,7 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
   empty(&to.regions, true)
   empty(&to.operands, true)
   let from = &c.room.from
+  // By value its number and 1, or 0 as long as nothing gave it.
   let values: &[u32] = c.room.zeros(c.values.count)
   let regions: &[u32] = c.room.zeros(c.regions.count)
   let steps: &[u32] = c.room.zeros(c.steps.count)
@@ -936,7 +937,8 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
     }
     var made = row
     made.operands.at = to.operands.count
-    for v in c.listed(row.operands) { c.room.push(&to.operands, values[v] else 0) }
+    // What nothing gave until here has no number, and [Verifier] refuses the step that reads it.
+    for v in c.listed(row.operands) { c.room.push(&to.operands, wrap((values[v] else 0) - 1)) }
     let region = regions[place.region] else 0
     made.results = c.numbered(row.results, here, region, &values, &to)
     made.region = 0
@@ -967,7 +969,7 @@ positional fn numbered(
     var value = c.values.get(v) else Pir.Value()
     value.step = step
     value.region = region
-    numbers[v] = to.values.count else { continue }
+    numbers[v] = wrap(to.values.count + 1) else { continue }
     c.room.push(&to.values, value)
   }
   return Spans.since(at = at, end = to.values.count)
