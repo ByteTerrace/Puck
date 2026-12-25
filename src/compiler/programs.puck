@@ -21,6 +21,7 @@ import KeptSteps
 import Linker
 import Lists
 import Merged
+import OwnCode
 import Pages
 import Pe
 import Pir
@@ -32,6 +33,7 @@ import Supplied
 import Swaps
 import Texts
 import Verifier
+import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
@@ -64,6 +66,7 @@ export struct Work {
   made: Edited.Written
   linker: Linker.Linker
   linked: Linker.Linked
+  own_code: Lists.List(u8)   /// Whose digests the program has, a line for each ([OwnCode.fill]).
   system: System
   watch: Watch
 }
@@ -240,6 +243,11 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
     told.write("ABI03 Function `")
     told.write(Pir.text(of = &m, symbol = one.name))
     told.write("` uses the calling convention of another system than the one that is to start the program")
+    return none
+  }
+  let by = &Weighed.system_of(&w.code.arena)[0] else { return none }
+  if not OwnCode.fill(&m, &by, &w.linker.room, &w.own_code) {
+    told.write("the system gives no memory for the digests of the code")
     return none
   }
   let roots = stack(Lists.List(u32))

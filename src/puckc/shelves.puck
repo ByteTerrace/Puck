@@ -3,8 +3,9 @@
 /// that keeps all that the checker works out has none from there.
 ///
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
-/// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. One file more
-/// says which lines with `=>` hold, for every module and every session ([KeptProofs]).
+/// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. One file more is
+/// for every module and every session: `lines` says which lines with `=>` hold and what they cost ([KeptProofs]). It
+/// has its results by their keys ([KeptResults]), and a command puts its own to those that are there.
 ///
 /// In a folder that several checkouts share ([Shell.kept_in]) they would write over the files of each other. There a
 /// module has files for each compiler and each text, and for each text up to [most_alike], since what it imports can be
@@ -14,7 +15,10 @@ raw module Shelves
 import Crews
 import KeptDigests
 import KeptModules
+import KeptResults
 import Lists
+import Os
+import OwnCode
 import Pens
 import Sessions
 import Shell
@@ -28,7 +32,10 @@ const most_alike: u32 = 8
 /// Does [Sessions.check], for which [s] can have the modules that [Shell.kept_in] has for [out], or none if that is
 /// nowhere. A session that follows another one has them from there.
 export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> bool {
-  return take(&m, &s, out, false)
+  m.lines.doubts = m.doubts_kept
+  if not take(&m, &s, out, false) { return false }
+  if m.lines.doubts and not m.lines.has_doubted { s.stop("PUCK_KEPT=doubt: no line with `=>` was there to doubt") }
+  return true
 }
 
 /// Does [check] and [put] for a command that makes nothing. The folder is that of `out` in the checkout, wherever the
@@ -49,11 +56,15 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   s.own = m.own_digest()
   let asked = m.variable("PUCK_PROOFS")
   s.lines.tells = asked != ""
-  s.proves = asked != "" or m.variable("PUCK_KEPT") == "prove"
+  s.proves = asked != "" or m.proves_kept
+  s.held = u64(address(m.lines))
+  if not m.lines.is_open {
+    // A checkout has those of its library from the seed, for all that a compiler proves and prices as that one does.
+    let _ = m.lines.open(&m.system)
+    read_results(&m, &m.lines, m.room.joined([Workspace.home(&m), "/bootstrap/seed/lines"]), true)
+  }
+  take_results(&m, &m.lines, folder, "lines")
   if s.before == 0 {
-    let start = m.arena.mark()
-    s.lines.read(m.take(lines_in(&m, folder)) else "", &s.room)
-    m.arena.reset(start)
     s.list()
     let mark = m.arena.mark()
     let offers = stack(Lists.List(Offer))
@@ -141,11 +152,7 @@ export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) { giv
 positional fn give(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) {
   let folder = m.kept_in(out)
   if folder != "" and s.own != "" {
-    let start = m.arena.mark()
-    let path = lines_in(&m, folder)
-    let bytes = s.lines.bytes_of(m.read(path) else "", &m.room)
-    if bytes != "" { let _ = m.write(path, bytes, false) }
-    m.arena.reset(start)
+    give_results(&m, &m.lines, "lines")
   }
   for k in 0..s.parts.count {
     let mark = m.arena.mark()
@@ -184,12 +191,88 @@ positional fn free_path(
   return path_of(&m, &s, at, folder, alone, front[0] % most_alike)
 }
 
-// The file in [folder] for the keys of the lines with `=>` that hold. Each has the compiler in it.
-positional fn lines_in(m: &Shell.Shell, folder: [u8]) -> [u8] { return m.room.joined([folder, "/arrows"]) }
+// ---- Results by their keys
+
+// How often a command asks for the lock of a folder, or for a file to take its place, and how long it waits in between.
+const most_waits: u32 = 400
+const each_wait: u32 = 5
+
+positional fn read_results(m: &Shell.Shell, to: &KeptResults.Results, path: [u8], is_lent: bool) {
+  let start = m.arena.mark()
+  // Those that are damaged are made again.
+  let _ = to.read(if is_lent then (m.read(path) else "") else (m.take(path) else ""), is_lent)
+  m.arena.reset(start)
+}
+
+// Has [to], which is open, know what the file [name] in [folder] has, once in a process.
+positional fn take_results(m: &Shell.Shell, to: &KeptResults.Results, folder: [u8], name: [u8]) {
+  if not to.is_open or to.folder == folder { return }
+  to.folder = to.room.copy(folder)
+  read_results(&m, &to, m.room.joined([folder, "/", name]), false)
+}
+
+// Puts what [from] has to give into its file [name]. Two commands that end together do that one after the other, by the
+// lock of the folder, and each joins its own with what the file has by then. If the lock or the file cannot be had, the
+// results are lost and the file stays what it was.
+positional fn give_results(m: &Shell.Shell, from: &KeptResults.Results, name: [u8]) {
+  if not from.is_open or not from.has_news() { return }
+  let start = m.arena.mark()
+  let path = m.room.joined([from.folder, "/", name])
+  Shell.make_folders(path)
+  let lock = locked(&m, from.folder)
+  if lock != 0 or Os.no_locks() {
+    let bytes = from.write(m.read(path) else "", &m.room)
+    var is_written = bytes == ""
+    for _ in 0..most_waits {
+      if is_written or m.lacks() { break }
+      is_written = m.replace(path, bytes)
+      // Another command reads it.
+      if not is_written { Os.sleep_ms(milliseconds = each_wait) }
+    }
+    if is_written { from.settle() }
+    if is_written and m.tells_kept and from.gone != 0 {
+      Shell.warn(m.room.joined([
+        "`",
+        name,
+        "` lets go of the ",
+        m.room.decimal(from.gone),
+        " results that nobody has used for the longest time: it keeps ",
+        m.room.decimal(KeptResults.most),
+        "\n"
+      ]))
+    }
+  }
+  if lock != 0 { Os.close(file = lock) }
+  m.arena.reset(start)
+}
+
+// The lock of [folder], or 0 if nobody gives it. It goes with the process that has it.
+positional fn locked(m: &Shell.Shell, folder: [u8]) -> u64 {
+  let path = m.room.joined([folder, "/lock\0"])
+  for _ in 0..most_waits {
+    let file = Os.lock_file(path = address(path))
+    if file != 0 or not Os.in_use() { return file }
+    Os.sleep_ms(milliseconds = each_wait)
+  }
+  return 0
+}
+
+/// Has [s] know of its lines with `=>` what this command has found out of others, and nothing from before.
+export positional fn hold_lines(m: &Shell.Shell, s: &Sessions.Session) {
+  if not m.lines.is_open and not m.lines.open(&m.system) { return }
+  s.own = m.own_digest()
+  s.held = u64(address(m.lines))
+}
+
+/// Writes the results for the lines with `=>` that this command has made to the file at [path], for [Seeding].
+export positional fn write_lines(m: &Shell.Shell, path: [u8]) -> bool {
+  let bytes = m.lines.write("", &m.room)
+  return bytes != "" and m.write(path, bytes, false)
+}
 
 /// Says how many modules [s] checked and what it did for their lines with `=>`, if `PUCK_KEPT` asks for it.
 export positional fn say_counts(m: &Shell.Shell, s: &Sessions.Session) {
-  if m.variable("PUCK_KEPT") == "" { return }
+  if not m.tells_kept { return }
   let all = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))
   Shell.warn(m.room.joined(["checked ", m.room.decimal(s.anew), " of ", m.room.decimal(all), " modules; "]))
   Shell.warn(m.room.joined([lines_of(&s, &m.room), "\n"]))
@@ -204,7 +287,11 @@ export positional fn lines_of(s: &Sessions.Session, room: &Supplies.Supply) -> [
     room.decimal(s.lines.replayed),
     " with their proof checked, ",
     room.decimal(s.lines.found),
-    " known by their keys"
+    " known by their keys, ",
+    room.decimal(s.lines.priced),
+    if OwnCode.digest_of(OwnCode.proof, "") == ""
+        then " priced (this compiler was linked by one that knows no digest of its prover)"
+        else " priced"
   ])
 }
 

@@ -33,10 +33,10 @@ import Interfaces
 import KeptDigests
 import KeptModules
 import KeptProofs
+import KeptResults
 import Lists
 import Memory
 import Merged
-import OperatorRules
 import Pages
 import Pens
 import Pir
@@ -184,7 +184,10 @@ export struct Session {
   proofs: [u32]                         // its [KeptModules.Made.proofs],
   facts: [u32]                          // its [KeptModules.Made.facts],
   tested: Tested                        // and what the check of its blocks of tests adds.
-  lines: KeptProofs.Known               /// The lines with `=>` that hold, of whatever module.
+  /// The address of the [KeptResults.Results] with what is known of lines with `=>`, or 0 for nobody who keeps these.
+  /// It counts only if [own] is there.
+  held: u64
+  lines: KeptProofs.Lines               /// How the lines with `=>` came out.
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
   numbered: u32                         /// how many modules with the numbers of a world,
   again: u32                            /// and how many of all these twice, as their constants run code of others.
@@ -195,6 +198,7 @@ export struct Session {
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
   stops: Lists.List(u8)                 /// Where the checker stopped without a message, a line for each.
+  differs: bool                         /// Whether something that was kept is not what is made now ([tells_stops]).
   mended: u32                           // The source whose edits are tried, or a number past the last ([left]).
   is_settled: bool                      // Whether [settle] or [settle_texts] looked at the edits.
   beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
@@ -288,6 +292,11 @@ export positional fn follow(s: &Session, before: &Session) {
 
 positional fn earlier(s: &Session) -> &[Session] where length(result) <= 1 {
   return view_from_pointer(&[Session], ptr(s.before), if s.before == 0 then 0 else 1)
+}
+
+// The results that lie at [at], for the compiler that this is, or nothing.
+positional fn results_at(s: &Session, at: u64) -> &[KeptResults.Results] where length(result) <= 1 {
+  return view_from_pointer(&[KeptResults.Results], ptr(at), if at == 0 or s.own == "" then 0 else 1)
 }
 
 positional fn close_at(at: u64) {
@@ -1640,8 +1649,22 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   return true
 }
 
+/// Whether whoever says the messages says [Session.stops] too. What stops behind a mistake of the program may follow
+/// from it. That something was kept which is not what is made now is told beside any mistake: without it nobody would
+/// have seen that one.
+export positional fn tells_stops(s: &Session) -> bool {
+  return s.stops.count > 0 and (s.differs or not any(for one in s.messages.used() { not one.remark }))
+}
+
+/// Has [why] stop the program, whatever is in it.
+export positional fn stop(s: &Session, why: [u8]) {
+  s.room.push_all(&s.stops, why)
+  s.room.push(&s.stops, '\n')
+}
+
 // Has [why] stop the program at the module [one].
 positional fn tell_kept(s: &Session, one: Part, why: [u8]) {
+  s.differs = true
   let path = (s.sources.get(one.source) else Source()).path
   for text in stack([path, ":1  ", one.name, "  ", why, "\n"]) { s.room.push_all(&s.stops, text) }
 }
@@ -1816,13 +1839,14 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
   }
   s.merge.stages = false
   let _ = s.link_into(at, &m, roots.used(), false, &s.merge, &s.code, &s.made)
-  if s.terms.count == 0 { let _ = Rules.read(text = OperatorRules.table, to = &s.terms, from = &s.room.from) }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   let failures = stack(Lists.List(Tried.Failure))
   let proofs = stack(KeptProofs.Proofs)
   proofs.begin(&s.merge.to, before, s.own, &s.trial)
   let facts = stack(Lists.List(u32))
+  let nothing = stack(KeptResults.Results)
+  let held = &s.results_at(s.held)[0] else &nothing
   let is_run = Settled.run(
     &c,
     &m,
@@ -1830,9 +1854,10 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
     &s.trial,
     &s.code,
     &s.made,
-    s.terms.used(),
+    &s.terms,
     &s.system()[0],
     s.proves,
+    &held,
     &s.lines,
     &s.room,
     &proofs,
@@ -1844,7 +1869,10 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
   s.facts = facts.used()
   if s.lines.differs {
     s.lines.differs = false
-    s.tell_kept(s.parts.get(at) else Part(), "a line with `=>` was known to hold, and nothing shows that now")
+    s.tell_kept(
+      s.parts.get(at) else Part(),
+      "a line with `=>` was known to hold and at which price, and that is not what comes of it now: a key leaves something out",
+    )
   }
   s.tell_failures((s.parts.get(at) else Part()).source, failures.used())
   return failures.count == 0
@@ -2277,7 +2305,7 @@ export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() 
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory.
 export fn check(s: &Session) -> bool {
   s.list()
-  if let was = &earlier(&s)[0] { s.lines.follow(&was.lines, &s.room) }
+  if let was = &earlier(&s)[0] { if s.held == 0 { s.held = was.held } }
   for k in 0..s.parts.count { s.find_before(k) }
   for k in 0..s.parts.count {
     let sort = (s.parts.get(k) else Part()).sort

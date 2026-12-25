@@ -235,8 +235,7 @@ export positional fn write_lines(m: &Shell.Shell, s: &Sessions.Session, p: &Exce
 /// Says that the checker of [s] stopped, where a command says what went wrong, so that the lines of JSON stay by
 /// themselves.
 export positional fn warn_stops(s: &Sessions.Session) {
-  // What stops behind a mistake of the program may follow from it.
-  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
+  if s.tells_stops() {
     Shell.warn("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     Shell.warn(s.stops.used())
   }
@@ -276,8 +275,7 @@ export positional fn write_all(m: &Shell.Shell, s: &Sessions.Session, p: &Excerp
       write(&p, &s, k, also.used())
     }
   }
-  // What stops behind a mistake of the program may follow from it.
-  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
+  if s.tells_stops() {
     p.write("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     p.write(s.stops.used())
   }

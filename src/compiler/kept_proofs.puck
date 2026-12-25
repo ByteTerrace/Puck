@@ -1,30 +1,34 @@
-/// Which lines with `=>` hold, for the next time that somebody asks. That is never worked out again as long as all that
-/// it follows from is the same:
+/// Which lines with `=>` hold and what their sides cost, for the next time that somebody asks. Neither is ever worked
+/// out again as long as all that it follows from is the same:
 ///
 ///     let key = p.key_of(&m, root, &inputs, &room)
-///     if known.holds(key) { ... }
+///     if holds(&held, key, &fact) { ... }
 ///     Proofs.ask(kept = p.find(key), log = &log, ...)
-///     known.add(key, &room)
+///     put_holds(&held, key, fact)
 ///     p.put(key, log.used(), &room)
 ///
-/// Each version of a line has a function of its own ([Checking.Test.line]) and so a key of its own. That is the digest
-/// of this compiler, and with it the provers, the rules that they know and how far they look, of the code of that
-/// function, which is both sides, what stands behind `when` and what has to hold for the parameters, of the code of all
-/// that it calls and what they call, and of all that decides which inputs it has ([Drawn.put_key]).
+/// Each version of a line has a function of its own ([Checking.Test.line]) and so a key of its own. That is of the code
+/// of that function, which is both sides, what stands behind `when` and what has to hold for the parameters, of the
+/// code of all that it calls and what they call, and of the inputs that it has ([Drawn.put_key]). And it is of the
+/// prover: the digest of its code, and with it the rules that it knows and how far it looks ([OwnCode.proof]).
+///
+/// The price is a result of its own ([price_key]). It follows from all that the proof does, and from the code that
+/// makes machine code and prices that ([OwnCode.price]). So a change there asks for the prices again and proves
+/// nothing.
 ///
 /// The code has neither the names nor the order of functions in it, and no names of values. What stands behind `via` is
 /// tried with the tests of a module and says nothing of whether the line holds, so it is not there either.
 ///
-/// Only a line that holds is ever noted, with what its sides cost ([Fact]). One that does not is asked about and told
-/// each time.
+/// Only a line that holds is ever noted ([KeptResults]). One that does not is asked about and told each time.
 module KeptProofs
 import Arenas
 import CodeKeys
 import Drawn
 import KeptCode
+import KeptResults
 import KeptSteps
 import Lists
-import Merged
+import OwnCode
 import Pir
 import PirText
 import Questions
@@ -38,19 +42,17 @@ import Weighed
 const nowhere: u32 = Pir.nowhere
 const key_bytes: u64 = Sha256.digest_bytes
 const key_words: u64 = key_bytes / 4
-// Behind the key stand the words of what is known.
-const fact_words: u64 = 12
-const entry_bytes: u64 = key_bytes + 4 * fact_words
-// More keys than that are not kept, and the first ones go. The library has some hundred for each compiler.
-const most_keys: u64 = 8192
+// The words of a price: whether there is one, over how many cases it was taken, and five for each side. A [Fact] has
+// one more, whether there is a proof.
+const price_words: u64 = 12
+const fact_words: u64 = price_words + 1
 
-/// The keys of the lines that hold, and how those came out that somebody asked for.
-export struct Known {
-  keys: Lists.List(u8)
-  written: u32      // How many bytes of these a file has already.
+/// How the lines came out that somebody asked for.
+export struct Lines {
   anew: u32         /// Lines that were proved, or tried with every input, with nothing from before,
   replayed: u32     /// those of which only the proof from before was checked,
   found: u32        /// and those whose key was there.
+  priced: u32       /// Of all these, those whose sides were priced.
   differs: bool     /// Whether one that was known did not hold, or a proof from before did not fit.
   tells: bool       /// Whether somebody wants to read the questions and their proofs,
   files: Lists.List(Questions.File)  /// which come here then.
@@ -70,7 +72,8 @@ export struct Fact {
 export struct Proofs {
   kept: [u32]            // Those of the last time: for each line its key, how many numbers its proof has, and these.
   made: Lists.List(u32)  /// Those of this time, as the next one gets them.
-  compiler: [u8]
+  prover: [u8]           // The digests of what proves a line, and of what prices it.
+  pricer: [u8]
   names: KeptSteps.Keys
   what: [Selection.Entry]
 }
@@ -81,7 +84,8 @@ export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u
   let empty = stack(Proofs)
   p = empty
   p.kept = kept
-  p.compiler = compiler
+  p.prover = OwnCode.digest_of(OwnCode.proof, compiler)
+  p.pricer = OwnCode.digest_of(OwnCode.price, compiler)
   p.what = Selection.index(&room, &m)
   p.names.room.open(&room.from)
   p.names.open(&m, stack(Stores.Store))
@@ -90,56 +94,43 @@ export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u
 /// The key of the line with the function [root] of [m], which takes [i], or nothing for one that has none.
 export positional fn key_of(p: &Proofs, m: &Pir.Module, root: u32, i: &Drawn.Inputs, room: &Supplies.Supply) -> [u8] {
   let more = stack(Lists.List(u32))
-  for k in 0..length(p.compiler) / 4 { room.push(&more, load(u32, p.compiler[4 * k..]) else 0) }
+  put_digest(&room, &more, p.prover)
   Drawn.put_key(&i, &room, &more)
-  // And from what the function says with all that it reaches. In which order the functions stand is no part of that.
   let s = &p.names
   s.begin(.line)
   s.put(more.used())
-  s.put(stack([s.place(root)]))
-  var next: u32 = 0
-  while next < s.names.met.count bound greatest(u32) {
-    let symbol = s.names.met.get(next) else { break }
-    next += 1
-    let one = p.what[symbol] else Selection.Entry()
-    if one.what != .function {
-      KeptCode.put_other(&s, &m, symbol, one)
-      continue
-    }
-    let f = m.functions.get(one.row) else { return "" }
-    if f.takes.count != 0 or f.push != 0 { return "" }
-    s.put(stack([u8(one.what), u8(f.effect)]))
-    s.put_code(&m, f)
-    if not (s.codes[symbol] else KeptSteps.Code()).hashes { continue }
-    // The step does not name the function that it calls.
-    let fold = Pir.find(of = &m, name = Merged.hash_fold) else { return "" }
-    s.put(stack([s.place(fold)]))
-  }
+  return if KeptCode.put_reached(&s, &m, p.what, root) then s.done() else ""
+}
+
+/// The key of the price of the line with [key], or nothing if that has none.
+export positional fn price_key(p: &Proofs, key: [u8], room: &Supplies.Supply) -> [u8] {
+  if key == "" { return "" }
+  let more = stack(Lists.List(u32))
+  put_digest(&room, &more, p.pricer)
+  put_digest(&room, &more, key)
+  let s = &p.names
+  s.begin(.price)
+  s.put(more.used())
   return s.done()
 }
 
-// ---- What is known
-
-// The entry of [key] in [keys], or nothing.
-positional fn entry_of(keys: [u8], key: [u8]) -> [u8] {
-  let first = load(u64, key) else { return "" }
-  for k in 0..length(keys) / entry_bytes {
-    let one = keys[entry_bytes * k..][0..entry_bytes] else { break }
-    if load(u64, one) == first and one[0..key_bytes] == key { return one }
-  }
-  return ""
+positional fn put_digest(room: &Supplies.Supply, to: &Lists.List(u32), digest: [u8]) {
+  room.push(&to, wrap(u32(length(digest))))
+  for k in 0..length(digest) / 4 { room.push(&to, load(u32, digest[4 * k..])) }
 }
+
+// ---- What is known
 
 positional fn put_long(room: &Supplies.Supply, to: &Lists.List(u32), number: u64) {
   room.push(&to, wrap(u32(number)))
   room.push(&to, wrap(u32(number >> 32)))
 }
 
-// Puts what is known of [one] behind [to], in [fact_words].
-positional fn put_costs(room: &Supplies.Supply, to: &Lists.List(u32), one: &Fact) {
-  room.push(&to, (if one.is_proved then 1 else 0) | (if one.both.is_known then 2 else 0))
-  room.push(&to, one.both.cases)
-  for side in stack([one.both.left, one.both.right]) {
+// Puts [both] behind [to], in [price_words].
+positional fn put_price(room: &Supplies.Supply, to: &Lists.List(u32), both: Weighed.Both) {
+  room.push(&to, if both.is_known then 1 else 0)
+  room.push(&to, both.cases)
+  for side in stack([both.left, both.right]) {
     put_long(&room, &to, side.usual)
     put_long(&room, &to, side.longest)
     room.push(&to, u32(min(side.bytes, greatest(u32))))
@@ -154,13 +145,13 @@ positional fn side_at(words: [u32], at: u32 in 0..=fact_words) -> Weighed.Weight
   return Weighed.Weight(usual = long_at(words, at), longest = long_at(words, at + 2), bytes = words[at + 4] else 0)
 }
 
-positional fn read_costs(words: [u32], to: &Fact) {
-  let flags = words[0] else 0
-  to.is_proved = flags & 1 != 0
-  to.both.is_known = flags & 2 != 0
-  to.both.cases = words[1] else 0
-  to.both.left = side_at(words, 2)
-  to.both.right = side_at(words, 7)
+positional fn price_in(words: [u32]) -> Weighed.Both {
+  return Weighed.Both(
+    left = side_at(words, 2),
+    right = side_at(words, 7),
+    is_known = (words[0] else 0) != 0,
+    cases = words[1] else 0,
+  )
 }
 
 /// Puts [one] behind [to], which [KeptModules.Made.facts] keeps.
@@ -172,7 +163,8 @@ export positional fn put_fact(room: &Supplies.Supply, to: &Lists.List(u32), one:
     for n in 0..4 { word = word | (u32(one.name[4 * k + n] else 0) << (8 * n)) }
     room.push(&to, word)
   }
-  put_costs(&room, &to, &one)
+  room.push(&to, if one.is_proved then 1 else 0)
+  put_price(&room, &to, one.both)
 }
 
 /// Puts the facts in [words] behind [to].
@@ -187,61 +179,37 @@ export positional fn read_facts(room: &Supplies.Supply, words: [u32], to: &Lists
     for k in 0..long { room.push(&name, wrap(u8((rest[3 + k / 4] else 0) >> (8 * (k % 4))))) }
     one.name = name.used()
     let behind = 3 + (long + 3) / 4
-    read_costs(rest[behind..] else [], &one)
+    one.is_proved = (rest[behind] else 0) != 0
+    one.both = price_in(rest[behind + 1..] else [])
     room.push(&to, one)
     rest = rest[behind + fact_words..] else []
   }
 }
 
-/// Whether the line with [key] holds.
-export positional fn holds(a: &Known, key: [u8]) -> bool { return entry_of(a.keys.used(), key) != "" }
-
-/// Has [to] know what is known of the line with [key], which holds.
-export positional fn costs_of(a: &Known, key: [u8], to: &Fact) {
-  let one = entry_of(a.keys.used(), key)
-  let words = stack([u32; fact_words])
-  for k in 0..fact_words { words[k] = load(u32, one[key_bytes + 4 * k..] else "") else 0 }
-  read_costs(words, &to)
+/// Whether [held] knows that the line with [key] holds. Then [to] gets whether that was proved.
+export positional fn holds(held: &KeptResults.Results, key: [u8], to: &Fact) -> bool {
+  let words = held.find(key) else { return false }
+  to.is_proved = (words[0] else 0) != 0
+  return length(words) == 1
 }
 
-/// Notes that the line with [key] holds, and what [one] says of it.
-export positional fn add(a: &Known, key: [u8], one: &Fact, room: &Supplies.Supply) {
-  if length(key) != key_bytes or a.holds(key) { return }
+/// Whether [held] has the price with the key [key]. Then [to] gets it.
+export positional fn has_price(held: &KeptResults.Results, key: [u8], to: &Fact) -> bool {
+  let words = held.find(key) else { return false }
+  to.both = price_in(words)
+  return length(words) == price_words
+}
+
+/// Notes that the line with [key] holds, as [one] says.
+export positional fn put_holds(held: &KeptResults.Results, key: [u8], one: &Fact) {
+  held.put(key, [if one.is_proved then 1 else 0])
+}
+
+/// Notes the price that [one] has, whose key is [key].
+export positional fn put_priced(held: &KeptResults.Results, key: [u8], one: &Fact, room: &Supplies.Supply) {
   let words = stack(Lists.List(u32))
-  put_costs(&room, &words, &one)
-  room.push_all(&a.keys, key)
-  for word in words.used() { for n in 0..4u32 { room.push(&a.keys, wrap(u8(word >> (8 * n)))) } }
-}
-
-/// Has [a], which knows nothing yet, know what [bytes] say, which [bytes_of] gave.
-export positional fn read(a: &Known, bytes: [u8], room: &Supplies.Supply) {
-  room.push_all(&a.keys, bytes[0..length(bytes) / entry_bytes * entry_bytes])
-  a.written = a.keys.count
-}
-
-/// Has [a], which knows nothing yet, know what [other] does.
-export positional fn follow(a: &Known, other: &Known, room: &Supplies.Supply) {
-  let keys = other.keys.used()
-  let most = last(keys)
-  room.push_all(&a.keys, most)
-  a.written = sat(other.written - wrap(u32(length(keys) - length(most))))
-}
-
-positional fn last(keys: [u8]) -> [u8] { return keys[sat(length(keys) - most_keys * entry_bytes)..] }
-
-/// The bytes for a file that has [there] now, or nothing if [a] knows nothing new. Several processes can write one
-/// after the other, so what the file has by now stays.
-export positional fn bytes_of(a: &Known, there: [u8], room: &Supplies.Supply) -> [u8] {
-  if a.keys.count <= a.written { return "" }
-  let all = stack(Lists.List(u8))
-  room.push_all(&all, there[0..length(there) / entry_bytes * entry_bytes])
-  let rest: [u8] = a.keys.used()[a.written..] else ""
-  for k in 0..length(rest) / entry_bytes {
-    let one = rest[entry_bytes * k..][0..entry_bytes] else { break }
-    if entry_of(there, one[0..key_bytes]) == "" { room.push_all(&all, one) }
-  }
-  a.written = a.keys.count
-  return last(all.used())
+  put_price(&room, &words, one.both)
+  held.put(key, words.used())
 }
 
 // ---- Proofs
@@ -351,8 +319,8 @@ example {
   // Of a view the line takes numbers of one byte, from 0 to 9.
   room.push(&i.inner, Drawn.Item(kind = .u8, span = 9))
   let key = p.key_of(&m, main, &i, &room)
-  // [Drawn.put_key] shows that all of the inputs counts. Here two lines differ in the range of the numbers in a view
-  // alone, in which parameter a number is of, and in what an element is.
+  // [Drawn.put_key] shows that all of the inputs counts. Here two lines differ in the range of these numbers alone,
+  // in which parameter a number is of, and in what an element is.
   for k in 0..3 {
     let item = &i.items.used()[0] else { return false }
     let inner = &i.inner.used()[0] else { return false }
@@ -366,6 +334,13 @@ example {
     item.element.count = 0
   }
   p.key_of(&m, main, &i, &room) == key
+  // The price has a key of its own, which goes with that of the line and with what makes prices.
+  let price = p.price_key(key, &room)
+  price != "" and price != key and p.price_key("", &room) == ""
+  p.pricer = "a digest of thirty-two bytes, or"
+  p.price_key(key, &room) != price
+  // Another code generator leaves the proof what it is.
+  p.key_of(&m, main, &i, &room) == key
 }
 
 example {
@@ -377,36 +352,20 @@ example {
   let two: [u8] = "and another one of just as many."
   let three: [u8] = "The first bytes are not enough.."
   let fact = stack(Fact(start = 3, end = 9, name = "half'u32'identity", is_proved = true))
+  fact.both.is_known = true
+  fact.both.cases = 400
   fact.both.left.usual = (1 << 40) + 5
   fact.both.right.bytes = 7
-  let a = stack(Known)
-  not a.holds(one) and not a.holds("")
-  a.bytes_of("", &room) == ""
-  a.add(one, &fact, &room)
-  a.add(one, &fact, &room)
-  a.add("", &fact, &room)
-  a.holds(one) and not a.holds(two) and not a.holds(one[0..31])
-  let first = a.bytes_of("", &room)
-  length(first) == entry_bytes
-  // The file has it now.
-  a.bytes_of("", &room) == ""
+  let a = stack(KeptResults.Results)
+  a.room.open(&arena.source)
+  a.is_open = true
   let known = stack(Fact)
-  a.costs_of(one, &known)
-  known.is_proved and known.both.left.usual == (1 << 40) + 5 and known.both.right.bytes == 7
-  let b = stack(Known)
-  // A file that ends too early gives what is whole.
-  b.read(room.joined([first, two[0..9]]), &room)
-  b.holds(one) and not b.holds(two)
-  b.add(two, &fact, &room)
-  // What another process put there in the meantime stays, and nothing stands there twice.
-  let other = stack(Known)
-  other.add(three, &fact, &room)
-  let there = room.joined([first, other.bytes_of("", &room)])
-  let all = b.bytes_of(there, &room)
-  length(all) == 3 * entry_bytes and all[0..2 * entry_bytes] == there
-  let c = stack(Known)
-  c.follow(&b, &room)
-  c.holds(two) and c.bytes_of("", &room) == ""
+  not holds(&a, one, &known) and not has_price(&a, two, &known)
+  put_holds(&a, one, &fact)
+  put_priced(&a, two, &fact, &room)
+  holds(&a, one, &known) and known.is_proved and has_price(&a, two, &known) and known.both == fact.both
+  // Neither stands for the other.
+  not holds(&a, two, &known) and not has_price(&a, one, &known)
   // A module keeps the places and the names too.
   let words = stack(Lists.List(u32))
   put_fact(&room, &words, &fact)
@@ -414,7 +373,7 @@ example {
   let facts = stack(Lists.List(Fact))
   read_facts(&room, words.used(), &facts)
   let last = facts.get(1) else { return false }
-  facts.count == 2 and last.name == fact.name and last.end == 9 and last.both == fact.both
+  facts.count == 2 and last.name == fact.name and last.end == 9 and last.both == fact.both and last.is_proved
   let p = stack(Proofs)
   let proof: [u32] = [5, 6]
   p.put(one, proof, &room)

@@ -12,6 +12,7 @@ import Arenas
 import CodeKeys
 import KeptSteps
 import Lists
+import Merged
 import Notes
 import Pens
 import Pir
@@ -115,6 +116,33 @@ export positional fn put_other(s: &KeptSteps.Keys, m: &Pir.Module, symbol: u32, 
   } else if one.what == .nothing {
     CodeKeys.put_text(&s.room, &to, Pir.text(of = &m, symbol = symbol))
   }
+}
+
+/// Puts the code of the function [root] of [m] into the key under way in [s], and of all that it reaches: functions
+/// with their effects, tables, and what comes from outside. In which order these stand in [m], and what they are
+/// called, is no part of that. Returns `false` for code that has no key.
+export positional fn put_reached(s: &KeptSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: u32) -> bool {
+  s.put(stack([s.place(root)]))
+  var next: u32 = 0
+  while next < s.names.met.count bound nowhere {
+    let symbol = s.names.met.get(next) else { break }
+    next += 1
+    let one = what[symbol] else Selection.Entry()
+    if one.what != .function {
+      put_other(&s, &m, symbol, one)
+      continue
+    }
+    let f = m.functions.get(one.row) else { return false }
+    // What a push block has is nowhere here.
+    if f.push != 0 { return false }
+    s.put(stack([u8(one.what), u8(f.effect)]))
+    s.put_code(&m, f)
+    if not (s.codes[symbol] else KeptSteps.Code()).hashes { continue }
+    // The step does not name the function that it calls.
+    let fold = Pir.find(of = &m, name = Merged.hash_fold) else { return false }
+    s.put(stack([s.place(fold)]))
+  }
+  return true
 }
 
 /// Says in [link] which name of the function of the last key [symbol] is. Returns `false` where the key does not say

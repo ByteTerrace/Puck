@@ -154,9 +154,8 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.own = m.own_digest()
   // Nobody could say which compiler made it.
   b.is_lean = b.own == "" or b.kept == ""
-  let word = m.variable("PUCK_KEPT")
-  b.proves = word == "prove"
-  b.tells = b.proves or word == "1"
+  b.proves = m.proves_kept
+  b.tells = m.tells_kept
   b.store.proves = b.proves
   b.store.own = b.own
   return true
