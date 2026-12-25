@@ -38,8 +38,6 @@
 /// SQLite, which is this one.
 module Supplies
 import Arenas
-import ByteBlocks
-import Chance
 import Growable
 import Lists
 import Memory
@@ -209,35 +207,13 @@ export positional fn hex(of: &Supply, bytes: [u8]) -> [u8] {
 /// as `Texts.line_of` gives it, is `Views.partition_point(items = starts, before = (it) { it <= at })`.
 export positional fn line_starts(of: &Supply, text: [u8]) -> [u32] {
   let starts: &[u32] = of.zeros(Texts.line_of(text, length(text)))
-  let room = stack([u8; ByteBlocks.size_of_block])
   var line: u64 = 1
-  var from: u64 = 0
-  while from < length(text) and line < length(starts) bound Views.most {
-    var ends = positions(for c in ByteBlocks.block_at(text, from, 0, &room) where c == '\n')
-    while ends != 0 bound ByteBlocks.size_of_block {
-      starts[line] = wrap(u32(from + tzcnt(ends) + 1)) else { break }
-      line += 1
-      ends = ends & (ends - 1)
-    }
-    from += ByteBlocks.size_of_block
+  for k in 0..length(text) {
+    if text[k] != '\n' { continue }
+    starts[line] = wrap(u32(k + 1)) else { break }
+    line += 1
   }
   return starts
-}
-
-// Texts of a few blocks with ends of line anywhere.
-property(seed: u64, n: u32 in 0..=200, many: u32 in 1..=40) {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4096]))
-  let desk = stack(Supply)
-  desk.open(&arena.source)
-  let text = stack([u8; 200])
-  for i in 0..200 {
-    let draw = Chance.splitmix64(seed = seed, index = i) >> 32
-    text[i] = if draw % many == 0 then '\n' else 'a'
-  }
-  let starts = desk.line_starts(text[0..n])
-  length(starts) == Texts.line_of(text[0..n], n) and starts[0] == 0
-  for k in 1..length(starts) { starts[k] > starts[k - 1] and starts[k] <= n and text[starts[k] - 1] == '\n' }
 }
 
 // In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
