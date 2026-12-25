@@ -49,6 +49,7 @@ import Said
 import Settled
 import ShownConstants
 import Spans
+import Splices
 import Supplied
 import Supplies
 import Swaps
@@ -2432,26 +2433,20 @@ positional fn is_new(s: &Session, one: Said.Mistake, words: [u8]) -> bool {
 /// The text of [source] with the edits of the messages [all]. Of messages whose edits overlap only the first is taken.
 export positional fn with_edits(s: &Session, source: u32, all: [u32]) -> [u8] {
   let from = (s.sources.get(source) else Source()).text
-  let taken = stack(Lists.List(Said.Edit))
-  let words = stack(Lists.List(u8))
+  let taken = stack(Lists.List(Splices.Splice))
   for k in all {
     let one = s.messages.get(k) else { break }
     let mends = s.edits_of(k)
     let is_apart = all_apart(mends, taken.used())
     if one.source != source or not is_apart { continue }
     for e in mends {
-      let own = run_of(one.words, e.text)
-      let run = Said.Run(words.count, wrap(u32(length(own))))
-      s.room.push_all(&words, own)
-      var kept = e
-      kept.text = run
-      s.room.push(&taken, kept)
+      s.room.push(&taken, Splices.Splice(start = e.start, end = e.end, text = run_of(one.words, e.text)))
     }
   }
-  return if taken.count == 0 then from else Excerpts.mended(&s.room, from, taken.used(), words.used())
+  return Splices.spliced(&s.room, from, 0, length(from), taken.used())
 }
 
-positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
+positional fn all_apart(mends: [Said.Edit], taken: [Splices.Splice]) -> bool {
   for e in mends {
     for t in taken {
       let is_apart = (e.end <= t.start or e.start >= t.end) and (e.start != t.start or e.end != t.end)

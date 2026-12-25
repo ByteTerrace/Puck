@@ -1,0 +1,54 @@
+/// Puts texts in the place of parts of another one.
+module Splices
+import Arenas
+import Lists
+import Supplies
+
+/// The bytes [start] to [end] of a text become [text].
+export struct Splice { start: u32 = 0 end: u32 = 0 text: [u8] = "" }
+
+/// The bytes [start] to [end] of [source] with all of [edits] that lie in them, which come in any order. What several
+/// put at the same place stands there in the order in which they are given. Of two that overlap only the one that
+/// begins first is made, and of two that begin at the same byte the shorter one.
+export positional fn spliced(room: &Supplies.Supply, source: [u8], start: u64, end: u64, edits: [Splice]) -> [u8] {
+  if length(edits) == 0 { return source[start..end] else "" }
+  let order = room.copy(edits)
+  room.sort(items = &order, less = (a, b) {
+    a.start < b.start or (a.start == b.start and a.end < b.end)
+  })
+  let made = stack(Lists.List(u8))
+  var at = start
+  for one in order {
+    if one.start < at { continue }
+    room.push_all(&made, source[at..one.start] else "")
+    room.push_all(&made, one.text)
+    at = one.end
+  }
+  room.push_all(&made, source[at..end] else "")
+  return made.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let two = stack([Splice(start = 4, end = 6, text = "E"), Splice(start = 1, end = 2, text = "BB")])
+  spliced(&room, "abcdefg", 0, 7, two) == "aBBcdEg"
+  spliced(&room, "abcdefg", 1, 6, two) == "BBcdE"
+  spliced(&room, "abcdefg", 2, 4, []) == "cd"
+  let beside = stack([
+    Splice(start = 1, end = 1, text = "y"),
+    Splice(start = 1, end = 1, text = "x"),
+    Splice(start = 1, end = 2)
+  ])
+  spliced(&room, "abc", 0, 3, beside) == "ayxc"
+  // The second begins in what the first takes, and the third behind that.
+  let over = stack([
+    Splice(start = 1, end = 4, text = "-"),
+    Splice(start = 3, end = 5, text = "lost"),
+    Splice(start = 4, end = 5, text = "+")
+  ])
+  spliced(&room, "abcdefg", 0, 7, over) == "a-+fg"
+  not room.short
+}

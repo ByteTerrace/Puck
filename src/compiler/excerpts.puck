@@ -5,6 +5,7 @@ import Arenas
 import Lists
 import Pages
 import Said
+import Splices
 import Supplies
 import Texts
 
@@ -178,21 +179,13 @@ export positional fn trust(mends: [Said.Edit]) -> Said.Trust {
   return if length(mends) == 0 then .placeholder else least_of
 }
 
-/// [source] once each of [mends] has put its text in the place of what is wrong. They must not overlap.
-export positional fn mended(room: &Supplies.Supply, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
-  let order = room.copy(mends)
-  room.sort(items = &order, less = (a, b) {
-    a.start < b.start or (a.start == b.start and a.end < b.end)
-  })
-  let made = stack(Lists.List(u8))
-  var at: u64 = 0
-  for one in order {
-    room.push_all(&made, source[at..max(one.start, at)] else "")
-    room.push_all(&made, text_of(words, one.text))
-    at = max(at, one.end)
+// [source] once each of [mends] has put its text in the place of what is wrong.
+positional fn mended(room: &Supplies.Supply, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
+  let all = stack(Lists.List(Splices.Splice))
+  for one in mends {
+    room.push(&all, Splices.Splice(start = one.start, end = one.end, text = text_of(words, one.text)))
   }
-  room.push_all(&made, source[at..] else "")
-  return made.used()
+  return Splices.spliced(&room, source, 0, length(source), all.used())
 }
 
 // Shows up to six lines as the edits leave them, or lists edits that lie further apart.
