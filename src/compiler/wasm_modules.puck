@@ -6,6 +6,7 @@
 /// functions. What a browser would refuse is refused here, and so is what this compiler never writes.
 module WasmModules
 import Edited
+import Graphs
 import Lists
 import Merged
 import ModuleHeads
@@ -315,18 +316,13 @@ positional fn read_code(
     own.stacks = true
   }
   // Whoever calls one that uses the stack hands its end on.
-  var again = true
-  while again bound greatest(u32) {
-    again = false
-    for one in w.edges.used() {
-      let is_on = (w.functions.get(one.to) else WasmReader.Function()).stacks
-      let from = &w.functions.used()[one.from] else { break }
-      if is_on and not from.stacks {
-        from.stacks = true
-        again = true
-      }
-    }
-  }
+  let callers = stack(Graphs.Graph)
+  let stacks: &[bool] = room.zeros(w.functions.count)
+  for k in 0..length(stacks) { stacks[k] = (w.functions.get(k) else WasmReader.Function()).stacks }
+  let is_told = callers.join(edges = w.edges.used(), count = w.functions.count, from = &room.from)
+      and callers.spread(marks = &stacks, from = &room.from)
+  if not is_told { room.mark_short() }
+  for k in 0..length(stacks) { if let own = &w.functions.used()[k] { own.stacks = stacks[k] } }
   if w.refusal != "" { return }
   for k in w.others..w.first_twin {
     w.read_function(&room, &c, &to, &m, k)
@@ -334,7 +330,7 @@ positional fn read_code(
   }
   // A twin can ask for one that stands before it.
   let made: &[bool] = room.zeros(w.functions.count)
-  again = true
+  var again = true
   while again bound greatest(u32) {
     again = false
     for k in w.first_twin..w.functions.count {

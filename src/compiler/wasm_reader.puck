@@ -13,6 +13,7 @@
 /// take, up to the end of that label ([Guard]).
 module WasmReader
 import Edited
+import Graphs
 import Kinds
 import Lists
 import Pir
@@ -73,8 +74,6 @@ export struct Frame {
 // A branch around the code that a way which leaves does not take.
 export struct Guard { step: u32 region: u32 other: u32 saved: Spans.Span exit: Exit }
 
-export struct Edge { from: u32 to: u32 }
-
 /// Why code that was read stops where the code that it was written of does not, or says something else.
 export enum Stop: u8 { unreachable = 0 unbalanced = 1 overflow = 2 unaligned = 3 }
 /// What is said of each.
@@ -94,7 +93,7 @@ export struct Work {
   has_split: bool
   named: u32           // The function whose address the code took last.
   elements: Lists.List(u32)
-  edges: Lists.List(Edge)
+  edges: Lists.List(Graphs.Edge)   // From each function that is called to who calls it.
   twins: [WasmHelps.Help]
   first_twin: u32
   need: u32            // The bytes of its constants and cells, and those of its stack.
@@ -1067,7 +1066,7 @@ export positional fn find_calls(w: &Work, room: &Supplies.Supply, of: u32) {
   let n = stack(WasmRules.Next)
   while b.rest != "" bound greatest(u32) {
     WasmRules.next(&b, &n)
-    if n.op == .call { room.push(&w.edges, Edge(from = of, to = clamp(n.number))) }
+    if n.op == .call { room.push(&w.edges, Graphs.Edge(from = clamp(n.number), to = of)) }
     if n.op == .call_indirect
         or (n.op == .call and n.number == 1 and w.has_split)
         or ((n.op == .global_get or n.op == .global_set) and n.number == WasmBytes.global_stack) {
