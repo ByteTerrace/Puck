@@ -8,6 +8,7 @@
 /// is raw because the table has addresses.
 raw module PageSide
 import Os
+import Pages
 import Surroundings
 
 foreign sysv "net" {
@@ -22,15 +23,15 @@ foreign sysv "net" {
 
 foreign sysv "page" { fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32 }
 
+fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
+
 /// Hands the functions of the page to [Surroundings].
 export fn begin() {
-  let all = stack([ptr; 4])
-  Os.memory_functions(to = &all)
   let at = Os.reserve(bytes = size(Surroundings.Table))
   if at == null { return }
   let t = &Surroundings.Table(at)
   t.is_page = true
-  for i in 0..4 { t.memory[i] = all[i] }
+  Surroundings.put(&t, .memory, address(memory))
   Surroundings.put(&t, .now, address(now))
   Surroundings.put(&t, .seconds, address(seconds))
   Surroundings.put(&t, .sleep, address(sleep))

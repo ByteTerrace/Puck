@@ -51,16 +51,15 @@ export enum Task: u32 {
   file_move = 35
   say = 36
   prompt = 37
+  memory = 38          /// Has a `Pages.System` take memory from the system, as `Os.open_memory` does.
 }
 
-const tasks: u32 = 38
+const tasks: u32 = 39
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
 export struct Table {
   is_page: bool                /// Whether it is a page of the web, where a request is a `fetch` and nothing connects.
-  is_linux: bool               /// How [Pages.System] takes [memory].
-  memory: [ptr; 4]             /// The functions of `Pages.windows` or `Pages.linux`.
   functions: [ptr; tasks]
 }
 
@@ -107,6 +106,7 @@ export enum Visit: u32 {
 
 foreign puck {
   fn tells() -> u64
+  fn hands(system: ptr)
   fn passes(milliseconds: u32)
   fn fills(to: ptr, count: u64) -> u32
   fn finds(name: ptr, to: ptr, room: u64) -> i64
@@ -177,13 +177,9 @@ export fn is_page() -> bool {
 export positional fn give_memory(to: &Pages.System) -> bool {
   let all = &table()
   if length(all) == 0 { return false }
-  let from = &all[0]
-  if from.is_linux {
-    to.linux(map = from.memory[0], protect = from.memory[1], advise = from.memory[2], unmap = from.memory[3])
-  } else {
-    to.windows(virtual_alloc = from.memory[0], virtual_free = from.memory[1])
-    to.flat = from.is_page
-  }
+  let f = all[0].functions[u32(Task.memory)]
+  if f == null { return false }
+  hands(at = f, system = address(to))
   let secret = stack([u8; 8])
   if not random(secret) { return false }
   to.secret = load(u64, secret)
