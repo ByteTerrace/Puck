@@ -457,7 +457,7 @@ positional fn rows_of(
     for fact in facts.used() {
       if plain(fact.name) != plain(function) { continue }
       let row = stack(Row)
-      let line = Excerpts.position(from.text, fact.start).line
+      let line = Texts.line_of(from.text, fact.start)
       row.name = m.room.joined([part.name, ".", fact.name, " at ", from.path, ":", m.room.decimal(line)])
       row.first.name = "its left side"
       row.second.name = "its right side"

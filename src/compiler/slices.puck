@@ -327,14 +327,6 @@ export positional fn outside(s: &Slice, text: [u8], is_peer: bool) -> u32 {
 
 // ---- Where things stand
 
-/// Where the lines of [text] begin.
-export positional fn lines_of(r: &Supplies.Supply, text: [u8]) -> [u32] {
-  let all = stack(Lists.List(u32))
-  r.push(&all, 0)
-  for k in 0..length(text) bound nowhere { if text[k] == '\n' { r.push(&all, wrap(u32(k + 1))) } }
-  return all.used()
-}
-
 /// The number of the line of [unit] in which the byte [at] stands, from 1 on.
 export positional fn line_at(unit: &Unit, at: u32) -> u32 {
   return wrap(u32(Views.partition_point(items = unit.lines, before = (it) { it <= at })))

@@ -2,7 +2,6 @@
 /// Nothing is written if anything but names would change.
 raw module Renaming
 import Alterations
-import Excerpts
 import Grammar
 import Lists
 import Paths
@@ -171,7 +170,7 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
     for i in node.first..max(node.first, node.end) {
       let one = tree.tokens.token(i)
       if one.kind != .Name { continue }
-      let place = Excerpts.position(source.text, one.start)
+      let place = Texts.position(source.text, one.start)
       if place.line == line and place.column == column {
         return Spot(page = k, at = one.start, word = tree.tokens.text(i))
       }

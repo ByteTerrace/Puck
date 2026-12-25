@@ -3,7 +3,6 @@
 raw module Refactors
 import Alterations
 import Checkout
-import Excerpts
 import Files
 import Grammar
 import Lists
@@ -66,7 +65,7 @@ export positional fn say(first: [u8], second: [u8], third: [u8]) {
 /// Where the byte [at] of the page [of] stands, as `path:line`.
 export positional fn line(w: &Work, of: u32, at: u32) -> [u8] {
   let from = w.table.sources.get(page(&w, of).source) else Symbols.Source()
-  return w.table.room.joined([from.path, ":", w.table.room.decimal(Excerpts.position(from.text, at).line)])
+  return w.table.room.joined([from.path, ":", w.table.room.decimal(Texts.line_of(from.text, at))])
 }
 
 /// Notes that the author should look at the byte [at] of the page [of], and why.

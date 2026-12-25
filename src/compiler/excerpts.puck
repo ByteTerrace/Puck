@@ -25,25 +25,6 @@ export struct Shown {
 /// Another place of the same message.
 export struct Also { path: [u8] = "" source: [u8] = "" start: u32 = 0 edits: [Said.Edit] words: [u8] = "" }
 
-/// A place in a text, from 1.
-export struct Position { line: u32 column: u32 }
-
-/// The line and the column of the byte [at].
-export positional fn position(source: [u8], at: u32) -> Position {
-  let above = source[0..at] else source
-  var line: u32 = 1
-  var column: u32 = 1
-  for c in above {
-    if c == '\n' {
-      sat(line += 1)
-      column = 1
-    } else if c & 0xC0 != 0x80 {
-      sat(column += if c >= 0xF0 then 2 else 1)
-    }
-  }
-  return Position(line = line, column = column)
-}
-
 // Where the line begins that has the byte `at`, and where it ends.
 struct Line { start: u64 end: u64 }
 
@@ -53,11 +34,7 @@ positional fn line_of(source: [u8], at: u64) -> Line {
     if source[start - 1] == '\n' { break }
     start -= 1
   }
-  var end = start
-  while end < length(source) bound greatest(u32) {
-    if source[end] == '\n' { break }
-    end += 1
-  }
+  var end = min(start + Texts.end_of_part(source[start..], '\n'), length(source))
   while end > start bound greatest(u32) {
     if source[end - 1] != '\r' { break }
     end -= 1
@@ -141,7 +118,7 @@ positional fn begin_of(count: u64, column: u64, length: u64) -> u64 {
 
 /// Writes the first line of the bytes [start]..[end] and marks them.
 export positional fn show_span(p: &Page, source: [u8], start: u32, end: u32) {
-  let at = position(source, start)
+  let at = Texts.position(source, start)
   let line = line_of(source, start)
   let text = source[line.start..line.end] else ""
   let count = units(text)
@@ -203,8 +180,8 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
     start = min(start, one.start)
     end = max(end, one.end)
   }
-  let first = position(source, start)
-  let last = position(source, end)
+  let first = Texts.position(source, start)
+  let last = Texts.position(source, end)
   let above = line_of(source, start)
   let below = line_of(source, end)
   let first_line = Texts.trimmed(source[above.start..above.end] else "")
@@ -216,12 +193,11 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
   }
   if u64(sat(last.line - first.line)) >= most_lines or is_removed {
     for one in mends {
-      let at = position(source, one.start)
+      let at = Texts.position(source, one.start)
       if one.text.length == 0 {
         p.write("\n    remove `")
         let gone = source[one.start..one.end] else ""
-        let n = first_position(for c in gone where c == '\n') else wrap(u32(length(gone)))
-        p.write(gone[0..n] else gone)
+        p.write(gone[0..Texts.end_of_part(gone, '\n')])
       } else {
         p.write("\n    write `")
         p.write(Texts.trimmed(text_of(words, one.text)))
@@ -242,8 +218,8 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
   let changed = units(source[above.start..start] else "")
   var is_first = true
   while shown < most_lines bound 4096 {
-    let n = u64(first_position(for c in rest where c == '\n') else wrap(u32(length(rest))))
-    let text = rest[0..n] else rest
+    let n = Texts.end_of_part(rest, '\n')
+    let text = rest[0..n]
     if Texts.trimmed(text) != "" {
       p.write_line_number(line)
       let count = units(text)
@@ -257,7 +233,7 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
   }
 }
 
-positional fn write_place(p: &Page, path: [u8], at: Position) {
+positional fn write_place(p: &Page, path: [u8], at: Texts.Position) {
   p.write(path)
   p.write(":")
   p.write_number(at.line)
@@ -268,7 +244,7 @@ positional fn write_place(p: &Page, path: [u8], at: Position) {
 /// Writes the message [of], and in [also] where it holds again.
 export positional fn show(p: &Page, of: &Shown, also: [Also]) {
   let said = of.said
-  write_place(&p, of.path, position(of.source, said.start))
+  write_place(&p, of.path, Texts.position(of.source, said.start))
   p.write(if of.remark then ": info " else ": error ")
   p.write(Said.name_of(said.code))
   p.write(": ")
@@ -278,7 +254,7 @@ export positional fn show(p: &Page, of: &Shown, also: [Also]) {
   let own = all[0..said.edits.length] else all
   for one in own {
     if one.trust != .place { continue }
-    let at = position(of.source, one.start)
+    let at = Texts.position(of.source, one.start)
     p.write("\n  ")
     p.write_number(at.line)
     p.write(":")
@@ -296,7 +272,7 @@ export positional fn show(p: &Page, of: &Shown, also: [Also]) {
     for k in 0..min(length(also), most_listed) {
       let one = also[k] else { break }
       if k > 0 { p.write(", ") }
-      let at = position(one.source, one.start)
+      let at = Texts.position(one.source, one.start)
       if one.path == of.path {
         p.write_number(at.line)
         p.write(":")

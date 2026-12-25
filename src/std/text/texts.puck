@@ -27,10 +27,12 @@ import Views
 /// stands at the end where [rest] is empty.
 export struct Cursor { rest: [u8] }
 
-// Where the first [byte] stands in [text], or its length if there is none. As a function with one way out it is compiled
-// to a search of 32 bytes at a time.
-positional fn end_of(text: [u8], byte: u8) -> u64 in 0..=length(text) {
-  return min(first_position(for c in text where c == byte) else length(text), length(text))
+/// Returns where the first part of [text] ends: the place of the first [delimiter], or the length of [text] if there is
+/// none. So the end of the line that goes on at `at` is `at + Texts.end_of_part(text[at..], '\n')`. To go through all
+/// parts, take [read_part].
+export positional fn end_of_part(text: [u8], delimiter: u8) -> u64 in 0..=length(text) {
+  // With one way out it is compiled to a search of 32 bytes at a time.
+  return min(first_position(for c in text where c == delimiter) else length(text), length(text))
 }
 
 /// Returns the text before the next [delimiter] and moves [r] past that, or returns `none` and leaves [r] where it is
@@ -38,7 +40,7 @@ positional fn end_of(text: [u8], byte: u8) -> u64 in 0..=length(text) {
 /// has no delimiter behind it, take [read_part].
 export fn read_until(r: &Cursor, delimiter: u8) -> [u8]? {
   let text = r.rest
-  let end = end_of(text, delimiter)
+  let end = end_of_part(text, delimiter)
   let part = text[0..end]
   r.rest = text[end + 1..] else { return none }
   return part
@@ -55,7 +57,7 @@ export fn read_until(r: &Cursor, delimiter: u8) -> [u8]? {
 /// matter: then ask [read_until], and take what is in [r.rest] in the end as the last field.
 export fn read_part(r: &Cursor, delimiter: u8) -> [u8] {
   let text = r.rest
-  let end = end_of(text, delimiter)
+  let end = end_of_part(text, delimiter)
   r.rest = text[min(end + 1, length(text))..]
   return text[0..end]
 }
@@ -155,7 +157,7 @@ export fn find(text: [u8], part: [u8]) -> u64? where result + length(part) <= le
   let first = part[0] else { return 0 }
   var at: u64 = 0
   while at <= last bound greatest(u32) {
-    let here = at + end_of(text[at..=last], first)
+    let here = at + end_of_part(text[at..=last], first)
     if here > last { return none }
     if text[here..here + length(part)] == part { return here }
     at = here + 1
@@ -285,6 +287,38 @@ property(n: u32 in 0..=80, m: u32 in 0..=80, capital: u32 in 0..80, at: u32 in 0
     y[i] = if i == at then lowercase(c = c) else small[i]
   }
   is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small[0..n], b = y[0..m])
+}
+
+// ---- Lines
+
+/// Returns the number of the line in which the byte [at] of [text] stands, from 1. An end of line (`\n`) stands in the
+/// line that it ends, and what lies past the end of [text] in its last line. This counts from the start of [text]: to
+/// ask for many places, take `Supplies.line_starts`.
+export positional fn line_of(text: [u8], at: u64) -> u32 in 1.. {
+  return sat(u32(count(for c in text[0..min(at, length(text))] where c == '\n')) + 1)
+}
+
+/// A place in a text as an editor names it: the numbers of the line and the column, both from 1.
+export struct Position { line: u32 column: u32 }
+
+/// Returns the line of [line_of] and the column of the byte [at] of [text]. A column is a unit of UTF-16, as editors
+/// and compilers count them. So a letter beyond that takes two, and a tab takes one: on a screen it can stand
+/// elsewhere.
+export positional fn position(text: [u8], at: u64) -> Position {
+  let above = text[0..min(at, length(text))]
+  var from = length(above)
+  while from > 0 and above[from - 1] != '\n' bound Views.most { from -= 1 }
+  var column: u32 = 1
+  for c in above[from..] { if not Utf8.is_tail(c) { sat(column += if c >= 0xF0 then 2 else 1) } }
+  return Position(line = line_of(above, length(above)), column = column)
+}
+
+example {
+  let text = "a\n\nbé😀d"
+  line_of(text, 0) == 1 and line_of(text, 1) == 1 and line_of(text, 2) == 2 and line_of(text, 3) == 3
+  line_of(text, 99) == 3 and line_of("", 0) == 1
+  position(text, 1) == Position(line = 1, column = 2) and position(text, 2) == Position(line = 2, column = 1)
+  position(text, 6) == Position(line = 3, column = 3) and position(text, 10) == Position(line = 3, column = 5)
 }
 
 // ---- Words in one text

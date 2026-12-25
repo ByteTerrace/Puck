@@ -8,6 +8,7 @@ import Mistakes
 import Planted
 import Sessions
 import Shell
+import Texts
 import Tried
 import Usage
 import Workspace
@@ -137,7 +138,7 @@ positional fn has_blocks(s: &Sessions.Session, at: u32) -> bool {
 }
 
 positional fn write_place(p: &Excerpts.Page, from: Sessions.Source, at: u32) {
-  let place = Excerpts.position(from.text, at)
+  let place = Texts.position(from.text, at)
   p.write(from.path)
   p.write(":")
   p.write_number(place.line)

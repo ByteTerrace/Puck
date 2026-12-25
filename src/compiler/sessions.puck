@@ -1315,10 +1315,7 @@ positional fn put_stop(s: &Session, at: u32, made: &Checker.Checked) {
   let c = &made.checking
   s.room.push_all(&s.stops, from.path)
   s.room.push(&s.stops, ':')
-  var row: u64 = 1
-  let above = from.text[0..made.at] else ""
-  for b in above { if b == '\n' { sat(row += 1) } }
-  s.room.push_number(&s.stops, row)
+  s.room.push_number(&s.stops, Texts.line_of(from.text, made.at))
   s.room.push_all(&s.stops, "  ")
   s.room.push_all(&s.stops, one.name)
   var name: [u8] = ""

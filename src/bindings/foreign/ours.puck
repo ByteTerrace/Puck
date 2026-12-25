@@ -1,7 +1,6 @@
 /// What one `.puck` file declares for calls of an operating system, read with the parser of the compiler. The module is
 /// raw because [Shell] is.
 raw module Ours
-import Excerpts
 import Grammar
 import Integers
 import Lists
@@ -98,7 +97,7 @@ positional fn declared(o: &Ours, node: u32) -> [u8] {
 
 positional fn line(o: &Ours, node: u32) -> u32 {
   let first = o.parsed.tree.node(node).first
-  return Excerpts.position(o.source, o.parsed.tree.tokens.token(first).start).line
+  return Texts.line_of(o.source, o.parsed.tree.tokens.token(first).start)
 }
 
 /// Reads the file [path] of the folder [home]. Returns `false` once it said why it cannot.
@@ -408,7 +407,7 @@ positional fn find(o: &Ours, front: [u8], marked: [u8], back: [u8], to: &Written
     let has_back = Texts.starts_with(text = rest[length(text)..] else "", front = back)
     if has_back and Models.number(text) != none {
       let place = o.places.used()[sat(at + length(front))] else 0
-      if text == marked or not is_found { to = Written(text = text, line = Excerpts.position(o.source, place).line) }
+      if text == marked or not is_found { to = Written(text = text, line = Texts.line_of(o.source, place)) }
       if text == marked { return true }
       is_found = true
     }
