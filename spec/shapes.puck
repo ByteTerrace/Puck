@@ -381,3 +381,74 @@ workload(n: u32 in 1..=3) {
   for k in 0..64 { at[k] = wrap(k * n) }
   unindexed(to = to, from = from, at = at)
 }
+
+// ---- Loads by an index that was loaded itself, and the same ones by an index that is counted.
+
+/// Four loads for each of 64 places, three of them by the index that the first one gives.
+export fn looked(from: [u64], at: [u32]) -> u64 where length(from) == 256 and length(at) == 64 {
+  var sum: u64 = 0
+  for k in 0..64 {
+    let i = u64(at[k]) & 127
+    sum = sum ^ from[i] ^ from[i + 1] ^ from[i + 17]
+  }
+  return sum
+}
+
+workload(n: u32 in 1..=3) {
+  let from = stack([u64; 256])
+  let at = stack([u32; 64])
+  for k in 0..64 { at[k] = wrap(k * n) }
+  looked(from = from, at = at)
+}
+
+/// The same four, none of which waits for another one.
+export fn counted(from: [u64], at: [u32], n: u32) -> u64 where length(from) == 256 and length(at) == 64 {
+  var sum: u64 = 0
+  for k in 0..64 {
+    let i = u64(wrap(k * n)) & 127
+    sum = sum ^ at[k] ^ from[i] ^ from[i + 1] ^ from[i + 17]
+  }
+  return sum
+}
+
+workload(n: u32 in 1..=3) { counted(from = stack([u64; 256]), at = stack([u32; 64]), n = n) }
+
+/// Those and two stores for each place, by the same index: six addresses.
+export fn accessed(to: &[u64], from: [u64], at: [u32], n: u32) where length(to) == 256
+    and length(from) == 256
+    and length(at) == 64 {
+  for k in 0..64 {
+    let i = u64(wrap(k * n)) & 127
+    to[i] = from[i] ^ at[k]
+    to[i + 40] = from[i + 1] ^ from[i + 17]
+  }
+}
+
+workload(n: u32 in 1..=3) {
+  accessed(to = stack([u64; 256]), from = stack([u64; 256]), at = stack([u32; 64]), n = n)
+}
+
+// ---- The end of a loop. Of one that takes a cycle a turn it costs some more, but work that waits hides that.
+
+/// 32 loops of [turns] turns, of a cycle each.
+export fn ended(first: u64, turns: u32 in 1..=64) -> u64 {
+  var x = first
+  for _ in 0..32 { for _ in 0..turns { x = (x << 1) | (x >> 63) } }
+  return x
+}
+
+workload by_2(first: u64, turns: u32 in 2..=2) { ended(first = first, turns = turns) }
+workload by_4(first: u64, turns: u32 in 4..=4) { ended(first = first, turns = turns) }
+workload by_8(first: u64, turns: u32 in 8..=8) { ended(first = first, turns = turns) }
+workload by_16(first: u64, turns: u32 in 16..=16) { ended(first = first, turns = turns) }
+workload by_32(first: u64, turns: u32 in 32..=32) { ended(first = first, turns = turns) }
+
+/// The same with three cycles a turn, of which all wait for those before.
+export fn ended_late(first: u64, turns: u32 in 1..=64) -> u64 {
+  var x = first
+  for _ in 0..32 { for _ in 0..turns { x = wrap(x * 0x9E3779B97F4A7C15) } }
+  return x
+}
+
+workload by_4(first: u64, turns: u32 in 4..=4) { ended_late(first = first, turns = turns) }
+workload by_16(first: u64, turns: u32 in 16..=16) { ended_late(first = first, turns = turns) }

@@ -711,7 +711,7 @@ export positional fn goes(m: &Machine, s: &State, at: u32) {
   let core = &m.core
   let jump: u32 = wrap(at + 1)
   let is_again = s.jumps > 0 and s.jumped[0] == jump
-  if not is_again and s.again >= many { leaves(&m, &s) }
+  if not is_again { leaves(&m, &s, s.again) }
   s.again = if is_again then sat(s.again + 1) else 1
   if s.pieces != 0 { line(&s) }
   s.arrives = max(wrap(s.arrives + max(s.lines, 1)), wrap(s.now - core.ahead))
@@ -721,19 +721,25 @@ export positional fn goes(m: &Machine, s: &State, at: u32) {
   held(&s, s.arrives, 0)
 }
 
-// So often a jump goes one way before it costs something that it goes the other one.
-const many: u32 = 3
+// So often a jump goes one way before it costs something that it goes the other one. Where another jump is taken out of
+// the middle of the loop, that begins earlier and costs a cycle less at first.
+const many: u32 = 5
+const few: u32 = 2
 
 /// The jump at the place [at] was not taken.
 export positional fn falls(m: &Machine, s: &State, at: u32) {
-  if s.jumps > 0 and s.jumped[0] == wrap(at + 1) and s.again >= many { leaves(&m, &s) }
+  if s.jumps == 0 or s.jumped[0] != wrap(at + 1) { return }
+  if s.again >= many { leaves(&m, &s, s.again) }
+  s.again = 0
 }
 
-/// A loop of more than a few turns ends. The processor first goes on with it, even where it knows how many turns there
-/// are, and the right code arrives later.
-export positional fn leaves(m: &Machine, s: &State) {
+/// A loop ends that went back [again] times. The processor first goes on with it, even where it knows how many turns
+/// there are, and the right code arrives later.
+export positional fn leaves(m: &Machine, s: &State, again: u32) {
+  if again < few { return }
   if s.pieces != 0 { line(&s) }
-  s.arrives = wrap(max(wrap(s.arrives + s.lines), wrap(s.now - m.core.ahead)) + m.core.leaves)
+  let more = if again < many then i64(sat(m.core.leaves - 1)) else i64(m.core.leaves)
+  s.arrives = wrap(max(wrap(s.arrives + s.lines), wrap(s.now - m.core.ahead)) + more)
   s.lines = 0
   s.again = 0
   held(&s, s.arrives, 0)
@@ -966,8 +972,9 @@ example {
       and each_piece(512, 0, 0) == 40
 }
 
-// The cycles that a loop takes of [turns] turns with two instructions and a jump back, run again and again.
-positional fn each_run(turns: u32 in 1..=64) -> u64 {
+// The cycles that a loop takes of [turns] turns with two instructions and a jump back, run again and again: with a jump
+// behind its end, or one out of its [middle].
+positional fn each_run(turns: u32 in 1..=64, middle: bool) -> u64 {
   let m = stack(Machine)
   let s = stack(State)
   begin(&s, 0, false)
@@ -984,19 +991,37 @@ positional fn each_run(turns: u32 in 1..=64) -> u64 {
         let price = Cores.timing(&m.core, &step) else { return 0 }
         run(&m, &s, &step, price)
       }
-      if turn + 1 < turns { goes(&m, &s, 8) } else { falls(&m, &s, 8) }
+      if turn + 1 < turns {
+        goes(&m, &s, 8)
+      } else if middle {
+        goes(&m, &s, 4)
+      } else {
+        falls(&m, &s, 8)
+        goes(&m, &s, 12)
+      }
     }
   }
   return sat(cycles(&s) - half) / 8
 }
 
 // Such loops around `add` and `cmp`, timed on a Steam Deck on 2026-12-25 with a loop of 8 runs around them: 3.8 cycles
-// for 2 turns, 11.5 to 12.5 for 8, 21.5 to 23.2 for 16 and 41.4 to 45.7 for 32.
+// for 2 turns, 11.5 to 12.5 for 8, 21.5 to 23.2 for 16 and 41.4 to 45.7 for 32. With 32 runs around them 4 turns took
+// 5.1 to 5.9 and 5 turns 5.7 to 6.7, so that nothing is lost there, and 6 turns 9.3 to 12.7.
 example {
-  each_run(2) >= 2 and each_run(2) <= 4
-  each_run(8) >= 11 and each_run(8) <= 14
-  each_run(16) >= 19 and each_run(16) <= 24
-  each_run(32) >= 35 and each_run(32) <= 46
+  each_run(2, false) >= 2 and each_run(2, false) <= 4
+  each_run(4, false) <= 6 and each_run(5, false) <= 7
+  each_run(6, false) >= 8 and each_run(6, false) <= 13
+  each_run(8, false) >= 11 and each_run(8, false) <= 14
+  each_run(16, false) >= 19 and each_run(16, false) <= 24
+  each_run(32, false) >= 35 and each_run(32, false) <= 46
+}
+
+// Such loops that a jump out of their middle ends, as one that looks for a byte: 3.2 cycles for 2 turns, 7.2 for 4 and
+// 10.3 for 6, each with another jump behind it.
+example {
+  each_run(2, true) <= 3
+  each_run(4, true) >= 6 and each_run(4, true) <= 7
+  each_run(6, true) >= 9 and each_run(6, true) <= 10
 }
 
 // Of two ways that join only one took its last jump again and again. What comes behind them does not leave a loop.
