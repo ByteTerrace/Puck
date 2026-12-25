@@ -401,7 +401,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     return none
   }
   if made.code.fault != .none {
-    told.write("the system gives no memory for the code")
+    say_fault(text, .none, &made, &told)
     return none
   }
   return l.keep(&m, name, &made, false, 0)
@@ -414,6 +414,33 @@ export positional fn tell_endless(l: &Linker, name: [u8], told: &Texts.Writer) {
   told.write(name)
   told.write("` the rules of the operators do not come to an end: ")
   Values.say_endless(&l.bench.code.endless, if l.said == "" then OperatorRules.table else l.said, &told)
+}
+
+// Says why no code was made of [name], and in numbers what whoever mends the compiler asks.
+positional fn say_fault(name: [u8], chosen: Selection.Fault, made: &Emitter.Made, told: &Texts.Writer) {
+  let fault = made.code.fault
+  told.write("room The machine code of `")
+  told.write(name)
+  told.write("` was not made: ")
+  told.write(
+    if chosen != .none then "no operations were chosen for it"
+        else if fault == .none or fault == .room then "the system gives no memory"
+        else if fault == .places then "its values find no registers"
+        else if fault == .frame then "its frame is too large"
+        else if fault == .instruction then "the processor has no such instruction"
+        else if fault == .temps then "an operation needs more registers than it asked for"
+        else if fault == .moves then "a copy finds no room in the frame"
+        else if fault == .ways then "its frame does not stand where an instruction needs it"
+        else if fault == .gone then "it reads or writes in a frame that was given back"
+        else "a table for the system tells of another frame than it has",
+  )
+  told.write(" (")
+  let numbers = stack([u32(chosen), u32(fault), u32(made.choice.fault), made.code.step])
+  for k in 0..4 {
+    if k > 0 { told.write(" ") }
+    told.write_number(numbers[k])
+  }
+  told.write(")")
 }
 
 // Whether the function [name] was made. Otherwise [told] gets why not.
@@ -436,16 +463,7 @@ positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
     told.write(name)
     told.write("` exceeds the x86-64 2147483647-byte limit")
   } else {
-    told.write("room The machine code of `")
-    told.write(name)
-    told.write("` was not made: ")
-    told.write_number(u32(chosen))
-    told.write(" ")
-    told.write_number(u32(code.fault))
-    told.write(" ")
-    told.write_number(u32(l.bench.made.choice.fault))
-    told.write(" ")
-    told.write_number(code.step)
+    say_fault(name, chosen, &l.bench.made, &told)
   }
   return false
 }

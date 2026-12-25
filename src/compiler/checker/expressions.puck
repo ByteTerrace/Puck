@@ -7142,11 +7142,7 @@ positional fn stepped(c: &Checking.Checking, all: Places.Seen, nth: Checking.Fou
     if plus == none and nth.gives == .value {
       // What has no name goes by the value that it is.
       c.learned.strides.truncate(count)
-      let own = Learned.term(&c.draft, nth.value)
-      if own.of != nowhere {
-        c.draft.code.room.push(&c.learned.strides, Learned.Stride(own.of | Learned.is_value, own.of, far))
-        plus = sat(own.plus * far)
-      }
+      plus = Places.by_value(&c, nth, all.of)
     }
   }
   return Places.step(&c, all.at, nth, all.of, from, plus)

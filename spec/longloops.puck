@@ -4,6 +4,7 @@
 /// goes on without blocks and the first of them, `long` some around the 1,003 that other compilers were compared at.
 module LongLoops
 import Chance
+import Lists
 import Views
 
 const few: u32 = 48
@@ -108,4 +109,65 @@ export fn copy_and_read(row: &[u32; 32], from: [u32], at: u32 in 16..32) -> u32 
 }
 workload(n: u32 in 1..=8, at: u32 in 16..32) {
   copy_and_read(row = stack([u32; 32]), from = stack([u32; 8])[0..n], at = at)
+}
+
+/// Takes numbers from the end of a list, whose count lies in memory behind a reference. As many as are asked for: where
+/// there are fewer, the rest are 0.
+export fn pop_some(from: &Lists.List(u32), most: u32) -> u64 {
+  var all: u64 = 0
+  for _ in 0..most { all = wrap(all + (from.pop() else 0)) }
+  return all
+}
+workload short(n: u32 in 1..=few) {
+  let list = stack(Lists.List(memory = stack([u32; few]), count = few))
+  pop_some(from = &list, most = n)
+}
+workload medium(n: u32 in 100..=300) {
+  let list = stack(Lists.List(memory = stack([u32; 300]), count = 300))
+  pop_some(from = &list, most = n)
+}
+workload long(n: u32 in 950..=many) {
+  let list = stack(Lists.List(memory = stack([u32; many]), count = many))
+  pop_some(from = &list, most = n)
+}
+
+/// The same for all that there are.
+export fn pop_all(from: &Lists.List(u32)) -> u64 {
+  var all: u64 = 0
+  while from.count > 0 bound many { all = wrap(all + (from.pop() else 0)) }
+  return all
+}
+workload short(n: u32 in 1..=few) {
+  let list = stack(Lists.List(memory = stack([u32; few]), count = n))
+  pop_all(from = &list)
+}
+workload medium(n: u32 in 100..=300) {
+  let list = stack(Lists.List(memory = stack([u32; 300]), count = n))
+  pop_all(from = &list)
+}
+workload long(n: u32 in 950..=many) {
+  let list = stack(Lists.List(memory = stack([u32; many]), count = n))
+  pop_all(from = &list)
+}
+
+/// The same by a loop that leaves where nothing is left.
+export fn pop_until_empty(from: &Lists.List(u32)) -> u64 {
+  var all: u64 = 0
+  while true bound many + 1 {
+    let one = from.pop() else { break }
+    all = wrap(all + one)
+  }
+  return all
+}
+workload short(n: u32 in 1..=few) {
+  let list = stack(Lists.List(memory = stack([u32; few]), count = n))
+  pop_until_empty(from = &list)
+}
+workload medium(n: u32 in 100..=300) {
+  let list = stack(Lists.List(memory = stack([u32; 300]), count = n))
+  pop_until_empty(from = &list)
+}
+workload long(n: u32 in 950..=many) {
+  let list = stack(Lists.List(memory = stack([u32; many]), count = n))
+  pop_until_empty(from = &list)
 }

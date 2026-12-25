@@ -125,10 +125,8 @@ export positional fn begin(
   p.write(&m.room.from)
   let _ = p.strings([r.name, Workspace.home(&m)])
   let _ = p.digest(b.own)
-  // What the worlds recorded stands on the pages too.
-  let records = stack(Lists.List([u8]))
-  Codes.record_texts(&m, &records)
-  for text in records.used() { let _ = p.long_text(text) }
+  // What the board says of the worlds stands on the pages too.
+  let _ = p.long_text(Codes.board_text(&m))
   let index = stack(Indexes.Index)
   let files = stack(Lists.List([u8]))
   let _ = p.word(wrap(u32(length(programs))))

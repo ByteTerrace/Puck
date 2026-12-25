@@ -1,0 +1,25 @@
+/// What is known of the first element of a block says nothing of the others. A query over a view whose length is known
+/// took each element for the first one, so that `positions` gave all bits here and `count` all 32.
+module FirstOfABlock
+
+fn all_like_first(block: [u8; 32]) -> u32 {
+  if block[0] != 'a' { return 0 }
+  return positions(for b in block where b == 'a')
+}
+
+fn count_like_first(block: [u8; 32]) -> u32 {
+  if block[0] != 'a' { return 0 }
+  return count(for b in block where b == 'a')
+}
+
+fn count_like_third(block: [u16; 8]) -> u32 {
+  if block[2] != 7 { return 0 }
+  return count(for b in block where b == 7)
+}
+
+const text: [u8; 32] = "aba4567890123456789012345678aa12"
+
+example {
+  all_like_first(block = text) == 5 | (3 << 28) and count_like_first(block = text) == 4
+  count_like_third(block = stack([1u16, 7, 7, 0, 0, 0, 0, 7])) == 3
+}
