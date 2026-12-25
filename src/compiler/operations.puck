@@ -124,6 +124,8 @@ export enum Vector: u8 {
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
 export const among: i32 = 256
+/// The same where it asks for zero: of the bits that its first two operands share.
+export const shared: i32 = 512
 
 /// What a [Vector.compare] asks, by the numbers of the processor. The last two ask it of a lane and zero.
 export enum Broad: u8 {

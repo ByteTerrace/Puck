@@ -1402,6 +1402,13 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
     compare {
       let is_among = o.number & Operations.among != 0
       w.n = o.number & 255
+      if o.number & Operations.shared != 0 {
+        let is_zero = w.n == u8(Operations.Broad.is_zero)
+        w.run(if is_among then (if is_zero then .broad_shares_none_among else .broad_shares_among)
+            else if is_zero then .broad_shares_none
+            else .broad_shares)
+        return
+      }
       if w.n == u8(Operations.Broad.is_zero) {
         w.run(if is_among then .broad_is_zero_among else .broad_is_zero)
       } else if w.n == u8(Operations.Broad.is_some) {

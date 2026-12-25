@@ -1501,7 +1501,7 @@ positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
         or how == .least
         or how == .greatest
     if how == .ones { return first }
-    if how == .subtract or how == .subtract_held or (how == .compare and o.number & 16 == 0) or how == .choose {
+    if how == .subtract or how == .subtract_held or (how == .compare and (o.number & 16 == 0 or o.number & Operations.shared != 0)) or how == .choose {
       return second
     }
     return if turns or how == .add_held then second | first | swapped else 0

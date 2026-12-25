@@ -337,10 +337,14 @@ export enum Form: u16 {
   broad_compare_among = 285
   broad_is_some_among = 286
   broad_is_zero_among = 287
+  broad_shares = 288
+  broad_shares_none = 289
+  broad_shares_among = 290
+  broad_shares_none_among = 291
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 288
+export const named: u32 = 292
 
 positional struct Named { form: Form text: [u8] }
 
@@ -715,7 +719,11 @@ const texts: [Named] = [
   (.first_lanes_few, "mov t 0xFFFFFFFF; bzhi.4 t t !a; mov d t"),
   (.broad_compare_among, "pcmpub+.64 d a b n {c}"),
   (.broad_is_some_among, "ptestmb+.64 d a a {b}"),
-  (.broad_is_zero_among, "ptestnmb+.64 d a a {b}")
+  (.broad_is_zero_among, "ptestnmb+.64 d a a {b}"),
+  (.broad_shares, "ptestmb+.64 d a b"),
+  (.broad_shares_none, "ptestnmb+.64 d a b"),
+  (.broad_shares_among, "ptestmb+.64 d a b {c}"),
+  (.broad_shares_none_among, "ptestnmb+.64 d a b {c}")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

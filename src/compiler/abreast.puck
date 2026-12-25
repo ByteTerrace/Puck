@@ -2332,25 +2332,15 @@ positional fn doing(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Doing {
 }
 
 // The turns from which on a loop with masks is faster than one turn after the other. By the prices of Zen 4 it takes
-// about as long as so many turns that are foreseen ([foreseen]), however few it has, and one that nobody foresees is
-// worth as many turns as [missed] says. Where no workload tells how often that is, it is two times in five, and never
-// where the turns are `known`.
-const foreseen: [[i64; 4]; 6] = [
-  [1, 1, 1, 1],
-  [5, 5, 5, 5],
-  [6, 6, 6, 6],
-  [10, 9, 8, 7],
-  [9, 8, 7, 4],
-  [14, 19, 15, 13],
-]
+// about as long as so many turns that are foreseen ([foreseen]), however few it has, and one end that nobody foresees is
+// worth as many turns as [missed] says. That is taken to happen two times in five, but never where the turns are
+// `known`. What a workload counted is for estimates, and no code goes by it.
+const foreseen: [[i64; 4]; 6] = [[1, 1, 1, 1], [5, 5, 5, 5], [6, 6, 6, 6], [10, 9, 8, 7], [9, 8, 7, 4], [14, 19, 15, 13]]
 const missed: [i64; 6] = [0, 16, 9, 10, 9, 16]
 positional fn masks_from(c: &Edited.Code, l: &Apart.Loop, b: &Block, known: bool) -> i64 in 1..=19 {
-  let step = c.step(l.at)
-  let does = u8(doing(&c, &l, &b))
-  let turns = foreseen[min(does, 5)][min(trailing(b.bytes), 3)]
-  // In hundredths.
-  let often: i64 = if known then 0 else if step.mean == 0 then 40 else i64(sat(step.wrong - 1)) * 100 / 65534
-  return clamp(turns - often * missed[min(does, 5)] / 100, 1, 19)
+  let does = min(u8(doing(&c, &l, &b)), 5)
+  let turns = foreseen[does][min(trailing(b.bytes), 3)]
+  return if known then turns else clamp(turns - missed[does] * 2 / 5, 1, 19)
 }
 
 // What goes from block to block: the turn from which on it goes on, for a loop that a turn may leave the bits of the

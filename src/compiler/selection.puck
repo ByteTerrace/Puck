@@ -1930,16 +1930,29 @@ positional fn compare_lanes(s: &Work, value: u32, step: Pir.Step, among: u32) {
   let is_zero = s.is_zeros(b) and (op == .equal or op == .unequal)
   let how: Operations.Broad = if not is_zero then compares_as(op) else if op == .equal then .is_zero else .is_some
   let uses = stack(Lists.List(Operations.Operand))
-  s.room.push(&uses, s.broad(a, own))
-  if not is_zero { s.room.push(&uses, s.broad(b, own)) }
+  let both = s.maker(a)
+  let shares = is_zero and both.op == .bits_and and s.note(a).unmade
+  if shares {
+    for k in 0..2 { s.room.push(&uses, s.broad(s.read_at(both, k), own)) }
+  } else {
+    s.room.push(&uses, s.broad(a, own))
+    if not is_zero { s.room.push(&uses, s.broad(b, own)) }
+  }
   if among != nowhere { s.room.push(&uses, s.one(among)) }
-  let more = if among == nowhere then 0 else Operations.among
+  let more = (if among == nowhere then 0 else Operations.among) | (if shares then Operations.shared else 0)
   s.give_broad(value, held(own), .compare, i32(u8(how)) | more, uses.used())
 }
 
-// Has the comparison that a mask is joined with go into that step, where nothing else reads it.
+// Has the comparison that a mask is joined with go into that step, where nothing else reads it, and the bits that two
+// vectors share into one that asks whether there are any.
 positional fn find_asked(s: &Work) {
   for step in s.b.steps {
+    let first = s.read_at(step, 0)
+    let is_one = s.type_of(first).is_broad() and s.maker(first).op == .bits_and and s.note(first).uses == 1
+    if is_one and (step.op == .equal or step.op == .unequal) and s.is_zeros(s.read_at(step, 1)) {
+      if let note = &s.notes[first] { note.unmade = true }
+      continue
+    }
     if step.op != .bits_and or not s.type_of(result(step)).is_mask() { continue }
     for k in 0..2 {
       let asked = s.read_at(step, 1 - k)

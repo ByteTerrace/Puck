@@ -223,9 +223,18 @@ example {
 }
 
 // A word in a line, behind some places where it only begins.
-workload(at: u32 in 0..90) {
+workload usual(at: u32 in 0..90) {
   let text = stack([u8; 100])
   for i in 0..100 { text[i] = if i % 6 == 5 then ' ' else 'a' }
+  text[at + 1] = 't'
+  text[at] = ' '
+  find(text = text, part = " t")
+}
+
+// A word at the end of a page.
+workload long(at: u32 in 2000..2040) {
+  let text = stack([u8; 2048])
+  for i in 0..2048 { text[i] = if i % 6 == 5 then ' ' else 'a' }
   text[at + 1] = 't'
   text[at] = ' '
   find(text = text, part = " t")
