@@ -44,7 +44,7 @@ to all modules in it. From the lowest:
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
 ([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/page/node.puck). The page gives a
-launcher at most 256 MiB and a compiler at most 4 GiB. A world of the checkout plays in 160 MiB, of which 96 MiB are the
+launcher at most 256 MiB and a compiler at most 2 GiB, and the program says so when it needs more. A world of the checkout plays in 160 MiB, of which 96 MiB are the
 pools, and the compiler takes 128 MiB to build it.
 
 `puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
@@ -150,8 +150,8 @@ each pass where a browser has none. The canvas shows sRGB. Depth is `depth32floa
 ## 7. Input
 
 An event is `{ u32 kind, u32 code, u32 device, i32 value }` with the numbers of
-[`Devices.Event`](../src/node/devices.puck). The page has the keyboard as device 1, touch and mouse as 2, and the
-gamepads of the browser from 100 on, which have to be `standard`. The buttons are those of a gamepad on Linux.
+[`Devices.Event`](../src/node/devices.puck). The page has the keyboard and touch or the mouse as device 1, for they are
+of one player, and the gamepads of the browser from 100 on, which have to be `standard`. The buttons are those of a gamepad on Linux.
 
 - The arrows and WASD are the stick. The space bar, Enter, E, Q, Shift left and right, Z, C, Backspace and Escape are the
   buttons south, east, north, west, the bumpers and triggers, select and start.

@@ -26,7 +26,7 @@ export class Files {
   // Notes that [path] has changed, for all of [listeners]: each gets a list of paths with their bytes, or null for one that is gone.
   note(path) {
     if (!this.listeners.length) return;
-    if (!this.changed.size) queueMicrotask(() => setTimeout(() => this.tell()));
+    if (!this.changed.size) queueMicrotask(() => (this.hurries ? this.tell() : setTimeout(() => this.tell())));
     this.changed.add(path);
   }
   tell() { const all = [...this.changed].map(path => [path, this.get(path)?.slice() ?? null]); this.changed.clear(); if (all.length) for (const one of this.listeners) one(all); }
@@ -76,13 +76,13 @@ export const isolated = globalThis.crossOriginIsolated === true && typeof Shared
 
 // ---- Programs
 
-// A program in memory of its own. [more] can have `say(kind, text)`, `run(path, words)`, `variables`, `imports`, and
-// `shared` for one whose helpers work beside it.
+// A program in memory of its own, of at most `most` pages of 64 KiB, else 2 GiB. [more] can have `say(kind, text)`,
+// `run(path, words)`, `variables`, `imports`, and `shared` for one whose helpers work beside it.
 export class Program {
   constructor(files, args, more = {}) {
     this.files = files; this.args = args; this.more = more; this.names = [];
     this.shared = more.shared ?? false;
-    this.memory = more.memory ?? new WebAssembly.Memory({ address: 'i64', initial: 1n, maximum: this.shared ? 65536n : 262144n, shared: this.shared });
+    this.memory = more.memory ?? new WebAssembly.Memory({ address: 'i64', initial: 1n, maximum: BigInt(more.most ?? 32768), shared: this.shared });
     this.table = new WebAssembly.Table({ element: 'anyfunc', address: 'i64', initial: 1n });
     this.stack = new WebAssembly.Global({ value: 'i64', mutable: true }, 0n);
     this.text = new TextDecoder(); this.bytes = new TextEncoder();

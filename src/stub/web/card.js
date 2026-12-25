@@ -14,7 +14,7 @@ export class Card {
     card.canvas = canvas; card.say = say; card.programs = [null, null]; card.frames = 0;
     const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
     card.device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } });
-    card.device.lost.then(info => { card.lost = info.reason !== 'destroyed'; if (card.lost) { say(2, `the card is lost: ${info.message}\n`); card.wanted?.(0); } });
+    card.device.lost.then(info => { card.lost = info.reason !== 'destroyed'; if (card.lost) { card.wanted?.(0); card.gone?.(); } });
     card.device.addEventListener('uncapturederror', event => say(2, event.error.message + '\n'));
     // What each pass reads goes along with the call, or where a browser cannot do that it lies in a buffer, 256 bytes for each.
     card.immediate = navigator.gpu.wgslLanguageFeatures?.has('immediate_address_space') === true && typeof GPURenderPassEncoder.prototype.setImmediates === 'function';

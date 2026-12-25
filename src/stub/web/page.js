@@ -42,6 +42,7 @@ class Kept {
     if (!this.mine) return;
     const change = this.base.transaction('files', 'readwrite', { durability: 'relaxed' }), files = change.objectStore('files');
     for (const [path, bytes] of all) if (bytes) files.put(bytes, path); else files.delete(path);
+    change.commit?.();
     change.onabort = () => say(2, `The browser kept no save: ${change.error?.message}\n`);
   }
   clear(front) { if (this.mine) this.base.transaction('files', 'readwrite').objectStore('files').delete(IDBKeyRange.bound(front, front + '\uffff')); }
@@ -78,11 +79,14 @@ class Device {
 // Keys: the stick, and buttons by their bits in `Gamepads.Gamepad`.
 const sticks = { ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0], ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1] };
 const buttons = { Space: 0, Enter: 1, KeyE: 3, KeyQ: 4, ShiftLeft: 6, ShiftRight: 7, KeyZ: 8, KeyC: 9, Backspace: 10, Escape: 11 };
-const keyboard = new Device(1), touch = new Device(2), pads = new Map(), held = new Set();
+// The keys and a finger are one device, as they are of one player.
+const hands = new Device(1), pads = new Map(), held = new Set();
+const parts = { keys: [0, 0, 0], touch: [0, 0, 0] };
+const hand = (part, x, y, bits) => { parts[part] = [x, y, bits]; const { keys, touch } = parts; hands.set(keys[0] + touch[0], keys[1] + touch[1], keys[2] | touch[2]); };
 const typed = () => {
   let x = 0, y = 0, bits = 0;
   for (const code of held) { x += sticks[code]?.[0] ?? 0; y += sticks[code]?.[1] ?? 0; if (code in buttons) bits |= 1 << buttons[code]; }
-  keyboard.set(x, y, bits);
+  hand('keys', x, y, bits);
 };
 const press = (event, down) => {
   if (/^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(event.target.tagName) || event.ctrlKey || event.metaKey || event.altKey || !(event.code in sticks || event.code in buttons)) return;
@@ -98,7 +102,7 @@ addEventListener('blur', () => { held.clear(); typed(); });
 const fingers = new Map();
 const touched = extra => {
   const [first] = fingers.values(), reach = Math.max(40, Math.min(canvas.clientWidth, canvas.clientHeight) / 8);
-  touch.set(first ? (first.x - first.from[0]) / reach : 0, first ? (first.y - first.from[1]) / reach : 0, (fingers.size > 1 ? 2 : 0) | (extra ?? 0));
+  hand('touch', first ? (first.x - first.from[0]) / reach : 0, first ? (first.y - first.from[1]) / reach : 0, (fingers.size > 1 ? 2 : 0) | (extra ?? 0));
 };
 canvas.addEventListener('pointerdown', event => { canvas.focus(); canvas.setPointerCapture(event.pointerId); fingers.set(event.pointerId, { from: [event.clientX, event.clientY], x: event.clientX, y: event.clientY, time: performance.now() }); touched(); });
 canvas.addEventListener('pointermove', event => { const one = fingers.get(event.pointerId); if (one) { one.x = event.clientX; one.y = event.clientY; touched(); } });
@@ -154,6 +158,7 @@ class Player {
   async start(words) {
     const { card } = this;
     const program = this.program = new Program(this.files, ['puck', ...words], {
+      most: 4096,
       shared: isolated && !asks.has('alone'), low: asks.has('low'), say, events: card === null ? undefined : events, imports: { gpu: card ? card.calls(() => program) : { ...Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0])), begin: () => 2 } }, stopping: () => card?.release(),
     });
     this.ended = program.run(await launcher_bytes()).catch(error => { say(2, `${error.stack ?? error}\n`); return 1; });
@@ -180,12 +185,19 @@ async function start() {
   const [plays, version] = (await Promise.all([load('plays'), load('version')])).map(decode);
   const worlds = new Map(plays.trim().split('\n').map(line => line.split(' ')));
   if (only) document.body.classList.add('only');
-  try { card = await Card.open(canvas, say); } catch (error) { say(2, `${error.message}. The worlds go on without a picture.\n`); }
-  globalThis.puck = { get player() { return player; }, card, tell, Device, kept, isolated };
+  const open_card = async () => {
+    card = await Card.open(canvas, say);
+    // Another program can make the card reset. The world has saved by then, and goes on from there.
+    card.gone = async () => { say(1, 'The card is lost. The world begins again from its save.\n'); await player?.stop(); try { await open_card(); } catch (error) { say(2, `${error.message}\n`); } await play(folder); };
+  };
+  try { await open_card(); } catch (error) { say(2, `${error.message}. The worlds go on without a picture.\n`); }
+  globalThis.puck = { get player() { return player; }, get card() { return card; }, tell, Device, kept, isolated };
   const step = () => { poll(); requestAnimationFrame(step); };
   requestAnimationFrame(step);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { tell(7, 3, 0, 1); player?.files.tell(); } });
-  addEventListener('pagehide', () => player?.files.tell());
+  // A page that is left has only what waits already: the world saves on hearing it, and each file goes to the browser at once.
+  const leave = () => { if (player) { player.files.hurries = true; tell(7, 3, 0, 1); player.files.tell(); } };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); else if (player) player.files.hurries = false; });
+  addEventListener('pagehide', leave);
 
   // What an older release kept of its work says nothing to this one. The saves stay.
   const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array());
