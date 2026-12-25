@@ -903,7 +903,8 @@ const largest: u32 = {
   `Views.equal` from std even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
-  can differ in length across rows.
+  can differ in length across rows. Such a list can be [another
+  constant](../cases/rows-of-each-number.puck), as in `const all: [[i8]; 2] = [a, b]`.
 - Constants can call local simulation functions and imports with
   [traveling bodies](plan.md#1-products-and-their-keys), passing tables as
   views or blocks. The [limit](../src/compiler/checker/workings.puck) is 4,194,304 steps per call.

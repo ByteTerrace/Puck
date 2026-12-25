@@ -386,7 +386,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let table = table(&c, node)
     if table != 0 {
       let is_asked = c.row(want.type).is.form == .view
-      let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
+      let is_view = if c.function == nowhere then is_asked and Tables.is_held(&c, table) else is_asked or want.type == 0
       if is_view and not Tables.is_shown(&c, table) { return TellTypes.no_view_of_table(&c, node) }
       return if is_view then Tables.shown(&c, table) else TellTypes.table_value(&c, node)
     }
