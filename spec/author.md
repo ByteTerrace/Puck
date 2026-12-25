@@ -39,7 +39,7 @@ tick {
 example {
   let ferry = stack(State)
   for i in 0..8 {
-    tick(own = &ferry, helm = Gamepads.Gamepad(left_stick = (1, 0), buttons = 0))
+    tick(own = &ferry, helm = Gamepads.Gamepad(left_stick = (1, 0)))
   }
   ferry.x == 0.75
 }

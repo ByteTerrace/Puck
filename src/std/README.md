@@ -69,6 +69,10 @@ Which of two neighbours to take:
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.
+- For what players do, take the seat that says it best: a [pad](hands/gamepads.puck) whatever somebody holds,
+  [everything at hand](hands/desks.puck), the [commands](hands/bindings.puck) of a world by a table that can change, or
+  [text](hands/typings.puck). [Glyphs](hands/glyphs.puck) names and draws a control as the maker of the device does, and
+  [Feels](hands/feels.puck) says what the device does. A program with a window of its own reads [Devices](hands/devices.puck).
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
   changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
 - [Sorts](collections/sorts.puck) for a stable order. `sort` takes a rule and room for as many elements again. If the

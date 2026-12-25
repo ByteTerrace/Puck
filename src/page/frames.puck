@@ -9,6 +9,8 @@ raw module Frames
 import Devices
 import FramePrograms
 import Hands
+import Wishes
+import Typings
 import Integers
 import Os
 import PresentSlots
@@ -33,14 +35,20 @@ foreign c {
   // Waits until the display wants the next frame, and says when that is and how large: 0 once the card is lost.
   fn next(to: ptr) -> u32
   fn draw(frame: ptr)
-  // Says which keys the page is to take from the browser: their names, each with a blank behind it. [wishes] is what the
-  // world wants of the player ([Stages.Stage.wishes]).
+  // Says which keys the page is to take from the browser: their names and places, each with a blank behind it. [wishes]
+  // is what the world wants of the player ([Wishes.Wishes.some]).
   fn use_keys(names: ptr, count: u64, wishes: u32)
+  // Says where somebody writes, in 1/65,535 of the picture: x and the height in the lower halves, y in the upper one.
+  fn write_at(place: u32, height: u32)
+  // Has the motors of a pad go: the large and the small one, and those of its triggers, a byte for each.
+  fn feel(pad: u32, motors: u32)
   // Writes up to [most] things that the player did, each a [Hands.Heard], and returns how many. After them the page
   // adds one to [bell] and wakes it as soon as there are more.
   fn take_events(to: ptr, most: u32, bell: ptr) -> u32
 }
-struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr use_keys: ptr }
+struct Page {
+  program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr use_keys: ptr write_at: ptr feel: ptr
+}
 
 const report_every: u64 = 300
 // The most that is taken of what the player did at once.
@@ -76,6 +84,8 @@ struct Area {
   lost: bool
   page: Page
   hands: Hands.Hands
+  wishes: u32          // What the world in front wanted last, and where somebody wrote then.
+  writing: Typings.Writing
   scene: Scenes.Scene
   asks: u32            // Wakes the swapchain thread.
   programs: [Prepared; 2]
@@ -102,9 +112,9 @@ positional fn shown_at(a: &Area) -> ptr { return address(a) + size(Area) }
 
 // The page goes over these by their places.
 example {
-  size(Command) == 40 and size(Frame) == 56 and size(Hands.Heard) == 32
+  size(Command) == 40 and size(Frame) == 56 and size(Hands.Heard) == 40
   let heard = stack(Hands.Heard)
-  address(heard.x) == address(heard) + 16 and address(heard.buttons) == address(heard) + 28
+  address(heard.x) == address(heard) + 16 and address(heard.device) == address(heard) + 36
   let one = stack(Command)
   let all = stack(Frame)
   address(one.pushed) == address(one) + 16
@@ -125,6 +135,8 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
     draw = find(at = all, name = "draw"),
     take_events = find(at = all, name = "take_events"),
     use_keys = find(at = all, name = "use_keys"),
+    write_at = find(at = all, name = "write_at"),
+    feel = find(at = all, name = "feel"),
   )
   tell_keys(&a, 0)
   let has = begin(at = find(at = all, name = "begin"))
@@ -224,23 +236,36 @@ positional fn tell_keys(a: &Area, wishes: u32) {
   use_keys(at = a.page.use_keys, names = address(names.to), count = names.used, wishes = wishes)
 }
 
-/// Puts what the player did into [ring], and waits for more. [wishes] is what the world in front wants of the player.
-/// Returns `true` if there was something.
-export fn platform(host: Host, a: &Area, ring: ptr, wishes: u32) -> bool {
+/// Puts what the player did into the ring at [ring], and waits for more. The [Wishes.Wishes] at [wishes] are those of
+/// the world in front. Returns `true` if there was something.
+export fn platform(host: Host, a: &Area, ring: ptr, wishes: ptr) -> bool {
   let rung = atomic_add(u32, address(a.bell), 0)
   let to = &Devices.Ring(ring)
-  if a.hands.wishes != wishes {
-    a.hands.wish(wishes, &to, wrap(u32(host.now_ns() / 1000000)))
-    tell_keys(&a, wishes)
+  let wanted = &Wishes.Wishes(wishes)
+  let some = Wishes.wished(&wanted)
+  if a.wishes != some {
+    a.wishes = some
+    tell_keys(&a, some)
+  }
+  let writing = wanted.writing
+  if some & Wishes.text != 0 and writing != a.writing {
+    a.writing = writing
+    write_at(at = a.page.write_at, place = (u32(writing.y) << 16) | writing.x, height = writing.height)
   }
   let all = stack([Hands.Heard; most_heard])
-  let some = take_events(at = a.page.take_events, to = address(all), most = most_heard, bell = address(a.bell))
-  let count = min(some, most_heard)
-  for k in 0..count { a.hands.hear(all[k], &to) }
-  let left = a.hands.rest(time = wrap(u32(host.now_ns() / 1000000)), ring = &to)
+  let heard = take_events(at = a.page.take_events, to = address(all), most = most_heard, bell = address(a.bell))
+  let count = min(heard, most_heard)
+  let now = host.now_ns()
+  for k in 0..count { a.hands.hear(all[k], &to, to.time_at(now)) }
+  for k in 0u32..Hands.pads_most {
+    if not a.hands.next_feel(k, &wanted, now) { continue }
+    let it = a.hands.feels[k]
+    let motors = it.low | (u32(it.high) << 8) | (u32(it.left) << 16) | (u32(it.right) << 24)
+    feel(at = a.page.feel, pad = k, motors = motors)
+  }
   if count < most_heard {
-    let time = if left != 0 then u64(left) * 1000000 else 50000000      // What the world wishes can change with a tick.
-    let _ = host.wait(word = address(a.bell), expected = rung, timeout = time)
+    // What the world wishes can change with a tick.
+    let _ = host.wait(word = address(a.bell), expected = rung, timeout = 20000000)
   }
   return count != 0
 }

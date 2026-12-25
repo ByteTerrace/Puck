@@ -1,0 +1,575 @@
+/// The word and the picture for a control on the device that the player holds: what is the cross of a DualSense is A on
+/// an Xbox pad and B on a Switch.
+///
+///     let word = Glyphs.word(control = Controls.button(.south), family = held)       // "Cross"
+///     look = Glyphs.look(control = Controls.button(.south), family = held)           // for a pass, which calls [ink]
+///
+/// A world keeps in its state which device that is ([Desks.Desk.took], `Bindings.Given.took`), as everything it draws.
+module Glyphs
+import Controls
+import Desks
+import PadFamilies
+import Utf8
+
+// ---- Words
+
+// What the makers call the buttons, in the order of [Gamepads.Buttons].
+const of_xbox: [[u8]; 32] = [
+  "A",
+  "B",
+  "Share",
+  "Y",
+  "X",
+  "",
+  "LB",
+  "RB",
+  "LT",
+  "RT",
+  "View",
+  "Menu",
+  "Xbox",
+  "LS",
+  "RS",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "P3",
+  "P1",
+  "P4",
+  "P2",
+  "",
+  "",
+  "Touchpad",
+  "Left touchpad",
+  "Left stick",
+  "Right stick",
+  "Left grip",
+  "Right grip",
+]
+const of_dualsense: [[u8]; 32] = [
+  "Cross",
+  "Circle",
+  "Share",
+  "Triangle",
+  "Square",
+  "Mute",
+  "L1",
+  "R1",
+  "L2",
+  "R2",
+  "Create",
+  "Options",
+  "PS",
+  "L3",
+  "R3",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "LB",
+  "RB",
+  "LB",
+  "RB",
+  "Left Fn",
+  "Right Fn",
+  "Touchpad",
+  "",
+  "",
+  "",
+  "",
+  "",
+]
+const of_switch: [[u8]; 32] = [
+  "B",
+  "A",
+  "Capture",
+  "X",
+  "Y",
+  "",
+  "L",
+  "R",
+  "ZL",
+  "ZR",
+  "Minus",
+  "Plus",
+  "Home",
+  "Left stick",
+  "Right stick",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "GL",
+  "GR",
+  "GL",
+  "GR",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+]
+const of_deck: [[u8]; 32] = [
+  "A",
+  "B",
+  "Share",
+  "Y",
+  "X",
+  "",
+  "L1",
+  "R1",
+  "L2",
+  "R2",
+  "View",
+  "Menu",
+  "Steam",
+  "L3",
+  "R3",
+  "Quick Access",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "L4",
+  "R4",
+  "L5",
+  "R5",
+  "",
+  "",
+  "Right trackpad",
+  "Left trackpad",
+  "Left stick",
+  "Right stick",
+  "Left grip",
+  "Right grip",
+]
+const of_steam: [[u8]; 32] = [
+  "A",
+  "B",
+  "",
+  "Y",
+  "X",
+  "",
+  "LB",
+  "RB",
+  "LT",
+  "RT",
+  "Back",
+  "Forward",
+  "Steam",
+  "Stick",
+  "Right trackpad",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "Left grip",
+  "Right grip",
+  "Left grip",
+  "Right grip",
+  "",
+  "",
+  "Right trackpad",
+  "Left trackpad",
+  "",
+  "",
+  "",
+  "",
+]
+
+/// The word that the maker of [family] has for a control. A key and a part of the mouse have the same word everywhere,
+/// and what a key writes is told by [key_word].
+export fn word(control: u32, family: PadFamilies.Family) -> [u8] {
+  if control >= Controls.first_button and control < Controls.first_button + 32 {
+    let nth = control - Controls.first_button
+    return match family {
+      dualsense { of_dualsense[nth] }
+      switch_pro { of_switch[nth] }
+      deck, triton { of_deck[nth] }
+      steam { of_steam[nth] }
+      else { of_xbox[nth] }
+    }
+  }
+  match control {
+    Controls.left_trigger { return word_of_trigger(right = false, family = family) }
+    Controls.right_trigger { return word_of_trigger(right = true, family = family) }
+    else { }
+  }
+  return first(for it in others where it.number == control { it.word }) else Controls.name(control)
+}
+
+fn word_of_trigger(right: bool, family: PadFamilies.Family) -> [u8] {
+  let nth: u32 = if right then 9 else 8
+  return match family {
+    dualsense { of_dualsense[nth] }
+    switch_pro { of_switch[nth] }
+    deck, triton { of_deck[nth] }
+    else { of_xbox[nth] }
+  }
+}
+
+positional struct Other { number: u16 word: [u8] }
+const others: [Other] = [
+  (Controls.left_stick, "Left stick"), (Controls.right_stick, "Right stick"), (Controls.mouse, "Mouse"),
+  (Controls.turning, "Gyro"), (Controls.right_pad, "Touchpad"), (Controls.left_pad, "Left touchpad"),
+  (Controls.first_click, "Left button"), (Controls.first_click + 1, "Right button"),
+  (Controls.first_click + 2, "Middle button"), (Controls.wheel_up, "Wheel up"), (Controls.wheel_down, "Wheel down"),
+  (Controls.pen, "Pen"), (1, "Esc"), (14, "Backspace"), (15, "Tab"), (28, "Enter"), (29, "Ctrl"), (42, "Shift"),
+  (54, "Shift"), (56, "Alt"), (57, "Space"), (58, "Caps Lock"), (97, "Ctrl"), (100, "Alt Gr"), (102, "Home"),
+  (103, "Up"), (104, "Page Up"), (105, "Left"), (106, "Right"), (107, "End"), (108, "Down"), (109, "Page Down"),
+  (110, "Ins"), (111, "Del"), (125, "Super"), (126, "Super")
+]
+
+/// What the keys write on the layout that the player has, by their places. It is a part of the state of a world, and
+/// the node tells one key in each tick ([Desks.Desk.letter]) until all are known, and again when the layout changes.
+export struct Letters { of: [u32; 128] }
+
+/// A letter as a tick has it.
+export fn told(place: u32 in 0..128, scalar: u32 in 0..Utf8.scalar_end) -> u32 { return (place << 24) | scalar }
+
+/// Takes what a tick told.
+export fn learn(letters: &Letters, letter: u32) {
+  if letter != 0 { letters.of[(letter >> 24) & 127] = letter & 0xFFFFFF }
+}
+
+/// Writes to [room] the word for the key at [place]: the letter that the layout writes there, as a capital if it is one
+/// of `a` to `z`, or else [word].
+export fn key_word(letters: &Letters, place: u32 in 0..256, room: &[u8; 4]) -> [u8] {
+  let scalar = if place < 128 then letters.of[place] else 0
+  if scalar <= ' ' or scalar >= Utf8.scalar_end { return word(control = place, family = .keys) }
+  let shown = if scalar >= 'a' and scalar <= 'z' then scalar - 32 else scalar
+  let one = Utf8.encode(scalar = shown)
+  for i in 0..4 { room[i] = u8((one.bytes >> (i * 8)) & 0xFF) }
+  return room[0..one.length]
+}
+
+example {
+  let letters = stack(Letters)
+  let room = stack([u8; 4])
+  word(control = Controls.button(.south), family = .dualsense) == "Cross"
+  word(control = Controls.button(.south), family = .switch_pro) == "B"
+  word(control = Controls.right_trigger, family = .deck) == "R2"
+  word(control = 57, family = .keys) == "Space"
+  letters.key_word(place = 16, room = &room) == "q"
+  letters.learn(told(place = 16, scalar = 'a'))
+  letters.key_word(place = 16, room = &room) == "A"
+  letters.learn(told(place = 40, scalar = 0xE4))
+  letters.key_word(place = 40, room = &room) == "\u{E4}"
+}
+
+// ---- Pictures
+
+/// The shape of a control.
+export enum Shape: u8 {
+  none = 0
+  disc = 1       /// One of the four buttons on the right.
+  shoulder = 2
+  trigger = 3
+  stick = 4      /// The stick is pushed, and the sign says where.
+  press = 5      /// It is pressed in.
+  cross = 6      /// The cross, whose arm the sign names.
+  pill = 7       /// A small button.
+  paddle = 8
+  key = 9
+  mouse = 10
+  plate = 11     /// A touchpad, or the screen.
+}
+
+/// A picture, in numbers that a state can hold and a pass can read.
+export struct Look {
+  shape: Shape = .none
+  /// Up to four signs, the first one lowest: a letter as ASCII has it, or one of the signs below 32.
+  sign: u32 = 0
+  color: u32 = 0       /// Of the sign, 0xRRGGBB, as on the device.
+  points: u32x4 = u32x4(0)     /// The points of the signs, for [ink].
+}
+
+// Signs that no letter is, as [font] has them from its beginning on.
+const cross: u32 = 1
+const circle: u32 = 2
+const square: u32 = 3
+const triangle: u32 = 4
+const to_left: u32 = 5
+const to_right: u32 = 6
+const to_up: u32 = 7
+const to_down: u32 = 8
+const dots: u32 = 9
+const lines: u32 = 10
+const panes: u32 = 11
+const house: u32 = 12
+const turn: u32 = 13
+
+const plain: u32 = 0xF2F2F2
+
+// Up to four letters as one number.
+positional fn letters_of(text: [u8]) -> u32 {
+  var all: u32 = 0
+  for i in 0..min(length(text), 4) { all = all | (u32(text[i]) << (i * 8)) }
+  return all
+}
+
+/// The picture for a control. A key shows the letter of its place in the United States, or what stands on it: a program
+/// with [Letters] writes the letter itself.
+export fn look(control: u32, family: PadFamilies.Family) -> Look {
+  return with_points(look = signs_of(control = control, family = family))
+}
+
+/// The picture of a key that writes [scalar], one of [Letters.of]. The font has the Latin capitals, digits and a few
+/// signs. For any other the key is bare, and a program writes the letter over it.
+export fn look_of_letter(scalar: u32) -> Look {
+  return with_points(look = Look(shape = .key, sign = if scalar < 128 then scalar else 0, color = plain))
+}
+
+fn with_points(look: Look) -> Look {
+  var of = look
+  of.points = (
+    drawn(look.sign & 0xFF),
+    drawn((look.sign >> 8) & 0xFF),
+    drawn((look.sign >> 16) & 0xFF),
+    drawn(look.sign >> 24)
+  )
+  return of
+}
+
+fn signs_of(control: u32, family: PadFamilies.Family) -> Look {
+  let nth = control - Controls.first_button else { return look_of_key(control = control) }
+  if nth < 32 { return look_of_button(nth = nth, family = family) }
+  return match control {
+    Controls.left_trigger { look_of_button(nth = 8, family = family) }
+    Controls.right_trigger { look_of_button(nth = 9, family = family) }
+    Controls.first_half..=355 { Look(shape = .stick, sign = 'L' | ((to_left + (control & 3)) << 8), color = plain) }
+    356..=359 { Look(shape = .stick, sign = 'R' | ((to_left + (control & 3)) << 8), color = plain) }
+    Controls.left_stick { Look(shape = .stick, sign = 'L', color = plain) }
+    Controls.right_stick { Look(shape = .stick, sign = 'R', color = plain) }
+    Controls.turning { Look(shape = .pill, sign = turn, color = plain) }
+    Controls.right_pad, Controls.left_pad { Look(shape = .plate, sign = 0, color = plain) }
+    Controls.first_click { Look(shape = .mouse, sign = 'L', color = plain) }
+    321 { Look(shape = .mouse, sign = 'R', color = plain) }
+    322 { Look(shape = .mouse, sign = 'M', color = plain) }
+    Controls.mouse { Look(shape = .mouse, sign = 0, color = plain) }
+    323..=335 { Look(shape = .mouse, sign = '4' + min(control - 323, 5), color = plain) }
+    Controls.wheel_left { Look(shape = .mouse, sign = to_left, color = plain) }
+    Controls.wheel_right { Look(shape = .mouse, sign = to_right, color = plain) }
+    Controls.wheel_up { Look(shape = .mouse, sign = to_up, color = plain) }
+    Controls.wheel_down { Look(shape = .mouse, sign = to_down, color = plain) }
+    Controls.first_finger..=394 {
+      Look(shape = .plate, sign = '1' + (control - Controls.first_finger) % 10, color = plain)
+    }
+    else { Look() }
+  }
+}
+
+fn look_of_key(control: u32) -> Look {
+  let sign: u32 = match control {
+    0 { return Look() }
+    103 { to_up }
+    105 { to_left }
+    106 { to_right }
+    108 { to_down }
+    57 { letters_of("SPC") }
+    28 { letters_of("ENT") }
+    14 { letters_of("BSP") }
+    42, 54 { letters_of("SHFT") }
+    29, 97 { letters_of("CTRL") }
+    else {
+      let text = word(control = control, family = .keys)
+      var all = letters_of(text)
+      for i in 0..4 {
+        let c = (all >> (i * 8)) & 0xFF
+        if c >= 'a' and c <= 'z' { all = all & ~(0x20u32 << (i * 8)) }
+      }
+      all
+    }
+  }
+  return Look(shape = .key, sign = sign, color = plain)
+}
+
+fn look_of_button(nth: u32 in 0..32, family: PadFamilies.Family) -> Look {
+  let text = letters_of(word(control = Controls.first_button + nth, family = family))
+  match nth {
+    0, 1, 3, 4 {
+      let place: u32 = match nth { 0 { 0 } 1 { 1 } 3 { 2 } else { 3 } }
+      return match family {
+        dualsense { Look(shape = .disc, sign = shapes[place], color = shape_colors[place]) }
+        switch_pro { Look(shape = .disc, sign = text, color = plain) }
+        else { Look(shape = .disc, sign = text, color = letter_colors[place]) }
+      }
+    }
+    6, 7 { return Look(shape = .shoulder, sign = text, color = plain) }
+    8, 9 { return Look(shape = .trigger, sign = text, color = plain) }
+    13 { return Look(shape = .press, sign = 'L', color = plain) }
+    14 { return Look(shape = .press, sign = 'R', color = plain) }
+    28 { return Look(shape = .stick, sign = 'L', color = plain) }
+    29 { return Look(shape = .stick, sign = 'R', color = plain) }
+    16 { return Look(shape = .cross, sign = to_up, color = plain) }
+    17 { return Look(shape = .cross, sign = to_down, color = plain) }
+    18 { return Look(shape = .cross, sign = to_left, color = plain) }
+    19 { return Look(shape = .cross, sign = to_right, color = plain) }
+    10 { return Look(shape = .pill, sign = if family == .switch_pro then '-' else panes, color = plain) }
+    11 { return Look(shape = .pill, sign = if family == .switch_pro then '+' else lines, color = plain) }
+    12 { return Look(shape = .pill, sign = house, color = plain) }
+    15 { return Look(shape = .pill, sign = dots, color = plain) }
+    2, 5, 24, 25 { return Look(shape = .pill, sign = text, color = plain) }
+    26, 27 { return Look(shape = .plate, sign = 0, color = plain) }
+    else { return Look(shape = .paddle, sign = text, color = plain) }
+  }
+}
+// South, east, north, west.
+const shapes: [u32; 4] = [cross, circle, triangle, square]
+const shape_colors: [u32; 4] = [0x7CB2E8, 0xFF6666, 0x40E2A0, 0xFF69F8]
+const letter_colors: [u32; 4] = [0x6CC24A, 0xE5423A, 0xF2B824, 0x3C8DDE]
+
+example {
+  let south = look(control = Controls.button(.south), family = .dualsense)
+  south.shape == .disc and south.sign == cross and south.color == 0x7CB2E8 and south.points == (font[cross], 0, 0, 0)
+  look(control = Controls.button(.south), family = .switch_pro).sign == 'B'
+  look(control = Controls.button(.left_shoulder), family = .deck).sign == letters_of("L1")
+  look(control = 30, family = .keys) == look_of_letter(scalar = 'A')
+  look(control = 0, family = .keys) == Look() and look(control = 511, family = .deck) == Look()
+}
+
+// Every control that has a name has a picture, on every device that has it.
+property(control: u32 in 1..Controls.most, family: PadFamilies.Family) {
+  if Controls.name(control) == "" { return true }
+  look(control = control, family = family).shape != .none
+}
+
+// ---- The font: signs of five by six points, the first of them no letters
+
+const drawn_marks: [u8] = """
+..... #...# .###. ##### ..#.. ..#.. ..#.. ..#.. ..#.. ..... ..... ####. ..#.. .###.
+..... .#.#. #...# #...# ..#.. .##.. ..##. .###. ..#.. ..... ##### #..#. .###. #...#
+..... ..#.. #...# #...# .#.#. ##### ##### ##### ..#.. #.#.# ..... #.### ##### #.#.#
+..... ..#.. #...# #...# .#.#. .##.. ..##. ..#.. ##### ..... ##### ###.# .#.#. #..##
+..... .#.#. #...# #...# #...# ..#.. ..#.. ..#.. .###. ..... ..... ..#.# .#.#. ....#
+..... #...# .###. ##### ##### ..... ..... ..... ..#.. ..... ##### ..### ..... .###.
+"""
+// The letters stand in two rows of thirteen.
+const drawn_first: [u8] = """
+.###. ####. .#### ####. ##### ##### .#### #...# .###. ..### #...# #.... #...#
+#...# #...# #.... #...# #.... #.... #.... #...# ..#.. ...#. #..#. #.... ##.##
+#...# ####. #.... #...# ####. ####. #.### ##### ..#.. ...#. ###.. #.... #.#.#
+##### #...# #.... #...# #.... #.... #...# #...# ..#.. ...#. #..#. #.... #...#
+#...# #...# #.... #...# #.... #.... #...# #...# ..#.. #..#. #...# #.... #...#
+#...# ####. .#### ####. ##### #.... .###. #...# .###. .##.. #...# ##### #...#
+"""
+const drawn_last: [u8] = """
+#...# .###. ####. .###. ####. .#### ##### #...# #...# #...# #...# #...# #####
+##..# #...# #...# #...# #...# #.... ..#.. #...# #...# #...# .#.#. #...# ...#.
+#.#.# #...# #...# #...# #...# .###. ..#.. #...# #...# #.#.# ..#.. .#.#. ..#..
+#..## #...# ####. #.#.# ####. ....# ..#.. #...# .#.#. #.#.# ..#.. ..#.. .#...
+#...# #...# #.... #..#. #..#. ....# ..#.. #...# .#.#. ##.## .#.#. ..#.. #....
+#...# .###. #.... .##.# #...# ####. ..#.. .###. ..#.. #...# #...# ..#.. #####
+"""
+const drawn_digits: [u8] = """
+.###. ..#.. .###. ####. #..#. ##### .###. ##### .###. .###.
+#..## .##.. #...# ....# #..#. #.... #.... ....# #...# #...#
+#.#.# ..#.. ...#. .###. ##### ####. ####. ...#. .###. .####
+#.#.# ..#.. ..#.. ....# ...#. ....# #...# ..#.. #...# ....#
+##..# ..#.. .#... ....# ...#. ....# #...# ..#.. #...# ....#
+.###. .###. ##### ####. ...#. ####. .###. ..#.. .###. .###.
+"""
+const marks: u32 = 14
+const font_most: u32 = marks + 26 + 10
+
+// Reads the points of the sign [nth] of [count] in [text], from the upper left corner on.
+fn points(text: [u8], count: u32 in 1..=marks, nth: u32 in 0..marks) -> u32 {
+  var bits: u32 = 0
+  for y in 0..6 {
+    for x in 0..5 {
+      let on = text[y * count * 6 + nth * 6 + x] else '.'
+      if on == '#' { bits = bits | (1u32 << (y * 5 + x)) }
+    }
+  }
+  return bits
+}
+fn sign_of(i: u32 in 0..font_most) -> u32 {
+  if i < marks { return points(text = drawn_marks, count = marks, nth = i) }
+  if i < marks + 13 { return points(text = drawn_first, count = 13, nth = i - marks) }
+  if i < marks + 26 { return points(text = drawn_last, count = 13, nth = i - marks - 13) }
+  return points(text = drawn_digits, count = 10, nth = i - marks - 26)
+}
+const font: [u32; font_most] = [for i in 0..font_most { sign_of(i = i) }]
+
+// The points of a sign, of which one that nobody drew has none.
+positional fn drawn(sign: u32) -> u32 {
+  if sign >= 'A' and sign <= 'Z' { return font[sign - 'A' + marks] }
+  if sign >= '0' and sign <= '9' { return font[sign - '0' + marks + 26] }
+  if sign >= 'a' and sign <= 'z' { return font[sign - 'a' + marks] }
+  if sign < marks { return font[sign] }
+  if sign == '-' { return 0x1F << 10 }
+  if sign == '+' { return (0x1F << 10) | (1 << 7) | (1 << 17) }
+  return 0
+}
+
+// ---- For passes
+
+/// How much of a place [at] is body and how much is sign, both from 0 to 1. The picture goes from -1 to 1 in both
+/// directions with +y down, and [point] is the width of a pixel in it. Draw the body dark and the sign over it in
+/// [Look.color]. [points] are those of the [Look].
+export fn ink(shape: u32, points: u32x4, at: float32x2, point: float32) -> float32x2 {
+  let around = max(point, 0.001)
+  let edge = far(shape = shape, at = at)
+  let body = clamp(0.5 - edge / around, 0, 1)
+  // A line around the body, so that it can be seen on any ground.
+  let line = clamp(0.5 - (abs(edge + 0.06) - 0.04) / around, 0, 1)
+  var letters: u32 = 0
+  for i in 0..4 { if points[i] != 0 { letters += 1 } }
+  if letters == 0 { return (body, line) }
+  // A letter stands in 6 by 7 points of a grid, whose size goes by how many there are and by how wide the shape is.
+  let room: float32 = if shape == 8 then 0.8 else if shape == 1 then 1.3 else 1.4
+  let most: float32 = if letters == 1 then 0.15 else 0.125
+  let step = min(most, room / float32(letters * 6 - 1))
+  let wide = float32(letters * 6 - 1) * step
+  let x = (at.x + wide * 0.5) / step
+  let y = (at.y + step * 3) / step
+  if x < 0 or y < 0 or y >= 6 or x >= float32(letters * 6 - 1) { return (body, line) }
+  let column = sat(u32(sat(floor(x))))
+  let nth = column / 6
+  let across = column % 6
+  if across >= 5 or nth >= 4 { return (body, line) }
+  let bits = points[nth]
+  let down = min(sat(u32(sat(floor(y)))), 5)
+  let on = (bits >> (down * 5 + across)) & 1
+  return (body, max(line, float32(on)))
+}
+
+// How far a place lies outside of a shape, and below 0 inside.
+fn far(shape: u32, at: float32x2) -> float32 {
+  match shape {
+    0 { return 1 }
+    1 { return length_of(v = at) - 0.8 }
+    2 { return box(at = at, half = (0.88, 0.5), round = 0.25) }
+    3 { return box(at = at - (0, 0.05), half = (0.72, 0.8), round = 0.4) }
+    4 { return length_of(v = at) - 0.88 }
+    5 { return max(length_of(v = at) - 0.88, -box(at = at - (0, 0.98), half = (0.2, 0.2), round = 0.02)) }
+    6 {
+      let across = box(at = at, half = (0.88, 0.36), round = 0.08)
+      return min(across, box(at = at, half = (0.36, 0.88), round = 0.08))
+    }
+    7 { return box(at = at, half = (0.8, 0.5), round = 0.45) }
+    8 { return box(at = at, half = (0.5, 0.88), round = 0.35) }
+    9 { return box(at = at, half = (0.82, 0.82), round = 0.16) }
+    10 { return box(at = at, half = (0.6, 0.88), round = 0.55) }
+    else { return box(at = at, half = (0.9, 0.62), round = 0.1) }
+  }
+}
+
+fn box(at: float32x2, half: float32x2, round: float32) -> float32 {
+  let past = abs(at) - half + float32x2(round)
+  return length_of(v = max(past, float32x2(0))) + min(max(past.x, past.y), 0) - round
+}
+fn length_of(v: float32x2) -> float32 { return sqrt(v.x * v.x + v.y * v.y) }
+
+// Each sign that a picture has can be drawn, and no two are the same but for O and X, which are buttons and letters.
+property(a: u32 in 1..font_most, b: u32 in 1..font_most) {
+  font[a] != 0 and (a == b or a <= circle or b <= circle or font[a] != font[b])
+}

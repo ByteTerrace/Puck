@@ -47,7 +47,7 @@ struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 /// Opens Vulkan 1.3 on platform window [os] and populates [d]. Returns [Opened.ready] on success, or the first stage
 /// that failed ([Opened.no_loader], [Opened.no_instance], [Opened.no_surface], [Opened.no_device], or
 /// [Opened.no_objects]). With [free], frames do not wait for the display if the surface lets them.
-export fn open(host: Host, d: &Block, os: &[u8; 4096], free: bool) -> Opened {
+export fn open(host: Host, d: &Block, os: &[u8; 65536], free: bool) -> Opened {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return .no_loader }
   let found = stack(Extensions)
@@ -83,7 +83,7 @@ export fn new_surface(host: Host, d: &Block) -> bool {
   d.surface = 0
   d.surface = Os.surface(
     host = host,
-    os = view_from_pointer(&[u8], d.os, 4096),
+    os = view_from_pointer(&[u8], d.os, 65536),
     instance = d.instance.handle,
     gipa = d.instance.getInstanceProcAddr,
   ) else {

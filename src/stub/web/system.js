@@ -507,6 +507,8 @@ export class Program {
         return BigInt(await code);
       }),
       use_keys: (names, count, wishes) => this.more.keys?.(this.decode(names, count).trim().split(' '), wishes),
+      write_at: (place, height) => this.more.write_at?.(place & 0xffff, place >>> 16, height),
+      feel: (pad, motors) => this.more.shake?.(pad, ...[0, 8, 16, 24].map(k => (motors >>> k) & 255)),
       take_events: (to, most, bell) => this.more.events?.(this, to, most, bell) ?? 0,
       mail_post: box => this.more.mail?.post(this.view(box, box_bytes)) ?? 0,
       mail_collect: box => this.more.mail?.collect(this.view(box, box_bytes)) ?? 0,
