@@ -6,10 +6,12 @@ Whether this port plays Doom one to one is decided by the original. These files 
 lines ([traces.puck](../traces.puck)), so the first line that differs names the tic.
 
     sh src/doom/reference/build.sh <an empty folder>
-    puckc run src/doom --data wad=doom1.wad --text "words=-timedemo demo1 -states" --ticks 520 --keep states=demo1.txt
+    puckc run src/doom --data wad=doom1.wad --text "words=-gameversion 1.10 -timedemo demo1 -states" --ticks 520 --keep states=demo1.txt
 
 The first line needs Emscripten and fetches the source and the data files, each checked by its digest. The second one
-needs neither. With a tic behind it (`node reference.cjs doom1.wad DEMO1 1266`, `-states 1266`) both write each word
+needs neither. `-gameversion 1.10` has the port play like the released source: without it the port plays the shareware
+as 1.9 did, which is another game from tic 1266 of its first demo on. A tick of a timed demo plays 16 tics, so 520 ticks
+are enough for each of the eleven, the longest of which has 7,117 tics. With a tic behind it (`node reference.cjs doom1.wad DEMO1 1266`, `-states 1266`) both write each word
 that is folded, with its name.
 
 | File | Content |
@@ -18,6 +20,7 @@ that is folded, with its name.
 | `digest.h` | the digest |
 | `program.c` | what the `i_*.c` alone have, for the whole program with its title, menus and pictures. It takes keys from a script and writes a digest of each picture. `build.sh` does not build it. |
 | `info_prototypes.h` | the parameters of the functions that `info.c` names |
+| `own_strupr.h` | takes the `strupr` of the library out of the way of that in `w_wad.c` |
 | `sources.sha256` | the digests of the 115 files of the source that go in |
 | `states.sha256` | what the eleven demos are to come to |
 
@@ -40,10 +43,12 @@ A place counts the things in the list of the thinkers from 0 on. Addresses are i
 
 ## What was changed
 
-No file of the source is. What a compiler of today needs is in the options of `build.sh` and in two places beside it:
+No file of the source is. What a compiler of today needs is in the options of `build.sh` and in three places beside it:
 
 - `info.c` declares its functions without parameters. A linker for WebAssembly would put a trap in the place of each, so
   `info_prototypes.h` says the parameters. Nothing but the type of the declaration differs.
+- `w_wad.c` has a function `strupr` that returns nothing, and the library of Emscripten declares one that returns text.
+  `own_strupr.h` gives that of the library another name.
 - The demos are of version 1.9 and the source calls itself 1.10, so it would refuse them. `reference.c` changes that byte
   in the lump. The form of a demo is the same in both.
 
@@ -56,7 +61,8 @@ fewer bits. The files of the game hold no enum, and none is counted past its end
 floating-point numbers, where that program divided whole ones. The eleven demos come to the same with both.
 
 `states.sha256` was made without a C compiler: a translation of the same files to JavaScript, function by function, over
-one memory with 32-bit pointers. That Emscripten comes to the same proves both.
+one memory with 32-bit pointers. Emscripten 6.0.3 on another machine then came to the same for all eleven, which proves
+both. On that machine the lines of the port were compared with those of the C program as well, and all 49,893 are equal.
 
 ## License
 

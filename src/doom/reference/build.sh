@@ -40,6 +40,7 @@ flags="-std=gnu89 -O1 -g -fwrapv -fno-strict-aliasing -fno-delete-null-pointer-c
 mkdir -p objects
 for file in $(sed -n 's/.*  \(.*\)\.c$/\1/p' "$here/sources.sha256"); do
   more=""; [ "$file" = info ] && more="-include $here/info_prototypes.h"
+  [ "$file" = w_wad ] && more="-include $here/own_strupr.h"
   emcc $flags $more -c "$source/$file.c" -o "objects/$file.o"
 done
 emcc $flags -I "$source" -c "$here/reference.c" -o objects/reference.o
