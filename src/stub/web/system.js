@@ -271,6 +271,8 @@ export class Program {
         return BigInt(await code);
       }),
       take_events: (to, most, bell, wishes) => this.more.events?.(this, to, most, bell, wishes) ?? 0,
+      mail_post: box => this.more.mail?.post(this.view(box, 2056)) ?? 0,
+      mail_collect: box => this.more.mail?.collect(this.view(box, 2056)) ?? 0,
       sound_room: rate => this.more.sound?.room(rate) ?? 0,
       sound: (from, count, rate) => this.more.sound?.play(new Int16Array(this.view(from, 4 * count).slice().buffer), rate),
 

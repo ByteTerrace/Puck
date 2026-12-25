@@ -170,6 +170,39 @@ const speaker = {
   },
 };
 addEventListener('pointerdown', () => speaker.wake());
+
+// ---- Letters
+
+// What a world sends and gets (`Mails.Box`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
+// Only `?network` lets a world do that.
+const mail = {
+  came: [], socket: null, asked: '',
+  post(box) {
+    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), port = view.getUint16(0, true), near = view.getUint8(2) ? '&near' : '', asked = port ? `port=${port}${near}` : '';
+    if (asked !== this.asked || (asked && this.socket?.readyState === 3 && performance.now() - this.time > 1000)) {
+      this.socket?.close(); this.asked = asked; this.time = performance.now(); this.came = [];
+      this.socket = asked ? new WebSocket(`ws://${location.host}/mail?${asked}`) : null;
+      if (this.socket) { this.socket.binaryType = 'arraybuffer'; this.socket.onmessage = ({ data }) => { if (this.came.length < 256) this.came.push(new Uint8Array(data)); }; }
+    }
+    if (this.socket?.readyState !== 1) return 0;
+    for (let k = 0; k < Math.min(view.getUint32(4, true), 16); k++) {
+      const at = 8 + 128 * k, long = Math.min(view.getUint16(at + 6, true), 120), one = new Uint8Array(6 + long), head = new DataView(one.buffer);
+      head.setUint32(0, view.getUint32(at, true)); head.setUint16(4, view.getUint16(at + 4, true));
+      one.set(box.subarray(at + 8, at + 8 + long), 6); this.socket.send(one);
+    }
+    return 1;
+  },
+  collect(box) {
+    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), some = this.came.splice(0, 16);
+    some.forEach((one, k) => {
+      const at = 8 + 128 * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
+      view.setUint32(at, head.getUint32(0), true); view.setUint16(at + 4, head.getUint16(4), true); view.setUint16(at + 6, one.length - 6, true);
+      box.set(one.subarray(6), at + 8);
+    });
+    view.setUint32(4, some.length, true);
+    return some.length;
+  },
+};
 addEventListener('keydown', event => desk_key(event, true) || press(event, true)); addEventListener('keyup', event => desk_key(event, false) || press(event, false));
 addEventListener('blur', () => { let_go(); held.clear(); typed(); });
 
@@ -235,7 +268,7 @@ class Player {
     const { card } = this;
     const program = this.program = new Program(this.files, ['puck', ...words], {
       most: 4096,
-      shared: isolated && !asks.has('alone'), low: asks.has('low'), say, events: card === null ? undefined : events, sound: card === null ? undefined : speaker, imports: { gpu: card ? card.calls(() => program) : { ...Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0])), begin: () => 2 } }, stopping: () => card?.release(),
+      shared: isolated && !asks.has('alone'), low: asks.has('low'), say, events: card === null ? undefined : events, sound: card === null ? undefined : speaker, mail: asks.has('network') ? mail : undefined, imports: { gpu: card ? card.calls(() => program) : { ...Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0])), begin: () => 2 } }, stopping: () => card?.release(),
     });
     this.ended = program.run(await launcher_bytes()).catch(error => { say(2, `${error.stack ?? error}\n`); return 1; });
     this.ended.then(code => { this.over = true; if (code !== 0) say(2, `the world ended with ${code}\n`); });
@@ -355,7 +388,7 @@ async function start() {
     const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
     const seed = asks.get('seed'), own = player;
     let ended;
-    if (seed) await author('--fresh', '--seed', seed); else if ((saved.length && is_new) || is_changed) await author(); else ended = player.start(['run', `/out/run/${name}`, '--follow', ...(card ? [] : ['--ticks', asks.get('ticks') ?? '36000'])]);
+    if (seed) await author('--fresh', '--seed', seed); else if ((saved.length && is_new) || is_changed) await author(); else ended = player.start(['run', `/out/run/${name}`, '--follow', ...(asks.has('network') ? ['--network'] : []), ...(card ? [] : ['--ticks', asks.get('ticks') ?? '36000'])]);
     // A world that ends by itself can be played again.
     ended?.then(async () => { if (mine !== turn || own.stopped || session) return; await ask(`${name} has ended.`, [], 'Play again'); if (mine === turn) play(next); });
     let last = 0, before = performance.now();
