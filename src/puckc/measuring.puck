@@ -1084,7 +1084,7 @@ positional fn kept(r: &Supplies.Supply, of: [i64], t: Taken, k: u32, pass: u32) 
     }
   }
   let made = &all.used()
-  r.sort_numbers(&made)
+  r.sort(&made)
   return made
 }
 
@@ -1248,20 +1248,20 @@ positional fn compared(w: &Work, r: &Supplies.Supply, t: Taken, a: u32, b: u32, 
   var made = Compared(is_there = true, pairs = apart.count, same_pairs = same.count)
   let work: &[u32] = r.zeros(sat(2 * u64(max(apart.count, same.count))))
   let far = &apart.used()
-  r.sort_numbers(&far)
+  r.sort(&far)
   made.middle = Samples.middle(sorted = far)
   let between = Samples.interval(sorted = far, seed = wrap(w.seed + 1), work = &work)
   made.low = between.low
   made.high = between.high
   let own = &same.used()
-  r.sort_numbers(&own)
+  r.sort(&own)
   made.same = Samples.middle(sorted = own)
   let itself = Samples.interval(sorted = own, seed = wrap(w.seed + 2), work = &work)
   made.same_low = itself.low
   made.same_high = itself.high
   if ratios.count >= 8 and 2 * u64(ratios.count) >= apart.count {
     let parts = &ratios.used()
-    r.sort_numbers(&parts)
+    r.sort(&parts)
     made.ratio = Samples.middle(sorted = parts)
     let of = Samples.interval(sorted = parts, seed = wrap(w.seed + 3), work = &work)
     made.ratio_low = of.low
@@ -1661,7 +1661,7 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
   if w.rows == 0 { return }
   if w.board {
     let all = &w.aparts.used()
-    r.sort_numbers(&all)
+    r.sort(&all)
     p.write("\n")
     p.write_number(w.rows)
     p.write(" rows. Two passes of a row differ by ")

@@ -1,6 +1,7 @@
 /// Stable sorts. [sort] puts anything in the order of a rule, such as units by their distance: it merges runs from both
-/// of their ends. Where the order is that of a number, there is a faster way from some dozens of elements on, which
-/// asks nothing and counts digits: [sort_numbers] for whole numbers, [sort_by_number] for whatever has a number, and
+/// of their ends. Without a rule it goes by the order that the type has of its own. That of whole numbers, fixed-point
+/// numbers, truth values and enums is the order of a number, and there is a faster way for these from some dozens of
+/// elements on, which asks nothing and counts digits. [sort_by_number] takes it for whatever has a number, and
 /// [sort_by_key] for `u64` keys with `u32` indices in memory of their own.
 module Sorts
 import Multipliers
@@ -16,8 +17,9 @@ const most_in_registers: u64 = 16
 // The first runs have so many elements.
 const first_run: u64 = 8
 // Two runs that have no other two beside them go as two pairs if the first one has so many elements. Below that the search
-// takes what they gain, and there may be too few questions left of those that [sort] promises.
-const enough_to_cut: u64 = 32
+// takes what they gain, by wrong guesses that the price model does not see, and there may be too few questions left of
+// those that [sort] promises.
+const enough_to_cut: u64 = 128
 // Behind a run in order, one new element in so many of all goes to its place by itself. A choice.
 const few_behind: u64 = 32
 
@@ -29,24 +31,30 @@ const most_asked: u32 = 600
 // Numbers in no order, each its own.
 fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) } }
 
-/// Puts the elements in the order of the rule [less], asking it at most n log2 n times (the logarithm rounded up) for n
-/// elements. Equal elements keep their order. The rule says whether the first of two elements comes before the second.
-/// [room] is memory for as many elements that lies elsewhere. What it holds then is of no use. Where its length is not
-/// known, the call needs an `else`, and on that path nothing has moved.
+/// Puts the elements in ascending order. Which that is the rule [less] says: whether the first of two elements comes
+/// before the second. A call that leaves it out takes the order that the type has of its own, by [sort_by_number] and
+/// the `rank` of each element. So for numbers leave it out: that is the faster way from some dozens of them on.
+///
+/// Equal elements keep their order, and a rule is asked at most n log2 n times (the logarithm rounded up) for n
+/// elements. [room] is memory for as many elements that lies elsewhere. What it holds then is of no use. Where its
+/// length is not known, the call needs an `else`, and on that path nothing has moved.
 ///
 /// What is in order already, or in the opposite one, or has a few new elements at its end, takes little more than a
 /// look at each. No jump depends on what the rule says of other elements, so a rule without `and` and `or` never has
 /// the processor guess.
 ///
-/// For whole numbers in their own order take [sort_numbers].
-///
-///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.rank < b.rank })
+///     Sorts.sort(items = times, room = stack([u32; 300]))
+///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.suit < b.suit })
 export fn sort(
   items: &[T],
   room: &[T],
-  less: fn(a: T, b: T) -> bool,
+  less: fn(a: T, b: T) -> bool = none,
 ) where T in any where length(items) <= length(room) {
-  merged(items = items, room = room, before = less)
+  if let rule = less {
+    merged(items = items, room = room, before = rule)
+  } else {
+    sort_by_number(items = items, room = room, number = (it) { rank(it) })
+  }
 }
 
 // A hand or a list of units on a screen, by a number that each has.
@@ -63,18 +71,46 @@ workload short(seed: u32, n: u32 in 1..=8) {
   sort(items = units[0..n], room = stack([u8x4; 8]), less = (a, b) { a.x < b.x })
 }
 
-// Numbers: in no order, in order, in the opposite one, few of them different, and ten new ones behind 990 in order.
+// Numbers in their own order.
 workload thousand(seed: u64) {
   let all = stack([u64; 1000])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+  sort(items = all, room = stack([u64; 1000]))
 }
 workload hundred(seed: u64) {
   let all = stack([u64; 100])
   draw(seed = seed, to = all)
-  sort(items = all, room = stack([u64; 100]), less = (a, b) { a < b })
+  sort(items = all, room = stack([u64; 100]))
 }
 workload sixteen(seed: u64) {
+  let all = stack([u64; 16])
+  draw(seed = seed, to = all)
+  sort(items = all, room = stack([u64; 16]))
+}
+workload few_values(seed: u64) {
+  let all = stack([u64; 1000])
+  draw(seed = seed, to = all)
+  for i in 0..1000 { all[i] = all[i] % 8 }
+  sort(items = all, room = stack([u64; 1000]))
+}
+workload halves(seed: u64) {
+  let all = stack([i32; 1000])
+  for i in 0..1000 { all[i] = wrap(i32(hash(i, seed))) }
+  sort(items = all, room = stack([i32; 1000]))
+}
+
+// Numbers by a rule, which could go without: in no order, in order, in the opposite one, few of them different, and ten new ones behind 990 in order.
+workload thousand_by_rule(seed: u64) {
+  let all = stack([u64; 1000])
+  draw(seed = seed, to = all)
+  sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
+}
+workload hundred_by_rule(seed: u64) {
+  let all = stack([u64; 100])
+  draw(seed = seed, to = all)
+  sort(items = all, room = stack([u64; 100]), less = (a, b) { a < b })
+}
+workload sixteen_by_rule(seed: u64) {
   let all = stack([u64; 16])
   draw(seed = seed, to = all)
   sort(items = all, room = stack([u64; 16]), less = (a, b) { a < b })
@@ -89,7 +125,7 @@ workload turned_around(step: u64 in 1..=1000) {
   for i in 0..1000 { all[i] = (1000 - i) * step }
   sort(items = all, room = stack([u64; 1000]), less = (a, b) { a < b })
 }
-workload few_values(seed: u64) {
+workload few_values_by_rule(seed: u64) {
   let all = stack([u64; 1000])
   draw(seed = seed, to = all)
   for i in 0..1000 { all[i] = all[i] % 8 }
@@ -107,14 +143,15 @@ struct Large { one: u64x4 other: u64x4 rank: u64 }
 
 /// Does what [sort] does for up to 4,096 elements, without room for them. It sorts their places, and then each element
 /// moves once. Take it for elements of more than some 64 bytes, or in a function that does not know their type.
-export fn sort_places(items: &[T], less: fn(a: T, b: T) -> bool) where T in any where length(items) <= most_places {
-  let n = length(items)
-  let places = stack([u32; n])
-  for i in 0..n { places[i] = i }
-  merged(items = places, room = stack([u32; n]), before = (a, b) {
-    if a < length(items) and b < length(items) then less(a = items[a], b = items[b]) else false
-  })
-  place(of = items, from = places)
+export fn sort_places(
+  items: &[T],
+  less: fn(a: T, b: T) -> bool = none,
+) where T in any where length(items) <= most_places {
+  if let rule = less {
+    by_places(items = items, before = rule)
+  } else {
+    by_places(items = items, before = (a, b) { rank(a) < rank(b) })
+  }
 }
 
 example {
@@ -723,6 +760,17 @@ fn put(
   }
 }
 
+// Sorts the places of the elements, and then moves these.
+fn by_places(items: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(items) <= most_places {
+  let n = length(items)
+  let places = stack([u32; n])
+  for i in 0..n { places[i] = i }
+  merged(items = places, room = stack([u32; n]), before = (a, b) {
+    if a < length(items) and b < length(items) then before(a = items[a], b = items[b]) else false
+  })
+  place(of = items, from = places)
+}
+
 // Moves each element to its place at once: the one that belongs at `k` lies at `from[k]`. A place that is done says so
 // itself.
 fn place(of: &[T], from: &[u32]) where T in any where length(from) == length(of) {
@@ -953,64 +1001,25 @@ property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6) {
   for i in 0..n { all[i] == same[i] }
 }
 
-/// Puts whole numbers in ascending order. [room] is memory for as many of them that lies elsewhere.
-///
-///     Sorts.sort_numbers(items = times, room = stack([u32; 300]))
-export fn sort_numbers(
-  items: &[T],
-  room: &[T],
-) where T in u8, u16, u32, u64, i8, i16, i32, i64 where length(items) <= length(room) {
-  sort_by_number(items = items, room = room, number = (it) { ordered(of = it) })
-}
-
-property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6) {
+// Whether [sort] does the same without a rule as by the one of the type, which is that of [like].
+fn is_as_by_rule(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6, like: T) -> bool where T in u8, u64, i32, i64 {
   let all = stack([T; tried_keys])
   let same = stack([T; tried_keys])
   for i in 0..n {
-    all[i] = wrap(T(tried_key(seed = seed, i = i, kind = kind)))
+    all[i] = wrap(T(tried_key(seed = seed, i = i, kind = kind))) ^ like
     same[i] = all[i]
   }
   let room = stack([T; tried_keys])
-  sort_numbers(items = all[0..n], room = room)
+  sort(items = all[0..n], room = room)
   sort(items = same[0..n], room = room, less = (a, b) { a < b })
-  for i in 0..n { all[i] == same[i] }
+  return not any(for i in 0..n { all[i] != same[i] })
 }
 
-workload thousand(seed: u64) {
-  let all = stack([u64; 1000])
-  draw(seed = seed, to = all)
-  sort_numbers(items = all, room = stack([u64; 1000]))
-}
-workload hundred(seed: u64) {
-  let all = stack([u64; 100])
-  draw(seed = seed, to = all)
-  sort_numbers(items = all, room = stack([u64; 100]))
-}
-workload sixteen(seed: u64) {
-  let all = stack([u64; 16])
-  draw(seed = seed, to = all)
-  sort_numbers(items = all, room = stack([u64; 16]))
-}
-workload few_values(seed: u64) {
-  let all = stack([u64; 1000])
-  draw(seed = seed, to = all)
-  for i in 0..1000 { all[i] = all[i] % 8 }
-  sort_numbers(items = all, room = stack([u64; 1000]))
-}
-workload halves(seed: u64) {
-  let all = stack([i32; 1000])
-  for i in 0..1000 { all[i] = wrap(i32(hash(i, seed))) }
-  sort_numbers(items = all, room = stack([i32; 1000]))
-}
-
-// A number without a sign for each, in the order of theirs.
-fn ordered(of: T) -> u64 where T in u8, u16, u32, u64, i8, i16, i32, i64 {
-  // The least number of a type with a sign becomes 0, so that no bits stand above those that it has.
-  return if least(T) < 0 then wrap(wrap(u64(of)) + (u64(1) << (bits(T) - 1))) else wrap(u64(of))
-}
-
-property(a: T, b: T) {
-  (ordered(of = a) < ordered(of = b)) == (a < b) and (ordered(of = a) == ordered(of = b)) == (a == b)
+property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6) {
+  is_as_by_rule(seed = seed, n = n, kind = kind, like = 0u64)
+  is_as_by_rule(seed = seed, n = n, kind = kind, like = 0i64)
+  is_as_by_rule(seed = seed, n = n, kind = kind, like = 0i32)
+  is_as_by_rule(seed = seed, n = n, kind = kind, like = 0u8)
 }
 
 // Whether the elements are in order now: they were, or nearly.

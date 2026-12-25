@@ -77,11 +77,12 @@ Which of two neighbours to take:
   places where the lines of a text begin.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
   changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
-- [Sorts](collections/sorts.puck) for a stable order. `sort` takes a rule and room for as many elements again. If the
-  checker cannot prove that they fit, the call needs an `else`. With a supply, its `sort` takes that memory and
+- [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
+  the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
+  `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
+  faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
+  checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
-  Where the order is that of numbers, `sort_numbers` and `sort_by_number` are faster, and so is `sort_by_key` for keys
-  with an ID each in rows of their own.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
 - For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,
