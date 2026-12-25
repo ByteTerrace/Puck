@@ -50,8 +50,16 @@ export flags Ask: u8 {
   after_first = 2      /// It is read after the first value that the step defines was written,
   after_second = 4     /// or after the second one, so that they never share a register.
   like_first = 8       /// The step is shorter if this shares the register of the first value that it defines,
-  like_second = 16     /// or of the second one,
-  lends = 32           /// or if it may write the register of this once it has read it, where nothing else needs it.
+  like_second = 16     /// or of the second one.
+}
+
+/// A register of its own that a step would rather have from an operand. Where the step is the last to read the use
+/// `first`, that one's register serves, or else that of `second`, which then changes places with the first: `Registers`
+/// says which. Otherwise the step gets the first by `mov`.
+export struct Take {
+  temp: u8 = nowhere   /// Which of the step's general registers of its own it is, or `nowhere` where this is none.
+  first: u8 = nowhere  /// The uses whose register it may be, each `nowhere` if that one's may not.
+  second: u8 = nowhere
 }
 
 /// An operand: a value that the step defines or uses, or `nothing` for a use of something else. The base and the index
@@ -78,6 +86,10 @@ export struct Step {
   traits: Trait = .none
   temps: u8 = 0        /// How many more general registers it needs for itself,
   vector_temps: u8 = 0  /// and how many more vector registers.
+  /// The registers of its own that it would rather have from an operand: the first such, and the next. Where a step has
+  /// more of them, none of these names a use.
+  take: Take = Take()
+  next_take: Take = Take()
 }
 
 /// What a value is.

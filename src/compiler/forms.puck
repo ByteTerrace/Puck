@@ -14,9 +14,11 @@
 ///   `d`.
 /// - `mov` without a size moves anything anywhere, and leaves the flags alone. `take d a b` is `mov d a`, but it goes
 ///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on. `take t a b` moves nothing
-///   where the operation is the last to read `a`: the register of `a` is `t` from there on. If that holds of `b` alone,
-///   it is the one of `b`, and the two have changed places. What follows reads `b` once, and neither after that. With
-///   `?` they change places only where the operation adds.
+///   where `a` lives in a register, the operation is the last to read it, and no other operand is the same value: the
+///   register of `a` is `t` from there on. If that holds of `b` alone, it is the one of `b`, and the two have changed
+///   places. What follows reads `b` once, and neither after that. A text that has `t` so each time has no register of
+///   its own for it, so none is `t` before the first `take`: one that was named by then stays the text's own. With `?`
+///   they change places only where the operation adds.
 /// - `sign` has the flags tell the sign of a register, or with `?` only whether it is zero if the operation says 1, and
 ///   nothing where they do. A digit with a `:` is a label, `loop` puts one that so many turns come back to, and what
 ///   follows `--` stands behind the function.
