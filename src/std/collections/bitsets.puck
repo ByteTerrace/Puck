@@ -47,6 +47,7 @@ export fn is_empty(of: [u64]) -> bool { return all(for numbers in of { numbers =
 
 workload usual(which: u32 in 0..length(sizes)) { is_empty(of = stack([u64; most_usual])[0..sizes[which]]) }
 workload long(n: u32 in many - 7..=many) { is_empty(of = stack([u64; many])[0..n]) }
+workload short(n: u32 in 1..=8) { is_empty(of = stack([u64; 8])[0..n]) }
 
 /// Returns how many numbers are in the set.
 export fn count(of: [u64]) -> u32 { return sat(u32(sum(for numbers in of { u64(popcount(numbers)) }))) }
@@ -60,6 +61,11 @@ workload long(seed: u64) {
   let a = stack([u64; many])
   draw(to = a, n = many, seed = seed)
   count(of = a)
+}
+workload short(seed: u64, n: u32 in 1..=8) {
+  let a = stack([u64; 8])
+  draw(to = a, n = n, seed = seed)
+  count(of = a[0..n])
 }
 
 /// Returns the least number of the set, or `none` if it is empty.
@@ -109,6 +115,11 @@ workload long(seed: u64) {
   draw(to = a, n = many, seed = seed)
   meets(a = a, b = stack([u64; many]))
 }
+workload short(seed: u64, n: u32 in 1..=8) {
+  let a = stack([u64; 8])
+  draw(to = a, n = n, seed = seed)
+  meets(a = a[0..n], b = stack([u64; 8])[0..n])
+}
 
 /// Returns whether [all] has every number of [of].
 export fn holds(all: [u64], of: [u64]) -> bool {
@@ -116,10 +127,15 @@ export fn holds(all: [u64], of: [u64]) -> bool {
   return all(for i in 0..n { of[i] & ~all[i] == 0 }) and is_empty(of = of[n..])
 }
 
-workload(seed: u64, which: u32 in 0..length(sizes)) {
+workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   let a = stack([u64; most_usual])
   draw(to = a, n = sizes[which], seed = seed)
   holds(all = a[0..sizes[which]], of = a[0..sizes[which]])
+}
+workload short(seed: u64, n: u32 in 1..=8) {
+  let a = stack([u64; 8])
+  draw(to = a, n = n, seed = seed)
+  holds(all = a[0..n], of = a[0..n])
 }
 
 /// Returns how many numbers the two sets share.
@@ -140,6 +156,13 @@ workload long(seed: u64) {
   let b = stack([u64; many])
   draw(to = b, n = many, seed = ~seed)
   shared(a = a, b = b)
+}
+workload short(seed: u64, n: u32 in 1..=8) {
+  let a = stack([u64; 8])
+  draw(to = a, n = n, seed = seed)
+  let b = stack([u64; 8])
+  draw(to = b, n = n, seed = ~seed)
+  shared(a = a[0..n], b = b[0..n])
 }
 
 /// Puts all numbers of [more] into the set, but for those that it has no word for.

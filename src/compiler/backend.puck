@@ -8,9 +8,11 @@ module Backend
 import Abreast
 import Apart
 import Arenas
+import Counters
 import Deposits
 import Edited
 import Emitter
+import Guards
 import Lists
 import Loops
 import Packed
@@ -153,7 +155,9 @@ positional fn pass(
   Loops.leave(&c)
   b.turn_loops(terms, body.params, upper)
   Loops.unroll(&c, true)
+  Counters.join(&c)
   Regions.thread(&c)
+  Guards.lift(&c)
   Regions.choose(&c)
   if any(for step in body.steps { step.op == .deposit or step.op == .gather }) {
     b.differs = true

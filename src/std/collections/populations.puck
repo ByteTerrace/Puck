@@ -93,6 +93,13 @@ export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
 /// Returns the number of slots that are taken.
 export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy { popcount(word) })) }
 
+// The slots of a small population.
+workload(seed: u64, n: u32 in 1..=8) {
+  let occupancy = stack([u64; 8])
+  for i in 0..n { occupancy[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) }
+  count(occupancy = occupancy[0..n])
+}
+
 // The bytes of a member of a test.
 const tried_size = 3
 

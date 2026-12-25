@@ -1064,6 +1064,10 @@ positional fn define(c: &Check, number: u32) {
 
 // Holds a value that the step reads to being there: its region is under way, and the step that gives it is over.
 positional fn check_use(c: &Check, number: u32) {
+  c.must(
+    number < length(c.body.values),
+    "PIR03 {F} a step reads a value that nothing gives in front of it. Define it before use in this or an enclosing region.",
+  )
   let value = c.value_of(number)
   let region = c.region_of(value.region)
   c.value = number

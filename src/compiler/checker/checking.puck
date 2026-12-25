@@ -932,6 +932,7 @@ export enum How: u8 {
   choice = 4    /// The same of a choice,
   disturbed = 5  /// where what it reads may change.
   widens = 6    /// For whether a conversion leaves its lanes as they are.
+  counted = 7   /// For what the formulas are that the ways of a choice give. [Look.other] has their type.
 }
 
 /// A look at an expression: all that its answer hangs on.
@@ -961,6 +962,19 @@ export struct Seen {
   lanes: u32 = 0           /// Of [How.lanes].
   lane_kind: Kinds.Kind = .none
   is_so: bool = false      /// Of the questions whether something is so.
+  counted: Counted = Counted()  /// Of [How.counted].
+}
+
+/// What the ways of a choice give where an `else` stands behind more than the choice and they are formulas: whole
+/// numbers that count steps of [all], so that the formula around it goes on with what they are exactly.
+export struct Counted {
+  kind: Kinds.Kind = .none  /// The type of the formulas, or none if each way gives a number of its place.
+  looks: bool = false      /// Whether [all] is still being found out.
+  /// All numbers that the ways give, or none yet, as a part of a formula.
+  all: Planning.Node = Planning.Node(op = .read, low = 1, high = 0)
+  rounds: bool = false     /// Whether one of them is no number of [kind].
+  is_long: bool = false    /// Whether they need too many bits,
+  stops: bool = false      /// or something in them cannot be worked out.
 }
 
 /// One walk through a statement or a turn of a loop, whose nodes go from [node] to before [end].
