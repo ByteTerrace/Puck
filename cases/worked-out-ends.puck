@@ -1,0 +1,233 @@
+// What the compiler works out of two constants is what the processor makes of the same two numbers, for every type of
+// whole numbers at its ends. A constant of 128 bits above all that a sign leaves room for is worked out as any other,
+// and so is a sum of words with its carry, which numbers of 256 bits are made of.
+module WorkedOutEnds
+
+// The five numbers that each pair here is made of: 0, 1, the greatest number with a sign, the least one with a sign,
+// which is one more than that without it, and all bits.
+fn ends(to: &[T; 5]) where T in integer {
+  let top: T = T(1) << (bits(T) - 1)
+  to[0] = 0
+  to[1] = 1
+  to[2] = wrap(top - 1)
+  to[3] = top
+  to[4] = ~T(0)
+}
+
+// What [of] makes of [x] and [y], in a loop of one turn. The loop hands [x] on, so the compiler knows both numbers only
+// where it takes the loop apart: that is behind the pass that puts functions into each other, which works out what it
+// knows by itself.
+positional fn late(x: T, y: T, of: fn(x: T, y: T) -> T) -> T where T in integer {
+  var made = x
+  for turn: u32 in 0..1 { made = of(x = made, y = y) }
+  return made
+}
+
+// What [of] makes of the numbers [i] and [j] of [ends], which are constants here. Each call hands on a block of its
+// own. That makes it a function of its own, which is called once and so stands where it is called, and [of] goes into
+// its loop if it is short and no loop or call is left in it. Then the compiler works all of it out, and leaves 25
+// numbers to choose from. A quotient and a rest of 256 bits by as many are loops of 256 turns, and so are those of an
+// `i128`, which are made in 256 bits since the quotient of the least number by -1 fits no `i128`. Those stay calls of
+// [of]: the processor works out both sides, and nothing of the compiler is compared. [like] says the type.
+fn known(like: T, i: u32 in 0..5, j: u32 in 0..5, of: fn(x: T, y: T) -> T) -> T where T in integer {
+  let top: T = T(1) << (bits(T) - 1)
+  let most: T = wrap(top - 1)
+  let all: T = ~T(0)
+  if i == 0 and j == 0 { return late(0, 0, (a, b) { of(x = a, y = b) }) }
+  if i == 0 and j == 1 { return late(0, 1, (a, b) { of(x = a, y = b) }) }
+  if i == 0 and j == 2 { return late(0, most, (a, b) { of(x = a, y = b) }) }
+  if i == 0 and j == 3 { return late(0, top, (a, b) { of(x = a, y = b) }) }
+  if i == 0 and j == 4 { return late(0, all, (a, b) { of(x = a, y = b) }) }
+  if i == 1 and j == 0 { return late(1, 0, (a, b) { of(x = a, y = b) }) }
+  if i == 1 and j == 1 { return late(1, 1, (a, b) { of(x = a, y = b) }) }
+  if i == 1 and j == 2 { return late(1, most, (a, b) { of(x = a, y = b) }) }
+  if i == 1 and j == 3 { return late(1, top, (a, b) { of(x = a, y = b) }) }
+  if i == 1 and j == 4 { return late(1, all, (a, b) { of(x = a, y = b) }) }
+  if i == 2 and j == 0 { return late(most, 0, (a, b) { of(x = a, y = b) }) }
+  if i == 2 and j == 1 { return late(most, 1, (a, b) { of(x = a, y = b) }) }
+  if i == 2 and j == 2 { return late(most, most, (a, b) { of(x = a, y = b) }) }
+  if i == 2 and j == 3 { return late(most, top, (a, b) { of(x = a, y = b) }) }
+  if i == 2 and j == 4 { return late(most, all, (a, b) { of(x = a, y = b) }) }
+  if i == 3 and j == 0 { return late(top, 0, (a, b) { of(x = a, y = b) }) }
+  if i == 3 and j == 1 { return late(top, 1, (a, b) { of(x = a, y = b) }) }
+  if i == 3 and j == 2 { return late(top, most, (a, b) { of(x = a, y = b) }) }
+  if i == 3 and j == 3 { return late(top, top, (a, b) { of(x = a, y = b) }) }
+  if i == 3 and j == 4 { return late(top, all, (a, b) { of(x = a, y = b) }) }
+  if j == 0 { return late(all, 0, (a, b) { of(x = a, y = b) }) }
+  if j == 1 { return late(all, 1, (a, b) { of(x = a, y = b) }) }
+  if j == 2 { return late(all, most, (a, b) { of(x = a, y = b) }) }
+  if j == 3 { return late(all, top, (a, b) { of(x = a, y = b) }) }
+  return late(all, all, (a, b) { of(x = a, y = b) })
+}
+
+// [x] out of a loop of one turn: the compiler knows it no sooner than what [late] gives.
+positional fn carried(x: T) -> T where T in integer {
+  var made: T = 0
+  for turn: u32 in 0..1 { made = x }
+  return made
+}
+
+// The product of the numbers [i] and [j] of [ends] that stops at the ends of the type. Of 256 bits it takes more steps
+// than go into the loop of [late] from 25 places, so they stand here for each pair, where both numbers come out of a
+// loop of their own.
+fn known_held_product(like: T, i: u32 in 0..5, j: u32 in 0..5) -> T where T in integer {
+  let zero: T = 0
+  let one: T = 1
+  let top: T = T(1) << (bits(T) - 1)
+  let most: T = wrap(top - 1)
+  let all: T = ~T(0)
+  if i == 0 and j == 0 { return sat(carried(zero) * carried(zero)) }
+  if i == 0 and j == 1 { return sat(carried(zero) * carried(one)) }
+  if i == 0 and j == 2 { return sat(carried(zero) * carried(most)) }
+  if i == 0 and j == 3 { return sat(carried(zero) * carried(top)) }
+  if i == 0 and j == 4 { return sat(carried(zero) * carried(all)) }
+  if i == 1 and j == 0 { return sat(carried(one) * carried(zero)) }
+  if i == 1 and j == 1 { return sat(carried(one) * carried(one)) }
+  if i == 1 and j == 2 { return sat(carried(one) * carried(most)) }
+  if i == 1 and j == 3 { return sat(carried(one) * carried(top)) }
+  if i == 1 and j == 4 { return sat(carried(one) * carried(all)) }
+  if i == 2 and j == 0 { return sat(carried(most) * carried(zero)) }
+  if i == 2 and j == 1 { return sat(carried(most) * carried(one)) }
+  if i == 2 and j == 2 { return sat(carried(most) * carried(most)) }
+  if i == 2 and j == 3 { return sat(carried(most) * carried(top)) }
+  if i == 2 and j == 4 { return sat(carried(most) * carried(all)) }
+  if i == 3 and j == 0 { return sat(carried(top) * carried(zero)) }
+  if i == 3 and j == 1 { return sat(carried(top) * carried(one)) }
+  if i == 3 and j == 2 { return sat(carried(top) * carried(most)) }
+  if i == 3 and j == 3 { return sat(carried(top) * carried(top)) }
+  if i == 3 and j == 4 { return sat(carried(top) * carried(all)) }
+  if j == 0 { return sat(carried(all) * carried(zero)) }
+  if j == 1 { return sat(carried(all) * carried(one)) }
+  if j == 2 { return sat(carried(all) * carried(most)) }
+  if j == 3 { return sat(carried(all) * carried(top)) }
+  return sat(carried(all) * carried(all))
+}
+
+fn sum(x: T, y: T) -> T where T in integer { return wrap(x + y) }
+fn held_sum(x: T, y: T) -> T where T in integer { return sat(x + y) }
+fn difference(x: T, y: T) -> T where T in integer { return wrap(x - y) }
+fn held_difference(x: T, y: T) -> T where T in integer { return sat(x - y) }
+fn product(x: T, y: T) -> T where T in integer { return wrap(x * y) }
+fn held_product(x: T, y: T) -> T where T in integer { return sat(x * y) }
+
+// Nothing is left of a division by 0, and of the least number by -1.
+fn rest(x: T, y: T) -> T where T in integer {
+  if y == 0 { return 0 }
+  return x % y
+}
+
+fn less(x: T, y: T) -> T where T in integer { return if x < y then 1 else 0 }
+fn at_most(x: T, y: T) -> T where T in integer { return if x <= y then 1 else 0 }
+fn greater(x: T, y: T) -> T where T in integer { return if x > y then 1 else 0 }
+fn at_least(x: T, y: T) -> T where T in integer { return if x >= y then 1 else 0 }
+fn equal(x: T, y: T) -> T where T in integer { return if x == y then 1 else 0 }
+fn unequal(x: T, y: T) -> T where T in integer { return if x != y then 1 else 0 }
+fn apart(x: T, y: T) -> T where T in integer { return wrap(max(x, y) - min(x, y)) }
+fn mixed(x: T, y: T) -> T where T in integer { return (x | y) ^ (x & y) }
+
+// A count of bits for each of the five numbers: none, one, one fewer than `T` has, as many, and one more.
+fn count_of(y: T) -> u32 where T in integer {
+  let top: T = T(1) << (bits(T) - 1)
+  return if y == 0 then 0
+      else if y == 1 then 1
+      else if y == wrap(top - 1) then bits(T) - 1
+      else if y == top then bits(T)
+      else bits(T) + 1
+}
+
+// No instruction shifts by as many bits as a number has, or by more: then nothing is left.
+fn up(x: T, y: T) -> T where T in integer {
+  let n = count_of(y = y)
+  return if n < bits(T) then x << n else 0
+}
+
+fn down(x: T, y: T) -> T where T in integer {
+  let n = count_of(y = y)
+  return if n < bits(T) then x >> n else 0
+}
+
+// The nearest number of another type, and the low bits as one.
+fn turned(x: T, y: T) -> T where T in integer {
+  let held: i64 = sat(i64(x))
+  let low: u16 = wrap(u16(y))
+  return wrap(T(held)) ^ wrap(T(low))
+}
+
+// How many bits are set, and how many are not above the highest and below the lowest of them.
+fn counted(x: T, y: T) -> T where T in integer {
+  return wrap(T(popcount(x))) ^ (wrap(T(lzcnt(y))) << 1) ^ (wrap(T(tzcnt(y))) << 2)
+}
+
+// Each pair as the constants of [known] and of [known_held_product], and as numbers that the program reads from a
+// buffer at a place that it is given: only the processor can work with those.
+property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) {
+  let five = stack([T; 5])
+  ends(to = &five)
+  let x = five[i]
+  let y = five[j]
+  known(like = like, i = i, j = j, of = sum) == sum(x = x, y = y)
+  known(like = like, i = i, j = j, of = held_sum) == held_sum(x = x, y = y)
+  known(like = like, i = i, j = j, of = difference) == difference(x = x, y = y)
+  known(like = like, i = i, j = j, of = held_difference) == held_difference(x = x, y = y)
+  known(like = like, i = i, j = j, of = product) == product(x = x, y = y)
+  known_held_product(like = like, i = i, j = j) == held_product(x = x, y = y)
+  known(like = like, i = i, j = j, of = rest) == rest(x = x, y = y)
+  known(like = like, i = i, j = j, of = less) == less(x = x, y = y)
+  known(like = like, i = i, j = j, of = at_most) == at_most(x = x, y = y)
+  known(like = like, i = i, j = j, of = greater) == greater(x = x, y = y)
+  known(like = like, i = i, j = j, of = at_least) == at_least(x = x, y = y)
+  known(like = like, i = i, j = j, of = equal) == equal(x = x, y = y)
+  known(like = like, i = i, j = j, of = unequal) == unequal(x = x, y = y)
+  known(like = like, i = i, j = j, of = apart) == apart(x = x, y = y)
+  known(like = like, i = i, j = j, of = mixed) == mixed(x = x, y = y)
+  known(like = like, i = i, j = j, of = up) == up(x = x, y = y)
+  known(like = like, i = i, j = j, of = down) == down(x = x, y = y)
+  known(like = like, i = i, j = j, of = turned) == turned(x = x, y = y)
+  known(like = like, i = i, j = j, of = counted) == counted(x = x, y = y)
+}
+
+// A quotient has `else` for a divisor of 0 and for the least number by -1. That of the least `i256` by -1 fits no type,
+// which the checker refuses: so this is for all types but `i256`.
+fn quotient(x: T, y: T) -> T where T in u8, u16, u32, u64, u128, u256, i8, i16, i32, i64, i128 { return x / y else 0 }
+
+fn is_quotient_known(
+  like: T,
+  i: u32 in 0..5,
+  j: u32 in 0..5,
+) -> bool where T in u8, u16, u32, u64, u128, u256, i8, i16, i32, i64, i128 {
+  let five = stack([T; 5])
+  ends(to = &five)
+  return known(like = like, i = i, j = j, of = quotient) == quotient(x = five[i], y = five[j])
+}
+
+property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) { is_quotient_known(like = like, i = i, j = j) }
+
+// A word for each of the five numbers of 256 bits: the same five of 64 bits.
+fn word_of(y: u256) -> u64 {
+  let high: u64 = 1 << 63
+  let top: u256 = 1 << 255
+  return if y == 0 then 0
+      else if y == 1 then 1
+      else if y == top - 1 then high - 1
+      else if y == top then high
+      else ~u64(0)
+}
+
+// A quotient and a rest of 256 bits by one word are divisions of two words by one, and no loop: [known] has them as
+// numbers too. With a sign they are too long for that, so this is for `u256`.
+fn quotient_by_word(x: u256, y: u256) -> u256 { return x / word_of(y = y) else 0 }
+
+fn rest_by_word(x: u256, y: u256) -> u256 {
+  let by = word_of(y = y)
+  if by == 0 { return 0 }
+  return x % by
+}
+
+property(i: u32 in 0..5, j: u32 in 0..5) {
+  let five = stack([u256; 5])
+  ends(to = &five)
+  let x = five[i]
+  let y = five[j]
+  known(like = 0u256, i = i, j = j, of = quotient_by_word) == quotient_by_word(x = x, y = y)
+  known(like = 0u256, i = i, j = j, of = rest_by_word) == rest_by_word(x = x, y = y)
+}
