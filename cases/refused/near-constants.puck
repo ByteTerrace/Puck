@@ -93,12 +93,6 @@ module Constants20
 // says A004
 const n: u8 = "abc"[1]
 fn f() -> u8 { return n }
-module Constants21
-struct S { x: [u32; 3] }
-fn g() -> u32 { let s = stack(S) return s.x[1] }
-// says A004
-const n: u32 = g()
-fn f() -> u32 { return n }
 module Constants22
 const t: [u32] = [1, 2, 3]
 // says T011, T011

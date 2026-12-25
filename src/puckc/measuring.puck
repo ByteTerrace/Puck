@@ -1768,9 +1768,16 @@ positional fn told_number(thousandths: i64) -> fixed64? {
 }
 
 example {
-  let numbers = stack([told_number(12345), told_number(-1), told_number(1000), told_number(nothing)])
+  let events = ToldEvents(
+    instructions = told_number(12345),
+    jumps = told_number(-1),
+    wrong = told_number(1000),
+    fills = told_number(nothing),
+    held = told_number(1),
+  )
   let w = stack(Json.Writer(to = stack([u8; 100])))
-  w.write(numbers) and w.written() == "[12.345,-0.001,1,null]"
+  w.write(events)
+  w.written() == "{\"instructions\":12.345,\"jumps\":-0.001,\"wrong\":1,\"fills\":null,\"held\":0.001}"
 }
 
 positional fn told_loop(w: &Work, loop: Loop, around: Loop, model: i64) -> ToldLoop {
