@@ -10,9 +10,11 @@
 module Emitter
 import Arenas
 import Assembler
+import CarryChains
 import Choices
 import Flags
 import Frames
+import InFrame
 import Instructions
 import Joins
 import Jumps
@@ -97,6 +99,7 @@ export struct Walk {
   prologue: u32        // The first note behind the prologue of a function that begins with its frame.
   framed: bool
   parted: bool         // Whether a part of the function alone has the frame,
+  in_frame: &[bool]    // by operation whether it reaches a buffer,
   ways: Frames.Ways    // and which part that is.
   entry: u32           // The label in front of the part, for jumps from around it, or [Frames.nowhere] if there are none.
   backs: &[Back]       // By label whether a jump from the part goes there, where the frame is given back.
@@ -366,11 +369,18 @@ positional fn touch(k: &Walk, base: u8, disp: i32) {
   k.w.notes.add(Assembler.Note(disp = disp, row = test, size = 4, a = Assembler.memory, b = 0, count = 2, base = base))
 }
 
-// Adds the instruction [note], which makes the next step of the frame.
-positional fn makes(k: &Walk, note: Assembler.Note, step: Unwinding.Step) {
-  let before = k.steps.count
-  k.w.notes.supply.push(&k.steps, step)
-  k.w.notes.add(Assembler.stepped(note, before, sat(before + 1)))
+// Lists the steps that make the frame. They are known before any code is written: a block of the part with the frame can
+// stand in front of the code that makes that, where a loop that stands behind the function goes back to it.
+positional fn list_steps(k: &Walk) {
+  let supply = &k.w.notes.supply
+  if k.w.based {
+    supply.push(&k.steps, Unwinding.Step(register = rbp))
+    supply.push(&k.steps, Unwinding.Step(does = .base))
+  }
+  for r: u8 in 0..16 {
+    if (k.w.choice.saved >> r) & 1 != 0 { supply.push(&k.steps, Unwinding.Step(register = r)) }
+  }
+  if k.w.frame > 0 { supply.push(&k.steps, Unwinding.Step(does = .room, bytes = u32(k.w.frame))) }
 }
 
 positional fn on_register(row: u16, r: u8) -> Assembler.Note {
@@ -394,7 +404,10 @@ export positional fn begin(k: &Walk, framed: bool, saved: u32, bytes: u32) {
   k.w.saved = popcount(saved)
   k.w.frame = wrap(i32(min(bytes, 1 << 30)))
   k.w.based = true
-  if framed { k.enter() }
+  if framed {
+    k.list_steps()
+    k.enter()
+  }
   k.prologue = k.w.notes.here()
 }
 
@@ -419,40 +432,43 @@ export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
 // Makes the frame. It is touched every [stride] bytes in order, so that no touch skips the page that guards the stack.
 // In the middle of a function the flags can still tell something, and only a frame that is touched writes them there.
 positional fn enter(k: &Walk) {
-  let n = &k.w.notes
-  if k.w.based {
-    k.makes(on_register(push, rbp), Unwinding.Step(register = rbp))
-    k.makes(Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = rsp, count = 2), Unwinding.Step(does = .base))
-  }
-  for r: u8 in 0..16 {
-    if (k.w.choice.saved >> r) & 1 != 0 { k.makes(on_register(push, r), Unwinding.Step(register = r)) }
-  }
-  let bytes = u32(max(k.w.frame, 0))
-  if bytes > 0 {
-    let steps = bytes / stride
-    if steps <= most_touches {
-      for p in 0..steps { k.touch(rsp, sat(i32(-(i64(p) + 1) * stride))) }
-    } else {
-      let again = n.new_label()
-      n.add(Assembler.Note(
-        disp = sat(i32(-i64(steps) * stride)),
-        row = lea,
-        size = 8,
-        a = r11,
-        b = Assembler.memory,
-        count = 2,
-        base = rsp,
-      ))
-      n.put(Notes.mov, 8, 2, 0, rsp)
-      n.bind(again, steps)
-      n.add(with_number(with_subtract, 0, stride))
-      k.touch(0, 0)
-      n.add(Assembler.Note(row = add, member = with_compare, size = 8, a = 0, b = r11, count = 2))
-      n.jump_if_so(.unequal, again)
+  let steps = k.steps.used()
+  for nth: u32 in 0..length(steps) {
+    let step = steps[nth]
+    var note = on_register(push, step.register)
+    if step.does == .base { note = Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = rsp, count = 2) }
+    if step.does == .room {
+      k.touch_all(step.bytes)
+      note = if k.parted then move_stack(sat(-k.w.frame)) else with_number(with_subtract, rsp, step.bytes)
     }
-    let step = Unwinding.Step(does = .room, bytes = bytes)
-    k.makes(if k.parted then move_stack(sat(-k.w.frame)) else with_number(with_subtract, rsp, bytes), step)
+    k.w.notes.add(Assembler.stepped(note, nth, nth + 1))
   }
+}
+
+// Touches each part of [bytes] below the stack pointer.
+positional fn touch_all(k: &Walk, bytes: u32) {
+  let n = &k.w.notes
+  let steps = bytes / stride
+  if steps <= most_touches {
+    for p in 0..steps { k.touch(rsp, sat(i32(-(i64(p) + 1) * stride))) }
+    return
+  }
+  let again = n.new_label()
+  n.add(Assembler.Note(
+    disp = sat(i32(-i64(steps) * stride)),
+    row = lea,
+    size = 8,
+    a = r11,
+    b = Assembler.memory,
+    count = 2,
+    base = rsp,
+  ))
+  n.put(Notes.mov, 8, 2, 0, rsp)
+  n.bind(again, steps)
+  n.add(with_number(with_subtract, 0, stride))
+  k.touch(0, 0)
+  n.add(Assembler.Note(row = add, member = with_compare, size = 8, a = 0, b = r11, count = 2))
+  n.jump_if_so(.unequal, again)
 }
 
 // Gives the frame back: by an addition, if nobody asks for the flags behind it.
@@ -598,7 +614,7 @@ positional fn lies_in_frame(k: &Walk, v: i32) -> bool {
 positional fn needs_frame(k: &Walk, i: u32) -> bool {
   let o = k.operation(i)
   let f = &k.w.f
-  if o.code == .call or Operations.takes_buffer(o, Operations.used(o, &f)) { return true }
+  if o.code == .call or (k.in_frame[i] else false) { return true }
   if is_nothing(&k, i) { return false }
   let step = k.w.steps[i] else { return true }
   let given = k.w.choice.given[i] else { return true }
@@ -624,6 +640,8 @@ positional fn part(k: &Walk) {
   let supply = &k.w.notes.supply
   if not w.open(count, &supply) { return }
   let touches = k.w.frame >= stride
+  k.in_frame = supply.zeros(count)
+  let _ = InFrame.mark(k.operations, k.w.f.operands, length(k.w.f.shapes), k.in_frame, &supply)
   var after = false            // Whether the last operation ends a block.
   k.framed = false
   for i in 0..count {
@@ -939,6 +957,7 @@ positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
     r.open(&f)
     done = Shortcuts.run(&r) and Joins.run(&r)
     if done {
+      CarryChains.run(&r)
       Flags.run(&r)
       Flags.turns(&r)
       Splits.run(&r)
@@ -1017,6 +1036,7 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   k.part()
   made.code.frame = if not k.framed then 8 else if w.based then u64(max(all, 0)) + 16 else 8 + 8 * u64(max(w.saved, 0))
   w.bare = not k.framed or k.parted
+  if k.framed { k.list_steps() }
   if not w.bare { k.enter() }
   k.prologue = w.notes.here()
   let words = Reused.Words(low = sat(i32(-8 * (i64(w.saved) + w.choice.slots))), high = -8 * i32(w.saved & 31))

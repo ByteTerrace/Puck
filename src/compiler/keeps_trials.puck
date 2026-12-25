@@ -1,0 +1,369 @@
+/// Tries what `Backend.free_loops` does, [Keeps] and [Limits], on loops that are drawn: places that count, that are
+/// written on one way or read alone, and rows whose elements a turn reads and writes by its number, from the end on, or
+/// by what a place holds. Some loops have a limit that ends the program. All of it goes through two addresses that can
+/// be the same or overlap, and a buffer of the frame. The steps are played before the passes and behind them
+/// ([ContentsTrials]), and both have to leave the same memory, or to end the program.
+module KeepsTrials
+import Apart
+import Arenas
+import Backend
+import Chance
+import ContentsTrials
+import Edited
+import Keeps
+import Lists
+import OperatorRules
+import Pir
+import Supplies
+import Unused
+import Values
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- Drawing
+
+// Values are known by their numbers: `%v7`.
+struct Drawn {
+  room: Supplies.Supply
+  text: Lists.List(u8)
+  seed: u64
+  nth: u64
+  names: u32
+  values: Lists.List(u32)     // What can be read here.
+}
+
+positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below {
+  wrap(d.nth += 1)
+  return wrap(u32(Chance.splitmix64(seed = d.seed, index = d.nth) >> 32)) % below
+}
+
+// Says [text] with a number for each `#`: those of [numbers], one after another.
+positional fn say(d: &Drawn, text: [u8], numbers: [u32]) {
+  var nth: u32 = 0
+  for letter in text {
+    if letter != '#' {
+      d.room.push(&d.text, letter)
+      continue
+    }
+    d.room.push_number(&d.text, numbers[nth] else 0)
+    wrap(nth += 1)
+  }
+}
+
+positional fn fresh(d: &Drawn) -> u32 {
+  wrap(d.names += 1)
+  return d.names
+}
+
+positional fn some_value(d: &Drawn) -> u32 {
+  let count = max(d.values.count, 1)
+  let back = if draw(&d, 2) == 0 then draw(&d, min(count, 3)) else draw(&d, count)
+  return d.values.get(i64(count) - 1 - back) else 0
+}
+
+// A place in one of the three buffers. The first words are drawn more often.
+positional fn some_word(d: &Drawn) -> u32 in 0..=20 {
+  return 4 * (if draw(&d, 3) == 0 then draw(&d, 6) else draw(&d, 2))
+}
+
+positional fn load(d: &Drawn, buffer: u32, at: u32) -> u32 {
+  let made = fresh(&d)
+  say(&d, "  %v# = load loose u32, %p# + #\n", [made, buffer, at])
+  d.room.push(&d.values, made)
+  return made
+}
+
+positional fn sum(d: &Drawn, value: u32) -> u32 {
+  let made = fresh(&d)
+  say(&d, "  %v# = add.wrap %v#, %v#\n", [made, value, some_value(&d)])
+  d.room.push(&d.values, made)
+  return made
+}
+
+// The address of an element: by the number of the turn, from the last one on, or by the value [by].
+positional fn element(d: &Drawn, buffer: u32, by: u32) -> u32 {
+  let made = fresh(&d)
+  if by != nowhere {
+    say(&d, "  %w# = convert u64, %v#\n", [made, by])
+  } else if draw(&d, 4) == 0 {
+    say(&d, "  %d# = sub %last, %i\n  %w# = convert u64, %d#\n", [made, made, made])
+  } else {
+    say(&d, "  %w# = convert u64, %i\n", [made])
+  }
+  say(&d, "  %p# = index %p#, %w#, 4\n", [made, buffer, made])
+  return made
+}
+
+positional fn touch(d: &Drawn, buffer: u32, by: u32) {
+  let at = element(&d, buffer, by)
+  let past = 4 * draw(&d, 3)
+  if draw(&d, 3) == 0 {
+    say(&d, "  store loose %v#, %p# + #\n", [some_value(&d), at, past])
+  } else {
+    let value = load(&d, at, past)
+    let _ = sum(&d, value)
+  }
+}
+
+positional fn steps(d: &Drawn, deep: u32 in 0..=2) depth 3 bound 256 {
+  for _ in 0..1 + draw(&d, 4) {
+    let kind = draw(&d, 32)
+    let buffer = draw(&d, 3)
+    let at = some_word(&d)
+    if kind < 10 {
+      // It counts there.
+      let value = load(&d, buffer, at)
+      say(&d, "  store loose %v#, %p# + #\n", [sum(&d, value), buffer, at])
+    } else if kind < 13 {
+      say(&d, "  store loose %v#, %p# + #\n", [some_value(&d), buffer, at])
+    } else if kind < 15 {
+      let _ = load(&d, buffer, at)
+    } else if kind < 21 {
+      touch(&d, buffer, nowhere)
+    } else if kind < 24 and deep > 0 {
+      // An element where a place says, if that is one of the row.
+      let value = load(&d, buffer, at)
+      let test = fresh(&d)
+      let count = d.values.count
+      say(&d, "  %t# = lt %v#, %n\n  if %t# {\n", [test, value, test])
+      touch(&d, draw(&d, 3), value)
+      say(&d, "  yield\n  }\n", [])
+      d.values.truncate(count)
+    } else if kind < 27 and deep > 0 {
+      // The last element goes, as `pop` has it, or one more comes.
+      let value = load(&d, buffer, at)
+      let test = fresh(&d)
+      let count = d.values.count
+      say(&d, "  %t# = lt %zero, %v#\n  if %t# {\n  %v# = ", [test, value, test, test])
+      let rises = draw(&d, 2) == 0
+      say(&d, if rises then "add.wrap %v#, %one\n" else "sub %v#, %one\n", [value])
+      say(&d, "  store loose %v#, %p# + #\n", [test, buffer, at])
+      touch(&d, draw(&d, 3), if rises then value else test)
+      say(&d, "  yield\n  }\n", [])
+      d.values.truncate(count)
+    } else if kind < 30 and deep > 0 {
+      let test = fresh(&d)
+      let count = d.values.count
+      say(&d, "  %t# = lt %v#, %v#\n  if %t# {\n", [test, some_value(&d), some_value(&d), test])
+      steps(&d, deep - 1)
+      if draw(&d, 2) == 0 {
+        say(&d, "  yield\n  } else {\n", [])
+        d.values.truncate(count)
+        steps(&d, deep - 1)
+      }
+      say(&d, "  yield\n  }\n", [])
+      d.values.truncate(count)
+    } else if kind == 30 and draw(&d, 2) == 0 {
+      say(&d, "  call @touch(%p#)\n", [buffer])
+    } else if kind == 31 and draw(&d, 2) == 0 {
+      let made = fresh(&d)
+      say(&d, "  %h# = const u16 #\n  store loose %h#, %p# + #\n", [made, draw(&d, 65536), made, buffer, at + 2])
+    }
+  }
+}
+
+// Draws a loop of up to eight turns.
+positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
+  d.room.open(&from.source)
+  d.seed = seed
+  d.names = 9
+  say(&d, ContentsTrials.front, [])
+  say(&d, "  %p2 = stack 64\n  %zero = const u32 0\n  %one = const u32 1\n  %n = const u32 #\n", [1 + draw(&d, 8)])
+  say(&d, "  %last = sub %n, %one\n", [])
+  for k in 0..2 { d.room.push(&d.values, k) }
+  // Small numbers in some places, so that they say where an element lies.
+  for k in 0..3 { say(&d, "  store loose %last, %p# + #\n", [k, some_word(&d)]) }
+  // Some have a limit, which ends the program in the turn that it says.
+  let limited = draw(&d, 3) == 0
+  say(&d, "  %few = const u32 #\n  %first = const u32 #\n", [draw(&d, 9), draw(&d, 2)])
+  say(&d, if limited then "  %i.3, %v8, %turns.3" else "  %i.3, %v8", [])
+  say(&d, " = loop bound 8 ends carry(%i: u32 = %zero, %v7: u32 = %v1", [])
+  say(&d, if limited then ", %turns: u32 = %first) -> (u32, u32, u32) {\n" else ") -> (u32, u32) {\n", [])
+  if limited {
+    say(&d, "  %over = eq %turns, %few\n  if %over {\n  fault %p0\n  yield\n  }\n  %turns.2 = add %turns, %one\n", [])
+  }
+  d.room.push(&d.values, 7)
+  steps(&d, 2)
+  say(&d, "  %i.2 = add %i, %one\n  %more = lt %i.2, %n\n", [])
+  let given = some_value(&d)
+  let leaves = draw(&d, 2) == 0
+  if leaves {
+    say(&d, "  %here = lt %v#, %v#\n  %on = and %here, %more\n", [some_value(&d), some_value(&d)])
+  }
+  say(&d, "  next %i.2, %v#", [given])
+  if limited { say(&d, ", %turns.2", []) }
+  say(&d, if leaves then " while %on\n  }\n" else " while %more\n  }\n", [])
+  say(&d, "  store loose %v8, %to + 0\n", [])
+  // What lies in the frame is seen only so.
+  for k in 0..16u32 {
+    say(&d, "  %e# = load loose u32, %p2 + #\n  store loose %e#, %to + #\n", [k, 4 * k, k, 4 + 4 * k])
+  }
+  say(&d, "  return\n}\n", [])
+}
+
+// Runs the pass over [c] in the way of `Backend`.
+positional fn keep(c: &Edited.Code, params: [Pir.Param], ordered: bool) -> bool {
+  let l = stack(Apart.Loop)
+  let given = stack(Values.Given)
+  given.told = true
+  Values.number(&c, &given, &l.counting, &l.facts)
+  Unused.remove(&c)
+  let count = c.steps.count
+  Backend.free_loops(&c, &l, &given, params, ordered, &stack(Lists.List(u32)))
+  return c.steps.count != count
+}
+
+// Whether the code that [seed] says leaves the same memory behind the pass, wherever the second address leads.
+positional fn is_right(seed: u64, ordered: bool, x: u32, y: u32) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let d = stack(Drawn)
+  make(&d, seed, &arena)
+  let m = stack(Pir.Module)
+  let body = stack(Pir.Body)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 20]))
+  c.room.open(&c.arena.source)
+  if not ContentsTrials.show(&c, &m, &body, d.text.used(), &arena) { return false }
+  let before = stack([[u8]; 3])
+  for k in 0..3 { before[k] = ContentsTrials.played(&c, ContentsTrials.seconds[k], x, y) }
+  let _ = keep(&c, body.params, ordered)
+  for k in 0..3 { if ContentsTrials.played(&c, ContentsTrials.seconds[k], x, y) != before[k] { return false } }
+  return not c.is_short() and not d.room.short
+}
+
+property(seed: u64, ordered: bool, x: u32 in 0..4, y: u32) {
+  for k in 0..16u32 { is_right(Chance.splitmix64(seed = seed, index = k), ordered, x, y) }
+}
+
+// ---- Shapes
+
+// What the pass leaves of the reads and writes of a loop with the steps [steps], as [ContentsTrials.shape_of] says it.
+positional fn left_of(steps: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let body = stack(Pir.Body)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 17]))
+  c.room.open(&c.arena.source)
+  let source = room.joined([ContentsTrials.front, begins, steps, ends])
+  if not ContentsTrials.show(&c, &m, &body, source, &from) { return "" }
+  let _ = keep(&c, body.params, ordered)
+  return ContentsTrials.shape_of(&c, &room)
+}
+
+const begins: [u8] = """
+  %own = stack 64
+  %zero = const u32 0
+  %one = const u32 1
+  %i.3 = loop bound 8 ends carry(%i: u32 = %zero) -> (u32) {
+"""
+
+const ends: [u8] = """
+    %i.2 = add %i, %one
+    %more = lt %i.2, %v0
+    next %i.2 while %more
+  }
+  %e = load loose u32, %own + 4
+  store loose %e, %to + 0
+  return
+}
+"""
+
+const counts: [u8] = """
+  %a = load loose u32, %p0 + 8
+  %b = add.wrap %a, %i
+  store loose %b, %p0 + 8
+"""
+
+const counts_in_the_frame: [u8] = """
+  %a = load loose u32, %own + 4
+  %b = add.wrap %a, %i
+  store loose %b, %own + 4
+"""
+
+const counts_one_way: [u8] = """
+  %t = lt %i, %v1
+  if %t {
+    %a = load loose u32, %p0 + 8
+    %b = add.wrap %a, %i
+    store loose %b, %p0 + 8
+    yield
+  }
+"""
+
+const counts_beside_a_call: [u8] = """
+  %a = load loose u32, %p0 + 8
+  %b = add.wrap %a, %i
+  store loose %b, %p0 + 8
+  call @touch(%p1)
+"""
+
+const counts_two: [u8] = """
+  %a = load loose u32, %p0 + 8
+  store loose %i, %p1 + 8
+  %b = add.wrap %a, %i
+  store loose %b, %p0 + 8
+"""
+
+const adds_a_row: [u8] = """
+  %k = convert u64, %i
+  %p = index %p1, %k, 4
+  %x = load loose u32, %p + 0
+  %a = load loose u32, %p0 + 8
+  %b = add.wrap %a, %x
+  store loose %b, %p0 + 8
+"""
+
+// The other way round the count never rises, so all that is written lies up to where it began.
+const pushes: [u8] = """
+  %a = load loose u32, %p0 + 8
+  %b = add.wrap %a, %one
+  store loose %b, %p0 + 8
+  %k = convert u64, %a
+  %p = index %p1, %k, 4
+  store loose %i, %p + 0
+"""
+
+const pops: [u8] = """
+  %a = load loose u32, %p0 + 8
+  %t = lt %zero, %a
+  if %t {
+    %b = sub %a, %one
+    store loose %b, %p0 + 8
+    %k = convert u64, %b
+    %p = index %p1, %k, 4
+    store loose %i, %p + 0
+    yield
+  }
+"""
+
+const counts_in_part: [u8] = """
+  %a = load loose u32, %p0 + 8
+  %b = add.wrap %a, %i
+  store loose %b, %p0 + 8
+  %h = const u16 7
+  store loose %h, %p0 + 10
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  // Read before the loop, written behind it.
+  left_of(counts, false, &arena) == "r8{}w8r4w0"
+  left_of(counts_one_way, false, &arena) == "r8{{}}w8r4w0"
+  left_of(counts_in_the_frame, false, &arena) == "r4{}w4r4w0"
+  // In code of a node another thread may look at each write, but not in the frame.
+  left_of(counts, true, &arena) == "{r8w8}r4w0"
+  left_of(counts_in_the_frame, true, &arena) == "r4{}w4r4w0"
+  // A call may read and write it, and so may a write of a part of it.
+  left_of(counts_beside_a_call, false, &arena) == "{r8w8}r4w0"
+  left_of(counts_in_part, false, &arena) == "{r8w8w10}r4w0"
+  // Where another address may be the same, it is asked first, and the loop is there as it was too.
+  left_of(counts_two, false, &arena) == "r8r8{{}w8w8{r8w8w8}}r4w0"
+  left_of(adds_a_row, false, &arena) == "r8{{r0}w8{r0w8}}r4w0"
+  // Nobody knows in front of the loop how far a count goes that rises.
+  left_of(pushes, false, &arena) == "{r8w8w0}r4w0"
+  left_of(pops, false, &arena) == "r8{{{w0}}w8{r8{w8w0}}}r4w0"
+}

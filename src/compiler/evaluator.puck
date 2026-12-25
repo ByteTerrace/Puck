@@ -258,6 +258,8 @@ positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &
     }
     return true
   }
+  // In wider lanes a number names several bytes.
+  if kind != .u8 { return false }
   for k in 0..length(out) {
     let which = by.lanes[k] else { return false }
     if which > 15 { return false }

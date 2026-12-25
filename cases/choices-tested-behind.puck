@@ -1,0 +1,91 @@
+/// A choice between two constants in one arm of a branch, and behind both arms a test of what came of it. The path
+/// through that arm makes the comparison of the choice its jump, and not one more on the constant that it chose.
+module ChoicesTestedBehind
+
+fn has(of: [u64], number: u32) -> bool {
+  let word = of[number / 64] else { return false }
+  return (word >> (number % 64)) & 1 != 0
+}
+
+// Leaves a loop behind the arms, as a walk over a board does.
+fn steps(from: u32, by: u32 in 1..100, taken: [u64]) -> u32 {
+  var at = from
+  for n in 0..200 {
+    at = wrap(at + by)
+    if at == from or has(of = taken, number = at) { return n }
+  }
+  return 200
+}
+
+fn steps_model(from: u32, by: u32 in 1..100, taken: [u64]) -> u32 {
+  var at = from
+  var n: u32 = 0
+  while n < 200 bound 200 {
+    at = wrap(at + by)
+    if at == from { break }
+    let word = taken[at / 64] else 0
+    if popcount(word & (1 << (at % 64))) == 1 { break }
+    n += 1
+  }
+  return n
+}
+
+property(from: u32 in 0..300, by: u32 in 1..100, a: u64, b: u64, c: u64, count: u64 in 0..=3) {
+  let taken = stack([a, b, c])
+  steps(from = from, by = by, taken = taken[0..count]) == steps_model(from = from, by = by, taken = taken[0..count])
+}
+
+// The number that an arm chose, held against another one in each way, and read once more behind that.
+fn ordered(way: u32, x: i32, y: i32, limit: u32) -> u32 {
+  let chosen: i32 = if way < limit then (if x < y then -3 else 5) else 1
+  let low = if chosen < 0 then 10 else 20
+  let high = if chosen >= 5 then 100 else 200
+  let same = if chosen == 1 then 1000 else 2000
+  return low + high + same + u32(chosen + 3)
+}
+
+fn ordered_model(way: u32, x: i32, y: i32, limit: u32) -> u32 {
+  if way >= limit { return 20 + 200 + 1000 + 4 }
+  return if x < y then 10 + 200 + 2000 else 20 + 100 + 2000 + 8
+}
+
+property(way: u32 in 0..4, x: i32, y: i32, limit: u32 in 0..4) {
+  ordered(way = way, x = x, y = y, limit = limit) == ordered_model(way = way, x = x, y = y, limit = limit)
+  ordered(way = way, x = x, y = x, limit = limit) == ordered_model(way = way, x = x, y = x, limit = limit)
+}
+
+// What the choice compared changes before the test: the test may not ask it again.
+fn changed(way: u32, x: u32, to: &[u32; 1]) -> u32 {
+  var own = x
+  var kind: u32 = 7
+  if way != 0 {
+    kind = if own > 100 then 4 else 9
+    own = wrap(own * 3 + 1)
+  }
+  to[0] = own
+  if kind > 8 { return own }
+  return wrap(own + kind)
+}
+
+property(way: u32 in 0..2, x: u32) {
+  let to = stack([u32; 1])
+  let own = if way == 0 then x else wrap(x * 3 + 1)
+  let kind: u32 = if way == 0 then 7 else if x > 100 then 4 else 9
+  changed(way = way, x = x, to = to) == (if kind > 8 then own else wrap(own + kind))
+  to[0] == own
+}
+
+// Both constants lead the same way, or the choice compares numbers of another width, or floats.
+fn mixed(way: u32, x: u64, f: float32) -> u32 {
+  let a: u32 = if way == 1 then (if x > 5000000000 then 2 else 3) else if way == 2 then (if f < 1 then 0 else 4) else 0
+  let first = if a >= 2 then 1 else 0
+  return first + (if a == 3 then 10 else 20)
+}
+
+example {
+  mixed(way = 1, x = 5000000001, f = 0) == 21
+  mixed(way = 1, x = 5000000000, f = 0) == 11
+  mixed(way = 2, x = 0, f = 0.5) == 20
+  mixed(way = 2, x = 0, f = 1.5) == 21
+  mixed(way = 0, x = 0, f = 1.5) == 20
+}
