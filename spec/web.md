@@ -44,7 +44,7 @@ to all modules in it. From the lowest:
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
 ([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/page/node.puck). The page gives a
-launcher at most 256 MiB and a compiler at most 2 GiB, and the program says so when it needs more. A world of the checkout plays in 160 MiB, of which 96 MiB are the
+launcher at most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in 160 MiB, of which 96 MiB are the
 pools, and the compiler takes 128 MiB to build it.
 
 `puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
