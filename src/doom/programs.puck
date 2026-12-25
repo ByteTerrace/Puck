@@ -88,9 +88,6 @@ export struct Program {
   last_stage: Games.Stage = .demo_screen
   shown_stage: i32 = -1
   fuzz: u32 in 0..50 = 0
-  /// The frame, a number in [colors] for each point, and what these look like.
-  screen: [u8; Pictures.frame_bytes]
-  colors: [u32; 256]
   palette: i32 = -1
   saves: [[u8; save_bytes]; 6]
   save_counts: [u32; 6]
@@ -304,7 +301,11 @@ positional fn cheat_music(p: &Program, g: &Games.Game) {
   own.message = Sayings.STSTR_MUS
   if g.mode == .commercial {
     let n = tens * 10 + ones
-    if n > 35 or n < 1 { own.message = Sayings.STSTR_NOMUS } else { Sounds.play(&g, min(Noises.mus_runnin + u32(n) - 1, Noises.music_count - 1), true) }
+    if n > 35 or n < 1 {
+      own.message = Sayings.STSTR_NOMUS
+    } else {
+      Sounds.play(&g, min(Noises.mus_runnin + u32(n) - 1, Noises.music_count - 1), true)
+    }
   } else {
     let n = (tens - 1) * 9 + ones - 1
     if n > 31 or n < 0 { own.message = Sayings.STSTR_NOMUS } else { Sounds.play(&g, Noises.mus_e1m1 + u32(n), true) }
@@ -422,9 +423,13 @@ positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.
   if m.mouse_wait == 0 {
     wrap(m.mouse_y += clamp(d.moved.y, -200, 200))
     wrap(m.mouse_x += clamp(d.moved.x, -200, 200))
-    let key = if m.mouse_y > 60 then Keys.down else if m.mouse_y < -60 then Keys.up
-        else if m.mouse_x > 60 then Keys.right else if m.mouse_x < -60 then Keys.left
-        else if d.clicked & 1 != 0 then Keys.enter else if d.clicked & 2 != 0 then Keys.backspace else 0
+    let key = if m.mouse_y > 60 then Keys.down
+        else if m.mouse_y < -60 then Keys.up
+        else if m.mouse_x > 60 then Keys.right
+        else if m.mouse_x < -60 then Keys.left
+        else if d.clicked & 1 != 0 then Keys.enter
+        else if d.clicked & 2 != 0 then Keys.backspace
+        else 0
     if key != 0 {
       m.mouse_x = 0
       m.mouse_y = 0
@@ -435,9 +440,13 @@ positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.
   if m.pad_wait != 0 { return }
   let x = d.left_stick.x
   let y = d.left_stick.y
-  let key = if y > 0.5 then Keys.down else if y < -0.5 then Keys.up else if x > 0.5 then Keys.right
-      else if x < -0.5 then Keys.left else if d.pressed & 1 != 0 then (if m.asks then u8('y') else Keys.enter)
-      else if d.pressed & 2 != 0 then (if m.asks then u8('n') else Keys.backspace) else 0
+  let key = if y > 0.5 then Keys.down
+      else if y < -0.5 then Keys.up
+      else if x > 0.5 then Keys.right
+      else if x < -0.5 then Keys.left
+      else if d.pressed & 1 != 0 then (if m.asks then u8('y') else Keys.enter)
+      else if d.pressed & 2 != 0 then (if m.asks then u8('n') else Keys.backspace)
+      else 0
   if key == 0 { return }
   m.pad_wait = 5
   tap(&p, &g, &of, key)
@@ -452,11 +461,15 @@ positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.D
     if key == 0 { continue }
     let sign = Keys.sign_of(key, shift)
     let down = Desks.is_down(desk = d, key = place)
-    if Desks.is_struck(desk = d, key = place) { stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = true)) }
+    if Desks.is_struck(desk = d, key = place) {
+      stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = true))
+    }
     if not down and p.at_place[place] { stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = false)) }
     p.at_place[place] = down
   }
-  if d.pressed & pad_start != 0 { stroke(&p, &g, &of, Keys.Stroke(key = Keys.escape, sign = Keys.escape, goes_down = true)) }
+  if d.pressed & pad_start != 0 {
+    stroke(&p, &g, &of, Keys.Stroke(key = Keys.escape, sign = Keys.escape, goes_down = true))
+  }
   if d.pressed & pad_select != 0 { stroke(&p, &g, &of, Keys.Stroke(key = Keys.tab, sign = Keys.tab, goes_down = true)) }
   if p.menu.is_on {
     steer_menu(&p, &g, &of, d)
@@ -675,7 +688,9 @@ positional fn special_buttons(p: &Program, g: &Games.Game) {
 export positional fn turn_game(p: &Program, g: &Games.Game, of: &Wads.Files, cmds: [Games.Command; 4]) {
   if p.goes_on { advance(&p, &g, &of) }
   Menus.turn(&p.menu)
-  for i in 0..4 { if g.playing[i] and g.players[i].living == .reborn and g.stage == .level { Rounds.bring_back(&g, i) } }
+  for i in 0..4 {
+    if g.playing[i] and g.players[i].living == .reborn and g.stage == .level { Rounds.bring_back(&g, i) }
+  }
   act(&p, &g, &of)
   let slot = wrap(u32(g.tic)) % 16
   for i in 0..4 {
@@ -694,7 +709,8 @@ export positional fn turn_game(p: &Program, g: &Games.Game, of: &Wads.Files, cmd
   }
   match g.stage {
     level {
-      let waits = g.paused or (not g.net_game and p.menu.is_on and not g.demo_playing and g.players[g.console].view_z != 1)
+      let waits = g.paused
+          or (not g.net_game and p.menu.is_on and not g.demo_playing and g.players[g.console].view_z != 1)
       if not waits { Actors.turn(&g) }
       Bars.turn(&g, &p.bar)
       Automaps.turn(&g, &p.automap)
@@ -739,8 +755,7 @@ positional fn draw_border(p: &Program, g: &Games.Game, of: &Wads.Files, to: &[u8
   Pictures.draw_named(&to, &of, v.x + v.full_wide, v.y + v.tall, "BRDR_BR")
 }
 
-positional fn draw_stage(p: &Program, g: &Games.Game, of: &Wads.Files) {
-  let to = &p.screen
+positional fn draw_stage(p: &Program, g: &Games.Game, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
   match g.stage {
     level {
       if g.automap {
@@ -762,10 +777,17 @@ positional fn draw_stage(p: &Program, g: &Games.Game, of: &Wads.Files) {
   }
 }
 
-/// Draws the frame.
-export positional fn draw(p: &Program, g: &Games.Game, of: &Wads.Files) {
-  if p.view.blocks != p.menu.size + 3 or p.view.low != p.menu.low { Scenes.size_view(&p.view, p.menu.size + 3, p.menu.low) }
-  let to = &p.screen
+/// Draws the frame: a number in [colors] for each point, and what these look like.
+export positional fn draw(
+  p: &Program,
+  g: &Games.Game,
+  of: &Wads.Files,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+) {
+  if p.view.blocks != p.menu.size + 3 or p.view.low != p.menu.low {
+    Scenes.size_view(&p.view, p.menu.size + 3, p.menu.low)
+  }
   let stage = i32(u8(g.stage))
   if p.wipe.goes {
     Wipes.turn(&p.wipe, &to)
@@ -773,7 +795,7 @@ export positional fn draw(p: &Program, g: &Games.Game, of: &Wads.Files) {
     let new = g.new_picture or (stage != p.shown_stage and p.shown_stage != -1)
     g.new_picture = false
     if new { Wipes.begin(&p.wipe, to) }
-    draw_stage(&p, &g, &of)
+    draw_stage(&p, &g, &of, &to)
     p.shown_stage = stage
     if new {
       Wipes.set_end(&p.wipe, &to, &g.other_dice)
@@ -784,13 +806,23 @@ export positional fn draw(p: &Program, g: &Games.Game, of: &Wads.Files) {
   let palette = (if g.stage == .level then i32(Bars.palette(&g)) else 0) + i32(p.menu.gamma) * 14
   if palette != p.palette {
     p.palette = palette
-    Palettes.read(&p.colors, &of, u32(palette) % 14, p.menu.gamma)
+    Palettes.read(&colors, &of, u32(palette) % 14, p.menu.gamma)
   }
 }
 
-/// Takes what the player did, goes one tic on and draws the frame, all from the data files [files].
-export positional fn turn(p: &Program, g: &Games.Game, files: [[u8]], words: [u8], d: Desks.Desk) {
-  let of = stack(Wads.Files(all = files, index = p.index))
+/// Takes what the player did, goes one tic on and draws the frame to [to], all from the data of the game [wad] and what
+/// changes it, [pwad], which may be nothing.
+export positional fn turn(
+  p: &Program,
+  g: &Games.Game,
+  wad: [u8],
+  pwad: [u8],
+  words: [u8],
+  d: Desks.Desk,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+) {
+  let of = stack(Wads.Files(main = wad, extra = pwad, index = p.index))
   if not p.begun { begin(&p, &g, &of, words) }
   if not p.works or g.over { return }
   take_desk(&p, &g, &of, d)
@@ -806,5 +838,5 @@ export positional fn turn(p: &Program, g: &Games.Game, files: [[u8]], words: [u8
     turn_game(&p, &g, &of, cmds)
     Sounds.follow(&g)
   }
-  if not p.wish.no_picture { draw(&p, &g, &of) }
+  if not p.wish.no_picture { draw(&p, &g, &of, &to, &colors) }
 }

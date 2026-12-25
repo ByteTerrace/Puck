@@ -204,7 +204,11 @@ export positional fn respond(g: &Games.Game, h: &Head, c: u8, alt: bool) -> bool
     return true
   }
   wrap(h.alone += 1)
-  own.message = alone[if h.alone < 3 then 0 else if h.alone < 6 then 1 else if h.alone < 9 then 2 else if h.alone < 32 then 3 else 4]
+  own.message = alone[if h.alone < 3 then 0
+      else if h.alone < 6 then 1
+      else if h.alone < 9 then 2
+      else if h.alone < 32 then 3
+      else 4]
   return false
 }
 

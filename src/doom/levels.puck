@@ -41,7 +41,9 @@ export positional fn spot(things: [u8], nth: u32) -> Games.Spot {
 positional fn whole(v: [u8], at: u64) -> i32 { return Wads.i16_at(v, at) * Fixeds.unit }
 
 // How many entries of [bytes] bytes the lump has, but at most [most].
-positional fn entries(v: [u8], bytes: u32 in 1..=64, most: u32) -> u32 in 0..=most { return min(length(v) / bytes, most) }
+positional fn entries(v: [u8], bytes: u32 in 1..=64, most: u32) -> u32 in 0..=most {
+  return min(length(v) / bytes, most)
+}
 
 /// Reads the map whose name is the lump number [at]. Its things and what its lines and sectors do come later. Returns
 /// `false` if the map is no map, or larger than the game has room for.
@@ -65,7 +67,10 @@ export positional fn load(g: &Games.Game, c: &Catalogs.Catalog, of: &Wads.Files,
   load_lines(&g, lines, vertexes)
   g.subsector_count = entries(parts, 4, Games.nodes_most)
   for i in 0..g.subsector_count {
-    g.subsectors[i] = Games.Subsector(count = wrap(Wads.u16_at(parts, u64(i) * 4)), first = wrap(Wads.u16_at(parts, u64(i) * 4 + 2)))
+    g.subsectors[i] = Games.Subsector(
+      count = wrap(Wads.u16_at(parts, u64(i) * 4)),
+      first = wrap(Wads.u16_at(parts, u64(i) * 4 + 2)),
+    )
   }
   load_nodes(&g, nodes)
   load_segs(&g, segs, vertexes)
@@ -138,8 +143,10 @@ positional fn load_lines(g: &Games.Game, v: [u8], vertexes: [u8]) {
     line.to_y = whole(vertexes, to + 2)
     line.dx = wrap(line.to_x - line.x)
     line.dy = wrap(line.to_y - line.y)
-    line.slope = if line.dx == 0 then .upright else if line.dy == 0 then .flat
-        else if Fixeds.div(line.dy, line.dx) > 0 then .rising else .falling
+    line.slope = if line.dx == 0 then .upright
+        else if line.dy == 0 then .flat
+        else if Fixeds.div(line.dy, line.dx) > 0 then .rising
+        else .falling
     line.box[Games.left] = min(line.x, line.to_x)
     line.box[Games.right] = max(line.x, line.to_x)
     line.box[Games.bottom] = min(line.y, line.to_y)
@@ -261,7 +268,6 @@ positional fn load_reject(g: &Games.Game, v: [u8], lines: u32) {
   let pad: &[u32] = stack([wrap(((lines * 4u64 + 3) & 0xFFFFFFFC) + 24), 0, 50, 0x1D4A11])
   for i in 0..(g.sector_count * g.sector_count + 7) / 8 {
     let past = sat(u64(i) - length(v))
-    g.reject[i] = if i < length(v) then v[i]
-        else if past < 16 then u8((pad[past / 4] >> (past % 4 * 8)) & 255) else 0
+    g.reject[i] = if i < length(v) then v[i] else if past < 16 then u8((pad[past / 4] >> (past % 4 * 8)) & 255) else 0
   }
 }

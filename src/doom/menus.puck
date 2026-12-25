@@ -64,10 +64,18 @@ export positional fn set_name(m: &Menu, slot: u32 in 0..6, name: [u8]) {
 
 positional struct Item { patch: [u8] key: u8 does: u8 }
 // [Item.does]: 1 for one that is chosen, 2 for one that goes left and right, and 0 for a gap.
-const main: [Item] = [("M_NGAME", 'n', 1), ("M_OPTION", 'o', 1), ("M_LOADG", 'l', 1), ("M_SAVEG", 's', 1), ("M_RDTHIS", 'r', 1), ("M_QUITG", 'q', 1)]
+const main: [Item] = [
+  ("M_NGAME", 'n', 1), ("M_OPTION", 'o', 1), ("M_LOADG", 'l', 1), ("M_SAVEG", 's', 1), ("M_RDTHIS", 'r', 1),
+  ("M_QUITG", 'q', 1)
+]
 const episodes: [Item] = [("M_EPI1", 'k', 1), ("M_EPI2", 't', 1), ("M_EPI3", 'i', 1), ("M_EPI4", 't', 1)]
-const skills: [Item] = [("M_JKILL", 'i', 1), ("M_ROUGH", 'h', 1), ("M_HURT", 'h', 1), ("M_ULTRA", 'u', 1), ("M_NMARE", 'n', 1)]
-const options: [Item] = [("M_ENDGAM", 'e', 1), ("M_MESSG", 'm', 1), ("M_DETAIL", 'g', 1), ("M_SCRNSZ", 's', 2), ("", 0, 0), ("M_MSENS", 'm', 2), ("", 0, 0), ("M_SVOL", 's', 1)]
+const skills: [Item] = [
+  ("M_JKILL", 'i', 1), ("M_ROUGH", 'h', 1), ("M_HURT", 'h', 1), ("M_ULTRA", 'u', 1), ("M_NMARE", 'n', 1)
+]
+const options: [Item] = [
+  ("M_ENDGAM", 'e', 1), ("M_MESSG", 'm', 1), ("M_DETAIL", 'g', 1), ("M_SCRNSZ", 's', 2), ("", 0, 0),
+  ("M_MSENS", 'm', 2), ("", 0, 0), ("M_SVOL", 's', 1)
+]
 const volumes: [Item] = [("M_SFXVOL", 's', 2), ("", 0, 0), ("M_MUSVOL", 'm', 2), ("", 0, 0)]
 const no_item: Item = ("", 0, 0)
 
@@ -165,7 +173,9 @@ positional fn save_page(g: &Games.Game, m: &Menu) {
     go_to(&m, .save)
   }
 }
-positional fn load_page(g: &Games.Game, m: &Menu) { if g.net_game { tell(&m, Sayings.LOADNET) } else { go_to(&m, .load) } }
+positional fn load_page(g: &Games.Game, m: &Menu) {
+  if g.net_game { tell(&m, Sayings.LOADNET) } else { go_to(&m, .load) }
+}
 
 positional fn load(g: &Games.Game, m: &Menu, slot: u32 in 0..6) {
   g.slot = slot
@@ -247,7 +257,11 @@ positional fn choose(g: &Games.Game, m: &Menu, h: &Heads.Head, more: bool) {
     main {
       match if g.mode == .commercial and nth == 4 then 5 else nth {
         0 {
-          if g.net_game and not g.demo_playing { tell(&m, Sayings.NEWGAME) } else { go_to(&m, if g.mode == .commercial then .skill else .episode) }
+          if g.net_game and not g.demo_playing {
+            tell(&m, Sayings.NEWGAME)
+          } else {
+            go_to(&m, if g.mode == .commercial then .skill else .episode)
+          }
         }
         1 { go_to(&m, .options) }
         2 { load_page(&g, &m) }
@@ -265,7 +279,13 @@ positional fn choose(g: &Games.Game, m: &Menu, h: &Heads.Head, more: bool) {
       m.episode = nth
       go_to(&m, .skill)
     }
-    skill { if nth == 4 { ask(&m, Sayings.texts[Sayings.NIGHTMARE], .nightmare, true) } else { begin_new(&g, &m, min(nth, 4)) } }
+    skill {
+      if nth == 4 {
+        ask(&m, Sayings.texts[Sayings.NIGHTMARE], .nightmare, true)
+      } else {
+        begin_new(&g, &m, min(nth, 4))
+      }
+    }
     options {
       match nth {
         0 { end_game(&g, &m) }
@@ -286,7 +306,9 @@ positional fn choose(g: &Games.Game, m: &Menu, h: &Heads.Head, more: bool) {
         g.music_volume = if more then min(g.music_volume + 1, 15) else max(g.music_volume - 1, 0)
       }
     }
-    load { if nth < 6 and Sayings.texts[Sayings.EMPTYSTRING] != Letters.until_zero(name_view(&m, nth)) { load(&g, &m, nth) } }
+    load {
+      if nth < 6 and Sayings.texts[Sayings.EMPTYSTRING] != Letters.until_zero(name_view(&m, nth)) { load(&g, &m, nth) }
+    }
     save {
       if nth >= 6 { return }
       m.writes = true
@@ -407,7 +429,8 @@ positional fn function_key(g: &Games.Game, m: &Menu, h: &Heads.Head, key: u8) ->
 positional fn move_skull(g: &Games.Game, m: &Menu, down: bool) {
   let count = items_of(&g, m.page)
   for turn in 0..8 {
-    m.item = if down then (if m.item + 1 >= count then 0 else min(m.item + 1, 7)) else (if m.item == 0 then count - 1 else m.item - 1)
+    m.item = if down then (if m.item + 1 >= count then 0 else min(m.item + 1, 7))
+        else (if m.item == 0 then count - 1 else m.item - 1)
     hear(&g, Noises.sfx_pstop)
     if item_of(&g, m.page, m.item).does != 0 { return }
   }
@@ -488,7 +511,14 @@ export positional fn turn(m: &Menu) {
 
 // ---- Drawing
 
-positional fn slider(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, x: i32, y: i32, wide: i32 in 0..=16, at: i32 in 0..=16) {
+positional fn slider(
+  to: &[u8; Pictures.frame_bytes],
+  of: &Wads.Files,
+  x: i32,
+  y: i32,
+  wide: i32 in 0..=16,
+  at: i32 in 0..=16,
+) {
   Pictures.draw_named(&to, &of, x, y, "M_THERML")
   for i in 0..wide { Pictures.draw_named(&to, &of, wrap(x + 8 + i * 8), y, "M_THERMM") }
   Pictures.draw_named(&to, &of, wrap(x + 8 + wide * 8), y, "M_THERMR")
@@ -511,7 +541,9 @@ positional fn draw_text(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, text: 
 }
 
 /// Whether the menu shows a page that covers the whole screen.
-export positional fn covers(m: &Menu) -> bool { return m.is_on and not m.asks and (m.page == .help1 or m.page == .help2) }
+export positional fn covers(m: &Menu) -> bool {
+  return m.is_on and not m.asks and (m.page == .help1 or m.page == .help2)
+}
 
 /// Draws the menu.
 export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
@@ -536,7 +568,9 @@ export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; P
       slider(&to, &of, 60, 101, 9, m.size)
     }
     help1 { Pictures.draw_named(&to, &of, 0, 0, if g.mode == .commercial then "HELP" else "HELP1") }
-    help2 { Pictures.draw_named(&to, &of, 0, 0, if g.mode == .commercial or g.mode == .retail then "CREDIT" else "HELP2") }
+    help2 {
+      Pictures.draw_named(&to, &of, 0, 0, if g.mode == .commercial or g.mode == .retail then "CREDIT" else "HELP2")
+    }
     sound {
       Pictures.draw_named(&to, &of, 60, 38, "M_SVOL")
       slider(&to, &of, 80, 80, 16, g.noise_volume)
@@ -558,5 +592,11 @@ export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; P
     let own = item_of(&g, m.page, i)
     if own.patch != "" { Pictures.draw_named(&to, &of, place.x, place.y + i32(i) * 16, own.patch) }
   }
-  Pictures.draw_named(&to, &of, place.x - 32, place.y - 5 + i32(m.item) * 16, if m.skull then "M_SKULL2" else "M_SKULL1")
+  Pictures.draw_named(
+    &to,
+    &of,
+    place.x - 32,
+    place.y - 5 + i32(m.item) * 16,
+    if m.skull then "M_SKULL2" else "M_SKULL1",
+  )
 }

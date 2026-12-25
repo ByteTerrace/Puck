@@ -19,7 +19,7 @@ export positional fn numbered(of: &Wads.Files, name: [u8], n: u32, digits: u32 i
   return Wads.lump_named(&of, own)
 }
 example {
-  let of = stack(Wads.Files(all = []))
+  let of = stack(Wads.Files(main = ""))
   numbered(&of, "STCFN", 33, 3) == ""
 }
 
@@ -48,7 +48,14 @@ export positional fn width(of: &Wads.Files, text: [u8]) -> i32 {
 export positional fn height(of: &Wads.Files) -> i32 { return Pictures.height_of(letter(&of, '!')) }
 
 /// Writes [text] from `(x, y)` on, with [step] rows from line to line, and returns where the next letter would stand.
-export positional fn write(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, x: i32, y: i32, step: i32 in 0..=64, text: [u8]) -> i32 {
+export positional fn write(
+  to: &[u8; Pictures.frame_bytes],
+  of: &Wads.Files,
+  x: i32,
+  y: i32,
+  step: i32 in 0..=64,
+  text: [u8],
+) -> i32 {
   var at = x
   var row = y
   for c in text {

@@ -114,7 +114,15 @@ export positional fn palette(g: &Games.Game) -> u32 in 0..14 {
 }
 
 // Draws the number [n] with its end at [x], in at most [digits] digits.
-positional fn number(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, font: [u8], x: i32, y: i32, digits: u32 in 1..=3, n: i32) {
+positional fn number(
+  to: &[u8; Pictures.frame_bytes],
+  of: &Wads.Files,
+  font: [u8],
+  x: i32,
+  y: i32,
+  digits: u32 in 1..=3,
+  n: i32,
+) {
   let wide = Pictures.width_of(Letters.numbered(&of, font, 0, 1))
   let least: i32 = if digits == 2 then -9 else -99
   var left = u32(if n < 0 then -max(n, least) else n)

@@ -1,7 +1,7 @@
 // Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
 // version 2 or later. So is this file: see README.md in this folder.
-/// What things do: move, see, shoot, hurt and end, with all that a state begins and all that a line starts when somebody
-/// crosses, uses or hits it. It is one module since each of these leads to the others.
+/// What things do: move, see, shoot, hurt and end, with all that a state begins and all that a line starts when
+/// somebody crosses, uses or hits it. It is one module since each of these leads to the others.
 module Actors
 import Chains
 import Fixeds
@@ -132,7 +132,11 @@ const acts: [fn(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2); States.Act] 
 
 /// Puts [mo] into [state], does what that begins with, and goes on where a state takes no time. Returns `false` if that
 /// was the end of it.
-export positional fn set_state(g: &Games.Game, mo: &Games.Thing, state: u32 in 0..States.count) -> bool depth deepest bound 16777216 {
+export positional fn set_state(
+  g: &Games.Game,
+  mo: &Games.Thing,
+  state: u32 in 0..States.count,
+) -> bool depth deepest bound 16777216 {
   var next: u32 in 0..States.count = state
   while true bound 1000000 else { return true } {
     if next == 0 {
@@ -152,7 +156,12 @@ export positional fn set_state(g: &Games.Game, mo: &Games.Thing, state: u32 in 0
   return true
 }
 
-positional fn set_overlay(g: &Games.Game, p: u32 in 0..4, at: u32 in 0..2, state: u32 in 0..States.count) depth deepest bound 16777216 {
+positional fn set_overlay(
+  g: &Games.Game,
+  p: u32 in 0..4,
+  at: u32 in 0..2,
+  state: u32 in 0..States.count,
+) depth deepest bound 16777216 {
   var next: u32 in 0..States.count = state
   while true bound 1000000 else { return } {
     let o = &g.players[p].overlays[at]
@@ -172,7 +181,13 @@ positional fn set_overlay(g: &Games.Game, p: u32 in 0..4, at: u32 in 0..2, state
 // ---- Things that come and go
 
 /// Makes a thing of [type] and returns its place.
-export positional fn spawn(g: &Games.Game, x: i32, y: i32, z: i32, type: u32 in 0..States.kind_count) -> u32 in 0..Games.things_most {
+export positional fn spawn(
+  g: &Games.Game,
+  x: i32,
+  y: i32,
+  z: i32,
+  type: u32 in 0..States.kind_count,
+) -> u32 in 0..Games.things_most {
   let at = Chains.take_thing(&g)
   let mo = &g.things[at]
   let kind = States.kinds[type]
@@ -365,7 +380,12 @@ positional fn aim_at(mo: &Games.Thing, angle: u32, speed: i32) {
 }
 
 // Sends a shot of [type] from [mo] to [to], and returns its place.
-positional fn spawn_missile(g: &Games.Game, mo: &Games.Thing, to: &Games.Thing, type: u32 in 0..States.kind_count) -> u32 in 0..Games.things_most {
+positional fn spawn_missile(
+  g: &Games.Game,
+  mo: &Games.Thing,
+  to: &Games.Thing,
+  type: u32 in 0..States.kind_count,
+) -> u32 in 0..Games.things_most {
   let at = spawn(&g, mo.x, mo.y, wrap(mo.z + 32 * unit), type)
   let shot = &g.things[at]
   Sounds.start_at(&g, &shot, States.kinds[type].see_sound)
@@ -556,7 +576,8 @@ positional fn check_thing(g: &Games.Game, mo: &Games.Thing, who: &Games.Thing) -
     if mo.target != 0 {
       let from = g.things[mo.target].type
       let to = who.type
-      let same = from == to or (from == States.MT_KNIGHT and to == States.MT_BRUISER)
+      let same = from == to
+          or (from == States.MT_KNIGHT and to == States.MT_BRUISER)
           or (from == States.MT_BRUISER and to == States.MT_KNIGHT)
       if same {
         if who.id == mo.target { return true }
@@ -617,7 +638,9 @@ export positional fn try_move(g: &Games.Game, mo: &Games.Thing, x: i32, y: i32) 
     if mo.flags & States.MF_TELEPORT == 0 {
       if wrap(g.tm_ceiling - mo.z) < mo.height or wrap(g.tm_floor - mo.z) > 24 * unit { return false }
     }
-    if mo.flags & (States.MF_DROPOFF | States.MF_FLOAT) == 0 and wrap(g.tm_floor - g.tm_drop) > 24 * unit { return false }
+    if mo.flags & (States.MF_DROPOFF | States.MF_FLOAT) == 0 and wrap(g.tm_floor - g.tm_drop) > 24 * unit {
+      return false
+    }
   }
   let old_x = mo.x
   let old_y = mo.y
@@ -857,7 +880,13 @@ positional fn blast(g: &Games.Game, spot: &Games.Thing, from: u32 in 0..Games.th
   }
 }
 
-positional fn blast_one(g: &Games.Game, spot: &Games.Thing, from: u32 in 0..Games.things_most, by: i32, who: &Games.Thing) {
+positional fn blast_one(
+  g: &Games.Game,
+  spot: &Games.Thing,
+  from: u32 in 0..Games.things_most,
+  by: i32,
+  who: &Games.Thing,
+) {
   if who.flags & States.MF_SHOOTABLE == 0 { return }
   if who.type == States.MT_CYBORG or who.type == States.MT_SPIDER { return }
   let dx = Fixeds.magnitude(wrap(who.x - spot.x))
@@ -921,7 +950,15 @@ positional fn set_height(g: &Games.Game, sector: u32 in 0..Games.sectors_most, c
 
 // Moves the floor or the ceiling of [sector] by one step towards [to]. What does not fit sends it back, unless it goes
 // up as a floor or down as a ceiling and crushes.
-positional fn move_plane(g: &Games.Game, sector: u32 in 0..Games.sectors_most, speed: i32, to: i32, crush: u8, ceiling: bool, up: bool) -> Moved {
+positional fn move_plane(
+  g: &Games.Game,
+  sector: u32 in 0..Games.sectors_most,
+  speed: i32,
+  to: i32,
+  crush: u8,
+  ceiling: bool,
+  up: bool,
+) -> Moved {
   let was = height_of(&g, sector, ceiling)
   let next: i32 = if up then wrap(was + speed) else wrap(was - speed)
   let hurts = crush != 0
@@ -1074,7 +1111,9 @@ positional fn turn_plat(g: &Games.Game, m: &Games.Mover, at: u32 in 0..Games.mov
 
 // ---- What lines do
 
-enum Does { door floor ceiling plat stairs donut light strobe darken stop_ceilings stop_plats highest teleport exit secret_exit }
+enum Does {
+  door floor ceiling plat stairs donut light strobe darken stop_ceilings stop_plats highest teleport exit secret_exit
+}
 // What a line does that has this number: something of a type to all sectors with its tag, once or [again] and again.
 positional struct Trigger { special: i16 does: Does type: u8 = 0 amount: i32 in 0..=255 = 0 again: bool = false }
 
@@ -1264,7 +1303,8 @@ positional fn cross(g: &Games.Game, at: u32 in 0..Games.lines_most, side: u32, m
   let special = g.lines[at].special
   if mo.player == 0 {
     match mo.type {
-      States.MT_ROCKET, States.MT_PLASMA, States.MT_BFG, States.MT_TROOPSHOT, States.MT_HEADSHOT, States.MT_BRUISERSHOT { return }
+      States.MT_ROCKET, States.MT_PLASMA, States.MT_BFG, States.MT_TROOPSHOT, States.MT_HEADSHOT,
+          States.MT_BRUISERSHOT { return }
       else { }
     }
     match special { 39, 97, 125, 126, 4, 10, 88 { } else { return } }
@@ -1428,7 +1468,14 @@ const weapons: [Weapon; 9] = [
   (Games.AM_CLIP, States.S_PISTOLUP, States.S_PISTOLDOWN, States.S_PISTOL, States.S_PISTOL1, States.S_PISTOLFLASH),
   (Games.AM_SHELL, States.S_SGUNUP, States.S_SGUNDOWN, States.S_SGUN, States.S_SGUN1, States.S_SGUNFLASH1),
   (Games.AM_CLIP, States.S_CHAINUP, States.S_CHAINDOWN, States.S_CHAIN, States.S_CHAIN1, States.S_CHAINFLASH1),
-  (Games.AM_MISL, States.S_MISSILEUP, States.S_MISSILEDOWN, States.S_MISSILE, States.S_MISSILE1, States.S_MISSILEFLASH1),
+  (
+    Games.AM_MISL,
+    States.S_MISSILEUP,
+    States.S_MISSILEDOWN,
+    States.S_MISSILE,
+    States.S_MISSILE1,
+    States.S_MISSILEFLASH1
+  ),
   (Games.AM_CELL, States.S_PLASMAUP, States.S_PLASMADOWN, States.S_PLASMA, States.S_PLASMA1, States.S_PLASMAFLASH1),
   (Games.AM_CELL, States.S_BFGUP, States.S_BFGDOWN, States.S_BFG, States.S_BFG1, States.S_BFGFLASH1),
   (Games.AM_NOAMMO, States.S_SAWUP, States.S_SAWDOWN, States.S_SAW, States.S_SAW1, 0),
@@ -1449,7 +1496,9 @@ export positional fn give_ammo(g: &Games.Game, p: u32 in 0..4, ammo: u32, clips:
   let fist = own.ready == Games.WP_FIST
   let weak = fist or own.ready == Games.WP_PISTOL
   match ammo {
-    Games.AM_CLIP { if fist { own.pending = if own.owned[Games.WP_CHAINGUN] then Games.WP_CHAINGUN else Games.WP_PISTOL } }
+    Games.AM_CLIP {
+      if fist { own.pending = if own.owned[Games.WP_CHAINGUN] then Games.WP_CHAINGUN else Games.WP_PISTOL }
+    }
     Games.AM_SHELL { if weak and own.owned[Games.WP_SHOTGUN] { own.pending = Games.WP_SHOTGUN } }
     Games.AM_CELL { if weak and own.owned[Games.WP_PLASMA] { own.pending = Games.WP_PLASMA } }
     Games.AM_MISL { if fist and own.owned[Games.WP_MISSILE] { own.pending = Games.WP_MISSILE } }
@@ -1527,7 +1576,9 @@ positional fn give_card(g: &Games.Game, p: u32 in 0..4, card: u32 in 0..6, text:
 
 // What there is to pick up, by the picture that it has: `what` is the number of the card, power, weapon or ammo.
 enum Gives { card power weapon ammo armor health }
-positional struct Item { sprite: u8 gives: Gives what: u32 in 0..9 amount: i32 in 0..=100 text: u16 noise: u8 in 1..Noises.count }
+positional struct Item {
+  sprite: u8 gives: Gives what: u32 in 0..9 amount: i32 in 0..=100 text: u16 noise: u8 in 1..Noises.count
+}
 const items: [Item] = [
   (States.SPR_ARM1, .armor, 0, 1, Sayings.GOTARMOR, Noises.sfx_itemup),
   (States.SPR_ARM2, .armor, 0, 2, Sayings.GOTMEGA, Noises.sfx_itemup),
@@ -1674,14 +1725,22 @@ positional fn kill(g: &Games.Game, by: u32 in 0..Games.things_most, mo: &Games.T
 }
 
 /// Hurts [mo] by [by]. What did it is [with], and who is to blame [from], each a thing or nobody.
-export positional fn damage(g: &Games.Game, mo: &Games.Thing, with: u32 in 0..Games.things_most, from: u32 in 0..Games.things_most, by: i32) {
+export positional fn damage(
+  g: &Games.Game,
+  mo: &Games.Thing,
+  with: u32 in 0..Games.things_most,
+  from: u32 in 0..Games.things_most,
+  by: i32,
+) {
   if mo.flags & States.MF_SHOOTABLE == 0 or mo.health <= 0 { return }
   if mo.flags & States.MF_SKULLFLY != 0 { halt(&mo) }
   let p = player_of(&mo)
   let kind = States.kinds[mo.type]
   var hurt = by
   if mo.player != 0 and g.skill == 0 { hurt = hurt >> 1 }
-  let saws = from != 0 and g.things[from].player != 0 and g.players[player_of(&g.things[from])].ready == Games.WP_CHAINSAW
+  let saws = from != 0
+      and g.things[from].player != 0
+      and g.players[player_of(&g.things[from])].ready == Games.WP_CHAINSAW
   if with != 0 and mo.flags & States.MF_NOCLIP == 0 and not saws {
     let cause = &g.things[with]
     var angle = Fixeds.angle_to(cause.x, cause.y, mo.x, mo.y)
@@ -1758,7 +1817,8 @@ positional fn check_ammo(g: &Games.Game, p: u32 in 0..4) -> bool {
   if left >= need { return true }
   let all = g.mode != .shareware
   own.pending = if own.owned[Games.WP_PLASMA] and own.ammo[Games.AM_CELL] != 0 and all then Games.WP_PLASMA
-      else if own.owned[Games.WP_SUPERSHOTGUN] and own.ammo[Games.AM_SHELL] > 2 and g.mode == .commercial then Games.WP_SUPERSHOTGUN
+      else if own.owned[Games.WP_SUPERSHOTGUN] and own.ammo[Games.AM_SHELL] > 2 and g.mode == .commercial
+      then Games.WP_SUPERSHOTGUN
       else if own.owned[Games.WP_CHAINGUN] and own.ammo[Games.AM_CLIP] != 0 then Games.WP_CHAINGUN
       else if own.owned[Games.WP_SHOTGUN] and own.ammo[Games.AM_SHELL] != 0 then Games.WP_SHOTGUN
       else if own.ammo[Games.AM_CLIP] != 0 then Games.WP_PISTOL
@@ -2184,9 +2244,13 @@ fn a_keen_die(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) {
 // A sound of one of the kinds that have several.
 positional fn one_of(g: &Games.Game, noise: u32 in 0..Noises.count) -> u32 in 0..Noises.count {
   match noise {
-    Noises.sfx_posit1, Noises.sfx_posit2, Noises.sfx_posit3 { return Noises.sfx_posit1 + u32(Fixeds.draw(&g.play_dice) % 3) }
+    Noises.sfx_posit1, Noises.sfx_posit2, Noises.sfx_posit3 {
+      return Noises.sfx_posit1 + u32(Fixeds.draw(&g.play_dice) % 3)
+    }
     Noises.sfx_bgsit1, Noises.sfx_bgsit2 { return Noises.sfx_bgsit1 + u32(Fixeds.draw(&g.play_dice) % 2) }
-    Noises.sfx_podth1, Noises.sfx_podth2, Noises.sfx_podth3 { return Noises.sfx_podth1 + u32(Fixeds.draw(&g.play_dice) % 3) }
+    Noises.sfx_podth1, Noises.sfx_podth2, Noises.sfx_podth3 {
+      return Noises.sfx_podth1 + u32(Fixeds.draw(&g.play_dice) % 3)
+    }
     Noises.sfx_bgdth1, Noises.sfx_bgdth2 { return Noises.sfx_bgdth1 + u32(Fixeds.draw(&g.play_dice) % 2) }
     else { return noise }
   }
@@ -2297,7 +2361,14 @@ positional fn go_on(g: &Games.Game, mo: &Games.Thing, blind: i32) {
 }
 
 // Hurts the target if it is near, else sends a shot of [type].
-positional fn strike(g: &Games.Game, mo: &Games.Thing, noise: u32 in 0..Noises.count, sides: i32 in 1..=10, times: i32 in 1..=10, type: u32 in 0..States.kind_count) {
+positional fn strike(
+  g: &Games.Game,
+  mo: &Games.Thing,
+  noise: u32 in 0..Noises.count,
+  sides: i32 in 1..=10,
+  times: i32 in 1..=10,
+  type: u32 in 0..States.kind_count,
+) {
   if is_near(&g, &mo) {
     Sounds.start_at(&g, &mo, noise)
     let by = (Fixeds.draw(&g.play_dice) % sides + 1) * times
@@ -2559,7 +2630,9 @@ fn a_pain_die(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) {
 
 fn a_scream(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) { cry(&g, &mo, States.kinds[mo.type].death_sound) }
 fn a_x_scream(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) { Sounds.start_at(&g, &mo, Noises.sfx_slop) }
-fn a_pain(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) { Sounds.start_at(&g, &mo, States.kinds[mo.type].pain_sound) }
+fn a_pain(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) {
+  Sounds.start_at(&g, &mo, States.kinds[mo.type].pain_sound)
+}
 fn a_fall(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) { mo.flags = mo.flags & ~States.MF_SOLID }
 fn a_explode(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) { blast(&g, &mo, mo.target, 128) }
 fn a_player_scream(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) {
@@ -2583,7 +2656,12 @@ fn a_boss_death(g: &Games.Game, mo: &Games.Thing, at: u32 in 0..2) {
   if not any(for i in 0..4 where g.playing[i] and g.players[i].health > 0) { return }
   if g.mode == .commercial {
     let fat = mo.type == States.MT_FATSO
-    let _ = Movers.do_floor(&g, if fat then 666 else 667, 0, if fat then Movers.FLOOR_LOWEST else Movers.FLOOR_TO_TEXTURE)
+    let _ = Movers.do_floor(
+      &g,
+      if fat then 666 else 667,
+      0,
+      if fat then Movers.FLOOR_LOWEST else Movers.FLOOR_TO_TEXTURE,
+    )
     return
   }
   if g.episode == 1 or (g.episode == 4 and g.map == 8) {
@@ -3011,7 +3089,8 @@ positional fn turn_player(g: &Games.Game, p: u32 in 0..4) {
   let strong = own.powers[Games.PW_INVULNERABILITY]
   let sees = own.powers[Games.PW_INFRARED]
   own.fixed_colormap = if strong != 0 then (if strong > 128 or strong & 8 != 0 then 32 else 0)
-      else if sees != 0 then (if sees > 128 or sees & 8 != 0 then 1 else 0) else 0
+      else if sees != 0 then (if sees > 128 or sees & 8 != 0 then 1 else 0)
+      else 0
 }
 
 // ---- A tic
@@ -3031,7 +3110,8 @@ positional fn turn_all(g: &Games.Game) {
   var at: u32 in 0..Games.thinkers_most = g.next[0]
   while at != 0 bound 1000000 else { return } {
     let is_thing = at < Games.things_most
-    let gone = if is_thing then not g.things[at % Games.things_most].alive else g.movers[at % Games.things_most % Games.movers_most].gone
+    let gone = if is_thing then not g.things[at % Games.things_most].alive
+        else g.movers[at % Games.things_most % Games.movers_most].gone
     if gone {
       let next = g.next[at]
       Chains.give_back(&g, at)

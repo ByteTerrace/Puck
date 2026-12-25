@@ -16,8 +16,8 @@ export struct Texture { name: u64 = 0 wide: u16 = 0 tall: u16 = 0 mask: u16 = 0 
 /// A patch of a texture: where it lies there, its lump, and how wide it is.
 export struct Patch { x: i16 = 0 y: i16 = 0 lump: u16 = 0 wide: u16 = 0 }
 
-/// A picture of a thing: the lumps for the eight sides from which one looks at it, and a bit for each that is drawn
-/// the other way round. Without [turns] all are one.
+/// A picture of a thing: the lumps for the eight sides from which one looks at it, and a bit for each that is drawn the
+/// other way round. Without [turns] all are one.
 export struct Frame { turns: bool = false known: bool = false flips: u8 = 0 lumps: [u16; 8] }
 export struct Sprite { first: u16 = 0 count: u16 = 0 }
 
@@ -173,7 +173,8 @@ export positional fn read(c: &Catalog, of: &Wads.Files, kind: u32) {
 positional fn texture_loop(c: &Catalog, first: [u8], last: [u8]) -> Loop {
   let from = texture_at(&c, Wads.name(first)) else { return Loop() }
   let to = texture_at(&c, Wads.name(last)) else { return Loop() }
-  return if to > from then Loop(is_texture = true, base = u16(from) else 0, count = u16(to - from + 1) else 0) else Loop()
+  return if to > from then Loop(is_texture = true, base = u16(from) else 0, count = u16(to - from + 1) else 0)
+      else Loop()
 }
 positional fn flat_loop(c: &Catalog, of: &Wads.Files, first: [u8], last: [u8]) -> Loop {
   if Wads.find(&of, Wads.name(first)) == Wads.none { return Loop() }
@@ -242,7 +243,7 @@ positional fn read_sprites(c: &Catalog, of: &Wads.Files) {
   let first = Wads.find(&of, Wads.name("S_START"))
   let last = Wads.find(&of, Wads.name("S_END"))
   if first == Wads.none or last == Wads.none or last <= first { return }
-  let mended = length(of.all) > 1
+  let mended = of.extra != ""
   var used: u32 = 0
   let names = stack([u64; 8192])
   let count = min(last - first - 1, 8192)

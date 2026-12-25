@@ -9,8 +9,8 @@ import States
 
 export const things_most: u32 = 4096
 export const movers_most: u32 = 1024
-/// Things and movers share one chain, in which each has its turn. A thing stands there with its own number, and a
-/// mover with its number behind all things.
+/// Things and movers share one chain, in which each has its turn. A thing stands there with its own number, and a mover
+/// with its number behind all things.
 export const thinkers_most: u32 = 5120
 export const sectors_most: u32 = 1536
 export const sides_most: u32 = 16384

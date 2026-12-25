@@ -223,7 +223,10 @@ export positional fn turn(g: &Games.Game, m: &Automap) {
     m.seen_y = mo.y
   }
   if m.zoom != unit {
-    set_scale(&m, clamp(Fixeds.mul(m.scale, m.zoom), min(m.least_scale, m.most_scale), max(m.least_scale, m.most_scale)))
+    set_scale(
+      &m,
+      clamp(Fixeds.mul(m.scale, m.zoom), min(m.least_scale, m.most_scale), max(m.least_scale, m.most_scale)),
+    )
     rescale(&m)
   }
   if m.pan_x != 0 or m.pan_y != 0 { pan(&m) }
@@ -240,7 +243,9 @@ positional fn outside(x: i32, y: i32) -> u32 in 0..16 {
 positional fn line(m: &Automap, to: &[u8; Pictures.frame_bytes], ax: i32, ay: i32, bx: i32, by: i32, color: u8) {
   let right: i32 = wrap(m.x + m.w)
   let top: i32 = wrap(m.y + m.h)
-  if (ay > top and by > top) or (ay < m.y and by < m.y) or (ax < m.x and bx < m.x) or (ax > right and bx > right) { return }
+  if (ay > top and by > top) or (ay < m.y and by < m.y) or (ax < m.x and bx < m.x) or (ax > right and bx > right) {
+    return
+  }
   var x0 = to_screen(&m, wrap(ax - m.x))
   var y0: i32 = wrap(tall - to_screen(&m, wrap(ay - m.y)))
   var x1 = to_screen(&m, wrap(bx - m.x))
@@ -315,38 +320,18 @@ positional fn walk(to: &[u8; Pictures.frame_bytes], x0: i32, y0: i32, x1: i32, y
 // Lines, each from one point to another: four numbers.
 const r: i32 = 8 * 16 * 65536 / 7
 const arrow: [i32] = [
-  -r + r / 8, 0, r, 0,
-  r, 0, r - r / 2, r / 4,
-  r, 0, r - r / 2, -r / 4,
-  -r + r / 8, 0, -r - r / 8, r / 4,
-  -r + r / 8, 0, -r - r / 8, -r / 4,
-  -r + 3 * r / 8, 0, -r + r / 8, r / 4,
-  -r + 3 * r / 8, 0, -r + r / 8, -r / 4
+  -r + r / 8, 0, r, 0, r, 0, r - r / 2, r / 4, r, 0, r - r / 2, -r / 4, -r + r / 8, 0, -r - r / 8, r / 4, -r + r / 8, 0,
+  -r - r / 8, -r / 4, -r + 3 * r / 8, 0, -r + r / 8, r / 4, -r + 3 * r / 8, 0, -r + r / 8, -r / 4
 ]
 const cheat_arrow: [i32] = [
-  -r + r / 8, 0, r, 0,
-  r, 0, r - r / 2, r / 6,
-  r, 0, r - r / 2, -r / 6,
-  -r + r / 8, 0, -r - r / 8, r / 6,
-  -r + r / 8, 0, -r - r / 8, -r / 6,
-  -r + 3 * r / 8, 0, -r + r / 8, r / 6,
-  -r + 3 * r / 8, 0, -r + r / 8, -r / 6,
-  -r / 2, 0, -r / 2, -r / 6,
-  -r / 2, -r / 6, -r / 2 + r / 6, -r / 6,
-  -r / 2 + r / 6, -r / 6, -r / 2 + r / 6, r / 4,
-  -r / 6, 0, -r / 6, -r / 6,
-  -r / 6, -r / 6, 0, -r / 6,
-  0, -r / 6, 0, r / 4,
-  r / 6, r / 4, r / 6, -r / 7,
-  r / 6, -r / 7, r / 6 + r / 32, -r / 7 - r / 32,
-  r / 6 + r / 32, -r / 7 - r / 32, r / 6 + r / 10, -r / 7
+  -r + r / 8, 0, r, 0, r, 0, r - r / 2, r / 6, r, 0, r - r / 2, -r / 6, -r + r / 8, 0, -r - r / 8, r / 6, -r + r / 8, 0,
+  -r - r / 8, -r / 6, -r + 3 * r / 8, 0, -r + r / 8, r / 6, -r + 3 * r / 8, 0, -r + r / 8, -r / 6, -r / 2, 0, -r / 2,
+  -r / 6, -r / 2, -r / 6, -r / 2 + r / 6, -r / 6, -r / 2 + r / 6, -r / 6, -r / 2 + r / 6, r / 4, -r / 6, 0, -r / 6,
+  -r / 6, -r / 6, -r / 6, 0, -r / 6, 0, -r / 6, 0, r / 4, r / 6, r / 4, r / 6, -r / 7, r / 6, -r / 7, r / 6 + r / 32,
+  -r / 7 - r / 32, r / 6 + r / 32, -r / 7 - r / 32, r / 6 + r / 10, -r / 7
 ]
 // Sixteen times as large as in the source, where it is made so when it is drawn.
-const triangle: [i32] = [
-  -524288, -734000, 1048576, 0,
-  1048576, 0, -524288, 734000,
-  -524288, 734000, -524288, -734000
-]
+const triangle: [i32] = [-524288, -734000, 1048576, 0, 1048576, 0, -524288, 734000, -524288, 734000, -524288, -734000]
 
 positional fn figure(m: &Automap, to: &[u8; Pictures.frame_bytes], sticks: [i32], mo: &Games.Thing, color: u8) {
   let c = Fixeds.cosine(mo.angle)

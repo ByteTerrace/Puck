@@ -16,20 +16,22 @@ import Sounds
 import States
 import Wads
 
+positional fn has(of: &Wads.Files, name: [u8]) -> bool { return Wads.find(&of, Wads.name(name)) != Wads.none }
+
 /// Finds out which game the data files have, and reads what it draws with. Returns `false` if they have none.
 export positional fn open(g: &Games.Game, of: &Wads.Files) -> bool {
-  let main = of.all[0] else { return false }
-  if not Wads.is_wad(main, true) { return false }
-  let has = stack([bool; 4])
-  let marks: [[u8]] = ["MAP01", "E4M1", "E3M1", "E1M1"]
-  for i in 0..4 { has[i] = Wads.find(&of, Wads.name(marks[i])) != Wads.none }
-  g.mode = if has[0] then .commercial else if has[1] then .retail else if has[2] then .registered else .shareware
-  if not has[0] and not has[3] { return false }
-  g.plutonia = Wads.find(&of, Wads.name("CAMO1")) != Wads.none
-  g.final = has[0] and (g.plutonia or Wads.find(&of, Wads.name("REDTNT2")) != Wads.none)
+  if not Wads.is_wad(of.main, true) { return false }
+  let is_second = has(&of, "MAP01")
+  if not is_second and not has(&of, "E1M1") { return false }
+  g.mode = if is_second then .commercial
+      else if has(&of, "E4M1") then .retail
+      else if has(&of, "E3M1") then .registered
+      else .shareware
+  g.plutonia = has(&of, "CAMO1")
+  g.final = is_second and (g.plutonia or has(&of, "REDTNT2"))
   // The program with the fourth episode has other rules for a skull that hits the floor and for the last map.
   g.ultimate = g.mode == .retail or g.final
-  g.has_secrets = Wads.find(&of, Wads.name("MAP31")) != Wads.none
+  g.has_secrets = has(&of, "MAP31")
   Catalogs.read(&g.catalog, &of, match g.mode { commercial { 3 } shareware { 1 } else { 2 } })
   return true
 }
@@ -209,7 +211,7 @@ const pars: [[u16; 10]; 4] = [
   [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   [0, 30, 75, 120, 90, 165, 180, 180, 30, 165],
   [0, 90, 90, 90, 120, 90, 360, 240, 30, 170],
-  [0, 90, 45, 90, 150, 90, 90, 165, 30, 135]
+  [0, 90, 45, 90, 150, 90, 90, 165, 30, 135],
 ]
 const second_pars: [u16; 32] = [
   30, 90, 120, 120, 90, 150, 120, 120, 270, 90, 210, 150, 150, 150, 210, 150, 420, 150, 210, 150, 240, 150, 180, 150,
@@ -245,16 +247,22 @@ export positional fn finish_level(g: &Games.Game) -> bool {
   o.did_secret = g.players[g.console].did_secret
   o.episode = wrap(g.episode - 1)
   o.last = wrap(g.map - 1)
-  o.next = if second then (
-        if g.secret_exit and g.map == 15 then 30 else if g.secret_exit and g.map == 31 then 31
-        else if not g.secret_exit and (g.map == 31 or g.map == 32) then 15 else g.map
-      ) else if g.secret_exit then 8
-      else if g.map == 9 then match g.episode { 1 { 3 } 2 { 5 } 3 { 6 } else { 2 } } else g.map
+  o.next = if second
+      then (if g.secret_exit and g.map == 15 then 30
+          else if g.secret_exit and g.map == 31 then 31
+          else if not g.secret_exit and (g.map == 31 or g.map == 32) then 15
+          else g.map)
+      else if g.secret_exit then 8
+      else if g.map == 9 then match g.episode { 1 { 3 } 2 { 5 } 3 { 6 } else { 2 } }
+      else g.map
   o.kills = g.total_kills
   o.items = g.total_items
   o.secrets = g.total_secrets
   o.frags = 0
-  o.par = 35 * (if second then i32(second_pars[g.map - 1] else 0) else if g.episode < 4 then i32(pars[clamp(g.episode, 0, 3)][clamp(g.map, 0, 9)]) else i32(second_pars[g.map] else 0))
+  o.par = 35
+      * (if second then i32(second_pars[g.map - 1] else 0)
+          else if g.episode < 4 then i32(pars[clamp(g.episode, 0, 3)][clamp(g.map, 0, 9)])
+          else i32(second_pars[g.map] else 0))
   o.own = g.console
   for p in 0..4 {
     let own = &g.players[p]
@@ -335,7 +343,13 @@ export positional fn digest(g: &Games.Game) -> u64 {
     let own = &g.players[p]
     h = hash(own.living, h)
     h = hash(own.cmd, h)
-    h = mixed(h, [own.view_z, own.view_height, own.bob, own.health, own.armor, own.armor_type, own.refire, own.kills, own.items, own.secrets, own.damage_count, own.bonus_count])
+    h = mixed(
+      h,
+      [
+        own.view_z, own.view_height, own.bob, own.health, own.armor, own.armor_type, own.refire, own.kills, own.items,
+        own.secrets, own.damage_count, own.bonus_count
+      ],
+    )
     for x in own.powers { h = hash(x, h) }
     for x in own.ammo { h = hash(x, h) }
     for x in own.overlays { h = hash(x, h) }
@@ -346,7 +360,13 @@ export positional fn digest(g: &Games.Game) -> u64 {
     if k == 0 { break }
     if k < Games.things_most {
       let mo = &g.things[k]
-      h = mixed(h, [mo.x, mo.y, mo.z, mo.mom_x, mo.mom_y, mo.mom_z, mo.health, mo.tics, mo.floor_z, mo.ceiling_z, mo.move_count, mo.threshold, mo.reaction_time])
+      h = mixed(
+        h,
+        [
+          mo.x, mo.y, mo.z, mo.mom_x, mo.mom_y, mo.mom_z, mo.health, mo.tics, mo.floor_z, mo.ceiling_z, mo.move_count,
+          mo.threshold, mo.reaction_time
+        ],
+      )
       h = mixed(h, [wrap(mo.angle), wrap(mo.flags), i32(mo.state), i32(mo.type), mo.move_dir])
     } else {
       let m = &g.movers[k % Games.things_most % Games.movers_most]

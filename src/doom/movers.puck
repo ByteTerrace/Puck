@@ -140,7 +140,12 @@ export positional fn tagged(g: &Games.Game, tag: i32, after: i32) -> i32 in -1..
 }
 
 // Takes a mover for [sector], which is its only one if [holds].
-positional fn begin(g: &Games.Game, sector: u32 in 0..Games.sectors_most, moves: Games.Moves, holds: bool) -> u32 in 0..Games.movers_most {
+positional fn begin(
+  g: &Games.Game,
+  sector: u32 in 0..Games.sectors_most,
+  moves: Games.Moves,
+  holds: bool,
+) -> u32 in 0..Games.movers_most {
   let at = Chains.take_mover(&g)
   g.movers[at].moves = moves
   g.movers[at].sector = sector
@@ -178,9 +183,14 @@ export positional fn do_door(g: &Games.Game, tag: i32, type: u8) -> bool {
   return any
 }
 
-/// Opens the door in [sector] for [line], or turns one that moves already. [by_player] says who opens
-/// it: a monster never closes one.
-export positional fn use_door(g: &Games.Game, sector: u32 in 0..Games.sectors_most, line: u32 in 0..Games.lines_most, by_player: bool) {
+/// Opens the door in [sector] for [line], or turns one that moves already. [by_player] says who opens it: a monster
+/// never closes one.
+export positional fn use_door(
+  g: &Games.Game,
+  sector: u32 in 0..Games.sectors_most,
+  line: u32 in 0..Games.lines_most,
+  by_player: bool,
+) {
   let special = g.lines[line].special
   let held = g.sectors[sector].mover
   if held != 0 and (special == 1 or special == 26 or special == 27 or special == 28 or special == 117) {
@@ -493,7 +503,13 @@ export positional fn end_ceiling(g: &Games.Game, at: u32 in 0..Games.movers_most
 // ---- Lifts
 
 /// Starts a lift of [type] in each sector with [tag], where [front] is the sector before the line that asks.
-export positional fn do_plat(g: &Games.Game, tag: i32, front: u32 in 0..Games.sectors_most, type: u8, amount: i32 in 0..=64) -> bool {
+export positional fn do_plat(
+  g: &Games.Game,
+  tag: i32,
+  front: u32 in 0..Games.sectors_most,
+  type: u8,
+  amount: i32 in 0..=64,
+) -> bool {
   if type == PLAT_PERPETUAL {
     for i in 0..length(g.plats) {
       let p = &g.movers[g.plats[i]]
@@ -566,7 +582,11 @@ export positional fn end_plat(g: &Games.Game, at: u32 in 0..Games.movers_most) {
 
 // ---- Lights
 
-positional fn begin_light(g: &Games.Game, sector: u32 in 0..Games.sectors_most, moves: Games.Moves) -> u32 in 0..Games.movers_most {
+positional fn begin_light(
+  g: &Games.Game,
+  sector: u32 in 0..Games.sectors_most,
+  moves: Games.Moves,
+) -> u32 in 0..Games.movers_most {
   let at = begin(&g, sector, moves, false)
   let light = g.sectors[sector].light
   g.movers[at].high = light

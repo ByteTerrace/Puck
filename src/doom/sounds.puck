@@ -37,7 +37,8 @@ positional fn heard(g: &Games.Game, origin: u32) -> Heard {
   let side: i32 = middle - (Fixeds.mul(swing, Fixeds.sine(angle)) >> 16)
   let left = (clip - clamp(far, near, clip)) >> 16
   let loudness = if far < near then whole
-      else if g.map == 8 then 15 + (whole - 15) * left / 1000 else whole * left / 1000
+      else if g.map == 8 then 15 + (whole - 15) * left / 1000
+      else whole * left / 1000
   return Heard(loudness = loudness, separation = if from.x == ear.x and from.y == ear.y then middle else side)
 }
 
@@ -109,8 +110,8 @@ export positional fn play(g: &Games.Game, music: u32 in 0..Noises.music_count, l
 }
 
 const fourth: [u8; 9] = [
-  Noises.mus_e3m4, Noises.mus_e3m2, Noises.mus_e3m3, Noises.mus_e1m5, Noises.mus_e2m7, Noises.mus_e2m4,
-  Noises.mus_e2m6, Noises.mus_e2m5, Noises.mus_e1m9
+  Noises.mus_e3m4, Noises.mus_e3m2, Noises.mus_e3m3, Noises.mus_e1m5, Noises.mus_e2m7, Noises.mus_e2m4, Noises.mus_e2m6,
+  Noises.mus_e2m5, Noises.mus_e1m9
 ]
 
 /// Silences everything, and begins the music of the level.

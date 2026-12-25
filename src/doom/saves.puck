@@ -175,7 +175,16 @@ positional fn world(t: &Tape, g: &Games.Game) {
 // What the source writes before each mover, by what it moves. A light that flickers has none, and is lost.
 const no_kind: i32 = 7
 positional fn kind_of(m: Games.Moves) -> i32 {
-  return match m { ceiling { 0 } door { 1 } floor { 2 } plat { 3 } flash { 4 } strobe { 5 } glow { 6 } else { no_kind } }
+  return match m {
+    ceiling { 0 }
+    door { 1 }
+    floor { 2 }
+    plat { 3 }
+    flash { 4 }
+    strobe { 5 }
+    glow { 6 }
+    else { no_kind }
+  }
 }
 
 positional fn sector(t: &Tape, m: &Games.Mover) { m.sector = clamp(word(&t, m.sector), 0, Games.sectors_most - 1) }

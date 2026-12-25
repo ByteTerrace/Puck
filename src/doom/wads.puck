@@ -1,13 +1,15 @@
 // Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
 // version 2 or later. So is this file: see README.md in this folder.
 /// Reads the data files. Each begins with `IWAD` or `PWAD`, the number of its lumps and where the list of them lies,
-/// which has for each its place, its size and its name in eight bytes. A lump goes here by its number through all
-/// files, and one of a later file is found before one of the same name in an earlier.
+/// which has for each its place, its size and its name in eight bytes. A lump goes here by its number through all both
+/// files, and one of the second is found before one of the same name in the first.
 module Wads
 
-/// The files, the main one first. A place in one of them is proved nowhere, so whoever reads gets 0 from outside.
+/// The files: that of the game, and one that changes it or nothing. A place in one of them is proved nowhere, so
+/// whoever reads gets 0 from outside.
 export struct Files {
-  all: [[u8]]
+  main: [u8]
+  extra: [u8] = ""
   index: [u16] = []            /// what [note_names] made of them, so that a name is found at once, or nothing
 }
 
@@ -99,41 +101,26 @@ export positional fn count_in(file: [u8]) -> u32 {
 
 /// How many lumps there are.
 export positional fn count(of: &Files) -> u32 {
-  var n: u32 = 0
-  for file in of.all { n = sat(n + count_in(file)) }
-  return n
-}
-
-// The entry of the lump `nth`, with the file that it is in.
-struct Entry { file: [u8] at: u64 in 0..=0xFFFFFFFFFFFF }
-positional fn entry(of: &Files, nth: u32, out: &Entry) -> bool {
-  var left = nth
-  for file in of.all {
-    let own = count_in(file)
-    if left < own {
-      out.file = file
-      out.at = u64(u32_at(file, 8)) + u64(left) * entry_bytes
-      return true
-    }
-    left -= own
-  }
-  return false
+  return sat(count_in(of.main) + count_in(of.extra))
 }
 
 /// The bytes of the lump [nth], or none if there is no such lump.
 export positional fn lump(of: &Files, nth: u32) -> [u8] {
-  let e = stack(Entry)
-  if not entry(&of, nth, &e) { return "" }
-  let from = u64(u32_at(e.file, e.at))
-  let bytes = u64(u32_at(e.file, e.at + 4))
-  return e.file[from..from + bytes] else ""
+  let first = count_in(of.main)
+  let file = if nth < first then of.main else of.extra
+  let own = if nth < first then nth else nth - first
+  if own >= count_in(file) { return "" }
+  let at = u64(u32_at(file, 8)) + u64(own) * entry_bytes
+  let from = u64(u32_at(file, at))
+  return file[from..from + u32_at(file, at + 4)] else ""
 }
 
 /// The name of the lump [nth].
 export positional fn name_of(of: &Files, nth: u32) -> u64 {
-  let e = stack(Entry)
-  if not entry(&of, nth, &e) { return 0 }
-  return name_at(e.file, e.at + 8)
+  let first = count_in(of.main)
+  let file = if nth < first then of.main else of.extra
+  let own = if nth < first then nth else nth - first
+  return if own < count_in(file) then name_at(file, u64(u32_at(file, 8)) + u64(own) * entry_bytes + 8) else 0
 }
 
 /// The number of the last lump with the name [named], or [none].
@@ -147,21 +134,12 @@ export positional fn find(of: &Files, named: u64) -> u32 {
       at = (at + 1) % index_most
     }
   }
-  var before: u32 = 0
-  var found = none
-  for file in of.all {
-    let own = count_in(file)
-    let list = u64(u32_at(file, 8))
-    for i in 0..own {
-      let k = own - 1 - i
-      if name_at(file, list + u64(k) * entry_bytes + 8) == named {
-        found = sat(before + k)
-        break
-      }
-    }
-    before = sat(before + own)
+  let all = count(&of)
+  for i in 0..all {
+    let nth = all - 1 - i
+    if name_of(&of, nth) == named { return nth }
   }
-  return found
+  return none
 }
 
 /// The bytes of the lump called [named], or none.
@@ -169,7 +147,7 @@ export positional fn lump_named(of: &Files, named: [u8]) -> [u8] { return lump(&
 
 const small: [u8] = "PWAD\u{2}\0\0\0\u{F}\0\0\0abc\u{C}\0\0\0\u{2}\0\0\0ONE\0\0\0\0\0\u{E}\0\0\0\u{1}\0\0\0TWO\0\0\0\0\0"
 example {
-  let of = stack(Files(all = [small, small]))
+  let of = stack(Files(main = small, extra = small))
   count(&of) == 4
   find(&of, name("one")) == 2 and find(&of, name("three")) == none
   lump(&of, 1) == "c" and lump(&of, 2) == "ab" and lump(&of, 4) == ""
@@ -177,6 +155,6 @@ example {
   lump_named(&of, "two") == "c"
   let index = stack([u16; index_most])
   note_names(&index, &of)
-  let same = stack(Files(all = [small, small], index = index))
+  let same = stack(Files(main = small, extra = small, index = index))
   find(&same, name("one")) == 2 and find(&same, name("three")) == none and lump_named(&same, "two") == "c"
 }

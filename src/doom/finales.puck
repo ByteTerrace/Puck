@@ -29,7 +29,16 @@ export struct Finale {
 }
 
 const flats: [[u8]; 10] = [
-  "FLOOR4_8", "SFLR6_1", "MFLR8_4", "MFLR8_3", "SLIME16", "RROCK14", "RROCK07", "RROCK17", "RROCK13", "RROCK19"
+  "FLOOR4_8",
+  "SFLR6_1",
+  "MFLR8_4",
+  "MFLR8_3",
+  "SLIME16",
+  "RROCK14",
+  "RROCK07",
+  "RROCK17",
+  "RROCK13",
+  "RROCK19",
 ]
 // Which text there is behind a level: 0 to 3 for the episodes, and the others for the second game.
 positional fn text_at(g: &Games.Game) -> u32 in 0..10 {
@@ -47,7 +56,8 @@ export positional fn begin(g: &Games.Game, f: &Finale, plutonia: bool) {
   let at = text_at(&g)
   f.text = if at < 4 then Sayings.E1TEXT + at
       else if not g.final then Sayings.C1TEXT + (at - 4)
-      else if plutonia then Sayings.P1TEXT + (at - 4) else Sayings.T1TEXT + (at - 4)
+      else if plutonia then Sayings.P1TEXT + (at - 4)
+      else Sayings.T1TEXT + (at - 4)
 }
 
 const cast_names: [u16; 17] = [
@@ -79,14 +89,16 @@ positional fn noise_of(state: u32) -> u32 in 0..Noises.count {
   match state {
     States.S_PLAY_ATK1 { return Noises.sfx_dshtgn }
     States.S_POSS_ATK2 { return Noises.sfx_pistol }
-    States.S_SPOS_ATK2, States.S_CPOS_ATK2, States.S_CPOS_ATK3, States.S_CPOS_ATK4, States.S_SPID_ATK2, States.S_SPID_ATK3 {
+    States.S_SPOS_ATK2, States.S_CPOS_ATK2, States.S_CPOS_ATK3, States.S_CPOS_ATK4, States.S_SPID_ATK2,
+        States.S_SPID_ATK3 {
       return Noises.sfx_shotgn
     }
     States.S_VILE_ATK2 { return Noises.sfx_vilatk }
     States.S_SKEL_FIST2 { return Noises.sfx_skeswg }
     States.S_SKEL_FIST4 { return Noises.sfx_skepch }
     States.S_SKEL_MISS2 { return Noises.sfx_skeatk }
-    States.S_FATT_ATK8, States.S_FATT_ATK5, States.S_FATT_ATK2, States.S_BOSS_ATK2, States.S_BOS2_ATK2, States.S_HEAD_ATK2 {
+    States.S_FATT_ATK8, States.S_FATT_ATK5, States.S_FATT_ATK2, States.S_BOSS_ATK2, States.S_BOS2_ATK2,
+        States.S_HEAD_ATK2 {
       return Noises.sfx_firsht
     }
     States.S_TROO_ATK3 { return Noises.sfx_claw }
@@ -199,7 +211,12 @@ export positional fn draw(g: &Games.Game, f: &Finale, of: &Wads.Files, to: &[u8;
         Pictures.draw(&to, 108, 68, Letters.numbered(&of, "END", u32(clamp(f.stage, 0, 6)), 1))
         return
       }
-      let name = match g.episode { 1 { if g.ultimate then "CREDIT" else "HELP2" } 2 { "VICTORY2" } 4 { "ENDPIC" } else { "" } }
+      let name = match g.episode {
+        1 { if g.ultimate then "CREDIT" else "HELP2" }
+        2 { "VICTORY2" }
+        4 { "ENDPIC" }
+        else { "" }
+      }
       if name != "" { Pictures.draw_named(&to, &of, 0, 0, name) }
     }
     cast {
@@ -209,7 +226,11 @@ export positional fn draw(g: &Games.Game, f: &Finale, of: &Wads.Files, to: &[u8;
       let state = States.states[f.state]
       let frame = &g.catalog.frames[u32(g.catalog.sprites[state.sprite].first) + (state.frame & 0x7FFF)] else { return }
       let patch = Wads.lump(&of, frame.lumps[0])
-      if frame.flips & 1 != 0 { Pictures.draw_flipped(&to, 160, 170, patch) } else { Pictures.draw(&to, 160, 170, patch) }
+      if frame.flips & 1 != 0 {
+        Pictures.draw_flipped(&to, 160, 170, patch)
+      } else {
+        Pictures.draw(&to, 160, 170, patch)
+      }
     }
   }
 }
