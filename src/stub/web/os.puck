@@ -429,6 +429,15 @@ export fn hear_faults() -> bool {
   return true
 }
 
+/// A page makes the calls itself, and nothing runs on a stack of our own there.
+export const heard_below: u64 = 0
+
+/// Nothing to do.
+export fn guard_page(at: ptr) -> bool { return true }
+
+/// Nothing to do.
+export fn hear_on(at: ptr, bytes: u64) -> bool { return true }
+
 /// Ends the program with the fault [call].
 export fn end_by_fault(call: ptr) {
   let _ = warn(text = Faults.line(to = stack([u8; 512]), fault = &Faults.Call(call)))
