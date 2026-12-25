@@ -597,6 +597,9 @@ positional fn point(c: &Edited.Code, w: &Work, at: u32, line: Facts.Line) {
     c.replace(result, spot.at)
     c.remove(at)
     set_line(&w, spot.at, own)
+  } else if let base = Facts.constant(&c, spot.at) {
+    // The size of elements of an open type is so many bytes behind 0.
+    become_number(&c, at, wrap(u64(base + spot.past)))
   } else {
     c.become(at, Pir.Step(op = .offset, number = spot.past), [spot.at])
     set_line(&w, unique(&c, &w, at, outside(&w, level_of(&c, &w, spot.at))), own)
