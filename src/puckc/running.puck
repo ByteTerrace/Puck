@@ -400,6 +400,14 @@ export positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
   return Texts.read_hex(text = all, to = to)
 }
 
+// Whether there is a seed for a new world: the one that was [given], or one that [draw] says it made.
+positional fn drawn_seed(given: [u8], draw: fn() -> bool) -> bool { return given != "" or draw() }
+
+example {
+  drawn_seed("7", () { false }) and drawn_seed("", () { true })
+  not drawn_seed("", () { false })
+}
+
 // Writes the release that the store runs: the node and the worlds, with the launcher [active].
 positional fn install(
   m: &Shell.Shell,
@@ -893,11 +901,18 @@ positional fn make_store(
   if o.seed != "" and not read_seed(o.seed, &seed) {
     return Workspace.refuse(first = "a seed has 1 to 32 hexadecimal digits, not `", second = o.seed, third = "`")
   }
-  if o.seed == "" { let _ = Os.random(to = &seed[0..4]) }
+  var has_seed = drawn_seed(o.seed, () { Os.random(to = &seed[0..4]) })
   let saved = stack(Lists.List(Saved))
   for name in names {
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) {
+      if not has_seed {
+        return Workspace.refuse(
+          first = "the system gives no random numbers for the seed of the world `",
+          second = name.text,
+          third = "`; `--seed` says one",
+        )
+      }
       if begin(name.text, seed) { continue }
       return Workspace.refuse(
         first = m.room.joined(["cannot write the entry of the world `", name.text, "`"]),
@@ -913,6 +928,7 @@ positional fn make_store(
       )
     }
     seed = entry.identity.nonce
+    has_seed = true
     let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     p.goes_on = true
     m.room.push(
