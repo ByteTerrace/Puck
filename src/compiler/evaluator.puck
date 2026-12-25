@@ -147,6 +147,14 @@ export fn evaluate(
       out[k] = bits(type.kind, x)
       continue
     }
+    if op == .lanes_widened {
+      out[k] = a.bits_at(k)
+      continue
+    }
+    if op == .lanes_spread {
+      out[k] = deposit(wrap(u64(a.bits_at(k))), 0x5555555555555555)
+      continue
+    }
     if op == .lanes_reversed {
       out[k] = a.bits_at(length(out) - 1 - k)
       continue

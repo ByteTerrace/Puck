@@ -1380,6 +1380,13 @@ positional fn packed(w: &Writer.Work) {
     roots_of_words { .whole_roots_of_words }
     less_if_over { .whole_less_if_over }
     halves_turned { .whole_halves_turned }
+    widened { .whole_widened }
+    words_turned { .whole_words_turned }
+    named_lanes {
+      if o.kind.bytes() == 1 then .whole_named_bytes
+          else if o.kind.bytes() == 2 then .whole_named_shorts
+          else .whole_named_lanes
+    }
     else { .none }
   }
   if named != .none {

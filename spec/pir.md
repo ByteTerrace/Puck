@@ -76,6 +76,8 @@ to the effect limits in §4.
 - `lanes.roots` gives the square root of each `u32` or `u64`, rounded down.
 - `lanes.reversed` puts the lanes of 32 bytes in the order from the last to the first, and `lanes.bitsturned` the bits of
   each byte of 64.
+- `lanes.widened` gives each lane of a `u32x4` as a `u64`. `lanes.spread` puts a zero behind each bit of the lower half of
+  each `u64`, over its upper half.
 - `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the

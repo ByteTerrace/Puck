@@ -1306,3 +1306,78 @@ property(part: u32 in 0..512) {
   }
   return true
 }
+
+// ---- Spread bits, and rows of numbers half as wide
+
+fn spread_rows(how: u32 in 0..6, to: &[u64], a: [u32], b: [u64]) {
+  let n = min(length(to), length(a), length(b))
+  match how {
+    0 { for i in 0..n { to[i] = Bits.spread2(x = a[i]) } }
+    1 { for i in 0..n { to[i] = Bits.spread2(x = wrap(u32(b[i]))) } }
+    2 { for i in 0..n { to[i] = Bits.prefix_xor(marks = b[i]) } }
+    3 { for i in 0..n { to[i] = wrap(b[i] + a[i]) } }
+    4 { for i in 0..n { to[i] = u64(a[i]) << 9 } }
+    5 { for i in 0..n { to[i] = Bits.spread2(x = a[i]) | (Bits.spread2(x = wrap(u32(b[i]))) << 1) } }
+  }
+}
+fn one_spread(how: u32 in 0..6, a: u32, b: u64) -> u64 {
+  var all: u64 = 0
+  if how == 2 {
+    var is_odd = false
+    for k: u32 in 0..64 {
+      if (b >> k) & 1 != 0 { is_odd = not is_odd }
+      if is_odd { all = all | (1 << k) }
+    }
+    return all
+  }
+  if how == 3 { return wrap(b + a) }
+  if how == 4 { return u64(a) << 9 }
+  for k: u32 in 0..32 {
+    let own = if how == 1 then (b >> k) & 1 else (u64(a) >> k) & 1
+    all = all | (own << (2 * k))
+    if how == 5 { all = all | (((b >> k) & 1) << (2 * k + 1)) }
+  }
+  return all
+}
+// Every length, at any place in a line and from any element of the half row on, up to where both end.
+property(how: u32 in 0..6, n: u32 in 0..=most, at: u32 in 0..=9, seed: u64) {
+  let a = stack([u32; most + 9])
+  let b = stack([u64; most + 9])
+  let to = stack([u64; most + 9])
+  draw(to = a, seed = seed)
+  draw(to = b, seed = ~seed)
+  spread_rows(how = how, to = &to[at..at + n], a = a[at..at + n], b = b[at..at + n])
+  all(for i in 0..most + 9 {
+    to[i] == (if i >= at and i < at + n then one_spread(how = how, a = a[i], b = b[i]) else 0)
+  })
+}
+
+// It calls itself once, so that it is not taken into the caller, where it is plain where both rows lie.
+fn widen_row(to: &[u64], a: [u32], deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    widen_row(to = &to, a = a, deep = deep - 1)
+    return
+  }
+  for i in 0..min(length(to), length(a)) { to[i] = u64(a[i]) + 3 }
+}
+fn widen_slowly(to: &[u64], a: [u32], no: [bool]) {
+  for i in 0..min(length(to), length(a), length(no)) { if not no[i] { to[i] = u64(a[i]) + 3 } }
+}
+// Both rows in one buffer, the half row [half] numbers of 32 bits behind its start and the other one [whole] words.
+property(n: u32 in 0..=60, half: u32 in 0..=130, whole: u32 in 0..=66, seed: u64) {
+  let one = stack([u64; 130])
+  let two = stack([u64; 130])
+  draw(to = one, seed = seed)
+  draw(to = two, seed = seed)
+  widen_row(
+    to = view_from_pointer(&[u64], address(one[0]) + 8 * whole, n),
+    a = view_from_pointer([u32], address(one[0]) + 4 * half, n),
+    deep = 1,
+  )
+  widen_slowly(
+    to = view_from_pointer(&[u64], address(two[0]) + 8 * whole, n),
+    a = view_from_pointer([u32], address(two[0]) + 4 * half, n),
+    no = stack([bool; 60]),
+  )
+  all(for i in 0..130 { one[i] == two[i] })
+}
