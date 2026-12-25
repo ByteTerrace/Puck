@@ -1037,12 +1037,14 @@ export positional fn padded(
       // No jump hangs on how many digits there are.
       let digits = ByteBlocks.four_digits_of(min(few, 9999))
       store(u32, to[longest_number - 4..], digits)
-      let behind = 4 - tzcnt((digits ^ 0x30303030) | 0x80000000) / 8
+      // The number itself says that sooner than its digits do.
+      let behind = 1 + u32(few >= 10) + u32(few >= 100) + u32(few >= 1000)
       at = longest_number - max(behind, least)
     } else if least <= 8 {
       let digits = ByteBlocks.digits_of(min(few, 99999999))
       store(u64, to[longest_number - 8..], digits)
-      let behind = 8 - ByteBlocks.place_of(ByteBlocks.marks_of_some(digits ^ zero_digits))
+      // A number with fewer than five digits comes here only where [least] asks for as many.
+      let behind = 5 + u32(few >= 100000) + u32(few >= 1000000) + u32(few >= 10000000)
       at = longest_number - max(behind, least)
     } else {
       for i in 0..longest_number {
