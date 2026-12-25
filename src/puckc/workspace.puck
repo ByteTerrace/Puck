@@ -7,6 +7,7 @@ import Files
 import Growable
 import Indexes
 import Lists
+import Mentions
 import Paths
 import Shell
 import Sessions
@@ -156,7 +157,8 @@ export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? 
   return text
 }
 
-/// Puts the files of [paths] behind [files], and those of the standard library whose modules they import. Returns how
+/// Puts the files of [paths] behind [files], and those of the standard library whose modules they import or name. A
+/// name that is something else there, such as a type of the module, can bring a file that nobody needs. Returns how
 /// many of the first are, or `none` once it said which path names nothing.
 export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
   let before = files.count
@@ -189,6 +191,9 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
     let _ = refuse(first = "the system gives no memory to read the program", second = "", third = "")
     return none
   }
+  let known = stack(Mentions.Known)
+  if not is_whole { for one in l.volumes.used() { known.add(one.name, &m.room) } }
+  let asked: &[bool] = m.room.zeros(known.names.count)
   var next: u32 = 0
   while next < files.count bound greatest(u32) {
     let path = (files.used()[next] else Shell.Path()).text
@@ -213,6 +218,17 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
       }
       ask_for(&m, &l, own.used(), &files, tokens.text(wrap(k + 1)))
     }
+    let end = u32(length(tokens.kinds))
+    var at = Mentions.next(&tokens, 0, end)
+    while at < end bound greatest(u32) {
+      let name = tokens.text(at)
+      at = Mentions.next(&tokens, wrap(at + 1), end)
+      let place = known.find(name) else { continue }
+      let is_asked = asked[place] else true
+      if is_asked { continue }
+      asked[place] = true else { continue }
+      ask_for(&m, &l, own.used(), &files, name)
+    }
   }
   work.close()
   return count
@@ -223,8 +239,8 @@ export positional fn is_standard(l: &Library, path: [u8]) -> bool {
   return any(for one in l.volumes.used() { one.path == path })
 }
 
-/// Gives [s] the files of [paths], and those of the standard library whose modules they import. Returns `false` once it
-/// said why not.
+/// Gives [s] the files of [paths], and those of the standard library whose modules they import or name. Returns `false`
+/// once it said why not.
 export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
   let files = stack(Lists.List(Shell.Path))
   let count = gather(&m, &l, paths, &files) else { return false }

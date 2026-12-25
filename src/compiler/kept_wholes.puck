@@ -8,15 +8,16 @@
 ///
 /// What the check of a module gives follows from its text, from what other modules show, from the checker, and from
 /// what it is asked for, which is always the same here. What others show and the code that they have follow from their
-/// texts and from those of all that they import in turn. So the key has
+/// texts and from those of all that they import or name in turn. So the key has
 ///
 /// - which compiler this is, the whole of it: any part can change what the checker makes of a text,
 /// - what makes and runs the machine code of a trial, and the number that indexes hash from ([KeptTrials.front_of]),
 /// - what runs it, with all that the processor answers ([KeptTrials.host_words]),
 /// - which modules there are, in their order, by their names, their sorts and the interfaces that they implement, also
-///    those of the library that nobody reads. The checker sees all of these names, whatever the module imports,
+///    those of the library that nobody reads. The checker sees all of these names, whatever the module imports. By them
+///    the parsed text alone says which modules it names without an `import` ([Mentions]),
 /// - the texts of the module and of all that it leads to ([Part.leads]), by the places of these among the others: what
-///    they import, what the language calls by itself, whose code they call, and who implements an interface,
+///    they import or name, what the language calls by itself, whose code they call, and who implements an interface,
 /// - whether the `migrate` of one of them is done.
 ///
 /// It has nothing that was made of a text, such as an interface or the key of a module that was kept. So a mistake of
