@@ -1,0 +1,500 @@
+/// Agreement and signatures with P-256 (FIPS 186-5, SP 800-56A) and AES-GCM (SP 800-38D), by the library of the system:
+/// CNG on Windows and libcrypto on Linux. A private key is a number of 32 bytes with the highest first, a public one
+/// the 65 bytes of SEC 1 §2.3.3 that begin with a 4. The libraries refuse a point that is not on the curve.
+///
+/// The module is raw because these libraries take and give addresses.
+raw module Curves
+import Bytes
+import Os
+
+foreign c {
+  fn make_key(kind: ptr, to: ptr, object: ptr, object_count: u32, secret: ptr, count: u32, flags: u32) -> u32
+  fn crypt(
+    key: ptr,
+    from: ptr,
+    count: u32,
+    how: ptr,
+    start: ptr,
+    start_count: u32,
+    to: ptr,
+    room: u32,
+    done: ptr,
+    flags: u32,
+  ) -> u32
+  fn import_pair(kind: ptr, wrapping: ptr, form: ptr, to: ptr, bytes: ptr, count: u32, flags: u32) -> u32
+  fn export_pair(key: ptr, wrapping: ptr, form: ptr, to: ptr, room: u32, count: ptr, flags: u32) -> u32
+  fn agree_on(own: ptr, other: ptr, to: ptr, flags: u32) -> u32
+  fn derive(secret: ptr, how: ptr, list: ptr, to: ptr, room: u32, count: ptr, flags: u32) -> u32
+  fn sign_hash(key: ptr, padding: ptr, hash: ptr, count: u32, to: ptr, room: u32, done: ptr, flags: u32) -> u32
+  fn check_hash(key: ptr, padding: ptr, hash: ptr, count: u32, signature: ptr, signature_count: u32, flags: u32) -> u32
+  fn drop(object: ptr) -> u32
+}
+
+fn bcrypt(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name = name) }
+
+// Handles of bcrypt.h that are always there.
+const aes_gcm: u64 = 0x1E1
+const ecdh_p256: u64 = 0x2A1
+const ecdsa_p256: u64 = 0x2E1
+
+positional fn wide(text: [u8], to: &[u16; 32]) -> ptr {
+  for i in 0..31 { to[i] = text[i] else 0 }
+  to[31] = 0
+  return address(to)
+}
+
+// BCRYPT_ECCKEY_BLOB with the point and, for a private key, the number behind it.
+struct Blob { magic: u32 bytes: u32 = 32 point: [u8; 64] number: [u8; 32] }
+
+// The handle of a private key, or 0. Without its point CNG works that out.
+positional fn own_key(kind: u64, private: [u8; 32], public: [u8; 65]) -> ptr {
+  let imports = bcrypt(name = "BCryptImportKeyPair")
+  if imports == null { return null }
+  let b = stack(Blob(magic = if kind == ecdh_p256 then 0x324B4345 else 0x32534345))
+  if public[0] == 4 { for i in 0..64 { b.point[i] = public[i + 1] } }
+  b.number = private
+  let key = stack(8)
+  let status = import_pair(
+    at = imports,
+    kind = ptr(kind),
+    wrapping = null,
+    form = wide("ECCPRIVATEBLOB", stack([u16; 32])),
+    to = key,
+    bytes = address(b),
+    count = 104,
+    flags = 0,
+  )
+  for i in 0..32 { b.number[i] = 0 }
+  return if status == 0 then load(ptr, key) else null
+}
+
+positional fn other_key(kind: u64, public: [u8; 65]) -> ptr {
+  let imports = bcrypt(name = "BCryptImportKeyPair")
+  if imports == null or public[0] != 4 { return null }
+  let b = stack(Blob(magic = if kind == ecdh_p256 then 0x314B4345 else 0x31534345))
+  for i in 0..64 { b.point[i] = public[i + 1] }
+  let key = stack(8)
+  let status = import_pair(
+    at = imports,
+    kind = ptr(kind),
+    wrapping = null,
+    form = wide("ECCPUBLICBLOB", stack([u16; 32])),
+    to = key,
+    bytes = address(b),
+    count = 72,
+    flags = 0,
+  )
+  return if status == 0 then load(ptr, key) else null
+}
+
+positional fn drop_key(key: ptr) {
+  let drops = bcrypt(name = "BCryptDestroyKey")
+  if drops != null and key != null { let _ = drop(at = drops, object = key) }
+}
+
+// ---- Linux
+
+foreign c {
+  fn make(kind: ptr) -> ptr
+  fn make_new() -> ptr
+  fn make_curve(name: i32) -> ptr
+  fn free(object: ptr)
+  fn begin_cipher(context: ptr, cipher: ptr, engine: ptr, key: ptr, start: ptr) -> i32
+  fn more_cipher(context: ptr, to: ptr, done: ptr, from: ptr, count: i32) -> i32
+  fn end_cipher(context: ptr, to: ptr, done: ptr) -> i32
+  fn control_cipher(context: ptr, what: i32, count: i32, with: ptr) -> i32
+  fn read_number(from: ptr, count: i32, to: ptr) -> ptr
+  fn write_number(number: ptr, to: ptr, count: i32) -> i32
+  fn take_own(key: ptr, number: ptr) -> i32
+  fn take_other(key: ptr, point: ptr) -> i32
+  fn times(curve: ptr, to: ptr, by: ptr, point: ptr, other: ptr, room: ptr) -> i32
+  fn write_point(curve: ptr, point: ptr, form: i32, to: ptr, room: u64, numbers: ptr) -> u64
+  fn read_point(curve: ptr, point: ptr, from: ptr, count: u64, numbers: ptr) -> i32
+  fn agree_there(to: ptr, room: u64, point: ptr, key: ptr, nothing: ptr) -> i32
+  fn sign_there(hash: ptr, count: i32, key: ptr) -> ptr
+  fn check_there(hash: ptr, count: i32, signature: ptr, key: ptr) -> i32
+  fn numbers_of(signature: ptr, r: ptr, s: ptr)
+  fn take_numbers(signature: ptr, r: ptr, s: ptr) -> i32
+}
+
+fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
+
+positional fn let_go(name: ptr, object: ptr) {
+  let frees = crypto(name = name)
+  if frees != null and object != null { free(at = frees, object = object) }
+}
+
+// What works on the curve P-256 is one block of these, all of them there or none.
+struct Curve { key: ptr group: ptr point: ptr }
+
+positional fn open_curve(c: &Curve) -> bool {
+  let keys = crypto(name = "EC_KEY_new_by_curve_name")
+  let groups = crypto(name = "EC_KEY_get0_group")
+  let points = crypto(name = "EC_POINT_new")
+  if keys == null or groups == null or points == null { return false }
+  c.key = make_curve(at = keys, name = 415)
+  if c.key == null { return false }
+  c.group = make(at = groups, kind = c.key)
+  c.point = make(at = points, kind = c.group)
+  return c.point != null
+}
+
+positional fn close_curve(c: &Curve) {
+  let_go("EC_POINT_free", c.point)
+  let_go("EC_KEY_free", c.key)
+}
+
+// Puts the private number into the key and its point into the point. The number is 1 to the order less 1, or refused.
+positional fn take_private(c: &Curve, private: [u8; 32]) -> bool {
+  let reads = crypto(name = "BN_bin2bn")
+  let takes = crypto(name = "EC_KEY_set_private_key")
+  let multiplies = crypto(name = "EC_POINT_mul")
+  if reads == null or takes == null or multiplies == null { return false }
+  let number = read_number(at = reads, from = address(private), count = 32, to = null)
+  if number == null { return false }
+  let is_taken = take_own(at = takes, key = c.key, number = number) == 1
+      and times(
+        at = multiplies,
+        curve = c.group,
+        to = c.point,
+        by = number,
+        point = null,
+        other = null,
+        room = null,
+      ) == 1
+  let_go("BN_clear_free", number)
+  return is_taken
+}
+
+positional fn take_public(c: &Curve, public: [u8; 65]) -> bool {
+  let reads = crypto(name = "EC_POINT_oct2point")
+  return reads != null
+      and read_point(
+        at = reads,
+        curve = c.group,
+        point = c.point,
+        from = address(public),
+        count = 65,
+        numbers = null,
+      ) == 1
+}
+
+// ---- For both
+
+/// Writes the public key of [private] to [to]. Returns `false` for a number that is no key.
+export positional fn public_of(private: [u8; 32], to: &[u8; 65]) -> bool {
+  if Os.system == "win" {
+    let exports = bcrypt(name = "BCryptExportKey")
+    let nothing = stack([u8; 65])
+    let key = own_key(ecdh_p256, private, nothing)
+    if key == null or exports == null { return false }
+    let b = stack(Blob(magic = 0))
+    let status = export_pair(
+      at = exports,
+      key = key,
+      wrapping = null,
+      form = wide("ECCPUBLICBLOB", stack([u16; 32])),
+      to = address(b),
+      room = 72,
+      count = stack(8),
+      flags = 0,
+    )
+    drop_key(key)
+    to[0] = 4
+    for i in 0..64 { to[i + 1] = b.point[i] }
+    return status == 0
+  }
+  let c = stack(Curve)
+  let writes = crypto(name = "EC_POINT_point2oct")
+  let is_made = open_curve(&c)
+      and writes != null
+      and take_private(&c, private)
+      and write_point(
+        at = writes,
+        curve = c.group,
+        point = c.point,
+        form = 4,
+        to = address(to),
+        room = 65,
+        numbers = null,
+      ) == 65
+  close_curve(&c)
+  return is_made
+}
+
+/// Writes the first coordinate of the point that [private] and the public key [other] have in common to [to].
+export positional fn agree(private: [u8; 32], public: [u8; 65], other: [u8; 65], to: &[u8; 32]) -> bool {
+  if Os.system == "win" {
+    let agrees = bcrypt(name = "BCryptSecretAgreement")
+    let derives = bcrypt(name = "BCryptDeriveKey")
+    let drops = bcrypt(name = "BCryptDestroySecret")
+    if agrees == null or derives == null or drops == null { return false }
+    let own = own_key(ecdh_p256, private, public)
+    let theirs = other_key(ecdh_p256, other)
+    let secret = stack(8)
+    var is_made = own != null
+        and theirs != null
+        and agree_on(at = agrees, own = own, other = theirs, to = secret, flags = 0) == 0
+    if is_made {
+      // The raw secret, which CNG has with the lowest byte first.
+      let turned = stack([u8; 32])
+      is_made = derive(
+        at = derives,
+        secret = load(ptr, secret),
+        how = wide("TRUNCATE", stack([u16; 32])),
+        list = null,
+        to = address(turned),
+        room = 32,
+        count = stack(8),
+        flags = 0,
+      ) == 0
+      for i in 0..32 { to[i] = turned[31 - i] }
+      Bytes.fill(to = address(turned), value = 0, count = 32)
+      let _ = drop(at = drops, object = load(ptr, secret))
+    }
+    drop_key(own)
+    drop_key(theirs)
+    return is_made
+  }
+  let c = stack(Curve)
+  let agrees = crypto(name = "ECDH_compute_key")
+  let is_made = open_curve(&c)
+      and agrees != null
+      and take_private(&c, private)
+      and take_public(&c, other)
+      and agree_there(at = agrees, to = address(to), room = 32, point = c.point, key = c.key, nothing = null) == 32
+  close_curve(&c)
+  return is_made
+}
+
+/// Signs the SHA-256 [digest], and writes r and s to [to].
+export positional fn sign(private: [u8; 32], public: [u8; 65], digest: [u8; 32], to: &[u8; 64]) -> bool {
+  if Os.system == "win" {
+    let signs = bcrypt(name = "BCryptSignHash")
+    let key = own_key(ecdsa_p256, private, public)
+    let is_made = signs != null
+        and key != null
+        and sign_hash(
+          at = signs,
+          key = key,
+          padding = null,
+          hash = address(digest),
+          count = 32,
+          to = address(to),
+          room = 64,
+          done = stack(8),
+          flags = 0,
+        ) == 0
+    drop_key(key)
+    return is_made
+  }
+  let c = stack(Curve)
+  let signs = crypto(name = "ECDSA_do_sign")
+  let reads = crypto(name = "ECDSA_SIG_get0")
+  let writes = crypto(name = "BN_bn2binpad")
+  var is_made = false
+  if open_curve(&c) and signs != null and reads != null and writes != null and take_private(&c, private) {
+    let signature = sign_there(at = signs, hash = address(digest), count = 32, key = c.key)
+    if signature != null {
+      let r = stack(8)
+      let s = stack(8)
+      numbers_of(at = reads, signature = signature, r = r, s = s)
+      is_made = write_number(at = writes, number = load(ptr, r), to = address(to), count = 32) == 32
+          and write_number(at = writes, number = load(ptr, s), to = address(to) + 32, count = 32) == 32
+      let_go("ECDSA_SIG_free", signature)
+    }
+  }
+  close_curve(&c)
+  return is_made
+}
+
+/// Whether [signature], r and s, is that of [public] for the SHA-256 [digest].
+export positional fn is_signed(public: [u8; 65], digest: [u8; 32], signature: [u8; 64]) -> bool {
+  if Os.system == "win" {
+    let checks = bcrypt(name = "BCryptVerifySignature")
+    let key = other_key(ecdsa_p256, public)
+    let is_well = checks != null
+        and key != null
+        and check_hash(
+          at = checks,
+          key = key,
+          padding = null,
+          hash = address(digest),
+          count = 32,
+          signature = address(signature),
+          signature_count = 64,
+          flags = 0,
+        ) == 0
+    drop_key(key)
+    return is_well
+  }
+  let c = stack(Curve)
+  let makes = crypto(name = "ECDSA_SIG_new")
+  let puts = crypto(name = "ECDSA_SIG_set0")
+  let reads = crypto(name = "BN_bin2bn")
+  let takes = crypto(name = "EC_KEY_set_public_key")
+  let checks = crypto(name = "ECDSA_do_verify")
+  var is_well = false
+  if open_curve(&c)
+      and makes != null
+      and puts != null
+      and reads != null
+      and takes != null
+      and checks != null
+      and take_public(&c, public)
+      and take_other(at = takes, key = c.key, point = c.point) == 1 {
+    let own = make_new(at = makes)
+    let r = read_number(at = reads, from = address(signature), count = 32, to = null)
+    let s = read_number(at = reads, from = address(signature) + 32, count = 32, to = null)
+    // From here on the two numbers belong to the signature.
+    if own != null and r != null and s != null and take_numbers(at = puts, signature = own, r = r, s = s) == 1 {
+      is_well = check_there(at = checks, hash = address(digest), count = 32, signature = own, key = c.key) == 1
+    }
+    let_go("ECDSA_SIG_free", own)
+  }
+  close_curve(&c)
+  return is_well
+}
+
+/// Encrypts [bytes] into [to] with 16 more bytes that prove them and [more], or [opens] what was made so. Returns how
+/// many bytes [to] got, or `none` if [opens] and the proof is wrong. [key] has 16 or 32 bytes and [nonce] has 12.
+export positional fn seal(opens: bool, key: [u8], nonce: [u8], more: [u8], bytes: [u8], to: &[u8]) -> u64? {
+  if (length(key) != 16 and length(key) != 32) or length(nonce) != 12 or length(bytes) > 1 << 30 { return none }
+  let count: u64 = if opens then length(bytes) - 16 else length(bytes) else { return none }
+  let made: u64 = if opens then count else sat(count + 16)
+  if length(to) < made { return none }
+  let proof = stack([u8; 16])
+  if opens { for i in 0..16 { proof[i] = bytes[count + i] else { return none } } }
+  let is_made = if Os.system == "win"
+      then seal_windows(opens, key, nonce, more, address(bytes), u32(count), address(to), proof)
+      else seal_linux(opens, key, nonce, more, address(bytes), i32(count), address(to), proof)
+  if not is_made {
+    if opens { Bytes.fill(to = address(to), value = 0, count = count) }
+    return none
+  }
+  if not opens { for i in 0..16 { to[count + i] = proof[i] else { return none } } }
+  return made
+}
+
+// BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO.
+struct Mode {
+  bytes: u32 = 88
+  version: u32 = 1
+  nonce: ptr
+  nonce_count: u64
+  more: ptr
+  more_count: u64
+  proof: ptr
+  proof_count: u64
+  room: ptr
+  room_count: u32
+  more_total: u32
+  total: u64
+  flags: u64
+}
+
+positional fn seal_windows(
+  opens: bool,
+  key: [u8],
+  nonce: [u8],
+  more: [u8],
+  from: ptr,
+  count: u32,
+  to: ptr,
+  proof: &[u8; 16],
+) -> bool {
+  let makes = bcrypt(name = "BCryptGenerateSymmetricKey")
+  let works = bcrypt(name = if opens then "BCryptDecrypt" else "BCryptEncrypt")
+  if makes == null or works == null { return false }
+  let own = stack(8)
+  if make_key(
+    at = makes,
+    kind = ptr(aes_gcm),
+    to = own,
+    object = null,
+    object_count = 0,
+    secret = address(key),
+    count = u32(length(key)),
+    flags = 0,
+  ) != 0 {
+    return false
+  }
+  let mode = stack(Mode(
+    nonce = address(nonce),
+    nonce_count = 12,
+    more = address(more),
+    more_count = length(more),
+    proof = address(proof),
+    proof_count = 16,
+    room = null,
+    room_count = 0,
+    more_total = 0,
+    total = 0,
+    flags = 0,
+  ))
+  let status = crypt(
+    at = works,
+    key = load(ptr, own),
+    from = from,
+    count = count,
+    how = address(mode),
+    start = null,
+    start_count = 0,
+    to = to,
+    room = count,
+    done = stack(8),
+    flags = 0,
+  )
+  drop_key(load(ptr, own))
+  return status == 0
+}
+
+positional fn seal_linux(
+  opens: bool,
+  key: [u8],
+  nonce: [u8],
+  more: [u8],
+  from: ptr,
+  count: i32,
+  to: ptr,
+  proof: &[u8; 16],
+) -> bool {
+  let contexts = crypto(name = "EVP_CIPHER_CTX_new")
+  let kinds = crypto(name = if length(key) == 16 then "EVP_aes_128_gcm" else "EVP_aes_256_gcm")
+  let begins = crypto(name = if opens then "EVP_DecryptInit_ex" else "EVP_EncryptInit_ex")
+  let goes = crypto(name = if opens then "EVP_DecryptUpdate" else "EVP_EncryptUpdate")
+  let ends = crypto(name = if opens then "EVP_DecryptFinal_ex" else "EVP_EncryptFinal_ex")
+  let controls = crypto(name = "EVP_CIPHER_CTX_ctrl")
+  if contexts == null or kinds == null or begins == null or goes == null or ends == null or controls == null {
+    return false
+  }
+  let own = make_new(at = contexts)
+  if own == null { return false }
+  let done = stack(8)
+  let rest = stack(32)
+  // EVP_CTRL_GCM_SET_TAG is 0x11, and EVP_CTRL_GCM_GET_TAG is 0x10.
+  let is_made = begin_cipher(
+    at = begins,
+    context = own,
+    cipher = make_new(at = kinds),
+    engine = null,
+    key = address(key),
+    start = address(nonce),
+  ) == 1
+      and (length(more) == 0
+          or more_cipher(
+            at = goes,
+            context = own,
+            to = null,
+            done = done,
+            from = address(more),
+            count = i32(length(more)) else 0,
+          ) == 1)
+      and (count == 0 or more_cipher(at = goes, context = own, to = to, done = done, from = from, count = count) == 1)
+      and (not opens
+          or control_cipher(at = controls, context = own, what = 0x11, count = 16, with = address(proof)) == 1)
+      and end_cipher(at = ends, context = own, to = rest, done = done) == 1
+      and (opens or control_cipher(at = controls, context = own, what = 0x10, count = 16, with = address(proof)) == 1)
+  let_go("EVP_CIPHER_CTX_free", own)
+  return is_made
+}

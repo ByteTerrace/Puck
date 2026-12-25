@@ -1,0 +1,48 @@
+/// Keys from keys: HKDF with SHA-256 (RFC 5869). The library of the system does each HMAC ([Surroundings.hmac]).
+module Hkdf
+import Surroundings
+
+/// The most bytes that [expand] can put into a key, and how many it can give.
+export const info_most: u32 = 1200
+export const made_most: u32 = 256
+
+/// Writes the key that is behind [secret] to [to]. [salt] can be empty.
+export positional fn extract(salt: [u8], secret: [u8], to: &[u8; 32]) -> bool {
+  return Surroundings.hmac(salt, secret, &to)
+}
+
+/// Fills [to] with a key for what [info] says, from the key [from].
+export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
+  if length(info) > info_most or length(to) > made_most { return false }
+  let text = stack([u8; 32 + info_most + 1])
+  let last = stack([u8; 32])
+  var before: u32 in 0..=32 = 0
+  var done: u64 = 0
+  for round in 1..=8u8 {
+    if done >= length(to) { break }
+    for i in 0..before { text[i] = last[i] }
+    for i in 0..length(info) { text[before + i] = info[i] }
+    text[before + length(info)] = round
+    if not Surroundings.hmac(from, text[0..before + length(info) + 1], &last) { return false }
+    for i in 0..32 {
+      if done >= length(to) { break }
+      to[done] = last[i]
+      done = done + 1
+    }
+    before = 32
+  }
+  // What they have of the key goes as well.
+  for i in 0..32 {
+    last[i] = 0
+    text[i] = 0
+  }
+  return true
+}
+
+/// Whether two proofs are the same, in a time that does not tell where they differ.
+export positional fn is_same(a: [u8], b: [u8]) -> bool {
+  if length(a) != length(b) { return false }
+  var other: u8 = 0
+  for i in 0..length(a) { other = other | (a[i] ^ b[i]) }
+  return other == 0
+}

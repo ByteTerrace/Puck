@@ -1,0 +1,142 @@
+/// Encryption for who has the private key behind a public one: HPKE (RFC 9180) in base mode with DHKEM(P-256,
+/// HKDF-SHA256), HKDF-SHA256 and AES-128-GCM.
+module Hpke
+import Hkdf
+import Surroundings
+
+/// A key pair of P-256.
+export struct Pair { private: [u8; 32] public: [u8; 65] }
+
+const for_kem: [u8] = "HPKE-v1KEM\u{0}\u{10}"
+const for_hpke: [u8] = "HPKE-v1HPKE\u{0}\u{10}\u{0}\u{1}\u{0}\u{1}"
+
+struct Line { bytes: [u8; 1200] count: u32 in 0..=1200 = 0 is_full: bool = false }
+
+positional fn put(l: &Line, bytes: [u8]) {
+  if length(bytes) > 1200 - l.count {
+    l.is_full = true
+    return
+  }
+  for i in 0..length(bytes) { l.bytes[l.count + i] = bytes[i] else { return } }
+  l.count = min(l.count + u32(length(bytes)), 1200)
+}
+
+positional fn labeled_extract(suite: [u8], salt: [u8], label: [u8], secret: [u8], to: &[u8; 32]) -> bool {
+  let l = stack(Line)
+  put(&l, suite)
+  put(&l, label)
+  put(&l, secret)
+  let is_made = not l.is_full and Hkdf.extract(salt, l.bytes[0..l.count], &to)
+  for i in 0..l.count { l.bytes[i] = 0 }
+  return is_made
+}
+
+positional fn labeled_expand(suite: [u8], from: [u8; 32], label: [u8], info: [u8], to: &[u8]) -> bool {
+  let l = stack(Line)
+  let count = min(length(to), 255)
+  put(&l, [0, u8(count)])
+  put(&l, suite)
+  put(&l, label)
+  put(&l, info)
+  return not l.is_full and Hkdf.expand(from, l.bytes[0..l.count], &to)
+}
+
+/// Makes a key pair by chance.
+export positional fn make(to: &Pair) -> bool {
+  // One number in 2^32 is no key.
+  for _ in 0..8 {
+    if not Surroundings.random(&to.private) { return false }
+    if Surroundings.public_of(to.private, &to.public) { return true }
+  }
+  return false
+}
+
+/// Makes the key pair that goes with [secret] (§7.1.3).
+export positional fn derive(secret: [u8], to: &Pair) -> bool {
+  let key = stack([u8; 32])
+  if not labeled_extract(for_kem, "", "dkp_prk", secret, &key) { return false }
+  for counter in 0..=255u8 {
+    if not labeled_expand(for_kem, key, "candidate", [counter], &to.private) { return false }
+    if Surroundings.public_of(to.private, &to.public) { return true }
+  }
+  return false
+}
+
+struct Keys { key: [u8; 16] nonce: [u8; 12] }
+
+/// Writes what goes into the keys for the `info` [info] to [to]. It can be long.
+export positional fn info_hash(info: [u8], to: &[u8; 32]) -> bool {
+  let front = 9 + length(for_hpke)
+  let room = stack([u8; 65536 + 256])
+  if length(info) > 65536 + 128 { return false }
+  for i in 0..length(for_hpke) { room[i] = for_hpke[i] }
+  let label: [u8] = "info_hash"
+  for i in 0..9 { room[length(for_hpke) + i] = label[i] }
+  for i in 0..length(info) { room[front + i] = info[i] }
+  return Hkdf.extract("", room[0..front + length(info)], &to)
+}
+
+// The keys behind what two sides agreed on, for the info whose [info_hash] is [about].
+positional fn schedule(agreed: [u8; 32], sent: [u8; 65], receiver: [u8; 65], about: [u8; 32], to: &Keys) -> bool {
+  let both = stack([u8; 130])
+  for i in 0..65 {
+    both[i] = sent[i]
+    both[65 + i] = receiver[i]
+  }
+  let first = stack([u8; 32])
+  let shared = stack([u8; 32])
+  if not labeled_extract(for_kem, "", "eae_prk", agreed, &first)
+      or not labeled_expand(for_kem, first, "shared_secret", both, &shared) {
+    return false
+  }
+  let context = stack([u8; 65])
+  let part = stack([u8; 32])
+  if not labeled_extract(for_hpke, "", "psk_id_hash", "", &part) { return false }
+  for i in 0..32 { context[1 + i] = part[i] }
+  for i in 0..32 { context[33 + i] = about[i] }
+  let secret = stack([u8; 32])
+  let is_made = labeled_extract(for_hpke, shared, "secret", "", &secret)
+      and labeled_expand(for_hpke, secret, "key", context, &to.key)
+      and labeled_expand(for_hpke, secret, "base_nonce", context, &to.nonce)
+  for i in 0..32 {
+    shared[i] = 0
+    first[i] = 0
+    secret[i] = 0
+  }
+  return is_made
+}
+
+/// Encrypts [bytes] for [receiver] and [info]. [sent] gets what goes along with it, and [to] 16 bytes more than
+/// [bytes].
+export positional fn seal(receiver: [u8; 65], info: [u8], bytes: [u8], sent: &[u8; 65], to: &[u8]) -> bool {
+  let about = stack([u8; 32])
+  return info_hash(info, &about) and seal_for(receiver, about, bytes, &sent, &to)
+}
+
+/// Does [seal] where [about] is the [info_hash] of the info.
+export positional fn seal_for(receiver: [u8; 65], about: [u8; 32], bytes: [u8], sent: &[u8; 65], to: &[u8]) -> bool {
+  let own = stack(Pair)
+  let agreed = stack([u8; 32])
+  let keys = stack(Keys)
+  if not make(&own) or not Surroundings.agree(own.private, own.public, receiver, &agreed) { return false }
+  for i in 0..32 { own.private[i] = 0 }
+  sent = own.public
+  if not schedule(agreed, sent, receiver, about, &keys) { return false }
+  return Surroundings.seal(false, keys.key, keys.nonce, "", bytes, &to) != none
+}
+
+/// Decrypts what [seal] made for [own]. Returns how many bytes it is, or `none` if it is not for this key and [info].
+export positional fn open(own: Pair, info: [u8], sent: [u8; 65], bytes: [u8], to: &[u8]) -> u64? {
+  let about = stack([u8; 32])
+  if not info_hash(info, &about) { return none }
+  return open_for(own, about, sent, bytes, &to)
+}
+
+/// Does [open] where [about] is the [info_hash] of the info.
+export positional fn open_for(own: Pair, about: [u8; 32], sent: [u8; 65], bytes: [u8], to: &[u8]) -> u64? {
+  let agreed = stack([u8; 32])
+  let keys = stack(Keys)
+  if not Surroundings.agree(own.private, own.public, sent, &agreed) { return none }
+  if not schedule(agreed, sent, own.public, about, &keys) { return none }
+  return Surroundings.seal(true, keys.key, keys.nonce, "", bytes, &to)
+}

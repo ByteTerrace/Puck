@@ -1,0 +1,366 @@
+/// Trials of the keys of groups: published vectors, and groups that change by chance.
+///
+///     key_trials vectors <file>        the cases of a file, a word and a value in hexadecimal digits on each line
+///     key_trials basics                the published numbers for what the system's library does
+///     key_trials groups <rounds>       members come and go, and all have to end with the same keys
+///
+/// It ends with 0 if all held.
+raw module KeyTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+import Arenas
+import Hpke
+import MlsGroups
+import MlsWires
+import Native
+import Os
+import Pages
+import Surroundings
+import Texts
+
+const members: u32 = 9
+
+struct Room {
+  group: MlsGroups.Group
+  next: MlsGroups.Group
+  package: MlsGroups.Package
+  text: [u8; 65536]
+  value: [u8; 65536]
+  out: [u8; 65536]
+  welcome: [u8; 65536]
+  file: [u8; 1 << 22]
+  all: [MlsGroups.Group; members]
+}
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let kept = stack([[u8; 1024]; 2])
+  let what = Os.argument(start = start, index = 1, to = &kept[0]) else ""
+  let more = Os.argument(start = start, index = 2, to = &kept[1]) else ""
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  if what == "vectors" { return vectors(&own, kept[1]) }
+  if what == "basics" { return basics() }
+  if what == "groups" { return groups(&own, u32(Texts.parse_u64(text = more) else 3) else 3) }
+  return 2
+}
+
+positional fn told(text: [u8], count: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(text)
+  w.write_number(count)
+  w.write("\n")
+  let _ = Os.out(text = w.written() else "")
+}
+
+// ---- Published vectors, for a member that only listens
+
+positional fn copy(to: &[u8], from: [u8]) -> bool {
+  if length(to) != length(from) { return false }
+  for i in 0..length(to) { to[i] = from[i] }
+  return true
+}
+
+positional fn vectors(own: &Room, path: [u8; 1024]) -> u32 {
+  let file = Os.open_read(path = address(path))
+  var size: u64 in 0..=length(own.file) = 0
+  while size < length(own.file) bound 1 << 24 else { return 1 } {
+    let got = Os.read(file = file, to = &own.file[size..]) else 0
+    if got == 0 { break }
+    size = min(sat(size + got), length(own.file))
+  }
+  let c = stack(Texts.Cursor(rest = own.file[0..size]))
+  var number: u64 = 0
+  var held: u64 = 0
+  var failed: u64 = 0
+  var is_well = true
+  let signer = stack(Hpke.Pair)
+  let came = stack(MlsGroups.Opened)
+  while length(c.rest) > 0 unbounded {
+    let end = Texts.find(text = c.rest, part = "\n") else length(c.rest)
+    let line = c.rest[0..end] else ""
+    c.rest = c.rest[end + 1..] else ""
+    let blank = Texts.find(text = line, part = " ") else length(line)
+    let word = line[0..blank] else ""
+    let digits = line[blank + 1..] else ""
+    let count = length(digits) / 2
+    let value = &own.value[0..count] else { return 1 }
+    if length(digits) > 0 and not Texts.read_hex(text = digits, to = &value) { return 1 }
+    if word == "case" {
+      number = sat(number + 1)
+      is_well = true
+      own.group = MlsGroups.Group()
+    } else if word == "end" {
+      if is_well { held = sat(held + 1) } else { failed = sat(failed + 1) }
+    } else if not is_well {
+      continue
+    } else if word == "package" {
+      // In the envelope of a message.
+      let body = value[4..] else { return 1 }
+      own.package.count = u32(min(length(body), MlsGroups.package_most))
+      is_well = length(body) <= MlsGroups.package_most and copy(&own.package.bytes[0..own.package.count], body)
+    } else if word == "signer" {
+      is_well = pair(&signer, value)
+    } else if word == "leaf" {
+      is_well = pair(&own.package.leaf, value)
+    } else if word == "first" {
+      is_well = pair(&own.package.first, value)
+    } else if word == "outside" {
+      // The name in 32 bytes at most with its length in front, and the secret.
+      let some = value[0] else 0
+      let id = value[1..u64(some) + 1] else { return 1 }
+      is_well = MlsGroups.know(&own.group, id, value[u64(some) + 1..])
+    } else if word == "tree" {
+      own.text[0] = 0
+      let to = &own.text[1..count + 1] else { return 1 }
+      is_well = copy(&to, value)
+      own.text[0] = 1
+      own.out[0] = u8(count & 255)
+      own.out[1] = u8((count >> 8) & 255)
+    } else if word == "welcome" {
+      let size_of_tree = u64(own.out[0]) + u64(own.out[1]) * 256
+      var tree: [u8] = ""
+      if own.text[0] == 1 { tree = own.text[1..size_of_tree + 1] else { return 1 } }
+      is_well = MlsGroups.join(g = &own.group, own = signer, package = own.package, welcome = value, tree = tree)
+      own.text[0] = 0
+      if not is_well { told("no way in for case ", number) }
+    } else if word == "message" {
+      is_well = MlsGroups.open(
+        g = &own.group,
+        next = &own.next,
+        message = value,
+        seconds = 0,
+        room = &own.out,
+        to = &came,
+      )
+      if not is_well { told("a message was refused in case ", number) }
+    } else if word == "same" {
+      is_well = own.group.authenticator[0..32] == value
+      if not is_well { told("other keys in case ", number) }
+    }
+  }
+  told("cases that held ", held)
+  told("cases that did not ", failed)
+  return if failed == 0 and held > 0 then 0 else 1
+}
+
+positional fn pair(to: &Hpke.Pair, private: [u8]) -> bool {
+  return copy(&to.private, private) and Surroundings.public_of(to.private, &to.public)
+}
+
+// ---- What the library does
+
+positional fn is_hex(bytes: [u8], digits: [u8]) -> bool {
+  let own = stack([u8; 256])
+  let to = &own[0..length(digits) / 2] else { return false }
+  return Texts.read_hex(text = digits, to = &to) and to == bytes
+}
+
+positional fn hex(digits: [u8], to: &[u8]) { let _ = Texts.read_hex(text = digits, to = &to) }
+
+fn basics() -> u32 {
+  var wrong: u32 = 0
+  // RFC 5903 §8.1.
+  let i = stack(Hpke.Pair)
+  let r = stack(Hpke.Pair)
+  hex("c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433", &i.private)
+  hex("c6ef9c5d78ae012a011164acb397ce2088685d8f06bf9be0b283ab46476bee53", &r.private)
+  if not Surroundings.public_of(i.private, &i.public)
+      or not is_hex(i.public[1..33], "dad0b65394221cf9b051e1feca5787d098dfe637fc90b9ef945d0c3772581180")
+      or not is_hex(i.public[33..65], "5271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3") {
+    told("wrong public key ", 1)
+    wrong = sat(wrong + 1)
+  }
+  let _ = Surroundings.public_of(r.private, &r.public)
+  let one = stack([u8; 32])
+  let other = stack([u8; 32])
+  if not Surroundings.agree(i.private, i.public, r.public, &one)
+      or not Surroundings.agree(r.private, r.public, i.public, &other)
+      or one != other
+      or not is_hex(one, "d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de") {
+    told("wrong agreement ", 1)
+    wrong = sat(wrong + 1)
+  }
+  // A point beside the curve, and a number that is no key.
+  r.public[64] = r.public[64] ^ 1
+  if Surroundings.agree(i.private, i.public, r.public, &one) {
+    told("took a point that is none ", 1)
+    wrong = sat(wrong + 1)
+  }
+  let none_ = stack(Hpke.Pair)
+  if Surroundings.public_of(none_.private, &none_.public) {
+    told("took a key that is none ", 1)
+    wrong = sat(wrong + 1)
+  }
+  // RFC 6979 §A.2.5, with the message "sample".
+  hex("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721", &i.private)
+  let _ = Surroundings.public_of(i.private, &i.public)
+  let signature = stack([u8; 64])
+  hex(
+    "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8",
+    &signature,
+  )
+  let own = stack([u8; 64])
+  if not Surroundings.is_signed(i.public, "sample", signature)
+      or Surroundings.is_signed(i.public, "Sample", signature)
+      or not Surroundings.sign_short(i.private, i.public, "a word", &own)
+      or not Surroundings.is_signed(i.public, "a word", own) {
+    told("wrong signature ", 1)
+    wrong = sat(wrong + 1)
+  }
+  // Test case 4 of the submission of GCM to NIST.
+  let key = stack([u8; 16])
+  let nonce = stack([u8; 12])
+  let more = stack([u8; 20])
+  let plain = stack([u8; 60])
+  let sealed = stack([u8; 76])
+  let back = stack([u8; 60])
+  hex("feffe9928665731c6d6a8f9467308308", &key)
+  hex("cafebabefacedbaddecaf888", &nonce)
+  hex("feedfacedeadbeeffeedfacedeadbeefabaddad2", &more)
+  hex(
+    "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+    &plain,
+  )
+  if Surroundings.seal(false, key, nonce, more, plain, &sealed) != 76
+      or not is_hex(
+        sealed,
+        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47",
+      )
+      or Surroundings.seal(true, key, nonce, more, sealed, &back) != 60
+      or back != plain {
+    told("wrong encryption ", 1)
+    wrong = sat(wrong + 1)
+  }
+  sealed[3] = sealed[3] ^ 1
+  if Surroundings.seal(true, key, nonce, more, sealed, &back) != none {
+    told("opened what was changed ", 1)
+    wrong = sat(wrong + 1)
+  }
+  told("basics that did not hold ", wrong)
+  return if wrong == 0 then 0 else 1
+}
+
+// ---- Groups by chance
+
+positional fn chance() -> u32 in 0..members {
+  let own = stack([u8; 4])
+  let _ = Surroundings.random(&own)
+  return load(u32, own) % members
+}
+
+positional fn groups(own: &Room, rounds: u32) -> u32 {
+  let signers = stack([Hpke.Pair; members])
+  for i in 0..members { if not Hpke.make(&signers[i]) { return 1 } }
+  if not MlsGroups.begin(g = &own.all[0], id = "trial", own = signers[0], name = "member") { return 1 }
+  let packages = stack(MlsWires.Writer(to = stack([u8; 2000])))
+  let made = stack(MlsGroups.Made)
+  let came = stack(MlsGroups.Opened)
+  var changes: u64 = 0
+  var said: u64 = 0
+  var time: u64 = 0
+  for round in 0..min(rounds, 100000) {
+    // Somebody who is in it changes it: takes somebody in, or out, or only makes new keys.
+    var from: u32 in 0..members = chance()
+    while not own.all[from].is_there bound 1000 else { return 1 } { from = chance() }
+    let which = chance()
+    let wish = stack(MlsGroups.Wish)
+    packages.at = 0
+    let was_there = own.all[which].is_there
+    if which != from and not was_there {
+      if not MlsGroups.make_package(&own.package, signers[which], "member", 0, greatest(u64)) { return 1 }
+      packages.put_row(own.package.bytes[0..own.package.count])
+      wish.adds = packages.written()
+    } else if which != from {
+      wish.removes = 1u64 << own.all[which].own
+    }
+    let begun = Os.now_ns()
+    if not MlsGroups.change(
+      g = &own.all[from],
+      next = &own.next,
+      wish = wish,
+      seconds = 1000,
+      message = &own.out,
+      welcome = &own.welcome,
+      to = &made,
+    ) {
+      told("no change in round ", round)
+      return 1
+    }
+    wrap(time += Os.now_ns() - begun)
+    MlsGroups.take_over(&own.all[from], own.next)
+    let message: [u8] = own.out[0..made.message] else { return 1 }
+    for i in 0..members {
+      if i == from or not own.all[i].is_there { continue }
+      if not MlsGroups.open(
+        g = &own.all[i],
+        next = &own.next,
+        message = message,
+        seconds = 1000,
+        room = &own.text,
+        to = &came,
+      ) {
+        told("a change was refused in round ", round)
+        return 1
+      }
+      if (came.came == .removed) != (i == which) {
+        told("the wrong one was removed in round ", round)
+        return 1
+      }
+    }
+    if which != from and not was_there {
+      if not MlsGroups.join(
+        g = &own.all[which],
+        own = signers[which],
+        package = own.package,
+        welcome = own.welcome[0..made.welcome] else "",
+        tree = "",
+      ) {
+        told("no way in in round ", round)
+        return 1
+      }
+    }
+    wrap(changes += 1)
+    // Everybody has the same keys, and hears what one says.
+    let count = MlsGroups.say(g = &own.all[from], more = "", bytes = "hello", padding = 32, to = &own.out) else {
+      return 1
+    }
+    for i in 0..members {
+      if i == from or not own.all[i].is_there { continue }
+      if own.all[i].authenticator != own.all[from].authenticator {
+        told("other keys in round ", round)
+        return 1
+      }
+      let is_open = MlsGroups.open(
+        g = &own.all[i],
+        next = &own.next,
+        message = own.out[0..count] else "",
+        seconds = 0,
+        room = &own.text,
+        to = &came,
+      )
+      if not is_open or came.came != .said or own.text[0..5] != "hello" or came.place != own.all[from].own {
+        told("nothing was heard in round ", round)
+        return 1
+      }
+      // The same message counts once, and a changed one never.
+      own.out[count / 2] = own.out[count / 2] ^ 1 else { return 1 }
+      let again = MlsGroups.open(
+        g = &own.all[i],
+        next = &own.next,
+        message = own.out[0..count] else "",
+        seconds = 0,
+        room = &own.text,
+        to = &came,
+      )
+      own.out[count / 2] = own.out[count / 2] ^ 1 else { return 1 }
+      if again { return 1 }
+      wrap(said += 1)
+    }
+  }
+  told("changes ", changes)
+  told("messages heard ", said)
+  told("ns to make a change ", time / max(changes, 1))
+  return 0
+}

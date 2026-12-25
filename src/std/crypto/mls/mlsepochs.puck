@@ -1,0 +1,137 @@
+/// The keys of one epoch of a group: those of the messages, each used once (RFC 9420 §9), and who may have signed them.
+/// What was used is gone, so who gets hold of a member's memory later cannot read what was said before.
+module MlsEpochs
+import Hkdf
+import MlsKeys
+import MlsTrees
+
+/// The most bytes that say what a group is in an epoch.
+export const context_most: u32 = 640
+/// How many messages of one member can be missing when a later one comes, and how many keys are kept for such in all.
+export const skipped_most: u32 = 64
+export const kept_most: u32 = 128
+
+export struct Ratchet { is_begun: bool = false generation: u32 = 0 secret: [u8; 32] }
+
+export struct Kept { is_there: bool = false is_said: bool = false place: u8 = 0 generation: u32 = 0 key: Key }
+
+/// A key for one message.
+export struct Key { key: [u8; 16] nonce: [u8; 12] }
+
+export struct Epoch {
+  number: u64 = 0
+  context: [u8; context_most]
+  context_count: u32 in 0..=context_most = 0
+  width: u32 in 0..=64 = 1
+  sender: [u8; 32]                                   /// What hides who sent a message.
+  membership: [u8; 32]
+  members: u64 = 0                                   /// A bit for each leaf where somebody is.
+  signers: [[u8; 65]; MlsTrees.leaves_most]
+  has: [bool; 128]
+  secrets: [[u8; 32]; 128]
+  asked: [Ratchet; MlsTrees.leaves_most]             /// For what changes the group.
+  said: [Ratchet; MlsTrees.leaves_most]              /// For what the members say.
+  kept: [Kept; kept_most]
+  next: u32 in 0..kept_most = 0
+}
+
+/// Begins [e] with the secret of all its keys.
+export positional fn begin(e: &Epoch, number: u64, context: [u8], tree: MlsTrees.Tree, secret: [u8; 32]) -> bool {
+  e = Epoch(number = number, width = tree.width)
+  if length(context) > context_most { return false }
+  for i in 0..length(context) { e.context[i] = context[i] }
+  e.context_count = u32(length(context))
+  let facts = stack(MlsTrees.Facts)
+  for i in 0..tree.width {
+    if not MlsTrees.facts_of(tree.leaves[i], &facts) { continue }
+    e.members = e.members | (1u64 << i)
+    e.signers[i] = facts.signer
+  }
+  let root = MlsTrees.root(tree)
+  e.has[root] = true
+  e.secrets[root] = secret
+  return MlsKeys.derive(secret, "sender data", &e.sender)
+}
+
+/// What the group is in this epoch, as bytes.
+export positional fn context_of(e: Epoch) -> [u8] { return e.context[0..e.context_count] }
+
+// Works out the two ratchets of [place], and forgets what is above them.
+positional fn begin_ratchets(e: &Epoch, place: u32 in 0..64) -> bool {
+  if e.asked[place].is_begun { return true }
+  // The way from the top down to the leaf.
+  var node: u32 = max(e.width, 1) - 1
+  while node != 2 * place bound 8 else { return false } {
+    let here = node & 127
+    let left = MlsTrees.left(node)
+    let right = MlsTrees.right(node)
+    if e.has[here] {
+      if not MlsKeys.expand(e.secrets[here], "tree", "left", &e.secrets[left & 127])
+          or not MlsKeys.expand(e.secrets[here], "tree", "right", &e.secrets[right & 127]) {
+        return false
+      }
+      e.has[left & 127] = true
+      e.has[right & 127] = true
+      e.has[here] = false
+      forget(&e.secrets[here])
+    }
+    node = if MlsTrees.is_below(place, left) then left else right
+  }
+  if not e.has[2 * place] { return false }
+  let own = &e.secrets[2 * place]
+  let is_made = MlsKeys.derive(own, "handshake", &e.asked[place].secret)
+      and MlsKeys.derive(own, "application", &e.said[place].secret)
+  e.has[2 * place] = false
+  forget(&own)
+  e.asked[place].is_begun = is_made
+  e.said[place].is_begun = is_made
+  return is_made
+}
+
+/// Has nothing be left of a secret.
+export positional fn forget(secret: &[u8; 32]) { for i in 0..32 { secret[i] = 0 } }
+
+positional fn step(r: &Ratchet, to: &Key) -> bool {
+  let next = stack([u8; 32])
+  let is_made = MlsKeys.derive_step(r.secret, "nonce", r.generation, &to.nonce)
+      and MlsKeys.derive_step(r.secret, "key", r.generation, &to.key)
+      and MlsKeys.derive_step(r.secret, "secret", r.generation, &next)
+  r.secret = next
+  forget(&next)
+  r.generation = r.generation + 1 else { return false }
+  return is_made
+}
+
+/// Takes the key for the next message of [place], and says the how manieth it is. [is_said] tells what the members say
+/// from what changes the group.
+export positional fn next_key(e: &Epoch, place: u32, is_said: bool, to: &Key, generation: &[u32; 1]) -> bool {
+  if place >= MlsTrees.leaves_most or not begin_ratchets(&e, place) { return false }
+  let r = if is_said then &e.said[place] else &e.asked[place]
+  generation[0] = r.generation
+  return step(&r, &to)
+}
+
+/// Takes the key for the message [generation] of [place]. It is there once. Returns `false` for one that was taken, or
+/// that is too far ahead.
+export positional fn key_of(e: &Epoch, place: u32, is_said: bool, generation: u32, to: &Key) -> bool {
+  if place >= MlsTrees.leaves_most or (e.members >> place) & 1 == 0 or not begin_ratchets(&e, place) { return false }
+  let r = if is_said then &e.said[place] else &e.asked[place]
+  if generation < r.generation {
+    for i in 0..kept_most {
+      let one = &e.kept[i]
+      if not one.is_there or one.is_said != is_said or one.place != place or one.generation != generation { continue }
+      to = one.key
+      one = Kept()
+      return true
+    }
+    return false
+  }
+  if generation - r.generation > skipped_most { return false }
+  while r.generation < generation bound skipped_most + 1 else { return false } {
+    let one = &e.kept[e.next]
+    e.next = (e.next + 1) % kept_most
+    one = Kept(is_there = true, is_said = is_said, place = u8(place), generation = r.generation)
+    if not step(&r, &one.key) { return false }
+  }
+  return step(&r, &to)
+}

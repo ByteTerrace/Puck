@@ -15,6 +15,9 @@ the node, or the compiler and the node: both sides take it from there. Such are 
 [frame program](contracts/frameprograms.puck) is and the [head of a module](contracts/moduleheads.puck) of WebAssembly.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
+What takes a secret key goes to the library of the system by [Surroundings](net/surroundings.puck): AES-GCM, and
+agreement and signatures with P-256. On top of that stand [HKDF](crypto/hkdf.puck), [HPKE](crypto/hpke.puck) and
+[groups that share keys](crypto/mls/mlsgroups.puck) (Messaging Layer Security, RFC 9420).
 
 Which of two neighbours to take:
 

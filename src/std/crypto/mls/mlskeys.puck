@@ -1,0 +1,180 @@
+/// The labeled forms of keys, signatures and hashes of MLS (RFC 9420 §5.1, §5.2, §8) for the suite
+/// `MLS_128_DHKEMP256_AES128GCM_SHA256_P256`, the only one here.
+module MlsKeys
+import Hkdf
+import Hpke
+import MlsWires
+import Sha256
+import Surroundings
+
+/// The number of the suite.
+export const suite: u16 = 2
+/// The most bytes that are signed, hashed or encrypted for at once.
+export const text_most: u32 = 49152
+
+const front: [u8] = "MLS 1.0 "
+
+positional fn put_label(w: &MlsWires.Writer, label: [u8]) {
+  let from = w.at
+  w.put(front)
+  w.put(label)
+  w.end_row(from)
+}
+
+/// Fills [to] with the key for [label] and [context] from [secret] (§8).
+export positional fn expand(secret: [u8; 32], label: [u8], context: [u8], to: &[u8]) -> bool {
+  let w = stack(MlsWires.Writer(to = stack([u8; Hkdf.info_most])))
+  if length(to) > 256 { return false }
+  w.put16(u16(length(to)))
+  put_label(&w, label)
+  w.put_row(context)
+  return not w.is_full and Hkdf.expand(secret, w.written(), &to)
+}
+
+/// Does [expand] without a context to 32 bytes.
+export positional fn derive(secret: [u8; 32], label: [u8], to: &[u8; 32]) -> bool {
+  return expand(secret, label, "", &to)
+}
+
+/// Does [expand] for the step [generation] of a ratchet (§9.1).
+export positional fn derive_step(secret: [u8; 32], label: [u8], generation: u32, to: &[u8]) -> bool {
+  let w = stack(MlsWires.Writer(to = stack([u8; 4])))
+  w.put32(generation)
+  return expand(secret, label, w.written(), &to)
+}
+
+/// The hash by which others name [value] (§5.2). [label] is the whole of it.
+export positional fn name_of(label: [u8], value: [u8], to: &[u8; 32]) -> bool {
+  let room = stack([u8; text_most + 64])
+  let w = stack(MlsWires.Writer(to = room))
+  w.put_row(label)
+  w.put_row(value)
+  if w.is_full { return false }
+  Sha256.hash(data = w.written(), out = to)
+  return true
+}
+
+positional fn labeled(w: &MlsWires.Writer, label: [u8], content: [u8]) -> bool {
+  put_label(&w, label)
+  w.put_row(content)
+  return not w.is_full
+}
+
+/// Signs [content] for [label] and writes the signature as TLS has it, in DER, to [to]. Returns how many bytes that
+/// are.
+export positional fn sign(own: Hpke.Pair, label: [u8], content: [u8], to: &[u8; 72]) -> u32? {
+  let w = stack(MlsWires.Writer(to = stack([u8; text_most + 64])))
+  let raw = stack([u8; 64])
+  if not labeled(&w, label, content) or not Surroundings.sign_short(own.private, own.public, w.written(), &raw) {
+    return none
+  }
+  return to_der(raw, &to)
+}
+
+/// Whether [signature] is one of [sign] by who has the key behind [public].
+export positional fn is_signed(public: [u8; 65], label: [u8], content: [u8], signature: [u8]) -> bool {
+  let w = stack(MlsWires.Writer(to = stack([u8; text_most + 64])))
+  let raw = stack([u8; 64])
+  if not from_der(signature, &raw) or not labeled(&w, label, content) { return false }
+  return Surroundings.is_signed(public, w.written(), raw)
+}
+
+/// Encrypts [bytes] for [receiver] (§5.1.3).
+export positional fn encrypt(
+  receiver: [u8; 65],
+  label: [u8],
+  context: [u8],
+  bytes: [u8],
+  sent: &[u8; 65],
+  to: &[u8],
+) -> bool {
+  let hash = stack([u8; 32])
+  return context_of(label, context, &hash) and Hpke.seal_for(receiver, hash, bytes, &sent, &to)
+}
+
+/// Decrypts what [encrypt] made for [own].
+export positional fn decrypt(
+  own: Hpke.Pair,
+  label: [u8],
+  context: [u8],
+  sent: [u8; 65],
+  bytes: [u8],
+  to: &[u8],
+) -> u64? {
+  let hash = stack([u8; 32])
+  if not context_of(label, context, &hash) { return none }
+  return Hpke.open_for(own, hash, sent, bytes, &to)
+}
+
+// What HPKE makes of its `info`, which can be long here: that of a welcome has the whole tree.
+positional fn context_of(label: [u8], context: [u8], to: &[u8; 32]) -> bool {
+  let w = stack(MlsWires.Writer(to = stack([u8; 65536 + 128])))
+  return labeled(&w, label, context) and Hpke.info_hash(w.written(), &to)
+}
+
+/// Writes r and s of [raw] as DER has two numbers (RFC 3279 §2.2.3), and returns how many bytes that are.
+export positional fn to_der(raw: [u8; 64], to: &[u8; 72]) -> u32 in 0..=72 {
+  var at: u32 in 0..=72 = 2
+  for which in 0..2 {
+    let own: [u8] = raw[which * 32..which * 32 + 32]
+    var skip: u32 in 0..=31 = 0
+    for i in 0..31 {
+      if own[i] != 0 { break }
+      skip = i + 1
+    }
+    let wide: u32 in 0..=1 = if own[skip] >= 0x80 then 1 else 0
+    let count = 32 - skip + wide
+    if at + 2 + count > 72 { return 0 }
+    to[at] = 2
+    to[at + 1] = u8(count)
+    if wide == 1 { to[at + 2] = 0 }
+    for i in skip..32 { to[at + 2 + wide + i - skip] = own[i] else { return 0 } }
+    at = at + 2 + count
+  }
+  to[0] = 0x30
+  to[1] = u8(at - 2)
+  return at
+}
+
+/// Reads what [to_der] writes, and nothing else: no number longer than it has to be, and nothing behind the second.
+export positional fn from_der(der: [u8], raw: &[u8; 64]) -> bool {
+  if length(der) < 8 or length(der) > 72 or der[0] != 0x30 or der[1] != length(der) - 2 { return false }
+  var at: u64 in 0..=200 = 2
+  for i in 0..64 { raw[i] = 0 }
+  for which in 0..2 {
+    let tag = der[at] else { return false }
+    let count = der[at + 1] else { return false }
+    let first = der[at + 2] else { return false }
+    let second = der[at + 3] else 0
+    if tag != 2 or count == 0 or count > 33 or first >= 0x80 { return false }
+    if count > 1 and first == 0 and second < 0x80 { return false }
+    if count == 33 and first != 0 { return false }
+    let skip: u32 = if count == 33 then 1 else 0
+    let left = 32 - (count - skip) else { return false }
+    for i in 0..32 - left {
+      raw[which * 32 + left + i] = der[at + 2 + skip + i] else { return false }
+    }
+    at = min(at + 2 + count, 200)
+  }
+  return at == length(der)
+}
+
+example {
+  let raw = stack([u8; 64])
+  for i in 0..64 { raw[i] = u8(i) }
+  raw[32] = 0x90
+  let der = stack([u8; 72])
+  let count = to_der(raw, &der)
+  // The first loses its zero, and the second gets one.
+  count == 70
+  let back = stack([u8; 64])
+  from_der(der[0..count], &back) and back == raw
+  not from_der(der[0..count - 1], &back)
+}
+
+property(der: [u8]) {
+  let raw = stack([u8; 64])
+  if not from_der(der, &raw) { return true }
+  let again = stack([u8; 72])
+  der[0..] == again[0..to_der(raw, &again)]
+}

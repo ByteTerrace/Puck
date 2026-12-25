@@ -52,9 +52,18 @@ export enum Task: u32 {
   say = 36
   prompt = 37
   memory = 38          /// Has a `Pages.System` take memory from the system, as `Os.open_memory` does.
+  seal = 39
+  public_of = 40
+  agree = 41
+  sign_short = 42
+  is_signed = 43
+  open_door = 44
+  address_of = 45
+  post = 46
+  take_post = 47
 }
 
-const tasks: u32 = 39
+const tasks: u32 = 48
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
@@ -131,6 +140,15 @@ foreign puck {
   fn reads_fetched(number: u64, to: ptr, room: u64) -> i64
   fn macs(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
   fn signs(how: u32, key: ptr, to: ptr, room: u64) -> i64
+  fn seals(ask: ptr) -> i64
+  fn finds_public(private: ptr, to: ptr) -> u32
+  fn agrees(private: ptr, public: ptr, other: ptr, to: ptr) -> u32
+  fn signs_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32
+  fn checks_short(public: ptr, message: ptr, count: u64, signature: ptr) -> u32
+  fn opens_door(is_box: u32, port: u32, near: u32, got: ptr) -> u64
+  fn finds_address(link: u64, to: ptr) -> u32
+  fn posts(box: u64, to: ptr, bytes: ptr, count: u64)
+  fn takes_post(box: u64, from: ptr, to: ptr, room: u64, until: u64) -> i64
   fn lists(key: ptr, to: ptr, room: u64) -> i64
   fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
   fn runs(line: ptr, to: ptr, room: u64, patience: u32, code: ptr) -> i64
@@ -370,6 +388,44 @@ export positional fn accept(door: u64, until: u64) -> u64 {
   return if f == null then 0 else accepts(at = f, door = door, until = until)
 }
 
+/// Opens a door for connections that [accept] waits at, or a box for datagrams if [is_box], for IPv6 and IPv4. For
+/// [port] 0 the system chooses one, and [got] has it. Other machines reach it unless it is [near].
+export positional fn open_door(is_box: bool, port: u32, near: bool, got: &[u32; 1]) -> u64 {
+  let f = own(.open_door)
+  if f == null { return 0 }
+  return opens_door(
+    at = f,
+    is_box = if is_box then 1 else 0,
+    port = port,
+    near = if near then 1 else 0,
+    got = address(got),
+  )
+}
+
+/// Writes the address of who is at the other end of [link] to [to]: the 16 bytes of IPv6, where one of IPv4 is mapped
+/// into them, and the port.
+export positional fn address_of(link: u64, to: &[u8; 18]) -> bool {
+  let f = own(.address_of)
+  return f != null and finds_address(at = f, link = link, to = address(to)) == 1
+}
+
+/// Sends a datagram from [box] to the address [to].
+export positional fn post(box: u64, to: [u8; 18], bytes: [u8]) {
+  let f = own(.post)
+  if f != null { posts(at = f, box = box, to = address(to), bytes = address(bytes), count = length(bytes)) }
+}
+
+/// Takes the next datagram out of [box], waiting until [until], and writes who sent it to [from]. Returns `none` if
+/// none came.
+export positional fn take_post(box: u64, from: &[u8; 18], to: &[u8], until: u64) -> u64? {
+  let f = own(.take_post)
+  if f == null { return none }
+  return told(
+    takes_post(at = f, box = box, from = address(from), to = address(to), room = length(to), until = until),
+    length(to),
+  )
+}
+
 // ---- Requests of a page
 
 /// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header.
@@ -420,6 +476,89 @@ export positional fn hmac(key: [u8], data: [u8], to: &[u8; 32]) -> bool {
         data = address(data),
         count = length(data),
         to = address(to),
+      ) == 1
+}
+
+/// What [seal] hands to the system, as addresses and counts.
+export struct Sealing {
+  opens: u32
+  key_count: u32
+  key: ptr
+  nonce: ptr
+  more: ptr
+  more_count: u64
+  bytes: ptr
+  count: u64
+  to: ptr
+  room: u64
+}
+
+/// Encrypts [bytes] into [to] by AES-GCM (SP 800-38D), with 16 bytes more that prove them and [more], or [opens] what
+/// was made so. Returns how many bytes [to] got, or `none` if [opens] and the proof is wrong, and then [to] has nothing
+/// of it. [key] has 16 or 32 bytes, and [nonce] has 12 that the same key never sees twice.
+export positional fn seal(opens: bool, key: [u8], nonce: [u8; 12], more: [u8], bytes: [u8], to: &[u8]) -> u64? {
+  let f = own(.seal)
+  if f == null or (length(key) != 16 and length(key) != 32) { return none }
+  let ask = stack(Sealing(
+    opens = if opens then 1 else 0,
+    key_count = u32(length(key)),
+    key = address(key),
+    nonce = address(nonce),
+    more = address(more),
+    more_count = length(more),
+    bytes = address(bytes),
+    count = length(bytes),
+    to = address(to),
+    room = length(to),
+  ))
+  return told(seals(at = f, ask = address(ask)), length(to))
+}
+
+/// Writes the public key that goes with [private], a number of P-256, to [to]: a 4 and the two coordinates. Returns
+/// `false` for a number that is no key.
+export positional fn public_of(private: [u8; 32], to: &[u8; 65]) -> bool {
+  let f = own(.public_of)
+  return f != null and finds_public(at = f, private = address(private), to = address(to)) == 1
+}
+
+/// Writes what [private] with its [public] key and the public key [other] have in common to [to] (ECDH, SP 800-56A).
+/// Returns `false` if [other] is no point of the curve.
+export positional fn agree(private: [u8; 32], public: [u8; 65], other: [u8; 65], to: &[u8; 32]) -> bool {
+  let f = own(.agree)
+  return f != null
+      and agrees(
+        at = f,
+        private = address(private),
+        public = address(public),
+        other = address(other),
+        to = address(to),
+      ) == 1
+}
+
+/// Signs [message] with [private] (ECDSA with P-256 and SHA-256, FIPS 186-5), and writes r and s to [to].
+export positional fn sign_short(private: [u8; 32], public: [u8; 65], message: [u8], to: &[u8; 64]) -> bool {
+  let f = own(.sign_short)
+  return f != null
+      and signs_short(
+        at = f,
+        private = address(private),
+        public = address(public),
+        message = address(message),
+        count = length(message),
+        to = address(to),
+      ) == 1
+}
+
+/// Whether [signature] is one of [sign_short] for [message], by who has the key behind [public].
+export positional fn is_signed(public: [u8; 65], message: [u8], signature: [u8; 64]) -> bool {
+  let f = own(.is_signed)
+  return f != null
+      and checks_short(
+        at = f,
+        public = address(public),
+        message = address(message),
+        count = length(message),
+        signature = address(signature),
       ) == 1
 }
 

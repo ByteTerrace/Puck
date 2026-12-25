@@ -1,0 +1,163 @@
+/// Sockets that other machines reach: a door for connections and a box for datagrams, both for IPv6 and IPv4 at once.
+/// An address is 18 bytes, the 16 of IPv6 and the port with its high byte first. One of IPv4 stands there as RFC 4291
+/// §2.5.5.2 maps it. The module is raw because sockets take addresses. A page has none of these.
+raw module Doors
+import Os
+
+foreign c {
+  fn make_socket(family: i32, kind: i32, protocol: i32) -> u64
+  fn control(s: u64, command: u32, value: ptr) -> i32
+  fn choose(s: u64, level: i32, name: i32, value: ptr, count: i32) -> i32
+  fn bind_to(s: u64, at_place: ptr, count: i32) -> i32
+  fn wait_at(s: u64, waiting: i32) -> i32
+  fn place_of_socket(s: u64, to: ptr, count: ptr) -> i32
+  fn send_there(s: u64, bytes: ptr, count: u64, flags: i32, to: ptr, length: i32) -> i64
+  fn take_there(s: u64, to: ptr, room: u64, flags: i32, from: ptr, length: ptr) -> i64
+}
+
+const is_win: bool = Os.system == "win"
+
+fn library() -> ptr { return if is_win then "ws2_32.dll" else "libc.so.6" }
+fn net(name: ptr) -> ptr { return Os.symbol(library = library(), name = name) }
+
+// A handle of [Os] is one more than the descriptor on Linux.
+positional fn own(s: u64) -> u64 { return if is_win then s else wrap(s - 1) }
+
+struct Place { family: u16 = 0 port: u16 = 0 flow: u32 = 0 bytes: [u8; 16] scope: u32 = 0 }
+
+const family_v6: u32 = if is_win then 23 else 10
+
+positional fn socket_for(kind: i32, protocol: i32) -> u64 {
+  // Winsock starts with the first socket of [Os].
+  let first = Os.open_socket()
+  if first != 0 { Os.close_socket(s = first) }
+  let makes = net(name = "socket")
+  let chooses = net(name = "setsockopt")
+  if makes == null or chooses == null { return 0 }
+  let zero = stack(8)
+  let one = stack(8)
+  store(u32, one, 1)
+  if is_win {
+    let s = make_socket(at = makes, family = 23, kind = kind, protocol = protocol)
+    let controls = net(name = "ioctlsocket")
+    if s == greatest(u64) or controls == null { return 0 }
+    // IPV6_V6ONLY off, and FIONBIO.
+    let _ = choose(at = chooses, s = s, level = 41, name = 27, value = zero, count = 4)
+    if control(at = controls, s = s, command = 0x8004667E, value = one) == 0 { return s }
+    Os.close_socket(s = s)
+    return 0
+  }
+  // SOCK_NONBLOCK | SOCK_CLOEXEC, then IPV6_V6ONLY off and SO_REUSEADDR.
+  let s = make_socket(at = makes, family = 10, kind = kind | 0x80800, protocol = protocol) & 0xFFFFFFFF
+  if s > 0x7FFFFFFF { return 0 }
+  let _ = choose(at = chooses, s = s, level = 41, name = 26, value = zero, count = 4)
+  if kind == 1 { let _ = choose(at = chooses, s = s, level = 1, name = 2, value = one, count = 4) }
+  return s + 1
+}
+
+/// Opens a door for connections, or a box for datagrams if [is_box], at [port], where 0 lets the system choose. Only
+/// this machine reaches it if [near]. Writes the port to [got]. Returns 0 if that cannot be.
+export positional fn open(is_box: bool, port: u32, near: bool, got: &[u32; 1]) -> u64 {
+  let s = if is_box then socket_for(2, 17) else socket_for(1, 6)
+  if s == 0 { return 0 }
+  let binds = net(name = "bind")
+  let waits = net(name = "listen")
+  let asks = net(name = "getsockname")
+  let place = stack(Place(family = u16(family_v6), port = bswap(u16(min(port, 65535)))))
+  if near {
+    // 127.0.0.1 as IPv6 has it.
+    place.bytes[10] = 0xFF
+    place.bytes[11] = 0xFF
+    place.bytes[12] = 127
+    place.bytes[15] = 1
+  }
+  let count = stack(8)
+  store(u32, count, 28)
+  if binds == null
+      or waits == null
+      or asks == null
+      or bind_to(at = binds, s = own(s), at_place = address(place), count = 28) != 0
+      or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0
+      or (not is_box and wait_at(at = waits, s = own(s), waiting = 64) != 0) {
+    Os.close_socket(s = s)
+    return 0
+  }
+  got[0] = bswap(place.port)
+  return s
+}
+
+positional fn write_address(place: Place, to: &[u8; 18]) {
+  if place.family == 2 {
+    // sockaddr_in has its address where the other has the flow.
+    let v4 = stack([u8; 4])
+    store(u32, v4, place.flow)
+    for i in 0..10 { to[i] = 0 }
+    to[10] = 0xFF
+    to[11] = 0xFF
+    for i in 0..4 { to[12 + i] = v4[i] }
+  } else {
+    for i in 0..16 { to[i] = place.bytes[i] }
+  }
+  let port = bswap(place.port)
+  to[16] = u8(port >> 8)
+  to[17] = u8(port & 255)
+}
+
+/// Writes the address of the machine at the other end of the connection [s] to [to].
+export positional fn address_of(s: u64, to: &[u8; 18]) -> bool {
+  let asks = net(name = "getpeername")
+  let place = stack(Place)
+  let count = stack(8)
+  store(u32, count, 28)
+  if asks == null or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0 { return false }
+  write_address(place, &to)
+  return true
+}
+
+/// Sends [bytes] from the box [s] to the address [to]. It can get lost, and nobody hears of it.
+export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) {
+  let sends = net(name = "sendto")
+  if sends == null { return }
+  let place = stack(Place(family = u16(family_v6), port = bswap((u16(to[16]) << 8) | to[17])))
+  for i in 0..16 { place.bytes[i] = to[i] }
+  let _ = send_there(
+    at = sends,
+    s = own(s),
+    bytes = address(bytes),
+    count = length(bytes),
+    flags = 0,
+    to = address(place),
+    length = 28,
+  )
+}
+
+/// Takes the next datagram out of the box [s] into [to], and writes who sent it to [from]. Returns `none` if none is
+/// there. One that is longer than [to] counts as one of no bytes.
+export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
+  let takes = net(name = "recvfrom")
+  if takes == null { return none }
+  // An earlier one that found nobody can be told of here. That is not the end of the box.
+  for _ in 0..64 {
+    let place = stack(Place)
+    let count = stack(8)
+    store(u32, count, 28)
+    let got = take_there(
+      at = takes,
+      s = own(s),
+      to = address(to),
+      room = length(to),
+      flags = 0,
+      from = address(place),
+      length = count,
+    )
+    // Winsock answers in 32 bits.
+    let some: i64 = if is_win then i64(wrap(i32(got))) else got
+    if some < 0 {
+      if Os.unfinished() or not is_win { return none }
+      continue
+    }
+    write_address(place, &from)
+    return min(u64(some), length(to))
+  }
+  return none
+}

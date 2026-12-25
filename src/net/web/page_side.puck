@@ -18,6 +18,27 @@ foreign sysv "net" {
   fn end_fetch(number: u64)
   fn hmac_sha256(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
   fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64) -> i64
+  fn link_open(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
+  fn link_send(link: u64, bytes: ptr, count: u64) -> u32
+  fn link_take(link: u64, to: ptr, room: u64, until: u64) -> i64
+  fn link_held(link: u64) -> u32
+  fn link_end(link: u64)
+  fn aes_gcm(
+    opens: u32,
+    key: ptr,
+    key_count: u32,
+    nonce: ptr,
+    more: ptr,
+    more_count: u64,
+    bytes: ptr,
+    count: u64,
+    to: ptr,
+  ) -> i64
+  fn p256_public(private: ptr, to: ptr) -> u32
+  fn p256_agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32
+  fn p256_sign(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32
+  fn p256_check(public: ptr, message: ptr, count: u64, signature: ptr) -> u32
+  fn keep_sealed(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
   fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
 }
 
@@ -53,6 +74,17 @@ export fn begin() {
   Surroundings.put(&t, .fetch_read, address(fetch_read))
   Surroundings.put(&t, .fetch_end, address(fetch_end))
   Surroundings.put(&t, .hmac, address(hmac))
+  Surroundings.put(&t, .seal, address(seal))
+  Surroundings.put(&t, .public_of, address(public_of))
+  Surroundings.put(&t, .agree, address(agree))
+  Surroundings.put(&t, .sign_short, address(sign_short))
+  Surroundings.put(&t, .is_signed, address(is_signed))
+  Surroundings.put(&t, .protect, address(protect))
+  Surroundings.put(&t, .connect, address(connect))
+  Surroundings.put(&t, .send, address(send))
+  Surroundings.put(&t, .receive, address(receive))
+  Surroundings.put(&t, .is_calm, address(is_calm))
+  Surroundings.put(&t, .hang_up, address(hang_up))
   Surroundings.put(&t, .ask, address(visit))
   Surroundings.put(&t, .keep, address(keep))
   Surroundings.put(&t, .say, address(say))
@@ -190,6 +222,56 @@ fn fetch_end(number: u64) { end_fetch(number = number) }
 fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
   return hmac_sha256(key = key, key_count = key_count, data = data, count = count, to = to)
 }
+
+fn seal(ask: ptr) -> i64 {
+  let a = &Surroundings.Sealing(ask)
+  let made: u64 = if a.opens != 0 then a.count - 16 else sat(a.count + 16) else { return -1 }
+  if made > a.room { return -1 }
+  return aes_gcm(
+    opens = a.opens,
+    key = a.key,
+    key_count = a.key_count,
+    nonce = a.nonce,
+    more = a.more,
+    more_count = a.more_count,
+    bytes = a.bytes,
+    count = a.count,
+    to = a.to,
+  )
+}
+
+fn public_of(private: ptr, to: ptr) -> u32 { return p256_public(private = private, to = to) }
+
+fn agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32 {
+  return p256_agree(private = private, public = public, other = other, to = to)
+}
+
+fn sign_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32 {
+  return p256_sign(private = private, public = public, message = message, count = count, to = to)
+}
+
+fn is_signed(public: ptr, message: ptr, count: u64, signature: ptr) -> u32 {
+  return p256_check(public = public, message = message, count = count, signature = signature)
+}
+
+// With a key that the browser has and gives nobody. It is for this browser and this origin alone.
+fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+  return keep_sealed(opens = opens, bytes = bytes, count = count, to = to, room = space)
+}
+
+// ---- Connections, which are web sockets here: bytes in a row, as over any other.
+
+fn connect(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64 {
+  return link_open(host = host, count = count, port = port, until = until, why = why)
+}
+fn send(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
+  return link_send(link = link, bytes = bytes, count = count)
+}
+fn receive(link: u64, to: ptr, space: u64, until: u64) -> i64 {
+  return link_take(link = link, to = to, room = space, until = until)
+}
+fn is_calm(link: u64) -> u32 { return if link_held(link = link) == 0 then 1 else 0 }
+fn hang_up(link: u64) { link_end(link = link) }
 
 fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64) -> i64 {
   return go(how = how, url = url, count = count, back = back, back_count = back_count, to = to, room = space)

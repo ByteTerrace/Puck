@@ -8,14 +8,23 @@
 raw module Native
 import Bytes
 import Ciphers
+import Curves
+import Doors
 import Os
 import Pages
 import Surroundings
 import Processes
+import Sha256
 import Sockets
 import Texts
 import Tls
 import Views
+
+// What an address in the calls of the table points to.
+struct Number { bytes: [u8; 32] }
+struct Point { bytes: [u8; 65] }
+struct Pair { bytes: [u8; 64] }
+struct Place { bytes: [u8; 18] }
 
 struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
 
@@ -54,6 +63,15 @@ export fn begin() {
   Surroundings.put(&t, .accept, address(accept))
   Surroundings.put(&t, .hmac, address(hmac))
   Surroundings.put(&t, .sign, address(sign))
+  Surroundings.put(&t, .seal, address(seal))
+  Surroundings.put(&t, .public_of, address(public_of))
+  Surroundings.put(&t, .agree, address(agree))
+  Surroundings.put(&t, .sign_short, address(sign_short))
+  Surroundings.put(&t, .is_signed, address(is_signed))
+  Surroundings.put(&t, .open_door, address(open_door))
+  Surroundings.put(&t, .address_of, address(address_of))
+  Surroundings.put(&t, .post, address(post))
+  Surroundings.put(&t, .take_post, address(take_post))
   Surroundings.put(&t, .certificates, address(certificates))
   Surroundings.put(&t, .protect, address(protect))
   Surroundings.put(&t, .run, address(run))
@@ -228,6 +246,40 @@ fn hang_up(number: u64) {
   Os.release(at = ptr(number))
 }
 
+fn open_door(is_box: u32, port: u32, near: u32, got: ptr) -> u64 {
+  let own = Os.reserve(bytes = size(Link))
+  if own == null { return 0 }
+  let to = stack([u32; 1])
+  let s = Doors.open(is_box != 0, port, near != 0, to)
+  if s == 0 {
+    Os.release(at = own)
+    return 0
+  }
+  store(u32, got, to[0])
+  Link(own).socket = s
+  return u64(own)
+}
+
+fn address_of(link: u64, to: ptr) -> u32 {
+  return if Doors.address_of(Link(ptr(link)).socket, &Place(to).bytes) then 1 else 0
+}
+
+fn post(box: u64, to: ptr, bytes: ptr, count: u64) {
+  Doors.send(Link(ptr(box)).socket, Place(to).bytes, text(bytes, count))
+}
+
+fn take_post(box: u64, from: ptr, to: ptr, space: u64, until: u64) -> i64 {
+  let s = Link(ptr(box)).socket
+  while true unbounded {
+    let got = Doors.take(s, &Place(from).bytes, &space_at(to, space)) else {
+      if not Sockets.ready(s = s, sends = false, until = until) { return -1 }
+      continue
+    }
+    return told(got)
+  }
+  return -1
+}
+
 fn listen(port: u32, got: ptr) -> u64 {
   let at = stack(16)
   store(u16, at, 2)
@@ -272,6 +324,41 @@ fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
 fn sign(how: u32, key: ptr, to: ptr, space: u64) -> i64 {
   let way = Surroundings.Way(how) else { return -1 }
   return Ciphers.sign(way, &Surroundings.Key(key), to, u32(min(space, 65536)))
+}
+
+fn seal(ask: ptr) -> i64 {
+  let a = &Surroundings.Sealing(ask)
+  let made = Curves.seal(
+    a.opens != 0,
+    text(a.key, a.key_count),
+    text(a.nonce, 12),
+    text(a.more, a.more_count),
+    text(a.bytes, a.count),
+    &space_at(a.to, a.room),
+  ) else { return -1 }
+  return told(made)
+}
+
+fn public_of(private: ptr, to: ptr) -> u32 {
+  return if Curves.public_of(Number(private).bytes, &Point(to).bytes) then 1 else 0
+}
+
+fn agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32 {
+  let is_made = Curves.agree(Number(private).bytes, Point(public).bytes, Point(other).bytes, &Number(to).bytes)
+  return if is_made then 1 else 0
+}
+
+fn sign_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32 {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = text(message, count), out = digest)
+  let is_made = Curves.sign(Number(private).bytes, Point(public).bytes, digest, &Pair(to).bytes)
+  return if is_made then 1 else 0
+}
+
+fn is_signed(public: ptr, message: ptr, count: u64, signature: ptr) -> u32 {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = text(message, count), out = digest)
+  return if Curves.is_signed(Point(public).bytes, digest, Pair(signature).bytes) then 1 else 0
 }
 
 fn certificates(key: ptr, to: ptr, space: u64) -> i64 {
