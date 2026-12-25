@@ -273,6 +273,7 @@ positional fn release(w: &Work, room: &Supplies.Supply, k: u32) {
 // Gives the value [v] locals of its own.
 positional fn own(w: &Work, room: &Supplies.Supply, v: u32) {
   let type = (w.body.values[v] else Pir.Value()).type
+  if type.is_broad() or type.is_mask() { w.refuse("has vectors of 64 bytes, which only code for the upper target has") }
   let of = type_of(type.kind)
   put_at(w.at, v, w.slots.count)
   w.owned[v] = true else { return }

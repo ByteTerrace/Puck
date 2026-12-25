@@ -29,7 +29,7 @@ To plant in one module, give its file. For example, `puckc plant src/std/memory/
 selects `Heaps`. Adding `--only Heaps` is refused because no function or constant
 to plant in has that name.
 
-When a module fails, it shows nothing to its importers. They are still checked: what is wrong by itself
+When a module fails, it shows nothing to those that import or name it. They are still checked: what is wrong by itself
 is told, and what only follows from the missing module is passed over.
 An ordinary check stops at the first fault of an item. Only a failed item is checked
 again to write messages while its names and proofs are available. Keep the words and
@@ -253,7 +253,7 @@ wherever they run. The file of a module is
 [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the text and
 all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
 that `check` was asked for is checked once more with them, unless its [texts are known](#what-a-check-does-again).
-`check --each` keeps only what the cases import, and `seed` takes nothing.
+`check --each` keeps only what the cases import or name, and `seed` takes nothing.
 
 That a line with `=>` holds is kept by itself, in the file `lines` for all modules and commands. Its
 [key](../compiler/kept_proofs.puck) covers all that this follows from: the code of both sides, of `when`
@@ -268,8 +268,8 @@ too much is not kept: each check judges the price that it finds.
 
 That the blocks of a module passed is kept the same way, with the counts that the last line of `check` needs. It is kept
 twice. `check` looks into the file `wholes` first, by [the texts](../compiler/kept_wholes.puck) of the module and of all
-that it leads to: what these import, what the language calls by itself, whose code they call, and who implements an
-interface. The key also has the names of all modules that the command sees, the whole puckc and the processor. A module that
+that it leads to: what these import or name, what the language calls by itself, whose code they call, and who
+implements an interface. The key also has the names of all modules that the command sees, the whole puckc and the processor. A module that
 is found there is not checked with its blocks, not put together with what it calls, and not tried. Only one that passed
 without a remark is there, so nothing that a full run says is lost. The names of the functions that the memory check
 does not follow come with the module itself, which every command has in any case. So `link`, `prices` and the lines with
@@ -331,6 +331,11 @@ follow every file that the last build read, also those of the standard library.
 and the options, so a second link of the same sources reads them, finds the program and checks nothing.
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
+
+With `link --upper` all code of the program is that of ISA 2, which `link` else leaves out: it makes one image for every
+processor. Such a program [begins](../compiler/programs.puck) with code of ISA 1 that asks for all that ISA 2 needs. Where
+the processor or its system lacks something, it says what on stderr and ends with 1. So a program made by hand can run
+the code that `check` tries for that target.
 
 `reference` goes the same way. The [pages](referring.puck) of the same sources are the files that the last run
 [wrote](pagebuilds.puck), as long as these have what it put there. Else each page has a key of all that it shows: its

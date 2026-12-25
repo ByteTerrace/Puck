@@ -1,0 +1,9 @@
+// The library is found by what an `import` says, however many blanks stand in it. A module that nobody found was left
+// out without a word, and this passed.
+module Wide
+import  Lists
+
+fn most() -> u32 { return length(stack(Lists.List(memory = stack([u32; 4]))).memory) }
+
+// says X004
+example { most() == 5 }

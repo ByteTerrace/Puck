@@ -108,6 +108,7 @@ positional fn checked(
     tree = &tree,
     types = &t,
     shown = [],
+    named = [],
     lent = "",
     asked = .none,
     given = "",

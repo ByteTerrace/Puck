@@ -5,7 +5,7 @@
 [1. Source & passes](#1-source-and-drawing) · [2. Migration](#2-migration) · [3. Seats](#3-seats) ·
 [4. Values & control](#4-values-and-control) ([types](#types-and-literals), [ranges](#ranges), [facts](#facts),
 [recursion](#functions-that-call-themselves), [generics](#functions-for-several-types), [behaviours](#behaviour-handed-to-a-function),
-[open types](#a-type-left-open), [queries](#queries), [operators & loops](#operators-and-loops), [built-ins](#built-ins), [random](#random-draws)) ·
+[tables of functions](#functions-in-constants), [open types](#a-type-left-open), [queries](#queries), [operators & loops](#operators-and-loops), [built-ins](#built-ins), [random](#random-draws)) ·
 [5. Node & stub](#5-node-and-stub-code) · [6. Arrays & populations](#6-arrays-and-references) · [7. Nodes](#7-nodes) ·
 [8. Worlds](#8-worlds) ([scripts](#scripts), [ports](#ports)) · [9. Interfaces](#9-interfaces) ·
 [10. Exports & enums](#10-exports-enums-and-flag-sets) · [11. Views](#11-views) ([room](#room-from-a-source), [failure](#failure), [proofs](#proofs-and-lifetimes)) ·
@@ -14,6 +14,10 @@
 ## 1. Source and drawing
 
 Names match `[A-Za-z_][A-Za-z_0-9]*` and distinguish case. Built-ins need no import.
+`Lists.push` names `push` of the module or interface `Lists` among the sources given and the standard modules, with
+`import Lists` or without. A declaration, a parameter or a variable called `Lists` wins where it can be seen, and is
+refused beside such an `import` (`N002`). To need a module is the same either way, so imports and uses together form
+no cycle (`N013`).
 Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
 expression that it can, such as `- x` below `let y = a`. There a line may not begin with `-` or `&` right in front of
 its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
@@ -123,7 +127,7 @@ Arrays, views, structs and enums stand in each other up to 64 deep, a number amo
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
-- Untyped integers default to `i32`. Decimals and vectors require a type, except decimals in shaders default to `float32`.
+- Untyped integers default to `i32`. Decimals and vectors require a type, also as [each way of a choice](../cases/refused/T039-arm.puck), except decimals in shaders default to `float32`.
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
@@ -236,7 +240,7 @@ These rules suffice for acceptance. A checker can prove more.
 
 ### Bindings and calls
 
-Module declarations are visible throughout the module. Names are distinct, except a local/parameter may share a function's name (call before `(`, value elsewhere). Only `fn(...)` parameters are called as values.
+Module declarations are visible throughout the module. Names are distinct, except a local/parameter may share a function's name (call before `(`, value elsewhere). Only `fn(...)` parameters and [functions in constants](#functions-in-constants) are called as values.
 Functions cannot read state fields or inputs by name and may reuse those names; ticks, migrations, and passes reserve them.
 
 - `let` binds once; `var` reassigns. Every path assigns before reading. `let (s, c) = pair` evaluates once and unpacks lanes/members (`_` skips). `let _ = f()` discards any result, including `T?`.
@@ -266,7 +270,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
   ]
   ```
 - `x.f(...)` looks up `f` only in the module declaring the struct or enum
-  of `x`. It needs no import. Private functions stay local (`N010`).
+  of `x`, which nothing has to import or name. Private functions stay local (`N010`).
   `orders.push(order)` means `Queues.push(to = &orders, item = order)`.
   A first parameter of type `&T` requires writable storage (`N011`, `T026`).
   In a tick, `state.f(...)` passes `&state`.
@@ -281,7 +285,6 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
   export fn add(to: &Order, count: u32) { to.count = sat(to.count + count) }
 
   module Shop
-  import Orders
   fn doubled(order: &Orders.Order) -> u64 {
     order.add(order.count)
     return order.total()
@@ -477,6 +480,60 @@ Each final path supplies a value. Blocks exclude `return`, `break` and
 `continue` (`T044`). Callbacks cannot be stored or returned (`T045`).
 Calls specialize even in shaders and across modules whose
 [bodies travel](plan.md#1-products-and-their-keys). Raw exports exclude callbacks.
+
+### Functions in constants
+
+A constant table can have functions for its elements, and a constant struct can have one for a member.
+The number of an element says which one runs:
+
+```puck
+struct Monster { pose: u8 in 0..3 = 0 left: u32 = 0 x: i32 = 0 }
+struct Pose { ticks: u32 action: fn(m: &Monster) next: u8 in 0..3 }
+
+fn walk(m: &Monster) { wrap(m.x += 1) }
+fn fire(m: &Monster) { wrap(m.x -= 3) }
+fn rest(m: &Monster) { let _ = m.x }
+
+const actions: [fn(m: &Monster); 3] = [rest, walk, fire]
+const poses: [Pose; 3] = [
+  Pose(ticks = 9, action = rest, next = 1),
+  Pose(ticks = 4, action = walk, next = 2),
+  Pose(ticks = 1, action = fire, next = 0)
+]
+
+fn turn(m: &Monster) {
+  let now = poses[m.pose]
+  now.action(m = &m)
+  if m.left > 0 { m.left -= 1 return }
+  m.pose = now.next
+  m.left = now.ticks
+}
+fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
+```
+
+- An element is the name of a function, which is known while compiling. It is no address and no value. No state,
+  variable, parameter, result, payload or open type can hold it, or a struct that has one (`T045`): keep the number.
+  So saves, replays and migrations never have a function in them.
+- A call names the arguments as the type does. An untyped `let` and a `for` over the table can give an element a name,
+  to call it and to read what stands beside the function. Nothing else can be done with one. Where a function takes a
+  block, hand it `(n) { steps[at](n = n) }`.
+- Each function has to take all that the type can hand it, call its parameters what the type calls them, and give no
+  more than the type says (`T046`). It cannot ask for more in a `where`. So a call proves what the type asks for
+  whichever function runs, and knows only what the type says of the result. A function for several types is the
+  version that the type asks for. Where nothing is to happen, name a function that does nothing: there is no `none`.
+- The index is proved or stands before an `else`, as that of any table. [A table by an enum](#built-ins) is called with
+  a variant, `moves[kind](x = x)`, and needs neither.
+- A call does what all functions there do together: what a simulation or a shader may run, which
+  [memory ends](#functions-that-give-memory-back) and which views are kept. Functions that call back through the table
+  [state a depth](#functions-that-call-themselves). Where they state formulas of the same
+  parameters, a call through the table has the greatest of them. One past a depth that is counted ends the program, also before
+  an `else`.
+- The table can be exported, also with functions that only its module can name. It cannot be exported if they take
+  `&State`: export a function that calls it. An element of another module's table cannot stand in a table of this one.
+
+A call is a search among the elements, as in a [`match`](#match), with a call of each function at its end, so the
+compiler can put short ones into the caller. Shaders have it too. Where few functions stand at many places a table of
+bytes says first which of them it is.
 
 ### A type left open
 
@@ -722,6 +779,9 @@ const largest: u32 = {
 - `cave[y][x]` indexes in shaders too; `cave[y]` gives a row view.
 - Tables infer length, so `length(rails)` is constant for `const rails: [Rail] = [...]`.
   Private tables can infer element type too.
+- With an enum in the place of the length, as in `const prices: [u32; Item] = [3, 5]`, a constant table has one element
+  for each variant, in the order of their numbers (`T016`). A value of the enum reads it, `prices[item]`, and always
+  finds one. No number does (`T001`). The enum holds no payloads, and its numbers go from 0 on without a gap.
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
@@ -956,7 +1016,7 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 
 ## 9. Interfaces
 
-Import interfaces by name; implement after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
+Call the functions of an interface by its name, as those of a module; implement it after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
 
 ```puck
 interface Tides {
@@ -1231,6 +1291,13 @@ block without any `check` says after how many inputs it stopped.
 [Machine trials](../src/compiler/trial_code.puck) run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
+
+A block may reach only what it is given. The interpreter stops where it leaves a view. Machine code runs
+each input with a view or an array twice: these end where pages end that nothing lies behind, and then begin
+where nothing lies in front of them. An access one byte outside is a fault there, also where it changes no
+answer, and the block fails with its address, how far outside it is and the parameter. A buffer that the
+block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
+[Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
 
 ### What is the same
 

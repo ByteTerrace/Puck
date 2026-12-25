@@ -113,8 +113,10 @@ positional fn never(c: &Checking.Checking, node: u32) -> u32 {
 positional fn nested_element(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
   if c.kind(node) != .ArrayType { return Expressions.said(&c, node).type }
   let of = nested_element(&c, c.part(node, 0))
-  let count = Expressions.count_of(&c, c.part(node, 1), Tables.most)
-  return if c.goes_on() then c.entered(Types.Type(form = .array, of = of, count = count)) else 0
+  let size = Expressions.size_of(&c, c.part(node, 1), Tables.most)
+  if not c.goes_on() { return 0 }
+  let given = Tables.listed_by(&c, size.by)
+  return c.entered(Types.Type(form = .array, of = of, count = size.count, given = given))
 }
 
 /// How many turns the `for` in [node] has.

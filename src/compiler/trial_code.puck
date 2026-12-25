@@ -5,18 +5,29 @@
 ///
 ///     code.open(host = host, by = &by)
 ///     code.begin(&module)
-///     let nth = code.put("half'property", leaves)
-///     if code.make(&told) { code.run(image, nth) }
+///     let nth = code.put("half'property", leaves, inputs.bytes)
+///     if code.make(&told) and code.take_places(&inputs) {
+///       Drawn.write(&inputs, &now, &code.frame)
+///       code.lend(&inputs, .end)
+///       code.run(image, nth)
+///     }
 ///     code.close()
 ///
 /// The compiler knows no system by itself. Its caller gives it a [Host] whose functions make memory executable and call
 /// code there so that a fault or a loop without an end stops the call alone. The module is raw for these.
 ///
 /// The code is what ships but for one thing: a step that asks what the processor has is told what [Host.answers] says.
+///
+/// What a block gets by an address, such as a view, lies in pages of its own with others around them that nobody can
+/// reach. It ends where these do, or begins there ([lend]). So an access one byte outside of it ends the call with a
+/// fault, also where the answer is right whatever was read there: code that takes several elements at a time can read
+/// some behind the last one and leave them out. A buffer that the block makes itself lies in its frame among others,
+/// and an access that leaves one of those is not seen.
 raw module TrialCode
 import Answered
 import Arenas
 import Backend
+import Bytes
 import Drawn
 import Edited
 import Integers
@@ -38,6 +49,7 @@ import Weighed
 const nowhere: u32 = Pir.nowhere
 const page: u32 = 4096
 const cell_bytes: u32 = 64
+const pointer_bytes: u32 = 8
 // The bytes of the longest vector.
 const frame_step: u64 = 64
 // The most stack that a block may take. Whoever calls it has [Host.stack] in all.
@@ -75,7 +87,51 @@ export struct Ended {
   way: Way
   count: u32           /// How many bytes [text] has.
   text: &[u8]          /// Room for the words of a fault.
+  address: u64         /// Where the memory lies that the call could not use, for a fault of that kind.
 }
+
+/// The end of its pages at which a view lies: no byte behind it can be reached, or none in front of it.
+export enum Side: u8 { end = 0 start = 1 }
+
+/// An access outside of what a block may reach by the address that is [leaf] of its inputs: it touched the byte with
+/// the number [by] behind the end of that, from 1, or in front of its beginning.
+export struct Beyond { leaf: u32 = nowhere by: u64 = 0 is_before: bool = false }
+
+/// Has [to] tell of the access at [address] by what the leaf [leaf] leads to, if nothing else is nearer to it. That is
+/// [bytes] bytes from [begins] on. An access that begins inside and leaves it touches the first byte behind it.
+export positional fn note_beyond(to: &Beyond, address: u64, leaf: u32, begins: u64, bytes: u64) {
+  let end: u64 = sat(begins + bytes)
+  let is_before = address < begins
+  let by: u64 = if is_before then begins - address else sat(max(address, end) - end + 1)
+  if to.leaf == nowhere or by < to.by { to = Beyond(leaf = leaf, by = by, is_before = is_before) }
+}
+
+example {
+  let to = stack(Beyond)
+  to = Beyond()
+  to.note_beyond(100, 3, 200, 8)
+  to == Beyond(leaf = 3, by = 100, is_before = true)
+  to.note_beyond(100, 4, 90, 10)
+  to == Beyond(leaf = 4, by = 1)
+  to.note_beyond(100, 5, 90, 8)
+  to.leaf == 4
+  let across = stack(Beyond)
+  across = Beyond()
+  across.note_beyond(100, 1, 90, 12)
+  across == Beyond(leaf = 1, by = 1)
+}
+
+/// Pages of [bytes] bytes at [at] that can be used, between two that cannot.
+export struct Place { at: u64 bytes: u64 is_taken: bool }
+
+/// Addresses for places. The first page of them and one behind each place are never committed.
+export struct Space { at: u64 bytes: u64 used: u64 }
+
+/// What a leaf of the current block leads to: the place that has it, and the address and the bytes that [lend] gave it.
+export struct Lent { leaf: u32 place: u32 at: u64 bytes: u64 }
+
+// The most that the places of a module mostly take. More makes another [Space].
+const least_space: u64 = 1 << 20
 
 foreign puck {
   fn place(bytes: ptr, count: u64, executable: u64) -> ptr
@@ -117,7 +173,11 @@ export struct Code {
   blocks: Lists.List(u32)        // The names of the functions around the blocks.
   web: Web
   images: Lists.List(Image)      /// One for each instruction set, or one for both. None until [make] has made them.
-  frame: &[u8]                   /// What the next call reads, and its report. [take_frame] takes it.
+  frame: &[u8]                   /// What the next call reads, and its report. [take_places] takes it.
+  system: ptr                    // The [Pages.System] that gives the places.
+  spaces: Lists.List(Space)
+  places: Lists.List(Place)
+  lent: Lists.List(Lent)         // Behind the frame lie the addresses of these, one after the other.
   ended: Ended                   /// How the last call ended.
 }
 
@@ -130,6 +190,7 @@ export positional fn clear(c: &Code) {
 /// Opens [c], which holds nothing. Returns `false` if the system gives no memory.
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
+  c.system = address(by)
   let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
   if not c.merge.open(&by, 1 << 26) { return false }
   c.ended.text = c.merge.room.zeros(240)
@@ -154,6 +215,7 @@ export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
 /// Gives back what [open] and [make] took.
 export fn close(c: &Code) {
   for one in c.images.used() { if one.base != 0 { release(at = c.host.release, copy = ptr(one.base)) } }
+  for one in c.spaces.used() { system_of(&c)[0].release(at = ptr(one.at), bytes = one.bytes) }
   c.linker.close()
   c.code.arena.close()
   c.merge.close()
@@ -192,14 +254,15 @@ positional fn put_value(g: &Merged.Merge, f: &Pir.Function, number: u32, type: P
 }
 
 /// Puts a function around the block [name]. It takes the address of a frame, reads there what [leaves] say, and calls
-/// the block with that and the address of the frame, where the report lies. Returns the number of the block for [run].
-export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
-  if c.host.web { c.merge.room.push(&c.web.blocks, put_in(&c.web.merge, name, leaves)) }
-  return c.merge.room.put(&c.blocks, put_in(&c.merge, name, leaves))
+/// the block with that and the address of the frame, where the report lies. Behind the [bytes] of the frame it finds
+/// the addresses of what the block gets by an address ([lend]). Returns the number of the block for [run].
+export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
+  if c.host.web { c.merge.room.push(&c.web.blocks, put_in(&c.web.merge, name, leaves, bytes)) }
+  return c.merge.room.put(&c.blocks, put_in(&c.merge, name, leaves, bytes))
 }
 
 // Puts that function into the module of [g], and returns its symbol.
-positional fn put_in(g: &Merged.Merge, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
+positional fn put_in(g: &Merged.Merge, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
   let room = &g.room
   let m = &g.to
   let text = stack(Lists.List(u8))
@@ -214,17 +277,19 @@ positional fn put_in(g: &Merged.Merge, name: [u8], leaves: [Drawn.Leaf]) -> u32 
   f.effect = .node
   // Value 0 is the frame, then comes what each leaf has, and at last the line.
   put_value(&g, &f, 0, Pir.single(kind = .ptr), nowhere)
+  var next = bytes
   for k in 0..count {
     let leaf = leaves[k] else { break }
     put_value(&g, &f, k + 1, leaf.type, k)
     room.push(&m.operands, 0)
     let row = Pir.Step(
-      op = if leaf.points then .offset else .load,
+      op = .load,
       results = Spans.Span(at = k + 1, count = 1),
       operands = Spans.Span(at = k, count = 1),
-      number = leaf.at,
+      number = if leaf.points then next else leaf.at,
     )
     room.push(&m.steps, row)
+    if leaf.points { sat(next += pointer_bytes) }
   }
   let line = wrap(count + 1)
   put_value(&g, &f, line, Pir.single(kind = .u32), count)
@@ -413,6 +478,7 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   c.ended.line = 0
   c.ended.way = .returned
   c.ended.count = 0
+  c.ended.address = 0
   let one = &c.images.used()[image] else { return }
   let offset = one.offsets[nth] else 0
   if offset == 0 { return }
@@ -427,10 +493,98 @@ export positional fn address_of(c: &Code, image: u32, nth: u32) -> ptr {
   return if offset == 0 then null else ptr(one.base) + (offset - 1)
 }
 
-/// Has [Code.frame] be [bytes] zeros that begin on a multiple of the longest vector.
+positional fn system_of(c: &Code) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], c.system, 1)
+}
+
+// The number of a place with room for [bytes] bytes that nothing of the current block lies in, or `none` if the system
+// gives no memory. Those of the blocks before are taken again, so a module needs as many as its largest block.
+positional fn place_for(c: &Code, bytes: u64 in 0..=1 << 32) -> u32? {
+  let needed = Integers.align_down(x = max(bytes, 1) + u64(page - 1), to = u64(page))
+  var best = nowhere
+  for k in 0..c.places.count {
+    let one = c.places.get(k) else { break }
+    if one.is_taken or one.bytes < needed { continue }
+    if best == nowhere or one.bytes < (c.places.get(best) else one).bytes { best = k }
+  }
+  if best != nowhere {
+    if let one = &c.places.used()[best] { one.is_taken = true }
+    return best
+  }
+  let by = &system_of(&c)[0]
+  let last = c.spaces.last() else Space(at = 0, bytes = 0, used = 0)
+  if sat(last.used + sat(needed + page)) > last.bytes {
+    let all = Pages.whole(bytes = max(needed + 2 * page, least_space)) else { return none }
+    let at = by.reserve(bytes = all)
+    if at == null { return none }
+    c.merge.room.push(&c.spaces, Space(at = u64(at), bytes = all, used = page))
+  }
+  let space = &c.spaces.used()[sat(c.spaces.count - 1)] else { return none }
+  let at: u64 = sat(space.at + space.used)
+  if not by.commit(at = ptr(at), bytes = needed) { return none }
+  space.used = sat(space.used + sat(needed + page))
+  return c.merge.room.put(&c.places, Place(at = at, bytes = needed, is_taken = true))
+}
+
+/// Has [Code.frame] be [bytes] zeros that begin on a multiple of the longest vector, for code that gets its addresses
+/// itself.
 export positional fn take_frame(c: &Code, bytes: u32) {
   let all: &[u8] = c.merge.room.zeros(bytes + frame_step)
   let past = u64(address(all)) % frame_step
   let from = if past == 0 then 0 else frame_step - past
   c.frame = &all[from..from + bytes] else &all[0..0]
+}
+
+/// Takes the frame of a block with the inputs [i], and places for what it gets by an address. The frame ends where its
+/// pages do, and begins on a multiple of the longest vector. Returns `false` if the system gives no memory.
+export positional fn take_places(c: &Code, i: &Drawn.Inputs) -> bool {
+  for k in 0..c.places.count { if let one = &c.places.used()[k] { one.is_taken = false } }
+  Edited.empty(&c.lent, true)
+  for k in 0..i.leaves.count {
+    let leaf = i.leaves.get(k) else { break }
+    if not leaf.points { continue }
+    let place = place_for(&c, leaf.bytes) else { return false }
+    c.merge.room.push(&c.lent, Lent(leaf = k, place = place, at = 0, bytes = 0))
+  }
+  let all = Integers.align_down(
+    x = u64(i.bytes) + u64(c.lent.count) * pointer_bytes + (frame_step - 1),
+    to = frame_step,
+  )
+  let place = c.places.get(place_for(&c, min(all, 1 << 32)) else nowhere) else { return false }
+  c.frame = view_from_pointer(&[u8], ptr(place.at) + sat(place.bytes - all), i.bytes)
+  return not c.merge.room.short
+}
+
+/// Puts what the input in [Code.frame] leads to by an address into pages of its own, so that it ends or begins there.
+/// The frame keeps what it has, so the next call finds the same, whatever the block writes.
+export positional fn lend(c: &Code, i: &Drawn.Inputs, side: Side) {
+  for k in 0..c.lent.count {
+    let one = &c.lent.used()[k] else { break }
+    let leaf = i.leaves.get(one.leaf) else { break }
+    let place = c.places.get(one.place) else { break }
+    let bytes = Drawn.lent(&i, leaf, c.frame)
+    let from = c.frame[leaf.at..u64(leaf.at) + bytes] else { break }
+    let at = if side == .end then sat(place.at + sat(place.bytes - bytes)) else place.at
+    Bytes.copy(to = ptr(at), from = address(from), count = bytes)
+    one.at = at
+    one.bytes = bytes
+    store(ptr, address(c.frame) + length(c.frame) + u64(k) * pointer_bytes, ptr(at))
+  }
+}
+
+/// Whether the current block gets something by an address. If not, [lend] has nothing to do.
+export positional fn lends(c: &Code) -> bool { return c.lent.count != 0 }
+
+/// Which leaf the address was of that the last call left with a fault, or `none` for a fault that is something else.
+export positional fn beyond(c: &Code) -> Beyond? {
+  if c.ended.way != .fault or c.ended.address == 0 { return none }
+  let at = c.ended.address
+  let to = stack(Beyond)
+  to = Beyond()
+  for one in c.lent.used() {
+    let place = c.places.get(one.place) else { break }
+    if at < sat(place.at - page) or at >= sat(place.at + sat(place.bytes + page)) { continue }
+    to.note_beyond(at, one.leaf, one.at, one.bytes)
+  }
+  return if to.leaf == nowhere then none else to
 }

@@ -1,0 +1,27 @@
+/// A choice under an `else` whose value the other operand is worked out in front of. What converts it stood where it
+/// had been, in front of it, and read the first parameter.
+module ChoicesBesideSums
+
+fn times(k: u32, a: u32, b: u32, c: u32) -> u32 { return (if k == 0 then a - 1 else c) * (a + b) else 0 }
+fn less_element(k: u32, b: u16, v: [u16; 3]) -> u16 { return ((if k == 0 then b + b else 0) - v[k]) else 0 }
+
+// A sum in both ways, and the same sum or name in a way and beside the choice.
+fn same_sum(k: u32, a: u32, b: u32) -> u32 { return (if k == 0 then a else a + b) * (a + b) else 77 }
+fn same_name(k: u32, b: u32, c: u32) -> u32 { return (if k == 1 then b + 2 else c) - (c * b) else 77 }
+fn sums(k: u32, a: u32, b: u32, c: u32) -> u32 { return (match k { 0 { a + 2 } else { a + b } }) * (c * 2) else 77 }
+
+example {
+  times(k = 4, a = 5, b = 6, c = 7) == 77
+  times(k = 0, a = 5, b = 6, c = 7) == 44
+  times(k = 0, a = 0, b = 6, c = 7) == 0
+  same_sum(k = 3, a = 5, b = 2) == 49
+  same_name(k = 0, b = 0, c = 9) == 9
+  sums(k = 5, a = 5, b = 3, c = 1) == 16
+  sums(k = 0, a = 5, b = 3, c = 1) == 14
+}
+example {
+  let v = stack([5u16, 6, 7])
+  less_element(k = 0, b = 40, v = v) == 75
+  less_element(k = 1, b = 40, v = v) == 0
+  less_element(k = 400000000, b = 40, v = v) == 0
+}

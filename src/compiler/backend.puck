@@ -8,9 +8,11 @@ module Backend
 import Abreast
 import Apart
 import Arenas
+import Counters
 import Deposits
 import Edited
 import Emitter
+import Guards
 import Lists
 import Loops
 import Packed
@@ -119,7 +121,8 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], u
   given.told = true
   Values.number(&c, &given, &l.counting, &l.facts)
   Unused.remove(&c)
-  if any(for at in c.order(0) { c.step(at).op == .count_ones }) { b.differs = true }
+  // The upper target has longer vectors, and masks for loops that the other one leaves as they are.
+  b.differs = true
   // Sums that lie in lanes and never meet go to registers of their own.
   if Abreast.run(&c, &l, params, upper) { Regions.carry(&c) }
   c.copies = copies
@@ -153,7 +156,9 @@ positional fn pass(
   Loops.leave(&c)
   b.turn_loops(terms, body.params, upper)
   Loops.unroll(&c, true)
+  Counters.join(&c)
   Regions.thread(&c)
+  Guards.lift(&c)
   Regions.choose(&c)
   if any(for step in body.steps { step.op == .deposit or step.op == .gather }) {
     b.differs = true
@@ -168,7 +173,7 @@ positional fn pass(
   Unused.remove(&c)
   let _ = Rooms.run(&c)
   // Other threads may look at what code of a node writes, one word after the other.
-  let _ = StructCopies.run(&c, is_shared)
+  if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }
   Regions.group(&c)
   Packed.widen(&c)
   if Packed.tabulate(&c, false) {
@@ -183,6 +188,20 @@ positional fn pass(
   body.numbers = c.numbers.used()
   body.names = c.names.used()
   return true
+}
+
+/// Shows in [to] the steps that the passes make of [f] for the [target], which stay until the next function. Returns
+/// `false` if there is no room.
+export positional fn passed(
+  b: &Bench,
+  m: &Pir.Module,
+  names: [Selection.Entry],
+  terms: &[Rules.Term],
+  f: Pir.Function,
+  target: Target,
+  to: &Pir.Body,
+) -> bool {
+  return Pir.show(of = &m, function = f, to = &to) and b.pass(&m, names, terms, target.upper, f.effect == .node, &to)
 }
 
 /// Makes the code of [f], which [Bench.made] has then. [names] says what the symbols of [m] are ([Selection.index]) and
@@ -207,8 +226,7 @@ export positional fn make(
   s.upper = target.upper
   s.platform = target.platform
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = f, to = &body)
-      or not b.pass(&m, names, terms, target.upper, f.effect == .node, &body) {
+  if not b.passed(&m, names, terms, f, target, &body) {
     s.fault = .room
     return
   }

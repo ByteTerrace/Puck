@@ -169,7 +169,7 @@ const lines: [Line] = [
     "                                          compiler as WebAssembly, which compiles and plays the worlds there."
   ),
   ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--reference <dir>]"),
+  ("link", false, "           [--upper] [--reference <dir>]"),
   (
     "link",
     false,
@@ -178,7 +178,7 @@ const lines: [Line] = [
   (
     "link",
     false,
-    "                                          Link one entry module and its imports. Output defaults to the module"
+    "                                          Link one entry module and all it needs. Output defaults to the module"
   ),
   (
     "link",
@@ -186,6 +186,12 @@ const lines: [Line] = [
     "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
   ),
   ("link", false, "                                          console) and the optional product identity flags."),
+  (
+    "link",
+    false,
+    "                                          With --upper all code is that of ISA 2, and the program ends with a line"
+  ),
+  ("link", false, "                                          that says so where that cannot run."),
   (
     "link",
     false,
@@ -442,7 +448,7 @@ const lines: [Line] = [
   (
     "",
     false,
-    "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."
+    "A path is a .puck file or directory. The default output directory is out. Standard modules load automatically."
   ),
   (
     "",

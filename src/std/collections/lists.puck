@@ -226,7 +226,8 @@ export fn remove_where(from: &List(T), predicate: fn(it: T) -> bool) -> u32 wher
   var kept: u32 = 0
   for i in 0..length(items) {
     let it = items[i]
-    // The place is written in any case, so that no processor has to guess what the rule says.
+    // The place is written in any case, so that no processor has to guess what the rule says, and one with masks moves
+    // the elements of a whole block together.
     items[kept] = it
     kept += if predicate(it = it) then 0 else 1
   }
@@ -257,10 +258,17 @@ property(picked: u32 in 0..1024, n: u32 in 0..=10, spare: u32 in 0..=2) {
 }
 
 // About a quarter of a short list goes.
-workload(picked: u32x2, used: u32 in 1..=32) {
+workload usual(picked: u32x2, used: u32 in 1..=32) {
   let list = stack(List(memory = stack([u32; 32]), count = used))
   for i in 0..used { list.set(index = i, item = i) }
   remove_where(from = &list, predicate = (it) { ((picked.x & picked.y) >> (it % 32)) & 1 != 0 })
+}
+
+// And of a long one, by what the elements are.
+workload long(seed: u32, used: u32 in 1000..=1024) {
+  let list = stack(List(memory = stack([u32; 1024]), count = used))
+  for i in 0..used { list.set(index = i, item = wrap(wrap(seed + i) * 0x9E3779B1)) }
+  remove_where(from = &list, predicate = (it) { it < 1 << 30 })
 }
 
 /// Takes elements away from the end until no more than [count] are left. A list that holds no more stays as it is. This

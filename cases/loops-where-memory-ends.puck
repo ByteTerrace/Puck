@@ -1,0 +1,125 @@
+/// Loops over numbers that end where memory does, or begin there: a trial puts what a block is given at the end of
+/// pages that nothing lies behind, and then at the beginning of pages that nothing lies in front of. Several turns at
+/// once that read or write past the last number or before the first one end in a fault then, also where what they find
+/// there changes no answer. A trial has 136 numbers of each type, which are two blocks of 64 bytes and some behind them
+/// where they are bytes, and takes any part of these at either end. This module is raw since a block is given views to
+/// read alone, and some of the loops write.
+raw module LoopsWhereMemoryEnds
+import Views
+
+fn sum_of(v: [T]) -> T where T in unsigned {
+  var all: T = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+
+fn sum_down(v: [T]) -> T where T in unsigned {
+  var all: T = 0
+  for k in 0..length(v) { all = wrap(all + v[length(v) - 1 - k]) }
+  return all
+}
+
+fn most_of(v: [T]) -> T where T in unsigned {
+  var all: T = 0
+  for it in v { all = max(all, it) }
+  return all
+}
+
+fn bits_of(v: [T]) -> T where T in unsigned {
+  var all: T = 0
+  for it in v { all = all | it }
+  return all
+}
+
+fn count_of(v: [T], x: T) -> u32 where T in unsigned { return count(for it in v where it == x) }
+
+fn first_of(v: [T], x: T) -> u32 where T in unsigned {
+  return first_position(for it in v where it == x) else 0xFFFFFFFF
+}
+
+fn is_same(a: [T], b: [T]) -> bool where T in unsigned { return a == b }
+
+fn set_all(to: &[T], x: T) where T in unsigned { for i in 0..length(to) { to[i] = x } }
+
+fn raise(to: &[T], x: T) where T in unsigned { for i in 0..length(to) { to[i] = wrap(to[i] + x) } }
+
+fn raise_some(to: &[T], x: T) where T in unsigned { for i in 0..length(to) { if to[i] > x { to[i] = x } } }
+
+fn take(to: &[T], from: [T]) where T in unsigned { for i in 0..min(length(to), length(from)) { to[i] = from[i] } }
+
+fn take_down(to: &[T], from: [T]) where T in unsigned {
+  let n = min(length(to), length(from))
+  for k in 0..n { to[n - 1 - k] = from[n - 1 - k] }
+}
+
+fn up_by_one(all: &[T]) where T in unsigned {
+  for k in 1..length(all) { all[length(all) - k] = all[length(all) - k - 1] }
+}
+
+fn down_by_one(all: &[T]) where T in unsigned { for i in 1..length(all) { all[i - 1] = all[i] } }
+
+// Tries all of them on [own], whose numbers [was] has too.
+fn holds(own: &[T], was: [T], x: T) -> bool where T in unsigned {
+  let n = length(own)
+  if length(was) != n { return false }
+  let is_read = sum_of(v = own) == sum_of(v = was)
+      and sum_down(v = own) == sum_of(v = was)
+      and most_of(v = own) == most_of(v = was)
+      and bits_of(v = own) == bits_of(v = was)
+      and count_of(v = own, x = x) == count_of(v = was, x = x)
+      and first_of(v = own, x = x) == first_of(v = was, x = x)
+      and is_same(a = own, b = was)
+      and is_same(a = was, b = own)
+  if not is_read { return false }
+  raise(to = &own, x = x)
+  for i in 0..n { if own[i] != wrap(was[i] + x) { return false } }
+  take(to = &own, from = was)
+  raise_some(to = &own, x = x)
+  for i in 0..n { if own[i] != min(was[i], x) { return false } }
+  take_down(to = &own, from = was)
+  if not is_same(a = own, b = was) { return false }
+  up_by_one(all = &own)
+  for i in 1..n { if own[i] != was[i - 1] { return false } }
+  take(to = &own, from = was)
+  down_by_one(all = &own)
+  for i in 1..n { if own[i - 1] != was[i] { return false } }
+  set_all(to = &own, x = x)
+  return all(for it in own { it == x })
+}
+
+const most: u32 = 136
+
+// The last [n] numbers of [v], or its first ones.
+fn part_of(v: [T], n: u32 in 0..=most, ends: bool) -> &[T] where T in unsigned where length(result) == n {
+  let from = if ends then sat(length(v) - n) else 0
+  return view_from_pointer(&[T], address(v) + from * size(T), n)
+}
+
+property(v: [T; most], n: u32 in 0..=most, ends: bool, x: T) {
+  let own = part_of(v = v, n = n, ends = ends)
+  let room = stack([T; most + 1])
+  let was = &room[1..1 + n]
+  for i in 0..n { was[i] = own[i] }
+  holds(own = own, was = was, x = x)
+}
+
+// What the library has for numbers, and for their bytes.
+property(v: [T; most], n: u32 in 0..=most, ends: bool, x: T) {
+  let own = part_of(v = v, n = n, ends = ends)
+  let room = stack([T; most + 1])
+  let was = &room[1..1 + n]
+  Views.copy_items(to = was, from = own)
+  let bytes = &view_from_pointer(&[u8], address(own), n * size(T))
+  let others = view_from_pointer([u8], address(was), n * size(T))
+  Views.equal(a = bytes, b = others) and not Views.is_less(a = bytes, b = others)
+  Views.is_zero(of = bytes) == all(for it in was { it == 0 })
+  Views.reverse(items = own)
+  all(for i in 0..n { own[i] == was[n - 1 - i] })
+  Views.copy(to = bytes, from = others)
+  Views.copy_within(items = own, to = 1, from = 0, count = sat(i64(n) - 1)) == (n != 0)
+  all(for i in 1..n { own[i] == was[i - 1] })
+  Views.fill(to = own, value = x)
+  all(for it in own { it == x })
+  Views.clear(of = bytes)
+  all(for it in own { it == 0 })
+}

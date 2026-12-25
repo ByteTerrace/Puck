@@ -134,7 +134,7 @@ export positional fn launcher(
   if b.open(&m, out, "") {
     b.system = system
     let name: [u8] = if system == .web then "the launcher of a page" else "the launcher"
-    file = Linking.program(&m, &s, &b, name, Linking.entry_of(&s), system, false, &who)
+    file = Linking.program(&m, &s, &b, name, Linking.entry_of(&s), system, false, false, &who)
   }
   b.close()
   s.close()

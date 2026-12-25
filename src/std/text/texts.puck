@@ -35,6 +35,13 @@ export positional fn end_of_part(text: [u8], delimiter: u8) -> u64 in 0..=length
   return min(first_position(for c in text where c == delimiter) else length(text), length(text))
 }
 
+// A field of a line.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 80])
+  text[n] = ','
+  end_of_part(text, ',')
+}
+
 /// Returns the text before the next [delimiter] and moves [r] past that, or returns `none` and leaves [r] where it is
 /// if there is no such byte. For what must have its end, such as a key before a `=`. For parts of which the last one
 /// has no delimiter behind it, take [read_part].
@@ -85,6 +92,14 @@ property(n: u32 in 0..=70, at: u32 in 0..=70) {
   let r = stack(Cursor(rest = text[0..n]))
   length(r.read_part('\n')) == min(at, n)
   length(r.rest) == sat(n - min(at, n) - 1)
+}
+
+// A field of a line.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 80])
+  text[n] = ','
+  let r = stack(Cursor(rest = text))
+  read_part(r = &r, delimiter = ',')
 }
 
 /// Returns the part number [nth] of [text], from 0, between one [delimiter] and the next, or an empty text if there are
@@ -159,20 +174,30 @@ property(n: u32 in 0..=80, m: u32 in 0..=80, at: u32 in 0..=80) {
   shared_prefix_length(a = x[0..n], b = y[0..m]) == min(at, min(n, m))
 }
 
+// Two short names, of which one goes on.
+workload(n: u32 in 1..=31, m: u32 in 1..=31) {
+  shared_prefix_length(a = stack([u8; 31])[0..n], b = stack([u8; 31])[0..m])
+}
+
 /// Returns the first place in [text] where [part] stands, or `none` if it stands nowhere. An empty [part] stands at 0.
 /// To find the next one, search what lies behind it: `text[at + length(part)..]`. For a single byte ask
 /// `first_position(for c in text where c == byte)`.
 ///
-/// It looks for the first byte of [part] 32 bytes at a time, and compares where that stands. This is quick for the
-/// short words that programs look for. At worst, where both are one byte again and again, it takes as many steps as the
-/// product of the two lengths: do not search a long text for a long one if a stranger chooses both.
+/// It looks for the first and the last byte of [part] at their distance, at several places at a time, and compares
+/// where both stand. This is quick for the short words that programs look for. At worst, where both texts are one byte
+/// again and again, it takes as many steps as the product of the two lengths: do not search a long text for a long one
+/// if a stranger chooses both.
 export fn find(text: [u8], part: [u8]) -> u64? where result + length(part) <= length(text) {
   let last = length(text) - length(part) else { return none }
   let first = part[0] else { return 0 }
+  let end = part[length(part) - 1] else { return 0 }
+  let ends = text[length(part) - 1..] else { return none }
   var at: u64 = 0
   while at <= last bound greatest(u32) {
-    let here = at + end_of_part(text[at..=last], first)
-    if here > last { return none }
+    let from = text[at..=last]
+    let behind = ends[at..=last]
+    let n = min(length(from), length(behind))
+    let here = at + first(for i in 0..n where from[i] == first and behind[i] == end) else { return none }
     if text[here..here + length(part)] == part { return here }
     at = here + 1
   }
@@ -191,6 +216,21 @@ property(letters: u32, n: u32 in 0..=12, from: u32 in 0..=12, m: u32 in 0..=5, o
   find(text = all, part = part) == u64(want)
 }
 
+// A part of up to three bytes at each place of a longer text, whose first and last byte stand elsewhere too, and what
+// lies behind the text.
+property(at: u32 in 0..150, n: u32 in 0..=150, m: u32 in 1..=3) {
+  let text = stack([u8; 156])
+  for i in 0..156 { text[i] = if i % 7 == 2 then 'x' else if i % 11 == 3 then 'z' else '-' }
+  for i in 0..m { text[at + i] = "xyz"[3 - m + i] }
+  let part = "xyz"[3 - m..] else { return false }
+  let all = text[0..n]
+  let want = first(for k in 0..n where k + u64(m) <= n
+      and all(for i in 0..length(part) { text[k + i] == part[i] })) else {
+    return find(text = all, part = part) == none
+  }
+  find(text = all, part = part) == want
+}
+
 example {
   let line = "Boats tick 12 holds 1f, state 9c, holds 00"
   find(text = line, part = " tick ") == 5
@@ -202,10 +242,23 @@ example {
   find(text = "", part = "") == 0 and find(text = "a", part = "") == 0 and find(text = "", part = "a") == none
 }
 
-// A word in a line, behind some places where it only begins.
-workload(at: u32 in 0..90) {
+// A word in a line with words of 1 to 12 bytes, behind some places where it only begins.
+workload usual(at: u32 in 0..90, seed: u64) {
   let text = stack([u8; 100])
-  for i in 0..100 { text[i] = if i % 6 == 5 then ' ' else 'a' }
+  var left: u64 in 0..=12 = seed % 12 + 1
+  for i in 0..100 {
+    text[i] = if left == 0 then ' ' else 'a'
+    left = if left == 0 then (wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) >> 32) % 12 + 1 else left - 1
+  }
+  text[at + 1] = 't'
+  text[at] = ' '
+  find(text = text, part = " t")
+}
+
+// A word at the end of a page.
+workload long(at: u32 in 2000..2040) {
+  let text = stack([u8; 2048])
+  for i in 0..2048 { text[i] = if i % 6 == 5 then ' ' else 'a' }
   text[at + 1] = 't'
   text[at] = ' '
   find(text = text, part = " t")
@@ -284,6 +337,17 @@ example {
   is_same_word(a = "Content-Length", b = "content-length")
   not is_same_word(a = "KERNEL32.dll", b = "kernel33.dll")
   not is_same_word(a = "a", b = "ab") and is_same_word(a = "", b = "")
+}
+
+// Two spellings of one name, such as those of headers and libraries.
+workload(n: u32 in 1..=31) {
+  let a = stack([u8; 31])
+  let b = stack([u8; 31])
+  for i in 0..31 {
+    a[i] = 'a' + u8(i % 26)
+    b[i] = if i % 8 == 0 then 'A' + u8(i % 26) else 'a' + u8(i % 26)
+  }
+  is_same_word(a = a[0..n], b = b[0..n])
 }
 
 /// Returns whether [a] comes before [b] where capitals count as small letters, as [is_same_word] compares them: by the

@@ -200,7 +200,7 @@ positional fn link(m: &Shell.Shell, home: [u8], parts: [u8], work: [u8]) -> [u8]
   }
   if Messages.say(&m, &s) { return "" }
   let who = stack(Resources.Identity)
-  let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), .web, false, &who)
+  let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), .web, false, false, &who)
   s.close()
   if file != "" { b.put_program(name, key, file) }
   b.close()

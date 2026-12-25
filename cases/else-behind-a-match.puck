@@ -529,13 +529,13 @@ enum Sort { tool food }
 fn met(op: u32, a: u8, b: u32) -> u32 {
   let one = match op { 0 { a } 1 { 7 } else { b } }
   let two = match op { 0 { .tool } else { Sort.food } }
-  let three = match op { 0 { 1.5 } else { 2.5 } }
+  let three = match op { 0 { fixed64(1.5) } else { 2.5 } }
   return one ^ (if two == .tool then 1 else 0) ^ (if three < 2 then 2 else 0)
 }
 fn met_as_ways(op: u32, a: u8, b: u32) -> u32 {
   let one = if op == 0 then a else if op == 1 then 7 else b
   let two = if op == 0 then .tool else Sort.food
-  let three = if op == 0 then 1.5 else 2.5
+  let three = if op == 0 then fixed64(1.5) else 2.5
   return one ^ (if two == .tool then 1 else 0) ^ (if three < 2 then 2 else 0)
 }
 property(op: u32 in 0..3, a: u8, b: u32) { met(op = op, a = a, b = b) == met_as_ways(op = op, a = a, b = b) }

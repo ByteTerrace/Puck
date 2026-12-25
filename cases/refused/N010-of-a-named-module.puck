@@ -1,6 +1,6 @@
 // edits mend it
 module Main
 enum Phase { idle busy from working }
-// says N001 suggestion
+// says N010 placeholder "does not export type `Shape`"
 struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from width retired old_size }
 raw module Kinds
