@@ -791,10 +791,10 @@ positional fn has_code(text: [u8], part: [u8]) -> bool {
   return Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = part) != none
 }
 
-// The size of an element of an open type is so many bytes behind 0, which is a number: `mov eax, 8` and `ret`.
+// The size of an element of an open type is so many bytes behind `null`, which is a number: `mov eax, 8` and `ret`.
 example {
   has_code(
-    "module m\n\nfn @size() -> (u64) effect pure {\n  %none = const u64 0\n  %size = offset %none + 8\n  return %size\n}\n",
+    "module m\n\nfn @size() -> (u64) effect pure {\n  %none = const ptr null\n  %end = offset %none + 8\n  %size = convert u64, %end\n  return %size\n}\n",
     [0xB8, 8, 0, 0, 0, 0xC3],
   )
 }
