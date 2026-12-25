@@ -2,6 +2,7 @@
 /// operands and its result have, and which numbers it takes. PirText reads and writes a step by its row in [all], and
 /// Verifier holds it to that.
 module Steps
+import Kinds
 import Pir
 
 /// What the text of a step has behind its name: a letter for each part, in the order in which they stand. Every other
@@ -89,7 +90,7 @@ export enum Class: u8 {
   own_mask = 'O'       /// one over the lanes of the first operand,
   given_mask = 'T'     /// or over those of the result.
   chooses = 'Y'        /// A truth value, or a mask over the lanes of the second operand.
-  paired = 'n'         /// i16, i32 or u32 in each lane of 32 or 64 bytes.
+  paired = 'n'         /// u8, i16, i32 or u32 in each lane of 32 or 64 bytes.
   integers = 'J'       /// Whole numbers in each lane.
   logic = 'L'          /// Whole numbers or truth values.
   numbers = 'N'
@@ -147,6 +148,10 @@ export const all: [Row] = [
   ("lanes.pack", .lanes_pack, " v, v", .first, "PO"),
   ("lanes.gt", .lanes_above, " v, v", .first, "F="),
   ("lanes.pairs", .lanes_pairs, " v, v", .pairs, "n="),
+  ("lanes.marks", .lanes_marks, " v", .half_word, "F"),
+  ("lanes.lookup", .lanes_lookup, " v, v", .first, "A="),
+  ("lanes.squeeze", .lanes_squeeze, " v, v", .first, "Fh"),
+  ("bytes.pack", .bytes_pack, " v, v", .word, "wh"),
   ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),
   ("crc32", .checksum, " v, v", .half_word, "hw"),
   ("neg", .negate, " v", .first, "G"),
@@ -258,7 +263,10 @@ export positional fn given(gives: Gives, a: Pir.Type, b: Pir.Type) -> Pir.Type {
     wide { Pir.single(kind = if a.kind.is_signed() then .i128 else .u128) }
     quad { Pir.vector(kind = .u32, lanes = 4) }
     sums { Pir.vector(kind = .u64, lanes = if a.is_broad() then 8 else 4) }
-    pairs { Pir.vector(kind = if a.kind.bytes() == 2 then .u32 else .u64, lanes = a.lanes / 2) }
+    pairs {
+      let wide: Kinds.Kind = if a.kind.bytes() == 1 then .u16 else if a.kind.bytes() == 2 then .u32 else .u64
+      Pir.vector(kind = wide, lanes = a.lanes / 2)
+    }
     root { if a.kind == .u128 then Pir.single(kind = .i64) else a }
     pointer { Pir.single(kind = .ptr) }
   }

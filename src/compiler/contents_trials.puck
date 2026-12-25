@@ -1,0 +1,715 @@
+/// Tries [Contents] on code that is drawn: reads and writes through two addresses that can be the same or overlap, and
+/// of a buffer that a call may know, with branches, loops and calls between them, and moves of some lanes of 64 bytes
+/// through masks. Many of the writes put back what was read from there. The steps are played before the pass and behind
+/// it, and both have to leave the same memory.
+module ContentsTrials
+import Arenas
+import Chance
+import Contents
+import Edited
+import Lists
+import Pir
+import PirText
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+// Where the parameters lead, a buffer of the frame, and all of the memory. The second one begins with the first, or
+// four bytes behind it, or lies apart.
+const seconds: [u32; 3] = [0, 4, 64]
+const answers_at: u32 = 128
+const frame_at: u32 = 384
+const most: u32 = 512
+
+// The function that the drawn code calls: it changes sixteen bytes at the address that it gets.
+const front: [u8] = """
+module m
+
+fn @touch(%p: ptr 16) -> () effect sim {
+  return
+}
+
+fn @main(%p0: ptr 64, %p1: ptr 64, %to: ptr 256, %v0: u32, %v1: u32) -> () effect sim {
+"""
+
+// ---- Playing
+
+// Of a mask [held] has a bit for each lane. The vectors of 64 bytes lie in [broad].
+struct Played { memory: &[u8] held: &[u64] broad: &[u8] frame: u32 }
+
+positional fn word(memory: [u8], at: u64, bytes: u32) -> u64 {
+  var made: u64 = 0
+  for k in 0..min(bytes, 8) { made = made | (u64(memory[wrap(at + k)] else 0) << (8 * k)) }
+  return made
+}
+
+positional fn put(memory: &[u8], at: u64, bytes: u32, value: u64) {
+  for k in 0..min(bytes, 8) { memory[wrap(at + k)] = wrap(u8(value >> (8 * k))) else { return } }
+}
+
+// Runs the steps of [region].
+positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7) depth 8 bound 1 << 20 {
+  for at in c.own(region) {
+    let step = c.step(at)
+    let one = p.held[c.read_at(at, 0)] else 0
+    let two = p.held[c.read_at(at, 1)] else 0
+    var made: u64 = 0
+    match step.op {
+      constant { made = wrap(u64(c.numbers.get(step.extra.at) else 0)) }
+      add { made = wrap(one + two) }
+      bits_and { made = one & two }
+      less { made = if one < two then 1 else 0 }
+      load { made = word(p.memory, wrap(one + wrap(u64(step.number))), c.type(c.result(at)).kind.bytes()) }
+      store { put(p.memory, wrap(two + wrap(u64(step.number))), c.type(c.read_at(at, 0)).kind.bytes(), one) }
+      offset { made = wrap(one + wrap(u64(step.number))) }
+      index { made = wrap(one + wrap(two * wrap(u64(step.number)))) }
+      stack {
+        made = p.frame
+        for k in 0..64 { p.memory[made + k] = 0 else { break } }
+      }
+      lanes_first { set(&p, c.result(at), greatest(u64) >> clamp(64 - i64(min(one, 63)), 1, 63)) }
+      load_lanes, store_lanes {
+        let reads = step.op == .load_lanes
+        let from = wrap((if reads then one else two) + wrap(u64(step.number)))
+        let mask = p.held[c.read_at(at, if reads then 1 else 2)] else 0
+        let lanes = &p.broad[64 * u64(if reads then c.result(at) else c.read_at(at, 0))..][0..64] else { break }
+        for k in 0..64 {
+          let is_in = (mask >> (k / 4)) & 1 != 0
+          if reads {
+            lanes[k] = if is_in then (p.memory[wrap(from + k)] else 0) else 0
+          } else if is_in {
+            p.memory[wrap(from + k)] = lanes[k] else { break }
+          }
+        }
+      }
+      call {
+        for k in 0..4 { put(p.memory, wrap(one + 4 * k), 4, wrap(word(p.memory, wrap(one + 4 * k), 4) * 31 + k)) }
+      }
+      branch {
+        let side = if one != 0 then step.region else step.other
+        if side == 0 or left == 0 { continue }
+        play(&c, &p, side, left - 1)
+        for k in 0..c.give_count(at) { give(&c, &p, c.give_at(at, k), p.held[c.end_read(side, k)] else 0) }
+      }
+      loop {
+        if left == 0 { continue }
+        let slots = stack(Lists.List(Edited.Slot))
+        c.slots(at, &slots)
+        let last = c.ends(step.region).last
+        let all = slots.used()
+        for it in all { give(&c, &p, it.param, p.held[it.start] else 0) }
+        for turn in 0..min(step.number, 8) {
+          if step.traits & .indexed != .none { give(&c, &p, c.params(step.region)[0] else 0, turn) }
+          play(&c, &p, step.region, left - 1)
+          // All at once: one can be what another one was.
+          let nexts: &[u64] = c.room.zeros(length(all))
+          for k in 0..length(all) { nexts[k] = p.held[all[k].next] else 0 else { break } }
+          for k in 0..length(all) {
+            give(&c, &p, all[k].param, nexts[k] else 0)
+            give(&c, &p, all[k].give, nexts[k] else 0)
+          }
+          if c.step(last).traits & .optional != .none
+              and (p.held[c.read_at(last, c.step(at).operands.count)] else 0) == 0 {
+            break
+          }
+        }
+      }
+      else { }
+    }
+    let is_given = step.op == .branch or step.op == .loop or step.op == .lanes_first or step.op == .load_lanes
+    if not is_given and c.give_count(at) == 1 { give(&c, &p, c.result(at), made) }
+  }
+}
+
+positional fn set(p: &Played, value: u32, number: u64) { p.held[value] = number else { return } }
+
+positional fn give(c: &Edited.Code, p: &Played, value: u32, number: u64) {
+  let bytes = c.type(value).kind.bytes()
+  p.held[value] = number & (greatest(u64) >> (64 - 8 * clamp(bytes, 1, 8))) else { return }
+}
+
+// The memory behind the code [c], where the second address leads to [second].
+positional fn played(c: &Edited.Code, second: u32, x: u32, y: u32) -> [u8] {
+  let memory: &[u8] = c.room.zeros(most)
+  for k in 0..length(memory) { memory[k] = wrap(u8(k * 167 + k / 256 * 29)) }
+  let count = u64(c.values.count)
+  let p = stack(Played(memory = memory, held = c.room.zeros(count), broad = c.room.zeros(64 * count), frame = frame_at))
+  let numbers = stack([0u32, second, answers_at, x, y])
+  let given = c.params(0)
+  for k in 0..5 { if let value = given[k] { give(&c, &p, value, numbers[k]) } }
+  play(&c, &p, 0, 7)
+  // What lies in the frame is gone with it.
+  return memory[0..frame_at] else memory
+}
+
+// Reads the code that [source] has behind [front].
+positional fn show(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, source: [u8], from: &Arenas.Arena) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
+  if not Pir.show(of = &m, function = m.functions.get(1) else Pir.Function(), to = &body) { return false }
+  c.read(&body)
+  return true
+}
+
+// ---- Drawing
+
+// Values and addresses are known by their numbers: `%v7` and `%p3`.
+struct Drawn {
+  room: Supplies.Supply
+  text: Lists.List(u8)
+  seed: u64
+  nth: u64
+  names: u32
+  left: u32                 // How many more steps there may be.
+  loops: u32
+  is_plain: bool            // Whether some reads and writes are not loose.
+  values: Lists.List(u32)   // What can be read here.
+  places: Lists.List(u32)
+  reads: Lists.List(Read)
+}
+
+// The value that was read [at] so many bytes behind the address [place].
+struct Read { value: u32 place: u32 at: u32 in 0..=12 }
+
+positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below {
+  wrap(d.nth += 1)
+  return wrap(u32(Chance.splitmix64(seed = d.seed, index = d.nth) >> 32)) % below
+}
+
+positional fn say(d: &Drawn, text: [u8]) { d.room.push_all(&d.text, text) }
+
+positional fn say_number(d: &Drawn, text: [u8], number: u32) {
+  say(&d, text)
+  d.room.push_number(&d.text, number)
+}
+
+positional fn some_value(d: &Drawn) -> u32 {
+  // The last ones more often.
+  let count = max(d.values.count, 1)
+  let back = if draw(&d, 2) == 0 then draw(&d, min(count, 4)) else draw(&d, count)
+  return d.values.get(i64(count) - 1 - back) else 0
+}
+
+positional fn some_place(d: &Drawn) -> u32 { return d.places.get(draw(&d, max(d.places.count, 1))) else 0 }
+
+positional fn fresh(d: &Drawn) -> u32 {
+  wrap(d.names += 1)
+  return d.names
+}
+
+positional fn how(d: &Drawn) -> [u8] { return if d.is_plain and draw(&d, 4) == 0 then "" else "loose " }
+
+// A condition, as the value `%t` with the number that it gives.
+positional fn condition(d: &Drawn) -> u32 {
+  let made = fresh(&d)
+  say_number(&d, "  %t", made)
+  say_number(&d, " = lt %v", some_value(&d))
+  say_number(&d, ", %v", some_value(&d))
+  say(&d, "\n")
+  return made
+}
+
+positional fn write(d: &Drawn, value: u32, place: u32, at: u32) {
+  say(&d, "  store ")
+  say(&d, how(&d))
+  say_number(&d, "%v", value)
+  say_number(&d, ", %p", place)
+  say_number(&d, " + ", at)
+  say(&d, "\n")
+}
+
+positional fn read(d: &Drawn, place: u32, at: u32 in 0..=12) -> u32 {
+  let one = Read(value = fresh(&d), place = place, at = at)
+  say_number(&d, "  %v", one.value)
+  say(&d, " = load ")
+  say(&d, how(&d))
+  say_number(&d, "u32, %p", one.place)
+  say_number(&d, " + ", one.at)
+  say(&d, "\n")
+  d.room.push(&d.values, one.value)
+  d.room.push(&d.reads, one)
+  return one.value
+}
+
+positional fn sum(d: &Drawn, value: u32) -> u32 {
+  let made = fresh(&d)
+  say_number(&d, "  %v", made)
+  say_number(&d, " = add.wrap %v", value)
+  say_number(&d, ", %v", some_value(&d))
+  say(&d, "\n")
+  d.room.push(&d.values, made)
+  return made
+}
+
+// A member that changes on one way, and is written on both.
+positional fn choice(d: &Drawn) {
+  let place = some_place(&d)
+  let at = 4 * draw(&d, 4)
+  let value = read(&d, place, at)
+  let test = condition(&d)
+  let made = fresh(&d)
+  let other = some_value(&d)
+  let turned = draw(&d, 2) == 0
+  say_number(&d, "  %v", made)
+  say_number(&d, " = if %t", test)
+  say_number(&d, " -> (u32) {\n    yield %v", if turned then value else other)
+  say_number(&d, "\n  } else {\n    yield %v", if turned then other else value)
+  say(&d, "\n  }\n")
+  if draw(&d, 2) == 0 { write(&d, some_value(&d), some_place(&d), at) }
+  if draw(&d, 4) == 0 { let _ = read(&d, some_place(&d), at) }
+  let lanes = if draw(&d, 4) == 0 then read_lanes(&d) else 0
+  write(&d, made, place, at)
+  if lanes != 0 { write_lanes(&d, lanes) }
+}
+
+// Makes the mask of some of 16 words, `%k` with the number that it gives.
+positional fn some_mask(d: &Drawn) -> u32 {
+  let made = fresh(&d)
+  say_number(&d, "  %c", made)
+  say_number(&d, " = const u32 ", 1 + draw(&d, 5))
+  say_number(&d, "\n  %k", made)
+  say_number(&d, " = lanes.first boolx16, %c", made)
+  say(&d, "\n")
+  return made
+}
+
+// Reads some of the 16 words behind an address: `%x` with the number that it gives.
+positional fn read_lanes(d: &Drawn) -> u32 {
+  let mask = some_mask(&d)
+  let made = fresh(&d)
+  say_number(&d, "  %x", made)
+  say_number(&d, " = load.lanes u32x16, %p", some_place(&d))
+  say_number(&d, " + 0, %k", mask)
+  say(&d, "\n")
+  return made
+}
+
+positional fn write_lanes(d: &Drawn, value: u32) {
+  let mask = some_mask(&d)
+  say_number(&d, "  store.lanes %x", value)
+  say_number(&d, ", %p", some_place(&d))
+  say_number(&d, " + 0, %k", mask)
+  say(&d, "\n")
+}
+
+positional fn region(d: &Drawn, deep: u32 in 0..=4) depth 5 bound 4096 {
+  let values = d.values.count
+  let places = d.places.count
+  let reads = d.reads.count
+  for _ in 0..2 + draw(&d, 8) {
+    if d.left == 0 { break }
+    d.left -= 1
+    let kind = draw(&d, 20)
+    if kind < 6 {
+      let _ = read(&d, some_place(&d), 4 * draw(&d, 4))
+    } else if kind == 6 {
+      choice(&d)
+    } else if kind == 7 {
+      // It counts there.
+      let place = some_place(&d)
+      let at = 4 * draw(&d, 4)
+      let value = read(&d, place, at)
+      write(&d, sum(&d, value), place, at)
+    } else if kind == 8 {
+      write(&d, some_value(&d), some_place(&d), 4 * draw(&d, 4))
+    } else if kind < 13 {
+      // What was read goes back.
+      let one = d.reads.get(draw(&d, max(d.reads.count, 1))) else { continue }
+      write(&d, one.value, one.place, one.at)
+    } else if kind == 13 {
+      let _ = sum(&d, some_value(&d))
+    } else if kind == 14 {
+      // Two bytes in the middle of a word.
+      let made = fresh(&d)
+      say_number(&d, "  %h", made)
+      say_number(&d, " = const u16 ", draw(&d, 65536))
+      say_number(&d, "\n  store loose %h", made)
+      let one = d.reads.get(draw(&d, max(d.reads.count, 1))) else Read(value = 0, place = 0, at = 0)
+      say_number(&d, ", %p", one.place)
+      say_number(&d, " + ", one.at + 2 * draw(&d, 2))
+      say(&d, "\n")
+    } else if kind == 15 {
+      let made = fresh(&d)
+      say_number(&d, "  %i", made)
+      say_number(&d, " = and %v", some_value(&d))
+      say_number(&d, ", %three\n  %p", made)
+      say_number(&d, " = index %p", draw(&d, 3))
+      say_number(&d, ", %i", made)
+      say(&d, ", 4\n")
+      d.room.push(&d.places, made)
+    } else if kind == 16 and draw(&d, 2) == 0 {
+      write_lanes(&d, read_lanes(&d))
+    } else if kind == 16 {
+      say_number(&d, "  call @touch(%p", some_place(&d))
+      say(&d, ")\n")
+    } else if kind >= 17 and deep > 0 {
+      if kind >= 18 and d.loops < 2 {
+        d.loops += 1
+        let made = fresh(&d)
+        let carried = fresh(&d)
+        say_number(&d, "  %v", made)
+        say_number(&d, " = loop bound ", 1 + draw(&d, 4))
+        say_number(&d, " carry(%v", carried)
+        say_number(&d, ": u32 = %v", some_value(&d))
+        say(&d, ") -> (u32) {\n")
+        d.room.push(&d.values, carried)
+        region(&d, deep - 1)
+        let ends = draw(&d, 2) == 0
+        let test = if ends then condition(&d) else 0
+        say_number(&d, "  next %v", some_value(&d))
+        if ends { say_number(&d, " while %t", test) }
+        say(&d, "\n  }\n")
+        d.values.truncate(sat(d.values.count - 1))
+        d.room.push(&d.values, made)
+        d.loops = sat(d.loops - 1)
+        continue
+      }
+      let test = condition(&d)
+      let gives = draw(&d, 2) == 0
+      let made = fresh(&d)
+      if gives { say_number(&d, "  %v", made) }
+      say_number(&d, if gives then " = if %t" else "  if %t", test)
+      say(&d, if gives then " -> (u32) {\n" else " {\n")
+      region(&d, deep - 1)
+      if gives { say_number(&d, "  yield %v", some_value(&d)) } else { say(&d, "  yield") }
+      if gives or draw(&d, 2) == 0 {
+        say(&d, "\n  } else {\n")
+        region(&d, deep - 1)
+        if gives { say_number(&d, "  yield %v", some_value(&d)) } else { say(&d, "  yield") }
+      }
+      say(&d, "\n  }\n")
+      if gives { d.room.push(&d.values, made) }
+    }
+  }
+  if deep == 4 { return }
+  d.values.truncate(values)
+  d.places.truncate(places)
+  d.reads.truncate(reads)
+}
+
+// Draws the code that [seed] says into [d].
+positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
+  d.room.open(&from.source)
+  d.seed = seed
+  d.names = 9
+  d.left = 60
+  say(&d, front)
+  say(&d, "  %three = const u32 3\n  %p2 = stack 64\n")
+  for k in 0..2 { d.room.push(&d.values, k) }
+  // The buffer of the frame counts twice.
+  for k in stack([0u32, 1, 2, 2]) { d.room.push(&d.places, k) }
+  region(&d, 4)
+  // Whoever has the same memory in the end and the same values did the same.
+  for k in 0..min(d.values.count, 48) {
+    say_number(&d, "  store loose %v", d.values.get(k) else 0)
+    say_number(&d, ", %to + ", 4 * k)
+    say(&d, "\n")
+  }
+  for k in 0..4u32 {
+    say_number(&d, "  %w", k)
+    say_number(&d, " = load loose u32, %p2 + ", 4 * k)
+    say_number(&d, "\n  store loose %w", k)
+    say_number(&d, ", %to + ", 200 + 4 * k)
+    say(&d, "\n")
+  }
+  say(&d, "  return\n}\n")
+}
+
+// Whether the code that [seed] says leaves the same memory behind the pass, wherever the second address leads.
+positional fn is_right(seed: u64, ordered: bool, x: u32, y: u32) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let d = stack(Drawn)
+  d.is_plain = ordered
+  make(&d, seed, &arena)
+  let m = stack(Pir.Module)
+  let body = stack(Pir.Body)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 20]))
+  c.room.open(&c.arena.source)
+  if not show(&c, &m, &body, d.text.used(), &arena) { return false }
+  let before = stack([[u8]; 3])
+  for k in 0..3 { before[k] = played(&c, seconds[k], x, y) }
+  let _ = Contents.run(&c, body.params, ordered)
+  for k in 0..3 { if played(&c, seconds[k], x, y) != before[k] { return false } }
+  return not c.is_short() and not d.room.short
+}
+
+property(seed: u64, ordered: bool, x: u32 in 0..4, y: u32) {
+  for k in 0..16u32 { is_right(Chance.splitmix64(seed = seed, index = k), ordered, x, y) }
+}
+
+// ---- Shapes
+
+// What the pass leaves of the reads and writes of the function with the steps [steps]: for each `r` or `w`, or `R` or `W`
+// through a mask, the bytes behind the address, and `{` and `}` around those of a region.
+positional fn left_of(steps: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let body = stack(Pir.Body)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 17]))
+  c.room.open(&c.arena.source)
+  if not show(&c, &m, &body, room.joined([front, steps, "  return\n}\n"]), &from) { return "" }
+  let _ = Contents.run(&c, body.params, ordered)
+  let said = stack(Lists.List(u8))
+  var walk = c.walk(0)
+  while walk.at != nowhere bound nowhere {
+    let step = c.step(walk.at)
+    if step.region != 0 {
+      room.push(&said, if walk.done then '}' else '{')
+    } else if step.op.within(.load, .store_lanes) {
+      let letter: u8 = match step.op { load { 'r' } load_lanes { 'R' } store { 'w' } else { 'W' } }
+      room.push(&said, letter)
+      room.push_number(&said, u32(clamp(step.number, 0, 1000)))
+    }
+    walk = c.next(walk)
+  }
+  return said.used()
+}
+
+const pushed: [u8] = """
+  %m = load loose u64, %p0 + 0
+  %n = load loose u32, %p0 + 8
+  %one = const u32 1
+  %more = add.wrap %n, %one
+  store loose %m, %p0 + 0
+  store loose %more, %p0 + 8
+"""
+
+const written_between: [u8] = """
+  %m = load loose u32, %p0 + 0
+  store loose %v0, %p1 + 0
+  store loose %m, %p0 + 0
+"""
+
+const written_beside: [u8] = """
+  %m = load loose u32, %p0 + 0
+  store loose %v0, %p0 + 4
+  store loose %m, %p0 + 0
+"""
+
+const called_between: [u8] = """
+  %m = load loose u32, %p0 + 0
+  call @touch(%p1)
+  store loose %m, %p0 + 0
+"""
+
+const called_beside: [u8] = """
+  %own = stack 16
+  store loose %v0, %own + 0
+  call @touch(%p1)
+  %m = load loose u32, %own + 0
+  %n = add.wrap %m, %v1
+  store loose %n, %p0 + 0
+"""
+
+const from_another: [u8] = """
+  %m = load loose u32, %p1 + 0
+  store loose %m, %p0 + 0
+"""
+
+const one_way: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %t = lt %v0, %v1
+  %n = if %t -> (u32) {
+    yield %v0
+  } else {
+    yield %m
+  }
+  store loose %n, %p0 + 0
+"""
+
+// The other address, which is written on one way, may be the same.
+const both_put_back: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %o = load loose u32, %p1 + 0
+  %t = lt %v0, %v1
+  %n = if %t -> (u32) {
+    yield %v0
+  } else {
+    yield %o
+  }
+  store loose %n, %p1 + 0
+  store loose %m, %p0 + 0
+"""
+
+const changed_one_way: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %t = lt %v0, %v1
+  if %t {
+    store loose %v0, %p0 + 0
+    yield
+  }
+  store loose %m, %p0 + 0
+"""
+
+const in_turns: [u8] = """
+  %one = const u32 1
+  %all = loop bound 9 carry(%sum: u32 = %v0) -> (u32) {
+    %m = load loose u64, %p0 + 0
+    %n = load loose u32, %p0 + 8
+    %k = add.wrap %n, %one
+    store loose %m, %p0 + 0
+    store loose %k, %p0 + 8
+    %next = add.wrap %sum, %n
+    next %next
+  }
+"""
+
+const in_turns_between: [u8] = """
+  loop bound 9 {
+    %m = load loose u32, %p0 + 0
+    store loose %m, %p1 + 4
+    next
+  }
+"""
+
+// The function is told of 64 bytes there, and not of these.
+const behind_a_fault: [u8] = """
+  %all = loop bound 9 carry(%sum: u32 = %v0) -> (u32) {
+    %t = lt %sum, %v1
+    if %t {
+      fault %p0
+      yield
+    }
+    %m = load loose u32, %p0 + 60
+    %n = load loose u32, %p0 + 64
+    %next = add.wrap %m, %n
+    next %next
+  }
+"""
+
+const written_before_the_end: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %t = lt %v0, %v1
+  %n = if %t -> (u32) {
+    yield %v0
+  } else {
+    yield %m
+  }
+  store loose %v1, %p1 + 0
+  store loose %n, %p0 + 0
+"""
+
+const written_in_part: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %h = const u16 7
+  store loose %h, %p0 + 2
+  store loose %m, %p0 + 0
+"""
+
+// The mask leaves the second word as it was, and the first of the other address, which may be the same.
+const written_through_a_mask: [u8] = """
+  store loose %v0, %p0 + 0
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %x = load.lanes u32x16, %p1 + 0, %k
+  store.lanes %x, %p0 + 0, %k
+  %m = load loose u32, %p0 + 0
+  %n = add.wrap %m, %v1
+  store loose %n, %to + 0
+"""
+
+const read_through_a_mask: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %x = load.lanes u32x16, %p1 + 0, %k
+  %n = load loose u32, %p0 + 0
+  %a = add.wrap %m, %n
+  store loose %a, %to + 0
+  store.lanes %x, %to + 64, %k
+"""
+
+// A buffer that a write through a mask has the address of is still the function's own.
+const own_through_a_mask: [u8] = """
+  %own = stack 128
+  store loose %v0, %own + 0
+  store loose %v0, %own + 64
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %x = load.lanes u32x16, %p1 + 0, %k
+  store.lanes %x, %own + 0, %k
+  call @touch(%p1)
+  %m = load loose u32, %own + 0
+  %n = load loose u32, %own + 64
+  %a = add.wrap %m, %n
+  store loose %a, %to + 0
+"""
+
+// What the mask reads may be the place, before that is written.
+const read_before_the_end: [u8] = """
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %m = load loose u32, %p0 + 0
+  %t = lt %v0, %v1
+  %n = if %t -> (u32) {
+    yield %v0
+  } else {
+    yield %m
+  }
+  %x = load.lanes u32x16, %p1 + 0, %k
+  store loose %n, %p0 + 0
+  store.lanes %x, %to + 64, %k
+"""
+
+const masked_in_turns: [u8] = """
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %all = loop bound 9 carry(%sum: u32 = %v0) -> (u32) {
+    %m = load loose u32, %p0 + 0
+    %n = load loose u32, %p0 + 60
+    %o = load loose u32, %p0 + 64
+    %x = load.lanes u32x16, %p0 + 0, %k
+    store.lanes %x, %p0 + 0, %k
+    %a = add.wrap %m, %n
+    %b = add.wrap %a, %o
+    %next = add.wrap %sum, %b
+    next %next
+  }
+  store loose %all, %to + 0
+"""
+
+const flagged: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %f = load u32, %p1 + 0
+  store loose %m, %p0 + 0
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  // Only the count is written.
+  left_of(pushed, true, &arena) == "r8w8"
+  // The other address may be the same one, the next member is not.
+  left_of(written_between, false, &arena) == "r0w0w0"
+  left_of(written_beside, false, &arena) == "w4"
+  // A call may write what it can reach, and no buffer that nothing told it of.
+  left_of(called_between, false, &arena) == "r0w0"
+  left_of(called_beside, false, &arena) == "w0w0"
+  left_of(from_another, false, &arena) == "r0w0"
+  // The write goes into the side that changes something, and stays where a side wrote something else.
+  left_of(one_way, false, &arena) == "{w0}"
+  left_of(both_put_back, false, &arena) == "r0{w0}w0"
+  left_of(changed_one_way, false, &arena) == "r0{w0}w0"
+  // No turn reads what the one before it left.
+  left_of(in_turns, true, &arena) == "r8{w8}"
+  left_of(in_turns_between, false, &arena) == "{r0w4}"
+  // Before the loop only what is there for sure is read.
+  left_of(behind_a_fault, false, &arena) == "r60{{}r64}"
+  left_of(written_before_the_end, false, &arena) == "r0{}w0w0"
+  left_of(written_in_part, false, &arena) == "r0w2w0"
+  // A write through a mask ends what is known of its lanes. A read through one ends nothing, but in code of a node.
+  left_of(written_through_a_mask, false, &arena) == "w0R0W0r0w0"
+  left_of(read_through_a_mask, false, &arena) == "r0R0w0W64"
+  left_of(read_through_a_mask, true, &arena) == "r0R0r0w0W64"
+  left_of(own_through_a_mask, false, &arena) == "w0w64R0W0r0w0"
+  left_of(read_before_the_end, false, &arena) == "r0{}R0w0W64"
+  left_of(masked_in_turns, false, &arena) == "r64{r0r60R0W0}w0"
+  // Behind a word of another thread everything can be new.
+  left_of(flagged, true, &arena) == "r0r0w0"
+  left_of(flagged, false, &arena) == ""
+}

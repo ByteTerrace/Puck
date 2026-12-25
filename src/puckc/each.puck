@@ -81,7 +81,9 @@ positional fn pass_told(p: &Pens.Pen, it: Tried.Told) -> Tried.Told {
     cut_inputs = p.long(it.cut_inputs),
     no_sha = p.word(it.no_sha),
     coded = p.word(it.coded),
+    low = p.flag(it.low),
     upper = p.flag(it.upper),
+    web = p.flag(it.web),
   )
 }
 

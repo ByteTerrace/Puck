@@ -57,6 +57,7 @@ import TellEffects
 import TellResults
 import TellScripts
 import TellMath
+import Picks
 import Places
 import Reals
 import Shading
@@ -2054,7 +2055,9 @@ positional fn asked_once(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
   let asked = asked_once(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
-  if asked.gives == .number and c.function == nowhere {
+  if c.function == nowhere {
+    // A constant has no enclosing region for the two ways, as in [both].
+    if asked.gives != .number { return never(&c, .worked_out_constants, node) }
     return way(&c, c.part(node, if asked.range.low != Edges.End() then 1 else 2), want.type, want, cut)
   }
   let ask = Operators.held(&c, asked)
@@ -2666,9 +2669,18 @@ positional fn type_of_ways(c: &Checking.Checking, node: u32) -> Checking.Said {
 // What the choice [node] gives with more of an expression around it, such as an operator or a conversion. Of that only
 // the low bits count in the type [cut] if that is one.
 //
-// Where [want] is exact its numbers are so too, and only the whole has to fit. If an `else` is around that, whatever else
+// Where [asked] is exact its numbers are so too, and only the whole has to fit. If an `else` is around that, whatever else
 // fails in a way leads there: then each way gives a value that may be none, as right in front of the `else`.
-positional fn choosing(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
+positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
+  var want = asked
+  if asked.type == 0 and asked.kind == .none and not asked.exact and cut == .none and mixes(&c, node) {
+    // A number without a type goes with the widest of the others, whatever stands beside it. None is lost on the way.
+    let to = type_of_ways(&c, node)
+    if to.kind.is_integer() {
+      want.type = to.type
+      want.kind = to.kind
+    }
+  }
   let may_fail = c.fails and c.function != nowhere and not c.in_constant() and c.lane == 0
   if not may_fail { return worked_out(&c, node, want, cut) }
   let mark = Looks.mark(&c)
@@ -2683,11 +2695,22 @@ positional fn choosing(c: &Checking.Checking, node: u32, want: Checking.Want, cu
   Looks.undo(&c, mark)
   c.cuts = cuts
   c.steady.truncate(steady)
-  let own = if want.exact then exact_look(&c, node, want) else Checking.Found(kind = cut)
+  var own = if want.exact then exact_look(&c, node, want) else Checking.Found(kind = cut)
+  if want.exact and own.kind == .none and not want.is_wide {
+    // An `else` has room for more than the operators around do ([Elses.within]).
+    var wide = want
+    wide.is_wide = true
+    own = exact_look(&c, node, wide)
+    if own.kind != .none { want = wide }
+  }
   let to = if own.kind != .none then Records.said(&c, c.plain(own.kind)) else type_of_ways(&c, node)
-  // What cannot be missing, or is too long for any type, has its message from where it is worked out.
-  let is_long = own.said != .none and own.kind == .none
-  if is_long or not Optionals.is_one(&c, covered_type(&c, to).type) { return worked_out(&c, node, want, cut) }
+  // Numbers that no type holds have none in which a way could say that its own is missing: in that of the operands a number
+  // would be missing that the whole goes on with.
+  if want.exact and own.kind == .none and (own.said != .none or to.kind.is_integer()) {
+    return too_long(&c, node, want)
+  }
+  // What cannot be missing has its message from where it is worked out.
+  if not Optionals.is_one(&c, covered_type(&c, to).type) { return worked_out(&c, node, want, cut) }
   let kind = if to.kind != .none then to.kind else c.row(to.type).is.kind
   if kind == .fixed64 or kind == .unit64 {
     let all = formulas_of(&c, node, kind, want)
@@ -2698,6 +2721,15 @@ positional fn choosing(c: &Checking.Checking, node: u32, want: Checking.Want, cu
   }
   let nothing = stack(Checking.Counted())
   return like_operands(&c, if_there(&c, from_ways(&c, node, to, want, cut, &nothing)), own)
+}
+
+// Stops the checker at what is too long for any type in the choice [node], which [want] asks exactly.
+positional fn too_long(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  let outer = Elses.hush(&c)
+  let found = worked_out(&c, node, want, .none)
+  Elses.speak(&c, outer)
+  if c.goes_on() { c.stop(.more_than_256_bits, node) }
+  return found
 }
 
 // What the formulas of [kind] are that the ways of the choice [node] give, of which no code is kept.
@@ -2738,6 +2770,28 @@ positional fn exact_choice(
   let own = stack(all)
   let made = if_there(&c, from_ways(&c, node, Records.said(&c, c.plain(into)), want, .none, &own))
   return Fixed.of_count(&c, made, all.all.step, all.kind, node)
+}
+
+// Whether some way of the choice [node] ends in a number without a type and some other way does not. It is not asked where
+// only the type is looked for, as [type_of_ways] does.
+positional fn mixes(c: &Checking.Checking, node: u32) -> bool {
+  if c.weighs or c.lane != 0 or is_untyped(&c, node) { return false }
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let given = behind_question(&c, at)
+    if given == at and not is_choice(&c, at) {
+      if c.kind(at) != .Group and c.kind(at) != .Value {
+        if is_untyped(&c, at) { return true }
+        at = c.tree.node(at).next
+        continue
+      }
+      at = wrap(at + 1)
+    } else {
+      at = if given == at then wrap(at + 1) else given
+    }
+  }
+  return false
 }
 
 positional fn worked_out(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
@@ -3138,6 +3192,28 @@ positional fn choice_of(
   return made
 }
 
+// The way [a] of the choice [node] beside [other]. A number without a type, or a choice between such numbers, goes with
+// that, or with the type that [want] says if that is wider. So `if w == 0 then a else if w == 1 then 1 else 2` has the
+// type of `a`, as the `match` does.
+positional fn with_the_other(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  other: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  if not other.kind.is_integer() or not c.goes_on() or not Numbers.is_choice_of_bare(&c, a) { return a }
+  if Numbers.is_choice_of_bare(&c, other) or (not a.kind.is_integer() and a.gives != .whole) { return a }
+  let is_wider = want.kind.is_integer() and Bounds.full(other.kind).within(Bounds.full(want.kind))
+  let kind = if is_wider then want.kind else other.kind
+  // Where only the type is looked for, whether it fits is asked later.
+  if c.weighs { return c.number(kind, 0, c.draft.here()) }
+  if a.gives == .whole { return Numbers.settled(&c, a, kind, node) }
+  if c.range(a).within(Bounds.full(kind)) { return Operators.turn(&c, a, kind) }
+  TellTypes.too_large(&c, node, kind)
+  return a
+}
+
 positional fn choice_between(
   c: &Checking.Checking,
   ask: Checking.Found,
@@ -3152,6 +3228,11 @@ positional fn choice_between(
   var a = one
   var b = two
   if not c.goes_on() { return Checking.Found() }
+  if not want.exact {
+    a = with_the_other(&c, a, two, want, node)
+    b = with_the_other(&c, b, one, want, node)
+    if not c.goes_on() { return Checking.Found() }
+  }
   if Numbers.is_bare(a) and Numbers.is_bare(b) {
     let decimal = a.gives == .fraction or b.gives == .fraction
     let has_floats = Shading.stage(&c) != .none
@@ -4235,6 +4316,8 @@ positional fn native(
       let a = fitted(&c, first, word)
       return Wordwise.carryless(&c, a, fitted(&c, argument(&c, node, 1), word))
     }
+    look_up { return looked_up(&c, first, argument(&c, node, 1), node) }
+    pack { return packed_into(&c, first, argument(&c, node, 1), argument(&c, node, 2), node) }
     carry {
       let word = Records.said(&c, c.plain(.u64))
       let a = fitted(&c, first, word)
@@ -4343,6 +4426,53 @@ positional fn stored(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   return Checking.Found()
 }
 
+// `look_up(table, k)`: the byte of a table of 16 that a number names, which is proved to be one of them.
+positional fn looked_up(c: &Checking.Checking, of: u32, by: u32, node: u32) -> Checking.Found {
+  let table = table(&c, of)
+  let is_flat = table != 0 and Tables.row_of(&c, table) == 0
+  let all = if table == 0 then seen(&c, of) else if is_flat then Tables.rows(&c, table) else Places.Seen()
+  if not c.goes_on() { return Checking.Found() }
+  let is = c.row(all.of).is
+  let count = many_of(&c, all.length)
+  if is.form != .plain or is.kind != .u8 or is.lanes != 1 or count != 16 { return TellCalls.table_of_16(&c, of) }
+  // Whatever is outside is refused here, so an `else` around it has nothing to do.
+  let nth = subscript(&c, by, 16, 0)
+  if not c.goes_on() { return Checking.Found() }
+  if not c.range(nth).within(Bounds.between(0, 15)) { return TellCalls.nibble(&c, by) }
+  if table != 0 { return Tables.element(&c, table, nth, Tables.whole(&c, table)) }
+  let from = c.draft.here()
+  return Places.read(&c, stepped(&c, all, Operators.turn(&c, nth, .u64), by), from)
+}
+
+// How many elements a view of the length [of] has, or 0 where that is not one number.
+positional fn many_of(c: &Checking.Checking, of: Checking.Found) -> i256 {
+  let range = c.proved(of)
+  return if range.low == range.high then range.low.near() else 0
+}
+
+// `pack(to, from, chosen)`: how many elements went from the one block to the other.
+positional fn packed_into(c: &Checking.Checking, to: u32, from: u32, chosen: u32, node: u32) -> Checking.Found {
+  let into = seen(&c, to)
+  let source = seen(&c, from)
+  if not c.goes_on() { return Checking.Found() }
+  let is = c.row(source.of).is
+  let count = many_of(&c, source.length)
+  let kind = Picks.kind_for(count)
+  let fits = is.form == .plain and is.kind.is_integer() and is.kind.bytes() <= 8 and is.lanes == 1 and is.low == 0
+  if kind == .none or not fits or many_of(&c, into.length) != count {
+    return TellCalls.blocks_of_one_size(&c, node)
+  }
+  if into.of != source.of { return TellCalls.blocks_of_one_size(&c, node) }
+  if not into.at.writes {
+    TellNames.pack_needs_writable(&c, node)
+    return Checking.Found()
+  }
+  let bits = fitted(&c, chosen, Records.said(&c, c.plain(kind)))
+  if not c.goes_on() { return bits }
+  c.outside("`pack`")
+  return Picks.pack(&c, into.at, source.at, Operators.turn(&c, bits, .u64), clamp(count, 0, 64), is.kind.bytes())
+}
+
 // What a place for an address takes.
 positional fn an_address(c: &Checking.Checking) -> Checking.Said {
   return Checking.Said(type = c.plain(.ptr), kind = .ptr, limits = Bounds.any)
@@ -4401,7 +4531,8 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   }
   if value == nowhere and q.way == .all { return never(&c, .block_of_one_value, block) }
   let is_first = q.way == .first or q.way == .position
-  if is_first and picks == nowhere {
+  if q.way == .positions and value != nowhere { return TellCalls.positions_block(&c, block) }
+  if (is_first or q.way == .positions) and picks == nowhere {
     return TellCalls.first_without_where(
       &c,
       if value == nowhere then q.node else block,
@@ -4414,6 +4545,8 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   q.from = c.draft.here()
   spans(&c, &q, last)
   if not c.goes_on() { return Checking.Found() }
+  let bits = if q.is_indexed and q.people.at.type == 0 then Picks.kind_for(q.turns) else .none
+  if q.way == .positions and bits == .none { return TellCalls.positions_count(&c, q.node) }
   if Places.may_write(&c, q.node) { Insides.forget_in(&c, q.node) }
   Peopled.end_in(&c, q.node)
   c.learned.outer = c.draft.code.values.count
@@ -4433,10 +4566,12 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   }
   let is_bool = q.way == .any or q.way == .all
   if q.way == .count or is_bool { Queries.begin(&c, &q, if is_bool then .bool else .u32) }
+  // A processor gathers the bits in a word.
+  if q.way == .positions { Queries.begin(&c, &q, if bits == .u64 then .u64 else .u32) }
   var one = Checking.Found()
   if value != nowhere {
     one = if is_bool then behind(&c, q.into, value, q.way == .all) else settling(&c, value)
-  } else if q.way != .count and q.way != .any {
+  } else if q.way != .count and q.way != .any and q.way != .positions {
     one = q.one
   }
   if not c.goes_on() { return Checking.Found() }
@@ -4447,7 +4582,8 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
     Queries.begin(&c, &q, one.kind)
   }
   let each = c.range(one)
-  return Queries.close(&c, &q, Queries.add(&c, &q, one), each)
+  let found = Queries.close(&c, &q, Queries.add(&c, &q, one), each)
+  return if q.way == .positions and c.goes_on() then Operators.turn(&c, found, bits) else found
 }
 
 // What a `first` comes to in the turn that it picks: what [node] gives, or what the loop goes over without that. It goes
@@ -4560,9 +4696,12 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   }
   let from = c.draft.here()
   let table = flat_table(&c, over)
-  let all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)
+  var all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)
   reads_each(&c, q.node, over)
   if not c.goes_on() { return }
+  // A part such as `text[at..][0..32]` has as many wherever it lies.
+  let many = many_of(&c, all.length)
+  if all.length.gives == .value and many > 0 { all.length = c.number(.u64, many, c.draft.here()) }
   let trips = c.range(all.length).high.near()
   if trips > Queries.most_turns or c.row(all.of).traits & .in_place != .none {
     c.stop(.loops_over_what_stays_in_memory, q.node)
@@ -7281,7 +7420,10 @@ positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> 
   let named = kind_in(&c, node)
   // Two numbers without a type are of one before they are chosen from.
   let has_type = is_choice(&c, ungrouped(&c, node)) and named != .i32
-  let want = if has_type then Checking.Want(type = c.plain(named), kind = named, several = true)
+  // If a way has a type of its own that counts, and not one that something in it is asked of, as `length(v)`.
+  let own = if has_type then type_of_ways(&c, node).kind else .none
+  let first = if own.is_integer() then own else named
+  let want = if has_type then Checking.Want(type = c.plain(first), kind = first, several = true)
       else Checking.Want(several = true, is_base = binding)
   let found = expression(&c, node, want)
   if found.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, found, .float32, node) }

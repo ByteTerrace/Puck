@@ -1,6 +1,7 @@
 # ABI
 
-Windows and Linux share the [Puck ABI](../src/compiler/conventions.puck) for each instruction set.
+Windows and Linux share the [Puck ABI](../src/compiler/conventions.puck) for each instruction set. A page of the web has
+another one for calls ([modules](web.md#4-modules)), and the same entry points, blocks and HostTable.
 
 ## 1. The Puck ABI
 
@@ -155,7 +156,7 @@ A mismatch [prevents linking](image.md#6-what-the-stub-refuses) (`PKM23`).
 off        field
 0          32   hash: SHA-256(tag("puck.host.v1") ‖ entries)
 32         u32  version = 1
-36         u32  platform: 1 Windows, 2 Linux
+36         u32  platform: 1 Windows, 2 Linux, 3 a page of the web
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'

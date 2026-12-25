@@ -1,6 +1,6 @@
 # PIR
 
-[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64 and SPIR-V.
+[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64, [WebAssembly](../src/compiler/wasm.puck), SPIR-V and [WGSL](../src/compiler/wgsl.puck).
 [Steps](../src/compiler/steps.puck) defines the spelling, operands and result
 of each instruction in [Pir](../src/compiler/pir.puck). [PirText](../src/compiler/pir_text.puck)
 and the [verifier](../src/compiler/verifier.puck) share that table.
@@ -69,10 +69,17 @@ to the effect limits in §4.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
-  byte into `u32`. `lanes.least` returns the smallest lane.
+  byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane.
+- `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
+  proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
+- `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the
+  lanes say nothing. `bytes.pack %word, %bits` does so with the bytes of a `u64` by the low eight bits.
+  [`Packs`](../src/compiler/packs.puck) makes four of these of the former on ISA 1.
 - `lanes.gt` reads unsigned lanes as two's complement and gives all ones where the first is greater.
   `lanes.pairs` takes vectors of 32 or 64 bytes of `i16`, `i32` or `u32`, multiplies by lane with
   the sign of the type and adds neighbouring products, modulo twice the width: `u32` lanes for 16 bits and `u64` for 32.
+  Of `u8` it gives `u16` lanes. There the second vector has to be proved at most 127 and each sum at most 32767 (`PIR13`),
+  since processors read the second with a sign and hold the sum to the ends of a signed lane.
 - `disjoint` tests byte ranges given as two address and `u64` size pairs.
 - For `shade` in `gpu` code, `sqrt sin cos exp fract` take one operand,
   `atan2 pow` take two and `smoothstep` takes three. Operands and result share one
@@ -141,7 +148,8 @@ order of `clamp` bounds (`FIX04` or `FIX06`).
 `atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
 `load loose` and `store loose` read and write the members of a struct that is read or written whole. No other thread
-has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them.
+has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them,
+and [`Contents`](../src/compiler/contents.puck) leaves out those that find or leave what is known to be there.
 Signal between threads by a word of its own, never by a member of a struct that is assigned whole.
 `gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
 write both say so, and a write may put zeros there.
@@ -218,7 +226,7 @@ from zero up to but excluding the lane width in bits.
 
 | Vector | `add.sat sub.sat` | `mul.wrap` | `shl.wrap shr` |
 |---|---|---|---|
-| `u8x32` | yes | no | no |
+| `u8x32` | yes | no | yes |
 | `u16x16` | yes | yes | yes |
 | `u32x8` | no | yes | yes |
 | `u64x4` | no | no | yes |

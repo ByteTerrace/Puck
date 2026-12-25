@@ -107,9 +107,9 @@ Bits.reverse                                       3.26                3.26
 Bits.spread2                                       2.86                2.86
 Bits.spread2 by the worlds                         2.86                2.86  512.00 a tick
 Bits.spread3                                       4.34                4.34
-Blueprints.arena_digest                            10511346.2 at 100 each  10511346.2 at 100 each
-Blueprints.pass                                    16536782.4 at 100 each  16536782.4 at 100 each
-Blueprints.pass_frame                              160576.9 at 100 each  160576.9 at 100 each
+Blueprints.arena_digest                            10519508.9 at 100 each  10519508.9 at 100 each
+Blueprints.pass                                    15996222.4 at 100 each  15996222.4 at 100 each
+Blueprints.pass_frame                              153833.7 at 100 each  153833.7 at 100 each
 Boots.entries                                      1.77                1.77
 Boots.entries by the worlds                        1.77                1.77  0.01 a tick
 Boots.follow                                       1.77                1.77
@@ -175,9 +175,9 @@ Chance.philox                                      16.1                16.1
 Chance.shuffle for u32                             7.17 + 13.0 each    7.17 + 13.0 each
 Chance.splitmix64                                  4.86                4.86
 Chance.uniform                                     2.51                2.51
-Contacts.gap                                       2746856.9 + 6347.0 a turn  4133861.8
-Contacts.gap by the worlds                         1082.6              4133861.8  0.01 a tick, 1019.6 with `a.0`, `a.1`, `a.2`, `a.3`, `a.4`, `a.5`, `a.6`, `a.8`, `b.0`, `b.1`, `b.2`, `b.3`, `b.4`, `b.5`, `b.6`, `b.8` written in
-Contacts.gap usual                                 9886.9              4138239.8  jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.13 0.00 1.00 0.00 1.00 0.14 0.64 0.99 0.66 0.04 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.04 0.04 0.00 1.00 1.00 0.25 1.00 1.00 1.00 1.00 1.00 1.00 0.35 0.06 1.00 0.00 1.00 0.09 0.00 1.00 1.00 0.28 0.90 0.75 1.00 0.03 0.00 0.00 0.19 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.84 0.27 0.09 0.91 0.83 0.00 1.00 0.04 0.96 0.13 0.63 0.38 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.62 0.62 0.67 0.33 0.31 0.31 0.97 0.69 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.96 0.04 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.75 0.75 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.96 0.96 1.00 1.00, none 0.00, turns 7.4 1.7 4.0 2.7 4.0 0.0 4.0 17.7 22.0 13.0 22.1 4.1 36.6 2.3 2.7 1.5 1.2 57.0 24.0
+Contacts.gap                                       2761005.9 + 6347.0 a turn  4125585.0
+Contacts.gap by the worlds                         1087.7              4125585.0  0.01 a tick, 1010.8 with `a.0`, `a.1`, `a.2`, `a.3`, `a.4`, `a.5`, `a.6`, `a.8`, `b.0`, `b.1`, `b.2`, `b.3`, `b.4`, `b.5`, `b.6`, `b.8` written in
+Contacts.gap usual                                 9871.4              4128645.0  jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.13 0.00 1.00 0.00 1.00 0.14 0.64 0.99 0.66 0.04 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.04 0.04 0.00 1.00 1.00 0.25 1.00 1.00 1.00 1.00 1.00 1.00 0.35 0.06 1.00 0.00 1.00 0.09 0.00 1.00 1.00 0.28 0.90 0.75 1.00 0.03 0.00 0.00 0.19 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.84 0.27 0.09 0.91 0.83 0.00 1.00 0.04 0.96 0.13 0.63 0.38 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.62 0.62 0.67 0.33 0.31 0.31 0.97 0.69 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.96 0.04 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.75 0.75 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.96 0.96 1.00 1.00, none 0.00, turns 7.4 1.7 4.0 2.7 4.0 0.0 4.0 17.7 22.0 13.0 22.1 4.1 36.6 2.3 2.7 1.5 1.2 57.0 24.0
 Cpu.features                                       122.1               122.1
 Cpu.features by the worlds                         2.80                122.1  7.05 a tick
 Cpu.isa_level                                      122.4               122.4
@@ -226,44 +226,44 @@ Graphs.cycles                                      2336512.4 at 100 each  233651
 Graphs.join                                        0.09 + 6.46 each    0.09 + 6.46 each
 Graphs.leads                                       3.60                3.60
 Graphs.order                                       30402.3 at 100 each  30402.3 at 100 each
-Graphs.spread                                      46197.4 at 100 each  46197.4 at 100 each
-Graphs.turn                                        6648.2 at 100 each  6648.2 at 100 each
+Graphs.spread                                      47727.7 at 100 each  47727.7 at 100 each
+Graphs.turn                                        6677.0 at 100 each  6677.0 at 100 each
 Graphs.way                                         7175.9 at 100 each  7175.9 at 100 each
 Grids.cell                                         2.29                2.29
 Grids.complement                                   2.40 + 0.72 each    2.40 + 0.72 each
 Grids.complement_small for u64                     2.57                2.57
-Grids.expand                                       13168.9 at 100 each  13168.9 at 100 each
-Grids.expand_small for u64                         6.47 + 1.07 each    6.47 + 1.07 each
-Grids.flood                                        1280987.4 at 100 each  1280987.4 at 100 each
-Grids.flood usual short                            181.6               1280987.4 at 100 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 0.89 0.50 1.00 1.00 0.18, turns 5.5 4.0 3.0
-Grids.flood usual usual                            417.0               1280987.4 at 100 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.50 1.00 1.00 0.12, turns 8.4 4.0 5.5
-Grids.flood_small for u64                          78.9 + 68.6 each    78.9 + 68.6 each
-Grids.keep_only                                    13896.6 at 100 each  13896.6 at 100 each
+Grids.expand                                       12729.0 at 100 each  12729.0 at 100 each
+Grids.expand_small for u64                         6.70 + 1.07 each    6.70 + 1.07 each
+Grids.flood                                        1357984.4 at 100 each  1357984.4 at 100 each
+Grids.flood usual short                            181.6               1357984.4 at 100 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 0.89 0.50 1.00 1.00 0.18, turns 5.5 4.0 3.0
+Grids.flood usual usual                            417.0               1357984.4 at 100 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.50 1.00 1.00 0.12, turns 8.4 4.0 5.5
+Grids.flood_small for u64                          52.7 + 69.1 each    52.7 + 69.1 each
+Grids.keep_only                                    14388.9 at 100 each  14388.9 at 100 each
 Grids.lay_out                                      332038.6 at 100 each  332038.6 at 100 each
-Grids.lay_out_hexagon                              273332.3 at 100 each  273332.3 at 100 each
-Grids.neighbor                                     112.1               112.1
-Grids.shift                                        251.8 + 78.9 each   251.8 + 78.9 each
-Grids.shift usual short                            19.3                251.8 + 78.9 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.53 1.00 0.81 0.53 1.00, turns 1.0 2.6
-Grids.shift usual usual                            17.9                251.8 + 78.9 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.50 1.00, turns 1.0 5.5
-Grids.shift_small for u64                          6.93 + 1.07 each    6.93 + 1.07 each
+Grids.lay_out_hexagon                              272246.1 at 100 each  272246.1 at 100 each
+Grids.neighbor                                     107.6               107.6
+Grids.shift                                        365.3 + 78.3 each   365.3 + 78.3 each
+Grids.shift usual short                            19.3                365.3 + 78.3 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.53 1.00 0.81 0.53 1.00, turns 1.0 2.6
+Grids.shift usual usual                            17.9                365.3 + 78.3 each  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.50 1.00, turns 1.0 5.5
+Grids.shift_small for u64                          6.71 + 1.07 each    6.71 + 1.07 each
 Grids.single_small for u64                         1.83                1.83
-Grids.trace                                        1040800.4 at 100 each  1040800.4 at 100 each
-Grids.trace usual short                            23.2                1040800.4 at 100 each  jumps 0.00 0.78 0.73 0.73 0.22 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.95 1.00 1.00 0.85 0.15 0.15 0.85 0.85 1.00 1.00 0.00 1.00 1.00 0.24 0.78, turns 4.7 2.8 1.0
-Grids.trace usual usual                            27.5                1040800.4 at 100 each  jumps 0.00 0.88 0.86 0.86 0.13 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 0.94 0.06 0.06 0.94 0.94 1.00 1.00 0.00 1.00 1.00 0.24 0.88, turns 8.0 3.5 1.0
-Grids.trace_small for u64                          37.8 + 70.6 each    37.8 + 70.6 each
-Growable.add for u32                               6591.0 at 100 each  6591.0 at 100 each
-Growable.find_or_put for u32 to u32                6631.0 at 100 each  6631.0 at 100 each
+Grids.trace                                        1002883.8 at 100 each  1002883.8 at 100 each
+Grids.trace usual short                            23.2                1002883.8 at 100 each  jumps 0.00 0.78 0.73 0.73 0.22 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.95 1.00 1.00 0.85 0.15 0.15 0.85 0.85 1.00 1.00 0.00 1.00 1.00 0.24 0.78, turns 4.7 2.8 1.0
+Grids.trace usual usual                            27.5                1002883.8 at 100 each  jumps 0.00 0.88 0.86 0.86 0.13 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 0.94 0.06 0.06 0.94 0.94 1.00 1.00 0.00 1.00 1.00 0.24 0.88, turns 8.0 3.5 1.0
+Grids.trace_small for u64                          205.0 + 69.6 each   205.0 + 69.6 each
+Growable.add for u32                               6630.5 at 100 each  6630.5 at 100 each
+Growable.find_or_put for u32 to u32                6611.6 at 100 each  6611.6 at 100 each
 Growable.free for u32                              2.63                2.63
 Growable.free_map for u32 to u32                   4.40                4.40
 Growable.free_numbers                              2.63                2.63
 Growable.free_ring for u32                         2.63                2.63
 Growable.free_room for u32                         1.83                1.83
 Growable.free_set for u32                          4.40                4.40
-Growable.insert for u32                            12.9 + 0.57 each    12.9 + 0.57 each
-Growable.push for u32                              16.2                16.2
-Growable.push_all for u32                          24.9 + 1.88 each    24.9 + 1.88 each
+Growable.insert for u32                            12.8 + 0.59 each    12.8 + 0.59 each
+Growable.push for u32                              16.1                16.1
+Growable.push_all for u32                          26.1 + 1.84 each    26.1 + 1.84 each
 Growable.push_ring for u32                         27.0 + 1.11 each    27.0 + 1.11 each
-Growable.put for u32 to u32                        6630.6 at 100 each  6630.6 at 100 each
+Growable.put for u32 to u32                        6629.7 at 100 each  6629.7 at 100 each
 Growable.reserve for u32                           11.8                11.8
 Growable.reserve_numbers                           6046.0 at 100 each  6046.0 at 100 each
 Growable.reserve_ring for u32                      22.2 + 1.11 each    22.2 + 1.11 each
@@ -280,27 +280,27 @@ Heaps.open                                         23.7                23.7
 Heaps.resize                                       31591.9 at 100 each  31591.9 at 100 each
 Heaps.take                                         30587.3 at 100 each  30587.3 at 100 each
 Heaps.trim                                         2231884.7 at 100 each  2231884.7 at 100 each
-HostTables.digest                                  4467.9 + 588.0 each  4467.9 + 588.0 each
+HostTables.digest                                  4525.7 + 587.6 each  4525.7 + 587.6 each
 HostTables.type_name                               0.86                0.86
 Identities.family                                  16.3                16.3
 Identities.family by the worlds                    13.3                16.3  0.01 a tick
 Identities.init_checkpoint                         3.43                3.43
 Identities.init_checkpoint by the worlds           3.43                3.43  0.00 a tick
 Identities.init_recording                          3.43                3.43
-Identities.is_checkpoint                           1291.8 + 613.2 each  1291.8 + 613.2 each
+Identities.is_checkpoint                           1303.0 + 614.4 each  1303.0 + 614.4 each
 Identities.is_less                                 15.4                15.4
 Identities.is_recording                            2.80                2.80
-Identities.is_recording_of                         1260.8 + 614.7 each  1260.8 + 614.7 each
+Identities.is_recording_of                         1293.7 + 614.6 each  1293.7 + 614.6 each
 Identities.is_started                              2.63                2.63
 Identities.is_started by the worlds                2.63                2.63  1.02 a tick
-Identities.keyed                                   1222.8 + 614.2 each  1222.8 + 614.2 each
-Identities.matches_world_id                        2526.3 + 1226.5 each  2526.3 + 1226.5 each
-Identities.skip_lists                              16.8 + 81.8 each    16.8 + 81.8 each
-Identities.skip_lists by the worlds                no limit known      16.8 + 81.8 each  1.23 a tick
-Identities.started                                 2024.5 + 1024.0 each  2024.5 + 1024.0 each
-Identities.world_id                                2446.1 + 1227.3 each  2446.1 + 1227.3 each
-Identities.world_id by the worlds                  481.8               2446.1 + 1227.3 each  0.00 a tick
-Identities.write_snapshot_head                     2503.6 + 1228.1 each  2503.6 + 1228.1 each
+Identities.keyed                                   1273.0 + 613.9 each  1273.0 + 613.9 each
+Identities.matches_world_id                        2525.1 + 1229.0 each  2525.1 + 1229.0 each
+Identities.skip_lists                              18.7 + 81.6 each    18.7 + 81.6 each
+Identities.skip_lists by the worlds                no limit known      18.7 + 81.6 each  1.23 a tick
+Identities.started                                 2074.2 + 1023.2 each  2074.2 + 1023.2 each
+Identities.world_id                                2520.2 + 1227.5 each  2520.2 + 1227.5 each
+Identities.world_id by the worlds                  482.1               2520.2 + 1227.5 each  0.00 a tick
+Identities.write_snapshot_head                     2519.9 + 1229.3 each  2519.9 + 1229.3 each
 Indexes.capacity                                   0.97                0.97
 Indexes.clear                                      2.07 + 0.29 each    2.07 + 0.29 each
 Indexes.close_gap                                  7.16 + 0.86 each    7.16 + 0.86 each
@@ -332,23 +332,23 @@ Lattices.hash3 for 1 lanes                         7.43                7.43
 Lattices.hash3 for 2 lanes                         8.74                8.74
 Lattices.hash3 for 3 lanes                         10.9                10.9
 Lattices.hash3 for 4 lanes                         18.2                18.2
-Layouts.advance                                    9569299.3 at 100 each  9569518.6 at 100 each
-Layouts.advance by the worlds                      90.3                9569518.6 at 100 each  4.39 a tick
-Layouts.begin                                      95332.1 at 100 each  95332.1 at 100 each
-Layouts.begin by the worlds                        792.2               95332.1 at 100 each  0.01 a tick
+Layouts.advance                                    9711794.6 at 100 each  9712472.3 at 100 each
+Layouts.advance by the worlds                      85.2                9712472.3 at 100 each  4.39 a tick
+Layouts.begin                                      95860.6 at 100 each  95860.6 at 100 each
+Layouts.begin by the worlds                        733.6               95860.6 at 100 each  0.01 a tick
 Layouts.defaults                                   no limit known      no limit known
 Layouts.defaults by the worlds                     no limit known      no limit known  0.00 a tick
-Layouts.forget                                     969209133.5 at 100 each  969209133.5 at 100 each
+Layouts.forget                                     977234230.2 at 100 each  977234230.2 at 100 each
 Layouts.holds                                      no limit known      no limit known
-Layouts.holds by the worlds                        104734.6            no limit known  0.01 a tick
+Layouts.holds by the worlds                        102523.7            no limit known  0.01 a tick
 Layouts.kept                                       36345.7 at 100 each  36345.7 at 100 each
 Layouts.mistake                                    no limit known      no limit known
-Layouts.mistake by the worlds                      104674.3            no limit known  0.01 a tick
-Layouts.next_field                                 30.5 + 4.55 each    30.5 + 4.55 each
-Layouts.next_variant                               40.8 + 9.11 each    40.8 + 9.11 each
-Layouts.offset_of                                  48595.1 at 100 each  48595.1 at 100 each
-Layouts.open                                       28793826.9 at 100 each  28817418.1 at 100 each
-Layouts.open by the worlds                         no limit known      28817418.1 at 100 each  0.01 a tick
+Layouts.mistake by the worlds                      102495.7            no limit known  0.01 a tick
+Layouts.next_field                                 29.9 + 4.61 each    29.9 + 4.61 each
+Layouts.next_variant                               35.4 + 9.21 each    35.4 + 9.21 each
+Layouts.offset_of                                  49063.5 at 100 each  49063.5 at 100 each
+Layouts.open                                       29135923.3 at 100 each  29159514.6 at 100 each
+Layouts.open by the worlds                         no limit known      29159514.6 at 100 each  0.01 a tick
 Layouts.open_variants                              4.51                4.51
 Layouts.renew                                      32744.3 at 100 each  32744.3 at 100 each
 Layouts.room                                       1.71                1.71
@@ -356,36 +356,36 @@ Layouts.room by the worlds                         1.71                1.71  0.0
 Layouts.says_values                                1.14                1.14
 Layouts.stride                                     7.26                15.0
 Layouts.stride by the worlds                       7.26                15.0  4.15 a tick
-Layouts.type_of                                    56654.1 at 100 each  56654.1 at 100 each
-Layouts.way                                        118.5 + 9.66 each   118.5 + 9.66 each
+Layouts.type_of                                    57191.4 at 100 each  57191.4 at 100 each
+Layouts.way                                        118.7 + 9.58 each   118.7 + 9.58 each
 Lists.clear for u32                                0.29                0.29
 Lists.get for u32                                  2.57                2.57
-Lists.insert for u32                               3.54 + 0.58 each    3.54 + 0.58 each
-Lists.insert usual long                            148.0               3.54 + 0.58 each  jumps 0.00 1.00 1.00, turns 996.7
-Lists.insert usual usual                           7.66                3.54 + 0.58 each  jumps 0.00 1.00 0.47, turns 11.2
+Lists.insert for u32                               4.09 + 0.56 each    4.09 + 0.56 each
+Lists.insert usual long                            146.1               4.09 + 0.56 each  jumps 0.00 1.00 1.00, turns 996.7
+Lists.insert usual usual                           7.43                4.09 + 0.56 each  jumps 0.00 1.00 0.47, turns 11.2
 Lists.last for u32                                 2.69                2.69
-Lists.pop for u32                                  2.86                2.86
-Lists.push for u32                                 3.43                3.43
-Lists.push_all for u32                             3.66 + 0.38 each    3.66 + 0.38 each
-Lists.push_all usual                               11.3                3.66 + 0.38 each  jumps 1.00 1.00 1.00, turns 8.4
-Lists.remove for u32                               2.10 + 0.59 each    2.10 + 0.59 each
-Lists.remove usual long                            150.6               2.10 + 0.59 each  jumps 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 995.7
-Lists.remove usual usual                           7.94                2.10 + 0.59 each  jumps 1.00 1.00 1.00 1.00 0.50, none 0.00, turns 11.9
+Lists.pop for u32                                  2.80                2.80
+Lists.push for u32                                 3.49                3.49
+Lists.push_all for u32                             3.86 + 0.37 each    3.86 + 0.37 each
+Lists.push_all usual                               10.5                3.86 + 0.37 each  jumps 1.00 1.00 1.00, turns 8.4
+Lists.remove for u32                               2.11 + 0.59 each    2.11 + 0.59 each
+Lists.remove usual long                            154.5               2.11 + 0.59 each  jumps 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 995.7
+Lists.remove usual usual                           7.89                2.11 + 0.59 each  jumps 1.00 1.00 1.00 1.00 0.50, none 0.00, turns 11.9
 Lists.remove_where usual long                      695.5               no limit known  jumps 1.00, turns 1012.1
 Lists.remove_where usual usual                     20.8                no limit known  jumps 1.00, turns 16.4
 Lists.set for u32                                  1.49                1.49
-Lists.swap_remove for u32                          2.86                2.86
+Lists.swap_remove for u32                          2.63                2.63
 Lists.truncate for u32                             1.71                1.71
 Lists.used for u32                                 1.20                1.20
 Maps.clear for u32 to u32                          1.84 + 0.29 each    1.84 + 0.29 each
 Maps.contains for u32 to u32                       6.11 + 0.85 each    6.11 + 0.85 each
 Maps.count for u32 to u32                          1.14                1.14
-Maps.find_or_put for u32 to u32                    13.6 + 0.85 each    13.6 + 0.85 each
+Maps.find_or_put for u32 to u32                    12.8 + 0.85 each    12.8 + 0.85 each
 Maps.get for u32 to u32                            6.36 + 0.85 each    6.36 + 0.85 each
 Maps.place_of for u32 to u32                       6.11 + 0.85 each    6.11 + 0.85 each
-Maps.put for u32 to u32                            14.0 + 0.85 each    14.0 + 0.85 each
-Maps.remove for u32 to u32                         8955.3 at 100 each  8955.3 at 100 each
-Maps.swap_remove for u32 to u32                    13.3 + 4.91 each    13.3 + 4.91 each
+Maps.put for u32 to u32                            13.2 + 0.85 each    13.2 + 0.85 each
+Maps.remove for u32 to u32                         8641.0 at 100 each  8641.0 at 100 each
+Maps.swap_remove for u32 to u32                    13.4 + 4.91 each    13.4 + 4.91 each
 Maps.used for u32 to u32                           1.20                1.20
 Measures.ages                                      0.86                0.86
 Measures.ages by the worlds                        0.86                0.86  0.01 a tick
@@ -419,10 +419,10 @@ Measures.vector                                    5.94                5.94
 Measures.vector by the worlds                      1.26                5.94  0.01 a tick
 Measures.width                                     2.91                2.91
 Measures.width by the worlds                       1.49                2.91  0.07 a tick
-Migrations.cuts                                    6.66 + 63.4 each    6.66 + 63.4 each
+Migrations.cuts                                    6.11 + 63.5 each    6.11 + 63.5 each
 Migrations.next                                    62.9                62.9
 Migrations.next by the worlds                      62.9                62.9  0.01 a tick
-Migrations.reads                                   3.40 + 73.7 each    3.40 + 73.7 each
+Migrations.reads                                   3.81 + 73.8 each    3.81 + 73.8 each
 Migrations.writes                                  20.6                20.6
 Migrations.writes by the worlds                    2.86                20.6  0.00 a tick
 Morton.decode2                                     7.54                7.54
@@ -440,19 +440,19 @@ MulCrc.fold_word                                   2.86                2.86
 MulCrc.fold_word usual                             2.86                2.86
 MulCrc.hash                                        21.3 + 1.61 each    21.3 + 1.61 each
 MulCrc.hash usual name                             8.51                21.3 + 1.61 each  jumps 0.33 0.00 0.64 1.00, turns 0.0 0.0
-Names.number                                       17124.1 at 100 each  17124.1 at 100 each
+Names.number                                       17123.9 at 100 each  17123.9 at 100 each
 Names.text                                         3.43                3.43
 Noise.value for fixed64                            20.9                20.9
 Noise.value3 for fixed64                           46.4                46.4
 Noise.value_and_gradient for fixed64               22.5                22.5
 Noise.value_and_gradient3 for fixed64              45.7                45.7
-Origins.draws                                      1997.5 + 1024.9 each  1997.5 + 1024.9 each
+Origins.draws                                      2069.1 + 1024.5 each  2069.1 + 1024.5 each
 Origins.number_pools                               no limit known      no limit known
-Origins.source_draws                               2385.5 + 1229.8 each  2385.5 + 1229.8 each
+Origins.source_draws                               2468.6 + 1229.3 each  2468.6 + 1229.3 each
 P384.lower                                         13.7                13.7
-P384.on_curve                                      342.2               342.2
+P384.on_curve                                      340.9               340.9
 P384.signature_form                                18.2                18.2
-P384.verify                                        742285.0 + 608.0 each  742285.0 + 608.0 each
+P384.verify                                        748513.2 + 607.9 each  748513.2 + 607.9 each
 Pages.commit                                       2.57                2.57
 Pages.decommit                                     8.59 + 0.36 each    8.59 + 0.36 each
 Pages.left                                         6.69                6.69
@@ -466,24 +466,24 @@ Pages.windows                                      14.2                14.2
 Paths.folder_of                                    3.69 + 0.92 each    3.69 + 0.92 each
 Paths.is_whole                                     2.17                2.17
 Paths.name_of                                      3.04 + 0.92 each    3.04 + 0.92 each
-Paths.whole                                        18033.2 at 100 each  18033.2 at 100 each
-Pens.byte                                          51.7 + 1.31 each    51.7 + 1.31 each
-Pens.digest                                        39.9 + 1.86 each    39.9 + 1.86 each
-Pens.flag                                          53.9 + 1.32 each    53.9 + 1.32 each
-Pens.half                                          50.4 + 1.30 each    50.4 + 1.30 each
+Paths.whole                                        17897.5 at 100 each  17897.5 at 100 each
+Pens.byte                                          44.6 + 1.30 each    44.6 + 1.30 each
+Pens.digest                                        34.6 + 1.84 each    34.6 + 1.84 each
+Pens.flag                                          47.3 + 1.30 each    47.3 + 1.30 each
+Pens.half                                          46.4 + 1.30 each    46.4 + 1.30 each
 Pens.is_whole                                      1.49                1.49
-Pens.long                                          58.7 + 1.30 each    58.7 + 1.30 each
-Pens.long_text                                     92.3 + 3.15 each    92.3 + 3.15 each
-Pens.raw_bytes                                     33.8 + 1.86 each    33.8 + 1.86 each
+Pens.long                                          47.9 + 1.30 each    47.9 + 1.30 each
+Pens.long_text                                     77.4 + 3.18 each    77.4 + 3.18 each
+Pens.raw_bytes                                     27.1 + 1.86 each    27.1 + 1.86 each
 Pens.read                                          2.11                2.11
-Pens.string                                        93.6 + 3.15 each    93.6 + 3.15 each
-Pens.strings                                       40875.7 at 100 each  40875.7 at 100 each
-Pens.word                                          51.0 + 1.30 each    51.0 + 1.30 each
-Pens.write                                         5.60                5.60
-PlanDigests.add_block                              2053.9 + 1022.3 each  2053.9 + 1022.3 each
-PlanDigests.begin_arena                            1259.8 + 613.0 each  1259.8 + 613.0 each
-PlanDigests.presentation                           1238.9 + 614.6 each  1238.9 + 614.6 each
-PlanDigests.simulation                             1626.2 + 819.5 each  1626.2 + 819.5 each
+Pens.string                                        77.4 + 3.18 each    77.4 + 3.18 each
+Pens.strings                                       40410.1 at 100 each  40410.1 at 100 each
+Pens.word                                          46.1 + 1.30 each    46.1 + 1.30 each
+Pens.write                                         2.11                2.11
+PlanDigests.add_block                              2042.1 + 1023.4 each  2042.1 + 1023.4 each
+PlanDigests.begin_arena                            1261.3 + 613.7 each  1261.3 + 613.7 each
+PlanDigests.presentation                           1250.6 + 614.6 each  1250.6 + 614.6 each
+PlanDigests.simulation                             1696.0 + 818.5 each  1696.0 + 818.5 each
 Populations.allocate                               1.93 + 55.9 each    3.94 + 55.9 each
 Populations.allocate by the worlds                 5.09                3.94 + 55.9 each  0.01 a tick
 Populations.clear                                  385329.5 at 100 each  385329.5 at 100 each
@@ -547,7 +547,7 @@ Readers.open                                       0.86                0.86
 Readers.skip                                       3.20                3.20
 Readers.skip_string                                5.71                5.71
 Readers.string                                     5.71                5.71
-Readers.strings                                    4.20 + 4.55 each    4.20 + 4.55 each
+Readers.strings                                    3.57 + 4.60 each    3.57 + 4.60 each
 Readers.take                                       3.26                3.26
 Readers.word                                       3.77                3.77
 Reserves.close                                     9371610.2 at 100 each  9371610.2 at 100 each
@@ -572,9 +572,9 @@ Rings.pop_into usual short                         12.2                6.96 + 0.
 Rings.pop_into usual usual                         14.3                6.96 + 0.74 each  jumps 1.00 0.27 0.00 1.00, turns 109.5 63.0
 Rings.push for u32                                 4.57                4.57
 Rings.push usual                                   2.63                4.57  jumps 0.03 0.97
-Rings.push_all for u32                             11.7 + 0.73 each    11.7 + 0.73 each
-Rings.push_all usual                               13.8                11.7 + 0.73 each  jumps 0.00 1.00 1.00 1.00 0.05 1.00 0.00 1.00, turns 16.0 10.4
-Rings.push_latest for u32                          5.71                5.71
+Rings.push_all for u32                             11.5 + 0.73 each    11.5 + 0.73 each
+Rings.push_all usual                               13.8                11.5 + 0.73 each  jumps 0.00 1.00 1.00 1.00 0.05 1.00 0.00 1.00, turns 16.0 10.4
+Rings.push_latest for u32                          5.43                5.43
 Rings.push_latest usual                            3.77                5.71  jumps 1.00 0.00 0.00 1.00 0.00 1.00, none 0.00
 Rings.unused for u32                               3.49                3.49
 Rings.used for u32                                 3.14                3.14
@@ -595,22 +595,22 @@ Segments.closest_to_cylinder                       161.0 + 127.2 a turn  3712.4
 Segments.closest_to_cylinder usual                 175.1               3712.4  jumps 0.04 0.02 0.03 0.97 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 0.50 0.33 0.51 0.64 0.04 0.96, turns 6.6
 Segments.shortest_exit_from_box                    96.4                320.5
 Segments.shortest_exit_from_box usual              20.5                321.0  jumps 0.78 0.22 0.02 0.98 1.00 1.00 0.06 0.94 0.83 0.17 0.63 0.37 0.71 0.29 0.58 0.42 0.74 0.26 0.62 0.38 0.70 0.30, none 0.79, turns 2.9
-Sets.add for u32                                   13.5 + 0.85 each    13.5 + 0.85 each
+Sets.add for u32                                   13.0 + 0.85 each    13.0 + 0.85 each
 Sets.clear for u32                                 1.84 + 0.29 each    1.84 + 0.29 each
 Sets.contains for u32                              6.11 + 0.85 each    6.11 + 0.85 each
 Sets.count for u32                                 1.14                1.14
 Sets.place_of for u32                              6.11 + 0.85 each    6.11 + 0.85 each
-Sets.remove for u32                                8977.1 at 100 each  8977.1 at 100 each
-Sets.swap_remove for u32                           13.2 + 4.91 each    13.2 + 4.91 each
+Sets.remove for u32                                8662.7 at 100 each  8662.7 at 100 each
+Sets.swap_remove for u32                           12.7 + 4.94 each    12.7 + 4.94 each
 Sets.used for u32                                  1.20                1.20
 Sha256.begin                                       2.11                2.11
 Sha256.begin by the worlds                         2.11                2.11  1.01 a tick
-Sha256.finish                                      445.4 + 204.6 each  445.4 + 204.6 each
-Sha256.finish by the worlds                        85.4                445.4 + 204.6 each  1.01 a tick
-Sha256.hash                                        829.4 + 409.5 each  829.4 + 409.5 each
-Sha256.hash_software                               12.6 + 408.1 each   12.6 + 408.1 each
-Sha256.update                                      413.2 + 204.7 each  413.2 + 204.7 each
-Sha256.update by the worlds                        82.6                413.2 + 204.7 each  8.07 a tick
+Sha256.finish                                      441.2 + 204.8 each  441.2 + 204.8 each
+Sha256.finish by the worlds                        85.5                441.2 + 204.8 each  1.01 a tick
+Sha256.hash                                        863.8 + 409.2 each  863.8 + 409.2 each
+Sha256.hash_software                               24.6 + 407.7 each   24.6 + 407.7 each
+Sha256.update                                      415.7 + 204.6 each  415.7 + 204.6 each
+Sha256.update by the worlds                        82.6                415.7 + 204.6 each  8.07 a tick
 Sha384.begin                                       2.40                2.40
 Sha384.finish                                      348.0 + 304.0 each  348.0 + 304.0 each
 Sha384.hash                                        731.0 + 606.3 each  731.0 + 606.3 each
@@ -655,18 +655,18 @@ StateMachines.states_of                            11.4 + 0.57 each    17.6 + 0.
 StatePacking.find_shifts                           no limit known      no limit known
 Supplies.copy for u32                              9.06 + 0.36 each    9.06 + 0.36 each
 Supplies.decimal for i64                           195.5               195.5
-Supplies.hex                                       16.5 + 0.79 each    16.5 + 0.79 each
+Supplies.hex                                       16.6 + 0.79 each    16.6 + 0.79 each
 Supplies.joined                                    6152.7 at 100 each  6152.7 at 100 each
 Supplies.line_starts                               22.7 + 1.13 each    22.7 + 1.13 each
 Supplies.mark_short                                2.86                2.86
 Supplies.open                                      2.06                2.06
-Supplies.push for u32                              20.4                20.4
-Supplies.push_all for u32                          34.6 + 2.22 each    34.6 + 2.22 each
-Supplies.push_number for i64                       193.7 + 2.22 each   193.7 + 2.22 each
-Supplies.put for u32                               21.0                21.0
-Supplies.put_all for u32                           36.2 + 2.22 each    36.2 + 2.22 each
+Supplies.push for u32                              20.1                20.1
+Supplies.push_all for u32                          30.0 + 2.24 each    30.0 + 2.24 each
+Supplies.push_number for i64                       182.2 + 2.24 each   182.2 + 2.24 each
+Supplies.put for u32                               20.5                20.5
+Supplies.put_all for u32                           28.9 + 2.24 each    28.9 + 2.24 each
 Supplies.reserve for u32                           15.5                15.5
-Supplies.take_in for u32                           31.7 + 2.25 each    31.7 + 2.25 each
+Supplies.take_in for u32                           34.0 + 2.22 each    34.0 + 2.22 each
 Supplies.zeros for u32                             6.80                6.80
 Supports.support                                   1431.1              1564.7
 Supports.support by the worlds                     6.17                1564.7  0.10 a tick
@@ -676,11 +676,11 @@ Sweeps.clear_fraction by the worlds                2.06                3.20  11.
 Sweeps.sweep                                       0.00 + 4181.1 a turn  125420.4
 Sweeps.sweep by the worlds                         17.9                125420.4  10.57 a tick, 13.7 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius` written in
 Sweeps.sweep usual                                 39.8                124313.4  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.57 0.43 0.57 0.00 1.00 1.00 0.51 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.11 1.00 0.00 0.16 1.00 1.00 0.84 0.85 0.00 1.00 0.00 1.00 0.15 0.00 0.65 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.65 1.00 1.00 0.00 0.72 0.28 0.33 0.67 1.00 0.00 0.50 0.50 0.00 1.00 1.00 0.00 0.00 1.00, turns 1.2 2.0 0.0
-Sweeps.sweep_moving                                0.00 + 4323.3 a turn  132240.9
-Sweeps.sweep_moving by the worlds                  37.9                132240.9  2.29 a tick, 25.3 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius` written in
-Sweeps.sweep_moving usual lift                     439.2               18353.1  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.83 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.81 0.81 0.27 0.68 0.00 1.00 0.00 0.50 0.47 0.79 0.63 0.47 1.00 0.00 0.53 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.53 1.00 1.00 0.00 1.00 0.00 0.50 0.50 0.40 0.60 1.00 0.00 0.07 0.93 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 1.2 2.0 0.0
+Sweeps.sweep_moving                                0.00 + 4321.5 a turn  132249.5
+Sweeps.sweep_moving by the worlds                  37.9                132249.5  2.29 a tick, 25.2 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius` written in
+Sweeps.sweep_moving usual lift                     439.0               18340.3  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.83 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.81 0.81 0.27 0.68 0.00 1.00 0.00 0.50 0.47 0.79 0.63 0.47 1.00 0.00 0.53 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.53 1.00 1.00 0.00 1.00 0.00 0.50 0.50 0.40 0.60 1.00 0.00 0.07 0.93 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 1.2 2.0 0.0
 SystemErrors.why                                   138.0 + 1.11 each   138.0 + 1.11 each
-Texts.clear                                        2.00                2.00
+Texts.clear                                        0.34                0.34
 Texts.consume_prefix                               13.0 + 0.67 each    13.0 + 0.67 each
 Texts.decimal for i64                              161.7               161.7
 Texts.decimal_fixed64                              310.5 + 1.48 each   310.5 + 1.48 each
@@ -741,7 +741,7 @@ Texts.write_hex by the worlds                      no limit known      8.26 + 1.
 Texts.write_number for i64                         188.3               188.3
 Texts.write_padded for i64                         188.6               188.6
 Texts.write_steps for u64                          145.3 + 1.47 each   145.3 + 1.47 each
-Texts.write_value for i64                          6.40                6.40
+Texts.write_value for i64                          5.94                5.94
 Texts.written                                      1.71                1.71
 Texts.written by the worlds                        1.71                1.71  1.00 a tick
 TickEnvs.draw_at                                   0.86                0.86
@@ -825,39 +825,39 @@ Views.is_zero by the worlds                        3.89                8.33 + 0.
 Views.read_number for u64                          6.91                6.91
 Views.reverse for u32                              1.99 + 0.57 each    1.99 + 0.57 each
 Views.write_number for u64                         7.61 + 0.29 each    7.61 + 0.29 each
-Wholes.add                                         374.2 + 6.40 each   374.2 + 6.40 each
-Wholes.bits                                        4.66 + 0.39 each    4.66 + 0.39 each
+Wholes.add                                         382.2 + 6.22 each   382.2 + 6.22 each
+Wholes.bits                                        4.44 + 0.39 each    4.44 + 0.39 each
 Wholes.common_divisor                              no limit known      no limit known
-Wholes.compare                                     6.87 + 1.35 each    6.87 + 1.35 each
-Wholes.divide                                      73512.6 at 100 each  73512.6 at 100 each
-Wholes.keep                                        8.57 + 0.76 each    8.57 + 0.76 each
-Wholes.larger                                      8.37 + 1.35 each    8.37 + 1.35 each
-Wholes.multiply                                    34521.1 at 100 each  34521.1 at 100 each
+Wholes.compare                                     7.09 + 1.35 each    7.09 + 1.35 each
+Wholes.divide                                      73460.1 at 100 each  73460.1 at 100 each
+Wholes.keep                                        8.83 + 0.76 each    8.83 + 0.76 each
+Wholes.larger                                      8.64 + 1.35 each    8.64 + 1.35 each
+Wholes.multiply                                    34286.1 at 100 each  34286.1 at 100 each
 Wholes.negated                                     0.69                0.69
 Wholes.number                                      4.74                4.74
 Wholes.power_of_two                                26.7 + 0.39 each    26.7 + 0.39 each
-Wholes.smaller                                     8.37 + 1.35 each    8.37 + 1.35 each
-Wholes.subtract                                    379.6 + 6.23 each   379.6 + 6.23 each
+Wholes.smaller                                     8.64 + 1.35 each    8.64 + 1.35 each
+Wholes.subtract                                    381.3 + 6.23 each   381.3 + 6.23 each
 Wholes.value                                       5.20                5.20
 Xxh128.begin                                       2.06                2.06
 Xxh128.begin by the worlds                         2.06                2.06  2.01 a tick
 Xxh128.finish                                      24.9 + 3.52 each    24.9 + 3.52 each
-Xxh128.finish by the worlds                        18.7                24.9 + 3.52 each  1.00 a tick
+Xxh128.finish by the worlds                        17.5                24.9 + 3.52 each  1.00 a tick
 Xxh128.hash                                        26.9 + 3.52 each    26.9 + 3.52 each
-Xxh128.hash by the worlds                          86.6                26.9 + 3.52 each  1.83 a tick
+Xxh128.hash by the worlds                          84.8                26.9 + 3.52 each  1.83 a tick
 Xxh128.update                                      29.5 + 4.68 each    29.5 + 4.68 each
 Xxh128.update by the worlds                        11.0                29.5 + 4.68 each  6.79 a tick
 world boats                                        32.1                180.2
 world cells                                        2264.1              10973.5
 world court                                        35.0                287.7
-world east                                         2.74                61.8
+world east                                         2.74                60.3
 world marks                                        6.11                6.11
-world moon                                         9.89                12.2
-world nightshift                                   46700.1             no limit known
-world nightshift on 4 cores                        16611.4             no limit known
-world pinball                                      1010.6              23648372.5
-world shoal                                        39.1                219.3
-world slice                                        11.9                11.9
-world stroll                                       37.0                43.7
+world moon                                         9.83                12.2
+world nightshift                                   46701.0             no limit known
+world nightshift on 4 cores                        16612.3             no limit known
+world pinball                                      1010.7              23647787.2
+world shoal                                        38.6                218.0
+world slice                                        11.3                11.3
+world stroll                                       34.9                40.5
 world tide                                         6.57                17.5
-world west                                         14.2                61.8
+world west                                         13.8                60.3

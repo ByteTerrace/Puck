@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, TickEnvs, Vk, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, TickEnvs, Vk, Web, Win
 import Boots
 import Bytes
 import Devices
@@ -3838,6 +3838,11 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       stop(host = host, node = &node)
       break
     }
+    let ring = &Devices.Ring(events())
+    if ring.leaves {
+      ring.leaves = false
+      node.saver.at = 0
+    }
     var next = turn(host, &node, now, quit)
     if node.ends_by_itself() {
       stop(host = host, node = &node)
@@ -4508,24 +4513,4 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
   let done = atomic_add(u32, address(node.ended), 1)
   ring_ticks(host, &node)
   return 0
-}
-
-node Windows {
-  os windows
-  rate 60
-  worlds 4096
-  retiring 2
-  Win()
-  entry Scheduler()
-  budget { code 16 MiB, gpu 256 MiB, scratch 64 MiB, saves 64 MiB, staging 32 MiB, worlds 256 MiB }
-}
-
-node Linux {
-  os linux
-  rate 60
-  worlds 4096
-  retiring 2
-  Linux()
-  entry Scheduler()
-  budget { code 16 MiB, gpu 256 MiB, scratch 64 MiB, saves 64 MiB, staging 32 MiB, worlds 256 MiB }
 }

@@ -85,6 +85,7 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `fn f<T>(x: T)` | `fn f(x: T) where T in any`, or `in integer`, `in zeroed`, `in key` |
 | `items.map(x => x + 1)` | `[for x in items { x + 1 }]` in constants, a loop elsewhere |
 | `items.find(...)`, `indexOf`, `filter(...).length` | `first(for x in v where ...)`, `first_position(...)`, `count(...)`, `any(...)`, `all(for x in v { ... })` |
+| `_mm256_movemask_epi8(...)`, `_mm256_shuffle_epi8`, `vpcompressb` | `positions(for b in block where b == ',')`, `look_up(table, b & 15)`, `pack(to, block, chosen)` over [blocks](lang.md#blocks) |
 | `for (i = 0; i < n; i++)` | `for i in 0..n`, with `0..=n` for n too |
 | `while (true)` | `while c bound 100 { ... }`: a loop says its limit, or `unbounded` outside of worlds |
 | `"a" + b`, `` `${b}` `` | `Texts.Writer` puts pieces of text behind each other, and `written()` gives `none` if one did not fit |

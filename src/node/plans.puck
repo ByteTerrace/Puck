@@ -33,7 +33,7 @@ export struct Plan {
   asks: &[Ask] answers: &[Answer]
   previous: [u8]       /// copy descriptor list applied before each tick
   shown: [u8]          /// copy descriptor list populating the presentation block
-  frame: [u8]          /// 32-byte SPIR-V frame program digest, or empty when no pass exists
+  frame: [u8]          /// 32-byte frame program digest, or empty when no pass exists
   deepest: u64         /// maximum proved stack depth across entry points in bytes (`spec/budget.md` §2)
   worlds: u32 retiring: u32
   entry: u32 run: u32
@@ -222,7 +222,7 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   let budgeted = r.word()
   let zero = r.word()
   if r.cut { return .plan_cut }
-  if not ((p.kind == .world and os == 0) or (p.kind == .node and (os == 1 or os == 2))) {
+  if not ((p.kind == .world and os == 0) or (p.kind == .node and os >= 1 and os <= 3)) {
     return .plan_kind
   }
   let rest = r.rest
@@ -235,9 +235,13 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   if length(r.rest) != length(after) { return .plan_rest }
   p.present = r.word()
   p.shown = r.take(u64(r.entries()) * 12)
-  // Sorted frame programs by GPU target; only SPIR-V (1) is supported.
+  // Sorted frame programs by GPU target: SPIR-V (1), or WGSL for a page (2).
   let frames = r.entries()
-  if frames > 1 or (frames == 1 and r.word() != 1) { return .unsorted }
+  if frames > 1 { return .unsorted }
+  if frames == 1 {
+    let target = r.word()
+    if target != 1 and target != 2 { return .unsorted }
+  }
   p.frame = r.take(u64(frames) * 32)
   if r.cut { return .plan_cut }
   if length(r.rest) != u64(budgeted) { return .plan_rest }

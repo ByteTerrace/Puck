@@ -37,12 +37,13 @@ import Supplied
 import Swaps
 import Texts
 import Verifier
+import Wasm
 import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
 /// The system that starts the program.
-export enum System: u8 { windows = 0 linux = 1 }
+export enum System: u8 { windows = 0 linux = 1 web = 2 }
 
 /// What was just done on the way to a program.
 export enum Phase: u32 {
@@ -231,6 +232,8 @@ positional fn mark_plain(w: &Work, entry: u32) {
 // The functions of the system that ends a program, which the start of a program calls.
 positional fn put_exit(w: &Work) {
   let m = &w.merge.to
+  // The page calls `entry` itself, and hears what that returns.
+  if w.system == .web { return }
   let windows = w.system == .windows
   let text: [u8] = if windows then "ExitProcess" else "exit"
   let name = Merged.symbol_in(&w.merge.room, &m, text)
@@ -368,7 +371,7 @@ positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [
 /// and tells why where there is no such program. The file can be read until [close].
 export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores.Store, told: &Texts.Writer) -> &[u8]? {
   w.put_exit()
-  let is_upper = w.linker.target.upper
+  let is_upper = w.linker.target.upper and w.system != .web
   if is_upper and not w.put_guard(&told) { return none }
   let m = &w.merge.to
   let platform = w.linker.target.platform
@@ -387,6 +390,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   let roots = stack(Lists.List(u32))
   let entry = Merged.symbol_in(&w.merge.room, &m, "entry")
   w.merge.room.push(&roots, if is_upper then w.linker.first else entry)
+  if w.system == .web { return w.write_web(entry, &by, &told) }
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
   // The code of the entry is that of the upper target, so it is no part of what asks whether that can run.
   let own: [u32] = stack([entry])
@@ -419,6 +423,35 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   }
   image.constants = tables
   return w.write_image(&image, window, &who, &told)
+}
+
+// Makes the module of WebAssembly. What a store has is code for another processor, so it takes none.
+positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Writer) -> &[u8]? {
+  let m = &w.merge.to
+  let roots = stack([u32; 1])
+  roots[0] = main
+  if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(Stores.Store), &told, w.watch) { return none }
+  tell(w.watch, .verified)
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 26) {
+    told.write("the system gives no memory for the code")
+    return none
+  }
+  let exports = stack([Wasm.Export; 1])
+  exports[0] = Wasm.Export(name = "entry", symbol = main)
+  let made = stack(Wasm.Made)
+  made.is_wide = w.linker.target.upper
+  let is_made = Wasm.write(&w.linker.room, &work, &w.linker, &m, exports, &told, &made)
+  work.close()
+  if not is_made { return none }
+  tell(w.watch, .linked)
+  let file = made.bytes
+  if OwnCode.waits(&m) {
+    let whole = w.linker.room.copy(file)
+    let constants = &file[made.constants_at..] else { return none }
+    if not OwnCode.fill_program(&m, made.tables_at, &constants, whole) { return none }
+  }
+  return file
 }
 
 positional fn write_image(

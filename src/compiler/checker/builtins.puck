@@ -53,6 +53,8 @@ export enum Does: u8 {
   draw_at = 37   /// Draws the number at an index of one.
   direction = 38  /// Gives the vector of length 1 that points the same way.
   checksum = 39   /// Takes a word into a CRC-32C.
+  look_up = 40    /// Takes a byte from a table of 16.
+  pack = 41       /// Puts chosen elements of a block side by side.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -66,6 +68,7 @@ export enum Way: u8 {
   more = 6       /// The greatest of them.
   first = 7      /// That of the first turn that is picked.
   position = 8   /// How many elements stand before the first that is picked.
+  positions = 9  /// A bit for each that is picked, that of the first lowest.
 }
 
 /// All that is to be known of what one of them does.
@@ -183,7 +186,10 @@ export const rows: [Row] = [
   Row(text = "any", is = BuiltIn(does = .query, way = .any)),
   Row(text = "all", is = BuiltIn(does = .query, way = .all)),
   Row(text = "first", is = BuiltIn(does = .query, way = .first)),
-  Row(text = "first_position", is = BuiltIn(does = .query, way = .position))
+  Row(text = "first_position", is = BuiltIn(does = .query, way = .position)),
+  Row(text = "positions", is = BuiltIn(does = .query, way = .positions)),
+  Row(text = "look_up", is = BuiltIn(does = .look_up, takes = 2)),
+  Row(text = "pack", is = BuiltIn(does = .pack, takes = 3))
 ]
 
 /// The row [at], or that of none.

@@ -221,6 +221,28 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+## A page of the web
+
+    puckc page --serve
+
+writes `out/page` and gives it to browsers of this machine at `http://127.0.0.1:8080/` (`--port` takes another port)
+until Ctrl+C. The page has the worlds of the checkout, the launcher and this compiler as WebAssembly, and the sources
+that an author needs. [Web](../../spec/web.md) says what the files are and what a browser has to have. `--made` writes
+nothing and serves what is there. Any server of files can show the folder, but without the two headers of the
+[server](pageserving.puck) a browser runs a world on one thread.
+
+The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
+the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.
+
+A change of the text beside the picture goes into the world that plays, as with `puckc run`, and its state stays. The
+line below takes the commands of `puckc` over the sources in the page, such as `check --fix worlds/pinball`,
+`ask Lists`, `run worlds/slice --ticks 600` or `why worlds/slice shape.pos --tick 5 --seed 7`. `show <path>` prints a
+file that one of them wrote.
+
+`puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a program
+for one. No browser is needed to try them: `check` runs each test as WebAssembly too, `states` plays every world as that,
+and so does `run --end web`.
+
 ## What a save does again
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
@@ -354,7 +376,8 @@ each, and compares it with a full build. Taking an edit back is the first save o
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
 
-`puckc states` also saves into worlds that `puckc run` plays, since no build and no
+`puckc states` plays each world twice, as machine code and as WebAssembly that became machine code again
+([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.

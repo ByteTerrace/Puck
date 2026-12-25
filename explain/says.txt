@@ -130,6 +130,9 @@ T018.missing Supply each missing argument in declaration order.
 T018.extra Remove extra arguments.
 T018.clamp Use `clamp` with a bounded destination or give both limits.
 T018.count `count` of a loop counts the steps that its `where` picks, and takes no block.
+T018.positions `positions` sets a bit for each step that its `where` picks, so the loop has 8, 16, 32 or 64.
+T018.table `look_up` takes a byte from a table of 16. Any other table is read by index.
+T018.pack `pack` takes two views of one length, 8, 16, 32 or 64, whose elements are whole numbers without a range.
 T019 `sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.
 T020 Only arrays, views and vectors are indexed or sliced.
 T021 A struct value names every member without a default, and a world binds each input once.
@@ -180,7 +183,7 @@ W005 An instance binds every input of its module that has no default.
 W006 A world states its `cpu` and `gpu` budget, and a node a size for each of its pools.
 W007 A budget names known items with sizes in `B`, `KiB`, `MiB` or `GiB`.
 W008 A world's modules reach the host through the node, so none of them imports native code.
-W009 A node names its platform with `os windows` or `os linux`.
+W009 A node names its platform with `os windows`, `os linux` or `os web`.
 W010 A node starts at an `entry` instance whose module exports `run`.
 W011 A node states how many worlds it holds and how many retiring plans it keeps, each from 1 to 65536.
 W012 A world that calls an interface instantiates exactly one module that implements it.

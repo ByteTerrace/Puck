@@ -18,6 +18,8 @@ const nowhere: u32 = Pir.nowhere
 // Farther than any buffer reaches.
 const far: i256 = 1 << 64
 const everything: Bounds.Range = Bounds.any
+// The most values that are looked at for the ends of a loop. A `min` of so many is not written.
+const most_ends: u32 = 64
 
 /// [by] times the value [of], or times the number of the turn of the loop around whose step is [of], if [turns] says
 /// so.
@@ -833,7 +835,8 @@ positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others:
 positional fn spanned(c: &Edited.Code, l: &Loop, a: Access) -> Span? {
   if not a.near.known { return none }
   let all = l.reach(&c, a.near, Bounds.Range(), true)
-  if (a.near.turn != a.bytes and not l.wide)
+  // A turn goes on by what it touches, or reads one of two neighbours.
+  if (a.near.turn != a.bytes and (a.writes or a.near.turn != 2 * i64(a.bytes)) and not l.wide)
       or all.low.near() < -(1 << 30)
       or all.high.near() > 1 << 30
       or a.long > 1 << 30 {
@@ -909,13 +912,23 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
   return not c.room.short and (l.pack == nowhere or may_pack(&c, &l))
 }
 
-// Learns that the loop goes past neither of two ends of which it goes to the lesser: `for i in 0..min(length(a), n)`.
+// Learns that the loop goes past none of some ends of which it goes to the least:
+// `for i in 0..min(length(a), length(b), n)`.
 positional fn learn_ends(c: &Edited.Code, l: &Loop) {
   for k in 0..l.final.terms.count {
     let one = term_at(&l, l.final, k)
-    let at = if one.turns then nowhere else c.maker(one.of)
-    if at == nowhere or c.step(at).op != .least or c.type(one.of).lanes != 1 { continue }
-    for end in c.reads(at) { c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0)) }
+    let last = if one.turns then nowhere else c.maker(one.of)
+    if last == nowhere or c.type(one.of).lanes != 1 { continue }
+    let open = stack(Lists.List(u32))
+    c.room.push(&open, last)
+    while open.count != 0 bound most_ends {
+      let at = open.pop() else { break }
+      if c.step(at).op != .least { continue }
+      for end in c.reads(at) {
+        c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0))
+        if c.maker(end) != nowhere { c.room.push(&open, c.maker(end)) }
+      }
+    }
   }
 }
 

@@ -79,6 +79,7 @@ export struct Program {
   form: Form
   other: u32                        // What the number from a parameter is compared with.
   no_fit: bool                      // Whether no conversion may fail.
+  nests: bool                       // Whether most ways of the first choice have one of their own in a sum or a product.
   is_far: bool
   flips: bool                       // Whether each choice is spelled the other way now.
   lent: u32                         // The parameter with another name now, and the number of that name.
@@ -171,13 +172,9 @@ positional fn draw_other(p: &Program, than: u32) -> u32 {
 
 positional fn draw_constant(p: &Program) -> u32 {
   let q = p.drawn.below(8)
-  // An arm of a `match` refuses a number that its type does not have, which a way of an `if` takes.
   return numbered(
     &p,
-    if q < 5 then 1 + q
-        else if q == 5 then 100
-        else if q == 6 then (if p.no_fit or highest(p.result) < 255 then 9 else 255)
-        else 0,
+    if q < 5 then 1 + q else if q == 5 then 100 else if q == 6 then (if p.no_fit then 9 else 255) else 0,
   )
 }
 
@@ -187,10 +184,10 @@ positional fn joined(p: &Program, does: Does, a: u32, b: u32) -> u32 {
   let own = stack(Node(does = does, a = a, b = b, fails = worst(one.fails, two.fails)))
   if does == .product {
     let ends = stack([
-      wrap(one.low * two.low),
-      wrap(one.low * two.high),
-      wrap(one.high * two.low),
-      wrap(one.high * two.high)
+      clamp(sat(one.low * two.low), -furthest, furthest),
+      clamp(sat(one.low * two.high), -furthest, furthest),
+      clamp(sat(one.high * two.low), -furthest, furthest),
+      clamp(sat(one.high * two.high), -furthest, furthest)
     ])
     own.low = ends[0]
     own.high = ends[0]
@@ -238,8 +235,8 @@ positional fn draw_joined(p: &Program, a: u32, b: u32) -> u32 {
       else if q == 18 then .smaller
       else .greater
   // The low bits of the smaller one do not follow from low bits, and in a comparison both have to fit.
-  let is_plain = (p.form == .low or p.form == .asked) and q >= 18
   let bits: u32 = sat(bits_of(&p, a) + bits_of(&p, b))
+  let is_plain = (p.form == .low or p.form == .asked or bits > 100) and q >= 18
   return joined(&p, if is_plain or (does == .product and bits > 100) then .sum else does, a, b)
 }
 
@@ -283,6 +280,25 @@ positional fn draw_way(p: &Program, seen: Seen, by: u32, level: u32 in 0..=3) ->
     - level
     - level bound 100000 {
   let known = if by == chooser then seen.k else seen.w
+  if p.nests and level == 0 {
+    let shape = p.drawn.below(10)
+    if shape < 4 {
+      // A part that can leave its type by itself, inside of what the way comes to, beside others that do so too.
+      let part = draw_choice(&p, seen, 2)
+      let one = if p.drawn.is_so(30) then joined(&p, .sum, part, draw_constant(&p)) else part
+      let side = draw_side(&p)
+      return if p.drawn.is_so(50) then draw_joined(&p, one, side) else draw_joined(&p, side, one)
+    }
+    // The widest that a way comes to, so that all of them meet in a type of twice the width. A comparison has no room for
+    // the one of 64 bits.
+    let one = draw_name(&p)
+    if shape < 6 and (p.form != .asked or bits_of(&p, one) < 50) {
+      return joined(&p, .product, one, joined(&p, .difference, one, draw_name(&p)))
+    }
+    // What always fits in it.
+    if shape == 6 { return joined(&p, .difference, draw_name(&p), draw_constant(&p)) }
+    if shape == 7 { return draw_name(&p) }
+  }
   let q = p.drawn.below(24)
   if q >= 21 and level < 3 and (seen.k.is == .open or seen.w.is == .open) {
     let one = draw_choice(&p, seen, level + 1)
@@ -335,7 +351,7 @@ positional fn draw_choice(p: &Program, seen: Seen, level: u32 in 0..=3) -> u32 d
   for i in 0..=count {
     let group = p.drawn.open()
     let is_last = i == count
-    let to: u32 = sat(next + (if not is_last and p.drawn.is_so(15) then 1 else 0))
+    let to: u32 = sat(next + (if not is_last and p.drawn.is_so(if p.nests then 40 else 15) then 1 else 0))
     let now = Chosen(is = if is_last then .rest else .within, from = next, to = to)
     let within = stack(seen)
     if is_first { within.k = now } else { within.w = now }
@@ -373,6 +389,7 @@ positional fn draw_side(p: &Program) -> u32 {
 }
 
 positional fn draw_whole(p: &Program) -> u32 {
+  p.nests = p.drawn.is_so(50)
   var one = draw_choice(&p, Seen(), 0)
   let q = p.drawn.below(10)
   if q == 0 { return one }
@@ -382,7 +399,7 @@ positional fn draw_whole(p: &Program) -> u32 {
     let more = draw_side(&p)
     one = if p.drawn.is_so(50) then draw_joined(&p, one, more) else draw_joined(&p, more, one)
   }
-  if p.drawn.is_so(8) { one = joined(&p, .opposite, one, one) }
+  if p.drawn.is_so(8) and bits_of(&p, one) < 100 { one = joined(&p, .opposite, one, one) }
   return one
 }
 

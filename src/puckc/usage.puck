@@ -8,7 +8,7 @@ positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
   ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
-  ("run", false, "                                          [--end low]"),
+  ("run", false, "                                          [--end low] [--end web]"),
   (
     "run",
     false,
@@ -51,6 +51,11 @@ const lines: [Line] = [
     "run",
     false,
     "                                          stays hidden, tells what each pass took on the card, and ends."
+  ),
+  (
+    "run",
+    false,
+    "                                          --end web runs what a page would: the images go through WebAssembly and back,"
   ),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
@@ -137,10 +142,11 @@ const lines: [Line] = [
     false,
     "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
   ),
+  ("compose", false, "puckc compose <path>... [--out <dir>] [--platform web]"),
   (
     "compose",
     false,
-    "puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans"
+    "                                          Build and store plans under <dir>/o. Derive migrations from prior plans"
   ),
   (
     "compose",
@@ -152,7 +158,28 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
-  ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
+  ("page", false, "puckc page [--out <dir>] [--serve] [--made] [--port <n>]"),
+  (
+    "page",
+    false,
+    "                                          Write a page of the web under <dir>, else out/page, that plays the"
+  ),
+  (
+    "page",
+    false,
+    "                                          worlds of the checkout and has this compiler for who changes them."
+  ),
+  (
+    "page",
+    false,
+    "                                          --serve gives it to browsers of this machine at 127.0.0.1, port 8080"
+  ),
+  (
+    "page",
+    false,
+    "                                          or <n>, until Ctrl+C. --made serves what is there already."
+  ),
+  ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
   ("link", false, "           [--upper] [--reference <dir>]"),
   (
     "link",
