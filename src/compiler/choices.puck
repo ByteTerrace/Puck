@@ -931,6 +931,8 @@ positional fn compare_floats(w: &Writer.Work) {
   // An inequality asks for above, which does not hold beside a value that is no number.
   if w.o.op == .less or w.o.op == .at_most { w.swap(0, 1) }
   w.run(.compare_float)
+  // The flags tell of these two, and no longer of what was compared before them.
+  if not w.asking { w.stands = 0 }
 }
 
 positional fn set(w: &Writer.Work) {

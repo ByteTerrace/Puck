@@ -9,6 +9,7 @@ import ClosingPrograms
 import Decisions
 import EdgePrograms
 import FieldPrograms
+import FloatPrograms
 import Judging
 import Lists
 import MachinePrograms
@@ -52,6 +53,7 @@ shared    Two names for one struct, one part of it or one place of a view, acros
 fields    Loops that do one thing to all fields of a struct, or to all but one, over rows that may overlap.
 orders    Loops whose turns store several things one after the other and read what they have stored.
 closing   Loops with one count up and one down that begin anywhere in their type.
+floats    Comparisons of floating-point numbers and their vectors, joined with others, and what they choose between.
 """
 
 enum Kind: u8 {
@@ -62,6 +64,7 @@ enum Kind: u8 {
   fields = 13
   orders = 14
   closing = 15
+  floats = 16
 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
@@ -80,7 +83,8 @@ const kinds: [Named] = [
   Named(kind = .shared, name = "shared", front = "a"),
   Named(kind = .fields, name = "fields", front = "g"),
   Named(kind = .orders, name = "orders", front = "o"),
-  Named(kind = .closing, name = "closing", front = "l")
+  Named(kind = .closing, name = "closing", front = "l"),
+  Named(kind = .floats, name = "floats", front = "v")
 ]
 
 struct Wish {
@@ -188,6 +192,7 @@ struct Desk {
   field: FieldPrograms.Program
   order: OrderPrograms.Program
   close: ClosingPrograms.Program
+  float: FloatPrograms.Program
   choice: ChoicePrograms.Program
   step: StepPrograms.Program
 }
@@ -248,6 +253,12 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.close.draw(desk.room)
     desk.drawn = desk.close.drawn
     return desk.close.sheet.text.used()
+  }
+  if kind == .floats {
+    desk.float.drawn = desk.drawn
+    desk.float.draw(desk.room)
+    desk.drawn = desk.float.drawn
+    return desk.float.sheet.text.used()
   }
   if kind == .rows {
     desk.row.drawn = desk.drawn
