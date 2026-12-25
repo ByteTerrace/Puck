@@ -259,6 +259,11 @@ export enum Action: u8 {
   nothing = 0 load_level = 1 new_game = 2 load_game = 3 save_game = 4 play_demo = 5 completed = 6 victory = 7
   world_done = 8
 }
+/// Which program it plays like. They differ in a few rules, and a demo goes wrong in another one than its own. The last
+/// is the released source.
+export enum Version: u8 {
+  v1_666 = 0 v1_7 = 1 v1_8 = 2 v1_9 = 3 ultimate = 4 final = 5 final_2 = 6 released = 7
+}
 /// Which of the games the data file has: the first episode, three of them, four of them, or the second game.
 export enum Mode: u8 { shareware = 0 registered = 1 commercial = 2 retail = 3 }
 
@@ -272,8 +277,10 @@ export struct Crossing { frac: i32 = 0 is_line: bool = false of: u16 = 0 }
 /// A point and a way from it.
 export struct Way { x: i32 = 0 y: i32 = 0 dx: i32 = 0 dy: i32 = 0 }
 
-/// Where a sound comes from: 0 for everywhere, the number of a thing, or this and the number of a sector.
+/// Where a sound comes from: 0 for everywhere, the number of a thing, this and the number of a sector, or the next one
+/// and the number of a button that springs back.
 export const from_sector: u32 = 65536
+export const from_button: u32 = 131072
 /// One of the places where sounds play at once.
 export struct Voice {
   noise: u8 in 0..109 = 0      /// 0 while it is silent
@@ -315,8 +322,9 @@ export struct Game {
 
   // ---- which game it is
   mode: Mode = .shareware
-  ultimate: bool = false       /// whether it plays by the rules of the program with four episodes
-  final: bool = false          /// or by those of the last one, for two more games of the second kind
+  version: Version = .v1_9
+  ultimate: bool = false       /// whether that is the program with four episodes or a later one
+  final: bool = false          /// whether this is one of the two more games of the second kind
   plutonia: bool = false       /// which of these two
   has_secrets: bool = false    /// whether the second game has its two hidden maps
   skill: u8 in 0..=4 = 2

@@ -50,6 +50,7 @@ export struct Wish {
   traces: bool = false         /// whether it writes a digest of each tic then, and draws nothing
   traced: i32 = -1             /// the tic of which all words are written instead, or -1
   records: bool = false
+  version: Games.Version? = none
   new_chip: bool = false       /// whether the music has a chip with 18 voices, as `DMXOPTION=-opl3` said
   no_noises: bool = false
   no_music: bool = false
@@ -191,6 +192,25 @@ example {
   number_of("12") == 12 and number_of("x") == -1
 }
 
+// Reads which program it is to play like: `-gameversion 1.9`, with the names that other ports use.
+positional fn read_version(words: [u8]) -> Games.Version? {
+  for i in 0..256 {
+    let word = word_of(words, i)
+    if word == "" { return none }
+    if word != "-gameversion" { continue }
+    let v = word_of(words, i + 1)
+    if v == "1.666" { return .v1_666 }
+    if v == "1.7" { return .v1_7 }
+    if v == "1.8" { return .v1_8 }
+    if v == "1.9" { return .v1_9 }
+    if v == "ultimate" { return .ultimate }
+    if v == "final" { return .final }
+    if v == "final2" { return .final_2 }
+    if v == "1.10" { return .released }
+  }
+  return none
+}
+
 // Reads what the words of the start ask for: `-warp`, `-skill`, `-episode`, `-playdemo`, `-timedemo`, `-record`,
 // `-nomonsters`, `-fast`, `-respawn`, `-deathmatch`, `-altdeath`, `-loadgame`, `-turbo`, `-nosound`, `-nosfx` and
 // `-nomusic`, as the program of the time, and `-opl3`, which it had in the variable DMXOPTION.
@@ -257,7 +277,8 @@ positional fn read_net(n: &Nets.Net, words: [u8]) {
 positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, words: [u8]) {
   p.begun = true
   Wads.note_names(&p.index, &of)
-  p.works = Rounds.open(&g, &of)
+  p.wish.version = read_version(words)
+  p.works = Rounds.open(&g, &of, p.wish.version)
   Menus.begin(&p.menu)
   for i in 0..6 { if k.counts[i] != 0 { Menus.set_name(&p.menu, i, Letters.until_zero(k.saves[i][0..24])) } }
   take_choices(&k, &p.menu, &g)
@@ -306,7 +327,7 @@ positional fn record(p: &Program, n: i32) {
 }
 positional fn begin_record(p: &Program, g: &Games.Game) {
   p.recorded_count = 0
-  record(&p, 109)
+  record(&p, i32(Rounds.demo_version(&g)))
   record(&p, g.skill)
   record(&p, g.episode)
   record(&p, g.map)

@@ -26,6 +26,7 @@ too. Saved games and what the menu chooses stay in the run directory, or in the 
 | `-timedemo demo1` | plays it as fast as it goes, with all its frames, and shows how many tics it had and what they came to |
 | `-states` | with `-timedemo`, writes a digest of each tic, which `--keep states=file` takes out ([reference](reference/README.md)) |
 | `-record x` | records one until Q. `--keep demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
+| `-gameversion 1.9` | plays like that program: `1.666`, `1.7`, `1.8`, `1.9`, `ultimate`, `final`, `final2` or `1.10`, the released source. Without it, like the one that the game came with. |
 | `-loadgame 0` | begins with a saved game |
 | `-nosound` `-nosfx` `-nomusic` `-opl3` | silence, or music on a chip with 18 voices |
 | `-net 1 10.0.0.2` `-port 5029` `-deathmatch` `-altdeath` | a game with others, with `--network` |
@@ -49,9 +50,14 @@ runs with `--network` and its machine is reached at the port.
 | `DEMO2` | 3836 | `d5c26c8c10a9601c` | `a61240e7fb3dcc43` |
 | `DEMO3` | 2134 | `f2503bcb3af99d9c` | `b38f0a7aeaab8a32` |
 
-`-timedemo` shows these on every system. A demo is a list of what the player did, so it goes wrong soon after the first
-difference from the program that recorded it. In each of these the player dies 53 to 58 tics before the end, and nothing is
-pressed from then on.
+`-timedemo` shows these on every system.
+
+The [released source](reference/README.md) decides whether that is Doom. It and the port write a digest of the whole game
+after each tic: random numbers, players, things, sectors, lines and sides. With `-gameversion 1.10` these are equal at
+every one of the 49,893 tics of eleven demos, the three above and the eight of Freedoom 0.13.0. The port
+has the other versions differ from it in the distance at which sounds fade, the sky of the second game, a skull that hits
+the floor, what ends an episode, and the teleports of Final Doom. These follow Chocolate Doom, and no program of 1995 was
+run to confirm them.
 
 ## Origin and license
 

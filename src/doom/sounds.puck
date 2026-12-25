@@ -8,12 +8,21 @@ import Games
 import Noises
 
 const clip: i32 = 1200 * Fixeds.unit
-const near: i32 = 200 * Fixeds.unit
+// Nearer than this all sounds are as loud as they get. The released source has another distance than the programs had.
+positional fn near(g: &Games.Game) -> i32 in 1..=200 * Fixeds.unit {
+  return (if g.version == .released then 160 else 200) * Fixeds.unit
+}
 const swing: i32 = 96 * Fixeds.unit
 const middle: i32 = 128
 
 struct Place { x: i32 y: i32 }
 positional fn place(g: &Games.Game, origin: u32) -> Place {
+  if origin >= Games.from_button {
+    // The source hands over the address of a pointer to the place. What it reads as the place is the next button then:
+    // the number of a texture and some tics, so this is heard from next to 0, 0.
+    let next = g.buttons[origin - Games.from_button + 1] else { return Place(x = 0, y = 0) }
+    return Place(x = next.texture, y = next.timer)
+  }
   if origin >= Games.from_sector {
     let s = &g.sectors[origin - Games.from_sector] else { return Place(x = 0, y = 0) }
     return Place(x = s.sound_x, y = s.sound_y)
@@ -35,10 +44,12 @@ positional fn heard(g: &Games.Game, origin: u32) -> Heard {
   let to = Fixeds.angle_to(ear.x, ear.y, from.x, from.y)
   let angle: u32 = if to > ear.angle then to - ear.angle else wrap(to + (0xFFFFFFFF - ear.angle))
   let side: i32 = middle - (Fixeds.mul(swing, Fixeds.sine(angle)) >> 16)
+  let near = near(&g)
+  let most = (clip - near) >> 16
   let left = (clip - clamp(far, near, clip)) >> 16
   let loudness = if far < near then whole
-      else if g.map == 8 then 15 + (whole - 15) * left / 1000
-      else whole * left / 1000
+      else if g.map == 8 then 15 + (whole - 15) * left / most
+      else whole * left / most
   return Heard(loudness = loudness, separation = if from.x == ear.x and from.y == ear.y then middle else side)
 }
 

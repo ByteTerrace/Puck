@@ -18,8 +18,28 @@ import Wads
 
 positional fn has(of: &Wads.Files, name: [u8]) -> bool { return Wads.find(&of, Wads.name(name)) != Wads.none }
 
-/// Finds out which game the data files have, and reads what it draws with. Returns `false` if they have none.
-export positional fn open(g: &Games.Game, of: &Wads.Files) -> bool {
+// The program that the game of the data files came with. The demos of the first two games say which it was.
+positional fn version_of(g: &Games.Game, of: &Wads.Files) -> Games.Version {
+  if g.mode == .retail { return .ultimate }
+  if g.final { return .final }
+  let names = stack([Wads.name("DEMO1"), Wads.name("DEMO2"), Wads.name("DEMO3")])
+  for i in 0..3 {
+    let lump = Wads.find(&of, names[i])
+    if lump == Wads.none { continue }
+    match Wads.u8_at(Wads.lump(&of, lump), 0) {
+      106 { return .v1_666 }
+      107 { return .v1_7 }
+      108 { return .v1_8 }
+      109 { return .v1_9 }
+      else { }
+    }
+  }
+  return .v1_9
+}
+
+/// Finds out which game the data files have, and reads what it draws with. It plays like the program [version], or like
+/// the one that the game came with. Returns `false` if the files have no game.
+export positional fn open(g: &Games.Game, of: &Wads.Files, version: Games.Version?) -> bool {
   if not Wads.is_wad(of.main, true) { return false }
   let is_second = has(&of, "MAP01")
   if not is_second and not has(&of, "E1M1") { return false }
@@ -27,10 +47,15 @@ export positional fn open(g: &Games.Game, of: &Wads.Files) -> bool {
       else if has(&of, "E4M1") then .retail
       else if has(&of, "E3M1") then .registered
       else .shareware
-  g.plutonia = has(&of, "CAMO1")
-  g.final = is_second and (g.plutonia or has(&of, "REDTNT2"))
+  // Freedoom has the walls of all games.
+  let is_free = has(&of, "FREEDOOM")
+  g.plutonia = not is_free and has(&of, "CAMO1")
+  g.final = is_second and not is_free and (g.plutonia or has(&of, "REDTNT2"))
+  g.version = version else version_of(&g, &of)
   // The program with the fourth episode has other rules for a skull that hits the floor and for the last map.
-  g.ultimate = g.mode == .retail or g.final
+  g.ultimate = u8(g.version) >= u8(Games.Version.ultimate)
+  if g.mode == .retail and not g.ultimate { g.mode = .registered }
+  if u8(g.version) < u8(Games.Version.final) { g.final = false }
   g.has_secrets = has(&of, "MAP31")
   Catalogs.read(&g.catalog, &of, match g.mode { commercial { 3 } shareware { 1 } else { 2 } })
   return true
@@ -40,6 +65,8 @@ export positional fn open(g: &Games.Game, of: &Wads.Files) -> bool {
 export positional fn begin_level(g: &Games.Game, of: &Wads.Files) -> bool {
   let at = Wads.find(&of, Levels.name_of(g.mode, g.episode, g.map))
   g.level_start_tic = g.tic
+  // Before these, the sky of the second game stayed that of the map with which the game began.
+  if g.mode == .commercial and (g.version == .final_2 or g.version == .released) { set_sky(&g) }
   if g.stage == .level { g.new_picture = true }
   g.stage = .level
   g.action = .nothing
@@ -104,10 +131,14 @@ export positional fn begin_game(g: &Games.Game, of: &Wads.Files, skill: u32, epi
   g.user_game = true
   g.demo_playing = false
   g.automap = false
+  set_sky(&g)
+  return begin_level(&g, &of)
+}
+
+positional fn set_sky(g: &Games.Game) {
   let sky = if g.mode == .commercial then (if g.map < 12 then "SKY1" else if g.map < 21 then "SKY2" else "SKY3")
       else match g.episode { 2 { "SKY2" } 3 { "SKY3" } 4 { "SKY4" } else { "SKY1" } }
   g.sky = Catalogs.texture(&g.catalog, Wads.name(sky))
-  return begin_level(&g, &of)
 }
 
 /// Forgets what a demo or the words of the start asked for, for a game that a player begins from the menu.
@@ -286,14 +317,17 @@ export positional fn go_on(g: &Games.Game, of: &Wads.Files) -> bool {
 
 // ---- Demos
 
-const demo_version: u32 = 109
+/// The number that a demo of this program begins with.
+export positional fn demo_version(g: &Games.Game) -> u32 in 106..=109 {
+  return match g.version { v1_666 { 106 } v1_7 { 107 } v1_8 { 108 } else { 109 } }
+}
 const demo_end: u32 = 0x80
 
 /// Begins the game of the demo in the lump [lump]. Returns `false` if there is none that this can play.
 export positional fn begin_demo(g: &Games.Game, of: &Wads.Files, lump: u32) -> bool {
   let v = Wads.lump(&of, lump)
   g.action = .nothing
-  if Wads.u8_at(v, 0) != demo_version or length(v) < 14 { return false }
+  if Wads.u8_at(v, 0) != demo_version(&g) or length(v) < 14 { return false }
   g.deathmatch = min(Wads.u8_at(v, 4), 2)
   g.respawn_asked = Wads.u8_at(v, 5) != 0
   g.fast_asked = Wads.u8_at(v, 6) != 0

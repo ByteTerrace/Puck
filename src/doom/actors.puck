@@ -1433,7 +1433,8 @@ positional fn teleport(g: &Games.Game, at: u32 in 0..Games.lines_most, side: u32
         let y = mo.y
         let z = mo.z
         if not teleport_move(&g, &mo, to.x, to.y) { return false }
-        if not g.final { mo.z = mo.floor_z }
+        // The first program of the two last games forgot this.
+        if g.version != .final { mo.z = mo.floor_z }
         if mo.player != 0 {
           let p = &g.players[player_of(&mo)]
           p.view_z = wrap(mo.z + p.view_height)
@@ -3150,8 +3151,7 @@ positional fn turn_walls(g: &Games.Game) {
         2 { side.lower = b.texture }
       }
     }
-    // The source hands over a wrong address here. It meant this one.
-    Sounds.start(&g, Games.from_sector + g.lines[b.line].front, Noises.sfx_swtchn)
+    Sounds.start(&g, Games.from_button + i, Noises.sfx_swtchn)
     g.buttons[i] = Games.Button()
   }
 }
