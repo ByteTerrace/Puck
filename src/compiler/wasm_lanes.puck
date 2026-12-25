@@ -21,4 +21,151 @@ fn fill lil _ l
 g1 wide 255 & 0x0101010101010101 * s3
 block loop g2 8 <u ?b1 g0 g3 store g0 8 + s0 g2 8 - s2 b0 end end
 block loop g2 eqz ?b1 g0 g3 low store8 g0 1 + s0 g2 1 - s2 b0 end end
+// One number in all lanes
+fn v15 i ll l
+g0 wide 255 & 0x0101010101010101 * t1 g1
+fn v16 i ll l
+g0 wide 65535 & 0x0001000100010001 * t1 g1
+fn v17 i ll l
+g0 wide 0x0000000100000001 * t1 g1
+fn v18 l ll _
+g0 g0
+// The byte of two vectors that the low five bits of the fifth word name
+fn byte_at lllll l _
+g3 g2 g4 8 & 0 != ? g1 g0 g4 8 & 0 != ? g4 16 & 0 != ? g4 7 & 8 * >>u 255 &
+// Every byte from one of the two by its number
+fn v13 llllll ll lll
+0 s8
+block loop g8 8 >=u ?b1
+g6 g0 g1 g2 g3 g4 g8 3 << >>u 31 & @byte_at g8 3 << << | s6
+g7 g0 g1 g2 g3 g5 g8 3 << >>u 31 & @byte_at g8 3 << << | s7
+g8 1 + s8 b0 end end g6 g7
+// Bits
+fn v77 ll ll _
+g0 -1 ^ g1 -1 ^
+fn v78 llll ll _
+g0 g2 & g1 g3 &
+fn v79 llll ll _
+g0 g2 -1 ^ & g1 g3 -1 ^ &
+fn v80 llll ll _
+g0 g2 | g1 g3 |
+fn v81 llll ll _
+g0 g2 ^ g1 g3 ^
+fn v82 llllll ll _
+g0 g4 & g2 g4 -1 ^ & | g1 g5 & g3 g5 -1 ^ & |
+fn ones_in l l _
+g0 g0 1 >>u 0x5555555555555555 & - s0
+g0 0x3333333333333333 & g0 2 >>u 0x3333333333333333 & + s0
+g0 g0 4 >>u + 0x0f0f0f0f0f0f0f0f &
+fn v98 ll ll _
+g0 @ones_in g1 @ones_in
+fn tops l l _
+g0 0x8080808080808080 & 0x0002040810204081 * 56 >>u
+fn v100 ll i _
+g0 @tops g1 @tops 8 << | low
+// Shifts: of a word, by how much, what a lane can hold, and a one in every lane
+fn lane_up llll l _
+g0 g1 << g2 g1 << g2 & g3 * &
+fn lane_down llll l _
+g0 g1 >>u g2 g1 >>u g3 * &
+fn v107 lli ll l
+g2 wide 7 & s3 g0 g3 255 0x0101010101010101 @lane_up g1 g3 255 0x0101010101010101 @lane_up
+fn v109 lli ll l
+g2 wide 7 & s3 g0 g3 255 0x0101010101010101 @lane_down g1 g3 255 0x0101010101010101 @lane_down
+fn v139 lli ll l
+g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 @lane_up g1 g3 65535 0x0001000100010001 @lane_up
+fn v141 lli ll l
+g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 @lane_down g1 g3 65535 0x0001000100010001 @lane_down
+fn v171 lli ll l
+g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 @lane_up g1 g3 0xffffffff 0x0000000100000001 @lane_up
+fn v173 lli ll l
+g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 @lane_down g1 g3 0xffffffff 0x0000000100000001 @lane_down
+fn v203 lli ll _
+g0 g2 wide << g1 g2 wide <<
+fn v205 lli ll _
+g0 g2 wide >>u g1 g2 wide >>u
+// Sums and differences, by the top bit of every lane
+fn lane_add lll l _
+g0 g2 -1 ^ & g1 g2 -1 ^ & + g0 g1 ^ g2 & ^
+fn lane_sub lll l _
+g0 g2 | g1 g2 -1 ^ & - g0 g1 -1 ^ ^ g2 & ^
+fn v110 llll ll _
+g0 g2 0x8080808080808080 @lane_add g1 g3 0x8080808080808080 @lane_add
+fn v113 llll ll _
+g0 g2 0x8080808080808080 @lane_sub g1 g3 0x8080808080808080 @lane_sub
+fn v142 llll ll _
+g0 g2 0x8000800080008000 @lane_add g1 g3 0x8000800080008000 @lane_add
+fn v145 llll ll _
+g0 g2 0x8000800080008000 @lane_sub g1 g3 0x8000800080008000 @lane_sub
+fn v174 llll ll _
+g0 g2 0x8000000080000000 @lane_add g1 g3 0x8000000080000000 @lane_add
+fn v177 llll ll _
+g0 g2 0x8000000080000000 @lane_sub g1 g3 0x8000000080000000 @lane_sub
+fn v206 llll ll _
+g0 g2 + g1 g3 +
+fn v209 llll ll _
+g0 g2 - g1 g3 -
+// Products
+fn short_product lll l _
+g0 g2 >>u g1 g2 >>u * 65535 & g2 <<
+fn short_products ll l _
+g0 g1 0 @short_product g0 g1 16 @short_product | g0 g1 32 @short_product | g0 g1 48 @short_product |
+fn v149 llll ll _
+g0 g2 @short_products g1 g3 @short_products
+fn half_products ll l _
+g0 g1 * 0xffffffff & g0 32 >>u g1 32 >>u * 32 << |
+fn v181 llll ll _
+g0 g2 @half_products g1 g3 @half_products
+fn v213 llll ll _
+g0 g2 * g1 g3 *
+// Lanes with every bit set where the lowest one is, by the bits of a lane
+fn lane_full ll l _
+g0 g1 << g0 -
+// Where a lane is zero, and where the first is less, by the top bit of every lane and its number
+fn lane_none lll l _
+g0 g1 -1 ^ & g1 -1 ^ + g0 | g1 & g1 ^ g2 >>u g2 1 + @lane_full
+fn lane_less llll l _
+g0 -1 ^ g1 & g0 -1 ^ g1 | g0 g1 g2 @lane_sub & | g2 & g3 >>u g3 1 + @lane_full
+fn v35 llll ll _
+g0 g2 ^ 0x8080808080808080 7 @lane_none g1 g3 ^ 0x8080808080808080 7 @lane_none
+fn v45 llll ll _
+g0 g2 ^ 0x8000800080008000 15 @lane_none g1 g3 ^ 0x8000800080008000 15 @lane_none
+fn v55 llll ll _
+g0 g2 ^ 0x8000000080000000 31 @lane_none g1 g3 ^ 0x8000000080000000 31 @lane_none
+fn v214 llll ll _
+0 g0 g2 = wide - 0 g1 g3 = wide -
+fn lane_min llll l l
+g0 g1 g2 g3 @lane_less s4 g0 g4 & g1 g4 -1 ^ & |
+fn lane_max llll l l
+g0 g1 g2 g3 @lane_less s4 g1 g4 & g0 g4 -1 ^ & |
+fn v119 llll ll _
+g0 g2 0x8080808080808080 7 @lane_min g1 g3 0x8080808080808080 7 @lane_min
+fn v121 llll ll _
+g0 g2 0x8080808080808080 7 @lane_max g1 g3 0x8080808080808080 7 @lane_max
+fn v151 llll ll _
+g0 g2 0x8000800080008000 15 @lane_min g1 g3 0x8000800080008000 15 @lane_min
+fn v153 llll ll _
+g0 g2 0x8000800080008000 15 @lane_max g1 g3 0x8000800080008000 15 @lane_max
+fn v183 llll ll _
+g0 g2 0x8000000080000000 31 @lane_min g1 g3 0x8000000080000000 31 @lane_min
+fn v185 llll ll _
+g0 g2 0x8000000080000000 31 @lane_max g1 g3 0x8000000080000000 31 @lane_max
+// Sums and differences that stop at the ends
+fn lane_add_stop llll l l
+g0 g1 g2 @lane_add s4 g4 g4 g0 g2 g3 @lane_less |
+fn lane_sub_stop llll l _
+g0 g1 g2 @lane_sub g0 g1 g2 g3 @lane_less -1 ^ &
+fn v112 llll ll _
+g0 g2 0x8080808080808080 7 @lane_add_stop g1 g3 0x8080808080808080 7 @lane_add_stop
+fn v115 llll ll _
+g0 g2 0x8080808080808080 7 @lane_sub_stop g1 g3 0x8080808080808080 7 @lane_sub_stop
+fn v144 llll ll _
+g0 g2 0x8000800080008000 15 @lane_add_stop g1 g3 0x8000800080008000 15 @lane_add_stop
+fn v147 llll ll _
+g0 g2 0x8000800080008000 15 @lane_sub_stop g1 g3 0x8000800080008000 15 @lane_sub_stop
+// The sums of lanes that stand beside each other
+fn v125 ll ll _
+g0 0x00ff00ff00ff00ff & g0 8 >>u 0x00ff00ff00ff00ff & + g1 0x00ff00ff00ff00ff & g1 8 >>u 0x00ff00ff00ff00ff & +
+fn v127 ll ll _
+g0 0x0000ffff0000ffff & g0 16 >>u 0x0000ffff0000ffff & + g1 0x0000ffff0000ffff & g1 16 >>u 0x0000ffff0000ffff & +
 """

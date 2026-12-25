@@ -124,18 +124,17 @@ g0 g2 >>u g1 1 << 63 g2 - << | g1 g2 >>u
 fn shr_s128 lll ll _
 g2 64 >=u if g1 g2 64 - >>s g1 63 >>s return end
 g0 g2 >>u g1 1 << 63 g2 - << | g1 g2 >>s
-// The quotient, and behind it the rest.
-fn div_u128 llll llll lll
+// The quotient, and behind it the rest. For a divisor of more than 64 bits the quotient by its high ones is at most one
+// too great (Warren, Hacker's Delight, 9-5).
+fn div_u128 llll llll llll
 g3 eqz if
 g1 g2 /u s5 g1 g2 %u g0 g2 @div_wide s6 s4 g4 g5 g6 0 return end
 g0 g1 g2 g3 @less_u128 if 0 0 g0 g1 return end
-g3 clz g1 clz - s6 g2 g3 g6 @shl_128 s3 s2
-loop
-g4 1 << s4
-g0 g1 g2 g3 @less_u128 eqzw if
-g0 g1 g2 g3 @sub_128 s1 s0 g4 1 | s4 end
-g2 1 >>u g3 63 << | s2 g3 1 >>u s3
-g6 1 - t6 0 >=s ?b0 end
+g3 clz s6
+g1 1 >>u g0 1 >>u g1 63 << | g2 g3 g6 @shl_128 s5 s4 g5 @div_wide s7 63 g6 - >>u s4
+g4 g4 0 != wide - s4
+g0 g1 g4 g2 @mul_wide g4 g3 * + @sub_128 s1 s0
+g0 g1 g2 g3 @less_u128 eqzw if g0 g1 g2 g3 @sub_128 s1 s0 g4 1 + s4 end
 g4 0 g0 g1
 fn div_s128 llll llll llll
 g0 g1 @abs_128 g2 g3 @abs_128 @div_u128 s7 s6 s5 s4
@@ -192,40 +191,53 @@ fn raise_u ll l _
 // The number of steps of 2^-16 that a normal number of 16 bits stands for.
 fn unfold l l l
 g0 -32767 @max_s t0 g0 63 >>s t1 ^ g1 - 65536 * 16383 + 32767 /u g1 ^ g1 -
-// Roots
-fn isqrt ll l lllll
-g1 eqz if g0 root 0xffffffff @min_u s2
-block loop g2 g2 * g0 <=u ?b1 g2 1 - s2 b0 end end
-block loop g2 0xffffffff >=u ?b1 g2 1 + t3 g3 * g0 >u ?b1 g3 s2 b0 end end
-g2 return end
-0x8000000000000000 s3
-loop
-g2 g3 | t4 g4 @mul_wide s5 s6
-g0 g1 g6 g5 @less_u128 eqzw if g4 s2 end
-g3 1 >>u t3 0 != ?b0 end
-g2
+// Roots. That of 128 bits is the one of the high 64 and a quotient (Zimmermann, Karatsuba Square Root, 1999).
+fn root_64 l l ll
+g0 root 0xffffffff @min_u s1
+block loop g1 g1 * g0 <=u ?b1 g1 1 - s1 b0 end end
+block loop g1 0xffffffff >=u ?b1 g1 1 + t2 g2 * g0 >u ?b1 g2 s1 b0 end end
+g1
+fn isqrt ll l llllll
+g1 eqz if g0 @root_64 return end
+g1 clz -2 & s2
+g0 g1 g2 @shl_128 s1 s0
+g1 @root_64 s3
+g1 g3 g3 * - s4
+g4 31 << g0 33 >>u | g3 /u s5
+g4 32 << g0 32 >>u | g5 g3 * 1 << - s6
+g6 32 << g0 0xffffffff & | g6 32 >>u g5 g5 * g5 32 >>u @less_u128 wide s7
+g3 32 << g5 + g7 - g2 1 >>u >>u
 fn near_root ll l lll
 g0 g1 @isqrt s2
 g0 g1 g2 g2 @mul_wide @sub_128 s4 s3
 g2 g2 0 g3 g4 @less_u128 wide + 0x7fffffffffffffff @min_u
-// What a lane is of a vector of length 1, by the sum of the squares of all lanes.
+// The next 64 bits of the quotient of two numbers of 128, of which the second is greater and has its top bit, and the
+// rest (Knuth, The Art of Computer Programming 2, 4.3.1 D).
+fn next_word llll lll llllll
+-1 s4 g1 g3 <u if g1 g0 g3 @div_wide s5 s4 end
+g4 g2 @mul_wide s6 s5
+g0 g1 g4 g3 @mul_wide @sub_128 g6 g5 0 != wide + 0 @sub_128 s7 s6
+0 g5 - s5
+block loop g7 0 >=s ?b1
+g4 1 - s4 g5 g6 g2 g3 @add_128 s9 s8
+g7 g8 g9 g5 g6 @less_u128 wide + s7 g8 s5 g9 s6 b0 end end
+g4 g5 g6
+// What a lane is of a vector of length 1, by the sum of the squares of all lanes: the root of a quotient of 124 bits.
 fn way lll l llllllll
 g0 eqz if 0 return end
 g0 63 >>s t3 g0 ^ g3 - s3
 g3 g3 @mul_wide s5 s4
 g4 g1 = g5 g2 = &w if 0xc000000000000000 0x4000000000000000 g0 0 <s ? return end
-124 s8
-loop
-g5 63 >>u s10
-g5 1 << g4 63 >>u | s5 g4 1 << s4
-g7 1 << g6 63 >>u | s7 g6 1 << s6
-g10 0 != g4 g5 g1 g2 @less_u128 eqzw |w if
-g4 g5 g1 g2 @sub_128 s5 s4 g6 1 | s6 end
-g8 1 - t8 0 != ?b0 end
-g6 g7 @isqrt s9
-g6 g7 g9 g9 @mul_wide @sub_128 s7 s6
-g6 g9 >u g6 g9 = g1 g2 2 @shr_u128 g4 g5 @less_u128 &w |w wide g9 + s9
-0 g9 - g9 g0 0 <s ?
+g2 clz g1 clz 64 + g2 0 != ? s6
+g4 g5 g6 @shl_128 s5 s4 g1 g2 g6 @shl_128 s2 s1
+g4 g5 g1 g2 @next_word s5 s4 s7
+g4 g5 g1 g2 @next_word s9 s9 4 >>u s8
+g7 60 << g8 | s9 g7 4 >>u s10
+g4 g5 60 @shl_128 g8 g1 @mul_wide g8 g2 * + @sub_128 s5 s4
+g9 g10 @isqrt s6
+g9 g10 g6 g6 @mul_wide @sub_128 s10 s9
+g9 g6 >u g9 g6 = g1 g2 2 @shr_u128 g4 g5 @less_u128 &w |w wide g6 + s6
+0 g6 - g6 g0 0 <s ?
 // Bits
 fn turn_bytes l l _
 g0 0x00ff00ff00ff00ff & 8 << g0 8 >>u 0x00ff00ff00ff00ff & | s0

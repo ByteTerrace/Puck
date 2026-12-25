@@ -62,6 +62,9 @@ const module_of = (bytes, shared) => { if (shared) bytes[needs(bytes).flags] = 7
 class Fault { constructor(at) { this.at = at; } }
 class Left { constructor(call) { this.call = call; } }
 
+// Threads that help one that ticks, at most (`Team`).
+const most_helpers = 7;
+
 // Whether threads of this page can share memory, which its server decides by two headers.
 export const isolated = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function';
 
@@ -98,9 +101,16 @@ export class Program {
   // Runs the program [bytes], whose [module] may be there already, and returns a promise of its exit code.
   async run(bytes, module) {
     const need = needs(bytes);
+    // A browser starts a worker only while the page waits, which a program that hurries does not. So they are there before.
+    const workers = this.shared ? Promise.all(Array.from({ length: Math.min(this.cores() - 1, most_helpers) }, () => new Promise(done => {
+      const worker = new Worker(import.meta.url, { type: 'module' });
+      worker.onmessage = () => done(worker); worker.onerror = () => done(null);
+    }))) : [];
     this.bytes_of = { bytes, need };
     module ??= await WebAssembly.compile(this.shared ? (() => { const own = bytes.slice(); own[need.flags] = 7; return own; })() : bytes);
     this.module = module;
+    this.spare = (await workers).filter(one => one);
+    if (this.dead) { this.stop(true); return 0; }
     const top = Math.ceil((2 * unit + need.stack) / unit) * unit;
     this.base = top; this.end = Math.ceil((top + need.bytes) / unit) * unit;
     if (!this.grow(this.end)) throw new Error('the browser gives no memory');
@@ -138,9 +148,11 @@ export class Program {
   // Counts one more in the word at [at], and wakes who waits for it.
   ring(at) { if (!at) return; const words = new Int32Array(this.memory.buffer); Atomics.add(words, Number(at) / 4, 1); this.wake(at); }
 
+  cores() { return Math.max(navigator.hardwareConcurrency || 1, 1); }
+
   // Asks the program to end, or ends it at once.
   stop(hard = false) {
-    if (hard) { this.dead = true; this.helpers?.forEach(one => one.terminate()); return; }
+    if (hard) { this.dead = true; [...this.helpers ?? [], ...this.spare ?? []].forEach(one => one.terminate()); return; }
     if (!this.quit) return;
     const at = Number(this.quit), words = new Int32Array(this.memory.buffer);
     Atomics.add(words, at / 4 + 4, 1);
@@ -224,9 +236,10 @@ export class Program {
       wake_up: (at, count) => this.wake(at, count >>> 0),
       thread_with: at => (this.threads.find(one => one.end > at) ?? this.threads[this.threads.length - 1]).id,
       begin_thread: (start, given, end) => { setTimeout(() => { if (!this.dead) this.begin(this.table.get(start), given, end).catch(this.fail); }); return 1; },
-      count_cores: () => this.shared ? Math.max(navigator.hardwareConcurrency || 1, 1) : 1,
+      count_cores: () => this.shared ? this.cores() : 1,
       begin_helper: (start, given, end) => {
-        const worker = new Worker(import.meta.url, { type: 'module' });
+        const worker = this.spare?.pop();
+        if (!worker) return 0;
         (this.helpers ??= []).push(worker);
         worker.onmessage = ({ data }) => this.more.say?.(2, data);
         worker.postMessage({ helps: { module: this.module, memory: this.memory, base: this.base, places: this.bytes_of.need.places, start, given, end, id: BigInt(1000 + this.helpers.length) } });
@@ -328,23 +341,26 @@ function help({ module, memory, base, places, start, given, end, id }) {
 }
 
 let here;
-if (typeof WorkerGlobalScope !== 'undefined') onmessage = async ({ data }) => {
-  if (data.helps) { help(data.helps); return; }
-  if (data.files) { if (here) here.files.take(data.files); return; }
-  if (data.ended) { here.ended(data.ended.code); return; }
-  if (data.stop) { here.program.stop(data.stop === 'hard'); return; }
-  // A command of `puckc` over the files that come along. What it changes goes back as it changes.
-  const files = new Files(), { module, bytes, args, variables } = data.command;
-  files.take(data.command.files);
-  if (data.command.tells) files.listeners.push(all => postMessage({ files: all.filter(([path]) => path.startsWith('/out/') || path.startsWith('/worlds/')) }));
-  const program = new Program(files, args, {
-    variables, say: (kind, text) => postMessage({ kind, text }),
-    run: (path, words) => new Promise(done => { here.ended = done; files.tell(); postMessage({ run: { path, words } }); }),
-    end: hard => postMessage({ end: hard ? 'hard' : 'soft' }),
-  });
-  here = { files, program };
-  let code = 1;
-  try { code = await program.run(bytes, module); } catch (error) { postMessage({ kind: 2, text: `${error?.stack ?? error}\n` }); }
-  files.tell();
-  postMessage({ code, memory: program.memory.buffer.byteLength });
-};
+if (typeof WorkerGlobalScope !== 'undefined') {
+  postMessage({ ready: true });
+  onmessage = async ({ data }) => {
+    if (data.helps) { help(data.helps); return; }
+    if (data.files) { if (here) here.files.take(data.files); return; }
+    if (data.ended) { here.ended(data.ended.code); return; }
+    if (data.stop) { here.program.stop(data.stop === 'hard'); return; }
+    // A command of `puckc` over the files that come along. What it changes goes back as it changes.
+    const files = new Files(), { module, bytes, args, variables } = data.command;
+    files.take(data.command.files);
+    if (data.command.tells) files.listeners.push(all => postMessage({ files: all.filter(([path]) => path.startsWith('/out/') || path.startsWith('/worlds/')) }));
+    const program = new Program(files, args, {
+      variables, say: (kind, text) => postMessage({ kind, text }),
+      run: (path, words) => new Promise(done => { here.ended = done; files.tell(); postMessage({ run: { path, words } }); }),
+      end: hard => postMessage({ end: hard ? 'hard' : 'soft' }),
+    });
+    here = { files, program };
+    let code = 1;
+    try { code = await program.run(bytes, module); } catch (error) { postMessage({ kind: 2, text: `${error?.stack ?? error}\n` }); }
+    files.tell();
+    postMessage({ code, memory: program.memory.buffer.byteLength });
+  };
+}

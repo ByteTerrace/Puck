@@ -85,6 +85,7 @@ struct Work {
   globals: u32
   has_table: bool
   has_split: bool
+  named: u32           // The function whose address the code took last.
   elements: Lists.List(u32)
   edges: Lists.List(Edge)
   twins: [WasmHelps.Help]
@@ -666,6 +667,7 @@ positional fn global(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &WasmRul
     let at = w.elements.get(wrap(u32(nth.number))) else nowhere
     symbol = (w.functions.get(at) else Function()).name
     w.must(at != nowhere, "a function is named that is not in the table")
+    w.named = at
   } else {
     w.must(n.number == WasmBytes.global_base, "a global is read that no module takes")
   }
@@ -741,10 +743,13 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &Wasm
       if w.live { let _ = c.append(Pir.Step(op = .fault), stack([text]), [], w.here) }
     } else if n.number == 1 and w.has_split {
       // One range has all steps of the loop, at place 0.
-      let to = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
+      let body = w.functions.get(w.named) else Function()
+      let is_body = body.shape.takes == "liii" and body.shape.gives == "i"
+      w.must(is_body, "a loop on several threads runs something else")
+      let _ = w.take_whole(&c, 'l')
       let _ = w.take_whole(&c, 'i')
       w.push(&c, 'i', w.number_here(&c, 0, half))
-      w.call_shape(&c, Shape(takes = "liii", gives = "i"), Pir.Step(op = .call_pointer), to, true)
+      w.call_shape(&c, body.shape, Pir.Step(op = .call, symbol = body.name), nowhere, body.stacks)
     } else {
       w.call_shape(&c, own.shape, Pir.Step(op = .call, symbol = own.name), nowhere, own.stacks)
     }
@@ -759,7 +764,6 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &Wasm
     let other = w.take(0)
     let one = w.take(other.type)
     let type = if one.type != 0 then one.type else other.type
-    w.must(type != 'v', "a `select` without a type chooses between vectors")
     if one.truth and other.truth {
       w.push_truth(&c, w.put(&c, .select, stack([chosen, one.value, other.value]), truth))
       return
@@ -1003,7 +1007,11 @@ positional fn find_calls(w: &Work, room: &Supplies.Supply, of: u32) {
   while not b.is_done() bound greatest(u32) {
     b.next(&n)
     if n.code == 0x10 { room.push(&w.edges, Edge(from = of, to = clamp(n.number))) }
-    if n.code == 0x11 or ((n.code == 0x23 or n.code == 0x24) and n.number == WasmBytes.global_stack) { f.stacks = true }
+    if n.code == 0x11
+        or (n.code == 0x10 and n.number == 1 and w.has_split)
+        or ((n.code == 0x23 or n.code == 0x24) and n.number == WasmBytes.global_stack) {
+      f.stacks = true
+    }
   }
 }
 

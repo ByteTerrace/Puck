@@ -16,8 +16,8 @@
 /// The section `puck` says before all others what it needs, each number a `u32`: how many bytes for constants and
 /// cells, how many places in the table, how many bytes of the stack in memory, how many exports it has, and at which
 /// byte the flags of the memory stand, which are 5, or 7 where threads share it. Behind these comes how many functions
-/// can call themselves, and for each its number, how many of its calls can be open at once, and in two
-/// numbers, the low one first, how many there can be in all.
+/// can call themselves, and for each its number, how many of its calls can be open at once, and in two numbers, the low
+/// one first, how many there can be in all.
 module Wasm
 import Arenas
 import Graphs
@@ -211,7 +211,7 @@ export positional fn write(
       told.write("the system gives no memory for the code")
       return false
     }
-    let numbers_kept = u64(takes.count) + gives.count + w.locals.count
+    let numbers_kept = u64(takes.count) + gives.count + w.locals.count + w.doubles
     let shares = any(for step in f.steps.each(m.steps.used()) { step.op == .split })
     let memory = sat(w.frame + (if shares then Linker.split_stack else 0))
     var frame = WasmDepths.Frame(memory = memory, kept = WasmDepths.kept_of(numbers_kept))

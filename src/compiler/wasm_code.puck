@@ -3,9 +3,10 @@
 /// the rest: it knows the processor.
 ///
 /// A lane is one or two numbers of WebAssembly: an `i32` for up to 32 bits, with its sign or zeros above, an `i64` for
-/// 64 bits and an address, two of them for 128 bits with the low one first, and an `f32`. A vector is its lanes. Each
-/// number has a [Slot]: a local, or a constant, which has none. A step that only takes numbers apart or names them anew
-/// makes no code, but has the slots of its operands ([shares]).
+/// 64 bits and an address, two of them for 128 bits with the low one first, and an `f32`. A vector is its lanes, but
+/// for one of 32 bytes ([is_packed]): that is two `v128`, for the loops that [Abreast] made of others work on those.
+/// Each number has a [Slot]: a local, or a constant, which has none. A step that only takes numbers apart or names them
+/// anew makes no code, but has the slots of its operands ([shares]).
 ///
 /// A local is free again after the last step that reads it, and the next value of its type takes it ([release]).
 ///
@@ -26,10 +27,10 @@ const nowhere: u32 = Pir.nowhere
 const least_fixed: i64 = -greatest(i64)
 
 /// The numbers that WebAssembly has.
-export enum Type: u8 { none = 0 i32 = 0x7F i64 = 0x7E f32 = 0x7D }
+export enum Type: u8 { none = 0 i32 = 0x7F i64 = 0x7E f32 = 0x7D v128 = 0x7B }
 
-/// Where a number is: in a local, or known.
-export struct Slot { type: Type = .i32 known: bool = false number: u64 = 0 }
+/// Where a number is: in a local, or known. [high] is the upper half of a `v128`.
+export struct Slot { type: Type = .i32 known: bool = false number: u64 = 0 high: u64 = 0 }
 
 // One lane: one number, or two of 128 bits.
 struct Lane { low: Slot = Slot() high: Slot = Slot() }
@@ -69,10 +70,12 @@ export struct Work {
   owned: &[bool]                 // By value whether its slots are locals of its own.
   code: Lists.List(u8)
   locals: Lists.List(u8)         // The types of all locals behind the parameters.
+  doubles: u32                   /// How many of these have 128 bits, which are as long as two.
   takes: u32
   free_words: Lists.List(u32)
   free_longs: Lists.List(u32)
   free_reals: Lists.List(u32)
+  free_vectors: Lists.List(u32)
   spare: Lists.List(u32)         // Locals that one step needs for itself.
   opens: Lists.List(Open)
   foreign: &[bool]               /// Which externals are functions of the page.
@@ -99,15 +102,26 @@ export positional fn type_of(kind: Kinds.Kind) -> Type {
 /// How many numbers a lane of [kind] is.
 export positional fn parts(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.bytes() == 16 then 2 else 1 }
 
+/// Whether a value of [type] is two `v128`, the one with the first lanes first.
+export positional fn is_packed(type: Pir.Type) -> bool {
+  let kind = type.kind
+  return (kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64) and type.lanes * kind.bytes() == 32
+}
+
 /// How many numbers a value of [type] is.
-export positional fn count_of(type: Pir.Type) -> u32 { return type.lanes * parts(type.kind) }
+export positional fn count_of(type: Pir.Type) -> u32 {
+  return if is_packed(type) then 2 else type.lanes * parts(type.kind)
+}
+
+// What each of these is.
+positional fn number_of(type: Pir.Type) -> Type { return if is_packed(type) then .v128 else type_of(type.kind) }
 
 // Whether the numbers of [kind] go below zero.
 positional fn has_sign(kind: Kinds.Kind) -> bool { return kind.has_sign() }
 
 /// Puts the numbers of a value of [type] behind [to], each as the byte of its type.
 export positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {
-  for _ in 0..count_of(type) { room.push(&to, u8(type_of(type.kind))) }
+  for _ in 0..count_of(type) { room.push(&to, u8(number_of(type))) }
 }
 
 /// The number of the signature that [takes] and [gives] make.
@@ -149,6 +163,12 @@ positional fn real(w: &Work, room: &Supplies.Supply, bits: u32) {
   for k in 0..4 { w.op(&room, u8((bits >> (8 * k)) & 255)) }
 }
 
+// An instruction on vectors.
+positional fn on_vectors(w: &Work, room: &Supplies.Supply, code: u8) {
+  w.op(&room, 0xFD)
+  w.number(&room, code)
+}
+
 positional fn get_local(w: &Work, room: &Supplies.Supply, local: u32) {
   // What was set just now stays on the stack.
   if w.set_last == local and w.set_end == w.code.count and w.set_end != 0 {
@@ -171,6 +191,11 @@ positional fn set_local(w: &Work, room: &Supplies.Supply, local: u32) {
 positional fn get(w: &Work, room: &Supplies.Supply, slot: Slot) {
   if not slot.known {
     w.get_local(&room, clamp(slot.number))
+  } else if slot.type == .v128 {
+    w.on_vectors(&room, 0x0C)
+    for half in stack([slot.number, slot.high]) {
+      for k in 0..8 { w.op(&room, u8((half >> (8 * k)) & 255)) }
+    }
   } else if slot.type == .i32 {
     w.word(&room, wrap(slot.number))
   } else if slot.type == .i64 {
@@ -223,6 +248,8 @@ positional fn new_local(w: &Work, room: &Supplies.Supply, type: Type) -> u32 {
     if let free = w.free_words.pop() { return free }
   } else if type == .i64 {
     if let free = w.free_longs.pop() { return free }
+  } else if type == .v128 {
+    if let free = w.free_vectors.pop() { return free }
   } else {
     if let free = w.free_reals.pop() { return free }
   }
@@ -235,6 +262,8 @@ positional fn give_back(w: &Work, room: &Supplies.Supply, local: u32, type: Type
     room.push(&w.free_words, local)
   } else if type == .i64 {
     room.push(&w.free_longs, local)
+  } else if type == .v128 {
+    room.push(&w.free_vectors, local)
   } else {
     room.push(&w.free_reals, local)
   }
@@ -248,7 +277,9 @@ positional fn scratch(w: &Work, room: &Supplies.Supply, type: Type) -> Slot {
   return Slot(type = type, number = local)
 }
 
-positional fn type_at(byte: u32) -> Type { return if byte == 0x7F then .i32 else if byte == 0x7E then .i64 else .f32 }
+positional fn type_at(byte: u32) -> Type {
+  return if byte == 0x7F then .i32 else if byte == 0x7E then .i64 else if byte == 0x7B then .v128 else .f32
+}
 
 // Gives back what ended with the step [k].
 positional fn release(w: &Work, room: &Supplies.Supply, k: u32) {
@@ -277,7 +308,7 @@ positional fn release(w: &Work, room: &Supplies.Supply, k: u32) {
 positional fn own(w: &Work, room: &Supplies.Supply, v: u32) {
   let type = (w.body.values[v] else Pir.Value()).type
   if type.is_broad() or type.is_mask() { w.refuse("has vectors of 64 bytes, which only code for the upper target has") }
-  let of = type_of(type.kind)
+  let of = number_of(type)
   put_at(w.at, v, w.slots.count)
   w.owned[v] = true else { return }
   for _ in 0..count_of(type) {
@@ -299,6 +330,31 @@ positional fn lane_of(w: &Work, v: u32, k: u32) -> Lane {
   let each = parts(type.kind)
   let first = if type.lanes == 1 then 0 else sat(k * each)
   return Lane(low = w.slot_of(v, first), high = w.slot_of(v, sat(first + (each - 1))))
+}
+
+// The same for a value that can be packed: then the lane goes into a local for the step.
+positional fn any_lane(w: &Work, room: &Supplies.Supply, v: u32, k: u32) -> Lane {
+  let type = w.value_type(v)
+  if not is_packed(type) { return w.lane_of(v, k) }
+  let to = w.scratch(&room, type_of(type.kind))
+  w.get_packed_lane(&room, v, k)
+  w.set(&room, to)
+  return Lane(low = to)
+}
+
+positional fn get_packed_lane(w: &Work, room: &Supplies.Supply, v: u32, k: u32) {
+  let kind = w.value_type(v).kind
+  let bytes = max(kind.bytes(), 1)
+  let at: u32 = wrap(k * bytes)
+  w.get(&room, w.slot_of(v, (at >> 4) & 1))
+  w.on_vectors(&room, if bytes == 8 then 0x1D else 0x1B)
+  w.op(&room, u8(((at & 15) / (if bytes == 8 then 8 else 4)) & 3))
+  if bytes >= 4 { return }
+  if at & 3 != 0 {
+    w.word(&room, i32((at & 3) * 8))
+    w.op(&room, 0x76)
+  }
+  w.trim(&room, kind)
 }
 
 positional fn get_lane(w: &Work, room: &Supplies.Supply, lane: Lane, kind: Kinds.Kind) {
@@ -330,9 +386,14 @@ positional fn is_same(op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind) -> bool {
 // Whether [step] gives what its operands have, so that it takes their slots.
 positional fn shares(w: &Work, step: Pir.Step) -> bool {
   let op = step.op
-  if op == .constant or op == .prove or op == .vector or op == .extract or op == .insert { return true }
+  if op == .constant or op == .prove { return true }
+  let to = w.value_type(step.results.at)
+  if op == .vector or op == .insert { return not is_packed(to) }
+  if op == .extract { return not is_packed(w.value_type(w.operand(step, 0))) }
   if step.results.count != 1 or step.operands.count != 1 { return false }
-  return is_same(op, w.value_type(w.operand(step, 0)).kind, w.value_type(step.results.at).kind)
+  let from = w.value_type(w.operand(step, 0))
+  if is_packed(from) or is_packed(to) { return from == to and is_same(op, from.kind, to.kind) }
+  return is_same(op, from.kind, to.kind)
 }
 
 // Has the value [v] last until the step [at], which stands in the region [home]: in the region of [v] itself that is
@@ -966,6 +1027,16 @@ positional fn load(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: 
   let type = w.value_type(v)
   let step: i64 = type.kind.bytes() / parts(type.kind)
   if type.kind == .float16 { w.refuse("reads a `float16`, which only shaders have") }
+  if is_packed(type) {
+    for k in 0..2 {
+      let rest = w.get_place(&room, place, wrap(more + k * 16))
+      w.on_vectors(&room, 0x00)
+      w.op(&room, 0)
+      w.number(&room, rest)
+      w.set(&room, w.slot_of(v, k))
+    }
+    return
+  }
   for k in 0..count_of(type) {
     let rest = w.get_place(&room, place, wrap(more + k * step))
     w.reach(&room, load_code(type.kind), rest)
@@ -977,6 +1048,16 @@ positional fn store(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more:
   let type = w.value_type(v)
   let step: i64 = type.kind.bytes() / parts(type.kind)
   if type.kind == .float16 { w.refuse("writes a `float16`, which only shaders have") }
+  if is_packed(type) {
+    for k in 0..2 {
+      let rest = w.get_place(&room, place, wrap(more + k * 16))
+      w.get(&room, w.slot_of(v, k))
+      w.on_vectors(&room, 0x0B)
+      w.op(&room, 0)
+      w.number(&room, rest)
+    }
+    return
+  }
   for k in 0..count_of(type) {
     let rest = w.get_place(&room, place, wrap(more + k * step))
     w.get(&room, w.slot_of(v, k))
@@ -1251,6 +1332,21 @@ positional fn share(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   if step.op == .constant {
     let of = type_of(type.kind)
     let numbers = step.extra.each(w.body.numbers)
+    if is_packed(type) {
+      let halves = stack([u128; 2])
+      let bits: u32 = 8 * type.kind.bytes()
+      for k in 0..type.lanes {
+        let own = numbers[k] else 0
+        let place: u32 = wrap(k * bits)
+        let half = (place >> 7) & 1
+        halves[half] = halves[half] | wrap((own & (greatest(u128) >> (128 - clamp(bits, 1, 64)))) << (place & 127))
+      }
+      for one in halves {
+        room.push(&w.slots, Slot(type = .v128, known = true, number = wrap(one), high = wrap(one >> 64)))
+      }
+      put_at(w.at, v, at)
+      return
+    }
     for k in 0..type.lanes {
       let bits = numbers[k] else 0
       var low: u64 = wrap(bits)
@@ -1286,13 +1382,16 @@ positional fn each_lane(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let v = step.results.at
   let type = w.value_type(v)
   let (a, b, c) = (w.operand(step, 0), w.operand(step, 1), w.operand(step, 2))
+  if is_packed(type) and w.on_halves(&room, step) { return }
   let from = w.value_type(a).kind
   let other = w.value_type(b).kind
+  let made: &[Slot] = room.zeros(if is_packed(type) then type.lanes else 0)
+  for k in 0..length(made) { made[k] = w.scratch(&room, type_of(type.kind)) }
   for k in 0..type.lanes {
-    let x = w.lane_of(a, k)
-    let y = w.lane_of(b, k)
-    let z = w.lane_of(c, k)
-    let to = w.lane_of(v, k)
+    let x = w.any_lane(&room, a, k)
+    let y = w.any_lane(&room, b, k)
+    let z = w.any_lane(&room, c, k)
+    let to = if is_packed(type) then Lane(low = made[k] else Slot()) else w.lane_of(v, k)
     if op.within(.add, .multiply) {
       w.sum(&room, step, type.kind, other, x, y)
     } else if op.within(.divide, .remainder) {
@@ -1320,6 +1419,279 @@ positional fn each_lane(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
       // A root of 128 bits has 64.
     }
     w.set_lane(&room, to, type.kind)
+  }
+  if is_packed(type) { w.pack(&room, v, made) }
+}
+
+// ---- vectors of 32 bytes
+
+// Puts together the vector [v] of its lanes.
+positional fn pack(w: &Work, room: &Supplies.Supply, v: u32, lanes: [Slot]) {
+  let kind = w.value_type(v).kind
+  let each: u32 = max(8 / max(kind.bytes(), 1), 1)
+  for half in 0..2 {
+    for word in 0..2 {
+      let first = (half * 2 + word) * each
+      if word == 1 { w.get(&room, w.slot_of(v, half)) }
+      for i in 0..each {
+        w.get_long(&room, lanes[u64(first) + i] else Slot(), kind)
+        if i > 0 {
+          w.long(&room, i64(i * kind.bytes() * 8))
+          w.op(&room, 0x86)
+          w.op(&room, 0x84)
+        }
+      }
+      w.on_vectors(&room, if word == 0 then 0x12 else 0x1E)
+      if word == 1 { w.op(&room, 1) }
+      w.set(&room, w.slot_of(v, half))
+    }
+  }
+}
+
+// Gets one half of a vector like the packed value [as], where [v] has its lanes or the one number for all of them.
+positional fn get_half(w: &Work, room: &Supplies.Supply, v: u32, half: u32) {
+  let type = w.value_type(v)
+  w.get(&room, w.slot_of(v, if is_packed(type) then half else 0))
+  if not is_packed(type) { w.spread(&room, type.kind) }
+}
+
+// Has each lane be the number on the stack.
+positional fn spread(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind) {
+  w.on_vectors(&room, 0x0F + nth_size(kind))
+}
+
+// 0 for lanes of one byte, 1 for two, 2 for four and 3 for eight.
+positional fn nth_size(kind: Kinds.Kind) -> u8 in 0..=3 {
+  let bytes = kind.bytes()
+  return if bytes == 1 then 0 else if bytes == 2 then 1 else if bytes == 4 then 2 else 3
+}
+
+const no_code: u8 = 255
+// By the size of a lane, the instructions that give each lane by itself.
+positional struct Sizes { op: Pir.Op stops: bool codes: [u8] }
+const by_size: [Sizes] = [
+  (.add, false, [0x6E, 0x8E, 0xAE, 0xCE]),
+  (.add, true, [0x70, 0x90, no_code, no_code]),
+  (.subtract, false, [0x71, 0x91, 0xB1, 0xD1]),
+  (.subtract, true, [0x73, 0x93, no_code, no_code]),
+  (.multiply, false, [no_code, 0x95, 0xB5, 0xD5]),
+  (.least, false, [0x77, 0x97, 0xB7, no_code]),
+  (.greatest, false, [0x79, 0x99, 0xB9, no_code]),
+  (.bits_and, false, [0x4E, 0x4E, 0x4E, 0x4E]),
+  (.bits_or, false, [0x50, 0x50, 0x50, 0x50]),
+  (.bits_xor, false, [0x51, 0x51, 0x51, 0x51]),
+  (.shift_left, false, [0x6B, 0x8B, 0xAB, 0xCB]),
+  (.shift_right, false, [0x6D, 0x8D, 0xAD, 0xCD]),
+  (.lanes_equal, false, [0x23, 0x2D, 0x37, 0xD6])
+]
+
+// The instruction for [op] on lanes of the size [nth], or [no_code].
+positional fn code_for(op: Pir.Op, stops: bool, nth: u8 in 0..=3) -> u8 {
+  let row = first_position(for it in by_size where it.op == op and it.stops == stops) else { return no_code }
+  return by_size[row].codes[nth]
+}
+
+// The number that all lanes of [v] have, if that is known.
+positional fn known_all(w: &Work, v: u32) -> u64? {
+  let type = w.value_type(v)
+  let first = w.slot_of(v, 0)
+  if not first.known { return none }
+  if type.lanes == 1 { return first.number }
+  if not is_packed(type) { return none }
+  let bits: u32 = clamp(8 * type.kind.bytes(), 8, 64)
+  let one = first.number & (greatest(u64) >> (64 - bits))
+  var all: u64 = 0
+  for k in 0..64 / bits { all = all | wrap(one << ((k * bits) & 63)) }
+  let other = w.slot_of(v, 1)
+  let is_one = first.number == all and first.high == all and other.known and other.number == all and other.high == all
+  return if is_one then one else none
+}
+
+// Works out a packed vector by instructions on its halves, if there are any for the step.
+positional fn on_halves(w: &Work, room: &Supplies.Supply, step: Pir.Step) -> bool {
+  let op = step.op
+  let v = step.results.at
+  let kind = w.value_type(v).kind
+  let size = nth_size(kind)
+  let (a, b, c) = (w.operand(step, 0), w.operand(step, 1), w.operand(step, 2))
+  let is_picked = op == .select and w.value_type(a).lanes == 1
+  if op == .complement or is_picked {
+    let holds = if is_picked then w.lane_of(a, 0).low else Slot()
+    for half in 0..2 {
+      w.get_half(&room, if is_picked then b else a, half)
+      if is_picked {
+        w.get_half(&room, c, half)
+        w.get(&room, holds)
+        w.op(&room, 0x1B)
+      } else {
+        w.on_vectors(&room, 0x4D)
+      }
+      w.set(&room, w.slot_of(v, half))
+    }
+    return true
+  }
+  if op == .clamp {
+    if size == 3 { return false }
+    for half in 0..2 {
+      w.get_half(&room, a, half)
+      w.get_half(&room, b, half)
+      w.on_vectors(&room, code_for(.greatest, false, size))
+      w.get_half(&room, c, half)
+      w.on_vectors(&room, code_for(.least, false, size))
+      w.set(&room, w.slot_of(v, half))
+    }
+    return true
+  }
+  if op == .shift_left or op == .shift_right {
+    let by = w.known_all(b) else { return false }
+    for half in 0..2 {
+      w.get_half(&room, a, half)
+      w.word(&room, i32(by & 63))
+      w.on_vectors(&room, code_for(op, false, size))
+      w.set(&room, w.slot_of(v, half))
+    }
+    return true
+  }
+  let stops = op.within(.add, .multiply) and step.mode == .saturate
+  let code = code_for(op, stops, size)
+  if code == no_code {
+    // Only the sum and the difference of 32 bits that stop at the ends are made of two steps.
+    if size != 2 or not stops or op == .multiply { return false }
+    for half in 0..2 {
+      w.get_half(&room, a, half)
+      if op == .add {
+        w.get_half(&room, a, half)
+        w.on_vectors(&room, 0x4D)
+        w.get_half(&room, b, half)
+        w.on_vectors(&room, 0xB7)
+        w.on_vectors(&room, 0xAE)
+      } else {
+        w.get_half(&room, b, half)
+        w.on_vectors(&room, 0xB9)
+        w.get_half(&room, b, half)
+        w.on_vectors(&room, 0xB1)
+      }
+      w.set(&room, w.slot_of(v, half))
+    }
+    return true
+  }
+  for half in 0..2 {
+    w.get_half(&room, a, half)
+    w.get_half(&room, b, half)
+    w.on_vectors(&room, code)
+    w.set(&room, w.slot_of(v, half))
+  }
+  return true
+}
+
+// Makes a packed vector of single numbers, or puts one into it.
+positional fn assemble(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+  let v = step.results.at
+  let type = w.value_type(v)
+  let first = w.operand(step, 0)
+  if step.op == .vector and all(for one in w.body.reads(step) { one == first }) {
+    for half in 0..2 {
+      w.get(&room, w.slot_of(first, 0))
+      w.spread(&room, type.kind)
+      w.set(&room, w.slot_of(v, half))
+    }
+    return
+  }
+  let lanes: &[Slot] = room.zeros(type.lanes)
+  for k in 0..length(lanes) {
+    lanes[k] = if step.op == .vector then w.slot_of(w.operand(step, k), 0)
+        else if step.number == k then w.slot_of(w.operand(step, 1), 0)
+        else w.any_lane(&room, first, k).low
+  }
+  w.pack(&room, v, lanes)
+}
+
+// What the six steps on 32 bytes give where these are packed.
+positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+  let op = step.op
+  let a = w.operand(step, 0)
+  let kind = w.value_type(a).kind
+  let size = nth_size(kind)
+  let v = step.results.at
+  if op == .lanes_equal {
+    let _ = w.on_halves(&room, step)
+  } else if op == .lanes_blend {
+    for half in 0..2 {
+      w.get_half(&room, w.operand(step, 1), half)
+      w.get_half(&room, w.operand(step, 2), half)
+      w.get_half(&room, a, half)
+      w.on_vectors(&room, 0x52)
+      w.set(&room, w.slot_of(v, half))
+    }
+  } else if op == .lanes_bits {
+    for half in 0..2 {
+      w.get(&room, w.slot_of(a, half))
+      w.on_vectors(&room, 0x64)
+    }
+    w.word(&room, 16)
+    w.op(&room, 0x74)
+    w.op(&room, 0x72)
+    w.set(&room, w.slot_of(v, 0))
+  } else if op == .lanes_least {
+    if size == 3 {
+      let least = w.scratch(&room, .i64)
+      let first = w.any_lane(&room, a, 0)
+      w.get(&room, first.low)
+      w.set(&room, least)
+      for k in 1..4 {
+        let next = w.any_lane(&room, a, k)
+        w.choose(&room, .least, kind, Lane(low = least), next)
+        w.set(&room, least)
+      }
+      w.get(&room, least)
+      w.set(&room, w.slot_of(v, 0))
+      return
+    }
+    // The least of both halves, and then of its own halves, until one lane is left.
+    let held = w.scratch(&room, .v128)
+    let code = code_for(.least, false, size)
+    w.get(&room, w.slot_of(a, 0))
+    w.get(&room, w.slot_of(a, 1))
+    w.on_vectors(&room, code)
+    w.set(&room, held)
+    var by: u32 = 8
+    while by >= kind.bytes() and by > 0 bound 4 {
+      w.get(&room, held)
+      w.get(&room, held)
+      w.get(&room, held)
+      w.on_vectors(&room, 0x0D)
+      for k in 0..16 { w.op(&room, u8(wrap(k + by) & 15)) }
+      w.on_vectors(&room, code)
+      w.set(&room, held)
+      by /= 2
+    }
+    w.get(&room, held)
+    w.on_vectors(&room, 0x1B)
+    w.op(&room, 0)
+    w.trim(&room, kind)
+    w.set(&room, w.slot_of(v, 0))
+  } else {
+    // The sums of ever longer lanes, up to eight bytes.
+    let counts = op == .lanes_ones
+    let held = w.scratch(&room, .v128)
+    for half in 0..2 {
+      w.get(&room, w.slot_of(a, half))
+      if counts { w.on_vectors(&room, 0x62) }
+      let from: u8 = if counts then 0 else size
+      if from == 0 { w.on_vectors(&room, 0x7D) }
+      if from <= 1 { w.on_vectors(&room, 0x7F) }
+      if from <= 2 {
+        w.set(&room, held)
+        w.get(&room, held)
+        w.get(&room, Slot(type = .v128, known = true, number = 0xFFFFFFFF, high = 0xFFFFFFFF))
+        w.on_vectors(&room, 0x4E)
+        w.get(&room, held)
+        w.word(&room, 32)
+        w.on_vectors(&room, 0xCD)
+        w.on_vectors(&room, 0xCE)
+      }
+      w.set(&room, w.slot_of(v, half))
+    }
   }
 }
 
@@ -1414,6 +1786,10 @@ positional fn direct(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
 // What the six steps on 32 bytes give, lane by lane.
 positional fn across(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let a = w.operand(step, 0)
+  if is_packed(w.value_type(a)) {
+    w.across_packed(&room, step)
+    return
+  }
   let from = w.value_type(a)
   let kind = from.kind
   let v = step.results.at
@@ -1649,6 +2025,11 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
     w.direct(&room, step)
   } else if op.within(.lanes_equal, .lanes_least) {
     w.across(&room, step)
+  } else if op == .vector or op == .insert {
+    w.assemble(&room, step)
+  } else if op == .extract {
+    w.get_packed_lane(&room, w.operand(step, 0), clamp(step.number))
+    w.set(&room, w.slot_of(v, 0))
   } else if op == .root and parts(w.value_type(w.operand(step, 0)).kind) == 2 {
     let from = w.operand(step, 0)
     w.get_all(&room, from)
@@ -1690,6 +2071,7 @@ export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: 
   w.free_words = Lists.List(memory = [])
   w.free_longs = Lists.List(memory = [])
   w.free_reals = Lists.List(memory = [])
+  w.free_vectors = Lists.List(memory = [])
   w.spare = Lists.List(memory = [])
   w.opens = Lists.List(memory = [])
   w.hints.clear()
@@ -1699,7 +2081,7 @@ export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: 
   w.takes = 0
   for v in 0..f.params.count {
     let type = w.value_type(v)
-    let of = type_of(type.kind)
+    let of = number_of(type)
     put_at(w.at, v, w.slots.count)
     w.owned[v] = true else { break }
     for _ in 0..count_of(type) {
@@ -1739,6 +2121,7 @@ export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: 
     w.release(&room, wrap(u32(k)))
   }
   w.op(&room, 0x0B)
+  w.doubles = count(for one in w.locals.used() where one == u8(Type.v128))
   // The locals, as many as there are of a type in a row.
   let head = stack(Lists.List(u8))
   let runs = stack(Lists.List(u8))
