@@ -12,9 +12,9 @@ of the shareware, `doom.wad`, `doom2.wad` or those of [Freedoom](https://freedoo
 The second one gives a page at `http://127.0.0.1:8080/?play=doom` that asks for the data file and keeps it in the
 browser. Click into the picture for the mouse, and press Escape to have it back.
 
-The arrows walk and turn, W, A, S and D walk too, Ctrl shoots, the space bar or E opens, Shift runs, Alt and the arrows step aside, `,` and `.` do
-that too, 1 to 7 choose a weapon, Tab shows the map, and Escape the menu. The mouse turns and shoots, and a gamepad works
-too. Saved games and what the menu chooses stay in the run directory, or in the browser.
+The arrows walk and turn, W, A, S and D walk too, Ctrl shoots, the space bar or E opens, Shift runs, Alt and the arrows
+step aside, `,` and `.` do that too, 1 to 7 choose a weapon, Tab shows the map, and Escape the menu. The mouse turns and
+shoots, and a gamepad works too. Saved games and what the menu chooses stay in the run directory, or in the browser.
 
 `--text "words=..."` gives the words of the command line of the time, and in a page `&words=...`:
 
@@ -25,14 +25,18 @@ too. Saved games and what the menu chooses stay in the run directory, or in the 
 | `-playdemo demo1` | plays a demo, and leaves |
 | `-timedemo demo1` | plays it as fast as it goes, with all its frames, and shows how many tics it had and what they came to |
 | `-states` | with `-timedemo`, writes a digest of each tic, which `--keep states=file` takes out ([reference](reference/README.md)) |
-| `-record x` | records one until Q. `--keep demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
+| `-record x` `-maxdemo 128` | records one until Q or until it has so many KiB, and leaves. `--keep demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
 | `-gameversion 1.9` | plays like that program: `1.666`, `1.7`, `1.8`, `1.9`, `ultimate`, `final`, `final2` or `1.10`, the released source. Without it, like the one that the game came with. |
 | `-classic` | only the keys of the time: without W, A, S, D and E |
 | `-loadgame 0` | begins with a saved game |
 | `-nosound` `-nosfx` `-nomusic` `-opl3` | silence, or music on a chip with 18 voices |
 | `-net 1 10.0.0.2` `-port 5029` `-deathmatch` `-altdeath` | a game with others, with `--network` |
+| `-timer 10` `-avg` | in a deathmatch, each level ends after so many minutes, or after 20 |
 
-`--data pwad=more.wad` gives a file that changes the game.
+`--data pwad=more.wad` gives a file that changes the game, and `--data config=default.cfg` the settings that the setup of
+the time wrote: keys, by their scan codes, buttons of the mouse, what Alt and a digit say to others, and what the menu
+has. What the menu has counts once for each file, and what is chosen there later stays. With such a file only its keys
+steer, as with `-classic`. When the game ends, its page of text stands in the terminal, but a web page does not show it.
 
 For a game of several, each names its own number and where all others are, in the order of their numbers. The first one
 says what is played. On two machines:
@@ -101,4 +105,6 @@ Chocolate Doom, which restored them, are:
 Crossing more than 128 things and lines in one trace is not like the program of the time, which wrote over other numbers
 then. The limits on planes, walls and sprites in a view are higher, so that no level ends the game.
 
-The text page at the end, joysticks of the time, and serial lines and modems are not here.
+Not here are joysticks of the time (a gamepad has buttons of its own), serial lines and modems, the number of voices in
+`default.cfg`, a demo of more than 128 KiB, a net game with fewer commands than tics (`-dup`, `-extratic`), and what
+helped those who made the game: `-devparm`, `-debugfile`, `-wart`, `-regdev` and the like.

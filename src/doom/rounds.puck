@@ -113,6 +113,7 @@ export positional fn begin_level(g: &Games.Game, of: &Wads.Files) -> bool {
   g.respawn_head = 0
   g.respawn_tail = 0
   Movers.begin_level(&g, 0)
+  g.timer = if g.deathmatch != 0 then g.timer_asked else -1
   g.display = g.console
   g.paused = false
   return true

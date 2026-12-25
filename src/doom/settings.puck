@@ -1,0 +1,141 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// What the program of the time read from its file `default.cfg`, which its setup wrote: a name, blanks, and a number,
+/// or a text in quotes, in each line. Keys are the numbers that a keyboard of the time sent for them (scan codes),
+/// which are the places of the keys here too.
+module Settings
+import Keys
+import Texts
+
+/// What a key can be chosen for.
+export const to_right: u32 = 0
+export const to_left: u32 = 1
+export const to_front: u32 = 2
+export const to_back: u32 = 3
+export const step_left: u32 = 4
+export const step_right: u32 = 5
+export const to_fire: u32 = 6
+export const to_use: u32 = 7
+export const to_strafe: u32 = 8
+export const to_run: u32 = 9
+const key_names: [[u8]; 10] = [
+  "key_right",
+  "key_left",
+  "key_up",
+  "key_down",
+  "key_strafeleft",
+  "key_straferight",
+  "key_fire",
+  "key_use",
+  "key_strafe",
+  "key_speed",
+]
+const usual: [u8; 10] = [Keys.right, Keys.left, Keys.up, Keys.down, ',', '.', Keys.control, ' ', Keys.alt, Keys.shift]
+/// What a button of the mouse can be chosen for.
+export const click_fire: u32 = 0
+export const click_strafe: u32 = 1
+export const click_front: u32 = 2
+const click_names: [[u8]; 3] = ["mouseb_fire", "mouseb_strafe", "mouseb_forward"]
+
+export struct Phrase { text: [u8; 80] count: u32 in 0..=80 = 0 }
+export struct Settings {
+  is_given: bool = false                   /// whether there is a file
+  keys: [u8; 10]
+  clicks: [u32; 3]                     /// a bit for the button, or 0
+  has_mouse: bool = true
+  macros: [Phrase; 10]
+  has_macro: [bool; 10]
+  // What the menu can choose too, or -1 where the file does not say it.
+  noise_volume: i32 = -1
+  music_volume: i32 = -1
+  messages: i32 = -1
+  low: i32 = -1
+  blocks: i32 = -1
+  mouse: i32 = -1
+  gamma: i32 = -1
+}
+
+/// What Alt and the digit [nth] say to others, or `none` where the file does not say it.
+export positional fn macro_of(s: Settings, nth: u32 in 0..10) -> [u8]? {
+  if not s.has_macro[nth] { return none }
+  return s.macros[nth].text[0..s.macros[nth].count]
+}
+
+// Reads a number as the source did: with `0x` in sixteens, else in tens. What is none is 0.
+positional fn number(text: [u8]) -> i32 {
+  let is_hex = length(text) > 2 and text[0] == '0' and text[1] == 'x'
+  let is_less = length(text) != 0 and text[0] == '-'
+  var n: i32 = 0
+  for i in 0..length(text) {
+    if (is_hex and i < 2) or (is_less and i == 0) { continue }
+    let c = text[i]
+    let one: i32 = if c >= '0' and c <= '9' then c - '0'
+        else if is_hex and c >= 'a' and c <= 'f' then c - 'a' + 10
+        else if is_hex and c >= 'A' and c <= 'F' then c - 'A' + 10
+        else -1
+    if one < 0 { break }
+    n = clamp(n, 0, 1000000) * (if is_hex then 16 else 10) + one
+  }
+  return if is_less then wrap(-n) else n
+}
+
+/// Reads [file] into [s], which has what is usual where it says nothing.
+export positional fn read(s: &Settings, file: [u8]) {
+  s = Settings()
+  s.is_given = length(file) != 0
+  s.keys = usual
+  for i in 0..3 { s.clicks[i] = 1 << i }
+  let lines = stack(Texts.Cursor(rest = file))
+  for turn in 0..512 {
+    if length(lines.rest) == 0 { return }
+    let line = lines.read_part('\n')
+    let gap = first_position(for c in line where c <= ' ') else { continue }
+    let name = line[0..gap]
+    let rest = line[gap..]
+    let from = first_position(for c in rest where c > ' ') else { continue }
+    take(&s, name, Texts.trimmed(rest[from..]))
+  }
+}
+
+positional fn take(s: &Settings, name: [u8], text: [u8]) {
+  let n = number(text)
+  for i in 0..10 {
+    if name != key_names[i] { continue }
+    let key = Keys.at_place(u32(max(n, 0)))
+    if key != 0 { s.keys[i] = key }
+    return
+  }
+  for i in 0..3 {
+    if name != click_names[i] { continue }
+    s.clicks[i] = if n >= 0 and n < 3 then 1 << u32(n) else 0
+    return
+  }
+  if length(name) == 10 and name[0..9] == "chatmacro" and length(text) > 1 and text[0] == '"' {
+    let nth = name[9] - '0' else { return }
+    if nth >= 10 { return }
+    let one = &s.macros[nth]
+    let own = text[1..length(text) - 1]
+    let count = min(length(own), 80)
+    for i in 0..count { one.text[i] = own[i] }
+    one.count = count
+    s.has_macro[nth] = true
+    return
+  }
+  if name == "use_mouse" { s.has_mouse = n != 0 }
+  if name == "sfx_volume" { s.noise_volume = clamp(n, 0, 15) }
+  if name == "music_volume" { s.music_volume = clamp(n, 0, 15) }
+  if name == "show_messages" { s.messages = clamp(n, 0, 1) }
+  if name == "detaillevel" { s.low = clamp(n, 0, 1) }
+  if name == "screenblocks" { s.blocks = clamp(n, 3, 11) }
+  if name == "mouse_sensitivity" { s.mouse = clamp(n, 0, 9) }
+  if name == "usegamma" { s.gamma = clamp(n, 0, 4) }
+}
+
+example {
+  let s = stack(Settings)
+  read(&s, "mouse_sensitivity\t\t3\r\nkey_fire 57\nkey_up 17\nmouseb_fire 2\nchatmacro1\t\"I'm OK.\"\nusegamma 0x2\n")
+  s.is_given and s.mouse == 3 and s.gamma == 2 and s.noise_volume == -1
+  s.keys[to_fire] == ' ' and s.keys[to_front] == 'w' and s.keys[to_back] == Keys.down
+  s.clicks[click_fire] == 4 and s.clicks[click_strafe] == 2
+  s.has_macro[1] and not s.has_macro[0] and s.macros[1].text[0..s.macros[1].count] == "I'm OK."
+}

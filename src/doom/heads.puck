@@ -8,6 +8,7 @@ import Letters
 import Noises
 import Pictures
 import Sayings
+import Settings
 import Sounds
 import Wads
 
@@ -54,6 +55,14 @@ export positional fn begin(h: &Head) {
 export positional fn say(g: &Games.Game, h: &Head, p: u32 in 0..4, text: [u8]) {
   set_line(&h.next, text)
   g.players[p].message = own_text
+}
+
+/// Tells the player here that [p] runs faster than anybody can.
+export positional fn say_turbo(g: &Games.Game, h: &Head, p: u32 in 0..4) {
+  let line = stack([u8; 82])
+  let n = Letters.append(&line, 0, Sayings.texts[names[p]])
+  let _ = Letters.append(&line, n, " is turbo!")
+  say(&g, &h, g.console, Letters.until_zero(line))
 }
 
 /// Has the last message shown again.
@@ -160,13 +169,13 @@ const macros: [u16; 10] = [
 ]
 
 /// Takes a key with the sign [c], where Alt is held if [alt]. Returns whether it was for the head.
-export positional fn respond(g: &Games.Game, h: &Head, c: u8, alt: bool) -> bool {
+export positional fn respond(g: &Games.Game, h: &Head, own_macros: Settings.Settings, c: u8, alt: bool) -> bool {
   let own = &g.players[g.console]
   if h.talks {
     if alt {
       let nth = c - '0' else { return false }
       let own_macro = macros[nth] else { return false }
-      let text = Sayings.texts[own_macro]
+      let text: [u8] = Settings.macro_of(own_macros, nth) else Sayings.texts[own_macro]
       send(&g, &h, 13)
       for sign in text { send(&g, &h, sign) }
       send(&g, &h, 13)

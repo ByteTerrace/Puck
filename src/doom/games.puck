@@ -334,6 +334,7 @@ export struct Game {
   respawn: bool = false
   deathmatch: i32 in 0..=2 = 0
   net_game: bool = false
+  timer_asked: i32 = 0         /// after how many tics a level ends where all fight all, or 0
   respawn_asked: bool = false  /// what the words of the start, or a demo, ask of each new game
   fast_asked: bool = false
   no_monsters: bool = false

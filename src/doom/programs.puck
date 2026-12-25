@@ -7,6 +7,7 @@ import Actors
 import Automaps
 import Bars
 import Desks
+import Farewells
 import Finales
 import Fixeds
 import Games
@@ -25,6 +26,7 @@ import Rounds
 import Saves
 import Sayings
 import Scenes
+import Settings
 import Sounds
 import States
 import Tallies
@@ -50,6 +52,7 @@ export struct Wish {
   traces: bool = false         /// whether it writes a digest of each tic then, and draws nothing
   traced: i32 = -1             /// the tic of which all words are written instead, or -1
   records: bool = false
+  demo_most: u32 in 0..=demo_bytes = demo_bytes          /// how many bytes a demo that is recorded can have
   classic: bool = false        /// whether only the keys of the time steer
   new_chip: bool = false       /// whether the music has a chip with 18 voices, as `DMXOPTION=-opl3` said
   no_noises: bool = false
@@ -60,6 +63,7 @@ export struct Wish {
   fight: i32 in 0..=2 = 0
   load: i32 in -1..6 = -1
   turbo: i32 in 0..=400 = 100
+  timer: i32 = 0               /// after how many tics a level ends where all fight all
 }
 
 export struct Program {
@@ -67,6 +71,7 @@ export struct Program {
   begun: bool = false
   works: bool = false          /// whether the data files are those of a game
   wish: Wish = Wish()
+  settings: Settings.Settings
   menu: Menus.Menu
   head: Heads.Head
   bar: Bars.Bar
@@ -125,6 +130,7 @@ export struct Program {
   recorded_count: u32 = 0
   /// Whether a demo is done that nobody took yet.
   has_recorded: bool = false
+  has_ended_demo: bool = false
   // Of each player's command, a number from the tic that it was made for, by which others find out if they differ.
   checks: [[i16; Nets.kept]; 4]
   net: Nets.Net
@@ -143,6 +149,7 @@ export struct Shelf {
   size: i32 in 0..=8 = 6
   mouse: i32 in 0..=9 = 5
   gamma: u32 in 0..5 = 0
+  settings: u64 = 0          /// the settings that these choices were last taken from
 }
 
 /// What a timed demo came to: its tics, the digest of the game when it ended, and one of all frames that were drawn.
@@ -172,14 +179,29 @@ positional fn take_choices(k: &Shelf, m: &Menus.Menu, g: &Games.Game) {
   m.gamma = k.gamma
 }
 
+// Lets a file of settings have its say, once: what the menu chooses later stays.
+positional fn take_settings(k: &Shelf, m: &Menus.Menu, g: &Games.Game, s: &Settings.Settings, file: [u8]) {
+  let own = hash_of(file)
+  if not s.is_given or k.settings == own { return }
+  k.settings = own
+  if s.noise_volume >= 0 { g.noise_volume = min(s.noise_volume, 15) }
+  if s.music_volume >= 0 { g.music_volume = min(s.music_volume, 15) }
+  if s.messages >= 0 { m.messages = s.messages != 0 }
+  if s.low >= 0 { m.low = s.low != 0 }
+  if s.blocks >= 3 { m.size = clamp(s.blocks, 3, 11) - 3 }
+  if s.mouse >= 0 { m.mouse = min(s.mouse, 9) }
+  if s.gamma >= 0 { m.gamma = u32(min(s.gamma, 4)) }
+}
+positional fn hash_of(text: [u8]) -> u64 { return MulCrc.hash(data = text, seed = 1) }
+
 // A number that differs for other data or other words.
-positional fn given_by(wad: [u8], pwad: [u8], words: [u8]) -> u64 {
+positional fn given_by(wad: [u8], pwad: [u8], config: [u8], words: [u8]) -> u64 {
   var h = hash(length(wad), hash(length(pwad), 1))
   for file in stack([Wads.u32_at(wad, 4), Wads.u32_at(wad, 8), Wads.u32_at(pwad, 4), Wads.u32_at(pwad, 8)]) {
     h = hash(file, h)
   }
   for c in words { h = hash(c, h) }
-  return max(h, 1)
+  return max(hash(hash_of(config), h), 1)
 }
 
 // The word [nth] of the text, which has a blank between two of them.
@@ -229,7 +251,7 @@ positional fn read_version(words: [u8]) -> Games.Version? {
 
 // Reads what the words of the start ask for: `-warp`, `-skill`, `-episode`, `-playdemo`, `-timedemo`, `-record`,
 // `-nomonsters`, `-fast`, `-respawn`, `-deathmatch`, `-altdeath`, `-loadgame`, `-turbo`, `-nosound`, `-nosfx` and
-// `-nomusic`, as the program of the time, and `-opl3`, which it had in the variable DMXOPTION.
+// `-nomusic`, `-timer`, `-avg` and `-maxdemo`, as the program of the time, and `-opl3`, which it had in the variable DMXOPTION.
 positional fn read_words(w: &Wish, words: [u8], second: bool) {
   for i in 0..256 {
     let word = word_of(words, i)
@@ -246,7 +268,10 @@ positional fn read_words(w: &Wish, words: [u8], second: bool) {
     if word == "-altdeath" { w.fight = 2 }
     if word == "-skill" and n >= 1 { w.skill = min(n, 5) - 1 }
     if word == "-loadgame" and n >= 0 { w.load = min(n, 5) }
-    if word == "-turbo" { w.turbo = if n < 10 then 200 else min(n, 400) }
+    if word == "-turbo" { w.turbo = if next == "" then 200 else clamp(n, 10, 400) }
+    if word == "-timer" { w.timer = clamp(n, 0, 10000) * 60 * 35 }
+    if word == "-avg" and w.timer == 0 { w.timer = 20 * 60 * 35 }
+    if word == "-maxdemo" and n >= 0 { w.demo_most = u32(min(n, 128)) * 1024 }
     if word == "-record" { w.records = true }
     if word == "-classic" { w.classic = true }
     if word == "-states" {
@@ -291,13 +316,15 @@ positional fn read_net(n: &Nets.Net, words: [u8]) {
   }
 }
 
-positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, words: [u8]) {
+positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, config: [u8], words: [u8]) {
   p.begun = true
   Wads.note_names(&p.index, &of)
   p.works = Rounds.open(&g, &of, read_version(words))
   Menus.begin(&p.menu)
   for i in 0..6 { if k.counts[i] != 0 { Menus.set_name(&p.menu, i, Letters.until_zero(k.saves[i][0..24])) } }
   take_choices(&k, &p.menu, &g)
+  Settings.read(&p.settings, config)
+  take_settings(&k, &p.menu, &g, &p.settings, config)
   Scenes.size_view(&p.view, p.menu.size + 3, p.menu.low)
   if not p.works { return }
   g.playing[0] = true
@@ -309,6 +336,7 @@ positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, wor
   g.fast_asked = w.fast
   g.respawn_asked = w.respawn
   g.deathmatch = w.fight
+  g.timer_asked = w.timer
   if p.net.on { return }
   if w.demo != 0 {
     g.demo = Wads.find(&of, w.demo)
@@ -359,7 +387,11 @@ positional fn begin_record(p: &Program, g: &Games.Game) {
   g.tic = 0
 }
 // Writes what a player does, and takes it as a demo will: with fewer steps for a turn.
-positional fn record_command(p: &Program, cmd: &Games.Command) {
+positional fn record_command(p: &Program, g: &Games.Game, cmd: &Games.Command) {
+  if p.recorded_count + 16 > p.wish.demo_most {
+    end_record(&p, &g)
+    return
+  }
   record(&p, cmd.forward)
   record(&p, cmd.side)
   record(&p, i32(cmd.turn) >> 8)
@@ -369,8 +401,10 @@ positional fn record_command(p: &Program, cmd: &Games.Command) {
 positional fn end_record(p: &Program, g: &Games.Game) {
   record(&p, 0x80)
   p.has_recorded = true
+  p.has_ended_demo = true
   g.demo_recording = false
-  begin_title(&p, &g)
+  // The program of the time ended then.
+  g.over = true
 }
 
 // ---- The title
@@ -580,7 +614,7 @@ positional fn stroke(p: &Program, g: &Games.Game, of: &Wads.Files, s: Keys.Strok
   }
   if g.stage == .level {
     if s.goes_down {
-      if Heads.respond(&g, &p.head, s.sign, p.held[Keys.alt]) { return }
+      if Heads.respond(&g, &p.head, p.settings, s.sign, p.held[Keys.alt]) { return }
       cheat(&p, &g, s.sign)
       if g.automap and g.deathmatch == 0 {
         if typed(&p, MAP, if s.sign >= 'A' and s.sign <= 'Z' then s.sign + 32 else s.sign) {
@@ -675,6 +709,11 @@ positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.D
   p.mouse_x = wrap(clamp(d.moved.x, -4096, 4096) * 4 * (p.menu.mouse + 5) / 10)
   p.mouse_y = wrap(-clamp(d.moved.y, -4096, 4096) * 4 * (p.menu.mouse + 5) / 10)
   p.mouse_buttons = u32(d.buttons) | d.clicked
+  if not p.settings.has_mouse {
+    p.mouse_x = 0
+    p.mouse_y = 0
+    p.mouse_buttons = 0
+  }
   p.pad = u32(d.pad) | d.pressed
   p.stick_x = i32(floor(d.left_stick.x * 65535))
   p.stick_y = i32(floor(d.left_stick.y * 65535))
@@ -726,13 +765,16 @@ positional fn twice(p: &Program, nth: u32 in 0..2, down: bool) -> bool {
 const turns: [i32; 3] = [640, 1280, 320]
 /// What the player at this machine does in this tic.
 export positional fn command(p: &Program, g: &Games.Game) -> Games.Command {
-  let fast = p.held[Keys.shift] or p.pad & 0x10 != 0
-  let strafes = p.held[Keys.alt] or p.mouse_buttons & 2 != 0
-  let walk: i32 = if fast then 50 else 25
-  let sideways: i32 = if fast then 40 else 24
-  let right = p.held[Keys.right]
-  let left = p.held[Keys.left]
+  let keys = &p.settings.keys
+  let clicks = &p.settings.clicks
+  let fast = p.held[keys[Settings.to_run]] or p.pad & 0x10 != 0
+  let strafes = p.held[keys[Settings.to_strafe]] or p.mouse_buttons & clicks[Settings.click_strafe] != 0
+  let walk: i32 = (if fast then 50 else 25) * p.wish.turbo / 100
+  let sideways: i32 = (if fast then 40 else 24) * p.wish.turbo / 100
+  let right = p.held[keys[Settings.to_right]]
+  let left = p.held[keys[Settings.to_left]]
   let dead: i32 = 8192
+  let most: i32 = 50 * p.wish.turbo / 100
   p.turn_held = if right or left then min(p.turn_held + 1, 1000) else 0
   let speed = turns[if p.turn_held < 6 then 2 else if fast then 1 else 0]
   var forward: i32 = 0
@@ -746,20 +788,24 @@ export positional fn command(p: &Program, g: &Games.Game) -> Games.Command {
     if left { turn = turn + speed }
   }
   // Games of today have these keys, and the words can take them away.
-  let more = not p.wish.classic
-  if p.held[Keys.up] or (more and p.held['w']) { forward = forward + walk }
-  if p.held[Keys.down] or (more and p.held['s']) { forward = forward - walk }
-  if p.held['.'] or (more and p.held['d']) { side = side + sideways }
-  if p.held[','] or (more and p.held['a']) { side = side - sideways }
+  let more = not p.wish.classic and not p.settings.is_given
+  if p.held[keys[Settings.to_front]] or (more and p.held['w']) { forward = forward + walk }
+  if p.held[keys[Settings.to_back]] or (more and p.held['s']) { forward = forward - walk }
+  if p.held[keys[Settings.step_right]] or (more and p.held['d']) { side = side + sideways }
+  if p.held[keys[Settings.step_left]] or (more and p.held['a']) { side = side - sideways }
   // A stick that is pushed all the way runs, and the other one turns.
-  if abs(clamp(p.stick_y, -65535, 65535)) > dead { forward = forward - clamp(p.stick_y, -65535, 65535) * 50 / 65535 }
-  if abs(clamp(p.stick_x, -65535, 65535)) > dead { side = side + clamp(p.stick_x, -65535, 65535) * 40 / 65535 }
+  if abs(clamp(p.stick_y, -65535, 65535)) > dead { forward = forward - clamp(p.stick_y, -65535, 65535) * most / 65535 }
+  if abs(clamp(p.stick_x, -65535, 65535)) > dead {
+    side = side + clamp(p.stick_x, -65535, 65535) * 4 / 5 * most / 65535
+  }
   if abs(clamp(p.turn_x, -65535, 65535)) > dead { turn = turn - clamp(p.turn_x, -65535, 65535) * 1280 / 65535 }
   var cmd = Games.Command()
   cmd.chat = Heads.next_sent(&p.head)
   var buttons: u32 = 0
-  if p.held[Keys.control] or p.mouse_buttons & 1 != 0 or p.pad & 0x200 != 0 { buttons = Games.BT_ATTACK }
-  if p.held[' '] or (more and p.held['e']) or p.pad & 1 != 0 {
+  if p.held[keys[Settings.to_fire]] or p.mouse_buttons & clicks[Settings.click_fire] != 0 or p.pad & 0x200 != 0 {
+    buttons = Games.BT_ATTACK
+  }
+  if p.held[keys[Settings.to_use]] or (more and p.held['e']) or p.pad & 1 != 0 {
     buttons = buttons | Games.BT_USE
     p.clicks[0] = 0
   }
@@ -769,7 +815,7 @@ export positional fn command(p: &Program, g: &Games.Game) -> Games.Command {
     buttons = buttons | Games.BT_CHANGE | (key << Games.BT_WEAPON_SHIFT)
   }
   p.next_weapon = 0
-  let goes = p.mouse_buttons & 4 != 0
+  let goes = p.mouse_buttons & clicks[Settings.click_front] != 0
   if goes { forward = forward + walk }
   if twice(&p, 0, goes) { buttons = buttons | Games.BT_USE }
   if twice(&p, 1, strafes) { buttons = buttons | Games.BT_USE }
@@ -777,9 +823,9 @@ export positional fn command(p: &Program, g: &Games.Game) -> Games.Command {
   if strafes { side = wrap(side + p.mouse_x * 2) } else { turn = wrap(turn - p.mouse_x * 8) }
   p.mouse_x = 0
   p.mouse_y = 0
-  let most: i32 = 50
-  cmd.forward = i8(clamp(clamp(forward, -most, most) * p.wish.turbo / 100, -127, 127))
-  cmd.side = i8(clamp(clamp(side, -most, most) * p.wish.turbo / 100, -127, 127))
+  // A byte, so what is faster than 127 goes around, as in the source.
+  cmd.forward = wrap(clamp(forward, -most, most))
+  cmd.side = wrap(clamp(side, -most, most))
   if g.demo_recording {
     // A demo keeps 256 directions, and what is lost now comes with the next tic.
     let wanted: i32 = wrap(turn + p.carry)
@@ -891,7 +937,9 @@ export positional fn turn_game(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads
     let own = &g.players[i]
     own.cmd = cmds[i]
     if g.demo_playing { if not Rounds.read_demo(&g, &of, i) { end_demo(&p, &g) } }
-    if g.demo_recording { record_command(&p, &own.cmd) }
+    if g.demo_recording { record_command(&p, &g, &own.cmd) }
+    let t = if p.net.on then p.net.tic else g.tic
+    if own.cmd.forward > 50 and t & 31 == 0 and (t >> 5) & 3 == i32(i) { Heads.say_turbo(&g, &p.head, i) }
     let is = p.checks[i][slot]
     if p.net.on and g.net_game and not g.net_demo and p.net.tic > i32(Nets.kept) and is != own.cmd.consistency {
       p.net.fails = true
@@ -1094,6 +1142,7 @@ export positional fn turn(
   g: &Games.Game,
   wad: [u8],
   pwad: [u8],
+  config: [u8],
   words: [u8],
   d: Desks.Desk,
   came: Mails.Box,
@@ -1108,7 +1157,7 @@ export positional fn turn(
     mail.near = p.net.near
     return
   }
-  let given = given_by(wad, pwad, words)
+  let given = given_by(wad, pwad, config, words)
   if given != k.given or g.over {
     if p.works { put_choices(&k, &p.menu, &g) }
     k.given = given
@@ -1116,7 +1165,7 @@ export positional fn turn(
     g = Games.Game()
   }
   let of = stack(Wads.Files(main = wad, extra = pwad, index = p.index))
-  if not p.begun { begin(&p, &k, &g, &of, words) }
+  if not p.begun { begin(&p, &k, &g, &of, config, words) }
   if not p.works {
     say_nothing_there(wad, &to, &colors)
     return
@@ -1248,6 +1297,22 @@ export positional fn is_over(p: &Program, g: &Games.Game) -> bool {
   return g.over and (not p.net.on or p.net.leaving >= 4)
 }
 
+/// Writes to [to] what the program of the time left on the screen: the page of the data file, or what it said of a
+/// demo.
+export positional fn say_farewell(p: &Program, of: &Wads.Files, words: [u8], to: &[u8; Farewells.most]) {
+  to = 0
+  if not p.works or p.wish.is_timed { return }
+  if not p.has_ended_demo {
+    let page = Wads.lump_named(&of, "ENDOOM")
+    if length(page) == 4000 { Farewells.write(&to, page) }
+    return
+  }
+  let w = stack(Texts.Writer(to = &to[0..256]))
+  w.write("Demo ")
+  for i in 0..256 { if word_of(words, i) == "-record" { w.write(word_of(words, i + 1)) } }
+  w.write(".lmp recorded\n")
+}
+
 positional fn trace(p: &Program, g: &Games.Game, states: &[u8; trace_bytes]) {
   if p.report.shows { return }
   wrap(p.report.tics += 1)
@@ -1311,5 +1376,11 @@ positional fn one_tic(
 
 /// Whether the player walks and looks around, so that the mouse is for that alone.
 export positional fn steers(p: &Program, g: &Games.Game) -> bool {
-  return p.works and g.stage == .level and not g.demo_playing and not p.menu.is_on and not g.paused and not g.over
+  return p.works
+      and p.settings.has_mouse
+      and g.stage == .level
+      and not g.demo_playing
+      and not p.menu.is_on
+      and not g.paused
+      and not g.over
 }
