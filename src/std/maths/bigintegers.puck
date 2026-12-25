@@ -248,6 +248,14 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   let an = length(a)
   let bn = length(b)
   if an > most_words or bn > most_words or n > most_words { return false }
+  // Two of three calls have one word each ([sums]).
+  if an == 1 and bn == 1 and n > 1 {
+    let s = add_carry(a = a[0], b = b[0], carry = false)
+    out[0] = s.sum
+    out[1] = if s.carry then 1 else 0
+    for i in 2..n { out[i] = 0 }
+    return true
+  }
   // The words that all three views have.
   let both = min(an, bn, n)
   let whole = both / block * block
@@ -311,6 +319,12 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   let an = length(a)
   let bn = length(b)
   if an > most_words or bn > most_words or n > most_words { return false }
+  if an == 1 and bn == 1 and n > 0 {
+    let s = sub_borrow(a = a[0], b = b[0], borrow = false)
+    out[0] = s.difference
+    for i in 1..n { out[i] = if s.borrow then greatest(u64) else 0 }
+    return not s.borrow
+  }
   let both = min(an, bn, n)
   let whole = both / block * block
   var borrow = whole > 0 and subtract_blocks(&out[0..whole], a[0..whole], b[0..whole])
@@ -754,6 +768,14 @@ export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
   if an > most_words or n > most_words { return false }
+  // A number of one word in a longer view, as a literal has it while its digits are read.
+  if an > 0 and n > 1 and is_clear(a, 1) {
+    let part = mul_wide(by, a[0]) + plus
+    out[0] = wrap(part)
+    out[1] = upper(part)
+    for i in 2..n { out[i] = 0 }
+    return true
+  }
   let over = multiply_row(&out, a, by, plus)
   if an < n {
     out[an] = over
