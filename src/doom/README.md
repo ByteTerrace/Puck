@@ -44,8 +44,9 @@ says what is played. On two machines:
     puckc run src/doom --data wad=doom1.wad --network --text "words=-net 1 10.0.0.2 -warp 1 1"
     puckc run src/doom --data wad=doom1.wad --network --text "words=-net 2 10.0.0.1"
 
-A machine can also be `10.0.0.2:5030`, or have a name: `--find mate.local --text "words=-net 1 mate.local"`. A page plays along with `?play=doom&network&words=-net 2 10.0.0.1`, if its server
-runs with `--network` and its machine is reached at the port.
+A machine can also be `10.0.0.2:5030`, or have a name: `--find mate.local --text "words=-net 1 mate.local"`. A page
+plays along with `?play=doom&network&words=-net 2 10.0.0.1`, if its server runs with `--network` and its machine is
+reached at the port.
 
 ## What it comes to
 
@@ -64,7 +65,23 @@ the whole program shows of them, with wipes, bar and messages: each of the 64,00
 
 The port has the other versions differ from it in the distance at which sounds fade, the precision of floors, the sky of
 the second game, a skull that hits the floor, what ends an episode, and the teleports of Final Doom. These follow
-Chocolate Doom, and no program of 1995 was run to confirm them.
+Chocolate Doom, and no program of 1995 was run to confirm them. As 1.9 the port was held against Chocolate Doom's
+program, and every picture of these is the same in both:
+
+- the eleven demos, the title with what follows it, menus, help, cheats, a saved game, the map, and low detail
+- 190 public recordings of the shareware by up to three players, of which five go through all nine levels in one go.
+  Those of one player reach their exits, but for one that does so in no program. Those of several that begin on `E1M1`
+  reach none in any program either, so their level may have been another one.
+- `E1M1` from its start to its exit by keys and a mouse, played and recorded in a window and in Chrome
+- rooms with up to 180 lines across a shot, and 17 special ones under a step, which made the programs of the time write
+  over other numbers
+
+The music writes the same into its chip as the player of Chocolate Doom, for the 13 pieces of the shareware and the 41
+of Freedoom. All 108 effects are mixed as in the released source, but for the first and last 16 samples of each, which
+the program of the time left out.
+
+Chrome comes to the digest of each tic for all eleven demos. Of the three above, Edge does for the first and the third,
+and Firefox for the second and the third.
 
 Where the program differs from the released source on purpose:
 
@@ -99,12 +116,14 @@ Chocolate Doom, which restored them, are:
 - a shot goes on through a line without a back side, and a missile whose shooter is gone names nobody
 - more than eight crossed lines in one step write over what lies behind them, as far as games depend on that, and a
   donut without a neighbour takes the height that lay in its place in memory
+- more than 128 things and lines that one trace crosses do so too
 - a table of rejected sights that is too short is filled up as the memory of the time was
 - floors and ceilings are drawn with ten bits for the whole and six for the part of a place, as the program of the time did
 
-Crossing more than 128 things and lines in one trace is not like the program of the time, which wrote over other numbers
-then. The limits on planes, walls and sprites in a view are higher, so that no level ends the game.
+What an address was in such a place is a guess, for it differs from start to start. The limits on planes, walls and
+sprites in a view are higher, so that no level ends the game.
 
 Not here are joysticks of the time (a gamepad has buttons of its own), serial lines and modems, the number of voices in
-`default.cfg`, a demo of more than 128 KiB, a net game with fewer commands than tics (`-dup`, `-extratic`), and what
-helped those who made the game: `-devparm`, `-debugfile`, `-wart`, `-regdev` and the like.
+`default.cfg`, a demo of more than 128 KiB, a net game with fewer commands than tics (`-dup`, `-extratic`), the lines of
+text at the start, the sign of a disk while something is read, and what helped those who made the game: `-devparm` with
+its screenshots, `-debugfile`, `-wart`, `-regdev` and the like. The shareware takes a `pwad`, which the source refused.
