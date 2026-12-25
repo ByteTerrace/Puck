@@ -424,6 +424,15 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
       if gap > 0 { c.kept.push(&c.pairs, Checking.Pair(low = low, high = high, gap = 0)) }
     }
   }
+  // One that only falls stays at most at what it was, and so below all that this was known to be below.
+  for a in 0..written {
+    let own = Checking.Side(at = beside[a], is_local = true)
+    let start = Checking.Side(at = now(&c, own))
+    let way = way_of(&c, own.at, if loop_.asks == nowhere then loop_.body else loop_.node, c.tree.node(loop_.node).next)
+    if way == .none or any(for k in written..count { beside[k] == start.at }) { continue }
+    let low = if way == .falls then own else start
+    c.kept.push(&c.pairs, Checking.Pair(low = low, high = if way == .falls then start else own, gap = 0))
+  }
   loop_.pairs.count = sat(c.pairs.count - loop_.pairs.at)
 }
 
@@ -431,7 +440,20 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
 // below zero, and a sum that wraps comes round.
 enum Way { none falls rises }
 
-// The way of the local [at] by the assignment [node], which gives `at - 1`, `sat(at - 1)` or `at - a - b`.
+// The way of the local [at] by the assignments between [first] and [end].
+positional fn way_of(c: &Checking.Checking, at: u32, first: u32, end: u32) -> Way {
+  var way = Way.none
+  for node in first..max(first, end) {
+    if c.kind(node) != .Assign and not (c.kind(node) == .Argument and c.tree.adds(node)) { continue }
+    if not Records.lies_in(&c, c.target(node)).has(at) { continue }
+    let own = step_way(&c, at, node)
+    if own == .none or (way != .none and own != way) { return .none }
+    way = own
+  }
+  return way
+}
+
+// The same of the assignment [node], which gives `at - 1`, `sat(at - 1)` or `at - a - b`.
 positional fn step_way(c: &Checking.Checking, at: u32, node: u32) -> Way {
   var rest = c.part(node, if c.count(node) == 1 or c.kind(c.part(node, 1)) == .Block then 0 else 1)
   var way = Way.none

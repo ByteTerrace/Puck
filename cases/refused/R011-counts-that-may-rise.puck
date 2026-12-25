@@ -1,0 +1,35 @@
+/// A step that takes something away is no fall where it can come round, or where what it takes can be below zero.
+module CountsThatMayRise
+
+fn round(v: [u32], end: u32) -> u32 {
+  if end >= length(v) { return 0 }
+  var j = end
+  var sum: u32 = 0
+  while j != 1 bound 9 {
+    sum = wrap(sum + v[j])  // says R011
+    wrap(j -= 3)
+  }
+  return sum
+}
+
+fn below(v: [u32; 8], by: i32 in -9..=9) -> u32 {
+  var j: i32 = 7
+  var sum: u32 = 0
+  for turn in 0..9 {
+    if j < 0 { return sum }
+    sum = wrap(sum + v[j])  // says R011
+    sat(j -= by)
+  }
+  return sum
+}
+
+fn both(v: [u32; 8], up: bool) -> u32 {
+  var j: u32 = 7
+  var sum: u32 = 0
+  for turn in 0..9 {
+    sum = wrap(sum + v[j])  // says R011
+    sat(j -= 1)
+    if up { sat(j += 2) }
+  }
+  return sum
+}

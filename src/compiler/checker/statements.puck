@@ -3885,6 +3885,9 @@ positional fn limited(c: &Checking.Checking, node: u32, had: i256) -> Rest {
   return if own.over == nowhere then Rest() else Rest(part = .past, loop_ = own)
 }
 
+// The most turns that are tried until all pairs that are left stand. One that falls can take others with it.
+const most_rounds: u32 = 8
+
 // Tries the loop [l], and writes it. Where a guess of a trial does not hold in the code that stays, that is given up, and
 // the loop is written without any.
 positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
@@ -3956,10 +3959,10 @@ positional fn written_loop(c: &Checking.Checking, l: &Turns.Loop) {
     }
     if not c.turn.is_tried and not l.is_plain {
       Turns.pair_up(&c, &l)
-      for tries in 0..=3 {
+      for tries in 0..=most_rounds {
         let stood = Turns.standing(&c, &l)
         if stood == 0 { break }
-        if tries == 3 or not try_turn(&c, &l, .pairs) {
+        if tries == most_rounds or not try_turn(&c, &l, .pairs) {
           Turns.fall(&c, &l)
         } else if Turns.standing(&c, &l) == l.stood {
           break
