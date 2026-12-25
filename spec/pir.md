@@ -110,6 +110,12 @@ each lane. The verifier checks types and `lo ≤ hi` (`PIR04`). It rejects
 claims that contradict known bounds (`PIR13`). Only constants and `prove`
 results supply bounds for the following checks.
 
+A pass that puts a constant or a narrower value in the place of an operand can
+leave such a claim in an arm that is dead there, as `y` = 0 does in
+`if y != 0 then x / y else x`. Later passes trust claims without looking at the
+condition, so the pass turns the `prove` into a constant within its bounds
+(`Edited.settle_claims`).
+
 - Fixed-point `sqrt` needs a nonnegative operand.
 - Integer and fixed-point divisors must be nonzero. For signed `div` and
   `rem`, exclude `−1` or prove the dividend exceeds `MIN`.

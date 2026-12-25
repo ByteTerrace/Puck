@@ -56,17 +56,28 @@ export const most_draws: u32 = 4096
 const most_steps: u64 = 1 << 20
 const base: u64 = 4096
 
-/// What a side costs: picoseconds, and the bytes of its code with that of the functions which it still calls.
+/// What a side costs: picoseconds, and the bytes of its code with that of the functions which it still calls. The
+/// greatest number says of a time that no limit is known for it, as with a loop up to a `u32` within two others. A
+/// usual time has a limit where cases ran to their end, which count the turns.
 export struct Weight { usual: u64 = 0 longest: u64 = 0 bytes: u64 = 0 }
 
-/// Both sides, if the model has a price for them. It has none where the code that was made of a side [is_wrong], which
-/// is a fault of this module and none of the line.
+/// Both sides, if the model has a price for them ([is_known]). There is none
+/// - where the code that was made of a side [is_wrong], which is a fault of this module and none of the line,
+/// - where a line is weighed by itself and [is_unmet]: no input was found to meet its condition, as in a version that
+///   is never used,
+/// - where the linker makes no code of a side, as with `float16`, or the model has no price for one of its
+///   instructions,
+/// - where the system gives no memory.
+///
+/// None of these says that the right side costs no more, so it is taken for none of them ([pays]). A time without a
+/// limit is none of these: it is more than any other ([Weight]).
 export struct Both {
   left: Weight = Weight()
   right: Weight = Weight()
   is_known: bool = false
   cases: u32 = 0
   is_wrong: bool = false
+  is_unmet: bool = false
 }
 
 /// What is known of a parameter of a line.
@@ -99,11 +110,12 @@ export positional fn is_dear(b: Both) -> bool {
           or is_over(b.right.bytes, b.left.bytes, least_bytes))
 }
 
-/// Whether the right side costs no more: usually, and of two that take the same time in bytes. Without a price it is
-/// taken, since it calls less.
+/// Whether the right side costs no more: usually, and of two that take the same time in bytes. A side with a limit
+/// costs less than one without. Without a price, or a limit for the right side, nobody knows that it costs no more, and
+/// the left side is right in any case.
 export positional fn pays(b: Both) -> bool {
-  if not b.is_known or b.right.usual < b.left.usual { return true }
-  return b.right.usual == b.left.usual and b.right.bytes <= b.left.bytes
+  if not b.is_known or b.right.usual == greatest(u64) { return false }
+  return b.right.usual < b.left.usual or (b.right.usual == b.left.usual and b.right.bytes <= b.left.bytes)
 }
 
 example {
@@ -115,14 +127,21 @@ example {
   not is_dear(near) and not pays(near)
   is_dear(Both(left = left, right = Weight(usual = 100, longest = 100, bytes = 37), is_known = true))
   let same = Both(left = left, right = left, is_known = true)
-  not is_dear(same) and pays(same) and pays(Both())
+  not is_dear(same) and pays(same) and not pays(Both())
+  not pays(Both(left = left, right = Weight(usual = 100, longest = 100, bytes = 8), is_wrong = true))
+  // One side alone has a limit.
+  let endless = Weight(usual = greatest(u64), longest = greatest(u64), bytes = 20)
+  let ends = Both(left = endless, right = left, is_known = true)
+  pays(ends) and not is_dear(ends)
+  let never = Both(left = left, right = endless, is_known = true)
+  is_dear(never) and not pays(never) and not pays(Both(left = endless, right = endless, is_known = true))
 }
 
 /// [of] in words: "0.9 ns, at most 1.2, in 24 bytes".
 export positional fn said(room: &Supplies.Supply, of: Weight) -> [u8] {
   return room.joined([
     ns(&room, of.usual),
-    " ns, at most ",
+    if of.usual == greatest(u64) then ", at most " else " ns, at most ",
     ns(&room, of.longest),
     ", in ",
     room.decimal(of.bytes),
@@ -166,7 +185,8 @@ positional fn is_same(a: [Given], b: [Given]) -> bool {
 }
 
 /// Whether the right side of the line in the row [row] of [m] costs no more where [given] is known of its parameters
-/// ([Swaps.sides_in] has [left] and [right]). [by] gives the memory, or is nothing where nobody can tell.
+/// ([Swaps.sides_in] has [left] and [right]). [by] gives the memory. Where that is nothing, as for code in a buffer,
+/// nobody weighs anything, and the answer is that of the line by itself, which was weighed where it is written.
 export positional fn pays_here(
   s: &Scale,
   by: &[Pages.System],
@@ -178,14 +198,14 @@ export positional fn pays_here(
 ) -> bool {
   let system = &by[0] else { return true }
   if not s.is_open {
-    if not s.arena.open(by = &system, first = 1 << 20) { return true }
+    if not s.arena.open(by = &system, first = 1 << 20) { return false }
     s.is_open = true
     s.room.open(&s.arena.source)
-    if Rules.read(text = OperatorRules.table, to = &s.rules, from = &s.room.from) != none { return true }
+    if Rules.read(text = OperatorRules.table, to = &s.rules, from = &s.room.from) != none { return false }
   }
   let name = (m.functions.get(row) else Pir.Function()).name
   for one in s.memos.used() { if one.name == name and is_same(one.given, given) { return one.pays } }
-  let both = weigh(&system, s.rules.used(), &m, row, left, right, given)
+  let both = weigh_with(&system, s.rules.used(), &m, row, left, right, given, true)
   let kept = stack(Lists.List(Given))
   for one in given { s.room.push(&kept, Given(knows = one.knows, numbers = s.room.copy(one.numbers))) }
   let made = pays(both)
@@ -419,10 +439,12 @@ positional fn put_side(
 
 // ---- Cases
 
-// Runs of the code of an `identity`, to ask which inputs meet the condition of its line.
-struct Asking { run: Interpreter.Run row: u32 is_open: bool is_drawn: bool }
+// Runs of the code of an `identity`, to ask which inputs meet the condition of its line. For [late] of them it took more
+// than [most_steps], and nobody knows.
+struct Asking { run: Interpreter.Run row: u32 is_open: bool is_drawn: bool late: u32 }
 
-// Whether [lanes] meet what stands behind `when`: only then the code says whether both sides are the same.
+// Whether [lanes] meet what stands behind `when`: only then the code says whether both sides are the same. It says so
+// at its end.
 positional fn meets(r: &Supplies.Supply, a: &Asking, lanes: [u128]) -> bool {
   let run = &a.run
   let used: u64 = u64(Reports.used_at)
@@ -434,6 +456,7 @@ positional fn meets(r: &Supplies.Supply, a: &Asking, lanes: [u128]) -> bool {
   var stop = run.enter(a.row, &r.from)
   if stop == .none { stop = run.go(&r.from) }
   let is_met = stop == .done and (run.memory[used] else 0) == 1
+  if stop == .tired { sat(a.late += 1) }
   run.unwind(0)
   return is_met
 }
@@ -502,6 +525,8 @@ positional fn find_cases(
   let lanes = stack(Lists.List(u128))
   for nth in 0..draws {
     if to.count >= most or r.short { break }
+    // Code that is late for so many and in time for none is so for the rest.
+    if to.count == 0 and a.late >= enough_cases { break }
     lanes.count = 0
     let own: u64 = wrap((seed << 32) + nth)
     for k in 0..count { draw(&r, (types[k] else Pir.Value()).type, given[k] else Given(), own, 64 * u64(k), &lanes) }
@@ -573,8 +598,16 @@ positional fn weight_of(b: &Bench, name: u32) -> Weight? {
   b.cost.renew(elements = 0, turns = 0)
   let usual = b.cost.time(place, false)
   let longest = b.cost.time(place, true)
-  if b.cost.is_wrong or usual == greatest(u64) { return none }
+  if b.cost.is_wrong { return none }
   return Weight(usual = usual, longest = max(usual, longest), bytes = b.size_of(place))
+}
+
+// The usual time of the function [name] where a loop of which nobody knows how often it runs has [Costs.few] turns, as
+// `puckc ask` tells it.
+positional fn few_turns(b: &Bench, name: u32) -> u64 {
+  let place = b.cost.place_of(name) else { return greatest(u64) }
+  b.cost.renew(elements = Costs.few, turns = Costs.few)
+  return b.cost.time(place, false)
 }
 
 // The bytes of the function at [place] of [Bench.linked] and of all that it reaches.
@@ -596,6 +629,17 @@ positional fn size_of(b: &Bench, place: u32) -> u64 {
   return all
 }
 
+// Settles what the function in the row [row] of [m] claims of numbers that it was given ([Edited.settle_claims]).
+positional fn settle_side(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, row: u32) {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = m.functions.get(row) else Pir.Function(), to = &body) { return }
+  c.renew(&to)
+  c.read(&body)
+  c.settle_claims()
+  if c.changed { Inliner.write(&c, &to, &m, row) }
+}
+
+// Weighs both sides into [to], as [weigh_with] says.
 positional fn work(
   b: &Bench,
   by: &Pages.System,
@@ -604,6 +648,7 @@ positional fn work(
   left: [u32],
   right: [u32],
   given: [Given],
+  is_met: bool,
   to: &Both,
 ) {
   let m = stack(Pir.Module)
@@ -625,8 +670,10 @@ positional fn work(
   open_asking(&r, &m, wrap(own - 1), &a)
   if a.is_open { find_cases(&r, &m, line, given, &a, &cases, most_cases, most_draws, 0) }
   to.cases = cases.count
-  // A condition that none of the draws meets leaves this version out.
-  if cases.count == 0 and a.is_drawn { return }
+  // A condition that none of the draws meets leaves this version out. Where it is known to hold the draws have only missed
+  // what meets it, and where the code was late for some it may hold for these. Then the sides are weighed without cases.
+  to.is_unmet = cases.count == 0 and not is_met and a.is_drawn and a.late == 0
+  if to.is_unmet { return }
   let one = put_side(&r, &m, line, left, given, "'left")
   let other = put_side(&r, &m, line, right, given, "'right")
   if one == 0 or other == 0 { return }
@@ -634,6 +681,11 @@ positional fn work(
   r.push(&roots, one)
   r.push(&roots, other)
   Merged.keep(&c, &m, roots.used(), false)
+  // A side has the arms that are dead for what is given, as it has where [Swaps] puts it. With nothing given each arm
+  // is as the line has it, and what does not fit there is a mistake.
+  if any(for it in given { it.knows != .nothing }) {
+    for name in roots.used() { settle_side(&c, &b.made, &m, wrap(row_of(&m, name) - 1)) }
+  }
   // The passes trust the code that they get, and with code that is wrong one can go on without an end.
   let wrong = stack(Texts.Writer(to = stack([u8; 512])))
   if not Verifier.verify(of = &m, told = &wrong, from = &r.from) {
@@ -657,8 +709,14 @@ positional fn work(
   if not Linker.link(&l, &m, roots.used(), &b.linked, stack(Stores.Store), &told) { return }
   b.has_cost = b.cost.open(linked = &b.linked, m = &m, core = Cores.low, by = &by)
   if not b.has_cost { return }
-  let x = b.weight_of(one) else { return }
-  let y = b.weight_of(other) else { return }
+  var x = b.weight_of(one) else { return }
+  var y = b.weight_of(other) else { return }
+  // Where neither has a limit, the same number of turns for both tells them apart.
+  if x.usual == greatest(u64) and y.usual == greatest(u64) {
+    x.usual = b.few_turns(one)
+    y.usual = b.few_turns(other)
+    if b.cost.is_wrong { return }
+  }
   to.left = x
   to.right = y
   to.is_known = true
@@ -676,9 +734,24 @@ export positional fn weigh(
   right: [u32],
   given: [Given],
 ) -> Both {
+  return weigh_with(&by, rules, &m, row, left, right, given, false)
+}
+
+// The same, where [is_met] says that the condition of the line is known to hold, whether an input for that is found or
+// not.
+positional fn weigh_with(
+  by: &Pages.System,
+  rules: [Rules.Term],
+  m: &Pir.Module,
+  row: u32,
+  left: [u32],
+  right: [u32],
+  given: [Given],
+  is_met: bool,
+) -> Both {
   let made = stack(Both)
   let b = stack(Bench)
-  if open(&b, &by, rules) { work(&b, &by, &m, row, left, right, given, &made) }
+  if open(&b, &by, rules) { work(&b, &by, &m, row, left, right, given, is_met, &made) }
   close_bench(&b)
   return made
 }

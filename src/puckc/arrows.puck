@@ -12,7 +12,7 @@ import Swaps
 import Weighed
 
 /// A version of a line, such as that for `u8`: where it stands in one of the sources of a session, and what is known of
-/// it. [used] calls have its right side, and [left] others fit it and would cost more with that.
+/// it. [used] calls have its right side, and [left] others fit it and would cost more with that, or nobody knows.
 export struct Row {
   source: u32 = 0
   name: [u8] = ""      /// The function that has its code, with its module in front.
@@ -134,17 +134,22 @@ export positional fn costs(r: &Supplies.Supply, one: &Row, to: &Costs) {
   to.bytes = r.joined([r.decimal(right.bytes), " for ", r.decimal(left.bytes)])
 }
 
-/// What became of the calls that [one] fits, such as "3 calls, not 1 where it would cost more".
+/// What became of the calls that [one] fits, such as "3 calls, not 1 where it would cost more". A line without a price
+/// can have one at a call, by what is known there.
 export positional fn said_uses(r: &Supplies.Supply, one: &Row) -> [u8] {
   if one.used == 0 and one.left == 0 { return "no call" }
-  let left = if one.left == 0 then "" else r.joined([", not ", r.decimal(one.left), " where it would cost more"])
+  let why = if one.both.is_known then " where it would cost more" else " where it would cost more or has no price"
+  let left = if one.left == 0 then "" else r.joined([", not ", r.decimal(one.left), why])
   return r.joined([r.decimal(one.used), if one.used == 1 then " call" else " calls", left])
 }
 
 /// What is known of [one] in words.
 export positional fn said(r: &Supplies.Supply, one: &Row) -> [u8] {
   let how = if one.is_proved then "proved, " else "tried, "
-  if not one.both.is_known { return r.joined([how, "for no input"]) }
+  if not one.both.is_known {
+    let why = if one.both.is_unmet then "no input was found for a price; " else "without a price; "
+    return r.joined([how, why, said_uses(&r, &one)])
+  }
   let is = stack(Costs)
   costs(&r, &one, &is)
   let dear = if Weighed.pays(one.both) then "" else "dearer within the margin, "
