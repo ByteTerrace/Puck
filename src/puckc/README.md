@@ -359,7 +359,7 @@ and `check --each` does not start. What it links knows itself.
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.
 
-`lines`, `trials` and `wholes` hold [32768 results](../compiler/kept_results.puck) each. With more, those go that no command has
+`lines`, `trials` and `wholes` hold [32768 results](../std/kept/keptresults.puck) each. With more, those go that no command has
 used for the longest time, and none that the command which writes has used or made; `PUCK_KEPT=1` says so. Two commands
 that end together write one after the other and lose nothing of each other. A file that is damaged counts as empty.
 
