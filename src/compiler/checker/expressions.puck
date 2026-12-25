@@ -2611,7 +2611,9 @@ positional fn choice_of(
   if not c.goes_on() { return Checking.Found() }
   if Numbers.is_bare(a) and Numbers.is_bare(b) {
     let decimal = a.gives == .fraction or b.gives == .fraction
-    let kind: Kinds.Kind = if decimal and not want.kind.is_fixed() and not want.kind.is_float() then .fixed64
+    let has_floats = Shading.stage(&c) != .none
+    let kind: Kinds.Kind = if decimal and not want.kind.is_fixed() and not want.kind.is_float()
+        then (if has_floats then .float32 else .fixed64)
         else if want.kind == .none then .i32
         else want.kind
     a = Numbers.beside(&c, a, kind, node)
