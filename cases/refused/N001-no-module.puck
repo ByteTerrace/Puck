@@ -1,0 +1,22 @@
+// What stands in front of a dot and names nothing here can be a module that nobody gave, or a misspelt one.
+module Buyer
+interface Clocks { fn now() -> u32 }
+module Fixed implements Clocks
+export fn now() -> u32 { return 7 }
+module Boats
+export enum Sort { small large }
+module Owner
+enum Boats { a b }
+
+// says N001 placeholder "No module among the sources has this name either"
+fn missing() -> u32 { return Harbour.count() }
+// says N001 placeholder "No module among the sources has this name either"
+fn untyped(x: Harbour.Boat) -> u32 { return 1 }
+// says N001 suggestion "Did you mean `Lists`"
+fn near() -> u32 { return Listz.most }
+// says N001 suggestion "Did you mean `Clocks`"
+fn near_type(x: Clokcs.Time) -> u32 { return 1 }
+// says N001 suggestion "Module `Fixed` implements an interface"
+fn hidden() -> u32 { return Fixed.now() }
+// says N001 placeholder "`Boats` is no module here"
+fn both(x: Boats.Sort) -> u32 { return 1 }

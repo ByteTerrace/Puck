@@ -1,0 +1,15 @@
+// Modules that name each other need each other as if they imported each other.
+module One
+export fn one() -> u32 { return Two.two() }
+module Two
+// says N013 no edit "Use of `One` in `Two` closes a cycle"
+export fn two() -> u32 { return One.one() }
+module East
+import West
+export fn east() -> u32 { return West.west() }
+module West
+// says N013 no edit "Use of `East` in `West` closes a cycle"
+export fn west() -> u32 { return East.east() }
+module Self
+// says N013 no edit "Module `Self` names itself"
+export fn self() -> u32 { return Self.self() }
