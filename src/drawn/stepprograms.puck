@@ -244,7 +244,12 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
     // Of two ways that are the same name nothing is left, and nothing of what they hang on.
     let is_same = node(&p, one).does == .name and node(&p, two).does == .name and node(&p, one).a == node(&p, two).a
     let whole = if is_same then one else joined(&p, .choice, one, two)
-    let left = draw_name(&p, .fixed)
+    // What a condition says of a number can prove that it is not 0, and then its division takes no `else`.
+    var left = draw_name(&p, .fixed)
+    for _ in 0..3 {
+      if divides(&p, whole, node(&p, left).a, 0) { left = named(&p, (node(&p, left).a + 1) % 3) }
+    }
+    if divides(&p, whole, node(&p, left).a, 0) { return one }
     let right = if p.drawn.is_so(50) then draw_name(&p, .fixed) else draw(&p, .fixed, level + 1)
     let asked = joined(&p, .difference, left, right)
     if whole == one or asked == left { return one }
@@ -274,6 +279,23 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
       and from.bits + twice <= from.frac + 240
       and from.bits <= 200
   return if is_small then rounded(&p, .root, kind, all, 0) else one
+}
+
+// Whether the node [at] divides by the name [own] itself.
+positional fn divides(p: &Program, at: u32, own: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
+  if level == 20 { return true }
+  let one = node(&p, at)
+  match one.does {
+    name, constant { return false }
+    sum, difference, product, smaller, greater { }
+    opposite, size, root, turned, over { return divides(&p, one.a, own, level + 1) }
+    quotient {
+      let by = node(&p, one.b)
+      if by.does == .name and by.a == own { return true }
+    }
+    choice { if divides(&p, one.c, own, level + 1) or divides(&p, one.d, own, level + 1) { return true } }
+  }
+  return divides(&p, one.a, own, level + 1) or divides(&p, one.b, own, level + 1)
 }
 
 // Whether a divisor in the node [at] can be 0.
