@@ -72,7 +72,7 @@ positional fn take_checkout(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.P
 
 // ---- Links
 
-// The next link of [text] from [at] on: where its target begins and ends, and where to go on. Without one [until] is 0.
+// The next link of a text from a place on: where its target begins and ends, and where to go on. Without one [until] is 0.
 struct Link { from: u64 = 0 until: u64 = 0 next: u64 = 0 }
 
 // Finds a link in [line], which is no code: `[words](target)`, or `[name]: target` at its start.
