@@ -1,0 +1,124 @@
+/// A `match` over whole numbers, whose arms name numbers, constants and ranges, and an `else` that takes the rest.
+module Words
+
+fn kind(c: u8) -> u32 {
+  match c {
+    '(' { return 1 }
+    ')' { return 2 }
+    'a'..='z', 'A'..='Z', '_' { return 3 }
+    else { return 0 }
+  }
+}
+
+example {
+  kind(c = '(') == 1
+  kind(c = 'Q') == 3
+  kind(c = '@') == 0
+}
+
+// An open range goes to the end of the type, and the arms stand in any order.
+const middle: i32 = 0
+fn sign(n: i32) -> i32 { return match n { 1.. { 1 } middle { 0 } ..=-1 { -1 } } }
+
+example {
+  sign(n = 7) == 1
+  sign(n = 0) == 0
+  sign(n = least(i32)) == -1
+}
+
+// An end or a number is worked out by a call too. In brackets it can have the name of a type that is left open.
+fn end(n: i8) -> u32 {
+  return match n { least(i8)..=-100 { 1 } min(5, 6)..9 { 2 } greatest(i8) { 3 } abs(-100), 101 { 4 } else { 0 } }
+}
+fn is_last(n: T) -> bool where T in integer { return match n { (greatest(T)) { true } else { false } } }
+
+example {
+  end(n = -128) == 1
+  end(n = -99) == 0
+  end(n = 5) == 2
+  end(n = 9) == 0
+  end(n = 127) == 3
+  end(n = 100) == 4
+  is_last(n = 255u8)
+  is_last(n = 255u16) == false
+}
+
+// What the arm names is known in it, and what no arm has to name since it cannot come.
+const names: [u8; 4] = ['a', 'b', 'c', 'd']
+fn name_of(n: u32) -> u8 {
+  return match n {
+    0..4 { names[n] }
+    8..12 { names[n - 8] }
+    else { '?' }
+  }
+}
+fn parity(n: u32) -> bool { return match n % 4 { 0, 2 { true } 1, 3 { false } } }
+
+property(n: u32 in 0..=20) {
+  name_of(n = n) == (if n % 8 < 4 and n < 12 then names[n % 4] else '?')
+  parity(n = n) == (n % 2 == 0)
+}
+
+// The ends of the widest types, and what a loop changes while it goes on.
+fn far(n: u256) -> u32 { return match n { 0 { 0 } 1 << 255.. { 2 } else { 1 } } }
+fn walk(least: u32) -> u32 {
+  var at: u32 = 0
+  var sum: u32 = 0
+  while at < 6 bound 6 {
+    match at {
+      0 { sum = 1 }
+      1..=3 { sum = min(sum * 2, 100) }
+      else { if at > least { break } }
+    }
+    at += 1
+  }
+  return min(sum, 100) + min(at, 6)
+}
+
+example {
+  far(n = 0) == 0
+  far(n = 5) == 1
+  far(n = greatest(u256)) == 2
+  walk(least = 9) == 14
+  walk(least = 4) == 13
+}
+
+// A version for each type asks only for what that type has.
+fn digit(c: T) -> bool where T in integer { return match c { 48..=57 { true } else { false } } }
+
+example {
+  digit(c = 98u8) == false
+  digit(c = 50i64) == true
+}
+
+// An `else` takes the many variants that a function does not care for.
+enum Op {
+  halt load store add subtract multiply divide jump branch call(u32) leave wait
+  up down left right one two three four
+}
+fn steps(op: Op) -> u32 {
+  return match op {
+    halt, wait { 0 }
+    call(to) { min(to, 9) }
+    jump, branch, leave { 2 }
+    else { 1 }
+  }
+}
+fn stops(op: Op) -> bool {
+  match op {
+    halt { return true }
+    else { }
+  }
+  return false
+}
+
+example {
+  steps(op = .halt) == 0
+  steps(op = .wait) == 0
+  steps(op = .call(70)) == 9
+  steps(op = .branch) == 2
+  steps(op = .load) == 1
+  steps(op = .four) == 1
+  stops(op = .halt) == true
+  stops(op = .left) == false
+}

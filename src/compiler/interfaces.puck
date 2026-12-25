@@ -312,7 +312,8 @@ export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> b
   }
   match one.form {
     array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
-    none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, open, given, zeroed, compared, zeroed_and_compared {
+    none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, open, given, zeroed,
+        compared, zeroed_and_compared {
       return true
     }
   }

@@ -1,0 +1,158 @@
+/// Sums, differences and products that must fit their type. For words, and for numbers of two, the processor's flag
+/// says whether they do. It says so just where the number without an end lies in the type.
+module CheckedWords
+
+fn sum(a: T, b: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return a + b else none }
+fn difference(a: T, b: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return a - b else none }
+fn product(a: T, b: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return a * b else none }
+
+// One operand is a number, or comes from a shorter type.
+fn next(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return a + 1 else none }
+fn before(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return a - 1 else none }
+fn moved(a: T, by: u8) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return a + by else none }
+
+// The same with numbers that say more: nothing is past an end, or a shift or a sum gives the product.
+fn none_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return product(a = a, b = 0) }
+fn one_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return product(a = a, b = 1) }
+fn two_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return a * 2 else none }
+fn eight_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return a * 8 else none }
+fn ten_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return 10 * a else none }
+fn itself(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return sum(a = a, b = 0) }
+fn less_itself(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 {
+  return difference(a = a, b = a)
+}
+fn less_low(a: T) -> T? where T in u8, u16, u32, u64, u128 { return difference(a = a, b = a & 15) }
+
+// Whether [made] is [whole] if the type holds that, and nothing if not.
+fn is_right(made: T?, whole: i256) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 {
+  let is_there = whole >= least(T) and whole <= greatest(T)
+  let number = made else { return not is_there }
+  return is_there and number == whole
+}
+
+fn sums_right(a: T, b: T, by: u8) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 {
+  let x: i256 = a
+  let y: i256 = b
+  return is_right(made = sum(a = a, b = b), whole = wrap(x + y))
+      and is_right(made = difference(a = a, b = b), whole = wrap(x - y))
+      and is_right(made = next(a = a), whole = wrap(x + 1))
+      and is_right(made = before(a = a), whole = wrap(x - 1))
+      and is_right(made = moved(a = a, by = by), whole = wrap(x + by))
+      and is_right(made = itself(a = a), whole = x)
+      and is_right(made = less_itself(a = a), whole = 0)
+}
+
+fn products_right(a: T, b: T) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let x: i256 = a
+  let y: i256 = b
+  return is_right(made = product(a = a, b = b), whole = wrap(x * y))
+      and is_right(made = none_of(a = a), whole = 0)
+      and is_right(made = one_of(a = a), whole = x)
+      and is_right(made = two_of(a = a), whole = wrap(x * 2))
+      and is_right(made = eight_of(a = a), whole = wrap(x * 8))
+      and is_right(made = ten_of(a = a), whole = wrap(x * 10))
+}
+
+// A number near the end or the middle of the type that [which] says, or [drawn].
+fn placed(which: u8, drawn: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 {
+  let by = T((which >> 3) & 3)
+  let at = which & 7
+  if at < 2 { return wrap(by + least(T)) }
+  if at < 4 { return wrap(greatest(T) - by) }
+  if at == 4 { return by }
+  return if at == 5 then wrap(0 - by) else drawn
+}
+
+property(a: u8, b: u8, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: i8, b: i8, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: u16, b: u16, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: i16, b: i16, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: u32, b: u32, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: i32, b: i32, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: u64, b: u64, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: i64, b: i64, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by) and products_right(a = x, b = y)
+}
+property(a: u128, b: u128, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by)
+}
+property(a: i128, b: i128, first: u8, second: u8, by: u8) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  sums_right(a = x, b = y, by = by)
+}
+
+// In a loop, where something else is done if it does not fit.
+struct Total { sum: i64 past: u32 }
+
+fn total(all: [i64; 5]) -> Total {
+  var sum: i64 = 0
+  var past: u32 = 0
+  for one in all {
+    let more = sum + one else {
+      wrap(past += 1)
+      continue
+    }
+    sum = more
+  }
+  return Total(sum = sum, past = past)
+}
+
+property(all: [i64; 5]) {
+  var whole: i128 = 0
+  var past: u32 = 0
+  for one in all {
+    let more: i128 = wrap(whole + one)
+    if more >= least(i64) and more <= greatest(i64) { whole = more } else { wrap(past += 1) }
+  }
+  let made = total(all = all)
+  made.sum == whole and made.past == past
+}
+
+property(a: u64) { is_right(made = less_low(a = a), whole = wrap(i256(a) - (a & 15))) }
+property(a: u128) { is_right(made = less_low(a = a), whole = wrap(i256(a) - (a & 15))) }
+
+// Lines about products that fit are proved from the same bits as the product in twice the width.
+fn fits_twice(a: u64) -> bool {
+  let _: u64 = a * 2 else { return false }
+  return true
+}
+identity(a: u64) { fits_twice(a = a) => a <= greatest(i64) }
+
+fn is_exact(a: i64) -> bool {
+  let four: i64 = a * 4 else { return true }
+  return four >> 2 == a
+}
+identity(a: i64) { is_exact(a = a) => true }

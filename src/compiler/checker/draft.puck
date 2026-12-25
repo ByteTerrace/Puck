@@ -67,6 +67,17 @@ export struct Constant { type: Pir.Type at: u32 value: u32 }
 /// Where the two numbers that the step [step] reads lay when it was put there.
 export struct Reach { step: u32 = nowhere a: Bounds.Range = Bounds.any b: Bounds.Range = Bounds.any }
 
+/// That whoever goes on asked by [low] and [high] whether [value], which an operator gave, lies in the type [kind].
+export struct Over {
+  value: u32
+  kind: Kinds.Kind
+  low: u32                  /// Whether it is not below that, or [nowhere] if nobody had to ask,
+  high: u32                 /// and whether it is not above.
+  is_read: bool = false     /// Whether a step takes it as a number of [kind] or asks one of these,
+  is_kept: bool = false     /// or does something else with it.
+  word: u32 = nowhere       /// The number of [kind] that `Carries` has instead.
+}
+
 /// A region that [finish] walks in, and how many constants there were before it.
 export struct Around { region: u32 constants: u32 }
 
@@ -87,6 +98,7 @@ export struct Draft {
   given: Lists.List(Given)
   // What `Wides` needs, which takes numbers of 256 bits apart, and `Endings`, which works formulas out.
   reaches: Lists.List(Reach)  /// For each step that reads such numbers.
+  overs: Lists.List(Over)     /// What `Carries` works out without a wider number.
   lanes: Lists.List(Lane)     /// What stands for the lanes of vectors.
   ends: Lists.List(u64)       /// The words of the least and the greatest that each number can be that no type holds.
   terms: Lists.List(Number)   /// The numbers of formulas, lane behind lane.
@@ -151,6 +163,7 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   Edited.begin_again(&d.around, &d.code.room)
   Edited.begin_again(&d.given, &d.code.room)
   Edited.begin_again(&d.reaches, &d.code.room)
+  Edited.begin_again(&d.overs, &d.code.room)
   Edited.begin_again(&d.lanes, &d.code.room)
   Edited.begin_again(&d.ends, &d.code.room)
   Edited.begin_again(&d.terms, &d.code.room)
