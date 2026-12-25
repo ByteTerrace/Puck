@@ -1,9 +1,8 @@
-// Missing: a constant that is worked out by calls through a table.
+// A constant that is worked out by calls through a table.
 module Worked
 
 fn twice(n: u32) -> u32 { return wrap(n * 2) }
 fn next(n: u32) -> u32 { return wrap(n + 1) }
-// says T045
 const steps: [fn(n: u32) -> u32; 2] = [twice, next]
 
 fn all_of(n: u32, by: [u8]) -> u32 {

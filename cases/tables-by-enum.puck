@@ -1,4 +1,4 @@
-// Missing: a constant table with an element for each variant of an enum, which a value of the enum reads.
+// A constant table with an element for each variant of an enum, which a value of the enum reads.
 module Kinds
 
 enum Kind { idle hunt flee }
@@ -8,15 +8,11 @@ fn stay(x: i32) -> i32 { return x }
 fn nearer(x: i32) -> i32 { return if x > 0 then x - 1 else x }
 fn further(x: i32) -> i32 { return if x < 100 then x + 1 else x }
 
-// says T045
 const moves: [fn(x: i32) -> i32; Kind] = [stay, nearer, further]
-// says T045
 const tones: [fn(x: i32) -> i32; Tone] = [nearer, further]
 // So may any other constant table.
-// says N008
 const speeds: [u32; Kind] = [0, 3, 5]
 
-// says T045
 struct Mood { kind: Kind move: fn(x: i32) -> i32 next: Kind }
 const moods: [Mood; Kind] = [
   Mood(kind = .idle, move = stay, next = .hunt),
@@ -37,8 +33,26 @@ property(tone: Tone, x: i32) {
 
 example {
   length(moves) == 3 and length(moods) == 3
-  moves[Kind.flee](x = 5) == 6
+  moves[.flee](x = 5) == 6
   var kind = Kind.idle
   for _ in 0..4 { kind = moods[kind].next }
   kind == .hunt
+}
+
+module Menu
+/// What there is.
+export enum Dish { soup bread pie }
+fn small(n: u32) -> u32 { return n }
+fn large(n: u32) -> u32 { return wrap(n * 3) }
+/// What so many of a dish cost.
+export const costs: [fn(n: u32) -> u32; Dish] = [small, small, large]
+/// How long each takes.
+export const minutes: [[u32; 2]; Dish] = [[1, 2], [3, 4], [5, 6]]
+
+module Table
+import Menu
+fn bill(of: Menu.Dish, n: u32) -> u32 { return Menu.costs[of](n = n) }
+example {
+  bill(of = .pie, n = 2) == 6 and bill(of = .soup, n = 2) == 2
+  Menu.minutes[.bread][1] == 4
 }

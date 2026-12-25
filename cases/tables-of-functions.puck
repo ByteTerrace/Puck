@@ -1,4 +1,4 @@
-// Missing: a constant table of functions, called by a number.
+// A constant table of functions, called by a number.
 module Steps
 
 // What walks a line.
@@ -20,7 +20,6 @@ fn rest(m: &Walker, by: i32) -> u32 in 0..=3 {
   return if by == 0 then 0 else 3
 }
 
-// says T045
 const actions: [fn(m: &Walker, by: i32 in 0..=9) -> u32; 4] = [walk, chase, rest, chase]
 
 // The same by hand.
@@ -90,7 +89,6 @@ example {
 // A row of rows, and functions that take and give nothing or may give nothing.
 fn low(n: u32) -> u32? { return if n < 10 then n else none }
 fn none_of(n: u32) -> u32? { return if n == 0 then 0 else none }
-// says T045
 const looks: [[fn(n: u32) -> u32?; 2]; 2] = [[low, none_of], [none_of, low]]
 example {
   looks[0][0](n = 3) == 3

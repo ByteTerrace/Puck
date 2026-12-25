@@ -30,8 +30,9 @@ export enum Form: u8 {
   special = 2          /// One that has only its `name`: nothing, one that is not known, and the table of the host.
   open = 3             /// The one with the number `count` of those that a declaration leaves open.
   exact = 4            /// A constant without a type: the digits `name` / `home` in lowest terms.
-  table = 5            /// `count` of `of` among the constants of a module.
-  array = 6            /// `count` of `of`.
+  /// `count` of `of` among the constants of a module, which a value of the enum that `given` lists reads, if it does.
+  table = 5
+  array = 6            /// `count` of `of`. As a row of a table it can have `given` too.
   population = 7       /// At most `count` of `of`, in the field `name` of the module `home`.
   reference = 8        /// The struct `of`, where it lies.
   owner = 9            /// The state of the module `name`, where it lies.
@@ -40,6 +41,9 @@ export enum Form: u8 {
   maybe = 12           /// One of `of`, or none.
   record = 13          /// A struct of `parts`. `given` are the types for those that its declaration leaves open.
   choice = 14          /// An enum or a set of flags in numbers of a `kind`, with the variants `parts`.
+  /// A function in a constant, which takes `parts` and gives `of`: a number, of an entry while the constant is made and
+  /// then of the element that is called. What code reads has as its `name` the function that chooses ([Dispatches]).
+  entry = 15
 }
 
 /// What a declaration says of a type beside its parts.
@@ -87,6 +91,7 @@ export flags Traits: u32 {
   fits = 524288        /// A struct that is a member of a population can have it as a member.
   stands = 1048576     /// It can stand for an open type.
   holds = 2097152      /// It is an enum with payloads.
+  entries = 4194304    /// It is a function in a constant or holds one, so that nothing else can be of it.
 }
 
 /// Which type it is. Two are the same if all of these are.
@@ -365,6 +370,7 @@ const of_any: Traits = .open
     | .addressed
     | .floating
     | .broken
+    | .entries
 const of_all: Traits = .can_start | .has_zero | .begins | .total | .constant | .fits
 
 // What nothing keeps from being zero has a value to begin with.
@@ -454,6 +460,14 @@ positional fn know(t: &Table, row: &Row) {
       for p in t.parts(it.parts) { some = some | t.row(p.type).traits }
       startable | (some & (.open | .broken))
     }
+    entry {
+      var some = of.traits
+      for p in t.parts(it.parts) { some = some | t.row(p.type).traits }
+      t.leaf(.u32, 1, 0)
+      row.bytes = 4
+      row.align = 4
+      (some & (.open | .broken)) | .entries
+    }
     maybe {
       // An optional view has a length that no view has where it is none. Others take a truth value.
       t.take_leaves(of)
@@ -491,7 +505,7 @@ positional fn know(t: &Table, row: &Row) {
   }
   // Where it can be a part of another.
   let is_place = it.form == .reference or it.form == .owner or row.says(.sized)
-  let is_passing = it.form == .maybe or it.form == .table or it.form == .behaviour
+  let is_passing = it.form == .maybe or it.form == .table or it.form == .behaviour or row.has(.entries)
   let bars: Traits = .in_place | .holds_view | .addressed | .floating
   let kept = row.traits & bars == .none and not is_place and not is_passing
   let lodges = kept or (it.form == .record and row.has(.fits) and not row.says(.asks))
@@ -503,7 +517,7 @@ positional fn know(t: &Table, row: &Row) {
       or it.form == .record
       or (it.form == .choice and not row.says(.optional))
       or (it.form == .view and it.marks & (.sized | .one) == .none)
-  let stands = is_value and row.traits & (.in_place | .holds_address | .broken) == .none
+  let stands = is_value and row.traits & (.in_place | .holds_address | .broken | .entries) == .none
   row.traits = (row.traits & ~.fits)
       | when(kept, .kept)
       | when(lodges, .lodges)

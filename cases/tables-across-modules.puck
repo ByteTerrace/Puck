@@ -1,7 +1,6 @@
-// Missing: a table of functions that another module declares, and one of functions of other modules.
+// A table of functions that another module declares, and one of functions of other modules.
 module Tools
 /// What can be done with two numbers.
-// says T045
 export struct Tool { name: [u8] does: fn(a: u32, b: u32) -> u32 }
 
 /// Adds two numbers.
@@ -17,7 +16,6 @@ export const tools: [Tool; 3] = [
   Tool(name = "mask", does = mask)
 ]
 /// The same functions alone.
-// says T045
 export const plain: [fn(a: u32, b: u32) -> u32; 3] = [add, mix, mask]
 /// The one that is meant where nobody says one.
 export const usual: Tool = Tool(name = "usual", does = mix)

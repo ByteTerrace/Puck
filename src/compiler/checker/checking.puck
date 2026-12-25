@@ -415,6 +415,15 @@ export struct Constant {
 /// the source, of which some name a member, so what was only asked is no fault until the constant fails.
 export enum Circle { none waits asked closed }
 
+/// A function that stands in a constant: the node that names it, what that names in [Checking.functions], and the type
+/// of its place. A constant holds the number of one, from 1. One of another module does not say which it has, and holds
+/// 0.
+export struct Entry { node: u32 at: u32 type: u32 }
+
+/// The function that calls those at one place of [constant], the one at [nth] from 0 on: the one in each element, in
+/// [Checking.functions], and the name of the member that they are, or 0. [Entries] has more.
+export struct Dispatch { constant: u32 nth: u32 member: u32 = 0 calls: [u32] = [] }
+
 /// The numbers at one place in all elements of a table, which are a table of the module.
 export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }
 
@@ -432,6 +441,7 @@ export struct Table {
   text: u32 = 0            /// The name of [pool] in the module.
   columns: [Column] = []
   is_laid: bool = false    /// Whether the module has them.
+  by: u32 = 0              /// The enum whose variants are the numbers of its elements or rows, or 0.
 }
 
 /// How far a loop brings the field [spot] of the state: in front of it this lies in [start], and all turns together add
@@ -622,6 +632,9 @@ export struct Function {
   is_unwritten: bool = false    /// Whether no source writes it, but [Asks]:
   asks: u32 = 0                 /// the function by which an input with this record asks,
   answers: u32 = nowhere        /// or the one that worlds reach for this function.
+  /// Or it is no function of [Asks], but the one with this number in [Checking.dispatches], from 1.
+  through: u32 = 0
+  takes_element: bool = false   /// Whether that takes the number of the element first.
   waits: bool = false           /// Whether it stands for a script, which takes no state before all else.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
   makes: Makes = .nothing
@@ -1081,6 +1094,11 @@ export struct Checking {
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
+  entries: Lists.List(Entry)
+  dispatches: Lists.List(Dispatch)
+  has_entries: bool              /// Whether a constant that has a name here holds a function,
+  calls_entry: bool              /// whether one is looked up right now to be called,
+  element: Found = Found()       /// and which element that was, for the call.
   samples: Lists.List(Sample)
   functions: Lists.List(Function)
   own_functions: u32             /// Functions declared in this module before imports and tests are appended.

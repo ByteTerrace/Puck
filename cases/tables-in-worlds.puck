@@ -1,4 +1,4 @@
-// Missing: functions of a table that write the state, and that call a block.
+// Functions of a table that write the state, and that call a block.
 module Camp
 
 state { food: u32 in 0..=100 = 10 wood: u32 in 0..=100 = 0 day: u32 = 0 plan: [u8 in 0..3; 4] = [0, 1, 2, 1] }
@@ -6,7 +6,6 @@ state { food: u32 in 0..=100 = 10 wood: u32 in 0..=100 = 0 day: u32 = 0 plan: [u
 fn gather(own: &State, by: u32 in 0..=5) { own.food = min(own.food + by, 100) }
 fn cut(own: &State, by: u32 in 0..=5) { own.wood = min(own.wood + by, 100) }
 fn eat(own: &State, by: u32 in 0..=5) { own.food = sat(own.food - by) }
-// says T045
 const works: [fn(own: &State, by: u32 in 0..=5); 3] = [gather, cut, eat]
 
 tick {
@@ -29,7 +28,6 @@ fn each(count: u32 in 0..=9, do: fn(i: u32 in 0..9) -> u32) -> u32 {
 }
 fn same(i: u32) -> u32 { return i }
 fn squared(i: u32) -> u32 { return wrap(i * i) }
-// says T045
 const shapes: [fn(i: u32) -> u32; 2] = [same, squared]
 property(at: u32 in 0..2) {
   each(count = 4, do = (i) { shapes[at](i = i) }) == (if at == 0 then 6 else 14)

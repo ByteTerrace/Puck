@@ -85,6 +85,7 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `for (i = 0; i < n; i++)` | `for i in 0..n`, with `0..=n` for n too |
 | `while (true)` | `while c bound 100 { ... }`: a loop says its limit, or `unbounded` outside of worlds |
 | `"a" + b`, `` `${b}` `` | `Texts.Writer` puts pieces of text behind each other, and `written()` gives `none` if one did not fit |
+| `Action[] actions = { walk, fire };`, `actions[i](m)` | `const actions: [fn(m: &Monster); 2] = [walk, fire]`, `actions[i](m = &m)`. State keeps `i`, never the function |
 | `new`, `malloc` | `stack(S)` and `stack([u8; 64])`, or memory from an `Arenas.Arena` |
 
 ## What the checker wants to know

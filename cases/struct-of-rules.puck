@@ -1,4 +1,4 @@
-// Missing: a constant struct that holds functions, called by the names of its members.
+// A constant struct that holds functions, called by the names of its members.
 module Rules
 
 fn low_byte(i: u32) -> u8 { return wrap(u8(i)) }
@@ -6,9 +6,7 @@ fn high_byte(i: u32) -> u8 { return u8(i >> 24) }
 fn near(a: u8, b: u8) -> bool { return max(a, b) - min(a, b) < 2 }
 fn same(a: u8, b: u8) -> bool { return a == b }
 
-// says T045
 struct Tests { fits: fn(a: u8, b: u8) -> bool wide: u8 }
-// says T045
 struct Rules { name: [u8] at: fn(i: u32) -> u8 tests: Tests }
 
 const low: Rules = Rules(name = "low", at = low_byte, tests = Tests(fits = near, wide = 1))

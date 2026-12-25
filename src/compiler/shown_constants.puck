@@ -79,7 +79,7 @@ positional fn share(all: &[bool], type: u32) { all[type] = true else { return } 
 positional fn leads(form: Interfaces.Form) -> bool {
   return match form {
     none, number, ranged, special, owner, record, named, begun, asking, exact { false }
-    array, table, reference, view, optional, population, member, behaviour, open, given { true }
+    array, table, reference, view, optional, population, member, behaviour, entry, open, given { true }
     zeroed, compared, zeroed_and_compared { true }
   }
 }

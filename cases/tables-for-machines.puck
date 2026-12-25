@@ -1,0 +1,62 @@
+// A table of 256 functions, one for each opcode of a small machine.
+module Small
+
+struct Machine { a: u8 = 0 b: u8 = 0 at: u16 = 0 left: u32 = 0 stopped: bool = false }
+
+fn nop(m: &Machine, op: u8) { let _ = op let _ = m.at }
+fn load_a(m: &Machine, op: u8) { m.a = op & 15 }
+fn load_b(m: &Machine, op: u8) { m.b = op & 15 }
+fn add(m: &Machine, op: u8) { let _ = op m.a = wrap(m.a + m.b) }
+fn sub(m: &Machine, op: u8) { let _ = op m.a = wrap(m.a - m.b) }
+fn jump(m: &Machine, op: u8) { if m.a != 0 { m.at = wrap(m.at - (op & 15)) } }
+fn stop(m: &Machine, op: u8) { let _ = op m.stopped = true }
+// A number without an instruction has a function like any other, which says what then happens.
+fn illegal(m: &Machine, op: u8) { let _ = op m.stopped = true }
+
+const handlers: [fn(m: &Machine, op: u8); 256] = [
+  nop, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, load_a, load_a, load_a, load_a, load_a, load_a, load_a, load_a, load_a, load_a, load_a,
+  load_a, load_a, load_a, load_a, load_a, load_b, load_b, load_b, load_b, load_b, load_b, load_b, load_b, load_b,
+  load_b, load_b, load_b, load_b, load_b, load_b, load_b, jump, jump, jump, jump, jump, jump, jump, jump, jump, jump,
+  jump, jump, jump, jump, jump, jump, add, sub, add, sub, add, sub, add, sub, add, sub, add, sub, add, sub, add, sub,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal, illegal,
+  illegal, illegal, illegal, illegal, illegal, illegal, stop
+]
+
+fn step(m: &Machine, code: [u8]) {
+  let op = code[m.at] else { m.stopped = true return }
+  wrap(m.at += 1)
+  handlers[op](m = &m, op = op)
+}
+
+example {
+  let m = stack(Machine)
+  // It takes 2 from 10 until nothing is left.
+  let code: [u8] = [0x1A, 0x22, 0x41, 0x32, 0xFF, 0x11]
+  for _ in 0..100 { if not m.stopped { step(m = &m, code = code) } }
+  m.a == 0 and m.b == 2 and m.at == 5 and m.stopped
+}
+
+property(op: u8, a: u8, b: u8) {
+  let m = stack(Machine(a = a, b = b, at = 100))
+  handlers[op](m = &m, op = op)
+  m.stopped == (op != 0 and (op < 0x10 or op > 0x4F))
+  m.a == (match op {
+        0x10..=0x1F { op & 15 }
+        0x40..=0x4F { if op % 2 == 0 then wrap(a + b) else wrap(a - b) }
+        else { a }
+      })
+  m.at == (if op >= 0x30 and op <= 0x3F and a != 0 then 100 - u16(op & 15) else 100)
+}
