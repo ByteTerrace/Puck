@@ -145,27 +145,43 @@ export positional fn given(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
   return types.types(c.row(type).is.given)[nth] else 0
 }
 
-// The function [name] that the module of [type] has for it, or nothing.
-positional fn own_function(c: &Checking.Checking, type: u32, name: [u8], of: u32) -> [u8] {
+// The function `read_json` or `write_json` that the module of [type] has for it, whether its form is right or not, or
+// [nowhere].
+positional fn own_place(c: &Checking.Checking, type: u32, name: [u8]) -> u32 {
   let is = c.row(type).is
-  if (is.form != .record and is.form != .choice) or is.name == 0 { return "" }
+  if (is.form != .record and is.form != .choice) or is.name == 0 { return nowhere }
   let home = c.text(is.home)
-  let word = if home == "" then name else c.kept.joined([home, ".", name])
-  let what = c.meaning(c.name(word))
-  let to = c.functions.get(what.at) else { return "" }
-  if what.means != .function { return "" }
-  let params = c.params_of(to.params)
-  let second = params[1] else { return "" }
-  let has = c.row(second.type.type).is
-  let is_so = second.type.type == type or (has.form == .reference and has.of == type)
-  let _ = of
-  return if is_so and length(params) == 3 then word else ""
+  let what = c.meaning(c.name(if home == "" then name else c.kept.joined([home, ".", name])))
+  let to = c.functions.get(what.at) else { return nowhere }
+  let second = c.params_of(to.params)[1] else { return nowhere }
+  return if what.means == .function and led(&c, second.type.type) == type then what.at else nowhere
+}
+
+// Its name, if it has the right form.
+positional fn own_function(c: &Checking.Checking, type: u32, name: [u8]) -> [u8] {
+  let to = c.functions.get(own_place(&c, type, name)) else { return "" }
+  if not has_right_form(&c, to, name == "read_json") { return "" }
+  let home = c.text(c.row(type).is.home)
+  return if home == "" then name else c.kept.joined([home, ".", name])
+}
+
+positional fn has_right_form(c: &Checking.Checking, of: Checking.Function, is_reader: bool) -> bool {
+  let params = c.params_of(of.params)
+  if length(params) != 3 or not of.is_positional { return false }
+  let first = c.row(params[0].type.type).is
+  let second = c.row(params[1].type.type).is
+  let word = c.plain(.u64)
+  return first.form == .reference
+      and is_named(&c, first.of, "Json", if is_reader then "Reader" else "Writer")
+      and (second.form == .reference) == is_reader
+      and params[2].type.type == word
+      and of.gives.type == word
 }
 
 export positional fn shape_of(w: &Work, c: &Checking.Checking, type: u32) -> Shape {
   let row = c.row(type)
   let is = row.is
-  if own_function(&c, type, own_name(w.does), 0) != "" { return .own }
+  if own_function(&c, type, own_name(w.does)) != "" { return .own }
   if is.form == .plain {
     if is.lanes > 1 { return .vector }
     if is.kind == .bool { return .truth }
@@ -216,6 +232,14 @@ positional fn nested_why(
   let it = led(&c, type)
   let row = c.row(it)
   if row.traits & .open != .none { return "a type that is left open is known only where the function is called" }
+  let own = own_name(w.does)
+  if own_place(&c, it, own) != nowhere and own_function(&c, it, own) == "" {
+    let name = TellTypes.name(&c, it)
+    return c.kept.joined([
+      "`", own, "` of `", name, "` has to be `export positional fn ", own,
+      if reads(w.does) then "(r: &Json.Reader, to: &" else "(w: &Json.Writer, value: ", name, ", at: u64) -> u64`"
+    ])
+  }
   let of = row.is.of
   let needs = reads(w.does)
   match shape_of(&w, &c, it) {
@@ -515,7 +539,7 @@ positional fn read_into(
   match shape {
     nothing { return }
     own {
-      let of = own_function(&c, type, "read_json", 0)
+      let of = own_function(&c, type, "read_json")
       put(&w, &c, ["at = ", of, "(&r, &", place, ", at)\nif at == 0 ", fails])
     }
     any {
@@ -1016,7 +1040,7 @@ positional fn write_from(
   let is = c.row(it).is
   match shape_of(&w, &c, it) {
     nothing { return }
-    own { put(&w, &c, ["at = ", own_function(&c, it, "write_json", 0), "(&w, ", place, ", at)\n"]) }
+    own { put(&w, &c, ["at = ", own_function(&c, it, "write_json"), "(&w, ", place, ", at)\n"]) }
     any { put(&w, &c, ["at = w.put_value(at, ", place, ")\n"]) }
     truth { put(&w, &c, ["at = w.put_truth(at, ", place, ")\n"]) }
     whole, wide { put(&w, &c, ["at = w.put_whole(at, ", place, ")\n"]) }
