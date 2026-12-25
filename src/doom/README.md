@@ -27,6 +27,7 @@ too. Saved games and what the menu chooses stay in the run directory, or in the 
 | `-states` | with `-timedemo`, writes a digest of each tic, which `--keep states=file` takes out ([reference](reference/README.md)) |
 | `-record x` | records one until Q. `--keep demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
 | `-gameversion 1.9` | plays like that program: `1.666`, `1.7`, `1.8`, `1.9`, `ultimate`, `final`, `final2` or `1.10`, the released source. Without it, like the one that the game came with. |
+| `-classic` | only the keys of the time: without W, A, S, D and E |
 | `-loadgame 0` | begins with a saved game |
 | `-nosound` `-nosfx` `-nomusic` `-opl3` | silence, or music on a chip with 18 voices |
 | `-net 1 10.0.0.2` `-port 5029` `-deathmatch` `-altdeath` | a game with others, with `--network` |
@@ -46,18 +47,28 @@ runs with `--network` and its machine is reached at the port.
 
 | Demo of `doom1.wad` (1.9) | Tics | Game at the end | All frames |
 |---|---|---|---|
-| `DEMO1` | 5026 | `5de515ab42528623` | `82bad04957790313` |
-| `DEMO2` | 3836 | `d5c26c8c10a9601c` | `a61240e7fb3dcc43` |
-| `DEMO3` | 2134 | `f2503bcb3af99d9c` | `b38f0a7aeaab8a32` |
+| `DEMO1` | 5026 | `5de515ab42528623` | `a4359f3a78649cb3` |
+| `DEMO2` | 3836 | `d5c26c8c10a9601c` | `976be53006066f2b` |
+| `DEMO3` | 2134 | `f2503bcb3af99d9c` | `4c6d0e2340a1d67a` |
 
 `-timedemo` shows these on every system.
 
 The [released source](reference/README.md) decides whether that is Doom. It and the port write a digest of the whole game
 after each tic: random numbers, players, things, sectors, lines and sides. With `-gameversion 1.10` these are equal at
-every one of the 49,893 tics of eleven demos, the three above and the eight of Freedoom 0.13.0. The port
-has the other versions differ from it in the distance at which sounds fade, the sky of the second game, a skull that hits
-the floor, what ends an episode, and the teleports of Final Doom. These follow Chocolate Doom, and no program of 1995 was
-run to confirm them.
+every one of the 49,893 tics of eleven demos, the three above and the eight of Freedoom 0.13.0. So are all pictures that
+the whole program shows of them, with wipes, bar and messages: each of the 64,000 points, and the colors.
+
+The port has the other versions differ from it in the distance at which sounds fade, the precision of floors, the sky of
+the second game, a skull that hits the floor, what ends an episode, and the teleports of Final Doom. These follow
+Chocolate Doom, and no program of 1995 was run to confirm them.
+
+Where the program differs from the released source on purpose:
+
+- The source reads past the end of a picture in some columns, and shows what lies there in memory. Here that is 0. The
+  pictures above were compared with a reference that has 0 there too, and without it 1 in 200 has a few other points.
+- In the released source low detail draws half of the view, and its list of farewells lacks two commas. Both are here as
+  in Chocolate Doom.
+- More than 128 floors and ceilings in a picture end the source with an error. Here they are drawn.
 
 ## Origin and license
 

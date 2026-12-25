@@ -14,9 +14,11 @@ import TrigTables
 import Wads
 
 const unit: i32 = Fixeds.unit
+// The program ends with an error at more than 128. This one goes on.
 const planes_most: u32 = 384
-const walls_most: u32 = 1024
-const seen_most: u32 = 512
+// The program draws as many parts of walls and as many things at most, and leaves out what comes after them.
+const walls_most: u32 = 256
+const seen_most: u32 = 128
 const openings_most: u32 = 49152
 const spans_most: u32 = 162
 const no_opening: u32 = 0xFFFFFFFF
@@ -152,6 +154,7 @@ struct Scene {
   cosine: i32 = 0
   extra: i32 = 0
   fixed: i32 in 0..=33 = 0     // the colormap for all, or 0 for one by the light
+  exact: bool = false          // whether it draws as the released source: floors with all bits of a place, and a line for some walls
   fuzz: u32 in 0..50 = 0
   time: i32 = 0
   planes: [Plane; planes_most]
@@ -324,10 +327,12 @@ positional fn lay(room: &[u8; 128], at: u32, tall: u32, y: i32, posts: [u8]) {
     let from = left[0] else { return }
     if from == 255 { return }
     let count = left[1] else { return }
-    for k in 0..count {
-      let row: i32 = wrap(y + from + k)
-      if row < 0 or row >= tall { continue }
-      room[at + u32(row)] = left[u32(k) + 3] else { continue }
+    // A post that begins above the texture loses points at its end, and not those that are above. The source does this.
+    let first: i32 = wrap(y + from)
+    for k in 0..max(wrap(count + min(first, 0)), 0) {
+      let row: i32 = wrap(max(first, 0) + k)
+      if row >= tall { break }
+      room[at + u32(row)] = left[u32(k) + 3] else { break }
     }
     left = left[u32(count) + 4..] else { return }
   }
@@ -359,10 +364,26 @@ positional fn draw_row(
       else u32(v.by_far[light][min(wrap(u32(wrap(far))) >> 20, far_lights - 1)])
   let colors = shade_of(&s, shade)
   let out = s.screen[0..Pictures.frame_bytes] else { return }
+  var at: u32 = place(&v, x1, y)
+  if s.exact {
+    var from_x = at_x
+    var from_y = at_y
+    for x in x1..=x2 {
+      let color = colors[flat[((from_x >> 16) & 63) | ((from_y >> 10) & 0xFC0)]]
+      out[at & 65535] = color
+      if v.low {
+        out[(at | 1) & 65535] = color
+        wrap(at += 1)
+      }
+      wrap(at += 1)
+      wrap(from_x += step_x)
+      wrap(from_y += step_y)
+    }
+    return
+  }
   // Both places in one word, as the program of the time had them: ten bits behind the point are enough.
   var place_now: u32 = joined(at_x, at_y)
   let step = joined(step_x, step_y)
-  var at: u32 = place(&v, x1, y)
   for x in x1..=x2 {
     let color = colors[flat[(place_now >> 26) | ((place_now >> 4) & 0xFC0)]]
     out[at & 65535] = color
@@ -520,10 +541,21 @@ struct Run {
   light: u32 in 0..16 = 0
 }
 
+// The tangent of this part of a turn, of which there are 8192. The sines lie behind the tangents, and the program reads
+// them for a wall that is seen along its length.
+positional fn tangent_or_sine(at: u32) -> i32 {
+  let of = at & 8191
+  return if of < 4096 then Fixeds.tangent(of) else Fixeds.sine((of - 4096) << Fixeds.fine_shift)
+}
+
 // How large the wall is in the column that [angle] leads through.
 positional fn scale_at(v: &View, s: &Scene, r: &Run, angle: u32) -> i32 {
   let a = Fixeds.sine(wrap(Fixeds.ang90 + angle - s.angle))
-  let b = Fixeds.sine(wrap(Fixeds.ang90 + angle - r.normal))
+  // For a wall that is seen along its length this can be a little more than half a turn. The released source has a number
+  // with a sign there, and so reads from the tangents, which lie before the sines. The wall is a line on the view then.
+  let turn: u32 = wrap(Fixeds.ang90 + angle - r.normal)
+  let b = if not s.exact or turn < Fixeds.ang180 then Fixeds.sine(turn)
+      else Fixeds.tangent((turn >> Fixeds.fine_shift) & 4095)
   let num: i32 = wrap(i64(Fixeds.mul(v.center_x * unit, b)) << (if v.low then 1 else 0))
   let den = Fixeds.mul(r.far, a)
   if den <= num >> 16 { return 64 * unit }
@@ -728,7 +760,7 @@ positional fn draw_wall(
     var paint = Paint(x = x)
     if textured {
       let angle: u32 = wrap(r.center + v.angles[x]) >> Fixeds.fine_shift
-      column = wrap(r.offset - Fixeds.mul(Fixeds.tangent(angle & 4095), r.far)) >> 16
+      column = wrap(r.offset - Fixeds.mul(tangent_or_sine(angle), r.far)) >> 16
       paint.shade = if s.fixed != 0 then u32(s.fixed) else u32(v.by_scale[r.light][clamp(r.scale >> 12, 0, 47)])
       paint.step = wrap(u32(0xFFFFFFFF / wrap(u32(wrap(r.scale))) else 0))
     }
@@ -1261,6 +1293,7 @@ export positional fn draw(
   s.cosine = Fixeds.cosine(mo.angle)
   s.extra = own.extra_light
   s.fixed = clamp(own.fixed_colormap, 0, 33)
+  s.exact = g.version == .released
   s.fuzz = fuzz
   // What goes round was set before the last tic counted.
   s.time = max(wrap(g.level_time - 1), 0)

@@ -387,7 +387,8 @@ positional fn draw_back(g: &Games.Game, t: &Tally, of: &Wads.Files, to: &[u8; Pi
   let e = episode_of(&g) else { return }
   for i in 0..10 {
     let m = moving[e][i][..]
-    if m[2] == 0 or t.pictures[i] < 0 { continue }
+    // The released source asks a constant whether this is the second game, and so never shows them.
+    if m[2] == 0 or t.pictures[i] < 0 or g.version == .released { continue }
     // The picture of the last level but one of the second episode is that of the one before.
     let own = if e == 1 and i == 8 then Letters.numbered(&of, "WIA104", 0, 2)
         else Letters.numbered(&of, "WIA", e * 10000 + i * 100 + u32(t.pictures[i]), 5)

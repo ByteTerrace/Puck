@@ -212,7 +212,7 @@ export positional fn draw(g: &Games.Game, f: &Finale, of: &Wads.Files, to: &[u8;
         return
       }
       let name = match g.episode {
-        1 { if g.ultimate then "CREDIT" else "HELP2" }
+        1 { if Games.shows_credits(&g) then "CREDIT" else "HELP2" }
         2 { "VICTORY2" }
         4 { "ENDPIC" }
         else { "" }

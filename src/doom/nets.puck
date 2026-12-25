@@ -22,7 +22,7 @@ export struct Net {
   on: bool = false
   begun: bool = false                  /// whether all know what is played
   console: u32 in 0..4 = 0
-  count: u32 in 1..=4 = 1              /// the machines, of which this is the first
+  count: u32 in 0..=4 = 1              /// the machines, of which this is the first
   addresses: [u32; 4]
   ports: [u16; 4]
   port: u16 = usual_port

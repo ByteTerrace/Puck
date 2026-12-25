@@ -39,7 +39,7 @@ export struct Menu {
   // What the player chose.
   messages: bool = true
   low: bool = false
-  size: i32 in 0..=8 = 7
+  size: i32 in 0..=8 = 6
   mouse: i32 in 0..=9 = 5
   gamma: u32 in 0..5 = 0
   // How far the mouse went since it last counted as a key.

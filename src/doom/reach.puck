@@ -189,6 +189,45 @@ positional fn note(g: &Games.Game, crossing: Games.Crossing) {
   if at >= 512 { return }
   g.crossings[at] = crossing
   g.crossing_count = at + 1
+  if at > 128 {
+    // What the address of a line or a thing was cannot be known, so this is one like that of a line.
+    let first = (at - 129) * 3
+    overwrite(&g, first, crossing.frac)
+    overwrite(&g, first + 1, if crossing.is_line then 1 else 0)
+    overwrite(&g, first + 2, wrap(0x01C09C98 + i32(crossing.of) * 0x3E))
+  }
+}
+
+// The programs of 1994 to 1996 keep 128 of these, and write the next ones over what lies behind. [at] counts the
+// numbers there, as those who took these programs apart found them.
+positional fn overwrite(g: &Games.Game, at: u32, value: i32) {
+  match at {
+    3 { g.low_floor = value }
+    4 { g.open_bottom = value }
+    5 { g.open_top = value }
+    6 { g.open_range = value }
+    40 { g.bullet_slope = value }
+    44..=53 {
+      // The places where the players begin, each of five numbers of 16 bits.
+      put_start(&g, (at - 44) * 2, wrap(value))
+      put_start(&g, (at - 44) * 2 + 1, wrap(value >> 16))
+    }
+    55 { g.map_wide = clamp(value, 0, 32767) }
+    57 { g.map_x = value }
+    58 { g.map_y = value }
+    60 { g.map_tall = clamp(value, 0, 32767) }
+    else { }
+  }
+}
+positional fn put_start(g: &Games.Game, at: u32, value: i16) {
+  let spot = &g.starts[at / 5] else { return }
+  match at % 5 {
+    0 { spot.x = value }
+    1 { spot.y = value }
+    2 { spot.angle = value }
+    3 { spot.type = value }
+    4 { spot.options = value }
+  }
 }
 
 positional fn note_line(g: &Games.Game, at: u32 in 0..Games.lines_most, early: bool) -> bool {

@@ -485,6 +485,12 @@ export struct Game {
   music_begun: u32 = 0         /// goes on by one each time that a piece begins
 }
 
+/// Whether the pages of the program are those of the game with four episodes. The released source asks the data file,
+/// where the programs only had their own.
+export positional fn shows_credits(g: &Game) -> bool {
+  return if g.version == .released then g.mode == .retail else g.ultimate
+}
+
 /// The line [nth] of the sector [of].
 export positional fn line_in(g: &Game, of: &Sector, nth: u32) -> u32 in 0..lines_most {
   return g.groups[u32(of.lines_at) + nth] else 0

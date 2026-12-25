@@ -66,7 +66,9 @@ export positional fn begin_level(g: &Games.Game, of: &Wads.Files) -> bool {
   let at = Wads.find(&of, Levels.name_of(g.mode, g.episode, g.map))
   g.level_start_tic = g.tic
   // Before these, the sky of the second game stayed that of the map with which the game began.
-  if g.mode == .commercial and (g.version == .final_2 or g.version == .released) { set_sky(&g) }
+  if g.mode == .commercial and (g.version == .final_2 or g.version == .released) { set_sky(&g, true) }
+  // The released source takes the game with four episodes for one of the second kind here, so its sky goes by the map.
+  if g.mode == .retail and g.version == .released { set_sky(&g, true) }
   if g.stage == .level { g.new_picture = true }
   g.stage = .level
   g.action = .nothing
@@ -131,12 +133,12 @@ export positional fn begin_game(g: &Games.Game, of: &Wads.Files, skill: u32, epi
   g.user_game = true
   g.demo_playing = false
   g.automap = false
-  set_sky(&g)
+  set_sky(&g, g.mode == .commercial)
   return begin_level(&g, &of)
 }
 
-positional fn set_sky(g: &Games.Game) {
-  let sky = if g.mode == .commercial then (if g.map < 12 then "SKY1" else if g.map < 21 then "SKY2" else "SKY3")
+positional fn set_sky(g: &Games.Game, by_map: bool) {
+  let sky = if by_map then (if g.map < 12 then "SKY1" else if g.map < 21 then "SKY2" else "SKY3")
       else match g.episode { 2 { "SKY2" } 3 { "SKY3" } 4 { "SKY4" } else { "SKY1" } }
   g.sky = Catalogs.texture(&g.catalog, Wads.name(sky))
 }

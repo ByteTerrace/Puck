@@ -16,6 +16,7 @@ that is folded, with its name.
 |---|---|
 | `reference.c` | what `d_main.c`, `d_net.c` and the `i_*.c` of the source have for the others, without window, sound, network and clock, and the loop over the tics |
 | `digest.h` | the digest |
+| `program.c` | what the `i_*.c` alone have, for the whole program with its title, menus and pictures. It takes keys from a script and writes a digest of each picture. `build.sh` does not build it. |
 | `info_prototypes.h` | the parameters of the functions that `info.c` names |
 | `sources.sha256` | the digests of the 115 files of the source that go in |
 | `states.sha256` | what the eleven demos are to come to |
