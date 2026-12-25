@@ -1,0 +1,49 @@
+/// A turn that reads what a turn before it wrote is not free of that one, however far back it lies. Such a loop runs
+/// one turn after the other, or as many at once as lie between the two. A case of `rows` (src/drawn).
+module SumOfTheTurnBefore
+
+const most: u32 = 40
+
+// Adds to each number the one that stands [by] before it, which has had its own added already.
+fn sums_on(all: &[T], by: u32) where T in unsigned {
+  if length(all) < by { return }
+  for i in 0..length(all) - by { all[i + by] = wrap(all[i + by] + all[i]) }
+}
+
+// The same for one that stands right before it.
+fn sums(all: &[T]) where T in unsigned { for i in 1..length(all) { all[i] = wrap(all[i] + all[i - 1]) } }
+
+// What must stand at [i]: every [by]th number up to there, of those before anything was added.
+fn wanted(was: [u64], i: u32, by: u32) -> u64 {
+  var all: u64 = 0
+  var at: i64 = i
+  while at >= 0 bound most + 1 {
+    all = wrap(all + (was[at] else 0))
+    at = at - max(by, 1)
+  }
+  return all
+}
+
+property(was: [u64; most], n: u32 in 0..=most, by: u32 in 1..=9) {
+  let words = stack([u64; most])
+  let halves = stack([u32; most])
+  let bytes = stack([u8; most])
+  let alone = stack([u64; most])
+  for i in 0..most {
+    words[i] = was[i]
+    halves[i] = wrap(u32(was[i]))
+    bytes[i] = wrap(u8(was[i]))
+    alone[i] = was[i]
+  }
+  sums_on(all = words[0..n], by = by)
+  sums_on(all = halves[0..n], by = by)
+  sums_on(all = bytes[0..n], by = by)
+  sums(all = alone[0..n])
+  for i: u32 in 0..most {
+    let want = if i < n then wanted(was = was, i = i, by = by) else was[i]
+    words[i] == want
+    halves[i] == wrap(u32(want))
+    bytes[i] == wrap(u8(want))
+    alone[i] == (if i < n then wanted(was = was, i = i, by = 1) else was[i])
+  }
+}
