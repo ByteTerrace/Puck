@@ -155,6 +155,14 @@ export enum Vector: u8 {
   odd_lanes = 76
   zeros = 77           /// The zero bits from the top of each lane, for 64 bytes alone.
   to_floats = 78       /// The `f32` next to each lane, which is read with a sign.
+  /// The square root of each `u32`, rounded down. The second operand has the lower half of each lane, and that for 32
+  /// bytes a third one, 65,536 as an `f32`.
+  roots = 79
+  to_doubles = 80      /// The `f64` next to each `u64`, with 2^52 and 2^84 as such.
+  /// The whole number next to the root of each `f64`, or [roots_of_words] of the word itself for 64 bytes. The second
+  /// operand is the greatest root, and that for 32 bytes a third one, 2^52.
+  roots_of_words = 81
+  less_if_over = 82    /// Each word of the second, less one if its square is more than the word of the first.
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.

@@ -1257,3 +1257,52 @@ fn has_tops(n: u32 in 0..=most, seed: u64, x: T) -> bool where T in u32, u64 {
 
 property(n: u32 in 0..=most, seed: u64, x: u32) { has_tops(n = n, seed = seed, x = x) }
 property(n: u32 in 0..=most, seed: u64, x: u64) { has_tops(n = n, seed = seed, x = x) }
+
+// ---- Square roots
+
+fn roots(to: &[T], a: [T]) where T in u32, u64 {
+  for i in 0..min(length(to), length(a)) { to[i] = wrap(T(isqrt(u64(a[i])))) }
+}
+
+// Whether each root is right: beside squares and beside the ends of the type, and of drawn numbers.
+fn has_roots(n: u32 in 0..=most, seed: u64, x: T) -> bool where T in u32, u64 {
+  let a = stack([T; most])
+  let to = stack([T; most])
+  draw(to = a, seed = seed)
+  let half = bits(T) / 2
+  for i: u32 in 0..most {
+    let root = wrap(a[i] * 3) >> half
+    let square = wrap(root * root)
+    if i % 5 == 0 { a[i] = square }
+    if i % 5 == 1 { a[i] = wrap(square - 1) }
+    if i % 5 == 2 { a[i] = wrap(square + 2 * root) }
+    if i % 5 == 3 { a[i] = a[i] >> (i % bits(T)) }
+  }
+  a[4] = x
+  roots(to = to[0..n], a = a[0..n])
+  for i in 0..n {
+    let root: u128 = to[i]
+    if root >= 1u128 << half or root * root > a[i] or (root + 1) * (root + 1) <= a[i] { return false }
+  }
+  return true
+}
+
+property(n: u32 in 0..=most, seed: u64, x: u32) { has_roots(n = n, seed = seed, x = x) }
+property(n: u32 in 0..=most, seed: u64, x: u64) { has_roots(n = n, seed = seed, x = x) }
+
+// The squares of all numbers of 16 bits, and what is one less.
+property(part: u32 in 0..512) {
+  let a = stack([u32; 256])
+  let to = stack([u32; 256])
+  for i: u32 in 0..128 {
+    let root = part * 128 + i
+    a[2 * i] = wrap(root * root)
+    a[2 * i + 1] = wrap(root * root - 1)
+  }
+  roots(to = to, a = a)
+  for i: u32 in 0..128 {
+    let root = part * 128 + i
+    if to[2 * i] != root or to[2 * i + 1] != (if root == 0 then 65535 else root - 1) { return false }
+  }
+  return true
+}

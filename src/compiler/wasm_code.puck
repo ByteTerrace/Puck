@@ -1702,6 +1702,25 @@ positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
     w.op(&room, 0x74)
     w.op(&room, 0x72)
     w.set(&room, w.slot_of(v, 0))
+  } else if op == .lanes_roots {
+    // One after the other: the root of a page's doubles would have to be corrected as here.
+    let is_long = size == 3
+    let each: u32 = if is_long then 8 else 4
+    for half in 0..2 {
+      for k in 0..16 / each {
+        if k == 0 { w.get_half(&room, a, half) } else { w.get(&room, w.slot_of(v, half)) }
+        w.get_half(&room, a, half)
+        w.on_vectors(&room, if is_long then 0x1D else 0x1B)
+        w.op(&room, u8(k))
+        if not is_long { w.widen(&room, false) }
+        w.long(&room, 0)
+        w.help(&room, "isqrt")
+        if not is_long { w.op(&room, 0xA7) }
+        w.on_vectors(&room, if is_long then 0x1E else 0x1C)
+        w.op(&room, u8(k))
+        w.set(&room, w.slot_of(v, half))
+      }
+    }
   } else if op == .lanes_zeros {
     // The bits that are not at or below the highest one.
     for half in 0..2 {
@@ -2255,7 +2274,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
     w.direct(&room, step)
   } else if op.within(.lanes_equal, .lanes_least)
       or op.within(.lanes_above, .lanes_squeeze)
-      or op.within(.lanes_and, .lanes_zeros) {
+      or op.within(.lanes_and, .lanes_roots) {
     w.across(&room, step)
   } else if op == .vector or op == .insert {
     w.assemble(&room, step)

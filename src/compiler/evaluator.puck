@@ -147,6 +147,10 @@ export fn evaluate(
       out[k] = bits(type.kind, x)
       continue
     }
+    if op == .lanes_roots {
+      out[k] = root(i256(a.bits_at(k)), 1)
+      continue
+    }
     if op == .lanes_zeros {
       out[k] = bits(type.kind, i256(lzcnt(a.bits_at(k))) - 128 + width(type.kind))
       continue

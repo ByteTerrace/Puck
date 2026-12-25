@@ -2119,6 +2119,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op == .lanes_total { s.give_broad(value, .u64, .total, 0, [s.one(a)]) }
   if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
   if op == .lanes_upper { s.upper_halves(step) }
+  if op == .lanes_roots { s.roots_of(step) }
   if op == .lanes_zeros {
     s.give_broad(result(step), held(s.type_of(a)), .zeros, 0, [s.broad(a, s.type_of(a))])
   }
@@ -2144,7 +2145,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
-      or op.within(.lanes_and, .lanes_zeros)
+      or op.within(.lanes_and, .lanes_roots)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2277,6 +2278,10 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .lanes_zeros {
     s.zeros_above(step)
+    return true
+  }
+  if op == .lanes_roots {
+    s.roots_of(step)
     return true
   }
   if op == .bytes_pack {
@@ -2462,6 +2467,47 @@ positional fn zeros_above(s: &Work, step: Pir.Step) {
   let top = s.vector_constant(kind, tops)
   let most = s.vector_constant(kind, all)
   s.set(result(step), [s.pack(kind, .least, 0, [s.pack(.u16, .subtract_held, 0, [top, exponent]), most])])
+}
+
+// The same number in each lane.
+positional fn one_for_all(s: &Work, kind: Kinds.Kind, type: Pir.Type, number: u64) -> Operations.Operand {
+  let all = stack([u64; 16])
+  for k in 0..16 { all[k] = number }
+  let numbers = all[0..type.lanes] else all
+  return if type.is_broad() then s.broad_constant(kind, numbers) else s.vector_constant(kind, numbers)
+}
+
+positional fn roots_of(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let a = s.read_at(step, 0)
+  let from = s.type_of(a)
+  let broad = from.is_broad()
+  let kind = held(from)
+  let x = if broad then s.broad(a, from) else s.whole(a, kind, from.lanes)
+  if from.kind.bytes() == 4 {
+    let low = s.one_for_all(kind, from, 0xFFFF)
+    if broad {
+      s.give_broad(value, kind, .roots, 0, [x, low])
+    } else {
+      s.set(value, [s.pack(kind, .roots, 0, [x, low, s.one_for_all(kind, from, 0x47800000)])])
+    }
+    return
+  }
+  // 2^32 - 1 as an `f64`: no root of a word is greater.
+  let most = s.one_for_all(kind, from, 0x41EFFFFFFFE00000)
+  if broad {
+    let near = s.new_like(from)
+    s.add(
+      Operations.Operation(traits = .broad, code = .packed, kind = kind, vector = .roots_of_words),
+      [near],
+      [x, most],
+    )
+    s.give_broad(value, kind, .less_if_over, 0, [x, near])
+    return
+  }
+  let one = s.one_for_all(kind, from, 0x4330000000000000)
+  let doubles = s.pack(kind, .to_doubles, 0, [x, one, s.one_for_all(kind, from, 0x4530000000000000)])
+  s.set(value, [s.pack(kind, .less_if_over, 0, [x, s.pack(kind, .roots_of_words, 0, [doubles, most, one])])])
 }
 
 // What all lanes of a vector give together by [Pir.Op.lanes_and] and the two behind it: first its words, and then the

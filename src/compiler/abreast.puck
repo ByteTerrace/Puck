@@ -823,6 +823,10 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
   }
   if whole and op == .complement { return low(&c, &l, &b, value) }
   if whole and (op == .divide or op == .remainder) { return low(&c, &l, &b, value) }
+  if op == .whole_root
+      and (b.bytes == 8 or (b.bytes == 4 and l.facts.range(&c, x).within(Bounds.between(0, i256(b.top))))) {
+    return put(&c, &b, Pir.Step(op = .lanes_roots), [low(&c, &l, &b, x)], b.all)
+  }
   if op == .leading_zeros and c.type(x).kind.bytes() == b.bytes and (b.bytes == 4 or (b.bytes == 8 and b.masks)) {
     return put(&c, &b, Pir.Step(op = .lanes_zeros), [low(&c, &l, &b, x)], b.all)
   }
@@ -2647,6 +2651,7 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   if op == .select or (op.within(.less, .at_least) and c.type(c.read_at(at, 0)).kind.bytes() == 8) { return 3 }
   if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
   if op == .lanes_zeros { return 7 }
+  if op == .lanes_roots { return 9 }
   return if op == .lanes_pairs or op == .lanes_sum then 3 else 1
 }
 

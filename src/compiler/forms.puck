@@ -380,10 +380,17 @@ export enum Form: u16 {
   whole_odd = 326
   broad_zeros_above = 327
   whole_floats = 328
+  whole_roots = 329
+  broad_roots = 330
+  whole_doubles = 331
+  whole_roots_of_words = 332
+  broad_roots_of_words = 333
+  whole_less_if_over = 334
+  broad_less_if_over = 335
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 329
+export const named: u32 = 336
 
 positional struct Named { form: Form text: [u8] }
 
@@ -802,7 +809,25 @@ const texts: [Named] = [
   (.broad_upper_signed, "pmulhw.64 d a b"),
   (.whole_odd, "pblendd.32 d a b 0xAA"),
   (.broad_zeros_above, "plzcntd+.64 d a"),
-  (.whole_floats, "cvtdq2ps.32 d a")
+  (.whole_floats, "cvtdq2ps.32 d a"),
+  // The number next to the root is the root or one more. `x - n * n` then lies so near to zero that its top bit is the
+  // sign. No conversion or root is off by more than its rounding, which is the same on every processor (IEEE 754).
+  (
+    .whole_roots,
+    "psrld.32 x a 16; cvtdq2ps.32 x x; mulps.32 x x c; pand.32 y a b; cvtdq2ps.32 y y; addps.32 x x y; sqrtps.32 x x; cvtps2dq.32 x x; pminud.32 x x b; pmulld.32 y x x; psubd.32 y a y; psrld.32 y y 31; psubd.32 d x y"
+  ),
+  (
+    .broad_roots,
+    "cvtudq2ps.64 x a; sqrtps.64 x x; cvtps2dq.64 x x; pminud.64 x x b; pmulld.64 y x x; psubd.64 y a y; psrld.64 y y 31; psubd.64 d x y"
+  ),
+  (
+    .whole_doubles,
+    "psrlq.32 x a 32; por.32 x x c; subpd.32 x x c; pblendd.32 y a b 0xAA; subpd.32 y y b; addpd.32 d x y"
+  ),
+  (.whole_roots_of_words, "sqrtpd.32 x a; minpd.32 x x b; addpd.32 x x c; pxor.32 d x c"),
+  (.broad_roots_of_words, "cvtuqq2pd.64 x a; sqrtpd.64 x x; minpd.64 x x b; cvttpd2uqq.64 d x"),
+  (.whole_less_if_over, "pmuludq.32 y b b; psubq.32 y a y; psrlq.32 y y 63; psubq.32 d b y"),
+  (.broad_less_if_over, "pmuludq.64 y b b; psubq.64 y a y; psrlq.64 y y 63; psubq.64 d b y")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
