@@ -229,10 +229,17 @@ const most_chosen: u32 = 5
 ///
 /// Only where the data of the program decides: a processor foresees the other branches, and they cost it nothing. Both
 /// sides then always run, so what is proved in one is dropped, and a sum that was proved to fit there wraps.
+///
+/// A branch between two numbers stays if all that they do is to decide later branches, as the number of an arm does
+/// that a search came to: [Shortcuts] sends each side to where these lead, and a choice would be guessed once more.
 export positional fn choose(c: &Edited.Code) {
-  for at in c.order(0) {
+  let order = c.order(0)
+  let does: &[Reads] = c.room.zeros(c.values.count)
+  for back in 1..=length(order) { note_reads(&c, does, order[length(order) - back]) }
+  for at in order {
     let step = c.step(at)
-    if step.op != .branch or step.answers != .guessed or step.other == 0 or not chosen(&c, at) { continue }
+    if step.op != .branch or step.answers != .guessed or step.other == 0 { continue }
+    if only_decides(&c, does, at) or not chosen(&c, at) { continue }
     always(&c, at, step.region)
     always(&c, at, step.other)
     for k in 0..c.give_count(at) {
@@ -242,6 +249,48 @@ export positional fn choose(c: &Edited.Code) {
     }
     c.remove(at)
   }
+}
+
+// What reads a value: nothing, only tests of branches, or more than these.
+enum Reads: u8 { nothing = 0 tests = 1 more = 2 }
+
+positional fn read_by(does: &[Reads], value: u32, by: Reads) {
+  let own = does[value] else { return }
+  if own == .nothing or by == .more { does[value] = by }
+}
+
+// Notes what the step [at] reads. All steps behind it were noted by now.
+positional fn note_reads(c: &Edited.Code, does: &[Reads], at: u32) {
+  let step = c.step(at)
+  // What ends a region is noted with the step that has it.
+  if step.op == .yield { return }
+  let is_branch = step.op == .branch
+  if step.region != 0 {
+    for second in 0..2 {
+      let side = if second == 0 then step.region else step.other
+      let last = c.ends(side).last
+      if side == 0 or c.step(last).op != .yield { continue }
+      for k: u32 in 0..c.step(last).operands.count {
+        let on = does[c.give_at(at, k)] else .more
+        read_by(does, c.read_at(last, k), if is_branch then on else .more)
+      }
+    }
+  }
+  let is_test = step.op.is_comparison()
+      and (does[c.result(at)] else .more) == .tests
+      and c.step(c.maker(c.read_at(at, 1))).op == .constant
+  for k: u32 in 0..step.operands.count {
+    read_by(does, c.read_at(at, k), if k == 0 and (is_branch or is_test) then .tests else .more)
+  }
+}
+
+// Whether each side of the branch [at] gives one number, which only decides later branches.
+positional fn only_decides(c: &Edited.Code, does: &[Reads], at: u32) -> bool {
+  let step = c.step(at)
+  return c.give_count(at) == 1
+      and (does[c.result(at)] else .more) == .tests
+      and c.step(c.maker(c.end_read(step.region, 0))).op == .constant
+      and c.step(c.maker(c.end_read(step.other, 0))).op == .constant
 }
 
 // Whether the sides of the branch [at] can always run, and cost less than a wrong guess. Has each proved value of them
