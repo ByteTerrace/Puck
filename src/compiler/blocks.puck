@@ -79,7 +79,8 @@ export struct Block {
   body: u32 = 0
 }
 
-export struct Flow { from: u32 next: u32 }
+// A block that a branch chose from, and the bytes before what it chose there.
+export struct Flow { from: u32 at: u32 next: u32 }
 
 // Where a value lies.
 export struct Home {
@@ -1088,8 +1089,8 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
       for from in stack([a.block, b.block]) {
         goes_on(&w, from)
       }
-      c.room.push(&w.flows, Flow(from = a.block, next = 0))
-      c.room.push(&w.flows, Flow(from = b.block, next = w.flows.count))
+      c.room.push(&w.flows, Flow(from = a.block, at = a.at, next = 0))
+      c.room.push(&w.flows, Flow(from = b.block, at = b.at, next = w.flows.count))
       let made = add_block(
         &c,
         &w,
@@ -1112,17 +1113,41 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
 }
 
 // Whether one of [values] lies in [number] at another place than it has among them, so that they cannot be written over
-// that block.
+// that block. What lies in a block that a branch chose lies wherever the branch can have chosen from.
 positional fn is_moved(c: &Edited.Code, w: &Work, number: u32, values: [u32]) -> bool {
   var at: u32 = 0
   for v in values {
     let other = w.others[v] else Home()
     at = place_for(c.type(v), at)
     for one in stack([home(&w, v), other]) {
-      let there = whole(&w, one.block)
-      if one.block != 0 and there.block == number and wrap(there.at + one.at) != at { return true }
+      if one.block != 0 and strays(&c, &w, one.block, one.at, number, at) { return true }
     }
     wrap(at += bytes_of(c.type(v)))
+  }
+  return false
+}
+
+// Whether what lies [at] bytes into [number] can lie in the block [to] elsewhere than [place] bytes into it: [number]
+// is a part of that block, or can be one by what branches chose.
+positional fn strays(c: &Edited.Code, w: &Work, number: u32, at: u32, to: u32, place: u32) -> bool {
+  let first = whole(&w, number)
+  let start = Found(block = first.block, at = wrap(first.at + at))
+  if block(&w, start.block).flows == 0 { return start.block == to and start.at != place }
+  let open = stack(Lists.List(Found))
+  let seen = stack(Lists.List(Found))
+  c.room.push(&open, start)
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { break }
+    if one.block == to and one.at != place { return true }
+    if any(for had in seen.used() { had.block == one.block and had.at == one.at }) { continue }
+    c.room.push(&seen, one)
+    var row = block(&w, one.block).flows
+    while row != 0 bound nowhere {
+      let flow = w.flows.get(wrap(row - 1)) else { break }
+      let from = whole(&w, flow.from)
+      c.room.push(&open, Found(block = from.block, at = wrap(from.at + flow.at + one.at)))
+      row = flow.next
+    }
   }
   return false
 }
