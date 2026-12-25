@@ -41,7 +41,7 @@ export enum Means: u8 {
   constant = 2   /// [Checking.constants].
   function = 3   /// [Checking.functions].
   type = 4       /// [Checking.structs].
-  module = 5     /// A module that is imported.
+  module = 5     /// Another module, with [unimported] where no `import` says so.
   later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
@@ -56,6 +56,9 @@ export enum Means: u8 {
   script = 18    /// A script of another module, in [Checking.functions]. Only an input that asks for it names it.
   lanes = 19     /// How many lanes the version of a function has that is being checked: the number itself.
 }
+
+/// What a module has as its [Meaning.at] that the code names without an `import`. A variable can have its name.
+export const unimported: u32 = 1
 
 /// How code uses a name.
 export enum Uses: u8 { none = 0 calls = 1 addresses = 2 reads = 3 writes = 4 types = 5 }
@@ -1704,7 +1707,11 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
       or means == .built_in
       or means == .kind
       or means == .lanes
+      or is_unimported(what)
 }
+
+/// Whether [what] is a module that the code names without an `import`.
+export positional fn is_unimported(what: Meaning) -> bool { return what.means == .module and what.at == unimported }
 
 /// What [name] stands for before a `(`, where no variable, constant or field can stand.
 export positional fn called(c: &Checking, name: u32) -> Meaning {
