@@ -16,6 +16,7 @@ import Moves
 import Notes
 import Operations
 import Pir
+import Registers
 
 const rax: u8 = 0
 const rcx: u8 = 1
@@ -68,7 +69,7 @@ positional fn hand_on(
     moves[k] = Moves.Move(to = spot(b, false), from = spot(a, true))
   }
   // Neither convention passes anything in rax and xmm15 that is needed here, and no thunk has a value in them.
-  let spare = Moves.Spare(free = 1 | (1 << 31), parked = false, disp = 0)
+  let spare = Moves.Spare(free = 1 | (1 << 31), kept = Registers.preserved, parked = false, disp = 0)
   if not Moves.make_all(&e.w.notes, &moves, spare, true) { e.cramped = 1 }
 }
 
@@ -199,10 +200,11 @@ example {
   make_outbound(s = &s, made = &made, from = &arena.source)
   made.code.fault == .none
   made.code.frame == 16 + 64
-  make_inbound(s = &s, called = 0, made = &made, from = &arena.source)
-  made.code.fault == .none
-  made.code.changes.count != 0
-  made.code.fixups.count == 1
+  let other = stack(Emitter.Made)
+  make_inbound(s = &s, called = 0, made = &other, from = &arena.source)
+  other.code.fault == .none
+  other.code.changes.count != 0
+  other.code.fixups.count == 1
   let begun = stack(Emitter.Made)
   make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)
   begun.code.fault == .none
