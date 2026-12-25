@@ -132,6 +132,8 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Ran
     let both = f.is_known(&c, second) and f.is_known(&c, third)
     return if both then f.range(&c, second).join(f.range(&c, third)) else none
   }
+  // A number and its opposite are both there, so the steps of a fixed-point number are never the least of their bits.
+  if op == .raw and c.type(first).kind.is_fixed() { return Bounds.full(c.type(first).kind).meet(full) }
   if Bounds.whole(c.type(first)) == none { return none }
   if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
     return Bounds.between(0, 8 * c.type(first).kind.bytes())

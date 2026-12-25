@@ -258,6 +258,12 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
   } else if op == .multiply_wide {
     if (Facts.constant(&c, first) else 1) == 0 or (Facts.constant(&c, second) else 1) == 0 { become_number(&c, at, 0) }
   }
+  if step.mode == .saturate and words and op.is_binary() {
+    // A sum that stops at neither end is a plain one, which rules can take apart.
+    if Bounds.result(op, w.facts.range(&c, first), w.facts.range(&c, second)).within(full) {
+      if let row = &c.steps.used()[at] { row.mode = .proved }
+    }
+  }
   let made = fold(&c, at)
   if made != nowhere { return made }
   let simpler = without_carry(&c, &w, at)

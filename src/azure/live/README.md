@@ -1,6 +1,6 @@
 # A live run on Azure
 
-`nettrials live` ([trials](../../nettrials/README.md)) needs an account, a container and a signed-in user. Two ways to
+`nettrials live` ([trials](../../../tests/nettrials/README.md)) needs an account, a container and a signed-in user. Two ways to
 give it that:
 
 - `find.sh machine` and `find.sh vault` find what Puck has deployed already, show it and ask. They need `az`, signed in as

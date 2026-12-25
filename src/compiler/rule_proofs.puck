@@ -1159,6 +1159,7 @@ positional fn worked(r: &Rule, op: Pir.Op, a: Given, b: Given) -> Given {
   let none_there = Given(word = Circuits.number(&c, 0, exact))
   if op == .bits_and { return known_sign(&r, Circuits.paired(&c, .both, x, y)) }
   if op == .bits_or { return Given(word = Circuits.paired(&c, .either, x, y)) }
+  if op == .bits_xor { return Given(word = Circuits.paired(&c, .differ, x, y)) }
   if op == .complement { return Given(word = Circuits.opposite(&c, x)) }
   let lane = BitProofs.Lane(
     x = x,
