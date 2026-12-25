@@ -614,7 +614,9 @@ Text, `bool` and fixed-point numbers have no arms (`T030`).
 `if ... then ... else` can: as an [operand, an argument, a condition or a
 member](../cases/match-in-an-expression.puck), and means the same there. It runs
 where it stands and works out once what it asks. The place says its type. If it
-says none, whole numbers have the widest type of the arms, and all else has that
+says none, whole numbers have in both spellings the widest type that a way has, and
+a number without one goes with it or, if that does not hold it, is
+[refused](../cases/refused/T002-ways-without-a-place.puck) (`T002`). All else has the type
 of the first arm that names one. Constants and the numbers of a type exclude it (`E002`).
 
 An arm can end with another `match`, or with an `if` that has an `else`. Their

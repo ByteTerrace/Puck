@@ -2670,6 +2670,14 @@ positional fn type_of_ways(c: &Checking.Checking, node: u32) -> Checking.Said {
 // fails in a way leads there: then each way gives a value that may be none, as right in front of the `else`.
 positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
   var want = asked
+  if asked.type == 0 and asked.kind == .none and not asked.exact and cut == .none and mixes(&c, node) {
+    // A number without a type goes with the widest of the others, whatever stands beside it. None is lost on the way.
+    let to = type_of_ways(&c, node)
+    if to.kind.is_integer() {
+      want.type = to.type
+      want.kind = to.kind
+    }
+  }
   let may_fail = c.fails and c.function != nowhere and not c.in_constant() and c.lane == 0
   if not may_fail { return worked_out(&c, node, want, cut) }
   let mark = Looks.mark(&c)
@@ -2759,6 +2767,28 @@ positional fn exact_choice(
   let own = stack(all)
   let made = if_there(&c, from_ways(&c, node, Records.said(&c, c.plain(into)), want, .none, &own))
   return Fixed.of_count(&c, made, all.all.step, all.kind, node)
+}
+
+// Whether some way of the choice [node] ends in a number without a type and some other way does not. It is not asked where
+// only the type is looked for, as [type_of_ways] does.
+positional fn mixes(c: &Checking.Checking, node: u32) -> bool {
+  if c.weighs or c.lane != 0 or is_untyped(&c, node) { return false }
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let given = behind_question(&c, at)
+    if given == at and not is_choice(&c, at) {
+      if c.kind(at) != .Group and c.kind(at) != .Value {
+        if is_untyped(&c, at) { return true }
+        at = c.tree.node(at).next
+        continue
+      }
+      at = wrap(at + 1)
+    } else {
+      at = if given == at then wrap(at + 1) else given
+    }
+  }
+  return false
 }
 
 positional fn worked_out(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
@@ -3159,6 +3189,28 @@ positional fn choice_of(
   return made
 }
 
+// The way [a] of the choice [node] beside [other]. A number without a type, or a choice between such numbers, goes with
+// that, or with the type that [want] says if that is wider. So `if w == 0 then a else if w == 1 then 1 else 2` has the
+// type of `a`, as the `match` does.
+positional fn with_the_other(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  other: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  if not other.kind.is_integer() or not c.goes_on() or not Numbers.is_choice_of_bare(&c, a) { return a }
+  if Numbers.is_choice_of_bare(&c, other) or (not a.kind.is_integer() and a.gives != .whole) { return a }
+  let is_wider = want.kind.is_integer() and Bounds.full(other.kind).within(Bounds.full(want.kind))
+  let kind = if is_wider then want.kind else other.kind
+  // Where only the type is looked for, whether it fits is asked later.
+  if c.weighs { return c.number(kind, 0, c.draft.here()) }
+  if a.gives == .whole { return Numbers.settled(&c, a, kind, node) }
+  if c.range(a).within(Bounds.full(kind)) { return Operators.turn(&c, a, kind) }
+  TellTypes.too_large(&c, node, kind)
+  return a
+}
+
 positional fn choice_between(
   c: &Checking.Checking,
   ask: Checking.Found,
@@ -3173,6 +3225,11 @@ positional fn choice_between(
   var a = one
   var b = two
   if not c.goes_on() { return Checking.Found() }
+  if not want.exact {
+    a = with_the_other(&c, a, two, want, node)
+    b = with_the_other(&c, b, one, want, node)
+    if not c.goes_on() { return Checking.Found() }
+  }
   if Numbers.is_bare(a) and Numbers.is_bare(b) {
     let decimal = a.gives == .fraction or b.gives == .fraction
     let has_floats = Shading.stage(&c) != .none
@@ -7302,7 +7359,10 @@ positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> 
   let named = kind_in(&c, node)
   // Two numbers without a type are of one before they are chosen from.
   let has_type = is_choice(&c, ungrouped(&c, node)) and named != .i32
-  let want = if has_type then Checking.Want(type = c.plain(named), kind = named, several = true)
+  // If a way has a type of its own that counts, and not one that something in it is asked of, as `length(v)`.
+  let own = if has_type then type_of_ways(&c, node).kind else .none
+  let first = if own.is_integer() then own else named
+  let want = if has_type then Checking.Want(type = c.plain(first), kind = first, several = true)
       else Checking.Want(several = true, is_base = binding)
   let found = expression(&c, node, want)
   if found.gives == .fraction and Shading.stage(&c) != .none { return Numbers.settled(&c, found, .float32, node) }
