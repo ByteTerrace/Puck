@@ -1,0 +1,156 @@
+/// JSON whose values need memory of their own, which a supply gives:
+///
+///     struct Catalogue { name: [u8] prices: [u32] things: Lists.List(Thing) }
+///
+///     let own = stack(Catalogue(name = "", prices = []))
+///     let r = stack(Json.Reader(text = text))
+///     if not JsonRooms.read_in(r = &r, to = &own, more = &supply) { return r.message(&line) }
+///
+/// A view gets as many elements as the text has, and lists and maps grow. A text without escapes is shown where it lies
+/// in the document, and one with escapes gets memory. So what is read holds as long as both the document and the supply
+/// do. All else is as Json has it.
+///
+/// Memory is a matter of a node. What runs in a world reads with [Json.Reader] alone, into arrays and into lists that
+/// have their room before.
+module JsonRooms
+import Arenas
+import Growable
+import Json
+import Lists
+import Maps
+import Supplies
+import Views
+
+/// Does what [Json.read] does for any type that is data, with memory from [more]. It returns `false` too where there was
+/// not enough, and then the fault is [Json.Fault.room].
+export fn read_in(r: &Json.Reader, to: &T, more: &Supplies.Supply) -> bool where T in data { }
+
+/// Does what [Json.read_next] does, with memory from [more].
+export fn read_next_in(r: &Json.Reader, to: &T, more: &Supplies.Supply) -> bool where T in data { }
+
+/// Reads the text that begins with the `"` at [at] as [Json.read_text] does, in memory of [more] if it has escapes.
+export positional fn read_text(r: &Json.Reader, at: u64, more: &Supplies.Supply) -> Json.Text {
+  let own = r.read_text(at)
+  if own.end != 0 or r.fault != .room { return own }
+  give_room(&r, at, &more)
+  return r.read_text(at)
+}
+
+/// Does that for the name of a member, as [Json.read_name] does.
+export positional fn read_name(r: &Json.Reader, at: u64, more: &Supplies.Supply) -> Json.Name {
+  let own = r.read_name(at)
+  if own.end != 0 or r.fault != .room { return own }
+  give_room(&r, at, &more)
+  return r.read_name(at)
+}
+
+// Has [r] write texts with escapes into as much room as the text at [at] can take, since each escape is longer than what
+// it says. What it wrote before stays where it is.
+positional fn give_room(r: &Json.Reader, at: u64, more: &Supplies.Supply) {
+  r.fault = .none
+  let bytes = Json.past_value(r.text, at) - at else { return }
+  // Many short texts share one piece.
+  r.room = more.zeros(max(bytes, least_room))
+  r.used = 0
+}
+
+const least_room: u64 = 256
+
+/// Gives [key] the value [value] in a map that grows.
+export positional fn put_in(
+  into: &Maps.Map(K, V),
+  key: K,
+  value: V,
+  more: &Supplies.Supply,
+) where K in zeroed, V in zeroed {
+  if into.put(key = key, value = value) { return }
+  if more.short or not Growable.put(into = &into, key = key, value = value, from = &more.from) { more.mark_short() }
+}
+
+/// Returns [value] as a text in memory of [more], with [indent] blanks for each level or in one line for 0, or `none` if
+/// something in it has no form in JSON or there is no memory.
+export fn text_of(value: T, indent: u32 in 0..=16, more: &Supplies.Supply) -> [u8]? where T in data { }
+
+/// Returns [value] in the canonical form of RFC 8785 in memory of [more], for a digest or a signature, or `none` as
+/// [text_of] does and for a number that has no form there ([Json.write_canonical]).
+export fn canonical_of(value: T, more: &Supplies.Supply) -> [u8]? where T in data { }
+
+/// Returns a writer over new room for a text whose size nobody knows. The code of [text_of] calls it.
+export positional fn writer(indent: u32 in 0..=16, is_canonical: bool, more: &Supplies.Supply) -> Json.Writer {
+  return Json.Writer(to = more.zeros(usual_text), indent = indent, is_canonical = is_canonical)
+}
+
+/// Gives [w] room that just fits what was written, if that did not fit. Returns whether it has to be written once more.
+export positional fn makes_room(w: &Json.Writer, more: &Supplies.Supply) -> bool {
+  if w.fault != .none or more.short or w.used <= length(w.to) { return false }
+  w.to = more.zeros(w.used)
+  w.clear()
+  return not more.short
+}
+
+const usual_text: u64 = 512
+
+/// A text that arrives in pieces, of which each value is there as a whole once its end came:
+///
+///     pieces.add(bytes, &supply)
+///     while true bound Views.most {
+///       let one = pieces.next() else { break }
+///       let r = stack(Json.Reader(text = one))
+///       ...
+///     }
+///
+/// It keeps only what no value was made of yet, and no more bytes than one value takes and one piece.
+export struct Pieces {
+  held: Lists.List(u8)        /// What arrived and is still of use.
+  begins: u32 = 0             /// Where the next value begins in it,
+  looked: u32 = 0             /// and up to where it was looked at.
+  split: Json.Splitter = Json.Splitter()
+}
+
+/// Puts [bytes] behind those that arrived before. What [next] gave before is of no use from then on.
+export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) {
+  let all = of.held.used()
+  if of.begins > 0 {
+    let rest = all[of.begins..] else &all[length(all)..]
+    // The rest moves to the front, which may be a part of where it lies.
+    for i in 0..min(length(rest), length(all)) { all[i] = rest[i] }
+    of.looked = sat(of.looked - of.begins)
+    of.held.truncate(wrap(u32(length(rest))))
+    of.begins = 0
+  }
+  more.push_all(&of.held, bytes)
+}
+
+/// Returns the next value that is there as a whole, or `none` if none is yet. With [is_last] no piece will follow, so
+/// that a number at the end is a whole one, and what is left of a value that has no end is given as it is.
+export positional fn next(of: &Pieces, is_last: bool) -> [u8]? {
+  let all = of.held.used()
+  let rest = all[of.looked..] else { return none }
+  let begins = of.begins
+  if let end = of.split.past(rest) {
+    of.looked = sat(u32(min(end, u64(Views.most))) + of.looked)
+    of.begins = of.looked
+    return all[begins..of.looked] else none
+  }
+  of.looked = of.held.count
+  if not is_last or not of.split.has_begun { return none }
+  of.begins = of.looked
+  of.split = Json.Splitter()
+  return all[begins..] else none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let p = stack(Pieces)
+  p.add(" {\"a\": [1,", &more)
+  p.next(false) == none
+  p.add("2]} \"x", &more)
+  p.next(false) == " {\"a\": [1,2]}" and p.next(false) == none
+  p.add("\\\"y\" 12", &more)
+  p.next(false) == " \"x\\\"y\"" and p.next(false) == none
+  p.add("3", &more)
+  p.next(true) == " 123" and p.next(true) == none and not more.short
+}

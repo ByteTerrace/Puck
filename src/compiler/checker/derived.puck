@@ -36,7 +36,7 @@ import Views
 const nowhere: u32 = Pir.nowhere
 
 // What a function of the library with an open `data` does.
-enum Does { nothing read read_next write write_canonical read_in read_next_in }
+enum Does { nothing read read_next write write_canonical read_in read_next_in text_of canonical_of }
 
 struct Named { module: [u8] name: [u8] does: Does }
 const functions: [Named] = [
@@ -46,6 +46,8 @@ const functions: [Named] = [
   Named(module = "Json", name = "write_canonical", does = .write_canonical),
   Named(module = "JsonRooms", name = "read_in", does = .read_in),
   Named(module = "JsonRooms", name = "read_next_in", does = .read_next_in),
+  Named(module = "JsonRooms", name = "text_of", does = .text_of),
+  Named(module = "JsonRooms", name = "canonical_of", does = .canonical_of),
 ]
 
 /// Whether the function [own] leaves a type open as data, so that the compiler writes it for each.
@@ -1207,7 +1209,13 @@ export positional fn write(c: &Checking.Checking) -> Made {
     w.jobs = Lists.List(memory = [])
     for one in all.used() {
       let own = does_of(one.name)
-      let kind: Does = if own == .read_next then .read else if own == .read_next_in then .read_in else own
+      let kind: Does = match own {
+        read_next { .read }
+        read_next_in { .read_in }
+        text_of { .write }
+        canonical_of { .write_canonical }
+        else { own }
+      }
       if kind == does { top(&w, &c, one, own) }
     }
     var next: u32 = 0
@@ -1229,7 +1237,17 @@ positional fn top(w: &Work, c: &Checking.Checking, one: Checking.Derived, own: D
     let part = c.kept.joined([one.made, "_value"])
     put(&w, &c, ["positional fn ", part, "(w: &Json.Writer, value: ", type, ", from: u64) -> u64 {\nvar at = from\n"])
     write_from(&w, &c, "value", one.type) else { c.stop(.deep_types, 0) }
-    put(&w, &c, ["return at\n}\nfn ", one.made, "(w: &Json.Writer, value: ", type, ") -> bool {\n"])
+    put(&w, &c, ["return at\n}\n"])
+    if own == .text_of or own == .canonical_of {
+      let is_plain = own == .text_of
+      put(&w, &c, ["fn ", one.made, "(value: ", type, if is_plain then ", indent: u32 in 0..=16" else ""])
+      put(&w, &c, [", more: &Supplies.Supply) -> [u8]? {\nlet w = stack(JsonRooms.writer("])
+      put(&w, &c, [if is_plain then "indent, false" else "0, true", ", &more))\nw.used = ", part, "(&w, value, 0)\n"])
+      put(&w, &c, ["if JsonRooms.makes_room(&w, &more) { w.used = ", part, "(&w, value, 0) }\n"])
+      put(&w, &c, ["if more.short { return none }\nreturn w.written()\n}\n"])
+      return
+    }
+    put(&w, &c, ["fn ", one.made, "(w: &Json.Writer, value: ", type, ") -> bool {\n"])
     if own == .write_canonical { put(&w, &c, ["w.is_canonical = true\nw.indent = 0\n"]) }
     put(&w, &c, ["w.used = ", part, "(&w, value, w.used)\n"])
     if own == .write_canonical { put(&w, &c, ["w.is_canonical = false\n"]) }
@@ -1245,6 +1263,6 @@ positional fn top(w: &Work, c: &Checking.Checking, one: Checking.Derived, own: D
   read_into(&w, &c, "to", it, "") else { c.stop(.deep_types, 0) }
   put(&w, &c, ["return at\n}\nfn ", one.made, "(r: &Json.Reader, to: &", type, more, ") -> bool {\n"])
   put(&w, &c, ["let from = r.begin() else { return false }\nlet end = ", part, "(&r, &to, from", behind(own), ")\n"])
-  if takes_room(own) { put(&w, &c, ["if more.short { let _ = r.stop(.room, from) }\n"]) }
+  if takes_room(own) { put(&w, &c, ["if more.short { r.runs_short(from) }\n"]) }
   put(&w, &c, ["return r.finish(end, ", if is_all then "true" else "false", ")\n}\n"])
 }

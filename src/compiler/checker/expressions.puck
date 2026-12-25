@@ -5958,8 +5958,11 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
   if not c.goes_on() { return Checking.Found() }
   if at == nowhere {
     // The function comes with the next check, and until then nobody knows what it gives.
-    let any = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.r)
-    return c.value(any, c.plain(.bool), c.draft.here())
+    let mark = c.args.count
+    let results = Records.fresh(&c, whole.gives, c.labels.r, false)
+    let found = Records.given(&c, whole.gives, results.of(c.args.used()) else [], c.draft.here())
+    c.args.truncate(mark)
+    return found
   }
   let to = c.functions.get(at) else { return Checking.Found() }
   let from = c.args.count

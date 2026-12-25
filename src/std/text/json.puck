@@ -1305,8 +1305,8 @@ positional fn member_of(v: Value, part: [u8]) -> Value {
   return Value(text = v.text)
 }
 
-// Whether the [name] of a member, as it stands in the text, is [part] of a pointer.
-positional fn is_part(name: [u8], part: [u8]) -> bool {
+/// Returns whether the [name] of a member, as it stands in the text, is [part] of a JSON Pointer.
+export positional fn is_part(name: [u8], part: [u8]) -> bool {
   let to = stack([u8; 256])
   let w = stack(Texts.Writer(to = to))
   var i: u64 = 0
@@ -1435,6 +1435,14 @@ export positional fn unknown(r: &Reader, name: [u8], from: u64, at: u64, names: 
 export positional fn lacks(r: &Reader, at: u64, bits: u64, names: [u8]) -> u64 {
   let _ = stop(&r, .missing, at)
   return stop_in(&r, Texts.nth_part(names, '\n', tzcnt(bits)), "a value")
+}
+
+/// Notes that there was too little memory for the value at [at]. What else seemed wrong with it can follow from that.
+export positional fn runs_short(r: &Reader, at: u64) {
+  r.fault = .room
+  r.fault_at = at
+  r.name = ""
+  r.wants = ""
 }
 
 /// Returns [of] with its sign, or `none` if no `i64` holds that.
