@@ -643,12 +643,10 @@ export positional fn find_any(text: [u8], is_called: bool, to: &Word) -> bool {
   return find(text, .statement, &to) or find(text, .item, &to) or find(text, .type, &to) or find(text, .inner, &to)
 }
 
-// The type names whose numbers of lanes follow, as in `fixed64x3`.
-positional fn is_lanes(text: [u8]) -> bool {
-  let count = text[0] else { return false }
-  return length(text) <= 2
-      and ((count >= '2' and count <= '9') or text == "16" or text == "32" or text == "xN" or count == 'N')
-}
+// How many lanes can stand behind the `x` of a type: 2 to 4, more in raw code, or `N` for any number.
+const lanes: [[u8]] = ["2", "3", "4", "8", "16", "32", "64", "N"]
+
+positional fn is_lanes(text: [u8]) -> bool { return any(for one in lanes { one == text }) }
 
 /// Has [to] be what the type [text] is, also one with lanes such as `fixed64x3`. Returns `false` if there is none.
 export positional fn find_type(text: [u8], to: &Word) -> bool {
@@ -692,6 +690,9 @@ example {
   all(for word in Grammar.reserved { own(word, .statement).shows != "" })
   all(for word in Grammar.items { own(word, .item).shows != "" })
   all(for k in 1..length(Builtins.rows) { own(Builtins.rows[k].text, .function).shows != "" })
-  find_type("fixed64x3", &one) and one.shows == "fixed64x3" and find_type("u32x16", &one)
+  find_type("fixed64x3", &one)
+      and one.shows == "fixed64x3"
+      and find_type("u32x16", &one)
+      and find_type("fixed64xN", &one)
   not find_type("max", &one) and not find_type("fixed64x99", &one)
 }

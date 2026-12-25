@@ -120,8 +120,41 @@ positional fn bare(m: &Pir.Module, step: Pir.Step) -> Pir.Step {
   return s
 }
 
+/// A constant that has to be another one in the second of two functions.
+export positional struct Exchange { was: u128 now: u128 }
+
+// Whether [y] has the constants of [x], but for the [exchanges], each of which has to have happened.
+positional fn same_numbers(x: [u128], y: [u128], exchanges: [Exchange]) -> bool {
+  if length(x) != length(y) { return false }
+  for k in 0..length(x) {
+    let due = first(for one in exchanges where one.was == x[k] { one.now }) else x[k]
+    if y[k] != due { return false }
+  }
+  return true
+}
+
+example {
+  let due: [Exchange] = [(5, 7)]
+  same_numbers([1, 5, 2], [1, 7, 2], due) and not same_numbers([1, 5, 2], [1, 5, 2], due)
+  not same_numbers([1, 5, 2], [1, 8, 2], due) and not same_numbers([1, 5, 2], [7, 7, 2], due)
+  not same_numbers([1, 5], [1, 7], []) and not same_numbers([1], [1, 7], due)
+}
+
 /// Compares functions by row. A table hash could hide a change, so compare the fields themselves.
 export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module, b: &Known, j: u32) -> bool {
+  return same_but(&m, &a, i, &n, &b, j, [])
+}
+
+/// The same, where the [exchanges] have to have happened.
+export positional fn same_but(
+  m: &Pir.Module,
+  a: &Known,
+  i: u32,
+  n: &Pir.Module,
+  b: &Known,
+  j: u32,
+  exchanges: [Exchange],
+) -> bool {
   let left = a.references[i] else { return false }
   let right = b.references[j] else { return false }
   if length(left) == 0 or left != right { return false }
@@ -141,7 +174,7 @@ export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module
   if not Pir.show(of = &m, function = f, to = &x) or not Pir.show(of = &n, function = g, to = &y) { return false }
   if x.regions != y.regions
       or x.operands != y.operands
-      or x.numbers != y.numbers
+      or not same_numbers(x.numbers, y.numbers, exchanges)
       or length(x.params) != length(y.params)
       or f.gives.count != g.gives.count
       or f.takes.count != g.takes.count

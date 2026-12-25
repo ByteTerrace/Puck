@@ -19,12 +19,12 @@ import Handed
 import Leads
 import Lists
 import Locals
-import Origins
+
 import Payloads
 import Pir
 import Places
 import Records
-import Sha256
+
 import Spans
 import TellCalls
 import TellTypes
@@ -190,7 +190,7 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
   // Nobody writes an input, so that all zeros can share one place.
   let rest = if most > 0 then Expressions.frame(&c, .node, most, c.draft.code.no_values()) else Checking.Found()
   put(&c, env, TickEnvs.tick_at(), c.value(nth, c.plain(.u64), c.draft.here()))
-  let own = instance(&c)
+  let own = Draws.tried(c.own_name())
   put(&c, env, TickEnvs.draw_at(nth = 0), c.number(.u32, own.a, c.draft.here()))
   put(&c, env, TickEnvs.draw_at(nth = 1), c.number(.u32, own.b, c.draft.here()))
   put(&c, env, TickEnvs.draw_at(nth = 2), c.number(.u32, own.c, c.draft.here()))
@@ -269,16 +269,6 @@ positional fn shown(c: &Checking.Checking, one: Checking.Input, node: u32) -> u3
 positional fn put(c: &Checking.Checking, at: Checking.Found, bytes: u32, found: Checking.Found) {
   if not c.goes_on() { return }
   Places.write(&c, Places.past(&c, at, bytes, found.type), found)
-}
-
-// The words that stand for the instance that a test plays, which draws no number that another one draws. It goes by the
-// name of the module, in the world `example`.
-positional fn instance(c: &Checking.Checking) -> Draws.Words {
-  let world = stack([u8; Sha256.digest_bytes])
-  Sha256.hash_software(data = "example", out = world)
-  let drawn = stack([u8; 12])
-  Origins.draws(out = drawn, world = world, instance = c.own_name())
-  return Draws.words(drawn)
 }
 
 /// Whether a state that a test makes begins with the `begin` of the module: there is one, and it reads the state of no

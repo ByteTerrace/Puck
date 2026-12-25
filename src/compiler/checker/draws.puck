@@ -28,6 +28,7 @@ import TellNames
 import Quotes
 import Records
 import Repeats
+import Sha256
 import Spans
 import TellScripts
 import TellTypes
@@ -46,6 +47,16 @@ export positional struct Words { a: u32 b: u32 c: u32 }
 /// The numbers of the draw words [of].
 export positional fn words(of: [u8; 12]) -> Words {
   return (load(u32, of[0..4]), load(u32, of[4..8]), load(u32, of[8..12]))
+}
+
+/// The draw words of the instance of [module] that a test plays, which draws no number that another one draws. It goes
+/// by the name of the module, in the world `example`.
+export positional fn tried(module: [u8]) -> Words {
+  let world = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = "example", out = world)
+  let drawn = stack([u8; 12])
+  Origins.draws(out = drawn, world = world, instance = module)
+  return words(drawn)
 }
 
 // ---- Sources

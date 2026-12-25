@@ -6,6 +6,7 @@
 ///
 /// The module is raw because checked modules are reached by their addresses.
 raw module Alterations
+import Draws
 import Grammar
 import KeptModules
 import Lists
@@ -225,7 +226,12 @@ positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) 
 positional fn is_same(names: &Names, a: &Side, i: u32, b: &Side, j: u32) -> bool {
   let m = &a.module[0] else { return false }
   let n = &b.module[0] else { return false }
-  if not Meanings.same_body(&m, &a.known, i, &n, &b.known, j) { return false }
+  // The state that a test begins draws by the name of the module, so with another name these three words are others.
+  let was = Draws.tried(a.name)
+  let now = Draws.tried(b.name)
+  let words: [Meanings.Exchange] = [(was.a, now.a), (was.b, now.b), (was.c, now.c)]
+  let due = if a.name != b.name and name_of(&a, i) == "state'begun" then words else []
+  if not Meanings.same_but(&m, &a.known, i, &n, &b.known, j, due) { return false }
   let first = Spans.each(span = a.known.spans[i] else Spans.Span(), items = a.known.met.used())
   let second = Spans.each(span = b.known.spans[j] else Spans.Span(), items = b.known.met.used())
   if length(first) != length(second) { return false }
