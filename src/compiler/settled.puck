@@ -296,12 +296,7 @@ export positional fn join(
 
 /// Has [held] know what was found out of [line], and lets it have nothing that is not so. [known] counts how the lines
 /// came out, and gets whether something was not what it was known as.
-export positional fn note(
-  held: &KeptResults.Results,
-  known: &KeptProofs.Lines,
-  line: &Line,
-  room: &Supplies.Supply,
-) {
+export positional fn note(held: &KeptResults.Results, known: &KeptProofs.Lines, line: &Line, room: &Supplies.Supply) {
   // Those that are used stay in the file.
   for key in stack([line.key, line.price]) { let _ = held.find(key) }
   if line.is_decided {
@@ -399,8 +394,8 @@ example {
   known.differs and KeptProofs.holds(&held, line.key, &was) and not was.is_proved
 }
 
-/// What came of a line: whether it holds, whether that was proved or every input was tried, and whether the
-/// proof from before spared the search for one. It is short where the system gave too little memory.
+/// What came of a line: whether it holds, whether that was proved or every input was tried, and whether the proof from
+/// before spared the search for one. It is short where the system gave too little memory.
 export struct Comes { holds: bool = false is_proved: bool = false is_spared: bool = false is_short: bool = false }
 
 // Finds out whether the line of [test] in the function in row [row] of [m] holds for every input. [i] has its inputs,

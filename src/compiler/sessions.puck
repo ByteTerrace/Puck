@@ -2120,10 +2120,7 @@ positional fn check_with(own: u64, by: u64, arena: &Arenas.Arena) -> bool {
       is_whole = j.threads > 1 and s.check_again(w.order[k] else nowhere)
       continue
     }
-    for one in x.messages.used() {
-      var own_one = one
-      s.room.push(&s.messages, own_one)
-    }
+    s.take_messages(x.messages.used())
     s.room.push_all(&s.stops, x.stops.used())
     s.note_lines(x.at, &x.lines.used())
     // What others looked at in the meantime lies in memory of who checked it.
@@ -2142,6 +2139,25 @@ positional fn check_with(own: u64, by: u64, arena: &Arenas.Arena) -> bool {
   for at in w.benches { if let b = &bench_at(at)[0] { b.close_bench() } }
   close_desks(w.desks)
   return is_whole and not s.room.short
+}
+
+// Puts [all] behind the messages, which another session on this check has made. Their texts may lie in memory of that
+// one. Those that the checker found of a module share one text.
+positional fn take_messages(s: &Session, all: [Message]) {
+  var from: u64 = 0
+  var words: [u8] = ""
+  var edits: [Said.Edit] = []
+  for one in all {
+    if u64(address(one.words)) != from or length(one.words) != length(words) or length(one.edits) != length(edits) {
+      from = u64(address(one.words))
+      words = s.room.copy(one.words)
+      edits = s.room.copy(one.edits)
+    }
+    var own = one
+    own.words = words
+    own.edits = edits
+    s.room.push(&s.messages, own)
+  }
 }
 
 // Checks the module at [at] from its beginning on.

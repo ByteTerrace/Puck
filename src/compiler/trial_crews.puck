@@ -6,12 +6,12 @@
 /// machine code of these. The modules that lead to the most text come first.
 ///
 /// What a module works in while its blocks are tried, a session of its own, is what takes memory. There are as many of
-/// these desks as threads and a quarter more, and the first one is the session that has the modules ([Sessions.open_desks]).
-/// With one thread there is only that session itself.
+/// these desks as threads and a quarter more, and the first one is the session that has the modules
+/// ([Sessions.open_desks]). With one thread there is only that session itself.
 ///
-/// Nothing hangs on how many threads there are or on which one is faster: what comes of a block follows from it alone, a
-/// module finds what was kept before the command and nothing that another one has just found out, and all of it is told
-/// at the end, in the order in which the modules were given ([Sessions.take_exam]).
+/// Nothing hangs on how many threads there are or on which one is faster: what comes of a block follows from it alone,
+/// a module finds what was kept before the command and nothing that another one has just found out, and all of it is
+/// told at the end, in the order in which the modules were given ([Sessions.take_exam]).
 raw module TrialCrews
 import Arenas
 import Crews

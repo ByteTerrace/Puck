@@ -12,8 +12,8 @@
 /// one of [Job.order] that can begin. So work with many parts keeps no thread waiting, and neither does much work
 /// without any. What is begun last has to be waited for, so the longest stands first in the order.
 ///
-/// From its beginning to its end, work has one of the desks to itself, for all that takes memory. With more of them than
-/// threads one is free while the last parts of others are still done.
+/// From its beginning to its end, work has one of the desks to itself, for all that takes memory. With more of them
+/// than threads one is free while the last parts of others are still done.
 ///
 /// Which thread does what hangs on the time, so nobody may tell what a thread did by its results. Whoever calls [run]
 /// puts them together afterwards, in an order of his own.
@@ -178,27 +178,14 @@ fn work_on(start: ptr) -> u32 {
     Crews.let_go(crew, &s.gate)
     var is_last = false
     if step.part == nowhere {
-      let parts = prepare(
-        at = s.job.prepare,
-        given = s.job.given,
-        work = step.work,
-        desk = one.desk,
-        thread = t.number,
-      )
+      let parts = prepare(at = s.job.prepare, given = s.job.given, work = step.work, desk = one.desk, thread = t.number)
       sat(t.share.works += 1)
       Crews.hold(crew, &s.gate)
       is_last = note_prepared(&s, step.work, parts)
     } else {
       if own != step.work and own != nowhere { leave(at = s.job.leave, given = s.job.given, thread = t.number) }
       own = step.work
-      part(
-        at = s.job.part,
-        given = s.job.given,
-        work = own,
-        desk = one.desk,
-        thread = t.number,
-        nth = step.part,
-      )
+      part(at = s.job.part, given = s.job.given, work = own, desk = one.desk, thread = t.number, nth = step.part)
       sat(t.share.parts += 1)
       Crews.hold(crew, &s.gate)
       is_last = note_part(&s, own)
@@ -223,8 +210,8 @@ fn work_on(start: ptr) -> u32 {
   return 0
 }
 
-/// Does the work of [j], and puts what each thread did behind [shares], in memory of [room]. Returns `false` if there is
-/// not enough of that, or if some work needs itself: then some of it was not begun.
+/// Does the work of [j], and puts what each thread did behind [shares], in memory of [room]. Returns `false` if there
+/// is not enough of that, or if some work needs itself: then some of it was not begun.
 export positional fn run(j: &Job, room: &Supplies.Supply, shares: &Lists.List(Share)) -> bool {
   let s = stack(Shared)
   s.job = j
