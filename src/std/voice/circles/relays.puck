@@ -86,6 +86,8 @@ export struct Relay {
   sessions: [Session; CircleWire.sessions_most]
   box: u64 = 0                                 /// Where datagrams go out, a box of [Surroundings.open_door], or 0.
   salt: u32 = 0
+  files: u64 = 0                               /// The bytes of all files, and how many they can be.
+  files_most: u64 = files_usual
   passed: u64 = 0                              /// Frames that went on to somebody, and those that had to be left out.
   dropped: u64 = 0
   room: [u8; 65536]                            /// For what is being written or read.
@@ -93,6 +95,9 @@ export struct Relay {
   text: [u8; 65536]
   state: [u8; 524288]                          /// For the file `state`.
 }
+
+/// What a host keeps of files if nobody says otherwise. Then it takes no more of them.
+export const files_usual: u64 = 8 << 30
 
 // ---- Files
 
@@ -145,6 +150,8 @@ positional fn save(r: &Relay) -> bool {
     w.put(r.invited[i].name)
     w.put64(r.invited[i].ends)
   }
+  w.put8(4)
+  w.put64(r.files)
   let path = stack([u8; 512])
   return not w.is_full and Surroundings.keep_file(path_of(r, "state", "", 0, &path), w.written())
 }
@@ -192,6 +199,7 @@ positional fn load(r: &Relay) -> bool {
           break
         }
       }
+      4 { r.files = all.take64() }
       else { all.is_bad = true }
     }
   }
@@ -1087,7 +1095,10 @@ positional fn store_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &M
   let bytes = q.take_row()
   if q.is_bad { return }
   let end = at + length(bytes) else { return }
-  if total > CircleWire.file_most or end > total or length(bytes) > CircleWire.part_most {
+  if total > CircleWire.file_most
+      or end > total
+      or length(bytes) > CircleWire.part_most
+      or sat(r.files + length(bytes)) > r.files_most {
     tell_stored(&r, s, name, greatest(u64))
     return
   }
@@ -1102,6 +1113,8 @@ positional fn store_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &M
       return
     }
     if not Surroundings.keep_file(own, bytes) { return }
+    r.files = sat(r.files + length(bytes))
+    if end == total { let _ = save(&r) }
     tell_stored(&r, s, name, end)
     return
   }
@@ -1113,11 +1126,17 @@ positional fn store_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &M
   }
   let is_written = Surroundings.write_file(file, at, bytes)
   Surroundings.close_file(file)
+  if is_written {
+    r.files = sat(r.files + length(bytes))
+    if end == total { let _ = save(&r) }
+  }
   tell_stored(&r, s, name, if is_written then end else greatest(u64))
 }
 
 positional fn load_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWires.Reader) {
-  let name = q.take(16)
+  // What was asked lies where the bytes of the file go.
+  let name = stack([u8; 16])
+  copy(&name, q.take(16))
   let at = q.take64()
   let count = min(q.take32(), CircleWire.part_most)
   if q.is_bad { return }

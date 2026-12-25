@@ -176,6 +176,10 @@ entry(start: ptr) -> u32 {
   run(&own)
   holds(count_of(own.all[2], "said better") == 0, "words that were taken back are there ")
 
+  // A file in two parts goes to the host and comes to another device as it was. No name can be written over, a part has to
+  // begin where the last one ended, and the host says no once it has as much as it may keep.
+  files(&own)
+
   // The host has seen all of it, and none of it.
   let seen: [u8] = own.seen[0..own.seen_count] else { return 1 }
   holds(Texts.find(text = seen, part = "a word that nobody") == none, "the host read words ")
@@ -302,6 +306,44 @@ positional fn is_same_story(a: Circles.Circle, b: Circles.Circle) -> bool {
     k = min(k + 1, Circles.lines_most)
   }
   return true
+}
+
+// ---- Files
+
+positional fn files(own: &Room) {
+  let c = &own.all[0]
+  let d = &own.all[1]
+  let name = stack([u8; 16])
+  let part = stack([u8; CircleWire.part_most])
+  for i in 0..16 { name[i] = u8(15 * i + 3) }
+  for i in 0..CircleWire.part_most { part[i] = u8((i * 7 + i / 256) & 255) }
+  Circles.store_part(&c, name, 0, 40000, part)
+  run(&own)
+  holds(c.stored == CircleWire.part_most and c.stored_name == name, "the first part was not kept ")
+  Circles.store_part(&c, name, CircleWire.part_most, 40000, part[0..7232])
+  run(&own)
+  holds(c.stored == 40000, "the second part was not kept ")
+  Circles.load_part(&d, name, 0, CircleWire.part_most)
+  run(&own)
+  holds(d.part.is_there and d.part.name == name and d.part.total == 40000, "a file did not come ")
+  holds(d.part.bytes[0..d.part.count] == part, "a file came otherwise than it went ")
+  Circles.load_part(&d, name, CircleWire.part_most, CircleWire.part_most)
+  run(&own)
+  holds(d.part.count == 7232 and d.part.bytes[0..7232] == part[0..7232], "the end of a file is another ")
+  Circles.store_part(&d, name, 0, 5, "other")
+  run(&own)
+  holds(d.stored == greatest(u64), "a file was written over ")
+  name[0] = 99
+  Circles.load_part(&d, name, 0, 100)
+  run(&own)
+  holds(d.part.is_there and d.part.total == 0, "a file that nobody sent is there ")
+  Circles.store_part(&d, name, 9, 20, "in between")
+  run(&own)
+  holds(d.stored == greatest(u64), "a part without its front was kept ")
+  own.relay.files_most = sat(own.relay.files + 4)
+  Circles.store_part(&d, name, 0, 5, "other")
+  run(&own)
+  holds(d.stored == greatest(u64), "the host keeps more than it may ")
 }
 
 // ---- Who should not come in

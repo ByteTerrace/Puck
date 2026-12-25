@@ -8,6 +8,7 @@ import Desks
 import Devices
 import LinuxPads
 import Os
+import Previews
 import Texts
 import Utf8
 import Wishes
@@ -99,6 +100,10 @@ const copied_most: u32 = 16384
 
 export struct Two { x: i32 = 0 y: i32 = 0 }
 
+/// The path that the user chose, until somebody takes it: 0 for the window, 1 for the thread that asks, 2 once it is
+/// done.
+export struct Given { count: u32 in 0..=4096 = 0 bytes: [u8; 4096] state: u32 = 0 }
+
 export struct Face {
   window: ptr = null                       /// Not null while there is a window.
   wide: i32 = 0
@@ -144,6 +149,7 @@ export struct Face {
   again: ptr = null                        /// Only Windows needs it.
   given: ptr = null
   whole: bool = false
+  given_files: Given                       // Files that the user chose.
   grabbed: [u8; 32]                        /// The place of the key for each command, or 0.
 }
 
@@ -866,6 +872,146 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   for i in 0..count { to[i] = load(u8, from + i) else { break } }
   let _ = i1(at = x11("XFree"), a = from)
   return count
+}
+
+// ---- Files
+
+foreign c {
+  fn picture_from(path: ptr, w: i32, h: i32, keeps: i32, error: ptr) -> ptr
+  fn picture_info(path: ptr, w: ptr, h: ptr) -> ptr
+  fn unref(a: ptr)
+}
+positional fn pixbuf(name: ptr) -> ptr { return Os.symbol(library = "libgdk_pixbuf-2.0.so.0", name = name) }
+
+/// Lets the user choose a file, by the window that the desktop has for that (`zenity`, or `kdialog` under KDE). The own
+/// window goes on meanwhile, and [take_files] has the path once that is done.
+export positional fn pick_file(f: &Face) {
+  if atomic_add(u32, address(f.given_files.state), 0) != 0 { return }
+  let _ = atomic_exchange(u32, address(f.given_files.state), 1)
+  if not Os.thread(start = address(choose_file), given = address(f), stack = 1 << 20) {
+    let _ = atomic_exchange(u32, address(f.given_files.state), 0)
+  }
+}
+
+fn choose_file(given: ptr) -> u32 {
+  let g = &(&Face(given)).given_files
+  g.count = 0
+  // What it says goes through a file with a name that nobody can guess, in the folder of this user alone if there is one.
+  let name = stack(Texts.Writer(to = stack([u8; 200])))
+  let chance = stack([u64; 1])
+  let _ = Os.random(to = &view_from_pointer(&[u8], address(chance), 8))
+  let room = stack([u8; 1024])
+  name.write(Os.variable(name = "XDG_RUNTIME_DIR", to = &room) else "/tmp")
+  name.write("/puck-voice-")
+  name.write_number(chance[0])
+  name.write("\0")
+  let path = address(name.shortened())
+  let to = Os.open_new(path = path)
+  if to != 0 {
+    if Os.run_program_into(path = "/usr/bin/zenity", arguments = "--file-selection\0", to = to) == none {
+      let _ = Os.run_program_into(path = "/usr/bin/kdialog", arguments = "--getopenfilename\0", to = to)
+    }
+    let _ = Os.seek(file = to, at = 0)
+    let got = min(Os.read(file = to, to = &g.bytes) else 0, 4095)
+    Os.close(file = to)
+    let _ = Os.remove(path = path)
+    // The first line that is a path, for these programs also tell what they do not like.
+    var from: u64 = 0
+    while from < got bound 4096 {
+      var end = from
+      while end < got and g.bytes[end] != '\n' bound 4096 { end = sat(end + 1) }
+      if g.bytes[from] == '/' {
+        let long = u32(min(sat(end - from), 4095))
+        for i in 0..long { g.bytes[i] = g.bytes[from + i] }
+        g.bytes[long] = 0
+        g.count = long + 1
+        break
+      }
+      from = sat(end + 1)
+    }
+  }
+  let _ = atomic_exchange(u32, address(g.state), 2)
+  return 0
+}
+
+export positional fn take_files(f: &Face, to: &[u8]) -> u64 {
+  if atomic_add(u32, address(f.given_files.state), 0) != 2 { return 0 }
+  let count = min(u64(f.given_files.count), length(to))
+  for i in 0..count { to[i] = f.given_files.bytes[i] }
+  f.given_files.count = 0
+  let _ = atomic_exchange(u32, address(f.given_files.state), 0)
+  return count
+}
+
+/// Pictures and files that were copied are not taken here yet.
+export positional fn paste_files(f: &Face) -> bool { return false }
+
+/// Reads the picture at [path], which the user chose, in a small size into [to]. An empty size says that it is none.
+export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size {
+  let own = stack([u8; 1024])
+  if length(path) > 1023 or length(to) < Previews.pixels_most { return Previews.Size() }
+  for i in 0..length(path) { own[i] = path[i] }
+  let asks = pixbuf("gdk_pixbuf_get_file_info")
+  let sizes = stack([i32; 2])
+  if asks == null or picture_info(at = asks, path = address(own), w = address(sizes), h = address(sizes) + 4) == null {
+    return Previews.Size()
+  }
+  let size = Previews.size_for(u32(max(sizes[0], 0)), u32(max(sizes[1], 0)))
+  if size.wide == 0 { return size }
+  let image = picture_from(
+    at = pixbuf("gdk_pixbuf_new_from_file_at_scale"),
+    path = address(own),
+    w = i32(size.wide),
+    h = i32(size.high),
+    keeps = 0,
+    error = null,
+  )
+  if image == null { return Previews.Size() }
+  let from = p1(at = pixbuf("gdk_pixbuf_get_pixels"), a = image)
+  let step = u32(max(i1(at = pixbuf("gdk_pixbuf_get_rowstride"), a = image), 0))
+  let parts = u32(max(i1(at = pixbuf("gdk_pixbuf_get_n_channels"), a = image), 0))
+  let is_good = from != null
+      and (parts == 3 or parts == 4)
+      and i1(at = pixbuf("gdk_pixbuf_get_width"), a = image) == i32(size.wide)
+      and i1(at = pixbuf("gdk_pixbuf_get_height"), a = image) == i32(size.high)
+  if is_good {
+    let each: u32 in 3..=4 = if parts == 4 then 4 else 3
+    for y in 0..size.high {
+      for x in 0..size.wide {
+        let p = from + u64(y) * step + u64(x * each)
+        let a = if parts == 4 then u32(load(u8, p + 3)) else 255
+        to[y * size.wide + x] = (a << 24) | (u32(load(u8, p)) << 16) | (u32(load(u8, p + 1)) << 8) | load(u8, p + 2)
+      }
+    }
+  }
+  unref(at = Os.symbol(library = "libgobject-2.0.so.0", name = "g_object_unref"), a = image)
+  return if is_good then size else Previews.Size()
+}
+
+/// Writes the folder for what comes from others, with the sign behind it, to [to].
+export positional fn downloads(to: &[u8]) -> [u8] {
+  let own = stack([u8; 1024])
+  let w = stack(Texts.Writer(to = to))
+  w.write(Os.variable(name = "HOME", to = &own) else "/tmp")
+  w.write("/Downloads")
+  let path = stack([u8; 1024])
+  let made = w.shortened()
+  for i in 0..min(length(made), 1023) { path[i] = made[i] }
+  let _ = Os.make_dir(path = address(path))
+  w.write("/")
+  return w.shortened()
+}
+
+/// Nothing runs by itself here: a new file cannot be run.
+export positional fn file_came(f: &Face, path: [u8]) { }
+
+/// Shows the folder of the file at [path]. The file itself is never opened.
+export positional fn show_file(path: [u8]) {
+  let own = stack([u8; 1024])
+  var end: u64 in 0..=1000 = 0
+  for i in 0..min(length(path), 1000) { if path[i] == '/' { end = i } }
+  for i in 0..end { own[i] = path[i] }
+  let _ = Os.run_program(path = "/usr/bin/xdg-open", arguments = own[0..end + 1])
 }
 
 /// Has the program start with the desktop, or not any more, by a file of the XDG autostart. [line] is what starts it.

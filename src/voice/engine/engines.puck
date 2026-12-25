@@ -11,6 +11,7 @@ import CircleWire
 import Circles
 import Invitations
 import MlsWires
+import Parcels
 import SFrames
 import SoundWays
 import Spectra
@@ -81,6 +82,7 @@ export struct Engine {
   is_awake: bool = true              /// Whether somebody looks at the program.
   hearing: [Talks.Hearing; Circles.people_most]        /// How each device is heard, by its place.
   loud: [float32; Circles.people_most]                 /// And how loud the one here wants it.
+  parcels: Parcels.Parcels             /// Files and pictures on their way.
   file: [u8; file_room]
   room: [u8; file_room]
 }
@@ -226,6 +228,7 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
     e.loud[i] = 1.0
     e.hearing[i] = Talks.Hearing()
   }
+  if not Parcels.begin(&e.parcels) { return false }
   let _ = read_kept(&e)
   let chance = stack([u8; 4])
   if not Surroundings.random(&chance) { return false }
@@ -308,6 +311,7 @@ export positional fn net_step(e: &Engine) {
   }
   // The connection wakes this at once, and sound and words go out by whoever has them.
   Callers.wait(e.caller, sat(now + 20000000))
+  Parcels.work(&e.parcels)
   let came_at = Surroundings.now()
   if e.net_last != 0 { e.net_gap = max(e.net_gap, sat(came_at - e.net_last)) }
   e.net_last = came_at
@@ -324,6 +328,7 @@ export positional fn net_step(e: &Engine) {
     let _ = atomic_exchange(u32, address(e.came_put), wrap(put + 1))
   }
   use_keys(&e)
+  if Parcels.step(&e.parcels, &e.circle, Surroundings.now()) { push(&e) }
   let has_news = e.circle.changes != e.saw and sat(now - e.saved_at) > 400000000
   if has_news {
     e.saw = e.circle.changes

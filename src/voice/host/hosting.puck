@@ -1,11 +1,11 @@
 /// The host of a circle of friends, a small program for a machine that is always on. It brings what the devices say to
 /// each other and can read none of it (`spec/voice.md`).
 ///
-///     voicehost <folder> [--port 18777] [--near] [--name <address>]
+///     voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>]
 ///
 /// The folder has all that it keeps. With `--near` only this machine reaches it, for trials. `--name` is the address by
-/// which others find it, for the invitation that it shows until the first one has come in. Ctrl+C ends it at any
-/// moment.
+/// which others find it, for the invitation that it shows until the first one has come in. `--files` is how much of the
+/// disk the files of the circle can take, 8 if nobody says. Ctrl+C ends it at any moment.
 ///
 /// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks. The
 /// program is raw because sockets are.
@@ -57,15 +57,18 @@ struct Room {
   watched: [Doors.Watched; connections_most + 2]
 }
 
-struct Wishes { folder: [u8] = "" port: u32 = Invitations.usual_port near: bool = false name: [u8] = "" }
+struct Wishes {
+  folder: [u8] = "" port: u32 = Invitations.usual_port near: bool = false name: [u8] = ""
+  files: u64 = Relays.files_usual
+}
 
 positional fn say(parts: [u8]) { let _ = Os.out(text = parts) }
 
 entry(start: ptr) -> u32 {
   Native.begin()
-  let kept = stack([[u8; 1024]; 8])
+  let kept = stack([[u8; 1024]; 10])
   let wishes = stack(Wishes)
-  for i in 0..8 {
+  for i in 0..10 {
     let word = Os.argument(start = start, index = i + 1, to = &kept[i]) else { break }
     let before: [u8] = if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else ""
     if word == "--near" {
@@ -74,12 +77,14 @@ entry(start: ptr) -> u32 {
       wishes.port = u32(clamp(Texts.parse_u64(text = word) else 0, 1, 65535))
     } else if before == "--name" {
       wishes.name = word
+    } else if before == "--files" {
+      wishes.files = clamp(Texts.parse_u64(text = word) else 8, 1, 65536) << 30
     } else if i == 0 {
       wishes.folder = word
     }
   }
   if wishes.folder == "" {
-    say("voicehost <folder> [--port 18777] [--near] [--name <address>]\n")
+    say("voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>]\n")
     return 2
   }
   let system = stack(Pages.System)
@@ -176,6 +181,7 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
     say("The folder cannot be used.\n")
     return 1
   }
+  own.relay.files_most = wishes.files
   let port = stack([u32; 1])
   let door = Doors.open(false, wishes.port, wishes.near, port)
   own.relay.box = Surroundings.open_door(true, wishes.port, wishes.near, port)

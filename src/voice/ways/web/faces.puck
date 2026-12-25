@@ -5,6 +5,7 @@
 raw module Faces
 import Devices
 import Os
+import Previews
 import Utf8
 
 foreign sysv "voice" {
@@ -156,6 +157,45 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   let count = clip_get(to = address(to), room = length(to))
   return if count < 0 then 0 else min(u64(count), length(to))
 }
+foreign sysv "voice" {
+  fn files_pick()
+  fn files_take(to: ptr, room: u64) -> u32
+  fn picture_look(path: ptr, count: u64, to: ptr, wide: u32, high: u32) -> u64
+  fn file_save(path: ptr, count: u64)
+}
+
+/// Lets the user choose files. [take_files] has them once that is done, as it has those that are dropped or pasted: the
+/// page puts them among the files of the program.
+export positional fn pick_file(f: &Face) { files_pick() }
+export positional fn take_files(f: &Face, to: &[u8]) -> u64 {
+  return min(files_take(to = address(to), room = length(to)), length(to))
+}
+export positional fn paste_files(f: &Face) -> bool { return false }
+
+/// Reads the picture at [path], which the user chose, in a small size into [to]. An empty size says that it is none.
+export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size {
+  if length(to) < Previews.pixels_most { return Previews.Size() }
+  let size = picture_look(
+    path = address(path),
+    count = length(path),
+    to = address(to),
+    wide = Previews.wide_most,
+    high = Previews.high_most,
+  )
+  let wide = (size >> 32) & 0xFFFF
+  let high = size & 0xFFFF
+  if wide > Previews.wide_most or high > Previews.high_most { return Previews.Size() }
+  return Previews.Size(wide = u32(wide), high = u32(high))
+}
+
+export positional fn downloads(to: &[u8]) -> [u8] {
+  let own: [u8] = "/downloads/"
+  for i in 0..min(length(own), length(to)) { to[i] = own[i] }
+  return to[0..length(own)] else ""
+}
+/// Hands a file that came to the browser, which puts it where its user has files from the web.
+export positional fn file_came(f: &Face, path: [u8]) { file_save(path = address(path), count = length(path)) }
+export positional fn show_file(path: [u8]) { file_save(path = address(path), count = length(path)) }
 export positional fn start_with_system(line: [u8], on: bool) -> bool { return false }
 export positional fn program_path(to: &[u8]) -> [u8] { return "" }
 

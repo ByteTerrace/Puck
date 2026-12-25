@@ -13,7 +13,10 @@ import Engines
 import Faces
 import Guests
 import Invitations
+import MlsWires
 import Painters
+import Parcels
+import Previews
 import SoundWays
 import Talks
 import Texts
@@ -85,6 +88,9 @@ export enum Act: u8 {
   bigger = 40
   smaller = 41
   pick = 42
+  take_file = 45             /// Brings the file `b` of a line, or shows where it lies.
+  add_file = 46
+  drop_job = 47
   let_out = 43               /// Gives the world back to the desktop.
   whole = 44
 }
@@ -874,11 +880,11 @@ positional fn draw_words(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters
   let size = u(v, 15)
   let step = u(v, 21)
   let b = stack(Broken)
-  break_lines(&v, &f, words_in(v.fields[1]), size, body.w - 2 * pad - u(v, 100), &b)
+  break_lines(&v, &f, words_in(v.fields[1]), size, body.w - 2 * pad - u(v, 150), &b)
   let shown = clamp(b.count, 1, 6)
   let box = at(body.x + pad, low - i32(shown) * step - u(v, 20), body.w - 2 * pad, i32(shown) * step + u(v, 20))
   draw_message(&v, &f, box, b, size, step)
-  low = box.y - u(v, 6)
+  low = go(draw_jobs(&v, &e, &f, box, box.y - u(v, 2)), -(u(v, 4)))
   if v.reply != 0 or v.editing != 0 {
     let bar = at(box.x, low - u(v, 26), box.w, u(v, 24))
     let what = if v.editing != 0 then "Says it better" else "An answer to: "
@@ -912,6 +918,162 @@ positional fn draw_words(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters
   Painters.leave(&v.painter)
 }
 
+// ---- Files and pictures
+
+struct Shape { wide: i32 in 0..=reach = 0 high: i32 in 0..=reach = 0 }
+// How big the preview of [a] is shown where there are [wide] pixels.
+positional fn shape_of(v: &Ui, a: Parcels.About, wide: i32) -> Shape {
+  if not a.is_picture or a.wide == 0 or a.high == 0 { return Shape() }
+  let most = clamp(min(u(v, a.wide), wide), 1, 4000)
+  let high = clamp(i64(most) * a.high / max(a.wide, 1), 1, 4000)
+  let low = max(u(v, 240), 1)
+  if high <= low { return Shape(wide = most, high = i32(high)) }
+  return Shape(wide = i32(clamp(i64(most) * low / high, 1, 4000)), high = clamp(low, 1, 4000))
+}
+
+positional fn files_high(v: &Ui, c: Circles.Circle, line: Circles.Line, wide: i32) -> i32 in 0..=20000 {
+  if line.more_count == 0 { return 0 }
+  let r = stack(MlsWires.Reader(rest = Circles.files_of(c, line)))
+  let a = stack(Parcels.About)
+  var high: i32 in 0..=20000 = 0
+  for _ in 0..Parcels.files_most {
+    if not Parcels.take_about(&r, &a) { break }
+    let shape = shape_of(&v, a, wide)
+    high = clamp(high + shape.high + u(v, 40), 0, 20000)
+  }
+  return high
+}
+
+positional fn draw_files(
+  v: &Ui,
+  e: &Engines.Engine,
+  f: &Faces.Face,
+  line: Circles.Line,
+  i: u32,
+  x: i32 in -reach..=reach,
+  from: i32 in -reach..=reach,
+  wide: i32,
+) {
+  let r = stack(MlsWires.Reader(rest = Circles.files_of(e.circle, line)))
+  let a = stack(Parcels.About)
+  var y: i32 in -reach..=reach = from
+  for n in 0..Parcels.files_most {
+    if not Parcels.take_about(&r, &a) { break }
+    let shape = shape_of(&v, a, wide)
+    if shape.high > 0 {
+      let box = at(x, y + u(v, 4), shape.wide, shape.high)
+      Painters.fill(&v.painter, box, u(v, 8), raised)
+      let k = Parcels.look_of(&e.parcels, a)
+      let one = &e.parcels.looks[k]
+      if one.is_there {
+        Painters.picture(&v.painter, box, k * Previews.pixels_most, one.size.wide, one.size.high, one.stamp)
+      } else if one.has_failed {
+        let _ = write(&v, &f, box, "This picture cannot be shown.", u(v, 12), false, dim, .middle)
+      }
+      let _ = target(&v, box, .take_file, i, n)
+      y = go(y, shape.high + u(v, 4))
+    }
+    let bar = at(x, y + u(v, 4), min(wide, u(v, 420)), u(v, 30))
+    Painters.fill(&v.painter, bar, u(v, 8), raised)
+    let w = stack(Texts.Writer(to = stack([u8; 64])))
+    write_size(&w, a.size)
+    let size_w = write(
+      &v,
+      &f,
+      at(bar.x + bar.w - u(v, 170), bar.y, u(v, 80), bar.h),
+      w.shortened(),
+      u(v, 12),
+      false,
+      dim,
+      .right,
+    )
+    let _ = write(
+      &v,
+      &f,
+      at(bar.x + u(v, 10), bar.y, max(bar.w - u(v, 190), 1), bar.h),
+      a.called[0..a.called_count],
+      u(v, 13),
+      false,
+      ink,
+      .left,
+    )
+    let text = stack(Texts.Writer(to = stack([u8; 32])))
+    if let j = Parcels.job_of(e.parcels, a.name) {
+      match e.parcels.jobs[j].way {
+        down {
+          text.write_number(Parcels.share_of(e.parcels.jobs[j]))
+          text.write(" %")
+        }
+        done { text.write(if e.parcels.jobs[j].is_mine then "Save" else "Show") }
+        failed { text.write("Again") }
+        else { text.write("Save") }
+      }
+    } else {
+      text.write("Save")
+    }
+    let own = at(bar.x + bar.w - u(v, 78), bar.y + u(v, 3), u(v, 72), bar.h - u(v, 6))
+    button(&v, &f, own, text.shortened(), .take_file, i, n, lit, ink)
+    y = go(y, u(v, 36))
+  }
+}
+
+positional fn write_size(w: &Texts.Writer, size: u64) {
+  if size < 1000 {
+    w.write_number(size)
+    w.write(" B")
+  } else if size < 1000000 {
+    w.write_number(size / 1000)
+    w.write(" KB")
+  } else {
+    w.write_number(size / 1000000)
+    w.write(".")
+    w.write_number(size / 100000 % 10)
+    w.write(" MB")
+  }
+}
+
+// What goes out right now, above the line that is written.
+positional fn draw_jobs(
+  v: &Ui,
+  e: &Engines.Engine,
+  f: &Faces.Face,
+  box: Painters.Area,
+  low: i32 in -reach..=reach,
+) -> i32 in -reach..=reach {
+  var y: i32 in -reach..=reach = low
+  for i in 0..Parcels.jobs_most {
+    let j = &e.parcels.jobs[i]
+    if j.way != .up and not (j.way == .failed and j.is_mine) { continue }
+    let bar = at(box.x, y - u(v, 30), box.w, u(v, 28))
+    Painters.fill(&v.painter, bar, u(v, 8), raised)
+    let done = Parcels.share_of(j)
+    if j.way == .up { Painters.fill(&v.painter, at(bar.x, bar.y, bar.w * i32(done) / 100, bar.h), u(v, 8), 0xFF2F4A3A) }
+    let w = stack(Texts.Writer(to = stack([u8; 200])))
+    w.write(j.about.called[0..j.about.called_count])
+    if j.way == .up {
+      w.write("  ")
+      w.write_number(done)
+      w.write(" %")
+    } else {
+      w.write("  could not be sent")
+    }
+    let _ = write(
+      &v,
+      &f,
+      at(bar.x + u(v, 10), bar.y, bar.w - u(v, 90), bar.h),
+      w.shortened(),
+      u(v, 12),
+      false,
+      ink,
+      .left,
+    )
+    let own = at(bar.x + bar.w - u(v, 68), bar.y + u(v, 3), u(v, 64), bar.h - u(v, 6))
+    button(&v, &f, own, if j.way == .up then "Cancel" else "Close", .drop_job, i, 0, lit, dim)
+    y = go(y, -(u(v, 32)))
+  }
+  return y
+}
+
 positional fn draw_message(
   v: &Ui,
   f: &Faces.Face,
@@ -928,7 +1090,7 @@ positional fn draw_message(
   let left = box.x + u(v, 12)
   let first: u32 = sat(b.count - 6)
   if x.count == 0 {
-    let _ = write(&v, &f, at(left, box.y, box.w - u(v, 100), box.h), "Write to this room", size, false, dim, .left)
+    let _ = write(&v, &f, at(left, box.y, box.w - u(v, 150), box.h), "Write to this room", size, false, dim, .left)
   }
   let words = words_in(x)
   for i in first..b.count {
@@ -950,7 +1112,7 @@ positional fn draw_message(
         )
       }
     }
-    let _ = write(&v, &f, at(left, y, box.w - u(v, 100), step), line, size, false, ink, .left)
+    let _ = write(&v, &f, at(left, y, box.w - u(v, 150), step), line, size, false, ink, .left)
     if has_caret and is_open {
       let place = Faces.caret(&f, line, sat(x.caret - b.first[i]), u32(max(size, 1)), false)
       draw_caret(&v, &f, go(left, place), y, step)
@@ -966,6 +1128,17 @@ positional fn draw_message(
     0,
     ember_dark,
     ember,
+  )
+  button(
+    &v,
+    &f,
+    at(box.x + box.w - u(v, 124), box.y + box.h - u(v, 38), u(v, 44), u(v, 30)),
+    "File",
+    .add_file,
+    0,
+    0,
+    lit,
+    dim,
   )
   if is_focus and not is_open { frame(&v, box, u(v, 12)) }
 }
@@ -1018,7 +1191,9 @@ positional fn list_lines(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters
     let is_first = begins_talk(c, i, r)
     let above = u(v, if is_first then 24 else 0) + (if line.reply != 0 then u(v, 20) else 0)
     let gap = u(v, if is_first then 12 else 3)
-    let own = i32(b.count) * step + above + gap
+    // A file needs no words.
+    let text_high = if line.count == 0 then 0 else i32(b.count) * step
+    let own = text_high + above + gap + files_high(&v, c, line, wide)
     y = go(y, -(own))
     high = go(high, own)
     let area = at(a.x + u(v, 6), y, a.w - u(v, 12), own)
@@ -1061,6 +1236,7 @@ positional fn list_lines(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters
       let _ = write(&v, &f, place, part, size, false, ink, if is_from_right(part) then .right else .left)
       mark_link(&v, &f, place, part, size, i)
     }
+    if line.more_count > 0 { draw_files(&v, &e, &f, line, i, left, go(top, text_high), wide) }
     if line.is_edited {
       let _ = write(&v, &f, at(a.x + u(v, 10), top, u(v, 40), step), "edited", u(v, 10), false, dim, .left)
     }

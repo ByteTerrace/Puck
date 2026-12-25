@@ -10,6 +10,8 @@
 ///     inviteself=<file>   the same for another device of the same person
 ///     say=<words>         writes something in the first room
 ///     await=<words>       waits until somebody has written this, 60 seconds at most
+///     give=<file>         sends a file into the first room
+///     take=<folder>       waits for the next file that somebody else sent, and brings it into this folder
 ///     people=<number>     waits until so many devices are in the circle
 ///     speak=<file>        speaks this from the next `talk` on: samples of 16 bits at 48 kHz
 ///     hear=<file>         writes what is heard there, for the left and the right ear
@@ -17,11 +19,14 @@
 ///     out=<name>          takes somebody out
 ///     wait=<seconds>
 ///     show=               writes all lines of the first room
-raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, SoundWays, Surroundings, Tls, Vaults
+raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Parcels, Processes, Sockets, SoundWays, Surroundings, Tls, Vaults
 import Arenas
 import Circles
 import CircleWire
 import Engines
+import MlsWires
+import Parcels
+import Previews
 import Invitations
 import Native
 import Os
@@ -32,7 +37,7 @@ import Texts
 const words_most: u32 = 32
 const sound_most: u64 = 48000 * 2 * 2 * 3900
 
-struct Room { engine: Engines.Engine name: [u8; 64] name_count: u32 in 0..=64 hears: [u8; 1024] }
+struct Room { engine: Engines.Engine name: [u8; 64] name_count: u32 in 0..=64 files_taken: u32 hears: [u8; 1024] }
 
 positional fn say(text: [u8]) { let _ = Os.out(text = text) }
 
@@ -74,6 +79,41 @@ entry(start: ptr) -> u32 {
   }
   Engines.stop(&e)
   return code
+}
+
+positional fn take_file(own: &Room, folder: [u8]) -> bool {
+  let e = &own.engine
+  let c = &e.circle
+  let a = stack(Parcels.About)
+  var found = false
+  for _ in 0..6000 {
+    Engines.take(&e.lock)
+    var nth: u32 = 0
+    for i in 0..c.lines_count {
+      if c.lines[i].more_count == 0 or c.lines[i].who == c.who { continue }
+      let r = stack(MlsWires.Reader(rest = Circles.files_of(c, c.lines[i])))
+      if nth == own.files_taken and Parcels.take_about(&r, &a) {
+        found = true
+        break
+      }
+      nth = sat(nth + 1)
+    }
+    if found {
+      own.files_taken = sat(own.files_taken + 1)
+      let name = stack([u8; Parcels.called_most + 8])
+      let path = stack(Texts.Writer(to = stack([u8; 1020])))
+      path.write(folder)
+      path.write("/")
+      path.write(Parcels.safe_name(a.called[0..a.called_count], &name))
+      found = Parcels.bring(&e.parcels, a, path.shortened())
+    }
+    Engines.let_go(&e.lock)
+    if found { break }
+    Os.sleep_ms(milliseconds = 10)
+  }
+  if not found { return false }
+  let is_done = await(&own, 60, (o) { all(for i in 0..Parcels.jobs_most { o.engine.parcels.jobs[i].way != .down }) })
+  return is_done and all(for i in 0..Parcels.jobs_most { e.parcels.jobs[i].way != .failed })
 }
 
 positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
@@ -124,6 +164,17 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     }
     return false
   }
+  if what == "give" {
+    var called = with
+    for i in 0..length(with) { if with[i] == '/' or with[i] == '\\' { called = with[i + 1..] } }
+    Engines.take(&e.lock)
+    let is_sent = Parcels.send(&e.parcels, with, called, [], Previews.Size(), 0, first_room(c), 0)
+    Engines.let_go(&e.lock)
+    if not is_sent { return false }
+    let is_done = await(&own, 60, (o) { all(for i in 0..Parcels.jobs_most { o.engine.parcels.jobs[i].way != .up }) })
+    return is_done and all(for i in 0..Parcels.jobs_most { e.parcels.jobs[i].way != .failed })
+  }
+  if what == "take" { return take_file(&own, with) }
   if what == "people" {
     let number = Texts.parse_u64(text = with) else { return false }
     for _ in 0..6000 {

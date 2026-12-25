@@ -10,6 +10,7 @@ raw module Faces
 import Devices
 import Gamepads
 import Os
+import Previews
 import Utf16
 import Utf8
 
@@ -166,6 +167,7 @@ export struct Face {
   strip_x: i32 = 0
   strip_y: i32 = 0
   is_closed: bool = false
+  given_files: Given                       // Files that the user chose, dropped or pasted.
   hot: u32 = 0                             /// The commands of the person whose keys were pressed elsewhere, as bits.
   /// What is called while the user moves or sizes the window, with [given]: Windows
   again: ptr = null
@@ -174,6 +176,11 @@ export struct Face {
   whole: bool = false                      // The window fills the screen.
   usual: [i32; 4]
 }
+/// Paths of files, each with a NUL behind it, until somebody takes them. A thread for the choice of a file writes here
+/// as well, so [state] says whose turn it is: 0 for the window, 1 for that thread, 2 once it is done.
+export struct Given { count: u32 in 0..=files_room = 0 bytes: [u8; files_room] state: u32 = 0 chosen: [u16; 4096] }
+const files_room: u32 = 16384
+
 export struct Pad { is_there: bool = false packet: u32 = 0 buttons: u16 = 0 axes: [i32; 6] tried: u64 = 0 }
 
 cell current
@@ -236,6 +243,7 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
     f.wide = inner[2]
     f.high = inner[3]
   }
+  drops(at = Os.symbol(library = "shell32.dll", name = "DragAcceptFiles"), window = f.window, yes = 1)
   // The bar at the top goes dark with the rest.
   let yes = stack([1u32, 0])
   let sets = Os.symbol(library = "dwmapi.dll", name = "DwmSetWindowAttribute")
@@ -374,6 +382,11 @@ positional fn heard(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
     }
     0x113 { go_on(&f) }
     0x47 { if f.is_held { go_on(&f) } }
+    0x233 {
+      take_drop(&f, ptr(wide))
+      let _ = u1(at = Os.symbol(library = "shell32.dll", name = "DragFinish"), a = ptr(wide))
+      return 0
+    }
     0x312 {
       f.hot = f.hot | (1u32 << u32(wide & 31))
       return 0
@@ -915,6 +928,241 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   }
   let _ = clip_none(at = user("CloseClipboard"))
   return count
+}
+
+// ---- Files
+
+foreign c {
+  fn drops(window: ptr, yes: i32)
+  fn dropped(of: ptr, nth: u32, to: ptr, room: u32) -> u32
+  fn ask_file(of: ptr) -> i32
+  fn variable(name: ptr, to: ptr, room: u32) -> u32
+  fn temp(room: u32, to: ptr) -> u32
+  fn gdip_begin(to: ptr, how: ptr, out: ptr) -> i32
+  fn gdip_file(path: ptr, to: ptr) -> i32
+  fn gdip_dib(info: ptr, bits: ptr, to: ptr) -> i32
+  fn gdip_size(image: ptr, to: ptr) -> i32
+  fn gdip_sheet(w: i32, h: i32, step: i32, format: i32, pixels: ptr, to: ptr) -> i32
+  fn gdip_on(image: ptr, to: ptr) -> i32
+  fn gdip_how(on: ptr, how: i32) -> i32
+  fn gdip_draw(on: ptr, image: ptr, x: i32, y: i32, w: i32, h: i32) -> i32
+  fn gdip_save(image: ptr, path: ptr, how: ptr, more: ptr) -> i32
+}
+positional fn gdip(name: ptr) -> ptr { return Os.symbol(library = "gdiplus.dll", name = name) }
+
+positional fn add_path(f: &Face, units: [u16]) {
+  let room = &f.given_files.bytes[f.given_files.count..]
+  let made = Utf16.to_utf8(units = units, to = &room) else { return }
+  let end = u64(f.given_files.count) + length(made)
+  if length(made) == 0 or end + 1 >= files_room { return }
+  f.given_files.bytes[end] = 0
+  f.given_files.count = u32(end + 1)
+}
+
+// The paths of an HDROP, from a drop or from what was copied in a folder.
+positional fn take_drop(f: &Face, of: ptr) {
+  let asks = Os.symbol(library = "shell32.dll", name = "DragQueryFileW")
+  let count = min(dropped(at = asks, of = of, nth = 0xFFFFFFFF, to = null, room = 0), 16)
+  let units = stack([u16; 1024])
+  for i in 0..count {
+    let own = min(dropped(at = asks, of = of, nth = i, to = address(units), room = 1024), 1023)
+    add_path(&f, units[0..own])
+  }
+}
+
+/// Lets the user choose files. The window goes on meanwhile, and [take_files] has them once that is done.
+export positional fn pick_file(f: &Face) {
+  if atomic_add(u32, address(f.given_files.state), 0) != 0 { return }
+  let _ = atomic_exchange(u32, address(f.given_files.state), 1)
+  if not Os.thread(start = address(choose_file), given = address(f), stack = 1 << 20) {
+    let _ = atomic_exchange(u32, address(f.given_files.state), 0)
+  }
+}
+
+fn choose_file(given: ptr) -> u32 {
+  let f = &Face(given)
+  let to = &f.given_files.chosen
+  to[0] = 0
+  // OPENFILENAMEW, with OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR and OFN_HIDEREADONLY.
+  let all = stack(152)
+  for i in 0..19u64 { store(u64, all + 8 * i, 0) }
+  store(u32, all, 152)
+  store(ptr, all + 8, f.window)
+  store(ptr, all + 48, address(to))
+  store(u32, all + 56, 4096)
+  store(u32, all + 96, 0x8100C)
+  let is_chosen = ask_file(at = Os.symbol(library = "comdlg32.dll", name = "GetOpenFileNameW"), of = all) != 0
+  if not is_chosen { to[0] = 0 }
+  let _ = atomic_exchange(u32, address(f.given_files.state), 2)
+  return 0
+}
+
+/// Writes the paths of the files that the user gave to [to], each with a NUL behind it, and returns the bytes.
+export positional fn take_files(f: &Face, to: &[u8]) -> u64 {
+  if atomic_add(u32, address(f.given_files.state), 0) == 2 {
+    var count: u32 in 0..=4095 = 0
+    while count < 4095 and f.given_files.chosen[count] != 0 bound 4096 { count = count + 1 }
+    add_path(&f, f.given_files.chosen[0..count])
+    let _ = atomic_exchange(u32, address(f.given_files.state), 0)
+  }
+  let count = min(u64(f.given_files.count), length(to))
+  for i in 0..count { to[i] = f.given_files.bytes[i] }
+  f.given_files.count = 0
+  return count
+}
+
+/// Takes files or a picture that another program has copied. Returns whether there were any.
+export positional fn paste_files(f: &Face) -> bool {
+  if clip_open(at = user("OpenClipboard"), window = f.window) == 0 { return false }
+  let before = f.given_files.count
+  let files = clip_get(at = user("GetClipboardData"), format = 15)
+  if files != null {
+    take_drop(&f, files)
+  } else {
+    let picture = clip_get(at = user("GetClipboardData"), format = 8)
+    let at_place = if picture == null then null else p1(at = kernel("GlobalLock"), a = picture)
+    if at_place != null {
+      keep_picture(&f, at_place)
+      let _ = u1(at = kernel("GlobalUnlock"), a = picture)
+    }
+  }
+  let _ = clip_none(at = user("CloseClipboard"))
+  return f.given_files.count != before
+}
+
+// Writes a picture from memory (a CF_DIB) into a file for the way, as a PNG.
+positional fn keep_picture(f: &Face, info: ptr) {
+  if not begin_pictures() { return }
+  let front = load(u32, info)
+  let depth = load(u16, info + 14)
+  let packing = load(u32, info + 16)
+  let colors = load(u32, info + 32)
+  if front < 40 or front > 200 or depth < 16 { return }
+  let masks: u32 = if front == 40 and packing == 3 then 12 else 0
+  let bits = info + front + masks + u64(min(colors, 256)) * 4
+  let image = stack([u64; 1])
+  if gdip_dib(at = gdip("GdipCreateBitmapFromGdiDib"), info = info, bits = bits, to = address(image)) != 0 { return }
+  let units = stack([u16; 1024])
+  let path = stack([u16; 32])
+  let count = min(temp(at = kernel("GetTempPathW"), room = 900, to = address(units)), 900)
+  let _ = wide_text("Picture.png\0", &path)
+  for i in 0..12 { units[count + i] = path[i] }
+  // The encoder for PNG, 557CF406-1A04-11D3-9A73-0000F81EF32E.
+  let encoder = stack([0x11D31A04557CF406u64, 0x2EF31EF80000739Au64])
+  let is_kept = gdip_save(
+    at = gdip("GdipSaveImageToFile"),
+    image = ptr(image[0]),
+    path = address(units),
+    how = address(encoder),
+    more = null,
+  ) == 0
+  let _ = u1(at = gdip("GdipDisposeImage"), a = ptr(image[0]))
+  if is_kept { add_path(&f, units[0..count + 11]) }
+}
+
+cell pictures
+positional fn begin_pictures() -> bool {
+  if load(u64, address(pictures)) != 0 { return true }
+  let how = stack([1u64, 0, 0])
+  let starts = gdip("GdiplusStartup")
+  return starts != null and gdip_begin(at = starts, to = address(pictures), how = address(how), out = null) == 0
+}
+
+/// Reads the picture at [path], which the user chose, in a small size into [to]. An empty size says that it is none.
+export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size {
+  if not begin_pictures() or length(to) < Previews.pixels_most { return Previews.Size() }
+  let units = stack([u16; 1024])
+  let _ = wide_text(path, &units[0..1023])
+  let image = stack([u64; 3])
+  if gdip_file(at = gdip("GdipCreateBitmapFromFile"), path = address(units), to = address(image)) != 0 {
+    return Previews.Size()
+  }
+  let sizes = stack([u32; 2])
+  let _ = gdip_size(at = gdip("GdipGetImageWidth"), image = ptr(image[0]), to = address(sizes))
+  let _ = gdip_size(at = gdip("GdipGetImageHeight"), image = ptr(image[0]), to = address(sizes) + 4)
+  var size = Previews.size_for(sizes[0], sizes[1])
+  for i in 0..Previews.pixels_most { to[i] = 0 }
+  // PixelFormat32bppARGB, right in the memory that is given.
+  var is_drawn = false
+  if size.wide > 0
+      and gdip_sheet(
+        at = gdip("GdipCreateBitmapFromScan0"),
+        w = i32(size.wide),
+        h = i32(size.high),
+        step = i32(size.wide * 4),
+        format = 0x26200A,
+        pixels = address(to),
+        to = address(image) + 8,
+      ) == 0 {
+    if gdip_on(at = gdip("GdipGetImageGraphicsContext"), image = ptr(image[1]), to = address(image) + 16) == 0 {
+      let _ = gdip_how(at = gdip("GdipSetInterpolationMode"), on = ptr(image[2]), how = 7)
+      is_drawn = gdip_draw(
+        at = gdip("GdipDrawImageRectI"),
+        on = ptr(image[2]),
+        image = ptr(image[0]),
+        x = 0,
+        y = 0,
+        w = i32(size.wide),
+        h = i32(size.high),
+      ) == 0
+      let _ = u1(at = gdip("GdipDeleteGraphics"), a = ptr(image[2]))
+    }
+    let _ = u1(at = gdip("GdipDisposeImage"), a = ptr(image[1]))
+  }
+  let _ = u1(at = gdip("GdipDisposeImage"), a = ptr(image[0]))
+  if not is_drawn { size = Previews.Size() }
+  return size
+}
+
+/// Writes the folder for what comes from others, with the sign behind it, to [to].
+export positional fn downloads(to: &[u8]) -> [u8] {
+  let units = stack([u16; 600])
+  let name = stack([u16; 16])
+  let _ = wide_text("USERPROFILE\0", &name)
+  let count = min(
+    variable(at = kernel("GetEnvironmentVariableW"), name = address(name), to = address(units), room = 512),
+    511,
+  )
+  let more = stack([u16; 16])
+  let long = wide_text("\\Downloads\\", &more)
+  for i in 0..min(long, 16) { units[count + i] = more[i] }
+  return Utf16.to_utf8(units = units[0..count + min(long, 16)], to = &to) else ""
+}
+
+/// Notes that the file at [path] came from somebody else, so that Windows asks before it runs one.
+export positional fn file_came(f: &Face, path: [u8]) {
+  let own = stack([u8; 1200])
+  if length(path) > 1000 { return }
+  for i in 0..length(path) { own[i] = path[i] }
+  let more: [u8] = ":Zone.Identifier"
+  for i in 0..length(more) { own[length(path) + i] = more[i] }
+  let file = Os.open_new(path = address(own))
+  if file == 0 { return }
+  let _ = Os.write(file = file, bytes = "[ZoneTransfer]\r\nZoneId=3\r\n")
+  Os.close(file = file)
+}
+
+/// Shows the folder of the file at [path] with that chosen. The file itself is never opened.
+export positional fn show_file(path: [u8]) {
+  let line = stack([u8; 1200])
+  let front: [u8] = "/select,\""
+  if length(path) > 1000 { return }
+  for i in 0..length(front) { line[i] = front[i] }
+  for i in 0..length(path) { line[length(front) + i] = path[i] }
+  line[length(front) + length(path)] = '"'
+  let text = stack([u16; 1200])
+  let _ = wide_text(line[0..length(front) + length(path) + 1], &text[0..1199])
+  let program = stack([u16; 32])
+  let _ = wide_text("explorer.exe\0", &program)
+  let _ = open_shell(
+    at = Os.symbol(library = "shell32.dll", name = "ShellExecuteW"),
+    window = null,
+    what = null,
+    file = address(program),
+    with = address(text),
+    folder = null,
+    how = 1,
+  )
 }
 
 /// Has the program start with the system, or not any more. [line] is what starts it.

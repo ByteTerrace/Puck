@@ -2,7 +2,7 @@
 ///
 /// The first line can say `size <wide> <high>`. After that: `wait <ms>`, `key ctrl+shift+l`, `type <words>`, `click
 /// <what> <which>`, `pad <button>`, `speak <file>`, `shot <file.bmp>`, `invite <file>`, `strip on`, `world <name>`,
-/// `times` and `end`.
+/// `give <file>`, `times` and `end`.
 raw module Scripts
 import Engines
 import Os

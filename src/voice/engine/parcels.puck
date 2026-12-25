@@ -1,0 +1,573 @@
+/// Files and pictures on their way: sealed here with a key of their own before they go to the host, and opened here
+/// after they came back (`spec/voice.md`). The key, the name and the size go with the words of a message, so the host
+/// has neither. Previews of pictures come by themselves, and a file only when somebody wants it.
+///
+/// What touches the disk or a cipher is in [work], which nobody waits for, and what touches the circle is in [step],
+/// under the lock of the engine. The module is raw because pixels lie at addresses.
+raw module Parcels
+import Circles
+import CircleWire
+import MlsWires
+import Os
+import Previews
+import Surroundings
+import Vaults
+
+// The bytes of a file that are sealed together, and what that adds.
+const piece: u32 = 32752
+const tag: u32 = 16
+const sealed: u32 = 32768
+/// The biggest file. Sealed it still fits what a host takes ([CircleWire.file_most]).
+export const size_most: u64 = 67000000
+export const called_most: u32 = 120
+export const jobs_most: u32 = 8
+export const looks_most: u32 = 24
+export const files_most: u32 = 4
+
+/// What a message says of a file.
+export struct About {
+  is_picture: bool = false
+  name: [u8; 16]                       /// Where the host has it, drawn by chance.
+  key: [u8; 32]
+  size: u64 = 0
+  called: [u8; called_most]
+  called_count: u32 in 0..=called_most = 0
+  look: [u8; 16]                       /// The same for its preview.
+  look_size: u32 = 0
+  wide: u32 in 0..=Previews.wide_most = 0
+  high: u32 in 0..=Previews.high_most = 0
+}
+
+export positional fn put_about(w: &MlsWires.Writer, a: About) {
+  w.put8(if a.is_picture then 1 else 0)
+  w.put(a.name)
+  w.put(a.key)
+  w.put64(a.size)
+  w.put_row(a.called[0..a.called_count])
+  if a.is_picture {
+    w.put(a.look)
+    w.put32(a.look_size)
+    w.put16(u16(a.wide))
+    w.put16(u16(a.high))
+  }
+}
+
+positional fn copy(to: &[u8], from: [u8]) {
+  if length(from) == length(to) { for i in 0..length(to) { to[i] = from[i] } }
+}
+
+/// Reads the next file of a message. Somebody else wrote it, so all of it is looked at, and `false` ends the list.
+export positional fn take_about(r: &MlsWires.Reader, a: &About) -> bool {
+  if length(r.rest) == 0 { return false }
+  a = About()
+  a.is_picture = r.take8() == 1
+  copy(&a.name, r.take(length(a.name)))
+  copy(&a.key, r.take(length(a.key)))
+  a.size = r.take64()
+  let called = r.take_row()
+  for i in 0..min(length(called), called_most) { a.called[i] = called[i] }
+  a.called_count = u32(min(length(called), called_most))
+  if a.is_picture {
+    copy(&a.look, r.take(length(a.look)))
+    a.look_size = r.take32()
+    let wide = r.take16()
+    let high = r.take16()
+    if a.look_size > Previews.bytes_most or wide > Previews.wide_most or high > Previews.high_most { return false }
+    a.wide = wide
+    a.high = high
+  }
+  return not r.is_bad and a.size > 0 and a.size <= size_most
+}
+
+example {
+  let a = stack(About(size = 324846, is_picture = true, look_size = 83501, wide = 400, high = 250, called_count = 3))
+  a.name[0] = 7
+  a.key[31] = 9
+  a.look[15] = 1
+  for i in 0..3 { a.called[i] = 'a' }
+  let w = stack(MlsWires.Writer(to = stack([u8; 300])))
+  put_about(&w, a)
+  let b = stack(About)
+  let r = stack(MlsWires.Reader(rest = w.written()))
+  take_about(&r, &b)
+  b.name == a.name and b.key == a.key and b.look == a.look and b.size == a.size and b.look_size == a.look_size
+  not take_about(&r, &b)
+  // One that is cut off is none.
+  let cut = stack(MlsWires.Reader(rest = w.written()[0..60] else ""))
+  not take_about(&cut, &b)
+}
+
+/// Writes how a file is called on this machine: without a folder, signs that no name has, a point in front, and the
+/// names that Windows keeps for devices.
+export positional fn safe_name(called: [u8], to: &[u8; called_most + 8]) -> [u8] {
+  var count: u32 in 0..=called_most = 0
+  for c in called {
+    if c == '/' or c == '\\' {
+      count = 0
+      continue
+    }
+    let is_bad = c < 32 or c == 127 or c == ':' or c == '*' or c == '?' or c == '"' or c == '<' or c == '>' or c == '|'
+    if count == 0 and (c == '.' or c == ' ' or c == '-') { continue }
+    if count < called_most {
+      to[count] = if is_bad then '_' else c
+      count = count + 1
+    }
+  }
+  while count > 0 bound called_most {
+    let last = to[count - 1]
+    if last != '.' and last != ' ' { break }
+    count = sat(count - 1)
+  }
+  // `CON`, `NUL`, `COM1` and the like, whatever follows behind a point.
+  var stem = count
+  for i in 0..count { if to[i] == '.' and i < stem { stem = i } }
+  if stem == 3 or stem == 4 {
+    let word = stack([0u8, 0, 0])
+    for i in 0..3 {
+      let c = to[i]
+      word[i] = if c >= 'a' and c <= 'z' then c - 32 else c
+    }
+    let is_device = if stem == 3 then word == "CON" or word == "PRN" or word == "AUX" or word == "NUL"
+        else (word == "COM" or word == "LPT") and to[3] >= '0' and to[3] <= '9'
+    if is_device { to[0] = '_' }
+  }
+  if count == 0 {
+    for i in 0..4u32 { to[i] = "file"[i] }
+    count = 4
+  }
+  return to[0..count]
+}
+
+example {
+  let to = stack([u8; called_most + 8])
+  safe_name("moon.png", &to) == "moon.png"
+  safe_name("../../.ssh/authorized_keys", &to) == "authorized_keys"
+  safe_name("C:\\Windows\\win.ini", &to) == "win.ini"
+  safe_name("a:b|c. ", &to) == "a_b_c"
+  safe_name("nul.txt", &to) == "_ul.txt"
+  safe_name("...", &to) == "file"
+}
+
+export enum Way { free up down done failed }
+
+/// A file on its way. The first part of a picture that goes out is its preview.
+export struct Job {
+  way: Way = .free
+  about: About
+  path: [u8; 1024]                     /// Where it lies on this machine, with a NUL behind it.
+  path_count: u32 in 0..=1023 = 0
+  is_look: bool = false                /// Whether this is about the preview now.
+  file: u64 = 0
+  at: u64 = 0                          /// The bytes that are through.
+  buffer: [u8; sealed]
+  count: u32 in 0..=sealed = 0         // What waits in it: a sealed piece that goes out or has come.
+  is_full: bool = false
+  asked: u64 = 0                       // When the host was asked, 0 if it was not.
+  is_lost: bool = false                // The connection was lost, so nobody knows how far the host is.
+  is_over: bool = false
+  has_failed: bool = false
+  is_mine: bool = false                /// It went out from here.
+  look_at: u32 = 0                     // Where a preview that goes out or comes lies in `looks`.
+  group: u8 = 0
+  room: u16 = 0
+  reply: u64 = 0
+}
+
+/// A preview that can be shown.
+export struct Look {
+  name: [u8; 16]
+  is_wanted: bool = false
+  is_there: bool = false
+  has_failed: bool = false
+  about: About
+  size: Previews.Size
+  used: u64 = 0                        /// The turn in which it was shown last.
+  stamp: u32 = 0
+}
+
+export struct Parcels {
+  jobs: [Job; jobs_most]
+  look_job: Job
+  looks: [Look; looks_most]
+  pixels: ptr = null                   /// Of all previews, [Previews.pixels_most] for each.
+  packed: ptr = null                   // Room for a packed preview that comes, and one that goes out for each job.
+  turn: u64 = 0
+  news: u32 = 0                        /// Rises whenever something is to be seen.
+  plain: [u8; sealed]
+}
+
+/// Gets the memory for pictures, which the system only gives once it is used.
+export positional fn begin(p: &Parcels) -> bool {
+  p.pixels = Os.reserve(bytes = u64(looks_most) * Previews.pixels_most * 4)
+  p.packed = Os.reserve(bytes = (u64(jobs_most) + 1) * Previews.bytes_most)
+  return p.pixels != null and p.packed != null
+}
+
+/// The pixels of all previews one behind the other.
+export positional fn all_pixels(p: Parcels) -> &[u32] {
+  return view_from_pointer(&[u32], p.pixels, u64(looks_most) * Previews.pixels_most)
+}
+positional fn packed(p: Parcels, i: u32 in 0..=jobs_most) -> &[u8] {
+  return view_from_pointer(&[u8], p.packed + u64(i) * Previews.bytes_most, Previews.bytes_most)
+}
+
+/// The place of the preview of [a] in `looks`. If it is not there yet it comes, in place of the one that nobody has
+/// seen for the longest time.
+export positional fn look_of(p: &Parcels, a: About) -> u32 in 0..looks_most {
+  var oldest: u32 in 0..looks_most = 0
+  for i in 0..looks_most {
+    let one = &p.looks[i]
+    if (one.is_there or one.is_wanted or one.has_failed) and one.name == a.look {
+      one.used = p.turn
+      return i
+    }
+    if one.used < p.looks[oldest].used { oldest = i }
+  }
+  let one = &p.looks[oldest]
+  // The one that comes right now keeps its place.
+  if p.look_job.way == .down and p.look_job.look_at == oldest { return oldest }
+  one.name = a.look
+  one.about = a
+  one.is_there = false
+  one.has_failed = false
+  one.is_wanted = true
+  one.used = p.turn
+  one.size = Previews.Size()
+  return oldest
+}
+
+positional fn draw_name(to: &[u8]) { let _ = Surroundings.random(&to) }
+
+positional fn free_job(p: &Parcels) -> u32 in 0..jobs_most? {
+  for i in 0..jobs_most { if p.jobs[i].way == .free { return i } }
+  for i in 0..jobs_most {
+    if p.jobs[i].way == .done or p.jobs[i].way == .failed {
+      p.jobs[i] = Job()
+      return i
+    }
+  }
+  return none
+}
+
+/// Sends the file at [path], called [called], into a room. [pixels] is the preview if it is a picture, of [size]. The
+/// message comes once all of it is with the host.
+export positional fn send(
+  p: &Parcels,
+  path: [u8],
+  called: [u8],
+  pixels: [u32],
+  size: Previews.Size,
+  group: u8,
+  room: u16,
+  reply: u64,
+) -> bool {
+  if length(path) > 1023 { return false }
+  let i = free_job(&p) else { return false }
+  let j = &p.jobs[i]
+  j = Job()
+  for k in 0..length(path) { j.path[k] = path[k] }
+  j.path_count = u32(length(path))
+  let file = Os.open_read(path = address(j.path))
+  if file == 0 { return false }
+  let bytes = Os.file_size(file = file) else 0
+  if bytes == 0 or bytes > size_most {
+    Os.close(file = file)
+    return false
+  }
+  let a = &j.about
+  draw_name(&a.name)
+  draw_name(&a.key)
+  a.size = bytes
+  for k in 0..min(length(called), called_most) { a.called[k] = called[k] }
+  a.called_count = u32(min(length(called), called_most))
+  if size.wide > 0 {
+    let count = Previews.pack(pixels, size, &packed(p, i))
+    if count > 0 {
+      a.is_picture = true
+      draw_name(&a.look)
+      a.look_size = count
+      a.wide = size.wide
+      a.high = size.high
+      j.is_look = true
+      j.look_at = i
+    }
+  }
+  j.file = file
+  j.group = group
+  j.room = room
+  j.reply = reply
+  j.way = .up
+  j.is_mine = true
+  wrap(p.news += 1)
+  return true
+}
+
+/// Has the file that [a] tells of come to [path], whose folder is there.
+export positional fn bring(p: &Parcels, a: About, path: [u8]) -> bool {
+  if length(path) > 1023 { return false }
+  let i = free_job(&p) else { return false }
+  let j = &p.jobs[i]
+  j = Job()
+  for k in 0..length(path) { j.path[k] = path[k] }
+  j.path_count = u32(length(path))
+  j.file = Os.open_new(path = address(j.path))
+  if j.file == 0 { return false }
+  j.about = a
+  j.way = .down
+  wrap(p.news += 1)
+  return true
+}
+
+/// Ends a job of the user, also one that is over. What came of a file by then goes.
+export positional fn cancel(p: &Parcels, i: u32 in 0..jobs_most) {
+  let j = &p.jobs[i]
+  if j.way == .up or j.way == .down { j.has_failed = true } else { j.way = .free }
+  wrap(p.news += 1)
+}
+
+/// The job for the file with this [name], if there is or was one.
+export positional fn job_of(p: Parcels, name: [u8; 16]) -> u32 in 0..jobs_most? {
+  for i in 0..jobs_most { if p.jobs[i].way != .free and p.jobs[i].about.name == name { return i } }
+  return none
+}
+
+/// How much of a job is done, in hundredths.
+export positional fn share_of(j: Job) -> u32 in 0..=100 {
+  if j.is_look { return 0 }
+  return u32(clamp(min(j.at, size_most) * 100 / max(j.about.size, 1), 0, 100))
+}
+
+positional fn whole(j: Job) -> u64 { return if j.is_look then u64(j.about.look_size) else j.about.size }
+positional fn sealed_size(j: Job) -> u64 {
+  let all = min(whole(j), size_most)
+  return all + (all + piece - 1) / piece * tag
+}
+
+// What makes a piece the one at its place in this file and no other: whether it is the preview and its number go into
+// the nonce, and the name and the size are sealed along with it. The key is for this file alone.
+positional fn seal(opens: bool, j: Job, bytes: [u8], to: &[u8]) -> u64? {
+  let nonce = stack([u8; 12])
+  let number = j.at / piece
+  nonce[3] = if j.is_look then 1 else 0
+  for i in 0..8 { nonce[11 - i] = u8((number >> (8 * u32(i))) & 255) }
+  let more = stack(MlsWires.Writer(to = stack([u8; 24])))
+  if j.is_look { more.put(j.about.look) } else { more.put(j.about.name) }
+  more.put64(whole(j))
+  return Surroundings.seal(opens, j.about.key, nonce, more.written(), bytes, &to)
+}
+
+/// Reads, writes and seals, for the thread of the network and without a lock.
+export positional fn work(p: &Parcels) {
+  for i in 0..jobs_most { work_on(&p, &p.jobs[i], i) }
+  work_on(&p, &p.look_job, jobs_most)
+}
+
+positional fn work_on(p: &Parcels, j: &Job, i: u32 in 0..=jobs_most) {
+  if j.is_over or j.has_failed { return }
+  if j.way == .up and not j.is_full {
+    let left = sat(whole(j) - j.at)
+    let count = u32(min(left, piece))
+    if count == 0 { return }
+    let to = &p.plain[0..count] else { return }
+    if j.is_look {
+      let all: [u8] = packed(p, i)
+      let from = all[j.at..] else ""
+      for k in 0..count { to[k] = from[k] else 0 }
+    } else {
+      if not Os.seek(file = j.file, at = min(j.at, size_most)) {
+        j.has_failed = true
+        return
+      }
+      var got: u64 in 0..=piece = 0
+      while got < count bound piece {
+        let rest = &to[got..] else { break }
+        let some = Os.read(file = j.file, to = &rest) else 0
+        if some == 0 { break }
+        got = min(sat(got + some), piece)
+      }
+      // Somebody made it shorter meanwhile.
+      if got != count {
+        j.has_failed = true
+        return
+      }
+    }
+    let done = seal(false, j, to, &j.buffer) else {
+      j.has_failed = true
+      return
+    }
+    j.count = u32(min(done, sealed))
+    j.is_full = true
+    return
+  }
+  if j.way == .down and j.is_full {
+    let done = seal(true, j, j.buffer[0..j.count], &p.plain) else 0
+    let wanted = min(sat(whole(j) - j.at), piece)
+    if done == 0 or done != wanted {
+      // Not what was put there, or not all of it.
+      j.has_failed = true
+      return
+    }
+    let bytes = p.plain[0..done]
+    if j.is_look {
+      let to = &packed(p, i)[j.at..] else { return }
+      for k in 0..min(length(bytes), length(to)) { to[k] = bytes[k] }
+    } else if not Os.write(file = j.file, bytes = bytes) {
+      j.has_failed = true
+      return
+    }
+    j.at = sat(j.at + done)
+    j.is_full = false
+    if j.at >= whole(j) { j.is_over = true }
+  }
+}
+
+/// Talks with the host about what is on its way, under the lock of the engine: one piece at a time to it and one from
+/// it. Returns whether something went out.
+export positional fn step(p: &Parcels, c: &Circles.Circle, now: u64) -> bool {
+  let is_inside = c.way == .inside
+  var has_up = false
+  var has_down = false
+  var has_said = false
+  for i in 0..jobs_most {
+    let j = &p.jobs[i]
+    if j.way == .free or j.way == .done or j.way == .failed { continue }
+    if end_job(&p, &c, &j) { continue }
+    if not is_inside {
+      j.asked = 0
+      j.is_lost = true
+      continue
+    }
+    if j.way == .up and not has_up {
+      has_up = true
+      if step_up(&p, &c, &j, now) { has_said = true }
+    } else if j.way == .down and not has_down {
+      has_down = true
+      if step_down(&p, &c, &j, now) { has_said = true }
+    }
+  }
+  if has_down or not is_inside { return has_said }
+  let j = &p.look_job
+  if j.way == .down {
+    if j.is_over or j.has_failed { end_look(&p, &j) } else { return step_down(&p, &c, &j, now) or has_said }
+  }
+  for i in 0..looks_most {
+    let one = &p.looks[i]
+    if not one.is_wanted { continue }
+    j = Job(way = .down, is_look = true, look_at = i)
+    j.about = one.about
+    return step_down(&p, &c, &j, now) or has_said
+  }
+  return has_said
+}
+
+positional fn step_up(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> bool {
+  let name = stack([u8; 16])
+  if j.is_look { name = j.about.look } else { name = j.about.name }
+  if j.is_lost {
+    // How far the host is it says by the size of what it has.
+    if j.asked == 0 or now > sat(j.asked + 20000000000) {
+      Circles.load_part(&c, name, 0, 0)
+      j.asked = now
+      return true
+    }
+    if not c.part.is_there or c.part.name != name { return false }
+    j.at = min(c.part.total / sealed * piece, whole(j))
+    j.is_full = false
+    j.is_lost = false
+    j.asked = 0
+    return false
+  }
+  if j.asked != 0 {
+    if c.stored_name == name and c.stored != 0 {
+      if c.stored > sealed_size(j) {
+        j.has_failed = true
+        return false
+      }
+      j.at = min(sat(j.at + sat(j.count - tag)), whole(j))
+      j.is_full = false
+      j.asked = 0
+      c.stored = 0
+      wrap(p.news += 1)
+      if j.at >= whole(j) {
+        if j.is_look {
+          j.is_look = false
+          j.at = 0
+        } else {
+          j.is_over = true
+        }
+      }
+    } else if now > sat(j.asked + 20000000000) {
+      j.is_lost = true
+      j.asked = 0
+    }
+    return false
+  }
+  if not j.is_full { return false }
+  c.stored = 0
+  Circles.store_part(&c, name, min(j.at, size_most) / piece * sealed, sealed_size(j), j.buffer[0..j.count])
+  j.asked = now
+  return true
+}
+
+positional fn step_down(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> bool {
+  if j.is_full { return false }
+  let name = stack([u8; 16])
+  if j.is_look { name = j.about.look } else { name = j.about.name }
+  let from = min(j.at, size_most) / piece * sealed
+  if j.asked != 0 and now <= sat(j.asked + 20000000000) {
+    if not c.part.is_there or c.part.name != name or c.part.at != from { return false }
+    c.part.is_there = false
+    j.asked = 0
+    if c.part.total != sealed_size(j) or c.part.count > sealed or c.part.count == 0 {
+      j.has_failed = true
+      return false
+    }
+    for k in 0..min(c.part.count, sealed) { j.buffer[k] = c.part.bytes[k] }
+    j.count = min(c.part.count, sealed)
+    j.is_full = true
+    wrap(p.news += 1)
+    return false
+  }
+  Circles.load_part(&c, name, from, sealed)
+  j.asked = now
+  return true
+}
+
+// Closes what is over, and says a file that went out in its room.
+positional fn end_job(p: &Parcels, c: &Circles.Circle, j: &Job) -> bool {
+  if not j.is_over and not j.has_failed { return false }
+  if j.file != 0 { Os.close(file = j.file) }
+  j.file = 0
+  if j.has_failed {
+    if j.way == .down { let _ = Os.remove(path = address(j.path)) }
+    j.way = .failed
+  } else {
+    if j.way == .up {
+      let w = stack(MlsWires.Writer(to = stack([u8; 900])))
+      put_about(&w, j.about)
+      let g = j.group
+      if g < Circles.groups_most {
+        let _ = Circles.write(&c, g, j.room, j.reply, "", w.written())
+      }
+    }
+    j.way = .done
+  }
+  wrap(p.news += 1)
+  return true
+}
+
+positional fn end_look(p: &Parcels, j: &Job) {
+  let one = &p.looks[j.look_at % looks_most]
+  one.is_wanted = false
+  if not j.has_failed {
+    let all: [u8] = packed(p, jobs_most)
+    let from = all[0..j.about.look_size] else ""
+    let to = &all_pixels(p)[u64(j.look_at % looks_most) * Previews.pixels_most..] else { return }
+    one.size = Previews.unpack(from, &to)
+  }
+  one.is_there = one.size.wide > 0
+  one.has_failed = not one.is_there
+  wrap(one.stamp += 1)
+  wrap(p.news += 1)
+  j = Job()
+}

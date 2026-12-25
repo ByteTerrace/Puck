@@ -9,7 +9,7 @@ Object.assign(places, { NumpadSubtract: 74, NumpadAdd: 78, NumpadEnter: 96, Cont
 // The buttons of a pad with the usual layout, as bits of `Gamepads.Buttons`.
 const pad_bits = [0, 1, 4, 3, 6, 7, 8, 9, 10, 11, 13, 14, 16, 17, 18, 19, 12];
 
-export function voice(program, canvas, field) {
+export function voice(program, canvas, field, files) {
   const waits = work => new WebAssembly.Suspending(work);
   const text = (at, count) => new TextDecoder().decode(program().view(at, count).slice());
   const paper = canvas.getContext('2d', { alpha: false, desynchronized: true });
@@ -87,6 +87,20 @@ export function voice(program, canvas, field) {
     pad.axes.slice(0, 4).forEach((value, i) => { const now = Math.round(value * 32767); if (now !== (axes[i] ?? 0)) { axes[i] = now; tell(kinds.axis, [0, 1, 3, 4][i], now); } });
     return true;
   };
+
+  // ---- Files
+
+  let gifts = [], gift_count = 0;
+  const give = async list => {
+    for (const one of [...list].slice(0, 16)) {
+      if (one.size > 67000000) continue;
+      const path = `/given/${++gift_count}/${one.name.replaceAll('/', '_') || 'file'}`;
+      files.put(path, new Uint8Array(await one.arrayBuffer())); gifts.push(path); wake();
+    }
+  };
+  addEventListener('dragover', event => event.preventDefault());
+  addEventListener('drop', event => { event.preventDefault(); if (event.dataTransfer) give(event.dataTransfer.files).catch(() => {}); });
+  addEventListener('paste', event => { if (event.clipboardData?.files.length) { event.preventDefault(); give(event.clipboardData.files).catch(() => {}); } });
 
   // ---- Words
 
@@ -174,6 +188,32 @@ export function voice(program, canvas, field) {
     guest_hands: to_world => { if (to_world && frame) { frame.focus(); frame.contentDocument?.getElementById('canvas')?.focus(); } else field.focus({ preventScroll: true }); },
     guest_has_hands: () => frame && document.activeElement === frame ? 1 : 0,
     guest_key: (command, place, on) => { if (on) chords.set(command, place); else chords.delete(command); },
+    files_pick: () => { const ask = document.createElement('input'); ask.type = 'file'; ask.multiple = true; ask.onchange = () => give(ask.files).catch(() => {}); ask.click(); },
+    files_take: (to, room) => {
+      let count = 0;
+      while (gifts.length) {
+        const bytes = new TextEncoder().encode(`${gifts[0]}\0`);
+        if (count + bytes.length > Number(room)) break;
+        program().view(BigInt(to) + BigInt(count), bytes.length).set(bytes); count += bytes.length; gifts.shift();
+      }
+      return count;
+    },
+    picture_look: waits(async (path, count, to, wide, high) => {
+      try {
+        const image = await createImageBitmap(new Blob([files.get(text(path, count)).slice()]));
+        const less = Math.min(1, wide / image.width, high / image.height), w = Math.max(1, Math.floor(image.width * less)), h = Math.max(1, Math.floor(image.height * less));
+        const sheet = new OffscreenCanvas(w, h).getContext('2d'); sheet.imageSmoothingQuality = 'high'; sheet.drawImage(image, 0, 0, w, h); image.close();
+        const all = sheet.getImageData(0, 0, w, h).data, out = program().view(to, 4 * w * h);
+        for (let i = 0; i < all.length; i += 4) { out[i] = all[i + 2]; out[i + 1] = all[i + 1]; out[i + 2] = all[i]; out[i + 3] = all[i + 3]; }
+        return BigInt(w) << 32n | BigInt(h);
+      } catch { return 0n; }
+    }),
+    // It goes to the disk as bytes and is never opened here, whatever it is.
+    file_save: (path, count) => {
+      const own = text(path, count), bytes = files.get(own); if (!bytes) return;
+      const url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/octet-stream' })), link = document.createElement('a');
+      link.href = url; link.download = own.slice(own.lastIndexOf('/') + 1); link.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    },
     face_key: place => held.has(place) ? 1 : 0,
     face_show: (pixels, step, x, y, w, h) => {
       const from = program().view(BigInt(pixels) + BigInt(4 * step * y), 4 * step * h), to = paper.createImageData(w, h), out = new Uint32Array(to.data.buffer), all = new Uint32Array(from.buffer, from.byteOffset, step * h);

@@ -25,7 +25,7 @@
     args.push('--script', '/script');
   } else await keep(files, '/voice');
   const say = (kind, text) => { console.log(text); if (asked.has('script')) fetch('/said', { method: 'POST', body: text }).catch(() => {}); };
-  const program = new Program(files, args, { variables: {}, say, imports: { net: net(() => program), voice: voice(() => program, document.getElementById('face'), document.getElementById('words')) } });
+  const program = new Program(files, args, { variables: {}, say, imports: { net: net(() => program), voice: voice(() => program, document.getElementById('face'), document.getElementById('words'), files) } });
   globalThis.puck_files = files;
   try { await program.run(new Uint8Array(await (await fetch('voice.wasm')).arrayBuffer())); 
     if (asked.has('script')) for (const [path, bytes] of files.list()) if (path.startsWith('/shots/')) await fetch(`/file${path}`, { method: 'POST', body: bytes });

@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
+raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Parcels, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
 import Arenas
 import Bindings
 import Circles
@@ -22,7 +22,9 @@ import Native
 import Os
 import Pages
 import Painters
+import Parcels
 import Parts
+import Previews
 import Scripts
 import Sights
 import SoundWays
@@ -63,6 +65,9 @@ struct Room {
   sum: u64
   script: Scripts.Script
   strip_on: bool
+  preview: ptr                               // The pixels of a picture that is chosen.
+  news: u32                                  // What was seen of the files on their way, and which of them were done.
+  known_done: u32
   bytes: [u8; 65536]
 }
 
@@ -114,6 +119,7 @@ entry(start: ptr) -> u32 {
   let strip_pixels = view_from_pointer(&[u32], low, 3840 * 80)
   begin_views(&own)
   own.pixels = memory
+  own.preview = Os.reserve(bytes = u64(Previews.pixels_most) * 4)
   f.again = address(go_on)
   f.given = address(own)
   Faces.reveal(&f, not own.script.is_on or own.script.shows)
@@ -226,6 +232,7 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   let blinks = v.field != 0 and not v.still
   let needs = v.is_new or not f.is_painted or Sights.is_moving(v) or blinks or (is_talking and not is_small)
   if needs and not is_small { paint(&own, &pixels) }
+  tend_files(&own)
   tend_world(&own, is_talking)
   show_strip(&own, &strip_pixels, is_talking)
   if own.script.is_on { shoot(&own, pixels) }
@@ -250,7 +257,7 @@ positional fn paint(own: &Room, pixels: &[u32]) {
   Engines.take(&e.lock)
   Sights.draw(&v, &e, &f, clamp(f.wide, 0, 3840), clamp(f.high, 0, 2160), begun)
   Engines.let_go(&e.lock)
-  let c = stack(Painters.Canvas(pixels = pixels, masks = v.masks, pictures = []))
+  let c = stack(Painters.Canvas(pixels = pixels, masks = v.masks, pictures = Parcels.all_pixels(e.parcels)))
   let has_changed = Painters.paint(&v.painter, &c)
   let done = Os.now_ns()
   own.painted = max(own.painted, sat(done - begun))
@@ -267,6 +274,105 @@ positional fn paint(own: &Room, pixels: &[u32]) {
   }
   // The last picture of a movement shows where all of it ended.
   if was_moving and not Sights.is_moving(v) { v.is_new = true }
+}
+
+// ---- Files
+
+positional fn tend_files(own: &Room) {
+  let v = &own.ui
+  let e = &own.engine
+  let f = &own.face
+  if e.parcels.news != own.news {
+    own.news = e.parcels.news
+    v.is_new = true
+    for i in 0..Parcels.jobs_most {
+      let j = &e.parcels.jobs[i]
+      let bit = 1u32 << i
+      if j.way != .done {
+        own.known_done = own.known_done & ~bit
+      } else if own.known_done & bit == 0 {
+        own.known_done = own.known_done | bit
+        if not j.is_mine { Faces.file_came(&f, j.path[0..j.path_count]) }
+      }
+    }
+  }
+  let paths = stack([u8; 16384])
+  let count = min(Faces.take_files(&f, &paths), 16384)
+  var at: u64 in 0..=16384 = 0
+  while at < count bound 16384 {
+    var end: u64 in 0..=16384 = at
+    while end < count and paths[end] != 0 bound 16384 { end = min(end + 1, 16384) }
+    give_file(&own, paths[at..end])
+    at = min(end + 1, 16384)
+  }
+}
+
+// Sends a file into the room that is open.
+positional fn give_file(own: &Room, path: [u8]) {
+  let v = &own.ui
+  let e = &own.engine
+  if not v.has_room {
+    Sights.tell(&v, "Open a room first.")
+    return
+  }
+  if own.preview == null { return }
+  let pixels = view_from_pointer(&[u32], own.preview, Previews.pixels_most)
+  let size = Faces.look_at(&own.face, path, &pixels)
+  var called = path
+  for i in 0..length(path) { if path[i] == '/' or path[i] == '\\' { called = path[i + 1..] } }
+  let room = stack(Circles.Room)
+  room = e.circle.rooms[v.room]
+  Engines.take(&e.lock)
+  let is_sent = Parcels.send(&e.parcels, path, called, pixels, size, room.group, room.id, v.reply)
+  Engines.let_go(&e.lock)
+  if not is_sent { Sights.tell(&v, "This cannot be sent: a file is up to 67 MB, and not a folder.") }
+  v.reply = 0
+  v.scroll = 0
+}
+
+// Brings a file of a line into the folder for what comes from others, or shows where it lies.
+positional fn take_file(own: &Room, i: u32, n: u32) {
+  let v = &own.ui
+  let e = &own.engine
+  let r = stack(MlsWires.Reader(rest = Circles.files_of(e.circle, e.circle.lines[i % Circles.lines_most])))
+  let a = stack(Parcels.About)
+  for _ in 0..=min(n, Parcels.files_most) { if not Parcels.take_about(&r, &a) { return } }
+  if let k = Parcels.job_of(e.parcels, a.name) {
+    let j = &e.parcels.jobs[k]
+    if j.way == .done and not j.is_mine {
+      Faces.show_file(j.path[0..j.path_count])
+      return
+    }
+    if j.way == .down or j.way == .up { return }
+    Engines.take(&e.lock)
+    Parcels.cancel(&e.parcels, k)
+    Engines.let_go(&e.lock)
+  }
+  let folder = stack([u8; 1024])
+  let front = Faces.downloads(&folder)
+  let name = stack([u8; Parcels.called_most + 8])
+  let called = Parcels.safe_name(a.called[0..a.called_count], &name)
+  var stem = length(called)
+  for k in 0..length(called) { if called[k] == '.' and k > 0 { stem = k } }
+  var is_there = false
+  Engines.take(&e.lock)
+  for k in 0..100u32 {
+    // One that is there already is never written over: the next one is `moon 2.png`.
+    let path = stack(Texts.Writer(to = stack([u8; 1020])))
+    path.write(front)
+    path.write(called[0..stem])
+    if k > 0 {
+      path.write(" ")
+      path.write_number(k + 1)
+    }
+    path.write(called[stem..])
+    if Parcels.bring(&e.parcels, a, path.shortened()) {
+      is_there = true
+      break
+    }
+  }
+  Engines.let_go(&e.lock)
+  if not is_there { Sights.tell(&v, "There is no place for it on this machine.") }
 }
 
 // ---- The world beside the circle
@@ -760,8 +866,11 @@ positional fn write_key(own: &Room, code: u16) -> bool {
       if code == 46 or code == 45 { Faces.copy(&own.face, x.bytes[first..last] else "") }
       if code == 45 { Sights.type_words(&x, "") }
       if code == 47 {
+        // Words first. Where there are none, a file or a picture goes right into the room.
         let count = Faces.paste(&own.face, &own.bytes)
-        Sights.type_words(&x, own.bytes[0..count] else "")
+        if count > 0 or v.field != 1 or not Faces.paste_files(&own.face) {
+          Sights.type_words(&x, own.bytes[0..count] else "")
+        }
       }
     }
     else { return false }
@@ -1131,6 +1240,13 @@ positional fn press(own: &Room, t: Sights.Target) {
       v.scroll = max(v.scroll - 200, 0)
     }
     open_world { v.wishes_world = min(t.a, 15) + 1 }
+    add_file { Faces.pick_file(&own.face) }
+    take_file { take_file(&own, t.a, t.b) }
+    drop_job {
+      Engines.take(&e.lock)
+      Parcels.cancel(&e.parcels, t.a % Parcels.jobs_most)
+      Engines.let_go(&e.lock)
+    }
     let_out {
       if v.only_stage { set_whole(&own, false) }
       Guests.let_out(&own.guests, own.face)
@@ -1346,12 +1462,19 @@ positional fn play(own: &Room) {
     let _ = ring.put(kind = .button, code = bit, device = 1, value = 1, time = time)
     let _ = ring.put(kind = .button, code = bit, device = 1, value = 0, time = time)
   } else if what == "click" {
-    // The middle of the first thing that does this, by the number of what it does and its own.
+    // The middle of the first thing that does this, by the number of what it does and its own, or of the last one.
+    let is_last = first_blank(with) >= length(with)
+    var found: u32 in 0..=Sights.targets_most = Sights.targets_most
     let act = u32(Texts.parse_u64(text = with[0..first_blank(with)] else "") else 0) else 0
     let first = u32(Texts.parse_u64(text = with[first_blank(with) + 1..] else "") else 0) else 0
     for i in 0..v.count {
       let t = v.targets[i]
-      if u8(t.act) != act or t.a != first { continue }
+      if u8(t.act) != act or (t.a != first and not is_last) { continue }
+      found = i
+      if not is_last { break }
+    }
+    if found < Sights.targets_most {
+      let t = v.targets[found]
       v.mouse_x = t.area.x + t.area.w / 2
       v.mouse_y = t.area.y + t.area.h / 2
       let _ = ring.put(kind = .pointer_button, code = 1, device = 0, value = 1, time = time)
@@ -1369,6 +1492,8 @@ positional fn play(own: &Room) {
     invite(&own, false)
     v.page = .talk
     Scripts.write_file(with, v.link[0..v.link_count])
+  } else if what == "give" {
+    give_file(&own, with)
   } else if what == "world" {
     // Lets the world come in whose name begins so.
     let i = first(for i in 0..v.guests_count where Texts.starts_with(

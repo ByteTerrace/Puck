@@ -1412,7 +1412,7 @@ export positional fn quant_all_bands(
     // going to be folding from.
     if lowband_offset != 0 and (spread != OpusSizes.spread_aggressive or b_ > 1 or tf_change < 0) {
       // This ensures we never repeat spectral content within one band
-      effective_lowband = max(0, wrap(m * OpusModes.e_bands[e_bands_at + lowband_offset] - norm_offset - n)) else 0
+      effective_lowband = max(0, wrap(m * OpusModes.e_bands[e_bands_at + lowband_offset] - norm_offset - n))
       var fold_start: i32 = lowband_offset
       while true bound 65536 else { return } {
         let goes_3 = (m * OpusModes.e_bands[e_bands_at + (fold_start - 1)] > effective_lowband + norm_offset) else false
