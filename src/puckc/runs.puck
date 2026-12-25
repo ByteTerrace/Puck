@@ -123,6 +123,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       return 0
     }
     to.way = .fault
+    if fault.cause == .memory { to.address = u64(fault.address) }
     let w = stack(Texts.Writer(to = to.text))
     Faults.describe(w = &w, fault = &fault)
     to.count = wrap(u32(length(w.shortened())))
