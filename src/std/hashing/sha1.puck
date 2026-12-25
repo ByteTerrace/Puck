@@ -1,0 +1,63 @@
+/// SHA-1 of FIPS 180-4. Two texts with the same digest can be made since 2017, so nothing rests on it here: it is for
+/// names that a protocol fixed long ago. Those are the thumbprint of a certificate (`x5t` of RFC 7515, and the search
+/// in the store of Windows) and the name of the file in which the tools of AWS keep a sign-in. For all else take
+/// [Sha256].
+module Sha1
+import Views
+
+/// Bytes of a digest.
+export const digest_bytes: u64 = 20
+
+const block_bytes: u64 = 64
+
+positional fn mix(state: &[u32; 5], block: [u8; block_bytes]) {
+  let w = stack([u32; 80])
+  for i in 0..16 { w[i] = bswap(load(u32, block[i * 4..])) }
+  for i in 16..80 { w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1) }
+  var a = state[0]
+  var b = state[1]
+  var c = state[2]
+  var d = state[3]
+  var e = state[4]
+  for i in 0..80 {
+    let f = if i < 20 then (b & c) | (~b & d) else if i < 40 or i >= 60 then b ^ c ^ d else (b & c) | (b & d) | (c & d)
+    let k: u32 = if i < 20 then 0x5A827999 else if i < 40 then 0x6ED9EBA1 else if i < 60 then 0x8F1BBCDC else 0xCA62C1D6
+    let next: u32 = wrap(rotl(a, 5) + f + e + k + w[i])
+    e = d
+    d = c
+    c = rotl(b, 30)
+    b = a
+    a = next
+  }
+  wrap(state[0] += a)
+  wrap(state[1] += b)
+  wrap(state[2] += c)
+  wrap(state[3] += d)
+  wrap(state[4] += e)
+}
+
+/// Writes the SHA-1 digest of [data] to [out].
+export fn hash(data: [u8], out: &[u8; digest_bytes]) {
+  let state = stack([0x67452301u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0])
+  let whole = length(data) / block_bytes
+  for k in 0..whole { mix(&state, data[k * block_bytes..][0..block_bytes]) }
+  let rest = data[whole * block_bytes..]
+  let last = stack([u8; 2 * block_bytes])
+  Views.copy(to = last, from = rest)
+  last[length(rest)] = 0x80
+  let end = if length(rest) < 56 then block_bytes else 2 * block_bytes
+  store(u64, last[end - 8..], bswap(u64(length(data)) * 8))
+  mix(&state, last[0..block_bytes])
+  if end > block_bytes { mix(&state, last[block_bytes..]) }
+  for i in 0..5 { store(u32, out[i * 4..], bswap(state[i])) }
+}
+
+example {
+  let out = stack([u8; digest_bytes])
+  hash(data = "abc", out = out)
+  load(u32, out) == bswap(0xA9993E36u32) and load(u32, out[16..]) == bswap(0x9CD0D89Du32)
+  hash(data = "", out = out)
+  load(u32, out) == bswap(0xDA39A3EEu32) and load(u32, out[16..]) == bswap(0xAFD80709u32)
+  hash(data = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", out = out)
+  load(u32, out) == bswap(0x84983E44u32) and load(u32, out[16..]) == bswap(0xE54670F1u32)
+}

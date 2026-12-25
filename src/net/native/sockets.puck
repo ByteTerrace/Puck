@@ -1,0 +1,133 @@
+/// Connections to a host by its name, over IPv4 and IPv6, with a time after which nobody waits any more. The module is
+/// raw because sockets take addresses. A page has none of these.
+raw module Sockets
+import Os
+import Texts
+
+foreign c {
+  fn look_up(name: ptr, service: ptr, wants: ptr, to: ptr) -> i32
+  fn give_back(first: ptr)
+  fn make_socket(family: i32, kind: i32, protocol: i32) -> u64
+  fn control(s: u64, command: u32, value: ptr) -> i32
+  fn connect_to(s: u64, to: ptr, length: i32) -> i32
+}
+
+fn library() -> ptr { return if Os.system == "win" then "ws2_32.dll" else "libc.so.6" }
+
+/// The nanoseconds of the clock at which [milliseconds] are over.
+export positional fn in_time(milliseconds: u32) -> u64 { return sat(Os.now_ns() + u64(milliseconds) * 1000000) }
+
+/// Waits until [s] can send, or else until something has come. Returns `false` once the clock is at [until], or if the
+/// connection broke.
+export fn ready(s: u64, sends: bool, until: u64) -> bool {
+  while true unbounded {
+    let now = Os.now_ns()
+    if now >= until { return false }
+    let slice = min((until - now) / 1000000 + 1, 200)
+    let is_ready = Os.poll(s = s, sends = sends, milliseconds = u32(slice)) else { return false }
+    if is_ready { return true }
+  }
+  return false
+}
+
+/// Sends all of [bytes]. [until] says when to give up if nothing goes.
+export fn send(s: u64, bytes: [u8], until: u64) -> bool {
+  var rest = bytes
+  while length(rest) > 0 unbounded {
+    let done = Os.send(s = s, bytes = rest)
+    if done > 0 {
+      rest = rest[done..] else { return false }
+    } else if done == 0 or not Os.unfinished() or not ready(s = s, sends = true, until = until) {
+      return false
+    }
+  }
+  return true
+}
+
+/// Receives what has come into [to], and waits for it until [until]. Returns how much that is, 0 at the end, or `none`
+/// if nothing came in time or the connection broke.
+export fn receive(s: u64, to: &[u8], until: u64) -> u64? {
+  while true unbounded {
+    let got = Os.receive(s = s, to = &to)
+    if got >= 0 { return min(u64(got), length(to)) }
+    if not Os.unfinished() or not ready(s = s, sends = false, until = until) { return none }
+  }
+  return none
+}
+
+/// What became of [connect].
+export enum Met { there unknown_name nobody }
+
+// A socket for IPv6 with the number that [Os] would give it.
+fn socket_v6() -> u64 {
+  let makes = Os.symbol(library = library(), name = "socket")
+  if makes == null { return 0 }
+  if Os.system == "win" {
+    let s = make_socket(at = makes, family = 23, kind = 1, protocol = 6)
+    if s == greatest(u64) { return 0 }
+    let yes = stack(8)
+    store(u32, yes, 1)
+    let controls = Os.symbol(library = library(), name = "ioctlsocket")
+    if controls != null and control(at = controls, s = s, command = 0x8004667E, value = yes) == 0 { return s }
+    Os.close_socket(s = s)
+    return 0
+  }
+  // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC. A handle of [Os] is one more than the descriptor.
+  let s = make_socket(at = makes, family = 10, kind = 0x80801, protocol = 6) & 0xFFFFFFFF
+  return if s > 0x7FFFFFFF then 0 else s + 1
+}
+
+positional fn connect_v6(s: u64, to: ptr) -> bool {
+  let connects = Os.symbol(library = library(), name = "connect")
+  if connects == null { return false }
+  let own: u64 = if Os.system == "win" then s else wrap(s - 1)
+  return connect_to(at = connects, s = own, to = to, length = 28) == 0
+}
+
+/// Connects to [port] of [host], a name or an address, and tries up to 16 of the addresses that a name has. Writes the
+/// socket to [to].
+export fn connect(host: [u8], port: u32 in 1..=65535, until: u64, to: &[u64; 1]) -> Met {
+  to[0] = 0
+  // Winsock starts with the first socket of [Os].
+  let first = Os.open_socket()
+  if first != 0 { Os.close_socket(s = first) }
+  let looks = Os.symbol(library = library(), name = "getaddrinfo")
+  let gives = Os.symbol(library = library(), name = "freeaddrinfo")
+  if looks == null or gives == null { return .unknown_name }
+  let name = stack(Texts.Writer(to = stack([u8; 256])))
+  name.write(host)
+  name.write("\0")
+  if name.missed > 0 { return .unknown_name }
+  let service = stack(Texts.Writer(to = stack([u8; 80])))
+  service.write_number(port)
+  service.write("\0")
+  let wants = stack(48)       // addrinfo: SOCK_STREAM and TCP.
+  store(i32, wants + 8, 1)
+  store(i32, wants + 12, 6)
+  let found = stack(8)
+  if look_up(at = looks, name = address(name.to), service = address(service.to), wants = wants, to = found) != 0 {
+    return .unknown_name
+  }
+  let all = load(ptr, found)
+  var one = all
+  for _ in 0..16 {
+    if one == null or to[0] != 0 or Os.now_ns() >= until { break }
+    let family = load(i32, one + 4)
+    // The two systems have the name and the address in another order.
+    let at = load(ptr, one + (if Os.system == "win" then 32 else 24))
+    let is_v4 = family == 2
+    let s = if is_v4 then Os.open_socket() else socket_v6()
+    if s != 0 {
+      let is_met = if is_v4 then Os.connect(s = s, to = at) else connect_v6(s, at)
+      if is_met or (Os.unfinished() and ready(s = s, sends = true, until = until) and Os.connected(s = s)) {
+        Os.send_at_once(s = s)
+        to[0] = s
+      } else {
+        Os.close_socket(s = s)
+      }
+    }
+    one = load(ptr, one + 40)
+  }
+  give_back(at = gives, first = all)
+  return if to[0] != 0 then .there else .nobody
+}

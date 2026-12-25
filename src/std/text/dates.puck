@@ -1,0 +1,219 @@
+/// Days and seconds since 1970 as text, and back: RFC 3339 (`2015-08-30T12:36:00Z`), the date of HTTP (RFC 9110,
+/// section 5.6.7, `Sun, 30 Aug 2015 12:36:00 GMT`), and the short form of ISO 8601 that the signatures of AWS have
+/// (`20150830T123600Z`). All are in UTC. Seconds go from the start of 1970 to the end of 9999.
+///
+/// Where the seconds come from is the business of the caller. A world has no clock.
+module Dates
+import Texts
+
+/// One more than the last second that has a text here: the start of the year 10000.
+export const seconds_end: u64 = 253402300800
+
+/// A day and the time in it.
+export struct Moment {
+  year: u32 in 1970..=9999 = 1970
+  month: u32 in 1..=12 = 1
+  day: u32 in 1..=31 = 1
+  hour: u32 in 0..24 = 0
+  minute: u32 in 0..60 = 0
+  second: u32 in 0..60 = 0
+}
+
+// The days are counted from the 1st of March of the year 0, with the leap day at the end of its year (Hinnant,
+// chrono-Compatible Low-Level Date Algorithms, 2013).
+const days_to_1970: u64 = 719468
+const days_of_era: u64 = 146097
+
+/// Returns the day and the time of [seconds].
+export positional fn moment_of(seconds: u64 in 0..seconds_end) -> Moment {
+  let days = seconds / 86400 + days_to_1970
+  let rest = u32(seconds % 86400)
+  let era = days / days_of_era
+  let in_era = days % days_of_era
+  let year_of_era = (in_era - in_era / 1460 + in_era / 36524 - in_era / 146096) / 365
+  let in_year = in_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100) else 0
+  let shifted = (5 * in_year + 2) / 153
+  let day = sat(in_year + 1 - (153 * shifted + 2) / 5)
+  let month = if shifted < 10 then shifted + 3 else shifted - 9
+  let year = year_of_era + era * 400 + (if month <= 2 then 1 else 0)
+  return Moment(
+    year = clamp(u32(clamp(year, 1970, 9999))),
+    month = u32(clamp(month, 1, 12)),
+    day = u32(clamp(day, 1, 31)),
+    hour = rest / 3600,
+    minute = rest / 60 % 60,
+    second = rest % 60,
+  )
+}
+
+/// Returns how many days [month] of [year] has.
+export positional fn days_in(year: u32 in 1970..=9999, month: u32 in 1..=12) -> u32 in 28..=31 {
+  if month == 2 { return if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) then 29 else 28 }
+  return if month == 4 or month == 6 or month == 9 or month == 11 then 30 else 31
+}
+
+/// Returns the seconds of [at], or `none` if its month has no such day.
+export fn seconds_of(at: Moment) -> u64? {
+  if at.day > days_in(at.year, at.month) { return none }
+  let year: u64 = if at.month <= 2 then at.year - 1 else at.year
+  let shifted: u64 = if at.month > 2 then at.month - 3 else at.month + 9
+  let in_year = (153 * shifted + 2) / 5 + at.day - 1
+  let of_era = year % 400
+  let days = year / 400 * days_of_era + of_era * 365 + of_era / 4 - of_era / 100 + in_year - days_to_1970 else {
+    return none
+  }
+  return days * 86400 + at.hour * 3600 + at.minute * 60 + at.second
+}
+
+property(seconds: u64 in 0..seconds_end) { seconds_of(at = moment_of(seconds)) == seconds }
+
+example {
+  let leap = moment_of(951782400)
+  leap.year == 2000 and leap.month == 2 and leap.day == 29
+  seconds_of(at = Moment(year = 2100, month = 2, day = 29)) == none
+  seconds_of(at = Moment()) == 0
+  seconds_of(at = Moment(year = 9999, month = 12, day = 31, hour = 23, minute = 59, second = 59)) == seconds_end - 1
+}
+
+const month_names: [[u8]] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const day_names: [[u8]] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+
+/// The room that a function here asks for.
+export const longest: u32 = 32
+
+/// Returns [seconds] as RFC 3339 has it, `2015-08-30T12:36:00Z`.
+export fn rfc3339(seconds: u64 in 0..seconds_end, to: &[u8; longest]) -> [u8] {
+  let at = moment_of(seconds)
+  let w = stack(Texts.Writer(to = to))
+  w.write_padded(value = at.year, least = 4)
+  let parts = stack([at.month, at.day, at.hour, at.minute, at.second])
+  for i in 0..5 {
+    w.write("--T::"[i..i + 1])
+    w.write_padded(value = parts[i], least = 2)
+  }
+  w.write("Z")
+  return w.shortened()
+}
+
+/// Returns [seconds] as AWS signs them, `20150830T123600Z`. The first eight letters are the day.
+export fn basic(seconds: u64 in 0..seconds_end, to: &[u8; longest]) -> [u8] {
+  let at = moment_of(seconds)
+  let w = stack(Texts.Writer(to = to))
+  w.write_padded(value = at.year, least = 4)
+  w.write_padded(value = at.month, least = 2)
+  w.write_padded(value = at.day, least = 2)
+  w.write("T")
+  w.write_padded(value = at.hour, least = 2)
+  w.write_padded(value = at.minute, least = 2)
+  w.write_padded(value = at.second, least = 2)
+  w.write("Z")
+  return w.shortened()
+}
+
+/// Returns [seconds] as HTTP has them, `Sun, 30 Aug 2015 12:36:00 GMT`.
+export fn http(seconds: u64 in 0..seconds_end, to: &[u8; longest]) -> [u8] {
+  let at = moment_of(seconds)
+  let w = stack(Texts.Writer(to = to))
+  w.write(day_names[seconds / 86400 % 7])
+  w.write(", ")
+  w.write_padded(value = at.day, least = 2)
+  w.write(" ")
+  w.write(month_names[at.month - 1])
+  w.write(" ")
+  w.write_padded(value = at.year, least = 4)
+  w.write(" ")
+  w.write_padded(value = at.hour, least = 2)
+  w.write(":")
+  w.write_padded(value = at.minute, least = 2)
+  w.write(":")
+  w.write_padded(value = at.second, least = 2)
+  w.write(" GMT")
+  return w.shortened()
+}
+
+// The number that the [count] digits at the front of [r] are.
+positional fn digits(r: &Texts.Cursor, count: u64) -> u32? {
+  let text = r.read_bytes(count) else { return none }
+  if not all(for c in text { Texts.is_digit(c = c) }) { return none }
+  let number = Texts.parse_digits(text = text) else { return none }
+  return u32(number) else none
+}
+
+positional fn moment_from(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> u64? {
+  if year < 1970 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31 { return none }
+  // A leap second counts as the one before it.
+  if hour > 23 or minute > 59 or second > 60 { return none }
+  return seconds_of(
+    at = Moment(year = year, month = month, day = day, hour = hour, minute = minute, second = min(second, 59)),
+  )
+}
+
+/// Reads what RFC 3339 allows, with a part of a second, which is dropped, and with an offset, which is taken off. The
+/// answers of the clouds have all of these. A text without an offset is in UTC here.
+export fn read_rfc3339(text: [u8]) -> u64? {
+  let r = stack(Texts.Cursor(rest = text))
+  let year = digits(&r, 4) else { return none }
+  if not r.consume_prefix("-") { return none }
+  let month = digits(&r, 2) else { return none }
+  if not r.consume_prefix("-") { return none }
+  let day = digits(&r, 2) else { return none }
+  if not r.consume_prefix("T") and not r.consume_prefix("t") and not r.consume_prefix(" ") { return none }
+  let hour = digits(&r, 2) else { return none }
+  if not r.consume_prefix(":") { return none }
+  let minute = digits(&r, 2) else { return none }
+  if not r.consume_prefix(":") { return none }
+  let second = digits(&r, 2) else { return none }
+  if r.consume_prefix(".") {
+    let count = first_position(for c in r.rest where not Texts.is_digit(c = c)) else length(r.rest)
+    if count == 0 { return none }
+    let _ = r.read_bytes(count) else { return none }
+  }
+  let seconds = moment_from(year, month, day, hour, minute, second) else { return none }
+  if r.rest == "" or r.rest == "Z" or r.rest == "z" { return seconds }
+  let is_ahead = r.consume_prefix("+")
+  if not is_ahead and not r.consume_prefix("-") { return none }
+  let hours = digits(&r, 2) else { return none }
+  let _ = r.consume_prefix(":")
+  let minutes = digits(&r, 2) else { return none }
+  if r.rest != "" or hours > 23 or minutes > 59 { return none }
+  let off: u64 = hours * 3600 + minutes * 60
+  if is_ahead { return seconds - off else none }
+  let later = seconds + off else { return none }
+  return if later < seconds_end then later else none
+}
+
+/// Reads the date of HTTP in the one form that senders make (RFC 9110, IMF-fixdate).
+export fn read_http(text: [u8]) -> u64? {
+  let r = stack(Texts.Cursor(rest = text))
+  let _ = r.read_until(' ') else { return none }
+  let day = digits(&r, 2) else { return none }
+  if not r.consume_prefix(" ") { return none }
+  let name = r.read_until(' ') else { return none }
+  let month = first_position(for one in month_names where one == name) else { return none }
+  let year = digits(&r, 4) else { return none }
+  if not r.consume_prefix(" ") { return none }
+  let hour = digits(&r, 2) else { return none }
+  if not r.consume_prefix(":") { return none }
+  let minute = digits(&r, 2) else { return none }
+  if not r.consume_prefix(":") { return none }
+  let second = digits(&r, 2) else { return none }
+  return if r.rest == " GMT" then moment_from(year, month + 1, day, hour, minute, second) else none
+}
+
+property(seconds: u64 in 0..seconds_end) {
+  read_rfc3339(text = rfc3339(seconds = seconds, to = &stack([u8; longest]))) == seconds
+  read_http(text = http(seconds = seconds, to = &stack([u8; longest]))) == seconds
+  length(basic(seconds = seconds, to = &stack([u8; longest]))) == 16
+}
+
+example {
+  rfc3339(seconds = 1440938160, to = &stack([u8; longest])) == "2015-08-30T12:36:00Z"
+  basic(seconds = 1440938160, to = &stack([u8; longest])) == "20150830T123600Z"
+  http(seconds = 1440938160, to = &stack([u8; longest])) == "Sun, 30 Aug 2015 12:36:00 GMT"
+  read_rfc3339(text = "2019-11-09T13:34:41.123Z") == 1573306481
+  read_rfc3339(text = "2019-11-09T13:34:41+01:00") == 1573302881
+  read_rfc3339(text = "2019-11-09 13:34:41-0100") == 1573310081
+  read_rfc3339(text = "1970-01-01T00:00:00+01:00") == none and read_rfc3339(text = "2019-02-29T00:00:00Z") == none
+  read_rfc3339(text = "2019-11-09T13:34") == none and read_rfc3339(text = "2019-11-09T13:34:41.Z") == none
+  read_http(text = "Sun, 30 Aug 2015 12:36:00 UTC") == none and read_http(text = "") == none
+}
