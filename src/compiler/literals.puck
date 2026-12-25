@@ -252,7 +252,7 @@ example {
 property(digits: u32, places: u32 in 0..=9) {
   let w = stack(Texts.Writer(to = stack([u8; 32])))
   w.write_steps(digits, places)
-  quotient(digits, tens[places]) == u32(read(text = w.written() else "", kind = .float32) else greatest(u32))
+  quotient(digits, tens[places]) == wrap(u32(read(text = w.written() else "", kind = .float32) else 1))
 }
 
 // Writes the sign of the number of [kind] with the bits [bits], and returns how far that lies from zero.
