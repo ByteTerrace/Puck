@@ -596,7 +596,29 @@ fn sums_at_ends_plain(
   return sums_right_plain(how = how, a = own, b = by, x = x)
 }
 
-property(how: u32 in 0..21, a: [T; most], b: [T; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+// Each kind has a block of its own, for the kinds of one share its steps.
+property(how: u32 in 0..21, a: [u8; most], b: [u8; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i8; most], b: [i8; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [u16; most], b: [u16; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i16; most], b: [i16; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [u32; most], b: [u32; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i32; most], b: [i32; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [u64; most], b: [u64; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i64; most], b: [i64; most], n: u32 in 0..=most, ends: bool, seed: u64) {
   tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
 }
 property(how: u32 in 0..5, a: [i8; most], b: [i8; most], n: u32 in 0..=most, ends: bool, seed: u64, x: i8) {
