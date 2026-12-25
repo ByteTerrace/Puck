@@ -865,6 +865,7 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
     if is_both { d.code.room.push(&l.known, sum) }
   }
   l.either_memory(&d, a, b)
+  l.either_places(&d, a, b)
 }
 
 /// What is asked of a value beside others, a bit for each of them: how much it is above them, and how much below.
@@ -1428,6 +1429,50 @@ export positional fn lies(l: &Learned, d: &Draft.Draft, one: Held) -> Bounds.Ran
     if other.name == one.name and other.value != one.value { all = all.meet(l.range(&d, other.value)) }
   }
   return all
+}
+
+// Learns between which numbers each place lies that is known by one name on both of the ways [a] and [b]. Each way may
+// have learned it of another value that goes by that name, so what it knew of all of them at its end is what counts.
+//
+//     if x > 1 or s.a < 7 { if s.a != 2 { return 3 } }     // s.a is read again in there. It is 2 or at least 7 here.
+positional fn either_places(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
+  if a.ranges.count == 0 or b.ranges.count == 0 { return }
+  // Only a name of which [a] has learned something can say more than before.
+  let end = l.memory.count
+  for k in end - min(u32(min(length(l.seen()), greatest(u32))), end)..end {
+    l.either_place(&d, a, b, l.memory.get(k) else Held())
+  }
+  for k in 0..a.memory.count { l.either_place(&d, a, b, l.kept_memory.get(a.memory.at + k) else Held()) }
+}
+
+// The same for the place that [one] says something of, if [a] has learned something of the value there.
+positional fn either_place(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept, one: Held) {
+  if one.name == 0 or one.lives or l.learned_in(a, one.value) == none { return }
+  let all = l.seen()
+  // What was written on one of the ways has no row left.
+  let last = first(for k in 0..length(all) where all[length(all) - 1 - k].name == one.name {
+    all[length(all) - 1 - k].value
+  }) else { return }
+  l.refine(&d, last, l.lies_behind(&d, a, one.name).join(l.lies_behind(&d, b, one.name)))
+}
+
+// Between which numbers the place [name] lay where [kept] was taken back, as [lies] says it for here.
+positional fn lies_behind(l: &Learned, d: &Draft.Draft, kept: Kept, name: u32) -> Bounds.Range {
+  let own = kept.memory.of(l.kept_memory.used()) else []
+  var all = Bounds.any
+  for one in l.seen() { if one.name == name { all = all.meet(l.range_behind(&d, kept, one.value)) } }
+  for one in own { if one.name == name { all = all.meet(l.range_behind(&d, kept, one.value)) } }
+  return all
+}
+
+positional fn range_behind(l: &Learned, d: &Draft.Draft, kept: Kept, value: u32) -> Bounds.Range {
+  return l.learned_in(kept, value) else Draft.known(&d, value)[0].range
+}
+
+// The range of [value] where [kept] was taken back, if it had changed. The last change comes first there.
+positional fn learned_in(l: &Learned, kept: Kept, value: u32) -> Bounds.Range? {
+  let rows = kept.ranges.of(l.kept_ranges.used()) else []
+  return first(for one in rows where one.value == value { one.range })
 }
 
 /// Notes what a place holds, by the name [Held.name].
