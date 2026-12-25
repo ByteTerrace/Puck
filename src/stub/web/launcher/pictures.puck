@@ -15,6 +15,8 @@ foreign sysv "gpu" {
 }
 foreign sysv "page" {
   fn use_keys(names: ptr, count: u64, wishes: u32)
+  fn write_at(place: u32, height: u32)
+  fn feel(pad: u32, motors: u32)
   fn take_events(to: ptr, most: u32, bell: ptr) -> u32
   fn sound_room(rate: u32) -> u32
   fn sound(from: ptr, count: u32, rate: u32)
@@ -39,6 +41,8 @@ foreign sysv {
   fn to_next(to: ptr) -> u32 { return next(to = to) }
   fn to_draw(frame: ptr) { draw(frame = frame) }
   fn to_keys(names: ptr, count: u64, wishes: u32) { use_keys(names = names, count = count, wishes = wishes) }
+  fn to_write_at(place: u32, height: u32) { write_at(place = place, height = height) }
+  fn to_feel(pad: u32, motors: u32) { feel(pad = pad, motors = motors) }
   fn to_events(to: ptr, most: u32, bell: ptr) -> u32 { return take_events(to = to, most = most, bell = bell) }
   fn to_sound_room(rate: u32) -> u32 { return sound_room(rate = rate) }
   fn to_sound(from: ptr, count: u32, rate: u32) { sound(from = from, count = count, rate = rate) }
@@ -56,6 +60,8 @@ foreign sysv {
         else if own == "next" then address(to_next)
         else if own == "draw" then address(to_draw)
         else if own == "use_keys" then address(to_keys)
+        else if own == "write_at" then address(to_write_at)
+        else if own == "feel" then address(to_feel)
         else if own == "take_events" then address(to_events)
         else if own == "sound_room" then address(to_sound_room)
         else if own == "sound" then address(to_sound)

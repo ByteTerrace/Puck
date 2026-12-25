@@ -1,11 +1,17 @@
-/// Linux implementation of Os: windows via libxcb, gamepads via evdev, and display refresh timing via kernel DRM.
+/// Linux implementation of Os: windows via libxcb, text via libxkbcommon, touch via XInput 2, and display refresh timing
+/// via kernel DRM. The gamepads are in [LinuxPads].
 /// Libraries are loaded dynamically by name; missing libraries prevent window creation without stopping execution.
 // Raw: calls external C libraries and reads or writes their structs directly.
 raw module Linux implements Os
+import Controls
+import Desks
 import Devices
+import LinuxPads
 import Stages
 import Texts
+import Utf8
 import Views
+import Wishes
 
 foreign sysv {
   fn xcb_connect(display: ptr, screen: ptr) -> ptr
@@ -39,8 +45,28 @@ foreign sysv {
   fn libc_open(path: ptr, flags: i32) -> i32
   fn libc_ioctl(fd: i32, request: u64, arg: ptr) -> i32
   fn libc_read(fd: i32, buf: ptr, count: u64) -> i64
-  fn inotify_init1(flags: i32) -> i32
-  fn inotify_add_watch(fd: i32, path: ptr, mask: u32)
+  fn xkb_context_new(flags: i32) -> ptr
+  fn xkb_keymap_new_from_names(context: ptr, names: ptr, flags: i32) -> ptr
+  fn xkb_state_new(keymap: ptr) -> ptr
+  fn xkb_unref(of: ptr)
+  fn xkb_state_update_key(state: ptr, key: u32, way: i32) -> i32
+  fn xkb_state_update_mask(state: ptr, down: u32, latched: u32, locked: u32, group_down: u32, group_latched: u32, group: u32) -> i32
+  fn xkb_state_key_get_one_sym(state: ptr, key: u32) -> u32
+  fn xkb_keymap_key_get_syms_by_level(keymap: ptr, key: u32, layout: u32, level: u32, out: ptr) -> i32
+  fn xkb_keysym_to_utf32(sym: u32) -> u32
+  fn xkb_compose_table_new_from_locale(context: ptr, locale: ptr, flags: i32) -> ptr
+  fn xkb_compose_state_new(table: ptr, flags: i32) -> ptr
+  fn xkb_compose_state_feed(state: ptr, sym: u32) -> i32
+  fn xkb_compose_state_get_status(state: ptr) -> i32
+  fn xkb_compose_state_get_one_sym(state: ptr) -> u32
+  fn xkb_compose_state_reset(state: ptr)
+  fn xkb_x11_setup(c: ptr, major: u16, minor: u16, flags: i32, a: ptr, b: ptr, event: ptr, error: ptr) -> i32
+  fn xkb_x11_get_core_keyboard_device_id(c: ptr) -> i32
+  fn xkb_x11_keymap_new_from_device(context: ptr, c: ptr, device: i32, flags: i32) -> ptr
+  fn xkb_x11_state_new_from_device(keymap: ptr, c: ptr, device: i32) -> ptr
+  fn xcb_xkb_select_events(c: ptr, device: u16, which: u16, clear: u16, all: u16, map: u16, parts: u16, details: ptr) -> u32
+  fn xcb_input_xi_query_version(c: ptr, major: u16, minor: u16) -> u32
+  fn xcb_input_xi_select_events(c: ptr, window: u32, count: u16, masks: ptr) -> u32
   fn libc_close(fd: i32)
   fn libc_getenv(name: ptr) -> ptr
   fn libc_getpid() -> i32
@@ -131,20 +157,11 @@ const hears_player: u32 = 0x20004F
 const hears_pointer: u16 = 0x4C
 const hears_screen_crtc_output: u16 = 0x7
 
-// Linux evdev structs and ioctl request codes (linux/input.h).
-enum Input: u16 { syn = 0 key = 1 absolute = 3 }
-struct InputEvent { seconds: i64 micros: i64 type: u16 code: u16 value: i32 }
-struct InputId { bus: u16 vendor: u16 product: u16 version: u16 }
-struct Axis { value: i32 low: i32 high: i32 fuzz: i32 flat: i32 resolution: i32 }
-const get_types: u64 = 0x80084520        // EVIOCGBIT(0, 8)
-const get_axes: u64 = 0x80084523         // EVIOCGBIT(EV_ABS, 8)
-const get_keys: u64 = 0x80604521         // EVIOCGBIT(EV_KEY, 96)
-const get_id: u64 = 0x80084502           // EVIOCGID
-const get_axis: u64 = 0x80184540         // EVIOCGABS(0)
-const added: u32 = 0x104                 // IN_CREATE | IN_ATTRIB (udev grants access after node creation)
-const removed: u32 = 0x200               // IN_DELETE
-const south: u32 = 0x130                 // BTN_SOUTH, first of 16 gamepad buttons
-const axes: [u32] = [0, 1, 3, 4]         // ABS_X, ABS_Y, ABS_RX, ABS_RY
+// A touch as XInput 2.2 tells it (XI2proto.h): places in 1/65,536 of a pixel.
+struct Touched {
+  notice: u8 extension: u8 sequence: u16 length: u32 type: u16 device: u16 time: u32 detail: u32 root: u32 event: u32
+  child: u32 full: u32 root_x: i32 root_y: i32 x: i32 y: i32
+}
 
 // Kernel DRM/KMS structs and ioctl request codes (drm.h, drm_mode.h).
 struct Resources { frames: ptr crtcs: ptr connectors: ptr encoders: ptr counts: [u32; 4] sizes: [u32; 4] }
@@ -174,18 +191,12 @@ const type_xcb_surface: u32 = 1000005000
 
 // Pending window close state until the event ring has room; [told] prevents duplicate close notifications.
 enum Close { none asked destroyed lost told }
-struct Range { low: i32 high: i32 }
 const none: i32 = -1                     // unopened file descriptor
 
-struct PadFile {
-  file: i32              // evdev file descriptor, or `none`
-  device: u32            // event device number (/dev/input/event<N>)
-  told: bool             // last connection state sent to the node (true while reported present)
-  steam: bool
-  axes: [Range; 4]       // of the four in [axes]
-}
+// Where the state of the pads begins in the caller's buffer. In front of it lies the block of the window.
+const pads_at: u64 = 4096
 
-// Per-window state stored in the caller's zero-initialized 4,096-byte buffer.
+// Per-window state stored in the caller's zero-initialized 65,536-byte buffer.
 struct Block {
   conn: ptr              // xcb connection, null when closed
   window: u32
@@ -204,10 +215,18 @@ struct Block {
   last: [i32; 2]         // where it was
   cursor: u32            // one that shows nothing, or 0
   ring: ptr              // Devices.Ring pointer set during [pump]
-  started: u64           // `now_ns` at open
-  time: u32              // ms since then at the start of this [pump], for its events
-  pads: [PadFile; 4]
-  watch: i32             // inotify fd watching /dev/input, or `none`
+  now: u64               // `now_ns` at the start of this [pump],
+  time: u32              // and that as the time of the stream, for its events
+  is_told: bool          // whether the size was told
+  letters_untold: bool   // the layout changed since the letters of the keys were told
+  writes: bool           // whether somebody writes
+  xkb: ptr               // The context of libxkbcommon, the layout, what is held in it, and what a dead key waits for.
+  keymap: ptr
+  held_state: ptr
+  composed: ptr
+  xkb_device: i32
+  xkb_event: u32         // the first event code of the keyboard extension, or 0
+  touch_opcode: u32      // the number of XInput 2 in its events, or 0
   randr_event: u32       // RandR first event code, 0 if unavailable
   display_dirty: bool    // true if window/RandR geometry changed since [read_display]
   cards: [i32; 4]        // fds for /dev/dri/card0..=card3, or `none`
@@ -225,6 +244,14 @@ struct Block {
   fn_read: ptr
   fn_close: ptr
   fn_ioctl: ptr
+  fn_update_key: ptr
+  fn_update_mask: ptr
+  fn_sym: ptr
+  fn_scalar: ptr
+  fn_feed: ptr
+  fn_status: ptr
+  fn_whole: ptr
+  fn_reset: ptr
 }
 
 positional fn xcb(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libxcb.so.1", symbol = symbol) }
@@ -279,9 +306,30 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
   describe_window(host = host, w = &w, title = title)
   let shows = shown or libc_getenv(at = libc(host, "getenv"), name = "GAMESCOPE_WAYLAND_DISPLAY") != null
   if shows { xcb_map_window(at = xcb(host, "xcb_map_window"), c = c, window = w.window) }
+  open_text(host = host, w = &w)
+  open_touch(host = host, w = &w)
   xcb_flush(at = w.fn_flush, c = c)
-  w.started = host.now_ns()
-  open_pads(host = host, w = &w)
+  if LinuxPads.room() > 65536 - pads_at { return false }
+  let pads = &LinuxPads.State(address(os) + pads_at)
+  pads.entries = LinuxPads.Entries(
+    open = w.fn_open,
+    read = w.fn_read,
+    write = libc(host, "write"),
+    close = w.fn_close,
+    ioctl = w.fn_ioctl,
+    realpath = libc(host, "realpath"),
+    opendir = libc(host, "opendir"),
+    readdir = libc(host, "readdir"),
+    closedir = libc(host, "closedir"),
+    access = libc(host, "access"),
+    inotify_init1 = libc(host, "inotify_init1"),
+    inotify_add_watch = libc(host, "inotify_add_watch"),
+    getenv = libc(host, "getenv"),
+    lseek = libc(host, "lseek"),
+    mmap = libc(host, "mmap"),
+    munmap = libc(host, "munmap"),
+  )
+  LinuxPads.open(s = &pads, now = host.now_ns())
   return true
 }
 
@@ -402,13 +450,29 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
   let w = &Block(address(os))
   let before = Devices.Ring(ring).written
   w.ring = ring
-  w.time = wrap(u32(wrap(host.now_ns() - w.started) / 1000000))
+  w.now = host.now_ns()
+  w.time = Devices.Ring(ring).time_at(w.now)
+  let some = if wishes == null then 0u32 else Wishes.wished(&Wishes.Wishes(wishes))
+  if not w.is_told { w.tell_size() }
+  if w.writes != (some & Wishes.text != 0) {
+    w.writes = some & Wishes.text != 0
+    if w.composed != null { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) }
+  }
   pump_window(host = host, w = &w)
-  hold(host, &w, wishes & Stages.wish_mouse != 0 and w.focused)
+  if w.letters_untold { tell_letters(host = host, w = &w) }
+  hold(host, &w, some & Wishes.mouse != 0 and w.focused)
   wrap(w.pumps += 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   if w.cycle != 0 and w.pumps & 255 == 0 { w.varies = varies(w = &w, fd = w.cards[w.card & 3], crtc = w.crtc) }
-  w.pump_pads()
+  let pads = &LinuxPads.State(address(os) + pads_at)
+  LinuxPads.pump(s = &pads, ring = ring, wishes = wishes, now = host.now_ns())
+  let lines = stack(Texts.Cursor(rest = pads.says[0..pads.said_count]))
+  for turn in 0..16 {
+    if length(lines.rest) == 0 { break }
+    let line = lines.read_part('\n')
+    host.log(text = address(line), length = length(line))
+  }
+  pads.said_count = 0
   return Devices.Ring(ring).written != before
 }
 
@@ -423,6 +487,8 @@ fn pump_window(host: Host, w: &Block) {
     let code = load(u8, e) & 0x7F                // strip SendEvent bit
     // RandR ScreenChangeNotify or RRNotify (screen/CRTC/output change); refresh display selection after polling.
     if w.randr_event != 0 and wrap(code - w.randr_event) < 2 { w.display_dirty = true }
+    if w.xkb_event != 0 and code == w.xkb_event { hear_layout(host = host, w = &w, e = e) }
+    if code == 35 { w.hear_touch(&Touched(e)) }
     if let notice = Notice(code) {
       let own = &Pressed(e)
       if notice != .key_down { w.end_repeat(0, 0) }
@@ -430,6 +496,7 @@ fn pump_window(host: Host, w: &Block) {
         key_down {
           w.end_repeat(own.detail, own.time)
           w.key(max(own.detail, 8) - 8, true)
+          w.type(own.detail)
         }
         key_up {
           w.released = own.detail
@@ -441,6 +508,7 @@ fn pump_window(host: Host, w: &Block) {
         focus_lost {
           w.focused = false
           for place in 1..256 { w.key(place, false) }
+          let _ = w.put(kind = .window, code = u16(Devices.Told.blur), device = 0, value = 0)
         }
         configured {
           w.display_dirty = true
@@ -461,6 +529,7 @@ positional fn end_repeat(w: &Block, detail: u32, time: u32) {
   w.released = 0
   if was == detail and w.released_at == time { return }
   w.key(max(was, 8) - 8, false)
+  w.let_up(was)
 }
 
 // X counts the keys from 8 on, and otherwise as the kernel does.
@@ -599,12 +668,18 @@ fn resized(w: &Block, to: &Configured) {
   if to.width == w.width and to.height == w.height { return }
   w.width = to.width
   w.height = to.height
-  let value = ((w.width & 0x7FFF) << 16) | to.height
-  let _ = w.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
+  w.tell_size()
 }
 
-// Appends one event to the ring; returns false when the ring is full.
+fn tell_size(w: &Block) {
+  let value = i32(((w.width & 0x7FFF) << 16) | (w.height & 0xFFFF))
+  w.is_told = w.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
+}
+
+// Appends one event to the ring; returns false when the ring is full. Where a text plays all devices, the window tells
+// nothing but of itself.
 fn put(w: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
+  if kind != .window and LinuxPads.is_played(s = &LinuxPads.State(address(w) + pads_at)) { return true }
   return Devices.put(
     ring = &Devices.Ring(w.ring),
     kind = kind,
@@ -632,172 +707,160 @@ fn tell_close(host: Host, w: &Block) {
   w.close = .told
 }
 
-// Reports gamepad arrivals/removals and reads pending events from connected pads.
-fn pump_pads(w: &Block) {
-  if w.watch != none { w.hear_devices() }
-  var left = false
-  for i in 0..4 {
-    let pad = &w.pads[i]
-    let here = pad.file != none
-    if here != pad.told {
-      if not w.put(kind = .pad, code = 0, device = pad.device, value = if here then 1 else 0) { continue }
-      pad.told = here
-      left = left or not here
-    }
-    if here { w.pump_pad(&pad) }
-  }
-  // A slot freed; if Steam virtual pads disappeared, physical pads can be claimed again.
-  if left { w.find_pads() }
+// ---- Text
+
+positional fn xkb(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libxkbcommon.so.0", symbol = symbol) }
+positional fn xkb_x11(host: Host, symbol: ptr) -> ptr {
+  return host.sym(library = "libxkbcommon-x11.so.0", symbol = symbol)
 }
 
-fn pump_pad(w: &Block, pad: &PadFile) {
-  let events = stack([InputEvent; 32])
-  let got = libc_read(at = w.fn_read, fd = pad.file, buf = address(events), count = length(events) * 24)
-  for i in 0..clamp(got / 24, 0, 32) {
-    let event = &events[i]
-    let code = event.code
-    if event.type == u16(Input.absolute) and code < 5 and code != 2 {
-      let axis = pad.axes[if code >= 3 then code - 1 else code]
-      let centred = normalize(value = event.value, low = axis.low, high = axis.high)
-      let _ = w.put(kind = .axis, code = code, device = pad.device, value = centred)
-    }
-    if event.type == u16(Input.key) and code >= south and code < south + 16 {
-      let _ = w.put(kind = .button, code = code, device = pad.device, value = event.value)
-    }
-  }
-}
-
-// Processes pending inotify_event records (i32 wd, u32 mask, u32 cookie, u32 len, name) for /dev/input.
-fn hear_devices(w: &Block) {
-  let said = stack([u8; 2048])
-  let got = libc_read(at = w.fn_read, fd = w.watch, buf = address(said), count = length(said))
-  var rest: [u8] = said[0..u64(clamp(got, 0, 2048))]
-  while length(rest) >= 16 bound 128 else { return } {
-    let mask = load(u32, rest[4..8])
-    let name = rest[16..]
-    rest = name[load(u32, rest[12..16])..] else { return }
-    let device = event_number(name = name) else { continue }
-    if mask & removed != 0 {
-      for i in 0..4 { if w.pads[i].device == device { w.leave(&w.pads[i]) } }
-    } else if mask & added != 0 {
-      w.find_pad(device)
+// Asks for the layout of the keyboard. Without the library that asks the server for it, it is the one that the system has
+// by itself, and without either of them keys write nothing.
+fn open_text(host: Host, w: &Block) {
+  let make = xkb(host, "xkb_context_new")
+  if make == null { return }
+  w.fn_update_key = xkb(host, "xkb_state_update_key")
+  w.fn_update_mask = xkb(host, "xkb_state_update_mask")
+  w.fn_sym = xkb(host, "xkb_state_key_get_one_sym")
+  w.fn_scalar = xkb(host, "xkb_keysym_to_utf32")
+  w.fn_feed = xkb(host, "xkb_compose_state_feed")
+  w.fn_status = xkb(host, "xkb_compose_state_get_status")
+  w.fn_whole = xkb(host, "xkb_compose_state_get_one_sym")
+  w.fn_reset = xkb(host, "xkb_compose_state_reset")
+  w.xkb = xkb_context_new(at = make, flags = 0)
+  if w.xkb == null { return }
+  let setup = xkb_x11(host, "xkb_x11_setup_xkb_extension")
+  if setup != null {
+    let first = stack([u8; 8])
+    if xkb_x11_setup(at = setup, c = w.conn, major = 1, minor = 0, flags = 0, a = null, b = null, event = address(first), error = null) != 0 {
+      w.xkb_event = first[0]
+      w.xkb_device = xkb_x11_get_core_keyboard_device_id(at = xkb_x11(host, "xkb_x11_get_core_keyboard_device_id"), c = w.conn)
+      let select = host.sym(library = "libxcb-xkb.so.1", symbol = "xcb_xkb_select_events")
+      // A new keyboard, a new layout, and what is held or locked: 1 | 2 | 4, all parts of them.
+      if select != null {
+        let _ = xcb_xkb_select_events(at = select, c = w.conn, device = wrap(u16(w.xkb_device)), which = 7, clear = 0, all = 7, map = 0xFF, parts = 0xFF, details = null)
+      }
     }
   }
+  read_layout(host = host, w = &w)
+  // How dead keys and the compose key make characters goes by the language.
+  let table = xkb(host, "xkb_compose_table_new_from_locale")
+  let getenv = libc(host, "getenv")
+  var locale = libc_getenv(at = getenv, name = "LC_ALL")
+  if locale == null or load(u8, locale) == 0 { locale = libc_getenv(at = getenv, name = "LC_CTYPE") }
+  if locale == null or load(u8, locale) == 0 { locale = libc_getenv(at = getenv, name = "LANG") }
+  if locale == null or load(u8, locale) == 0 { locale = "C" }
+  let own = xkb_compose_table_new_from_locale(at = table, context = w.xkb, locale = locale, flags = 0)
+  if own != null { w.composed = xkb_compose_state_new(at = xkb(host, "xkb_compose_state_new"), table = own, flags = 0) }
 }
 
-// Parses the 1-to-3-digit numeric suffix of a NUL-terminated "event<N>" device name.
-fn event_number(name: [u8]) -> u32? {
-  let r = stack(Texts.Cursor(rest = name))
-  if not r.consume_prefix("event") { return none }
-  let n = decimal(r = &r, end = '\0') else { return none }
-  if n > 999 { return none }
-  return n
-}
-
-example {
-  let found = event_number(name = "event12\0\0\0") else 99
-  found == 12
-  let other = event_number(name = "js0\0\0\0\0\0") else 99
-  other == 99
-  let bare = event_number(name = "event\0\0\0") else 99
-  bare == 99
-}
-
-// Maps a raw axis value over [low, high] linearly to -32767..=32767 (Vulkan SNORM rule, spec/arithmetic.md §2).
-fn normalize(value: i32, low: i32, high: i32) -> i32 {
-  if high <= low { return 0 }
-  let v = min(max(value, low), high)
-  let scaled = (v - i64(low)) * 65534 / max(high - i64(low), 1) - 32767
-  return clamp(scaled, -32767, 32767)
-}
-
-example {
-  normalize(value = -32768, low = -32768, high = 32767) == -32767
-  normalize(value = 255, low = 0, high = 255) == 32767
-  normalize(value = 300, low = 0, high = 255) == 32767
-  normalize(value = 5, low = 0, high = 0) == 0
-}
-
-fn open_pads(host: Host, w: &Block) {
-  for i in 0..4 { w.pads[i].file = none }
-  w.watch = inotify_init1(at = libc(host, "inotify_init1"), flags = 0x80800)       // IN_NONBLOCK | IN_CLOEXEC
-  if w.watch < 0 {
-    w.watch = none
-  } else {
-    let watch = libc(host, "inotify_add_watch")
-    inotify_add_watch(at = watch, fd = w.watch, path = "/dev/input", mask = added | removed)
-  }
-  w.find_pads()
-}
-
-fn find_pads(w: &Block) { for i in 0..64 { w.find_pad(i) } }
-
-// Opens a gamepad event device if a slot is free. Steam Input virtual pads (28de:11ff) replace all other devices so
-// physical hidraw/evdev nodes are not reported twice; without Steam, any device with gamepad capabilities is opened.
-fn find_pad(w: &Block, device: u32) {
-  var through_steam = false
-  for i in 0..4 {
-    let pad = &w.pads[i]
-    // Wait until the node is notified of a removed device reusing this number before reopening it.
-    if pad.device == device and (pad.file != none or pad.told) { return }
-    if pad.file != none and pad.steam { through_steam = true }
-  }
-  let fd = w.open_device(kind = "/dev/input/event", n = device, flags = 0x80800)             // O_RDONLY | O_NONBLOCK | O_CLOEXEC
-  if fd < 0 { return }
-  let steam = w.is_steam(fd)
-  if w.is_pad(fd) and (steam or not through_steam) {
-    if steam and not through_steam { for i in 0..4 { w.leave(&w.pads[i]) } }
-    for i in 0..4 {
-      let pad = &w.pads[i]
-      // Hold the slot until the node receives the removal event.
-      if pad.file != none or pad.told { continue }
-      pad.file = fd
-      pad.device = device
-      pad.steam = steam
-      w.ask_axes(&pad)
-      return
+fn read_layout(host: Host, w: &Block) {
+  if w.held_state != null { xkb_unref(at = xkb(host, "xkb_state_unref"), of = w.held_state) }
+  if w.keymap != null { xkb_unref(at = xkb(host, "xkb_keymap_unref"), of = w.keymap) }
+  w.held_state = null
+  w.keymap = null
+  if w.xkb_event != 0 {
+    let make = xkb_x11(host, "xkb_x11_keymap_new_from_device")
+    w.keymap = xkb_x11_keymap_new_from_device(at = make, context = w.xkb, c = w.conn, device = w.xkb_device, flags = 0)
+    if w.keymap != null {
+      let state = xkb_x11(host, "xkb_x11_state_new_from_device")
+      w.held_state = xkb_x11_state_new_from_device(at = state, keymap = w.keymap, c = w.conn, device = w.xkb_device)
     }
   }
-  libc_close(at = w.fn_close, fd = fd)
+  if w.keymap == null {
+    let make = xkb(host, "xkb_keymap_new_from_names")
+    w.keymap = xkb_keymap_new_from_names(at = make, context = w.xkb, names = null, flags = 0)
+    if w.keymap != null { w.held_state = xkb_state_new(at = xkb(host, "xkb_state_new"), keymap = w.keymap) }
+  }
+  w.letters_untold = true
 }
 
-fn leave(w: &Block, pad: &PadFile) {
-  if pad.file != none { libc_close(at = w.fn_close, fd = pad.file) }
-  pad.file = none
-  pad.steam = false
-}
-
-fn ask_axes(w: &Block, pad: &PadFile) {
-  for a in 0..4 {
-    let axis = stack(Axis)
-    let _ = w.ask(pad.file, get_axis + axes[a], address(axis))
-    pad.axes[a] = Range(low = axis.low, high = axis.high)
+// Takes an event of the keyboard extension (XKBproto.h): 0 a new keyboard, 1 a new layout, 2 what is held.
+fn hear_layout(host: Host, w: &Block, e: ptr) {
+  let sort = load(u8, e + 1)
+  if sort == 0 or sort == 1 {
+    read_layout(host = host, w = &w)
+  } else if sort == 2 and w.held_state != null {
+    let _ = xkb_state_update_mask(
+      at = w.fn_update_mask,
+      state = w.held_state,
+      down = load(u8, e + 10),
+      latched = load(u8, e + 11),
+      locked = load(u8, e + 12),
+      group_down = wrap(u32(load(i16, e + 14))),
+      group_latched = wrap(u32(load(i16, e + 16))),
+      group = load(u8, e + 18),
+    )
   }
 }
 
-fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
-  let path = stack(Texts.Writer(to = stack([u8; 32])))
-  path.write(kind)
-  path.write_number(n)
-  return libc_open(at = w.fn_open, path = address(path.to), flags = flags)
+// Tells what a key writes that went down or repeats, by what else is held. [code] is that of X, 8 above its place.
+positional fn type(w: &Block, code: u32) {
+  if w.held_state == null { return }
+  if w.xkb_event == 0 { let _ = xkb_state_update_key(at = w.fn_update_key, state = w.held_state, key = code, way = 1) }
+  var sym = xkb_state_key_get_one_sym(at = w.fn_sym, state = w.held_state, key = code)
+  if w.composed != null {
+    let _ = xkb_compose_state_feed(at = w.fn_feed, state = w.composed, sym = sym)
+    let status = xkb_compose_state_get_status(at = w.fn_status, state = w.composed)
+    // 0 nothing, 1 it goes on, 2 a character is whole, 3 it is none.
+    if status == 1 { return }
+    if status == 2 { sym = xkb_compose_state_get_one_sym(at = w.fn_whole, state = w.composed) }
+    if status != 0 { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) }
+    if status == 3 { return }
+  }
+  let scalar = xkb_keysym_to_utf32(at = w.fn_scalar, sym = sym)
+  if scalar < ' ' or scalar == 0x7F or scalar >= Utf8.scalar_end { return }
+  // With Ctrl a key writes nothing.
+  if w.keys[0] & (1 << 29) != 0 or w.keys[1] & (1 << 33) != 0 { return }
+  let one = Utf8.encode(scalar = scalar)
+  let _ = w.put(kind = .text, code = one.length, device = 0, value = wrap(i32(one.bytes)))
 }
 
-// Returns true if the device reports EV_KEY, EV_ABS, ABS_X, ABS_Y, and BTN_SOUTH.
-fn is_pad(w: &Block, fd: i32) -> bool {
-  let bits = stack([u64; 12])
-  if not w.ask(fd, get_types, address(bits)) or bits[0] & 0xA != 0xA { return false }  // EV_KEY and EV_ABS
-  bits[0] = 0
-  let _ = w.ask(fd, get_axes, address(bits))
-  if bits[0] & 0x3 != 0x3 { return false }       // ABS_X and ABS_Y
-  bits[0] = 0
-  let _ = w.ask(fd, get_keys, address(bits))
-  return (bits[south / 64] >> (south % 64)) & 1 == 1
+// Without the extension nobody else says which keys are held.
+positional fn let_up(w: &Block, code: u32) {
+  if w.held_state == null or w.xkb_event != 0 { return }
+  let _ = xkb_state_update_key(at = w.fn_update_key, state = w.held_state, key = code, way = 0)
 }
 
-fn is_steam(w: &Block, fd: i32) -> bool {
-  let id = stack(InputId)
-  let _ = w.ask(fd, get_id, address(id))
-  return id.vendor == 0x28DE and id.product == 0x11FF
+fn tell_letters(host: Host, w: &Block) {
+  w.letters_untold = false
+  if w.keymap == null { return }
+  let get = xkb(host, "xkb_keymap_key_get_syms_by_level")
+  for place in 2u32..=86 {
+    if place == 14 or place == 15 or place == 28 or place == 29 or place == 42 or (place >= 54 and place != 86) { continue }
+    let syms = stack([null])
+    let count = xkb_keymap_key_get_syms_by_level(at = get, keymap = w.keymap, key = place + 8, layout = 0, level = 0, out = address(syms))
+    if count < 1 or syms[0] == null { continue }
+    let scalar = xkb_keysym_to_utf32(at = w.fn_scalar, sym = load(u32, syms[0]))
+    if scalar >= Utf8.scalar_end { continue }
+    let _ = w.put(kind = .letter, code = u16(place), device = 0, value = i32(scalar))
+  }
+}
+
+// ---- Fingers
+
+// Asks for the touches of the window, which XInput has from 2.2 on. The mouse stays as it is.
+fn open_touch(host: Host, w: &Block) {
+  let id = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_id")
+  let version = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_xi_query_version")
+  let select = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_xi_select_events")
+  if id == null or version == null or select == null { return }
+  let extension = xcb_get_extension_data(at = xcb(host, "xcb_get_extension_data"), c = w.conn, extension = id)
+  if extension == null or Extension(extension).present == 0 { return }
+  let _ = xcb_input_xi_query_version(at = version, c = w.conn, major = 2, minor = 2)
+  // All devices that lead (1), one word, and in it the events 18 to 20.
+  let mask = stack([u32; 2])
+  mask[0] = 1 | (1 << 16)
+  mask[1] = (1 << 18) | (1 << 19) | (1 << 20)
+  let _ = xcb_input_xi_select_events(at = select, c = w.conn, window = w.window, count = 1, masks = address(mask))
+  w.touch_opcode = Extension(extension).major
+}
+
+positional fn hear_touch(w: &Block, t: &Touched) {
+  if w.touch_opcode == 0 or t.extension != w.touch_opcode or t.type < 18 or t.type > 20 { return }
+  let phase: Devices.Phase = if t.type == 18 then .begin else if t.type == 19 then .move else .end
+  let code = Devices.contact_code(sort = .finger, id = t.detail & 63, phase = phase)
+  let _ = w.put(kind = .contact, code = code, device = 0, value = Controls.pair(t.x >> 16, t.y >> 16))
 }
 
 export fn size(os: [u8; 65536]) -> u64 {
@@ -808,9 +871,7 @@ export fn size(os: [u8; 65536]) -> u64 {
 export fn close(host: Host, os: &[u8; 65536]) {
   let w = &Block(address(os))
   if w.conn == null { return }
-  for i in 0..4 { w.leave(&w.pads[i]) }
-  if w.watch != none { libc_close(at = w.fn_close, fd = w.watch) }
-  w.watch = none
+  LinuxPads.close(s = &LinuxPads.State(address(os) + pads_at))
   w.cycle = 0
   for i in 0..4 { if w.cards[i] >= 0 { libc_close(at = w.fn_close, fd = w.cards[i]) } }
   xcb_destroy_window(at = xcb(host, "xcb_destroy_window"), c = w.conn, window = w.window)
@@ -834,6 +895,13 @@ export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   out[1] = cycle
   out[2] = w.varies
   return true
+}
+
+fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
+  let path = stack(Texts.Writer(to = stack([u8; 32])))
+  path.write(kind)
+  path.write_number(n)
+  return libc_open(at = w.fn_open, path = address(path.to), flags = flags)
 }
 
 // Subscribes to RandR screen/CRTC/output events, opens /dev/dri/card0..=card3 (without becoming DRM master), and reads
