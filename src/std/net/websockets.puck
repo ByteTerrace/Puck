@@ -1,0 +1,150 @@
+/// Web sockets for a server (RFC 6455): the answer to a page that asks for one, and the frames that go over it. Bytes
+/// in, bytes out. Who has the connection moves them.
+module WebSockets
+import Base64
+import Sha1
+import Texts
+
+const guid: [u8] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+/// The most bytes of a request that asks for a web socket.
+export const request_most: u32 = 4096
+
+/// What became of a request: more of it has to come, it is none that can be answered, or it was answered.
+export enum Asked { waits refused answered }
+
+/// What [answer] found: how many bytes of the request it went over, and how many the answer has.
+export struct Greeting { what: Asked = .waits used: u32 = 0 count: u64 = 0 }
+
+/// Answers the request at the front of [bytes] for the protocol [protocol] into [to]. Whoever wants only pages of its
+/// own looks at `Origin` itself ([field]).
+export positional fn answer(bytes: [u8], protocol: [u8], to: &[u8]) -> Greeting {
+  let end = Texts.find(text = bytes[0..min(length(bytes), request_most)], part = "\r\n\r\n") else {
+    return Greeting(what = if length(bytes) >= request_most then .refused else .waits)
+  }
+  let size = u32(min(end, request_most) + 4)
+  let head = bytes[0..size]
+  let key = field(head, "Sec-WebSocket-Key")
+  let is_well = Texts.starts_with(text = head, front = "GET ")
+      and length(key) == 24
+      and field(head, "Sec-WebSocket-Version") == "13"
+      and field(head, "Sec-WebSocket-Protocol") == protocol
+  if not is_well { return Greeting(what = .refused, used = size) }
+  let proof = stack([u8; 28])
+  accept(key, &proof)
+  let w = stack(Texts.Writer(to = to))
+  w.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ")
+  w.write(proof)
+  w.write("\r\nSec-WebSocket-Protocol: ")
+  w.write(protocol)
+  w.write("\r\n\r\n")
+  return Greeting(what = if w.missed > 0 then .refused else .answered, used = size, count = length(w.written() else ""))
+}
+
+positional fn accept(key: [u8], to: &[u8; 28]) {
+  let both = stack(Texts.Writer(to = stack([u8; 120])))
+  both.write(key)
+  both.write(guid)
+  let digest = stack([u8; Sha1.digest_bytes])
+  Sha1.hash(data = both.shortened(), out = digest)
+  let _ = Base64.encode(bytes = digest, to = &to, form = .plain)
+}
+
+/// The value of the field [name] in the head of a request, without the blanks around it, or nothing.
+export positional fn field(head: [u8], name: [u8]) -> [u8] {
+  var rest = head
+  while length(rest) > 0 bound request_most + 1 else { return "" } {
+    let end = Texts.find(text = rest, part = "\r\n") else length(rest)
+    let line = rest[0..end] else ""
+    rest = rest[end + 2..] else ""
+    let colon = Texts.find(text = line, part = ":") else { continue }
+    if not Texts.is_same_word(a = line[0..colon], b = name) { continue }
+    var value = line[colon + 1..]
+    while length(value) > 0 and value[0] == ' ' bound 100 else { return "" } { value = value[1..] }
+    while length(value) > 0 and value[length(value) - 1] == ' ' bound 100 else { return "" } {
+      value = value[0..length(value) - 1]
+    }
+    return value
+  }
+  return ""
+}
+
+/// What a frame is.
+export enum Kind { more bytes text close ping pong }
+
+/// Whether a frame is there, is not whole yet, or breaks the rules.
+export enum Reading { waits read wrong }
+
+/// The front of a frame: [size] bytes of it, then [count] of what it carries.
+export struct Front {
+  reading: Reading = .waits
+  kind: Kind = .more
+  ends: bool = false
+  size: u32 in 0..=14 = 0
+  count: u64 = 0
+}
+
+/// Reads the front of the frame at the start of [bytes], which a page sent.
+export positional fn read(bytes: [u8]) -> Front {
+  let wrong = Front(reading = .wrong)
+  let first = bytes[0] else { return Front() }
+  let second = bytes[1] else { return Front() }
+  let ends = first & 0x80 != 0
+  // Nothing was agreed on that these bits could mean, and a page masks what it sends.
+  if first & 0x70 != 0 or second & 0x80 == 0 { return wrong }
+  let is_control = first & 8 != 0
+  let kind: Kind = match first & 15 {
+    0 { .more }
+    1 { .text }
+    2 { .bytes }
+    8 { .close }
+    9 { .ping }
+    10 { .pong }
+    else { return wrong }
+  }
+  let short = second & 127
+  if is_control and (not ends or short > 125) { return wrong }
+  if short < 126 { return Front(reading = .read, kind = kind, ends = ends, size = 6, count = short) }
+  let more: u32 = if short == 126 then 2 else 8
+  if length(bytes) < 2 + more { return Front() }
+  var count: u64 = 0
+  for i in 0..more { count = (count << 8) | bytes[2 + i] else { return wrong } }
+  if (more == 2 and count < 126) or (more == 8 and (count < 65536 or count >> 63 != 0)) { return wrong }
+  return Front(reading = .read, kind = kind, ends = ends, size = min(6 + more, 14), count = count)
+}
+
+/// Takes the mask, the last four bytes of [front], off [bytes].
+export positional fn unmask(front: [u8], bytes: &[u8]) {
+  let at = length(front) - 4 else { return }
+  for i in 0..length(bytes) { bytes[i] = bytes[i] ^ front[at + (i & 3)] else { return } }
+}
+
+/// Writes the front of a whole frame with [count] bytes, for a page, to [to]. Returns its size.
+export positional fn write(kind: Kind, count: u64, to: &[u8; 10]) -> u32 in 2..=10 {
+  to[0] = match kind { more { 0x80 } text { 0x81 } bytes { 0x82 } close { 0x88 } ping { 0x89 } pong { 0x8A } }
+  if count < 126 {
+    to[1] = u8(count & 127)
+    return 2
+  }
+  let more: u32 in 2..=8 = if count < 65536 then 2 else 8
+  to[1] = if more == 2 then 126 else 127
+  for i in 0..more { to[2 + i] = u8((count >> (8 * (more - 1 - i))) & 255) }
+  return 2 + more
+}
+
+example {
+  let request: [u8] = "GET /puck HTTP/1.1\r\nHost: x\r\nupgrade: websocket\r\nSec-WebSocket-Key:  dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: chat\r\n\r\nrest"
+  let to = stack([u8; 300])
+  let g = answer(request, "chat", &to)
+  g.what == .answered and g.used == length(request) - 4
+  field(to[0..g.count] else "", "sec-websocket-accept") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+  answer(request, "other", &to).what == .refused
+  answer(request[0..40], "chat", &to).what == .waits
+  // A frame of 126 bytes, one with a length that is too long for it, and one without a mask.
+  read([0x82, 0xFE, 0, 126, 1, 2, 3, 4]) == Front(reading = .read, kind = .bytes, ends = true, size = 8, count = 126)
+  read([0x82, 0xFE, 0, 125]).reading == .wrong and read([0x82, 5]).reading == .wrong and read([0x82]).reading == .waits
+  read([0x09, 0x80]).reading == .wrong
+  let front = stack([u8; 10])
+  write(.bytes, 65535, &front) == 4 and front[1] == 126 and front[2] == 0xFF
+  write(.bytes, 65536, &front) == 10 and front[7] == 1
+}

@@ -1,0 +1,77 @@
+/// What a program of a circle and its host say to each other, and how long all of it can be. Each message goes over a
+/// [NoiseLinks.Link], with its length in two bytes in front. The first byte says what it is, and the rest is laid out
+/// as [MlsWires] does it. `spec/voice.md` has the whole contract.
+module CircleWire
+
+/// The version of all this. A host refuses another one.
+export const version: u16 = 1
+/// What both sides say before they shake hands, so that nobody can take one protocol for another.
+export const about: [u8] = "puck.voice.v1"
+
+/// What a program says.
+export enum Ask: u8 {
+  /// name[16], row package, proof[32]: a stranger with an invitation, or a member who lost its keys
+  enter = 1
+  invite = 2               /// name[16], u64 ends: an invitation is out
+  uninvite = 3             /// name[16]
+  begin = 4                /// group[16], row keys: a new group
+  post = 5                 /// u32 number, group[16], u8 changes, row keys if it does, row message
+  fetch = 6                /// group[16], u64 after: what came behind an entry
+  hand = 7                 /// key[65], row bytes: something for one device
+  took = 8                 /// u64 number: the mail up to this one is done with
+  leave = 9                /// row package: a package that others can take to begin a group with this device
+  want = 10                /// key[65]: a package of a device
+  talk = 11                /// group[16], u16 room
+  hush = 12                /// nothing: in no room any more
+  media = 13               /// a frame for the room: the way for who has no datagrams
+  store = 14               /// name[16], u64 at, u64 total, row bytes: a part of a file, which is encrypted
+  load = 15                /// name[16], u64 at, u32 count
+  ping = 16                /// u64 of the sender's own
+}
+
+/// What a host says.
+export enum Tell: u8 {
+  here = 1                 /// u16 version, u8 is known, u64 seconds, u32 id, key[16] up, key[16] down
+  entry = 2                /// group[16], u64 number, u64 seconds, row message
+  posted = 3               /// u32 number, u8 verdict, u64 entry, u64 seconds
+  fetched = 4              /// group[16], u64 last sent, u64 last there
+  stranger = 5             /// key[65], name[16], row package, proof[32]: somebody wants to come in
+  entered = 6              /// nothing: a stranger is one of the circle from now on
+  mail = 7                 /// u64 number, row bytes
+  package = 8              /// key[65], row package, empty if there is none
+  present = 9              /// group[16], row of {device[16], u16 room}: who is there, and in which room, or 0xFFFF
+  media = 10               /// a frame from the room
+  stored = 11              /// name[16], u64 next, or the highest number if it was refused
+  part = 12                /// name[16], u64 at, u64 total, row bytes
+  pong = 13                /// u64 as it came
+  refused = 14             /// u8 [Verdict]
+}
+
+/// What a host makes of a request.
+export enum Verdict: u8 {
+  done = 0
+  late = 1                 /// Somebody else changed the group first, or the message is for an epoch that is over.
+  stranger = 2             /// Not for who asks.
+  full = 3
+  broken = 4
+  often = 5                /// Too much in too short a time.
+}
+
+/// The most of everything. A host for friends is small, and what it does for one cannot fill it up for the others.
+export const devices_most: u32 = 64
+export const groups_most: u32 = 64
+export const sessions_most: u32 = 32
+export const invitations_most: u32 = 16
+/// The most bytes of what a program and a host say at once, and of one entry of a group in it.
+export const saying_most: u32 = 60000
+export const entry_most: u32 = 57344
+/// A room that is none.
+export const nowhere: u16 = 0xFFFF
+/// The most bytes of a frame of sound or pictures, so that a datagram with it fits through any way.
+export const frame_most: u32 = 1100
+/// The front of a datagram: who it is from or for, a count, and behind the frame the 16 bytes that prove it.
+export const datagram_front: u32 = 12
+export const datagram_most: u32 = datagram_front + 1 + frame_most + 16
+/// The most bytes of a part of a file, of a whole one, and of all that a host keeps.
+export const part_most: u32 = 32768
+export const file_most: u64 = 64 << 20

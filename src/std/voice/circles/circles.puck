@@ -1,0 +1,1518 @@
+/// A device in a circle of friends: it holds the keys, lets people in, and turns what comes from the host into people,
+/// rooms and words. Every device of everybody comes to the same, since all of them take the same entries in the same
+/// order. What the host gets is encrypted before it leaves here (`spec/voice.md`).
+///
+/// Like [Relays] this moves no bytes itself: [feed] takes what came over the connection, and [waiting] is what has to
+/// go.
+module Circles
+import CircleWire
+import Hkdf
+import Hpke
+import Invitations
+import MlsGroups
+import MlsTrees
+import MlsWires
+import NoiseLinks
+import SFrames
+import Sha256
+import Surroundings
+import Texts
+
+/// How many groups a device is in at most: the circle, and one for each conversation of two.
+export const groups_most: u32 = 8
+export const people_most: u32 = 64
+export const rooms_most: u32 = 32
+export const invitations_most: u32 = 16
+export const lines_most: u32 = 32768
+export const name_most: u32 = 32
+/// The most bytes that somebody can say at once.
+export const text_most: u32 = 8000
+const words_most: u32 = 8 << 20
+const out_most: u32 = 262144
+const outbox_most: u32 = 32
+const packages_most: u32 = 4
+const doors_most: u32 = 4
+
+/// A name of a person or a room.
+export struct Name { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
+export positional fn text_of(n: Name) -> [u8] { return n.bytes[0..n.count] }
+
+/// A device as others know it. Its place is the one in the group of the circle.
+export struct Person {
+  is_there: bool = false
+  who: [u8; 16]                      /// The same for all devices of somebody.
+  device: [u8; 16]                   /// The name that the host has for it.
+  key: [u8; 65]
+  name: Name
+  hue: u8 = 0
+  is_on: bool = false                /// Whether the host has it, and in which room it is.
+  group: u32 = 0
+  room: u16 = CircleWire.nowhere
+}
+
+/// A room, in which people talk and write.
+export struct Room {
+  is_there: bool = false
+  group: u32 in 0..groups_most = 0
+  id: u16 = 0
+  name: Name
+  last: u64 = 0                      /// The last entry in it, and the last that was seen here.
+  read: u64 = 0
+  mentions: u32 = 0                  /// How often somebody named the one here since.
+}
+
+export enum LineSort { text joined left named }
+
+/// Something that was said, or that happened, in the order of the circle.
+export struct Line {
+  group: u8 = 0
+  sort: LineSort = .text
+  is_gone: bool = false              /// It was taken back.
+  is_edited: bool = false
+  room: u16 = 0
+  who: [u8; 16]
+  number: u64 = 0
+  seconds: u64 = 0
+  reply: u64 = 0
+  at: u32 = 0                        /// Where its words lie, for [words_of].
+  count: u32 = 0
+  more_at: u32 = 0                   /// Where the row of its files lies.
+  more_count: u32 = 0
+}
+
+export struct Invited {
+  is_there: bool = false
+  secret: [u8; Invitations.secret_bytes]
+  ends: u64 = 0
+  who: [u8; 16]                      /// For another device of this person, or zero for a friend.
+  from: [u8; 16]
+}
+
+/// Where the way to the host stands.
+export enum Way { apart shaking outside waiting inside refused }
+
+export enum Pending { nothing adding taking_out fresh }
+
+export struct Own {
+  is_there: bool = false
+  id: [u8; 16]
+  group: MlsGroups.Group
+  after: u64 = 0                     /// The last entry that was taken in.
+  fetches: bool = false
+}
+
+// Something that was sent and is not confirmed yet. It goes again after a loss of the connection, with new keys.
+export struct Waiting {
+  is_there: bool = false
+  number: u32 = 0
+  group: u32 in 0..groups_most = 0
+  changes: bool = false
+  digest: [u8; 32]
+  count: u32 in 0..=text_most + 1024 = 0
+  bytes: [u8; text_most + 1024]
+}
+
+// Somebody who wants to come in, until it is in or has no right to.
+export struct Door {
+  is_there: bool = false
+  key: [u8; 65]
+  name: [u8; 16]
+  proof: [u8; 32]
+  count: u32 in 0..=MlsGroups.package_most = 0
+  package: [u8; MlsGroups.package_most]
+}
+
+export struct Circle {
+  signer: Hpke.Pair
+  who: [u8; 16]
+  name: Name
+  hue: u8 = 0
+  package: MlsGroups.Package         /// The one that this device can be let in by.
+  secret: [u8; Invitations.secret_bytes]          /// The invitation by which it comes in.
+  has_invitation: bool = false
+  is_founder: bool = false           /// Whether the invitation is the one that a new host has written.
+  way: Way = .apart
+  link: NoiseLinks.Link
+  link_id: u32 = 0
+  up: [u8; 16]
+  down: [u8; 16]
+  taken: u32 in 0..=65537 = 0
+  input: [u8; 65537]
+  first: u32 in 0..=out_most = 0
+  last: u32 in 0..=out_most = 0
+  output: [u8; out_most]
+  groups: [Own; groups_most]
+  next: MlsGroups.Group              /// What a group becomes if a change of this device comes first.
+  pending: Pending = .nothing
+  pending_group: u32 in 0..groups_most = 0
+  pending_digest: [u8; 32]
+  pending_number: u32 = 0
+  newcomers: [[u8; 65]; MlsGroups.adds_most]
+  newcomers_count: u32 in 0..=MlsGroups.adds_most = 0
+  left: [MlsGroups.Package; packages_most]    /// Packages at the host, by which others can begin a conversation of two.
+  doors: [Door; doors_most]
+  wants_out: bool = false                     /// Whether somebody is to be taken out still, and who.
+  out: [u8; 16]
+  wants_direct: bool = false                  /// Whether all packages for a conversation of two are there.
+  wants_fresh: bool = false
+  /// With whom one is being begun, how many answers are missing, and what came.
+  direct: [u8; 16]
+  direct_missing: u32 = 0
+  direct_keys: [[u8; 65]; MlsGroups.adds_most]
+  direct_keys_count: u32 in 0..=MlsGroups.adds_most = 0
+  direct_list: [u8; MlsGroups.adds_most * (MlsGroups.package_most + 8)]
+  direct_count: u32 = 0
+  answer: [u8; 32]                   /// The key for the proof to who comes in.
+  welcome_count: u32 in 0..=49152 = 0
+  welcome: [u8; 49152]
+  people: [Person; people_most]
+  rooms: [Room; rooms_most]
+  invited: [Invited; invitations_most]
+  lines: [Line; lines_most]
+  lines_count: u32 in 0..=lines_most = 0
+  words: [u8; words_most]
+  words_count: u32 in 0..=words_most = 0
+  outbox: [Waiting; outbox_most]
+  number: u32 = 0
+  talk_group: u32 in 0..groups_most = 0
+  talk_room: u16 = CircleWire.nowhere
+  seconds: u64 = 0                   /// The clock of the host, near enough.
+  changes: u32 = 0                   /// Counts what somebody could see.
+  keys_changed: u32 = 0              /// Counts changes of the circle's keys, for the sound.
+  strange: u64 = 0                   /// Entries that could not be opened.
+  room: [u8; 65536]
+  more: [u8; 65536]
+  text: [u8; 65536]
+}
+
+// ---- The one here
+
+/// Makes this device one of a new person, or with [with] another one of the person who has that number.
+export positional fn begin(c: &Circle, name: [u8], hue: u8, with: [u8]) -> bool {
+  if not Hpke.make(&c.signer) or not Surroundings.random(&c.who) { return false }
+  copy(&c.who, with)
+  c.hue = hue
+  put_name(&c.name, name)
+  return true
+}
+
+export positional fn put_name(n: &Name, bytes: [u8]) {
+  // A letter is not cut in two.
+  var count = min(length(bytes), name_most)
+  while count > 0 and count < length(bytes) and (bytes[count]) & 0xC0 == 0x80 bound 8 else { return } {
+    count = count - 1
+  }
+  for i in 0..count { n.bytes[i] = bytes[i] }
+  n.count = u32(count)
+}
+
+positional fn copy(to: &[u8], from: [u8]) {
+  if length(to) == length(from) { for i in 0..length(to) { to[i] = from[i] } }
+}
+
+positional fn hash(bytes: [u8], to: &[u8; 32]) { Sha256.hash(data = bytes, out = to) }
+
+// ---- The way to the host
+
+/// What waits to go to the host.
+export positional fn waiting(c: Circle) -> [u8] { return c.output[c.first..c.last] else "" }
+export positional fn went(c: &Circle, count: u64) {
+  c.first = u32(min(sat(c.first + count), c.last))
+  if c.first == c.last {
+    c.first = 0
+    c.last = 0
+  }
+}
+
+positional fn push(c: &Circle, bytes: [u8]) {
+  if length(bytes) + 2 > out_most - c.last {
+    let count = sat(c.last - c.first)
+    for i in 0..count { c.output[i] = c.output[c.first + i] else { return } }
+    c.first = 0
+    c.last = min(count, out_most)
+  }
+  if length(bytes) + 2 > out_most - c.last or length(bytes) > 65535 {
+    c.way = .apart
+    return
+  }
+  let to = &c.output[c.last..]
+  to[0] = u8((length(bytes) >> 8) & 255) else { return }
+  to[1] = u8(length(bytes) & 255) else { return }
+  for i in 0..length(bytes) { to[2 + i] = bytes[i] else { return } }
+  c.last = u32(min(c.last + length(bytes) + 2, out_most))
+}
+
+positional fn say(c: &Circle, w: MlsWires.Writer) {
+  if w.is_full or c.link.step != 3 { return }
+  let count = NoiseLinks.seal(&c.link, w.to[0..w.at] else "", &c.more) else {
+    c.way = .apart
+    return
+  }
+  push(&c, c.more[0..count] else "")
+}
+
+positional fn ask(c: &Circle, what: CircleWire.Ask) -> MlsWires.Writer {
+  let w = stack(MlsWires.Writer(to = c.room))
+  w.put8(u8(what))
+  return w
+}
+
+/// Begins to talk to the host over a new connection.
+export positional fn call(c: &Circle) -> bool {
+  c.way = .shaking
+  c.taken = 0
+  c.first = 0
+  c.last = 0
+  for i in 0..people_most { c.people[i].is_on = false }
+  for i in 0..groups_most { c.groups[i].fetches = false }
+  // Whether what was on its way got there shows once this device has caught up.
+  for i in 0..outbox_most { c.outbox[i].number = 0 }
+  c.pending_number = 0
+  if not NoiseLinks.begin(&c.link, true, c.signer, CircleWire.about) { return false }
+  let count = NoiseLinks.write(&c.link, "", &c.more) else { return false }
+  push(&c, c.more[0..count] else "")
+  return true
+}
+
+/// Takes [bytes] that came from the host.
+export positional fn feed(c: &Circle, bytes: [u8]) {
+  var rest = bytes
+  while c.way != .apart and c.way != .refused bound 1 << 20 else { return } {
+    var wants: u32 in 0..=65537 = 2
+    if c.taken >= 2 { wants = min(((u32(c.input[0]) << 8) | c.input[1]) + 2, 65537) }
+    if c.taken >= 2 and c.taken >= wants {
+      take(&c, wants)
+      c.taken = 0
+      continue
+    }
+    let some = min(length(rest), sat(wants - c.taken))
+    if some == 0 { return }
+    for i in 0..some { c.input[c.taken + i] = rest[i] else { return } }
+    c.taken = u32(min(c.taken + some, 65537))
+    rest = rest[some..]
+  }
+}
+
+positional fn take(c: &Circle, size: u32 in 0..=65537) {
+  let message = c.input[2..size] else { return }
+  if c.link.step < 3 {
+    let got = NoiseLinks.read(&c.link, message, &c.room) else {
+      c.way = .refused
+      return
+    }
+    let w = stack(MlsWires.Writer(to = stack([u8; 2])))
+    w.put16(CircleWire.version)
+    let count = NoiseLinks.write(&c.link, w.written(), &c.more) else {
+      c.way = .refused
+      return
+    }
+    push(&c, c.more[0..count] else "")
+    return
+  }
+  let some = NoiseLinks.open(&c.link, message, &c.text) else {
+    c.way = .apart
+    return
+  }
+  let q = stack(MlsWires.Reader(rest = c.text[0..some] else ""))
+  let what = CircleWire.Tell(q.take8()) else { return }
+  match what {
+    here { here(&c, &q) }
+    entry {
+      let id = q.take(16)
+      let number = q.take64()
+      let seconds = q.take64()
+      let entry = q.take_row()
+      if q.is_bad { return }
+      take_entry(&c, id, number, seconds, entry)
+    }
+    posted { posted(&c, &q) }
+    fetched {
+      let g = own_group(c, q.take(16)) else { return }
+      let sent = q.take64()
+      let last = q.take64()
+      let own = &c.groups[g]
+      own.fetches = false
+      if q.is_bad { return }
+      if own.after < last and sent > 0 and own.after >= sent {
+        fetch(&c, g)
+      } else if own.after < last and own.after < sent {
+        // What could not be opened is behind us, or else this would never end.
+        own.after = sent
+        fetch(&c, g)
+      } else {
+        if c.pending_number == 0 and c.pending_group == g { c.pending = .nothing }
+        go_on(&c)
+      }
+    }
+    stranger { meet_stranger(&c, &q) }
+    entered {
+      c.way = .inside
+      if c.groups[0].is_there { catch_up(&c) } else if c.has_invitation and c.is_founder { found(&c) }
+      see(&c)
+    }
+    mail {
+      let number = q.take64()
+      let bytes = q.take_row()
+      if q.is_bad { return }
+      take_mail(&c, bytes)
+      let w = stack(ask(&c, .took))
+      w.put64(number)
+      say(&c, w)
+    }
+    package { begin_direct_with(&c, &q) }
+    present { present(&c, &q) }
+    refused {
+      let why = CircleWire.Verdict(q.take8()) else { return }
+      if why == .stranger and c.way == .waiting { c.way = .refused }
+      see(&c)
+    }
+    media, stored, part, pong { }
+  }
+}
+
+positional fn see(c: &Circle) { wrap(c.changes += 1) }
+
+positional fn here(c: &Circle, q: &MlsWires.Reader) {
+  let theirs = q.take16()
+  let is_known = q.take8() == 1
+  c.seconds = q.take64()
+  c.link_id = q.take32()
+  copy(&c.up, q.take(16))
+  copy(&c.down, q.take(16))
+  if q.is_bad or theirs != CircleWire.version {
+    c.way = .refused
+    return
+  }
+  see(&c)
+  if is_known {
+    c.way = .inside
+    if c.groups[0].is_there { catch_up(&c) } else { enter(&c) }
+    return
+  }
+  c.way = .outside
+  if c.has_invitation { enter(&c) } else { c.way = .refused }
+}
+
+// The clock of the machine, or that of the host if it has none.
+positional fn clock(c: Circle) -> u64 {
+  let own = Surroundings.seconds()
+  return if own == 0 then c.seconds else own
+}
+
+// Asks to be let in: with the invitation, or as who was here before and has lost the keys of the group.
+positional fn enter(c: &Circle) {
+  let now = clock(c)
+  let name = text_of(c.name)
+  if not MlsGroups.make_package(&c.package, c.signer, c.who, sat(now - 86400), sat(now + 60 * 86400)) { return }
+  let tag = stack([u8; 16])
+  let proof = stack([u8; 32])
+  let package = c.package.bytes[0..c.package.count]
+  if c.has_invitation {
+    let key = stack([u8; 32])
+    if not Invitations.name_of(c.secret, &tag) or not Invitations.key_of(c.secret, false, &key) { return }
+    if not Surroundings.hmac(key, package, &proof) { return }
+  }
+  let w = stack(ask(&c, .enter))
+  w.put(tag)
+  w.put_row(package)
+  w.put(proof)
+  say(&c, w)
+  if c.way != .inside { c.way = .waiting }
+}
+
+positional fn catch_up(c: &Circle) {
+  for g in 0..groups_most { if c.groups[g].is_there { fetch(&c, g) } }
+  if c.talk_room != CircleWire.nowhere { tell_talk(&c) }
+}
+
+positional fn fetch(c: &Circle, g: u32 in 0..groups_most) {
+  if c.groups[g].fetches or c.way != .inside { return }
+  c.groups[g].fetches = true
+  let w = stack(ask(&c, .fetch))
+  w.put(c.groups[g].id)
+  w.put64(c.groups[g].after)
+  say(&c, w)
+}
+
+positional fn own_group(c: Circle, id: [u8]) -> u32 in 0..groups_most? {
+  for i in 0..groups_most { if c.groups[i].is_there and c.groups[i].id[0..16] == id { return i } }
+  return none
+}
+
+positional fn free_group(c: Circle) -> u32 in 0..groups_most? {
+  // The first place is that of the circle.
+  for i in 1..groups_most { if not c.groups[i].is_there { return i } }
+  return none
+}
+
+// ---- The first one
+
+positional fn begin_group(c: &Circle, g: u32 in 0..groups_most) -> bool {
+  let own = &c.groups[g]
+  if not Surroundings.random(&own.id) { return false }
+  if not MlsGroups.begin(g = &own.group, id = own.id, own = c.signer, name = c.who) { return false }
+  own.is_there = true
+  own.after = 0
+  own.fetches = false
+  let w = stack(ask(&c, .begin))
+  w.put(own.id)
+  w.put_row(c.signer.public)
+  say(&c, w)
+  return true
+}
+
+// Who comes to a new host first makes the circle and its first rooms.
+positional fn found(c: &Circle) {
+  if not begin_group(&c, 0) { return }
+  add_person(&c, 0, c.signer.public, 0, 0)
+  c.has_invitation = false
+  tell_self(&c)
+  make_room(&c, 0, "Fireside")
+  make_room(&c, 0, "Den")
+  leave_packages(&c)
+}
+
+// ---- What is said
+
+/// What an entry says once it is open. The numbers of a line are those of its entry.
+export enum Say: u8 {
+  self = 1                 // who[16], u8 hue, row name
+  text = 2                 // u16 room, u64 reply, row words, row files
+  room = 3                 // u16 id, row name, empty if it goes
+  unsay = 4                // u64 entry
+  edit = 5                 // u64 entry, row words
+  invitation = 6           // secret[12], u64 ends, who[16]
+  uninvite = 7             // secret[12]
+  all = 8                  // everything that somebody new has to know: rows of the above
+  read = 9                 // u16 room, u64 entry: for the other devices of the one who read
+}
+
+positional fn send(c: &Circle, g: u32 in 0..groups_most, bytes: [u8]) {
+  if not c.groups[g].is_there or length(bytes) > text_most + 1024 { return }
+  for i in 0..outbox_most {
+    let one = &c.outbox[i]
+    if one.is_there { continue }
+    one.is_there = true
+    one.group = g
+    one.number = 0
+    one.changes = false
+    for k in 0..length(bytes) { one.bytes[k] = bytes[k] }
+    one.count = u32(length(bytes))
+    if c.way == .inside and not c.groups[g].fetches and c.pending == .nothing { post(&c, i) }
+    return
+  }
+}
+
+// How many bytes hide how long something is: the next step of 64, of 256 above that and of 1024 above 4096.
+positional fn padding_for(count: u64) -> u32 {
+  let step: u64 = if count < 1024 then 64 else if count < 4096 then 256 else 1024
+  let rest = (count + 32) % step
+  return u32((step - rest) & 1008)
+}
+
+positional fn post(c: &Circle, i: u32 in 0..outbox_most) {
+  let one = &c.outbox[i]
+  let own = &c.groups[one.group]
+  let bytes = one.bytes[0..one.count]
+  let count = MlsGroups.say(
+    g = &own.group,
+    more = "",
+    bytes = bytes,
+    padding = padding_for(one.count),
+    to = &c.text,
+  ) else { return }
+  let message: [u8] = c.text[0..count] else { return }
+  hash(message, &one.digest)
+  c.number = max(sat(c.number + 1), 1)
+  one.number = c.number
+  let w = stack(ask(&c, .post))
+  w.put32(one.number)
+  w.put(own.id)
+  w.put8(0)
+  w.put_row(message)
+  say(&c, w)
+}
+
+// Goes on with what is wanted and could not be done before, one change of a group at a time, and then with what is said.
+positional fn go_on(c: &Circle) {
+  if c.way != .inside or c.pending != .nothing or c.groups[0].fetches { return }
+  if c.wants_out { take_them_out(&c) }
+  for i in 0..doors_most { if c.pending == .nothing and c.doors[i].is_there { let_in(&c, i) } }
+  if c.pending == .nothing and c.wants_direct { finish_direct(&c) }
+  if c.pending == .nothing and c.wants_fresh {
+    c.wants_fresh = false
+    change(&c, 0, .fresh, MlsGroups.Wish())
+  }
+  if c.pending != .nothing { return }
+  for i in 0..outbox_most {
+    if c.outbox[i].is_there and c.outbox[i].number == 0 and not c.groups[c.outbox[i].group].fetches { post(&c, i) }
+  }
+}
+
+positional fn posted(c: &Circle, q: &MlsWires.Reader) {
+  let number = q.take32()
+  let verdict = CircleWire.Verdict(q.take8()) else { return }
+  let entry = q.take64()
+  let seconds = q.take64()
+  if q.is_bad { return }
+  if c.pending != .nothing and number == c.pending_number {
+    let g = c.pending_group
+    let own = &c.groups[g]
+    if verdict == .done and entry == sat(own.after + 1) {
+      finish_change(&c, entry)
+    } else {
+      // Somebody was faster. What they did comes first, and then this one is asked again if it is still needed.
+      c.pending = .nothing
+      fetch(&c, g)
+    }
+    go_on(&c)
+    return
+  }
+  for i in 0..outbox_most {
+    let one = &c.outbox[i]
+    if not one.is_there or one.number != number { continue }
+    let own = &c.groups[one.group]
+    if verdict == .late {
+      one.number = 0
+      fetch(&c, one.group)
+      return
+    }
+    if verdict != .done {
+      one.is_there = false
+      return
+    }
+    if entry == sat(own.after + 1) {
+      one.is_there = false
+      own.after = entry
+      take_said(&c, one.group, entry, seconds, c.who, c.signer.public, one.bytes[0..one.count])
+    } else if entry <= own.after {
+      one.is_there = false
+    } else {
+      // What came before it comes first, and then it comes back by its digest.
+      fetch(&c, one.group)
+    }
+    return
+  }
+}
+
+positional fn take_entry(c: &Circle, id: [u8], number: u64, seconds: u64, message: [u8]) {
+  let g = own_group(c, id) else { return }
+  let own = &c.groups[g]
+  c.seconds = max(c.seconds, seconds)
+  if number <= own.after { return }
+  if number != sat(own.after + 1) {
+    fetch(&c, g)
+    return
+  }
+  own.after = number
+  // What this device sent itself comes back after a loss of the connection.
+  let digest = stack([u8; 32])
+  hash(message, &digest)
+  if c.pending != .nothing and c.pending_group == g and digest == c.pending_digest {
+    own.after = number - 1
+    finish_change(&c, number)
+    go_on(&c)
+    return
+  }
+  for i in 0..outbox_most {
+    let one = &c.outbox[i]
+    if one.is_there and one.group == g and one.digest == digest {
+      one.is_there = false
+      take_said(&c, g, number, seconds, c.who, c.signer.public, one.bytes[0..one.count])
+      return
+    }
+  }
+  let came = stack(MlsGroups.Opened)
+  let before = stack([[u8; 65]; people_most])
+  let had = members(own.group, &before)
+  let is_open = MlsGroups.open(
+    g = &own.group,
+    next = &c.next,
+    message = message,
+    seconds = 0,
+    room = &c.room,
+    to = &came,
+  )
+  if not is_open {
+    c.strange = sat(c.strange + 1)
+    see(&c)
+    return
+  }
+  match came.came {
+    said {
+      let key = stack([u8; 65])
+      let who = MlsGroups.member(own.group, came.place, &key)
+      if length(who) != 16 { return }
+      let from = stack([u8; 16])
+      copy(&from, who)
+      let bytes = stack([u8; text_most + 1024])
+      if came.count > length(bytes) { return }
+      for i in 0..came.count { bytes[i] = c.room[i] else { return } }
+      take_said(&c, g, number, seconds, from, key, bytes[0..came.count] else "")
+    }
+    changed { regroup(&c, g, came.place, before, had, number, seconds) }
+    removed {
+      own.is_there = false
+      if g == 0 {
+        for i in 0..groups_most { c.groups[i].is_there = false }
+        c.way = .refused
+      }
+      see(&c)
+    }
+    asked, nothing { }
+  }
+}
+
+// ---- What an entry does
+
+positional fn person_of(c: Circle, key: [u8; 65]) -> u32 in 0..people_most? {
+  for i in 0..people_most { if c.people[i].is_there and c.people[i].key == key { return i } }
+  return none
+}
+
+positional fn take_said(
+  c: &Circle,
+  g: u32 in 0..groups_most,
+  number: u64,
+  seconds: u64,
+  who: [u8; 16],
+  key: [u8; 65],
+  bytes: [u8],
+) {
+  let q = stack(MlsWires.Reader(rest = bytes))
+  see(&c)
+  do_say(&c, g, number, seconds, who, key, &q)
+}
+
+positional fn do_say(
+  c: &Circle,
+  g: u32 in 0..groups_most,
+  number: u64,
+  seconds: u64,
+  who: [u8; 16],
+  key: [u8; 65],
+  q: &MlsWires.Reader,
+) {
+  let what = Say(q.take8()) else { return }
+  match what {
+    self {
+      let person = q.take(16)
+      let hue = q.take8()
+      let name = q.take_row()
+      // Nobody can speak for another one.
+      if q.is_bad or person != who[0..16] { return }
+      take_self(&c, who, key, hue, name)
+    }
+    text {
+      let room = q.take16()
+      let reply = q.take64()
+      let words = q.take_row()
+      let files = q.take_row()
+      if q.is_bad { return }
+      add_line(&c, g, .text, room, who, number, seconds, reply, words, files)
+    }
+    room {
+      let id = q.take16()
+      let name = q.take_row()
+      if q.is_bad or g != 0 or id == CircleWire.nowhere { return }
+      take_room(&c, g, id, name)
+      add_line(&c, g, .named, id, who, number, seconds, 0, name, "")
+    }
+    unsay, edit {
+      let entry = q.take64()
+      let words = if what == .edit then q.take_row() else ""
+      let i = line_of(c, g, entry) else { return }
+      let line = &c.lines[i]
+      if q.is_bad or line.who != who or line.sort != .text { return }
+      if what == .unsay {
+        line.is_gone = true
+        for k in 0..line.count { c.words[line.at + k] = 0 else { break } }
+        line.count = 0
+        line.more_count = 0
+      } else {
+        line.at = add_words(&c, words)
+        line.count = u32(min(length(words), text_most))
+        line.is_edited = true
+      }
+    }
+    invitation {
+      let secret = q.take(Invitations.secret_bytes)
+      let ends = q.take64()
+      let whose = q.take(16)
+      if q.is_bad or g != 0 { return }
+      // Only somebody itself can have another device let in as its own.
+      let is_free = all(for b in whose { b == 0 })
+      if not is_free and whose != who[0..16] { return }
+      take_invitation(&c, secret, ends, whose, who)
+    }
+    uninvite {
+      let secret = q.take(Invitations.secret_bytes)
+      for i in 0..invitations_most {
+        if c.invited[i].secret[0..Invitations.secret_bytes] == secret { c.invited[i].is_there = false }
+      }
+    }
+    all { take_all(&c, &q) }
+    read {
+      let room = q.take16()
+      let entry = q.take64()
+      if q.is_bad or who != c.who { return }
+      mark_read(&c, g, room, entry)
+    }
+  }
+}
+
+// What somebody new has to know, from who let it in: names of devices, rooms, and invitations for friends.
+positional fn take_all(c: &Circle, q: &MlsWires.Reader) {
+  let list = stack(MlsWires.Reader(rest = q.take_row()))
+  while length(list.rest) > 0 and not list.is_bad bound 256 else { return } {
+    let device = list.take(16)
+    let hue = list.take8()
+    let name = list.take_row()
+    for i in 0..people_most {
+      let one = &c.people[i]
+      // What somebody says of itself counts more.
+      if not one.is_there or one.device[0..16] != device or one.name.count != 0 { continue }
+      one.hue = hue
+      put_name(&one.name, name)
+    }
+  }
+  let rooms = stack(MlsWires.Reader(rest = q.take_row()))
+  while length(rooms.rest) > 0 and not rooms.is_bad bound 256 else { return } {
+    let id = rooms.take16()
+    let name = rooms.take_row()
+    if length(name) > 0 and not rooms.is_bad and not has_room(c, id) { take_room(&c, 0, id, name) }
+  }
+  let open = stack(MlsWires.Reader(rest = q.take_row()))
+  while length(open.rest) > 0 and not open.is_bad bound 256 else { return } {
+    let secret = open.take(Invitations.secret_bytes)
+    let ends = open.take64()
+    let from = stack([u8; 16])
+    copy(&from, open.take(16))
+    let is_there = any(for i in 0..invitations_most {
+      c.invited[i].is_there and c.invited[i].secret[0..Invitations.secret_bytes] == secret
+    })
+    if not open.is_bad and not is_there { take_invitation(&c, secret, ends, nobody, from) }
+  }
+}
+
+positional fn has_room(c: Circle, id: u16) -> bool {
+  return any(for i in 0..rooms_most { c.rooms[i].is_there and c.rooms[i].group == 0 and c.rooms[i].id == id })
+}
+
+positional fn take_self(c: &Circle, who: [u8; 16], key: [u8; 65], hue: u8, name: [u8]) {
+  if let i = person_of(c, key) {
+    c.people[i].hue = hue
+    c.people[i].who = who
+    put_name(&c.people[i].name, name)
+  }
+}
+
+positional fn take_room(c: &Circle, g: u32 in 0..groups_most, id: u16, name: [u8]) {
+  var place: u32 = rooms_most
+  for i in 0..rooms_most {
+    if c.rooms[i].is_there and c.rooms[i].group == g and c.rooms[i].id == id { place = i }
+  }
+  if place == rooms_most { for i in 0..rooms_most { if not c.rooms[i].is_there and place == rooms_most { place = i } } }
+  let one = &c.rooms[place] else { return }
+  if length(name) == 0 {
+    one.is_there = false
+    return
+  }
+  if not one.is_there { one = Room(is_there = true, group = g, id = id) }
+  put_name(&one.name, name)
+}
+
+positional fn take_invitation(c: &Circle, secret: [u8], ends: u64, whose: [u8], from: [u8; 16]) {
+  var place: u32 in 0..invitations_most = 0
+  var soonest: u64 = greatest(u64)
+  for i in 0..invitations_most {
+    let age: u64 = if c.invited[i].is_there then c.invited[i].ends else 0
+    if age < soonest {
+      soonest = age
+      place = i
+    }
+  }
+  let one = &c.invited[place]
+  one.is_there = true
+  one.ends = ends
+  one.from = from
+  copy(&one.secret, secret)
+  copy(&one.who, whose)
+}
+
+// Keeps words, and forgets the oldest half of all if there is no more room.
+positional fn add_words(c: &Circle, words: [u8]) -> u32 {
+  if length(words) > text_most + 1024 { return 0 }
+  if length(words) > words_most - c.words_count { drop_old(&c) }
+  let at = c.words_count
+  let to = &c.words[at..]
+  if length(words) > length(to) { return 0 }
+  for i in 0..length(words) { to[i] = words[i] }
+  c.words_count = u32(min(at + length(words), words_most))
+  return at
+}
+
+positional fn drop_old(c: &Circle) {
+  let half = c.lines_count / 2
+  let from = if half < c.lines_count then c.lines[half].at else c.words_count
+  var count: u32 in 0..=lines_most = 0
+  for i in half..c.lines_count {
+    let line = &c.lines[count & (lines_most - 1)]
+    line = c.lines[i]
+    line.at = sat(line.at - from)
+    line.more_at = sat(line.more_at - from)
+    count = min(count + 1, lines_most)
+  }
+  c.lines_count = count
+  let rest = sat(c.words_count - from)
+  for i in 0..rest { c.words[i] = c.words[from + i] else { break } }
+  c.words_count = min(rest, words_most)
+}
+
+positional fn add_line(
+  c: &Circle,
+  g: u32 in 0..groups_most,
+  sort: LineSort,
+  room: u16,
+  who: [u8; 16],
+  number: u64,
+  seconds: u64,
+  reply: u64,
+  words: [u8],
+  files: [u8],
+) {
+  if c.lines_count == lines_most { drop_old(&c) }
+  let at = add_words(&c, words)
+  let more_at = add_words(&c, files)
+  let place = c.lines_count
+  if place >= lines_most { return }
+  let line = &c.lines[place]
+  c.lines[place] = Line(
+    group = u8(g),
+    sort = sort,
+    room = room,
+    number = number,
+    seconds = seconds,
+    reply = reply,
+    at = at,
+    count = u32(min(length(words), text_most + 1024)),
+    more_at = more_at,
+    more_count = u32(min(length(files), text_most + 1024)),
+  )
+  line.who = who
+  c.lines_count = place + 1
+  if sort != .text { return }
+  for i in 0..rooms_most {
+    let r = &c.rooms[i]
+    if not r.is_there or r.group != g or r.id != room { continue }
+    r.last = number
+    if who == c.who { r.read = number } else if names(c, words) { r.mentions = sat(r.mentions + 1) }
+  }
+}
+
+/// Whether [words] name the one here, by an `@` and the name.
+export positional fn names(c: Circle, words: [u8]) -> bool {
+  let own = text_of(c.name)
+  if length(own) == 0 or length(words) <= length(own) { return false }
+  for i in 0..length(words) - length(own) {
+    if words[i] == '@' and Texts.is_same_word(a = words[i + 1..i + 1 + length(own)], b = own) { return true }
+  }
+  return false
+}
+
+/// The line of the entry [number] in the group [g].
+export positional fn line_of(c: Circle, g: u32, number: u64) -> u32 in 0..lines_most? {
+  for k in 0..c.lines_count {
+    let i = c.lines_count - 1 - k
+    if c.lines[i].group == g and c.lines[i].number == number { return i }
+  }
+  return none
+}
+
+/// The words of [line].
+export positional fn words_of(c: Circle, line: Line) -> [u8] {
+  return (c.words[line.at..] else "")[0..line.count] else ""
+}
+
+// ---- Who comes and goes
+
+positional fn members(g: MlsGroups.Group, to: &[[u8; 65]; people_most]) -> u64 {
+  var all: u64 = 0
+  let key = stack([u8; 65])
+  for i in 0..people_most {
+    if length(MlsGroups.member(g, i, &key)) == 0 { continue }
+    to[i] = key
+    all = all | (1u64 << i)
+  }
+  return all
+}
+
+// The members of the circle are the people. Those who stay keep their names.
+positional fn regroup(
+  c: &Circle,
+  g: u32 in 0..groups_most,
+  by: u32,
+  before: [[u8; 65]; people_most],
+  had: u64,
+  number: u64,
+  seconds: u64,
+) {
+  wrap(c.keys_changed += 1)
+  see(&c)
+  if g != 0 { return }
+  var has_new = false
+  let now = stack([[u8; 65]; people_most])
+  let has = members(c.groups[g].group, &now)
+  for i in 0..people_most {
+    let one = &c.people[i]
+    let was_there = (had >> i) & 1 == 1
+    let is_there = (has >> i) & 1 == 1
+    if was_there and is_there and before[i] == now[i] { continue }
+    if was_there {
+      add_line(&c, 0, .left, 0, one.who, number, seconds, 0, text_of(one.name), "")
+      one = Person()
+    }
+    if is_there {
+      add_person(&c, i, now[i], number, seconds)
+      has_new = true
+    }
+  }
+  if has_new and by != c.groups[0].group.own { tell_self(&c) }
+  // Who is in does not wait at the door any more.
+  for i in 0..doors_most { if person_of(c, c.doors[i].key) != none { c.doors[i].is_there = false } }
+}
+
+positional fn add_person(c: &Circle, i: u32 in 0..people_most, key: [u8; 65], number: u64, seconds: u64) {
+  let one = &c.people[i]
+  let digest = stack([u8; 32])
+  one = Person(is_there = true)
+  one.key = key
+  hash(key, &digest)
+  for k in 0..16 { one.device[k] = digest[k] }
+  let signer = stack([u8; 65])
+  copy(&one.who, MlsGroups.member(c.groups[0].group, i, &signer))
+  if number > 0 { add_line(&c, 0, .joined, 0, one.who, number, seconds, 0, "", "") }
+}
+
+// Who is at the door is let in by whoever of the circle is there first. The proof shows that it has an invitation, which
+// the host does not know.
+positional fn meet_stranger(c: &Circle, q: &MlsWires.Reader) {
+  let key = q.take(65)
+  let name = q.take(16)
+  let package = q.take_row()
+  let proof = q.take(32)
+  if q.is_bad or length(package) > MlsGroups.package_most { return }
+  var place: u32 in 0..doors_most = 0
+  for i in 0..doors_most { if not c.doors[i].is_there { place = i } }
+  for i in 0..doors_most { if c.doors[i].key[0..65] == key { place = i } }
+  let d = &c.doors[place]
+  d.is_there = true
+  copy(&d.key, key)
+  copy(&d.name, name)
+  copy(&d.proof, proof)
+  for i in 0..length(package) { d.package[i] = package[i] }
+  d.count = u32(length(package))
+  go_on(&c)
+}
+
+positional fn let_in(c: &Circle, i: u32 in 0..doors_most) {
+  let d = &c.doors[i]
+  let signer = stack([u8; 65])
+  let package = d.package[0..d.count]
+  d.is_there = false
+  if not c.groups[0].is_there { return }
+  let who = MlsGroups.read_name(package, &signer, clock(c)) else { return }
+  if signer != d.key or length(who) != 16 { return }
+  var removes: u64 = 0
+  let own = stack([u8; 32])
+  let tag = stack([u8; 16])
+  var is_right = false
+  let is_invited = any(for b in d.name { b != 0 })
+  if let there = person_of(c, d.key) {
+    // Another one has let it in already, if it came by an invitation. Else it is one of the circle who has lost its keys,
+    // and the link has proven to the host that it is the same.
+    if is_invited or d.key == c.signer.public or c.people[there].who[0..16] != who { return }
+    removes = 1u64 << there
+    is_right = true
+  } else {
+    let mine = stack([u8; 32])
+    for k in 0..invitations_most {
+      if not c.invited[k].is_there or c.invited[k].ends < clock(c) { continue }
+      if not Invitations.name_of(c.invited[k].secret, &tag) or tag != d.name { continue }
+      if not Invitations.key_of(c.invited[k].secret, false, &own) or not Surroundings.hmac(own, package, &mine) {
+        return
+      }
+      is_right = Hkdf.is_same(mine, d.proof) and may_be(c, c.invited[k], who)
+      let _ = Invitations.key_of(c.invited[k].secret, true, &c.answer)
+    }
+  }
+  if not is_right { return }
+  c.newcomers[0] = d.key
+  c.newcomers_count = 1
+  let list = stack(MlsWires.Writer(to = stack([u8; MlsGroups.package_most + 8])))
+  list.put_row(package)
+  // It stays at the door until it is in, for somebody else can be faster with another change.
+  d.is_there = true
+  change(&c, 0, .adding, MlsGroups.Wish(adds = list.written(), removes = removes))
+}
+
+// Whether somebody who comes by [i] can say that it is [who]: another device of who invited it, or somebody new.
+positional fn may_be(c: Circle, i: Invited, who: [u8]) -> bool {
+  let is_free = all(for b in i.who { b == 0 })
+  if not is_free { return who == i.who[0..16] }
+  return all(for k in 0..people_most { not c.people[k].is_there or c.people[k].who[0..16] != who })
+}
+
+positional fn change(c: &Circle, g: u32 in 0..groups_most, why: Pending, wish: MlsGroups.Wish) {
+  let made = stack(MlsGroups.Made)
+  let own = &c.groups[g]
+  if not MlsGroups.change(
+    g = &own.group,
+    next = &c.next,
+    wish = wish,
+    seconds = clock(c),
+    message = &c.text,
+    welcome = &c.welcome,
+    to = &made,
+  ) {
+    return
+  }
+  let message: [u8] = c.text[0..made.message] else { return }
+  hash(message, &c.pending_digest)
+  c.welcome_count = u32(min(made.welcome, 49152))
+  c.number = max(sat(c.number + 1), 1)
+  c.pending = why
+  c.pending_group = g
+  c.pending_number = c.number
+  let keys = stack([[u8; 65]; people_most])
+  let all = members(c.next, &keys)
+  let w = stack(ask(&c, .post))
+  w.put32(c.number)
+  w.put(own.id)
+  w.put8(1)
+  let row = w.at
+  for i in 0..people_most { if (all >> i) & 1 == 1 { w.put(keys[i]) } }
+  w.end_row(row)
+  w.put_row(message)
+  say(&c, w)
+}
+
+// The change that this device asked for came first.
+positional fn finish_change(c: &Circle, entry: u64) {
+  let g = c.pending_group
+  let own = &c.groups[g]
+  let why = c.pending
+  let before = stack([[u8; 65]; people_most])
+  let had = members(own.group, &before)
+  MlsGroups.take_over(&own.group, c.next)
+  own.after = entry
+  c.pending = .nothing
+  regroup(&c, g, own.group.own, before, had, entry, clock(c))
+  if why != .adding { return }
+  // The way in for who is new, with a proof by the invitation that it is from the circle.
+  let proof = stack([u8; 32])
+  let welcome = c.welcome[0..c.welcome_count]
+  let _ = Surroundings.hmac(c.answer, welcome, &proof)
+  let inner = stack(MlsWires.Writer(to = c.text))
+  inner.put8(if g == 0 then 0 else 1)
+  inner.put64(entry)
+  inner.put(proof)
+  inner.put_row(welcome)
+  for i in 0..c.newcomers_count {
+    let w = stack(ask(&c, .hand))
+    w.put(c.newcomers[i])
+    w.put_row(inner.written())
+    say(&c, w)
+  }
+  if g == 0 { tell_all(&c) }
+}
+
+// Goes into the group that a mail is for.
+positional fn take_mail(c: &Circle, bytes: [u8]) {
+  let q = stack(MlsWires.Reader(rest = bytes))
+  let sort = q.take8()
+  let entry = q.take64()
+  let proof = q.take(32)
+  let welcome = q.take_row()
+  if q.is_bad or sort > 1 { return }
+  if sort == 0 and c.has_invitation {
+    let key = stack([u8; 32])
+    let own = stack([u8; 32])
+    if not Invitations.key_of(c.secret, true, &key) or not Surroundings.hmac(key, welcome, &own) { return }
+    if not Hkdf.is_same(own, proof) { return }
+  } else if sort == 0 and not has_people(c) {
+    return
+  }
+  if sort == 0 {
+    if not MlsGroups.join(g = &c.next, own = c.signer, package = c.package, welcome = welcome, tree = "") { return }
+  } else {
+    var is_in = false
+    for i in 0..packages_most {
+      if is_in or c.left[i].count == 0 { continue }
+      is_in = MlsGroups.join(g = &c.next, own = c.signer, package = c.left[i], welcome = welcome, tree = "")
+      if is_in { c.left[i].count = 0 }
+    }
+    if not is_in { return }
+    // Everybody in it has to be of the circle.
+    let there = stack([[u8; 65]; people_most])
+    let who = members(c.next, &there)
+    for i in 0..people_most { if (who >> i) & 1 == 1 and person_of(c, there[i]) == none { return } }
+    leave_packages(&c)
+  }
+  // Somebody who lost its keys knows who the others were, and the one who let it in has to be one of them.
+  let keys = stack([[u8; 65]; people_most])
+  let all = members(c.next, &keys)
+  if sort == 0 and not c.has_invitation {
+    var known: u32 = 0
+    for i in 0..people_most { if (all >> i) & 1 == 1 and person_of(c, keys[i]) != none { known = sat(known + 1) } }
+    if known < 2 { return }
+  }
+  let g = if sort == 0 then 0 else free_group(c) else { return }
+  let own = &c.groups[g]
+  own.is_there = true
+  own.group = c.next
+  own.after = entry
+  own.fetches = false
+  for i in 0..16 { own.id[i] = c.next.id[i] }
+  wrap(c.keys_changed += 1)
+  if sort == 0 {
+    c.has_invitation = false
+    c.way = .inside
+    for i in 0..people_most {
+      c.people[i] = Person()
+      if (all >> i) & 1 == 1 { add_person(&c, i, keys[i], 0, 0) }
+    }
+  } else {
+    begin_direct_room(&c, g)
+  }
+  fetch(&c, g)
+  tell_self(&c)
+  if sort == 0 { leave_packages(&c) }
+  see(&c)
+}
+
+positional fn has_people(c: Circle) -> bool { return any(for i in 0..people_most { c.people[i].is_there }) }
+
+positional fn present(c: &Circle, q: &MlsWires.Reader) {
+  let g = own_group(c, q.take(16)) else { return }
+  let list = stack(MlsWires.Reader(rest = q.take_row()))
+  if q.is_bad { return }
+  see(&c)
+  for i in 0..people_most {
+    if g == 0 { c.people[i].is_on = false }
+    if c.people[i].group == g { c.people[i].room = CircleWire.nowhere }
+  }
+  while length(list.rest) > 0 and not list.is_bad bound 256 else { return } {
+    let device = list.take(16)
+    let room = list.take16()
+    for i in 0..people_most {
+      let one = &c.people[i]
+      if not one.is_there or one.device[0..16] != device { continue }
+      one.is_on = true
+      if room != CircleWire.nowhere {
+        one.group = g
+        one.room = room
+      }
+    }
+  }
+}
+
+// ---- What the one here wants
+
+/// Tells the others who this is.
+export positional fn tell_self(c: &Circle) {
+  let w = stack(MlsWires.Writer(to = stack([u8; 128])))
+  w.put8(u8(Say.self))
+  w.put(c.who)
+  w.put8(c.hue)
+  w.put_row(text_of(c.name))
+  send(&c, 0, w.written())
+}
+
+// Who let somebody in tells of all that was said before and still counts.
+positional fn tell_all(c: &Circle) {
+  let w = stack(MlsWires.Writer(to = stack([u8; text_most + 1024])))
+  w.put8(u8(Say.all))
+  let names = w.at
+  for i in 0..people_most {
+    if not c.people[i].is_there or c.people[i].name.count == 0 { continue }
+    w.put(c.people[i].device)
+    w.put8(c.people[i].hue)
+    w.put_row(text_of(c.people[i].name))
+  }
+  w.end_row(names)
+  let rooms = w.at
+  for i in 0..rooms_most {
+    if not c.rooms[i].is_there or c.rooms[i].group != 0 { continue }
+    w.put16(c.rooms[i].id)
+    w.put_row(text_of(c.rooms[i].name))
+  }
+  w.end_row(rooms)
+  let open = w.at
+  for i in 0..invitations_most {
+    let one = &c.invited[i]
+    if not one.is_there or one.ends < clock(c) or any(for b in one.who { b != 0 }) { continue }
+    w.put(one.secret)
+    w.put64(one.ends)
+    w.put(one.from)
+  }
+  w.end_row(open)
+  if not w.is_full { send(&c, 0, w.written()) }
+}
+
+positional fn tell_room(c: &Circle, id: u16, name: [u8]) {
+  let w = stack(MlsWires.Writer(to = stack([u8; 128])))
+  w.put8(u8(Say.room))
+  w.put16(id)
+  w.put_row(name)
+  send(&c, 0, w.written())
+}
+
+/// Makes a room in the circle.
+export positional fn make_room(c: &Circle, g: u32 in 0..groups_most, name: [u8]) {
+  var id: u16 = 1
+  for i in 0..rooms_most { if c.rooms[i].is_there and c.rooms[i].group == 0 { id = max(id, sat(c.rooms[i].id + 1)) } }
+  for i in 0..outbox_most {
+    // Rooms that are still under way have numbers as well.
+    let one = &c.outbox[i]
+    if one.is_there and one.bytes[0] == u8(Say.room) {
+      id = max(id, sat(((u16(one.bytes[1]) << 8) | one.bytes[2]) + 1))
+    }
+  }
+  let own = stack(Name)
+  put_name(&own, name)
+  tell_room(&c, id, text_of(own))
+}
+
+/// Gives a room another name, or takes it away with an empty one.
+export positional fn rename_room(c: &Circle, id: u16, name: [u8]) { tell_room(&c, id, name) }
+
+/// Says [words] in a room, as an answer to the entry [reply] if that is not 0. [files] is what the program knows of
+/// files that go along.
+export positional fn write(
+  c: &Circle,
+  g: u32 in 0..groups_most,
+  room: u16,
+  reply: u64,
+  words: [u8],
+  files: [u8],
+) -> bool {
+  if length(words) > text_most or length(files) > 900 { return false }
+  let w = stack(MlsWires.Writer(to = stack([u8; text_most + 1024])))
+  w.put8(u8(Say.text))
+  w.put16(room)
+  w.put64(reply)
+  w.put_row(words)
+  w.put_row(files)
+  if w.is_full { return false }
+  send(&c, g, w.written())
+  return true
+}
+
+/// Takes back what this one said.
+export positional fn unsay(c: &Circle, g: u32 in 0..groups_most, entry: u64) {
+  let w = stack(MlsWires.Writer(to = stack([u8; 16])))
+  w.put8(u8(Say.unsay))
+  w.put64(entry)
+  send(&c, g, w.written())
+}
+
+/// Says something else in the place of what this one said.
+export positional fn edit(c: &Circle, g: u32 in 0..groups_most, entry: u64, words: [u8]) {
+  let w = stack(MlsWires.Writer(to = stack([u8; text_most + 32])))
+  if length(words) > text_most { return }
+  w.put8(u8(Say.edit))
+  w.put64(entry)
+  w.put_row(words)
+  send(&c, g, w.written())
+}
+
+/// A room was looked at up to its last entry. The other devices of this person hear it.
+export positional fn read_room(c: &Circle, i: u32 in 0..rooms_most) {
+  let r = &c.rooms[i]
+  if not r.is_there or r.read >= r.last { return }
+  r.read = r.last
+  r.mentions = 0
+  let w = stack(MlsWires.Writer(to = stack([u8; 16])))
+  w.put8(u8(Say.read))
+  w.put16(r.id)
+  w.put64(r.last)
+  send(&c, r.group, w.written())
+}
+
+positional fn mark_read(c: &Circle, g: u32, room: u16, entry: u64) {
+  for i in 0..rooms_most {
+    let r = &c.rooms[i]
+    if not r.is_there or r.group != g or r.id != room { continue }
+    r.read = max(r.read, min(entry, r.last))
+    if r.read >= r.last { r.mentions = 0 }
+  }
+}
+
+/// Makes an invitation for [hours] and writes its words to [to]: for a friend, or for another device of the one here.
+export positional fn invite(c: &Circle, is_own: bool, hours: u32, to: &[u8; Invitations.secret_bytes]) -> bool {
+  let name = stack([u8; 16])
+  if not c.groups[0].is_there or not Surroundings.random(&to) or not Invitations.name_of(to, &name) { return false }
+  let ends = sat(clock(c) + u64(hours) * 3600)
+  let w = stack(MlsWires.Writer(to = stack([u8; 64])))
+  w.put8(u8(Say.invitation))
+  w.put(to)
+  w.put64(ends)
+  if is_own { w.put(c.who) } else { w.put(nobody) }
+  send(&c, 0, w.written())
+  let a = stack(ask(&c, .invite))
+  a.put(name)
+  a.put64(ends)
+  say(&c, a)
+  return true
+}
+
+const nobody: [u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+/// Takes all devices of the person [who] out of the circle. They read and hear nothing that comes after.
+export positional fn take_out(c: &Circle, who: [u8; 16]) {
+  if who == c.who { return }
+  c.wants_out = true
+  c.out = who
+  go_on(&c)
+}
+
+positional fn take_them_out(c: &Circle) {
+  var removes: u64 = 0
+  for i in 0..people_most { if c.people[i].is_there and c.people[i].who == c.out { removes = removes | (1u64 << i) } }
+  if removes == 0 {
+    c.wants_out = false
+    return
+  }
+  change(&c, 0, .taking_out, MlsGroups.Wish(removes = removes))
+}
+
+/// Makes new keys for this device, so that somebody who had got hold of the old ones is out again.
+export positional fn renew(c: &Circle) {
+  c.wants_fresh = c.groups[0].is_there
+  go_on(&c)
+}
+
+/// Goes into a room to talk, or out of all with [CircleWire.nowhere].
+export positional fn talk(c: &Circle, g: u32 in 0..groups_most, room: u16) {
+  c.talk_group = g
+  c.talk_room = room
+  tell_talk(&c)
+}
+
+positional fn tell_talk(c: &Circle) {
+  if c.way != .inside { return }
+  if c.talk_room == CircleWire.nowhere {
+    let w = stack(ask(&c, .hush))
+    say(&c, w)
+    return
+  }
+  let w = stack(ask(&c, .talk))
+  w.put(c.groups[c.talk_group].id)
+  w.put16(c.talk_room)
+  say(&c, w)
+}
+
+/// Sends a [frame] for the room over the connection, for a device that has no datagrams.
+export positional fn send_media(c: &Circle, frame: [u8]) {
+  if c.way != .inside or length(frame) > CircleWire.frame_most or sat(c.last - c.first) > 32768 { return }
+  let w = stack(ask(&c, .media))
+  w.put(frame)
+  say(&c, w)
+}
+
+// ---- Two alone
+
+// Leaves packages at the host, so that somebody can begin a conversation of two while this device is off.
+positional fn leave_packages(c: &Circle) {
+  let now = clock(c)
+  for i in 0..packages_most {
+    let one = &c.left[i]
+    if one.count != 0 { continue }
+    if not MlsGroups.make_package(&one, c.signer, c.who, sat(now - 86400), sat(now + 400 * 86400)) { return }
+    let w = stack(ask(&c, .leave))
+    w.put_row(one.bytes[0..one.count])
+    say(&c, w)
+  }
+}
+
+/// Begins to talk with [who] alone, on all devices of both. Returns the group if there is one already.
+export positional fn begin_direct(c: &Circle, who: [u8; 16]) -> u32 in 0..groups_most? {
+  if let there = direct_with(c, who) { return there }
+  if c.way != .inside or c.direct_missing != 0 or c.wants_direct or who == c.who { return none }
+  c.direct = who
+  c.direct_count = 0
+  c.direct_keys_count = 0
+  for i in 0..people_most {
+    let one = &c.people[i]
+    if not one.is_there or (one.who != who and one.who != c.who) or one.key == c.signer.public { continue }
+    if c.direct_missing >= MlsGroups.adds_most { break }
+    c.direct_missing = c.direct_missing + 1 else { return none }
+    let w = stack(ask(&c, .want))
+    w.put(one.key)
+    say(&c, w)
+  }
+  return none
+}
+
+/// The group in which the one here talks with [who] alone.
+export positional fn direct_with(c: Circle, who: [u8; 16]) -> u32 in 0..groups_most? {
+  for g in 1..groups_most { if c.groups[g].is_there and other_in(c, g) == who[0..16] { return g } }
+  return none
+}
+
+/// With whom the group [g] of two is.
+export positional fn other_in(c: Circle, g: u32 in 0..groups_most) -> [u8] {
+  let key = stack([u8; 65])
+  for i in 0..people_most {
+    let who = MlsGroups.member(c.groups[g].group, i, &key)
+    if length(who) == 16 and who != c.who[0..16] { return who }
+  }
+  return ""
+}
+
+// A package for a conversation that is being begun came. With the last one the group is made.
+positional fn begin_direct_with(c: &Circle, q: &MlsWires.Reader) {
+  let key = stack([u8; 65])
+  let signer = stack([u8; 65])
+  copy(&key, q.take(65))
+  let package = q.take_row()
+  if q.is_bad or c.direct_missing == 0 { return }
+  c.direct_missing = c.direct_missing - 1
+  if let who = MlsGroups.read_name(package, &signer, clock(c)) {
+    let is_right = signer == key and (who == c.direct[0..16] or who == c.who[0..16])
+    let place = c.direct_keys_count
+    if is_right and place < MlsGroups.adds_most {
+      let w = stack(MlsWires.Writer(to = c.direct_list, at = c.direct_count))
+      w.put_row(package)
+      if not w.is_full {
+        c.direct_count = u32(min(w.at, length(c.direct_list)))
+        c.direct_keys[place] = key
+        c.direct_keys_count = place + 1
+      }
+    }
+  }
+  if c.direct_missing != 0 { return }
+  c.wants_direct = true
+  go_on(&c)
+}
+
+positional fn finish_direct(c: &Circle) {
+  see(&c)
+  c.wants_direct = false
+  // Nobody of the other side has left a package: it has to come by once.
+  let has_other = any(for i in 0..people_most {
+    c.people[i].is_there
+        and c.people[i].who == c.direct
+        and any(for k in 0..c.direct_keys_count { c.direct_keys[k] == c.people[i].key })
+  })
+  if not has_other { return }
+  let g = free_group(c) else { return }
+  if not begin_group(&c, g) { return }
+  begin_direct_room(&c, g)
+  c.newcomers = c.direct_keys
+  c.newcomers_count = c.direct_keys_count
+  change(&c, g, .adding, MlsGroups.Wish(adds = c.direct_list[0..c.direct_count] else ""))
+}
+
+positional fn begin_direct_room(c: &Circle, g: u32 in 0..groups_most) { take_room(&c, g, 0, "two") }

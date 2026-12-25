@@ -1,0 +1,338 @@
+/// Trials of a whole circle in one program: a host, and devices that come, write, lose their connection, go and are
+/// taken out. What passes the host is kept, and nothing that somebody wrote may stand in it.
+///
+///     circle_trials <a folder that is not there yet> [rounds] [seed]
+///
+/// It ends with 0 if all held.
+raw module CircleTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+import Arenas
+import CircleWire
+import Circles
+import Hpke
+import Invitations
+import Native
+import Os
+import Pages
+import Relays
+import Surroundings
+import Texts
+
+const devices: u32 = 6
+const seen_most: u32 = 32 << 20
+
+struct Room {
+  relay: Relays.Relay
+  all: [Circles.Circle; devices]
+  session: [u32; devices]
+  is_met: [bool; devices]
+  seen: [u8; seen_most]              // All bytes that the host opened, and all that it was sent.
+  seen_count: u64
+}
+
+cell failures
+cell seed
+
+positional fn told(text: [u8], count: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(text)
+  w.write_number(count)
+  w.write("\n")
+  let _ = Os.out(text = w.written() else "")
+}
+
+positional fn holds(is_so: bool, what: [u8]) {
+  if is_so { return }
+  store(u64, address(failures), wrap(load(u64, address(failures)) + 1))
+  told(what, load(u64, address(failures)))
+}
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let kept = stack([[u8; 1024]; 3])
+  let folder = Os.argument(start = start, index = 1, to = &kept[0]) else { return 2 }
+  let rounds = u32(Texts.parse_u64(text = Os.argument(start = start, index = 2, to = &kept[1]) else "") else 40) else 40
+  let begins = Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &kept[2]) else "") else 1
+  store(u64, address(seed), begins)
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let secret = stack([u8; Invitations.secret_bytes])
+  let name = stack([u8; 16])
+  let host = stack(Hpke.Pair)
+  if not Surroundings.random(&secret) or not Invitations.name_of(secret, &name) or not Hpke.make(&host) { return 1 }
+  if not Relays.open(&own.relay, folder, host, name) { return 1 }
+
+  // The first one makes the circle.
+  let names = stack([[u8]; devices])
+  names[0] = "Ada"
+  names[1] = "Bela"
+  names[2] = "Cora"
+  names[3] = "Dirk"
+  names[4] = "Edda"
+  names[5] = "Ada"
+  let c = &own.all[0]
+  if not Circles.begin(&c, names[0], 10, "") { return 1 }
+  c.secret = secret
+  c.has_invitation = true
+  c.is_founder = true
+  meet(&own, 0)
+  run(&own)
+  holds(c.way == .inside and rooms_of(c) == 2, "no circle with two rooms ")
+
+  // Three friends and another device of the first come in, each by its own invitation. One has no name in the words.
+  for i in 1..5 {
+    let one = &own.all[i]
+    if not Circles.begin(&one, names[i], u8(20 * i), "") { return 1 }
+    if not Circles.invite(&c, false, 24, &one.secret) { return 1 }
+    run(&own)
+    one.has_invitation = true
+    meet(&own, i)
+    run(&own)
+    holds(one.way == .inside and people_of(one) == i + 1, "somebody did not come in ")
+  }
+  let other = &own.all[5]
+  if not Circles.begin(&other, names[5], 10, c.who) or not Circles.invite(&c, true, 1, &other.secret) { return 1 }
+  run(&own)
+  other.has_invitation = true
+  meet(&own, 5)
+  run(&own)
+  holds(other.way == .inside and other.who == c.who, "the second device did not come in ")
+  for i in 0..devices { holds(people_of(own.all[i]) == devices and has_names(own.all[i]), "not everybody is known ") }
+
+  // Nobody comes in without the words, and nobody as somebody else.
+  strangers(&own, &arena)
+
+  // Words, with connections that break all the time.
+  for round in 0..min(rounds, 10000) {
+    let from = chance() % devices
+    let one = &own.all[from]
+    if chance() % 3 == 0 { lose(&own, chance() % devices) }
+    if chance() % 7 == 0 { Circles.renew(&own.all[chance() % devices]) }
+    let w = stack(Texts.Writer(to = stack([u8; 100])))
+    w.write("a word that nobody else reads ")
+    w.write_number(round)
+    let _ = Circles.write(&one, 0, 1, 0, w.written() else "", "")
+    if chance() % 2 == 0 { step(&own, chance() % 400) } else { run(&own) }
+    for i in 0..devices { if not own.is_met[i] and chance() % 2 == 0 { meet(&own, i) } }
+  }
+  for i in 0..devices { if not own.is_met[i] or own.all[i].way == .apart { lose(&own, i) meet(&own, i) } }
+  run(&own)
+  for i in 0..devices {
+    holds(count_words(own.all[i]) == min(rounds, 10000), "words are missing or there twice ")
+    holds(own.all[i].strange == 0, "something could not be opened ")
+    holds(is_same_story(own.all[0], own.all[i]), "another order on another device ")
+  }
+
+  // Two alone: the others hear nothing of it.
+  let friend = stack([u8; 16])
+  friend = own.all[2].who
+  let _ = Circles.begin_direct(&c, friend)
+  run(&own)
+  if let two = Circles.direct_with(c, friend) {
+    let _ = Circles.write(&c, two, 0, 0, "only for Cora", "")
+    run(&own)
+    for i in 0..devices {
+      let expects: u32 = if i == 0 or i == 2 or i == 5 then 1 else 0
+      holds(count_of(own.all[i], "only for Cora") == expects, "two were not alone ")
+    }
+  } else {
+    holds(false, "no conversation of two ")
+  }
+
+  // Who is taken out reads nothing after, and what was said while it was away it never gets.
+  let gone = stack([u8; 16])
+  gone = own.all[3].who
+  Circles.take_out(&c, gone)
+  run(&own)
+  let _ = Circles.write(&c, 0, 1, 0, "after Dirk has left", "")
+  run(&own)
+  meet(&own, 3)
+  run(&own)
+  for i in 0..devices {
+    let expects: u32 = if i == 3 then 0 else 1
+    holds(count_of(own.all[i], "after Dirk has left") == expects, "who has left still reads ")
+    if i != 3 { holds(people_of(own.all[i]) == devices - 1, "who has left is still there ") }
+  }
+
+  // A device that has lost the keys of the circle, but not its own, is let in again by the others.
+  lose(&own, 4)
+  own.all[4].groups[0].is_there = false
+  meet(&own, 4)
+  run(&own)
+  let _ = Circles.write(&c, 0, 1, 0, "Edda is back", "")
+  run(&own)
+  holds(own.all[4].way == .inside and count_of(own.all[4], "Edda is back") == 1, "who lost its keys is not back ")
+
+  // Taking back and saying it better.
+  let mine = c.lines[last_text(c)].number
+  Circles.edit(&c, 0, mine, "said better")
+  run(&own)
+  holds(count_of(own.all[1], "said better") == 1, "an edit did not arrive ")
+  Circles.unsay(&own.all[1], 0, mine)
+  run(&own)
+  holds(count_of(own.all[2], "said better") == 1, "somebody took back the words of another ")
+  Circles.unsay(&c, 0, mine)
+  run(&own)
+  holds(count_of(own.all[2], "said better") == 0, "words that were taken back are there ")
+
+  // The host has seen all of it, and none of it.
+  let seen: [u8] = own.seen[0..own.seen_count] else { return 1 }
+  holds(Texts.find(text = seen, part = "a word that nobody") == none, "the host read words ")
+  holds(
+    Texts.find(text = seen, part = "Cora") == none and Texts.find(text = seen, part = "Fireside") == none,
+    "the host read names ",
+  )
+  holds(Texts.find(text = seen, part = secret) == none, "the host has an invitation ")
+  holds(Texts.find(text = seen, part = c.signer.private) == none, "the host has a key ")
+  told("bytes that the host saw ", own.seen_count)
+  told("lines on each device ", c.lines_count)
+  told("things that did not hold ", load(u64, address(failures)))
+  return if load(u64, address(failures)) == 0 then 0 else 1
+}
+
+// The same row for the same seed, so that a run can be had again.
+fn chance() -> u32 {
+  let next = wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407)
+  store(u64, address(seed), next)
+  return u32(next >> 33)
+}
+
+// ---- The way between a device and the host, which gives the bytes on in parts
+
+positional fn meet(own: &Room, i: u32 in 0..devices) {
+  if own.is_met[i] { return }
+  let s = Relays.meet(&own.relay, Os.now_ns()) else {
+    holds(false, "the host is full ")
+    return
+  }
+  own.session[i] = s
+  own.is_met[i] = true
+  holds(Circles.call(&own.all[i]), "no call ")
+}
+
+positional fn lose(own: &Room, i: u32 in 0..devices) {
+  if own.is_met[i] { Relays.part(&own.relay, own.session[i] & 31) }
+  own.is_met[i] = false
+  own.all[i].way = .apart
+}
+
+// Moves some bytes in both directions. Returns whether there were any.
+positional fn move_some(own: &Room, i: u32 in 0..devices) -> bool {
+  if not own.is_met[i] { return false }
+  let s = own.session[i] & 31
+  let seconds = Os.unix_seconds()
+  let up = Circles.waiting(own.all[i])
+  let some = min(length(up), 1 + chance() % 5000)
+  let is_up = length(up) > 0
+  if is_up {
+    Relays.feed(&own.relay, s, up[0..some], Os.now_ns(), seconds)
+    Circles.went(&own.all[i], some)
+    // What the host has after it opened a message lies in its room.
+    watch(&own, own.relay.text[0..4096])
+  }
+  let down = Relays.waiting(own.relay, s)
+  let more = min(length(down), 1 + chance() % 5000)
+  if length(down) > 0 {
+    Circles.feed(&own.all[i], down[0..more])
+    Relays.went(&own.relay, s, more)
+  }
+  if Relays.is_over(own.relay, s, Os.now_ns()) { lose(&own, i) }
+  return is_up or length(down) > 0
+}
+
+positional fn watch(own: &Room, bytes: [u8]) {
+  let to = &own.seen[own.seen_count..] else { return }
+  if length(to) < length(bytes) { return }
+  for i in 0..length(bytes) { to[i] = bytes[i] }
+  own.seen_count = sat(own.seen_count + length(bytes))
+}
+
+positional fn step(own: &Room, times: u32) {
+  for _ in 0..min(times, 1000) { let _ = move_some(&own, chance() % devices) }
+}
+
+positional fn run(own: &Room) {
+  var quiet: u32 = 0
+  while quiet < 3 bound 1000000 else { return } {
+    var has_moved = false
+    for i in 0..devices { if move_some(&own, i) { has_moved = true } }
+    quiet = if has_moved then 0 else quiet + 1
+  }
+}
+
+// ---- What a device has
+
+positional fn rooms_of(c: Circles.Circle) -> u32 {
+  return count(for i in 0..Circles.rooms_most where c.rooms[i].is_there and c.rooms[i].group == 0)
+}
+positional fn people_of(c: Circles.Circle) -> u32 {
+  return count(for i in 0..Circles.people_most where c.people[i].is_there)
+}
+positional fn has_names(c: Circles.Circle) -> bool {
+  return all(for i in 0..Circles.people_most { not c.people[i].is_there or c.people[i].name.count != 0 })
+}
+positional fn count_words(c: Circles.Circle) -> u32 {
+  return count(for i in 0..c.lines_count where Texts.starts_with(
+    text = Circles.words_of(c, c.lines[i]),
+    front = "a word",
+  ))
+}
+positional fn count_of(c: Circles.Circle, words: [u8]) -> u32 {
+  return count(for i in 0..c.lines_count where Circles.words_of(c, c.lines[i]) == words)
+}
+positional fn last_text(c: Circles.Circle) -> u32 in 0..Circles.lines_most {
+  var last: u32 in 0..Circles.lines_most = 0
+  for i in 0..c.lines_count { if c.lines[i].sort == .text { last = i } }
+  return last
+}
+
+// Whether both have the same words in the circle in the same order.
+positional fn is_same_story(a: Circles.Circle, b: Circles.Circle) -> bool {
+  var k: u32 in 0..=Circles.lines_most = 0
+  for i in 0..a.lines_count {
+    if a.lines[i].sort != .text or a.lines[i].group != 0 { continue }
+    while k < b.lines_count and (b.lines[k].sort != .text or b.lines[k].group != 0) bound Circles.lines_most + 1 else {
+      return false
+    } {
+      k = min(k + 1, Circles.lines_most)
+    }
+    if k >= b.lines_count or a.lines[i].number != b.lines[k].number { return false }
+    if Circles.words_of(a, a.lines[i]) != Circles.words_of(b, b.lines[k]) { return false }
+    k = min(k + 1, Circles.lines_most)
+  }
+  return true
+}
+
+// ---- Who should not come in
+
+positional fn strangers(own: &Room, arena: &Arenas.Arena) {
+  let one = &room([Circles.Circle; 1], &arena.source)[0] else { return }
+  let before = people_of(own.all[0])
+  for turn in 0..2 {
+    one.has_invitation = true
+    let _ = Circles.begin(&one, "Mallory", 0, "")
+    if turn == 1 { one.who = own.all[1].who }
+    if turn == 0 {
+      let _ = Surroundings.random(&one.secret)
+    } else {
+      let _ = Circles.invite(&own.all[0], false, 1, &one.secret)
+    }
+    run(&own)
+    let s = Relays.meet(&own.relay, Os.now_ns()) else { return }
+    let _ = Circles.call(&one)
+    for _ in 0..200 {
+      let up = Circles.waiting(one)
+      Relays.feed(&own.relay, s & 31, up, Os.now_ns(), Os.unix_seconds())
+      Circles.went(&one, length(up))
+      let down = Relays.waiting(own.relay, s & 31)
+      Circles.feed(&one, down)
+      Relays.went(&own.relay, s & 31, length(down))
+      run(&own)
+    }
+    holds(one.way != .inside, "somebody came in who should not ")
+    Relays.part(&own.relay, s & 31)
+  }
+  holds(people_of(own.all[0]) == before, "there is one too many ")
+}

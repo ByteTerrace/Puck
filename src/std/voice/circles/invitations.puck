@@ -1,0 +1,167 @@
+/// Invitations into a circle: an address and 96 bits of chance, as six words that can be said on a phone or as a link.
+/// The words are proquints (Wilkerson, "A Proposal for Proquints", 2009): 16 bits each, a consonant and a vowel in
+/// turns.
+///
+///     lusab-babad-gutih-tugad-mudof-sakat at friends.example:18777
+///     puck:friends.example:18777/lusab-babad-gutih-tugad-mudof-sakat
+///
+/// Who has the words can come in once. The one who carries the messages gets to know only [name_of], by which it can
+/// tell an invited stranger from any other. That is no help for making one: what lets somebody in is a proof with a key
+/// that the members and the invited one have ([key_of]).
+module Invitations
+import Hkdf
+import Texts
+
+export const secret_bytes: u32 = 12
+/// The bytes of all six words with a line between each two.
+export const words_bytes: u32 = 35
+/// The port of a host that nobody has given another one.
+export const usual_port: u32 = 18777
+
+const consonants: [u8] = "bdfghjklmnprstvz"
+const vowels: [u8] = "aiou"
+
+/// Writes the words for [secret] to [to].
+export positional fn write(secret: [u8; secret_bytes], to: &[u8; words_bytes]) {
+  for i in 0..6 {
+    let n = (u32(secret[2 * i]) << 8) | secret[2 * i + 1]
+    let at = 6 * i
+    to[at] = consonants[(n >> 12) & 15]
+    to[at + 1] = vowels[(n >> 10) & 3]
+    to[at + 2] = consonants[(n >> 6) & 15]
+    to[at + 3] = vowels[(n >> 4) & 3]
+    to[at + 4] = consonants[n & 15]
+    if i < 5 { to[at + 5] = '-' }
+  }
+}
+
+positional fn place_of(letters: [u8], c: u8) -> u32? {
+  return first(for i in 0..length(letters) where letters[i] == c { u32(i & 15) })
+}
+
+/// Reads six words, however they are written: with lines or blanks between them, large or small.
+export positional fn read(text: [u8], to: &[u8; secret_bytes]) -> bool {
+  let letters = stack([u8; 30])
+  var count: u32 in 0..=30 = 0
+  for c in text {
+    if c == '-' or c == ' ' or c == '\n' or c == '\r' or c == '\t' { continue }
+    if count >= 30 { return false }
+    letters[count] = Texts.lowercase(c = c)
+    count = count + 1
+  }
+  if count != 30 { return false }
+  for i in 0..6 {
+    var n: u32 = 0
+    for k in 0..5 {
+      let own = place_of(if k & 1 == 0 then consonants else vowels, letters[5 * i + k]) else { return false }
+      n = if k & 1 == 0 then ((n & 0xFFF) << 4) | own else ((n & 0x3FFF) << 2) | own
+    }
+    to[2 * i] = u8((n >> 8) & 255)
+    to[2 * i + 1] = u8(n & 255)
+  }
+  return true
+}
+
+/// Where an invitation leads and what it says. [host] lies in the text that it was read from.
+export struct Invitation { host: [u8] = "" port: u32 in 1..=65535 = usual_port secret: [u8; secret_bytes] }
+
+/// Reads a link, or words with ` at ` and an address behind them, or an address with words behind it.
+export positional fn read_all(text: [u8], to: &Invitation) -> bool {
+  var rest = trimmed(text)
+  var place: [u8] = ""
+  if Texts.starts_with(text = rest, front = "puck:") {
+    rest = rest[5..] else ""
+    while Texts.starts_with(text = rest, front = "/") bound 4 else { return false } { rest = rest[1..] else "" }
+    let slash = Texts.find(text = rest, part = "/") else { return false }
+    place = rest[0..slash]
+    rest = rest[slash + 1..]
+  } else if let at = Texts.find(text = rest, part = " at ") {
+    place = trimmed(rest[at + 4..])
+    rest = rest[0..at]
+  } else {
+    let blank = Texts.find(text = rest, part = " ") else { return false }
+    place = rest[0..blank]
+    rest = rest[blank + 1..]
+  }
+  return read_place(place, &to) and read(rest, &to.secret)
+}
+
+positional fn trimmed(text: [u8]) -> [u8] {
+  var rest = text
+  while length(rest) > 0 and Texts.is_blank(c = rest[0]) bound 1000 else { return "" } { rest = rest[1..] }
+  while length(rest) > 0 and Texts.is_blank(c = rest[length(rest) - 1]) bound 1000 else { return "" } {
+    rest = rest[0..length(rest) - 1]
+  }
+  return rest
+}
+
+/// Reads `host`, `host:port`, `[IPv6]` or `[IPv6]:port` into [to].
+export positional fn read_place(place: [u8], to: &Invitation) -> bool {
+  var host = place
+  var port: [u8] = ""
+  if Texts.starts_with(text = place, front = "[") {
+    let end = Texts.find(text = place, part = "]") else { return false }
+    host = place[1..end] else ""
+    port = place[end + 1..]
+    if length(port) > 0 {
+      if port[0] != ':' { return false }
+      port = port[1..]
+      if length(port) == 0 { return false }
+    }
+  } else if let colon = Texts.find(text = place, part = ":") {
+    host = place[0..colon]
+    port = place[colon + 1..]
+    if length(port) == 0 { return false }
+  }
+  if length(host) == 0 or length(host) > 253 { return false }
+  // Nothing that could be read as something else in a request or a file.
+  for c in host { if c <= ' ' or c >= 127 or c == '/' or c == '@' or c == '"' or c == '\\' { return false } }
+  to.host = host
+  to.port = usual_port
+  if length(port) == 0 { return true }
+  let number = Texts.parse_u64(text = port) else { return false }
+  if number == 0 or number > 65535 { return false }
+  to.port = u32(number)
+  return true
+}
+
+/// Writes the link for [secret] at [place], an address as [read_place] reads it.
+export positional fn write_link(w: &Texts.Writer, place: [u8], secret: [u8; secret_bytes]) {
+  let words = stack([u8; words_bytes])
+  write(secret, &words)
+  w.write("puck:")
+  w.write(place)
+  w.write("/")
+  w.write(words)
+}
+
+/// The name of the invitation for whoever carries the messages.
+export positional fn name_of(secret: [u8; secret_bytes], to: &[u8; 16]) -> bool {
+  let key = stack([u8; 32])
+  return Hkdf.extract("puck invitation 1", secret, &key) and Hkdf.expand(key, "name", &to)
+}
+
+/// The key for the proof of who is invited, or for the proof of who [answers].
+export positional fn key_of(secret: [u8; secret_bytes], answers: bool, to: &[u8; 32]) -> bool {
+  let key = stack([u8; 32])
+  return Hkdf.extract("puck invitation 1", secret, &key) and Hkdf.expand(key, if answers then "answer" else "ask", &to)
+}
+
+example {
+  // 127.0.0.1 and 63.84.220.193 are examples of the paper.
+  let secret = stack([127u8, 0, 0, 1, 63, 84, 220, 193, 0, 0, 255, 255])
+  let words = stack([u8; words_bytes])
+  write(secret, &words)
+  words[0..23] == "lusab-babad-gutih-tugad"
+  let back = stack([u8; 12])
+  read(words, &back) and back == secret
+  read("LUSAB babad gutih  tugad babab zuzuz", &back) and back == secret
+  not read("lusab-babad-gutih-tugad-babab", &back)
+  not read("lusab-babad-gutih-tugad-babab-zuzua", &back)
+  let i = stack(Invitation)
+  read_all("puck://friends.example:7000/lusab-babad-gutih-tugad-babab-zuzuz", &i)
+  i.host == "friends.example" and i.port == 7000 and i.secret == secret
+  read_all(" lusab babad gutih tugad babab zuzuz at 10.0.0.2 ", &i) and i.host == "10.0.0.2" and i.port == usual_port
+  read_all("[::1]:99 lusab babad gutih tugad babab zuzuz", &i) and i.host == "::1" and i.port == 99
+  not read_all("puck:friends.example:70000/lusab-babad-gutih-tugad-babab-zuzuz", &i)
+}
