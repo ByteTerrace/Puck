@@ -104,8 +104,8 @@ const rsp: u8 = 4
 const rbp: u8 = 5
 const r11: u8 = 11
 const page: u32 = 4096
-// How often equal ends are looked for. Of the compiler's own functions most take one or two times, and none more than
-// seven, the last of which finds nothing.
+// How often equal ends are looked for. None of the compiler's own functions takes more than seven times, the last of
+// which finds nothing.
 const rounds: u32 = 16
 
 positional fn row_of(name: [u8]) -> u8 {
@@ -745,7 +745,7 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   for round in 0..rounds {
     let joined = Tails.run(&n, k.prologue, round != 0)
     if round != 0 and not joined { break }
-    if not Jumps.run(&n, k.prologue) and not joined { break }
+    let _ = Jumps.run(&n, k.prologue)
   }
   Jumps.copy_ends(&n, k.prologue)
   finish(&k, &made.code, &from)

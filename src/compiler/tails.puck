@@ -2,15 +2,18 @@
 /// those of the other (cross jumping: Wulf and others, The Design of an Optimizing Compiler, 1975).
 ///
 /// A block that runs into the place without a jump keeps its end, so that its way stays as it is. The others only jump
-/// to an earlier step there, so one step in common is enough. Where all of them jump, one way takes a jump more, which
-/// three steps pay for. So does a way that leaves a common end by a jump in its middle, and there two steps are enough.
-/// Both are done only once: a second time it could be one more on the same way. A place where nothing but a `jmp`
-/// stands is no place to run into: [Jumps] has the others go where that leads.
+/// to an earlier step there. Where all of them jump, one way takes a jump more, which three steps pay for. So does a
+/// way that leaves a common end by a jump in its middle, and there two steps are enough. Both are done only the first
+/// time: later it could be one more on the same way. What costs no way a jump is done as long as there is some, and one
+/// step is enough for it, but not the first time: only then is it settled at which places nothing but a `jmp` is left.
+/// Such a one is no place to run into, since [Jumps] has the others go where that leads.
 ///
 /// The way back to the head of a loop is left alone: it would take a jump more in every turn. So is what stands in
 /// front of the gap that aligns such a head, for jumps that go behind the gap. No common end begins where something
-/// still asks for the flags: the [Assembler] takes it that none go along on such a jump. And none begins in front of
-/// what the code before it did already, which takes no instruction there and would take one behind a label.
+/// still asks for the flags: the [Assembler] takes it that none go along on such a jump. And from the second time on
+/// none has in it what the code in front of it did already, which takes no instruction there and would take one behind
+/// a label. The first time that is a price like the jumps: such an end often is all of a block, and a way that ran
+/// around it falls through once it is gone.
 module Tails
 import Arenas
 import Assembler
@@ -32,10 +35,8 @@ positional fn named(name: [u8]) -> u8 {
 }
 
 // The end of a block that goes on at the note [to]: the note behind it, which is its jump if it [jumps], and the one of
-// the same place that was met before, from 1. If it [runs], no jump comes behind it, there neither.
-struct End {
-  at: u32 = 0 to: u32 = 0 before: u32 = 0 jumps: bool = false runs: bool = false cut: bool = false kept: bool = false
-}
+// the same place that was met before, from 1.
+struct End { at: u32 = 0 to: u32 = 0 before: u32 = 0 jumps: bool = false cut: bool = false kept: bool = false }
 
 struct Work {
   names: &[u32]         // By note what it holds of [Notes.Notes.outside], from 1.
@@ -79,14 +80,15 @@ export positional fn run(n: &Notes.Notes, first: u32, again: bool) -> bool {
         and before.what != .align
         and Notes.goes_on(before) {
       let to = places[own.label] else 0
-      if to == 0 { continue }
-      let there = notes[to - 1] else Assembler.Note()
-      let runs = there.what != .jump or there.row != Notes.jump_always
-      add(&n, &w, End(at = i, to = to - 1, runs = runs))
+      if to != 0 { add(&n, &w, End(at = i, to = to - 1)) }
     }
   }
   var found = false
-  for head in w.heads { if head != 0 and join(&n, &w, notes, head, first, again) { found = true } }
+  // A block mostly goes on further down, so the last place comes first: what is left at a place is known by then.
+  for k in 0..count {
+    let place: u32 = sat(count - 1 - k)
+    if (w.heads[place] else 0) != 0 and join(&n, &w, notes, place, first, again) { found = true }
+  }
   if found { n.rearrange(w.gone, [], w.binds, []) }
   return found
 }
@@ -101,6 +103,12 @@ positional fn add(n: &Notes.Notes, w: &Work, end: End) {
   own.before = w.heads[end.to] else { return }
   n.supply.push(&w.ends, own)
   w.heads[end.to] = w.ends.count else { return }
+}
+
+// Whether nothing but a `jmp` is left at the note [at].
+positional fn is_passed(w: &Work, notes: [Assembler.Note], at: u32) -> bool {
+  let k = first(for k: u32 in at..length(notes) where not (w.gone[k] else true)) else { return false }
+  return notes[k].what == .jump and notes[k].row == Notes.jump_always
 }
 
 // How many notes in front of [a] and in front of [b] are the same. If it is [exact], no way takes more than before:
@@ -190,12 +198,13 @@ positional fn is_asked(notes: [Assembler.Note], from: u32, end: u32) -> bool {
   return false
 }
 
-// Joins the ends that the list from [head] on has, only with one that does not jump if this is done [again]. Returns
+// Joins the ends that go on at the note [place], only where no way takes a jump more if this is done [again]. Returns
 // whether some were.
-positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], head: u32, first: u32, again: bool) -> bool {
+positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], place: u32, first: u32, again: bool) -> bool {
+  if again and is_passed(&w, notes, place) { return false }
   let all = stack(Lists.List(u32))
   for jumps in stack([false, true]) {
-    var row = head
+    var row = w.heads[place] else 0
     while row != 0 bound nowhere {
       let one = w.ends.get(wrap(row - 1)) else { break }
       if one.jumps == jumps and all.count < most_ends { n.supply.push(&all, wrap(row - 1)) }
@@ -212,12 +221,9 @@ positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], head: u3
     for j in 0..all.count {
       let other = w.ends.get(all.get(j) else nowhere) else { continue }
       if j == k or other.cut or (other.jumps and again) { continue }
+      let same = common(&n, &w, notes, other.at, own.at, first, again)
       // Where the other one jumps too, this way takes two jumps in place of one.
-      var same = if again then 0 else common(&n, &w, notes, other.at, own.at, first, false)
-      if same < (if other.jumps then 3 else 2) {
-        same = if other.runs then common(&n, &w, notes, other.at, own.at, first, true) else 0
-      }
-      if same <= most { continue }
+      if same <= most or same < (if again then 1 else if other.jumps then 3 else 2) { continue }
       most = same
       best = all.get(j) else nowhere
     }
@@ -298,7 +304,8 @@ example {
   two_ways(&n, 1, false)
   let joined = run(&n, 0, true)
   let notes = n.body.used()
-  // One step is enough where the other way runs into the place: test, je, mov, jmp, other:, mov, common:, add, end:, ret
+  // One step is enough where the other way runs into the place, from the second time on:
+  // test, je, mov, jmp, other:, mov, common:, add, end:, ret
   joined and length(notes) == 10 and notes[3].what == .jump and notes[6].what == .bind
   notes[3].label == notes[6].label and notes[7] == on("add", 1, 2)
 }
@@ -316,26 +323,85 @@ example {
   not run(&few, 0, false) and not run(&more, 0, true) and run(&more, 0, false)
 }
 
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 65536]))
-  let n = stack(Notes.Notes)
-  n.supply.open(&arena.source)
+// Two ways that load a number and take [count] equal steps to one place. The second one loads it twice.
+positional fn loaded_twice(n: &Notes.Notes, count: u32) {
   let other = n.new_label()
   let end = n.new_label()
   n.add(on("test", 0, 0))
   n.jump_if_so(.equal, other)
-  n.load(1, 7)
-  n.jump(end)
-  n.bind(other, 0)
-  n.load(1, 7)
-  n.add(on("mov", 6, 2))
-  n.load(1, 7)
+  for k in 0..2 {
+    if k == 1 {
+      n.load(1, 7)
+      n.add(on("mov", 6, 2))
+    }
+    n.load(1, 7)
+    for _ in 0..count { n.add(on("add", 0, 2)) }
+    if k == 0 {
+      n.jump(end)
+      n.bind(other, 0)
+    }
+  }
   n.bind(end, 0)
   n.put(ret, 4, 0, 0, 0)
   n.gather()
-  // The last one takes no instruction, and would take one behind a label.
-  not run(&n, 0, false)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let few = stack(Notes.Notes)
+  let more = stack(Notes.Notes)
+  few.supply.open(&arena.source)
+  more.supply.open(&arena.source)
+  loaded_twice(&few, 0)
+  loaded_twice(&more, 2)
+  // The second load takes no instruction, and would take one behind a label.
+  not run(&few, 0, true) and run(&more, 0, true)
+  // test, je, load, jmp, other:, load, mov, load, common:, add, add, end:, ret
+  let notes = more.body.used()
+  length(notes) == 13 and notes[7].what == .load and notes[8].what == .bind and notes[3].label == notes[8].label
+}
+
+// Three ways. The first one ends in a step that the second one has too, and runs into a place to which that one jumps.
+// The three steps there are those that the last way has in front of the end.
+positional fn three_ways(n: &Notes.Notes) {
+  let second = n.new_label()
+  let last = n.new_label()
+  let place = n.new_label()
+  let end = n.new_label()
+  n.add(on("test", 0, 0))
+  n.jump_if_so(.equal, second)
+  n.jump_if_so(.sign, last)
+  n.add(on("sub", 0, 3))
+  n.bind(place, 0)
+  for _ in 0..3 { n.add(on("add", 1, 2)) }
+  n.jump(end)
+  n.bind(second, 0)
+  n.add(on("mov", 6, 1))
+  n.add(on("sub", 0, 3))
+  n.jump(place)
+  n.bind(last, 0)
+  for _ in 0..3 { n.add(on("add", 1, 2)) }
+  n.bind(end, 0)
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  for again in stack([false, true]) {
+    let n = stack(Notes.Notes)
+    n.supply.open(&arena.source)
+    three_ways(&n)
+    let joined = run(&n, 0, again)
+    // test, je, js, sub, place:, jmp, second:, mov, sub, jmp place, last:, common:, add, add, add, end:, ret
+    // Only a `jmp` is left at the place, so the second way keeps its `sub` and goes where that leads.
+    let notes = n.body.used()
+    if not joined or length(notes) != 17 { return false }
+    if notes[5].label != notes[11].label or notes[9].label != notes[4].label { return false }
+  }
+  true
 }
 
 example {
