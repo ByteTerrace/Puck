@@ -542,7 +542,7 @@ positional fn writes(w: &Work, l: Forms.Line) {
 
 positional fn instruction(w: &Work, l: Forms.Line) {
   var n = Assembler.Note(
-    row = sat(l.row + (if l.traits & .row != .none then w.lane else 0)),
+    row = sat(l.row + (if l.traits & .row != .none then u16(w.lane) else 0)),
     member = sat(l.member + (if l.traits & .member != .none then w.how else 0)),
     size = if l.traits & .sized != .none then w.size else l.size,
     count = l.count,
@@ -798,7 +798,7 @@ positional fn borrow(w: &Work, l: Forms.Line, a: u8, b: u8, both: bool) {
 }
 
 /// Runs a text.
-export positional fn run(w: &Work, form: Forms.Form) { w.run_lines(u8(form)) }
+export positional fn run(w: &Work, form: Forms.Form) { w.run_lines(u16(form)) }
 
 /// Runs the text for a vector of 16 bytes, or of 32.
 export positional fn run_vector(w: &Work, v: Operations.Vector, whole: bool) { w.run_lines(Forms.vector(v, whole)) }

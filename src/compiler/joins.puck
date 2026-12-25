@@ -266,7 +266,7 @@ positional fn writes(o: Operations.Operation) -> bool {
       or c == .atomic
       or c == .call
       or c == .buffer
-      or (c == .packed and o.vector == .store)
+      or (c == .packed and (o.vector == .store or o.vector == .store_lanes))
 }
 
 // Whether it reads memory that something could write. Only [Operations.lookup] says that a read stays in a table.
@@ -1491,6 +1491,13 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
 // 16. Neither 8 bytes have one that finds the least or the greatest of two.
 positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
   let how = o.vector
+  // Those on 64 bytes all have one, also a comparison, which is another one the other way round.
+  if o.traits & .broad != .none {
+    let turns = how == .add or how == .multiply or how == .bits_and or how == .bits_or or how == .bits_xor or how == .least or how == .greatest
+    if how == .ones { return first }
+    if how == .subtract or how == .subtract_held or (how == .compare and o.uses > 1) or how == .choose { return second }
+    return if turns or how == .add_held then second | first | swapped else 0
+  }
   if o.kind == .u32 or (o.kind == .u64 and (how == .least or how == .greatest)) { return 0 }
   if how == .subtract or how == .subtract_held { return second }
   if how == .ones { return first }
@@ -1504,7 +1511,11 @@ positional fn load_for(r: &Revisions.Revision, i: u32, u: Operations.Operand, ki
   let at = giver(&r, i, u) else { return none }
   let load = r.at(at)
   if r.at(i).code == .packed {
-    let is_whole = load.code == .packed and load.vector == .load and load.kind != .u32
+    let is_broad = r.at(i).traits & .broad != .none
+    let is_whole = load.code == .packed
+        and load.vector == .load
+        and load.kind != .u32
+        and is_broad == (load.traits & .broad != .none)
     return if is_whole and passes(&r, at, i, Machine.nothing) then at else none
   }
   if load.code != .load or load.traits & .swapped != .none { return none }

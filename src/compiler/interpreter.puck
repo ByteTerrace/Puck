@@ -300,7 +300,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     let first = (values[(reads[0] else Pir.nowhere)] else Pir.Value(type = own)).type
     let second = (values[(reads[1] else Pir.nowhere)] else Pir.Value(type = first)).type
     let numbers = step.extra.of(b.numbers) else []
-    row.plan(step, if op == .store then first else own, first, second, numbers)
+    row.plan(step, if op == .store or op == .store_lanes then first else own, first, second, numbers)
     // One lane of a vector, or all of them but for one that comes from elsewhere, are lanes to copy.
     if op == .extract and own.lanes == 1 and step.number >= 0 and step.number < first.lanes {
       row.op = .vector
@@ -1122,6 +1122,22 @@ positional fn reaches(r: &Run) -> Stop {
     let other_count = lanes[last] else 0
     let is_apart = wrap(x + y) <= other or wrap(other + other_count) <= x
     lanes[row.to] = if is_apart then 1 else 0 else { return .unknown }
+  } else if op == .load_lanes or op == .store_lanes {
+    // Each lane for itself, so that one that the mask leaves out reaches nothing.
+    let reads = op == .load_lanes
+    let mask = if reads then row.b else row.c
+    let from = moved(if reads then x else wrap(u64(y)), row.number)
+    let first = if reads then row.to else row.a
+    for k in 0..u32(row.lanes) {
+      let own = &lanes[u64(first) + k..][0..1] else { return .unknown }
+      let holds = (lanes[u64(mask) + k] else 0) != 0
+      let at = wrap(from + u64(k) * row.each)
+      if not holds {
+        if reads { own[0] = 0 }
+      } else if not (if reads then r.reads(at, &row, &own) else r.writes(at, &row, own)) {
+        return .astray
+      }
+    }
   } else if op == .stamp {
     // No processor has anything that code could ask for.
     if not r.writes(moved(x, row.number), &row, [0]) { return .astray }

@@ -7,7 +7,7 @@ import Kinds
 import Pir
 
 /// The most lanes that a value has.
-export const most_lanes: u32 = 32
+export const most_lanes: u32 = 64
 
 /// What is known of an operand: its type, and the bits of each lane.
 export struct Known { type: Pir.Type lanes: [u128] }
@@ -95,13 +95,16 @@ export fn evaluate(
   let first_other = b.lanes[0] else 0
   let out = to[0..count] else { return 0 }
   if op == .direction { return if a.direction(count, &to) then count else 0 }
-  if op.within(.lanes_sum, .lanes_least) { return if a.across(op, &out) then count else 0 }
+  if op.within(.lanes_sum, .lanes_total) { return if a.across(op, &out) then count else 0 }
+  if op.within(.lanes_first, .lanes_pack) { return if masked(op, &a, &b, &out) then count else 0 }
   if op == .sha_rounds or op == .sha_first or op == .sha_second {
     return if hashed(op, a.lanes, b.lanes, c.lanes, &out) then count else 0
   }
   for k in 0..length(out) {
     if op == .select {
-      let chosen = if first != 0 then b.lanes else c.lanes
+      // By a mask each lane is chosen for itself.
+      let holds = if a.type.lanes > 1 then a.lanes[k] else first else { return 0 }
+      let chosen = if holds != 0 then b.lanes else c.lanes
       out[k] = chosen[k] else { return 0 }
       continue
     }
@@ -170,7 +173,32 @@ positional fn by_bits(step: Pir.Step, kind: Kinds.Kind, x: u128, y: u128, z: u12
   return made & all
 }
 
-// What a step gathers from all lanes of a vector of 32 bytes.
+// What a step does with a mask: to make one, to say which lanes it has, or to take those together.
+positional fn masked(op: Pir.Op, a: &Known, b: &Known, out: &[u128]) -> bool {
+  let first = a.lanes[0] else { return false }
+  if op == .lanes_first {
+    // A count past the last lane would be a mask of its low bits alone.
+    if first > length(out) { return false }
+    for k in 0..length(out) { out[k] = if k < first then 1 else 0 }
+    return true
+  }
+  if op == .lanes_which {
+    var all: u128 = 0
+    for k in 0..min(length(a.lanes), most_lanes) { all = all | ((a.lanes[k] & 1) << k) }
+    out[0] = all else { return false }
+    return true
+  }
+  var next: u64 = 0
+  for k in 0..length(out) {
+    if (b.lanes[k] else 0) == 0 { continue }
+    out[next] = a.lanes[k] else { return false }
+    next += 1
+  }
+  for k in next..length(out) { out[k] = 0 }
+  return true
+}
+
+// What a step gathers from all lanes of a vector of 32 or 64 bytes.
 positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
   let bytes = clamp(of.type.kind.bytes(), 1, 16)
   let lanes = of.lanes
@@ -180,6 +208,8 @@ positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
     let one = lanes[k]
     if op == .lanes_least {
       all = min(all, one)
+    } else if op == .lanes_total {
+      all = wrap(all + one) & greatest(u64)
     } else if op == .lanes_sum or op == .lanes_ones {
       if k * bytes % 8 == 0 { all = 0 }
       wrap(all += if op == .lanes_sum then one else popcount(one))

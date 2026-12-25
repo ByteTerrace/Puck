@@ -735,7 +735,7 @@ example {
   // vpermt2b zmm1, zmm2, zmm3; vpermq zmm1, zmm2, zmm3; vpbroadcastq zmm1, r9; vpternlogq zmm8{k2}, zmm9, zmm10, 0xE8.
   is_code("permt2b", Note(a = x1, b = x1 + 1, c = x1 + 2, count = 3), 64, [0x62, 0xF2, 0x6D, 0x48, 0x7D, 0xCB])
   is_code("permq", Note(a = x1, b = x1 + 1, c = x1 + 2, count = 3), 64, [0x62, 0xF2, 0xED, 0x48, 0x36, 0xCB])
-  is_code("spreadq", Note(a = x1, b = 9, count = 2), 64, [0x62, 0xD2, 0xFD, 0x48, 0x7C, 0xC9])
+  is_code("pbroadcastq", Note(a = x1, b = 9, count = 2), 64, [0x62, 0xD2, 0xFD, 0x48, 0x7C, 0xC9])
   is_code(
     "pternlogq",
     Note(number = 0xE8, a = x1 + 7, b = x1 + 8, c = x1 + 9, count = 3, veil = 2, numbered = true),

@@ -197,8 +197,8 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
     return if next == nowhere then at else next
   }
   if op == .loop { return enter_loop(&c, &w, at) }
-  if op == .load or op == .store or op == .exchange or op == .exchange_add or op == .exchange_if {
-    let nth: u32 = if op == .store then 1 else 0
+  if op.within(.load, .store_lanes) or op == .exchange or op == .exchange_add or op == .exchange_if {
+    let nth: u32 = if op == .store or op == .store_lanes then 1 else 0
     var line = line_of(&c, &w, c.read_at(at, nth))
     line.past = wrap(line.past + wrap(u64(step.number)))
     let spot = parts(&c, &w, line, 16)
