@@ -16,6 +16,7 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
 | `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type |
 | `widecmp` | Compare wide numbers with each other and with constants |
+| `edges` | Ask numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 
 ## A model that shares a fault with the compiler
 
@@ -105,6 +106,19 @@ wrong is not known.
 programs each: a sum with 0 that becomes a copy 32 times, a sum of fewer bits that is done in the
 wider place it goes back to 134 times, and a question about shared bits that asks for those above
 the cut too 41 times. `checked` finds the last one 38 times and the first one once.
+
+`edges` finds these in [what holds where](../compiler/facts.puck), here in 9,000 programs:
+
+| Planted | Found |
+|---|---|
+| `!=` makes the number less whose least one is no greater, not whose greatest one is | 819 |
+| Both sides of an `or` count as true | 97 |
+| A loop learns what it asks before it goes on, though it need not hold in the first turn | 18 |
+| `!=` says that one lies two below the other | 17 |
+| `!=` takes a number with a sign for one without | 16 |
+| A loop learns that of a limit which the turn changes | Seldom: 2 |
+
+[A case](../../cases/goes-on.puck) keeps the two about loops, which no other one saw.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a
