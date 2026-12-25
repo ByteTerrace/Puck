@@ -56,6 +56,10 @@ const pool: u32 = 4096
 // written, as the model has it. Out of the second one some loops wait for each record and some for none, by whether the
 // processor fetches ahead in time.
 const room_bytes: u64 = 36 << 10
+// The same for one loop with `--near`, where it has as few calls as that takes. The first cache has 32 KiB, and the
+// code around the loop needs some of them.
+const near_bytes: u64 = 24 << 10
+const most_turns: u64 = 1 << 20
 // The cycles that the longer loop of a sample is to take, about 200 microseconds, and the fewest calls of the shorter.
 const aim: u64 = 900000
 const least_batch: u64 = 32
@@ -182,6 +186,7 @@ struct Row {
   isa: u32 = 0         // Which target its code is for ([TrialCode.isa]).
   unclear: u32 = 0     // How many more were left out ([Workloads.Cases.unclear]).
   batch: u64 = 0
+  loop_bytes: u64 = 0  // The bytes of the records that the longer loop of a sample goes through.
   rounds: u32 = 0
   first: Side = Side()
   second: Side = Side()
@@ -212,6 +217,8 @@ struct Work {
   baseline: bool
   counts: bool         // Whether the core says its own cycles.
   json: bool
+  near: bool           // Whether the records of each loop are to stay in the first cache,
+  turns: u32           // and how many times a sample then takes its two loops, or else once.
   board: bool          // Whether each row is one line.
   core: i32            // The processor that the thread stays on, or -1.
   is_preferred: bool
@@ -276,6 +283,8 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       plain_time = true
     } else if one == "--json" {
       w.json = true
+    } else if one == "--near" {
+      w.near = true
     } else if (one[0..2] else "") == "--" {
       return Usage.unknown(command = "measure", option = one)
     } else {
@@ -779,8 +788,12 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
     let run = clocked(w.now, w.clock, w.frame, one.code, u64(address(usual)), few, w.counts)
     slow = max(slow, run.cycles / max(few, 1))
   }
-  let n = max(min(aim / 2 / max(slow, 1), fits / 3), least_batch)
-  row.batch = n
+  let whole = max(min(aim / 2 / max(slow, 1), fits / 3), least_batch)
+  let n = if w.near then clamp(near_bytes / 2 / stride, 1, whole) else whole
+  w.turns = u32(min(whole / n, most_turns))
+  let drawn: u64 = sat(sat(3 * n) * w.turns)
+  row.batch = sat(n * w.turns)
+  row.loop_bytes = sat(2 * n * stride)
   // What a call took in each loop, for each pass of each round: a row for each pass, a column for each loop.
   let columns = probes.count
   let slots = sat(2 * u64(most_rounds + 1) * columns)
@@ -794,7 +807,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   // The round before the first one is for the processor alone.
   for nth in 0..most_rounds + 1 {
     for pass in 0..2u32 {
-      for i in 0..sat(3 * n) {
+      for i in 0..min(drawn, greatest(u32)) {
         order[i] = wrap(u32(w.draw() % max(b.cases, 1))) else { break }
         if apart { long_order[i] = (longest.get(wrap(w.draw() % max(longest.count, 1))) else 0) else { break } }
       }
@@ -817,14 +830,28 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
     if sat(Os.now_ns() - began) > w.budget { break }
     if nth < least_rounds or nth % 25 != 0 { continue }
     w.sift(&cycles, &ticks, &beside)
-    let so_far = Taken(cycles = cycles, ticks = ticks, loops = loops, columns = columns, rounds = nth, batch = n)
+    let so_far = Taken(
+      cycles = cycles,
+      ticks = ticks,
+      loops = loops,
+      columns = columns,
+      rounds = nth,
+      batch = row.batch,
+    )
     if w.is_narrow(&r, so_far, &probes, b.asked > 1) { break }
   }
   released(memory)
   w.sift(&cycles, &ticks, &beside)
   w.calmest = min(w.calmest, w.calm)
   // What came of it.
-  let all = Taken(cycles = cycles, ticks = ticks, loops = loops, columns = columns, rounds = row.rounds, batch = n)
+  let all = Taken(
+    cycles = cycles,
+    ticks = ticks,
+    loops = loops,
+    columns = columns,
+    rounds = row.rounds,
+    batch = row.batch,
+  )
   let empty = find(&probes, b.asked, false, false)
   let link = find(&probes, sat(b.asked + 1), true, false)
   w.put_side(&b, &r, all, &probes, 0, &row.first)
@@ -1014,27 +1041,47 @@ positional fn warmed(room: [u8]) -> u64 {
   return all
 }
 
-// Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room].
+// What two runs of one loop counted together.
+positional fn added(a: Run, b: Run) -> Run {
+  return Run(
+    cycles = sat(a.cycles + b.cycles),
+    ticks = sat(a.ticks + b.ticks),
+    other = sat(a.other + b.other),
+    events = Events(four = wrap(a.events.four + b.events.four), last = wrap(a.events.last + b.events.last)),
+  )
+}
+
+// Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room], and that
+// [Work.turns] times.
 positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: &[u8], n: u64) -> Call {
   let stride = u64(b.stride)
   let small = &room[0..sat(n * stride)] else { return Call() }
   let large = &room[sat(n * stride)..sat(sat(3 * n) * stride)] else { return Call() }
   let before = w.watched()
-  b.fill(order[0..n] else [], &small)
-  w.seen = wrap(w.seen + warmed(small))
-  let one = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts)
-  b.fill(order[n..sat(3 * n)] else [], &large)
-  w.seen = wrap(w.seen + warmed(large))
-  let two = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts)
+  var one = Run()
+  var two = Run()
+  var why: Why = .none
+  for turn in 0..w.turns {
+    let from: u64 = sat(sat(3 * n) * turn)
+    b.fill(order[from..sat(from + n)] else [], &small)
+    w.seen = wrap(w.seen + warmed(small))
+    let shorter = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts)
+    b.fill(order[sat(from + n)..sat(from + sat(3 * n))] else [], &large)
+    w.seen = wrap(w.seen + warmed(large))
+    let longer = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts)
+    if why == .none { why = judged(shorter) }
+    if why == .none { why = judged(longer) }
+    one = added(one, shorter)
+    two = added(two, longer)
+  }
+  let calls: u64 = sat(n * w.turns)
   let after = w.watched()
-  var why = judged(one)
-  if why == .none { why = judged(two) }
   // A core that changed its frequency within the sample took the two loops at another pace.
   let first = pace(one)
   let second = pace(two)
   let far = if first > second then first - second else second - first
-  // The two counters are read one after the other, which a short loop notices: some 40 cycles are no change.
-  if why == .none and far > sat(2000 + 40000000 / max(one.other, 1)) { why = .frequency }
+  // The two counters are read one after the other, which a short loop notices: some 40 cycles of each are no change.
+  if why == .none and far > sat(2000 + 40000000 * u64(w.turns) / max(one.other, 1)) { why = .frequency }
   // Time tells no other work from a slower core. A core that is as slow before the sample as after it did not change.
   if why == .none and not w.counts and max(before, after) > sat(min(before, after) + min(before, after) / calm_cycles) {
     why = .shared
@@ -1047,12 +1094,17 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
     return Call()
   }
   let more = Events(
-    four = (w.more_of(one, two, n, 0), w.more_of(one, two, n, 1), w.more_of(one, two, n, 2), w.more_of(one, two, n, 3)),
-    last = w.more_of(one, two, n, 4),
+    four = (
+      w.more_of(one, two, calls, 0),
+      w.more_of(one, two, calls, 1),
+      w.more_of(one, two, calls, 2),
+      w.more_of(one, two, calls, 3)
+    ),
+    last = w.more_of(one, two, calls, 4),
   )
   return Call(
-    cycles = wrap(i64(min(u128(sat(two.cycles - one.cycles)) * 1000 / max(n, 1), 1 << 62))),
-    ticks = wrap(i64(min(u128(sat(two.ticks - one.ticks)) * 1000 / max(n, 1), 1 << 62))),
+    cycles = wrap(i64(min(u128(sat(two.cycles - one.cycles)) * 1000 / max(calls, 1), 1 << 62))),
+    ticks = wrap(i64(min(u128(sat(two.ticks - one.ticks)) * 1000 / max(calls, 1), 1 << 62))),
     loops = (one.cycles, two.cycles, one.ticks, two.ticks),
     beside = max(before, after),
     events = more,
@@ -1594,7 +1646,9 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
         p.write(" ")
         p.write(hundredths(&r, net_event(first.alone, row.empty, e)))
       }
-      p.write("\n")
+      p.write("; a loop goes through ")
+      p.write_number(sat(row.loop_bytes + 1023) >> 10)
+      p.write(" KiB\n")
     }
     Shell.say(p.text.used())
     p.text.count = 0
@@ -1617,7 +1671,9 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
   p.write_number(row.batch)
   p.write(" and ")
   p.write_number(sat(2 * row.batch))
-  p.write(" calls; code for ")
+  p.write(" calls, of which a loop goes through ")
+  p.write_number(sat(row.loop_bytes + 1023) >> 10)
+  p.write(" KiB; code for ")
   p.write(target(row.isa))
   p.write("\n")
   label(&p, "cycles a call", 18)
@@ -1755,6 +1811,7 @@ struct ToldRow {
   longest: u32
   left_out: u32
   calls: u64
+  loop_bytes: u64   // The bytes of the records that the longer loop of a sample goes through.
   rounds: u32
   sides: [ToldSide]
   alone: Json.Perhaps(ToldCompared) = Json.Perhaps(of = [])
@@ -1861,6 +1918,7 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
       longest = row.longest,
       left_out = row.unclear,
       calls = row.batch,
+      loop_bytes = row.loop_bytes,
       rounds = row.rounds,
       sides = sides.used(),
       alone = alone,
