@@ -1,0 +1,11 @@
+/// A parameter that can be one number alone is that in every input, also in those where the ends of the parameters meet.
+module OneNumber
+
+fn doubled(x: T) -> T where T in unsigned { return wrap(x * 2) }
+
+property(a: u8, b: u8, only: T in 5..=5) {
+  doubled(x = only) == 10
+  a <= 255 and b <= 255
+}
+
+property(a: u32, only: i32 in -3..=-3, none: u8 in 0..=0) { only == -3 and none == 0 and a >= 0 }

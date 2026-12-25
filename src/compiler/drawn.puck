@@ -1183,7 +1183,7 @@ positional fn at_level(i: &Inputs, one: Item, level: u32, nth: u32) -> u256 {
       else if end == 4 then wrap(middle - unit(one.kind))
       else if end == 5 then wrap(middle + (wrap(high - middle) >> 1) + 1)
       else wrap(one.low + 1)
-  return if holds(one, n) then n else if end == 4 then wrap(high - 1) else high
+  return if holds(one, n) then n else if end == 4 and one.span > 0 then wrap(high - 1) else high
 }
 
 // How many elements the view [one] has at [level].
