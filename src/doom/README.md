@@ -44,7 +44,7 @@ says what is played. On two machines:
     puckc run src/doom --data wad=doom1.wad --network --text "words=-net 1 10.0.0.2 -warp 1 1"
     puckc run src/doom --data wad=doom1.wad --network --text "words=-net 2 10.0.0.1"
 
-A machine can also be `10.0.0.2:5030`. A page plays along with `?play=doom&network&words=-net 2 10.0.0.1`, if its server
+A machine can also be `10.0.0.2:5030`, or have a name: `--find mate.local --text "words=-net 1 mate.local"`. A page plays along with `?play=doom&network&words=-net 2 10.0.0.1`, if its server
 runs with `--network` and its machine is reached at the port.
 
 ## What it comes to

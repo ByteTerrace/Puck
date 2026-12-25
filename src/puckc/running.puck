@@ -18,6 +18,7 @@ import Installs
 import KeptDigests
 import Linking
 import Lists
+import MachineNames
 import Messages
 import Os
 import Paths
@@ -62,6 +63,8 @@ struct Options {
   // Whether the world in the window sends and gets letters.
   network: bool = false
   given: Lists.List(Given) = Lists.List(memory = [])
+  // The names of machines whose addresses go into the words that are given.
+  hosts: Lists.List(Shell.Path) = Lists.List(memory = [])
   kept: Lists.List(Given) = Lists.List(memory = [])
 }
 
@@ -733,6 +736,8 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.headless = true
     } else if word == "--frames" and number > 0 {
       to.frames = number
+    } else if word == "--find" and next != "" {
+      m.room.push(&to.hosts, Shell.Path(text = next))
     } else if word == "--data" or word == "--text" or word == "--keep" {
       let cut = first_position(for c in next where c == '=') else 0
       if cut == 0 or cut > 64 {
@@ -928,6 +933,14 @@ positional fn make_store(
     return Workspace.cannot(&m, "write", file)
   }
   if not publish(&m, p.root, worlds.used()) { return Workspace.cannot(&m, "write", m.room.joined([p.root, "/edit"])) }
+  for host in o.hosts.used() {
+    let address = MachineNames.address_of(&m, host.text)
+    if address == "" { return Workspace.refuse(first = "no machine is called `", second = host.text, third = "`") }
+    for i in 0..o.given.count {
+      let one = &o.given.used()[i] else { break }
+      if not one.is_file { one.text = MachineNames.put(&m, one.text, host.text, address) }
+    }
+  }
   if not give_data(&m, &p, o.given.used(), Sessions.data_of(&s), system == .web) { return 1 }
   if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")

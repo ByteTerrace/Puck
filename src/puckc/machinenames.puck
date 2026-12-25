@@ -1,0 +1,57 @@
+/// Finds other machines by their names for a run: a world can only send letters to addresses, since what a name stands
+/// for differs from day to day and is no input. The module is raw because the system takes addresses.
+raw module MachineNames
+import Os
+import Shell
+import Texts
+
+foreign c {
+  fn look_up(name: ptr, service: ptr, wants: ptr, to: ptr) -> i32
+  fn give_back(first: ptr)
+}
+
+/// The first IPv4 address of [name], as `a.b.c.d`, or an empty text if there is none.
+export positional fn address_of(m: &Shell.Shell, name: [u8]) -> [u8] {
+  // Winsock starts with the first socket of [Os].
+  let first = Os.open_socket()
+  if first != 0 { Os.close_socket(s = first) }
+  let library: ptr = if Os.system == "win" then "ws2_32.dll" else "libc.so.6"
+  let looks = Os.symbol(library = library, name = "getaddrinfo")
+  let gives = Os.symbol(library = library, name = "freeaddrinfo")
+  if looks == null or gives == null { return "" }
+  let wants = stack(48)       // addrinfo: AF_INET and SOCK_DGRAM.
+  store(i32, wants + 4, 2)
+  store(i32, wants + 8, 2)
+  let found = stack(8)
+  if look_up(at = looks, name = address(m.room.joined([name, "\0"])), service = null, wants = wants, to = found) != 0 {
+    return ""
+  }
+  let one = load(ptr, found)
+  // The two systems have the name and the address in another order. The address itself is behind the family and the port.
+  let own = load(ptr, one + (if Os.system == "win" then 32 else 24))
+  let w = stack(Texts.Writer(to = stack([u8; 16])))
+  for i in 0..4 {
+    if i != 0 { w.write(".") }
+    w.write_number(load(u8, own + 4 + i))
+  }
+  give_back(at = gives, first = one)
+  return m.room.copy(w.shortened())
+}
+
+/// Puts [address] in the place of each word [name] in [text], also of one with a `:` and a port behind it.
+export positional fn put(m: &Shell.Shell, text: [u8], name: [u8], address: [u8]) -> [u8] {
+  var all: [u8] = ""
+  var rest = text
+  var is_first = true
+  while length(rest) > 0 bound greatest(u32) {
+    let end = first_position(for c in rest where c == ' ') else length(rest)
+    let word = rest[0..end] else ""
+    let host = Texts.nth_part(word, ':', 0)
+    let port = word[length(host)..] else ""
+    let new = if host == name then m.room.joined([address, port]) else word
+    all = m.room.joined([all, if is_first then "" else " ", new])
+    is_first = false
+    rest = rest[sat(end + 1)..] else ""
+  }
+  return all
+}
