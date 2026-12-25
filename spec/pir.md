@@ -158,7 +158,8 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 Guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
 
 Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and APERF, which `rdpru` reads:
-guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Each read stands between two `lfence`, so that nothing
+guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc` reads as counter n, in as many bits
+as that has: the system has to let the thread read it. Each read stands between two `lfence`, so that nothing
 before it is under way and nothing behind it has begun. A `stamp` has its place among loads and stores as an
 atomic step has (§3.4). No built-in gives one: [Probes](../src/compiler/probes.puck) writes them for
 [`puckc measure`](../src/puckc/README.md#measuring).
