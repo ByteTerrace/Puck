@@ -14,6 +14,7 @@
 /// The one file of the lines has no digest. So it lies on the disk before it takes its place ([Shell.write]), and it
 /// waits a moment for who reads the one before, which every command does: without it the next one proves lines again.
 raw module Shelves
+import Commands
 import Crews
 import Folders
 import KeptDigests
@@ -51,7 +52,7 @@ export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bo
 positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
   let folder = m.kept_in(out)
   if folder == "" { return s.check() }
-  s.own = m.own_digest()
+  s.own = Commands.own_digest(&m)
   let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
   let reads = Folders.Folder(call = u64(address(write_one)), given = u64(address(asked)))
   s.lines.folder = if asked.folder == "" then Folders.Folder() else reads
@@ -70,7 +71,7 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
     let all = stack(Lists.List(u64))
     for k in 0..offers.count { if let one = &offers.used()[k] { m.room.push(&all, u64(address(one))) } }
     // What is not taken is checked.
-    Crews.try_run(m.crew(), address(take_one), all.used())
+    Crews.try_run(Commands.crew(&m), address(take_one), all.used())
     m.arena.reset(mark)
   }
   let more = stack(More)

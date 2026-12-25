@@ -3,10 +3,11 @@ raw module Gathered
 import Arenas
 import CallRecords
 import Codes
+import Growable
+import Indexes
 import KeptModules
 import Lists
 import Measured
-import MulCrc
 import Often
 import Pages
 import Pir
@@ -23,8 +24,6 @@ import Views
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
-// The places of a table that finds functions by their names and files: more than there are functions.
-const places: u32 = 1 << 17
 // The turns that a loop takes whose number nobody knows.
 const few: u64 = 100
 
@@ -33,7 +32,7 @@ export struct Facts {
   arena: Arenas.Arena
   room: Supplies.Supply
   all: Lists.List(Measured.Fact)
-  index: &[u32]
+  index: Indexes.Index       // Finds a function by its name and its file.
   failed: Lists.List([u8])   /// The images that could not be made, each with the reason.
   upper: bool
   timed: bool
@@ -47,7 +46,6 @@ export positional fn open(g: &Facts, m: &Shell.Shell) -> bool {
     return false
   }
   g.room.open(&g.arena.source)
-  g.index = g.room.zeros(places)
   return true
 }
 
@@ -125,19 +123,28 @@ positional fn is_wanted(t: &Symbols.Table, s: &Sessions.Session, program: u32, a
 
 // ---- The functions
 
-// The function with the name and the file of [like], which is new if nobody told of it before.
+// The function with the name and the file of [like], which is new if nobody told of it before, or [nowhere] if there is
+// no memory for it.
 positional fn fact(g: &Facts, like: &Measured.Fact) -> u32 {
-  var place = u32(MulCrc.hash(data = like.name, seed = 0) >> 32) % places
-  while true bound places {
-    let at = g.index[place] else { break }
-    if at == 0 { break }
-    let one = &g.all.used()[at - 1] else { break }
-    if one.name == like.name and one.path == like.path { return at - 1 }
-    place = wrap(place + 1) % places
+  let all = &g.all.used()
+  let next = min(g.all.count, Indexes.most)
+  let at = Growable.find_or_insert_text(
+    into = &g.index,
+    text = like.name,
+    number = next,
+    same = (n) { is_of(&all, n, &like) },
+    from = &g.room.from,
+  ) else {
+    g.room.mark_short()
+    return nowhere
   }
-  g.room.push(&g.all, like)
-  g.index[place] = g.all.count else { return 0 }
-  return sat(g.all.count - 1)
+  if at == next { g.room.push(&g.all, like) }
+  return at
+}
+
+positional fn is_of(all: &[Measured.Fact], at: u32, like: &Measured.Fact) -> bool {
+  let one = &all[at] else { return false }
+  return one.name == like.name and one.path == like.path
 }
 
 // Adds [own] to what is known of the function. The one that stands in the image of its module says how it is.

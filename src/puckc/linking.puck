@@ -2,6 +2,7 @@
 raw module Linking
 import Builds
 import Checkout
+import Commands
 import Files
 import Grammar
 import KeptDigests
@@ -278,7 +279,7 @@ positional fn say_place(m: &Shell.Shell, sources: [Sessions.Source], home: [u8],
     let text = m.read(one.path) else ""
     s.name_source(path = one.path, text = text, standard = one.standard, named = one.named)
   }
-  if s.read_sources(m.crew()) == none and s.check() {
+  if s.read_sources(Commands.crew(&m)) == none and s.check() {
     let place = Priced.endless_at(&s, &m.system, home, name)
     if place != "" { Shell.warn(m.room.joined(["puckc: it begins at ", place, "\n"])) }
   }
@@ -321,7 +322,7 @@ export positional fn program(
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
-  w.linker.crew = m.crew()
+  w.linker.crew = Commands.crew(&m)
   w.begin(first.name)
   let others = reached.used()[1..] else []
   for k in others { w.join((s.parts.get(k) else first).name) }
