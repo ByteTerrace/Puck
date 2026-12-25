@@ -143,6 +143,9 @@ that it runs on, beside what the [price model](../compiler/costs.puck) says of t
 calls of a second function of that module, and `--lines` the two sides of each line with `=>` behind the function,
 with inputs that meet its condition.
 
+[spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
+instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
+
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
 cases are those of the block, drawn once and taken in a new order in every pass, since a processor learns jumps

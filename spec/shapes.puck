@@ -1,0 +1,132 @@
+/// Shapes of code whose cost depends on what the processor does between instructions, to hold the price model
+/// (`Pipelines` in src/compiler) against a machine: `puckc measure Shapes spec/shapes.puck` on the Steam Deck, and with
+/// the upper target on the Steam Machine. What they compute is of no use.
+module Shapes
+import Chance
+
+// ---- Structs that are written by their members and read whole. A load of more than one store wrote waits until these
+// have left, and in a loop each such load waits for the one before.
+
+/// A number and one of twice its size, as such a struct often is.
+export struct Pair {
+  index: u32
+  far: u64
+}
+
+/// The same place, as the code can see.
+export fn same(kept: &[Pair], i: u32 in 0..16, c: Pair) where length(kept) >= 40 {
+  kept[i] = c
+  kept[i + 20] = kept[i]
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  same(kept = kept, i = i, c = Pair(index = i, far = far))
+}
+
+/// The place that [i] and [j] both name, which the code cannot see.
+export fn hidden(kept: &[Pair], i: u32 in 0..16, j: u32 in 0..16, c: Pair) where length(kept) >= 40 {
+  kept[i] = c
+  kept[j + 20] = kept[j]
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  hidden(kept = kept, i = i, j = i, c = Pair(index = i, far = far))
+}
+
+/// The same code at two places.
+export fn apart(kept: &[Pair], i: u32 in 0..16, j: u32 in 0..16, c: Pair) where length(kept) >= 40 {
+  kept[i] = c
+  kept[j + 20] = kept[j]
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  apart(kept = kept, i = i, j = (i + 7) % 16, c = Pair(index = i, far = far))
+}
+
+/// Sixteen such loads, each of what the turn itself stored.
+export fn chained(kept: &[Pair], c: Pair) where length(kept) >= 40 {
+  kept[0] = c
+  for k in 0..16 {
+    let p = kept[k]
+    kept[k + 1] = Pair(index = wrap(p.index + 1), far = p.far)
+    kept[k + 20] = kept[k + 1]
+  }
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  chained(kept = kept, c = Pair(index = i, far = far))
+}
+
+// ---- Taken jumps. Behind one the code comes a cycle later, and later still where many others were taken since it was,
+// but work that waits hides that.
+
+/// A small machine: a byte for each of [steps] instructions, the upper half of which says what it does with the
+/// register that the lower half names. No jump of it is easy to guess.
+export fn interpreted(program: [u8], steps: u32 in 0..=256, first: u32) -> u32 where length(program) == 256 {
+  let registers = stack([u32; 16])
+  var sum = first
+  var carry: u32 in 0..=1 = 0
+  for at in 0..steps {
+    let word = program[at]
+    let r = word & 15
+    let own = registers[r]
+    let does = word >> 4
+    if does == 0 {
+      registers[r] = sum
+    } else if does == 1 {
+      sum = own
+    } else if does == 2 {
+      carry = if own > ~sum then 1 else 0
+      wrap(sum += own)
+    } else if does == 3 {
+      carry = if own > sum then 1 else 0
+      wrap(sum -= own)
+    } else if does == 4 {
+      sum = sum & own
+    } else if does == 5 {
+      sum = sum | own
+    } else if does == 6 {
+      sum = sum ^ own
+    } else if does == 7 {
+      registers[r] = wrap(own + 1)
+    } else if does == 8 {
+      registers[r] = wrap(own - 1)
+    } else if does == 9 {
+      sum = (sum << 1) | carry
+    } else if does == 10 {
+      sum = (sum >> 1) | (carry << 31)
+    } else if does == 11 {
+      wrap(sum += carry)
+    } else if does == 12 {
+      registers[r] = (own << 4) | (own >> 28)
+    } else if does == 13 {
+      if carry != 0 { wrap(sum += r) }
+    } else if does == 14 {
+      registers[r] = ~own
+    } else {
+      carry = 1 - carry
+    }
+  }
+  return sum
+}
+
+workload(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(Chance.splitmix64(seed = seed, index = k) & 255) }
+  interpreted(program = program, steps = 256, first = first)
+}
+
+/// The same with a program of eight instructions, again and again, which the processor learns.
+export fn learned(program: [u8], steps: u32 in 0..=256, first: u32) -> u32 where length(program) == 256 {
+  return interpreted(program = program, steps = steps, first = first)
+}
+
+workload(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 0x21) }
+  learned(program = program, steps = 256, first = first)
+}
