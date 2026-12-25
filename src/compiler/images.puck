@@ -191,10 +191,10 @@ positional fn make_web(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool
     told.write("the system gives no memory for the code")
     return false
   }
-  var is_made = Wasm.write(&room, &work, &m, exports, &told, &w.web)
+  var is_made = Wasm.write(&room, &work, &w.linker, &m, exports, &told, &w.web)
   if is_made and w.web.has_wide and w.system == .web {
     w.wide.is_wide = true
-    is_made = Wasm.write(&room, &work, &m, exports, &told, &w.wide)
+    is_made = Wasm.write(&room, &work, &w.linker, &m, exports, &told, &w.wide)
     w.is_two = true
   }
   work.close()

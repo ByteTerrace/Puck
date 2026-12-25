@@ -441,7 +441,7 @@ positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Wri
   exports[0] = Wasm.Export(name = "entry", symbol = main)
   let made = stack(Wasm.Made)
   made.is_wide = w.linker.target.upper
-  let is_made = Wasm.write(&w.linker.room, &work, &m, exports, &told, &made)
+  let is_made = Wasm.write(&w.linker.room, &work, &w.linker, &m, exports, &told, &made)
   work.close()
   if not is_made { return none }
   tell(w.watch, .linked)

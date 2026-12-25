@@ -751,6 +751,9 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &Wasm
       w.push(&c, 'i', w.number_here(&c, 0, half))
       w.call_shape(&c, body.shape, Pir.Step(op = .call, symbol = body.name), nowhere, body.stacks)
     } else {
+      if n.number >= w.first_twin and w.first_twin != 0 {
+        if let one = &w.functions.used()[n.number] { one.asked = true }
+      }
       w.call_shape(&c, own.shape, Pir.Step(op = .call, symbol = own.name), nowhere, own.stacks)
     }
   } else if code == 0x11 {

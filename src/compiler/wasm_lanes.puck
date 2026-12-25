@@ -134,6 +134,10 @@ fn v181 llll ll _
 g0 g2 @half_products g1 g3 @half_products
 fn v213 llll ll _
 g0 g2 * g1 g3 *
+fn greater ll l _
+g0 g1 g0 g1 >s ?
+fn lesser ll l _
+g0 g1 g0 g1 <s ?
 // Lanes with every bit set where the lowest one is, by the bits of a lane
 fn lane_full ll l _
 g0 g1 << g0 -
@@ -253,4 +257,40 @@ fn v222 llll ll _
 g0 g2 @wide_products
 fn v223 llll ll _
 g1 g3 @wide_products
+// The bytes of a table by their numbers, and nothing for one that it does not have
+fn table_byte l l _
+g0 16 g0 16 <u ?
+fn v14 llll ll lll
+0 s6
+block loop g6 8 >=u ?b1
+g4 g0 g1 0 0 g2 g6 3 << >>u 255 & @table_byte @byte_at g6 3 << << | s4
+g5 g0 g1 0 0 g3 g6 3 << >>u 255 & @table_byte @byte_at g6 3 << << | s5
+g6 1 + s6 b0 end end g4 g5
+// The top bit of every lane
+fn marks_4 l l _
+g0 15 >>u 1 & g0 30 >>u 2 & | g0 45 >>u 4 & | g0 60 >>u 8 & |
+fn v132 ll i _
+g0 @marks_4 g1 @marks_4 4 << | low
+fn marks_2 l l _
+g0 31 >>u 1 & g0 62 >>u 2 & |
+fn v164 ll i _
+g0 @marks_2 g1 @marks_2 2 << | low
+fn v196 ll i _
+g0 63 >>u g1 63 >>u 1 << | low
+// Products of bytes in 16 bits, of the first four from a place on, and 32 bits held to 16 without a sign
+fn byte_product lll l _
+g0 g2 >>u 255 & g1 g2 >>u 255 & *
+fn byte_products lll l l
+g0 g2 >>u s3 g1 g2 >>u s1
+g3 g1 0 @byte_product g3 g1 8 @byte_product 16 << | g3 g1 16 @byte_product 32 << | g3 g1 24 @byte_product 48 << |
+fn v158 llll ll _
+g0 g2 0 @byte_products g0 g2 32 @byte_products
+fn v159 llll ll _
+g1 g3 0 @byte_products g1 g3 32 @byte_products
+fn held_short ll l _
+g0 32 g1 - << 32 >>s 0 @greater 65535 @lesser
+fn shorts_of ll l _
+g0 0 @held_short g0 32 @held_short 16 << | g1 0 @held_short 32 << | g1 32 @held_short 48 << |
+fn v134 llll ll _
+g0 g1 @shorts_of g2 g3 @shorts_of
 """

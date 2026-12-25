@@ -20,6 +20,7 @@
 /// one first, how many there can be in all.
 module Wasm
 import Arenas
+import Backend
 import Graphs
 import Linker
 import Lists
@@ -108,10 +109,12 @@ positional fn types_of(room: &Supplies.Supply, m: &Pir.Module, span: Spans.Span)
 }
 
 /// Writes [m] with the functions [exports] for others to [made], in room from [room]. [work] is an open arena for the
-/// work. Returns `false`, and tells why, where there is no code for it.
+/// work, and [l] has the bench on which the passes over a function run, as they do for machine code that every
+/// processor can run ([Backend]). Returns `false`, and tells why, where there is no code for it.
 export positional fn write(
   room: &Supplies.Supply,
   work: &Arenas.Arena,
+  l: &Linker.Linker,
   m: &Pir.Module,
   exports: [Export],
   told: &Texts.Writer,
@@ -200,6 +203,7 @@ export positional fn write(
   var hinted: u32 = 0
   WasmBytes.number(&room, &functions, in_all)
   WasmBytes.number(&room, &code, in_all)
+  let target = Backend.Target(executable = false, platform = .puck, upper = false)
   let frames: &[WasmDepths.Frame] = room.zeros(m.functions.count)
   let calls = stack(Lists.List(Graphs.Edge))
   for k in 0..m.functions.count {
@@ -213,7 +217,16 @@ export positional fn write(
     work.reset(0)
     let desk = stack(Supplies.Supply)
     desk.open(&work.source)
-    w.write(&desk, &m, f, &code)
+    let body = stack(Pir.Body)
+    if not l.bench.passed(&m, w.names, l.terms.used(), f, target, &body) {
+      told.write("the system gives no memory for the code")
+      return false
+    }
+    if l.bench.code.endless.is_so {
+      Linker.tell_endless(&l, Pir.text(of = &m, symbol = f.name), &told)
+      return false
+    }
+    w.write(&desk, f, &body, &code)
     if w.refusal != "" {
       told.write("WEB01 Function `@")
       told.write(Pir.text(of = &m, symbol = f.name))

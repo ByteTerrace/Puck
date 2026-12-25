@@ -360,7 +360,7 @@ positional fn make_web(c: &Code, told: &Texts.Writer) -> bool {
   }
   w.written.counts = c.host.module != null
   w.written.is_wide = c.host.module != null and c.host.upper
-  let is_made = Wasm.write(&room, &work, &m, exports, &told, &w.written)
+  let is_made = Wasm.write(&room, &work, &w.linker, &m, exports, &told, &w.written)
   work.close()
   if not is_made { return false }
   if c.host.module != null { return c.place_web(&told) }

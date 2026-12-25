@@ -1538,6 +1538,7 @@ const by_size: [Sizes] = [
   Sizes(op = .bits_xor, codes = [0x51, 0x51, 0x51, 0x51]),
   Sizes(op = .shift_left, codes = [0x6B, 0x8B, 0xAB, 0xCB]),
   Sizes(op = .shift_right, codes = [0x6D, 0x8D, 0xAD, 0xCD], signed = [0x6C, 0x8C, 0xAC, no_code]),
+  Sizes(op = .lanes_marks, codes = [0x64, 0x84, 0xA4, 0xC4]),
   Sizes(op = .lanes_equal, codes = [0x23, 0x2D, 0x37, 0xD6]),
   Sizes(op = .lanes_above, codes = [0x27, 0x31, 0x3B, 0xDA])
 ]
@@ -1682,12 +1683,22 @@ positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
       w.on_vectors(&room, 0x52)
       w.set(&room, w.slot_of(v, half))
     }
-  } else if op == .lanes_bits {
+  } else if op == .lanes_lookup {
     for half in 0..2 {
       w.get(&room, w.slot_of(a, half))
-      w.on_vectors(&room, 0x64)
+      w.get(&room, w.slot_of(w.operand(step, 1), half))
+      w.on_vectors(&room, 0x0E)
+      w.set(&room, w.slot_of(v, half))
     }
-    w.word(&room, 16)
+  } else if op == .lanes_squeeze {
+    // [Packs] has made other steps of it.
+    w.refuse("takes a step on lanes that no pass has lowered")
+  } else if op == .lanes_bits or op == .lanes_marks {
+    for half in 0..2 {
+      w.get(&room, w.slot_of(a, half))
+      w.on_vectors(&room, if op == .lanes_bits then 0x64 else code_for(op, false, kind))
+    }
+    w.word(&room, if op == .lanes_bits then 16 else 16 / max(kind.bytes(), 1))
     w.op(&room, 0x74)
     w.op(&room, 0x72)
     w.set(&room, w.slot_of(v, 0))
@@ -1733,6 +1744,18 @@ positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
     let b = w.operand(step, 1)
     let first: u8 = if has_sign(kind) then 0xDC else 0xDE
     for half in 0..2 {
+      if size == 0 {
+        // Of bytes the products in 16 bits, the sums in 32, and those in 16 again.
+        for k in 0..2 {
+          w.get_half(&room, a, half)
+          w.get_half(&room, b, half)
+          w.on_vectors(&room, 0x9E + u8(k))
+          w.on_vectors(&room, 0x7F)
+        }
+        w.on_vectors(&room, 0x86)
+        w.set(&room, w.slot_of(v, half))
+        continue
+      }
       if size == 1 {
         w.get_half(&room, a, half)
         w.get_half(&room, b, half)
@@ -1926,8 +1949,6 @@ positional fn direct(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   }
 }
 
-positional fn op_is_packed_only(op: Pir.Op) -> bool { return op == .lanes_above or op == .lanes_pairs }
-
 // What the other steps on lanes give, lane by lane.
 positional fn across(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let a = w.operand(step, 0)
@@ -1935,7 +1956,7 @@ positional fn across(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
     w.across_packed(&room, step)
     return
   }
-  if op_is_packed_only(step.op) {
+  if step.op.within(.lanes_above, .lanes_squeeze) {
     w.refuse("takes a step on lanes for other vectors than those of 32 bytes")
     return
   }
@@ -2170,13 +2191,15 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
     w.by_help(&room, step, "deposit")
   } else if op == .gather {
     w.by_help(&room, step, "gather")
+  } else if op == .bytes_pack {
+    w.by_help(&room, step, "pack_bytes")
   } else if op == .checksum {
     w.by_help(&room, step, "crc32")
   } else if op == .disjoint {
     w.is_apart(&room, step)
   } else if op == .direction {
     w.direct(&room, step)
-  } else if op.within(.lanes_equal, .lanes_least) or op == .lanes_above or op == .lanes_pairs {
+  } else if op.within(.lanes_equal, .lanes_least) or op.within(.lanes_above, .lanes_squeeze) {
     w.across(&room, step)
   } else if op == .vector or op == .insert {
     w.assemble(&room, step)
@@ -2211,13 +2234,10 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
   }
 }
 
-/// Writes the code of [f] behind [to], with its size before it. [room] is for the work. Where it cannot, [Work.refusal]
-/// says why.
-export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: Pir.Function, to: &Lists.List(u8)) {
-  if not Pir.show(of = &m, function = f, to = &w.body) {
-    w.refuse("has rows that are not there")
-    return
-  }
+/// Writes the code of [f], whose steps [body] shows, behind [to], with its size before it. [room] is for the work.
+/// Where it cannot, [Work.refusal] says why.
+export positional fn write(w: &Work, room: &Supplies.Supply, f: Pir.Function, body: &Pir.Body, to: &Lists.List(u8)) {
+  w.body = body
   w.slots = Lists.List(memory = [])
   w.code = Lists.List(memory = [])
   w.locals = Lists.List(memory = [])
