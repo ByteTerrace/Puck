@@ -10,7 +10,7 @@
   import { net } from './net.js';
   const doors = Array.from({ length: 7 }, (_, k) => `http://127.0.0.1:${Number(location.port) - 6 + k}`), log = document.getElementById('log');
   let told = Promise.resolve();
-  const say = text => { log.textContent += text; told = told.then(() => fetch('/stand/said', { method: 'POST', body: text })); };
+  const say = text => { log.textContent += text; told = told.then(() => fetch('/stand/said', { method: 'POST', body: text, keepalive: true })); };
   const PHASE = sessionStorage.getItem('left') ? '2' : '1';
   if (PHASE === '1') { sessionStorage.setItem('left', 'yes'); say(`${navigator.userAgent}\n`); }
   const variables = { PHASE, PAGE: location.origin + location.pathname };
