@@ -272,6 +272,7 @@ positional fn nested(
     }
   }
   if kind == .List { return TellTypes.list(&c, node, want.type) }
+  if kind == .Argument { return TellTypes.named_element(&c, node) }
   return never(&c, not_yet(kind), node)
 }
 
@@ -711,6 +712,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
       TellTypes.brackets(&c, value)
     }
   }
+  let named: [u32] = if size.by == 0 or not c.goes_on() then [] else named_elements(&c, value, size.by, size.count)
   if c.kind(first) == .For { c.stop(.worked_out_constants, value) }
   if is_text and of.type != c.plain(.u8) { c.stop(.list, value) }
   if not c.goes_on() { return 0 }
@@ -730,6 +732,7 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   var at = first
   var failed = nowhere
   for nth in 0..many {
+    at = named[nth] else at
     let from = c.parts.count
     let given = c.given.count
     let one = fitted(&c, at, of)
@@ -1043,6 +1046,41 @@ export positional fn size_of(c: &Checking.Checking, node: u32, most: u32) -> Siz
   let is_plain = row.traits & .holds == .none and row.is.marks & (.set | .optional) == .none
   if not is_plain or Enums.numbers(&c, type) != Bounds.between(0, i256(count) - 1) { TellTypes.no_count(&c, node) }
   return Sized(count = count, by = type)
+}
+
+/// The values in the list [node] of the elements of a table that the variants of [by] read, of which there are [count],
+/// by the numbers of these. Each has the name of its variant in front of it, so the order in which either stands says
+/// nothing. The checker stops if one is missing or there twice, or if they have no names.
+export positional fn named_elements(c: &Checking.Checking, node: u32, by: u32, count: u32) -> [u32] {
+  let all: &[u32] = c.kept.zeros(count)
+  var part = c.first(node)
+  var is_named = c.kind(node) == .List and part != nowhere
+  while part != nowhere and is_named bound nowhere {
+    is_named = c.kind(part) == .Argument
+    part = c.after(node, part)
+  }
+  if not is_named {
+    TellNames.unnamed_elements(&c, by, node, count)
+    return []
+  }
+  part = c.first(node)
+  while part != nowhere and c.goes_on() bound nowhere {
+    let own = Enums.find(&c, by, c.word(part, 0)) else Types.Part()
+    let nth: u32 = sat(u32(c.limit_of(own.number)))
+    if own.name == 0 or (all[nth] else 1) != 0 {
+      TellNames.bad_element(&c, by, part, own.name != 0)
+      return []
+    }
+    References.member(&c, c.tree.node(part).first, by, c.word(part, 0))
+    all[nth] = c.part(part, 0) else { return [] }
+    part = c.after(node, part)
+  }
+  for one in c.variants(by) {
+    if (all[c.limit_of(one.number)] else 1) != 0 { continue }
+    TellTypes.missing_element(&c, node, c.text(one.name))
+    return []
+  }
+  return all
 }
 
 /// How many elements [node] says, which is a number of 1 to [most].
@@ -2824,6 +2862,7 @@ positional fn nested_ending(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let type = Optionals.type_of(&c, to.type)
   let from = c.checks.count
+  if counts.kind == .none and cut == .none and is_past(&c, node, to) { return Optionals.nothing(&c, type) }
   var found = if counts.kind != .none then way_counted(&c, node, to, want, &counts)
       else if cut == .none then failing(&c, node, to)
       else failing_low(&c, node, cut)
@@ -2847,6 +2886,16 @@ positional fn nested_ending(
   Records.add(&c, made.value)
   c.kept.push(&c.parts, made.there)
   return Records.made(&c, type, parts)
+}
+
+// Whether [node] is a whole number without a type that is none of the type [to], as `255` in a way for an `i8`. It goes
+// on exactly as other numbers of a way do, so the `else` is for it.
+positional fn is_past(c: &Checking.Checking, node: u32, to: Checking.Said) -> bool {
+  if not to.kind.is_integer() or not is_untyped(&c, node) or is_choice(&c, ungrouped(&c, node)) { return false }
+  let found = widest(&c, node)
+  // What stops it is told where it is worked out.
+  if not c.goes_on() { c.retry() }
+  return found.gives == .whole and not found.range.within(Bounds.full(to.kind))
 }
 
 // The low bits of what [node] gives, where an `else` is for what fails in it.
@@ -3073,6 +3122,25 @@ export positional fn choice(
 
 // The same. It is [learnt] if what stands in front of it knows on each way how [ask] ends.
 positional fn choice_of(
+  c: &Checking.Checking,
+  ask: Checking.Found,
+  one: Checking.Found,
+  two: Checking.Found,
+  yes: u32,
+  no: u32,
+  want: Checking.Want,
+  node: u32,
+  learnt: bool,
+) -> Checking.Found {
+  let is_bare = Numbers.is_choice_of_bare(&c, one) and Numbers.is_choice_of_bare(&c, two)
+  let made = choice_between(&c, ask, one, two, yes, no, want, node, learnt)
+  if is_bare and made.gives == .value {
+    if let known = &c.draft.about.used()[made.value] { known.is_bare = true }
+  }
+  return made
+}
+
+positional fn choice_between(
   c: &Checking.Checking,
   ask: Checking.Found,
   one: Checking.Found,
@@ -8105,6 +8173,7 @@ positional fn entry(c: &Checking.Checking, node: u32, type: u32) -> Checking.Fou
       return found
     }
   }
+  if c.kind(node) == .Argument { return TellTypes.named_element(&c, node) }
   if is_name and what.means == .nothing and c.word(node, 0) != "none" {
     return TellNames.unknown_name(&c, node, Checking.Want())
   }

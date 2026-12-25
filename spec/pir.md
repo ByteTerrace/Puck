@@ -70,6 +70,9 @@ to the effect limits in §4.
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
   byte into `u32`. `lanes.least` returns the smallest lane.
+- `lanes.gt` reads unsigned lanes as two's complement and gives all ones where the first is greater.
+  `lanes.pairs` takes vectors of 32 or 64 bytes of `i16`, `i32` or `u32`, multiplies by lane with
+  the sign of the type and adds neighbouring products, modulo twice the width: `u32` lanes for 16 bits and `u64` for 32.
 - `disjoint` tests byte ranges given as two address and `u64` size pairs.
 - For `shade` in `gpu` code, `sqrt sin cos exp fract` take one operand,
   `atan2 pow` take two and `smoothstep` takes three. Operands and result share one
@@ -137,7 +140,8 @@ order of `clamp` bounds (`FIX04` or `FIX06`).
 `atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
 `load loose` and `store loose` read and write the members of a struct that is read or written whole. No other thread
-has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them.
+has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them,
+and [`Contents`](../src/compiler/contents.puck) leaves out those that find or leave what is known to be there.
 Signal between threads by a word of its own, never by a member of a struct that is assigned whole.
 `gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
 write both say so, and a write may put zeros there.
@@ -208,7 +212,7 @@ See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault r
 
 [Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
 All four support `const load store add.wrap sub.wrap min max and or xor`
-and the six `lanes.` operations above. The following limits apply to the
+and the `lanes.` operations above. The following limits apply to the
 additional operations Abreast emits directly. Shifts take a constant
 from zero up to but excluding the lane width in bits.
 
@@ -219,12 +223,16 @@ from zero up to but excluding the lane width in bits.
 | `u32x8` | no | yes | yes |
 | `u64x4` | no | no | yes |
 
+Lanes with a sign are `i8x32`, `i16x16` and `i32x8`, which `wrap` makes of the unsigned
+type of that width and back without an instruction. They support `min max add.sat sub.sat`, and those of 16 and
+32 bits `shr`. `i64x4` is not packed: Abreast has `lanes.gt` choose there.
+
 Ordinary `u64x4` code also admits saturating sums and differences.
 The [x86 selector](../src/compiler/packed.puck) implements them lane by lane.
 
 On ISA 2 Abreast takes 64 bytes and masks. These vectors support the operations of the table without a gap: `mul.wrap`
 for lanes of 2, 4 and 8 bytes, `add.sat sub.sat` for 1 and 2, shifts from 2 on, and `min max` for all.
-Bitwise operations and `not` also take masks.
+Lanes with a sign, `i64x8` too, support the last three and comparisons, and `wrap` makes them here too. Bitwise operations and `not` also take masks.
 
 | Step | Meaning |
 |---|---|

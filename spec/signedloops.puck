@@ -1,0 +1,187 @@
+/// Loops over numbers with a sign, to time what [Abreast](../src/compiler/abreast.puck) makes of them: `puckc measure
+/// SignedLoops spec/signedloops.puck` with the code of two compilers. Each length is drawn anew, for a processor learns
+/// the jumps of one that comes again: `short` has those where lanes begin to pay, and `long` some around the 1,003 that
+/// other compilers were compared at.
+module SignedLoops
+import Chance
+
+const few: u32 = 48
+const many: u32 = 1050
+
+fn draw(to: &[T], n: u32, seed: u64) where T in i8, i16, i32, i64 {
+  for i in 0..min(length(to), n) { to[i] = wrap(Chance.splitmix64(seed = seed, index = i)) }
+}
+
+/// The greatest number of [v].
+export fn most(v: [i32]) -> i32 {
+  var all: i32 = least(i32)
+  for it in v { all = max(all, it) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i32; few])
+  draw(to = a, n = n, seed = seed)
+  most(v = a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i32; many])
+  draw(to = a, n = n, seed = seed)
+  most(v = a[0..n])
+}
+
+/// The same of 64 bits, for which the baseline has a comparison and a choice.
+export fn most_words(v: [i64]) -> i64 {
+  var all: i64 = least(i64)
+  for it in v { all = max(all, it) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i64; few])
+  draw(to = a, n = n, seed = seed)
+  most_words(v = a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i64; many])
+  draw(to = a, n = n, seed = seed)
+  most_words(v = a[0..n])
+}
+
+/// Holds each number of [to] between two others.
+export fn hold(to: &[i32]) {
+  for i in 0..length(to) { to[i] = clamp(to[i], -1000000, 1000000) }
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i32; few])
+  draw(to = a, n = n, seed = seed)
+  hold(to = &a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i32; many])
+  draw(to = a, n = n, seed = seed)
+  hold(to = &a[0..n])
+}
+
+/// Adds [b] to [to], held to the ends of 16 bits,
+export fn add_short(to: &[i16], b: [i16]) {
+  for i in 0..min(length(to), length(b)) { to[i] = sat(to[i] + b[i]) }
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i16; few])
+  draw(to = a, n = n, seed = seed)
+  let b = stack([i16; few])
+  draw(to = b, n = n, seed = ~seed)
+  add_short(to = &a[0..n], b = b[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i16; many])
+  draw(to = a, n = n, seed = seed)
+  let b = stack([i16; many])
+  draw(to = b, n = n, seed = ~seed)
+  add_short(to = &a[0..n], b = b[0..n])
+}
+
+/// or of 32, for which there is no instruction.
+export fn add(to: &[i32], b: [i32]) {
+  for i in 0..min(length(to), length(b)) { to[i] = sat(to[i] + b[i]) }
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i32; few])
+  draw(to = a, n = n, seed = seed)
+  let b = stack([i32; few])
+  draw(to = b, n = n, seed = ~seed)
+  add(to = &a[0..n], b = b[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i32; many])
+  draw(to = a, n = n, seed = seed)
+  let b = stack([i32; many])
+  draw(to = b, n = n, seed = ~seed)
+  add(to = &a[0..n], b = b[0..n])
+}
+
+/// Adds up bytes in 64 bits,
+export fn sum_bytes(v: [i8]) -> i64 {
+  var all: i64 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i8; few])
+  draw(to = a, n = n, seed = seed)
+  sum_bytes(v = a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i8; many])
+  draw(to = a, n = n, seed = seed)
+  sum_bytes(v = a[0..n])
+}
+
+/// numbers of 16 bits,
+export fn sum_short(v: [i16]) -> i64 {
+  var all: i64 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i16; few])
+  draw(to = a, n = n, seed = seed)
+  sum_short(v = a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i16; many])
+  draw(to = a, n = n, seed = seed)
+  sum_short(v = a[0..n])
+}
+
+/// and of 32.
+export fn sum(v: [i32]) -> i64 {
+  var all: i64 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i32; few])
+  draw(to = a, n = n, seed = seed)
+  sum(v = a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i32; many])
+  draw(to = a, n = n, seed = seed)
+  sum(v = a[0..n])
+}
+
+/// Adds up the products of [a] and [b].
+export fn product(a: [i32], b: [i32]) -> i64 {
+  var all: i64 = 0
+  for i in 0..min(length(a), length(b)) { all = wrap(all + i64(a[i]) * i64(b[i])) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i32; few])
+  draw(to = a, n = n, seed = seed)
+  let b = stack([i32; few])
+  draw(to = b, n = n, seed = ~seed)
+  product(a = a[0..n], b = b[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i32; many])
+  draw(to = a, n = n, seed = seed)
+  let b = stack([i32; many])
+  draw(to = b, n = n, seed = ~seed)
+  product(a = a[0..n], b = b[0..n])
+}
+
+/// Counts the numbers above [x].
+export fn above(v: [i32], x: i32) -> u32 {
+  return count(for it in v where it > x)
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([i32; few])
+  draw(to = a, n = n, seed = seed)
+  above(v = a[0..n], x = 1000000000)
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([i32; many])
+  draw(to = a, n = n, seed = seed)
+  above(v = a[0..n], x = 1000000000)
+}
