@@ -1,5 +1,5 @@
-// Vulkan's names, as Khronos's registry has them. src/bindings/vulkan writes this file from the registry of version 1.4.363 and the list in
-// src/bindings/vulkan/engine.txt: change the list and run it, and nothing here (puck-vulkan).
+// Vulkan's names, as Khronos's registry has them. tools/bindings/vulkan writes this file from the registry of version 1.4.363 and the list in
+// tools/bindings/vulkan/engine.txt: change the list and run it, and nothing here (puck-vulkan).
 //
 // The registry is Copyright 2015-2026 The Khronos Group Inc., under Apache-2.0 OR MIT (SPDX-License-Identifier: Apache-2.0 OR MIT), and what is
 // taken from it here is under the same.

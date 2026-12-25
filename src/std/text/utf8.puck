@@ -17,7 +17,7 @@
 /// counts byte by byte: its first byte alone is the fault, and reading goes on at the next byte.
 module Utf8
 import ByteWords
-import Chance
+import SplitMix64
 
 /// One scalar read from bytes: its value, how many bytes it took, and whether they were well formed. An ill-formed byte
 /// has the length 1 and the scalar 0, and past the end the length is 0.
@@ -234,7 +234,7 @@ export fn fault(bytes: [u8]) -> u32? {
 workload(n: u32 in 1..=255, seed: u64) {
   let text = stack([u8; 256])
   for i in 0..128 {
-    let draw = Chance.splitmix64(seed = seed, index = i) >> 32
+    let draw = SplitMix64.at(seed = seed, index = i) >> 32
     text[2 * i] = if draw % 8 == 0 then 0xC3 else 'e'
     text[2 * i + 1] = if draw % 8 == 0 then 0xA9 else 'n'
   }
@@ -358,7 +358,7 @@ export fn count(bytes: [u8]) -> u32 {
 workload(n: u32 in 1..=255, seed: u64) {
   let text = stack([u8; 256])
   for i in 0..128 {
-    let draw = Chance.splitmix64(seed = seed, index = i) >> 32
+    let draw = SplitMix64.at(seed = seed, index = i) >> 32
     text[2 * i] = if draw % 8 == 0 then 0xC3 else 'e'
     text[2 * i + 1] = if draw % 8 == 0 then 0xA9 else 'n'
   }
@@ -484,7 +484,7 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=most_text, breaks: u
   let text = stack([u8; most_text + longest])
   var at: u32 in 0..=most_text + longest = 0
   while at < size bound most_text {
-    let draw = Chance.splitmix64(seed = seed, index = at)
+    let draw = SplitMix64.at(seed = seed, index = at)
     if (draw >> 8) % 100 < ascii {
       for _ in 0..1 + (draw >> 16) % most_run {
         if at >= size { break }
@@ -504,7 +504,7 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=most_text, breaks: u
     }
   }
   for k in 0..breaks {
-    let draw = Chance.splitmix64(seed = ~seed, index = k)
+    let draw = SplitMix64.at(seed = ~seed, index = k)
     if at > 0 { text[u32(draw >> 32) % at] = edges[draw % edge_count] }
   }
   agrees(bytes = text[0..at])

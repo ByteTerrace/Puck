@@ -13,11 +13,11 @@
 module ChainProofs
 import Arenas
 import Bits
-import Chance
 import Circuits
 import Lists
 import Solver
 import Spans
+import SplitMix64
 import Supplies
 
 /// A bit of a question, by its number there: what it is, and the bits of the question that it reads.
@@ -503,7 +503,7 @@ property(seed: u64) {
   let bits_in = if is_long then 8u32 else 9
   for k in 0..3 { words[k] = if is_long and k == 2 then words[0] else Circuits.inputs(&c, if is_long then 4 else 3) }
   for k in 3..7u32 {
-    let draw = Chance.splitmix64(seed = seed, index = k)
+    let draw = SplitMix64.at(seed = seed, index = k)
     let x = words[(draw & 255) % k]
     let y = words[((draw >> 8) & 255) % k]
     let z = words[((draw >> 24) & 255) % k]
@@ -515,7 +515,7 @@ property(seed: u64) {
   }
   let bits = stack(Lists.List(u32))
   for k in 0..1 + u32(seed & 3) {
-    let draw = Chance.splitmix64(seed = seed, index = 100 + k)
+    let draw = SplitMix64.at(seed = seed, index = 100 + k)
     let x = words[(draw & 255) % 7]
     let y = words[((draw >> 8) & 255) % 7]
     let bit = if (draw >> 16) & 3 == 0 then Circuits.same(&c, x, y) else Circuits.less(&c, x, y, false)

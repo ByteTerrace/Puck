@@ -1,0 +1,79 @@
+/// `puck-vulkan [vk.xml]`: writes `src/gpu/vulkan/vulkan.puck` from Khronos's registry and `engine.txt` beside this
+/// file. Without a path it takes the registry of an installed SDK that has the version of the list.
+raw module VulkanBindings takes Arenas, Bytes, Cpu, Faults, Files, Gates, Markup, Memory, Os, Pages, Phrases, Registry, Shell, Wrappers
+import Phrases
+import Files
+import Lists
+import Registry
+import Shell
+import Texts
+import Wrappers
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+const inside: [u8] = "/share/vulkan/registry/vk.xml"
+
+positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
+  Shell.warn("puck-vulkan: ")
+  Shell.warn(first)
+  Shell.warn(second)
+  Shell.warn(third)
+  Shell.warn("\n")
+  return 1
+}
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return refuse("the system gives no memory", "", "") }
+  let home = Phrases.home(&m)
+  let list_path = m.room.joined([home, "/tools/bindings/vulkan/engine.txt"])
+  let text = m.read(list_path) else {
+    return refuse("cannot read `", list_path, m.room.joined(["`: ", m.why(), ". Run this in the checkout"]))
+  }
+  let items = stack(Lists.List(Wrappers.Item))
+  if not Wrappers.list(&m, text, &items) { return 1 }
+  var wanted: [u8] = ""
+  for one in items.used() { if one.kind == "registry" { wanted = one.name } }
+  let paths = stack(Lists.List(Shell.Path))
+  let words = m.arguments() else { return 2 }
+  if length(words) > 0 {
+    m.room.push(&paths, words[0])
+  } else {
+    let sdk = m.variable("VULKAN_SDK")
+    if sdk != "" { m.room.push(&paths, Shell.Path(text = m.room.joined([sdk, inside]))) }
+    let all = stack(Lists.List(Shell.Path))
+    if Shell.system == "win" { m.list("C:/VulkanSDK", true, &all) }
+    m.room.push(&all, Shell.Path(text = "/usr"))
+    for one in all.used() { m.room.push(&paths, Shell.Path(text = m.room.joined([one.text, inside]))) }
+  }
+  for one in paths.used() {
+    let xml = m.read(one.text) else { continue }
+    let r = stack(Registry.Registry)
+    Registry.read(&m, xml, &r)
+    if r.failed { return 1 }
+    if r.version != wanted {
+      Shell.warn(m.room.joined(["`", one.text, "` has the version ", r.version, "\n"]))
+      continue
+    }
+    let made = Wrappers.write(&m, &r, items.used())
+    if r.failed { return 1 }
+    return written(&m, m.room.joined([home, "/src/gpu/vulkan/vulkan.puck"]), made, one.text)
+  }
+  return refuse("no registry of version ", wanted, ": give the path of its `vk.xml`")
+}
+
+// Formats [text] and writes it to [path].
+positional fn written(m: &Shell.Shell, path: [u8], text: [u8], from: [u8]) -> u32 {
+  let at = Files.read(source = text, asked = .text, by = &m.system)
+  if at == null { return refuse("the system gives no memory", "", "") }
+  let file = &view_from_pointer(&[Files.File], at, 1)[0]
+  if let said = file.mistakes[0] {
+    return refuse("wrote no Puck: ", m.room.joined(["line ", m.room.decimal(Texts.line_of(text, said.start))]), "")
+  }
+  if not m.write(path, file.text, false) {
+    return refuse("cannot write `", path, m.room.joined(["`: ", m.why()]))
+  }
+  let lines = count(for c in file.text where c == '\n')
+  Shell.say(m.room.joined(["wrote ", path, ", ", m.room.decimal(lines), " lines, from ", from, "\n"]))
+  return 0
+}

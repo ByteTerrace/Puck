@@ -7,13 +7,13 @@ module KeepsTrials
 import Apart
 import Arenas
 import Backend
-import Chance
 import ContentsTrials
 import Edited
 import Keeps
 import Lists
 import OperatorRules
 import Pir
+import SplitMix64
 import Supplies
 import Unused
 import Values
@@ -26,7 +26,7 @@ const nowhere: u32 = Pir.nowhere
 struct Drawn {
   room: Supplies.Supply
   text: Lists.List(u8)
-  chance: Chance.Stream
+  chance: SplitMix64.Stream
   names: u32
   values: Lists.List(u32)     // What can be read here.
 }
@@ -273,7 +273,7 @@ positional fn is_right(seed: u64, ordered: bool, x: u32, y: u32) -> bool {
 }
 
 property(seed: u64, ordered: bool, x: u32 in 0..4, y: u32) {
-  for k in 0..16u32 { is_right(Chance.splitmix64(seed = seed, index = k), ordered, x, y) }
+  for k in 0..16u32 { is_right(SplitMix64.at(seed = seed, index = k), ordered, x, y) }
 }
 
 // ---- Shapes

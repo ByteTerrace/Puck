@@ -1,0 +1,213 @@
+/// Places for things in a plane or in space.
+///
+/// [jittered] has one for each cell of a grid and asks nobody else, which is the fastest and shows the grid the less,
+/// the more it moves them. [spaced] fills a rectangle until no place is left that is far enough from all others, for
+/// what must not touch. For a plane without an end, or more of them here than there, take [BlueNoise].
+module Scatters
+import Lattices
+import Random
+import SplitMix64
+import Vectors
+import Views
+
+// The tests fill squares of this many times the distance.
+const tried = 5
+
+/// The place of the cell ([x], [y]) of a grid, in cells: its middle, moved by up to half of [jitter] along each axis.
+/// Two of them are at least `1 - jitter` apart.
+export fn jittered(on: Lattices.Lattice, x: i32, y: i32, jitter: fixed64 in 0..=1) -> fixed64x2 {
+  let way: fixed64x2 = Lattices.fractions2(Lattices.hash2(seed = on.seed, x = x & on.x, y = y & on.y))
+  return (x + 0.5 + (way.x - 0.5) * jitter, y + 0.5 + (way.y - 0.5) * jitter)
+}
+
+property(seed: u32, x: i32 in -1000000..=1000000, y: i32 in -1000000..=1000000, jitter: fixed64 in 0..=1) {
+  let on = Lattices.Lattice(seed = seed)
+  let one = jittered(on = on, x = x, y = y, jitter = jitter)
+  abs(one.x - x - 0.5) <= 0.5 and abs(one.y - y - 0.5) <= 0.5
+  let other = jittered(on = on, x = x + 1, y = y, jitter = jitter)
+  Vectors.distance(a = one, b = other) >= 1 - jitter - 0.0001
+  jittered(on = on, x = x, y = y, jitter = 0) == (x + 0.5fixed64, y + 0.5)
+}
+
+/// The place of a cell of space, with steps of 1/1024.
+export fn jittered3(on: Lattices.Lattice, x: i32, y: i32, z: i32, jitter: fixed64 in 0..=1) -> fixed64x3 {
+  let word = Lattices.hash3(seed = on.seed, x = x & on.x, y = y & on.y, z = z & on.z)
+  let way: fixed64x3 = Lattices.fractions3(word)
+  return (x + 0.5 + (way.x - 0.5) * jitter, y + 0.5 + (way.y - 0.5) * jitter, z + 0.5 + (way.z - 0.5) * jitter)
+}
+
+property(seed: u32, x: i32 in -1000000..=1000000, y: i32 in -1000000..=1000000, z: i32 in -1000000..=1000000) {
+  let one = jittered3(on = Lattices.Lattice(seed = seed), x = x, y = y, z = z, jitter = 0.5)
+  abs(one.x - x - 0.5) <= 0.25 and abs(one.y - y - 0.5) <= 0.25 and abs(one.z - z - 0.5) <= 0.25
+}
+
+/// How far apart places of [spaced] can be.
+export const least_apart = 1.0 / 256
+export const most_apart = 1024
+
+/// How large its rectangle can be along each side.
+export const most_wide = 1 << 20
+
+// How often [spaced] looks for room beside a place, as many times as the paper does.
+const tries = 30
+
+// The cells of the grid that [spaced] keeps are so wide that no two places lie in one of them.
+positional fn cell_of(apart: fixed64 in least_apart..=most_apart) -> fixed64 in 0.001..=most_apart {
+  return clamp(from_raw(raw(apart) * 46340 / 65536))
+}
+positional fn columns(wide: fixed64 in 0..=most_wide, cell: fixed64 in 0.001..=most_apart) -> u32 in 1.. {
+  return u32(floor(wide / cell)) + 1
+}
+
+/// How many cells the grid of [spaced] has.
+export fn cells(size: fixed64x2 in 0..=most_wide, apart: fixed64 in least_apart..=most_apart) -> u64 {
+  let cell = cell_of(apart)
+  return u64(columns(size.x, cell)) * columns(size.y, cell)
+}
+
+// Up to twice [apart] to either side, by a word.
+positional fn aside(word: u32, apart: fixed64 in least_apart..=most_apart) -> fixed64 in -2 * most_apart..=2
+    * most_apart {
+  let wide: u64 in 0..=4 * most_apart * 65536 = u64(raw(4 * apart))
+  return clamp(from_raw(i64((word * wide) >> bits(u32)) - raw(2 * apart)))
+}
+
+// Which cell of the grid a place lies in, along one axis.
+positional fn cell_at(
+  x: fixed64 in 0..=most_wide,
+  cell: fixed64 in 0.001..=most_apart,
+  count: u32 in 1..,
+) -> u32 in 0..count {
+  return min(u32(floor(x / cell)), count - 1)
+}
+
+// Writes into the grid that place [nth], counted from 1, lies [there].
+positional fn mark(
+  grid: &[u32],
+  wide: u32 in 1..,
+  high: u32 in 1..,
+  there: fixed64x2 in 0..=most_wide,
+  cell: fixed64 in 0.001..=most_apart,
+  nth: u32,
+) {
+  let at = u64(cell_at(there.y, cell, high)) * wide + cell_at(there.x, cell, wide)
+  grid[at] = nth else { return }
+}
+
+// The cells whose places can be too close to one in the middle, those first that mostly are: two to each side, but for
+// the four at the corners. The numbers are 2 more than how far they lie to the east and to the north.
+positional struct Beside { east: u32 north: u32 }
+const around: [Beside] = [
+  (2, 2), (1, 2), (3, 2), (2, 1), (2, 3), (1, 1), (3, 1), (1, 3), (3, 3), (0, 2), (4, 2), (2, 0), (2, 4), (0, 1),
+  (4, 1), (1, 0), (1, 4), (0, 3), (4, 3), (3, 0), (3, 4)
+]
+
+// Whether no place lies within [apart] of [there].
+positional fn is_free(
+  grid: [u32],
+  wide: u32 in 1..,
+  high: u32 in 1..,
+  to: [fixed64x2],
+  there: fixed64x2 in 0..=most_wide,
+  cell: fixed64 in 0.001..=most_apart,
+  apart: fixed64,
+) -> bool {
+  let x = u64(cell_at(there.x, cell, wide))
+  let y = u64(cell_at(there.y, cell, high))
+  for one in around {
+    let column = x + one.east
+    let row = y + one.north
+    if row < 2 or row >= u64(high) + 2 or column < 2 or column >= u64(wide) + 2 { continue }
+    let nth = grid[(row - 2) * wide + (column - 2)] else 0
+    if nth == 0 { continue }
+    let other = to[nth - 1] else { continue }
+    if Vectors.within_distance(a = other, b = there, radius = apart) { return false }
+  }
+  return true
+}
+
+/// Fills the rectangle from (0, 0) to before [size] with places that are all more than [apart] from each other, and
+/// returns how many it wrote into [to]. There is no room left beside them, unless [to] is full: then the ones that are
+/// there lie about the first. [grid] is room for so many numbers as [cells] says, and with less it finds no place.
+/// [seed] decides, and each place takes about 0.6 us.
+export fn spaced(
+  to: &[fixed64x2],
+  size: fixed64x2 in 0..=most_wide,
+  apart: fixed64 in least_apart..=most_apart,
+  seed: u32x2,
+  grid: &[u32],
+) -> u32 {
+  // Bridson, "Fast Poisson Disk Sampling in Arbitrary Dimensions", SIGGRAPH 2007. It looks for room beside the places in the
+  // order in which it found them, and not beside any of them, which needs no list of those that are left.
+  let cell = cell_of(apart)
+  let wide = columns(size.x, cell)
+  let high = columns(size.y, cell)
+  let room = min(length(to), greatest(u32) - 1)
+  if u64(wide) * high > length(grid) or room == 0 or size.x == 0 or size.y == 0 { return 0 }
+  Views.fill(to = &grid, value = 0)
+  let from = stack(SplitMix64.Stream(seed = (u64(seed.y) << 32) | seed.x))
+  let words = from.next()
+  let first = (u32(words >> 32), wrap(u32(words)))
+  let start = (
+    Random.between(draw = (0, first.x), low = 0, high = size.x),
+    Random.between(draw = (0, first.y), low = 0, high = size.y)
+  )
+  to[0] = start
+  var n: u32 = 1
+  mark(&grid, wide, high, clamp(start), cell, 1)
+  var next: u32 = 0
+  var left: u32 in 0..=tries = tries
+  while next < n bound greatest(u32) else { return n } {
+    let beside = to[next] else { return n }
+    left = sat(left - 1)
+    if left == 0 {
+      next += 1
+      left = tries
+    }
+    let draw = from.next()
+    let x = aside(u32(draw >> 32), apart)
+    let y = aside(wrap(u32(draw)), apart)
+    let at: fixed64x2 = beside + (x, y)
+    if at.x < 0 or at.y < 0 or at.x >= size.x or at.y >= size.y or x * x + y * y > 4 * apart * apart { continue }
+    if not is_free(grid, wide, high, to, clamp(at), cell, apart) { continue }
+    to[n] = at else { return n }
+    n += 1 else { return n }
+    mark(&grid, wide, high, clamp(at), cell, n)
+    if n >= room { return n }
+  }
+  return n
+}
+
+// All are more than the distance apart.
+property(seed: u32x2, apart: fixed64 in 0.01..=1000) {
+  let to = stack([fixed64x2; 40])
+  let grid = stack([u32; 81])
+  let size = fixed64x2(tried * apart)
+  cells(size = size, apart = apart) <= 81
+  let n = spaced(to = &to, size = size, apart = apart, seed = seed, grid = &grid)
+  if n > 40 { return false }
+  // By chance alone, each kept if it is far enough, they would come to 0.55 for each square of the distance. The edges
+  // have more.
+  n >= tried * tried * 55 / 100
+  var is_apart = true
+  for a in 0..n {
+    if any(to[a] < (0, 0)) or any(to[a] >= size) { is_apart = false }
+    for b in 0..a { if Vectors.within_distance(a = to[a], b = to[b], radius = apart) { is_apart = false } }
+  }
+  is_apart
+}
+
+// Too little room for the grid finds nothing, and a full list ends the search.
+example {
+  let to = stack([fixed64x2; 20])
+  let grid = stack([u32; 400])
+  spaced(to = &to, size = (12, 12), apart = 1, seed = (1, 2), grid = &grid[0..100]) == 0
+  spaced(to = &to, size = (12, 12), apart = 1, seed = (1, 2), grid = &grid) == 20
+  spaced(to = &to[0..0], size = (12, 12), apart = 1, seed = (1, 2), grid = &grid) == 0
+}
+
+workload(seed: u32x2) {
+  let to = stack([fixed64x2; 32])
+  let grid = stack([u32; 25])
+  spaced(to = &to, size = (3, 3), apart = 1, seed = seed, grid = &grid)
+}

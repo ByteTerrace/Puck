@@ -7,7 +7,7 @@ searches, counts, compares, copies and moves there, by loops of its own and by `
 and `BitSets`.
 
 A loop that does several turns at once reads whole blocks. One that reads past the end and takes
-no notice of what it found gives the right answer, so [`rows`](../../src/drawn/README.md) cannot see it. Here
+no notice of what it found gives the right answer, so [`rows`](../../tools/fuzz/README.md) cannot see it. Here
 the system stops the program.
 
     bootstrap/seed/puckc link tests/pages src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/pages/pages

@@ -24,12 +24,12 @@
 raw module Buffers
 import Arenas
 import Bytes
-import Chance
 import Growable
 import Lists
 import Maps
 import Memory
 import Rings
+import SplitMix64
 
 /// A buffer, and the source that gives what does not fit into it.
 export struct Buffer {
@@ -100,7 +100,7 @@ property(seed: u64, bytes: u32 in 0..=2048, steps: u32 in 0..=200) {
   let right_ring = stack(Rings.Ring(u32))
 
   for i in 0..steps {
-    let draw = Chance.splitmix64(seed = seed, index = i)
+    let draw = SplitMix64.at(seed = seed, index = i)
     let key: u32 = (draw >> 8) % 64
     let kind = draw % 8
     if kind < 2 {

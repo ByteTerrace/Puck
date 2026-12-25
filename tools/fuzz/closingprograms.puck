@@ -1,0 +1,557 @@
+/// Loops with two counts that close in on each other, one up and one down, over two rows that may lie over each other.
+/// The counts are numbers of 8 to 64 bits. They begin at the ends of a row, beside each other, past each other, or at
+/// the ends of their type, and the question of the loop adds something to one of them, by `wrap`, by `sat` or by
+/// neither. A compiler that counts the turns in front of the loop has to have one that goes over the end of the type
+/// right.
+///
+/// It can do so only for a loop that needs no question at its elements. So [Loop] says where a count is known to be a
+/// place of the rows, and there the program asks nothing.
+module ClosingPrograms
+import Decisions
+import Sheets
+import Supplies
+import Texts
+
+const most_elements: u32 = 300
+const cells: u32 = 600            // Two buffers of that many elements.
+const most_loops: u32 = 3
+const most_statements: u32 = 3
+const given_up: u64 = 4242
+
+export enum Op: u8 { adds = 0 takes = 1 crosses = 2 shares = 3 joins = 4 least = 5 most = 6 times = 7 }
+export enum Mode: u8 { plain = 0 wraps = 1 stays = 2 }
+
+/// An element of the row [row] at the count that goes up or [is_down], or, for the rows 2 and 3, the number of the
+/// caller or one that is written.
+export struct Leaf { row: u32 in 0..=3 = 0 is_down: bool = false n: u64 = 0 }
+
+/// Stores `(x one y) two z` at [to]. If it [swaps], [to] and the first leaf change places instead, and if it [sums], a
+/// sum gets the number.
+export struct Statement {
+  to: Leaf
+  one: Op = .adds
+  two: Op = .adds
+  leaves: [Leaf; 3]
+  swaps: bool = false
+  sums: bool = false
+}
+
+/// One side of the question: a count and [plus], or without it if that is 0.
+export struct Side { plus: u64 = 0 mode: Mode = .plain is_less: bool = false }
+/// How a count goes on: in front of the statements or behind them.
+export struct Step { by: u64 = 1 mode: Mode = .plain is_first: bool = false }
+
+export struct Loop {
+  all: [Statement; 3]
+  count: u32 in 0..=3 = 0
+  up: Side = Side()
+  down: Side = Side()
+  meets: bool = false         // Whether it goes on while both are equal.
+  is_turned: bool = false     // Whether the count that goes down stands in front.
+  rises: Step = Step()
+  falls: Step = Step()
+  most_turns: u32 in 0..=1000 = 1000
+  has_else: bool = false
+  from_one: bool = false      // Whether 0 as the start of the count that goes up is made 1, so that the other one is never 0.
+  to_end: bool = false        // Whether the count that goes down may begin behind the last element.
+  up_known: bool = false      // Whether each count is known to be a place of both rows where the statements stand.
+  down_known: bool = false
+}
+
+struct View { first: u32 in 0..=600 = 0 count: u32 in 0..=300 = 0 }
+struct Counts { i: u64 = 0 j: u64 = 0 is_over: bool = false }
+
+/// A drawn program.
+export struct Program {
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  loops: [Loop; 3]
+  count: u32 in 0..=3
+  bits: u32 in 0..=64         // Of an element,
+  wide: u32 in 0..=64         // and of a count.
+  start: u32
+  cell: [u64; cells]
+  sheet: Sheets.Sheet
+}
+
+fn greatest_of(bits: u32 in 0..=64) -> u64 { return if bits >= 64 then greatest(u64) else (1u64 << min(bits, 63)) - 1 }
+
+// ---- Drawing
+
+positional fn draw_number(p: &Program, bits: u32 in 0..=64) -> u64 {
+  let q = p.drawn.below(6)
+  if q < 3 { return u64(1 + p.drawn.below(9)) }
+  if q == 3 { return greatest_of(bits = bits) }
+  let high = p.drawn.word()
+  return ((u64(high) << 32) | u64(p.drawn.word())) & greatest_of(bits = bits)
+}
+
+positional fn draw_leaf(p: &Program, l: &Loop, is_place: bool) -> Leaf {
+  let q = p.drawn.below(10)
+  let row: u32 in 0..=3 = if is_place or q < 8 then p.drawn.below(2) else if q == 8 then 2 else 3
+  // Mostly the count that needs no question.
+  var is_down = p.drawn.is_so(50)
+  if l.up_known != l.down_known and not p.drawn.is_so(6) { is_down = l.down_known }
+  return Leaf(row = row, is_down = is_down, n = draw_number(&p, p.bits))
+}
+
+positional fn draw_op(p: &Program) -> Op {
+  return match p.drawn.below(10) {
+    0, 1, 2 { .adds }
+    3 { .takes }
+    4, 5 { .crosses }
+    6 { .shares }
+    7 { .joins }
+    8 { if p.drawn.is_so(50) then .least else .most }
+    9 { .times }
+  }
+}
+
+positional fn draw_side(p: &Program, is_less: bool) -> Side {
+  let plus = if p.drawn.is_so(85) then u64(1 + p.drawn.below(9)) else u64(1 + p.drawn.below(200))
+  let q = p.drawn.below(10)
+  // A plain difference would end the program at every short row.
+  return Side(
+    plus = plus,
+    mode = if q < 6 then .wraps else if q < 8 or is_less then .stays else .plain,
+    is_less = is_less,
+  )
+}
+
+positional fn draw_loop(p: &Program, l: &Loop) {
+  l.meets = p.drawn.is_so(30)
+  l.is_turned = p.drawn.is_so(30)
+  let q = p.drawn.below(10)
+  l.up = if q >= 4 and q < 8 then draw_side(&p, p.drawn.is_so(10)) else Side()
+  l.down = if q >= 8 then draw_side(&p, p.drawn.is_so(60)) else Side()
+  let up_plain = l.up.plus == 0 or (l.up.mode == .plain and not l.up.is_less)
+  let strict = not l.meets
+  // One that is above another number is not 0.
+  l.falls.mode = if strict and l.down.plus == 0 and p.drawn.is_so(75) then .plain
+      else if p.drawn.is_so(75) then .stays
+      else .wraps
+  l.falls.is_first = p.drawn.is_so(40)
+  // Up to where both are equal, with steps that are known to fit.
+  l.from_one = l.meets and p.wide >= 32 and l.up.plus == 0 and l.down.plus == 0 and p.drawn.is_so(60)
+  if l.from_one { l.falls = Step() }
+  l.rises.mode = if strict and up_plain and l.down.plus == 0 and p.drawn.is_so(70) then .plain
+      else if p.drawn.is_so(75) then .wraps
+      else .stays
+  l.rises.is_first = p.drawn.is_so(15)
+  if l.from_one { l.rises = Step() }
+  if p.drawn.is_so(8) and not l.from_one { l.rises = Step(by = 2, mode = .wraps, is_first = l.rises.is_first) }
+  if p.drawn.is_so(8) and not l.from_one { l.falls = Step(by = 2, mode = .stays, is_first = l.falls.is_first) }
+  l.to_end = strict and l.falls.is_first and l.falls.mode == .plain
+  l.down_known = l.falls.mode != .wraps
+  l.up_known = l.down_known and up_plain and l.down.plus == 0 and not l.rises.is_first
+  l.has_else = p.drawn.is_so(40)
+  l.most_turns = if l.has_else and p.drawn.is_so(50) then 1 + p.drawn.below(80) else 1000
+  l.count = 1 + p.drawn.below(most_statements)
+  for k in 0..l.count {
+    let group = p.drawn.open()
+    let s = &l.all[k]
+    s.to = draw_leaf(&p, &l, true)
+    s.one = draw_op(&p)
+    s.two = draw_op(&p)
+    for n in 0..3 { s.leaves[n] = draw_leaf(&p, &l, n == 0) }
+    let what = p.drawn.below(10)
+    s.swaps = what == 9
+    s.sums = what == 8
+    p.drawn.close(group)
+  }
+}
+
+// ---- Writing
+
+positional fn put_number(p: &Program, x: u64) { p.sheet.put(Texts.decimal(x, stack([u8; Texts.longest_number]))) }
+
+positional fn is_known(l: &Loop, one: Leaf) -> bool { return if one.is_down then l.down_known else l.up_known }
+
+positional fn put_place(p: &Program, one: Leaf) {
+  p.sheet.put(if one.row == 0 then "v" else "w")
+  p.sheet.put(if one.is_down then "[j]" else "[i]")
+}
+
+positional fn put_leaf(p: &Program, one: Leaf) {
+  let to = &p.sheet
+  if one.row == 2 {
+    to.put("k")
+  } else if one.row == 3 {
+    to.count("u", p.bits)
+    to.put("(")
+    put_number(&p, one.n)
+    to.put(")")
+  } else {
+    put_place(&p, one)
+  }
+}
+
+positional fn front(op: Op) -> [u8] {
+  return match op {
+    adds, takes, times { "wrap(" }
+    least { "min(" }
+    most { "max(" }
+    else { "(" }
+  }
+}
+
+positional fn between(op: Op) -> [u8] {
+  return match op {
+    adds { " + " }
+    takes { " - " }
+    times { " * " }
+    crosses { " ^ " }
+    shares { " & " }
+    joins { " | " }
+    else { ", " }
+  }
+}
+
+positional fn put_made(p: &Program, s: &Statement) {
+  let to = &p.sheet
+  to.put(front(s.two))
+  to.put(front(s.one))
+  put_leaf(&p, s.leaves[0])
+  to.put(between(s.one))
+  put_leaf(&p, s.leaves[1])
+  to.put(")")
+  to.put(between(s.two))
+  put_leaf(&p, s.leaves[2])
+  to.put(")")
+}
+
+// Puts one question before a statement for all of its places that may be no elements, and returns whether there are some.
+positional fn put_questions(p: &Program, l: &Loop, s: &Statement) -> bool {
+  let to = &p.sheet
+  var is_met = false
+  for n: u32 in 0..4 {
+    let one = if n == 3 then s.to else s.leaves[n]
+    if one.row >= 2 or is_known(&l, one) or (n == 3 and s.sums and not s.swaps) or (s.swaps and (n == 1 or n == 2)) {
+      continue
+    }
+    to.put(if is_met then " and " else "    if ")
+    to.put(if one.is_down then "j" else "i")
+    to.put(if one.row == 0 then " < length(v)" else " < length(w)")
+    is_met = true
+  }
+  if is_met { to.put(" {\n") }
+  return is_met
+}
+
+positional fn write_statement(p: &Program, l: &Loop, s: &Statement, number: u32) {
+  let to = &p.sheet
+  let asks = put_questions(&p, &l, &s)
+  if s.swaps {
+    to.count("    let it", number)
+    to.put(" = ")
+    put_place(&p, s.to)
+    to.put("\n    ")
+    put_place(&p, s.to)
+    to.put(" = ")
+    put_place(&p, s.leaves[0])
+    to.put("\n    ")
+    put_place(&p, s.leaves[0])
+    to.count(" = it", number)
+  } else if s.sums {
+    to.put("    wrap(sum += ")
+    put_made(&p, &s)
+    to.put(")")
+  } else {
+    to.put("    ")
+    put_place(&p, s.to)
+    to.put(" = ")
+    put_made(&p, &s)
+  }
+  to.put(if asks then "\n    }\n" else "\n")
+}
+
+positional fn put_side(p: &Program, name: [u8], s: Side) {
+  let to = &p.sheet
+  if s.plus == 0 {
+    to.put(name)
+    return
+  }
+  to.put(if s.mode == .wraps then "wrap(" else if s.mode == .stays then "sat(" else "(")
+  to.put(name)
+  to.put(if s.is_less then " - " else " + ")
+  put_number(&p, s.plus)
+  to.put(")")
+}
+
+positional fn write_step(p: &Program, s: Step, is_down: bool) {
+  let to = &p.sheet
+  to.put(if s.mode == .wraps then "    wrap(" else if s.mode == .stays then "    sat(" else "    ")
+  to.put(if is_down then "j -= " else "i += ")
+  put_number(&p, s.by)
+  to.put(if s.mode == .plain then "\n" else ")\n")
+}
+
+positional fn write_loop(p: &Program, number: u32, l: &Loop) {
+  let to = &p.sheet
+  to.count("fn run", number)
+  to.count("(v: &[u", p.bits)
+  to.count("], w: &[u", p.bits)
+  to.count("], from: u", p.wide)
+  to.count(", end: u", p.wide)
+  to.count(", k: u", p.bits)
+  to.put(", deep: u32 in 0..2) -> u64 depth deep + 1 {\n  if deep > 0 {\n")
+  to.count("    return run", number)
+  to.put("(v = &v, w = &w, from = from, end = end, k = k, deep = deep - 1)\n  }\n")
+  let than = if l.to_end then ">" else ">="
+  for text in stack(["  if end ", than, " length(v) or end ", than, " length(w) { return 1 }\n"]) { to.put(text) }
+  if l.from_one { to.put("  if end > 1000 { return 1 }\n") }
+  to.put(if l.from_one then "  var i = max(from, 1)\n" else "  var i = from\n")
+  to.put("  var j = end\n")
+  if any(for k in 0..l.count { l.all[k].sums }) { to.count("  var sum: u", p.bits) to.put(" = 0\n") }
+  to.put("  while ")
+  if l.is_turned {
+    put_side(&p, "j", l.down)
+    to.put(if l.meets then " >= " else " > ")
+    put_side(&p, "i", l.up)
+  } else {
+    put_side(&p, "i", l.up)
+    to.put(if l.meets then " <= " else " < ")
+    put_side(&p, "j", l.down)
+  }
+  to.count(" bound ", l.most_turns)
+  if l.has_else {
+    to.put(" else { return ")
+    put_number(&p, given_up)
+    to.put(" }")
+  }
+  to.put(" {\n")
+  if l.falls.is_first { write_step(&p, l.falls, true) }
+  if l.rises.is_first { write_step(&p, l.rises, false) }
+  for k in 0..l.count { write_statement(&p, &l, &l.all[k], k) }
+  if not l.rises.is_first { write_step(&p, l.rises, false) }
+  if not l.falls.is_first { write_step(&p, l.falls, true) }
+  to.put("  }\n  return wrap(u64(i) * 1000003 + u64(j)")
+  if any(for k in 0..l.count { l.all[k].sums }) { to.put(" + u64(sum) * 77") }
+  to.put(")\n}\n")
+}
+
+positional fn write_world(p: &Program) {
+  let to = &p.sheet
+  to.put("fn first(at: u64 in 0..4000) -> u64 { return wrap((at + ")
+  put_number(&p, p.start)
+  to.put(") * 11400714819323198485) >> 7 }\n")
+  to.count("fn fill(row: &[u", p.bits)
+  to.put("; 300], from: u64 in 0..2000) { for i: u64 in 0..300 { row[i] = wrap(")
+  to.count("u", p.bits)
+  to.put("(first(at = from + i))) } }\n")
+  to.count("fn seen(h: u32, row: &[u", p.bits)
+  to.put("; 300]) -> u32 {\n  var all = h\n  for i in 0..300 { all = with(h = all, x = row[i]) }\n  return all\n}\n")
+  to.put("fn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n")
+}
+
+/// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
+export positional fn draw(p: &Program, room: Supplies.Supply) {
+  p.room = room
+  p.sheet.begin(room)
+  let size = p.drawn.below(10)
+  p.bits = if size < 3 then 64 else if size < 7 then 32 else if size < 9 then 16 else 8
+  let count = p.drawn.below(10)
+  p.wide = if count < 5 then 32 else if count < 8 then 64 else if count == 8 then 16 else 8
+  p.start = p.drawn.below(50)
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
+  write_world(&p)
+  p.count = 1 + p.drawn.below(most_loops)
+  for k in 0..p.count {
+    let group = p.drawn.open()
+    p.loops[k] = Loop()
+    draw_loop(&p, &p.loops[k])
+    write_loop(&p, k, &p.loops[k])
+    p.drawn.close(group)
+  }
+  for i in 0..cells { p.cell[i] = (wrap((u64(i) + p.start) * 0x9E3779B97F4A7C15) >> 7) & greatest_of(bits = p.bits) }
+  let to = &p.sheet
+  to.count("fn all(o: u32) -> u32 {\n  let one = stack([u", p.bits)
+  to.count("; 300])\n  let two = stack([u", p.bits)
+  to.put("; 300])\n  fill(row = &one, from = 0)\n  fill(row = &two, from = 300)\n")
+  for number: u32 in 1..=8 {
+    let group = p.drawn.open()
+    let is_last = not p.drawn.is_so(85)
+    if not is_last or number == 1 { draw_call(&p, number) }
+    p.drawn.close(group)
+    if is_last { break }
+  }
+  to.put("  return o\n}\nfn far(o: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
+  to.put("  if deep > 0 { return far(o = o, deep = deep - 1) }\n  return all(o = o)\n}\nexample { far(o = 0, deep = 1) == 0 }\n")
+}
+
+positional fn draw_view(p: &Program, count: u32 in 0..=300, near: View) -> View {
+  let is_near = near.count != 0 and p.drawn.is_so(35)
+  let room = sat(most_elements - count)
+  let own = near.first % most_elements
+  let from = if is_near then min(sat(own + p.drawn.below(9) - 4), room) else p.drawn.below(room % most_elements + 1)
+  let buffer = if is_near then min(near.first / most_elements, 1) else p.drawn.below(2)
+  p.sheet.count(if buffer == 0 then "&one[" else "&two[", from)
+  p.sheet.count("..", from + count)
+  p.sheet.put("]")
+  return View(first = buffer * most_elements + from, count = count)
+}
+
+// Where the count that goes up begins: at places of the row, around the other one, and around the ends of its type.
+positional fn draw_start(p: &Program, end: u64, count: u32 in 0..=300) -> u64 {
+  let last = greatest_of(bits = p.wide)
+  let near = u64(p.drawn.below(13))
+  let made: u64 = match p.drawn.below(12) {
+    0, 1, 2 { 0 }
+    3, 4 { near }
+    5, 6 { sat(wrap(end + near) - 6) }
+    7 { u64(p.drawn.below(count + 1)) }
+    8, 9, 10 { last - min(near, last) }
+    11 { wrap((1u64 << (sat(sat(p.wide - 1) - p.drawn.below(3)) % 64)) + near - 6) }
+  }
+  return made & last
+}
+
+positional fn draw_call(p: &Program, number: u32 in 1..=8) {
+  let to = &p.sheet
+  let which = p.drawn.below(3) % max(p.count, 1)
+  let l = &p.loops[which]
+  let size = p.drawn.below(6)
+  var count: u32 in 0..=300 = if size < 2 then p.drawn.below(12)
+      else if size < 5 then p.drawn.below(80)
+      else p.drawn.below(301)
+  if p.wide == 8 { count = min(count, 200) }
+  let last = if l.to_end then count else sat(count - 1)
+  let end = u64(if p.drawn.is_so(75) then last else p.drawn.below(count + 2))
+  let from = draw_start(&p, end, count)
+  let k = draw_number(&p, p.bits)
+  // A call that ends the program says nothing.
+  if not is_whole(&p, &l, from, end, count) { return }
+  to.count("  if run", which)
+  to.put("(v = ")
+  let v = draw_view(&p, count, View())
+  to.put(", w = ")
+  let w = draw_view(&p, count, v)
+  to.put(", from = ")
+  put_number(&p, from)
+  to.put(", end = ")
+  put_number(&p, end)
+  to.put(", k = ")
+  put_number(&p, k)
+  to.put(", deep = 1) != ")
+  put_number(&p, run(&p, &l, stack([v, w]), from, end, k))
+  to.count(" { return ", number)
+  to.put(" }\n")
+  var h: u32 = 0
+  for x in p.cell { h = wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }
+  to.count("  if seen(h = seen(h = 0, row = &one), row = &two) != ", h)
+  to.count(" { return ", number + 100)
+  to.put(" }\n")
+}
+
+// ---- The model
+
+// The count `x` and `by`, or without it, and whether a plain sum goes over the end of the type.
+struct Sum { x: u64 = 0 is_over: bool = false }
+positional fn moved(p: &Program, x: u64, by: u64, is_less: bool, mode: Mode) -> Sum {
+  let last = greatest_of(bits = p.wide)
+  let is_over = if is_less then x < by else by > last - min(x, last)
+  if mode == .stays and is_over { return Sum(x = if is_less then 0 else last) }
+  return Sum(x = (if is_less then wrap(x - by) else wrap(x + by)) & last, is_over = is_over and mode == .plain)
+}
+
+positional fn goes_on(p: &Program, l: &Loop, at: Counts) -> Sum {
+  let up = moved(&p, at.i, l.up.plus, l.up.is_less, l.up.mode)
+  let down = moved(&p, at.j, l.down.plus, l.down.is_less, l.down.mode)
+  let is_so = up.x < down.x or (l.meets and up.x == down.x)
+  return Sum(x = if is_so then 1 else 0, is_over = up.is_over or down.is_over)
+}
+
+positional fn rise(p: &Program, l: &Loop, at: &Counts) {
+  let next = moved(&p, at.i, l.rises.by, false, l.rises.mode)
+  at.i = next.x
+  at.is_over = at.is_over or next.is_over
+}
+
+positional fn fall(p: &Program, l: &Loop, at: &Counts) {
+  let next = moved(&p, at.j, l.falls.by, true, l.falls.mode)
+  at.j = next.x
+  at.is_over = at.is_over or next.is_over
+}
+
+positional fn is_out(l: &Loop, end: u64, count: u32) -> bool { return if l.to_end then end > count else end >= count }
+
+// Whether no sum and no `bound` ends the program. The elements have no say in that.
+positional fn is_whole(p: &Program, l: &Loop, from: u64, end: u64, count: u32) -> bool {
+  if is_out(&l, end, count) { return true }
+  let at = stack(Counts)
+  at.i = if l.from_one then max(from, 1) else from
+  at.j = end
+  for turn in 0..=l.most_turns {
+    let more = goes_on(&p, &l, at)
+    if more.is_over { return false }
+    if more.x == 0 { return true }
+    if turn == l.most_turns { return l.has_else }
+    fall(&p, &l, &at)
+    rise(&p, &l, &at)
+    if at.is_over { return false }
+  }
+  return false
+}
+
+// The cell of [one], or [cells] if the row has no such element.
+positional fn cell_of(rows: [View; 2], at: Counts, one: Leaf) -> u32 {
+  let own = rows[one.row & 1]
+  let nth = if one.is_down then at.j else at.i
+  return if nth < own.count then own.first + u32(min(nth, cells)) else cells
+}
+
+positional fn read(p: &Program, rows: [View; 2], at: Counts, one: Leaf, k: u64) -> u64? {
+  if one.row >= 2 { return if one.row == 2 then k else one.n }
+  let at_cell = cell_of(rows, at, one)
+  if at_cell >= cells { return none }
+  return p.cell[at_cell]
+}
+
+positional fn joined(p: &Program, op: Op, x: u64, y: u64) -> u64 {
+  let last = greatest_of(bits = p.bits)
+  return match op {
+    adds { wrap(x + y) & last }
+    takes { wrap(x - y) & last }
+    times { wrap(x * y) & last }
+    crosses { x ^ y }
+    shares { x & y }
+    joins { x | y }
+    least { min(x, y) }
+    most { max(x, y) }
+  }
+}
+
+positional fn run(p: &Program, l: &Loop, rows: [View; 2], from: u64, end: u64, k: u64) -> u64 {
+  if is_out(&l, end, rows[0].count) { return 1 }
+  let at = stack(Counts)
+  at.i = if l.from_one then max(from, 1) else from
+  at.j = end
+  var sum: u64 = 0
+  for turn in 0..=l.most_turns {
+    if goes_on(&p, &l, at).x == 0 { break }
+    if turn == l.most_turns { return given_up }
+    if l.falls.is_first { fall(&p, &l, &at) }
+    if l.rises.is_first { rise(&p, &l, &at) }
+    for n in 0..l.count {
+      let s = &l.all[n]
+      let to = cell_of(rows, at, s.to)
+      if s.swaps {
+        let other = cell_of(rows, at, s.leaves[0])
+        let it = p.cell[to] else { continue }
+        let its = p.cell[other] else { continue }
+        p.cell[to] = its else { continue }
+        p.cell[other] = it else { continue }
+        continue
+      }
+      // Nothing happens where one of the places is none.
+      let x = read(&p, rows, at, s.leaves[0], k) else { continue }
+      let y = read(&p, rows, at, s.leaves[1], k) else { continue }
+      let z = read(&p, rows, at, s.leaves[2], k) else { continue }
+      let made = joined(&p, s.two, joined(&p, s.one, x, y), z)
+      if s.sums { sum = joined(&p, .adds, sum, made) } else { p.cell[to] = made else { continue } }
+    }
+    if not l.rises.is_first { rise(&p, &l, &at) }
+    if not l.falls.is_first { fall(&p, &l, &at) }
+  }
+  return wrap(at.i * 1000003 + at.j + sum * 77)
+}

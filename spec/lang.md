@@ -926,12 +926,12 @@ A floating-point overload immediately follows its fixed-point function with iden
 `random sea` declares a stateless [Philox source](arithmetic.md#4-random-draws).
 
 ```puck
-import Chance
+import Random
 random sea
 random land timeless
 random spray from foam
 state { die: u32 = 1 }
-tick { die = Chance.below(draw = next_random(sea), n = 6) + 1 }
+tick { die = Random.below(draw = next_random(sea), n = 6) + 1 }
 ```
 
 `next_random(sea)` counts from zero for each run of `begin`, `tick` or a
@@ -1627,6 +1627,9 @@ something else uses a part of the expression, or what is known of a value.
   sides are of the same type.
 - A new `+`, `-`, `*` or `<<` claims that its result fits if all that the rule takes the place of
   did. Otherwise, and inside `wrap`, its low bits are the result.
+- An outermost operation that stops at the ends of its type is taken only where the right side is no new one and all
+  below it claims to fit: `sat(wrap(x + y) - x)` is not always `y`.
+- A comparison `x < b` with a constant stands there as `x <= b - 1`, so a rule asks for `<=` and `>=`.
 - A side has at most 64 names, numbers and operations, and a left side at most 6 operators whose
   operands can trade places, such as `+`. There is no other limit: a rule reads as deep as its left
   side goes.

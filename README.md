@@ -13,7 +13,7 @@ The stub loads the [node](src/node/README.md), which runs worlds and hands
 scenes to the [GPU](src/gpu/README.md).
 
 A program outside of a world can reach [Azure](src/azure/README.md) and [AWS](src/aws/README.md)
-by one [interface](spec/identity.md). [Three programs](src/guide) show how.
+by one [interface](spec/identity.md). [Three programs](examples/guide) show how.
 
 Friends can [talk and write](src/voice/README.md) by a program of their own, also about worlds and in them.
 

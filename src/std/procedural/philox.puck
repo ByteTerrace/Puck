@@ -1,0 +1,50 @@
+/// Philox4x32-10, which makes four random words of a counter and a key and keeps no state. The language draws by it
+/// (`spec/arithmetic.md` §4), so a world gets its words from a `random` source and seldom calls this. Call it where one
+/// draw has to become many, as [Random.shuffle] does with its seed for a key.
+module Philox
+import Multipliers
+import Primes
+
+// Philox4x32 with ten rounds, from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw,
+// SC11).
+
+/// The rounds of [block]. The compiler writes the same steps into the code of a draw, and takes this and the next two
+/// from here.
+export const rounds: u32 = 10
+
+/// What a round of [block] multiplies the first and the third lane of the counter by. The authors chose both so that
+/// changing one input bit changes each output bit about half the time. No formula gives them.
+export const multipliers: u32x2 = (0xD2511F53, 0xCD9E8D57)
+
+/// What each round of [block] adds to the lanes of the key: the first 32 bits after the point of the golden ratio and
+/// of the square root of 3.
+export const key_steps: u32x2 = (
+  Multipliers.golden >> bits(u32),
+  Primes.root_fraction(rank = 1, cube = false) >> bits(u32)
+)
+
+// As in the authors' `philox.h`.
+example { key_steps == (0x9E3779B9, 0xBB67AE85) }
+
+/// Returns the four words of Philox4x32-10 for [counter] under [key]. A random draw takes one word from a Philox4x32-10
+/// block (`spec/arithmetic.md` §4).
+export fn block(counter: u32x4, key: u32x2) -> u32x4 {
+  var c = counter
+  var k = key
+  for _ in 0..rounds {
+    let p0 = u64(c.x) * multipliers.x
+    let p1 = u64(c.z) * multipliers.y
+    c = (u32(p1 >> bits(u32)) ^ c.y ^ k.x, wrap(p1), u32(p0 >> bits(u32)) ^ c.w ^ k.y, wrap(p0))
+    k = wrap(k + key_steps)
+  }
+  return c
+}
+
+// Known answers of Random123 (tests/kat_vectors).
+example {
+  block(counter = (0, 0, 0, 0), key = (0, 0)) == (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8)
+  let ones = block(counter = u32x4(0xFFFFFFFF), key = u32x2(0xFFFFFFFF))
+  ones == (0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD)
+  let pi = block(counter = (0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344), key = (0xA4093822, 0x299F31D0))
+  pi == (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1)
+}

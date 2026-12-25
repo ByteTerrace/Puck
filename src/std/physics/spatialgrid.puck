@@ -2,10 +2,10 @@
 /// [query] samples the 27 neighboring cells under an inspection budget and retains the nearest points. Matches the old
 /// engine's FixedSpatialNeighborhood over [Sorts.sort_by_key].
 module SpatialGrid
-import Chance
 import Fnv
 import Sorts
 import Spans
+import SplitMix64
 
 /// The least width of a cell, 2^-10 m.
 export const finest = 1.0 / 1024
@@ -587,7 +587,7 @@ export const stress_cells: [Cell] = [Cell(key = (0, 0, 0), points = Spans.Span(c
 
 // Places point [i] on that grid with deterministic 0..=0.5 m jitter in x and z.
 fn knot(i: u32 in 0..stress_count) -> Point {
-  let w = Chance.splitmix64(seed = i, index = 0)
+  let w = SplitMix64.at(seed = i, index = 0)
   let row = i / stress_side
   let at: fixed64x3 = (i % stress_side, 0, row)
   let places = u64(raw(fixed64(0.5))) + 1
@@ -600,7 +600,7 @@ fn knot(i: u32 in 0..stress_count) -> Point {
 fn settled(cells: &[Cell; tried_cells], center: i64x3 in -farthest..=farthest, seed: u64) -> u32 in 0..=tried_cells {
   var count: u32 in 0..=tried_cells = 0
   for i in 0..tried_cells {
-    let word = Chance.splitmix64(seed = wrap(seed + (i / tried_side)), index = 0)
+    let word = SplitMix64.at(seed = wrap(seed + (i / tried_side)), index = 0)
     if word % 4 == 1 or (word % 4 != 0 and (word >> (i % tried_side + 2)) % 2 == 0) { continue }
     let by: i64x3 = ((i / (tried_side * tried_side)) - 2, (i / tried_side % tried_side) - 2, (i % tried_side) - 2)
     cells[count] = Cell(key = center + by, points = Spans.Span(at = i, count = (word >> bits(u32)) % max_points))
@@ -618,11 +618,11 @@ fn drawn(word: u64, spread: fixed64 in 0.5..=tried_reach) -> fixed64 {
 // Fills [points] within `[-spread, spread]` per axis, rotating slot indices by [seed].
 fn scatter(points: &[Point], seed: u64, spread: fixed64 in 0.5..=tried_reach) {
   for i in 0..length(points) {
-    let w = Chance.splitmix64(seed = wrap(seed + i * 3), index = 0)
+    let w = SplitMix64.at(seed = wrap(seed + i * 3), index = 0)
     let p: fixed64x3 = (
       drawn(word = w, spread = spread),
-      drawn(word = Chance.splitmix64(seed = w, index = 0), spread = spread),
-      drawn(word = Chance.splitmix64(seed = ~w, index = 0), spread = spread)
+      drawn(word = SplitMix64.at(seed = w, index = 0), spread = spread),
+      drawn(word = SplitMix64.at(seed = ~w, index = 0), spread = spread)
     )
     // One point in four copies the previous point's position to exercise coincident cells.
     let same = i > 0 and w % 4 == 0

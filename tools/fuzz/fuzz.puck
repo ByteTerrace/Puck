@@ -1,0 +1,440 @@
+/// `fuzz`: programs that chance makes, each with the answer that it has to give, to try a compiler with. See the
+/// [README](README.md).
+///
+///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
+raw module Fuzz takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Judging, Memory, Os, Pages, Shell
+import Arenas
+import ChoicePrograms
+import ClosingPrograms
+import Decisions
+import EdgePrograms
+import FieldPrograms
+import FloatPrograms
+import Judging
+import Lists
+import MachinePrograms
+import NumberPrograms
+import OrderPrograms
+import Paths
+import RowPrograms
+import Sheets
+import SharedPrograms
+import Shell
+import Smaller
+import StepPrograms
+import Supplies
+import Texts
+import WholePrograms
+import Xxh128
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+const usage: [u8] = """
+fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
+
+Draws <n> programs of <kind> from the seed <s> and writes them under <dir>/<kind>-<s> (out/fuzz). The same seed
+gives the same bytes on each system. With --puckc that compiler checks them, and what it gets wrong is told. With --web
+it runs them as WebAssembly too, and with --scribble as `check` does it. --only draws the program <k> alone, and --shrink then makes it as small as it can while
+the compiler fails in the same way.
+
+structs   Whole structs of many shapes: copied, changed, swapped, chosen, lent, in rows, optional and in enums.
+blocks    Large structs through functions of this and another module that leave the type open.
+turns     Large structs that loops carry from turn to turn, with swaps, branches and calls.
+machines  Interpreters of small machines: a `match` with many arms in a loop, flags and unknown shifts.
+bitops    Single bits, masks and fields of numbers of 8 to 256 bits, and conditions on them.
+pressed   Many shifts of wide numbers in loops, so that registers are short.
+checked   Sums, differences and products of 8 to 128 bits that may not fit their type.
+widecmp   Comparisons of wide numbers with each other and with constants.
+edges     Questions at the ends of the ranges that numbers have, one behind the other, in branches and loops.
+choices   A `match` or an `if` inside sums and products, with one `else` around it all.
+steps     Formulas of `fixed64` and `unit64`, between two steps and at the ends.
+rows      Loops and functions of the library over views in larger buffers: search, count, copy and move.
+shared    Two names for one struct, one part of it or one place of a view, across branches, loops and calls.
+fields    Loops that do one thing to all fields of a struct, or to all but one, over rows that may overlap.
+orders    Loops whose turns store several things one after the other and read what they have stored.
+closing   Loops with one count up and one down that begin anywhere in their type.
+floats    Comparisons of floating-point numbers and their vectors, joined with others, and what they choose between.
+"""
+
+enum Kind: u8 {
+  structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 machines = 6 checked = 7 edges = 8 rows = 9
+  choices = 10
+  steps = 11
+  shared = 12
+  fields = 13
+  orders = 14
+  closing = 15
+  floats = 16
+}
+struct Named { kind: Kind name: [u8] front: [u8] }
+const kinds: [Named] = [
+  Named(kind = .structs, name = "structs", front = "s"),
+  Named(kind = .blocks, name = "blocks", front = "b"),
+  Named(kind = .turns, name = "turns", front = "t"),
+  Named(kind = .machines, name = "machines", front = "m"),
+  Named(kind = .checked, name = "checked", front = "c"),
+  Named(kind = .bitops, name = "bitops", front = "n"),
+  Named(kind = .pressed, name = "pressed", front = "p"),
+  Named(kind = .widecmp, name = "widecmp", front = "w"),
+  Named(kind = .edges, name = "edges", front = "e"),
+  Named(kind = .rows, name = "rows", front = "r"),
+  Named(kind = .choices, name = "choices", front = "h"),
+  Named(kind = .steps, name = "steps", front = "f"),
+  Named(kind = .shared, name = "shared", front = "a"),
+  Named(kind = .fields, name = "fields", front = "g"),
+  Named(kind = .orders, name = "orders", front = "o"),
+  Named(kind = .closing, name = "closing", front = "l"),
+  Named(kind = .floats, name = "floats", front = "v")
+]
+
+struct Wish {
+  kind: Named
+  seed: u64
+  count: u32
+  only: u32        // The program to draw alone, or [nowhere].
+  puckc: [u8]
+  words: [u8]          // What its `check` gets in front of the path, each with a NUL behind it.
+  out: [u8]
+  shrinks: bool
+  tries: u32
+}
+
+const nowhere: u32 = greatest(u32)
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) {
+    Shell.warn("fuzz: the system gives no memory\n")
+    return 2
+  }
+  let wish = stack(Wish)
+  if not understood(&m, &wish) {
+    Shell.warn(usage)
+    return 2
+  }
+  let code = done(&m, &wish)
+  if m.lacks() {
+    Shell.warn("fuzz: the system had no memory for something, so nothing of this counts\n")
+    return 2
+  }
+  return code
+}
+
+// Reads the arguments. Returns `false` if one says nothing that this program knows.
+positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
+  let all = m.arguments() else { return false }
+  let kind = (all[0] else Shell.Path()).text
+  wish.kind = first(for it in kinds where it.name == kind) else { return false }
+  wish.seed = 1
+  wish.count = 100
+  wish.only = nowhere
+  wish.puckc = ""
+  wish.words = ""
+  wish.tries = 3000
+  var out: [u8] = "out/fuzz"
+  var at: u64 = 1
+  while at < length(all) bound 1024 {
+    let word = all[at].text
+    at += 1
+    if word == "--shrink" {
+      wish.shrinks = true
+      continue
+    }
+    if word == "--web" {
+      wish.words = m.room.joined([wish.words, "--web\0"])
+      continue
+    }
+    if word == "--scribble" {
+      wish.words = m.room.joined([wish.words, "--scribble\0"])
+      continue
+    }
+    let next = (all[at] else Shell.Path()).text
+    at += 1
+    if next == "" { return false }
+    if word == "--puckc" {
+      wish.puckc = m.whole(next)
+    } else if word == "--out" {
+      out = next
+    } else {
+      let number = Texts.parse_u64(text = next) else { return false }
+      if word == "--seed" {
+        wish.seed = number
+      } else {
+        let few = u32(number) else { return false }
+        if word == "--count" and few <= 100000 {
+          wish.count = few
+        } else if word == "--only" and few < nowhere {
+          wish.only = few
+        } else if word == "--tries" {
+          wish.tries = few
+        } else {
+          return false
+        }
+      }
+    }
+  }
+  if wish.shrinks and (wish.only == nowhere or wish.puckc == "") { return false }
+  wish.out = m.whole(m.room.joined([out, "/", kind, "-", m.room.decimal(wish.seed)]))
+  return true
+}
+
+// One program and the memory that it is made in.
+struct Desk {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  whole: WholePrograms.Program
+  numbers: NumberPrograms.Program
+  machine: MachinePrograms.Program
+  edge: EdgePrograms.Program
+  row: RowPrograms.Program
+  share: SharedPrograms.Program
+  field: FieldPrograms.Program
+  order: OrderPrograms.Program
+  close: ClosingPrograms.Program
+  float: FloatPrograms.Program
+  choice: ChoicePrograms.Program
+  step: StepPrograms.Program
+}
+
+// Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
+// back.
+positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
+  if kind == .structs or kind == .blocks or kind == .turns {
+    desk.whole.drawn = desk.drawn
+    desk.whole.draw(desk.room, if kind == .blocks then .open else if kind == .turns then .turning else .closed)
+    desk.drawn = desk.whole.drawn
+    return desk.whole.sheet.text.used()
+  }
+  if kind == .machines {
+    desk.machine.drawn = desk.drawn
+    desk.machine.draw(desk.room)
+    desk.drawn = desk.machine.drawn
+    return desk.machine.sheet.text.used()
+  }
+  if kind == .edges {
+    desk.edge.drawn = desk.drawn
+    desk.edge.draw(desk.room)
+    desk.drawn = desk.edge.drawn
+    return desk.edge.sheet.text.used()
+  }
+  if kind == .steps {
+    desk.step.drawn = desk.drawn
+    desk.step.draw_all(desk.room)
+    desk.drawn = desk.step.drawn
+    return desk.step.sheet.text.used()
+  }
+  if kind == .choices {
+    desk.choice.drawn = desk.drawn
+    desk.choice.draw(desk.room)
+    desk.drawn = desk.choice.drawn
+    return desk.choice.sheet.text.used()
+  }
+  if kind == .shared {
+    desk.share.drawn = desk.drawn
+    desk.share.draw(desk.room)
+    desk.drawn = desk.share.drawn
+    return desk.share.sheet.text.used()
+  }
+  if kind == .fields {
+    desk.field.drawn = desk.drawn
+    desk.field.draw(desk.room)
+    desk.drawn = desk.field.drawn
+    return desk.field.sheet.text.used()
+  }
+  if kind == .orders {
+    desk.order.drawn = desk.drawn
+    desk.order.draw(desk.room)
+    desk.drawn = desk.order.drawn
+    return desk.order.sheet.text.used()
+  }
+  if kind == .closing {
+    desk.close.drawn = desk.drawn
+    desk.close.draw(desk.room)
+    desk.drawn = desk.close.drawn
+    return desk.close.sheet.text.used()
+  }
+  if kind == .floats {
+    desk.float.drawn = desk.drawn
+    desk.float.draw(desk.room)
+    desk.drawn = desk.float.drawn
+    return desk.float.sheet.text.used()
+  }
+  if kind == .rows {
+    desk.row.drawn = desk.drawn
+    desk.row.draw(desk.room)
+    desk.drawn = desk.row.drawn
+    return desk.row.sheet.text.used()
+  }
+  desk.numbers.drawn = desk.drawn
+  desk.numbers.draw(
+    desk.room,
+    if kind == .bitops then .bits
+        else if kind == .pressed then .pressed
+        else if kind == .checked then .checked
+        else .compared,
+  )
+  desk.drawn = desk.numbers.drawn
+  return desk.numbers.sheet.text.used()
+}
+
+positional fn begin(desk: &Desk) {
+  desk.arena.reset(0)
+  desk.room.open(&desk.arena.source)
+}
+
+// The name of the program [k], without its end.
+positional fn name_of(m: &Shell.Shell, wish: &Wish, k: u32) -> [u8] {
+  return m.room.joined([wish.out, "/", wish.kind.front, m.room.decimal(k)])
+}
+
+positional fn unwritten(m: &Shell.Shell, path: [u8]) -> u32 {
+  Shell.warn(m.room.joined(["fuzz: cannot write `", path, "`: ", m.why(), "\n"]))
+  return 2
+}
+
+positional fn done(m: &Shell.Shell, wish: &Wish) -> u32 {
+  let desk = stack(Desk)
+  if not desk.arena.open(by = &m.system, first = 1 << 24) { return 2 }
+  let first = if wish.only == nowhere then 0 else wish.only
+  let end = if wish.only == nowhere then wish.count else sat(wish.only + 1)
+  clear(&m, wish.out)
+  Shell.make_folders(m.room.joined([wish.out, "/"]))
+  // The digest of the digests of all programs in their order: one number that tells whether two systems made the same.
+  let digests = stack(Lists.List(u8))
+  for k in first..end {
+    desk.begin()
+    desk.drawn.begin(desk.room, wish.seed, k)
+    let text = draw(&desk, wish.kind.kind)
+    let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
+    if desk.room.short or not m.replace(path, text) {
+      return unwritten(&m, path)
+    }
+    let one = stack([u8; Xxh128.digest_bytes])
+    Xxh128.hash(data = text, out = &one)
+    m.room.push_all(&digests, one)
+  }
+  let all = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = digests.used(), out = &all)
+  Shell.say_number(sat(end - first))
+  Shell.say(" programs in ")
+  Shell.say(m.shown(wish.out))
+  Shell.say(", digest ")
+  Shell.say(m.room.hex(all))
+  Shell.say("\n")
+  if wish.puckc == "" { return 0 }
+  if wish.shrinks { return shrunk(&m, &wish, &desk) }
+  return judged(&m, &wish, first, end)
+}
+
+// Takes away the programs of an earlier run in [folder], so that nobody takes them for those of this one.
+positional fn clear(m: &Shell.Shell, folder: [u8]) {
+  if not Shell.is_folder(folder) { return }
+  let files = stack(Lists.List(Shell.Path))
+  m.list(folder, false, &files)
+  for file in files.used() { if Texts.ends_with(text = file.text, end = ".puck") { Shell.remove(file.text) } }
+}
+
+positional fn tell(path: [u8], verdict: &Judging.Verdict) {
+  Shell.say(Paths.name_of(path))
+  Shell.say(": ")
+  if Judging.is_whole(&verdict) {
+    Shell.say(if verdict.line == "" then "the compiler says no reason" else verdict.line)
+  } else if verdict.code == Judging.broken {
+    Shell.say("the compiler did not come to its end")
+  } else {
+    Shell.say("the compiler ends with the code ")
+    Shell.say_number(verdict.code)
+  }
+  Shell.say("\n")
+}
+
+// Has the compiler check all programs, and tells which it gets wrong. One that ends it hides those behind it, so then
+// each is checked by itself.
+positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 {
+  let said = m.room.joined([wish.out, "/said.txt"])
+  let alone = m.room.joined([wish.out, "/alone.txt"])
+  let all = stack(Judging.Verdict)
+  let one = stack(Judging.Verdict)
+  let _ = Judging.check(&m, wish.puckc, m.room.joined([wish.words, "--each\0"]), wish.out, said, &all)
+  let text = m.read(said) else ""
+  var wrong: u32 = 0
+  if Judging.is_whole(&all) and text != "" {
+    let files = stack(Lists.List(Shell.Path))
+    Judging.told(&m, text, &files)
+    for file in files.used() {
+      if Judging.check(&m, wish.puckc, wish.words, m.whole(file.text), alone, &one) {
+        // The compiler stopped on it, which can be for want of memory where many run at a time.
+        Shell.say(Paths.name_of(file.text))
+        Shell.say(": right alone, but not among the others: ")
+        Shell.say(Judging.told_of(text, file.text))
+        Shell.say("\n")
+      } else {
+        tell(file.text, &one)
+      }
+      wrong = sat(wrong + 1)
+    }
+    if wrong == 0 and not Judging.is_right(&all) {
+      Shell.say(text)
+      wrong = 1
+    }
+  } else {
+    Shell.say("the compiler did not get through all programs, so each is checked by itself\n")
+    for k in first..end {
+      let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
+      if Judging.check(&m, wish.puckc, wish.words, path, alone, &one) { continue }
+      tell(path, &one)
+      wrong = sat(wrong + 1)
+    }
+  }
+  if wrong == 0 {
+    Shell.say("all are right\n")
+    return 0
+  }
+  Shell.say_number(wrong)
+  Shell.say(" of them are not right\n")
+  return 1
+}
+
+// Makes the program that was drawn smaller, and writes it beside itself.
+positional fn shrunk(m: &Shell.Shell, wish: &Wish, desk: &Desk) -> u32 {
+  let said = m.room.joined([wish.out, "/said.txt"])
+  let whole = m.room.joined([name_of(&m, &wish, wish.only), ".puck"])
+  let small = m.room.joined([name_of(&m, &wish, wish.only), "-small.puck"])
+  let before = stack(Judging.Verdict)
+  let after = stack(Judging.Verdict)
+  if Judging.check(&m, wish.puckc, wish.words, whole, said, &before) {
+    Shell.say("the compiler gets it right, so there is nothing to make smaller\n")
+    return 1
+  }
+  tell(whole, &before)
+  let best = stack(Smaller.Best)
+  let from = length(m.read(whole) else "")
+  best.begin(m.room, &desk.drawn, from)
+  best.run(&desk.drawn, wish.tries, () {
+    desk.begin()
+    desk.drawn.begin_again(desk.room, best.next.used())
+    let text = draw(&desk, wish.kind.kind)
+    let size = length(text)
+    let is_found = best.is_smaller(&desk.drawn, size)
+        and m.replace(small, text)
+        and not Judging.check(&m, wish.puckc, wish.words, small, said, &after)
+        and Judging.is_same(&after, &before)
+    if is_found then size else 0
+  })
+  desk.begin()
+  desk.drawn.begin_again(desk.room, best.given.used())
+  let text = draw(&desk, wish.kind.kind)
+  if not m.replace(small, text) { return unwritten(&m, small) }
+  let _ = Judging.check(&m, wish.puckc, wish.words, small, said, &after)
+  tell(small, &after)
+  Shell.say_number(from)
+  Shell.say(" bytes became ")
+  Shell.say_number(length(text))
+  Shell.say(" in ")
+  Shell.say_number(best.tries)
+  Shell.say(" tries: ")
+  Shell.say(m.shown(small))
+  Shell.say("\n")
+  return 1
+}

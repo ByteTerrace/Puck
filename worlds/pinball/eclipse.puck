@@ -1,9 +1,9 @@
 /// Eclipse. Wake both suns and shoot the black hole to play with a second ball.
 module Eclipse
-import Gamepads
-import Chance
-import Springs
 import Field
+import Gamepads
+import Random
+import Springs
 input pads: [Gamepads.Gamepad?; 1]
 random plunge
 
@@ -236,7 +236,7 @@ tick {
   if let pad = pads[0] { manual = true }
   for i in 0..3 { flash[i] = max(flash[i] - 1, 0) }
   if serve.running { return }
-  if aim == 0 { aim = 10 + Chance.below(draw = next_random(plunge), n = 51) }
+  if aim == 0 { aim = 10 + Random.below(draw = next_random(plunge), n = 51) }
   var buttons: u32 = 0
   if let stick = pads[0] {
     buttons = u32(stick.buttons)
@@ -265,7 +265,7 @@ tick {
       balls.remove(id)       // What leaves the scoop is another ball to the eye: no pass draws a way between.
       // The scoop never throws twice alike, or who plays like a clock would keep the ball for ever.
       var thrown = ball
-      thrown.v.x = clamp(ball.v.x + Chance.below(draw = next_random(plunge), n = 9) * 0.01 - 0.04)
+      thrown.v.x = clamp(ball.v.x + Random.below(draw = next_random(plunge), n = 9) * 0.01 - 0.04)
       balls.add(Marble(ball = thrown, gold = gold))
     } else if ball.p.y >= 25 {
       balls.remove(id)

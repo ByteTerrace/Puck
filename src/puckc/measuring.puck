@@ -15,31 +15,32 @@
 /// functions are held against each other with the same cases.
 raw module Measuring
 import Bytes
-import Chance
 import Checking
 import Columns
 import Commands
 import Excerpts
-import KeptModules
-import KeptProofs
 import Json
 import JsonRooms
+import KeptModules
+import KeptProofs
 import Lists
 import Messages
 import Os
 import Pir
 import Probes
+import Random
 import Runs
 import Samples
 import Sessions
 import Shell
 import Shelves
 import Shifts
+import SplitMix64
 import Supplies
 import Swaps
 import Texts
-import TrialCrews
 import TrialCode
+import TrialCrews
 import Tried
 import Usage
 import Views
@@ -812,7 +813,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
         if apart { long_order[i] = (longest.get(wrap(w.draw() % max(longest.count, 1))) else 0) else { break } }
       }
       for k in 0..columns { turn[k] = k else { break } }
-      Chance.shuffle(items = &turn, seed = (wrap(u32(w.draw())), wrap(u32(w.draw()))))
+      Random.shuffle(items = &turn, seed = (wrap(u32(w.draw())), wrap(u32(w.draw()))))
       for k in turn {
         let one = probes.get(k) else { continue }
         let call = if one.longest then w.sample(&b, one.code, long_order, &other, n)
@@ -874,7 +875,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
 
 positional fn draw(w: &Work) -> u64 {
   w.drawn = wrap(w.drawn + 1)
-  return Chance.splitmix64(seed = w.seed, index = w.drawn)
+  return SplitMix64.at(seed = w.seed, index = w.drawn)
 }
 
 // ---- Addresses

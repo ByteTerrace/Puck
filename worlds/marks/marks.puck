@@ -1,6 +1,6 @@
 module Marks
 import Bits
-import Chance
+import Random
 
 state {
   rows: [u64; 2]
@@ -10,7 +10,7 @@ state {
 
 // Each word holds pairs of endpoints, one bit per column.
 fn scan(words: [u64; 2], position: u32) -> u64 {
-  return Bits.prefix_xor(marks = words[Chance.below(draw = position, n = 2)])
+  return Bits.prefix_xor(marks = words[Random.below(draw = position, n = 2)])
 }
 
 example {

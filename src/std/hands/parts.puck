@@ -11,9 +11,9 @@
 /// trade.
 module Parts
 import Bindings
-import Chance
 import Controls
 import Mappings
+import SplitMix64
 
 /// How many parts there are at most, and how many players.
 export const most: u32 = 16
@@ -531,7 +531,7 @@ property(seed: u64) {
   let p = stack(Parts)
   begin(p = &p)
   for i in 0..16 {
-    let drawn = Chance.splitmix64(seed = seed, index = i)
+    let drawn = SplitMix64.at(seed = seed, index = i)
     let player: u32 in 0..4 = u32((drawn >> 40) & 3)
     let before = p.turn_of(player)
     let had = p.holder(player).id

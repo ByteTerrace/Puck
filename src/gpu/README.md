@@ -6,9 +6,9 @@ the one that it has: [VulkanCard](vulkan/card.puck) on Windows and Linux, and [W
 is read and which bytes a pass gets. Under Vulkan this side keeps the swapchains, the pace, the barriers and what a frame
 still uses, and a browser keeps these from a page.
 
-The rest is about Vulkan. Its [bindings](vulkan/vulkan.puck) come from [engine.txt](../bindings/vulkan/engine.txt)
+The rest is about Vulkan. Its [bindings](vulkan/vulkan.puck) come from [engine.txt](../../tools/bindings/vulkan/engine.txt)
 and the matching SDK registry. Change the list and run
-[puck-vulkan](../bindings/vulkan/vulkan.puck) in the checkout.
+[puck-vulkan](../../tools/bindings/vulkan/vulkan.puck) in the checkout.
 Each structure sets its own type, and every member that a call does not name is zero.
 
 ## Swapchain handoff

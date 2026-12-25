@@ -1,0 +1,947 @@
+/// Programs of fixed-point formulas: sums, products, quotients, roots and limits of `fixed64` and `unit64`, exact until
+/// the whole rounds to the nearest step, to the even one of two, and stops at the end of its type. The numbers of the
+/// calls lie where that turns: between two steps, one beside it, and at the ends.
+///
+/// Each program has its formula in a function and in a loop over rows, or works on vectors. The model holds a formula
+/// as one whole number of a fraction that is known when it is drawn, and rounds the size of it once.
+module StepPrograms
+import Decisions
+import Lists
+import Sheets
+import Supplies
+import WideNumbers
+
+export enum Does: u8 {
+  name = 0       // The parameter [Node.a].
+  constant = 1   // The one with the number [Node.a].
+  sum = 2
+  difference = 3
+  product = 4
+  opposite = 5
+  size = 6
+  smaller = 7
+  greater = 8
+  over = 9       // Divided by the constant with the number [Node.b].
+  choice = 10    // `if c < d then a else b`
+  quotient = 11  // These three round.
+  root = 12
+  turned = 13    // A `unit64` as a `fixed64`.
+}
+
+export enum Kind: u8 { fixed = 0 unit = 1 whole = 2 }
+
+// Every value of a node is a whole number of 1 / (2^[frac] * [over]), and its size has at most [bits] bits.
+export struct Node {
+  does: Does = .name
+  kind: Kind = .fixed
+  a: u32 = 0
+  b: u32 = 0
+  c: u32 = 0
+  d: u32 = 0
+  frac: u32 = 0
+  over: u32 = 1
+  bits: u32 = 0
+  is_guard: bool = false   // Whether it was made to be no 0.
+}
+
+// A number as it is written: [k] of 1 / (2^[frac] * [over]).
+struct Constant { text: [u8] = "" k: u32 = 0 frac: u32 = 0 over: u32 = 1 }
+
+// The first ones are also numbers of a `unit64`.
+const constants: [Constant] = [
+  Constant(text = "1", k = 1),
+  Constant(text = "0.5", k = 1, frac = 1),
+  Constant(text = "0.1", k = 1, over = 10),
+  Constant(text = "0.3", k = 3, over = 10),
+  Constant(text = "3", k = 3),
+  Constant(text = "7", k = 7),
+  Constant(text = "100", k = 100),
+  Constant(text = "1.7", k = 17, over = 10),
+  Constant(text = "65536", k = 65536),
+  Constant(text = "1.000000001", k = 1000000001, over = 1000000000)
+]
+const small_constants: u32 = 4
+const divisors: [Constant] = [
+  Constant(text = "2", k = 2),
+  Constant(text = "3", k = 3),
+  Constant(text = "7", k = 7),
+  Constant(text = "10", k = 10),
+  Constant(text = "0.3", k = 3, over = 10),
+  Constant(text = "65535", k = 65535)
+]
+
+export enum Form: u8 { returned = 0 nearest = 1 under = 2 steps = 3 low = 4 asked = 5 }
+
+const most_nodes: u32 = 128
+const params: u32 = 6
+const names: [[u8]] = ["a", "b", "c", "u", "w", "n"]
+const calls: u32 = 12
+// Within this many bits a formula fits both the checker's numbers and those of the model.
+const most_bits: u32 = 216
+const nowhere: u32 = greatest(u32)
+
+/// A drawn program.
+export struct Program {
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  nodes: Lists.List(Node)
+  form: Form
+  kind: Kind            // What the formula is of.
+  lanes: u32 in 0..=4
+  other: u32            // The node that the whole is compared with,
+  compares: u32         // and how.
+  can_fail: bool        // Whether a divisor can be 0.
+  is_far: bool
+  in_row: bool          // Whether names are elements of rows now.
+  given: [u64; params]
+  held: [u32; 1024]
+  desk: WideNumbers.Desk
+  all: [u64; 72]        // The numbers of every call,
+  wants: [u64; calls]   // and what it gives.
+  sheet: Sheets.Sheet
+}
+
+const exact: WideNumbers.Type = WideNumbers.Type(bits = 256, is_signed = true)
+const long: WideNumbers.Type = WideNumbers.Type(bits = 64, is_signed = true)
+
+// ---- Drawing
+
+positional fn node(p: &Program, at: u32) -> Node { return p.nodes.get(at) else Node() }
+positional fn put(p: &Program, one: Node) -> u32 { return p.room.put(&p.nodes, one) }
+
+positional fn fraction_of(kind: Kind) -> u32 in 0..=62 {
+  return if kind == .fixed then 16 else if kind == .unit then 62 else 0
+}
+
+positional fn named(p: &Program, at: u32) -> u32 {
+  let kind: Kind = if at < 3 then .fixed else if at < 5 then .unit else .whole
+  let bits: u32 = if kind == .whole then 32 else 64
+  return put(&p, Node(does = .name, kind = kind, a = at, frac = fraction_of(kind), bits = bits))
+}
+
+positional fn draw_name(p: &Program, kind: Kind) -> u32 {
+  return named(&p, if kind == .fixed then p.drawn.below(3) else if kind == .unit then 3 + p.drawn.below(2) else 5)
+}
+
+positional fn bits_of(k: u32) -> u32 {
+  var n: u32 = 0
+  for i in 0..32u32 { if k >> i != 0 { n = i + 1 } }
+  return n
+}
+
+positional fn numbered(p: &Program, kind: Kind, is_small: bool) -> u32 {
+  let at = p.drawn.below(if is_small then small_constants else length(constants))
+  let one = constants[at]
+  return put(&p, Node(does = .constant, kind = kind, a = at, frac = one.frac, over = one.over, bits = bits_of(one.k)))
+}
+
+// The least number that both divide, or one that is too large for any node.
+positional fn shared_over(a: u32, b: u32) -> u32 {
+  if a % max(b, 1) == 0 { return a }
+  if b % max(a, 1) == 0 { return b }
+  return if u64(a) * b < 1 << 31 then wrap(a * b) else nowhere
+}
+
+// How many bits a value of [one] takes in steps of [to].
+positional fn bits_in(one: Node, to: Node) -> u32 {
+  return wrap(one.bits
+      + (to.frac - one.frac)
+      + (if to.over == one.over then 0 else bits_of(to.over / max(one.over, 1))))
+}
+
+// A node over two others, in steps that both are whole numbers of. Gives [a] back where it gets too large.
+positional fn joined(p: &Program, does: Does, a: u32, b: u32) -> u32 {
+  let one = node(&p, a)
+  let two = node(&p, b)
+  let own = stack(Node(does = does, kind = one.kind, a = a, b = b))
+  if does == .product {
+    own.kind = if one.kind == .fixed or two.kind == .fixed then .fixed
+        else if one.kind == .unit or two.kind == .unit then .unit
+        else .whole
+    own.frac = sat(one.frac + two.frac)
+    own.over = if u64(one.over) * two.over < 1 << 31 then wrap(one.over * two.over) else nowhere
+    own.bits = sat(one.bits + two.bits)
+  } else {
+    own.frac = max(one.frac, two.frac)
+    own.over = shared_over(one.over, two.over)
+    own.bits = sat(max(bits_in(one, own), bits_in(two, own)) + (if does == .sum or does == .difference then 1 else 0))
+  }
+  if own.over == nowhere or own.bits > most_bits { return a }
+  return put(&p, own)
+}
+
+positional fn single(p: &Program, does: Does, a: u32) -> u32 {
+  let one = node(&p, a)
+  return put(&p, Node(does = does, kind = one.kind, a = a, b = a, frac = one.frac, over = one.over, bits = one.bits))
+}
+
+positional fn divided(p: &Program, a: u32, by: u32) -> u32 {
+  let one = node(&p, a)
+  let k = divisors[by] else { return a }
+  // By 3 / 10 is 10 times as much over 3.
+  let over = u64(one.over) * k.k
+  let bits: u32 = sat(one.bits + (if k.over == 1 then 0 else bits_of(k.over)))
+  if over >= 1 << 31 or bits > most_bits { return a }
+  return put(
+    &p,
+    Node(does = .over, kind = one.kind, a = a, b = by, frac = one.frac, over = wrap(u32(over)), bits = bits),
+  )
+}
+
+// What rounds to a step of [kind].
+positional fn rounded(p: &Program, does: Does, kind: Kind, a: u32, b: u32) -> u32 {
+  return put(&p, Node(does = does, kind = kind, a = a, b = b, frac = fraction_of(kind), bits = 64))
+}
+
+// A divisor that is never 0, or one that can be.
+positional fn draw_divisor(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 9 - level - level bound 100000 {
+  let q = p.drawn.below(8)
+  let own = if p.drawn.is_so(25) and level < 4 then draw(&p, kind, level + 1) else draw_name(&p, kind)
+  // An `else` stands for a name that is 0, and not for a formula or a lane that is.
+  if q < 3 and p.lanes == 1 { return draw_name(&p, kind) }
+  let least = numbered(&p, kind, true)
+  let guard = if q < 5 then joined(&p, .greater, single(&p, .size, own), least)
+      else if q < 7 then joined(&p, .greater, own, least)
+      else joined(&p, .smaller, own, single(&p, .opposite, least))
+  let does = node(&p, guard).does
+  // Where that would get too large a part came back.
+  let is_guard = node(&p, guard).b > own and (does == .greater or does == .smaller)
+  let gives = if is_guard then guard else least
+  if let one = &p.nodes.used()[gives] { one.is_guard = true }
+  return gives
+}
+
+// A formula of [kind], which begins with one that is no constant.
+positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10 - level - level bound 100000 {
+  let q = p.drawn.below(20)
+  if level == 4 or q < 2 + 3 * level { return draw_name(&p, kind) }
+  let one = draw(&p, kind, level + 1)
+  if q < 9 {
+    let two = if p.drawn.is_so(25) then numbered(&p, kind, kind == .unit)
+        else if kind == .fixed and p.drawn.is_so(10) then draw_name(&p, .whole)
+        else draw(&p, kind, level + 1)
+    return joined(&p, if p.drawn.is_so(50) then .difference else .sum, one, two)
+  }
+  if q < 13 {
+    let by = p.drawn.below(10)
+    let two = if by < 5 then draw(&p, kind, level + 1)
+        else if by < 7 then beside(&p, kind, draw(&p, .unit, level + 1))
+        else if by == 7 then draw_name(&p, .whole)
+        else numbered(&p, kind, false)
+    if not p.drawn.is_so(30) { return joined(&p, .product, one, two) }
+    let turned = joined(&p, .product, two, one)
+    return if turned == two then one else turned
+  }
+  if q == 13 { return divided(&p, one, p.drawn.below(length(divisors))) }
+  if q == 14 {
+    let two = if p.drawn.is_so(50) then numbered(&p, kind, kind == .unit) else draw(&p, kind, level + 1)
+    return joined(&p, if p.drawn.is_so(50) then .greater else .smaller, one, two)
+  }
+  if q == 15 { return single(&p, if p.drawn.is_so(50) then .size else .opposite, one) }
+  if q == 16 {
+    let two = draw(&p, kind, level + 1)
+    if p.lanes > 1 { return joined(&p, .smaller, one, two) }
+    // Of two ways that are the same name nothing is left, and nothing of what they hang on.
+    let is_same = node(&p, one).does == .name and node(&p, two).does == .name and node(&p, one).a == node(&p, two).a
+    let whole = if is_same then one else joined(&p, .choice, one, two)
+    // What a condition says of a number can prove that it is not 0, and then its division takes no `else`.
+    var left = draw_name(&p, .fixed)
+    for _ in 0..3 {
+      if divides(&p, whole, node(&p, left).a, 0) { left = named(&p, (node(&p, left).a + 1) % 3) }
+    }
+    if divides(&p, whole, node(&p, left).a, 0) { return one }
+    let right = if p.drawn.is_so(50) then draw_name(&p, .fixed) else draw(&p, .fixed, level + 1)
+    let asked = joined(&p, .difference, left, right)
+    if whole == one or asked == left { return one }
+    if let own = &p.nodes.used()[whole] {
+      own.c = left
+      own.d = right
+    }
+    return whole
+  }
+  if q < 19 {
+    // The numerator is exact, and the divisor rounds first.
+    let by = draw_divisor(&p, kind, level)
+    let from = node(&p, one)
+    if from.bits + 2 * fraction_of(kind) > most_bits + from.frac or from.bits > 180 { return one }
+    return rounded(&p, .quotient, kind, one, by)
+  }
+  if kind == .fixed and p.drawn.is_so(20) { return rounded(&p, .turned, .fixed, draw(&p, .unit, level + 1), 0) }
+  let square = p.drawn.below(3)
+  let own = if square == 0 then single(&p, .size, one) else named_square(&p, kind)
+  let sum = if square == 2 then joined(&p, .sum, own, named_square(&p, kind)) else own
+  // What a division leaves can lie above the middle to the next root where the whole number below does not.
+  let all = if p.drawn.is_so(30) then divided(&p, sum, p.drawn.below(length(divisors))) else sum
+  let from = node(&p, all)
+  let twice = 2 * fraction_of(kind)
+  let is_small = from.over < 1024
+      and from.frac <= twice + 70
+      and from.bits + twice <= from.frac + 240
+      and from.bits <= 200
+  return if is_small then rounded(&p, .root, kind, all, 0) else one
+}
+
+// Whether the node [at] divides by the name [own] itself.
+positional fn divides(p: &Program, at: u32, own: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
+  if level == 20 { return true }
+  let one = node(&p, at)
+  match one.does {
+    name, constant { return false }
+    sum, difference, product, smaller, greater { }
+    opposite, size, root, turned, over { return divides(&p, one.a, own, level + 1) }
+    quotient {
+      let by = node(&p, one.b)
+      if by.does == .name and by.a == own { return true }
+    }
+    choice { if divides(&p, one.c, own, level + 1) or divides(&p, one.d, own, level + 1) { return true } }
+  }
+  return divides(&p, one.a, own, level + 1) or divides(&p, one.b, own, level + 1)
+}
+
+// Whether a divisor in the node [at] can be 0.
+positional fn can_fail_in(p: &Program, at: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
+  if level == 20 { return false }
+  let one = node(&p, at)
+  match one.does {
+    name, constant { return false }
+    sum, difference, product, smaller, greater { }
+    opposite, size, root, turned, over { return can_fail_in(&p, one.a, level + 1) }
+    quotient { if not node(&p, one.b).is_guard { return true } }
+    choice { if can_fail_in(&p, one.c, level + 1) or can_fail_in(&p, one.d, level + 1) { return true } }
+  }
+  return can_fail_in(&p, one.a, level + 1) or can_fail_in(&p, one.b, level + 1)
+}
+
+// The `unit64` [own], or a name, as it can stand beside one of [kind]. A constant beside a `unit64` counts as a `fixed64`
+// where one is expected, so that what is rounded there depends on the order.
+positional fn beside(p: &Program, kind: Kind, own: u32) -> u32 {
+  return if kind == .unit or not has_mixed(&p, own, 0) then own else draw_name(&p, .unit)
+}
+
+// Whether a product in the node [at] has a part that is a constant or no fixed-point number.
+positional fn has_mixed(p: &Program, at: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
+  if level == 20 { return true }
+  let one = node(&p, at)
+  if one.does == .name or one.does == .constant { return false }
+  if one.does == .product {
+    let a = node(&p, one.a)
+    let b = node(&p, one.b)
+    if a.does == .constant or b.does == .constant or a.kind == .whole or b.kind == .whole { return true }
+  }
+  let is_single = one.does == .over or one.does == .root or one.does == .turned
+  return has_mixed(&p, one.a, level + 1) or (not is_single and has_mixed(&p, one.b, level + 1))
+}
+
+positional fn named_square(p: &Program, kind: Kind) -> u32 {
+  let own = draw_name(&p, kind)
+  return joined(&p, .product, own, own)
+}
+
+// ---- Writing
+
+positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level - level bound 100000 {
+  if level == 20 { return }
+  let one = node(&p, at)
+  let to = &p.sheet
+  match one.does {
+    name {
+      to.put(names[one.a] else "a")
+      if p.in_row { to.put("[i]") }
+    }
+    constant { if let own = constants[one.a] { to.put(own.text) } }
+    sum, difference, product {
+      spell_part(&p, one.a, level + 1)
+      to.put(if one.does == .sum then " + " else if one.does == .difference then " - " else " * ")
+      spell_part(&p, one.b, level + 1)
+    }
+    opposite {
+      to.put("-")
+      spell_part(&p, one.a, level + 1)
+    }
+    size, root, turned {
+      to.put(if one.does == .size then "abs(" else if one.does == .root then "sqrt(" else "fixed64(")
+      spell(&p, one.a, level + 1)
+      to.put(")")
+    }
+    smaller, greater {
+      to.put(if one.does == .smaller then "min(" else "max(")
+      spell(&p, one.a, level + 1)
+      to.put(", ")
+      spell(&p, one.b, level + 1)
+      to.put(")")
+    }
+    over {
+      spell_part(&p, one.a, level + 1)
+      to.put(" / ")
+      if let own = divisors[one.b] { to.put(own.text) }
+    }
+    quotient {
+      spell_part(&p, one.a, level + 1)
+      to.put(" / ")
+      spell_part(&p, one.b, level + 1)
+    }
+    choice {
+      to.put("if ")
+      spell_part(&p, one.c, level + 1)
+      to.put(" < ")
+      spell_part(&p, one.d, level + 1)
+      to.put(" then ")
+      spell_part(&p, one.a, level + 1)
+      to.put(" else ")
+      spell_part(&p, one.b, level + 1)
+    }
+  }
+}
+
+positional fn spell_part(p: &Program, at: u32, level: u32 in 0..=20) depth 42 - level - level bound 100000 {
+  let does = node(&p, at).does
+  let is_whole = does == .name
+      or does == .constant
+      or does == .size
+      or does == .root
+      or does == .turned
+      or does == .smaller
+      or does == .greater
+  if not is_whole { p.sheet.put("(") }
+  spell(&p, at, level)
+  if not is_whole { p.sheet.put(")") }
+}
+
+positional fn put_type(p: &Program, kind: Kind, is_whole: bool) {
+  p.sheet.put(if is_whole then "i64"
+      else if kind == .fixed then "fixed64"
+      else if kind == .unit then "unit64"
+      else "i32")
+  if p.lanes > 1 { p.sheet.count("x", p.lanes) }
+}
+
+positional fn put_result(p: &Program) {
+  if p.form == .asked { p.sheet.put("bool") } else { put_type(&p, p.kind, is_whole(&p)) }
+}
+
+positional fn is_whole(p: &Program) -> bool { return p.form == .nearest or p.form == .under or p.form == .steps }
+
+positional fn kind_of(at: u32) -> Kind { return if at < 3 then .fixed else if at < 5 then .unit else .whole }
+
+positional fn put_formula(p: &Program, whole: u32) {
+  let to = &p.sheet
+  match p.form {
+    nearest { to.put("round(") }
+    under { to.put("floor(") }
+    steps { to.put("raw(") }
+    low { to.put("wrap(") }
+    returned, asked { }
+  }
+  if p.form == .returned or p.form == .asked { spell_part(&p, whole, 0) } else { spell(&p, whole, 0) }
+  if p.form == .asked {
+    to.put(if p.compares == 0 then " < "
+        else if p.compares == 1 then " <= "
+        else if p.compares == 2 then " > "
+        else " >= ")
+    spell_part(&p, p.other, 0)
+  } else if p.form != .returned {
+    to.put(")")
+  }
+  if p.can_fail { to.put(if p.form == .asked then " else false" else " else 1") }
+}
+
+positional fn put_raw(p: &Program, kind: Kind, is_whole: bool, a: u64) {
+  let to = &p.sheet
+  if not is_whole { to.put(if kind == .fixed then "from_raw(" else if kind == .unit then "unit_from_raw(" else "") }
+  let all = stack([u32; 8])
+  spread(all, a)
+  WideNumbers.write(&to, all, if kind == .whole and not is_whole then WideNumbers.Type(is_signed = true) else long)
+  if not is_whole and kind != .whole { to.put(")") }
+}
+
+// ---- The model
+
+positional fn spread(to: &[u32], a: u64) {
+  let fill: u32 = if a >> 63 == 1 then greatest(u32) else 0
+  for i in 0..length(to) { to[i] = if i == 0 then wrap(u32(a)) else if i == 1 then wrap(u32(a >> 32)) else fill }
+}
+
+positional fn keep(p: &Program, at: u32) { for i in 0..8u32 { p.held[at * 8 + i] = p.desk.to[i] else { break } } }
+
+positional fn take(p: &Program) { for i in 0..8 { p.desk.a[i] = p.desk.to[i] } }
+
+positional fn times(p: &Program, k: u32) {
+  for i in 0..8 { p.desk.b[i] = if i == 0 then k else 0 }
+  p.desk.work(.product, exact)
+}
+
+// What the node [at] gave, in the steps of [to], into [WideNumbers.Desk.to].
+positional fn load(p: &Program, at: u32, to: Node) {
+  let one = node(&p, at)
+  for i in 0..8u32 { p.desk.a[i] = p.held[at * 8 + i] else 0 }
+  p.desk.up(sat(to.frac - one.frac), exact)
+  take(&p)
+  times(&p, to.over / max(one.over, 1))
+}
+
+// Loads the nodes [a] and [b] in the steps of [to].
+positional fn load_both(p: &Program, a: u32, b: u32, to: Node) {
+  load(&p, b, to)
+  let two = stack([u32; 8])
+  for i in 0..8 { two[i] = p.desk.to[i] }
+  load(&p, a, to)
+  take(&p)
+  for i in 0..8 { p.desk.b[i] = two[i] }
+}
+
+// Makes [WideNumbers.Desk.to] its size. Returns whether it was below 0.
+positional fn make_size(p: &Program) -> bool {
+  if not WideNumbers.is_high(p.desk.to) { return false }
+  for i in 0..8 {
+    p.desk.b[i] = p.desk.to[i]
+    p.desk.a[i] = 0
+  }
+  p.desk.work(.difference, exact)
+  return true
+}
+
+// Divides [WideNumbers.Desk.to], which is not below 0, by [by] bit for bit. Returns whether something is left.
+positional fn divide(p: &Program, by: u64) -> bool {
+  var rest: u64 = 0
+  for back in 0..256u32 {
+    let bit = 255 - back
+    let word = p.desk.to[bit / 32]
+    let next = wrap(rest << 1) | ((word >> (bit % 32)) & 1)
+    let goes = next >= by
+    rest = if goes then wrap(next - by) else next
+    let mask = 1u32 << (bit % 32)
+    p.desk.to[bit / 32] = if goes then word | mask else word & ~mask
+  }
+  return rest != 0
+}
+
+enum Rounds: u8 { nearest = 0 down = 1 }
+
+// Rounds [WideNumbers.Desk.to], a number of 1 / (2^[frac] * [over] * [by]), to one of 1 / 2^[to]. A negative [by] is one of
+// [is_other].
+positional fn round_to(p: &Program, frac: u32, over: u32, by: u64, is_other: bool, to: u32 in 0..=62, rounds: Rounds) {
+  let is_under = make_size(&p) != is_other
+  // Twice as much, so that the last bit says whether there is half a step.
+  take(&p)
+  p.desk.up(sat(to + 1 - frac), exact)
+  var is_more = false
+  let down: u32 = sat(frac - (to + 1))
+  for i in 0..8 {
+    let own = p.desk.to[i]
+    let start = i * 32
+    let left: u32 = if down >= start + 32 then own
+        else if down <= start then 0
+        else own & wrap((1u32 << (down - start)) - 1)
+    if left != 0 { is_more = true }
+  }
+  take(&p)
+  p.desk.down(down, exact)
+  if divide(&p, over) { is_more = true }
+  if divide(&p, by) { is_more = true }
+  let is_half = p.desk.to[0] & 1 == 1
+  let is_odd = p.desk.to[0] & 2 == 2
+  take(&p)
+  p.desk.down(1, exact)
+  let goes_up = match rounds {
+    nearest { is_half and (is_more or is_odd) }
+    down { is_under and (is_half or is_more) }
+  }
+  take(&p)
+  for i in 0..8 { p.desk.b[i] = if i == 0 and goes_up then 1 else 0 }
+  p.desk.work(.sum, exact)
+  if not is_under { return }
+  for i in 0..8 {
+    p.desk.b[i] = p.desk.to[i]
+    p.desk.a[i] = 0
+  }
+  p.desk.work(.difference, exact)
+}
+
+// The number in [WideNumbers.Desk.to] as one of [kind], at the end of the type if it lies past it.
+positional fn stopped(p: &Program, kind: Kind) -> u64 {
+  let least: u64 = if kind == .fixed then (1 << 63) + 1 else 1 << 63
+  let most: u64 = (1 << 63) - 1
+  let own = u64(p.desk.to[0]) | (u64(p.desk.to[1]) << 32)
+  take(&p)
+  spread(&p.desk.b, least)
+  if p.desk.is_less(exact) { return least }
+  for i in 0..8 {
+    p.desk.b[i] = p.desk.a[i]
+  }
+  spread(&p.desk.a, most)
+  return if p.desk.is_less(exact) then most else own
+}
+
+// The number of steps of 1 / 2^[to] that lies next to the root of the node [at].
+positional fn root_of(p: &Program, at: u32, to: u32 in 0..=62) -> u64 {
+  let one = node(&p, at)
+  // Four times as much, to compare it with the squares of odd numbers.
+  for i in 0..8u32 { p.desk.a[i] = p.held[at * 8 + i] else 0 }
+  p.desk.up(sat(2 * to + 2 - one.frac), exact)
+  let all = stack([u32; 8])
+  for i in 0..8 { all[i] = p.desk.to[i] }
+  // The greatest q for which q - 1/2 is not above the root.
+  var q: u64 = 0
+  for back in 0..64u32 {
+    let next = q | (1 << (63 - back))
+    for i in 0..8 { p.desk.a[i] = if i == 0 then wrap(u32(next)) else if i == 1 then wrap(u32(next >> 32)) else 0 }
+    p.desk.up(1, exact)
+    take(&p)
+    for i in 0..8 { p.desk.b[i] = if i == 0 then 1 else 0 }
+    p.desk.work(.difference, exact)
+    take(&p)
+    for i in 0..8 { p.desk.b[i] = p.desk.a[i] }
+    p.desk.work(.product, exact)
+    take(&p)
+    times(&p, one.over)
+    take(&p)
+    p.desk.up(sat(one.frac - (2 * to + 2)), exact)
+    for i in 0..8 { p.desk.b[i] = p.desk.to[i] }
+    for i in 0..8 { p.desk.a[i] = all[i] }
+    let is_equal = p.desk.is_equal()
+    // Of two that are as near, the even one.
+    if not p.desk.is_less(exact) and not (is_equal and next & 1 == 1) { q = next }
+  }
+  return min(q, (1 << 63) - 1)
+}
+
+// Works out the node [at]. Returns `false` where a divisor is 0.
+positional fn run(p: &Program, at: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 10000000 {
+  if level == 20 { return false }
+  let one = node(&p, at)
+  match one.does {
+    name { spread(&p.desk.to, p.given[one.a] else 0) }
+    constant { spread(&p.desk.to, (constants[one.a] else Constant()).k) }
+    choice {
+      if not run(&p, one.c, level + 1) or not run(&p, one.d, level + 1) { return false }
+      let shared = shared_steps(&p, one.c, one.d)
+      load_both(&p, one.c, one.d, shared)
+      let way = if p.desk.is_less(exact) then one.a else one.b
+      if not run(&p, way, level + 1) { return false }
+      load(&p, way, one)
+    }
+    else {
+      if not run(&p, one.a, level + 1) { return false }
+      let is_double = one.does == .sum
+          or one.does == .difference
+          or one.does == .product
+          or one.does == .smaller
+          or one.does == .greater
+          or one.does == .quotient
+      if is_double and not run(&p, one.b, level + 1) { return false }
+      if not run_one(&p, one) { return false }
+    }
+  }
+  keep(&p, at)
+  return true
+}
+
+positional fn shared_steps(p: &Program, a: u32, b: u32) -> Node {
+  let one = node(&p, a)
+  let two = node(&p, b)
+  return Node(frac = max(one.frac, two.frac), over = shared_over(one.over, two.over))
+}
+
+// Works out [one] of its parts, into [WideNumbers.Desk.to].
+positional fn run_one(p: &Program, one: Node) -> bool {
+  let from = node(&p, one.a)
+  match one.does {
+    sum, difference {
+      load_both(&p, one.a, one.b, one)
+      p.desk.work(if one.does == .sum then .sum else .difference, exact)
+    }
+    smaller, greater {
+      load_both(&p, one.a, one.b, one)
+      let is_first = p.desk.is_less(exact) == (one.does == .smaller)
+      for i in 0..8 { p.desk.to[i] = if is_first then p.desk.a[i] else p.desk.b[i] }
+    }
+    product {
+      for i in 0..8u32 {
+        p.desk.a[i] = p.held[one.a * 8 + i] else 0
+        p.desk.b[i] = p.held[one.b * 8 + i] else 0
+      }
+      p.desk.work(.product, exact)
+    }
+    opposite, size {
+      load(&p, one.a, from)
+      let is_under = WideNumbers.is_high(p.desk.to)
+      if one.does == .opposite or is_under {
+        for i in 0..8 {
+          p.desk.b[i] = p.desk.to[i]
+          p.desk.a[i] = 0
+        }
+        p.desk.work(.difference, exact)
+      }
+    }
+    over {
+      load(&p, one.a, from)
+      take(&p)
+      times(&p, (divisors[one.b] else Constant()).over)
+    }
+    quotient {
+      let by = node(&p, one.b)
+      load(&p, one.b, by)
+      let step = fraction_of(one.kind)
+      round_to(&p, by.frac, by.over, 1, false, step, .nearest)
+      let divisor = stopped(&p, one.kind)
+      if divisor == 0 { return false }
+      let is_other = divisor >> 63 == 1
+      load(&p, one.a, from)
+      // A divisor of so many steps is a fraction itself, which the dividend takes over.
+      let up: u32 = sat(step - from.frac)
+      take(&p)
+      p.desk.up(up, exact)
+      round_to(
+        &p,
+        sat(from.frac - step),
+        from.over,
+        if is_other then wrap(0 - divisor) else divisor,
+        is_other,
+        step,
+        .nearest,
+      )
+      spread(&p.desk.to, stopped(&p, one.kind))
+    }
+    root { spread(&p.desk.to, root_of(&p, one.a, fraction_of(one.kind))) }
+    turned {
+      // The `unit64` rounds once, to a step of the other.
+      load(&p, one.a, from)
+      round_to(&p, from.frac, from.over, 1, false, 16, .nearest)
+      spread(&p.desk.to, stopped(&p, .fixed))
+    }
+    name, constant, choice { }
+  }
+  return true
+}
+
+// What a call gives for one lane, or `none`.
+positional fn answer(p: &Program, whole: u32) -> u64? {
+  if not run(&p, whole, 0) { return none }
+  let one = node(&p, whole)
+  if p.form == .asked {
+    if not run(&p, p.other, 0) { return none }
+    load_both(&p, whole, p.other, shared_steps(&p, whole, p.other))
+    let is_less = p.desk.is_less(exact)
+    let is_equal = p.desk.is_equal()
+    let is_so = match p.compares {
+      0 { is_less }
+      1 { is_less or is_equal }
+      2 { not is_less and not is_equal }
+      else { not is_less }
+    }
+    return if is_so then 1 else 0
+  }
+  load(&p, whole, one)
+  let is_number = p.form == .nearest or p.form == .under
+  round_to(
+    &p,
+    one.frac,
+    one.over,
+    1,
+    false,
+    if is_number then 0 else fraction_of(p.kind),
+    if p.form == .under then .down else .nearest,
+  )
+  if p.form == .low { return u64(p.desk.to[0]) | (u64(p.desk.to[1]) << 32) }
+  return stopped(&p, if is_number then .unit else p.kind)
+}
+
+// ---- The numbers of a call
+
+positional fn signed(p: &Program, a: u64) -> u64 { return if p.drawn.is_so(40) then wrap(0 - a) else a }
+
+// What all numbers of a call have in common: nothing, few factors but two, that they lie at the ends, or next to 0.
+enum Mood: u8 { any = 0 even = 1 ends = 2 tiny = 3 }
+
+positional fn draw_raw(p: &Program, at: u32, mood: Mood) -> u64 {
+  let kind = kind_of(at)
+  if kind == .whole {
+    let q = p.drawn.below(6)
+    let k = p.drawn.word()
+    let own: u32 = if q < 3 then k % 9 else if q == 3 then 0x7FFFFFFF - k % 2 else if q == 4 then 0x80000000 else k
+    return if own >> 31 == 1 then u64(own) | 0xFFFFFFFF00000000 else own
+  }
+  let end: u64 = (1 << 63) - 1
+  let odd = u64(p.drawn.below(8) * 2 + 1)
+  let q = if mood == .even then 0 else if mood == .ends then 5 else if mood == .tiny then 9 else p.drawn.below(16)
+  let near = u64(p.drawn.below(4))
+  // Of small odd numbers and powers of two the products and quotients often lie right between two steps.
+  if q < 3 { return signed(&p, wrap(odd << p.drawn.below(if mood == .even then 18 else 58))) }
+  if q == 3 { return signed(&p, wrap((1u64 << p.drawn.below(63)) + near - 1)) }
+  if q == 4 { return signed(&p, (u64(p.drawn.below(200)) << fraction_of(kind)) & end) }
+  if q == 5 {
+    if kind == .unit and near == 3 { return 1 << 63 }
+    return signed(&p, end - near)
+  }
+  // The square of another, for a root beside it.
+  let other = p.given[p.drawn.below(5)]
+  let size = (if other >> 63 == 1 then wrap(0 - other) else other) & end
+  if q == 6 and size < 1 << 31 { return signed(&p, size * size + near) }
+  if q == 7 {
+    // Half of another or twice as much, for a comparison with half of one.
+    let own = if near == 3 then size >> 1 else if near == 2 then (size & (end >> 1)) << 1 else size
+    return signed(&p, min(own, end - near) + near % 2)
+  }
+  if q == 8 {
+    let k = u64(p.drawn.below(1 << 23))
+    return if kind == .unit then (1 << 62) - 1 + near else (((k * k) << 16) + k + near % 2) & end
+  }
+  if q == 9 { return signed(&p, near * near + (if mood == .tiny then u64(p.drawn.below(24)) else 0)) }
+  let any = (u64(p.drawn.word()) << 32) | p.drawn.word()
+  return signed(&p, (any & end) >> p.drawn.below(63))
+}
+
+// ---- The whole
+
+positional fn put_params(p: &Program, is_row: bool) {
+  p.sheet.put("(")
+  for i in 0..params {
+    if i != 0 { p.sheet.put(", ") }
+    p.sheet.put(names[i])
+    p.sheet.put(if is_row then ": [" else ": ")
+    put_type(&p, kind_of(i), false)
+    if is_row {
+      p.sheet.count("; ", calls)
+      p.sheet.put("]")
+    }
+  }
+}
+
+/// Draws a program from the decisions of [p], into [Program.sheet]. All memory comes from [room].
+export positional fn draw_all(p: &Program, room: Supplies.Supply) {
+  p.room = room
+  p.nodes = Lists.List(memory = [])
+  p.sheet.begin(room)
+  p.in_row = false
+  p.kind = if p.drawn.is_so(40) then .unit else .fixed
+  p.lanes = if p.drawn.is_so(25) then 2 + p.drawn.below(3) else 1
+  let sort = p.drawn.below(20)
+  p.is_far = not p.drawn.is_so(25)
+  var whole = draw(&p, p.kind, 0)
+  if sort >= 17 and p.lanes == 1 and p.drawn.is_so(25) {
+    // Half of a number against another, which takes one bit more than a word.
+    let half = put(&p, Node(does = .constant, kind = p.kind, a = 1, frac = 1, bits = 1))
+    whole = joined(&p, .product, draw_name(&p, p.kind), half)
+  }
+  if sort < 2 {
+    // Squares added up, which at the ends of the type take more than 128 bits.
+    whole = named_square(&p, p.kind)
+    for _ in 0..1 + p.drawn.below(3) { whole = joined(&p, .sum, whole, named_square(&p, p.kind)) }
+    if p.drawn.is_so(40) { whole = single(&p, .opposite, whole) }
+  }
+  let own = node(&p, whole)
+  p.form = if sort < 12 then .returned
+      else if sort < 14 and own.bits <= own.frac + 62 then (if sort == 12 then .nearest else .under)
+      else if sort == 14 then .steps
+      else if sort < 17 and p.kind == .unit then .low
+      else if sort >= 17 and p.lanes == 1 then .asked
+      else .returned
+  if p.form == .asked {
+    p.compares = p.drawn.below(4)
+    p.other = if p.drawn.is_so(60) then draw_name(&p, p.kind) else draw(&p, p.kind, 2)
+    if joined(&p, .difference, whole, p.other) == whole { p.form = .returned }
+  }
+  p.can_fail = can_fail_in(&p, whole, 0) or (p.form == .asked and can_fail_in(&p, p.other, 0))
+  let to = &p.sheet
+  to.put("/// Drawn by tools/fuzz.\nmodule Made\n\nfn one")
+  put_params(&p, false)
+  to.put(") -> ")
+  put_result(&p)
+  to.put(" {\n  return ")
+  put_formula(&p, whole)
+  to.put("\n}\nfn far")
+  put_params(&p, false)
+  to.put(", deep: u32 in 0..2) -> ")
+  put_result(&p)
+  to.put(" depth deep + 1 {\n  return if deep > 0 then far(a = a, b = b, c = c, u = u, w = w, n = n, deep = deep - 1)")
+  to.put(" else one(a = a, b = b, c = c, u = u, w = w, n = n)\n}\n")
+  if p.lanes == 1 {
+    to.put("// How many elements are not what they have to be.\nfn row")
+    put_params(&p, true)
+    to.put(", want: [")
+    put_result(&p)
+    to.count("; ", calls)
+    to.put("]) -> u32 {\n  let all = stack([")
+    put_result(&p)
+    to.count("; ", calls)
+    to.count("])\n  for i in 0..", calls)
+    to.put(" { all[i] = ")
+    p.in_row = true
+    put_formula(&p, whole)
+    p.in_row = false
+    to.count(" }\n  var wrong: u32 = 0\n  for i in 0..", calls)
+    to.put(" { if all[i] != want[i] { wrong = sat(wrong + 1) } }\n  return wrong\n}\n")
+  }
+  to.put("\nexample {\n")
+  for call in 0..calls {
+    let group = p.drawn.open()
+    draw_call(&p, whole, call)
+    p.drawn.close(group)
+  }
+  to.put("}\n")
+  if p.lanes > 1 { return }
+  to.put("example {\n  row(\n")
+  for i in 0..params {
+    to.put("    ")
+    to.put(names[i])
+    to.put(" = [")
+    for call in 0..calls {
+      if call != 0 { to.put(", ") }
+      put_raw(&p, kind_of(i), false, p.all[call * params + i])
+    }
+    to.put("],\n")
+  }
+  to.put("    want = [")
+  for call in 0..calls {
+    if call != 0 { to.put(", ") }
+    put_want(&p, p.wants[call])
+  }
+  to.put("],\n  ) == 0\n}\n")
+}
+
+positional fn put_want(p: &Program, a: u64) {
+  if p.form == .asked { p.sheet.put(if a != 0 then "true" else "false") } else { put_raw(&p, p.kind, is_whole(&p), a) }
+}
+
+positional fn draw_call(p: &Program, whole: u32, call: u32 in 0..calls) {
+  let to = &p.sheet
+  let numbers = stack([u64; 24])
+  let gives = stack([u64; 4])
+  var is_there = true
+  let by = p.drawn.below(16)
+  let mood: Mood = if by < 10 then .any else if by < 13 then .even else if by == 13 then .ends else .tiny
+  for lane in 0..p.lanes {
+    for i in 0..params {
+      p.given[i] = draw_raw(&p, i, mood)
+      // A `fixed64` has no least number that is one further from 0 than its greatest.
+      if i < 3 and p.given[i] == 1 << 63 { p.given[i] = (1 << 63) + 1 }
+      numbers[lane * params + i] = p.given[i]
+      p.all[call * params + i] = p.given[i]
+    }
+    if let own = answer(&p, whole) { gives[lane] = own } else { is_there = false }
+  }
+  if not is_there {
+    let step: u64 = if p.form == .asked then 0 else if is_whole(&p) then 1 else 1 << fraction_of(p.kind)
+    for lane in 0..4 { gives[lane] = step }
+  }
+  p.wants[call] = gives[0]
+  to.put(if p.lanes > 1 then "  all(" else "  ")
+  to.put(if p.is_far then "far(" else "one(")
+  for i in 0..params {
+    if i != 0 { to.put(", ") }
+    to.put(names[i])
+    to.put(if p.lanes > 1 then " = (" else " = ")
+    for lane in 0..p.lanes {
+      if lane != 0 { to.put(", ") }
+      put_raw(&p, kind_of(i), false, numbers[lane * params + i])
+    }
+    if p.lanes > 1 { to.put(")") }
+  }
+  to.put(if p.is_far then ", deep = 1) == " else ") == ")
+  if p.lanes > 1 { to.put("(") }
+  for lane in 0..p.lanes {
+    if lane != 0 { to.put(", ") }
+    put_want(&p, gives[lane])
+  }
+  to.put(if p.lanes > 1 then "))\n" else "\n")
+}

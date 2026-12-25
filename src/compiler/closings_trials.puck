@@ -6,13 +6,13 @@
 module ClosingsTrials
 import Apart
 import Arenas
-import Chance
 import Closings
 import ContentsTrials
 import Edited
 import Lists
 import OperatorRules
 import Pir
+import SplitMix64
 import Supplies
 import Texts
 import Unused
@@ -22,7 +22,7 @@ struct Drawn { room: Supplies.Supply text: Lists.List(u8) seed: u64 nth: u64 nam
 
 positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below {
   wrap(d.nth += 1)
-  return wrap(u32(Chance.splitmix64(seed = d.seed, index = d.nth) >> 32)) % below
+  return wrap(u32(SplitMix64.at(seed = d.seed, index = d.nth) >> 32)) % below
 }
 
 // Says [text] with a number for each `#`: those of [numbers], one after another.
@@ -152,7 +152,7 @@ positional fn outcome(seed: u64, x: u32, y: u32) -> Outcome {
 }
 
 property(seed: u64, x: u32 in 0..40, y: u32 in 0..40) {
-  for k in 0..16u32 { u8(outcome(Chance.splitmix64(seed = seed, index = k), x, y)) > 1 }
+  for k in 0..16u32 { u8(outcome(SplitMix64.at(seed = seed, index = k), x, y)) > 1 }
 }
 
 // All of them can be read, and enough have a copy for that to say something.

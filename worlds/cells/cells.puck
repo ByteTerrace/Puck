@@ -1,7 +1,6 @@
 module Drift
-import Chance
-import Sorts
 import Morton
+import Sorts
 
 const count: u32 = 256
 const across: fixed64 = 32       // cells per unit from center to edge

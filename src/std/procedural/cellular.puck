@@ -1,0 +1,309 @@
+/// Cellular noise: each cell of a grid has a point somewhere in it, and a place knows how far the nearest ones are. The
+/// distance to the nearest makes stones and craters, that to the second less that to the first is 0 along the cracks
+/// between them, and [border] gives the cracks an even width. [Noise] says which kind of noise to take and what they
+/// share.
+module Cellular
+import Lattices
+import Noise
+import Vectors
+
+// From "A Cellular Texture Basis Function" (Worley, SIGGRAPH 1996), with one point in each cell. Where the second nearest
+// point can lie beyond the cells beside this one, those behind them are looked at too, so what comes out is right, and not
+// nearly always right as with the nine cells alone.
+
+// Hands [see] the points of the cells that are [k] cells away: all nine about a place for 1, and the 16 around these for
+// 2. So [i] and [j] say which cell it is, seen from that of the place.
+positional fn cells2(
+  on: Lattices.Lattice,
+  cell: i32x2,
+  k: i32 in 1..=2,
+  see: fn(i: i32 in -2..=2, j: i32 in -2..=2, word: u32),
+) {
+  for j in -2..=2 {
+    if abs(j) > k { continue }
+    let row = Lattices.row(seed = on.seed, y = wrap(cell.y + j) & on.y)
+    for i in -2..=2 {
+      if abs(i) > k or (k == 2 and abs(i) < 2 and abs(j) < 2) { continue }
+      see(i = i, j = j, word = Lattices.along(row = row, x = wrap(cell.x + i) & on.x))
+    }
+  }
+}
+positional fn cells3(on: Lattices.Lattice, cell: i32x3, k: i32 in 1..=2, see: fn(at: i32x3 in -2..=2, word: u32)) {
+  for z in -2..=2 {
+    if abs(z) > k { continue }
+    let plane = Lattices.row(seed = on.seed, y = wrap(cell.z + z) & on.z)
+    for y in -2..=2 {
+      if abs(y) > k { continue }
+      let row = Lattices.row(seed = plane, y = wrap(cell.y + y) & on.y)
+      for x in -2..=2 {
+        if abs(x) > k or (k == 2 and abs(x) < 2 and abs(y) < 2 and abs(z) < 2) { continue }
+        see(at = (x, y, z), word = Lattices.along(row = row, x = wrap(cell.x + x) & on.x))
+      }
+    }
+  }
+}
+
+// The way from the place [x], [y] to the point of the cell [i], [j], whose word is [word].
+positional fn way2(
+  i: i32 in -2..=2,
+  j: i32 in -2..=2,
+  word: u32,
+  x: fixed64 in 0..=1,
+  y: fixed64 in 0..=1,
+) -> fixed64x2 in -3..=3 {
+  let point: fixed64x2 = Lattices.fractions2(word)
+  return clamp((i + point.x - x, j + point.y - y))
+}
+positional fn way2(i: i32, j: i32, word: u32, x: float32, y: float32) -> float32x2 {
+  let point: float32x2 = Lattices.fractions2(word)
+  return (float32(i) + point.x - x, float32(j) + point.y - y)
+}
+positional fn way3(
+  at: i32x3 in -2..=2,
+  word: u32,
+  x: fixed64 in 0..=1,
+  y: fixed64 in 0..=1,
+  z: fixed64 in 0..=1,
+) -> fixed64x3 in -3..=3 {
+  let point: fixed64x3 = Lattices.fractions3(word)
+  return clamp((at.x + point.x - x, at.y + point.y - y, at.z + point.z - z))
+}
+positional fn way3(at: i32x3, word: u32, x: float32, y: float32, z: float32) -> float32x3 {
+  let point: float32x3 = Lattices.fractions3(word)
+  return (float32(at.x) + point.x - x, float32(at.y) + point.y - y, float32(at.z) + point.z - z)
+}
+positional fn square(v: fixed64xN in -3..=3) -> fixed64 in 0..=36 where N in 2..=3 { return sum(v * v) }
+positional fn square(v: float32xN) -> float32 where N in 2..=3 { return sum(v * v) }
+
+// How far it is from the place to the nearest edge of the nine cells, squared: no point beyond is nearer.
+positional fn margin(least: fixed64 in 0..=1) -> fixed64 { return (1 + least) * (1 + least) }
+positional fn margin(least: float32) -> float32 { return (1 + least) * (1 + least) }
+positional fn edge(x: T) -> T where T in fixed64, float32 { return min(x, 1 - x) }
+
+// A number that differs from cell to cell, from the word of the cell.
+positional fn shade(word: u32) -> T where T in fixed64, float32 {
+  return T(Lattices.along(row = word, x = 1) >> 16) / 65536
+}
+
+// [nearest] with a place in the cell, `0..1`.
+positional fn nearest_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
+  let (x, y) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
+  var first: T = 36
+  var second: T = 36
+  var near: Tx2 = (2, 2)
+  var next: Tx2 = (2, 2)
+  var named: u32 = 0
+  cells2(on, cell, 1, (i, j, word) {
+    let way: Tx2 = way2(i, j, word, x, y)
+    let far = square(way)
+    if far < first {
+      second = first
+      next = near
+      first = far
+      near = way
+      named = word
+    } else if far < second {
+      second = far
+      next = way
+    }
+  })
+  if second > margin(Noise.in_unit(min(edge(x), edge(y)))) {
+    cells2(on, cell, 2, (i, j, word) {
+      let way: Tx2 = way2(i, j, word, x, y)
+      let far = square(way)
+      if far < first {
+        second = first
+        next = near
+        first = far
+        near = way
+        named = word
+      } else if far < second {
+        second = far
+        next = way
+      }
+    })
+  }
+  return (Vectors.magnitude(v = near), Vectors.magnitude(v = next), shade(named))
+}
+
+/// Returns (how far the nearest point is, how far the second, a number in `0..1` that the cell of the nearest has).
+export fn nearest(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
+  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
+  return nearest_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+}
+
+// The two nearest of all points within three cells are the same.
+property(seed: u32, cell: i32x2 in -1000000..=1000000, x: u16, y: u16) {
+  let on = Lattices.Lattice(seed = seed)
+  let at = (fixed64(x) / 65536, fixed64(y) / 65536)
+  let found = nearest(on = on, cell = cell, at = at)
+  var first: fixed64 = 9
+  var second: fixed64 = 9
+  for j in -3..=3 {
+    for i in -3..=3 {
+      let point: fixed64x2 = Lattices.fractions2(Lattices.hash2(seed = seed, x = cell.x + i, y = cell.y + j))
+      let far = Vectors.magnitude(v = point + (i, j) - at)
+      if far < first {
+        second = first
+        first = far
+      } else if far < second {
+        second = far
+      }
+    }
+  }
+  // Two that are as far as each other but for the rounding of their squares can trade places.
+  abs(found.x - first) < 0.0001 and abs(found.y - second) < 0.0001
+  // A shader sees the same.
+  let there = nearest_in(on, cell, (float32(x) / 65536, float32(y) / 65536))
+  let least = float32(Noise.apart)
+  abs(float32(found.x) - there.x) < least and abs(float32(found.y) - there.y) < least
+  float32(found.z) == there.z or found.y - found.x < 0.0001
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  nearest(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// [border] with a place in the cell. The nearest point is looked for again, for its cell: that of its neighbours whose
+// halfway line lies nearest is one of the 24 cells around it.
+positional fn border_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+  let (x, y) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
+  var first: T = 36
+  var near: Tx2 = (2, 2)
+  var middle: i32x2 in -2..=2 = (0, 0)
+  for k in 1..=2 {
+    cells2(on, cell, k, (i, j, word) {
+      let way: Tx2 = way2(i, j, word, x, y)
+      let far = square(way)
+      if far < first {
+        first = far
+        near = way
+        middle = (i, j)
+      }
+    })
+  }
+  var least: T = 2
+  for j in -2..=2 {
+    let row = Lattices.row(seed = on.seed, y = wrap(cell.y + middle.y + j) & on.y)
+    for i in -2..=2 {
+      if i == 0 and j == 0 { continue }
+      let word = Lattices.along(row = row, x = wrap(cell.x + middle.x + i) & on.x)
+      let point: Tx2 = Lattices.fractions2(word)
+      let way: Tx2 = (T(middle.x + i) + point.x - at.x, T(middle.y + j) + point.y - at.y)
+      let apart = Vectors.magnitude(v = way - near)
+      if apart > 0 { least = min(least, (sum(way * way) - sum(near * near)) / (2 * apart)) }
+    }
+  }
+  return max(least, 0)
+}
+
+/// Returns how far it is to the line that is as near to the second point as to the nearest: 0 on the cracks between the
+/// cells, and as wide along each of them. It takes three times as long as [nearest].
+export fn border(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
+  return border_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+}
+
+// The line is no nearer than half the way that one point is further than the other, and no further than halfway to the
+// second.
+property(seed: u32, cell: i32x2, x: u16, y: u16) {
+  let on = Lattices.Lattice(seed = seed)
+  let at = (fixed64(x) / 65536, fixed64(y) / 65536)
+  let two = nearest(on = on, cell = cell, at = at)
+  let far = border(on = on, cell = cell, at = at)
+  far >= (two.y - two.x) / 2 - 0.001 and far <= (two.x + two.y) / 2 + 0.001
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  border(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// [nearest3] with a place in the cell.
+positional fn nearest_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx3 where T in fixed64, float32 {
+  let (x, y, z) = (Noise.in_unit(at.x), Noise.in_unit(at.y), Noise.in_unit(at.z))
+  var first: T = 36
+  var second: T = 36
+  var near: Tx3 = (2, 2, 2)
+  var next: Tx3 = (2, 2, 2)
+  var named: u32 = 0
+  cells3(on, cell, 1, (there, word) {
+    let way: Tx3 = way3(there, word, x, y, z)
+    let far = square(way)
+    if far < first {
+      second = first
+      next = near
+      first = far
+      near = way
+      named = word
+    } else if far < second {
+      second = far
+      next = way
+    }
+  })
+  if second > margin(Noise.in_unit(min(min(edge(x), edge(y)), edge(z)))) {
+    cells3(on, cell, 2, (there, word) {
+      let way: Tx3 = way3(there, word, x, y, z)
+      let far = square(way)
+      if far < first {
+        second = first
+        next = near
+        first = far
+        near = way
+        named = word
+      } else if far < second {
+        second = far
+        next = way
+      }
+    })
+  }
+  return (Vectors.magnitude(v = near), Vectors.magnitude(v = next), shade(named))
+}
+
+/// Returns (how far the nearest point is, how far the second, a number in `0..1` that the cell of the nearest has).
+export fn nearest3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx3 where T in fixed64, float32 {
+  let (x, y, z) = (Lattices.whole(at.x), Lattices.whole(at.y), Lattices.whole(at.z))
+  return nearest_in3(
+    on,
+    (wrap(cell.x + x), wrap(cell.y + y), wrap(cell.z + z)),
+    (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
+  )
+}
+
+property(seed: u32, cell: i32x3 in -1000000..=1000000, x: u16, y: u16, z: u16) {
+  let on = Lattices.Lattice(seed = seed)
+  let at = (fixed64(x) / 65536, fixed64(y) / 65536, fixed64(z) / 65536)
+  let found = nearest3(on = on, cell = cell, at = at)
+  var first: fixed64 = 9
+  var second: fixed64 = 9
+  for k in -3..=3 {
+    for j in -3..=3 {
+      for i in -3..=3 {
+        let word = Lattices.hash3(seed = seed, x = cell.x + i, y = cell.y + j, z = cell.z + k)
+        let point: fixed64x3 = Lattices.fractions3(word)
+        let far = Vectors.magnitude(v = point + (i, j, k) - at)
+        if far < first {
+          second = first
+          first = far
+        } else if far < second {
+          second = far
+        }
+      }
+    }
+  }
+  abs(found.x - first) < 0.0001 and abs(found.y - second) < 0.0001
+  let there = nearest_in3(on, cell, (float32(x) / 65536, float32(y) / 65536, float32(z) / 65536))
+  let least = float32(Noise.apart)
+  abs(float32(found.x) - there.x) < least and abs(float32(found.y) - there.y) < least
+}
+
+// With a mask the picture comes again after so many cells.
+property(seed: u32, k: u32 in 0..=8, cell: i32x3, at: fixed64x3 in 0..=300) {
+  let turn = 1i32 << k
+  let on = Lattices.Lattice(seed = seed, x = turn - 1, y = 2 * turn - 1, z = 4 * turn - 1)
+  let there = (wrap(cell.x + turn), wrap(cell.y - 2 * turn), wrap(cell.z + 4 * turn))
+  nearest3(on = on, cell = cell, at = at) == nearest3(on = on, cell = there, at = at)
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  nearest3(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}

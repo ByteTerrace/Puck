@@ -6,7 +6,6 @@
 /// type of `x` and forgets that of `y` is found too.
 module RuleTrials
 import Arenas
-import Chance
 import Evaluator
 import Kinds
 import Lists
@@ -14,6 +13,7 @@ import OperatorRules
 import Pir
 import Rewrites
 import Rules
+import SplitMix64
 import Supplies
 import Verifier
 
@@ -77,7 +77,7 @@ struct Trial {
   letters: [u32; 26]
   count: u32 in 0..=64      // How many nodes the left side has.
   last: i128                // The constant drawn last.
-  chance: Chance.Stream
+  chance: SplitMix64.Stream
 }
 
 fn read(t: &Trial, text: [u8]) -> bool {
@@ -356,7 +356,7 @@ fn work_out(t: &Trial, k: u32 in 0..64) {
 
 // Tries the rule on one left side, with [main] for the type of its values.
 fn once(t: &Trial, main: Kinds.Kind, seed: u64) -> Outcome {
-  t.chance = Chance.Stream(seed = seed)
+  t.chance = SplitMix64.Stream(seed = seed)
   let terms = t.terms.used()
   let first = terms[1] else { return .unmatched }
   let left = terms[1..1 + first.size] else { return .unmatched }

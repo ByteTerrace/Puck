@@ -13,7 +13,7 @@
 /// Where a list should take more memory by itself, call the functions of the module Growable on it. Things that wait in
 /// line are a ring (Rings) or, in a state, a queue (Queues), and what comes and goes in a state is a population.
 module Lists
-import Chance
+import Philox
 
 /// Elements that come at the end and go from anywhere, in memory that its owner gives: what C# calls a List, C++ a
 /// vector and Rust a Vec. The first [count] elements of [memory] are the list, and the length of [memory] is its
@@ -292,7 +292,7 @@ property(seed: u32x2, capacity: u32 in 0..=8) {
   let more = stack([u32; 3])
   let nothing = greatest(u32)  // No item is as large.
   for step in 0..64 {
-    let draw = Chance.philox(counter = (step, 0, 0, 0), key = seed)
+    let draw = Philox.block(counter = (step, 0, 0, 0), key = seed)
     let n = min(list.count, 8)
     for i in 0..12 { before[i] = all[i] }
     for i in 0..8 { want[i] = before[2 + i] }

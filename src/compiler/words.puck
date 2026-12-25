@@ -3,11 +3,11 @@
 /// needs them.
 module Words
 import Arenas
-import Chance
 import Lists
 import Memory
-import Spellings
 import Said
+import Spellings
+import SplitMix64
 import Texts
 import Utf8
 import Views
@@ -943,7 +943,7 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=most_text) {
   let text = stack([u8; text_room])
   var at: u32 in 0..=text_room = 0
   while at < size bound most_text {
-    let draw = Chance.splitmix64(seed = seed, index = at)
+    let draw = SplitMix64.at(seed = seed, index = at)
     if (draw >> 8) % 100 < ascii {
       for _ in 0..1 + (draw >> 16) % most_run {
         if at >= size { break }

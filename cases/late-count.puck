@@ -1,6 +1,6 @@
 /// A way that is never taken shifts by 177: where `b` comes from the table, `n24 < 8` does not hold. The compiler
 /// learns the number only once it has chosen to work out both sides, and no instruction holds such a count. Drawn by
-/// src/drawn.
+/// tools/fuzz.
 module LateCount
 enum Op: u8 {
   o0 = 0 o1 = 1 o2 = 2 o3 = 3 o4 = 4 o5 = 5 o6 = 6 o7 = 7 o8 = 8 o9 = 9 o10 = 10 o11 = 11 o12 = 12 o13 = 13 o14 = 14
