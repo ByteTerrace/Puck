@@ -2,6 +2,8 @@
 raw module Linking
 import Builds
 import Checkout
+import Files
+import Grammar
 import KeptDigests
 import Lists
 import MemoryMap
@@ -72,6 +74,8 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   Workspace.open_library(&m, &library)
   let files = stack(Lists.List(Shell.Path))
   let named = Workspace.gather(&m, &library, paths.used(), &files) else { return 2 }
+  // What is kept goes by the name of the program too, so that comes first.
+  if out == "" { out = name_of_entry(&m, &library, files.used(), platform == "windows") }
   let folder = Paths.folder_of(out)
   let b = stack(Builds.Build)
   if not b.open(&m, folder, "") {
@@ -124,8 +128,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     r.hand_over()
   }
   let main = entry_of(&s)
-  let first = s.parts.get(main) else { return 1 }
-  if out == "" { out = m.room.joined([first.name, if platform == "windows" then ".exe" else ""]) }
+  if main >= s.parts.count { return 1 }
   if who.product != "" { who.file = Paths.name_of(out) }
   if who.text == "" { who.text = who.version }
   // The sources say what the checker remarks on them, and who takes the program from there does not hear it.
@@ -144,6 +147,34 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   s.close()
   if pages != "" { r.close() }
   return put(&m, out, file)
+}
+
+// The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if
+// there is none or another one, which [entry_of] says.
+positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shell.Path], windows: bool) -> [u8] {
+  var name: [u8] = ""
+  for path in files {
+    let text = Workspace.text_at(&m, &l, path.text) else ""
+    if Texts.find(text = text, part = "entry") == none { continue }
+    let place = Files.read(source = text, asked = .tree, by = &m.system)
+    if place == null { return "" }
+    let file = &view_from_pointer(&[Files.File], place, 1)[0]
+    let tree = &file.tree
+    let end = tree.node(0).next
+    var at: u32 = 1
+    var has_other = false
+    while at < end bound greatest(u32) {
+      if tree.kind(at) == .Module and tree.child(at, .Entry) != Grammar.nowhere {
+        has_other = name != ""
+        name = m.room.joined([tree.own_name(at, 1), if windows then ".exe" else ""])
+      }
+      if has_other { break }
+      at = tree.node(at).next
+    }
+    file.arena.close()
+    if has_other { return "" }
+  }
+  return name
 }
 
 // Writes the program [file] to [out], and says so. Returns the exit code.
