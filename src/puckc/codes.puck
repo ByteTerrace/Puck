@@ -5,8 +5,6 @@ import Columns
 import Cores
 import Excerpts
 import Grammar
-import Growable
-import Indexes
 import Instructions
 import Interfaces
 import KeptModules
@@ -16,6 +14,7 @@ import Listing
 import Lists
 import Literals
 import Measured
+import Names
 import Pir
 import Priced
 import Sessions
@@ -109,8 +108,8 @@ export struct Item {
 /// The functions and constants of a module, by their names too, and what it shows and has for itself.
 export struct Home {
   is_open: bool
-  items: Lists.List(Item)
-  index: Indexes.Index
+  items: Lists.List(Item)     // By their numbers in [names].
+  names: Names.Names
   face: Interfaces.Interface
   within: Interfaces.Interface
 }
@@ -173,24 +172,13 @@ positional fn home_at(s: &Sessions.Session, h: &Homes, part: u32) -> &[Home] whe
       let kind = tree.kind(item)
       let name = tree.titled(item)
       if name != "" and (kind == .Function or kind == .Constant) {
-        let next = min(own.items.count, Indexes.most)
-        let _ = Growable.find_or_insert_text(
-          into = &own.index,
-          text = name,
-          number = next,
-          same = (n) { (own.items.get(n) else Item()).name == name },
-          from = &s.room.from,
-        )
-        s.room.push(&own.items, Item(name = name, node = item, is_function = kind == .Function))
+        let is_new = own.names.number(name, &s.room.from) == own.items.count
+        if is_new { s.room.push(&own.items, Item(name = name, node = item, is_function = kind == .Function)) }
       }
       item = Symbols.next_item(&tree, page, item)
     }
   }
   return &h.all[part..part + 1] else []
-}
-
-positional fn item_named(own: &Home, name: [u8]) -> u32? {
-  return own.index.find_text(text = name, same = (n) { (own.items.get(n) else Item()).name == name })
 }
 
 // What the function at [now] names, in the order in which it does.
@@ -212,7 +200,7 @@ positional fn names_of(s: &Sessions.Session, h: &Homes, now: Visit) -> [Visit] {
       home = s.find(tree.tokens.text(wrap(k - 2))) else now.part
     }
     let there = &home_at(&s, &h, home)[0] else { continue }
-    let which = there.item_named(word) else { continue }
+    let which = there.names.find(word) else { continue }
     let one = Visit(part = home, item = which)
     if not any(for x in met.used() { x == one }) { s.room.push(&met, one) }
   }
@@ -226,7 +214,7 @@ positional fn names_of(s: &Sessions.Session, h: &Homes, now: Visit) -> [Visit] {
 export positional fn constants(s: &Sessions.Session, h: &Homes, part: u32, name: [u8], to: &Lists.List(Constant)) {
   let own = &home_at(&s, &h, part)[0] else { return }
   let open = stack(Lists.List(Visit))
-  let first = own.item_named(name) else { return }
+  let first = own.names.find(name) else { return }
   wrap(h.asked += 1)
   if let item = &own.items.used()[first] { item.met = h.asked }
   s.room.push(&open, Visit(part = part, item = first))
