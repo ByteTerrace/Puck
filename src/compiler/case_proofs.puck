@@ -244,9 +244,9 @@ positional fn note(c: &Solver.Clauses, w: &Work, bit: u32) -> bool {
 }
 
 // Drawn clauses of three bits among eight, with words among these. Whatever is asked for in cases, there is a proof
-// where no choice of the bits meets all clauses, and none where one does. It is the same one whether it was put
-// together at once or looked for first.
-property(seed: u64, count: u32 in 20..=60, quick: u64 in 0..=40, long: u64 in 0..=200) {
+// where no choice of the bits meets all clauses, and none where one does. With the steps of [most], which run out for
+// many of them, the answer and the proof are the same whether it was put together at once or looked for first.
+property(seed: u64, count: u32 in 20..=60, quick: u64 in 0..=40, most: u64 in 0..=500, long: u64 in 0..=200) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1 << 20]))
   let c = stack(Solver.Clauses)
@@ -275,8 +275,11 @@ property(seed: u64, count: u32 in 20..=60, quick: u64 in 0..=40, long: u64 in 0.
   prove(&c, &desk, words, quick, 1000000, long, &proof) == not has_any
   c.all.count == count
   has_any or Solver.holds(&c, proof.used())
+  let first = stack(Lists.List(u32))
+  Views.copy_items(to = c.bits.used(), from = asked) else { return false }
+  let is_found = prove(&c, &desk, words, quick, most, long, &first)
   let whole = stack(Lists.List(u32))
   Views.copy_items(to = c.bits.used(), from = asked) else { return false }
-  prove(&c, &desk, words, quick, 1000000, greatest(u64), &whole) == not has_any
-  whole.used() == proof.used()
+  prove(&c, &desk, words, quick, most, greatest(u64), &whole) == is_found
+  whole.used() == first.used()
 }
