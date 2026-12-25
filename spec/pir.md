@@ -144,7 +144,7 @@ Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent
 ### 3.5 Integers of 128 bits, and longer ones
 
 Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../src/compiler/checker/wides.puck)).
-`mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry`, `sub.borrow`, and `mul.carry` work in every non-`gpu` effect.
+`clmul`, `crc32`, `bits.deposit`, and `bits.extract` work in every non-`gpu` effect. `mul.wide`, `add.carry`, `sub.borrow`, and `mul.carry` work in every effect, `gpu` included.
 The checker makes a sum, a difference or a product of one word with an `else` of the last three, and a sum or a difference of two words of two steps ([Carries](../src/compiler/checker/carries.puck)).
 On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
 On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors. Preserve carry `bool` across flag-clobbering ops.
