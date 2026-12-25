@@ -19,7 +19,7 @@ export struct Tally {
   pause: i32 = 0
   left: i32 = 0
   tics: i32 = 0
-  arrow: bool = false
+  arrow: bool = false          // whether the next level is pointed at. It stays from one tally to the next.
   with_frags: bool = false
   kills: [i32; 4]
   items: [i32; 4]
@@ -123,7 +123,7 @@ export positional fn begin(g: &Games.Game, t: &Tally) {
   o.items = max(o.items, 1)
   o.secrets = max(o.secrets, 1)
   if g.mode != .retail and o.episode > 2 { o.episode = wrap(o.episode - 3) }
-  t = Tally()
+  t = Tally(arrow = t.arrow)
   t.step = 1
   t.pause = second
   let alone = g.deathmatch == 0 and not g.net_game
@@ -141,6 +141,7 @@ export positional fn begin(g: &Games.Game, t: &Tally) {
 
 positional fn begin_nothing(t: &Tally) {
   t.shows = .nothing
+  t.arrow = true
   t.hurry = false
   t.left = 10
 }
@@ -303,6 +304,17 @@ export positional fn turn(g: &Games.Game, t: &Tally) -> bool {
   return false
 }
 
+// As in the source, the first picture of the map still has the arrow of the tally before.
+example {
+  let g = stack(Games.Game)
+  let t = stack(Tally)
+  begin(&g, &t)
+  not t.arrow
+  begin_nothing(&t)
+  begin(&g, &t)
+  t.arrow and t.shows == .counts
+}
+
 // ---- Drawing
 
 positional fn draw_mid(to: &[u8; Pictures.frame_bytes], y: i32, patch: [u8]) {
@@ -403,7 +415,7 @@ positional fn draw_next(g: &Games.Game, t: &Tally, of: &Wads.Files, to: &[u8; Pi
     let last = if o.last == 8 then wrap(o.next - 1) else o.last
     for i in 0..=clamp(last, -1, 8) { on_place(&g, &to, i, splat, "") }
     if o.did_secret { on_place(&g, &to, 8, splat, "") }
-    if t.arrow or t.shows == .nothing {
+    if t.arrow {
       on_place(&g, &to, o.next, Wads.lump_named(&of, "WIURH0"), Wads.lump_named(&of, "WIURH1"))
     }
     let _ = e
