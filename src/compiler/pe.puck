@@ -9,6 +9,7 @@ import Executables
 import Memory
 import Resources
 import Texts
+import Unwinding
 
 const page: u64 = 4096
 // In the file a section begins at a multiple of this.
@@ -256,6 +257,13 @@ positional fn put_identity(f: &File, who: &Resources.Identity) {
   f.end()
 }
 
+// Writes a row that counts from the start of the code and of the unwind data as one that counts from that of the program.
+positional fn put_row(f: &File, code: u32, row: Unwinding.Row) {
+  f.tape.put_low(u64(code) + row.begin, 4)
+  f.tape.put_low(u64(code) + row.end, 4)
+  f.tape.put_low(u64(f.unwind) + row.info, 4)
+}
+
 positional fn put_sections(f: &File, image: &Executables.Image, slots: &Executables.Slots, who: &Resources.Identity) {
   let t = &f.tape
   let code = f.next(".text\0\0\0", .code | .execute | .read)
@@ -268,16 +276,22 @@ positional fn put_sections(f: &File, image: &Executables.Image, slots: &Executab
   f.places = Executables.Places(code = code, constants = constants, data = data)
   // How the functions unwind, in the order in which they lie: where each begins and ends, and what says how.
   let unwinding = f.next(".pdata\0\0", .data | .read)
-  for one in image.functions {
-    if one.unwind.count == 0 { continue }
-    let begin = u64(code) + one.begin
-    t.put_low(begin, 4)
-    t.put_low(begin + one.size, 4)
-    t.put_low(u64(f.unwind) + one.unwind.at, 4)
-  }
+  for row in image.rows { f.put_row(code, row) }
   f.exceptions = f.since(unwinding)
   f.unwind = f.next(".xdata\0\0", .data | .read)
-  t.put(image.unwind)
+  let unwind = image.unwind
+  var from: u64 = 0
+  for at in image.chains {
+    // Up to a row that counts from elsewhere, and that row.
+    t.put(unwind[from..at] else "")
+    from = u64(at) + size(Unwinding.Row)
+    let row = unwind[at..from] else { break }
+    let begin = load(u32, row) else { break }
+    let end = load(u32, row[4..]) else { break }
+    let info = load(u32, row[8..]) else { break }
+    f.put_row(code, Unwinding.Row(begin = begin, end = end, info = info))
+  }
+  t.put(unwind[from..] else "")
   f.put_identity(&who)
 }
 

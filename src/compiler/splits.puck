@@ -1,0 +1,354 @@
+/// Gives a value another name in the part of a function that calls ([Frames]). A value that is needed across a call
+/// lives in a register that the function saves, or in its frame. With one name it does so from its start to its end,
+/// and the ways around the part would save the register too. With two names it moves there where the part begins, which
+/// takes no instruction more for a parameter: that would have moved at the start. If it is read behind the part it
+/// moves back on each way there.
+///
+/// [Registers] learns which operations stand around the part ([Machine.Trait.around]), so that it makes no value one
+/// with another that would lead a saved register out of the part.
+module Splits
+import Arenas
+import Frames
+import Lists
+import Lives
+import Machine
+import Operations
+import Revisions
+import Supplies
+
+// What is known of a value.
+const before: u8 = 1       // An operation around the part defines it,
+const inside: u8 = 2       // one of the part reads it,
+const written: u8 = 4      // or defines it,
+const behind: u8 = 8       // and one behind the part reads it.
+
+// A way out of the part to the label [to], where others come too: the values that move back on it, in [Work.backs]. The
+// operations for that stand [at] this one, and go on with a jump if they [turn] there. Of the jumps out of the part some go
+// to [label] then, if [is_met].
+struct Exit { to: u32 at: u32 label: u32 first: u32 count: u32 turn: bool is_met: bool }
+
+struct Work {
+  ways: Frames.Ways
+  later: &[bool]       // By operation around the part whether the part leads there.
+  known: &[u8]         // By value what is known of it, and its other name, or 0.
+  names: &[u32]
+  lives: Lives.Lives
+  olds: Lists.List(u32)     // The values that move where the part begins.
+  exits: Lists.List(Exit)
+  backs: Lists.List(u32)
+  entry: u32           // The label in front of the part, or [Frames.nowhere].
+}
+
+// Whether an operation needs the frame wherever the values live: it calls, or names a buffer.
+positional fn needs(r: &Revisions.Revision, o: Operations.Operation) -> bool {
+  return o.code == .call or Operations.takes_buffer(o, r.uses(o))
+}
+
+positional fn is_jump(c: Operations.Code) -> bool { return c == .jump or c == .jump_unless or c == .turn }
+
+// Says to the ways what the operations are.
+positional fn show(r: &Revisions.Revision, w: &Frames.Ways, at: &[u32]) {
+  let all = r.operations.used()
+  for i: u32 in 0..length(all) { if all[i].code == .label { at[all[i].number] = i else { return } } }
+  for i in 0..length(all) {
+    let o = all[i]
+    w.all[i] = Frames.Operation(
+      goes = if is_jump(o.code) then (at[o.number] else Frames.nowhere) else Frames.nowhere,
+      falls = o.code != .jump and o.code != .leave and o.code != .fault,
+      needs = needs(&r, o),
+      begins = true,
+      is_label = o.code == .label,
+      returns = o.code == .leave,
+    ) else {
+      return
+    }
+  }
+  w.reached[0] = true else { return }
+  w.spread(w.reached, Frames.nowhere)
+}
+
+positional fn note(known: &[u8], u: Operations.Operand, what: u8) {
+  if u.value < 0 { return }
+  let own = known[u.value] else { return }
+  known[u.value] = own | what
+}
+
+// Whether the part leads from operation [i] to the one at [to] around it.
+positional fn leads_out(w: &Work, i: u32, to: u64) -> bool {
+  return w.is_part(i) and (w.ways.around[to] else false)
+}
+
+// Whether operation [i] belongs to the part. Where the frame is given back says nothing here.
+positional fn is_part(w: &Work, i: u32) -> bool {
+  return (w.ways.reached[i] else false) and not (w.ways.around[i] else true)
+}
+
+// Notes where the values are read and written, and what the part leads to.
+positional fn look(w: &Work, r: &Revisions.Revision) {
+  let count = r.operations.count
+  let later = w.later
+  for i: u32 in 0..count {
+    let own = w.ways.at(i)
+    if own.falls and w.leads_out(i, u64(i) + 1) { later[u64(i) + 1] = true else { return } }
+    if w.leads_out(i, own.goes) { later[own.goes] = true else { return } }
+  }
+  w.ways.spread(later, Frames.nowhere)
+  for i: u32 in 0..count {
+    if not (w.ways.reached[i] else false) { continue }
+    let o = r.at(i)
+    let is_part = w.is_part(i)
+    let is_later = later[i] else false
+    for v in r.defines(o) { if is_part or not is_later { note(w.known, v, if is_part then written else before) } }
+    for u in r.uses(o) { if is_part or is_later { note(w.known, u, if is_part then inside else behind) } }
+  }
+}
+
+// Finds where each value is needed.
+positional fn live(w: &Work, r: &Revisions.Revision) -> bool {
+  let operations = r.operations.used()
+  let operands = r.operands.used()
+  let steps: &[Machine.Step] = r.supply.zeros(length(operations))
+  let values: &[Machine.Operand] = r.supply.zeros(length(operands))
+  if r.supply.short { return false }
+  for k in 0..min(length(operands), length(values)) {
+    let v = operands[k].value
+    values[k] = Machine.Operand(if v >= 0 then u32(v) else Machine.nothing)
+  }
+  for i in 0..min(length(operations), length(steps)) {
+    let o = operations[i]
+    steps[i] = Machine.Step(
+      first = o.first,
+      defines = o.defines,
+      uses = o.uses,
+      label = clamp(o.number),
+      what = Operations.what_of(o.code),
+    )
+  }
+  let f = stack(Machine.Function)
+  f = Machine.Function(steps = steps, operands = values, shapes = r.shapes, labels = r.labels)
+  return w.lives.gather(&f, 0, &r.supply)
+}
+
+// Whether the value [v] is needed where operation [i] begins.
+positional fn is_live(w: &Work, v: u32, i: u32) -> bool {
+  let life = w.lives.each[v] else { return false }
+  var at = life.first
+  while at != 0 bound Frames.nowhere {
+    let range = w.lives.at(at)
+    if range.from <= 2 * u64(i) and 2 * u64(i) < range.to { return true }
+    at = range.next
+  }
+  return false
+}
+
+// Finds the way out of the part to each operation around it to which some of the [moved] values have to move back.
+// Returns `false` if there is no place for one that takes no jump on a way around the part.
+positional fn leave(w: &Work, r: &Revisions.Revision, moved: [u32]) -> bool {
+  let first = w.ways.first
+  for x: u32 in 0..r.operations.count {
+    if not (w.ways.around[x] else false) { continue }
+    let last = if x > 0 then x - 1 else 0
+    let falls = x > 0 and (w.ways.reached[last] else false) and w.ways.at(last).falls
+    let runs = falls and w.is_part(last)
+    let is_met = any(for i in 0..r.operations.count { w.ways.at(i).goes == x and w.is_part(i) })
+    if not runs and not is_met { continue }
+    let start = w.backs.count
+    for v in moved { if w.is_live(v, x) { r.supply.push(&w.backs, v) } }
+    if w.backs.count == start { continue }
+    var at = x
+    if falls and not runs {
+      // Behind the last operation before it that goes on elsewhere.
+      while at > first and w.ways.at(sat(u32(i64(at) - 1))).falls bound Frames.nowhere { at -= 1 }
+      if at <= first { return false }
+    }
+    let label = r.labels
+    if is_met { sat(r.labels += 1) }
+    r.supply.push(
+      &w.exits,
+      Exit(
+        to = x,
+        at = at,
+        label = label,
+        first = start,
+        count = sat(w.backs.count - start),
+        turn = at != x,
+        is_met = is_met,
+      ),
+    )
+  }
+  return true
+}
+
+// Whether a value of which that is [known] has something around the part, and there is a use in another name for it there.
+positional fn is_split(known: u8, moves_back: bool) -> bool {
+  if known & behind != 0 { return moves_back and known & (before | written) != 0 }
+  return known & before != 0 and known & inside != 0
+}
+
+// Whether the value [v] is needed across a call.
+positional fn calls(w: &Work, v: u32) -> bool { return (w.lives.each[v] else Lives.Life()).calls }
+
+/// Does the operations of [r].
+export positional fn run(r: &Revisions.Revision) {
+  if not any(for o in r.operations.used() { o.code == .call }) { return }
+  let count = r.operations.count
+  let w = stack(Work)
+  let at: &[u32] = r.supply.zeros(r.labels)
+  if not w.ways.open(count, &r.supply) { return }
+  show(&r, &w.ways, at)
+  if not w.ways.find(&r.supply) { return }
+  for i in 0..count {
+    var o = r.at(i)
+    if not (w.ways.around[i] else false) { continue }
+    o.traits = o.traits | .around
+    r.set(i, o)
+  }
+  w.later = r.supply.zeros(count)
+  w.known = r.supply.zeros(length(r.shapes))
+  w.names = r.supply.zeros(length(r.shapes))
+  if r.supply.short { return }
+  w.look(&r)
+  let known = w.known
+
+  // Only what is needed across a call moves, and back if it is read behind the part.
+  if not any(for one in known { is_split(one, true) }) or not w.live(&r) { return }
+  let moved = stack(Lists.List(u32))
+  for v: u32 in 0..length(known) { if w.calls(v) and known[v] & behind != 0 { r.supply.push(&moved, v) } }
+  let labels = r.labels
+  let moves_back = w.leave(&r, moved.used())
+  if not moves_back {
+    w.exits.count = 0
+    r.labels = labels
+  }
+  let shapes = stack(Lists.List(Machine.Shape))
+  r.supply.push_all(&shapes, r.shapes)
+  for v: u32 in 0..length(known) {
+    if not w.calls(v) or not is_split(known[v], moves_back) { continue }
+    w.names[v] = shapes.count else { return }
+    r.supply.push(&shapes, r.shapes[v] else Machine.Shape())
+    if known[v] & before != 0 { r.supply.push(&w.olds, v) }
+  }
+  if shapes.count == length(r.shapes) or r.supply.short { return }
+  r.shapes = shapes.used()
+  for i: u32 in 0..count { if w.is_part(i) { w.rename(&r, i) } }
+  w.put_in(&r)
+}
+
+// Has operation [i] name the values by their new names, and jump to where they move back.
+positional fn rename(w: &Work, r: &Revisions.Revision, i: u32) {
+  var made = r.at(i)
+  let goes = w.ways.at(i).goes
+  if goes != Frames.nowhere {
+    for x in w.exits.used() { if x.to == goes { made.number = wrap(i32(x.label)) } }
+  }
+  let all = r.operands.used()[made.first..u64(made.first) + made.defines + made.uses] else { return }
+  if any(for u in all { u.value >= 0 and (w.names[u.value] else 0) != 0 }) {
+    let start = made.first
+    made.first = r.operands.count
+    for k in 0..length(all) {
+      var u = r.operands.get(u64(start) + k) else Revisions.no_operand
+      let name = if u.value >= 0 then (w.names[u.value] else 0) else 0
+      if name != 0 { u.value = wrap(i32(name)) }
+      r.put(u)
+    }
+  }
+  r.set(i, made)
+}
+
+positional fn label(number: u32, at: u32, traits: Operations.Trait) -> Operations.Operation {
+  return Operations.Operation(number = wrap(i32(number)), at = at, traits = traits & .seldom, code = .label)
+}
+
+// Adds the moves of [values] to their new names, or back from there.
+positional fn move(
+  w: &Work,
+  r: &Revisions.Revision,
+  all: &Lists.List(Operations.Operation),
+  values: [u32],
+  back: bool,
+) {
+  if length(values) == 0 { return }
+  let first = r.operands.count
+  for turn in stack([true, false]) {
+    for v in values {
+      let number = if turn == back then v else (w.names[v] else 0)
+      r.put(Operations.Operand(value = wrap(i32(number))))
+    }
+  }
+  let count = u32(length(values))
+  Revisions.add(&all, &r, Operations.Operation(first = first, defines = count, uses = count, code = .moves))
+}
+
+// Puts the moves where the part begins and ends. What jumps to its start from around it comes to the moves first, and a
+// loop that begins there goes back behind them.
+positional fn put_in(w: &Work, r: &Revisions.Revision) {
+  let count = r.operations.count
+  w.entry = Frames.nowhere
+  for i: u32 in 0..count {
+    if w.ways.at(i).goes != w.ways.first or not (w.ways.around[i] else false) { continue }
+    if w.entry == Frames.nowhere {
+      w.entry = r.labels
+      sat(r.labels += 1)
+    }
+    var o = r.at(i)
+    o.number = wrap(i32(w.entry))
+    r.set(i, o)
+  }
+  let all = stack(Lists.List(Operations.Operation))
+  r.supply.reserve(&all, u64(count) + 2 + 3 * u64(w.exits.count))
+  for i: u32 in 0..count {
+    let head = r.at(i)
+    for turns in stack([true, false]) {
+      for x in w.exits.used() {
+        if x.at != i or x.turn != turns { continue }
+        let to = r.at(x.to)
+        if x.is_met { Revisions.add(&all, &r, label(x.label, to.at, to.traits)) }
+        w.move(&r, &all, w.backs.used()[x.first..u64(x.first) + x.count] else [], true)
+        if turns { Revisions.add(&all, &r, Operations.Operation(number = to.number, at = to.at, code = .jump)) }
+      }
+    }
+    if i == w.ways.first {
+      if w.entry != Frames.nowhere { Revisions.add(&all, &r, label(w.entry, head.at, head.traits)) }
+      w.move(&r, &all, w.olds.used(), false)
+    }
+    Revisions.add(&all, &r, head)
+  }
+  r.operations = all
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let r = stack(Revisions.Revision)
+  r.supply.open(&arena.source)
+  // The start defines 0. Where that is no 1 it is returned. Else a call gives 1, and their sum 2 is returned.
+  let operands = stack([Operations.Operand; 10])
+  for k in 0..10 { operands[k] = Operations.Operand(value = 0) }
+  operands[2] = Revisions.number(1)
+  for k in stack([4u32, 7]) { operands[k & 7].value = 1 }
+  for k in stack([6u32, 9]) { operands[k].value = 2 else { return false } }
+  let shapes = stack([Machine.Shape; 3])
+  for k in 0..3 { shapes[k] = Machine.Shape() }
+  let steps = stack([Operations.Operation; 7])
+  steps[0] = Operations.Operation(first = 0, defines = 1, code = .parameters)
+  steps[1] = Operations.Operation(first = 1, uses = 2, code = .jump_unless, kind = .u64, op = .unequal)
+  steps[2] = Operations.Operation(first = 3, uses = 1, code = .leave)
+  steps[3] = Operations.Operation(code = .label)
+  steps[4] = Operations.Operation(first = 4, defines = 1, uses = 1, code = .call)
+  steps[5] = Operations.Operation(first = 6, defines = 1, uses = 2, code = .arithmetic, op = .add)
+  steps[6] = Operations.Operation(first = 9, uses = 1, code = .leave)
+  let f = stack(Operations.Function)
+  f.operations = steps
+  f.operands = operands
+  f.shapes = shapes
+  f.labels = 1
+  r.open(&f)
+  run(&r)
+  // Behind the label 0 moves to 3, which the call and the sum read. The first return stands around that.
+  let moves = r.at(4)
+  not r.supply.short and r.operations.count == 8 and length(r.shapes) == 4 and moves.code == .moves
+  r.define(moves, 0) == 3 and r.use(moves, 0).value == 0
+  r.use(r.at(5), 0).value == 3 and r.define(r.at(5), 0) == 1
+  r.use(r.at(6), 1).value == 3 and r.use(r.at(2), 0).value == 0
+  r.at(2).traits & .around != .none and r.at(5).traits & .around == .none
+}
