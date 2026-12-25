@@ -583,6 +583,8 @@ positional fn update_of(r: &Revisions.Revision, i: u32) -> Update? {
   let sum = r.at(at)
   if sum.code != .arithmetic or sum.defines != 1 or sum.mode == .saturate { return none }
   if sum.kind == .float32 or Kinds.is_fixed(of = sum.kind) { return none }
+  // In memory the sum has the bytes of the store. One of fewer bytes that loses what goes out of these would keep it.
+  if Kinds.bytes(of = sum.kind) < Kinds.bytes(of = o.kind) and (sum.mode == .wrap or takes_low(sum)) { return none }
   let turns = sum.op == .add or sum.op == .bits_and or sum.op == .bits_or or sum.op == .bits_xor
   if not turns and sum.op != .subtract { return none }
   let to = r.use(o, 0)

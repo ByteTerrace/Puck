@@ -1,0 +1,62 @@
+/// A word that becomes the low part of a sum with it: in memory the sum would keep what goes out of that part, so it is
+/// done in a register and then stored.
+module InPlace
+
+export struct Own { word: u64 = 0 half: u64 in 0..=4294967295 = 0 byte: u64 in 0..=255 = 0 signed: i64 = 0 }
+
+export fn add(own: &Own, x: u64) { own.word = wrap(u32(wrap(own.word + x))) }
+
+export fn turn(own: &Own, x: u64) { own.word = wrap(u32(own.word ^ x)) }
+
+export fn add_half(own: &Own, x: u32) {
+  let more: u32 = wrap(u32(own.half) + x)
+  own.half = more
+}
+
+export fn add_byte(own: &Own, x: u8) {
+  let more: u8 = wrap(u8(own.byte) + x)
+  own.byte = more
+}
+
+/// Adds `x` to the number of 32 bits with a sign that the word begins with.
+export fn add_signed(own: &Own, x: i64) { own.signed = wrap(i32(wrap(own.signed + x))) }
+
+/// The same for one that is a number of 32 bits already.
+export fn add_known(own: &Own, x: i32) {
+  let now: i32 = own.signed else { return }
+  let more: i32 = wrap(now + x)
+  own.signed = more
+}
+
+property(a: u64, x: u64) {
+  let own = stack(Own(word = a, half = a % 4294967296, byte = a % 256, signed = wrap(i64(a))))
+  add(own = &own, x = x)
+  own.word == (u128(a) + x) % 4294967296
+  turn(own = &own, x = x)
+  own.word == ((u128(a) + x) ^ x) % 4294967296
+  add_half(own = &own, x = wrap(u32(x)))
+  own.half == (u128(a) + x) % 4294967296
+  add_byte(own = &own, x = wrap(u8(x)))
+  own.byte == (u128(a) + x) % 256
+}
+
+property(a: i64, x: i64) {
+  let own = stack(Own(signed = a))
+  add_signed(own = &own, x = x)
+  own.signed == ((i128(a) + x) % 4294967296 + 6442450944) % 4294967296 - 2147483648
+}
+
+property(a: i32, x: i32) {
+  let own = stack(Own(signed = a))
+  add_known(own = &own, x = x)
+  own.signed == ((i64(a) + x) + 6442450944) % 4294967296 - 2147483648
+}
+
+example {
+  let own = stack(Own(word = 4294967295, half = 4294967295, byte = 255, signed = 2147483647))
+  add(own = &own, x = 1)
+  add_half(own = &own, x = 1)
+  add_byte(own = &own, x = 1)
+  add_known(own = &own, x = 1)
+  own.word == 0 and own.half == 0 and own.byte == 0 and own.signed == -2147483648
+}
