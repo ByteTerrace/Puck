@@ -13,30 +13,45 @@ positional fn resampler_coefs(nr: i32) -> [i16] {
   }
 }
 
+const resampler_3_4_coefs: [i16] = [
+  -20694, -13867, -49, 64, 17, -157, 353, -496, 163, 11047, 22205, -39, 6, 91, -170, 186, 23, -896, 6336, 19928, -19,
+  -36, 102, -89, -24, 328, -951, 2568, 15909
+]
 
-const resampler_3_4_coefs: [i16] = [-20694, -13867, -49, 64, 17, -157, 353, -496, 163, 11047, 22205, -39, 6, 91,
-  -170, 186, 23, -896, 6336, 19928, -19, -36, 102, -89, -24, 328, -951, 2568, 15909]
-
-const resampler_2_3_coefs: [i16] = [-14457, -14019, 64, 128, -122, 36, 310, -768, 584, 9267, 17733, 12, 128, 18,
-  -142, 288, -117, -865, 4123, 14459]
+const resampler_2_3_coefs: [i16] = [
+  -14457, -14019, 64, 128, -122, 36, 310, -768, 584, 9267, 17733, 12, 128, 18, -142, 288, -117, -865, 4123, 14459
+]
 
 const resampler_1_2_coefs: [i16] = [616, -14323, -10, 39, 58, -46, -84, 120, 184, -315, -541, 1284, 5380, 9024]
 
-const resampler_1_3_coefs: [i16] = [16102, -15162, -13, 0, 20, 26, 5, -31, -43, -4, 65, 90, 7, -157, -248, -44, 593,
-  1583, 2612, 3271]
+const resampler_1_3_coefs: [i16] = [
+  16102, -15162, -13, 0, 20, 26, 5, -31, -43, -4, 65, 90, 7, -157, -248, -44, 593, 1583, 2612, 3271
+]
 
-const resampler_1_4_coefs: [i16] = [22500, -15099, 3, -14, -20, -15, 2, 25, 37, 25, -16, -71, -107, -79, 50, 292,
-  623, 982, 1288, 1464]
+const resampler_1_4_coefs: [i16] = [
+  22500, -15099, 3, -14, -20, -15, 2, 25, 37, 25, -16, -71, -107, -79, 50, 292, 623, 982, 1288, 1464
+]
 
-const resampler_1_6_coefs: [i16] = [27540, -15257, 17, 12, 8, 1, -10, -22, -30, -32, -22, 3, 44, 100, 168, 243, 317,
-  381, 429, 455]
+const resampler_1_6_coefs: [i16] = [
+  27540, -15257, 17, 12, 8, 1, -10, -22, -30, -32, -22, 3, 44, 100, 168, 243, 317, 381, 429, 455
+]
 
 const resampler_2_3_coefs_lq: [i16] = [-2797, -6507, 4697, 10739, 1567, 8276]
 
-const resampler_frac_fir_12: [[i16; 4]; 12] = [[189, -600, 617, 30567], [117, -159, -1070, 29704], [52, 221, -2392,
-  28276], [-4, 529, -3350, 26341], [-48, 758, -3956, 23973], [-80, 905, -4235, 21254], [-99, 972, -4222, 18278],
-  [-107, 967, -3957, 15143], [-103, 896, -3487, 11950], [-91, 773, -2865, 8798], [-71, 611, -2143, 5784], [-46, 425,
-  -1375, 2996]]
+const resampler_frac_fir_12: [[i16; 4]; 12] = [
+  [189, -600, 617, 30567],
+  [117, -159, -1070, 29704],
+  [52, 221, -2392, 28276],
+  [-4, 529, -3350, 26341],
+  [-48, 758, -3956, 23973],
+  [-80, 905, -4235, 21254],
+  [-99, 972, -4222, 18278],
+  [-107, 967, -3957, 15143],
+  [-103, 896, -3487, 11950],
+  [-91, 773, -2865, 8798],
+  [-71, 611, -2143, 5784],
+  [-46, 425, -1375, 2996],
+]
 
 // Second order AR filter with single delay elements
 positional fn resampler_private_ar2(s_: &[i32], out_q8: &[i32], in_: [i16], a_q14: [i16], len: i32) {
@@ -49,7 +64,15 @@ positional fn resampler_private_ar2(s_: &[i32], out_q8: &[i32], in_: [i16], a_q1
   }
 }
 
-positional fn resampler_private_down_fir_interpol(out: &[i16], buf: &[i32], fir_coefs: [i16], fir_order: i32, fir_fracs: i32, max_index_q16: i32, index_increment_q16: i32) -> i32 {
+positional fn resampler_private_down_fir_interpol(
+  out: &[i16],
+  buf: &[i32],
+  fir_coefs: [i16],
+  fir_order: i32,
+  fir_fracs: i32,
+  max_index_q16: i32,
+  index_increment_q16: i32,
+) -> i32 {
   var made: i32 = 0
   var index_q16: i32
   var res_q6: i32
@@ -173,7 +196,16 @@ positional fn resampler_private_down_fir(ss: &SilkStates.Resampler, out: &[i16],
     // Interpolate filtered signal
     let out_3 = &out[out_at..] else { return }
     let coefs_4 = coefs[fir_coefs_at..] else { return }
-    out_at = wrap(out_at + resampler_private_down_fir_interpol(&out_3, &buf, coefs_4, s_.fir_order, s_.fir_fracs, max_index_q16, index_increment_q16))
+    out_at = wrap(out_at
+        + resampler_private_down_fir_interpol(
+          &out_3,
+          &buf,
+          coefs_4,
+          s_.fir_order,
+          s_.fir_fracs,
+          max_index_q16,
+          index_increment_q16,
+        ))
     in__at = wrap(in__at + n_samples_in)
     in_len = wrap(in_len - n_samples_in)
     if in_len > 1 {
@@ -188,7 +220,12 @@ positional fn resampler_private_down_fir(ss: &SilkStates.Resampler, out: &[i16],
   OpusMaths.copy(&s_.s_fir32, from_5, s_.fir_order)
 }
 
-positional fn resampler_private_iir_fir_interpol(out: &[i16], buf: &[i16], max_index_q16: i32, index_increment_q16: i32) -> i32 {
+positional fn resampler_private_iir_fir_interpol(
+  out: &[i16],
+  buf: &[i16],
+  max_index_q16: i32,
+  index_increment_q16: i32,
+) -> i32 {
   var made: i32 = 0
   var index_q16: i32
   // Interpolate upsampled signal and store in output array
@@ -393,15 +430,31 @@ export positional fn resampler_init(s_: &SilkStates.Resampler, fs_hz_in: i32, fs
   s_ = SilkStates.Resampler()
   // Input checking
   if for_enc != 0 {
-    if (fs_hz_in != 8000 and fs_hz_in != 12000 and fs_hz_in != 16000 and fs_hz_in != 24000 and fs_hz_in != 48000) or (fs_hz_out != 8000 and fs_hz_out != 12000 and fs_hz_out != 16000) {
+    if (fs_hz_in != 8000 and fs_hz_in != 12000 and fs_hz_in != 16000 and fs_hz_in != 24000 and fs_hz_in != 48000)
+        or (fs_hz_out != 8000 and fs_hz_out != 12000 and fs_hz_out != 16000) {
       return -1
     }
-    s_.input_delay = delay_matrix_enc[(wrap((fs_hz_in >> 12) - (if fs_hz_in > 16000 then i32(1) else 0)) >> (if fs_hz_in > 24000 then i32(1) else 0)) - 1][(wrap((fs_hz_out >> 12) - (if fs_hz_out > 16000 then i32(1) else 0)) >> (if fs_hz_out > 24000 then i32(1) else 0)) - 1] else 0
+    s_.input_delay = delay_matrix_enc[(wrap((fs_hz_in >> 12) - (if fs_hz_in > 16000 then i32(1) else 0))
+        >> (if fs_hz_in > 24000 then i32(1) else 0))
+        - 1][(wrap((fs_hz_out >> 12) - (if fs_hz_out > 16000 then i32(1) else 0))
+        >> (if fs_hz_out > 24000 then i32(1) else 0))
+        - 1]
+        else 0
   } else {
-    if (fs_hz_in != 8000 and fs_hz_in != 12000 and fs_hz_in != 16000) or (fs_hz_out != 8000 and fs_hz_out != 12000 and fs_hz_out != 16000 and fs_hz_out != 24000 and fs_hz_out != 48000) {
+    if (fs_hz_in != 8000 and fs_hz_in != 12000 and fs_hz_in != 16000)
+        or (fs_hz_out != 8000
+            and fs_hz_out != 12000
+            and fs_hz_out != 16000
+            and fs_hz_out != 24000
+            and fs_hz_out != 48000) {
       return -1
     }
-    s_.input_delay = delay_matrix_dec[(wrap((fs_hz_in >> 12) - (if fs_hz_in > 16000 then i32(1) else 0)) >> (if fs_hz_in > 24000 then i32(1) else 0)) - 1][(wrap((fs_hz_out >> 12) - (if fs_hz_out > 16000 then i32(1) else 0)) >> (if fs_hz_out > 24000 then i32(1) else 0)) - 1] else 0
+    s_.input_delay = delay_matrix_dec[(wrap((fs_hz_in >> 12) - (if fs_hz_in > 16000 then i32(1) else 0))
+        >> (if fs_hz_in > 24000 then i32(1) else 0))
+        - 1][(wrap((fs_hz_out >> 12) - (if fs_hz_out > 16000 then i32(1) else 0))
+        >> (if fs_hz_out > 24000 then i32(1) else 0))
+        - 1]
+        else 0
   }
   s_.fs_in_k_hz = fs_hz_in / 1000
   s_.fs_out_k_hz = fs_hz_out / 1000
@@ -482,8 +535,7 @@ export positional fn resampler_init(s_: &SilkStates.Resampler, fs_hz_in: i32, fs
   return 0
 }
 
-/// Resampler: convert from one sampling rate to another
-/// Input and output sampling rate are at most 48000 Hz
+/// Resampler: convert from one sampling rate to another Input and output sampling rate are at most 48000 Hz
 export positional fn resampler(s_: &SilkStates.Resampler, out: &[i16], in_: [i16], in_len: i32) -> i32 {
   // Need at least 1 ms of input data
   // Delay can't exceed the 1 ms of buffering

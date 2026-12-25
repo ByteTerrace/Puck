@@ -1,9 +1,10 @@
 /// See the reference.
 module SilkAnalysis
 
-
-const freq_table_q16: [i16] = [12111, 9804, 8235, 7100, 6239, 5565, 5022, 4575, 4202, 3885, 3612, 3375, 3167, 2984,
-  2820, 2674, 2542, 2422, 2313, 2214, 2123, 2038, 1961, 1889, 1822, 1760, 1702]
+const freq_table_q16: [i16] = [
+  12111, 9804, 8235, 7100, 6239, 5565, 5022, 4575, 4202, 3885, 3612, 3375, 3167, 2984, 2820, 2674, 2542, 2422, 2313,
+  2214, 2123, 2038, 1961, 1889, 1822, 1760, 1702
+]
 
 /// See `silk_apply_sine_window` of the reference.
 export positional fn apply_sine_window(px_win: &[i16], px: [i16], win_type: i32, length_: i32) {
@@ -44,13 +45,30 @@ export positional fn apply_sine_window(px_win: &[i16], px: [i16], win_type: i32,
 }
 
 /// Compute autocorrelation
-export positional fn autocorr(results: &[i32], scale: &[i32], input_data: [i16], input_data_size: i32, correlation_count: i32) {
+export positional fn autocorr(
+  results: &[i32],
+  scale: &[i32],
+  input_data: [i16],
+  input_data_size: i32,
+  correlation_count: i32,
+) {
   let corr_count: i32 = min(input_data_size, correlation_count)
-  scale[0] = OpusPitches.celt_autocorr(input_data, &results, [], 0, wrap(corr_count - 1), input_data_size) else { return }
+  scale[0] = OpusPitches.celt_autocorr(input_data, &results, [], 0, wrap(corr_count - 1), input_data_size) else {
+    return
+  }
 }
 
 /// Compute reflection coefficients from input signal
-export positional fn burg_modified(res_nrg: &[i32], res_nrg_q: &[i32], a_q16: &[i32], x: [i16], min_inv_gain_q30: i32, subfr_length: i32, nb_subfr: i32, d: i32) {
+export positional fn burg_modified(
+  res_nrg: &[i32],
+  res_nrg_q: &[i32],
+  a_q16: &[i32],
+  x: [i16],
+  min_inv_gain_q30: i32,
+  subfr_length: i32,
+  nb_subfr: i32,
+  d: i32,
+) {
   let c_first_row = stack([i32; OpusSizes.silk_max_order_lpc])
   let c_last_row = stack([i32; OpusSizes.silk_max_order_lpc])
   let af_qa = stack([i32; OpusSizes.silk_max_order_lpc])
@@ -84,7 +102,8 @@ export positional fn burg_modified(res_nrg: &[i32], res_nrg_q: &[i32], a_q16: &[
       for n in 1..wrap(d + 1) {
         let x_1 = x[x_ptr_at..] else { return }
         let x_2 = x[x_ptr_at + n..] else { return }
-        c_first_row[n - 1] = wrap(c_first_row[n - 1] + wrap(i32(SilkMaths.inner_prod16(x_1, x_2, wrap(subfr_length - n)) >> rshifts))) else { return }
+        c_first_row[n - 1] = wrap(c_first_row[n - 1]
+            + wrap(i32(SilkMaths.inner_prod16(x_1, x_2, wrap(subfr_length - n)) >> rshifts))) else { return }
       }
     }
   } else {
@@ -192,9 +211,15 @@ export positional fn burg_modified(res_nrg: &[i32], res_nrg_q: &[i32], a_q16: &[
         // Q17
         tmp2 = wrap(-tmp2)
         for k in 0..=n {
-          caf[k] = OpusMaths.smlaww(caf[k], tmp1, wrap(i32(x[x_ptr_at + (n - k)]) << wrap(-rshifts - 1))) else { return }
+          caf[k] = OpusMaths.smlaww(caf[k], tmp1, wrap(i32(x[x_ptr_at + (n - k)]) << wrap(-rshifts - 1))) else {
+            return
+          }
           // Q( -rshift )
-          cab[k] = OpusMaths.smlaww(cab[k], tmp2, wrap(i32(x[x_ptr_at + (subfr_length - n + k - 1)]) << wrap(-rshifts - 1))) else { return }
+          cab[k] = OpusMaths.smlaww(
+            cab[k],
+            tmp2,
+            wrap(i32(x[x_ptr_at + (subfr_length - n + k - 1)]) << wrap(-rshifts - 1)),
+          ) else { return }
         }
       }
     }
@@ -368,8 +393,7 @@ export positional fn k2a_q16(a_q24: &[i32], rc_q16: [i32], order: i32) {
   }
 }
 
-/// Faster than schur64(), but much less accurate.
-/// uses SMLAWB(), requiring armv5E and higher.
+/// Faster than schur64(), but much less accurate. uses SMLAWB(), requiring armv5E and higher.
 export positional fn schur(rc_q15: &[i16], c: [i32], order: i32) -> i32 {
   let c_2 = stack([[i32; 2]; 25])
   // Get number of leading zeros
@@ -441,8 +465,7 @@ export positional fn schur(rc_q15: &[i16], c: [i32], order: i32) -> i32 {
   return max(1, c_2[0][1])
 }
 
-/// Slower than schur(), but more accurate.
-/// Uses SMULL(), available on armv4
+/// Slower than schur(), but more accurate. Uses SMULL(), available on armv4
 export positional fn schur64(rc_q16: &[i32], c: [i32], order: i32) -> i32 {
   let c_2 = stack([[i32; 2]; 25])
   // Check for invalid input
@@ -494,7 +517,14 @@ export positional fn schur64(rc_q16: &[i32], c: [i32], order: i32) -> i32 {
 }
 
 /// Autocorrelations for a warped frequency axis
-export positional fn warped_autocorrelation_fix(corr: &[i32], scale: &[i32], input_: [i16], warping_q16: i32, length_: i32, order: i32) {
+export positional fn warped_autocorrelation_fix(
+  corr: &[i32],
+  scale: &[i32],
+  input_: [i16],
+  warping_q16: i32,
+  length_: i32,
+  order: i32,
+) {
   let state_qs = stack([i32; 25])
   let corr_qc = stack([i64; 25])
   var i: i32
@@ -537,7 +567,16 @@ export positional fn warped_autocorrelation_fix(corr: &[i32], scale: &[i32], inp
 }
 
 /// See `silk_LTP_analysis_filter_FIX` of the reference.
-export positional fn ltp_analysis_filter(ltp_res: &[i16], x: [i16], ltpcoef_q14: [i16], pitch_l: [i32], inv_gains_q16: [i32], subfr_length: i32, nb_subfr: i32, pre_length: i32) {
+export positional fn ltp_analysis_filter(
+  ltp_res: &[i16],
+  x: [i16],
+  ltpcoef_q14: [i16],
+  pitch_l: [i32],
+  inv_gains_q16: [i32],
+  subfr_length: i32,
+  nb_subfr: i32,
+  pre_length: i32,
+) {
   let btmp_q14 = stack([i16; OpusSizes.ltp_order])
   var x_ptr_at: i32 = 0
   var ltp_res_ptr_at: i32 = 0
@@ -562,7 +601,9 @@ export positional fn ltp_analysis_filter(ltp_res: &[i16], x: [i16], ltpcoef_q14:
       // Subtract long-term prediction
       ltp_res[ltp_res_ptr_at + i] = OpusMaths.sat16(wrap(i32(x[x_ptr_at + i]) - ltp_est)) else { return }
       // Scale residual
-      ltp_res[ltp_res_ptr_at + i] = wrap(OpusMaths.smulwb(inv_gains_q16[k], ltp_res[ltp_res_ptr_at + i])) else { return }
+      ltp_res[ltp_res_ptr_at + i] = wrap(OpusMaths.smulwb(inv_gains_q16[k], ltp_res[ltp_res_ptr_at + i])) else {
+        return
+      }
       wrap(x_lag_ptr_at += 1)
     }
     // Update pointers
@@ -637,7 +678,8 @@ export positional fn corr_matrix(x: [i16], l: i32, order: i32, xx: &[i32], nrg: 
       xx[lag * order + 0] = energy else { return }
       xx[0 * order + lag] = energy else { return }
       for j in 1..wrap(order - lag) {
-        energy = wrap(energy - (OpusMaths.smulbb(x[ptr1_at + (l - j)], x[ptr2_at + (l - j)]) >> (rshifts[0] & 31))) else 0
+        energy = wrap(energy - (OpusMaths.smulbb(x[ptr1_at + (l - j)], x[ptr2_at + (l - j)]) >> (rshifts[0] & 31)))
+            else 0
         energy = wrap(energy + (OpusMaths.smulbb(x[ptr1_at + (-j)], x[ptr2_at + (-j)]) >> (rshifts[0] & 31))) else 0
         xx[(lag + j) * order + j] = energy else { return }
         xx[j * order + (lag + j)] = energy else { return }
@@ -727,9 +769,17 @@ positional fn residual_energy16_covar(c: [i16], w_xx: [i32], w_xx_2: [i32], wxx:
   return nrg
 }
 
-/// Calculates residual energies of input subframes where all subframes have `LPC_order`
-/// of preceding samples
-export positional fn residual_energy(nrgs: &[i32], nrgs_q: &[i32], x: [i16], a_q12: &[[i16; OpusSizes.max_lpc_order]], gains: [i32], subfr_length: i32, nb_subfr: i32, lpc_order: i32) {
+/// Calculates residual energies of input subframes where all subframes have `LPC_order` of preceding samples
+export positional fn residual_energy(
+  nrgs: &[i32],
+  nrgs_q: &[i32],
+  x: [i16],
+  a_q12: &[[i16; OpusSizes.max_lpc_order]],
+  gains: [i32],
+  subfr_length: i32,
+  nb_subfr: i32,
+  lpc_order: i32,
+) {
   var x_ptr_at: i32 = 0
   let offset: i32 = wrap(lpc_order + subfr_length)
   // Filter input to create the LPC residual for each frame half, and measure subframe energies

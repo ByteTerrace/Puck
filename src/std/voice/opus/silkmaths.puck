@@ -1,7 +1,6 @@
 /// See the reference.
 module SilkMaths
 
-
 /// See `silk_CLZ_FRAC` of the reference.
 export positional fn clz_frac(in_: i32, lz: &[i32], frac_q7: &[i32]) {
   let lzeros: i32 = OpusMaths.clz32(in_)
@@ -18,8 +17,7 @@ export positional fn lin2log(in_lin: i32) -> i32 {
   return wrap(OpusMaths.smlawb(frac_q7[0], wrap(frac_q7[0] * (128 - frac_q7[0])), 179) + (wrap(31 - lz[0]) << 7))
 }
 
-/// Approximation of 2^() (very close inverse of `silk_lin2log`())
-/// Convert input to a linear scale
+/// Approximation of 2^() (very close inverse of `silk_lin2log`()) Convert input to a linear scale
 export positional fn log2lin(in_log_q7: i32) -> i32 {
   if in_log_q7 < 0 {
     return 0
@@ -74,8 +72,7 @@ export positional fn sigm_q15(given_in_q5: i32) -> i32 {
   }
 }
 
-/// Compute number of bits to right shift the sum of squares of a vector
-/// of int16s to make it fit in an int32
+/// Compute number of bits to right shift the sum of squares of a vector of int16s to make it fit in an int32
 export positional fn sum_sqr_shift(energy: &[i32], shift: &[i32], x: [i16], len: i32) {
   // Do a first run with the maximum shift we could have.
   var shft: i32 = wrap(31 - OpusMaths.clz32(len))
@@ -125,7 +122,7 @@ export positional fn inner_prod_aligned_scale(in_vec1: [i16], in_vec2: [i16], sc
   return sum_
 }
 
-/// Shell short:    https://en.wikipedia.org/wiki/`Shell_sort`
+/// Shell short: https://en.wikipedia.org/wiki/`Shell_sort`
 export positional fn insertion_sort_increasing(a_: &[i32], idx: &[i32], l: i32, k: i32) {
   // Safety checks
   // Write start indices in index vector
@@ -250,8 +247,8 @@ export positional fn bwexpander(ar: &[i16], d: i32, given_chirp_q16: i32) {
   ar[d - 1] = wrap(OpusMaths.rshift_round(wrap(chirp_q16 * ar[d - 1]), 16)) else { return }
 }
 
-/// Chirp (bandwidth expand) LP AR filter.
-/// This logic is reused in `_celt_lpc`(). Any bug fixes should also be applied there.
+/// Chirp (bandwidth expand) LP AR filter. This logic is reused in `_celt_lpc`(). Any bug fixes should also be applied
+/// there.
 export positional fn bwexpander_32(ar: &[i32], d: i32, given_chirp_q16: i32) {
   var chirp_q16 = given_chirp_q16
   let chirp_minus_one_q16: i32 = wrap(chirp_q16 - 65536)
@@ -266,8 +263,7 @@ const a_fb1_20: i16 = 10788
 
 const a_fb1_21: i16 = -24290
 
-/// (`opus_int16`)(20623 << 1)
-/// Split signal into two decimated bands using first-order allpass filters
+/// (`opus_int16`)(20623 << 1) Split signal into two decimated bands using first-order allpass filters
 export positional fn ana_filt_bank_1(in_: [i16], s_: &[i32], out_l: &[i16], out_h: &[i16], n: i32) {
   let n2: i32 = n >> 1
   // Internal variables and state are in Q10 format
@@ -377,10 +373,8 @@ positional fn scale_vector32_q26_lshift_18(data1: &[i32], gain_q26: i32, data_si
   }
 }
 
-/// Note for ARM asm:
-/// inVec1 and inVec2 should be at least 2 byte aligned.
-/// len should be positive 16bit integer.
-/// only when len>6, memory access can be reduced by half.
+/// Note for ARM asm: inVec1 and inVec2 should be at least 2 byte aligned. len should be positive 16bit integer. only
+/// when len>6, memory access can be reduced by half.
 export positional fn inner_prod_aligned(in_vec1: [i16], in_vec2: [i16], len: i32) -> i32 {
   return OpusPitches.inner_prod(in_vec1, in_vec2, len)
 }

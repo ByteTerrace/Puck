@@ -1,7 +1,6 @@
 /// See the reference.
 module OpusPitches
 
-
 positional fn xcorr_kernel(x: [i16], y: [i16], sum_: &[i32], len: i32) {
   var x_at: i32 = 0
   var y_at: i32 = 0
@@ -107,7 +106,15 @@ export positional fn inner_prod(x: [i16], y: [i16], n: i32) -> i32 {
   return xy
 }
 
-positional fn find_best_pitch(xcorr: &[i32], y: &[i16], len: i32, max_pitch: i32, best_pitch: &[i32], yshift: i32, maxcorr: i32) {
+positional fn find_best_pitch(
+  xcorr: &[i32],
+  y: &[i16],
+  len: i32,
+  max_pitch: i32,
+  best_pitch: &[i32],
+  yshift: i32,
+  maxcorr: i32,
+) {
   var syy: i32 = 1
   let best_num = stack([i16; 2])
   let best_den = stack([i32; 2])
@@ -143,7 +150,10 @@ positional fn find_best_pitch(xcorr: &[i32], y: &[i16], len: i32, max_pitch: i32
         }
       }
     }
-    syy = wrap(syy + ((OpusMaths.mult16_16(y[i + len], y[i + len]) >> (yshift & 31)) - (OpusMaths.mult16_16(y[i], y[i]) >> (yshift & 31)))) else 0
+    syy = wrap(syy
+        + ((OpusMaths.mult16_16(y[i + len], y[i + len]) >> (yshift & 31))
+            - (OpusMaths.mult16_16(y[i], y[i]) >> (yshift & 31))))
+        else 0
     syy = max(1, syy)
   }
 }
@@ -198,12 +208,17 @@ export positional fn pitch_downsample(x0: [i32], x1: [i32], x_lp: &[i16], len: i
     wrap(shift += 1)
   }
   for i in 1..len >> 1 {
-    x_lp[i] = wrap((x0[2 * i - 1] >> wrap(shift + 2)) + (x0[2 * i + 1] >> wrap(shift + 2)) + (x0[2 * i] >> wrap(shift + 1))) else { return }
+    x_lp[i] = wrap((x0[2 * i - 1] >> wrap(shift + 2))
+        + (x0[2 * i + 1] >> wrap(shift + 2))
+        + (x0[2 * i] >> wrap(shift + 1))) else { return }
   }
   x_lp[0] = wrap((x0[1] >> wrap(shift + 2)) + (x0[0] >> wrap(shift + 1))) else { return }
   if c == 2 {
     for i in 1..len >> 1 {
-      x_lp[i] = wrap(x_lp[i] + ((x1[2 * i - 1] >> wrap(shift + 2)) + (x1[2 * i + 1] >> wrap(shift + 2)) + (x1[2 * i] >> wrap(shift + 1)))) else { return }
+      x_lp[i] = wrap(x_lp[i]
+          + ((x1[2 * i - 1] >> wrap(shift + 2))
+              + (x1[2 * i + 1] >> wrap(shift + 2))
+              + (x1[2 * i] >> wrap(shift + 1)))) else { return }
     }
     x_lp[0] = wrap(x_lp[0] + ((x1[1] >> wrap(shift + 2)) + (x1[0] >> wrap(shift + 1)))) else { return }
   }
@@ -362,7 +377,15 @@ positional fn compute_pitch_gain(xy: i32, xx: i32, yy: i32) -> i16 {
 const second_check: [i32] = [0, 0, 3, 2, 3, 2, 5, 2, 3, 2, 3, 2, 5, 2, 3, 2]
 
 /// See `remove_doubling` of the reference.
-export positional fn remove_doubling(x: &[i16], given_maxperiod: i32, given_minperiod: i32, given_n: i32, t0_: &[i32], given_prev_period: i32, prev_gain: i16) -> i16 {
+export positional fn remove_doubling(
+  x: &[i16],
+  given_maxperiod: i32,
+  given_minperiod: i32,
+  given_n: i32,
+  t0_: &[i32],
+  given_prev_period: i32,
+  prev_gain: i16,
+) -> i16 {
   var maxperiod = given_maxperiod
   var minperiod = given_minperiod
   var n = given_n
@@ -393,7 +416,10 @@ export positional fn remove_doubling(x: &[i16], given_maxperiod: i32, given_minp
   yy_lookup[0] = xx[0]
   var yy: i32 = xx[0]
   for i in 1..=maxperiod {
-    yy = wrap(yy + OpusMaths.mult16_16(x[x_at + (-i)], x[x_at + (-i)]) - OpusMaths.mult16_16(x[x_at + (n - i)], x[x_at + (n - i)])) else 0
+    yy = wrap(yy
+        + OpusMaths.mult16_16(x[x_at + (-i)], x[x_at + (-i)])
+        - OpusMaths.mult16_16(x[x_at + (n - i)], x[x_at + (n - i)]))
+        else 0
     yy_lookup[i] = max(0, yy) else { return 0 }
   }
   yy = yy_lookup[t0] else 0
@@ -492,7 +518,7 @@ export positional fn remove_doubling(x: &[i16], given_maxperiod: i32, given_minp
 /// See `_celt_lpc` of the reference.
 export positional fn celt_lpc(lpc: &[i16], ac: [i32], p: i32) {
   var error: i32 = ac[0] else 0
-  let lpc_2 = stack([i32; 24])
+  let lpc_2 = stack([i32; OpusSizes.celt_lpc_order])
   OpusMaths.clear(&lpc_2, p)
   let is_1 = (ac[0] != 0) else false
   if is_1 {

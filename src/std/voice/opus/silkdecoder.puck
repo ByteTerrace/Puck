@@ -1,7 +1,6 @@
 /// See the reference.
 module SilkDecoder
 
-
 // Set decoder sampling rate
 positional fn decoder_set_fs(ps_dec: &SilkStates.DecoderState, fs_k_hz: i32, fs_api_hz: i32) -> i32 {
   var ret: i32 = 0
@@ -11,7 +10,8 @@ positional fn decoder_set_fs(ps_dec: &SilkStates.DecoderState, fs_k_hz: i32, fs_
   // Initialize resampler when switching internal or external sampling frequency
   if ps_dec.fs_k_hz != fs_k_hz or ps_dec.fs_api_hz != fs_api_hz {
     // Initialize the resampler for dec_API.c preparing resampling from fs_kHz to API_fs_Hz
-    ret = wrap(ret + SilkResampler.resampler_init(&ps_dec.resampler_state, OpusMaths.smulbb(fs_k_hz, 1000), fs_api_hz, 0))
+    ret = wrap(ret
+        + SilkResampler.resampler_init(&ps_dec.resampler_state, OpusMaths.smulbb(fs_k_hz, 1000), fs_api_hz, 0))
     ps_dec.fs_api_hz = fs_api_hz
   }
   if ps_dec.fs_k_hz != fs_k_hz or frame_length != ps_dec.frame_length {
@@ -88,12 +88,22 @@ positional fn init_decoder(ps_dec: &SilkStates.DecoderState) -> i32 {
 }
 
 // Decode parameters from payload
-positional fn decode_parameters(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkStates.DecoderControl, cond_coding: i32) {
+positional fn decode_parameters(
+  ps_dec: &SilkStates.DecoderState,
+  ps_dec_ctrl: &SilkStates.DecoderControl,
+  cond_coding: i32,
+) {
   let p_nlsf_q15 = stack([i16; OpusSizes.max_lpc_order])
   let p_nlsf0_q15 = stack([i16; OpusSizes.max_lpc_order])
   // Dequant Gains
   let own_1 = stack([ps_dec.last_gain_index])
-  SilkCoding.gains_dequant(&ps_dec_ctrl.gains_q16, ps_dec.indices.gains_indices, &own_1, (if cond_coding == OpusSizes.code_conditionally then i32(1) else 0), ps_dec.nb_subfr)
+  SilkCoding.gains_dequant(
+    &ps_dec_ctrl.gains_q16,
+    ps_dec.indices.gains_indices,
+    &own_1,
+    (if cond_coding == OpusSizes.code_conditionally then i32(1) else 0),
+    ps_dec.nb_subfr,
+  )
   ps_dec.last_gain_index = own_1[0]
   // Decode NLSFs
   SilkPredictors.nlsf_decode(&p_nlsf_q15, &ps_dec.indices.nlsfindices, &ps_dec.nlsf_book)
@@ -108,7 +118,10 @@ positional fn decode_parameters(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &
     // Calculation of the interpolated NLSF0 vector from the interpolation factor,
     // the previous NLSF1, and the current NLSF1
     for i in 0..ps_dec.lpc_order {
-      p_nlsf0_q15[i] = wrap(ps_dec.prev_nlsf_q15[i] + (wrap(ps_dec.indices.nlsfinterp_coef_q2 * (i32(p_nlsf_q15[i]) - ps_dec.prev_nlsf_q15[i])) >> 2)) else { return }
+      p_nlsf0_q15[i] = wrap(ps_dec.prev_nlsf_q15[i]
+          + (wrap(ps_dec.indices.nlsfinterp_coef_q2 * (i32(p_nlsf_q15[i]) - ps_dec.prev_nlsf_q15[i])) >> 2)) else {
+        return
+      }
     }
     // Convert NLSF parameters to AR prediction filter coefficients
     SilkPredictors.nlsf2a(&ps_dec_ctrl.pred_coef_q12[0], p_nlsf0_q15, ps_dec.lpc_order)
@@ -125,7 +138,13 @@ positional fn decode_parameters(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &
   if ps_dec.indices.signal_type == OpusSizes.type_voiced {
     // Decode pitch lags
     // Decode pitch values
-    SilkCoding.decode_pitch(ps_dec.indices.lag_index, ps_dec.indices.contour_index, &ps_dec_ctrl.pitch_l, ps_dec.fs_k_hz, ps_dec.nb_subfr)
+    SilkCoding.decode_pitch(
+      ps_dec.indices.lag_index,
+      ps_dec.indices.contour_index,
+      &ps_dec_ctrl.pitch_l,
+      ps_dec.fs_k_hz,
+      ps_dec.nb_subfr,
+    )
     // Decode Codebook Index
     // set pointer to start of codebook
     let cbk_ptr_q7: [i8] = SilkTables.ltp_vq(ps_dec.indices.perindex)
@@ -133,7 +152,8 @@ positional fn decode_parameters(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &
     for k in 0..ps_dec.nb_subfr {
       ix = ps_dec.indices.ltpindex[k] else 0
       for i in 0..OpusSizes.ltp_order {
-        ps_dec_ctrl.ltpcoef_q14[k * OpusSizes.ltp_order + i] = wrap(i32(cbk_ptr_q7[ix * OpusSizes.ltp_order + i]) << 7) else { return }
+        ps_dec_ctrl.ltpcoef_q14[k * OpusSizes.ltp_order + i] = wrap(i32(cbk_ptr_q7[ix * OpusSizes.ltp_order + i])
+            << 7) else { return }
       }
     }
     // Decode LTP scaling
@@ -148,7 +168,12 @@ positional fn decode_parameters(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &
 }
 
 // Core decoder. Performs inverse NSQ operation LTP + LPC
-positional fn decode_core(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkStates.DecoderControl, xq: &[i16], pulses: [i16]) {
+positional fn decode_core(
+  ps_dec: &SilkStates.DecoderState,
+  ps_dec_ctrl: &SilkStates.DecoderControl,
+  xq: &[i16],
+  pulses: [i16],
+) {
   var lag: i32 = 0
   let a_q12_tmp = stack([i16; OpusSizes.max_lpc_order])
   let s_ltp = stack([i16; 320])
@@ -156,7 +181,9 @@ positional fn decode_core(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
   let res_q14 = stack([i32; 80])
   let s_lpc_q14 = stack([i32; 96])
   var signal_type: i32
-  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_dec.indices.signal_type >> 1][ps_dec.indices.quant_offset_type] else 0
+  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_dec.indices.signal_type
+      >> 1][ps_dec.indices.quant_offset_type]
+      else 0
   var nlsf_interpolation_flag: i32
   if ps_dec.indices.nlsfinterp_coef_q2 < 4 {
     nlsf_interpolation_flag = 1
@@ -211,7 +238,10 @@ positional fn decode_core(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
     // Save inv_gain
     ps_dec.prev_gain_q16 = ps_dec_ctrl.gains_q16[k] else 0
     // Avoid abrupt transition from voiced PLC to unvoiced normal decoding
-    if ps_dec.loss_cnt != 0 and ps_dec.prev_signal_type == OpusSizes.type_voiced and ps_dec.indices.signal_type != OpusSizes.type_voiced and k < 2 {
+    if ps_dec.loss_cnt != 0
+        and ps_dec.prev_signal_type == OpusSizes.type_voiced
+        and ps_dec.indices.signal_type != OpusSizes.type_voiced
+        and k < 2 {
       let to_2 = &ps_dec_ctrl.ltpcoef_q14[b_q14_at..] else { return }
       OpusMaths.clear(&to_2, OpusSizes.ltp_order)
       ps_dec_ctrl.ltpcoef_q14[b_q14_at + 2] = 4096 else { return }        // 4096 is 0.25 in Q14
@@ -231,20 +261,30 @@ positional fn decode_core(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
         }
         let s_ltp_4 = &s_ltp[start_idx..] else { return }
         let out_buf_5 = ps_dec.out_buf[start_idx + k * ps_dec.subfr_length..] else { return }
-        SilkPredictors.lpc_analysis_filter(&s_ltp_4, out_buf_5, a_q12, wrap(ps_dec.ltp_mem_length - start_idx), ps_dec.lpc_order)
+        SilkPredictors.lpc_analysis_filter(
+          &s_ltp_4,
+          out_buf_5,
+          a_q12,
+          wrap(ps_dec.ltp_mem_length - start_idx),
+          ps_dec.lpc_order,
+        )
         // After rewhitening the LTP state is unscaled
         if k == 0 {
           // Do LTP downscaling to reduce inter-packet dependency
           inv_gain_q31 = wrap(OpusMaths.smulwb(inv_gain_q31, ps_dec_ctrl.ltp_scale_q14) << 2)
         }
         for i in 0..wrap(lag + 2) {
-          s_ltp_q15[s_ltp_buf_idx - i - 1] = OpusMaths.smulwb(inv_gain_q31, s_ltp[ps_dec.ltp_mem_length - i - 1]) else { return }
+          s_ltp_q15[s_ltp_buf_idx - i - 1] = OpusMaths.smulwb(inv_gain_q31, s_ltp[ps_dec.ltp_mem_length - i - 1]) else {
+            return
+          }
         }
       } else {
         // Update LTP state when Gain changes
         if gain_adj_q16 != 65536 {
           for i in 0..wrap(lag + 2) {
-            s_ltp_q15[s_ltp_buf_idx - i - 1] = OpusMaths.smulww(gain_adj_q16, s_ltp_q15[s_ltp_buf_idx - i - 1]) else { return }
+            s_ltp_q15[s_ltp_buf_idx - i - 1] = OpusMaths.smulww(gain_adj_q16, s_ltp_q15[s_ltp_buf_idx - i - 1]) else {
+              return
+            }
           }
         }
       }
@@ -257,11 +297,32 @@ positional fn decode_core(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
         // Unrolled loop
         // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
         var ltp_pred_q13: i32 = 2
-        ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at], ps_dec_ctrl.ltpcoef_q14[b_q14_at]) else 0
-        ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 1], ps_dec_ctrl.ltpcoef_q14[b_q14_at + 1]) else 0
-        ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 2], ps_dec_ctrl.ltpcoef_q14[b_q14_at + 2]) else 0
-        ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 3], ps_dec_ctrl.ltpcoef_q14[b_q14_at + 3]) else 0
-        ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at - 4], ps_dec_ctrl.ltpcoef_q14[b_q14_at + 4]) else 0
+        ltp_pred_q13 = OpusMaths.smlawb(ltp_pred_q13, s_ltp_q15[pred_lag_ptr_at], ps_dec_ctrl.ltpcoef_q14[b_q14_at])
+            else 0
+        ltp_pred_q13 = OpusMaths.smlawb(
+          ltp_pred_q13,
+          s_ltp_q15[pred_lag_ptr_at - 1],
+          ps_dec_ctrl.ltpcoef_q14[b_q14_at + 1],
+        )
+            else 0
+        ltp_pred_q13 = OpusMaths.smlawb(
+          ltp_pred_q13,
+          s_ltp_q15[pred_lag_ptr_at - 2],
+          ps_dec_ctrl.ltpcoef_q14[b_q14_at + 2],
+        )
+            else 0
+        ltp_pred_q13 = OpusMaths.smlawb(
+          ltp_pred_q13,
+          s_ltp_q15[pred_lag_ptr_at - 3],
+          ps_dec_ctrl.ltpcoef_q14[b_q14_at + 3],
+        )
+            else 0
+        ltp_pred_q13 = OpusMaths.smlawb(
+          ltp_pred_q13,
+          s_ltp_q15[pred_lag_ptr_at - 4],
+          ps_dec_ctrl.ltpcoef_q14[b_q14_at + 4],
+        )
+            else 0
         wrap(pred_lag_ptr_at += 1)
         // Generate LPC excitation
         pres_q14[i] = wrap(ps_dec.exc_q14[pexc_q14_at + i] + (ltp_pred_q13 << 1)) else { return }
@@ -295,9 +356,15 @@ positional fn decode_core(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
         lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, s_lpc_q14[OpusSizes.max_lpc_order + i - 16], a_q12_tmp[15]) else 0
       }
       // Add prediction to LPC excitation
-      s_lpc_q14[OpusSizes.max_lpc_order + i] = OpusMaths.add_sat32(pres_q14[i], OpusMaths.lshift_sat32(lpc_pred_q10, 4)) else { return }
+      s_lpc_q14[OpusSizes.max_lpc_order + i] = OpusMaths.add_sat32(
+        pres_q14[i],
+        OpusMaths.lshift_sat32(lpc_pred_q10, 4),
+      ) else { return }
       // Scale with gain
-      xq[pxq_at + i] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(s_lpc_q14[OpusSizes.max_lpc_order + i], gain_q10), 8)) else { return }
+      xq[pxq_at + i] = OpusMaths.sat16(OpusMaths.rshift_round(
+        OpusMaths.smulww(s_lpc_q14[OpusSizes.max_lpc_order + i], gain_q10),
+        8,
+      )) else { return }
     }
     // Update LPC filter state
     OpusMaths.move_within(&s_lpc_q14, 0, ps_dec.subfr_length, OpusSizes.max_lpc_order)
@@ -309,7 +376,14 @@ positional fn decode_core(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
 }
 
 // Decode frame
-positional fn decode_frame(ps_dec: &SilkStates.DecoderState, ps_range_dec: &OpusCoder.Coder, p_out: &[i16], p_n: &[i32], lost_flag: i32, cond_coding: i32) -> i32 {
+positional fn decode_frame(
+  ps_dec: &SilkStates.DecoderState,
+  ps_range_dec: &OpusCoder.Coder,
+  p_out: &[i16],
+  p_n: &[i32],
+  lost_flag: i32,
+  cond_coding: i32,
+) -> i32 {
   let ret: i32 = 0
   let l: i32 = ps_dec.frame_length
   let ps_dec_ctrl_ = stack([SilkStates.DecoderControl; 1])
@@ -322,7 +396,13 @@ positional fn decode_frame(ps_dec: &SilkStates.DecoderState, ps_range_dec: &Opus
     // Decode quantization indices of side info
     SilkCoding.decode_indices(&ps_dec, &ps_range_dec, ps_dec.n_frames_decoded, lost_flag, cond_coding)
     // Decode quantization indices of excitation
-    SilkCoding.decode_pulses(&ps_range_dec, &pulses, ps_dec.indices.signal_type, ps_dec.indices.quant_offset_type, ps_dec.frame_length)
+    SilkCoding.decode_pulses(
+      &ps_range_dec,
+      &pulses,
+      ps_dec.indices.signal_type,
+      ps_dec.indices.quant_offset_type,
+      ps_dec.frame_length,
+    )
     // Decode parameters and pulse signal
     decode_parameters(&ps_dec, &ps_dec_ctrl, cond_coding)
     // Run inverse NSQ
@@ -360,7 +440,14 @@ positional fn decode_frame(ps_dec: &SilkStates.DecoderState, ps_range_dec: &Opus
 }
 
 // Convert adaptive Mid/Side representation to Left/Right stereo signal
-positional fn stereo_ms_to_lr(state_: &SilkStates.StereoDecoder, x1: &[i16], x2: &[i16], pred_q13: [i32], fs_k_hz: i32, frame_length: i32) {
+positional fn stereo_ms_to_lr(
+  state_: &SilkStates.StereoDecoder,
+  x1: &[i16],
+  x2: &[i16],
+  pred_q13: [i32],
+  fs_k_hz: i32,
+  frame_length: i32,
+) {
   // Buffering
   OpusMaths.copy(&x1, state_.s_mid, 2)
   OpusMaths.copy(&x2, state_.s_side, 2)
@@ -372,8 +459,16 @@ positional fn stereo_ms_to_lr(state_: &SilkStates.StereoDecoder, x1: &[i16], x2:
   var pred0_q13: i32 = state_.pred_prev_q13[0]
   var pred1_q13: i32 = state_.pred_prev_q13[1]
   let denom_q16: i32 = i32(65536) / wrap(OpusSizes.stereo_interp_len_ms * fs_k_hz) else 0
-  let delta0_q13: i32 = OpusMaths.rshift_round(OpusMaths.smulbb(wrap(pred_q13[0] - state_.pred_prev_q13[0]), denom_q16), 16) else 0
-  let delta1_q13: i32 = OpusMaths.rshift_round(OpusMaths.smulbb(wrap(pred_q13[1] - state_.pred_prev_q13[1]), denom_q16), 16) else 0
+  let delta0_q13: i32 = OpusMaths.rshift_round(
+    OpusMaths.smulbb(wrap(pred_q13[0] - state_.pred_prev_q13[0]), denom_q16),
+    16,
+  )
+      else 0
+  let delta1_q13: i32 = OpusMaths.rshift_round(
+    OpusMaths.smulbb(wrap(pred_q13[1] - state_.pred_prev_q13[1]), denom_q16),
+    16,
+  )
+      else 0
   var sum_: i32
   for n in 0..wrap(OpusSizes.stereo_interp_len_ms * fs_k_hz) {
     pred0_q13 = wrap(pred0_q13 + delta0_q13)
@@ -421,7 +516,8 @@ export positional fn reset_all(dec_state: &SilkStates.Decoder) -> i32 {
   return ret
 }
 
-positional fn init_all(dec_state: &SilkStates.Decoder) -> i32 {
+/// See `silk_InitDecoder` of the reference.
+export positional fn init_all(dec_state: &SilkStates.Decoder) -> i32 {
   var ret: i32 = 0
   let channel_state = &dec_state.channel_state
   // load osce models
@@ -435,7 +531,15 @@ positional fn init_all(dec_state: &SilkStates.Decoder) -> i32 {
 }
 
 /// Decode a frame
-export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkStates.DecodeWish, lost_flag: i32, new_packet_flag: i32, ps_range_dec: &OpusCoder.Coder, samples_out: &[i16], n_samples_out: &[i32]) -> i32 {
+export positional fn decode(
+  dec_state: &SilkStates.Decoder,
+  dec_control: &SilkStates.DecodeWish,
+  lost_flag: i32,
+  new_packet_flag: i32,
+  ps_range_dec: &OpusCoder.Coder,
+  samples_out: &[i16],
+  n_samples_out: &[i32],
+) -> i32 {
   let decode_only_middle = stack([i32(0)])
   var ret: i32 = 0
   let samples_out1_tmp = stack([[i16; 322]; 2])
@@ -453,7 +557,10 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
   if dec_control.n_channels_internal > ps_dec.n_channels_internal {
     ret = wrap(ret + init_decoder(&channel_state[1]))
   }
-  let stereo_to_mono: i32 = if dec_control.n_channels_internal == 1 and ps_dec.n_channels_internal == 2 and dec_control.internal_sample_rate == 1000 * channel_state[0].fs_k_hz then 1 else 0
+  let stereo_to_mono: i32 = if dec_control.n_channels_internal == 1
+      and ps_dec.n_channels_internal == 2
+      and dec_control.internal_sample_rate == 1000 * channel_state[0].fs_k_hz then 1
+      else 0
   if channel_state[0].n_frames_decoded == 0 {
     for n in 0..dec_control.n_channels_internal {
       if dec_control.payload_size_ms == 0 {
@@ -490,7 +597,9 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
       ret = wrap(ret + decoder_set_fs(&channel_state[n], fs_k_hz_dec, dec_control.api_sample_rate))
     }
   }
-  if dec_control.n_channels_api == 2 and dec_control.n_channels_internal == 2 and (ps_dec.n_channels_api == 1 or ps_dec.n_channels_internal == 1) {
+  if dec_control.n_channels_api == 2
+      and dec_control.n_channels_internal == 2
+      and (ps_dec.n_channels_api == 1 or ps_dec.n_channels_internal == 1) {
     ps_dec.s_stereo.pred_prev_q13 = 0
     ps_dec.s_stereo.s_side = 0
     channel_state[1].resampler_state = channel_state[0].resampler_state
@@ -520,7 +629,13 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
         if channel_state[n].n_frames_per_packet == 1 {
           channel_state[n].lbrr_flags[0] = 1
         } else {
-          let lbrr_symbol: i32 = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.lbrr_flags_icdf_ptr[channel_state[n].n_frames_per_packet - 2], 8) + 1) else 0
+          let lbrr_symbol: i32 = wrap(OpusCoder.ec_dec_icdf(
+            &ps_range_dec,
+            SilkTables.lbrr_flags_icdf_ptr[channel_state[n].n_frames_per_packet - 2],
+            8,
+          )
+              + 1)
+              else 0
           for i in 0..channel_state[n].n_frames_per_packet {
             channel_state[n].lbrr_flags[i] = (lbrr_symbol >> i) & 1 else { return 0 }
           }
@@ -548,7 +663,13 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
               cond_coding = OpusSizes.code_independently
             }
             SilkCoding.decode_indices(&channel_state[n], &ps_range_dec, i, 1, cond_coding) else { return 0 }
-            SilkCoding.decode_pulses(&ps_range_dec, &pulses, channel_state[n].indices.signal_type, channel_state[n].indices.quant_offset_type, channel_state[n].frame_length)
+            SilkCoding.decode_pulses(
+              &ps_range_dec,
+              &pulses,
+              channel_state[n].indices.signal_type,
+              channel_state[n].indices.quant_offset_type,
+              channel_state[n].frame_length,
+            )
           }
         }
       }
@@ -556,10 +677,12 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
   }
   // Get MS predictor index
   if dec_control.n_channels_internal == 2 {
-    if lost_flag == 0 or (lost_flag == 2 and ((channel_state[0].lbrr_flags[channel_state[0].n_frames_decoded] == 1) else false)) {
+    if lost_flag == 0
+        or (lost_flag == 2 and ((channel_state[0].lbrr_flags[channel_state[0].n_frames_decoded] == 1) else false)) {
       SilkCoding.stereo_decode_pred(&ps_range_dec, &ms_pred_q13)
       // For LBRR data, decode mid-only flag only if side-channel's LBRR flag is false
-      if (lost_flag == 0 and ((channel_state[1].vad_flags[channel_state[0].n_frames_decoded] == 0) else false)) or (lost_flag == 2 and ((channel_state[1].lbrr_flags[channel_state[0].n_frames_decoded] == 0) else false)) {
+      if (lost_flag == 0 and ((channel_state[1].vad_flags[channel_state[0].n_frames_decoded] == 0) else false))
+          or (lost_flag == 2 and ((channel_state[1].lbrr_flags[channel_state[0].n_frames_decoded] == 0) else false)) {
         SilkCoding.stereo_decode_mid_only(&ps_range_dec, &decode_only_middle)
       } else {
         decode_only_middle[0] = 0
@@ -588,7 +711,11 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
   if lost_flag == 0 {
     has_side = if decode_only_middle[0] == 0 then 1 else 0
   } else {
-    has_side = if ps_dec.prev_decode_only_middle == 0 or (dec_control.n_channels_internal == 2 and lost_flag == 2 and ((channel_state[1].lbrr_flags[channel_state[1].n_frames_decoded] == 1) else false)) then 1 else 0
+    has_side = if ps_dec.prev_decode_only_middle == 0
+        or (dec_control.n_channels_internal == 2
+            and lost_flag == 2
+            and ((channel_state[1].lbrr_flags[channel_state[1].n_frames_decoded] == 1) else false)) then 1
+        else 0
   }
   // Call decoder for one frame
   channel_state[0].s_plc.enable_deep_plc = dec_control.enable_deep_plc
@@ -601,7 +728,9 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
         cond_coding = OpusSizes.code_independently
       } else {
         if lost_flag == 2 {
-          cond_coding = if channel_state[n].lbrr_flags[frame_index - 1] != 0 then OpusSizes.code_conditionally else OpusSizes.code_independently else 0
+          cond_coding = if channel_state[n].lbrr_flags[frame_index - 1] != 0 then OpusSizes.code_conditionally
+              else OpusSizes.code_independently
+              else 0
         } else {
           // If we skipped a side frame in this packet, we don't
           // need LTP scaling; the LTP state is well-defined.
@@ -613,7 +742,15 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
         }
       }
       let samples_out1_tmp_7 = &samples_out1_tmp[n][2..] else { return 0 }
-      ret = wrap(ret + decode_frame(&channel_state[n], &ps_range_dec, &samples_out1_tmp_7, &n_samples_out_dec, lost_flag, cond_coding))
+      ret = wrap(ret
+          + decode_frame(
+            &channel_state[n],
+            &ps_range_dec,
+            &samples_out1_tmp_7,
+            &n_samples_out_dec,
+            lost_flag,
+            cond_coding,
+          ))
     } else {
       let to_8 = &samples_out1_tmp[n][2..] else { return 0 }
       OpusMaths.clear(&to_8, n_samples_out_dec[0])
@@ -622,7 +759,14 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
   }
   // Convert Mid/Side to Left/Right
   if dec_control.n_channels_api == 2 and dec_control.n_channels_internal == 2 {
-    stereo_ms_to_lr(&ps_dec.s_stereo, &samples_out1_tmp[0], &samples_out1_tmp[1], ms_pred_q13, channel_state[0].fs_k_hz, n_samples_out_dec[0])
+    stereo_ms_to_lr(
+      &ps_dec.s_stereo,
+      &samples_out1_tmp[0],
+      &samples_out1_tmp[1],
+      ms_pred_q13,
+      channel_state[0].fs_k_hz,
+      n_samples_out_dec[0],
+    )
   } else {
     // Buffering
     OpusMaths.copy(&samples_out1_tmp[0], ps_dec.s_stereo.s_mid, 2)
@@ -630,7 +774,8 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
     OpusMaths.copy(&ps_dec.s_stereo.s_mid, from_9, 2)
   }
   // Number of output samples
-  n_samples_out[0] = wrap(n_samples_out_dec[0] * dec_control.api_sample_rate) / OpusMaths.smulbb(channel_state[0].fs_k_hz, 1000) else { return 0 }
+  n_samples_out[0] = wrap(n_samples_out_dec[0] * dec_control.api_sample_rate)
+      / OpusMaths.smulbb(channel_state[0].fs_k_hz, 1000) else { return 0 }
   // Set up pointers to temp buffers
   let samples_out2_tmp = stack([i16; 2880])
   var resample_out_ptr: &[i16]
@@ -642,7 +787,13 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
   for n in 0..min(dec_control.n_channels_api, dec_control.n_channels_internal) {
     // Resample decoded signal to API_sampleRate
     let samples_out1_tmp_10 = samples_out1_tmp[n][1..] else { return 0 }
-    ret = wrap(ret + SilkResampler.resampler(&channel_state[n].resampler_state, &resample_out_ptr, samples_out1_tmp_10, n_samples_out_dec[0]))
+    ret = wrap(ret
+        + SilkResampler.resampler(
+          &channel_state[n].resampler_state,
+          &resample_out_ptr,
+          samples_out1_tmp_10,
+          n_samples_out_dec[0],
+        ))
     // Interleave if stereo output and stereo stream
     if dec_control.n_channels_api == 2 {
       for i in 0..n_samples_out[0] {
@@ -656,7 +807,13 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
     // we weren't doing collapsing when switching to mono
     if stereo_to_mono != 0 {
       let samples_out1_tmp_11 = samples_out1_tmp[0][1..]
-      ret = wrap(ret + SilkResampler.resampler(&channel_state[1].resampler_state, &resample_out_ptr, samples_out1_tmp_11, n_samples_out_dec[0]))
+      ret = wrap(ret
+          + SilkResampler.resampler(
+            &channel_state[1].resampler_state,
+            &resample_out_ptr,
+            samples_out1_tmp_11,
+            n_samples_out_dec[0],
+          ))
       for i in 0..n_samples_out[0] {
         samples_out[1 + 2 * i] = resample_out_ptr[i] else { return 0 }
       }
@@ -672,7 +829,8 @@ export positional fn decode(dec_state: &SilkStates.Decoder, dec_control: &SilkSt
     mult_tab[0] = 6
     mult_tab[1] = 4
     mult_tab[2] = 3
-    dec_control.prev_pitch_lag = wrap(channel_state[0].lag_prev * mult_tab[wrap(channel_state[0].fs_k_hz - 8) >> 2]) else 0
+    dec_control.prev_pitch_lag = wrap(channel_state[0].lag_prev * mult_tab[wrap(channel_state[0].fs_k_hz - 8) >> 2])
+        else 0
   } else {
     dec_control.prev_pitch_lag = 0
   }

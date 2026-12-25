@@ -1,7 +1,6 @@
 /// See the reference.
 module OpusLaplace
 
-
 // The minimum number of guaranteed representable energy deltas (in one
 // direction).
 // When called, decay is positive and at most 11456.

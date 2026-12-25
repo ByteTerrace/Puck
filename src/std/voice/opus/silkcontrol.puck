@@ -1,7 +1,6 @@
 /// See the reference.
 module SilkControl
 
-
 // Control internal sampling rate
 positional fn control_audio_bandwidth(ps_enc_c: &SilkStates.EncoderState, enc_control: &SilkStates.EncodeWish) -> i32 {
   var fs_k_hz: i32
@@ -48,7 +47,9 @@ positional fn control_audio_bandwidth(ps_enc_c: &SilkStates.EncoderState, enc_co
             if ps_enc_c.s_lp.transition_frame_no <= 0 {
               enc_control.switch_ready = 1
               // Make room for redundancy
-              enc_control.max_bits = wrap(enc_control.max_bits - wrap(enc_control.max_bits * 5) / wrap(enc_control.payload_size_ms + 5)) else 0
+              enc_control.max_bits = wrap(enc_control.max_bits
+                  - wrap(enc_control.max_bits * 5) / wrap(enc_control.payload_size_ms + 5))
+                  else 0
             } else {
               // Direction: down (at double speed)
               ps_enc_c.s_lp.mode = -2
@@ -71,7 +72,9 @@ positional fn control_audio_bandwidth(ps_enc_c: &SilkStates.EncoderState, enc_co
               if ps_enc_c.s_lp.mode == 0 {
                 enc_control.switch_ready = 1
                 // Make room for redundancy
-                enc_control.max_bits = wrap(enc_control.max_bits - wrap(enc_control.max_bits * 5) / wrap(enc_control.payload_size_ms + 5)) else 0
+                enc_control.max_bits = wrap(enc_control.max_bits
+                    - wrap(enc_control.max_bits * 5) / wrap(enc_control.payload_size_ms + 5))
+                    else 0
               } else {
                 // Direction: up
                 ps_enc_c.s_lp.mode = 1
@@ -89,29 +92,34 @@ positional fn control_audio_bandwidth(ps_enc_c: &SilkStates.EncoderState, enc_co
   return fs_k_hz
 }
 
-const target_rate_nb_21: [u8] = [0, 15, 39, 52, 61, 68, 74, 79, 84, 88, 92, 95, 99, 102, 105, 108, 111, 114, 117,
-  119, 122, 124, 126, 129, 131, 133, 135, 137, 139, 142, 143, 145, 147, 149, 151, 153, 155, 157, 158, 160, 162, 163,
-  165, 167, 168, 170, 171, 173, 174, 176, 177, 179, 180, 182, 183, 185, 186, 187, 189, 190, 192, 193, 194, 196, 197,
-  199, 200, 201, 203, 204, 205, 207, 208, 209, 211, 212, 213, 215, 216, 217, 219, 220, 221, 223, 224, 225, 227, 228,
-  230, 231, 232, 234, 235, 236, 238, 239, 241, 242, 243, 245, 246, 248, 249, 250, 252, 253, 255]
+const target_rate_nb_21: [u8] = [
+  0, 15, 39, 52, 61, 68, 74, 79, 84, 88, 92, 95, 99, 102, 105, 108, 111, 114, 117, 119, 122, 124, 126, 129, 131, 133,
+  135, 137, 139, 142, 143, 145, 147, 149, 151, 153, 155, 157, 158, 160, 162, 163, 165, 167, 168, 170, 171, 173, 174,
+  176, 177, 179, 180, 182, 183, 185, 186, 187, 189, 190, 192, 193, 194, 196, 197, 199, 200, 201, 203, 204, 205, 207,
+  208, 209, 211, 212, 213, 215, 216, 217, 219, 220, 221, 223, 224, 225, 227, 228, 230, 231, 232, 234, 235, 236, 238,
+  239, 241, 242, 243, 245, 246, 248, 249, 250, 252, 253, 255
+]
 
-const target_rate_mb_21: [u8] = [0, 0, 28, 43, 52, 59, 65, 70, 74, 78, 81, 85, 87, 90, 93, 95, 98, 100, 102, 105,
-  107, 109, 111, 113, 115, 116, 118, 120, 122, 123, 125, 127, 128, 130, 131, 133, 134, 136, 137, 138, 140, 141, 143,
-  144, 145, 147, 148, 149, 151, 152, 153, 154, 156, 157, 158, 159, 160, 162, 163, 164, 165, 166, 167, 168, 169, 171,
-  172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 188, 189, 190, 191, 192, 193,
-  194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 214,
-  215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236,
-  236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255]
+const target_rate_mb_21: [u8] = [
+  0, 0, 28, 43, 52, 59, 65, 70, 74, 78, 81, 85, 87, 90, 93, 95, 98, 100, 102, 105, 107, 109, 111, 113, 115, 116, 118,
+  120, 122, 123, 125, 127, 128, 130, 131, 133, 134, 136, 137, 138, 140, 141, 143, 144, 145, 147, 148, 149, 151, 152,
+  153, 154, 156, 157, 158, 159, 160, 162, 163, 164, 165, 166, 167, 168, 169, 171, 172, 173, 174, 175, 176, 177, 178,
+  179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200,
+  201, 202, 203, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 214, 215, 216, 217, 218, 219, 220, 221,
+  222, 223, 224, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 236, 237, 238, 239, 240, 241, 242,
+  243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255
+]
 
-const target_rate_wb_21: [u8] = [0, 0, 0, 8, 29, 41, 49, 56, 62, 66, 70, 74, 77, 80, 83, 86, 88, 91, 93, 95, 97, 99,
-  101, 103, 105, 107, 108, 110, 112, 113, 115, 116, 118, 119, 121, 122, 123, 125, 126, 127, 129, 130, 131, 132, 134,
-  135, 136, 137, 138, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 156, 157, 158, 159,
-  159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 171, 172, 173, 174, 175, 176, 177, 177, 178, 179,
-  180, 181, 181, 182, 183, 184, 185, 185, 186, 187, 188, 189, 189, 190, 191, 192, 192, 193, 194, 195, 195, 196, 197,
-  198, 198, 199, 200, 200, 201, 202, 203, 203, 204, 205, 206, 206, 207, 208, 209, 209, 210, 211, 211, 212, 213, 214,
-  214, 215, 216, 216, 217, 218, 219, 219, 220, 221, 221, 222, 223, 224, 224, 225, 226, 226, 227, 228, 229, 229, 230,
-  231, 232, 232, 233, 234, 234, 235, 236, 237, 237, 238, 239, 240, 240, 241, 242, 243, 243, 244, 245, 246, 246, 247,
-  248, 249, 249, 250, 251, 252, 253, 255]
+const target_rate_wb_21: [u8] = [
+  0, 0, 0, 8, 29, 41, 49, 56, 62, 66, 70, 74, 77, 80, 83, 86, 88, 91, 93, 95, 97, 99, 101, 103, 105, 107, 108, 110, 112,
+  113, 115, 116, 118, 119, 121, 122, 123, 125, 126, 127, 129, 130, 131, 132, 134, 135, 136, 137, 138, 140, 141, 142,
+  143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 156, 157, 158, 159, 159, 160, 161, 162, 163, 164, 165,
+  166, 167, 168, 169, 170, 171, 171, 172, 173, 174, 175, 176, 177, 177, 178, 179, 180, 181, 181, 182, 183, 184, 185,
+  185, 186, 187, 188, 189, 189, 190, 191, 192, 192, 193, 194, 195, 195, 196, 197, 198, 198, 199, 200, 200, 201, 202,
+  203, 203, 204, 205, 206, 206, 207, 208, 209, 209, 210, 211, 211, 212, 213, 214, 214, 215, 216, 216, 217, 218, 219,
+  219, 220, 221, 221, 222, 223, 224, 224, 225, 226, 226, 227, 228, 229, 229, 230, 231, 232, 232, 233, 234, 234, 235,
+  236, 237, 237, 238, 239, 240, 240, 241, 242, 243, 243, 244, 245, 246, 246, 247, 248, 249, 249, 250, 251, 252, 253, 255
+]
 
 /// Control SNR of redidual quantizer
 export positional fn control_snr(ps_enc_c: &SilkStates.EncoderState, given_target_rate_bps: i32) -> i32 {
@@ -146,10 +154,31 @@ export positional fn control_snr(ps_enc_c: &SilkStates.EncoderState, given_targe
 
 /// Check encoder control struct
 export positional fn check_control_input(enc_control: &SilkStates.EncodeWish) -> i32 {
-  if (enc_control.api_sample_rate != 8000 and enc_control.api_sample_rate != 12000 and enc_control.api_sample_rate != 16000 and enc_control.api_sample_rate != 24000 and enc_control.api_sample_rate != 32000 and enc_control.api_sample_rate != 44100 and enc_control.api_sample_rate != 48000) or (enc_control.desired_internal_sample_rate != 8000 and enc_control.desired_internal_sample_rate != 12000 and enc_control.desired_internal_sample_rate != 16000) or (enc_control.max_internal_sample_rate != 8000 and enc_control.max_internal_sample_rate != 12000 and enc_control.max_internal_sample_rate != 16000) or (enc_control.min_internal_sample_rate != 8000 and enc_control.min_internal_sample_rate != 12000 and enc_control.min_internal_sample_rate != 16000) or enc_control.min_internal_sample_rate > enc_control.desired_internal_sample_rate or enc_control.max_internal_sample_rate < enc_control.desired_internal_sample_rate or enc_control.min_internal_sample_rate > enc_control.max_internal_sample_rate {
+  if (enc_control.api_sample_rate != 8000
+      and enc_control.api_sample_rate != 12000
+      and enc_control.api_sample_rate != 16000
+      and enc_control.api_sample_rate != 24000
+      and enc_control.api_sample_rate != 32000
+      and enc_control.api_sample_rate != 44100
+      and enc_control.api_sample_rate != 48000)
+      or (enc_control.desired_internal_sample_rate != 8000
+          and enc_control.desired_internal_sample_rate != 12000
+          and enc_control.desired_internal_sample_rate != 16000)
+      or (enc_control.max_internal_sample_rate != 8000
+          and enc_control.max_internal_sample_rate != 12000
+          and enc_control.max_internal_sample_rate != 16000)
+      or (enc_control.min_internal_sample_rate != 8000
+          and enc_control.min_internal_sample_rate != 12000
+          and enc_control.min_internal_sample_rate != 16000)
+      or enc_control.min_internal_sample_rate > enc_control.desired_internal_sample_rate
+      or enc_control.max_internal_sample_rate < enc_control.desired_internal_sample_rate
+      or enc_control.min_internal_sample_rate > enc_control.max_internal_sample_rate {
     return -102
   }
-  if enc_control.payload_size_ms != 10 and enc_control.payload_size_ms != 20 and enc_control.payload_size_ms != 40 and enc_control.payload_size_ms != 60 {
+  if enc_control.payload_size_ms != 10
+      and enc_control.payload_size_ms != 20
+      and enc_control.payload_size_ms != 40
+      and enc_control.payload_size_ms != 60 {
     return -103
   }
   if enc_control.packet_loss_percentage < 0 or enc_control.packet_loss_percentage > 100 {
@@ -180,7 +209,13 @@ export positional fn check_control_input(enc_control: &SilkStates.EncodeWish) ->
 }
 
 /// Control encoder
-export positional fn control_encoder(ps_enc: &SilkStates.EncoderChannel, enc_control: &SilkStates.EncodeWish, allow_bw_switch: i32, channel_nb: i32, force_fs_k_hz: i32) -> i32 {
+export positional fn control_encoder(
+  ps_enc: &SilkStates.EncoderChannel,
+  enc_control: &SilkStates.EncodeWish,
+  allow_bw_switch: i32,
+  channel_nb: i32,
+  force_fs_k_hz: i32,
+) -> i32 {
   var ret: i32 = 0
   ps_enc.s_cmn.use_dtx = enc_control.use_dtx
   ps_enc.s_cmn.use_cbr = enc_control.use_cbr
@@ -226,7 +261,13 @@ positional fn setup_resamplers(ps_enc: &SilkStates.EncoderChannel, fs_k_hz: i32)
   if ps_enc.s_cmn.fs_k_hz != fs_k_hz or ps_enc.s_cmn.prev_api_fs_hz != ps_enc.s_cmn.api_fs_hz {
     if ps_enc.s_cmn.fs_k_hz == 0 {
       // Initialize the resampler for enc_API.c preparing resampling from API_fs_Hz to fs_kHz
-      ret = wrap(ret + SilkResampler.resampler_init(&ps_enc.s_cmn.resampler_state, ps_enc.s_cmn.api_fs_hz, wrap(fs_k_hz * 1000), 1))
+      ret = wrap(ret
+          + SilkResampler.resampler_init(
+            &ps_enc.s_cmn.resampler_state,
+            ps_enc.s_cmn.api_fs_hz,
+            wrap(fs_k_hz * 1000),
+            1,
+          ))
     } else {
       let x_buf_fix_at: i32 = 0
       let buf_length_ms: i32 = wrap((wrap(ps_enc.s_cmn.nb_subfr * 5) << 1) + OpusSizes.la_shape_ms)
@@ -234,7 +275,13 @@ positional fn setup_resamplers(ps_enc: &SilkStates.EncoderChannel, fs_k_hz: i32)
       // Initialize resampler for temporary resampling of x_buf data to API_fs_Hz
       let temp_state_ = stack([SilkStates.Resampler; 1])
       let temp_resampler_state = &temp_state_[0]
-      ret = wrap(ret + SilkResampler.resampler_init(&temp_resampler_state, OpusMaths.smulbb(ps_enc.s_cmn.fs_k_hz, 1000), ps_enc.s_cmn.api_fs_hz, 0))
+      ret = wrap(ret
+          + SilkResampler.resampler_init(
+            &temp_resampler_state,
+            OpusMaths.smulbb(ps_enc.s_cmn.fs_k_hz, 1000),
+            ps_enc.s_cmn.api_fs_hz,
+            0,
+          ))
       // Calculate number of samples to temporarily upsample
       let api_buf_samples: i32 = wrap(buf_length_ms * (ps_enc.s_cmn.api_fs_hz / 1000))
       // Temporary resampling of x_buf data to API_fs_Hz
@@ -242,10 +289,17 @@ positional fn setup_resamplers(ps_enc: &SilkStates.EncoderChannel, fs_k_hz: i32)
       let x_buf_1 = ps_enc.x_buf[x_buf_fix_at..]
       ret = wrap(ret + SilkResampler.resampler(&temp_resampler_state, &x_buf_api_fs_hz, x_buf_1, old_buf_samples))
       // Initialize the resampler for enc_API.c preparing resampling from API_fs_Hz to fs_kHz
-      ret = wrap(ret + SilkResampler.resampler_init(&ps_enc.s_cmn.resampler_state, ps_enc.s_cmn.api_fs_hz, OpusMaths.smulbb(fs_k_hz, 1000), 1))
+      ret = wrap(ret
+          + SilkResampler.resampler_init(
+            &ps_enc.s_cmn.resampler_state,
+            ps_enc.s_cmn.api_fs_hz,
+            OpusMaths.smulbb(fs_k_hz, 1000),
+            1,
+          ))
       // Correct resampler state by resampling buffered data from API_fs_Hz to fs_kHz
       let x_buf_2 = &ps_enc.x_buf[x_buf_fix_at..]
-      ret = wrap(ret + SilkResampler.resampler(&ps_enc.s_cmn.resampler_state, &x_buf_2, x_buf_api_fs_hz, api_buf_samples))
+      ret = wrap(ret
+          + SilkResampler.resampler(&ps_enc.s_cmn.resampler_state, &x_buf_2, x_buf_api_fs_hz, api_buf_samples))
     }
   }
   ps_enc.s_cmn.prev_api_fs_hz = ps_enc.s_cmn.api_fs_hz
@@ -469,7 +523,14 @@ export positional fn init_encoder(ps_enc: &SilkStates.EncoderChannel) -> i32 {
 }
 
 // Find least-squares prediction gain for one signal based on another and quantize it
-positional fn stereo_find_predictor(ratio_q14: &[i32], x: [i16], y: [i16], mid_res_amp_q0: &[i32], length_: i32, given_smooth_coef_q16: i32) -> i32 {
+positional fn stereo_find_predictor(
+  ratio_q14: &[i32],
+  x: [i16],
+  y: [i16],
+  mid_res_amp_q0: &[i32],
+  length_: i32,
+  given_smooth_coef_q16: i32,
+) -> i32 {
   var smooth_coef_q16 = given_smooth_coef_q16
   let scale1 = stack([i32; 1])
   let nrgx = stack([i32; 1])
@@ -492,11 +553,19 @@ positional fn stereo_find_predictor(ratio_q14: &[i32], x: [i16], y: [i16], mid_r
   smooth_coef_q16 = max(smooth_coef_q16, wrap(abs(pred2_q10)))
   // Smoothed mid and residual norms
   scale = scale >> 1
-  mid_res_amp_q0[0] = OpusMaths.smlawb(mid_res_amp_q0[0], wrap((OpusMaths.sqrt_approx(nrgx[0]) << (scale & 31)) - mid_res_amp_q0[0]), smooth_coef_q16) else { return 0 }
+  mid_res_amp_q0[0] = OpusMaths.smlawb(
+    mid_res_amp_q0[0],
+    wrap((OpusMaths.sqrt_approx(nrgx[0]) << (scale & 31)) - mid_res_amp_q0[0]),
+    smooth_coef_q16,
+  ) else { return 0 }
   // Residual energy = nrgy - 2 * pred * corr + pred^2 * nrgx
   nrgy[0] = wrap(nrgy[0] - (OpusMaths.smulwb(corr, pred_q13) << 4))
   nrgy[0] = wrap(nrgy[0] + (OpusMaths.smulwb(nrgx[0], pred2_q10) << 6))
-  mid_res_amp_q0[1] = OpusMaths.smlawb(mid_res_amp_q0[1], wrap((OpusMaths.sqrt_approx(nrgy[0]) << (scale & 31)) - mid_res_amp_q0[1]), smooth_coef_q16) else { return 0 }
+  mid_res_amp_q0[1] = OpusMaths.smlawb(
+    mid_res_amp_q0[1],
+    wrap((OpusMaths.sqrt_approx(nrgy[0]) << (scale & 31)) - mid_res_amp_q0[1]),
+    smooth_coef_q16,
+  ) else { return 0 }
   // Ratio of smoothed residual and mid norms
   ratio_q14[0] = OpusMaths.div32_var_q(mid_res_amp_q0[1], max(mid_res_amp_q0[0], 1), 14) else { return 0 }
   ratio_q14[0] = OpusMaths.limit(ratio_q14[0], 0, 32767) else { return 0 }
@@ -504,7 +573,19 @@ positional fn stereo_find_predictor(ratio_q14: &[i32], x: [i16], y: [i16], mid_r
 }
 
 /// Convert Left/Right stereo signal to adaptive Mid/Side representation
-export positional fn stereo_lr_to_ms(state_: &SilkStates.StereoEncoder, x1: &[i16], x2: &[i16], ix: &[[i8; 3]], mid_only_flag: &[i8], mid_side_rates_bps: &[i32], given_total_rate_bps: i32, prev_speech_act_q8: i32, to_mono: i32, fs_k_hz: i32, frame_length: i32) {
+export positional fn stereo_lr_to_ms(
+  state_: &SilkStates.StereoEncoder,
+  x1: &[i16],
+  x2: &[i16],
+  ix: &[[i8; 3]],
+  mid_only_flag: &[i8],
+  mid_side_rates_bps: &[i32],
+  given_total_rate_bps: i32,
+  prev_speech_act_q8: i32,
+  to_mono: i32,
+  fs_k_hz: i32,
+  frame_length: i32,
+) {
   var total_rate_bps = given_total_rate_bps
   let pred_q13 = stack([i32; 2])
   let mid_at: i32 = -2
@@ -529,7 +610,11 @@ export positional fn stereo_lr_to_ms(state_: &SilkStates.StereoEncoder, x1: &[i1
   let lp_mid = stack([i16; 320])
   let hp_mid = stack([i16; 320])
   for n in 0..frame_length {
-    sum_ = OpusMaths.rshift_round(wrap(x1[mid_at + n] + i32(x1[mid_at + (n + 2)]) + (i32(x1[mid_at + (n + 1)]) << 1)), 2) else 0
+    sum_ = OpusMaths.rshift_round(
+      wrap(x1[mid_at + n] + i32(x1[mid_at + (n + 2)]) + (i32(x1[mid_at + (n + 1)]) << 1)),
+      2,
+    )
+        else 0
     lp_mid[n] = wrap(sum_) else { return }
     hp_mid[n] = wrap(x1[mid_at + (n + 1)] - sum_) else { return }
   }
@@ -571,14 +656,22 @@ export positional fn stereo_lr_to_ms(state_: &SilkStates.StereoEncoder, x1: &[i1
     mid_side_rates_bps[0] = min_mid_rate_bps
     mid_side_rates_bps[1] = wrap(total_rate_bps - mid_side_rates_bps[0])
     // width = 4 * ( 2 * side_rate - min_rate ) / ( ( 1 + 3 * frac ) * min_rate )
-    width_q14 = OpusMaths.div32_var_q(wrap((mid_side_rates_bps[1] << 1) - min_mid_rate_bps), OpusMaths.smulwb(wrap(65536 + frac_3_q16), min_mid_rate_bps), 16)        // 65536 is 1 in Q16
+    width_q14 = OpusMaths.div32_var_q(
+      wrap((mid_side_rates_bps[1] << 1) - min_mid_rate_bps),
+      OpusMaths.smulwb(wrap(65536 + frac_3_q16), min_mid_rate_bps),
+      16,
+    )        // 65536 is 1 in Q16
     width_q14 = OpusMaths.limit(width_q14, 0, 16384)        // 16384 is 1 in Q14
   } else {
     mid_side_rates_bps[1] = wrap(total_rate_bps - mid_side_rates_bps[0])
     width_q14 = 16384        // 16384 is 1 in Q14
   }
   // Smoother
-  state_.smth_width_q14 = wrap(OpusMaths.smlawb(state_.smth_width_q14, wrap(width_q14 - state_.smth_width_q14), smooth_coef_q16))
+  state_.smth_width_q14 = wrap(OpusMaths.smlawb(
+    state_.smth_width_q14,
+    wrap(width_q14 - state_.smth_width_q14),
+    smooth_coef_q16,
+  ))
   // At very low bitrates or for inputs that are nearly amplitude panned, switch to panned-mono coding
   mid_only_flag[0] = 0 else { return }
   if to_mono != 0 {
@@ -589,7 +682,8 @@ export positional fn stereo_lr_to_ms(state_: &SilkStates.StereoEncoder, x1: &[i1
     SilkCoding.stereo_quant_pred(&pred_q13, &ix)
   } else {
     // 819 is 0.05 in Q14
-    if state_.width_prev_q14 == 0 and (8 * total_rate_bps < 13 * min_mid_rate_bps or OpusMaths.smulwb(frac_q16, state_.smth_width_q14) < 819) {
+    if state_.width_prev_q14 == 0
+        and (8 * total_rate_bps < 13 * min_mid_rate_bps or OpusMaths.smulwb(frac_q16, state_.smth_width_q14) < 819) {
       // Code as panned-mono; previous frame already had zero width
       // Scale down and quantize predictors
       pred_q13[0] = OpusMaths.smulbb(state_.smth_width_q14, pred_q13[0]) >> 14
@@ -604,7 +698,8 @@ export positional fn stereo_lr_to_ms(state_: &SilkStates.StereoEncoder, x1: &[i1
       mid_only_flag[0] = 1 else { return }
     } else {
       // 328 is 0.02 in Q14
-      if state_.width_prev_q14 != 0 and (8 * total_rate_bps < 11 * min_mid_rate_bps or OpusMaths.smulwb(frac_q16, state_.smth_width_q14) < 328) {
+      if state_.width_prev_q14 != 0
+          and (8 * total_rate_bps < 11 * min_mid_rate_bps or OpusMaths.smulwb(frac_q16, state_.smth_width_q14) < 328) {
         // Transition to zero-width stereo
         // Scale down and quantize predictors
         pred_q13[0] = OpusMaths.smulbb(state_.smth_width_q14, pred_q13[0]) >> 14
@@ -653,8 +748,14 @@ export positional fn stereo_lr_to_ms(state_: &SilkStates.StereoEncoder, x1: &[i1
   var pred1_q13: i32 = wrap(-i32(state_.pred_prev_q13[1]))
   var w_q24: i32 = wrap(i32(state_.width_prev_q14) << 10)
   let denom_q16: i32 = i32(65536) / wrap(OpusSizes.stereo_interp_len_ms * fs_k_hz) else 0
-  let delta0_q13: i32 = wrap(-OpusMaths.rshift_round(OpusMaths.smulbb(wrap(pred_q13[0] - state_.pred_prev_q13[0]), denom_q16), 16))
-  let delta1_q13: i32 = wrap(-OpusMaths.rshift_round(OpusMaths.smulbb(wrap(pred_q13[1] - state_.pred_prev_q13[1]), denom_q16), 16))
+  let delta0_q13: i32 = wrap(-OpusMaths.rshift_round(
+    OpusMaths.smulbb(wrap(pred_q13[0] - state_.pred_prev_q13[0]), denom_q16),
+    16,
+  ))
+  let delta1_q13: i32 = wrap(-OpusMaths.rshift_round(
+    OpusMaths.smulbb(wrap(pred_q13[1] - state_.pred_prev_q13[1]), denom_q16),
+    16,
+  ))
   let deltaw_q24: i32 = wrap(OpusMaths.smulwb(wrap(width_q14 - state_.width_prev_q14), denom_q16) << 10)
   for n in 0..wrap(OpusSizes.stereo_interp_len_ms * fs_k_hz) {
     pred0_q13 = wrap(pred0_q13 + delta0_q13)

@@ -1,0 +1,1114 @@
+/// See the reference.
+module CeltDecoder
+
+/// See `OpusCustomDecoder` of the reference.
+export struct State {
+  overlap: i32 = 0
+  channels: i32 = 0
+  stream_channels: i32 = 0
+  downsample: i32 = 0
+  start: i32 = 0
+  end: i32 = 0
+  signalling: i32 = 0
+  disable_inv: i32 = 0
+  complexity: i32 = 0
+  rng: u32 = 0
+  error: i32 = 0
+  last_pitch_index: i32 = 0
+  loss_duration: i32 = 0
+  skip_plc: i32 = 0
+  postfilter_period: i32 = 0
+  postfilter_period_old: i32 = 0
+  postfilter_gain: i16 = 0
+  postfilter_gain_old: i16 = 0
+  postfilter_tapset: i32 = 0
+  postfilter_tapset_old: i32 = 0
+  prefilter_and_fold: i32 = 0
+  preemph_mem_d: [i32; 2]
+  decode_mem: [[i32; 2168]; 2]
+  lpc: [i16; 48]
+  old_band_e: [i16; 42]
+  old_log_e: [i16; 42]
+  old_log_e2: [i16; 42]
+  background_log_e: [i16; 42]
+}
+
+// Special case for stereo with no downsampling and no accumulation. This is
+// quite common and we can make it faster by processing both channels in the
+// same loop, reducing overhead due to the dependency loop in the IIR filter.
+positional fn deemphasis_stereo_simple(mem_: &[[i32; 2168]], at: i32, pcm: &[i16], n: i32, coef0: i16, mem: &[i32]) {
+  let x0: &[i32] = &mem_[0][at..] else { return }
+  let x1: &[i32] = &mem_[1][at..] else { return }
+  var m0: i32 = mem[0] else 0
+  var m1: i32 = mem[1] else 0
+  for j in 0..n {
+    // Add VERY_SMALL to x() first to reduce dependency chain.
+    let tmp0: i32 = wrap(x0[j] + 0 + m0) else 0
+    let tmp1: i32 = wrap(x1[j] + 0 + m1) else 0
+    m0 = OpusMaths.mult16_32_q15(coef0, tmp0)
+    m1 = OpusMaths.mult16_32_q15(coef0, tmp1)
+    pcm[2 * j] = OpusMaths.sig2word16(tmp0) else { return }
+    pcm[2 * j + 1] = OpusMaths.sig2word16(tmp1) else { return }
+  }
+  mem[0] = m0 else { return }
+  mem[1] = m1 else { return }
+}
+
+positional fn deemphasis(
+  mem_: &[[i32; 2168]],
+  at: i32,
+  pcm: &[i16],
+  n: i32,
+  c: i32,
+  downsample: i32,
+  coef: [i16],
+  mem: &[i32],
+  accum: i32,
+) {
+  var apply_downsampling: i32 = 0
+  // Short version for common case.
+  if downsample == 1 and c == 2 and accum == 0 {
+    deemphasis_stereo_simple(&mem_, at, &pcm, n, coef[0], &mem) else { return }
+    return
+  }
+  let scratch = stack([i32; 960])
+  let coef0: i16 = coef[0] else 0
+  let nd: i32 = n / downsample else 0
+  var c_2: i32 = 0
+  while true bound 65536 else { return } {
+    var m: i32 = mem[c_2] else 0
+    let x: &[i32] = &mem_[c_2][at..] else { return }
+    let y_at: i32 = c_2
+    var tmp: i32
+    if downsample > 1 {
+      // Shortcut for the standard (non-custom modes) case
+      for j in 0..n {
+        tmp = wrap(x[j] + 0 + m) else 0
+        m = OpusMaths.mult16_32_q15(coef0, tmp)
+        scratch[j] = tmp else { return }
+      }
+      apply_downsampling = 1
+    } else {
+      // Shortcut for the standard (non-custom modes) case
+      if accum != 0 {
+        for j in 0..n {
+          tmp = wrap(x[j] + m + 0) else 0
+          m = OpusMaths.mult16_32_q15(coef0, tmp)
+          pcm[y_at + j * c] = OpusMaths.sat16(wrap(i32(pcm[y_at + j * c]) + OpusMaths.sig2word16(tmp))) else { return }
+        }
+      } else {
+        for j in 0..n {
+          tmp = wrap(x[j] + 0 + m) else 0
+          m = OpusMaths.mult16_32_q15(coef0, tmp)
+          pcm[y_at + j * c] = OpusMaths.sig2word16(tmp) else { return }
+        }
+      }
+    }
+    mem[c_2] = m else { return }
+    if apply_downsampling != 0 {
+      // Perform down-sampling
+      if accum != 0 {
+        for j in 0..nd {
+          pcm[y_at + j * c] = OpusMaths.sat16(wrap(i32(pcm[y_at + j * c])
+              + OpusMaths.sig2word16(scratch[j * downsample]))) else { return }
+        }
+      } else {
+        for j in 0..nd {
+          pcm[y_at + j * c] = OpusMaths.sig2word16(scratch[j * downsample]) else { return }
+        }
+      }
+    }
+    wrap(c_2 += 1)
+    if c_2 >= c { break }
+  }
+}
+
+positional fn synthesis(
+  x: &[i16],
+  mem_: &[[i32; 2168]],
+  at: i32,
+  old_band_e: &[i16],
+  start: i32,
+  eff_end: i32,
+  c: i32,
+  cc: i32,
+  is_transient: i32,
+  lm: i32,
+  downsample: i32,
+  silence: i32,
+) {
+  var overlap: i32
+  overlap = 120
+  var nb_ebands: i32
+  nb_ebands = 21
+  let n: i32 = wrap(i32(120) << (lm & 31))
+  // Interleaved signal MDCTs
+  let freq = stack([i32; 960])
+  let m: i32 = wrap(i32(1) << (lm & 31))
+  var b__2: i32
+  var nb: i32
+  var shift: i32
+  if is_transient != 0 {
+    b__2 = m
+    nb = 120
+    shift = 3
+  } else {
+    b__2 = 1
+    nb = wrap(i32(120) << (lm & 31))
+    shift = wrap(3 - lm)
+  }
+  var c_2: i32
+  var freq2: &[i32]
+  if cc == 2 and c == 1 {
+    // Copying a mono streams to two channels
+    OpusBands.denormalise_bands(x, &freq, old_band_e, start, eff_end, m, downsample, silence)
+    // Store a temporary copy in the output buffer because the IMDCT destroys its input.
+    freq2 = &mem_[1][at + overlap / 2..] else { return }
+    OpusMaths.copy(&freq2, freq, n)
+    for b_ in 0..b__2 {
+      let freq2_1 = freq2[b_..] else { return }
+      let mem__2 = &mem_[0][at + nb * b_..] else { return }
+      OpusTransforms.mdct_backward(freq2_1, &mem__2, shift, b__2)
+    }
+    for b_ in 0..b__2 {
+      let freq_3 = freq[b_..] else { return }
+      let mem__4 = &mem_[1][at + nb * b_..] else { return }
+      OpusTransforms.mdct_backward(freq_3, &mem__4, shift, b__2)
+    }
+  } else {
+    if cc == 1 and c == 2 {
+      // Downmixing a stereo stream to mono
+      freq2 = &mem_[0][at + overlap / 2..] else { return }
+      OpusBands.denormalise_bands(x, &freq, old_band_e, start, eff_end, m, downsample, silence)
+      // Use the output buffer as temp array before downmixing.
+      let x_5 = x[n..] else { return }
+      let old_band_e_6 = old_band_e[nb_ebands..] else { return }
+      OpusBands.denormalise_bands(x_5, &freq2, old_band_e_6, start, eff_end, m, downsample, silence)
+      for i in 0..n {
+        freq[i] = wrap((freq[i] >> 1) + (freq2[i] >> 1)) else { return }
+      }
+      for b_ in 0..b__2 {
+        let freq_7 = freq[b_..] else { return }
+        let mem__8 = &mem_[0][at + nb * b_..] else { return }
+        OpusTransforms.mdct_backward(freq_7, &mem__8, shift, b__2)
+      }
+    } else {
+      // Normal case (mono or stereo)
+      c_2 = 0
+      while true bound 65536 else { return } {
+        let x_9 = x[c_2 * n..] else { return }
+        let old_band_e_10 = old_band_e[c_2 * nb_ebands..] else { return }
+        OpusBands.denormalise_bands(x_9, &freq, old_band_e_10, start, eff_end, m, downsample, silence)
+        for b_ in 0..b__2 {
+          let freq_11 = freq[b_..] else { return }
+          let mem__12 = &mem_[c_2][at + nb * b_..] else { return }
+          OpusTransforms.mdct_backward(freq_11, &mem__12, shift, b__2)
+        }
+        wrap(c_2 += 1)
+        if c_2 >= cc { break }
+      }
+    }
+  }
+  // Saturate IMDCT output so that we can't overflow in the pitch postfilter
+  // or in the
+  c_2 = 0
+  while true bound 65536 else { return } {
+    for i in 0..n {
+      mem_[c_2][at + i] = OpusMaths.saturate(mem_[c_2][at + i], OpusSizes.sig_sat) else { return }
+    }
+    wrap(c_2 += 1)
+    if c_2 >= cc { break }
+  }
+}
+
+positional fn tf_decode(start: i32, end: i32, is_transient: i32, tf_res: &[i32], lm: i32, dec: &OpusCoder.Coder) {
+  var budget_: u32 = wrap(dec.storage * 8)
+  var tell: u32 = wrap(OpusCoder.ec_tell(&dec))
+  var logp: i32 = if is_transient != 0 then 2 else 4
+  let tf_select_rsv: i32 = if lm > 0 and tell + wrap(u32(logp)) + 1 <= budget_ then 1 else 0
+  budget_ = wrap(budget_ - wrap(u32(tf_select_rsv)))
+  var curr: i32
+  var tf_changed: i32
+  curr = 0
+  tf_changed = curr
+  for i in start..end {
+    if tell + wrap(u32(logp)) <= budget_ {
+      curr = curr ^ OpusCoder.ec_dec_bit_logp(&dec, wrap(logp))
+      tell = wrap(OpusCoder.ec_tell(&dec))
+      tf_changed = tf_changed | curr
+    }
+    tf_res[i] = curr else { return }
+    logp = if is_transient != 0 then 4 else 5
+  }
+  var tf_select: i32 = 0
+  if tf_select_rsv != 0
+      and ((OpusCombs.tf_select_table[lm][4 * is_transient + 0 + tf_changed] != OpusCombs.tf_select_table[lm][4
+              * is_transient
+              + 2
+              + tf_changed])
+          else false) {
+    tf_select = OpusCoder.ec_dec_bit_logp(&dec, 1)
+  }
+  for i in start..end {
+    tf_res[i] = OpusCombs.tf_select_table[lm][4 * is_transient + 2 * tf_select + tf_res[i]] else { return }
+  }
+}
+
+positional fn plc_pitch_search(mem_: &[[i32; 2168]], c: i32) -> i32 {
+  let lp_pitch_buf = stack([i16; 1024])
+  let mem__1 = mem_[0][..] else { return 0 }
+  let mem__2 = mem_[1][..] else { return 0 }
+  OpusPitches.pitch_downsample(mem__1, mem__2, &lp_pitch_buf, OpusSizes.decode_buffer_size, c)
+  let pitch_index = stack([i32; 1])
+  let lp_pitch_buf_3 = lp_pitch_buf[360..]
+  OpusPitches.pitch_search(lp_pitch_buf_3, &lp_pitch_buf, 1328, 620, &pitch_index)
+  pitch_index[0] = wrap(OpusSizes.plc_pitch_lag_max - pitch_index[0])
+  return pitch_index[0]
+}
+
+positional fn prefilter_and_fold(st: &State, n: i32) {
+  var overlap: i32
+  overlap = st.overlap
+  let cc: i32 = st.channels
+  let etmp = stack([i32; 120])
+  var c: i32 = 0
+  while true bound 65536 else { return } {
+    wrap(c += 1)
+    if c >= cc { break }
+  }
+  c = 0
+  while true bound 65536 else { return } {
+    // Apply the pre-filter to the MDCT overlap for the next frame because
+    // the post-filter will be re-applied in the decoder after the MDCT
+    // overlap.
+    let row_1 = &st.decode_mem[c][..] else { return }
+    OpusCombs.comb_filter(
+      &etmp,
+      0,
+      &row_1,
+      wrap(OpusSizes.decode_buffer_size - n),
+      st.postfilter_period_old,
+      st.postfilter_period,
+      overlap,
+      wrap(-i32(st.postfilter_gain_old)),
+      wrap(-i32(st.postfilter_gain)),
+      st.postfilter_tapset_old,
+      st.postfilter_tapset,
+      [],
+      0,
+    )
+    // Simulate TDAC on the concealed audio so that it blends with the
+    // MDCT of the next frame.
+    for i in 0..overlap / 2 {
+      st.decode_mem[c][OpusSizes.decode_buffer_size - n + i] = wrap(OpusMaths.mult16_32_q15(
+        OpusModes.window[i],
+        etmp[overlap - 1 - i],
+      )
+          + OpusMaths.mult16_32_q15(OpusModes.window[overlap - i - 1], etmp[i])) else { return }
+    }
+    wrap(c += 1)
+    if c >= cc { break }
+  }
+}
+
+positional fn decode_lost(st: &State, n: i32, lm: i32) {
+  let c_2: i32 = st.channels
+  var nb_ebands: i32
+  nb_ebands = 21
+  var overlap: i32
+  overlap = 120
+  var e_bands_at: i32
+  e_bands_at = 0
+  var c: i32 = 0
+  while true bound 65536 else { return } {
+    wrap(c += 1)
+    if c >= c_2 { break }
+  }
+  var lpc_at: i32
+  lpc_at = 0
+  var old_band_e_at: i32
+  old_band_e_at = 0
+  var old_log_e_at: i32
+  old_log_e_at = 0
+  var old_log_e2_at: i32
+  old_log_e2_at = 0
+  var background_log_e_at: i32
+  background_log_e_at = 0
+  var loss_duration: i32
+  loss_duration = st.loss_duration
+  var start: i32
+  start = st.start
+  let noise_based: i32 = if loss_duration >= 40 or start != 0 or st.skip_plc != 0 then 1 else 0
+  var i: i32
+  var decay: i16
+  var j: i32
+  if noise_based != 0 {
+    var end: i32
+    // Noise-based PLC/CNG
+    end = st.end
+    let eff_end: i32 = max(start, min(end, 21))
+    // Interleaved normalised MDCTs
+    let x = stack([i16; 1920])
+    c = 0
+    while true bound 65536 else { return } {
+      let row_1 = &st.decode_mem[c][..] else { return }
+      OpusMaths.move_within(&row_1, 0, n, wrap(OpusSizes.decode_buffer_size - n + overlap))
+      wrap(c += 1)
+      if c >= c_2 { break }
+    }
+    if st.prefilter_and_fold != 0 {
+      prefilter_and_fold(&st, n)
+    }
+    // Energy decay
+    decay = if loss_duration == 0 then 1536 else 512        // 1536 is 1.5 in Q10, 512 is 0.5 in Q10
+    c = 0
+    while true bound 65536 else { return } {
+      i = start
+      while i < end bound 65536 else { return } {
+        st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = wrap(max(
+          i32(st.background_log_e[background_log_e_at + (c * nb_ebands + i)]),
+          wrap(i32(st.old_band_e[old_band_e_at + (c * nb_ebands + i)]) - decay),
+        )) else { return }
+        wrap(i += 1)
+      }
+      wrap(c += 1)
+      if c >= c_2 { break }
+    }
+    var seed: u32 = st.rng
+    c = 0
+    while c < c_2 bound 65536 else { return } {
+      i = start
+      while i < eff_end bound 65536 else { return } {
+        let boffs: i32 = wrap(n * c + (i32(OpusModes.e_bands[e_bands_at + i]) << (lm & 31))) else 0
+        let blen: i32 = wrap(wrap(i32(OpusModes.e_bands[e_bands_at + (i + 1)]) - OpusModes.e_bands[e_bands_at + i])
+            << (lm & 31))
+            else 0
+        j = 0
+        while j < blen bound 65536 else { return } {
+          seed = OpusBands.lcg_rand(seed)
+          x[boffs + j] = wrap(wrap(i32(seed)) >> 20) else { return }
+          wrap(j += 1)
+        }
+        let x_2 = &x[boffs..] else { return }
+        OpusPulses.renormalise_vector(&x_2, blen, 32767)
+        wrap(i += 1)
+      }
+      wrap(c += 1)
+    }
+    st.rng = seed
+    let old_band_e_3 = &st.old_band_e[old_band_e_at..]
+    synthesis(
+      &x,
+      &st.decode_mem,
+      wrap(OpusSizes.decode_buffer_size - n),
+      &old_band_e_3,
+      start,
+      eff_end,
+      c_2,
+      c_2,
+      0,
+      lm,
+      st.downsample,
+      0,
+    )
+    st.prefilter_and_fold = 0
+    // Skip regular PLC until we get two consecutive packets.
+    st.skip_plc = 1
+  } else {
+    // Pitch-based PLC
+    var fade: i16 = 32767
+    var pitch_index: i32
+    if loss_duration == 0 {
+      pitch_index = plc_pitch_search(&st.decode_mem, c_2)
+      st.last_pitch_index = pitch_index
+    } else {
+      pitch_index = st.last_pitch_index
+      fade = 26214        // 26214 is 0.8 in Q15
+    }
+    // We want the excitation for 2 pitch periods in order to look for a
+    // decaying signal, but we can't get more than MAX_PERIOD.
+    let exc_length: i32 = min(wrap(2 * pitch_index), OpusSizes.max_period)
+    let exc_2 = stack([i16; 1048])
+    let fir_tmp = stack([i16; 1024])
+    let exc_at: i32 = OpusSizes.celt_lpc_order
+    var window_at: i32
+    window_at = 0
+    c = 0
+    while true bound 65536 else { return } {
+      var s1: i32 = 0
+      let buf: &[i32] = &st.decode_mem[c] else { return }
+      i = 0
+      while i < 1048 bound 65536 else { return } {
+        exc_2[exc_at + (i - OpusSizes.celt_lpc_order)] = OpusMaths.sround16(buf[1000 + i], 12) else { return }
+        wrap(i += 1)
+      }
+      var tmp: i16
+      if loss_duration == 0 {
+        let ac = stack([i32; 25])
+        // Compute LPC coefficients for the last MAX_PERIOD samples before
+        // the first loss so we can work in the excitation-filter domain.
+        let exc_2_4 = exc_2[exc_at..]
+        let window_5 = OpusModes.window[window_at..]
+        let _ = OpusPitches.celt_autocorr(
+          exc_2_4,
+          &ac,
+          window_5,
+          overlap,
+          OpusSizes.celt_lpc_order,
+          OpusSizes.max_period,
+        )
+        // Add a noise floor of -40 dB.
+        ac[0] = wrap(ac[0] + (ac[0] >> 13))
+        // Use lag windowing to stabilize the Levinson-Durbin recursion.
+        i = 1
+        while i <= OpusSizes.celt_lpc_order bound 65536 else { return } {
+          // ac(i) *= exp(-.5*(2*M_PI*.002*i)*(2*M_PI*.002*i));
+          ac[i] = wrap(ac[i] - OpusMaths.mult16_32_q15(wrap(2 * i * i), ac[i]))
+          wrap(i += 1)
+        }
+        let lpc_6 = &st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
+        OpusPitches.celt_lpc(&lpc_6, ac, OpusSizes.celt_lpc_order)
+        // For fixed-point, apply bandwidth expansion until we can guarantee that
+        // no overflow can happen in the IIR filter. This means:
+        // 32768*sum(abs(filter)) < 2^31
+        while true bound 65536 else { return } {
+          tmp = 32767
+          var sum_: i32 = 4096        // 4096 is 1 in Q12
+          i = 0
+          while i < OpusSizes.celt_lpc_order bound 65536 else { return } {
+            sum_ = wrap(sum_ + abs(i32(st.lpc[lpc_at + (c * OpusSizes.celt_lpc_order + i)])))
+            wrap(i += 1)
+          }
+          if sum_ < 65535 {
+            break
+          }
+          i = 0
+          while i < OpusSizes.celt_lpc_order bound 65536 else { return } {
+            tmp = wrap(OpusMaths.mult16_16_q15(32440, tmp))        // 32440 is 0.99 in Q15
+            st.lpc[lpc_at + (c * OpusSizes.celt_lpc_order + i)] = wrap(OpusMaths.mult16_16_q15(
+              st.lpc[lpc_at + (c * OpusSizes.celt_lpc_order + i)],
+              tmp,
+            )) else { return }
+            wrap(i += 1)
+          }
+        }
+      }
+      // Initialize the LPC history with the samples just before the start
+      // of the region for which we're computing the excitation.
+      // Compute the excitation for exc_length samples before the loss. We need the copy
+      // because celt_fir() cannot filter in-place.
+      let exc_2_7 = exc_2[exc_at + OpusSizes.max_period - exc_length..] else { return }
+      let lpc_8 = st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
+      OpusPitches.fir(exc_2_7, lpc_8, &fir_tmp, exc_length, OpusSizes.celt_lpc_order)
+      let to_9 = &exc_2[exc_at + OpusSizes.max_period - exc_length..] else { return }
+      OpusMaths.copy(&to_9, fir_tmp, exc_length)
+      // Check if the waveform is decaying, and if so how fast.
+      // We do this to avoid adding energy when concealing in a segment
+      // with decaying energy.
+      var e1: i32 = 1
+      var e2: i32 = 1
+      let exc_2_10 = exc_2[exc_at + (OpusSizes.max_period - exc_length)..] else { return }
+      let shift: i32 = max(0, wrap(2 * OpusMaths.zlog2(OpusRoots.maxabs16(exc_2_10, exc_length)) - 20))
+      let decay_length: i32 = exc_length >> 1
+      i = 0
+      while i < decay_length bound 65536 else { return } {
+        var e: i16 = exc_2[exc_at + (OpusSizes.max_period - decay_length + i)] else 0
+        e1 = wrap(e1 + (OpusMaths.mult16_16(e, e) >> (shift & 31)))
+        e = exc_2[exc_at + (OpusSizes.max_period - 2 * decay_length + i)] else 0
+        e2 = wrap(e2 + (OpusMaths.mult16_16(e, e) >> (shift & 31)))
+        wrap(i += 1)
+      }
+      e1 = min(e1, e2)
+      decay = wrap(OpusRoots.sqrt(OpusRoots.frac_div32(e1 >> 1, e2)))
+      // Move the decoder memory one frame to the left to give us room to
+      // add the data for the new frame. We ignore the overlap that extends
+      // past the end of the buffer, because we aren't going to use it.
+      OpusMaths.move_within(&buf, 0, n, wrap(OpusSizes.decode_buffer_size - n))
+      // Extrapolate from the end of the excitation with a period of
+      // "pitch_index", scaling down each period by an additional factor of
+      // "decay".
+      let extrapolation_offset: i32 = wrap(OpusSizes.max_period - pitch_index)
+      // We need to extrapolate enough samples to cover a complete MDCT
+      // window (including overlap/2 samples on both sides).
+      let extrapolation_len: i32 = wrap(n + overlap)
+      // We also apply fading if this is not the first loss.
+      var attenuation: i16 = wrap(OpusMaths.mult16_16_q15(fade, decay))
+      j = 0
+      i = j
+      while i < extrapolation_len bound 65536 else { return } {
+        if j >= pitch_index {
+          j = wrap(j - pitch_index)
+          attenuation = wrap(OpusMaths.mult16_16_q15(attenuation, decay))
+        }
+        buf[OpusSizes.decode_buffer_size - n + i] = wrap(OpusMaths.mult16_16_q15(
+          attenuation,
+          exc_2[exc_at + (extrapolation_offset + j)],
+        )
+            << 12) else { return }
+        // Compute the energy of the previously decoded signal whose
+        // excitation we're copying.
+        tmp = OpusMaths.sround16(buf[1024 - n + extrapolation_offset + j], 12) else 0
+        s1 = wrap(s1 + (OpusMaths.mult16_16(tmp, tmp) >> 10))
+        wrap(i += 1)
+        wrap(j += 1)
+      }
+      let lpc_mem = stack([i16; OpusSizes.celt_lpc_order])
+      // Copy the last decoded samples (prior to the overlap region) to
+      // synthesis filter memory so we can have a continuous signal.
+      i = 0
+      while i < OpusSizes.celt_lpc_order bound 65536 else { return } {
+        lpc_mem[i] = OpusMaths.sround16(buf[OpusSizes.decode_buffer_size - n - 1 - i], 12) else { return }
+        wrap(i += 1)
+      }
+      // Apply the synthesis filter to convert the excitation back into
+      // the signal domain.
+      let buf_11 = buf[OpusSizes.decode_buffer_size - n..] else { return }
+      let lpc_12 = st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
+      let buf_13 = &buf[OpusSizes.decode_buffer_size - n..] else { return }
+      OpusPitches.iir(buf_11, lpc_12, &buf_13, extrapolation_len, OpusSizes.celt_lpc_order, &lpc_mem)
+      i = 0
+      while i < extrapolation_len bound 65536 else { return } {
+        buf[OpusSizes.decode_buffer_size - n + i] = OpusMaths.saturate(
+          buf[OpusSizes.decode_buffer_size - n + i],
+          OpusSizes.sig_sat,
+        ) else { return }
+        wrap(i += 1)
+      }
+      // Check if the synthesis energy is higher than expected, which can
+      // happen with the signal changes during our window. If so,
+      // attenuate.
+      var s2: i32 = 0
+      i = 0
+      while i < extrapolation_len bound 65536 else { return } {
+        tmp = OpusMaths.sround16(buf[OpusSizes.decode_buffer_size - n + i], 12) else 0
+        s2 = wrap(s2 + (OpusMaths.mult16_16(tmp, tmp) >> 10))
+        wrap(i += 1)
+      }
+      // This checks for an "explosion" in the synthesis.
+      if not (s1 > s2 >> 2) {
+        // The float test is written this way to catch NaNs in the output
+        // of the IIR filter at the same time.
+        i = 0
+        while i < extrapolation_len bound 65536 else { return } {
+          buf[OpusSizes.decode_buffer_size - n + i] = 0 else { return }
+          wrap(i += 1)
+        }
+      } else {
+        if s1 < s2 {
+          let ratio: i16 = wrap(OpusRoots.sqrt(OpusRoots.frac_div32(wrap((s1 >> 1) + 1), wrap(s2 + 1))))
+          i = 0
+          while i < overlap bound 65536 else { return } {
+            let tmp_g: i16 = wrap(32767
+                - OpusMaths.mult16_16_q15(OpusModes.window[window_at + i], wrap(32767 - i32(ratio))))
+                else 0
+            buf[OpusSizes.decode_buffer_size - n + i] = OpusMaths.mult16_32_q15(
+              tmp_g,
+              buf[OpusSizes.decode_buffer_size - n + i],
+            ) else { return }
+            wrap(i += 1)
+          }
+          i = overlap
+          while i < extrapolation_len bound 65536 else { return } {
+            buf[OpusSizes.decode_buffer_size - n + i] = OpusMaths.mult16_32_q15(
+              ratio,
+              buf[OpusSizes.decode_buffer_size - n + i],
+            ) else { return }
+            wrap(i += 1)
+          }
+        }
+      }
+      wrap(c += 1)
+      if c >= c_2 { break }
+    }
+    // Need enough samples from the PLC to cover the frame size, resampling delay,
+    // and the overlap at the end.
+    // Resample to 48 kHz.
+    // For now, we just do mono PLC.
+    // Cross-fade with 48-kHz non-neural PLC for the first 2.5 ms to avoid a discontinuity.
+    st.prefilter_and_fold = 1
+  }
+  // Saturate to soemthing large to avoid wrap-around.
+  st.loss_duration = min(10000, wrap(loss_duration + (i32(1) << (lm & 31))))
+}
+
+/// See `celt_decode_with_ec_dred` of the reference.
+export positional fn decode_with_ec_dred(
+  st: &State,
+  data: [u8],
+  len: i32,
+  pcm: &[i16],
+  given_frame_size: i32,
+  dec: &OpusCoder.Coder,
+  accum: i32,
+) -> i32 {
+  var frame_size = given_frame_size
+  let cc: i32 = st.channels
+  let intensity = stack([i32(0)])
+  let dual_stereo = stack([i32(0)])
+  var anti_collapse_on: i32 = 0
+  let c_2: i32 = st.stream_channels
+  var nb_ebands: i32
+  nb_ebands = 21
+  var overlap: i32
+  overlap = 120
+  var e_bands_at: i32
+  e_bands_at = 0
+  var start: i32
+  start = st.start
+  var end: i32
+  end = st.end
+  frame_size = wrap(frame_size * st.downsample)
+  var lpc_at: i32
+  lpc_at = 0
+  var old_band_e_at: i32
+  old_band_e_at = 0
+  var old_log_e_at: i32
+  old_log_e_at = 0
+  var old_log_e2_at: i32
+  old_log_e2_at = 0
+  var background_log_e_at: i32
+  background_log_e_at = 0
+  var lm: i32
+  // Convert "standard mode" to Opus header
+  lm = 0
+  while lm <= 3 bound 65536 else { return 0 } {
+    if i32(120) << lm == frame_size {
+      break
+    }
+    wrap(lm += 1)
+  }
+  if lm > 3 {
+    return -1
+  }
+  let m: i32 = wrap(i32(1) << lm)
+  if len < 0 or len > 1275 or length(pcm) == 0 {
+    return -1
+  }
+  let n: i32 = wrap(m * 120)
+  var c: i32 = 0
+  while true bound 65536 else { return 0 } {
+    wrap(c += 1)
+    if c >= cc { break }
+  }
+  var eff_end: i32 = end
+  if eff_end > 21 {
+    eff_end = 21
+  }
+  if length(data) == 0 or len <= 1 {
+    decode_lost(&st, n, lm)
+    deemphasis(
+      &st.decode_mem,
+      wrap(OpusSizes.decode_buffer_size - n),
+      &pcm,
+      n,
+      cc,
+      st.downsample,
+      OpusModes.preemph,
+      &st.preemph_mem_d,
+      accum,
+    )
+    return frame_size / st.downsample else 0
+  }
+  // FIXME: This is a bit of a hack just to make sure opus_decode_native() knows we're no longer in PLC.
+  // Check if there are at least two packets received consecutively before
+  // turning on the pitch-based PLC
+  if st.loss_duration == 0 {
+    st.skip_plc = 0
+  }
+  if c_2 == 1 {
+    for i in 0..nb_ebands {
+      st.old_band_e[old_band_e_at + i] = max(
+        st.old_band_e[old_band_e_at + i],
+        st.old_band_e[old_band_e_at + (nb_ebands + i)],
+      )
+    }
+  }
+  var total_bits: i32 = wrap(len * 8)
+  var tell: i32 = OpusCoder.ec_tell(&dec)
+  var silence: i32
+  if tell >= total_bits {
+    silence = 1
+  } else {
+    if tell == 1 {
+      silence = OpusCoder.ec_dec_bit_logp(&dec, 15)
+    } else {
+      silence = 0
+    }
+  }
+  if silence != 0 {
+    // Pretend we've read all the remaining bits
+    tell = wrap(len * 8)
+    dec.nbits_total = wrap(dec.nbits_total + (tell - OpusCoder.ec_tell(&dec)))
+  }
+  var postfilter_gain: i16 = 0
+  var postfilter_pitch: i32 = 0
+  var postfilter_tapset: i32 = 0
+  if start == 0 and tell + 16 <= total_bits {
+    if OpusCoder.ec_dec_bit_logp(&dec, 1) != 0 {
+      let octave: i32 = wrap(OpusCoder.ec_dec_uint(&dec, 6))
+      postfilter_pitch = wrap(wrap(u32(i32(16) << (octave & 31))) + OpusCoder.ec_dec_bits(&dec, wrap(4 + octave)) - 1)
+      let qg: i32 = wrap(OpusCoder.ec_dec_bits(&dec, 3))
+      if OpusCoder.ec_tell(&dec) + 2 <= total_bits {
+        postfilter_tapset = OpusCoder.ec_dec_icdf(&dec, OpusModes.tapset_icdf, 2)
+      }
+      postfilter_gain = wrap(3072 * (qg + 1))        // 3072 is 0.09375 in Q15
+    }
+    tell = OpusCoder.ec_tell(&dec)
+  }
+  var is_transient: i32
+  if lm > 0 and tell + 3 <= total_bits {
+    is_transient = OpusCoder.ec_dec_bit_logp(&dec, 3)
+    tell = OpusCoder.ec_tell(&dec)
+  } else {
+    is_transient = 0
+  }
+  var short_blocks: i32
+  if is_transient != 0 {
+    short_blocks = m
+  } else {
+    short_blocks = 0
+  }
+  // Decode the global flags (first symbols in the stream)
+  let intra_ener: i32 = if tell + 3 <= total_bits then OpusCoder.ec_dec_bit_logp(&dec, 3) else 0
+  // If recovering from packet loss, make sure we make the energy prediction safe to reduce the
+  // risk of getting loud artifacts.
+  if intra_ener == 0 and st.loss_duration != 0 {
+    c = 0
+    while true bound 65536 else { return 0 } {
+      var safety: i16 = 0
+      let missing: i32 = min(10, st.loss_duration >> lm)
+      if lm == 0 {
+        safety = 1536        // 1536 is 1.5 in Q10
+      } else {
+        if lm == 1 {
+          safety = 512        // 512 is 0.5 in Q10
+        }
+      }
+      for i in start..end {
+        let is_1 = (st.old_band_e[old_band_e_at + (c * nb_ebands + i)] < max(
+              st.old_log_e[old_log_e_at + (c * nb_ebands + i)],
+              st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)],
+            ))
+            else false
+        if is_1 {
+          // If energy is going down already, continue the trend.
+          var e0: i32 = st.old_band_e[old_band_e_at + (c * nb_ebands + i)] else 0
+          let e1: i32 = st.old_log_e[old_log_e_at + (c * nb_ebands + i)] else 0
+          let e2: i32 = st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] else 0
+          let slope: i32 = max(wrap(e1 - e0), wrap(e2 - e0) >> 1)
+          e0 = wrap(e0 - max(0, wrap((1 + missing) * slope)))
+          st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = wrap(max(-20480, e0)) else { return 0 }
+        } else {
+          // Otherwise take the min of the last frames.
+          st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = min(
+            min(st.old_band_e[old_band_e_at + (c * nb_ebands + i)], st.old_log_e[old_log_e_at + (c * nb_ebands + i)]),
+            st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)],
+          ) else { return 0 }
+        }
+        // Shorter frames have more natural fluctuations -- play it safe.
+        st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = wrap(i32(st.old_band_e[old_band_e_at
+            + (c * nb_ebands + i)])
+            - safety) else { return 0 }
+      }
+      wrap(c += 1)
+      if c >= 2 { break }
+    }
+  }
+  // Get band energies
+  let old_band_e_2 = &st.old_band_e[old_band_e_at..]
+  OpusEnergies.unquant_coarse_energy(start, end, &old_band_e_2, intra_ener, &dec, c_2, lm)
+  let tf_res = stack([i32; 21])
+  tf_decode(start, end, is_transient, &tf_res, lm, &dec)
+  tell = OpusCoder.ec_tell(&dec)
+  var spread_decision: i32 = OpusSizes.spread_normal
+  if tell + 4 <= total_bits {
+    spread_decision = OpusCoder.ec_dec_icdf(&dec, OpusModes.spread_icdf, 5)
+  }
+  let cap = stack([i32; 21])
+  OpusCombs.init_caps(&cap, lm, c_2)
+  let offsets = stack([i32; 21])
+  var dynalloc_logp: i32 = 6
+  total_bits = wrap(total_bits << OpusSizes.bitres)
+  tell = wrap(OpusCoder.ec_tell_frac(&dec))
+  for i in start..end {
+    let width: i32 = wrap(wrap(c_2 * (i32(OpusModes.e_bands[e_bands_at + (i + 1)]) - OpusModes.e_bands[e_bands_at + i]))
+        << lm)
+        else 0
+    // quanta is 6 bits, but no more than 1 bit/sample
+    // and no less than 1/8 bit/sample
+    let quanta: i32 = min(wrap(width << OpusSizes.bitres), max(48, width))
+    var dynalloc_loop_logp: i32 = dynalloc_logp
+    var boost: i32 = 0
+    while tell + (dynalloc_loop_logp << OpusSizes.bitres) < total_bits
+        and ((boost < cap[i]) else false) bound 65536 else { return 0 } {
+      let flag: i32 = OpusCoder.ec_dec_bit_logp(&dec, wrap(dynalloc_loop_logp))
+      tell = wrap(OpusCoder.ec_tell_frac(&dec))
+      if flag == 0 {
+        break
+      }
+      boost = wrap(boost + quanta)
+      total_bits = wrap(total_bits - quanta)
+      dynalloc_loop_logp = 1
+    }
+    offsets[i] = boost else { return 0 }
+    // Making dynalloc more likely
+    if boost > 0 {
+      dynalloc_logp = max(2, wrap(dynalloc_logp - 1))
+    }
+  }
+  let fine_quant = stack([i32; 21])
+  let alloc_trim: i32 = if tell + 48 <= total_bits then OpusCoder.ec_dec_icdf(&dec, OpusModes.trim_icdf, 7) else 5
+  var bits: i32 = wrap(wrap(u32(wrap(len * 8) << OpusSizes.bitres)) - OpusCoder.ec_tell_frac(&dec) - 1)
+  let anti_collapse_rsv: i32 = if is_transient != 0 and lm >= 2 and bits >= wrap(lm + 2) << OpusSizes.bitres then 8
+      else 0
+  bits = wrap(bits - anti_collapse_rsv)
+  let pulses = stack([i32; 21])
+  let fine_priority = stack([i32; 21])
+  let balance = stack([i32; 1])
+  let coded_bands: i32 = OpusRates.clt_compute_allocation(
+    start,
+    end,
+    offsets,
+    cap,
+    alloc_trim,
+    &intensity,
+    &dual_stereo,
+    bits,
+    &balance,
+    &pulses,
+    &fine_quant,
+    &fine_priority,
+    c_2,
+    lm,
+    &dec,
+    0,
+    0,
+    0,
+  )
+  let old_band_e_3 = &st.old_band_e[old_band_e_at..]
+  OpusEnergies.unquant_fine_energy(start, end, &old_band_e_3, &fine_quant, &dec, c_2)
+  c = 0
+  while true bound 65536 else { return 0 } {
+    let row_4 = &st.decode_mem[c][..] else { return 0 }
+    OpusMaths.move_within(&row_4, 0, n, wrap(OpusSizes.decode_buffer_size - n + overlap))
+    wrap(c += 1)
+    if c >= cc { break }
+  }
+  // Decode fixed codebook
+  let collapse_masks = stack([u8; 42])
+  // Interleaved normalised MDCTs
+  let x = stack([i16; 1920])
+  let own_6 = stack([st.rng])
+  let part_5: &[i16] = if c_2 == 2 then &x[n..] else []
+  OpusBands.quant_all_bands(
+    0,
+    start,
+    end,
+    &x,
+    &part_5,
+    &collapse_masks,
+    [],
+    &pulses,
+    short_blocks,
+    spread_decision,
+    dual_stereo[0],
+    intensity[0],
+    &tf_res,
+    wrap(len * 64 - anti_collapse_rsv),
+    balance[0],
+    &dec,
+    lm,
+    coded_bands,
+    &own_6,
+    0,
+    st.disable_inv,
+  )
+  st.rng = own_6[0]
+  if anti_collapse_rsv > 0 {
+    anti_collapse_on = wrap(OpusCoder.ec_dec_bits(&dec, 1))
+  }
+  let old_band_e_7 = &st.old_band_e[old_band_e_at..]
+  OpusEnergies.unquant_energy_finalise(
+    start,
+    end,
+    &old_band_e_7,
+    &fine_quant,
+    &fine_priority,
+    wrap(len * 8 - OpusCoder.ec_tell(&dec)),
+    &dec,
+    c_2,
+  )
+  if anti_collapse_on != 0 {
+    let old_band_e_8 = st.old_band_e[old_band_e_at..]
+    let old_log_e_9 = st.old_log_e[old_log_e_at..]
+    let old_log_e2_10 = st.old_log_e2[old_log_e2_at..]
+    OpusBands.anti_collapse(
+      &x,
+      &collapse_masks,
+      lm,
+      c_2,
+      n,
+      start,
+      end,
+      old_band_e_8,
+      old_log_e_9,
+      old_log_e2_10,
+      pulses,
+      st.rng,
+    )
+  }
+  if silence != 0 {
+    for i in 0..wrap(c_2 * nb_ebands) {
+      st.old_band_e[old_band_e_at + i] = -28672 else { return 0 }
+    }
+  }
+  if st.prefilter_and_fold != 0 {
+    prefilter_and_fold(&st, n)
+  }
+  let old_band_e_11 = &st.old_band_e[old_band_e_at..]
+  synthesis(
+    &x,
+    &st.decode_mem,
+    wrap(OpusSizes.decode_buffer_size - n),
+    &old_band_e_11,
+    start,
+    eff_end,
+    c_2,
+    cc,
+    is_transient,
+    lm,
+    st.downsample,
+    silence,
+  )
+  c = 0
+  while true bound 65536 else { return 0 } {
+    st.postfilter_period = max(st.postfilter_period, OpusSizes.combfilter_minperiod)
+    st.postfilter_period_old = max(st.postfilter_period_old, OpusSizes.combfilter_minperiod)
+    let row_12 = &st.decode_mem[c][..] else { return 0 }
+    let row_13 = &st.decode_mem[c][..] else { return 0 }
+    OpusCombs.comb_filter(
+      &row_12,
+      wrap(OpusSizes.decode_buffer_size - n),
+      &row_13,
+      wrap(OpusSizes.decode_buffer_size - n),
+      st.postfilter_period_old,
+      st.postfilter_period,
+      120,
+      st.postfilter_gain_old,
+      st.postfilter_gain,
+      st.postfilter_tapset_old,
+      st.postfilter_tapset,
+      OpusModes.window,
+      overlap,
+    )
+    if lm != 0 {
+      OpusCombs.comb_filter(
+        &st.decode_mem[c],
+        wrap(OpusSizes.decode_buffer_size - n + 120),
+        &st.decode_mem[c],
+        wrap(OpusSizes.decode_buffer_size - n + 120),
+        st.postfilter_period,
+        postfilter_pitch,
+        wrap(n - 120),
+        st.postfilter_gain,
+        postfilter_gain,
+        st.postfilter_tapset,
+        postfilter_tapset,
+        OpusModes.window,
+        overlap,
+      )
+    }
+    wrap(c += 1)
+    if c >= cc { break }
+  }
+  st.postfilter_period_old = st.postfilter_period
+  st.postfilter_gain_old = st.postfilter_gain
+  st.postfilter_tapset_old = st.postfilter_tapset
+  st.postfilter_period = postfilter_pitch
+  st.postfilter_gain = postfilter_gain
+  st.postfilter_tapset = postfilter_tapset
+  if lm != 0 {
+    st.postfilter_period_old = st.postfilter_period
+    st.postfilter_gain_old = st.postfilter_gain
+    st.postfilter_tapset_old = st.postfilter_tapset
+  }
+  if c_2 == 1 {
+    OpusMaths.move_within(&st.old_band_e, wrap(old_band_e_at + nb_ebands), old_band_e_at, nb_ebands)
+  }
+  if is_transient == 0 {
+    let to_14 = &st.old_log_e2[old_log_e2_at..]
+    let from_15 = st.old_log_e[old_log_e_at..]
+    OpusMaths.copy(&to_14, from_15, wrap(2 * nb_ebands))
+    let to_16 = &st.old_log_e[old_log_e_at..]
+    let from_17 = st.old_band_e[old_band_e_at..]
+    OpusMaths.copy(&to_16, from_17, wrap(2 * nb_ebands))
+  } else {
+    for i in 0..wrap(2 * nb_ebands) {
+      st.old_log_e[old_log_e_at + i] = min(st.old_log_e[old_log_e_at + i], st.old_band_e[old_band_e_at + i])
+    }
+  }
+  // In normal circumstances, we only allow the noise floor to increase by
+  // up to 2.4 dB/second, but when we're in DTX we give the weight of
+  // all missing packets to the update packet.
+  let max_background_increase: i16 = wrap(min(160, wrap(st.loss_duration + m)) * 1)        // 1 is 0.001 in Q10
+  for i in 0..wrap(2 * nb_ebands) {
+    st.background_log_e[background_log_e_at + i] = wrap(min(
+      wrap(i32(st.background_log_e[background_log_e_at + i]) + max_background_increase),
+      i32(st.old_band_e[old_band_e_at + i]),
+    ))
+  }
+  // In case start or end were to change
+  c = 0
+  while true bound 65536 else { return 0 } {
+    for i in 0..start {
+      st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = 0 else { return 0 }
+      st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] = -28672 else { return 0 }
+      st.old_log_e[old_log_e_at + (c * nb_ebands + i)] = st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] else {
+        return 0
+      }
+    }
+    for i in end..nb_ebands {
+      st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = 0 else { return 0 }
+      st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] = -28672 else { return 0 }
+      st.old_log_e[old_log_e_at + (c * nb_ebands + i)] = st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] else {
+        return 0
+      }
+    }
+    wrap(c += 1)
+    if c >= 2 { break }
+  }
+  st.rng = dec.rng
+  deemphasis(
+    &st.decode_mem,
+    wrap(OpusSizes.decode_buffer_size - n),
+    &pcm,
+    n,
+    cc,
+    st.downsample,
+    OpusModes.preemph,
+    &st.preemph_mem_d,
+    accum,
+  )
+  st.loss_duration = 0
+  st.prefilter_and_fold = 0
+  if OpusCoder.ec_tell(&dec) > 8 * len {
+    return -3
+  }
+  if OpusCoder.ec_get_error(&dec) != 0 {
+    st.error = 1
+  }
+  return frame_size / st.downsample else 0
+}
+
+/// See `celt_decode_with_ec` of the reference.
+export positional fn decode_with_ec(
+  st: &State,
+  data: [u8],
+  len: i32,
+  pcm: &[i16],
+  frame_size: i32,
+  dec: &OpusCoder.Coder,
+  accum: i32,
+) -> i32 {
+  return decode_with_ec_dred(&st, data, len, &pcm, frame_size, &dec, accum)
+}

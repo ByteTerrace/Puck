@@ -1,0 +1,391 @@
+/// Decodes packets of the codec of RFC 6716: what is speech by the one half of the codec, what is music by the other,
+/// and what is both by both. What the reference does in `src/opus_decoder.c`. See `NOTICE.md`.
+///
+///     let d = &space.of[0]            // a [Decoder] in memory of its own, since it has 40 KB
+///     if not d.open(rate = 48000, channels = 1) { return }
+///     let count = d.decode(packet = packet, pcm = &samples, most = 960, is_repair = false) else { ... }
+///
+/// A packet that did not come is an empty one: then the decoder goes on with what it has heard last, and `most` says
+/// for how long. Where the packet behind the missing one is there already, `is_repair` takes what that one says of the
+/// missing one, if the encoder put it there.
+module OpusDecoder
+import CeltDecoder
+import OpusCoder
+import OpusMaths
+import OpusModes
+import OpusPackets
+import OpusRoots
+import SilkDecoder
+import SilkStates
+
+/// The samples that fit into 120 ms at 48 kHz, for one channel.
+export const samples_most: u32 = 5760
+
+// The band from which on the music half goes on where the speech half ends, at 8 kHz.
+const above_speech: i32 = 17
+
+/// What a decoder knows of what it has heard. [open] makes it.
+export struct Decoder {
+  rate: i32 in 0..=48000 = 0          /// samples in a second, or 0 before [open]
+  channels: i32 in 0..=2 = 0
+  /// What it has heard was multiplied by 2^(gain / 1536), in steps of 1/256 dB.
+  gain: i16 = 0
+  /// The state of the coder behind the last packet. The encoder has the same behind it, so a test can compare them.
+  last_range: u32 = 0
+  wish: SilkStates.DecodeWish
+  coded_channels: i32 in 0..=2 = 0
+  mode: OpusPackets.Mode = .speech
+  before: Before = .nothing
+  had_redundancy: bool = false
+  band: OpusPackets.Band = .narrow
+  frame_size: i32 = 0
+  last_length: i32 = 0
+  speech: SilkStates.Decoder
+  music: CeltDecoder.State
+}
+
+/// The mode of the last frame, if there was one.
+export enum Before { nothing speech both music }
+
+/// Forgets all that [d] has heard.
+export fn reset(d: &Decoder) {
+  d.coded_channels = d.channels
+  d.mode = .music
+  d.before = .nothing
+  d.had_redundancy = false
+  d.band = .full
+  d.frame_size = d.rate / 400
+  d.last_length = 0
+  d.last_range = 0
+  let _ = SilkDecoder.init_all(&d.speech)
+  reset_music(m = &d.music)
+}
+
+/// Makes [d] a decoder that gives [rate] samples a second, 8000, 12000, 16000, 24000 or 48000, for one channel or two.
+/// Returns `false` for anything else.
+export fn open(d: &Decoder, rate: u32, channels: u32) -> bool {
+  if channels == 0 or channels > 2 { return false }
+  let step: i32 = match rate { 48000 { 1 } 24000 { 2 } 16000 { 3 } 12000 { 4 } 8000 { 6 } else { return false } }
+  d.rate = 48000 / step
+  d.channels = channels
+  d.gain = 0
+  d.wish = SilkStates.DecodeWish(n_channels_api = d.channels, api_sample_rate = d.rate)
+  let m = &d.music
+  m = CeltDecoder.State()
+  m.overlap = i32(OpusModes.overlap)
+  m.channels = d.channels
+  m.stream_channels = d.channels
+  m.downsample = step
+  m.end = i32(OpusModes.bands)
+  m.signalling = 0
+  m.disable_inv = if d.channels == 1 then 1 else 0
+  d.reset()
+  return true
+}
+
+// What `OPUS_RESET_STATE` does to the music half.
+fn reset_music(m: &CeltDecoder.State) {
+  let was = CeltHow(m.channels, m.stream_channels, m.downsample, m.start, m.end, m.disable_inv)
+  m = CeltDecoder.State()
+  m.overlap = i32(OpusModes.overlap)
+  m.channels = was.channels
+  m.stream_channels = was.stream_channels
+  m.downsample = was.downsample
+  m.start = was.start
+  m.end = was.end
+  m.disable_inv = was.disable_inv
+  for i in 0..42 {
+    m.old_log_e[i] = -28672        // -28 in steps of 1/1024
+    m.old_log_e2[i] = -28672
+  }
+  m.skip_plc = 1
+}
+positional struct CeltHow { channels: i32 stream_channels: i32 downsample: i32 start: i32 end: i32 disable_inv: i32 }
+
+// Goes over from [from] to [to] with the window of the music half. [to] can be [out].
+positional fn fade(from: [i16], to: [i16], out: &[i16], count: i32, channels: i32 in 1..=2, rate: i32 in 8000..=48000) {
+  let step = 48000 / rate
+  for c in 0..channels {
+    for i in 0..count {
+      let w = OpusModes.window[i * step] else { return }
+      let share: i16 = wrap(OpusMaths.mult16_16_q15(w, w))
+      let at = i * channels + c else { return }
+      let a = from[at] else { return }
+      let b = to[at] else { return }
+      out[at] = wrap((i32(share) * b + i32(32767 - share) * a) >> 15) else { return }
+    }
+  }
+}
+
+// Takes [packet] through the music half alone. Returns less than 0 for one that breaks the rules.
+positional fn music(d: &Decoder, packet: [u8], pcm: &[i16], size: i32, coder: &OpusCoder.Coder, adds: bool) -> i32 {
+  return CeltDecoder.decode_with_ec_dred(
+    &d.music,
+    packet,
+    i32(min(length(packet), 2000)),
+    &pcm,
+    size,
+    &coder,
+    if adds then 1 else 0,
+  )
+}
+
+// Decodes a frame, or goes on without one if [given] has no more than a byte. Returns how many samples each channel got.
+positional fn frame(d: &Decoder, given: [u8], pcm: &[i16], given_size: i32, is_repair: bool) -> i32? depth 2 {
+  let rate = max(d.rate, 8000)
+  let f20 = rate / 50
+  let f10 = f20 / 2
+  let f5 = f10 / 2
+  let f2_5 = f5 / 2
+  let channels = max(d.channels, 1)
+  if given_size < f2_5 { return none }
+  var size: i32 in 0..=5760 = min(max(given_size, 0), rate / 25 * 3)
+  let is_lost = length(given) <= 1
+  let told = max(d.frame_size, 0)
+  if is_lost { size = min(size, told) }
+  var data = given
+  let coder = stack(OpusCoder.Coder)
+  var length_now: i32 in 0..=5760 = size
+  var mode = d.mode
+  if not is_lost {
+    length_now = min(told, 5760)
+    OpusCoder.dec_init(&coder, data)
+  } else {
+    if d.had_redundancy {
+      mode = .music
+    } else {
+      mode = match d.before {
+        nothing {
+          // Nothing was heard yet, so there is nothing to go on with.
+          for i in 0..length_now * channels { pcm[i] = 0 else { return none } }
+          return length_now
+        }
+        speech { .speech }
+        both { .both }
+        music { .music }
+      }
+    }
+    if length_now > f10 and length_now < f20 {
+      length_now = f10
+    } else if mode != .speech and length_now > f5 and length_now < f10 {
+      length_now = f5
+    }
+  }
+  // The music half adds what it has to what the speech half wrote.
+  let adds = mode != .music and size >= f10
+  let was_music = d.before == .music
+  var goes_over = not is_lost
+      and d.before != .nothing
+      and (if mode == .music then not was_music and not d.had_redundancy else was_music)
+  // Of what was before, 5 ms more are made to go over from.
+  let before_it = stack([i16; 480])
+  if goes_over and mode == .music { let _ = frame(&d, [], &before_it, min(f5, length_now), false) else 0 }
+  if length_now > size { return none }
+  size = length_now
+  let speech = stack([i16; 1920])
+  if mode != .music {
+    if was_music { let _ = SilkDecoder.reset_all(&d.speech) }
+    let wish = &d.wish
+    // The speech half makes no less than 10 ms.
+    wish.payload_size_ms = max(10, 1000 * length_now / rate)
+    if not is_lost {
+      wish.n_channels_internal = d.coded_channels
+      wish.internal_sample_rate = if mode == .both then 16000
+          else match d.band { narrow { 8000 } medium { 12000 } else { 16000 } }
+    }
+    let lost: i32 = if is_lost then 1 else if is_repair then 2 else 0
+    var done: i32 = 0
+    while done < size bound 12 else { return none } {
+      let made = stack([i32; 1])
+      let at = done * channels else { return none }
+      let to: &[i16] = (if adds then (&pcm[at..] else []) else (&speech[at..] else []))
+      if SilkDecoder.decode(&d.speech, &wish, lost, if done == 0 then 1 else 0, &coder, &to, made) != 0 {
+        if lost == 0 { return none }
+        // That nothing could be made up is no reason to stop.
+        made[0] = size
+        for i in 0..size * channels { to[i] = 0 else { break } }
+      }
+      if made[0] <= 0 { return none }
+      done = done + made[0] else { return none }
+    }
+  }
+  // Behind the speech there can be 5 ms of music, with which one half goes over into the other.
+  var has_more = false
+  var is_first = false            // whether these belong in front of the frame and not at its end
+  var more: [u8] = []
+  let bits = OpusCoder.ec_tell(&coder)
+  if not is_repair and mode != .music and not is_lost {
+    let needs = if mode == .both then 37 else 17
+    if i64(bits) + needs <= i64(length(data)) * 8 {
+      has_more = if mode == .both then OpusCoder.ec_dec_bit_logp(&coder, 12) != 0 else true
+      if has_more {
+        is_first = OpusCoder.ec_dec_bit_logp(&coder, 1) != 0
+        let count: i64 = if mode == .both then i64(OpusCoder.ec_dec_uint(&coder, 256)) + 2
+            else i64(length(data)) - ((i64(OpusCoder.ec_tell(&coder)) + 7) >> 3)
+        let left = i64(length(data)) - count
+        if left * 8 < OpusCoder.ec_tell(&coder) {
+          // No good packet has this.
+          data = []
+          has_more = false
+        } else {
+          more = data[left..] else []
+          data = data[0..left] else []
+          coder.storage = sat(coder.storage - u32(clamp(count, 0, 2000)))
+        }
+      }
+    }
+  }
+  if has_more { goes_over = false }
+  if goes_over and mode != .music { let _ = frame(&d, [], &before_it, min(f5, length_now), false) else 0 }
+  if not is_lost {
+    d.music.end = match d.band { narrow { 13 } medium, wide { 17 } superwide { 19 } full { 21 } }
+  }
+  d.music.stream_channels = d.coded_channels
+  let extra = stack([i16; 480])
+  var extra_range: u32 = 0
+  if has_more and is_first {
+    d.music.start = 0
+    let own = stack(OpusCoder.Coder)
+    OpusCoder.dec_init(&own, more)
+    let _ = music(&d, more, &extra, f5, &own, false)
+    extra_range = d.music.rng
+  }
+  d.music.start = if mode == .music then 0 else above_speech
+  var is_well = true
+  if mode != .speech {
+    if d.before != .nothing and before_of(mode) != d.before and not d.had_redundancy { reset_music(m = &d.music) }
+    is_well = music(&d, if is_repair or is_lost then [] else data, &pcm, min(f20, size), &coder, adds) >= 0
+  } else {
+    if not adds { for i in 0..size * channels { pcm[i] = 0 else { return none } } }
+    // From both to speech alone the music fades out with a frame of silence.
+    if d.before == .both and not (has_more and is_first and d.had_redundancy) {
+      d.music.start = 0
+      let own = stack(OpusCoder.Coder)
+      let silence: [u8] = [0xFF, 0xFF]
+      OpusCoder.dec_init(&own, silence)
+      let _ = music(&d, silence, &pcm, f2_5, &own, adds)
+    }
+  }
+  if mode != .music and not adds {
+    for i in 0..size * channels { pcm[i] = OpusMaths.sat16(i32(pcm[i]) + speech[i]) else { return none } }
+  }
+  let half: i32 = channels * f2_5
+  if has_more and not is_first {
+    reset_music(m = &d.music)
+    d.music.start = 0
+    let own = stack(OpusCoder.Coder)
+    OpusCoder.dec_init(&own, more)
+    let _ = music(&d, more, &extra, f5, &own, false)
+    extra_range = d.music.rng
+    let end = &pcm[channels * (size - f2_5)..] else { return none }
+    fade(end, extra[half..], &end, f2_5, channels, rate)
+  }
+  if has_more and is_first and (d.before != .speech or d.had_redundancy) {
+    for i in 0..half { pcm[i] = extra[i] else { return none } }
+    let rest = &pcm[half..] else { return none }
+    fade(extra[half..], rest, &rest, f2_5, channels, rate)
+  }
+  if goes_over {
+    if length_now >= f5 {
+      for i in 0..half { pcm[i] = before_it[i] else { return none } }
+      let rest = &pcm[half..] else { return none }
+      fade(before_it[half..], rest, &rest, f2_5, channels, rate)
+    } else {
+      fade(before_it, pcm, &pcm, f2_5, channels, rate)
+    }
+  }
+  if d.gain != 0 {
+    // 21771 is log2(10) / 20 / 256 in Q25.
+    let by = OpusRoots.exp2(wrap(OpusMaths.mult16_16_p15(21771, d.gain)))
+    for i in 0..size * channels {
+      pcm[i] = OpusMaths.saturate(OpusMaths.mult16_32_p16(pcm[i], by), 32767) else { return none }
+    }
+  }
+  d.last_range = if length(data) <= 1 then 0 else coder.rng ^ extra_range
+  d.before = before_of(mode)
+  d.had_redundancy = has_more and not is_first
+  return if is_well then size else none
+}
+
+positional fn before_of(mode: OpusPackets.Mode) -> Before {
+  return match mode { speech { .speech } both { .both } music { .music } }
+}
+
+// Makes up [most] samples for what did not come.
+positional fn conceal(d: &Decoder, pcm: &[i16], most: i32) -> bool {
+  let f20 = max(d.rate, 8000) / 50
+  var done: i32 = 0
+  while done < most bound 64 else { return false } {
+    let to = &pcm[done * d.channels..] else { return false }
+    let made = frame(&d, [], &to, min(most - done, f20), false) else { return false }
+    if made <= 0 { return false }
+    done = done + made else { return false }
+  }
+  d.last_length = most
+  return true
+}
+
+/// Decodes [packet] into [pcm], in which the samples of two channels take turns, and returns how many samples each
+/// channel got: at most [most]. An empty packet stands for one that was lost, and [most] is then what is to be made up,
+/// a multiple of 2.5 ms. With [is_repair] it gives the last samples in front of [packet], as many as [most], from what
+/// the packet says of the one before it. Returns `none` for a packet that is none or has more than [most] samples.
+export fn decode(d: &Decoder, packet: [u8], pcm: &[i16], most: u32 in 0..=samples_most, is_repair: bool) -> u32? {
+  let step = max(d.rate, 8000) / 400
+  if d.rate == 0 or u64(most) * u32(d.channels) > length(pcm) { return none }
+  let wanted = i32(most)
+  if length(packet) == 0 {
+    if wanted % step != 0 { return none }
+    return if conceal(&d, &pcm, wanted) then most else none
+  }
+  let p = stack(OpusPackets.Packet)
+  if not OpusPackets.parse(&p, packet) { return none }
+  let samples = i32(p.samples) * d.rate / 48000
+  let coded: i32 in 1..=2 = if p.stereo then 2 else 1
+  if is_repair {
+    if wanted % step != 0 { return none }
+    // Music has nothing of the packet before it.
+    if wanted < samples or p.mode == .music or d.mode == .music {
+      return if conceal(&d, &pcm, wanted) then most else none
+    }
+    let front = wanted - samples
+    if front > 0 {
+      let was = d.last_length
+      if not conceal(&d, &pcm, front) {
+        d.last_length = was
+        return none
+      }
+    }
+    take_head(&d, p.mode, p.band, samples, coded)
+    let own = p.frames[0]
+    let data = packet[own.at..own.at + own.count] else { return none }
+    let to = &pcm[front * d.channels..] else { return none }
+    let _ = frame(&d, data, &to, samples, true) else { return none }
+    d.last_length = wanted
+    return most
+  }
+  if i32(p.count) * samples > wanted { return none }
+  take_head(&d, p.mode, p.band, samples, coded)
+  var done: i32 = 0
+  for f in p.frames[0..p.count] {
+    let data = packet[f.at..f.at + f.count] else { return none }
+    let to = &pcm[done * d.channels..] else { return none }
+    let made = frame(&d, data, &to, wanted - done, false) else { return none }
+    done = done + made else { return none }
+  }
+  d.last_length = done
+  return u32(done) else none
+}
+
+// Notes how the frames that come are coded.
+positional fn take_head(
+  d: &Decoder,
+  mode: OpusPackets.Mode,
+  band: OpusPackets.Band,
+  samples: i32,
+  coded: i32 in 1..=2,
+) {
+  d.mode = mode
+  d.band = band
+  d.frame_size = samples
+  d.coded_channels = coded
+}

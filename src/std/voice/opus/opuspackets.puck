@@ -1,0 +1,167 @@
+/// What the first bytes of a packet of the codec of RFC 6716 say (§3): how it was coded, how long its frames are and
+/// where each of them lies. A packet comes from the network, so [parse] takes nothing in it for granted.
+module OpusPackets
+
+/// The most frames in a packet, 2.5 ms each.
+export const frames_most: u32 = 48
+/// The most bytes in a frame.
+export const bytes_most: u32 = 1275
+
+/// How a frame is coded: as speech, as music, or as speech below 8 kHz with music above.
+export enum Mode { speech both music }
+
+/// Up to which tones a frame reaches: 4, 6, 8, 12 or 20 kHz.
+export enum Band { narrow medium wide superwide full }
+
+/// A packet as its first byte says it: the frames of it have [samples] at 48 kHz each.
+export struct Packet {
+  mode: Mode = .music
+  band: Band = .full
+  stereo: bool = false
+  samples: u32 in 0..=2880 = 0
+  count: u32 in 0..=frames_most = 0
+  frames: [Frame; frames_most]
+}
+
+/// Where the bytes of a frame lie in its packet.
+export struct Frame { at: u32 = 0 count: u16 in 0..=bytes_most = 0 }
+
+/// Reads the first byte [first] of a packet into [to].
+export positional fn read_head(to: &Packet, first: u8) {
+  to.stereo = first & 4 != 0
+  let step = (first >> 3) & 3
+  if first & 0x80 != 0 {
+    to.mode = .music
+    to.band = match (first >> 5) & 3 { 0 { .narrow } 1 { .wide } 2 { .superwide } else { .full } }
+    to.samples = 120 << step
+  } else if first & 0x60 == 0x60 {
+    to.mode = .both
+    to.band = if first & 0x10 != 0 then .full else .superwide
+    to.samples = if first & 8 != 0 then 960 else 480
+  } else {
+    to.mode = .speech
+    to.band = match (first >> 5) & 3 { 0 { .narrow } 1 { .medium } else { .wide } }
+    to.samples = if step == 3 then 2880 else 480 << step
+  }
+}
+
+// What goes on in a packet: the bytes that are left, and where they begin.
+struct Rest { bytes: [u8] at: u32 = 0 }
+
+positional fn skip(r: &Rest, count: u64) -> bool {
+  let rest = r.bytes[count..] else { return false }
+  r.at = sat(r.at + u32(min(count, greatest(u32))))
+  r.bytes = rest
+  return true
+}
+
+// The bytes of a frame, in one byte or in two.
+positional fn read_size(r: &Rest) -> u32? {
+  let first = r.bytes[0] else { return none }
+  if first < 252 {
+    if not skip(&r, 1) { return none }
+    return first
+  }
+  let second = r.bytes[1] else { return none }
+  if not skip(&r, 2) { return none }
+  return u32(second) * 4 + first
+}
+
+/// Finds the frames of [packet]. Returns `false` if it is none: too short, longer than 120 ms, or with frames that do
+/// not lie in it. Then [to] says nothing.
+export positional fn parse(to: &Packet, packet: [u8]) -> bool {
+  to.count = 0
+  let first = packet[0] else { return false }
+  read_head(&to, first)
+  let r = stack(Rest(bytes = packet[1..], at = 1))
+  var count: u32 in 1..=frames_most = 1
+  var is_even = true         // whether all frames have as many bytes
+  match first & 3 {
+    0 { }
+    1 { count = 2 }
+    2 {
+      count = 2
+      is_even = false
+    }
+    else {
+      let how = r.bytes[0] else { return false }
+      let _ = skip(&r, 1)
+      let frames = how & 0x3F
+      if frames == 0 or frames > frames_most or u32(frames) * to.samples > 5760 { return false }
+      count = frames
+      is_even = how & 0x80 == 0
+      if how & 0x40 != 0 {
+        // Bytes that say nothing stand at the end. 255 says that there are 254 and more.
+        var more = true
+        var padding: u64 = 0
+        while more bound bytes_most * frames_most else { return false } {
+          let one = r.bytes[0] else { return false }
+          let _ = skip(&r, 1)
+          more = one == 255
+          padding = sat(padding + min(one, 254))
+        }
+        r.bytes = r.bytes[0..length(r.bytes) - padding] else { return false }
+      }
+    }
+  }
+  let sizes = stack([u32; frames_most])
+  if is_even {
+    let each = length(r.bytes) / count
+    if each * count != length(r.bytes) or each > bytes_most { return false }
+    for i in 0..count { sizes[i] = u32(each) }
+  } else {
+    for i in 0..count - 1 {
+      let size = read_size(&r) else { return false }
+      if size > length(r.bytes) or size > bytes_most { return false }
+      sizes[i] = size
+    }
+    var used: u64 = 0
+    for i in 0..count - 1 { used = sat(used + sizes[i]) }
+    if used > length(r.bytes) or length(r.bytes) - used > bytes_most { return false }
+    sizes[count - 1] = u32(length(r.bytes) - used)
+  }
+  var at = r.at
+  for i in 0..count {
+    let size = sizes[i]
+    if size > bytes_most { return false }
+    to.frames[i] = Frame(at = at, count = size)
+    at = sat(at + size)
+  }
+  to.count = count
+  return true
+}
+
+/// The samples at 48 kHz that [packet] stands for, or `none` if it is no packet.
+export positional fn length_of(packet: [u8]) -> u32? {
+  let p = stack(Packet)
+  if not parse(&p, packet) { return none }
+  return p.count * p.samples
+}
+
+example {
+  let p = stack(Packet)
+  not parse(&p, "")
+  // One frame of 20 ms of music in stereo, with three bytes.
+  parse(&p, [0xFC, 1, 2, 3])
+  p.mode == .music and p.band == .full and p.stereo and p.samples == 960 and p.count == 1
+  p.frames[0] == Frame(at = 1, count = 3)
+  // Two frames of the same length, and what cannot be two.
+  parse(&p, [0xFD, 1, 2, 3, 4]) and p.count == 2 and p.frames[1] == Frame(at = 3, count = 2)
+  not parse(&p, [0xFD, 1, 2, 3])
+  // Two frames, of which the first says its length.
+  parse(&p, [0xFE, 1, 9, 8, 7]) and p.frames[0] == Frame(at = 2, count = 1) and p.frames[1] == Frame(at = 3, count = 2)
+  not parse(&p, [0xFE, 9, 1])
+  // Three frames and two bytes behind them that say nothing.
+  parse(&p, [0xFF, 0x43, 2, 5, 6, 7, 0, 0]) and p.count == 3 and p.frames[2] == Frame(at = 5, count = 1)
+  // More than 120 ms.
+  not parse(&p, [0xFF, 7, 1, 1, 1, 1, 1, 1, 1])
+  length_of([0xFD, 1, 2, 3, 4]) == 1920 and length_of([0xFD]) == 1920
+}
+
+property(packet: [u8]) {
+  let p = stack(Packet)
+  if not parse(&p, packet) { return p.count == 0 }
+  p.count >= 1 and p.count * p.samples <= 5760
+  // Whatever comes, all frames lie in the packet.
+  all(for f in p.frames[0..p.count] { u64(f.at) + f.count <= length(packet) })
+}

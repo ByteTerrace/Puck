@@ -1,7 +1,6 @@
 /// See the reference.
 module SilkNsq
 
-
 /// See `NSQ_del_dec_struct` of the reference.
 export struct Path {
   s_lpc_q14: [i32; 96]
@@ -79,14 +78,31 @@ positional fn nsq_noise_shape_feedback_loop(data0: [i32], data1: &[i32], coef: [
   return out
 }
 
-/// I    Architecture
-export positional fn nsq(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, ps_indices: &SilkStates.Indices, x16: [i16], pulses: &[i8], pred_coef_q12: [i16], ltpcoef_q14: [i16], ar_q13: [i16], harm_shape_gain_q14: [i32], tilt_q14: [i32], lf_shp_q14: [i32], gains_q16: [i32], pitch_l: [i32], lambda_q10: i32, ltp_scale_q14: i32) {
+/// I Architecture
+export positional fn nsq(
+  ps_enc_c: &SilkStates.EncoderState,
+  nsq: &SilkStates.NsqState,
+  ps_indices: &SilkStates.Indices,
+  x16: [i16],
+  pulses: &[i8],
+  pred_coef_q12: [i16],
+  ltpcoef_q14: [i16],
+  ar_q13: [i16],
+  harm_shape_gain_q14: [i32],
+  tilt_q14: [i32],
+  lf_shp_q14: [i32],
+  gains_q16: [i32],
+  pitch_l: [i32],
+  lambda_q10: i32,
+  ltp_scale_q14: i32,
+) {
   var x16_at: i32 = 0
   var pulses_at: i32 = 0
   nsq.rand_seed = ps_indices.seed
   // Set unvoiced lag to the previous one, overwrite later for voiced
   var lag: i32 = nsq.lag_prev
-  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_indices.signal_type >> 1][ps_indices.quant_offset_type] else 0
+  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_indices.signal_type >> 1][ps_indices.quant_offset_type]
+      else 0
   var lsf_interpolation_flag: i32
   if ps_indices.nlsfinterp_coef_q2 == 4 {
     lsf_interpolation_flag = 0
@@ -118,13 +134,31 @@ export positional fn nsq(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.Ns
         let s_ltp_1 = &s_ltp[start_idx..] else { return }
         let xq_2 = nsq.xq[start_idx + k * ps_enc_c.subfr_length..] else { return }
         let pred_coef_q12_3 = pred_coef_q12[a_q12_at..] else { return }
-        SilkPredictors.lpc_analysis_filter(&s_ltp_1, xq_2, pred_coef_q12_3, wrap(ps_enc_c.ltp_mem_length - start_idx), ps_enc_c.predict_lpcorder)
+        SilkPredictors.lpc_analysis_filter(
+          &s_ltp_1,
+          xq_2,
+          pred_coef_q12_3,
+          wrap(ps_enc_c.ltp_mem_length - start_idx),
+          ps_enc_c.predict_lpcorder,
+        )
         nsq.rewhite_flag = 1
         nsq.s_ltp_buf_idx = ps_enc_c.ltp_mem_length
       }
     }
     let x16_4 = x16[x16_at..] else { return }
-    nsq_scale_states(&ps_enc_c, &nsq, x16_4, &x_sc_q10, s_ltp, &s_ltp_q15, k, ltp_scale_q14, gains_q16, pitch_l, ps_indices.signal_type)
+    nsq_scale_states(
+      &ps_enc_c,
+      &nsq,
+      x16_4,
+      &x_sc_q10,
+      s_ltp,
+      &s_ltp_q15,
+      k,
+      ltp_scale_q14,
+      gains_q16,
+      pitch_l,
+      ps_indices.signal_type,
+    )
     let pulses_5 = &pulses[pulses_at..] else { return }
     let xq_6 = &nsq.xq[pxq_at..] else { return }
     let pred_coef_q12_7 = pred_coef_q12[a_q12_at..] else { return }
@@ -133,7 +167,27 @@ export positional fn nsq(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.Ns
     let tilt_q14_10: i32 = tilt_q14[k] else 0
     let lf_shp_q14_11: i32 = lf_shp_q14[k] else 0
     let gain_q16_12: i32 = gains_q16[k] else 0
-    noise_shape_quantizer(&nsq, ps_indices.signal_type, x_sc_q10, &pulses_5, &xq_6, &s_ltp_q15, pred_coef_q12_7, ltpcoef_q14_8, ar_q13_9, lag, harm_shape_firpacked_q14, tilt_q14_10, lf_shp_q14_11, gain_q16_12, lambda_q10, offset_q10, ps_enc_c.subfr_length, ps_enc_c.shaping_lpcorder, ps_enc_c.predict_lpcorder)
+    noise_shape_quantizer(
+      &nsq,
+      ps_indices.signal_type,
+      x_sc_q10,
+      &pulses_5,
+      &xq_6,
+      &s_ltp_q15,
+      pred_coef_q12_7,
+      ltpcoef_q14_8,
+      ar_q13_9,
+      lag,
+      harm_shape_firpacked_q14,
+      tilt_q14_10,
+      lf_shp_q14_11,
+      gain_q16_12,
+      lambda_q10,
+      offset_q10,
+      ps_enc_c.subfr_length,
+      ps_enc_c.shaping_lpcorder,
+      ps_enc_c.predict_lpcorder,
+    )
     x16_at = wrap(x16_at + ps_enc_c.subfr_length)
     pulses_at = wrap(pulses_at + ps_enc_c.subfr_length)
     pxq_at = wrap(pxq_at + ps_enc_c.subfr_length)
@@ -145,7 +199,27 @@ export positional fn nsq(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.Ns
   OpusMaths.move_within(&nsq.s_ltp_shp_q14, 0, ps_enc_c.frame_length, ps_enc_c.ltp_mem_length)
 }
 
-positional fn noise_shape_quantizer(nsq: &SilkStates.NsqState, signal_type: i32, x_sc_q10: [i32], pulses: &[i8], xq: &[i16], s_ltp_q15: &[i32], a_q12: [i16], b_q14: [i16], ar_shp_q13: [i16], lag: i32, harm_shape_firpacked_q14: i32, tilt_q14: i32, lf_shp_q14: i32, gain_q16: i32, lambda_q10: i32, offset_q10: i32, length_: i32, shaping_lpcorder: i32, predict_lpcorder: i32) {
+positional fn noise_shape_quantizer(
+  nsq: &SilkStates.NsqState,
+  signal_type: i32,
+  x_sc_q10: [i32],
+  pulses: &[i8],
+  xq: &[i16],
+  s_ltp_q15: &[i32],
+  a_q12: [i16],
+  b_q14: [i16],
+  ar_shp_q13: [i16],
+  lag: i32,
+  harm_shape_firpacked_q14: i32,
+  tilt_q14: i32,
+  lf_shp_q14: i32,
+  gain_q16: i32,
+  lambda_q10: i32,
+  offset_q10: i32,
+  length_: i32,
+  shaping_lpcorder: i32,
+  predict_lpcorder: i32,
+) {
   var shp_lag_ptr_at: i32 = wrap(nsq.s_ltp_shp_buf_idx - lag + 1)
   var pred_lag_ptr_at: i32 = wrap(nsq.s_ltp_buf_idx - lag + 2)
   let gain_q10: i32 = gain_q16 >> 6
@@ -155,7 +229,12 @@ positional fn noise_shape_quantizer(nsq: &SilkStates.NsqState, signal_type: i32,
     // Generate dither
     nsq.rand_seed = wrap(907633515 + nsq.rand_seed * 196314165)
     // Short-term prediction
-    let lpc_pred_q10: i32 = noise_shape_quantizer_short_prediction(nsq.s_lpc_q14, ps_lpc_q14_at, a_q12, predict_lpcorder)
+    let lpc_pred_q10: i32 = noise_shape_quantizer_short_prediction(
+      nsq.s_lpc_q14,
+      ps_lpc_q14_at,
+      a_q12,
+      predict_lpcorder,
+    )
     var ltp_pred_q13: i32
     // Long-term prediction
     if signal_type == OpusSizes.type_voiced {
@@ -187,7 +266,11 @@ positional fn noise_shape_quantizer(nsq: &SilkStates.NsqState, signal_type: i32,
     tmp1 = wrap(tmp1 - n_lf_q12)
     if lag > 0 {
       // Symmetric, packed FIR coefficients
-      var n_ltp_q13: i32 = OpusMaths.smulwb(OpusMaths.add_sat32(nsq.s_ltp_shp_q14[shp_lag_ptr_at], nsq.s_ltp_shp_q14[shp_lag_ptr_at - 2]), harm_shape_firpacked_q14) else 0
+      var n_ltp_q13: i32 = OpusMaths.smulwb(
+        OpusMaths.add_sat32(nsq.s_ltp_shp_q14[shp_lag_ptr_at], nsq.s_ltp_shp_q14[shp_lag_ptr_at - 2]),
+        harm_shape_firpacked_q14,
+      )
+          else 0
       n_ltp_q13 = OpusMaths.smlawt(n_ltp_q13, nsq.s_ltp_shp_q14[shp_lag_ptr_at - 1], harm_shape_firpacked_q14) else 0
       n_ltp_q13 = wrap(n_ltp_q13 << 1)
       wrap(shp_lag_ptr_at += 1)
@@ -294,7 +377,19 @@ positional fn noise_shape_quantizer(nsq: &SilkStates.NsqState, signal_type: i32,
   OpusMaths.move_within(&nsq.s_lpc_q14, 0, length_, OpusSizes.nsq_lpc_buf_length)
 }
 
-positional fn nsq_scale_states(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, x16: [i16], x_sc_q10: &[i32], s_ltp: [i16], s_ltp_q15: &[i32], subfr: i32, ltp_scale_q14: i32, gains_q16: [i32], pitch_l: [i32], signal_type: i32) {
+positional fn nsq_scale_states(
+  ps_enc_c: &SilkStates.EncoderState,
+  nsq: &SilkStates.NsqState,
+  x16: [i16],
+  x_sc_q10: &[i32],
+  s_ltp: [i16],
+  s_ltp_q15: &[i32],
+  subfr: i32,
+  ltp_scale_q14: i32,
+  gains_q16: [i32],
+  pitch_l: [i32],
+  signal_type: i32,
+) {
   let lag: i32 = pitch_l[subfr] else 0
   var inv_gain_q31: i32 = OpusMaths.inverse32_var_q(max(gains_q16[subfr], 1), 47) else 0
   // Scale input
@@ -340,9 +435,24 @@ positional fn nsq_scale_states(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkSta
   }
 }
 
-/// I
-/// I
-export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, ps_indices: &SilkStates.Indices, x16: [i16], pulses: &[i8], pred_coef_q12: [i16], ltpcoef_q14: [i16], ar_q13: [i16], harm_shape_gain_q14: [i32], tilt_q14: [i32], lf_shp_q14: [i32], gains_q16: [i32], pitch_l: [i32], lambda_q10: i32, ltp_scale_q14: i32) {
+/// I I
+export positional fn nsq_del_dec(
+  ps_enc_c: &SilkStates.EncoderState,
+  nsq: &SilkStates.NsqState,
+  ps_indices: &SilkStates.Indices,
+  x16: [i16],
+  pulses: &[i8],
+  pred_coef_q12: [i16],
+  ltpcoef_q14: [i16],
+  ar_q13: [i16],
+  harm_shape_gain_q14: [i32],
+  tilt_q14: [i32],
+  lf_shp_q14: [i32],
+  gains_q16: [i32],
+  pitch_l: [i32],
+  lambda_q10: i32,
+  ltp_scale_q14: i32,
+) {
   var x16_at: i32 = 0
   var pulses_at: i32 = 0
   // Set unvoiced lag to the previous one, overwrite later for voiced
@@ -361,7 +471,8 @@ export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkS
     OpusMaths.copy(&ps_dd.s_lpc_q14, nsq.s_lpc_q14, OpusSizes.nsq_lpc_buf_length)
     ps_dd.s_ar2_q14 = nsq.s_ar2_q14
   }
-  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_indices.signal_type >> 1][ps_indices.quant_offset_type] else 0
+  let offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_indices.signal_type >> 1][ps_indices.quant_offset_type]
+      else 0
   let smpl_buf_idx = stack([i32; 1])
   // index of oldest samples
   smpl_buf_idx[0] = 0
@@ -432,9 +543,17 @@ export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkS
             if last_smple_idx < 0 {
               last_smple_idx = wrap(last_smple_idx + OpusSizes.decision_delay)
             }
-            pulses[pulses_at + (i - decision_delay)] = wrap(OpusMaths.rshift_round(ps_dd_2.q_q10[last_smple_idx], 10)) else { return }
-            nsq.xq[pxq_at + (i - decision_delay)] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(ps_dd_2.xq_q14[last_smple_idx], gains_q16[1]), 14)) else { return }
-            nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay + i] = ps_dd_2.shape_q14[last_smple_idx] else { return }
+            pulses[pulses_at + (i - decision_delay)] = wrap(OpusMaths.rshift_round(
+              ps_dd_2.q_q10[last_smple_idx],
+              10,
+            )) else { return }
+            nsq.xq[pxq_at + (i - decision_delay)] = OpusMaths.sat16(OpusMaths.rshift_round(
+              OpusMaths.smulww(ps_dd_2.xq_q14[last_smple_idx], gains_q16[1]),
+              14,
+            )) else { return }
+            nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay + i] = ps_dd_2.shape_q14[last_smple_idx] else {
+              return
+            }
           }
           subfr = 0
         }
@@ -443,13 +562,34 @@ export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkS
         let s_ltp_2 = &s_ltp[start_idx..] else { return }
         let xq_3 = nsq.xq[start_idx + k * ps_enc_c.subfr_length..] else { return }
         let pred_coef_q12_4 = pred_coef_q12[a_q12_at..] else { return }
-        SilkPredictors.lpc_analysis_filter(&s_ltp_2, xq_3, pred_coef_q12_4, wrap(ps_enc_c.ltp_mem_length - start_idx), ps_enc_c.predict_lpcorder)
+        SilkPredictors.lpc_analysis_filter(
+          &s_ltp_2,
+          xq_3,
+          pred_coef_q12_4,
+          wrap(ps_enc_c.ltp_mem_length - start_idx),
+          ps_enc_c.predict_lpcorder,
+        )
         nsq.s_ltp_buf_idx = ps_enc_c.ltp_mem_length
         nsq.rewhite_flag = 1
       }
     }
     let x16_5 = x16[x16_at..] else { return }
-    nsq_del_dec_scale_states(&ps_enc_c, &nsq, &ps_del_dec, x16_5, &x_sc_q10, s_ltp, &s_ltp_q15, k, ps_enc_c.n_states_delayed_decision, ltp_scale_q14, gains_q16, pitch_l, ps_indices.signal_type, decision_delay)
+    nsq_del_dec_scale_states(
+      &ps_enc_c,
+      &nsq,
+      &ps_del_dec,
+      x16_5,
+      &x_sc_q10,
+      s_ltp,
+      &s_ltp_q15,
+      k,
+      ps_enc_c.n_states_delayed_decision,
+      ltp_scale_q14,
+      gains_q16,
+      pitch_l,
+      ps_indices.signal_type,
+      decision_delay,
+    )
     let pulses_6 = &pulses[pulses_at..] else { return }
     let xq_7 = &nsq.xq[pxq_at..] else { return }
     let pred_coef_q12_8 = pred_coef_q12[a_q12_at..] else { return }
@@ -458,7 +598,34 @@ export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkS
     let tilt_q14_11: i32 = tilt_q14[k] else 0
     let lf_shp_q14_12: i32 = lf_shp_q14[k] else 0
     let gain_q16_13: i32 = gains_q16[k] else 0
-    noise_shape_quantizer_del_dec(&nsq, &ps_del_dec, ps_indices.signal_type, x_sc_q10, &pulses_6, &xq_7, &s_ltp_q15, &delayed_gain_q10, pred_coef_q12_8, ltpcoef_q14_9, ar_q13_10, lag, harm_shape_firpacked_q14, tilt_q14_11, lf_shp_q14_12, gain_q16_13, lambda_q10, offset_q10, ps_enc_c.subfr_length, subfr, ps_enc_c.shaping_lpcorder, ps_enc_c.predict_lpcorder, ps_enc_c.warping_q16, ps_enc_c.n_states_delayed_decision, &smpl_buf_idx, decision_delay)
+    noise_shape_quantizer_del_dec(
+      &nsq,
+      &ps_del_dec,
+      ps_indices.signal_type,
+      x_sc_q10,
+      &pulses_6,
+      &xq_7,
+      &s_ltp_q15,
+      &delayed_gain_q10,
+      pred_coef_q12_8,
+      ltpcoef_q14_9,
+      ar_q13_10,
+      lag,
+      harm_shape_firpacked_q14,
+      tilt_q14_11,
+      lf_shp_q14_12,
+      gain_q16_13,
+      lambda_q10,
+      offset_q10,
+      ps_enc_c.subfr_length,
+      subfr,
+      ps_enc_c.shaping_lpcorder,
+      ps_enc_c.predict_lpcorder,
+      ps_enc_c.warping_q16,
+      ps_enc_c.n_states_delayed_decision,
+      &smpl_buf_idx,
+      decision_delay,
+    )
     wrap(subfr += 1)
     x16_at = wrap(x16_at + ps_enc_c.subfr_length)
     pulses_at = wrap(pulses_at + ps_enc_c.subfr_length)
@@ -484,8 +651,13 @@ export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkS
     if last_smple_idx < 0 {
       last_smple_idx = wrap(last_smple_idx + OpusSizes.decision_delay)
     }
-    pulses[pulses_at + (i - decision_delay)] = wrap(OpusMaths.rshift_round(ps_dd_3.q_q10[last_smple_idx], 10)) else { return }
-    nsq.xq[pxq_at + (i - decision_delay)] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(ps_dd_3.xq_q14[last_smple_idx], gain_q10), 8)) else { return }
+    pulses[pulses_at + (i - decision_delay)] = wrap(OpusMaths.rshift_round(ps_dd_3.q_q10[last_smple_idx], 10)) else {
+      return
+    }
+    nsq.xq[pxq_at + (i - decision_delay)] = OpusMaths.sat16(OpusMaths.rshift_round(
+      OpusMaths.smulww(ps_dd_3.xq_q14[last_smple_idx], gain_q10),
+      8,
+    )) else { return }
     nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay + i] = ps_dd_3.shape_q14[last_smple_idx] else { return }
   }
   let from_15 = ps_dd_3.s_lpc_q14[ps_enc_c.subfr_length..] else { return }
@@ -501,7 +673,34 @@ export positional fn nsq_del_dec(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkS
 }
 
 // Noise shape quantizer for one subframe
-positional fn noise_shape_quantizer_del_dec(nsq: &SilkStates.NsqState, ps_del_dec: &[Path], signal_type: i32, x_q10: [i32], pulses: &[i8], xq: &[i16], s_ltp_q15: &[i32], delayed_gain_q10: &[i32], a_q12: [i16], b_q14: [i16], ar_shp_q13: [i16], lag: i32, harm_shape_firpacked_q14: i32, tilt_q14: i32, lf_shp_q14: i32, gain_q16: i32, lambda_q10: i32, offset_q10: i32, length_: i32, subfr: i32, shaping_lpcorder: i32, predict_lpcorder: i32, warping_q16: i32, n_states_delayed_decision: i32, smpl_buf_idx: &[i32], decision_delay: i32) {
+positional fn noise_shape_quantizer_del_dec(
+  nsq: &SilkStates.NsqState,
+  ps_del_dec: &[Path],
+  signal_type: i32,
+  x_q10: [i32],
+  pulses: &[i8],
+  xq: &[i16],
+  s_ltp_q15: &[i32],
+  delayed_gain_q10: &[i32],
+  a_q12: [i16],
+  b_q14: [i16],
+  ar_shp_q13: [i16],
+  lag: i32,
+  harm_shape_firpacked_q14: i32,
+  tilt_q14: i32,
+  lf_shp_q14: i32,
+  gain_q16: i32,
+  lambda_q10: i32,
+  offset_q10: i32,
+  length_: i32,
+  subfr: i32,
+  shaping_lpcorder: i32,
+  predict_lpcorder: i32,
+  warping_q16: i32,
+  n_states_delayed_decision: i32,
+  smpl_buf_idx: &[i32],
+  decision_delay: i32,
+) {
   let ps_sample_state = stack([[Sample; 2]; 4])
   var shp_lag_ptr_at: i32 = wrap(nsq.s_ltp_shp_buf_idx - lag + 1)
   var pred_lag_ptr_at: i32 = wrap(nsq.s_ltp_buf_idx - lag + 2)
@@ -529,7 +728,11 @@ positional fn noise_shape_quantizer_del_dec(nsq: &SilkStates.NsqState, ps_del_de
     // Long-term shaping
     if lag > 0 {
       // Symmetric, packed FIR coefficients
-      n_ltp_q14 = OpusMaths.smulwb(OpusMaths.add_sat32(nsq.s_ltp_shp_q14[shp_lag_ptr_at], nsq.s_ltp_shp_q14[shp_lag_ptr_at - 2]), harm_shape_firpacked_q14) else 0
+      n_ltp_q14 = OpusMaths.smulwb(
+        OpusMaths.add_sat32(nsq.s_ltp_shp_q14[shp_lag_ptr_at], nsq.s_ltp_shp_q14[shp_lag_ptr_at - 2]),
+        harm_shape_firpacked_q14,
+      )
+          else 0
       n_ltp_q14 = OpusMaths.smlawt(n_ltp_q14, nsq.s_ltp_shp_q14[shp_lag_ptr_at - 1], harm_shape_firpacked_q14) else 0
       // Q12 -> Q14
       n_ltp_q14 = wrap(ltp_pred_q14 - (n_ltp_q14 << 2))
@@ -549,7 +752,12 @@ positional fn noise_shape_quantizer_del_dec(nsq: &SilkStates.NsqState, ps_del_de
       // Pointer used in short term prediction and shaping
       let ps_lpc_q14_at: i32 = wrap(15 + i)
       // Short-term prediction
-      var lpc_pred_q14: i32 = noise_shape_quantizer_short_prediction(ps_dd.s_lpc_q14, ps_lpc_q14_at, a_q12, predict_lpcorder)
+      var lpc_pred_q14: i32 = noise_shape_quantizer_short_prediction(
+        ps_dd.s_lpc_q14,
+        ps_lpc_q14_at,
+        a_q12,
+        predict_lpcorder,
+      )
       // Q10 -> Q14
       lpc_pred_q14 = wrap(lpc_pred_q14 << 4)
       // Noise shape feedback
@@ -757,7 +965,10 @@ positional fn noise_shape_quantizer_del_dec(nsq: &SilkStates.NsqState, ps_del_de
     let ps_dd_2 = &ps_del_dec[winner_ind] else { return }
     if subfr > 0 or i >= decision_delay {
       pulses[i - decision_delay] = wrap(OpusMaths.rshift_round(ps_dd_2.q_q10[last_smple_idx], 10)) else { return }
-      xq[i - decision_delay] = OpusMaths.sat16(OpusMaths.rshift_round(OpusMaths.smulww(ps_dd_2.xq_q14[last_smple_idx], delayed_gain_q10[last_smple_idx]), 8)) else { return }
+      xq[i - decision_delay] = OpusMaths.sat16(OpusMaths.rshift_round(
+        OpusMaths.smulww(ps_dd_2.xq_q14[last_smple_idx], delayed_gain_q10[last_smple_idx]),
+        8,
+      )) else { return }
       nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay] = ps_dd_2.shape_q14[last_smple_idx] else { return }
       s_ltp_q15[nsq.s_ltp_buf_idx - decision_delay] = ps_dd_2.pred_q15[last_smple_idx] else { return }
     }
@@ -788,7 +999,22 @@ positional fn noise_shape_quantizer_del_dec(nsq: &SilkStates.NsqState, ps_del_de
 }
 
 // OVERRIDE_silk_noise_shape_quantizer_del_dec
-positional fn nsq_del_dec_scale_states(ps_enc_c: &SilkStates.EncoderState, nsq: &SilkStates.NsqState, ps_del_dec: &[Path], x16: [i16], x_sc_q10: &[i32], s_ltp: [i16], s_ltp_q15: &[i32], subfr: i32, n_states_delayed_decision: i32, ltp_scale_q14: i32, gains_q16: [i32], pitch_l: [i32], signal_type: i32, decision_delay: i32) {
+positional fn nsq_del_dec_scale_states(
+  ps_enc_c: &SilkStates.EncoderState,
+  nsq: &SilkStates.NsqState,
+  ps_del_dec: &[Path],
+  x16: [i16],
+  x_sc_q10: &[i32],
+  s_ltp: [i16],
+  s_ltp_q15: &[i32],
+  subfr: i32,
+  n_states_delayed_decision: i32,
+  ltp_scale_q14: i32,
+  gains_q16: [i32],
+  pitch_l: [i32],
+  signal_type: i32,
+  decision_delay: i32,
+) {
   let lag: i32 = pitch_l[subfr] else 0
   var inv_gain_q31: i32 = OpusMaths.inverse32_var_q(max(gains_q16[subfr], 1), 47) else 0
   // Scale input

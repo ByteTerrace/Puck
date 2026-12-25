@@ -3,8 +3,6 @@
 /// past the end gives zeros, and a write past it sets [Coder.error]. See `NOTICE.md`.
 module OpusCoder
 
-
-
 /// See `ec_ctx` of the reference.
 export struct Coder {
   buf: &[u8] = []
@@ -255,7 +253,8 @@ export positional fn ec_enc_patch_initial_bits(this: &Coder, val: u32, nbits: u3
     } else {
       if this.rng <= u32(OpusSizes.ec_code_top) >> (nbits & 31) {
         // The renormalization loop has never been run.
-        this.val = (this.val & (~wrap(mask << (OpusSizes.ec_code_shift & 31)))) | wrap(val << (wrap(OpusSizes.ec_code_shift + shift) & 31))
+        this.val = (this.val & (~wrap(mask << (OpusSizes.ec_code_shift & 31))))
+            | wrap(val << (wrap(OpusSizes.ec_code_shift + shift) & 31))
       } else {
         // The encoder hasn't even encoded _nbits of data yet.
         this.error = -1
@@ -266,7 +265,12 @@ export positional fn ec_enc_patch_initial_bits(this: &Coder, val: u32, nbits: u3
 
 /// See `ec_enc_shrink` of the reference.
 export positional fn ec_enc_shrink(this: &Coder, size_: u32) {
-  OpusMaths.move_within(&this.buf, wrap(size_ - this.end_offs), wrap(this.storage - this.end_offs), this.end_offs) else { return }
+  OpusMaths.move_within(
+    &this.buf,
+    wrap(size_ - this.end_offs),
+    wrap(this.storage - this.end_offs),
+    this.end_offs,
+  ) else { return }
   this.storage = size_
 }
 
@@ -315,7 +319,8 @@ export positional fn ec_enc_done(this: &Coder) {
           window = window & wrap(u32(wrap((i32(1) << (l & 31)) - 1)))
           this.error = -1
         }
-        this.buf[this.storage - this.end_offs - 1] = wrap(this.buf[this.storage - this.end_offs - 1] | wrap(u8(window))) else { return }
+        this.buf[this.storage - this.end_offs - 1] = wrap(this.buf[this.storage - this.end_offs - 1]
+            | wrap(u8(window))) else { return }
       }
     }
   }
@@ -372,13 +377,13 @@ export positional fn ec_enc_done(this: &Coder) {
 // URL="http://www.stanford.edu/class/ee398a/handouts/papers/Moffat98ArithmCoding.pdf"
 // }
 positional fn ec_read_byte(this: &Coder) -> i32 {
-  let given: i32 = if this.offs < this.storage then this.buf[this.offs] else 0 else 0
+  let given: i32 = if this.offs < this.storage then this.from[this.offs] else 0 else 0
   wrap(this.offs += 1)
   return given
 }
 
 positional fn ec_read_byte_from_end(this: &Coder) -> i32 {
-  let given: i32 = if this.end_offs < this.storage then this.buf[this.storage - (this.end_offs + 1)] else 0 else 0
+  let given: i32 = if this.end_offs < this.storage then this.from[this.storage - (this.end_offs + 1)] else 0 else 0
   wrap(this.end_offs += 1)
   return given
 }
@@ -412,7 +417,11 @@ export positional fn ec_decode(this: &Coder, ft: u32) -> u32 {
 export positional fn ec_decode_bin(this: &Coder, bits: u32) -> u32 {
   this.ext = this.rng >> (bits & 31)
   let s_: u32 = this.val / this.ext else 0
-  return wrap(wrap(u32(i32(1) << (bits & 31))) - (s_ + 1 + (wrap(wrap(u32(i32(1) << (bits & 31))) - (s_ + 1)) & wrap(u32(wrap(-(if i32(1) << (bits & 31) < s_ + 1 then i32(1) else 0)))))))
+  return wrap(wrap(u32(i32(1) << (bits & 31)))
+      - (s_
+          + 1
+          + (wrap(wrap(u32(i32(1) << (bits & 31))) - (s_ + 1))
+              & wrap(u32(wrap(-(if i32(1) << (bits & 31) < s_ + 1 then i32(1) else 0)))))))
 }
 
 /// See `ec_dec_update` of the reference.
@@ -523,12 +532,39 @@ export positional fn ec_dec_bits(this: &Coder, bits: u32) -> u32 {
 
 /// Begins to write a packet into [buf], and has room for [size] bytes of it.
 export positional fn enc_init(this: &Coder, buf: &[u8], size: u32) {
-  this = Coder(buf = buf, storage = size, end_offs = 0, end_window = 0, nend_bits = 0, nbits_total = 33, offs = 0, rng = 1 << 31, val = 0, ext = 0, rem = -1, error = 0)
+  this = Coder(
+    buf = buf,
+    storage = size,
+    end_offs = 0,
+    end_window = 0,
+    nend_bits = 0,
+    nbits_total = 33,
+    offs = 0,
+    rng = 1 << 31,
+    val = 0,
+    ext = 0,
+    rem = -1,
+    error = 0,
+  )
 }
 
 /// Begins to read the packet [buf].
 export positional fn dec_init(this: &Coder, buf: [u8]) {
-  this = Coder(buf = [], from = buf, storage = u32(length(buf)), end_offs = 0, end_window = 0, nend_bits = 0, nbits_total = 9, offs = 0, rng = 128, val = 0, ext = 0, rem = 0, error = 0)
+  this = Coder(
+    buf = [],
+    from = buf,
+    storage = u32(length(buf)),
+    end_offs = 0,
+    end_window = 0,
+    nend_bits = 0,
+    nbits_total = 9,
+    offs = 0,
+    rng = 128,
+    val = 0,
+    ext = 0,
+    rem = 0,
+    error = 0,
+  )
   this.rem = ec_read_byte(&this)
   this.val = wrap(this.rng - 1 - u32(wrap(u32(this.rem)) >> 1))
   ec_dec_normalize(&this)

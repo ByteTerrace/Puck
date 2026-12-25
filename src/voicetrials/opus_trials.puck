@@ -1,0 +1,89 @@
+/// Decodes the test vectors of the codec of RFC 6716 as the reference's own program does: a file with a head of eight
+/// bytes for each packet, its length and the state of the coder behind it, both with the highest byte first.
+///
+///     opus_trials decode <packets> <samples> <rate> <channels>
+///
+/// It writes the samples, tells how many packets ended in another state than the file says, and ends with 1 if one did.
+raw module OpusTrials takes Arenas, Bytes, Cpu, Faults, Gates, Memory, Os, Pages
+import Arenas
+import OpusDecoder
+import Os
+import Pages
+import Texts
+
+struct Room { decoder: OpusDecoder.Decoder packet: [u8; 65536] samples: [i16; 11520] }
+
+entry(start: ptr) -> u32 {
+  let words = stack([[u8]; 6])
+  let kept = stack([[u8; 1024]; 6])
+  for i in 0..6 { words[i] = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" }
+  if words[0] == "decode" { return decode(&kept[1], &kept[2], number(words[3]), number(words[4])) }
+  let _ = Os.warn(text = "opus_trials decode <packets> <samples> <rate> <channels>\n")
+  return 2
+}
+
+positional fn number(text: [u8]) -> u32 { return u32(Texts.parse_u64(text = text) else 0) else 0 }
+
+positional fn told(text: [u8], count: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(text)
+  w.write_number(count)
+  w.write("\n")
+  let _ = Os.out(text = w.written() else "")
+}
+
+positional fn read_all(file: u64, to: &[u8]) -> bool {
+  var count: u64 = 0
+  while count < length(to) bound greatest(u32) {
+    let got = Os.read(file = file, to = &to[count..]) else 0
+    if got == 0 { return false }
+    count = min(sat(count + got), length(to))
+  }
+  return true
+}
+
+positional fn highest_first(at: [u8; 4]) -> u32 { return bswap(load(u32, at)) }
+
+positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32) -> u32 {
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 20) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  if not own.decoder.open(rate = rate, channels = channels) { return 2 }
+  let packets = Os.open_read(path = address(from))
+  let _ = Os.remove(path = address(to))
+  let samples = Os.open_over(path = address(to))
+  if packets == 0 or samples == 0 { return 1 }
+  var count: u64 = 0
+  var other: u64 = 0
+  var refused: u64 = 0
+  var time: u64 = 0
+  let head = stack([u8; 8])
+  while read_all(packets, &head) unbounded {
+    let bytes = highest_first(head[0..4])
+    let range = highest_first(head[4..8])
+    let packet = &own.packet[0..bytes] else { return 1 }
+    if not read_all(packets, &packet) { return 1 }
+    let begun = Os.now_ns()
+    let made = own.decoder.decode(
+      packet = packet,
+      pcm = &own.samples,
+      most = if bytes == 0 then rate / 50 else 5760,
+      is_repair = false,
+    )
+        else 0
+    wrap(time += Os.now_ns() - begun)
+    if made == 0 { wrap(refused += 1) }
+    if bytes != 0 and range != 0 and range != own.decoder.last_range { wrap(other += 1) }
+    let done = own.samples[0..u64(made) * channels] else { return 1 }
+    let _ = Os.write(file = samples, bytes = view_from_pointer([u8], address(done), size(done)))
+    wrap(count += 1)
+  }
+  Os.close(file = samples)
+  told("packets ", count)
+  told("refused ", refused)
+  told("with another state behind them ", other)
+  told("ns a packet ", time / max(count, 1))
+  return if other == 0 and refused == 0 then 0 else 1
+}

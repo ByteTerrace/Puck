@@ -259,15 +259,14 @@ example {
 
 // ---- Rows of numbers
 
-/// Copies the first [count] of [from] to [to]. What does not fit is left out. Within one row take
-/// [move_within].
+/// Copies the first [count] of [from] to [to]. What does not fit is left out. Within one row take [move_within].
 export positional fn copy(to: &[T], from: [T], count: i32) where T in integer {
   let n = min(min(u64(max(count, 0)), length(to)), length(from))
   Views.copy_items(to = &to, from = from[0..n])
 }
 
-/// Copies [count] numbers of [items] from [from] to [to] as they were before, also where the two overlap. Copies none if
-/// they do not all lie there.
+/// Copies [count] numbers of [items] from [from] to [to] as they were before, also where the two overlap. Copies none
+/// if they do not all lie there.
 export positional fn move_within(items: &[T], to: i32, from: i32, count: i32) where T in integer {
   let _ = Views.copy_within(items = &items, to = to, from = from, count = count)
 }

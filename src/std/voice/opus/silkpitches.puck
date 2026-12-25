@@ -1,9 +1,20 @@
 /// See the reference.
 module SilkPitches
 
-
 // FIXED POINT CORE PITCH ANALYSIS FUNCTION
-positional fn pitch_analysis_core(frame_unscaled: [i16], pitch_out: &[i32], lag_index: &[i16], contour_index: &[i8], ltpcorr_q15: &[i32], given_prev_lag: i32, search_thres1_q16: i32, search_thres2_q13: i32, fs_k_hz: i32, complexity: i32, nb_subfr: i32) -> i32 {
+positional fn pitch_analysis_core(
+  frame_unscaled: [i16],
+  pitch_out: &[i32],
+  lag_index: &[i16],
+  contour_index: &[i8],
+  ltpcorr_q15: &[i32],
+  given_prev_lag: i32,
+  search_thres1_q16: i32,
+  search_thres2_q13: i32,
+  fs_k_hz: i32,
+  complexity: i32,
+  nb_subfr: i32,
+) -> i32 {
   var prev_lag = given_prev_lag
   let filt_state = stack([i32; 6])
   let d_srch = stack([i32; OpusSizes.pe_d_srch_length])
@@ -100,7 +111,12 @@ positional fn pitch_analysis_core(frame_unscaled: [i16], pitch_out: &[i32], lag_
       // Check that we are within range of the array
       cross_corr = xcorr32[72 - d] else 0
       // Add contribution of new sample and remove contribution from oldest sample
-      normalizer = wrap(normalizer + (OpusMaths.smulbb(target_ptr[basis_ptr_at], target_ptr[basis_ptr_at]) - OpusMaths.smulbb(target_ptr[basis_ptr_at + OpusSizes.sf_length_8khz], target_ptr[basis_ptr_at + OpusSizes.sf_length_8khz])))
+      normalizer = wrap(normalizer
+          + (OpusMaths.smulbb(target_ptr[basis_ptr_at], target_ptr[basis_ptr_at])
+              - OpusMaths.smulbb(
+                target_ptr[basis_ptr_at + OpusSizes.sf_length_8khz],
+                target_ptr[basis_ptr_at + OpusSizes.sf_length_8khz],
+              )))
       c[k * 65 + (d - 8)] = wrap(OpusMaths.div32_var_q(cross_corr, normalizer, 14)) else { return 0 }
       wrap(d += 1)
     }
@@ -224,7 +240,9 @@ positional fn pitch_analysis_core(frame_unscaled: [i16], pitch_out: &[i32], lag_
         let target_ptr_12 = target_ptr[basis_ptr_at..]
         let target_ptr_13 = target_ptr[basis_ptr_at..]
         let energy_basis: i32 = SilkMaths.inner_prod_aligned(target_ptr_12, target_ptr_13, OpusSizes.sf_length_8khz)
-        c[k * 132 + (d - 14)] = wrap(OpusMaths.div32_var_q(cross_corr, wrap(energy_target + energy_basis), 14)) else { return 0 }
+        c[k * 132 + (d - 14)] = wrap(OpusMaths.div32_var_q(cross_corr, wrap(energy_target + energy_basis), 14)) else {
+          return 0
+        }
       } else {
         // Q13
         c[k * 132 + (d - 14)] = 0 else { return 0 }
@@ -312,7 +330,9 @@ positional fn pitch_analysis_core(frame_unscaled: [i16], pitch_out: &[i32], lag_
       ccmax_new_b = wrap(ccmax_new_b - prev_lag_bias_q13)
     }
     // Find maximum biased correlation
-    if ccmax_new_b > ccmax_b and ccmax_new > OpusMaths.smulbb(nb_subfr, search_thres2_q13) and ((SilkTables.cb_lags_stage2[0][cbimax_new] <= 16) else false) {
+    if ccmax_new_b > ccmax_b
+        and ccmax_new > OpusMaths.smulbb(nb_subfr, search_thres2_q13)
+        and ((SilkTables.cb_lags_stage2[0][cbimax_new] <= 16) else false) {
       // Correlation needs to be high enough to be voiced
       // Lag must be in range
       ccmax_b = ccmax_new_b
@@ -436,7 +456,14 @@ positional fn pitch_analysis_core(frame_unscaled: [i16], pitch_out: &[i32], lag_
 // sf4: lag range (-6,....8) total 15 correlations
 // In total 48 correlations. The direct implementation computed in worst
 // case 4*12*5 = 240 correlations, but more likely around 120.
-positional fn p_ana_calc_corr_st3(cross_corr_st3: &[[i32; OpusSizes.pe_nb_stage3_lags]], frame: [i16], start_lag: i32, sf_length: i32, nb_subfr: i32, complexity: i32) {
+positional fn p_ana_calc_corr_st3(
+  cross_corr_st3: &[[i32; OpusSizes.pe_nb_stage3_lags]],
+  frame: [i16],
+  start_lag: i32,
+  sf_length: i32,
+  nb_subfr: i32,
+  complexity: i32,
+) {
   var nb_cbk_search: i32
   var cbk_size: i32
   var lag_range_ptr: [i8]
@@ -483,7 +510,14 @@ positional fn p_ana_calc_corr_st3(cross_corr_st3: &[[i32; OpusSizes.pe_nb_stage3
 
 // Calculate the energies for first two subframes. The energies are
 // calculated recursively.
-positional fn p_ana_calc_energy_st3(energies_st3: &[[i32; OpusSizes.pe_nb_stage3_lags]], frame: [i16], start_lag: i32, sf_length: i32, nb_subfr: i32, complexity: i32) {
+positional fn p_ana_calc_energy_st3(
+  energies_st3: &[[i32; OpusSizes.pe_nb_stage3_lags]],
+  frame: [i16],
+  start_lag: i32,
+  sf_length: i32,
+  nb_subfr: i32,
+  complexity: i32,
+) {
   var nb_cbk_search: i32
   var cbk_size: i32
   var lag_range_ptr: [i8]
@@ -513,9 +547,12 @@ positional fn p_ana_calc_energy_st3(energies_st3: &[[i32; OpusSizes.pe_nb_stage3
     let lag_diff: i32 = wrap(i32(lag_range_ptr[k * 2 + 1]) - lag_range_ptr[k * 2 + 0] + 1) else 0
     for i in 1..lag_diff {
       // remove part outside new window
-      energy = wrap(energy - OpusMaths.smulbb(frame[basis_ptr_at + (sf_length - i)], frame[basis_ptr_at + (sf_length - i)])) else 0
+      energy = wrap(energy
+          - OpusMaths.smulbb(frame[basis_ptr_at + (sf_length - i)], frame[basis_ptr_at + (sf_length - i)]))
+          else 0
       // add part that comes into window
-      energy = OpusMaths.add_sat32(energy, OpusMaths.smulbb(frame[basis_ptr_at + (-i)], frame[basis_ptr_at + (-i)])) else 0
+      energy = OpusMaths.add_sat32(energy, OpusMaths.smulbb(frame[basis_ptr_at + (-i)], frame[basis_ptr_at + (-i)]))
+          else 0
       scratch_mem[lag_counter] = energy else { return }
       wrap(lag_counter += 1)
     }
@@ -533,7 +570,12 @@ positional fn p_ana_calc_energy_st3(energies_st3: &[[i32; OpusSizes.pe_nb_stage3
 }
 
 /// Find pitch lags
-export positional fn find_pitch_lags(ps_enc: &SilkStates.EncoderChannel, ps_enc_ctrl: &SilkStates.EncoderControl, res: &[i16], x: [i16]) {
+export positional fn find_pitch_lags(
+  ps_enc: &SilkStates.EncoderChannel,
+  ps_enc_ctrl: &SilkStates.EncoderControl,
+  res: &[i16],
+  x: [i16],
+) {
   let auto_corr = stack([i32; 17])
   let rc_q15 = stack([i16; OpusSizes.max_find_pitch_lpc_order])
   let a_q24 = stack([i32; OpusSizes.max_find_pitch_lpc_order])
@@ -564,7 +606,13 @@ export positional fn find_pitch_lags(ps_enc: &SilkStates.EncoderChannel, ps_enc_
   SilkAnalysis.apply_sine_window(&wsig_5, x_6, 2, ps_enc.s_cmn.la_pitch)
   let scale = stack([i32; 1])
   // Calculate autocorrelation sequence
-  SilkAnalysis.autocorr(&auto_corr, &scale, wsig, ps_enc.s_cmn.pitch_lpc_win_length, wrap(ps_enc.s_cmn.pitch_estimation_lpcorder + 1))
+  SilkAnalysis.autocorr(
+    &auto_corr,
+    &scale,
+    wsig,
+    ps_enc.s_cmn.pitch_lpc_win_length,
+    wrap(ps_enc.s_cmn.pitch_estimation_lpcorder + 1),
+  )
   // Add white noise, as fraction of energy
   auto_corr[0] = wrap(OpusMaths.smlawb(auto_corr[0], auto_corr[0], 66) + 1)        // 66 is 0.001 in Q16
   // Calculate the reflection coefficients using schur
@@ -581,7 +629,8 @@ export positional fn find_pitch_lags(ps_enc: &SilkStates.EncoderChannel, ps_enc_
   SilkMaths.bwexpander(&a_q12, ps_enc.s_cmn.pitch_estimation_lpcorder, 64881)        // 64881 is 0.99 in Q16
   // LPC analysis filtering
   SilkPredictors.lpc_analysis_filter(&res, x, a_q12, buf_len, ps_enc.s_cmn.pitch_estimation_lpcorder)
-  if ps_enc.s_cmn.indices.signal_type != OpusSizes.type_no_voice_activity and ps_enc.s_cmn.first_frame_after_reset == 0 {
+  if ps_enc.s_cmn.indices.signal_type != OpusSizes.type_no_voice_activity
+      and ps_enc.s_cmn.first_frame_after_reset == 0 {
     // Threshold for pitch estimator
     var thrhld_q13: i32 = 4915        // 4915 is 0.6 in Q13
     thrhld_q13 = OpusMaths.smlabb(thrhld_q13, -32, ps_enc.s_cmn.pitch_estimation_lpcorder)        // -32 is -0.004 in Q13
@@ -593,7 +642,19 @@ export positional fn find_pitch_lags(ps_enc: &SilkStates.EncoderChannel, ps_enc_
     let own_7 = stack([ps_enc.s_cmn.indices.lag_index])
     let own_8 = stack([ps_enc.s_cmn.indices.contour_index])
     let own_9 = stack([ps_enc.ltpcorr_q15])
-    let is_10 = pitch_analysis_core(res, &ps_enc_ctrl.pitch_l, &own_7, &own_8, &own_9, ps_enc.s_cmn.prev_lag, ps_enc.s_cmn.pitch_estimation_threshold_q16, thrhld_q13, ps_enc.s_cmn.fs_k_hz, ps_enc.s_cmn.pitch_estimation_complexity, ps_enc.s_cmn.nb_subfr) == 0
+    let is_10 = pitch_analysis_core(
+      res,
+      &ps_enc_ctrl.pitch_l,
+      &own_7,
+      &own_8,
+      &own_9,
+      ps_enc.s_cmn.prev_lag,
+      ps_enc.s_cmn.pitch_estimation_threshold_q16,
+      thrhld_q13,
+      ps_enc.s_cmn.fs_k_hz,
+      ps_enc.s_cmn.pitch_estimation_complexity,
+      ps_enc.s_cmn.nb_subfr,
+    ) == 0
     ps_enc.s_cmn.indices.lag_index = own_7[0]
     ps_enc.s_cmn.indices.contour_index = own_8[0]
     ps_enc.ltpcorr_q15 = own_9[0]

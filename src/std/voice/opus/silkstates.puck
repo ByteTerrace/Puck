@@ -1,7 +1,6 @@
 /// See the reference.
 module SilkStates
 
-
 /// See `_silk_resampler_state_struct` of the reference.
 export struct Resampler {
   s_iir: [i32; OpusSizes.silk_resampler_max_iir_order]

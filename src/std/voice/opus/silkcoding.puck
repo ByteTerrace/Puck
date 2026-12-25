@@ -1,7 +1,6 @@
 /// See the reference.
 module SilkCoding
 
-
 // shell coder; pulse-subframe length is hardcoded
 positional fn combine_pulses(out: &[i32], in_: [i32], len: i32) {
   for k in 0..len {
@@ -16,7 +15,13 @@ positional fn encode_split(ps_range_enc: &OpusCoder.Coder, p_child1: i32, p: i32
   }
 }
 
-positional fn decode_split(p_child1: &[i16], p_child2: &[i16], ps_range_dec: &OpusCoder.Coder, p: i32, shell_table: [u8]) {
+positional fn decode_split(
+  p_child1: &[i16],
+  p_child2: &[i16],
+  ps_range_dec: &OpusCoder.Coder,
+  p: i32,
+  shell_table: [u8],
+) {
   if p > 0 {
     let shell_table_1 = shell_table[SilkTables.shell_code_table_offsets[p]..] else { return }
     p_child1[0] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, shell_table_1, 8)) else { return }
@@ -110,7 +115,14 @@ positional fn shell_decoder(pulses0: &[i16], ps_range_dec: &OpusCoder.Coder, pul
 }
 
 // Encodes signs of excitation
-positional fn encode_signs(ps_range_enc: &OpusCoder.Coder, pulses: [i8], given_length_: i32, signal_type: i32, quant_offset_type: i32, sum_pulses: [i32]) {
+positional fn encode_signs(
+  ps_range_enc: &OpusCoder.Coder,
+  pulses: [i8],
+  given_length_: i32,
+  signal_type: i32,
+  quant_offset_type: i32,
+  sum_pulses: [i32],
+) {
   var length_ = given_length_
   let icdf = stack([u8; 2])
   icdf[1] = 0
@@ -137,7 +149,14 @@ positional fn encode_signs(ps_range_enc: &OpusCoder.Coder, pulses: [i8], given_l
 }
 
 // Decodes signs of excitation
-positional fn decode_signs(ps_range_dec: &OpusCoder.Coder, pulses: &[i16], given_length_: i32, signal_type: i32, quant_offset_type: i32, sum_pulses: [i32]) {
+positional fn decode_signs(
+  ps_range_dec: &OpusCoder.Coder,
+  pulses: &[i16],
+  given_length_: i32,
+  signal_type: i32,
+  quant_offset_type: i32,
+  sum_pulses: [i32],
+) {
   var length_ = given_length_
   let icdf = stack([u8; 2])
   icdf[1] = 0
@@ -156,7 +175,8 @@ positional fn decode_signs(ps_range_dec: &OpusCoder.Coder, pulses: &[i16], given
           // attach sign
           // conditional implementation
           // implementation with shift, subtraction, multiplication
-          pulses[q_ptr_at + j] = wrap(pulses[q_ptr_at + j] * ((OpusCoder.ec_dec_icdf(&ps_range_dec, icdf, 8) << 1) - 1)) else { return }
+          pulses[q_ptr_at + j] = wrap(pulses[q_ptr_at + j]
+              * ((OpusCoder.ec_dec_icdf(&ps_range_dec, icdf, 8) << 1) - 1)) else { return }
         }
       }
     }
@@ -179,7 +199,9 @@ export positional fn gains_quant(ind: &[i8], gain_q16: &[i32], prev_ind: &[i8], 
     // Compute delta indices and limit
     if k == 0 and conditional == 0 {
       // Full index
-      ind[k] = wrap(OpusMaths.limit(ind[k], wrap(i32(prev_ind[0]) + OpusSizes.min_delta_gain_quant), 63)) else { return }
+      ind[k] = wrap(OpusMaths.limit(ind[k], wrap(i32(prev_ind[0]) + OpusSizes.min_delta_gain_quant), 63)) else {
+        return
+      }
       prev_ind[0] = ind[k] else { return }
     } else {
       // Delta index
@@ -189,7 +211,9 @@ export positional fn gains_quant(ind: &[i8], gain_q16: &[i32], prev_ind: &[i8], 
       if ind[k] > double_step_size_threshold {
         ind[k] = wrap(double_step_size_threshold + (wrap(ind[k] - double_step_size_threshold + 1) >> 1))
       }
-      ind[k] = wrap(OpusMaths.limit(ind[k], OpusSizes.min_delta_gain_quant, OpusSizes.max_delta_gain_quant)) else { return }
+      ind[k] = wrap(OpusMaths.limit(ind[k], OpusSizes.min_delta_gain_quant, OpusSizes.max_delta_gain_quant)) else {
+        return
+      }
       // Accumulate deltas
       if ind[k] > double_step_size_threshold {
         prev_ind[0] = wrap(prev_ind[0] + ((i32(ind[k]) << 1) - double_step_size_threshold))
@@ -282,7 +306,13 @@ positional fn combine_and_check(pulses_comb: &[i32], pulses_in: [i32], max_pulse
 }
 
 /// Encode quantization indices of excitation
-export positional fn encode_pulses(ps_range_enc: &OpusCoder.Coder, signal_type: i32, quant_offset_type: i32, pulses: &[i8], frame_length: i32) {
+export positional fn encode_pulses(
+  ps_range_enc: &OpusCoder.Coder,
+  signal_type: i32,
+  quant_offset_type: i32,
+  pulses: &[i8],
+  frame_length: i32,
+) {
   var rate_level_index: i32 = 0
   let pulses_comb = stack([i32; 8])
   // Fixing Valgrind reported problem
@@ -418,11 +448,18 @@ export positional fn encode_pulses(ps_range_enc: &OpusCoder.Coder, signal_type: 
 }
 
 /// Decode quantization indices of excitation
-export positional fn decode_pulses(ps_range_dec: &OpusCoder.Coder, pulses: &[i16], signal_type: i32, quant_offset_type: i32, frame_length: i32) {
+export positional fn decode_pulses(
+  ps_range_dec: &OpusCoder.Coder,
+  pulses: &[i16],
+  signal_type: i32,
+  quant_offset_type: i32,
+  frame_length: i32,
+) {
   let sum_pulses = stack([i32; OpusSizes.max_nb_shell_blocks])
   let n_lshifts = stack([i32; OpusSizes.max_nb_shell_blocks])
   // Decode rate level
-  let rate_level_index: i32 = OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.rate_levels_icdf[signal_type >> 1], 8) else 0
+  let rate_level_index: i32 = OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.rate_levels_icdf[signal_type >> 1], 8)
+      else 0
   // Calculate number of shell blocks
   var iter: i32 = frame_length >> OpusSizes.log2_shell_codec_frame_length
   if iter * OpusSizes.shell_codec_frame_length < frame_length {
@@ -476,7 +513,13 @@ export positional fn decode_pulses(ps_range_dec: &OpusCoder.Coder, pulses: &[i16
 }
 
 /// Encode side-information parameters to payload
-export positional fn encode_indices(ps_enc_c: &SilkStates.EncoderState, ps_range_enc: &OpusCoder.Coder, frame_index: i32, encode_lbrr: i32, cond_coding: i32) {
+export positional fn encode_indices(
+  ps_enc_c: &SilkStates.EncoderState,
+  ps_range_enc: &OpusCoder.Coder,
+  frame_index: i32,
+  encode_lbrr: i32,
+  cond_coding: i32,
+) {
   let ec_ix = stack([i16; OpusSizes.max_lpc_order])
   let pred_q8 = stack([u8; OpusSizes.max_lpc_order])
   let ps_indices = if encode_lbrr != 0 then &ps_enc_c.indices_lbrr[max(0, min(frame_index, 2))] else &ps_enc_c.indices
@@ -504,7 +547,9 @@ export positional fn encode_indices(ps_enc_c: &SilkStates.EncoderState, ps_range
     OpusCoder.ec_enc_icdf(&ps_range_enc, ps_indices.gains_indices[i], SilkTables.delta_gain_icdf, 8) else { return }
   }
   // Encode NLSFs
-  let cb1_icdf_3 = ps_enc_c.nlsf_book.cb1_icdf[i32(ps_indices.signal_type >> 1) * ps_enc_c.nlsf_book.n_vectors..] else { return }
+  let cb1_icdf_3 = ps_enc_c.nlsf_book.cb1_icdf[i32(ps_indices.signal_type >> 1) * ps_enc_c.nlsf_book.n_vectors..] else {
+    return
+  }
   OpusCoder.ec_enc_icdf(&ps_range_enc, ps_indices.nlsfindices[0], cb1_icdf_3, 8)
   SilkPredictors.nlsf_unpack(&ec_ix, &pred_q8, &ps_enc_c.nlsf_book, ps_indices.nlsfindices[0])
   for i in 0..ps_enc_c.nlsf_book.order {
@@ -512,16 +557,31 @@ export positional fn encode_indices(ps_enc_c: &SilkStates.EncoderState, ps_range
     if is_4 {
       let ec_icdf_5 = ps_enc_c.nlsf_book.ec_icdf[ec_ix[i]..] else { return }
       OpusCoder.ec_enc_icdf(&ps_range_enc, 8, ec_icdf_5, 8)
-      OpusCoder.ec_enc_icdf(&ps_range_enc, wrap(i32(ps_indices.nlsfindices[i + 1]) - OpusSizes.nlsf_quant_max_amplitude), SilkTables.nlsf_ext_icdf, 8)
+      OpusCoder.ec_enc_icdf(
+        &ps_range_enc,
+        wrap(i32(ps_indices.nlsfindices[i + 1]) - OpusSizes.nlsf_quant_max_amplitude),
+        SilkTables.nlsf_ext_icdf,
+        8,
+      )
     } else {
       let is_6 = (ps_indices.nlsfindices[i + 1] <= -4) else false
       if is_6 {
         let ec_icdf_7 = ps_enc_c.nlsf_book.ec_icdf[ec_ix[i]..] else { return }
         OpusCoder.ec_enc_icdf(&ps_range_enc, 0, ec_icdf_7, 8)
-        OpusCoder.ec_enc_icdf(&ps_range_enc, wrap(-i32(ps_indices.nlsfindices[i + 1]) - OpusSizes.nlsf_quant_max_amplitude), SilkTables.nlsf_ext_icdf, 8)
+        OpusCoder.ec_enc_icdf(
+          &ps_range_enc,
+          wrap(-i32(ps_indices.nlsfindices[i + 1]) - OpusSizes.nlsf_quant_max_amplitude),
+          SilkTables.nlsf_ext_icdf,
+          8,
+        )
       } else {
         let ec_icdf_8 = ps_enc_c.nlsf_book.ec_icdf[ec_ix[i]..] else { return }
-        OpusCoder.ec_enc_icdf(&ps_range_enc, wrap(i32(ps_indices.nlsfindices[i + 1]) + OpusSizes.nlsf_quant_max_amplitude), ec_icdf_8, 8)
+        OpusCoder.ec_enc_icdf(
+          &ps_range_enc,
+          wrap(i32(ps_indices.nlsfindices[i + 1]) + OpusSizes.nlsf_quant_max_amplitude),
+          ec_icdf_8,
+          8,
+        )
       }
     }
   }
@@ -575,7 +635,13 @@ export positional fn encode_indices(ps_enc_c: &SilkStates.EncoderState, ps_range
 }
 
 /// Decode side-information parameters from payload
-export positional fn decode_indices(ps_dec: &SilkStates.DecoderState, ps_range_dec: &OpusCoder.Coder, frame_index: i32, decode_lbrr: i32, cond_coding: i32) {
+export positional fn decode_indices(
+  ps_dec: &SilkStates.DecoderState,
+  ps_range_dec: &OpusCoder.Coder,
+  frame_index: i32,
+  decode_lbrr: i32,
+  cond_coding: i32,
+) {
   let ec_ix = stack([i16; OpusSizes.max_lpc_order])
   let pred_q8 = stack([u8; OpusSizes.max_lpc_order])
   var ix: i32
@@ -594,15 +660,25 @@ export positional fn decode_indices(ps_dec: &SilkStates.DecoderState, ps_range_d
     ps_dec.indices.gains_indices[0] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.delta_gain_icdf, 8))
   } else {
     // Independent coding, in two stages: MSB bits followed by 3 LSBs
-    ps_dec.indices.gains_indices[0] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.gain_icdf[ps_dec.indices.signal_type], 8) << 3) else { return }
-    ps_dec.indices.gains_indices[0] = wrap(i32(ps_dec.indices.gains_indices[0]) + i32(wrap(i8(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.uniform8_icdf, 8)))))
+    ps_dec.indices.gains_indices[0] = wrap(OpusCoder.ec_dec_icdf(
+      &ps_range_dec,
+      SilkTables.gain_icdf[ps_dec.indices.signal_type],
+      8,
+    )
+        << 3) else { return }
+    ps_dec.indices.gains_indices[0] = wrap(i32(ps_dec.indices.gains_indices[0])
+        + i32(wrap(i8(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.uniform8_icdf, 8)))))
   }
   // Remaining subframes
   for i in 1..ps_dec.nb_subfr {
-    ps_dec.indices.gains_indices[i] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.delta_gain_icdf, 8)) else { return }
+    ps_dec.indices.gains_indices[i] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.delta_gain_icdf, 8)) else {
+      return
+    }
   }
   // Decode LSF Indices
-  let cb1_icdf_1 = ps_dec.nlsf_book.cb1_icdf[i32(ps_dec.indices.signal_type >> 1) * ps_dec.nlsf_book.n_vectors..] else { return }
+  let cb1_icdf_1 = ps_dec.nlsf_book.cb1_icdf[i32(ps_dec.indices.signal_type >> 1) * ps_dec.nlsf_book.n_vectors..] else {
+    return
+  }
   ps_dec.indices.nlsfindices[0] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, cb1_icdf_1, 8))
   SilkPredictors.nlsf_unpack(&ec_ix, &pred_q8, &ps_dec.nlsf_book, ps_dec.indices.nlsfindices[0])
   for i in 0..ps_dec.nlsf_book.order {
@@ -619,7 +695,11 @@ export positional fn decode_indices(ps_dec: &SilkStates.DecoderState, ps_range_d
   }
   // Decode LSF interpolation factor
   if ps_dec.nb_subfr == OpusSizes.max_nb_subfr {
-    ps_dec.indices.nlsfinterp_coef_q2 = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.nlsf_interpolation_factor_icdf, 8))
+    ps_dec.indices.nlsfinterp_coef_q2 = wrap(OpusCoder.ec_dec_icdf(
+      &ps_range_dec,
+      SilkTables.nlsf_interpolation_factor_icdf,
+      8,
+    ))
   } else {
     ps_dec.indices.nlsfinterp_coef_q2 = 4
   }
@@ -638,8 +718,10 @@ export positional fn decode_indices(ps_dec: &SilkStates.DecoderState, ps_range_d
     }
     if decode_absolute_lag_index != 0 {
       // Absolute decoding
-      ps_dec.indices.lag_index = wrap(i32(wrap(i16(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.pitch_lag_icdf, 8)))) * (ps_dec.fs_k_hz >> 1))
-      ps_dec.indices.lag_index = wrap(i32(ps_dec.indices.lag_index) + i32(wrap(i16(OpusCoder.ec_dec_icdf(&ps_range_dec, ps_dec.pitch_lag_low_bits_icdf, 8)))))
+      ps_dec.indices.lag_index = wrap(i32(wrap(i16(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.pitch_lag_icdf, 8))))
+          * (ps_dec.fs_k_hz >> 1))
+      ps_dec.indices.lag_index = wrap(i32(ps_dec.indices.lag_index)
+          + i32(wrap(i16(OpusCoder.ec_dec_icdf(&ps_range_dec, ps_dec.pitch_lag_low_bits_icdf, 8)))))
     }
     ps_dec.ec_prev_lag_index = ps_dec.indices.lag_index
     // Get countour index
@@ -648,7 +730,11 @@ export positional fn decode_indices(ps_dec: &SilkStates.DecoderState, ps_range_d
     // Decode PERIndex value
     ps_dec.indices.perindex = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.ltp_per_index_icdf, 8))
     for k in 0..ps_dec.nb_subfr {
-      ps_dec.indices.ltpindex[k] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.ltp_gain_icdf_ptrs[ps_dec.indices.perindex], 8)) else { return }
+      ps_dec.indices.ltpindex[k] = wrap(OpusCoder.ec_dec_icdf(
+        &ps_range_dec,
+        SilkTables.ltp_gain_icdf_ptrs[ps_dec.indices.perindex],
+        8,
+      )) else { return }
     }
     // Decode LTP scaling
     if cond_coding == OpusSizes.code_independently {

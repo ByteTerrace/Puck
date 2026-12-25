@@ -1,7 +1,6 @@
 /// See the reference.
 module OpusCombs
 
-
 positional fn resampling_factor(rate: i32) -> i32 {
   var ret: i32
   match rate {
@@ -27,14 +26,27 @@ positional fn resampling_factor(rate: i32) -> i32 {
   return ret
 }
 
-positional fn comb_filter_const(y: &[i32], y_at: i32, x: &[i32], x_at: i32, t: i32, n: i32, g10: i16, g11: i16, g12: i16) {
+positional fn comb_filter_const(
+  y: &[i32],
+  y_at: i32,
+  x: &[i32],
+  x_at: i32,
+  t: i32,
+  n: i32,
+  g10: i16,
+  g11: i16,
+  g12: i16,
+) {
   var x4: i32 = x[x_at + (-t - 2)] else 0
   var x3: i32 = x[x_at + (-t - 1)] else 0
   var x2: i32 = x[x_at + (-t)] else 0
   var x1: i32 = x[x_at + (-t + 1)] else 0
   for i in 0..n {
     let x0: i32 = x[x_at + (i - t + 2)] else 0
-    y[y_at + i] = wrap(x[x_at + i] + OpusMaths.mult16_32_q15(g10, x2) + OpusMaths.mult16_32_q15(g11, wrap(x1 + x3)) + OpusMaths.mult16_32_q15(g12, wrap(x0 + x4))) else { return }
+    y[y_at + i] = wrap(x[x_at + i]
+        + OpusMaths.mult16_32_q15(g10, x2)
+        + OpusMaths.mult16_32_q15(g11, wrap(x1 + x3))
+        + OpusMaths.mult16_32_q15(g12, wrap(x0 + x4))) else { return }
     y[y_at + i] = OpusMaths.saturate(y[y_at + i], OpusSizes.sig_sat) else { return }
     x4 = x3
     x3 = x2
@@ -46,7 +58,21 @@ positional fn comb_filter_const(y: &[i32], y_at: i32, x: &[i32], x_at: i32, t: i
 const gains: [[i16; 3]; 3] = [[10048, 7112, 4248], [15200, 8784, 0], [26208, 3280, 0]]
 
 /// See `comb_filter` of the reference.
-export positional fn comb_filter(y: &[i32], y_at: i32, x: &[i32], x_at: i32, given_t0: i32, given_t1: i32, n: i32, g0: i16, g1: i16, tapset0: i32, tapset1: i32, window: [i16], given_overlap: i32) {
+export positional fn comb_filter(
+  y: &[i32],
+  y_at: i32,
+  x: &[i32],
+  x_at: i32,
+  given_t0: i32,
+  given_t1: i32,
+  n: i32,
+  g0: i16,
+  g1: i16,
+  tapset0: i32,
+  tapset1: i32,
+  window: [i16],
+  given_overlap: i32,
+) {
   var t0 = given_t0
   var t1 = given_t1
   var overlap = given_overlap
@@ -83,7 +109,19 @@ export positional fn comb_filter(y: &[i32], y_at: i32, x: &[i32], x_at: i32, giv
   while i < overlap bound 65536 else { return } {
     let x0: i32 = x[x_at + (i - t1 + 2)] else 0
     let f: i16 = wrap(OpusMaths.mult16_16_q15(window[i], window[i])) else 0
-    y[y_at + i] = wrap(x[x_at + i] + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(wrap(32767 - i32(f)), g00)), x[x_at + (i - t0)]) + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(wrap(32767 - i32(f)), g01)), wrap(x[x_at + (i - t0 + 1)] + x[x_at + (i - t0 - 1)])) + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(wrap(32767 - i32(f)), g02)), wrap(x[x_at + (i - t0 + 2)] + x[x_at + (i - t0 - 2)])) + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(f, g10)), x2) + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(f, g11)), wrap(x1 + x3)) + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(f, g12)), wrap(x0 + x4))) else { return }
+    y[y_at + i] = wrap(x[x_at + i]
+        + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(wrap(32767 - i32(f)), g00)), x[x_at + (i - t0)])
+        + OpusMaths.mult16_32_q15(
+          wrap(OpusMaths.mult16_16_q15(wrap(32767 - i32(f)), g01)),
+          wrap(x[x_at + (i - t0 + 1)] + x[x_at + (i - t0 - 1)]),
+        )
+        + OpusMaths.mult16_32_q15(
+          wrap(OpusMaths.mult16_16_q15(wrap(32767 - i32(f)), g02)),
+          wrap(x[x_at + (i - t0 + 2)] + x[x_at + (i - t0 - 2)]),
+        )
+        + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(f, g10)), x2)
+        + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(f, g11)), wrap(x1 + x3))
+        + OpusMaths.mult16_32_q15(wrap(OpusMaths.mult16_16_q15(f, g12)), wrap(x0 + x4))) else { return }
     y[y_at + i] = OpusMaths.saturate(y[y_at + i], OpusSizes.sig_sat) else { return }
     x4 = x3
     x3 = x2
@@ -105,8 +143,12 @@ export positional fn comb_filter(y: &[i32], y_at: i32, x: &[i32], x_at: i32, giv
 }
 
 /// See `tf_select_table` of the reference.
-export const tf_select_table: [[i8; 8]; 4] = [[0, -1, 0, -1, 0, -1, 0, -1], [0, -1, 0, -2, 1, 0, 1, -1], [0, -2, 0,
-  -3, 2, 0, 1, -1], [0, -2, 0, -3, 3, 0, 1, -1]]
+export const tf_select_table: [[i8; 8]; 4] = [
+  [0, -1, 0, -1, 0, -1, 0, -1],
+  [0, -1, 0, -2, 1, 0, 1, -1],
+  [0, -2, 0, -3, 2, 0, 1, -1],
+  [0, -2, 0, -3, 3, 0, 1, -1],
+]
 
 /// 20 ms
 export positional fn init_caps(cap: &[i32], lm: i32, c: i32) {
