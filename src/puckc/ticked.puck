@@ -95,7 +95,7 @@ positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History,
     let symbol = Pir.find(of = &code.merge.to, name = "tick") else { continue }
     if times == 0 { continue }
     let own = stack(Pir.Module)
-    let passed = Workloads.passes(&code.merge.to, &r, code.run.seen, [], 0)
+    let passed = Workloads.passes(&code.merge.to, &r, code.run.seen, code.run.led, [], 0)
     Workloads.put_noted(&r, &code.merge.to, code.run.seen, &own)
     let b = stack(Priced.Bench)
     let roots = stack([u32; 1])

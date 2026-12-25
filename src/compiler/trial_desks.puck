@@ -131,6 +131,9 @@ positional fn put_around(g: &Merged.Merge, name: [u8], leaves: [Drawn.Leaf], byt
   return own
 }
 
+/// Has the code of the functions [symbols] be made too, which something calls through an address.
+export positional fn keep(d: &Desk, symbols: [u32]) { d.merge.room.push_all(&d.blocks, symbols) }
+
 /// Puts small functions into those that call them, as a program has it. The functions [apart] stay what they are.
 /// Returns `false`, and tells why, where the code is wrong then.
 export positional fn weave(d: &Desk, apart: [u32], told: &Texts.Writer) -> bool {

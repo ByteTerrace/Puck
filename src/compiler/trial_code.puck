@@ -404,6 +404,15 @@ export positional fn address_of(c: &Code, image: u32, nth: u32) -> ptr {
   return if offset == 0 then null else ptr(one.base) + (offset - 1)
 }
 
+/// The address of the code of the function [name] in [image], or 0 if it has none there.
+export positional fn function_at(c: &Code, image: u32, name: [u8]) -> u64 {
+  let own = &c.images.used()[image] else { return 0 }
+  let symbol = Pir.find(of = &c.desk.merge.to, name = name) else { return 0 }
+  let from = if own.isa == 2 then &c.upper else &c.desk.linked
+  let one = from.functions.get(wrap((from.placed_at.get(symbol) else 0) - 1)) else { return 0 }
+  return sat(own.base + one.offset)
+}
+
 positional fn system_of(c: &Code) -> &[Pages.System] where length(result) == 1 {
   return view_from_pointer(&[Pages.System], c.system, 1)
 }
