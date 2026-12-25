@@ -2344,8 +2344,8 @@ positional fn number(
 /// so that [accept] can say what they run before their modules are checked.
 export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() } }
 
-/// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.watch] ended
-/// it. Then only what was checked by then is there, for [lasting].
+/// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.watch]
+/// ended it. Then only what was checked by then is there, for [lasting].
 export fn check(s: &Session) -> bool {
   s.list()
   if let was = &earlier(&s)[0] { if s.held == 0 { s.held = was.held } }
@@ -2810,13 +2810,13 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   return if right == .passed and key.why != .none and key.why != .unkept then .keyless else right
 }
 
-/// A module that was checked in a file with another text, by [look_at]: which one of [Session.parts] it is there, and the
-/// address of its [Checker.Checked].
+/// A module that was checked in a file with another text, by [look_at]: which one of [Session.parts] it is there, and
+/// the address of its [Checker.Checked].
 export struct Look { part: u32 made: u64 = 0 own: u64 = 0 }
 
-/// Checks the modules and interfaces of the source [source] of [s], which is checked, as they stand in the
-/// [Files.File] at [file], and puts what the checker found behind [to]. The other sources stay what they are, so this
-/// takes as long as these modules alone, and shows nothing of what others make of a change. What is wrong stands in
+/// Checks the modules and interfaces of the source [source] of [s], which is checked, as they stand in the [Files.File]
+/// at [file], and puts what the checker found behind [to]. The other sources stay what they are, so this takes as long
+/// as these modules alone, and shows nothing of what others make of a change. What is wrong stands in
 /// [Session.messages] then. One that [s] does not have is passed over.
 ///
 /// With [only] just the blocks of the items in these bytes are walked. Returns `false` if the system gives no memory or
@@ -2841,8 +2841,8 @@ export positional fn look_at(
   for k in 0..s.parts.count {
     let was = s.parts.get(k) else { break }
     if was.source != source or u8(was.sort) > u8(Sort.platform) { continue }
-    let node = first(for at in 1..tree.node(0).next
-        where sort_of(&tree, at) == was.sort and tree.own_name(at, 1) == was.name { at }) else { continue }
+    let node = first(for at in 1..tree.node(0).next where sort_of(&tree, at) == was.sort
+        and tree.own_name(at, 1) == was.name { at }) else { continue }
     let links = s.links.count
     var now = was
     now.node = node
