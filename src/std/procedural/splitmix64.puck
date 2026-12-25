@@ -1,6 +1,6 @@
 /// SplitMix64: a number of 64 bits for each seed and index, or one after the other. It makes the cases of a test, and
-/// seeds from one seed for generators such as PCG. Take no draws of a world from it: those come from a `random` source,
-/// which a save and a replay know of.
+/// seeds from one seed for generators such as [Pcg32]. Take no draws of a world from it: those come from a `random`
+/// source, which a save and a replay know of.
 module SplitMix64
 import Multipliers
 

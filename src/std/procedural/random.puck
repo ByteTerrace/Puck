@@ -1,4 +1,4 @@
-/// What a world makes of its random words: numbers below a limit, chances and an order.
+/// What a world makes of its random words: numbers below a limit, chances, bell curves and an order.
 ///
 /// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next_random` or
 /// `random_at` in `begin`, `tick` or a script:
@@ -7,9 +7,15 @@
 ///     random luck
 ///     state { die: u32 = 1 }
 ///     tick { die = Random.below(draw = next_random(luck), n = 6) + 1 }
+///
+/// Any other uniform words will do too. Those of a [Pcg32.Stream] follow each other, those of [Lattices] hang on a
+/// place, and those of [Sequences] lie evenly, for loot without long bad luck. [Weights] choose by weight, and
+/// [Permutations] deal without a deck.
 module Random
+import Angles
 import Bits
 import Philox
+import Powers
 
 // How many bits of a `fixed64` lie after the point.
 const fraction_bits: u32 = Bits.fixed64_fraction
@@ -69,6 +75,69 @@ property(draw: u32x2, low: i32, high: i32) {
   uniform(draw = u32x2(greatest(u32)), low = low, high = high) == (if high > low then (high - 1) else low)
 }
 
+/// Returns a fraction in `0..1` from one uniform [draw]: its high 16 bits, as many as a `fixed64` has.
+export positional fn fraction(draw: u32) -> fixed64 in 0..1 {
+  return from_raw(i64(draw >> (bits(u32) - fraction_bits)))
+}
+
+/// Returns a number in `low..high` from two uniform draws, each step of a `fixed64` as likely as any other, or [low] if
+/// `high <= low`.
+export fn between(draw: u32x2, low: fixed64, high: fixed64) -> fixed64 {
+  if high <= low { return low }
+  let width: u64 = wrap(u64(raw(high)) - u64(raw(low)))
+  let all = (u64(draw.y) << bits(u32)) | draw.x
+  return from_raw(wrap(raw(low) + i64(wrap(mul_wide(all, width) >> bits(u64)))))
+}
+
+property(draw: u32x2, low: fixed64, high: fixed64) {
+  let x = between(draw = draw, low = low, high = high)
+  x == low or (x > low and x < high)
+  between(draw = u32x2(0), low = low, high = high) == low
+  between(draw = u32x2(greatest(u32)), low = low, high = high) == (if high > low then from_raw(raw(high) - 1) else low)
+}
+
+// 2 ln 2 with 62 bits behind the point: the square of how far from the middle a draw lies is this times the logarithm.
+const twice_ln2: u64 = 6393154322601327829
+const log_shift = 2 * Bits.unit64_fraction - 6 - fraction_bits
+
+/// Returns two numbers of the bell curve with the middle 0 and the deviation 1, from two uniform draws (Box and Muller,
+/// "A Note on the Generation of Random Normal Deviates", 1958). None is further out than 6.7, where the curve has one
+/// of 10^11. Multiply by a deviation and add a middle.
+export fn normal(draw: u32x2) -> fixed64x2 in -7..=7 {
+  let share: unit64 = unit_from_raw((i64(draw.x) + 1) << (Bits.unit64_fraction - bits(u32)))
+  let lost = u64(-Powers.log2(x = share))
+  let far = sqrt(from_raw(i64(min(u64(min(mul_wide(lost, twice_ln2) >> log_shift, 1 << 24)), 1 << 24))))
+  let way = Angles.sincos(turns = unit_from_raw(i64(draw.y) << (Bits.unit64_fraction - bits(u32))))
+  return clamp((way.y * far, way.x * far))
+}
+
+// With 8,192 of them the middle, the deviation and the share within one deviation are those of the curve: 0, 1 and
+// 0.683, to within six times their own usual deviations.
+property(seed: u32) {
+  var all: fixed64 = 0
+  var squares: fixed64 = 0
+  var near: u32 = 0
+  for i in 0..2048 {
+    let words = Philox.block(counter = (i, 0, 0, 0), key = (seed, 0))
+    for k in 0..2 {
+      let two = normal(draw = if k == 0 then (words.x, words.y) else (words.z, words.w))
+      all += two.x + two.y
+      squares += two.x * two.x + two.y * two.y
+      if abs(two.x) < 1 { wrap(near += 1) }
+      if abs(two.y) < 1 { wrap(near += 1) }
+    }
+  }
+  abs(all) < 8192 * 0.07 and abs(squares - 8192) < 8192 * 0.1
+  near > 5342 and near < 5846
+}
+
+example {
+  normal(draw = u32x2(greatest(u32))) == (0, 0)
+  normal(draw = (0, 0)).x > 6.6
+}
+
+workload(draw: u32x2) { normal(draw = draw) }
+
 /// Returns `true` with exactly the chance [probability] for a uniform [draw]: never at 0 or less, and always at 1 or
 /// more. The high 16 bits of the draw are the fraction of a `fixed64`, each equally likely.
 export fn bernoulli(draw: u32, probability: fixed64) -> bool {
@@ -82,20 +151,56 @@ example {
   bernoulli(draw = greatest(u32), probability = 1)
 }
 
-/// Puts the elements in a random order (Fisher and Yates, as in Durstenfeld, 1964). Each step draws 64 bits, so that
-/// every place is as likely as any other to within 1 part in 2^31. [seed] decides which: draw it, or part of it, from a
-/// random source.
-export fn shuffle(items: &[T], seed: u32x2) where T in any {
-  let n = min(length(items), greatest(u32))
-  for i in 1..n {
-    let last = n - i
-    let words = Philox.block(counter = (last, 0, 0, 0), key = seed)
-    let other = below_large(draw = (words.x, words.y), n = last + 1)
-    let it = items[last]
-    items[last] = items[other]
-    items[other] = it
+// Trades the element [i] for one of those from there on, for which [draw] decides.
+fn trade(items: &[T], i: u32, n: u32, draw: u32x2) where T in any where i < n and n <= length(items) {
+  let other = i + below_large(draw = draw, n = n - i)
+  let it = items[i]
+  items[i] = items[other]
+  items[other] = it
+}
+
+/// Puts [count] of the elements in front of the others, each choice and each order of them as likely as any other to
+/// within 1 part in 2^31: a hand from a deck. [seed] decides which: draw it, or part of it, from a random source. To
+/// choose among numbers without a list of them take [Permutations].
+export fn deal(items: &[T], count: u64, seed: u32x2) where T in any {
+  let n = u32(min(length(items), greatest(u32)))
+  if n < 2 { return }
+  // The last one has nobody left to trade with. A block of [Philox] has the words for two trades.
+  let last = u32(min(count, n - 1))
+  for k in 0..last / 2 {
+    let words = Philox.block(counter = (k, 0, 0, 0), key = seed)
+    trade(items = &items, i = 2 * k, n = n, draw = (words.x, words.y))
+    trade(items = &items, i = 2 * k + 1, n = n, draw = (words.z, words.w))
+  }
+  if last % 2 == 1 {
+    let words = Philox.block(counter = (last / 2, 0, 0, 0), key = seed)
+    trade(items = &items, i = last - 1, n = n, draw = (words.x, words.y))
   }
 }
+
+// Of 1,200 hands of two from three each of the six comes about 200 times.
+property(seed: u32) {
+  let hands = stack([u32; 9])
+  let usual: u32 = 200
+  for draw in 0..6 * usual {
+    let deck = stack([0u32, 1, 2])
+    deal(items = deck, count = 2, seed = (seed, draw))
+    let hand = min(deck[0], 2) * 3 + min(deck[1], 2)
+    hands[hand] = wrap(hands[hand] + 1)
+  }
+  all(for hand in 0..9 {
+    if hand % 4 == 0 then hands[hand] == 0 else hands[hand] > usual / 2 and hands[hand] < usual + usual / 2
+  })
+}
+
+workload(seed: u32x2) {
+  let deck = stack([u32; 52])
+  deal(items = deck, count = 5, seed = seed)
+}
+
+/// Puts the elements in a random order (Fisher and Yates, as in Durstenfeld, 1964), each as likely as any other as far
+/// as 64 bits of [seed] can tell so many apart.
+export fn shuffle(items: &[T], seed: u32x2) where T in any { deal(items = &items, count = length(items), seed = seed) }
 
 // Every element is still there, as often as before.
 property(of: [T], seed: u32x2) {
@@ -119,4 +224,9 @@ property(seed: u32) {
     orders[order] = wrap(orders[order] + 1)
   }
   all(for times in orders { times > usual / 2 and times < usual + usual / 2 })
+}
+
+workload(seed: u32x2) {
+  let deck = stack([u32; 52])
+  shuffle(items = deck, seed = seed)
 }
