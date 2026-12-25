@@ -118,6 +118,7 @@ export struct Talk {
   has_position: bool = false
   marks: u8 = 0                                  /// What the one here says of itself: [records], [muted] and [deaf].
   marks_told: u8 = 0
+  cleaned: [float32; block]                      /// The own voice as it would go out, also while it does not.
   /// The own voice as the others get it, 10 ms, silent while it does not go out.
   clean: [float32; block]
   level: float32 = 0.0                           /// How loud the microphone is after all, for a sign on the screen.
@@ -175,6 +176,7 @@ export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; 
   let clean = stack([float32; block])
   Cleaners.clean(&t.cleaner, t.turns, t.wishes.cleaning, rest, t.echo.left, &clean)
   t.level = max(t.cleaner.level, 0.8 * t.level)
+  t.cleaned = clean
   t.clean = clean
   if not t.speaks { t.clean = 0.0 }
   let at = if t.collected_count >= block then block else 0u32

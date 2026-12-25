@@ -15,6 +15,8 @@ scenes to the [GPU](src/gpu/README.md).
 A program outside of a world can reach [Azure](src/azure/README.md) and [AWS](src/aws/README.md)
 by one [interface](spec/identity.md). [Three programs](src/guide) show how.
 
+Friends can [talk and write](src/voice/README.md) by a program of their own, also about worlds and in them.
+
 ## Build
 
 Nothing has to be built: the [seed](bootstrap/seed/README.md) is the compiler. After a

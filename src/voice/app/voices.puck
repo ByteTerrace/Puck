@@ -73,6 +73,7 @@ struct Room {
   known_done: u32
   knocks: bool
   recorded: bool
+  tried: u32
   bytes: [u8; 65536]
 }
 
@@ -240,6 +241,10 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   let needs = v.is_new or not f.is_painted or Sights.is_moving(v) or blinks or (is_talking and not is_small)
   if needs and not is_small { paint(&own, &pixels) }
   open_first(&own)
+  if e.try_step != own.tried {
+    own.tried = e.try_step
+    v.is_new = true
+  }
   tend_files(&own)
   tend_world(&own, is_talking)
   show_strip(&own, &strip_pixels, is_talking)
@@ -1358,6 +1363,10 @@ positional fn press(own: &Room, t: Sights.Target) {
     }
     open_world { v.wishes_world = min(t.a, 15) + 1 }
     record { record(&own) }
+    try_voice {
+      if e.circle.talk_room != CircleWire.nowhere { Sights.tell(&v, "Leave the room first.") }
+      Engines.try_voice(&e)
+    }
     let_place {
       Engines.take(&e.lock)
       Neighbors.allow(&e.near, t.a == 1)

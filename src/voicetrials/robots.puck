@@ -15,6 +15,7 @@
 ///     people=<number>     waits until so many devices are in the circle
 ///     speak=<file>        speaks this from the next `talk` on: samples of 16 bits at 48 kHz
 ///     hear=<file>         writes what is heard there, for the left and the right ear
+///     try=                says something to hear it itself, as the settings have it
 ///     record=<file>       records the next `talk` there
 ///     letters=<port>      lets a world place the voices, whose letters come to this port
 ///     talk=<seconds>      goes into the first room and talks
@@ -83,6 +84,21 @@ entry(start: ptr) -> u32 {
   }
   Engines.stop(&e)
   return code
+}
+
+positional fn write_heard(own: &Room) {
+  let e = &own.engine
+  if e.stand.heard != null {
+    let file = stack([u8; 1024])
+    file = own.hears
+    let _ = Os.remove(path = address(file))
+    let to = Os.open_over(path = address(file))
+    let _ = Os.write(
+      file = to,
+      bytes = view_from_pointer([u8], e.stand.heard, min(e.stand.heard_count * 2, greatest(u32))),
+    )
+    Os.close(file = to)
+  }
 }
 
 positional fn take_file(own: &Room, folder: [u8]) -> bool {
@@ -178,6 +194,12 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     let is_done = await(&own, 60, (o) { all(for i in 0..Parcels.jobs_most { o.engine.parcels.jobs[i].way != .up }) })
     return is_done and all(for i in 0..Parcels.jobs_most { e.parcels.jobs[i].way != .failed })
   }
+  if what == "try" {
+    Engines.try_voice(&e)
+    let is_done = await(&own, 10, (o) { o.engine.try_step == 0 })
+    write_heard(&own)
+    return is_done
+  }
   if what == "record" {
     Engines.take(&e.lock)
     let is_on = Recorders.begin(&e.recorder, with)
@@ -239,17 +261,7 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     Engines.take(&e.lock)
     Engines.talk(&e, 0, CircleWire.nowhere)
     Engines.let_go(&e.lock)
-    if e.stand.heard != null {
-      let file = stack([u8; 1024])
-      file = own.hears
-      let _ = Os.remove(path = address(file))
-      let to = Os.open_over(path = address(file))
-      let _ = Os.write(
-        file = to,
-        bytes = view_from_pointer([u8], e.stand.heard, min(e.stand.heard_count * 2, greatest(u32))),
-      )
-      Os.close(file = to)
-    }
+    write_heard(&own)
     return true
   }
   if what == "out" {

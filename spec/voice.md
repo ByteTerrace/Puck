@@ -1,0 +1,179 @@
+# Voice
+
+A *circle* is a group of friends who talk and write. [`src/voice`](../src/voice/README.md) has the program and the host,
+[`src/std/voice`](../src/std/voice) what both are made of. This is what they say to each other and what they rely on.
+
+## 1. Who knows what
+
+There is no account. A person is whoever holds a key that the others have let in. A device makes its key pair on P-256
+when it begins, and the key never leaves it.
+
+A *host* carries everything between the devices and keeps it for those that are away. It is a small program that any of
+the friends can run. It is not trusted:
+
+| The host knows | It never gets |
+|---|---|
+| addresses, the keys and short names of devices | names, words, files and their names, pictures |
+| which groups there are, who is in each, and which room by its number | what a room is called |
+| when somebody says something, and its size in steps | a key that opens any of it |
+| who is in a room, and when frames come | what is said, how loud, or where somebody stands |
+
+It can be silent, forget, delay or go away. It cannot read, change or add anything unseen: every entry is signed by a
+member and sealed for the others, and frames prove themselves.
+
+The settings show six words under "Is nobody between us?". They come from the authenticator of the epoch (RFC 9420
+§8.7), so all members see the same ones at the same time. If two friends who compare them on the phone have different
+ones, somebody is between them.
+
+## 2. What it is built from
+
+| For | Published design |
+|---|---|
+| the keys of a group | MLS, [RFC 9420](https://www.rfc-editor.org/rfc/rfc9420), suite 2 (`MLS_128_DHKEMP256_AES128GCM_SHA256_P256`) |
+| keys for one device | HPKE, [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180); HKDF, [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) |
+| frames of sound | SFrame, [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605), suite 4, keyed by an export of the group |
+| the connection to the host | `Noise_XX_P256_AESGCM_SHA256`, the [Noise protocol](https://noiseprotocol.org/noise.html), revision 34 |
+| the sound | Opus, [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716) with [RFC 8251](https://www.rfc-editor.org/rfc/rfc8251), 48 kHz, 20 ms, 48 kb/s |
+| the words of an invitation | [proquints](https://arxiv.org/html/0901.4016), 96 bits in six words |
+| a recording | WebM, [RFC 9559](https://www.rfc-editor.org/rfc/rfc9559), with Opus as [RFC 7845](https://www.rfc-editor.org/rfc/rfc7845) §5.1 begins it |
+
+Whatever touches a secret key is done by the library of the system: CNG, libcrypto or WebCrypto. Nothing here multiplies
+points or runs AES itself.
+
+A group gives forward secrecy and heals: each change of who is in it makes new keys, and so does each device now and then
+by itself. A member who is taken out has the keys of no later epoch, so it reads nothing that is said after. A device
+that was away has to have been a member when something was said to read it. So a new friend, and a new device of an old
+one, sees what is said from then on. MLS is taken without resumption keys and without changes of the extensions of a
+group; a message with either is refused.
+
+## 3. The connection
+
+A device reaches its host by TCP at port 18777, or as a WebSocket ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455))
+at `/puck` with the protocol `puck.voice.v1` at the same port, which is how a page does. Behind the handshake of Noise
+each message has its length in front, and its first byte says what it is.
+[`CircleWire`](../src/std/voice/circles/circlewire.puck) has all of them and their limits.
+
+Frames of a room go as UDP datagrams at the same port once one has gone there and back, and over the connection
+otherwise. A datagram has a number, a count and AES-GCM of its own with a key that the connection gave, so nobody else
+can send in the name of a session. A frame is at most 1,100 bytes. With 48 kb/s and all fronts a voice takes 9 KB a second.
+
+A device looks for a lost host again after 1 s, 2 s and so on up to 30 s, and at once while somebody looks at the
+program. It says again what has no answer yet. An entry that comes twice counts once.
+
+### Limits
+
+Everything that arrives is untrusted, from the host too. No length that a peer names is taken from a heap: all room is
+there from the start.
+
+| Of a host | |
+|---|---|
+| devices, groups, connections | 64, 64, 32; 8 connections from one address |
+| invitations, strangers at the door | 16, 8; a stranger waits for 30 days |
+| a message, an entry | 60,000 and 57,344 bytes |
+| what a device can say | 4 MB at once and 1 MB in a second behind that; more ends the connection |
+| what waits for a device | 192 KB on the connection, 64 pieces of mail on the disk |
+| a group on the disk | 1 GB |
+| files | 64 MiB for each, 8 GB for all or `--files` |
+| a handshake | 10 s |
+
+A device has 64 people, 32 rooms, 8 groups, 32,768 lines and 8,000 bytes in one message. Older lines go first.
+
+## 4. Coming in
+
+An invitation is 96 random bits with the address of the host, as a link or as six words. It works once and for one day.
+The host knows a hash of it, by which it lets one stranger wait at the door. The stranger proves with a key from the
+secret that its own key goes with it, and any member's device that is there opens. Everybody sees who came in.
+
+The first invitation is made by a new host, which prints it. Who comes in by it begins the circle.
+
+An invitation for a device of the same person says so in what is proved. Each device is a member of its own, with the
+same person behind it. Any member can take somebody out, and everybody sees that as well.
+
+## 5. Rooms and words
+
+All words are in one group, so everybody in the circle can read every room. Two alone have a group of their own. An entry
+says, sealed: a text with a room, an answer to another one and its files; a room and its name; who somebody is; how far
+somebody has read; that something is taken back or said better, which only counts from who said it.
+
+The host puts the entries of a group in one order and numbers them. All devices take them in that order, so all have the
+same history.
+
+A device keeps its keys and the words in files that are sealed with AES-GCM. The key for that is held by the system for
+this user (DPAPI, the keyring), or by the browser in a form that cannot leave it. Where there is no such place it lies in
+a file of the user, and the settings say so.
+
+## 6. Files and pictures
+
+A file is sealed in pieces of 32,752 bytes with AES-256-GCM under a key drawn for it. The nonce is the number of the
+piece, and the name and the size are sealed along with each, so no piece fits elsewhere. The host has it under 16 random
+bytes. The key, the name and the size go with the words. A file is up to 67,000,000 bytes.
+
+Whoever sends a picture sends a preview of at most 400 × 300 pixels with it, packed as
+[QOI](https://qoiformat.org/qoi-specification.pdf). That is all that shows by itself, and
+[one small reader](../src/std/faces/previews.puck) is all that meets it. The picture itself is never given to a decoder
+of the system unasked. What is saved goes into the folder for downloads under a name without folders, devices or signs
+that a system takes for something else, and is never opened. On Windows it has the mark of a file from the internet.
+
+## 7. Sound
+
+Blocks of 10 ms go through this chain, each part of which can be turned off:
+
+1. the echo of what the loudspeaker plays is taken out, by filters in the frequency domain and what they leave over;
+2. steady noise is taken out;
+3. the voice is brought to an even level;
+4. what is no voice does not go out, or without the key if somebody talks by a key.
+
+A frame says, sealed: when it was said, how loud, where the sender stands if that is in a world, and the packet, filled up
+to 24 bytes so that its length tells less. Once a second, and at each change, a device says whether it records, is muted
+or hears nobody. While it stands in a world it says where ten times a second, also when it is silent.
+
+Who hears waits as long as frames come unevenly, but no longer. A frame that is missing is made from the next one if that
+has it (Opus calls it FEC) and is made up otherwise. Two clocks are never the same, so each voice plays up to 1 in 200
+faster or slower.
+
+### How long it takes
+
+| From the mouth to the ear | ms |
+|---|---|
+| the microphone gives 10 ms | 10, and what the device adds |
+| a frame is collected and the encoder looks ahead | 20 + 6.5 |
+| the way there | half of a ping to the host, for each side |
+| waiting for uneven frames | 5 to 45, as the network is |
+| the loudspeaker takes 10 ms | 10, and what the device adds |
+
+The aim is under 100 ms beside the network. From sample to sample two programs on one machine take 60 to 70 ms.
+
+## 8. In a page
+
+A page is the same program as WebAssembly, and has the same circle. The browser gives it a canvas, words, WebCrypto, a
+WebSocket and an audio worklet that holds two blocks. It asks for the microphone without the browser's own processing,
+because the program does that alike everywhere. It has no datagrams, so a lost packet holds up the ones behind it.
+
+A page needs a [secure origin](web.md#12-browsers): `https`, or this machine. From there it reaches a host
+only by `wss`, so a host for pages elsewhere stands behind a server that has a certificate.
+
+## 9. Voices in a world
+
+A world and the voice program of the same machine write each other [letters](input.md#9-letters-between-machines), which
+are input of a tick. So a recording has all of it, and a replay ends in the same state without a voice. The engine knows
+nothing of this. [`Nearby`](../src/std/voice/nearby.puck) is the side of a world, and
+[`clearing`](../worlds/clearing/clearing.puck) a world that uses it.
+
+The program listens at UDP port 18778 of this machine alone. Numbers of 16 bits have their higher byte first. Both
+letters begin with `P`, `V`, 1 and a byte that says which one it is.
+
+| From a world: 1 | |
+|---|---|
+| u8, 16 bytes | how the world calls itself |
+| i16 × 3, u16 | where its player stands in 1/256 m, and a zone |
+| u8 n, then n times | u8 friend, u8 loudness in 1/128, u8 side + 128 from 1 at the left to 255 at the right, u8 how muffled |
+
+| From the program: 2 | |
+|---|---|
+| u8 n, then n times | u8 friend, u8 with 1 for speaks and 2 for has a place, u8 level, u8 color, i16 × 3 and u16 as above |
+
+The answer goes to where the letter came from, with nine friends at most and the next ones in the next answer. A few
+letters a second are enough. A world that is silent for two seconds has gone, and everybody is heard as without it.
+
+A world is an untrusted guest. It gets no answer, and changes nothing, until the user has allowed it. Then it learns who
+speaks by a number and a color, never a name or a word. It decides how loud a friend is, up to what the user has set.

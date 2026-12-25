@@ -92,6 +92,7 @@ export enum Act: u8 {
   take_file = 45             /// Brings the file `b` of a line, or shows where it lies.
   add_file = 46
   drop_job = 47
+  try_voice = 50
   record = 49                /// Begins a recording of the room, or ends it.
   let_place = 48             /// Whether the world that knocks may place the voices: `a` is 1 for yes.
   let_out = 43               /// Gives the world back to the desktop.
@@ -1748,6 +1749,23 @@ positional fn draw_settings(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Paint
     let _ = write(&v, &f, at(x + u(v, 10), y[0], w, u(v, 24)), "Press the key now.", u(v, 13), true, ember, .left)
     y[0] = go(y[0], u(v, 26))
   }
+  let words: [u8] = match e.try_step {
+    1 { "Say something: you hear it in three seconds." }
+    2 { "This is how the others hear you." }
+    else { "Hear yourself" }
+  }
+  button(
+    &v,
+    &f,
+    at(x, y[0] + u(v, 4), w, u(v, 36)),
+    words,
+    .try_voice,
+    0,
+    0,
+    if e.try_step == 0 then raised else ember_dark,
+    ink,
+  )
+  y[0] = go(y[0], u(v, 48))
   let name = stack(SoundWays.Name)
   for turn in 0..2 {
     let _ = write(
@@ -1802,11 +1820,11 @@ positional fn draw_settings(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Paint
   }
 
   title(&v, &f, x, &y, w, "Is nobody between us?")
-  let words = stack([u8; Invitations.words_bytes])
+  let own_words = stack([u8; Invitations.words_bytes])
   let secret = stack([u8; Invitations.secret_bytes])
   for i in 0..Invitations.secret_bytes { secret[i] = e.circle.groups[0].group.authenticator[i] }
-  Invitations.write(secret, &words)
-  let _ = write(&v, &f, at(x + u(v, 10), y[0], w, u(v, 26)), words, u(v, 15), true, ink, .left)
+  Invitations.write(secret, &own_words)
+  let _ = write(&v, &f, at(x + u(v, 10), y[0], w, u(v, 26)), own_words, u(v, 15), true, ink, .left)
   y[0] = go(y[0], u(v, 26))
   let _ = write(
     &v,

@@ -12,6 +12,7 @@ import Circles
 import Invitations
 import MlsWires
 import Neighbors
+import Os
 import Parcels
 import Recorders
 import SFrames
@@ -88,6 +89,9 @@ export struct Engine {
   loud: [float32; Circles.people_most]                 /// And how loud the one here wants it.
   near: Neighbors.Neighbors            /// The world that places the voices, if one does.
   recorder: Recorders.Recorder
+  try_step: u32 = 0                    /// 1 while the one here says something to hear it, and 2 while it is played.
+  try_at: u32 in 0..=try_blocks = 0    // Blocks of that.
+  try_sound: ptr = null
   record_asks: u32 = 0                 /// 1 once the file is to end.
   parcels: Parcels.Parcels             /// Files and pictures on their way.
   file: [u8; file_room]
@@ -390,6 +394,50 @@ export positional fn talk(e: &Engine, g: u32 in 0..Circles.groups_most, room: u1
   push(&e)
 }
 
+/// How many blocks of 10 ms the one here can say to hear them.
+export const try_blocks: u32 = 300
+
+/// Has the microphone opened for three seconds and plays what it heard, cleaned as the others would get it. Nothing of
+/// it leaves this machine, and nothing is kept.
+export positional fn try_voice(e: &Engine) {
+  if e.try_sound == null { e.try_sound = Os.reserve(bytes = u64(try_blocks) * block * 4) }
+  if e.try_sound == null or e.circle.talk_room != CircleWire.nowhere { return }
+  e.try_at = 0
+  let _ = atomic_exchange(u32, address(e.try_step), 1)
+}
+
+positional fn try_turn(e: &Engine) {
+  if e.stand.is_on { stand_wait(&e) } else { SoundWays.wait(&e.ways) }
+  let all = view_from_pointer(&[float32], e.try_sound, u64(try_blocks) * block)
+  let silence = stack([float32; block])
+  for _ in 0..8 {
+    if not (if e.stand.is_on then stand_wants(&e) else SoundWays.wants(&e.ways)) { break }
+    let one = stack([float32; block])
+    let at = e.try_at
+    if e.try_step == 2 and at < try_blocks {
+      for i in 0..block { one[i] = all[at * block + i] }
+      e.try_at = at + 1
+      if e.try_at == try_blocks { e.try_step = 0 }
+    }
+    if e.stand.is_on { stand_play(&e, one, one) } else { SoundWays.play(&e.ways, one, one) }
+  }
+  for _ in 0..8 {
+    let heard = stack([float32; block])
+    if not (if e.stand.is_on then stand_take(&e, &heard) else SoundWays.take(&e.ways, &heard)) { break }
+    let frame = stack([u8; Talks.frame_bytes])
+    let _ = Talks.speak(&e.talk, heard, silence, &frame)
+    let at = e.try_at
+    if e.try_step == 1 and at < try_blocks {
+      for i in 0..block { all[at * block + i] = e.talk.cleaned[i] }
+      e.try_at = at + 1
+      if e.try_at == try_blocks {
+        e.try_at = 0
+        e.try_step = 2
+      }
+    }
+  }
+}
+
 // Records, for the thread of the network. A file ends when somebody says so, and with the talk.
 positional fn record(e: &Engine) {
   if not Recorders.is_on(e.recorder) { return }
@@ -401,6 +449,11 @@ positional fn record(e: &Engine) {
 /// One turn of the sound: what came is taken in, the loudspeaker gets what it wants, and what the microphone has goes
 /// out.
 export positional fn sound_step(e: &Engine) {
+  if e.circle.talk_room == CircleWire.nowhere and e.try_step != 0 {
+    try_turn(&e)
+    return
+  }
+  e.try_step = 0
   if e.circle.talk_room == CircleWire.nowhere {
     // Nobody talks: no device is open, and nothing happens here.
     SoundWays.close(&e.ways)
