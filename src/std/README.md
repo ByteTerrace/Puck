@@ -36,6 +36,8 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, and [SystemErrors](text/systemerrors.puck) puts into words why a system did
   not take one.
+- [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
+  columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
   values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
   [JsonRooms](text/jsonrooms.puck) does the same with a supply, for lists and maps of any length, and takes a document that
@@ -56,6 +58,8 @@ Which of two neighbours to take:
 - [Solver](maths/solver.puck) for whether bits can be such that some clauses hold: it gives the bits or a proof that there
   are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
   worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
+- [Samples](maths/samples.puck) for what somebody measured several times: the middle, and between which two numbers it
+  lies.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
