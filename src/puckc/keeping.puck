@@ -5,17 +5,14 @@
 raw module Keeping
 import KeptDigests
 import Lists
-import Pens
 import Shell
 import Texts
 import Usage
 import Views
 import Workspace
 
-// What stands in front of each file but for those that are named by all their bytes: the digest of what follows, and
-// the compiler that wrote it.
-const front_bytes: u64 = 2 * Pens.digest_bytes
-const name_bytes: u64 = 2 * Pens.digest_bytes
+// The name of a file is a digest in hexadecimal digits.
+const name_bytes: u64 = 64
 const day: u64 = 86400
 // A write that took so many seconds is one that ended before its time.
 const most_draft: u64 = 3600
@@ -24,8 +21,8 @@ const most_days: u64 = 14
 
 enum Sort: u8 {
   other = 0   // Not of these commands.
-  own = 1     // It says which compiler made it.
-  object = 2  // An image or a shader, which is the same from any compiler that makes it.
+  own = 1     // It says which compiler made it ([KeptDigests.put_front]).
+  object = 2  // What a plan takes, or a plan: the same from any compiler that makes it, and named by all its bytes.
   proved = 3  // The keys of the lines with `=>` that hold ([Shelves]), and those of the rules ([Proving]).
   draft = 4   // What a command began to write.
 }
@@ -183,46 +180,24 @@ positional fn look(m: &Shell.Shell, path: [u8], to: &Row, known: &Lists.List([u8
   let file = stack(Shell.File)
   if not file.open_file(path) { return none }
   let bytes = file.left
-  let front = stack([u8; front_bytes])
+  let front = stack([u8; KeptDigests.front_bytes])
   let has_front = to.sort == .own and file.fill(front)
   file.close_file()
   if not has_front { return bytes }
-  let compiler = front[Pens.digest_bytes..]
+  let compiler = KeptDigests.compiler_of(front)
   if let there = first(for one in known.used() where one == compiler) {
     to.compiler = there
     return bytes
   }
   // Another puckc can have had something else there. So the first file of each compiler is read whole.
   let mark = m.arena.mark()
-  let is_one = is_by_puckc(m.read(path) else "")
+  let is_one = KeptDigests.is_whole(m.read(path) else "")
   m.arena.reset(mark)
   if is_one {
     to.compiler = m.room.copy(compiler)
     m.room.push(&known, to.compiler)
   }
   return bytes
-}
-
-// Whether [all] of a file has in front what this puckc writes there.
-positional fn is_by_puckc(all: [u8]) -> bool {
-  let bytes = all[front_bytes..] else { return false }
-  let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(bytes, digest)
-  return all[0..Pens.digest_bytes] == digest
-}
-
-example {
-  let all = stack([u8; front_bytes + 8])
-  let own = &all[front_bytes..]
-  Views.copy(to = &own, from = "contents")
-  let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(own, digest)
-  Views.copy(to = &all, from = digest)
-  is_by_puckc(all)
-  // Without a compiler, as it was once, the digest is that of all behind it.
-  KeptDigests.hash(all[Pens.digest_bytes..], digest)
-  Views.copy(to = &all, from = digest)
-  not is_by_puckc(all) and not is_by_puckc("") and not is_by_puckc(all[0..front_bytes])
 }
 
 positional fn put(m: &Shell.Shell, rows: &Lists.List(Row), row: Row, bytes: u64, unused: u64) {
@@ -243,7 +218,7 @@ positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
   let own = m.own_digest()
   for row in rows {
     let what = if row.sort == .own then compiler_name(&m, row.compiler, own)
-        else if row.sort == .object then "images and shaders"
+        else if row.sort == .object then "images, shaders, layouts and plans"
         else if row.sort == .proved then "lines with `=>` and rules that are proved"
         else "drafts of files that nobody ended"
     say_line(&m, row.all, m.room.joined([what, ", ", day_name(&m, row.last / day)]))

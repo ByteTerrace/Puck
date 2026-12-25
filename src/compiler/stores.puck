@@ -132,16 +132,12 @@ export positional fn forget(s: &Store) {
 
 /// Takes in what [write] wrote for the pack that is under way. Bytes that are something else give nothing.
 export positional fn read(s: &Store, bytes: [u8]) {
-  let digest = bytes[0..Pens.digest_bytes] else { return }
-  let own = s.room.copy(bytes[Pens.digest_bytes..])
-  let now = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(own, now)
-  if digest != now { return }
-  let p = stack(Pens.Pen)
-  p.read(own, &s.room.from)
-  let by = p.digest("")
+  let by = KeptDigests.compiler_of(bytes)
   // One without a digest has zeros there.
   if by != s.own and (s.own != "" or not Views.is_zero(of = by)) { return }
+  if not KeptDigests.is_whole(bytes) { return }
+  let p = stack(Pens.Pen)
+  p.read(s.room.copy(bytes[KeptDigests.front_bytes..] else ""), &s.room.from)
   let count = p.word(0)
   for _ in 0..count {
     let key = p.digest("")
@@ -157,8 +153,9 @@ export positional fn write(s: &Store, room: &Supplies.Supply) -> [u8] {
   if not s.is_open or not s.fresh { return "" }
   let p = stack(Pens.Pen)
   p.write(&room.from)
+  // Room for the front, which is two digests.
   let _ = p.digest("")
-  let _ = p.digest(s.own)
+  let _ = p.digest("")
   let _ = p.word(count(for number in pack.items.used() where (s.items.get(number) else Item()).key != ""))
   for number in pack.items.used() {
     let one = s.items.get(number) else { break }
@@ -167,11 +164,9 @@ export positional fn write(s: &Store, room: &Supplies.Supply) -> [u8] {
     let _ = p.long_text(one.bytes)
   }
   if not p.is_whole() or room.short or s.room.short { return "" }
-  let all = p.text.used()
-  let digest = &all[0..Pens.digest_bytes] else { return "" }
-  let now = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(all[Pens.digest_bytes..], now)
-  for k in 0..length(digest) { digest[k] = now[k] else { break } }
+  let all = &p.text.used()
+  let front = &all[0..KeptDigests.front_bytes] else { return "" }
+  KeptDigests.put_front(front, all[KeptDigests.front_bytes..], s.own)
   return all
 }
 
@@ -243,6 +238,8 @@ example {
   v.find(one) == ""
   v.put(one, "a")
   let own = v.write(&room)
+  // But any can tell whose it is.
+  KeptDigests.is_whole(own) and KeptDigests.compiler_of(own) == two
   let w = stack(Store)
   over(&w, stack([u8; 8192]))
   w.own = one
