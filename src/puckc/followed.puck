@@ -68,7 +68,7 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
     let text = m.read(file.text) else { return "cannot read the world" }
     let name = file.text[length(from)..] else ""
     let to = m.room.joined([folder, name])
-    if not m.write(to, text, false) { return "cannot copy the world" }
+    if not put(&m, to, text) { return "cannot copy the world" }
   }
   let path = m.room.joined([folder, "/", one.file])
   let text = m.read(path) else ""
@@ -107,6 +107,17 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   return ""
 }
 
+// Writes [text] in the place of the file at [path]. Another program can have that open for longer than [Shell.write]
+// waits, which says nothing of `puckc run`. So this has the patience of each other step.
+positional fn put(m: &Shell.Shell, path: [u8], text: [u8]) -> bool {
+  let began = Shell.now()
+  while not m.write(path, text, false) unbounded {
+    if m.lacks() or Os.times_asked() != 0 or is_late(from = began) { return false }
+    Os.sleep_ms(milliseconds = each_look)
+  }
+  return true
+}
+
 struct Store { root: [u8] = "" why: [u8] = "" }
 
 // Saves each of [saved] into the worlds that [c] plays, and has them end.
@@ -125,7 +136,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   var at = begun
   for k in 0..length(saved) {
     let nth = m.room.joined(["at save ", m.room.decimal(k + 1)])
-    if not m.write(path, m.room.joined([front, saved[k], back]), false) {
+    if not put(&m, path, m.room.joined([front, saved[k], back])) {
       return Store(root = own.root, why = "cannot save the world")
     }
     let now = heard(&m, &c, at, "edit made in ", "the worlds play on as they were; ")
