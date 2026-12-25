@@ -94,7 +94,7 @@ positional fn compile(m: &Shell.Shell, path: [u8], out: [u8], p: &Program) -> bo
   // The program as written comes first: it tells what is wrong, also of a line with `=>`, which the code with marks
   // settles none of ([Settled.is_needed]).
   if not check(&m, &l, &p.plain, path, out) or Messages.say(&m, &p.plain) { return false }
-  p.noted.asked = .explained | .waits | .signatures
+  p.noted.asked = Sessions.noted
   if not check(&m, &l, &p.noted, path, out) or Messages.say(&m, &p.noted) { return false }
   if not p.build.open(&m, out, m.room.joined([out, "/o"])) { return refuse(&m, ["the system gives no memory"]) }
   return true

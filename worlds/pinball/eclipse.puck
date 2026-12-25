@@ -237,9 +237,9 @@ tick {
   for i in 0..3 { flash[i] = max(flash[i] - 1, 0) }
   if serve.running { return }
   if aim == 0 { aim = 10 + Chance.below(draw = next_random(plunge), n = 51) }
-  var buttons: u16 = 0
+  var buttons: u32 = 0
   if let stick = pads[0] {
-    buttons = stick.buttons
+    buttons = u32(stick.buttons)
   } else if not manual {
     buttons = state.script()
   }

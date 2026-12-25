@@ -524,6 +524,8 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     for k in 0..4 {
       var row = step
       row.number = wrap(step.number + 8 * i64(k))
+      // No other thread can read or write all of them at once, so none signals by them.
+      row.traits = row.traits | .loose
       if wide {
         Numerals.put(&c, row, [Numerals.word(&c, all, k), two], code.no_values())
       } else {

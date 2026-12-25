@@ -229,17 +229,6 @@ export positional fn under_of(text: [u8]) -> [u8] {
   return text[slash + 1..]
 }
 
-/// The digits of [found], a fraction without a type, as a decimal, or nothing where it has no end or is a formula.
-export positional fn as_decimal(c: &Checking.Checking, found: Checking.Found) -> [u8] {
-  let text = c.text(found.digits)
-  if found.plan != 0 or not is_quotient(text) { return if found.plan != 0 then "" else text }
-  let over = Texts.parse_digits(text = over_of(text)) else { return "" }
-  let under = Texts.parse_digits(text = under_of(text)) else { return "" }
-  let w = stack(Texts.Writer(to = stack([u8; Literals.longest])))
-  if under == 0 or not Literals.write_quotient(&w, over, under) or w.missed > 0 { return "" }
-  return c.kept.copy(w.shortened())
-}
-
 positional fn decimal(text: [u8]) -> Decimal {
   var own = Decimal()
   var is_behind = false
@@ -748,7 +737,7 @@ export positional fn operate(
   let b = if op == .divide then Elses.nonzero(&c, by) else by
   if not c.goes_on() { return a }
   let kind = if a.kind == b.kind then a.kind else .fixed64
-  if a.kind != b.kind and op != .multiply { c.stop(.operands_of_one_type, node) }
+  if a.kind != b.kind and op != .multiply { return TellTypes.together(&c, node, a, b) }
   if op != .add and op != .subtract and op != .multiply and op != .divide { TellTypes.whole_only(&c, node) }
   if op == .divide and not c.range(b).excludes_zero() { return TellMath.divisor(&c, node, a, b, true) }
   let x = plan_of(&c, a, node)
@@ -917,7 +906,7 @@ export positional fn extreme(
   if not c.goes_on() { return left }
   let a = if left.kind.is_fixed() then left else lifted(&c, left, right.kind, node)
   let b = if right.kind.is_fixed() then right else lifted(&c, right, left.kind, node)
-  if a.kind != b.kind { c.stop(.operands_of_one_type, node) }
+  if a.kind != b.kind { return TellTypes.together(&c, node, a, b) }
   let x = plan_of(&c, a, node)
   let y = plan_of(&c, b, node)
   if not c.goes_on() { return a }
@@ -964,7 +953,8 @@ export positional fn limited(
   if not c.goes_on() { return value }
   let low = if from.kind.is_fixed() then from else lifted(&c, from, value.kind, node)
   let high = if to.kind.is_fixed() then to else lifted(&c, to, value.kind, node)
-  if low.kind != value.kind or high.kind != value.kind { c.stop(.clamp_of_other_types, node) }
+  if low.kind != value.kind { return TellTypes.together(&c, node, value, low) }
+  if high.kind != value.kind { return TellTypes.together(&c, node, value, high) }
   let f = plan_of(&c, value, node)
   let a = plan_of(&c, low, node)
   let b = plan_of(&c, high, node)

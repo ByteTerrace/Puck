@@ -1,0 +1,163 @@
+/// A page of the web as Os. Its canvas is the window, which is there before the program and stays behind it. What the
+/// player does there the page tells ([WebHands]), and what it does for the player this asks of it (`spec/web.md` §5).
+raw module Web implements Os
+import Devices
+import Stages
+import Texts
+import Typings
+import WebHands
+import Wishes
+
+foreign c {
+  fn find(name: ptr) -> ptr
+  // Says which keys the page is to take from the browser: their names and places, each with a blank behind it. [wishes]
+  // is what the world wants of the player ([Wishes.Wishes.some]).
+  fn use_keys(names: ptr, count: u64, wishes: u32)
+  // Says where somebody writes, in 1/65,535 of the picture: x and the height in the lower halves, y in the upper one.
+  fn write_at(place: u32, height: u32)
+  // Has the motors of a pad go: the large and the small one, and those of its triggers, a byte for each.
+  fn feel(pad: u32, motors: u32)
+  // Writes up to [most] things that the player did, each a [WebHands.Heard], and returns how many. After them the page
+  // adds one to [bell] and wakes it as soon as there are more.
+  fn take_events(to: ptr, most: u32, bell: ptr) -> u32
+  // How many samples the page takes now, 0 while the browser lets it play nothing.
+  fn sound_room(rate: u32) -> u32
+  // Has the page play [count] samples behind those that it has.
+  fn play(from: ptr, count: u32, rate: u32)
+}
+
+// The most that is taken of what the player did at once.
+const most_heard: u32 = 32
+
+// What the thread keeps that has the window.
+struct Block {
+  take_events: ptr use_keys: ptr write_at: ptr feel: ptr
+  bell: u32            // The page adds to it when the player does something,
+  rung: u32            // and this is what it was before the last pump.
+  has_more: bool       // Whether that pump left something.
+  wishes: u32          // What the program in the window wanted last, and where somebody wrote then.
+  writing: Typings.Writing
+  size: u64
+  hands: WebHands.Hands
+}
+
+// The function of the page that finds the others.
+positional fn page(host: Host) -> ptr { return host.sym(library = "page", symbol = "find") }
+
+export fn vulkan(host: Host) -> ptr { return null }
+
+export fn surface_extension() -> ptr { return "" }
+
+export fn windows() -> bool { return true }
+
+export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool {
+  let w = &Block(address(os))
+  let all = page(host)
+  if all == null { return false }
+  w.take_events = find(at = all, name = "take_events")
+  w.use_keys = find(at = all, name = "use_keys")
+  w.write_at = find(at = all, name = "write_at")
+  w.feel = find(at = all, name = "feel")
+  w.tell_keys(0)
+  return true
+}
+
+// Has the page take the keys that a program with these wishes uses.
+positional fn tell_keys(w: &Block, wishes: u32) {
+  let names = stack(Texts.Writer(to = stack([u8; 2048])))
+  WebHands.names(wishes = wishes, w = &names)
+  use_keys(at = w.use_keys, names = address(names.to), count = names.used, wishes = wishes)
+}
+
+// The page writes what it tells by these places, and all that is kept has room in the window.
+example {
+  let heard = stack([WebHands.Heard; 2])
+  address(heard[0].x) == address(heard) + 16 and address(heard[0].device) == address(heard) + 36
+  address(heard[1]) == address(heard) + 40
+  let kept = stack([Block; 2])
+  u64(address(kept[1])) <= u64(address(kept)) + 65536
+}
+
+export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+
+export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
+  let w = &Block(address(os))
+  let to = &Devices.Ring(ring)
+  if wishes != null { w.follow(&Wishes.Wishes(wishes)) }
+  w.rung = atomic_add(u32, address(w.bell), 0)
+  let all = stack([WebHands.Heard; most_heard])
+  let count = min(
+    take_events(at = w.take_events, to = address(all), most = most_heard, bell = address(w.bell)),
+    most_heard,
+  )
+  w.has_more = count == most_heard
+  let now = host.now_ns()
+  for k in 0..count {
+    let one = all[k]
+    if one.sort == .size { w.size = (u64(max(one.x, 0)) << 32) | u64(max(one.y, 0)) }
+    w.hands.hear(one, &to, to.time_at(now))
+  }
+  if wishes == null { return count != 0 }
+  for k in 0u32..WebHands.pads_most {
+    if not w.hands.next_feel(k, &Wishes.Wishes(wishes), now) { continue }
+    let it = w.hands.feels[k]
+    let motors = it.low | (u32(it.high) << 8) | (u32(it.left) << 16) | (u32(it.right) << 24)
+    feel(at = w.feel, pad = k, motors = motors)
+  }
+  return count != 0
+}
+
+// Tells the page what is wished, if that is something else than before.
+positional fn follow(w: &Block, wishes: &Wishes.Wishes) {
+  let some = Wishes.wished(&wishes)
+  if w.wishes != some {
+    w.wishes = some
+    w.tell_keys(some)
+  }
+  let writing = wishes.writing
+  if some & Wishes.text == 0 or writing == w.writing { return }
+  w.writing = writing
+  write_at(at = w.write_at, place = (u32(writing.y) << 16) | writing.x, height = writing.height)
+}
+
+// The page wakes this when something happens. So it is not asked in between, as other systems are for the pads, and only
+// what the program wishes can change without a word.
+export fn rest(host: Host, os: &[u8; 65536]) {
+  let w = &Block(address(os))
+  if w.has_more { return }
+  let _ = host.wait(word = address(w.bell), expected = w.rung, timeout = 20000000)
+}
+
+export fn size(os: [u8; 65536]) -> u64 { return Block(address(os)).size }
+
+export fn close(host: Host, os: &[u8; 65536]) { }
+
+export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool { return false }
+
+// What the sound thread keeps: the functions of the page, the way through the samples, and those on their way.
+struct Speaker { room: ptr play: ptr way: Stages.Way samples: [i16x2; 960] }
+
+export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
+  let own = &Speaker(address(out))
+  let s = &Stages.Stage(stage)
+  if own.play == null {
+    let all = page(host)
+    if all == null { return false }
+    own.room = find(at = all, name = "sound_room")
+    own.play = find(at = all, name = "sound")
+    if own.room == null or own.play == null { return false }
+  }
+  let rung = s.bell
+  let hungry = if s.rate == 0 then 0 else sound_room(at = own.room, rate = s.rate)
+  let count = min(hungry, 960)
+  if count != 0 {
+    // The page is to have 80 ms ([page.js](../../stub/web/page.js)).
+    let waits = sat(u64(s.rate) * 8 / 100 - hungry)
+    let some = s.take(way = &own.way, to = &own.samples[0..count], hungry = hungry, ahead = waits)
+    if some != 0 { play(at = own.play, from = address(own.samples), count = u32(some), rate = s.rate) }
+  }
+  let _ = host.wait(word = address(s.bell), expected = rung, timeout = if s.rate == 0 then 1000000000 else 10000000)
+  return true
+}
+
+export fn silence(host: Host, out: &[u8; 4096]) { }

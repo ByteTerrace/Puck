@@ -35,7 +35,7 @@ import Pir
 import PirText
 import Selection
 import Sha256
-import Stores
+import KeptStores
 import Supplies
 import Texts
 import Weighed
@@ -92,7 +92,7 @@ export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u
   p.pricer = OwnCode.digest_of(OwnCode.price, compiler)
   p.what = Selection.index(&room, &m)
   p.names.room.open(&room.from)
-  p.names.open(&m, stack(Stores.Store))
+  p.names.open(&m, stack(KeptStores.Store))
 }
 
 /// The key of the line with the function [root] of [m], which takes [i], or nothing for one that has none.

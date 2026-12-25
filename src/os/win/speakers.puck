@@ -3,6 +3,7 @@
 // Raw: calls the functions in the tables of COM objects.
 raw module Speakers
 import Stages
+import Uuids
 
 foreign c {
   fn begin_com(reserved: ptr, how: u32) -> i32
@@ -19,11 +20,11 @@ foreign c {
   fn release_buffer(of: ptr, frames: u32, flags: u32) -> i32
 }
 
-// The GUIDs as they lie in memory.
-const device_enumerator: [u32; 4] = [0xBCDE0395, 0x467CE52F, 0x57C43D8E, 0x2E699192]    // BCDE0395-E52F-467C-8E3D-C4579291692E
-const enumerator_id: [u32; 4] = [0xA95664D2, 0x4F359614, 0x8DDE46A7, 0xE61736B6]    // A95664D2-9614-4F35-A746-DE8DB63617E6
-const client_id: [u32; 4] = [0x1CB9AD4C, 0x4C32DBFA, 0xF5C278B1, 0xB203A768]    // 1CB9AD4C-DBFA-4C32-B178-C2F568A703B2
-const render_id: [u32; 4] = [0xF294ACFC, 0x44833146, 0xDCADBFA7, 0xE260C2A7]    // F294ACFC-3146-4483-A7BF-ADDCA7C260E2
+// The names of the classes and interfaces (mmdeviceapi.h, audioclient.h).
+const device_enumerator: [u32; 4] = [for i in 0..4 { Uuids.guid("bcde0395-e52f-467c-8e3d-c4579291692e", i) }]
+const enumerator_id: [u32; 4] = [for i in 0..4 { Uuids.guid("a95664d2-9614-4f35-a746-de8db63617e6", i) }]
+const client_id: [u32; 4] = [for i in 0..4 { Uuids.guid("1cb9ad4c-dbfa-4c32-b178-c2f568a703b2", i) }]
+const render_id: [u32; 4] = [for i in 0..4 { Uuids.guid("f294acfc-3146-4483-a7bf-addca7c260e2", i) }]
 
 struct Format { tag: u16 channels: u16 rate: u32 bytes: u32 frame: u16 bits: u16 more: u16 }
 
@@ -73,8 +74,8 @@ export fn sound(host: Host, entries: Entries, out: &[u8; 4096], stage: ptr) -> b
       return true
     }
     let samples = view_from_pointer(&[i16x2], ptr(to[0]), count)
-    s.take(way = &b.way, to = &samples)
-    let _ = release_buffer(at = method(b.render, 4), of = b.render, frames = count, flags = 0)
+    let some = s.take(way = &b.way, to = &samples, hungry = count, ahead = waits[0])
+    let _ = release_buffer(at = method(b.render, 4), of = b.render, frames = u32(some), flags = 0)
   }
   let _ = host.wait(word = address(s.bell), expected = atomic_add(u32, address(s.bell), 0), timeout = 5000000)
   return true
@@ -142,7 +143,7 @@ fn open(entries: Entries, b: &Block, rate: u32) -> bool {
   b.frames = frames[0]
   if start_or_stop(at = method(b.client, 10), of = b.client) < 0 { return false }
   b.rate = rate
-  b.way = Stages.Way(part = 0, begun = false, least = 0, left = 0)
+  b.way = Stages.Way()
   return true
 }
 

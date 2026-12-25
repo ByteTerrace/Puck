@@ -6,6 +6,13 @@
 /// Each turn does what it did, in the order in which it did it, and only the question behind it is another one. A copy
 /// of the loop does that where both counts are small enough for their difference to be a number, and else the loop runs
 /// as it was. The copy stays only if [Abreast] puts it in lanes ([Ahead.settle]).
+///
+/// The number of turns is worked out in 64 bits, so it is right only while nothing in the loop wraps or stops at an end
+/// of its type. That holds for each index and for each side of the question because the steps that make them claim to
+/// fit, in every turn that gets there. A step without that claim leaves the loop as it is. One index has to go up by
+/// one and the other down by one: where both fall, only the limit ends the loop, and half their distance is no count.
+/// The first turn runs whatever the indexes are, so one behind the other already means one turn. `ClosingsTrials` tries
+/// all that with indexes at the ends of their types.
 module Closings
 import Ahead
 import Apart
@@ -59,6 +66,9 @@ positional fn moved(c: &Edited.Code, value: u32, body: u32) -> Moved {
       continue
     }
     if step.op != .add and step.op != .subtract { return Moved() }
+    // Only a step that claims to fit moves its value by what it adds: one that wraps can come round the end of its
+    // type, and the turns are counted in wider numbers, where that is lost.
+    if step.mode != .proved { return Moved() }
     let by: i64 = Ahead.small_of(&c, c.read_at(at, 1)) else { return Moved() }
     if by > 1 << 20 { return Moved() }
     plus = sat(plus + (if step.op == .add then by else -by))
@@ -107,7 +117,8 @@ positional fn count_turns(c: &Edited.Code, at: u32, own: Closing) -> u32 {
     let plus = Ahead.number(&c, if k == 0 then own.plus_up else own.plus_down, at)
     sides[k] = Ahead.put(&c, Pir.Step(op = .add, mode = .wrap), [wide, plus], word, at)
   }
-  // Where a sum went below zero it is no small number.
+  // Half of the distance and up to two more has to be a number too, which it is not between 0 and the greatest one. And
+  // where a sum went below zero, in a turn that ends the loop in front of the question, it is no small number.
   let limit = Ahead.number(&c, 1 << 62, at)
   let one_small = Ahead.put(&c, Pir.Step(op = .less), [sides[0], limit], truth, at)
   let other_small = Ahead.put(&c, Pir.Step(op = .less), [sides[1], limit], truth, at)

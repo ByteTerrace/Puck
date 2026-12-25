@@ -21,7 +21,7 @@ import Rules
 import Selection
 import Shares
 import Shortages
-import Stores
+import KeptStores
 import Supplied
 import Supplies
 import Swaps
@@ -216,7 +216,7 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
     working { let _ = Worked.run(&c, &to, &m, Worked.patience) }
     inlining {
       let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
-      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(Stores.Store))
+      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(KeptStores.Store))
     }
     handing {
       let stays: &[bool] = c.rows.zeros(m.symbols.count)
@@ -229,7 +229,7 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
         &stack(Blocks.Work),
         &stack(Inliner.Work),
         &stack(KeptSteps.Keys),
-        &stack(Stores.Store),
+        &stack(KeptStores.Store),
       )
     }
     all { }
@@ -1071,6 +1071,76 @@ const walked: [u8] = [0xF3, 0x48, 0x0F, 0xBC, 0xCF, 0x48, 0x03, 0xC1, 0xC4, 0xE2
 
 example { has_code(bits_run_out, walked) }
 
+// Numbers of four words in two rows are compared as vectors, and one is added by the carry where all lanes are the same:
+// `cmp` of the marks and 15, and `sbb eax, -1`.
+const same_in_rows: [u8] = """
+module m
+
+fn @same(%a: ptr, %b: ptr) -> (u32) effect pure {
+  %zero = const u32 0
+  %none = const u64 0
+  %one = const u32 1
+  %all = loop %k bound 100 carry(%n: u32 = %zero) -> (u32) {
+    %at = convert u64, %k
+    %x = index %a, %at, 32
+    %y = index %b, %at, 32
+    %p0 = load u64, %x + 0
+    %p1 = load u64, %x + 8
+    %p2 = load u64, %x + 16
+    %p3 = load u64, %x + 24
+    %q0 = load u64, %y + 0
+    %q1 = load u64, %y + 8
+    %q2 = load u64, %y + 16
+    %q3 = load u64, %y + 24
+    %d0 = xor %p0, %q0
+    %d1 = xor %p1, %q1
+    %d2 = xor %p2, %q2
+    %d3 = xor %p3, %q3
+    %e0 = or %d0, %d1
+    %e1 = or %e0, %d2
+    %e2 = or %e1, %d3
+    %is = eq %e2, %none
+    %next = if %is -> (u32) {
+      %more = add.wrap %n, %one
+      yield %more
+    } else {
+      yield %n
+    }
+    next %next
+  }
+  return %all
+}
+"""
+
+example { has_code(same_in_rows, [0x0F, 0x83, 0xD8, 0xFF]) }
+
+// The last borrow of words in registers is added as it is: `sbb` and `adc eax, 0`.
+const less_by_words: [u8] = """
+module m
+
+fn @less(%x: ptr, %y: ptr, %n: u32) -> (u32) effect pure {
+  %no = const bool false
+  %one = const u32 1
+  %p0 = load u64, %x + 0
+  %p1 = load u64, %x + 8
+  %p2 = load u64, %x + 16
+  %p3 = load u64, %x + 24
+  %q0 = load u64, %y + 0
+  %q1 = load u64, %y + 8
+  %q2 = load u64, %y + 16
+  %q3 = load u64, %y + 24
+  %d0, %c0 = sub.borrow %p0, %q0, %no
+  %d1, %c1 = sub.borrow %p1, %q1, %c0
+  %d2, %c2 = sub.borrow %p2, %q2, %c1
+  %d3, %c3 = sub.borrow %p3, %q3, %c2
+  %more = add.wrap %n, %one
+  %all = select %c3, %more, %n
+  return %all
+}
+"""
+
+example { has_code(less_by_words, [0x83, 0xD0, 0x00, 0xC3]) }
+
 // A search for one of three arms, of which the last test chooses between two numbers. The arms are too large to be
 // written into both its sides.
 const three_arms: [u8] = """
@@ -1289,7 +1359,7 @@ example {
   bench.emitting.over(&buffer[chosen_end..emitted_end])
   bench.code.room.open(&bench.code.arena.source)
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
-  let nothing = stack(Stores.Store)
+  let nothing = stack(KeptStores.Store)
   let linked = stack(Linker.Linked)
   of.names = Selection.index(&supply, &m)
   let round = Pir.find(of = &m, name = "round") else 0

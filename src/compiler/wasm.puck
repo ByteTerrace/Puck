@@ -15,6 +15,7 @@ import Lists
 import ModuleHeads
 import Pages
 import Pir
+import Readers
 import Selection
 import Spans
 import Supplies
@@ -215,7 +216,7 @@ positional fn put_name(w: &Work, of: [u8], name: [u8]) {
 positional fn take_function(w: &Work, of: [u8], name: [u8], takes: [u8], gives: [u8]) {
   w.put_name(of, name)
   w.room.push(&w.imports, u8(WasmBytes.Sort.function))
-  WasmBytes.number(&w.room, &w.imports, w.code.signature(takes, gives))
+  w.room.push_leb(&w.imports, w.code.signature(takes, gives))
 }
 
 // Writes what the module takes from others, and gives the numbers of the functions. Returns where the flags of the
@@ -225,11 +226,7 @@ positional fn put_imports(w: &Work, m: &Pir.Module) -> u32 {
   let c = &w.code
   let splits = any(for step in m.steps.used() { step.op == .split })
   // A memory, a table and the globals come behind the functions.
-  WasmBytes.number(
-    &room,
-    &w.imports,
-    u64(m.externals.count) + (if splits then 2 else 1) + 2 + length(WasmBytes.globals),
-  )
+  room.push_leb(&w.imports, u64(m.externals.count) + (if splits then 2 else 1) + 2 + length(WasmBytes.globals))
   // The first one is [WasmBytes.fault_function].
   w.take_function("env", "fault", WasmBytes.typed(&room, "l"), "")
   if splits {
@@ -259,7 +256,7 @@ positional fn put_imports(w: &Work, m: &Pir.Module) -> u32 {
   let flags_at = w.imports.count
   // Without a greatest size no memory can be shared.
   room.push_all(&w.imports, [WasmBytes.has_long_addresses | WasmBytes.has_most, 0])
-  WasmBytes.number(&room, &w.imports, most_pages)
+  room.push_leb(&w.imports, most_pages)
   w.put_name("env", "table")
   room.push_all(&w.imports, [u8(WasmBytes.Sort.table), WasmBytes.any_function, WasmBytes.has_long_addresses, 0])
   for k in 0..length(WasmBytes.globals) {
@@ -315,8 +312,8 @@ positional fn put_functions(
   let room = &w.room
   let c = &w.code
   let in_all: u32 = sat(m.functions.count + length(c.helps))
-  WasmBytes.number(&room, &w.functions, in_all)
-  WasmBytes.number(&room, &w.codes, in_all)
+  room.push_leb(&w.functions, in_all)
+  room.push_leb(&w.codes, in_all)
   w.frames = room.zeros(m.functions.count)
   w.kept = room.zeros(m.functions.count)
   let target = Backend.Target(executable = false, platform = .puck, upper = false)
@@ -327,7 +324,7 @@ positional fn put_functions(
     let values = f.values.each(m.values.used())
     for v in 0..f.params.count { WasmDesk.put_types(&room, &takes, (values[v] else Pir.Value()).type) }
     for one in f.gives.each(m.outcomes.used()) { WasmDesk.put_types(&room, &gives, one.type) }
-    WasmBytes.number(&room, &w.functions, c.signature(takes.used(), gives.used()))
+    room.push_leb(&w.functions, c.signature(takes.used(), gives.used()))
     work.reset(0)
     c.room.open(&work.source)
     let body = stack(Pir.Body)
@@ -354,10 +351,10 @@ positional fn put_functions(
     w.note_stacks(&m, k, f, u64(takes.count) + gives.count)
     if c.hints.count == 0 { continue }
     w.hinted = sat(w.hinted + 1)
-    WasmBytes.number(&room, &w.hints, c.first_function + k)
-    WasmBytes.number(&room, &w.hints, c.hints.count)
+    room.push_leb(&w.hints, c.first_function + k)
+    room.push_leb(&w.hints, c.hints.count)
     for at in c.hints.used() {
-      WasmBytes.number(&room, &w.hints, at)
+      room.push_leb(&w.hints, at)
       // One byte, which says that the condition holds.
       room.push_all(&w.hints, [1, 1])
     }
@@ -397,7 +394,7 @@ positional fn put_helps(w: &Work) -> bool {
   for k in 0..length(helps) {
     let one = helps[k]
     let type = c.signature(WasmBytes.typed(&w.room, one.takes), WasmBytes.typed(&w.room, one.gives))
-    WasmBytes.number(&w.room, &w.functions, type)
+    w.room.push_leb(&w.functions, type)
     let is_asked = c.asked[k] else false
     if is_asked {
       WasmHelps.write(&w.room, &w.codes, helps, k, c.first_help, c.wide)
@@ -411,7 +408,7 @@ positional fn put_helps(w: &Work) -> bool {
 }
 
 positional fn put_exports(w: &Work, m: &Pir.Module, exports: [Export], told: &Texts.Writer) -> bool {
-  WasmBytes.number(&w.room, &w.shown, length(exports))
+  w.room.push_leb(&w.shown, length(exports))
   for one in exports {
     let what = w.code.names[one.symbol] else Selection.Entry()
     if what.what != .function {
@@ -422,7 +419,7 @@ positional fn put_exports(w: &Work, m: &Pir.Module, exports: [Export], told: &Te
     }
     WasmBytes.text(&w.room, &w.shown, one.name)
     w.room.push(&w.shown, u8(WasmBytes.Sort.function))
-    WasmBytes.number(&w.room, &w.shown, w.code.first_function + what.row)
+    w.room.push_leb(&w.shown, w.code.first_function + what.row)
   }
   return true
 }
@@ -475,15 +472,15 @@ positional fn join(w: &Work, m: &Pir.Module, flags_at: u32, made: &Made) {
   if c.elements.count > 0 {
     let all = stack(Lists.List(u8))
     w.put_place(&all, WasmBytes.global_first)
-    WasmBytes.number(&room, &all, c.elements.count)
-    for one in c.elements.used() { WasmBytes.number(&room, &all, one) }
+    room.push_leb(&all, c.elements.count)
+    for one in c.elements.used() { room.push_leb(&all, one) }
     WasmBytes.section(&room, &out, .elements, all.used())
   }
   if w.hinted > 0 {
     // Which way a jump nearly always goes. A browser that knows nothing of it reads on.
     let all = stack(Lists.List(u8))
     WasmBytes.text(&room, &all, "metadata.code.branch_hint")
-    WasmBytes.number(&room, &all, w.hinted)
+    room.push_leb(&all, w.hinted)
     room.push_all(&all, w.hints.used())
     WasmBytes.section(&room, &out, .named, all.used())
   }
@@ -505,16 +502,16 @@ positional fn join(w: &Work, m: &Pir.Module, flags_at: u32, made: &Made) {
 
 // Begins the one group of elements or constants, which lies where the global [at] says.
 positional fn put_place(w: &Work, to: &Lists.List(u8), at: u8) {
-  WasmBytes.number(&w.room, &to, 1)
-  WasmBytes.number(&w.room, &to, 0)
+  w.room.push_leb(&to, 1)
+  w.room.push_leb(&to, 0)
   WasmRules.put(&w.room, &to, .global_get)
-  WasmBytes.number(&w.room, &to, at)
+  w.room.push_leb(&to, at)
   WasmRules.put(&w.room, &to, .end)
 }
 
 positional fn signatures(w: &Work) -> [u8] {
   let types = stack(Lists.List(u8))
-  WasmBytes.number(&w.room, &types, w.code.signatures.count)
+  w.room.push_leb(&types, w.code.signatures.count)
   for k in 0..w.code.signatures.count {
     w.room.push(&types, WasmBytes.function_type)
     WasmBytes.text(&w.room, &types, w.code.takes_of(k))
@@ -527,14 +524,14 @@ positional fn signatures(w: &Work) -> [u8] {
 positional fn put_names(w: &Work, m: &Pir.Module, to: &Lists.List(u8)) {
   let c = &w.code
   let names = stack(Lists.List(u8))
-  WasmBytes.number(&w.room, &names, u64(m.functions.count) + length(c.helps))
+  w.room.push_leb(&names, u64(m.functions.count) + length(c.helps))
   for k in 0..m.functions.count {
-    WasmBytes.number(&w.room, &names, u64(c.first_function) + k)
+    w.room.push_leb(&names, u64(c.first_function) + k)
     WasmBytes.text(&w.room, &names, Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name))
   }
   let helps = c.helps
   for k in 0..length(helps) {
-    WasmBytes.number(&w.room, &names, u64(c.first_help) + k)
+    w.room.push_leb(&names, u64(c.first_help) + k)
     WasmBytes.text(&w.room, &names, helps[k].name)
   }
   let all = stack(Lists.List(u8))
@@ -549,13 +546,15 @@ const names_of_functions: [u8] = "name"
 
 /// The module [file] without the names of its functions, which stand last and take a fiftieth of it.
 export positional fn without_names(file: [u8]) -> [u8] {
-  let b = stack(WasmBytes.Reader(all = file))
+  let b = stack(Readers.Reader(rest = file))
   let _ = b.take(length(WasmBytes.first_bytes))
-  while not b.is_done() bound 64 {
-    let from = b.at
+  while b.rest != "" bound 64 {
+    let from = length(file) - length(b.rest) else 0
     let id = b.byte()
-    let own = stack(WasmBytes.Reader(all = b.text_of()))
-    if id == u8(WasmBytes.Section.named) and own.text_of() == names_of_functions { return file[0..from] else file }
+    let own = stack(Readers.Reader(rest = WasmBytes.text_of(&b)))
+    if id == u8(WasmBytes.Section.named) and WasmBytes.text_of(&own) == names_of_functions {
+      return file[0..from] else file
+    }
   }
   return file
 }

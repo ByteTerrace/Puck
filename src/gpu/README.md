@@ -1,6 +1,12 @@
-# Vulkan executor
+# Cards
 
-[Vulkan bindings](vulkan.puck) come from [engine.txt](../bindings/vulkan/engine.txt)
+[Cards](cards.puck) says what the [node](../node/frames.puck) needs of a graphics card. The declaration of a node names
+the one that it has: [VulkanCard](vulkan/card.puck) on Windows and Linux, and [WebCard](web/card.puck) in a
+[page of the web](../../spec/web.md#6-the-picture). They share how a [frame program](../../spec/frame.md#4-the-frame-program)
+is read and which bytes a pass gets. Under Vulkan this side keeps the swapchains, the pace, the barriers and what a frame
+still uses, and a browser keeps these from a page.
+
+The rest is about Vulkan. Its [bindings](vulkan/vulkan.puck) come from [engine.txt](../bindings/vulkan/engine.txt)
 and the matching SDK registry. Change the list and run
 [puck-vulkan](../bindings/vulkan/vulkan.puck) in the checkout.
 Each structure sets its own type, and every member that a call does not name is zero.
@@ -18,7 +24,7 @@ the next acquire. The handoff can outlast the frame gate.
 Wait for the frame fence before writing its [slice](../../spec/frame.md#4-the-frame-program).
 
 Keep the requested digest, schema and size fixed until the worker answers.
-The worker clears `spare_free` in [Frames.Area](../node/frames.puck)
+The worker clears `spare_free` of the [scene](../node/scenes.puck)
 before filling the inactive slot. Publish `ready_slot` before
 `ready`. Return a slot overtaken before first use immediately. After a switch,
 release the previous slot on the third submission of the new scene.

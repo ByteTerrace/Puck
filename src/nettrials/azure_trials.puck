@@ -191,6 +191,10 @@ positional fn certificates(r: &TrialRuns.Run, j: &Jobs.Job) {
   let is_pem = Entra.application(&j, &who, &app, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "client certificate in PEM, signed by the system (PS256)", is_pem)
   Credentials.forget_all(&j)
+  let before = TrialRuns.take_random(false)
+  let is_signed = Entra.application(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  TrialRuns.give_random(before)
+  TrialRuns.fails(&r, &j, "the same without random numbers", is_signed, .unsupported, "random numbers")
   Entra.app_with_certificate(
     &j,
     &app,

@@ -113,7 +113,8 @@ off       field
 56        D   node plan           running node plan hash
 88        u32 n                   world count
 92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names,
-                                  bit 2 'network': the world in the window may send and get letters (spec/input.md §9); all other bits zero
+                                  bit 2 'network': the world in the window may send and get letters (spec/input.md §9),
+                                  bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7); all other bits zero
 96        u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
 104       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
 112       u32 g                   data that is given, at most 16

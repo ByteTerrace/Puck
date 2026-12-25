@@ -257,6 +257,13 @@ nothing. `puckc page --serve --network` does the same for pages. `--find mate.lo
 start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
 `mate.local:5030`. So a world, and a replay of it, knows only addresses.
 
+`--record` writes what the players do into a recording in the folder `saves` of the store, as an installed game does
+with its launcher. It needs the first tick, so begin with `--fresh`.
+
+`--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-hands) of the
+window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a pad with the sign of its maker, trades
+their places.
+
 ## A page of the web
 
     puckc page --serve
@@ -285,6 +292,10 @@ what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a c
 all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that
 memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
 apart too.
+
+`check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
+A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
+before a merge.
 
 ## What a save does again
 
@@ -352,7 +363,7 @@ and `check --each` does not start. What it links knows itself.
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.
 
-`lines`, `trials` and `wholes` hold [32768 results](../compiler/kept_results.puck) each. With more, those go that no command has
+`lines`, `trials` and `wholes` hold [32768 results](../std/kept/keptresults.puck) each. With more, those go that no command has
 used for the longest time, and none that the command which writes has used or made; `PUCK_KEPT=1` says so. Two commands
 that end together write one after the other and lose nothing of each other. A file that is damaged counts as empty.
 

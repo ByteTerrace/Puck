@@ -55,7 +55,7 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
   if count == 0 { TellTypes.empty(&c, own.node, true, counts) }
   if not counts and count > 256 { c.stop(.from_1_to_256_variants, own.node) }
   let types = &c.types[0] else { return 0 }
-  let _ = Lineages.retired(&c, own.node, .EnumValue)
+  let _ = Lineages.retired(&c, own.node, .EnumValue, nowhere)
   if not c.goes_on() { return 0 }
   return c.entered(Types.Type(
     form = .choice,

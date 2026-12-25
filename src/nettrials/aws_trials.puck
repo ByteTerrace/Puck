@@ -235,6 +235,16 @@ positional fn console(r: &TrialRuns.Run) {
     ]),
   )
   let nothing = stack(AwsCredentials.Options)
+  if let j = &TrialRuns.new_job(&r)[0] {
+    prepare(&r, &j)
+    let who = stack(Credentials.Credential)
+    let options = stack(AwsCredentials.Options(profile = "console"))
+    let before = TrialRuns.take_random(false)
+    let is_in = AwsCredentials.profile(&j, &who, &options) and gets_in(&r, &j, &who, "console")
+    TrialRuns.give_random(before)
+    TrialRuns.fails(&r, &j, "the sign-in of the console without random numbers", is_in, .unsupported, "random numbers")
+    TrialRuns.end_job(&j)
+  }
   profile(&r, "console", &nothing, "the sign-in of the console, renewed with a proof of its key (DPoP)", "console")
   let times = TrialRuns.count(&r, "console")
   profile(&r, "console", &nothing, "and kept for the next program", "console")
@@ -488,6 +498,15 @@ positional fn secrets(r: &TrialRuns.Run) {
     "get",
     Secrets.reveal(SecretsManager.get(&j, &who, "trial/first", "", &options)) == "a \"word\"\n",
   )
+  // The name of a version is a UUID, and without random numbers there is none.
+  for zeros in stack([false, true]) {
+    let before = TrialRuns.take_random(zeros)
+    let is_put = SecretsManager.put(&j, &who, "trial/first", "another", &options)
+    TrialRuns.give_random(before)
+    TrialRuns.fails(&r, &j, "put without random numbers", is_put, .unsupported, "random numbers")
+  }
+  let is_kept = Secrets.reveal(SecretsManager.get(&j, &who, "trial/first", "", &options)) == "a \"word\"\n"
+  TrialRuns.works(&r, &j, "what was there stays", is_kept)
   let is_there = Secrets.is_there(SecretsManager.get(&j, &who, "trial/nobody", "", &options))
   TrialRuns.fails(&r, &j, "get what is not there", is_there, .absent, "ResourceNotFoundException")
   TrialRuns.end_job(&j)

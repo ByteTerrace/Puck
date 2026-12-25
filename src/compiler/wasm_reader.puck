@@ -13,9 +13,11 @@
 /// take, up to the end of that label ([Guard]).
 module WasmReader
 import Edited
+import Graphs
 import Kinds
 import Lists
 import Pir
+import Readers
 import Spans
 import Supplies
 import Views
@@ -72,8 +74,6 @@ export struct Frame {
 // A branch around the code that a way which leaves does not take.
 export struct Guard { step: u32 region: u32 other: u32 saved: Spans.Span exit: Exit }
 
-export struct Edge { from: u32 to: u32 }
-
 /// Why code that was read stops where the code that it was written of does not, or says something else.
 export enum Stop: u8 { unreachable = 0 unbalanced = 1 overflow = 2 unaligned = 3 }
 /// What is said of each.
@@ -93,7 +93,7 @@ export struct Work {
   has_split: bool
   named: u32           // The function whose address the code took last.
   elements: Lists.List(u32)
-  edges: Lists.List(Edge)
+  edges: Lists.List(Graphs.Edge)   // From each function that is called to who calls it.
   twins: [WasmHelps.Help]
   first_twin: u32
   need: u32            // The bytes of its constants and cells, and those of its stack.
@@ -704,7 +704,7 @@ positional fn call_shape(w: &Work, c: &Edited.Code, shape: Shape, row: Pir.Step,
 }
 
 // The address of a function by its place in the table, and that of the constants, come from globals of the page.
-positional fn global(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &WasmRules.Next) {
+positional fn global(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmRules.Next) {
   if n.op == .global_set {
     w.must(n.number == WasmBytes.global_stack, "a global is written that cannot change")
     w.set_local(w.locals.count, w.take_whole(&c, 'l'))
@@ -770,7 +770,7 @@ positional fn atomic(w: &Work, c: &Edited.Code, n: &WasmRules.Next, op: Pir.Op) 
   w.push(&c, letter, made)
 }
 
-positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &WasmRules.Next) {
+positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmRules.Next) {
   match n.op {
     unreachable {
       w.stop(&c, .unreachable)
@@ -1017,7 +1017,7 @@ positional fn lane(w: &Work, c: &Edited.Code, n: &WasmRules.Next) {
   w.push(&c, 'v', w.put_row(&c, Pir.Step(op = .insert, number = word), stack([of, value]), type_of('v')))
 }
 
-positional fn jump(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &WasmRules.Next) {
+positional fn jump(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmRules.Next) {
   w.must(n.number < w.frames.count, "a jump leads to a label that is not there")
   let to: u32 = sat(sat(w.frames.count - 1) - min(n.number, w.frames.count))
   let is_plain = to != 0 or length((w.functions.get(w.at) else Function()).shape.gives) == 0
@@ -1061,12 +1061,12 @@ positional fn take_results(w: &Work, c: &Edited.Code) {
 // Goes over the code once, to know whom it calls and whether it uses the stack.
 export positional fn find_calls(w: &Work, room: &Supplies.Supply, of: u32) {
   let f = &w.functions.used()[of] else { return }
-  let b = stack(WasmBytes.Reader(all = f.code))
+  let b = stack(Readers.Reader(rest = f.code))
   read_locals(&room, &b, "", stack(Lists.List(u8)))
   let n = stack(WasmRules.Next)
-  while not b.is_done() bound greatest(u32) {
+  while b.rest != "" bound greatest(u32) {
     WasmRules.next(&b, &n)
-    if n.op == .call { room.push(&w.edges, Edge(from = of, to = clamp(n.number))) }
+    if n.op == .call { room.push(&w.edges, Graphs.Edge(from = clamp(n.number), to = of)) }
     if n.op == .call_indirect
         or (n.op == .call and n.number == 1 and w.has_split)
         or ((n.op == .global_get or n.op == .global_set) and n.number == WasmBytes.global_stack) {
@@ -1078,7 +1078,7 @@ export positional fn find_calls(w: &Work, room: &Supplies.Supply, of: u32) {
 // Goes over the code to know which locals each block writes: those of the function first, and then the others in the
 // order in which they begin.
 positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
-  let b = stack(WasmBytes.Reader(all = f.code))
+  let b = stack(Readers.Reader(rest = f.code))
   let locals = stack(Lists.List(u8))
   read_locals(&room, &b, f.shape.takes, &locals)
   let results = u32(min(length(f.shape.gives), 1000))
@@ -1091,7 +1091,7 @@ positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
   room.push(&opens, 0)
   room.push(&nths, room.put(&w.writes, Spans.Span()))
   let n = stack(WasmRules.Next)
-  while not b.is_done() bound greatest(u32) {
+  while b.rest != "" bound greatest(u32) {
     WasmRules.next(&b, &n)
     w.must(n.known, "an instruction is none that this compiler writes")
     if n.op == .block or n.op == .loop or n.op == .branch {
@@ -1125,13 +1125,13 @@ positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
   w.must(not b.cut, "the code of a function ends too early")
 }
 
-positional fn read_locals(room: &Supplies.Supply, b: &WasmBytes.Reader, takes: [u8], to: &Lists.List(u8)) {
+positional fn read_locals(room: &Supplies.Supply, b: &Readers.Reader, takes: [u8], to: &Lists.List(u8)) {
   room.push_all(&to, takes)
-  for _ in 0..b.number_of(32) bound greatest(u32) {
-    let count = b.number_of(32)
+  for _ in 0..b.leb(32) bound greatest(u32) {
+    let count = b.leb(32)
     let type = WasmBytes.letter_of(b.byte())
     if count > 1 << 20 or b.cut {
-      b.cut = true
+      b.refuse()
       return
     }
     for _ in 0..count { room.push(&to, type) }
@@ -1161,7 +1161,7 @@ export positional fn read_function(
   w.live = true
   w.look(&c.room, f)
   if w.refusal != "" { return }
-  let b = stack(WasmBytes.Reader(all = f.code))
+  let b = stack(Readers.Reader(rest = f.code))
   read_locals(&c.room, &b, f.shape.takes, &w.locals)
   let gives = f.shape.gives
   w.now = c.room.zeros(u64(w.locals.count) + 1 + length(gives))
@@ -1206,7 +1206,7 @@ export positional fn read_function(
   let n = stack(WasmRules.Next)
   c.room.push(&w.frames, Frame(written = w.writes.get(0) else Spans.Span()))
   while w.frames.count > 0 and w.refusal == "" bound greatest(u32) {
-    if b.is_done() {
+    if b.rest == "" {
       w.refuse("a function has no end")
       return
     }
@@ -1224,7 +1224,7 @@ export positional fn read_function(
     w.must(w.items.count == 0, "a function leaves numbers on the stack")
     w.close_guards(&c, frame)
   }
-  w.must(b.at == length(f.code), "a function goes on behind its end")
+  w.must(WasmBytes.is_whole(&b), "a function goes on behind its end")
   if w.refusal != "" { return }
   if f.stacks {
     // A page has one stack for all, so whoever moves its end puts it back.

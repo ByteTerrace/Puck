@@ -11,7 +11,7 @@ const unit: fixed64 = 0.0000152587890625  // 2^-16, smallest fixed64 representab
 tick {
   // Drag alone rounds components under five steps in magnitude back to themselves. With the stick released,
   // one extra step toward zero before rounding brings each component to rest (played/run).
-  vel = vel * drag + steer.left_stick * accel - clamp(vel, (-unit, -unit), (unit, unit))
+  vel = vel * drag + steer.push * accel - clamp(vel, (-unit, -unit), (unit, unit))
   pos = clamp(pos + vel, (-1, -1), (1, 1))
 }
 pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {

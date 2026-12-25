@@ -191,6 +191,13 @@ positional fn trouble(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: 
   let took = sat(Surroundings.now() - from) / 1000000
   let is_waited = took >= 2000 and TrialRuns.count(&r, "failed") == failed + 2
   TrialRuns.works(&r, &j, "a busy service is asked again when it says (`Retry-After`)", is_put and is_waited)
+  let asked = TrialRuns.count(&r, "failed")
+  let _ = TrialRuns.tell(&r, door, "fail?status=503&times=1")
+  let source = TrialRuns.take_random(false)
+  let is_again = Storage.put(&j, &box, "patient", "it came again", &nothing, &thing)
+  TrialRuns.give_random(source)
+  let is_once = TrialRuns.count(&r, "failed") == asked + 1
+  TrialRuns.fails(&r, &j, "but not without random numbers for the pause", is_again or not is_once, .busy, "503")
   let to: &[u8] = j.room.zeros(5000)
   let long: &[u8] = j.room.zeros(5000)
   TrialRuns.fill(&long, 0)

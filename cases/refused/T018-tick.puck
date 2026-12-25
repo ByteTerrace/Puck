@@ -4,7 +4,7 @@ import Gamepads
 input pads: [Gamepads.Gamepad?; 2]
 input speed: u32 = 3
 state { x: u32 = 0 }
-tick { if let pad = pads[0] { x = pad.buttons & speed } }
+tick { if let pad = pads[0] { x = u32(pad.buttons) & speed } }
 example {
   let own = stack(State)
   let pads = stack([Gamepads.Gamepad?; 2])

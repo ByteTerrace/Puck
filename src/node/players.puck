@@ -1,14 +1,28 @@
 /// Says which place each player of this machine has (`spec/input.md` §7). A player is whoever holds the device in one
 /// of the machine's controller slots, and keeps the place while the slot is empty.
 ///
+/// Where the window shows several worlds that go their own ways, somebody can sit in each of them and has the hands in
+/// one at a time (`Parts`). For this table these are several players, of whom [person_of] is the same.
+///
 /// The states of the worlds say who has their places: a seat holds a mark for each. A mark is the number of the player
 /// with how often that player has moved. Two states can name one player, because the world that a player left hears of
 /// it with its next tick, and because an older save can come back. The later mark is right then. [Table] has it, and
 /// the next input of a world takes away every other one. So a player has one place at a time.
 module Players
 
-/// How many players a machine has: one for each controller slot.
-export const most: u32 = 4
+/// How many people play on a machine: one for each controller slot.
+export const people: u32 = 4
+/// In how many worlds of the window each of them can sit, and how many players that makes.
+export const ways: u32 = 4
+export const most: u32 = people * ways
+
+/// Who the player [player] is, and in which of the worlds of the window ([way_of]).
+export positional fn person_of(player: u32 in 0..most) -> u32 in 0..people { return player % people }
+export positional fn way_of(player: u32 in 0..most) -> u32 in 0..ways { return player / people }
+/// The player that [person] is in the world [way] of the window.
+export positional fn player_in(person: u32 in 0..people, way: u32 in 0..ways) -> u32 in 0..most {
+  return way * people + person
+}
 
 /// The place of a player. The mark is zero for one who has none.
 export struct Place { mark: u64 = 0 world: u32 = 0 seat: u32 = 0 place: u32 = 0 }
@@ -18,7 +32,7 @@ export struct Table { places: [Place; most] last: [u64; most] }
 // A mark counts moves in steps of this. What is left over is 1 + the number of the player.
 const move: u64 = 256
 
-fn player_of(mark: u64) -> u32 in 0..most? {
+fn owner_of(mark: u64) -> u32 in 0..most? {
   let player: u32 in 0..most = wrap(u32(mark % move) - 1) else { return none }
   return player
 }
@@ -28,7 +42,7 @@ export fn moved(mark: u64) -> u64 { return wrap(mark + move) }
 
 /// Notes that the state of [world] gives a place to the player of [mark], unless a later mark is known.
 export fn see(table: &Table, mark: u64, world: u32, seat: u32, place: u32) {
-  let player = player_of(mark = mark) else { return }
+  let player = owner_of(mark = mark) else { return }
   table.last[player] = max(table.last[player], mark)
   if mark > table.places[player].mark {
     table.places[player] = Place(mark = mark, world = world, seat = seat, place = place)

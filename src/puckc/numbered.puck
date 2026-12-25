@@ -13,7 +13,7 @@ import Pir
 import Shell
 import Sorts
 import Spans
-import Stores
+import KeptStores
 import Symbols
 import Systems
 import Texts
@@ -129,7 +129,7 @@ positional fn compile(
   }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   w.gather(roots.used())
-  if roots.count > 0 and w.make(stack(Stores.Store), &told, &m.system) {
+  if roots.count > 0 and w.make(stack(KeptStores.Store), &told, &m.system) {
     let linked = if upper and w.is_two then &w.upper else &w.low
     let all = linked.functions.used()
     for one in all {

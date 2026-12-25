@@ -1,0 +1,35 @@
+/// One that begins at 5 reads past the row, whoever tries it.
+module PairsWhileLoopsWithinWait
+
+positional fn best(given: [i16], n: i32) -> i32 {
+  let count: i32 = wrap((20 + n * 5) * 4)
+  let shift = stack([i32; 1])
+  let scaled = stack([i16; 640])
+  var frame: [i16]
+  var i: i32
+  if shift[0] > 0 { frame = scaled } else { frame = given }
+  let small = stack([i16; 160])
+  i = wrap(count - 1)
+  let row = stack([i32; 65])
+  row[63] = 5
+  var view: [i16]
+  var at: i32 = 0
+  view = small
+  at = 80
+  var d: i32
+  var back: i32
+  var s: i32 = 0
+  for k in 0..n >> 1 {
+    back = wrap(at - 8)
+    let one = view[at - 72..] else { return 1 }
+    let two = view[back..] else { return 2 }
+    d = 5
+    while d <= 72 bound 65536 else { return 3 } {
+      wrap(back -= 1)
+      s = wrap(s + row[72 - d])  // says R011
+      wrap(d += 1)
+    }
+    at = wrap(at + 40)
+  }
+  return s
+}

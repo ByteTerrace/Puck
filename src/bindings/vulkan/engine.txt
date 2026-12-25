@@ -1,4 +1,4 @@
-# What the engine uses of Vulkan: puck-vulkan writes it, and no more, to src/gpu/vulkan.puck. Each line is a kind and names, as Khronos's
+# What the engine uses of Vulkan: puck-vulkan writes it, and no more, to src/gpu/vulkan/vulkan.puck. Each line is a kind and names, as Khronos's
 # registry (vk.xml) has them. A kind may have many lines.
 
 # The registry this list is read against.

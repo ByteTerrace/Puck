@@ -1,0 +1,109 @@
+/// Whether two vectors of four lanes are equal, where one or both are worked out in the comparison: four lanes that do
+/// the same become steps on whole vectors and one question. Each form stands beside the same one lane by lane, and with
+/// all lanes alike, one of them another one, or each different.
+module LanesAskedTogether
+
+const forms: u32 = 16
+
+fn whole(how: u32 in 0..forms, v: [u8; 32], w: [u8; 32], x: u64) -> bool {
+  let a = load(u64x4, v)
+  return match how {
+    0 { (load(u64x4, v) & 0x8080808080808080) == 0 }
+    1 { (load(u64x4, v) ^ load(u64x4, w)) == 0 }
+    2 { (load(u64x4, v) & 0xFFFFFFFF00000000) == (load(u64x4, w) & 0xFFFFFFFF00000000) }
+    3 { (load(u64x4, v) & (1, 2, 4, 8)) != (0, 2, 0, 8) }
+    4 { x == 3 and (wrap(load(u64x4, v) + 5) ^ (load(u64x4, w) >> 9)) == (7, 8, 9, 10) }
+    5 { x == 3 or (load(u64x4, v) | load(u64x4, w)) != load(u64x4, w) }
+    6 { load(u64x4, v) == load(u64x4, w) }
+    // Another lane of the other side, one that something else reads too, and one count for each lane.
+    7 { ((wrap(a + (5, 5, 5, 241)) ^ (a.y, a.z, a.w, a.x)) & 255) == 0 }
+    8 { (a.x ^ x) == 0 and (load(u64x4, v) ^ load(u64x4, w)) == (0, 0, 0, a.w) }
+    9 { (load(u64x4, v) >> 63) == (load(u64x4, w) >> 63) }
+    10 { (load(u32x4, v) & 0x80808080) == 0 }
+    11 { (load(u32x4, v) ^ (1, 2, 3, 4)) != load(u32x4, w) }
+    12 { wrap(load(u32x4, v) - load(u32x4, w)) == (0, 0, 0, 0) }
+    13 { ((load(u64x4, v) & 255) != (load(u64x4, w) & 255)) and x != 5 }
+    14 { x % 2 == 1 and (load(u64x4, v) & 255) == (load(u64x4, w) & 255) and x & 2 == 2 }
+    15 { (load(u64x4, v) ^ 1) != load(u64x4, w) or x % 2 == 1 or x & 2 == 2 }
+  }
+}
+fn one_by_one(how: u32 in 0..forms, v: [u8; 32], w: [u8; 32], x: u64) -> bool {
+  let a = stack([u64; 4])
+  let b = stack([u64; 4])
+  let c = stack([u32; 4])
+  let d = stack([u32; 4])
+  for k in 0..4 {
+    a[k] = load(u64, v[8 * k..])
+    b[k] = load(u64, w[8 * k..])
+    c[k] = load(u32, v[4 * k..])
+    d[k] = load(u32, w[4 * k..])
+  }
+  return match how {
+    0 { all(for k in 0..4 { a[k] & 0x8080808080808080 == 0 }) }
+    1, 6 { all(for k in 0..4 { a[k] == b[k] }) }
+    2 { all(for k in 0..4 { a[k] >> 32 == b[k] >> 32 }) }
+    3 { not (a[0] & 1 == 0 and a[1] & 2 == 2 and a[2] & 4 == 0 and a[3] & 8 == 8) }
+    4 { x == 3 and all(for k in 0..4 { wrap(a[k] + 5) ^ (b[k] >> 9) == 7 + k }) }
+    5 { x == 3 or any(for k in 0..4 { a[k] & ~b[k] != 0 }) }
+    7 { all(for k in 0..4 { (wrap(a[k] + (if k == 3 then 241 else 5)) ^ a[(k + 1) % 4]) & 255 == 0 }) }
+    8 { a[0] == x and a[0] == b[0] and a[1] == b[1] and a[2] == b[2] and b[3] == 0 }
+    9 { all(for k in 0..4 { a[k] >> 63 == b[k] >> 63 }) }
+    10 { all(for k in 0..4 { c[k] & 0x80808080 == 0 }) }
+    11 { any(for k in 0..4 { c[k] ^ (k + 1) != d[k] }) }
+    12 { all(for k in 0..4 { c[k] == d[k] }) }
+    13 { any(for k in 0..4 { a[k] & 255 != b[k] & 255 }) and x != 5 }
+    14 { x & 3 == 3 and all(for k in 0..4 { a[k] & 255 == b[k] & 255 }) }
+    15 { x & 3 != 0 or any(for k in 0..4 { a[k] ^ 1 != b[k] }) }
+  }
+}
+
+property(how: u32 in 0..forms, v: [u8; 32], at: u32 in 0..64, by: u8, x: u64 in 0..8, small: bool) {
+  let a = stack([u8; 32])
+  let b = stack([u8; 32])
+  for i in 0..32 {
+    a[i] = if small then v[i] & 1 else v[i]
+    b[i] = if i == at then a[i] ^ by else a[i]
+  }
+  whole(how = how, v = a, w = b, x = x) == one_by_one(how = how, v = a, w = b, x = x)
+  whole(how = how, v = b, w = v, x = load(u64, b)) == one_by_one(how = how, v = b, w = v, x = load(u64, b))
+}
+// The numbers that the constants ask for.
+property(x: u64 in 2..=4, at: u32 in 0..=4) {
+  let a = stack([u8; 32])
+  let b = stack([u8; 32])
+  for k in 0..4 {
+    store(u64, b[8 * k..], u64(k + 1) << 30)
+    let own = wrap(((load(u64, b[8 * k..]) >> 9) ^ (7 + k)) - 5)
+    store(u64, a[8 * k..], if k == at then own ^ 1 else own)
+  }
+  whole(how = 4, v = a, w = b, x = x) == (x == 3 and at == 4)
+  for k in 0..4 { store(u64, a[8 * k..], if k % 2 == 1 then 2 << (2 * (k / 2)) << (k / 2) else 0) }
+  for how in 0..forms { whole(how = how, v = a, w = b, x = x) == one_by_one(how = how, v = a, w = b, x = x) }
+}
+// Each lane is 5 less than the next one, and the last is as much more than the first as brings a byte round.
+example {
+  let a = stack([u8; 32])
+  for k in 0..4 { store(u64, a[8 * k..], 40 + 5 * k) }
+  whole(how = 7, v = a, w = a, x = 0) and one_by_one(how = 7, v = a, w = a, x = 0)
+  a[8] = 46
+  not whole(how = 7, v = a, w = a, x = 0)
+}
+// Equal vectors, and each question beside them either way.
+property(how: u32 in 0..forms, x: u64 in 0..8) {
+  let a = stack([u8; 32])
+  for k in 0..4 { store(u64, a[8 * k..], 0x0123456789ABCDEF << k) }
+  whole(how = how, v = a, w = a, x = x) == one_by_one(how = how, v = a, w = a, x = x)
+}
+
+// Conditions behind the lanes, which are joined with their question.
+fn both(v: [u8; 32], w: [u8; 32], x: u64) -> bool {
+  return (load(u64x4, v) & 255) == (load(u64x4, w) & 255) and x > 5
+}
+fn either(v: [u8; 32], w: [u8; 32], x: u64) -> bool {
+  return (load(u64x4, v) & 255) != (load(u64x4, w) & 255) or x > 5
+}
+property(v: [u8; 32], w: [u8; 32], x: u64 in 0..12, same: bool) {
+  let is_same = same or (v[0] == w[0] and v[8] == w[8] and v[16] == w[16] and v[24] == w[24])
+  both(v = v, w = if same then v else w, x = x) == (is_same and x > 5)
+  either(v = v, w = if same then v else w, x = x) == (not is_same or x > 5)
+}

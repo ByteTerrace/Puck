@@ -25,13 +25,12 @@ import Crews
 import Documents
 import Estimates
 import Grammar
-import Growable
-import Indexes
 import Interfaces
 import KeptDigests
 import KeptModules
 import Kinds
 import Lists
+import Names
 import Paths
 import Pens
 import Pir
@@ -1022,8 +1021,7 @@ export positional fn types(a: &Answers.Answer, made: [Made]) {
   let rows = stack(Lists.List(Taking))
   let declared = stack(Lists.List(Taking))
   // The types that a page for worlds names, each once.
-  let common = stack(Lists.List([u8]))
-  let index = stack(Indexes.Index)
+  let common = stack(Names.Names)
   for one in made {
     let p = stack(Pens.Pen)
     p.read(one.taken, &room.from)
@@ -1036,25 +1034,12 @@ export positional fn types(a: &Answers.Answer, made: [Made]) {
       let name = p.string("")
       let row = Taking(type = type, module = home, file = file, gives = gives, name = name, link = p.string(""))
       if name == "" { room.push(&declared, row) } else { room.push(&rows, row) }
-      if not is_world { continue }
-      let next = min(common.count, Indexes.most)
-      let at = Growable.find_or_insert_text(
-        into = &index,
-        text = bare(type),
-        number = next,
-        same = (n) { (common.get(n) else "") == bare(type) },
-        from = &room.from,
-      ) else {
-        room.mark_short()
-        break
-      }
-      if at == next { room.push(&common, bare(type)) }
+      if is_world and common.number(bare(type), &room.from) == Names.nowhere { room.mark_short() }
     }
   }
   for k in 0..rows.count {
     let row = &rows.used()[k] else { break }
-    let own = bare(row.type)
-    row.is_world = index.find_text(text = own, same = (n) { (common.get(n) else "") == own }) != none
+    row.is_world = common.find(bare(row.type)) != none
   }
   a.say("# Inputs and results\n\n[Reference](index.md) · [Names](names.md) · **Inputs and results**\n\n")
   let all = rows.used()

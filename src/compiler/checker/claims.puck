@@ -416,11 +416,12 @@ export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
     if promises(one) { continue }
     let values = stack([Checking.Found; Checking.most_claimed])
     fill(&c, args, one, Checking.Found(), &values, false)
-    if shows(&c, one, values) or c.tries { continue }
+    if shows(&c, one, values) { continue }
     if c.fails {
       fill(&c, args, one, Checking.Found(), &values, true)
       if put(&c, one, values) { continue }
     }
+    if c.tries { continue }
     TellResults.promise(&c, node, one, false)
   }
 }

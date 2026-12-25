@@ -1,6 +1,8 @@
 # Frame
 
 A [world plan](plan.md#the-present-and-budget-sections) names one frame program per GPU code target.
+The [node](../src/node/frames.puck) draws it through [`Cards`](../src/gpu/cards.puck), which Vulkan implements as this
+page says, and a page of the web by [WebGPU](web.md#6-the-picture).
 
 ## 1. The Vulkan executor
 
@@ -168,7 +170,7 @@ Use `now_ns` for display times. Present IDs start at 1 and increase across
 swapchains of one surface. Wait only on accepted presents on the current chain.
 Without present waits, acquisition bounds the queue.
 
-The [pacer](../src/gpu/pacer.puck) needs the last refresh, cycle and variability
+The [pacer](../src/gpu/vulkan/pacer.puck) needs the last refresh, cycle and variability
 of the window's display. See [Windows](../src/os/win/README.md#the-display).
 On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
 inaccessible display as an unknown clock.
@@ -195,7 +197,7 @@ That extra tick of delay lets the frame interpolate between published states.
 
 ## 7. The time of each pass
 
-[PassTimes](../src/gpu/passtimes.puck) brackets each drawn pass and the
+[PassTimes](../src/gpu/vulkan/passtimes.puck) brackets each drawn pass and the
 whole frame with `ALL_COMMANDS` timestamps. The frame includes clears
 and barriers. Read the results after the frame fence signals. If the
 queue lacks timestamps, report that once and omit timings.
