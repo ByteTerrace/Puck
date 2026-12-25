@@ -804,8 +804,8 @@ world court                                        35.0                287.5
 world east                                         3.0                 62.5
 world marks                                        6.1                 6.1
 world moon                                         9.9                 12.2
-world nightshift                                   45769.0             no limit known
-world nightshift on 4 cores                        16552.3             no limit known
+world nightshift                                   45753.1             no limit known
+world nightshift on 4 cores                        16545.0             no limit known
 world pinball                                      991.9               23673429.0
 world shoal                                        38.7                219.3
 world slice                                        12.1                12.1
