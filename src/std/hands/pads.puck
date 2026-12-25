@@ -1,0 +1,286 @@
+/// What all drivers of gamepads share: the controls of one device as numbers, how the difference to what was told goes
+/// into the stream of events, and what a driver keeps and wants to send.
+///
+/// A driver here touches no system. It takes the bytes that came from a device (`Drivers.hear`) and says what is to be
+/// written to it next (`Drivers.wants`). Whoever has the device open does the rest, and a list of bytes can stand for it.
+module Pads
+import Controls
+import Desks
+import Devices
+import Families
+import Feels
+import Fusions
+import Gamepads
+
+/// A finger on a touchpad, in 1/65,535 of it from the upper left corner on.
+export struct Touch { is_down: bool = false x: u16 = 0 y: u16 = 0 force: u16 = 65535 }
+
+/// The fingers that a pad can tell of: two on its touchpad or the right one of two, and one on the left one.
+export const touches_most: u32 = 3
+
+/// All controls of a pad at a time.
+export struct Report {
+  buttons: Gamepads.Buttons = .none
+  left: i32 = 0                /// The left stick as [Controls.pair], from -32767 to 32767 and +y down.
+  right: i32 = 0
+  left_trigger: u16 in 0..=32767 = 0
+  right_trigger: u16 in 0..=32767 = 0
+  power: Families.Power = .unknown
+  charge: u8 in 0..=100 = 0
+  touch: Touch = Touch()
+  touch_too: Touch = Touch()
+  touch_left: Touch = Touch()
+}
+
+/// What somebody was told of a pad.
+export struct Teller { device: u32 = 0 is_here: bool = false family: Families.Family = .none told: Report = Report() }
+
+// The buttons that a trigger is, of which the stream makes something by itself.
+const by_travel: Gamepads.Buttons = .left_trigger | .right_trigger
+
+positional fn put(t: &Teller, ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i32, time: u32) -> bool {
+  return ring.put(kind = kind, code = code, device = t.device, value = value, time = time)
+}
+
+/// Puts into [ring] what is new in [now], and first of all that the pad is there. What has no room is told with the next
+/// report, so a button never stays down for ever.
+export positional fn tell(t: &Teller, ring: &Devices.Ring, now: Report, time: u32) {
+  if not t.is_here {
+    if not t.put(&ring, .pad, u8(t.family), 1, time) { return }
+    t.is_here = true
+    t.told = Report()
+  }
+  let was = &t.told
+  if was.power != now.power or was.charge != now.charge {
+    if t.put(&ring, .power, u8(now.power), now.charge, time) {
+      was.power = now.power
+      was.charge = now.charge
+    }
+  }
+  // A trigger comes before the buttons, so that a pull and what was pressed in it come in their order.
+  if was.left_trigger != now.left_trigger and t.put(&ring, .axis, u16(Devices.Axis.left_trigger), now.left_trigger, time) {
+    was.left_trigger = now.left_trigger
+  }
+  if was.right_trigger != now.right_trigger
+      and t.put(&ring, .axis, u16(Devices.Axis.right_trigger), now.right_trigger, time) {
+    was.right_trigger = now.right_trigger
+  }
+  var left = u32((was.buttons ^ now.buttons) & ~by_travel)
+  while left != 0 bound 33 else { return } {
+    let nth = tzcnt(left)
+    let bit = 1u32 << nth
+    left = left & (left - 1)
+    let on = u32(now.buttons) & bit != 0
+    if t.put(&ring, .button, u16(nth), if on then 1 else 0, time) { was.buttons = was.buttons ^ Gamepads.Buttons(bit) }
+  }
+  was.left = t.told_stick(&ring, 0, was.left, now.left, time)
+  was.right = t.told_stick(&ring, 3, was.right, now.right, time)
+  was.touch = t.told_touch(&ring, .right_pad, 0, was.touch, now.touch, time)
+  was.touch_too = t.told_touch(&ring, .right_pad, 1, was.touch_too, now.touch_too, time)
+  was.touch_left = t.told_touch(&ring, .left_pad, 0, was.touch_left, now.touch_left, time)
+}
+
+positional fn told_stick(t: &Teller, ring: &Devices.Ring, axis: u16 in 0..=3, was: i32, now: i32, time: u32) -> i32 {
+  if was == now { return was }
+  var x = i32(Controls.lower(was))
+  var y = i32(Controls.upper(was))
+  let to_x = i32(Controls.lower(now))
+  let to_y = i32(Controls.upper(now))
+  if x != to_x and t.put(&ring, .axis, axis, to_x, time) { x = to_x }
+  if y != to_y and t.put(&ring, .axis, axis + 1, to_y, time) { y = to_y }
+  return Controls.pair(x, y)
+}
+
+positional fn told_touch(
+  t: &Teller,
+  ring: &Devices.Ring,
+  sort: Desks.Sort,
+  id: u32 in 0..64,
+  was: Touch,
+  now: Touch,
+  time: u32,
+) -> Touch {
+  if was == now or (not was.is_down and not now.is_down) { return was }
+  let phase = if not was.is_down then Devices.Phase.begin else if now.is_down then Devices.Phase.move else Devices.Phase.end
+  let at = if now.is_down then now else was
+  let place = wrap(i32((u32(at.y) << 16) | at.x))
+  let code = Devices.contact_code(sort = sort, id = id, phase = phase)
+  if at.force != 65535 and not t.put(&ring, .force, code, at.force, time) { return was }
+  if not t.put(&ring, .contact, code, place, time) { return was }
+  return if now.is_down then now else Touch()
+}
+
+/// Tells that the pad has left. Returns `false` if there is no room yet.
+export positional fn leave(t: &Teller, ring: &Devices.Ring, time: u32) -> bool {
+  if not t.is_here { return true }
+  if not t.put(&ring, .pad, u8(t.family), 0, time) { return false }
+  t.is_here = false
+  return true
+}
+
+/// The number of a device by which the stream knows it: the same whenever it comes, wherever it is plugged in, if [name]
+/// is what the device says of itself.
+export positional fn number_of(vendor: u16, product: u16, name: [u8]) -> u32 in 1.. {
+  var sum: u32 = 0x811C9DC5
+  for b in name { sum = wrap((sum ^ b) * 0x01000193) }
+  let last = wrap((sum ^ product) * 0x01000193) ^ (u32(vendor) << 7)
+  return max(last, 1)
+}
+
+/// Brings a number from [low] to [high] to -32767 to 32767.
+export positional fn centred(value: i32, low: i32, high: i32) -> i32 in -32767..=32767 {
+  if high <= low { return 0 }
+  let at = clamp(value, low, high)
+  return clamp((at - i64(low)) * 65534 / max(high - i64(low), 1) - 32767, -32767, 32767)
+}
+
+/// Brings a trigger that rests up to [low] and is pulled at [high] to 0 to 32767.
+export positional fn pulled(value: i32, low: i32, high: i32) -> u16 in 0..=32767 {
+  if value <= low or high <= low { return 0 }
+  return u16(clamp((min(value, high) - i64(low)) * 32767 / max(high - i64(low), 1), 0, 32767))
+}
+
+/// A stick of which each half of an axis has a way of its own: [middle], and how far it goes [below] and [above] that.
+export positional fn calibrated(value: i32, middle: i32, below: i32, above: i32) -> i32 in -32767..=32767 {
+  let past = i64(value) - middle
+  let way = i64(if past < 0 then below else above)
+  if way <= 0 { return 0 }
+  return i32(clamp(past * 32767 / way, -32767, 32767))
+}
+
+example {
+  centred(-32768, -32768, 32767) == -32767 and centred(255, 0, 255) == 32767 and centred(300, 0, 255) == 32767
+  centred(5, 0, 0) == 0
+  pulled(255, 8, 255) == 32767 and pulled(8, 8, 255) == 0 and pulled(400, 0, 200) == 32767
+  calibrated(2000, 2100, 1000, 1500) == -3276 and calibrated(3600, 2100, 1000, 1500) == 32767
+  calibrated(0, 2100, 1000, 1500) == -32767 and calibrated(1, 0, 0, 0) == 0
+  number_of(1, 2, "a") != number_of(1, 2, "b")
+}
+
+// ---- What a driver keeps
+
+/// What may be written to a device.
+export enum Scope: u8 {
+  all = 0
+  /// Steam has it, and a Steam Deck may only be asked for its motion and for a pulse of its touchpads.
+  shared = 1
+  nothing = 2
+}
+
+/// What a driver wants of whoever has the device open: to write so many bytes, to set a feature report, or to ask for one
+/// whose number stands in the first byte.
+export enum Want { nothing write(u32 in 0..=128) set(u32 in 0..=128) ask(u32 in 0..=128) }
+
+/// A device that is open. Zeros and `Drivers.begin` begin with it.
+export struct Device {
+  family: Families.Family = .none
+  is_edge: bool = false
+  is_bluetooth: bool = false
+  scope: Scope = .all
+  teller: Teller = Teller()
+  now: Report = Report()
+  has_state: bool = false              /// Whether it has told what its controls do.
+  is_lost: bool = false                /// Whether it cannot go on, and has to be opened again.
+  has_left: bool = false               /// Whether a receiver said that its controller went away.
+  player: u8 = 0                   // Whose lamps it shows, from 0 on.
+  step: u8 = 0                     // How far the beginning is, and which try it is.
+  tries: u8 = 0
+  due: u64 = 0                     // When the next try or the next repetition is, in nanoseconds of the system.
+  heard: u64 = 0                   // When it told its last state.
+  wrote: u64 = 0                   // When something was written last.
+  feel: Feels.Feel = Feels.Feel()             // What it is to do, whether it was told that, and how often it has to hear of an end.
+  stale: bool = false
+  ends: u8 = 0
+  left_turn: u8 = 0                // The last taps that were played.
+  right_turn: u8 = 0
+  packet: u32 = 0                  // A number that counts what goes out or comes in.
+  has_packet: bool = false
+  // Motion.
+  tracker: Fusions.Tracker = Fusions.Tracker()
+  pull: fixed64x3 = fixed64x3(0)
+  rest: fixed64x3 = fixed64x3(0)              // What was turned and is too little to tell.
+  clock: u32 = 0                   // The clock of the device as it tells it, and the sum of its steps in microseconds.
+  has_clock: bool = false
+  micros: u32 = 0
+  ahead: u32 = 0                   // What has to be added to that for the time of the stream.
+  has_ahead: bool = false
+  period: u32 in 0..=100000 = 0                  // Microseconds between two reports, for devices without a clock.
+  /// What the device knows of itself, as its driver keeps it.
+  numbers: [i32; 24]
+  flags: u32 = 0
+  name: [u8; 6]                /// The address by which Bluetooth knows it, or zeros.
+}
+
+/// Goes on by [step] microseconds of the clock of the device, and returns when that was for the stream. A report comes
+/// some time after what it tells of, and never before. So the shortest way that one ever took is the measure for all, and
+/// a press has the time at which the device saw it, not that at which somebody looked.
+export positional fn stamp(d: &Device, step: u32, time: u32) -> u32 {
+  wrap(d.micros += step)
+  let ahead = wrap(time - d.micros)
+  let later = wrap(ahead - d.ahead)
+  if not d.has_ahead or later >= 0x80000000 or later > 100000 {
+    d.ahead = ahead
+    d.has_ahead = true
+  } else {
+    // Two clocks never go the same. This one follows slowly.
+    wrap(d.ahead += min(later, 1 + later / 256))
+  }
+  return wrap(d.micros + d.ahead)
+}
+
+example {
+  let d = stack(Device)
+  // Three reports, 4 ms apart, that somebody finds together. The first one was found at once.
+  d.stamp(4000, 100000) == 100000
+  d.stamp(4000, 112500) == 104034
+  d.stamp(4000, 112500) < 108100 and d.stamp(4000, 112500) < 112200
+  // After a gap the time begins anew.
+  d.stamp(4000, 900000) == 900000
+}
+
+/// Takes one sample of the motion, [step] microseconds after the last one, and tells what it comes to.
+export positional fn feel_motion(
+  d: &Device,
+  ring: &Devices.Ring,
+  rate: fixed64x3 in -16..=16,
+  pull: fixed64x3 in -16..=16,
+  step: u32,
+  time: u32,
+) {
+  let own: fixed64x3 = d.tracker.feel(rate = rate, pull = pull, micros = step) * 64 + d.rest
+  let x = i32(clamp(round(own.x), -32767, 32767))
+  let y = i32(clamp(round(own.y), -32767, 32767))
+  let z = i32(clamp(round(own.z), -32767, 32767))
+  d.rest = clamp(own - (x, y, z), -1, 1)
+  d.pull = pull
+  let heavy = pull * 4096
+  let a = i32(clamp(round(heavy.x), -32767, 32767))
+  let b = i32(clamp(round(heavy.y), -32767, 32767))
+  let c = i32(clamp(round(heavy.z), -32767, 32767))
+  let q = d.tracker.pose
+  let all = stack([
+    Controls.pair(x, y),
+    Controls.pair(z, a),
+    Controls.pair(b, c),
+    Controls.pair(part_of(q.x), part_of(q.y)),
+    Controls.pair(part_of(q.z), part_of(q.w))
+  ])
+  for k in 0u16..5 { let _ = d.teller.put(&ring, .motion, k, all[k], time) }
+}
+
+positional fn part_of(q: unit64) -> i32 { return i32(clamp(round(q * 32767), -32767, 32767)) }
+
+/// The brightest of the three colors of a light, for a lamp that has one.
+export positional fn brightness(light: u32) -> u32 in 0..=255 {
+  return max(max((light >> 16) & 0xFF, (light >> 8) & 0xFF), light & 0xFF)
+}
+
+/// Notes what a receiver says: that a controller [comes], which has to be told everything anew, or that it went away.
+export positional fn comes_and_goes(d: &Device, comes: bool) {
+  if not comes {
+    d.has_left = true
+    return
+  }
+  d.step = 0
+  d.due = 0
+}

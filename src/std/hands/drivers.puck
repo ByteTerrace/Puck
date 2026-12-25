@@ -1,0 +1,130 @@
+/// The drivers of the gamepads whose reports are read here, behind one face. Whoever has a device open begins with it, hands
+/// over what comes from it and does what it wants:
+///
+///     Drivers.begin(d, vendor, product, is_bluetooth, scope, number)
+///     each time:  Drivers.hear(d, ring, report, time, now)      for each report that is there
+///                 Drivers.wants(d, now, out)                    until that is nothing
+///     at the end: Drivers.leave(d, ring, time), and Drivers.farewell(d, nth, out) until that is nothing
+module Drivers
+import Devices
+import Dualsenses
+import Families
+import Feels
+import Pads
+import Steams
+import Switches
+
+/// Begins with a device that was opened. [number] is the one by which the stream knows it ([Pads.number_of]).
+export positional fn begin(
+  d: &Pads.Device,
+  vendor: u16,
+  product: u16,
+  is_bluetooth: bool,
+  scope: Pads.Scope,
+  number: u32,
+) {
+  d = Pads.Device()
+  d.family = Families.of(vendor = vendor, product = product)
+  d.is_edge = product == Families.edge
+  d.is_bluetooth = is_bluetooth
+  d.scope = scope
+  d.teller.device = number
+  d.teller.family = d.family
+  match d.family {
+    dualsense { Dualsenses.begin(&d) }
+    switch_pro { Switches.begin(&d) }
+    steam, triton, deck { Steams.begin(&d) }
+    else { }
+  }
+}
+
+/// Takes one report that came at [time] of the stream, which is [now] of the system, with its number in front. A device
+/// comes into the stream with its first state, so a receiver without a controller brings nobody.
+export positional fn hear(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8], time: u32, now: u64) {
+  let was_here = d.has_state
+  let is_state = match d.family {
+    dualsense { Dualsenses.hear(&d, &ring, bytes, time) }
+    switch_pro { Switches.hear(&d, &ring, bytes, time, now) }
+    steam { Steams.hear_first(&d, &ring, bytes, time) }
+    triton { Steams.hear_second(&d, &ring, bytes, time) }
+    deck { Steams.hear_deck(&d, &ring, bytes, time, now) }
+    else { false }
+  }
+  if not is_state { return }
+  d.has_state = true
+  d.heard = now
+  if not was_here { d.stale = true }
+}
+
+/// Says what the device is to be told next, and writes that to [out].
+export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.Want {
+  return match d.family {
+    dualsense { Dualsenses.wants(&d, now, &out) }
+    switch_pro { Switches.wants(&d, now, &out) }
+    steam, triton, deck { Steams.wants(&d, now, &out) }
+    else { .nothing }
+  }
+}
+
+/// Takes the answer to [Pads.Want.ask], or nothing if the device gave none.
+export positional fn answer(d: &Pads.Device, bytes: [u8], now: u64) {
+  match d.family {
+    dualsense { Dualsenses.answer(&d, bytes, now) }
+    steam { Steams.answer(&d, bytes) }
+    else { }
+  }
+}
+
+/// Lets the device do what a world says, for the player with the number [player].
+export positional fn feel(d: &Pads.Device, feel: Feels.Feel, player: u8) {
+  if d.feel == feel and d.player == player { return }
+  if d.feel.light != feel.light and d.family == .switch_pro { Switches.relight(&d) }
+  d.feel = feel
+  d.player = player
+  d.stale = true
+}
+
+/// How long a device that tells its state all the time can say nothing before it counts as gone, in nanoseconds: a pad
+/// whose battery ends says no goodbye. One behind a receiver says so much sooner.
+export positional fn patience(d: &Pads.Device) -> u64 {
+  return match d.family { dualsense, deck { 2000000000 } switch_pro { 3000000000 } else { 1000000000 } }
+}
+
+/// Whether the device has gone quiet since it told its last state.
+export positional fn is_silent(d: &Pads.Device, now: u64) -> bool {
+  return d.has_state and wrap(now - d.heard) > patience(&d) and now > d.heard
+}
+
+/// Tells that the player has it no more, and is ready for the next one that a receiver brings. Returns `false` if there is
+/// no room in [ring] yet.
+export positional fn leave(d: &Pads.Device, ring: &Devices.Ring, time: u32) -> bool {
+  if not d.teller.leave(&ring, time) { return false }
+  let family = d.family
+  let is_edge = d.is_edge
+  let is_bluetooth = d.is_bluetooth
+  let scope = d.scope
+  let number = d.teller.device
+  d = Pads.Device()
+  d.family = family
+  d.is_edge = is_edge
+  d.is_bluetooth = is_bluetooth
+  d.scope = scope
+  d.teller.device = number
+  d.teller.family = family
+  match family {
+    dualsense { Dualsenses.begin(&d) }
+    switch_pro { Switches.begin(&d) }
+    else { Steams.begin(&d) }
+  }
+  return true
+}
+
+/// Says what to write last, for [nth] from 0 on until it is nothing.
+export positional fn farewell(d: &Pads.Device, nth: u32, out: &[u8; 128]) -> Pads.Want {
+  return match d.family {
+    dualsense { Dualsenses.farewell(&d, nth, &out) }
+    switch_pro { Switches.farewell(&d, nth, &out) }
+    steam, triton, deck { Steams.farewell(&d, nth, &out) }
+    else { .nothing }
+  }
+}
