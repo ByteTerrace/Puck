@@ -231,6 +231,13 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
     c.remove(at)
     return after
   }
+  if op == .convert and c.type(first).kind == .ptr and Facts.is_word(type) and type.kind.bytes() == 8 {
+    // The size of elements of an open type is so many bytes behind `null`.
+    let line = line_of(&c, &w, first)
+    if line.count == nowhere {
+      if let base = Facts.constant(&c, line.base) { become_number(&c, at, wrap(u64(base + line.past))) }
+    }
+  }
   let full = Bounds.whole(type) else Bounds.nothing
   if op == .prove or (words and (op == .convert or (op == .wrap and w.facts.range(&c, first).within(full)))) {
     // It has the same bits in its register.
