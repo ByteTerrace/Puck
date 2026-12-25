@@ -13,6 +13,7 @@ import Invitations
 import MlsWires
 import Neighbors
 import Parcels
+import Recorders
 import SFrames
 import SoundWays
 import Spectra
@@ -66,6 +67,8 @@ export struct Engine {
   came_put: u32 = 0
   came_taken: u32 = 0
   played: [[float32; block]; 8]      /// What the loudspeaker got last, which the microphone will hear.
+  heard_left: [float32; block]       /// The same for each ear, for a recording.
+  heard_right: [float32; block]
   played_put: u32 = 0
   played_taken: u32 = 0
   bell: u32 = 0                      /// Rises when something was said that has to go out.
@@ -84,6 +87,8 @@ export struct Engine {
   hearing: [Talks.Hearing; Circles.people_most]        /// How each device is heard, by its place.
   loud: [float32; Circles.people_most]                 /// And how loud the one here wants it.
   near: Neighbors.Neighbors            /// The world that places the voices, if one does.
+  recorder: Recorders.Recorder
+  record_asks: u32 = 0                 /// 1 once the file is to end.
   parcels: Parcels.Parcels             /// Files and pictures on their way.
   file: [u8; file_room]
   room: [u8; file_room]
@@ -290,6 +295,7 @@ fn run_net(given: ptr) -> u32 {
     net_step(&e)
   }
   take(&e.lock)
+  Recorders.end(&e.recorder)
   Neighbors.close(&e.near)
   Callers.close(&e.circle, &e.caller)
   let_go(&e.lock)
@@ -315,6 +321,7 @@ export positional fn net_step(e: &Engine) {
   // The connection wakes this at once, and sound and words go out by whoever has them.
   Callers.wait(e.caller, e.near.box, sat(now + 20000000))
   Parcels.work(&e.parcels)
+  record(&e)
   let came_at = Surroundings.now()
   if e.net_last != 0 { e.net_gap = max(e.net_gap, sat(came_at - e.net_last)) }
   e.net_last = came_at
@@ -383,6 +390,14 @@ export positional fn talk(e: &Engine, g: u32 in 0..Circles.groups_most, room: u1
   push(&e)
 }
 
+// Records, for the thread of the network. A file ends when somebody says so, and with the talk.
+positional fn record(e: &Engine) {
+  if not Recorders.is_on(e.recorder) { return }
+  Recorders.work(&e.recorder)
+  let is_over = (e.circle.talk_room == CircleWire.nowhere and e.recorder.frames > 0) or e.recorder.has_failed
+  if is_over or atomic_exchange(u32, address(e.record_asks), 0) != 0 { Recorders.end(&e.recorder) }
+}
+
 /// One turn of the sound: what came is taken in, the loudspeaker gets what it wants, and what the microphone has goes
 /// out.
 export positional fn sound_step(e: &Engine) {
@@ -406,6 +421,8 @@ export positional fn sound_step(e: &Engine) {
     take(&e.sound_lock)
     Talks.hear(&e.talk, &left, &right)
     let_go(&e.sound_lock)
+    e.heard_left = left
+    e.heard_right = right
     let own = &e.played[e.played_put % 8]
     for i in 0..block { own[i] = 0.5 * (left[i] + right[i]) }
     e.played_put = wrap(e.played_put + 1)
@@ -423,7 +440,13 @@ export positional fn sound_step(e: &Engine) {
     let frame = stack([u8; Talks.frame_bytes])
     take(&e.sound_lock)
     let count = Talks.speak(&e.talk, heard, played, &frame)
+    e.talk.marks = (if Recorders.is_on(e.recorder) then Talks.records else 0)
+        | (if e.talk.wishes.is_mute then Talks.muted else 0)
+        | (if e.talk.wishes.is_deaf then Talks.deaf else 0)
+    let own = stack([float32; block])
+    own = e.talk.clean
     let_go(&e.sound_lock)
+    Recorders.hear(&e.recorder, e.heard_left, e.heard_right, own)
     if count == 0 { continue }
     take(&e.lock)
     Callers.send_frame(&e.circle, &e.caller, frame[0..count] else "")

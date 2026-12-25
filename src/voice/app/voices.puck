@@ -4,10 +4,11 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Parcels, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
+raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Parcels, Pages, Processes, Recorders, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
 import Arenas
 import Bindings
 import Circles
+import Dates
 import CircleWire
 import Controls
 import Devices
@@ -26,6 +27,7 @@ import Painters
 import Parcels
 import Parts
 import Previews
+import Recorders
 import Scripts
 import Sights
 import SoundWays
@@ -70,6 +72,7 @@ struct Room {
   news: u32                                  // What was seen of the files on their way, and which of them were done.
   known_done: u32
   knocks: bool
+  recorded: bool
   bytes: [u8; 65536]
 }
 
@@ -286,6 +289,11 @@ positional fn tend_files(own: &Room) {
   let v = &own.ui
   let e = &own.engine
   let f = &own.face
+  if own.recorded and not Recorders.is_on(e.recorder) {
+    own.recorded = false
+    Faces.keep_recording(&f, e.recorder.path[0..e.recorder.path_count])
+    Sights.tell(&v, "The recording lies with your downloads.")
+  }
   if e.near.asks != own.knocks {
     own.knocks = e.near.asks
     v.is_new = true
@@ -336,6 +344,59 @@ positional fn give_file(own: &Room, path: [u8]) {
   if not is_sent { Sights.tell(&v, "This cannot be sent: a file is up to 67 MB, and not a folder.") }
   v.reply = 0
   v.scroll = 0
+}
+
+// Begins a recording in the folder for what comes from others, with the day and the time as its name, or ends it.
+positional fn record(own: &Room) {
+  let v = &own.ui
+  let e = &own.engine
+  if Recorders.is_on(e.recorder) {
+    let _ = atomic_exchange(u32, address(e.record_asks), 1)
+    return
+  }
+  let folder = stack([u8; 1024])
+  let front = Faces.downloads(&folder)
+  let now = Os.unix_seconds()
+  // The day where this machine is: its hour is at most 14 before that of UTC and at most 12 behind it.
+  let here = Faces.day_of(now)
+  var ahead = i64(min(here.hour, 23) * 3600 + min(here.minute, 59) * 60) - i64(now % 86400 / 60 * 60)
+  if ahead > 14 * 3600 { ahead = ahead - 86400 } else if ahead < -12 * 3600 { ahead = ahead + 86400 }
+  let own_time: i64 = max(i64(min(now, 1 << 37)) + ahead, 0)
+  let day = Dates.moment_of(u64(min(own_time, 1 << 37)))
+  var is_on = false
+  Engines.take(&e.lock)
+  for k in 0..100u32 {
+    let path = stack(Texts.Writer(to = stack([u8; 1020])))
+    path.write(front)
+    path.write("Talk ")
+    path.write_number(day.year)
+    path.write("-")
+    put_two(&path, day.month)
+    path.write("-")
+    put_two(&path, day.day)
+    path.write(" ")
+    put_two(&path, here.hour)
+    path.write(".")
+    put_two(&path, here.minute)
+    if k > 0 {
+      path.write(" ")
+      path.write_number(k + 1)
+    }
+    path.write(".webm")
+    if Recorders.begin(&e.recorder, path.shortened()) {
+      is_on = true
+      break
+    }
+  }
+  Engines.let_go(&e.lock)
+  own.recorded = is_on
+  if is_on { let _ = atomic_exchange(u32, address(e.record_asks), 0) }
+  Sights.tell(&v, if is_on then "Everybody here sees that you record." else "There is no place for a recording.")
+}
+
+positional fn put_two(w: &Texts.Writer, n: u32) {
+  if n < 10 { w.write("0") }
+  w.write_number(n)
 }
 
 // Brings a file of a line into the folder for what comes from others, or shows where it lies.
@@ -1248,6 +1309,7 @@ positional fn press(own: &Room, t: Sights.Target) {
       v.scroll = max(v.scroll - 200, 0)
     }
     open_world { v.wishes_world = min(t.a, 15) + 1 }
+    record { record(&own) }
     let_place {
       Engines.take(&e.lock)
       Neighbors.allow(&e.near, t.a == 1)

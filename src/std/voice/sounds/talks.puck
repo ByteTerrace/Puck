@@ -27,6 +27,11 @@ const packets_most: u32 = 32
 const sound_most: u32 = 8192                    // Decoded samples that wait, a power of two.
 const streams_kept: u32 = 2
 
+/// What a device says of itself in the room.
+export const records: u8 = 8
+export const muted: u8 = 16
+export const deaf: u8 = 32
+
 /// How somebody is heard: how loud, where between the left and the right ear, and through how much of a wall.
 export struct Hearing { loud: float32 = 1.0 side: float32 = 0.0 muffled: float32 = 0.0 }
 
@@ -70,6 +75,8 @@ export struct Voice {
   delayed: [float32; 32]
   delayed_at: u32 = 0
   has_position: bool = false                     /// What the sender says of where it stands, for a world.
+  marks: u8 = 0                                  /// What it says of itself about once a second ([records] and so on).
+  marked: u64 = 0
   position: [i16; 4]
   tally: Tally
 }
@@ -109,6 +116,10 @@ export struct Talk {
   count: u64 = 0
   position: [i16; 4]                             /// Where the one here stands in a world, if it does.
   has_position: bool = false
+  marks: u8 = 0                                  /// What the one here says of itself: [records], [muted] and [deaf].
+  marks_told: u8 = 0
+  /// The own voice as the others get it, 10 ms, silent while it does not go out.
+  clean: [float32; block]
   level: float32 = 0.0                           /// How loud the microphone is after all, for a sign on the screen.
   most: float32 = 0.0
 }
@@ -164,6 +175,8 @@ export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; 
   let clean = stack([float32; block])
   Cleaners.clean(&t.cleaner, t.turns, t.wishes.cleaning, rest, t.echo.left, &clean)
   t.level = max(t.cleaner.level, 0.8 * t.level)
+  t.clean = clean
+  if not t.speaks { t.clean = 0.0 }
   let at = if t.collected_count >= block then block else 0u32
   for i in 0..block { t.collected[at + i] = i16(clamp(Spectra.nearest(clean[i] * 32767.0), -32768, 32767)) }
   t.collected_count = at + block
@@ -175,7 +188,10 @@ export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; 
   let ends = not is_on and t.speaks
   if not is_on and not ends {
     // Who stands in a world and is silent still stands there, and says so ten times a second.
-    return if t.has_position and t.has_keys and t.time % 4800 == 0 then write_place(&t, &to) else 0
+    // How it is with the one here goes out once a second, for whoever comes in later.
+    let is_time = (t.has_position and t.time % 4800 == 0) or t.time % 48000 == 0 or t.marks != t.marks_told
+    t.marks_told = t.marks
+    return if is_time and t.has_keys then write_place(&t, &to) else 0
   }
   if is_on and not t.speaks {
     t.encoder.set(
@@ -198,7 +214,7 @@ positional fn write_frame(t: &Talk, time: u32, sound: [i16; frame], ends: bool, 
   let packet = stack([u8; 700])
   let count = t.encoder.encode(pcm = sound, to = &packet) else { return 0 }
   let w = stack(MlsWires.Writer(to = stack([u8; 900])))
-  w.put8((if ends then 1u8 else 0) | (if t.has_position then 2 else 0))
+  w.put8((if ends then 1u8 else 0) | (if t.has_position then 2 else 0) | t.marks)
   w.put32(time)
   w.put8(u8(clamp(Spectra.nearest(t.level * 255.0), 0, 255)))
   if t.has_position { for i in 0..4 { w.put16(raw_of(t.position[i])) } }
@@ -213,10 +229,11 @@ positional fn write_frame(t: &Talk, time: u32, sound: [i16; frame], ends: bool, 
 // A frame that says only where somebody stands.
 positional fn write_place(t: &Talk, to: &[u8; frame_bytes]) -> u32 {
   let w = stack(MlsWires.Writer(to = stack([u8; 24])))
-  w.put8(6)
+  w.put8(4 | t.marks | (if t.has_position then 2 else 0))
   w.put32(t.time)
   w.put8(0)
-  for i in 0..4 { w.put16(raw_of(t.position[i])) }
+  if t.has_position { for i in 0..4 { w.put16(raw_of(t.position[i])) } }
+  w.put16(0)
   while w.at < 24 and not w.is_full bound 24 else { return 0 } { w.put8(0) }
   let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
   t.count = sat(t.count + 1)
@@ -302,6 +319,8 @@ positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
   if r.is_bad { return }
   v.has_position = has_position
   v.heard = t.clock
+  v.marks = what & (records | muted | deaf)
+  v.marked = t.clock
   if what & 4 != 0 { return }
   v.level = max(v.level, float32(level) * 0.0039)
   measure(&v, t.clock, time)

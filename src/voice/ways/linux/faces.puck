@@ -1005,6 +1005,9 @@ export positional fn downloads(to: &[u8]) -> [u8] {
 /// Nothing runs by itself here: a new file cannot be run.
 export positional fn file_came(f: &Face, path: [u8]) { }
 
+/// Only a page has to hand a recording on to its user.
+export positional fn keep_recording(f: &Face, path: [u8]) { }
+
 /// Shows the folder of the file at [path]. The file itself is never opened.
 export positional fn show_file(path: [u8]) {
   let own = stack([u8; 1024])

@@ -15,12 +15,13 @@
 ///     people=<number>     waits until so many devices are in the circle
 ///     speak=<file>        speaks this from the next `talk` on: samples of 16 bits at 48 kHz
 ///     hear=<file>         writes what is heard there, for the left and the right ear
+///     record=<file>       records the next `talk` there
 ///     letters=<port>      lets a world place the voices, whose letters come to this port
 ///     talk=<seconds>      goes into the first room and talks
 ///     out=<name>          takes somebody out
 ///     wait=<seconds>
 ///     show=               writes all lines of the first room
-raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Parcels, Processes, Sockets, SoundWays, Surroundings, Tls, Vaults
+raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Parcels, Processes, Recorders, Sockets, SoundWays, Surroundings, Tls, Vaults
 import Arenas
 import Circles
 import CircleWire
@@ -29,6 +30,7 @@ import MlsWires
 import Neighbors
 import Parcels
 import Previews
+import Recorders
 import Invitations
 import Native
 import Os
@@ -175,6 +177,12 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     if not is_sent { return false }
     let is_done = await(&own, 60, (o) { all(for i in 0..Parcels.jobs_most { o.engine.parcels.jobs[i].way != .up }) })
     return is_done and all(for i in 0..Parcels.jobs_most { e.parcels.jobs[i].way != .failed })
+  }
+  if what == "record" {
+    Engines.take(&e.lock)
+    let is_on = Recorders.begin(&e.recorder, with)
+    Engines.let_go(&e.lock)
+    return is_on
   }
   if what == "letters" {
     Engines.take(&e.lock)

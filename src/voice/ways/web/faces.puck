@@ -195,6 +195,8 @@ export positional fn downloads(to: &[u8]) -> [u8] {
 }
 /// Hands a file that came to the browser, which puts it where its user has files from the web.
 export positional fn file_came(f: &Face, path: [u8]) { file_save(path = address(path), count = length(path)) }
+/// Hands a recording to the browser.
+export positional fn keep_recording(f: &Face, path: [u8]) { file_save(path = address(path), count = length(path)) }
 export positional fn show_file(path: [u8]) { file_save(path = address(path), count = length(path)) }
 export positional fn start_with_system(line: [u8], on: bool) -> bool { return false }
 export positional fn program_path(to: &[u8]) -> [u8] { return "" }

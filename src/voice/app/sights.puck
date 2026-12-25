@@ -17,6 +17,7 @@ import MlsWires
 import Painters
 import Parcels
 import Previews
+import Recorders
 import SoundWays
 import Talks
 import Texts
@@ -91,6 +92,7 @@ export enum Act: u8 {
   take_file = 45             /// Brings the file `b` of a line, or shows where it lies.
   add_file = 46
   drop_job = 47
+  record = 49                /// Begins a recording of the room, or ends it.
   let_place = 48             /// Whether the world that knocks may place the voices: `a` is 1 for yes.
   let_out = 43               /// Gives the world back to the desktop.
   whole = 44
@@ -844,8 +846,32 @@ positional fn loudest(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> f
   return most
 }
 
+// What the devices of a person say of themselves in the room, heard within the last three seconds.
+positional fn marks_of(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> u8 {
+  var all: u8 = 0
+  for k in 0..Circles.people_most {
+    if not e.circle.people[k].is_there or e.circle.people[k].who != e.circle.people[i].who { continue }
+    if e.circle.people[k].room != e.circle.talk_room or e.circle.people[k].group != e.circle.talk_group { continue }
+    if k == e.talk.own {
+      all = all | e.talk.marks
+      continue
+    }
+    let v = Talks.voice_at(&e.talk, k)
+    if v >= Talks.voices_most { continue }
+    let one = &e.talk.voices[v]
+    if e.talk.clock < sat(one.marked + 48000 * 3) { all = all | one.marks }
+  }
+  return all
+}
+
 positional fn where_is(e: &Engines.Engine, i: u32 in 0..Circles.people_most, is_on: bool, is_self: bool) -> [u8] {
   if not is_on { return "away" }
+  if e.circle.talk_room != CircleWire.nowhere {
+    let marks = marks_of(&e, i)
+    if marks & Talks.records != 0 { return "records this" }
+    if marks & Talks.deaf != 0 { return "hears nobody" }
+    if marks & Talks.muted != 0 { return "muted" }
+  }
   for k in 0..Circles.people_most {
     let p = stack(Circles.Person)
     p = e.circle.people[k]
@@ -1436,6 +1462,22 @@ positional fn draw_you(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.A
   if is_in {
     button(&v, &f, at(x, y, w, high), "Leave", .leave, 1, 0, 0xFF3A2222, stop)
     x = go(x, -(w + u(v, 8)))
+    let is_on = Recorders.is_on(e.recorder)
+    if not small or is_on {
+      // How long it is by now stands on the button that ends it.
+      let text = stack(Texts.Writer(to = stack([u8; 24])))
+      if is_on {
+        let long = Recorders.long(e.recorder) / 1000
+        text.write("Stop ")
+        text.write_number(long / 60)
+        text.write(if long % 60 < 10 then ":0" else ":")
+        text.write_number(long % 60)
+      } else {
+        text.write("Record")
+      }
+      button(&v, &f, at(x, y, w, high), text.shortened(), .record, 0, 0, if is_on then 0xFF6A2626 else raised, ink)
+      x = go(x, -(w + u(v, 8)))
+    }
   }
   if not small {
     button(&v, &f, at(x, y, w, high), "Settings", .settings, 0, 0, raised, ink)
