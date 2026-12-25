@@ -81,7 +81,7 @@ property(items: [u16], at: u32, count: u32) {
   }
   let own = span.of(items) else { return false }
   length(own) == count and own == all
-  for i in 0..length(own) { own[i] == (items[u64(at) + i] else ~own[i]) }
+  for i in 0..length(own) { own[i] == items[u64(at) + i] }
 }
 
 // Beside sums of 64 bits, which no end of `u32` cuts short.

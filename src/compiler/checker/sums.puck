@@ -19,7 +19,7 @@ const nowhere: u32 = Pir.nowhere
 const most_parts: u32 = 6
 
 // The most sums that one question looks at.
-const patience: u32 = 60
+const patience: u32 = 150
 
 // The most facts that are taken away one after the other.
 const most_steps: u32 = 4
@@ -43,7 +43,30 @@ struct Sum {
   fails: bool  // Whether it has more than there is room for.
 }
 
-struct Quest { left: u32 in 0..=patience }
+// How many sums a question can still look at, and those that it did look at.
+struct Quest {
+  left: u32 in 0..=patience
+  asked: [Asked; patience]
+  count: u32 in 0..=patience = 0
+}
+
+// A sum by a number for it, and how many steps were left. Two sums with one number are taken for one: then a proof may
+// not be found, but none is wrong.
+positional struct Asked { sum: u64 steps: u32 }
+
+// Whether [sum] was looked at with [steps] left, or more. If not it counts as that from here on. The same few facts lead
+// to one sum in any order, and each order more would take patience from a proof that is still to come.
+positional fn was_asked(quest: &Quest, sum: &Sum, steps: u32) -> bool {
+  var own: u64 = wrap(sum.plus)
+  for part in sum.parts[0..sum.count] {
+    let one = wrap((u64(wrap(part.times)) ^ (u64(part.of) << 32)) * 0x9E3779B97F4A7C15)
+    own = wrap(own + (one ^ (one >> 29)) * 0xBF58476D1CE4E5B9)
+  }
+  for one in quest.asked[0..quest.count] { if one.sum == own and one.steps >= steps { return true } }
+  quest.asked[quest.count] = (own, steps) else { return false }
+  quest.count = min(quest.count, patience - 1) + 1
+  return false
+}
 
 // Has [of] be the sum of nothing. What lies past its count nobody reads, so it stays.
 positional fn begin(of: &Sum) {
@@ -141,7 +164,7 @@ positional fn is_low(
   quest: &Quest,
   steps: u32 in 0..=most_steps,
 ) -> bool depth 5 bound 4096 {
-  if sum.fails or quest.left == 0 { return false }
+  if sum.fails or quest.left == 0 or was_asked(&quest, &sum, steps) { return false }
   quest.left = sat(quest.left - 1)
   var most = Edges.of(sum.plus)
   for part in sum.parts[0..sum.count] {
@@ -211,6 +234,7 @@ positional fn is_shown(l: &Learned.Learned, d: &Draft.Draft, sum: &Sum) -> bool 
   let quest = stack(Quest(left = patience))
   if is_low(&l, &d, &sum, &quest, first_steps) { return true }
   quest.left = patience
+  quest.count = 0
   return is_low(&l, &d, &sum, &quest, most_steps)
 }
 
@@ -285,25 +309,46 @@ positional fn quotient(d: &Draft.Draft, value: u32) -> Learned.Part? {
   return if op == .divide and number > 0 then Learned.Part(first, number) else none
 }
 
+// Two values.
+positional struct Pair { a: u32 b: u32 }
+
+// The most pairs that wait at once, and the most that one question asks.
+const most_pairs: u32 = 64
+const most_asked: u32 = 256
+
 /// Whether [a] and [more] is at most [b]. A maximum must meet the bound in both operands, and a minimum on the right
-/// must cover the sum in both. In particular, `max(r + b, 0) < b` where `r < 0` and `b > 0`.
+/// must cover the sum in both. In particular, `max(r + b, 0) < b` where `r < 0` and `b > 0`. An operand can be such a
+/// choice again, as in `min(a, b, c)`.
 export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
-  if l.proves(&d, a, more, b) or proves(&l, &d, a, more, b) { return true }
-  let high = d.code.maker(Learned.plain(&d, a))
-  if high != nowhere and d.code.step(high).op == .greatest and Learned.is_whole(&d, a) {
-    let x = d.code.read_at(high, 0)
-    let y = d.code.read_at(high, 1)
-    if (l.proves(&d, x, more, b) or proves(&l, &d, x, more, b))
-        and (l.proves(&d, y, more, b) or proves(&l, &d, y, more, b)) {
-      return true
+  let open = stack([Pair; most_pairs])
+  open[0] = (a, b)
+  var count: u32 in 0..=most_pairs = 1
+  var asked: u32 = 0
+  while count > 0 and asked < most_asked bound most_asked {
+    asked += 1
+    count -= 1
+    let one = open[count]
+    if l.proves(&d, one.a, more, one.b) or proves(&l, &d, one.a, more, one.b) { continue }
+    if count > most_pairs - 2 { return false }
+    if let of = chosen(&d, one.b, .least) {
+      open[count] = (one.a, of.b)
+      open[count + 1] = (one.a, of.a)
+    } else if let of = chosen(&d, one.a, .greatest) {
+      open[count] = (of.b, one.b)
+      open[count + 1] = (of.a, one.b)
+    } else {
+      return false
     }
+    count += 2
   }
-  let maker = d.code.maker(Learned.plain(&d, b))
-  if maker == nowhere or d.code.step(maker).op != .least or not Learned.is_whole(&d, b) { return false }
-  let one = d.code.read_at(maker, 0)
-  let two = d.code.read_at(maker, 1)
-  return (l.proves(&d, a, more, one) or proves(&l, &d, a, more, one))
-      and (l.proves(&d, a, more, two) or proves(&l, &d, a, more, two))
+  return count == 0
+}
+
+// The two whole numbers of which [value] is the one that [op] says.
+positional fn chosen(d: &Draft.Draft, value: u32, op: Pir.Op) -> Pair? {
+  let maker = d.code.maker(Learned.plain(&d, value))
+  if maker == nowhere or d.code.step(maker).op != op or not Learned.is_whole(&d, value) { return none }
+  return (d.code.read_at(maker, 0), d.code.read_at(maker, 1))
 }
 
 /// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, or alone if [b] is `nowhere`, by
@@ -420,18 +465,28 @@ export positional fn is_low_sum(l: &Learned.Learned, d: &Draft.Draft, nth: u32) 
   let sum = stack(Sum)
   let own = l.sums.get(nth) else { return false }
   put(&l, &d, &sum, own)
+  return is_low_by_each(&l, &d, &sum, most_nested)
+}
+
+// Whether [sum] is at most 0, if need be with each of two numbers in the place of the greater one that it adds or of the
+// lesser one that it takes away.
+positional fn is_low_by_each(
+  l: &Learned.Learned,
+  d: &Draft.Draft,
+  sum: &Sum,
+  left: u32 in 0..=most_nested,
+) -> bool depth left + 1 {
   if is_shown(&l, &d, &sum) { return true }
-  // The greater of two numbers is at most what both are.
+  if left == 0 { return false }
   for k in 0..sum.count {
     let part = sum.parts[k]
-    let maker = d.code.maker(Learned.plain(&d, part.of))
-    if part.times <= 0 or maker == nowhere or d.code.step(maker).op != .greatest { continue }
+    let of = chosen(&d, part.of, if part.times > 0 then .greatest else .least) else { continue }
     for side in 0..2 {
       let rest = stack(Sum)
       take(&rest, &sum)
       add(&rest, part.of, sat(0 - part.times))
-      gather(&d, &rest, d.code.read_at(maker, side), part.times)
-      if not is_shown(&l, &d, &rest) { return false }
+      gather(&d, &rest, if side == 0 then of.a else of.b, part.times)
+      if not is_low_by_each(&l, &d, &rest, left - 1) { return false }
     }
     return true
   }

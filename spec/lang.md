@@ -204,7 +204,8 @@ facts. Comparisons narrow names and
 can exclude zero. `x != c` takes the number `c` from the range of `x` where it is
 one of its ends, and where `a <= b` is known `a != b` proves `a < b`.
 Boolean operators propagate constraints. A true `all`
-or false `any` bounds every lane.
+or false `any` bounds every lane. What is below `min(a, b, c)` is [below each of
+them](../cases/least-of-several.puck), and what is above a `max` is above each.
 
 Where a condition cannot hold by what is known of its numbers, nothing gets
 behind it. No range, index, count or divisor [has to be proved

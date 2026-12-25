@@ -80,6 +80,9 @@ export struct Fence {
 /// where not.
 export positional struct Tell { ask: u32 yes: Bounds.Range no: Bounds.Range }
 
+/// That the value [of] was found to lie in [range], for what it was made from.
+export positional struct Found { of: u32 range: Bounds.Range }
+
 /// A condition and whether it holds.
 export positional struct Said { condition: u32 holds: bool }
 
@@ -144,6 +147,7 @@ export struct Learned {
   fences: Lists.List(Fence)
   todo: Lists.List(Said)
   way: Lists.List(u32)          /// The values that a question reached.
+  found: Lists.List(Found)      /// Those that [pass] did, with what it found of each.
   kept_facts: Lists.List(Fact)
   kept_ranges: Lists.List(Was)
   sums: Lists.List(Sum)         /// What claims say of more than two values,
@@ -321,14 +325,15 @@ positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range)
   known.seen = l.changes
 }
 
-// Notes that [value] lies in [range] by what was made of it.
-positional fn bind(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
-  let known = &d.about.used()[value] else { return }
+// Notes that [value] lies in [range] by what was made of it, and returns whether that says more than was known.
+positional fn bind(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) -> bool {
+  let known = &d.about.used()[value] else { return false }
   let now = known.proved.meet(range)
-  if now == known.proved { return }
+  if now == known.proved { return false }
   d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
   known.proved = now
   wrap(l.changes += 1)
+  return known.range.meet(range) != known.range
 }
 
 // Where a value lies by all that is known of it.
@@ -857,7 +862,7 @@ export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
   for k in 0..kept.ranges.count {
     let one = l.kept_ranges.get(kept.ranges.at + k) else { break }
     l.meet(&d, one.value, one.range)
-    l.bind(&d, one.value, one.proved)
+    let _ = l.bind(&d, one.value, one.proved)
   }
   for k in 0..kept.sums.count {
     let sum = l.kept_sums.get(kept.sums.at + k) else { break }
@@ -890,7 +895,7 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
       let other = l.kept_ranges.get(b.ranges.at + m) else { break }
       if other.value == one.value {
         l.meet(&d, one.value, one.range.join(other.range))
-        l.bind(&d, one.value, one.proved.join(other.proved))
+        let _ = l.bind(&d, one.value, one.proved.join(other.proved))
       }
     }
   }
@@ -1066,7 +1071,7 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     if same != 0 and d.code.maker(same - 1) == nowhere {
       l.meet(&d, same - 1, l.range(&d, same - 1).meet(now))
     } else if same != 0 {
-      l.bind(&d, same - 1, now)
+      if l.bind(&d, same - 1, now) { l.pass(&d, same - 1, now) }
     }
     let kind = d.code.type(at).kind
     let maker = d.code.maker(at)
@@ -1163,18 +1168,31 @@ positional fn take_apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32, left: Bou
 }
 
 // Notes that what [value] was made from is no less than its least number where it lies above it, and no more than its
-// greatest where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`.
+// greatest where it lies below: `n & 7` is no more than `n`, so where that is not 0 neither is `n`. It goes on from
+// each of those to what that was made from, since `min(a, b, c)` is a `min` in a `min`.
 positional fn pass(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
-  for nth in 0..2 {
-    if let up = beside(&d, value, nth, true) {
-      let to = term(&d, up.of)
-      l.bind(&d, to.of, Bounds.from(range.low.more(up.plus).minus(Edges.of(to.plus))))
-    }
-    if let down = beside(&d, value, nth, false) {
-      let to = term(&d, down.of)
-      l.bind(&d, to.of, Bounds.up_to(range.high.minus(Edges.of(down.plus)).minus(Edges.of(to.plus))))
+  l.found.clear()
+  d.code.room.push(&l.found, (value, range))
+  var k: u32 = 0
+  while k < patience bound patience {
+    let from = l.found.get(k) else { break }
+    k += 1
+    for nth in 0..2 {
+      if let up = beside(&d, from.of, nth, true) {
+        l.pass_to(&d, up.of, Bounds.from(from.range.low.more(up.plus)))
+      }
+      if let down = beside(&d, from.of, nth, false) {
+        l.pass_to(&d, down.of, Bounds.up_to(from.range.high.minus(Edges.of(down.plus))))
+      }
     }
   }
+}
+
+// Notes that [value] lies in [range], and has [pass] go on from there if that is new.
+positional fn pass_to(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  let to = term(&d, value)
+  let now = range.moved(Edges.of(to.plus).turned())
+  if l.bind(&d, to.of, now) { d.code.room.push(&l.found, (to.of, now)) }
 }
 
 // The numbers of [all], none negative, that leave a remainder in [rest] when [by] divides them.
