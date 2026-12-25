@@ -267,6 +267,19 @@ property(n: u32 in 250..=420, by: i64 in -300..=300) {
   }
 }
 
+// Copies [n] numbers to [by] places further up, one after the other: what lies before them comes again and again.
+fn comes_again(n: u32 in 0..=100, by: u32 in 1..=40, x: T) -> bool where T in u8, u16, u32, u64 {
+  let row = stack([T; 140])
+  for i in 0..140 { row[i] = wrap(T(i * 7) + x) }
+  take(to = &row[by..by + n], from = row[0..n])
+  return all(for i in 0..by + n { row[i] == wrap(T((i % by) * 7) + x) })
+}
+
+property(n: u32 in 0..=100, by: u32 in 1..=40) {
+  comes_again(n = n, by = by, x = 1u8) and comes_again(n = n, by = by, x = 1u16)
+  comes_again(n = n, by = by, x = 1u32) and comes_again(n = n, by = by, x = 1u64)
+}
+
 // ---- Where a long loop begins
 
 const far: u32 = 5000
