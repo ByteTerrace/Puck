@@ -39,6 +39,7 @@ export enum Does: u8 {
   left = 4     // Ends the function if it is so.
   counted = 5  // The steps again and again while a number is not another one,
   turned = 8   // or as long as [Step.first] holds behind them.
+  halved = 9   // Takes [Step.k] bits off the number that changes.
   passed = 6   // Ends the loop if it is so,
   ended = 7    // or the function with the answer as it stands.
 }
@@ -51,10 +52,13 @@ export struct Step {
   second: Question = Question()
   joined: u32 = 0   // 0 for the first question alone, 1 for both, 2 for one of them, 3 and more for not the first.
   is_up: bool = false
+  is_flagged: bool = false  // Whether two questions stand in one function, or a loop goes on by a flag of its own,
+  is_from_0: bool = false   // and counts from 0.
   middle: u32 = 0
   end: u32 = 0
 }
 
+const four: [[u8]] = ["(a: ", ", b: ", ", c: ", ", d: "]
 const params: u32 = 3
 // The number that changes, and the one that a loop counts.
 const changing: u32 = 100
@@ -74,6 +78,7 @@ export struct Program {
   questions: u32
   asked: u32                  // The number that the last question was about.
   in_loop: bool
+  is_moving: bool             // Whether the turn changes the limit of the loop.
   loop: u32                   // The number of the loop around.
   limit: u64                  // Where the loop ends.
   held: [u64; 16]
@@ -273,8 +278,16 @@ positional fn draw_question(p: &Program) -> Question {
   if by == 1 and one.k != highest(&p) { one.k = wrap(one.k + 1) }
   if by == 2 and one.k != lowest(&p) { one.k = wrap(one.k - 1) }
   if by == 3 and one.k != highest(&p) and one.k + 1 != highest(&p) { one.k = wrap(one.k + 2) }
+  if p.is_moving and p.drawn.is_so(40) { one = Question(order = 2 + p.drawn.below(2), a = counting, b = changing) }
   if one.is_given { p.room.push(&p.ends, one.k) }
   return one
+}
+
+// Puts [one] about the numbers [a] and [b] to the functions.
+positional fn spell(p: &Program, one: Question, a: [u8], b: [u8]) {
+  p.sheet.put(a)
+  p.sheet.put(orders[one.order])
+  if one.is_given { put_number(&p, &p.sheet, one.k) } else { p.sheet.put(b) }
 }
 
 // Nobody can say what is no smaller than the least number of all, so such a question goes through a function.
@@ -303,11 +316,40 @@ positional fn draw_questions(p: &Program, one: &Step) {
   one.first = draw_question(&p)
   one.joined = p.drawn.below(6)
   if one.joined == 5 { one.joined = 0 }
-  if one.joined == 1 or one.joined == 2 { one.second = draw_question(&p) }
+  if one.joined == 1 or one.joined == 2 {
+    one.second = draw_question(&p)
+    one.is_flagged = p.drawn.is_so(50)
+  }
 }
 
 positional fn put_questions(p: &Program, one: Step) {
   if one.joined >= 3 { p.body.put("not ") }
+  if one.is_flagged {
+    // Both in one function, where they become one step and not a branch.
+    let own = p.questions
+    p.questions = sat(own + 1)
+    p.sheet.count("fn are", own)
+    for name in four {
+      p.sheet.put(name)
+      put_type(&p, &p.sheet)
+    }
+    p.sheet.put(") -> bool { return ")
+    spell(&p, one.first, "a", "b")
+    p.sheet.put(if one.joined == 1 then " and " else " or ")
+    spell(&p, one.second, "c", "d")
+    p.sheet.put(" }\n")
+    p.body.count("are", own)
+    p.body.put("(a = ")
+    put_name(&p, &p.body, one.first.a)
+    p.body.put(", b = ")
+    put_name(&p, &p.body, if one.first.is_given then one.first.a else one.first.b)
+    p.body.put(", c = ")
+    put_name(&p, &p.body, one.second.a)
+    p.body.put(", d = ")
+    put_name(&p, &p.body, if one.second.is_given then one.second.a else one.second.b)
+    p.body.put(")")
+    return
+  }
   put_question(&p, one.first)
   if one.joined == 1 or one.joined == 2 {
     p.body.put(if one.joined == 1 then " and " else " or ")
@@ -359,7 +401,8 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
   let at = p.steps.count
   let one = stack(Step)
   one.does = if q < 26 then .mixed
-      else if q < 34 then .stored
+      else if q < 32 then .stored
+      else if q < 34 then .halved
       else if q < 40 then .given
       else if q < 74 then .asked
       else if q < 82 then .left
@@ -428,6 +471,12 @@ positional fn draw_step(p: &Program, level: u32 in 0..=3) depth 11 - level - lev
         own.end = p.steps.count
       }
     }
+    halved {
+      one.k = u64(1 + p.drawn.below(4))
+      to.count("w = w >> ", wrap(u32(one.k)))
+      to.put("\n")
+      p.room.push(&p.steps, one)
+    }
     turned { if level < 3 { draw_turned(&p, &one, level) } }
     counted {
       // From a number below 8 up to one above it, or down to one below, so that it ends.
@@ -480,42 +529,83 @@ positional fn draw_turned(p: &Program, one: &Step, level: u32 in 0..3) depth 10 
   p.questions = sat(number + 1)
   let to = &p.body
   one.is_up = p.drawn.is_so(60)
+  one.is_flagged = p.drawn.is_so(50)
+  one.is_from_0 = p.drawn.is_so(35)
+  if one.is_from_0 { one.is_up = true }
   p.room.push(&p.steps, one)
   to.count("var p", number)
-  to.put(" = ")
-  put_name(&p, &p.body, one.a)
-  to.put("\n")
+  if one.is_from_0 {
+    to.put(": ")
+    put_type(&p, &p.body)
+    to.put(" = 0\n")
+  } else {
+    to.put(" = ")
+    put_name(&p, &p.body, one.a)
+    to.put("\n")
+  }
   indent(&p, level)
-  to.put("for _ in 0..20 {\n")
+  if one.is_flagged {
+    to.count("var n", number)
+    to.put(": u32 = 0\n")
+    indent(&p, level)
+    to.count("var go", number)
+    to.put(" = true\n")
+    indent(&p, level)
+    to.count("while go", number)
+    to.put(" bound 30 {\n")
+  } else {
+    to.put("for _ in 0..20 {\n")
+  }
   let of = p.values.get(one.a) else Value(most = highest(&p))
   p.in_loop = true
   p.loop = number
   p.limit = of.most
+  p.is_moving = p.drawn.is_so(if one.is_from_0 then 70 else 20)
+  if p.is_moving {
+    let by = 1 + p.drawn.below(clamp(p.bits / 3, 1, 32))
+    p.room.push(&p.steps, Step(does = .halved, k = u64(by)))
+    indent(&p, level + 1)
+    to.count("w = w >> ", by)
+    to.put("\n")
+  }
   draw_steps(&p, 1 + p.drawn.below(4), level + 1)
   var asks = draw_question(&p)
   asks.a = counting
   if asks.b == counting { asks.b = changing }
-  if p.drawn.is_so(30) {
+  if p.is_moving or p.drawn.is_so(20) {
     asks.is_given = false
     asks.b = changing
   }
   if one.is_up and p.drawn.is_so(80) { asks.order = 1 + p.drawn.below(3) }
   p.in_loop = false
+  p.is_moving = false
   indent(&p, level + 1)
   to.count("p", number)
   to.count(" = wrap(p", number)
   to.put(if one.is_up then " + 1)\n" else " - 1)\n")
   indent(&p, level + 1)
   // The loop says itself what goes on, for its limit is what the passes look for.
-  to.count("if not (p", number)
+  if one.is_flagged {
+    to.count("n", number)
+    to.put(" += 1\n")
+    indent(&p, level + 1)
+    to.count("go", number)
+    to.count(" = p", number)
+  } else {
+    to.count("if not (p", number)
+  }
   to.put(orders[asks.order])
   if asks.is_given { put_number(&p, &p.body, asks.k) } else { put_name(&p, &p.body, asks.b) }
-  to.put(") { break }\n")
+  if one.is_flagged {
+    to.count(" and n", number)
+    to.put(" < 20\n")
+  } else {
+    to.put(") { break }\n")
+  }
   indent(&p, level)
   to.put("}\n")
   if let own = &p.steps.used()[at] {
     own.first = asks
-    own.is_up = one.is_up
     own.end = p.steps.count
   }
 }
@@ -531,6 +621,10 @@ positional fn run(p: &Program, first: u32, end: u32, level: u32 in 0..=4) -> End
       mixed { p.h = wrap(p.h * 31 + wrap(u32(read(&p, one.a)))) }
       stored { p.changed = read(&p, one.a) }
       given { p.changed = one.k }
+      halved {
+        let by = min(one.k, 63)
+        p.changed = if p.signed then wrap(u64(wrap(i64(p.changed)) >> by)) else p.changed >> by
+      }
       left {
         if are_so(&p, one) {
           p.h = wrap(p.h * 7 + wrap(u32(one.k)))
@@ -548,7 +642,7 @@ positional fn run(p: &Program, first: u32, end: u32, level: u32 in 0..=4) -> End
         at = one.end
       }
       turned {
-        p.counted = read(&p, one.a)
+        p.counted = if one.is_from_0 then 0 else read(&p, one.a)
         for _ in 0..20 {
           if level < 4 {
             let after = run(&p, at, one.end, level + 1)
@@ -599,10 +693,13 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.questions = 0
   p.asked = params
   p.in_loop = false
+  p.is_moving = false
   p.loop = 0
   p.body.begin(room)
   p.sheet.begin(room)
-  p.bits = 8u32 << p.drawn.below(4)
+  // The wider ones come more often, as they do in what people write.
+  let size = p.drawn.below(10)
+  p.bits = if size < 4 then 64 else if size < 7 then 32 else if size < 9 then 16 else 8
   p.signed = p.drawn.is_so(40)
   p.is_far = not p.drawn.is_so(25)
   p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
