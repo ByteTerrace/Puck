@@ -23,6 +23,7 @@ import Blueprints
 import Checker
 import Comments
 import Crews
+import Derived
 import Checking
 import Edited
 import Excerpts
@@ -966,7 +967,6 @@ positional fn hand_back(s: &Session, at: u64) {
 
 // Checks the module in [file], which is the one at [at] or none of the program.
 positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, given: [u8]) -> u64 {
-  let tree = &file_at(file)[0].tree
   let types = view_from_pointer(&[Types.Table], ptr(s.types), 1)
   let one = s.parts.get(at) else Part()
   let all = if one.is_settled then asked | .settled else asked
@@ -975,14 +975,32 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   let nothing = stack(Tested)
   s.tested = nothing
   var lent: [u8] = ""
-  for turn in 0..2 {
-    let place = new_checked(&s, tree.tokens.source)
-    if place == 0 { return 0 }
+  var is_lent = false
+  let own_tree = &file_at(file)[0].tree
+  // The check before, while what it asks for is copied.
+  var last: u64 = 0
+  // Once more with the code that its constants take of others, and with what [Derived] wrote for its types. The second
+  // can ask for more of the first, and code that a mistake kept from being seen for more of its own.
+  for turn in 0..most_turns {
+    let place = new_checked(&s, own_tree.tokens.source)
+    if place == 0 {
+      hand_back(&s, last)
+      return 0
+    }
     let made = &checked_at(place)[0]
     made.checking.kept_arena.count_as(u32(Purposes.Purpose.checked))
     // What it is given lies with it, and so as long as it does.
     let room = stack(Supplies.Supply)
     room.open(&made.checking.kept_arena.source)
+    let parsed = stack(Grammar.Parsed)
+    if last != 0 {
+      let was = &checked_at(last)[0]
+      let is_new = length(was.derives.functions) != 0
+      with_derived(&own_tree, if is_new then &was.derives else &was.takes, &made.takes, &parsed, &room)
+      hand_back(&s, last)
+      last = 0
+    }
+    let tree = if length(made.takes.functions) != 0 then &parsed.tree else &own_tree
     let shown = s.seen_by(at, &room)
     let faces = &made.checking.faces_room
     faces.open(&s.faces.source)
@@ -1014,6 +1032,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       given = given,
       by = &s.system()[0],
       before = one.before,
+      derived = made.takes,
     )
     if c.hands_on {
       c.hands_on = false
@@ -1028,15 +1047,50 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       close_at(place)
       return 0
     }
-    if turn == 1 or made.asks == "" { return place }
+    let has_more = length(made.derives.functions) != 0
+    if (made.asks == "" or is_lent) and not has_more { return place }
+    if turn + 1 == most_turns { return place }
     wrap(s.again += 1)
+    last = place
+    is_lent = not has_more
+    lent = ""
+    if has_more { continue }
     let names = stack(Lists.List(u8))
     s.room.push_all(&names, made.asks)
-    hand_back(&s, place)
     lent = s.lend(names.used())
     s.lent = names.used()
   }
   return 0
+}
+
+// How often a module is checked at most, with what the check before asked for.
+const most_turns: u32 = 8
+
+// Copies [of], what [Derived] wrote for a module, to [to] in memory of [room], and reads the source of its [tree] with
+// that behind the last item of the module into [parsed]. What follows the module moves on, and nobody asks for its place
+// there.
+positional fn with_derived(
+  tree: &Grammar.Tree,
+  of: &Derived.Made,
+  to: &Derived.Made,
+  parsed: &Grammar.Parsed,
+  room: &Supplies.Supply,
+) {
+  let own: &[Checking.Derived] = room.zeros(length(of.functions))
+  for k in 0..length(own) {
+    let one = of.functions[k] else { break }
+    own[k] = Checking.Derived(name = room.copy(one.name), type = one.type, made = room.copy(one.made))
+  }
+  if length(own) == 0 { return }
+  let source = tree.tokens.source
+  let end = tree.tokens.token(sat(tree.node(tree.child(0, .Module)).end - 1)).end
+  let front = source[0..end] else source
+  let rest = source[end..] else ""
+  let text = room.copy(of.text)
+  to = Derived.Made(text = text, functions = own, types = room.copy(of.types), at = sat(end + 1))
+  if not Grammar.read(source = room.joined([front, "\n", text, "\n", rest]), to = &parsed, from = &room.from) {
+    room.mark_short()
+  }
 }
 
 // The text of a module with the functions [names] of others, a name such as `Primes.next` on each line, and all that
@@ -1920,7 +1974,7 @@ positional fn settle_lines(
 const unshared: [u8] = "Cannot export {a}: {b}, and callers need its body\nhelp: Export it from a module whose bodies can be inlined."
 
 positional fn needs_body(form: Interfaces.Form) -> bool {
-  return form == .behaviour or form == .open or form == .zeroed or form == .compared or form == .zeroed_and_compared
+  return form == .behaviour or form == .open or form == .zeroed or form == .compared or form == .zeroed_and_compared or form == .data
 }
 
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.

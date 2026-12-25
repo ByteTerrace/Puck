@@ -45,7 +45,7 @@ const fractions: [Kinds.Kind] = [.fixed64, .unit64, .float32]
 export positional fn chooses(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Where { return false }
   let first = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
-  return first != "any" and first != "zeroed"
+  return first != "any" and first != "zeroed" and first != "data"
 }
 
 /// Whether the function [node] has a type that is chosen or a number of lanes.
@@ -327,6 +327,12 @@ export positional fn closed(c: &Checking.Checking, of: u32, with: u32, node: u32
       return at
     }
     at = one.last
+  }
+  // What the compiler writes for each type says by itself what it takes.
+  if any(for open in own.opens.each(c.opens.used()) { c.row(open).is.marks & .data != .none }) {
+    let made = c.kept.put(&c.functions, row)
+    if let one = &c.functions.used()[of] { one.last = made }
+    return made
   }
   row.params.at = c.params.count
   for param in c.params_of(own.params) {

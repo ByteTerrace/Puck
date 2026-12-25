@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 17]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 18]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -55,6 +55,7 @@ export enum Form: u32 {
   compared = 21        /// an open one that `==` compares
   entry = 22           /// a function in a constant, which another function calls by the number of its element
   zeroed_and_compared = 23
+  data = 24            /// an open one for which the compiler writes the code of the function
 }
 
 /// The mark of a record whose values are written by the order of its members, without their names.
@@ -104,6 +105,7 @@ export struct Member {
   /// for the values of all elements.
   begins: u32 = 0
   lanes: [Lane] = []   /// that value, or those values
+  called: [u8] = ""    /// what JSON calls it, if not by its name
 }
 /// A variant of an enum, or a flag.
 export struct Variant {
@@ -114,6 +116,7 @@ export struct Variant {
   type: u32 = 0        /// 1 more than the type of the value that it holds, or 0
   begins: bool = false  /// whether that value can be left out
   lanes: [Lane] = []   /// as what it begins
+  called: [u8] = ""    /// what JSON calls it, if not by its name
 }
 
 /// What can lie in a value and says what may be done with it.
@@ -143,6 +146,7 @@ export struct Type {
   variants: [Variant]
   retired: [Variant]
   given: [u32]         /// what the open types of a record are, or the enum whose variants read a table
+  called: [u8]         /// the member of a JSON object that names the variant of an enum, or nothing
 
   // What follows from the rest.
   bytes: u32 in 0..=Measures.most = 0                /// what a value takes in memory
@@ -314,7 +318,7 @@ export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> b
   match one.form {
     array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
     none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, entry, open, given,
-        zeroed, compared, zeroed_and_compared {
+        zeroed, compared, zeroed_and_compared, data {
       return true
     }
   }
@@ -366,7 +370,7 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepe
         number_text(&p, of.high, kind)
       }
     }
-    special, owner, open, zeroed, compared, zeroed_and_compared { say(&p, of.name) }
+    special, owner, open, zeroed, compared, zeroed_and_compared, data { say(&p, of.name) }
     record, begun, asking, given, named, member {
       if of.home != "" { say_two(&p, of.home, ".") }
       say(&p, of.name)
@@ -526,7 +530,7 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       t.begins = true
       t.holds = .name
     }
-    open, zeroed, compared, zeroed_and_compared {
+    open, zeroed, compared, zeroed_and_compared, data {
       put_number(&p, &to, open_kind, 1)
       t.zero = t.form == .zeroed or t.form == .zeroed_and_compared
     }
@@ -655,13 +659,15 @@ positional fn some_members(p: &Pens.Pen, form: Form, it: [Member], types: [Type]
     if form != .behaviour and form != .entry { was = names(&p, m.was) }
     let begins = if form == .begun then p.byte(m.begins) else 0
     let lanes = some_lanes(&p, default_lanes(types, type, begins), m.lanes)
-    Member(name = name, type = type, was = was, begins = begins, lanes = lanes)
+    let called = if form == .behaviour or form == .entry then "" else p.string(m.called)
+    Member(name = name, type = type, was = was, begins = begins, lanes = lanes, called = called)
   })
 }
 
 positional fn some_variants(p: &Pens.Pen, holds: bool, it: [Variant], types: [Type]) -> [Variant] {
   return p.list(items = it, each = (v) {
     var one = Variant(name = p.string(v.name), number = p.long(v.number), was = names(&p, v.was))
+    one.called = p.string(v.called)
     if holds {
       one.bare = names(&p, v.bare)
       one.type = p.word(v.type)
@@ -708,6 +714,7 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.name = p.string(it.name)
       it.kind = p.byte(it.kind)
       it.marks = p.byte(it.marks)
+      it.called = p.string(it.called)
       it.variants = some_variants(&p, it.marks >= holds_values, it.variants, types)
       it.retired = some_variants(&p, false, it.retired, types)
     }
@@ -742,7 +749,7 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.members = some_members(&p, it.form, it.members, types)
       it.of = p.word(it.of)
     }
-    open, zeroed, compared, zeroed_and_compared {
+    open, zeroed, compared, zeroed_and_compared, data {
       it.name = p.string(it.name)
       it.count = p.word(it.count)
     }

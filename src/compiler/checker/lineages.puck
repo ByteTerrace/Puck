@@ -50,6 +50,13 @@ export positional fn earlier(c: &Checking.Checking, node: u32, is_bare: bool) ->
   return entered(&c, all.used())
 }
 
+/// The run of what the declaration [node] is called in JSON, which it says behind `as`, or 0 if it does not.
+export positional fn called(c: &Checking.Checking, node: u32) -> u32 {
+  let at = c.tree.own_token_of(id = node, kind = .String, nth = 0) else { return 0 }
+  let text = c.tree.tokens.value(at)
+  return c.run(text)
+}
+
 /// The names that the run [run] lists.
 export positional fn names(c: &Checking.Checking, run: u32) -> [[u8]] {
   let types = &c.types[0] else { return [] }

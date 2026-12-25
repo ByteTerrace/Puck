@@ -1700,6 +1700,13 @@ export positional fn no_member_of_open(c: &Checking.Checking, node: u32, open: u
   c.told.book.tell(.T011, at.start, at.end, words, c.text(c.row(open).is.name), name(&c, type))
 }
 
+export positional fn no_data(c: &Checking.Checking, node: u32, type: u32, why: [u8]) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let words = "`{b}` has no form in JSON: {a}\nhelp: Hand over what it holds in another form, or give its module functions `read_json` and `write_json`.\nplaceholder: false"
+  c.told.book.tell(.T011, at.start, at.end, words, why, name(&c, type))
+}
+
 export positional fn no_view_of_table(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(
     &c,

@@ -8,6 +8,7 @@
 raw module CheckTrials
 import Arenas
 import Checker
+import Derived
 import Grammar
 import Lists
 import Pages
@@ -114,6 +115,7 @@ positional fn checked(
     given = "",
     by = &view_from_pointer(&[Pages.System], desk.take(size(Pages.System)), 1)[0],
     before = "",
+    derived = Derived.Made(),
   )
   let text = stack(Lists.List(u8))
   if fits { let _ = PirText.write(to = &text, of = &c.module, from = &to.from) }

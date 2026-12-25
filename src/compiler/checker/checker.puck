@@ -64,6 +64,7 @@ import TellEarlier
 import Claims
 import Conforms
 import Clauses
+import Derived
 import Dispatches
 import Draws
 import Edited
@@ -148,6 +149,10 @@ export struct Checked {
   /// The functions of other modules whose code it takes ([Workings.asks]), if nobody lent it any. Then nothing else is
   /// worth something.
   asks: [u8]
+  /// The functions for types that [Derived] wrote, if the module asks for some that it has not. Then nothing else is
+  /// worth something either.
+  derives: Derived.Made
+  takes: Derived.Made    /// Those of the check before, which stand in its tree.
 }
 
 /// What [check] is asked to produce beside PIR, interface, layout, marks, and diagnostics.
@@ -184,6 +189,7 @@ export fn check(
   given: [u8],
   by: &Pages.System,
   before: [u8],
+  derived: Derived.Made,
 ) -> bool {
   let c = &of.checking
   if not c.draft.take_memory(&by, first_drafted) { return false }
@@ -205,6 +211,8 @@ export fn check(
   c.played = nowhere
   c.writing = nowhere
   c.before = before
+  c.derived = derived.functions
+  c.derived_at = derived.at
   c.is_settled = asked & .settled != .none
   c.chosen = nowhere
   c.span = Checking.Span()
@@ -213,7 +221,7 @@ export fn check(
   c.unfold_given = asked & .unfolded != .none
   // The book grows on the first message. Its memory belongs to the module even after the draft is gone.
   let fits = c.told.book.supply.run(from = &c.kept.from, work = () {
-    of.asks = module(&c, named, lent, given)
+    of.asks = module(&c, named, lent, given, derived.types)
     let _ = c.is_done(0, false)
     let goes_on = c.stops.count == 0
     of.layout = Sketches.write(&c)
@@ -226,9 +234,11 @@ export fn check(
     if asked & .waits != .none and goes_on and of.asks == "" { write_waits(&c, &of.waits) }
     if asked & .starts != .none and goes_on and of.asks == "" { write_starts(&c, &of.starts) }
     if asked & .passes != .none and goes_on and of.asks == "" { write_passes(&c, &of.passes) }
+    if of.asks == "" { of.derives = Derived.write(&c) }
     write_let_go(&c, &of.let_go)
     TellNames.flush_deferred(&c)
     TellTypes.untold(&c)
+    if c.derived_at != 0 { Derived.tell(&c) }
   })
   // Whatever was found with less than all of it says nothing of the module, and neither do its messages. Some of the
   // checker asks its arenas by itself, and does without what they do not give. That matters where something is missing.
@@ -395,7 +405,7 @@ positional fn write_passes(c: &Checking.Checking, to: &Lists.List(u8)) {
 
 // ---- The module
 
-positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u8]) -> [u8] {
+positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u8], types: [u32]) -> [u8] {
   // The empty name is number 0.
   let _ = c.name("")
   labels(&c)
@@ -413,6 +423,7 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
   let _ = c.is_done(0, false)
   c.reaches_os = Raws.reaches_os(&c, own)
   c.module.name = c.symbol(c.name(c.word(own, if is_raw then 2 else 1)))
+  for k in 0..length(types) { Derived.name_type(&c, k, types[k]) }
   var at = c.first(own)
   while at != nowhere and c.goes_on() bound nowhere {
     declare(&c, at)
@@ -477,6 +488,8 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
       let one = c.functions.get(k) else { break }
       if is_over and c.kind(one.node) == .Migrate { continue }
       if one.versions.count != 0 or (one.whole == nowhere) != (is_version == 0) { continue }
+      // The compiler writes these for each type, in the module that asks.
+      if Derived.is_one(&c, one) { continue }
       if is_version == 0 or one.is_exported or one.cycle != 0 { is_asked(&c, k) }
     }
   }

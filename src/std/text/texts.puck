@@ -583,6 +583,15 @@ export positional fn line_of(text: [u8], at: u64) -> u32 in 1.. {
   return sat(u32(count(for c in text[0..min(at, length(text))] where c == '\n')) + 1)
 }
 
+/// Returns the place where the line begins that has the byte [at] of [text].
+export positional fn line_start(text: [u8], at: u64) -> u64 where result <= length(text) {
+  var from = min(at, length(text))
+  while from > 0 and text[from - 1] != '\n' bound Views.most { from -= 1 }
+  return from
+}
+
+example { line_start("ab\ncd", 4) == 3 and line_start("ab\ncd", 2) == 0 and line_start("ab\n", 9) == 3 }
+
 /// Writes where each line of [text] begins into [to], or as many as fit, the first one 0. [line_of] says for the end of
 /// [text] how many there are.
 export positional fn line_starts(text: [u8], to: &[u32]) {

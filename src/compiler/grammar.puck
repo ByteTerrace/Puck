@@ -2089,6 +2089,13 @@ positional fn lineage(p: &Parser, what: [u8], called: bool) {
   p.close(from, .Lineage)
 }
 
+// Parses the name in quotes that a text of JSON has for what was read, behind `as`.
+positional fn another_name(p: &Parser) {
+  if p.word != "as" or p.next == .Colon { return }
+  p.take()
+  p.need_as(.String, "\"name\"")
+}
+
 // Parses the type of a [what] and its value, or tells that the type is missing.
 positional fn typed(p: &Parser, what: [u8]) {
   let named = p.slice(p.token(wrap(p.at - 1)).start, p.before)
@@ -2144,11 +2151,13 @@ positional fn fields(p: &Parser, from: Mark) {
       p.name("the field", "field")
       p.typed("field")
       p.lineage("the field's earlier name", false)
+      p.another_name()
       p.close(one, .Field)
     } else {
       p.name("the member", "member")
       p.typed("member")
       p.lineage("the member's earlier name", false)
+      p.another_name()
       p.close(one, .Member)
     }
   }
@@ -2164,6 +2173,7 @@ positional fn enumeration(p: &Parser, from: Mark) {
   p.name("the enum", "Kind")
   let typed = if is_set then p.expect(.Colon) else p.accept(.Colon)
   if typed { p.type_of(false) }
+  if not is_set { p.another_name() }
   p.need(.OpenBrace)
   while p.goes_on() and not (p.fresh and p.starts_item() and not p.next_fresh) bound Views.most {
     if p.kind != .Name {
@@ -2181,6 +2191,7 @@ positional fn enumeration(p: &Parser, from: Mark) {
     }
     if p.accept(.Assign) { p.expression() }
     p.lineage("the value's earlier name", true)
+    if not retired { p.another_name() }
     p.close(one, if retired then .Retired else .EnumValue)
   }
   p.need(.CloseBrace)

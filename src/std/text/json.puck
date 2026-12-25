@@ -37,6 +37,35 @@ import Utf16
 import Utf8
 import Views
 
+// ---- Values of any type
+
+/// Reads the text into [to], a struct of any type that is data. All of the text has to be that one value. Returns
+/// `false` if something is wrong, and then [message] says what and where, and [to] holds what was read before that.
+///
+///     let config = stack(Config(name = ""))
+///     let r = stack(Json.Reader(text = text))
+///     if not r.read(&config) { return r.message(&line) }
+///
+/// Members come in any order, by the names that they have in the struct or behind an `as`. One that begins with something
+/// may be left out, and then stays as it was. The compiler writes the code for each type: see [the
+/// contract](../../../spec/json.md#types).
+export fn read(r: &Reader, to: &T) -> bool where T in data { }
+
+/// Reads the next value of the text into [to], and has [r] go on behind it: for values that follow each other, as the
+/// lines of JSON Lines do, or for a part of a long text that [reader] stands at.
+///
+///     while not r.is_done() bound Views.most { if not r.read_next(&event) { ... } }
+export fn read_next(r: &Reader, to: &T) -> bool where T in data { }
+
+/// Writes [value], of any type that is data, behind what [w] holds. Returns `false` if something in it has no form in
+/// JSON, such as a text that is no UTF-8. Whether all of it fits is what [written] says.
+export fn write(w: &Writer, value: T) -> bool where T in data { }
+
+/// Writes [value] in the canonical form of RFC 8785: without blanks, with the names of each object in order, and with
+/// the numbers as JavaScript writes them. So one value has one text everywhere, of which a digest or a signature can be
+/// made. Returns `false` for a number that is not the same with 64 bits and a floating point, such as one past 2^53.
+export fn write_canonical(w: &Writer, value: T) -> bool where T in data { }
+
 // ---- What a text may be
 
 /// What a text may have beside what RFC 8259 allows, and what of a value may be passed by.
@@ -101,7 +130,7 @@ const said: [[u8]; Fault] = [
   unknown = "is no member that this has",
   repeated = "is there twice",
   room = "There is no room for this",
-  promise = "does not lie to the others as it has to",
+  promise = "do not lie to each other as they have to",
 ]
 
 /// How deep values can stand in each other at most, whatever a reader allows.
@@ -665,10 +694,20 @@ export positional fn message(r: &Reader, to: &[u8]) -> [u8] {
   w.write_number(place.column)
   w.write(": ")
   let start = w.used
-  write_path(r.text, at, &w)
+  // One that is not there, or twice, is said of the object.
+  let is_of_object = r.fault == .missing or r.fault == .unknown or r.fault == .repeated
+  write_path(r.text, at, is_of_object, &w)
   if w.used != start { w.write(": ") }
   let is_typed = r.fault == .kind or r.fault == .outside
-  let is_named = is_typed or r.fault == .missing or r.fault == .unknown or r.fault == .repeated or r.fault == .promise
+  let is_named = is_typed or r.fault == .missing or r.fault == .unknown or r.fault == .repeated
+  if r.fault == .promise {
+    w.write("The members ")
+    if r.name != "" {
+      w.write("of `")
+      w.write(r.name)
+      w.write("` ")
+    }
+  }
   if is_named {
     if r.name == "" {
       w.write("This")
@@ -685,7 +724,7 @@ export positional fn message(r: &Reader, to: &[u8]) -> [u8] {
     let there = r.text[at..end_of(r.text, at)] else ""
     if there != "" {
       w.write(", and this is ")
-      w.write(there[0..min(length(there), 40)])
+      w.write(if there == "[" then "a list" else if there == "{" then "an object" else there[0..min(length(there), 40)])
       if length(there) > 40 { w.write("...") }
     }
     return w.shortened()
@@ -713,8 +752,8 @@ positional fn end_of(text: [u8], at: u64) -> u64 where result >= at {
           else length(rest))
 }
 
-// Writes the JSON Pointer to the value that has the byte [at] in [text].
-positional fn write_path(text: [u8], at: u64, w: &Texts.Writer) {
+// Writes the JSON Pointer to the value that has the byte [at] in [text], or to the object [around] that.
+positional fn write_path(text: [u8], at: u64, around: bool, w: &Texts.Writer) {
   let open = stack([Around; most_named])
   var deep: u32 = 0
   var here: u64 = 0
@@ -739,7 +778,7 @@ positional fn write_path(text: [u8], at: u64, w: &Texts.Writer) {
   }
   for k in 0..min(deep, most_named) {
     let own = open[k]
-    if own.is_object and own.name == 0 { break }
+    if own.is_object and (own.name == 0 or (around and k + 1 == deep)) { break }
     // Of a list that ends or an object the place says all.
     w.write("/")
     if own.is_object {
@@ -1366,6 +1405,192 @@ example {
   all.find("on").truth() == true and all.find("id").whole() == 5 and all.find("m~").whole() == -7
   not all.find("none").is_there()
   doc.member("user").member("x/y").written_as() == "[1, 2.5, [], {}]"
+}
+
+// ---- What the code for a type calls
+
+/// Notes that the value at [at] in the member [name] is none of what it takes, which [wants] says, and returns 0.
+export positional fn outside(r: &Reader, at: u64, name: [u8], wants: [u8]) -> u64 {
+  let _ = stop(&r, .outside, at)
+  return stop_in(&r, name, wants)
+}
+
+/// Notes that the member or the key [name] before [at] is there twice, and returns 0.
+export positional fn again(r: &Reader, name: [u8], at: u64) -> u64 {
+  let _ = stop(&r, .repeated, at)
+  return stop_in(&r, name, "")
+}
+
+/// Goes past the value at [at] of the member [name], which begins at [from] and which the type has not, and returns the
+/// place behind it. If the reader does not allow such members it returns 0. [names] are those that there are, with a
+/// blank between them.
+export positional fn unknown(r: &Reader, name: [u8], from: u64, at: u64, names: [u8]) -> u64 {
+  if r.allows & .unknown_names != .none { return pass(&r, at) }
+  let _ = stop(&r, .unknown, from)
+  return stop_in(&r, name, names)
+}
+
+/// Notes that the object that ends at [at] lacks a member, and returns 0. The first bit of [bits] says which of [names],
+/// one on each line.
+export positional fn lacks(r: &Reader, at: u64, bits: u64, names: [u8]) -> u64 {
+  let _ = stop(&r, .missing, at)
+  return stop_in(&r, Texts.nth_part(names, '\n', tzcnt(bits)), "a value")
+}
+
+/// Returns [of] with its sign, or `none` if no `i64` holds that.
+export positional fn signed(of: Whole) -> i64? {
+  if of.size <= greatest(i64) { return if of.is_negative then -i64(of.size) else i64(of.size) }
+  return if of.is_negative and of.size == 1 << 63 then least(i64) else none
+}
+
+/// Does what [signed] does for up to 256 bits.
+export positional fn signed_wide(of: Wide) -> i256? {
+  let size: i256 = of.size else { return if of.is_negative and of.size == 1 << 255 then least(i256) else none }
+  return if of.is_negative then -size else size
+}
+
+property(n: i64) { signed(Whole(size = wrap(u64(if n < 0 then 0 - i128(n) else n)), is_negative = n < 0)) == n }
+
+/// Returns the `fixed64` nearest to [of], or `none` if it lies outside.
+export positional fn fixed_at(r: &Reader, of: Decimals.Decimal) -> fixed64? { return Decimals.fixed64_of(r.text, of) }
+
+/// Returns the `unit64` nearest to [of], or `none` if it lies outside.
+export positional fn unit_at(r: &Reader, of: Decimals.Decimal) -> unit64? { return Decimals.unit64_of(r.text, of) }
+
+/// Returns the `float32` nearest to [of], or `none` if it lies outside.
+export positional fn float_at(r: &Reader, of: Decimals.Decimal) -> float32? { return Decimals.float32_of(r.text, of) }
+
+/// Returns the whole number that the name [text] of a member is, for a map whose keys are numbers. Each has one spelling
+/// only, that of [put_key].
+export positional fn key_of(text: [u8]) -> Whole {
+  let is_negative = Texts.starts_with(text = text, front = "-")
+  let size = Texts.parse_u64(text = text[(if is_negative then 1 else 0)..] else "") else { return Whole() }
+  return if is_negative and size == 0 then Whole() else Whole(size = size, is_negative = is_negative, end = 1)
+}
+
+/// A value with a name. A list of these is an object whose names nobody knows before.
+export struct Entry { name: [u8] value: T } where T in any
+
+/// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere
+/// among them. Its [Text.end] is 0 if there is none, and that is noted.
+export positional fn tag_of(r: &Reader, at: u64, name: [u8]) -> Text {
+  if byte(&r, at) != '{' { return Text(text = "", end = other_kind(&r, at)) }
+  let own = member(Value(text = r.text, at = at), name)
+  if not is_there(own) {
+    let _ = stop(&r, .missing, at)
+    return Text(text = "", end = stop_in(&r, name, ""))
+  }
+  return read_text(&r, own.at)
+}
+
+/// Goes past the object at [at], which has nothing but the member [name].
+export positional fn only_tag(r: &Reader, at: u64, name: [u8]) -> u64 {
+  var here = into_object(&r, at)
+  if here == 0 { return 0 }
+  while not is_end(&r, here) bound Views.most {
+    let own = read_name(&r, here)
+    if own.end == 0 { return 0 }
+    here = if own.text == name then pass(&r, own.end) else unknown(&r, own.text, here, own.end, name)
+    if here == 0 { return 0 }
+    here = next_member(&r, here)
+    if here == 0 { return 0 }
+  }
+  return out_of(&r, here)
+}
+
+/// Writes the name [name] of a member and its colon, behind a `{` if it [is_first] and else behind a `,`.
+export positional fn put_name(w: &Writer, at: u64, is_first: bool, name: [u8]) -> u64 {
+  var end = put_front(&w, at, if is_first then "{" else ",")
+  end = put(&w, put_text(&w, end, name), ":")
+  return if w.indent == 0 then end else put(&w, end, " ")
+}
+
+/// Does that for a whole number, whose digits are the name.
+export positional fn put_key(w: &Writer, at: u64, is_first: bool, key: T) -> u64 where T in integer {
+  return put_name(&w, at, is_first, Texts.decimal(key, stack([u8; Texts.longest_number])))
+}
+
+/// Writes [value] with the bytes that it has in its own text.
+export positional fn put_value(w: &Writer, at: u64, value: Value) -> u64 {
+  // Nobody looked at these, and they are not in the canonical form.
+  if w.is_canonical { w.fault = .kind }
+  let bytes = written_as(value)
+  return put(&w, at, if bytes == "" then "null" else bytes)
+}
+
+/// Writes the number [value] with as few digits as read back as it. JSON has nothing for one that is infinite or none.
+export positional fn put_float(w: &Writer, at: u64, value: float32) -> u64 {
+  let digits = Decimals.float32_text(value, stack([u8; Texts.longest_number]))
+  if digits == "" { w.fault = .outside }
+  return put_number(&w, at, digits)
+}
+
+/// Returns whether the name [a] comes before [b] in the canonical form: by their units of UTF-16 (RFC 8785, section
+/// 3.2.3).
+export positional fn is_name_before(a: [u8], b: [u8]) -> bool {
+  let at = Texts.shared_prefix_length(a = a, b = b)
+  let x = a[at] else { return at < length(b) }
+  let y = b[at] else { return false }
+  return in_units(x) < in_units(y)
+}
+
+// In UTF-16 the scalars of four bytes begin with surrogates, which come before what has the leads EE and EF.
+positional fn in_units(lead: u8) -> u32 {
+  return if lead >= 0xF0 then u32(lead) - 2 else if lead >= 0xEE then u32(lead) + 5 else lead
+}
+
+property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
+  if Utf8.is_surrogate(a) or Utf8.is_surrogate(b) { return true }
+  let one = Utf8.encode(scalar = a)
+  let other = Utf8.encode(scalar = b)
+  let x = stack([u8; 4])
+  let y = stack([u8; 4])
+  store(u32, x, one.bytes)
+  store(u32, y, other.bytes)
+  // The first units decide, and between two pairs with the same one the second.
+  let first = if a >= 0x10000 then 0xD800 + ((a - 0x10000) >> 10) else a
+  let second = if b >= 0x10000 then 0xD800 + ((b - 0x10000) >> 10) else b
+  let is_before = first < second or (first == second and a < b)
+  is_name_before(x[0..one.length], y[0..other.length]) == is_before
+}
+
+/// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It compares
+/// each with all others, since there is no room to sort them in.
+export positional fn next_of(count: u64, nth: u64, is_before: fn(a: u64, b: u64) -> bool) -> u64? where result < count {
+  for i in 0..count bound Views.most {
+    var before: u64 = 0
+    var is_alone = true
+    for k in 0..count bound Views.most {
+      if is_before(a = k, b = i) {
+        before = sat(before + 1)
+      } else if k != i and not is_before(a = i, b = k) {
+        is_alone = false
+      }
+    }
+    if not is_alone { return none }
+    if before == nth { return i }
+  }
+  return none
+}
+
+/// Returns the place in [all] of the entry whose name is number [nth] in the canonical order, or `none` if two have the
+/// same.
+export positional fn next_entry(all: [Entry(T)], nth: u64) -> u64? where T in any where result < length(all) {
+  return next_of(length(all), nth, (a, b) {
+    if a >= length(all) or b >= length(all) { false } else { is_name_before(all[a].name, all[b].name) }
+  })
+}
+
+/// Returns whether the digits of [a] come before those of [b] in the canonical order of names.
+export positional fn is_number_before(a: T, b: T) -> bool where T in integer {
+  let one = Texts.decimal(a, stack([u8; Texts.longest_number]))
+  return is_name_before(one, Texts.decimal(b, stack([u8; Texts.longest_number])))
+}
+
+example {
+  let keys: [u32] = [10, 9, 1]
+  next_of(3, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 2
+  next_of(3, 2, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 1
 }
 
 // ---- Text that comes in pieces
