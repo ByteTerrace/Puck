@@ -298,3 +298,55 @@ export positional fn highlight(d: &Desks.Desk, of: u32, at: u32) -> bool {
   d.write("]")
   return true
 }
+
+/// Answers with the name at the byte [at] of the document [of] if it can get another one.
+export positional fn prepare(d: &Desks.Desk, of: u32, at: u32) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let tree = &Desks.file_at(own.file)[0].tree
+  let token = Goals.token_at(&tree, at)
+  if not goal.is_there or token == nowhere or goal.path == "" { return nothing(&d) }
+  let place = tree.tokens.token(token)
+  d.write(",\"result\":{\"range\":")
+  d.write_range(tree.tokens.source, place.start, place.end)
+  d.write(",\"placeholder\":")
+  d.write_text(tree.tokens.text(token))
+  d.write("}")
+  return true
+}
+
+/// Whether the variable [goal] can get the name [now] by its uses alone: nobody else calls it by a name, and nothing in
+/// its function has that name.
+export positional fn is_quick(d: &Desks.Desk, goal: &Goals.Goal, now: [u8]) -> bool {
+  if not goal.is_local or now == "" or not Texts.is_name_start(c = now[0] else ' ') { return false }
+  for c in now { if not Texts.is_name_byte(c = c) { return false } }
+  if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == now }) { return false }
+  let tree = &Desks.file_at(goal.file)[0].tree
+  let token = Goals.token_at(&tree, goal.start)
+  let whole = tree.node(Goals.top_at(&tree, goal.start))
+  for node in 0..sat(u32(length(tree.nodes))) {
+    if tree.kind(node) == .Parameter and tree.node(node).first == token { return false }
+  }
+  for k in whole.first..max(whole.first, whole.end) { if tree.tokens.text(k) == now { return false } }
+  return true
+}
+
+/// Answers with the edits that give the variable at the byte [at] of the document [of] the name [now].
+export positional fn rename(d: &Desks.Desk, of: u32, at: u32, now: [u8]) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  if not is_quick(&d, &goal, now) { return nothing(&d) }
+  let r = &d.shell()[0].room
+  let all = stack(Lists.List(Goals.Use))
+  Goals.uses_in(&d, of, &goal, &r, &all)
+  let edits = stack(Lists.List(Desks.Edit))
+  for one in all.used() { r.push(&edits, Desks.Edit(start = one.start, end = one.end, text = now)) }
+  d.write(",\"result\":{\"changes\":{")
+  d.write_text(own.uri)
+  d.write(":[")
+  d.write_edits(Desks.text_at(own.file), edits.used())
+  d.write("]}}")
+  return true
+}

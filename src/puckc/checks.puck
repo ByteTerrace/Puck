@@ -29,7 +29,8 @@ positional fn count_of(number: u64, one: [u8], many: [u8]) {
   Shell.say(if number == 1 then one else many)
 }
 
-positional fn praise(told: Tried.Told) {
+/// Says how many blocks passed.
+export positional fn praise(told: Tried.Told) {
   Shell.say("All checks passed.")
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")

@@ -36,7 +36,7 @@ export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind
       d.write("],\"edit\":{\"changes\":{")
       d.write_text(own.uri)
       d.write(":[")
-      write_edits(&d, text, one.edits, true)
+      d.write_edits(text, one.edits)
       d.write("]}}}")
     }
   }
@@ -55,7 +55,7 @@ export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind
     d.write("{\"title\":\"Make all sure fixes\",\"kind\":\"source.fixAll.puck\",\"edit\":{\"changes\":{")
     d.write_text(own.uri)
     d.write(":[")
-    write_edits(&d, text, sure.used(), true)
+    d.write_edits(text, sure.used())
     d.write("]}}}")
   }
   d.write("]")
@@ -66,20 +66,6 @@ export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind
 positional fn meets(one: Desks.Edit, others: [Desks.Edit]) -> bool {
   for other in others { if one.start <= other.end and other.start <= one.end { return true } }
   return false
-}
-
-/// Writes [edits] of [text] as the protocol has them.
-export positional fn write_edits(d: &Desks.Desk, text: [u8], edits: [Desks.Edit], is_first: bool) {
-  var first = is_first
-  for one in edits {
-    if not first { d.write(",") }
-    first = false
-    d.write("{\"range\":")
-    d.write_range(text, one.start, one.end)
-    d.write(",\"newText\":")
-    d.write_text(one.text)
-    d.write("}")
-  }
 }
 
 // What the fix of [one] does, in a line.

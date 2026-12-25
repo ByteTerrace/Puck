@@ -6,7 +6,10 @@
 raw module Language
 import Completions
 import Desks
+import Errands
 import Fixes
+import Goals
+import Grammar
 import Hovers
 import Jsons
 import Letters
@@ -43,6 +46,8 @@ export positional fn language(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Shell.say_into(address(heard))
   if not Letters.begin(&d.box) { return 1 }
   d.ask = u64(address(ask))
+  let office = stack(Errands.Office)
+  d.office = u64(address(office))
   return serve(&d)
 }
 
@@ -86,6 +91,10 @@ positional fn needs_of(method: [u8]) -> Needs {
       or method == "completionItem/resolve"
       or method == "textDocument/formatting"
       or method == "puck/blocks"
+      or method == "puck/try"
+      or method == "textDocument/prepareRename"
+      or method == "textDocument/rename"
+      or method == "workspace/executeCommand"
       or method == "$/cancelRequest"
       or method == "$/setTrace"
       or method == "initialized" {
@@ -123,6 +132,10 @@ fn ask(given: ptr) -> u32 {
 // Does what the letter [body] asks for. Returns the exit code, or [nowhere] if the command goes on.
 positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
   if sort == .closed { return 0 }
+  if sort == .tried {
+    Errands.take(&d, body)
+    return nowhere
+  }
   let m = &d.shell()[0]
   let j = stack(Jsons.Document)
   if not Jsons.read(&j, body, &m.room) { return nowhere }
@@ -136,6 +149,7 @@ positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
     notice(&d, &j, method, given)
     return nowhere
   }
+  if later(&d, &j, method, j.written(id), given) { return nowhere }
   d.begin()
   d.write("\"id\":")
   d.write(j.written(id))
@@ -149,6 +163,52 @@ positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
   }
   d.send()
   return nowhere
+}
+
+// Has another thread answer the request [method], if it is one that takes long. Returns `false` for all others, and
+// where that thread is not needed.
+positional fn later(d: &Desks.Desk, j: &Jsons.Document, method: [u8], id: [u8], given: u32) -> bool {
+  let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
+  let r = &d.shell()[0].room
+  if method == "puck/try" {
+    let at = document_of(&d, &j, given)
+    let line = j.member(given, "line")
+    return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, line, &j), "", "", false)
+  }
+  if method == "workspace/executeCommand" and j.text_of(j.member(given, "command"), &r) == "puck.try" {
+    let all = j.member(given, "arguments")
+    let first = j.first_in(all)
+    if first == nowhere { return false }
+    let at = d.find(j.text_of(first, &r))
+    return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, j.behind(all, first), &j), "", "", false)
+  }
+  if method != "textDocument/rename" { return false }
+  let at = document_of(&d, &j, given)
+  let own = &d.document(at)[0] else { return false }
+  let byte = byte_of(&d, &j, at, given)
+  let name = j.text_of(j.member(given, "newName"), &r)
+  d.doing = .answering
+  d.look_first(at)
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, at, byte, &goal)
+  if not goal.is_there or Hovers.is_quick(&d, &goal, name) { return false }
+  let place = Texts.position(Desks.text_at(own.file), Goals.name_start(&d, at, byte))
+  let asked = r.joined([":", r.decimal(place.line), ":", r.decimal(place.column)])
+  let is_seen = not goal.is_local and Desks.file_at(goal.file)[0].tree.is_exported(goal.node)
+  let is_wide = d.home != ""
+      and (is_seen or goal.member != "" or goal.name == "")
+      and Texts.starts_with(text = own.path, front = d.home)
+  return Errands.send(&office, &d, at, .rename, id, Grammar.Span(0, 0), asked, name, is_wide)
+}
+
+// Where the block stands that begins at the line that [line] says, or an empty place if it says none.
+positional fn blocks_at(d: &Desks.Desk, at: u32, line: u32, j: &Jsons.Document) -> Grammar.Span {
+  let own = &d.document(at)[0] else { return Grammar.Span(0, 0) }
+  if line == nowhere { return Grammar.Span(0, 0) }
+  let tree = &Desks.file_at(own.file)[0].tree
+  let byte = Desks.byte_at(tree.tokens.source, j.number(line), 0)
+  let item = Goals.item_at(&tree, byte)
+  return if item == 0 then Grammar.Span(0, 0) else tree.span(item)
 }
 
 // The document that [given] is about, or [nowhere].
@@ -183,6 +243,12 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
   }
   if method == "completionItem/resolve" { return Completions.resolve(&d, &j, given) }
   if method == "textDocument/signatureHelp" { return Completions.signature(&d, at, byte_of(&d, &j, at, given)) }
+  if method == "textDocument/prepareRename" { return Hovers.prepare(&d, at, byte_of(&d, &j, at, given)) }
+  if method == "textDocument/rename" {
+    return Hovers.rename(&d, at, byte_of(&d, &j, at, given), j.text_of(j.member(given, "newName"), &d.shell()[0].room))
+  }
+  if method == "puck/blocks" { return Outlines.blocks(&d, at) }
+  if method == "textDocument/codeLens" { return Outlines.lenses(&d, at) }
   if method == "textDocument/hover" { return Hovers.hover(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/definition" { return Hovers.definition(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/documentHighlight" { return Hovers.highlight(&d, at, byte_of(&d, &j, at, given)) }
@@ -219,6 +285,8 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
     add_program(&d, j.text_of(one, &m.room))
     one = j.behind(programs, one)
   }
+  d.tries_saved = j.is_true(j.member(options, "triesOnSave"))
+  let has_lenses = j.is_true(j.member(options, "lenses"))
   d.can_refresh = j.is_true(j.at(given, ["capabilities", "workspace", "semanticTokens", "refreshSupport"]))
   let item = j.at(given, ["capabilities", "textDocument", "completion", "completionItem"])
   d.takes_snippets = j.is_true(j.member(item, "snippetSupport"))
@@ -236,6 +304,9 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
   d.write("]}}")
   d.write(",\"completionProvider\":{\"triggerCharacters\":[\".\"],\"resolveProvider\":true}")
   d.write(",\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}")
+  d.write(",\"renameProvider\":{\"prepareProvider\":true}")
+  d.write(",\"executeCommandProvider\":{\"commands\":[\"puck.try\"]}")
+  if has_lenses { d.write(",\"codeLensProvider\":{}") }
   d.write("}}")
 }
 
@@ -263,6 +334,11 @@ positional fn notice(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u3
     let _ = d.open_document(uri, path, version, j.text_of(j.at(given, ["textDocument", "text"]), &r))
   } else if method == "textDocument/didChange" {
     changed(&d, &j, d.find(uri), version, j.member(given, "contentChanges"))
+  } else if method == "textDocument/didSave" {
+    if d.tries_saved {
+      let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
+      let _ = Errands.send(&office, &d, d.find(uri), .tries, "", Grammar.Span(0, 0), "", "", false)
+    }
   } else if method == "textDocument/didClose" {
     d.close_document(d.find(uri))
   } else if method == "workspace/didChangeWatchedFiles" {

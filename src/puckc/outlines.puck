@@ -241,3 +241,61 @@ positional fn put_edits(d: &Desks.Desk, was: [u8], now: [u8]) {
   d.write_text(now[by.start..by.now_end] else "")
   d.write("}")
 }
+
+// The words of a block that can be tried, or nothing.
+positional fn tried_word(kind: Grammar.SyntaxKind, tree: &Grammar.Tree, item: u32) -> [u8] {
+  return if kind == .Example or kind == .Identity then tree.own_name(item, 0) else ""
+}
+
+/// Answers with the blocks of the document [at] that can be tried: their places, their words and how they begin.
+export positional fn blocks(d: &Desks.Desk, at: u32) -> bool { return put_blocks(&d, at, false) }
+
+/// Answers with a line above each of these that tries it.
+export positional fn lenses(d: &Desks.Desk, at: u32) -> bool { return put_blocks(&d, at, true) }
+
+positional fn put_blocks(d: &Desks.Desk, at: u32, as_lens: bool) -> bool {
+  d.write(",\"result\":[")
+  let own = &d.document(at)[0] else {
+    d.write("]")
+    return true
+  }
+  let tree = &Desks.file_at(own.file)[0].tree
+  let text = tree.tokens.source
+  let starts = d.shell()[0].room.line_starts(text)
+  var is_first = true
+  var top: u32 = 1
+  while top < tree.node(0).next bound nowhere {
+    var item = if tree.kind(top) == .Module then Symbols.next_item(&tree, top, nowhere) else nowhere
+    while item != nowhere bound nowhere {
+      let word = tried_word(tree.kind(item), &tree, item)
+      let span = tree.span(item)
+      if word != "" and word != "workload" {
+        if not is_first { d.write(",") }
+        is_first = false
+        d.write("{\"range\":")
+        d.write_range(text, span.start, if as_lens then span.start else span.end)
+        if as_lens {
+          d.write(",\"command\":{\"title\":\"Try this ")
+          d.write(word)
+          d.write("\",\"command\":\"puck.try\",\"arguments\":[")
+          d.write_text(own.uri)
+          d.write(",")
+          d.write_number(Desks.line_in(starts, span.start))
+          d.write("]}")
+        } else {
+          let block = tree.child(item, .Block)
+          let from = if block == nowhere then span.start else tree.span(block).start
+          d.write(",\"word\":")
+          d.write_text(word)
+          d.write(",\"begins\":")
+          d.write_text(first_words(text[from..span.end] else ""))
+        }
+        d.write("}")
+      }
+      item = Symbols.next_item(&tree, top, item)
+    }
+    top = tree.node(top).next
+  }
+  d.write("]")
+  return true
+}

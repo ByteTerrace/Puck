@@ -164,6 +164,8 @@ export struct Desk {
   can_refresh: bool                 /// Whether the editor takes the colours again if it is told to.
   takes_snippets: bool              /// Whether what is offered may have places to fill in.
   shows_progress: bool              /// Whether the editor wants to know.
+  office: u64                       /// The address of whoever does long work beside this.
+  tries_saved: bool                 /// Whether the blocks of a text are tried once it is saved.
   is_done: bool                     /// Whether the editor said that it needs no more.
   holds: u64                        // How many whole checks there were.
   answers: u32                      /// How many requests this side has sent.
@@ -640,6 +642,35 @@ positional fn put_remark(f: &Facts, by: By, one: Sessions.Message) {
   r.push(&f.remarks, made)
 }
 
+/// Puts what [s] said of its source [source] behind [f].
+export positional fn take_messages(f: &Facts, by: By, s: &Sessions.Session, source: u32) {
+  for one in s.messages.used() { if one.source == source { put_remark(&f, by, one) } }
+}
+
+/// Has [from] be what the trial of the blocks of the document [at] in [only] found, when its text was [was].
+export positional fn take_trial(d: &Desk, at: u32, from: &Facts, was: [u8], only: Grammar.Span) {
+  let own = &document(&d, at)[0] else { return }
+  if not open_facts(&d, &own.trial) { return }
+  let by = change_of(was, text_at(own.file))
+  let start = moved(by, only.start)
+  let end = if only.end == 0 then nowhere else moved(by, only.end)
+  let _ = own.trial.remarks.remove_where(predicate = (it) { it.start >= start and it.start < end })
+  let r = &own.trial.room
+  for one in from.remarks.used() {
+    // The look at the text says all but what a trial shows.
+    if one.code != "X004" and one.code != "X011" { continue }
+    var made = one
+    made.code = r.copy(one.code)
+    made.start = moved(by, one.start)
+    made.end = moved(by, one.end)
+    made.problem = r.copy(one.problem)
+    made.note = r.copy(one.note)
+    made.help = r.copy(one.help)
+    made.edits = []
+    r.push(&own.trial.remarks, made)
+  }
+}
+
 // Puts what the parser says of the text [file] behind [f].
 positional fn put_grammar(f: &Facts, file: u64) {
   let own = &file_at(file)[0]
@@ -973,6 +1004,12 @@ export positional fn uri_of(d: &Desk, path: [u8]) -> [u8] {
   return made.used()
 }
 
+/// The name that the editor uses for the file [path], if it has it open.
+export positional fn uri_known(d: &Desk, path: [u8]) -> [u8] {
+  if let own = &document(&d, find_path(&d, path))[0] { return own.uri }
+  return uri_of(&d, path)
+}
+
 /// The path of the file that [uri] names, or nothing if it is none of this machine.
 export positional fn path_of(d: &Desk, uri: [u8]) -> [u8] {
   if not Texts.starts_with(text = uri, front = "file://") { return "" }
@@ -1100,7 +1137,8 @@ export positional fn byte_at(text: [u8], line: u32, column: u32) -> u32 {
   return sat(u32(min(at, length(text))))
 }
 
-positional fn write_remarks(d: &Desk, text: [u8], all: [Remark]) {
+/// Writes all of [all], which were said of [text].
+export positional fn write_remarks(d: &Desk, text: [u8], all: [Remark]) {
   var is_first = true
   for k in 0..length(all) {
     if not is_first { write(&d, ",") }
@@ -1134,6 +1172,18 @@ export positional fn write_remark(d: &Desk, text: [u8], all: [Remark]) {
   }
   write_text(&d, whole.used())
   write(&d, "}")
+}
+
+/// Writes [edits] of [text] as the protocol has them.
+export positional fn write_edits(d: &Desk, text: [u8], edits: [Edit]) {
+  for k in 0..length(edits) {
+    let one = edits[k]
+    write(&d, if k == 0 then "{\"range\":" else ",{\"range\":")
+    write_range(&d, text, one.start, one.end)
+    write(&d, ",\"newText\":")
+    write_text(&d, one.text)
+    write(&d, "}")
+  }
 }
 
 /// The remarks on the document [at] that count now, in memory of [room], with their places in its newest text.

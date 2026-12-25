@@ -91,6 +91,14 @@ export positional fn token_at(tree: &Grammar.Tree, at: u32) -> u32 {
   return if token.start <= at and at <= token.end then here else nowhere
 }
 
+/// Where the name at the byte [at] of the document [of] begins, or [at] if there is none.
+export positional fn name_start(d: &Desks.Desk, of: u32, at: u32) -> u32 {
+  let own = &d.document(of)[0] else { return at }
+  let tree = &Desks.file_at(own.file)[0].tree
+  let token = token_at(&tree, at)
+  return if token == nowhere then at else tree.tokens.token(token).start
+}
+
 /// The node of the module, the interface, the world or the node of [tree] that has the byte [at], or 0.
 export positional fn top_at(tree: &Grammar.Tree, at: u32) -> u32 {
   var top: u32 = 1

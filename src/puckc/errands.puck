@@ -1,0 +1,324 @@
+/// Long work that an editor asks for and that goes on beside the checks of what is typed: to try the blocks of a text,
+/// and to work out what a new name changes. One thread does it, with a [Shell.Shell] of its own, one [Errand] after the
+/// other. Nothing is written to the sources.
+raw module Errands
+import Arenas
+import Checks
+import Commands
+import Desks
+import Grammar
+import Letters
+import Lists
+import Os
+import Refactors
+import Renaming
+import Runs
+import Sessions
+import Shell
+import Shelves
+import Supplies
+import Symbols
+import Texts
+import Tried
+import Workspace
+
+const nowhere: u32 = greatest(u32)
+
+/// What is to be done.
+export enum Sort: u8 { tries = 0 rename = 1 }
+
+/// A new text of a file.
+export struct Changed { path: [u8] = "" was: [u8] = "" now: [u8] = "" }
+
+/// One piece of work. It lies at the start of its own arena, and whoever has its letter is alone with it.
+export struct Errand {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  sort: Sort
+  id: [u8]                          /// The number of the request that waits for it, as it was written, or nothing.
+  uri: [u8]
+  path: [u8]
+  was: [u8]                         /// The text of the document when somebody asked.
+  only: Grammar.Span                /// The blocks that are to be tried, or an empty place at 0 for all.
+  asked: [u8]                       /// What gets the name [now], behind the path as `:line:column`.
+  now: [u8]
+  words: [Shell.Path]               /// The program.
+  here: [u8]
+  out: [u8]
+  texts: Lists.List(Workspace.Text)  // What the open documents hold.
+  heard: Shell.Heard                // What the work said.
+  is_right: bool
+  facts: Desks.Facts                // What is wrong,
+  changed: Lists.List(Changed)      // and what gets another text.
+}
+
+/// The thread, and the letters to it.
+export struct Office { box: Letters.Box desk: u64 is_open: bool }
+
+positional fn errand_at(at: u64) -> &[Errand] where length(result) == 1 {
+  return view_from_pointer(&[Errand], ptr(at), 1)
+}
+
+/// Has [o] do what the document [of] of [d] needs: to try its blocks in [only], or to give the name [now] to what
+/// stands at [asked], in all programs of the checkout if [wide]. [id] is the request that waits, if one does. Returns
+/// `false` if the system refuses.
+export positional fn send(
+  o: &Office,
+  d: &Desks.Desk,
+  of: u32,
+  sort: Sort,
+  id: [u8],
+  only: Grammar.Span,
+  asked: [u8],
+  now: [u8],
+  wide: bool,
+) -> bool {
+  let own = &d.document(of)[0] else { return false }
+  let m = &d.shell()[0]
+  if not o.is_open {
+    Letters.open(&o.box, &m.system)
+    o.desk = u64(address(d))
+    o.is_open = Os.thread(start = address(work), given = address(o), stack = Shell.stack_bytes)
+    if not o.is_open { return false }
+  }
+  let made = u64(Arenas.root(by = &m.system, first = 1 << 20, bytes = size(Errand)))
+  if made == 0 { return false }
+  let e = &errand_at(made)[0]
+  e.room.open(&e.arena.source)
+  let r = &e.room
+  e.sort = sort
+  e.id = r.copy(id)
+  e.uri = r.copy(own.uri)
+  e.path = r.copy(own.path)
+  e.was = r.copy(Desks.text_at(own.file))
+  e.only = only
+  e.asked = r.copy(asked)
+  e.now = r.copy(now)
+  e.here = r.copy(m.here)
+  e.out = r.copy(d.out)
+  let program = d.programs.get(own.program) else Desks.Program()
+  let words = stack(Lists.List(Shell.Path))
+  if not wide { for one in program.words { r.push(&words, Shell.Path(text = r.copy(one.text))) } }
+  e.words = words.used()
+  for k in 0..d.documents.count {
+    let one = &d.document(k)[0] else { break }
+    if not one.is_open or one.file == 0 { continue }
+    // Of a text with a mistake the program has the last one without.
+    let is_own = k == of
+    let file = if is_own or one.good == 0 then one.file else one.good
+    r.push(&e.texts, Workspace.Text(path = r.copy(one.path), text = r.copy(Desks.text_at(file))))
+  }
+  if r.short {
+    e.arena.close()
+    return false
+  }
+  Letters.post(&o.box, .tried, r.decimal(made))
+  return true
+}
+
+// ---- The thread
+
+fn work(given: ptr) -> u32 {
+  let o = &view_from_pointer(&[Office], given, 1)[0]
+  let d = &Desks.desk_at(ptr(o.desk))[0]
+  let m = stack(Shell.Shell)
+  if not m.open(start = d.shell()[0].start) { return 1 }
+  // The checks of what is typed come first.
+  m.most = 2
+  let kept = stack(Commands.Kept)
+  Commands.begin(&m, &kept)
+  while true unbounded {
+    let letter = Letters.take(&o.box)
+    if letter == 0 {
+      Letters.wait(&o.box, greatest(u64))
+      continue
+    }
+    let at = Texts.parse_u64(text = Letters.read(letter)[0].body) else 0
+    Letters.drop(letter)
+    if at == 0 { continue }
+    let e = &errand_at(at)[0]
+    let mark = m.arena.mark()
+    m.here = e.here
+    e.heard.room.open(&e.arena.source)
+    Shell.say_into(address(e.heard))
+    if e.sort == .tries { try_blocks(&m, &e) } else { rename(&m, &e) }
+    m.arena.reset(mark)
+    m.here = ""
+    Letters.post(&d.box, .tried, e.room.decimal(at))
+  }
+  return 0
+}
+
+positional fn say(e: &Errand, text: [u8]) { e.heard.room.push_all(&e.heard.text, text) }
+
+positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
+  let l = stack(Workspace.Library)
+  for one in e.texts.used() { m.room.push(&l.texts, one) }
+  Workspace.open_library(&m, &l)
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, e.words) {
+    say(&e, "The program cannot be read.")
+    s.close()
+    return
+  }
+  let told = stack(Tried.Told)
+  if tried(&m, &e, &s, &told) {
+    e.is_right = true
+    Checks.praise(told)
+  }
+  s.close()
+}
+
+positional fn tried(m: &Shell.Shell, e: &Errand, s: &Sessions.Session, told: &Tried.Told) -> bool {
+  if not Shelves.check(&m, &s, e.out) {
+    say(&e, "The system gives no memory to check this.")
+    return false
+  }
+  Shelves.put(&m, &s, e.out)
+  let shown = m.shown(e.path)
+  let source = first_position(for one in s.sources.used() where one.path == shown) else nowhere
+  let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes)
+  if e.only.end == 0 { Shelves.hold_in(&m, &s, e.out) }
+  var is_whole = true
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if part.source != source or part.sort != .module { continue }
+    if part.state != .checked { is_whole = false }
+    s.tries = e.only
+    if part.state == .checked and not s.test(k, true, &told) { is_whole = false }
+  }
+  if s.trials != 0 { Shelves.give_held(&m, &s) }
+  let is_wrong = any(for one in s.messages.used() { one.source == source and not one.remark })
+  if not is_whole and not is_wrong {
+    say(&e, "Another module of the program has a mistake, so this one was not tried.")
+  }
+  e.facts.room.open(&e.arena.source)
+  Desks.take_messages(&e.facts, .trial, &s, source)
+  if is_wrong {
+    let is_failed = any(for one in e.facts.remarks.used() { one.code == "X004" })
+    say(&e, if is_failed then "A block failed." else "The check finds mistakes in this text.")
+  }
+  return is_whole and not is_wrong
+}
+
+positional fn rename(m: &Shell.Shell, e: &Errand) {
+  let w = stack(Refactors.Work)
+  for one in e.texts.used() { m.room.push(&w.library.texts, one) }
+  w.holds = true
+  if not w.open(&m, e.words) {
+    say(&e, "The program cannot be read.")
+    return
+  }
+  let asked = m.room.joined([m.shown(e.path), e.asked])
+  e.is_right = Renaming.renamed(&w, &m, asked, e.now) == 0
+  if e.is_right {
+    for k in 0..w.table.sources.count {
+      let path = (w.table.sources.get(k) else Symbols.Source()).path
+      let was = (w.table.sources.get(k) else Symbols.Source()).text
+      let now = (w.next[k] else Shell.Path()).text
+      if now == "" or now == was { continue }
+      let r = &e.room
+      r.push(&e.changed, Changed(path = r.copy(m.whole(path)), was = r.copy(was), now = r.copy(now)))
+    }
+  }
+  w.close()
+}
+
+// ---- What comes back
+
+/// Does what the letter [body] of the thread says is done: tells whoever waits, and shows what failed.
+export positional fn take(d: &Desks.Desk, body: [u8]) {
+  let at = Texts.parse_u64(text = body) else 0
+  if at == 0 { return }
+  let e = &errand_at(at)[0]
+  if e.sort == .tries { give_tried(&d, &e) } else { give_renamed(&d, &e) }
+  e.arena.close()
+}
+
+positional fn give_tried(d: &Desks.Desk, e: &Errand) {
+  let of = d.find(e.uri)
+  if of != nowhere {
+    d.take_trial(of, &e.facts, e.was, e.only)
+    d.publish(of)
+  }
+  d.begin()
+  if e.id != "" {
+    d.write("\"id\":")
+    d.write(e.id)
+    d.write(",\"result\":")
+  } else {
+    d.write("\"method\":\"puck/tried\",\"params\":")
+  }
+  d.write("{\"uri\":")
+  d.write_text(e.uri)
+  d.write(if e.is_right then ",\"passed\":true,\"said\":" else ",\"passed\":false,\"said\":")
+  d.write_text(Texts.trimmed(e.heard.text.used()))
+  d.write(",\"failures\":[")
+  d.write_remarks(e.was, e.facts.remarks.used())
+  d.write("]}")
+  d.send()
+}
+
+positional fn give_renamed(d: &Desks.Desk, e: &Errand) {
+  d.begin()
+  d.write("\"id\":")
+  d.write(e.id)
+  // The author may have gone on meanwhile.
+  var is_old = false
+  for one in e.changed.used() {
+    if Desks.text_at(d.newest(one.path)) != one.was and d.find_path(one.path) != nowhere { is_old = true }
+  }
+  if not e.is_right or is_old {
+    let said = Texts.trimmed(e.heard.text.used())
+    d.write(",\"error\":{\"code\":-32803,\"message\":")
+    let why: [u8] = if is_old then "A text changed meanwhile. Rename it again."
+        else if said == "" then "This name cannot be changed here."
+        else said
+    d.write_text(why)
+    d.write("}")
+    d.send()
+    return
+  }
+  d.write(",\"result\":{\"changes\":{")
+  for k in 0..e.changed.count {
+    let one = e.changed.get(k) else { break }
+    if k > 0 { d.write(",") }
+    d.write_text(d.uri_known(one.path))
+    d.write(":[")
+    write_changes(&d, one)
+    d.write("]")
+  }
+  d.write("}}")
+  d.send()
+}
+
+// Writes what makes [one.now] of [one.was]: an edit for each line if they have as many lines, or else one for all that
+// differs.
+positional fn write_changes(d: &Desks.Desk, one: Changed) {
+  let r = &d.shell()[0].room
+  let was = r.line_starts(one.was)
+  let now = r.line_starts(one.now)
+  let edits = stack(Lists.List(Desks.Edit))
+  if length(was) == length(now) {
+    for k in 0..length(was) {
+      let start = was[k]
+      let end = was[k + 1] else sat(u32(length(one.was)))
+      let old_line = one.was[start..end] else ""
+      let new_line = one.now[now[k]..(now[k + 1] else length(one.now))] else ""
+      if old_line == new_line { continue }
+      let by = Desks.change_of(old_line, new_line)
+      r.push(
+        &edits,
+        Desks.Edit(
+          start = sat(start + by.start),
+          end = sat(start + by.end),
+          text = new_line[by.start..by.now_end] else "",
+        ),
+      )
+    }
+  } else {
+    let by = Desks.change_of(one.was, one.now)
+    r.push(&edits, Desks.Edit(start = by.start, end = by.end, text = one.now[by.start..by.now_end] else ""))
+  }
+  d.write_edits(one.was, edits.used())
+}

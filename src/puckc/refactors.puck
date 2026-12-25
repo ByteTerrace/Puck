@@ -31,6 +31,7 @@ export struct Work {
   marks: &[bool]                   /// For each program, the sources that name what this is about.
   next: &[Shell.Path]              /// The new text of each source that has one.
   errors: u32                      /// How many mistakes [recheck] said.
+  holds: bool                      /// Whether [save] writes nothing, for whoever takes the texts from [next].
 }
 
 /// Reads the programs that [paths] name. Returns `false` once it said why not.
@@ -497,6 +498,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
 
 /// Writes the new texts. Returns `false` once it said which one it cannot write.
 export positional fn save(w: &Work, m: &Shell.Shell) -> bool {
+  if w.holds { return true }
   for k in 0..w.table.sources.count {
     if not Alterations.is_edited(&w.edits, k) { continue }
     let path = (w.table.sources.get(k) else Symbols.Source()).path

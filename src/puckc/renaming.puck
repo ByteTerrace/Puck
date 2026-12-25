@@ -38,7 +38,8 @@ export positional fn rename(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   return code
 }
 
-positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8]) -> u32 {
+/// Gives what [asked] names the name [now], in the programs that [w] has open. Returns the exit code.
+export positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8]) -> u32 {
   let t = &w.table
   let wanted = stack(Lists.List(Asked))
   if (now[0] else ' ') == '@' {
@@ -626,6 +627,7 @@ positional fn file_of(w: &Refactors.Work, module: [u8]) -> [u8] {
 
 // Has the file of a module that is alone in it, under its name, get the new one.
 positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> bool {
+  if w.holds { return true }
   for one in all {
     if one.name.of != "" or one.name.member != "" { continue }
     let source = page(&w, one.name.page).source
@@ -671,7 +673,7 @@ positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish
 // Says which lines of the documentation have an old name.
 positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   let home = Workspace.home(&m)
-  if home == "" { return }
+  if home == "" or w.holds { return }
   let pages = stack(Lists.List(Shell.Path))
   for folder in stack(["/spec", "/design", "/src", "/worlds"]) {
     let path = m.room.joined([home, folder])

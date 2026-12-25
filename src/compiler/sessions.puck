@@ -2627,7 +2627,7 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   let nothing = stack(KeptResults.Results)
   let kept = &s.results_at(s.wholes)[0] else &nothing
   // Whoever keeps what the checker works out wants to have it.
-  let is_asked = runs and kept.is_open and not s.keeps
+  let is_asked = runs and kept.is_open and not s.keeps and s.tries.end == 0
   let marks: &[bool] = s.room.zeros(if is_asked then s.parts.count else 0)
   let key = if is_asked then s.texts_key(at, &marks) else ""
   let was = stack(Tried.Told)
@@ -2641,6 +2641,19 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   if place == 0 { return false }
   sat(s.tried.checked += 1)
   let made = &checked_at(place)[0]
+  if s.tries.end != 0 {
+    // The others stay as they are written, and nobody runs them.
+    let tests = &made.checking.tests
+    var left: u32 = 0
+    for k in 0..tests.count {
+      let test = tests.get(k) else { break }
+      let span = made.checking.tree.span(test.node)
+      if span.start >= s.tries.end or span.end <= s.tries.start { continue }
+      let _ = tests.set(index = left, item = test)
+      left += 1
+    }
+    tests.truncate(left)
+  }
   let told = stack(Tried.Told)
   let came = s.try_blocks(at, &made, runs, &told) else {
     close_at(place)
@@ -2762,7 +2775,7 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   let nothing = stack(KeptResults.Results)
-  let kept = &s.results_at(s.trials)[0] else &nothing
+  let kept = &s.results_at(if s.tries.end == 0 then s.trials else 0)[0] else &nothing
   let key = stack(KeptTrials.Key(why = .unkept))
   if kept.is_open {
     let text = KeptDigests.digest(&s.trial, c.tree.tokens.source)
