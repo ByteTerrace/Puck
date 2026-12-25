@@ -111,11 +111,7 @@ const lines: [Line] = [
     false,
     "                                          paths as a program of its own, several at a time in processes of their"
   ),
-  (
-    "check",
-    false,
-    "                                          own: a file on which puckc itself stops fails, and the"
-  ),
+  ("check", false, "                                          own: a file on which puckc itself stops fails, and the"),
   ("check", false, "                                          others are checked all the same."),
   (
     "check",
