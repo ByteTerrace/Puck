@@ -1,0 +1,65 @@
+/// What no turn of a loop changes is worked out once, in front of it. It then runs where the loop has no turn and
+/// outside of the conditions that the turns ask, so nothing that was proved behind those holds for it.
+module StillInLoops
+
+const most: u32 = 8
+
+fn product(v: &[u64; most], n: u32 in 0..=most, a: u64, b: u64) {
+  for i in 0..n { v[i] = wrap(wrap(v[i] * 3) + wrap(a * b)) }
+}
+
+// The last place is one before 0 where there is no element, and nothing is read there.
+fn turned(v: [u64; most], w: &[u64; most], n: u32 in 0..=most) { for i in 0..n { w[i] = v[n - 1 - i] } }
+
+// The product with the row stands in front of the inner loop alone.
+fn rows(v: &[u64; most], high: u32 in 0..=2, wide: u32 in 0..=4) {
+  for y in 0..high { for x in 0..wide { v[y * wide + x] = wrap(u64(y) * 100 + x) } }
+}
+
+// The difference and the byte are only right in turns that ask first.
+fn asked(v: &[u64; most], n: u32 in 0..=most, a: u32, b: u32) {
+  for i in 0..n {
+    if a < b or a - b > 255 { continue }
+    v[i] = u8(a - b)
+  }
+}
+
+// In the first turn alone the sum is the number that ends the loop.
+fn until(v: &[u64; most], n: u32 in 0..=most, a: u64, b: u64) -> u32 {
+  for i in 0..n {
+    if v[i] == wrap(a + b) { return i }
+    v[i] = wrap(a + b)
+  }
+  return n
+}
+
+property(seed: u64, n: u32 in 0..=most, a: u64, b: u64, c: u32 in 0..600, d: u32 in 0..600) {
+  let had = stack([u64; most])
+  let v = stack([u64; most])
+  for i in 0..most {
+    had[i] = hash(i, seed) >> 4
+    v[i] = had[i]
+  }
+  product(v = &v, n = n, a = a, b = b)
+  let both: u64 = wrap(a * b)
+  for i in 0..most { v[i] == (if i < n then wrap(had[i] * 3 + both) else had[i]) }
+  turned(v = had, w = &v, n = n)
+  for i in 0..n { v[i] == had[(n - 1 - i) & 7] }
+  for i in 0..most { v[i] = had[i] }
+  asked(v = &v, n = n, a = c, b = d)
+  for i in 0..most { v[i] == (if i < n and c >= d and c - d <= 255 then u64(c - d) else had[i]) }
+  for i in 0..most { v[i] = had[i] }
+  if n > 2 { v[2] = wrap(a + b) }
+  let sum: u64 = wrap(a + b)
+  let place: u32 = first(for i in 0..n where v[i] == sum { i }) else n
+  until(v = &v, n = n, a = a, b = b) == place
+}
+
+example {
+  let v = stack([u64; most])
+  rows(v = &v, high = 2, wide = 3)
+  v[0..6] == stack([0u64, 1, 2, 100, 101, 102])
+  rows(v = &v, high = 0, wide = 4)
+  rows(v = &v, high = 2, wide = 0)
+  v[3] == 100
+}

@@ -224,7 +224,8 @@ See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault r
 
 [Keeps](../src/compiler/keeps.puck) first has a loop hold in a value what each turn loads and stores at one address, and
 stores it once behind the loop. The program ends at a `fault` in the loop without that store.
-In `node` code it does so for buffers of the frame alone.
+In `node` code it does so for buffers of the frame alone, and in a loop that is `quiet`: one of a function that is not
+`node` code, taken into its caller.
 [Limits](../src/compiler/limits.puck) asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
 [Drains](../src/compiler/drains.puck) splits a loop that takes one of something in each turn where nothing is left.
 

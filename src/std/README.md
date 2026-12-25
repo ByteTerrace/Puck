@@ -80,7 +80,8 @@ Which of two neighbours to take:
 - [Sorts](collections/sorts.puck) for a stable order. `sort` takes a rule and room for as many elements again. If the
   checker cannot prove that they fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
-  Where the order is that of numbers, `sort_by_key` is the fastest: give each key an ID and room for one spare key and ID.
+  Where the order is that of numbers, `sort_numbers` and `sort_by_number` are faster, and so is `sort_by_key` for keys
+  with an ID each in rows of their own.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
 - For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,

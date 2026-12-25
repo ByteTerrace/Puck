@@ -1,0 +1,56 @@
+/// How often a comparison without a sign holds is its carry, which goes into the sum: `cmp` and `adc`, or `sbb` where
+/// it says the opposite. One with a sign has none, and a sum behind another one does not find it.
+module ComparisonsThatCount
+
+fn less(x: u64, y: u64, n: u64) -> u64 { return wrap(n + (if y < x then 1 else 0)) }
+fn more(x: u64, y: u64, n: u64) -> u64 { return wrap(n + (if y > x then 1 else 0)) }
+fn least(x: u64, y: u64, n: u64) -> u64 { return wrap(n + (if y >= x then 1 else 0)) }
+fn most(x: u32, y: u32, n: u32) -> u32 { return wrap(n + (if y <= x then 1 else 0)) }
+fn taken(x: u64, y: u64, n: u64) -> u64 { return wrap(n - (if y < x then 1 else 0)) }
+fn taken_least(x: u32, y: u32, n: u32) -> u32 { return wrap(n - (if y >= x then 1 else 0)) }
+fn below(x: u64, n: u64) -> u64 { return wrap(n + (if x < 100 then 1 else 0)) }
+fn above(x: u64, n: u64) -> u64 { return wrap(n + (if x > 100 then 1 else 0)) }
+fn signs(x: i64, y: i64, n: u64) -> u64 { return wrap(n + (if y < x then 1 else 0)) }
+fn small(x: u8, y: u8, n: u64) -> u64 { return wrap(n + (if y < x then 1 else 0)) }
+fn twice(v: &[u64; 2], x: u64, y: u64, n: u64) -> u64 {
+  let is_less = y < x
+  v[0] = if is_less then y else x
+  v[1] = if is_less then x else y
+  return wrap(n + (if is_less then 1 else 0))
+}
+fn both(x: u64, y: u64, n: u64, m: u64) -> u64 {
+  let one: u64 = if y < x then 1 else 0
+  return wrap(n + one) ^ wrap(m - one)
+}
+
+// Small numbers, so that many are the same, and the ends of the types.
+fn some(k: u32 in 0..6) -> u64 {
+  return match k { 0 { 0 } 1 { 1 } 2 { 99 } 3 { 100 } 4 { 101 } else { greatest(u64) } }
+}
+fn one_if(holds: bool, n: u64, more: u64) -> u64 { return if holds then more else n }
+
+property(i: u32 in 0..6, j: u32 in 0..6, k: u32 in 0..6) {
+  let x = some(k = i)
+  let y = some(k = j)
+  let n = some(k = k)
+  let up = wrap(n + 1)
+  let down = wrap(n - 1)
+  let a: u32 = wrap(u32(x))
+  let b: u32 = wrap(u32(y))
+  let c: u32 = wrap(u32(n))
+  less(x = x, y = y, n = n) == one_if(holds = y < x, n = n, more = up)
+  more(x = x, y = y, n = n) == one_if(holds = y > x, n = n, more = up)
+  least(x = x, y = y, n = n) == one_if(holds = y >= x, n = n, more = up)
+  taken(x = x, y = y, n = n) == one_if(holds = y < x, n = n, more = down)
+  below(x = x, n = n) == one_if(holds = x < 100, n = n, more = up)
+  above(x = x, n = n) == one_if(holds = x > 100, n = n, more = up)
+  most(x = a, y = b, n = c) == (if b <= a then wrap(c + 1) else c)
+  taken_least(x = a, y = b, n = c) == (if b >= a then wrap(c - 1) else c)
+  signs(x = wrap(i64(x)), y = wrap(i64(y)), n = n) == one_if(holds = wrap(i64(y)) < wrap(i64(x)), n = n, more = up)
+  small(x = wrap(u8(x)), y = wrap(u8(y)), n = n) == one_if(holds = wrap(u8(y)) < wrap(u8(x)), n = n, more = up)
+  both(x = x, y = y, n = n, m = x) == one_if(holds = y < x, n = n, more = up)
+          ^ one_if(holds = y < x, n = x, more = wrap(x - 1))
+  let v = stack([u64; 2])
+  twice(v = &v, x = x, y = y, n = n) == one_if(holds = y < x, n = n, more = up)
+  v[0] == min(x, y) and v[1] == max(x, y)
+}

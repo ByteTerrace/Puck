@@ -1,0 +1,4 @@
+// A word of the language with a dot behind it is no type without a name: whoever took it for one read on and on.
+raw module Wrong
+// says S003 suggestion "Keyword `let` cannot name the parameter"
+fn f(let.a: u32) -> u32 { return 1 }

@@ -3,13 +3,14 @@
 /// [Assembler] make bytes of them.
 ///
 /// A frame begins with `push rbp; mov rbp, rsp`, so that whoever walks up the frames can. One that has nothing but
-/// saved registers, in a function that calls nothing, goes without: nobody walks through it. The stack pointer stays
-/// where it is from there on. A function that needs its frame in a part of it alone makes it there ([Frames]). Every
+/// saved registers, where nothing is called, goes without: nobody walks through it. The stack pointer stays where it is
+/// from there on. A function that needs a frame in some parts of it alone makes one in each ([Frames]). Every
 /// instruction that makes some of a frame or undoes it says so in its note, and once all have their last order,
 /// [stand_all] follows the ways through them: what stands at each is what the tables of the systems say ([Unwinding]).
 module Emitter
 import Arenas
 import Assembler
+import BitSets
 import CarryChains
 import Choices
 import Flags
@@ -20,6 +21,7 @@ import Joins
 import Jumps
 import LateSums
 import Lists
+import Lives
 import Machine
 import Memory
 import Moves
@@ -34,6 +36,7 @@ import Splits
 import Tails
 import TwoCarries
 import Unwinding
+import Unwound
 import Writer
 
 /// Where an instruction holds the distance to a symbol and so many bytes more.
@@ -63,6 +66,7 @@ export enum Fault: u32 {
   moves = 6            /// The moves of operation [Code.step] need room in the frame that [Registers] did not keep.
   ways = 7             /// The frame does not stand on some way as an instruction there needs it ([stand_all]).
   gone = 8             /// Note [Code.step] reads or writes where a frame was ([goes_back]).
+  tables = 9           /// The tables of the systems tell of another frame than stands at note [Code.step] ([Unwound]).
 }
 
 /// The code of a function, and what is known of it.
@@ -100,17 +104,23 @@ export struct Walk {
   moves: &[Moves.Move]
   steps: Lists.List(Unwinding.Step)
   prologue: u32        // The first note behind the prologue of a function that begins with its frame.
-  framed: bool
-  parted: bool         // Whether a part of the function alone has the frame,
+  parted: bool         // Whether parts of the function alone have a frame,
   in_frame: &[bool]    // by operation whether it reaches a buffer,
-  ways: Frames.Ways    // and which part that is.
-  entry: u32           // The label in front of the part, for jumps from around it, or [Frames.nowhere] if there are none.
-  backs: &[Back]       // By label whether a jump from the part goes there, where the frame is given back.
+  ways: Frames.Ways    // and which parts these are.
+  owns: [Own; Frames.most_parts + 1]  // By part its frame. That of the whole function is the first one's.
+  now: u32             // The part whose frame stands where the operation at hand runs, or 0.
+  // By part whether something from outside jumps to where it begins, which goes to a label in front of its frame.
+  is_met: [bool; Frames.most_parts + 1]
+  backs: &[Back]       // By part and label whether a jump from there goes to that, where the frame is given back.
   cramped: u32         // The first operation, and 1, whose moves need room in the frame that is not there, or 0.
 }
 
-/// Where a jump gives the frame back on its way to a label around the part: nobody does, it still has to be written, or
-/// it stands in front of the label.
+/// A frame: the registers that it saves, whether rbp says where it is, the bytes below the registers, and whether the
+/// function keeps something in these.
+export struct Own { saved: u64 = 0 room: u32 = 0 based: bool = false holds: bool = false }
+
+/// Where a jump gives the frame back on its way to a label outside of the part: nobody does, it still has to be
+/// written, or it stands in front of the label.
 export enum Back: u8 { nobody = 0 wanted = 1 written = 2 }
 
 const push: u16 = row_of("push")
@@ -229,6 +239,7 @@ positional fn ask(w: &Writer.Work, i: u32) {
   step.what = Operations.what_of(o.code)
   if moves(o) { step.traits = step.traits | .moves }
   if o.traits & .around != .none { step.traits = step.traits | .around }
+  if o.traits & .splits != .none { step.traits = step.traits | .splits }
   if i > 0 {
     let before = w.f.operations[i - 1] else o
     if together(&w.f, before, o) {
@@ -375,18 +386,12 @@ positional fn touch(k: &Walk, base: u8, disp: i32) {
   k.w.notes.add(Assembler.Note(disp = disp, row = test, size = 4, a = Assembler.memory, b = 0, count = 2, base = base))
 }
 
-// Lists the steps that make the frame. They are known before any code is written: a block of the part with the frame can
-// stand in front of the code that makes that, where a loop that stands behind the function goes back to it.
-positional fn list_steps(k: &Walk) {
-  let supply = &k.w.notes.supply
-  if k.w.based {
-    supply.push(&k.steps, Unwinding.Step(register = rbp))
-    supply.push(&k.steps, Unwinding.Step(does = .base))
-  }
-  for r: u8 in 0..16 {
-    if (k.w.choice.saved >> r) & 1 != 0 { supply.push(&k.steps, Unwinding.Step(register = r)) }
-  }
-  if k.w.frame > 0 { supply.push(&k.steps, Unwinding.Step(does = .room, bytes = u32(k.w.frame))) }
+// Adds the instruction [note], behind which [to] steps of the frame of [part] stand, where [from] did before.
+positional fn step(k: &Walk, note: Assembler.Note, part: u32, from: u32, to: u32) {
+  var own = Assembler.stepped(note, from, to)
+  // Notes of two frames are not the same, so that no end of one is joined with one of the other.
+  own.label = part - 1 else 0
+  k.w.notes.add(own)
 }
 
 positional fn on_register(row: u16, r: u8) -> Assembler.Note {
@@ -402,24 +407,57 @@ positional fn move_stack(by: i32) -> Assembler.Note {
   return Assembler.Note(disp = by, row = lea, size = 8, a = rsp, b = Assembler.memory, count = 2, base = rsp)
 }
 
+// The frame that [needs] ask for, in a function whose registers and values take [all] bytes if something is kept there.
+positional fn frame_for(needs: u64, all: i64) -> Own {
+  let saved = needs & Registers.preserved
+  let pushed = popcount(saved)
+  let holds = needs & Frames.memory != 0
+  let calls = needs & Frames.calls != 0
+  let room: u32 = if holds then clamp(clamp(all, 0, 1 << 40) - 8 * i64(pushed))
+      else if calls and pushed % 2 == 1 then 8
+      else 0
+  return Own(saved = saved, room = room, based = holds or calls, holds = holds)
+}
+
+// Lists the steps of the frame of [part].
+positional fn list_steps(k: &Walk, part: u32) {
+  let own = k.owns[min(part, Frames.most_parts)]
+  let supply = &k.w.notes.supply
+  let number = u8((part - 1 else 0) & 7)
+  if own.based {
+    supply.push(&k.steps, Unwinding.Step(register = rbp, part = number))
+    supply.push(&k.steps, Unwinding.Step(does = .base, part = number))
+  }
+  for r: u8 in 0..16 {
+    if (own.saved >> r) & 1 != 0 { supply.push(&k.steps, Unwinding.Step(register = r, part = number)) }
+  }
+  if own.room > 0 { supply.push(&k.steps, Unwinding.Step(does = .room, part = number, bytes = own.room)) }
+}
+
+// Has the frame of [part] stand from here on, or none if it is 0.
+positional fn stand(k: &Walk, part: u32) {
+  let own = k.owns[min(part, Frames.most_parts)]
+  k.now = part
+  k.w.bare = part == 0
+  k.w.based = own.based
+  k.w.pushed = popcount(own.saved)
+}
+
 /// Begins a function that is written by hand: a frame, if [framed], with the registers of the mask [saved] and [bytes]
 /// below them. That and all else up to [end] is one run of the supply of its notes. Before it, [k] is all zeros.
 export positional fn begin(k: &Walk, framed: bool, saved: u32, bytes: u32) {
-  k.framed = framed
-  k.w.choice.saved = saved
-  k.w.saved = popcount(saved)
-  k.w.frame = wrap(i32(min(bytes, 1 << 30)))
-  k.w.based = true
   if framed {
-    k.list_steps()
-    k.enter()
+    k.owns[1] = Own(saved = saved, room = min(bytes, 1 << 30), based = true, holds = true)
+    k.list_steps(1)
+    k.enter(1)
   }
+  k.stand(if framed then 1 else 0)
   k.prologue = k.w.notes.here()
 }
 
 /// Makes the code of what was written by hand, which ended with [leave].
 export positional fn end(k: &Walk, made: &Made, from: &Memory.Source) {
-  made.code.frame = if k.framed then 16 + 8 * u64(popcount(k.w.choice.saved)) + max(k.w.frame, 0) else 8
+  made.code.frame = k.depth()
   k.w.notes.gather()
   finish(&k, &made.code, &from)
 }
@@ -435,19 +473,33 @@ export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
   k.prologue = n.here()
 }
 
-// Makes the frame. It is touched every [stride] bytes in order, so that no touch skips the page that guards the stack.
-// In the middle of a function the flags can still tell something, and only a frame that is touched writes them there.
-positional fn enter(k: &Walk) {
-  let steps = k.steps.used()
+// The most bytes that a frame takes, from the return address on down, with that.
+positional fn depth(k: &Walk) -> u64 {
+  var most: u64 = 8
+  for one in k.owns {
+    if one.saved == 0 and one.room == 0 and not one.based { continue }
+    most = max(most, 8 + (if one.based then 8 else 0) + 8 * u64(popcount(one.saved)) + one.room)
+  }
+  return most
+}
+
+// Makes the frame of [part]. It is touched every [stride] bytes in order, so that no touch skips the page that guards the
+// stack. In the middle of a function the flags can still tell something, and only a frame that is touched writes them
+// there.
+positional fn enter(k: &Walk, part: u32) {
+  let n = &k.w.notes
+  let steps = Unwinding.steps_of(k.steps.used(), part - 1 else 0)
   for nth: u32 in 0..length(steps) {
     let step = steps[nth]
+    if step.does == .keeps { continue }
     var note = on_register(push, step.register)
     if step.does == .base { note = Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = rsp, count = 2) }
     if step.does == .room {
       k.touch_all(step.bytes)
-      note = if k.parted then move_stack(sat(-k.w.frame)) else with_number(with_subtract, rsp, step.bytes)
+      let bytes: i32 = sat(i32(step.bytes))
+      note = if k.parted then move_stack(sat(-bytes)) else with_number(with_subtract, rsp, bytes)
     }
-    k.w.notes.add(Assembler.stepped(note, nth, nth + 1))
+    k.step(note, part, nth, nth + 1)
   }
 }
 
@@ -477,10 +529,10 @@ positional fn touch_all(k: &Walk, bytes: u32) {
   n.jump_if_so(.unequal, again)
 }
 
-// Gives the frame back: by an addition, if nobody asks for the flags behind it.
-positional fn give_back(k: &Walk, adds: bool) {
-  let steps = k.steps.used()
-  var stands = k.steps.count
+// Gives the frame of [part] back: by an addition, if nobody asks for the flags behind it.
+positional fn give_back(k: &Walk, part: u32, adds: bool) {
+  let steps = Unwinding.steps_of(k.steps.used(), part - 1 else 0)
+  var stands = sat(u32(length(steps)))
   for j in 0..length(steps) {
     let nth = length(steps) - 1 - j
     let step = steps[nth]
@@ -488,7 +540,7 @@ positional fn give_back(k: &Walk, adds: bool) {
     if step.does == .base or step.does == .keeps { continue }
     var note = on_register(pop, step.register)
     if step.does == .room { note = if adds then with_number(0, rsp, step.bytes) else move_stack(sat(i32(step.bytes))) }
-    k.w.notes.add(Assembler.stepped(note, stands, sat(u32(nth))))
+    k.step(note, part, stands, sat(u32(nth)))
     stands = sat(u32(nth))
   }
 }
@@ -497,7 +549,7 @@ positional fn give_back(k: &Walk, adds: bool) {
 export positional fn leave(k: &Walk) {
   let n = &k.w.notes
   if n.vexed and k.w.f.outside { n.put(zeroupper, 4, 0, 0, 0) }
-  if not k.w.bare { k.give_back(true) }
+  if k.now != 0 { k.give_back(k.now, true) }
   n.put(ret, 4, 0, 0, 0)
 }
 
@@ -519,19 +571,55 @@ positional fn end_of(notes: [Assembler.Note], places: [u32], at: u64) -> u64 {
   return 0
 }
 
-// Whether [n] writes a register that a function has to leave as it was.
+// Whether [n] writes a register that a function has to leave as it was, with or without a name for it.
 positional fn writes_saved(n: Assembler.Note) -> bool {
-  if n.what == .load { return is_saved(1u64 << (n.a & 15)) }
   return n.what == .instruction and Notes.goes_on(n) and is_saved(Assembler.effects(n).written)
+}
+
+// The general registers that [n] names.
+positional fn named_in(n: Assembler.Note) -> u64 {
+  if n.what == .load or n.what == .sign { return 1u64 << (n.a & 15) }
+  if n.what != .instruction { return 0 }
+  var made: u64 = 0
+  if n.count > 0 and n.a < 16 { made = 1u64 << (n.a & 15) }
+  if n.count > 1 and n.b < 16 { made = made | (1u64 << (n.b & 15)) }
+  if n.count > 2 and n.c < 16 { made = made | (1u64 << (n.c & 15)) }
+  if n.base < 16 { made = made | (1u64 << (n.base & 15)) }
+  if n.index < 16 { made = made | (1u64 << (n.index & 15)) }
+  return made
+}
+
+// So many steps of a part, counted from 0, as one number, which is 0 where none stands.
+const ways_of_part: u32 = Unwinding.most_steps + 1
+positional fn standing(part: u32, steps: u32) -> u32 {
+  return if steps == 0 then 0 else min(part, Unwinding.most_parts) * ways_of_part + min(steps, Unwinding.most_steps)
 }
 
 // Follows the frame on all ways through the code, and notes where another number of steps stands. Whoever undoes a step
 // that does not stand there, or comes to one place with two frames, or returns with one, or names something in the frame
-// where that does not stand, is wrong. So is whoever writes a register there that the function saves. Windows would take a
-// jump between two steps for the end of the function.
+// where that does not stand, is wrong. So is whoever names a register there that the function has to leave as it was, and
+// has not saved. Windows would take a jump between two steps for the end of the function.
 positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
   let n = &k.w.notes
   let notes = n.body.used()
+  made.steps = k.steps.used()
+  // By what stands the registers that are saved then, and whether that is a whole frame, and one that rbp tells of.
+  let saved = stack([u64; ways_of_part * (Unwinding.most_parts + 1)])
+  let whole = stack([bool; ways_of_part * (Unwinding.most_parts + 1)])
+  let based = stack([bool; ways_of_part * (Unwinding.most_parts + 1)])
+  whole[0] = true
+  for part: u32 in 0..Unwinding.most_parts {
+    let steps = Unwinding.steps_of(made.steps, part)
+    var own: u64 = 0
+    for nth: u32 in 0..length(steps) {
+      let step = steps[nth]
+      if step.does == .saves { own = own | (1u64 << (step.register & 15)) }
+      let at = standing(part, nth + 1)
+      saved[at] = own else { return }
+      whole[at] = nth + 1 == length(steps) else { return }
+      based[at] = nth + 1 == length(steps) and any(for one in steps { one.does == .base }) else { return }
+    }
+  }
   // One more than what stands at a label and in front of a note, or 0 as long as nobody comes there.
   let at_label: &[u32] = n.supply.zeros(n.labels)
   let before: &[u32] = n.supply.zeros(length(notes))
@@ -556,14 +644,15 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
       }
       before[i] = now else { return }
       if now == 0 { continue }
-      if (one.frame != 0 and now != u32(Assembler.stood(one)) + 1)
-          or (one.what == .jump and one.row == Notes.jump_always and now != 1 and now != sat(k.steps.count + 1))
-          or (one.what == .instruction and one.row == ret and now != 1)
-          or (one.what == .instruction and one.base == rbp and (now != sat(k.steps.count + 1) or not k.w.based)) {
+      let stands = now - 1
+      if (one.frame != 0 and stands != standing(one.label, Assembler.stood(one)))
+          or (one.what == .jump and one.row == Notes.jump_always and not (whole[stands] else false))
+          or (one.what == .instruction and one.row == ret and stands != 0)
+          or (one.what == .instruction and one.base == rbp and not (based[stands] else false)) {
         made.fault = .ways
         return
       }
-      if one.frame != 0 { now = u32(Assembler.stands(one)) + 1 }
+      if one.frame != 0 { now = sat(standing(one.label, Assembler.stands(one)) + 1) }
       if not Notes.goes_on(one) { now = 0 }
     }
   }
@@ -578,12 +667,21 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
     // What is never run has the frame of what stands in front of it.
     let here = if (before[i] else 0) == 0 then stands else sat((before[i] else 0) - 1)
     if one.what != .bind and (here != stands or (ended != 0 and i >= ended)) {
-      n.supply.push(&made.changes, Unwinding.Change(at = own.at, from = own.at, stands = clamp(here), ends = false))
+      let item = Unwinding.Change(
+        at = own.at,
+        from = own.at,
+        stands = u8((here % ways_of_part) & 15),
+        part = u8((here / ways_of_part) & 7),
+      )
+      n.supply.push(&made.changes, item)
       stands = here
       ended = 0
     }
     // The start of a program for Linux calls without a frame, and nobody is there whose registers it would keep.
-    if length(k.operations) != 0 and stands == 0 and one.frame == 0 and writes_saved(one) {
+    if length(k.operations) != 0
+        and one.frame == 0
+        and (named_in(one) & Registers.preserved & ~(saved[stands] else 0) != 0
+            or (stands == 0 and writes_saved(one))) {
       made.fault = .ways
       return
     }
@@ -594,18 +692,20 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
         at = sat(own.at + own.size),
         from = own.at,
         stands = Assembler.stands(one),
+        part = u8(one.label & 7),
         ends = end != 0,
       )
       n.supply.push(&made.changes, item)
-      stands = Assembler.stands(one)
+      stands = standing(one.label, Assembler.stands(one))
     }
   }
-  made.steps = k.steps.used()
-  let wrong = k.goes_back()
+  let wrong = k.goes_back(before)
   if wrong != 0 {
     made.fault = .gone
     made.step = wrong - 1
+    return
   }
+  k.try_tables(&made, placed, before)
 }
 
 // Two bits for what register [r] has by [have]: bit 0 for an address in the frame that stands, and bit 16 for one in a
@@ -617,8 +717,17 @@ positional fn had(have: u32, r: u8) -> u32 { return if r < 16 then (have >> (r &
 // stops the program, and that is so seldom that no trial of the code would show it. Returns the note, and one more, or 0.
 // [InFrame] has the frame stand for each such operation, and for those whose address was read from memory, which nobody
 // sees here.
-positional fn goes_back(k: &Walk) -> u32 {
-  if not k.parted or not any(for one in k.in_frame { one }) { return 0 }
+//
+// A frame does not begin again once it is given back, and one part has all that is done with buffers. So only what is
+// called while the frame of that part stands can give back an address in one. What stands [before] each note is as in
+// [stand_all].
+positional fn goes_back(k: &Walk, before: [u32]) -> u32 {
+  if not k.parted { return 0 }
+  let holder = first(for i in 0..length(k.in_frame) where k.in_frame[i] and (k.ways.part[i] else 0) != 0 {
+    k.ways.part[i] else 0
+  }) else {
+    return 0
+  }
   let n = &k.w.notes
   let notes = n.body.used()
   let at_label: &[u32] = n.supply.zeros(n.labels)
@@ -663,7 +772,8 @@ positional fn goes_back(k: &Walk) -> u32 {
         let written = if one.row == call_near then 0xFC7 else Assembler.effects(one).written & 0xFFFF
         have = have & ~(written | (written << 16))
         // Whoever is called may have been given an address, and give it back in any register that it does not keep.
-        if one.row == call_near { have = have | written }
+        let stands = (before[i] else 0) - 1 else 0
+        if one.row == call_near and stands != 0 and stands / ways_of_part + 1 == holder { have = have | written }
         if one.count > 0 and one.a < 16 { have = have | (gives << (one.a & 15)) }
         if one.row == exchange and one.b < 16 { have = have | (gives << (one.b & 15)) }
         if Assembler.stands(one) < Assembler.stood(one) { have = (have & 0xFFFF0000) | ((have & 0xFFFF) << 16) }
@@ -674,105 +784,183 @@ positional fn goes_back(k: &Walk) -> u32 {
   return 0
 }
 
-// ---- the part with the frame
+// Has the tables that come of this read as the systems read them, from each instruction that some way leads to. What
+// stands [before] each note is what they have to tell.
+positional fn try_tables(k: &Walk, made: &Code, placed: [Assembler.Placed], before: [u32]) {
+  let n = &k.w.notes
+  let notes = n.body.used()
+  let trial = stack(Unwound.Trial)
+  trial.begin(&n.supply, made.steps, made.changes.used(), made.bytes)
+  if n.supply.short { return }
+  var back = false
+  for i: u32 in 0..length(notes) {
+    let own = placed[i] else { break }
+    let one = notes[i]
+    let now = before[i] else 0
+    let stands = now - 1 else 0
+    let is_right = own.size == 0 or now == 0 or trial.holds(own.at, stands / ways_of_part, stands % ways_of_part, back)
+    if not is_right {
+      made.fault = .tables
+      made.step = i
+      return
+    }
+    if own.size != 0 { back = Assembler.stands(one) < Assembler.stood(one) }
+  }
+}
+
+// ---- the parts with a frame
 
 positional fn is_saved(registers: u64) -> bool { return registers & Registers.preserved != 0 }
 
-// Whether the frame has something of the value [v], or the register in which it lives. The slots of the caller are there
+// What the frame has of the value [v]: its slot, or the register in which it lives. The slots of the caller are there
 // without it.
-positional fn lies_in_frame(k: &Walk, v: i32) -> bool {
-  let home = k.w.choice.homes[v] else { return true }
-  if home.in_register { return is_saved(1u64 << (home.number & 63)) }
-  return home.number < Machine.callers or home.number >= Machine.calls
+positional fn need_of_home(choice: &Registers.Choice, v: i64) -> u64 {
+  let home = choice.homes[v] else { return Frames.memory }
+  if home.in_register { return (1u64 << (home.number & 63)) & Registers.preserved }
+  return if home.number < Machine.callers or home.number >= Machine.calls then Frames.memory else 0
 }
 
-// Whether operation [i] needs the frame: it calls, or takes something in the frame or in a register that the function
-// saves.
-positional fn needs_frame(k: &Walk, i: u32) -> bool {
+// What operation [i] needs of a frame: it calls, or takes something there or in a register that the function saves.
+positional fn needs_of(k: &Walk, i: u32) -> u64 {
   let o = k.operation(i)
   let f = &k.w.f
-  if o.code == .call or (k.in_frame[i] else false) { return true }
-  if is_nothing(&k, i) { return false }
-  let step = k.w.steps[i] else { return true }
-  let given = k.w.choice.given[i] else { return true }
-  if is_saved(step.reading | step.writing) or given.is_tight { return true }
-  let reloads = k.w.choice.reloads.used()
+  let choice = &k.w.choice
+  var made: u64 = if (k.in_frame[i] else true) then Frames.memory | Frames.buffer else 0
+  if o.code == .call {
+    made = made | Frames.calls
+    let own = call_of(&f, o)
+    let is_stacked = any(for p in places_of(&f, own.arguments) { not p.in_register })
+        or any(for p in places_of(&f, own.results) { not p.in_register })
+    if is_stacked { made = made | Frames.memory }
+  } else if is_nothing(&k, i) {
+    return made
+  }
+  let step = k.w.steps[i] else { return greatest(u64) }
+  let given = choice.given[i] else { return greatest(u64) }
+  var registers = step.reading | step.writing
+  // Without those that the function saves, or room, its copies cannot be made.
+  if given.is_tight {
+    registers = registers | given.free
+    if choice.parked != Machine.nothing { made = made | Frames.memory }
+  }
+  let reloads = choice.reloads.used()
   for t in 0..given.count {
-    let own = reloads[u64(given.reloads) + t] else { return true }
-    if is_saved(1u64 << (own.register & 63)) { return true }
+    let own = reloads[u64(given.reloads) + t] else { return greatest(u64) }
+    registers = registers | (1u64 << (own.register & 63))
   }
-  let temps = k.w.choice.temps.used()
+  let temps = choice.temps.used()
   for t in 0..u32(step.temps) + step.vector_temps {
-    let own = temps[u64(given.temps) + t] else { return true }
-    if own < 64 and is_saved(1u64 << (own & 63)) { return true }
+    let own = temps[u64(given.temps) + t] else { return greatest(u64) }
+    if own < 64 { registers = registers | (1u64 << (own & 63)) }
   }
-  return any(for d in Operations.defined(o, &f) { k.lies_in_frame(d.value) })
-      or any(for u in Operations.used(o, &f) { u.value >= 0 and k.lies_in_frame(u.value) })
+  for d in Operations.defined(o, &f) { made = made | need_of_home(&choice, d.value) }
+  for u in Operations.used(o, &f) { if u.value >= 0 { made = made | need_of_home(&choice, u.value) } }
+  return made | (registers & Registers.preserved)
 }
 
-// Finds out whether the function has a frame, and which part of it has that.
-positional fn part(k: &Walk) {
+// Finds out whether the function has a frame, and which parts of it have one of their own. Something kept in the frame
+// takes [all] bytes with the registers.
+positional fn part(k: &Walk, all: i64) {
   let count = u32(length(k.operations)) else { return }
   let w = &k.ways
   let supply = &k.w.notes.supply
-  if not w.open(count, &supply) { return }
-  let touches = k.w.frame >= stride
   k.in_frame = supply.zeros(count)
+  if not w.open(count, &supply) { return }
   let _ = InFrame.mark(k.operations, k.w.f.operands, k.w.f.shapes, k.in_frame, &supply)
-  var after = false            // Whether the last operation ends a block.
-  k.framed = false
   for i in 0..count {
     let o = k.operation(i)
-    let ends = o.code == .jump or o.code == .leave or o.code == .fault
-    let is_label = o.code == .label
     let to = k.goes[i] else Frames.nowhere
-    let needs = (k.reached[i] else false) and k.needs_frame(i)
     w.all[i] = Frames.Operation(
+      needs = if (k.reached[i] else false) then k.needs_of(i) else 0,
       goes = if is_jump(o.code) then k.last_label(to) else Frames.nowhere,
-      falls = not ends,
-      needs = needs,
-      begins = not touches or after or is_label,
-      is_label = is_label,
+      share = if o.code == .jump_unless then o.share else Frames.unknown,
+      falls = o.code != .jump and o.code != .leave and o.code != .fault,
+      is_label = o.code == .label,
       returns = o.code == .leave,
+      is_seldom = o.code == .label and o.traits & .seldom != .none,
     ) else {
       return
     }
-    after = ends or is_jump(o.code) or is_label
-    if needs { k.framed = true }
   }
-  if not k.framed { return }
   w.reached[0] = true else { return }
-  w.spread(w.reached, Frames.nowhere)
+  w.spread(w.reached)
+  let needs = w.needs_of(0)
+  if needs == 0 { return }
   // Far touches take registers that hold something in the middle of a function.
-  k.parted = k.w.frame / stride <= most_touches and w.find(&supply)
-  if not k.parted { return }
-  // Jumps into the part go to a label in front of its frame, and those out of it to one where that is given back.
+  k.parted = all / stride <= most_touches and w.find(all >= stride, &supply)
+  if k.parted and w.parts > 1 {
+    // Nothing lives in the frame from one part to the next.
+    k.hold()
+    k.parted = w.find(all >= stride, &supply)
+  }
+  if not k.parted {
+    k.owns[1] = frame_for(needs, all)
+    k.list_steps(1)
+    return
+  }
+  for part in 1..=w.parts {
+    k.owns[part] = frame_for(w.needs_of(part), all)
+    k.list_steps(part)
+  }
+  k.lead()
+}
+
+// Says of each operation that begins a block whether something lies in the frame or in a saved register there.
+positional fn hold(k: &Walk) {
+  let w = &k.w
+  let supply = &w.notes.supply
+  let f = stack(Machine.Function)
+  f = Machine.Function(steps = w.steps, operands = w.asked, shapes = w.f.shapes, labels = w.f.labels)
+  let flow = stack(Lives.Flow)
+  if not flow.flow(&f, &supply) { return }
+  let own: &[u64] = supply.zeros(flow.words)
+  if supply.short { return }
+  for v: u32 in 0..length(w.f.shapes) { if need_of_home(&w.choice, v) != 0 { BitSets.add(to = own, number = v) } }
+  for b in 0..flow.count {
+    let set = flow.before[b * flow.words..] else { return }
+    let is_held = any(for word in 0..min(length(own), length(set)) { own[word] & set[word] != 0 })
+    if let one = &k.ways.all[flow.start(b)] { one.is_held = is_held }
+  }
+}
+
+// Has the jumps into a part go to a label in front of its frame, and those out of it to one where that is given back.
+positional fn lead(k: &Walk) {
+  let w = &k.ways
   let labels = k.w.f.labels
-  k.w.notes.labels = sat(u32(2 * u64(labels) + 1))
-  k.entry = Frames.nowhere
-  k.backs = supply.zeros(labels)
+  let all = (u64(labels) + 1) * (w.parts + 2)
+  k.w.notes.labels = u32(all) else { return }
+  k.backs = k.w.notes.supply.zeros(u64(labels) * (w.parts + 1))
   let goes = k.goes
-  for i in 0..count {
+  for i: u32 in 0..length(k.operations) {
     let there = w.at(i).goes
     if not (w.reached[i] else false) or there == Frames.nowhere { continue }
     let label = u32(k.operation(there).number) else { continue }
     k.targets[label] = true else { return }
     goes[i] = label else { return }
-    let is_inside = w.is_inside(i)
-    if not is_inside and there == w.first {
-      k.entry = k.w.notes.labels - 1 else 0
-      goes[i] = k.entry else { return }
+    let from = w.stands_at(i)
+    let begins = w.begins_at(there)
+    // A loop that begins its part goes back behind the frame.
+    if (if begins == 0 then w.stands_at(there) == from else w.part_at(i) == begins) { continue }
+    if begins != 0 {
+      k.is_met[min(begins, Frames.most_parts)] = true
+      goes[i] = k.entry_of(begins) else { return }
     }
-    if not is_inside or not (w.around[there] else false) { continue }
-    k.backs[label] = .wanted else { return }
-    goes[i] = sat(labels + label) else { return }
+    if from == 0 { continue }
+    k.backs[u64(from) * labels + label] = .wanted else { return }
+    goes[i] = k.back_of(from, label) else { return }
   }
 }
 
-// Whether operation [j], which stands behind [i], has another frame, or the frame is made in front of it.
+// The label in front of the frame of a part, and the one where that is given back on the way to another label.
+positional fn entry_of(k: &Walk, part: u32) -> u32 {
+  return sat(u32((u64(k.ways.parts) + 1) * k.w.f.labels + part))
+}
+positional fn back_of(k: &Walk, part: u32, label: u32) -> u32 { return sat(u32(u64(part) * k.w.f.labels + label)) }
+
+// Whether operation [j], which stands behind [i], has another frame, or one is made in front of it.
 positional fn changes(k: &Walk, i: u32, j: u32) -> bool {
   if not k.parted or not (k.ways.reached[j] else false) { return false }
-  return j == k.ways.first or k.ways.is_inside(j) != k.ways.is_inside(i)
+  return k.ways.begins_at(j) != 0 or k.ways.stands_at(j) != k.ways.stands_at(i)
 }
 
 // The last label that stands where the label [to] does, with nothing between that is written.
@@ -786,45 +974,61 @@ positional fn last_label(k: &Walk, to: u32) -> u32 {
   return last
 }
 
-// Makes or gives back the frame in front of operation [i], if it has another one than what comes before it.
+// Makes or gives back a frame in front of operation [i], if that has another one than what comes before it.
 positional fn change(k: &Walk, i: u32) {
   let w = &k.ways
   let n = &k.w.notes
   if not k.parted or not (w.reached[i] else false) { return }
   // A jump to what comes next anyway was left out, so the code says whether somebody runs into this.
   let comes = Notes.goes_on(n.last()[i64(n.body.count) - 1] else Assembler.Note())
-  if i == w.first {
-    if k.entry != Frames.nowhere { n.bind(k.entry, 0) }
-    k.enter()
-    if k.w.frame >= stride { k.w.stands = 0 }
-  } else if not w.is_inside(i) {
-    let runs = comes and not k.w.bare
-    let o = k.operation(i)
-    let label: u32 = if o.code == .label and (w.around[i] else false) then clamp(o.number) else Frames.nowhere
-    let back = k.backs[label] else .nobody
-    if runs or (back == .wanted and not comes) {
-      if back == .wanted {
-        n.bind(sat(k.w.f.labels + label), 0)
-        k.backs[label] = .written else { return }
-      }
-      k.give_back(false)
+  let stands = w.stands_at(i)
+  let begins = w.begins_at(i)
+  let o = k.operation(i)
+  let labels = k.w.f.labels
+  var label: u32? = none
+  if o.code == .label { label = clamp(o.number) }
+  // Whose frame is given back here: that of what runs into this, or of a jump that wants to where nothing does.
+  var back: u32 = 0
+  if comes {
+    if k.now != 0 and (begins != 0 or stands != k.now) { back = k.now }
+  } else if let own = label {
+    for part in 1..=w.parts {
+      if back == 0 and (k.backs[u64(part) * labels + own] else .nobody) == .wanted { back = part }
     }
   }
-  k.w.bare = not w.is_inside(i)
+  if back != 0 {
+    if let own = label {
+      let at = u64(back) * labels + own
+      if (k.backs[at] else .nobody) == .wanted {
+        n.bind(k.back_of(back, own), 0)
+        k.backs[at] = .written else { return }
+      }
+    }
+    k.give_back(back, false)
+  }
+  if begins != 0 {
+    if k.is_met[min(begins, Frames.most_parts)] { n.bind(k.entry_of(begins), 0) }
+    k.enter(begins)
+    if k.owns[min(begins, Frames.most_parts)].room >= stride { k.w.stands = 0 }
+  }
+  k.stand(stands)
 }
 
 // Writes for each label that is still wanted where a jump gives the frame back on its way there.
 positional fn write_backs(k: &Walk) {
   let n = &k.w.notes
-  let backs = k.backs
-  for label: u32 in 0..length(backs) {
-    if backs[label] != .wanted { continue }
-    let there = k.operation(k.at[label] else 0)
-    n.aside = there.traits & .seldom != .none
-    n.bind(sat(k.w.f.labels + label), 0)
-    k.give_back(false)
-    n.jump(label)
-    n.aside = false
+  let labels = k.w.f.labels
+  for part in 1..=k.ways.parts {
+    for label: u32 in 0..labels {
+      if (k.backs[u64(part) * labels + label] else .nobody) != .wanted { continue }
+      let place = k.at[label] else 0
+      let begins = k.ways.begins_at(place)
+      n.aside = k.operation(place).traits & .seldom != .none
+      n.bind(k.back_of(part, label), 0)
+      k.give_back(part, false)
+      n.jump(if begins != 0 then k.entry_of(begins) else label)
+      n.aside = false
+    }
   }
 }
 
@@ -833,12 +1037,15 @@ positional fn write_backs(k: &Walk) {
 positional fn spare(k: &Walk) -> Moves.Spare {
   let w = &k.w
   let given = w.choice.given[w.number] else Registers.Given(temps = 0, reloads = 0, count = 0, free = 0)
-  let parked = w.choice.parked != Machine.nothing
+  let own = k.owns[min(k.now, Frames.most_parts)]
+  let kept = Registers.preserved & ~own.saved
+  let parked = w.choice.parked != Machine.nothing and own.holds
   let last = i64(w.choice.parked) + Registers.park_slots(w.notes.broad) - 1
-  // Around the part with the frame nothing saves a register, nor is there room.
+  // Where no frame stands nothing saves a register, nor is there room.
   return Moves.Spare(
-    free = if w.bare then given.free & ~Registers.preserved else given.free,
-    parked = parked and not w.bare,
+    free = given.free & ~kept,
+    kept = kept,
+    parked = parked,
     disp = if parked then sat(i32(-8 * (i64(w.saved) + 1 + last))) else 0,
   )
 }
@@ -1025,7 +1232,6 @@ positional fn lay_out(k: &Walk) -> i64 {
   let calls = any(for o in w.f.operations { o.code == .call })
   let taken: i64 = sat(below + 8 * i64(w.f.outgoing))
   let all = if calls then aligned(taken) else taken
-  w.based = calls or taken > 8 * i64(w.saved)
   w.frame = sat(i32(clamp(all, 0, 1 << 60) - 8 * i64(w.saved)))
   return all
 }
@@ -1054,16 +1260,63 @@ positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
   return true
 }
 
+// Whether the operation reads or writes a value that [is_short].
+positional fn takes(f: &Operations.Function, o: Operations.Operation, is_short: [bool]) -> bool {
+  return any(for d in Operations.defined(o, &f) { is_short[d.value] else false })
+      or any(for u in Operations.used(o, &f) { is_short[u.value] else false })
+}
+
+// Gives the values for which the choice of registers found none that is free for all another name where registers are
+// short, if they lie in the frame or in a saved register on a way that does not need one. Returns whether it did.
+positional fn split_again(k: &Walk, made: &Made, from: &Memory.Source) -> bool {
+  let f = &made.function
+  let choice = &made.choice
+  if choice.saved == 0 and choice.spilled == 0 { return false }
+  let is_short = room([bool; length(f.shapes)], &from) else { return false }
+  for v in 0..length(is_short) { is_short[v] = need_of_home(&choice, v) != 0 }
+  // It may help only where such a value is read or written around the parts, or before the first jump if there are none.
+  let has_parts = any(for o in f.operations { o.traits & .around != .none })
+  var is_there = false
+  for o in f.operations {
+    if not has_parts and is_jump(o.code) { break }
+    if has_parts and o.traits & .around == .none { continue }
+    if takes(&f, o, is_short) { is_there = true }
+  }
+  if not is_there { return false }
+  let r = stack(Revisions.Revision)
+  var done = false
+  let fits = r.supply.run(from = &from, work = () {
+    r.open(&f)
+    done = Splits.again(&r, is_short)
+  })
+  if not fits or not done { return false }
+  f.operations = r.operations.used()
+  f.operands = r.operands.used()
+  f.shapes = r.shapes
+  f.labels = r.labels
+  return true
+}
+
 /// Makes the code of `made.function` in room from `from`, and leaves there the operations that it was made of.
 export positional fn emit(made: &Made, from: &Memory.Source) {
   made.code.fault = .room
   let f = &made.function
   if not improve(&f, &from) { return }
-  let k = stack(Walk)
-  if not k.w.notes.supply.run(from = &from, work = () { k.emit_all(&made, &from) }) { made.code.fault = .room }
+  // The second time is for values that found no register, and the last one.
+  for is_last in stack([false, true]) {
+    let k = stack(Walk)
+    var is_done = false
+    let fits = k.w.notes.supply.run(from = &from, work = () { is_done = k.emit_all(&made, is_last, &from) })
+    if not fits {
+      made.code.fault = .room
+      return
+    }
+    if is_done { return }
+  }
 }
 
-positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
+// Returns whether there is no reason to do it once more.
+positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Source) -> bool {
   let f = &made.function
   let count = length(f.operations)
   let w = &k.w
@@ -1072,11 +1325,11 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   w.notes.vexed = w.notes.broad or any(for s in f.shapes { s.slots == 4 })
   w.notes.labels = f.labels
   let operands = f.operands
-  let asked = room([Machine.Operand; length(operands)], &from) else { return }
-  w.steps = room([Machine.Step; count], &from) else { return }
+  let asked = room([Machine.Operand; length(operands)], &from) else { return true }
+  w.steps = room([Machine.Step; count], &from) else { return true }
   w.asked = &asked
-  w.own = room([u8; count], &from) else { return }
-  w.buffers = room([i64; length(f.buffers)], &from) else { return }
+  w.own = room([u8; count], &from) else { return true }
+  w.buffers = room([i64; length(f.buffers)], &from) else { return true }
   for i in 0..length(operands) {
     let value = operands[i].value
     asked[i] = Machine.Operand(if value >= 0 then u32(value) else Machine.nothing)
@@ -1093,34 +1346,38 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   w.choice = made.choice
   if made.choice.fault != .none {
     made.code.fault = .places
-    return
+    return true
   }
+  if not is_last and k.split_again(&made, &from) { return false }
   let order = made.choice.order
-  let steps = room([Machine.Step; if length(order) > 0 then length(order) else count], &from) else { return }
-  if not reorder(&w, order, &steps, &from) { return }
+  let steps = room([Machine.Step; if length(order) > 0 then length(order) else count], &from) else { return true }
+  if not reorder(&w, order, &steps, &from) { return true }
   w.steps = &steps
   k.operations = w.f.operations
   let all = lay_out(&k)
   if all > 0x7FFFFFEF {
     made.code.frame = u64(all)
     made.code.fault = .frame
-    return
+    return true
   }
-  k.goes = room([u32; count], &from) else { return }
-  k.reached = room([bool; count], &from) else { return }
-  k.targets = room([bool; f.labels], &from) else { return }
-  k.placed = room([bool; f.labels], &from) else { return }
-  k.at = room([u32; f.labels], &from) else { return }
-  let waiting = room([u32; f.labels], &from) else { return }
+  k.goes = room([u32; count], &from) else { return true }
+  k.reached = room([bool; count], &from) else { return true }
+  k.targets = room([bool; f.labels], &from) else { return true }
+  k.placed = room([bool; f.labels], &from) else { return true }
+  k.at = room([u32; f.labels], &from) else { return true }
+  let waiting = room([u32; f.labels], &from) else { return true }
   var widest: u32 = 1
   for o in k.operations { widest = max(widest, sat(max(o.defines, o.uses) + 1)) }
-  k.moves = room([Moves.Move; widest], &from) else { return }
+  k.moves = room([Moves.Move; widest], &from) else { return true }
   k.follow(&waiting)
-  k.part()
-  made.code.frame = if not k.framed then 8 else if w.based then u64(max(all, 0)) + 16 else 8 + 8 * u64(max(w.saved, 0))
-  w.bare = not k.framed or k.parted
-  if k.framed { k.list_steps() }
-  if not w.bare { k.enter() }
+  k.part(all)
+  made.code.frame = k.depth()
+  if not k.parted and k.steps.count != 0 {
+    k.enter(1)
+    k.stand(1)
+  } else {
+    k.stand(0)
+  }
   k.prologue = w.notes.here()
   let words = Reused.Words(low = sat(i32(-8 * (i64(w.saved) + w.choice.slots))), high = -8 * i32(w.saved & 31))
   Reused.open(&w.known, &w.notes, k.prologue, words, f.labels)
@@ -1153,6 +1410,7 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
     let _ = Jumps.run(&n, k.prologue)
   }
   finish(&k, &made.code, &from)
+  return true
 }
 
 // Makes the bytes of the notes, twice where [Jumps.copy_ends] finds a jump that is no shorter than its end.

@@ -17,6 +17,8 @@ export struct Run {
   side: ptr                      /// The job that talks to the stand-ins about the trial itself.
   good: u32 = 0
   bad: u32 = 0
+  left: u32 = 0                  /// How many groups were left out, for want of something on this machine.
+  has_key: bool = false          /// Whether there is a key with a certificate, which `openssl` made.
   ahead: i64 = 0                 /// How far the clocks of all are ahead.
   is_small: bool = false         /// Whether large things are smaller, as in a page.
   spoken: Lists.List([u8])       /// What must stand in no message.
@@ -86,6 +88,12 @@ export positional fn hold(r: &Run, what: [u8], is_good: bool, why: [u8]) {
   if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
   let is_told = is_good or why == ""
   say(&r, [if is_good then "ok   " else "FAIL ", what, if is_told then "" else ": ", if is_told then "" else why])
+}
+
+/// Says that [what] is left out, and [why].
+export positional fn leave_out(r: &Run, what: [u8], why: [u8]) {
+  r.left = sat(r.left + 1)
+  say(&r, ["left out  ", what, ", since ", why])
 }
 
 /// Notes whether the last call of [j] worked, with its reason if not.
