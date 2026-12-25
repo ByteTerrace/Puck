@@ -54,7 +54,7 @@ Which of two neighbours to take:
   one, and what is found by its number is an array.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
-  reached from some of them, and the shortest way from one to another.
+  reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies and joined texts.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.
