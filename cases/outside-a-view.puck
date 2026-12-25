@@ -1,0 +1,41 @@
+/// Blocks in raw code that reach outside of the view that they got. The interpreter ends such a run by itself, and
+/// machine code with a fault: the view lies at the end of pages that nothing lies behind, and then at the beginning of
+/// pages that nothing lies in front of.
+raw module OutsideAView
+
+// Only machine code has addresses that high.
+fn is_machine(v: ptr) -> bool { return u64(v) >= 1 << 20 }
+
+// Reads eight bytes at a time, and leaves those behind the last one out. So the sum is right.
+fn sum_of(v: [u8]) -> u64 {
+  var all: u64 = 0
+  var at: u64 = 0
+  while at < length(v) bound 64 {
+    let left = length(v) - at
+    var word = load(u64, address(v) + at)
+    if left < 8 { word = word & ((1u64 << (8 * (left & 7))) - 1) }
+    for k in 0..8u32 { all = wrap(all + ((word >> (8 * k)) & 255)) }
+    at = sat(at + 8)
+  }
+  return all
+}
+
+property(v: [u8]) {
+  // says X004 "it reached outside of a view, 1 byte behind the end of `v`"
+  sum_of(v = v) == sum(for it in v { u64(it) })
+}
+
+property(v: [u32]) {
+  // says X004 "it reached outside of a view, 4 bytes in front of the beginning of `v`"
+  length(v) == 0 or load(u32, address(v) - 4) != 1
+}
+
+property(v: [u8]) {
+  // says X004 "reached outside of a view here, at address 0x", "1 byte behind the end of `v`"
+  not is_machine(v = address(v)) or load(u8, address(v) + length(v)) != 1
+}
+
+property(before: u32, v: [u16; 3]) {
+  // says X004 "reached outside of a view here, at address 0x", "2 bytes in front of the beginning of `v`"
+  before == 7 or not is_machine(v = address(v)) or load(u16, address(v) - 2) != 1
+}
