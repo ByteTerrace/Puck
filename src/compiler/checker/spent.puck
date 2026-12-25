@@ -357,6 +357,44 @@ positional fn first_of(c: &Checking.Checking, one: Thing, at: u32) -> u32 {
   return loosely(sat(first_like(&c, one, at) + outer_of(&c, one, at, rows)), rows)
 }
 
+// How many places the distance [at] in [one] may be: one, or where it has a mark, as many as the rows on the way to it
+// have elements that are not known. It is 0 if nobody knows how many those are, or if it lies at no view.
+positional fn count_like(c: &Checking.Checking, one: Thing, at: u32) -> u32 {
+  if not is_loose(at) { return if at == anywhere then 0 else 1 }
+  var known = known_rows(at)
+  var far = at & (loose - 1)
+  if one.stride != 0 {
+    // Of the elements that a view shows nobody knows the count.
+    if known == 0 { return 0 }
+    known = known - 1
+    far = far % one.stride
+  }
+  var type = one.type
+  var all: u32 = 1
+  var is_some = false
+  for _ in 0..Checking.most_nested {
+    if type == 0 { break }
+    let is = c.row(type).is
+    if is.form == .array {
+      let stride = max(Records.stride(&c, is.of), 1)
+      if known == 0 {
+        all = sat(all * (c.row(type).bytes / stride))
+        is_some = true
+      } else {
+        known = known - 1
+      }
+      far = far % stride
+      type = is.of
+      continue
+    }
+    if is.form == .view or is.form == .reference { return if is_some and far == 0 then all else 0 }
+    let there = inside(&c, type, far)
+    type = there.type
+    far = sat(far - there.at)
+  }
+  return 0
+}
+
 // How many rows the row lies in whose elements have [by] bytes each and which the distance [from] in [one] lies in:
 // the outermost such row on the way there, and 0 if none is known.
 positional fn rows_over(c: &Checking.Checking, one: Thing, from: u32, by: u32) -> u32 {
@@ -1706,22 +1744,45 @@ positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen
   let first = if is_alone then cell_at(&w.now, of, at) else 0
   let has_any = twins != 0 or has_some(&w.now, of)
   let count = if not has_any or first == nowhere then 0 else if is_alone then 1 else w.now.cells.count
+  // At how many of the places that this may be the function has put another view for sure, at how many of them nothing
+  // in their row became over since, and whether no other place is known that this may be.
+  var news: u32 = 0
+  var clears: u32 = 0
+  var is_each = true
+  // The row that ended what the function found in a row that this may be an element of, and what came there since.
+  var late_found: u32 = 0
+  var late_since: u32 = 0
   for x in 0..count {
     let one = &w.now.cells.used()[u64(first) + x] else { break }
     let is_twin = one.of != of
     if (is_twin and not w.sets.has(twins, one.of)) or not meets(&c, own, one.at, at) { continue }
     is_there = true
-    // What was over in a row does not lie at an element where the function put another view after that.
-    let is_before = one.over != 0 and not is_twin and one.at != at and is_past(&w, of, at, one.is_old_over)
-    seen = either_of(&c, &w, seen, Seen(set = one.set, at = one.far, over = if is_before then 0 else one.over))
+    // What was over in a row need not lie at this element of it, which is asked once all places are seen.
+    let in_row = one.over != 0 and not is_twin and is_row(one.at)
+    if in_row and one.is_old_over { late_found = max(late_found, one.over) }
+    if in_row and not one.is_old_over { late_since = max(late_since, one.over) }
+    seen = either_of(&c, &w, seen, Seen(set = one.set, at = one.far, over = if in_row then 0 else one.over))
     if one.is_later { seen = either_of(&c, &w, seen, Seen(set = bit(lying(&c, &w, .later, one.of, one.at)))) }
     if is_twin { continue }
+    if not is_row(one.at) {
+      if one.is_new and one.when == 0 { sat(news += 1) } else { is_each = false }
+      if one.is_new and one.when == 0 and one.is_clear { sat(clears += 1) }
+    }
     if own.is_empty {
       if one.is_filled { is_new = false }
     } else if one.at == at and not is_loose(at) and not is_old_view(&w, one) {
       is_new = true
     }
   }
+  // What was over in a row does not lie at an element where the function put another view after that: where this may be
+  // several, at each of them. That is so if what is over is only what the function found in the row, or if nothing
+  // there became over since.
+  let all = if is_each and news != 0 then count_like(&c, own, at) else 0
+  let is_anew = all != 0 and news == all
+  if late_found != 0 and not is_anew { seen.over = max(seen.over, late_found) }
+  if late_since != 0 and not (is_anew and clears == all) { seen.over = max(seen.over, late_since) }
+  // Then nothing is left there of what the row held at the start.
+  if is_anew and is_loose(at) and not own.is_empty { is_new = true }
   // In memory that is new nothing lies but what was put there.
   let is_made = own.sort == .taken or own.sort == .later or (own.sort == .behind and w.thing(own.of).sort == .own)
   let is_known = seen.set != 0 and is_made

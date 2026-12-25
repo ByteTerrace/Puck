@@ -325,3 +325,29 @@ example {
   of_another(&d) == 9
   titled_before(&d) == 'a'
 }
+
+struct Tray { a: Arenas.Arena row: [[u8]; 3] }
+
+positional fn set_down(t: &Tray, at: u32 in 0..3) { t.row[at] = room([u8; 4], &t.a.source) else { return } }
+
+// Each element of the row is written again after its memory ended, by numbers that are known: a loop over the row then
+// finds nothing of what the row held.
+export positional fn each_again(t: &Tray, text: [u8]) -> u64 {
+  set_down(&t, 1)
+  t.a.reset(0)
+  t.row[0] = text
+  t.row[1] = text
+  t.row[2] = text
+  var all: u64 = 0
+  for one in t.row {
+    let x = one[0] else 0
+    all += x
+  }
+  return all
+}
+
+example {
+  let t = stack(Tray)
+  t.a.over(stack([u8; 64]))
+  each_again(&t, "abc") == 291
+}
