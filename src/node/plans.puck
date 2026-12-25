@@ -12,6 +12,7 @@ import Readers
 import Refusals
 import Sha256
 import Views
+import TickEnvs
 
 /// Execution plan target kind.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
@@ -147,8 +148,6 @@ export const runs_at: u64 = 44
 /// Declared memory pool entry in a node plan: sorted index and capacity in bytes.
 export struct Pool { number: u32 bytes: u64 }
 
-// Environment header passed to compiled tick/begin functions; the input pointer array follows immediately.
-struct Env { tick: u64 world: ptr draws: [u8; 12] zero: u32 inputs: u32 rest: u32 }
 foreign puck {
   fn beat(self: ptr, env: ptr)
   fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
@@ -962,7 +961,7 @@ export fn surroundings(p: &Plan) -> u64 {
   let blocks = p.blocks
   var total: u64 = 0
   for i in 1..length(blocks) {
-    total = total + size(Env) + u64(blocks[i].input_count) * 8
+    total = total + TickEnvs.input_at(nth = blocks[i].input_count)
   }
   return total
 }
@@ -975,17 +974,17 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   for i in 0..length(steps) {
     let block = &p.blocks[steps[i].block] else { return }
     steps[i].self = base + block.offset
+    at += TickEnvs.input_at(nth = block.input_count)
     steps[i].env = at
-    Env(at).tick = 0
-    Env(at).world = world
-    Origins.draws(out = &Env(at).draws, world = view_from_pointer([u8], world, 32), instance = p.text(block.root))
-    Env(at).zero = 0
-    Env(at).inputs = block.input_count
-    Env(at).rest = 0
-    at += size(Env)
+    let head = &TickEnvs.TickEnv(at)
+    head.tick = 0
+    head.world = world
+    Origins.draws(out = &head.draws, world = view_from_pointer([u8], world, 32), instance = p.text(block.root))
+    head.zero = 0
+    head.inputs = block.input_count
+    head.rest = 0
     for k in 0..block.input_count {
-      store(ptr, at, base + p.word(list = block.inputs, i = k))
-      at += 8
+      store(ptr, at + TickEnvs.input_at(nth = k), base + p.word(list = block.inputs, i = k))
     }
   }
 }
@@ -1005,7 +1004,7 @@ export fn start(p: &Plan, t: u64) {
   for i in 0..length(steps) {
     if steps[i].start == null or (t != 1 and steps[i].fresh == 0) { continue }
     steps[i].fresh = 0
-    Env(steps[i].env).tick = t
+    TickEnvs.TickEnv(steps[i].env).tick = t
     beat(at = steps[i].start, self = steps[i].self, env = steps[i].env)
   }
 }
@@ -1038,7 +1037,7 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
 export fn advance(p: &Plan, t: u64) {
   let steps = p.steps
   for i in 0..length(steps) {
-    Env(steps[i].env).tick = t
+    TickEnvs.TickEnv(steps[i].env).tick = t
     if steps[i].call != null { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
   }
 }

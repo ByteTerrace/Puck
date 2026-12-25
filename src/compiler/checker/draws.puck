@@ -31,13 +31,10 @@ import Repeats
 import Sha256
 import Spans
 import TellScripts
+import TickEnvs
 import TellTypes
 
 const nowhere: u32 = Pir.nowhere
-
-// Where the world has the number of the tick and the three words of the instance.
-const tick: i64 = 0
-const instance: i64 = 16
 
 // How many indices of a source one run of the script of a struct has to itself.
 const drawn_by_one: u32 = 1 << 16
@@ -89,10 +86,10 @@ export positional fn begin(c: &Checking.Checking, node: u32, world: u32, number:
   let end = max(node, c.tree.node(node).next)
   if not any(for at in node..end { c.kind(at) == .Invoke and is_draw(c.built_in(at).does) }) { return }
   c.drawing = Checking.Drawing(
-    tick = read(&c, world, tick, .u64),
-    a = read(&c, world, instance, .u32),
-    b = read(&c, world, instance + 4, .u32),
-    c = read(&c, world, instance + 8, .u32),
+    tick = read(&c, world, TickEnvs.tick_at(), .u64),
+    a = read(&c, world, TickEnvs.draw_at(nth = 0), .u32),
+    b = read(&c, world, TickEnvs.draw_at(nth = 1), .u32),
+    c = read(&c, world, TickEnvs.draw_at(nth = 2), .u32),
   )
   c.counts.at = c.locals.count
   for at in node..end {

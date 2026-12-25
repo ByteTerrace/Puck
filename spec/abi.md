@@ -76,6 +76,9 @@ MigrateEnv, 8-aligned
 28        u32 0
 ```
 
+[TickEnvs](../src/std/contracts/tickenvs.puck) holds `TickEnv` for the node, which fills it, and
+for the compiler, whose code reads it.
+
 The stub’s [boot record](../src/std/contracts/boots.puck) stays read-only until `run` returns.
 [Boots](../src/std/contracts/boots.puck) requires nonempty families and nonzero starting
 and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5.

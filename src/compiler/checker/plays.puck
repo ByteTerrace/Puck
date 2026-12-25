@@ -28,13 +28,10 @@ import Spans
 import TellCalls
 import TellTypes
 import Types
+import TickEnvs
 import Views
 
 const nowhere: u32 = Pir.nowhere
-
-// Where a tick finds its number, the three words that stand for the instance, and how many inputs follow.
-const who: u32 = 16
-const inputs: u32 = 32
 
 // ---- The number of the tick
 
@@ -188,16 +185,16 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
     if node == nowhere { most = max(most, room(&c, one)) }
   }
   if not c.goes_on() { return nowhere }
-  let env = Expressions.frame(&c, .node, Feeds.before_inputs + 8 * i64(count), c.draft.code.no_values())
+  let env = Expressions.frame(&c, .node, i64(TickEnvs.input_at(nth = count)), c.draft.code.no_values())
   // Nobody writes an input, so that all zeros can share one place.
   let rest = if most > 0 then Expressions.frame(&c, .node, most, c.draft.code.no_values()) else Checking.Found()
-  put(&c, env, 0, c.value(nth, c.plain(.u64), c.draft.here()))
+  put(&c, env, TickEnvs.tick_at(), c.value(nth, c.plain(.u64), c.draft.here()))
   let own = instance(&c)
-  put(&c, env, who, c.number(.u32, own.a, c.draft.here()))
-  put(&c, env, who + 4, c.number(.u32, own.b, c.draft.here()))
-  put(&c, env, who + 8, c.number(.u32, own.c, c.draft.here()))
-  put(&c, env, inputs, c.number(.u32, count, c.draft.here()))
-  var next: u32 = Feeds.before_inputs
+  put(&c, env, TickEnvs.draw_at(nth = 0), c.number(.u32, own.a, c.draft.here()))
+  put(&c, env, TickEnvs.draw_at(nth = 1), c.number(.u32, own.b, c.draft.here()))
+  put(&c, env, TickEnvs.draw_at(nth = 2), c.number(.u32, own.c, c.draft.here()))
+  put(&c, env, TickEnvs.inputs_at(), c.number(.u32, count, c.draft.here()))
+  var next: u32 = 0
   for k in 0..length(places) {
     let one = c.inputs.get(k) else { break }
     if one.is_number { continue }
@@ -213,8 +210,8 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
       }
     }
     if not c.goes_on() { return nowhere }
-    put(&c, env, next, at)
-    wrap(next += 8)
+    put(&c, env, wrap(u32(TickEnvs.input_at(nth = next))), at)
+    wrap(next += 1)
   }
   return env.value
 }
