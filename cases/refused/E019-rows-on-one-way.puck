@@ -1,0 +1,32 @@
+/// One element of a row is written on one way and all of them on the other, or it is written after something was found
+/// in the row by a number that is not known: its memory ends all the same.
+module RowsOnOneWay
+import Arenas
+
+struct Desk { a: Arenas.Arena text: [u8] }
+struct Hall { first: Desk row: [Desk; 2] }
+positional fn fill(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
+positional fn fill_all(all: &[Desk]) { for k in 0..length(all) { fill(&all[k]) } }
+positional fn clear(d: &Desk) { d.text = "" }
+
+export positional fn on_one_way(c: bool) -> u8 {
+  let h = stack(Hall)
+  h.row[0].a.over(stack([u8; 64]))
+  h.row[1].a.over(stack([u8; 64]))
+  if c { fill_all(&h.row) } else { clear(&h.row[0]) }
+  h.row[0].a.reset(0)
+  // says E019 no edit
+  return h.row[0].text[0] else 0
+}
+export positional fn found_before(i: u32 in 0..2) -> u8 {
+  let h = stack(Hall)
+  h.row[0].a.over(stack([u8; 64]))
+  h.row[1].a.over(stack([u8; 64]))
+  let one = &h.row[i]
+  fill(&one)
+  h.first.text = one.text
+  h.row[1].text = h.first.text
+  h.row[1].a.reset(0)
+  // says E019 no edit
+  return h.first.text[0] else 0
+}
