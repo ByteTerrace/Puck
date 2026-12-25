@@ -222,6 +222,18 @@ export positional fn sides_in(
   return true
 }
 
+/// Whether the `when` of the line with `=>` in the function [row] of [m] says of the types alone that this version of
+/// the line is never used, such as `bits(T) <= 128` for `u256`.
+export positional fn is_left_out(room: &Supplies.Supply, m: &Pir.Module, row: u32) -> bool {
+  let lines = stack(Lines)
+  begin(&room, &m, &lines)
+  gather(&room, &m, row, &lines)
+  let line = lines.all.get(0) else { return false }
+  let body = stack(Pir.Body)
+  if not shown(&m, row, &body) { return false }
+  return any(for need in needs_of(&lines, line) { (is_no(&body, need) else false) })
+}
+
 /// Whether [name] is that of the code of an `identity`, as [Examples] gives it.
 export positional fn is_name(name: [u8]) -> bool { return Texts.find(text = name, part = "'identity") != none }
 

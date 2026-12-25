@@ -1001,6 +1001,13 @@ export fn thread_cycles() -> u64 {
 /// for a thread, as on Windows.
 export fn thread_moves() -> u64 { return 0 }
 
+/// Has the processor count an event for this thread, or gives null: Windows lets no program read such a counter by
+/// itself.
+export fn open_counter(kind: u32, event: u64) -> ptr { return null }
+
+/// The number that `rdpmc` reads the counter of [page] by, from 1, or 0 where nobody may read it.
+export fn counter_number(page: ptr) -> u32 { return 0 }
+
 // First two fields match the ABI quit cell; remaining fields track listener installation, exit, DefWindowProcW, and how
 // often the end was asked for.
 struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 otherwise: ptr times: u32 }

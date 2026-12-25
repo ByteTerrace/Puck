@@ -1,0 +1,69 @@
+# Drawn programs
+
+`drawn` makes programs by chance, each with the answer that it has to give, and
+tries a compiler with them. The [entry](drawnprograms.puck) is a program of its own.
+It starts `puckc` through the [stub](../stub/README.md).
+
+    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
+
+| Kind | What its programs do |
+|---|---|
+| `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
+| `blocks` | Hand large structs through functions of this and another module that leave the type open |
+| `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
+| `pressed` | Shift wide numbers often in loops, so that registers are short |
+| `widecmp` | Compare wide numbers with each other and with constants |
+
+## A model that shares a fault with the compiler
+
+The model that knows the right answer is written in Puck, so `puckc` compiles it.
+A fault of the compiler could make both wrong in the same way, and the program would
+pass. No reader can see that from the code. Three things stand against it:
+
+1. Build `drawn` with the seed of `vnext`, and try another head with it.
+2. No model does wide arithmetic. That of whole structs [moves cells](wholeprograms.puck),
+   and each cell holds the number of a drawn literal. That of [numbers](numberprograms.puck)
+   works on [32-bit words](widenumbers.puck) in plain steps.
+3. Answers of Python stay as examples of those steps.
+
+## Decisions
+
+All that chance settles is one [list of decisions](decisions.puck), and 0 is always the
+simplest choice. The same seed gives the same bytes on each system. `drawn` prints a
+digest of all programs, so that two machines can compare.
+
+`--shrink` [leaves decisions out](smaller.puck) or lowers them, and draws the program
+again. It keeps what fails with the same message. Two faults with one message can
+change places while it works, so try the small program on the compiler that you mean.
+
+A change to a kind gives other programs for the same seed. Keep a program that found
+a fault as a file in [cases](../../cases), not as a seed and a number.
+
+## Build it
+
+    bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/compiler/crews.puck src/compiler/kept_digests.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
+
+For Windows take `src/stub/win`, `--platform windows` and `out/drawn/drawn.exe`.
+To check it, give `check` the same paths and `src/compiler` and `src/puckc`.
+
+## Try the kinds themselves
+
+A kind that finds nothing may only be blind. Plant a mistake in a copy of the
+compiler, build that copy, and see that the kind finds it. If it does not, either
+the kind cannot reach the place and needs a wider draw, or no program can see the
+mistake. The first find of `blocks` came from such a wider draw: three structs that
+go around in a circle made machine code write over its return address. Thousands of
+programs from older generators in Python had not found it.
+
+These mistakes in [the blocks of structs](../compiler/blocks.puck) show what the kinds
+for structs reach:
+
+| Planted | Found |
+|---|---|
+| A part of a block is taken for another one, or the block is kept or shared too long | Yes |
+| `is_there` does not ask whether the other side of a branch still reads the block | Not yet: the compiler that it builds is wrong, so the draw has to be wider |
+| `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
+
+Two others are no trial, since the whole compiler comes out in the same bytes with
+them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a
+closed function.

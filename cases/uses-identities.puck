@@ -3,8 +3,11 @@
 module UsesIdentities
 import Bits
 import Flocks
+import Headings
 import Integers
 import Morton
+import Powers
+import Rotations
 import Vectors
 
 export fn turned(x: u64) -> u64 { return ~x }
@@ -21,7 +24,7 @@ fn read_twice(x: u64) -> u64 {
 }
 property(x: u64) { read_twice(x = x) == ~0u64 }
 
-// ---- Every line with `=>` of the standard library, used once.
+// ---- Every line with `=>` of the standard library, used once: `puckc proofs` of this file lists each with its call.
 
 fn thrice(x: u64) -> u64 { return Bits.reverse(x = Bits.reverse(x = Bits.reverse(x = x))) }
 property(x: u64) { thrice(x = x) == Bits.reverse(x = x) }
@@ -37,8 +40,31 @@ property(x: u64) {
   third_bits(x = x) == x & 0x1249249249249249
 }
 
+fn no_mask(x: u64) -> u64 { return x & Bits.low_mask(count = 0) }
+fn whole_mask(x: u64) -> u64 { return x & Bits.low_mask(count = bits(u64)) }
+fn no_length(x: u32) -> u32 { return x | Bits.bit_length(x = 0u64) }
+property(x: u64, y: u32) { no_mask(x = x) == 0 and whole_mask(x = x) == x and no_length(x = y) == y }
+
 fn lowest(x: u32) -> u32 { return Bits.lowest_bit(x = Bits.lowest_bit(x = x)) }
 property(x: u32) { lowest(x = x) == (if x == 0 then 0 else 1u32 << tzcnt(x)) }
+
+// That a number has one bit or none is known behind the `if` that asked.
+fn only_bit(x: u32) -> u32 {
+  if x & wrap(x - 1) != 0 { return 0 }
+  return Bits.lowest_bit(x = x)
+}
+fn only_power(x: u32) -> u32 {
+  if x & wrap(x - 1) != 0 { return 0 }
+  return Bits.ceil_power_of_two(x = x)
+}
+fn power_twice(x: u32) -> u32 { return Bits.ceil_power_of_two(x = Bits.ceil_power_of_two(x = x)) }
+property(x: u32, n: u32 in 0..32) {
+  let bit = 1u32 << n
+  only_bit(x = bit) == bit and only_bit(x = x) == (if popcount(x) < 2 then x else 0)
+  only_power(x = bit) == bit and only_power(x = x) == (if popcount(x) < 2 then x else 0)
+  let zeros = lzcnt(wrap(x - 1))
+  power_twice(x = x) == (if zeros == 0 then 0 else 1u32 << (32 - zeros))
+}
 
 fn cell2(cell: i32x2) -> i32x2 { return Morton.decode2(key = Morton.encode2(cell = cell)) }
 fn key2(key: u64) -> u64 { return Morton.encode2(cell = Morton.decode2(key = key)) }
@@ -48,6 +74,48 @@ fn cell3(cell: i32x3 in -1048576..1048576) -> i32x3 { return Morton.decode3(key 
 fn key3(key: u64 in 0..1 << 63) -> u64 { return Morton.encode3(cell = Morton.decode3(key = key)) }
 property(cell: i32x3 in -1048576..1048576, key: u64 in 0..1 << 63) {
   cell3(cell = cell) == cell and key3(key = key) == key
+}
+
+fn up_by_one(a: u64) -> u64 { return Integers.ceil_divide(a = a, b = 1) }
+fn up_of_none(b: u64 in 1..) -> u64 { return Integers.ceil_divide(a = 0, b = b) }
+property(a: u64, b: u64 in 1..) { up_by_one(a = a) == a and up_of_none(b = b) == 0 }
+
+fn floor_by_one(a: i64) -> i64 { return Integers.floor_divide(a = a, b = 1) }
+fn floor_of_none(b: i64 in 1..) -> i64 { return Integers.floor_divide(a = 0, b = b) }
+fn floor_by_power(a: i64, b: i64 in 1..) -> i64 {
+  if b & (b - 1) != 0 { return 0 }
+  return Integers.floor_divide(a = a, b = b)
+}
+fn floor_of_whole(a: i64 in 0.., b: i64 in 1..) -> i64 { return Integers.floor_divide(a = a, b = b) }
+property(a: i64, b: i64 in 1.., whole: i64 in 0.., n: u32 in 0..63) {
+  floor_by_one(a = a) == a and floor_of_none(b = b) == 0
+  floor_by_power(a = a, b = 1i64 << n) == a >> n
+  floor_by_power(a = a, b = b) == (if b & (b - 1) == 0 then a >> tzcnt(b) else 0)
+  floor_of_whole(a = whole, b = b) == whole / b
+}
+
+fn nearest_by_one(a: i64) -> i64 { return Integers.nearest_divide(a = a, b = 1) }
+// A power of two is known by its number too.
+fn nearest_by_power(a: i64) -> i64 { return Integers.nearest_divide(a = a, b = 16) }
+property(a: i64) {
+  let below = a >> 4
+  let past = a & 15
+  nearest_by_one(a = a) == a
+  nearest_by_power(a = a) == below + (if past > 8 or (past == 8 and below & 1 == 1) then 1 else 0)
+}
+
+fn rest_by_one(a: i64) -> i64 { return Integers.floor_modulo(a = a, b = 1) }
+fn rest_of_rest(a: i64, b: i64 in 1..) -> i64 {
+  return Integers.floor_modulo(a = Integers.floor_modulo(a = a, b = b), b = b)
+}
+fn rest_by_power(a: i64) -> i64 { return Integers.floor_modulo(a = a, b = 4096) }
+fn rest_of_whole(a: i64 in 0.., b: i64 in 1..) -> i64 { return Integers.floor_modulo(a = a, b = b) }
+property(a: i64, b: i64 in 1.., whole: i64 in 0..) {
+  let rest = a % b
+  rest_by_one(a = a) == 0
+  rest_of_rest(a = a, b = b) == (if rest < 0 then rest + b else rest)
+  rest_by_power(a = a) == a & 4095
+  rest_of_whole(a = whole, b = b) == whole % b
 }
 
 fn down(x: u64, to: u64 in 1..) -> u64 { return Integers.align_down(x = Integers.align_down(x = x, to = to), to = to) }
@@ -62,17 +130,47 @@ property(x: u64, to: u64 in 1..=9) {
 
 fn with_none(a: u64) -> u64 { return Integers.gcd(a = a, b = 0) }
 fn with_itself(a: u64) -> u64 { return Integers.gcd(a = a, b = a) }
-property(a: u64) { with_none(a = a) == a and with_itself(a = a) == a }
+fn none_with(a: u64) -> u64 { return Integers.gcd(a = 0, b = a) }
+property(a: u64) { with_none(a = a) == a and with_itself(a = a) == a and none_with(a = a) == a }
 
 fn times_inverse(n: u64) -> u64 {
   if n % 2 == 1 { return wrap(n * Integers.inverse_mod_power_of_two(n = n)) }
   return 0
 }
-property(n: u64) { times_inverse(n = n) == n % 2 }
+fn times_inverse_of_one(n: u64) -> u64 { return wrap(n * Integers.inverse_mod_power_of_two(n = 1u64)) }
+property(n: u64) { times_inverse(n = n) == n % 2 and times_inverse_of_one(n = n) == n }
+
+fn to_zeroth(x: unit64 in 0..=1) -> unit64 { return Powers.pow(x = x, p = 0) }
+fn to_first(x: unit64 in 0..=1) -> unit64 { return Powers.pow(x = x, p = 1) }
+fn one_to(p: fixed64 in 0..=64) -> unit64 { return Powers.pow(x = 1, p = p) }
+fn none_to(p: fixed64 in 0..=64) -> unit64 {
+  if p == 0 { return 1 }
+  return Powers.pow(x = 0, p = p)
+}
+property(x: unit64 in 0..=1, p: fixed64 in 0..=64) {
+  to_zeroth(x = x) == 1 and to_first(x = x) == x
+  one_to(p = p) == 1 and none_to(p = p) == (if p == 0 then 1 else 0)
+}
 
 fn first_end(a: fixed64x3, b: fixed64x3) -> fixed64x3 { return Vectors.mix(a = a, b = b, t = 0) }
 fn last_end(a: fixed64x3, b: fixed64x3) -> fixed64x3 { return Vectors.mix(a = a, b = b, t = 1) }
 property(a: fixed64x3, b: fixed64x3) { first_end(a = a, b = b) == a and last_end(a = a, b = b) == b }
+
+// These two lines are for lanes from -1 to 1. An `if` that asks each lane says so. The type of the caller's parameter
+// does not: a range there counts only for one whole number of at most 64 bits.
+fn heading_back(h: unit64x2) -> unit64x2 {
+  if h.x < -1 or h.x > 1 or h.y < -1 or h.y > 1 { return (0, 0) }
+  return Headings.inverse(h = Headings.inverse(h = h))
+}
+fn rotation_back(q: unit64x4) -> unit64x4 {
+  if q.x < -1 or q.x > 1 or q.y < -1 or q.y > 1 or q.z < -1 or q.z > 1 or q.w < -1 or q.w > 1 { return (0, 0, 0, 0) }
+  return Rotations.inverse(q = Rotations.inverse(q = q))
+}
+property(h: unit64x2, q: unit64x4, near: unit64x2 in -1..=1, unit: unit64x4 in -1..=1) {
+  heading_back(h = h) == (if all(abs(h) <= 1) then h else (0, 0))
+  rotation_back(q = q) == (if all(abs(q) <= 1) then q else (0, 0, 0, 0))
+  heading_back(h = near) == near and rotation_back(q = unit) == unit
+}
 
 fn short_only(v: fixed64x3) -> fixed64x3 {
   if sum(v * v) <= 1 { return Flocks.clamp_length(v = v) }

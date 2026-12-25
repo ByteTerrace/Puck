@@ -2,9 +2,10 @@
 /// goes into the operation that reads it, an `and` into the test of its result, and a load, a sum and a store become a
 /// change in memory (Davidson and Fraser, Code Selection through Object Code Optimization, TOPLAS 1984).
 ///
-/// Whatever goes into an operation has it as its only reader. A load, unless it is known to stay in a table, never
-/// moves past what may write its address: a store, a call or a change in memory. In code that other threads run beside,
-/// it does not move past another load either.
+/// Whatever goes into an operation has it as its only reader, but for a single bit or a mask of the lowest ones that
+/// goes into all of its readers. A load, unless it is known to stay in a table, never moves past what may write its
+/// address: a store, a call or a change in memory. In code that other threads run beside, it does not move past another
+/// load either.
 module Joins
 import Kinds
 import Machine
@@ -24,6 +25,7 @@ export positional fn run(r: &Revisions.Revision) -> bool {
   copies(&r)
   r.count_reads()
   drop_unread(&r)
+  for k: u32 in 0..r.operations.count { hand_out(&r, k) }
   // Backwards, so that a load has gone to its reader before those in front of it ask whether they may pass it.
   let n = r.operations.count
   for back in 0..n {
@@ -307,6 +309,8 @@ positional fn ask_itself(r: &Revisions.Revision, i: u32) {
       for k in 2..o.uses bound 8 { r.put(r.use(o, k)) }
       if o.code == .select { made.from = own.kind } else { made.kind = own.kind }
       made.op = if o.op == .unequal then own.op else own.op.opposite()
+      // How the comparison asks goes with it: one that tests bits, or one bit by its number, is no comparison of the two.
+      made.traits = made.traits | (own.traits & (.tests | .bit))
     } else {
       return
     }
@@ -704,21 +708,35 @@ positional fn ready(
     var most: u32 = 0
     for own in r.uses(o) { most = max(most, ready(&r, k, own, left - 1)) }
     let slow = o.code == .divide or o.code == .call or o.code == .atomic
-    return sat(most + (if slow then 12u32 else if o.code == .load then 4 else if o.op == .multiply then 3 else 1))
+    let own: u32 = if slow then 12
+        else if o.code == .load then 4
+        else if o.op == .multiply then 3
+        else if changes_bit(o) then 2
+        else 1
+    return sat(most + own)
   }
   return 0
+}
+
+// Whether `o` is `bts`, `btr` or `btc`.
+positional fn changes_bit(o: Operations.Operation) -> bool {
+  return o.code == .bits and (o.bit == .set or o.bit == .clear or o.bit == .flip)
 }
 
 // Whether `bts`, `btr` and `btc` give `x` with bit `n` changed as soon as a shift and `or` do. They take two cycles from
 // both, where `or` takes one from `x`: so `x` has to be there no later than `n`, and not come from the last turn of a
 // loop, which would then take longer.
 positional fn is_early(r: &Revisions.Revision, i: u32, x: Operations.Operand, n: Operations.Operand) -> bool {
-  if any(for o in r.operations.used() { o.code == .moves and r.defines_at(o, x.value) != none }) { return false }
-  return ready(&r, i, x, 4) <= ready(&r, i, n, 4)
+  return not is_copied(&r, x) and ready(&r, i, x, 4) <= ready(&r, i, n, 4)
 }
 
-// What operation `i` does to bits by one instruction.
-positional fn found_at(r: &Revisions.Revision, i: u32) -> Found? {
+// Whether a copy gives `x`, as at the head of a loop.
+positional fn is_copied(r: &Revisions.Revision, x: Operations.Operand) -> bool {
+  return any(for o in r.operations.used() { o.code == .moves and r.defines_at(o, x.value) != none })
+}
+
+// What operation `i` does to bits by one instruction. With `late` nobody has asked [is_early] yet.
+positional fn found_at(r: &Revisions.Revision, i: u32, late: bool) -> Found? {
   let o = r.at(i)
   if let found = lowest_of(&r, i) { return found }
   if not has_bits(o.kind) { return none }
@@ -734,7 +752,7 @@ positional fn found_at(r: &Revisions.Revision, i: u32) -> Found? {
     if o.op != .bits_and {
       let at = shifted(&r, i, other, o.kind, 1) else { continue }
       let n = r.use(r.at(at), 1)
-      if n.value < 0 or is_written(&r, at, i, n) or not is_early(&r, i, x, n) { continue }
+      if n.value < 0 or is_written(&r, at, i, n) or not (late or is_early(&r, i, x, n)) { continue }
       return Found(bit = if o.op == .bits_or then .set else .flip, of = x, by = n, first = at)
     }
     let at = giver(&r, i, other) else { continue }
@@ -752,7 +770,7 @@ positional fn found_at(r: &Revisions.Revision, i: u32) -> Found? {
     if own.code != .unary or own.op != .complement { continue }
     if let by = shifted(&r, at, r.use(own, 0), o.kind, 1) {
       let n = r.use(r.at(by), 1)
-      if n.value >= 0 and not is_written(&r, by, i, n) and is_early(&r, i, x, n) {
+      if n.value >= 0 and not is_written(&r, by, i, n) and (late or is_early(&r, i, x, n)) {
         return Found(bit = .clear, of = x, by = n, first = by, second = at)
       }
     }
@@ -784,10 +802,176 @@ positional fn field_of(r: &Revisions.Revision, i: u32, x: Operations.Operand, ma
 positional fn single_bits(r: &Revisions.Revision, i: u32) {
   let o = r.at(i)
   if o.defines != 1 or o.mode == .saturate or o.number != 0 { return }
-  let found = found_at(&r, i) else { return }
+  let found = found_at(&r, i, false) else { return }
   if found.first != Machine.nothing { r.drop(found.first) }
   if found.second != Machine.nothing { r.drop(found.second) }
   put_bits(&r, i, found)
+}
+
+// The most readers that a bit or a mask goes into, and the most operations that change with that.
+const most_readers: u32 = 8
+const most_changed: u32 = 3 * most_readers
+
+// An operation that is another one now, or goes, as it was.
+struct Changed { at: u32 was: Operations.Operation }
+
+// A bit or a mask on its way into all of its readers.
+struct Handed {
+  at: u32              // Where it is made.
+  left: u32            // How many of the readers still need it.
+  gain: i32 = 2        // By how many micro-operations of Zen 2 the code becomes shorter.
+  count: u32 = 0
+  changed: &[Changed]  // The first [count] of these can be taken back.
+  among: u64 = 0       // Which of the operations behind it have a part of it, a bit each.
+  masks: bool = false  // Whether some give the lowest bits,
+  tight: bool = false  // and whether one would be done too late if it began a cycle later.
+}
+
+// `1 << n`, or the mask of the lowest `n` bits, goes into all operations that read it if each can take `n` instead: then
+// nothing makes it any more. If one of them cannot, all read it as before, for beside it `or` is shorter than `bts`. What
+// a single operation reads goes there by [single_bits] and [test_bits].
+positional fn hand_out(r: &Revisions.Revision, k: u32) {
+  let made = r.at(k)
+  if r.is_gone(k) or made.defines != 1 or not has_bits(made.kind) { return }
+  let value = r.define(made, 0)
+  let readers = r.read(value)
+  if readers < 2 or readers > most_readers or made.mode == .saturate or made.number != 0 { return }
+  let h = stack(Handed(at = k, left = readers, changed = stack([Changed; most_changed])))
+  var n = r.use(made, 1)
+  // When each operation behind it is done, as things are.
+  let done = stack([u32; reach + 1])
+  let is_bit = made.code == .arithmetic and made.op == .shift_left and Revisions.is(r.use(made, 0), 1)
+  let is_mask = made.code == .bits and made.bit == .low and Revisions.is(r.use(made, 0), all_of(made.kind))
+  if is_bit { for back in 1..=reach { done[back] = done_at(&r, sat(k + back)) } }
+  if not is_bit and not is_mask {
+    let mask = ones_of(&r, k) else { return }
+    n = mask.by
+    let _ = change(&r, &h, k, mask)
+  }
+  if n.value < 0 { return }
+  // A shift takes no more than the bits of its count that a mask would leave, and `bzhi` needs the mask.
+  let is_cut = is_bit and is_cut_count(&r, k, n)
+  // What looks for the only reader of a value finds each of them in turn.
+  r.count(value, 1 - i32(readers))
+  go_in(&r, &h, done)
+  if h.masks and is_cut { h.gain = if h.tight then -1 else sat(h.gain - 1) }
+  if h.left == 0 and h.gain >= 0 {
+    r.drop(k)
+    r.count(value, -1)
+    r.count(n.value, i32(readers) - 1)
+    return
+  }
+  r.count(value, i32(readers) - 1)
+  // From the last one back, for an operation can have changed twice.
+  for back in 0..min(h.count, most_changed) {
+    let one = h.changed[h.count - 1 - back] else { return }
+    r.set(one.at, one.was)
+    if one.at < length(r.gone) { r.gone[one.at] = false }
+  }
+}
+
+// Whether the shift at `k` alone reads the count `n`, and that is cut to the bits which the shift reads of it.
+positional fn is_cut_count(r: &Revisions.Revision, k: u32, n: Operations.Operand) -> bool {
+  let at = giver(&r, k, n) else { return false }
+  let cut = r.at(at)
+  let most: u64 = if Kinds.bytes(of = r.at(k).kind) == 8 then 63 else 31
+  return cut.code == .arithmetic and cut.op == .bits_and and Revisions.is(r.use(cut, 1), most)
+}
+
+// The cycles until operation `i` is done, as [ready] counts them.
+positional fn done_at(r: &Revisions.Revision, i: u32) -> u32 {
+  let o = r.at(i)
+  if r.is_gone(i) or (o.code != .arithmetic and o.code != .bits) or o.defines != 1 { return 0 }
+  return ready(&r, sat(i + 1), Operations.Operand(value = r.define(o, 0)), 4)
+}
+
+// Notes operation `i`, to take it back.
+positional fn note(r: &Revisions.Revision, h: &Handed, i: u32) -> bool {
+  let own = &h.changed[h.count] else { return false }
+  own = Changed(at = i, was = r.at(i))
+  sat(h.count += 1)
+  return true
+}
+
+// Has operation `i` be what `found` says. What is handed out stays for the others.
+positional fn change(r: &Revisions.Revision, h: &Handed, i: u32, found: Found) -> bool {
+  if not note(&r, &h, i) { return false }
+  for at in stack([found.first, found.second]) {
+    if at == Machine.nothing or at == h.at { continue }
+    if not note(&r, &h, at) { return false }
+    r.drop(at)
+  }
+  put_bits(&r, i, found)
+  return true
+}
+
+// Whether `x`, which operation `i` reads, or what that is made of, may come from the last turn of a loop. It asks for the
+// time that such a value would take ([is_early]): what a program gives is the same without it.
+positional fn may_turn(r: &Revisions.Revision, i: u32, x: Operations.Operand) -> bool {
+  if is_copied(&r, x) { return true }
+  let at = giver(&r, i, x) else { return false }
+  return any(for u in r.uses(r.at(at)) { u.value >= 0 and is_copied(&r, u) })
+}
+
+// Has the operations behind `h.at` that read what this makes, or a part of it, take the number of bits.
+positional fn go_in(r: &Revisions.Revision, h: &Handed, done: [u32]) {
+  let value = r.define(r.at(h.at), 0)
+  for back in 1..=reach {
+    let i: u32 = sat(h.at + back)
+    if i >= r.operations.count { return }
+    if r.is_gone(i) { continue }
+    let o = r.at(i)
+    if o.code == .label or o.code == .jump or o.code == .leave or o.code == .fault { return }
+    let has_part = any(for u in r.uses(o) {
+      u.value == value
+          or any(for k in 1..back { (h.among >> k) & 1 != 0 and r.defines_at(r.at(sat(h.at + k)), u.value) != none })
+    })
+    if not has_part { continue }
+    if goes_in_test(&r, &h, i) { continue }
+    h.among = h.among | (1u64 << back)
+    if o.defines != 1 or o.mode == .saturate or o.number != 0 { continue }
+    let found = found_at(&r, i, true) else { continue }
+    if found.first != h.at {
+      // The mask that a bit less one is goes on into what reads that.
+      let mask = r.at(found.first)
+      let is_part = found.first > h.at and (h.among >> ((found.first - h.at) & 63)) & 1 != 0
+      if found.bit != .low or not is_part or mask.code != .bits { continue }
+      if not change(&r, &h, i, found) { return }
+      sat(h.gain += 2)
+      h.masks = true
+      continue
+    }
+    if not change(&r, &h, i, found) { return }
+    if changes_bit(r.at(i)) {
+      let now = done_at(&r, i)
+      let before = done[back] else 0
+      if may_turn(&r, i, found.of) or now > before { return }
+      if now == before { h.tight = true }
+      sat(h.gain -= 1)
+    } else {
+      h.masks = true
+      if found.of.value == Operations.constant { sat(h.gain -= 1) }
+    }
+    sat(h.left -= 1)
+  }
+}
+
+// Has operation `i` ask for the bit by its number, if it compares what is left of it with zero.
+positional fn goes_in_test(r: &Revisions.Revision, h: &Handed, i: u32) -> bool {
+  let o = r.at(i)
+  if o.code != .jump_unless and o.code != .select and o.code != .compare { return false }
+  let at = giver(&r, i, r.use(o, 0)) else { return false }
+  let bits = r.at(at)
+  if bits.code != .arithmetic or bits.op != .bits_and or at <= h.at { return false }
+  if asked_of(&r, at, r.use(bits, 0), r.use(bits, 1)).first != h.at { return false }
+  if not note(&r, &h, i) or not note(&r, &h, at) { return false }
+  test_bits(&r, i)
+  if not r.is_gone(h.at) { return false }
+  if h.at < length(r.gone) { r.gone[h.at] = false }
+  // A jump is one with `test`, and with `bt` it is not.
+  if o.code == .jump_unless { sat(h.gain -= 1) }
+  sat(h.left -= 1)
+  return true
 }
 
 // ---- numbers
