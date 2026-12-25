@@ -1,6 +1,6 @@
 # PIR
 
-[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64 and SPIR-V.
+[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64, [WebAssembly](../src/compiler/wasm.puck), SPIR-V and [WGSL](../src/compiler/wgsl.puck).
 [Steps](../src/compiler/steps.puck) defines the spelling, operands and result
 of each instruction in [Pir](../src/compiler/pir.puck). [PirText](../src/compiler/pir_text.puck)
 and the [verifier](../src/compiler/verifier.puck) share that table.

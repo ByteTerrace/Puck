@@ -137,11 +137,7 @@ const lines: [Line] = [
     false,
     "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
   ),
-  (
-    "compose",
-    false,
-    "puckc compose <path>... [--out <dir>] [--platform web]"
-  ),
+  ("compose", false, "puckc compose <path>... [--out <dir>] [--platform web]"),
   (
     "compose",
     false,
@@ -157,8 +153,16 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
-  ("page", false, "puckc page [--out <dir>]                  Write a page for a server of files under <dir>, else out/page: the"),
-  ("page", false, "                                          compiler as WebAssembly, which compiles and plays the worlds there."),
+  (
+    "page",
+    false,
+    "puckc page [--out <dir>]                  Write a page for a server of files under <dir>, else out/page: the"
+  ),
+  (
+    "page",
+    false,
+    "                                          compiler as WebAssembly, which compiles and plays the worlds there."
+  ),
   ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
   ("link", false, "           [--reference <dir>]"),
   (

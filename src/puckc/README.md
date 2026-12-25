@@ -219,6 +219,24 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+## A page of the web
+
+`puckc page` writes `out/page`: this compiler and the [player](../player/player.puck) as WebAssembly, the library, the
+worlds of the checkout, and a [page](../stub/web/page.js) for them. Any server of files can show it, such as
+
+    python -m http.server 8080 --bind 127.0.0.1 --directory out/page
+
+at `http://127.0.0.1:8080/?world=pinball`. The page compiles the world that it names there, boots it and draws it. The
+arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. The text beside the
+picture can be changed, and `Play` compiles it.
+
+The browser needs 64-bit memory in WebAssembly and immediates in WebGPU: Chrome or Edge from 149 on. Firefox 157
+compiles there but has no immediates, so it draws nothing. One world runs at a time, on one thread, without a save. A
+port to another world reads nothing.
+
+`puckc compose --platform web` writes the images and shaders of such a page, and `puckc link --platform web` makes a
+program for one.
+
 ## What a save does again
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
