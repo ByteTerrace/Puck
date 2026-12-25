@@ -766,7 +766,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.signed = true
   }
   p.is_far = not p.drawn.is_so(25)
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
   for _ in 0..params { p.room.push(&p.values, Value(least = lowest(&p), most = highest(&p))) }
   for _ in 0..2 + p.drawn.below(5) { draw_value(&p) }
   draw_steps(&p, 2 + p.drawn.below(4), 0)

@@ -284,7 +284,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
   p.kind = kind
   p.sheet.begin(room)
   p.asks.begin(room)
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
   for k in 0..5 {
     // Each has the same decisions, so that any of them can be left out.
     let group = p.drawn.open()

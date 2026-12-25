@@ -735,7 +735,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     // The low bits are of a type, which nothing but numbers does not have.
     if not is_typed(&p, whole, 0) { whole = joined(&p, .sum, whole, draw_name(&p)) }
   }
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n\n")
   p.flips = false
   write_one(&p, "fn one", whole, can_fail)
   p.flips = true

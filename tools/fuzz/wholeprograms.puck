@@ -1068,7 +1068,7 @@ positional fn write(p: &Program) {
     write_open(&p, "export ")
     p.sheet.put("\n")
   }
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
   if p.is_apart { p.sheet.put("import Rows\n") } else { write_open(&p, "") }
   p.types.write_types(&p.sheet)
   for k in 0..p.types.shapes.count { write_closed(&p, k) }

@@ -1634,7 +1634,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   // Only a raw module may take views by an address, for [write_property]. Other threads may see what one does, so a
   // compiler leaves much there as it is written: half of the programs are none.
   let is_raw = p.drawn.is_so(50) and not is_long
-  p.sheet.put(if is_raw then "/// Drawn by src/drawn.\nraw module Made\n" else "/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put(if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n"
+      else "/// Drawn by tools/fuzz.\nmodule Made\n")
   if p.uses_bits { p.sheet.put("import Bits\n") }
   if p.uses_sets { p.sheet.put("import BitSets\n") }
   if p.uses_lists { p.sheet.put("import Lists\n") }

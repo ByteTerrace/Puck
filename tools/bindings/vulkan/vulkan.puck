@@ -26,7 +26,7 @@ fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return refuse("the system gives no memory", "", "") }
   let home = Phrases.home(&m)
-  let list_path = m.room.joined([home, "/src/bindings/vulkan/engine.txt"])
+  let list_path = m.room.joined([home, "/tools/bindings/vulkan/engine.txt"])
   let text = m.read(list_path) else {
     return refuse("cannot read `", list_path, m.room.joined(["`: ", m.why(), ". Run this in the checkout"]))
   }

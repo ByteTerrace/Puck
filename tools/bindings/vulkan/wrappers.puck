@@ -309,7 +309,7 @@ export positional fn write(m: &Shell.Shell, r: &Registry.Registry, items: [Item]
     &m,
     &s,
     [
-      "// Vulkan's names, as Khronos's registry has them. src/bindings/vulkan writes this file from the registry of version ",
+      "// Vulkan's names, as Khronos's registry has them. tools/bindings/vulkan writes this file from the registry of version ",
       r.version, " and the list in\n"
     ],
   )
@@ -323,7 +323,7 @@ export positional fn write(m: &Shell.Shell, r: &Registry.Registry, items: [Item]
 }
 
 const head: [[u8]] = [
-  "// src/bindings/vulkan/engine.txt: change the list and run it, and nothing here (puck-vulkan).",
+  "// tools/bindings/vulkan/engine.txt: change the list and run it, and nothing here (puck-vulkan).",
   "//",
   "// The registry is Copyright 2015-2026 The Khronos Group Inc., under Apache-2.0 OR MIT (SPDX-License-Identifier: Apache-2.0 OR MIT), and what is",
   "// taken from it here is under the same.",

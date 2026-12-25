@@ -1,10 +1,10 @@
-# Drawn programs
+# Fuzz: drawn programs
 
-`drawn` makes programs by chance, each with the answer that it has to give, and
-tries a compiler with them. The [entry](drawnprograms.puck) is a program of its own.
-It starts `puckc` through the [stub](../stub/README.md). With `--web` that runs each program as WebAssembly too.
+`fuzz` makes programs by chance, each with the answer that it has to give, and
+tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
+It starts `puckc` through the [stub](../../src/stub/README.md). With `--web` that runs each program as WebAssembly too.
 
-    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
+    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
@@ -32,7 +32,7 @@ The model that knows the right answer is written in Puck, so `puckc` compiles it
 A fault of the compiler could make both wrong in the same way, and the program would
 pass. No reader can see that from the code. Three things stand against it:
 
-1. Build `drawn` with the seed of `vnext`, and try another head with it.
+1. Build `fuzz` with the seed of `vnext`, and try another head with it.
 2. No model does wide arithmetic. That of whole structs [moves cells](wholeprograms.puck),
    and each cell holds the number of a drawn literal. That of [numbers](numberprograms.puck)
    works on [32-bit words](widenumbers.puck) in plain steps. That of [machines](machineprograms.puck)
@@ -41,11 +41,11 @@ pass. No reader can see that from the code. Three things stand against it:
 
 ## Decisions
 
-All that chance settles is one [list of decisions](../std/trials/decisions.puck), and 0 is always the
-simplest choice. The same seed gives the same bytes on each system. `drawn` prints a
+All that chance settles is one [list of decisions](../../src/std/trials/decisions.puck), and 0 is always the
+simplest choice. The same seed gives the same bytes on each system. `fuzz` prints a
 digest of all programs, so that two machines can compare.
 
-`--shrink` [leaves decisions out](../std/trials/smaller.puck) or lowers them, and draws the program
+`--shrink` [leaves decisions out](../../src/std/trials/smaller.puck) or lowers them, and draws the program
 again. It keeps what fails with the same message. Two faults with one message can
 change places while it works, so try the small program on the compiler that you mean.
 
@@ -66,9 +66,9 @@ the library with `=>`.
 
 ## Build it
 
-    bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
+    bootstrap/seed/puckc link tools/fuzz src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/fuzz/fuzz
 
-For Windows take `src/stub/win`, `--platform windows` and `out/drawn/drawn.exe`.
+For Windows take `src/stub/win`, `--platform windows` and `out/fuzz/fuzz.exe`.
 To check it, give `check` the same paths.
 
 ## Try the kinds themselves
@@ -80,7 +80,7 @@ mistake. The first find of `blocks` came from such a wider draw: three structs t
 go around in a circle made machine code write over its return address. Thousands of
 programs from older generators in Python had not found it.
 
-These mistakes in [the blocks of structs](../compiler/blocks.puck) show what the kinds
+These mistakes in [the blocks of structs](../../src/compiler/blocks.puck) show what the kinds
 for structs reach:
 
 | Planted | Found |
@@ -99,7 +99,7 @@ short loop, is drawn often for the same reason: the gaps between the members of 
 filled from it. `turns` came upon that once in 6,000 programs, and shows it 21 times in 12,000
 since it draws the whole shape.
 
-In [the common ends of blocks](../compiler/tails.puck) `machines` finds two: `common`
+In [the common ends of blocks](../../src/compiler/tails.puck) `machines` finds two: `common`
 joins them though a jump in them still asks for flags, or though they call different
 functions or read different tables. The second one it finds only since its arms call and
 read tables.
@@ -115,7 +115,7 @@ programs each: a sum with 0 that becomes a copy 32 times, a sum of fewer bits th
 wider place it goes back to 134 times, and a question about shared bits that asks for those above
 the cut too 41 times. `checked` finds the last one 38 times and the first one once.
 
-`edges` finds these in [what holds where](../compiler/facts.puck), here in 9,000 programs:
+`edges` finds these in [what holds where](../../src/compiler/facts.puck), here in 9,000 programs:
 
 | Planted | Found |
 |---|---|
@@ -128,8 +128,8 @@ the cut too 41 times. `checked` finds the last one 38 times and the first one on
 
 [A case](../../cases/goes-on.puck) keeps the two about loops, which no other one saw.
 
-`rows` finds these in [several turns at once](../compiler/abreast.puck) and in
-[what says that turns are free of each other](../compiler/apart.puck), here in 3,000 programs:
+`rows` finds these in [several turns at once](../../src/compiler/abreast.puck) and in
+[what says that turns are free of each other](../../src/compiler/apart.puck), here in 3,000 programs:
 
 | Planted | Found |
 |---|---|
@@ -188,7 +188,7 @@ Raw code may share its memory with other threads, so the compiler takes nothing 
 is why only half of `rows`, and one in seven of `shared`, are raw modules with a `property` over a page: a kind
 that is raw throughout is blind to the passes that remember what memory holds.
 
-`shared` finds these in [what memory holds](../compiler/contents.puck), here in 6,000 programs:
+`shared` finds these in [what memory holds](../../src/compiler/contents.puck), here in 6,000 programs:
 
 | Planted | Found |
 |---|---|
@@ -202,7 +202,7 @@ that is raw throughout is blind to the passes that remember what memory holds.
 | A loop that writes by both names keeps what it held | No |
 | A read goes in front of a loop that may have no turn | No: it shows only where a page is missing |
 
-In 6,000 programs `shared` finds these in [what a loop holds in a register](../compiler/keeps.puck):
+In 6,000 programs `shared` finds these in [what a loop holds in a register](../../src/compiler/keeps.puck):
 
 | Planted | Found |
 |---|---|
@@ -225,7 +225,7 @@ had this fault, and none without.
 
 `fields` found that a statement read a place as it was before the one in front of it stored there: in some 90 of
 12,000 programs, and never while a turn had only one statement. In 6,000 programs it finds these in
-[loops over neighbours](../compiler/reeled.puck):
+[loops over neighbours](../../src/compiler/reeled.puck):
 
 | Planted | Found |
 |---|---|
@@ -256,7 +256,7 @@ over the end. It found that the same pass took `sat(j -= 1)` for a step that alw
 wrong, about half of them for the one and half for the other. A place that the checker may not know to be an element is
 asked for by one `if` around its statement, since a loop goes in lanes only where most need no question.
 
-In 6,000 programs it finds these in [counts that close in](../compiler/closings.puck):
+In 6,000 programs it finds these in [counts that close in](../../src/compiler/closings.puck):
 
 | Planted | Found |
 |---|---|
@@ -305,7 +305,7 @@ a `unit64` behind a `fixed64`, as in `a * sqrt(w * 0.5)`: there the constant cou
 | The bits below a word are lost | Seldom: 2 |
 | The end that a sum stopped at, a quarter of a step in a root, `a > b * 2^s` one step off | No |
 
-In [jumps](../compiler/jumps.puck) `checked` finds a carry that is asked the wrong way round where the
+In [jumps](../../src/compiler/jumps.puck) `checked` finds a carry that is asked the wrong way round where the
 sum that fits jumps on, 28 times in 3,000 programs.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with

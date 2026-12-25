@@ -50,7 +50,7 @@ fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 2 }
   let home = Phrases.home(&m)
-  let list = m.room.joined([home, "/src/bindings/foreign/pairs.txt"])
+  let list = m.room.joined([home, "/tools/bindings/foreign/pairs.txt"])
   let text = m.read(list) else {
     Models.told(&m, ["cannot read `", list, "`: ", m.why(), ". Run this in the checkout"])
     return 2

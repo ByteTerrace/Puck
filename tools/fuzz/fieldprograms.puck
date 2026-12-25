@@ -496,7 +496,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     if p.drawn.is_so(15) { p.limits[f] = greatest(u64) }
   }
   for t in 0..2 { for i in 0..8 { p.tables[t][i] = draw_number(&p) } }
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
   write_world(&p)
   p.count = 1 + p.drawn.below(3)
   for k in 0..p.count {

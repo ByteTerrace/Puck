@@ -398,7 +398,7 @@ positional fn put_function(p: &Program, nth: u32) {
 /// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
 export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.sheet.begin(room)
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n\nfn none_such(x: float32) -> float32 { return x / x }\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n\nfn none_such(x: float32) -> float32 { return x / x }\n")
   let count = 1 + p.drawn.below(3)
   for nth in 0..count {
     let group = p.drawn.open()

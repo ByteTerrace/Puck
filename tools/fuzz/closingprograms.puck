@@ -353,7 +353,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let count = p.drawn.below(10)
   p.wide = if count < 5 then 32 else if count < 8 then 64 else if count == 8 then 16 else 8
   p.start = p.drawn.below(50)
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
   write_world(&p)
   p.count = 1 + p.drawn.below(most_loops)
   for k in 0..p.count {

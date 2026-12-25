@@ -478,7 +478,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.room.push(&p.given, draw_number(&p))
   }
   draw_arms(&p, count)
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
   if is_enum(&p) {
     p.sheet.put("enum Op: u8 {")
     for k in 0..count {

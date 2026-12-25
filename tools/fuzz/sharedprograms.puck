@@ -1103,7 +1103,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   // Only a raw module may take views by an address. Other threads may see what one does, so a compiler leaves much there
   // as it is written, and most programs are none.
   let is_raw = p.drawn.is_so(15)
-  p.sheet.put(if is_raw then "/// Drawn by src/drawn.\nraw module Made\n" else "/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put(if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n"
+      else "/// Drawn by tools/fuzz.\nmodule Made\n")
   p.sheet.put(world_text)
   p.sheet.count("fn first(at: u32 in 0..200) -> u32 { return wrap(at * ", p.spread)
   p.sheet.count(" + ", p.start)

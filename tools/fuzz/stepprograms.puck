@@ -843,7 +843,7 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   }
   p.can_fail = can_fail_in(&p, whole, 0) or (p.form == .asked and can_fail_in(&p, p.other, 0))
   let to = &p.sheet
-  to.put("/// Drawn by src/drawn.\nmodule Made\n\nfn one")
+  to.put("/// Drawn by tools/fuzz.\nmodule Made\n\nfn one")
   put_params(&p, false)
   to.put(") -> ")
   put_result(&p)
