@@ -33,11 +33,14 @@ bootstrap/seed/puckc link src/voice/host src/std src/net/native src/stub/gates.p
 
 Compare the six words at the end of the settings once, by phone. If everybody has the same, nobody is between you.
 
+*Show* lets the others see your screen or your camera if they press *Watch*, and *Record* writes what is said into a file
+with your downloads. Everybody in the room sees both.
+
 ### What to allow
 
 - For the host: port 18777, TCP and UDP, in the firewall of that machine. Behind a router the same port has to go on to
   that machine. Windows asks at the first start; allow private networks.
-- For the program: nothing but the microphone.
+- For the program: the microphone, and the camera if you show it.
 - On Linux: `libssl.so.3`, `libX11`, `libpangocairo` and `libasound`, a keyring for the keys (`libsecret`), and `zenity` or
   `kdialog` for choosing files.
 

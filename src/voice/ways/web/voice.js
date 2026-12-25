@@ -150,6 +150,48 @@ export function voice(program, canvas, field, files) {
       own.stream = stream; own.context.createMediaStreamSource(stream).connect(own.node); list_names();
     } catch { /* Whoever does not let the page hear still hears the others. */ }
   };
+  // ---- Screens and cameras
+
+  let showing = null, seeing = null;
+  const h264 = 'avc1.42E01F';
+  const begin_showing = async (source, wide, high, rate, bits) => {
+    const own = showing = { packets: [], whole: true, state: 1 };
+    try {
+      own.stream = source === 3 ? made_up() : source === 1 ? await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: rate }, audio: false })
+        : await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, frameRate: rate }, audio: false });
+      const [track] = own.stream.getVideoTracks();
+      if (showing !== own) { track.stop(); return; }
+      track.onended = () => { own.state = 0; };
+      own.video = document.createElement('video'); own.video.muted = true; own.video.srcObject = own.stream; await own.video.play();
+      own.encoder = new VideoEncoder({
+        output: chunk => { const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); own.packets.push({ bytes, wide: own.wide, high: own.high }); if (own.packets.length > 8) { own.packets.length = 0; own.whole = true; } },
+        error: () => { own.state = 0; },
+      });
+      Object.assign(own, { rate, bits, most: [wide, high], last: 0 });
+    } catch { own.state = 0; }
+  };
+  // For trials: a slope of colors that a white bar goes over.
+  const made_up = () => {
+    const sheet = document.createElement('canvas'); sheet.width = 1280; sheet.height = 720;
+    const to = sheet.getContext('2d'), all = to.createImageData(1280, 720);
+    for (let i = 0; i < 1280 * 720; i++) { all.data[4 * i] = i % 1280 / 5; all.data[4 * i + 1] = i / 1280 / 2.83; all.data[4 * i + 2] = 64; all.data[4 * i + 3] = 255; }
+    const draw = () => { if (!showing) return; to.putImageData(all, 0, 0); to.fillStyle = '#fff'; to.fillRect(performance.now() / 10 % 1280, 0, 24, 720); setTimeout(draw, 30); };
+    setTimeout(draw); return sheet.captureStream(30);
+  };
+  const next_showing = own => {
+    const now = performance.now(), { video, encoder } = own;
+    if (!video?.videoWidth || now - own.last < 1000 / own.rate - 3 || encoder.encodeQueueSize > 2) return;
+    // The next size in steps of 16 that has the same shape.
+    const less = Math.min(1, own.most[0] / video.videoWidth, own.most[1] / video.videoHeight), wide = Math.max(32, Math.floor(video.videoWidth * less / 16) * 16), high = Math.max(32, Math.floor(video.videoHeight * less / 16) * 16);
+    if (wide !== own.wide || high !== own.high) {
+      Object.assign(own, { wide, high, whole: true }); own.sheet = new OffscreenCanvas(wide, high).getContext('2d', { alpha: false });
+      encoder.configure({ codec: h264, width: wide, height: high, bitrate: own.bits, framerate: own.rate, latencyMode: 'realtime', avc: { format: 'annexb' } });
+    }
+    own.last = now; own.sheet.drawImage(video, 0, 0, wide, high);
+    const frame = new VideoFrame(own.sheet.canvas, { timestamp: Math.round(now * 1000) });
+    encoder.encode(frame, { keyFrame: own.whole }); own.whole = false; frame.close();
+  };
+
   let sleepers = [];
   const wake_sound = () => { const all = sleepers; sleepers = []; for (const go of all) go(); };
 
@@ -247,6 +289,46 @@ export function voice(program, canvas, field, files) {
     sound_wants: () => sound?.wants ?? 0,
     sound_play: (left, right) => { if (!sound?.node) return; sound.wants--; const own = from => new Float32Array(program().view(from, 1920).slice().buffer); sound.node.port.postMessage([own(left), own(right)]); },
     sound_take: to => { const one = came.shift(); if (!one) return 0; program().view(to, 1920).set(new Uint8Array(one.buffer)); return 1; },
+    show_can: () => typeof VideoEncoder !== 'undefined' && navigator.mediaDevices ? 1 : 0,
+    show_begin: (source, wide, high, rate, bits) => { begin_showing(source, wide, high, rate, bits); },
+    show_state: () => showing?.state ?? 0,
+    show_end: () => { const own = showing; showing = null; own?.stream?.getTracks().forEach(track => track.stop()); if (own?.encoder && own.encoder.state !== 'closed') own.encoder.close(); },
+    show_whole: () => { if (showing) showing.whole = true; },
+    show_take: (watched, to, room, size) => {
+      if (!showing?.encoder) return 0;
+      if (!watched) { showing.packets.length = 0; showing.whole = true; return 0; }
+      next_showing(showing);
+      const one = showing.packets.shift();
+      if (!one || one.bytes.length > Number(room)) return 0;
+      program().view(to, one.bytes.length).set(one.bytes);
+      const out = program().view(size, 8), sizes = new DataView(out.buffer, out.byteOffset, 8); sizes.setUint32(0, one.wide, true); sizes.setUint32(4, one.high, true);
+      return one.bytes.length;
+    },
+    see_put: (from, count, whole) => {
+      if (!seeing || seeing.decoder.state === 'closed') {
+        if (!whole) return 0;
+        const own = seeing = { last: null, time: 0 };
+        own.decoder = new VideoDecoder({ output: frame => { own.last?.close(); own.last = frame; }, error: () => {} });
+        own.decoder.configure({ codec: h264, optimizeForLatency: true });
+      }
+      try { seeing.decoder.decode(new EncodedVideoChunk({ type: whole ? 'key' : 'delta', timestamp: seeing.time += 1000, data: program().view(from, count).slice() })); return 1; } catch { return 0; }
+    },
+    see_picture: waits(async (to, step, rows, size) => {
+      const frame = seeing?.last;
+      if (!frame) return 0;
+      seeing.last = null;
+      const wide = frame.displayWidth, high = frame.displayHeight;
+      try {
+        if (wide > step || high > rows) return 0;
+        const bytes = new Uint8Array(4 * wide * high);
+        await frame.copyTo(bytes, { format: 'BGRA', layout: [{ offset: 0, stride: 4 * wide }], rect: { x: 0, y: 0, width: wide, height: high } });
+        const out = program().view(to, 4 * step * high);
+        for (let y = 0; y < high; y++) out.set(bytes.subarray(4 * wide * y, 4 * wide * (y + 1)), 4 * step * y);
+        const at = program().view(size, 8), sizes = new DataView(at.buffer, at.byteOffset, 8); sizes.setUint32(0, wide, true); sizes.setUint32(4, high, true);
+        return 1;
+      } catch { return 0; } finally { frame.close(); }
+    }),
+    see_close: () => { const own = seeing; seeing = null; own?.last?.close(); if (own && own.decoder.state !== 'closed') own.decoder.close(); },
     sound_name: (is_mic, nth, to, room) => { const one = names[is_mic ? 'mic' : 'speaker'][nth]; return one ? program().put(to, room, one.label.slice(0, 60)) : -1n; },
   };
 }

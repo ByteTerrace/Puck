@@ -129,6 +129,11 @@ export positional fn glow(p: &Painter, a: Area, color: u32) { add(&p, Item(sort 
 export positional fn words(p: &Painter, a: Area, color: u32, at: u32, step: u32, stamp: u32) {
   add(&p, Item(sort = .words, area = a, color = color, at = at, step = step, stamp = stamp))
 }
+/// The same for a picture of [wide] pixels a row whose rows lie [step] apart.
+export positional fn picture_part(p: &Painter, a: Area, at: u32, step: u32, wide: u32, high: u32, stamp: u32) {
+  add(&p, Item(sort = .picture, area = a, color = wide, more = high, at = at, step = step, stamp = stamp))
+}
+
 /// A picture of [step] pixels a row that fills [a]. [stamp] changes with what it shows.
 export positional fn picture(p: &Painter, a: Area, at: u32, step: u32, high: u32, stamp: u32) {
   add(&p, Item(sort = .picture, area = a, more = high, at = at, step = step, stamp = stamp))
@@ -369,10 +374,11 @@ positional fn paint_picture(c: &Canvas, i: Item, a: Area) {
     let line = u32(clamp(i64(y - i.area.y) * i.more / i.area.h, 0, i.more - 1))
     let from = c.pictures[u64(i.at) + u64(line) * i.step..] else []
     // In steps of 1/65,536 of a pixel of the picture.
-    let step = u64(i.step) * 65536 / u32(i.area.w)
+    let wide = if i.color == 0 then i.step else min(i.color, i.step)
+    let step = u64(wide) * 65536 / u32(i.area.w)
     var at = u64(max(a.x - i.area.x, 0)) * step else 0
     for x in 0..length(pixels) {
-      let color = from[min(at >> 16, i.step - 1)] else 0
+      let color = from[min(at >> 16, wide - 1)] else 0
       pixels[x] = over(pixels[x], color, 255)
       at = wrap(at + step)
     }

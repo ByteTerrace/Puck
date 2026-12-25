@@ -33,6 +33,7 @@ ones, somebody is between them.
 | keys for one device | HPKE, [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180); HKDF, [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) |
 | frames of sound | SFrame, [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605), suite 4, keyed by an export of the group |
 | the connection to the host | `Noise_XX_P256_AESGCM_SHA256`, the [Noise protocol](https://noiseprotocol.org/noise.html), revision 34 |
+| pictures that move | H.264 (ITU-T), constrained baseline, by the encoder and decoder of the system |
 | the sound | Opus, [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716) with [RFC 8251](https://www.rfc-editor.org/rfc/rfc8251), 48 kHz, 20 ms, 48 kb/s |
 | the words of an invitation | [proquints](https://arxiv.org/html/0901.4016), 96 bits in six words |
 | a recording | WebM, [RFC 9559](https://www.rfc-editor.org/rfc/rfc9559), with Opus as [RFC 7845](https://www.rfc-editor.org/rfc/rfc7845) §5.1 begins it |
@@ -86,14 +87,16 @@ secret that its own key goes with it, and any member's device that is there open
 
 The first invitation is made by a new host, which prints it. Who comes in by it begins the circle.
 
-An invitation for a device of the same person says so in what is proved. Each device is a member of its own, with the
+With each invitation the host keeps a note of 32 bytes that only the words open. It says whose device is invited, or
+nobody's for a friend, and the host cannot tell the two apart. A new device proves that as well. Each device is a member of its own, with the
 same person behind it. Any member can take somebody out, and everybody sees that as well.
 
 ## 5. Rooms and words
 
 All words are in one group, so everybody in the circle can read every room. Two alone have a group of their own. An entry
 says, sealed: a text with a room, an answer to another one and its files; a room and its name; who somebody is; how far
-somebody has read; that something is taken back or said better, which only counts from who said it.
+somebody has read; that something is taken back or said better, which only counts from who said it;
+how somebody has arranged the parts of the window, which only the other devices of the same person take.
 
 The host puts the entries of a group in one order and numbers them. All devices take them in that order, so all have the
 same history.
@@ -130,6 +133,20 @@ or hears nobody. While it stands in a world it says where ten times a second, al
 Who hears waits as long as frames come unevenly, but no longer. A frame that is missing is made from the next one if that
 has it (Opus calls it FEC) and is made up otherwise. Two clocks are never the same, so each voice plays up to 1 in 200
 faster or slower.
+
+### Screens and cameras
+
+Who shows something says so, and nothing is packed or sent until somebody watches. A picture has 1280 × 720 pixels at most,
+15 in a second with 1.5 Mbit, and goes in pieces of 1,024 bytes as frames of the same room, sealed like the voice. They
+have the number of the picture, their own and how many there are, and whether the picture can be seen without another.
+
+Each picture says only what is different from the one before, so none may be missing. Who watches asks for pieces that did
+not come, 25 ms after the last one that did and every 90 ms, and the ones behind wait. Who shows keeps the last 8 pictures
+for that. After 400 ms it goes on with the next whole one, or wants one. At most 512 pieces wait to be put together, a
+picture has 256 at most, and 8 are put together at a time.
+
+The pictures of others are unpacked by the system, for there is no other way, and only when the user has pressed *Watch*.
+On Linux only a page shows and sees them.
 
 ### How long it takes
 

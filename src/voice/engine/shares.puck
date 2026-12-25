@@ -1,0 +1,322 @@
+/// A screen or a camera that somebody shows in a room, for those who want to see it (`spec/voice.md` §7). The system
+/// packs and unpacks the pictures as H.264 ([Pictures]). Here they are cut into pieces that go as sealed frames, and
+/// put together again.
+///
+/// Nobody packs a picture that nobody watches. Who watches asks for pieces that did not arrive, and the pictures behind
+/// them wait for that, for each of them only says what is different from the one before. After 400 ms it goes on with
+/// the next one that can be seen by itself, or asks for one.
+///
+/// All of it has a thread of its own. The module is raw because pixels lie at addresses.
+raw module Shares
+import Pictures
+import Talks
+
+export const wide_most: u32 = 1280
+export const high_most: u32 = 720
+const rate: u32 = 15
+const bits: u32 = 1500000
+// The most bytes of one picture.
+const packed_most: u32 = 262144
+const pieces_most: u32 = 256
+// Three seconds of samples: who has not said for so long that it watches does not.
+const patience: u64 = 48000 * 3
+
+// How many pictures are kept on each side.
+const kept: u32 = 8
+// How long the ones behind wait for a picture, and how long an answer takes at least, in nanoseconds.
+const gives_up: u64 = 400000000
+const asks_after: u64 = 25000000
+const asks_every: u64 = 90000000
+
+export struct Sent {
+  number: u32 = 0 count: u32 in 0..=packed_most = 0 is_key: bool = false size: [u32; 2] bytes: [u8; packed_most]
+}
+export struct Coming {
+  number: u32 = 0
+  is_there: bool = false               // Whether anything of it is.
+  is_key: bool = false
+  count: u32 in 0..=pieces_most = 0
+  has: [bool; pieces_most]
+  has_count: u32 in 0..=pieces_most = 0
+  size: u32 in 0..=packed_most = 0
+  since: u64 = 0                       // When its last piece came, and when it was asked for last.
+  asked: u64 = 0
+  bytes: [u8; packed_most]
+}
+
+export struct Shares {
+  wants: Pictures.Source = .none       /// What is to be shown, and what is.
+  shows: Pictures.Source = .none
+  has_failed: bool = false             /// The system let nobody take pictures.
+  pictures: Pictures.Pictures
+  number: u32 = 0
+  asked: [u8; 64]                      // How often each one had asked for a whole picture.
+  watched: u32 in 0..=64 = 0           /// The place of who is watched and 1 more.
+  watched_now: u32 in 0..=64 = 0
+  packed: [u8; packed_most]
+  size: [u32; 2]
+  is_key: bool = false
+  sent: [Sent; kept]                   // The last pictures that went out, for who misses a piece.
+  coming: [Coming; kept]               // The ones that come, each at its number.
+  next: u32 = 0                        // The number of the picture that is to be seen next.
+  newest: u32 = 0
+  waits_since: u64 = 0                 // Since when that one is all that others wait for.
+  ready: u32 in 0..kept = 0            /// Where the picture lies that [gather] has said is whole.
+  has_begun: bool = false
+  needs_key: bool = false
+  asked_at: u64 = 0
+  piece: Talks.Piece
+  pixels: ptr = null                   /// The picture that is watched, [wide_most] pixels in each row.
+  wide: u32 in 0..=wide_most = 0
+  high: u32 in 0..=high_most = 0
+  stamp: u32 = 0                       /// Rises with each picture.
+  shown: u64 = 0                       /// Pictures that were seen, and those that were lost.
+  lost: u64 = 0
+}
+
+/// Whether there is something to do.
+export positional fn is_busy(s: Shares) -> bool {
+  return s.wants != .none or s.shows != .none or s.watched != 0 or s.watched_now != 0
+}
+
+/// How many watch what is shown here. The caller holds the lock of the talk.
+export positional fn watchers(t: &Talks.Talk) -> u32 {
+  return count(for i in 0..Talks.voices_most where t.voices[i].is_there
+      and u32(t.voices[i].watches & 255) == t.own + 1
+      and t.clock < sat(t.voices[i].marked + patience))
+}
+
+// Whether somebody who watches needs a whole picture. The caller holds the lock of the talk.
+export positional fn is_asked(s: &Shares, t: &Talks.Talk) -> bool {
+  var is_so = false
+  for i in 0..Talks.voices_most {
+    let v = &t.voices[i]
+    if not v.is_there or u32(v.watches & 255) != t.own + 1 { continue }
+    let now = u8(v.watches >> 8)
+    if s.asked[v.who] != now { is_so = true }
+    s.asked[v.who] = now
+  }
+  return is_so
+}
+
+/// Begins and ends what the user wants, and takes the next picture of what is shown. Returns its bytes, which lie in
+/// `packed`. [watched] says whether anybody sees it, and [is_new] that somebody needs a whole one.
+export positional fn next(s: &Shares, watched: bool, is_new: bool, size: &[u32; 2]) -> u32 in 0..=packed_most {
+  if s.wants != s.shows {
+    if s.shows != .none { Pictures.end(&s.pictures) }
+    s.shows = .none
+    if s.wants != .none {
+      s.has_failed = not Pictures.begin(&s.pictures, s.wants, wide_most, high_most, rate, bits)
+      if s.has_failed { s.wants = .none } else { s.shows = s.wants }
+    }
+  }
+  if s.shows == .none { return 0 }
+  if not Pictures.is_on(&s.pictures) {
+    // The user ended it where the system or the browser shows that.
+    Pictures.end(&s.pictures)
+    s.shows = .none
+    s.wants = .none
+    return 0
+  }
+  if is_new { Pictures.want_whole(&s.pictures) }
+  return u32(min(Pictures.take(&s.pictures, watched, &s.packed, &size), packed_most))
+}
+
+/// Whether the picture of [bytes] can be seen without one before it: it has a slice of an IDR picture (H.264
+/// §7.4.1.2.4).
+export positional fn is_whole(bytes: [u8]) -> bool {
+  if length(bytes) < 4 { return false }
+  for i in 0..length(bytes) - 3 {
+    if bytes[i] == 0 and bytes[i + 1] == 0 and bytes[i + 2] == 1 and bytes[i + 3] & 31 == 5 { return true }
+  }
+  return false
+}
+
+/// Keeps the picture that [next] gave as the next one that goes out.
+export positional fn keep(s: &Shares, count: u32 in 0..=packed_most, size: [u32; 2]) {
+  s.number = wrap(s.number + 1)
+  let one = &s.sent[s.number % kept]
+  one.number = s.number
+  one.count = count
+  one.is_key = is_whole(s.packed[0..count])
+  one.size = size
+  for i in 0..count { one.bytes[i] = s.packed[i] }
+}
+
+/// Fills in the [nth] piece of the picture [number]. Returns whether there is one.
+export positional fn cut(s: &Shares, number: u32, nth: u32) -> bool {
+  let one = &s.sent[number % kept]
+  let from = u64(nth) * Talks.piece_most
+  if one.number != number or from >= one.count { return false }
+  let p = &s.piece
+  p.number = number
+  p.is_key = one.is_key
+  p.nth = u16(min(nth, 65535))
+  p.count = u16((one.count + Talks.piece_most - 1) / Talks.piece_most)
+  p.wide = u16(min(one.size[0], 65535))
+  p.high = u16(min(one.size[1], 65535))
+  let long = min(sat(one.count - from), Talks.piece_most)
+  for i in 0..long { p.bytes[i] = one.bytes[from + i] else 0 }
+  p.size = u32(long)
+  return true
+}
+
+positional fn is_behind(a: u32, b: u32) -> bool { return wrap(i32(wrap(a - b))) < 0 }
+
+positional fn clear(c: &Coming, number: u32) {
+  c.number = number
+  c.is_there = false
+  c.count = 0
+  c.has = false
+  c.has_count = 0
+  c.size = 0
+  c.asked = 0
+}
+
+/// Goes over to who is to be watched, and takes the pieces that came. The caller holds the lock of the talk. Returns
+/// whether the next picture is whole, which then lies at `ready`.
+export positional fn gather(s: &Shares, t: &Talks.Talk, now: u64) -> bool {
+  if s.watched != s.watched_now {
+    s.watched_now = s.watched
+    s.has_begun = false
+    s.needs_key = s.watched != 0
+    s.wide = 0
+    s.asked_at = now
+    t.pieces_taken = t.pieces_put
+    t.watches = u16(s.watched) | (wrap(t.watches + 256) & 0xFF00)
+  }
+  if s.needs_key and now > sat(s.asked_at + 500000000) {
+    s.asked_at = now
+    t.watches = u16(s.watched) | (wrap(t.watches + 256) & 0xFF00)
+  }
+  while t.pieces_taken != t.pieces_put bound 1024 else { return false } {
+    let p = &t.pieces[t.pieces_taken % 512]
+    t.pieces_taken = wrap(t.pieces_taken + 1)
+    if p.who + 1 == s.watched_now { take(&s, &p, now) }
+  }
+  return find_next(&s, now)
+}
+
+positional fn take(s: &Shares, p: &Talks.Piece, now: u64) {
+  let count = p.count
+  let nth = p.nth
+  if count == 0 or count > pieces_most or nth >= count or nth >= pieces_most { return }
+  if not s.has_begun {
+    s.has_begun = true
+    s.next = p.number
+    s.newest = p.number
+    s.waits_since = now
+    // The place of each follows from its number.
+    for i in 0..kept { clear(&s.coming[wrap(p.number + i) % kept], wrap(p.number + i)) }
+  }
+  if is_behind(p.number, s.next) { return }
+  // Far ahead of what can be kept: whoever was away for so long begins anew.
+  if wrap(p.number - s.next) >= kept {
+    s.lost = sat(s.lost + 1)
+    s.has_begun = false
+    s.needs_key = true
+    return
+  }
+  if is_behind(s.newest, p.number) { s.newest = p.number }
+  let one = &s.coming[p.number % kept]
+  if one.number != p.number { clear(&one, p.number) }
+  one.is_there = true
+  one.is_key = p.is_key
+  one.count = count
+  one.since = now
+  if one.has[nth] { return }
+  one.has[nth] = true
+  let from = u32(nth) * Talks.piece_most
+  for i in 0..p.size { one.bytes[from + i] = p.bytes[i] else { break } }
+  one.size = u32(min(max(one.size, from + p.size), packed_most))
+  one.has_count = min(one.has_count + 1, pieces_most)
+}
+
+positional fn is_complete(c: &Coming, number: u32) -> bool {
+  return c.is_there and c.number == number and c.has_count == c.count and c.count > 0
+}
+
+positional fn go_on(s: &Shares, number: u32, now: u64) {
+  s.ready = number % kept
+  s.next = wrap(number + 1)
+  s.waits_since = now
+}
+
+positional fn find_next(s: &Shares, now: u64) -> bool {
+  if not s.has_begun { return false }
+  let one = &s.coming[s.next % kept]
+  if is_complete(&one, s.next) and (one.is_key or not s.needs_key) {
+    s.needs_key = false
+    go_on(&s, s.next, now)
+    return true
+  }
+  // A later one that needs none before it is better than waiting, if this one could not be seen anyway or takes too long.
+  let is_late = now > sat(s.waits_since + gives_up)
+  if s.needs_key or is_late {
+    for i in 1..kept {
+      let number = wrap(s.next + i)
+      let later = &s.coming[number % kept]
+      if is_complete(&later, number) and later.is_key {
+        s.lost = sat(s.lost + i)
+        s.needs_key = false
+        go_on(&s, number, now)
+        return true
+      }
+    }
+  }
+  if is_late and is_behind(s.next, s.newest) { s.needs_key = true }
+  if s.needs_key and is_complete(&one, s.next) {
+    // It is there and of no use.
+    s.next = wrap(s.next + 1)
+  }
+  return false
+}
+
+/// Says in [to] what of the pictures that are waited for did not arrive, if it is time to ask for that.
+export positional fn missing(s: &Shares, now: u64, to: &Talks.Ask) -> bool {
+  if not s.has_begun or s.watched_now == 0 { return false }
+  for i in 0..kept {
+    let number = wrap(s.next + i)
+    if is_behind(s.newest, number) { return false }
+    let one = &s.coming[number % kept]
+    if one.number != number { clear(&one, number) }
+    // While its pieces still come nothing is missing. One that has none at all is missing once a later one is there.
+    let is_open = one.is_there and one.has_count < one.count and now > sat(one.since + asks_after)
+    let is_gone = not one.is_there and is_behind(number, s.newest)
+    if (not is_open and not is_gone) or now < sat(one.asked + asks_every) { continue }
+    one.asked = now
+    to.who = sat(s.watched_now - 1) & 63
+    to.number = number
+    to.count = 0
+    for k in 0..one.count {
+      let n = to.count
+      if one.has[k] or n >= Talks.asks_most { continue }
+      to.all[n] = u16(k)
+      to.count = n + 1
+    }
+    return true
+  }
+  return false
+}
+
+/// Unpacks what [gather] put together and what the system has ready. Returns whether there is a new picture.
+export positional fn unpack(s: &Shares, is_new: bool) -> bool {
+  if s.watched_now == 0 {
+    Pictures.close(&s.pictures)
+    return false
+  }
+  let one = &s.coming[s.ready]
+  if is_new and not Pictures.put(&s.pictures, one.bytes[0..one.size], one.is_key) { s.needs_key = true }
+  let size = stack([u32; 2])
+  if s.pixels == null { return false }
+  let to = view_from_pointer(&[u32], s.pixels, u64(wide_most) * high_most)
+  if not Pictures.picture(&s.pictures, &to, wide_most, high_most, &size) { return false }
+  let wide = size[0]
+  let high = size[1]
+  if wide > wide_most or high > high_most { return false }
+  s.wide = wide
+  s.high = high
+  s.stamp = wrap(s.stamp + 1)
+  s.shown = sat(s.shown + 1)
+  return true
+}

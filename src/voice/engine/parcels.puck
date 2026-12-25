@@ -198,15 +198,20 @@ export struct Parcels {
 
 /// Gets the memory for pictures, which the system only gives once it is used.
 export positional fn begin(p: &Parcels) -> bool {
-  p.pixels = Os.reserve(bytes = u64(looks_most) * Previews.pixels_most * 4)
+  p.pixels = Os.reserve(bytes = (u64(looks_most) * Previews.pixels_most + watched_most) * 4)
   p.packed = Os.reserve(bytes = (u64(jobs_most) + 1) * Previews.bytes_most)
   return p.pixels != null and p.packed != null
 }
 
 /// The pixels of all previews one behind the other.
 export positional fn all_pixels(p: Parcels) -> &[u32] {
-  return view_from_pointer(&[u32], p.pixels, u64(looks_most) * Previews.pixels_most)
+  return view_from_pointer(&[u32], p.pixels, u64(looks_most) * Previews.pixels_most + watched_most)
 }
+
+/// Behind them lies the picture of a screen or a camera that is watched, so that all are painted from one place.
+export const watched_most: u32 = 1280 * 720
+export const watched_at: u32 = looks_most * Previews.pixels_most
+export positional fn watched_pixels(p: Parcels) -> ptr { return p.pixels + u64(watched_at) * 4 }
 positional fn packed(p: Parcels, i: u32 in 0..=jobs_most) -> &[u8] {
   return view_from_pointer(&[u8], p.packed + u64(i) * Previews.bytes_most, Previews.bytes_most)
 }

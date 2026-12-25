@@ -23,6 +23,8 @@ export const frame: u32 = 2 * block
 export const voices_most: u32 = 32
 /// The most bytes that a frame has when it goes out.
 export const frame_bytes: u32 = 1000
+/// The same with a piece of a picture in it.
+export const frame_bytes_most: u32 = 1100
 const packets_most: u32 = 32
 const sound_most: u32 = 8192                    // Decoded samples that wait, a power of two.
 const streams_kept: u32 = 2
@@ -31,6 +33,31 @@ const streams_kept: u32 = 2
 export const records: u8 = 8
 export const muted: u8 = 16
 export const deaf: u8 = 32
+/// Shows a screen or a camera to whoever watches.
+export const shows: u8 = 128
+
+/// The most bytes of a picture in one frame, and the front of such a frame.
+export const piece_most: u32 = 1024
+const piece_front: u32 = 14
+const pieces_kept: u32 = 512
+
+/// A piece of a picture that somebody shows: the [nth] of [count] pieces of the picture [number].
+export struct Piece {
+  who: u32 in 0..64 = 0
+  number: u32 = 0
+  is_key: bool = false                           /// Whether it can be seen without any before it.
+  nth: u16 = 0
+  count: u16 = 0
+  wide: u16 = 0
+  high: u16 = 0
+  size: u32 in 0..=piece_most = 0
+  bytes: [u8; piece_most]
+}
+
+/// Pieces that did not arrive, of the picture `number` that the member at the place `who` has shown. Without any it is
+/// the whole picture.
+export const asks_most: u32 = 100
+export struct Ask { who: u32 in 0..64 = 0 number: u32 = 0 count: u32 in 0..=asks_most = 0 all: [u16; asks_most] }
 
 /// How somebody is heard: how loud, where between the left and the right ear, and through how much of a wall.
 export struct Hearing { loud: float32 = 1.0 side: float32 = 0.0 muffled: float32 = 0.0 }
@@ -77,6 +104,8 @@ export struct Voice {
   has_position: bool = false                     /// What the sender says of where it stands, for a world.
   marks: u8 = 0                                  /// What it says of itself about once a second ([records] and so on).
   marked: u64 = 0
+  /// Whom it watches, and how often it has asked for a picture anew ([Talk.watches]).
+  watches: u16 = 0
   position: [i16; 4]
   tally: Tally
 }
@@ -118,6 +147,16 @@ export struct Talk {
   has_position: bool = false
   marks: u8 = 0                                  /// What the one here says of itself: [records], [muted] and [deaf].
   marks_told: u8 = 0
+  /// The place of who is watched and 1 more in the low half, 0 for nobody. The other half
+  watches: u16 = 0
+  /// rises whenever a whole picture is needed.
+  watches_told: u16 = 0
+  pieces: [Piece; pieces_kept]                   /// Of pictures, from who is watched.
+  pieces_put: u32 = 0
+  pieces_taken: u32 = 0
+  asks: [Ask; 16]                                /// What others miss of the pictures from here.
+  asks_put: u32 = 0
+  asks_taken: u32 = 0
   cleaned: [float32; block]                      /// The own voice as it would go out, also while it does not.
   /// The own voice as the others get it, 10 ms, silent while it does not go out.
   clean: [float32; block]
@@ -191,8 +230,12 @@ export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; 
   if not is_on and not ends {
     // Who stands in a world and is silent still stands there, and says so ten times a second.
     // How it is with the one here goes out once a second, for whoever comes in later.
-    let is_time = (t.has_position and t.time % 4800 == 0) or t.time % 48000 == 0 or t.marks != t.marks_told
+    let is_time = (t.has_position and t.time % 4800 == 0)
+        or t.time % 48000 == 0
+        or t.marks != t.marks_told
+        or t.watches != t.watches_told
     t.marks_told = t.marks
+    t.watches_told = t.watches
     return if is_time and t.has_keys then write_place(&t, &to) else 0
   }
   if is_on and not t.speaks {
@@ -236,6 +279,7 @@ positional fn write_place(t: &Talk, to: &[u8; frame_bytes]) -> u32 {
   w.put8(0)
   if t.has_position { for i in 0..4 { w.put16(raw_of(t.position[i])) } }
   w.put16(0)
+  w.put16(t.watches)
   while w.at < 24 and not w.is_full bound 24 else { return 0 } { w.put8(0) }
   let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
   t.count = sat(t.count + 1)
@@ -262,7 +306,7 @@ positional fn voice_of(t: &Talk, kid: u64) -> u32 in 0..voices_most? {
 export positional fn take(t: &Talk, bytes: [u8]) {
   let h = SFrames.read_header(bytes)
   if h.size == 0 { return }
-  let plain = stack([u8; frame_bytes])
+  let plain = stack([u8; frame_bytes_most])
   if let there = voice_of(&t, h.kid) {
     let v = &t.voices[there]
     let count = SFrames.open(v.keys, h, "", bytes, &plain) else {
@@ -309,10 +353,75 @@ export positional fn take(t: &Talk, bytes: [u8]) {
   put(&t, place, plain[0..count] else "")
 }
 
+/// Seals a piece of a picture for the room. It has [piece_most] bytes or less.
+export positional fn show(t: &Talk, p: Piece, to: &[u8; frame_bytes_most]) -> u32 {
+  if not t.has_keys { return 0 }
+  let w = stack(MlsWires.Writer(to = stack([u8; piece_front + piece_most])))
+  w.put8(64 | (if p.is_key then 1 else 0))
+  w.put32(p.number)
+  w.put16(p.nth)
+  w.put16(p.count)
+  w.put16(p.wide)
+  w.put16(p.high)
+  w.put8(0)
+  w.put(p.bytes[0..p.size])
+  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
+  t.count = sat(t.count + 1)
+  return u32(min(made, frame_bytes_most))
+}
+
+/// Seals a question for pieces that did not arrive.
+export positional fn ask_again(t: &Talk, a: Ask, to: &[u8; frame_bytes_most]) -> u32 {
+  if not t.has_keys { return 0 }
+  let w = stack(MlsWires.Writer(to = stack([u8; 8 + 2 * asks_most])))
+  w.put8(66)
+  w.put8(u8(a.who))
+  w.put32(a.number)
+  w.put16(u16(a.count))
+  for i in 0..a.count { w.put16(a.all[i]) }
+  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
+  t.count = sat(t.count + 1)
+  return u32(min(made, frame_bytes_most))
+}
+
+positional fn take_ask(t: &Talk, r: &MlsWires.Reader) {
+  let who = r.take8()
+  if who != t.own or wrap(t.asks_put - t.asks_taken) >= 16 { return }
+  let to = &t.asks[t.asks_put % 16]
+  to.who = who & 63
+  to.number = r.take32()
+  to.count = min(r.take16(), asks_most)
+  for i in 0..to.count { to.all[i] = r.take16() }
+  if not r.is_bad { t.asks_put = wrap(t.asks_put + 1) }
+}
+
+// Keeps a piece of a picture if it is from who is watched.
+positional fn take_piece(t: &Talk, who: u32, r: &MlsWires.Reader, is_key: bool) {
+  if u32(t.watches & 255) != who + 1 or wrap(t.pieces_put - t.pieces_taken) >= pieces_kept { return }
+  let to = &t.pieces[t.pieces_put % pieces_kept]
+  to.who = who & 63
+  to.is_key = is_key
+  to.number = r.take32()
+  to.nth = r.take16()
+  to.count = r.take16()
+  to.wide = r.take16()
+  to.high = r.take16()
+  let _ = r.take8()
+  let own = r.rest
+  if r.is_bad or length(own) > piece_most or to.nth >= to.count { return }
+  for i in 0..length(own) { to.bytes[i] = own[i] }
+  to.size = u32(length(own))
+  t.pieces_put = wrap(t.pieces_put + 1)
+}
+
 positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
   let v = &t.voices[i]
   let r = stack(MlsWires.Reader(rest = bytes))
   let what = r.take8()
+  if what & 64 != 0 {
+    if what & 2 != 0 { take_ask(&t, &r) } else { take_piece(&t, v.who, &r, what & 1 != 0) }
+    return
+  }
   let time = r.take32()
   let level = r.take8()
   let has_position = what & 2 != 0
@@ -321,9 +430,12 @@ positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
   if r.is_bad { return }
   v.has_position = has_position
   v.heard = t.clock
-  v.marks = what & (records | muted | deaf)
+  v.marks = what & (records | muted | deaf | shows)
   v.marked = t.clock
-  if what & 4 != 0 { return }
+  if what & 4 != 0 {
+    v.watches = r.take16()
+    return
+  }
   v.level = max(v.level, float32(level) * 0.0039)
   measure(&v, t.clock, time)
   if what & 1 != 0 {

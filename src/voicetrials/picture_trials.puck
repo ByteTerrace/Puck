@@ -1,0 +1,178 @@
+/// Trials of pictures on their way: they are cut, sealed, lost, put in another order, opened and put together, without
+/// a screen or an encoder.
+///
+///     picture_trials <pictures> <loss in 1,000> <seed>
+///
+/// What comes out has to be, byte for byte, what went in, and no picture may come behind one that is missing unless it
+/// can be seen without that. It ends with 0 if all held.
+raw module PictureTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Pictures, Processes, Shares, Sockets, Surroundings, Tls
+import Arenas
+import Native
+import Os
+import Pages
+import Shares
+import Surroundings
+import Talks
+import Texts
+
+const block: u32 = 480
+const late_most: u32 = 8
+
+struct Late { count: u32 in 0..=Talks.frame_bytes_most = 0 bytes: [u8; Talks.frame_bytes_most] }
+struct Room {
+  shows: Talks.Talk
+  sees: Talks.Talk
+  out: Shares.Shares
+  in_: Shares.Shares
+  late: [Late; late_most]
+}
+
+cell seed
+positional fn chance() -> u32 {
+  let n = wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407)
+  store(u64, address(seed), n)
+  return u32(n >> 33)
+}
+
+positional fn told(text: [u8], count: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(text)
+  w.write_number(count)
+  w.write("\n")
+  let _ = Os.out(text = w.shortened())
+}
+
+// The bytes of a picture follow from its number. It begins like a slice of H.264, whole or not.
+positional fn byte_of(number: u32, at: u32, is_key: bool) -> u8 {
+  return match at {
+    0, 1 { 0 }
+    2 { 1 }
+    3 { if is_key then 5 else 1 }
+    else { u8((wrap((number + 1) * 2654435761 + at * 40503) >> 11) & 255) }
+  }
+}
+positional fn size_of_picture(number: u32, is_key: bool) -> u32 in 0..=200000 {
+  return (if is_key then 40000 else 500) + wrap(number * 7919) % (if is_key then 90000 else 9000)
+}
+
+positional fn hand_over(own: &Room, bytes: [u8], loss: u32) {
+  if chance() % 1000 < loss { return }
+  // Some frames wait for a while and come behind later ones.
+  if chance() % 50 == 0 {
+    let l = &own.late[chance() % late_most]
+    if l.count == 0 {
+      for i in 0..length(bytes) { l.bytes[i] = bytes[i] else { return } }
+      l.count = u32(min(length(bytes), Talks.frame_bytes_most))
+      return
+    }
+  }
+  Talks.take(&own.sees, bytes)
+  let l = &own.late[chance() % late_most]
+  if l.count != 0 and chance() % 4 == 0 {
+    Talks.take(&own.sees, l.bytes[0..l.count])
+    l.count = 0
+  }
+}
+
+struct Tally { seen: u64 = 0 wrong: u64 = 0 last: u32 = 0 }
+
+// Takes what has come, and holds a picture that is whole against what went out under its number.
+positional fn look(own: &Room, now: u64, loss: u32, t: &Tally) {
+  for _ in 0..16 {
+    if not Shares.gather(&own.in_, &own.sees, now) { break }
+    let one = &own.in_.coming[own.in_.ready]
+    let number = one.number
+    t.seen = sat(t.seen + 1)
+    if one.size != size_of_picture(number, one.is_key) { t.wrong = sat(t.wrong + 1) }
+    for i in 0..one.size { if one.bytes[i] != byte_of(number, i, one.is_key) { t.wrong = sat(t.wrong + 1) } }
+    if not one.is_key and number != wrap(t.last + 1) { t.wrong = sat(t.wrong + 1) }
+    t.last = number
+  }
+  let frame = stack([u8; Talks.frame_bytes_most])
+  let ask = stack(Talks.Ask)
+  for _ in 0..8 {
+    if not Shares.missing(&own.in_, now, &ask) { break }
+    let long = Talks.ask_again(&own.sees, ask, &frame)
+    if chance() % 1000 >= loss { Talks.take(&own.shows, frame[0..long] else "") }
+  }
+  while own.shows.asks_taken != own.shows.asks_put bound 32 else { return } {
+    ask = own.shows.asks[own.shows.asks_taken % 16]
+    own.shows.asks_taken = wrap(own.shows.asks_taken + 1)
+    let all = if ask.count == 0 then 256u32 else ask.count
+    for i in 0..all {
+      let nth = if ask.count == 0 then i else u32(ask.all[i % Talks.asks_most])
+      if not Shares.cut(&own.out, ask.number, nth) { continue }
+      let made = Talks.show(&own.shows, own.out.piece, &frame)
+      hand_over(&own, frame[0..made] else "", loss)
+    }
+  }
+}
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let words = stack([[u8; 1024]; 3])
+  let numbers = stack([2000u64, 20, 1])
+  for i in 0..3 {
+    if let word = Os.argument(start = start, index = i + 1, to = &words[i]) {
+      numbers[i] = Texts.parse_u64(text = word) else 0
+    }
+  }
+  let loss = u32(min(numbers[1], 1000))
+  store(u64, address(seed), numbers[2])
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let base = stack([u8; 16])
+  let is_ready = Talks.begin(&own.shows, 11)
+      and Talks.begin(&own.sees, 12)
+      and Talks.use_keys(&own.shows, base, 1, 0)
+      and Talks.use_keys(&own.sees, base, 1, 1)
+  if not is_ready { return 1 }
+  own.in_.watched = 1
+  own.shows.marks = Talks.shows
+  let silence = stack([float32; block])
+  let frame = stack([u8; Talks.frame_bytes])
+  let big = stack([u8; Talks.frame_bytes_most])
+  var now: u64 = 1000000000
+  let tally = stack(Tally)
+  var keys: u64 = 0
+  var wants_key = true
+  for n in 0..u32(min(numbers[0], 100000)) {
+    // Both say how it is with them once in a while, and that can get lost as well.
+    for _ in 0..6 {
+      now = sat(now + 11000000)
+      look(&own, now, loss, &tally)
+      let a = Talks.speak(&own.shows, silence, silence, &frame)
+      if a > 0 { hand_over(&own, frame[0..a] else "", loss) }
+      let b = Talks.speak(&own.sees, silence, silence, &frame)
+      if b > 0 and chance() % 1000 >= loss { Talks.take(&own.shows, frame[0..b] else "") }
+    }
+    if Shares.is_asked(&own.out, &own.shows) { wants_key = true }
+    if Shares.watchers(&own.shows) == 0 { continue }
+    let is_key = wants_key
+    wants_key = false
+    if is_key { keys = sat(keys + 1) }
+    let number = wrap(own.out.number + 1)
+    let count = size_of_picture(number, is_key)
+    for i in 0..count { own.out.packed[i] = byte_of(number, i, is_key) }
+    Shares.keep(&own.out, count, stack([1280u32, 720]))
+    if own.out.sent[number % 8].is_key != is_key { tally.wrong = sat(tally.wrong + 1) }
+    var nth: u32 = 0
+    while Shares.cut(&own.out, number, nth) bound 1024 {
+      let long = Talks.show(&own.shows, own.out.piece, &big)
+      hand_over(&own, big[0..long] else "", loss)
+      nth = sat(nth + 1)
+      // The thread of the pictures takes what has come every few milliseconds.
+      if nth % 64 == 0 or u64(nth) * Talks.piece_most >= count {
+        look(&own, now, loss, &tally)
+      }
+    }
+  }
+  told("pictures that went out ", own.out.number)
+  told("whole ones among them ", keys)
+  told("pictures that were seen ", tally.seen)
+  told("things that did not hold ", tally.wrong)
+  return if tally.wrong == 0 and tally.seen > 0 then 0 else 1
+}

@@ -16,13 +16,15 @@
 ///     speak=<file>        speaks this from the next `talk` on: samples of 16 bits at 48 kHz
 ///     hear=<file>         writes what is heard there, for the left and the right ear
 ///     try=                says something to hear it itself, as the settings have it
+///     show=<screen or made>    shows it from the next `talk` on, to whoever watches
+///     watch=<file>        watches who shows something in the next `talk`, and writes the last picture there
 ///     record=<file>       records the next `talk` there
 ///     letters=<port>      lets a world place the voices, whose letters come to this port
 ///     talk=<seconds>      goes into the first room and talks
 ///     out=<name>          takes somebody out
 ///     wait=<seconds>
 ///     show=               writes all lines of the first room
-raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Parcels, Processes, Recorders, Sockets, SoundWays, Surroundings, Tls, Vaults
+raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Parcels, Pictures, Processes, Recorders, Shares, Sockets, SoundWays, Surroundings, Tls, Vaults
 import Arenas
 import Circles
 import CircleWire
@@ -30,19 +32,25 @@ import Engines
 import MlsWires
 import Neighbors
 import Parcels
+import Pictures
 import Previews
 import Recorders
 import Invitations
 import Native
 import Os
 import Pages
+import Shares
 import Surroundings
+import Talks
 import Texts
 
 const words_most: u32 = 32
 const sound_most: u64 = 48000 * 2 * 2 * 3900
 
-struct Room { engine: Engines.Engine name: [u8; 64] name_count: u32 in 0..=64 files_taken: u32 hears: [u8; 1024] }
+struct Room {
+  engine: Engines.Engine name: [u8; 64] name_count: u32 in 0..=64 files_taken: u32 shows: Pictures.Source
+  watches: [u8; 1024] hears: [u8; 1024]
+}
 
 positional fn say(text: [u8]) { let _ = Os.out(text = text) }
 
@@ -84,6 +92,33 @@ entry(start: ptr) -> u32 {
   }
   Engines.stop(&e)
   return code
+}
+
+// Watches the first one who shows something.
+positional fn watch(own: &Room) {
+  let e = &own.engine
+  if e.shares.watched != 0 { return }
+  Engines.take(&e.sound_lock)
+  for i in 0..Talks.voices_most {
+    let v = &e.talk.voices[i]
+    if v.is_there and v.marks & Talks.shows != 0 { e.shares.watched = v.who + 1 }
+  }
+  Engines.let_go(&e.sound_lock)
+}
+
+// Writes the last picture, with its size in front, and tells how many there were.
+positional fn write_watched(own: &Room) {
+  let s = &own.engine.shares
+  told("pictures seen ", s.shown)
+  told("pictures lost ", s.lost)
+  let file = stack([u8; 1024])
+  file = own.watches
+  let _ = Os.remove(path = address(file))
+  let to = Os.open_over(path = address(file))
+  let front = stack([s.wide, s.high])
+  let _ = Os.write(file = to, bytes = view_from_pointer([u8], address(front), 8))
+  let _ = Os.write(file = to, bytes = view_from_pointer([u8], s.pixels, u64(Shares.wide_most) * Shares.high_most * 4))
+  Os.close(file = to)
 }
 
 positional fn write_heard(own: &Room) {
@@ -200,6 +235,14 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     write_heard(&own)
     return is_done
   }
+  if what == "show" {
+    own.shows = if with == "made" then .made else .screen
+    return true
+  }
+  if what == "watch" {
+    for i in 0..1024 { own.watches[i] = with[i] else 0 }
+    return true
+  }
   if what == "record" {
     Engines.take(&e.lock)
     let is_on = Recorders.begin(&e.recorder, with)
@@ -238,7 +281,13 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     Engines.take(&e.lock)
     Engines.talk(&e, 0, first_room(c))
     Engines.let_go(&e.lock)
-    Os.sleep_ms(milliseconds = u32(min(seconds, 4000)) * 1000)
+    e.shares.wants = own.shows
+    for _ in 0..min(seconds, 4000) * 10 {
+      if own.watches[0] != 0 { watch(&own) }
+      Os.sleep_ms(milliseconds = 100)
+    }
+    if own.watches[0] != 0 { write_watched(&own) }
+    if own.shows != .none { told("pictures that went out ", e.shares.number) }
     Engines.take(&e.lock)
     let has_datagrams = e.caller.answered != 0
     Engines.let_go(&e.lock)

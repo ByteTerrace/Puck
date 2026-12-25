@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Parcels, Pages, Processes, Recorders, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
+raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Pages, Parcels, Pictures, Processes, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
 import Arenas
 import Bindings
 import Circles
@@ -71,6 +71,10 @@ struct Room {
   preview: ptr                               // The pixels of a picture that is chosen.
   news: u32                                  // What was seen of the files on their way, and which of them were done.
   known_done: u32
+  views: [u8; Circles.views_most]            // The arrangement as the other devices of this person have it,
+  views_count: u32 in 0..=Circles.views_most
+  // and since when the one here is another.
+  views_at: u64
   knocks: bool
   recorded: bool
   tried: u32
@@ -246,6 +250,8 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
     v.is_new = true
   }
   tend_files(&own)
+  tend_views(&own)
+  tend_shares(&own)
   tend_world(&own, is_talking)
   show_strip(&own, &strip_pixels, is_talking)
   if own.script.is_on { shoot(&own, pixels) }
@@ -462,6 +468,124 @@ positional fn take_file(own: &Room, i: u32, n: u32) {
   }
   Engines.let_go(&e.lock)
   if not is_there { Sights.tell(&v, "There is no place for it on this machine.") }
+}
+
+// ---- The same picture on all devices of a person
+
+// The three arrangements as bytes, without the parts that are there only while a world or a friend is.
+positional fn views_of(v: &Sights.Ui, to: &[u8; Circles.views_most]) -> u32 in 0..=Circles.views_most {
+  var at: u32 in 0..=Circles.views_most = 0
+  for i in 0..3 {
+    let d = stack(Docks.Dock)
+    if i == v.sort { d = v.dock } else { d = v.docks[i] }
+    Docks.take(&d, Sights.world_part)
+    Docks.take(&d, Sights.sight_part)
+    let bytes = stack([u8; Docks.packed_most])
+    let count = Docks.pack(d, &bytes)
+    if count == 0 or at + count > Circles.views_most { return 0 }
+    for k in 0..count { to[at + k] = bytes[k] }
+    at = at + count
+  }
+  return at
+}
+
+positional fn take_views(own: &Room) -> bool {
+  let v = &own.ui
+  var rest: [u8] = own.views[0..own.views_count]
+  let all = stack([Docks.Dock; 3])
+  for i in 0..3 {
+    let used = Docks.unpack(rest, &all[i]) else { return false }
+    rest = rest[used..] else ""
+  }
+  v.docks = all
+  v.dock = all[v.sort]
+  Sights.settle_parts(&v)
+  return true
+}
+
+positional fn tend_views(own: &Room) {
+  let v = &own.ui
+  let c = &own.engine.circle
+  if c.way != .inside or v.arranging or v.dragged != 0 or not v.has_places { return }
+  if Docks.has(v.dock, Sights.world_part) or Docks.has(v.dock, Sights.sight_part) { return }
+  let theirs: [u8] = c.views[0..c.views_count]
+  if length(theirs) > 0 and theirs != own.views[0..own.views_count] {
+    // Another device of this person has another one now.
+    for i in 0..length(theirs) { own.views[i] = theirs[i] }
+    own.views_count = u32(length(theirs))
+    let _ = take_views(&own)
+    own.views_at = 0
+    return
+  }
+  let now = stack([u8; Circles.views_most])
+  let count = views_of(&v, &now)
+  if count == 0 or now[0..count] == own.views[0..own.views_count] {
+    own.views_at = 0
+    return
+  }
+  // It goes out once the hands have been off it for two seconds.
+  let time = Os.now_ns()
+  if own.views_at == 0 { own.views_at = time }
+  if time < sat(own.views_at + 2000000000) { return }
+  own.views_at = 0
+  let is_first = own.views_count == 0 and not v.has_moved
+  own.views = now
+  own.views_count = count
+  // What nobody has changed yet is no news.
+  if is_first { return }
+  Engines.take(&own.engine.lock)
+  Circles.say_views(&c, now[0..count])
+  Engines.push(&own.engine)
+  Engines.let_go(&own.engine.lock)
+}
+
+// ---- Screens and cameras
+
+// Watches what the friend at [i] shows, or nobody any more.
+positional fn watch(own: &Room, i: u32) {
+  let v = &own.ui
+  let e = &own.engine
+  var who: u32 in 0..=64 = 64
+  Engines.take(&e.sound_lock)
+  if i < 64 { if let k = Sights.who_shows(&e, i & 63) { who = k } }
+  Engines.let_go(&e.sound_lock)
+  let is_same = who < 64 and e.shares.watched == who + 1
+  if who >= 64 or is_same {
+    stop_watching(&own)
+    return
+  }
+  e.shares.watched = min(who + 1, 64)
+  if not Docks.has(v.dock, Sights.sight_part) {
+    let _ = Docks.put(&v.dock, Sights.sight_part, Sights.main_part(v), .above, 640)
+  }
+  Sights.settle_parts(&v)
+}
+
+positional fn stop_watching(own: &Room) {
+  let v = &own.ui
+  own.engine.shares.watched = 0
+  if v.only_stage and Sights.main_part(v) == Sights.sight_part { set_whole(&own, false) }
+  Docks.take(&v.dock, Sights.sight_part)
+  Sights.settle_parts(&v)
+}
+
+positional fn tend_shares(own: &Room) {
+  let v = &own.ui
+  let e = &own.engine
+  if e.shares.has_failed {
+    e.shares.has_failed = false
+    Sights.tell(&v, "The system lets nobody take pictures of that.")
+  }
+  if e.shares.watched == 0 {
+    // It ended elsewhere, as with the talk.
+    if Docks.has(v.dock, Sights.sight_part) and v.page == .talk { stop_watching(&own) }
+    return
+  }
+  var goes_on = false
+  Engines.take(&e.sound_lock)
+  if let k = Sights.who_shows(&e, sat(e.shares.watched - 1) & 63) { goes_on = true }
+  Engines.let_go(&e.sound_lock)
+  if not goes_on { stop_watching(&own) }
 }
 
 // ---- The world beside the circle
@@ -701,6 +825,7 @@ positional fn click(own: &Room, button: u16, down: bool) {
   v.down = Sights.Target()
   if v.dragged != 0 {
     v.dragged = 0
+    v.has_moved = true
     v.docks[v.sort] = v.dock
     return
   }
@@ -870,11 +995,11 @@ positional fn trade(own: &Room) {
   }
   // The world and what is written are what people mean by the two sides. Without one of them the two biggest parts trade.
   var stage = Sights.main_part(v)
-  var other: u8 = if stage == Sights.world_part then Sights.words_part else Sights.world_part
+  var other: u8 = if stage == Sights.guest_part(v) then Sights.words_part else Sights.guest_part(v)
   if not Docks.has(v.dock, other) {
     stage = Docks.stage(v.places)
     var most: i64 = -1
-    for i in 1..=5u8 {
+    for i in 1..=Sights.parts_all {
       let size = i64(v.places.all[i].w) * v.places.all[i].h
       if i != stage and size > most {
         most = size
@@ -1133,8 +1258,9 @@ positional fn pad(own: &Room, bit: u16, down: bool, time: u32) {
 positional fn next_part(own: &Room, back: bool) {
   let v = &own.ui
   var part = v.focus.part
-  for _ in 0..6 {
-    part = if back then (if part <= 1 then 5 else part - 1) else (if part >= 5 then 1 else part + 1)
+  for _ in 0..7 {
+    part = if back then (if part <= 1 then Sights.parts_all else part - 1)
+        else (if part >= Sights.parts_all then 1 else part + 1)
     // First to what a part is for: writing, muting, or else what stands at its top.
     let wanted: Sights.Act = if part == Sights.words_part then .field
         else if part == Sights.you_part then .mute
@@ -1286,6 +1412,7 @@ positional fn press(own: &Room, t: Sights.Target) {
     }
     pick { v.moving = u8(t.a & 7) }
     drop {
+      v.has_moved = true
       let side = Docks.Side(u8(t.b & 3))
       let _ = Docks.put(&v.dock, v.moving, u8(t.a & 7), side, 380)
       v.moving = 0
@@ -1297,6 +1424,7 @@ positional fn press(own: &Room, t: Sights.Target) {
       Sights.settle_parts(&v)
     }
     hide {
+      v.has_moved = true
       Docks.take(&v.dock, u8(t.a & 7))
       Sights.settle_parts(&v)
     }
@@ -1363,6 +1491,19 @@ positional fn press(own: &Room, t: Sights.Target) {
     }
     open_world { v.wishes_world = min(t.a, 15) + 1 }
     record { record(&own) }
+    share {
+      if t.a == 0 and e.shares.wants == .none {
+        v.is_choosing = not v.is_choosing
+      } else {
+        v.is_choosing = false
+        e.shares.wants = match t.a {
+          1 { .screen }
+          2 { .camera }
+          else { .none }
+        }
+      }
+    }
+    watch { watch(&own, t.a) }
     try_voice {
       if e.circle.talk_room != CircleWire.nowhere { Sights.tell(&v, "Leave the room first.") }
       Engines.try_voice(&e)
@@ -1619,11 +1760,14 @@ positional fn play(own: &Room) {
     Scripts.speak(&own.engine, with)
   } else if what == "shot" {
     Scripts.name_shot(&s, with)
-  } else if what == "invite" {
+  } else if what == "invite" or what == "inviteself" {
     // Makes an invitation and writes its link to a file, for another program of the same trial.
-    invite(&own, false)
+    invite(&own, what == "inviteself")
     v.page = .talk
     Scripts.write_file(with, v.link[0..v.link_count])
+  } else if what == "share" {
+    // A made-up picture, for a trial has nobody's screen or camera.
+    own.engine.shares.wants = .made
   } else if what == "give" {
     give_file(&own, with)
   } else if what == "world" {

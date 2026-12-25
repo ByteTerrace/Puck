@@ -14,8 +14,10 @@ import MlsWires
 import Neighbors
 import Os
 import Parcels
+import Pictures
 import Recorders
 import SFrames
+import Shares
 import SoundWays
 import Spectra
 import Surroundings
@@ -93,6 +95,7 @@ export struct Engine {
   try_at: u32 in 0..=try_blocks = 0    // Blocks of that.
   try_sound: ptr = null
   record_asks: u32 = 0                 /// 1 once the file is to end.
+  shares: Shares.Shares                /// A screen or a camera that is shown or seen.
   parcels: Parcels.Parcels             /// Files and pictures on their way.
   file: [u8; file_room]
   room: [u8; file_room]
@@ -146,6 +149,7 @@ positional fn pack(e: &Engine) -> u64 {
   put_raw(&w, address(c.left), size(c.left))
   put_raw(&w, address(c.outbox), size(c.outbox))
   put_raw(&w, address(e.loud), size(e.loud))
+  w.put_row(c.views[0..c.views_count])
   return if w.is_full then 0 else w.at
 }
 
@@ -206,6 +210,9 @@ export positional fn read_kept(e: &Engine) -> bool {
   take_raw(&r, address(c.left), size(c.left))
   take_raw(&r, address(c.outbox), size(c.outbox))
   take_raw(&r, address(e.loud), size(e.loud))
+  let views = r.take_row()
+  for i in 0..min(length(views), Circles.views_most) { c.views[i] = views[i] }
+  c.views_count = u32(min(length(views), Circles.views_most))
   if r.is_bad { return false }
   var at: u64 = 0
   let next = stack([u64; 1])
@@ -240,6 +247,7 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
     e.hearing[i] = Talks.Hearing()
   }
   if not Parcels.begin(&e.parcels) { return false }
+  e.shares.pixels = Parcels.watched_pixels(e.parcels)
   let _ = read_kept(&e)
   let chance = stack([u8; 4])
   if not Surroundings.random(&chance) { return false }
@@ -263,9 +271,10 @@ export positional fn join(e: &Engine, name: [u8], hue: u8, invitation: &Invitati
 
 /// Starts the threads.
 export positional fn start(e: &Engine) -> bool {
-  let _ = atomic_add(u32, address(e.running), 2)
+  let _ = atomic_add(u32, address(e.running), 3)
   return Surroundings.thread(address(run_net), address(e), 4 << 20)
       and Surroundings.thread(address(run_sound), address(e), 2 << 20)
+      and Surroundings.thread(address(run_shares), address(e), 2 << 20)
 }
 
 /// Ends the threads and keeps everything.
@@ -438,6 +447,89 @@ positional fn try_turn(e: &Engine) {
   }
 }
 
+// Screens and cameras have a thread of their own, for packing a picture takes longer than a block of sound.
+fn run_shares(given: ptr) -> u32 {
+  let e = &Engine(given)
+  var is_warm = false
+  while atomic_add(u32, address(e.ends), 0) == 0 unbounded {
+    if not is_warm and e.circle.talk_room != CircleWire.nowhere {
+      Pictures.warm(&e.shares.pictures)
+      is_warm = true
+    }
+    if e.circle.talk_room == CircleWire.nowhere {
+      e.shares.wants = .none
+      e.shares.watched = 0
+    }
+    if not Shares.is_busy(e.shares) {
+      Surroundings.sleep(50)
+      continue
+    }
+    share_step(&e)
+  }
+  e.shares.wants = .none
+  let size = stack([u32; 2])
+  let _ = Shares.next(&e.shares, false, false, &size)
+  e.shares.watched_now = 0
+  let _ = Shares.unpack(&e.shares, false)
+  let _ = atomic_add(u32, address(e.running), greatest(u32))
+  return 0
+}
+
+positional fn share_step(e: &Engine) {
+  let s = &e.shares
+  let size = stack([u32; 2])
+  take(&e.sound_lock)
+  let watched = Shares.watchers(&e.talk) > 0
+  let is_new = Shares.is_asked(&s, &e.talk)
+  let_go(&e.sound_lock)
+  let count = Shares.next(&s, watched, is_new, &size)
+  if count > 0 {
+    Shares.keep(&s, count, size)
+    var nth: u32 = 0
+    while Shares.cut(&s, s.number, nth) bound 1024 {
+      send_piece(&e)
+      nth = sat(nth + 1)
+      // A big picture goes in small steps, so that no voice waits behind it.
+      if nth % 12 == 0 { Surroundings.sleep(2) }
+    }
+  }
+  take(&e.sound_lock)
+  let now = Surroundings.now()
+  let came = Shares.gather(&s, &e.talk, now)
+  let ask = stack(Talks.Ask)
+  let misses = Shares.missing(&s, now, &ask)
+  let frame = stack([u8; Talks.frame_bytes_most])
+  let long = if misses then Talks.ask_again(&e.talk, ask, &frame) else 0
+  let has_ask = e.talk.asks_taken != e.talk.asks_put
+  if has_ask {
+    ask = e.talk.asks[e.talk.asks_taken % 16]
+    e.talk.asks_taken = wrap(e.talk.asks_taken + 1)
+  }
+  let_go(&e.sound_lock)
+  if long > 0 { send_frame(&e, frame[0..long] else "") }
+  if has_ask {
+    if ask.count == 0 { for i in 0..256u32 { if Shares.cut(&s, ask.number, i) { send_piece(&e) } } }
+    for i in 0..ask.count { if Shares.cut(&s, ask.number, ask.all[i]) { send_piece(&e) } }
+  }
+  if Shares.unpack(&s, came) { wrap(e.parcels.news += 1) }
+  if count == 0 and not came { Surroundings.sleep(4) }
+}
+
+positional fn send_piece(e: &Engine) {
+  let frame = stack([u8; Talks.frame_bytes_most])
+  take(&e.sound_lock)
+  let long = Talks.show(&e.talk, e.shares.piece, &frame)
+  let_go(&e.sound_lock)
+  send_frame(&e, frame[0..long] else "")
+}
+
+positional fn send_frame(e: &Engine, bytes: [u8]) {
+  if length(bytes) == 0 { return }
+  take(&e.lock)
+  Callers.send_frame(&e.circle, &e.caller, bytes)
+  let_go(&e.lock)
+}
+
 // Records, for the thread of the network. A file ends when somebody says so, and with the talk.
 positional fn record(e: &Engine) {
   if not Recorders.is_on(e.recorder) { return }
@@ -496,6 +588,7 @@ export positional fn sound_step(e: &Engine) {
     e.talk.marks = (if Recorders.is_on(e.recorder) then Talks.records else 0)
         | (if e.talk.wishes.is_mute then Talks.muted else 0)
         | (if e.talk.wishes.is_deaf then Talks.deaf else 0)
+        | (if e.shares.shows != .none then Talks.shows else 0)
     let own = stack([float32; block])
     own = e.talk.clean
     let_go(&e.sound_lock)

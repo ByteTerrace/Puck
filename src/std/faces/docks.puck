@@ -175,3 +175,98 @@ example {
   take(&d, 2)
   has(d, 2)
 }
+
+// ---- As bytes
+
+/// The most bytes that [pack] writes.
+export const packed_most: u32 = 128
+
+/// Writes the arrangement to [to] and returns its bytes: each node before its halves, a part as 1 and its number, and a
+/// cut as 2 or 3 with its share. The same arrangement gives the same bytes.
+export positional fn pack(d: Dock, to: &[u8; packed_most]) -> u32 in 0..=packed_most {
+  let open = stack([u8 in 0..32; nodes_most])
+  var count: u32 in 0..=nodes_most = 1
+  var at: u32 in 0..=packed_most = 0
+  for _ in 0..nodes_most {
+    if count == 0 { break }
+    count = sat(count - 1)
+    let n = d.nodes[open[count % nodes_most]]
+    if at > packed_most - 3 { return 0 }
+    to[at] = u8(n.cut)
+    if n.cut == .beside or n.cut == .below {
+      to[at + 1] = u8(n.share >> 8)
+      to[at + 2] = u8(n.share & 255)
+      at = at + 3
+      if count > nodes_most - 2 { return 0 }
+      open[count] = n.second
+      open[count + 1] = n.first
+      count = count + 2
+    } else {
+      to[at + 1] = n.part
+      at = at + 2
+    }
+  }
+  return if count == 0 then at else 0
+}
+
+/// Reads what [pack] wrote, whoever sent it: at the end [d] is a tree of areas in which each part is once, or it is as
+/// it was and nothing is returned. Else returns the bytes that were read.
+export positional fn unpack(bytes: [u8], d: &Dock) -> u32? {
+  let made = stack(Dock)
+  // The halves that are still to come: which node each of them is.
+  let open = stack([u8 in 0..32; nodes_most])
+  var count: u32 in 0..=nodes_most = 1
+  var used: u32 in 1..=nodes_most = 1
+  var at: u32 in 0..=200 = 0
+  var seen: u32 = 0
+  while count > 0 bound nodes_most else { return none } {
+    count = sat(count - 1)
+    let own = open[count % nodes_most]
+    let cut = Cut(bytes[at] else 0) else { return none }
+    let one = bytes[at + 1] else { return none }
+    match cut {
+      none { return none }
+      part {
+        let bit = 1u32 << (one & 31)
+        if one == 0 or one >= parts_most or seen & bit != 0 { return none }
+        seen = seen | bit
+        made.nodes[own] = Node(cut = .part, part = one)
+        at = min(at + 2, 200)
+      }
+      beside, below {
+        let two = bytes[at + 2] else { return none }
+        let share = (u32(one) << 8) | two
+        if share < 80 or share > 920 or used > nodes_most - 2 or count > nodes_most - 2 { return none }
+        let first = u8(used)
+        let second = u8(used + 1)
+        made.nodes[own] = Node(cut = cut, share = u16(share), first = first, second = second)
+        used = used + 2
+        open[count] = second
+        open[count + 1] = first
+        count = count + 2
+        at = min(at + 3, 200)
+      }
+    }
+  }
+  d = made
+  return at
+}
+
+example {
+  let d = stack(Dock)
+  d.nodes[0] = Node(cut = .part, part = 3)
+  put(&d, 1, 3, .left, 300) and put(&d, 2, 3, .right, 250) and put(&d, 4, 3, .under, 200)
+  let bytes = stack([u8; packed_most])
+  let count = pack(d, &bytes)
+  count == 17
+  let back = stack(Dock)
+  unpack(bytes[0..count], &back) == count
+  // Another tree of nodes can stand for the same arrangement, so it is held against the bytes.
+  let again = stack([u8; packed_most])
+  pack(back, &again) == count and again[0..count] == bytes[0..count]
+  // One that is cut off, a part that is there twice, and a share that leaves nothing.
+  unpack(bytes[0..count - 1], &back) == none
+  unpack([2, 1, 244, 1, 3, 1, 3], &back) == none
+  unpack([2, 0, 5, 1, 3, 1, 2], &back) == none
+  unpack([1, 3], &back) == 2 and back.nodes[0].part == 3
+}

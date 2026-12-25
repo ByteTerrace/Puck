@@ -2,7 +2,8 @@
 ///
 /// The first lines can say `size <wide> <high>`, `letters <port>` for the letters of worlds, and `shown`. After that:
 /// `wait <ms>`, `key ctrl+shift+l`, `type <words>`, `click <what> <which>`, `pad <button>`, `speak <file>`, `shot
-/// <file.bmp>`, `invite <file>`, `strip on`, `world <name>`, `give <file>`, `times` and `end`.
+/// <file.bmp>`, `invite <file>`, `inviteself <file>`, `strip on`, `world <name>`, `give <file>`, `share`, `times` and
+/// `end`.
 raw module Scripts
 import Engines
 import Os

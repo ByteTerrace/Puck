@@ -16,8 +16,10 @@ import Invitations
 import MlsWires
 import Painters
 import Parcels
+import Pictures
 import Previews
 import Recorders
+import Shares
 import SoundWays
 import Talks
 import Texts
@@ -29,6 +31,9 @@ export const people_part: u8 = 2
 export const words_part: u8 = 3
 export const you_part: u8 = 4
 export const world_part: u8 = 5
+/// The screen or the camera of a friend.
+export const sight_part: u8 = 6
+export const parts_all: u8 = 6
 
 // ---- Colors: a clearing at night. Words on it have a contrast of 7 to 1 at least, and what is only decoration 3 to 1.
 const night: u32 = 0xFF10151C
@@ -93,6 +98,8 @@ export enum Act: u8 {
   add_file = 46
   drop_job = 47
   try_voice = 50
+  share = 51                 /// Shows a screen (1) or a camera (2), ends that, or asks which one it is to be (0).
+  watch = 52                 /// Watches what a friend shows, or not any more.
   record = 49                /// Begins a recording of the room, or ends it.
   let_place = 48             /// Whether the world that knocks may place the voices: `a` is 1 for yes.
   let_out = 43               /// Gives the world back to the desktop.
@@ -181,6 +188,8 @@ export struct Ui {
   now: u64 = 0
   scale: u32 in 0..=1000 = 96
   wishes_world: u32 in 0..=16 = 0             /// The world that is to come in, from 1 on.
+  is_choosing: bool = false                  /// Whether it is open which of a screen and a camera is to be shown.
+  has_moved: bool = false                    /// Whether the user has ever arranged the parts here.
   only_stage: bool = false                   /// The part on the stage has the whole window.
   wishes_close: bool = false
   is_new: bool = true                        /// Whether something changed that has to be painted.
@@ -792,6 +801,21 @@ positional fn draw_people(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painter
         dim,
         .left,
       )
+      if marks_of(&e, i) & Talks.shows != 0 and not is_self and e.circle.talk_room != CircleWire.nowhere {
+        let is_seen = watched_by(e, i)
+        let own = at(row.x + row.w - u(v, 78), row.y + u(v, 8), u(v, 70), u(v, 28))
+        button(
+          &v,
+          &f,
+          own,
+          if is_seen then "Close" else "Watch",
+          .watch,
+          i,
+          0,
+          if is_seen then lit else ember_dark,
+          if is_seen then dim else ember,
+        )
+      }
       if is_open and not is_self {
         let third = (row.w - u(v, 40)) / 3
         let b = row.y + u(v, 50)
@@ -824,6 +848,57 @@ positional fn draw_people(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painter
     }
   }
   Painters.leave(&v.painter)
+}
+
+// Whether a device of this person is what is watched now.
+positional fn watched_by(e: Engines.Engine, i: u32 in 0..Circles.people_most) -> bool {
+  let k = e.shares.watched
+  return k != 0
+      and e.circle.people[sat(k - 1) & 63].is_there
+      and e.circle.people[sat(k - 1) & 63].who == e.circle.people[i].who
+}
+
+/// The device of the person at [i] that shows something, if one does.
+export positional fn who_shows(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> u32 in 0..Circles.people_most? {
+  for k in 0..Circles.people_most {
+    if not e.circle.people[k].is_there or e.circle.people[k].who != e.circle.people[i].who { continue }
+    let v = Talks.voice_at(&e.talk, k)
+    if v >= Talks.voices_most { continue }
+    let one = &e.talk.voices[v]
+    if one.marks & Talks.shows != 0 and e.talk.clock < sat(one.marked + 48000 * 3) { return k }
+  }
+  return none
+}
+
+// What a friend shows, as big as it goes in its shape.
+positional fn draw_sight(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let s = &e.shares
+  let title_ = stack(Texts.Writer(to = stack([u8; 80])))
+  if s.watched != 0 {
+    title_.write(Circles.text_of(e.circle.people[sat(s.watched - 1) & 63].name))
+    title_.write(" shows")
+  } else {
+    title_.write("Nobody shows anything")
+  }
+  var body = a
+  if not v.only_stage {
+    body = head(&v, &f, a, title_.shortened())
+    let w = u(v, 76)
+    button(&v, &f, at(a.x + a.w - w - u(v, 6), a.y + u(v, 5), w, u(v, 28)), "Close", .watch, 64, 0, raised, dim)
+    let x = a.x + a.w - 2 * w - u(v, 12)
+    if x > a.x + u(v, 60) { button(&v, &f, at(x, a.y + u(v, 5), w, u(v, 28)), "Whole", .whole, 0, 0, raised, dim) }
+  }
+  Painters.fill(&v.painter, body, 0, 0xFF000000)
+  if s.watched == 0 or s.wide == 0 or s.high == 0 {
+    if s.watched != 0 { let _ = write(&v, &f, body, "It comes.", u(v, 14), false, dim, .middle) }
+    return
+  }
+  let by_width = i64(body.w) * s.high <= i64(body.h) * s.wide
+  let w = if by_width then body.w else i32(clamp(i64(body.h) * s.wide / max(s.high, 1), 1, reach))
+  let h = if by_width then i32(clamp(i64(body.w) * s.high / max(s.wide, 1), 1, reach)) else body.h
+  let to = at(body.x + (body.w - w) / 2, body.y + (body.h - h) / 2, w, h)
+  // The rows of the picture lie further apart than it is wide, so it is told as a part of them.
+  Painters.picture_part(&v.painter, to, Parcels.watched_at, Shares.wide_most, s.wide, s.high, s.stamp)
 }
 
 positional fn percent(x: float32) -> u32 {
@@ -873,6 +948,7 @@ positional fn where_is(e: &Engines.Engine, i: u32 in 0..Circles.people_most, is_
   if e.circle.talk_room != CircleWire.nowhere {
     let marks = marks_of(&e, i)
     if marks & Talks.records != 0 { return "records this" }
+    if marks & Talks.shows != 0 { return "shows" }
     if marks & Talks.deaf != 0 { return "hears nobody" }
     if marks & Talks.muted != 0 { return "muted" }
   }
@@ -1466,6 +1542,27 @@ positional fn draw_you(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.A
   if is_in {
     button(&v, &f, at(x, y, w, high), "Leave", .leave, 1, 0, 0xFF3A2222, stop)
     x = go(x, -(w + u(v, 8)))
+    if Pictures.can() and (not small or e.shares.shows != .none) {
+      let shows = e.shares.shows != .none
+      button(
+        &v,
+        &f,
+        at(x, y, w, high),
+        if shows then "Stop show" else "Show",
+        .share,
+        0,
+        0,
+        if shows then 0xFF6A2626 else raised,
+        ink,
+      )
+      if v.is_choosing and not shows {
+        let up = at(x - w - u(v, 8), y - high - u(v, 26), 2 * w + u(v, 24), high + u(v, 16))
+        Painters.fill(&v.painter, up, u(v, 12), 0xFF303E4C)
+        button(&v, &f, at(up.x + u(v, 8), up.y + u(v, 8), w, high), "Screen", .share, 1, 0, ember_dark, ember)
+        button(&v, &f, at(up.x + u(v, 16) + w, up.y + u(v, 8), w, high), "Camera", .share, 2, 0, ember_dark, ember)
+      }
+      x = go(x, -(w + u(v, 8)))
+    }
     let is_on = Recorders.is_on(e.recorder)
     if not small or is_on {
       // How long it is by now stands on the button that ends it.
@@ -1813,7 +1910,7 @@ positional fn draw_settings(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Paint
   y[0] = go(y[0], u(v, 42))
   setting(&v, &f, x, &y, w, "Nothing moves", v.still, 5)
   setting(&v, &f, x, &y, w, "Start with the system", v.starts, 6)
-  for i in 1..=5u8 {
+  for i in 1..=parts_all {
     if Docks.has(v.dock, i) { continue }
     button(&v, &f, at(x, y[0], w, u(v, 36)), part_words(i), .bring, i, 0, raised, ink)
     y[0] = go(y[0], u(v, 42))
@@ -1858,6 +1955,7 @@ positional fn part_words(part: u8) -> [u8] {
     2 { "Show the friends" }
     3 { "Show what is written" }
     4 { "Show the bar with mute" }
+    6 { "Show what a friend shows" }
     else { "Show a world" }
   }
 }
@@ -1948,14 +2046,20 @@ positional fn choose_dock(v: &Ui, wide: i32 in -reach..=reach) {
   v.has_places = false
 }
 
+/// What trades with what is written: the world, or what a friend shows if there is no world.
+export positional fn guest_part(v: Ui) -> u8 in 0..16 {
+  return if Docks.has(v.dock, world_part) or not Docks.has(v.dock, sight_part) then world_part else sight_part
+}
+
 /// The part on the stage: the bigger one of the world and what is written, whatever the size of the lists beside them.
 export positional fn main_part(v: Ui) -> u8 {
   let places = stack(Docks.Places())
   Docks.lay(v.dock, at(0, 0, 3000, 2000), 0, &places)
   let words = i64(places.all[words_part].w) * places.all[words_part].h
-  let world = i64(places.all[world_part].w) * places.all[world_part].h
+  let guest = guest_part(v)
+  let world = i64(places.all[guest].w) * places.all[guest].h
   if words == 0 and world == 0 { return Docks.stage(places) }
-  return if world > words then world_part else words_part
+  return if world > words then guest else words_part
 }
 
 /// Has the parts go to where the arrangement has them, in 120 ms.
@@ -1974,14 +2078,15 @@ export positional fn is_moving(v: Ui) -> bool { return v.now < sat(v.moved_at + 
 positional fn place_parts(v: &Ui, a: Painters.Area) {
   Docks.lay(v.dock, a, clamp(u(v, 8), 0, 200), &v.places)
   if v.only_stage and not v.arranging {
-    if main_part(v) == world_part {
+    let guest = guest_part(v)
+    if main_part(v) == guest {
       v.places = Docks.Places()
-      v.places.all[world_part] = all_of(v)
-    } else if Docks.has(v.dock, world_part) {
+      v.places.all[guest] = all_of(v)
+    } else if Docks.has(v.dock, guest) {
       // The circle as a whole is everything but the world.
       let d = stack(Docks.Dock)
       d = v.dock
-      Docks.take(&d, world_part)
+      Docks.take(&d, guest)
       Docks.lay(d, a, clamp(u(v, 8), 0, 200), &v.places)
     }
   }
@@ -2031,7 +2136,7 @@ export positional fn draw(
     talk {
       choose_dock(&v, wide)
       place_parts(&v, inner(main, clamp(u(v, 8), 0, 100)))
-      for i in 1..=5u8 {
+      for i in 1..=parts_all {
         let a = v.shown[i]
         if a.w <= 0 or a.h <= 0 or not Docks.has(v.dock, i) { continue }
         if v.only_stage and v.places.all[i].w == 0 { continue }
@@ -2041,7 +2146,8 @@ export positional fn draw(
           2 { draw_people(&v, &e, &f, a) }
           3 { draw_words(&v, &e, &f, a) }
           4 { draw_you(&v, &e, &f, a) }
-          else { draw_world(&v, &e, &f, a) }
+          5 { draw_world(&v, &e, &f, a) }
+          else { draw_sight(&v, &e, &f, a) }
         }
         if v.arranging { draw_arrange(&v, &f, a) }
       }
@@ -2148,7 +2254,7 @@ positional fn draw_arranging(v: &Ui, f: &Faces.Face, a: Painters.Area) {
   )
   // What is hidden comes back from here.
   var x = box.x
-  for i in 1..=5u8 {
+  for i in 1..=parts_all {
     if Docks.has(v.dock, i) or v.moving != 0 { continue }
     let text_ = part_words(i)
     let w = wide_of(&v, &f, text_, u(v, 13), true) + u(v, 28)
