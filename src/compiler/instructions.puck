@@ -123,6 +123,7 @@ const lines = [
   "xgetbv - 0F01/2 >*",
   "rdpru - 0F01/75 >ad",
   "rdtsc - 0F31 >ad",
+  "rdpmc - 0F33 >ad",
   "lfence - 0FAE/5 >",
   "stmxcsr m4 0FAE/3 >",
   "ldmxcsr m4 0FAE/2 >",

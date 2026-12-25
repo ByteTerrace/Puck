@@ -1,0 +1,81 @@
+/// Has a `puckc` check drawn programs, and reads what it said. The compiler is another process, and any one: so it can
+/// end by a fault or for want of memory without an end to the trial.
+raw module Judging
+import Lists
+import Os
+import Shell
+import Texts
+
+/// What the compiler says of a program.
+export struct Verdict {
+  code: u32 = 0      /// The code that it ended with, or [broken].
+  word: [u8] = ""    /// The code of the first message, such as `X004`.
+  line: [u8] = ""    /// The line with that message.
+}
+
+/// The code of a compiler that the system ended, or did not start.
+export const broken: u32 = greatest(u32)
+
+/// Whether two verdicts are of the same fault.
+export positional fn is_same(a: &Verdict, b: &Verdict) -> bool { return a.code == b.code and a.word == b.word }
+
+/// Whether [v] is that the program does what it says.
+export positional fn is_right(v: &Verdict) -> bool { return v.code == 0 }
+
+/// Whether the compiler came to its end.
+export positional fn is_whole(v: &Verdict) -> bool { return v.code <= 1 }
+
+/// Runs `check` of the compiler at [puckc] on [path], with [words] between, each with a NUL behind it. What it says
+/// comes into the file [said], and what that means into [to]. Returns whether the program does what it says.
+export positional fn check(m: &Shell.Shell, puckc: [u8], words: [u8], path: [u8], said: [u8], to: &Verdict) -> bool {
+  Shell.remove(said)
+  let file = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  let code: u32 = Os.run_program_into(
+    path = address(m.room.joined([puckc, "\0"])),
+    arguments = m.room.joined(["check\0", words, path, "\0"]),
+    to = file,
+  )
+      else broken
+  if file != 0 { Os.close(file = file) }
+  let line = first_error(m.read(said) else "")
+  to.code = code
+  to.word = word_of(line)
+  to.line = line
+  return is_right(&to)
+}
+
+const mark: [u8] = "error "
+
+/// The first line of [text] that tells an error, or nothing.
+export positional fn first_error(text: [u8]) -> [u8] {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if Texts.find(text = line, part = mark) != none { return line }
+  }
+  return ""
+}
+
+// The code of the message in [line].
+positional fn word_of(line: [u8]) -> [u8] {
+  let at = Texts.find(text = line, part = mark) else { return "" }
+  let rest = stack(Texts.Cursor(rest = line[at + length(mark)..]))
+  return rest.read_part(':')
+}
+
+/// Puts the names of the files that `check --each` told something of, as [text] says, behind [to].
+export positional fn told(m: &Shell.Shell, text: [u8], to: &Lists.List(Shell.Path)) {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    // A file stands in a line of its own, and what is said of it in others behind spaces.
+    if Texts.starts_with(text = line, front = " ") or not Texts.ends_with(text = line, end = ".puck:") { continue }
+    m.room.push(&to, Shell.Path(text = line[0..sat(length(line) - 1)]))
+  }
+}
+
+example {
+  let line = first_error("a.puck:\n  a.puck:3:1: error X004: Example failed\n")
+  line == "a.puck:3:1: error X004: Example failed" and word_of(line) == "X004"
+  first_error("All checks passed.\n") == "" and word_of("") == ""
+}

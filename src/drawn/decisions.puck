@@ -1,0 +1,98 @@
+/// The decisions that a drawn program hangs on. Whoever draws takes each one from here as a number, of which 0 is the
+/// simplest choice, and takes nothing else into account. So the same numbers give the same program, and a program is
+/// made smaller by leaving out some of them and making others 0 ([Smaller.run]), without a word about what it is.
+///
+///     d.begin(seed = 7, number = 12)
+///     let count = 1 + d.below(4)
+///     let group = d.open()
+///     ...
+///     d.close(group)
+module Decisions
+import Arenas
+import Chance
+import Lists
+import Supplies
+
+/// The numbers from [first] up to [end], which belong to one thing, such as a statement.
+export struct Group { first: u32 = 0 end: u32 = 0 }
+
+/// Where the decisions come from, and those that were taken.
+export struct Decisions {
+  room: Supplies.Supply
+  seed: u64
+  given: [u32]        // The numbers to take again,
+  is_given: bool      // if there are such.
+  taken: Lists.List(u32)
+  groups: Lists.List(Group)
+}
+
+/// Draws from now on what program [number] of [seed] hangs on. The numbers lie in [room].
+export positional fn begin(d: &Decisions, room: Supplies.Supply, seed: u64, number: u32) {
+  d.room = room
+  d.seed = Chance.splitmix64(seed = seed, index = number)
+  d.given = []
+  d.is_given = false
+  d.taken = Lists.List(memory = [])
+  d.groups = Lists.List(memory = [])
+}
+
+/// Takes the numbers [given] from now on, and 0 behind their end.
+export positional fn begin_again(d: &Decisions, room: Supplies.Supply, given: [u32]) {
+  d.begin(room, 0, 0)
+  d.given = given
+  d.is_given = true
+}
+
+/// Any number.
+export positional fn word(d: &Decisions) -> u32 {
+  let at = d.taken.count
+  let one: u32 = if d.is_given then (d.given[at] else 0) else wrap(Chance.splitmix64(seed = d.seed, index = at) >> 32)
+  d.room.push(&d.taken, one)
+  return one
+}
+
+/// A number below [n].
+export positional fn below(d: &Decisions, n: u32 in 1..) -> u32 in 0..n {
+  let at = d.taken.count
+  let one = d.word()
+  if d.is_given {
+    let _ = d.taken.set(index = at, item = one % n)
+    return one % n
+  }
+  let less = Chance.below(draw = one, n = n)
+  let _ = d.taken.set(index = at, item = less)
+  return less
+}
+
+/// Whether something is so that is so [percent] times in a hundred, and seldom enough else.
+export positional fn is_so(d: &Decisions, percent: u32 in 0..=100) -> bool { return d.below(100) >= 100 - percent }
+
+/// Opens a group with the next number. [close] ends it.
+export positional fn open(d: &Decisions) -> u32 { return d.room.put(&d.groups, Group(first = d.taken.count)) }
+
+/// Ends the group that [open] gave the number [group].
+export positional fn close(d: &Decisions, group: u32) {
+  let own = &d.groups.used()[group] else { return }
+  own.end = d.taken.count
+}
+
+// The same seed takes the same decisions, and what was taken gives them again. Behind their end all are 0.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = stack(Decisions)
+  let two = stack(Decisions)
+  one.begin(room, 7, 3)
+  two.begin(room, 7, 3)
+  let group = one.open()
+  let first = one.below(1000)
+  one.close(group)
+  let second = one.word()
+  first == two.below(1000) and second == two.word()
+  one.groups.get(0) == Group(first = 0, end = 1)
+  two.begin_again(room, one.taken.used())
+  two.below(1000) == first and two.word() == second and two.word() == 0 and not two.is_so(99)
+  not room.short
+}
