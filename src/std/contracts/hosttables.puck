@@ -1,0 +1,123 @@
+/// The table of the host, by which the launcher gives a node what it needs of the system (`spec/abi.md` §5): its head,
+/// and what each entry is. The compiler makes the calls of a node from it, and the launcher fills it.
+///
+/// A new entry gets a row in [entries] and a name in [Call]. The digest is that of the rows, so a node made for another
+/// table ends before it calls anything.
+module HostTables
+import Sha256
+import Texts
+
+/// What stands before the addresses of the entries.
+export struct Head {
+  digest: [u8; 32]     /// what [digest] gives in the launcher
+  version: u32
+  platform: u32        /// 1 Windows, 2 Linux
+  isa: u32
+  page_bytes: u32
+  capabilities: u32    /// bit 0: maps code
+  count: u32           /// how many entries follow
+}
+/// The version of [Head].
+export const version: u32 = 1
+/// Bytes of an entry, which is an address.
+export const entry_bytes: u32 = size(u64)
+
+/// An entry of the table. In [takes] and [gives] each letter is a value: `p` is an address, `4` a `u32` and `8` a
+/// `u64`. [names] are those of the parameters.
+export positional struct Entry { call: Call name: [u8] takes: [u8] gives: [u8] names: [u8] }
+
+/// The entries by their numbers.
+export enum Call: u32 {
+  log = 0 now_ns = 1 sym = 2 object = 3 fetch = 4 store = 5 release = 6 map = 7 unmap = 8 export = 9 reserve = 10
+  seal = 11 commit = 12 decommit = 13 thread = 14 wait = 15 wake = 16 quiescent = 17 gate = 18 next = 19
+  stage_stub = 20 spawn = 21 install = 22 cpu = 23 ready = 24 quit = 25 save = 26 saved = 27 edit = 28 team = 29
+  attempt = 30 each = 31 recall = 32
+}
+
+/// The entries in their order.
+export const entries: [Entry] = [
+  Entry(.log, "log", "p8", "", "text length"),
+  Entry(.now_ns, "now_ns", "", "8", ""),
+  Entry(.sym, "sym", "pp", "p", "library symbol"),
+  Entry(.object, "object", "pp", "p", "digest length"),
+  Entry(.fetch, "fetch", "p", "4", "digest"),
+  Entry(.store, "store", "p8p", "4", "bytes length digest"),
+  Entry(.release, "release", "p", "", "object"),
+  Entry(.map, "map", "pp", "4", "plan handle"),
+  Entry(.unmap, "unmap", "8", "", "handle"),
+  Entry(.export, "export", "844", "p", "handle block ordinal"),
+  Entry(.reserve, "reserve", "48", "p", "pool bytes"),
+  Entry(.seal, "seal", "", "", ""),
+  Entry(.commit, "commit", "p8", "4", "pages bytes"),
+  Entry(.decommit, "decommit", "p8", "", "pages bytes"),
+  Entry(.thread, "thread", "488", "4", "ordinal argument stack"),
+  Entry(.wait, "wait", "p48", "4", "word expected timeout"),
+  Entry(.wake, "wake", "p4", "", "word count"),
+  Entry(.quiescent, "quiescent", "", "", ""),
+  Entry(.gate, "gate", "44p8", "p", "index class target closed"),
+  Entry(.next, "next", "p", "", "plan"),
+  Entry(.stage_stub, "stage_stub", "p", "4", "stub"),
+  Entry(.spawn, "spawn", "pp8", "4", "product arguments length"),
+  Entry(.install, "install", "p8", "4", "manifest sequence"),
+  Entry(.cpu, "cpu", "", "8", ""),
+  Entry(.ready, "ready", "", "", ""),
+  Entry(.quit, "quit", "", "p", ""),
+  Entry(.save, "save", "p4p", "", "worlds count wanted"),
+  Entry(.saved, "saved", "ppp", "4", "digest view length"),
+  Entry(.edit, "edit", "pp", "4", "view length"),
+  Entry(.team, "team", "48", "4", "helpers stack"),
+  Entry(.attempt, "attempt", "8ppp", "4", "plan target context text"),
+  Entry(.each, "each", "4ppp", "", "count target host own"),
+  Entry(.recall, "recall", "p4p", "4", "identity place saves")
+]
+/// How many entries there are.
+export const count: u32 = length(entries)
+
+example { all(for i in 0..count { u32(entries[i].call) == i }) }
+
+/// The name of the type that [sign] stands for in [Entry.takes] and [Entry.gives].
+export fn type_name(sign: u8) -> [u8] {
+  if sign == 'p' { return "ptr" }
+  if sign == '4' { return "u32" }
+  return if sign == '8' then "u64" else "()"
+}
+
+// The most that the text of the entries may take.
+const longest: u64 = 2048
+
+// Writes what the digest is of: a line such as `4 fetch fn(ptr)->u32` for each entry.
+fn describe(to: &Texts.Writer) {
+  to.write("puck.host.v1\0")
+  for i in 0..count {
+    let own = entries[i]
+    to.write_number(i)
+    to.write(" ")
+    to.write(own.name)
+    to.write(" fn(")
+    for k in 0..length(own.takes) {
+      if k != 0 { to.write(",") }
+      to.write(type_name(sign = own.takes[k]))
+    }
+    to.write(")->")
+    to.write(type_name(sign = own.gives[0] else 0))
+    to.write("\n")
+  }
+}
+
+/// Writes the digest of the table to [out]: of the number, the name and the types of each entry.
+export fn digest(out: &[u8; Sha256.digest_bytes]) {
+  let text = stack(Texts.Writer(to = stack([u8; longest])))
+  describe(to = &text)
+  Sha256.hash_software(data = text.written() else "", out = out)
+}
+
+// All of the text fits, and it begins as in `spec/abi.md` §5.
+example {
+  let text = stack(Texts.Writer(to = stack([u8; longest])))
+  describe(to = &text)
+  let all = text.written() else { return false }
+  Texts.starts_with(
+    text = all,
+    front = "puck.host.v1\00 log fn(ptr,u64)->()\n1 now_ns fn()->u64\n2 sym fn(ptr,ptr)->ptr\n",
+  )
+}
