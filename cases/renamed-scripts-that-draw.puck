@@ -1,0 +1,33 @@
+/// A script that was called something else before draws what it drew then, so that a saved world goes on with the same
+/// numbers. They are those of `scripts-that-draw.puck`.
+module ScriptsThatDrew
+
+random sky
+random rain
+struct Lamp { light: u32 = 0 }
+state {
+  seen: u32 = 0
+  lamps: [Lamp; 2]
+}
+
+script flash() from blink {
+  wait 1
+  seen = wrap(seen * 31) ^ random_at(sky, 0)
+  wait 1
+  seen = wrap(seen * 31) ^ random_at(sky, 1)
+}
+script shine(lamp: &Lamp) from glow {
+  wait 1
+  lamp.light = wrap(lamp.light * 31) ^ next_random(rain)
+}
+
+tick {
+  if not flash.running { flash() }
+  if not lamps[1].shine.running { lamps[1].shine() }
+}
+
+example {
+  let own = stack(State)
+  for _ in 0..9 { tick(own = &own) }
+  own.seen == 1725842943 and own.lamps[1].light == 1751588934
+}

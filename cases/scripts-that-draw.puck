@@ -1,0 +1,33 @@
+/// What a script draws goes by its name. `renamed-scripts-that-draw.puck` calls these two something else behind `from`,
+/// and draws the same numbers.
+module ScriptsThatDrew
+
+random sky
+random rain
+struct Lamp { light: u32 = 0 }
+state {
+  seen: u32 = 0
+  lamps: [Lamp; 2]
+}
+
+script blink() {
+  wait 1
+  seen = wrap(seen * 31) ^ random_at(sky, 0)
+  wait 1
+  seen = wrap(seen * 31) ^ random_at(sky, 1)
+}
+script glow(lamp: &Lamp) {
+  wait 1
+  lamp.light = wrap(lamp.light * 31) ^ next_random(rain)
+}
+
+tick {
+  if not blink.running { blink() }
+  if not lamps[1].glow.running { lamps[1].glow() }
+}
+
+example {
+  let own = stack(State)
+  for _ in 0..9 { tick(own = &own) }
+  own.seen == 1725842943 and own.lamps[1].light == 1751588934
+}
