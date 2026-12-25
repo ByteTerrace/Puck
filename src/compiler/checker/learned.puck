@@ -134,6 +134,19 @@ export struct Held {
   is_inside: bool = false
 }
 
+/// The way of a question that went from [from] to all that this is known to be no more than, in the turn [turn], when so
+/// much was known as [changes], [moves] and [facts] say. It [goes_round] where [from] is less than itself. By the ranges alone
+/// of those on the way, [from] and [ahead] is at most 0.
+export struct Walk {
+  from: u32 = nowhere
+  turn: u32 = 0
+  changes: u32 = 0
+  moves: u32 = 0
+  facts: u32 = 0
+  goes_round: bool = false
+  ahead: Edges.End = Edges.least
+}
+
 export struct Learned {
   facts: Lists.List(Row)
   changed: Lists.List(Was)      /// The ranges that conditions made less, as they were before.
@@ -159,7 +172,9 @@ export struct Learned {
   outside: Spans.Span             /// The names of its inputs. No other module has that state, so none lies in it.
   names: u32                    /// How many names were given, each of which stands for one place or variable.
   changes: u32                  /// How often something new was known.
-  turn: u32                     /// How many questions there were.
+  turn: u32                     /// How many ways of questions there were.
+  walked: Walk                  /// The last of them,
+  moves: u32                    /// and how often a range became another one, which such a way reads.
   is_told: bool                 /// Whether what is written now has ended the lives in optionals and enums that it can.
   is_idle: bool                 /// Whether nothing gets here, since a condition around cannot hold.
   outer: u32                    /// The first value that belongs to the turn or the block around this place.
@@ -317,6 +332,7 @@ positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range)
   if known.range != range {
     d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
     known.range = range
+    wrap(l.moves += 1)
   }
   known.seen = l.changes
 }
@@ -600,26 +616,40 @@ export positional fn leads(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: 
 
 // The same, and whether it counts too between which numbers the values on the way lie.
 positional fn gap(l: &Learned, d: &Draft.Draft, a: u32, b: u32, by_ranges: bool) -> i256 {
-  l.start(&d, a)
   let last = stack([Term; most_below])
   let ends = l.below(&d, b, &last)
+  l.walk(&d, a)
+  if l.walked.goes_round { return greatest(i256) }
   var best = least(i256)
+  for end in last[0..ends] {
+    let known = &d.about.used()[end.of] else { break }
+    if known.turn == l.turn { best = max(best, sat(known.way + end.plus)) }
+    if by_ranges { best = max(best, within(known).low.more(end.plus).plus(l.walked.ahead).near()) }
+  }
+  return best
+}
+
+// Goes the way from [a], unless that is the last one and nothing is known by now that was not then.
+positional fn walk(l: &Learned, d: &Draft.Draft, a: u32) {
+  let was = l.walked
+  let is_same = was.from == a and was.turn == l.turn
+  if is_same and was.changes == l.changes and was.moves == l.moves and was.facts == l.facts.count { return }
+  l.start(&d, a)
+  l.walked = Walk(from = a, turn = l.turn, changes = l.changes, moves = l.moves, facts = l.facts.count)
   var k: u32 = 0
   while k < l.way.count and k < patience bound patience {
     let at = l.way.get(k) else { break }
     k += 1
-    let known = Draft.known(&d, at)[0]
-    let ahead = Edges.of(known.way).minus(within(known).high)
-    for end in last[0..ends] {
-      if end.of == at { best = max(best, sat(known.way + end.plus)) }
-      if not by_ranges { continue }
-      let there = within(Draft.known(&d, end.of)[0]).low
-      best = max(best, there.plus(ahead).more(end.plus).near())
+    if at == a and Draft.known(&d, at)[0].way > 0 {
+      l.walked.goes_round = true
+      return
     }
-    if at == a and known.way > 0 { return greatest(i256) }
     l.climb(&d, at)
   }
-  return best
+  for at in l.way.used() {
+    let known = &d.about.used()[at] else { break }
+    l.walked.ahead = l.walked.ahead.greater(Edges.of(known.way).minus(within(known).high))
+  }
 }
 
 // Goes on from [at], which is on the way, to all that it is known to be no more than.
@@ -632,6 +662,10 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
     let far: i256 = known.way + fact.gap else { continue }
     l.reach(&d, fact.high, far)
   }
+  let maker = d.code.maker(at)
+  let step = d.code.step(maker)
+  // What two ways or turns give says nothing itself.
+  if maker == nowhere or step.op == .branch or step.op == .loop { return }
   for nth in 0..2 {
     l.climb_to(&d, known.way, beside(&d, at, nth, true) else Term(nowhere, 0))
     l.climb_to(&d, known.way, scaled(&d, at, nth) else Term(nowhere, 0))
@@ -650,9 +684,7 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
       }
     }
   }
-  let maker = d.code.maker(at)
-  let step = d.code.step(maker)
-  if maker != nowhere and step.op == .add and Draft.is_exact(step) and is_whole(&d, at) {
+  if step.op == .add and Draft.is_exact(step) and is_whole(&d, at) {
     let first = d.code.read_at(maker, 0)
     let second = d.code.read_at(maker, 1)
     for turn in 0..2 {
@@ -832,6 +864,7 @@ positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
     room.push(&l.kept_facts, Fact(fact.low, fact.high, fact.gap))
   }
   l.drop(&d, to.facts)
+  if l.changed.count > to.changed { wrap(l.moves += 1) }
   while l.changed.count > to.changed bound nowhere {
     let was = l.changed.pop() else { break }
     let known = &d.about.used()[was.value] else { break }
@@ -926,10 +959,10 @@ export positional fn beside_all(
   var values = kept
   values.memory.count = 0
   l.again(&d, values)
-  for k in 0..min(length(others), length(to), bits(u32)) {
-    if (asked.above >> k) & 1 != 0 { to[k].above = l.above(&d, others[k], a) }
-    if (asked.below >> k) & 1 != 0 { to[k].below = l.above(&d, a, others[k]) }
-  }
+  let count = min(length(others), length(to), bits(u32))
+  for k in 0..count { if (asked.above >> k) & 1 != 0 { to[k].above = l.above(&d, others[k], a) } }
+  // All of these go one way.
+  for k in 0..count { if (asked.below >> k) & 1 != 0 { to[k].below = l.above(&d, a, others[k]) } }
   l.drop(&d, mark.facts)
   let _ = l.leave(&d, mark)
 }
