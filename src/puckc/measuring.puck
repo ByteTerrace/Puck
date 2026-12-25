@@ -57,6 +57,10 @@ const most_rounds: u32 = 2000
 const least_rounds: u32 = 50
 // The nanoseconds that the core works before the first sample, so that its frequency has settled.
 const spin: u64 = 300000000
+// By how much the loop of empty calls beside a sample may take more than at its calmest, as a part of that: with a
+// counter of the core's own cycles, and with the time-stamp counter, which also counts more where the core is slower.
+const calm_cycles: u64 = 32
+const calm_time: u64 = 8
 // How many calls the loop of empty calls makes that stands before and behind each sample.
 const witness_calls: u64 = 2000
 // The least difference that is told, in thousandths of a cycle: 0.9 cycles, and no less than a hundredth.
@@ -216,6 +220,7 @@ struct Work {
   calm: u64
   calmest: u64
   rows: u32
+  fits: bool           // Whether the model is that of this processor, and the cycles are its own.
   far: u32             // How many rows are far from the model in both loops.
   aparts: Lists.List(i64)
 }
@@ -318,7 +323,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   w.counts = not plain_time and has_cycles()
   w.core = Os.pin_thread()
   w.is_preferred = Os.prefer_thread()
-  let is_zen = is_zen()
+  let is_zen = is_zen(amd())
   for k in 0..Probes.most_events {
     if told_events[k].kind == 0 or is_zen {
       w.pages[k] = opened(told_events[k].kind, told_events[k].code)
@@ -373,12 +378,31 @@ fn has_cycles() -> bool {
   return cpuid(leaf = 0x80000008, subleaf = 0).y & 0x10 != 0
 }
 
-// Whether the processor is an AMD one of the families 17h or 19h, Zen to Zen 4.
-fn is_zen() -> bool {
+// The processor as an AMD one says what it is: its family and its model behind that, or 0 for one of another maker.
+fn amd() -> u32 {
   let maker = cpuid(leaf = 0, subleaf = 0)
-  if (maker.y, maker.w, maker.z) != (0x68747541, 0x69746E65, 0x444D4163) { return false }      // "AuthenticAMD"
-  let family = (cpuid(leaf = 1, subleaf = 0).x >> 20) & 0xFF
-  return family == 8 or family == 10
+  if (maker.y, maker.w, maker.z) != (0x68747541, 0x69746E65, 0x444D4163) { return 0 }      // "AuthenticAMD"
+  let word = cpuid(leaf = 1, subleaf = 0).x
+  let family = ((word >> 8) & 0xF) + ((word >> 20) & 0xFF)
+  return (family << 8) | ((word >> 12) & 0xF0) | ((word >> 4) & 0xF)
+}
+
+// Whether that is one of the families 17h or 19h, Zen to Zen 4.
+positional fn is_zen(amd: u32) -> bool { return amd >> 8 == 0x17 or amd >> 8 == 0x19 }
+
+// Whether that is a processor that the price model has: with [upper] Zen 4, and Zen 2 without.
+positional fn is_modelled(amd: u32, upper: bool) -> bool {
+  let model = amd & 0xFF
+  if not upper { return amd >> 8 == 0x17 and model >= 0x30 }
+  return amd >> 8 == 0x19 and (model >> 4 == 1 or model >> 4 == 6 or model >> 4 == 7 or model >> 4 == 10)
+}
+
+// The Steam Deck, a Zen 3, a Zen 4 and a processor of Intel.
+example {
+  is_modelled(0x1790, false) and not is_modelled(0x1790, true)
+  is_zen(0x1921) and not is_modelled(0x1921, false) and not is_modelled(0x1921, true)
+  is_modelled(0x1974, true) and not is_modelled(0x1974, false)
+  not is_zen(0) and not is_modelled(0, false) and not is_modelled(0, true)
 }
 
 // The name that the processor gives itself.
@@ -654,6 +678,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   w.frame = u64(address(b.code.frame))
   row.isa = b.code.isa(image)
   w.upper = b.core.upper
+  w.fits = w.counts and is_modelled(amd(), w.upper)
   w.cycles = b.core.cycles
   w.picoseconds = b.core.picoseconds
   w.now = u64(b.code.address_of(image, sat(b.now - 1)))
@@ -779,9 +804,9 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   let all = Taken(cycles = cycles, ticks = ticks, loops = loops, columns = columns, rounds = row.rounds, batch = n)
   let empty = find(&probes, b.asked, false, false)
   let link = find(&probes, sat(b.asked + 1), true, false)
-  if empty != nowhere { row.empty = loop_of(&r, all, empty) }
-  if link != nowhere { row.link = loop_of(&r, all, link) }
   w.put_side(&b, &r, all, &probes, 0, &row.first)
+  if empty != nowhere { row.empty = loop_of(&r, all, empty, row.first.alone.middle) }
+  if link != nowhere { row.link = loop_of(&r, all, link, row.first.chained.middle) }
   if b.asked < 2 { return }
   row.has_second = true
   w.put_side(&b, &r, all, &probes, 1, &row.second)
@@ -939,7 +964,9 @@ positional fn watched(w: &Work) -> u64 {
 positional fn sift(w: &Work, cycles: &[i64], ticks: &[i64], beside: &[u64]) {
   if w.calm == greatest(u64) { return }
   let quiet = min(w.calmest, w.calm)
-  let most = if w.calm > sat(quiet + quiet / 8) then 0 else sat(w.calm + w.calm / 32)
+  let part = if w.counts then calm_cycles else calm_time
+  let quiet_part: u64 = if w.counts then 8 else 4
+  let most = if w.calm > sat(quiet + quiet / quiet_part) then 0 else sat(w.calm + w.calm / part)
   for k in 0..length(beside) {
     if beside[k] <= most { continue }
     beside[k] = 0
@@ -978,6 +1005,10 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
   let far = if first > second then first - second else second - first
   // The two counters are read one after the other, which a short loop notices: some 40 cycles are no change.
   if why == .none and far > sat(2000 + 40000000 / max(one.other, 1)) { why = .frequency }
+  // Time tells no other work from a slower core. A core that is as slow before the sample as after it did not change.
+  if why == .none and not w.counts and max(before, after) > sat(min(before, after) + min(before, after) / calm_cycles) {
+    why = .shared
+  }
   if why == .none and (two.cycles <= one.cycles or two.ticks <= one.ticks) { why = .backwards }
   w.tried = sat(w.tried + 1)
   if why != .none {
@@ -1053,9 +1084,9 @@ example {
 }
 
 // Whether twice the calls did not take twice as long, so that nobody knows what a call takes: the [middle] sample is
-// then less than the [least] that a call takes.
-positional fn is_uneven(least: i64, middle: i64) -> bool {
-  return middle < sat(least - max(least / under_part, under))
+// then less than the [least] that a call takes. Of an empty loop this only counts beside what the calls [beside] take.
+positional fn is_uneven(least: i64, middle: i64, beside: i64) -> bool {
+  return middle < sat(least - max(max(least, beside) / under_part, under))
 }
 
 // A loop that was not measured.
@@ -1075,17 +1106,26 @@ positional fn unknown(count: u32, why: [u8]) -> Loop {
 // [a] without [b], or [nothing] where one of them is not known.
 positional fn without(a: i64, b: i64) -> i64 { return if a == nothing or b == nothing then nothing else sat(a - b) }
 
+// What a call of [loop] took without what the loop around nothing took, [empty], or [nothing]. A call that takes clearly
+// less than that one tells nothing: the empty loop took longer by itself.
+positional fn net_of(loop: Loop, empty: i64) -> i64 {
+  let net = without(loop.middle, empty)
+  return if net < -least_cycles then nothing else net
+}
+
 example {
-  is_uneven(12552, 6201)
-  not is_uneven(43119218, 42797906)
-  not is_uneven(300, 0)
+  net_of(Loop(count = 9, middle = 22950), 24130) == nothing
+  net_of(Loop(count = 9, middle = 22950), 23130) == -180
+  is_uneven(12552, 6201, 0) and not is_uneven(12552, 6201, 2500000)
+  not is_uneven(43119218, 42797906, 0)
+  not is_uneven(300, 0, 0)
   let none_left = unknown(0, "no sample was left")
   without(none_left.middle, 5000) == nothing and without(5000, none_left.middle) == nothing
   not is_far(none_left, 5000, 6000) and not is_far(Loop(count = 9, middle = 90000), nothing, 6000)
   is_far(Loop(count = 9, middle = 90000), 5000, 6000)
 }
 
-positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
+positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64) -> Loop {
   let all = kept(&r, t.cycles, t, k, 2)
   if length(all) == 0 { return unknown(0, "no sample was left") }
   let ticks = kept(&r, t.ticks, t, k, 2)
@@ -1096,20 +1136,22 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
   // The least that a call took is what the least longer loop took more than the least shorter one: something else on
   // the core only makes a loop longer.
   let low = lows_of(t, k)
+  // Where the core changed its frequency from one to the other, that can be more than what a call usually took.
   let least: i64 = wrap(i64(min(u128(sat(low.y - low.x)) * 1000 / max(t.batch, 1), 1 << 62)))
-  if is_uneven(least, middle) {
+  if is_uneven(least, middle, beside) {
     return unknown(wrap(u32(length(all))), "twice the calls did not take twice as long")
   }
+  let middle_ticks = Samples.middle(sorted = ticks)
   let events = Events(
     four = (event_of(&r, t, k, 0), event_of(&r, t, k, 1), event_of(&r, t, k, 2), event_of(&r, t, k, 3)),
     last = event_of(&r, t, k, 4),
   )
   return Loop(
     count = wrap(u32(length(all))),
-    least = least,
+    least = min(least, middle),
     middle = middle,
-    least_ticks = wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))),
-    ticks = Samples.middle(sorted = ticks),
+    least_ticks = min(wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))), middle_ticks),
+    ticks = middle_ticks,
     apart = if middle > 0 then wrap(i64(i128(far) * 1000000 / middle)) else 0,
     events = events,
   )
@@ -1136,13 +1178,13 @@ positional fn put_side(
   to.long = w.cycles_of(model.longest)
   to.bytes = model.bytes
   let alone = find(&probes, k, false, false)
-  if alone != nowhere { to.alone = loop_of(&r, t, alone) }
+  if alone != nowhere { to.alone = loop_of(&r, t, alone, 0) }
   to.longest = to.alone
   let long = find(&probes, k, false, true)
-  if long != nowhere { to.longest = loop_of(&r, t, long) }
+  if long != nowhere { to.longest = loop_of(&r, t, long, 0) }
   let waiting = find(&probes, k, true, false)
   if waiting != nowhere {
-    to.chained = loop_of(&r, t, waiting)
+    to.chained = loop_of(&r, t, waiting, 0)
     to.has_chain = true
   }
 }
@@ -1272,6 +1314,11 @@ positional fn ratio_of(r: &Supplies.Supply, part: i64, whole: i64) -> [u8] {
   return hundredths(&r, wrap(i64(min(i128(part) * 1000 / whole, 1 << 40))))
 }
 
+// What is left of a loop by the price of the model, or a dash where that has another processor.
+positional fn ratio(w: &Work, r: &Supplies.Supply, net: i64, model: i64) -> [u8] {
+  return if w.fits then ratio_of(&r, net, model) else "-"
+}
+
 // So many thousandths of a tick of the time-stamp counter in thousandths of a nanosecond.
 positional fn time_of(w: &Work, ticks: i64) -> i64 {
   if ticks == nothing { return nothing }
@@ -1293,7 +1340,7 @@ positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
 
 // Whether what is left of [loop] without [empty] is more than a quarter from [model].
 positional fn is_far(loop: Loop, empty: i64, model: i64) -> bool {
-  let left = without(loop.middle, empty)
+  let left = net_of(loop, empty)
   if left == nothing or model == nothing or model <= 0 { return false }
   return 4 * i128(left) > 5 * i128(model) or 4 * i128(left) < 3 * i128(model)
 }
@@ -1322,6 +1369,10 @@ positional fn say_machine(w: &Work, p: &Excerpts.Page) {
   if not w.is_preferred { p.write(" The system did not let the thread run before others.") }
   p.write("\nThe model is that of ")
   p.write(if w.upper then "Zen 4 (the Steam Machine)" else "Zen 2 (the Steam Deck)")
+  if not w.fits {
+    p.write(if is_modelled(amd(), w.upper) then " and has cycles of its core, so that no `ratio` is told"
+        else ", which this processor is not, so that no `ratio` is told")
+  }
   p.write(".\nA call takes what a loop of 2n calls takes more than one of n. `empty` is the same loop around a ")
   p.write("function that does\nnothing, and for calls that wait around one that gives its first argument back. ")
   p.write("`net` is a call without\nthat, and `ratio` is `net` by the price of the model.\n")
@@ -1340,13 +1391,13 @@ positional fn say_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, empt
     p.write("\n")
     return
   }
-  let net = without(loop.middle, empty)
+  let net = net_of(loop, empty)
   cell(&p, hundredths(&r, loop.least), 9)
   cell(&p, hundredths(&r, loop.middle), 9)
   cell(&p, hundredths(&r, empty), 9)
   cell(&p, hundredths(&r, net), 9)
   cell(&p, hundredths(&r, model), 9)
-  cell(&p, ratio_of(&r, net, model), 7)
+  cell(&p, w.ratio(&r, net, model), 7)
   cell(&p, hundredths(&r, w.time_of(loop.least_ticks)), 11)
   cell(&p, hundredths(&r, w.time_of(loop.ticks)), 9)
   p.write("\n")
@@ -1423,12 +1474,16 @@ positional fn say_compared(p: &Excerpts.Page, name: [u8], c: Compared, first: i6
 }
 
 // Says below the line of a row that its loop [name] was not measured.
-positional fn say_unknown(p: &Excerpts.Page, name: [u8], loop: Loop) {
-  if loop.why == "" { return }
+positional fn say_unknown(p: &Excerpts.Page, name: [u8], loop: Loop, empty: i64) {
+  let why = if loop.why != "" then loop.why
+      else if without(loop.middle, empty) != nothing and net_of(loop, empty) == nothing
+      then "the empty loop took longer"
+      else ""
+  if why == "" { return }
   p.write("  ")
   p.write(name)
   p.write(": not measured, ")
-  p.write(loop.why)
+  p.write(why)
   p.write("\n")
 }
 
@@ -1472,34 +1527,35 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
   let kind = min(row.isa, 2)
   w.targets[kind] = sat(w.targets[kind] + 1)
   let first = &row.first
-  let is_far = is_far(first.alone, row.empty.middle, first.usual)
+  let is_far = w.fits
+      and is_far(first.alone, row.empty.middle, first.usual)
       and (not first.has_chain or is_far(first.chained, row.link.middle, first.chains))
   if is_far { w.far = sat(w.far + 1) }
   if first.alone.apart != nothing { m.room.push(&w.aparts, first.alone.apart) }
   if w.board {
     label(&p, row.name, 44)
-    let alone = without(first.alone.middle, row.empty.middle)
+    let alone = net_of(first.alone, row.empty.middle)
     cell(&p, hundredths(&r, row.empty.middle), 8)
     cell(&p, hundredths(&r, alone), 8)
     cell(&p, hundredths(&r, first.usual), 8)
-    cell(&p, ratio_of(&r, alone, first.usual), 7)
-    let waiting = without(first.chained.middle, row.link.middle)
+    cell(&p, w.ratio(&r, alone, first.usual), 7)
+    let waiting = net_of(first.chained, row.link.middle)
     cell(&p, if first.has_chain then hundredths(&r, row.link.middle) else "-", 8)
     cell(&p, if first.has_chain then hundredths(&r, waiting) else "-", 8)
     cell(&p, hundredths(&r, first.chains), 8)
-    cell(&p, if first.has_chain then ratio_of(&r, waiting, first.chains) else "-", 7)
-    let long = without(first.longest.middle, row.empty.middle)
+    cell(&p, if first.has_chain then w.ratio(&r, waiting, first.chains) else "-", 7)
+    let long = net_of(first.longest, row.empty.middle)
     cell(&p, hundredths(&r, long), 8)
     cell(&p, hundredths(&r, first.long), 8)
-    cell(&p, ratio_of(&r, long, first.long), 7)
+    cell(&p, w.ratio(&r, long, first.long), 7)
     cell(&p, percent(&r, first.alone.apart), 8)
     p.write(if is_far then " *\n" else "\n")
     if row.unclear != 0 { say_unclear(&p, "  ", &row, "\n") }
-    say_unknown(&p, "the empty loop", row.empty)
-    say_unknown(&p, "alone", first.alone)
-    say_unknown(&p, "the empty loop of calls that wait", row.link)
-    say_unknown(&p, "waiting", first.chained)
-    say_unknown(&p, "longest cases", first.longest)
+    say_unknown(&p, "the empty loop", row.empty, 0)
+    say_unknown(&p, "alone", first.alone, row.empty.middle)
+    say_unknown(&p, "the empty loop of calls that wait", row.link, 0)
+    say_unknown(&p, "waiting", first.chained, row.link.middle)
+    say_unknown(&p, "longest cases", first.longest, row.empty.middle)
     if is_far and counts_any(&w) {
       p.write("  a call alone:")
       for e in 0..Probes.most_events {
@@ -1554,8 +1610,8 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     say_compared(&p, "alone", row.alone, first.alone.middle)
     say_compared(&p, "waiting", row.chained, first.chained.middle)
   }
-  say_unknown(&p, "the empty loop", row.empty)
-  if first.has_chain { say_unknown(&p, "the empty loop of calls that wait", row.link) }
+  say_unknown(&p, "the empty loop", row.empty, 0)
+  if first.has_chain { say_unknown(&p, "the empty loop of calls that wait", row.link, 0) }
   p.write("Two passes differ by ")
   p.write(percent(&r, first.alone.apart))
   p.write(" alone")
@@ -1582,9 +1638,13 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
     p.write(percent(&r, Samples.middle(sorted = all)))
     p.write(" in the middle row and by ")
     p.write(percent(&r, all[sat(length(all) - 1)] else 0))
-    p.write(" at most. ")
-    p.write_number(w.far)
-    p.write(" are more than a quarter from the model in both loops (*).\n")
+    p.write(" at most.")
+    if w.fits {
+      p.write(" ")
+      p.write_number(w.far)
+      p.write(" are more than a quarter from the model in both loops (*).")
+    }
+    p.write("\n")
     var is_first = true
     for isa: u32 in 0..3 {
       if w.targets[isa] == 0 { continue }
@@ -1606,12 +1666,17 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
   p.write(" in which the thread did not run all the time,\n")
   p.write_number(w.dropped[1])
   p.write(" in which the system moved it or mended a page, ")
-  p.write_number(w.dropped[3])
-  p.write(" in which the core changed its frequency, ")
+  if w.counts {
+    p.write_number(w.dropped[3])
+    p.write(" in which the core changed its frequency, ")
+  }
   p.write_number(w.dropped[4])
   p.write(" in which twice the calls took no longer,\nand ")
   p.write_number(w.dropped[5])
   p.write(" beside which the core did other work: a loop of empty calls took longer there.\n")
+  if not w.counts {
+    p.write("The time-stamp counter does not show whether the core changed its frequency, which then looks like other work.\n")
+  }
 }
 
 // ---- The same as JSON
@@ -1728,7 +1793,9 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
   w.rows = sat(w.rows + 1)
   p.write(",\"cycles\":\"")
   p.write(if w.counts then "core" else "time")
-  p.write("\",\"target\":\"")
+  p.write("\",\"fits_model\":")
+  p.write(if w.fits then "true" else "false")
+  p.write(",\"target\":\"")
   p.write(if row.isa == 2 then "upper" else if row.isa == 1 then "baseline" else "both")
   p.write("\",\"cases\":")
   p.write_number(row.cases)
