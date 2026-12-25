@@ -14,7 +14,8 @@
 ///
 /// The price is a result of its own ([price_key]). It follows from all that the proof does, and from the code that
 /// makes machine code and prices that ([OwnCode.price]). So a change there asks for the prices again and proves
-/// nothing.
+/// nothing. How much worse a right side may be is no part of a price: whoever takes one that is known judges it anew
+/// ([Settled]).
 ///
 /// The code has neither the names nor the order of functions in it, and no names of values. What stands behind `via` is
 /// tried with the tests of a module and says nothing of whether the line holds, so it is not there either.

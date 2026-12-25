@@ -218,7 +218,8 @@ and of all that they call, what is known of the parameters, and the prover. A co
 another file asks nothing again, and an edit asks only about the lines that reach it. That a line does
 not hold is never kept, so each check finds it out and says so. A proof is checked when it is found.
 It stays with the module for `PUCK_KEPT=prove`, which checks it again. What the two sides cost has a key of
-its own, which covers the code generator too, so a change there prices all lines again and proves none.
+its own, which covers the code generator too, so a change there prices all lines again and proves none. Whether that is
+too much is not kept: each check judges the price that it finds.
 
 That the blocks of a module passed is kept the same way, in the file `trials`, with the counts that the last line of
 `check` needs. A module whose [key](../compiler/kept_trials.puck) is there is not tried again: the last line is the

@@ -277,29 +277,101 @@ positional fn settle_one(
     KeptProofs.put_holds(&held, key, &fact)
     proofs.put(key, log.used(), &stays)
   }
-  if is_priced and not proves {
-    fact.both = was.both
-  } else {
-    wrap(known.priced += 1)
-    let both = weigh(&m, &room, &terms, &keeps, &by, row)
-    if is_priced and both != was.both {
-      held.drop(price)
-      known.differs = true
-    }
-    if both.is_wrong {
-      Tried.put_failure(&c, &room, &failures, .unproved, test.line, wrong_sides)
-      return true
-    }
-    if Weighed.is_dear(both) {
-      Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), both))
-      return true
-    }
-    fact.both = both
-    KeptProofs.put_priced(&held, price, &fact, &room)
+  let worth = price_of(
+    &held,
+    price,
+    was.both,
+    is_priced,
+    proves,
+    &known,
+    &room,
+    &fact,
+    () { weigh(&m, &room, &terms, &keeps, &by, row) },
+  )
+  if worth == .wrong {
+    Tried.put_failure(&c, &room, &failures, .unproved, test.line, wrong_sides)
+    return true
+  }
+  if worth == .dear {
+    Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), fact.both))
+    return true
   }
   put_fact(&c, &stays, test, name, &fact, &facts)
   let _ = say_holds(&own, name)
   return true
+}
+
+// What a price says of a line: that it may cost that, that the code of its sides is not right, or that the right side
+// costs too much.
+enum Worth { fine wrong dear }
+
+// Has [fact] have what the two sides of a line cost: [was], which [held] has under [key] if the price [is_priced], or
+// else what [weighs] gives. With [proves] that is asked in any case and compared.
+//
+// How much worse a right side may be is not part of what [weigh] reaches, so the key does not have it. A price that was
+// known is judged here like a new one: another compiler that found it good may have allowed more.
+positional fn price_of(
+  held: &KeptResults.Results,
+  key: [u8],
+  was: Weighed.Both,
+  is_priced: bool,
+  proves: bool,
+  known: &KeptProofs.Lines,
+  room: &Supplies.Supply,
+  fact: &KeptProofs.Fact,
+  weighs: fn() -> Weighed.Both,
+) -> Worth {
+  let is_taken = is_priced and not proves
+  fact.both = if is_taken then was else weighs()
+  if not is_taken {
+    wrap(known.priced += 1)
+    if is_priced and fact.both != was {
+      held.drop(key)
+      known.differs = true
+    }
+  }
+  if fact.both.is_wrong { return .wrong }
+  if Weighed.is_dear(fact.both) { return .dear }
+  if not is_taken { KeptProofs.put_priced(&held, key, &fact, &room) }
+  return .fine
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let held = stack(KeptResults.Results)
+  held.room.open(&arena.source)
+  held.is_open = true
+  let known = stack(KeptProofs.Lines)
+  let key: [u8] = "a digest of thirty-two bytes, or"
+  let left = Weighed.Weight(usual = 900, longest = 900, bytes = 20)
+  let good = Weighed.Both(left = left, right = left, is_known = true)
+  let dear = Weighed.Both(
+    left = left,
+    right = Weighed.Weight(usual = 9000, longest = 9000, bytes = 20),
+    is_known = true,
+  )
+  let was = stack(KeptProofs.Fact)
+  let fact = stack(KeptProofs.Fact)
+  // What costs too much is not kept, and what is good is.
+  price_of(&held, key, was.both, false, false, &known, &room, &fact, () { dear }) == .dear
+  not KeptProofs.has_price(&held, key, &was)
+  price_of(&held, key, was.both, false, false, &known, &room, &fact, () { good }) == .fine
+  KeptProofs.has_price(&held, key, &was) and was.both == good and known.priced == 2
+  // Then nobody weighs again, unless all is to be compared.
+  price_of(&held, key, was.both, true, false, &known, &room, &fact, () { dear }) == .fine
+  known.priced == 2 and fact.both == good and not known.differs
+  price_of(&held, key, was.both, true, true, &known, &room, &fact, () { dear }) == .dear
+  known.priced == 3 and known.differs and not KeptProofs.has_price(&held, key, &was)
+  // A price that a compiler kept which allowed more is refused all the same, and stays what it is.
+  known.differs = false
+  fact.both = dear
+  KeptProofs.put_priced(&held, key, &fact, &room)
+  KeptProofs.has_price(&held, key, &was) and was.both == dear
+  price_of(&held, key, was.both, true, false, &known, &room, &fact, () { good }) == .dear
+  known.priced == 3 and fact.both == dear and not known.differs and KeptProofs.has_price(&held, key, &was)
 }
 
 // What [decide] came to: whether the line holds, whether that was proved or every input was tried, and whether the
@@ -412,6 +484,7 @@ positional fn put_fact(
 // ends and to the numbers of the code: that finds a mistake, and is not what is usual.
 //
 // This function and all that it reaches makes the price, and the key of each price has its digest ([OwnCode.price]).
+// Whether a line may cost that is asked each time ([price_of]).
 positional fn weigh(
   m: &Pir.Module,
   room: &Supplies.Supply,
