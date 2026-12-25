@@ -1,6 +1,7 @@
 /// What the trials have in common: where the stand-ins are, how a trial says what it found, and a job of its own for
 /// each.
 raw module TrialRuns
+import Chance
 import Exchanges
 import Jobs
 import Lists
@@ -205,8 +206,7 @@ export positional fn write(r: &Run, name: [u8], text: [u8]) -> [u8] {
 export positional fn fill(to: &[u8], from: u64) {
   for i in 0..length(to) {
     let place = from + i else 0
-    let word = wrap((place / 8 + 1) * 0x9E3779B97F4A7C15)
-    let mixed = wrap((word ^ (word >> 29)) * 0xBF58476D1CE4E5B9)
-    to[i] = u8((mixed >> (place % 8 * 8)) & 0xFF)
+    let word = Chance.splitmix64(seed = 0, index = place / 8)
+    to[i] = u8((word >> (place % 8 * 8)) & 0xFF)
   }
 }

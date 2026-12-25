@@ -424,9 +424,9 @@ export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [He
   let one = all[nth] else { return }
   let code = stack(Lists.List(u8))
   let own = one.locals
-  WasmBytes.number(&room, &code, length(own))
+  room.push_leb(&code, length(own))
   for letter in own {
-    WasmBytes.number(&room, &code, 1)
+    room.push_leb(&code, 1)
     room.push(&code, u8(WasmBytes.type_of(letter)))
   }
   let rest = stack(Texts.Cursor(rest = one.code))
@@ -441,7 +441,7 @@ export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [He
 /// Puts the body of a helper that nobody calls behind [to]. It keeps its number, and stops.
 export positional fn write_unasked(room: &Supplies.Supply, to: &Lists.List(u8)) {
   let code = stack(Lists.List(u8))
-  WasmBytes.number(&room, &code, 0)
+  room.push_leb(&code, 0)
   WasmRules.put(&room, &code, .unreachable)
   WasmRules.put(&room, &code, .end)
   WasmBytes.text(&room, &to, code.used())
@@ -486,7 +486,7 @@ positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: 
       }
     }
     WasmRules.put(&room, &to, .call)
-    WasmBytes.number(&room, &to, u64(first) + place(all, name))
+    room.push_leb(&to, u64(first) + place(all, name))
     return
   }
   let own = meaning(word)
@@ -500,8 +500,8 @@ positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: 
     numbered {
       WasmRules.put(&room, &to, own.op)
       // An alignment stands before what is added to an address.
-      if own.op == .i32_load or own.op == .i64_load { WasmBytes.number(&room, &to, 0) }
-      WasmBytes.number(&room, &to, own.number)
+      if own.op == .i32_load or own.op == .i64_load { room.push_leb(&to, 0) }
+      room.push_leb(&to, own.number)
     }
     root {
       // The nearest root of 53 digits, cut to a whole number.
@@ -511,18 +511,18 @@ positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: 
     }
     base {
       WasmRules.put(&room, &to, .global_get)
-      WasmBytes.number(&room, &to, WasmBytes.global_base)
+      room.push_leb(&to, WasmBytes.global_base)
     }
     store {
       WasmRules.put(&room, &to, own.op)
-      for _ in 0..2 { WasmBytes.number(&room, &to, 0) }
+      for _ in 0..2 { room.push_leb(&to, 0) }
     }
     number {
       WasmRules.put(&room, &to, own.op)
       if own.op == .f32_const {
         WasmBytes.fixed(&room, &to, wrap(u32(own.number)))
       } else {
-        WasmBytes.signed(&room, &to, if own.op == .i32_const then i64(wrap(i32(own.number))) else wrap(i64(own.number)))
+        room.push_signed_leb(&to, if own.op == .i32_const then i64(wrap(i32(own.number))) else wrap(i64(own.number)))
       }
     }
   }

@@ -1,0 +1,71 @@
+/// What a device says of its reports in a descriptor of HID (Device Class Definition for HID 1.11, section 6.2.2):
+/// which collections it has, and whether its reports begin with a number. Windows reads that itself, and Linux hands
+/// the bytes.
+module Descriptors
+
+/// A collection that no other one has in it.
+export struct Collection { page: u16 = 0 usage: u16 = 0 }
+/// The most collections that are told of.
+export const most: u32 = 16
+/// A descriptor that was read.
+export struct Descriptor { count: u32 in 0..=most collections: [Collection; most] is_numbered: bool }
+
+/// Reads [bytes] into [d], which holds nothing.
+export fn read(d: &Descriptor, bytes: [u8]) {
+  var at: u64 = 0
+  var page: u32 = 0
+  var usage: u32? = none
+  var depth: u32 = 0
+  while at < length(bytes) bound 65536 else { return } {
+    let prefix = bytes[at]
+    // A long item says its length. None has a meaning.
+    if prefix == 0xFE {
+      at = min(at + 3 + (bytes[at + 1] else 0), length(bytes))
+      continue
+    }
+    let size: u64 = if prefix & 3 == 3 then 4 else prefix & 3
+    let data = bytes[at + 1..][0..size] else { return }
+    var value: u32 = 0
+    for i in 0..size { value = value | (u32(data[i]) << (i * 8)) }
+    at = min(at + 1 + size, length(bytes))
+    match prefix >> 2 {
+      1 { page = value }                                     // A usage page.
+      33 { d.is_numbered = true }                            // The number of a report.
+      2, 6 { if usage == none { usage = value } }            // A usage, or the first one of several.
+      40 {                                                   // A collection begins,
+        if depth == 0 and d.count < most {
+          let first = usage else 0
+          d.collections[d.count] = Collection(
+            page = u16(if first > 0xFFFF then first >> 16 else page & 0xFFFF),
+            usage = u16(first & 0xFFFF),
+          )
+          d.count += 1
+        }
+        depth = sat(depth + 1)
+        usage = none
+      }
+      48 {                                                   // and ends.
+        depth = sat(depth - 1)
+        usage = none
+      }
+      32, 36, 44 { usage = none }                            // What a usage is said for.
+      else { }
+    }
+  }
+}
+
+example {
+  // A mouse with a number, and behind it the reports of a Steam Deck, whose page has two bytes.
+  let d = stack(Descriptor)
+  d.read([
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02, 0xC0,
+    0xC0, 0x06, 0xFF, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x09, 0x02, 0x81, 0x02, 0xC0
+  ])
+  d.count == 2 and d.collections[0] == Collection(page = 1, usage = 2)
+  d.collections[1] == Collection(page = 0xFFFF, usage = 1) and d.is_numbered
+}
+property(bytes: [u8]) {
+  let d = stack(Descriptor)
+  d.read(bytes)
+  d.count <= most
+}

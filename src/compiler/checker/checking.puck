@@ -214,6 +214,7 @@ export struct Local {
 /// What a local stood for where a way or a turn of a loop began or ended.
 export struct End {
   value: u32 = nowhere
+  of: u32 = nowhere      /// The local, where a loop on trial notes what was done to one.
   range: Bounds.Range = Bounds.Range()
   steady: bool = false   /// Whether all that a loop does with it is to add to it.
   /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
@@ -231,6 +232,7 @@ export struct Pair { low: Side high: Side gap: i256 stands: bool = true }
 export struct Turn {
   merged: Spans.Span = Spans.Span()
   ended: u32 = 0
+  gained: u32 = 0         /// The first of [Checking.gained] that is of this turn.
   pairs: Spans.Span = Spans.Span()
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
   is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
@@ -1272,7 +1274,7 @@ export struct Checking {
   owns: Lists.List(Function)     /// The function as it was known where walks began of which nothing is kept ([Looks]).
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
-  gained: Lists.List(End)        /// The values that a loop on trial added to others, each with its gain.
+  gained: Lists.List(End)        /// The values that a loop on trial gave its variables, each with what is known of it.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.

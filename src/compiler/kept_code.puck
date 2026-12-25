@@ -1,4 +1,4 @@
-/// The code of functions that is kept from one build to the next ([Stores]).
+/// The code of functions that is kept from one build to the next ([KeptStores]).
 ///
 /// A function has the same code as long as its own steps and what those name mean the same. Its key is taken after the
 /// passes put other functions into it, so these stand in its steps ([KeptSteps]). Of a function that it calls the key
@@ -18,7 +18,7 @@ import Pens
 import Pir
 import PirText
 import Selection
-import Stores
+import KeptStores
 import Supplies
 import Texts
 import Unwinding
@@ -68,7 +68,7 @@ export struct Stored {
 export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
   if not k.steps.is_open() {
     if not k.steps.room.is_open { k.steps.room.open(&room.from) }
-    k.steps.open(&m, stack(Stores.Store))
+    k.steps.open(&m, stack(KeptStores.Store))
   }
   k.seen = m
   k.seen.functions = Lists.List(memory = [])

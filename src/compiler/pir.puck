@@ -97,8 +97,8 @@ export flags Traits: u8 {
   ends = 4             /// The [Op.loop] ends by its own condition no later than by its bound.
   variadic = 8         /// The function that [Op.call_pointer] calls takes any number of arguments.
   nonzero = 16         /// [Op.prove] excludes zero too.
-  /// The [Op.load] or [Op.store] is one of those that read or write a struct whole. No other thread has to do with
-  /// these bytes meanwhile, so those that lie beside each other have no order.
+  /// The [Op.load] or [Op.store] is one of those that read or write a struct whole, or a number of 256 bits. No other
+  /// thread has to do with these bytes meanwhile, so those that lie beside each other have no order.
   loose = 32
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
@@ -161,96 +161,98 @@ export enum Op: u8 {
   lanes_roots = 45  /// Gives the square root of each lane, rounded down.
   lanes_reversed = 46  /// Puts the lanes in the order from the last to the first.
   lanes_bits_turned = 47  /// Puts the bits of each byte in the order from the last to the first.
+  lanes_widened = 48  /// Gives each `u32` of 16 bytes as a `u64`.
+  lanes_spread = 49  /// Puts a zero behind each bit of the lower half of each `u64`, in the place of the upper half.
   /// Says whether bytes at an address and bytes at another have none in common: address, count, address, count.
-  disjoint = 48
-  checksum = 49          /// Takes eight bytes into a CRC-32C.
-  negate = 50            /// Changes the sign.
-  absolute = 51          /// Drops the sign.
-  root = 52              /// Gives the nearest square root.
-  whole_root = 53        /// Gives the square root rounded down.
-  complement = 54        /// Turns every bit, or a truth value.
-  swap_bytes = 55        /// Turns the order of the bytes.
-  count_ones = 56        /// Counts the set bits.
-  leading_zeros = 57     /// Counts the zero bits from the top.
-  trailing_zeros = 58    /// Counts the zero bits from the bottom.
-  direction = 59         /// Gives the vector of length 1 that points the same way.
-  sha_rounds = 60        /// Runs two rounds of SHA-256.
-  sha_first = 61         /// Prepares four words of its schedule.
-  sha_second = 62        /// Finishes them.
-  enabled_state = 63     /// Reads the register XCR0.
-  processor = 64         /// Asks CPUID for a leaf and a subleaf.
-  equal = 65             /// Compares two values.
-  unequal = 66           /// Compares two values.
-  less = 67              /// Compares two values.
-  at_most = 68           /// Compares two values.
-  greater = 69           /// Compares two values.
-  at_least = 70          /// Compares two values.
-  hash_values = 71       /// Hashes values, from the seed at the end if [Traits.optional] says so.
-  select = 72            /// Gives the second if the first holds, else the third.
-  clamp = 73             /// Holds the first between the second and the third.
-  shade_root = 74        /// The square root of a shader.
-  shade_sine = 75        /// The sine.
-  shade_cosine = 76      /// The cosine.
-  shade_angle = 77       /// The angle of two sides.
-  shade_power = 78       /// The first to the power of the second.
-  shade_exponential = 79  /// The natural exponential.
-  shade_fraction = 80    /// What lies above the whole number below.
-  shade_smoothstep = 81  /// The smooth step from the first to the second at the third.
-  shade_floor = 82       /// The whole number below.
-  shade_nearest = 83     /// The nearest whole number.
-  convert = 84           /// Gives the same number in another type.
-  round = 85             /// Gives the nearest whole number.
-  floor = 86             /// Gives the whole number below.
-  narrow = 87            /// Gives the nearest number of a smaller type.
-  wrap = 88              /// Gives the low bits.
-  raw = 89               /// Gives the same bits as another type.
-  prove = 90             /// Gives its operand, which lies between the two numbers at [Step.extra].
-  vector = 91            /// Gives a vector of its operands.
-  extract = 92           /// Gives lane [Step.number].
-  insert = 93            /// Gives the first with the second in lane [Step.number].
-  load = 94              /// Reads at an address and [Step.number] bytes, and [Step.extra] in [Body.distances].
+  disjoint = 50
+  checksum = 51          /// Takes eight bytes into a CRC-32C.
+  negate = 52            /// Changes the sign.
+  absolute = 53          /// Drops the sign.
+  root = 54              /// Gives the nearest square root.
+  whole_root = 55        /// Gives the square root rounded down.
+  complement = 56        /// Turns every bit, or a truth value.
+  swap_bytes = 57        /// Turns the order of the bytes.
+  count_ones = 58        /// Counts the set bits.
+  leading_zeros = 59     /// Counts the zero bits from the top.
+  trailing_zeros = 60    /// Counts the zero bits from the bottom.
+  direction = 61         /// Gives the vector of length 1 that points the same way.
+  sha_rounds = 62        /// Runs two rounds of SHA-256.
+  sha_first = 63         /// Prepares four words of its schedule.
+  sha_second = 64        /// Finishes them.
+  enabled_state = 65     /// Reads the register XCR0.
+  processor = 66         /// Asks CPUID for a leaf and a subleaf.
+  equal = 67             /// Compares two values.
+  unequal = 68           /// Compares two values.
+  less = 69              /// Compares two values.
+  at_most = 70           /// Compares two values.
+  greater = 71           /// Compares two values.
+  at_least = 72          /// Compares two values.
+  hash_values = 73       /// Hashes values, from the seed at the end if [Traits.optional] says so.
+  select = 74            /// Gives the second if the first holds, else the third.
+  clamp = 75             /// Holds the first between the second and the third.
+  shade_root = 76        /// The square root of a shader.
+  shade_sine = 77        /// The sine.
+  shade_cosine = 78      /// The cosine.
+  shade_angle = 79       /// The angle of two sides.
+  shade_power = 80       /// The first to the power of the second.
+  shade_exponential = 81  /// The natural exponential.
+  shade_fraction = 82    /// What lies above the whole number below.
+  shade_smoothstep = 83  /// The smooth step from the first to the second at the third.
+  shade_floor = 84       /// The whole number below.
+  shade_nearest = 85     /// The nearest whole number.
+  convert = 86           /// Gives the same number in another type.
+  round = 87             /// Gives the nearest whole number.
+  floor = 88             /// Gives the whole number below.
+  narrow = 89            /// Gives the nearest number of a smaller type.
+  wrap = 90              /// Gives the low bits.
+  raw = 91               /// Gives the same bits as another type.
+  prove = 92             /// Gives its operand, which lies between the two numbers at [Step.extra].
+  vector = 93            /// Gives a vector of its operands.
+  extract = 94           /// Gives lane [Step.number].
+  insert = 95            /// Gives the first with the second in lane [Step.number].
+  load = 96              /// Reads at an address and [Step.number] bytes, and [Step.extra] in [Body.distances].
   /// Reads the lanes in which the mask, its second operand, holds, at an address and [Step.number] bytes. The others
   /// are zero, and their places need not be there.
-  load_lanes = 95
+  load_lanes = 97
   /// Writes the first at the second and [Step.number] bytes, and [Step.extra] in [Body.distances].
-  store = 96
+  store = 98
   /// Writes the lanes of the first in which the mask, its third operand, holds, at the second and [Step.number] bytes.
   /// It does not touch the places of the others.
-  store_lanes = 97
+  store_lanes = 99
   /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
-  exchange = 98
-  exchange_add = 99      /// Adds the second there, and gives what was there.
+  exchange = 100
+  exchange_add = 101      /// Adds the second there, and gives what was there.
   /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
   /// [Step.number] bytes, and gives it.
-  stamp = 100
-  exchange_if = 101       /// Writes the third there if the second was there, and gives what was.
+  stamp = 102
+  exchange_if = 103       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 102
-  push = 103              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 104           /// Ends a fragment without a colour.
-  shown = 105             /// Reads a word of the snapshot.
-  computed = 106          /// Reads an element of what a compute stage wrote.
-  lookup = 107            /// Reads an element of the table [Step.symbol].
-  address = 108           /// Gives the address of [Step.symbol].
+  offset = 104
+  push = 105              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 106           /// Ends a fragment without a colour.
+  shown = 107             /// Reads a word of the snapshot.
+  computed = 108          /// Reads an element of what a compute stage wrote.
+  lookup = 109            /// Reads an element of the table [Step.symbol].
+  address = 110           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 109
-  index = 110             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 111              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 112      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 111
+  index = 112             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 113              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 114      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 113
-  branch = 114            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 115
+  branch = 116            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 115
-  fault = 116             /// Ends the program with the message at an address.
-  yield = 117             /// Ends a region of a [Op.branch] with its results.
+  loop = 117
+  fault = 118             /// Ends the program with the message at an address.
+  yield = 119             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 118
-  leave = 119             /// Ends the function with its results.
+  next = 120
+  leave = 121             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 120
+  rank = 122
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.

@@ -1,8 +1,11 @@
 # Web
 
 A page of the web is a system like Windows and Linux: the [launcher](../src/stub/README.md) and the
-[node](../src/page/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
-them. Another host can take the place of the [page](../src/stub/web/page.js) if it does what this says.
+[node](../src/os/web/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
+them. The files lie as those of the other systems do: what a program finds in [`src/stub/web`](../src/stub/web/os.puck),
+the window, the sound and the letters in [`src/os/web`](../src/os/web/web.puck), and the card in
+[`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/stub/web/page.js) if it
+does what this says.
 
 ## 1. What is served
 
@@ -46,7 +49,7 @@ to all modules in it. From the lowest:
 | the rest | what the program reserves, in [pieces](../src/std/memory/spaces.puck) of 65536 bytes. The memory grows by it. |
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
-([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/page/node.puck). A launcher gets at
+([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A launcher gets at
 most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
 160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
 
@@ -133,7 +136,9 @@ number is one that never comes. `~` marks what may let other threads run.
 | `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
-| `use_keys(names, count, wishes)` | the keys that the program wants, by their names in a browser with a blank behind each. The others do what they always do. `wishes` has 1 for a world with a seat for the keyboard, and 2 for one that wants the mouse for itself. |
+| `use_keys(names, count, wishes)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `wishes` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
+| `write_at(place, height)` | where somebody writes, in 1/65,535 of the picture: x in the lower half of `place` and y in the upper one |
+| `feel(pad, motors)` | the motors of a pad, a byte for each: the large and the small one, and those of its triggers |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
 | `mail_post(box)`, `mail_collect(box) -> i32` | sends the letters of a [`Mails.Box`](../src/std/mails.puck), and puts those that came into one (§10) |
@@ -144,8 +149,9 @@ number is one that never comes. `~` marks what may let other threads run.
 
 ## 6. The picture
 
-[`Frames`](../src/page/frames.puck) takes the same [frame programs](frame.md) as the node of a desktop, with shaders in
-[WGSL](../src/compiler/wgsl.puck). It writes each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
+The node draws by [`Cards`](../src/gpu/cards.puck) on each system, and here [`WebCard`](../src/gpu/web/card.puck) is the
+card. It takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
+each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
 WebGPU. The bind group of a pass has the shown fields at 0 and the words of the kernels at 1. What the pass reads of the
 frame ([24 bytes](frame.md#3-what-a-shader-reads)) are immediates, or the uniform buffer at binding 2 with 256 bytes for
 each pass where a browser has none. The canvas shows sRGB. Depth is `depth32float` and greater is nearer.
@@ -157,33 +163,39 @@ each pass where a browser has none. The canvas shows sRGB. Depth is `depth32floa
 | `pipeline(which, vertex, count, fragment, count, how)` | its next pipeline. `how` has the blend (1 over, 2 add), 4 for a program with depth, 8 for a pass that tests it, and 16 for a kernel. |
 | `~made(which) -> i32` | whether the card took all of them |
 | `~next(to) -> i32` | waits for the display and writes `{ u64 now, u32 width, u32 height }`, or returns 0 once the card is lost |
-| `draw(frame)` | draws a `Frame`, whose fields `frames.puck` has |
+| `draw(frame)` | draws a `Frame`, whose fields `card.puck` has |
+| `release()` | ends the wait of `next`, for a frame thread that is to end while the page is hidden |
 
 ## 7. Input
 
-The page says what happened, 32 bytes for each thing, and [`Hands`](../src/page/hands.puck) makes the
-[events](input.md#7-devices-and-players) of a node of it, with the buttons of a gamepad on Linux:
+The page says what happened, 40 bytes for each thing, and [`WebHands`](../src/os/web/webhands.puck) makes the
+[events](input.md#7-devices-and-players) of a node of it:
 
 ```
-0   u32 sort     1 a key, 2 a finger or the mouse, 3 a gamepad, 4 the page is hidden, 5 the mouse of a desk
-4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns
-8   u32 id       the finger, gamepad or button of the mouse, or the place of the key in `use_keys`, where all ones stand for every key
-12  u32 time     milliseconds
-16  i32 x, y     where a finger is or how far the mouse went in pixels, or the stick from -32767 to 32767, +y down
-24  u32 size     the shorter side of the picture in pixels, or the right stick, with y in the upper half
-28  u32 buttons  those of a gamepad, by bits in the order of a browser
+0   u32 sort     1 a key, 2 a finger, pen or mouse, 3 a gamepad, 4 the page is hidden, 5 the mouse, 6 a character, 7 one that is not
+                 decided, 8 a letter of the layout, 9 the size of the picture
+4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns, 4 it is taken away, 5 the pointer is there
+8   u32 id       the finger, gamepad or button of the mouse, the place of a key, where all ones stand for every key, or a character
+12  u32 age      how many microseconds ago it was: the page and the program have clocks of their own
+16  i32 x, y     a place or a way in pixels of the picture, or the left stick from -32767 to 32767, +y down
+24  u32 more     the right stick, with y in the upper half, or how hard something is touched
+28  u32 buttons  those of a gamepad, by bits in the order of a browser, or 1 the mouse, 2 a finger, 3 a pen
+32  u32 triggers how far they are pulled, the right one in the upper half
+36  u32 device   the numbers of the maker and of the device, if the browser says them
 ```
 
-The keyboard and touch or the mouse are device 1, for they are of one player. The gamepads are the devices from 100 on,
-and have to be `standard`.
+The gamepads are the devices from 100 on. A browser gives those that it can map (`standard`), and each only once one of
+its buttons was pressed. It tells neither how a pad is held nor of its touchpad, battery, lights or trigger effects, and
+of two pads of one kind nobody knows which is which after a reload.
 
-- The arrows and WASD are the stick. The space bar, Enter, E, Q, Shift left and right, Z, C, Backspace and Escape are the
-  buttons south, east, north, west, the bumpers and triggers, select and start.
-- A finger or the mouse is a stick around the place where it went down. A short tap is south, and a second finger east.
+- A world without a seat for the keyboard takes the keys that [stand for a pad](input.md#what-a-tick-gets), and leaves the
+  others to the browser.
 - A hidden page tells `window` 3, and the node saves at once.
-- For a world whose seat is a [`Desks.Desk`](../src/std/desks.puck), keys come by their places and the mouse by its
-  motion and buttons, and neither stands for a stick. A finger still does. While such a world wants the mouse, a click or
-  a key has the browser lock the pointer. Escape ends that without a word to the page, which then tells of the key.
+- While a world wants the mouse for itself, a click or a key has the browser lock the pointer. Escape ends that without a
+  word to the page, which then tells of the key.
+- While somebody writes, a field that nobody sees has the focus. So a phone shows its keyboard, and an input method shows
+  its choices beside the caret of the world.
+- What each key writes is told by Chrome and Edge alone.
 
 ## 8. Sound
 

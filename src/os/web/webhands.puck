@@ -1,0 +1,263 @@
+/// What the player does in a page: the browser tells of keys, fingers, pads and text in its own way, and here that
+/// becomes the events that a node takes from each system (`spec/web.md` §7).
+module WebHands
+import Controls
+import Desks
+import Devices
+import PadFamilies
+import Feels
+import Gamepads
+import Pads
+import Texts
+import Utf8
+import Wishes
+
+/// What the page tells of. An end is that somebody let a thing go, or that it left.
+export enum Sort: u32 {
+  none = 0
+  key = 1       /// The key at the place [Heard.id], or all that is held for an end of [every_key].
+  touch = 2     /// The finger, pen or mouse [Heard.id] at a place of the picture. [Heard.buttons] says which of them.
+  pad = 3       /// All that the pad [Heard.id] has now, as the browser orders it where it knows the pad.
+  leave = 4     /// The page may not come back.
+  mouse = 5     /// The button [Heard.id] of the mouse, how far that went, how far its wheel turned, or where it is.
+  text = 6      /// The character [Heard.id] was written.
+  compose = 7   /// The character [Heard.id] of what an input method has not decided yet, which begins with its caret.
+  letter = 8    /// The key at the place [Heard.id] writes the character [Heard.x].
+  size = 9      /// The picture has [Heard.x] by [Heard.y] pixels.
+}
+export enum Way: u32 { begin = 0 move = 1 end = 2 turn = 3 cancel = 4 place = 5 }
+
+/// One thing that the page tells. It writes them itself, so nothing may move ([page.js](../../stub/web/page.js)).
+export struct Heard {
+  sort: Sort = .none
+  way: Way = .begin
+  id: u32 = 0
+  age: u32 = 0         /// How many microseconds ago it was.
+  x: i32 = 0           /// A place or the way of the mouse in pixels, or a stick from -32767 to 32767.
+  y: i32 = 0
+  /// The right stick, whose y is in the upper half, or how hard something is touched, up to 65,535.
+  more: u32 = 0
+  buttons: u32 = 0     /// Those of a pad.
+  triggers: u32 = 0    /// How far they are pulled, the right one in the upper half, up to 32,767.
+  device: u32 = 0      /// The two numbers of the maker, the one of the device in the lower half.
+}
+
+/// The number that stands for all keys.
+export const every_key: u32 = greatest(u32)
+
+// The keys of a keyboard by the numbers that their places have on every system.
+positional struct Place { name: [u8] number: u8 }
+const places: [Place] = [
+  ("Escape", 1), ("Digit1", 2), ("Digit2", 3), ("Digit3", 4), ("Digit4", 5), ("Digit5", 6), ("Digit6", 7),
+  ("Digit7", 8), ("Digit8", 9), ("Digit9", 10), ("Digit0", 11), ("Minus", 12), ("Equal", 13), ("Backspace", 14),
+  ("Tab", 15), ("KeyQ", 16), ("KeyW", 17), ("KeyE", 18), ("KeyR", 19), ("KeyT", 20), ("KeyY", 21), ("KeyU", 22),
+  ("KeyI", 23), ("KeyO", 24), ("KeyP", 25), ("BracketLeft", 26), ("BracketRight", 27), ("Enter", 28),
+  ("ControlLeft", 29), ("KeyA", 30), ("KeyS", 31), ("KeyD", 32), ("KeyF", 33), ("KeyG", 34), ("KeyH", 35), ("KeyJ", 36),
+  ("KeyK", 37), ("KeyL", 38), ("Semicolon", 39), ("Quote", 40), ("Backquote", 41), ("ShiftLeft", 42), ("Backslash", 43),
+  ("KeyZ", 44), ("KeyX", 45), ("KeyC", 46), ("KeyV", 47), ("KeyB", 48), ("KeyN", 49), ("KeyM", 50), ("Comma", 51),
+  ("Period", 52), ("Slash", 53), ("ShiftRight", 54), ("NumpadMultiply", 55), ("AltLeft", 56), ("Space", 57),
+  ("CapsLock", 58), ("F1", 59), ("F2", 60), ("F3", 61), ("F4", 62), ("F5", 63), ("F6", 64), ("F7", 65), ("F8", 66),
+  ("F9", 67), ("F10", 68), ("NumLock", 69), ("ScrollLock", 70), ("Numpad7", 71), ("Numpad8", 72), ("Numpad9", 73),
+  ("NumpadSubtract", 74), ("Numpad4", 75), ("Numpad5", 76), ("Numpad6", 77), ("NumpadAdd", 78), ("Numpad1", 79),
+  ("Numpad2", 80), ("Numpad3", 81), ("Numpad0", 82), ("NumpadDecimal", 83), ("IntlBackslash", 86), ("F11", 87),
+  ("F12", 88), ("NumpadEnter", 96), ("ControlRight", 97), ("NumpadDivide", 98), ("PrintScreen", 99), ("AltRight", 100),
+  ("Home", 102), ("ArrowUp", 103), ("PageUp", 104), ("ArrowLeft", 105), ("ArrowRight", 106), ("End", 107),
+  ("ArrowDown", 108), ("PageDown", 109), ("Insert", 110), ("Delete", 111), ("Pause", 119), ("MetaLeft", 125),
+  ("MetaRight", 126), ("ContextMenu", 127)
+]
+
+/// Writes the names that a browser has for all keys that do something, each with its place behind it: `KeyA 30 KeyB 48
+/// `. With the others it does what it always does. [wishes] is what the world wants ([Wishes.Wishes.some]). One without
+/// a seat for the keyboard takes the keys that stand for a pad.
+export fn names(wishes: u32, w: &Texts.Writer) {
+  for one in places {
+    if wishes & Wishes.keys == 0 and not Devices.is_stand(one.number) { continue }
+    w.write(one.name)
+    w.write(" ")
+    w.write_number(one.number)
+    w.write(" ")
+  }
+}
+
+// The buttons of a pad in the order of the browser, up to its touchpad.
+const standard: [Gamepads.Buttons; 18] = [
+  .south, .east, .west, .north, .left_shoulder, .right_shoulder, .none, .none, .back, .start, .left_stick, .right_stick,
+  .up, .down, .left, .right, .guide, .touchpad
+]
+
+// The first number of a pad, which the page knows it by too.
+const first_pad: u32 = 100
+const most_pads: u32 = 8
+
+/// What was told so far.
+export struct Hands {
+  pads: [Pads.Teller; most_pads]
+  feels: [Feels.Feel; most_pads]
+}
+
+/// Puts what [one] says into [ring]. [now] is the time of the stream.
+export positional fn hear(h: &Hands, one: Heard, ring: &Devices.Ring, now: u32) {
+  let time = wrap(now - one.age)
+  let on = one.way == .begin or one.way == .move
+  match one.sort {
+    none { }
+    key {
+      if one.id == every_key {
+        let _ = ring.put(kind = .window, code = u16(Devices.Told.blur), device = 0, value = 0, time = time)
+      }
+      if one.id < 256 {
+        let _ = ring.put(kind = .key, code = u16(one.id), device = 0, value = if on then 1 else 0, time = time)
+      }
+    }
+    touch {
+      let sort: Desks.Sort = match one.buttons { 1 { .mouse } 3 { .pen } else { .finger } }
+      let phase: Devices.Phase = match one.way { begin { .begin } end { .end } cancel { .cancel } else { .move } }
+      let code = Devices.contact_code(sort = sort, id = one.id & 63, phase = phase)
+      if one.more < 65535 {
+        let _ = ring.put(kind = .force, code = code, device = 0, value = i32(one.more), time = time)
+      }
+      let _ = ring.put(kind = .contact, code = code, device = 0, value = Controls.pair(one.x, one.y), time = time)
+    }
+    pad { h.hold_pad(one, &ring, time) }
+    mouse { tell_mouse(one, &ring, time) }
+    text { if one.id < Utf8.scalar_end { let _ = ring.put_scalar(kind = .text, scalar = one.id, time = time) } }
+    compose {
+      if one.way == .begin {
+        let _ = ring.put(kind = .composing, code = 0, device = 0, value = i32(min(one.id, 255)), time = time)
+      } else if one.id < Utf8.scalar_end {
+        let _ = ring.put_scalar(kind = .composing, scalar = one.id, time = time)
+      }
+    }
+    letter {
+      if one.id < 128 { let _ = ring.put(kind = .letter, code = u16(one.id), device = 0, value = one.x, time = time) }
+    }
+    size {
+      let _ = ring.put(
+        kind = .window,
+        code = u16(Devices.Told.size),
+        device = 0,
+        value = Controls.pair(one.y, one.x),
+        time = time,
+      )
+    }
+    leave { let _ = ring.put(kind = .window, code = u16(Devices.Told.leave), device = 0, value = 1, time = time) }
+  }
+}
+
+positional fn tell_mouse(one: Heard, ring: &Devices.Ring, time: u32) {
+  match one.way {
+    move { let _ = ring.put(kind = .pointer, code = 3, device = 0, value = Controls.pair(one.x, one.y), time = time) }
+    place { let _ = ring.put(kind = .pointer, code = 0, device = 0, value = Controls.pair(one.x, one.y), time = time) }
+    turn {
+      if one.y != 0 {
+        let _ = ring.put(kind = .pointer, code = 1, device = 0, value = clamp(one.y, -1200, 1200), time = time)
+      }
+      if one.x != 0 {
+        let _ = ring.put(kind = .pointer, code = 2, device = 0, value = clamp(one.x, -1200, 1200), time = time)
+      }
+    }
+    begin, end, cancel {
+      // A browser counts the middle one before the right one.
+      let code: u16 = match one.id { 0 { 1 } 1 { 3 } 2 { 2 } 3 { 4 } 4 { 5 } else { 0 } }
+      let on = if one.way == .begin then 1 else 0
+      if code != 0 { let _ = ring.put(kind = .pointer_button, code = code, device = 0, value = on, time = time) }
+    }
+  }
+}
+
+positional fn hold_pad(h: &Hands, one: Heard, ring: &Devices.Ring, time: u32) {
+  let own = &h.pads[one.id] else { return }
+  if one.way == .end {
+    let _ = own.leave(&ring, time)
+    return
+  }
+  if not own.is_here {
+    let family = PadFamilies.of(vendor = u16(one.device >> 16), product = u16(one.device & 0xFFFF))
+    own = Pads.Teller(device = wrap(first_pad + one.id), family = if family == .none then .pad else family)
+  }
+  var all: Gamepads.Buttons = .none
+  for k in 0..length(standard) { if (one.buttons >> k) & 1 != 0 { all = all | standard[k] } }
+  own.tell(
+    &ring,
+    Pads.Report(
+      buttons = all,
+      left = Controls.pair(one.x, one.y),
+      right = Controls.pair(Controls.lower(wrap(i32(one.more))), Controls.upper(wrap(i32(one.more)))),
+      left_trigger = min(u16(one.triggers & 0xFFFF), 32767),
+      right_trigger = min(u16(one.triggers >> 16), 32767),
+    ),
+    time,
+  )
+}
+
+/// The pad with the number [nth] of the browser, if it does something else now than it was told to. A page has no more
+/// than the motors of it.
+export positional fn next_feel(h: &Hands, nth: u32 in 0..most_pads, wishes: &Wishes.Wishes, now: u64) -> bool {
+  let own = &h.pads[nth]
+  if not own.is_here { return false }
+  let feel = stack(Feels.Feel)
+  if Wishes.feel_of(w = &wishes, device = own.device, now = now, to = &feel) == none { return false }
+  let was = h.feels[nth]
+  if was.low == feel.low and was.high == feel.high and was.left == feel.left and was.right == feel.right {
+    return false
+  }
+  h.feels[nth] = feel
+  return true
+}
+/// How many pads a browser tells of here.
+export const pads_most: u32 = most_pads
+
+struct Trial { h: Hands ring: Devices.Ring state: Devices.Connected }
+positional fn says(t: &Trial, one: Heard) {
+  t.h.hear(one, &t.ring, 1000000)
+  let _ = t.ring.take(&t.state)
+}
+
+// Two keys of one side are as much as one, and what is held when the window goes is let go.
+example {
+  let t = stack(Trial)
+  t.ring.open(0)
+  t.says(Heard(sort = .key, way = .begin, id = 32))
+  t.says(Heard(sort = .key, way = .begin, id = 106))
+  t.says(Heard(sort = .key, way = .begin, id = 57))
+  t.state.pad_of(player = 0, now = 0, all = true).left_stick == (1, 0)
+  t.state.pad_of(player = 0, now = 0, all = true).buttons == .south
+  t.says(Heard(sort = .key, way = .end, id = every_key))
+  t.state.pad_of(player = 0, now = 0, all = true).left_stick == 0
+  t.state.pad_of(player = 0, now = 0, all = true).pressed == .south      // No tick took it yet.
+  let w = stack(Texts.Writer(to = stack([u8; 2048])))
+  names(wishes = 0, w = &w)
+  let few = w.used
+  Texts.find(text = w.to, part = "KeyW 17 ") != none and Texts.find(text = w.to, part = "KeyP") == none
+  names(wishes = Wishes.keys, w = &w)
+  w.used > 3 * few and w.written() != ""
+}
+
+// All that a pad says comes at once. Its cross is one, its triggers go all the way, and one that leaves gives its place
+// back.
+example {
+  let t = stack(Trial)
+  t.ring.open(0)
+  t.says(Heard(sort = .pad, id = 2, device = 0x054C0CE6))
+  let slot = &t.state.entries[0]
+  slot.is_here and slot.device == first_pad + 2 and slot.family == .dualsense
+  t.says(Heard(
+    sort = .pad,
+    id = 2,
+    x = 32767,
+    more = 0x80004000,
+    buttons = (1 << 12) | (1 << 2),
+    triggers = 0x40007FFF,
+  ))
+  slot.buttons == .up | .west | .left_trigger | .right_trigger and slot.sticks[0] == 32767
+  slot.sticks[1] == Controls.pair(0x4000, -32767) and slot.triggers[1] == 0x4000
+  t.says(Heard(sort = .pad, way = .end, id = 2))
+  not slot.is_here
+  // A finger and what is written with it.
+  t.says(Heard(sort = .size, x = 400, y = 800))
+  t.says(Heard(sort = .touch, way = .begin, id = 70, age = 5000, x = 10, y = 20, more = 65535, buttons = 2))
+  t.state.keys.contacts.all[0].sort == .finger and t.state.keys.contacts.all[0].since == 995000
+  t.says(Heard(sort = .text, id = 0xE9))
+  t.state.keys.waiting[0] == 0xE9 and t.state.width == 400
+  slot.took == .touch
+}

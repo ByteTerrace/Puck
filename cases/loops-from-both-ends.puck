@@ -181,3 +181,119 @@ property(n: u32 in 0..=most, whole: bool, seed: u64) {
   turns_around(n = n, whole = whole, seed = seed, like = 0u32)
   turns_around(n = n, whole = whole, seed = seed, like = 0u64)
 }
+
+// ---- Two counts that close in on each other
+
+// Several ways to say that both ends have not met. Each keeps the loop out of the caller, where the ends are known.
+fn close_in(how: u32 in 0..6, a: &[T], from: u64, deep: u32 in 0..2) -> u64 depth deep
+    + 1 where T in u8, u16, u32, u64 {
+  if deep > 0 { return close_in(how = how, a = &a, from = from, deep = deep - 1) }
+  if length(a) < 2 { return 0 }
+  var i = from
+  var j: u64 = length(a) - 1
+  match how {
+    0 {
+      while i < j bound 1000 {
+        let it = a[i]
+        a[i] = a[j]
+        a[j] = it
+        i += 1
+        j -= 1
+      }
+    }
+    1 {
+      while j > i bound 1000 {
+        a[i] = wrap(a[i] + a[j])
+        i += 1
+        j -= 1
+      }
+    }
+    2 {
+      while i + 5 < j bound 1000 {
+        a[j] = a[i] ^ 1
+        i += 1
+        j -= 1
+      }
+    }
+    3 {
+      j = length(a)
+      while i + 1 < j bound 1000 {
+        j -= 1
+        let it = a[i]
+        a[i] = a[j]
+        a[j] = it
+        i += 1
+      }
+    }
+    4 {
+      // Up to the element in the middle, and it too.
+      i = max(from, 1)
+      while i <= j bound 1000 {
+        a[i] = wrap(a[j] * 3)
+        i += 1
+        j -= 1
+      }
+    }
+    5 {
+      while i < j bound 1000 {
+        a[i] = wrap(a[i] * 5)
+        a[j] = a[j] ^ a[i]
+        i += 1
+        j -= 1
+      }
+    }
+  }
+  return wrap(i * 1000 + j)
+}
+// The same with a flag that is read in each turn, which no lanes can do.
+fn close_slowly(how: u32 in 0..6, a: &[T], from: u64, no: [bool]) -> u64 where T in u8, u16, u32, u64 {
+  let n = length(a)
+  if n < 2 { return 0 }
+  var i = if how == 4 then max(from, 1) else from
+  var j: u64 = if how == 3 then n else n - 1
+  for turn in 0..1000 {
+    let is_out = no[turn] else false
+    let goes_on = if how == 2 then i + 5 < j else if how == 3 then i + 1 < j else if how == 4 then i <= j else i < j
+    if is_out or not goes_on { break }
+    if how == 3 { sat(j -= 1) }
+    let it = a[i] else { break }
+    let other = a[j] else { break }
+    match how {
+      0, 3 {
+        a[i] = other
+        a[j] = it
+      }
+      1 { a[i] = wrap(it + other) }
+      2 { a[j] = it ^ 1 }
+      4 { a[i] = wrap(other * 3) }
+      5 {
+        a[i] = wrap(it * 5)
+        a[j] = other ^ wrap(it * 5)
+      }
+    }
+    sat(i += 1)
+    if how != 3 { sat(j -= 1) }
+  }
+  return wrap(i * 1000 + j)
+}
+fn closes_alike(
+  how: u32 in 0..6,
+  n: u32 in 0..=most,
+  from: u32 in 0..=20,
+  seed: u64,
+  like: T,
+) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  draw(to = a, seed = seed ^ like)
+  draw(to = b, seed = seed ^ like)
+  let one = close_in(how = how, a = &a[0..n], from = from, deep = 1)
+  let two = close_slowly(how = how, a = &b[0..n], from = from, no = stack([bool; 1]))
+  return one == two and all(for i in 0..most { a[i] == b[i] })
+}
+property(how: u32 in 0..6, n: u32 in 0..=most, from: u32 in 0..=20, seed: u64) {
+  closes_alike(how = how, n = n, from = from, seed = seed, like = 0u8)
+  closes_alike(how = how, n = n, from = from, seed = seed, like = 0u16)
+  closes_alike(how = how, n = n, from = from, seed = seed, like = 0u32)
+  closes_alike(how = how, n = n, from = from, seed = seed, like = 0u64)
+}

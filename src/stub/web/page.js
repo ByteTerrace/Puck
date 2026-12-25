@@ -81,41 +81,91 @@ class Kept {
 
 // ---- What the player does
 
-// What the page tells of, as `Hands.Heard` has it: what it is, whether it begins (0), goes on (1) or ends (2), its
-// number, the time, the place, the shorter side of the picture, and the buttons of a pad.
-const sorts = { key: 1, finger: 2, pad: 3, leave: 4, mouse: 5 };
-const begins = 0, moves = 1, ends = 2, turns = 3, every_key = 0xffffffff;
-const heard = [], heard_words = 8;
-// What the world wants of the player, as `Stages.Stage.wishes` has it.
-const wants_keys = 1, wants_mouse = 2;
-let bells = [], keys = [], wishes = 0;
-const tell = (sort, way, id = 0, x = 0, y = 0, buttons = 0, size = Math.min(canvas.clientWidth, canvas.clientHeight)) => {
-  heard.push([sort, way, id, performance.now(), x, y, size, buttons]);
+// What the page tells of, as `WebHands.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
+// else there is to say of a pad.
+const sorts = { key: 1, touch: 2, pad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
+const begins = 0, moves = 1, ends = 2, turns = 3, cancels = 4, places = 5, every_key = 0xffffffff;
+const heard = [], heard_words = 10;
+// What the world wants of the player, as `Wishes.Wishes` has it.
+const wants_keys = 1, wants_mouse = 2, wants_text = 8;
+let bells = [], keys = new Map(), wishes = 0;
+const tell = (sort, way, id = 0, x = 0, y = 0, { more = 0, buttons = 0, triggers = 0, device = 0, at = performance.now() } = {}) => {
+  heard.push([sort, way, id, at, x, y, more, buttons, triggers, device]);
   for (const [program, word] of bells.splice(0)) if (!program.dead) program.ring(word);
 };
 const events = (program, to, most, bell) => {
-  const some = heard.splice(0, most);
+  const some = heard.splice(0, most), now = performance.now();
   const out = new Int32Array(program.memory.buffer, Number(to), heard_words * some.length);
-  some.forEach((one, k) => out.set(one, heard_words * k));
+  // The program has a clock of its own, so it hears how many microseconds ago each thing was.
+  some.forEach((one, k) => out.set(one.with(3, Math.max(0, Math.min(1e8, (now - one[3]) * 1000))), heard_words * k));
   bells = [[program, bell]];
   return some.length;
 };
+const tell_size = () => tell(sorts.size, begins, 0, canvas.clientWidth, canvas.clientHeight);
+new ResizeObserver(tell_size).observe(canvas);
+
+// What is written goes through a field that nobody sees, so that a phone shows its keyboard, and an input method shows its
+// choices beside the caret of the world.
+const writer = document.createElement('textarea');
+Object.assign(writer, { tabIndex: -1, autocapitalize: 'sentences', autocomplete: 'off', spellcheck: false });
+writer.setAttribute('aria-label', 'What is written in the world');
+writer.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1em;opacity:0;border:0;padding:0;resize:none;pointer-events:none';
+canvas.after(writer);
+const write_text = text => { for (const one of text) tell(sorts.text, begins, one === '\n' ? 0 : one.codePointAt(0)); };
+const compose = (text, caret = text.length) => {
+  tell(sorts.compose, begins, new TextEncoder().encode(text.slice(0, caret)).length);
+  for (const one of text) tell(sorts.compose, moves, one.codePointAt(0));
+};
+let is_composing = false;
+writer.addEventListener('compositionstart', () => { is_composing = true; });
+writer.addEventListener('compositionupdate', event => compose(event.data ?? ''));
+writer.addEventListener('compositionend', event => {
+  is_composing = false;
+  compose('');
+  write_text(event.data ?? '');
+  writer.value = '';
+});
+writer.addEventListener('input', event => {
+  if (is_composing || event.isComposing) return;
+  if (event.data) write_text(event.data);
+  else if (event.inputType === 'insertFromPaste') write_text(writer.value);
+  writer.value = '';
+});
+const write_at = (x, y, height) => {
+  const box = canvas.getBoundingClientRect();
+  Object.assign(writer.style, {
+    left: `${box.left + x * box.width / 65535}px`, top: `${box.top + y * box.height / 65535}px`,
+    height: `${Math.max(1, height * box.height / 65535)}px`, fontSize: `${Math.max(1, height * box.height / 65535)}px`,
+  });
+};
+const steers = target => target === canvas || target === writer || target === document.body;
+const focus = () => (wishes & wants_text ? writer : canvas).focus({ preventScroll: true });
 
 const press = (event, way) => {
-  const is_typing = /^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(event.target.tagName), key = keys.indexOf(event.code);
+  const key = keys.get(event.code);
   // With a seat for the keyboard, Ctrl and Alt are keys as the others are.
   const is_command = event.metaKey || (!(wishes & wants_keys) && (event.ctrlKey || event.altKey));
-  if (is_typing || is_command || key < 0) return;
-  event.preventDefault();
+  if (!steers(event.target) || is_command || !key) return;
+  // An input method has taken it.
+  if (event.isComposing || event.key === 'Process') return;
+  // What a key writes is left to the field.
+  const writes = wishes & wants_text && !event.ctrlKey && (event.key.length === 1 || event.key === 'Dead');
+  if (!writes) event.preventDefault();
   if (event.repeat) return;
   if (way === begins) speaker.wake();
   // Whoever types steers, so the browser gives the mouse again.
   if (event.code === 'Escape') escaped = performance.now(); else if (way === begins) take_mouse();
-  tell(sorts.key, way, key);
+  tell(sorts.key, way, key, 0, 0, { at: event.timeStamp });
 };
 addEventListener('keydown', event => press(event, begins));
 addEventListener('keyup', event => press(event, ends));
 addEventListener('blur', () => tell(sorts.key, ends, every_key));
+
+// Which letter each key writes. Chrome and Edge say it, and others do not.
+const tell_letters = async () => {
+  const letters = await navigator.keyboard?.getLayoutMap?.().catch(() => undefined);
+  for (const [code, letter] of letters ?? []) if (keys.has(code)) tell(sorts.letter, begins, keys.get(code), letter.codePointAt(0));
+};
 
 // The mouse of a world that wants it for itself. A browser gives it back at the key Escape and tells the page nothing of
 // that key, so the page says so to the world.
@@ -127,7 +177,7 @@ const take_mouse = () => {
   canvas.requestPointerLock({ unadjustedMovement: true })?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
 };
 document.addEventListener('pointerlockchange', () => {
-  const key = keys.indexOf('Escape'), was_told = performance.now() - escaped < 100;
+  const key = keys.get('Escape'), was_told = performance.now() - escaped < 100;
   if (!has_mouse() && !gives_back && wishes & wants_mouse && document.hasFocus() && !was_told) {
     tell(sorts.key, begins, key);
     setTimeout(() => tell(sorts.key, ends, key), 60);
@@ -135,72 +185,122 @@ document.addEventListener('pointerlockchange', () => {
   gives_back = false;
 });
 const use_keys = (names, wants) => {
-  keys = names;
+  const had = wishes;
+  keys = new Map(Array.from({ length: names.length >> 1 }, (_, k) => [names[2 * k], Number(names[2 * k + 1])]));
   wishes = wants;
+  tell_size();
+  if (wants & wants_keys && !(had & wants_keys)) tell_letters();
+  if ((had ^ wants) & wants_text && steers(document.activeElement)) {
+    if (is_composing) compose('');
+    is_composing = false;
+    focus();
+  }
   if (!(wants & wants_mouse) && has_mouse()) {
     gives_back = true;
     document.exitPointerLock();
   }
 };
+const place_of = event => {
+  const box = canvas.getBoundingClientRect();
+  return [Math.round(event.clientX - box.left), Math.round(event.clientY - box.top)];
+};
 canvas.addEventListener('mousemove', event => {
-  if (wishes & wants_keys && has_mouse()) tell(sorts.mouse, moves, 0, event.movementX, event.movementY);
+  if (has_mouse()) tell(sorts.mouse, moves, 0, event.movementX, event.movementY, { at: event.timeStamp });
+  else tell(sorts.mouse, places, 0, ...place_of(event), { at: event.timeStamp });
 });
+// A wheel that tells lines or pages has three lines, or one page, to a step, and one that tells pixels has 100.
+let wheel_x = 0, wheel_y = 0;
 canvas.addEventListener('wheel', event => {
   if (!(wishes & wants_keys)) return;
   event.preventDefault();
-  tell(sorts.mouse, turns, 0, 0, event.deltaY > 0 ? -120 : 120);
+  const step = [100, 3, 1][event.deltaMode] ?? 100;
+  wheel_x += event.deltaX / step * 120;
+  wheel_y -= event.deltaY / step * 120;
+  const x = Math.trunc(wheel_x), y = Math.trunc(wheel_y);
+  wheel_x -= x;
+  wheel_y -= y;
+  if (x || y) tell(sorts.mouse, turns, 0, x, y, { at: event.timeStamp });
 }, { passive: false });
 const click = way => event => {
-  if (!(wishes & wants_keys)) return;
   event.preventDefault();
-  canvas.focus();
+  focus();
   if (wishes & wants_mouse && !has_mouse()) {
     if (way === begins) take_mouse();
     return;
   }
-  tell(sorts.mouse, way, event.button);
+  tell(sorts.mouse, places, 0, ...place_of(event), { at: event.timeStamp });
+  tell(sorts.mouse, way, event.button, 0, 0, { at: event.timeStamp });
 };
 canvas.addEventListener('mousedown', click(begins));
-canvas.addEventListener('mouseup', click(ends));
+addEventListener('mouseup', event => { if (event.target === canvas || event.buttons === 0) click(ends)(event); });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
-// A world with a seat for the keyboard has the mouse as it is, and only fingers are fingers there.
+// Fingers and pens. The mouse is told above. A device that does not say how hard it is touched says 0 or a half.
 const point = way => event => {
-  if (wishes & wants_keys && event.pointerType === 'mouse') return;
-  tell(sorts.finger, way, event.pointerId, event.clientX, event.clientY);
+  if (event.pointerType === 'mouse') return;
+  const force = event.pressure === 0 || event.pressure === 0.5 ? 65535 : Math.round(event.pressure * 65534);
+  const more = { more: force, buttons: event.pointerType === 'pen' ? 3 : 2, at: event.timeStamp };
+  tell(sorts.touch, way, event.pointerId, ...place_of(event), more);
 };
 canvas.addEventListener('pointerdown', event => {
-  canvas.focus();
-  if (!(wishes & wants_keys && event.pointerType === 'mouse')) canvas.setPointerCapture(event.pointerId);
+  if (event.pointerType !== 'mouse') {
+    // Without this a browser makes a mouse of the finger behind it.
+    event.preventDefault();
+    focus();
+  }
+  canvas.setPointerCapture(event.pointerId);
   point(begins)(event);
 });
 canvas.addEventListener('pointermove', event => { if (event.buttons) point(moves)(event); });
 canvas.addEventListener('pointerup', point(ends));
-canvas.addEventListener('pointercancel', point(ends));
+canvas.addEventListener('pointercancel', point(cancels));
+for (const sort of ['touchstart', 'touchend']) canvas.addEventListener(sort, event => event.preventDefault(), { passive: false });
 
-// A browser says nothing when a pad changes, so it is asked for each picture.
+// A browser says nothing when a pad changes, so it is asked often while there is one. It says neither how a pad is held
+// nor what its battery has, and shows a pad only once one of its buttons was pressed.
 const pads = new Map();
+const device_of = id => {
+  const [, vendor, product] = /vendor:\s*([0-9a-f]{4})\s*product:\s*([0-9a-f]{4})/i.exec(id) ?? /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(id) ?? [];
+  return vendor ? (parseInt(vendor, 16) << 16) | parseInt(product, 16) : 0;
+};
 const poll = () => {
   for (const pad of navigator.getGamepads?.() ?? []) {
     if (!pad?.connected) continue;
     const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((pad.axes[k] ?? 0) * 32767));
-    const buttons = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
-    const right = (u & 0xffff) | v << 16;
-    const now = `${x} ${y} ${right} ${buttons}`;
-    if (pads.get(pad.index) !== now) tell(sorts.pad, begins, pad.index, x, y, buttons, right);
+    const pressed = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
+    const [left, right] = [6, 7].map(k => Math.round((pad.buttons[k]?.value ?? 0) * 32767));
+    const more = (u & 0xffff) | v << 16, now = `${x} ${y} ${more} ${pressed} ${left} ${right}`;
+    if (pads.get(pad.index) !== now) {
+      const at = Math.min(performance.now(), pad.timestamp || Infinity);
+      tell(sorts.pad, begins, pad.index, x, y, { more, buttons: pressed, triggers: left | right << 16, device: device_of(pad.id), at });
+    }
     pads.set(pad.index, now);
   }
-  requestAnimationFrame(poll);
+  if (pads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
 };
 addEventListener('gamepaddisconnected', ({ gamepad }) => {
   if (pads.delete(gamepad.index)) tell(sorts.pad, ends, gamepad.index);
 });
+// The motors stop by themselves after 5 seconds, so whoever goes on is told again before that.
+const shaking = new Map();
+const shake = (index, low, high, left, right) => {
+  clearTimeout(shaking.get(index));
+  if (low || high || left || right) shaking.set(index, setTimeout(shake, 4000, index, low, high, left, right));
+  const motors = navigator.getGamepads?.()[index]?.vibrationActuator;
+  if (!motors) return;
+  const how = {
+    duration: low || high || left || right ? 5000 : 0, startDelay: 0, strongMagnitude: low / 255, weakMagnitude: high / 255,
+    leftTrigger: left / 255, rightTrigger: right / 255,
+  };
+  const has_triggers = motors.effects?.includes?.('trigger-rumble') && (left || right);
+  motors.playEffect?.(has_triggers ? 'trigger-rumble' : 'dual-rumble', how)?.catch?.(() => {});
+};
 
 // ---- What the player hears
 
 // The samples of the world, one piece behind the other. A browser plays nothing before the player has touched the page.
 const speaker = {
-  ahead: 0.08,
+  ahead: 0.08,         // Known to src/os/web/web.puck too.
   end: 0,
   wake() { if (this.context?.state === 'suspended') this.context.resume().catch(() => {}); },
   open(rate) {
@@ -302,7 +402,7 @@ const author_parts = later(async () => {
 let card, player, kept;
 
 // What draws nothing, for a run without a picture.
-const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0]));
+const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw', 'release'].map(name => [name, () => 0]));
 no_picture.begin = () => 2;
 
 // What of a store says how it runs now, and not where the worlds are.
@@ -323,8 +423,8 @@ class Player {
     const drawn = this.shows ? card : undefined;
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
-      events: this.shows ? events : undefined, keys: use_keys, sound: this.shows ? speaker : undefined,
-      mail: asks.has('network') ? mail : undefined, stopping: () => drawn?.release(),
+      events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
+      mail: asks.has('network') ? mail : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });

@@ -8,8 +8,10 @@
 /// another.
 module Examples
 import Checking
+import Graphs
 import Handed
 import Kinds
+import Lists
 import Payloads
 import Pir
 import Populated
@@ -276,16 +278,20 @@ export positional fn is_drawn(
 
 /// Notes of each of the first [count] functions whether it does what no test can, or calls one that does.
 export positional fn spread(c: &Checking.Checking, count: u32) {
-  var changed = true
-  while changed bound nowhere {
-    changed = false
-    for k in 0..count {
-      let own = c.functions.get(k) else { break }
-      if own.is_beyond or not reaches(&c, k) { continue }
-      if let row = &c.functions.used()[k] { row.is_beyond = true }
-      changed = true
-    }
+  let beyond: &[bool] = c.kept.zeros(count)
+  for k in 0..length(beyond) { beyond[k] = (c.functions.get(k) else Checking.Function(outside = "")).is_beyond }
+  if not any(for is in beyond { is }) { return }
+  // From each function to those that call it.
+  let calls = stack(Lists.List(Graphs.Edge))
+  for k in 0..count {
+    let own = c.functions.get(k) else { break }
+    for to in c.calls_of(own.calls) { c.kept.push(&calls, Graphs.Edge(from = to, to = k)) }
   }
+  let callers = stack(Graphs.Graph)
+  let is_told = callers.join(edges = calls.used(), count = count, from = &c.kept.from)
+      and callers.spread(marks = &beyond, from = &c.kept.from)
+  if not is_told { c.kept.mark_short() }
+  for k in 0..length(beyond) { if let row = &c.functions.used()[k] { row.is_beyond = beyond[k] } }
 }
 
 /// Whether the function [at] calls one that does what no test can: it needs the host, or a processor of its own.

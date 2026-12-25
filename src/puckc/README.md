@@ -81,7 +81,8 @@ sources, and after an edit checks and makes only what differs. Commands have to 
 since the paths of the sources as they are named from there are part of what is compared. Any number of commands can use
 the folder at once. Only what `reference` keeps is of one tree, and `seed`, `hashes` and `times` take nothing from there.
 
-A command uses all cores of the machine, or as many as `--cores` says. Two threads of one core count as one. It checks
+A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
+processor: with twice as many as there are cores each core has two. It checks
 modules [at the same time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines
 with `=>` side by side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more
 takes memory for the modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four
@@ -256,6 +257,13 @@ nothing. `puckc page --serve --network` does the same for pages. `--find mate.lo
 start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
 `mate.local:5030`. So a world, and a replay of it, knows only addresses.
 
+`--record` writes what the players do into a recording in the folder `saves` of the store, as an installed game does
+with its launcher. It needs the first tick, so begin with `--fresh`.
+
+`--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-hands) of the
+window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a pad with the sign of its maker, trades
+their places.
+
 ## A page of the web
 
     puckc page --serve
@@ -351,7 +359,7 @@ and `check --each` does not start. What it links knows itself.
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.
 
-`lines`, `trials` and `wholes` hold [32768 results](../compiler/kept_results.puck) each. With more, those go that no command has
+`lines`, `trials` and `wholes` hold [32768 results](../std/kept/keptresults.puck) each. With more, those go that no command has
 used for the longest time, and none that the command which writes has used or made; `PUCK_KEPT=1` says so. Two commands
 that end together write one after the other and lose nothing of each other. A file that is damaged counts as empty.
 

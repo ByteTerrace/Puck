@@ -1,0 +1,6 @@
+/// A `wrap` in a lane has nothing to cut of a `float32`.
+module WrapInAVector
+fn half(x: u32) -> float32x2 {
+  let c = 0.5 * (wrap(float32(x)), 1)  // says T019
+  return c
+}

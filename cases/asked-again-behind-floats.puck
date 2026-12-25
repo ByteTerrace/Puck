@@ -1,0 +1,62 @@
+/// A comparison of floating-point numbers leaves its own answer in the flags of the processor. What was compared in
+/// front of it is compared again behind it.
+module AskedAgainBehindFloats
+
+fn chosen(yes: bool) -> float32x2 { return (if yes then 0.5float32 else -1.5, 1.5) }
+example { chosen(yes = false) == (-1.5, 1.5) and chosen(yes = true) == (0.5, 1.5) }
+example { chosen(yes = true) == (0.5, 1.5) and chosen(yes = false) == (-1.5, 1.5) }
+
+fn three(yes: bool) -> float32x3 { return (if yes then -0.5float32 else 2, 1.5, if yes then 3 else -3.5float32) }
+example { three(yes = false) == (2, 1.5, -3.5) and three(yes = true) == (-0.5, 1.5, 3) }
+
+fn four(yes: bool, x: float32) -> float32x4 { return (if yes then x else -1.5, 1.5, -x, if yes then -2.5 else x) }
+example { four(yes = false, x = 4) == (-1.5, 1.5, -4, 4) and four(yes = true, x = 4) == (4, 1.5, -4, -2.5) }
+
+// Asks for `on` or `n` in front of a comparison of two numbers and behind it.
+fn truth(on: bool, x: float32, y: float32) -> u32 {
+  var h: u32 = 1
+  if on { h = wrap(h * 31 + 1) }
+  if x == y { h = wrap(h * 31 + 2) }
+  if on { h = wrap(h * 31 + 3) }
+  if x != y { h = wrap(h * 31 + 4) }
+  if on { h = wrap(h * 31 + 5) }
+  if x < y { h = wrap(h * 31 + 6) }
+  if on { h = wrap(h * 31 + 7) } else { h = wrap(h * 31 + 8) }
+  return h
+}
+fn order(n: i32, m: i32, x: float32, y: float32) -> u32 {
+  if n < m and x <= y and n < m { return 1 }
+  if n >= m and x > y and n >= m { return 2 }
+  if n == m or x == y or n != m { return 3 }
+  return 4
+}
+fn kept(on: bool, x: float32, y: float32, z: &[u32; 2]) -> bool {
+  if on { z[0] = 1 }
+  let same = x == y
+  z[1] = if on then 5 else 6
+  return same
+}
+
+fn with(h: u32, k: u32, holds: bool) -> u32 { return if holds then wrap(h * 31 + k) else h }
+
+property(on: bool, i: i32 in 0..4, j: i32 in 0..4, n: i32 in 0..3, m: i32 in 0..3) {
+  // Of the numbers one is none.
+  let x = if i == 3 then 0float32 / 0 else float32(i) - 1.5
+  let y = if j == 3 then 0float32 / 0 else float32(j) - 1.5
+  let same = i == j and i != 3
+  let less = i < j and j != 3
+  var h = with(h = 1, k = 1, holds = on)
+  h = with(h = h, k = 2, holds = same)
+  h = with(h = h, k = 3, holds = on)
+  h = with(h = h, k = 4, holds = not same)
+  h = with(h = h, k = 5, holds = on)
+  h = with(h = h, k = 6, holds = less)
+  h = with(h = h, k = if on then 7 else 8, holds = true)
+  truth(on = on, x = x, y = y) == h
+  order(n = n, m = m, x = x, y = y) == (if n < m and (less or same) then 1
+          else if n >= m and j < i and i != 3 then 2
+          else 3)
+  let z = stack([u32; 2])
+  kept(on = on, x = x, y = y, z = &z) == same
+  z[0] == (if on then 1 else 0) and z[1] == (if on then 5 else 6)
+}

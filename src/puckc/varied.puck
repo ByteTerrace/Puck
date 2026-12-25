@@ -69,14 +69,12 @@ export struct File { path: [u8] = "" text: [u8] = "" named: bool = false standar
 /// The files before the edit, if that puts something there first, and after it. [said] tells what it changes.
 export struct Edit { before: [File] after: [File] said: [u8] }
 
-/// What the edits are made with. The texts are from [room]. [seed] decides which edits come.
-export struct Maker { room: Supplies.Supply by: ptr seed: u64 drawn: u64 count: u32 }
+/// What the edits are made with. The texts are from [room]. The seed of [chance] decides which edits come.
+export struct Maker { room: Supplies.Supply by: ptr chance: Chance.Stream count: u32 }
 
 /// A number below [end], and another one each time.
 export positional fn draw(w: &Maker, end: u32) -> u32 {
-  let draw = Chance.splitmix64(seed = w.seed, index = w.drawn)
-  wrap(w.drawn += 1)
-  return Chance.below(draw = u32(draw >> 32), n = max(end, 1))
+  return Chance.below(draw = u32(w.chance.next() >> 32), n = max(end, 1))
 }
 
 // ---- A file

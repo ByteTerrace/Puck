@@ -41,7 +41,7 @@ import Priced
 import Reached
 import Sessions
 import Shell
-import Stores
+import KeptStores
 import Supplies
 import Symbols
 
@@ -97,7 +97,7 @@ export struct Work {
 
 /// Opens [c]. What [store] has is not made again, and it gets what is made. Returns `false` if the system gives no
 /// memory.
-export positional fn open(c: &Work, m: &Shell.Shell, store: &Stores.Store) -> bool {
+export positional fn open(c: &Work, m: &Shell.Shell, store: &KeptStores.Store) -> bool {
   c.shell = address(m)
   c.store = address(store)
   c.part = nowhere
@@ -118,8 +118,8 @@ positional fn shell_of(c: &Work) -> &[Shell.Shell] where length(result) == 1 {
   return view_from_pointer(&[Shell.Shell], c.shell, 1)
 }
 
-positional fn store_of(c: &Work) -> &[Stores.Store] where length(result) == 1 {
-  return view_from_pointer(&[Stores.Store], c.store, 1)
+positional fn store_of(c: &Work) -> &[KeptStores.Store] where length(result) == 1 {
+  return view_from_pointer(&[KeptStores.Store], c.store, 1)
 }
 
 /// Has the functions of another session be asked for next. All that was asked for has to be made, and nothing that lies

@@ -127,6 +127,58 @@ identity(a: T in 0.., b: T in 1..) {
 // 7 hours, 6 minutes and 47 seconds.
 workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = (7 * 60 + 6) * 60 + 47) }
 
+/// What divides by a constant with a product: `(x * factor) >> (bits + shift)`.
+export struct Inverse { factor: u128 shift: u32 in 0..128 }
+
+/// Returns the [Inverse] with the least shift that is `x / by` for each `x` of at most [most]. Of `-x` it is one less
+/// than `-x / by` rounded toward zero, and if [most] is `2^n - 1`, of `-2^n` too. Or it returns `none` if every such
+/// factor has more than [bits] bits. That is so of a [by] that is a power of two and of all numbers without a sign:
+/// these only need a shift. If [by] is even and has no inverse, `x / 2` by `by / 2` can have one.
+///
+/// Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994. The factors for the next shift
+/// come from the last without a division, as Warren has it (Hacker's Delight, 10-1).
+export positional fn inverse_of(
+  by: T in 2..1 << (bits(T) / 2),
+  most: T in 0..1 << (bits(T) / 2),
+  bits: u32 in 1..=bits(T) / 2,
+) -> Inverse? where T in unsigned {
+  // The factor is a little too large: times [by] it is `over` more than 2^(bits + shift), and never the same.
+  let first: T = 1 << bits
+  var factor: T = first / by + 1
+  var over = wrap(factor * by - first)
+  for shift in 0..bits {
+    if factor >> bits != 0 { return none }
+    if over * most < first << shift { return Inverse(factor = wrap(u128(factor)), shift = shift) }
+    // Twice as many need twice the factor, or one less.
+    let less = sat(by - over)
+    let is_less = over > less
+    factor = wrap(factor * 2 - (if is_less then 1 else 0))
+    over = if is_less then over - less else wrap(over * 2)
+  }
+  return none
+}
+
+example {
+  inverse_of(u128(10), greatest(u32), 32) == Inverse(factor = 0xCCCCCCCD, shift = 3)
+  inverse_of(u128(3), greatest(i32), 32) == Inverse(factor = 0x55555556, shift = 0)
+  // 7 needs 33 bits for all numbers, and 14 for their halves.
+  inverse_of(u128(7), greatest(u32), 32) == none
+  inverse_of(u128(7), greatest(u32) >> 1, 32) == Inverse(factor = 0x92492493, shift = 2)
+}
+
+property(x: u64, by: u64 in 2.., most: u64, bits: u32 in 1..=64) {
+  let how = inverse_of(u128(by), u128(most), bits) else { return true }
+  let one = min(x, most)
+  (u256(one) * how.factor) >> (bits + how.shift) == one / by
+}
+
+// Numbers with a sign always have one, and so do the halves of all others.
+property(x: i32, by: u32 in 2..=1 << 31) {
+  let how = inverse_of(u128(by), greatest(i32), 32) else Inverse(factor = 0, shift = 0)
+  let near = (i256(x) * how.factor) >> (32 + how.shift)
+  near + (if x < 0 then 1 else 0) == i64(x) / by
+}
+
 // ---- products
 
 /// Returns the high 64 bits of `a * b`. If [a] and [b] are fractions in steps of 2^-64, that is their product, rounded
