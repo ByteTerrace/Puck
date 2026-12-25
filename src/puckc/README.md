@@ -314,6 +314,11 @@ and the options, so a second link of the same sources reads them, finds the prog
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
 
+With `link --upper` all code of the program is that of ISA 2, which `link` else leaves out: it makes one image for every
+processor. Such a program [begins](../compiler/programs.puck) with code of ISA 1 that asks for all that ISA 2 needs. Where
+the processor or its system lacks something, it says what on stderr and ends with 1. So a program made by hand can run
+the code that `check` tries for that target.
+
 `reference` goes the same way. The [pages](referring.puck) of the same sources are the files that the last run
 [wrote](pagebuilds.puck), as long as these have what it put there. Else each page has a key of all that it shows: its
 source, its interface, each place that it names as others see that, and what was made of the

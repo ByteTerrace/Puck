@@ -234,6 +234,12 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
   return count
 }
 
+/// Puts the file that has the module [name] of the standard library behind [files], which has what [gather] found, if
+/// it is not there. That module imports nothing.
+export positional fn add(m: &Shell.Shell, l: &Library, files: &Lists.List(Shell.Path), name: [u8]) {
+  ask_for(&m, &l, [], &files, name)
+}
+
 /// Whether the file at [path] is of the standard library.
 export positional fn is_standard(l: &Library, path: [u8]) -> bool {
   return any(for one in l.volumes.used() { one.path == path })

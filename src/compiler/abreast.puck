@@ -1610,11 +1610,11 @@ positional fn adds_alone(l: &Apart.Loop) -> bool {
 // lose 1 to 3 cycles waiting and win 11 to 14 alone.
 positional fn pays_from(bytes: u32) -> i64 in 0..=16 { return if bytes == 8 or bytes == 4 then 16 else 0 }
 
-// The same where each turn has registers of its own. Where every call has one length, four sums win from 8 words on
-// (Zen 2) and 16 (Intel); but where the length changes from call to call the loop behind the blocks adds a jump that
-// is guessed wrong, and from 16 a count of 1 to 32 words is half again as slow as one by one (Intel: 44 -> 64 ticks),
-// from 32 it is level up to 64 words and wins beyond. Lengths that change are the usual case.
-const singly_from: i64 = 32
+// The same where each turn has registers of its own. Not settled: on Zen 2, with one length for all calls of a run,
+// four sums win from 8 words on; a machine that is no target showed that a line inside the usual lengths costs a
+// jump guessed wrong once the length changes from call to call, and by the price model a line of 32 makes a count of
+// 100 words 8 % dearer. It stays where it was until Zen 2 is measured with lengths drawn anew for each call.
+const singly_from: i64 = 16
 // The same for a loop over words that a turn may leave, as measured on Zen 2: from the first whole block of 4 words on.
 const asks_from: i64 = 4
 
