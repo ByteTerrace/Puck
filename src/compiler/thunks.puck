@@ -200,10 +200,11 @@ example {
   make_outbound(s = &s, made = &made, from = &arena.source)
   made.code.fault == .none
   made.code.frame == 16 + 64
-  make_inbound(s = &s, called = 0, made = &made, from = &arena.source)
-  made.code.fault == .none
-  made.code.changes.count != 0
-  made.code.fixups.count == 1
+  let other = stack(Emitter.Made)
+  make_inbound(s = &s, called = 0, made = &other, from = &arena.source)
+  other.code.fault == .none
+  other.code.changes.count != 0
+  other.code.fixups.count == 1
   let begun = stack(Emitter.Made)
   make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)
   begun.code.fault == .none

@@ -138,6 +138,8 @@ positional fn take(w: &Known, label: u32) {
 
 // Takes [n] to what is known. Returns it as it stands then, or `none` if it is needless.
 positional fn pass(w: &Known, n: Assembler.Note) -> Assembler.Note? {
+  // Another frame has other words.
+  if n.frame != 0 { w.known = 0 }
   if n.what == .instruction {
     w.ends = not Notes.goes_on(n)
     return reuse(&w, n)

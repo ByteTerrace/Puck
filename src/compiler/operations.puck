@@ -191,7 +191,8 @@ export flags Trait: u16 {
   bit = 128            /// It compares with zero the bit of the first operand whose number the second one is.
   asked = 256          /// Something behind it takes the truth value that it gives from the flags.
   broad = 512          /// Its vectors have 64 bytes.
-  around = 1024        /// It stands around the part of the function that calls ([Splits]).
+  around = 1024        /// It stands around the parts of the function that call ([Splits]).
+  splits = 2048        /// The values that it copies stay apart from their copies: these live elsewhere on purpose.
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].

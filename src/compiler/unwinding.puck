@@ -191,18 +191,20 @@ const rsp: u8 = 4
 const rbp: u8 = 5
 
 // What DWARF is told of a place: where the frame of the caller begins, so many bytes above rsp, or 16 above rbp if it is
-// [based], and which registers lie below it, a bit each. They lie there in the order of the steps.
-struct Told { bytes: u32 = 8 based: bool = false saved: u32 = 0 }
+// [based], and how many words below that each register lies, in 4 bits each, or 0.
+struct Told { bytes: u32 = 8 based: bool = false saved: u64 = 0 }
 
 positional fn told_of(steps: [Step], stands: u32) -> Told {
   var made = Told()
+  var words: u64 = 1
   for k in 0..min(stands, length(steps)) {
     let step = steps[k]
     if step.does == .base { made.based = true }
     if step.does == .room { sat(made.bytes += step.bytes) }
     if step.does == .saves {
       sat(made.bytes += 8)
-      made.saved = made.saved | (1u32 << (step.register & 15))
+      words = min(words + 1, 15)
+      made.saved = made.saved | (words << (4 * (step.register & 15)))
     }
   }
   if made.based { made.bytes = 16 }
@@ -233,9 +235,9 @@ positional fn advance(r: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
   r.push_all(&to, bytes[0..count])
 }
 
-// Writes what differs from [was] in [now], where the registers are those of [steps]: DW_CFA_def_cfa, _def_cfa_register or
-// _def_cfa_offset, DW_CFA_offset, which counts in words, and DW_CFA_restore.
-positional fn put_told(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step], was: Told, now: Told) {
+// Writes what differs from [was] in [now]: DW_CFA_def_cfa, _def_cfa_register or _def_cfa_offset, DW_CFA_offset, which
+// counts in words, and DW_CFA_restore.
+positional fn put_told(r: &Supplies.Supply, to: &Lists.List(u8), was: Told, now: Told) {
   let base = numbers[if now.based then rbp else rsp]
   if now.based != was.based and now.bytes != was.bytes {
     r.push_all(&to, [0x0C, base])
@@ -246,17 +248,11 @@ positional fn put_told(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step], 
     r.push(&to, 0x0E)
     put_leb(&r, &to, now.bytes)
   }
-  var words: u32 = 1
-  for step in steps {
-    if step.does != .saves { continue }
-    sat(words += 1)
-    let own = 1u32 << (step.register & 15)
-    let number = numbers[step.register & 15] & 63
-    if now.saved & own != 0 and was.saved & own == 0 {
-      r.push(&to, 0x80 | number)
-      put_leb(&r, &to, words)
-    }
-    if was.saved & own != 0 and now.saved & own == 0 { r.push(&to, 0xC0 | number) }
+  for k in 0..16 {
+    let words = (now.saved >> (4 * k)) & 15
+    if words == (was.saved >> (4 * k)) & 15 { continue }
+    let number = numbers[k] & 63
+    if words == 0 { r.push(&to, 0xC0 | number) } else { r.push_all(&to, [0x80 | number, u8(words)]) }
   }
 }
 
@@ -271,9 +267,8 @@ export positional fn tell(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step
   var stands: u32 = 0
   for k in 0..length(changes) {
     let c = changes[k]
-    let own = steps_of(steps, c.part)
-    var next = told_of(own, c.stands)
-    let is_back = c.stands < stands
+    var next = told_of(steps_of(steps, c.part), c.stands)
+    let is_back = c.from != c.at and c.stands < stands
     stands = c.stands
     if is_back and c.stands != 0 {
       next.saved = now.saved
@@ -298,7 +293,7 @@ export positional fn tell(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step
       kept = now
       remembers = true
     }
-    put_told(&r, &to, own, now, next)
+    put_told(&r, &to, now, next)
     now = next
   }
 }

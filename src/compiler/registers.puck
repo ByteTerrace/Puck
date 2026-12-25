@@ -253,7 +253,7 @@ positional fn wishes(w: &Work) {
           if i != j { continue }
           w.link(own, .copy, u.value, depth)
           w.link(u.value, .copy, own, depth)
-          w.supply.push(&w.moves, Move(to = own, from = u.value, depth = depth))
+          if s.traits & .splits == .none { w.supply.push(&w.moves, Move(to = own, from = u.value, depth = depth)) }
           continue
         }
         if u.asks & (if i == 0 then .like_first else .like_second) != .none {
@@ -269,7 +269,7 @@ positional fn wishes(w: &Work) {
   }
 }
 
-// Whether one of two values is needed across a call and the other one around the part of the function that calls. As one
+// Whether one of two values is needed across a call and the other one around the parts of the function that call. As one
 // they would live in a register there that the function saves, and it would do so on every way.
 positional fn leads_out(w: &Work, a: u32, b: u32) -> bool {
   let (x, y) = (w.life(a).calls, w.life(b).calls)
