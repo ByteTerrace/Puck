@@ -864,22 +864,37 @@ positional fn by_sign(o: Operations.Operation, signed: bool) -> Notes.Condition?
 
 positional fn is_zero_or_not(c: Notes.Condition) -> bool { return c == .equal or c == .unequal }
 
-// The condition that the operation at hand asks for: `a != b` and then `a < b` compare once.
+/// Whether the flags still tell of what `o` compares when it is done, so that the next one may take them: it compares
+/// nothing in memory, and none of the values that it defines.
+export positional fn leaves_flags(f: &Operations.Function, o: Operations.Operation) -> bool {
+  let count: u32 = if is_pair(Operations.compares(o)) then 4 else 2
+  let used = Operations.used(o, &f)
+  let defined = Operations.defined(o, &f)
+  for k in 0..count {
+    let own = used[k] else { break }
+    if Operations.is_memory(own) or any(for d in defined { d.value == own.value }) { return false }
+  }
+  return true
+}
+
+// The condition that the operation at hand asks for: `a != b` and then `a < b` compare once. A choice that takes the
+// flags of the one before it ([Writer.takes_flags]) compares nothing and asks for nothing: whoever chose the
+// registers knows of no read of what was compared, so it may not compare after all.
 positional fn tested(w: &Writer.Work) -> Notes.Condition {
   let o = w.o
   let kind = Operations.compares(o)
   let count: u32 = if is_pair(kind) then 4 else 2
-  let c = if not stands(&w, count) then compared(&w)
+  let taken = w.takes_flags()
+  if w.asking and taken { return condition_of(o, kind) }
+  let told = stands(&w, count)
+  if taken and not told { w.lacks() }
+  let c = if not told then compared(&w)
       else if (w.f.operations[w.stands - 1] else o).op == o.op then w.flags
       else if w.tells != .all then (by_sign(o, spread(kind)) else condition(o.op, spread(kind)))
       else condition_of(o, kind)
   if w.asking { return c }
-  w.stands = w.number + 1 else 0
+  w.stands = if leaves_flags(&w.f, o) then (w.number + 1 else 0) else 0
   w.flags = c
-  for k in 0..count {
-    let own = w.uses[k] else { break }
-    if Operations.is_memory(own) or any(for d in w.defines { d.value == own.value }) { w.stands = 0 }
-  }
   return c
 }
 

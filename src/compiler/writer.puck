@@ -77,7 +77,7 @@ export struct Work {
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
   tells: Tells
-  short: u32           /// The operation, and 1, that takes more registers for itself than it asked for.
+  short: u32           /// The operation, and 1, that needs more than it asked for ([lacks]).
   locals: [Local; 4]   // The labels of the texts.
   lent: [Lent; 4]      // By register of the texts' own what its last `take` left.
   temps: u8            // How many registers the texts named, and how many more a line took, of each kind.
@@ -324,13 +324,21 @@ positional fn name(w: &Work, r: u8) {
   own.writing = own.writing | (1u32 << (r & 31))
 }
 
+/// Whether the operation at hand takes the flags that the one before it left, and compares nothing itself
+/// ([Machine.Trait.beside]).
+export positional fn takes_flags(w: &Work) -> bool { return w.step().traits & .beside != .none }
+
+/// Says that the operation at hand needs what it did not ask for while the texts asked: a register of its own, or a
+/// comparison where it said that it takes the flags. No code comes of the function then.
+export positional fn lacks(w: &Work) { w.short = w.number + 1 else 0 }
+
 // The register `k` of its own, a vector if `vector`.
 positional fn temp(w: &Work, k: u8, vector: bool) -> u8 {
   if w.asking { return if vector then 16 else 0 }
   let given = w.choice.given[w.number] else { return 0 }
   let own = w.step()
   // What lies past its own is a register of the operation after it.
-  if k >= (if vector then own.vector_temps else own.temps) { w.short = w.number + 1 else 0 }
+  if k >= (if vector then own.vector_temps else own.temps) { w.lacks() }
   let past = if vector then u32(own.temps) else 0
   return (w.choice.temps.used()[u64(given.temps) + past + k] else 0) & 31
 }
