@@ -16,6 +16,7 @@ import Deposits
 import Drains
 import Edited
 import Emitter
+import FourWords
 import Guards
 import Keeps
 import Limits
@@ -211,6 +212,8 @@ positional fn pass(
   Loops.leave(&c)
   let _ = Guards.split(&c)
   b.turn_loops(terms, body.params, upper, is_shared)
+  FourWords.run(&c, is_shared)
+  Unused.remove(&c)
   Loops.unroll(&c, true)
   if Limits.may_spend(&c) {
     // How a loop goes on is plain once its exits are threaded.
@@ -247,6 +250,9 @@ positional fn pass(
     Regions.choose(&c)
   }
   let _ = Rooms.run(&c)
+  // Numbers that memory held are chosen now.
+  FourWords.run(&c, is_shared)
+  Unused.remove(&c)
   if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }
   Regions.group(&c)
   Packed.widen(&c)
