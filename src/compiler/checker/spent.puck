@@ -2381,7 +2381,8 @@ positional fn give_back(c: &Checking.Checking, w: &Work, what: Ending, if_: u32)
     if is_spared(&w, one) or (is_shown(own) and is_spared_at(&w, own.of, own.at)) { continue }
     let shown = w.sets.common(whole(&w, one.set), over)
     if shown != 0 or w.sets.common(beside(&w, one), all) != 0 {
-      be_over(&c, &w, &one, hangs_on(&w, shown, hangs), shown == 0 and not one.is_later)
+      // What a call may have put there is not what lay there from the start, for those who call this function.
+      be_over(&c, &w, &one, hangs_on(&w, shown, hangs), shown == 0 and not has_more(one))
     }
     // Of another view than at the start it is known what it shows.
     if not one.is_new or one.when != 0 { one.doubt = w.sets.both(one.doubt, ended_here) }
@@ -2531,7 +2532,7 @@ positional fn end_there(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u6
     place = w.now.cells.count
     add_cell(&c, &w.now, Cell(of = of, at = at))
   }
-  if let own = &w.now.cells.used()[place] { be_over(&c, &w, &own, w.ends_if, not own.is_later) }
+  if let own = &w.now.cells.used()[place] { be_over(&c, &w, &own, w.ends_if, not has_more(own)) }
   var like = w.now.cells.get(place) else Cell(of = of, at = at)
   var all = beside(&w, like)
   let held = w.thing(of)
@@ -2549,7 +2550,7 @@ positional fn end_there(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u6
     let one = &w.now.cells.used()[k] else { break }
     if k == place or one.of != of or not meets(&c, held, one.at, at) { continue }
     if is_spared(&w, one) or one.is_told or not (is_old_view(&w, one) or one.is_later) { continue }
-    be_over(&c, &w, &one, w.ends_if, not one.is_later)
+    be_over(&c, &w, &one, w.ends_if, not has_more(one))
   }
   for k in 0..w.things.count {
     let one = w.thing(k)
@@ -3238,8 +3239,16 @@ positional fn spoil(c: &Checking.Checking, w: &Work, tells: [Checking.Told], is:
     if (one.into.deep == 1 and is_row(one.into.at)) != rows { continue }
     if one.when != 0 and holds_here(&w, one.when ^ 1) == 0 { continue }
     let row = stack(Row(one = one, left = one.mask))
-    while next_place(&row) bound 256 { put_at(&c, &w, row.one.into, 0, Seen(over = w.at)) }
+    while next_place(&row) bound 256 {
+      // Of a place that lies nobody knows where in what the call is handed, this alone is known: it was let go.
+      if is_lost(&c, &w, row.one.into) { w.gap = .place } else { put_at(&c, &w, row.one.into, 0, Seen(over = w.at)) }
+    }
   }
+}
+
+// Whether the place [into] of the call at hand lies nobody knows where in what the call is handed.
+positional fn is_lost(c: &Checking.Checking, w: &Work, into: Checking.Spot) -> bool {
+  return into.key < Checking.result_key and into.deep != 0 and place_in(&c, &w, into, 0) == anywhere
 }
 
 // Puts what the call shows of the places as they stand now, [during] what it runs or in the end.
