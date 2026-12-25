@@ -131,6 +131,7 @@ export const rows: [Row] = [
   Row(text = "raw", is = BuiltIn(does = .raw, kind = .i64)),
   Row(text = "from_raw", is = BuiltIn(does = .raw, kind = .fixed64)),
   Row(text = "unit_from_raw", is = BuiltIn(does = .raw, kind = .unit64)),
+  Row(text = "float32_from_raw", is = BuiltIn(does = .raw, kind = .float32)),
   Row(text = "round", is = BuiltIn(does = .whole, op = .round)),
   Row(text = "floor", is = BuiltIn(does = .whole, op = .floor)),
   Row(text = "length", is = BuiltIn(does = .length, stays = true, reads = true)),

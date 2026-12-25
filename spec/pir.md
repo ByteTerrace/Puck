@@ -56,7 +56,7 @@ to the effect limits in §4.
 | `narrow` | Integer → a smaller width or different signedness, or `fixed64` → `fixed32`. Both saturate. |
 | `wrap` | Any two distinct integer types, modulo the result width |
 | `round`, `floor` | Fixed point → integer |
-| `raw` | `i64` ↔ `fixed64` or `unit64`, `fixed32` → `i32`, and scalar `float32` → `u32` (CPU only) |
+| `raw` | `i64` ↔ `fixed64` or `unit64`, `fixed32` → `i32`, and scalar `float32` ↔ `u32`, its bits |
 
 - `eq ne lt le gt ge` take two scalars of the same type except `ptr`
   and return `bool`.

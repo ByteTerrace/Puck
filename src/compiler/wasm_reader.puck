@@ -848,6 +848,8 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &Wasm
     w.root(&c)
   } else if code == 0xBC {
     w.push(&c, 'i', w.put(&c, .raw, stack([w.take_whole(&c, 'f')]), half))
+  } else if code == 0xBE {
+    w.push(&c, 'f', w.put(&c, .raw, stack([w.take_whole(&c, 'i')]), Pir.single(kind = .float32)))
   } else if code == 0xC0 or code == 0xC1 {
     let v = w.take_whole(&c, 'i')
     w.push(&c, 'i', w.extended(&c, v, if code == 0xC0 then .i8 else .i16, half))

@@ -47,7 +47,9 @@ export fn evaluate(
   let from = a.type.kind
   for k in 0..length(out) {
     let x = a.bits_at(k)
-    if type.kind == .bool {
+    if step.op == .raw and (from == .float32 or type.kind == .float32) {
+      out[k] = x
+    } else if type.kind == .bool {
       let holds = compared(step.op, real(x), real(b.bits_at(k))) else { return 0 }
       out[k] = if holds then 1 else 0
     } else if step.op == .convert and type.kind == .float32 {
@@ -55,8 +57,6 @@ export fn evaluate(
       out[k] = bits(converted(from, number))
     } else if from != .float32 {
       return 0
-    } else if step.op == .raw {
-      out[k] = x
     } else {
       out[k] = made(step.op, x, b.bits_at(k), c.bits_at(k)) else { return 0 }
     }

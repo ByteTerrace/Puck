@@ -917,7 +917,13 @@ positional fn convert(w: &Work, room: &Supplies.Supply, op: Pir.Op, from: Kinds.
   }
   if op == .raw {
     w.get(&room, x.low)
-    if from == .float32 { w.op(&room, 0xBC) } else { w.above_least(&room, to) }
+    if from == .float32 {
+      w.op(&room, 0xBC)
+    } else if to == .float32 {
+      w.op(&room, 0xBE)
+    } else {
+      w.above_least(&room, to)
+    }
     return
   }
   if to == .float32 {

@@ -69,6 +69,7 @@ export const all: [Rule] = [
   (0xB4, 0xB5, .plain, "l", "f"),
   (0xBA, 0xBA, .plain, "l", "d"),
   (0xBC, 0xBC, .plain, "f", "i"),
+  (0xBE, 0xBE, .plain, "i", "f"),
   (0xC0, 0xC1, .plain, "i", "i"),
   (0xC2, 0xC4, .plain, "l", "l"),
   (0xFC07, 0xFC07, .plain, "d", "l"),

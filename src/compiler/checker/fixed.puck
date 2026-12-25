@@ -1270,6 +1270,10 @@ positional fn low_bits(c: &Checking.Checking, plan: u32) -> i256 {
 
 /// The steps of [a] as a number, or a number as steps of [kind].
 export positional fn raw(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  if (kind == .i64 and a.kind == .float32) or (kind == .float32 and a.kind == .u32) {
+    let to: Kinds.Kind = if kind == .i64 then .u32 else .float32
+    return Operators.work(&c, Operators.Made(op = .raw, kind = to, range = Bounds.full(to)), a, Checking.Found())
+  }
   if (if kind == .i64 then not a.kind.is_fixed() or a.kind == .fixed32 else a.kind != .i64) {
     TellTypes.raw(&c, node)
     return a
