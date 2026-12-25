@@ -10,7 +10,10 @@
 ///
 /// The compiler knows no system by itself. Its caller gives it a [Host] whose functions make memory executable and call
 /// code there so that a fault or a loop without an end stops the call alone. The module is raw for these.
+///
+/// The code is what ships but for one thing: a step that asks what the processor has is told what [Host.answers] says.
 raw module TrialCode
+import Answered
 import Backend
 import Drawn
 import Edited
@@ -45,10 +48,9 @@ export struct Host {
   sha: bool            /// Whether the processor has the x86 SHA instructions.
   upper: bool          /// Whether the processor runs the code of the upper target.
   windows: bool
-  /// Who made the processor and which one it is, as CPUID has it: the leaf 0, and EAX of the leaf 1. The approximate
-  /// steps of two makers give other floating-point numbers.
-  maker: u32x4
-  model: u32
+  /// What code is told that asks the processor. It also says who made that and which one it is: the approximate steps
+  /// of two makers give other floating-point numbers.
+  answers: Answered.Answers
 }
 
 /// Whether [host] can run code.
@@ -80,6 +82,7 @@ export struct Image {
   base: u64            // Its address.
   isa: u32             // 0 where it is the same for both.
   offsets: [u32]       // By block, from 1, or 0 for one that this thread has no stack for.
+  cells: &[u8]         // Its cells.
 }
 
 /// The code of the blocks of a module. It is large and stays where it is while it is open.
@@ -130,6 +133,7 @@ export fn close(c: &Code) {
 export positional fn begin(c: &Code, m: &Pir.Module) {
   Merged.begin(&c.merge, Pir.text(of = &m, symbol = m.name))
   Merged.add(&c.merge, &m, true, 0, [])
+  Answered.tell(&c.merge.to, c.host.answers, &c.merge.room)
 }
 
 /// Whether all that the code calls is there. A function of an interface has no body here.
@@ -279,8 +283,17 @@ positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer)
     told.write("the system does not let the code run")
     return false
   }
-  room.push(&c.images, Image(base = u64(base), isa = isa, offsets = offsets))
+  let own = view_from_pointer(&[u8], base + cells, min(slot - cells, greatest(u32)))
+  room.push(&c.images, Image(base = u64(base), isa = isa, offsets = offsets, cells = own))
   return not room.short
+}
+
+/// Has the cells of the code be zeros, as they are when a program starts. So no block sees what another one left there.
+export positional fn clear_cells(c: &Code) {
+  for k in 0..c.images.count {
+    let one = &c.images.used()[k] else { break }
+    Views.fill(to = one.cells, value = 0)
+  }
 }
 
 /// For which instruction set the code of [image] is: 1, 2, or 0 where it is the same for both.

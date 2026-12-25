@@ -1,0 +1,48 @@
+// The `else` behind a `match` is for the last value of each arm. What an arm does before that stands by itself, and so
+// does an arm with no `else` behind the `match`.
+module InFrontOfAValue
+fn in_a_let(op: u32, a: u32) -> u32 {
+  return match op {
+    0 {
+      let more: u32 = a + 1  // says R001 placeholder "Cannot prove that `a + 1` fits `u32`"
+      more ^ 3
+    }
+    else { a - 1 }
+  }
+      else 0
+}
+fn in_a_store(op: u32, a: u32, to: &[u32; 1]) -> u32 {
+  let one = match op {
+    0 {
+      to[0] = a * 2  // says R001 placeholder "Cannot prove that `a * 2` fits `u32`"
+      a
+    }
+    else { a - 1 }
+  } else { return 0 }
+  return one
+}
+fn without(op: u32, a: u32) -> u32 {
+  return match op { 0 { a + 1 } else { a } }  // says R001 placeholder "Cannot prove that `a + 1` fits `u32`"
+}
+// The same with a sum around the `match`: what an arm does before its value has no `else`, and a `match` whose place has
+// none is exact, but all of it has to fit.
+fn in_a_sum(op: u32, a: u32) -> u32 {
+  return a
+      + (match op {
+        0 {
+          let more: u32 = a + 1  // says R001 placeholder "Cannot prove that `a + 1` fits `u32`"
+          more ^ 3
+        }
+        else { a }
+      })
+      else 0
+}
+fn in_a_sum_without(op: u32, a: u32) -> u32 {
+  return a / 2 + (match op { 0 { a + 1 } else { a } })  // says R001 placeholder "fits `u32`"
+}
+fn as_a_byte(op: u32, a: u32) -> u8 {
+  return u8(match op { 0 { a + 1 } else { a } })  // says R001 placeholder "fits `u32`"
+}
+fn read(op: u32, v: [u32], i: u32) -> u64 {
+  return 1 + (match op { 0 { v[i] } else { 2 } })  // says R011 placeholder "within the bounds"
+}

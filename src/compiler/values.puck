@@ -896,8 +896,11 @@ positional fn take_apart(c: &Edited.Code, w: &Work, a: &Around, k: u32) {
     // A comparison with a constant leaves out no end, where the number beside the constant is one of the type too:
     // nothing without a sign is less than 0, and `x <= -1` would then ask whether it is at most the greatest.
     let number: i128? = Facts.constant(&c, if early then first else second)
-    // A type of more than 128 bits has no such range here, and its comparison stays as it is.
-    let all = Bounds.whole(c.type(first)) else Bounds.between(0, -1)
+    // A whole or fixed-point number of one lane and at most 128 bits has its range here, in its steps. Anything else
+    // has none, and its comparison stays as it is.
+    let type = c.type(first)
+    let ranged = type.lanes == 1 and type.kind.bytes() <= 16 and (type.kind.is_integer() or type.kind.is_fixed())
+    let all = if ranged then Bounds.full(type.kind) else Bounds.nothing
     if let of = number {
       let least: i128 = sat(of + (if early == (step.op == .less) then 1 else -1))
       if least > least(i128) and least < greatest(i128) and not all.is_empty() and Bounds.exactly(least).within(all) {

@@ -2,11 +2,10 @@
 /// threads that share its work. The module is raw because threads take and give addresses.
 raw module Commands
 import Crews
-import KeptDigests
 import KeptResults
 import Os
+import OwnCode
 import Pages
-import Pens
 import Shell
 
 foreign puck { fn work(start: ptr) -> u32 }
@@ -14,29 +13,29 @@ foreign puck { fn work(start: ptr) -> u32 }
 /// What a command has from its start to its end beside its [Shell], which knows where this is ([begin]).
 export struct Kept {
   own: [u8]                    // What [own_digest] gives.
-  lines: KeptResults.Results   /// What is kept of lines with `=>`, and of the blocks of modules. Each is read once for
-  trials: KeptResults.Results  /// the folder that a command keeps things in ([Shelves]).
+  lines: KeptResults.Results   /// What is kept of lines with `=>`, of the blocks of modules by their code, and of
+  trials: KeptResults.Results  /// modules by their texts. Each is read once for the folder that a command keeps things
+  wholes: KeptResults.Results  /// in ([Shelves]).
 }
 
-/// Has [m] know of [kept], which is empty and stays where it is as long as the command lives. The program is read once,
-/// and before the command does anything: later another file can lie at its path.
+/// Has [m] know of [kept], which is empty and stays where it is as long as the command lives. Which compiler this is
+/// stands in the program itself ([OwnCode.program]). Its file is not asked: `puckc seed` can put another one there
+/// while this one starts.
 export positional fn begin(m: &Shell.Shell, kept: &Kept) {
   m.kept = address(kept)
-  let to: &[u8] = m.room.zeros(Pens.digest_bytes)
-  let out = &to[0..Pens.digest_bytes] else { return }
-  let mark = m.arena.mark()
-  let bytes = m.read(m.own_path()) else { return }
-  KeptDigests.hash(bytes, out)
-  m.arena.reset(mark)
-  kept.own = to
+  kept.own = OwnCode.digest_of(OwnCode.program, "")
+  if kept.own == "" and m.tells_kept { Shell.warn(unknown) }
 }
+
+const unknown: [u8] = "this puckc keeps nothing: the one that linked it puts no digest into a program\n"
 
 /// What [begin] gave [m].
 export positional fn kept_of(m: &Shell.Shell) -> &[Kept] where length(result) == 1 {
   return view_from_pointer(&[Kept], m.kept, 1)
 }
 
-/// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
+/// The digest of the program that runs, which says which compiler this is. It is empty if a compiler linked it that
+/// puts no digest there. Then nothing is kept: nobody could say who made it.
 export positional fn own_digest(m: &Shell.Shell) -> [u8] { return kept_of(&m)[0].own }
 
 // ---- Threads

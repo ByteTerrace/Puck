@@ -186,18 +186,15 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
 
 /// Takes every cell out of the shape that is not in [cells]. No step leads to such a cell any more.
 export fn keep_only(of: &Shape, cells: [u64]) {
-  let own = of.cells
-  for i in 0..length(own) { own[i] = own[i] & (cells[i] else 0) }
+  BitSets.keep(of = &of.cells, only = cells)
   of.leave_out_landings()
 }
 
 // Leaves out the landings on cells that do not exist.
 fn leave_out_landings(of: &Shape) {
-  let own = of.cells
   for number in 0..of.shift_count() {
     let shift = of.shift_at(number) else { return }
-    let landings = shift.landings
-    for i in 0..length(landings) { landings[i] = landings[i] & (own[i] else 0) }
+    BitSets.keep(of = shift.landings, only = of.cells)
   }
 }
 
@@ -456,7 +453,7 @@ workload(cells: u64x3, more: u64x3, direction: u32 in 0..sides) {
 
 /// Adds [cells] and all their neighbors to [to]. The two must not overlap.
 export fn expand(on: &Shape, to: &[u64], cells: [u64]) {
-  for i in 0..min(length(to), length(cells)) { to[i] = to[i] | cells[i] }
+  BitSets.join(to = to, more = cells)
   for number in 0..on.shift_count() {
     let shift = on.shift_at(number) else { return }
     let _ = add_shifted(to = to, cells = cells, shift = shift, within = on.cells)

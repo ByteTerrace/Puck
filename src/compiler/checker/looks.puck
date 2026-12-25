@@ -145,6 +145,12 @@ export positional fn undo(c: &Checking.Checking, m: Mark) {
   c.dead = m.dead
 }
 
+/// Keeps all of the walk that began at [m].
+export positional fn keep(c: &Checking.Checking, m: Mark) {
+  c.owns.truncate(m.own)
+  c.saved.truncate(m.saved)
+}
+
 /// The look that [how] says at [node], and at [other] beside it, for [want]. What the code around asks is noted too.
 export positional fn at(
   c: &Checking.Checking,

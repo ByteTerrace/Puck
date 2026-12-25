@@ -34,6 +34,7 @@ export struct Shell {
   proves_kept: bool   /// whether to make again what was kept, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   doubts_kept: bool
+  lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
@@ -62,6 +63,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.doubts_kept = kept == "doubt"
   m.proves_kept = m.doubts_kept or kept == "prove"
   m.tells_kept = m.proves_kept or kept == "1"
+  let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
+  m.lessens = processor == "least"
   m.last = now()
   m.start = start
   m.most = 0
@@ -73,12 +76,28 @@ export fn open(m: &Shell, start: ptr) -> bool {
   return true
 }
 
-/// The arguments of the command behind the name of the program.
-export positional fn arguments(m: &Shell) -> [Path] {
+// The most arguments that a command takes.
+const most_arguments: u32 = 1023
+
+/// The arguments of the command behind the name of the program, or `none` once it said why it does not take them.
+export positional fn arguments(m: &Shell) -> [Path]? {
   let all = stack(Lists.List(Path))
-  let word = stack([u8; 1024])
-  for index in 1..1024 {
-    let one = Os.argument(start = m.start, index = index, to = &word) else { break }
+  let word = stack([u8; Os.argument_bytes])
+  for nth in 1..=most_arguments + 1 {
+    let one = Os.argument(start = m.start, index = nth, to = &word) else { break }
+    if nth > most_arguments {
+      warn(m.room.joined([
+        "there are more than ",
+        m.room.decimal(most_arguments),
+        " arguments. Name a folder instead\n"
+      ]))
+      return none
+    }
+    // Only one with half a character of UTF-16 in it fills all of that.
+    if length(one) == length(word) {
+      warn(m.room.joined(["argument ", m.room.decimal(nth), " is not well-formed Unicode\n"]))
+      return none
+    }
     m.room.push(&all, Path(text = m.room.copy(one)))
   }
   return all.used()

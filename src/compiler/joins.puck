@@ -1475,8 +1475,10 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
       if b { return first }
       return if size == 1 then 0 else second | first | swapped
     }
-    label, jump, turn, moves, parameters, leave, call, unary, load, store, update, atomic, address { return 0 }
-    address_of, buffer, divide, multiply_carryless, deposit, extract, packed, enabled_state, fault { return 0 }
+    packed { return loads_of_lanes(o) }
+    unary { return if o.op == .count_ones and (size == 8 or kind == .u32) then first else 0 }
+    label, jump, turn, moves, parameters, leave, call, load, store, update, atomic, address { return 0 }
+    address_of, buffer, divide, multiply_carryless, deposit, extract, enabled_state, fault { return 0 }
     accumulate { return 0 }
     bits {
       if size != 8 and kind != .u32 { return 0 }
@@ -1485,10 +1487,26 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
   }
 }
 
+// The same of an operation on 32 bytes. One on 16 has no form with VEX, and an address for that has to be a multiple of
+// 16. Neither 8 bytes have one that finds the least or the greatest of two.
+positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
+  let how = o.vector
+  if o.kind == .u32 or (o.kind == .u64 and (how == .least or how == .greatest)) { return 0 }
+  if how == .subtract or how == .subtract_held { return second }
+  if how == .ones { return first }
+  let trades = how == .add or how == .multiply or how == .bits_and or how == .bits_or or how == .bits_xor
+  let more = how == .least or how == .greatest or how == .add_held or how == .matches
+  return if trades or more then second | first | swapped else 0
+}
+
 // The load that makes the operand `u` of operation `i`, if that can read a number of the kind `kind` where it lies.
 positional fn load_for(r: &Revisions.Revision, i: u32, u: Operations.Operand, kind: Kinds.Kind) -> u32? {
   let at = giver(&r, i, u) else { return none }
   let load = r.at(at)
+  if r.at(i).code == .packed {
+    let is_whole = load.code == .packed and load.vector == .load and load.kind != .u32
+    return if is_whole and passes(&r, at, i, Machine.nothing) then at else none
+  }
   if load.code != .load or load.traits & .swapped != .none { return none }
   let size = if Revisions.is_pair(kind) then 8 else Kinds.bytes(of = kind)
   if Kinds.bytes(of = load.kind) != size or load.kind == .float32 { return none }
@@ -1520,7 +1538,7 @@ positional fn take(r: &Revisions.Revision, i: u32, slot: u32, swap: bool) {
         ))
   }
   for k in 1..load.uses { r.put(r.use(load, k)) }
-  if swap and o.code != .arithmetic and o.code != .carry { made.op = o.op.mirrored() }
+  if swap and o.code != .arithmetic and o.code != .carry and o.code != .packed { made.op = o.op.mirrored() }
   r.drop(at)
   r.set(i, made)
 }

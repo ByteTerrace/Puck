@@ -5,6 +5,7 @@
 raw module DrawnPrograms takes Arenas, Boots, Bytes, Faults, Gates, Judging, Memory, Os, Pages, Shell
 import Arenas
 import Decisions
+import EdgePrograms
 import Judging
 import Lists
 import MachinePrograms
@@ -35,9 +36,10 @@ bitops    Single bits, masks and fields of numbers of 8 to 256 bits, and conditi
 pressed   Many shifts of wide numbers in loops, so that registers are short.
 checked   Sums, differences and products of 8 to 128 bits that may not fit their type.
 widecmp   Comparisons of wide numbers with each other and with constants.
+edges     Questions at the ends of the ranges that numbers have, one behind the other, in branches and loops.
 """
 
-enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 machines = 6 checked = 7 }
+enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 machines = 6 checked = 7 edges = 8 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
   Named(kind = .structs, name = "structs", front = "s"),
@@ -47,7 +49,8 @@ const kinds: [Named] = [
   Named(kind = .checked, name = "checked", front = "c"),
   Named(kind = .bitops, name = "bitops", front = "n"),
   Named(kind = .pressed, name = "pressed", front = "p"),
-  Named(kind = .widecmp, name = "widecmp", front = "w")
+  Named(kind = .widecmp, name = "widecmp", front = "w"),
+  Named(kind = .edges, name = "edges", front = "e")
 ]
 
 struct Wish {
@@ -84,7 +87,7 @@ fn command(start: ptr) -> u32 {
 
 // Reads the arguments. Returns `false` if one says nothing that this program knows.
 positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
-  let all = m.arguments()
+  let all = m.arguments() else { return false }
   let kind = (all[0] else Shell.Path()).text
   wish.kind = first(for it in kinds where it.name == kind) else { return false }
   wish.seed = 1
@@ -139,6 +142,7 @@ struct Desk {
   whole: WholePrograms.Program
   numbers: NumberPrograms.Program
   machine: MachinePrograms.Program
+  edge: EdgePrograms.Program
 }
 
 // Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
@@ -155,6 +159,12 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.machine.draw(desk.room)
     desk.drawn = desk.machine.drawn
     return desk.machine.sheet.text.used()
+  }
+  if kind == .edges {
+    desk.edge.drawn = desk.drawn
+    desk.edge.draw(desk.room)
+    desk.drawn = desk.edge.drawn
+    return desk.edge.sheet.text.used()
   }
   desk.numbers.drawn = desk.drawn
   desk.numbers.draw(

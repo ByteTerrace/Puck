@@ -54,7 +54,8 @@ const needs: [Need] = [
   ("AVX-512 VBMI", 2, .seven_ecx, 1 << 1),
   ("AVX-512 VBMI2", 2, .seven_ecx, 1 << 6),
   ("GFNI", 2, .seven_ecx, 1 << 8),
-  ("VPCLMULQDQ", 2, .seven_ecx, 1 << 10)
+  ("VPCLMULQDQ", 2, .seven_ecx, 1 << 10),
+  ("AVX-512 VPOPCNTDQ", 2, .seven_ecx, 1 << 14)
 ]
 
 // The bit of `.seven_ebx` for [Features.sha].
@@ -69,21 +70,23 @@ const avx512_states: u64 = avx_states | (1 << 5) | (1 << 6) | (1 << 7)
 // The bit that sets the extended leaves of CPUID apart from the basic ones. It is also the first of them.
 const extended: u32 = 0x80000000
 
-// Returns whether the processor has [leaf]. Leaf 0 names the last basic one, and leaf 0x80000000 the last extended one.
-// Past them Intel gives the data of the last basic leaf and AMD promises nothing, so ask before each leaf.
-positional fn has_leaf(leaf: u32) -> bool { return cpuid(leaf = leaf & extended, subleaf = 0).x >= leaf }
-
-// Asks for all of them. Those of a leaf that is not there stay 0. Each lane is read right where CPUID gives it: a lane of
-// a vector that a choice or a call gives is read with SSE4.1, which may be missing here.
+// Asks for all of them. Leaf 0 names the last basic one, and leaf 0x80000000 the last extended one. Past them Intel gives
+// the data of the last basic leaf and AMD promises nothing, so this looks before each leaf, and those of one that is not
+// there stay 0. Each lane is read right where CPUID gives it: a lane of a vector that a choice or a call gives is read
+// with SSE4.1, which may be missing here. Each leaf is a constant, so that a trial can say what it answers (`Answered`
+// of the compiler).
 fn read_words() -> Words {
   var all = Words()
-  if has_leaf(1) { all.one_ecx = cpuid(leaf = 1, subleaf = 0).z }
-  if has_leaf(7) {
+  let last = cpuid(leaf = 0, subleaf = 0).x
+  if last >= 1 { all.one_ecx = cpuid(leaf = 1, subleaf = 0).z }
+  if last >= 7 {
     let seven = cpuid(leaf = 7, subleaf = 0)
     all.seven_ebx = seven.y
     all.seven_ecx = seven.z
   }
-  if has_leaf(extended + 1) { all.extended_ecx = cpuid(leaf = extended + 1, subleaf = 0).z }
+  if cpuid(leaf = extended, subleaf = 0).x > extended {
+    all.extended_ecx = cpuid(leaf = extended + 1, subleaf = 0).z
+  }
   return all
 }
 

@@ -50,34 +50,37 @@ export enum Makes: u8 {
   low_difference = 29
   low_product = 30
   low_up = 31
+  matched_or = 32     // The way that a count chooses, with one `else` behind all: of a `match`,
+  ways_or = 33        // of an `if`,
+  nested_or = 34      // and of one in the other, where one way has an `else` of its own.
   // Questions.
-  less = 32
-  same = 33
-  other = 34
-  more = 35
-  at_most = 36
-  at_least = 37
-  is_set = 38
-  is_clear = 39
-  is_single = 40
-  is_turn = 41
-  all = 42
-  any = 43
-  meets = 44
-  misses = 45
-  handed = 46     // By a function.
+  less = 35
+  same = 36
+  other = 37
+  more = 38
+  at_most = 39
+  at_least = 40
+  is_set = 41
+  is_clear = 42
+  is_single = 43
+  is_turn = 44
+  all = 45
+  any = 46
+  meets = 47
+  misses = 48
+  handed = 49     // By a function.
   // Questions about the answers `A` and `B`.
-  is_not = 47
-  is_no = 48
-  denied = 49
-  is_yes = 50
-  agrees = 51
-  differs = 52
+  is_not = 50
+  is_no = 51
+  denied = 52
+  is_yes = 53
+  agrees = 54
+  differs = 55
   // Questions about the lowest bits alone.
-  low_misses = 53
-  low_meets = 54
-  low_same = 55
-  low_none = 56
+  low_misses = 56
+  low_meets = 57
+  low_same = 58
+  low_none = 59
 }
 
 // Whether it is a question.
@@ -132,6 +135,18 @@ const spellings: [Spelling] = [
   Spelling(makes = .is_yes, text = "((A) == true)"),
   Spelling(makes = .agrees, text = "((A) == (B))"),
   Spelling(makes = .differs, text = "((A) != (B))"),
+  Spelling(
+    makes = .matched_or,
+    text = "(match way#(k = C) & 3 { 0 { own#(x = A) + own#(x = B) } 1 { own#(x = A) - own#(x = B) } 2 { own#(x = A) * own#(x = B) } else { A } } else B)",
+  ),
+  Spelling(
+    makes = .ways_or,
+    text = "((if way#(k = C) & 3 == 0 then own#(x = A) + own#(x = B) else if way#(k = C) & 3 == 1 then own#(x = A) - own#(x = B) else if way#(k = C) & 3 == 2 then own#(x = A) * own#(x = B) else A) else B)",
+  ),
+  Spelling(
+    makes = .nested_or,
+    text = "(match way#(k = C) & 3 { 0 { match way#(k = C) & 4 { 0 { own#(x = A) + own#(x = B) } else { own#(x = A) - own#(x = B) } } } 1 { own#(x = A) * own#(x = B) else A } 2 { (if way#(k = C) & 4 == 0 then A else own#(x = A) * own#(x = B)) } else { own#(x = A ^ B) - own#(x = B) } } else K)",
+  ),
   Spelling(makes = .low_sum, text = "T(wrap(U(wrap(A + B))))"),
   Spelling(makes = .low_difference, text = "T(wrap(U(wrap(A - B))))"),
   Spelling(makes = .low_product, text = "T(wrap(U(wrap(A * B))))"),
@@ -156,8 +171,9 @@ const of_compared: [Makes] = [
   .both, .sum, .sum, .difference, .down, .one_of, .least, .most, .chosen, .chosen, .chosen, .product
 ]
 const of_checked: [Makes] = [
-  .sum_or, .sum_or, .sum_or, .difference_or, .difference_or, .difference_or, .product_or, .product_or, .sum,
-  .difference, .product, .down, .one_of, .both, .least, .most, .chosen
+  .sum_or, .sum_or, .sum_or, .difference_or, .difference_or, .difference_or, .product_or, .product_or, .matched_or,
+  .matched_or, .ways_or, .ways_or, .nested_or, .nested_or, .sum, .difference, .product, .down, .one_of, .both, .least,
+  .most, .chosen
 ]
 const asked_of_bits: [Makes] = [
   .low_misses, .low_misses, .low_meets, .low_meets, .low_same, .low_none, .is_set, .is_set, .is_clear, .is_clear,
@@ -311,6 +327,8 @@ positional fn draw_function(p: &Program, number: u32) {
     WideNumbers.write_name(&p.sheet, "(x: ", p.type)
     WideNumbers.write_name(&p.sheet, ") -> ", p.type)
     p.sheet.put(" { return x }\n")
+    p.sheet.count("fn way", number)
+    p.sheet.put("(k: u32) -> u32 { return k }\n")
   }
   if p.is_handed {
     p.sheet.count("fn has", number)
@@ -434,6 +452,8 @@ positional fn draw_counts(p: &Program, one: &Value) {
       else if q == 8 or p.turns == 0 then .from_top
       else .turn
 }
+
+positional fn is_way(makes: Makes) -> bool { return makes == .matched_or or makes == .ways_or or makes == .nested_or }
 
 // Whether only the lowest bits of what it makes stay, or are asked for.
 positional fn is_cut(makes: Makes) -> bool {
@@ -600,6 +620,8 @@ positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
     one.b = p.bit
   }
   draw_counts(&p, &one)
+  // A way that is known would leave the others for nothing.
+  if is_way(one.makes) and one.counts == .fixed { one.counts = .n }
   draw_low(&p, &one)
   if one.makes == .chosen {
     one.asked = draw_question(&p, level)
@@ -1054,6 +1076,33 @@ positional fn work(p: &Program, own: u32, n: u32, m: u32, turn: u32) {
         let other = if one.makes == .sum_or then b else a
         load(&p, other, other)
         if one.makes == .product_or { for i in 0..words { p.desk.a[i] = if i == 0 then one.k else 0 } }
+        p.desk.work(.first, p.type)
+      }
+    }
+    matched_or, ways_or, nested_or {
+      let way = by & 3
+      let is_deep = one.makes == .nested_or
+      let is_second = by & 4 != 0
+      let does: WideNumbers.Does = if is_deep
+          then (if way == 0 then (if is_second then .difference else .sum)
+              else if way == 1 or (way == 2 and is_second) then .product
+              else if way == 2 then .first
+              else .difference)
+          else if way == 0 then .sum
+          else if way == 1 then .difference
+          else if way == 2 then .product
+          else .first
+      if is_deep and way == 3 {
+        p.desk.work(.one_of, p.type)
+        go_on(&p)
+      }
+      p.desk.work(does, WideNumbers.Type(bits = 256, is_signed = p.type.is_signed))
+      go_on(&p)
+      p.desk.work(.first, p.type)
+      if any(for i in 0..words { p.desk.a[i] != p.desk.to[i] }) {
+        let other = if is_deep then a else b
+        load(&p, other, other)
+        if is_deep and way != 1 { for i in 0..words { p.desk.a[i] = if i == 0 then one.k else 0 } }
         p.desk.work(.first, p.type)
       }
     }

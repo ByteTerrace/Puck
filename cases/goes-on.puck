@@ -1,0 +1,50 @@
+// What a loop asks before it goes on holds in each turn only if it holds in the first one, and only of a limit that
+// the turn does not change. A pass that forgets either takes a question in the loop for answered.
+module GoesOn
+
+fn is_less(p: u64, k: u64) -> bool { return p < k }
+fn is_within(p: u64, k: u64) -> bool { return p <= k }
+
+// The first turn comes before the question, and may begin at the limit or behind it.
+fn asked_behind(p: u64, k: u64) -> u32 {
+  var h: u32 = 0
+  var at = p
+  var goes = true
+  while goes bound 30 {
+    h = wrap(h * 3 + (if is_less(p = at, k = k) then 1 else 2))
+    at = wrap(at + 1)
+    goes = at < k
+  }
+  return h
+}
+
+// Zero is no more than any limit, so what is asked holds at the start. Each turn has another limit: four bits of
+// `limits`, the lowest first.
+fn moved(limits: u64) -> u32 {
+  var h: u32 = 0
+  var at: u64 = 0
+  var left = limits
+  var goes = true
+  while goes bound 30 {
+    let limit = left & 15
+    h = wrap(h * 3 + (if is_within(p = at, k = limit) then 1 else 2))
+    at = wrap(at + 1)
+    left = left >> 4
+    goes = at <= limit
+  }
+  return h
+}
+
+// A function that calls itself stays a call, so that nothing is known of what it is given.
+fn far(p: u64, k: u64, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(p = p, k = k, deep = deep - 1) }
+  return asked_behind(p = p, k = k) * 1000 + moved(limits = p) else 0
+}
+
+example {
+  far(p = 9, k = 5, deep = 1) == 2005
+  far(p = 5, k = 5, deep = 1) == 2005
+  far(p = 3, k = 5, deep = 1) == 4005
+  far(p = 0, k = 1, deep = 1) == 1001
+  far(p = 0x25, k = 0x26, deep = 1) == 1014
+}

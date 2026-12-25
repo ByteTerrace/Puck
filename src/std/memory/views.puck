@@ -215,6 +215,12 @@ example {
   bytes[..] == "abcdd"
 }
 
+// Up or down by a few places, as a gap opens or closes.
+workload(n: u32 in 0..=64, by: i32 in -4..=4) {
+  let items = stack([u32; 72])
+  copy_within(items = items, to = 4 + by, from = 4, count = n)
+}
+
 /// Gives every element of [to] the value [value]. An array needs no function: `all = 7`. For bytes that become zero,
 /// [clear] is faster.
 export fn fill(to: &[T], value: T) where T in any { for i in 0..length(to) { to[i] = value } }

@@ -701,7 +701,29 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
   if mine != other or w.whole.turn == 0 { return .meet }
   let ahead = Bounds.result(.multiply, Bounds.between(1, turns), mine)
   let behind = Bounds.result(.subtract, Bounds.Range(), ahead)
-  return if clear(past, ahead, w.long, a.long) and clear(past, behind, w.long, a.long) then .apart else .meet
+  if clear(past, ahead, w.long, a.long) and clear(past, behind, w.long, a.long) { return .apart }
+  return if not l.wide and not a.writes and is_read_first(&c, &l, w, a) then .apart else .meet
+}
+
+// Whether no turn reads by [a] what an earlier one wrote by [w], nor what the turn itself did. Both go on by the same
+// number of bytes.
+positional fn is_read_first(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> bool {
+  let reads = first_position(for one in l.accesses.used() where one.at == a.at) else { return false }
+  let writes = first_position(for one in l.accesses.used() where one.at == w.at) else { return false }
+  if reads > writes { return false }
+  for first in stack([true, false]) {
+    let line = if first then w.whole else a.whole
+    for k in 0..line.terms.count {
+      let one = term_at(&l, line, k)
+      if not one.turns and l.is_inside(&c, one.of) { return false }
+    }
+  }
+  // The next turn reads past the end of what this one wrote, on the side that the turns go to, and so does each after.
+  let up = w.whole.turn > 0
+  let gap = stack(l.sum(&c, if up then a.whole else w.whole, if up then w.whole else a.whole, -1))
+  let step = if up then w.whole.turn else sat(0 - w.whole.turn)
+  gap.plus = sat(gap.plus + sat(step - (if up then w.long else a.long)))
+  return is_positive(&l, &c, gap, Bounds.Range())
 }
 
 // Whether [bytes] that lie [past] and [more] behind [others] have none in common with those.
@@ -871,9 +893,9 @@ positional fn learn_around(c: &Edited.Code, l: &Loop) {
   }
 }
 
-// Whether [line] is never below zero in the turns [turns]: by the ranges of its values, or because one that is known not
-// to be is no greater.
-positional fn is_positive(c: &Edited.Code, l: &Loop, line: Line, turns: Bounds.Range) -> bool {
+/// Whether [line] is never below zero in the turns [turns]: by the ranges of its values, or because one that is known
+/// not to be is no greater.
+export positional fn is_positive(l: &Loop, c: &Edited.Code, line: Line, turns: Bounds.Range) -> bool {
   if not line.known { return false }
   if l.reach(&c, line, turns, false).low.near() >= 0 { return true }
   for fact in l.facts.known.used() {
@@ -921,17 +943,17 @@ export positional fn is_readable(l: &Loop, c: &Edited.Code, a: Access, turns: Bo
     let times = if own then param.times else if step.op == .offset then c.read_at(at, 1) else nowhere
     if bytes != 0 and not l.is_inside(&c, here) and (step.op != .stack or step.operands.count == 0) {
       let past = l.sum(&c, line, l.address(&c, here, false), -1)
-      if is_positive(&c, &l, past, turns) {
+      if is_positive(&l, &c, past, turns) {
         let room = stack(start(&l))
         room.plus = i256(if times == nowhere then bytes else 0) - a.bytes
         if times != nowhere { add_value(&c, &l, &room, times, bytes, false) }
         let left = l.sum(&c, room, past, -1)
-        if is_positive(&c, &l, left, turns) { return true }
+        if is_positive(&l, &c, left, turns) { return true }
         // A view holds as many elements as its length says, and that may be what counts the turns.
         if past.turn > 0 and l.final.known {
           var first = l.sum(&c, left, l.final, sat(0 - past.turn))
           first.turn = sat(first.turn + past.turn)
-          if is_positive(&c, &l, first, turns) { return true }
+          if is_positive(&l, &c, first, turns) { return true }
         }
       }
     }

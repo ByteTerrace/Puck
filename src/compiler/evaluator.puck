@@ -95,7 +95,7 @@ export fn evaluate(
   let first_other = b.lanes[0] else 0
   let out = to[0..count] else { return 0 }
   if op == .direction { return if a.direction(count, &to) then count else 0 }
-  if op == .lanes_sum or op == .lanes_bits or op == .lanes_least { return if a.across(op, &out) then count else 0 }
+  if op.within(.lanes_sum, .lanes_least) { return if a.across(op, &out) then count else 0 }
   if op == .sha_rounds or op == .sha_first or op == .sha_second {
     return if hashed(op, a.lanes, b.lanes, c.lanes, &out) then count else 0
   }
@@ -180,15 +180,15 @@ positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
     let one = lanes[k]
     if op == .lanes_least {
       all = min(all, one)
-    } else if op == .lanes_sum {
+    } else if op == .lanes_sum or op == .lanes_ones {
       if k * bytes % 8 == 0 { all = 0 }
-      wrap(all += one)
+      wrap(all += if op == .lanes_sum then one else popcount(one))
       out[k * bytes / 8] = all else { return false }
     } else {
       for byte in 0..bytes { all = all | (((one >> (8 * byte + 7)) & 1) << ((k * bytes + byte) & 31)) }
     }
   }
-  if op != .lanes_sum { out[0] = all }
+  if op != .lanes_sum and op != .lanes_ones { out[0] = all }
   return true
 }
 
