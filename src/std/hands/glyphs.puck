@@ -15,27 +15,174 @@ import Utf8
 
 // What the makers call the buttons, in the order of [Gamepads.Buttons].
 const of_xbox: [[u8]; 32] = [
-  "A", "B", "Share", "Y", "X", "", "LB", "RB", "LT", "RT", "View", "Menu", "Xbox", "LS", "RS", "", "Up", "Down", "Left",
-  "Right", "P3", "P1", "P4", "P2", "", "", "Touchpad", "Left touchpad", "Left stick", "Right stick", "Left grip",
-  "Right grip"
+  "A",
+  "B",
+  "Share",
+  "Y",
+  "X",
+  "",
+  "LB",
+  "RB",
+  "LT",
+  "RT",
+  "View",
+  "Menu",
+  "Xbox",
+  "LS",
+  "RS",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "P3",
+  "P1",
+  "P4",
+  "P2",
+  "",
+  "",
+  "Touchpad",
+  "Left touchpad",
+  "Left stick",
+  "Right stick",
+  "Left grip",
+  "Right grip",
 ]
 const of_dualsense: [[u8]; 32] = [
-  "Cross", "Circle", "Share", "Triangle", "Square", "Mute", "L1", "R1", "L2", "R2", "Create", "Options", "PS", "L3",
-  "R3", "", "Up", "Down", "Left", "Right", "LB", "RB", "LB", "RB", "Left Fn", "Right Fn", "Touchpad", "", "", "", "", ""
+  "Cross",
+  "Circle",
+  "Share",
+  "Triangle",
+  "Square",
+  "Mute",
+  "L1",
+  "R1",
+  "L2",
+  "R2",
+  "Create",
+  "Options",
+  "PS",
+  "L3",
+  "R3",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "LB",
+  "RB",
+  "LB",
+  "RB",
+  "Left Fn",
+  "Right Fn",
+  "Touchpad",
+  "",
+  "",
+  "",
+  "",
+  "",
 ]
 const of_switch: [[u8]; 32] = [
-  "B", "A", "Capture", "X", "Y", "", "L", "R", "ZL", "ZR", "Minus", "Plus", "Home", "Left stick", "Right stick", "",
-  "Up", "Down", "Left", "Right", "GL", "GR", "GL", "GR", "", "", "", "", "", "", "", ""
+  "B",
+  "A",
+  "Capture",
+  "X",
+  "Y",
+  "",
+  "L",
+  "R",
+  "ZL",
+  "ZR",
+  "Minus",
+  "Plus",
+  "Home",
+  "Left stick",
+  "Right stick",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "GL",
+  "GR",
+  "GL",
+  "GR",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
 ]
 const of_deck: [[u8]; 32] = [
-  "A", "B", "Share", "Y", "X", "", "L1", "R1", "L2", "R2", "View", "Menu", "Steam", "L3", "R3", "Quick Access", "Up",
-  "Down", "Left", "Right", "L4", "R4", "L5", "R5", "", "", "Right trackpad", "Left trackpad", "Left stick",
-  "Right stick", "Left grip", "Right grip"
+  "A",
+  "B",
+  "Share",
+  "Y",
+  "X",
+  "",
+  "L1",
+  "R1",
+  "L2",
+  "R2",
+  "View",
+  "Menu",
+  "Steam",
+  "L3",
+  "R3",
+  "Quick Access",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "L4",
+  "R4",
+  "L5",
+  "R5",
+  "",
+  "",
+  "Right trackpad",
+  "Left trackpad",
+  "Left stick",
+  "Right stick",
+  "Left grip",
+  "Right grip",
 ]
 const of_steam: [[u8]; 32] = [
-  "A", "B", "", "Y", "X", "", "LB", "RB", "LT", "RT", "Back", "Forward", "Steam", "Stick", "Right trackpad", "", "Up",
-  "Down", "Left", "Right", "Left grip", "Right grip", "Left grip", "Right grip", "", "", "Right trackpad",
-  "Left trackpad", "", "", "", ""
+  "A",
+  "B",
+  "",
+  "Y",
+  "X",
+  "",
+  "LB",
+  "RB",
+  "LT",
+  "RT",
+  "Back",
+  "Forward",
+  "Steam",
+  "Stick",
+  "Right trackpad",
+  "",
+  "Up",
+  "Down",
+  "Left",
+  "Right",
+  "Left grip",
+  "Right grip",
+  "Left grip",
+  "Right grip",
+  "",
+  "",
+  "Right trackpad",
+  "Left trackpad",
+  "",
+  "",
+  "",
+  "",
 ]
 
 /// The word that the maker of [family] has for a control. A key and a part of the mouse have the same word everywhere,
@@ -81,8 +228,8 @@ const others: [Other] = [
   (110, "Ins"), (111, "Del"), (125, "Super"), (126, "Super")
 ]
 
-/// What the keys write on the layout that the player has, by their places. It is a part of the state of a world, and the
-/// node tells one key in each tick ([Desks.Desk.letter]) until all are known, and again when the layout changes.
+/// What the keys write on the layout that the player has, by their places. It is a part of the state of a world, and
+/// the node tells one key in each tick ([Desks.Desk.letter]) until all are known, and again when the layout changes.
 export struct Letters { of: [u32; 128] }
 
 /// A letter as a tick has it.
@@ -93,8 +240,8 @@ export fn learn(letters: &Letters, letter: u32) {
   if letter != 0 { letters.of[(letter >> 24) & 127] = letter & 0xFFFFFF }
 }
 
-/// Writes to [room] the word for the key at [place]: the letter that the layout writes there, as a capital if it is one of
-/// `a` to `z`, or else [word].
+/// Writes to [room] the word for the key at [place]: the letter that the layout writes there, as a capital if it is one
+/// of `a` to `z`, or else [word].
 export fn key_word(letters: &Letters, place: u32 in 0..256, room: &[u8; 4]) -> [u8] {
   let scalar = if place < 128 then letters.of[place] else 0
   if scalar <= ' ' or scalar >= Utf8.scalar_end { return word(control = place, family = .keys) }
@@ -139,7 +286,8 @@ export enum Shape: u8 {
 /// A picture, in numbers that a state can hold and a pass can read.
 export struct Look {
   shape: Shape = .none
-  sign: u32 = 0        /// Up to four signs, the first one lowest: a letter as ASCII has it, or one of the signs below 32.
+  /// Up to four signs, the first one lowest: a letter as ASCII has it, or one of the signs below 32.
+  sign: u32 = 0
   color: u32 = 0       /// Of the sign, 0xRRGGBB, as on the device.
   points: u32x4 = u32x4(0)     /// The points of the signs, for [ink].
 }
@@ -174,15 +322,20 @@ export fn look(control: u32, family: Families.Family) -> Look {
   return with_points(look = signs_of(control = control, family = family))
 }
 
-/// The picture of a key that writes [scalar], one of [Letters.of]. The font has the Latin capitals, digits and a few signs.
-/// For any other the key is bare, and a program writes the letter over it.
+/// The picture of a key that writes [scalar], one of [Letters.of]. The font has the Latin capitals, digits and a few
+/// signs. For any other the key is bare, and a program writes the letter over it.
 export fn look_of_letter(scalar: u32) -> Look {
   return with_points(look = Look(shape = .key, sign = if scalar < 128 then scalar else 0, color = plain))
 }
 
 fn with_points(look: Look) -> Look {
   var of = look
-  of.points = (drawn(look.sign & 0xFF), drawn((look.sign >> 8) & 0xFF), drawn((look.sign >> 16) & 0xFF), drawn(look.sign >> 24))
+  of.points = (
+    drawn(look.sign & 0xFF),
+    drawn((look.sign >> 8) & 0xFF),
+    drawn((look.sign >> 16) & 0xFF),
+    drawn(look.sign >> 24)
+  )
   return of
 }
 
@@ -207,7 +360,9 @@ fn signs_of(control: u32, family: Families.Family) -> Look {
     Controls.wheel_right { Look(shape = .mouse, sign = to_right, color = plain) }
     Controls.wheel_up { Look(shape = .mouse, sign = to_up, color = plain) }
     Controls.wheel_down { Look(shape = .mouse, sign = to_down, color = plain) }
-    Controls.first_finger..=394 { Look(shape = .plate, sign = '1' + (control - Controls.first_finger) % 10, color = plain) }
+    Controls.first_finger..=394 {
+      Look(shape = .plate, sign = '1' + (control - Controls.first_finger) % 10, color = plain)
+    }
     else { Look() }
   }
 }
@@ -290,38 +445,38 @@ property(control: u32 in 1..Controls.most, family: Families.Family) {
 // ---- The font: signs of five by six points, the first of them no letters
 
 const drawn_marks: [u8] = """
-  ..... #...# .###. ##### ..#.. ..#.. ..#.. ..#.. ..#.. ..... ..... ####. ..#.. .###.
-  ..... .#.#. #...# #...# ..#.. .##.. ..##. .###. ..#.. ..... ##### #..#. .###. #...#
-  ..... ..#.. #...# #...# .#.#. ##### ##### ##### ..#.. #.#.# ..... #.### ##### #.#.#
-  ..... ..#.. #...# #...# .#.#. .##.. ..##. ..#.. ##### ..... ##### ###.# .#.#. #..##
-  ..... .#.#. #...# #...# #...# ..#.. ..#.. ..#.. .###. ..... ..... ..#.# .#.#. ....#
-  ..... #...# .###. ##### ##### ..... ..... ..... ..#.. ..... ##### ..### ..... .###.
-  """
+..... #...# .###. ##### ..#.. ..#.. ..#.. ..#.. ..#.. ..... ..... ####. ..#.. .###.
+..... .#.#. #...# #...# ..#.. .##.. ..##. .###. ..#.. ..... ##### #..#. .###. #...#
+..... ..#.. #...# #...# .#.#. ##### ##### ##### ..#.. #.#.# ..... #.### ##### #.#.#
+..... ..#.. #...# #...# .#.#. .##.. ..##. ..#.. ##### ..... ##### ###.# .#.#. #..##
+..... .#.#. #...# #...# #...# ..#.. ..#.. ..#.. .###. ..... ..... ..#.# .#.#. ....#
+..... #...# .###. ##### ##### ..... ..... ..... ..#.. ..... ##### ..### ..... .###.
+"""
 // The letters stand in two rows of thirteen.
 const drawn_first: [u8] = """
-  .###. ####. .#### ####. ##### ##### .#### #...# .###. ..### #...# #.... #...#
-  #...# #...# #.... #...# #.... #.... #.... #...# ..#.. ...#. #..#. #.... ##.##
-  #...# ####. #.... #...# ####. ####. #.### ##### ..#.. ...#. ###.. #.... #.#.#
-  ##### #...# #.... #...# #.... #.... #...# #...# ..#.. ...#. #..#. #.... #...#
-  #...# #...# #.... #...# #.... #.... #...# #...# ..#.. #..#. #...# #.... #...#
-  #...# ####. .#### ####. ##### #.... .###. #...# .###. .##.. #...# ##### #...#
-  """
+.###. ####. .#### ####. ##### ##### .#### #...# .###. ..### #...# #.... #...#
+#...# #...# #.... #...# #.... #.... #.... #...# ..#.. ...#. #..#. #.... ##.##
+#...# ####. #.... #...# ####. ####. #.### ##### ..#.. ...#. ###.. #.... #.#.#
+##### #...# #.... #...# #.... #.... #...# #...# ..#.. ...#. #..#. #.... #...#
+#...# #...# #.... #...# #.... #.... #...# #...# ..#.. #..#. #...# #.... #...#
+#...# ####. .#### ####. ##### #.... .###. #...# .###. .##.. #...# ##### #...#
+"""
 const drawn_last: [u8] = """
-  #...# .###. ####. .###. ####. .#### ##### #...# #...# #...# #...# #...# #####
-  ##..# #...# #...# #...# #...# #.... ..#.. #...# #...# #...# .#.#. #...# ...#.
-  #.#.# #...# #...# #...# #...# .###. ..#.. #...# #...# #.#.# ..#.. .#.#. ..#..
-  #..## #...# ####. #.#.# ####. ....# ..#.. #...# .#.#. #.#.# ..#.. ..#.. .#...
-  #...# #...# #.... #..#. #..#. ....# ..#.. #...# .#.#. ##.## .#.#. ..#.. #....
-  #...# .###. #.... .##.# #...# ####. ..#.. .###. ..#.. #...# #...# ..#.. #####
-  """
+#...# .###. ####. .###. ####. .#### ##### #...# #...# #...# #...# #...# #####
+##..# #...# #...# #...# #...# #.... ..#.. #...# #...# #...# .#.#. #...# ...#.
+#.#.# #...# #...# #...# #...# .###. ..#.. #...# #...# #.#.# ..#.. .#.#. ..#..
+#..## #...# ####. #.#.# ####. ....# ..#.. #...# .#.#. #.#.# ..#.. ..#.. .#...
+#...# #...# #.... #..#. #..#. ....# ..#.. #...# .#.#. ##.## .#.#. ..#.. #....
+#...# .###. #.... .##.# #...# ####. ..#.. .###. ..#.. #...# #...# ..#.. #####
+"""
 const drawn_digits: [u8] = """
-  .###. ..#.. .###. ####. #..#. ##### .###. ##### .###. .###.
-  #..## .##.. #...# ....# #..#. #.... #.... ....# #...# #...#
-  #.#.# ..#.. ...#. .###. ##### ####. ####. ...#. .###. .####
-  #.#.# ..#.. ..#.. ....# ...#. ....# #...# ..#.. #...# ....#
-  ##..# ..#.. .#... ....# ...#. ....# #...# ..#.. #...# ....#
-  .###. .###. ##### ####. ...#. ####. .###. ..#.. .###. .###.
-  """
+.###. ..#.. .###. ####. #..#. ##### .###. ##### .###. .###.
+#..## .##.. #...# ....# #..#. #.... #.... ....# #...# #...#
+#.#.# ..#.. ...#. .###. ##### ####. ####. ...#. .###. .####
+#.#.# ..#.. ..#.. ....# ...#. ....# #...# ..#.. #...# ....#
+##..# ..#.. .#... ....# ...#. ....# #...# ..#.. #...# ....#
+.###. .###. ##### ####. ...#. ####. .###. ..#.. .###. .###.
+"""
 const marks: u32 = 14
 const font_most: u32 = marks + 26 + 10
 
@@ -343,7 +498,6 @@ fn sign_of(i: u32 in 0..font_most) -> u32 {
   return points(text = drawn_digits, count = 10, nth = i - marks - 26)
 }
 const font: [u32; font_most] = [for i in 0..font_most { sign_of(i = i) }]
-
 
 // The points of a sign, of which one that nobody drew has none.
 positional fn drawn(sign: u32) -> u32 {

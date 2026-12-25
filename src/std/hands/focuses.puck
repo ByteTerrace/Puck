@@ -1,8 +1,8 @@
 /// Who hears the keyboard, where one window shows several programs: the world, a field to write in, or the picture of
 /// another program that gets what is typed as if it was in front (passthrough).
 ///
-/// A press of the pointer says who has the focus. A key goes to who has it when it goes down, and its release goes to the
-/// same one, so nobody is left with a key that is held for ever. One chord always comes back to the first listener,
+/// A press of the pointer says who has the focus. A key goes to who has it when it goes down, and its release goes to
+/// the same one, so nobody is left with a key that is held for ever. One chord always comes back to the first listener,
 /// whatever the others do with their keys: Ctrl, Alt and Escape.
 module Focuses
 

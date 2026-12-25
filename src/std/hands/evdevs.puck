@@ -1,0 +1,282 @@
+/// A gamepad that a driver of the kernel of Linux reads, or the one that Steam makes: from the codes of
+/// `input-event-codes.h` to the controls of a pad. They follow `Documentation/input/gamepad.rst`, with what the drivers
+/// do otherwise: most name the left and the upper button by the letters X and Y of an Xbox, one by Bluetooth has its
+/// right stick and its triggers where any HID device has them, and some have other codes for a cross, a trigger or a
+/// paddle.
+module Evdevs
+import Controls
+import Families
+import Gamepads
+import Pads
+
+const syncs: u16 = 0
+const keys: u16 = 1
+const absolute: u16 = 3
+const dropped: u16 = 3
+/// How many codes of keys and buttons there are.
+export const codes: u32 = 0x300
+
+/// The range of an axis, as `struct input_absinfo` has it.
+export struct Range { value: i32 = 0 low: i32 = 0 high: i32 = 0 fuzz: i32 = 0 flat: i32 = 0 resolution: i32 = 0 }
+
+// The axes that are heard, by what they are for.
+enum Role: u8 {
+  left_x = 0 left_y = 1 right_x = 2 right_y = 3 left_trigger = 4 right_trigger = 5 left_shoulder = 6 right_shoulder = 7
+  across = 8 along = 9
+}
+const roles: u32 = 10
+export struct Heard { is_there: bool = false code: u8 = 0 low: i32 = 0 high: i32 = 0 flat: i32 = 0 value: i32 = 0 }
+
+/// A pad that is open. [open] begins with it.
+export struct Pad {
+  axes: [Heard; roles]
+  buttons: Gamepads.Buttons      // Those that are down by their own codes.
+  has_left_pull: bool            // Whether a trigger is only a button.
+  has_right_pull: bool
+  left_pull: bool
+  right_pull: bool
+  is_valve: bool
+  is_microsoft: bool
+  by_place: bool                 // Whether the driver calls the upper button north, as it should.
+  by_label: bool                 // Whether the right button comes as the lowest one, as Steam does it for a Switch pad.
+  lost: bool                     // Whether something was dropped, until the report ends.
+}
+
+/// What an event says.
+export enum Outcome: u8 {
+  nothing = 0
+  whole = 1       /// The report has ended: [report_of] is what the pad does.
+  again = 2       /// Events were lost. Everything has to be asked for again ([reload]).
+}
+
+positional fn has(all: [u64; 12], code: u32 in 0..codes) -> bool { return (all[code >> 6] >> (code & 63)) & 1 != 0 }
+
+/// Begins with a pad. [held] says which keys it can have, [can] which axes, and [ranges] has those.
+export fn open(p: &Pad, held: [u64; 12], can: u64, ranges: [Range; 64], vendor: u16, is_steam: bool, by_label: bool) {
+  // With an axis for the right stick of its own, the triggers can be where that would be else.
+  let has_right = can & (1 << 3) != 0 and can & (1 << 4) != 0
+  let left_pull = if can & (1 << 0x15) != 0 then 0x15u32 else if not has_right or can & (1 << 10) != 0 then 10 else 2
+  let right_pull = if can & (1 << 0x14) != 0 then 0x14u32 else if not has_right or can & (1 << 9) != 0 then 9 else 5
+  let wanted = stack([
+    0u32, 1, if has_right then 3 else 2, if has_right then 4 else 5, left_pull, right_pull, 0x13, 0x12, 0x10, 0x11
+  ])
+  for k in 0..roles {
+    let code = wanted[k] & 63
+    let range = ranges[code]
+    p.axes[k] = Heard(
+      is_there = can & (1u64 << code) != 0 and range.high > range.low,
+      code = u8(code),
+      low = range.low,
+      high = range.high,
+      flat = range.flat,
+      value = range.value,
+    )
+  }
+  // A shoulder that says how hard it is pressed counts where it has no button. The controllers of Valve have a touchpad
+  // on that axis and on that of the cross, which has only three places.
+  for k in 0u32..2 {
+    let one = &p.axes[u32(u8(Role.left_shoulder)) + k]
+    if has(held, 0x136 + k) or one.low < 0 { one.is_there = false }
+  }
+  if p.axes[8].high > 1 {
+    p.axes[8].is_there = false
+    p.axes[9].is_there = false
+  }
+  p.is_valve = vendor == Families.valve and not is_steam
+  p.is_microsoft = vendor == Families.microsoft
+  p.by_place = vendor == Families.sony or vendor == Families.nintendo
+  p.by_label = by_label
+  p.has_left_pull = not p.axes[4].is_there and has(held, 0x138)
+  p.has_right_pull = not p.axes[5].is_there and has(held, 0x139)
+}
+
+// The button that a code is.
+positional fn button_of(p: &Pad, code: u32) -> Gamepads.Buttons {
+  match code {
+    0x130 { return if p.by_label then .east else .south }
+    0x131 { return if p.by_label then .south else .east }
+    0x133, 0x134 {
+      let is_upper = (code == 0x133) == p.by_place
+      return if is_upper != p.by_label then .north else .west
+    }
+    0x136 { return .left_shoulder }
+    0x137 { return .right_shoulder }
+    0x13A, 158 { return .back }
+    0x13B { return .start }
+    0x13C, 172 { return .guide }
+    0x13D { return .left_stick }
+    0x13E { return .right_stick }
+    167 { return .capture }
+    0x220 { return .up }
+    0x221 { return .down }
+    0x222 { return .left }
+    0x223 { return .right }
+    // With two on each side the first pair is the upper one.
+    0x224 { return .left_paddle }
+    0x225 { return .right_paddle }
+    0x226 { return .left_paddle_low }
+    0x227 { return .right_paddle_low }
+    else { }
+  }
+  if p.is_microsoft {
+    match code {
+      0x2C4 { return .right_paddle }
+      0x2C5 { return .right_paddle_low }
+      0x2C6 { return .left_paddle }
+      0x2C7 { return .left_paddle_low }
+      else { return .none }
+    }
+  }
+  if not p.is_valve { return .none }
+  return match code {
+    0x121 { .touchpad_left }
+    0x122 { .touchpad }
+    0x126 { .quick }
+    0x2C0 { .left_paddle }
+    0x2C1 { .right_paddle }
+    0x2C2 { .left_paddle_low }
+    0x2C3 { .right_paddle_low }
+    else { .none }
+  }
+}
+
+positional fn set(p: &Pad, code: u32, down: bool) {
+  if code == 0x138 { p.left_pull = down }
+  if code == 0x139 { p.right_pull = down }
+  let one = p.button_of(code)
+  p.buttons = if down then p.buttons | one else p.buttons & ~one
+}
+
+/// Takes one event of the kernel.
+export fn hear(p: &Pad, type: u16, code: u16, value: i32) -> Outcome {
+  if type == syncs {
+    if code == dropped { p.lost = true }
+    if code != 0 { return .nothing }
+    let was_lost = p.lost
+    p.lost = false
+    return if was_lost then .again else .whole
+  }
+  // What is left of a report of which a part is gone was never so.
+  if p.lost { return .nothing }
+  if type == keys { p.set(code, value != 0) }
+  if type == absolute {
+    for k in 0..roles { if p.axes[k].is_there and p.axes[k].code == code { p.axes[k].value = value } }
+  }
+  return .nothing
+}
+
+/// Takes everything anew: the keys that are down now, and where the axes are.
+export fn reload(p: &Pad, down: [u64; 12], ranges: [Range; 64]) {
+  p.buttons = .none
+  p.left_pull = false
+  p.right_pull = false
+  for code in 0..codes { if has(down, code) { p.set(code, true) } }
+  for k in 0..roles { p.axes[k].value = ranges[p.axes[k].code & 63].value }
+  // The kernel says 0 for an axis that has told nothing yet. On one that begins there that is a corner, which no thumb
+  // reaches in both ways at once.
+  for k in 0u32..2 {
+    let x = &p.axes[k * 2]
+    let y = &p.axes[k * 2 + 1]
+    if x.is_there and y.is_there and x.low >= 0 and x.value == x.low and y.value == y.low {
+      x.value = middle_of(x.low, x.high)
+      y.value = middle_of(y.low, y.high)
+    }
+  }
+}
+
+// 0 for -32768 to 32767, and 128 for 0 to 255, which is where a stick rests.
+positional fn middle_of(low: i32, high: i32) -> i32 { return i32((i64(low) + high + 1) >> 1) }
+
+positional fn stick(p: &Pad, first: u32 in 0..=2) -> i32 {
+  let x = &p.axes[first]
+  let y = &p.axes[first + 1]
+  if not x.is_there or not y.is_there { return 0 }
+  return Controls.pair(centred(x.value, x.low, x.high), centred(y.value, y.low, y.high))
+}
+positional fn centred(value: i32, low: i32, high: i32) -> i32 in -32767..=32767 {
+  let middle = middle_of(low, high)
+  let below = i32(i64(middle) - low) else 0
+  let above = i32(i64(high) - middle) else 0
+  return Pads.calibrated(value, middle, below, above)
+}
+positional fn far(p: &Pad, k: u32 in 0..roles) -> u16 in 0..=32767 {
+  let one = &p.axes[k]
+  if not one.is_there { return 0 }
+  let rest = i32(clamp(min(i64(one.low) + one.flat, i64(one.high) - 1), -2147483648, 2147483647))
+  return Pads.pulled(one.value, rest, one.high)
+}
+
+/// What the pad does now, with [power] and [charge] of its battery.
+export fn report_of(p: &Pad, power: Families.Power, charge: u8 in 0..=100) -> Pads.Report {
+  var all = p.buttons
+  // Half of the way presses a shoulder that has no button.
+  if p.far(6) >= 16384 { all = all | .left_shoulder }
+  if p.far(7) >= 16384 { all = all | .right_shoulder }
+  if p.axes[8].is_there {
+    if p.axes[8].value < 0 { all = all | .left }
+    if p.axes[8].value > 0 { all = all | .right }
+  }
+  if p.axes[9].is_there {
+    if p.axes[9].value < 0 { all = all | .up }
+    if p.axes[9].value > 0 { all = all | .down }
+  }
+  return Pads.Report(
+    buttons = all,
+    left = p.stick(0),
+    right = p.stick(2),
+    left_trigger = if p.has_left_pull then (if p.left_pull then 32767 else 0) else p.far(4),
+    right_trigger = if p.has_right_pull then (if p.right_pull then 32767 else 0) else p.far(5),
+    power = power,
+    charge = charge,
+  )
+}
+
+struct Trial { p: Pad held: [u64; 12] ranges: [Range; 64] }
+positional fn can(t: &Trial, code: u32 in 0..codes) { t.held[code >> 6] = t.held[code >> 6] | (1u64 << (code & 63)) }
+positional fn says(t: &Trial, type: u16, code: u16, value: i32) -> Pads.Report {
+  let _ = t.p.hear(type = type, code = code, value = value)
+  if t.p.hear(type = 0, code = 0, value = 0) != .whole { return Pads.Report() }
+  return t.p.report_of(power = .unknown, charge = 0)
+}
+
+// The pad that Steam makes, as `xpad` has it: triggers from 0 to 255 beside the right stick, and a cross on the hat.
+example {
+  let t = stack(Trial)
+  for code in 0x130u32..0x13F { t.can(code) }
+  for k in 0..5 { t.ranges[k] = Range(low = -32768, high = 32767, fuzz = 16, flat = 128) }
+  t.ranges[2] = Range(high = 255)
+  t.ranges[5] = Range(high = 255)
+  t.ranges[16] = Range(low = -1, high = 1)
+  t.ranges[17] = Range(low = -1, high = 1)
+  t.p.open(held = t.held, can = 0x3003F, ranges = t.ranges, vendor = 0x28DE, is_steam = true, by_label = false)
+  t.says(1, 0x130, 1).buttons == .south
+  t.says(1, 0x133, 1).buttons == .south | .west and t.says(1, 0x134, 1).buttons == .south | .west | .north
+  t.says(3, 2, 255).left_trigger == 32767 and t.says(3, 5, 128).right_trigger == 16447
+  t.says(3, 16, -1).buttons & .left != .none and t.says(3, 17, 1).buttons & .down != .none
+  t.says(3, 0, -32768).left == Controls.pair(-32767, 0) and t.says(3, 4, 32767).right == Controls.pair(0, 32767)
+  // For a Switch pad Steam names the buttons by their letters.
+  t.p.buttons = .none
+  t.p.axes[0].value = 0
+  t.p.open(held = t.held, can = 0x3003F, ranges = t.ranges, vendor = 0x28DE, is_steam = true, by_label = true)
+  t.says(1, 0x130, 1).buttons == .east and t.says(1, 0x133, 1).buttons == .east | .north
+  // The kernel has lost something: nothing counts until the report ends, and then all is asked for.
+  t.p.hear(type = 0, code = 3, value = 0) == .nothing and t.p.hear(type = 1, code = 0x131, value = 1) == .nothing
+  t.p.hear(type = 0, code = 0, value = 0) == .again
+  t.p.reload(down = t.held, ranges = t.ranges)
+  t.p.report_of(power = .unknown, charge = 0).buttons & .guide != .none
+}
+
+// An Xbox pad by Bluetooth, which any HID device could be: its right stick is where triggers are else, and rests at 0 of
+// 65,535 until somebody touches it.
+example {
+  let t = stack(Trial)
+  t.can(0x130)
+  for k in stack([0u32, 1, 2, 5]) { t.ranges[k & 63] = Range(high = 65535) }
+  t.ranges[9] = Range(high = 1023)
+  t.ranges[10] = Range(high = 1023)
+  t.p.open(held = t.held, can = 0x627, ranges = t.ranges, vendor = 0x045E, is_steam = false, by_label = false)
+  t.p.reload(down = stack([u64; 12]), ranges = t.ranges)
+  t.p.report_of(power = .battery, charge = 40) == Pads.Report(power = .battery, charge = 40)
+  t.says(3, 5, 0).right == Controls.pair(0, -32767) and t.says(3, 9, 1023).right_trigger == 32767
+  t.says(1, 0x2C7, 1).buttons == .left_paddle_low and t.says(1, 167, 1).buttons & .capture != .none
+}

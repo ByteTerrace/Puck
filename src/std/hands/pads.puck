@@ -2,7 +2,8 @@
 /// into the stream of events, and what a driver keeps and wants to send.
 ///
 /// A driver here touches no system. It takes the bytes that came from a device (`Drivers.hear`) and says what is to be
-/// written to it next (`Drivers.wants`). Whoever has the device open does the rest, and a list of bytes can stand for it.
+/// written to it next (`Drivers.wants`). Whoever has the device open does the rest, and a list of bytes can stand for
+/// it.
 module Pads
 import Controls
 import Desks
@@ -42,8 +43,8 @@ positional fn put(t: &Teller, ring: &Devices.Ring, kind: Devices.Kind, code: u16
   return ring.put(kind = kind, code = code, device = t.device, value = value, time = time)
 }
 
-/// Puts into [ring] what is new in [now], and first of all that the pad is there. What has no room is told with the next
-/// report, so a button never stays down for ever.
+/// Puts into [ring] what is new in [now], and first of all that the pad is there. What has no room is told with the
+/// next report, so a button never stays down for ever.
 export positional fn tell(t: &Teller, ring: &Devices.Ring, now: Report, time: u32) {
   if not t.is_here {
     if not t.put(&ring, .pad, u8(t.family), 1, time) { return }
@@ -58,7 +59,8 @@ export positional fn tell(t: &Teller, ring: &Devices.Ring, now: Report, time: u3
     }
   }
   // A trigger comes before the buttons, so that a pull and what was pressed in it come in their order.
-  if was.left_trigger != now.left_trigger and t.put(&ring, .axis, u16(Devices.Axis.left_trigger), now.left_trigger, time) {
+  if was.left_trigger != now.left_trigger
+      and t.put(&ring, .axis, u16(Devices.Axis.left_trigger), now.left_trigger, time) {
     was.left_trigger = now.left_trigger
   }
   if was.right_trigger != now.right_trigger
@@ -101,7 +103,9 @@ positional fn told_touch(
   time: u32,
 ) -> Touch {
   if was == now or (not was.is_down and not now.is_down) { return was }
-  let phase = if not was.is_down then Devices.Phase.begin else if now.is_down then Devices.Phase.move else Devices.Phase.end
+  let phase = if not was.is_down then Devices.Phase.begin
+      else if now.is_down then Devices.Phase.move
+      else Devices.Phase.end
   let at = if now.is_down then now else was
   let place = wrap(i32((u32(at.y) << 16) | at.x))
   let code = Devices.contact_code(sort = sort, id = id, phase = phase)
@@ -118,8 +122,8 @@ export positional fn leave(t: &Teller, ring: &Devices.Ring, time: u32) -> bool {
   return true
 }
 
-/// The number of a device by which the stream knows it: the same whenever it comes, wherever it is plugged in, if [name]
-/// is what the device says of itself.
+/// The number of a device by which the stream knows it: the same whenever it comes, wherever it is plugged in, if
+/// [name] is what the device says of itself.
 export positional fn number_of(vendor: u16, product: u16, name: [u8]) -> u32 in 1.. {
   var sum: u32 = 0x811C9DC5
   for b in name { sum = wrap((sum ^ b) * 0x01000193) }
@@ -167,8 +171,8 @@ export enum Scope: u8 {
   nothing = 2
 }
 
-/// What a driver wants of whoever has the device open: to write so many bytes, to set a feature report, or to ask for one
-/// whose number stands in the first byte.
+/// What a driver wants of whoever has the device open: to write so many bytes, to set a feature report, or to ask for
+/// one whose number stands in the first byte.
 export enum Want { nothing write(u32 in 0..=128) set(u32 in 0..=128) ask(u32 in 0..=128) }
 
 /// A device that is open. Zeros and `Drivers.begin` begin with it.
@@ -180,6 +184,7 @@ export struct Device {
   teller: Teller = Teller()
   now: Report = Report()
   has_state: bool = false              /// Whether it has told what its controls do.
+  is_beside: bool = false      /// Whether only its motion counts, since its buttons come from the pad that Steam makes.
   is_lost: bool = false                /// Whether it cannot go on, and has to be opened again.
   has_left: bool = false               /// Whether a receiver said that its controller went away.
   player: u8 = 0                   // Whose lamps it shows, from 0 on.
@@ -212,8 +217,8 @@ export struct Device {
 }
 
 /// Goes on by [step] microseconds of the clock of the device, and returns when that was for the stream. A report comes
-/// some time after what it tells of, and never before. So the shortest way that one ever took is the measure for all, and
-/// a press has the time at which the device saw it, not that at which somebody looked.
+/// some time after what it tells of, and never before. So the shortest way that one ever took is the measure for all,
+/// and a press has the time at which the device saw it, not that at which somebody looked.
 export positional fn stamp(d: &Device, step: u32, time: u32) -> u32 {
   wrap(d.micros += step)
   let ahead = wrap(time - d.micros)

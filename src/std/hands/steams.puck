@@ -1,5 +1,6 @@
-/// The three controllers of Valve: the Steam Controller of 2015, that of 2026 (which SDL calls Triton), and the controls of
-/// a Steam Deck. All of them play a keyboard and a mouse until a program tells them to stop, and get that back in the end.
+/// The three controllers of Valve: the Steam Controller of 2015, that of 2026 (which SDL calls Triton), and the
+/// controls of a Steam Deck. All of them play a keyboard and a mouse until a program tells them to stop, and get that
+/// back in the end.
 ///
 /// The reports are those that `hid-steam` of Linux and the drivers `SDL_hidapi_steam`, `SDL_hidapi_steam_triton` and
 /// `SDL_hidapi_steamdeck` of SDL describe. The code is new. The bits of the buttons, the settings and the commands
@@ -75,7 +76,12 @@ positional fn stick(b: [u8; 4]) -> i32 {
 }
 // A finger on a touchpad, whose middle is 0 and whose y goes up.
 positional fn finger(b: [u8; 4], force: u16) -> Pads.Touch {
-  return Pads.Touch(is_down = true, x = u16(i32(load(i16, b[0..2])) + 32768), y = u16(32767 - i32(load(i16, b[2..4]))), force = force)
+  return Pads.Touch(
+    is_down = true,
+    x = u16(i32(load(i16, b[0..2])) + 32768),
+    y = u16(32767 - i32(load(i16, b[2..4]))),
+    force = force,
+  )
 }
 // How hard, from numbers up to 32,768.
 positional fn force(b: [u8; 2]) -> u16 { return u16(min(u32(load(u16, b)) * 2, 65535)) }
@@ -89,8 +95,8 @@ positional fn heavy(value: i16) -> fixed64 in -2..=2 { return clamp(fixed64(valu
 // What [Pads.Device.flags] says of it.
 const has_pad: u32 = 1        // The left touchpad was touched, and is told in turns with the stick.
 
-/// Takes one report. Returns whether it told what the controls do. Reports begin with a version, and some systems put the
-/// number of the report before it.
+/// Takes one report. Returns whether it told what the controls do. Reports begin with a version, and some systems put
+/// the number of the report before it.
 export positional fn hear_first(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8], time: u32) -> bool {
   let at: u64 = if length(bytes) >= 2 and bytes[0] == 1 and bytes[1] == 0 then 0 else 1
   let b = bytes[at..] else ""
@@ -144,7 +150,11 @@ export positional fn hear_first(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8
   d.teller.tell(&ring, d.now, at_time)
   if steps == 0 { return true }
   let rate: fixed64x3 in -16..=16 = (turn(load(i16, b[34..36])), turn(load(i16, b[38..40])), turn(load(i16, b[36..38])))
-  let pull: fixed64x3 in -16..=16 = (heavy(load(i16, b[28..30])), heavy(load(i16, b[32..34])), -heavy(load(i16, b[30..32])))
+  let pull: fixed64x3 in -16..=16 = (
+    heavy(load(i16, b[28..30])),
+    heavy(load(i16, b[32..34])),
+    -heavy(load(i16, b[30..32]))
+  )
   d.feel_motion(&ring, rate, pull, min(steps, 1000) * d.period, at_time)
   return true
 }
@@ -183,8 +193,10 @@ export positional fn hear_second(d: &Pads.Device, ring: &Devices.Ring, b: [u8], 
   d.now.left = stick(b[10..14])
   d.now.right = stick(b[14..18])
   let shift: u64 in 0..=2 = if is_short then 2 else 0
-  d.now.touch_left = if raw & (1 << 25) != 0 then finger(b[18 + shift..][0..4], force(b[22 + shift..][0..2])) else Pads.Touch()
-  d.now.touch = if raw & (1 << 21) != 0 then finger(b[24 + shift..][0..4], force(b[28 + shift..][0..2])) else Pads.Touch()
+  d.now.touch_left = if raw & (1 << 25) != 0 then finger(b[18 + shift..][0..4], force(b[22 + shift..][0..2]))
+      else Pads.Touch()
+  d.now.touch = if raw & (1 << 21) != 0 then finger(b[24 + shift..][0..4], force(b[28 + shift..][0..2]))
+      else Pads.Touch()
   let clock = if is_short then u32(load(u16, b[32..34])) else load(u32, b[30..34])
   let passed = if not d.has_clock then 0u32
       else if is_short then (wrap(clock - d.clock) & 0xFFFF) * 32
@@ -210,8 +222,8 @@ positional fn sensed(d: &Pads.Device, ring: &Devices.Ring, b: [u8; 12], step: u3
 const asks_motion: u32 = 1    // Its sensors are off, and are to be turned on.
 const deck_period: u32 = 4000
 
-/// Takes one report. Returns whether it told what the controls do. If Steam has the controller, only its motion counts:
-/// the buttons are those of the pad that Steam makes, as the player has laid them out.
+/// Takes one report. Returns whether it told what the controls do. Beside a pad of Steam only its motion counts: the
+/// buttons are those of that pad, as the player has laid them out.
 export positional fn hear_deck(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8], time: u32, now: u64) -> bool {
   let b = if length(bytes) > 60 and bytes[0] == 0 then bytes[1..] else bytes
   if length(b) < 60 or b[0] != 1 or b[1] != 0 or b[2] != 9 { return false }
@@ -222,7 +234,7 @@ export positional fn hear_deck(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8]
   d.has_packet = true
   let at = d.stamp(min(steps, 1000) * deck_period, time)
   let raw = load(u64, b[8..16])
-  if d.scope != .shared {
+  if not d.is_beside {
     var all = buttons_of(u32(raw & 0xFFFFFFFF))
     for it in deck_bits { if (raw >> it.nth) & 1 != 0 { all = all | it.button } }
     d.now.buttons = all
@@ -285,14 +297,23 @@ export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.W
         d.due = if is_deck then wrap(now + 1000000000) else 0
         if is_deck {
           // A press that no thumb has keeps the pads from clicking by themselves.
-          return command(&d, &out, settings, [
-            smooth, 0, 0, left_mouse, 7, 0, right_mouse, 7, 0, left_press, 0xFF, 0xFF, right_press, 0xFF, 0xFF, sensors, 0x18, 0
-          ])
+          return command(
+            &d,
+            &out,
+            settings,
+            [
+              smooth, 0, 0, left_mouse, 7, 0, right_mouse, 7, 0, left_press, 0xFF, 0xFF, right_press, 0xFF, 0xFF,
+              sensors, 0x18, 0
+            ],
+          )
         }
         if is_second { return command(&d, &out, settings, [plays_keys, 0, 0, watchdog, 0, 0, sensors, 0x18, 0]) }
-        return command(&d, &out, settings, [
-          air_format, 2, 0, left_mouse, 7, 0, right_mouse, 7, 0, smooth, 0, 0, sensors, 0x18, 0
-        ])
+        return command(
+          &d,
+          &out,
+          settings,
+          [air_format, 2, 0, left_mouse, 7, 0, right_mouse, 7, 0, smooth, 0, 0, sensors, 0x18, 0],
+        )
       }
       3 { return command(&d, &out, attributes, []) }
       4 {
@@ -349,9 +370,7 @@ export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.W
   let low = u16(d.feel.low) * 257
   let high = u16(d.feel.high) * 257
   if is_deck {
-    return command(&d, &out, shake, [
-      0, 0, 0, u8(low & 0xFF), u8(low >> 8), u8(high & 0xFF), u8(high >> 8), 2, 0
-    ])
+    return command(&d, &out, shake, [0, 0, 0, u8(low & 0xFF), u8(low >> 8), u8(high & 0xFF), u8(high >> 8), 2, 0])
   }
   for i in 0..128 { out[i] = 0 }
   out[0] = 0x80
@@ -361,9 +380,12 @@ export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.W
 }
 
 positional fn pulses(d: &Pads.Device, out: &[u8; 128], side: u8, on: u16, off: u16, count: u16, gain: i8) -> Pads.Want {
-  return command(&d, &out, pulse, [
-    side, u8(on & 0xFF), u8(on >> 8), u8(off & 0xFF), u8(off >> 8), u8(count & 0xFF), u8(count >> 8), wrap(u8(gain))
-  ])
+  return command(
+    &d,
+    &out,
+    pulse,
+    [side, u8(on & 0xFF), u8(on >> 8), u8(off & 0xFF), u8(off >> 8), u8(count & 0xFF), u8(count >> 8), wrap(u8(gain))],
+  )
 }
 
 // The next tap that a touchpad has not played yet, or none.

@@ -3,7 +3,8 @@
 /// (`spec/input.md` §7).
 module Gamepads
 
-/// The buttons by their places and not by their letters. The first of them lie as Linux numbers them from `BTN_SOUTH` on.
+/// The buttons by their places and not by their letters. The first of them lie as Linux numbers them from `BTN_SOUTH`
+/// on.
 export flags Buttons: u32 {
   none = 0
   south = 0x1              /// The lowest one of the four: A of an Xbox, the cross of a PlayStation, B of a Switch.
@@ -40,8 +41,8 @@ export flags Buttons: u32 {
   right_grip_touch = 0x80000000
 }
 
-/// The controls at the start of a tick, and what went down since the last one. All zeros say that nothing is touched. Of
-/// an array of `Gamepad?` only the places without a player are `none`.
+/// The controls at the start of a tick, and what went down since the last one. All zeros say that nothing is touched.
+/// Of an array of `Gamepad?` only the places without a player are `none`.
 export struct Gamepad {
   left_stick: fixed64x2 in -1..=1 = fixed64x2(0)     /// (+x right, +y down)
   right_stick: fixed64x2 in -1..=1 = fixed64x2(0)
@@ -60,8 +61,10 @@ export fn is_pressed(pad: Gamepad, some: Buttons) -> bool { return pad.pressed &
 
 /// Where the player pushes: the left stick, and the cross as if it was one.
 export fn push(pad: Gamepad) -> fixed64x2 in -1..=1 {
-  let x: fixed64 = (if is_down(pad = pad, some = .right) then 1 else 0) - (if is_down(pad = pad, some = .left) then 1 else 0)
-  let y: fixed64 = (if is_down(pad = pad, some = .down) then 1 else 0) - (if is_down(pad = pad, some = .up) then 1 else 0)
+  let x: fixed64 = (if is_down(pad = pad, some = .right) then 1 else 0)
+      - (if is_down(pad = pad, some = .left) then 1 else 0)
+  let y: fixed64 = (if is_down(pad = pad, some = .down) then 1 else 0)
+      - (if is_down(pad = pad, some = .up) then 1 else 0)
   return clamp(pad.left_stick + (x, y), -1, 1)
 }
 

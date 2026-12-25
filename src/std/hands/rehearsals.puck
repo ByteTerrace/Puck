@@ -1,6 +1,6 @@
-/// Devices that nobody holds: a text says what a player does and when, and this makes the reports of a real device of it,
-/// byte by byte, which take the way of all others. So a world, a driver and the whole of a node can be tried on a machine
-/// where nothing is plugged in, the same way each time (`spec/input.md` §7, `PUCK_HANDS`).
+/// Devices that nobody holds: a text says what a player does and when, and this makes the reports of a real device of
+/// it, byte by byte, which take the way of all others. So a world, a driver and the whole of a node can be tried on a
+/// machine where nothing is plugged in, the same way each time (`spec/input.md` §7, `PUCK_HANDS`).
 ///
 ///     # milliseconds, and what happens then
 ///     0    size 1280 800
@@ -64,7 +64,7 @@ export positional fn play(r: &Rehearsal, text: [u8], ring: &Devices.Ring, now: u
   let time = Devices.time_at(ring = &ring, now = now)
   let passed = wrap(now - r.began) / 1000000
   for turn in 0..4096 {
-    let rest = text[r.read..] else "" 
+    let rest = text[r.read..] else ""
     if length(rest) == 0 { break }
     let end = Texts.end_of_part(rest, '\n')
     let line = Texts.trimmed(rest[0..Texts.end_of_part(rest[0..end], '#')])
@@ -116,7 +116,9 @@ positional fn does(r: &Rehearsal, words: &Texts.Cursor, ring: &Devices.Ring, tim
     var at: u32 = 0
     while at < length(words.rest) bound 4096 else { return false } {
       let one = Utf8.decode(bytes = words.rest, at = at)
-      if one.valid and one.scalar < Utf8.scalar_end { let _ = ring.put_scalar(kind = kind, scalar = one.scalar, time = time) }
+      if one.valid and one.scalar < Utf8.scalar_end {
+        let _ = ring.put_scalar(kind = kind, scalar = one.scalar, time = time)
+      }
       at = sat(at + max(one.length, 1))
     }
     return true
@@ -149,7 +151,9 @@ positional fn does(r: &Rehearsal, words: &Texts.Cursor, ring: &Devices.Ring, tim
     let y = whole(&words) else 0
     let sort: Desks.Sort = if what == "pen" then .pen else .finger
     let code = Devices.contact_code(sort = sort, id = u32(clamp(id, 0, 63)), phase = phase)
-    if let force = fraction(&words) { let _ = put(&ring, .force, code, i32(clamp(floor(force * 65535), 0, 65535)), time) }
+    if let force = fraction(&words) {
+      let _ = put(&ring, .force, code, i32(clamp(floor(force * 65535), 0, 65535)), time)
+    }
     return put(&ring, .contact, code, Controls.pair(x, y), time)
   }
   if what == "size" or what == "mouse" or what == "point" or what == "wheel" {
@@ -181,7 +185,11 @@ positional fn does(r: &Rehearsal, words: &Texts.Cursor, ring: &Devices.Ring, tim
   if what == "press" or what == "release" {
     while length(words.rest) != 0 bound 33 else { return false } {
       let button = button_named(word = next(&words)) else { return false }
-      if what == "press" { one.now.buttons = one.now.buttons | button } else { one.now.buttons = one.now.buttons & ~button }
+      if what == "press" {
+        one.now.buttons = one.now.buttons | button
+      } else {
+        one.now.buttons = one.now.buttons & ~button
+      }
       let far: u16 in 0..=32767 = if what == "press" then 32767 else 0
       if button == .left_trigger { one.now.left_trigger = far }
       if button == .right_trigger { one.now.right_trigger = far }
@@ -209,7 +217,11 @@ positional fn does(r: &Rehearsal, words: &Texts.Cursor, ring: &Devices.Ring, tim
       let to = u16(clamp(round(x * 32767), 0, 32767))
       if side == "left" { one.now.left_trigger = to } else { one.now.right_trigger = to }
     } else {
-      let to = Pads.Touch(is_down = true, x = u16(clamp(round(x * 65535), 0, 65535)), y = u16(clamp(round(y * 65535), 0, 65535)))
+      let to = Pads.Touch(
+        is_down = true,
+        x = u16(clamp(round(x * 65535), 0, 65535)),
+        y = u16(clamp(round(y * 65535), 0, 65535)),
+      )
       if side == "left" { one.now.touch_left = to } else { one.now.touch = to }
     }
     return true
@@ -247,13 +259,14 @@ positional fn next_is(words: &Texts.Cursor, word: [u8]) -> bool {
 
 positional struct Named { word: [u8] vendor: u16 product: u16 }
 const families: [Named] = [
-  ("dualsense", Families.sony, 0x0CE6), ("edge", Families.sony, Families.edge),
-  ("switch", Families.nintendo, 0x2009), ("steam", Families.valve, 0x1102), ("triton", Families.valve, 0x1302),
-  ("deck", Families.valve, 0x1205)
+  ("dualsense", Families.sony, 0x0CE6), ("edge", Families.sony, Families.edge), ("switch", Families.nintendo, 0x2009),
+  ("steam", Families.valve, 0x1102), ("triton", Families.valve, 0x1302), ("deck", Families.valve, 0x1205)
 ]
 struct Ids { vendor: u16 = 0 product: u16 = 0 }
 fn named(word: [u8]) -> Ids? {
-  return first(for it in families where Views.equal(a = it.word, b = word) { Ids(vendor = it.vendor, product = it.product) })
+  return first(for it in families where Views.equal(a = it.word, b = word) {
+    Ids(vendor = it.vendor, product = it.product)
+  })
 }
 
 // A button by the name that a file of bindings has for it, without the front of that.
@@ -325,12 +338,22 @@ positional fn compose_dualsense(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   let rose = stack([7u8, 0, 1, 6, 8, 2, 5, 4, 3])
   let first = bit(has(&p, .west), 4) | bit(has(&p, .south), 5) | bit(has(&p, .east), 6) | bit(has(&p, .north), 7)
   out[at + 7] = u8(first & 0xFF) | rose[y * 3 + x]
-  let second = bit(has(&p, .left_shoulder), 0) | bit(has(&p, .right_shoulder), 1) | bit(r.left_trigger != 0, 2)
-      | bit(r.right_trigger != 0, 3) | bit(has(&p, .back), 4) | bit(has(&p, .start), 5) | bit(has(&p, .left_stick), 6)
+  let second = bit(has(&p, .left_shoulder), 0)
+      | bit(has(&p, .right_shoulder), 1)
+      | bit(r.left_trigger != 0, 2)
+      | bit(r.right_trigger != 0, 3)
+      | bit(has(&p, .back), 4)
+      | bit(has(&p, .start), 5)
+      | bit(has(&p, .left_stick), 6)
       | bit(has(&p, .right_stick), 7)
   out[at + 8] = u8(second & 0xFF)
-  let third = bit(has(&p, .guide), 0) | bit(has(&p, .touchpad), 1) | bit(has(&p, .mute), 2) | bit(has(&p, .left_function), 4)
-      | bit(has(&p, .right_function), 5) | bit(has(&p, .left_paddle), 6) | bit(has(&p, .right_paddle), 7)
+  let third = bit(has(&p, .guide), 0)
+      | bit(has(&p, .touchpad), 1)
+      | bit(has(&p, .mute), 2)
+      | bit(has(&p, .left_function), 4)
+      | bit(has(&p, .right_function), 5)
+      | bit(has(&p, .left_paddle), 6)
+      | bit(has(&p, .right_paddle), 7)
   out[at + 9] = u8(third & 0xFF)
   // 16 steps are a degree in a second, and 8,192 are 1 g.
   let turned = stack([round16(p.rate.x * 5760), round16(p.rate.y * 5760), round16(p.rate.z * 5760)])
@@ -363,12 +386,24 @@ positional fn compose_switch(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   out[0] = 0x30
   out[1] = u8(p.packet & 0xFF)
   out[2] = 0x60                                      // 3 of 4 parts of its battery.
-  let right = bit(has(&p, .west), 0) | bit(has(&p, .north), 1) | bit(has(&p, .south), 2) | bit(has(&p, .east), 3)
-      | bit(has(&p, .right_shoulder), 6) | bit(r.right_trigger != 0, 7)
-  let shared = bit(has(&p, .back), 0) | bit(has(&p, .start), 1) | bit(has(&p, .right_stick), 2)
-      | bit(has(&p, .left_stick), 3) | bit(has(&p, .guide), 4) | bit(has(&p, .capture), 5)
-  let left = bit(has(&p, .down), 0) | bit(has(&p, .up), 1) | bit(has(&p, .right), 2) | bit(has(&p, .left), 3)
-      | bit(has(&p, .left_shoulder), 6) | bit(r.left_trigger != 0, 7)
+  let right = bit(has(&p, .west), 0)
+      | bit(has(&p, .north), 1)
+      | bit(has(&p, .south), 2)
+      | bit(has(&p, .east), 3)
+      | bit(has(&p, .right_shoulder), 6)
+      | bit(r.right_trigger != 0, 7)
+  let shared = bit(has(&p, .back), 0)
+      | bit(has(&p, .start), 1)
+      | bit(has(&p, .right_stick), 2)
+      | bit(has(&p, .left_stick), 3)
+      | bit(has(&p, .guide), 4)
+      | bit(has(&p, .capture), 5)
+  let left = bit(has(&p, .down), 0)
+      | bit(has(&p, .up), 1)
+      | bit(has(&p, .right), 2)
+      | bit(has(&p, .left), 3)
+      | bit(has(&p, .left_shoulder), 6)
+      | bit(r.left_trigger != 0, 7)
   out[3] = u8(right & 0xFF)
   out[4] = u8(shared & 0xFF)
   out[5] = u8(left & 0xFF)
@@ -395,12 +430,27 @@ positional fn compose_switch(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
 
 // The buttons of 2015 and of a Deck.
 positional fn low_bits(p: &Played) -> u64 {
-  return bit(p.now.right_trigger >= 32000, 0) | bit(p.now.left_trigger >= 32000, 1) | bit(has(&p, .right_shoulder), 2)
-      | bit(has(&p, .left_shoulder), 3) | bit(has(&p, .north), 4) | bit(has(&p, .east), 5) | bit(has(&p, .west), 6)
-      | bit(has(&p, .south), 7) | bit(has(&p, .up), 8) | bit(has(&p, .right), 9) | bit(has(&p, .left), 10)
-      | bit(has(&p, .down), 11) | bit(has(&p, .back), 12) | bit(has(&p, .guide), 13) | bit(has(&p, .start), 14)
-      | bit(has(&p, .left_paddle_low), 15) | bit(has(&p, .right_paddle_low), 16) | bit(has(&p, .touchpad_left), 17)
-      | bit(has(&p, .touchpad), 18) | bit(p.now.touch_left.is_down, 19) | bit(p.now.touch.is_down, 20)
+  return bit(p.now.right_trigger >= 32000, 0)
+      | bit(p.now.left_trigger >= 32000, 1)
+      | bit(has(&p, .right_shoulder), 2)
+      | bit(has(&p, .left_shoulder), 3)
+      | bit(has(&p, .north), 4)
+      | bit(has(&p, .east), 5)
+      | bit(has(&p, .west), 6)
+      | bit(has(&p, .south), 7)
+      | bit(has(&p, .up), 8)
+      | bit(has(&p, .right), 9)
+      | bit(has(&p, .left), 10)
+      | bit(has(&p, .down), 11)
+      | bit(has(&p, .back), 12)
+      | bit(has(&p, .guide), 13)
+      | bit(has(&p, .start), 14)
+      | bit(has(&p, .left_paddle_low), 15)
+      | bit(has(&p, .right_paddle_low), 16)
+      | bit(has(&p, .touchpad_left), 17)
+      | bit(has(&p, .touchpad), 18)
+      | bit(p.now.touch_left.is_down, 19)
+      | bit(p.now.touch.is_down, 20)
       | bit(has(&p, .left_stick), 22)
 }
 positional fn put_two(out: &[u8; 128], at: u32 in 0..=100, x: i16, y: i16) {
@@ -429,7 +479,11 @@ positional fn compose_first(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   for k in 0u32..3 { out[8 + k] = u8((raw >> (k * 8)) & 0xFF) }
   out[11] = u8(min(trigger_of(r.left_trigger, 8, 202), 255))
   out[12] = u8(min(trigger_of(r.right_trigger, 8, 202), 255))
-  if r.touch_left.is_down { put_pad(&out, 16, r.touch_left) } else { put_two(&out, 16, Controls.lower(r.left), up(r.left)) }
+  if r.touch_left.is_down {
+    put_pad(&out, 16, r.touch_left)
+  } else {
+    put_two(&out, 16, Controls.lower(r.left), up(r.left))
+  }
   put_pad(&out, 20, r.touch)
   put_sensors(&p, &out, 28, true)
   return 64
@@ -439,15 +493,36 @@ positional fn compose_second(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   let r = p.now
   out[0] = 0x42
   out[1] = u8(p.packet & 0xFF)
-  let raw = bit(has(&p, .south), 0) | bit(has(&p, .east), 1) | bit(has(&p, .west), 2) | bit(has(&p, .north), 3)
-      | bit(has(&p, .quick), 4) | bit(has(&p, .right_stick), 5) | bit(has(&p, .start), 6) | bit(has(&p, .right_paddle), 7)
-      | bit(has(&p, .right_paddle_low), 8) | bit(has(&p, .right_shoulder), 9) | bit(has(&p, .down), 10)
-      | bit(has(&p, .right), 11) | bit(has(&p, .left), 12) | bit(has(&p, .up), 13) | bit(has(&p, .back), 14)
-      | bit(has(&p, .left_stick), 15) | bit(has(&p, .guide), 16) | bit(has(&p, .left_paddle), 17)
-      | bit(has(&p, .left_paddle_low), 18) | bit(has(&p, .left_shoulder), 19) | bit(has(&p, .right_stick_touch), 20)
-      | bit(r.touch.is_down, 21) | bit(has(&p, .touchpad), 22) | bit(r.right_trigger >= 32000, 23)
-      | bit(has(&p, .left_stick_touch), 24) | bit(r.touch_left.is_down, 25) | bit(has(&p, .touchpad_left), 26)
-      | bit(r.left_trigger >= 32000, 27) | bit(has(&p, .right_grip_touch), 28) | bit(has(&p, .left_grip_touch), 29)
+  let raw = bit(has(&p, .south), 0)
+      | bit(has(&p, .east), 1)
+      | bit(has(&p, .west), 2)
+      | bit(has(&p, .north), 3)
+      | bit(has(&p, .quick), 4)
+      | bit(has(&p, .right_stick), 5)
+      | bit(has(&p, .start), 6)
+      | bit(has(&p, .right_paddle), 7)
+      | bit(has(&p, .right_paddle_low), 8)
+      | bit(has(&p, .right_shoulder), 9)
+      | bit(has(&p, .down), 10)
+      | bit(has(&p, .right), 11)
+      | bit(has(&p, .left), 12)
+      | bit(has(&p, .up), 13)
+      | bit(has(&p, .back), 14)
+      | bit(has(&p, .left_stick), 15)
+      | bit(has(&p, .guide), 16)
+      | bit(has(&p, .left_paddle), 17)
+      | bit(has(&p, .left_paddle_low), 18)
+      | bit(has(&p, .left_shoulder), 19)
+      | bit(has(&p, .right_stick_touch), 20)
+      | bit(r.touch.is_down, 21)
+      | bit(has(&p, .touchpad), 22)
+      | bit(r.right_trigger >= 32000, 23)
+      | bit(has(&p, .left_stick_touch), 24)
+      | bit(r.touch_left.is_down, 25)
+      | bit(has(&p, .touchpad_left), 26)
+      | bit(r.left_trigger >= 32000, 27)
+      | bit(has(&p, .right_grip_touch), 28)
+      | bit(has(&p, .left_grip_touch), 29)
   store(u32, &out[2..6], u32(raw & 0xFFFFFFFF))
   store(u16, &out[6..8], u16(min(trigger_of(r.left_trigger, 256, 32768), 65535)))
   store(u16, &out[8..10], u16(min(trigger_of(r.right_trigger, 256, 32768), 65535)))
@@ -468,8 +543,13 @@ positional fn compose_deck(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   out[2] = 9
   out[3] = 60
   store(u32, &out[4..8], p.packet)
-  let raw = low_bits(&p) | bit(has(&p, .right_stick), 26) | bit(has(&p, .left_paddle), 41) | bit(has(&p, .right_paddle), 42)
-      | bit(has(&p, .left_stick_touch), 46) | bit(has(&p, .right_stick_touch), 47) | bit(has(&p, .quick), 50)
+  let raw = low_bits(&p)
+      | bit(has(&p, .right_stick), 26)
+      | bit(has(&p, .left_paddle), 41)
+      | bit(has(&p, .right_paddle), 42)
+      | bit(has(&p, .left_stick_touch), 46)
+      | bit(has(&p, .right_stick_touch), 47)
+      | bit(has(&p, .quick), 50)
   store(u64, &out[8..16], raw)
   put_pad(&out, 16, r.touch_left)
   put_pad(&out, 20, r.touch)
@@ -525,9 +605,11 @@ fn holds(t: &Trial, wanted: Pads.Report, some: Gamepads.Buttons, by: i32 in 0..=
   // Two sides of a cross at once are none on a wind rose. A trigger is a button from the middle on.
   if Controls.is_pushed(value = slot.triggers[0], was = false) { expected = expected | .left_trigger }
   if Controls.is_pushed(value = slot.triggers[1], was = false) { expected = expected | .right_trigger }
-  return slot.is_here and slot.buttons == expected
+  return slot.is_here
+      and slot.buttons == expected
       and is_near(a = slot.sticks[0], b = wanted.left, by = by)
-      and abs(slot.triggers[0] - wanted.left_trigger) <= by * 2 and abs(slot.triggers[1] - wanted.right_trigger) <= by * 2
+      and abs(slot.triggers[0] - wanted.left_trigger) <= by * 2
+      and abs(slot.triggers[1] - wanted.right_trigger) <= by * 2
 }
 
 fn drawn(seed: u64) -> Pads.Report {
@@ -538,8 +620,14 @@ fn drawn(seed: u64) -> Pads.Report {
   if buttons & .left != .none { buttons = buttons & ~.right }
   return Pads.Report(
     buttons = buttons,
-    left = Controls.pair(max(i32(Controls.lower(wrap(i32(seed)))), -32767), max(i32(Controls.upper(wrap(i32(seed)))), -32767)),
-    right = Controls.pair(max(i32(Controls.lower(wrap(i32(seed >> 32)))), -32767), max(i32(Controls.upper(wrap(i32(seed >> 32)))), -32767)),
+    left = Controls.pair(
+      max(i32(Controls.lower(wrap(i32(seed)))), -32767),
+      max(i32(Controls.upper(wrap(i32(seed)))), -32767),
+    ),
+    right = Controls.pair(
+      max(i32(Controls.lower(wrap(i32(seed >> 32)))), -32767),
+      max(i32(Controls.upper(wrap(i32(seed >> 32)))), -32767),
+    ),
     left_trigger = u16(more & 32767),
     right_trigger = u16((more >> 15) & 32767),
   )
@@ -567,7 +655,11 @@ property(seed: u64, second: bool, deck: bool) {
   let product: u16 = if deck then 0x1205 else if second then 0x1302 else 0x1102
   t.begins(vendor = Families.valve, product = product, is_bluetooth = false)
   let by: i32 in 0..=1000 = if deck or second then 2 else 200
-  t.holds(wanted = drawn(seed = seed), some = if deck then for_deck else if second then for_second else for_first, by = by)
+  t.holds(
+    wanted = drawn(seed = seed),
+    some = if deck then for_deck else if second then for_second else for_first,
+    by = by,
+  )
   (not deck and not second) or is_near(a = t.state.entries[0].sticks[1], b = drawn(seed = seed).right, by = 2)
 }
 
@@ -613,17 +705,17 @@ example {
   let ring = stack(Devices.Ring)
   let state = stack(Devices.Connected)
   let text = """
-    0  size 1280 800
-    0  pad 1 deck          # A remark.
-    8  press 1 south left_shoulder
-    12 release 1 south
-    16 stick 1 left 0.5 -1
-    16 key w down
-    20 mouse 3 -4
-    20 text hi
-    40 leave 1
-    44 nonsense
-    """
+  0  size 1280 800
+  0  pad 1 deck          # A remark.
+  8  press 1 south left_shoulder
+  12 release 1 south
+  16 stick 1 left 0.5 -1
+  16 key w down
+  20 mouse 3 -4
+  20 text hi
+  40 leave 1
+  44 nonsense
+  """
   ring.open(0)
   r.begin(0)
   for ms in 0u64..5 { r.play(text, &ring, ms * 4000000) }

@@ -1,5 +1,5 @@
-/// The drivers of the gamepads whose reports are read here, behind one face. Whoever has a device open begins with it, hands
-/// over what comes from it and does what it wants:
+/// The drivers of the gamepads whose reports are read here, behind one face. Whoever has a device open begins with it,
+/// hands over what comes from it and does what it wants:
 ///
 ///     Drivers.begin(d, vendor, product, is_bluetooth, scope, number)
 ///     each time:  Drivers.hear(d, ring, report, time, now)      for each report that is there
@@ -96,8 +96,8 @@ export positional fn is_silent(d: &Pads.Device, now: u64) -> bool {
   return d.has_state and wrap(now - d.heard) > patience(&d) and now > d.heard
 }
 
-/// Tells that the player has it no more, and is ready for the next one that a receiver brings. Returns `false` if there is
-/// no room in [ring] yet.
+/// Tells that the player has it no more, and is ready for the next one that a receiver brings. Returns `false` if there
+/// is no room in [ring] yet.
 export positional fn leave(d: &Pads.Device, ring: &Devices.Ring, time: u32) -> bool {
   if not d.teller.leave(&ring, time) { return false }
   let family = d.family
@@ -105,10 +105,12 @@ export positional fn leave(d: &Pads.Device, ring: &Devices.Ring, time: u32) -> b
   let is_bluetooth = d.is_bluetooth
   let scope = d.scope
   let number = d.teller.device
+  let is_beside = d.is_beside
   d = Pads.Device()
   d.family = family
   d.is_edge = is_edge
   d.is_bluetooth = is_bluetooth
+  d.is_beside = is_beside
   d.scope = scope
   d.teller.device = number
   d.teller.family = family
@@ -201,7 +203,12 @@ example {
   answer(&t.d, "", t.now)
   t.next(3, &room) == "w 020008" and t.out[39] == 2 and t.out[42] == 2
   t.next(3, &room) == "w 020e17"
-  t.out[9] == 1 and t.out[10] == 0x10 and t.out[11] == 0x05 and t.out[22] == 0x05 and t.out[39] == 4 and t.out[44] == 0x24
+  t.out[9] == 1
+      and t.out[10] == 0x10
+      and t.out[11] == 0x05
+      and t.out[22] == 0x05
+      and t.out[39] == 4
+      and t.out[44] == 0x24
   t.next(1, &room) == ""
   // It rumbles, and no sooner than 30 ms later.
   feel(&t.d, Feels.Feel(low = 255, high = 16, light = 0x102030), 1)
@@ -445,11 +452,15 @@ example {
   t.next(3, &room) == "s 018100"
   t.next(12, &room) == "s 018709090000470000301800"
   t.next(1, &room) == "w 80"
-  feel(&t.d, Feels.Feel(
-    low = 255,
-    left_tap = Feels.Tap(turn = 1, play = .pulses, first = 400, second = 100, count = 3),
-    right_tap = Feels.Tap(turn = 1, play = .click, gain = -6),
-  ), 0)
+  feel(
+    &t.d,
+    Feels.Feel(
+      low = 255,
+      left_tap = Feels.Tap(turn = 1, play = .pulses, first = 400, second = 100, count = 3),
+      right_tap = Feels.Tap(turn = 1, play = .click, gain = -6),
+    ),
+    0,
+  )
   t.next(8, &room) == "w 8101900164000300"
   t.next(4, &room) == "w 820202fa"
   t.next(1, &room) == ""
@@ -478,7 +489,15 @@ example {
   t.next(3, &room) == "s 008100"
   t.next(6, &room) == "s 008703080700"
   t.next(1, &room) == ""
-  feel(&t.d, Feels.Feel(low = 128, high = 255, right_tap = Feels.Tap(turn = 1, play = .pulses, gain = -3, first = 0x304, second = 0x102, count = 7)), 0)
+  feel(
+    &t.d,
+    Feels.Feel(
+      low = 128,
+      high = 255,
+      right_tap = Feels.Tap(turn = 1, play = .pulses, gain = -3, first = 0x304, second = 0x102, count = 7),
+    ),
+    0,
+  )
   t.next(11, &room) == "s 008f0800040302010700fd"
   t.waits(50)
   t.next(12, &room) == "s 00eb090000008080ffff0200"
@@ -490,6 +509,7 @@ example {
   let t = stack(Trial)
   let room = stack([u8; 72])
   t.begins(vendor = Families.valve, product = 0x1205, is_bluetooth = false, scope = .shared)
+  t.d.is_beside = true
   let report = stack([u8; 64])
   report[0] = 1
   report[2] = 9

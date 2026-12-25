@@ -122,7 +122,13 @@ positional fn state(d: &Pads.Device, ring: &Devices.Ring, b: [u8; 63], time: u32
   d.now.touch = touch(bytes = b[32..36])
   d.now.touch_too = touch(bytes = b[36..40])
   let charge = u8(min((b[52] & 15) * 10 + 5, 100))
-  let power: Families.Power = match b[52] >> 4 { 0 { .battery } 1 { .charging } 2 { .charged } 10, 11 { .waiting } else { .unknown } }
+  let power: Families.Power = match b[52] >> 4 {
+    0 { .battery }
+    1 { .charging }
+    2 { .charged }
+    10, 11 { .waiting }
+    else { .unknown }
+  }
   d.now.power = power
   d.now.charge = if power == .charged then 100 else if power == .unknown then 0 else charge
   d.teller.tell(&ring, d.now, at)
@@ -206,7 +212,9 @@ export positional fn answer(d: &Pads.Device, bytes: [u8], now: u64) {
   let count: u64 = match d.step { 0 { 41 } 1 { 64 } else { 20 } }
   let report = bytes[0..count] else ""
   let id: u8 = match d.step { 0 { calibration } 1 { firmware } else { pairing } }
-  let is_good = length(report) == count and count > 0 and report[0] == id
+  let is_good = length(report) == count
+      and count > 0
+      and report[0] == id
       and (not d.is_bluetooth or is_whole(seed = 0xA3, bytes = report))
   if not is_good {
     d.tries = sat(d.tries + 1)
@@ -246,9 +254,13 @@ positional fn calibrate(d: &Pads.Device, b: [u8; 41]) {
     n[10 + k] = span
     // The scales are speed / span against 1/16, and 2 / span against 2/16384.
     let turns = i64(speed) * 16
-    is_good = is_good and abs(n[k]) <= 1024 and abs(n[7 + k]) <= 1024
-        and n[4 + k] != 0 and abs(turns - n[4 + k]) * 2 <= abs(n[4 + k])
-        and span != 0 and abs(16384 - span) * 2 <= abs(span)
+    is_good = is_good
+        and abs(n[k]) <= 1024
+        and abs(n[7 + k]) <= 1024
+        and n[4 + k] != 0
+        and abs(turns - n[4 + k]) * 2 <= abs(n[4 + k])
+        and span != 0
+        and abs(16384 - span) * 2 <= abs(span)
   }
   if not is_good { return }
   for k in 0..13 { d.numbers[k] = n[k] }
@@ -327,7 +339,9 @@ positional fn push_back(out: &[u8; 11], pull: Feels.Trigger) {
       var zones: u32 = 0
       var strengths: u32 = 0
       for zone in 0u32..10 {
-        let own = if pull.pull == .curve then u32(min((pull.curve >> (zone * 4)) & 15, 8)) else if zone >= pull.from then strength else 0
+        let own = if pull.pull == .curve then u32(min((pull.curve >> (zone * 4)) & 15, 8))
+            else if zone >= pull.from then strength
+            else 0
         if own == 0 { continue }
         zones = zones | (1u32 << zone)
         strengths = strengths | (((own - 1) & 7) << (zone * 3))

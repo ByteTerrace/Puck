@@ -1,7 +1,7 @@
-/// The Switch Pro Controller of Nintendo, by `hid-nintendo` of Linux, `SDL_hidapi_switch` of SDL and what dekuNukem wrote
-/// down of it. A cable needs a handshake before the pad speaks as a gamepad. Then it is asked for what it knows of its
-/// sticks and its sensors, one command after another, each with an answer. Every report that goes out carries the rumbling
-/// of now, so that no command interrupts it.
+/// The Switch Pro Controller of Nintendo, by `hid-nintendo` of Linux, `SDL_hidapi_switch` of SDL and what dekuNukem
+/// wrote down of it. A cable needs a handshake before the pad speaks as a gamepad. Then it is asked for what it knows
+/// of its sticks and its sensors, one command after another, each with an answer. Every report that goes out carries
+/// the rumbling of now, so that no command interrupts it.
 module Switches
 import Controls
 import Devices
@@ -22,11 +22,10 @@ positional fn space(d: &Pads.Device) -> u64 { return if d.is_bluetooth then 6000
 enum Sort { cable asks reads lamps light }
 positional struct Way { sort: Sort what: u16 value: u8 = 0 needs: bool = false }
 const steps: [Way] = [
-  (.cable, 1), (.cable, 2), (.cable, 3), (.cable, 2), (.cable, 4),
-  (.asks, 0x02),                                                        // Who it is.
+  (.cable, 1), (.cable, 2), (.cable, 3), (.cable, 2), (.cable, 4), (.asks, 0x02),                                                        // Who it is.
   (.reads, left_own, 11), (.reads, left_made, 9), (.reads, right_own, 11), (.reads, right_made, 9),
-  (.reads, sensors_own, 26), (.reads, sensors_made, 24),
-  (.asks, 0x40, 1, true), (.asks, 0x03, full, true), (.asks, 0x48, 1, true),       // The sensors, all reports, the motors.
+  (.reads, sensors_own, 26), (.reads, sensors_made, 24), (.asks, 0x40, 1, true), (.asks, 0x03, full, true),
+  (.asks, 0x48, 1, true),       // The sensors, all reports, the motors.
   (.lamps, 0x30), (.light, 0x38), (.cable, 4)
 ]
 const all_steps: u32 = 18
@@ -158,7 +157,7 @@ positional fn stick(d: &Pads.Device, b: [u8; 3], at: u32 in 0..=right_at) -> i32
   // It has y up.
   return Controls.pair(
     Pads.calibrated(i32(x), n[at], n[at + 2], n[at + 4]),
-    -Pads.calibrated(i32(y), n[at + 1], n[at + 3], n[at + 5])
+    -Pads.calibrated(i32(y), n[at + 1], n[at + 3], n[at + 5]),
   )
 }
 
@@ -212,8 +211,12 @@ positional fn take_stick(d: &Pads.Device, at: u32 in 0..=right_at, data: [u8]) -
   let middle: u32x2 = if is_left then (bx, by) else (ax, ay)
   let below: u32x2 = if is_left then (cx, cy) else (bx, by)
   let above: u32x2 = if is_left then (ax, ay) else (cx, cy)
-  let is_good = all(middle >= 512) and all(middle <= 3583) and all(below >= 128) and all(below <= 2400)
-      and all(above >= 128) and all(above <= 2400)
+  let is_good = all(middle >= 512)
+      and all(middle <= 3583)
+      and all(below >= 128)
+      and all(below <= 2400)
+      and all(above >= 128)
+      and all(above <= 2400)
   if not is_good { return false }
   for lane in 0u32..2 {
     d.numbers[at + lane] = i32(min(middle[lane], 4095))
@@ -388,9 +391,8 @@ positional fn code_of(hertz: u16 in 41..=1253) -> u32 in 0x41..=0xE0 {
 }
 // Where each step of an octave begins, half a step below it, in 1/65,536.
 const halves: [u32; 32] = [
-  66250, 67700, 69183, 70698, 72246, 73828, 75444, 77096, 78785, 80510, 82273, 84074, 85915, 87796, 89719,
-  91684, 93691, 95743, 97839, 99982, 102171, 104408, 106694, 109031, 111418, 113858, 116351, 118899, 121502,
-  124163, 126882, 129660
+  66250, 67700, 69183, 70698, 72246, 73828, 75444, 77096, 78785, 80510, 82273, 84074, 85915, 87796, 89719, 91684, 93691,
+  95743, 97839, 99982, 102171, 104408, 106694, 109031, 111418, 113858, 116351, 118899, 121502, 124163, 126882, 129660
 ]
 
 // The first strength that is as large as asked for. They go up to 1,003.
@@ -400,11 +402,11 @@ positional fn strength_of(value: u8) -> u32 in 0..=100 {
   return first(for k in 0u32..=100 where u32(strengths[k]) * 255 >= wanted) else 100
 }
 const strengths: [u16; 101] = [
-  0, 10, 12, 14, 17, 20, 24, 28, 33, 40, 47, 56, 67, 80, 95, 112, 117, 123, 128, 134, 140, 146, 152, 159, 166,
-  173, 181, 189, 198, 206, 215, 225, 230, 235, 240, 245, 251, 256, 262, 268, 273, 279, 286, 292, 298, 305, 311,
-  318, 325, 332, 340, 347, 355, 362, 370, 378, 387, 395, 404, 413, 422, 431, 440, 450, 460, 470, 480, 491, 501,
-  512, 524, 535, 547, 559, 571, 584, 596, 609, 623, 636, 650, 665, 679, 694, 709, 725, 741, 757, 773, 790, 808,
-  825, 843, 862, 881, 900, 920, 940, 960, 981, 1003
+  0, 10, 12, 14, 17, 20, 24, 28, 33, 40, 47, 56, 67, 80, 95, 112, 117, 123, 128, 134, 140, 146, 152, 159, 166, 173, 181,
+  189, 198, 206, 215, 225, 230, 235, 240, 245, 251, 256, 262, 268, 273, 279, 286, 292, 298, 305, 311, 318, 325, 332,
+  340, 347, 355, 362, 370, 378, 387, 395, 404, 413, 422, 431, 440, 450, 460, 470, 480, 491, 501, 512, 524, 535, 547,
+  559, 571, 584, 596, 609, 623, 636, 650, 665, 679, 694, 709, 725, 741, 757, 773, 790, 808, 825, 843, 862, 881, 900,
+  920, 940, 960, 981, 1003
 ]
 
 example {

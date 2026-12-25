@@ -1,6 +1,7 @@
 /// What a world lets the hands of a player feel and see on the device: rumbling, triggers that push back, lights, and
-/// pulses of a touchpad. A world exports `feel` as a [Feel], or as an array with one for each place of its seat, and the
-/// node hands it to the devices after each tick (`spec/input.md` §8). A device takes what it has and leaves the rest.
+/// pulses of a touchpad. A world exports `feel` as a [Feel], or as an array with one for each place of its seat, and
+/// the node hands it to the devices after each tick (`spec/input.md` §8). A device takes what it has and leaves the
+/// rest.
 module Feels
 
 /// How a trigger of a DualSense pushes back. The way of the trigger has ten zones, 0 at the top.

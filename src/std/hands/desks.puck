@@ -46,8 +46,8 @@ export const presses_most: u32 = 8
 /// What touches.
 export enum Sort: u8 { none = 0 mouse = 1 finger = 2 pen = 3 right_pad = 4 left_pad = 5 }
 
-/// A finger, the tip of a pen, or the mouse while its left button is down and the world does not have it for itself. The
-/// place is a part of the window, or of the touchpad, from its upper left corner on.
+/// A finger, the tip of a pen, or the mouse while its left button is down and the world does not have it for itself.
+/// The place is a part of the window, or of the touchpad, from its upper left corner on.
 export struct Touch {
   sort: Sort = .none
   id: u8 in 0..64 = 0          /// It has this number until it is let go.
@@ -75,7 +75,9 @@ export fn packed(sort: Sort, id: u32 in 0..64, begins: bool, ends: bool, x: u16,
 export fn touch(desk: Desk, nth: u32) -> Touch? {
   if nth >= touches_most { return none }
   let lane = nth & 3
-  let bits = if nth < 4 then desk.touches[lane] else if nth < 8 then desk.touches_more[lane] else desk.touches_last[lane]
+  let bits = if nth < 4 then desk.touches[lane]
+      else if nth < 8 then desk.touches_more[lane]
+      else desk.touches_last[lane]
   let sort = Sort(u8(bits & 0xFF)) else { return none }
   if sort == .none { return none }
   return Touch(

@@ -2,9 +2,9 @@
 /// each tick, whatever the player holds.
 ///
 /// A world numbers its commands, exports a table of [Bind] as `commands`, and takes `input told: Commands.Given` on a
-/// `seat`. The node binds outside of the tick, from every report of a device and with its time, so the recorded input is
-/// what the player meant, and no key that somebody typed. The table is a part of the state: a world that changes a row
-/// binds a control anew, and [read] takes rows from a text of the player.
+/// `seat`. The node binds outside of the tick, from every report of a device and with its time, so the recorded input
+/// is what the player meant, and no key that somebody typed. The table is a part of the state: a world that changes a
+/// row binds a control anew, and [read] takes rows from a text of the player.
 ///
 ///     const jump: u32 = 4
 ///     const usual: [Commands.Bind] = [
@@ -14,7 +14,8 @@
 ///       Commands.Bind(control = 57, command = jump)                                     // and the space bar
 ///     ]
 ///
-/// A program that is no world reads the same: [hear] takes each change of the stream, and [take] tells what came of them.
+/// A program that is no world reads the same: [hear] takes each change of the stream, and [take] tells what came of
+/// them.
 module Commands
 import Controls
 import Families
@@ -31,7 +32,8 @@ export const binds_most: u32 = 128
 /// When a press acts.
 export enum How: u8 {
   held = 0        /// At once, and the command is on until the control is let go.
-  tap = 1         /// When it is let go before [Bind.after]. If the same control has a row for `double`, once that is over.
+  /// When it is let go before [Bind.after]. If the same control has a row for `double`, once that is over.
+  tap = 1
   hold = 2        /// Once it was down for as long as [Bind.after], until it is let go.
   double = 3      /// With the second press within [Bind.after], until it is let go.
   toggle = 4      /// At once, and the next press ends it.
@@ -49,11 +51,12 @@ export struct Bind {
   how: How = .held
   toward: Toward = .whole
   flips: bool = false                         /// Whether up is down.
-  /// How far a stick, a trigger or a key goes: 1 is all the way. For what moves it is how far 100 steps of the mouse go, or
-  /// the way over a whole touchpad, or a whole turn.
+  /// How far a stick, a trigger or a key goes: 1 is all the way. For what moves it is how far 100 steps of the mouse
+  /// go, or the way over a whole touchpad, or a whole turn.
   scale: fixed64 in -64..=64 = 1
   dead: fixed64 in 0..=0.9 = 0                /// How far a stick can be from its middle and does nothing.
-  curve: fixed64 in 0..=1 = 0                 /// 0 for a stick that goes evenly, up to 1 for one that is fine in the middle.
+  /// 0 for a stick that goes evenly, up to 1 for one that is fine in the middle.
+  curve: fixed64 in 0..=1 = 0
 }
 
 /// What a player wants in this tick.
@@ -162,8 +165,10 @@ fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32)
     if binds[i].control == control { asked = max(asked, r.company(binds[i]) else 0) }
   }
   r.down[control >> 6] = r.down[control >> 6] | bit
-  let is_second = any(for i in 0..count where binds[i].control == control and binds[i].how == .double
-      and r.rows[i].waits and wrap(time - r.rows[i].since) <= time_of(bind = binds[i]))
+  let is_second = any(for i in 0..count where binds[i].control == control
+      and binds[i].how == .double
+      and r.rows[i].waits
+      and wrap(time - r.rows[i].since) <= time_of(bind = binds[i]))
   for i in 0..count {
     let bind = binds[i]
     if bind.control != control or r.company(bind) != asked { continue }
@@ -250,8 +255,11 @@ fn come_due(r: &Reader, binds: [Bind], i: u32 in 0..binds_most, now: u32) {
 }
 
 fn turn(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, down: bool, time: u32) {
-  if down { r.press(binds = binds, control = control, time = time) }
-  else { r.release(binds = binds, control = control, time = time) }
+  if down {
+    r.press(binds = binds, control = control, time = time)
+  } else {
+    r.release(binds = binds, control = control, time = time)
+  }
 }
 
 /// Takes one [change] of the stream. The table is the same until [change_table].
@@ -294,8 +302,8 @@ export fn change_table(r: &Reader, was: [Bind], now: [Bind], time: u32) {
   }
 }
 
-/// Tells in [given] what came of all since the last call, for a tick that began at [from] and takes [span] microseconds,
-/// and begins anew. The members of [given] that no control has stay as they are.
+/// Tells in [given] what came of all since the last call, for a tick that began at [from] and takes [span]
+/// microseconds, and begins anew. The members of [given] that no control has stay as they are.
 export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000, given: &Given) {
   let now = wrap(from + span)
   for i in 0..min(length(binds), binds_most) {
@@ -353,7 +361,13 @@ fn way_of(r: &Reader, binds: [Bind], command: u32 in 0..ways) -> fixed64x2 in -2
           then pulled(value = r.triggers[control & 1], dead = bind.dead, curve = bind.curve) * bind.scale
           else if r.rows[i].on then bind.scale
           else 0
-      let to: fixed64x2 = match bind.toward { left { (-1, 0) } right { (1, 0) } up { (0, -1) } down { (0, 1) } whole { (0, 0) } }
+      let to: fixed64x2 = match bind.toward {
+        left { (-1, 0) }
+        right { (1, 0) }
+        up { (0, -1) }
+        down { (0, 1) }
+        whole { (0, 0) }
+      }
       if far == 0 { continue }
       rests = clamp(rests + to * far, -64, 64)
       most_far = max(most_far, abs(bind.scale))
@@ -522,7 +536,9 @@ example {
   t.does(259, false, 1)
   t.ticks()
   t.given.way == (1, 0) and t.given.way_too == (0.1, 0.2)
-  t.given.on == (1 << 0) | (1 << 11) and has_begun(given = t.given, command = 12) and has_ended(given = t.given, command = 12)
+  t.given.on == (1 << 0) | (1 << 11)
+      and has_begun(given = t.given, command = 12)
+      and has_ended(given = t.given, command = 12)
   t.does(30, true, 17)
   t.does(259, true, 18)
   t.ticks()
@@ -534,7 +550,8 @@ example {
 
 // ---- As text
 
-/// Writes [binds] as text that [read] takes, one line for each command that has a row. [names] are those of the commands.
+/// Writes [binds] as text that [read] takes, one line for each command that has a row. [names] are those of the
+/// commands.
 export fn write(to: &Texts.Writer, binds: [Bind], names: [[u8]]) {
   for c in 0..min(length(names), most) {
     var count: u32 = 0
@@ -585,8 +602,8 @@ const hows: [[u8]; 5] = ["", "tap", "hold", "double", "toggle"]
 const towards: [[u8]; 5] = ["", "left", "right", "up", "down"]
 
 /// Reads what somebody wrote for the commands with these [names], and lets it take the place of what [binds] has for
-/// each command that the text names. Others keep their rows. Returns the number of the first line that says nothing which
-/// can be read, or 0. Such a line changes nothing. What stands behind a `#` is a remark.
+/// each command that the text names. Others keep their rows. Returns the number of the first line that says nothing
+/// which can be read, or 0. Such a line changes nothing. What stands behind a `#` is a remark.
 ///
 ///     move = pad.left_stick dead 0.12, key.a left, key.d right
 ///     look = mouse.motion times 0.5, pad.right_stick times 3 curve 0.6
@@ -713,13 +730,13 @@ example {
   let names: [[u8]] = ["move", "look", "jump", "save", "map"]
   let binds = stack([Bind; 12])
   let text = """
-    # What I like.
-    move = pad.left_stick dead 0.125, key.a left, key.d right
-    look = mouse.motion flipped times 0.5
-    jump = tap pad.south, key.space
-    save = key.left_control+key.s
-    map = hold 500 pad.back
-    """
+  # What I like.
+  move = pad.left_stick dead 0.125, key.a left, key.d right
+  look = mouse.motion flipped times 0.5
+  jump = tap pad.south, key.space
+  save = key.left_control+key.s
+  map = hold 500 pad.back
+  """
   read(binds = &binds, text = text, names = names) == 0
   binds[0] == Bind(control = 368, dead = 0.125) and binds[1] == Bind(control = 30, toward = .left)
   binds[3] == Bind(control = 370, command = 1, flips = true, scale = 0.5)

@@ -54,8 +54,8 @@ export fn is_receiver(vendor: u16, product: u16) -> bool {
   return any(for it in known where it.vendor == vendor and it.product == product and it.receives)
 }
 
-/// Whether the collection [usage] of [page] is the one in which [family] tells what its controls do. A controller can have
-/// others, for its sound or as a keyboard and a mouse.
+/// Whether the collection [usage] of [page] is the one in which [family] tells what its controls do. A controller can
+/// have others, for its sound or as a keyboard and a mouse.
 export fn is_told_in(family: Family, page: u16, usage: u16) -> bool {
   return match family {
     steam, triton { page == 0xFF00 and usage == 1 }
@@ -67,8 +67,16 @@ export fn is_told_in(family: Family, page: u16, usage: u16) -> bool {
 /// The name of a family, for people.
 export fn name(family: Family) -> [u8] { return names[u8(family)] }
 const names: [[u8]] = [
-  "nothing", "keyboard and mouse", "touch", "gamepad", "Xbox controller", "DualSense", "Switch Pro Controller",
-  "Steam Controller", "Steam Controller (2026)", "Steam Deck"
+  "nothing",
+  "keyboard and mouse",
+  "touch",
+  "gamepad",
+  "Xbox controller",
+  "DualSense",
+  "Switch Pro Controller",
+  "Steam Controller",
+  "Steam Controller (2026)",
+  "Steam Deck",
 ]
 
 example {
