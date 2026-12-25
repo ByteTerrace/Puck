@@ -34,8 +34,12 @@ export struct Cursor { rest: [u8] }
 /// parts, take [read_part].
 export positional fn end_of_part(text: [u8], delimiter: u8) -> u64 in 0..=length(text) {
   let n = length(text)
-  // With one way out it is compiled to a search of 32 bytes at a time.
-  if n >= ByteBlocks.least_in_blocks { return min(first_position(for c in text where c == delimiter) else n, n) }
+  if n >= ByteBlocks.least_in_blocks {
+    // Most parts end in the first block. The place comes out of its bits, so nothing asks again whether there was one.
+    let found = positions(for c in text[0..32] where c == delimiter)
+    if found != 0 { return min(tzcnt(found), n) }
+    return min(first_position(for c in text where c == delimiter) else n, n)
+  }
   // Of so few bytes each is looked at sooner than they make a word.
   if n < 4 { return min(first_position(for c in text where c == delimiter) else n, n) }
   if n < 8 { return min(ByteBlocks.place_of(ByteBlocks.marks_of(ByteBlocks.first_word(text), delimiter)), n) }
@@ -140,13 +144,9 @@ workload short(n: u32 in 1..=31) {
 /// not so many parts. For a few words or fields that stand in one text, as in "let var".
 export positional fn nth_part(text: [u8], delimiter: u8, nth: u32) -> [u8] {
   var rest = text
-  // The search stands here itself, for a call for each part takes longer than a short part.
-  for _ in 0..nth {
-    let at = first_position(for c in rest where c == delimiter) else { return "" }
-    rest = rest[at + 1..] else { return "" }
-  }
-  let end = first_position(for c in rest where c == delimiter) else { return rest }
-  return rest[0..end]
+  // The search stands in a call for each part, which costs less than a loop here that guesses the end of each one wrong.
+  for _ in 0..nth { rest = rest[end_of_part(rest, delimiter) + 1..] else { return "" } }
+  return rest[0..end_of_part(rest, delimiter)]
 }
 
 example {
@@ -1037,12 +1037,14 @@ export positional fn padded(
       // No jump hangs on how many digits there are.
       let digits = ByteBlocks.four_digits_of(min(few, 9999))
       store(u32, to[longest_number - 4..], digits)
-      let behind = 4 - tzcnt((digits ^ 0x30303030) | 0x80000000) / 8
+      // The number itself says that sooner than its digits do.
+      let behind = 1 + u32(few >= 10) + u32(few >= 100) + u32(few >= 1000)
       at = longest_number - max(behind, least)
     } else if least <= 8 {
       let digits = ByteBlocks.digits_of(min(few, 99999999))
       store(u64, to[longest_number - 8..], digits)
-      let behind = 8 - ByteBlocks.place_of(ByteBlocks.marks_of_some(digits ^ zero_digits))
+      // A number with fewer than five digits comes here only where [least] asks for as many.
+      let behind = 5 + u32(few >= 100000) + u32(few >= 1000000) + u32(few >= 10000000)
       at = longest_number - max(behind, least)
     } else {
       for i in 0..longest_number {
