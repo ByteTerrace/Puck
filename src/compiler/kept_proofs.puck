@@ -192,16 +192,17 @@ export positional fn read_facts(room: &Supplies.Supply, words: [u32], to: &Lists
   }
 }
 
-/// Whether [held] knows that the line with [key] holds. Then [to] gets whether that was proved.
+/// Whether [held] knows that the line with [key] holds. Then [to] gets whether that was proved. Several threads can ask
+/// at the same time ([KeptResults.look]).
 export positional fn holds(held: &KeptResults.Results, key: [u8], to: &Fact) -> bool {
-  let words = held.find(key) else { return false }
+  let words = held.look(key) else { return false }
   to.is_proved = (words[0] else 0) != 0
   return length(words) == 1
 }
 
 /// Whether [held] has the price with the key [key]. Then [to] gets it.
 export positional fn has_price(held: &KeptResults.Results, key: [u8], to: &Fact) -> bool {
-  let words = held.find(key) else { return false }
+  let words = held.look(key) else { return false }
   to.both = price_in(words)
   return length(words) == price_words
 }
@@ -221,9 +222,12 @@ export positional fn put_priced(held: &KeptResults.Results, key: [u8], one: &Fac
 // ---- Proofs
 
 /// The proof that was put in under [key] the last time, or nothing.
-export positional fn find(p: &Proofs, key: [u8]) -> [u32] {
+export positional fn find(p: &Proofs, key: [u8]) -> [u32] { return found(p.kept, key) }
+
+/// The same of those that a module has [kept].
+export positional fn found(kept: [u32], key: [u8]) -> [u32] {
   if length(key) != key_bytes { return [] }
-  var rest = p.kept
+  var rest = kept
   while length(rest) > key_words bound nowhere {
     let end = key_words + 1 + rest[key_words]
     if all(for k in 0..key_words { rest[k] == load(u32, key[4 * k..]) }) { return rest[key_words + 1..end] else [] }
@@ -243,6 +247,12 @@ export positional fn put(p: &Proofs, key: [u8], proof: [u32], room: &Supplies.Su
   for k in 0..key_words { room.push(&p.made, load(u32, key[4 * k..])) }
   room.push(&p.made, wrap(u32(length(proof))))
   room.push_all(&p.made, proof)
+}
+
+/// Says that a proof was not kept since it has more bytes than there is room for.
+export positional fn overflow(p: &Proofs) {
+  p.is_full = true
+  p.made = Lists.List(memory = [])
 }
 
 const sample: [u8] = """
