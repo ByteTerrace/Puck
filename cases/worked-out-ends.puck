@@ -158,8 +158,8 @@ fn counted(x: T, y: T) -> T where T in integer {
   return wrap(T(popcount(x))) ^ (wrap(T(lzcnt(y))) << 1) ^ (wrap(T(tzcnt(y))) << 2)
 }
 
-// Each pair as the constants of [known], and as numbers that the program reads from a buffer at a place that it is
-// given: only the processor can work with those.
+// Each pair as the constants of [known] and of [known_held_product], and as numbers that the program reads from a
+// buffer at a place that it is given: only the processor can work with those.
 property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) {
   let five = stack([T; 5])
   ends(to = &five)
