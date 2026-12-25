@@ -135,6 +135,11 @@ export fn octave(of: Lattice, k: u32 in 0..bits(u32)) -> Lattice {
 
 const golden: u32 = Multipliers.golden >> bits(u32)
 
+/// Another grid that repeats where [of] does, for a second noise beside the first: [k] says which of them.
+export fn beside(of: Lattice, k: u32) -> Lattice {
+  return Lattice(seed = row(seed = of.seed, y = wrap(i32(k))), x = of.x, y = of.y, z = of.z)
+}
+
 property(seed: u32, m: u32 in 0..16, k: u32 in 0..16, x: i32) {
   let of = Lattice(seed = seed, x = (1i32 << m) - 1)
   octave(of = of, k = 0) == of

@@ -1,0 +1,493 @@
+/// Simplex noise: as [Perlin], on a grid of triangles, or of tetrahedra in space. A place hangs on three or four
+/// corners in place of four or eight, and the slopes have no steps. Take it where the eye must find no rows, and in
+/// four dimensions for a space that changes. [Noise] says which kind of noise to take and what they share.
+module Simplex
+import Lattices
+import Noise
+
+// From "Simplex noise demystified" (Gustavson, 2005) after Perlin's of 2001, on the grids of "Tiling simplex noise and
+// flow noise in two and three dimensions" (Gustavson and McEwan, Journal of Computer Graphics Techniques 11(1), 2022).
+// These are a little out of the regular shape. So the corners lie at whole and half places, a `fixed64` holds them
+// exactly, and the picture can come again after a whole number of cells. The patent for three dimensions and more, US
+// 6,867,776, ran out on 2022-01-08.
+
+// The distance over which the properties estimate a slope, a choice.
+const step: fixed64 = 1.0 / 64
+
+// How far a corner reaches, squared: as far as to the opposite side of its triangle or tetrahedron, so that nothing jumps
+// where one begins. As a decimal the 0.8 would make each formula with it one of fifths, which nothing divides fast.
+const plane_reach: unit64 = 0.8
+const space_reach = 0.5
+
+// What brings the sum to -1..=1: just under 1 over the most that a search over all places found, with the best of the
+// directions at each corner.
+const plane: fixed64 = 11.08
+const space: fixed64 = 45.1
+const change: fixed64 = 108.7
+
+// The names here: a place is given from the corner and twice as large, since its halves are whole steps then. What a
+// corner gives has the 62 bits of a `unit64` after the point until the sum is done.
+
+// What the corner [word] gives a place [twice] from it: (height, d/dx, d/dy) before the scale. The slopes are those along
+// the direction, and what they lose since the reach ends.
+positional fn near2(word: u32, twice: fixed64x2 in -3..=3) -> unit64x3 {
+  let way: fixed64x2 = Lattices.way2(word)
+  let (gx, gy) = (unit64(way.x), unit64(way.y))
+  let (x, y) = (unit64(twice.x / 2), unit64(twice.y / 2))
+  let w: unit64 = max(plane_reach - (x * x + y * y), 0)
+  let d: unit64 = gx * x + gy * y
+  let w2: unit64 = w * w
+  let w4: unit64 = w2 * w2
+  let fall: unit64 = w2 * w
+  let less: unit64 = fall * d
+  return (w4 * d, w4 * gx - 8 * less * x, w4 * gy - 8 * less * y)
+}
+positional fn near2(word: u32, twice: float32x2) -> float32x3 {
+  let way: float32x2 = Lattices.float_way2(word)
+  let (x, y) = (twice.x * 0.5, twice.y * 0.5)
+  let w = max(float32(plane_reach) - (x * x + y * y), 0)
+  let d = way.x * x + way.y * y
+  let w2 = w * w
+  let w4 = w2 * w2
+  let less = w2 * w * d * 8
+  return (w4 * d, w4 * way.x - less * x, w4 * way.y - less * y)
+}
+
+// The same for the height alone.
+positional fn height2(word: u32, twice: fixed64x2 in -3..=3) -> unit64 {
+  let way: fixed64x2 = Lattices.way2(word)
+  let (x, y) = (unit64(twice.x / 2), unit64(twice.y / 2))
+  let w: unit64 = max(plane_reach - (x * x + y * y), 0)
+  let d: unit64 = unit64(way.x) * x + unit64(way.y) * y
+  let w2: unit64 = w * w
+  let w4: unit64 = w2 * w2
+  return w4 * d
+}
+positional fn height2(word: u32, twice: float32x2) -> float32 {
+  let way: float32x2 = Lattices.float_way2(word)
+  let (x, y) = (twice.x * 0.5, twice.y * 0.5)
+  let w = max(float32(plane_reach) - (x * x + y * y), 0)
+  let w2 = w * w
+  return w2 * w2 * (way.x * x + way.y * y)
+}
+
+positional fn scaled(x: unit64xN, by: fixed64 in 0..=128) -> fixed64xN where N in 1..=4 { return x * by }
+positional fn scaled(x: float32xN, by: fixed64) -> float32xN where N in 1..=4 { return x * float32(by) }
+
+// A place from its first corner, twice as large.
+positional fn kept(x: fixed64) -> fixed64 in -1..=2 { return clamp(x) }
+positional fn kept(x: float32) -> float32 { return x }
+
+// The rows of a plane lie one above the other, and each is half a cell further to the left than the one below it. So
+// twice the x of a corner is a whole number. The corners of a triangle are the first one, the one to its right or the one
+// above that to the left, and the one above to the right.
+positional fn corners2(on: Lattices.Lattice, cell: i32x2, past: bool, is_right: bool) -> u32x3 {
+  let x = wrap(2 * cell.x - (cell.y & 1) + (if past then 2 else 0))
+  let mask = (on.x << 1) | 1
+  let (y, up) = (cell.y & on.y, wrap(cell.y + 1) & on.y)
+  return Lattices.hash2(
+    seed = on.seed,
+    x = (x & mask, wrap(x + (if is_right then 2 else -1)) & mask, wrap(x + 1) & mask),
+    y = (y, if is_right then y else up, up),
+  )
+}
+
+// [value] with a place in the cell, `0..1`.
+positional fn height_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+  let odd = T(cell.y & 1)
+  let (px, py) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
+  let u: T = 2 * px + py + odd
+  let past = u >= 2
+  let x = kept(2 * px + odd - (if past then 2 else 0))
+  let y = kept(2 * py)
+  let is_right = (if past then u - 2 else u) >= y
+  let w = corners2(on, cell, past, is_right)
+  let b = (if is_right then x - 2 else x + 1, if is_right then y else y - 2)
+  return scaled(height2(w.x, (x, y)) + height2(w.y, b) + height2(w.z, (x - 1, y - 2)), plane)
+}
+
+/// Returns simplex noise in `-1..=1` at `cell + at`. The rounding of a `float32` may go beyond that. A mask along y has
+/// to be odd, since every other row is half a cell off.
+export fn value(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
+  return height_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2) {
+  let on = Lattices.Lattice(seed = seed)
+  abs(value(on = on, cell = cell, at = at)) <= 1
+  value(on = on, cell = (cell.x, cell.y & -2), at = (0fixed64, 0)) == 0
+  value(on = on, cell = (cell.x, cell.y | 1), at = (0.5fixed64, 0)) == 0
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  value(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// [value_and_gradient] with a place in the cell.
+positional fn slopes_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
+  let odd = T(cell.y & 1)
+  let (px, py) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
+  let u: T = 2 * px + py + odd
+  let past = u >= 2
+  let x = kept(2 * px + odd - (if past then 2 else 0))
+  let y = kept(2 * py)
+  let is_right = (if past then u - 2 else u) >= y
+  let w = corners2(on, cell, past, is_right)
+  let b = (if is_right then x - 2 else x + 1, if is_right then y else y - 2)
+  return scaled(near2(w.x, (x, y)) + near2(w.y, b) + near2(w.z, (x - 1, y - 2)), plane)
+}
+
+/// Returns ([value], d/dx, d/dy) at `cell + at`.
+export fn value_and_gradient(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
+  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
+  return slopes_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  let s = value_and_gradient(on = on, cell = cell, at = at)
+  s.x == value(on = on, cell = cell, at = at)
+  let x = value(on = on, cell = cell, at = at + (step, 0)) - value(on = on, cell = cell, at = at - (step, 0))
+  let y = value(on = on, cell = cell, at = at + (0, step)) - value(on = on, cell = cell, at = at - (0, step))
+  abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  value_and_gradient(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// What the corner [word] gives a place in space [twice] from it.
+positional fn near3(word: u32, twice: fixed64x3 in -3..=3) -> unit64x4 {
+  let way: fixed64x3 = Lattices.way3(word)
+  let (gx, gy, gz) = (unit64(way.x), unit64(way.y), unit64(way.z))
+  let (x, y, z) = (unit64(twice.x / 2), unit64(twice.y / 2), unit64(twice.z / 2))
+  let w: unit64 = max(space_reach - (x * x + y * y + z * z), 0)
+  let d: unit64 = gx * x + gy * y + gz * z
+  let w2: unit64 = w * w
+  let w3: unit64 = w2 * w
+  let less: unit64 = w2 * d
+  return (w3 * d, w3 * gx - 6 * less * x, w3 * gy - 6 * less * y, w3 * gz - 6 * less * z)
+}
+positional fn near3(word: u32, twice: float32x3) -> float32x4 {
+  let way: float32x3 = Lattices.float_way3(word)
+  let (x, y, z) = (twice.x * 0.5, twice.y * 0.5, twice.z * 0.5)
+  let w = max(space_reach - (x * x + y * y + z * z), 0)
+  let d = way.x * x + way.y * y + way.z * z
+  let w2 = w * w
+  let w3 = w2 * w
+  let less = w2 * d * 6
+  return (w3 * d, w3 * way.x - less * x, w3 * way.y - less * y, w3 * way.z - less * z)
+}
+
+// The same for the height alone.
+positional fn height3(word: u32, twice: fixed64x3 in -3..=3) -> unit64 {
+  let way: fixed64x3 = Lattices.way3(word)
+  let (x, y, z) = (unit64(twice.x / 2), unit64(twice.y / 2), unit64(twice.z / 2))
+  let w: unit64 = max(space_reach - (x * x + y * y + z * z), 0)
+  let d: unit64 = unit64(way.x) * x + unit64(way.y) * y + unit64(way.z) * z
+  let w2: unit64 = w * w
+  let w3: unit64 = w2 * w
+  return w3 * d
+}
+positional fn height3(word: u32, twice: float32x3) -> float32 {
+  let way: float32x3 = Lattices.float_way3(word)
+  let (x, y, z) = (twice.x * 0.5, twice.y * 0.5, twice.z * 0.5)
+  let w = max(space_reach - (x * x + y * y + z * z), 0)
+  return w * w * w * (way.x * x + way.y * y + way.z * z)
+}
+
+// Space is cut by three sets of planes, along which y + z, x + z and x + y are whole numbers. Where one of them goes up
+// by 1, the corner moves by half a cell along each axis: back along its own and forth along the two others. This says
+// twice how far, for the sets that do.
+positional fn way_past(a: bool, b: bool, c: bool) -> i32x3 in -1..=2 {
+  let one = if a then 1 else 0
+  let two = if b then 1 else 0
+  let three = if c then 1 else 0
+  return (two + three - one, one + three - two, one + two - three)
+}
+
+positional fn corners3(on: Lattices.Lattice, twice: i32x3, first: i32x3, second: i32x3) -> u32x4 {
+  let (x, y, z) = twice
+  return Lattices.hash3(
+    seed = on.seed,
+    x = (x, wrap(x + first.x), wrap(x + second.x), wrap(x + 1)) & i32x4((on.x << 1) | 1),
+    y = (y, wrap(y + first.y), wrap(y + second.y), wrap(y + 1)) & i32x4((on.y << 1) | 1),
+    z = (z, wrap(z + first.z), wrap(z + second.z), wrap(z + 1)) & i32x4((on.z << 1) | 1),
+  )
+}
+
+// [value3] with a place in the cell. The tetrahedron is found by which of the three sums has the greatest rest: its path
+// from the first corner to the last goes along that set first.
+positional fn height_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
+  let (x, y, z) = (Noise.in_unit(at.x), Noise.in_unit(at.y), Noise.in_unit(at.z))
+  let (a, b, c) = (y + z >= 1, x + z >= 1, x + y >= 1)
+  let (one_a, one_b, one_c) = (T(if a then 1 else 0), T(if b then 1 else 0), T(if c then 1 else 0))
+  let u: T = y + z - one_a
+  let v: T = x + z - one_b
+  let w: T = x + y - one_c
+  let from = (
+    kept(2 * x + one_a - one_b - one_c),
+    kept(2 * y - one_a + one_b - one_c),
+    kept(2 * z - one_a - one_b + one_c)
+  )
+  let first = way_past(u > v and u > w, v >= u and v > w, w >= v and w >= u)
+  let second = way_past(u > v or u > w, v >= u or v > w, w >= v or w >= u)
+  let past = way_past(a, b, c)
+  let words = corners3(on, wrap(2 * cell + past), first, second)
+  let sum = height3(words.x, from)
+      + height3(words.y, from - (T(first.x), T(first.y), T(first.z)))
+      + height3(words.z, from - (T(second.x), T(second.y), T(second.z)))
+      + height3(words.w, from - (1, 1, 1))
+  return scaled(sum, space)
+}
+
+/// Returns simplex noise in `-1..=1` at `cell + at`. The rounding of a `float32` may go beyond that.
+export fn value3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
+  let (x, y, z) = (Lattices.whole(at.x), Lattices.whole(at.y), Lattices.whole(at.z))
+  return height_in3(
+    on,
+    (wrap(cell.x + x), wrap(cell.y + y), wrap(cell.z + z)),
+    (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
+  )
+}
+
+property(seed: u32, cell: i32x3, at: fixed64x3) {
+  let on = Lattices.Lattice(seed = seed)
+  abs(value3(on = on, cell = cell, at = at)) <= 1
+  value3(on = on, cell = cell, at = (0fixed64, 0, 0)) == 0
+      and value3(on = on, cell = cell, at = (0.5fixed64, 0.5, 0.5)) == 0
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  value3(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// [value_and_gradient3] with a place in the cell.
+positional fn slopes_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
+  let (x, y, z) = (Noise.in_unit(at.x), Noise.in_unit(at.y), Noise.in_unit(at.z))
+  let (a, b, c) = (y + z >= 1, x + z >= 1, x + y >= 1)
+  let (one_a, one_b, one_c) = (T(if a then 1 else 0), T(if b then 1 else 0), T(if c then 1 else 0))
+  let u: T = y + z - one_a
+  let v: T = x + z - one_b
+  let w: T = x + y - one_c
+  let from = (
+    kept(2 * x + one_a - one_b - one_c),
+    kept(2 * y - one_a + one_b - one_c),
+    kept(2 * z - one_a - one_b + one_c)
+  )
+  let first = way_past(u > v and u > w, v >= u and v > w, w >= v and w >= u)
+  let second = way_past(u > v or u > w, v >= u or v > w, w >= v or w >= u)
+  let past = way_past(a, b, c)
+  let words = corners3(on, wrap(2 * cell + past), first, second)
+  let sum = near3(words.x, from)
+      + near3(words.y, from - (T(first.x), T(first.y), T(first.z)))
+      + near3(words.z, from - (T(second.x), T(second.y), T(second.z)))
+      + near3(words.w, from - (1, 1, 1))
+  return scaled(sum, space)
+}
+
+/// Returns ([value3], d/dx, d/dy, d/dz) at `cell + at`.
+export fn value_and_gradient3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
+  let (x, y, z) = (Lattices.whole(at.x), Lattices.whole(at.y), Lattices.whole(at.z))
+  return slopes_in3(
+    on,
+    (wrap(cell.x + x), wrap(cell.y + y), wrap(cell.z + z)),
+    (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
+  )
+}
+
+property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  let s = value_and_gradient3(on = on, cell = cell, at = at)
+  s.x == value3(on = on, cell = cell, at = at)
+  let x = value3(on = on, cell = cell, at = at + (step, 0, 0)) - value3(on = on, cell = cell, at = at - (step, 0, 0))
+  let y = value3(on = on, cell = cell, at = at + (0, step, 0)) - value3(on = on, cell = cell, at = at - (0, step, 0))
+  let z = value3(on = on, cell = cell, at = at + (0, 0, step)) - value3(on = on, cell = cell, at = at - (0, 0, step))
+  abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1 and abs(z - s.w * step * 2) < step * 0.1
+}
+
+// A shader sees what a tick sees, and the same 0 at the corners.
+property(seed: u32, cell: i32x3, x: u16, y: u16, z: u16) {
+  let on = Lattices.Lattice(seed = seed)
+  let at = (fixed64(x) / 65536, fixed64(y) / 65536, fixed64(z) / 65536)
+  let near = (float32(x) / 65536, float32(y) / 65536, float32(z) / 65536)
+  let flat = (cell.x, cell.y)
+  let least = float32(Noise.apart)
+  abs(float32(height_in(on, flat, (at.x, at.y))) - height_in(on, flat, (near.x, near.y))) < least
+  abs(float32(height_in3(on, cell, at)) - height_in3(on, cell, near)) < least
+  let a = slopes_in3(on, cell, at)
+  let b = slopes_in3(on, cell, near)
+  abs(float32(a.y) - b.y) < least and abs(float32(a.z) - b.z) < least and abs(float32(a.w) - b.w) < least
+  height_in(on, (cell.x, cell.y & -2), (0float32, 0)) == 0 and height_in3(on, cell, (0float32, 0, 0)) == 0
+}
+
+// With a mask the picture comes again after so many cells, on each side by itself.
+property(seed: u32, k: u32 in 0..=8, cell: i32x3, at: fixed64x3 in 0..=300) {
+  let turn = 1i32 << k
+  let on = Lattices.Lattice(seed = seed, x = turn - 1, y = 2 * turn - 1, z = 4 * turn - 1)
+  let there = (wrap(cell.x + turn), wrap(cell.y - 2 * turn), wrap(cell.z + 4 * turn))
+  value3(on = on, cell = cell, at = at) == value3(on = on, cell = there, at = at)
+}
+
+// Over a plane that lies askew in space it is as often above 0 as below, uses most of its range, and rises along no axis
+// more than along another.
+property(seed: u32) {
+  let on = Lattices.Lattice(seed = seed)
+  var total: fixed64 = 0
+  var most: fixed64 = 0
+  var squares: fixed64x3 = (0, 0, 0)
+  for i in 0..4096 {
+    let p = (fixed64(i % 64) * 0.7, fixed64(i / 64) * 0.7, fixed64(i) * 0.13)
+    let s = value_and_gradient3(on = on, cell = (0, 0, 0), at = p)
+    total += s.x
+    most = max(most, abs(s.x))
+    squares += (s.y * s.y, s.z * s.z, s.w * s.w)
+  }
+  abs(total) < 4096 * 0.04
+  most > 0.5
+  let all = squares.x + squares.y + squares.z
+  all(squares > (all * 0.27, all * 0.27, all * 0.27)) and all(squares < (all * 0.4, all * 0.4, all * 0.4))
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  value_and_gradient3(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// ---- Four dimensions
+
+// How far the grid is askew, and how far back: (sqrt(5) - 1) / 4 and (5 - sqrt(5)) / 20. There is no grid of halves for
+// four dimensions, so this one is regular.
+const askew: unit64 = 0.30901699437494742410
+const back: unit64 = 0.13819660112501051518
+
+// The cell of a place, and how far the place lies from the first corner of that.
+positional fn cell4(at: fixed64x4) -> i32x4 {
+  let (x, y, z, w) = at
+  let by: fixed64 = (x + y + z + w) * askew
+  return (Lattices.whole(x + by), Lattices.whole(y + by), Lattices.whole(z + by), Lattices.whole(w + by))
+}
+positional fn cell4(at: float32x4) -> i32x4 {
+  let by = (at.x + at.y + at.z + at.w) * float32(askew)
+  return (Lattices.whole(at.x + by), Lattices.whole(at.y + by), Lattices.whole(at.z + by), Lattices.whole(at.w + by))
+}
+positional fn from4(at: fixed64x4, cell: i32x4) -> fixed64x4 in -1..=1 {
+  let (x, y, z, w) = (i64(cell.x), i64(cell.y), i64(cell.z), i64(cell.w))
+  let by: fixed64 = (x + y + z + w) * back
+  return clamp((at.x - x + by, at.y - y + by, at.z - z + by, at.w - w + by))
+}
+positional fn from4(at: float32x4, cell: i32x4) -> float32x4 {
+  let (x, y, z, w) = (float32(cell.x), float32(cell.y), float32(cell.z), float32(cell.w))
+  let by = (x + y + z + w) * float32(back)
+  return (at.x - x + by, at.y - y + by, at.z - z + by, at.w - w + by)
+}
+
+positional fn height4(word: u32, from: fixed64x4 in -1..=1, over: i32x4 in 0..=1, k: i32 in 0..=4) -> unit64 {
+  let way = Lattices.way4(word)
+  let by: unit64 = k * back
+  let x: unit64 = unit64(from.x) - over.x + by
+  let y: unit64 = unit64(from.y) - over.y + by
+  let z: unit64 = unit64(from.z) - over.z + by
+  let u: unit64 = unit64(from.w) - over.w + by
+  let w: unit64 = max(space_reach - (x * x + y * y + z * z + u * u), 0)
+  let d: unit64 = unit64(way.x) * x + unit64(way.y) * y + unit64(way.z) * z + unit64(way.w) * u
+  let w2: unit64 = w * w
+  let w4: unit64 = w2 * w2
+  return w4 * d
+}
+positional fn height4(word: u32, from: float32x4, over: i32x4, k: i32) -> float32 {
+  let way = Lattices.float_way4(word)
+  let by = float32(k) * float32(back)
+  let at = from - (float32(over.x), float32(over.y), float32(over.z), float32(over.w)) + (by, by, by, by)
+  let w = max(space_reach - (at.x * at.x + at.y * at.y + at.z * at.z + at.w * at.w), 0)
+  let w2 = w * w
+  return w2 * w2 * (way.x * at.x + way.y * at.y + way.z * at.z + way.w * at.w)
+}
+
+// The steps from the first corner of a cell to the one after [k] more: along the axes in which the place has gone the
+// furthest, one after the other.
+positional fn path(rank: i32x4 in 0..=3, k: i32 in 0..=4) -> i32x4 in 0..=1 {
+  let least = 4 - k
+  return (
+    if rank.x >= least then 1 else 0,
+    if rank.y >= least then 1 else 0,
+    if rank.z >= least then 1 else 0,
+    if rank.w >= least then 1 else 0
+  )
+}
+
+positional fn held4(x: fixed64x4) -> fixed64x4 in -1..=1 { return clamp(x) }
+positional fn held4(x: float32x4) -> float32x4 { return x }
+
+positional fn height_in4(seed: u32, cell: i32x4, away: Tx4) -> T where T in fixed64, float32 {
+  let from = held4(away)
+  let (x, y, z, w) = from
+  let xy = if x > y then 1 else 0
+  let xz = if x > z then 1 else 0
+  let xw = if x > w then 1 else 0
+  let yz = if y > z then 1 else 0
+  let yw = if y > w then 1 else 0
+  let zw = if z > w then 1 else 0
+  let rank = (xy + xz + xw, 1 - xy + yz + yw, 2 - xz - yz + zw, 3 - xw - yw - zw)
+  let one = path(rank, 1)
+  let two = path(rank, 2)
+  let three = path(rank, 3)
+  let near = Lattices.hash4(
+    seed = seed,
+    x = (cell.x, wrap(cell.x + one.x), wrap(cell.x + two.x), wrap(cell.x + three.x)),
+    y = (cell.y, wrap(cell.y + one.y), wrap(cell.y + two.y), wrap(cell.y + three.y)),
+    z = (cell.z, wrap(cell.z + one.z), wrap(cell.z + two.z), wrap(cell.z + three.z)),
+    w = (cell.w, wrap(cell.w + one.w), wrap(cell.w + two.w), wrap(cell.w + three.w)),
+  )
+  let last = Lattices.hash4(
+    seed = seed,
+    x = wrap(cell.x + 1),
+    y = wrap(cell.y + 1),
+    z = wrap(cell.z + 1),
+    w = wrap(cell.w + 1),
+  )
+  let sum = height4(near.x, from, (0, 0, 0, 0), 0)
+      + height4(near.y, from, one, 1)
+      + height4(near.z, from, two, 2)
+      + height4(near.w, from, three, 3)
+      + height4(last, from, (1, 1, 1, 1), 4)
+  return scaled(sum, change)
+}
+
+/// Returns simplex noise in `-1..=1` at [at] in four dimensions. With the time for the fourth the noise of space
+/// changes without moving, and a walk around a circle in two of them comes back to where it began. Up to 2^30 from the
+/// middle the picture has no seams.
+export fn value4(seed: u32, at: Tx4) -> T where T in fixed64, float32 {
+  let cell = cell4(at)
+  return height_in4(seed, cell, from4(at, cell))
+}
+
+property(seed: u32, at: fixed64x4 in -10000..=10000) {
+  let here = value4(seed = seed, at = at)
+  abs(here) <= 1
+  // It goes from place to place without a jump. No slope is above 6.
+  let small: fixed64 = 1.0 / 256
+  abs(value4(seed = seed, at = at + (small, 0, 0, 0)) - here) < small * 6
+  abs(value4(seed = seed, at = at + (0, small, 0, 0)) - here) < small * 6
+  abs(value4(seed = seed, at = at + (0, 0, small, 0)) - here) < small * 6
+  abs(value4(seed = seed, at = at + (0, 0, 0, small)) - here) < small * 6
+  let cell = cell4(at)
+  let from = from4(at, cell)
+  let near = (float32(from.x), float32(from.y), float32(from.z), float32(from.w))
+  abs(float32(here) - height_in4(seed, cell, near)) < float32(Noise.apart)
+}
+
+property(seed: u32) {
+  var total: fixed64 = 0
+  var most: fixed64 = 0
+  for i in 0..4096 {
+    let p = (fixed64(i % 16) * 0.7, fixed64((i / 16) % 16) * 0.7, fixed64(i / 256) * 0.7, fixed64(i) * 0.03)
+    let h = value4(seed = seed, at = p)
+    total += h
+    most = max(most, abs(h))
+  }
+  abs(total) < 4096 * 0.04
+  most > 0.4
+}
+
+workload(seed: u32, at: fixed64x4 in -1000..=1000) { value4(seed = seed, at = at) }

@@ -1,0 +1,272 @@
+/// Perlin noise: the corners of a grid have directions in which it rises, and are 0 themselves, so hills and valleys
+/// are all of about one cell and none stands on a corner. [Noise] says which kind of noise to take and what they share.
+module Perlin
+import Lattices
+import Noise
+
+// From "An Image Synthesizer" (Perlin, SIGGRAPH 1985), with the fade of "Improving Noise" (2002).
+
+// The distance over which the properties estimate a slope, a choice.
+const step: fixed64 = 1.0 / 64
+
+// What brings it to -1..=1. A corner gives at most its distance, and at the middle of a cell, which is the worst place,
+// all of them are half a diagonal away: the root of 1/2 in a plane and of 3/4 in space. Both are
+// steps of a `fixed64`, since a formula with a decimal divides by a power of ten.
+const plane: fixed64 = 1.4142
+const space: fixed64 = 1.1547
+
+// How far the place [x], [y] from a corner lies along the direction of the corner, whose word is [word].
+positional fn along2(word: u32, x: fixed64 in -1..=1, y: fixed64 in -1..=1) -> fixed64 in -2..=2 {
+  let way: fixed64x2 = Lattices.way2(word)
+  return x * way.x + y * way.y
+}
+positional fn along2(word: u32, x: float32, y: float32) -> float32 {
+  let way: float32x2 = Lattices.float_way2(word)
+  return x * way.x + y * way.y
+}
+positional fn along3(word: u32, x: fixed64 in -1..=1, y: fixed64 in -1..=1, z: fixed64 in -1..=1) -> fixed64 in -3..=3 {
+  let way: fixed64x3 = Lattices.way3(word)
+  return x * way.x + y * way.y + z * way.z
+}
+positional fn along3(word: u32, x: float32, y: float32, z: float32) -> float32 {
+  let way: float32x3 = Lattices.float_way3(word)
+  return x * way.x + y * way.y + z * way.z
+}
+
+// From [a] to [b] by [t], for heights and for directions.
+positional fn between(a: fixed64 in -3..=3, b: fixed64 in -3..=3, t: fixed64 in 0..=1) -> fixed64 in -3..=3 {
+  return a + (b - a) * t
+}
+positional fn between(a: float32, b: float32, t: float32) -> float32 { return a + (b - a) * t }
+positional fn turned(
+  a: fixed64xN in -1..=1,
+  b: fixed64xN in -1..=1,
+  t: fixed64 in 0..=1,
+) -> fixed64xN in -1..=1 where N in 2..=3 {
+  return clamp(a + (b - a) * t)
+}
+positional fn turned(a: float32xN, b: float32xN, t: float32) -> float32xN where N in 2..=3 { return a + (b - a) * t }
+
+// The directions of the four corners [w] as the place has them.
+positional fn ways2(w: u32x4, u: fixed64 in 0..=1, v: fixed64 in 0..=1) -> fixed64x2 in -1..=1 {
+  let south = turned(Lattices.way2(w.x), Lattices.way2(w.y), u)
+  return turned(south, turned(Lattices.way2(w.z), Lattices.way2(w.w), u), v)
+}
+positional fn ways2(w: u32x4, u: float32, v: float32) -> float32x2 {
+  let south = turned(Lattices.float_way2(w.x), Lattices.float_way2(w.y), u)
+  return turned(south, turned(Lattices.float_way2(w.z), Lattices.float_way2(w.w), u), v)
+}
+positional fn ways3(w: u32x4, u: fixed64 in 0..=1, v: fixed64 in 0..=1) -> fixed64x3 in -1..=1 {
+  let south = turned(Lattices.way3(w.x), Lattices.way3(w.y), u)
+  return turned(south, turned(Lattices.way3(w.z), Lattices.way3(w.w), u), v)
+}
+positional fn ways3(w: u32x4, u: float32, v: float32) -> float32x3 {
+  let south = turned(Lattices.float_way3(w.x), Lattices.float_way3(w.y), u)
+  return turned(south, turned(Lattices.float_way3(w.z), Lattices.float_way3(w.w), u), v)
+}
+
+// How high the four corners [w] say that the place is.
+positional fn heights2(w: u32x4, x: fixed64 in 0..=1, y: fixed64 in 0..=1) -> fixed64x4 in -2..=2 {
+  return (along2(w.x, x, y), along2(w.y, x - 1, y), along2(w.z, x, y - 1), along2(w.w, x - 1, y - 1))
+}
+positional fn heights2(w: u32x4, x: float32, y: float32) -> float32x4 {
+  return (along2(w.x, x, y), along2(w.y, x - 1, y), along2(w.z, x, y - 1), along2(w.w, x - 1, y - 1))
+}
+positional fn heights3(
+  w: u32x4,
+  x: fixed64 in 0..=1,
+  y: fixed64 in 0..=1,
+  z: fixed64 in -1..=1,
+) -> fixed64x4 in -3..=3 {
+  return (along3(w.x, x, y, z), along3(w.y, x - 1, y, z), along3(w.z, x, y - 1, z), along3(w.w, x - 1, y - 1, z))
+}
+positional fn heights3(w: u32x4, x: float32, y: float32, z: float32) -> float32x4 {
+  return (along3(w.x, x, y, z), along3(w.y, x - 1, y, z), along3(w.z, x, y - 1, z), along3(w.w, x - 1, y - 1, z))
+}
+
+// [value] with a place in the cell, `0..1`.
+positional fn height_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+  let (x, y) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
+  let h = heights2(Lattices.corners(on = on, x = cell.x, y = cell.y), x, y)
+  let u = Noise.fade(x)
+  return between(between(h.x, h.y, u), between(h.z, h.w, u), Noise.fade(y)) * T(plane)
+}
+
+/// Returns Perlin noise in `-1..=1` at `cell + at`. The rounding of a `float32` may go beyond that.
+export fn value(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
+  return height_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2) {
+  let on = Lattices.Lattice(seed = seed)
+  abs(value(on = on, cell = cell, at = at)) <= 1
+  value(on = on, cell = cell, at = (0fixed64, 0)) == 0
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  value(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// [value_and_gradient] with a place in the cell. The directions blend as the heights do, and where the blend itself
+// changes, the slope is the difference between both sides.
+positional fn slopes_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
+  let (x, y) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
+  let w = Lattices.corners(on = on, x = cell.x, y = cell.y)
+  let h = heights2(w, x, y)
+  let u = Noise.fade(x)
+  let v = Noise.fade(y)
+  let low = between(h.x, h.y, u)
+  let high = between(h.z, h.w, u)
+  let way = ways2(w, u, v)
+  let east = between(h.y, h.w, v) - between(h.x, h.z, v)
+  return (
+    between(low, high, v) * T(plane),
+    (way.x + Noise.rise(x) * east) * T(plane),
+    (way.y + Noise.rise(y) * (high - low)) * T(plane)
+  )
+}
+
+/// Returns ([value], d/dx, d/dy) at `cell + at`.
+export fn value_and_gradient(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
+  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
+  return slopes_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  let s = value_and_gradient(on = on, cell = cell, at = at)
+  s.x == value(on = on, cell = cell, at = at)
+  let x = value(on = on, cell = cell, at = at + (step, 0)) - value(on = on, cell = cell, at = at - (step, 0))
+  let y = value(on = on, cell = cell, at = at + (0, step)) - value(on = on, cell = cell, at = at - (0, step))
+  abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  value_and_gradient(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// [value3] with a place in the cell.
+positional fn height_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
+  let (x, y, z) = (Noise.in_unit(at.x), Noise.in_unit(at.y), Noise.in_unit(at.z))
+  let a = heights3(Lattices.corners3(on = on, x = cell.x, y = cell.y, z = cell.z), x, y, z)
+  let b = heights3(Lattices.corners3(on = on, x = cell.x, y = cell.y, z = wrap(cell.z + 1)), x, y, z - 1)
+  let (u, v) = (Noise.fade(x), Noise.fade(y))
+  let low = between(between(a.x, a.y, u), between(a.z, a.w, u), v)
+  let high = between(between(b.x, b.y, u), between(b.z, b.w, u), v)
+  return between(low, high, Noise.fade(z)) * T(space)
+}
+
+/// Returns Perlin noise in `-1..=1` at `cell + at`. The rounding of a `float32` may go beyond that.
+export fn value3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
+  let (x, y, z) = (Lattices.whole(at.x), Lattices.whole(at.y), Lattices.whole(at.z))
+  return height_in3(
+    on,
+    (wrap(cell.x + x), wrap(cell.y + y), wrap(cell.z + z)),
+    (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
+  )
+}
+
+property(seed: u32, cell: i32x3, at: fixed64x3) {
+  let on = Lattices.Lattice(seed = seed)
+  abs(value3(on = on, cell = cell, at = at)) <= 1
+  value3(on = on, cell = cell, at = (0fixed64, 0, 0)) == 0
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  value3(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+// [value_and_gradient3] with a place in the cell.
+positional fn slopes_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
+  let (x, y, z) = (Noise.in_unit(at.x), Noise.in_unit(at.y), Noise.in_unit(at.z))
+  let one = Lattices.corners3(on = on, x = cell.x, y = cell.y, z = cell.z)
+  let two = Lattices.corners3(on = on, x = cell.x, y = cell.y, z = wrap(cell.z + 1))
+  let a = heights3(one, x, y, z)
+  let b = heights3(two, x, y, z - 1)
+  let (u, v, w) = (Noise.fade(x), Noise.fade(y), Noise.fade(z))
+  let low_south = between(a.x, a.y, u)
+  let low_north = between(a.z, a.w, u)
+  let high_south = between(b.x, b.y, u)
+  let high_north = between(b.z, b.w, u)
+  let low = between(low_south, low_north, v)
+  let high = between(high_south, high_north, v)
+  let way = turned(ways3(one, u, v), ways3(two, u, v), w)
+  let west = between(between(a.x, a.z, v), between(b.x, b.z, v), w)
+  let east = between(between(a.y, a.w, v), between(b.y, b.w, v), w)
+  let south = between(low_south, high_south, w)
+  let north = between(low_north, high_north, w)
+  return (
+    between(low, high, w) * T(space),
+    (way.x + Noise.rise(x) * (east - west)) * T(space),
+    (way.y + Noise.rise(y) * (north - south)) * T(space),
+    (way.z + Noise.rise(z) * (high - low)) * T(space)
+  )
+}
+
+/// Returns ([value3], d/dx, d/dy, d/dz) at `cell + at`.
+export fn value_and_gradient3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
+  let (x, y, z) = (Lattices.whole(at.x), Lattices.whole(at.y), Lattices.whole(at.z))
+  return slopes_in3(
+    on,
+    (wrap(cell.x + x), wrap(cell.y + y), wrap(cell.z + z)),
+    (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
+  )
+}
+
+property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  let s = value_and_gradient3(on = on, cell = cell, at = at)
+  s.x == value3(on = on, cell = cell, at = at)
+  let x = value3(on = on, cell = cell, at = at + (step, 0, 0)) - value3(on = on, cell = cell, at = at - (step, 0, 0))
+  let y = value3(on = on, cell = cell, at = at + (0, step, 0)) - value3(on = on, cell = cell, at = at - (0, step, 0))
+  let z = value3(on = on, cell = cell, at = at + (0, 0, step)) - value3(on = on, cell = cell, at = at - (0, 0, step))
+  abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1 and abs(z - s.w * step * 2) < step * 0.1
+}
+
+// A shader sees what a tick sees, and the same 0 at the corners.
+property(seed: u32, cell: i32x3, x: u16, y: u16, z: u16) {
+  let on = Lattices.Lattice(seed = seed)
+  let at = (fixed64(x) / 65536, fixed64(y) / 65536, fixed64(z) / 65536)
+  let near = (float32(x) / 65536, float32(y) / 65536, float32(z) / 65536)
+  let flat = (cell.x, cell.y)
+  let least = float32(Noise.apart)
+  abs(float32(height_in(on, flat, (at.x, at.y))) - height_in(on, flat, (near.x, near.y))) < least
+  abs(float32(height_in3(on, cell, at)) - height_in3(on, cell, near)) < least
+  let a = slopes_in3(on, cell, at)
+  let b = slopes_in3(on, cell, near)
+  abs(float32(a.y) - b.y) < least and abs(float32(a.z) - b.z) < least and abs(float32(a.w) - b.w) < least
+  height_in(on, flat, (0float32, 0)) == 0 and height_in3(on, cell, (0float32, 0, 0)) == 0
+}
+
+// With a mask the picture comes again after so many cells, on each side by itself.
+property(seed: u32, k: u32 in 0..=8, cell: i32x3, at: fixed64x3 in 0..=300) {
+  let turn = 1i32 << k
+  let on = Lattices.Lattice(seed = seed, x = turn - 1, y = 2 * turn - 1, z = 4 * turn - 1)
+  let there = (wrap(cell.x + turn), wrap(cell.y - 2 * turn), wrap(cell.z + 4 * turn))
+  value3(on = on, cell = cell, at = at) == value3(on = on, cell = there, at = at)
+}
+
+// Over a plane that lies askew in space it is as often above 0 as below, uses most of its range, and rises along no axis
+// more than along another.
+property(seed: u32) {
+  let on = Lattices.Lattice(seed = seed)
+  var total: fixed64 = 0
+  var most: fixed64 = 0
+  var squares: fixed64x3 = (0, 0, 0)
+  for i in 0..4096 {
+    let p = (fixed64(i % 64) * 0.7, fixed64(i / 64) * 0.7, fixed64(i) * 0.13)
+    let s = value_and_gradient3(on = on, cell = (0, 0, 0), at = p)
+    total += s.x
+    most = max(most, abs(s.x))
+    squares += (s.y * s.y, s.z * s.z, s.w * s.w)
+  }
+  abs(total) < 4096 * 0.04
+  most > 0.5
+  let all = squares.x + squares.y + squares.z
+  all(squares > (all * 0.27, all * 0.27, all * 0.27)) and all(squares < (all * 0.4, all * 0.4, all * 0.4))
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  value_and_gradient3(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}

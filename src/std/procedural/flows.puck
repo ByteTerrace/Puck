@@ -1,0 +1,118 @@
+/// Currents and bent pictures, made of any noise. [Noise] says which there are.
+///
+/// [curl] and [curl3] give the speed of a stream in which nothing piles up and nothing thins out: for smoke, dust,
+/// leaves and swarms. [bent] and [bent3] move the place at which another noise is asked, so that its hills are drawn
+/// out and folded.
+module Flows
+import Lattices
+import Perlin
+import Simplex
+import Vectors
+
+// The distance over which the properties estimate a slope, a choice.
+const step: fixed64 = 1.0 / 64
+
+// The streams of the tests.
+fn stream(seed: u32, at: fixed64x2) -> fixed64x2 {
+  return curl(on = Lattices.Lattice(seed = seed), cell = (0, 0), at = at, of = Simplex.value_and_gradient)
+}
+fn stream3(seed: u32, at: fixed64x3) -> fixed64x3 {
+  return curl3(on = Lattices.Lattice(seed = seed), cell = (0, 0, 0), at = at, of = Simplex.value_and_gradient3)
+}
+
+/// Returns the speed at `cell + at` of a stream in a plane, along the lines of equal height of the noise [of], which
+/// gives (value, d/dx, d/dy), such as `Simplex.value_and_gradient`. Higher ground lies on its left (Bridson, Hourihan
+/// and Nordenstam, "Curl-Noise for Procedural Fluid Flow", SIGGRAPH 2007).
+export fn curl(
+  on: Lattices.Lattice,
+  cell: i32x2,
+  at: Tx2,
+  of: fn(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3,
+) -> Tx2 where T in fixed64, float32 {
+  let slope = of(on = on, cell = cell, at = at)
+  return (slope.z, -slope.y)
+}
+
+// As much flows into a small square as out of it.
+property(seed: u32, at: fixed64x2 in -1000..=1000) {
+  let along: fixed64 = stream(seed = seed, at = at + (step, 0)).x - stream(seed = seed, at = at - (step, 0)).x
+  let up: fixed64 = stream(seed = seed, at = at + (0, step)).y - stream(seed = seed, at = at - (0, step)).y
+  abs(along + up) < step * 0.2
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  curl(on = Lattices.Lattice(seed = seed), cell = cell, at = at, of = Simplex.value_and_gradient)
+}
+
+/// Returns the speed at `cell + at` of a stream in space, along the lines on which two noises both stay as high as they
+/// are. Each comes from [of], which gives (value, d/dx, d/dy, d/dz), such as `Simplex.value_and_gradient3` (DeWolf,
+/// "Divergence-Free Noise", 2005). That takes two noises, where the curl of a noise for each axis takes three.
+export fn curl3(
+  on: Lattices.Lattice,
+  cell: i32x3,
+  at: Tx3,
+  of: fn(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4,
+) -> Tx3 where T in fixed64, float32 {
+  let one = of(on = on, cell = cell, at = at)
+  let two = of(on = Lattices.beside(of = on, k = 1), cell = cell, at = at)
+  return Vectors.cross3(a = (one.y, one.z, one.w), b = (two.y, two.z, two.w))
+}
+
+property(seed: u32, at: fixed64x3 in -1000..=1000) {
+  let x: fixed64 = stream3(seed = seed, at = at + (step, 0, 0)).x - stream3(seed = seed, at = at - (step, 0, 0)).x
+  let y: fixed64 = stream3(seed = seed, at = at + (0, step, 0)).y - stream3(seed = seed, at = at - (0, step, 0)).y
+  let z: fixed64 = stream3(seed = seed, at = at + (0, 0, step)).z - stream3(seed = seed, at = at - (0, 0, step)).z
+  abs(x + y + z) < step * 2
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  curl3(on = Lattices.Lattice(seed = seed), cell = cell, at = at, of = Simplex.value_and_gradient3)
+}
+
+/// Returns `at` moved by up to [by] along each axis, as two noises of [of] beside [on] say, such as `Perlin.value`. Ask
+/// another noise there, or this again (Quilez, "Domain warping", 2002).
+export fn bent(
+  on: Lattices.Lattice,
+  cell: i32x2,
+  at: Tx2,
+  by: T,
+  of: fn(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T,
+) -> Tx2 where T in fixed64, float32 {
+  let x = of(on = Lattices.beside(of = on, k = 1), cell = cell, at = at)
+  let y = of(on = Lattices.beside(of = on, k = 2), cell = cell, at = at)
+  return (at.x + x * by, at.y + y * by)
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000, by: fixed64 in 0..=8) {
+  let on = Lattices.Lattice(seed = seed)
+  let there = bent(on = on, cell = cell, at = at, by = by, of = Perlin.value)
+  all(abs(there - at) <= (by, by))
+  bent(on = on, cell = cell, at = at, by = 0, of = Perlin.value) == at
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  bent(on = Lattices.Lattice(seed = seed), cell = cell, at = at, by = 1, of = Perlin.value)
+}
+
+/// [bent] in space, with three noises such as `Perlin.value3`.
+export fn bent3(
+  on: Lattices.Lattice,
+  cell: i32x3,
+  at: Tx3,
+  by: T,
+  of: fn(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T,
+) -> Tx3 where T in fixed64, float32 {
+  let x = of(on = Lattices.beside(of = on, k = 1), cell = cell, at = at)
+  let y = of(on = Lattices.beside(of = on, k = 2), cell = cell, at = at)
+  let z = of(on = Lattices.beside(of = on, k = 3), cell = cell, at = at)
+  return (at.x + x * by, at.y + y * by, at.z + z * by)
+}
+
+property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000, by: fixed64 in 0..=8) {
+  let on = Lattices.Lattice(seed = seed)
+  all(abs(bent3(on = on, cell = cell, at = at, by = by, of = Perlin.value3) - at) <= (by, by, by))
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  bent3(on = Lattices.Lattice(seed = seed), cell = cell, at = at, by = 1, of = Perlin.value3)
+}
