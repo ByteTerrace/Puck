@@ -10,6 +10,7 @@ It starts `puckc` through the [stub](../stub/README.md).
 |---|---|
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
+| `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
 | `widecmp` | Compare wide numbers with each other and with constants |
@@ -39,6 +40,18 @@ change places while it works, so try the small program on the compiler that you 
 A change to a kind gives other programs for the same seed. Keep a program that found
 a fault as a file in [cases](../../cases), not as a seed and a number.
 
+## Code that runs
+
+The example calls a function with literals, and the compiler can work out the answer
+from these and leave no code to try. So three in four programs call it through a
+function that calls itself, which stays a call. Before that, a wrong instruction in a
+small function never ran.
+
+`right alone, but not among the others` is no wrong answer: the compiler stopped on that
+file. Look first whether the system ended it for want of memory. Each run has four
+workers, and at the first use of a compiler in a folder each one settles the lines of
+the library with `=>`.
+
 ## Build it
 
     bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/compiler/crews.puck src/compiler/kept_digests.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
@@ -61,7 +74,10 @@ for structs reach:
 | Planted | Found |
 |---|---|
 | A part of a block is taken for another one, or the block is kept or shared too long | Yes |
-| `is_there` does not ask whether the other side of a branch still reads the block | Not yet: the compiler that it builds is wrong, so the draw has to be wider |
+| `is_there` does not ask whether the other side of a branch still reads the block | Seldom, by `blocks`: 2 of 1,500 programs |
+| The end of a turn writes a block while an address that a branch chose may still lead to it | By `turns`: 188 of 3,000 |
+| It writes a block while a struct moved by one member is still read from it | By `turns`: 5 of 3,000 |
+| It looks for the first write on one side of a branch only | By `turns`: 10 of 3,000 |
 | `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
 
 Two others are no trial, since the whole compiler comes out in the same bytes with

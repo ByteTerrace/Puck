@@ -319,14 +319,13 @@ export positional fn counted(
 ) -> Checking.Found {
   let is_word = want.kind.is_integer() and not want.kind.is_signed()
   let a = Numbers.settled(&c, from, if is_word then want.kind else .u32, node)
-  if not a.kind.is_integer() { return never(&c, .bit_counts_of_other_types, node) }
+  if not c.goes_on() { return a }
+  if not a.kind.is_integer() {
+    TellTypes.no_bits(&c, node, a)
+    return Checking.Found()
+  }
   if not a.kind.is_signed() { return Numbers.counted(&c, op, a) }
-  let plain = first(for kind in stack([
-    Kinds.Kind.u8, .u16, .u32, .u64, .u128, .u256
-  ]) where kind.bytes() == a.kind.bytes() {
-    kind
-  })
-      else .u256
+  let plain = TellTypes.without_sign(a.kind)
   return Numbers.counted(&c, op, Numbers.converted(&c, a, plain, .wrap, node))
 }
 
@@ -387,11 +386,41 @@ export positional fn of_words(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return b }
-  let first = if Numbers.is_bare(b) then Numbers.settled(&c, a, settles(of, word), node) else a
+  if a.gives == .nothing or b.gives == .nothing {
+    TellTypes.nothing(&c, node)
+    return Checking.Found()
+  }
+  if is_no_number(a) or is_no_number(b) {
+    TellTypes.no_number(&c, node, if is_no_number(a) then a else b)
+    return Checking.Found()
+  }
+  // A number without a type gets that of the other only where [of] takes it. Of any other type the reader would hear
+  // the limits, or that the number is what is wrong.
+  let first = Numbers.settled(&c, a, if takes(of, b.kind) then b.kind else settles(of, word), node)
+  if not c.goes_on() { return first }
+  if not takes(of, first.kind) or not (Numbers.is_bare(b) or b.kind == first.kind) {
+    if of.does == .product {
+      TellTypes.no_product(&c, node)
+    } else {
+      TellTypes.words(&c, node, first, b, of.does == .turn)
+    }
+    return Checking.Found()
+  }
   let both = pair(&c, first, b, false, node)
-  if of.does == .turn { return Wordwise.turned(&c, of.op, both.a, both.b, node) }
-  if of.does == .spread { return Wordwise.spread(&c, of.op, both.a, both.b, node) }
-  return Wordwise.product(&c, both.a, both.b, node)
+  if of.does == .turn { return Wordwise.turned(&c, of.op, both.a, both.b) }
+  if of.does == .spread { return Wordwise.spread(&c, of.op, both.a, both.b) }
+  return Wordwise.product(&c, both.a, both.b)
+}
+
+// Whether [found] is neither a number nor something that [TellTypes.words] has a name for.
+positional fn is_no_number(found: Checking.Found) -> bool {
+  return found.kind == .bool or found.kind == .ptr or (found.kind == .none and not Numbers.is_bare(found))
+}
+
+// Whether [of], which takes two words of one type, takes those of [kind].
+positional fn takes(of: Builtins.BuiltIn, kind: Kinds.Kind) -> bool {
+  if of.does == .product { return kind == .u64 or kind == .i64 or kind == .u128 or kind == .i128 }
+  return kind == .u32 or kind == .u64
 }
 
 // The kind of a word that nothing gives one.

@@ -1816,7 +1816,9 @@ positional fn taken(
     // Of a trial of edits only what is wrong with their source counts.
     let is_aside = s.mended != nowhere and (s.parts.get(at) else Part()).source != s.mended
     if not is_aside and Settled.is_needed(&c) {
-      let is_held = s.settle_lines(at, &c, &made.module, before) else {
+      // What [finish] has room for at most, which is all of the proofs or none.
+      let most = if made.arena.ranges <= 1 then sat(made.arena.most - made.arena.used) else 0
+      let is_held = s.settle_lines(at, &c, &made.module, before, most) else {
         close_made(place)
         return none
       }
@@ -1833,9 +1835,17 @@ positional fn taken(
 }
 
 // Finds out which lines with `=>` of the module at [at], whose code is [m], hold for all inputs, and tells the
-// others. What it calls through an interface stays unknown: another program can have another module behind that. Returns
-// whether all of them hold, or `none` if the system gives no memory.
-positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.Module, before: [u32]) -> bool? {
+// others. What it calls through an interface stays unknown: another program can have another module behind that. Of
+// their proofs no more than [most] bytes are of use. Returns whether all of them hold, or `none` if the system gives no
+// memory.
+positional fn settle_lines(
+  s: &Session,
+  at: u32,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  before: [u32],
+  most: u64,
+) -> bool? {
   let roots = stack(Lists.List([u8]))
   for f in m.functions.used() {
     let name = Pir.text(of = &m, symbol = f.name)
@@ -1848,6 +1858,7 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
   let failures = stack(Lists.List(Tried.Failure))
   let proofs = stack(KeptProofs.Proofs)
   proofs.begin(&s.merge.to, before, s.own, &s.trial)
+  proofs.most = most
   let facts = stack(Lists.List(u32))
   let nothing = stack(KeptResults.Results)
   let held = &s.results_at(s.held)[0] else &nothing

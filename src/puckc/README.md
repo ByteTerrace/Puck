@@ -142,15 +142,19 @@ with inputs that meet its condition.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
-cases are those of the block, drawn once and taken in a new order for every loop, since a processor learns jumps
-that come again. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and a
+cases are those of the block, drawn once and taken in a new order in every pass, since a processor learns jumps
+that come again. Their records are written and read once before each loop, no more than the first cache holds, unless
+one alone is large. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and a
 call finds them as the block left them.
 
 A sample is a loop of n calls and one of 2n. What the longer one takes more is what n calls take, so the reads of the
 counters and the first turns count for nothing. `empty` is the same sample of a function that does nothing, and for
 calls that wait of one that gives its first argument back: the call, the loads of the arguments and the way from an
-answer to the next arguments. It is printed and taken off, and the price of the model stands beside what is left.
-A function that only stores can hide behind the call in the first loop. A row is far from the model only if both
+answer to the next arguments. It is printed and taken off, and the price of the model stands beside what is left. The ratio of the two is only told on
+the processor that the model has, in cycles of its core.
+Where no sample is left, or the middle one lies under the least that a call takes, so that twice the calls did not take
+twice as long, the command says that the loop was not measured. A function that only stores can hide behind the call in
+the first loop. A row is far from the model only if both
 loops are.
 
 The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does
@@ -159,11 +163,13 @@ system says that the thread did not run all the time or was moved, or if the cor
 command says how many. No counter of a thread shows that the other thread of its core works, and the same code then
 takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample goes if
 that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth more than
-that of the rows before. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
+that of the rows before. The time-stamp counter shows no change of frequency, and a slower core looks there like one
+that shares. So with that counter a sample may have beside it a loop that took up to an eighth more, if it took the same
+before and after. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
 is from itself, and two functions meet the same cases in the same pass. Their difference is the middle one of these
 pairs, between the two numbers that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval
-holds 0, where the first function is as far from itself, or where the difference is under 0.9 cycles or a hundredth:
-the same code at another place differs by half a cycle.
+holds 0, where the first function is as far from itself in the two passes, where fewer than eight pairs are left, or
+where the difference is under 0.9 cycles or a hundredth: the same code at another place differs by half a cycle.
 
 On Linux it also says how many instructions a call ran, how many jumps, how many of these the processor guessed wrong,
 and on Zen how many lines of memory it waited for and how many loads a store before them held up. These are read with
@@ -239,7 +245,10 @@ With `PUCK_PROOFS=<folder>`, `check` settles all lines again and writes there wh
 proof: [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so
 that a checker that others wrote can judge both. The head of a file says how to read it, and the file names all
 that it takes as known. The `.txt` of a line says which file asks whether its sides can differ, or that no file
-shows that the line holds.
+shows that the line holds. The files of a line are written when it is settled, and what that took goes back before
+the next one, so the command takes no more memory than the longest proof of one line. Every program has the modules
+that the language calls by itself and what these import, such as `Bits` and `Integers`, so the files of their lines
+come with each program.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each

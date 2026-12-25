@@ -1,0 +1,51 @@
+/// A comparison with a constant that sits at an end of its type. `x < c` is `x <= c - 1` only where `c - 1` is a number
+/// of the type: nothing without a sign is less than 0, and `z <= -1` asked a `u128` whether it is at most the greatest
+/// number, which every one is. So `not (z < 0)` was false in machine code for every `z`.
+module Ends
+
+fn not_below(z: u128) -> u32 { return if not (z < 0) then 1 else 2 }
+fn not_above(z: u128) -> u32 { return if not (0 > z) then 1 else 2 }
+fn below_is(z: u128, wanted: bool) -> u32 { return if (z < 0) == wanted then 1 else 2 }
+fn not_past(z: u128) -> u32 { return if not (z > greatest(u128)) then 1 else 2 }
+fn signed_not_below(z: i128) -> u32 { return if not (z < least(i128)) then 1 else 2 }
+fn signed_not_past(z: i128) -> u32 { return if not (z > greatest(i128)) then 1 else 2 }
+
+// The same of a word and of a byte, whose ends lie far inside the numbers that the compiler counts in.
+fn word_not_below(z: u64) -> u32 { return if not (z < 0) then 1 else 2 }
+fn word_not_past(z: u64) -> u32 { return if not (z > greatest(u64)) then 1 else 2 }
+fn byte_not_below(z: u8) -> u32 { return if not (z < 0) then 1 else 2 }
+fn byte_not_past(z: u8) -> u32 { return if not (z > 255) then 1 else 2 }
+fn small_not_below(z: i8) -> u32 { return if not (z < -128) then 1 else 2 }
+fn small_not_past(z: i8) -> u32 { return if not (z > 127) then 1 else 2 }
+
+// A call through a function that calls itself, so that the answer is not worked out from the numbers of the example.
+fn far(z: u128, way: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(z = z, way = way, deep = deep - 1) }
+  return if way == 0 then not_below(z = z)
+      else if way == 1 then not_above(z = z)
+      else if way == 2 then below_is(z = z, wanted = false)
+      else not_past(z = z)
+}
+
+example {
+  far(z = 0, way = 0, deep = 1) == 1
+      and far(z = 0, way = 1, deep = 1) == 1
+      and far(z = 0, way = 2, deep = 1) == 1
+      and far(z = 0, way = 3, deep = 1) == 1
+}
+
+property(z: u128, s: i128, w: u64, b: u8, t: i8) {
+  not_below(z = z) == 1
+      and not_above(z = z) == 1
+      and below_is(z = z, wanted = false) == 1
+      and below_is(z = z, wanted = true) == 2
+      and not_past(z = z) == 1
+      and signed_not_below(z = s) == 1
+      and signed_not_past(z = s) == 1
+      and word_not_below(z = w) == 1
+      and word_not_past(z = w) == 1
+      and byte_not_below(z = b) == 1
+      and byte_not_past(z = b) == 1
+      and small_not_below(z = t) == 1
+      and small_not_past(z = t) == 1
+}

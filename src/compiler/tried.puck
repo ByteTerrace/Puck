@@ -760,6 +760,8 @@ export positional fn try_every(
   let frame: &[u8] = room.zeros(i.bytes)
   t.run.memory = &frame
   t.spent = 0
+  // How the last call in [t] ended says nothing of this block, and the facts can rule out its first input.
+  t.tired = false
   let now = stack(Drawn.Input)
   var is_there = begin_all(&i, &room, &now, &frame)
   for place in 0..min(all, most_settled) {

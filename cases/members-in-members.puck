@@ -1,0 +1,114 @@
+// A member of an open type that is given a struct is several parameters of a version, and each has a name of its own. The
+// parts of the member at place 1 were once called what the members at places 10 and 101 are, so the checker could not
+// read the version back for a constant of another module, and said that there was no memory.
+module Members
+
+/// A struct of two members.
+export struct Two { a: u32 b: u64 }
+
+/// Something open that stands early among more than ten members.
+export struct Wide {
+  key: u32
+  item: T
+  c: u64
+  d: u32
+  e: u8
+  f: u64
+  g: u32
+  h: u64
+  i: u32
+  j: u16
+  k: u64
+} where T in any
+
+/// Something open that is an open member itself.
+export struct Pair { left: T right: T } where T in any
+
+/// Twelve members, so the last ones have numbers of two digits.
+export struct Dozen { a: u8 b: u16 c: u32 d: u64 e: u8 f: u16 g: u32 h: u64 i: u8 j: u16 k: u32 l: u64 }
+
+/// What a row has become: its open member, and all others in one number.
+export struct Worn { item: T sum: u64 } where T in any
+
+// What [row] is after [times] rounds that change each member and put [next] in the place of the open one.
+fn worn(row: Wide(T), next: T, times: u32) -> Worn(T) where T in any {
+  var own = row
+  for n in 0..times {
+    own.key = wrap(own.key * 31 + n)
+    own.item = next
+    own.c = wrap(own.c + own.key)
+    own.d = wrap(own.d * 3 + 1)
+    own.e = wrap(own.e + 5)
+    own.f = own.f ^ (own.c >> 3)
+    own.g = wrap(own.g + own.d)
+    own.h = wrap(own.h * 7 + own.f)
+    own.i = own.i ^ own.g
+    own.j = wrap(own.j + 9)
+    own.k = wrap(own.k + own.h)
+  }
+  let some = wrap(own.key + own.c * 3 + own.d * 5 + own.e * 7 + own.f * 11 + own.g * 13)
+  return Worn(item = own.item, sum = wrap(some + own.h * 17 + own.i * 19 + own.j * 23 + own.k * 29))
+}
+
+// The same for a pair, whose right one [next] takes the place of the left one.
+fn worn_pair(row: Wide(Pair(T)), next: T, times: u32) -> Worn(Pair(T)) where T in any {
+  return worn(row = row, next = Pair(left = row.item.right, right = next), times = times)
+}
+
+fn wide(n: u32, item: T) -> Wide(T) where T in any {
+  return Wide(key = n, item = item, c = 2, d = 3, e = 4, f = 5, g = 6, h = 7, i = 8, j = 9, k = 11)
+}
+
+/// Wears a row that begins with [n] and has one number in it.
+export fn plain(n: u32, times: u32) -> Worn(u32) {
+  return worn(row = wide(n = n, item = 1u32), next = n, times = times)
+}
+
+/// The same with a struct of two members.
+export fn two(n: u32, times: u32) -> Worn(Two) {
+  return worn(row = wide(n = n, item = Two(a = 1, b = 2)), next = Two(a = n, b = 3), times = times)
+}
+
+/// The same with a pair of those.
+export fn pair(n: u32, times: u32) -> Worn(Pair(Two)) {
+  let item = Pair(left = Two(a = 1, b = 2), right = Two(a = 3, b = 4))
+  return worn_pair(row = wide(n = n, item = item), next = Two(a = n, b = 5), times = times)
+}
+
+/// Twelve members from [n] on.
+export fn twelve(n: u8) -> Dozen {
+  return Dozen(a = n, b = n, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9, j = 10, k = 11, l = n)
+}
+
+/// The same with a struct of twelve members.
+export fn dozen(n: u32, times: u32) -> Worn(Dozen) {
+  return worn(row = wide(n = n, item = twelve(n = 1)), next = twelve(n = 2), times = times)
+}
+
+module MembersInMembers
+import Members
+
+const one: Members.Worn(u32) = Members.plain(n = 3, times = 2)
+const two: Members.Worn(Members.Two) = Members.two(n = 3, times = 2)
+const pair: Members.Worn(Members.Pair(Members.Two)) = Members.pair(n = 3, times = 2)
+const dozen: Members.Worn(Members.Dozen) = Members.dozen(n = 3, times = 2)
+
+example {
+  one.item == 3 and two.item == Members.Two(a = 3, b = 3)
+  pair.item.left == Members.Two(a = 3, b = 4) and pair.item.right == Members.Two(a = 3, b = 5)
+  dozen.item == Members.twelve(n = 2)
+  two.sum == one.sum and pair.sum == one.sum and dozen.sum == one.sum
+}
+
+property(n: u32, times: u32 in 0..8) {
+  let sum = Members.plain(n = n, times = times).sum
+  let b = Members.two(n = n, times = times)
+  let c = Members.pair(n = n, times = times)
+  let d = Members.dozen(n = n, times = times)
+  let is_new = times > 0
+  b.item == (if is_new then Members.Two(a = n, b = 3) else Members.Two(a = 1, b = 2))
+  c.item.left == (if is_new then Members.Two(a = 3, b = 4) else Members.Two(a = 1, b = 2))
+  c.item.right == (if is_new then Members.Two(a = n, b = 5) else Members.Two(a = 3, b = 4))
+  d.item == Members.twelve(n = if is_new then 2 else 1)
+  b.sum == sum and c.sum == sum and d.sum == sum
+}

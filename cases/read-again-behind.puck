@@ -1,0 +1,81 @@
+// What was known of a place in front of a block is known behind it too, also where the block read the place again.
+// Behind `y > 0` the second question of [kept] reads `v[i]` again. That it is at most 8 has been taken over for that
+// value only as far as the question goes, but the line behind it still knows it of the place.
+module ReadAgainBehind
+
+state { safe: u32 in 0..=14 = 0 most: u32 in 0..=12 = 0 more: u32 = 0 hits: [u32; 8] }
+
+// What a loop says of a field that it adds to rests on where that lay in front of it, and is known behind it.
+tick {
+  if more > 3 or safe > 4 {
+    safe = 0
+    return
+  }
+  if more > 1 and safe > 2 { more = 1 }
+  for i in 0..8 { if hits[i] > 3 { safe += 1 } }
+  if more > 0 and safe > 11 { more = 3 }
+  most = safe
+}
+
+struct Row { a: u32 }
+fn kept(v: [u32], i: u32, x: u32, y: u32) -> u32 in 0..=8 {
+  if i >= length(v) { return 0 }
+  if x > 0 or v[i] > 8 { return 0 }
+  if y > 0 and v[i] > 2 { return 1 }
+  return v[i]
+}
+fn field(s: &Row, x: u32, y: u32) -> u32 in 0..=8 {
+  if x > 0 or s.a > 8 { return 0 }
+  if y > 0 and s.a > 2 { return 1 }
+  return s.a
+}
+// Each question tells something of another value that was read there, and the last one of none.
+fn between(v: [u32], i: u32, x: u32, y: u32) -> u32 in 2..=8 {
+  if i >= length(v) { return 2 }
+  if x > 0 or v[i] > 8 { return 2 }
+  if x > 1 or v[i] < 2 { return 3 }
+  if y > 0 and (v[i] > 6 or (y > 1 and v[i] > 4)) { return 4 }
+  return v[i]
+}
+// Some of the ways leave the turn, and the others go on.
+fn turns(v: [u32], x: u32, y: u32) -> u32 {
+  var most: u32 in 0..=8 = 0
+  for i in 0..length(v) {
+    if x > i or v[i] > 8 { continue }
+    if y > 5 and v[i] > 6 { continue }
+    if y > 7 and v[i] > 4 { break }
+    most = v[i]
+  }
+  return most
+}
+// The length of a view in memory is read each time.
+struct Shown { v: [u32] }
+fn many(s: &Shown, x: u32, y: u32) -> u64 in 0..=20 {
+  if x > 0 or length(s.v) > 20 { return 9 }
+  if y > 0 and length(s.v) > 7 { return 8 }
+  return length(s.v)
+}
+example {
+  let v = stack([u32; 4])
+  v[1] = 9
+  v[2] = 7
+  v[3] = 3
+  kept(v = v, i = 0, x = 0, y = 1) == 0
+  kept(v = v, i = 1, x = 0, y = 0) == 0
+  kept(v = v, i = 2, x = 0, y = 1) == 1
+  kept(v = v, i = 2, x = 0, y = 0) == 7
+  between(v = v, i = 0, x = 0, y = 0) == 3
+  between(v = v, i = 2, x = 0, y = 1) == 4
+  between(v = v, i = 2, x = 0, y = 0) == 7
+  turns(v = v, x = 0, y = 0) == 3
+  turns(v = v, x = 0, y = 3) == 3
+  turns(v = v, x = 0, y = 8) == 3
+  let s = stack(Row)
+  s.a = 5
+  field(s = &s, x = 0, y = 0) == 5
+  field(s = &s, x = 0, y = 1) == 1
+  let shown = stack(Shown)
+  shown.v = v
+  many(s = &shown, x = 0, y = 1) == 4
+  many(s = &shown, x = 1, y = 0) == 9
+}

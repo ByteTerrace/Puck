@@ -11,9 +11,11 @@
 /// In a folder that several checkouts share ([Shell.kept_in]) they would write over the files of each other. There a
 /// module has files for each compiler and each text, and for each text up to [most_alike], since what it imports can be
 /// something else in each checkout. A file comes to its place whole ([Shell.keep]), and who reads it looks at its
-/// digest, so any number of processes read and write there at once.
+/// digest, so any number of processes read and write there at once. That of results waits a moment for who reads the
+/// one before, which every command does: without it the next one proves or tries them again.
 raw module Shelves
 import Crews
+import Folders
 import KeptDigests
 import KeptModules
 import KeptResults
@@ -22,6 +24,7 @@ import Lists
 import Os
 import OwnCode
 import Pens
+import Questions
 import Sessions
 import Shell
 import Supplies
@@ -56,9 +59,10 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   let folder = m.kept_in(out)
   if folder == "" { return s.check() }
   s.own = m.own_digest()
-  let asked = m.variable("PUCK_PROOFS")
-  s.lines.tells = asked != ""
-  s.proves = asked != "" or m.proves_kept
+  let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
+  let reads = Folders.Folder(call = u64(address(write_one)), given = u64(address(asked)))
+  s.lines.folder = if asked.folder == "" then Folders.Folder() else reads
+  s.proves = asked.folder != "" or m.proves_kept
   s.held = u64(address(m.lines))
   if not m.lines.is_open {
     // A checkout has those of its library from the seed, for all that a compiler proves and prices as that one does.
@@ -90,12 +94,24 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   }
   let is_checked = s.check()
   s.shelf = Sessions.Shelf()
-  if not is_checked { return false }
-  for one in s.lines.files.used() {
-    let path = m.room.joined([asked, "/", one.name])
-    if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
-  }
-  return true
+  s.lines.folder = Folders.Folder()
+  return is_checked
+}
+
+// Where what was asked about the lines with `=>` goes, for somebody who reads it.
+struct Asked { shell: u64 folder: [u8] }
+
+// Writes the [Questions.File] at [file] into the folder of [given], an [Asked]. Each line hands its files over when it
+// is settled, so the check holds none of them.
+fn write_one(given: ptr, file: ptr) -> u32 {
+  let own = &view_from_pointer(&[Asked], given, 1)[0]
+  let m = &view_from_pointer(&[Shell.Shell], ptr(own.shell), 1)[0]
+  let one = &view_from_pointer(&[Questions.File], file, 1)[0]
+  let mark = m.arena.mark()
+  let path = m.room.joined([own.folder, "/", one.name])
+  if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
+  m.arena.reset(mark)
+  return 0
 }
 
 // The file at [path] for the module or interface at [at].
@@ -135,7 +151,7 @@ positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) -> bool {
   let file = stack(Shell.File)
   if not file.open_file(path) { return false }
   Shell.mark(path)
-  let front = stack([u8; KeptModules.front_bytes])
+  let front = stack([u8; KeptDigests.front_bytes])
   if file.fill(front) {
     let place = stack(KeptModules.Place)
     let to = s.place_for(&place, front, file.left)
@@ -195,7 +211,7 @@ positional fn free_path(
 
 // ---- Results by their keys
 
-// How often a command asks for the lock of a folder, or for a file to take its place, and how long it waits in between.
+// How often a command asks for the lock of a folder, and how many milliseconds it waits in between.
 const most_waits: u32 = 400
 const each_wait: u32 = 5
 
@@ -224,13 +240,7 @@ positional fn give_results(m: &Shell.Shell, from: &KeptResults.Results, name: [u
   let lock = locked(&m, from.folder)
   if lock != 0 or Os.no_locks() {
     let bytes = from.write(m.read(path) else "", &m.room)
-    var is_written = bytes == ""
-    for _ in 0..most_waits {
-      if is_written or m.lacks() { break }
-      is_written = m.replace(path, bytes)
-      // Another command reads it.
-      if not is_written { Os.sleep_ms(milliseconds = each_wait) }
-    }
+    let is_written = bytes != "" and m.replace(path, bytes)
     if is_written { from.settle() }
     if is_written and m.tells_kept and from.gone != 0 {
       Shell.warn(m.room.joined([
