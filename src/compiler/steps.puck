@@ -55,6 +55,7 @@ export enum Gives: u8 {
   root = 14            // that of the operand, or i64 for a u128
   pointer = 15
   carried = 16         // that of the first operand, and a bool
+  pairs = 17           // half as many lanes of twice the width, without a sign
 }
 
 /// Which types an operand or a result can have.
@@ -88,6 +89,7 @@ export enum Class: u8 {
   own_mask = 'O'       /// one over the lanes of the first operand,
   given_mask = 'T'     /// or over those of the result.
   chooses = 'Y'        /// A truth value, or a mask over the lanes of the second operand.
+  paired = 'n'         /// i16, i32 or u32 in each lane of 32 or 64 bytes.
   integers = 'J'       /// Whole numbers in each lane.
   logic = 'L'          /// Whole numbers or truth values.
   numbers = 'N'
@@ -143,6 +145,8 @@ export const all: [Row] = [
   ("lanes.first", .lanes_first, " t, v", .said, "kh"),
   ("lanes.which", .lanes_which, " v", .word, "k"),
   ("lanes.pack", .lanes_pack, " v, v", .first, "PO"),
+  ("lanes.gt", .lanes_above, " v, v", .first, "F="),
+  ("lanes.pairs", .lanes_pairs, " v, v", .pairs, "n="),
   ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),
   ("crc32", .checksum, " v, v", .half_word, "hw"),
   ("neg", .negate, " v", .first, "G"),
@@ -254,6 +258,7 @@ export positional fn given(gives: Gives, a: Pir.Type, b: Pir.Type) -> Pir.Type {
     wide { Pir.single(kind = if a.kind.is_signed() then .i128 else .u128) }
     quad { Pir.vector(kind = .u32, lanes = 4) }
     sums { Pir.vector(kind = .u64, lanes = if a.is_broad() then 8 else 4) }
+    pairs { Pir.vector(kind = if a.kind.bytes() == 2 then .u32 else .u64, lanes = a.lanes / 2) }
     root { if a.kind == .u128 then Pir.single(kind = .i64) else a }
     pointer { Pir.single(kind = .ptr) }
   }

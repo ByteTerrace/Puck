@@ -51,6 +51,7 @@ export struct Carry {
   bits: u32 = 0    /// and what was counted beside them, by the bits of masks.
   adds: bool = false     /// Whether some block added to [lanes],
   counts: bool = false   /// and whether one did to [bits].
+  over: i64 = 0    /// How much more than it has each turn adds to [lanes].
 }
 
 /// A load or store of the loop.

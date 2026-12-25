@@ -164,6 +164,8 @@ with inputs that meet its condition.
 
 [spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
+[spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
+long ones, to time what several turns at once make of them.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The

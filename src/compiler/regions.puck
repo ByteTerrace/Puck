@@ -424,10 +424,11 @@ positional fn is_whole(type: Pir.Type) -> bool {
   return type.lanes > 1 and (type.kind.is_integer() or type.kind == .bool) and not is_one
 }
 
-/// Whether a vector of [type] fills 32 bytes with words of a processor.
+/// Whether a vector of [type] fills 32 bytes with words of a processor. Four of them with a sign stay apart.
 export positional fn is_full(type: Pir.Type) -> bool {
   let kind = type.kind
-  return (kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64) and kind.bytes() * type.lanes == 32
+  let fits = kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64 or (kind.is_signed() and type.lanes > 4)
+  return fits and kind.bytes() * type.lanes == 32
 }
 
 positional fn put_at(to: &[u32], at: u32, value: u32) { if at < length(to) { to[at] = value } }

@@ -48,6 +48,7 @@ const sorts: [Sort] = [
   (.lanes_blend, "blendlanes", .nothing, false),
   (.lanes_least, "gatherlanes", .nothing, false),
   (.lanes_pack, "masklanes", .nothing, false),
+  (.lanes_pairs, "matchlanes", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -151,6 +152,13 @@ const refusals: [Refusal] = [
   (.lanes_first, .lanes_first, "ar", "expects a `u32` and gives a mask, found `({a}) -> {r}`"),
   (.lanes_which, .lanes_which, "a", "expects a mask and gives `u64`, found `({a}) -> {r}`"),
   (.lanes_pack, .lanes_pack, "ab", "expects a vector of 64 bytes and a mask over its lanes, found `({a}, {b}) -> {r}`"),
+  (.lanes_above, .lanes_above, "ab", "expects two vectors of 32 bytes and gives one, found `({a}, {b}) -> {r}`"),
+  (
+    .lanes_pairs,
+    .lanes_pairs,
+    "ab",
+    "expects two vectors of 32 or 64 bytes, of `i16`, `i32` or `u32`, and gives `{g}`, found `({a}, {b}) -> {r}`"
+  ),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
   (.negate, .complement, "a", "does not support `{a}`"),
@@ -510,6 +518,9 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     double { one and (kind == .u64 or kind == .i64) }
     carrying { one and kind.is_integer() and (kind.bytes() == 4 or kind.bytes() == 8) }
     vector { t.lanes > 1 }
+    paired {
+      (kind == .i16 or kind == .i32 or kind == .u32) and (t.lanes * kind.bytes() == 32 or t.is_broad())
+    }
     full { is_full(t) }
     filled { is_full(t) or t.is_broad() }
     broad { t.is_broad() }
