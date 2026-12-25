@@ -1,0 +1,55 @@
+// A view that is copied onto itself, or to another place and back, is the one that it was.
+module CopiedOntoItself
+import Arenas
+
+struct Desk { a: Arenas.Arena one: [u8] two: [u8] row: [[u8]; 3] }
+
+positional fn put(d: &Desk) {
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = 7
+  d.one = new
+}
+positional fn over(d: &Desk) {
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = 99
+}
+
+// Without the refusal these two give 99, and not 7.
+export positional fn onto_itself(d: &Desk) -> u8 {
+  put(&d)
+  d.one = d.one
+  d.a.reset(0)
+  over(&d)
+  return d.one[0] else 0  // says E019 "A view is used here after `d.a.reset(0)`"
+}
+export positional fn there_and_back(d: &Desk) -> u8 {
+  put(&d)
+  d.two = d.one
+  d.one = d.two
+  d.a.reset(0)
+  over(&d)
+  return d.one[0] else 0  // says E019 "A view is used here after `d.a.reset(0)`"
+}
+
+export positional fn through_a_row(d: &Desk, i: u32 in 0..3) -> u8 {
+  put(&d)
+  d.row[i] = d.one
+  d.one = d.row[i]
+  d.a.reset(0)
+  return d.one[0] else 0  // says E019 "A view is used here after `d.a.reset(0)`"
+}
+
+// The same of a view that the function only finds there,
+export positional fn found(d: &Desk) -> u8 {
+  d.one = d.one
+  d.a.reset(0)
+  return d.one[0] else 0  // says E019 "A view is used here after `d.a.reset(0)`"
+}
+
+// and of one that it holds before it writes the place again.
+export positional fn held(d: &Desk, text: [u8]) -> u8 {
+  let kept = d.one
+  d.one = text
+  d.a.reset(0)
+  return kept[0] else 0  // says E019 "`kept` is used after `d.a.reset(0)`"
+}

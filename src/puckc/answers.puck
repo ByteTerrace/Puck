@@ -14,6 +14,7 @@ import Pens
 import Pir
 import Shell
 import Symbols
+import Texts
 import Views
 import Workspace
 
@@ -116,12 +117,18 @@ export positional fn say_lines(a: &Answer, text: [u8], front: [u8]) {
 /// The line of the byte [at] in the source [source], from 1.
 export positional fn line(a: &Answer, source: u32, at: u32) -> u32 {
   let own = &a.lines[source] else { return 0 }
-  var starts = own.starts
-  if length(starts) == 0 {
-    let text = (a.table.sources.get(source) else Symbols.Source()).text
-    starts = a.table.room.line_starts(text)
-    own.starts = starts
+  if length(own.starts) == 0 {
+    own.starts = a.table.room.line_starts((a.table.sources.get(source) else Symbols.Source()).text)
   }
+  return a.line_seen(source, at)
+}
+
+/// Does what [line] does and notes nothing of the source: for whoever gives back what [Answer.table] takes meanwhile,
+/// or answers beside others. It is as quick once somebody asked for a line of the source before ([read_all]).
+export positional fn line_seen(a: &Answer, source: u32, at: u32) -> u32 {
+  let own = a.lines[source] else { return 0 }
+  let starts = own.starts
+  if length(starts) == 0 { return Texts.line_of((a.table.sources.get(source) else Symbols.Source()).text, at) }
   return sat(u32(Views.partition_point(items = starts, before = (it) { it <= at })))
 }
 
