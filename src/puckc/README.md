@@ -442,9 +442,13 @@ checked, against what that check found of the others, and in a large text at fir
 nobody has typed for 0.3 seconds and the text is right, the program is checked as a whole, from what `out/editor` keeps.
 So a mistake in the text shows at once, and what it does to other files a moment later.
 
-One thread does all of this. A question that needs only what is known is answered in the middle of a check, and a new
-text ends the check: [Watches](../compiler/watches.puck) has the checker ask between two functions. Trying blocks and
-renaming run on a [thread of their own](errands.puck).
+While one thread checks a program, another answers all letters and looks at each new text, so nobody waits for a check.
+A check whose text is old gives way: [Watches](../compiler/watches.puck) has the checker ask between two functions. Only
+the first check of a program runs to its end, since without it nothing is known. Trying blocks and most renames run on a
+[thread of their own](errands.puck). What a check found is written to `out/editor` while nobody types.
+
+Names in modules are renamed as `puckc rename` does it. For ports, instances, exports and random sources
+[Hovers](hovers.puck) makes the edits, with `from` where a save goes by the old name.
 
 The server knows the checker by few things: [Sessions.look_at](../compiler/sessions.puck), the messages, what names
 mean ([References](../compiler/checker/references.puck)) and what expressions are

@@ -142,6 +142,97 @@ export positional fn symbols(d: &Desks.Desk, at: u32) -> bool {
   return true
 }
 
+// How many declarations an editor gets at most. Whoever wants another one goes on typing.
+const most_found: u32 = 200
+
+/// Answers with what the files of all programs declare whose name has the letters of [asked] in that order, those first
+/// whose name begins with it or has it as it is.
+export positional fn find_symbols(d: &Desks.Desk, asked: [u8]) -> bool {
+  d.write(",\"result\":[")
+  let seen = stack(Lists.List(Place))
+  let r = &d.shell()[0].room
+  for k in 0..d.programs.count {
+    let from = &d.held(k)[0] else { continue }
+    for one in from.entries.used() {
+      if any(for had in seen.used() { had.path == one.path }) { continue }
+      // Of an open text that is the newest one.
+      var file = one.file
+      if let own = &d.document(d.find_path(one.path))[0] { if own.file != 0 { file = own.file } }
+      r.push(&seen, Place(path = one.path, file = file))
+    }
+  }
+  var found: u32 = 0
+  for rank in 0..3 {
+    for one in seen.used() {
+      let tree = &Desks.file_at(one.file)[0].tree
+      var uri: [u8] = ""
+      var top: u32 = 1
+      while top < tree.node(0).next and found < most_found bound nowhere {
+        let kind = tree.kind(top)
+        if kind != .Module and kind != .Interface and kind != .World and kind != .Node {
+          top = tree.node(top).next
+          continue
+        }
+        let home = tree.own_name(top, 1)
+        var item = top
+        while item != nowhere and found < most_found bound nowhere {
+          let name = if item == top then home else tree.titled(item)
+          let what = tree.kind(item)
+          let is_named = name != ""
+              and what != .Import
+              and what != .Error
+              and what != .Missing
+              and what != .Takes
+              and what != .Raw
+          if is_named and rank_of(name, asked) == rank {
+            if uri == "" { uri = d.uri_of(one.path) }
+            if found > 0 { d.write(",") }
+            put_found(&d, &tree, item, name, if item == top then "" else home, uri)
+            found += 1
+          }
+          item = Symbols.next_item(&tree, top, if item == top then nowhere else item)
+        }
+        top = tree.node(top).next
+      }
+    }
+  }
+  d.write("]")
+  return true
+}
+
+struct Place { path: [u8] = "" file: u64 = 0 }
+
+// 0 if [name] begins with [asked], 1 if it has it somewhere, 2 if it has its letters in that order, and else 3.
+positional fn rank_of(name: [u8], asked: [u8]) -> u32 {
+  var k: u32 = 0
+  var ends: u32 = 0
+  for c in name {
+    let next = asked[k] else { break }
+    sat(ends += 1)
+    if Texts.lowercase(c = c) == Texts.lowercase(c = next) { sat(k += 1) }
+  }
+  if k < length(asked) { return 3 }
+  if ends == length(asked) { return 0 }
+  return if Texts.find(text = name, part = asked) != none then 1 else 2
+}
+
+positional fn put_found(d: &Desks.Desk, tree: &Grammar.Tree, node: u32, name: [u8], home: [u8], uri: [u8]) {
+  d.write("{\"name\":")
+  d.write_text(name)
+  d.write(",\"kind\":")
+  d.write_number(sort_of(tree.kind(node)))
+  if home != "" {
+    d.write(",\"containerName\":")
+    d.write_text(home)
+  }
+  d.write(",\"location\":{\"uri\":")
+  d.write_text(uri)
+  d.write(",\"range\":")
+  let place = tree.tokens.token(tree.name_token(node) else tree.node(node).first)
+  d.write_range(tree.tokens.source, place.start, place.end)
+  d.write("}}")
+}
+
 positional fn is_folding(kind: Grammar.SyntaxKind) -> bool {
   return kind == .World
       or kind == .Node

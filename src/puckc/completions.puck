@@ -395,8 +395,10 @@ positional fn declared_type(d: &Desks.Desk, p: &Place, name: u32, taken: u32) ->
   return Declared(type = type[0..Texts.end_of_part(type, ' ')], home = goal.home)
 }
 
-// The token of the name that the elements ending with the token [last] are of, and how many brackets stand behind it.
+// The token of a name, or [nowhere], and how many brackets stand behind it.
 struct Named { token: u32 = nowhere taken: u32 = 0 }
+
+// The name in front of the brackets that end with the token [last].
 
 positional fn named_before(tree: &Grammar.Tree, last: u32) -> Named {
   var name = last

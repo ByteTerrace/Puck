@@ -80,6 +80,7 @@ enum Needs: u8 { known = 0 work = 1 end = 2 }
 positional fn needs_of(method: [u8]) -> Needs {
   if method == "exit" { return .end }
   if method == "textDocument/documentSymbol"
+      or method == "workspace/symbol"
       or method == "textDocument/foldingRange"
       or method == "textDocument/hover"
       or method == "textDocument/definition"
@@ -208,7 +209,7 @@ positional fn later(d: &Desks.Desk, j: &Jsons.Document, method: [u8], id: [u8], 
   d.look_first(at)
   let goal = stack(Goals.Goal)
   Goals.find(&d, at, byte, &goal)
-  if not goal.is_there or Hovers.is_quick(&d, &goal, name) { return false }
+  if not goal.is_there or Hovers.is_part(&goal) or Hovers.is_quick(&d, &goal, name) { return false }
   let place = Texts.position(Desks.text_at(own.file), Goals.name_start(&d, at, byte))
   let asked = r.joined([":", r.decimal(place.line), ":", r.decimal(place.column)])
   let is_seen = not goal.is_local and Desks.file_at(goal.file)[0].tree.is_exported(goal.node)
@@ -238,6 +239,9 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
   // What names mean is best asked of the newest text.
   if not d.is_looking { d.look_first(at) }
   if method == "textDocument/documentSymbol" { return Outlines.symbols(&d, at) }
+  if method == "workspace/symbol" {
+    return Outlines.find_symbols(&d, j.text_of(j.member(given, "query"), &d.shell()[0].room))
+  }
   if method == "textDocument/foldingRange" { return Outlines.folds(&d, at) }
   if method == "textDocument/formatting" { return Outlines.format(&d, at) }
   if method == "textDocument/semanticTokens/full" { return Tints.tokens(&d, at) }
@@ -315,7 +319,7 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
   d.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
   d.write("\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true,")
   d.write("\"hoverProvider\":true,\"definitionProvider\":true,\"documentHighlightProvider\":true")
-  d.write(",\"referencesProvider\":true")
+  d.write(",\"referencesProvider\":true,\"workspaceSymbolProvider\":true")
   d.write(",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.puck\"]}")
   d.write(",\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[")
   d.write(Tints.sorts)

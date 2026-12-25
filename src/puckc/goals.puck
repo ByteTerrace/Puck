@@ -362,6 +362,9 @@ positional fn noted_at(d: &Desks.Desk, of: u32, here: Goal, token: u32) -> Goal 
 positional fn guessed_at(d: &Desks.Desk, program: u32, here: Goal, token: u32) -> Goal {
   let tree = &Desks.file_at(here.file)[0].tree
   let text = tree.tokens.text(token)
+  // The word that an item begins with, such as `script`, names nothing that is called so.
+  let within = item_at(&tree, tree.tokens.token(token).start)
+  if within != 0 and token < (tree.name_token(within) else 0) { return Goal() }
   // A module in front of a dot, in an import, or in a world.
   let found = module_for(&d, program, here, text)
   if found.is_there { return found }

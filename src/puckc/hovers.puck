@@ -367,6 +367,12 @@ export positional fn prepare(d: &Desks.Desk, of: u32, at: u32) -> bool {
   let tree = &Desks.file_at(own.file)[0].tree
   let token = Goals.token_at(&tree, at)
   if not goal.is_there or token == nowhere or goal.path == "" { return nothing(&d) }
+  // A save knows a world and its seats by their names, and nothing says what those were before.
+  if is_in_world(&goal) and not is_part(&goal) { return nothing(&d) }
+  // It knows a script by its name too, and the checker takes no earlier one yet.
+  if Desks.file_at(goal.file)[0].tree.kind(goal.node) == .Script and not goal.is_local { return nothing(&d) }
+  // `state`, `begin` and `tick` are words.
+  if not is_name(tree.tokens.text(token)) { return nothing(&d) }
   let place = tree.tokens.token(token)
   d.write(",\"result\":{\"range\":")
   d.write_range(tree.tokens.source, place.start, place.end)
@@ -376,12 +382,18 @@ export positional fn prepare(d: &Desks.Desk, of: u32, at: u32) -> bool {
   return true
 }
 
+// Whether [text] can be the name of something.
+positional fn is_name(text: [u8]) -> bool {
+  if text == "" or not Texts.is_name_start(c = text[0] else ' ') { return false }
+  if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == text }) { return false }
+  if text == "state" or text == "begin" or text == "tick" { return false }
+  return all(for c in text { Texts.is_name_byte(c = c) })
+}
+
 /// Whether [goal] can get the name [now] by its uses in its own text alone: a variable that nobody calls by a name, or
 /// what a module keeps to itself. In both cases nothing around it may have that name.
 export positional fn is_quick(d: &Desks.Desk, goal: &Goals.Goal, now: [u8]) -> bool {
-  if now == "" or not Texts.is_name_start(c = now[0] else ' ') { return false }
-  for c in now { if not Texts.is_name_byte(c = c) { return false } }
-  if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == now }) { return false }
+  if not is_name(now) { return false }
   let own = &d.document(d.find_path(goal.path))[0] else { return false }
   if own.file != goal.file or not own.facts.is_right { return false }
   let tree = &Desks.file_at(goal.file)[0].tree
@@ -404,12 +416,89 @@ export positional fn is_quick(d: &Desks.Desk, goal: &Goals.Goal, now: [u8]) -> b
   return true
 }
 
-/// Answers with the edits that give what the byte [at] of the document [of] names the name [now], if that is
-/// [is_quick].
+positional fn is_in_world(goal: &Goals.Goal) -> bool {
+  let kind = Desks.file_at(goal.file)[0].tree.kind(goal.top)
+  return not goal.is_local and (kind == .World or kind == .Node)
+}
+
+/// Whether [goal] is something that only an editor gives another name: a port, an instance or an export of a world, or
+/// a random source of a module.
+export positional fn is_part(goal: &Goals.Goal) -> bool {
+  let kind = Desks.file_at(goal.file)[0].tree.kind(goal.node)
+  if goal.is_local or goal.member != "" { return false }
+  return kind == .Port or kind == .Instance or kind == .Export or kind == .Random
+}
+
+// Whether a save has something under the name of the part [goal]: the state of an instance, how far a random source
+// is, or who asked a function.
+positional fn lasts(d: &Desks.Desk, of: u32, goal: &Goals.Goal) -> bool {
+  let tree = &Desks.file_at(goal.file)[0].tree
+  if tree.kind(goal.node) != .Export { return tree.kind(goal.node) != .Port }
+  let value = tree.child(goal.node, .Select)
+  if value == nowhere { return false }
+  let gives = stack(Goals.Goal)
+  let known = d.find_path(goal.path)
+  Goals.find(&d, if known == nowhere then of else known, sat(tree.span(value).end - 1), &gives)
+  return gives.is_there and Desks.file_at(gives.file)[0].tree.kind(gives.node) == .Function
+}
+
+// Answers with the edits in all files that give [goal], which [is_part], the name [now].
+positional fn rename_part(d: &Desks.Desk, of: u32, goal: &Goals.Goal, now: [u8]) -> bool {
+  let tree = &Desks.file_at(goal.file)[0].tree
+  let r = &d.shell()[0].room
+  let whole = tree.node(goal.top)
+  let is_taken = any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == now })
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let is_right = own.facts.is_right
+  if is_taken or not is_name(now) or not is_right {
+    let why = if not is_right then "The text has a mistake, so its names are not sure"
+        else r.joined(["`", now, if is_taken then "` stands here already" else "` is no name"])
+    d.write(",\"error\":{\"code\":-32803,\"message\":")
+    d.write_text(why)
+    d.write("}")
+    return true
+  }
+  let all = stack(Lists.List(Goals.Use))
+  r.push(&all, Goals.Use(path = goal.path, file = goal.file, start = goal.start, end = goal.end))
+  Goals.uses(&d, of, &goal, &r, &all)
+  d.write(",\"result\":{\"changes\":{")
+  for k in 0..all.count {
+    let one = all.get(k) else { break }
+    if any(for had in 0..k { (all.get(had) else Goals.Use()).path == one.path }) { continue }
+    let edits = stack(Lists.List(Desks.Edit))
+    for use in all.used() {
+      if use.path != one.path or any(for had in edits.used() { had.start == use.start }) { continue }
+      r.push(&edits, Desks.Edit(start = use.start, end = use.end, text = now))
+    }
+    // What a save has of it is found by the name that it had.
+    if one.path == goal.path and lasts(&d, of, &goal) {
+      let there = tree.child(goal.node, .Lineage)
+      let end = tree.span(if there == nowhere then goal.node else there).end
+      let was = Desks.text_at(goal.file)[goal.start..goal.end] else ""
+      r.push(
+        &edits,
+        Desks.Edit(start = end, end = end, text = r.joined([if there == nowhere then " from " else ", ", was])),
+      )
+    }
+    if k > 0 { d.write(",") }
+    var uri = d.uri_of(one.path)
+    if let known = &d.document(d.find_path(one.path))[0] { uri = known.uri }
+    d.write_text(uri)
+    d.write(":[")
+    d.write_edits(Desks.text_at(one.file), edits.used())
+    d.write("]")
+  }
+  d.write("}}")
+  return true
+}
+
+/// Answers with the edits that give what the byte [at] of the document [of] names the name [now], if that is [is_quick]
+/// or [is_part].
 export positional fn rename(d: &Desks.Desk, of: u32, at: u32, now: [u8]) -> bool {
   let goal = stack(Goals.Goal)
   Goals.find(&d, of, at, &goal)
   let own = &d.document(of)[0] else { return nothing(&d) }
+  if goal.is_there and is_part(&goal) { return rename_part(&d, of, &goal, now) }
   if not is_quick(&d, &goal, now) { return nothing(&d) }
   let r = &d.shell()[0].room
   let all = stack(Lists.List(Goals.Use))

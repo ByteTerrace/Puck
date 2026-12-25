@@ -506,7 +506,6 @@ export positional fn is_unknown(d: &Desk, at: u32) -> bool {
   return false
 }
 
-// Gives back the check at [at].
 // Puts the next module of [h] where the next check finds it. Returns `false` if it has no more.
 positional fn keep_one(d: &Desk, h: &Held) -> bool {
   if h.is_early or h.unkept >= h.session.parts.count { return false }
@@ -522,6 +521,7 @@ export positional fn keep(d: &Desk) {
   for k in 0..d.programs.count { if let own = &held(&d, k)[0] { keep_all(&d, &own) } }
 }
 
+// Gives back the check at [at].
 positional fn drop_held(d: &Desk, at: u64) {
   if at == 0 { return }
   let own = &view_from_pointer(&[Held], ptr(at), 1)[0]

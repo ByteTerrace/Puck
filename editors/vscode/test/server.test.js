@@ -32,6 +32,16 @@ test('it leads to where it is declared, and to all its uses', async () => {
   assert.equal((await counts.ask('textDocument/references', { position: counts.at('next(n)'), context: { includeDeclaration: true } })).length, 2);
 });
 
+test('a declaration is found by its name in all files', async () => {
+  const find = async query => (await editor.ask('workspace/symbol', { query })).map(one => [one.name, one.containerName, path.basename(one.location.uri), one.location.range.start.line]);
+  assert.deepEqual(await find('twice'), [['twice', 'Counts', 'counts.puck', 4]]);
+  assert.deepEqual((await find('pair')).filter(one => one[1] === 'Sums'), [['Pair', 'Sums', 'sums.puck', 7]]);
+  // What begins with the letters stands in front of what only has them.
+  const all = await find('ne');
+  assert.deepEqual(all[0], ['next', 'Sums', 'sums.puck', 4]);
+  assert.deepEqual(await find('zzzz'), []);
+});
+
 test('the name that a call gives a value is the parameter', async () => {
   counts.put('  return more', '  let _ = Sums.both(of = &stack(Sums.Pair(first = more)))\n  return more');
   await counts.right();
@@ -199,7 +209,7 @@ test('what the first look cannot know waits for the check of all', async () => {
 });
 
 test('worlds lead to what they play, and to each other', async () => {
-  const text = 'module Ferry\ninput wind: u32? = none\nexport state { speed: u32 = 0 }\ntick { speed = wind else 0 }\n\nworld river {\n  rate 60\n  port wind from lake.speed\n  Ferry(wind = wind)\n  export speed = Ferry.speed\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n\nworld lake {\n  rate 60\n  port gust from river.speed\n  slow: Ferry(wind = gust)\n  export speed = slow.speed\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n';
+  const text = 'module Ferry\ninput wind: u32?\nexport state { speed: u32 = 0 }\ntick { speed = wind else 0 }\n\nworld river {\n  rate 60\n  port wind from lake.speed\n  Ferry(wind = wind)\n  export speed = Ferry.speed\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n\nworld lake {\n  rate 60\n  port gust from river.speed\n  slow: Ferry(wind = gust)\n  export speed = slow.speed\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n';
   const ferry = new Text(editor, 'worlds/ferry/ferry.puck', text);
   ferry.open();
   await ferry.right();
@@ -220,4 +230,14 @@ test('worlds lead to what they play, and to each other', async () => {
   assert.match((await ferry.ask('textDocument/hover', { position: ferry.at('lake.speed', 5) })).contents.value, /world lake\nexport speed = slow\.speed/);
   const uses = await ferry.ask('textDocument/references', { position: ferry.at('speed: u32'), context: { includeDeclaration: false } });
   assert.deepEqual(uses.map(one => one.range.start.line), [3, 9, 17]);
+  // A port gets another name everywhere, and an instance keeps the one that a save has.
+  const renamed = async (from, by, newName) => {
+    const { changes } = await ferry.ask('textDocument/rename', { position: ferry.at(from, by), newName });
+    assert.deepEqual(Object.keys(changes), [ferry.uri]);
+    return changes[ferry.uri].map(one => [one.range.start.line, one.newText]).sort((a, b) => a[0] - b[0]);
+  };
+  assert.deepEqual(await renamed('(wind = gust', 8, 'gale'), [[15, 'gale'], [16, 'gale']]);
+  assert.deepEqual(await renamed('slow: ', 1, 'heavy'), [[16, 'heavy'], [16, ' from slow'], [17, 'heavy']]);
+  await assert.rejects(ferry.ask('textDocument/rename', { position: ferry.at('slow: '), newName: 'gust' }), /stands here already/);
+  assert.equal(await ferry.ask('textDocument/prepareRename', { position: ferry.at('river {') }), null);
 });

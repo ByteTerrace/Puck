@@ -240,6 +240,10 @@ positional fn find_spot(w: &Refactors.Work, every: [Symbols.Name], there: Spot, 
   }) else {
     return
   }
+  if page(&w, there.page).kind == .World or page(&w, there.page).kind == .Node {
+    find_in_world(&w, every, there, token, &to)
+    return
+  }
   let callee = Symbols.callee_at(&tree, token)
   if callee == nowhere { return }
   for k in w.table.outgoing(there.page) {
@@ -250,6 +254,26 @@ positional fn find_spot(w: &Refactors.Work, every: [Symbols.Name], there: Spot, 
       room.push(&to, Wish(name = one, was = there.word))
       return
     }
+  }
+}
+
+// Finds what the token [token] of a world names in a module: an input that gets a value, or the module of an instance.
+positional fn find_in_world(w: &Refactors.Work, every: [Symbols.Name], there: Spot, token: u32, to: &Lists.List(Wish)) {
+  let tree = &w.tree(there.page)[0].tree
+  let own = page(&w, there.page).node
+  var module = there.word
+  var input: [u8] = ""
+  for node in own..max(own, tree.node(own).next) {
+    if tree.kind(node) != .Instance or token < tree.node(node).first or token >= tree.node(node).end { continue }
+    if tree.tokens.token(wrap(token + 1)).kind == .Assign {
+      module = module_of(&tree, node, false)
+      input = there.word
+    }
+  }
+  for n in every {
+    if page(&w, n.page).name != module or n.of != input or n.member != "" { continue }
+    w.table.room.push(&to, Wish(name = n, was = there.word))
+    return
   }
 }
 
@@ -505,6 +529,7 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
   if n.of == "" { put_module(&w, every, was, now) }
   let tree = &w.tree(n.page)[0].tree
   let kind = tree.kind(n.item)
+  if kind == .Input { put_given(&w, n.page, was, now) }
   let is_state = n.member != "" and n.of == "state"
   for k in 0..w.table.pages.count {
     let page = page(&w, k)
@@ -539,6 +564,22 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
     })
     if not has_as and block != nowhere and tree.own_token_of(id = block, kind = .String, nth = 0) != none {
       w.put(n.page, whole.end, whole.end, w.table.room.joined([" as \"", was, "\""]))
+    }
+  }
+}
+
+// Has the calls of `begin` and `tick` of the module [of], which blocks of tests write, name its input [was] as [now].
+positional fn put_given(w: &Refactors.Work, of: u32, was: [u8], now: [u8]) {
+  let home = page(&w, of).name
+  for k in 0..w.table.pages.count {
+    let tree = &w.tree(k)[0].tree
+    let node = page(&w, k).node
+    for call in node..max(node, tree.node(node).next) {
+      if tree.kind(call) != .Invoke { continue }
+      let called = tree.text_of(wrap(call + 1))
+      let is_own = k == of and (called == "begin" or called == "tick")
+      let is_far = called == w.table.room.joined([home, ".begin"]) or called == w.table.room.joined([home, ".tick"])
+      if is_own or is_far { put_argument(&w, k, tree.span(wrap(call + 1)).end, was, now) }
     }
   }
 }
