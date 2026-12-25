@@ -112,7 +112,7 @@ export positional fn start(c: &Checking.Checking, loop_: &Loop) {
       and (unlimited(&c, &loop_) > 0 or (loop_.is_limited() and is_worthwhile(&c, &loop_)))
 }
 
-/// Whether a trial can say something of how much the variables gain.
+// Whether a trial can say something of how much the variables gain.
 positional fn is_worthwhile(c: &Checking.Checking, loop_: &Loop) -> bool {
   for k in 0..loop_.merged.count {
     let start = c.ended.get(loop_.starts + k) else { return false }

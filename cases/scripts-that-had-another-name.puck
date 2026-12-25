@@ -1,0 +1,49 @@
+/// A script says behind `from` what it was called before, as a field of the state does, so that a save finds where it
+/// stands. A shader reads the state beside it.
+module ScriptsThatHadAnotherName
+
+struct Car { at: u32 = 0 }
+state {
+  x: u32 in 0..=9 = 0
+  ready: bool = false from set
+  cars: [Car; 3]
+}
+
+script stun(to: u32 in 0..=9) from daze, numb {
+  wait 1 second
+  x = to
+}
+script tell() -> bool from say {
+  wait 2
+  return x == 3
+}
+script ride(car: &Car, n: u32) from drive {
+  wait 1
+  car.at = n
+}
+
+tick {
+  ready = stun.running
+  if x == 3 {
+    stun(to = 4)
+    tell()
+  }
+  cars[1].ride(n = 2)
+}
+
+example {
+  let own = stack(State)
+  own.x = 3
+  tick(own = &own)
+  own.stun.running
+  tick(own = &own)
+  own.ready and own.cars[1].ride.running
+}
+
+pass floor: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
+  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
+  fragment() -> color0 {
+    if shown(ready) and shown(stun.running) and shown(stun.ticks_left) > 3 then (1, 1, 1, 1) else (0, 0, 0, 1)
+  }
+  draw 3
+}

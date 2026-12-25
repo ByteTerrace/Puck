@@ -85,7 +85,10 @@ export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said,
   }
   if c.names.text(name) != "_" {
     let all = values.of(c.args.used()) else []
-    if c.explaining and (values.count == 1 or Limbs.is_wide(type.kind)) and is_source_name(c.names.text(name)) {
+    // Which function an element has is known of the element, and no number that somebody asks for.
+    let has_entry = c.has_entries and c.row(type.type).traits & .entries != .none
+    let is_noted = c.explaining and not has_entry and (values.count == 1 or Limbs.is_wide(type.kind))
+    if is_noted and is_source_name(c.names.text(name)) {
       let wrapped = stack([u32; 1])
       let value = all[0] else nowhere
       let zero = Records.held_zero(&c, c.draft.code.type(value))
@@ -94,7 +97,7 @@ export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said,
     } else {
       let at = declare(&c, name, type, all, changes)
       c.mean(name, .local, at)
-      if c.has_entries and c.row(type.type).traits & .entries != .none { chosen(&c, at, found) }
+      if has_entry { chosen(&c, at, found) }
     }
   }
   c.args.truncate(values.at)
@@ -159,6 +162,6 @@ export positional fn noted(c: &Checking.Checking, value: u32, was: u32, label: u
   let yes = c.draft.constant(.bool, 1, c.labels.c)
   let range = c.draft.known(value)[0].range
   let made = c.draft.put(Pir.Step(op = .select), [yes, value, was], c.draft.code.type(value), range, label)
-  c.draft.set_same(made, value)
+  c.draft.set_noted(made, value)
   return made
 }
