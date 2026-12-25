@@ -120,6 +120,7 @@ export struct Loop {
   number: u32 = 0          // and the number of that choice among the jumps with a share, from 1, or 0.
   is_said: bool = false    // Whether the jumps with a share are all that ends it, and never its count.
   missed: u32 = 0          // How often a jump with a share that ends it is guessed wrong, in parts of 2^31 of its runs.
+  ends: u32 = nowhere      // Where the most of those lead.
   steps: u32 = 0
   order: Spans.Span = Spans.Span()     // Its blocks as they run, in [Cost.order].
   base: u32 = 0
@@ -757,7 +758,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       to.steps = steps
       to.order = Spans.since(at = from_at, end = c.order.count)
     }
-    c.choose_end(k)
+    c.choose_end(k, loops_at)
   }
   if c.room.short or c.work.short { c.is_wrong = true }
   c.work_arena.reset(mark)
@@ -768,15 +769,73 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
 // The places where one loop can end that are told apart.
 const most_ends: u32 = 8
 
+// How often a turn of the loop [which] comes to each of its blocks, in parts of 2^31, by the place behind the first block
+// of the function. A jump without a share goes to both sides alike, but not to what is seldom, and one back to where a
+// loop within this one begins leaves that at last.
+positional fn reached_in(c: &Cost, which: u32, loops: u32) -> [u32] {
+  let loop = c.loops.get(which) else { return [] }
+  let often: &[u32] = c.work.zeros(sat(c.blocks.count - loop.base))
+  let passed: &[bool] = c.work.zeros(sat(c.blocks.count - loop.base))
+  often[sat(loop.head - loop.base)] = u32(always) else { return [] }
+  for nth in 0..loop.order.count {
+    let own = c.order.get(wrap(loop.order.at + nth)) else { break }
+    let b = c.block(own)
+    let here = often[sat(own - loop.base)] else 0
+    passed[sat(own - loop.base)] = true else { continue }
+    let back_jumps = b.jumps != nowhere and (passed[sat(b.jumps - loop.base)] else false)
+    let back_falls = b.falls != nowhere and (passed[sat(b.falls - loop.base)] else false)
+    var jumps: u64 = always / 2
+    if b.jumps == nowhere or back_jumps {
+      jumps = 0
+    } else if b.falls == nowhere or back_falls {
+      jumps = always
+    } else if b.number != 0 {
+      jumps = min(b.share, always)
+      // What leaves a loop within this one can do so in each of its turns.
+      let turns = c.turns_within(which, loops, own, b.jumps)
+      if turns != 0 { jumps = min(part_of(jumps, turns, 16), always) }
+      let others = c.turns_within(which, loops, own, b.falls)
+      if others != 0 { jumps = always - min(part_of(always - jumps, others, 16), always) }
+    } else if c.block(b.jumps).seldom != c.block(b.falls).seldom {
+      jumps = if c.block(b.jumps).seldom then 0 else always
+    }
+    for k in 0..2 {
+      let to = if k == 0 then b.jumps else b.falls
+      let is_back = if k == 0 then back_jumps else back_falls
+      if to == nowhere or is_back or to < loop.base { continue }
+      let part = part_of(here, if k == 0 then jumps else always - min(jumps, always), 31)
+      let before = often[to - loop.base] else { continue }
+      often[to - loop.base] = u32(min(sat(u64(before) + part), always))
+    }
+  }
+  return often
+}
+
+// The mean turns of the loops within the loop [which] that have the block [at] and not [to], with 16 fractional bits, or
+// 0 if there is none. The loops of the function begin at [loops].
+positional fn turns_within(c: &Cost, which: u32, loops: u32, at: u32, to: u32) -> u64 {
+  let own = c.loops.get(which) else { return 0 }
+  var all: u64 = 0
+  for k in loops..c.loops.count {
+    let one = c.loops.get(k) else { break }
+    if k == which or one.usual == Operations.unknown or not c.is_inside(own, one.head) { continue }
+    if not c.is_inside(one, at) or c.is_inside(one, to) or c.is_inside(one, own.head) { continue }
+    all = if all == 0 then max(one.usual, 65536) else min(part_of(all, max(one.usual, 65536), 16), always)
+  }
+  return all
+}
+
 // Says where the loop [which] usually ends, if that is in several places. A jump that leaves it does so in a share of the
-// turns, so in as many times that share of its runs as it takes turns. The jumps without a share, such as that at the end
-// of a turn, have what is left.
-positional fn choose_end(c: &Cost, which: u32) {
+// turns that come to it, so in as many times that share of its runs as it takes turns. The jumps without a share, such as
+// that at the end of a turn, have what is left: the one that most turns come to. [loops] is the first loop of the
+// function.
+positional fn choose_end(c: &Cost, which: u32, loops: u32) {
   let loop = c.loops.get(which) else { return }
   if loop.usual == Operations.unknown { return }
+  let often = c.reached_in(which, loops)
   let places = stack([u32; most_ends])
   let shares = stack([u64; most_ends])
-  let open = stack([bool; most_ends])
+  let open = stack([u32; most_ends])
   var count: u32 in 0..=most_ends = 0
   var said: u64 = 0
   var missed: u64 = 0
@@ -795,12 +854,15 @@ positional fn choose_end(c: &Cost, which: u32) {
       places[at] = to
       count = at + 1
     }
+    let here = often[sat(own - loop.base)] else 0
     if b.number == 0 {
-      open[at] = true
+      open[at] = max(open[at], sat(here + 1))
       continue
     }
     let leaves = if jumps_in then always - min(b.share, always) else min(u64(b.share), always)
-    let part = min(part_of(leaves, max(loop.usual, 65536), 16), always)
+    let within = max(c.turns_within(which, loops, own, to), 65536)
+    let once = min(part_of(part_of(leaves, here, 31), within, 16), always)
+    let part = min(part_of(once, max(loop.usual, 65536), 16), always)
     missed = sat(missed + part_of(missed_of(b.wrong), max(loop.usual, 65536), 16))
     shares[at] = sat(shares[at] + part)
     said = sat(said + part)
@@ -809,16 +871,17 @@ positional fn choose_end(c: &Cost, which: u32) {
     to.is_said = said >= always - least
     to.missed = u32(min(missed, always))
   }
-  if count < 2 or said == 0 { return }
-  let left: u64 = sat(always - said)
-  for k in 0..count {
-    if open[k] {
-      shares[k] = sat(shares[k] + left)
-      break
-    }
-  }
+  if said == 0 { return }
   var most: u32 = 0
+  for k in 1..count { if shares[k] > (shares[most] else 0) { most = k } }
+  if let to = &c.loops.used()[which] { to.ends = places[most] else nowhere }
+  if count < 2 { return }
+  let left: u64 = sat(always - said)
+  var last: u32 = 0
+  for k in 1..count { if open[k] > (open[last] else 0) { last = k } }
+  if (open[last] else 0) != 0 { shares[last] = sat(shares[last] + left) else { return } }
   var all: u64 = 0
+  most = 0
   for k in 0..count {
     all = sat(all + shares[k])
     if shares[k] > (shares[most] else 0) { most = k }
@@ -1400,6 +1463,11 @@ positional fn rounds(
         if c.turns != 0 { turns = clamp(c.turns, 2, max(turns, 2)) }
       }
     }
+    // The usual way through a turn can miss the jump that ends the loop, which then stands on a rarer one. The loop ends
+    // with that turn all the same.
+    if exits == 0 and back != 0 and loop.is_said and not made.dropped and (after_whole or turn >= turns) {
+      exits = c.left(0, loop.ends, c.copy(back))
+    }
     if after_whole {
       exits = c.between(exits, last_exits, last_on, last_spent, back, share)
       if not is_lent { c.drop(back) }
@@ -1964,8 +2032,9 @@ positional fn put_line(c: &Cost, to: &Lists.List(Line), statement: u32, cycles: 
   c.room.push(&to, Line(statement = statement, cycles = cycles))
 }
 
-// The picoseconds of [code], a function that calls none, with so many elements, as [about] says them.
-positional fn alone(code: [u8], elements: u64) -> u64 {
+// The picoseconds of [code], a function that calls none, with so many elements, as [about] says them, or with what is
+// [told] of its places.
+positional fn alone(code: [u8], elements: u64, told: [Linker.Told]) -> u64 {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1048576]))
   let c = stack(Cost)
@@ -1977,6 +2046,7 @@ positional fn alone(code: [u8], elements: u64) -> u64 {
   let placed = stack([Linker.Placed; 1])
   placed[0].piece.bytes = code
   placed[0].piece.line = 16
+  placed[0].piece.told = told
   placed[0].stands = true
   c.placed = placed
   c.begins = c.room.zeros(length(code) + 1)
@@ -1985,7 +2055,7 @@ positional fn alone(code: [u8], elements: u64) -> u64 {
   c.begin_lists()
   c.renew(elements = elements, turns = 0)
   let time = c.about(0)
-  return if c.is_wrong or not c.is_unknown then 0 else time
+  return if c.is_wrong or (elements != 0 and not c.is_unknown) then 0 else time
 }
 
 // A loop costs the same whatever stands in front of it. This one copies words of 32 bits. No two of its turns in a row
@@ -2004,7 +2074,56 @@ example {
   let each = stack([u64; 2])
   for k in 0..2 {
     let code = if k == 0 then short else longer
-    each[k] = sat(alone(code, many) - alone(code, few))
+    each[k] = sat(alone(code, many, []) - alone(code, few, []))
   }
   each[0] > 0 and abs(i128(each[0]) - each[1]) * 20 <= each[0]
+}
+
+// A loop whose end stands behind the rarer side of a jump: a number loses a digit in each turn, until none is left and
+// this is not the first turn. Its turns take their time all the same.
+example {
+  // xor ecx, ecx; xor eax, eax; and again: test rdi, rdi; jne on; test ecx, ecx; jne end; on: movabs rax, 0xCC..CD;
+  // mul rdi; shr rdx, 3; mov rdi, rdx; add ecx, 1; cmp ecx, 78; jb; end: ret
+  let code: [u8] = [
+    0x31, 0xC9, 0x31, 0xC0, 0x48, 0x85, 0xFF, 0x75, 0x04, 0x85, 0xC9, 0x75, 0x1C, 0x48, 0xB8, 0xCD, 0xCC, 0xCC, 0xCC,
+    0xCC, 0xCC, 0xCC, 0xCC, 0x48, 0xF7, 0xE7, 0x48, 0xC1, 0xEA, 0x03, 0x48, 0x89, 0xD7, 0x83, 0xC1, 0x01, 0x83, 0xF9,
+    0x4E, 0x72, 0xDB, 0xC3
+  ]
+  let each = stack([u64; 2])
+  for k in 0..2 {
+    let turns: u64 = if k == 0 then 5 else 20
+    each[k] = alone(code, 0, [
+        Linker.Told(at = 4, mark = .loop, number = 78),
+        Linker.Told(at = 4, mark = .usual, number = turns << 16),
+        Linker.Told(at = 7, mark = .taken, number = always - always / turns),
+        Linker.Told(at = 11, mark = .taken, number = always)
+      ])
+  }
+  each[0] > 0 and each[1] > 3 * each[0]
+}
+
+// A search in a loop, which mostly ends where the inner loop finds nothing. A jump that no turn comes to would always
+// leave, and one in front of the search could.
+example {
+  // again: test rsi, rsi; je end; test rdx, rdx; jne on; test rcx, rcx; je end; on: xor eax, eax; next: movzx ebx,
+  // [rdi+rax]; cmp ebx, 32; je found; add rax, 1; cmp rax, rsi; jb next; ret; found: cmp rsi, rax; jne again; end: ret
+  let code: [u8] = [
+    0x48, 0x85, 0xF6, 0x74, 0x24, 0x48, 0x85, 0xD2, 0x75, 0x05, 0x48, 0x85, 0xC9, 0x74, 0x1A, 0x31, 0xC0, 0x0F, 0xB6,
+    0x1C, 0x07, 0x83, 0xFB, 0x20, 0x74, 0x0A, 0x48, 0x83, 0xC0, 0x01, 0x48, 0x39, 0xF0, 0x72, 0xEE, 0xC3, 0x48, 0x39,
+    0xC6, 0x75, 0xD7, 0xC3
+  ]
+  let each = stack([u64; 2])
+  for k in 0..2 {
+    let turns: u64 = if k == 0 then 5 else 20
+    each[k] = alone(code, 0, [
+        Linker.Told(at = 0, mark = .usual, number = 1 << 16),
+        Linker.Told(at = 3, mark = .taken, number = 0),
+        Linker.Told(at = 8, mark = .taken, number = always),
+        Linker.Told(at = 13, mark = .taken, number = always),
+        Linker.Told(at = 17, mark = .loop, number = 32),
+        Linker.Told(at = 17, mark = .usual, number = turns << 16),
+        Linker.Told(at = 24, mark = .taken, number = 0)
+      ])
+  }
+  each[0] > 0 and each[1] > 2 * each[0]
 }

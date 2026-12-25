@@ -85,8 +85,7 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
 
 /// Puts a copy of an end in place of each `jmp` to it from the note [first] on, if the end takes no more bytes than the
 /// jump: two or five. Where the code of each note lies says [placed], so the notes are to be assembled again if this
-/// returns true. [Tails] has to be done, since it joins no returns. Windows knows by its instructions where an end
-/// gives the frame back, wherever that stands, and takes what comes before that for the body, so no table names it.
+/// returns true. [Tails] has to be done, since it joins no returns.
 export positional fn copy_ends(n: &Notes.Notes, first: u32, placed: [Assembler.Placed]) -> bool {
   let notes = n.body.used()
   let count = u32(min(length(notes), length(placed))) else { return false }
