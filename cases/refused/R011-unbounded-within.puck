@@ -1,0 +1,12 @@
+/// Nobody knows how far a loop without a limit takes a variable, so the loop around it does not either.
+module UnboundedWithin
+
+export fn walk(all: [u8; 8], n: u32) -> u32 {
+  var total: u64 = 0
+  for turn in 0..4 {
+    var m: u32 = 0
+    while m < n unbounded { m += 1 }
+    total += m
+  }
+  return all[total]  // says R011
+}

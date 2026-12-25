@@ -386,7 +386,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let table = table(&c, node)
     if table != 0 {
       let is_asked = c.row(want.type).is.form == .view
-      let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
+      let is_view = if c.function == nowhere then is_asked and Tables.is_held(&c, table) else is_asked or want.type == 0
       if is_view and not Tables.is_shown(&c, table) { return TellTypes.no_view_of_table(&c, node) }
       return if is_view then Tables.shown(&c, table) else TellTypes.table_value(&c, node)
     }
@@ -3274,7 +3274,7 @@ positional fn choice_between(
   a = Operators.held(&c, paired.a)
   b = Operators.held(&c, paired.b)
   if not c.goes_on() { return Checking.Found() }
-  if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
+  if a.kind != b.kind { return TellTypes.together(&c, node, a, b) }
   // A bound learned in one way holds only when that way is taken.
   if Records.may_both_run(&c, a, b, yes, no) {
     c.draft.hoist(yes)
@@ -4760,6 +4760,21 @@ positional fn filling(c: &Checking.Checking, type: u32, name: [u8], node: u32) -
 }
 
 positional fn conversion(
+  c: &Checking.Checking,
+  inner: u32,
+  kind: Kinds.Kind,
+  mode: Pir.Mode,
+  node: u32,
+) -> Checking.Found {
+  // A look for the type of what stands around asks as a `wrap` does, and that has nothing to cut in a `float32`.
+  let outer = c.cuts
+  if kind == .float32 and c.weighs { c.cuts = false }
+  let found = converting(&c, inner, kind, mode, node)
+  c.cuts = outer
+  return found
+}
+
+positional fn converting(
   c: &Checking.Checking,
   inner: u32,
   kind: Kinds.Kind,

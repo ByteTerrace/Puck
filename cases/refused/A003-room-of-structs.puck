@@ -1,0 +1,15 @@
+/// `room` takes no initial values. What it can hold instead is an element that may be missing, and says so.
+raw module RoomOfStructs
+import Memory
+struct Item { count: u32 in 1..=4 = 1 }
+struct Row { count: u32 in 1..=4 = 1 all: [u8; 4] }
+
+fn make(source: &Memory.Source) -> bool {
+  let all = room([Item; 4], &source) else { return false }  // says A003 placeholder "`Item?`" "`none`"
+  return all[0].count == 1
+}
+
+fn rows(source: &Memory.Source) -> u64 {
+  let all = room([Row; 4], &source) else { return 0 }  // says A003 placeholder "Let zero be a value of each member."
+  return length(all)
+}
