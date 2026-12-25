@@ -473,7 +473,7 @@ positional fn transform(all: &[i32], shift: u32 in 0..4) {
 
 // Samples as loud as speech, for the price of a transform.
 positional fn noise(to: &[i32], seed: u64) {
-  for i in 0..length(to) { to[i] = i32(Chance.splitmix64(seed = seed, index = i) % 2000001) - 1000000 }
+  for i in 0..length(to) { to[i] = i32(SplitMix64.at(seed = seed, index = i) % 2000001) - 1000000 }
 }
 
 /// Transforms the samples of [from], half a window in front and behind, and writes every [stride]th place of [to]: N/2
