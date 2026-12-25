@@ -1,0 +1,153 @@
+/// One stretch of memory that only grows, given out in pieces and taken back: what a system does with addresses, for
+/// one that has no such thing. A page of the web is that. The caller has the memory, and this only counts it.
+///
+///     let space = stack(Spaces.Space(rows = &rows, start = at, end = at))
+///     let got = space.take(bytes = 100, grow = (end) { page.grow_to(end = end) }) else { return null }
+///     clear(ptr(got.at), got.used)
+///
+/// The pieces are multiples of [step]. They lie in the order of their addresses without a gap, and no two free ones
+/// beside each other. The smallest free one that is large enough is taken.
+module Spaces
+import Views
+
+/// The bytes that each piece is a multiple of: a page of WebAssembly.
+export const step: u64 = 65536
+
+/// A piece, which was given out or is free. All behind its first [used] bytes was never given out.
+export struct Piece { at: u64 = 0 bytes: u64 = 0 used: u64 = 0 is_free: bool = false }
+
+/// The stretch from [start] to [end], a multiple of [step] each.
+export struct Space { rows: &[Piece] count: u32 = 0 start: u64 end: u64 }
+
+/// Where a piece lies, and how many of its first bytes somebody had before.
+export struct Taken { at: u64 = 0 used: u64 = 0 }
+
+/// Gives out [bytes] bytes, rounded up. Where no free piece is large enough the stretch goes on, for which [grow] is
+/// asked with its new end. Returns `none` if that says no, or if there is no row for one more piece.
+export fn take(s: &Space, bytes: u64 in 0..=1 << 40, grow: fn(end: u64) -> bool) -> Taken? {
+  let some = (max(bytes, 1) + (step - 1)) / step * step
+  var best: u32 = s.count
+  for k in 0..s.count {
+    let one = s.rows[k] else { break }
+    if not one.is_free or one.bytes < some { continue }
+    if best == s.count or one.bytes < (s.rows[best] else one).bytes { best = k }
+  }
+  if best == s.count {
+    // The last one grows, if it is free.
+    let last = s.rows[sat(s.count - 1)] else Piece()
+    let goes_on = s.count > 0 and last.is_free
+    let from = if goes_on then last.at else s.end
+    let end = from + some else { return none }
+    if s.count >= length(s.rows) and not goes_on { return none }
+    if not grow(end = end) { return none }
+    s.end = end
+    if goes_on {
+      best = sat(s.count - 1)
+      s.rows[best].bytes = some else { return none }
+    } else if not s.put(best, Piece(at = from, bytes = some, is_free = true)) {
+      return none
+    }
+  }
+  let one = &s.rows[best] else { return none }
+  let past = sat(one.bytes - some)
+  // Without a row for the rest the piece stays whole.
+  if past != 0 and s.count < length(s.rows) {
+    one.bytes = some
+    let rest = Piece(at = sat(one.at + some), bytes = past, used = sat(one.used - some), is_free = true)
+    let _ = s.put(best + 1, rest)
+  }
+  let own = &s.rows[best] else { return none }
+  let made = Taken(at = own.at, used = min(own.used, own.bytes))
+  own.used = own.bytes
+  own.is_free = false
+  return made
+}
+
+/// Takes back the piece at [at]. Returns `false` if none that is given out begins there.
+export fn give_back(s: &Space, at: u64) -> bool {
+  let place = Views.partition_point(items = s.rows[0..min(s.count, length(s.rows))], before = (it) { it.at < at })
+  let k: u32 = clamp(place)
+  let one = &s.rows[k] else { return false }
+  if k >= s.count or one.at != at or one.is_free { return false }
+  one.is_free = true
+  s.join(k)
+  if k > 0 { s.join(k - 1) }
+  return true
+}
+
+// Has the piece [k] and the one behind it be one, if both are free.
+positional fn join(s: &Space, k: u32) {
+  let next = s.rows[u64(k) + 1] else { return }
+  if u64(k) + 1 >= s.count or not next.is_free { return }
+  let one = &s.rows[k] else { return }
+  if not one.is_free { return }
+  if next.used != 0 { one.used = sat(one.bytes + next.used) }
+  one.bytes = sat(one.bytes + next.bytes)
+  let _ = Views.copy_within(items = &s.rows, to = i64(k) + 1, from = i64(k) + 2, count = i64(s.count) - i64(k) - 2)
+  s.count = sat(s.count - 1)
+}
+
+// Puts [new] at the place [k], before the piece that is there.
+positional fn put(s: &Space, k: u32, new: Piece) -> bool {
+  if s.count >= length(s.rows) or k > s.count { return false }
+  let _ = Views.copy_within(items = &s.rows, to = i64(k) + 1, from = k, count = i64(s.count) - i64(k))
+  s.rows[k] = new else { return false }
+  s.count = sat(s.count + 1)
+  return true
+}
+
+// Whether the pieces of [s] are as this module says.
+positional fn is_whole(s: &Space) -> bool {
+  var at = s.start
+  var was_free = false
+  for k in 0..s.count {
+    let one = s.rows[k] else { return false }
+    if one.at != at or one.bytes == 0 or one.bytes % step != 0 or one.used > one.bytes { return false }
+    if was_free and one.is_free { return false }
+    was_free = one.is_free
+    at = sat(at + one.bytes)
+  }
+  return at == s.end
+}
+
+example {
+  let rows = stack([Piece; 8])
+  let s = stack(Space(rows = &rows, start = step, end = step))
+  let first = s.take(bytes = 1, grow = (end) { true }) else { return false }
+  let second = s.take(bytes = step + 1, grow = (end) { true }) else { return false }
+  first == Taken(at = step) and second == Taken(at = 2 * step) and s.end == 4 * step
+  s.give_back(at = step) and not s.give_back(at = step) and not s.give_back(at = step + 1)
+  // What was given out before is there again, with all that somebody wrote.
+  let again = s.take(bytes = 5, grow = (end) { false }) else { return false }
+  again == Taken(at = step, used = step)
+  s.take(bytes = 5, grow = (end) { false }) == none and s.is_whole()
+}
+
+// Any order of giving out and taking back leaves the pieces whole, and no two that are given out lie over each other.
+property(steps: [u8; 24]) {
+  let rows = stack([Piece; 6])
+  let s = stack(Space(rows = &rows, start = 0, end = 0))
+  let given = stack([Taken; 8])
+  let sizes = stack([u64; 8])
+  var is_right = true
+  for what in steps {
+    let nth = what & 7
+    if sizes[nth] != 0 {
+      is_right = is_right and s.give_back(at = given[nth].at)
+      sizes[nth] = 0
+    } else {
+      let bytes = u64(what >> 3) * 9000 + 1
+      if let got = s.take(bytes = bytes, grow = (end) { end <= 24 * step }) {
+        for k in 0..8 {
+          let apart = got.at >= given[k].at + sizes[k] or given[k].at >= got.at + bytes
+          is_right = is_right and (sizes[k] == 0 or apart)
+        }
+        is_right = is_right and got.used <= s.end
+        given[nth] = got
+        sizes[nth] = bytes
+      }
+    }
+    is_right = is_right and s.is_whole()
+  }
+  is_right
+}

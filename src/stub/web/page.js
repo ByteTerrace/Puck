@@ -35,7 +35,10 @@ class Kept {
     // Two pages of one game would write over each other's saves: the second one keeps nothing.
     const { locks, storage } = navigator;
     kept.mine = !locks || await new Promise(done => {
-      locks.request('puck', { ifAvailable: true }, lock => { done(lock !== null); return lock && new Promise(() => {}); });
+      locks.request('puck', { ifAvailable: true }, lock => {
+        done(lock !== null);
+        return lock && new Promise(() => {});
+      });
     });
     try {
       const ask = indexedDB.open('puck', 1);
@@ -68,7 +71,9 @@ class Kept {
   }
 
   write(all) {
-    this.change(files => { for (const [path, bytes] of all) if (bytes) files.put(bytes, path); else files.delete(path); });
+    this.change(files => {
+      for (const [path, bytes] of all) if (bytes) files.put(bytes, path); else files.delete(path);
+    });
   }
 
   clear(front) { this.change(files => files.delete(this.range(front))); }
@@ -86,7 +91,8 @@ const tell = (sort, way, id = 0, x = 0, y = 0, buttons = 0) => {
   for (const [program, word] of bells.splice(0)) if (!program.dead) program.ring(word);
 };
 const events = (program, to, most, bell) => {
-  const some = heard.splice(0, most), out = new Int32Array(program.memory.buffer, Number(to), heard_words * some.length);
+  const some = heard.splice(0, most);
+  const out = new Int32Array(program.memory.buffer, Number(to), heard_words * some.length);
   some.forEach((one, k) => out.set(one, heard_words * k));
   bells = [[program, bell]];
   return some.length;
@@ -159,8 +165,8 @@ no_picture.begin = () => 2;
 // What of a store says how it runs now, and not where the worlds are.
 const is_passing = path => path.endsWith('/running') || path.endsWith('/log.txt');
 
-// The program that plays the store [name] under /out/run, whose files are [files]. The one that the page [shows] has the
-// picture, if there is one, hears the player, and is kept for the next visit.
+// The program that plays the store [name] under /out/run, whose files are [files]. The one that the page [shows] has
+// the picture, if there is one, hears the player, and is kept for the next visit.
 class Player {
   constructor(name, files, shows) {
     this.name = name;
@@ -197,10 +203,11 @@ class Player {
 
 // ---- Authoring
 
-// Runs `puckc` with [args] in a worker over [files], whose worlds [player] plays when it wants a run. [changed] hears of
-// the files that it wrote. Returns the worker and a promise of its exit code.
+// Runs `puckc` with [args] in a worker over [files], whose worlds [player] plays when it wants a run. [changed] hears
+// of the files that it wrote. Returns the worker and a promise of its exit code.
 async function puckc(args, files, player, changed) {
-  const { module } = await author_parts(), worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
+  const { module } = await author_parts();
+  const worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
   const play = async words => {
     const code = await (player.program && !player.over ? player.ended : player.start(words));
     player.files.tell();
@@ -299,8 +306,8 @@ async function start() {
     count();
   };
 
-  // A page that is left has only what waits already: the world saves on hearing it, and each file goes to the browser at
-  // once.
+  // A page that is left has only what waits already: the world saves on hearing it, and each file goes to the browser
+  // at once.
   const leave = () => {
     if (!player) return;
     player.files.hurries = true;
@@ -344,8 +351,8 @@ async function start() {
       if (session) session.worker.postMessage({ files: [[path, bytes]] }); else soon(() => author().catch(say_error));
     };
 
-    // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for the
-    // next one. A run plays without a picture.
+    // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for
+    // the next one. A run plays without a picture.
     const command = async line => {
       say(own_word, `puckc ${line}\n`);
       const words = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^"|"$/g, ''));

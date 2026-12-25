@@ -55,7 +55,9 @@ export class Files {
   // that is gone.
   note(path) {
     if (!this.listeners.length) return;
-    if (!this.changed.size) queueMicrotask(() => { if (this.hurries) this.tell(); else setTimeout(() => this.tell()); });
+    if (!this.changed.size) {
+      queueMicrotask(() => { if (this.hurries) this.tell(); else setTimeout(() => this.tell()); });
+    }
     this.changed.add(path);
   }
 
@@ -345,7 +347,8 @@ export class Program {
   // Places the image of the row [nth], or takes it away.
   image(nth) {
     const data = this.data(), at = Number(this.rows.at) + row_bytes * nth;
-    const long = name => Number(data.getBigUint64(at + row[name], true)), word = name => data.getUint32(at + row[name], true);
+    const long = name => Number(data.getBigUint64(at + row[name], true));
+    const word = name => data.getUint32(at + row[name], true);
     const first = long('first'), places = word('places'), exports = word('exports'), slots = long('slots');
     this.images[nth] = data.getBigUint64(at + row.stamp, true);
     if (this.images[nth] === 0n) {

@@ -672,7 +672,9 @@ positional fn begin_elements(w: &Work, m: &Pir.Module, f: Pir.Function) -> u32x2
   var index: u32 = 0
   let inputs = w.outside.inputs.used()
   for i in 0..length(inputs) {
-    if inputs[i].built_in == u32(Spirv.BuiltIn.global_invocation_id) { index = g.part(w.bound_to(u32(i)), 0, ShaderCode.u32_type) }
+    if inputs[i].built_in == u32(Spirv.BuiltIn.global_invocation_id) {
+      index = g.part(w.bound_to(u32(i)), 0, ShaderCode.u32_type)
+    }
   }
   let outcome = m.outcomes.used()[f.gives.at] else { return (0, 0) }
   let body = g.new_block()
@@ -842,7 +844,6 @@ fn @colour(%f: float32 @location(0)) -> (float32x4 @location(0)) effect gpu stag
 }
 
 """
-
 
 const sample_corner: [u8] = """
 requires immediate_address_space;

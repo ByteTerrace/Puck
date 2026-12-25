@@ -1,6 +1,6 @@
 /// Gives the files of a page to a browser of this machine, and to nobody else: `GET` on 127.0.0.1 ([Connections]). Two
-/// headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). The module is raw
-/// because each connection has a thread.
+/// headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). The module is
+/// raw because each connection has a thread.
 raw module PageServing
 import Connections
 import KeptDigests
@@ -75,7 +75,9 @@ positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
     return c.send_head(&m, 405, m.room.joined([common, "Allow: GET, HEAD\r\n"]), 0) and stays
   }
   let bytes = file_of(&m, h.second) else { return c.send_head(&m, 404, common, 0) and stays }
-  let tag = m.room.joined(["\"", m.room.hex(KeptDigests.digest(&m.room, bytes))[0..32] else "", "\""])
+  // Half of a digest is zeros.
+  let digest = m.room.hex(KeptDigests.digest(&m.room, bytes))
+  let tag = m.room.joined(["\"", digest[0..length(digest) / 2], "\""])
   let type = first(for it in types where Texts.ends_with(text = target_of(h.second), end = it.end) { it.name })
       else "application/octet-stream"
   let headers = m.room.joined([common, "ETag: ", tag, "\r\nContent-Type: ", type, "\r\n"])
@@ -92,9 +94,7 @@ positional fn target_of(target: [u8]) -> [u8] {
 
 // The names of a page are plain, so no other path leads out of the folder.
 positional fn is_plain(path: [u8]) -> bool {
-  return (path[0] else 0) == '/'
-      and Texts.find(text = path, part = "..") == none
-      and all(for c in path {
+  return (path[0] else 0) == '/' and Texts.find(text = path, part = "..") == none and all(for c in path {
         (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '/' or c == '.' or c == '-' or c == '_'
       })
 }
