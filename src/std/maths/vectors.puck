@@ -86,13 +86,13 @@ example {
 }
 
 // Gallery model, not recorded: each tick, each of the 12 toybox decks checks whether each occupied body is within 60 m
-// (worlds/gallery/building/toybox.puck:52) across grounds of about 113 by 82 m; most bodies are within range.
+// across grounds of about 113 by 82 m; most bodies are within range.
 workload attention(body: fixed64x3 in -28..=86, deck: fixed64x3 in 0..=47) {
   within_distance(a = body, b = deck, radius = 60)
 }
 
-// Gallery model, not recorded: each of up to 8 time fields (radius 3 m) checks whether each body is inside it
-// (worlds/standard/time-field.puck:18, 27); most bodies are not.
+// Gallery model, not recorded: each of up to 8 time fields (radius 3 m) checks whether each body is inside it; most
+// bodies are not.
 workload fields(body: fixed64x3 in -28..=86, field: fixed64x3 in -28..=86) {
   within_distance(a = body, b = field, radius = 3)
 }
@@ -119,9 +119,8 @@ example {
 }
 
 // Gallery model, not recorded: an awake rope net solves each strand's length and direction about 1,700 times per tick
-// (13 by 9 knots, 212 strands, 8 slices per step). Knots are 0.42 m across and 0.48 m tall
-// (worlds/gallery/building/layout.puck:712), and a strand stretches at most 0.33 m
-// (worlds/standard/architecture.puck:1918).
+// (13 by 9 knots, 212 strands, 8 slices per step). Knots are 0.42 m across and 0.48 m tall, and a strand stretches at
+// most 0.33 m.
 workload strands(v: fixed64x3 in -0.55..=0.55) { unit(v = v) }
 
 /// Returns a unit vector along [v] for shaders, or `none` if its squared length is zero, to which it may round for a

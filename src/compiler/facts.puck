@@ -66,19 +66,22 @@ export positional fn class(f: &Facts, value: u32) -> u32 {
   return if about.same == nowhere then value else about.same
 }
 
-/// The number that [value] is, if it is a constant of one lane that is no floating-point number.
-export positional fn constant(c: &Edited.Code, value: u32) -> i128? {
-  let number = number_of(&c, value) else { return none }
-  let small: i128 = number else { return none }
-  return small
-}
-
-positional fn number_of(c: &Edited.Code, value: u32) -> i256? {
+/// The number that [value] is, if it is a constant of one lane that is no floating-point number: all of it, also where
+/// 128 bits with a sign do not hold it.
+export positional fn number_of(c: &Edited.Code, value: u32) -> i256? {
   let step = c.step(c.maker(value))
   let type = c.type(value)
   if step.op != .constant or type.lanes != 1 or type.kind.is_float() { return none }
   let bits = c.numbers.get(step.extra.at) else { return none }
   return Evaluator.number(type.kind, bits)
+}
+
+/// The same where 128 bits with a sign hold it: that is every number of a word, and of a `u128` what lies below 2^127.
+/// Terms, lines and rules count with such numbers. What only asks whether a value is a number asks [number_of].
+export positional fn constant(c: &Edited.Code, value: u32) -> i128? {
+  let number = number_of(&c, value) else { return none }
+  let small: i128 = number else { return none }
+  return small
 }
 
 /// Between which numbers [value] lies: none for one that [Bounds.whole] has no range for.
@@ -408,8 +411,9 @@ positional fn stops(f: &Facts, c: &Edited.Code, at: u32) -> bool {
   if test == nowhere or not Edited.is_expression(op) or c.give_count(test) != 1 { return false }
   c.begin()
   for v in c.reads(test) {
-    if f.number_on_way(&c, v) == none { return false }
-    c.set_known(v, c.stand(f.on_way(v)))
+    let now = c.stand(f.on_way(v))
+    if number_of(&c, now) == none { return false }
+    c.set_known(v, now)
   }
   c.work_out(test)
   return (c.known(c.result(test))[0] else 1) == 0
@@ -478,7 +482,7 @@ positional fn keeps(
   wrap(f.left -= 1)
   let v = f.on_way(value)
   if v == p or c.stand(v) == c.stand(start) { return true }
-  if let a = constant(&c, v) { if let b = constant(&c, start) { if a == b { return true } } }
+  if let a = number_of(&c, v) { if let b = number_of(&c, start) { if a == b { return true } } }
   let maker = f.within(&c, at, v)
   let step = c.step(maker)
   if step.op == .prove and left != 0 { return f.keeps(&c, at, c.read_at(maker, 0), p, start, left - 1) }
