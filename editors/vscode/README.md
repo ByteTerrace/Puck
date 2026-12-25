@@ -37,8 +37,8 @@ Version 2 is for Puck as this repository has it now. Sources of the engine befor
 |---|---|---|---|---|
 | Modules, functions, types, members, variants, constants | yes | yes | yes | yes |
 | Variables, parameters, labels of arguments | yes | yes | yes | yes |
-| Inputs and random sources | yes | yes | yes | yes |
-| Scripts | yes | yes | no: a save knows them by name | yes |
+| Inputs, scripts and random sources | yes | yes | yes | yes |
+
 | `state`, `begin`, `tick` | yes | yes | no: the language names them | yes |
 | Ports, instances and exports of a world | yes | yes | yes | yes |
 | Worlds, nodes and seats | yes | yes | no: other files know them by name | yes |

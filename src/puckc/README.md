@@ -293,6 +293,10 @@ all that `check` does, and for the first inputs of each block it runs the instru
 memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
 apart too.
 
+`check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
+A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
+before a merge.
+
 ## What a save does again
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
@@ -482,7 +486,7 @@ A check whose text is old gives way: [Watches](../compiler/watches.puck) has the
 the first check of a program runs to its end, since without it nothing is known. Trying blocks and most renames run on a
 [thread of their own](errands.puck). What a check found is written to `out/editor` while nobody types.
 
-Names in modules are renamed as `puckc rename` does it. For ports, instances, exports and random sources
+Names in modules are renamed as `puckc rename` does it. For ports, instances and exports
 [Hovers](hovers.puck) makes the edits, with `from` where a save goes by the old name.
 
 The server knows the checker by few things: [Sessions.look_at](../compiler/sessions.puck), the messages, what names

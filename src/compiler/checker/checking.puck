@@ -851,6 +851,10 @@ export struct Home {
   is_inside: bool = false
 }
 
+/// That the value [value] was made later than its place says: where [beside] was made, which another step gave long
+/// since.
+export struct Late { value: u32 beside: u32 }
+
 /// That the code took members out of the populations of [type], or added some, or called the function [by], which may
 /// do both.
 export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
@@ -1287,6 +1291,7 @@ export struct Checking {
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
   besides: Lists.List(Beside)    /// The members of such structs that it named where they lie.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
+  lates: Lists.List(Late)        /// The values that a step around got while a block was walked ([Rows]).
   homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
   stirs: Lists.List(Stir)        /// What it did with populations by now.
   returned: Lists.List(Returned)  /// What its statements have it give.

@@ -1,0 +1,70 @@
+// puckc check --why
+/// `puckc why` plays code in which each value has a note of its name, and the checker knows as much of the noted value.
+module NotedValues
+
+// A condition says the same by its name.
+fn turned(by: u8 in 2..16, from: u8) -> u8 {
+  var over = from
+  for shift in 0..4 {
+    let less = sat(by - over)
+    let is_less = over > less
+    over = if is_less then over - less else wrap(over * 2)
+  }
+  return over
+}
+
+fn named(v: [u8], at: u32, all: u32) -> u8 {
+  let is_there = at < length(v)
+  let is_far = at > 3 and all > at
+  if not is_there { return 0 }
+  return if is_far then v[at - 4] else v[at]
+}
+
+// One proof of several steps, which a value that is counted twice has no room for.
+fn stands(text: [u8], part: [u8], at: u64) -> bool where at + length(part) <= length(text) {
+  return text[at..at + length(part)] == part
+}
+fn find(text: [u8], part: [u8]) -> u64? {
+  let last = length(text) - length(part) else { return none }
+  let first = part[0] else { return 0 }
+  let places = last + 1
+  var at: u64 = 0
+  while at < places bound 1000000 {
+    let rest = text[at..]
+    let next = first(for i in 0..length(rest) where rest[i] == first) else { return none }
+    let here = at + next
+    if here > last { return none }
+    if stands(text = text, part = part, at = here) { return here }
+    at = here + 1
+  }
+  return none
+}
+
+// Which function an element of a table has is known of its name.
+fn more(n: u32) -> u32 { return wrap(n + 1) }
+fn less(n: u32) -> u32 { return wrap(n - 1) }
+const steps: [fn(n: u32) -> u32; 2] = [more, less]
+fn stepped(at: u32 in 0..2, n: u32) -> u32 {
+  let step = steps[at]
+  return step(n = n)
+}
+
+state { kept: u32 = 0 found: u64 = 0 }
+tick {
+  kept = turned(by = 7, from = 3)
+  found = find(text = "one two three", part = "two") else 0
+  kept = wrap(kept + stepped(at = kept % 2, n = 5) + named(v = "abcdefgh", at = 6, all = 9))
+}
+
+example {
+  turned(by = 7, from = 3) == 6
+  find(text = "one two three", part = "two") == 4
+  stepped(at = 0, n = 5) == 6 and stepped(at = 1, n = 5) == 4
+  named(v = "abcdefgh", at = 6, all = 9) == 'c' and named(v = "abc", at = 3, all = 9) == 0
+}
+
+world Noted {
+  rate 60
+  NotedValues()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

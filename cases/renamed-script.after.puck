@@ -1,0 +1,25 @@
+// A script draws and is saved by its first name, so another one keeps that behind `from`.
+module Beacon
+random sky
+struct Lamp { lit: bool = false }
+state { on: u32 in 0..=9 = 0 lamps: [Lamp; 2] }
+script flash(times: u32 in 1..=3) -> bool from blink where times < 3 {
+  wait 1
+  on = random_at(sky, 1) % 10
+  return true
+}
+script glow(lamp: &Lamp) { wait 1 lamp.lit = true }
+tick {
+  let sky_now = random_at(sky, 3)
+  if not flash.running and sky_now >= 0 { flash(times = 2) lamps[1].glow() }
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.flash.running and own.lamps[1].glow.running
+}
+world beacon {
+  rate 60
+  Beacon()
+  budget { cpu 1 MiB, gpu 0 }
+}

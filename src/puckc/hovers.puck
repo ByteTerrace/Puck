@@ -369,8 +369,7 @@ export positional fn prepare(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   if not goal.is_there or token == nowhere or goal.path == "" { return nothing(&d) }
   // A save knows a world and its seats by their names, and nothing says what those were before.
   if is_in_world(&goal) and not is_part(&goal) { return nothing(&d) }
-  // It knows a script by its name too, and the checker takes no earlier one yet.
-  if OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) == .Script and not goal.is_local { return nothing(&d) }
+
   // `state`, `begin` and `tick` are words.
   if not is_name(tree.tokens.text(token)) { return nothing(&d) }
   let place = tree.tokens.token(token)
@@ -421,16 +420,14 @@ positional fn is_in_world(goal: &Goals.Goal) -> bool {
   return not goal.is_local and (kind == .World or kind == .Node)
 }
 
-/// Whether [goal] is something that only an editor gives another name: a port, an instance or an export of a world, or
-/// a random source of a module.
+/// Whether [goal] is something that only an editor gives another name: a port, an instance or an export of a world.
 export positional fn is_part(goal: &Goals.Goal) -> bool {
   let kind = OpenTexts.file_at(goal.file)[0].tree.kind(goal.node)
   if goal.is_local or goal.member != "" { return false }
-  return kind == .Port or kind == .Instance or kind == .Export or kind == .Random
+  return kind == .Port or kind == .Instance or kind == .Export
 }
 
-// Whether a save has something under the name of the part [goal]: the state of an instance, how far a random source
-// is, or who asked a function.
+// Whether a save has something under the name of the part [goal]: the state of an instance, or who asked a function.
 positional fn lasts(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal) -> bool {
   let tree = &OpenTexts.file_at(goal.file)[0].tree
   if tree.kind(goal.node) != .Export { return tree.kind(goal.node) != .Port }

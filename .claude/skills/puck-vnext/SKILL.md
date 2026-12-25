@@ -22,7 +22,9 @@ once it has made itself again. After a change to what a [save keeps](../../../sr
 run `puckc edits`.
 
 Before a merge, `puckc check --web` tries the blocks as WebAssembly too, which a plain
-`check` leaves out. `puckc states` compares each world's final state with
+`check` leaves out. After a change of the checker `puckc check --why` checks
+the sources as `puckc why` plays them too, which nothing else does.
+`puckc states` compares each world's final state with
 [states.txt](../../../spec/states.txt) and saves into running worlds,
 a mistake among the saves. For an intended change,
 use `puckc states --keep` and explain why in the commit. Trace unexpected changes

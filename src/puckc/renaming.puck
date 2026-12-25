@@ -90,7 +90,8 @@ export positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], n
     var has_members = false
     for one in todo.used() {
       t.room.push(&all, Alterations.Renamed(was = one.was, now = one.now))
-      if one.name.member != "" and not one.name.is_parameter { has_members = true }
+      let is_script = w.tree(one.name.page)[0].tree.kind(one.name.item) == .Script
+      if (one.name.member != "" or is_script) and not one.name.is_parameter { has_members = true }
     }
     let own = stack(Alterations.Names)
     own.renamed = all.used()
@@ -448,7 +449,17 @@ positional fn hold(w: &Refactors.Work, to: &Lists.List(Held), page: u32, name: [
 positional fn put_lineage(w: &Refactors.Work, page: u32, node: u32, was: [u8]) {
   let tree = &w.tree(page)[0].tree
   let there = tree.child(node, .Lineage)
-  let end = tree.span(if there == nowhere then node else there).end
+  var last = if there == nowhere then node else there
+  if there == nowhere and tree.kind(node) == .Script {
+    // It stands behind what the script takes and gives, and in front of a condition and the code.
+    var part = wrap(node + 1)
+    while part < tree.node(node).next bound nowhere {
+      if tree.kind(part) == .Fact or tree.kind(part) == .Block { break }
+      last = part
+      part = tree.node(part).next
+    }
+  }
+  let end = tree.span(last).end
   w.put(page, end, end, w.table.room.joined([if there == nowhere then " from " else ", ", was]))
 }
 
@@ -530,6 +541,8 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
   let tree = &w.tree(n.page)[0].tree
   let kind = tree.kind(n.item)
   if kind == .Input { put_given(&w, n.page, was, now) }
+  if kind == .Script { put_script(&w, n, was, now) }
+  if kind == .Random { put_draws(&w, n.page, was, now) }
   let is_state = n.member != "" and n.of == "state"
   for k in 0..w.table.pages.count {
     let page = page(&w, k)
@@ -552,7 +565,10 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
       }
     }
   }
-  if n.member != "" and is_saved(&w, one.name) {
+  if kind == .Random
+      or (n.member != "" and is_saved(&w, one.name))
+      or (kind == .Script and is_saved(&w, keeper(&w, n))) {
+    // What a source gives comes of its first name, in a save or not.
     put_lineage(&w, n.page, n.item, was)
   } else if kind == .ForeignFunction {
     // The library of the system goes on having it under its own name.
@@ -565,6 +581,45 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
     if not has_as and block != nowhere and tree.own_token_of(id = block, kind = .String, nth = 0) != none {
       w.put(n.page, whole.end, whole.end, w.table.room.joined([" as \"", was, "\""]))
     }
+  }
+}
+
+// What has the script [n] as a member: the struct that its first parameter leads to, or the state.
+positional fn keeper(w: &Refactors.Work, n: Symbols.Name) -> Symbols.Name {
+  let tree = &w.tree(n.page)[0].tree
+  var own = n
+  own.of = "state"
+  own.member = n.of
+  let takes = tree.child(n.item, .Parameters)
+  if takes == nowhere or tree.node(takes).next <= wrap(takes + 1) { return own }
+  let first = tree.span(wrap(takes + 1))
+  let name = tree.child(wrap(takes + 1), .NamedType)
+  let is_lead = any(for c in w.slice(n.page, first.start, first.end) { c == '&' })
+  if is_lead and name != nowhere { own.of = tree.text_of(name) }
+  return own
+}
+
+// Has all that names the script [n] as a member of what keeps it name it [now]: `x.running`, and a call on a struct.
+positional fn put_script(w: &Refactors.Work, n: Symbols.Name, was: [u8], now: [u8]) {
+  let own = keeper(&w, n)
+  for r in w.table.incoming(n.page) {
+    if r.is_local or r.name != own.of or r.member != was { continue }
+    if w.slice(r.from, r.start, r.end) == was { w.put(r.from, r.start, r.end, now) }
+  }
+}
+
+// Has the draws of the module [of] from the source [was] name it [now].
+positional fn put_draws(w: &Refactors.Work, of: u32, was: [u8], now: [u8]) {
+  let tree = &w.tree(of)[0].tree
+  let node = page(&w, of).node
+  for call in node..max(node, tree.node(node).next) {
+    if tree.kind(call) != .Invoke { continue }
+    let called = tree.text_of(wrap(call + 1))
+    if called != "next_random" and called != "random_at" { continue }
+    let given = tree.child(call, .Arguments)
+    if given == nowhere { continue }
+    let first = tree.span(wrap(given + 1))
+    if w.slice(of, first.start, first.end) == was { w.put(of, first.start, first.end, now) }
   }
 }
 
