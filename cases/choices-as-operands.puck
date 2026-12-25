@@ -216,13 +216,9 @@ example {
     0u8,
     (k, op, a, b, c, w) { (a + b) + (if k == 1 then c / u8(k) else a + b) else 99 },
   ) == 0
-  wrong(
-    Form(.nested, .number, .less, .element, .xor, .left, .choice),
-    0u8,
-    (k, op, a, b, c, w) {
-      (if k == 1 then a - b else match k { 0 { 3 } else { marks[k] } }) ^ (if a < b then c else a - b) else 99
-    },
-  ) == 0
+  wrong(Form(.nested, .number, .less, .element, .xor, .left, .choice), 0u8, (k, op, a, b, c, w) {
+    (if k == 1 then a - b else match k { 0 { 3 } else { marks[k] } }) ^ (if a < b then c else a - b) else 99
+  }) == 0
   wrong(
     Form(.zero, .name, .share, .less, .alone, .left, .name),
     0u8,
@@ -268,13 +264,9 @@ example {
     0u8,
     (k, op, a, b, c, w) { c - (if k == 0 then a * b else c) else 99 },
   ) == 0
-  wrong(
-    Form(.numbers, .element, .times, .share, .product, .left, .choice),
-    0u8,
-    (k, op, a, b, c, w) {
-      (match k { 0 { marks[k] } 1 { a * b } else { c / u8(k) } }) * (if a < b then c else a - b) else 99
-    },
-  ) == 0
+  wrong(Form(.numbers, .element, .times, .share, .product, .left, .choice), 0u8, (k, op, a, b, c, w) {
+    (match k { 0 { marks[k] } 1 { a * b } else { c / u8(k) } }) * (if a < b then c else a - b) else 99
+  }) == 0
   wrong(
     Form(.variants, .number, .share, .turned, .xor, .left, .times),
     0u8,
@@ -287,20 +279,12 @@ example {
   ) == 0
 }
 example {
-  wrong(
-    Form(.nested, .number, .less, .element, .plus, .left, .choice),
-    0u16,
-    (k, op, a, b, c, w) {
-      (if k == 1 then a - b else match k { 0 { 3 } else { marks[k] } }) + (if a < b then c else a - b) else 99
-    },
-  ) == 0
-  wrong(
-    Form(.nested, .number, .share, .turned, .minus, .right, .choice),
-    0u16,
-    (k, op, a, b, c, w) {
-      (if a < b then c else a - b) - (if k == 1 then c / u16(k) else match k { 0 { 3 } else { u16(w) } }) else 99
-    },
-  ) == 0
+  wrong(Form(.nested, .number, .less, .element, .plus, .left, .choice), 0u16, (k, op, a, b, c, w) {
+    (if k == 1 then a - b else match k { 0 { 3 } else { marks[k] } }) + (if a < b then c else a - b) else 99
+  }) == 0
+  wrong(Form(.nested, .number, .share, .turned, .minus, .right, .choice), 0u16, (k, op, a, b, c, w) {
+    (if a < b then c else a - b) - (if k == 1 then c / u16(k) else match k { 0 { 3 } else { u16(w) } }) else 99
+  }) == 0
   wrong(
     Form(.nested, .less, .element, .name, .alone, .left, .name),
     0u16,
@@ -358,15 +342,11 @@ example {
     0u32,
     (k, op, a, b, c, w) { match k { 1 { if a < b then c / u32(k) else c } else { a - b } } else 99 },
   ) == 0
-  wrong(
-    Form(.within, .name, .share, .element, .above, .right, .choice),
-    0u32,
-    (k, op, a, b, c, w) {
-      if ((if a < b then c else a - b) > (match k { 1 { if a < b then c / u32(k) else c } else { marks[k] } })
-          else true) then 1
-          else 2
-    },
-  ) == 0
+  wrong(Form(.within, .name, .share, .element, .above, .right, .choice), 0u32, (k, op, a, b, c, w) {
+    if ((if a < b then c else a - b) > (match k { 1 { if a < b then c / u32(k) else c } else { marks[k] } }) else true)
+        then 1
+        else 2
+  }) == 0
   wrong(
     Form(.numbers, .times, .name, .less, .plus, .left, .sum),
     0u32,
@@ -382,13 +362,9 @@ example {
     0u32,
     (k, op, a, b, c, w) { (a + b) * (if k == 1 then a + b else match k { 0 { u32(w) } else { c } }) else 99 },
   ) == 0
-  wrong(
-    Form(.nested, .turned, .element, .sum, .above, .left, .times),
-    0u32,
-    (k, op, a, b, c, w) {
-      if ((if k == 1 then marks[k] else match k { 0 { u32(w) } else { a + b } }) > (a * b) else true) then 1 else 2
-    },
-  ) == 0
+  wrong(Form(.nested, .turned, .element, .sum, .above, .left, .times), 0u32, (k, op, a, b, c, w) {
+    if ((if k == 1 then marks[k] else match k { 0 { u32(w) } else { a + b } }) > (a * b) else true) then 1 else 2
+  }) == 0
   wrong(
     Form(.within, .less, .element, .rest, .minus, .left, .times),
     0u32,
@@ -411,13 +387,9 @@ example {
     0u64,
     (k, op, a, b, c, w) { (if k == 1 then marks[k] else match k { 0 { c } else { a + b } }) - (a + b) else 99 },
   ) == 0
-  wrong(
-    Form(.nested, .number, .share, .turned, .minus, .right, .choice),
-    0u64,
-    (k, op, a, b, c, w) {
-      (if a < b then c else a - b) - (if k == 1 then c / u64(k) else match k { 0 { 3 } else { u64(w) } }) else 99
-    },
-  ) == 0
+  wrong(Form(.nested, .number, .share, .turned, .minus, .right, .choice), 0u64, (k, op, a, b, c, w) {
+    (if a < b then c else a - b) - (if k == 1 then c / u64(k) else match k { 0 { 3 } else { u64(w) } }) else 99
+  }) == 0
   wrong(
     Form(.within, .number, .share, .turned, .xor, .right, .name),
     0u64,
@@ -577,13 +549,9 @@ example {
     0i32,
     (k, op, a, b, c, w) { (if k == 1 then c / i32(k) else i32(w)) else 99 },
   ) == 0
-  wrong(
-    Form(.numbers, .name, .element, .share, .above, .left, .sum),
-    0i32,
-    (k, op, a, b, c, w) {
-      if ((match k { 0 { c } 1 { marks[k] } else { c / i32(k) } }) > (a + b) else true) then 1 else 2
-    },
-  ) == 0
+  wrong(Form(.numbers, .name, .element, .share, .above, .left, .sum), 0i32, (k, op, a, b, c, w) {
+    if ((match k { 0 { c } 1 { marks[k] } else { c / i32(k) } }) > (a + b) else true) then 1 else 2
+  }) == 0
   wrong(
     Form(.zero, .element, .times, .share, .plus, .right, .times),
     0i32,
@@ -626,13 +594,9 @@ example {
     0i64,
     (k, op, a, b, c, w) { match k { 1 { if a < b then marks[k] else a - b } else { c } } else 99 },
   ) == 0
-  wrong(
-    Form(.variants, .less, .share, .name, .above, .right, .name),
-    0i64,
-    (k, op, a, b, c, w) {
-      if (c > (match op { add { a - b } less { c / i64(k) } same { c } }) else true) then 1 else 2
-    },
-  ) == 0
+  wrong(Form(.variants, .less, .share, .name, .above, .right, .name), 0i64, (k, op, a, b, c, w) {
+    if (c > (match op { add { a - b } less { c / i64(k) } same { c } }) else true) then 1 else 2
+  }) == 0
   wrong(
     Form(.zero, .less, .name, .name, .product, .left, .sum),
     0i64,
