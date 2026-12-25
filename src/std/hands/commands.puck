@@ -146,8 +146,9 @@ fn end(r: &Reader, binds: [Bind], i: u32 in 0..binds_most) {
   r.ended = r.ended | bit
 }
 
-fn has_double(binds: [Bind], control: u32) -> bool {
-  return any(for it in binds where it.control == control and it.how == .double)
+// The row of this control for a second press, or an empty one.
+fn double_of(binds: [Bind], control: u32) -> Bind {
+  return first(for it in binds where it.control == control and it.how == .double) else Bind()
 }
 
 fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32) {
@@ -197,7 +198,7 @@ fn release(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u3
   let bit = 1u64 << (control & 63)
   if r.down[control >> 6] & bit == 0 { return }
   r.down[control >> 6] = r.down[control >> 6] & ~bit
-  let doubles = has_double(binds = binds, control = control)
+  let doubles = double_of(binds = binds, control = control).control != 0
   for i in 0..min(length(binds), binds_most) {
     let bind = binds[i]
     let is_own = bind.control == control
@@ -219,7 +220,6 @@ fn release(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u3
         if not is_short { continue }
         if doubles {
           row.pends = true
-          row.since = time
         } else {
           r.begin(binds = binds, i = i, time = time)
           r.end(binds = binds, i = i)
@@ -233,7 +233,9 @@ fn release(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u3
 fn come_due(r: &Reader, binds: [Bind], i: u32 in 0..binds_most, now: u32) {
   if i >= length(binds) { return }
   let row = &r.rows[i]
-  let due = wrap(row.since + time_of(bind = binds[i]))
+  // A tap waits for as long as a second press after the first one can come.
+  let waits_for = if row.pends then double_of(binds = binds, control = binds[i].control) else binds[i]
+  let due = wrap(row.since + time_of(bind = waits_for))
   if wrap(now - due) >= 0x80000000 { return }
   if row.waits and binds[i].how == .hold {
     row.waits = false
@@ -504,8 +506,8 @@ example {
     t.ticks()
     if t.given.began == 1 << 9 { tapped_at = t.from }
   }
-  // 1,000 ms and 50 and 300, up to the end of that tick.
-  tapped_at == 1360000
+  // 1,000 ms and 300, up to the end of that tick.
+  tapped_at == 1312000
 }
 
 // Keys and a stick go no farther together than one alone. The wheel is there for a moment, and the mouse goes on.

@@ -1,0 +1,54 @@
+/// What a world lets the hands of a player feel and see on the device: rumbling, triggers that push back, lights, and
+/// pulses of a touchpad. A world exports `feel` as a [Feel], or as an array with one for each place of its seat, and the
+/// node hands it to the devices after each tick (`spec/input.md` §8). A device takes what it has and leaves the rest.
+module Feels
+
+/// How a trigger of a DualSense pushes back. The way of the trigger has ten zones, 0 at the top.
+export enum Pull: u8 {
+  free = 0
+  stiff = 1      /// From zone [Trigger.from] on, by [Trigger.strength].
+  gun = 2        /// Between two zones, and then it gives way. [Trigger.from] is 2 to 7 and [Trigger.to] up to 8.
+  shake = 3      /// From zone [Trigger.from] on, [Trigger.rate] times in a second.
+  curve = 4      /// Each zone by its own strength.
+}
+export struct Trigger {
+  pull: Pull = .free
+  from: u8 in 0..=9 = 0
+  to: u8 in 0..=9 = 0
+  strength: u8 in 0..=8 = 0
+  rate: u8 = 0
+  curve: u64 = 0      /// The strength of each zone in 4 bits, up to 8, zone 0 lowest.
+}
+
+/// What a touchpad of a controller of Valve plays.
+export enum Play: u8 {
+  nothing = 0
+  pulses = 1     /// [Tap.count] times on for [Tap.first] and off for [Tap.second] microseconds.
+  tick = 2       /// Built into the controller of 2026, as the next one.
+  click = 3
+  tone = 4       /// [Tap.first] hertz for [Tap.count] milliseconds, louder and softer [Tap.second] times in a second.
+  sweep = 5      /// From [Tap.first] to [Tap.second] hertz in [Tap.count] milliseconds.
+  script = 6     /// The one with the number [Tap.first] of those that the controller has.
+}
+/// Something that plays once. It plays again when [turn] is another number.
+export struct Tap { turn: u8 = 0 play: Play = .nothing gain: i8 = 0 first: u16 = 0 second: u16 = 0 count: u16 = 0 }
+
+/// All of it for one player. It goes on as long as the state says so and the world ticks.
+export struct Feel {
+  low: u8 = 0              /// The large motor on the left, or the low tone where a device plays tones.
+  high: u8 = 0             /// The small one on the right.
+  left: u8 = 0             /// The motors in the triggers of an Xbox pad.
+  right: u8 = 0
+  low_tone: u16 = 0        /// In hertz, for a Switch pad: 41 to 626, or 0 for 160.
+  high_tone: u16 = 0       /// 82 to 1253, or 0 for 320.
+  light: u32 = 0           /// 0xRRGGBB. A lamp of one color takes the brightest of the three.
+  number: u8 in 0..=7 = 0  /// Which lamps tell the player, or 0 for the number that the node gives.
+  left_pull: Trigger = Trigger()
+  right_pull: Trigger = Trigger()
+  left_tap: Tap = Tap()
+  right_tap: Tap = Tap()
+}
+
+/// What a device does while no world says anything: it shows whose it is.
+export positional fn at_rest(player: u32 in 0..4) -> Feel { return Feel(light = colors[player]) }
+const colors: [u32; 4] = [0x000040, 0x400000, 0x004000, 0x200020]
