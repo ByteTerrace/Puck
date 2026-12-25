@@ -348,6 +348,8 @@ positional fn with_changes(
       c.rows.push(&m.params, param)
     }
   }
+  // What asks for these numbers can have an arm that none of them comes to.
+  c.settle_claims()
   let rows = stack(Pir.Function)
   rows = Pir.begin(of = &m)
   if not Edited.write(&c, 0, &to) { return none }

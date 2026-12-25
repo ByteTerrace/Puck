@@ -411,7 +411,7 @@ positional fn tell_one(
   for at in c.order(0) {
     let step = c.step(at)
     if at >= before { c.replace(c.read_at(at, 0), c.result(at)) } else { c.settle(at) }
-    if step.op == .prove and is_never(&c, at) { claim_any(&c, at) }
+    c.settle_claim(at)
     if let range = facts.followed(&c, at) { facts.lies(&c, c.result(at), range) }
     if step.op != .call or is_again { continue }
     let called = &all[step.symbol] else { continue }
@@ -831,17 +831,8 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at
     c.remove(at)
     return true
   }
-  if step.op == .prove and is_never(&c, at) { claim_any(&c, at) }
+  c.settle_claim(at)
   return false
-}
-
-// Has the proof [at], at which no call comes, give a number that it claims: that keeps the code valid.
-positional fn claim_any(c: &Edited.Code, at: u32) {
-  let least = c.claimed(at, 0)
-  let type = c.type(c.result(at))
-  let nonzero = c.step(at).traits & .nonzero == .nonzero
-  let bits = Evaluator.bits(type.kind, if least == 0 and nonzero then 1 else least)
-  c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values())
 }
 
 /// The value that a step before put into lane [lane] of [vector], or [Pir.nowhere].
@@ -871,15 +862,6 @@ export positional fn lane_of(c: &Edited.Code, vector: u32, lane: u32) -> u32 {
     }
   }
   return from
-}
-
-// Whether what the step [at] claims contradicts a constant that it reads, or a claim made of that before.
-positional fn is_never(c: &Edited.Code, at: u32) -> bool {
-  let first = c.read_at(at, 0)
-  if length(c.known(first)) != 0 { return true }
-  let before = c.maker(first)
-  return c.step(before).op == .prove
-      and (c.claimed(at, 0) > c.claimed(before, 1) or c.claimed(at, 1) < c.claimed(before, 0))
 }
 
 // Whether all copies of [own] add little.

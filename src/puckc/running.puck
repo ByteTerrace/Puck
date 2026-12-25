@@ -607,7 +607,15 @@ positional fn edit(
       let worlds = stack(Lists.List(Builds.World))
       if not is_same {
         Shell.warn("puckc: the edit was not taken: the worlds have to stay the same while they play\n")
-      } else if compose_all(&m, &s, &b, &worlds) and publish(&m, p.root, worlds.used()) {
+      } else if not compose_all(&m, &s, &b, &worlds) {
+        // It said why.
+      } else if not publish(&m, p.root, worlds.used()) {
+        let _ = Workspace.refuse(
+          first = "the edit was not taken: another program holds `",
+          second = m.room.joined([p.root, "/edit"]),
+          third = "`, or it cannot be written",
+        )
+      } else {
         for k in 0..worlds.count {
           let one = &worlds.used()[k] else { break }
           Building.say_plan(&m, false, &one)

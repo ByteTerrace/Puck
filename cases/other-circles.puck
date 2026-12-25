@@ -1,0 +1,349 @@
+/// Other forms of `three-in-a-circle.puck`, each of which went over the return address as that did. Where a turn of the
+/// loop ends, the values that it hands on in a circle are moved all at once, and where some of them wait in the frame,
+/// each ring needs a register for the value that goes first. One that is free serves all rings, one after the other.
+///
+/// Each form stands twice. An `example` has it as it stopped: with structs of zeros, two of them the same, and three
+/// turns, which tells that it ends and nothing of where a struct went. A `property` has it with drawn structs that all
+/// differ and a drawn count, against the one that so many turns bring to the front.
+module OtherCircles
+
+struct Inner { m6: u128 = 0 m7: u64 = 0 m8: u128 = 0 m9: u128 = 0 m10: u64 = 0 m11: u128 = 0 }
+struct Outer { m0: u8 = 0 m1: u256 = 0 m2: Inner = Inner() }
+
+// The loops written where they run, with structs of 15 words of which nothing reads `m6` in the end: five words of each
+// go around in registers and in the frame, and the others in blocks.
+fn in_place(v0_in: Outer, v1_in: Outer, is0: Outer) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  let v3 = stack([Outer; 3])
+  v3[2] = v0
+  v1 = v3[0]
+  var x1 = v0
+  var y1 = v0
+  var z1 = v1
+  for _ in 0..3 {
+    let t = x1
+    x1 = y1
+    y1 = z1
+    z1 = t
+  }
+  v1 = x1
+  var x2 = v1
+  var y2 = v0
+  var z2 = v0
+  for _ in 0..3 {
+    let t = x2
+    x2 = y2
+    y2 = z2
+    z2 = t
+  }
+  v0 = x2
+  v3[1] = v1
+  var bad: u32 = 0
+  if v0.m0 != is0.m0 { bad = bad | 1 }
+  if v0.m1 != is0.m1 { bad = bad | 1 }
+  if v0.m2.m7 != is0.m2.m7 { bad = bad | 1 }
+  if v0.m2.m8 != is0.m2.m8 { bad = bad | 1 }
+  if v0.m2.m9 != is0.m2.m9 { bad = bad | 1 }
+  if v0.m2.m10 != is0.m2.m10 { bad = bad | 1 }
+  if v0.m2.m11 != is0.m2.m11 { bad = bad | 1 }
+  return bad
+}
+example { in_place(v0_in = Outer(), v1_in = Outer(), is0 = Outer()) == 0 }
+
+fn in_place_drawn(a: Outer, b: Outer, c: Outer, times: u32) -> Outer {
+  var v0 = a
+  var v1 = b
+  var v2 = c
+  let v3 = stack([Outer; 3])
+  v3[2] = v0
+  var x1 = v0
+  var y1 = v1
+  var z1 = v2
+  for _ in 0..times {
+    let t = x1
+    x1 = y1
+    y1 = z1
+    z1 = t
+  }
+  v1 = x1
+  var x2 = v2
+  var y2 = v1
+  var z2 = v0
+  for _ in 0..times {
+    let t = x2
+    x2 = y2
+    y2 = z2
+    z2 = t
+  }
+  v0 = x2
+  v3[1] = v1
+  return v0
+}
+
+property(a: Outer, b: Outer, c: Outer, times: u32 in 0..7) {
+  // The first loop brings one of the three to the front, and the second one has it in the middle.
+  in_place_drawn(a = a, b = b, c = c, times = times) == (if times % 3 == 0 then c else if times % 3 == 1 then b else a)
+}
+
+// ---- Two values that trade places, three whose circle two loops make, and three in a loop that a `break` ends, with
+// structs of 16 words. Then four values, with structs of 8 words. Nothing reads `m1` of them in the end.
+
+fn traded(a: T, b: T, times: u32) -> T where T in any {
+  var x = a
+  var y = b
+  for _ in 0..times {
+    let t = x
+    x = y
+    y = t
+  }
+  return x
+}
+
+fn turned_in_two(a: T, b: T, c: T, times: u32) -> T where T in any {
+  var x = a
+  var y = b
+  var z = c
+  for _ in 0..times {
+    let t = x
+    x = y
+    y = t
+  }
+  for _ in 0..times {
+    let t = y
+    y = z
+    z = t
+  }
+  return x
+}
+
+fn turned_until(a: T, b: T, c: T, times: u32) -> T where T in any {
+  var x = a
+  var y = b
+  var z = c
+  for k in 0..8 {
+    if k >= times { break }
+    let t = x
+    x = y
+    y = z
+    z = t
+  }
+  return x
+}
+
+struct Wide { m0: u256 = 0 m1: u256 = 0 m2: u256 = 0 m3: u256 = 0 }
+
+fn differs(one: Wide, other: Wide) -> u32 {
+  var bad: u32 = 0
+  if one.m0 != other.m0 { bad = bad | 1 }
+  if one.m2 != other.m2 { bad = bad | 1 }
+  if one.m3 != other.m3 { bad = bad | 1 }
+  return bad
+}
+
+fn two(v0_in: Wide, v1_in: Wide, is0: Wide) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  let v3 = stack([Wide; 3])
+  v3[2] = v0
+  v1 = v3[0]
+  v0 = traded(a = v1, b = v0, times = 3)
+  v3[1] = v1
+  return differs(one = v0, other = is0)
+}
+example { two(v0_in = Wide(), v1_in = Wide(), is0 = Wide()) == 0 }
+
+fn two_drawn(a: Wide, b: Wide, times: u32) -> Wide {
+  var v0 = a
+  var v1 = b
+  let v3 = stack([Wide; 3])
+  v3[2] = v0
+  v0 = traded(a = v1, b = v0, times = times)
+  v3[1] = v1
+  return v0
+}
+
+property(a: Wide, b: Wide, times: u32 in 0..7) {
+  two_drawn(a = a, b = b, times = times) == (if times % 2 == 0 then b else a)
+}
+
+fn in_two(v0_in: Wide, v1_in: Wide, is0: Wide) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  let v3 = stack([Wide; 3])
+  v3[2] = v0
+  v1 = v3[0]
+  v0 = turned_in_two(a = v1, b = v0, c = v0, times = 3)
+  v3[1] = v1
+  return differs(one = v0, other = is0)
+}
+example { in_two(v0_in = Wide(), v1_in = Wide(), is0 = Wide()) == 0 }
+
+fn in_two_drawn(a: Wide, b: Wide, c: Wide, times: u32) -> Wide {
+  var v0 = a
+  var v1 = b
+  var v2 = c
+  let v3 = stack([Wide; 3])
+  v3[2] = v0
+  v0 = turned_in_two(a = v1, b = v0, c = v2, times = times)
+  v3[1] = v1
+  return v0
+}
+
+property(a: Wide, b: Wide, c: Wide, times: u32 in 0..7) {
+  // The second loop leaves the first of the three where it is.
+  in_two_drawn(a = a, b = b, c = c, times = times) == (if times % 2 == 0 then b else a)
+}
+
+fn until(v0_in: Wide, v1_in: Wide, is0: Wide) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  let v3 = stack([Wide; 3])
+  v3[2] = v0
+  v1 = v3[0]
+  v1 = turned_until(a = v0, b = v0, c = v1, times = 3)
+  v0 = turned_until(a = v1, b = v0, c = v0, times = 3)
+  v3[1] = v1
+  return differs(one = v0, other = is0)
+}
+example { until(v0_in = Wide(), v1_in = Wide(), is0 = Wide()) == 0 }
+
+fn until_drawn(a: Wide, b: Wide, c: Wide, times: u32) -> Wide {
+  var v0 = a
+  var v1 = b
+  var v2 = c
+  let v3 = stack([Wide; 3])
+  v3[2] = v0
+  v1 = turned_until(a = v0, b = v1, c = v2, times = times)
+  v3[1] = v1
+  return v1
+}
+
+// This one was wrong until `trades-in-some-turns.puck` was right: behind the `break` a branch hands the three on.
+property(a: Wide, b: Wide, c: Wide, times: u32 in 0..7) {
+  until_drawn(a = a, b = b, c = c, times = times) == (if times % 3 == 0 then a else if times % 3 == 1 then b else c)
+}
+
+fn turned_four(a: T, b: T, c: T, times: u32) -> T where T in any {
+  var x = a
+  var y = b
+  var z = c
+  var w = a
+  for _ in 0..times {
+    let t = x
+    x = y
+    y = z
+    z = w
+    w = t
+  }
+  return x
+}
+
+struct Short { m0: u8 = 0 m1: u256 = 0 m2: u128 = 0 m3: u64 = 0 }
+
+fn four(v0_in: Short, v1_in: Short, is0: Short) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  let v3 = stack([Short; 3])
+  v3[2] = v0
+  v1 = v3[0]
+  v1 = turned_four(a = v0, b = v0, c = v1, times = 3)
+  v0 = turned_four(a = v1, b = v0, c = v0, times = 3)
+  v3[1] = v1
+  var bad: u32 = 0
+  if v0.m0 != is0.m0 { bad = bad | 1 }
+  if v0.m2 != is0.m2 { bad = bad | 1 }
+  if v0.m3 != is0.m3 { bad = bad | 1 }
+  return bad
+}
+example { four(v0_in = Short(), v1_in = Short(), is0 = Short()) == 0 }
+
+fn four_drawn(a: Short, b: Short, c: Short, times: u32) -> Short {
+  var v0 = a
+  var v1 = b
+  var v2 = c
+  let v3 = stack([Short; 3])
+  v3[2] = v0
+  v1 = turned_four(a = v0, b = v1, c = v2, times = times)
+  v3[1] = v1
+  return v1
+}
+
+property(a: Short, b: Short, c: Short, times: u32 in 0..7) {
+  // The fourth of the circle is the first one again.
+  four_drawn(a = a, b = b, c = c, times = times) == (if times % 4 == 1 then b else if times % 4 == 2 then c else a)
+}
+
+/// The same without structs. Three numbers that come in wait in the frame behind a call, since the four that the last
+/// loop reads most often and the count have the registers that a call leaves alone. Then each turn hands three times
+/// three numbers on in a circle, with one register free.
+module CirclesBehindACall
+
+// It calls itself, so that it stays a call.
+positional fn slow(n: u64, left: u32) -> u64 depth 3 bound 8 {
+  if left != 0 { return slow(wrap(n * 3 + 1), left / 8) }
+  return n
+}
+
+fn traded(v0: u64, v1: u64, v2: u64, w0: u64, w1: u64, w2: u64, w3: u64, times: u32) -> u64 {
+  let a = slow(v0, 8)
+  var x0 = a
+  var x1 = wrap(a + 1)
+  var x2 = wrap(a + 2)
+  var y0 = v0
+  var y1 = v1
+  var y2 = v2
+  var z0 = wrap(a * 5)
+  var z1 = wrap(a * 7)
+  var z2 = wrap(a * 9)
+  for _ in 0..times {
+    let t0 = x0
+    x0 = y0
+    y0 = z0
+    z0 = t0
+    let t1 = x1
+    x1 = y1
+    y1 = z1
+    z1 = t1
+    let t2 = x2
+    x2 = y2
+    y2 = z2
+    z2 = t2
+  }
+  let all = wrap(x0 + x1 * 3 + x2 * 5 + y0 * 11 + y1 * 13 + y2 * 15 + z0 * 21 + z1 * 23 + z2 * 25)
+  let sums = stack([u64; 2])
+  for i in 0..times {
+    for j in 0..times {
+      sums[0] = wrap(sums[0] * w0 + w1)
+      sums[1] = wrap(sums[1] * w2 + w3)
+    }
+  }
+  return wrap(all + sums[0] + sums[1])
+}
+
+// The same, with the circle worked out from what is left of the turns behind whole rounds.
+fn slowly(v0: u64, v1: u64, v2: u64, w0: u64, w1: u64, w2: u64, w3: u64, times: u32 in 0..8) -> u64 {
+  let a = slow(v0, 8)
+  let x = stack([a, wrap(a + 1), wrap(a + 2)])
+  let y = stack([v0, v1, v2])
+  let z = stack([wrap(a * 5), wrap(a * 7), wrap(a * 9)])
+  var all: u64 = 0
+  for k in 0..3 {
+    let first = if times % 3 == 0 then x[k] else if times % 3 == 1 then y[k] else z[k]
+    let second = if times % 3 == 0 then y[k] else if times % 3 == 1 then z[k] else x[k]
+    let third = if times % 3 == 0 then z[k] else if times % 3 == 1 then x[k] else y[k]
+    all = wrap(all + first * (2 * k + 1) + second * (2 * k + 11) + third * (2 * k + 21))
+  }
+  var one: u64 = 0
+  var two: u64 = 0
+  for i in 0..times * times {
+    one = wrap(one * w0 + w1)
+    two = wrap(two * w2 + w3)
+  }
+  return wrap(all + one + two)
+}
+
+property(v: u64, w: u64, times: u32 in 0..7) {
+  let fast = traded(v0 = v, v1 = wrap(v + 1), v2 = ~v, w0 = w, w1 = 5, w2 = wrap(w + 7), w3 = 9, times = times)
+  fast == slowly(v0 = v, v1 = wrap(v + 1), v2 = ~v, w0 = w, w1 = 5, w2 = wrap(w + 7), w3 = 9, times = times)
+}
