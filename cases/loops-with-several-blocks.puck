@@ -381,3 +381,43 @@ property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32, turned: bool) {
   raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n))
   all(for i: u32 in 0..n { a[i + back] == wrap(wrap(seed * (i % back + 1)) + i / back + 1) })
 }
+
+// ---- Few numbers copied within one buffer
+
+// A copy from the first number on, and one from the last, do what one store after the other does, also where nobody sees
+// that both views lie in one buffer.
+fn copies_within(
+  n: u32 in 0..=40,
+  past: u32 in 0..=12,
+  up: bool,
+  down: bool,
+  turned: bool,
+  like: T,
+) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; 60])
+  let want = stack([T; 60])
+  for i: u32 in 0..60 {
+    a[i] = wrap(T(i * 77 + 1)) ^ like
+    want[i] = a[i]
+  }
+  let to = if up != turned then past else 0
+  let from = if up != turned then 0 else past
+  for k in 0..n {
+    let i = if down then n - 1 - k else k
+    want[to + i] = want[from + i]
+  }
+  let first = address(a[0]) + (if up then past else 0) * size(T)
+  let second = address(a[0]) + (if up then 0 else past) * size(T)
+  let places = stack([first, second, first])
+  let which: u32 = if turned then 1 else 0
+  let x = view_from_pointer(&[T], places[which], n)
+  let y = view_from_pointer([T], places[which + 1], n)
+  if down { for k in 0..n { x[n - 1 - k] = y[n - 1 - k] } } else { Views.copy_items(to = x, from = y) }
+  return all(for i in 0..60 { a[i] == want[i] })
+}
+property(n: u32 in 0..=40, past: u32 in 0..=12, up: bool, down: bool, turned: bool) {
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u8)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u16)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u32)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u64)
+}

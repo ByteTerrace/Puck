@@ -804,8 +804,8 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     return if fits then ordered(&c, &l, &b, value) else refuse(&b)
   }
   if op == .clamp {
-    let raised = two(&c, &b, .greatest, exact(&c, &l, &b, x), exact(&c, &l, &b, y))
-    return two(&c, &b, .least, raised, exact(&c, &l, &b, c.read_at(at, 2)))
+    let raised = topmost(&c, &b, .greatest, exact(&c, &l, &b, x), exact(&c, &l, &b, y))
+    return topmost(&c, &b, .least, raised, exact(&c, &l, &b, c.read_at(at, 2)))
   }
   if op == .count_ones and b.upper and b.bytes == 8 and c.type(x) == b.lane {
     return put(&c, &b, Pir.Step(op = .lanes_ones), [low(&c, &l, &b, x)], b.all)
@@ -814,7 +814,8 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     let turned = bits_turned_of(&c, value)
     if turned != nowhere { return bits_turned(&c, &b, exact(&c, &l, &b, turned)) }
   }
-  if op.within(.least, .bits_xor) { return two(&c, &b, op, exact(&c, &l, &b, x), exact(&c, &l, &b, y)) }
+  if op.within(.least, .greatest) { return topmost(&c, &b, op, exact(&c, &l, &b, x), exact(&c, &l, &b, y)) }
+  if op.within(.bits_and, .bits_xor) { return two(&c, &b, op, exact(&c, &l, &b, x), exact(&c, &l, &b, y)) }
   if whole and (op.within(.add, .multiply) or op == .shift_left) {
     if step.mode != .saturate { return low(&c, &l, &b, value) }
     if op == .add or op == .subtract {
@@ -1052,6 +1053,15 @@ positional fn two_signed(c: &Edited.Code, b: &Block, row: Pir.Step, x: u32, y: u
 // Where [x] is greater than [y].
 positional fn above(c: &Edited.Code, b: &Block, x: u32, y: u32) -> u32 {
   return put(&c, &b, Pir.Step(op = .lanes_above), [x, y], b.all)
+}
+
+// The least or the greatest of two lanes without a sign, as [op] says. Zen 2 compares words only with a sign, and the bit
+// that turns them is one value in front of the loop.
+positional fn topmost(c: &Edited.Code, b: &Block, op: Pir.Op, x: u32, y: u32) -> u32 {
+  if b.bytes != 8 or b.masks { return two(&c, &b, op, x, y) }
+  let half = all(&c, &b, half_of(&b))
+  let is_first = above(&c, &b, two(&c, &b, .bits_xor, x, half), two(&c, &b, .bits_xor, y, half))
+  return if op == .greatest then blended(&c, &b, is_first, x, y) else blended(&c, &b, is_first, y, x)
 }
 
 // The lesser or the greater of each two lanes.
@@ -2646,7 +2656,8 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   if type.lanes == 1 or op == .constant or op == .load or op == .prove or op == .convert or op == .wrap { return 0 }
   let bytes = type.kind.bytes()
   if op == .multiply { return if bytes == 2 then 1 else 9 }
-  if op == .least or op == .greatest { return if bytes == 8 then 9 else 1 }
+  // Of words without a sign the top bits are turned before, so that three follow each other. The first is for any unit.
+  if op == .least or op == .greatest { return if bytes == 8 then 7 else 1 }
   // One unit chooses, and the same one alone tells which of two words is greater.
   if op == .select or (op.within(.less, .at_least) and c.type(c.read_at(at, 0)).kind.bytes() == 8) { return 3 }
   if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
@@ -2761,7 +2772,7 @@ positional fn block_at_turn(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u
 positional fn merged(c: &Edited.Code, b: &Block, carry: Apart.Carry, start: u32, x: u32, y: u32) -> u32 {
   let is_order = carry.op == .least or carry.op == .greatest
   if is_order and is_signed(&b, c.type(start)) { return extreme(&c, &b, carry.op, x, y) }
-  return two(&c, &b, carry.op, x, y)
+  return if is_order then topmost(&c, &b, carry.op, x, y) else two(&c, &b, carry.op, x, y)
 }
 
 // The loop [row] of as many blocks a turn as [many] says, from the turn [first] on as long as one of its turns begins
@@ -3325,6 +3336,21 @@ positional fn both_ends(c: &Edited.Code, l: &Apart.Loop, b: &Block, bytes: u32, 
   yields(&c, &b, hands.used())
 }
 
+// Whether a loop that [copies] up to the turn [final] may read all numbers before it stores one: no store comes to a
+// place that a later turn reads. So the target does not begin behind the first number and before the end, or going down
+// the source does not.
+positional fn reads_ahead(c: &Edited.Code, l: &Apart.Loop, b: &Block, final: u32) -> u32 {
+  let word = Pir.single(kind = .u64)
+  let to = first(for one in l.accesses.used() where one.writes) else { return refuse(&b) }
+  let from = first(for one in l.accesses.used() where not one.writes) else { return refuse(&b) }
+  b.index = count(&c, &b, 0)
+  let target = turned(&c, &b, .convert, address(&c, &l, &b, to.near, b.width), word)
+  let source = turned(&c, &b, .convert, address(&c, &l, &b, from.near, b.width), word)
+  let far = if b.back then two(&c, &b, .subtract, source, target) else two(&c, &b, .subtract, target, source)
+  let turns = two(&c, &b, .add, turned(&c, &b, .convert, final, word), word(&c, &b, 1))
+  return two(&c, &b, .at_least, far, two(&c, &b, .multiply, turns, word(&c, &b, b.bytes)))
+}
+
 // Does all turns of a loop that [copies] or [fills], fewer than a block has. One comparison stands before each size,
 // and the way for fewer numbers goes on without a jump. So a single number, which is what is left then, takes no jump
 // at all. Views that may overlap are asked about where there is more than one, and then the loop does the turns.
@@ -3347,7 +3373,7 @@ positional fn few_numbers(c: &Edited.Code, l: &Apart.Loop, b: &Block, starts: [u
     both_ends(&c, &l, &b, b.bytes, starts)
     b.to = c.step(more).other
     let final = sum(&c, &l, &b, l.last, l.last.plus, nowhere)
-    let apart = fork(&c, &b, all_apart(&c, &l, &b, final), Pir.Step(mark = mark))
+    let apart = fork(&c, &b, reads_ahead(&c, &l, &b, final), Pir.Step(mark = mark))
     c.room.push(&forks, apart)
     c.room.push(&around, b.to)
     b.to = c.step(apart).other
