@@ -71,6 +71,16 @@ positional fn number(p: &Pen, n: u64, bytes: u64 in 1..=8) -> u64 {
 export positional fn byte(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 1)) }
 export positional fn half(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 2)) }
 export positional fn word(p: &Pen, n: u32) -> u32 { return wrap(p.number(n, 4)) }
+
+// Into a text that has some bytes and mostly room for more.
+workload(n: u32, had: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.raw_bytes(stack([u8; 64])[0..had])
+  p.word(n)
+}
 export positional fn long(p: &Pen, n: u64) -> u64 { return p.number(n, 8) }
 
 /// Passes whether something is so, in 8 bits: 1 or 0. Any other byte is refused as if the text ended there, so what is
@@ -107,10 +117,29 @@ property(n: u32) {
   p.is_whole()
 }
 
+workload(is: bool, had: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.raw_bytes(stack([u8; 64])[0..had])
+  p.flag(is)
+}
+
 /// Passes a text with its length in 16 bits, and one with its length in 32.
 export positional fn string(p: &Pen, it: [u8]) -> [u8] {
   let bytes = p.half(clamp(length(it)))
   return if p.writes then p.raw_bytes(it) else p.bytes.take(bytes)
+}
+
+// A name.
+workload(n: u32 in 1..=31, had: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.raw_bytes(stack([u8; 64])[0..had])
+  p.string(stack([u8; 31])[0..n])
 }
 export positional fn long_text(p: &Pen, it: [u8]) -> [u8] {
   let bytes = p.word(clamp(length(it)))
@@ -131,6 +160,16 @@ example {
   not p.is_whole()
 }
 
+// A source file of a few KB.
+workload(n: u32 in 500..=4000, had: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.raw_bytes(stack([u8; 64])[0..had])
+  p.long_text(stack([u8; 4000])[0..n])
+}
+
 /// Passes a digest. For an empty text it writes one of zeros. Any other must have [digest_bytes], or [is_whole] says
 /// no.
 export positional fn digest(p: &Pen, it: [u8]) -> [u8] {
@@ -141,6 +180,15 @@ export positional fn digest(p: &Pen, it: [u8]) -> [u8] {
   }
   let _ = p.raw_bytes(stack([u8; digest_bytes]))
   return ""
+}
+
+workload(had: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.raw_bytes(stack([u8; 64])[0..had])
+  p.digest(stack([u8; digest_bytes]))
 }
 
 /// Passes how many [items] there are, in 32 bits, and each of them by [each].

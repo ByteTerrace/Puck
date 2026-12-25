@@ -260,7 +260,11 @@ export positional fn across_packed(w: &WasmDesk.Work, step: Pir.Step) {
       w.set(w.slot_of(v, 0))
     }
     lanes_least {
-      if nth_size(kind) == 3 { least_long(&w, a, kind, v) } else { in_one(&w, a, kind, code_for(.least, false, kind), v) }
+      if nth_size(kind) == 3 {
+        least_long(&w, a, kind, v)
+      } else {
+        in_one(&w, a, kind, code_for(.least, false, kind), v)
+      }
     }
     lanes_and { in_one(&w, a, kind, .v128_and, v) }
     lanes_or { in_one(&w, a, kind, .v128_or, v) }
