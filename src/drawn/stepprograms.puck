@@ -444,7 +444,7 @@ positional fn times(p: &Program, k: u32) {
   p.desk.work(.product, exact)
 }
 
-// What the node [at] gave, in the steps of [to], into [Desk.to].
+// What the node [at] gave, in the steps of [to], into [WideNumbers.Desk.to].
 positional fn load(p: &Program, at: u32, to: Node) {
   let one = node(&p, at)
   for i in 0..8u32 { p.desk.a[i] = p.held[at * 8 + i] else 0 }
@@ -463,7 +463,7 @@ positional fn load_both(p: &Program, a: u32, b: u32, to: Node) {
   for i in 0..8 { p.desk.b[i] = two[i] }
 }
 
-// Makes [Desk.to] its size. Returns whether it was below 0.
+// Makes [WideNumbers.Desk.to] its size. Returns whether it was below 0.
 positional fn make_size(p: &Program) -> bool {
   if not WideNumbers.is_high(p.desk.to) { return false }
   for i in 0..8 {
@@ -474,7 +474,7 @@ positional fn make_size(p: &Program) -> bool {
   return true
 }
 
-// Divides [Desk.to], which is not below 0, by [by] bit for bit. Returns whether something is left.
+// Divides [WideNumbers.Desk.to], which is not below 0, by [by] bit for bit. Returns whether something is left.
 positional fn divide(p: &Program, by: u64) -> bool {
   var rest: u64 = 0
   for back in 0..256u32 {
@@ -491,7 +491,7 @@ positional fn divide(p: &Program, by: u64) -> bool {
 
 enum Rounds: u8 { nearest = 0 down = 1 }
 
-// Rounds [Desk.to], a number of 1 / (2^[frac] * [over] * [by]), to one of 1 / 2^[to]. A negative [by] is one of
+// Rounds [WideNumbers.Desk.to], a number of 1 / (2^[frac] * [over] * [by]), to one of 1 / 2^[to]. A negative [by] is one of
 // [is_other].
 positional fn round_to(p: &Program, frac: u32, over: u32, by: u64, is_other: bool, to: u32 in 0..=62, rounds: Rounds) {
   let is_under = make_size(&p) != is_other
@@ -531,7 +531,7 @@ positional fn round_to(p: &Program, frac: u32, over: u32, by: u64, is_other: boo
   p.desk.work(.difference, exact)
 }
 
-// The number in [Desk.to] as one of [kind], at the end of the type if it lies past it.
+// The number in [WideNumbers.Desk.to] as one of [kind], at the end of the type if it lies past it.
 positional fn stopped(p: &Program, kind: Kind) -> u64 {
   let least: u64 = if kind == .fixed then (1 << 63) + 1 else 1 << 63
   let most: u64 = (1 << 63) - 1
@@ -616,7 +616,7 @@ positional fn shared_steps(p: &Program, a: u32, b: u32) -> Node {
   return Node(frac = max(one.frac, two.frac), over = shared_over(one.over, two.over))
 }
 
-// Works out [one] of its parts, into [Desk.to].
+// Works out [one] of its parts, into [WideNumbers.Desk.to].
 positional fn run_one(p: &Program, one: Node) -> bool {
   let from = node(&p, one.a)
   match one.does {
