@@ -92,4 +92,4 @@ server has to give the page by `https` or on this machine.
 | [`host`](host) | the host of a circle |
 | [`src/std/voice`](../std/voice) | Opus, circles, and the sound of a room |
 | [`src/std/faces`](../std/faces) | painting, the tree of parts and previews |
-| [`src/voicetrials`](../voicetrials) | trials with published numbers, chance and several programs |
+| [`tests/voicetrials`](../../tests/voicetrials) | trials with published numbers, chance and several programs |
