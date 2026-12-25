@@ -226,6 +226,7 @@ export positional fn name_of(key: [u8; 65], to: &[u8; 16]) {
 /// Opens the host whose files are in [folder], or begins one there. [founding] is the name of the invitation for the
 /// first device, which counts until somebody has come in by it.
 export positional fn open(r: &Relay, folder: [u8], own: Hpke.Pair, founding: [u8; 16]) -> bool {
+  r.files_most = files_usual
   if length(folder) > 256 { return false }
   for i in 0..length(folder) { r.folder[i] = folder[i] }
   r.folder_count = u32(length(folder))
