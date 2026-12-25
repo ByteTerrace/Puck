@@ -2667,7 +2667,7 @@ positional fn type_of_ways(c: &Checking.Checking, node: u32) -> Checking.Said {
 // What the choice [node] gives with more of an expression around it, such as an operator or a conversion. Of that only
 // the low bits count in the type [cut] if that is one.
 //
-// Where [want] is exact its numbers are so too, and only the whole has to fit. If an `else` is around that, whatever else
+// Where [asked] is exact its numbers are so too, and only the whole has to fit. If an `else` is around that, whatever else
 // fails in a way leads there: then each way gives a value that may be none, as right in front of the `else`.
 positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
   var want = asked
