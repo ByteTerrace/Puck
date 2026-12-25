@@ -35,7 +35,7 @@ export positional fn begins(c: &Checking.Checking, type: u32, node: u32) {
     if c.row(type).is.form == .open {
       TellTypes.zeroed(&c, node, type)
     } else if c.fault(node) {
-      TellResults.stack_type(&c, node)
+      TellResults.room_type(&c, node, traits & .kept != .none)
     }
   }
 }

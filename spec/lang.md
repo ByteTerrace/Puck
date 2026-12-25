@@ -1214,6 +1214,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 An allocation fails if the source lacks space or the byte count exceeds
 2³² − 1. See [failure](#failure) for handling `none` (`T032`). Zero bytes must
 represent a valid `T` (`A003`), so a view starts empty even inside a struct.
+`room` takes no initial values: for a struct without such a zero ask for
+[`T?`](../cases/room-for-what-may-be-missing.puck), whose elements begin as `none`.
 
 Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lifetimes)
 for how calls retain them.

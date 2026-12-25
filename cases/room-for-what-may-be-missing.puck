@@ -1,0 +1,20 @@
+/// `room` begins with zeros, so a struct without one stands there as an optional, which begins as `none`.
+module RoomForWhatMayBeMissing
+import Arenas
+import Memory
+
+struct Item { count: u32 in 1..=4 = 1 }
+
+fn make(source: &Memory.Source) -> u32 {
+  let all = room([Item?; 4], &source) else { return 77 }
+  if any(for it in all { it != none }) { return 78 }
+  all[2] = Item(count = 3)
+  let one = all[2] else { return 79 }
+  return one.count + u32(count(for it in all where it == none))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  make(source = &arena.source) == 6
+}
