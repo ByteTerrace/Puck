@@ -47,6 +47,7 @@ export positional fn all(r: &TrialRuns.Run) {
   let j = &Jobs.open(&base)[0] else { return }
   hide(&r, &j)
   azure(&r, &j)
+  if is_set(&r, &j, "PUCK_LIVE_VAULT") { vault(&r, &j) }
   machine(&r, &j)
   caller(&r, &j)
   aws(&r, &j)
@@ -96,7 +97,6 @@ positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
   forbidden(&r, &j, &box)
   azure_links(&r, &j, &box)
   tidy(&r, &j, &box)
-  if is_set(&r, &j, "PUCK_LIVE_VAULT") { vault(&r, &j, &who) }
 }
 
 positional fn name_of(j: &Jobs.Job, name: [u8]) -> [u8] { return j.room.joined([j.variable("PUCK_LIVE_PREFIX"), name]) }
@@ -220,15 +220,27 @@ positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.works(&r, &j, "nothing is left under its folder", is_done and page.things.count == 0)
 }
 
-positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job, who: &Credentials.Credential) {
+positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.begin(&r, "Key Vault")
+  let who = stack(Credentials.Credential)
+  if not AzureChains.usual(&j, &who, &stack(AzureChains.Options(machine_last = true))) {
+    TrialRuns.works(&r, &j, "the usual chain", false)
+    return
+  }
   let place = j.variable("PUCK_LIVE_VAULT")
   let name = j.room.joined(["puck-identity-test-", Pkce.new_uuid(&j)])
   let is_set = KeyVaults.set(&j, place, &who, name, "made up", "text/plain")
   TrialRuns.works(&r, &j, "set a secret", is_set)
   if not is_set { return }
   TrialRuns.works(&r, &j, "get it", Secrets.reveal(KeyVaults.get(&j, place, &who, name, "")) == "made up")
+  let all = stack(Lists.List(KeyVaults.Known))
+  let next = stack(Texts.Cursor(rest = ""))
+  var is_listed = KeyVaults.list(&j, place, &who, &all, &next)
+  while is_listed and next.rest != "" bound 100 { is_listed = KeyVaults.list(&j, place, &who, &all, &next) }
+  TrialRuns.works(&r, &j, "list it", is_listed and any(for one in all.used() { one.name == name }))
   TrialRuns.works(&r, &j, "delete it", KeyVaults.remove(&j, place, &who, name))
+  let is_there = Secrets.is_there(KeyVaults.get(&j, place, &who, name, ""))
+  TrialRuns.fails(&r, &j, "get what is gone", is_there, .absent, "SecretNotFound")
 }
 
 // The identity of the machine that this runs on.
