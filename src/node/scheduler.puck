@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, Vk, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, TickEnvs, Vk, Win
 import Boots
 import Bytes
 import Devices

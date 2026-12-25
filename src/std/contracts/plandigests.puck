@@ -1,0 +1,59 @@
+/// The digests by which the compiler and the node name what a plan holds (`spec/plan.md` §2 and §3): what a tick does,
+/// what is shown, and what lies where in the arena.
+///
+/// Of a whole plan that is read, [Blueprints.arena_digest] gives the last one. Who reads its blocks in place begins
+/// with [begin_arena], gives each block to [add_block] in the order of the plan, and ends with [Sha256.finish].
+module PlanDigests
+import Sha256
+
+// Where in a plan the kind and the system stand, then the sizes of its sections, and where the first section begins.
+const kind_at: u64 = 8
+const sizes_at: u64 = 16
+const sections_at: u64 = 32
+
+/// Writes the digest of what a tick of [plan] does to [out], from all bytes of the plan.
+export fn simulation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
+  let h = stack(Sha256.Hasher)
+  h.update("puck.simplan.v1\0")
+  h.update(plan[kind_at..sizes_at] else "")
+  h.update(plan[sections_at..sections_at + section_bytes(plan = plan, nth = 0)] else "")
+  h.finish(out)
+}
+
+/// Writes the digest of what [plan] shows to [out], from all bytes of the plan.
+export fn presentation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
+  let h = stack(Sha256.Hasher)
+  let from = sections_at + section_bytes(plan = plan, nth = 0)
+  h.update("puck.present.v1\0")
+  h.update(plan[from..from + section_bytes(plan = plan, nth = 1)] else "")
+  h.finish(out)
+}
+
+fn section_bytes(plan: [u8], nth: u32 in 0..2) -> u64 in 0..=greatest(u32) {
+  let sizes = plan[sizes_at + 4 * nth..] else { return 0 }
+  return if length(sizes) < 4 then 0 else load(u32, sizes)
+}
+
+/// Begins the digest of an arena of [bytes] bytes with [count] blocks. [h] is a new hasher, or one that is finished.
+export fn begin_arena(h: &Sha256.Hasher, bytes: u32, count: u32) {
+  h.update("puck.arena.v1\0")
+  add_word(h = &h, word = bytes)
+  add_word(h = &h, word = count)
+}
+
+/// Adds the next block of the arena, of which [layout] is the digest.
+export fn add_block(h: &Sha256.Hasher, key: [u8], layout: [u8], offset: u32, bytes: u32) {
+  let count = stack([u8; 2])
+  store(u16, count, wrap(length(key)))
+  h.update(count)
+  h.update(key)
+  h.update(layout)
+  add_word(h = &h, word = offset)
+  add_word(h = &h, word = bytes)
+}
+
+fn add_word(h: &Sha256.Hasher, word: u32) {
+  let four = stack([u8; 4])
+  store(u32, four, word)
+  h.update(four)
+}
