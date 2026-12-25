@@ -42,11 +42,19 @@ identity(a: T in 0.., b: T in 1..) {
   floor_divide(a = a, b = b) == a / b when bits(T) > 128
 }
 
-// What [nearest_divide] gives for a power of two.
-fn nearest_shift(a: T, b: T in 1..) -> T where T in signed {
+/// Returns `a / b` rounded to the nearest integer, ties to even, for a [b] that is a power of two: [a] without its low
+/// bits. For another [b] the result is meaningless. Unlike [nearest_divide] it also takes numbers without a sign.
+export fn nearest_shift(a: T, b: T in 1..) -> T where T in integer {
   let q = a >> tzcnt(b)
   let r = a & (b - 1)
   return if r + (q & 1) > b - r then wrap(q + 1) else q
+}
+
+property(a: T in 0.., by: u32 in 0..bits(T) - 1) {
+  let b: T = 1 << by
+  let past = a % b
+  let is_up = past > b - past or (past == b - past and a / b % 2 != 0)
+  nearest_shift(a = a, b = b) == a / b + (if is_up then 1 else 0)
 }
 
 /// Returns `a / b` rounded to the nearest integer, ties to even.

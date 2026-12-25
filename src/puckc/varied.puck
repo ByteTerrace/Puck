@@ -4,6 +4,7 @@
 /// An edit of what most programs have in few places first puts that there ([Edit.before]), and then changes it.
 raw module Varied
 import Alterations
+import Chance
 import Files
 import Grammar
 import Lists
@@ -69,17 +70,13 @@ export struct File { path: [u8] = "" text: [u8] = "" named: bool = false standar
 export struct Edit { before: [File] after: [File] said: [u8] }
 
 /// What the edits are made with. The texts are from [room]. [seed] decides which edits come.
-export struct Maker { room: Supplies.Supply by: ptr seed: u64 count: u32 }
+export struct Maker { room: Supplies.Supply by: ptr seed: u64 drawn: u64 count: u32 }
 
 /// A number below [end], and another one each time.
 export positional fn draw(w: &Maker, end: u32) -> u32 {
-  var x = max(w.seed, 1)
-  x = x ^ (x >> 12)
-  x = x ^ wrap(x << 25)
-  x = x ^ (x >> 27)
-  w.seed = x
-  let mixed: u64 = wrap(x * 0x2545F4914F6CDD1D)
-  return wrap(u32((mixed >> 32) % max(end, 1)))
+  let draw = Chance.splitmix64(seed = w.seed, index = w.drawn)
+  wrap(w.drawn += 1)
+  return Chance.below(draw = u32(draw >> 32), n = max(end, 1))
 }
 
 // ---- A file

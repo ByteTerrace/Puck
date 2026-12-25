@@ -3,6 +3,8 @@
 /// so that every machine reads and writes the same.
 module Literals
 import BigIntegers
+import Bits
+import Integers
 import Kinds
 import Texts
 
@@ -139,10 +141,8 @@ positional fn half_of(of: u32) -> u16 {
   // Its fraction with the leading bit, and how many of its bits a `float16` does not have there.
   let whole = (size & 0x7FFFFF) | 0x800000
   let off = if exponent >= 113 then 13 else 126 - exponent
-  let kept = whole >> off
-  let rest = whole & ((1u32 << off) - 1)
-  let middle = 1u32 << (off - 1)
-  let rounded = if rest > middle or (rest == middle and kept % 2 == 1) then kept + 1 else kept
+  // It has 11 bits at most, or is the number behind them.
+  let rounded = min(Integers.nearest_shift(a = whole, b = 1 << off), 1 << 11)
   let field = if exponent >= 113 then exponent - 113 else 0
   return sign | u16(min((field << 10) + rounded, 0x7C00))
 }
@@ -193,8 +193,7 @@ positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
 
 // The bits that a lane of [kind] has.
 positional fn mask(kind: Kinds.Kind) -> u128 {
-  let bytes = kind.bytes()
-  return if bytes >= 16 then greatest(u128) else (1u128 << (8 * bytes)) - 1
+  return Bits.low_mask(count = 8 * u32(min(kind.bytes(), 16)))
 }
 
 // The greatest number of [kind], as bits.
