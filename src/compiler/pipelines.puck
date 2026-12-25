@@ -678,8 +678,10 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   if stores {
     let last = u32(wrap(s.stored - 1)) % core.kept
     let before = u32(wrap(s.stored - 2)) % core.kept
-    s.kept[last].retired = s.retired
-    s.kept[last].left = max(s.retired, wrap(s.kept[before].left + 1))
+    // A vector comes to its store later than a number does, and no store retires before the one ahead of it.
+    let given = wrap(done + (if is_vector then core.given else 0))
+    s.kept[last].retired = max(s.retired, given, s.kept[before].retired)
+    s.kept[last].left = max(s.kept[last].retired, wrap(s.kept[before].left + 1))
   }
   s.ended[s.order % core.reorder] = s.retired
   wrap(s.order += 1)
@@ -868,6 +870,11 @@ example {
   took_about([0x89, 0x4C, 0x24, 0xF0, 0x89, 0x4C, 0x24, 0xF4, 0x48, 0x8B, 0x54, 0x24, 0xF0], 211)
   // mov [rsp-16], ecx; mov [rsp-8], rcx; movups xmm0, [rsp-16]
   took_about([0x89, 0x4C, 0x24, 0xF0, 0x48, 0x89, 0x4C, 0x24, 0xF8, 0x0F, 0x10, 0x44, 0x24, 0xF0], 211)
+  // mov [rsp-16], ecx; mov [rsp-8], rcx; movups xmm0, [rsp-16]; movups [rsp-64], xmm0
+  took_about(
+    [0x89, 0x4C, 0x24, 0xF0, 0x48, 0x89, 0x4C, 0x24, 0xF8, 0x0F, 0x10, 0x44, 0x24, 0xF0, 0x0F, 0x11, 0x44, 0x24, 0xC0],
+    251,
+  )
   // Two such pairs and then both loads, which wait together.
   took_about(
     [

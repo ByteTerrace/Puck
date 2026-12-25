@@ -300,12 +300,6 @@ number ENOSYS : code == 37 or code == <38>
 number EOPNOTSUPP : code == 37 or code == 38 or code == <95>
 number ENOENT : return code == <2> or
 number ENOTDIR : code == 2 or code == <20>
-room sizeof(struct statfs) : let about = stack(<256>)
-number EXT4_SUPER_MAGIC : return kind == <0xEF53>
-number BTRFS_SUPER_MAGIC : or kind == <0x9123683E>
-number XFS_SUPER_MAGIC : or kind == <0x58465342>
-number F2FS_SUPER_MAGIC : or kind == <0xF2F52010>
-number TMPFS_MAGIC : or kind == <0x01021994>
 number EINVAL : return code == <22> or
 number ENOSYS : code == 22 or code == <38>
 number EOPNOTSUPP : code == 22 or code == 38 or code == <95>
