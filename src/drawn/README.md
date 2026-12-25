@@ -10,6 +10,9 @@ It starts `puckc` through the [stub](../stub/README.md).
 |---|---|
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
+| `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
+| `pressed` | Shift wide numbers often in loops, so that registers are short |
+| `widecmp` | Compare wide numbers with each other and with constants |
 
 ## A model that shares a fault with the compiler
 
@@ -18,10 +21,10 @@ A fault of the compiler could make both wrong in the same way, and the program w
 pass. No reader can see that from the code. Three things stand against it:
 
 1. Build `drawn` with the seed of `vnext`, and try another head with it.
-2. The model does no wide arithmetic. It [moves cells](wholeprograms.puck), and each
-   cell holds the number of a drawn literal. A model of wide numbers works on 32-bit
-   words in plain steps.
-3. Answers from outside Puck stay as examples where a model does arithmetic.
+2. No model does wide arithmetic. That of whole structs [moves cells](wholeprograms.puck),
+   and each cell holds the number of a drawn literal. That of [numbers](numberprograms.puck)
+   works on [32-bit words](widenumbers.puck) in plain steps.
+3. Answers of Python stay as examples of those steps.
 
 ## Decisions
 
@@ -51,3 +54,16 @@ the kind cannot reach the place and needs a wider draw, or no program can see th
 mistake. The first find of `blocks` came from such a wider draw: three structs that
 go around in a circle made machine code write over its return address. Thousands of
 programs from older generators in Python had not found it.
+
+These mistakes in [the blocks of structs](../compiler/blocks.puck) show what the kinds
+for structs reach:
+
+| Planted | Found |
+|---|---|
+| A part of a block is taken for another one, or the block is kept or shared too long | Yes |
+| `is_there` does not ask whether the other side of a branch still reads the block | Not yet: the compiler that it builds is wrong, so the draw has to be wider |
+| `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
+
+Two others are no trial, since the whole compiler comes out in the same bytes with
+them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a
+closed function.

@@ -903,7 +903,8 @@ positional fn change(r: &Revisions.Revision, h: &Handed, i: u32, found: Found) -
   return true
 }
 
-// Whether `x`, which operation `i` reads, or what that is made of, may come from the last turn of a loop.
+// Whether `x`, which operation `i` reads, or what that is made of, may come from the last turn of a loop. It asks for the
+// time that such a value would take ([is_early]): what a program gives is the same without it.
 positional fn may_turn(r: &Revisions.Revision, i: u32, x: Operations.Operand) -> bool {
   if is_copied(&r, x) { return true }
   let at = giver(&r, i, x) else { return false }
