@@ -19,14 +19,14 @@ Arenas.mark                                        25.7                25.7
 Arenas.mark usual                                  2.00                23.4  jumps 0.00 0.00
 Arenas.move                                        4.34                4.34
 Arenas.next_range                                  2.57                2.57
-Arenas.open                                        12682.2 + 20.6 each  12682.2 + 20.6 each
+Arenas.open                                        12684.2 + 20.6 each  12684.2 + 20.6 each
 Arenas.open_range                                  12681.4 + 20.6 each  12681.4 + 20.6 each
 Arenas.over                                        5.77                5.77
 Arenas.reserved                                    1.80 + 1.14 each    1.80 + 1.14 each
 Arenas.reset                                       0.06 + 933.5 each   0.06 + 933.5 each
 Arenas.reset_keeping                               0.10 + 932.7 each   0.10 + 932.7 each
 Arenas.resize                                      14733.6 + 21.6 each  14733.6 + 21.6 each
-Arenas.root                                        20245.2 + 1029.3 each  20245.2 + 1029.3 each
+Arenas.root                                        20248.6 + 1029.3 each  20248.6 + 1029.3 each
 Arenas.root_range                                  20245.6 + 1029.3 each  20245.6 + 1029.3 each
 Arenas.take                                        14692.6 + 20.9 each  14692.6 + 20.9 each
 Arenas.widen                                       13749.2 + 20.6 each  13749.2 + 20.6 each
@@ -186,6 +186,7 @@ Cpu.isa_level_from_cpuid by the worlds             20.9                40.5  0.0
 Cpu.limit_isa                                      120.2               120.2
 Cpu.missing_baseline_feature                       183.0               183.0
 Cpu.missing_upper_feature                          292.2               292.2
+Cpu.take_isa                                       120.2               120.2
 Cylinders.closest_point                            37.3                145.3
 Cylinders.closest_point usual                      34.6                145.3  jumps 0.02 0.98
 Cylinders.project_to_circle                        35.0                143.0
@@ -555,11 +556,11 @@ Reserves.count_as                                  7.60                7.60
 Reserves.held                                      10296.2 at 100 each  10296.2 at 100 each
 Reserves.holds                                     11785.3 at 100 each  11785.3 at 100 each
 Reserves.in_use                                    2.39 + 0.61 each    2.39 + 0.61 each
-Reserves.open                                      5252.6 + 1023.0 each  5252.6 + 1023.0 each
+Reserves.open                                      5255.0 + 1023.0 each  5255.0 + 1023.0 each
 Reserves.range_for                                 2.57                2.57
 Reserves.reset                                     9372196.3 at 100 each  9372196.3 at 100 each
-Reserves.resize                                    35000.7 + 1149.0 each  35000.7 + 1149.0 each
-Reserves.take                                      34780.6 + 1050.5 each  34780.6 + 1050.5 each
+Reserves.resize                                    35002.2 + 1149.0 each  35002.2 + 1149.0 each
+Reserves.take                                      34784.9 + 1050.5 each  34784.9 + 1050.5 each
 Rings.clear for u32                                0.29                0.29
 Rings.drop_first for u32                           2.86                2.86
 Rings.extend for u32                               3.14                3.14
