@@ -7,6 +7,7 @@ import Checking
 import Claims
 import Clauses
 import Defaults
+import Entries
 import Expressions
 import Families
 import Lineages
@@ -108,7 +109,16 @@ positional fn known_in(c: &Checking.Checking, node: u32) {
     let kind = c.kind(at)
     if kind != .NamedType and kind != .Name { continue }
     let what = Families.meant(&c, at)
-    if what.means == .type { known(&c, what.at) }
+    // A function in a constant can take the state, which holds no such struct.
+    let own = c.structs.get(what.at) else Checking.Struct()
+    let is_begun = own.is_begun and own.type == 0
+    // One that takes the struct in which it stands is meant to lie in a value of that.
+    if is_begun and what.means == .type {
+      var around = c.tree.parent(at)
+      while around > node and c.kind(around) != .BehaviourType bound nowhere { around = c.tree.parent(around) }
+      if around > node and c.kind(around) == .BehaviourType { TellTypes.no_function_here(&c, around) }
+    }
+    if what.means == .type or (what.means == .state and not is_begun) { known(&c, what.at) }
   }
 }
 
@@ -277,6 +287,10 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   var own = Types.Part(name = name, type = type.type, was = Lineages.earlier(&c, node, false))
   let value = begun(&c, node)
   if value == nowhere or not c.goes_on() { return own }
+  if Entries.holds(&c, type.type) {
+    TellTypes.begun_function(&c, value)
+    return own
+  }
   let is = c.row(type.type).is
   if is.form == .array {
     own.start = Defaults.array(&c, value, type.type)

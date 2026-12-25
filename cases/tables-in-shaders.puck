@@ -1,0 +1,26 @@
+// A shader that calls through a table of functions, as it does through a `match`.
+module Lamps
+
+state { mood: u32 in 0..3 = 0 }
+tick { mood = (mood + 1) % 3 }
+
+fn bright(x: float32) -> float32 { return x }
+fn dim(x: float32) -> float32 { return x * 0.25 }
+fn dark(x: float32) -> float32 { return x * 0.0 }
+const lights: [fn(x: float32) -> float32; 3] = [bright, dim, dark]
+struct Lamp { ink: float32x3 of: fn(x: float32) -> float32 }
+const lamps: [Lamp; 3] = [
+  Lamp(ink = (1, 0, 0), of = dim),
+  Lamp(ink = (0, 1, 0), of = bright),
+  Lamp(ink = (0, 0, 1), of = dark)
+]
+
+pass night: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment() -> color0 {
+    let much = lights[latest(mood)](x = 1.0)
+    let lamp = lamps[latest(mood)]
+    (lamp.ink * lamp.of(x = much), 1)
+  }
+  draw 3
+}
