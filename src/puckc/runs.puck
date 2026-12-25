@@ -1,6 +1,9 @@
 /// Runs code that the compiler has just made, in this very process ([TrialCode.Host]). Each call is one of [Faults], so
 /// a fault ends the call and not `puckc`. Several threads can call at the same time, each with a seat of its own
 /// ([TrialCode.Ended.seat]). Another thread looks at what runs, and ends a call that does not end.
+///
+/// The code runs on a stack that each seat has for it ([lay_stack]). The one of the thread has what the compiler works
+/// with, and code that is wrong could write over that and return as if nothing were.
 raw module Runs
 import Answered
 import Bytes
@@ -25,7 +28,8 @@ struct State {
   // What [Faults.watch] reads: while it is 0 each call is behind all others, so that [Os.stop] may end the one that it
   // is asked to.
   event: u64
-  seats: ptr           // The [Seat] of each.
+  seats: ptr           // The [Seat] of each, and the stacks of the handlers behind each other.
+  handlers: ptr
 }
 cell state
 
@@ -37,8 +41,19 @@ struct Seat {
   // What that one saw here when it looked last, and how often.
   seen: u32
   looks: u32
-  apart: [u32; 11]
+  space: ptr           // The addresses for the stack of the calls, or null before the first of them,
+  laid: u64            // and how many bytes of these are that stack now, up to [behind_stack] before their end.
+  apart: [u32; 6]
 }
+
+// The most that a stack can take, and the addresses behind it that nobody can reach. A seat has as many below it, of
+// which the system may need some to tell of a fault ([Os.heard_below]).
+const most_stack: u64 = Os.deep_stack
+const behind_stack: u64 = 65536
+const space_bytes: u64 = most_stack + 2 * behind_stack
+const page: u64 = 4096
+// The stack that the handlers of a thread have.
+const handler_stack: u64 = 65536
 
 positional fn seat_at(nth: u32 in 0..Faults.ranges) -> ptr {
   return State(address(state)).seats + u64(nth) * size(Seat)
@@ -48,8 +63,9 @@ fn begin() -> bool {
   let s = &State(address(state))
   s.event = no_event
   s.seats = Os.reserve(bytes = Faults.ranges * size(Seat))
+  s.handlers = Os.reserve(bytes = Faults.ranges * handler_stack)
   let memory = Os.reserve(bytes = Faults.room)
-  if memory == null or s.seats == null { return false }
+  if memory == null or s.seats == null or s.handlers == null { return false }
   Faults.begin(memory = memory)
   Faults.watch(event = address(s.event))
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
@@ -70,6 +86,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     place = address(place),
     release = address(release),
     call = address(call),
+    enter = address(enter),
     stack = stack,
     seats = if is_page then 1 else Faults.ranges,
     upper = Cpu.isa_level() == 2,
@@ -125,22 +142,69 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
 
 fn release(copy: ptr) { Os.release(at = copy) }
 
+// The thread that makes the calls of [seat] hears faults on a stack of its own, if the system has that.
+fn enter(seat: u32) {
+  let at = State(address(state)).handlers + u64(seat % Faults.ranges) * handler_stack
+  let _ = Os.hear_on(at = at, bytes = handler_stack)
+}
+
+// Has [s] have a stack of [needed] bytes, all zeros, and a page more. Nobody can reach what lies behind it or below it.
+// Returns the address behind it, or 0 where the calls run on the stack of the thread, as in a page or without memory.
+positional fn lay_stack(s: &Seat, needed: u64) -> u64 {
+  if Os.system == "web" or needed == 0 or needed > most_stack - 2 * page { return 0 }
+  if s.space == null { s.space = Os.reserve_space(bytes = space_bytes) }
+  if s.space == null { return 0 }
+  let high = s.space + (space_bytes - behind_stack)
+  let bytes = (needed + 2 * page - 1) / page * page
+  let below = Os.heard_below
+  if s.laid != 0 { Os.decommit_pages(at = ptr(wrap(u64(high) - s.laid - below)), bytes = wrap(s.laid + below)) }
+  s.laid = 0
+  let low = wrap(u64(high) - bytes)
+  if not Os.commit_pages(at = ptr(wrap(low - below)), bytes = bytes + below)
+      or not Os.guard_page(at = ptr(wrap(low - page))) {
+    return 0
+  }
+  s.laid = bytes
+  return u64(high)
+}
+
+// Says what the code did that [fault] ended, if that was at the stack from [low] to [high]. Then no address is worth to
+// be told: it is another one each time.
+positional fn tell_stack(w: &Texts.Writer, fault: &Faults.Call, low: u64, high: u64) -> bool {
+  let at = u64(fault.address)
+  if low == 0 or fault.cause != .memory { return false }
+  if fault.below < low {
+    w.write("the stack of this trial ran out")
+    return true
+  }
+  let is_above = at >= high and at - high < behind_stack
+  if not is_above and (at >= low or at < sat(low - behind_stack)) { return false }
+  w.write(if fault.writes then "this block writes outside its memory, " else "this block reads outside its memory, ")
+  w.write(if is_above then "above its stack" else "below its stack")
+  return true
+}
+
 fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let to = &view_from_pointer(&[TrialCode.Ended], ended, 1)[0]
   let seat = to.seat % Faults.ranges
   let s = &Seat(seat_at(seat))
+  if to.is_first or to.stack >= s.laid { let _ = lay_stack(&s, to.stack) }
+  to.is_first = false
+  let high = if s.laid == 0 then 0 else u64(s.space) + (space_bytes - behind_stack) else 0
+  let low = sat(high - s.laid)
   // The other thread may end the call after the one that it meant. That is then made again.
   for _ in 0..100 {
     let number = max(wrap(s.number + 1), 1)
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
-    let made: u32? = Faults.run(
+    let made: u32? = Faults.run_trial(
       place = seat,
       thread = Os.thread_id(),
       target = target,
       context = frame,
-      from = number,
-      to = number,
+      number = number,
+      low = low,
+      high = high,
     )
     atomic_exchange(u32, address(s.busy), 0)
     if let there = made { return there }
@@ -159,9 +223,14 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       return 0
     }
     to.way = .fault
-    if fault.cause == .memory { to.address = u64(fault.address) }
     let w = stack(Texts.Writer(to = to.text))
-    Faults.describe(w = &w, fault = &fault)
+    if tell_stack(&w, &fault, low, high) {
+      // The page that told of it is one like others now, so the next call gets another stack.
+      to.is_first = true
+    } else {
+      if fault.cause == .memory { to.address = u64(fault.address) }
+      Faults.describe(w = &w, fault = &fault)
+    }
     to.count = wrap(u32(length(w.shortened())))
     return 0
   }
