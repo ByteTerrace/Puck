@@ -355,7 +355,10 @@ export positional fn convert(
   // What a processor asks of a number that gets narrower it does not ask of lanes.
   let is_one = c.draft.code.type(x.value).lanes == 1
   if op == .wrap and is_one and a.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
-    from = proved(&c, x, false, x.after)
+    // What a check says of it holds behind that check, and it may stand in front of one.
+    let is_in_front = c.draft.code.place(after).region != c.draft.region
+    if is_in_front and not Bounds.full(a.kind).within(own) { after = c.draft.here() }
+    from = proved(&c, x, false, after)
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let type = Pir.vector(kind = kind, lanes = c.draft.code.type(x.value).lanes)
