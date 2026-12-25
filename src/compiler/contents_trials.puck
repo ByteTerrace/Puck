@@ -1,6 +1,7 @@
 /// Tries [Contents] on code that is drawn: reads and writes through two addresses that can be the same or overlap, and
-/// of a buffer that a call may know, with branches, loops and calls between them. Many of the writes put back what was
-/// read from there. The steps are played before the pass and behind it, and both have to leave the same memory.
+/// of a buffer that a call may know, with branches, loops and calls between them, and moves of some lanes of 64 bytes
+/// through masks. Many of the writes put back what was read from there. The steps are played before the pass and behind
+/// it, and both have to leave the same memory.
 module ContentsTrials
 import Arenas
 import Chance
@@ -34,7 +35,8 @@ fn @main(%p0: ptr 64, %p1: ptr 64, %to: ptr 256, %v0: u32, %v1: u32) -> () effec
 
 // ---- Playing
 
-struct Played { memory: &[u8] held: &[u64] frame: u32 }
+// Of a mask [held] has a bit for each lane. The vectors of 64 bytes lie in [broad].
+struct Played { memory: &[u8] held: &[u64] broad: &[u8] frame: u32 }
 
 positional fn word(memory: [u8], at: u64, bytes: u32) -> u64 {
   var made: u64 = 0
@@ -65,6 +67,21 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
       stack {
         made = p.frame
         for k in 0..64 { p.memory[made + k] = 0 else { break } }
+      }
+      lanes_first { set(&p, c.result(at), greatest(u64) >> clamp(64 - i64(min(one, 63)), 1, 63)) }
+      load_lanes, store_lanes {
+        let reads = step.op == .load_lanes
+        let from = wrap((if reads then one else two) + wrap(u64(step.number)))
+        let mask = p.held[c.read_at(at, if reads then 1 else 2)] else 0
+        let lanes = &p.broad[64 * u64(if reads then c.result(at) else c.read_at(at, 0))..][0..64] else { break }
+        for k in 0..64 {
+          let is_in = (mask >> (k / 4)) & 1 != 0
+          if reads {
+            lanes[k] = if is_in then (p.memory[wrap(from + k)] else 0) else 0
+          } else if is_in {
+            p.memory[wrap(from + k)] = lanes[k] else { break }
+          }
+        }
       }
       call {
         for k in 0..4 { put(p.memory, wrap(one + 4 * k), 4, wrap(word(p.memory, wrap(one + 4 * k), 4) * 31 + k)) }
@@ -100,9 +117,12 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
       }
       else { }
     }
-    if step.op != .branch and step.op != .loop and c.give_count(at) == 1 { give(&c, &p, c.result(at), made) }
+    let is_given = step.op == .branch or step.op == .loop or step.op == .lanes_first or step.op == .load_lanes
+    if not is_given and c.give_count(at) == 1 { give(&c, &p, c.result(at), made) }
   }
 }
+
+positional fn set(p: &Played, value: u32, number: u64) { p.held[value] = number else { return } }
 
 positional fn give(c: &Edited.Code, p: &Played, value: u32, number: u64) {
   let bytes = c.type(value).kind.bytes()
@@ -113,7 +133,8 @@ positional fn give(c: &Edited.Code, p: &Played, value: u32, number: u64) {
 positional fn played(c: &Edited.Code, second: u32, x: u32, y: u32) -> [u8] {
   let memory: &[u8] = c.room.zeros(most)
   for k in 0..length(memory) { memory[k] = wrap(u8(k * 167 + k / 256 * 29)) }
-  let p = stack(Played(memory = memory, held = c.room.zeros(c.values.count), frame = frame_at))
+  let count = u64(c.values.count)
+  let p = stack(Played(memory = memory, held = c.room.zeros(count), broad = c.room.zeros(64 * count), frame = frame_at))
   let numbers = stack([0u32, second, answers_at, x, y])
   let given = c.params(0)
   for k in 0..5 { if let value = given[k] { give(&c, &p, value, numbers[k]) } }
@@ -240,6 +261,30 @@ positional fn choice(d: &Drawn) {
   write(&d, made, place, at)
 }
 
+// Some of the 16 words behind one address go to another one, through a mask each.
+positional fn some_lanes(d: &Drawn) {
+  let made = fresh(&d)
+  let from = some_place(&d)
+  let to = some_place(&d)
+  for k in 0..2u32 {
+    say_number(&d, "  %c", made)
+    say_number(&d, ".", k)
+    say_number(&d, " = const u32 ", 1 + draw(&d, 5))
+    say_number(&d, "\n  %k", made)
+    say_number(&d, ".", k)
+    say_number(&d, " = lanes.first boolx16, %c", made)
+    say_number(&d, ".", k)
+    say(&d, "\n")
+  }
+  say_number(&d, "  %x", made)
+  say_number(&d, " = load.lanes u32x16, %p", from)
+  say_number(&d, " + 0, %k", made)
+  say_number(&d, ".0\n  store.lanes %x", made)
+  say_number(&d, ", %p", to)
+  say_number(&d, " + 0, %k", made)
+  say(&d, ".1\n")
+}
+
 positional fn region(d: &Drawn, deep: u32 in 0..=4) depth 5 bound 4096 {
   let values = d.values.count
   let places = d.places.count
@@ -286,6 +331,8 @@ positional fn region(d: &Drawn, deep: u32 in 0..=4) depth 5 bound 4096 {
       say(&d, ", 4\n")
       d.room.push(&d.places, made)
     } else if kind == 16 and draw(&d, 2) == 0 {
+      some_lanes(&d)
+    } else if kind == 16 {
       say_number(&d, "  call @touch(%p", some_place(&d))
       say(&d, ")\n")
     } else if kind >= 17 and deep > 0 {
@@ -382,13 +429,13 @@ positional fn is_right(seed: u64, ordered: bool, x: u32, y: u32) -> bool {
 }
 
 property(seed: u64, ordered: bool, x: u32 in 0..4, y: u32) {
-  for k in 0..4u32 { is_right(Chance.splitmix64(seed = seed, index = k), ordered, x, y) }
+  for k in 0..16u32 { is_right(Chance.splitmix64(seed = seed, index = k), ordered, x, y) }
 }
 
 // ---- Shapes
 
-// What the pass leaves of the reads and writes of the function with the steps [steps]: for each `r` or `w`, the bytes
-// behind the address, and `{` and `}` around those of a region.
+// What the pass leaves of the reads and writes of the function with the steps [steps]: for each `r` or `w`, or `R` or `W`
+// through a mask, the bytes behind the address, and `{` and `}` around those of a region.
 positional fn left_of(steps: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
   let room = stack(Supplies.Supply)
   room.open(&from.source)
@@ -405,8 +452,9 @@ positional fn left_of(steps: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
     let step = c.step(walk.at)
     if step.region != 0 {
       room.push(&said, if walk.done then '}' else '{')
-    } else if step.op == .load or step.op == .store {
-      room.push(&said, if step.op == .load then 'r' else 'w')
+    } else if step.op.within(.load, .store_lanes) {
+      let letter: u8 = match step.op { load { 'r' } load_lanes { 'R' } store { 'w' } else { 'W' } }
+      room.push(&said, letter)
       room.push_number(&said, u32(clamp(step.number, 0, 1000)))
     }
     walk = c.next(walk)
@@ -464,6 +512,20 @@ const one_way: [u8] = """
     yield %m
   }
   store loose %n, %p0 + 0
+"""
+
+// The other address, which is written on one way, may be the same.
+const both_put_back: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %o = load loose u32, %p1 + 0
+  %t = lt %v0, %v1
+  %n = if %t -> (u32) {
+    yield %v0
+  } else {
+    yield %o
+  }
+  store loose %n, %p1 + 0
+  store loose %m, %p0 + 0
 """
 
 const changed_one_way: [u8] = """
@@ -531,6 +593,62 @@ const written_in_part: [u8] = """
   store loose %m, %p0 + 0
 """
 
+// The mask leaves the second word as it was, and the first of the other address, which may be the same.
+const written_through_a_mask: [u8] = """
+  store loose %v0, %p0 + 0
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %x = load.lanes u32x16, %p1 + 0, %k
+  store.lanes %x, %p0 + 0, %k
+  %m = load loose u32, %p0 + 0
+  %n = add.wrap %m, %v1
+  store loose %n, %to + 0
+"""
+
+const read_through_a_mask: [u8] = """
+  %m = load loose u32, %p0 + 0
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %x = load.lanes u32x16, %p1 + 0, %k
+  %n = load loose u32, %p0 + 0
+  %a = add.wrap %m, %n
+  store loose %a, %to + 0
+  store.lanes %x, %to + 64, %k
+"""
+
+// A buffer that a write through a mask has the address of is still the function's own.
+const own_through_a_mask: [u8] = """
+  %own = stack 128
+  store loose %v0, %own + 0
+  store loose %v0, %own + 64
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %x = load.lanes u32x16, %p1 + 0, %k
+  store.lanes %x, %own + 0, %k
+  call @touch(%p1)
+  %m = load loose u32, %own + 0
+  %n = load loose u32, %own + 64
+  %a = add.wrap %m, %n
+  store loose %a, %to + 0
+"""
+
+const masked_in_turns: [u8] = """
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %all = loop bound 9 carry(%sum: u32 = %v0) -> (u32) {
+    %m = load loose u32, %p0 + 0
+    %n = load loose u32, %p0 + 60
+    %o = load loose u32, %p0 + 64
+    %x = load.lanes u32x16, %p0 + 0, %k
+    store.lanes %x, %p0 + 0, %k
+    %a = add.wrap %m, %n
+    %b = add.wrap %a, %o
+    %next = add.wrap %sum, %b
+    next %next
+  }
+  store loose %all, %to + 0
+"""
+
 const flagged: [u8] = """
   %m = load loose u32, %p0 + 0
   %f = load u32, %p1 + 0
@@ -551,6 +669,7 @@ example {
   left_of(from_another, false, &arena) == "r0w0"
   // The write goes into the side that changes something, and stays where a side wrote something else.
   left_of(one_way, false, &arena) == "{w0}"
+  left_of(both_put_back, false, &arena) == "r0{w0}w0"
   left_of(changed_one_way, false, &arena) == "r0{w0}w0"
   // No turn reads what the one before it left.
   left_of(in_turns, true, &arena) == "r8{w8}"
@@ -559,6 +678,12 @@ example {
   left_of(behind_a_fault, false, &arena) == "r60{{}r64}"
   left_of(written_before_the_end, false, &arena) == "r0{}w0w0"
   left_of(written_in_part, false, &arena) == "r0w2w0"
+  // A write through a mask ends what is known of its lanes. A read through one ends nothing, but in code of a node.
+  left_of(written_through_a_mask, false, &arena) == "w0R0W0r0w0"
+  left_of(read_through_a_mask, false, &arena) == "r0R0w0W64"
+  left_of(read_through_a_mask, true, &arena) == "r0R0r0w0W64"
+  left_of(own_through_a_mask, false, &arena) == "w0w64R0W0r0w0"
+  left_of(masked_in_turns, false, &arena) == "r64{r0r60R0W0}w0"
   // Behind a word of another thread everything can be new.
   left_of(flagged, true, &arena) == "r0r0w0"
   left_of(flagged, false, &arena) == ""

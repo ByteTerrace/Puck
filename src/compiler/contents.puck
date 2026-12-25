@@ -332,10 +332,16 @@ positional fn write(c: &Edited.Code, w: &Work, at: u32) {
   if free {
     if let known = find(&c, &w, cell) {
       let held = (w.now.get(known) else cell).value
-      if is_same(&c, &w, held, value) or sink(&c, &w, at, cell, held) {
+      let is_there = is_same(&c, &w, held, value)
+      if is_there or sink(&c, &w, at, cell, held) {
         c.remove(at)
         w.is_changed = true
-        let _ = w.now.remove(known)
+        // In a side it still writes, and another address may be the same place.
+        if is_there {
+          let _ = w.now.remove(known)
+        } else {
+          let _ = w.now.remove_where((it) { may_meet(&c, &w, it, cell) })
+        }
         note(&c, &w, cell)
         return
       }
