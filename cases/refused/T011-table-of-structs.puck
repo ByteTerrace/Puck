@@ -1,0 +1,28 @@
+/// A table of structs lies member by member, so no view shows it. What goes over it takes a block instead.
+module TableOfStructs
+
+struct Rail { from: u32 to: u32 }
+const rails: [Rail] = [Rail(from = 1, to = 4), Rail(from = 4, to = 9)]
+
+fn longest(of: [Rail]) -> u32 {
+  var most: u32 = 0
+  for one in of { most = max(most, sat(one.to - one.from)) }
+  return most
+}
+
+fn longest_by(count: u32 in 0..=64, rail: fn(nth: u32 in 0..64) -> Rail) -> u32 {
+  var most: u32 = 0
+  for nth in 0..count {
+    let one = rail(nth = nth)
+    most = max(most, sat(one.to - one.from))
+  }
+  return most
+}
+
+fn by_block() -> u32 {
+  return longest_by(count = u32(length(rails)), rail = (nth) { rails[nth] else Rail(from = 0, to = 0) })
+}
+
+fn by_view() -> u32 {
+  return longest(of = rails)  // says T011 "numbers can" "`for`"
+}

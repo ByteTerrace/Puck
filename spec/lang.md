@@ -895,6 +895,9 @@ const largest: u32 = {
   list. One without names is refused (`T033`). `puckc check --fix` names what stands there in the order of the numbers.
   A value of the enum reads the table, `prices[item]`, and always finds an element. No number does (`T001`). The enum
   holds no payloads, and its numbers go from 0 on without a gap.
+- A table of numbers or payload-free enums can be shown as a view. [One of structs](../cases/refused/T011-table-of-structs.puck)
+  cannot (`T011`): the numbers of each member lie together, so that a read takes only the member that it names, and
+  no element lies anywhere as a whole. Go over it with `for`, read `rails[i]`, or hand a function a block that does.
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
