@@ -95,7 +95,9 @@ export fn evaluate(
   let first_other = b.lanes[0] else 0
   let out = to[0..count] else { return 0 }
   if op == .direction { return if a.direction(count, &to) then count else 0 }
-  if op.within(.lanes_sum, .lanes_total) or op == .lanes_marks { return if a.across(op, &out) then count else 0 }
+  if op.within(.lanes_sum, .lanes_total) or op == .lanes_marks or op.within(.lanes_and, .lanes_xor) {
+    return if a.across(op, &out) then count else 0
+  }
   if op == .lanes_pairs { return if a.paired(&b, type.kind, &out) then count else 0 }
   if op.within(.lanes_first, .lanes_pack) { return if masked(op, &a, &b, &out) then count else 0 }
   if op.within(.lanes_lookup, .bytes_pack) { return if a.moved(&b, op, type.kind, &out) then count else 0 }
@@ -143,6 +145,19 @@ export fn evaluate(
         return 0
       }
       out[k] = bits(type.kind, x)
+      continue
+    }
+    if op == .lanes_roots {
+      out[k] = root(i256(a.bits_at(k)), 1)
+      continue
+    }
+    if op == .lanes_zeros {
+      out[k] = bits(type.kind, i256(lzcnt(a.bits_at(k))) - 128 + width(type.kind))
+      continue
+    }
+    if op == .lanes_upper {
+      let product: i256 = x * y else { return 0 }
+      out[k] = bits(type.kind, product >> (width(type.kind) & 127))
       continue
     }
     if op == .clamp and a.type.kind.is_fixed() and y > z { return 0 }
@@ -210,11 +225,13 @@ positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
   let bytes = clamp(of.type.kind.bytes(), 1, 16)
   let lanes = of.lanes
   if length(lanes) == 0 or length(out) == 0 { return false }
-  var all: u128 = if op == .lanes_least then greatest(u128) else 0
+  var all: u128 = if op == .lanes_least or op == .lanes_and then greatest(u128) else 0
   for k in 0..min(length(lanes), most_lanes) {
     let one = lanes[k]
     if op == .lanes_least {
       all = min(all, one)
+    } else if op.within(.lanes_and, .lanes_xor) {
+      all = if op == .lanes_and then all & one else if op == .lanes_or then all | one else all ^ one
     } else if op == .lanes_total {
       all = wrap(all + one) & greatest(u64)
     } else if op == .lanes_sum or op == .lanes_ones {

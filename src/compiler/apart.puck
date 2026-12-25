@@ -159,6 +159,11 @@ positional fn count_of(c: &Edited.Code, l: &Loop, value: u32) -> Count {
     next = c.end_read(c.step(at).region, place),
     give = 0,
   )
+  if c.type(value).kind == .ptr {
+    let row = c.step(c.maker(slot.next))
+    if row.op != .offset or c.read_at(c.maker(slot.next), 0) != value { return Count() }
+    return Count(loop = at, start = slot.start, step = row.number)
+  }
   if let step = l.facts.step_of(&c, at, slot, false) { return Count(loop = at, start = slot.start, step = step) }
   // A count that wraps does so after the last turn at the earliest if every number that a turn finds fits.
   let step = l.facts.step_of(&c, at, slot, true) else { return Count() }
@@ -462,6 +467,13 @@ export positional fn reach(l: &Loop, c: &Edited.Code, line: Line, turns: Bounds.
 positional fn carried(c: &Edited.Code, l: &Loop, slot: Edited.Slot, place: u32) -> Carry? {
   if let step = l.facts.step_of(&c, l.at, slot, true) {
     let small: i64 in -(1 << 31)..=1 << 31 = step else { return none }
+    return Carry(way = .counts, step = small, op = .nothing, chooses = false, lanes = nowhere)
+  }
+  // An address that goes on by more bytes than an index can be scaled by.
+  if l.wide and c.type(slot.param).kind == .ptr {
+    let count = count_of(&c, &l, slot.param)
+    if count.start == nowhere or count.loop != l.at { return none }
+    let small: i64 in -(1 << 31)..=1 << 31 = count.step else { return none }
     return Carry(way = .counts, step = small, op = .nothing, chooses = false, lanes = nowhere)
   }
   let found = stack(Carry(way = .gathers, step = 0, op = .nothing, chooses = false, lanes = nowhere))
