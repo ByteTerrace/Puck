@@ -427,8 +427,6 @@ positional fn follow_known(m: &Machine, s: &State, i: &Instructions.Step, uses: 
     let itself = op == 6 and not i.memory and not numbered and i.reg == i.rm
     let is_logic = (op == 1 or op == 4 or op == 6) and is_number(x) and is_number(y)
     let logic = if op == 1 then x.by | y.by else if op == 4 then x.by & y.by else x.by ^ y.by
-    // The flags behind it are those of a comparison with 0.
-    if is_logic { s.compared = Compared(left = cut(Past(by = logic), wide), wide = wide, there = true) }
     let made = if op == 0 then sum(&m, x, y, wide)
         else if op == 5 then less(&m, x, y, wide)
         else if is_logic then cut(Past(by = logic), wide)
