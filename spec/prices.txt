@@ -206,6 +206,8 @@ Chance.below                                    1.14                1.14        
 Chance.below by the worlds                      1.14                1.14                -            9.61 a tick
 Chance.below_large                              1.77                1.77                -
 Chance.bernoulli                                0.86                0.86                -
+Chance.next                                     6.00                6.00                -
+Chance.next_below                               10.3                14.3                -
 Chance.philox                                   16.1                16.1                -
 Chance.shuffle for u32                          7.36 + 12.9 each    7.36 + 12.9 each    guess/guess
 Chance.splitmix64                               4.86                4.86                -
@@ -302,6 +304,7 @@ Dates.read_rfc3339                              114.6 + 0.43 each   114.6 + 0.43
 Dates.rfc3339                                   1955.0 at 100 each  1955.0 at 100 each  guess/guess
 Dates.seconds_of                                13.6                13.6                -
 Decimals.bits_of usual                          12.3                4942.8 + 50.8 each  -/guess      jumps 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
+Decimals.bits_of_quotient                       2702.1              2702.1              -
 Decimals.fixed64_of usual                       11.9                259.7 + 6.82 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
 Decimals.float32_of                             4942.4 + 50.6 each  4942.4 + 50.6 each  guess/guess
 Decimals.float32_text                           309.1 + 3.42 each   309.1 + 3.42 each   guess/guess
@@ -327,7 +330,7 @@ Desks.pressed                                   0.57                0.57        
 Desks.touch                                     11.7                11.7                -
 Desks.with_key                                  8.00                8.00                -
 Devices.contact_code                            0.86                0.86                -
-Devices.desk_of                                 24429.1             37905.7             guess
+Devices.desk_of                                 24432.6             37906.6             guess
 Devices.forget_words                            0.29                0.29                -
 Devices.given_of                                12509985.9 + 57161.7 each  12523653.8 + 57161.7 each  guess/guess
 Devices.has                                     2.57                2.57                -
@@ -335,7 +338,7 @@ Devices.hover                                   28037.4             43145.0     
 Devices.is_stand                                6.74                6.74                guess
 Devices.mine_of                                 44575.8             58362.3             guess
 Devices.open                                    0.57                0.57                -
-Devices.pad_of                                  161.0               172.4               -
+Devices.pad_of                                  160.9               172.3               -
 Devices.put                                     4.86                4.86                -
 Devices.put_scalar                              10.7                10.7                -
 Devices.rest                                    82.0                82.0                -
@@ -396,10 +399,9 @@ FramePrograms.check                             10.1 + 2.00 each    10.1 + 2.00 
 FramePrograms.pass_at                           1.43                1.43                -
 Fusions.feel                                    276.5               404.2               -
 Gamepads.is_down                                2.57                2.57                -
-Gamepads.is_down by the worlds                  2.57                2.57                -            4.67 a tick
+Gamepads.is_down by the worlds                  2.57                2.57                -            2.00 a tick
 Gamepads.is_pressed                             2.57                2.57                -
-Gamepads.push                                   4.29                4.29                -
-Gamepads.push by the worlds                     4.29                4.29                -            1.00 a tick
+Gamepads.pushed                                 3.89                3.89                -
 Glyphs.key_word                                 184.7               184.7               guess
 Glyphs.learn                                    0.97                0.97                -
 Glyphs.look                                     254.7               254.7               guess
@@ -492,6 +494,7 @@ Integers.gcd for u64                            82.2                82.2        
 Integers.high_product                           1.20                1.20                -
 Integers.high_product by the worlds             1.20                1.20                -            97.85 a tick
 Integers.inverse_mod_power_of_two for u64       5.71                5.71                -
+Integers.inverse_of for u64                     117.4               125.4               guess
 Integers.lcm for u64                            89.3                97.0                guess
 Integers.nearest_divide for i128 by the worlds  16.6                30.0                -            194.48 a tick
 Integers.nearest_divide for i64                 6.91                14.6                -
@@ -770,7 +773,8 @@ Morton.next_in_box2                             11.0                11.0        
 Morton.next_in_box3                             14.6                14.6                -
 MulCrc.fold_word usual                          2.86                2.86                -
 MulCrc.hash usual name                          8.51                21.3 + 1.61 each    -/guess      jumps 0.33 0.00 0.64 1.00, turns 0.0 0.0
-Names.number                                    15066.4 at 100 each  15066.4 at 100 each  guess/guess
+Names.find                                      7624.9 at 100 each  7624.9 at 100 each  guess/guess
+Names.number                                    17232.5 at 100 each  17232.5 at 100 each  guess/guess
 Names.text                                      3.43                3.43                -
 Noise.value for fixed64                         20.9                20.9                -
 Noise.value3 for fixed64                        46.2                46.2                -
@@ -896,9 +900,12 @@ Rates.step_angle                                7.71                15.7        
 Readers.byte                                    3.77                3.77                -
 Readers.entries                                 5.71                5.71                -
 Readers.half                                    3.77                3.77                -
+Readers.leb                                     14.3                14.3                guess
 Readers.long                                    3.77                3.77                -
 Readers.long_text                               5.71                5.71                -
 Readers.open                                    0.86                0.86                -
+Readers.refuse                                  0.63                0.63                -
+Readers.signed_leb                              33.1                33.1                guess
 Readers.skip                                    3.20                3.20                -
 Readers.skip_string                             5.71                5.71                -
 Readers.string                                  5.71                5.71                -
@@ -1073,7 +1080,9 @@ Supplies.mark_short                             2.86                2.86        
 Supplies.open                                   2.06                2.06                -
 Supplies.push for u32                           20.1                20.1                -
 Supplies.push_all usual                         10.6                24.5 + 2.23 each    -/guess      jumps 1.00 0.00 1.00 1.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 7.3
+Supplies.push_leb                               294.3 + 2.93 a turn  347.8              guess
 Supplies.push_number usual                      20.5                no limit known      -            jumps 0.85 0.51 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00, turns 0.0 2.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.1
+Supplies.push_signed_leb                        294.6 + 2.93 a turn  347.8              guess
 Supplies.put for u32                            20.9                20.9                -
 Supplies.put_all usual                          11.0                25.0 + 2.23 each    -/guess      jumps 1.00 0.00 1.00 1.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.4
 Supplies.reserve for u32                        15.1                15.1                -
@@ -1326,11 +1335,11 @@ world east                                      2.63                60.1        
 world gloves                                    63.4                no limit known      -
 world marks                                     6.11                6.11                -
 world moon                                      9.83                12.2                -
-world nightshift                                47036.0             no limit known      -
-world nightshift on 4 cores                     16731.4             no limit known      guess
+world nightshift                                47033.5             no limit known      -
+world nightshift on 4 cores                     16728.9             no limit known      guess
 world pinball                                   1000.5              23628722.5          -
 world shoal                                     38.8                218.2               -
-world slice                                     13.9                13.9                -
-world stroll                                    40.6                47.1                -
+world slice                                     11.1                11.1                -
+world stroll                                    34.9                40.5                -
 world tide                                      6.57                17.5                -
 world west                                      13.6                60.1                -
