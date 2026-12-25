@@ -5,7 +5,7 @@
 [1. Source & passes](#1-source-and-drawing) · [2. Migration](#2-migration) · [3. Seats](#3-seats) ·
 [4. Values & control](#4-values-and-control) ([types](#types-and-literals), [ranges](#ranges), [facts](#facts),
 [recursion](#functions-that-call-themselves), [generics](#functions-for-several-types), [behaviours](#behaviour-handed-to-a-function),
-[open types](#a-type-left-open), [queries](#queries), [operators & loops](#operators-and-loops), [built-ins](#built-ins), [random](#random-draws)) ·
+[tables of functions](#functions-in-constants), [open types](#a-type-left-open), [queries](#queries), [operators & loops](#operators-and-loops), [built-ins](#built-ins), [random](#random-draws)) ·
 [5. Node & stub](#5-node-and-stub-code) · [6. Arrays & populations](#6-arrays-and-references) · [7. Nodes](#7-nodes) ·
 [8. Worlds](#8-worlds) ([scripts](#scripts), [ports](#ports)) · [9. Interfaces](#9-interfaces) ·
 [10. Exports & enums](#10-exports-enums-and-flag-sets) · [11. Views](#11-views) ([room](#room-from-a-source), [failure](#failure), [proofs](#proofs-and-lifetimes)) ·
@@ -240,7 +240,7 @@ These rules suffice for acceptance. A checker can prove more.
 
 ### Bindings and calls
 
-Module declarations are visible throughout the module. Names are distinct, except a local/parameter may share a function's name (call before `(`, value elsewhere). Only `fn(...)` parameters are called as values.
+Module declarations are visible throughout the module. Names are distinct, except a local/parameter may share a function's name (call before `(`, value elsewhere). Only `fn(...)` parameters and [functions in constants](#functions-in-constants) are called as values.
 Functions cannot read state fields or inputs by name and may reuse those names; ticks, migrations, and passes reserve them.
 
 - `let` binds once; `var` reassigns. Every path assigns before reading. `let (s, c) = pair` evaluates once and unpacks lanes/members (`_` skips). `let _ = f()` discards any result, including `T?`.
@@ -480,6 +480,61 @@ Each final path supplies a value. Blocks exclude `return`, `break` and
 `continue` (`T044`). Callbacks cannot be stored or returned (`T045`).
 Calls specialize even in shaders and across modules whose
 [bodies travel](plan.md#1-products-and-their-keys). Raw exports exclude callbacks.
+
+### Functions in constants
+
+A constant table can have functions for its elements, and a constant struct can have one for a member.
+The number of an element says which one runs:
+
+```puck
+struct Monster { pose: u8 in 0..3 = 0 left: u32 = 0 x: i32 = 0 }
+struct Pose { ticks: u32 action: fn(m: &Monster) next: u8 in 0..3 }
+
+fn walk(m: &Monster) { wrap(m.x += 1) }
+fn fire(m: &Monster) { wrap(m.x -= 3) }
+fn rest(m: &Monster) { let _ = m.x }
+
+const actions: [fn(m: &Monster); 3] = [rest, walk, fire]
+const poses: [Pose; 3] = [
+  Pose(ticks = 9, action = rest, next = 1),
+  Pose(ticks = 4, action = walk, next = 2),
+  Pose(ticks = 1, action = fire, next = 0)
+]
+
+fn turn(m: &Monster) {
+  let now = poses[m.pose]
+  now.action(m = &m)
+  if m.left > 0 { m.left -= 1 return }
+  m.pose = now.next
+  m.left = now.ticks
+}
+fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
+```
+
+- An element is the name of a function, which is known while compiling. It is no address and no value. No state,
+  variable, parameter, result, payload or open type can hold it, or a struct that has one (`T045`): keep the number.
+  So saves, replays and migrations never have a function in them.
+- A call names the arguments as the type does. An untyped `let` and a `for` over the table can give an element a name,
+  to call it and to read what stands beside the function. Nothing else can be done with one. Where a function takes a
+  block, hand it `(n) { steps[at](n = n) }`.
+- Each function has to take all that the type can hand it, call its parameters what the type calls them, and give no
+  more than the type says (`T046`). It cannot ask for more in a `where`. So a call proves what the type asks for
+  whichever function runs, and knows only what the type says of the result. A function for several types is the
+  version that the type asks for. Where nothing is to happen, name a function that does nothing: there is no `none`.
+- The index is proved or stands before an `else`, as that of any table. [A table by an enum](#built-ins), such as
+  `const moves: [fn(x: i32) -> i32; Kind] = [idle = stay, hunt = nearer]`, is called with a variant,
+  `moves[kind](x = x)`, and needs neither.
+- A call does what all functions there do together: what a simulation or a shader may run, which
+  [memory ends](#functions-that-give-memory-back) and which views are kept. Functions that call back through the table
+  [state a depth](#functions-that-call-themselves). Where they state formulas of the same
+  parameters, a call through the table has the greatest of them. One past a depth that is counted ends the program, also before
+  an `else`.
+- The table can be exported, also with functions that only its module can name. It cannot be exported if they take
+  `&State`: export a function that calls it. An element of another module's table cannot stand in a table of this one.
+
+A call is a search among the elements, as in a [`match`](#match), with a call of each function at its end, so the
+compiler can put short ones into the caller. Shaders have it too. Where few functions stand at many places a table of
+bytes says first which of them it is.
 
 ### A type left open
 
@@ -725,6 +780,12 @@ const largest: u32 = {
 - `cave[y][x]` indexes in shaders too; `cave[y]` gives a row view.
 - Tables infer length, so `length(rails)` is constant for `const rails: [Rail] = [...]`.
   Private tables can infer element type too.
+- With an enum in the place of the length a constant table has an element for each variant, and the list names them as
+  a struct names its members: `const prices: [u32; Item] = [soup = 3, bread = 5]`. Each variant stands there once
+  (`T016`, `N002`), in any order, so another order in the enum changes nothing. `puckc format` keeps the order of the
+  list. One without names is refused (`T033`). `puckc check --fix` names what stands there in the order of the numbers.
+  A value of the enum reads the table, `prices[item]`, and always finds an element. No number does (`T001`). The enum
+  holds no payloads, and its numbers go from 0 on without a gap.
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).

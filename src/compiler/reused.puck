@@ -23,15 +23,15 @@ const rbp: u8 = 5
 // The registers that a call may change: rax, rcx, rdx, rsi, rdi and r8 to r11.
 const of_calls: u32 = 0xFC7
 const mov: u8 = Notes.mov
-const lea: u8 = named("lea")
-const call: u8 = named("call")
-const test: u8 = named("test")
-const ret: u8 = named("ret")
+const lea: u16 = named("lea")
+const call: u16 = named("call")
+const test: u16 = named("test")
+const ret: u16 = named("ret")
 const with_compare: u8 = 7
 // How far in front of a zero the comparison can stand.
 const most_between: u32 = Notes.most_ahead - 1
 
-positional fn named(name: [u8]) -> u8 {
+positional fn named(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 
@@ -266,7 +266,7 @@ positional fn lift(notes: [Assembler.Note], i: u64, first: u32, ahead: &[u32]) {
   }
 }
 
-positional fn word(a: u8, b: u8, row: u8) -> Assembler.Note {
+positional fn word(a: u8, b: u8, row: u16) -> Assembler.Note {
   return Assembler.Note(disp = -8, row = row, size = 8, a = a, b = b, count = 2, base = rbp)
 }
 

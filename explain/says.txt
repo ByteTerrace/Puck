@@ -123,7 +123,8 @@ T011.copy Read array elements in place.
 T012 A foreign call passes only scalar ABI types, and a `foreign puck` function is not variadic.
 T014 A type name is undeclared or cannot be used as a type here.
 T015 A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.
-T016 A table or array value has as many elements as its type, written in brackets.
+T016.count A table or array value has as many elements as its type, written in brackets.
+T016.variant A constant table by an enum has an element for each variant.
 T017 Values crossing module boundaries or `entry` must have fixed layouts: no view inside a returned struct, and `entry` takes one `ptr` and returns `u32`.
 T018.missing Supply each missing argument in declaration order.
 T018.extra Remove extra arguments.
@@ -150,6 +151,7 @@ T033.order Pass named arguments in declaration order.
 T033.unknown Use the declared parameter name.
 T033.positional Omit the names for a `positional fn` and a `positional struct`.
 T033.member Initialize struct members in declaration order.
+T033.table The list of a constant table by an enum names the variant of each element, so that the order of the variants says nothing; any other list has no names.
 T034 A `u64x4` operation runs as four lanes or two halves only where each step can be split that way.
 T035 A range bound applies to integers and fixed-point numbers, and a bound named after a parameter shares its type.
 T036 `&state` passes a tick's own state to a function, so the module has a `state` block and the call stands alone.
@@ -161,8 +163,10 @@ T041 No choice of a generic type or lane count fits every argument and the resul
 T042 A module draws from a source either by count, with `next`, or by index, with `draw`; a timeless source only by index.
 T043 `==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.
 T044 A block handed to a function ends at its end: it cannot return from the function around it, nor leave the one that runs it.
-T045 Behaviour of type `fn(...)` exists while compiling: a function calls it or hands it on, and no variable, member, result or array holds it.
-T046 A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.
+T045.block Behaviour that a function is handed exists while compiling: the function calls it or hands it on, and no variable, member, result or array holds it.
+T045.table A function stands in a constant table or a constant struct, and nowhere else: state, variables and parameters keep the number of its element, which only a call reads.
+T046.block A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.
+T046.table A function in a constant takes all that the type there can hand it, by the same names, and gives nothing that the type does not say.
 T047.sums A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.
 T047.never Comparisons in a `where` that cannot hold together leave a function that nothing can call.
 T048 A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.

@@ -74,8 +74,8 @@ positional fn look(c: &Edited.Code, of: &Known) {
     let op = c.step(at).op
     let reads = c.reads(at)
     for k in 0..length(reads) {
-      if c.type(reads[k]).kind != .ptr or (op == .load or op == .offset or op == .index) { continue }
-      if op == .store and k == 1 { continue }
+      if c.type(reads[k]).kind != .ptr or op == .load or op == .load_lanes or op == .offset or op == .index { continue }
+      if (op == .store or op == .store_lanes) and k == 1 { continue }
       of.leaks[c.maker(root(&c, reads[k]))] = true else { continue }
     }
   }

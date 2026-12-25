@@ -17,6 +17,9 @@
 /// once before the loop ([hoist]) where the turns read it. Loops take a second round over the code, behind the one that
 /// takes out the writes that change nothing: those count for none.
 ///
+/// A write through a mask leaves the bytes of the other lanes as they were. So its place holds nothing that is known
+/// behind it, and a read through a mask is one that nothing answers.
+///
 /// Another thread may write between two reads of code of a node. Only steps that are loose ([Pir.Traits]) are looked at
 /// there, and everything else that has to do with memory ends what is known: behind it, others may have written what
 /// this thread wrote before. `ContentsTrials` tries all this.
@@ -159,6 +162,8 @@ positional fn go(c: &Edited.Code, w: &Work) {
       read(&c, &w, at)
     } else if step.op == .store {
       write(&c, &w, at)
+    } else if step.op == .load_lanes or step.op == .store_lanes {
+      mask(&c, &w, at)
     } else if step.op == .yield {
       turn(&c, &w, at)
     } else if is_far(step) {
@@ -177,7 +182,9 @@ positional fn is_far(step: Pir.Step) -> bool {
   if op.within(.call, .split) { return step.member == 0 }
   return not (Edited.is_expression(op)
       or op == .load
+      or op == .load_lanes
       or op == .store
+      or op == .store_lanes
       or op == .stack
       or op == .table
       or op == .disjoint
@@ -185,10 +192,15 @@ positional fn is_far(step: Pir.Step) -> bool {
       or op.within(.branch, .leave))
 }
 
-// The place that the read or write [at] has to do with, without its value.
+// Whether [op] reads or writes at an address, all of its bytes or those of the lanes that a mask says.
+positional fn has_place(op: Pir.Op) -> bool { return op.within(.load, .store_lanes) }
+
+positional fn writes(op: Pir.Op) -> bool { return op == .store or op == .store_lanes }
+
+// The place that the read or write [at] has to do with, without its value: through a mask the bytes of all lanes.
 positional fn place(c: &Edited.Code, w: &Work, at: u32) -> Cell {
   let step = c.step(at)
-  let is_store = step.op == .store
+  let is_store = writes(step.op)
   var base = c.stand(c.read_at(at, if is_store then 1 else 0))
   var past = step.number
   for _ in 0..nowhere {
@@ -335,6 +347,13 @@ positional fn write(c: &Edited.Code, w: &Work, at: u32) {
   if free { note(&c, &w, cell) }
 }
 
+// Reads or writes some of the lanes at an address.
+positional fn mask(c: &Edited.Code, w: &Work, at: u32) {
+  let cell = place(&c, &w, at)
+  if w.ordered and not is_free(&c, &w, at, cell) { forget(&c, &w) }
+  if writes(c.step(at).op) { let _ = w.now.remove_where((it) { may_meet(&c, &w, it, cell) }) }
+}
+
 // Puts the write [at] of [cell], which holds [held], into the one side of the branch before it that gives something
 // else. Returns `false`, and changes nothing, if there is no such branch, or if something in between has to do with
 // the place.
@@ -360,7 +379,7 @@ positional fn sink(c: &Edited.Code, w: &Work, at: u32, cell: Cell, held: u32) ->
       return true
     }
     let op = c.step(here).op
-    if op == .load or op == .store {
+    if has_place(op) {
       let other = place(&c, &w, here)
       if may_meet(&c, &w, cell, other) or not is_free(&c, &w, here, other) { return false }
     } else if not Edited.is_expression(op) {
@@ -498,11 +517,12 @@ positional fn look(c: &Edited.Code, w: &Work, body: u32) {
   w.clobbers = false
   for at in c.order(body) {
     let step = c.step(at)
-    if step.op == .load or step.op == .store {
+    if has_place(step.op) {
       var cell = place(&c, &w, at)
       if not is_free(&c, &w, at, cell) and w.ordered { w.clobbers = true }
-      if step.op == .load { continue }
-      cell.value = c.read_at(at, 0)
+      if not writes(step.op) { continue }
+      // Through a mask it has no value of the whole place.
+      if step.op == .store { cell.value = c.read_at(at, 0) }
       c.room.push(&w.writes, cell)
     } else if is_far(step) {
       w.clobbers = true

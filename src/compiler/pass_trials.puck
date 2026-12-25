@@ -425,8 +425,8 @@ fn @other(%n: u64) -> (u64) effect sim {
 
 const parts: u32 = 5
 // The first memory holds the code on its way through all passes.
-const first_bytes: u64 = 524288
-const part_bytes: u64 = 131072
+const first_bytes: u64 = 393216
+const part_bytes: u64 = 163840
 const all_bytes: u64 = first_bytes + (parts - 1) * part_bytes
 
 // What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of

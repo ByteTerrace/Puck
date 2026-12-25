@@ -86,7 +86,9 @@ export positional fn wrong(c: &Checking.Checking, node: u32, code: Said.Code, wo
 
 positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
-  if is.form == .plain {
+  if is.form == .entry {
+    c.kept.push_all(&to, "fn")
+  } else if is.form == .plain {
     c.kept.push_all(&to, is.kind.name())
     if is.lanes > 1 {
       c.kept.push(&to, 'x')
@@ -1738,7 +1740,109 @@ export positional fn no_function_here(c: &Checking.Checking, node: u32) {
     &c,
     node,
     .T045,
-    "Only a parameter can have the type of a function\nhelp: Hand the function over instead of storing it.\nplaceholder: u32",
+    "A function stands only in a constant, or is handed over\nhelp: List the functions in a constant table, and keep the number of the element here.\nplaceholder: u32",
+  )
+}
+
+/// Tells that [node], which is a function in a constant or has one, is used as a value.
+export positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T045,
+    "`{}` has a function in it, which can only be called\nhelp: Keep the number of the element, and call the table with it. A block that calls it can be handed over.\nplaceholder: 0",
+  )
+}
+
+/// Tells that a member that is a function begins as something.
+export positional fn begun_function(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T045,
+    "A member that is a function has no default\nhelp: Name the function where the constant is made.\nplaceholder: ",
+  )
+}
+
+/// Tells that [node] stands for a function in a constant and names none.
+export positional fn no_entry(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T046,
+    "`{}` is no name of a function\nhelp: Name a function here. Where nothing is to happen, name one that does nothing.\nplaceholder: 0",
+  )
+}
+
+/// Tells why the function [node] cannot stand in the constant: [words] have `{b}` for [what].
+export positional fn bad_entry(c: &Checking.Checking, node: u32, words: [u8], what: [u8]) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(.T046, at.start, at.end, words, c.tree.text_of(node), what)
+}
+
+/// Tells that the constant [node] has an element of a constant of another module, which only that module knows.
+export positional fn of_another_table(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    c.first(node),
+    .T045,
+    "An element of a table of another module cannot stand in this one\nhelp: Name an exported function of that module, or one here that calls its table.\nplaceholder: ",
+  )
+}
+
+/// Tells that the exported constant [node] has a function that takes the state of this module.
+export positional fn owner_behind(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    c.first(node),
+    .T045,
+    "No other module can hand the state to a function of a table\nhelp: Export a function that takes `&State` and calls the table, and not this constant.\nplaceholder: ",
+  )
+}
+
+/// Tells that the list [node] has no element for the variant [name] of the enum that reads its table.
+export positional fn missing_element(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .T016,
+    at.start,
+    at.end,
+    "This table has no element for `{a}`\nhelp: Add one for each missing variant.",
+    name,
+    "",
+  )
+  let end = c.tree.span(c.part(node, sat(c.count(node) - 1))).end
+  b.more(end, end, "\nplaceholder: , {a} = 0")
+}
+
+/// Tells that [node] has a name in a list whose table goes by numbers.
+export positional fn named_element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .T033,
+    at.start,
+    at.end,
+    "The elements of this list go by numbers, and have no names\nhelp: Leave the name out, or have an enum say the length, as in `[u32; Kind]`.",
+    "",
+    "",
+  )
+  b.c = c.tree.text_of(c.first(node))
+  b.more(at.start, at.end, "\nplaceholder: {c}")
+  return Checking.Found()
+}
+
+/// Tells that the enum [node] cannot say how many elements a table has.
+export positional fn no_count(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T016,
+    "A table has an element for each variant of an enum only where these are numbered from 0 on and hold nothing\nhelp: Write the number of elements.\nplaceholder: 1",
   )
 }
 
