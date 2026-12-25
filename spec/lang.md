@@ -1096,8 +1096,9 @@ the call, whatever the caller puts there behind it. What a function puts into a
 struct and gives back before it returns is over for its caller, and so is a
 view that it copies there from a place of the struct whose memory had ended.
 Memory that a function took counts from the call on: it ends with a reset to a
-mark from before the call, and not with one to a mark from behind it. In a loop
-a `stack` buffer ends when a later turn makes it again. A struct that the
+mark from before the call, and not with one to a mark from behind it. A view
+that is copied onto itself, or elsewhere and back, stays the same view. In a
+loop a `stack` buffer ends when a later turn makes it again. A struct that the
 function makes shows nothing until something is put there. What a function
 finds in a struct counts as what the other functions of the module put there,
 in each struct of a row as in one alone. What may be one of several places, as

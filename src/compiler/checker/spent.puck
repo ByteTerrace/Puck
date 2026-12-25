@@ -33,7 +33,8 @@
 /// others: those of the module and those that it calls tell which member shows memory of which source of the same
 /// struct ([Checking.Fact]), and what is so of a struct is so of each one in a row of them, for that element: in a row
 /// that is a member, in one that a view shows and in one that the function made. That counts only for what it finds:
-/// what it puts there itself comes first, and so does what a call puts there, which says from where. A call also says
+/// what it puts there itself comes first, and so does what a call puts there, which says from where. A view that it
+/// found there and put elsewhere, or back, ends with what the members say of the place where it was. A call also says
 /// where it put what another view of the struct showed before it, and which views show memory that it gave back: those
 /// that became over behind what it or a call of its own put there, since what lay there from the start whoever called
 /// it knows. In a struct that it makes there is nothing until then. Where nobody tells, nothing is refused.
@@ -2440,6 +2441,7 @@ positional fn by_facts(c: &Checking.Checking, w: &Work, of: u32, pools: u64, gon
   var all: u64 = 0
   let copies = copies_at(&c, &w, of, ended.used())
   if not ends { return Ending(pools = copies) }
+  all = found_ended(&c, &w, of, facts, pools, gone)
   for at in shown.used() { all = w.sets.both(all, end_there(&c, &w, of, at)) }
   let held = w.thing(of)
   for one in facts {
@@ -2464,6 +2466,56 @@ positional fn by_facts(c: &Checking.Checking, w: &Work, of: u32, pools: u64, gon
     }
   }
   return Ending(pools = copies, gone = known(&w, all))
+}
+
+// The things that the function found in the struct [of] and that end with the memory of [pools] and with [gone] by what
+// its members say of each other, whatever lies in their places by now: the function may have put them elsewhere, or back
+// where they were.
+positional fn found_ended(
+  c: &Checking.Checking,
+  w: &Work,
+  of: u32,
+  facts: [Checking.Fact],
+  pools: u64,
+  gone: u64,
+) -> u64 {
+  if begins_empty(&w, of) { return 0 }
+  let held = w.thing(of)
+  let ended = stack(Lists.List(u32))
+  let shown = stack(Lists.List(u32))
+  var left = w.sets.both(pools, gone)
+  while left != 0 bound nowhere {
+    let k = PlaceSets.head(left)
+    let one = w.thing(k)
+    left = w.sets.tail(left)
+    if one.sort != .behind or one.of != of { continue }
+    put(&c, if w.sets.has(pools, k) then &ended else &shown, one.at)
+  }
+  var all: u64 = 0
+  var grows = ended.count + shown.count != 0
+  while grows bound Views.most {
+    grows = false
+    for one in facts {
+      if one.within != nowhere { continue }
+      for from in 0u32..if one.takes then 1 else 2 {
+        let by = if from == 0 then &ended else &shown
+        let to = if from == 0 and not one.takes then &ended else &shown
+        for x in 0..by.count {
+          let at = said_by(&c, held, one, &by, x)
+          if at == nowhere or has(&to, at) { continue }
+          put(&c, &to, at)
+          grows = true
+        }
+      }
+    }
+  }
+  for at in shown.used() { all = w.sets.both(all, lying_at(&c, &w, of, at)) }
+  var found: u64 = 0
+  while all != 0 bound nowhere {
+    if w.thing(PlaceSets.head(all)).sort == .behind { found = w.sets.both(found, bit(PlaceSets.head(all))) }
+    all = w.sets.tail(all)
+  }
+  return found
 }
 
 // Notes as [Work.views] what was read at [at] in what another view of the same row as the thing [k] showed, which may
