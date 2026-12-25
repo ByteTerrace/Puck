@@ -33,6 +33,7 @@ import StructCopies
 import Unused
 import Values
 import Views
+import Reeled
 
 // The addresses that each arena of a bench begins with.
 const first_worked: u64 = 1 << 26
@@ -130,13 +131,19 @@ export positional fn free_loops(
     Values.number(&c, &given, &l.counting, &l.facts)
     Unused.remove(&c)
   }
+  if Reeled.run(&c, &l, &ahead) {
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
 }
 
 // Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its
 // answer is known, drops the checks that hold anyway and hoists what each turn would work out again.
 positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], upper: bool, is_shared: bool) {
   let c = &b.code
-  if not Abreast.may_run(&c) and not Keeps.may_run(&c) and not Limits.may_run(&c) { return }
+  if not Abreast.may_run(&c) and not Keeps.may_run(&c) and not Limits.may_run(&c) and not Reeled.may_run(&c) {
+    return
+  }
   let l = &b.loop
   l.forget()
   let copies = c.copies

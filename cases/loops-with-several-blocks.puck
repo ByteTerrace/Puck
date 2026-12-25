@@ -371,10 +371,13 @@ property(n: u32 in 0..=1100, at: u32 in 0..=33, by: u32, even: bool) {
 fn raise_into(a: [u32], b: &[u32]) { for i in 0..min(length(a), length(b)) { b[i] = wrap(a[i] + 1) } }
 
 // What a turn wrote is read by the one that comes [back] turns later.
-property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32) {
+property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32, turned: bool) {
   let a = stack([u32; 1400])
   for i: u32 in 0..1400 { a[i] = wrap(seed * (i + 1)) }
   let p = address(a[0])
-  raise_into(a = view_from_pointer([u32], p, n), b = view_from_pointer(&[u32], p + back * 4, n))
+  // Each from a drawn place of a table, so that nobody sees that both lie in one buffer.
+  let places = stack([p, p + back * 4, p, p + back * 4])
+  let which: u32 = if turned then 2 else 0
+  raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n))
   all(for i: u32 in 0..n { a[i + back] == wrap(wrap(seed * (i % back + 1)) + i / back + 1) })
 }
