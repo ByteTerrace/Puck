@@ -11,7 +11,8 @@ that needs to grow. Its owner controls the allocation lifetime.
 [Contracts](contracts/) say what two programs hand each other, such as the launcher and
 the node, or the compiler and the node: both sides take it from there. Such are the
 [table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
-[digests of a plan](contracts/plandigests.puck) and the [draw words](contracts/origins.puck).
+[digests of a plan](contracts/plandigests.puck), the [draw words](contracts/origins.puck), what a
+[frame program](contracts/frameprograms.puck) is and the [head of a module](contracts/moduleheads.puck) of WebAssembly.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
@@ -42,6 +43,7 @@ Which of two neighbours to take:
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
+  [Spaces](memory/spaces.puck) are for a system whose memory only grows.
 - [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
   `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
   gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.
@@ -72,6 +74,15 @@ Which of two neighbours to take:
 - [Sorts](collections/sorts.puck) for a stable order. `sort` takes a rule and room for as many elements again. If the
   checker cannot prove that they fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
-  Where the order is that of numbers, `sort_by_key` is the fastest: give each key an ID and room for one spare key and ID.
+  Where the order is that of numbers, `sort_numbers` and `sort_by_number` are faster, and so is `sort_by_key` for keys
+  with an ID each in rows of their own.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
+- For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,
+  [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
+  promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
+  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
+  [AWS](../aws/README.md) have sections of their own.
+- For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
+  [Xml](text/xml.puck). [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
+  [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.

@@ -99,3 +99,21 @@ example {
   far_apart(k = 1, a = 4, b = 5, c = 7) == -89
   least_of(k = 5, a = 0, b = greatest(u64) - 3, v = stack([4u32, 0, 9, 0, 0, 2, 3])) == 2
 }
+
+// A number that is worked out before the choice beside it, and widened behind that, once it is known that a way of it can
+// leave the type. What can fail goes in front of what cannot, and the wide number went in front of the number that it is
+// made of: "PIR03 Function `@lesser_beside`: a step reads a value that nothing gives in front of it".
+fn lesser_beside(a: u32, b: u32, w: u32) -> u32 { return min(min(a, b), if w == 0 then a + 1 else a + b) + a else 77 }
+fn lesser_turned(a: u32, b: u32, w: u32) -> u32 { return min(a ^ b, match w { 0 { a + 1 } else { b } }) + a else 77 }
+fn greater_beside(a: u32, b: u32, w: u32) -> u32 { return max(max(a, b), if w == 0 then a + 1 else a + b) + a else 77 }
+
+property(a: u32, b: u32, w: u32 in 0..=1, ends: u32 in 0..4) {
+  let x = if ends & 1 != 0 then greatest(u32) - a % 3 else a
+  let y = if ends & 2 != 0 then greatest(u32) - b % 3 else b
+  let way: u64 = u64(x) + (if w == 0 then 1 else y)
+  let turned: u64 = if w == 0 then u64(x) + 1 else y
+  lesser_beside(a = x, b = y, w = w) == (u32(min(u64(min(x, y)), way) + x) else 77)
+  lesser_turned(a = x, b = y, w = w) == (u32(min(u64(x ^ y), turned) + x) else 77)
+  greater_beside(a = x, b = y, w = w) == (u32(max(u64(max(x, y)), way) + x) else 77)
+}
+example { lesser_beside(a = 0, b = 0, w = 0) == 0 }

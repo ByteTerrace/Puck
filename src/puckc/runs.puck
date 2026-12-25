@@ -1,5 +1,6 @@
 /// Runs code that the compiler has just made, in this very process ([TrialCode.Host]). Each call is one of [Faults], so
-/// a fault ends the call and not `puckc`. Another thread looks at what runs, and ends a call that does not end.
+/// a fault ends the call and not `puckc`. Several threads can call at the same time, each with a seat of its own
+/// ([TrialCode.Ended.seat]). Another thread looks at what runs, and ends a call that does not end.
 raw module Runs
 import Answered
 import Bytes
@@ -8,6 +9,8 @@ import Faults
 import Os
 import Texts
 import TrialCode
+import TrialPages
+import TrialWeb
 
 // How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
 // its looks and asks no clock, so a computer that slept has not used up the time.
@@ -19,24 +22,39 @@ const no_event: u64 = greatest(u64)
 
 struct State {
   opened: u32          // 0 before the first question, then 1 if code can run, and else 2.
+  // What [Faults.watch] reads: while it is 0 each call is behind all others, so that [Os.stop] may end the one that it
+  // is asked to.
+  event: u64
+  seats: ptr           // The [Seat] of each.
+}
+cell state
+
+// The calls that are made in one place, one after the other. No two threads write to one line of the cache.
+struct Seat {
   number: u32          // The number of the call, never 0.
   busy: u32            // Whether it runs.
   ended: u32           // The number of the call that the other thread wanted to end.
-  // What [Faults.watch] reads: while it is 0 the call is behind all others, so that [Os.stop] may end it.
-  event: u64
+  // What that one saw here when it looked last, and how often.
+  seen: u32
+  looks: u32
+  apart: [u32; 11]
 }
-cell state
+
+positional fn seat_at(nth: u32 in 0..Faults.ranges) -> ptr {
+  return State(address(state)).seats + u64(nth) * size(Seat)
+}
 
 fn begin() -> bool {
   let s = &State(address(state))
   s.event = no_event
+  s.seats = Os.reserve(bytes = Faults.ranges * size(Seat))
   let memory = Os.reserve(bytes = Faults.room)
-  if memory == null { return false }
+  if memory == null or s.seats == null { return false }
   Faults.begin(memory = memory)
   Faults.watch(event = address(s.event))
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
       and Os.hear_faults()
-      and (Os.system == "web" or Os.thread(start = address(look), given = null, stack = 65536))
+      and Os.thread(start = address(look), given = null, stack = 65536)
 }
 
 /// Shows in [to] how code runs here, on a thread that has [stack] bytes of stack. Returns `false` where none can.
@@ -44,36 +62,30 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
   let s = &State(address(state))
   if s.opened == 0 { s.opened = if begin() then 1 else 2 }
   if s.opened != 1 { return false }
-  if Os.system == "web" {
-    // The browser is the processor, and a loop that does not end stops by a count ([TrialCode]).
-    to = TrialCode.Host(
-      place = null,
-      release = null,
-      call = address(call),
-      module = address(module),
-      drop = address(drop),
-      stack = stack,
-      sha = false,
-      upper = Cpu.isa_level() == 2,
-      windows = false,
-      web = true,
-      answers = Answered.Answers(),
-    )
-    return true
-  }
+  let browser = stack([ptr; 2])
+  // Where a browser runs the code, a loop that does not end stops by a count ([TrialPages]).
+  let is_page = Os.browser(to = &browser)
   to = TrialCode.Host(
-    module = null,
-    drop = null,
+    browser = TrialPages.Browser(module = browser[0], drop = browser[1]),
     place = address(place),
     release = address(release),
     call = address(call),
     stack = stack,
+    seats = if is_page then 1 else Faults.ranges,
     upper = Cpu.isa_level() == 2,
     sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
-    web = true,
+    native = not is_page,
+    web = null,
     answers = Answered.told(asked()),
   )
+  return true
+}
+
+/// Does what [host] does, and has [to] try the WebAssembly too if [web], or in a page, where nothing else runs.
+export fn host_of_trials(to: &TrialCode.Host, stack: u64, web: bool) -> bool {
+  if not host(to = &to, stack = stack) { return false }
+  if web or not to.native { to.web = address(make_web) }
   return true
 }
 
@@ -97,6 +109,9 @@ fn asked() -> Answered.Answers {
   return all
 }
 
+// [host] does not lead here, so nothing that is kept of machine code follows from it.
+fn make_web(work: ptr, told: ptr) -> u32 { return TrialWeb.make(work, told) }
+
 fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   let at = Os.reserve(bytes = count)
   if at == null { return null }
@@ -110,22 +125,17 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
 
 fn release(copy: ptr) { Os.release(at = copy) }
 
-fn module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
-  return Os.place_module(bytes = bytes, count = count, base = base, to = to, exports = exports)
-}
-
-fn drop(module: u64) { Os.drop_module(module = module) }
-
 fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
-  let s = &State(address(state))
   let to = &view_from_pointer(&[TrialCode.Ended], ended, 1)[0]
+  let seat = to.seat % Faults.ranges
+  let s = &Seat(seat_at(seat))
   // The other thread may end the call after the one that it meant. That is then made again.
   for _ in 0..100 {
     let number = max(wrap(s.number + 1), 1)
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
     let made: u32? = Faults.run(
-      place = 0,
+      place = seat,
       thread = Os.thread_id(),
       target = target,
       context = frame,
@@ -134,7 +144,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     )
     atomic_exchange(u32, address(s.busy), 0)
     if let there = made { return there }
-    let fault = &Faults.Call(Faults.last(place = 0))
+    let fault = &Faults.Call(Faults.last(place = seat))
     if fault.cause == .thread {
       if atomic_add(u32, address(s.ended), 0) != number {
         Os.sleep_ms(milliseconds = 1)
@@ -160,27 +170,31 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
 }
 
 fn look(given: ptr) -> u32 {
-  let s = &State(address(state))
-  var seen: u32 = 0
-  var looks: u32 = 0
   while true unbounded {
     Os.sleep_ms(milliseconds = each_look)
-    let number = atomic_add(u32, address(s.number), 0)
-    if number != seen or atomic_add(u32, address(s.busy), 0) == 0 {
-      seen = number
-      looks = 0
-      continue
-    }
-    looks = sat(looks + 1)
-    if looks < most_looks { continue }
-    atomic_exchange(u32, address(s.ended), number)
-    atomic_exchange(u64, address(s.event), 0)
-    while atomic_add(u32, address(s.number), 0) == number and atomic_add(u32, address(s.busy), 0) != 0 unbounded {
-      Os.stop(call = Faults.last(place = 0))
-      Os.sleep_ms(milliseconds = 1)
-    }
-    atomic_exchange(u64, address(s.event), no_event)
-    looks = 0
+    for seat in 0..Faults.ranges { look_at(seat) }
   }
   return 0
+}
+
+positional fn look_at(seat: u32 in 0..Faults.ranges) {
+  let s = &Seat(seat_at(seat))
+  let number = atomic_add(u32, address(s.number), 0)
+  if number != s.seen or atomic_add(u32, address(s.busy), 0) == 0 {
+    s.seen = number
+    s.looks = 0
+    return
+  }
+  s.looks = sat(s.looks + 1)
+  if s.looks < most_looks { return }
+  let event = address(State(address(state)).event)
+  atomic_exchange(u32, address(s.ended), number)
+  atomic_exchange(u64, event, 0)
+  while atomic_add(u32, address(s.number), 0) == number and atomic_add(u32, address(s.busy), 0) != 0 unbounded {
+    // Only the thread of this call is asked, so the others go on.
+    Os.stop(call = Faults.last(place = seat))
+    Os.sleep_ms(milliseconds = 1)
+  }
+  atomic_exchange(u64, event, no_event)
+  s.looks = 0
 }

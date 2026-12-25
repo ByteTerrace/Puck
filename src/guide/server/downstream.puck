@@ -1,0 +1,109 @@
+/// A server that reads a blob for whoever calls it, with the rights of the caller and not with its own. It has no
+/// secret: the identity of the machine proves the application ([AzureChains.app_with_machine]).
+///
+///     GET /<name>  with  Authorization: Bearer <a token for this application>
+///
+/// It takes the token to Entra ID, which gives one for the storage service in its place only if the token is good, is
+/// for this application and is of a user. So nothing here has to believe what a token says. Whoever is let in then is a
+/// matter between the user and the container.
+///
+/// It waits at 127.0.0.1, behind the proxy that has the certificate, and serves one caller after the other. The
+/// variables `TENANT`, `CLIENT` (the application), `IDENTITY` (the client id of the identity), `BLOBS` and `CONTAINER`
+/// say where it stands.
+raw module Downstream takes Arenas, AzureBlobs, AzureChains, AzureSignatures, AzureTools, Bytes, Ciphers, Cpu, Credentials, Entra, Exchanges, Faults, Gates, Heaps, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Processes, Secrets, Sockets, Storage, Surroundings, Tls, Wires
+import AzureBlobs
+import AzureChains
+import Credentials
+import Entra
+import Jobs
+import Native
+import Storage
+import Surroundings
+import Texts
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let base = &Jobs.open_base()[0] else { return 2 }
+  let j = &Jobs.open(&base)[0] else { return 2 }
+  let app = stack(Entra.App)
+  let room = &base.room
+  let is_known = AzureChains.app_with_machine(
+    &j,
+    &app,
+    room.copy(j.variable("TENANT")),
+    room.copy(j.variable("CLIENT")),
+    room.copy(j.variable("IDENTITY")),
+    &stack(Entra.Options),
+  )
+  let port = stack([u32; 1])
+  let door = Surroundings.listen(8080, port)
+  if not is_known or door == 0 {
+    Surroundings.say(if is_known then "the port 8080 is taken\n" else j.room.joined([j.reason(), "\n"]))
+    return 1
+  }
+  while true unbounded {
+    j.begin()
+    // No caller holds it up for longer than a minute.
+    j.limit(60)
+    let until = sat(Surroundings.now() + 60000000000)
+    let link = Surroundings.accept(door, sat(Surroundings.now() + 3600000000000))
+    if link == 0 { continue }
+    serve(&j, &app, link, until)
+    Surroundings.hang_up(link)
+  }
+  return 0
+}
+
+positional fn serve(j: &Jobs.Job, app: &Entra.App, link: u64, until: u64) {
+  let head: &[u8] = j.room.zeros(16384)
+  var count: u64 = 0
+  while Texts.find(text = head[0..count], part = "\r\n\r\n") == none bound 16384 {
+    let rest = &head[count..] else { return }
+    let got = Surroundings.receive(link, &rest, until) else 0
+    if got == 0 { return }
+    count = min(sat(count + got), length(head))
+  }
+  let text: [u8] = head[0..count]
+  var token = ""
+  let lines = stack(Texts.Cursor(rest = text))
+  let first = lines.read_part('\n')
+  while lines.rest != "" bound 1000 {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if Texts.is_same_word(a = Texts.nth_part(line, ' ', 0), b = "Authorization:") {
+      token = Texts.nth_part(line, ' ', 2)
+    }
+  }
+  let target = Texts.nth_part(first, ' ', 1)
+  let who = stack(Credentials.Credential)
+  let box = stack(Storage.Box)
+  let to: &[u8] = j.room.zeros(1 << 20)
+  var status = "401 Unauthorized"
+  var body = ""
+  // The grant is kept by the token of the caller, so nobody ever gets that of another one.
+  if token != "" and Entra.on_behalf_of(&j, &who, &app, token, &stack(Entra.Options)) {
+    let is_open = AzureBlobs.open(&j, &box, j.variable("BLOBS"), j.variable("CONTAINER"), &who)
+    let got: u64? = if is_open
+        then Storage.get(&j, &box, target[1..] else "", 0, &to, &stack(Storage.How), &stack(Storage.Thing))
+        else none
+    if let size = got {
+      status = "200 OK"
+      body = to[0..size] else ""
+    } else {
+      status = if j.why == .refused then "403 Forbidden"
+          else if j.why == .absent then "404 Not Found"
+          else if j.why == .signed_out then "401 Unauthorized"
+          else "502 Bad Gateway"
+      // The reason is for whoever runs this, and not for the caller.
+      Surroundings.say(j.room.joined([j.reason(), "\n"]))
+    }
+  }
+  let answer = j.room.joined([
+    "HTTP/1.1 ",
+    status,
+    "\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: ",
+    j.room.decimal(length(body)),
+    "\r\n\r\n",
+    body
+  ])
+  let _ = Surroundings.send(link, answer, until)
+}

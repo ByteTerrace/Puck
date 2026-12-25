@@ -1,7 +1,7 @@
 /// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
-/// says, once with their machine code and once with what a page would run of them, which goes through WebAssembly and
-/// back ([WasmReader]). A mistake in what the worlds use is a number like any other, and only this comparison hears it.
-/// It also saves into worlds that run ([Followed]).
+/// says, once with their machine code and once with each form of what a page would run of them, which goes through
+/// WebAssembly and back ([WasmReader]). A mistake in what the worlds use is a number like any other, and only this
+/// comparison hears it. It also saves into worlds that run ([Followed]).
 raw module Outcomes
 import Arenas
 import Coverage
@@ -18,6 +18,11 @@ import Workspace
 // Ten minutes at 60 ticks a second.
 const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
 const head: [u8] = "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
+
+// What a page would run of a world: the word for it behind `--end`, and how it is said. Most browsers take the first
+// form, and those with wide arithmetic the second, which has code of its own ([Wasm.Order]).
+positional struct Form { word: [u8] said: [u8] }
+const forms: [Form] = [("web", " as WebAssembly"), ("wide", " as WebAssembly with wide arithmetic")]
 
 /// `puckc states`.
 export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -44,9 +49,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   kept.open(&kept_arena.source)
   let now = stack(Lists.List(Shell.Path))
-  let web = stack(Lists.List(Shell.Path))
-  let is_whole = play(&m, folders.used(), m.room.joined([home, "/out/states"]), false, &kept, &now)
-      and play(&m, folders.used(), m.room.joined([home, "/out/states/web"]), true, &kept, &web)
+  let out = m.room.joined([home, "/out/states"])
+  var is_whole = play(&m, folders.used(), out, ("", ""), &kept, &now)
+  let pages = stack([Lists.List(Shell.Path); length(forms)])
+  for k in 0..length(forms) {
+    let form = forms[k]
+    if is_whole { is_whole = play(&m, folders.used(), m.room.joined([out, "/", form.word]), form, &kept, &pages[k]) }
+  }
   if Os.times_asked() != 0 { return ended() }
   let takes_saves = Followed.holds(&m, home)
   if Os.times_asked() != 0 { return ended() }
@@ -84,19 +93,23 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say(" is gone\n")
   }
   // The same worlds with what a page would run of them.
-  for one in web.used() {
-    let native = found(now.used(), world_of(one.text))
-    if native == one.text { continue }
-    wrap(differ += 1)
-    for text in stack([
-      world_of(one.text),
-      " ends as WebAssembly in another state: `",
-      one.text,
-      "`, not `",
-      native,
-      "`\n"
-    ]) {
-      Shell.say(text)
+  for k in 0..length(forms) {
+    for one in pages[k].used() {
+      let native = found(now.used(), world_of(one.text))
+      if native == one.text { continue }
+      wrap(differ += 1)
+      for text in stack([
+        world_of(one.text),
+        " ends",
+        forms[k].said,
+        " in another state: `",
+        one.text,
+        "`, not `",
+        native,
+        "`\n"
+      ]) {
+        Shell.say(text)
+      }
     }
   }
   if keep {
@@ -112,17 +125,17 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if differ != 0 { return 1 }
   Shell.say("all ")
   Shell.say_number(now.count)
-  Shell.say(" worlds end in the state that spec/states.txt says, as machine code and as WebAssembly\n")
+  Shell.say(" worlds end in the state that spec/states.txt says, as machine code and as both forms of WebAssembly\n")
   return if takes_saves then 0 else 1
 }
 
 // Plays the worlds of each of [folders] with a store under [out], and puts a line for each behind [to], in memory of
-// [kept]. With [web] their code goes through WebAssembly. Returns whether all came to their end.
+// [kept]. With the word of a [form] their code goes through WebAssembly. Returns whether all came to their end.
 positional fn play(
   m: &Shell.Shell,
   folders: [Shell.Path],
   out: [u8],
-  web: bool,
+  form: Form,
   kept: &Supplies.Supply,
   to: &Lists.List(Shell.Path),
 ) -> bool {
@@ -130,11 +143,13 @@ positional fn play(
   for folder in folders {
     let mark = m.arena.mark()
     let told = stack(Lists.List(u8))
-    let code = Running.play_with(&m, played(&m, folder.text, out, web), &told)
+    let code = Running.play_with(&m, played(&m, folder.text, out, form), &told)
     if Os.times_asked() != 0 { return false }
     if code != 0 {
       Shell.say(Paths.name_of(folder.text))
-      Shell.say(if web then " did not play to its end as WebAssembly\n" else " did not play to its end\n")
+      Shell.say(" did not play to its end")
+      Shell.say(form.said)
+      Shell.say("\n")
       is_whole = false
       m.arena.reset(mark)
       continue
@@ -154,12 +169,12 @@ positional fn ended() -> u32 {
 }
 
 // What `puckc run` is given for the world in [folder], with its store under [out].
-positional fn played(m: &Shell.Shell, folder: [u8], out: [u8], web: bool) -> [Shell.Path] {
+positional fn played(m: &Shell.Shell, folder: [u8], out: [u8], form: Form) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   m.room.push(&all, Shell.Path(text = folder))
   for word in how { m.room.push(&all, Shell.Path(text = word)) }
   m.room.push(&all, Shell.Path(text = out))
-  if web { for word in stack(["--end", "web"]) { m.room.push(&all, Shell.Path(text = word)) } }
+  if form.word != "" { for word in stack(["--end", form.word]) { m.room.push(&all, Shell.Path(text = word)) } }
   return all.used()
 }
 

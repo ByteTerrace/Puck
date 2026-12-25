@@ -65,6 +65,7 @@ export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bo
 positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
   let kept = &Commands.kept_of(&m)[0]
   let folder = m.kept_in(out)
+  s.crew = Commands.deep_crew(&m)
   if folder == "" { return check_all(&m, &s) }
   s.own = Commands.own_digest(&m)
   let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
@@ -97,6 +98,7 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   more.session = u64(address(s))
   more.folder = folder
   more.alone = alone
+  more.crew = s.crew
   if m.shared != "" and s.before == 0 {
     s.shelf = Sessions.Shelf(call = u64(address(offer_more)), given = u64(address(more)))
   }
@@ -112,20 +114,24 @@ const most_dear: u32 = 5
 // What the check of the module or interface at [part] took in nanoseconds.
 struct Dear { part: u32 = 0 took: u64 = 0 }
 
-// When the check that runs began, less what does not count, when its lines with `=>` did, and the checks that took
-// longest, from the longest on.
-struct Clock { begun: u64 = 0 lines: u64 = 0 longest: [Dear; most_dear] }
+// When the check of each part began, and what it took then. Several are checked at the same time, each by one thread.
+struct Clock { begun: &[u64] took: &[u64] }
 
 // Checks [s], and says which modules took longest if `PUCK_KEPT` asks for that. What their lines with `=>` took does
 // not count: it hangs on which of them are known, and not on the module.
 positional fn check_all(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   if not m.tells_kept { return s.check() }
+  s.list()
   let clock = stack(Clock)
+  clock.begun = m.room.zeros(s.parts.count)
+  clock.took = m.room.zeros(s.parts.count)
   s.watch = Sessions.Watch(call = u64(address(note)), given = u64(address(clock)))
   let is_checked = s.check()
   s.watch = Sessions.Watch()
   let said = stack(Lists.List(u8))
-  for one in clock.longest {
+  let dear = stack([Dear; most_dear])
+  find_longest(clock.took, &dear)
+  for one in dear {
     if one.took == 0 { break }
     m.room.push_all(&said, if said.count == 0 then "dearest to check: " else ", ")
     m.room.push_all(&said, (s.parts.get(one.part) else Sessions.Part()).name)
@@ -140,25 +146,28 @@ positional fn check_all(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   return is_checked
 }
 
+// Has [made], which is empty, be the parts that took longest, from the longest on.
+positional fn find_longest(took: [u64], made: &[Dear; most_dear]) {
+  for part in 0..length(took) {
+    var one = Dear(part = wrap(u32(part)), took = took[part])
+    for k in 0..most_dear {
+      if one.took > made[k].took {
+        let less = made[k]
+        made[k] = one
+        one = less
+      }
+    }
+  }
+}
+
 // Takes down for the [Clock] at [given] that the check of [part] is at [moment].
 fn note(given: ptr, part: u32, moment: u32) -> u32 {
   let c = &view_from_pointer(&[Clock], given, 1)[0]
   let time = Shell.now()
-  let stands = Sessions.Moment(moment) else { return 0 }
-  match stands {
-    begins { c.begun = time }
-    lines { c.lines = time }
-    settled { c.begun = sat(c.begun + sat(time - c.lines)) }
-    ends {
-      var one = Dear(part = part, took = sat(time - c.begun))
-      for k in 0..most_dear {
-        if one.took > c.longest[k].took {
-          let less = c.longest[k]
-          c.longest[k] = one
-          one = less
-        }
-      }
-    }
+  if moment == u32(Sessions.Moment.begins) {
+    c.begun[part] = time else { return 0 }
+  } else {
+    c.took[part] = sat(time - (c.begun[part] else time)) else { return 0 }
   }
   return 0
 }
@@ -189,7 +198,7 @@ fn take_one(given: ptr) -> u32 {
 }
 
 // What [offer_more] looks for files with.
-struct More { shell: u64 session: u64 folder: [u8] alone: bool }
+struct More { shell: u64 session: u64 folder: [u8] alone: bool crew: Crews.Crew }
 
 // Has the session take the [nth] file of the module or interface at [part], or the next one that is there. Returns its
 // number, or 0 if there is none.
@@ -197,6 +206,9 @@ fn offer_more(given: ptr, part: u32, nth: u32) -> u32 {
   let own = &view_from_pointer(&[More], given, 1)[0]
   let m = &view_from_pointer(&[Shell.Shell], ptr(own.shell), 1)[0]
   let s = &view_from_pointer(&[Sessions.Session], ptr(own.session), 1)[0]
+  // The threads that check modules share the memory of the command.
+  let gate = &Commands.kept_of(&m)[0].gate
+  Crews.hold(own.crew, &gate)
   let mark = m.arena.mark()
   var found: u32 = 0
   for k in nth..most_alike {
@@ -207,6 +219,7 @@ fn offer_more(given: ptr, part: u32, nth: u32) -> u32 {
     }
   }
   m.arena.reset(mark)
+  Crews.let_go(own.crew, &gate)
   return found
 }
 
@@ -299,7 +312,7 @@ positional fn take_results(m: &Shell.Shell, to: &KeptResults.Results, folder: [u
 // lock of the folder, and each joins its own with what the file has by then. If the lock or the file cannot be had, the
 // results are lost and the file stays what it was.
 positional fn give_results(m: &Shell.Shell, from: &KeptResults.Results, name: [u8]) {
-  if not from.is_open or not from.has_news() { return }
+  if m.only_takes or not from.is_open or not from.has_news() { return }
   let start = m.arena.mark()
   let path = m.room.joined([from.folder, "/", name])
   Shell.make_folders(path)
@@ -366,7 +379,8 @@ export positional fn hold_in(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) {
   if not take_blocks(&m, &kept.wholes, folder, "wholes", s.proves) { return }
   s.trials = u64(address(kept.trials))
   s.wholes = u64(address(kept.wholes))
-  s.front = KeptTrials.front_of(s.own, m.system.secret, &s.room)
+  s.front = KeptTrials.front_of(.native, s.own, m.system.secret, &s.room)
+  s.web_front = KeptTrials.front_of(.web, s.own, m.system.secret, &s.room)
 }
 
 // Has [to] know what the file [name] in [folder] says of the blocks of modules. Returns `false` without memory.

@@ -107,6 +107,7 @@ export positional fn run_operation(w: &Writer.Work) {
     carry { carry(&w) }
     packed { packed(&w) }
     enabled_state { w.run(.enabled_state) }
+    clear { w.run(.zero) }
     fault {
       w.takes = 8
       w.run(.fault)
@@ -117,7 +118,11 @@ export positional fn run_operation(w: &Writer.Work) {
       w.n = wrap(number(&w, 1))
       w.n = ((w.n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
       if o.traits & .keeps_carry != .none { w.size = 8 }
-      w.run(if o.traits & .keeps_carry != .none then .count_aside else if o.uses > 1 then .count_up else .count_down)
+      if o.traits & .paired != .none { w.n = -1 }
+      w.run(if o.traits & .paired != .none then .count_apart
+          else if o.traits & .keeps_carry != .none then .count_aside
+          else if o.uses > 1 then .count_up
+          else .count_down)
     }
     label, jump, jump_unless, moves, parameters, leave, call { }
   }
@@ -186,7 +191,7 @@ positional fn integer(w: &Writer.Work) {
   if o.op == .shift_left or o.op == .shift_right {
     let left = o.op == .shift_left
     if is_number(&w, 1) {
-      w.n = wrap(number(&w, 1))
+      w.n = count_of(&w, 1)
       w.how = if left then up else if spread(kind) then down_signed else down
       w.run(if w.n == 0 then .move
           else if left and w.n == 1 and w.held(0) and not w.is_in(0, 0) then .twice
@@ -269,11 +274,19 @@ positional fn by_number(w: &Writer.Work, word: bool) -> bool {
   return true
 }
 
+// The number of bits that argument [k] says, or of one of them, as an instruction with it in a register takes it. On a way
+// that is never taken it can be any number, since all that rules it out is the condition of that way: then no instruction
+// holds it, and what comes of it is nobody's.
+positional fn count_of(w: &Writer.Work, k: u8) -> i64 {
+  return i64(number(&w, k) & (8 * u64(clamp(w.size, 4, 8)) - 1))
+}
+
 // ---- single bits
 
 positional fn bits(w: &Writer.Work) {
   w.size = if is_half(w.o.kind) then 4 else 8
   let counted = is_number(&w, 1)
+  if counted and (w.o.bit == .set or w.o.bit == .clear or w.o.bit == .flip) { w.put(1, wrap(count_of(&w, 1))) }
   if counted { w.n = wrap(number(&w, 1)) }
   match w.o.bit {
     without { w.run(.without) }
@@ -808,6 +821,7 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
   if is_memory(&w, 1) and o.traits & .tests != .none { w.swap(0, 1) }
   w.size = if size == 8 then 8 else 4
   if o.traits & .bit != .none {
+    if is_number(&w, 1) { w.put(1, wrap(count_of(&w, 1))) }
     w.run(.test_bit)
     return condition_of(o, kind)
   }
@@ -1148,6 +1162,10 @@ positional fn carry(w: &Writer.Work) {
     give_past(&w)
     return
   }
+  if o.traits & .paired != .none {
+    w.run(if o.traits & .over != .none then .over_other else .over_apart)
+    return
+  }
   let adds = o.op == .add
   var carried = o.traits & .by_flag != .none
   if not carried and not is_zero(&w, 2) {
@@ -1351,6 +1369,32 @@ positional fn packed(w: &Writer.Work) {
         else .word_pack)
     return
   }
+  let named: Forms.Form = match vector {
+    to_floats { .whole_floats }
+    roots { .whole_roots }
+    to_doubles { .whole_doubles }
+    roots_of_words { .whole_roots_of_words }
+    less_if_over { .whole_less_if_over }
+    else { .none }
+  }
+  if named != .none {
+    w.run(named)
+    return
+  }
+  if vector == .odd_lanes {
+    w.run(.whole_odd)
+    return
+  }
+  if vector == .multiply_upper or vector == .multiply_upper_signed {
+    w.run(if vector == .multiply_upper then .whole_upper else .whole_upper_signed)
+    return
+  }
+  if vector == .words_and or vector == .words_or or vector == .words_xor {
+    w.run(if vector == .words_and then .whole_words_and
+        else if vector == .words_or then .whole_words_or
+        else .whole_words_xor)
+    return
+  }
   if vector == .shift_left_each or vector == .shift_right_each or vector == .shift_right_each_signed {
     w.lane = sat(lanes - 2)
     w.run(if vector == .shift_left_each then .whole_shift_left_each
@@ -1416,10 +1460,22 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
           else if o.vector == .shift_right_each then .broad_shift_right_each
           else .broad_shift_right_each_signed)
     }
+    multiply_upper { w.run(.broad_upper) }
+    multiply_upper_signed { w.run(.broad_upper_signed) }
+    words_and { w.run(.broad_words_and) }
+    words_or { w.run(.broad_words_or) }
+    words_xor { w.run(.broad_words_xor) }
     rotate_each {
       w.lane = sat(lanes - 2)
       w.run(.broad_rotate_each)
     }
+    zeros {
+      w.lane = sat(lanes - 2)
+      w.run(.broad_zeros_above)
+    }
+    roots { w.run(.broad_roots) }
+    roots_of_words { w.run(.broad_roots_of_words) }
+    less_if_over { w.run(.broad_less_if_over) }
     complement { w.run(.broad_complement) }
     sums { w.run(.broad_sums_bytes) }
     ones { w.run(.broad_counts) }

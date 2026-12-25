@@ -10,7 +10,7 @@ instruction sets. The selector and stub start on baseline x86-64.
 [Check CPU and OS support](../src/std/cpu.puck) before entering an image.
 Report the first missing baseline feature and exit 1.
 
-- ISA 1 requires x86-64-v3 and `PCLMULQDQ`, including `OSXSAVE` and
+- ISA 1 requires x86-64-v3, `PCLMULQDQ` and `ADX`, including `OSXSAVE` and
   `XGETBV(0)` bits 1 and 2.
 - ISA 2 adds x86-64-v4, `IFMA`, `VBMI`, `VBMI2`, `GFNI`, `VPCLMULQDQ` and `VPOPCNTDQ`.
   The OS must also save opmask and `zmm` registers (bits 5–7).
@@ -31,7 +31,7 @@ Report the first missing baseline feature and exit 1.
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
 | Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register, every vector register up to `zmm31` and every mask is caller-saved. Windows keeps only the low 16 bytes of `xmm6`–`xmm15`, so inbound thunks save no more. |
 | Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); Windows exception dispatch can overwrite bytes below `rsp`, so there is no red zone |
-| Frame pointer | a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer. The part of a function that calls or keeps anything in memory of its own has one. A part that does neither only pushes the registers that it saves, since no caller is found through it. The ways around such a part have no frame: `rsp` is what it was on entry |
+| Frame pointer | a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer. A part of a function that calls or keeps anything in memory of its own has one, and a function can have several such parts, of which no two have a frame at once. A part that does neither only pushes the registers that it saves, since no caller is found through it. The ways around the parts have no frame: `rsp` is what it was on entry |
 | Stack probes | a frame of 4096 bytes or more touches every page between the old and new `rsp` in descending order, in steps of at most 4096 bytes, before storing below the new `rsp` |
 | Context | passed explicitly as arguments; Puck code never uses thread-local storage or reads or writes `fs` or `gs` |
 | MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` or `zmm` lanes clears them before calling or returning to foreign code (`vzeroupper` reaches registers 0 to 15, and no foreign code waits for the others) |

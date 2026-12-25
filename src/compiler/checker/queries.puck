@@ -326,7 +326,7 @@ export positional fn read(c: &Checking.Checking, q: &Query, there: Checking.Foun
 // The element of this turn in the memory at [there], whose code stands behind [from].
 positional fn lying(c: &Checking.Checking, q: &Query, there: Checking.Found, from: u32) -> Checking.Found {
   let by = Places.begin(&c, there)
-  var at = Places.step(&c, there, q.one, q.walks.of, by, 0)
+  var at = Places.step(&c, there, q.one, q.walks.of, by, Places.by_value(&c, q.one, q.walks.of))
   at.writes = false
   return Places.read(&c, at, from)
 }

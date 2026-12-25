@@ -1,0 +1,516 @@
+/// The ways into AWS against the stand-ins, and the services behind them, with both federations.
+raw module AwsTrials
+import Admissions
+import AwsCredentials
+import AzureChains
+import AzureBlobs
+import BlobStand
+import CloudStand
+import Credentials
+import Entra
+import EntraStand
+import Jobs
+import Lists
+import S3
+import Secrets
+import SecretsManager
+import Sha1
+import Sha256
+import Stands
+import Storage
+import StorageTrials
+import Surroundings
+import Texts
+import TrialRuns
+
+/// Runs those for a program of the system.
+export positional fn all(r: &TrialRuns.Run) {
+  if r.folder != "" { files(&r) }
+  roles(&r)
+  hosts(&r)
+  if r.folder != "" { chains(&r) }
+  federations(&r)
+  pools(&r)
+  buckets(&r)
+  secrets(&r)
+}
+
+// Whether [who] can put an object and get it back, and whom S3 saw then.
+positional fn gets_in(r: &TrialRuns.Run, j: &Jobs.Job, who: &Credentials.Credential, name: [u8]) -> bool {
+  let box = stack(Storage.Box)
+  let to: &[u8] = j.room.zeros(16)
+  let how = stack(Storage.How)
+  let thing = stack(Storage.Thing)
+  if not S3.open(&j, &box, "credentials", &who, &stack(S3.Options)) or not Storage.make(&j, &box) { return false }
+  let seen = TrialRuns.side(&r)[0].room.joined(["by ", name])
+  let before = TrialRuns.count(&r, seen)
+  if not Storage.put(&j, &box, "hello", "hello", &how, &thing) { return false }
+  let count = Storage.get(&j, &box, "hello", 0, &to, &how, &thing) else 0
+  if count != 5 { return false }
+  if TrialRuns.count(&r, seen) > before { return true }
+  return j.fail(.failed, ["S3 saw somebody else than ", name])
+}
+
+const config: [u8] = """
+[default]
+region = eu-west-1
+
+[profile plain]
+aws_access_key_id = AKIDMADEUPFORTRIALS1
+aws_secret_access_key = made/up+for+the+trials/and+no+secret+at+all
+
+[profile role]
+role_arn = arn:aws:iam::000000000000:role/trials
+source_profile = plain
+role_session_name = from-a-profile
+
+[profile chained]
+role_arn = arn:aws:iam::000000000000:role/trials
+source_profile = role
+role_session_name = the-second-role
+
+[profile careful]
+role_arn = arn:aws:iam::000000000000:role/careful
+source_profile = plain
+external_id = made-up-partner
+mfa_serial = arn:aws:iam::000000000000:mfa/somebody
+
+[profile endless]
+role_arn = arn:aws:iam::000000000000:role/trials
+source_profile = around
+
+[profile around]
+role_arn = arn:aws:iam::000000000000:role/trials
+source_profile = endless
+
+[profile center]
+sso_session = made-up
+sso_account_id = 000000000000
+sso_role_name = Reader
+
+[sso-session made-up]
+sso_region = eu-west-1
+sso_start_url = https://example.com/start
+sso_registration_scopes = sso:account:access
+
+[profile console]
+login_session = arn:aws:iam::000000000000:user/somebody
+
+[profile program]
+credential_process = $PROGRAM
+
+[profile machine]
+role_arn = arn:aws:iam::000000000000:role/trials
+credential_source = Ec2InstanceMetadata
+"""
+
+positional fn profile(r: &TrialRuns.Run, name: [u8], options: &AwsCredentials.Options, what: [u8], seen: [u8]) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  prepare(&r, &j)
+  let own = stack(options)
+  own.profile = name
+  let who = stack(Credentials.Credential)
+  let is_in = AwsCredentials.profile(&j, &who, &own) and gets_in(&r, &j, &who, seen)
+  TrialRuns.works(&r, &j, what, is_in)
+  TrialRuns.end_job(&j)
+}
+
+positional fn prepare(r: &TrialRuns.Run, j: &Jobs.Job) {
+  TrialRuns.set(&j, "AWS_CONFIG_FILE", j.room.joined([r.folder, "/config"]))
+  TrialRuns.set(&j, "AWS_SHARED_CREDENTIALS_FILE", j.room.joined([r.folder, "/credentials"]))
+  TrialRuns.set(&j, "AWS_EC2_METADATA_SERVICE_ENDPOINT", TrialRuns.origin(&r, .host))
+}
+
+// Types the code of a device in the place of the user.
+fn types(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+  let room = &view_from_pointer(&[u8], to, min(space, 6))
+  let code = "123456"
+  for i in 0..length(room) { room[i] = code[i] }
+  return i64(length(room))
+}
+
+positional fn files(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "the shared files")
+  let own = &TrialRuns.side(&r)[0]
+  let nothing = stack(AwsCredentials.Options)
+  let program = own.room.joined([
+    "{\"Version\":1,\"AccessKeyId\":\"", CloudStand.key_id, "\",\"SecretAccessKey\":\"", CloudStand.key_secret, "\"}"
+  ])
+  let printed = TrialRuns.write(&r, "program.json", program)
+  let is_windows = own.variable("SystemRoot") != ""
+  let line = own.room.joined([if is_windows then "type \"" else "cat \"", printed, "\""])
+  let at = Texts.find(text = config, part = "$PROGRAM") else 0
+  let front = config[0..at] else ""
+  let end = config[at + 8..] else ""
+  let _ = TrialRuns.write(&r, "config", own.room.joined([front, windows_path(&own, line, is_windows), end]))
+  let _ = TrialRuns.write(&r, "credentials", "[made-up]\naws_access_key_id=nobody\n")
+  profile(&r, "plain", &nothing, "keys in a profile", "somebody")
+  profile(&r, "role", &nothing, "a role over the keys of another profile", "trials")
+  profile(&r, "chained", &nothing, "a role over a role", "trials")
+  let before = Surroundings.swap(.prompt, address(types))
+  profile(&r, "careful", &nothing, "a role that wants an external id and the code of a device", "careful")
+  let _ = Surroundings.swap(.prompt, before)
+  profile(&r, "program", &nothing, "a program of the profile", "somebody")
+  profile(&r, "machine", &nothing, "a role over that of the machine", "trials")
+  center(&r)
+  console(&r)
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  prepare(&r, &j)
+  let who = stack(Credentials.Credential)
+  let endless = stack(AwsCredentials.Options(profile = "endless"))
+  let is_in = AwsCredentials.profile(&j, &who, &endless) and gets_in(&r, &j, &who, "")
+  TrialRuns.fails(&r, &j, "roles that stand on each other in a circle", is_in, .wrong, "without an end")
+  let missing = stack(AwsCredentials.Options(profile = "nobody"))
+  let is_there = AwsCredentials.profile(&j, &who, &missing) and gets_in(&r, &j, &who, "")
+  TrialRuns.fails(&r, &j, "a profile that is not there", is_there, .unavailable, "nobody")
+  TrialRuns.end_job(&j)
+}
+
+// `type` wants the other kind of slash.
+positional fn windows_path(j: &Jobs.Job, line: [u8], is_windows: bool) -> [u8] {
+  let own = j.room.copy(line)
+  if is_windows { for i in 0..length(own) { if own[i] == '/' { own[i] = '\\' } } }
+  return own
+}
+
+positional fn folder_for(r: &TrialRuns.Run, name: [u8]) {
+  let own = &TrialRuns.side(&r)[0]
+  let is_windows = own.variable("SystemRoot") != ""
+  let path = windows_path(&own, own.room.joined([r.folder, "/.aws/", name]), is_windows)
+  let code = stack([u32; 1])
+  let line = own.room.joined([if is_windows then "mkdir \"" else "mkdir -p \"", path, "\"\0"])
+  let _ = Surroundings.run(line, &stack([u8; 256]), 10000, code)
+}
+
+positional fn center(r: &TrialRuns.Run) {
+  let own = &TrialRuns.side(&r)[0]
+  folder_for(&r, "sso/cache")
+  let digest = stack([u8; Sha1.digest_bytes])
+  Sha1.hash(data = "made-up", out = digest)
+  let name = own.room.joined([".aws/sso/cache/", own.room.hex(digest), ".json"])
+  let _ = Surroundings.remove_file(own.room.joined([r.folder, "/", name, "\0"]))
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  prepare(&r, &j)
+  let who = stack(Credentials.Credential)
+  let options = stack(AwsCredentials.Options(profile = "center"))
+  let is_there = AwsCredentials.profile(&j, &who, &options) and gets_in(&r, &j, &who, "Reader")
+  TrialRuns.fails(&r, &j, "IAM Identity Center without a sign-in", is_there, .signed_out, "aws sso login")
+  TrialRuns.end_job(&j)
+  options.signs_in = true
+  profile(&r, "center", &options, "IAM Identity Center, with a code for another device", "Reader")
+  options.signs_in = false
+  let signs = TrialRuns.count(&r, "center urn:ietf:params:oauth:grant-type:device_code")
+  profile(&r, "center", &options, "the sign-in that is kept, as all tools share it", "Reader")
+  // An earlier tool left a token that is nearly over, with one to renew it.
+  let _ = TrialRuns.write(
+    &r,
+    name,
+    "{\"startUrl\":\"https://example.com/start\",\"region\":\"eu-west-1\",\"accessToken\":\"over\",\"expiresAt\":\"2020-01-01T00:00:00Z\",\"clientId\":\"made-up-client\",\"clientSecret\":\"made-up-word\",\"registrationExpiresAt\":\"2099-01-01T00:00:00Z\",\"refreshToken\":\"made-up-refresh-of-the-center\"}",
+  )
+  profile(&r, "center", &options, "one that was over, renewed by its refresh token", "Reader")
+  let is_quiet = TrialRuns.count(&r, "center urn:ietf:params:oauth:grant-type:device_code") == signs
+      and TrialRuns.count(&r, "center refresh_token") == 1
+  TrialRuns.hold(&r, "and nobody had to sign in again", is_quiet, "")
+}
+
+positional fn console(r: &TrialRuns.Run) {
+  let own = &TrialRuns.side(&r)[0]
+  folder_for(&r, "login/cache")
+  let digest = stack([u8; 32])
+  Sha256.hash(data = "arn:aws:iam::000000000000:user/somebody", out = digest)
+  let pem = own.file(own.room.joined([r.folder, "/p256.pem"]), 65536) else ""
+  if not r.has_key or pem == "" { return }
+  let text = stack(Lists.List(u8))
+  for c in pem {
+    if c == '\r' { continue }
+    if c == '\n' { own.room.push_all(&text, "\\n") } else { own.room.push(&text, c) }
+  }
+  let _ = TrialRuns.write(
+    &r,
+    own.room.joined([".aws/login/cache/", own.room.hex(digest), ".json"]),
+    own.room.joined([
+      "{\"accessToken\":{\"accessKeyId\":\"over\",\"secretAccessKey\":\"over\",\"sessionToken\":\"over\",\"accountId\":\"000000000000\",\"expiresAt\":\"2020-01-01T00:00:00Z\"},\"tokenType\":\"aws_sigv4\",\"refreshToken\":\"made-up-refresh-of-the-console\",\"idToken\":\"\",\"clientId\":\"made-up\",\"dpopKey\":\"",
+      text.used(),
+      "\"}"
+    ]),
+  )
+  let nothing = stack(AwsCredentials.Options)
+  profile(&r, "console", &nothing, "the sign-in of the console, renewed with a proof of its key (DPoP)", "console")
+  let times = TrialRuns.count(&r, "console")
+  profile(&r, "console", &nothing, "and kept for the next program", "console")
+  TrialRuns.hold(&r, "which does not ask again", times == 1 and TrialRuns.count(&r, "console") == 1, "")
+}
+
+positional fn roles(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "keys and roles")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let user = stack(Credentials.Credential)
+  let who = stack(Credentials.Credential)
+  let is_user = AwsCredentials.keys(&j, &user, CloudStand.key_id, CloudStand.key_secret, "")
+      and gets_in(&r, &j, &user, "somebody")
+  TrialRuns.works(&r, &j, "an access key", is_user)
+  let options = stack(AwsCredentials.Options(
+    session_name = "trial",
+    duration = 1800,
+    tags = j.room.copy(stack([AwsCredentials.Tag(name = "project", value = "made up", passed_on = true)])),
+  ))
+  let is_role = AwsCredentials.role(&j, &who, &user, CloudStand.role, &options) and gets_in(&r, &j, &who, "trials")
+  TrialRuns.works(
+    &r,
+    &j,
+    "a role with a tag that is passed on",
+    is_role and TrialRuns.text_of(&r, "tag") == "project=made up project",
+  )
+  // Its keys end after half an hour, and are renewed a quarter of an hour before.
+  let keys = TrialRuns.count(&r, "keys")
+  TrialRuns.step(&r, &j, 1000)
+  let is_ahead = gets_in(&r, &j, &who, "trials") and TrialRuns.count(&r, "keys") == keys + 1
+  TrialRuns.works(&r, &j, "whose keys are renewed ahead of their end", is_ahead)
+  let is_wrong = AwsCredentials.role(&j, &who, &user, CloudStand.careful_role, &options)
+      and gets_in(&r, &j, &who, "careful")
+  TrialRuns.fails(&r, &j, "a role without what it asks for", is_wrong, .refused, "AccessDenied")
+  let wrong = stack(Credentials.Credential)
+  let is_in = AwsCredentials.keys(&j, &wrong, CloudStand.key_id, "a wrong word that must not be shown", "")
+      and gets_in(&r, &j, &wrong, "")
+  TrialRuns.fails(&r, &j, "a wrong secret key", is_in, .refused, "SignatureDoesNotMatch")
+  TrialRuns.end_job(&j)
+
+  // A clock of the machine that is wrong by an hour.
+  let late = &TrialRuns.new_job(&r)[0] else { return }
+  late.base_of()[0].ahead = sat(r.ahead - 3600)
+  let is_heard = AwsCredentials.keys(&late, &user, CloudStand.key_id, CloudStand.key_secret, "")
+      and gets_in(&r, &late, &user, "somebody")
+  TrialRuns.works(&r, &late, "a machine whose clock is an hour late learns the time of the service", is_heard)
+  TrialRuns.end_job(&late)
+}
+
+positional fn hosts(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "instances and containers")
+  let nothing = stack(AwsCredentials.Options)
+  let who = stack(Credentials.Credential)
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  TrialRuns.set(&j, "AWS_EC2_METADATA_SERVICE_ENDPOINT", TrialRuns.origin(&r, .host))
+  let is_instance = AwsCredentials.instance(&j, &who, &nothing) and gets_in(&r, &j, &who, "made-up-role")
+  TrialRuns.works(&r, &j, "an instance, by version 2 of its metadata service", is_instance)
+  TrialRuns.set(&j, "AWS_EC2_METADATA_DISABLED", "true")
+  Credentials.forget_all(&j)
+  let is_off = AwsCredentials.instance(&j, &who, &nothing) and gets_in(&r, &j, &who, "")
+  TrialRuns.fails(&r, &j, "one whose metadata is turned off", is_off, .unavailable, "AWS_EC2_METADATA_DISABLED")
+  let place = j.base_of()[0].room.joined([TrialRuns.origin(&r, .host), "/ecs/keys"])
+  TrialRuns.set(&j, "AWS_CONTAINER_CREDENTIALS_FULL_URI", place)
+  TrialRuns.set(&j, "AWS_CONTAINER_AUTHORIZATION_TOKEN", CloudStand.word)
+  let is_task = AwsCredentials.container(&j, &who) and gets_in(&r, &j, &who, "task")
+  TrialRuns.works(&r, &j, "a task of ECS", is_task)
+  if r.folder != "" {
+    Credentials.forget_all(&j)
+    TrialRuns.set(&j, "AWS_CONTAINER_AUTHORIZATION_TOKEN", "")
+    TrialRuns.set(&j, "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", TrialRuns.write(&r, "agent.token", CloudStand.word))
+    let is_pod = AwsCredentials.container(&j, &who) and gets_in(&r, &j, &who, "task")
+    TrialRuns.works(&r, &j, "a pod of EKS, with the file of its agent", is_pod)
+  }
+  TrialRuns.set(&j, "AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://example.com/keys")
+  Credentials.forget_all(&j)
+  let is_far = AwsCredentials.container(&j, &who) and gets_in(&r, &j, &who, "")
+  TrialRuns.fails(&r, &j, "an endpoint without TLS on another machine", is_far, .wrong, "TLS")
+  TrialRuns.end_job(&j)
+}
+
+positional fn chain_in(r: &TrialRuns.Run, what: [u8], names: [[u8]], seen: [u8], wanted: [u8]) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  for i in 0..length(names) / 2 {
+    let value = names[2 * i + 1]
+    let is_host = value == "/" or value == "/ecs/keys"
+    TrialRuns.set(
+      &j,
+      names[2 * i],
+      if is_host then j.room.joined([TrialRuns.origin(&r, .host), if value == "/" then "" else value]) else value,
+    )
+  }
+  let who = stack(Credentials.Credential)
+  let is_in = AwsCredentials.usual(&j, &who, &stack(AwsCredentials.Options)) and gets_in(&r, &j, &who, seen)
+  let chosen = Credentials.chosen_name(&who)
+  TrialRuns.works(&r, &j, j.room.joined([what, ": ", chosen]), is_in and chosen == wanted)
+  TrialRuns.end_job(&j)
+}
+
+positional fn chains(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "the usual chain picks what a host has")
+  let own = &TrialRuns.side(&r)[0]
+  let settings = own.room.joined([r.folder, "/config"])
+  let token = TrialRuns.write(&r, "web.token", web_token(&r))
+  chain_in(
+    &r,
+    "a program with the variables of a key",
+    ["AWS_ACCESS_KEY_ID", CloudStand.key_id, "AWS_SECRET_ACCESS_KEY", CloudStand.key_secret],
+    "somebody",
+    "environment",
+  )
+  chain_in(
+    &r,
+    "a pod with a web identity",
+    ["AWS_WEB_IDENTITY_TOKEN_FILE", token, "AWS_ROLE_ARN", CloudStand.role, "AWS_ROLE_SESSION_NAME", "pod"],
+    "web",
+    "web identity",
+  )
+  chain_in(&r, "the machine of a developer", ["AWS_CONFIG_FILE", settings, "AWS_PROFILE", "role"], "trials", "profile")
+  chain_in(
+    &r,
+    "a container",
+    ["AWS_CONTAINER_CREDENTIALS_FULL_URI", "/ecs/keys", "AWS_CONTAINER_AUTHORIZATION_TOKEN", CloudStand.word],
+    "task",
+    "container",
+  )
+  chain_in(&r, "an instance", ["AWS_EC2_METADATA_SERVICE_ENDPOINT", "/"], "made-up-role", "instance metadata")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let who = stack(Credentials.Credential)
+  let is_in = AwsCredentials.usual(&j, &who, &stack(AwsCredentials.Options)) and gets_in(&r, &j, &who, "")
+  let told = j.room.copy(j.reason())
+  TrialRuns.fails(&r, &j, "a machine that has nothing", is_in, .unavailable, "environment")
+  let is_told = all(for name in stack(["web identity", "profile", "container", "instance metadata"]) {
+    Texts.find(text = told, part = name) != none
+  })
+  TrialRuns.hold(&r, "the reason names each and what it said", is_told, told)
+  TrialRuns.end_job(&j)
+}
+
+positional fn web_token(r: &TrialRuns.Run) -> [u8] {
+  return TrialRuns.side(&r)[0].room.copy(TrialRuns.tell(&r, .page, "issue?audience=sts.amazonaws.com&subject=pod"))
+}
+
+// ---- From one cloud into the other
+
+positional fn federations(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "from one cloud into the other")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let app = stack(Entra.App)
+  let source = stack(Credentials.Credential)
+  let who = stack(Credentials.Credential)
+  Entra.app_with_secret(&j, &app, EntraStand.tenant, EntraStand.app, EntraStand.app_secret)
+  let nothing = stack(AwsCredentials.Options)
+  let is_there = Entra.application(&j, &source, &app, &stack(Entra.Options))
+      and AwsCredentials.web_identity(
+        &j,
+        &who,
+        &source,
+        "api://made-up-server/.default",
+        false,
+        CloudStand.role,
+        &nothing,
+      )
+      and gets_in(&r, &j, &who, "web")
+  TrialRuns.works(&r, &j, "an application of Entra ID has a role in AWS", is_there)
+
+  let user = stack(Credentials.Credential)
+  let token = stack(Credentials.Credential)
+  let back = stack(Storage.Box)
+  let place = j.room.joined([TrialRuns.origin(&r, .blobs), "/", BlobStand.account])
+  var is_back = AwsCredentials.keys(&j, &user, CloudStand.key_id, CloudStand.key_secret, "")
+      and AwsCredentials.identity_token(&j, &token, &user, "api://AzureADTokenExchange", &nothing)
+  if is_back {
+    Entra.app_with_source(&app, EntraStand.tenant, EntraStand.app, &token, AzureChains.exchange_scope(""))
+    is_back = Entra.application(&j, &who, &app, &stack(Entra.Options))
+        and AzureBlobs.open(&j, &back, place, "from-the-other", &who)
+        and Storage.make(&j, &back)
+        and Storage.put(&j, &back, "a", "a", &stack(Storage.How), &stack(Storage.Thing))
+  }
+  TrialRuns.works(&r, &j, "a user of AWS is an application of Entra ID", is_back)
+  TrialRuns.end_job(&j)
+}
+
+positional fn pools(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "identity pools, as a page has them")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let who = stack(Credentials.Credential)
+  let is_guest = AwsCredentials.identity_pool(&j, &who, CloudStand.pool, &stack(Credentials.Credential), "", "")
+      and gets_in(&r, &j, &who, "guest")
+  TrialRuns.works(&r, &j, "a guest", is_guest)
+  TrialRuns.end_job(&j)
+}
+
+/// A visitor whom [user] signs in gets keys of the pool by the token that says who it is.
+export positional fn visitor(r: &TrialRuns.Run, j: &Jobs.Job, user: &Credentials.Credential, scope: [u8]) {
+  let who = stack(Credentials.Credential)
+  let is_in = AwsCredentials.identity_pool(&j, &who, CloudStand.pool, &user, "login.example.com", scope)
+      and gets_in(&r, &j, &who, "visitor")
+  TrialRuns.works(&r, &j, "a visitor who signed in at Entra ID has keys of an identity pool", is_in)
+}
+
+// ---- The services
+
+positional fn buckets(r: &TrialRuns.Run) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let user = stack(Credentials.Credential)
+  let who = stack(Credentials.Credential)
+  let box = stack(Storage.Box)
+  let signed = stack(Storage.Box)
+  let _ = AwsCredentials.keys(&j, &user, CloudStand.key_id, CloudStand.key_secret, "")
+  let _ = AwsCredentials.role(&j, &who, &user, CloudStand.role, &stack(AwsCredentials.Options))
+  if S3.open(&j, &box, "trials", &who, &stack(S3.Options)) {
+    StorageTrials.all(&r, &j, &box, .buckets, "S3 by the keys of a role, with signed addresses")
+    StorageTrials.large(&r, &j, &box, .buckets, if r.is_small then 32 << 20 else 256 << 20)
+    // The service turns the kept key down before its time.
+    let keys = TrialRuns.count(&r, "keys")
+    let _ = TrialRuns.tell(&r, .page, "over")
+    let is_renewed = Storage.put(&j, &box, "again", "again", &stack(Storage.How), &stack(Storage.Thing))
+    TrialRuns.works(
+      &r,
+      &j,
+      "a key that the service ends early is renewed",
+      is_renewed and TrialRuns.count(&r, "keys") == keys + 1,
+    )
+  }
+  if S3.open(&j, &signed, "in-pieces", &who, &stack(S3.Options(in_pieces = true))) {
+    StorageTrials.all(&r, &j, &signed, .buckets, "S3 with every body in signed pieces and a signed trailer")
+    TrialRuns.hold(&r, "the stand-in took them apart", TrialRuns.count(&r, "in pieces") > 10, "")
+  }
+  let bad = stack(Storage.Box)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a name that no bucket has",
+    S3.open(&j, &bad, "Not A Bucket", &who, &stack(S3.Options)),
+    .wrong,
+    "no name of a bucket",
+  )
+  TrialRuns.end_job(&j)
+}
+
+positional fn secrets(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "Secrets Manager")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let who = stack(Credentials.Credential)
+  let options = stack(SecretsManager.Options)
+  let _ = AwsCredentials.keys(&j, &who, CloudStand.key_id, CloudStand.key_secret, "")
+  TrialRuns.works(&r, &j, "put", SecretsManager.put(&j, &who, "trial/first", "a \"word\"\n", &options))
+  TrialRuns.works(
+    &r,
+    &j,
+    "get",
+    Secrets.reveal(SecretsManager.get(&j, &who, "trial/first", "", &options)) == "a \"word\"\n",
+  )
+  let is_there = Secrets.is_there(SecretsManager.get(&j, &who, "trial/nobody", "", &options))
+  TrialRuns.fails(&r, &j, "get what is not there", is_there, .absent, "ResourceNotFoundException")
+  TrialRuns.end_job(&j)
+}
+
+// ---- In a page
+
+/// Runs those for a page.
+export positional fn page(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "what a page is refused")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let who = stack(Credentials.Credential)
+  let nothing = stack(AwsCredentials.Options)
+  let is_key = AwsCredentials.keys(&j, &who, CloudStand.key_id, CloudStand.key_secret, "")
+  TrialRuns.fails(&r, &j, "an access key", is_key, .unsupported, "every visitor could read")
+  TrialRuns.fails(&r, &j, "the usual chain", AwsCredentials.usual(&j, &who, &nothing), .unsupported, "page")
+  TrialRuns.fails(&r, &j, "the role of an instance", AwsCredentials.instance(&j, &who, &nothing), .unsupported, "page")
+  pools(&r)
+  let box = stack(Storage.Box)
+  let guest = AwsCredentials.identity_pool(&j, &who, CloudStand.pool, &stack(Credentials.Credential), "", "")
+  if guest and S3.open(&j, &box, "page", &who, &stack(S3.Options)) {
+    StorageTrials.all(&r, &j, &box, .buckets, "S3 from a page, by the keys of an identity pool")
+    StorageTrials.large(&r, &j, &box, .buckets, 32 << 20)
+  }
+  TrialRuns.end_job(&j)
+}

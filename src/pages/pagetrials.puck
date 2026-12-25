@@ -1,7 +1,7 @@
 /// `pages`: goes over views that end where a page does, with nothing behind it, and over views that begin where one
 /// does, with nothing before it. The pages beside it are reserved and not committed, so one byte read or written past
 /// the view stops the program, also where the answer would be right. See the [README](README.md).
-raw module PageTrials takes Arenas, Boots, Bytes, Faults, Gates, Memory, Os, Pages, Shell
+raw module PageTrials takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell
 import BitSets
 import Lists
 import Pages

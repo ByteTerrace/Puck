@@ -2,9 +2,9 @@
 
 `drawn` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](drawnprograms.puck) is a program of its own.
-It starts `puckc` through the [stub](../stub/README.md).
+It starts `puckc` through the [stub](../stub/README.md). With `--web` that runs each program as WebAssembly too.
 
-    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
+    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
@@ -19,8 +19,9 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 | `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
 | `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused with `R016` |
-| `rows` | Go over views of 0 to 200 elements in larger buffers: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two. In half of them a `property` hands the same functions views at either end of a page |
-| `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch |
+| `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants, take roots, count the zeros in front, and fold a view by `&`, `\|` and `^`. In half of them a `property` hands the same functions views at either end of a page |
+| `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch; write one place in each turn of a loop; read rows of the frame through a view that was chosen, joined, or given back by a call |
+| `fields` | Do one thing to all fields of a struct or to the words of a `u256`, or to all fields but one another way, by loops over up to 130 elements of rows that often lie over each other; a turn has up to three such statements, and a later one mostly reads what the one before it stored |
 
 ## A model that shares a fault with the compiler
 
@@ -154,6 +155,27 @@ Loops of 64 bytes do their last turns under a mask. Of mistakes in those `rows` 
 | Numbers that are kept store one lane more | 82 |
 | A lane that is left out becomes 0 and does not keep what it had | 68 |
 
+The long views are there for the loops that do several blocks a turn, which begin at 128 to 2,048 elements. Of mistakes
+in those, and in the lanes that shift by counts of their own, `rows` finds in 3,000 programs:
+
+| Planted | Found |
+|---|---|
+| Several blocks go on one block past the end | 215 |
+| Of four blocks a turn the fourth does what the third did | 143 |
+| Bytes turn round within 8, not within the 16 of a lane | 97 |
+| A table that turns bits round has two of them wrong | 53 |
+| What the second register gathered is lost | 41 |
+| Numbers turn the other way | 33 |
+| Without an instruction that turns numbers, their two shifts do not add up to a turn | 17 |
+| Half of a sum and 1 is rounded down | 17 |
+| A shift down of a number below 0 brings in zeros | 17 |
+| A quotient of numbers with a sign is rounded down | 36 |
+| A factor past the end of its lane counts as less than zero, and nothing sets that right | 22 |
+| The factor of a division is one too small | 8 |
+| A division takes a factor that is right for most numbers only | 5 |
+| The place where a store goes on lies one block too low | 7 |
+| Of several blocks only the last one is asked whether the loop ends | Seldom: 3 |
+
 Raw code may share its memory with other threads, so the compiler takes nothing there for known. That
 is why only half of `rows`, and one in seven of `shared`, are raw modules with a `property` over a page: a kind
 that is raw throughout is blind to the passes that remember what memory holds.
@@ -171,6 +193,42 @@ that is raw throughout is blind to the passes that remember what memory holds.
 | A store under a mask forgets nothing, or counts as whole | No |
 | A loop that writes by both names keeps what it held | No |
 | A read goes in front of a loop that may have no turn | No: it shows only where a page is missing |
+
+In 6,000 programs `shared` finds these in [what a loop holds in a register](../compiler/keeps.puck):
+
+| Planted | Found |
+|---|---|
+| The store behind the loop is left out | 256 |
+| Two addresses never lead to the same place | 216 |
+| What the two sides of a branch leave changes places | 80 |
+| The second side of a branch goes on from what the first one left | 77 |
+| Nobody asks whether two of the held places are one | 67 |
+| A place is held though a call stands in the loop | 10 |
+| Of a row that is gone over downwards, the wrong end is asked for | 9 |
+| The last element does not count where it is asked whether a row lies apart | Seldom: 3 |
+| An address is read in front of the loop though a turn writes it | Seldom: 2. `turns` finds 437 in 3,000 |
+| A place is held though no turn may come to it | Seldom: 1, where a view has no memory |
+| A place is held though something reads or writes a part of it, or a limit of an index is taken for one less | No |
+
+A function that gives its frame back too early reads below the stack pointer. What lies there is nearly always
+whole, so such a program gives what it should. It takes something that writes there: under a program that overwrites
+1 KiB below the stack pointer before each instruction, about one in 30 programs of `shared` was wrong with a compiler that
+had this fault, and none without.
+
+`fields` found that a statement read a place as it was before the one in front of it stored there: in some 90 of
+12,000 programs, and never while a turn had only one statement. In 6,000 programs it finds these in
+[loops over neighbours](../compiler/reeled.puck):
+
+| Planted | Found |
+|---|---|
+| The loop has one turn too few | 759 |
+| Nobody asks whether the rows lie over each other | 140 |
+| Two numbers count as the same | 126 |
+| Another field counts as the neighbour | 103 |
+| Of a row, only whether its first access writes is known | 60 |
+| Another row counts as the same one | 41 |
+| Another operation counts as the same | 28 |
+| A row ends one number too early, or begins at the last field that is touched | No: here rows lie over each other by whole elements |
 
 `choices` was made for two faults that people found: a way that was not taken read an element or
 divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong

@@ -1,0 +1,298 @@
+/// The table of [Surroundings] for a program on Windows or Linux: the clock, files, sockets, TLS and ciphers of the
+/// system.
+///
+///     Native.begin()
+///
+/// at the start of a program is all that the modules of `src/std/net`, and those of the services on top of them, need.
+/// The module is raw because the table has addresses.
+raw module Native
+import Bytes
+import Ciphers
+import Os
+import Pages
+import Surroundings
+import Processes
+import Sockets
+import Texts
+import Tls
+import Views
+
+struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
+
+cell table
+
+/// Hands the functions of this system to [Surroundings].
+export fn begin() {
+  // It stays as long as the program.
+  let at = Os.reserve(bytes = size(Surroundings.Table))
+  if at == null { return }
+  let t = &Surroundings.Table(at)
+  Surroundings.put(&t, .memory, address(memory))
+  Surroundings.put(&t, .now, address(now))
+  Surroundings.put(&t, .seconds, address(seconds))
+  Surroundings.put(&t, .sleep, address(sleep))
+  Surroundings.put(&t, .random, address(random))
+  Surroundings.put(&t, .variable, address(variable))
+  Surroundings.put(&t, .wait, address(wait))
+  Surroundings.put(&t, .wake, address(wake))
+  Surroundings.put(&t, .thread, address(thread))
+  Surroundings.put(&t, .file_open, address(open_file))
+  Surroundings.put(&t, .file_size, address(size_of))
+  Surroundings.put(&t, .file_read, address(read_at))
+  Surroundings.put(&t, .file_write, address(write_at))
+  Surroundings.put(&t, .file_close, address(close_file))
+  Surroundings.put(&t, .file_keep, address(keep_file))
+  Surroundings.put(&t, .file_remove, address(remove_file))
+  Surroundings.put(&t, .file_move, address(move_file))
+  Surroundings.put(&t, .connect, address(connect))
+  Surroundings.put(&t, .secure, address(secure))
+  Surroundings.put(&t, .send, address(send))
+  Surroundings.put(&t, .receive, address(receive))
+  Surroundings.put(&t, .is_calm, address(is_calm))
+  Surroundings.put(&t, .hang_up, address(hang_up))
+  Surroundings.put(&t, .listen, address(listen))
+  Surroundings.put(&t, .accept, address(accept))
+  Surroundings.put(&t, .hmac, address(hmac))
+  Surroundings.put(&t, .sign, address(sign))
+  Surroundings.put(&t, .certificates, address(certificates))
+  Surroundings.put(&t, .protect, address(protect))
+  Surroundings.put(&t, .run, address(run))
+  Surroundings.put(&t, .show, address(show))
+  Surroundings.put(&t, .say, address(say))
+  Surroundings.put(&t, .prompt, address(prompt))
+  Surroundings.take(at)
+}
+
+positional fn text(at: ptr, count: u64) -> [u8] {
+  return view_from_pointer([u8], at, if at == null then 0 else min(count, greatest(u32)))
+}
+
+positional fn space_at(at: ptr, count: u64) -> &[u8] {
+  return view_from_pointer(&[u8], at, if at == null then 0 else min(count, greatest(u32)))
+}
+
+positional fn told(count: u64) -> i64 { return i64(min(count, 0x7FFFFFFFFFFFFFFF)) }
+
+fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
+fn now() -> u64 { return Os.now_ns() }
+fn seconds() -> u64 { return Os.unix_seconds() }
+fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
+fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
+
+fn variable(name: ptr, to: ptr, room: u64) -> i64 {
+  // [Os.variable] gives none that is longer.
+  let own = stack([u8; 1024])
+  let value = Os.variable(name = name, to = &own) else { return Processes.long_variable(name, to, room) }
+  if length(value) > room { return -1 }
+  Bytes.copy(to = to, from = address(value), count = length(value))
+  return told(length(value))
+}
+
+fn wait(at_word: ptr, expected: u32, time: u64) {
+  let _ = Os.wait_u32(at = at_word, expected = expected, timeout = time)
+}
+fn wake(at_word: ptr, count: u32) { Os.wake(at = at_word, count = count) }
+fn thread(start: ptr, given: ptr, stack: u64) -> u32 {
+  return if Os.thread(start = start, given = given, stack = stack) then 1 else 0
+}
+
+// ---- Files
+
+fn open_file(path: ptr, how: u32) -> u64 {
+  let use = Surroundings.Use(how) else .reads
+  return match use {
+    reads { Os.open_read(path = path) }
+    begins {
+      let _ = Os.remove(path = path)
+      Os.open_over(path = path)
+    }
+    goes_on { Os.open_over(path = path) }
+  }
+}
+
+fn size_of(file: u64) -> i64 {
+  let count = Os.file_size(file = file) else { return -1 }
+  return told(count)
+}
+fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
+  return Processes.move_at(file, place, bytes, count, false)
+}
+fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
+  return Processes.move_at(file, place, bytes, count, true)
+}
+fn close_file(number: u64) { Os.close(file = number) }
+fn remove_file(path: ptr) -> u32 { return if Os.remove(path = path) then 1 else 0 }
+fn move_file(from: ptr, to: ptr) -> u32 { return if Os.rename(from = from, to = to) then 1 else 0 }
+
+// A file for this user alone, written beside the one that it takes the place of.
+fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
+  let own = Bytes.borrow_c_string(p = path)
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  w.write(own)
+  w.write(".")
+  let chance = stack([u8; 8])
+  if not Os.random(to = &chance) { return 0 }
+  w.write_hex(chance)
+  w.write("\0")
+  let _ = w.written() else { return 0 }
+  make_folders(own)
+  let file = Processes.open_private(address(w.to))
+  if file == 0 { return 0 }
+  let is_written = Os.write(file = file, bytes = text(bytes, count))
+  Os.close(file = file)
+  if is_written and Os.replace(from = address(w.to), to = path) { return 1 }
+  let _ = Os.remove(path = address(w.to))
+  return 0
+}
+
+positional fn make_folders(path: [u8]) {
+  let own = stack([u8; 1024])
+  for i in 0..min(length(path), 1023) {
+    let c = path[i]
+    if (c == '/' or c == '\\') and i > 0 and path[i - 1] != ':' { let _ = Os.make_dir(path = address(own)) }
+    own[i] = c
+  }
+}
+
+// ---- Connections
+
+fn connect(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64 {
+  let to = stack([u64; 1])
+  let met = Sockets.connect(host = text(host, count), port = clamp(port, 1, 65535), until = until, to = to)
+  store(u32, why, u32(match met {
+      there { Surroundings.Met.there }
+      unknown_name { .unknown_name }
+      nobody { .nobody_there }
+    }))
+  if to[0] == 0 { return 0 }
+  let at = Os.reserve(bytes = size(Link))
+  if at == null {
+    Os.close_socket(s = to[0])
+    return 0
+  }
+  Link(at).socket = to[0]
+  return u64(at)
+}
+
+fn secure(link: u64, host: ptr, count: u64, pin: ptr, pin_count: u64, until: u64) -> u32 {
+  let own = &Link(ptr(link))
+  own.is_secret = true
+  let met = Tls.open(
+    t = &own.tls,
+    socket = own.socket,
+    host = text(host, count),
+    pin = text(pin, pin_count),
+    until = until,
+  )
+  return u32(match met {
+    fine { Surroundings.Met.there }
+    broken { .broken_tls }
+    untrusted, revoked { .untrusted }
+    other_name { .other_name }
+    expired { .expired }
+    other_pin { .other_pin }
+    missing { .no_tls }
+  })
+}
+
+fn send(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
+  let own = &Link(ptr(link))
+  let all = text(bytes, count)
+  let is_sent = if own.is_secret then Tls.send(t = &own.tls, bytes = all, until = until)
+      else Sockets.send(s = own.socket, bytes = all, until = until)
+  return if is_sent then 1 else 0
+}
+
+fn receive(link: u64, to: ptr, space: u64, until: u64) -> i64 {
+  let own = &Link(ptr(link))
+  let all = &space_at(to, space)
+  if own.is_secret {
+    let count = Tls.receive(t = &own.tls, to = &all, until = until) else { return -1 }
+    return told(count)
+  }
+  let count = Sockets.receive(s = own.socket, to = &all, until = until) else { return -1 }
+  return told(count)
+}
+
+fn is_calm(link: u64) -> u32 {
+  let own = &Link(ptr(link))
+  if own.is_secret { return if own.tls.is_calm() then 1 else 0 }
+  let has_come = Os.poll(s = own.socket, sends = false, milliseconds = 0) else { return 0 }
+  return if has_come then 0 else 1
+}
+
+fn hang_up(number: u64) {
+  let own = &Link(ptr(number))
+  if own.is_secret { own.tls.close() }
+  Os.close_socket(s = own.socket)
+  Os.release(at = ptr(number))
+}
+
+fn listen(port: u32, got: ptr) -> u64 {
+  let at = stack(16)
+  store(u16, at, 2)
+  store(u16, at + 2, bswap(u16(min(port, 65535))))
+  store(u32, at + 4, bswap(0x7F000001u32))
+  let door = Os.listen(at = at)
+  if door == 0 { return 0 }
+  store(u32, got, bswap(load(u16, at + 2)))
+  let own = Os.reserve(bytes = size(Link))
+  if own == null {
+    Os.close_socket(s = door)
+    return 0
+  }
+  Link(own).socket = door
+  return u64(own)
+}
+
+fn accept(door: u64, until: u64) -> u64 {
+  let own = &Link(ptr(door))
+  while Os.now_ns() < until unbounded {
+    let one = Os.accept(s = own.socket)
+    if one != 0 {
+      let at = Os.reserve(bytes = size(Link))
+      if at == null {
+        Os.close_socket(s = one)
+        return 0
+      }
+      Link(at).socket = one
+      return u64(at)
+    }
+    let _ = Sockets.ready(s = own.socket, sends = false, until = min(until, Sockets.in_time(200)))
+  }
+  return 0
+}
+
+// ---- Ciphers and programs
+
+fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
+  return if Ciphers.hmac(text(key, key_count), text(data, count), to) then 1 else 0
+}
+
+fn sign(how: u32, key: ptr, to: ptr, space: u64) -> i64 {
+  let way = Surroundings.Way(how) else { return -1 }
+  return Ciphers.sign(way, &Surroundings.Key(key), to, u32(min(space, 65536)))
+}
+
+fn certificates(key: ptr, to: ptr, space: u64) -> i64 {
+  return Ciphers.certificates(&Surroundings.Key(key), &space_at(to, space))
+}
+
+fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+  return Ciphers.protect(opens != 0, text(bytes, count), &space_at(to, space))
+}
+
+fn run(line: ptr, to: ptr, space: u64, patience: u32, code: ptr) -> i64 {
+  return Processes.run(Bytes.borrow_c_string(p = line), &space_at(to, space), patience, code)
+}
+
+fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
+  return if Os.warn(text = text(bytes, count)) then 1 else 0
+}
+
+fn prompt(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+  let _ = Os.warn(text = text(bytes, count))
+  return Processes.read_line(&space_at(to, space))
+}
+
+fn show(url: ptr) -> u32 { return if Processes.show(Bytes.borrow_c_string(p = url)) then 1 else 0 }

@@ -9,22 +9,18 @@ import Sessions
 import Shell
 import Shelves
 import Symbols
+import Systems
 import Texts
 import Workspace
 
-// Each line is a program, and the last one the compiler. `*` stands for all files right in a folder, and `!` takes one
-// of them out, in whose place a page has its own. Each folder of `worlds` is a program too.
-const ours: [[u8]] = [
-  "src/node src/std src/os src/gpu",
-  "src/node/* !src/node/frames.puck src/page src/os/os.puck src/std",
-  "src/stub/* src/stub/win src/stub/test-root src/std",
-  "src/stub/* src/stub/linux src/stub/test-root src/std",
-  "src/stub/* !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root src/std",
-  "src/selector src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win",
-  "src/puckc src/compiler src/std src/stub/win src/stub/test-root src/stub/faults.puck src/stub/gates.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck",
-]
+// The selector, by its files.
+const selector: [u8] = "src/selector src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win"
 
-// Programs that only say something of the others, which no command reads by itself.
+// How many programs [put_program] knows, and how many of them, the first ones, a command without paths reads.
+const programs: u32 = 11
+const read_alone: u32 = 7
+
+// Those that only say something of the others.
 const beside: [[u8]] = [
   "src/drawn src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux",
   "src/pages src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux",
@@ -32,29 +28,22 @@ const beside: [[u8]] = [
   "src/channel src/compiler src/std src/puckc/shell.puck src/node/plans.puck src/node/refusals.puck src/stub/cas.puck src/stub/faults.puck src/stub/gates.puck src/stub/http.puck src/stub/release.puck src/stub/win",
 ]
 
-// Puts the paths in [line], with a blank between them, behind [to], each below [root].
-positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
-  var from: u64 = 0
-  for k in 0..wrap(u32(length(line)) + 1) {
-    if (line[k] else ' ') != ' ' { continue }
-    let word = line[from..k] else ""
-    from = k + 1
-    if word == "" { continue }
-    if (word[0] else 0) == '!' {
-      let name = word[1..] else ""
-      let gone = m.room.joined([root, "/", name])
-      if let at = first_position(for it in to.used() where it.text == gone) { let _ = to.remove(at) }
-      continue
-    }
-    let path = m.room.joined([if root == "/" then "" else root, "/", word])
-    if not Texts.ends_with(text = path, end = "/*") {
-      m.room.push(&to, Shell.Path(text = path))
-      continue
-    }
-    let all = stack(Lists.List(Shell.Path))
-    m.list(path[0..length(path) - 2] else "", false, &all)
-    for one in all.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
-  }
+// Puts the paths of the program [nth] of the checkout at [root] behind [to]. The nodes of Windows and Linux lie
+// together. The compiler has a library of its own among its paths.
+positional fn put_program(m: &Shell.Shell, root: [u8], nth: u32, to: &Lists.List(Shell.Path)) {
+  if nth == 0 { Systems.node(&m, root, .windows, &to) }
+  if nth == 1 { Systems.node(&m, root, .web, &to) }
+  if nth == 2 { Systems.launcher(&m, root, .windows, &to) }
+  if nth == 3 { Systems.launcher(&m, root, .linux, &to) }
+  if nth == 4 { Systems.launcher(&m, root, .web, &to) }
+  if nth == 5 { Systems.paths(&m, root, selector, &to) }
+  if nth == 6 { Systems.compiler(&m, root, .windows, &to) }
+  if nth >= read_alone { Systems.paths(&m, root, beside[nth - read_alone] else "", &to) }
+  if nth != 6 and nth < read_alone { m.room.push(&to, library_of(&m, root)) }
+}
+
+positional fn library_of(m: &Shell.Shell, root: [u8]) -> Shell.Path {
+  return Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
 }
 
 /// Puts the paths of the program of the checkout at [root] that [path] belongs to behind [to]: of a world its folder,
@@ -72,9 +61,9 @@ export positional fn put_program_of(m: &Shell.Shell, root: [u8], path: [u8], to:
     m.room.push(&to, Shell.Path(text = m.room.joined([root, "/src/std"])))
     return true
   }
-  for k in 0..length(ours) + length(beside) {
+  for nth in 0..programs {
     let paths = stack(Lists.List(Shell.Path))
-    put_paths(&m, root, if k < length(ours) then ours[k] else beside[k - length(ours)], &paths)
+    put_program(&m, root, nth, &paths)
     let is_its = any(for one in paths.used() {
       one.text == path or (Texts.starts_with(text = path, front = one.text) and (path[length(one.text)] else 0) == '/')
     })
@@ -154,13 +143,15 @@ export positional fn list(
     let _ = Workspace.refuse(first = "outside of a checkout this needs a path", second = "", third = "")
     return false
   }
-  // A page has the library and the worlds.
-  let is_page = Shell.system == "web"
-  for k in 0..(if is_page then 1 else length(ours)) {
-    let line = if is_page then "src/std" else ours[k]
-    let paths = stack(Lists.List(Shell.Path))
-    put_paths(&m, root, line, &paths)
-    if not add(&m, &l, paths.used(), &to) { return false }
+  if Shell.is_folder(m.room.joined([root, "/src/node"])) {
+    for nth in 0..read_alone {
+      let paths = stack(Lists.List(Shell.Path))
+      put_program(&m, root, nth, &paths)
+      if not add(&m, &l, paths.used(), &to) { return false }
+    }
+  } else if not add(&m, &l, stack([library_of(&m, root)]), &to) {
+    // A page has the library and the worlds alone.
+    return false
   }
   let worlds = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([root, "/worlds"]), true, &worlds)

@@ -22,7 +22,14 @@ class Editor {
     this.problems = new Map();
     this.heard = [];
     this.child = spawn(process.env.PUCKC ?? seed, ['language', '--out', path.join(kept ?? folder, 'out')], { cwd: folder, env: { ...process.env, ...(kept ? { PUCK_KEPT_AT: kept } : {}) }, stdio: ['pipe', 'pipe', 'inherit'] });
-    this.ended = new Promise(done => this.child.on('exit', done));
+    this.ended = new Promise(done => this.child.on('exit', code => {
+      this.code = code ?? 'killed';
+      for (const answer of this.waits.values()) answer({ error: { message: `the server ended with ${this.code}` } });
+      this.waits.clear();
+      done(code);
+    }));
+    // What is written to a server that ended says nothing more than its end does.
+    this.child.stdin.on('error', () => {});
     let rest = Buffer.alloc(0);
     this.child.stdout.on('data', more => {
       rest = Buffer.concat([rest, more]);
@@ -58,6 +65,7 @@ class Editor {
     for (const begun = Date.now(); Date.now() - begun < 30000;) {
       const found = await ask();
       if (found) return found;
+      if (this.code !== undefined) throw new Error(`the server ended with ${this.code}, before ${what}`);
       await new Promise(done => setTimeout(done, 3));
     }
     throw new Error(`waited too long for ${what}`);

@@ -12,6 +12,7 @@
 raw module Cases
 import Building
 import Builds
+import Commands
 import Lists
 import Excerpts
 import Files
@@ -21,8 +22,10 @@ import Runs
 import Sessions
 import Shell
 import Shelves
+import Shifts
 import Said
 import Texts
+import TrialCrews
 import Tried
 import Workspace
 
@@ -202,10 +205,28 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
   put(&m, &to, s.stops.used())
 }
 
+// Says what each thread did that tried blocks, if `PUCK_KEPT` asks for it.
+positional fn say_shares(m: &Shell.Shell, all: [Shifts.Share]) {
+  if not m.tells_kept { return }
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, "tried by ")
+  m.room.push_number(&to, length(all))
+  m.room.push_all(
+    &to,
+    if length(all) == 1 then " thread, as modules and blocks:" else " threads, as modules and blocks:",
+  )
+  for one in all {
+    m.room.push_all(&to, m.room.joined([" ", m.room.decimal(one.works), "+", m.room.decimal(one.parts)]))
+  }
+  m.room.push(&to, '\n')
+  Shell.warn(to.used())
+}
+
 /// Checks what [s] has, and where nothing is wrong tries the blocks of the sources that were asked for. Those are cases
 /// if they are [alone] ([Shelves.check_here]). Returns `false` if the system gives no memory.
 export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool, told: &Tried.Told) -> bool {
   if not Shelves.check_here(&m, &s, alone) { return false }
+  m.lap("checking the modules")
   var is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
   // Nobody may take what was not checked for what passed.
   if let left = first(for one in s.parts.used() where not is_wrong and one.state != .checked { one.name }) {
@@ -214,13 +235,19 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
     ]))
     is_wrong = true
   }
-  if not is_wrong and Runs.host(to = &s.host, stack = Shell.stack_bytes) and m.lessens { Runs.lessen(to = &s.host) }
+  if not is_wrong and Runs.host_of_trials(to = &s.host, stack = Shell.stack_bytes, web = m.tries_web) {
+    if m.lessens { Runs.lessen(to = &s.host) }
+  }
   if not alone and not is_wrong { Shelves.hold(&m, &s) }
+  let all = stack(Lists.List(u32))
   for k in s.order.used() {
     let part = s.parts.get(k) else { continue }
     let from = s.sources.get(part.source) else { continue }
-    if from.named and not s.test(k, not is_wrong, &told) { return false }
+    if from.named { m.room.push(&all, k) }
   }
+  let shares = stack(Lists.List(Shifts.Share))
+  if not TrialCrews.run(&s, all.used(), not is_wrong, Commands.deep_crew(&m), &told, &shares) { return false }
+  say_shares(&m, shares.used())
   if s.trials != 0 { Shelves.give_held(&m, &s) }
   if not s.check_comments() { return false }
   s.settle()
@@ -361,7 +388,8 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
 
 // Makes the edits that the lines behind [command] say in a copy of the program at [path], one after the other, and says
 // where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
-// that a fault in it is told of this case. The copy lies under [folder].
+// that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process keeps
+// of it would be of no use to anyone, so it keeps nothing.
 positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &Lists.List(u8)) {
   var name = path
   for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { name = path[k + 1..] } }
@@ -389,7 +417,7 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
     let end: u64 = Texts.find(text = one, part = fails) else length(one)
     let wanted = Texts.trimmed(one[end + length(fails)..] else "")
-    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0", m.held()])
+    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0--take-only\0", m.held()])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,

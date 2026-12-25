@@ -1,0 +1,193 @@
+/// Addresses of the web (RFC 3986, 2005): taken apart, and with their bytes in percent signs.
+///
+///     let at = stack(Urls.Url)
+///     if not Urls.read(text = "https://example.com:8443/a?b=c", to = &at) { return false }
+///
+/// [write_encoded] is what signatures want too, those of AWS among them: every byte but the letters, the digits and
+/// `-`, `.`, `_`, `~` becomes `%` and two capital digits. A form (`application/x-www-form-urlencoded`) may have that as
+/// well, with `%20` for a blank.
+module Urls
+import Texts
+
+/// The parts of an address, each as it stands there and none of them decoded.
+export struct Url {
+  scheme: [u8] = ""         /// In small letters or as it was, without the `:`.
+  host: [u8] = ""           /// A name or an address, that of IPv6 without its brackets.
+  port: u32 in 0..=65535 = 0  /// The one that is said, or that of the scheme for `http` and `https`, or 0.
+  path: [u8] = ""           /// From its `/` on, or empty.
+  query: [u8] = ""          /// Without the `?`.
+  fragment: [u8] = ""       /// Without the `#`.
+  is_v6: bool = false       /// Whether the host stood in brackets.
+}
+
+/// Takes [text] apart into [to]. Returns `false` if it is no absolute address with a host, or if it has a name of a
+/// user in it, a blank, a `\` or a byte that is not ASCII, none of which belongs into an address that a program sends
+/// something to: other programs read such ones differently.
+export fn read(text: [u8], to: &Url) -> bool {
+  to = Url()
+  if any(for c in text { c <= ' ' or c >= 127 or c == '\\' }) { return false }
+  let r = stack(Texts.Cursor(rest = text))
+  let scheme = r.read_until(':') else { return false }
+  if scheme == ""
+      or not all(for c in scheme {
+        Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '+' or c == '-' or c == '.'
+      }) {
+    return false
+  }
+  if not r.consume_prefix("//") { return false }
+  let rest = r.rest
+  let end = min(first_position(for c in rest where c == '/' or c == '?' or c == '#') else length(rest), length(rest))
+  let authority = rest[0..end]
+  let behind = stack(Texts.Cursor(rest = rest[end..]))
+  let whole = behind.read_part('#')
+  let own = stack(Texts.Cursor(rest = whole))
+  let path = own.read_part('?')
+  if any(for c in authority { c == '@' }) { return false }
+  let a = stack(Texts.Cursor(rest = authority))
+  var host = ""
+  let is_v6 = a.consume_prefix("[")
+  if is_v6 {
+    host = a.read_until(']') else { return false }
+  } else {
+    host = authority[0..Texts.end_of_part(authority, ':')]
+    a.rest = authority[length(host)..]
+  }
+  if host == "" { return false }
+  var port: u32 in 0..=65535 = if Texts.is_same_word(a = scheme, b = "https") then 443
+      else if Texts.is_same_word(a = scheme, b = "http") then 80
+      else 0
+  if a.rest != "" {
+    if not a.consume_prefix(":") { return false }
+    let number = Texts.parse_u64(text = a.rest) else { return false }
+    if number == 0 or number > 65535 { return false }
+    port = u32(number)
+  }
+  to = Url(
+    scheme = scheme,
+    host = host,
+    port = port,
+    path = path,
+    query = own.rest,
+    fragment = behind.rest,
+    is_v6 = is_v6,
+  )
+  return true
+}
+
+/// Returns whether [url] has the scheme [scheme], in letters of either case.
+export fn has_scheme(url: &Url, scheme: [u8]) -> bool { return Texts.is_same_word(a = url.scheme, b = scheme) }
+
+/// Returns whether [a] and [b] have the same scheme, host and port: what one of them is trusted with holds for the
+/// other.
+export fn same_origin(a: &Url, b: &Url) -> bool {
+  return Texts.is_same_word(a = a.scheme, b = b.scheme)
+      and Texts.is_same_word(a = a.host, b = b.host)
+      and a.port == b.port
+      and a.is_v6 == b.is_v6
+}
+
+example {
+  let at = stack(Url)
+  read(text = "https://Example.com/a/b?c=d&e#f", to = &at)
+  at.scheme == "https" and at.host == "Example.com" and at.port == 443
+  at.path == "/a/b" and at.query == "c=d&e" and at.fragment == "f"
+  read(text = "http://[fd00:ec2::254]:8080", to = &at) and at.host == "fd00:ec2::254" and at.port == 8080 and at.is_v6
+  read(text = "http://h?x", to = &at) and at.path == "" and at.query == "x"
+  let other = stack(Url)
+  read(text = "HTTP://H:80/y", to = &other) and same_origin(a = &at, b = &other)
+  not read(text = "https://a@b/", to = &at) and not read(text = "https://", to = &at)
+  not read(text = "https://a:0/", to = &at) and not read(text = "https://a:x/", to = &at)
+  not read(text = "https:/a", to = &at) and not read(text = "https://a\\b", to = &at)
+  not read(text = "https://a b", to = &at) and not read(text = "https://[::1", to = &at)
+}
+
+/// Returns whether [c] stands for itself wherever it is: a letter, a digit, `-`, `.`, `_` or `~` (section 2.3).
+export positional fn is_plain(c: u8) -> bool {
+  return Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '.' or c == '_' or c == '~'
+}
+
+const digits: [u8; 16] = "0123456789ABCDEF"
+
+/// Returns [c] as it stands in an address: itself, or `%` and two digits. A `/` stays if [slashes] do.
+export positional fn encoded(c: u8, slashes: bool, to: &[u8; 3]) -> [u8] {
+  if is_plain(c) or (slashes and c == '/') {
+    to[0] = c
+    return to[0..1]
+  }
+  to[0] = '%'
+  to[1] = digits[c >> 4]
+  to[2] = digits[c & 15]
+  return to[..]
+}
+
+/// Writes [text] encoded. A `/` stays if [slashes] do, as in a path.
+export fn write_encoded(w: &Texts.Writer, text: [u8], slashes: bool) {
+  let one = stack([u8; 3])
+  for c in text { w.write(encoded(c, slashes, &one)) }
+}
+
+positional fn hex_of(c: u8) -> u32 in 0..=16 {
+  if c >= '0' and c <= '9' { return c - '0' }
+  if c >= 'A' and c <= 'F' { return c - 'A' + 10 }
+  if c >= 'a' and c <= 'f' { return c - 'a' + 10 }
+  return 16
+}
+
+/// Writes what [text] means to the front of [to] and returns it. A `+` is a blank if [form] says that this is a form.
+/// Returns `none` if a `%` has not two digits behind it, or if [to] is too short, which it never is with as many bytes
+/// as [text] has.
+export fn decode(text: [u8], form: bool, to: &[u8]) -> [u8]? {
+  var used: u64 = 0
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    var c = text[at]
+    if c == '%' {
+      let first = text[at + 1] else { return none }
+      let second = text[at + 2] else { return none }
+      let high = hex_of(first)
+      let low = hex_of(second)
+      if high > 15 or low > 15 { return none }
+      c = u8(high * 16 + low)
+      at += 2
+    } else if c == '+' and form {
+      c = ' '
+    }
+    to[used] = c else { return none }
+    used += 1
+    at += 1
+  }
+  return to[0..used] else none
+}
+
+/// Returns the value of [name] in [pairs], such as `a=1&b=2`, as it stands there. The answer is `none` if it is not
+/// there, and also if it stands there twice, since programs differ about which one counts.
+export fn value_of(pairs: [u8], name: [u8]) -> [u8]? {
+  let r = stack(Texts.Cursor(rest = pairs))
+  var found = ""
+  var times: u32 = 0
+  while r.rest != "" bound greatest(u32) {
+    let pair = stack(Texts.Cursor(rest = r.read_part('&')))
+    if pair.read_part('=') != name { continue }
+    found = pair.rest
+    times = sat(times + 1)
+  }
+  if times != 1 { return none }
+  return found
+}
+
+property(text: [u8], slashes: bool, form: bool) {
+  let w = stack(Texts.Writer(to = stack([u8; 128])))
+  write_encoded(w = &w, text = text, slashes = slashes)
+  let own = w.written() else { return false }
+  all(for c in own { is_plain(c) or c == '%' or (slashes and c == '/') })
+  (decode(text = own, form = form, to = &stack([u8; 128])) else "no") == text
+}
+
+example {
+  let to = stack([u8; 32])
+  (decode(text = "a+b%2Bc%c3%a4", form = true, to = &to) else "") == "a b+c\u{E4}"
+  (decode(text = "a+b", form = false, to = &to) else "") == "a+b"
+  decode(text = "a%2", form = true, to = &to) == none and decode(text = "%zz", form = true, to = &to) == none
+  (value_of(pairs = "code=x%20y&state=7&e", name = "state") else "") == "7"
+  value_of(pairs = "a=1&a=2", name = "a") == none and value_of(pairs = "ab=1", name = "a") == none
+}

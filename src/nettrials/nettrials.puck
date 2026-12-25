@@ -1,0 +1,148 @@
+/// The trials of `src/std/net`, `src/azure` and `src/aws` on this machine, against stand-ins that check what they get:
+///
+///     nettrials <folder>              runs everything, with files in the folder
+///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
+///                                     ends with the page, with 0 if all held
+///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
+raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureChains, AzureSignatures, AzureTools, AzureTrials, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraStand, Exchanges, Faults, Gates, Heaps, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials, Wires
+import AwsTrials
+import AzureTrials
+import BlobStand
+import CloudStand
+import EntraStand
+import Jobs
+import Lists
+import LiveTrials
+import Native
+import Os
+import PageStand
+import Stands
+import Surroundings
+import Texts
+import ThingStand
+import TrialRuns
+import VectorTrials
+
+// Hands a request to the stand-in of its door.
+fn serve(given: ptr) {
+  let t = &view_from_pointer(&[Stands.Talk], given, 1)[0]
+  match t.door {
+    entra { EntraStand.authority(&t) }
+    blobs { BlobStand.blobs(&t) }
+    vault { BlobStand.vault(&t) }
+    host { if not EntraStand.host(&t) { let _ = CloudStand.host(&t) } }
+    cloud { CloudStand.cloud(&t) }
+    buckets { CloudStand.buckets(&t) }
+    page { PageStand.page(&t) }
+  }
+}
+
+// Makes the folder [said] if there is none, and returns its whole path. The shell of a tool begins in a folder of the
+// system, where a path from here on would lead elsewhere.
+positional fn whole_folder(base: &Jobs.Base, said: [u8]) -> [u8] {
+  if said == "" { return "" }
+  let first = said[0] else '/'
+  let is_whole = first == '/' or first == '\\' or (said[1] else ' ') == ':'
+  let here = Os.working_directory(to = &stack([u8; 1024])) else { return "" }
+  let path = if is_whole then base.room.joined([said]) else base.room.joined([here, "/", said])
+  for i in 1..length(path) {
+    if path[i] != '/' and path[i] != '\\' { continue }
+    let _ = Os.make_dir(path = address(base.room.joined([path[0..i], "\0"])))
+  }
+  if not Os.make_dir(path = address(base.room.joined([path, "\0"]))) {
+    let _ = Os.warn(text = "The folder cannot be made.\n")
+    return ""
+  }
+  return path
+}
+
+// Waits until the page has said its last line, for 5 minutes at most, and returns 0 if all of it held.
+positional fn wait_for_page(s: &Stands.Stand, side: &Jobs.Job) -> u32 {
+  for _ in 0..600 {
+    Surroundings.sleep(500)
+    let numbers = stack([u64; 3])
+    Stands.counts_of(&s, stack(["page is over", "page held", "page failed"]), &numbers)
+    if numbers[0] == 0 { continue }
+    side.begin()
+    let is_good = numbers[1] > 0 and numbers[2] == 0
+    Surroundings.say(side.room.joined([
+      "\nThe page: ",
+      side.room.decimal(numbers[1]),
+      " held, ",
+      side.room.decimal(numbers[2]),
+      " did not.\n"
+    ]))
+    return if is_good then 0 else 1
+  }
+  Surroundings.say("\nThe page did not come to its end.\n")
+  return 3
+}
+
+positional fn finish(r: &TrialRuns.Run, side: &Jobs.Job) -> u32 {
+  side.begin()
+  if r.left > 0 { Surroundings.say(side.room.joined(["\n", side.room.decimal(r.left), " left out, as said above"])) }
+  let end = side.room.joined(["\n", side.room.decimal(r.good), " held, ", side.room.decimal(r.bad), " did not.\n"])
+  Surroundings.say(end)
+  return if r.bad == 0 then 0 else 1
+}
+
+entry(start: ptr) -> u32 {
+  let _ = Os.hear_faults()
+  Native.begin()
+  let base = &Jobs.open_base()[0] else { return 2 }
+  let side = &Jobs.open(&base)[0] else { return 2 }
+  let word = stack([u8; 1024])
+  let first = base.room.copy(Os.argument(start = start, index = 1, to = &word) else "")
+  let second = base.room.copy(Os.argument(start = start, index = 2, to = &word) else "")
+  let third = base.room.copy(Os.argument(start = start, index = 3, to = &word) else "")
+  let is_kept = first == "serve"
+  let is_live = first == "live"
+  let folder = whole_folder(&base, if is_kept or is_live then second else first)
+  if folder == "" {
+    Surroundings.say("nettrials <folder> [loud], or nettrials serve <folder> <port>\n")
+    return 2
+  }
+  if is_live {
+    let live = stack(TrialRuns.Run(
+      origins = [],
+      folder = folder,
+      side = address(side),
+      spoken = Lists.List(memory = []),
+      names = Lists.List(memory = []),
+    ))
+    LiveTrials.all(&live)
+    return finish(&live, &side)
+  }
+  let port = if is_kept then (u32(Texts.parse_u64(text = third) else 18500) else 18500) else 0
+  let s = &Stands.open(folder, min(port, 65000), address(serve), is_kept or second == "loud")[0] else {
+    Surroundings.say("The doors of the stand-ins do not open.\n")
+    return 2
+  }
+  ThingStand.open_box(&s, .vault, "vault")
+  ThingStand.open_box(&s, .cloud, "secrets")
+  ThingStand.open_box(&s, .buckets, "uploads")
+  if is_kept {
+    Surroundings.say("The stand-ins are open.\n")
+    if Texts.trimmed(Os.argument(start = start, index = 4, to = &word) else "") == "once" {
+      return wait_for_page(&s, &side)
+    }
+    while true unbounded { Surroundings.sleep(60000) }
+  }
+  let r = stack(TrialRuns.Run(
+    origins = s.origins,
+    folder = folder,
+    side = address(side),
+    spoken = Lists.List(memory = []),
+    names = Lists.List(memory = []),
+  ))
+  for text in stack([
+    EntraStand.app_secret, "a wrong word that must not be shown", CloudStand.key_secret, BlobStand.account_key,
+    "made/up+", "made-up-refresh-", EntraStand.word, CloudStand.word
+  ]) {
+    base.room.push(&r.spoken, text)
+  }
+  VectorTrials.all(&r)
+  AzureTrials.all(&r)
+  AwsTrials.all(&r)
+  return finish(&r, &side)
+}

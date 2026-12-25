@@ -1,0 +1,78 @@
+/// Signed claims: the compact form of JWS (RFC 7515) with the claims of JWT (RFC 7519).
+///
+/// [sign] writes one with a private key, for a service that lets a program in by its key. [claims] shows what stands in
+/// one that somebody else made. That is no check: whoever got a token over a connection of its own from the service
+/// that made it can go by it, and nobody else can.
+module Jwts
+import Base64
+import Jobs
+import JsonTexts
+import Lists
+import Surroundings
+import Texts
+
+/// Puts [bytes] in the Base64 of addresses behind [to].
+export positional fn put_base64(j: &Jobs.Job, to: &Lists.List(u8), bytes: [u8]) {
+  let part: &[u8] = j.room.zeros(Base64.encoded_length(length(bytes), .url))
+  j.room.push_all(&to, Base64.encode(bytes = bytes, to = &part, form = .url) else "")
+}
+
+/// Returns the bytes that [text] stands for, or `none`.
+export positional fn bytes_of(j: &Jobs.Job, text: [u8], form: Base64.Form) -> [u8]? {
+  return Base64.decode(text = text, to = &j.room.zeros(length(text)), form = form)
+}
+
+/// Returns the name of [way] as a header has it.
+export positional fn name_of(way: Surroundings.Way) -> [u8] {
+  return match way {
+    rs256 { "RS256" }
+    ps256 { "PS256" }
+    es256 { "ES256" }
+    es384 { "ES384" }
+  }
+}
+
+/// Returns [header] and [claims], both JSON, signed with [key], or an empty text once the job says why not.
+export positional fn sign(
+  j: &Jobs.Job,
+  header: [u8],
+  claims: [u8],
+  way: Surroundings.Way,
+  key: &Surroundings.Key,
+) -> [u8] {
+  let all = stack(Lists.List(u8))
+  put_base64(&j, &all, header)
+  j.room.push(&all, '.')
+  put_base64(&j, &all, claims)
+  let signature = stack([u8; 1024])
+  let count = signed(&key, way, all.used(), &signature)
+  if count == 0 {
+    let _ = j.fail(
+      if Surroundings.is_page() then .unsupported else .wrong,
+      [
+        if Surroundings.is_page() then "a page cannot sign: it must not have a private key"
+            else "the system could not sign with the private key: it is missing, of another kind, or its password is wrong"
+      ],
+    )
+    return ""
+  }
+  j.room.push(&all, '.')
+  put_base64(&j, &all, signature[0..count] else "")
+  if j.room.short {
+    let _ = j.short()
+    return ""
+  }
+  return all.used()
+}
+
+positional fn signed(key: &Surroundings.Key, way: Surroundings.Way, message: [u8], to: &[u8]) -> u64 {
+  return Surroundings.sign_message(way, &key, message, &to) else 0
+}
+
+/// Reads the claims of [token] into [to]. Returns `false` if it is no such token.
+export positional fn claims(j: &Jobs.Job, token: [u8], to: &JsonTexts.Document) -> bool {
+  let text = Texts.nth_part(token, '.', 1)
+  if text == "" { return false }
+  let bytes = bytes_of(&j, text, .url) else { return false }
+  return to.read(bytes, &j.room)
+}

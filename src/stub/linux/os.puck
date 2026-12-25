@@ -3,9 +3,11 @@
 /// calls take raw addresses.
 raw module Os
 import Bytes
+import Cpu
 import Faults
 import Gates
 import Integers
+import Pages
 import Texts
 
 foreign sysv "libc.so.6" {
@@ -344,12 +346,14 @@ export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
   return to[0..n]
 }
 
-/// The functions that give and take memory, in the order in which `Pages.linux` takes them.
-export fn memory_functions(to: &[ptr; 4]) {
-  to[0] = symbol(library = "libc.so.6", name = "mmap")
-  to[1] = symbol(library = "libc.so.6", name = "mprotect")
-  to[2] = symbol(library = "libc.so.6", name = "madvise")
-  to[3] = symbol(library = "libc.so.6", name = "munmap")
+/// Has [to] take memory from this system.
+export fn open_memory(to: &Pages.System) {
+  to.linux(
+    map = symbol(library = "libc.so.6", name = "mmap"),
+    protect = symbol(library = "libc.so.6", name = "mprotect"),
+    advise = symbol(library = "libc.so.6", name = "madvise"),
+    unmap = symbol(library = "libc.so.6", name = "munmap"),
+  )
 }
 
 export fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = 493) == 0 }
@@ -645,14 +649,11 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was mapped since it last worked, which each thread sees here at once.
 export fn catch_up() { }
 
-/// Which code a browser runs. There is none, and the processor says that itself ([Cpu]).
-export fn isa_level() -> u32 { return 1 }
+/// Writes to [to] the functions with which a browser runs modules of WebAssembly beside this program. There is none.
+export fn browser(to: &[ptr; 2]) -> bool { return false }
 
-/// Has the browser run a module of WebAssembly, of which there is none: `0`.
-export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 { return 0 }
-
-/// Nothing to take away.
-export fn drop_module(module: u64) { }
+/// What this machine lacks to run programs of the engine, or an empty text. Runs on any x86-64 processor.
+export fn lacking() -> [u8] { return Cpu.missing_baseline_feature() }
 
 /// Starts a detached pthread calling `start(given)` with a stack size of at least 64 KiB. Returns `false` on failure.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {

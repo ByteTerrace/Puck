@@ -19,6 +19,7 @@ import Pir
 import PirText
 import Rules
 import Selection
+import Shares
 import Shortages
 import Stores
 import Supplied
@@ -859,11 +860,91 @@ positional fn has_code(text: [u8], part: [u8]) -> bool {
   return Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = part) != none
 }
 
+// Six halves of products go in with one carry, and six with another: `adcx` and `adox`, each behind the `mulx` that made
+// what it adds. The bytes of both have the same end, 0F 38 F6 behind the prefixes 66 and F3.
+const six_added: [u8] = """
+module sums
+
+fn @six(%w: ptr 48, %x: ptr 48, %by: u64) -> () effect sim {
+  %none = const bool false
+  %zero = const u64 0
+  %x0 = load u64, %x + 0
+  %p0 = mul.wide %by, %x0
+  %l0 = wrap u64, %p0
+  %w0 = load u64, %w + 0
+  %a0, %c0 = add.carry %w0, %l0, %none
+  %x1 = load u64, %x + 8
+  %p1 = mul.wide %by, %x1
+  %l1 = wrap u64, %p1
+  %w1 = load u64, %w + 8
+  %a1, %c1 = add.carry %w1, %l1, %c0
+  %x2 = load u64, %x + 16
+  %p2 = mul.wide %by, %x2
+  %l2 = wrap u64, %p2
+  %w2 = load u64, %w + 16
+  %a2, %c2 = add.carry %w2, %l2, %c1
+  %x3 = load u64, %x + 24
+  %p3 = mul.wide %by, %x3
+  %l3 = wrap u64, %p3
+  %w3 = load u64, %w + 24
+  %a3, %c3 = add.carry %w3, %l3, %c2
+  %x4 = load u64, %x + 32
+  %p4 = mul.wide %by, %x4
+  %l4 = wrap u64, %p4
+  %w4 = load u64, %w + 32
+  %a4, %c4 = add.carry %w4, %l4, %c3
+  %x5 = load u64, %x + 40
+  %p5 = mul.wide %by, %x5
+  %l5 = wrap u64, %p5
+  %w5 = load u64, %w + 40
+  %a5, %c5 = add.carry %w5, %l5, %c4
+  %far = const u128 64
+  %s0 = shr %p0, %far
+  %h0 = wrap u64, %s0
+  %s1 = shr %p1, %far
+  %h1 = wrap u64, %s1
+  %s2 = shr %p2, %far
+  %h2 = wrap u64, %s2
+  %s3 = shr %p3, %far
+  %h3 = wrap u64, %s3
+  %s4 = shr %p4, %far
+  %h4 = wrap u64, %s4
+  %s5 = shr %p5, %far
+  %h5 = wrap u64, %s5
+  %a6, %c6 = add.carry %h5, %zero, %c5
+  %b1, %d1 = add.carry %a1, %h0, %none
+  %b2, %d2 = add.carry %a2, %h1, %d1
+  %b3, %d3 = add.carry %a3, %h2, %d2
+  %b4, %d4 = add.carry %a4, %h3, %d3
+  %b5, %d5 = add.carry %a5, %h4, %d4
+  %b6, %d6 = add.carry %a6, %zero, %d5
+  store %a0, %w + 0
+  store %b1, %w + 8
+  store %b2, %w + 16
+  store %b3, %w + 24
+  store %b4, %w + 32
+  store %b5, %w + 40
+  store %b6, %x + 0
+  return
+}
+"""
+
+example { has_code(six_added, [0x0F, 0x38, 0xF6]) }
+
 // The size of an element of an open type is so many bytes behind `null`, which is a number: `mov eax, 8` and `ret`.
 example {
   has_code(
     "module m\n\nfn @size() -> (u64) effect pure {\n  %none = const ptr null\n  %end = offset %none + 8\n  %size = convert u64, %end\n  return %size\n}\n",
     [0xB8, 8, 0, 0, 0, 0xC3],
+  )
+}
+
+// One more where a number is less than another is the carry of their comparison: `cmp rdi, rsi`, `mov rax, rdx`,
+// `adc rax, 0` and `ret`.
+example {
+  has_code(
+    "module m\n\nfn @counted(%x: u64, %y: u64, %n: u64) -> (u64) effect pure {\n  %is_less = lt %x, %y\n  %one = const u64 1\n  %zero = const u64 0\n  %more = select %is_less, %one, %zero\n  %sum = add.wrap %n, %more\n  return %sum\n}\n",
+    [0x48, 0x3B, 0xFE, 0x48, 0x8B, 0xC2, 0x48, 0x83, 0xD0, 0x00, 0xC3],
   )
 }
 
@@ -1043,6 +1124,96 @@ fn @in_order(%to: ptr) -> () effect sim {
 """
 
 example { chooses(in_order) }
+
+// Sides that load again what was compared, which is in registers.
+const loaded_again: [u8] = """
+module m
+
+fn @step(%v: ptr, %w: ptr, %to: ptr) -> () effect sim {
+  %a = load u64, %v + 0
+  %b = load u64, %w + 0
+  %is_less = lt %a, %b
+  %least = if guessed %is_less -> (u64) {
+    %one = load u64, %v + 0
+    yield %one
+  } else {
+    %other = load u64, %w + 0
+    yield %other
+  }
+  store %least, %to + 0
+  return
+}
+"""
+
+example { chooses(loaded_again) }
+
+// Of two vectors, `vpblendvb` takes the lanes of one.
+const either_vector: [u8] = """
+module m
+
+fn @either(%v: ptr, %x: u64, %y: u64) -> () effect sim {
+  %a = load u64x4, %v + 0
+  %b = load u64x4, %v + 32
+  %is_less = lt %x, %y
+  %one = select %is_less, %a, %b
+  store %one, %v + 0
+  return
+}
+"""
+
+example { has_code(either_vector, [0x4C, 0xC0, 0x20]) }
+
+// A long loop whose turns call a function that chooses which of two rows it reads.
+const reads_either: [u8] = """
+module m
+
+fn @least(%a: ptr, %b: ptr, %k: u64) -> (u64) effect sim {
+  %x = load u64, %a + 0
+  %y = load u64, %b + 0
+  %is_less = lt %x, %y
+  %from = select %is_less, %a, %b
+  %at = index %from, %k, 8
+  %v = load u64, %at + 0
+  return %v
+}
+
+fn @all(%a: ptr 524288, %b: ptr 524288) -> (u64) effect sim {
+  %zero = const u64 0
+  %n = const u64 65536
+  %to = stack 524288
+  %k.4 = loop bound 65536 ends carry(%k: u64 = %zero) -> (u64) {
+    %v = call @least(%a, %b, %k) -> (u64)
+    %at = index %to, %k, 8
+    store %v, %at + 0
+    %one = const u64 1
+    %k.2 = add %k, %one
+    %more = lt %k.2, %n
+    next %k.2 while %more
+  }
+  %first = load u64, %to + 0
+  return %first
+}
+"""
+
+// Its turns can run on several cores: each reads one of the rows, and writes its own place in a buffer of the function.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  prepared(&of, &m, reads_either, OperatorRules.table, &supply)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1048576]))
+  c.room.open(&c.arena.source)
+  c.rows.open(&kept.source)
+  let made = stack(Edited.Written)
+  let trials = stack(Lists.List(Shares.Trial))
+  let told = stack(Lists.List(Shares.Decision))
+  Shares.run(&c, &made, &m, &trials, true, false, &told, &stack(Shares.Seen))
+  trials.count == 1 and not c.room.short and not supply.short
+}
 
 // A rule is found however deep its left side goes.
 example {

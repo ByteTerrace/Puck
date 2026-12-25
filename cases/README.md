@@ -14,8 +14,8 @@ page fragments, have code `CASE` and a path without a byte range.
 
 ## How they run
 
-`check --each` gives the files to processes of `puckc` itself, four at a
-time or as many as `--cores` says, and says what they found in the order of
+`check --each` gives the files to processes of `puckc` itself, one for each
+core or as many as `--cores` says, and says what they found in the order of
 the files. The number changes the time and nothing else.
 
 If `puckc` itself stops on a file, that file fails and the others are still

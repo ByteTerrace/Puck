@@ -9,8 +9,8 @@
 ///
 /// The code of a function hangs on what that reaches and on nothing else of its program, so it is kept by that
 /// ([Reached]), as an image is. What a page shows beside the code is the text of the function, the names of what it
-/// reaches, the constants that numbers in it may be, and what the records of the worlds say of it. All of these are
-/// part of the key. Where the function lies in its file is not: the page itself puts the lines to the statements.
+/// reaches, the constants that numbers in it may be, and what the board says of the worlds that call it. All of these
+/// are part of the key. Where the function lies in its file is not: the page itself puts the lines to the statements.
 ///
 /// What is missing is made on several threads, each with a session beside the one that has the modules. Most functions
 /// take a few milliseconds, and a few take seconds, nearly all of that for the price model. So a thread that has worked
@@ -20,7 +20,7 @@
 /// enough ([Costs.own]), as it is for `puckc facts`: the exact one takes minutes for some.
 raw module Coded
 import Arenas
-import CallRecords
+import Boards
 import CallTimes
 import CodeKeys
 import Codes
@@ -68,7 +68,7 @@ export struct Wanted {
   part: u32 = 0
   row: Priced.Row = Priced.Row()
   start: u32 = 0             // The byte where its item begins.
-  pool: u32 = nowhere        // What the records say of it, in [Work.pools].
+  worlds: [u8] = ""          // What the board says of the worlds that call it.
   constants: [Codes.Constant] = []
   key: [u8] = ""
   made: [u8] = ""            // What [pass] wrote of a [Shown], once it is made.
@@ -82,8 +82,7 @@ export struct Work {
   arena: Arenas.Arena
   room: Supplies.Supply
   scratch: Arenas.Arena      // For one key.
-  pools: CallRecords.Pools
-  records: [u8]              // The digest of all records.
+  lines: Lists.List(Boards.Line)   // Those of the board.
   wanted: Lists.List(Wanted)
   first: u32                 // The first of them that [make] has not seen.
   homes: Codes.Homes
@@ -104,18 +103,13 @@ export positional fn open(c: &Work, m: &Shell.Shell, store: &Stores.Store) -> bo
   c.part = nowhere
   if not c.arena.open(by = &m.system, first = 1 << 26) { return false }
   c.room.open(&c.arena.source)
-  if not c.scratch.open(by = &m.system, first = 1 << 24) or not c.pools.open(&m.system) { return false }
-  Codes.read_records(&m, &c.pools)
-  let p = stack(Pens.Pen)
-  p.write(&c.room.from)
-  for text in c.pools.texts.used() { let _ = p.long_text(text) }
-  c.records = KeptDigests.digest(&c.room, p.text.used())
+  if not c.scratch.open(by = &m.system, first = 1 << 24) { return false }
+  Codes.board(&m, &c.lines)
   return true
 }
 
 /// Gives back what [open] took, and with it all that [bytes_of] gave.
 export fn close(c: &Work) {
-  c.pools.close()
   c.scratch.close()
   c.arena.close()
 }
@@ -178,7 +172,7 @@ export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8],
 
 positional fn ask_for(c: &Work, s: &Sessions.Session, of: Wanted, home: [u8], text: [u8]) {
   var own = of
-  own.pool = c.pools.find(CallRecords.full(&c.room, home, own.row.name)) else nowhere
+  own.worlds = said_of(&c.room, c.lines.used(), own.row.line)
   own.key = c.key_of(&s, own, home, text)
   let store = &store_of(&c)[0]
   if own.key != "" { own.made = store.find(own.key) }
@@ -209,7 +203,7 @@ positional fn key_of(c: &Work, s: &Sessions.Session, own: Wanted, module: [u8], 
     CodeKeys.put_text(&w.room, &w.text, view_from_pointer([u8], address(value), size(i256)))
     CodeKeys.put_text(&w.room, &w.text, one.said)
   }
-  if own.pool != nowhere { CodeKeys.put_text(&w.room, &w.text, c.records) }
+  CodeKeys.put_text(&w.room, &w.text, own.worlds)
   w.root(own.row.name, true)
   return c.room.copy(w.key(false))
 }
@@ -262,7 +256,7 @@ struct Piece {
 }
 
 // What the threads share.
-struct Shared { session: ptr pools: ptr wanted: ptr count: u32 next: u32 crew: Crews.Crew }
+struct Shared { session: ptr wanted: ptr count: u32 next: u32 crew: Crews.Crew }
 
 // What one thread works with. [out] has what lasts, and [arena] the functions that are left for later.
 struct Worker {
@@ -373,7 +367,7 @@ positional fn begin(w: &Worker, a: &Shared, one: &Wanted, p: &Piece) -> bool {
   }
   if page.text.count > from { room.push(&rows, Row(byte = now, text = room.copy(written_from(&page, from)))) }
   p.shown.rows = rows.used()
-  if one.pool != nowhere { p.shown.worlds = say_worlds(&w, &a, &one, p.symbol, &room) }
+  p.shown.worlds = room.copy(one.worlds)
   return not room.short
 }
 
@@ -382,35 +376,19 @@ positional fn written_from(page: &Excerpts.Page, from: u32) -> [u8] {
   return all[from..] else ""
 }
 
-// How often the worlds call the function, and what a call takes by the branches and turns that they took.
-positional fn say_worlds(w: &Worker, a: &Shared, one: &Wanted, symbol: u32, room: &Supplies.Supply) -> [u8] {
-  let s = &w.session
-  let pools = &view_from_pointer(&[CallRecords.Pools], a.pools, 1)[0]
-  let pool = &pools.pools.used()[one.pool] else { return "" }
-  if pool.ticks == 0 or pool.calls == 0 { return "" }
-  pools.apply(&s, (s.parts.get(one.part) else Sessions.Part()).name)
-  let b = stack(Priced.Bench)
-  let page = &w.page
-  let from = page.text.count
-  let by = &s.system()[0]
-  if b.open(&by, false) and b.make(&by, &s.merge.to, [symbol], false) {
-    let time = b.counted(symbol, false, 0)
-    if u128(pool.calls) * 200 < u128(pool.ticks) {
-      page.write("< 0.01")
-    } else {
-      Estimates.write_ratio(&page, pool.calls, pool.ticks, 2)
-    }
-    page.write(" per tick")
-    if time != greatest(u64) {
-      page.write(", ")
-      CallTimes.write_number(&page, time)
-      page.write(" ns/call")
-    }
+// How often the worlds call the function of the line [line] of a board, and what a call takes by the branches and turns
+// that they take.
+positional fn said_of(r: &Supplies.Supply, lines: [Boards.Line], line: [u8]) -> [u8] {
+  let name = r.joined([line, " by the worlds"])
+  let one = first(for x in lines where x.name == name { x }) else { return "" }
+  let p = stack(Excerpts.Page)
+  p.room.open(&r.from)
+  p.write(one.said)
+  if one.usual.sort == .whole {
+    p.write(", ")
+    CallTimes.write(&p, one.usual, " ns/call")
   }
-  b.close()
-  let said = room.copy(written_from(&page, from))
-  page.text.truncate(from)
-  return said
+  return p.text.used()
 }
 
 // Asks what the price model still has to say of [p]. Returns whether it is all said, or `false` after a while.
@@ -527,7 +505,6 @@ export positional fn make(c: &Work, s: &Sessions.Session) -> bool {
   if shared == null { return false }
   let a = &view_from_pointer(&[Shared], shared, 1)[0]
   a.session = address(s)
-  a.pools = address(c.pools)
   a.wanted = address(all)
   a.count = u32(length(all))
   a.crew = crew

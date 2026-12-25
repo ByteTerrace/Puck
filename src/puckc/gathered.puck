@@ -1,7 +1,6 @@
 /// Collects what is known of the functions of programs as machine code, and what the worlds spend in them.
 raw module Gathered
 import Arenas
-import CallRecords
 import Codes
 import Growable
 import Indexes
@@ -72,7 +71,7 @@ export positional fn add_program(
     if not entry and not is_wanted(&t, &s, program, at, has_paths) { continue }
     add_image(&g, &m.system, &t, &s, program, at, has_paths)
   }
-  // What the worlds ran comes behind all images, and what the node called is priced in the first program that has it.
+  // What the worlds ran comes behind all images.
   let has_played = c.histories.count > g.histories
   g.histories = c.histories.count
   if g.timed and (has_played or is_first(&t, program, &s)) { return }
@@ -90,19 +89,13 @@ positional fn is_first(t: &Symbols.Table, program: u32, s: &Sessions.Session) ->
   return false
 }
 
-/// Adds what the worlds of [c] ran and what the node called for them, with [Facts.timed], once all programs of [t] are
-/// added, and finds the functions with the same code.
+/// Adds what the worlds of [c] ran, with [Facts.timed], once all programs of [t] are added, and finds the functions
+/// with the same code.
 export positional fn finish(g: &Facts, t: &Symbols.Table, c: &Often.Counts, m: &Shell.Shell) {
   if g.timed {
     for at in c.histories.used() {
       let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
       for k in 0..h.count { if let code = &h.codes[k] { add_ran(&g, &m.system, &t, &h, &code) } }
-    }
-    let pools = stack(CallRecords.Pools)
-    if pools.open(&m.system) {
-      Codes.read_records(&m, &pools)
-      for one in c.outside.used() { add_called(&g, &m.system, &t, &pools, one) }
-      pools.close()
     }
   }
   compare(&g)
@@ -292,11 +285,13 @@ positional fn add_ran(g: &Facts, by: &Pages.System, t: &Symbols.Table, h: &Repla
     }
     if roots.count == 0 { continue }
     let m = stack(Pir.Module)
+    let passed = Workloads.passes(&from, &g.room, code.run.seen, code.run.led, [], 0)
     Workloads.put_noted(&g.room, &from, code.run.seen, &m)
     let b = stack(Priced.Bench)
     let is_open = b.open(&by, g.upper)
     if is_open { b.work_out(&m) }
     if is_open and b.make(&by, &m, roots.used(), false) {
+      b.cost.tell(passed)
       for k in 0..length(left) {
         if not left[k] { continue }
         let f = from.functions.used()[k] else { break }
@@ -340,43 +335,6 @@ positional fn session_of(t: &Symbols.Table, name: [u8]) -> u64? {
     if one.session != 0 and Symbols.session_at(one.session)[0].find(name) != none { return one.session }
   }
   return none
-}
-
-// Adds what the node called of the library while it ran the worlds. What its branches and loops did then is recorded.
-positional fn add_called(
-  g: &Facts,
-  by: &Pages.System,
-  t: &Symbols.Table,
-  pools: &CallRecords.Pools,
-  called: Often.Outside,
-) {
-  let home = Measured.home_of(called.name, "")
-  let session = session_of(&t, home) else { return }
-  let s = &Symbols.session_at(session)[0]
-  let part = s.find(home) else { return }
-  s.merge.marks = true
-  let symbol = Codes.function(&s, part, called.name[length(home) + 1..] else "") else { return }
-  pools.apply(&s, home)
-  let m = &s.merge.to
-  let own = stack(Measured.Fact)
-  own.name = Measured.full(&g.room, Pir.text(of = &m, symbol = symbol), home)
-  own.runs = called.runs
-  Measured.declare(&s, &own)
-  let roots = stack([u32; 1])
-  roots[0] = symbol
-  let b = stack(Priced.Bench)
-  let is_open = b.open(&by, g.upper)
-  if is_open { b.work_out(&m) }
-  if is_open and b.make(&by, &m, roots, false) {
-    if let place = b.place(symbol) {
-      Measured.measure(&g.room, &s, &s.merge, &m, &b, place, home, &own)
-      price(&b, place, false, &own)
-      let time = b.counted(symbol, false, 0)
-      own.spent = sat(u64(u128(if time == greatest(u64) then own.usual else time) * own.runs / Often.unit))
-      join(&g, &own)
-    }
-  }
-  b.close()
 }
 
 // ---- The same code

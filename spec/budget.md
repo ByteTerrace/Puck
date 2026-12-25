@@ -59,15 +59,20 @@ For an unknown loop length, the estimate
 compares 100, 200 and 300 iterations. `each` gives the slope per element.
 `at 100 each` describes nested loops without a constant slope.
 `no limit known` gives no duration. Foreign calls include only call overhead.
+A function that calls itself takes as many calls as its workload makes. Without
+one, `depth not known` stands for its usual time, and its longest has all that
+the limit allows.
 
 A [workload](lang.md#what-a-function-usually-gets) supplies branch shares, loop
 counts and quotient widths. The estimator
 needs 1,000 accepted calls in at most 2,000 seeded draws.
-[World recordings](records) estimate
-usual cost in isolation. They miss incoming questions and answers from
-peers. They retain frequent argument tuples and weight a sample of the
-rest. View records include sortedness and bit distribution because
-zero-filled buffers would distort costs such as sorting.
+Each line of [the list](prices.txt) has a mark behind its two times: `-` where
+the usual one was counted, `guess` for loops that nobody counted, there or in
+what is called, and `depth` for such calls. `/guess` behind it says so of the
+longest time. `puckc prices` compares marked lines apart from the others.
+Lines `by the worlds` have what each world did in 600 ticks of its own, alone
+and without input, in the interpreter: the calls, branches and turns are counted
+in today's code. What only the node calls has none.
 
 ## 3. The CPU need
 

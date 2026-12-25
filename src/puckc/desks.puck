@@ -18,6 +18,7 @@ import Checker
 import Commands
 import Comments
 import Checkout
+import Crews
 import Excerpts
 import Files
 import Grammar
@@ -564,8 +565,14 @@ export positional fn desk_at(at: ptr) -> &[Desk] where length(result) == 1 { ret
 /// Whether the work that is done goes on, for [Watches].
 export fn is_wanted(given: ptr) -> u32 {
   let d = &desk_at(given)[0]
+  // Several threads can check modules. Who comes while another one is here goes on, and asks again soon.
+  let m = &shell(&d)[0]
+  let gate = &Commands.kept_of(&m)[0].gate
+  if not Crews.try_hold(&gate) { return 1 }
   if d.doing == .holding { tell_progress(&d, false) }
-  return wants(at = ptr(d.ask), given = given)
+  let goes_on = wants(at = ptr(d.ask), given = given)
+  Crews.let_go(Commands.crew(&m), &gate)
+  return goes_on
 }
 
 foreign puck { fn wants(given: ptr) -> u32 }

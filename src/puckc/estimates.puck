@@ -1,6 +1,6 @@
 /// What `ask` and `reference` take of the price model, and the listing of machine code.
 raw module Estimates
-import CallRecords
+import Boards
 import CallTimes
 import Codes
 import Columns
@@ -188,74 +188,6 @@ export positional fn name_in(b: &Priced.Bench, m: &Pir.Module, i: Instructions.S
   return ""
 }
 
-positional fn note_places(p: &Excerpts.Page, pools: &CallRecords.Pools, pool: u32, bottom: u32, byte: u32, all: [u32]) {
-  let own = &pools.pools.used()[pool] else { return }
-  for one in own.places.used() {
-    // The statement of the function that has the place.
-    let at = sat(one.at + bottom)
-    var best: u32 = 0
-    var first = nowhere
-    for x in all {
-      if x <= at { best = max(best, x) }
-      first = min(first, x)
-    }
-    if best == 0 { best = first }
-    if best != byte { continue }
-    for c in one.each.each(pools.counts.used()) {
-      p.write("; ")
-      if one.what == .ask {
-        p.write("evaluated ")
-        p.write_number(c.whole)
-        p.write(", true ")
-        write_ratio(&p, c.part, max(c.whole, 1), 2)
-      } else if one.what == .loop {
-        p.write("iterations ")
-        write_ratio(&p, c.part, max(c.whole, 1), 1)
-        p.write("/run")
-      } else {
-        p.write("quotient ")
-        write_ratio(&p, c.part, max(c.whole, 1), 1)
-        p.write(" bits")
-      }
-    }
-  }
-}
-
-// What the worlds did with a function: where its places count from, and what a call takes with that.
-struct Worlds { pool: u32 = nowhere bottom: u32 = 0 time: u64 = 0 }
-
-// Prices the function as the worlds call it.
-positional fn ask_worlds(
-  s: &Sessions.Session,
-  pools: &CallRecords.Pools,
-  part: u32,
-  module: [u8],
-  function: [u8],
-  upper: bool,
-  to: &Worlds,
-) {
-  let full = CallRecords.full(&s.room, module, function)
-  let pool = pools.find(full) else { return }
-  let own = &pools.pools.used()[pool] else { return }
-  if own.ticks == 0 { return }
-  let symbol = Codes.function(&s, part, function) else { return }
-  let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return }
-  let all = stack(Lists.List(CallRecords.Site))
-  to.bottom = CallRecords.sites(&s, f, &all)
-  to.pool = pool
-  pools.apply(&s, module)
-  let b = stack(Priced.Bench)
-  let roots = stack([u32; 1])
-  roots[0] = symbol
-  // A copy, since what the passes leave lies in memory of the bench.
-  let own_code = stack(Pir.Module)
-  own_code = s.merge.to
-  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &own_code, roots, false) {
-    to.time = b.counted(symbol, false, 0)
-  }
-  b.close()
-}
-
 /// Puts the instructions of the function at [placed] behind [to].
 export positional fn steps_of(
   s: &Sessions.Session,
@@ -327,13 +259,11 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool, 
   let function = m.room.copy(Pir.text(of = &s.merge.to, symbol = symbol))
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return 1 }
-  let pools = stack(CallRecords.Pools)
-  let with = stack(Worlds)
-  // What the records and a `workload` say is of the function by itself.
-  if not called and pools.open(&m.system) {
-    Codes.read_records(&m, &pools)
-    ask_worlds(&s, &pools, part, module, function, upper, &with)
-  }
+  let lines = stack(Lists.List(Boards.Line))
+  // What the worlds and a `workload` say is of the function by itself.
+  if not called { Codes.board(&m, &lines) }
+  let asked_line = Codes.worlds_line(&s, part, function)
+  let with = first(for one in lines.used() where one.name == asked_line { one }) else Boards.Line()
   let blocks = stack(Lists.List(Workloads.Block))
   if not called { Workloads.run(&s, part, &m.system, upper, false, plain(name), &blocks) }
   let again = Codes.function(&s, part, name) else { return 1 }
@@ -348,7 +278,7 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool, 
     let first = if trouble != "" then trouble else "a function that is given functions has no code of its own"
     return Workspace.refuse(first = first, second = "", third = "")
   }
-  say_listing(&p, &s, &b, &pools, with, blocks.used(), part, module, function, again, called)
+  say_listing(&p, &s, &b, with, blocks.used(), part, module, function, again, called)
   Shell.say(p.text.used())
   b.close()
   s.close()
@@ -359,8 +289,7 @@ positional fn say_listing(
   p: &Excerpts.Page,
   s: &Sessions.Session,
   b: &Priced.Bench,
-  pools: &CallRecords.Pools,
-  with: Worlds,
+  with: Boards.Line,
   blocks: [Workloads.Block],
   part: u32,
   module: [u8],
@@ -419,41 +348,20 @@ positional fn say_listing(
     }
     p.write("\n")
   }
-  let nobody = stack(CallRecords.Pool)
-  let calls = with.pool != nowhere
-  let pool = &pools.pools.used()[with.pool] else &nobody
-  if calls {
-    p.write("Worlds call `")
-    p.write(pool.name)
-    p.write("` ")
-    write_ratio(&p, pool.calls, max(pool.ticks, 1), 2)
-    p.write(" times/tick, ")
-    if with.time == greatest(u64) {
-      p.write("no limit known: a loop without a limit was not counted\n")
-    } else {
-      CallTimes.write_number(&p, with.time)
-      p.write(" ns/call by the branches and turns that they took (")
-      write_ratio(&p, u128(pool.calls) * with.time, max(u128(pool.ticks) * 1000, 1), 2)
-      p.write(" ns/tick)\n")
-    }
+  if with.name != "" {
+    p.write("Worlds call it ")
+    p.write(with.said)
+    p.write(" and a call takes ")
+    CallTimes.write(&p, with.usual, " ns")
+    p.write(" on Zen 2 by the branches and turns that they take (spec/prices.txt)\n")
   } else if not called {
-    p.write("No world call records call `")
-    p.write(module)
-    p.write(".")
-    p.write(function)
-    p.write("`.\n")
+    p.write("No world calls it.\n")
   }
   // A version of a function of another module says places in the source of that.
   let own = s.parts.get(Codes.home_of(&s, part, function)) else Sessions.Part()
   let from = s.sources.get(own.source) else Sessions.Source()
   let constants = stack(Lists.List(Codes.Constant))
   Codes.constants(&s, stack(Codes.Homes), part, plain(function), &constants)
-  let bytes_met = stack(Lists.List(u32))
-  for one in placed.piece.told {
-    if one.mark != .begin { continue }
-    let byte = Priced.byte_of(&s, wrap(u32(one.number)), true)
-    if byte != 0 { s.room.push(&bytes_met, byte) }
-  }
   var now = nowhere
   p.write("\n")
   p.write(Codes.columns)
@@ -474,13 +382,6 @@ positional fn say_listing(
       for x in spent.used() { if x.byte == byte { cycles = x.cycles } }
       p.write("  (")
       write_cycles(&p, cycles)
-      if calls and not is_unknown {
-        p.write(", ")
-        let time = b.core.time(cycles)
-        write_ratio(&p, u128(pool.calls) * time, max(u128(pool.ticks) * 1000 * 256, 1), 2)
-        p.write(" ns/tick")
-      }
-      if calls { note_places(&p, &pools, with.pool, with.bottom, byte, bytes_met.used()) }
       p.write(")\n")
     }
     Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s.merge.to, i), constants.used(), placed.piece.told)

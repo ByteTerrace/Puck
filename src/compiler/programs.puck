@@ -433,18 +433,10 @@ positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Wri
   roots[0] = main
   if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(Stores.Store), &told, w.watch) { return none }
   tell(w.watch, .verified)
-  let work = stack(Arenas.Arena)
-  if not work.open(by = &by, first = 1 << 26) {
-    told.write("the system gives no memory for the code")
-    return none
-  }
-  let exports = stack([Wasm.Export; 1])
-  exports[0] = Wasm.Export(name = "entry", symbol = main)
+  let exports = stack([Wasm.Export(name = "entry", symbol = main)])
   let made = stack(Wasm.Made)
-  made.is_wide = w.linker.target.upper
-  let is_made = Wasm.write(&w.linker.room, &work, &w.linker, &m, exports, &told, &made)
-  work.close()
-  if not is_made { return none }
+  let order = Wasm.Order(is_wide = w.linker.target.upper)
+  if not Wasm.write(&w.linker.room, &by, &w.linker, &m, exports, order, &told, &made) { return none }
   tell(w.watch, .linked)
   let file = made.bytes
   if OwnCode.waits(&m) {
@@ -493,7 +485,7 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   let rows = stack(Lists.List(Unwinding.Row))
   let unwind = stack(Lists.List(u8))
   let chains = stack(Lists.List(u32))
-  let stands = stack(Lists.List(Unwinding.Stand))
+  let frames = stack(Lists.List(u8))
   let functions = stack(Lists.List(Executables.Function))
   let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
   room.push(&names, 0)
@@ -505,20 +497,13 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
       begin = one.offset,
       size = wrap(u32(length(piece.bytes))),
       name = names.count,
-      stands = Spans.Span(at = stands.count),
+      frames = Spans.Span(at = frames.count),
     )
     for c in Pir.text(of = &m, symbol = piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)
     let steps = piece.steps
-    var last = Unwinding.Stand()
-    for c in piece.changes {
-      var next = Unwinding.stand(steps, c.stands, c.at)
-      last.at = c.at
-      if next == last { continue }
-      room.push(&stands, next)
-      last = next
-    }
-    row.stands.count = sat(stands.count - row.stands.at)
+    Unwinding.tell(&room, &frames, steps, piece.changes)
+    row.frames.count = sat(frames.count - row.frames.at)
     Unwinding.describe(
       r = &room,
       steps = steps,
@@ -567,7 +552,7 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   image.rows = rows.used()
   image.unwind = unwind.used()
   image.chains = chains.used()
-  image.stands = stands.used()
+  image.frames = frames.used()
   image.imports = imports.used()
   image.texts = texts.used()
   image.fixups = fixups.used()

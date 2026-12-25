@@ -2,6 +2,18 @@
 /// each, and those of GLSL.std.450. An instruction that is not here is written by nothing, and ShaderRules refuses it.
 module Spirv
 
+/// The number of a built-in value (§3.21).
+export enum BuiltIn: u32 {
+  position = 0
+  frag_coord = 15
+  frag_depth = 22
+  workgroup_id = 26
+  local_invocation_id = 27
+  global_invocation_id = 28
+  vertex_index = 42
+  instance_index = 43
+}
+
 /// The number of an instruction (SPIR-V 1.6 §3.52). The names are those of the standard without its Op, in the letters
 /// of this language; a conversion of a floating-point number says from what to what, [complement] is OpNot and [leave]
 /// is OpReturn.

@@ -1,0 +1,343 @@
+/// Has a loop whose turns do one thing to several neighbours do it to one of them a turn, so that [Abreast] can put it
+/// in lanes.
+///
+///     for i in 0..n { to[i] = to[i] ^ from[i] }        // of `u256`, which are four words, and so 4 n times of `u64`
+///
+/// The same goes for the fields of a struct that are of one type. Where one row begins in the middle of an element of
+/// the other, a neighbour would be read after it was written. So the new loop runs where the rows that the loop writes
+/// are apart from the others, which is asked in front of it, and else the loop as it was. The new one stays only if it
+/// gets lanes ([Ahead.settle]).
+///
+/// A turn of the new loop loads all that it needs before it stores, and one neighbour is done before the next one. That
+/// is what the turn did only where none of its loads stands behind a store to a row that it reads there, where each
+/// place is stored once, and where of a row that it writes it touches nothing but the neighbours that it stores.
+module Reeled
+import Ahead
+import Apart
+import Edited
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The most neighbours in a turn, and steps on the way from what is read to what is stored.
+const most_neighbours: u32 = 16
+const deepest: u32 = 12
+
+/// Whether [c] has a loop that may go so.
+export positional fn may_run(c: &Edited.Code) -> bool {
+  return any(for at in c.order(0) { c.step(at).op == .loop and stores_several(&c, at) })
+}
+
+/// Does all loops in [c], whose values are numbered with [l]. [copies] has the branches in front of the loops that have
+/// a copy already, and gets those of the new ones. Returns whether there was one.
+export positional fn run(c: &Edited.Code, l: &Apart.Loop, copies: &Lists.List(u32)) -> bool {
+  let before = copies.count
+  for at in c.order(0) {
+    if c.step(at).op != .loop or Ahead.is_left(&c, copies.used(), at) or not stores_several(&c, at) { continue }
+    Ahead.meet(&c, &l)
+    l.packs = false
+    // A turn goes on by more than each number has.
+    l.wide = true
+    let is_known = l.ask(&c, at)
+    l.wide = false
+    if not is_known or not may_go(&c, &l) { continue }
+    let firsts = stack(Lists.List(u32))
+    if not find_firsts(&c, &l, &firsts) { continue }
+    let asks = all_apart(&c, &l)
+    c.room.push(&copies, Ahead.choose(&c, at, by_one(&c, &l, firsts.used()), asks))
+  }
+  if copies.count == before { return false }
+  for at in c.order(0) { c.settle(at) }
+  return true
+}
+
+// Whether the loop [at] has one way through a turn, which stores more than one number.
+positional fn stores_several(c: &Edited.Code, at: u32) -> bool {
+  var stores: u32 = 0
+  for here in c.own(c.step(at).region) {
+    let op = c.step(here).op
+    if op == .store {
+      wrap(stores += 1)
+    } else if op != .load and op != .next and not Edited.is_expression(op) {
+      return false
+    }
+  }
+  return stores >= 2
+}
+
+positional fn neighbours(l: &Apart.Loop) -> u32 in 0..=most_neighbours {
+  let one = l.accesses.get(0) else { return 0 }
+  let count = one.near.turn / max(one.bytes, 1)
+  return if count < 0 or count > most_neighbours then 0 else u32(count)
+}
+
+// Whether what [l] found lets the loop go so: elements side by side with numbers of one size, and nothing that is left
+// behind.
+positional fn may_go(c: &Edited.Code, l: &Apart.Loop) -> bool {
+  let count = neighbours(&l)
+  let one = l.accesses.get(0) else { return false }
+  if count < 2 or one.bytes > 8 or l.leaves or l.last.terms.count == 0 { return false }
+  if not Ahead.is_plain(&c, &l, l.last, l.body) or any(for own in l.carries.used() { own.way != .counts }) {
+    return false
+  }
+  if any(for at in c.order(0) { any(for v in c.reads(at) { Edited.place_in(c.gives(l.at), v) != nowhere }) }) {
+    return false
+  }
+  if not is_in_order(&l, count) { return false }
+  let ends = 1i256 << 40
+  return all(for own in l.accesses.used() {
+    own.bytes == one.bytes
+        and own.near.known
+        and own.near.turn == count * one.bytes
+        and own.near.terms.count == 0
+        and own.near.plus > -ends
+        and own.near.plus < ends
+        and Pir.single(kind = c.type(value_of(&c, own)).kind) == c.type(value_of(&c, own))
+  })
+}
+
+// Whether a turn may as well load all before it stores, and do its [count] neighbours one after the other.
+positional fn is_in_order(l: &Apart.Loop, count: u32) -> bool {
+  let all = l.accesses.used()
+  // They are in the order of the turn.
+  for k in 0..length(all) {
+    let one = all[k]
+    for nth in 0..length(all) {
+      let store = all[nth]
+      if nth == k or not store.writes or store.near.base != one.near.base { continue }
+      if not one.writes and nth < k { return false }
+      if one.writes and store.near.plus == one.near.plus { return false }
+      // Both lie among the neighbours of one element.
+      let gap = sat(one.near.plus - store.near.plus)
+      let size = i256(count) * one.bytes
+      if gap >= size or gap <= -size { return false }
+    }
+  }
+  return true
+}
+
+// What [own] reads or writes.
+positional fn value_of(c: &Edited.Code, own: Apart.Access) -> u32 {
+  return if own.writes then c.read_at(own.at, 0) else c.result(own.at)
+}
+
+// The access that writes [plus] bytes past where [first] does, or that itself.
+positional fn beside(l: &Apart.Loop, first: Apart.Access, plus: u32) -> Apart.Access {
+  return first(for own in l.accesses.used() where own.writes
+      and own.near.base == first.near.base
+      and own.near.plus == first.near.plus + plus)
+      else first
+}
+
+// Leaves in [to] the store of the first neighbour of each row, if all others do the same as that one, each to its own.
+positional fn find_firsts(c: &Edited.Code, l: &Apart.Loop, to: &Lists.List(u32)) -> bool {
+  let count = neighbours(&l)
+  var stores: u32 = 0
+  for one in l.accesses.used() {
+    if not one.writes { continue }
+    wrap(stores += 1)
+    if any(for own in l.accesses.used() {
+      own.writes and own.near.base == one.near.base and own.near.plus < one.near.plus
+    }) {
+      continue
+    }
+    let bytes = min(one.bytes, 8)
+    for k in 1..count {
+      let other = beside(&l, one, k * bytes)
+      if other.at == one.at { return false }
+      if not is_twin(&c, &l, value_of(&c, one), value_of(&c, other), k * bytes, deepest) { return false }
+    }
+    c.room.push(&to, one.at)
+  }
+  return to.count != 0 and stores == to.count * count
+}
+
+// Whether [y] is worked out as [x] is, from what lies [plus] bytes further on. In the row that the loop writes that lies
+// where the turn stores or ahead of it, for [Apart.ask] refuses what reads the turns behind.
+positional fn is_twin(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  x: u32,
+  y: u32,
+  plus: u32,
+  left: u32 in 0..=deepest,
+) -> bool depth deepest + 1 bound 65536 {
+  if not Ahead.is_in(&c, x, l.body) { return c.stand(x) == c.stand(y) or is_same_number(&c, x, y) }
+  let (one, other) = (c.maker(x), c.maker(y))
+  if left == 0 or one == nowhere or other == nowhere { return false }
+  let a = c.step(one)
+  let b = c.step(other)
+  if a.op != b.op or a.mode != b.mode or c.type(x) != c.type(y) { return false }
+  if a.op == .load {
+    let first = first(for own in l.accesses.used() where own.at == one) else { return false }
+    let second = first(for own in l.accesses.used() where own.at == other) else { return false }
+    return first.near.base == second.near.base and second.near.plus == first.near.plus + plus
+  }
+  if a.op == .constant { return is_same_number(&c, x, y) }
+  // Lanes of a vector, tables and addresses are named beside the operands.
+  if a.op.within(.extract, .insert) or a.op.within(.lookup, .index) or a.op == .offset or a.op == .table {
+    return false
+  }
+  let count = length(c.reads(one))
+  if count == 0 or count != length(c.reads(other)) { return false }
+  return all(for k: u32 in 0..u32(count) {
+    is_twin(&c, &l, c.read_at(one, k), c.read_at(other, k), plus, left - 1)
+  })
+}
+
+positional fn is_same_number(c: &Edited.Code, x: u32, y: u32) -> bool {
+  let (one, other) = (c.maker(c.stand(x)), c.maker(c.stand(y)))
+  if one == nowhere or other == nowhere or c.step(one).op != .constant or c.step(other).op != .constant { return false }
+  let a = c.known(c.stand(x))
+  let b = c.known(c.stand(y))
+  return c.type(x) == c.type(y) and length(a) == 1 and length(b) == 1 and a[0] == b[0]
+}
+
+// The turns, as a number in front of the loop.
+positional fn turns(c: &Edited.Code, l: &Apart.Loop) -> u32 {
+  return Ahead.worked_out(&c, &l, l.last, clamp(l.last.plus, -(1 << 40), 1 << 40) + 1, l.at)
+}
+
+// Whether two addresses of the loop lead into one buffer. [Apart.ask] only says that no turn meets another one there.
+positional fn has_other_ways(l: &Apart.Loop) -> bool {
+  return any(for one in l.accesses.used() {
+    any(for other in l.accesses.used() { one.near.base != other.near.base and one.whole.base == other.whole.base })
+  })
+}
+
+// Asks whether each row that the loop writes is apart from every other one.
+positional fn all_apart(c: &Edited.Code, l: &Apart.Loop) -> u32 {
+  let at = l.at
+  let truth = Pir.single(kind = .bool)
+  let word = Pir.single(kind = .u64)
+  var holds = Ahead.put(&c, Pir.Step(op = .constant, extra = c.lanes_of(1, truth)), c.no_values(), truth, at)
+  if l.meetings.count == 0 and not has_other_ways(&l) { return holds }
+  let far = stack(Lists.List(u32))
+  let starts = stack(Lists.List(u32))
+  let bases = stack(Lists.List(u32))
+  let writes = stack(Lists.List(bool))
+  let count = turns(&c, &l)
+  for one in l.accesses.used() {
+    if any(for base in bases.used() { base == one.near.base }) { continue }
+    var from: i256 = one.near.plus
+    var past: i256 = one.near.plus
+    var written = false
+    for own in l.accesses.used() {
+      if own.near.base != one.near.base { continue }
+      from = min(from, own.near.plus)
+      past = max(past, own.near.plus)
+      if own.writes { written = true }
+    }
+    let row = Pir.Step(op = .offset, number = i64(clamp(from, -(1 << 40), 1 << 40)))
+    c.room.push(&starts, Ahead.put(&c, row, [one.near.base], Pir.single(kind = .ptr), at))
+    let step = Ahead.number(&c, clamp(one.near.turn, 0, 1 << 20), at)
+    let all = Ahead.put(&c, Pir.Step(op = .multiply, mode = .wrap), [count, step], word, at)
+    // The last turn goes from the first neighbour that the loop touches to the end of the last one.
+    let long = clamp(past, -(1 << 40), 1 << 40) - clamp(from, -(1 << 40), 1 << 40)
+    let more = Ahead.number(&c, long + min(one.bytes, 8) - clamp(one.near.turn, 0, 1 << 20), at)
+    c.room.push(&far, Ahead.put(&c, Pir.Step(op = .add, mode = .wrap), [all, more], word, at))
+    c.room.push(&bases, one.near.base)
+    c.room.push(&writes, written)
+  }
+  for i in 0..bases.count {
+    for j in i + 1..bases.count {
+      if not (writes.get(i) else true) and not (writes.get(j) else true) { continue }
+      let a = starts.get(i) else nowhere
+      let b = starts.get(j) else nowhere
+      let long = far.get(i) else a
+      let wide = far.get(j) else b
+      let reads = stack([a, long, b, wide])
+      let asks = Ahead.put(&c, Pir.Step(op = .disjoint), reads, truth, at)
+      holds = Ahead.put(&c, Pir.Step(op = .bits_and), [holds, asks], truth, at)
+    }
+  }
+  return holds
+}
+
+// The loop as it is made again: where its rows begin, by access, its body, and the number of its turn.
+struct Made { places: Lists.List(u32) body: u32 index: u32 }
+
+// Makes a region with a loop that does one neighbour a turn, for [Ahead.choose]. [firsts] has the store of the first one of
+// each row.
+positional fn by_one(c: &Edited.Code, l: &Apart.Loop, firsts: [u32]) -> u32 {
+  let at = l.at
+  let step = c.step(at)
+  let word = Pir.single(kind = .u64)
+  let count = i64(neighbours(&l))
+  let m = stack(Made)
+  let zero = Ahead.number(&c, 0, at)
+  let one = Ahead.number(&c, 1, at)
+  let by = Ahead.number(&c, count, at)
+  let end = Ahead.put(&c, Pir.Step(op = .multiply, mode = .wrap), [turns(&c, &l), by], word, at)
+  for own in l.accesses.used() {
+    let row = Pir.Step(op = .offset, number = i64(clamp(own.near.plus, -(1 << 40), 1 << 40)))
+    c.room.push(&m.places, Ahead.put(&c, row, [own.near.base], Pir.single(kind = .ptr), at))
+  }
+  let made = c.region(nowhere)
+  let row = Pir.Step(
+    op = .loop,
+    traits = .ends,
+    wrong = step.wrong,
+    mark = step.mark,
+    number = if step.number > 0 then min(step.number * count, nowhere) else step.number,
+    mean = if step.mean == 0 then 0 else fixed64(clamp(i64(floor(step.mean)), 0, 1 << 24) * count),
+  )
+  wrap(c.copies += 1)
+  let loop = c.append(row, [zero], [c.fresh(word, nowhere, "^w", c.copies)], made)
+  m.body = c.region(loop)
+  if let own = &c.steps.used()[loop] { own.region = m.body }
+  m.index = c.fresh(word, nowhere, "^i", c.copies)
+  c.set_params(m.body, [m.index])
+  c.begin()
+  let values = stack(Lists.List(u32))
+  for store in firsts { c.room.push(&values, again(&c, &l, &m, c.read_at(store, 0), deepest)) }
+  for nth: u32 in 0..u32(length(firsts)) {
+    let store = firsts[nth]
+    let there = place_of(&c, &l, &m, store)
+    let value = values.get(nth) else nowhere
+    let _ = c.append(Pir.Step(op = .store, mark = c.step(store).mark), [value, there], c.no_values(), m.body)
+  }
+  let next = c.fresh(word, nowhere, "^n", c.copies)
+  let _ = c.append(Pir.Step(op = .add), [m.index, one], [next], m.body)
+  let more = c.fresh(Pir.single(kind = .bool), nowhere, "^m", c.copies)
+  let _ = c.append(Pir.Step(op = .less), [next, end], [more], m.body)
+  let _ = c.append(Pir.Step(op = .next, traits = .optional), [next, more], c.no_values(), m.body)
+  // Nobody reads what the loop hands on.
+  let gives = stack(Lists.List(u32))
+  for k in 0..c.give_count(at) { c.room.push(&gives, c.read_at(at, k)) }
+  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
+  return made
+}
+
+// The address that the access [at] has in a turn of the new loop.
+positional fn place_of(c: &Edited.Code, l: &Apart.Loop, m: &Made, at: u32) -> u32 {
+  let nth = first_position(for own in l.accesses.used() where own.at == at) else { return nowhere }
+  let one = l.accesses.get(nth) else { return nowhere }
+  let first = m.places.get(nth) else { return nowhere }
+  let there = c.fresh(Pir.single(kind = .ptr), nowhere, "^p", wrap(c.values.count))
+  let _ = c.append(Pir.Step(op = .index, number = one.bytes), [first, m.index], [there], m.body)
+  return there
+}
+
+// The value [v] of the first neighbour as the new loop has it.
+positional fn again(c: &Edited.Code, l: &Apart.Loop, m: &Made, v: u32, left: u32 in 0..=deepest) -> u32 depth deepest
+    + 1 bound 65536 {
+  if not Ahead.is_in(&c, v, l.body) or left == 0 { return v }
+  let had = c.now(v)
+  if had != v { return had }
+  let at = c.maker(v)
+  let step = c.step(at)
+  let reads = stack(Lists.List(u32))
+  if step.op == .load {
+    c.room.push(&reads, place_of(&c, &l, &m, at))
+  } else {
+    for k: u32 in 0..u32(length(c.reads(at))) { c.room.push(&reads, again(&c, &l, &m, c.read_at(at, k), left - 1)) }
+  }
+  let made = c.fresh(c.type(v), nowhere, "^l", wrap(c.values.count))
+  var row = Pir.Step(op = step.op, mode = step.mode, extra = step.extra, mark = step.mark, number = step.number)
+  if step.op == .load { row.number = 0 }
+  let _ = c.append(row, reads.used(), [made], m.body)
+  c.set_now(v, made)
+  return made
+}

@@ -1,0 +1,442 @@
+/// The steps on a vector of 32 bytes as WebAssembly, where that is two `v128` ([WasmDesk.is_packed]).
+module WasmVectors
+import Kinds
+import Pir
+import WasmDesk
+import WasmNumbers
+import WasmRules
+
+/// Puts together the vector [v] of its lanes.
+export positional fn pack(w: &WasmDesk.Work, v: u32, lanes: [WasmDesk.Slot]) {
+  let kind = w.value_type(v).kind
+  let is_short = kind.bytes() < 4
+  let each: u32 = max(8 / max(kind.bytes(), 1), 1)
+  for half in 0..2 {
+    for word in 0..2 {
+      let first = (half * 2 + word) * each
+      if word == 1 { w.get(w.slot_of(v, half)) }
+      for i in 0..each {
+        // Without its sign, which would lie over the lanes behind it.
+        w.get(lanes[u64(first) + i] else WasmDesk.Slot())
+        if is_short {
+          w.word(if kind.bytes() == 1 then 255 else 65535)
+          w.op(.i32_and)
+        }
+        if WasmDesk.type_of(kind) == .i32 { w.widen(false) }
+        if i > 0 {
+          w.long(i64(i * kind.bytes() * 8))
+          w.op(.i64_shl)
+          w.op(.i64_or)
+        }
+      }
+      w.op(if word == 0 then .i64x2_splat else .i64x2_replace_lane)
+      if word == 1 { w.byte(1) }
+      w.set(w.slot_of(v, half))
+    }
+  }
+}
+
+// Gets one half of a vector of the packed value [v], or of one that has a single number in all lanes.
+positional fn get_half(w: &WasmDesk.Work, v: u32, half: u32) {
+  let type = w.value_type(v)
+  w.get(w.slot_of(v, if WasmDesk.is_packed(type) then half else 0))
+  if not WasmDesk.is_packed(type) { spread(&w, type.kind) }
+}
+
+// Has each lane be the number on the stack.
+positional fn spread(w: &WasmDesk.Work, kind: Kinds.Kind) {
+  w.op(match nth_size(kind) {
+    0 { .i8x16_splat }
+    1 { .i16x8_splat }
+    2 { .i32x4_splat }
+    3 { .i64x2_splat }
+  })
+}
+
+// 0 for lanes of one byte, 1 for two, 2 for four and 3 for eight.
+positional fn nth_size(kind: Kinds.Kind) -> u8 in 0..=3 {
+  let bytes = kind.bytes()
+  return if bytes == 1 then 0 else if bytes == 2 then 1 else if bytes == 4 then 2 else 3
+}
+
+// By the size of a lane, the instructions that give each lane by itself, and those for lanes with a sign where they are
+// others. `unreachable` is none.
+struct Sizes { op: Pir.Op stops: bool = false codes: [WasmRules.Op] signed: [WasmRules.Op] = [] }
+const by_size: [Sizes] = [
+  Sizes(op = .add, codes = [.i8x16_add, .i16x8_add, .i32x4_add, .i64x2_add]),
+  Sizes(
+    op = .add,
+    stops = true,
+    codes = [.i8x16_add_sat_u, .i16x8_add_sat_u, .unreachable, .unreachable],
+    signed = [.i8x16_add_sat_s, .i16x8_add_sat_s, .unreachable, .unreachable],
+  ),
+  Sizes(op = .subtract, codes = [.i8x16_sub, .i16x8_sub, .i32x4_sub, .i64x2_sub]),
+  Sizes(
+    op = .subtract,
+    stops = true,
+    codes = [.i8x16_sub_sat_u, .i16x8_sub_sat_u, .unreachable, .unreachable],
+    signed = [.i8x16_sub_sat_s, .i16x8_sub_sat_s, .unreachable, .unreachable],
+  ),
+  Sizes(op = .multiply, codes = [.unreachable, .i16x8_mul, .i32x4_mul, .i64x2_mul]),
+  Sizes(
+    op = .least,
+    codes = [.i8x16_min_u, .i16x8_min_u, .i32x4_min_u, .unreachable],
+    signed = [.i8x16_min_s, .i16x8_min_s, .i32x4_min_s, .unreachable],
+  ),
+  Sizes(
+    op = .greatest,
+    codes = [.i8x16_max_u, .i16x8_max_u, .i32x4_max_u, .unreachable],
+    signed = [.i8x16_max_s, .i16x8_max_s, .i32x4_max_s, .unreachable],
+  ),
+  Sizes(op = .bits_and, codes = [.v128_and, .v128_and, .v128_and, .v128_and]),
+  Sizes(op = .bits_or, codes = [.v128_or, .v128_or, .v128_or, .v128_or]),
+  Sizes(op = .bits_xor, codes = [.v128_xor, .v128_xor, .v128_xor, .v128_xor]),
+  Sizes(op = .shift_left, codes = [.i8x16_shl, .i16x8_shl, .i32x4_shl, .i64x2_shl]),
+  Sizes(
+    op = .shift_right,
+    codes = [.i8x16_shr_u, .i16x8_shr_u, .i32x4_shr_u, .i64x2_shr_u],
+    signed = [.i8x16_shr_s, .i16x8_shr_s, .i32x4_shr_s, .unreachable],
+  ),
+  Sizes(op = .lanes_marks, codes = [.i8x16_bitmask, .i16x8_bitmask, .i32x4_bitmask, .i64x2_bitmask]),
+  Sizes(op = .lanes_equal, codes = [.i8x16_eq, .i16x8_eq, .i32x4_eq, .i64x2_eq]),
+  Sizes(op = .lanes_above, codes = [.i8x16_gt_s, .i16x8_gt_s, .i32x4_gt_s, .i64x2_gt_s])
+]
+
+// The instruction for [op] on lanes of [kind], or `unreachable`.
+positional fn code_for(op: Pir.Op, stops: bool, kind: Kinds.Kind) -> WasmRules.Op {
+  let one = first(for it in by_size where it.op == op and it.stops == stops) else { return .unreachable }
+  let codes = if kind.has_sign() and length(one.signed) != 0 then one.signed else one.codes
+  return codes[nth_size(kind)] else .unreachable
+}
+
+// The number that all lanes of [v] have, if that is known.
+positional fn known_all(w: &WasmDesk.Work, v: u32) -> u64? {
+  let type = w.value_type(v)
+  let first = w.slot_of(v, 0)
+  if not first.known { return none }
+  if type.lanes == 1 { return first.number }
+  if not WasmDesk.is_packed(type) { return none }
+  let bits: u32 = clamp(8 * type.kind.bytes(), 8, 64)
+  let one = first.number & (greatest(u64) >> (64 - bits))
+  var all: u64 = 0
+  for k in 0..64 / bits { all = all | wrap(one << ((k * bits) & 63)) }
+  let other = w.slot_of(v, 1)
+  let is_one = first.number == all and first.high == all and other.known and other.number == all and other.high == all
+  return if is_one then one else none
+}
+
+/// Works out a packed vector by instructions on its halves, if there are any for the step.
+export positional fn on_halves(w: &WasmDesk.Work, step: Pir.Step) -> bool {
+  let op = step.op
+  let v = step.results.at
+  let kind = w.value_type(v).kind
+  let size = nth_size(kind)
+  let (a, b, c) = (w.operand(step, 0), w.operand(step, 1), w.operand(step, 2))
+  let is_picked = op == .select and w.value_type(a).lanes == 1
+  if op == .complement or is_picked {
+    let holds = if is_picked then w.lane_of(a, 0).low else WasmDesk.Slot()
+    for half in 0..2 {
+      get_half(&w, if is_picked then b else a, half)
+      if is_picked {
+        get_half(&w, c, half)
+        w.get(holds)
+        w.op(.select)
+      } else {
+        w.op(.v128_not)
+      }
+      w.set(w.slot_of(v, half))
+    }
+    return true
+  }
+  if op == .clamp {
+    if size == 3 { return false }
+    for half in 0..2 {
+      get_half(&w, a, half)
+      get_half(&w, b, half)
+      w.op(code_for(.greatest, false, kind))
+      get_half(&w, c, half)
+      w.op(code_for(.least, false, kind))
+      w.set(w.slot_of(v, half))
+    }
+    return true
+  }
+  if op == .shift_left or op == .shift_right {
+    let by = known_all(&w, b) else { return false }
+    for half in 0..2 {
+      get_half(&w, a, half)
+      w.word(i32(by & 63))
+      w.op(code_for(op, false, kind))
+      w.set(w.slot_of(v, half))
+    }
+    return true
+  }
+  let stops = op.within(.add, .multiply) and step.mode == .saturate
+  let code = code_for(op, stops, kind)
+  if code == .unreachable {
+    // Only the sum and the difference of 32 bits that stop at the ends are made of two steps.
+    if size != 2 or kind.has_sign() or not stops or op == .multiply { return false }
+    for half in 0..2 {
+      get_half(&w, a, half)
+      if op == .add {
+        get_half(&w, a, half)
+        w.op(.v128_not)
+        get_half(&w, b, half)
+        w.op(.i32x4_min_u)
+        w.op(.i32x4_add)
+      } else {
+        get_half(&w, b, half)
+        w.op(.i32x4_max_u)
+        get_half(&w, b, half)
+        w.op(.i32x4_sub)
+      }
+      w.set(w.slot_of(v, half))
+    }
+    return true
+  }
+  for half in 0..2 {
+    get_half(&w, a, half)
+    get_half(&w, b, half)
+    w.op(code)
+    w.set(w.slot_of(v, half))
+  }
+  return true
+}
+
+/// Makes a packed vector of single numbers, or puts one into it.
+export positional fn assemble(w: &WasmDesk.Work, step: Pir.Step) {
+  let v = step.results.at
+  let type = w.value_type(v)
+  let first = w.operand(step, 0)
+  if step.op == .vector and all(for one in w.body.reads(step) { one == first }) {
+    for half in 0..2 {
+      w.get(w.slot_of(first, 0))
+      spread(&w, type.kind)
+      w.set(w.slot_of(v, half))
+    }
+    return
+  }
+  let lanes: &[WasmDesk.Slot] = w.room.zeros(type.lanes)
+  for k in 0..length(lanes) {
+    lanes[k] = if step.op == .vector then w.slot_of(w.operand(step, k), 0)
+        else if step.number == k then w.slot_of(w.operand(step, 1), 0)
+        else w.any_lane(first, k).low
+  }
+  pack(&w, v, lanes)
+}
+
+/// What the steps on 32 bytes give where these are packed.
+export positional fn across_packed(w: &WasmDesk.Work, step: Pir.Step) {
+  let a = w.operand(step, 0)
+  let kind = w.value_type(a).kind
+  let v = step.results.at
+  match step.op {
+    lanes_equal, lanes_above { let _ = on_halves(&w, step) }
+    lanes_blend {
+      for half in 0..2 {
+        get_half(&w, w.operand(step, 1), half)
+        get_half(&w, w.operand(step, 2), half)
+        get_half(&w, a, half)
+        w.op(.v128_bitselect)
+        w.set(w.slot_of(v, half))
+      }
+    }
+    lanes_lookup {
+      for half in 0..2 {
+        w.get(w.slot_of(a, half))
+        w.get(w.slot_of(w.operand(step, 1), half))
+        w.op(.i8x16_swizzle)
+        w.set(w.slot_of(v, half))
+      }
+    }
+    lanes_bits, lanes_marks {
+      let of = if step.op == .lanes_bits then Kinds.Kind.u8 else kind
+      for half in 0..2 {
+        w.get(w.slot_of(a, half))
+        w.op(code_for(.lanes_marks, false, of))
+      }
+      w.word(16 / max(of.bytes(), 1))
+      w.op(.i32_shl)
+      w.op(.i32_or)
+      w.set(w.slot_of(v, 0))
+    }
+    lanes_least {
+      if nth_size(kind) == 3 {
+        least_long(&w, a, kind, v)
+      } else {
+        in_one(&w, a, kind, code_for(.least, false, kind), v)
+      }
+    }
+    lanes_and { in_one(&w, a, kind, .v128_and, v) }
+    lanes_or { in_one(&w, a, kind, .v128_or, v) }
+    lanes_xor { in_one(&w, a, kind, .v128_xor, v) }
+    lanes_upper { for half in 0..2 { upper_halves(&w, a, w.operand(step, 1), kind, half, v) } }
+    lanes_zeros { for half in 0..2 { zeros_above(&w, a, half, v) } }
+    lanes_roots { roots(&w, a, v) }
+    lanes_pairs { for half in 0..2 { pairs(&w, a, w.operand(step, 1), kind, half, v) } }
+    else { sums(&w, a, if step.op == .lanes_ones then 0 else nth_size(kind), step.op == .lanes_ones, v) }
+  }
+}
+
+// The least lane of [a], whose lanes have eight bytes. No instruction has that.
+positional fn least_long(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, v: u32) {
+  let least = w.scratch(.i64)
+  w.get(w.any_lane(a, 0).low)
+  w.set(least)
+  for k in 1..4 {
+    WasmNumbers.choose(&w, .least, kind, WasmDesk.Lane(low = least), w.any_lane(a, k))
+    w.set(least)
+  }
+  w.get(least)
+  w.set(w.slot_of(v, 0))
+}
+
+// What the instruction [code] gives of both halves of [a], and then of the halves of that, until one lane is left.
+positional fn in_one(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, code: WasmRules.Op, v: u32) {
+  let held = w.scratch(.v128)
+  w.get(w.slot_of(a, 0))
+  w.get(w.slot_of(a, 1))
+  w.op(code)
+  w.set(held)
+  var by: u32 = 8
+  while by >= kind.bytes() and by > 0 bound 4 {
+    w.get(held)
+    w.get(held)
+    w.get(held)
+    w.op(.i8x16_shuffle)
+    for k in 0..16 { w.byte(u8(wrap(k + by) & 15)) }
+    w.op(code)
+    w.set(held)
+    by /= 2
+  }
+  w.get(held)
+  let is_long = nth_size(kind) == 3
+  w.op(if is_long then .i64x2_extract_lane else .i32x4_extract_lane)
+  w.byte(0)
+  if not is_long { w.trim(kind) }
+  w.set(w.slot_of(v, 0))
+}
+
+// The upper halves of the products of each two lanes of 2 or 4 bytes: those of the first and of the last lanes, of which
+// a shuffle takes every second part.
+positional fn upper_halves(w: &WasmDesk.Work, a: u32, b: u32, kind: Kinds.Kind, half: u32, v: u32) {
+  let signed = kind.has_sign()
+  let is_short = nth_size(kind) == 1
+  for is_first in stack([true, false]) {
+    get_half(&w, a, half)
+    get_half(&w, b, half)
+    w.op(if is_short and is_first then (if signed then .i32x4_extmul_low_i16x8_s else .i32x4_extmul_low_i16x8_u)
+        else if is_short then (if signed then .i32x4_extmul_high_i16x8_s else .i32x4_extmul_high_i16x8_u)
+        else if is_first then (if signed then .i64x2_extmul_low_i32x4_s else .i64x2_extmul_low_i32x4_u)
+        else if signed then .i64x2_extmul_high_i32x4_s
+        else .i64x2_extmul_high_i32x4_u)
+  }
+  let each: u32 = if is_short then 2 else 4
+  w.op(.i8x16_shuffle)
+  for i: u32 in 0..16 { w.byte(u8(2 * each * (i / each) + each + i % each)) }
+  w.set(w.slot_of(v, half))
+}
+
+// The zero bits from the top of each `u32`: the bits that are not at or below the highest one.
+positional fn zeros_above(w: &WasmDesk.Work, a: u32, half: u32, v: u32) {
+  let to = w.slot_of(v, half)
+  get_half(&w, a, half)
+  w.set(to)
+  for by in stack([i32(1), 2, 4, 8, 16]) {
+    w.get(to)
+    w.get(to)
+    w.word(by)
+    w.op(.i32x4_shr_u)
+    w.op(.v128_or)
+    w.set(to)
+  }
+  w.get(to)
+  w.op(.v128_not)
+  w.op(.i8x16_popcnt)
+  w.op(.i16x8_extadd_pairwise_i8x16_u)
+  w.op(.i32x4_extadd_pairwise_i16x8_u)
+  w.set(to)
+}
+
+// The square roots of the lanes, rounded down, one after the other.
+positional fn roots(w: &WasmDesk.Work, a: u32, v: u32) {
+  let type = w.value_type(v)
+  let is_long = nth_size(type.kind) == 3
+  let made: &[WasmDesk.Slot] = w.room.zeros(type.lanes)
+  for k in 0..length(made) { made[k] = w.scratch(WasmDesk.type_of(type.kind)) }
+  for k in 0..length(made) {
+    w.get(w.any_lane(a, k).low)
+    if not is_long { w.widen(false) }
+    w.long(0)
+    w.help("isqrt")
+    if not is_long { w.op(.i32_wrap_i64) }
+    w.set(made[k])
+  }
+  pack(&w, v, made)
+}
+
+// The products of the lanes of [a] and [b] in one half, with each two beside each other added.
+positional fn pairs(w: &WasmDesk.Work, a: u32, b: u32, kind: Kinds.Kind, half: u32, v: u32) {
+  let size = nth_size(kind)
+  if size == 1 {
+    get_half(&w, a, half)
+    get_half(&w, b, half)
+    w.op(.i32x4_dot_i16x8_s)
+    w.set(w.slot_of(v, half))
+    return
+  }
+  if size == 0 {
+    // Of bytes the products in 16 bits, the sums in 32, and those in 16 again.
+    for k in 0..2 {
+      get_half(&w, a, half)
+      get_half(&w, b, half)
+      w.op(if k == 0 then .i16x8_extmul_low_i8x16_u else .i16x8_extmul_high_i8x16_u)
+      w.op(.i32x4_extadd_pairwise_i16x8_u)
+    }
+    w.op(.i16x8_narrow_i32x4_u)
+    w.set(w.slot_of(v, half))
+    return
+  }
+  // The products of the first two lanes and of the last two, and then of each two the sum.
+  let low = w.scratch(.v128)
+  let high = w.scratch(.v128)
+  let signed = kind.has_sign()
+  for k in 0..2 {
+    get_half(&w, a, half)
+    get_half(&w, b, half)
+    w.op(if k == 0 then (if signed then .i64x2_extmul_low_i32x4_s else .i64x2_extmul_low_i32x4_u)
+        else if signed then .i64x2_extmul_high_i32x4_s
+        else .i64x2_extmul_high_i32x4_u)
+    w.set(if k == 0 then low else high)
+  }
+  for k in 0..2 {
+    w.get(low)
+    w.get(high)
+    w.op(.i8x16_shuffle)
+    for i in 0..16 { w.byte(u8(8 * k + i + (if i >= 8 then 8 else 0))) }
+  }
+  w.op(.i64x2_add)
+  w.set(w.slot_of(v, half))
+}
+
+// The sums of ever longer lanes of [a], up to eight bytes, from those of the size [from] on ([nth_size]), or of how
+// many bits each byte has.
+positional fn sums(w: &WasmDesk.Work, a: u32, from: u8, counts: bool, v: u32) {
+  let held = w.scratch(.v128)
+  for half in 0..2 {
+    w.get(w.slot_of(a, half))
+    if counts { w.op(.i8x16_popcnt) }
+    if from == 0 { w.op(.i16x8_extadd_pairwise_i8x16_u) }
+    if from <= 1 { w.op(.i32x4_extadd_pairwise_i16x8_u) }
+    if from <= 2 {
+      w.set(held)
+      w.get(held)
+      w.get(WasmDesk.Slot(type = .v128, known = true, number = 0xFFFFFFFF, high = 0xFFFFFFFF))
+      w.op(.v128_and)
+      w.get(held)
+      w.word(32)
+      w.op(.i64x2_shr_u)
+      w.op(.i64x2_add)
+    }
+    w.set(w.slot_of(v, half))
+  }
+}

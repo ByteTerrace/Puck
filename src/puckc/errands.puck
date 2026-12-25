@@ -16,9 +16,11 @@ import Runs
 import Sessions
 import Shell
 import Shelves
+import Shifts
 import Supplies
 import Symbols
 import Texts
+import TrialCrews
 import Tried
 import Workspace
 
@@ -180,13 +182,15 @@ positional fn tried(m: &Shell.Shell, e: &Errand, s: &Sessions.Session, told: &Tr
   let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes)
   if e.only.end == 0 { Shelves.hold_in(&m, &s, e.out) }
   var is_whole = true
+  let all = stack(Lists.List(u32))
   for k in 0..s.parts.count {
     let part = s.parts.get(k) else { break }
     if part.source != source or part.sort != .module { continue }
-    if part.state != .checked { is_whole = false }
-    s.tries = e.only
-    if part.state == .checked and not s.test(k, true, &told) { is_whole = false }
+    if part.state == .checked { m.room.push(&all, k) } else { is_whole = false }
   }
+  s.tries = e.only
+  let shares = stack(Lists.List(Shifts.Share))
+  if not TrialCrews.run(&s, all.used(), true, Commands.deep_crew(&m), &told, &shares) { is_whole = false }
   if s.trials != 0 { Shelves.give_held(&m, &s) }
   let is_wrong = any(for one in s.messages.used() { one.source == source and not one.remark })
   if not is_whole and not is_wrong {
