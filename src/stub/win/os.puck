@@ -639,25 +639,31 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   return if opened == null then null else GetProcAddress(library = opened, name = name)
 }
 
+// The most units of a command line, with the NUL behind it (`CreateProcessW`).
+const longest_line = 32768
+
+/// The bytes that hold any argument with its NUL. A unit of UTF-16 takes three at most.
+export const argument_bytes: u32 = 3 * longest_line
+
 /// Parses command-line argument [index] (0-based, NUL-terminated in [to]) and returns its UTF-8 slice without the NUL,
-/// or `none` if absent. Returns the full 1,024-byte slice without a NUL if it overflows or is invalid UTF-16.
-export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
+/// or `none` if absent. Returns all of [to] without a NUL if that is too short or the argument is invalid UTF-16.
+export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
   // Follows Microsoft C runtime quoting rules: backslashes are paired only before quotes; argv[0] takes no escapes.
   var line = GetCommandLineW()
-  let units = stack([u16; 1024])
-  for which in 0..1024 {
-    while is_blank(load(u16, line)) bound 32768 { line += 2 }
+  let units = stack([u16; longest_line])
+  for which in 0..=index bound longest_line {
+    while is_blank(load(u16, line)) bound longest_line { line += 2 }
     if load(u16, line) == '\0' { return none }
-    var n: u64 = 0                        // the units of this argument, of which the first 1,024 are kept
+    var n: u64 = 0                        // the units of this argument
     var quoted = false
-    while true bound 32768 {
+    while true bound longest_line {
       var slashes: u64 = 0
-      while which != 0 and load(u16, line) == '\\' bound 32768 {
+      while which != 0 and load(u16, line) == '\\' bound longest_line {
         slashes += 1
         line += 2
       }
       let c = load(u16, line)
-      for j in 0..(if c == '"' then slashes / 2 else slashes) bound 32768 { put(units, n + j, '\\') }
+      for j in 0..(if c == '"' then slashes / 2 else slashes) bound longest_line { put(units, n + j, '\\') }
       n += if c == '"' then slashes / 2 else slashes
       if c == '\0' or (is_blank(c) and not quoted) { break }
       line += 2
@@ -672,8 +678,9 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
       n += 1
     }
     if which == index {
-      units[n] = '\0' else { return to[..] }
-      return narrow(address(units), &to) else to[..]
+      let text = Utf16.to_utf8(units = units[0..n], to = &to) else { return to[..] }
+      to[length(text)] = '\0' else { return to[..] }
+      return text
     }
   }
   return none
@@ -681,7 +688,7 @@ export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
 
 positional fn is_blank(c: u16) -> bool { return c == ' ' or c == '\t' }
 
-positional fn put(units: &[u16; 1024], at: u64, c: u16) { units[at] = c else { return } }
+positional fn put(units: &[u16; longest_line], at: u64, c: u16) { units[at] = c else { return } }
 
 foreign puck { fn body(argument: ptr) -> u32 }
 

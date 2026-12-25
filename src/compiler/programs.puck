@@ -270,7 +270,26 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
     told.write("the system gives no memory for the program")
     return none
   }
-  let from = &l.room.from
+  let file = w.write_image(&image, window, &who, &told) else { return none }
+  if not OwnCode.waits(&m) { return file }
+  // The digest is of all of the file, so it is there first without that.
+  let tables = &w.linked.tables.used()
+  if not OwnCode.fill_program(&m, w.linked.tables_at.used(), &tables, file) {
+    told.write("a fault of puckc: the program has no place for its digest")
+    return none
+  }
+  image.constants = tables
+  return w.write_image(&image, window, &who, &told)
+}
+
+positional fn write_image(
+  w: &Work,
+  image: &Executables.Image,
+  window: bool,
+  who: &Resources.Identity,
+  told: &Texts.Writer,
+) -> &[u8]? {
+  let from = &w.linker.room.from
   if w.system == .linux { return Elf.write(image = &image, from = &from, told = &told) }
   return Pe.write(
     image = &image,
