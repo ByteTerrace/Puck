@@ -140,6 +140,11 @@ export enum Vector: u8 {
   squeeze = 65         /// Does what [pack] does, for 32 bytes.
   /// The bytes of the word that its last operand is, put side by side as the entry of a table at the first says.
   pack_word = 66
+  // Each lane of the first operand by as many bits as the lane of the second one says, which is less than its own.
+  shift_left_each = 67
+  shift_right_each = 68
+  shift_right_each_signed = 69
+  rotate_each = 70     /// Up, for 64 bytes alone.
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.

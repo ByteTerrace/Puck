@@ -359,10 +359,18 @@ export enum Form: u16 {
   broad_lookup = 306
   broad_pairs_bytes = 307
   broad_multiply_halves = 308
+  // Shifts by a count for each lane.
+  whole_shift_left_each = 309
+  whole_shift_right_each = 310
+  whole_shift_right_each_signed = 311
+  broad_shift_left_each = 312
+  broad_shift_right_each = 313
+  broad_shift_right_each_signed = 314
+  broad_rotate_each = 315
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 309
+export const named: u32 = 316
 
 positional struct Named { form: Form text: [u8] }
 
@@ -752,7 +760,14 @@ const texts: [Named] = [
   (.word_pack, "movq x b; movq y a; pshufb.16 x x y; movq d x"),
   (.broad_lookup, "pshufb.64 d a b"),
   (.broad_pairs_bytes, "pmaddubsw.64 d a b"),
-  (.broad_multiply_halves, "pmuludq.64 d a b")
+  (.broad_multiply_halves, "pmuludq.64 d a b"),
+  (.whole_shift_left_each, "psllvd+.32 d a b"),
+  (.whole_shift_right_each, "psrlvd+.32 d a b"),
+  (.whole_shift_right_each_signed, "psravd.32 d a b"),
+  (.broad_shift_left_each, "psllvw+.64 d a b"),
+  (.broad_shift_right_each, "psrlvw+.64 d a b"),
+  (.broad_shift_right_each_signed, "psravw+.64 d a b"),
+  (.broad_rotate_each, "prolvd+.64 d a b")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
