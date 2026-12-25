@@ -1,0 +1,420 @@
+/// Other programs and files as this folder needs them, where [Os] has nothing for it: a command of the shell whose
+/// output comes back, the browser of the user, a file that only the user can read, and reads and writes of several
+/// threads at places of one file. The module is raw because the system takes addresses.
+raw module Processes
+import Bytes
+import Os
+import Texts
+import Utf16
+
+// ---- Windows
+
+foreign c {
+  fn get_variable(name: ptr, to: ptr, count: u32) -> u32
+  fn make_pipe(reader: ptr, writer: ptr, security: ptr, bytes: u32) -> i32
+  fn set_flags(handle: ptr, mask: u32, flags: u32) -> i32
+  fn begin_program(
+    application: ptr,
+    command: ptr,
+    process: ptr,
+    thread: ptr,
+    inherits: i32,
+    flags: u32,
+    environment: ptr,
+    folder: ptr,
+    startup: ptr,
+    information: ptr,
+  ) -> i32
+  fn peek(pipe: ptr, to: ptr, count: u32, read: ptr, there: ptr, left: ptr) -> i32
+  fn read_file(file: ptr, to: ptr, count: u32, read: ptr, place: ptr) -> i32
+  fn write_file(file: ptr, from: ptr, count: u32, written: ptr, place: ptr) -> i32
+  fn close_handle(handle: ptr) -> i32
+  fn wait_for(handle: ptr, milliseconds: u32) -> u32
+  fn end_program(process: ptr, code: u32) -> i32
+  fn code_of(process: ptr, code: ptr) -> i32
+  fn execute(window: ptr, verb: ptr, file: ptr, words: ptr, folder: ptr, how: i32) -> ptr
+  fn open_file(path: ptr, access: u32, share: u32, security: ptr, how: u32, flags: u32, template: ptr) -> ptr
+  fn system_folder(to: ptr, count: u32) -> u32
+}
+
+fn kernel(name: ptr) -> ptr { return Os.symbol(library = "kernel32.dll", name = name) }
+
+// ---- Linux
+
+foreign c {
+  fn open_pipe(ends: ptr, flags: i32) -> i32
+  fn fork_program() -> i32
+  fn copy_end(from: i32, to: i32) -> i32
+  fn become(path: ptr, words: ptr) -> i32
+  fn end_now(code: i32)
+  fn read_end(file: i32, to: ptr, count: u64) -> i64
+  fn close_end(file: i32) -> i32
+  fn poll_ends(ends: ptr, count: u64, milliseconds: i32) -> i32
+  fn wait_program(process: i32, status: ptr, options: i32) -> i32
+  fn send_signal(process: i32, signal: i32) -> i32
+  fn set_group(process: i32, group: i32) -> i32
+  fn open_as(path: ptr, flags: i32, mode: u32) -> i32
+  fn move_place(file: i32, bytes: ptr, count: u64, place: i64) -> i64
+  fn get_text(name: ptr) -> ptr
+}
+
+fn libc(name: ptr) -> ptr { return Os.symbol(library = "libc.so.6", name = name) }
+
+/// Writes a variable of more than 1023 bytes to [to], such as a search path or a key. Returns -1 if there is none.
+export positional fn long_variable(name: ptr, to: ptr, room: u64) -> i64 {
+  if Os.system != "win" {
+    let gets = libc(name = "getenv")
+    if gets == null { return -1 }
+    let value = get_text(at = gets, name = name)
+    if value == null { return -1 }
+    let text = Bytes.borrow_c_string(p = value)
+    if length(text) > room { return -1 }
+    Bytes.copy(to = to, from = address(text), count = length(text))
+    return i64(length(text))
+  }
+  let gets = kernel(name = "GetEnvironmentVariableW")
+  if gets == null { return -1 }
+  let wanted = stack([u16; 256])
+  let _ = Utf16.from_utf8(text = Bytes.borrow_c_string(p = name), to = &wanted[0..255]) else { return -1 }
+  let units = stack([u16; 32768])
+  let count = get_variable(at = gets, name = address(wanted), to = address(units), count = 32768)
+  if count == 0 or count >= 32768 { return -1 }
+  let text = Utf16.to_utf8(units = units[0..count], to = &view_from_pointer(&[u8], to, min(room, greatest(u32)))) else {
+    return -1
+  }
+  return i64(length(text))
+}
+
+/// Reads or writes [count] bytes at [place] of [file], without the place that the handle has of its own. Returns how
+/// many, or -1.
+export positional fn move_at(file: u64, place: u64, bytes: ptr, count: u64, writes: bool) -> i64 {
+  if Os.system == "win" {
+    let moves = kernel(name = if writes then "WriteFile" else "ReadFile")
+    if moves == null { return -1 }
+    var done: u64 = 0
+    while done < count bound greatest(u32) {
+      let some = u32(min(count - done, 1 << 24))
+      let at = wrap(place + done)
+      let overlapped = stack(32)
+      store(u64, overlapped + 16, at)
+      let got = stack(8)
+      let is_moved = write_file(
+        at = moves,
+        file = ptr(file),
+        from = bytes + done,
+        count = some,
+        written = got,
+        place = overlapped,
+      ) != 0
+      let moved = load(u32, got)
+      if not is_moved or moved == 0 { return if writes then -1 else i64(done) else -1 }
+      done = sat(done + moved)
+      if not writes { break }
+    }
+    return i64(done) else -1
+  }
+  let moves = libc(name = if writes then "pwrite" else "pread")
+  if moves == null { return -1 }
+  var done: u64 = 0
+  while done < count bound greatest(u32) {
+    let moved = move_place(
+      at = moves,
+      file = wrap(i32(wrap(u32(wrap(file - 1))))),
+      bytes = bytes + done,
+      count = min(count - done, 1 << 24),
+      place = i64(wrap(place + done) & 0x7FFFFFFFFFFFFFFF),
+    )
+    if moved <= 0 { return if writes or moved < 0 then -1 else i64(done) else -1 }
+    done = sat(done + u64(moved))
+    if not writes { break }
+  }
+  return i64(done) else -1
+}
+
+/// Opens a new file that nobody but the user can read. On Windows the folders of a user are so already, and it takes
+/// their rights.
+export positional fn open_private(path: ptr) -> u64 {
+  if Os.system == "win" { return Os.open_new(path = path) }
+  let opens = libc(name = "open")
+  if opens == null { return 0 }
+  // O_WRONLY, O_CREAT, O_EXCL and O_CLOEXEC with the mode 0600.
+  let file = open_as(at = opens, path = path, flags = 0x800C1, mode = 384)
+  return if file < 0 then 0 else u64(file) + 1
+}
+
+/// Has the shell run [line] for [patience] ms at most, and gives what it wrote to its standard output in [to]. Returns
+/// how many bytes, or -1 if it did not start, took too long or wrote more. The code that it ended with goes to [code].
+export positional fn run(line: [u8], to: &[u8], patience: u32, code: ptr) -> i64 {
+  store(u32, code, 0xFFFFFFFF)
+  return if Os.system == "win" then run_windows(line, &to, patience, code) else run_linux(line, &to, patience, code)
+}
+
+positional fn run_windows(line: [u8], to: &[u8], patience: u32, code: ptr) -> i64 {
+  let pipes = kernel(name = "CreatePipe")
+  let flags = kernel(name = "SetHandleInformation")
+  let begins = kernel(name = "CreateProcessW")
+  let peeks = kernel(name = "PeekNamedPipe")
+  let reads = kernel(name = "ReadFile")
+  let closes = kernel(name = "CloseHandle")
+  let waits = kernel(name = "WaitForSingleObject")
+  let ends = kernel(name = "TerminateProcess")
+  let codes = kernel(name = "GetExitCodeProcess")
+  let folders = kernel(name = "GetSystemDirectoryW")
+  let opens = kernel(name = "CreateFileW")
+  if pipes == null
+      or flags == null
+      or begins == null
+      or peeks == null
+      or reads == null
+      or closes == null
+      or waits == null
+      or ends == null
+      or codes == null
+      or folders == null
+      or opens == null {
+    return -1
+  }
+  // `cmd.exe /d /s /c "<line>"`: with /s it takes away the outermost quotes alone.
+  let folder = stack([u16; 320])
+  let count = system_folder(at = folders, to = address(folder), count = 300)
+  if count == 0 or count > 299 { return -1 }
+  let shell = stack([u16; 320])
+  for i in 0..count { shell[i] = folder[i] }
+  let name = "\\cmd.exe"
+  for i in 0..8 { shell[count + i] = name[i] else { return -1 } }
+  let command = stack([u16; 32768])
+  let front = "cmd.exe /d /s /c \""
+  for i in 0..length(front) { command[i] = front[i] }
+  let words = Utf16.from_utf8(text = line, to = &command[length(front)..32760]) else { return -1 }
+  let end = length(front) + length(words)
+  command[end] = '"' else { return -1 }
+  command[end + 1] = 0 else { return -1 }
+  let pipe = stack(16)
+  if make_pipe(at = pipes, reader = pipe, writer = pipe + 8, security = null, bytes = 1 << 16) == 0 { return -1 }
+  let reader = load(ptr, pipe)
+  let writer = load(ptr, pipe + 8)
+  let _ = set_flags(at = flags, handle = writer, mask = 1, flags = 1)
+  // What it says of mistakes goes to NUL, and it reads nothing.
+  let security = stack(24)
+  store(u32, security, 24)
+  store(u32, security + 16, 1)
+  let nul = stack([u16; 8])
+  for i in 0..3 { nul[i] = "NUL"[i] }
+  let nothing = open_file(
+    at = opens,
+    path = address(nul),
+    access = 0xC0000000,
+    share = 3,
+    security = security,
+    how = 3,
+    flags = 0,
+    template = null,
+  )
+  let startup = stack(104)
+  store(u32, startup, 104)
+  store(u32, startup + 60, 0x100)
+  store(ptr, startup + 80, nothing)
+  store(ptr, startup + 88, writer)
+  store(ptr, startup + 96, nothing)
+  let information = stack(24)
+  let is_begun = begin_program(
+    at = begins,
+    application = address(shell),
+    command = address(command),
+    process = null,
+    thread = null,
+    inherits = 1,
+    flags = 0x08000000,       // CREATE_NO_WINDOW
+    environment = null,
+    folder = address(folder),
+    startup = startup,
+    information = information,
+  ) != 0
+  let _ = close_handle(at = closes, handle = writer)
+  let _ = close_handle(at = closes, handle = nothing)
+  if not is_begun {
+    let _ = close_handle(at = closes, handle = reader)
+    return -1
+  }
+  let process = load(ptr, information)
+  let until = sat(Os.now_ns() + u64(patience) * 1000000)
+  var used: u64 = 0
+  var is_good = true
+  while true unbounded {
+    let there = stack(8)
+    let is_open = peek(at = peeks, pipe = reader, to = null, count = 0, read = null, there = there, left = null) != 0
+    let some = load(u32, there)
+    if some > 0 {
+      let rest = &to[used..] else { break }
+      if length(rest) == 0 {
+        is_good = false
+        break
+      }
+      let got = stack(8)
+      let _ = read_file(
+        at = reads,
+        file = reader,
+        to = address(rest),
+        count = u32(min(length(rest), some)),
+        read = got,
+        place = null,
+      )
+      used = min(sat(used + load(u32, got)), length(to))
+      continue
+    }
+    // The pipe breaks once the program and all that it started are gone.
+    if not is_open { break }
+    if Os.now_ns() >= until {
+      is_good = false
+      break
+    }
+    Os.sleep_ms(milliseconds = 5)
+  }
+  if not is_good { let _ = end_program(at = ends, process = process, code = 1) }
+  let _ = wait_for(at = waits, handle = process, milliseconds = 2000)
+  let _ = code_of(at = codes, process = process, code = code)
+  let _ = close_handle(at = closes, handle = reader)
+  let _ = close_handle(at = closes, handle = process)
+  let _ = close_handle(at = closes, handle = load(ptr, information + 8))
+  return if is_good then i64(min(used, greatest(u32))) else -1
+}
+
+positional fn run_linux(line: [u8], to: &[u8], patience: u32, code: ptr) -> i64 {
+  let pipes = libc(name = "pipe2")
+  let forks = libc(name = "fork")
+  let copies = libc(name = "dup2")
+  let becomes = libc(name = "execv")
+  let exits = libc(name = "_exit")
+  let reads = libc(name = "read")
+  let closes = libc(name = "close")
+  let polls = libc(name = "poll")
+  let waits = libc(name = "waitpid")
+  let signals = libc(name = "kill")
+  let groups = libc(name = "setpgid")
+  let opens = libc(name = "open")
+  if pipes == null
+      or forks == null
+      or copies == null
+      or becomes == null
+      or exits == null
+      or reads == null
+      or closes == null
+      or polls == null
+      or waits == null
+      or signals == null
+      or groups == null
+      or opens == null {
+    return -1
+  }
+  // All that the child needs is made here: between fork and execv it may only call the system.
+  let command = stack([u8; 32768])
+  if length(line) > 32767 { return -1 }
+  for i in 0..length(line) { command[i] = line[i] }
+  let words = stack([ptr; 4])
+  words[0] = "sh"
+  words[1] = "-c"
+  words[2] = address(command)
+  let nothing = open_as(at = opens, path = "/dev/null", flags = 0x80002, mode = 0)
+  let both = stack([i32; 2])
+  if nothing < 0 or open_pipe(at = pipes, ends = address(both), flags = 0x80000) != 0 { return -1 }
+  let process = fork_program(at = forks)
+  if process == 0 {
+    let _ = set_group(at = groups, process = 0, group = 0)
+    let _ = copy_end(at = copies, from = nothing, to = 0)
+    let _ = copy_end(at = copies, from = both[1], to = 1)
+    let _ = copy_end(at = copies, from = nothing, to = 2)
+    let _ = become(at = becomes, path = "/bin/sh", words = address(words))
+    end_now(at = exits, code = 127)
+  }
+  let _ = close_end(at = closes, file = both[1])
+  let _ = close_end(at = closes, file = nothing)
+  if process < 0 {
+    let _ = close_end(at = closes, file = both[0])
+    return -1
+  }
+  let until = sat(Os.now_ns() + u64(patience) * 1000000)
+  var used: u64 = 0
+  var is_good = true
+  while true unbounded {
+    let now = Os.now_ns()
+    if now >= until {
+      is_good = false
+      break
+    }
+    let one = stack(8)
+    store(i32, one, both[0])
+    store(u16, one + 4, 1)
+    let come = poll_ends(at = polls, ends = one, count = 1, milliseconds = i32(min((until - now) / 1000000 + 1, 1000)))
+    if come <= 0 { continue }
+    let rest = &to[used..] else { break }
+    if length(rest) == 0 {
+      is_good = false
+      break
+    }
+    let got = read_end(at = reads, file = both[0], to = address(rest), count = length(rest))
+    if got <= 0 { break }
+    used = min(sat(used + u64(got)), length(to))
+  }
+  if not is_good { let _ = send_signal(at = signals, process = wrap(-process), signal = 9) }
+  let _ = close_end(at = closes, file = both[0])
+  let status = stack(8)
+  let _ = wait_program(at = waits, process = process, status = status, options = 0)
+  let told = load(u32, status)
+  store(u32, code, if told & 0x7F != 0 then 0xFFFFFFFF else (told >> 8) & 255)
+  return if is_good then i64(min(used, greatest(u32))) else -1
+}
+
+/// Opens [url] in the browser of the user.
+export positional fn show(url: [u8]) -> bool {
+  // Nothing but an address of the web: the shell of Windows would open anything.
+  if not Texts.starts_with(text = url, front = "https://") and not Texts.starts_with(text = url, front = "http://") {
+    return false
+  }
+  if Os.system == "win" {
+    let shows = Os.symbol(library = "shell32.dll", name = "ShellExecuteW")
+    let own = stack([u16; 8192])
+    let _ = Utf16.from_utf8(text = url, to = &own[0..8191]) else { return false }
+    let verb = stack([u16; 8])
+    for i in 0..4 { verb[i] = "open"[i] }
+    return shows != null
+        and u64(execute(
+          at = shows,
+          window = null,
+          verb = address(verb),
+          file = address(own),
+          words = null,
+          folder = null,
+          how = 1,
+        )) > 32
+  }
+  // Nothing in an address that was made here can end the quotes, and no other gets here.
+  if any(for c in url { c == '\'' or c <= ' ' or c == '\\' or c >= 127 }) { return false }
+  let line = stack(Texts.Writer(to = stack([u8; 8300])))
+  line.write("xdg-open '")
+  line.write(url)
+  line.write("' &")
+  let all = line.written() else { return false }
+  let code = stack(8)
+  return run_linux(all, &stack([u8; 1024]), 10000, code) >= 0 and load(u32, code) == 0
+}
+
+foreign c { fn standard_handle(which: u32) -> ptr }
+
+/// Reads a line that the user types, without its end. Returns -1 if there is none.
+export positional fn read_line(to: &[u8]) -> i64 {
+  var file: u64 = 1      // The descriptor 0, by the count of [Os].
+  if Os.system == "win" {
+    let handles = kernel(name = "GetStdHandle")
+    if handles == null { return -1 }
+    file = u64(standard_handle(at = handles, which = 0xFFFFFFF6))
+  }
+  var count: u64 = 0
+  while count < length(to) bound greatest(u32) {
+    let got = Os.read(file = file, to = &to[count..count + 1]) else { return -1 }
+    if got == 0 { return if count == 0 then -1 else i64(count) }
+    if to[count] == '\n' { break }
+    count += 1
+  }
+  if count > 0 and count <= length(to) and to[count - 1] == '\r' { count -= 1 }
+  return i64(min(count, greatest(u32)))
+}

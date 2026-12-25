@@ -1,0 +1,978 @@
+/// A stand-in for the services of AWS: the token service, IAM Identity Center, the sign-in of the console, identity
+/// pools, Secrets Manager, S3, and the metadata of instances and containers. It works each signature out a second time,
+/// from what came over the wire.
+raw module CloudStand
+import Crcs
+import Dates
+import JsonTexts
+import Judges
+import Lists
+import Stands
+import Texts
+import ThingStand
+import Urls
+import Views
+import Wires
+import Xml
+
+/// The lasting key of a user.
+export const key_id: [u8] = "AKIDMADEUPFORTRIALS1"
+
+/// Its secret, which is none.
+export const key_secret: [u8] = "made/up+for+the+trials/and+no+secret+at+all"
+
+/// The region of everything here.
+export const region: [u8] = "eu-west-1"
+
+/// A role that anybody known may have.
+export const role: [u8] = "arn:aws:iam::000000000000:role/trials"
+
+/// A role that wants an external id and the code of a device.
+export const careful_role: [u8] = "arn:aws:iam::000000000000:role/careful"
+
+/// What a container wants to see.
+export const word: [u8] = "made-up-word-of-the-container"
+
+/// The identity pool.
+export const pool: [u8] = "eu-west-1:44444444-4444-4444-8444-444444444444"
+
+// ---- Signatures
+
+positional fn decoded(t: &Stands.Talk, text: [u8]) -> [u8] {
+  let j = &Stands.job_of(&t)[0]
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = false, to = &to) else ""
+}
+
+positional fn encoded(t: &Stands.Talk, text: [u8], slashes: bool) -> [u8] {
+  let j = &Stands.job_of(&t)[0]
+  let all = stack(Lists.List(u8))
+  for c in text {
+    let is_plain = Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '_' or c == '.' or c == '~'
+    if is_plain or (slashes and c == '/') {
+      j.room.push(&all, c)
+    } else {
+      let digits = "0123456789ABCDEF"
+      for one in stack(['%', digits[c / 16], digits[c % 16]]) { j.room.push(&all, one) }
+    }
+  }
+  return all.used()
+}
+
+struct Shown { who: [u8] scope: [u8] names: [u8] signature: [u8] time: [u8] is_link: bool }
+
+positional fn part_behind(text: [u8], name: [u8]) -> [u8] {
+  let at = Texts.find(text = text, part = name) else { return "" }
+  let rest = text[at + length(name)..]
+  return Texts.nth_part(rest, ',', 0)
+}
+
+positional fn chain(t: &Stands.Talk, secret: [u8], scope: [u8], to: &[u8; 32]) {
+  let j = &Stands.job_of(&t)[0]
+  Judges.mac(j.room.joined(["AWS4", secret]), Texts.nth_part(scope, '/', 0), &to)
+  for i in 1..4 {
+    let key = stack([u8; 32])
+    for k in 0..32 { key[k] = to[k] }
+    Judges.mac(key, Texts.nth_part(scope, '/', i), &to)
+  }
+}
+
+positional fn hex_mac(t: &Stands.Talk, key: [u8; 32], text: [u8]) -> [u8] {
+  let made = stack([u8; 32])
+  Judges.mac(key, text, &made)
+  return Stands.job_of(&t)[0].room.hex(made)
+}
+
+struct Verdict { who: [u8] code: [u8] body: [u8] }
+
+// Who signed the request for [service], or the code of what is wrong. A body in signed pieces is put together.
+positional fn judge(t: &Stands.Talk, service: [u8], v: &Verdict) -> bool {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  v = Verdict(who = "", code = "", body = t.body)
+  let shown = Stands.header(&t, "Authorization")
+  let is_link = Stands.asked(&t, "X-Amz-Signature") != ""
+  let credential = if is_link then Stands.asked(&t, "X-Amz-Credential") else part_behind(shown, "Credential=")
+  let names = if is_link then Stands.asked(&t, "X-Amz-SignedHeaders") else part_behind(shown, "SignedHeaders=")
+  let given = if is_link then Stands.asked(&t, "X-Amz-Signature") else part_behind(shown, "Signature=")
+  let time = if is_link then Stands.asked(&t, "X-Amz-Date") else Stands.header(&t, "x-amz-date")
+  let session = if is_link then Stands.asked(&t, "X-Amz-Security-Token") else Stands.header(&t, "x-amz-security-token")
+  let id = Texts.nth_part(credential, '/', 0)
+  let scope = credential[length(id) + 1..] else ""
+  if given == "" {
+    v.code = "MissingAuthenticationToken"
+    return false
+  }
+  var secret = if id == key_id then key_secret else ""
+  v.who = "arn:aws:iam::000000000000:user/somebody"
+  for one in s.keys.used() {
+    if one.id != id { continue }
+    secret = one.secret
+    v.who = one.who
+    if one.session != session { v.code = "InvalidToken" }
+    if one.expires <= Stands.now(&t) { v.code = "ExpiredToken" }
+  }
+  if secret == "" { v.code = "InvalidAccessKeyId" }
+  if v.code != "" { return false }
+  let day = time[0..8] else ""
+  if scope != j.room.joined([day, "/", region, "/", service, "/aws4_request"]) {
+    v.code = "SignatureDoesNotMatch"
+    return false
+  }
+  // The time has the form 20150830T123600Z.
+  let whole = stack(Lists.List(u8))
+  for i in 0..length(time) {
+    if i == 4 or i == 6 { j.room.push(&whole, '-') }
+    if i == 11 or i == 13 { j.room.push(&whole, ':') }
+    j.room.push(&whole, time[i])
+  }
+  let at = Dates.read_rfc3339(text = whole.used()) else 0
+  let now = Stands.now(&t)
+  let life = if is_link then (Texts.parse_u64(text = Stands.asked(&t, "X-Amz-Expires")) else 0) else 900
+  if at > now + 900 or now > sat(at + life) {
+    v.code = if is_link then "AccessDenied" else "RequestTimeTooSkewed"
+    return false
+  }
+  // The body: its digest, the word that says that nobody signed it, or pieces.
+  let said = Stands.header(&t, "x-amz-content-sha256")
+  let digest = Stands.digest(&t, t.body)
+  let payload = if is_link then (if service == "s3" then "UNSIGNED-PAYLOAD" else digest)
+      else if said != "" then said
+      else digest
+  let is_in_pieces = Texts.starts_with(text = payload, front = "STREAMING-")
+  if not is_in_pieces and payload != "UNSIGNED-PAYLOAD" and payload != digest {
+    v.code = "XAmzContentSHA256Mismatch"
+    return false
+  }
+  // What was signed.
+  let query = stack(Lists.List([u8]))
+  let r = stack(Texts.Cursor(rest = t.query))
+  while r.rest != "" bound 1000 {
+    let pair = r.read_part('&')
+    let name = Texts.nth_part(pair, '=', 0)
+    if name == "X-Amz-Signature" { continue }
+    let value = pair[length(name) + 1..] else ""
+    j.room.push(
+      &query,
+      j.room.joined([encoded(&t, decoded(&t, name), false), "=", encoded(&t, decoded(&t, value), false)]),
+    )
+  }
+  j.room.sort(items = &query.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  let all = stack(Lists.List(u8))
+  let path = if service == "s3" then encoded(&t, decoded(&t, t.path), true) else encoded(&t, t.path, true)
+  for part in stack([t.method, "\n", path, "\n"]) { j.room.push_all(&all, part) }
+  for i in 0..query.count {
+    if i > 0 { j.room.push(&all, '&') }
+    j.room.push_all(&all, query.used()[i] else "")
+  }
+  j.room.push(&all, '\n')
+  let list = stack(Texts.Cursor(rest = names))
+  while list.rest != "" bound 100 {
+    let name = list.read_part(';')
+    for part in stack([name, ":", Stands.header(&t, name), "\n"]) { j.room.push_all(&all, part) }
+  }
+  for part in stack(["\n", names, "\n", payload]) { j.room.push_all(&all, part) }
+  // The host has to be among them, and all headers of the service.
+  let is_complete = Texts.starts_with(text = names, front = "host") or Texts.find(text = names, part = ";host") != none
+  for one in t.headers {
+    let small = j.room.copy(one.name)
+    for i in 0..length(small) { small[i] = Texts.lowercase(c = small[i]) }
+    let is_own = Texts.starts_with(text = small, front = "x-amz-")
+    if is_own and Texts.find(text = j.room.joined([";", names, ";"]), part = j.room.joined([";", small, ";"])) == none {
+      v.code = "AccessDenied"
+    }
+  }
+  let key = stack([u8; 32])
+  chain(&t, secret, scope, &key)
+  let head = j.room.joined(["AWS4-HMAC-SHA256\n", time, "\n", scope, "\n"])
+  let made = hex_mac(&t, key, j.room.joined([head, Stands.digest(&t, all.used())]))
+  if not is_complete or v.code != "" or made != given {
+    if v.code == "" { v.code = "SignatureDoesNotMatch" }
+    return false
+  }
+  if is_link { Stands.tally(&t, "by link") }
+  if is_in_pieces {
+    Stands.tally(&t, "in pieces")
+    return put_together(&t, key, time, scope, given, &v)
+  }
+  return true
+}
+
+// "Signature calculations for the Authorization header: transferring payload in multiple chunks", with a trailer.
+positional fn put_together(t: &Stands.Talk, key: [u8; 32], time: [u8], scope: [u8], first: [u8], v: &Verdict) -> bool {
+  let j = &Stands.job_of(&t)[0]
+  let all = stack(Lists.List(u8))
+  let empty = Stands.digest(&t, "")
+  var before = first
+  var rest: [u8] = t.body
+  v.code = "SignatureDoesNotMatch"
+  while true bound greatest(u32) else { return false } {
+    let end = Texts.find(text = rest, part = "\r\n") else { return false }
+    let line = rest[0..end]
+    rest = rest[end + 2..]
+    let digits = Texts.parse_hexadecimal(text = Texts.nth_part(line, ';', 0)) else { return false }
+    let count = u64(digits) else { return false }
+    let bytes = rest[0..count] else { return false }
+    rest = rest[count..]
+    let text = j.room.joined([
+      "AWS4-HMAC-SHA256-PAYLOAD\n",
+      time,
+      "\n",
+      scope,
+      "\n",
+      before,
+      "\n",
+      empty,
+      "\n",
+      Stands.digest(&t, bytes)
+    ])
+    before = hex_mac(&t, key, text)
+    if part_behind(line, "chunk-signature=") != before { return false }
+    if count == 0 { break }
+    j.room.push_all(&all, bytes)
+    rest = rest[2..] else { return false }
+  }
+  v.body = all.used()
+  let wanted = Texts.parse_u64(text = Stands.header(&t, "x-amz-decoded-content-length")) else greatest(u64)
+  let name = Stands.header(&t, "x-amz-trailer")
+  if wanted != length(v.body) { return false }
+  if name != "" {
+    let line = Texts.trimmed(Texts.nth_part(rest, '\n', 0))
+    let last = Texts.trimmed(Texts.nth_part(rest, '\n', 1))
+    let text = j.room.joined([
+      "AWS4-HMAC-SHA256-TRAILER\n",
+      time,
+      "\n",
+      scope,
+      "\n",
+      before,
+      "\n",
+      Stands.digest(&t, j.room.joined([line, "\n"]))
+    ])
+    if last != j.room.joined(["x-amz-trailer-signature:", hex_mac(&t, key, text)]) { return false }
+    if line != j.room.joined([name, ":", ThingStand.sum_of(&t, v.body, true)]) { return false }
+  }
+  v.code = ""
+  return true
+}
+
+// ---- Keys
+
+positional fn mint(t: &Stands.Talk, who: [u8], life: u64) -> Stands.Key {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let room = &Stands.room_of(&s)[0]
+  let number = j.room.decimal(sat(1000 + Stands.next(&t)))
+  let made = Stands.Key(
+    id = room.joined(["ASIAMADEUPKEY", number]),
+    secret = room.joined(["made/up+secret+", number]),
+    session = room.joined(["made/up+session+token+", number, "=="]),
+    expires = sat(Stands.now(&t) + life),
+    who = room.copy(who),
+  )
+  room.push(&s.keys, made)
+  Stands.tally(&t, "keys")
+  return made
+}
+
+positional fn date_of(t: &Stands.Talk, seconds: u64) -> [u8] {
+  let to = stack([u8; Dates.longest])
+  return Stands.job_of(&t)[0].room.copy(Dates.rfc3339(seconds = min(seconds, Dates.seconds_end - 1), to = &to))
+}
+
+// Keys as the metadata services and a program of a profile give them.
+positional fn put_keys(t: &Stands.Talk, key: Stands.Key, session: [u8], more: [u8]) {
+  let _ = Stands.answer(&t, 200, "application/json", "")
+  Stands.put(
+    &t,
+    [
+      "{",
+      more,
+      "\"AccessKeyId\":\"",
+      key.id,
+      "\",\"SecretAccessKey\":\"",
+      key.secret,
+      "\",\"",
+      session,
+      "\":\"",
+      key.session,
+      "\",\"Expiration\":\"",
+      date_of(&t, key.expires),
+      "\"}"
+    ],
+  )
+}
+
+/// Answers what goes to the metadata of an instance or of a container. Returns `false` if it is something else.
+export positional fn host(t: &Stands.Talk) -> bool {
+  let place = "/latest/meta-data/iam/security-credentials/"
+  if t.path == "/latest/api/token" {
+    let life = Texts.parse_u64(text = Stands.header(&t, "x-aws-ec2-metadata-token-ttl-seconds")) else 0
+    if t.method != "PUT" or life == 0 or life > 21600 or Stands.header(&t, "X-Forwarded-For") != "" {
+      let _ = Stands.answer(&t, 403, "text/plain", "")
+    } else {
+      let _ = Stands.answer(&t, 200, "text/plain", "made-up-token-of-the-metadata")
+    }
+  } else if Texts.starts_with(text = t.path, front = place) {
+    if Stands.header(&t, "x-aws-ec2-metadata-token") != "made-up-token-of-the-metadata" {
+      let _ = Stands.answer(&t, 401, "text/plain", "")
+    } else if t.path == place {
+      let _ = Stands.answer(&t, 200, "text/plain", "made-up-role")
+    } else if t.path == "/latest/meta-data/iam/security-credentials/made-up-role" {
+      put_keys(
+        &t,
+        mint(&t, "arn:aws:sts::000000000000:assumed-role/made-up-role/instance", 21600),
+        "Token",
+        "\"Code\":\"Success\",",
+      )
+    } else {
+      let _ = Stands.answer(&t, 404, "text/plain", "")
+    }
+  } else if t.path == "/ecs/keys" {
+    if Stands.header(&t, "Authorization") != word {
+      let _ = Stands.answer(
+        &t,
+        401,
+        "application/json",
+        "{\"code\":\"Unauthorized\",\"message\":\"the token is wrong\"}",
+      )
+    } else {
+      put_keys(&t, mint(&t, "arn:aws:sts::000000000000:assumed-role/task/container", 21600), "Token", "")
+    }
+  } else {
+    return false
+  }
+  return true
+}
+
+// ---- The services with an address for each
+
+/// Answers what goes to all services but S3.
+export positional fn cloud(t: &Stands.Talk) {
+  let target = Stands.header(&t, "X-Amz-Target")
+  if Texts.starts_with(text = target, front = "AWSCognitoIdentityService.") {
+    identities(&t, target)
+  } else if Texts.starts_with(text = target, front = "secretsmanager.") {
+    secrets(&t, target)
+  } else if t.path == "/" and t.method == "POST" {
+    tokens(&t)
+  } else if t.path == "/client/register" {
+    let _ = Stands.answer(&t, 200, "application/json", "")
+    Stands.put(
+      &t,
+      [
+        "{\"clientId\":\"made-up-client\",\"clientSecret\":\"made-up-word\",\"clientSecretExpiresAt\":",
+        Stands.job_of(&t)[0].room.decimal(sat(Stands.now(&t) + 7776000)),
+        "}"
+      ],
+    )
+  } else if t.path == "/device_authorization" {
+    let _ = Stands.answer(
+      &t,
+      200,
+      "application/json",
+      "{\"deviceCode\":\"made-up-device\",\"userCode\":\"MADE-UPXX\",\"verificationUri\":\"https://example.com\",\"verificationUriComplete\":\"https://example.com/?user_code=MADE-UPXX\",\"expiresIn\":600,\"interval\":1}",
+    )
+  } else if t.path == "/token" {
+    center_token(&t)
+  } else if t.path == "/federation/credentials" {
+    center_keys(&t)
+  } else if t.path == "/v1/token" {
+    console(&t)
+  }
+}
+
+positional fn refuse_json(t: &Stands.Talk, status: u32, code: [u8], message: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  Stands.note(&t, message)
+  let _ = Stands.answer(
+    &t,
+    status,
+    "application/x-amz-json-1.1",
+    j.room.joined(["{\"__type\":\"", code, "\",\"message\":\"", message, "\"}"]),
+  )
+}
+
+positional fn refuse_query(t: &Stands.Talk, status: u32, code: [u8], message: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  Stands.note(&t, j.room.joined([code, ": ", message]))
+  let _ = Stands.answer(
+    &t,
+    status,
+    "text/xml",
+    j.room.joined([
+      "<ErrorResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><Error><Type>Sender</Type><Code>", code,
+      "</Code><Message>", message, "</Message></Error><RequestId>made up</RequestId></ErrorResponse>"
+    ]),
+  )
+}
+
+positional fn tokens(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let act = Stands.field(&t, "Action")
+  let wanted = Stands.field(&t, "RoleArn")
+  let name = Stands.field(&t, "RoleSessionName")
+  let life = Texts.parse_u64(text = Stands.field(&t, "DurationSeconds")) else 3600
+  let v = stack(Verdict(who = "", code = "", body = ""))
+  if Stands.field(&t, "Version") != "2011-06-15" {
+    refuse_query(&t, 400, "NoSuchVersion", "The requested version is not valid.")
+    return
+  }
+  if act == "AssumeRoleWithWebIdentity" {
+    let d = stack(JsonTexts.Document)
+    if Stands.header(&t, "Authorization") != "" or not Stands.is_ticket(&t, Stands.field(&t, "WebIdentityToken"), &d) {
+      refuse_query(&t, 400, "InvalidIdentityToken", "The token cannot be validated.")
+      return
+    }
+    if wanted != role or name == "" {
+      refuse_query(&t, 403, "AccessDenied", "Not authorized to perform sts:AssumeRoleWithWebIdentity")
+      return
+    }
+    Stands.tally(&t, "web identity")
+    let key = mint(&t, j.room.joined(["arn:aws:sts::000000000000:assumed-role/web/", name]), life)
+    give_keys(&t, "AssumeRoleWithWebIdentity", key)
+    return
+  }
+  if not judge(&t, "sts", &v) {
+    refuse_query(&t, 403, v.code, "The security token included in the request is not good.")
+    return
+  }
+  if act == "AssumeRole" {
+    let is_careful = wanted == careful_role
+    let has_all = Stands.field(&t, "ExternalId") == "made-up-partner"
+        and Stands.field(&t, "SerialNumber") == "arn:aws:iam::000000000000:mfa/somebody"
+        and Stands.field(&t, "TokenCode") == "123456"
+    if (wanted != role and not is_careful) or name == "" or life < 900 or (is_careful and not has_all) {
+      refuse_query(&t, 403, "AccessDenied", "User is not authorized to perform: sts:AssumeRole")
+      return
+    }
+    let row = &Stands.count_of(&s, "tag")
+    if length(row) > 0 {
+      row[0].text = Stands.keep(
+        &s,
+        j.room.joined([
+          Stands.field(&t, "Tags.member.1.Key"),
+          "=",
+          Stands.field(&t, "Tags.member.1.Value"),
+          " ",
+          Stands.field(&t, "TransitiveTagKeys.member.1")
+        ]),
+      )
+    }
+    let short = Texts.nth_part(wanted, '/', 1)
+    let key = mint(&t, j.room.joined(["arn:aws:sts::000000000000:assumed-role/", short, "/", name]), life)
+    give_keys(&t, "AssumeRole", key)
+  } else if act == "GetCallerIdentity" {
+    let _ = Stands.answer(
+      &t,
+      200,
+      "text/xml",
+      j.room.joined([
+        "<GetCallerIdentityResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><GetCallerIdentityResult><Arn>",
+        v.who, "</Arn><Account>000000000000</Account></GetCallerIdentityResult></GetCallerIdentityResponse>"
+      ]),
+    )
+  } else if act == "GetWebIdentityToken" {
+    let ticket = stack(Stands.Ticket(audience = Stands.field(&t, "Audience.member.1"), subject = v.who, life = 300))
+    let _ = Stands.answer(
+      &t,
+      200,
+      "text/xml",
+      j.room.joined([
+        "<GetWebIdentityTokenResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><GetWebIdentityTokenResult><WebIdentityToken>",
+        Stands.issue(&t, &ticket),
+        "</WebIdentityToken><Expiration>",
+        date_of(&t, sat(Stands.now(&t) + 300)),
+        "</Expiration></GetWebIdentityTokenResult></GetWebIdentityTokenResponse>"
+      ]),
+    )
+  } else {
+    refuse_query(&t, 400, "InvalidAction", "Could not find operation")
+  }
+}
+
+positional fn give_keys(t: &Stands.Talk, act: [u8], key: Stands.Key) {
+  let _ = Stands.answer(&t, 200, "text/xml", "")
+  Stands.put(
+    &t,
+    [
+      "<",
+      act,
+      "Response xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\">\n  <",
+      act,
+      "Result>\n    <Credentials>\n      <AccessKeyId>",
+      key.id,
+      "</AccessKeyId>\n      <SecretAccessKey>",
+      key.secret,
+      "</SecretAccessKey>\n      <SessionToken>\n       ",
+      key.session,
+      "\n      </SessionToken>\n      <Expiration>",
+      date_of(&t, key.expires),
+      "</Expiration>\n    </Credentials>\n  </",
+      act,
+      "Result>\n</",
+      act,
+      "Response>"
+    ],
+  )
+}
+
+// ---- IAM Identity Center and the console
+
+positional fn center_token(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let d = stack(JsonTexts.Document)
+  if not d.read(t.body, &j.room)
+      or d.text_of("clientId") != "made-up-client"
+      or d.text_of("clientSecret") != "made-up-word" {
+    let _ = Stands.refuse_grant(&t, 401, "invalid_client", "the client is not registered")
+    return
+  }
+  let kind = d.text_of("grantType")
+  let polls = &Stands.count_of(&s, "center polls")
+  if kind == "urn:ietf:params:oauth:grant-type:device_code" {
+    if d.text_of("deviceCode") != "made-up-device" or length(polls) == 0 { return }
+    polls[0].count = sat(polls[0].count + 1)
+    if polls[0].count < 2 {
+      let _ = Stands.refuse_grant(&t, 400, "authorization_pending", "nobody has signed in yet")
+      return
+    }
+  } else if kind != "refresh_token" or d.text_of("refreshToken") != "made-up-refresh-of-the-center" {
+    let _ = Stands.refuse_grant(&t, 400, "invalid_grant", "the refresh token is no good")
+    return
+  }
+  Stands.tally(&t, j.room.joined(["center ", kind]))
+  let ticket = stack(Stands.Ticket(audience = "sso", subject = "somebody", life = 28800))
+  let _ = Stands.answer(
+    &t,
+    200,
+    "application/json",
+    j.room.joined([
+      "{\"accessToken\":\"",
+      Stands.issue(&t, &ticket),
+      "\",\"tokenType\":\"Bearer\",\"expiresIn\":28800,\"refreshToken\":\"made-up-refresh-of-the-center\"}"
+    ]),
+  )
+}
+
+positional fn center_keys(t: &Stands.Talk) {
+  let d = stack(JsonTexts.Document)
+  let j = &Stands.job_of(&t)[0]
+  if not Stands.is_ticket(&t, Stands.header(&t, "x-amz-sso_bearer_token"), &d) or d.text_of("aud") != "sso" {
+    let _ = Stands.answer(
+      &t,
+      401,
+      "application/json",
+      "{\"message\":\"Session token not found or invalid\",\"__type\":\"UnauthorizedException\"}",
+    )
+    return
+  }
+  if Stands.asked(&t, "role_name") != "Reader" or Stands.asked(&t, "account_id") != "000000000000" {
+    let _ = Stands.answer(&t, 403, "application/json", "{\"message\":\"No access\",\"__type\":\"ForbiddenException\"}")
+    return
+  }
+  let key = mint(&t, "arn:aws:sts::000000000000:assumed-role/Reader/somebody", 3600)
+  let _ = Stands.answer(
+    &t,
+    200,
+    "application/json",
+    j.room.joined([
+      "{\"roleCredentials\":{\"accessKeyId\":\"",
+      key.id,
+      "\",\"secretAccessKey\":\"",
+      key.secret,
+      "\",\"sessionToken\":\"",
+      key.session,
+      "\",\"expiration\":",
+      j.room.decimal(sat(key.expires * 1000)),
+      "}}"
+    ]),
+  )
+}
+
+// The sign-in of `aws login`, with its proof (RFC 9449, section 4.3).
+positional fn console(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let proof = Stands.header(&t, "DPoP")
+  let front = Texts.nth_part(proof, '.', 0)
+  let middle = Texts.nth_part(proof, '.', 1)
+  let head = stack(JsonTexts.Document)
+  let claims = stack(JsonTexts.Document)
+  let d = stack(JsonTexts.Document)
+  let is_read = head.read(Stands.from_base64(&t, front, .url), &j.room)
+      and claims.read(Stands.from_base64(&t, middle, .url), &j.room)
+      and d.read(t.body, &j.room)
+  let own = head.member(0, "jwk")
+  let is_good = is_read
+      and head.text_of("typ") == "dpop+jwt"
+      and head.text_of("alg") == "ES256"
+      and claims.text_of("htm") == "POST"
+      and claims.text_of("htu") == j.room.joined([Stands.origin_of(&s, .cloud), "/v1/token"])
+      and claims.text_of("jti") != ""
+      and Judges.is_curve(
+        Stands.from_base64(&t, head.text_at(head.member(own, "x")), .url),
+        Stands.from_base64(&t, head.text_at(head.member(own, "y")), .url),
+        j.room.joined([front, ".", middle]),
+        Stands.from_base64(&t, Texts.nth_part(proof, '.', 2), .url),
+      )
+  if not is_good
+      or d.text_of("refreshToken") != "made-up-refresh-of-the-console"
+      or d.text_of("grantType") != "refresh_token" {
+    let _ = Stands.refuse_grant(&t, 400, "invalid_request", "the proof or the refresh token is no good")
+    return
+  }
+  Stands.tally(&t, "console")
+  let key = mint(&t, "arn:aws:sts::000000000000:assumed-role/console/somebody", 900)
+  let _ = Stands.answer(
+    &t,
+    200,
+    "application/json",
+    j.room.joined([
+      "{\"accessToken\":{\"accessKeyId\":\"", key.id, "\",\"secretAccessKey\":\"", key.secret, "\",\"sessionToken\":\"",
+      key.session,
+      "\"},\"tokenType\":\"aws_sigv4\",\"expiresIn\":900,\"refreshToken\":\"made-up-refresh-of-the-console\"}"
+    ]),
+  )
+}
+
+// ---- Identity pools and secrets
+
+positional fn identities(t: &Stands.Talk, target: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let d = stack(JsonTexts.Document)
+  if not d.read(t.body, &j.room) { return }
+  let logins = d.member(0, "Logins")
+  if logins != JsonTexts.nowhere {
+    let own = stack(JsonTexts.Document)
+    let first = d.first_of(logins)
+    if not Stands.is_ticket(&t, d.text_at(first), &own) or own.text_of("kind") != "id" {
+      refuse_json(&t, 400, "NotAuthorizedException", "Invalid login token.")
+      return
+    }
+  }
+  let identity = "eu-west-1:55555555-5555-4555-8555-555555555555"
+  if Texts.ends_with(text = target, end = ".GetId") {
+    if d.text_of("IdentityPoolId") != pool {
+      refuse_json(&t, 400, "ResourceNotFoundException", "IdentityPool not found.")
+      return
+    }
+    let _ = Stands.answer(&t, 200, "application/x-amz-json-1.1", j.room.joined(["{\"IdentityId\":\"", identity, "\"}"]))
+    return
+  }
+  if d.text_of("IdentityId") != identity {
+    refuse_json(&t, 400, "ResourceNotFoundException", "Identity not found.")
+    return
+  }
+  let who = if logins == JsonTexts.nowhere then "guest" else "visitor"
+  let key = mint(&t, j.room.joined(["arn:aws:sts::000000000000:assumed-role/", who, "/pool"]), 3600)
+  let _ = Stands.answer(
+    &t,
+    200,
+    "application/x-amz-json-1.1",
+    j.room.joined([
+      "{\"IdentityId\":\"",
+      identity,
+      "\",\"Credentials\":{\"AccessKeyId\":\"",
+      key.id,
+      "\",\"SecretKey\":\"",
+      key.secret,
+      "\",\"SessionToken\":\"",
+      key.session,
+      "\",\"Expiration\":",
+      j.room.decimal(key.expires),
+      ".0}}"
+    ]),
+  )
+}
+
+positional fn secrets(t: &Stands.Talk, target: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let v = stack(Verdict(who = "", code = "", body = ""))
+  let d = stack(JsonTexts.Document)
+  if not judge(&t, "secretsmanager", &v) or not d.read(t.body, &j.room) {
+    refuse_json(&t, 400, if v.code == "" then "InvalidRequestException" else v.code, "The request is not signed well.")
+    return
+  }
+  let name = d.text_of("SecretId")
+  let own = &ThingStand.find(&t, "secrets", name)
+  if Texts.ends_with(text = target, end = ".PutSecretValue") {
+    if d.text_of("ClientRequestToken") == "" or name == "nobody" {
+      refuse_json(&t, 400, "ResourceNotFoundException", "Secrets Manager can't find the specified secret.")
+      return
+    }
+    let value = Stands.keep(&s, d.text_of("SecretString"))
+    ThingStand.put(&t, "secrets", name, stack([value]), "", [], "")
+    let _ = Stands.answer(&t, 200, "application/x-amz-json-1.1", "{\"Name\":\"made up\"}")
+    return
+  }
+  if length(own) == 0 or length(own[0].pieces) == 0 {
+    refuse_json(&t, 400, "ResourceNotFoundException", "Secrets Manager can't find the specified secret.")
+    return
+  }
+  let body = stack(Lists.List(u8))
+  j.room.push(&body, '{')
+  JsonTexts.put_member(&j.room, &body, "Name", name)
+  JsonTexts.put_member(&j.room, &body, "SecretString", own[0].pieces[0] else "")
+  j.room.push(&body, '}')
+  let _ = Stands.answer(&t, 200, "application/x-amz-json-1.1", body.used())
+}
+
+// ---- S3
+
+/// Answers what goes to S3, with the bucket in the path.
+export positional fn buckets(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let v = stack(Verdict(who = "", code = "", body = ""))
+  Stands.put_header(
+    &t,
+    "Date",
+    j.room.copy(Dates.http(seconds = min(Stands.now(&t), Dates.seconds_end - 1), to = &stack([u8; Dates.longest]))),
+  )
+  if not judge(&t, "s3", &v) {
+    let _ = Stands.refuse_xml(
+      &t,
+      if v.code == "ExpiredToken" then 400 else 403,
+      v.code,
+      "The request signature we calculated does not match, or its key is no good.",
+    )
+    return
+  }
+  Stands.tally(&t, j.room.joined(["by ", Texts.nth_part(v.who, '/', 1)]))
+  let box = Texts.nth_part(t.path, '/', 1)
+  let name = decoded(&t, t.path[length(box) + 2..] else "")
+  let has_box = ThingStand.has_box(&t, box)
+  if name == "" and t.method == "PUT" {
+    if has_box {
+      let _ = Stands.refuse_xml(
+        &t,
+        409,
+        "BucketAlreadyOwnedByYou",
+        "Your previous request to create the named bucket succeeded.",
+      )
+      return
+    }
+    let d = stack(Xml.Document)
+    if not d.read(v.body, &j.room) or d.text_of(0, "LocationConstraint") != region {
+      let _ = Stands.refuse_xml(&t, 400, "IllegalLocationConstraintException", "The location constraint is wrong.")
+      return
+    }
+    ThingStand.put(&t, box, "", [], "", [], "")
+    let _ = Stands.answer(&t, 200, "", "")
+    return
+  }
+  if not has_box {
+    let _ = Stands.refuse_xml(&t, 404, "NoSuchBucket", "The specified bucket does not exist")
+    return
+  }
+  if name == "" {
+    if Stands.asked(&t, "list-type") == "2" { list(&t, box) }
+    return
+  }
+  let upload = Stands.asked(&t, "uploadId")
+  let sum = ThingStand.sum_of(&t, v.body, true)
+  let said = Stands.header(&t, "x-amz-checksum-crc64nvme")
+  if said != "" and said != sum {
+    let _ = Stands.refuse_xml(
+      &t,
+      400,
+      "BadDigest",
+      "The CRC64NVME you specified did not match the calculated checksum.",
+    )
+    return
+  }
+  let own = &ThingStand.find(&t, box, name)
+  let metadata = ThingStand.headers_of(&t, "x-amz-meta-")
+  let kind = Stands.header(&t, "Content-Type")
+  if t.method == "POST" and upload == "" and Urls.value_of(pairs = t.query, name = "uploads") != none {
+    let number = j.room.joined(["made-up-upload-", j.room.decimal(Stands.next(&t))])
+    // What the object gets at the end lies under a name of its own until then.
+    ThingStand.put(&t, "uploads", number, [], kind, metadata, "")
+    let _ = Stands.answer(
+      &t,
+      200,
+      "application/xml",
+      j.room.joined([
+        "<InitiateMultipartUploadResult><Bucket>", box, "</Bucket><UploadId>", number,
+        "</UploadId></InitiateMultipartUploadResult>"
+      ]),
+    )
+    return
+  }
+  if t.method == "POST" and upload != "" {
+    finish(&t, box, name, upload, v.body)
+    return
+  }
+  if t.method == "PUT" and upload != "" {
+    let number = u32(Texts.parse_u64(text = Stands.asked(&t, "partNumber")) else 0) else 0
+    let begun = &ThingStand.find(&t, "uploads", upload)
+    if number == 0 or number > 10000 or length(begun) == 0 {
+      let _ = Stands.refuse_xml(&t, 404, "NoSuchUpload", "The specified upload does not exist.")
+      return
+    }
+    Stands.put_header(&t, "ETag", ThingStand.stage(&t, box, name, upload, "", number, v.body))
+    let _ = Stands.answer(&t, 200, "", "")
+    return
+  }
+  if t.method == "DELETE" {
+    if upload == "" and length(own) > 0 { own[0].is_there = false }
+    let _ = Stands.answer(&t, 204, "", "")
+    return
+  }
+  if t.method == "PUT" {
+    if not ThingStand.is_met(&t, own) {
+      let _ = Stands.refuse_xml(
+        &t,
+        412,
+        "PreconditionFailed",
+        "At least one of the pre-conditions you specified did not hold",
+      )
+      return
+    }
+    if Stands.header(&t, "x-amz-copy-source") != "" {
+      if length(own) == 0 or Stands.header(&t, "x-amz-copy-source-if-match") != own[0].etag { return }
+      ThingStand.put(&t, box, name, own[0].pieces, kind, metadata, own[0].sum)
+      let made = &ThingStand.find(&t, box, name)
+      let _ = Stands.answer(
+        &t,
+        200,
+        "application/xml",
+        j.room.joined([
+          "<CopyObjectResult><ETag>", if length(made) > 0 then made[0].etag else "", "</ETag></CopyObjectResult>"
+        ]),
+      )
+      return
+    }
+    let body = Stands.keep(&s, v.body)
+    ThingStand.put(&t, box, name, stack([body]), kind, metadata, sum)
+    let _ = Stands.answer(&t, 200, "", "")
+    return
+  }
+  if length(own) == 0 {
+    let _ = Stands.refuse_xml(&t, 404, "NoSuchKey", "The specified key does not exist.")
+    return
+  }
+  if not ThingStand.is_met(&t, own) {
+    let is_same = Stands.header(&t, "If-None-Match") != ""
+    let _ = Stands.refuse_xml(&t, if is_same then 304 else 412, "PreconditionFailed", "The condition does not hold.")
+    if is_same { t.out.clear() }
+    return
+  }
+  if Stands.header(&t, "x-amz-checksum-mode") == "ENABLED" {
+    Stands.put_header(&t, "x-amz-checksum-crc64nvme", own[0].sum)
+  }
+  ThingStand.give(&t, &own[0], Stands.header(&t, "Range"))
+}
+
+positional fn finish(t: &Stands.Talk, box: [u8], name: [u8], upload: [u8], body: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let d = stack(Xml.Document)
+  let begun = &ThingStand.find(&t, "uploads", upload)
+  if length(begun) == 0 or not d.read(body, &j.room) or d.name_of(0) != "CompleteMultipartUpload" {
+    let _ = Stands.refuse_xml(&t, 404, "NoSuchUpload", "The specified upload does not exist.")
+    return
+  }
+  let own = &ThingStand.find(&t, box, name)
+  if not ThingStand.is_met(&t, own) {
+    let _ = Stands.refuse_xml(
+      &t,
+      412,
+      "PreconditionFailed",
+      "At least one of the pre-conditions you specified did not hold",
+    )
+    return
+  }
+  let pieces = stack(Lists.List([u8]))
+  var whole = Crcs.begin(.crc64nvme)
+  let all = d.nodes.used()
+  var last: u64 = 0
+  var size: u64 = 0
+  for i in 0..d.nodes.count {
+    let one = all[i] else { break }
+    if one.name != "Part" { continue }
+    let number = Texts.parse_u64(text = d.text_of(i, "PartNumber")) else 0
+    let found = &ThingStand.staged(&t, box, name, upload, "", u32(number) else 0)
+    if number <= last or length(found) == 0 or found[0].etag != d.text_of(i, "ETag") {
+      let _ = Stands.refuse_xml(
+        &t,
+        400,
+        if number <= last then "InvalidPartOrder" else "InvalidPart",
+        "One of the parts is not there.",
+      )
+      return
+    }
+    last = number
+    size = sat(size + length(found[0].bytes))
+    whole = Crcs.update(state = whole, data = found[0].bytes, kind = .crc64nvme)
+    j.room.push(&pieces, found[0].bytes)
+  }
+  if Stands.header(&t, "x-amz-mp-object-size") != j.room.decimal(size) {
+    let _ = Stands.refuse_xml(&t, 400, "InvalidRequest", "The size of the object is another one.")
+    return
+  }
+  ThingStand.put(
+    &t,
+    box,
+    name,
+    pieces.used(),
+    begun[0].kind,
+    begun[0].metadata,
+    ThingStand.shown_sum(&t, Crcs.end(whole, .crc64nvme), true),
+  )
+  let made = &ThingStand.find(&t, box, name)
+  let _ = Stands.answer(
+    &t,
+    200,
+    "application/xml",
+    j.room.joined([
+      "  \n<CompleteMultipartUploadResult><ETag>", if length(made) > 0 then made[0].etag else "",
+      "</ETag></CompleteMultipartUploadResult>"
+    ]),
+  )
+}
+
+positional fn list(t: &Stands.Talk, box: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let all = stack(Lists.List(ThingStand.Line))
+  let most = Texts.parse_u64(text = Stands.asked(&t, "max-keys")) else 1000
+  let after = Stands.from_base64(&t, Stands.asked(&t, "continuation-token"), .plain)
+  let has_more = ThingStand.lines_of(
+    &t,
+    box,
+    Stands.asked(&t, "prefix"),
+    Stands.asked(&t, "delimiter"),
+    after,
+    most,
+    &all,
+  )
+  let _ = Stands.answer(&t, 200, "application/xml", "")
+  let to = &t.out
+  Stands.put(
+    &t,
+    [
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><EncodingType>url</EncodingType>"
+    ],
+  )
+  var last = ""
+  for one in all.used() {
+    last = one.name
+    let name = encoded(&t, one.name, true)
+    if length(one.thing) == 0 {
+      Stands.put(&t, ["<CommonPrefixes><Prefix>", name, "</Prefix></CommonPrefixes>"])
+      continue
+    }
+    let thing = one.thing[0]
+    Stands.put(
+      &t,
+      ["<Contents><Key>", name, "</Key><LastModified>", date_of(&t, thing.modified), "</LastModified><ETag>"],
+    )
+    Xml.put_text(&j.room, &to, thing.etag)
+    Stands.put(&t, ["</ETag><Size>", j.room.decimal(thing.size), "</Size></Contents>"])
+  }
+  if has_more { Stands.put(&t, ["<NextContinuationToken>", Stands.base64(&t, last), "</NextContinuationToken>"]) }
+  Stands.put(&t, ["</ListBucketResult>"])
+}

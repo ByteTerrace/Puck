@@ -19,6 +19,7 @@ import InFrame
 import Instructions
 import Joins
 import Jumps
+import LateSums
 import Lists
 import Lives
 import Machine
@@ -33,6 +34,7 @@ import Shortcuts
 import Spans
 import Splits
 import Tails
+import TwoCarries
 import Unwinding
 import Unwound
 import Writer
@@ -1186,7 +1188,11 @@ positional fn write(k: &Walk, i: u32) -> u32 {
     k.leave()
   } else {
     Choices.run_operation(&w)
-    if o.code == .turn { n.jump_if_so(if o.uses > 1 then .below else .unequal, to) }
+    if o.code == .turn and o.traits & .paired != .none {
+      n.jump_at_some(to)
+    } else if o.code == .turn {
+      n.jump_if_so(if o.uses > 1 then .below else .unequal, to)
+    }
   }
   return i
 }
@@ -1238,7 +1244,9 @@ positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
     r.open(&f)
     done = Shortcuts.run(&r) and Joins.run(&r)
     if done {
+      LateSums.run(&r)
       CarryChains.run(&r)
+      if not f.upper { TwoCarries.run(&r) }
       Flags.run(&r)
       Flags.turns(&r)
       Splits.run(&r)

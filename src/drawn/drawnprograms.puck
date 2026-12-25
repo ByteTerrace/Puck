@@ -1,8 +1,8 @@
 /// `drawn`: programs that chance makes, each with the answer that it has to give, to try a compiler with. See the
 /// [README](README.md).
 ///
-///     drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
-raw module DrawnPrograms takes Arenas, Boots, Bytes, Faults, Gates, Judging, Memory, Os, Pages, Shell
+///     drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
+raw module DrawnPrograms takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Judging, Memory, Os, Pages, Shell
 import Arenas
 import ChoicePrograms
 import Decisions
@@ -26,11 +26,12 @@ import Xxh128
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
 const usage: [u8] = """
-drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
+drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
 
 Draws <n> programs of <kind> from the seed <s> and writes them under <dir>/<kind>-<s> (out/drawn). The same seed
-gives the same bytes on each system. With --puckc that compiler checks them, and what it gets wrong is told. --only
-draws the program <k> alone, and --shrink then makes it as small as it can while the compiler fails in the same way.
+gives the same bytes on each system. With --puckc that compiler checks them, and what it gets wrong is told. With --web
+it runs them as WebAssembly too. --only draws the program <k> alone, and --shrink then makes it as small as it can while
+the compiler fails in the same way.
 
 structs   Whole structs of many shapes: copied, changed, swapped, chosen, lent, in rows, optional and in enums.
 blocks    Large structs through functions of this and another module that leave the type open.
@@ -76,6 +77,7 @@ struct Wish {
   count: u32
   only: u32        // The program to draw alone, or [nowhere].
   puckc: [u8]
+  words: [u8]          // What its `check` gets in front of the path, each with a NUL behind it.
   out: [u8]
   shrinks: bool
   tries: u32
@@ -111,6 +113,7 @@ positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
   wish.count = 100
   wish.only = nowhere
   wish.puckc = ""
+  wish.words = ""
   wish.tries = 3000
   var out: [u8] = "out/drawn"
   var at: u64 = 1
@@ -119,6 +122,10 @@ positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
     at += 1
     if word == "--shrink" {
       wish.shrinks = true
+      continue
+    }
+    if word == "--web" {
+      wish.words = "--web\0"
       continue
     }
     let next = (all[at] else Shell.Path()).text
@@ -301,14 +308,14 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
   let alone = m.room.joined([wish.out, "/alone.txt"])
   let all = stack(Judging.Verdict)
   let one = stack(Judging.Verdict)
-  let _ = Judging.check(&m, wish.puckc, "--each\0", wish.out, said, &all)
+  let _ = Judging.check(&m, wish.puckc, m.room.joined([wish.words, "--each\0"]), wish.out, said, &all)
   let text = m.read(said) else ""
   var wrong: u32 = 0
   if Judging.is_whole(&all) and text != "" {
     let files = stack(Lists.List(Shell.Path))
     Judging.told(&m, text, &files)
     for file in files.used() {
-      if Judging.check(&m, wish.puckc, "", m.whole(file.text), alone, &one) {
+      if Judging.check(&m, wish.puckc, wish.words, m.whole(file.text), alone, &one) {
         // The compiler stopped on it, which can be for want of memory where many run at a time.
         Shell.say(Paths.name_of(file.text))
         Shell.say(": right alone, but not among the others: ")
@@ -327,7 +334,7 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
     Shell.say("the compiler did not get through all programs, so each is checked by itself\n")
     for k in first..end {
       let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
-      if Judging.check(&m, wish.puckc, "", path, alone, &one) { continue }
+      if Judging.check(&m, wish.puckc, wish.words, path, alone, &one) { continue }
       tell(path, &one)
       wrong = sat(wrong + 1)
     }
@@ -348,7 +355,7 @@ positional fn shrunk(m: &Shell.Shell, wish: &Wish, desk: &Desk) -> u32 {
   let small = m.room.joined([name_of(&m, &wish, wish.only), "-small.puck"])
   let before = stack(Judging.Verdict)
   let after = stack(Judging.Verdict)
-  if Judging.check(&m, wish.puckc, "", whole, said, &before) {
+  if Judging.check(&m, wish.puckc, wish.words, whole, said, &before) {
     Shell.say("the compiler gets it right, so there is nothing to make smaller\n")
     return 1
   }
@@ -363,7 +370,7 @@ positional fn shrunk(m: &Shell.Shell, wish: &Wish, desk: &Desk) -> u32 {
     let size = length(text)
     let is_found = best.is_smaller(&desk.drawn, size)
         and m.replace(small, text)
-        and not Judging.check(&m, wish.puckc, "", small, said, &after)
+        and not Judging.check(&m, wish.puckc, wish.words, small, said, &after)
         and Judging.is_same(&after, &before)
     if is_found then size else 0
   })
@@ -371,7 +378,7 @@ positional fn shrunk(m: &Shell.Shell, wish: &Wish, desk: &Desk) -> u32 {
   desk.drawn.begin_again(desk.room, best.given.used())
   let text = draw(&desk, wish.kind.kind)
   if not m.replace(small, text) { return unwritten(&m, small) }
-  let _ = Judging.check(&m, wish.puckc, "", small, said, &after)
+  let _ = Judging.check(&m, wish.puckc, wish.words, small, said, &after)
   tell(small, &after)
   Shell.say_number(from)
   Shell.say(" bytes became ")

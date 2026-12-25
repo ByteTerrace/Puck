@@ -1,0 +1,47 @@
+/// What a program makes for one sign-in, so that nobody else can use the answer: the secret of PKCE (RFC 7636, 2015),
+/// and the `state` and the `nonce` that have to come back as they went.
+module Pkce
+import Base64
+import Jobs
+import Surroundings
+import Sha256
+
+const letters: u64 = 43      // 32 bytes in Base64.
+
+/// Returns 256 random bits as 43 letters, or an empty text once the job says why not. It is a `code_verifier` as
+/// section 4.1 recommends it, and as good a `state` or `nonce`.
+export positional fn new_secret(j: &Jobs.Job) -> [u8] {
+  let bytes = stack([u8; 32])
+  if not Surroundings.random(bytes) {
+    let _ = j.fail(.unsupported, ["the system gives no random numbers"])
+    return ""
+  }
+  let text = Base64.encode(bytes = bytes, to = &j.room.zeros(letters), form = .url) else ""
+  if text == "" { let _ = j.short() }
+  return text
+}
+
+/// Returns a new UUID, version 4 (RFC 9562).
+export positional fn new_uuid(j: &Jobs.Job) -> [u8] {
+  let bytes = stack([u8; 16])
+  let _ = Surroundings.random(bytes)
+  bytes[6] = (bytes[6] & 0x0F) | 0x40
+  bytes[8] = (bytes[8] & 0x3F) | 0x80
+  let all = j.room.hex(bytes)
+  if length(all) != 32 { return "" }
+  return j.room.joined([all[0..8], "-", all[8..12], "-", all[12..16], "-", all[16..20], "-", all[20..32]])
+}
+
+/// Writes the `code_challenge` of [verifier] to [to], by the way that has the name `S256`.
+export positional fn challenge(verifier: [u8], to: &[u8; letters]) {
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = verifier, out = digest)
+  let _ = Base64.encode(bytes = digest, to = &to, form = .url)
+}
+
+// The example of appendix B.
+example {
+  let to = stack([u8; letters])
+  challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", &to)
+  to[..] == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}

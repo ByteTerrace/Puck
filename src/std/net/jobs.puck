@@ -1,0 +1,423 @@
+/// Where the work of this folder takes place. A [Base] is what all of it shares in a program: the settings, the clock
+/// and the kept grants. A [Job] is what one thread needs for what it does: memory, a connection and, when something
+/// went wrong, the reason.
+///
+///     let base = &Jobs.open_base()[0] else { return 1 }
+///     let j = &Jobs.open(&base)[0] else { return 1 }
+///     if not Storage.put(&j, &box, "a.txt", "hello") { Shell.warn(j.reason()) }
+///     j.close()
+///     base.close_base()
+///
+/// All that a call returns lies in the memory of the job, and holds until [begin] or [close]. Both wipe that memory,
+/// since tokens go through it. A job belongs to one thread. A base can serve many, and outlives them.
+///
+/// A reason is made of words that the program itself has, of names, and of what a service said about itself. Before
+/// that last part is kept, whatever in it looks like a token or a key is taken out ([add_foreign]).
+///
+/// The module is raw because threads share a base by its address.
+raw module Jobs
+import Arenas
+import Admissions
+import Heaps
+import Lists
+import Surroundings
+import Pages
+import Secrets
+import Supplies
+import Texts
+import Wires
+
+/// Why something did not work, as far as a caller can do something about it.
+export enum Why {
+  nothing
+  unavailable        /// This credential has nothing to go by here, so the next one of a chain may have its turn.
+  signed_out         /// Somebody has to sign in, or to sign in again.
+  refused            /// The service knows who asks and says no (401 or 403 behind a good sign-in).
+  absent             /// There is no such thing (404).
+  unmet              /// A condition of the request does not hold (409 or 412).
+  unchanged          /// It is still what it was (304).
+  busy               /// The service had no time for it, also after some tries (429 or 503).
+  failed             /// The service failed, or answered something that makes no sense.
+  unreachable        /// There is no connection to it.
+  late               /// It took longer than the job may take.
+  wrong              /// The program asked for something that cannot be.
+  unsupported        /// This system cannot do that, or a page may not.
+  no_memory
+}
+
+/// A setting that stands in the place of a variable of the system.
+export struct Setting { name: [u8] = "" value: [u8] = "" }
+
+/// What the jobs of a program share.
+export struct Base {
+  system: Pages.System
+  arena: Arenas.Arena
+  room: Supplies.Supply              /// Settings and names, which live as long as the base.
+  heap: Heaps.Heap                   // The secrets of [shelf].
+  shelf: Admissions.Shelf                /// The kept grants, under [lock].
+  settings: Lists.List(Setting)
+  is_alone: bool                     /// Whether only [settings] count, and no variable of the system.
+  ahead: i64                         /// How many seconds the clock of the services is ahead of that of the machine.
+  agent: [u8]                        /// What requests say of who sends them.
+  spare: Lists.List(u64)             // The addresses of jobs that were closed.
+  word: u32                          // The lock: 0 free, 1 taken, 2 taken and others wait.
+  file: [u8]                         /// Where grants are kept that last longer than the program, or nothing.
+  is_open_file: bool                 /// Whether that file may be unsealed, where the system seals nothing.
+  turns: u32                         // Counts what happens to grants, for those who wait for one.
+}
+
+const reason_bytes: u32 = 4096
+
+/// What one thread needs for one piece of work after the other.
+export struct Job {
+  base: ptr
+  system: Pages.System
+  arena: Arenas.Arena
+  room: Supplies.Supply              /// The memory of what is under way.
+  lasting: Arenas.Arena              // The room of [wire], which [begin] leaves alone.
+  wire: Wires.Wire                   /// Its connection, which stays for the next request.
+  until: u64                         /// The nanosecond of [Surroundings.now] at which the work has to be done, or 0.
+  why: Why                           /// Why the last call did not work.
+  status: u32                        /// The status that the service answered then, or 0.
+  code: [u8; 64]                     // What the service calls it.
+  code_count: u32 in 0..=64
+  text: [u8; reason_bytes]
+  claims: [u8; 2048]                 // What a service wants the user to show before it goes on.
+  claims_count: u32 in 0..=2048
+  text_count: u64
+}
+
+// ---- The base
+
+/// Returns a new base, as a view of one, or an empty one if the system gives no memory or no random numbers, or if
+/// there is no table of it ([Surroundings.take]). It lies in memory of its own until [close_base].
+export fn open_base() -> &[Base] {
+  let system = stack(Pages.System)
+  if not Surroundings.give_memory(&system) { return [] }
+  let bytes = Pages.whole(bytes = size(Base)) else { return [] }
+  let at = system.reserve(bytes)
+  if at == null or not system.commit(at = at, bytes = bytes) { return [] }
+  let own = &view_from_pointer(&[Base], at, 1)
+  if not start_base(&own[0]) {
+    system.release(at = at, bytes = bytes)
+    return []
+  }
+  return own
+}
+
+positional fn start_base(b: &Base) -> bool {
+  if not Surroundings.give_memory(&b.system) or not b.arena.open(by = &b.system, first = 1 << 20) { return false }
+  b.room.open(&b.arena.source)
+  b.heap.open(&b.system)
+  b.shelf = Admissions.Shelf(rows = Lists.List(memory = []))
+  b.settings = Lists.List(memory = [])
+  b.spare = Lists.List(memory = [])
+  b.agent = "http-client/1.0"
+  return true
+}
+
+/// Wipes what [b] keeps and gives its memory back.
+export positional fn close_base(b: &Base) {
+  for one in b.shelf.rows.used() { wipe(grant = one.grant) }
+  b.heap.close()
+  b.arena.close()
+  let system = stack(Pages.System)
+  if not Surroundings.give_memory(&system) { return }
+  system.release(at = address(b), bytes = Pages.whole(bytes = size(Base)) else 0)
+}
+
+fn wipe(grant: Admissions.Grant) {
+  for one in stack([grant.value, grant.id, grant.session, grant.proof]) { Secrets.wipe(one) }
+}
+
+/// Has the setting [name] be [value], whatever the variable of that name says.
+export positional fn set(b: &Base, name: [u8], value: [u8]) {
+  let own = Setting(name = b.room.copy(name), value = b.room.copy(value))
+  let at = first_position(for one in b.settings.used() where one.name == name) else {
+    b.room.push(&b.settings, own)
+    return
+  }
+  let _ = b.settings.set(index = at, item = own)
+}
+
+/// Takes the lock of [b], for a few steps in memory and never for a request.
+export positional fn lock(b: &Base) {
+  if atomic_compare_exchange(u32, at = address(b.word), expected = 0, value = 1) == 0 { return }
+  while atomic_exchange(u32, address(b.word), 2) != 0 unbounded { Surroundings.wait(address(b.word), 2, 1000000000) }
+}
+
+/// Lets go of the lock.
+export positional fn unlock(b: &Base) {
+  if atomic_exchange(u32, address(b.word), 0) == 2 { Surroundings.wake(address(b.word)) }
+}
+
+/// Lets go of the lock, waits until another thread calls [tell], and takes the lock again.
+export positional fn wait_for_news(b: &Base) {
+  let seen = atomic_add(u32, address(b.turns), 0)
+  unlock(&b)
+  Surroundings.wait(address(b.turns), seen, 1000000000)
+  lock(&b)
+}
+
+/// Tells all who wait for news that there are some.
+export positional fn tell(b: &Base) {
+  atomic_add(u32, address(b.turns), 1)
+  Surroundings.wake(address(b.turns))
+}
+
+// A copy of a secret in the heap. The lock is held.
+positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
+  let bytes = Secrets.reveal(s)
+  if length(bytes) == 0 { return Secrets.Secret() }
+  let own = room([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
+  for i in 0..length(bytes) { own[i] = bytes[i] }
+  return Secrets.lying(own)
+}
+
+positional fn moved_out(b: &Base, s: Secrets.Secret) {
+  if not Secrets.is_there(s) { return }
+  Secrets.wipe(s)
+  b.heap.free(at = ptr(s.at), had = s.count)
+}
+
+/// Returns a copy of [grant] in the heap of [b]. The lock is held.
+export positional fn shelve(b: &Base, grant: Admissions.Grant) -> Admissions.Grant {
+  var own = grant
+  own.value = moved_in(&b, grant.value)
+  own.id = moved_in(&b, grant.id)
+  own.session = moved_in(&b, grant.session)
+  own.proof = moved_in(&b, grant.proof)
+  return own
+}
+
+/// Wipes what [shelve] returned. The lock is held.
+export positional fn unshelve(b: &Base, grant: Admissions.Grant) {
+  for one in stack([grant.value, grant.id, grant.session, grant.proof]) { moved_out(&b, one) }
+}
+
+// ---- A job
+
+/// The job at [at], for a function that a credential or a service has by its address.
+export positional fn at_address(at: ptr) -> &[Job] where length(result) == 1 { return view_from_pointer(&[Job], at, 1) }
+
+/// Returns a job for the work of [b], as a view of one, or an empty one if the system gives no memory. Any thread can
+/// ask for one.
+export positional fn open(b: &Base) -> &[Job] {
+  lock(&b)
+  let at = b.spare.pop() else 0
+  if at != 0 {
+    unlock(&b)
+    let own = &view_from_pointer(&[Job], ptr(at), 1)
+    if not start(&own[0], &b) { return [] }
+    return own
+  }
+  let made = room([Job; 1], &b.arena.source) else {
+    unlock(&b)
+    return []
+  }
+  unlock(&b)
+  if not start(&made[0], &b) { return [] }
+  return made
+}
+
+positional fn start(j: &Job, b: &Base) -> bool {
+  j.base = address(b)
+  j.until = 0
+  if not Surroundings.give_memory(&j.system)
+      or not j.arena.open(by = &j.system, first = 1 << 20)
+      or not j.lasting.open(by = &j.system, first = 1 << 18) {
+    return false
+  }
+  j.room.open(&j.arena.source)
+  let room = room([u8; Wires.wire_bytes], &j.lasting.source) else { return false }
+  j.wire.open(&room)
+  clear(&j)
+  return true
+}
+
+/// Wipes and frees all that the calls since the last [begin] returned, and forgets why something did not work.
+export positional fn begin(j: &Job) {
+  j.wire.headers = Lists.List(memory = [])
+  j.arena.reset(0)
+  j.room.open(&j.arena.source)
+  clear(&j)
+}
+
+/// Ends the connection of [j], wipes its memory and gives it back.
+export positional fn close(j: &Job) {
+  j.wire.close()
+  j.arena.reset_keeping(to = 0, spare = greatest(u32))
+  j.arena.close()
+  j.lasting.close()
+  let b = &base_of(&j)[0]
+  lock(&b)
+  b.room.push(&b.spare, u64(address(j)))
+  unlock(&b)
+}
+
+/// The base of [j].
+export positional fn base_of(j: &Job) -> &[Base] where length(result) == 1 {
+  return view_from_pointer(&[Base], j.base, 1)
+}
+
+/// The seconds since 1970, as the services count them.
+export positional fn now(j: &Job) -> u64 {
+  let ahead = base_of(&j)[0].ahead
+  let now = i64(min(Surroundings.seconds(), 1 << 40))
+  return u64(clamp(now + clamp(ahead, -1000000000, 1000000000), 0, 1 << 41))
+}
+
+/// Has the work of [j] be done in [seconds], or else fail as [Why.late]. With 0 there is no such limit.
+export positional fn limit(j: &Job, seconds: u32) {
+  j.until = if seconds == 0 then 0 else sat(Surroundings.now() + u64(seconds) * 1000000000)
+}
+
+/// Returns the milliseconds that are left of [most], by [limit].
+export positional fn left(j: &Job, most: u32) -> u32 {
+  if j.until == 0 { return most }
+  return u32(min(sat(j.until - Surroundings.now()) / 1000000, most))
+}
+
+/// Returns the setting [name] that [set] made, or an empty text.
+export positional fn setting(j: &Job, name: [u8]) -> [u8] {
+  let b = &base_of(&j)[0]
+  lock(&b)
+  let own = first(for one in b.settings.used() where one.name == name { one.value }) else ""
+  unlock(&b)
+  return own
+}
+
+/// Returns the setting or the variable [name], or an empty text.
+export positional fn variable(j: &Job, name: [u8]) -> [u8] {
+  let b = &base_of(&j)[0]
+  let at = first_position(for one in b.settings.used() where one.name == name) else {
+    if b.is_alone { return "" }
+    let to: &[u8] = j.room.zeros(32768)
+    let count = Surroundings.variable(j.room.joined([name, "\0"]), &to) else { return "" }
+    return to[0..count] else ""
+  }
+  return (b.settings.used()[at] else Setting()).value
+}
+
+/// Returns the bytes of the file [path], or `none` if there is none, or if it has more than [most] bytes.
+export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
+  let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
+  if file == 0 { return none }
+  let size = Surroundings.size_of(file) else 0
+  let to: &[u8] = j.room.zeros(min(size, most))
+  var count: u64 = 0
+  var is_read = size <= most and length(to) == size
+  while is_read and count < size bound greatest(u32) {
+    let got = Surroundings.read_file(file, count, &to[count..]) else 0
+    is_read = got > 0
+    count = min(sat(count + got), length(to))
+  }
+  Surroundings.close_file(file)
+  if not is_read { return none }
+  return to[..]
+}
+
+// ---- Why something did not work
+
+/// Forgets why something did not work.
+export positional fn clear(j: &Job) {
+  j.why = .nothing
+  j.status = 0
+  j.code_count = 0
+  j.text_count = 0
+  j.claims_count = 0
+}
+
+/// Notes [why], and says it by [parts]. Returns `false`, so that a function can return it.
+export positional fn fail(j: &Job, why: Why, parts: [[u8]]) -> bool {
+  j.why = why
+  j.status = 0
+  j.code_count = 0
+  j.text_count = 0
+  for one in parts { add(&j, one) }
+  return false
+}
+
+/// Puts [text] behind the reason. Bytes that are no letters are shown as `?`.
+export positional fn add(j: &Job, text: [u8]) {
+  for c in text {
+    let at = j.text_count
+    j.text[at] = if (c < ' ' and c != '\n') or c == 127 then '?' else c else { return }
+    j.text_count = at + 1 else { return }
+  }
+}
+
+// How long a run of letters may be that a service says, and still be a word, a name or a number, and no key.
+const longest_word: u64 = 39
+
+/// Puts what a service said behind the reason, up to 1000 bytes. Every run of 40 or more letters of Base64 or of an
+/// address is taken out, as a token or a key is one: a UUID has 36, and no word of a message comes near.
+export positional fn add_foreign(j: &Job, text: [u8]) {
+  var rest = text[0..min(length(text), 1000)]
+  while rest != "" bound 1001 {
+    let is_word = is_key_letter(rest[0] else ' ')
+    let end = first_position(for c in rest where is_key_letter(c) != is_word) else length(rest)
+    let part = rest[0..end] else ""
+    add(&j, if is_word and length(part) > longest_word then "[taken out]" else part)
+    rest = rest[max(end, 1)..] else ""
+  }
+}
+
+positional fn is_key_letter(c: u8) -> bool {
+  return Texts.is_letter(c = c)
+      or Texts.is_digit(c = c)
+      or c == '+'
+      or c == '/'
+      or c == '-'
+      or c == '_'
+      or c == '='
+      or c == '.'
+      or c == '~'
+      or c == '%'
+}
+
+/// Notes the [status] of an answer and what the service calls the mistake.
+export positional fn note(j: &Job, status: u32, code: [u8]) {
+  j.status = status
+  j.code_count = 0
+  for c in code[0..min(length(code), 64)] {
+    let at = j.code_count
+    j.code[at] = c else { return }
+    j.code_count = min(at + 1, 64)
+  }
+}
+
+/// Returns why the last call did not work, in words for whoever runs the program.
+export positional fn reason(j: &Job) -> [u8] { return j.text[0..min(j.text_count, reason_bytes)] }
+
+/// Returns what the service calls the mistake, such as `BlobNotFound`, or an empty text.
+export positional fn code(j: &Job) -> [u8] { return j.code[0..j.code_count] }
+
+/// Notes that a service wants the user to show [claims], as JSON, before it goes on.
+export positional fn want_claims(j: &Job, claims: [u8]) {
+  j.claims_count = 0
+  if length(claims) > 2048 { return }
+  for i in 0..length(claims) { j.claims[i] = claims[i] }
+  j.claims_count = u32(length(claims))
+}
+
+/// Returns the claims that a service wants of the user, as JSON, or an empty text. A server that called it for somebody
+/// answers with them in its own challenge, so that the one who asked signs in again with them.
+export positional fn wanted_claims(j: &Job) -> [u8] { return j.claims[0..j.claims_count] }
+
+/// Says that something did not get its memory.
+export positional fn short(j: &Job) -> bool { return fail(&j, .no_memory, ["there is no memory"]) }
+
+/// Notes why the connection of [j] did not work with [host].
+export positional fn fail_wire(j: &Job, host: [u8]) -> bool {
+  let trouble = j.wire.trouble
+  let why = match trouble {
+    late { Why.late }
+    bad_address, not_allowed, bad_header { .wrong }
+    no_tls { .unsupported }
+    no_memory { .no_memory }
+    malformed, long_head { .failed }
+    else { .unreachable }
+  }
+  return fail(&j, why, [host, ": ", Wires.words_of(trouble)])
+}

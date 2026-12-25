@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Signed in</title>
+<p>You are signed in. This window closes by itself.
+<script>
+  // The answer of the sign-in stands behind the `#`. Only pages of this origin hear it, and it is worth nothing without
+  // the secret that the page which asked for it has kept.
+  new BroadcastChannel('sign-in').postMessage(location.href);
+  history.replaceState(null, '', location.pathname);
+  if (window.top === window) setTimeout(() => window.close(), 200);
+</script>

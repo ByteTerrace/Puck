@@ -1,0 +1,51 @@
+/// Texts that lie behind each other, each with its length in the two bytes in front. The place of the next one is a sum
+/// of three: where this one is, the two bytes, and a length that comes late, out of memory. The compiler takes such a
+/// sum apart, or goes on from a part of it that is there.
+module LengthsInARow
+
+// The place behind [count] texts, or `none` if one does not fit.
+fn behind(row: [u8], count: u32 in 0..=40) -> u64? {
+  var at: u64 = 0
+  for _ in 0..count {
+    if at + 2 > length(row) { return none }
+    let long = load(u16, row[at..])
+    if at + 2 + long > length(row) { return none }
+    at = at + 2 + long
+  }
+  return at
+}
+
+// The same where nothing asks for the end, since the lengths are cut to what is there.
+fn summed(row: &[u64; 64], count: u32 in 0..=40) -> u64 {
+  var at: u64 = 1
+  for _ in 0..count { at = wrap(at + row[at & 63] + 3) }
+  return at
+}
+
+fn summed_slowly(row: &[u64; 64], count: u32 in 0..=40) -> u64 {
+  var at: u64 = 1
+  for _ in 0..count {
+    let more = row[at & 63]
+    at = wrap(at + 1)
+    at = wrap(at + more)
+    at = wrap(at + 2)
+  }
+  return at
+}
+
+property(lengths: [u8; 40], count: u32 in 0..=40, cut: u32 in 0..64) {
+  let row = stack([u8; 40 * 257])
+  var end: u64 = 0
+  for k in 0..40 {
+    row[end] = lengths[k] else { return }
+    if k < count { end += 2 + u64(lengths[k]) } else { break }
+  }
+  behind(row = row[0..end], count = count) == end
+  if count > 0 { behind(row = row[0..sat(end - 1)], count = count) == none }
+}
+
+property(seed: [u64; 8], count: u32 in 0..=40) {
+  let row = stack([u64; 64])
+  for k in 0..64 { row[k] = wrap(seed[k % 8] * (k + 1)) }
+  summed(row = &row, count = count) == summed_slowly(row = &row, count = count)
+}

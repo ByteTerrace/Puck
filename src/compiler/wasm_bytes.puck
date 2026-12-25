@@ -1,14 +1,66 @@
-/// The bytes that a module of WebAssembly is made of (WebAssembly 3.0, chapter 5): numbers in groups of seven bits,
-/// types, and sections with their size before them.
+/// The bytes that a module of WebAssembly is made of (WebAssembly 3.0, chapter 5), to write and to read: numbers in
+/// groups of seven bits, types, and sections with their size before them. [WasmRules] has the instructions.
 module WasmBytes
 import Lists
 import Supplies
+
+/// What a module begins with: that it is one, and its version.
+export const first_bytes: [u8] = "\0asm\u{1}\0\0\0"
+
+/// The sections by their numbers, in the order in which they stand. Those with the number 0 have a name and stand
+/// anywhere.
+export enum Section: u8 {
+  named = 0 types = 1 imports = 2 functions = 3 exports = 7 elements = 9 codes = 10 constants = 11
+}
+
+/// What a module takes or shows.
+export enum Sort: u8 { function = 0 table = 1 memory = 2 global = 3 }
+
+/// The types of numbers. A text has a letter for each: `i` an `i32`, `l` an `i64`, `f` an `f32`, `d` an `f64` and `v` a
+/// `v128`. [none] is that of a place where nothing was put yet.
+export enum Type: u8 { none = 0 v128 = 0x7B f64 = 0x7C f32 = 0x7D i64 = 0x7E i32 = 0x7F }
+
+/// What stands before the takes and gives of a function, and the type of what a table has.
+export const function_type: u8 = 0x60
+export const any_function: u8 = 0x70
+
+/// The flags of a table and a memory: that they have a greatest size, and addresses of 64 bits. Threads can share a
+/// memory with 2 more.
+export const has_most: u8 = 1
+export const has_long_addresses: u8 = 4
+
+positional struct Letter { letter: u8 type: Type }
+const by_letter: [Letter] = [('i', .i32), ('l', .i64), ('f', .f32), ('d', .f64), ('v', .v128)]
+
+/// The type that [letter] stands for.
+export positional fn type_of(letter: u8) -> Type {
+  return first(for it in by_letter where it.letter == letter { it.type }) else .i32
+}
+
+/// The letter for the type that a module has as [byte], or 0 for one that the compiler never writes.
+export positional fn letter_of(byte: u8) -> u8 {
+  return first(for it in by_letter where u8(it.type) == byte { it.letter }) else 0
+}
+
+/// The types of [letters] as bytes.
+export positional fn typed(room: &Supplies.Supply, letters: [u8]) -> [u8] {
+  let made: &[u8] = room.zeros(length(letters))
+  for k in 0..length(made) { made[k] = u8(type_of(letters[k] else 'i')) }
+  return made
+}
 
 /// The globals that every module takes, each an address of 64 bits: where the stack in memory ends, where the constants
 /// of the module begin, and the place in the table of functions from which on it has its own.
 export const global_stack: u8 = 0
 export const global_base: u8 = 1
 export const global_first: u8 = 2
+/// Their names, by those numbers.
+export const globals: [[u8]] = ["stack", "base", "first"]
+
+/// The number of the function that every module takes first, which hears why the program stops.
+export const fault_function: u8 = 0
+
+// ---- Writing
 
 /// Puts [n] behind [to].
 export positional fn number(room: &Supplies.Supply, to: &Lists.List(u8), n: u64) {
@@ -30,18 +82,107 @@ export positional fn signed(room: &Supplies.Supply, to: &Lists.List(u8), n: i64)
   room.push(&to, u8(rest & 127))
 }
 
+/// Puts all bytes of [n] behind [to], the lowest first.
+export positional fn fixed(room: &Supplies.Supply, to: &Lists.List(u8), n: T) where T in u32, u64 {
+  let own = stack([u8; 8])
+  let some = &own[0..size(T)]
+  store(T, some, n)
+  room.push_all(&to, some)
+}
+
 /// Puts [text] behind [to], with its length before it.
 export positional fn text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
   number(&room, &to, length(text))
   room.push_all(&to, text)
 }
 
-/// The type that the letter [of] stands for: `i` an `i32`, `l` an `i64` and `f` an `f32`.
-export positional fn type_of(of: u8) -> u8 { return if of == 'l' then 0x7E else if of == 'f' then 0x7D else 0x7F }
-
 /// Puts the section [id] with [content] behind [to].
-export positional fn section(room: &Supplies.Supply, to: &Lists.List(u8), id: u8, content: [u8]) {
-  room.push(&to, id)
-  number(&room, &to, length(content))
-  room.push_all(&to, content)
+export positional fn section(room: &Supplies.Supply, to: &Lists.List(u8), id: Section, content: [u8]) {
+  room.push(&to, u8(id))
+  text(&room, &to, content)
+}
+
+// ---- Reading
+
+/// The bytes of a module, read from the front. Where they end too early, or a number is longer than its type, [cut]
+/// says so and everything behind it is zero.
+export struct Reader { all: [u8] at: u64 = 0 cut: bool = false }
+
+/// The next byte.
+export positional fn byte(b: &Reader) -> u8 {
+  let made = b.all[b.at] else {
+    b.cut = true
+    return 0
+  }
+  b.at = sat(b.at + 1)
+  return made
+}
+
+/// The next number without a sign, of at most [bits] bits.
+export positional fn number_of(b: &Reader, bits: u32 in 1..=64) -> u64 {
+  var made: u64 = 0
+  var at: u32 in 0..=70 = 0
+  while at < bits bound 10 {
+    let one = b.byte()
+    let own = u64(one & 127)
+    let shift = min(at, 63)
+    if at + 7 > bits and own >> (min(bits - at, 7)) != 0 { b.cut = true }
+    made = made | wrap(own << shift)
+    if one < 128 { return made }
+    at = min(at + 7, 70)
+  }
+  b.cut = true
+  return 0
+}
+
+/// The next number with a sign, of [bits] bits.
+export positional fn signed_of(b: &Reader, bits: u32 in 1..=64) -> i64 {
+  var made: u64 = 0
+  var at: u32 in 0..=70 = 0
+  while at < bits bound 10 {
+    let one = b.byte()
+    let shift = min(at, 63)
+    made = made | wrap(u64(one & 127) << shift)
+    at = min(at + 7, 70)
+    if one < 128 {
+      let up = 64 - min(at, 64)
+      if up == 0 or up > 63 { return wrap(made) }
+      let high: i64 = wrap(wrap(made << up))
+      return high >> up
+    }
+  }
+  b.cut = true
+  return 0
+}
+
+/// The next four bytes as a number, the lowest first.
+export positional fn word(b: &Reader) -> u32 {
+  let four = b.take(4)
+  return if length(four) == 4 then load(u32, four) else 0
+}
+
+/// The next [count] bytes.
+export positional fn take(b: &Reader, count: u64) -> [u8] {
+  let made = b.all[b.at..sat(b.at + count)] else {
+    b.cut = true
+    return ""
+  }
+  b.at = sat(b.at + count)
+  return made
+}
+
+/// The next bytes with their count before them.
+export positional fn text_of(b: &Reader) -> [u8] { return b.take(b.number_of(32)) }
+
+/// Whether nothing is left.
+export positional fn is_done(b: &Reader) -> bool { return b.cut or b.at >= length(b.all) }
+
+/// Whether nothing is left and nothing was missing.
+export positional fn is_whole(b: &Reader) -> bool { return not b.cut and b.at == length(b.all) }
+
+example {
+  let b = stack(Reader(all = "\u{7F}\u{41}\u{1}\u{2}\u{3}\u{4}"))
+  b.signed_of(64) == -1 and b.number_of(32) == 0x41 and b.word() == 0x04030201 and b.is_whole()
+  let _ = b.byte()
+  b.cut and not b.is_whole()
 }

@@ -1,0 +1,554 @@
+/// A stand-in for Blob Storage and for a key vault. It lets a request in by a token, by the key of the account or by a
+/// signature in the address, each worked out here a second time from what came over the wire.
+raw module BlobStand
+import Dates
+import EntraStand
+import JsonTexts
+import Judges
+import Lists
+import Stands
+import Texts
+import ThingStand
+import Urls
+import Views
+import Wires
+import Xml
+
+/// The account. As with other stand-ins on one machine it is the first part of the path.
+export const account: [u8] = "madeup"
+
+/// Its key: Base64 of a sentence that says what it is.
+export const account_key: [u8] = "dGhpcyBpcyBub3QgdGhlIGtleSBvZiBhbnkgYWNjb3VudCwgYnV0IG9uZSBmb3IgdHJpYWxz"
+
+/// The principal that may touch the container `mine` only, as with a condition on its role.
+export const limited: [u8] = "limited@example.com"
+
+const scope: [u8] = "https://storage.azure.com"
+const vault_scope: [u8] = "https://vault.azure.net"
+
+struct Asked { box: [u8] name: [u8] act: [u8] }
+
+positional fn decoded(t: &Stands.Talk, text: [u8]) -> [u8] {
+  let j = &Stands.job_of(&t)[0]
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = false, to = &to) else ""
+}
+
+/// Answers what goes to the account.
+export positional fn blobs(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  Stands.put_header(&t, "x-ms-request-id", "00000000-0000-4000-8000-000000000000")
+  if Texts.nth_part(t.path, '/', 1) != account { return }
+  let box = Texts.nth_part(t.path, '/', 2)
+  let front = length(account) + length(box) + 3
+  let a = stack(Asked(box = box, name = decoded(&t, t.path[front..] else ""), act = Stands.asked(&t, "comp")))
+  // What is done, in the letters of a signature in an address.
+  let does = if t.method == "GET" and a.act == "list" then "l"
+      else if t.method == "GET" or t.method == "HEAD" then "r"
+      else if t.method == "DELETE" then "d"
+      else "w"
+  if not is_let_in(&t, &a, does) { return }
+  if a.act == "userdelegationkey" and t.method == "POST" {
+    delegation_key(&t)
+    return
+  }
+  if Stands.asked(&t, "restype") == "container" {
+    if t.method == "PUT" {
+      if ThingStand.has_box(&t, box) {
+        let _ = Stands.refuse_xml(&t, 409, "ContainerAlreadyExists", "The specified container already exists.")
+        return
+      }
+      ThingStand.put(&t, box, "", [], "", [], "")
+      let _ = Stands.answer(&t, 201, "", "")
+    } else if a.act == "list" {
+      list(&t, box)
+    }
+    return
+  }
+  if not ThingStand.has_box(&t, box) {
+    let _ = Stands.refuse_xml(&t, 404, "ContainerNotFound", "The specified container does not exist.")
+    return
+  }
+  let sum = Stands.header(&t, "x-ms-content-crc64")
+  if sum != "" and sum != ThingStand.sum_of(&t, t.body, false) {
+    let _ = Stands.refuse_xml(&t, 400, "Crc64Mismatch", "The CRC64 value specified in the request did not match.")
+    return
+  }
+  if t.method == "PUT" and a.act == "block" {
+    let id = Stands.asked(&t, "blockid")
+    if length(Stands.from_base64(&t, id, .plain)) == 0 {
+      let _ = Stands.refuse_xml(&t, 400, "InvalidQueryParameterValue", "blockid")
+      return
+    }
+    let _ = ThingStand.stage(&t, box, a.name, "", id, 0, t.body)
+    let _ = Stands.answer(&t, 201, "", "")
+    return
+  }
+  let own = &ThingStand.find(&t, box, a.name)
+  let kind = Stands.header(&t, "x-ms-blob-content-type")
+  let metadata = ThingStand.headers_of(&t, "x-ms-meta-")
+  if t.method == "PUT" {
+    if not ThingStand.is_met(&t, own) {
+      let _ = Stands.refuse_xml(
+        &t,
+        if Stands.header(&t, "If-None-Match") == "*" then 409 else 412,
+        if Stands.header(&t, "If-None-Match") == "*" then "BlobAlreadyExists" else "ConditionNotMet",
+        "The condition specified using HTTP conditional header(s) is not met.",
+      )
+      return
+    }
+    if a.act == "metadata" {
+      if length(own) == 0 { return }
+      ThingStand.put(&t, box, a.name, own[0].pieces, own[0].kind, metadata, "")
+      let _ = Stands.answer(&t, 200, "", "")
+    } else if a.act == "blocklist" {
+      let d = stack(Xml.Document)
+      let pieces = stack(Lists.List([u8]))
+      if not d.read(t.body, &j.room) or d.name_of(0) != "BlockList" {
+        let _ = Stands.refuse_xml(&t, 400, "InvalidXmlDocument", "the list of blocks cannot be read")
+        return
+      }
+      for i in 1..max(d.nodes.count, 1) {
+        let one = d.nodes.used()[i] else { break }
+        let found = &ThingStand.staged(&t, box, a.name, "", one.text, 0)
+        if one.name != "Latest" or length(found) == 0 {
+          let _ = Stands.refuse_xml(&t, 400, "InvalidBlockList", "The specified block list is invalid.")
+          return
+        }
+        j.room.push(&pieces, found[0].bytes)
+      }
+      ThingStand.put(&t, box, a.name, pieces.used(), kind, metadata, "")
+      let _ = Stands.answer(&t, 201, "", "")
+    } else {
+      if Stands.header(&t, "x-ms-blob-type") != "BlockBlob" {
+        let _ = Stands.refuse_xml(&t, 400, "MissingRequiredHeader", "x-ms-blob-type")
+        return
+      }
+      let body = Stands.keep(&Stands.stand_of(&t)[0], t.body)
+      ThingStand.put(&t, box, a.name, stack([body]), kind, metadata, "")
+      let _ = Stands.answer(&t, 201, "", "")
+    }
+    return
+  }
+  if length(own) == 0 {
+    let _ = Stands.refuse_xml(&t, 404, "BlobNotFound", "The specified blob does not exist.")
+    return
+  }
+  if not ThingStand.is_met(&t, own) {
+    let is_same = Stands.header(&t, "If-None-Match") != ""
+    let _ = Stands.refuse_xml(&t, if is_same then 304 else 412, "ConditionNotMet", "The condition is not met.")
+    if is_same { t.out.clear() }
+    return
+  }
+  if t.method == "DELETE" {
+    own[0].is_there = false
+    let _ = Stands.answer(&t, 202, "", "")
+    return
+  }
+  let range = Stands.header(&t, "x-ms-range")
+  ThingStand.give(&t, &own[0], if range != "" then range else Stands.header(&t, "Range"))
+}
+
+positional fn list(t: &Stands.Talk, box: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  let all = stack(Lists.List(ThingStand.Line))
+  let most = Texts.parse_u64(text = Stands.asked(&t, "maxresults")) else 5000
+  let has_more = ThingStand.lines_of(
+    &t,
+    box,
+    Stands.asked(&t, "prefix"),
+    Stands.asked(&t, "delimiter"),
+    decoded(&t, Stands.asked(&t, "marker")),
+    most,
+    &all,
+  )
+  let _ = Stands.answer(&t, 200, "application/xml", "")
+  let to = &t.out
+  Stands.put(
+    &t,
+    ["\u{FEFF}<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ContainerName=\"", box, "\"><Blobs>"],
+  )
+  var last = ""
+  for one in all.used() {
+    last = one.name
+    if length(one.thing) == 0 {
+      Stands.put(&t, ["<BlobPrefix>"])
+      Xml.put_element(&j.room, &to, "Name", one.name)
+      Stands.put(&t, ["</BlobPrefix>"])
+      continue
+    }
+    let thing = one.thing[0]
+    let date = stack([u8; Dates.longest])
+    Stands.put(&t, ["<Blob>"])
+    Xml.put_element(&j.room, &to, "Name", one.name)
+    Stands.put(&t, ["<Properties>"])
+    Xml.put_element(
+      &j.room,
+      &to,
+      "Last-Modified",
+      Dates.http(seconds = min(thing.modified, Dates.seconds_end - 1), to = &date),
+    )
+    Xml.put_element(&j.room, &to, "Etag", thing.etag[1..sat(length(thing.etag) - 1)] else "")
+    Xml.put_element(&j.room, &to, "Content-Length", j.room.decimal(thing.size))
+    Xml.put_element(&j.room, &to, "Content-Type", thing.kind)
+    Stands.put(&t, ["</Properties></Blob>"])
+  }
+  Stands.put(&t, ["</Blobs>"])
+  let marker = stack(Lists.List(u8))
+  let one = stack([u8; 3])
+  if has_more { for c in last { j.room.push_all(&marker, Urls.encoded(c, false, &one)) } }
+  Xml.put_element(&j.room, &to, "NextMarker", marker.used())
+  Stands.put(&t, ["</EnumerationResults>"])
+}
+
+// ---- Who may come in
+
+positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let shown = Stands.header(&t, "Authorization")
+  if Urls.value_of(pairs = t.query, name = "sig") != none { return is_signed_address(&t, &a, does) }
+  if Stands.header(&t, "x-ms-version") == "" {
+    return Stands.refuse_xml(&t, 400, "MissingRequiredHeader", "x-ms-version")
+  }
+  if Texts.starts_with(text = shown, front = "SharedKey ") {
+    let wanted = j.room.joined(["SharedKey ", account, ":", sign(&t, account_key, signed_text(&t))])
+    if shown == wanted {
+      Stands.tally(&t, "shared key")
+      return true
+    }
+    return Stands.refuse_xml(
+      &t,
+      403,
+      "AuthenticationFailed",
+      "The MAC signature found in the HTTP request is not the same as any computed signature.",
+    )
+  }
+  let d = stack(JsonTexts.Document)
+  let token = Stands.bearer(&t)
+  if token == "" {
+    Stands.put_header(
+      &t,
+      "WWW-Authenticate",
+      j.room.joined([
+        "Bearer authorization_uri=",
+        Stands.origin_of(&s, .entra),
+        "/",
+        EntraStand.tenant,
+        "/oauth2/authorize resource_id=",
+        scope
+      ]),
+    )
+    return Stands.refuse_xml(&t, 401, "NoAuthenticationInformation", "Server failed to authenticate the request.")
+  }
+  if not Stands.is_ticket(&t, token, &d) or d.text_of("aud") != scope {
+    return Stands.refuse_xml(
+      &t,
+      401,
+      "InvalidAuthenticationInfo",
+      "Issuer validation failed, or the audience is another one.",
+    )
+  }
+  if (d.number_of("serial") else 0) <= s.revoked {
+    Stands.tally(&t, "turned down")
+    let claims = Stands.base64(&t, "{\"access_token\":{\"nbf\":{\"essential\":true,\"value\":\"1604106651\"}}}")
+    Stands.put_header(
+      &t,
+      "WWW-Authenticate",
+      j.room.joined([
+        "Bearer realm=\"\", authorization_uri=\"",
+        Stands.origin_of(&s, .entra),
+        "/common/oauth2/authorize\", error=\"insufficient_claims\", claims=\"",
+        claims,
+        "\""
+      ]),
+    )
+    return Stands.refuse_xml(&t, 401, "InvalidAuthenticationInfo", "The token was revoked.")
+  }
+  let may = Stands.text_of(&s, "limited")
+  if may != "" and a.box != may {
+    Stands.tally(&t, "kept out")
+    return Stands.refuse_xml(
+      &t,
+      403,
+      "AuthorizationPermissionMismatch",
+      "This request is not authorized to perform this operation using this permission.",
+    )
+  }
+  Stands.tally(&t, j.room.joined(["by ", d.text_of("sub")]))
+  return true
+}
+
+// Signs with a key in Base64.
+positional fn sign(t: &Stands.Talk, key: [u8], text: [u8]) -> [u8] {
+  let made = stack([u8; 32])
+  Judges.mac(Stands.from_base64(&t, key, .plain), text, &made)
+  return Stands.base64(&t, made)
+}
+
+// "Authorize with Shared Key": the text of a request, from what came over the wire.
+positional fn signed_text(t: &Stands.Talk) -> [u8] {
+  let j = &Stands.job_of(&t)[0]
+  let all = stack(Lists.List(u8))
+  let size = Stands.header(&t, "Content-Length")
+  for part in stack([
+    t.method,
+    "\n",
+    Stands.header(&t, "Content-Encoding"),
+    "\n",
+    Stands.header(&t, "Content-Language"),
+    "\n",
+    if size == "0" then "" else size,
+    "\n",
+    Stands.header(&t, "Content-MD5"),
+    "\n",
+    Stands.header(&t, "Content-Type"),
+    "\n",
+    Stands.header(&t, "Date"),
+    "\n",
+    Stands.header(&t, "If-Modified-Since"),
+    "\n",
+    Stands.header(&t, "If-Match"),
+    "\n",
+    Stands.header(&t, "If-None-Match"),
+    "\n",
+    Stands.header(&t, "If-Unmodified-Since"),
+    "\n",
+    Stands.header(&t, "Range"),
+    "\n"
+  ]) {
+    j.room.push_all(&all, part)
+  }
+  let own = stack(Lists.List([u8]))
+  for one in ThingStand.headers_of(&t, "x-ms-") { j.room.push(&own, j.room.joined([one.name, ":", one.value, "\n"])) }
+  j.room.sort(items = &own.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  for one in own.used() { j.room.push_all(&all, one) }
+  for part in stack(["/", account, t.path]) { j.room.push_all(&all, part) }
+  let pairs = stack(Lists.List([u8]))
+  let r = stack(Texts.Cursor(rest = t.query))
+  while r.rest != "" bound 1000 {
+    let pair = r.read_part('&')
+    let name = Texts.nth_part(pair, '=', 0)
+    j.room.push(&pairs, j.room.joined(["\n", decoded(&t, name), ":", decoded(&t, pair[length(name) + 1..] else "")]))
+  }
+  j.room.sort(items = &pairs.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  for one in pairs.used() { j.room.push_all(&all, one) }
+  return all.used()
+}
+
+// "Create a service SAS" and "Create a user delegation SAS": which lines are signed.
+positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let kind = Stands.asked(&t, "sr")
+  let place = if kind == "c" then j.room.joined(["/blob/", account, "/", a.box])
+      else j.room.joined(["/blob/", account, "/", a.box, "/", a.name])
+  let is_delegated = Stands.asked(&t, "skoid") != ""
+  let all = stack(Lists.List(u8))
+  for part in stack([
+    Stands.asked(&t, "sp"),
+    "\n",
+    Stands.asked(&t, "st"),
+    "\n",
+    Stands.asked(&t, "se"),
+    "\n",
+    place,
+    "\n"
+  ]) {
+    j.room.push_all(&all, part)
+  }
+  if is_delegated {
+    for name in stack(["skoid", "sktid", "skt", "ske", "sks", "skv", "saoid", "suoid", "scid", "skdutid", "sduoid"]) {
+      j.room.push_all(&all, Stands.asked(&t, name))
+      j.room.push(&all, '\n')
+    }
+  } else {
+    j.room.push_all(&all, Stands.asked(&t, "si"))
+    j.room.push(&all, '\n')
+  }
+  for part in stack([
+    Stands.asked(&t, "sip"),
+    "\n",
+    Stands.asked(&t, "spr"),
+    "\n",
+    Stands.asked(&t, "sv"),
+    "\n",
+    kind,
+    "\n",
+    Stands.asked(&t, "versionid"),
+    "\n",
+    Stands.asked(&t, "ses"),
+    "\n",
+    Stands.asked(&t, "rscc"),
+    "\n",
+    Stands.asked(&t, "rscd"),
+    "\n",
+    Stands.asked(&t, "rsce"),
+    "\n",
+    Stands.asked(&t, "rscl"),
+    "\n",
+    Stands.asked(&t, "rsct")
+  ]) {
+    j.room.push_all(&all, part)
+  }
+  let key = if is_delegated then key_for(&t, Stands.asked(&t, "skoid"), Stands.asked(&t, "ske")) else account_key
+  if Stands.asked(&t, "sig") != sign(&t, key, all.used()) {
+    return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature did not match.")
+  }
+  let now = Stands.now(&t)
+  let until = Dates.read_rfc3339(text = Stands.asked(&t, "se")) else 0
+  if until <= now or (is_delegated and until > (Dates.read_rfc3339(text = Stands.asked(&t, "ske")) else 0)) {
+    return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature not valid in the specified time frame.")
+  }
+  let from = Stands.asked(&t, "sip")
+  if from != "" and not Texts.starts_with(text = from, front = "127.0.0.1") {
+    return Stands.refuse_xml(
+      &t,
+      403,
+      "AuthorizationSourceIPMismatch",
+      "This request is not authorized to perform this operation using this source IP.",
+    )
+  }
+  if Texts.find(text = Stands.asked(&t, "sp"), part = does) == none {
+    return Stands.refuse_xml(
+      &t,
+      403,
+      "AuthorizationPermissionMismatch",
+      "This request is not authorized to perform this operation using this permission.",
+    )
+  }
+  Stands.tally(&t, if is_delegated then "by delegation" else "by signature")
+  return true
+}
+
+// The key of a delegation, worked out anew each time, so that nobody has to keep it.
+positional fn key_for(t: &Stands.Talk, who: [u8], until: [u8]) -> [u8] {
+  let s = &Stands.stand_of(&t)[0]
+  let made = stack([u8; 32])
+  Judges.mac(s.secret, Stands.job_of(&t)[0].room.joined([who, "|", until]), &made)
+  return Stands.base64(&t, made)
+}
+
+positional fn delegation_key(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  let d = stack(Xml.Document)
+  let who = "33333333-3333-4333-8333-333333333333"
+  if Stands.bearer(&t) == "" or not d.read(t.body, &j.room) or d.name_of(0) != "KeyInfo" {
+    let _ = Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Only a token of Entra ID gets this key.")
+    return
+  }
+  let from = Dates.read_rfc3339(text = d.text_of(0, "Start")) else 0
+  let until = Dates.read_rfc3339(text = d.text_of(0, "Expiry")) else 0
+  let now = Stands.now(&t)
+  if from == 0 or until <= now or until > now + 7 * 86400 {
+    let _ = Stands.refuse_xml(&t, 400, "InvalidXmlNodeValue", "a key holds for seven days at most")
+    return
+  }
+  Stands.tally(&t, "delegation key")
+  let _ = Stands.answer(&t, 200, "application/xml", "")
+  let to = &t.out
+  Stands.put(&t, ["<?xml version=\"1.0\" encoding=\"utf-8\"?><UserDelegationKey>"])
+  Xml.put_element(&j.room, &to, "SignedOid", who)
+  Xml.put_element(&j.room, &to, "SignedTid", EntraStand.tenant)
+  Xml.put_element(&j.room, &to, "SignedStart", d.text_of(0, "Start"))
+  Xml.put_element(&j.room, &to, "SignedExpiry", d.text_of(0, "Expiry"))
+  Xml.put_element(&j.room, &to, "SignedService", "b")
+  Xml.put_element(&j.room, &to, "SignedVersion", Stands.header(&t, "x-ms-version"))
+  Xml.put_element(&j.room, &to, "Value", key_for(&t, who, d.text_of(0, "Expiry")))
+  Stands.put(&t, ["</UserDelegationKey>"])
+}
+
+// ---- The vault
+
+/// Answers what goes to the key vault, which says to whoever comes without a token where tokens are.
+export positional fn vault(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let d = stack(JsonTexts.Document)
+  let token = Stands.bearer(&t)
+  if token == "" or not Stands.is_ticket(&t, token, &d) or d.text_of("aud") != vault_scope {
+    Stands.put_header(
+      &t,
+      "WWW-Authenticate",
+      j.room.joined([
+        "Bearer authorization=\"",
+        Stands.origin_of(&s, .entra),
+        "/",
+        EntraStand.tenant,
+        "\", resource=\"",
+        vault_scope,
+        "\""
+      ]),
+    )
+    let _ = Stands.answer(
+      &t,
+      401,
+      "application/json",
+      "{\"error\":{\"code\":\"Unauthorized\",\"message\":\"AKV10000: Request is missing a Bearer or PoP token.\"}}",
+    )
+    return
+  }
+  if Stands.asked(&t, "api-version") == "" or Texts.nth_part(t.path, '/', 1) != "secrets" { return }
+  let name = Texts.nth_part(t.path, '/', 2)
+  if name == "" {
+    let all = stack(Lists.List(ThingStand.Line))
+    let has_more = ThingStand.lines_of(&t, "vault", "", "", Stands.asked(&t, "after"), 2, &all)
+    let _ = Stands.answer(&t, 200, "application/json", "{\"value\":[")
+    var last = ""
+    for one in all.used() {
+      Stands.put(
+        &t,
+        [
+          if last == "" then "" else ",",
+          "{\"id\":\"",
+          Stands.origin_of(&s, .vault),
+          "/secrets/",
+          one.name,
+          "\",\"attributes\":{\"enabled\":true,\"updated\":1700000000}}"
+        ],
+      )
+      last = one.name
+    }
+    Stands.put(&t, ["],\"nextLink\":"])
+    if has_more {
+      Stands.put(&t, ["\"", Stands.origin_of(&s, .vault), "/secrets?api-version=7.4&after=", last, "\"}"])
+    } else {
+      Stands.put(&t, ["null}"])
+    }
+    return
+  }
+  let own = &ThingStand.find(&t, "vault", name)
+  if t.method == "PUT" {
+    if not d.read(t.body, &j.room) or d.text_of("value") == "" {
+      let _ = Stands.answer(
+        &t,
+        400,
+        "application/json",
+        "{\"error\":{\"code\":\"BadParameter\",\"message\":\"value\"}}",
+      )
+      return
+    }
+    let value = Stands.keep(&s, d.text_of("value"))
+    ThingStand.put(&t, "vault", name, stack([value]), "", [], "")
+  } else if length(own) == 0 {
+    let _ = Stands.answer(
+      &t,
+      404,
+      "application/json",
+      "{\"error\":{\"code\":\"SecretNotFound\",\"message\":\"A secret with that name was not found in this key vault.\"}}",
+    )
+    return
+  } else if t.method == "DELETE" {
+    own[0].is_there = false
+    let _ = Stands.answer(&t, 200, "application/json", "{\"recoveryId\":\"made up\"}")
+    return
+  }
+  let found = &ThingStand.find(&t, "vault", name)
+  if length(found) == 0 or length(found[0].pieces) == 0 { return }
+  let body = stack(Lists.List(u8))
+  j.room.push(&body, '{')
+  JsonTexts.put_member(&j.room, &body, "value", found[0].pieces[0] else "")
+  JsonTexts.put_member(&j.room, &body, "id", j.room.joined([Stands.origin_of(&s, .vault), "/secrets/", name, "/1"]))
+  j.room.push(&body, '}')
+  let _ = Stands.answer(&t, 200, "application/json", body.used())
+}
