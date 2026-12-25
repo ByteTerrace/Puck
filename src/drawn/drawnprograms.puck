@@ -28,16 +28,18 @@ draws the program <k> alone, and --shrink then makes it as small as it can while
 
 structs   Whole structs of many shapes: copied, changed, swapped, chosen, lent, in rows, optional and in enums.
 blocks    Large structs through functions of this and another module that leave the type open.
+turns     Large structs that loops carry from turn to turn, with swaps, branches and calls.
 bitops    Single bits, masks and fields of numbers of 8 to 256 bits, and conditions on them.
 pressed   Many shifts of wide numbers in loops, so that registers are short.
 widecmp   Comparisons of wide numbers with each other and with constants.
 """
 
-enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 }
+enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
   Named(kind = .structs, name = "structs", front = "s"),
   Named(kind = .blocks, name = "blocks", front = "b"),
+  Named(kind = .turns, name = "turns", front = "t"),
   Named(kind = .bitops, name = "bitops", front = "n"),
   Named(kind = .pressed, name = "pressed", front = "p"),
   Named(kind = .widecmp, name = "widecmp", front = "w")
@@ -136,9 +138,9 @@ struct Desk {
 // Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
 // back.
 positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
-  if kind == .structs or kind == .blocks {
+  if kind == .structs or kind == .blocks or kind == .turns {
     desk.whole.drawn = desk.drawn
-    desk.whole.draw(desk.room, kind == .blocks)
+    desk.whole.draw(desk.room, if kind == .blocks then .open else if kind == .turns then .turning else .closed)
     desk.drawn = desk.whole.drawn
     return desk.whole.sheet.text.used()
   }
@@ -221,6 +223,7 @@ positional fn tell(path: [u8], verdict: &Judging.Verdict) {
 // each is checked by itself.
 positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 {
   let said = m.room.joined([wish.out, "/said.txt"])
+  let alone = m.room.joined([wish.out, "/alone.txt"])
   let all = stack(Judging.Verdict)
   let one = stack(Judging.Verdict)
   let _ = Judging.check(&m, wish.puckc, "--each\0", wish.out, said, &all)
@@ -230,8 +233,15 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
     let files = stack(Lists.List(Shell.Path))
     Judging.told(&m, text, &files)
     for file in files.used() {
-      let _ = Judging.check(&m, wish.puckc, "", m.whole(file.text), said, &one)
-      tell(file.text, &one)
+      if Judging.check(&m, wish.puckc, "", m.whole(file.text), alone, &one) {
+        // The compiler stopped on it, which can be for want of memory where many run at a time.
+        Shell.say(Paths.name_of(file.text))
+        Shell.say(": right alone, but not among the others: ")
+        Shell.say(Judging.told_of(text, file.text))
+        Shell.say("\n")
+      } else {
+        tell(file.text, &one)
+      }
       wrong = sat(wrong + 1)
     }
     if wrong == 0 and not Judging.is_right(&all) {
@@ -242,7 +252,7 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
     Shell.say("the compiler did not get through all programs, so each is checked by itself\n")
     for k in first..end {
       let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
-      if Judging.check(&m, wish.puckc, "", path, said, &one) { continue }
+      if Judging.check(&m, wish.puckc, "", path, alone, &one) { continue }
       tell(path, &one)
       wrong = sat(wrong + 1)
     }

@@ -1172,10 +1172,10 @@ positional fn is_unread(c: &Edited.Code, w: &Work, x: &Split, accesses: [Apart.A
   for k in 0..length(slots) {
     // Of the numbers that this carried value can be, those with which the loop does not go on are the ones that a
     // leaving turn gives.
-    let all = stack(Lists.List(i128))
+    let all = stack(Lists.List(i256))
     if not possible(&c, slots[k].next, &all) { continue }
     var is_decided = true
-    let leaving = stack(Lists.List(i128))
+    let leaving = stack(Lists.List(i256))
     for one in all.used() {
       let on = goes_on(&c, &x, slots[k].next, one) else {
         is_decided = false
@@ -1198,7 +1198,7 @@ positional fn is_unread(c: &Edited.Code, w: &Work, x: &Split, accesses: [Apart.A
 positional fn leads(w: &Work, value: u32) -> bool { return w.aliases[value] else false }
 
 // Notes for this turn that [value] is [number].
-positional fn note(c: &Edited.Code, value: u32, number: i128) {
+positional fn note(c: &Edited.Code, value: u32, number: i256) {
   let type = c.type(value)
   let span = c.lanes_of(Evaluator.bits(type.kind, number), type)
   let _ = c.notes.set(index = value, item = Edited.Note(turn = c.turn, known = span))
@@ -1274,7 +1274,7 @@ positional fn is_read_after(c: &Edited.Code, w: &Work, at: u32) -> bool {
 }
 
 // Puts the numbers that [value] can be into [to]. Returns `false` if they are not all constants.
-positional fn possible(c: &Edited.Code, value: u32, to: &Lists.List(i128)) -> bool {
+positional fn possible(c: &Edited.Code, value: u32, to: &Lists.List(i256)) -> bool {
   let open = stack(Lists.List(u32))
   let seen = stack(Lists.List(u32))
   c.room.push(&open, value)
@@ -1282,7 +1282,7 @@ positional fn possible(c: &Edited.Code, value: u32, to: &Lists.List(i128)) -> bo
     let v = open.pop() else { break }
     if any(for one in seen.used() { one == v }) { continue }
     c.room.push(&seen, v)
-    if let one = Facts.constant(&c, v) {
+    if let one = Facts.number_of(&c, v) {
       if not any(for had in to.used() { had == one }) { c.room.push(&to, one) }
       continue
     }
@@ -1315,7 +1315,7 @@ positional fn possible(c: &Edited.Code, value: u32, to: &Lists.List(i128)) -> bo
 }
 
 // Whether the loop with turns left goes on when [value] is [number], or `none` if that does not decide it.
-positional fn goes_on(c: &Edited.Code, x: &Split, value: u32, number: i128) -> bool? {
+positional fn goes_on(c: &Edited.Code, x: &Split, value: u32, number: i256) -> bool? {
   if c.step(x.last).traits & .optional != .optional { return true }
   let condition = c.read_at(x.last, u32(length(x.slots)))
   c.begin()

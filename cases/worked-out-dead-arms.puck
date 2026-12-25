@@ -1,0 +1,15 @@
+/// A world's code gets the calls worked out whose arguments are known. Where the caller asks about such a result, the
+/// arm that needs another number is dead, and what was proved in it is wrong by then. The image is made all the same.
+// puckc build --out out/edited/worked-out-dead-arms
+module WorkedOut
+state { n: u32 = 7 q: u32 = 1 }
+fn zero(y: u32) -> u32 {
+  var all = y
+  for k in 0..9u32 { all = wrap(all * 31 + 5) }
+  return wrap(all - all)
+}
+tick {
+  let d = zero(y = 3)
+  if d != 0 { q = n / d }
+  n = wrap(n + d + 1)
+}

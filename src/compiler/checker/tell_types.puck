@@ -366,6 +366,59 @@ export positional fn bits(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(&c, node, .T001, "`bswap` takes `u16`, `u32`, `u64` or `u32x4`\nplaceholder: 0")
 }
 
+/// Tells `T001` where the built-in [node] takes two `u32` or two `u64` and got [a] and [b]. It [turns] the bits of the
+/// first by the second, or takes them apart by a mask.
+export positional fn words(c: &Checking.Checking, node: u32, a: Checking.Found, b: Checking.Found, turns: bool) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let book = &c.told.book
+  let name = c.tree.text_of(c.first(node))
+  if a.kind == .u32 or a.kind == .u64 {
+    book.c = b.kind.name()
+    book.tell(.T001, at.start, at.end, "`{a}` takes two `u32` or two `u64`, not `{b}` and `{c}`", name, a.kind.name())
+    if b.kind.is_integer() and b.kind.bytes() < a.kind.bytes() and not b.kind.is_signed() {
+      book.more(at.start, at.end, "\nhelp: Convert the second one, as in `{b}(n)`.")
+    } else if b.kind.is_integer() and turns {
+      // The width divides the numbers of the type, so the bits that go say nothing of the turn.
+      book.more(at.start, at.end, "\nhelp: Convert the second one, as in `wrap({b}(n))`. Whole turns change nothing.")
+    }
+  } else {
+    book.tell(.T001, at.start, at.end, "`{a}` takes two `u32` or two `u64`, not `{b}`", name, a.kind.name())
+    book.c = without_sign(a.kind).name()
+    if a.kind.is_signed() {
+      book.more(at.start, at.end, "\nhelp: `wrap({c}(x))` has the same bits without a sign.")
+    } else if a.kind.is_integer() and turns {
+      let left = book.a == "rotl"
+      book.more(
+        at.start,
+        at.end,
+        if left then "\nhelp: Turn a `{b}` by two shifts, as in `(x << 3) | (x >> (bits({b}) - 3))`."
+            else "\nhelp: Turn a `{b}` by two shifts, as in `(x >> 3) | (x << (bits({b}) - 3))`.",
+      )
+    } else if a.kind == .fixed64 or a.kind == .unit64 {
+      book.more(at.start, at.end, "\nhelp: `wrap(u64(raw(x)))` has the same bits as a whole number.")
+    }
+  }
+  book.more(at.start, at.end, "\nplaceholder: 0")
+}
+
+export positional fn no_product(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T001, "`mul_wide` needs two 64-bit or two 128-bit integers of one type\nplaceholder: 0")
+}
+
+/// Tells `T001` where the built-in [node] counts the bits of [a], which is no whole number.
+export positional fn no_bits(c: &Checking.Checking, node: u32, a: Checking.Found) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  let say = "`{a}` counts the bits of a whole number, not of `{b}`"
+  b.tell(.T001, at.start, at.end, say, c.tree.text_of(c.first(node)), a.kind.name())
+  if a.kind == .fixed64 or a.kind == .unit64 {
+    b.more(at.start, at.end, "\nhelp: `raw(x)` has the same bits as an `i64`.")
+  }
+  b.more(at.start, at.end, "\nplaceholder: 0")
+}
+
 export positional fn as_number(c: &Checking.Checking, node: u32) {
   stop(
     &c,
@@ -1582,8 +1635,8 @@ export positional fn no_stand(c: &Checking.Checking, node: u32) {
   )
 }
 
-// The expression [node] needs a number of a call that gives nothing.
-positional fn nothing(c: &Checking.Checking, node: u32) {
+/// Tells that the expression [node] needs a number of a call that gives nothing.
+export positional fn nothing(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   let words = "A number is needed here, but the call gives no value\nhelp: Give the function a result, or call it on a line of its own.\nplaceholder: 0"
   stop(
@@ -2712,6 +2765,16 @@ export positional fn signed_width(to: Kinds.Kind) -> Kinds.Kind {
   if to == .u64 { return .i64 }
   if to == .u128 { return .i128 }
   return .i256
+}
+
+/// The type without a sign that has as many bits as [of].
+export positional fn without_sign(of: Kinds.Kind) -> Kinds.Kind {
+  if of == .i8 { return .u8 }
+  if of == .i16 { return .u16 }
+  if of == .i32 { return .u32 }
+  if of == .i64 { return .u64 }
+  if of == .i128 { return .u128 }
+  return if of == .i256 then .u256 else of
 }
 
 export positional fn entry(c: &Checking.Checking, node: u32) {
