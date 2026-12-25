@@ -17,6 +17,7 @@ import Frames
 import Instructions
 import Joins
 import Jumps
+import LateSums
 import Lists
 import Machine
 import Memory
@@ -940,6 +941,7 @@ positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
     r.open(&f)
     done = Shortcuts.run(&r) and Joins.run(&r)
     if done {
+      LateSums.run(&r)
       CarryChains.run(&r)
       Flags.run(&r)
       Flags.turns(&r)
