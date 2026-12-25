@@ -39,7 +39,7 @@ Version 2 is for Puck as this repository has it now. Sources of the engine befor
 
 ```sh
 npm install
-npm run server    # links puckc for each platform and takes the library along
+npm run server    # takes the seed of this checkout and the library along
 npm run package   # makes puck.vsix
 npm test          # colouring
 ```
