@@ -3,8 +3,7 @@
 ///
 /// Whoever could change these files could change the compiler as well, so nobody gains by a collision. They are of
 /// hundreds of megabytes, and SHA-256 takes seconds for these where the processor has no steps for it. So this is
-/// XXH128 in as many bytes. What others know something by, such as an object or an interface, is named by its SHA-256
-/// ([Images.digest]).
+/// XXH128 in as many bytes. What others know something by, such as an object or an interface, is named by its SHA-256.
 module KeptDigests
 import Arenas
 import Pens
