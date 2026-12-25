@@ -212,6 +212,13 @@ struct Loop {
   counted: i32         // and behind one.
   from: Operations.Operand  // Where that begins,
   to: Operations.Operand    // and where it ends.
+  one: Chain           // What takes a carry along,
+  two: Chain           // and what else does,
+  chains: u32 in 0..=2  // of which there are so many.
+}
+
+// A sum of which each turn goes on.
+struct Chain {
   first: u32           // The first operation that takes the carry,
   last: u32            // and the last one that gives it.
   carry: i32           // The carry in a turn,
@@ -258,15 +265,13 @@ positional fn loop_at(r: &Revisions.Revision, i: u32) -> Loop? {
     let o = r.at(at)
     if o.code == .jump_unless { break }
     if o.code == .carry {
-      if o.kind != .u64 or o.op == .multiply { return none }
-      if l.first == 0 { l.first = at } else if o.traits & .by_flag == .none { return none }
-      l.last = at
+      if o.kind != .u64 or o.op == .multiply or o.traits & .paired != .none or not joins(&l, &r, at) { return none }
     } else if not keeps(o) and not (o.code == .arithmetic and o.op == .add and Revisions.is(r.use(o, 1), 1)) {
       return none
     }
     sat(at += 1)
   }
-  if l.first == 0 or at >= n { return none }
+  if l.chains == 0 or at >= n { return none }
   l.asks = at
   let asks = r.at(at)
   let back = r.at(sat(at + 1))
@@ -302,15 +307,22 @@ positional fn loop_at(r: &Revisions.Revision, i: u32) -> Loop? {
   }
   if l.step == 0 or not is_plain(l.from) or not is_less(&r, i, l.from, l.to) { return none }
   // And the carry: read by the first operation that takes it and nothing else, and given by the last one.
-  l.carried = r.define(r.at(l.last), 1)
-  let given = copy_from(&r, back, l.carried) else { return none }
-  l.carry = r.define(back, given)
-  let starts = copy_to(&r, copies, l.carry) else { return none }
-  l.start = r.use(copies, starts)
-  if l.carried < 0 or r.use(r.at(l.first), 2).value != l.carry or r.read(l.carry) != 1 or not is_plain(l.start) {
-    return none
+  for nth in 0..l.chains {
+    let one = if nth == 0 then l.one else l.two
+    let carried = r.define(r.at(one.last), 1)
+    let given = copy_from(&r, back, carried) else { return none }
+    let carry = r.define(back, given)
+    let starts = copy_to(&r, copies, carry) else { return none }
+    let start = r.use(copies, starts)
+    if carried < 0 or r.use(r.at(one.first), 2).value != carry or r.read(carry) != 1 or not is_plain(start) {
+      return none
+    }
+    // Both flags begin as one instruction leaves them.
+    if l.chains == 2 and not Revisions.is(start, 0) { return none }
+    for k: u32 in sat(i + 2)..at { for u in r.uses(r.at(k)) { if u.value == carried { return none } } }
+    let made = Chain(first = one.first, last = one.last, carry = carry, carried = carried, start = start)
+    if nth == 0 { l.one = made } else { l.two = made }
   }
-  for k: u32 in sat(i + 2)..at { for u in r.uses(r.at(k)) { if u.value == l.carried { return none } } }
   // Nothing else comes to the label behind the loop, where the flag still holds the carry.
   for k in 0..n {
     let o = r.at(k)
@@ -320,26 +332,59 @@ positional fn loop_at(r: &Revisions.Revision, i: u32) -> Loop? {
   return l
 }
 
-// The copies [o] without those to `first` and `second`, which leave the carry alone.
+// Notes that the sum [at] goes on with one of those in [l], or begins one. Of two each has to add, for only that is there
+// with a flag of its own. Returns `false` if this is a third one.
+positional fn joins(l: &Loop, r: &Revisions.Revision, at: u32) -> bool {
+  let begins = Chain(first = at, last = at, carry = 0, carried = 0, start = Revisions.no_operand)
+  if l.chains == 0 {
+    l.one = begins
+    l.chains = 1
+    return r.at(at).traits & .by_flag == .none
+  }
+  if goes_on(&r, at, l.one.last) {
+    l.one.last = at
+  } else if l.chains == 1 {
+    l.two = begins
+    l.chains = 2
+  } else if goes_on(&r, at, l.two.last) {
+    l.two.last = at
+  } else {
+    return false
+  }
+  return l.chains == 1 or (r.at(l.one.first).op == .add and r.at(l.two.first).op == .add and r.at(at).op == .add)
+}
+
+// Whether the sum [at] takes the carry of the sum [last], as a value or in the flag, and nobody else reads it.
+positional fn goes_on(r: &Revisions.Revision, at: u32, last: u32) -> bool {
+  let o = r.at(at)
+  if o.traits & .by_flag == .none {
+    let taken = r.use(o, 2).value
+    return taken >= 0 and r.define(r.at(last), 1) == taken and r.read(taken) == 1
+  }
+  return last < at and r.define(r.at(last), 1) < 0 and not any(for k in sat(last + 1)..at { r.at(k).code == .carry })
+}
+
+// The copies [o] without those to `first`, `second` and `third`, which leave the carry alone.
 positional fn copies_without(
   r: &Revisions.Revision,
   o: Operations.Operation,
   first: i32,
   second: i32,
+  third: i32,
 ) -> Operations.Operation {
   var made = o
   made.first = r.operands.count
   made.defines = 0
   for k in 0..o.defines {
     let to = r.define(o, k)
-    if to == first or to == second { continue }
+    if to == first or to == second or to == third { continue }
     r.put(Operations.Operand(value = to))
     sat(made.defines += 1)
   }
   made.uses = made.defines
   for k in 0..o.uses {
     let to = r.define(o, k)
-    if to != first and to != second { r.put(r.use(o, k)) }
+    if to != first and to != second and to != third { r.put(r.use(o, k)) }
   }
   made.traits = made.traits | .keeps_carry
   return made
@@ -379,15 +424,27 @@ positional fn put_loop(to: &Lists.List(Operations.Operation), r: &Revisions.Revi
   let left = made_of(&r, copies, .arithmetic, free, [l.to, l.from])
   var turns = left
   turns.op = .subtract
+  if Revisions.is(l.from, 0) { turns = made_of(&r, copies, .moves, free, [l.to]) }
   Revisions.add(&to, &r, turns)
-  let all = Revisions.number(greatest(u64))
-  Revisions.add(&to, &r, made_of(&r, copies, .carry, sat(free + 1), [l.start, all, Revisions.number(0)]))
-  Revisions.add(&to, &r, copies_without(&r, copies, l.carry, count))
+  let is_pair = l.chains == 2
+  let one = l.one
+  let two = if is_pair then l.two.carry else -7
+  var last_of_two: u32 = 0
+  if is_pair {
+    Revisions.add(&to, &r, made_of(&r, copies, .clear, sat(free + 1), []))
+  } else {
+    let all = Revisions.number(greatest(u64))
+    Revisions.add(&to, &r, made_of(&r, copies, .carry, sat(free + 1), [one.start, all, Revisions.number(0)]))
+  }
+  Revisions.add(&to, &r, copies_without(&r, copies, one.carry, two, count))
   Revisions.add(&to, &r, r.at(sat(l.copies + 1)))
   for k: u32 in sat(l.copies + 2)..l.asks {
     var o = r.at(k)
     if o.code == .carry {
-      if k == l.first {
+      let other = is_pair and (k == l.two.first or (last_of_two != 0 and goes_on(&r, k, last_of_two)))
+      if other { last_of_two = k }
+      if is_pair { o.traits = o.traits | .paired | (if other then .over else .none) }
+      if is_pair or k == one.first {
         // Behind the carry stand the parts of addresses.
         let uses = o.uses
         o = r.with(
@@ -397,7 +454,7 @@ positional fn put_loop(to: &Lists.List(Operations.Operation), r: &Revisions.Revi
         o.uses = min(uses, 7)
         o.traits = o.traits | .by_flag
       }
-      if k == l.last {
+      if is_pair or k == one.last {
         var given = o
         given.first = r.operands.count
         given.defines = 1
@@ -417,18 +474,21 @@ positional fn put_loop(to: &Lists.List(Operations.Operation), r: &Revisions.Revi
     }
     Revisions.add(&to, &r, o)
   }
-  Revisions.add(&to, &r, copies_without(&r, back, l.carry, count))
+  Revisions.add(&to, &r, copies_without(&r, back, one.carry, two, count))
   var turn = made_of(&r, asks, .turn, free, [Operations.Operand(value = free)])
   turn.number = r.at(sat(l.copies + 1)).number
   turn.share = asks.share
   turn.bits = asks.bits
-  turn.traits = .keeps_carry
+  turn.traits = if is_pair then .keeps_carry | .paired else .keeps_carry
   Revisions.add(&to, &r, turn)
   Revisions.add(&to, &r, r.at(sat(l.asks + 3)))
   // Whoever reads the carry behind the loop has it as a value again.
-  if r.read(l.carried) > 1 {
-    var carried = made_of(&r, asks, .carry, l.carried, [Revisions.number(0), Revisions.number(0), Revisions.number(0)])
-    carried.traits = .by_flag
+  for nth in 0..l.chains {
+    let own = (if nth == 0 then l.one else l.two).carried
+    if r.read(own) <= 1 { continue }
+    var carried = made_of(&r, asks, .carry, own, [Revisions.number(0), Revisions.number(0), Revisions.number(0)])
+    let flag: Operations.Trait = if nth == 1 then .over else .none
+    carried.traits = if is_pair then .by_flag | .paired | flag else .by_flag
     Revisions.add(&to, &r, carried)
   }
 }

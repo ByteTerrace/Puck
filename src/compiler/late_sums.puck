@@ -1,0 +1,221 @@
+/// Takes a sum of three apart where one of them comes late.
+///
+/// `lea` adds an address, an index and a number in one instruction, but Zen 2 and Zen 4 take two cycles for it, and one
+/// for two of them. Both cycles count from the last of the three that is there. A reader that goes over texts of many
+/// lengths waits for that in each turn, since the length lies where the text before it ended:
+///
+///     at = at + 2 + length       // `lea at, [at + length + 2]`, or `lea t, [at + 2]` and `lea at, [t + length]`
+///
+/// If the sum of the number and one of the others is made in front of it in any case, only the other one is added to
+/// that. Otherwise the number goes to the one that is there early, where the loop hands on the sum and the late one
+/// hangs on what it handed on before. That takes an instruction more and no register.
+module LateSums
+import Joins
+import Lists
+import Machine
+import Operations
+import Revisions
+
+// How far a value is followed, and how many operations are looked at for that.
+const reach: u32 = 48
+const most_deep: u32 = 8
+
+// The parts of a sum in one `lea`.
+struct Sum { base: i32 index: i32 past: i32 }
+
+/// Does the operations of [r].
+export positional fn run(r: &Revisions.Revision) {
+  let n = r.operations.count
+  if not any(for o in r.operations.used() { parts(&r, o) != none }) { return }
+  let had = r.shapes
+  let values = length(had)
+  let shapes: &[Machine.Shape] = r.supply.zeros(values + n)
+  for k in 0..length(shapes) { shapes[k] = had[k] else Machine.Shape() }
+  var free: i32 = i32(values) else { return }
+  let all = stack(Lists.List(Operations.Operation))
+  for i: u32 in 0..n {
+    let o = r.at(i)
+    let sum = parts(&r, o) else {
+      Revisions.add(&all, &r, o)
+      continue
+    }
+    var from: i32? = made_before(&r, i, sum.base, sum.past)
+    var other = sum.index
+    if from == none {
+      from = made_before(&r, i, sum.index, sum.past)
+      other = sum.base
+    }
+    if from == none {
+      let late = late_one(&r, i, sum) else {
+        Revisions.add(&all, &r, o)
+        continue
+      }
+      other = late
+      from = free
+      let early = if late == sum.base then sum.index else sum.base
+      Revisions.add(&all, &r, made_of(&r, o, free, early, -1, sum.past))
+      sat(free += 1)
+    }
+    Revisions.add(&all, &r, made_of(&r, o, r.define(o, 0), from else sum.base, other, 0))
+  }
+  r.operations = all
+  r.shapes = shapes
+}
+
+// The parts of the address that [o] works out, if it has all three and none of them is scaled.
+positional fn parts(r: &Revisions.Revision, o: Operations.Operation) -> Sum? {
+  if o.code != .address { return none }
+  let near = r.use(o, 0)
+  if near.value != Operations.memory or Operations.index(near) == 255 or Operations.scale(near) != 1 { return none }
+  let base = r.use(o, Operations.base(near)).value
+  let index = r.use(o, Operations.index(near)).value
+  if Operations.past(near) == 0 or base < 0 or index < 0 or base == index { return none }
+  return Sum(base = base, index = index, past = Operations.past(near))
+}
+
+// `lea` of [base] and [index], if that is a value, and [past], at the statement of [at].
+positional fn made_of(
+  r: &Revisions.Revision,
+  at: Operations.Operation,
+  value: i32,
+  base: i32,
+  index: i32,
+  past: i32,
+) -> Operations.Operation {
+  var made = at
+  let is_two = index >= 0
+  let which: u64 = if is_two then 2 else 255
+  made.first = r.operands.count
+  made.defines = 1
+  made.uses = if is_two then 3 else 2
+  r.put(Operations.Operand(value = value))
+  r.put(Operations.Operand(
+    value = Operations.memory,
+    number = (which << 48) | (1 << 40) | (1 << 32) | u64(wrap(u32(past))),
+  ))
+  r.put(Operations.Operand(value = base))
+  if is_two { r.put(Operations.Operand(value = index)) }
+  return made
+}
+
+// The value that is the sum of [of] and [past] by an operation that every way to [i] comes past.
+positional fn made_before(r: &Revisions.Revision, i: u32, of: i32, past: i32) -> i32? {
+  var at = i
+  for _ in 0..reach {
+    if at == 0 { return none }
+    let o = r.at(at - 1)
+    if o.code == .label {
+      at = only_jump(&r, at - 1) else { return none }
+      continue
+    }
+    at -= 1
+    if adds(&r, o, of, past)
+        and count(for k in r.operations.used() where r.defines_at(k, r.define(o, 0)) != none) == 1 {
+      return r.define(o, 0)
+    }
+    if r.defines_at(o, of) != none { return none }
+  }
+  return none
+}
+
+// The only jump to the label [at], if that stands in front of it and nothing runs into the label.
+positional fn only_jump(r: &Revisions.Revision, at: u32) -> u32? {
+  let label = r.at(at)
+  let before = r.at(sat(at - 1)).code
+  if at == 0 or (before != .jump and before != .leave and before != .fault) { return none }
+  var found: u32? = none
+  for k in 0..r.operations.count {
+    let o = r.at(k)
+    if (o.code != .jump and o.code != .jump_unless and o.code != .turn) or o.number != label.number { continue }
+    if found != none or k > at { return none }
+    found = k
+  }
+  return found
+}
+
+// Whether [o] gives the sum of [of] and [past] and nothing else.
+positional fn adds(r: &Revisions.Revision, o: Operations.Operation, of: i32, past: i32) -> bool {
+  let first = r.use(o, 0)
+  if o.code == .address {
+    return first.value == Operations.memory
+        and Operations.index(first) == 255
+        and Operations.past(first) == past
+        and r.use(o, Operations.base(first)).value == of
+  }
+  let is_word = o.code == .arithmetic and o.kind == .u64 and o.op == .add and o.mode != .saturate and o.number == 0
+  return is_word and first.value == of and Revisions.is(r.use(o, 1), wrap(u64(past)))
+}
+
+// Which part of the sum that operation [i] makes comes late: a load or a product gives it, and that hangs on what the loop
+// around got from the sum of the turn before.
+positional fn late_one(r: &Revisions.Revision, i: u32, sum: Sum) -> i32? {
+  let back = turn_back(&r, i) else { return none }
+  let first = begins(&r, i, r.at(back).number) else { return none }
+  let sums = r.define(r.at(i), 0)
+  let param = handed_to(&r, i, back, sums) else { return none }
+  let one = is_late(&r, i, first, sum.index, param)
+  if one == is_late(&r, i, first, sum.base, param) { return none }
+  return if one then sum.index else sum.base
+}
+
+// The jump back of the innermost loop around operation [i].
+positional fn turn_back(r: &Revisions.Revision, i: u32) -> u32? {
+  for k in sat(i + 1)..r.operations.count {
+    let o = r.at(k)
+    if (o.code == .jump or o.code == .jump_unless) and begins(&r, i, o.number) != none { return k }
+  }
+  return none
+}
+
+// Where the loop with the label [label] begins, if that stands in front of operation [i].
+positional fn begins(r: &Revisions.Revision, i: u32, label: i32) -> u32? {
+  for back in 1..=i {
+    let o = r.at(i - back)
+    if o.code == .label and o.number == label { return if o.traits & .loops != .none then i - back else none }
+  }
+  return none
+}
+
+// The value that the turn behind gets the value [of] in, by the copies between [i] and the jump [back].
+positional fn handed_to(r: &Revisions.Revision, i: u32, back: u32, of: i32) -> i32? {
+  var now = of
+  for k in sat(i + 1)..back {
+    let o = r.at(k)
+    if o.code != .moves { continue }
+    let nth = first(for u in 0..o.uses where r.use(o, u).value == now) else { continue }
+    now = r.define(o, nth)
+  }
+  return if now == of then none else now
+}
+
+// Whether a load or a product between [first] and [i] gives [value], and hangs on [param].
+positional fn is_late(r: &Revisions.Revision, i: u32, first: u32, value: i32, param: i32) -> bool {
+  let at = maker(&r, i, first, value) else { return false }
+  let o = r.at(at)
+  let is_slow = Joins.reads(&r, o) or o.code == .multiply_wide or o.op == .multiply
+  return is_slow and hangs(&r, at, first, param, most_deep)
+}
+
+positional fn maker(r: &Revisions.Revision, i: u32, first: u32, value: i32) -> u32? {
+  if value < 0 { return none }
+  for back in 1..=min(i, i - min(first, i)) { if r.defines_at(r.at(i - back), value) != none { return i - back } }
+  return none
+}
+
+// Whether operation [at] reads [param], or what hangs on it in the turn.
+positional fn hangs(
+  r: &Revisions.Revision,
+  at: u32,
+  first: u32,
+  param: i32,
+  left: u32 in 0..=most_deep,
+) -> bool depth most_deep + 1 bound 4096 {
+  for u in r.uses(r.at(at)) {
+    if u.value == param { return true }
+    if left == 0 { continue }
+    let before = maker(&r, at, first, u.value) else { continue }
+    let on = hangs(&r, before, first, param, left - 1) else false
+    if on { return true }
+  }
+  return false
+}

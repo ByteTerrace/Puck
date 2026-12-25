@@ -8,6 +8,8 @@ import Faults
 import Os
 import Texts
 import TrialCode
+import TrialPages
+import TrialWeb
 
 // How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
 // its looks and asks no clock, so a computer that slept has not used up the time.
@@ -36,7 +38,7 @@ fn begin() -> bool {
   Faults.watch(event = address(s.event))
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
       and Os.hear_faults()
-      and (Os.system == "web" or Os.thread(start = address(look), given = null, stack = 65536))
+      and Os.thread(start = address(look), given = null, stack = 65536)
 }
 
 /// Shows in [to] how code runs here, on a thread that has [stack] bytes of stack. Returns `false` where none can.
@@ -44,26 +46,11 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
   let s = &State(address(state))
   if s.opened == 0 { s.opened = if begin() then 1 else 2 }
   if s.opened != 1 { return false }
-  if Os.system == "web" {
-    // The browser is the processor, and a loop that does not end stops by a count ([TrialCode]).
-    to = TrialCode.Host(
-      place = null,
-      release = null,
-      call = address(call),
-      module = address(module),
-      drop = address(drop),
-      stack = stack,
-      sha = false,
-      upper = Cpu.isa_level() == 2,
-      windows = false,
-      web = true,
-      answers = Answered.Answers(),
-    )
-    return true
-  }
+  let browser = stack([ptr; 2])
+  // Where a browser runs the code, a loop that does not end stops by a count ([TrialPages]).
+  let is_page = Os.browser(to = &browser)
   to = TrialCode.Host(
-    module = null,
-    drop = null,
+    browser = TrialPages.Browser(module = browser[0], drop = browser[1]),
     place = address(place),
     release = address(release),
     call = address(call),
@@ -71,9 +58,17 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     upper = Cpu.isa_level() == 2,
     sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
-    web = true,
+    native = not is_page,
+    web = null,
     answers = Answered.told(asked()),
   )
+  return true
+}
+
+/// Does what [host] does, and has [to] try the WebAssembly too if [web], or in a page, where nothing else runs.
+export fn host_of_trials(to: &TrialCode.Host, stack: u64, web: bool) -> bool {
+  if not host(to = &to, stack = stack) { return false }
+  if web or not to.native { to.web = address(make_web) }
   return true
 }
 
@@ -97,6 +92,9 @@ fn asked() -> Answered.Answers {
   return all
 }
 
+// [host] does not lead here, so nothing that is kept of machine code follows from it.
+fn make_web(work: ptr, told: ptr) -> u32 { return TrialWeb.make(work, told) }
+
 fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   let at = Os.reserve(bytes = count)
   if at == null { return null }
@@ -109,12 +107,6 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
 }
 
 fn release(copy: ptr) { Os.release(at = copy) }
-
-fn module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
-  return Os.place_module(bytes = bytes, count = count, base = base, to = to, exports = exports)
-}
-
-fn drop(module: u64) { Os.drop_module(module = module) }
 
 fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let s = &State(address(state))

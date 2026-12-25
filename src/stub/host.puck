@@ -181,8 +181,8 @@ fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, nam
 // The 32 bytes of the digest at p.
 positional fn digest_at(p: ptr) -> [u8] where length(result) == 32 { return view_from_pointer([u8], p, 32) }
 
-// Hands the file of a store that was read to the node, which has it until release(). Returns 0, or what is wrong: 1 absent,
-// 2 damaged, 4 unreadable.
+// Hands the file of a store that was read to the node, which has it until release(). Returns 0, or what is wrong: 1
+// absent, 2 damaged, 4 unreadable.
 fn handed(result: Cas.Result, file: [u8], view: ptr, length: ptr) -> u32 {
   match result {
     good {
@@ -465,7 +465,8 @@ fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 // install: unimplemented; always returns 1 (failure).
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
-// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline, and from bit 32 the ISA whose images are mapped.
+// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline, and from bit 32 the ISA whose images are
+// mapped.
 fn cpu() -> u64 { return u64(Cpu.features()) | (u64(Cpu.isa_level()) << 32) }
 
 // ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).
@@ -513,7 +514,8 @@ fn edit(view: ptr, length: ptr) -> u32 {
   )
 }
 
-// team: starts up to helpers threads that run the steps of a loop with the tick thread. Returns how many help, 0 after seal.
+// team: starts up to helpers threads that run the steps of a loop with the tick thread. Returns how many help, 0 after
+// seal.
 fn team(helpers: u32, stack: u64) -> u32 {
   if State(address(state)).sealed { return 0 }
   return Team.begin(helpers = helpers, stack = stack)
@@ -528,9 +530,10 @@ fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   Team.each(count = count, target = target, host = host, own = own)
 }
 
-// attempt: runs target(context) in a protected call ([Faults]), on any thread with room on its stack for world code. No more
-// than [Faults.ranges] threads do so at a time. Returns 0 if target returned. If a fault in the code of [plan] ended it, writes what happened to the 256 bytes at
-// [text] and returns their count. A fault in other code, such as the node's own, ends the process.
+// attempt: runs target(context) in a protected call ([Faults]), on any thread with room on its stack for world code. No
+// more than [Faults.ranges] threads do so at a time. Returns 0 if target returned. If a fault in the code of [plan]
+// ended it, writes what happened to the 256 bytes at [text] and returns their count. A fault in other code, such as the
+// node's own, ends the process.
 fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   let ended = stack(Faults.Call)
   if Faults.run_tick(thread = Os.thread_id(), target = target, context = context, out = &ended) { return 0 }
@@ -538,8 +541,9 @@ fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
   if not Map.find(mapping = ptr(plan), at = ended.instruction, to = &place) { Os.end_by_fault(call = address(ended)) }
   let w = stack(Texts.Writer(to = view_from_pointer(&[u8], text, fault_text_most)))
   Faults.describe(w = &w, fault = &ended)
-  // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its place.
-  if ended.cause != .program {
+  // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its
+  // place. A page cannot say in which one it is.
+  if ended.cause != .program and length(place.image) != 0 {
     w.write(", at byte ")
     w.write_number(place.offset)
     w.write(" of image ")

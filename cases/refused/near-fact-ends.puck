@@ -1,15 +1,15 @@
 module Facti128
-fn low(x: i128) -> i128 where x >= least(i128) { return x } // says T047
-fn high(x: i128) -> i128 where x <= greatest(i128) { return x } // says T047
+fn low(x: i128) -> i128 where x >= least(i128) { return x }  // says T047
+fn high(x: i128) -> i128 where x <= greatest(i128) { return x }  // says T047
 
 module Factu128
-fn low(x: u128) -> u128 where x >= least(u128) { return x } // says T047
-fn high(x: u128) -> u128 where x <= greatest(u128) { return x } // says T047
+fn low(x: u128) -> u128 where x >= least(u128) { return x }  // says T047
+fn high(x: u128) -> u128 where x <= greatest(u128) { return x }  // says T047
 
 module Facti256
-fn low(x: i256) -> i256 where x >= least(i256) { return x } // says T047
-fn high(x: i256) -> i256 where x <= greatest(i256) { return x } // says T047
+fn low(x: i256) -> i256 where x >= least(i256) { return x }  // says T047
+fn high(x: i256) -> i256 where x <= greatest(i256) { return x }  // says T047
 
 module Factu256
-fn low(x: u256) -> u256 where x >= least(u256) { return x } // says T047
-fn high(x: u256) -> u256 where x <= greatest(u256) { return x } // says T047
+fn low(x: u256) -> u256 where x >= least(u256) { return x }  // says T047
+fn high(x: u256) -> u256 where x <= greatest(u256) { return x }  // says T047

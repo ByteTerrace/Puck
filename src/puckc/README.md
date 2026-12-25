@@ -240,8 +240,9 @@ line below takes the commands of `puckc` over the sources in the page, such as `
 file that one of them wrote.
 
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a program
-for one. No browser is needed to try them: `check` runs each test as WebAssembly too, `states` plays every world as that,
-and so does `run --end web`.
+for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
+that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
+what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
 
 ## What a save does again
 
@@ -377,8 +378,8 @@ each, and compares it with a full build. Taking an edit back is the first save o
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
 
-`puckc states` plays each world twice, as machine code and as WebAssembly that became machine code again
-([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
+`puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
+WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.

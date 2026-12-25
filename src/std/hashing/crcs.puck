@@ -1,0 +1,94 @@
+/// Checksums that storage services ask for beside a body: CRC-32 (IEEE 802.3), CRC-32C (RFC 3720) and CRC-64/NVME (NVM
+/// Express, NVM Command Set 1.0), which is also the `x-ms-content-crc64` of Azure Storage. They find what a line has
+/// broken, and nothing that somebody meant to change. To find something in a table, take [MulCrc].
+///
+///     var state = Crcs.begin(.crc64nvme)
+///     state = Crcs.update(state = state, data = part, kind = .crc64nvme)
+///     let sum = Crcs.end(state, .crc64nvme)
+///
+/// It goes by tables of eight bytes at a time (Kounavis and Berry, 2008).
+module Crcs
+
+/// Which one.
+export enum Kind { crc32 crc32c crc64nvme }
+
+// Each polynomial has the bit of its highest power on the right, as all of these go through a byte from its lowest bit
+// on.
+const ieee: u64 = 0xEDB88320
+const castagnoli: u64 = 0x82F63B78
+const nvme: u64 = 0x9A6C9329AC4BC9B5
+
+/// Returns the bytes of such a checksum.
+export positional fn bytes_of(kind: Kind) -> u64 in 4..=8 {
+  return match kind {
+    crc32, crc32c { 4 }
+    crc64nvme { 8 }
+  }
+}
+
+// What a register that holds [byte] alone becomes with [zeros] bytes of zeros behind it.
+positional fn reached(byte: u64, zeros: u32 in 0..8, polynomial: u64) -> u64 {
+  var crc = byte
+  for _ in 0..8 * zeros + 8 { crc = (crc >> 1) ^ (if crc & 1 == 1 then polynomial else 0) }
+  return crc
+}
+
+const ieee_rows: [[u64; 256]; 8] = [for k in 0..8 { [for i in 0..256 { reached(i, k, ieee) }] }]
+const castagnoli_rows: [[u64; 256]; 8] = [for k in 0..8 { [for i in 0..256 { reached(i, k, castagnoli) }] }]
+const nvme_rows: [[u64; 256]; 8] = [for k in 0..8 { [for i in 0..256 { reached(i, k, nvme) }] }]
+
+positional fn all_ones(kind: Kind) -> u64 { return if bytes_of(kind) == 4 then 0xFFFFFFFF else greatest(u64) }
+
+/// The state before any byte.
+export positional fn begin(kind: Kind) -> u64 { return all_ones(kind) }
+
+/// Returns the checksum of what [state] was given, as a number.
+export positional fn end(state: u64, kind: Kind) -> u64 { return state ^ all_ones(kind) }
+
+positional fn over(state: u64, data: [u8], rows: [[u64; 256]; 8]) -> u64 {
+  var crc = state
+  let whole = length(data) / 8
+  for k in 0..whole {
+    let x = load(u64, data[k * 8..]) ^ crc
+    crc = rows[7][x & 255]
+        ^ rows[6][(x >> 8) & 255]
+        ^ rows[5][(x >> 16) & 255]
+        ^ rows[4][(x >> 24) & 255]
+        ^ rows[3][(x >> 32) & 255]
+        ^ rows[2][(x >> 40) & 255]
+        ^ rows[1][(x >> 48) & 255]
+        ^ rows[0][x >> 56]
+  }
+  for c in data[whole * 8..] { crc = (crc >> 8) ^ rows[0][(crc ^ c) & 255] }
+  return crc
+}
+
+/// Goes on from [state] over [data].
+export fn update(state: u64, data: [u8], kind: Kind) -> u64 {
+  return match kind {
+    crc32 { over(state, data, ieee_rows) }
+    crc32c { over(state, data, castagnoli_rows) }
+    crc64nvme { over(state, data, nvme_rows) }
+  }
+}
+
+/// Returns the checksum of [data].
+export fn of(data: [u8], kind: Kind) -> u64 { return end(update(state = begin(kind), data = data, kind = kind), kind) }
+
+// The check values that the catalogue of parametrised CRC algorithms lists.
+example {
+  of(data = "123456789", kind = .crc32) == 0xCBF43926
+  of(data = "123456789", kind = .crc32c) == 0xE3069283
+  of(data = "123456789", kind = .crc64nvme) == 0xAE8B14860A799888
+  of(data = "", kind = .crc64nvme) == 0
+}
+
+property(data: [u8], at: u32 in 0..=40) {
+  for kind in stack([Kind.crc32, .crc32c, .crc64nvme]) {
+    let cut = min(at, length(data))
+    let first = update(state = begin(kind), data = data[0..cut], kind = kind)
+    if end(update(state = first, data = data[cut..], kind = kind), kind) != of(data = data, kind = kind) {
+      return false
+    }
+  }
+}

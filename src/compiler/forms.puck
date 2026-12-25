@@ -367,10 +367,15 @@ export enum Form: u16 {
   broad_shift_right_each = 313
   broad_shift_right_each_signed = 314
   broad_rotate_each = 315
+  // The sum with a carry of which the flag of another one hears nothing.
+  over_apart = 316
+  over_other = 317
+  // Counts a turn down in rcx, and no flag hears of it.
+  count_apart = 318
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 316
+export const named: u32 = 319
 
 positional struct Named { form: Form text: [u8] }
 
@@ -767,7 +772,10 @@ const texts: [Named] = [
   (.broad_shift_left_each, "psllvw+.64 d a b"),
   (.broad_shift_right_each, "psrlvw+.64 d a b"),
   (.broad_shift_right_each_signed, "psravw+.64 d a b"),
-  (.broad_rotate_each, "prolvd+.64 d a b")
+  (.broad_rotate_each, "prolvd+.64 d a b"),
+  (.over_apart, "take d a b; adcx d b"),
+  (.over_other, "take d a b; adox d b"),
+  (.count_apart, "lea d [a+n]; mov rcx d")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

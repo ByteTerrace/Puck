@@ -1,0 +1,557 @@
+/// What the modules of this folder need of the system that a program runs on: a clock, chance, variables, files,
+/// connections, ciphers and other programs. Nothing here calls a system. The program hands over a table of functions at
+/// its start, those of `src/net/native` or of `src/net/web`, and everything in this folder goes through that. So the
+/// same credential and the same upload run on Windows, on Linux and in a page. Without a table every call is answered
+/// as by a system that has nothing.
+///
+/// No world can call any of this: what it does depends on the machine, which the checker refuses in a simulation
+/// (`E002`). What a world needs from outside arrives as an input of a tick.
+///
+/// The module is raw because the table has addresses.
+raw module Surroundings
+import Pages
+
+/// What a system can do for the modules here, each a function with the signature that the module declares for it.
+export enum Task: u32 {
+  now = 0
+  seconds = 1
+  sleep = 2
+  random = 3
+  variable = 4
+  wait = 5
+  wake = 6
+  thread = 7
+  file_open = 8
+  file_size = 9
+  file_read = 10
+  file_write = 11
+  file_close = 12
+  file_keep = 13
+  file_remove = 14
+  connect = 15
+  secure = 16
+  send = 17
+  receive = 18
+  is_calm = 19
+  hang_up = 20
+  listen = 21
+  accept = 22
+  fetch = 23
+  fetched = 24
+  fetch_read = 25
+  fetch_end = 26
+  hmac = 27
+  sign = 28
+  certificates = 29
+  protect = 30
+  run = 31
+  show = 32
+  ask = 33
+  keep = 34
+  file_move = 35
+  say = 36
+  prompt = 37
+  memory = 38          /// Has a `Pages.System` take memory from the system, as `Os.open_memory` does.
+}
+
+const tasks: u32 = 39
+
+/// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
+/// as well.
+export struct Table {
+  is_page: bool                /// Whether it is a page of the web, where a request is a `fetch` and nothing connects.
+  functions: [ptr; tasks]
+}
+
+/// Has [table] do [task] by the function at [does].
+export positional fn put(table: &Table, task: Task, does: ptr) { table.functions[u32(task)] = does }
+
+/// A private key with its certificates, where it lies and what is to be signed with it.
+export struct Key {
+  /// Of a file with a NUL behind it: PEM or PKCS #12. Or `cert:/CurrentUser/My/<thumbprint>`.
+  path: ptr = null
+  path_count: u64 = 0
+  text: ptr = null             /// The PEM itself, if there is no path.
+  text_count: u64 = 0
+  password: ptr = null
+  password_count: u64 = 0
+  message: ptr = null
+  message_count: u64 = 0
+}
+
+/// How something is signed, by the names of RFC 7518.
+export enum Way: u32 { rs256 = 1 ps256 = 2 es256 = 3 es384 = 4 }
+
+/// Why a connection does not stand.
+export enum Met: u32 {
+  there = 0
+  unknown_name = 1
+  nobody_there = 2
+  no_tls = 3           /// The system has no library for it.
+  broken_tls = 4
+  untrusted = 5        /// No authority that the system trusts stands behind the certificate, or it was revoked.
+  other_name = 6       /// The certificate is for another host.
+  expired = 7
+  other_pin = 8        /// It is not the one with the thumbprint that was asked for.
+}
+
+/// What a page is asked to do with an address.
+export enum Visit: u32 {
+  /// Opens it in a window of its own, and returns the address that this ends at once it is back here.
+  window = 1
+  frame = 2            /// The same in a frame that nobody sees.
+  leave = 3            /// Goes there. The page ends.
+  arrived = 4          /// Returns the address that this page was opened with, and takes its answer out of the bar.
+}
+
+foreign puck {
+  fn tells() -> u64
+  fn hands(system: ptr)
+  fn passes(milliseconds: u32)
+  fn fills(to: ptr, count: u64) -> u32
+  fn finds(name: ptr, to: ptr, room: u64) -> i64
+  fn waits(at_word: ptr, expected: u32, time: u64)
+  fn wakes(at_word: ptr, count: u32)
+  fn starts(start: ptr, given: ptr, stack: u64) -> u32
+  fn opens(path: ptr, how: u32) -> u64
+  fn sizes(file: u64) -> i64
+  fn moves(file: u64, place: u64, bytes: ptr, count: u64) -> i64
+  fn closes(number: u64)
+  fn keeps_file(path: ptr, bytes: ptr, count: u64) -> u32
+  fn removes(path: ptr) -> u32
+  fn moves_file(from: ptr, to: ptr) -> u32
+  fn connects(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
+  fn secures(link: u64, host: ptr, count: u64, pin: ptr, pin_count: u64, until: u64) -> u32
+  fn sends(link: u64, bytes: ptr, count: u64, until: u64) -> u32
+  fn receives(link: u64, to: ptr, room: u64, until: u64) -> i64
+  fn asks_calm(link: u64) -> u32
+  fn listens(port: u32, got: ptr) -> u64
+  fn accepts(door: u64, until: u64) -> u64
+  fn fetches(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32) -> u64
+  fn reads_fetched(number: u64, to: ptr, room: u64) -> i64
+  fn macs(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
+  fn signs(how: u32, key: ptr, to: ptr, room: u64) -> i64
+  fn lists(key: ptr, to: ptr, room: u64) -> i64
+  fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
+  fn runs(line: ptr, to: ptr, room: u64, patience: u32, code: ptr) -> i64
+  fn shows(url: ptr) -> u32
+  fn visits(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64) -> i64
+  fn keeps_text(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
+}
+
+cell given
+
+/// Takes the functions of the [Table] at [table], which has to stay where it is until the program ends.
+export positional fn take(table: ptr) { store(ptr, address(given), table) }
+
+/// Has the table in use do [task] by the function at [does] from now on, and returns the one before: for a trial that
+/// wants to be the browser, the user at the keyboard or the clock.
+export positional fn swap(task: Task, does: ptr) -> ptr {
+  let all = &table()
+  if length(all) == 0 { return null }
+  let before = all[0].functions[u32(task)]
+  all[0].functions[u32(task)] = does
+  return before
+}
+
+fn table() -> &[Table] {
+  let from = load(ptr, address(given))
+  return view_from_pointer(&[Table], from, if from == null then 0 else 1)
+}
+
+positional fn own(task: Task) -> ptr {
+  let all = &table()
+  if length(all) == 0 { return null }
+  return all[0].functions[u32(task)]
+}
+
+positional fn told(count: i64, room: u64) -> u64? { return if count < 0 or u64(count) > room then none else u64(count) }
+
+/// Whether this is a page of the web.
+export fn is_page() -> bool {
+  let all = &table()
+  return length(all) > 0 and all[0].is_page
+}
+
+/// Has [to] take memory from the system. Returns `false` without a table.
+export positional fn give_memory(to: &Pages.System) -> bool {
+  let all = &table()
+  if length(all) == 0 { return false }
+  let f = all[0].functions[u32(Task.memory)]
+  if f == null { return false }
+  hands(at = f, system = address(to))
+  let secret = stack([u8; 8])
+  if not random(secret) { return false }
+  to.secret = load(u64, secret)
+  return true
+}
+
+/// The nanoseconds of a clock that only goes forward.
+export fn now() -> u64 {
+  let f = own(.now)
+  return if f == null then 0 else tells(at = f)
+}
+
+/// The seconds since 1970 by the clock of the machine.
+export fn seconds() -> u64 {
+  let f = own(.seconds)
+  return if f == null then 0 else tells(at = f)
+}
+
+/// Lets [milliseconds] pass.
+export positional fn sleep(milliseconds: u32) {
+  let f = own(.sleep)
+  if f != null { passes(at = f, milliseconds = milliseconds) }
+}
+
+/// Fills [to] with random numbers for keys and secrets. Returns `false` if the system gives none.
+export positional fn random(to: &[u8]) -> bool {
+  let f = own(.random)
+  return f != null and fills(at = f, to = address(to), count = length(to)) == 1
+}
+
+/// Writes the variable [name], which ends with a NUL, to [to]. Returns `none` if there is none, or if it is empty or
+/// longer than [to].
+export positional fn variable(name: [u8], to: &[u8]) -> u64? {
+  let f = own(.variable)
+  if f == null or not ends_with_zero(name) { return none }
+  let count = finds(at = f, name = address(name), to = address(to), room = length(to))
+  return if count <= 0 then none else told(count, length(to))
+}
+
+positional fn ends_with_zero(text: [u8]) -> bool { return length(text) > 0 and text[length(text) - 1] == 0 }
+
+/// Waits until somebody [wake]s the `u32` at [word], for [time] ns at most, if [expected] stands there.
+export positional fn wait(word: ptr, expected: u32, time: u64) {
+  let f = own(.wait)
+  if f != null { waits(at = f, at_word = word, expected = expected, time = time) }
+}
+
+/// Wakes all who wait for the `u32` at [word].
+export positional fn wake(word: ptr) {
+  let f = own(.wake)
+  if f != null { wakes(at = f, at_word = word, count = greatest(u32)) }
+}
+
+/// Starts a thread that calls the function at [start], a `fn(given: ptr) -> u32`, with [with]. In a page threads take
+/// turns, and one goes on while others wait for the network.
+export positional fn thread(start: ptr, with: ptr, stack: u64) -> bool {
+  let f = own(.thread)
+  return f != null and starts(at = f, start = start, given = with, stack = stack) == 1
+}
+
+// ---- Files
+
+/// What a file is opened for: to read it, to write a new and empty one, or to write into one that is there.
+export enum Use: u32 { reads = 0 begins = 1 goes_on = 2 }
+
+/// Opens the file [path], which ends with a NUL. Returns 0 if that cannot be.
+export positional fn open_file(path: [u8], use: Use) -> u64 {
+  let f = own(.file_open)
+  if f == null or not ends_with_zero(path) { return 0 }
+  return opens(at = f, path = address(path), how = u32(use))
+}
+
+/// Returns the bytes of [file].
+export positional fn size_of(file: u64) -> u64? {
+  let f = own(.file_size)
+  if f == null { return none }
+  return told(sizes(at = f, file = file), greatest(u64))
+}
+
+/// Reads into [to] from the byte [place] of [file] on, as much as fits or is there. Several threads can read at once.
+export positional fn read_file(file: u64, place: u64, to: &[u8]) -> u64? {
+  let f = own(.file_read)
+  if f == null { return none }
+  return told(moves(at = f, file = file, place = place, bytes = address(to), count = length(to)), length(to))
+}
+
+/// Writes all of [bytes] to the byte [place] of [file] on. Several threads can write at once.
+export positional fn write_file(file: u64, place: u64, bytes: [u8]) -> bool {
+  let f = own(.file_write)
+  return f != null and moves(at = f, file = file, place = place, bytes = address(bytes), count = length(bytes)) >= 0
+}
+
+/// Closes [file].
+export positional fn close_file(file: u64) {
+  let f = own(.file_close)
+  if f != null and file != 0 { closes(at = f, number = file) }
+}
+
+/// Puts [bytes] in the place of the file [path] in one step, as a file that only the user of the program can read.
+/// Makes the folder that it lies in if there is none.
+export positional fn keep_file(path: [u8], bytes: [u8]) -> bool {
+  let f = own(.file_keep)
+  return f != null
+      and ends_with_zero(path)
+      and keeps_file(at = f, path = address(path), bytes = address(bytes), count = length(bytes)) == 1
+}
+
+/// Moves the file [from] to [to], over what is there.
+export positional fn move_file(from: [u8], to: [u8]) -> bool {
+  let f = own(.file_move)
+  return f != null
+      and ends_with_zero(from)
+      and ends_with_zero(to)
+      and moves_file(at = f, from = address(from), to = address(to)) == 1
+}
+
+/// Takes the file [path] away.
+export positional fn remove_file(path: [u8]) -> bool {
+  let f = own(.file_remove)
+  return f != null and ends_with_zero(path) and removes(at = f, path = address(path)) == 1
+}
+
+// ---- Connections
+
+/// Connects to [port] of [host], and writes why that did not work to [why]. Returns 0 then.
+export positional fn connect(host: [u8], port: u32, until: u64, why: &[Met; 1]) -> u64 {
+  let f = own(.connect)
+  why[0] = .nobody_there
+  if f == null { return 0 }
+  let code = stack(8)
+  let link = connects(at = f, host = address(host), count = length(host), port = port, until = until, why = code)
+  why[0] = Met(load(u32, code)) else .nobody_there
+  return link
+}
+
+/// Goes on under TLS with [host], whose certificate the system checks. With a [pin], the SHA-1 thumbprint of a
+/// certificate, that alone counts, for the one kind of host that hands it to its programs.
+export positional fn secure(link: u64, host: [u8], pin: [u8], until: u64) -> Met {
+  let f = own(.secure)
+  if f == null { return .no_tls }
+  return Met(secures(
+    at = f,
+    link = link,
+    host = address(host),
+    count = length(host),
+    pin = address(pin),
+    pin_count = length(pin),
+    until = until,
+  ))
+      else .broken_tls
+}
+
+/// Sends all of [bytes] before the clock is at [until].
+export positional fn send(link: u64, bytes: [u8], until: u64) -> bool {
+  let f = own(.send)
+  return f != null and sends(at = f, link = link, bytes = address(bytes), count = length(bytes), until = until) == 1
+}
+
+/// Receives what has come into [to], waiting until [until]. Returns 0 at the end, and `none` if it broke or took too
+/// long.
+export positional fn receive(link: u64, to: &[u8], until: u64) -> u64? {
+  let f = own(.receive)
+  if f == null { return none }
+  return told(receives(at = f, link = link, to = address(to), room = length(to), until = until), length(to))
+}
+
+/// Whether [link] stands and nothing has come over it.
+export positional fn is_calm(link: u64) -> bool {
+  let f = own(.is_calm)
+  return f != null and asks_calm(at = f, link = link) == 1
+}
+
+/// Ends [link], or a door of [listen].
+export positional fn hang_up(link: u64) {
+  let f = own(.hang_up)
+  if f != null and link != 0 { closes(at = f, number = link) }
+}
+
+/// Opens a door at 127.0.0.1 that [accept] waits at. For [port] 0 the system chooses one. Writes the port to [got].
+export positional fn listen(port: u32, got: &[u32; 1]) -> u64 {
+  let f = own(.listen)
+  return if f == null then 0 else listens(at = f, port = port, got = address(got))
+}
+
+/// Waits for the next connection at [door], or returns 0 once the clock is at [until].
+export positional fn accept(door: u64, until: u64) -> u64 {
+  let f = own(.accept)
+  return if f == null then 0 else accepts(at = f, door = door, until = until)
+}
+
+// ---- Requests of a page
+
+/// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header.
+export positional fn fetch(head: [u8], body: [u8], patience: u32) -> u64 {
+  let f = own(.fetch)
+  if f == null { return 0 }
+  return fetches(
+    at = f,
+    head = address(head),
+    count = length(head),
+    body = address(body),
+    body_count = length(body),
+    patience = patience,
+  )
+}
+
+/// Waits for the answer, and writes the status and a line for each header to [to]. Returns `none` if there is none.
+export positional fn fetched(number: u64, to: &[u8]) -> u64? {
+  let f = own(.fetched)
+  if f == null { return none }
+  return told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to))
+}
+
+/// Reads what is next of the body, 0 at the end, or `none` if it broke off.
+export positional fn fetch_read(number: u64, to: &[u8]) -> u64? {
+  let f = own(.fetch_read)
+  if f == null { return none }
+  return told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to))
+}
+
+/// Lets go of the answer, or ends the request if it is still under way.
+export positional fn fetch_end(number: u64) {
+  let f = own(.fetch_end)
+  if f != null and number != 0 { closes(at = f, number = number) }
+}
+
+// ---- Ciphers
+
+/// Writes the HMAC-SHA-256 (RFC 2104) of [data] under [key] to [to]. The library of the system does it, in a time that
+/// says nothing of the key.
+export positional fn hmac(key: [u8], data: [u8], to: &[u8; 32]) -> bool {
+  let f = own(.hmac)
+  return f != null
+      and macs(
+        at = f,
+        key = address(key),
+        key_count = length(key),
+        data = address(data),
+        count = length(data),
+        to = address(to),
+      ) == 1
+}
+
+/// Signs the message of [key] and returns how many bytes of [to] the signature has. A page signs nothing: it holds no
+/// key.
+export positional fn sign(how: Way, key: &Key, to: &[u8]) -> u64? {
+  let f = own(.sign)
+  if f == null { return none }
+  return told(signs(at = f, how = u32(how), key = address(key), to = address(to), room = length(to)), length(to))
+}
+
+/// Does [sign] with [message] in the place of that of [key].
+export positional fn sign_message(how: Way, key: &Key, message: [u8], to: &[u8]) -> u64? {
+  key.message = address(message)
+  key.message_count = length(message)
+  return sign(how, &key, &to)
+}
+
+/// Has [key] be the one in the file [path], which ends with a NUL, or the one that [text] is, opened with [password].
+export positional fn name_key(key: &Key, path: [u8], text: [u8], password: [u8]) {
+  key.path = address(path)
+  key.path_count = length(path)
+  key.text = address(text)
+  key.text_count = length(text)
+  key.password = address(password)
+  key.password_count = length(password)
+}
+
+/// Writes the certificates that go with [key] to [to], that of the key first: each as its length in 32 bits and its
+/// bytes in DER.
+export positional fn certificates(key: &Key, to: &[u8]) -> u64? {
+  let f = own(.certificates)
+  if f == null { return none }
+  return told(lists(at = f, key = address(key), to = address(to), room = length(to)), length(to))
+}
+
+/// Seals [bytes] so that only this user of this machine can open them, or [opens] what was sealed so. Returns `none`
+/// where the system has nothing for it.
+export positional fn protect(opens: bool, bytes: [u8], to: &[u8]) -> u64? {
+  let f = own(.protect)
+  if f == null { return none }
+  return told(
+    protects(
+      at = f,
+      opens = if opens then 1 else 0,
+      bytes = address(bytes),
+      count = length(bytes),
+      to = address(to),
+      room = length(to),
+    ),
+    length(to),
+  )
+}
+
+// ---- Other programs, and the page
+
+/// Has the shell of the system run [line], which ends with a NUL, for [patience] ms at most, and writes what it said on
+/// its standard output to [to]. Returns `none` if it did not start, went on too long or said more than fits. [code]
+/// gets the code that it ended with. Its errors go nowhere, since they can have something in them that nobody should
+/// keep.
+export positional fn run(line: [u8], to: &[u8], patience: u32, code: &[u32; 1]) -> u64? {
+  let f = own(.run)
+  if f == null or not ends_with_zero(line) { return none }
+  return told(
+    runs(at = f, line = address(line), to = address(to), room = length(to), patience = patience, code = address(code)),
+    length(to),
+  )
+}
+
+/// Opens [url], which ends with a NUL, in the browser of the user.
+export positional fn show(url: [u8]) -> bool {
+  let f = own(.show)
+  return f != null and ends_with_zero(url) and shows(at = f, url = address(url)) == 1
+}
+
+/// Has the page go to [url] and come [back], as [how] says, and writes the address that it came back with to [to].
+export positional fn visit(how: Visit, url: [u8], back: [u8], to: &[u8]) -> u64? {
+  let f = own(.ask)
+  if f == null { return none }
+  return told(
+    visits(
+      at = f,
+      how = u32(how),
+      url = address(url),
+      count = length(url),
+      back = address(back),
+      back_count = length(back),
+      to = address(to),
+      room = length(to),
+    ),
+    length(to),
+  )
+}
+
+/// Shows [text] to whoever sits in front of the program, such as the code that has to be typed in on another device.
+export positional fn say(text: [u8]) {
+  let f = own(.say)
+  if f != null { let _ = sends(at = f, link = 0, bytes = address(text), count = length(text), until = 0) }
+}
+
+/// Shows [text] and writes the line that the user types to [to], such as the code of an authenticator.
+export positional fn prompt(text: [u8], to: &[u8]) -> u64? {
+  let f = own(.prompt)
+  if f == null { return none }
+  return told(
+    protects(at = f, opens = 0, bytes = address(text), count = length(text), to = address(to), room = length(to)),
+    length(to),
+  )
+}
+
+/// Keeps [text] under [name], which ends with a NUL, as long as the window of the page is open, or forgets it if it is
+/// empty.
+export positional fn keep_text(name: [u8], text: [u8]) -> bool {
+  let f = own(.keep)
+  if f == null or not ends_with_zero(name) { return false }
+  return keeps_text(
+    at = f,
+    how = 1,
+    name = address(name),
+    text = address(text),
+    count = length(text),
+    to = null,
+    room = 0,
+  ) >= 0
+}
+
+/// Writes what [keep_text] kept to [to].
+export positional fn kept_text(name: [u8], to: &[u8]) -> u64? {
+  let f = own(.keep)
+  if f == null or not ends_with_zero(name) { return none }
+  return told(
+    keeps_text(at = f, how = 0, name = address(name), text = null, count = 0, to = address(to), room = length(to)),
+    length(to),
+  )
+}

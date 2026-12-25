@@ -1,0 +1,759 @@
+/// What takes a secret key, done by the library of the system in a time that does not depend on that key: CNG on
+/// Windows, and libcrypto on Linux. `src/channel/keys.puck` has the same rule. Windows also finds certificates in the
+/// store of the user or the machine, and seals bytes for one user (DPAPI). On Linux a key that lies in the keyring of
+/// the user (libsecret) seals them.
+///
+/// The module is raw because these libraries take and give addresses.
+raw module Ciphers
+import Base64
+import Bytes
+import Os
+import Surroundings
+import Sha256
+import Sha384
+import Texts
+import Views
+
+// ---- Windows
+
+foreign c {
+  fn hash_once(algorithm: ptr, key: ptr, key_count: u32, data: ptr, count: u32, to: ptr, room: u32) -> u32
+  fn open_provider(to: ptr, name: ptr, flags: u32) -> u32
+  fn import_key(provider: ptr, wrapping: ptr, form: ptr, list: ptr, to: ptr, bytes: ptr, count: u32, flags: u32) -> u32
+  fn sign_hash(key: ptr, padding: ptr, hash: ptr, hash_count: u32, to: ptr, room: u32, count: ptr, flags: u32) -> u32
+  fn free_object(object: ptr) -> u32
+  fn import_store(blob: ptr, password: ptr, flags: u32) -> ptr
+  fn open_store(provider: ptr, form: u32, crypt: ptr, flags: u32, name: ptr) -> ptr
+  fn close_store(store: ptr, flags: u32) -> i32
+  fn next_certificate(store: ptr, before: ptr) -> ptr
+  fn find_certificate(store: ptr, form: u32, flags: u32, kind: u32, what: ptr, before: ptr) -> ptr
+  fn free_certificate(certificate: ptr) -> i32
+  fn property_of(certificate: ptr, property: u32, to: ptr, count: ptr) -> i32
+  fn acquire_key(certificate: ptr, flags: u32, nothing: ptr, key: ptr, kind: ptr, is_ours: ptr) -> i32
+  fn seal(from: ptr, name: ptr, more: ptr, nothing: ptr, prompt: ptr, flags: u32, to: ptr) -> i32
+  fn free_local(at_place: ptr) -> ptr
+}
+
+fn bcrypt(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name = name) }
+fn ncrypt(name: ptr) -> ptr { return Os.symbol(library = "ncrypt.dll", name = name) }
+fn crypt32(name: ptr) -> ptr { return Os.symbol(library = "crypt32.dll", name = name) }
+fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
+
+positional fn wide(text: [u8], to: &[u16; 256]) -> ptr {
+  for i in 0..255 { to[i] = text[i] else 0 }
+  to[255] = 0
+  return address(to)
+}
+
+// BCRYPT_HMAC_SHA256_ALG_HANDLE of bcrypt.h: a handle that is always there.
+const hmac_sha256: u64 = 0xB1
+
+/// See [Surroundings.hmac].
+export positional fn hmac(key: [u8], data: [u8], to: ptr) -> bool {
+  if Os.system == "win" {
+    let hashes = bcrypt(name = "BCryptHash")
+    return hashes != null
+        and hash_once(
+          at = hashes,
+          algorithm = ptr(hmac_sha256),
+          key = address(key),
+          key_count = u32(length(key)),
+          data = address(data),
+          count = u32(length(data)),
+          to = to,
+          room = 32,
+        ) == 0
+  }
+  let macs = crypto(name = "HMAC")
+  let kinds = crypto(name = "EVP_sha256")
+  if macs == null or kinds == null { return false }
+  // Without a key libcrypto takes the last one, so an empty one needs an address.
+  return mac_once(
+    at = macs,
+    kind = take_nothing(at = kinds),
+    key = if length(key) == 0 then stack(8) else address(key),
+    key_count = i32(min(length(key), 0x7FFFFFFF)),
+    data = address(data),
+    count = length(data),
+    to = to,
+    size = stack(8),
+  ) != null
+}
+
+// ---- A key in a file
+
+// What a file with a key has: PEM or PKCS #12.
+struct Found { bytes: [u8] is_pem: bool }
+
+const most_file: u64 = 1 << 20
+
+positional fn text_at(at: ptr, count: u64) -> [u8] {
+  return view_from_pointer([u8], at, if at == null then 0 else min(count, greatest(u32)))
+}
+
+// The text of the key, from its file into [room] or as it was handed over.
+positional fn text_of(key: &Surroundings.Key, room: &[u8]) -> [u8] {
+  let own = text_at(key.text, key.text_count)
+  if length(own) > 0 or key.path == null { return own }
+  let file = Os.open_read(path = key.path)
+  if file == 0 { return "" }
+  var count: u64 = 0
+  while count < length(room) bound greatest(u32) {
+    let got = Os.read(file = file, to = &room[count..]) else 0
+    if got == 0 { break }
+    count = min(sat(count + got), length(room))
+  }
+  Os.close(file = file)
+  return room[0..count]
+}
+
+// The bytes of the first part of [text] whose label ends with [label], in [to], and the label itself.
+positional fn part_of(text: &Texts.Cursor, label: [u8], to: &[u8], name: &Texts.Cursor) -> [u8]? {
+  while true bound 1000 else { return none } {
+    let begin = Texts.find(text = text.rest, part = "-----BEGIN ") else { return none }
+    text.rest = text.rest[begin + 11..] else ""
+    let end = Texts.find(text = text.rest, part = "-----") else { return none }
+    name.rest = text.rest[0..end] else ""
+    text.rest = text.rest[end + 5..] else ""
+    let close = Texts.find(text = text.rest, part = "-----END ") else { return none }
+    let body = text.rest[0..close] else ""
+    text.rest = text.rest[close..] else ""
+    if not Texts.ends_with(text = name.rest, end = label) { continue }
+    // The lines of it lie behind each other before they are decoded in place.
+    var count: u64 = 0
+    for c in body {
+      if Texts.is_blank(c = c) { continue }
+      to[count] = c else { return none }
+      count = sat(count + 1)
+    }
+    let half = length(to) / 2
+    let letters: [u8] = to[0..count] else { return none }
+    if count > half { return none }
+    return Base64.decode(text = letters, to = &to[half..], form = .plain)
+  }
+  return none
+}
+
+// Puts a value with its tag and its length in DER behind what [w] has.
+positional fn put_der(w: &Texts.Writer, tag: u8, count: u64) {
+  w.write([tag])
+  if count < 128 {
+    w.write([u8(count)])
+  } else if count < 256 {
+    w.write([0x81, u8(count)])
+  } else {
+    let some = u16(min(count, 65535))
+    w.write([0x82, u8(some >> 8), u8(some & 255)])
+  }
+}
+
+positional fn der_bytes(count: u64) -> u64 {
+  return sat(count + (if count < 128 then 2 else if count < 256 then 3 else 4))
+}
+
+// AlgorithmIdentifier of RSA, and of an elliptic curve with P-256 or P-384 (RFC 5280, RFC 5480).
+const for_rsa: [u8] = [0x30, 0x0D, 6, 9, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 1, 1, 5, 0]
+const for_p256: [u8] = [
+  0x30, 0x13, 6, 7, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 2, 1, 6, 8, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 3, 1, 7
+]
+const for_p384: [u8] = [0x30, 0x10, 6, 7, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 2, 1, 6, 5, 0x2B, 0x81, 4, 0, 0x22]
+
+// Windows takes a private key as PKCS #8 alone. This puts the older forms of RSA and of a curve into one.
+positional fn as_pkcs8(bytes: [u8], label: [u8], to: &[u8]) -> [u8] {
+  if label == "PRIVATE KEY" { return bytes }
+  let kind = if label == "RSA PRIVATE KEY" then for_rsa
+      else if Texts.find(text = bytes, part = for_p384[11..]) != none then for_p384
+      else for_p256
+  let w = stack(Texts.Writer(to = to))
+  put_der(&w, 0x30, sat(3 + length(kind) + der_bytes(length(bytes))))
+  w.write([2, 1, 0])
+  w.write(kind)
+  put_der(&w, 4, length(bytes))
+  w.write(bytes)
+  return w.written() else ""
+}
+
+// How the key of a certificate store is named: `cert:/CurrentUser/My/<thumbprint>`.
+positional fn in_store(path: [u8]) -> bool { return Texts.starts_with(text = path, front = "cert:") }
+
+// Finds the certificate and the key on Windows while [does] works with them. The key is 0 where only certificates are
+// wanted or there is none.
+positional fn with_certificates(
+  path: [u8],
+  bytes: [u8],
+  password: [u8],
+  does: fn(certificate: ptr, key: ptr, store: ptr),
+) -> bool {
+  let closes = crypt32(name = "CertCloseStore")
+  let frees = crypt32(name = "CertFreeCertificateContext")
+  let nexts = crypt32(name = "CertEnumCertificatesInStore")
+  let finds = crypt32(name = "CertFindCertificateInStore")
+  let asks = crypt32(name = "CertGetCertificateContextProperty")
+  let acquires = crypt32(name = "CryptAcquireCertificatePrivateKey")
+  let ends = ncrypt(name = "NCryptFreeObject")
+  if closes == null
+      or frees == null
+      or nexts == null
+      or finds == null
+      or asks == null
+      or acquires == null
+      or ends == null {
+    return false
+  }
+  var store: ptr = null
+  let thumbprint = stack([u8; 20])
+  let is_stored = in_store(path)
+  if is_stored {
+    let opens = crypt32(name = "CertOpenStore")
+    let place = if Texts.is_same_word(a = Texts.nth_part(path, '/', 1), b = "LocalMachine") then 0x20000u32 else 0x10000
+    let name = Texts.nth_part(path, '/', 2)
+    let digits = stack([u8; 40])
+    let shown = Texts.nth_part(path, '/', 3)
+    if opens == null or length(shown) != 40 { return false }
+    for i in 0..40 { digits[i] = Texts.lowercase(c = shown[i]) }
+    if not Texts.read_hex(text = digits, to = &thumbprint) { return false }
+    // CERT_STORE_PROV_SYSTEM_W, to be read only and only if it is there.
+    store = open_store(
+      at = opens,
+      provider = ptr(10u64),
+      form = 0,
+      crypt = null,
+      flags = place | 0x8000 | 0x4000,
+      name = wide(name, stack([u16; 256])),
+    )
+  } else {
+    let imports = crypt32(name = "PFXImportCertStore")
+    if imports == null { return false }
+    let blob = stack(16)
+    store(u32, blob, u32(length(bytes)))
+    store(ptr, blob + 8, address(bytes))
+    let word = stack([u16; 256])
+    // PKCS12_NO_PERSIST_KEY and PKCS12_ALWAYS_CNG_KSP: the key stays in memory and leaves no file behind.
+    store = import_store(at = imports, blob = blob, password = wide(password, word), flags = 0x8000 | 0x200)
+    Bytes.fill(to = address(word), value = 0, count = 512)
+  }
+  if store == null { return false }
+  var certificate: ptr = null
+  var is_done = false
+  for _ in 0..100 {
+    if is_stored {
+      let blob = stack(16)
+      store(u32, blob, 20)
+      store(ptr, blob + 8, address(thumbprint))
+      certificate = find_certificate(
+        at = finds,
+        store = store,
+        form = 0x10001,
+        flags = 0,
+        kind = 0x10000,
+        what = blob,
+        before = certificate,
+      )
+    } else {
+      certificate = next_certificate(at = nexts, store = store, before = certificate)
+    }
+    if certificate == null { break }
+    let key = stack(8)
+    let count = stack(8)
+    store(u32, count, 8)
+    // CERT_NCRYPT_KEY_HANDLE_PROP_ID, which a key in memory alone has.
+    var is_there = property_of(at = asks, certificate = certificate, property = 78, to = key, count = count) != 0
+    let is_ours = stack(8)
+    if not is_there {
+      // CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG and CRYPT_ACQUIRE_SILENT_FLAG.
+      is_there = acquire_key(
+        at = acquires,
+        certificate = certificate,
+        flags = 0x40040,
+        nothing = null,
+        key = key,
+        kind = stack(8),
+        is_ours = is_ours,
+      ) != 0
+    }
+    if is_there {
+      does(certificate = certificate, key = load(ptr, key), store = store)
+      if load(u32, is_ours) != 0 { let _ = free_object(at = ends, object = load(ptr, key)) }
+      let _ = free_certificate(at = frees, certificate = certificate)
+      is_done = true
+      break
+    }
+  }
+  let _ = close_store(at = closes, store = store, flags = 0)
+  return is_done
+}
+
+struct Pss { algorithm: ptr salt: u32 }
+
+positional fn digest_of(how: Surroundings.Way, message: [u8], to: &[u8; 48]) -> u32 in 32..=48 {
+  if how == .es384 {
+    Sha384.hash(data = message, out = to)
+    return 48
+  }
+  let own = stack([u8; 32])
+  Sha256.hash(data = message, out = own)
+  Views.copy(to = to, from = own)
+  return 32
+}
+
+// Signs with the key that CNG holds.
+positional fn sign_with(key: ptr, how: Surroundings.Way, digest: [u8], to: ptr, room: u32) -> i64 {
+  let signs = ncrypt(name = "NCryptSignHash")
+  if signs == null { return -1 }
+  let name = wide("SHA256", stack([u16; 256]))
+  let padding = stack(Pss(algorithm = name, salt = 32))
+  let count = stack(8)
+  let flags: u32 = match how {
+    rs256 { 2 }
+    ps256 { 8 }
+    es256, es384 { 0 }
+  }
+  let status = sign_hash(
+    at = signs,
+    key = key,
+    padding = if flags == 0 then null else address(padding),
+    hash = address(digest),
+    hash_count = u32(length(digest)),
+    to = to,
+    room = room,
+    count = count,
+    flags = flags | 0x40,
+  )
+  return if status == 0 then load(u32, count) else -1
+}
+
+positional fn sign_windows(how: Surroundings.Way, key: &Surroundings.Key, to: ptr, room: u32) -> i64 {
+  let kept = stack([u8; 48])
+  let digest = kept[0..digest_of(how, text_at(key.message, key.message_count), &kept)]
+  let path = text_at(key.path, sat(key.path_count - 1))
+  let password = text_at(key.password, key.password_count)
+  let memory = Os.reserve(bytes = 4 * most_file)
+  if memory == null { return -1 }
+  let file = &view_from_pointer(&[u8], memory, most_file)
+  let work = &view_from_pointer(&[u8], memory + most_file, 2 * most_file)
+  let text = if in_store(path) then "" else text_of(&key, &file)
+  var done: i64 = -1
+  let label = stack(Texts.Cursor(rest = ""))
+  let cursor = stack(Texts.Cursor(rest = text))
+  if not in_store(path) and Texts.find(text = text, part = "-----BEGIN ") != none {
+    if let bytes = part_of(&cursor, "PRIVATE KEY", &work, &label) {
+      let imports = ncrypt(name = "NCryptImportKey")
+      let opens = ncrypt(name = "NCryptOpenStorageProvider")
+      let ends = ncrypt(name = "NCryptFreeObject")
+      let whole = as_pkcs8(bytes, label.rest, &view_from_pointer(&[u8], memory + 3 * most_file, most_file))
+      let provider = stack(8)
+      let own = stack(8)
+      if imports != null
+          and opens != null
+          and ends != null
+          and length(whole) > 0
+          and open_provider(
+            at = opens,
+            to = provider,
+            name = wide("Microsoft Software Key Storage Provider", stack([u16; 256])),
+            flags = 0,
+          ) == 0 {
+        if import_key(
+          at = imports,
+          provider = load(ptr, provider),
+          wrapping = null,
+          form = wide("PKCS8_PRIVATEKEY", stack([u16; 256])),
+          list = null,
+          to = own,
+          bytes = address(whole),
+          count = u32(length(whole)),
+          flags = 0x40,
+        ) == 0 {
+          done = sign_with(load(ptr, own), how, digest, to, room)
+          let _ = free_object(at = ends, object = load(ptr, own))
+        }
+        let _ = free_object(at = ends, object = load(ptr, provider))
+      }
+    }
+  } else {
+    let _ = with_certificates(path, text, password, (_, own, _) { done = sign_with(own, how, digest, to, room) })
+  }
+  Bytes.fill(to = memory, value = 0, count = 4 * most_file)
+  Os.release(at = memory)
+  return done
+}
+
+// ---- Linux
+
+foreign c {
+  fn take_nothing() -> ptr
+  fn take_one(a: ptr) -> ptr
+  fn take_two(a: ptr, b: ptr) -> ptr
+  fn give(a: ptr)
+  fn mac_once(kind: ptr, key: ptr, key_count: i32, data: ptr, count: u64, to: ptr, size: ptr) -> ptr
+  fn over_bytes(bytes: ptr, count: i32) -> ptr
+  fn read_key(bio: ptr, to: ptr, block: ptr, password: ptr) -> ptr
+  fn open_pfx(pfx: ptr, password: ptr, key: ptr, certificate: ptr, others: ptr) -> i32
+  fn begin_sign(context: ptr, parameters: ptr, kind: ptr, engine: ptr, key: ptr) -> i32
+  fn say(parameters: ptr, name: ptr, value: ptr) -> i32
+  fn sign_once(context: ptr, to: ptr, count: ptr, message: ptr, size: u64) -> i32
+  fn write_der(certificate: ptr, to: ptr) -> i32
+  fn count_of(all: ptr) -> i32
+  fn one_of(all: ptr, nth: i32) -> ptr
+}
+
+// The key of a file on Linux, and its certificates if it is PKCS #12, while [does] works with them.
+positional fn with_key(text: [u8], password: [u8], does: fn(key: ptr, certificate: ptr, others: ptr)) -> bool {
+  let overs = crypto(name = "BIO_new_mem_buf")
+  let ends = crypto(name = "BIO_free_all")
+  let frees = crypto(name = "EVP_PKEY_free")
+  let frees_certificate = crypto(name = "X509_free")
+  if overs == null or ends == null or frees == null or frees_certificate == null { return false }
+  let word = stack([u8; 1024])
+  if length(password) > 1023 { return false }
+  Views.copy(to = word, from = password)
+  let bio = over_bytes(at = overs, bytes = address(text), count = i32(min(length(text), 0x7FFFFFFF)))
+  if bio == null { return false }
+  let key = stack(8)
+  let certificate = stack(8)
+  let others = stack(8)
+  if Texts.find(text = text, part = "-----BEGIN ") != none {
+    let reads = crypto(name = "PEM_read_bio_PrivateKey")
+    if reads != null {
+      store(ptr, key, read_key(at = reads, bio = bio, to = null, block = null, password = address(word)))
+    }
+  } else {
+    let reads = crypto(name = "d2i_PKCS12_bio")
+    let opens = crypto(name = "PKCS12_parse")
+    let drops = crypto(name = "PKCS12_free")
+    if reads != null and opens != null and drops != null {
+      let pfx = take_two(at = reads, a = bio, b = null)
+      if pfx != null {
+        let _ = open_pfx(
+          at = opens,
+          pfx = pfx,
+          password = address(word),
+          key = key,
+          certificate = certificate,
+          others = others,
+        )
+        give(at = drops, a = pfx)
+      }
+    }
+  }
+  give(at = ends, a = bio)
+  Bytes.fill(to = address(word), value = 0, count = 1024)
+  let own = load(ptr, key)
+  if own != null {
+    does(key = own, certificate = load(ptr, certificate), others = load(ptr, others))
+    give(at = frees, a = own)
+  }
+  if load(ptr, certificate) != null { give(at = frees_certificate, a = load(ptr, certificate)) }
+  if load(ptr, others) != null {
+    let counts = crypto(name = "OPENSSL_sk_num")
+    let picks = crypto(name = "OPENSSL_sk_value")
+    let drops = crypto(name = "OPENSSL_sk_free")
+    if counts != null and picks != null and drops != null {
+      for i in 0..clamp(count_of(at = counts, all = load(ptr, others)), 0, 100) {
+        give(at = frees_certificate, a = one_of(at = picks, all = load(ptr, others), nth = i))
+      }
+      give(at = drops, a = load(ptr, others))
+    }
+  }
+  return own != null
+}
+
+// Puts the two numbers of an ECDSA signature in DER behind each other, [each] bytes long (RFC 7518, section 3.4).
+positional fn from_der(signature: [u8], each: u64 in 32..=48, to: ptr, room: u64) -> i64 {
+  if room < 2 * each or (signature[0] else 0) != 0x30 { return -1 }
+  let r = stack(Texts.Cursor(rest = signature[if (signature[1] else 0) == 0x81 then 3 else 2..] else ""))
+  Bytes.fill(to = to, value = 0, count = 2 * each)
+  for k in 0..2 {
+    if not r.consume_prefix("\u{2}") { return -1 }
+    let size = r.read_bytes(1) else { return -1 }
+    var number = r.read_bytes(size[0] else 0) else { return -1 }
+    while length(number) > each bound 64 {
+      if number[0] != 0 { return -1 }
+      number = number[1..]
+    }
+    Bytes.copy(to = to + k * each + sat(each - length(number)), from = address(number), count = length(number))
+  }
+  return i64(2 * each)
+}
+
+positional fn sign_linux(how: Surroundings.Way, key: &Surroundings.Key, to: ptr, room: u32) -> i64 {
+  let makes = crypto(name = "EVP_MD_CTX_new")
+  let drops = crypto(name = "EVP_MD_CTX_free")
+  let begins = crypto(name = "EVP_DigestSignInit")
+  let signs = crypto(name = "EVP_DigestSign")
+  let says = crypto(name = "EVP_PKEY_CTX_ctrl_str")
+  let kinds = crypto(name = if how == .es384 then "EVP_sha384" else "EVP_sha256")
+  if makes == null or drops == null or begins == null or signs == null or says == null or kinds == null { return -1 }
+  let memory = Os.reserve(bytes = most_file)
+  if memory == null { return -1 }
+  let text = text_of(&key, &view_from_pointer(&[u8], memory, most_file))
+  var done: i64 = -1
+  let _ = with_key(text, text_at(key.password, key.password_count), (own, _, _) {
+    let context = take_nothing(at = makes)
+    let parameters = stack(8)
+    if context != null {
+      var is_good = begin_sign(
+        at = begins,
+        context = context,
+        parameters = parameters,
+        kind = take_nothing(at = kinds),
+        engine = null,
+        key = own,
+      ) == 1
+      if is_good and how == .ps256 {
+        is_good = say(at = says, parameters = load(ptr, parameters), name = "rsa_padding_mode", value = "pss") == 1
+            and say(at = says, parameters = load(ptr, parameters), name = "rsa_pss_saltlen", value = "32") == 1
+      }
+      let own_room = stack([u8; 1024])
+      let count = stack(8)
+      store(u64, count, 1024)
+      if is_good
+          and sign_once(
+            at = signs,
+            context = context,
+            to = address(own_room),
+            count = count,
+            message = key.message,
+            size = key.message_count,
+          ) == 1 {
+        let size = min(load(u64, count), 1024)
+        if how == .es256 or how == .es384 {
+          done = from_der(own_room[0..size], if how == .es256 then 32 else 48, to, room)
+        } else if size <= room {
+          Bytes.copy(to = to, from = address(own_room), count = size)
+          done = i64(size)
+        }
+      }
+      give(at = drops, a = context)
+    }
+  })
+  Bytes.fill(to = memory, value = 0, count = most_file)
+  Os.release(at = memory)
+  return done
+}
+
+/// See [Surroundings.sign].
+export positional fn sign(how: Surroundings.Way, key: &Surroundings.Key, to: ptr, room: u32) -> i64 {
+  return if Os.system == "win" then sign_windows(how, &key, to, room) else sign_linux(how, &key, to, room)
+}
+
+// Puts a certificate behind those that are there.
+positional fn put_certificate(w: &Texts.Writer, der: [u8]) {
+  w.write_value(u32(length(der)))
+  w.write(der)
+}
+
+/// See [Surroundings.certificates].
+export positional fn certificates(key: &Surroundings.Key, to: &[u8]) -> i64 {
+  let path = text_at(key.path, sat(key.path_count - 1))
+  let password = text_at(key.password, key.password_count)
+  let memory = Os.reserve(bytes = 3 * most_file)
+  if memory == null { return -1 }
+  let text = if in_store(path) then "" else text_of(&key, &view_from_pointer(&[u8], memory, most_file))
+  let w = stack(Texts.Writer(to = to))
+  let label = stack(Texts.Cursor(rest = ""))
+  if Texts.find(text = text, part = "-----BEGIN ") != none {
+    let cursor = stack(Texts.Cursor(rest = text))
+    for _ in 0..16 {
+      let der = part_of(
+        &cursor,
+        "CERTIFICATE",
+        &view_from_pointer(&[u8], memory + most_file, 2 * most_file),
+        &label,
+      ) else { break }
+      put_certificate(&w, der)
+    }
+  } else if Os.system == "win" {
+    let nexts = crypt32(name = "CertEnumCertificatesInStore")
+    let is_file = not in_store(path)
+    let _ = with_certificates(path, text, password, (certificate, _, store) {
+      put_certificate(&w, view_from_pointer([u8], load(ptr, certificate + 8), load(u32, certificate + 16)))
+      // The others of the file are those of its chain.
+      if is_file and nexts != null {
+        var other: ptr = null
+        for _ in 0..16 {
+          other = next_certificate(at = nexts, store = store, before = other)
+          if other == null { break }
+          let der = view_from_pointer([u8], load(ptr, other + 8), load(u32, other + 16))
+          if der != view_from_pointer([u8], load(ptr, certificate + 8), load(u32, certificate + 16)) {
+            put_certificate(&w, der)
+          }
+        }
+      }
+    })
+  } else {
+    let writes = crypto(name = "i2d_X509")
+    let counts = crypto(name = "OPENSSL_sk_num")
+    let picks = crypto(name = "OPENSSL_sk_value")
+    let _ = with_key(text, password, (_, certificate, others) {
+      let count = if others == null or counts == null then 0 else clamp(count_of(at = counts, all = others), 0, 15)
+      for i in -1..count {
+        let one = if i < 0 then certificate else one_of(at = picks, all = others, nth = i)
+        if one != null and writes != null {
+          let size = write_der(at = writes, certificate = one, to = null)
+          if size > 0 and u64(size) <= most_file {
+            let place = stack(8)
+            store(ptr, place, memory + most_file)
+            let _ = write_der(at = writes, certificate = one, to = place)
+            put_certificate(&w, view_from_pointer([u8], memory + most_file, u32(size)))
+          }
+        }
+      }
+    })
+  }
+  Bytes.fill(to = memory, value = 0, count = 3 * most_file)
+  Os.release(at = memory)
+  let all = w.written() else { return -1 }
+  return i64(length(all))
+}
+
+// ---- Sealed for one user
+
+positional fn protect_windows(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
+  let seals = crypt32(name = if opens then "CryptUnprotectData" else "CryptProtectData")
+  let frees = Os.symbol(library = "kernel32.dll", name = "LocalFree")
+  if seals == null or frees == null { return -1 }
+  let from = stack(16)
+  let out = stack(16)
+  store(u32, from, u32(length(bytes)))
+  store(ptr, from + 8, address(bytes))
+  // CRYPTPROTECT_UI_FORBIDDEN.
+  if seal(at = seals, from = from, name = null, more = null, nothing = null, prompt = null, flags = 1, to = out) == 0 {
+    return -1
+  }
+  let own = &view_from_pointer(&[u8], load(ptr, out + 8), load(u32, out))
+  let fits = length(own) <= length(to)
+  if fits { Views.copy(to = to, from = own) }
+  let count = length(own)
+  Views.clear(of = own)
+  let _ = free_local(at = frees, at_place = load(ptr, out + 8))
+  return if fits then i64(count) else -1
+}
+
+foreign c {
+  fn new_table(hash: ptr, same: ptr) -> ptr
+  fn put_entry(table: ptr, name: ptr, value: ptr) -> i32
+  fn look_up(schema: ptr, table: ptr, cancel: ptr, mistake: ptr) -> ptr
+  fn store_up(schema: ptr, table: ptr, collection: ptr, label: ptr, secret: ptr, cancel: ptr, mistake: ptr) -> i32
+  fn begin_cipher(context: ptr, kind: ptr, engine: ptr, key: ptr, start: ptr) -> i32
+  fn go_cipher(context: ptr, to: ptr, count: ptr, from: ptr, size: i32) -> i32
+  fn end_cipher(context: ptr, to: ptr, count: ptr) -> i32
+  fn control(context: ptr, what: i32, number: i32, value: ptr) -> i32
+}
+
+fn glib(name: ptr) -> ptr { return Os.symbol(library = "libglib-2.0.so.0", name = name) }
+fn libsecret(name: ptr) -> ptr { return Os.symbol(library = "libsecret-1.so.0", name = name) }
+
+// Writes the key that this user has in the keyring to [to], and makes one if there is none.
+positional fn ring_key(to: &[u8; 32]) -> bool {
+  let tables = glib(name = "g_hash_table_new")
+  let puts = glib(name = "g_hash_table_insert")
+  let drops = glib(name = "g_hash_table_unref")
+  let hashes = glib(name = "g_str_hash")
+  let equals = glib(name = "g_str_equal")
+  let looks = libsecret(name = "secret_password_lookupv_sync")
+  let stores = libsecret(name = "secret_password_storev_sync")
+  let frees = libsecret(name = "secret_password_free")
+  if tables == null
+      or puts == null
+      or drops == null
+      or hashes == null
+      or equals == null
+      or looks == null
+      or stores == null
+      or frees == null {
+    return false
+  }
+  // SecretSchema: a name, flags, and up to 32 attributes of a name and a kind, of which 0 is a text.
+  let schema = stack(1024)
+  store(ptr, schema, "http-client.tokens")
+  store(ptr, schema + 16, "purpose")
+  let table = new_table(at = tables, hash = hashes, same = equals)
+  if table == null { return false }
+  let _ = put_entry(at = puts, table = table, name = "purpose", value = "seals kept tokens")
+  let digits = stack([u8; 65])
+  let there = look_up(at = looks, schema = schema, table = table, cancel = null, mistake = null)
+  var is_done = false
+  if there != null {
+    is_done = Texts.read_hex(text = Bytes.borrow_c_string(p = there), to = &to)
+    give(at = frees, a = there)
+  } else if Os.random(to = &to) {
+    let w = stack(Texts.Writer(to = digits))
+    w.write_hex(to)
+    is_done = store_up(
+      at = stores,
+      schema = schema,
+      table = table,
+      collection = null,
+      label = "Key of kept tokens",
+      secret = address(digits),
+      cancel = null,
+      mistake = null,
+    ) != 0
+    Views.clear(of = digits)
+  }
+  give(at = drops, a = table)
+  return is_done
+}
+
+// AES-256-GCM (NIST SP 800-38D): 12 random bytes, the tag of 16 and what was sealed.
+positional fn protect_linux(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
+  let makes = crypto(name = "EVP_CIPHER_CTX_new")
+  let drops = crypto(name = "EVP_CIPHER_CTX_free")
+  let kinds = crypto(name = "EVP_aes_256_gcm")
+  let begins = crypto(name = if opens then "EVP_DecryptInit_ex" else "EVP_EncryptInit_ex")
+  let goes = crypto(name = if opens then "EVP_DecryptUpdate" else "EVP_EncryptUpdate")
+  let ends = crypto(name = if opens then "EVP_DecryptFinal_ex" else "EVP_EncryptFinal_ex")
+  let controls = crypto(name = "EVP_CIPHER_CTX_ctrl")
+  if makes == null
+      or drops == null
+      or kinds == null
+      or begins == null
+      or goes == null
+      or ends == null
+      or controls == null {
+    return -1
+  }
+  let from: [u8] = bytes[if opens then 28 else 0..] else { return -1 }
+  let count = length(from)
+  let whole = if opens then count else count + 28
+  if whole > length(to) or count > 0x7FFFFFFF { return -1 }
+  let key = stack([u8; 32])
+  if not ring_key(&key) { return -1 }
+  let start = stack([u8; 28])
+  if opens {
+    Views.copy(to = start, from = bytes[0..28] else "")
+  } else if not Os.random(to = &start[0..12]) {
+    return -1
+  }
+  let context = take_nothing(at = makes)
+  if context == null { return -1 }
+  let some = stack(8)
+  let out = if opens then address(to) else address(to) + 28
+  let is_begun = begin_cipher(
+    at = begins,
+    context = context,
+    kind = take_nothing(at = kinds),
+    engine = null,
+    key = address(key),
+    start = address(start),
+  ) == 1
+      and go_cipher(at = goes, context = context, to = out, count = some, from = address(from), size = i32(count)) == 1
+      // EVP_CTRL_AEAD_SET_TAG.
+      and (not opens
+          or control(at = controls, context = context, what = 0x11, number = 16, value = address(start) + 12) == 1)
+      and end_cipher(at = ends, context = context, to = out + load(u32, some), count = some) == 1
+      // EVP_CTRL_AEAD_GET_TAG.
+      and (opens
+          or control(at = controls, context = context, what = 0x10, number = 16, value = address(start) + 12) == 1)
+  give(at = drops, a = context)
+  Views.clear(of = key)
+  if not is_begun { return -1 }
+  if not opens { Views.copy(to = to, from = start) else { return -1 } }
+  return i64(whole)
+}
+
+/// See [Surroundings.protect].
+export positional fn protect(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
+  return if Os.system == "win" then protect_windows(opens, bytes, &to) else protect_linux(opens, bytes, &to)
+}
