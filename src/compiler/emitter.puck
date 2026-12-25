@@ -649,7 +649,11 @@ positional fn lay_out(k: &Walk) -> i64 {
     below = aligned(sat(below + buffers[b]))
     places[b] = below
   }
-  let all = aligned(sat(below + 8 * i64(w.f.outgoing)))
+  // Only a call asks for a stack pointer at a multiple of 16. No vector that is kept in a slot does, since each is moved
+  // by an instruction that takes any address, and the buffers lie at such multiples from rbp down.
+  let calls = any(for o in w.f.operations { o.code == .call })
+  let taken: i64 = sat(below + 8 * i64(w.f.outgoing))
+  let all = if calls then aligned(taken) else taken
   k.framed = w.f.framed or below > 0
   w.frame = sat(i32(clamp(all, 0, 1 << 60) - 8 * i64(w.saved)))
   return all
