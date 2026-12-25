@@ -168,14 +168,13 @@ positional fn draw(to: &[u8], seed: u64) {
 // Does that, but for what stands there if it returns `false`.
 positional fn put_all(to: &[Uuid], random: [u8]) -> bool {
   let all = random[0..size_of_bytes * length(to)] else { return false }
-  var empties: u64 = 0
+  // Nothing but the two masks, so that lanes do it. Whether one is empty is asked of all behind that.
   for i in 0..length(to) {
     let front = load(u64, all[size_of_bytes * i..]) & ~version_mask
     let back = load(u64, all[size_of_bytes * i + half..]) & ~variant_mask
     to[i] = Uuid(front = front, back = back)
-    empties = empties | (if front | back == 0 then 1 else 0)
   }
-  return empties == 0
+  return not any(for it in to { it.is_empty() })
 }
 
 /// Makes a UUID of version 4 in each place of [to], as [version_4] does, of 16 bytes each of [random], and returns

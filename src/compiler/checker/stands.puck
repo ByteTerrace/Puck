@@ -17,6 +17,7 @@ import Checking
 import Clauses
 import Expressions
 import Handed
+import Lineages
 import Lists
 import Matches
 import Payloads
@@ -385,7 +386,7 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
     parts = types.enter_parts(c.fields.used()[from..max(from, c.fields.count)] else []),
   ))
   c.fields.truncate(from)
-  return Types.Part(name = c.run(name), type = own.type)
+  return Types.Part(name = c.run(name), type = own.type, was = Lineages.earlier(&c, own.node, false))
 }
 
 // Notes what a start gives the script [own], and what it returns.
@@ -417,7 +418,7 @@ positional fn head(c: &Checking.Checking, own: &Checking.Script) {
       }
       own.takes.count = sat(c.params.count - own.takes.at)
       Clauses.script(&c, &own, part)
-    } else if c.kind(part) != .Block {
+    } else if c.kind(part) != .Block and c.kind(part) != .Lineage {
       own.gives = Expressions.said(&c, part)
     }
     part = c.after(own.node, part)
