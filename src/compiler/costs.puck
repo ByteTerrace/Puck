@@ -54,7 +54,7 @@ const deep: u32 = 16
 // Without a period each turn takes something else: which unit an instruction gets hangs on all that ran before. A `mov`
 // each way, an `add` and a `cmp` with its jump take 1.28 cycles a turn in the mean, but 16 turns in a row took 1.0 to
 // 1.5 of them. So such a loop goes on as it does in the mean of so many instructions, run beside it. A loop within
-// another one takes a quarter of them, since it is met more often, and so on.
+// another one is met many times, and its last turns do there.
 const sampled: u64 = 4096
 
 // A function begins at a multiple of [Linker.Piece.line], mostly 16, and where in a line of code that is hangs on what
@@ -1441,12 +1441,11 @@ positional fn rounds(
     }
     if (period == 0 and count < most) or period >= count or turns <= turn + 1 { continue }
     let left = turns - turn - 1
-    let most_beside = sampled >> (2 * min(sat(c.keeping - 1), 8))
-    let samples = period == 0 and most_beside >= most
+    let samples = period == 0 and c.keeping <= 1
     // The last [own] turns, and those that are run beside, say what a turn takes: what goes on, and the [own] too.
     let own = if period != 0 then period else if samples then most - most / 4 else most / 2
     let there = c.ends.get(wrap(ends + count - 1 - own)) else { break }
-    let by = if samples then c.sample(g, number, loop, way, own, most_beside) else Sample(way = way, turns = own)
+    let by = if samples then c.sample(g, number, loop, way, own) else Sample(way = way, turns = own)
     if c.is_enough {
       c.end_rounds(tests, loose, ends)
       return Rounds()
@@ -1481,7 +1480,7 @@ positional fn share_of(of: u64, part: u64, all: u64 in 1..) -> u64 {
 
 struct Sample { way: u32 = 0 turns: u64 = 0 }
 
-// Runs turns of [loop] from the state [way] on that nobody counts, until [count] instructions ran, and returns the
+// Runs turns of [loop] from the state [way] on that nobody counts, until [sampled] instructions ran, and returns the
 // state behind them, and how many turns that are with the [had] ones before. None of them is the last one.
 positional fn sample(
   c: &Cost,
@@ -1490,14 +1489,13 @@ positional fn sample(
   loop: Loop,
   way: u32,
   had: u64,
-  count: u64,
 ) -> Sample depth deepest bound most_calls {
   let tests = c.tests.count
   let enough = c.enough
   let begun = c.ran
   c.enough = 0
   var made = Sample(way = way, turns = had)
-  while c.ran - min(begun, c.ran) < count bound sampled {
+  while c.ran - min(begun, c.ran) < sampled bound sampled {
     let from = c.copy(made.way)
     let next = c.walk(g, number, loop.head, from, false)
     c.drop_exits(next.exits)
