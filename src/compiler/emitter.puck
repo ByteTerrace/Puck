@@ -14,6 +14,7 @@ import CarryChains
 import Choices
 import Flags
 import Frames
+import InFrame
 import Instructions
 import Joins
 import Jumps
@@ -98,6 +99,7 @@ export struct Walk {
   prologue: u32        // The first note behind the prologue of a function that begins with its frame.
   framed: bool
   parted: bool         // Whether a part of the function alone has the frame,
+  in_frame: &[bool]    // by operation whether it reaches a buffer,
   ways: Frames.Ways    // and which part that is.
   entry: u32           // The label in front of the part, for jumps from around it, or [Frames.nowhere] if there are none.
   backs: &[Back]       // By label whether a jump from the part goes there, where the frame is given back.
@@ -612,7 +614,7 @@ positional fn lies_in_frame(k: &Walk, v: i32) -> bool {
 positional fn needs_frame(k: &Walk, i: u32) -> bool {
   let o = k.operation(i)
   let f = &k.w.f
-  if o.code == .call or Operations.takes_buffer(o, Operations.used(o, &f)) { return true }
+  if o.code == .call or (k.in_frame[i] else false) { return true }
   if is_nothing(&k, i) { return false }
   let step = k.w.steps[i] else { return true }
   let given = k.w.choice.given[i] else { return true }
@@ -638,6 +640,8 @@ positional fn part(k: &Walk) {
   let supply = &k.w.notes.supply
   if not w.open(count, &supply) { return }
   let touches = k.w.frame >= stride
+  k.in_frame = supply.zeros(count)
+  let _ = InFrame.mark(k.operations, k.w.f.operands, length(k.w.f.shapes), k.in_frame, &supply)
   var after = false            // Whether the last operation ends a block.
   k.framed = false
   for i in 0..count {

@@ -9,6 +9,7 @@
 module Splits
 import Arenas
 import Frames
+import InFrame
 import Lists
 import Lives
 import Machine
@@ -39,23 +40,20 @@ struct Work {
   entry: u32           // The label in front of the part, or [Frames.nowhere].
 }
 
-// Whether an operation needs the frame wherever the values live: it calls, or names a buffer.
-positional fn needs(r: &Revisions.Revision, o: Operations.Operation) -> bool {
-  return o.code == .call or Operations.takes_buffer(o, r.uses(o))
-}
-
 positional fn is_jump(c: Operations.Code) -> bool { return c == .jump or c == .jump_unless or c == .turn }
 
 // Says to the ways what the operations are.
 positional fn show(r: &Revisions.Revision, w: &Frames.Ways, at: &[u32]) {
   let all = r.operations.used()
+  let reaches: &[bool] = r.supply.zeros(length(all))
+  let _ = InFrame.mark(all, r.operands.used(), length(r.shapes), reaches, &r.supply)
   for i: u32 in 0..length(all) { if all[i].code == .label { at[all[i].number] = i else { return } } }
   for i in 0..length(all) {
     let o = all[i]
     w.all[i] = Frames.Operation(
       goes = if is_jump(o.code) then (at[o.number] else Frames.nowhere) else Frames.nowhere,
       falls = o.code != .jump and o.code != .leave and o.code != .fault,
-      needs = needs(&r, o),
+      needs = o.code == .call or (reaches[i] else true),
       begins = true,
       is_label = o.code == .label,
       returns = o.code == .leave,
