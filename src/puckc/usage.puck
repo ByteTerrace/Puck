@@ -153,7 +153,7 @@ const lines: [Line] = [
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
   ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--reference <dir>]"),
+  ("link", false, "           [--upper] [--reference <dir>]"),
   (
     "link",
     false,
@@ -170,6 +170,12 @@ const lines: [Line] = [
     "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
   ),
   ("link", false, "                                          console) and the optional product identity flags."),
+  (
+    "link",
+    false,
+    "                                          With --upper all code is that of ISA 2, and the program ends with a line"
+  ),
+  ("link", false, "                                          that says so where that cannot run."),
   (
     "link",
     false,

@@ -109,6 +109,10 @@ export struct Linker {
   endless: [u8]                  /// The function in which they do not come to an end ([Edited.Endless]), or nothing.
   bench: Backend.Bench
   target: Backend.Target
+  first: u32                     /// The function that [process_start] calls, or 0 for the entry of the program.
+  /// By symbol the functions whose code is that for every processor, whatever [target] says: what runs before a program
+  /// knows which one it is on.
+  plain: [bool]
   platforms: Lists.List(u32)     /// The signatures of functions of the system that images call through a slot.
   low: Lists.List(Piece)
   upper: Lists.List(Piece)
@@ -329,6 +333,9 @@ export positional fn is_exit(m: &Pir.Module, e: Pir.External) -> bool {
   return e.convention != .puck and (name == "ExitProcess" or name == "exit")
 }
 
+// Whether the code of the function [name] is that for the upper target.
+positional fn is_upper(l: &Linker, name: u32) -> bool { return l.target.upper and not (l.plain[name] else false) }
+
 // Makes the function [name] for the target that [Linker.target] says. What is wrong goes to [told].
 positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -> Piece? {
   let text = Pir.text(of = &m, symbol = name)
@@ -343,7 +350,9 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     let seen = &l.keys.seen
     seen.text = m.text
     seen.symbols = m.symbols
-    b.make(&seen, l.names, l.terms.used(), f, l.target)
+    var target = l.target
+    target.upper = l.is_upper(name)
+    b.make(&seen, l.names, l.terms.used(), f, target)
     if not l.is_right(text, &told) { return none }
     var piece = l.keep(&m, name, &made, true, what.row + 1)
     piece.differs = b.differs
@@ -376,7 +385,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
   } else if text == process_start {
     for one in m.externals.used() {
       if not is_exit(&m, one) { continue }
-      let entry = l.named(&m, "entry")
+      let entry = if l.first != 0 then l.first else l.named(&m, "entry")
       Thunks.make_start(windows = one.convention == .win64, entry = entry, exit = one.name, made = &made, from = &from)
       break
     }
@@ -545,7 +554,8 @@ export positional fn prepare(l: &Linker, m: &Pir.Module) {
 /// Whether [store] has the code of the function in row [row] of [m], for each target that an image has code for. Then
 /// [link] does not need its steps.
 export positional fn is_kept(l: &Linker, m: &Pir.Module, row: u32, store: &Stores.Store) -> bool {
-  let low = store.find(l.key_of(&m, row, l.target.upper))
+  let is_upper = l.is_upper((m.functions.get(row) else Pir.Function()).name)
+  let low = store.find(l.key_of(&m, row, is_upper))
   if low == "" or l.target.executable or l.target.upper { return low != "" }
   let mark = l.arena.mark()
   let all = stack(KeptCode.Stored)
@@ -585,6 +595,7 @@ export positional fn begin_beside(
   with_more(&stays, &own.symbols, 1 << 10)
   own.symbol_index.slots = stays.copy(own.symbol_index.slots)
   l.names = of.names
+  l.plain = of.plain
   l.keys.steps.room.open(&stays.from)
   l.keys.begin_beside(&of.keys, &own)
   return not stays.short
@@ -607,20 +618,21 @@ export positional fn key_ahead(l: &Linker, m: &Pir.Module, row: u32) -> [u8] {
   if low != 0 {
     let there = l.low.get(low - 1) else { return "" }
     if not l.target.upper or not there.differs { return "" }
-  } else if l.target.upper {
+  } else if l.target.upper and not l.target.executable {
     return ""
   }
-  return l.key_of(&m, row, l.target.upper)
+  return l.key_of(&m, row, l.is_upper(f.name))
 }
 
 /// What the store of [link] gets for the function in row [row] of [m], in memory of [stays], or nothing if that cannot
 /// be made or not kept. [open_beside] opened [l] for it.
 export positional fn text_of(l: &Linker, m: &Pir.Module, row: u32, stays: &Supplies.Supply) -> [u8] {
-  if l.key_of(&m, row, l.target.upper) == "" { return "" }
+  let name = (m.functions.get(row) else Pir.Function()).name
+  if l.key_of(&m, row, l.is_upper(name)) == "" { return "" }
   let mark = l.arena.mark()
   let had = stack([length(m.text.memory), length(m.symbols.memory), length(m.symbol_index.slots)])
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  let made = l.make(&m, (m.functions.get(row) else Pir.Function()).name, &told) else { return "" }
+  let made = l.make(&m, name, &told) else { return "" }
   let text = stays.copy(l.written(&m, made))
   // What was made with too little memory can lack something.
   if l.is_short() or stays.short { return "" }
@@ -642,7 +654,7 @@ export positional fn note_ahead(l: &Linker, row: u32) {
 positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store, told: &Texts.Writer) -> Piece? {
   let what = l.names[name] else Selection.Entry()
   if what.what != .function { return l.make(&m, name, &told) }
-  let key = if store.is_open then l.key_of(&m, what.row, l.target.upper) else ""
+  let key = if store.is_open then l.key_of(&m, what.row, l.is_upper(name)) else ""
   let there = if key == "" then "" else store.find(key)
   if there != "" {
     let one = l.read(&m, name, there) else {

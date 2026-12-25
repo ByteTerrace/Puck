@@ -1232,6 +1232,13 @@ block without any `check` says after how many inputs it stopped.
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
 
+A block may reach only what it is given. The interpreter stops where it leaves a view. Machine code runs
+each input with a view or an array twice: these end where pages end that nothing lies behind, and then begin
+where nothing lies in front of them. An access one byte outside is a fault there, also where it changes no
+answer, and the block fails with its address, how far outside it is and the parameter. A buffer that the
+block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
+[Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
+
 ### What is the same
 
 An `identity` block states expressions that have the same value. It stands
