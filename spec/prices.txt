@@ -11,7 +11,7 @@ Angles.sincos_half                              15.4                15.4        
 Angles.sincos_half by the worlds                14.3                15.4                -            3.85 a tick
 Arenas.close usual                              12.6                0.01 + 914.4 each   -/guess      jumps 0.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 1.00 0.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0
 Arenas.count_as                                 7.54                7.54                -
-Arenas.guard                                    29.6 + 10.3 each    29.6 + 10.3 each    guess/guess
+Arenas.guard                                    33.9 + 10.3 each    33.9 + 10.3 each    guess/guess
 Arenas.held                                     1.80 + 1.14 each    1.80 + 1.14 each    guess/guess
 Arenas.highest                                  2.29                2.29                -
 Arenas.holds                                    3.74 + 1.14 each    3.74 + 1.14 each    guess/guess
@@ -20,17 +20,17 @@ Arenas.is_open                                  1.77                1.77        
 Arenas.mark usual                               1.71                24.5                -            jumps 0.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Arenas.move                                     4.34                4.34                -
 Arenas.next_range                               2.57                2.57                -
-Arenas.open                                     12567.1 + 20.6 each  12567.1 + 20.6 each  guess/guess
-Arenas.open_range                               12564.5 + 20.6 each  12564.5 + 20.6 each  guess/guess
+Arenas.open                                     12576.3 + 20.6 each  12576.3 + 20.6 each  guess/guess
+Arenas.open_range                               12574.0 + 20.6 each  12574.0 + 20.6 each  guess/guess
 Arenas.over                                     5.77                5.77                -
 Arenas.reserved                                 1.80 + 1.14 each    1.80 + 1.14 each    guess/guess
-Arenas.reset usual                              35.0                0.03 + 920.2 each   -/guess      jumps 0.00 0.00 0.00 1.00 0.00 1.00 0.00 0.99 1.00 0.00 0.01 1.00 0.83, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 64.8 2.0 4.8
-Arenas.reset_keeping                            0.10 + 919.4 each   0.10 + 919.4 each   guess/guess
-Arenas.resize                                   14619.5 + 21.6 each  14619.5 + 21.6 each  guess/guess
-Arenas.root                                     20021.1 + 1029.5 each  20021.1 + 1029.5 each  guess/guess
-Arenas.root_range                               20017.7 + 1029.5 each  20017.7 + 1029.5 each  guess/guess
-Arenas.take                                     14580.5 + 20.9 each  14580.5 + 20.9 each  guess/guess
-Arenas.widen                                    13633.8 + 20.6 each  13633.8 + 20.6 each  guess/guess
+Arenas.reset usual                              35.0                0.04 + 920.2 each   -/guess      jumps 0.00 0.00 0.00 1.00 0.00 1.00 0.00 0.99 1.00 0.00 0.01 1.00 0.83, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 64.8 2.0 4.8
+Arenas.reset_keeping                            0.01 + 919.4 each   0.01 + 919.4 each   guess/guess
+Arenas.resize                                   14628.2 + 21.6 each  14628.2 + 21.6 each  guess/guess
+Arenas.root                                     20039.4 + 1029.7 each  20039.4 + 1029.7 each  guess/guess
+Arenas.root_range                               20036.2 + 1029.5 each  20036.2 + 1029.5 each  guess/guess
+Arenas.take                                     14591.5 + 20.9 each  14591.5 + 20.9 each  guess/guess
+Arenas.widen                                    13642.7 + 20.6 each  13642.7 + 20.6 each  guess/guess
 AsciiWords.are_same_letters                     4.34                4.34                -
 AsciiWords.behind_zeros                         1.43                1.43                -
 AsciiWords.digits_of                            9.20                9.20                -
@@ -42,21 +42,21 @@ AsciiWords.four_digits_of                       6.00                6.00        
 AsciiWords.lowered                              2.06                2.06                -
 AsciiWords.marks_of_digits                      1.54                1.54                -
 Base64.decode                                   10.5 + 38.1 each    10.5 + 38.1 each    guess/guess
-Base64.encode                                   10.8 + 25.9 each    10.8 + 25.9 each    guess/guess
+Base64.encode                                   10.5 + 25.9 each    10.5 + 25.9 each    guess/guess
 Base64.encoded_length                           2.97                2.97                -
-BigIntegers.add usual short                     5.26                477.7               -            jumps 0.00 1.00 0.66 0.00 0.34 0.00 1.00 0.00 1.00 0.00 0.00, turns 0.0 0.0 0.0 2.1 0.0 0.0
-BigIntegers.add usual words_16                  14.1                480.7               -            jumps 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.49 0.49, turns 0.0 0.0 4.0 0.0 0.0 0.0
-BigIntegers.add usual words_4                   10.1                480.7               -            jumps 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.49 0.49, turns 0.0 0.0 1.0 0.0 0.0 0.0
-BigIntegers.add usual words_64                  31.2                480.7               -            jumps 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.50 0.50, turns 0.0 0.0 16.0 0.0 0.0 0.0
+BigIntegers.add usual short                     5.26                477.5               -            jumps 0.00 1.00 0.66 0.00 0.34 0.00 1.00 0.00 1.00 0.00 0.00, turns 0.0 0.0 0.0 2.1 0.0 0.0
+BigIntegers.add usual words_16                  13.9                477.0               -            jumps 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.49 0.49, turns 0.0 0.0 4.0 0.0 0.0 0.0
+BigIntegers.add usual words_4                   10.1                477.0               -            jumps 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.49 0.49, turns 0.0 0.0 1.0 0.0 0.0 0.0
+BigIntegers.add usual words_64                  31.6                477.0               -            jumps 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.50 0.50, turns 0.0 0.0 16.0 0.0 0.0 0.0
 BigIntegers.bits                                5.76 + 0.29 each    5.76 + 0.29 each    guess/guess
-BigIntegers.compare usual short                 5.26                283.7               -            jumps 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00, none 0.00, turns 0.0 1.4 0.0 0.0
-BigIntegers.compare usual words_16              10.1                283.7               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 4.0 0.0
-BigIntegers.compare usual words_4               5.71                283.7               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 1.0 0.0
-BigIntegers.compare usual words_64              25.3                283.7               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 16.0 0.0
-BigIntegers.divide usual short                  25.3                92402.5 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.50 0.50 0.93 0.07 1.00 1.00 0.01 0.99 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00, turns 1.0 0.0 0.0 2.0 2.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-BigIntegers.divide usual words_16               146.1               92402.5 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.64 0.11 0.31 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 1.0 0.0 0.0 0.0 0.0 16.0 0.0 0.0 9.0 2.0 0.0 0.0 0.0 0.0 0.0 0.0 8.0
-BigIntegers.divide usual words_4                54.1                92402.5 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.65 0.10 0.28 0.06 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 1.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 3.0 0.0 2.0 0.0 0.0 0.0 0.0 0.0 2.0
-BigIntegers.divide usual words_64               956.2               92402.5 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.63 0.11 0.29 0.08 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 1.0 0.0 0.0 0.0 0.0 64.0 0.0 0.0 33.0 8.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0
+BigIntegers.compare usual short                 5.26                282.3               -            jumps 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00, none 0.00, turns 0.0 1.4 0.0 0.0
+BigIntegers.compare usual words_16              10.1                282.3               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 4.0 0.0
+BigIntegers.compare usual words_4               5.71                282.3               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 1.0 0.0
+BigIntegers.compare usual words_64              25.3                282.3               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 16.0 0.0
+BigIntegers.divide usual short                  25.3                92698.2 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.50 0.50 0.93 0.07 1.00 1.00 0.01 0.99 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00, turns 1.0 0.0 0.0 2.0 2.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+BigIntegers.divide usual words_16               142.3               92698.2 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.64 0.11 0.31 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 1.0 0.0 0.0 0.0 0.0 16.0 0.0 0.0 9.0 2.0 0.0 0.0 0.0 0.0 0.0 0.0 8.0
+BigIntegers.divide usual words_4                52.3                92698.2 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.65 0.10 0.28 0.06 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 1.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 3.0 0.0 2.0 0.0 0.0 0.0 0.0 0.0 2.0
+BigIntegers.divide usual words_64               925.4               92698.2 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.63 0.11 0.29 0.08 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 1.0 0.0 0.0 0.0 0.0 64.0 0.0 0.0 33.0 8.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0
 BigIntegers.divide_word usual short             34.7                56.7 + 6.07 each    -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.12 0.88 0.11 0.89 1.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 4.6
 BigIntegers.divide_word usual words_16          69.3                56.7 + 6.07 each    -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 15.0
 BigIntegers.divide_word usual words_4           29.2                56.7 + 6.07 each    -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 3.0
@@ -64,11 +64,11 @@ BigIntegers.divide_word usual words_64          227.5               56.7 + 6.07 
 BigIntegers.multiply usual short                8.29                147974231.8 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00, turns 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 8.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 BigIntegers.multiply usual words_16             135.7               147974231.8 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.50 0.50 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00, turns 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 0.0 2.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0 0.0
 BigIntegers.multiply usual words_4              19.1                147974231.8 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00, turns 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-BigIntegers.multiply usual words_64             1569.8              147974231.8 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.50 0.50 1.00 0.00 0.00 1.00 1.00 0.00 0.00 0.00 0.69 0.69 0.69 0.31 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.78 0.78 0.52 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00, turns 1.0 0.0 1.0 1.0 0.0 5.7 6.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 0.0 2.0 4.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 0.0 0.0 4.0 0.0
-BigIntegers.multiply_add usual short            8.11                87.3 + 2.93 each    -/guess      jumps 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00, turns 9.0 8.0 0.0 0.0 0.0
-BigIntegers.read_decimal usual words_16         232.3               9146391.1 + 7095650.9 each  -/guess      jumps 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.67 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.50 0.75 1.00 1.00 0.33 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00, turns 2.0 1.0 2.0 0.0 0.0 8.0 0.0 1.0 2.0 8.0 16.0 0.0
-BigIntegers.read_decimal usual words_4          45.6                9146391.1 + 7095650.9 each  -/guess      jumps 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 0.75 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 2.0 0.0 4.0 0.0
-BigIntegers.read_decimal usual words_64         1638.1              9146391.1 + 7095650.9 each  -/guess      jumps 1.00 0.00 1.00 1.00 1.00 0.67 1.00 0.53 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.50 0.75 1.00 1.00 0.47 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00, turns 3.4 3.0 2.5 0.0 0.0 8.0 0.0 1.0 2.0 13.7 64.0 0.0
+BigIntegers.multiply usual words_64             1566.7              147974231.8 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.50 0.50 1.00 0.00 0.00 1.00 1.00 0.00 0.00 0.00 0.69 0.69 0.69 0.31 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.78 0.78 0.52 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00, turns 1.0 0.0 1.0 1.0 0.0 5.7 6.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 0.0 2.0 4.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 0.0 0.0 4.0 0.0
+BigIntegers.multiply_add usual short            7.94                87.7 + 2.93 each    -/guess      jumps 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00, turns 9.0 8.0 0.0 0.0 0.0
+BigIntegers.read_decimal usual words_16         232.3               9146063.1 + 7095650.9 each  -/guess      jumps 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.67 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.50 0.75 1.00 1.00 0.33 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00, turns 2.0 1.0 2.0 0.0 0.0 8.0 0.0 1.0 2.0 8.0 16.0 0.0
+BigIntegers.read_decimal usual words_4          45.4                9146063.1 + 7095650.9 each  -/guess      jumps 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 0.75 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 2.0 0.0 4.0 0.0
+BigIntegers.read_decimal usual words_64         1632.7              9146063.1 + 7095650.9 each  -/guess      jumps 1.00 0.00 1.00 1.00 1.00 0.67 1.00 0.53 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.50 0.75 1.00 1.00 0.47 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00, turns 3.4 3.0 2.5 0.0 0.0 8.0 0.0 1.0 2.0 13.7 64.0 0.0
 BigIntegers.set                                 2.29 + 0.57 each    2.29 + 0.57 each    guess/guess
 BigIntegers.shift_left usual short              15.1                81.2 + 0.87 each    -/guess      jumps 0.00 1.00 1.00 0.10 0.90 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 0.02 1.00 0.00 1.00 1.00 0.00 0.00 0.00, turns 10.0 0.0 10.0 9.0 0.0
 BigIntegers.shift_left usual words_16           13.1                81.2 + 0.87 each    -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00, turns 1.0 0.0 0.0 15.0 0.0
@@ -78,13 +78,13 @@ BigIntegers.shift_right usual words_16          13.4                222.5 at 100
 BigIntegers.shift_right usual words_4           8.74                222.5 at 100 each   -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00, turns 1.0 0.0 3.0 0.0
 BigIntegers.shift_right usual words_64          27.1                222.5 at 100 each   -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00, turns 1.0 0.0 63.0 0.0
 BigIntegers.significant                         3.90 + 0.29 each    3.90 + 0.29 each    guess/guess
-BigIntegers.subtract usual short                5.71                352.1 + 2.76 each   -/guess      jumps 0.00 1.00 0.64 0.00 0.36 0.00 1.00 0.00 0.00, turns 0.0 0.0 2.1 0.0 0.0
-BigIntegers.subtract usual words_16             10.1                352.1 + 2.76 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00, turns 0.0 4.0 0.0 0.0 0.0
-BigIntegers.subtract usual words_4              5.54                352.1 + 2.76 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00, turns 0.0 1.0 0.0 0.0 0.0
-BigIntegers.subtract usual words_64             28.1                352.1 + 2.76 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00, turns 0.0 16.0 0.0 0.0 0.0
-BigIntegers.write_decimal usual words_16        497.1               158888765.3 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 0.81 0.19 1.00 0.19 0.00 1.00 0.00 1.00 0.63 1.00 0.80 0.80 1.00 0.67 0.33 0.67 0.75 0.75 0.33 1.00 0.48 1.00 0.06 0.06 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 1.2 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0 2.6 1.0 2.7 2.5 8.0 1.3 2.0 15.6 308.4 0.0 0.0 0.0 0.0
-BigIntegers.write_decimal usual words_4         116.6               158888765.3 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 0.79 0.21 1.00 0.21 0.00 1.00 0.00 1.00 0.50 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.50 0.75 0.00 1.00 0.05 0.05 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 1.3 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 1.0 0.0 1.0 0.0 4.0 1.0 2.0 19.0 77.0 0.0 0.0 0.0 0.0
-BigIntegers.write_decimal usual words_64        3797.2              158888765.3 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 0.80 0.20 1.00 0.20 0.00 1.00 0.00 1.00 0.72 1.00 0.97 0.52 1.00 0.83 0.08 0.53 0.75 0.75 0.47 1.00 0.50 1.00 0.33 0.33 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 1.2 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.4 7.2 1.0 4.8 2.5 8.0 1.3 2.0 3.1 1232.9 0.0 0.0 0.0 0.0
+BigIntegers.subtract usual short                5.54                350.8 + 2.69 each   -/guess      jumps 0.00 1.00 0.64 0.00 0.36 0.00 1.00 0.00 0.00, turns 0.0 0.0 2.1 0.0 0.0
+BigIntegers.subtract usual words_16             10.1                350.8 + 2.69 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00, turns 0.0 4.0 0.0 0.0 0.0
+BigIntegers.subtract usual words_4              5.54                350.8 + 2.69 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00, turns 0.0 1.0 0.0 0.0 0.0
+BigIntegers.subtract usual words_64             28.3                350.8 + 2.69 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00, turns 0.0 16.0 0.0 0.0 0.0
+BigIntegers.write_decimal usual words_16        496.6               158935889.7 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 0.81 0.19 1.00 0.19 0.00 1.00 0.00 1.00 0.63 1.00 0.80 0.80 1.00 0.67 0.33 0.67 0.75 0.75 0.33 1.00 0.48 1.00 0.06 0.06 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 1.2 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0 2.6 1.0 2.7 2.5 8.0 1.3 2.0 15.6 308.4 0.0 0.0 0.0 0.0
+BigIntegers.write_decimal usual words_4         116.5               158935889.7 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 0.79 0.21 1.00 0.21 0.00 1.00 0.00 1.00 0.50 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.50 0.75 0.00 1.00 0.05 0.05 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 1.3 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 1.0 0.0 1.0 0.0 4.0 1.0 2.0 19.0 77.0 0.0 0.0 0.0 0.0
+BigIntegers.write_decimal usual words_64        3849.8              158935889.7 at 100 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 0.80 0.20 1.00 0.20 0.00 1.00 0.00 1.00 0.72 1.00 0.97 0.52 1.00 0.83 0.08 0.53 0.75 0.75 0.47 1.00 0.50 1.00 0.33 0.33 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00, none 0.00, turns 1.0 0.0 1.2 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.4 7.2 1.0 4.8 2.5 8.0 1.3 2.0 3.1 1232.9 0.0 0.0 0.0 0.0
 Bindings.began_at                               5.94                5.94                -
 Bindings.change_table                           11207.7             11207.7             guess
 Bindings.come                                   13202.5 + 104.8 each  13202.5 + 104.8 each  guess/guess
@@ -95,10 +95,10 @@ Bindings.is_on                                  3.31                3.31        
 Bindings.pulled                                 18.9                25.8                -
 Bindings.read                                   125483700.9 at 100 each  126009900.2 at 100 each  guess/guess
 Bindings.shaped                                 47.2                77.3                -
-Bindings.take                                   35040.8 + 113.7 each  49526.8 + 113.7 each  guess/guess
+Bindings.take                                   35214.4 + 113.7 each  49526.1 + 113.7 each  guess/guess
 Bindings.taken                                  1.43                1.43                -
 Bindings.way                                    7.09                7.09                -
-Bindings.write                                  11815225.6 at 100 each  11815225.6 at 100 each  guess/guess
+Bindings.write                                  11549462.5 at 100 each  11549462.5 at 100 each  guess/guess
 BitGrids.reach_diagonal                         7.26                7.26                -
 BitGrids.reach_diagonal_from_all                8.74                8.74                -
 BitGrids.reach_straight                         4.57                4.57                -
@@ -150,10 +150,10 @@ Blueprints.pass_frame                           155089.5 at 100 each  155089.5 a
 Boots.data                                      3.43                3.43                -
 Boots.entries                                   1.77                1.77                -
 Boots.follow                                    1.77                1.77                -
-Boots.is_valid                                  18478.7 at 100 each  18478.7 at 100 each  guess/guess
+Boots.is_valid                                  19031.1 at 100 each  19031.1 at 100 each  guess/guess
 Boots.record                                    1.77                1.77                -
-Boots.switches                                  5.03                5.03                -
-Boots.switches_of                               5.31                5.31                -
+Boots.switches                                  4.74                4.74                -
+Boots.switches_of                               5.03                5.03                -
 Boxes.around for 2 lanes                        1.49                3.49                -
 Boxes.around for 2 lanes by the worlds          1.49                3.49                -            0.01 a tick
 Boxes.around for 3 lanes                        2.29                4.97                -
@@ -181,12 +181,12 @@ Boxes.overlap usual pairs                       5.60                5.60        
 Boxes.shortest_exit usual                       8.57                10.9                -            jumps 0.85 0.15 0.35 0.65 0.58 0.42, none 0.85
 Boxes.union for 2 lanes                         2.86                2.86                -
 Boxes.union for 3 lanes                         4.00                4.00                -
-BroadPhase.build usual                          588.9               12369517.0 at 100 each  -/guess      jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.50 0.50 0.50 0.50 0.50 1.00 0.50 0.50 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.28 0.72 0.28 0.51 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 32.0 32.0 31.0 32.0 1.0 31.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.4 0.0 0.0 0.0 0.0 0.0 1.0 8.0 1.0 0.0 0.0 0.0 0.0 0.0 4.0 0.0 16.0 0.0 0.0 0.0
-BroadPhase.pairs usual                          6805.1              1092280.6 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 0.00 0.47 0.93 0.00 0.14 0.49 0.51 1.00 1.00 1.00 1.00 1.00 0.00 0.53 1.00 1.00 0.50 1.00 1.00 0.59 1.00 1.00 0.17 0.83 1.00 1.00 0.59 0.41 1.00 1.00 1.00 1.00 0.06 0.94 0.57 0.80 0.20 0.00 1.00 1.00 1.00 0.34 1.00 1.00, none 0.00, turns 32.0 3.0 3.0 5.1 4.3 1.3 1.5 4.8
-BroadPhase.query                                14600880.9 at 100 each  16601698.3 at 100 each  guess/guess
+BroadPhase.build usual                          588.9               12695840.1 at 100 each  -/guess      jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.50 0.50 0.50 0.50 0.50 1.00 0.50 0.50 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.28 0.72 0.28 0.51 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 32.0 32.0 31.0 32.0 1.0 31.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.4 0.0 0.0 0.0 0.0 0.0 1.0 8.0 1.0 0.0 0.0 0.0 0.0 0.0 4.0 0.0 16.0 0.0 0.0 0.0
+BroadPhase.pairs usual                          6799.9              1089869.6 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 0.00 0.47 0.93 0.00 0.14 0.49 0.51 1.00 1.00 1.00 1.00 1.00 0.00 0.53 1.00 1.00 0.50 1.00 1.00 0.59 1.00 1.00 0.17 0.83 1.00 1.00 0.59 0.41 1.00 1.00 1.00 1.00 0.06 0.94 0.57 0.80 0.20 0.00 1.00 1.00 1.00 0.34 1.00 1.00, none 0.00, turns 32.0 3.0 3.0 5.1 4.3 1.3 1.5 4.8
+BroadPhase.query                                14631275.0 at 100 each  16603628.3 at 100 each  guess/guess
 Buffers.over                                    7.83                7.83                -
-Buffers.resize                                  27340.1 + 43.8 each  27340.1 + 43.8 each  guess/guess
-Buffers.take                                    13622.6 + 20.9 each  13622.6 + 20.9 each  guess/guess
+Buffers.resize                                  27365.1 + 43.8 each  27365.1 + 43.8 each  guess/guess
+Buffers.take                                    13644.3 + 20.9 each  13644.3 + 20.9 each  guess/guess
 ByteWords.eight_times                           0.97                0.97                -
 ByteWords.first_word                            5.71                5.71                -
 ByteWords.marks_of                              2.63                2.63                -
@@ -211,39 +211,39 @@ Chance.philox                                   16.1                16.1        
 Chance.shuffle for u32                          7.36 + 12.9 each    7.36 + 12.9 each    guess/guess
 Chance.splitmix64                               4.86                4.86                -
 Chance.uniform                                  2.51                2.51                -
-Circuits.any_of                                 657782.7 at 100 each  657782.7 at 100 each  guess/guess
+Circuits.any_of                                 646937.1 at 100 each  646937.1 at 100 each  guess/guess
 Circuits.at                                     4.40                4.40                -
 Circuits.at_place                               0.29                0.29                -
 Circuits.begin                                  26.8                26.8                -
-Circuits.both                                   6516.3 at 100 each  6516.3 at 100 each  guess/guess
-Circuits.choose                                 19555.9 at 100 each  19555.9 at 100 each  guess/guess
-Circuits.chosen                                 1978810.6 at 100 each  1978810.6 at 100 each  guess/guess
-Circuits.differ                                 6510.7 at 100 each  6510.7 at 100 each  guess/guess
-Circuits.difference                             3285145.6 at 100 each  3285145.6 at 100 each  guess/guess
-Circuits.divided                                771872566.0 at 100 each  771872566.0 at 100 each  guess/guess
-Circuits.either                                 6516.3 at 100 each  6516.3 at 100 each  guess/guess
+Circuits.both                                   6470.8 at 100 each  6470.8 at 100 each  guess/guess
+Circuits.choose                                 19419.7 at 100 each  19419.7 at 100 each  guess/guess
+Circuits.chosen                                 1946206.4 at 100 each  1946206.4 at 100 each  guess/guess
+Circuits.differ                                 6463.9 at 100 each  6463.9 at 100 each  guess/guess
+Circuits.difference                             3247268.2 at 100 each  3247268.2 at 100 each  guess/guess
+Circuits.divided                                756448698.6 at 100 each  756448698.6 at 100 each  guess/guess
+Circuits.either                                 6471.0 at 100 each  6471.0 at 100 each  guess/guess
 Circuits.follow                                 3.57 + 22.0 each    3.57 + 22.0 each    guess/guess
 Circuits.gate_of                                3.20                3.20                -
-Circuits.input                                  6505.9 at 100 each  6505.9 at 100 each  guess/guess
-Circuits.inputs                                 659660.9 at 100 each  659660.9 at 100 each  guess/guess
+Circuits.input                                  6460.2 at 100 each  6460.2 at 100 each  guess/guess
+Circuits.inputs                                 648906.4 at 100 each  648906.4 at 100 each  guess/guess
 Circuits.is_set                                 2.06                2.06                -
 Circuits.joined                                 0.01 + 60.0 each    0.01 + 60.0 each    guess/guess
 Circuits.known                                  5.61 + 3.02 each    5.61 + 3.02 each    guess/guess
-Circuits.less                                   2632646.8 at 100 each  2632646.8 at 100 each  guess/guess
+Circuits.less                                   2589025.5 at 100 each  2589025.5 at 100 each  guess/guess
 Circuits.number                                 0.10 + 30.9 each    0.10 + 30.9 each    guess/guess
 Circuits.number_in                              6.66 + 6.89 each    6.66 + 6.89 each    guess/guess
-Circuits.ones                                   318906226.9 at 100 each  318906226.9 at 100 each  guess/guess
+Circuits.ones                                   329364996.6 at 100 each  329364996.6 at 100 each  guess/guess
 Circuits.opposite                               0.07 + 30.0 each    0.07 + 30.0 each    guess/guess
-Circuits.paired                                 661474.6 at 100 each  661474.6 at 100 each  guess/guess
+Circuits.paired                                 650497.5 at 100 each  650497.5 at 100 each  guess/guess
 Circuits.part                                   0.29                0.29                -
-Circuits.product                                378211104.1 at 100 each  378211104.1 at 100 each  guess/guess
-Circuits.same                                   1315930.1 at 100 each  1315930.1 at 100 each  guess/guess
-Circuits.shifted                                15096649.9 at 100 each  15096649.9 at 100 each  guess/guess
-Circuits.sum                                    3278618.2 at 100 each  3278618.2 at 100 each  guess/guess
+Circuits.product                                392592080.5 at 100 each  392592080.5 at 100 each  guess/guess
+Circuits.same                                   1293501.2 at 100 each  1293501.2 at 100 each  guess/guess
+Circuits.shifted                                15570725.8 at 100 each  15570725.8 at 100 each  guess/guess
+Circuits.sum                                    3240946.3 at 100 each  3240946.3 at 100 each  guess/guess
 Circuits.wide                                   5.39 + 32.3 each    5.39 + 32.3 each    guess/guess
-Circuits.zeros                                  188987569.3 at 100 each  188987569.3 at 100 each  guess/guess
-Columns.few                                     4915.8 + 2.25 each  4915.8 + 2.25 each  guess/guess
-Columns.grouped                                 4825.7              4813.9              guess
+Circuits.zeros                                  194914761.8 at 100 each  194914761.8 at 100 each  guess/guess
+Columns.few                                     4920.1 + 2.25 each  4920.1 + 2.25 each  guess/guess
+Columns.grouped                                 4829.9              4816.5              guess
 Columns.left                                    75.8 + 32.6 each    75.8 + 32.6 each    guess/guess
 Columns.pad                                     18.1 + 29.5 each    18.1 + 29.5 each    guess/guess
 Columns.pad_right                               54.8 + 32.1 each    54.8 + 32.1 each    guess/guess
@@ -272,8 +272,8 @@ Cpu.take_isa                                    124.5               124.5       
 Crcs.begin                                      1.43                1.43                -
 Crcs.bytes_of                                   1.43                1.43                -
 Crcs.end                                        1.71                1.71                -
-Crcs.of                                         3.83 + 6.55 each    3.83 + 6.55 each    guess/guess
-Crcs.update                                     2.91 + 6.56 each    2.91 + 6.56 each    guess/guess
+Crcs.of                                         4.56 + 6.53 each    4.56 + 6.53 each    guess/guess
+Crcs.update                                     2.53 + 6.55 each    2.53 + 6.55 each    guess/guess
 Credentials.absent                              29.2 + 0.73 each    29.2 + 0.73 each    guess/guess
 Credentials.apply                               no limit known      no limit known      guess
 Credentials.chain                               24.1 + 1.23 each    24.1 + 1.23 each    guess/guess
@@ -293,26 +293,26 @@ Credentials.token                               21.5 + 0.37 each    21.5 + 0.37 
 Credentials.want_at                             0.11                0.11                -
 Cylinders.closest_point usual                   33.8                144.6               -            jumps 0.02 0.98
 Cylinders.project_to_circle                     35.0                143.0               -
-Cylinders.shortest_exit usual                   10.3                148.0               -            jumps 0.79 0.21 0.50 0.14 0.86 0.00 1.00, none 0.79
-Dates.basic                                     1168.2 + 5.98 each  1168.2 + 5.98 each  guess/guess
+Cylinders.shortest_exit usual                   10.2                147.9               -            jumps 0.79 0.21 0.50 0.14 0.86 0.00 1.00, none 0.79
+Dates.basic                                     1154.9 + 5.98 each  1154.9 + 5.98 each  guess/guess
 Dates.days_in                                   2.63                2.63                -
-Dates.http                                      1000.6 + 9.40 each  1000.6 + 9.40 each  guess/guess
-Dates.moment_of                                 19.0                19.0                -
-Dates.read_http                                 104.6 + 2.27 each   104.6 + 2.27 each   guess/guess
-Dates.read_rfc3339                              114.6 + 0.43 each   114.6 + 0.43 each   guess/guess
-Dates.rfc3339                                   1955.0 at 100 each  1955.0 at 100 each  guess/guess
-Dates.seconds_of                                13.6                13.6                -
-Decimals.bits_of usual                          12.3                4942.8 + 50.8 each  -/guess      jumps 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
+Dates.http                                      988.8 + 9.40 each   988.8 + 9.40 each   guess/guess
+Dates.moment_of                                 17.0                17.0                -
+Dates.read_http                                 100.6 + 2.28 each   100.6 + 2.28 each   guess/guess
+Dates.read_rfc3339                              113.5 + 0.42 each   113.5 + 0.42 each   guess/guess
+Dates.rfc3339                                   1945.8 at 100 each  1945.8 at 100 each  guess/guess
+Dates.seconds_of                                11.0                11.0                -
+Decimals.bits_of usual                          12.3                4929.8 + 50.8 each  -/guess      jumps 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
 Decimals.bits_of_quotient                       2702.1              2702.1              -
-Decimals.fixed64_of usual                       11.9                259.7 + 6.82 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
-Decimals.float32_of                             4942.4 + 50.6 each  4942.4 + 50.6 each  guess/guess
-Decimals.float32_text                           309.1 + 3.42 each   309.1 + 3.42 each   guess/guess
+Decimals.fixed64_of usual                       11.9                264.3 + 6.38 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
+Decimals.float32_of                             4940.0 + 50.6 each  4940.0 + 50.6 each  guess/guess
+Decimals.float32_text                           306.3 + 3.42 each   306.3 + 3.42 each   guess/guess
 Decimals.read usual place                       23.7                28.0 + 10.4 each    -/guess      jumps 1.00 0.00 0.90 0.90 0.56 0.44 0.44 0.56 0.00 1.00 0.00 1.00 0.40 0.16 1.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00, none 1.00, turns 1.7 1.0 0.0 0.0
 Decimals.read usual whole                       13.7                28.0 + 10.4 each    -/guess      jumps 1.00 0.00 1.00 1.00 0.81 0.19 0.19 0.81 0.12 0.88 0.00 1.00 0.19 0.00 1.00 0.00 0.89 1.00 0.00 1.00 1.00 1.00 0.00, none 0.00, turns 1.2 0.0 0.0 0.0
-Decimals.shortest_of usual                      24.2                58.7                -            jumps 1.00 0.03 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.42 0.58, turns 1.2
-Decimals.unit64_of usual                        17.0                558.5 + 6.82 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.01 1.00 0.99 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
-Decimals.whole_of usual                         39.3                145.9 + 6.81 each   -/guess      jumps 0.00 1.00 0.66 0.34 0.95 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00, none 0.00, turns 20.0 25.3 0.0 9.0
-Decimals.written usual                          42.0                234.7 + 3.42 each   -/guess      jumps 0.00 1.00 0.00 0.41 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 2.5 1.0 5.8 0.0 0.0 0.0
+Decimals.shortest_of usual                      23.9                58.6                -            jumps 1.00 0.03 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.42 0.58, turns 1.2
+Decimals.unit64_of usual                        17.0                563.1 + 6.38 each   -/guess      jumps 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.01 1.00 0.99 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0
+Decimals.whole_of usual                         39.3                144.6 + 6.40 each   -/guess      jumps 0.00 1.00 0.66 0.34 0.95 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00, none 0.00, turns 20.0 25.3 0.0 9.0
+Decimals.written usual                          41.8                234.3 + 3.42 each   -/guess      jumps 0.00 1.00 0.00 0.41 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 2.5 1.0 5.8 0.0 0.0 0.0
 Decisions.begin                                 7.14                7.14                -
 Decisions.begin_again                           5.14                5.14                -
 Decisions.below                                 29.4                33.4                -
@@ -331,34 +331,34 @@ Desks.with_key                                  8.00                8.00        
 Devices.contact_code                            0.86                0.86                -
 Devices.desk_of                                 24432.6             37906.6             guess
 Devices.forget_words                            0.29                0.29                -
-Devices.given_of                                12509985.9 + 57161.7 each  12523653.8 + 57161.7 each  guess/guess
+Devices.given_of                                12509261.7 + 57166.0 each  12523582.3 + 57166.0 each  guess/guess
 Devices.has                                     2.57                2.57                -
 Devices.hover                                   28037.4             43145.0             guess
 Devices.is_stand                                6.74                6.74                guess
-Devices.mine_of                                 44575.8             58362.3             guess
+Devices.mine_of                                 44238.1             58478.2             guess
 Devices.open                                    0.57                0.57                -
 Devices.pad_of                                  160.9               172.3               -
 Devices.put                                     4.86                4.86                -
 Devices.put_scalar                              10.7                10.7                -
 Devices.rest                                    82.0                82.0                -
-Devices.take                                    357.0 + 7578654.9 a turn  31049806279.8  guess
-Devices.time_at                                 3.71                3.71                -
+Devices.take                                    359.2 + 7569297.5 a turn  31011411979.2  guess
+Devices.time_at                                 3.14                3.14                -
 Devices.type_from                               4.69                4.69                -
 Devices.words_of                                715.1               715.1               guess
-Drivers.answer                                  35.4 + 6.55 each    35.4 + 6.55 each    guess/guess
+Drivers.answer                                  35.6 + 6.53 each    35.6 + 6.53 each    guess/guess
 Drivers.begin                                   29.4                29.4                guess
-Drivers.farewell                                171.4               171.4               guess
+Drivers.farewell                                170.6               170.6               guess
 Drivers.feel                                    22.0                22.0                -
-Drivers.hear                                    1221.2 + 3.39 a turn  1882.2            guess
+Drivers.hear                                    1228.2 + 2.69 a turn  1880.9            guess
 Drivers.is_silent                               3.26                3.26                -
 Drivers.leave                                   37.8                37.8                -
 Drivers.patience                                2.63                2.63                -
-Drivers.wants                                   221.7               221.7               guess
-Dualsenses.answer                               34.1 + 6.50 each    34.1 + 6.50 each    guess/guess
+Drivers.wants                                   221.9               221.9               guess
+Dualsenses.answer                               33.8 + 6.50 each    33.8 + 6.50 each    guess/guess
 Dualsenses.begin                                3.14                3.14                -
-Dualsenses.farewell                             110.2               110.2               -
-Dualsenses.hear                                 528.7 + 3.85 a turn  848.9              guess
-Dualsenses.wants                                120.0               120.0               -
+Dualsenses.farewell                             110.5               110.5               -
+Dualsenses.hear                                 528.1 + 3.86 a turn  848.1              guess
+Dualsenses.wants                                119.5               119.5               -
 Evdevs.hear                                     27.5                27.5                -
 Evdevs.open                                     30.5                30.5                -
 Evdevs.reload                                   19373.1             19373.1             -
@@ -366,37 +366,37 @@ Evdevs.report_of                                79.9                125.5       
 Exchanges.header                                33480.9 at 100 each  33480.9 at 100 each  guess/guess
 Exchanges.host_of                               111.6 + 11.3 each   111.6 + 11.3 each   guess/guess
 Exchanges.may_pass                              2.80                2.80                -
-Exchanges.once                                  73412862.9 at 100 each  73412862.9 at 100 each  guess/guess
-Exchanges.pause                                 57300.2 at 100 each  57300.2 at 100 each  guess/guess
-Exchanges.refuse                                26521.7 + 9272.6 each  26531.7 + 9272.6 each  guess/guess
+Exchanges.once                                  73398770.4 at 100 each  73398770.4 at 100 each  guess/guess
+Exchanges.pause                                 57298.3 at 100 each  57298.3 at 100 each  guess/guess
+Exchanges.refuse                                26521.3 + 9272.6 each  26531.6 + 9272.6 each  guess/guess
 Exchanges.send                                  no limit known      no limit known      guess
-Exchanges.wanted_pause                          57351.0 at 100 each  57351.0 at 100 each  guess/guess
+Exchanges.wanted_pause                          57348.1 at 100 each  57348.1 at 100 each  guess/guess
 Feels.at_rest                                   7.60                7.60                -
 Fingerprints.begin                              237.6 + 17.6 each   237.6 + 17.6 each   guess/guess
 Fingerprints.of_state                           79722.7 at 100 each  79722.7 at 100 each  guess/guess
 Fingerprints.page_count                         0.57                0.57                -
 Fingerprints.page_of                            1.20                1.20                -
 Flocks.add usual                                3.14                3.14                -
-Flocks.agent usual                              1036.7              no limit known      -            jumps 0.00 1.00 0.00 0.00 1.00 0.20 0.00 0.80 0.00 0.67 0.00 1.00 0.16 0.84 1.00 0.00 0.51 0.49 0.00 1.00 0.53 0.47 0.00 1.00 1.00 0.00 1.00 0.01 0.00 0.51 0.19 1.00 0.00 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.35 0.65 0.83 0.96 0.00 0.14 0.86 0.86 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.2 16.0
-Flocks.blend by the worlds                      133.3               935.7               -            43.09 a tick
-Flocks.blend usual                              215.7               926.2               -            jumps 0.00 1.00 0.00 0.00 1.00 0.53 0.00 0.47 0.00 0.47 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.28 0.73
+Flocks.agent usual                              965.3               no limit known      -            jumps 0.00 1.00 0.00 0.00 1.00 0.25 0.00 0.75 0.00 0.63 0.00 1.00 0.16 0.84 1.00 0.00 0.51 0.49 0.00 1.00 0.53 0.47 0.00 1.00 1.00 0.00 1.00 0.01 0.00 0.51 0.19 1.00 0.00 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.35 0.65 0.83 0.96 0.00 0.14 0.86 0.86 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.2 16.0
+Flocks.blend by the worlds                      97.5                879.3               -            43.09 a tick
+Flocks.blend usual                              160.7               871.6               -            jumps 0.00 1.00 0.00 0.00 1.00 0.53 0.00 0.47 0.00 0.47 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.28 0.73
 Flocks.clamp_length by the worlds               18.7                138.7               -            43.09 a tick
 Flocks.clamp_length usual                       57.5                138.7               -            jumps 0.06 0.94
-Flocks.coincident_separation by the worlds      51.9                475.2               -            0.84 a tick
-Flocks.coincident_separation usual              51.5                475.5               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.48 0.52 0.37 0.63 1.00 0.00 0.20 1.00 0.00
-Flocks.evaluate by the worlds                   560.1               1969.2 + 520.6 each  -/guess      43.09 a tick
-Flocks.evaluate usual crowd                     585.8               1969.2 + 520.6 each  -/guess      jumps 0.00 0.00 1.00 0.33 0.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 0.50 0.00 0.50 0.00 0.50 0.00 1.00 0.13 0.87 1.00 0.00 0.48 0.52 0.00 1.00 0.66 0.34 0.00 1.00 1.00 0.00 1.00 0.11 0.00 0.49 0.13, turns 16.0
-Flocks.evaluate usual huddle                    1147.7              1969.2 + 520.6 each  -/guess      jumps 0.00 1.00 0.00 0.00 1.00 0.75 0.00 0.38 0.00 0.38 0.00 1.00 0.09 0.91 1.00 0.00 0.49 0.51 0.00 1.00 0.90 0.10 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.49 0.13, turns 16.0
+Flocks.coincident_separation by the worlds      37.1                445.4               -            0.84 a tick
+Flocks.coincident_separation usual              37.7                444.8               -            jumps 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.48 0.52 0.37 0.63 1.00 0.00 0.20 1.00 0.00
+Flocks.evaluate by the worlds                   446.4               1844.0 + 486.1 each  -/guess      43.09 a tick
+Flocks.evaluate usual crowd                     500.6               1844.0 + 486.1 each  -/guess      jumps 0.00 0.00 1.00 0.33 0.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 0.44 0.00 0.44 0.00 0.56 0.00 1.00 0.13 0.87 1.00 0.00 0.48 0.52 0.00 1.00 0.66 0.34 0.00 1.00 1.00 0.00 1.00 0.11 0.00 0.49 0.13, turns 16.0
+Flocks.evaluate usual huddle                    915.8               1844.0 + 486.1 each  -/guess      jumps 0.00 1.00 0.00 0.00 1.00 0.75 0.00 0.38 0.00 0.38 0.00 1.00 0.09 0.91 1.00 0.00 0.49 0.51 0.00 1.00 0.90 0.10 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.49 0.13, turns 16.0
 Flocks.mean usual                               24.7                85.8                -            jumps 0.00 1.00
-Flocks.normalize_or_zero by the worlds          34.2                156.5               -            453.78 a tick
-Flocks.normalize_or_zero usual                  34.0                156.6               -            jumps 0.00 1.00 0.00 0.00 1.00 0.50 0.00 0.50 0.00 1.00 1.00 0.00 1.00 1.00 0.00
-Flocks.project_direction by the worlds          37.8                311.5               -            367.32 a tick
-Flocks.project_direction usual                  65.3                306.6               -            jumps 0.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 0.60 0.00 0.80 0.00 0.60 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00
-Flocks.step                                     9747439.1 at 100 each  13073941.0 at 100 each  guess/guess
+Flocks.normalize_or_zero by the worlds          23.1                147.3               -            453.78 a tick
+Flocks.normalize_or_zero usual                  23.0                147.7               -            jumps 0.00 1.00 0.00 0.00 1.00 0.50 0.00 0.50 0.00 1.00 1.00 0.00 1.00 1.00 0.00
+Flocks.project_direction by the worlds          26.6                290.7               -            367.32 a tick
+Flocks.project_direction usual                  43.0                285.7               -            jumps 0.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 0.60 0.00 0.80 0.00 0.60 0.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00
+Flocks.step                                     9826346.1 at 100 each  12884349.5 at 100 each  guess/guess
 Fnv.word                                        1.14                1.14                -
 FramePrograms.check                             10.1 + 2.00 each    10.1 + 2.00 each    guess/guess
 FramePrograms.pass_at                           1.43                1.43                -
-Fusions.feel                                    276.5               404.2               -
+Fusions.feel                                    276.5               404.3               -
 Gamepads.is_down                                2.57                2.57                -
 Gamepads.is_down by the worlds                  2.57                2.57                -            2.00 a tick
 Gamepads.is_pressed                             2.57                2.57                -
@@ -419,7 +419,7 @@ Grids.complement                                2.40 + 0.72 each    2.40 + 0.72 
 Grids.complement_small for u64                  2.57                2.57                -
 Grids.expand                                    12745.5 at 100 each  12745.5 at 100 each  guess/guess
 Grids.expand_small for u64                      6.70 + 1.07 each    6.70 + 1.07 each    guess/guess
-Grids.flood usual short                         181.8               1266353.9 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 0.89 0.50 1.00 1.00 0.18, turns 5.5 4.0 3.0
+Grids.flood usual short                         183.3               1266353.9 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 0.89 0.50 1.00 1.00 0.18, turns 5.5 4.0 3.0
 Grids.flood usual usual                         416.1               1266353.9 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 0.50 1.00 1.00 0.12, turns 8.4 4.0 5.5
 Grids.flood_small for u64                       52.7 + 69.1 each    52.7 + 69.1 each    guess/guess
 Grids.keep_only                                 24561.9 at 100 each  24561.9 at 100 each  guess/guess
@@ -433,8 +433,8 @@ Grids.single_small for u64                      1.83                1.83        
 Grids.trace usual short                         24.5                938224.3 at 100 each  -/guess      jumps 0.00 0.78 0.73 0.73 0.22 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.95 1.00 1.00 0.85 0.15 0.15 0.85 0.85 1.00 1.00 0.00 1.00 1.00 0.24 0.78, turns 4.7 2.8 1.0
 Grids.trace usual usual                         30.7                938224.3 at 100 each  -/guess      jumps 0.00 0.88 0.86 0.86 0.13 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 0.94 0.06 0.06 0.94 0.94 1.00 1.00 0.00 1.00 1.00 0.24 0.88, turns 8.0 3.5 1.0
 Grids.trace_small for u64                       284.1 + 69.3 each   284.1 + 69.3 each   guess/guess
-Growable.add for u32                            6578.2 at 100 each  6578.2 at 100 each  guess/guess
-Growable.find_or_put for u32 to u32             6561.0 at 100 each  6561.0 at 100 each  guess/guess
+Growable.add for u32                            6699.4 at 100 each  6699.4 at 100 each  guess/guess
+Growable.find_or_put for u32 to u32             6578.1 at 100 each  6578.1 at 100 each  guess/guess
 Growable.free for u32                           2.63                2.63                -
 Growable.free_map for u32 to u32                4.40                4.40                -
 Growable.free_numbers                           2.63                2.63                -
@@ -445,9 +445,9 @@ Growable.insert for u32                         13.4 + 0.57 each    13.4 + 0.57 
 Growable.push for u32                           15.9                15.9                -
 Growable.push_all for u32                       21.7 + 1.87 each    21.7 + 1.87 each    guess/guess
 Growable.push_ring for u32                      27.6 + 1.15 each    27.6 + 1.15 each    guess/guess
-Growable.put for u32 to u32                     6579.3 at 100 each  6579.3 at 100 each  guess/guess
+Growable.put for u32 to u32                     6631.8 at 100 each  6631.8 at 100 each  guess/guess
 Growable.reserve for u32                        10.9                10.9                -
-Growable.reserve_numbers                        6181.7 at 100 each  6181.7 at 100 each  guess/guess
+Growable.reserve_numbers                        6132.0 at 100 each  6132.0 at 100 each  guess/guess
 Growable.reserve_ring for u32                   22.8 + 1.15 each    22.8 + 1.15 each    guess/guess
 Growable.shrink_room for u32                    3.49                3.49                -
 Headings.compose for unit64                     4.74                6.69                -
@@ -459,8 +459,8 @@ Heaps.close                                     24.2 + 34.3 each    24.2 + 34.3 
 Heaps.free                                      0.06 + 9.69 each    0.06 + 9.69 each    guess/guess
 Heaps.held                                      1.14                1.14                -
 Heaps.open                                      23.7                23.7                -
-Heaps.resize                                    31339.9 at 100 each  31339.9 at 100 each  guess/guess
-Heaps.take                                      30326.7 at 100 each  30326.7 at 100 each  guess/guess
+Heaps.resize                                    31343.0 at 100 each  31343.0 at 100 each  guess/guess
+Heaps.take                                      30329.8 at 100 each  30329.8 at 100 each  guess/guess
 Heaps.trim                                      2197252.7 at 100 each  2197252.7 at 100 each  guess/guess
 HostTables.digest                               2263.1 + 662.4 each  2263.1 + 662.4 each  guess/guess
 HostTables.type_name                            0.86                0.86                -
@@ -502,9 +502,9 @@ Jobs.add                                        2.87 + 1.39 each    2.87 + 1.39 
 Jobs.add_foreign                                13917.5 + 4620.3 each  13917.5 + 4620.3 each  guess/guess
 Jobs.at_address                                 0.11                0.11                -
 Jobs.base_of                                    1.14                1.14                -
-Jobs.begin                                      0.06 + 917.0 each   0.06 + 917.0 each   guess/guess
+Jobs.begin                                      0.07 + 916.9 each   0.07 + 916.9 each   guess/guess
 Jobs.clear                                      1.43                1.43                -
-Jobs.close                                      0.04 + 2752.2 each  0.04 + 2752.2 each  guess/guess
+Jobs.close                                      0.03 + 2752.2 each  0.03 + 2752.2 each  guess/guess
 Jobs.close_base                                 135516.7 at 100 each  135516.7 at 100 each  guess/guess
 Jobs.code                                       1.20                1.20                -
 Jobs.fail                                       14469.0 at 100 each  14469.0 at 100 each  guess/guess
@@ -516,8 +516,8 @@ Jobs.lock                                       13.0 + 5.43 each    13.0 + 5.43 
 Jobs.new_uuid                                   121.2               121.2               guess
 Jobs.note                                       37.7                37.7                guess
 Jobs.now                                        6.69                6.69                -
-Jobs.open                                       25168.1 + 46.6 each  25168.1 + 46.6 each  guess/guess
-Jobs.open_base                                  12647.2 + 30.8 each  12647.2 + 30.8 each  guess/guess
+Jobs.open                                       25180.6 + 46.6 each  25180.6 + 46.6 each  guess/guess
+Jobs.open_base                                  12659.5 + 30.9 each  12659.5 + 30.9 each  guess/guess
 Jobs.random                                     55.8                55.8                guess
 Jobs.reason                                     1.77                1.77                -
 Jobs.set                                        7593.1 at 100 each  7593.1 at 100 each  guess/guess
@@ -534,23 +534,23 @@ Jobs.wanted_claims                              1.20                1.20        
 Json.again                                      5.20                5.20                -
 Json.at_pointer usual                           98.6                208696809.5 at 100 each  -/guess      jumps 1.00 0.00 0.63 0.17 0.00 1.00 1.00 0.97 0.97 0.00 1.00 0.79 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 0.33 1.00 1.00 0.50 0.50 0.00 1.00 1.00 0.00 0.20 0.20 0.20 1.00 1.00 0.33 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 0.33 0.67 0.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 0.33 0.33 1.00 0.00 0.00 0.67 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 0.50 0.50 0.00 1.00 0.00, turns 1.0 32.0 4.8 0.0 0.0 0.0 5.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 3.0 0.0 1.0 0.0 0.0 5.0 0.0 0.0 5.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.begin                                      23302.1 at 100 each  23302.1 at 100 each  guess/guess
-Json.check usual                                116.7               no limit known      -            jumps 0.75 0.75 0.75 0.25 0.00 1.00 1.00 0.75 0.75 1.00 1.00 0.00 0.25 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.48 1.00 1.00 1.00 1.00 1.00 0.52 0.00 1.00 0.20 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.20 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.80 1.00 0.25 0.00 1.00 0.00 0.00 0.75 1.00 0.00 0.80 0.00 1.00 0.00 1.00 0.25 0.75 0.00 0.67 1.00 0.00 0.95 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.33 0.46 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 5.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.check usual                                115.3               no limit known      -            jumps 0.75 0.75 0.75 0.25 0.00 1.00 1.00 0.75 0.75 1.00 1.00 0.00 0.25 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.48 1.00 1.00 1.00 1.00 1.00 0.52 0.00 1.00 0.20 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.20 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.80 1.00 0.25 0.00 1.00 0.00 0.00 0.75 1.00 0.00 0.80 0.00 1.00 0.00 1.00 0.25 0.75 0.00 0.67 1.00 0.00 0.95 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.33 0.46 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 5.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.clear                                      0.86                0.86                -
 Json.element usual                              52.2                1179041.5 at 100 each  -/guess      jumps 1.00 1.00 1.00 0.00 0.22 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.25 0.25 0.25 1.00 1.00 0.22 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.22 0.78 0.78 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.5
 Json.end_line                                   5.94                5.94                -
 Json.escape usual                               10.3                21.6                -            jumps 1.00 1.00 1.00 0.49 0.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.51 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00
 Json.find usual                                 97.9                2984863.0 at 100 each  -/guess      jumps 1.00 0.00 0.51 0.16 0.00 1.00 1.00 0.97 0.97 0.00 1.00 0.79 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.50 0.50 0.00 1.00 1.00 0.00 0.20 0.20 0.20 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.50 0.50 1.00 0.00 0.00 0.50 1.00 0.00 0.00 1.00 1.00 0.00 0.50 0.50 0.00 0.00 1.00 0.00 1.00 1.00 0.00, turns 1.0 32.0 4.7 0.0 0.0 0.0 5.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.0 0.0 0.0 0.0 2.0 0.0 0.0
 Json.finish                                     23303.2 at 100 each  23303.2 at 100 each  guess/guess
-Json.fixed usual                                33.9                286.6 + 17.2 each   -/guess      jumps 1.00 0.00 0.99 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.48 0.48 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.52 1.00 0.00 0.01 0.99 0.99, none 0.00, turns 0.0 0.0 1.0 4.8 0.0 0.0 0.0 0.0 0.0 0.0
-Json.fixed_at                                   261.7 + 6.82 each   261.7 + 6.82 each   guess/guess
-Json.float_at                                   4969.6 + 50.8 each  4969.6 + 50.8 each  guess/guess
+Json.fixed usual                                33.9                289.6 + 16.7 each   -/guess      jumps 1.00 0.00 0.99 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.48 0.48 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.52 1.00 0.00 0.01 0.99 0.99, none 0.00, turns 0.0 0.0 1.0 4.8 0.0 0.0 0.0 0.0 0.0 0.0
+Json.fixed_at                                   264.6 + 6.39 each   264.6 + 6.39 each   guess/guess
+Json.float_at                                   4934.3 + 50.8 each  4934.3 + 50.8 each  guess/guess
 Json.into_list usual                            3.89                23306.2 at 100 each  -/guess      jumps 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.into_object usual                          6.29                23304.7 at 100 each  -/guess      jumps 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.is_done                                    23298.6 at 100 each  23298.6 at 100 each  guess/guess
 Json.is_end                                     3.14                3.14                -
 Json.is_name_before usual                       11.4                13.7 + 1.20 each    -/guess      jumps 0.16 1.00 0.49 0.49 0.84 0.00 1.00 0.25 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.75 0.94 0.00 0.00 1.00 1.00 1.00 0.96 0.96 1.00 1.00, turns 2.0 0.0 1.3
 Json.is_null                                    4.06                4.06                -
-Json.is_number_before usual                     33.1                no limit known      -            jumps 0.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.95 0.00 1.00 0.00 0.00 0.05 1.00 1.00 1.00 1.00 0.03 0.00 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00, turns 0.0 0.0 1.0 0.0 2.0 1.0
+Json.is_number_before usual                     33.0                no limit known      -            jumps 0.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.95 0.00 1.00 0.00 0.00 0.05 1.00 1.00 1.00 1.00 0.03 0.00 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00, turns 0.0 0.0 1.0 0.0 2.0 1.0
 Json.is_part usual                              53.7                9208.1 at 100 each  -/guess      jumps 1.00 0.00 0.91 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 0.65 0.00 1.00 0.68 0.32 0.35 0.59 0.41 0.68 1.00 0.32 0.00, turns 10.7 10.7 0.0 0.0 0.0 1.0 0.0
 Json.is_there                                   0.63                0.63                -
 Json.items                                      12.2                12.2                -
@@ -560,7 +560,7 @@ Json.lacks usual                                17.8                0.03 + 68.8 
 Json.look                                       36.3 + 0.83 each    36.3 + 0.83 each    guess/guess
 Json.marks_of usual                             10.2                11.6                -            jumps 0.19 0.00 0.00 0.12 0.12, turns 64.0 64.0 64.0 64.0
 Json.member usual                               178.7               1485664.5 at 100 each  -/guess      jumps 1.00 0.00 0.51 0.17 0.00 1.00 1.00 0.98 0.98 0.00 1.00 0.72 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 0.25 1.00 1.00 0.33 0.67 0.00 1.00 1.00 0.00 0.25 0.25 0.25 1.00 1.00 0.25 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 0.25 0.75 0.00 0.50 0.25 1.00 0.00 0.00 0.75 0.33 0.67 1.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 0.00, turns 1.0 32.0 3.6 0.0 0.0 0.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0 2.0 4.5 0.0 0.0 0.0
-Json.message usual                              264.2               2127601.9 at 100 each  -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.98 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.20 0.20 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.26 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.80 0.07 1.00 0.00 0.22 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.41 0.17 0.00 1.00 1.00 0.99 0.99 0.00 1.00 0.68 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00, turns 47.4 47.4 47.4 5.0 0.0 0.0 0.0 0.0 0.0 19.4 0.0 0.0 0.0 1.0 2.0 1.0 32.0 3.2 0.0 0.0 0.0 0.0 0.0 3.0 0.0 0.0 0.0 0.0 0.0
+Json.message usual                              264.2               2125952.3 at 100 each  -/guess      jumps 0.00 1.00 1.00 1.00 0.00 0.98 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.20 0.20 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.26 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.80 0.07 1.00 0.00 0.22 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.41 0.17 0.00 1.00 1.00 0.99 0.99 0.00 1.00 0.68 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00, turns 47.4 47.4 47.4 5.0 0.0 0.0 0.0 0.0 0.0 19.4 0.0 0.0 0.0 1.0 2.0 1.0 32.0 3.2 0.0 0.0 0.0 0.0 0.0 3.0 0.0 0.0 0.0 0.0 0.0
 Json.next usual                                 17.9                162.9 + 115.9 each  -/guess      jumps 1.00 0.00 0.92 0.18 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.75 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.20 0.20 0.20 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00, turns 1.0 32.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.0
 Json.next_element usual                         5.43                46631.3 at 100 each  -/guess      jumps 1.00 1.00 1.00 0.48 0.48 0.48 0.48 0.52 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.next_entry for u32                         2129867.0 at 100 each  2129867.0 at 100 each  guess/guess
@@ -568,7 +568,7 @@ Json.next_member usual                          8.00                46631.9 at 1
 Json.only_tag usual                             26.9                no limit known      -            jumps 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.06 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.out_of                                     1.71                1.71                -
 Json.outside                                    5.20                5.20                -
-Json.pass usual                                 111.3               no limit known      -            jumps 1.00 1.00 1.00 0.00 1.00 0.75 0.75 1.00 1.00 0.00 0.25 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.47 1.00 1.00 1.00 1.00 1.00 0.53 0.00 1.00 0.20 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.20 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.80 1.00 0.25 0.00 1.00 0.00 0.00 0.75 1.00 0.00 0.80 0.00 1.00 0.00 1.00 0.25 0.75 0.00 0.67 1.00 0.00 0.96 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.33 0.50 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 5.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.pass usual                                 110.3               no limit known      -            jumps 1.00 1.00 1.00 0.00 1.00 0.75 0.75 1.00 1.00 0.00 0.25 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.47 1.00 1.00 1.00 1.00 1.00 0.53 0.00 1.00 0.20 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.20 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.80 1.00 0.25 0.00 1.00 0.00 0.00 0.75 1.00 0.00 0.80 0.00 1.00 0.00 1.00 0.25 0.75 0.00 0.67 1.00 0.00 0.96 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.33 0.50 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 5.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.pass_single                                2114319.0 at 100 each  2114319.0 at 100 each  guess/guess
 Json.past usual                                 99.1                6496.2 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 0.17 1.00 0.18 0.18 1.00 1.00 0.00 0.00 1.00 0.83 0.20 1.00 0.00 1.00 0.05 0.00 0.00 1.00 0.05 1.00 0.00 0.96 0.97 0.00, none 0.00, turns 29.4 5.6
 Json.past_blanks usual                          4.86                23295.5 at 100 each  -/guess      jumps 1.00 0.91 0.91 0.09 1.00 0.00 1.00 0.88 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 32.0 0.0 0.0 0.0
@@ -580,27 +580,27 @@ Json.past_words                                 23301.9 at 100 each  23301.9 at 
 Json.place_in usual                             5.43                22.3 + 2.67 each    -/guess      jumps 0.99 0.00 1.00 0.99 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00, none 0.00, turns 2.9 0.0
 Json.put usual                                  6.91                8.10 + 0.57 each    -/guess      jumps 1.00 1.00 0.00 0.63 0.37 0.37 0.45 0.55 0.72 0.44 0.56 0.87 0.29 0.71 0.96 0.00 1.00, turns 0.0
 Json.put_close usual                            3.49                14.1 + 6.19 each    -/guess      jumps 1.00 1.00 1.00 0.00 1.00 0.00, turns 0.0 0.0
-Json.put_fixed usual                            24.9                5870.9 + 75.9 each  -/guess      jumps 1.00 1.00 0.00 1.00 0.00 0.00 0.01 0.99 0.99 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.49 0.00 1.00 0.00 0.00 0.01 0.14, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Json.put_float                                  5709.5 + 77.1 each  5709.5 + 77.1 each  guess/guess
+Json.put_fixed usual                            24.7                5827.8 + 75.9 each  -/guess      jumps 1.00 1.00 0.00 1.00 0.00 0.00 0.01 0.99 0.99 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.49 0.00 1.00 0.00 0.00 0.01 0.14, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.put_float                                  5669.8 + 77.1 each  5669.8 + 77.1 each  guess/guess
 Json.put_front usual                            6.29                29.7 + 6.77 each    -/guess      jumps 1.00 1.00 0.36 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 0.0 0.0
 Json.put_front_word usual                       2.57                29.8 + 6.77 each    -/guess      jumps 1.00 1.00 1.00 0.00 1.00, turns 0.0 0.0
 Json.put_front_words usual                      4.00                29.8 + 6.77 each    -/guess      jumps 1.00 1.00 1.00 0.00 1.00 0.00, turns 0.0 0.0
-Json.put_key usual                              25.4                no limit known      -            jumps 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.98 0.00 1.00 0.96 0.04 1.00 0.00 0.96 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.03 0.00 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.put_key usual                              24.9                no limit known      -            jumps 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.98 0.00 1.00 0.96 0.04 1.00 0.00 0.96 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.03 0.00 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.put_name usual                             20.5                66661.9 at 100 each  -/guess      jumps 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.20 0.00 0.00 0.00 1.00 0.49 0.00 1.00 0.12 0.88 0.58 0.42 0.00 1.00 0.12 0.00 1.00 1.00 1.00 0.00 1.00, turns 0.0 0.0 0.0 16.0 16.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Json.put_number usual                           2.57                5399.2 + 73.7 each  -/guess      jumps 1.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.put_number usual                           2.57                5356.7 + 73.7 each  -/guess      jumps 1.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.put_text usual                             23.3                65968.0 at 100 each  -/guess      jumps 1.00 1.00 0.33 1.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 0.82 1.00 1.00 1.00 1.00 0.00 1.00 0.49 0.00 0.00 0.00 1.00 0.52 0.00 1.00 0.14 0.86 0.51 0.49 0.20 0.80 0.14 0.00 1.00 1.00 1.00 0.18 1.00 0.00 1.00 0.00 0.50 0.50 0.00 0.00 0.00 1.00 0.50 1.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00, turns 0.0 0.0 16.0 16.0 1.0 2.0 32.0 32.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.put_truth                                  10.6 + 0.57 each    10.6 + 0.57 each    guess/guess
-Json.put_unit usual                             147.1               5947.2 + 75.9 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.01 0.99 0.75 0.00 1.00 0.50 1.00 1.00 0.00 0.33 1.00 0.89 0.11 0.11 0.00, turns 0.0 0.0 0.0 6.9 19.0 0.0 0.0 0.0 0.0 3.0 1.1 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.put_unit usual                             147.1               5902.4 + 75.9 each  -/guess      jumps 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.01 0.99 0.75 0.00 1.00 0.50 1.00 1.00 0.00 0.33 1.00 0.89 0.11 0.11 0.00, turns 0.0 0.0 0.0 6.9 19.0 0.0 0.0 0.0 0.0 3.0 1.1 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.put_value usual                            24.9                13.8 + 88.9 each    -/guess      jumps 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.16 0.00 0.00 0.02 0.02 0.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 1.0 64.0 52.6 64.0 64.0 64.0 64.0 1.0 0.0 0.0 0.0 0.0 0.0
 Json.put_whole usual                            13.4                no limit known      -            jumps 1.00 1.00 1.00 0.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.put_word usual                             2.11                9.41 + 0.57 each    -/guess      jumps 1.00 1.00 1.00 0.00, turns 0.0
 Json.put_words                                  9.99 + 0.57 each    9.99 + 0.57 each    guess/guess
 Json.read_decimal usual                         21.1                39.3 + 10.5 each    -/guess      jumps 1.00 0.00 0.67 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00, none 1.00, turns 0.0 0.0 1.0 0.0
-Json.read_name usual                            15.1                2170632.0 at 100 each  -/guess      jumps 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.34 1.00 0.34 1.00 0.34 1.00 0.34 0.00 1.00 1.00 0.66 0.00 1.00 0.00 1.00 0.06 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.07 1.00 0.00 0.93 1.00 1.00 1.00 1.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.read_name usual                            14.8                2170632.0 at 100 each  -/guess      jumps 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.34 1.00 0.34 1.00 0.34 1.00 0.34 0.00 1.00 1.00 0.66 0.00 1.00 0.00 1.00 0.06 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.07 1.00 0.00 0.93 1.00 1.00 1.00 1.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.read_text usual                            11.4                2121641.1 at 100 each  -/guess      jumps 1.00 0.00 1.00 1.00 0.02 0.00 0.52 0.48 0.48 0.00 0.00 1.00 0.00 1.00 0.06 0.00 1.00 0.24 0.76 1.00 0.24 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00, turns 1.9 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.read_truth usual                           8.40                14.5                -            jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.50 0.50 1.00 0.00, turns 0.0
-Json.read_whole usual                           18.3                180.0 + 18.6 each   -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.10 0.69 0.00 1.00 0.31 1.00 0.00 0.10 0.90 0.90 1.00 0.00 1.00 1.00 0.00 1.00, turns 9.9 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Json.read_wide usual                            55.1                178.6 + 17.2 each   -/guess      jumps 1.00 0.00 0.96 1.00 0.00 1.00 1.00 0.64 0.37 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.77 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.40 0.60 0.60 0.40 0.11 0.89 0.00 1.00 0.60 0.00 0.00 1.00 0.64 0.37 0.95 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00, turns 0.0 24.8 2.5 0.0 20.0 24.8 0.0 9.0
+Json.read_whole usual                           18.1                179.5 + 18.2 each   -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.10 0.69 0.00 1.00 0.31 1.00 0.00 0.10 0.90 0.90 1.00 0.00 1.00 1.00 0.00 1.00, turns 9.9 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Json.read_wide usual                            55.1                180.0 + 16.7 each   -/guess      jumps 1.00 0.00 0.96 1.00 0.00 1.00 1.00 0.64 0.37 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.77 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.40 0.60 0.60 0.40 0.11 0.89 0.00 1.00 0.60 0.00 0.00 1.00 0.64 0.37 0.95 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00, turns 0.0 24.8 2.5 0.0 20.0 24.8 0.0 9.0
 Json.reader                                     2.97                2.97                -
 Json.runs_short                                 0.86                0.86                -
 Json.signed                                     2.57                2.57                -
@@ -610,10 +610,10 @@ Json.stop_in                                    4.91                4.91        
 Json.tag_of usual                               65.6                3654537.9 at 100 each  -/guess      jumps 1.00 0.00 0.97 0.18 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.75 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 0.50 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.20 0.20 0.20 1.00 1.00 0.50 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 0.50 0.50 0.00 0.50 0.50 1.00 0.00 0.00 0.50 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.34 1.00 1.00 1.00 1.00 1.00 0.66 0.00 1.00 0.17 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 32.0 4.0 0.0 0.0 0.0 5.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 4.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.text_of usual                              13.0                2123910.3 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 0.34 1.00 1.00 1.00 1.00 1.00 0.66 0.00 1.00 0.17 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Json.truth usual                                10.3                7.10 + 88.8 each    -/guess      jumps 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.00 0.18 0.18 1.00 1.00 1.00 1.00 0.49 0.49 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.5
-Json.unit_at                                    561.2 + 6.82 each   561.2 + 6.82 each   guess/guess
+Json.unit_at                                    563.3 + 6.39 each   563.3 + 6.39 each   guess/guess
 Json.unknown                                    no limit known      no limit known      guess
 Json.value_behind usual                         13.8                46603.4 at 100 each  -/guess      jumps 1.00 0.50 0.50 0.50 1.00 0.00 1.00 0.97 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 0.50 0.50 0.50 1.00 0.00 1.00 0.00, turns 1.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Json.whole usual                                17.5                173.1 + 17.2 each   -/guess      jumps 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.50 0.50 0.00 1.00 1.00 0.00 0.50 1.00 0.98 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00, none 0.00, turns 0.0 0.0 2.0 1.8 0.0 0.0 0.0 0.0
+Json.whole usual                                17.5                173.0 + 16.7 each   -/guess      jumps 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.50 0.50 0.00 1.00 1.00 0.00 0.50 1.00 0.98 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00, none 0.00, turns 0.0 0.0 2.0 1.8 0.0 0.0 0.0 0.0
 Json.word_of                                    7.71                7.71                -
 Json.written                                    1.77                1.77                -
 Json.written_as usual                           21.7                6.81 + 88.8 each    -/guess      jumps 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.16 0.00 0.00 0.02 0.02 0.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00, turns 1.0 64.0 52.3 64.0 64.0 64.0 64.0 1.0 0.0 0.0 0.0 0.0
@@ -621,62 +621,62 @@ JsonRooms.add usual                             21.4                36.5 + 2.59 
 JsonRooms.as_text usual                         17.4                2151324.9 at 100 each  -/guess      jumps 1.00 0.00 0.06 0.64 0.00 0.00 0.95 0.49 0.00 0.00 1.00 1.00 0.76 0.00 0.00 1.00 1.00 1.00 0.10 0.90 0.00 1.00 0.56 0.44 0.00 1.00 1.00 1.00 0.00, turns 0.0 2.0 1.0 1.9 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonRooms.makes_room                            10.9                10.9                -
 JsonRooms.next usual                            69.4                6458.6 at 100 each  -/guess      jumps 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.04 0.00 0.00 1.00 0.04 1.00 0.00 0.96 0.96 0.00 1.00 1.00 1.00 0.00, turns 26.9 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-JsonRooms.push_text usual                       55.8                131714.1 at 100 each  -/guess      jumps 0.00 1.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.49 1.00 1.00 0.04 0.04 0.00 1.00 1.00 0.00 0.03 0.46 0.54 0.54 0.02 0.99 0.99 0.00 1.00 0.00 0.35 0.35 0.01 0.00 0.43 0.57 0.20 0.82 0.00 1.00 0.53 0.01 0.00 1.00 0.00 0.47 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.19 0.19 0.19 0.00 0.00 0.89 0.89 0.00 1.00 0.97 0.09 1.00 0.81 0.19 0.19 0.93 0.07 0.25 0.96 0.04 0.28 0.87 0.13 0.37 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.89 0.11 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00, turns 1.1 0.0 16.0 16.0 1.2 1.2 32.0 32.0 32.0 32.0 16.7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-JsonRooms.put_in for u32 to u32                 6885.4 at 100 each  6885.4 at 100 each  guess/guess
-JsonRooms.read_name usual                       15.3                4321625.9 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.31 1.00 0.31 1.00 0.31 1.00 0.31 0.00 1.00 1.00 0.69 0.00 1.00 0.00 1.00 0.06 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.08 1.00 0.00 0.92 1.00 1.00 1.00 1.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonRooms.push_text usual                       55.7                131714.1 at 100 each  -/guess      jumps 0.00 1.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.49 1.00 1.00 0.04 0.04 0.00 1.00 1.00 0.00 0.03 0.46 0.54 0.54 0.02 0.99 0.99 0.00 1.00 0.00 0.35 0.35 0.01 0.00 0.43 0.57 0.20 0.82 0.00 1.00 0.53 0.01 0.00 1.00 0.00 0.47 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.19 0.19 0.19 0.00 0.00 0.89 0.89 0.00 1.00 0.97 0.09 1.00 0.81 0.19 0.19 0.93 0.07 0.25 0.96 0.04 0.28 0.87 0.13 0.37 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.89 0.11 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00, turns 1.1 0.0 16.0 16.0 1.2 1.2 32.0 32.0 32.0 32.0 16.7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonRooms.put_in for u32 to u32                 6820.3 at 100 each  6820.3 at 100 each  guess/guess
+JsonRooms.read_name usual                       15.1                4321625.9 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.31 1.00 0.31 1.00 0.31 1.00 0.31 0.00 1.00 1.00 0.69 0.00 1.00 0.00 1.00 0.06 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.08 1.00 0.00 0.92 1.00 1.00 1.00 1.00 1.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonRooms.read_text usual                       13.3                4255535.1 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.02 0.00 0.52 0.48 0.48 0.00 0.00 1.00 0.00 1.00 0.05 0.00 1.00 0.28 0.72 1.00 1.00 0.28 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00, turns 0.0 0.0 0.0 0.0 0.0 1.9 32.0 32.0 0.0 0.0 0.0 32.0 32.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonRooms.some for u32                          6.63                6.63                -
-JsonRooms.writer usual                          4.91                no limit known      -            jumps 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonRooms.writer usual                          5.03                no limit known      -            jumps 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.amount usual                          15.7                29.2 + 3.70 each    -/guess      jumps 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-JsonTrees.amount_of usual                       39.8                8397.8 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.25 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.25 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00, none 0.00, turns 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonTrees.amount_of usual                       39.9                8397.8 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.25 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.25 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00, none 0.00, turns 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.at usual                              42.6                797892.5 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.50 0.50 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.33 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.50 0.50 1.00 1.00 0.00 0.33 1.00 1.00 1.00 1.00, turns 3.0 0.0 2.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.count_of                              4.06                4.06                -
 JsonTrees.digits                                6.34                6.34                -
 JsonTrees.element usual                         14.2                7.44 + 3.64 each    -/guess      jumps 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.73 1.00 1.00 1.00, turns 2.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.find usual                            117.3               92176220.3 at 100 each  -/guess      jumps 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.50 0.50 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.33 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.33 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.33 0.67 0.50 1.00 0.50 0.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00, turns 2.0 0.0 0.0 0.0 3.0 3.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.first_of                              4.63                4.63                -
-JsonTrees.fixed usual                           27.3                323.8 + 17.0 each   -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonTrees.fixed usual                           27.3                325.7 + 16.5 each   -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.kind                                  2.86                2.86                -
-JsonTrees.member usual                          26.8                7998.9 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.25 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.25 1.00 1.00 1.00 1.00, turns 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonTrees.member usual                          27.1                7998.9 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.25 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.25 1.00 1.00 1.00 1.00, turns 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.name_of                               6.06                6.06                -
 JsonTrees.next                                  4.69                4.69                -
 JsonTrees.node                                  3.43                3.43                -
 JsonTrees.read                                  no limit known      no limit known      guess
-JsonTrees.read_from usual                       158.4               no limit known      -            jumps 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 0.29 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.20 1.00 0.80 0.00 1.00 0.00 0.75 1.00 0.00 0.63 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.25 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.10 0.90 0.10 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.60 0.29 0.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.50 0.50 0.50 0.00 1.00 1.00 1.00 0.00 0.86 0.00 1.00 1.00 1.00 1.00 0.83 0.83 0.80 0.80 0.20 1.00 0.17 1.00 0.00 0.00 1.00 0.33 0.67 1.00 1.00 0.00 1.00 0.83 0.00 1.00 0.40 0.60 0.00 1.00 0.17 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.01 0.99 0.01 0.80 0.80 0.80 0.20 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.16 0.00 0.00 1.00 0.00 0.86 1.00 1.00 0.14 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 0.29 1.00 1.00 1.00 1.00 1.00 0.71 0.00 1.00 0.21 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.67 0.33 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.50 0.50 1.00 0.00 0.00 1.00 0.00, turns 7.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 32.0 32.0 0.0 32.0 32.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonTrees.read_from usual                       158.9               no limit known      -            jumps 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 0.29 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.20 1.00 0.80 0.00 1.00 0.00 0.75 1.00 0.00 0.63 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.25 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.10 0.90 0.10 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.60 0.29 0.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 0.50 0.50 0.50 0.00 1.00 1.00 1.00 0.00 0.86 0.00 1.00 1.00 1.00 1.00 0.83 0.83 0.80 0.80 0.20 1.00 0.17 1.00 0.00 0.00 1.00 0.33 0.67 1.00 1.00 0.00 1.00 0.83 0.00 1.00 0.40 0.60 0.00 1.00 0.17 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.01 0.99 0.01 0.80 0.80 0.80 0.20 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 0.16 0.00 0.00 1.00 0.00 0.86 1.00 1.00 0.14 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 0.29 1.00 1.00 1.00 1.00 1.00 0.71 0.00 1.00 0.21 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.67 0.33 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.50 0.50 1.00 0.00 0.00 1.00 0.00, turns 7.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 32.0 32.0 0.0 32.0 32.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.text                                  6.34                6.34                -
-JsonTrees.text_of usual                         27.7                8002.1 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.25 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.25 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00, turns 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonTrees.text_of usual                         27.8                8002.1 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.25 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 0.25 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00, turns 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.truth                                 7.60                7.60                -
-JsonTrees.whole usual                           17.4                210.8 + 17.0 each   -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+JsonTrees.whole usual                           17.4                210.1 + 16.5 each   -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00, none 0.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 JsonTrees.write                                 depth not known     no limit known      depth
 JsonTrees.written usual                         19.3                8.19 + 87.7 each    -/guess      jumps 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 0.09 0.00 0.00 0.02 0.03 0.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00, turns 0.0 0.0 0.0 0.0 1.0 64.0 35.9 64.0 64.0 64.0 64.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Jwts.bytes_of                                   17.4 + 38.2 each    17.4 + 38.2 each    guess/guess
 Jwts.claims                                     no limit known      no limit known      guess
 Jwts.name_of                                    5.43                5.43                -
-Jwts.put_base64                                 43.0 + 25.8 each    43.0 + 25.8 each    guess/guess
-Jwts.sign                                       226.0 + 77.3 each   226.0 + 77.3 each   guess/guess
+Jwts.put_base64                                 42.5 + 25.8 each    42.5 + 25.8 each    guess/guess
+Jwts.sign                                       224.8 + 77.3 each   224.8 + 77.3 each   guess/guess
 KeptDigests.compiler_of                         0.40                0.40                -
-KeptDigests.digest                              25.4 + 3.53 each    25.4 + 3.53 each    guess/guess
-KeptDigests.hash                                21.6 + 3.53 each    21.6 + 3.53 each    guess/guess
-KeptDigests.is_whole                            26.2 + 3.53 each    26.2 + 3.53 each    guess/guess
-KeptDigests.put_front                           22.6 + 3.53 each    22.6 + 3.53 each    guess/guess
+KeptDigests.digest                              25.1 + 3.52 each    25.1 + 3.52 each    guess/guess
+KeptDigests.hash                                21.1 + 3.52 each    21.1 + 3.52 each    guess/guess
+KeptDigests.is_whole                            25.7 + 3.52 each    25.7 + 3.52 each    guess/guess
+KeptDigests.put_front                           22.3 + 3.52 each    22.3 + 3.52 each    guess/guess
 KeptResults.close                               0.01 + 898.5 each   0.01 + 898.5 each   guess/guess
 KeptResults.drop                                8115.2 at 100 each  8115.2 at 100 each  guess/guess
 KeptResults.find                                8124.2 at 100 each  8124.2 at 100 each  guess/guess
 KeptResults.has_news                            4.94 + 1.14 each    4.94 + 1.14 each    guess/guess
 KeptResults.look                                8121.1 at 100 each  8121.1 at 100 each  guess/guess
-KeptResults.open                                12567.6 + 20.6 each  12567.6 + 20.6 each  guess/guess
-KeptResults.put                                 22746.1 at 100 each  22746.1 at 100 each  guess/guess
-KeptResults.read                                4113080.7 at 100 each  4113080.7 at 100 each  guess/guess
+KeptResults.open                                12577.1 + 20.6 each  12577.1 + 20.6 each  guess/guess
+KeptResults.put                                 22727.4 at 100 each  22727.4 at 100 each  guess/guess
+KeptResults.read                                4111955.1 at 100 each  4111955.1 at 100 each  guess/guess
 KeptResults.settle                              1.54 + 3.00 each    1.54 + 3.00 each    guess/guess
-KeptResults.write                               404412293.0 at 100 each  404412293.0 at 100 each  guess/guess
+KeptResults.write                               403536527.9 at 100 each  403536527.9 at 100 each  guess/guess
 KeptStores.begin                                7542.3 at 100 each  7542.3 at 100 each  guess/guess
 KeptStores.close                                0.01 + 898.5 each   0.01 + 898.5 each   guess/guess
 KeptStores.find                                 7688.7 at 100 each  7688.7 at 100 each  guess/guess
 KeptStores.forget                               2.23 + 0.63 each    2.23 + 0.63 each    guess/guess
-KeptStores.open                                 12567.6 + 20.6 each  12567.6 + 20.6 each  guess/guess
-KeptStores.put                                  14193.3 at 100 each  14193.3 at 100 each  guess/guess
-KeptStores.read                                 1454167.8 at 100 each  1454167.8 at 100 each  guess/guess
-KeptStores.write                                64347.4 at 100 each  64347.4 at 100 each  guess/guess
+KeptStores.open                                 12577.1 + 20.6 each  12577.1 + 20.6 each  guess/guess
+KeptStores.put                                  14174.5 at 100 each  14174.5 at 100 each  guess/guess
+KeptStores.read                                 1452253.8 at 100 each  1452253.8 at 100 each  guess/guess
+KeptStores.write                                64347.2 at 100 each  64347.2 at 100 each  guess/guess
 Lattices.hash2 for 1 lanes                      6.86                6.86                -
 Lattices.hash2 for 1 lanes by the worlds        6.86                6.86                -            43.09 a tick
 Lattices.hash2 for 2 lanes                      8.06                8.06                -
@@ -769,13 +769,13 @@ Morton.encode3                                  8.86                8.86        
 Morton.is_less2                                 1.49                1.49                -
 Morton.is_less3                                 3.77                3.77                -
 Morton.level2                                   1.14                1.14                -
-Morton.level3                                   2.29                2.29                -
+Morton.level3                                   2.00                2.00                -
 Morton.next_in_box2                             11.0                11.0                -
 Morton.next_in_box3                             14.6                14.6                -
 MulCrc.fold_word usual                          2.86                2.86                -
 MulCrc.hash usual name                          8.51                21.3 + 1.61 each    -/guess      jumps 0.33 0.00 0.64 1.00, turns 0.0 0.0
 Names.find                                      7624.9 at 100 each  7624.9 at 100 each  guess/guess
-Names.number                                    17232.5 at 100 each  17232.5 at 100 each  guess/guess
+Names.number                                    14687.0 at 100 each  14687.0 at 100 each  guess/guess
 Names.text                                      3.43                3.43                -
 Noise.value for fixed64                         20.9                20.9                -
 Noise.value3 for fixed64                        46.2                46.2                -
@@ -797,7 +797,7 @@ Pads.brightness                                 1.94                1.94        
 Pads.calibrated                                 9.71                17.4                -
 Pads.centred                                    10.3                18.1                -
 Pads.comes_and_goes                             2.06                2.06                -
-Pads.feel_motion                                314.6               445.8               -
+Pads.feel_motion                                314.6               445.9               -
 Pads.leave                                      7.20                7.20                -
 Pads.number_of                                  3.57 + 1.14 each    3.57 + 1.14 each    guess/guess
 Pads.pulled                                     9.83                17.5                -
@@ -809,9 +809,9 @@ Pages.left                                      6.69                6.69        
 Pages.linux                                     15.8                15.8                -
 Pages.note                                      6.57                6.57                -
 Pages.release                                   6.63                6.63                -
-Pages.reserve                                   17.9 + 10.3 each    17.9 + 10.3 each    guess/guess
+Pages.reserve                                   23.7 + 10.3 each    23.7 + 10.3 each    guess/guess
 Pages.unnote                                    6.57                6.57                -
-Pages.whole                                     2.40                2.40                -
+Pages.whole                                     2.11                2.11                -
 Pages.windows                                   14.2                14.2                -
 Parts.answers                                   0.29                0.29                -
 Parts.arrange                                   378.8               378.8               guess
@@ -825,8 +825,8 @@ Parts.is_down                                   3.43                3.43        
 Parts.main_world                                11.9                11.9                guess
 Parts.on_holder                                 1910.7              2987.7              guess
 Parts.press                                     28364.2             43748.9             guess
-Parts.takes                                     15127.8             15127.8             guess
-Parts.told_of                                   11016.1             14657.1             guess
+Parts.takes                                     15127.4             15127.4             guess
+Parts.told_of                                   10929.4             14710.0             guess
 Parts.trade                                     261.8               261.8               guess
 Parts.turn_of                                   2.29                2.29                -
 Parts.under                                     27983.4             43686.3             guess
@@ -848,12 +848,12 @@ Pens.string usual                               30.5                69.8 + 3.20 
 Pens.strings                                    40475.7 at 100 each  40475.7 at 100 each  guess/guess
 Pens.word usual                                 20.6                44.2 + 1.31 each    -/guess      jumps 1.00 0.00 0.00 1.00 0.07 0.93 1.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 0.52 0.52 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.0
 Pens.write                                      2.11                2.11                -
-Pkce.challenge                                  1077.6 + 402.2 each  1077.6 + 402.2 each  guess/guess
-Pkce.new_secret                                 323.9               323.9               guess
+Pkce.challenge                                  1077.2 + 402.2 each  1077.2 + 402.2 each  guess/guess
+Pkce.new_secret                                 323.4               323.4               guess
 PlanDigests.add_block                           2111.6 + 1005.0 each  2111.6 + 1005.0 each  guess/guess
 PlanDigests.begin_arena                         1299.7 + 602.6 each  1299.7 + 602.6 each  guess/guess
-PlanDigests.presentation                        1290.4 + 603.1 each  1290.4 + 603.1 each  guess/guess
-PlanDigests.simulation                          1736.5 + 804.2 each  1736.5 + 804.2 each  guess/guess
+PlanDigests.presentation                        1298.5 + 602.4 each  1298.5 + 602.4 each  guess/guess
+PlanDigests.simulation                          1736.8 + 804.2 each  1736.8 + 804.2 each  guess/guess
 Populations.allocate                            2.47 + 57.7 each    7.61 + 57.7 each    guess/guess
 Populations.allocate by the worlds              14.7                7.61 + 57.7 each    -/guess      0.01 a tick
 Populations.clear                               379619.8 at 100 each  379619.8 at 100 each  guess/guess
@@ -869,14 +869,14 @@ Powers.exp2                                     110.2               110.2       
 Powers.log2                                     166.9               166.9               -
 Powers.pow usual                                176.5               280.6               -            jumps 0.00 1.00 1.00 1.00 0.24 0.76 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.96 0.96 1.00 1.00, turns 57.0 28.4
 PresentSlots.both_states                        1.49                1.49                -
-PresentSlots.copy_covering                      110.4 + 3.45 each   110.4 + 3.45 each   guess/guess
+PresentSlots.copy_covering                      105.4 + 3.52 each   105.4 + 3.52 each   guess/guess
 PresentSlots.current_state                      1.20                1.20                -
 PresentSlots.half                               0.57                0.57                -
-PresentSlots.pin_latest                         25.9                25.9                guess
+PresentSlots.pin_latest                         25.3                25.3                guess
 PresentSlots.previous_state                     0.34                0.34                -
 PresentSlots.publish                            8.80                16.5                -
 PresentSlots.region_bytes                       2.57                2.57                -
-PresentSlots.try_acquire_write_slot             11.8                11.8                guess
+PresentSlots.try_acquire_write_slot             11.5                11.5                guess
 PresentSlots.try_pin_slot                       14.2                14.2                -
 PresentSlots.unpin                              6.06                6.06                -
 Primes.is_prime                                 4958.5              4979.4              guess
@@ -913,19 +913,19 @@ Readers.strings                                 3.53 + 4.62 each    3.53 + 4.62 
 Readers.take                                    3.26                3.26                -
 Readers.word                                    3.77                3.77                -
 Rehearsals.begin                                0.57                0.57                -
-Rehearsals.compose                              90.7                90.7                -
+Rehearsals.compose                              88.4                89.3                -
 Rehearsals.is_over                              1.77                1.77                -
-Rehearsals.play                                 649156373.3 + 3603937.0 each  658109537.1 + 3608926.0 each  guess/guess
-Reserves.close                                  9242850.3 at 100 each  9242850.3 at 100 each  guess/guess
+Rehearsals.play                                 648793462.2 + 3603692.2 each  657841593.7 + 3608805.2 each  guess/guess
+Reserves.close                                  9237148.1 at 100 each  9237148.1 at 100 each  guess/guess
 Reserves.count_as                               7.60                7.60                -
 Reserves.held                                   10299.4 at 100 each  10299.4 at 100 each  guess/guess
 Reserves.holds                                  11786.8 at 100 each  11786.8 at 100 each  guess/guess
 Reserves.in_use                                 2.39 + 0.61 each    2.39 + 0.61 each    guess/guess
-Reserves.open                                   5135.8 + 996.1 each  5135.8 + 996.1 each  guess/guess
+Reserves.open                                   5145.5 + 995.6 each  5145.5 + 995.6 each  guess/guess
 Reserves.range_for                              2.57                2.57                -
-Reserves.reset                                  9243430.4 at 100 each  9243430.4 at 100 each  guess/guess
-Reserves.resize                                 34619.3 + 1055.1 each  34619.3 + 1055.1 each  guess/guess
-Reserves.take                                   34590.0 + 1052.2 each  34590.0 + 1052.2 each  guess/guess
+Reserves.reset                                  9237727.3 at 100 each  9237727.3 at 100 each  guess/guess
+Reserves.resize                                 34647.5 + 1054.5 each  34647.5 + 1054.5 each  guess/guess
+Reserves.take                                   34622.5 + 1051.6 each  34622.5 + 1051.6 each  guess/guess
 Rings.clear for u32                             0.29                0.29                -
 Rings.drop_first for u32                        2.86                2.86                -
 Rings.extend for u32                            3.14                3.14                -
@@ -937,7 +937,7 @@ Rings.pop_into usual short                      12.3                6.06 + 0.74 
 Rings.pop_into usual usual                      13.8                6.06 + 0.74 each    -/guess      jumps 1.00 0.27 0.00 1.00, turns 109.5 63.0
 Rings.push for u32                              4.57                4.57                -
 Rings.push usual                                2.63                4.57                -            jumps 0.03 0.97
-Rings.push_all usual                            12.3                7.37 + 0.75 each    -/guess      jumps 0.00 1.00 1.00 1.00 0.05 1.00 0.00 1.00, turns 16.0 10.4
+Rings.push_all usual                            12.1                7.69 + 0.75 each    -/guess      jumps 0.00 1.00 1.00 1.00 0.05 1.00 0.00 1.00, turns 16.0 10.4
 Rings.push_latest for u32                       5.43                5.43                -
 Rings.push_latest usual                         3.77                5.71                -            jumps 1.00 0.00 0.00 1.00 0.00 1.00, none 0.00
 Rings.unused for u32                            3.49                3.49                -
@@ -961,7 +961,7 @@ Secrets.wipe                                    5.94 + 1.43 each    5.94 + 1.43 
 Segments.closest_points by the worlds           83.4                194.3               -            0.46 a tick
 Segments.closest_points usual                   95.8                194.3               -            jumps 0.00 1.00 0.00 1.00 1.00 0.51 0.40 0.49 0.51 0.31 0.69
 Segments.closest_to_box usual                   53.3                279.9               -            jumps 0.53 0.47 0.58 0.42 0.84 0.16 0.38 0.62 0.85 0.15 0.45 0.55 0.85 0.15 0.31 0.69 0.00 1.00, turns 2.0
-Segments.closest_to_cylinder usual              174.0               3710.2              -            jumps 0.04 0.02 0.03 0.97 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 0.50 0.33 0.51 0.64 0.04 0.96, turns 6.6
+Segments.closest_to_cylinder usual              174.3               3710.2              -            jumps 0.04 0.02 0.03 0.97 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 0.50 0.33 0.51 0.64 0.04 0.96, turns 6.6
 Segments.shortest_exit_from_box usual           20.3                321.1               -            jumps 0.78 0.22 0.02 0.98 1.00 1.00 0.06 0.94 0.83 0.17 0.63 0.37 0.71 0.29 0.58 0.42 0.74 0.26 0.62 0.38 0.70 0.30, none 0.79, turns 2.9
 Sets.add for u32                                12.0 + 0.85 each    12.0 + 0.85 each    guess/guess
 Sets.clear for u32                              3.26 + 1.43 each    3.26 + 1.43 each    guess/guess
@@ -971,7 +971,7 @@ Sets.place_of for u32                           6.44 + 0.85 each    6.44 + 0.85 
 Sets.remove for u32                             7585.1 at 100 each  7585.1 at 100 each  guess/guess
 Sets.swap_remove for u32                        12.3 + 4.97 each    12.3 + 4.97 each    guess/guess
 Sets.used for u32                               1.20                1.20                -
-Sha1.hash                                       527.2 + 256.5 each  527.2 + 256.5 each  guess/guess
+Sha1.hash                                       532.7 + 255.9 each  532.7 + 255.9 each  guess/guess
 Sha256.begin                                    2.11                2.11                -
 Sha256.finish                                   432.4 + 201.4 each  432.4 + 201.4 each  guess/guess
 Sha256.hash                                     840.5 + 401.9 each  840.5 + 401.9 each  guess/guess
@@ -988,7 +988,7 @@ Solver.add                                      45.0 + 3.05 each    45.0 + 3.05 
 Solver.holds                                    3912973.2 at 100 each  3912973.2 at 100 each  guess/guess
 Solver.solve                                    no limit known      no limit known      guess
 Sorts.sort usual few_values                     2502.9              no limit known      -            jumps 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.20 0.80 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00, turns 1.0 1000.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 250.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.0 64.0 1.0 1000.0 0.0 256.0 1000.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort usual few_values_by_rule             5829.1              no limit known      -            jumps 0.33 0.00 1.00 1.00 0.00 1.00 0.00 0.54 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.84 0.84 1.00 1.00 1.00 1.00 0.00 0.00 0.84 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.43 0.57 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.10 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.18 1.00 0.53 0.12 0.88 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.88 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.25 1.00 0.75 1.00 0.00 1.00 1.00 0.13 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 8.0 1.0 0.0 0.0 0.0 0.0 0.0 31.0 8.0 6.0 5.2 125.0 40.0 15.7 8.5 8.0 244.0
+Sorts.sort usual few_values_by_rule             5836.2              no limit known      -            jumps 0.33 0.00 1.00 1.00 0.00 1.00 0.00 0.54 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.84 0.84 1.00 1.00 1.00 1.00 0.00 0.00 0.84 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.43 0.57 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.10 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.18 1.00 0.53 0.12 0.88 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.88 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.25 1.00 0.75 1.00 0.00 1.00 1.00 0.13 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 8.0 1.0 0.0 0.0 0.0 0.0 0.0 31.0 8.0 6.0 5.2 125.0 40.0 15.7 8.5 8.0 244.0
 Sorts.sort usual halves                         4706.4              no limit known      -            jumps 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.05 0.95 0.50 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 4.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 250.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 10.0 62.8 1.0 1000.0 0.0 256.0 1000.0 0.0 0.0 0.0 0.0 0.0 0.0
 Sorts.sort usual hundred                        629.7               no limit known      -            jumps 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.96 1.00 0.00 1.00 0.33 0.67 0.50 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.07 0.97 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.93 0.07 0.93 1.00 0.46 0.46 0.01 0.84 0.16 0.61 1.00 1.00 0.12 0.94 0.00, turns 8.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 25.0 50.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.5 54.3 1.0 100.0 0.0 256.0 100.0 15.6 16.0 0.0 0.0 0.0 0.0
 Sorts.sort usual hundred_by_rule                751.8               no limit known      -            jumps 0.60 0.00 1.00 1.00 0.31 0.69 0.31 0.52 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.33 0.33 1.00 1.00 1.00 1.00 0.00 0.00 0.33 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.80 1.00 1.00 0.60 1.00 0.43 0.11 0.89 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.89 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 4.5 1.5 0.0 0.0 0.0 0.0 0.0 3.0 8.0 3.0 1.0 12.0 16.0 22.0 9.2 0.0 0.0
@@ -997,19 +997,19 @@ Sorts.sort usual short                          29.8                no limit kno
 Sorts.sort usual sixteen                        59.0                no limit known      -            jumps 1.00 0.00 0.00 0.00 1.00 1.00 0.30 0.70 0.30 0.51 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 0.0 0.0 1.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 8.0 0.0 0.0 0.0
 Sorts.sort usual sixteen_by_rule                59.4                no limit known      -            jumps 0.00 0.00 1.00 1.00 0.31 0.69 0.31 0.52 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 0.0 1.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2.0 0.0 8.0 0.0 0.0 0.0
 Sorts.sort usual some_new                       1517.7              no limit known      -            jumps 0.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.97 0.00, turns 0.0 989.0 0.0 10.0 9.9 0.0 501.3 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort usual thousand                       3752.5              no limit known      -            jumps 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.02 1.00 0.00 1.00 0.05 0.95 0.50 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.95 0.01 0.99 1.00 0.89 0.89 0.00 0.94 0.06 0.16 1.00 1.00 0.33 0.99 0.00, turns 8.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 250.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 10.1 62.8 1.0 1000.0 0.0 256.0 1000.0 76.6 16.0 0.0 0.0 0.0 0.0
-Sorts.sort usual thousand_by_rule               6589.1              no limit known      -            jumps 0.47 0.00 1.00 1.00 0.30 0.70 0.30 0.53 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.84 0.84 1.00 1.00 1.00 1.00 0.00 0.00 0.84 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.43 0.57 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.10 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.72 1.00 0.62 0.24 0.76 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.76 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.25 1.00 0.75 1.00 0.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 4.7 1.4 0.0 0.0 0.0 0.0 0.0 31.0 8.0 6.0 5.2 125.0 40.0 15.5 4.2 8.9 237.7
+Sorts.sort usual thousand                       3751.9              no limit known      -            jumps 1.00 0.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.02 1.00 0.00 1.00 0.05 0.95 0.50 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.95 0.01 0.99 1.00 0.89 0.89 0.00 0.94 0.06 0.16 1.00 1.00 0.33 0.99 0.00, turns 8.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 250.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 10.1 62.8 1.0 1000.0 0.0 256.0 1000.0 76.6 16.0 0.0 0.0 0.0 0.0
+Sorts.sort usual thousand_by_rule               6569.8              no limit known      -            jumps 0.47 0.00 1.00 1.00 0.30 0.70 0.30 0.53 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.84 0.84 1.00 1.00 1.00 1.00 0.00 0.00 0.84 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 0.43 0.57 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.10 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.72 1.00 0.62 0.24 0.76 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.76 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.25 1.00 0.75 1.00 0.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 4.7 1.4 0.0 0.0 0.0 0.0 0.0 31.0 8.0 6.0 5.2 125.0 40.0 15.5 4.2 8.9 237.7
 Sorts.sort usual turned_around                  314.0               no limit known      -            jumps 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00, turns 0.0 998.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Sorts.sort usual usual                          274.3               no limit known      -            jumps 0.00 0.00 1.00 1.00 0.19 0.81 0.19 0.49 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 0.0 1.2 0.0 0.0 0.0 0.0 0.0 1.0 8.0 1.0 0.0 4.0 0.0 16.0 0.0 0.0 0.0
-Sorts.sort_by_key by the worlds                 1180.1              6183855.0 at 100 each  -/guess      0.58 a tick
-Sorts.sort_by_key usual hundred                 701.5               6183855.0 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.95 1.00 1.00 1.00 1.00 0.00 1.00 0.07 0.98 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.93 0.07 0.93 1.00 0.50 0.50 0.01 0.85 0.15 0.58 1.00 1.00 0.14 0.93 0.00, turns 8.0 0.0 0.0 1.0 64.0 0.0 25.0 50.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 100.0 0.0 0.0 2.0 49.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 100.0 14.5 16.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort_by_key usual low_bits                7386.5              6183855.0 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.96 0.04 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.44 1.00 1.00 0.74 1.00 1.00 1.00 1.00 1.00 0.26 1.00 1.00 0.00 1.00 0.56 0.01 0.99 1.00 0.83 0.83 0.01 0.93 0.07 0.23 1.00 1.00 0.90 0.99 0.00, turns 6.0 0.0 0.0 4.3 64.0 0.0 250.0 500.0 1.0 1000.0 250.0 1000.0 1000.0 1000.0 1000.0 0.0 0.0 1.0 1000.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 138.9 16.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort_by_key usual nearly                  593.5               6183855.0 at 100 each  -/guess      jumps 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.20 1.00 1.00 0.01 1.00 1.00 1.00 1.00 1.00 0.99 1.00 1.00 0.00 1.00 0.80 0.01 0.99 1.00 0.90 0.90 0.02 0.73 0.27 0.34 1.00 1.00 0.71 0.99 0.00, turns 0.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 99.8 16.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort_by_key usual of_16_bits              3635.1              6183855.0 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 2.0 0.0 0.0 4.3 64.0 0.0 250.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1000.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort_by_key usual of_24_bits              4184.3              6183855.0 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.02 1.00 1.00 1.00 1.00 0.00 1.00 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.95 0.01 0.99 1.00 0.89 0.89 0.00 0.94 0.06 0.16 1.00 1.00 0.34 0.99 0.00, turns 3.0 0.0 0.0 4.3 64.0 0.0 250.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1000.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 76.2 16.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort_by_key usual thirty                  274.1               6183855.0 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 0.43 0.00 1.00 1.00 0.33 0.67 0.33 0.51 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.50 0.50 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.86 1.00 1.00 0.77 1.00 1.00 0.70 0.30 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.30 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 0.0 30.0 30.0 1.0 29.0 2.1 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 3.0 6.0 5.2 1.4 0.0 0.0
-Sorts.sort_by_key usual thousand                4192.3              6183855.0 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.02 1.00 1.00 1.00 1.00 0.00 1.00 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.95 0.01 0.99 1.00 0.89 0.89 0.00 0.94 0.06 0.16 1.00 1.00 0.34 0.99 0.00, turns 8.0 0.0 0.0 4.3 64.0 0.0 250.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1000.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 76.3 16.0 0.0 0.0 0.0 0.0 0.0 0.0
-Sorts.sort_places usual hundred                 1415.3              no limit known      -            jumps 0.60 1.00 1.00 0.96 0.04 0.04 0.96 1.00 1.00 0.96 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.30 0.70 0.30 0.50 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.33 0.33 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.33 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.80 1.00 1.00 1.00 1.00 0.60 1.00 0.43 0.11 0.89 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.89 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 4.6 100.0 100.0 23.3 1.4 0.0 0.0 0.0 0.0 0.0 12.0 3.0 8.0 3.0 1.0 16.0 22.0 9.1 0.0 0.0
+Sorts.sort_by_key by the worlds                 1180.2              6346393.2 at 100 each  -/guess      0.58 a tick
+Sorts.sort_by_key usual hundred                 701.5               6346393.2 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.95 1.00 1.00 1.00 1.00 0.00 1.00 0.07 0.98 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.93 0.07 0.93 1.00 0.50 0.50 0.01 0.85 0.15 0.58 1.00 1.00 0.14 0.93 0.00, turns 8.0 0.0 0.0 1.0 64.0 0.0 25.0 50.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 100.0 0.0 0.0 2.0 49.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 100.0 14.5 16.0 0.0 0.0 0.0 0.0 0.0 0.0
+Sorts.sort_by_key usual low_bits                7385.9              6346393.2 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.96 0.04 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.44 1.00 1.00 0.74 1.00 1.00 1.00 1.00 1.00 0.26 1.00 1.00 0.00 1.00 0.56 0.01 0.99 1.00 0.83 0.83 0.01 0.93 0.07 0.23 1.00 1.00 0.90 0.99 0.00, turns 6.0 0.0 0.0 4.3 64.0 0.0 250.0 500.0 1.0 1000.0 250.0 1000.0 1000.0 1000.0 1000.0 0.0 0.0 1.0 1000.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 138.9 16.0 0.0 0.0 0.0 0.0 0.0 0.0
+Sorts.sort_by_key usual nearly                  589.9               6346393.2 at 100 each  -/guess      jumps 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 0.00 1.00 0.20 1.00 1.00 0.01 1.00 1.00 1.00 1.00 1.00 0.99 1.00 1.00 0.00 1.00 0.80 0.01 0.99 1.00 0.90 0.90 0.02 0.73 0.27 0.34 1.00 1.00 0.71 0.99 0.00, turns 0.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 99.8 16.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Sorts.sort_by_key usual of_16_bits              3635.1              6346393.2 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 2.0 0.0 0.0 4.3 64.0 0.0 250.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1000.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Sorts.sort_by_key usual of_24_bits              4183.7              6346393.2 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.02 1.00 1.00 1.00 1.00 0.00 1.00 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.95 0.01 0.99 1.00 0.89 0.89 0.00 0.94 0.06 0.16 1.00 1.00 0.34 0.99 0.00, turns 3.0 0.0 0.0 4.3 64.0 0.0 250.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1000.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 76.2 16.0 0.0 0.0 0.0 0.0 0.0 0.0
+Sorts.sort_by_key usual thirty                  274.5               6346393.2 at 100 each  -/guess      jumps 1.00 1.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 0.00 1.00 1.00 0.00 0.43 0.00 1.00 1.00 0.33 0.67 0.33 0.51 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.50 0.50 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.86 1.00 1.00 0.77 1.00 1.00 0.70 0.30 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.30 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 0.0 30.0 30.0 1.0 29.0 2.1 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 3.0 6.0 5.2 1.4 0.0 0.0
+Sorts.sort_by_key usual thousand                4191.7              6346393.2 at 100 each  -/guess      jumps 1.00 0.00 0.00 1.00 1.00 0.23 0.77 0.00 0.00 0.00 0.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.02 1.00 1.00 1.00 1.00 0.00 1.00 0.05 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.95 0.01 0.99 1.00 0.89 0.89 0.00 0.94 0.06 0.16 1.00 1.00 0.34 0.99 0.00, turns 8.0 0.0 0.0 4.3 64.0 0.0 250.0 500.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.0 1000.0 0.0 0.0 16.0 62.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 256.0 1000.0 76.3 16.0 0.0 0.0 0.0 0.0 0.0 0.0
+Sorts.sort_places usual hundred                 1413.7              no limit known      -            jumps 0.60 1.00 1.00 0.96 0.04 0.04 0.96 1.00 1.00 0.96 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.30 0.70 0.30 0.50 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.33 0.33 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.33 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.80 1.00 1.00 1.00 1.00 0.60 1.00 0.43 0.11 0.89 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.89 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 1.00 1.00 1.00 1.00 1.00 0.50 0.50 0.00 1.00, turns 4.6 100.0 100.0 23.3 1.4 0.0 0.0 0.0 0.0 0.0 12.0 3.0 8.0 3.0 1.0 16.0 22.0 9.1 0.0 0.0
 Spaces.give_back                                237.3 + 1.15 each   237.3 + 1.15 each   guess/guess
 Spans.after                                     1.03                1.03                -
 Spans.each for u32                              0.97                0.97                -
@@ -1019,14 +1019,14 @@ Spans.has                                       1.31                1.31        
 Spans.of for u32                                0.69                0.69                -
 Spans.since                                     0.74                0.74                -
 Spans.writable_of for u32                       0.69                0.69                -
-SpatialGrid.for_each_nearest usual              547.8               no limit known      -            jumps 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.32 0.68 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3 16.0
-SpatialGrid.query by the worlds                 428.5               14445.1 at 100 each  -/guess      43.09 a tick
-SpatialGrid.query usual                         465.0               14445.1 at 100 each  -/guess      jumps 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.33 0.67 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00, none 0.00, turns 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3
-SpatialGrid.rebuild by the worlds               4345.4              6185170.5 at 100 each  -/guess      0.17 a tick
-SpatialGrid.rebuild usual                       950.6               6185170.5 at 100 each  -/guess      jumps 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.98 1.00 1.00 1.00 0.00 0.02 1.00 1.00, turns 64.0 64.0 2.0 63.0 64.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
-Spellings.closer                                15970.6             15970.6             guess/guess
-Spellings.nearest                               0.06 + 15882.3 each  0.06 + 15882.3 each  guess/guess
-Spellings.offer                                 18004.2 + 0.72 each  18004.2 + 0.72 each  guess/guess
+SpatialGrid.for_each_nearest usual              546.5               no limit known      -            jumps 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.32 0.68 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3 16.0
+SpatialGrid.query by the worlds                 427.5               14328.2 at 100 each  -/guess      43.09 a tick
+SpatialGrid.query usual                         463.1               14328.2 at 100 each  -/guess      jumps 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.33 0.67 0.84 0.96 0.00 0.12 0.88 0.88 1.00 1.00, none 0.00, turns 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.3
+SpatialGrid.rebuild by the worlds               4345.3              6347793.9 at 100 each  -/guess      0.17 a tick
+SpatialGrid.rebuild usual                       950.6               6347793.9 at 100 each  -/guess      jumps 0.00 1.00 0.00 1.00 0.00 1.00 0.00 1.00 0.50 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 0.98 1.00 1.00 1.00 0.00 0.02 1.00 1.00, turns 64.0 64.0 2.0 63.0 64.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Spellings.closer                                15950.8             15950.8             guess/guess
+Spellings.nearest                               0.04 + 15869.9 each  0.04 + 15869.9 each  guess/guess
+Spellings.offer                                 17990.6 + 0.72 each  17990.6 + 0.72 each  guess/guess
 Springs.follow for 1 lanes                      66.3                78.2                -
 Springs.follow for 1 lanes by the worlds        70.9                78.2                -            1.92 a tick
 Springs.follow for 2 lanes                      73.8                86.5                -
@@ -1053,12 +1053,12 @@ SteamInputs.withholds                           42.6                42.6        
 Steams.answer                                   37.7                37.7                guess
 Steams.begin                                    0.29                0.29                -
 Steams.farewell                                 14.7                14.7                guess
-Steams.hear_deck                                419.9 + 3.69 a turn  665.4              guess
-Steams.hear_first                               419.1 + 3.65 a turn  660.6              guess
-Steams.hear_second                              424.3 + 3.67 a turn  664.6              guess
-Steams.wants                                    38.4                38.4                guess
+Steams.hear_deck                                420.8 + 3.57 a turn  665.5              guess
+Steams.hear_first                               418.0 + 3.76 a turn  660.8              guess
+Steams.hear_second                              425.4 + 3.62 a turn  665.0              guess
+Steams.wants                                    37.6                37.6                guess
 Storage.call_at                                 0.11                0.11                -
-Storage.download_file                           0.06 + 11940417.5 each  0.06 + 11940417.6 each  guess/guess
+Storage.download_file                           0.03 + 11934723.4 each  0.09 + 11934723.4 each  guess/guess
 Storage.get                                     46.5                46.5                guess
 Storage.link                                    50.3                50.3                guess
 Storage.list                                    48.4                48.4                guess
@@ -1069,11 +1069,11 @@ Storage.page_of                                 1.14                1.14        
 Storage.put                                     46.7                46.7                guess
 Storage.remove                                  47.1                47.1                guess
 Storage.thing_of                                1.14                1.14                -
-Storage.upload                                  0.09 + 9329125.9 each  0.09 + 9330841.0 each  guess/guess
-Storage.upload_file                             0.06 + 9336167.3 each  0.10 + 9336167.4 each  guess/guess
-Supplies.copy usual                             11.3                9.21 + 0.37 each    -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 32.6 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Storage.upload                                  0.01 + 9323551.7 each  0.04 + 9325095.4 each  guess/guess
+Storage.upload_file                             0.10 + 9330421.6 each  0.10 + 9330421.8 each  guess/guess
+Supplies.copy usual                             11.0                9.21 + 0.37 each    -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 32.6 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Supplies.decimal usual                          21.7                no limit known      -            jumps 1.00 1.00 0.84 0.53 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00, turns 0.0 2.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5.1
-Supplies.hex usual                              24.7                21.4 + 2.22 each    -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 4.2 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+Supplies.hex usual                              24.3                21.4 + 2.22 each    -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 0.00 0.00 1.00 0.00 1.00 1.00, turns 0.0 4.2 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Supplies.joined usual                           32.8                6152.7 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 0.72 0.28 0.28 0.70 0.30 0.50 0.45 0.55 0.77 0.31 0.69 0.93 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00, turns 3.5 0.0 3.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
 Supplies.line_starts                            38.5 + 60.0 each    38.5 + 60.0 each    guess/guess
 Supplies.mark_short                             2.86                2.86                -
@@ -1086,7 +1086,7 @@ Supplies.push_signed_leb                        294.6 + 2.93 a turn  347.8      
 Supplies.put for u32                            20.9                20.9                -
 Supplies.put_all usual                          11.0                25.0 + 2.23 each    -/guess      jumps 1.00 0.00 1.00 1.00 1.00, turns 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4.4
 Supplies.reserve for u32                        15.1                15.1                -
-Supplies.sort'without for u32                   4409914.2 at 100 each  4409914.2 at 100 each  guess/guess
+Supplies.sort'without for u32                   4361101.9 at 100 each  4361101.9 at 100 each  guess/guess
 Supplies.take_in for u32                        26.1 + 2.25 each    26.1 + 2.25 each    guess/guess
 Supplies.zeros for u32                          6.86                6.86                -
 Supports.support by the worlds                  4.46                1561.5              -            0.10 a tick
@@ -1141,24 +1141,24 @@ Sweeps.clear_fraction                           3.14                3.14        
 Sweeps.clear_fraction by the worlds             2.00                3.14                -            10.55 a tick
 Sweeps.sweep by the worlds                      24.0                125117.7            -            10.01 a tick
 Sweeps.sweep usual                              39.8                123971.6            -            jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.57 0.43 0.57 0.00 1.00 1.00 0.51 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.11 1.00 0.00 0.16 1.00 1.00 0.84 0.85 0.00 1.00 0.00 1.00 0.15 0.00 0.65 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.65 1.00 1.00 0.00 0.72 0.28 0.33 0.67 1.00 0.00 0.50 0.50 0.00 1.00 1.00 0.00 0.00 1.00, turns 1.2 2.0 0.0
-Sweeps.sweep_moving by the worlds               68.1                132814.9            -            2.16 a tick
-Sweeps.sweep_moving usual lift                  429.0               18285.0             -            jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.83 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.81 0.81 0.27 0.68 0.00 1.00 0.00 0.50 0.47 0.79 0.63 0.47 1.00 0.00 0.53 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.53 1.00 1.00 0.00 1.00 0.00 0.50 0.50 0.40 0.60 1.00 0.00 0.07 0.93 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 1.2 2.0 0.0
+Sweeps.sweep_moving by the worlds               67.9                132755.4            -            2.16 a tick
+Sweeps.sweep_moving usual lift                  430.1               18327.8             -            jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.83 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.81 0.81 0.27 0.68 0.00 1.00 0.00 0.50 0.47 0.79 0.63 0.47 1.00 0.00 0.53 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.53 1.00 1.00 0.00 1.00 0.00 0.50 0.50 0.40 0.60 1.00 0.00 0.07 0.93 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 1.2 2.0 0.0
 Switches.begin                                  5.71                5.71                -
 Switches.farewell                               167.8               167.8               guess
-Switches.hear                                   1202.7 + 3.93 a turn  1836.3            guess
+Switches.hear                                   1206.6 + 3.29 a turn  1831.7            guess
 Switches.relight                                1.43                1.43                -
 Switches.wants                                  218.1               218.1               guess
-SystemErrors.why                                208.1 + 1.71 each   208.1 + 1.71 each   guess/guess
+SystemErrors.why                                207.7 + 1.71 each   207.7 + 1.71 each   guess/guess
 Texts.clear                                     0.34                0.34                -
 Texts.consume_prefix                            13.1 + 0.67 each    13.1 + 0.67 each    guess/guess
-Texts.decimal usual                             19.0                230.0               -            jumps 0.44 0.51 1.00 0.00 0.46 1.00 1.00 0.00 0.00 0.00, turns 2.2 1.0
-Texts.decimal_fixed64 usual                     23.6                457.7 + 2.27 each   -/guess      jumps 0.00 1.00 0.51 0.00 1.00 0.00 0.00 0.01 0.14, turns 0.0 0.0 0.0 0.0 0.0
-Texts.decimal_steps for u64                     347.2               333.6               guess
-Texts.decimal_unit64                            534.8 + 2.27 each   534.8 + 2.27 each   guess/guess
+Texts.decimal usual                             18.9                226.6               -            jumps 0.44 0.51 1.00 0.00 0.46 1.00 1.00 0.00 0.00 0.00, turns 2.2 1.0
+Texts.decimal_fixed64 usual                     23.5                456.9 + 2.27 each   -/guess      jumps 0.00 1.00 0.51 0.00 1.00 0.00 0.00 0.01 0.14, turns 0.0 0.0 0.0 0.0 0.0
+Texts.decimal_steps for u64                     345.9               333.0               guess
+Texts.decimal_unit64                            534.6 + 2.26 each   534.6 + 2.26 each   guess/guess
 Texts.end_of_part usual line                    4.40                10.1 + 1.14 each    -/guess      jumps 1.00 0.03 1.00 0.00 0.00, turns 32.0 0.0 0.0 0.0
 Texts.end_of_part usual short                   10.7                10.1 + 1.14 each    -/guess      jumps 0.00 1.00 0.09 1.00 0.00 0.00 0.91 0.15 0.00 1.00 1.00 0.00 0.85 0.97 0.00 0.00 1.00 1.00 1.00, turns 0.0 0.0 2.1 1.9
 Texts.end_of_word                               0.96 + 0.57 each    0.96 + 0.57 each    guess/guess
-Texts.ends_with                                 10.3 + 0.67 each    10.3 + 0.67 each    guess/guess
+Texts.ends_with                                 10.2 + 0.67 each    10.2 + 0.67 each    guess/guess
 Texts.find usual long                           42.9                13256.6 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.17 0.00 0.00 1.00 1.00 0.00 1.00 0.00 0.00 0.00, none 0.00, turns 0.0 1.0 2020.3 0.0 0.0 0.0
 Texts.find usual usual                          7.26                13256.6 at 100 each  -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.15 0.02 0.02 1.00 1.00 0.00 1.00 0.00 0.00 0.00, none 0.00, turns 0.0 1.0 45.9 0.0 0.0 0.0
 Texts.find_word                                 1325932.1 at 100 each  1325932.1 at 100 each  guess/guess
@@ -1178,7 +1178,7 @@ Texts.line_start                                1.01 + 0.57 each    1.01 + 0.57 
 Texts.line_starts usual                         166.3               12.7 + 59.7 each    -/guess      jumps 1.00 1.00 0.00 1.00 1.00 1.00 0.01 0.75 0.00 1.00 1.00 1.00, turns 35.9 0.0 0.0 64.0 1.2
 Texts.lowercase                                 0.91                0.91                -
 Texts.nth_part usual                            18.2                12268.6 at 100 each  -/guess      jumps 0.96 0.12 0.99 0.01 1.00 0.02 0.02 0.04 0.01 1.00 0.00 0.00 0.99 0.05 0.00 1.00 1.00 0.00 0.95 0.99 0.00 0.65 0.35 0.35 0.08 0.75 1.00 1.00 1.00 1.00, turns 32.0 39.9 2.0 1.4 1.9
-Texts.padded for i64                            244.6               229.7               guess
+Texts.padded for i64                            240.3               227.0               guess
 Texts.parse_digits usual                        12.8                18.3 + 3.43 each    -/guess      jumps 0.00 1.00 0.18 0.00 1.00 1.00 1.00 0.82 0.76 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.68 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 2.0 1.3
 Texts.parse_fixed64 usual                       27.4                72.8 + 5.60 each    -/guess      jumps 0.00 1.00 0.00 1.00 0.33 0.33 1.00 1.00 1.00 1.00 1.00 1.00 0.67 0.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.80 0.00 1.00 1.00 1.00 0.20 0.00 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.00 1.00, none 0.00, turns 3.0 2.0 0.0
 Texts.parse_grouped                             6.91 + 5.81 each    6.91 + 5.81 each    guess/guess
@@ -1193,18 +1193,18 @@ Texts.read_hex usual                            31.0                1.69 + 9.15 
 Texts.read_part usual line                      6.57                12.1 + 1.14 each    -/guess      jumps 1.00 0.03 1.00 0.00 0.00, turns 32.0 0.0 0.0 0.0
 Texts.read_part usual short                     12.3                12.1 + 1.14 each    -/guess      jumps 0.00 1.00 0.10 1.00 0.00 0.00 0.90 0.14 0.00 1.00 1.00 0.00 0.86 0.95 0.00 0.00 1.00 1.00 1.00, turns 0.0 0.0 2.0 1.9
 Texts.read_until usual                          10.0                11.6 + 1.14 each    -/guess      jumps 0.60 0.03 1.00 0.00 0.41 0.01 1.00 0.38 0.38 0.99 0.08 0.00 1.00 1.00 0.00 0.93 0.99 0.00 0.70 0.30 0.30 0.13 1.00 1.00, turns 32.0 0.0 2.6 1.3
-Texts.rounded_fixed64                           599.4 + 1.71 each   599.4 + 1.71 each   guess/guess
+Texts.rounded_fixed64                           574.3 + 1.71 each   577.0 + 1.71 each   guess/guess
 Texts.shared_prefix_length usual                8.57                9.71 + 1.20 each    -/guess      jumps 0.16 1.00 0.00 0.00 0.84 0.00 1.00 0.26 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.74 0.92 0.00 0.00 1.00 1.00 1.00, turns 1.9 0.0 1.5
 Texts.shortened usual                           2.63                7.66 + 1.43 each    -/guess      jumps 0.88 0.12 1.00 0.00 1.00, turns 0.0 3.0
 Texts.starts_with usual                         6.86                10.0 + 0.67 each    -/guess      jumps 0.89 1.00 0.00 1.00 0.26 0.00 1.00 1.00 0.00 0.74 0.54 0.46 0.64 0.45 0.36 0.00, turns 0.0
 Texts.trimmed                                   2.06 + 1.83 each    2.06 + 1.83 each    guess/guess
 Texts.without_zeros                             6.63 + 1.60 each    6.63 + 1.60 each    guess/guess
 Texts.write usual                               6.00                3.76 + 0.57 each    -/guess      jumps 0.88, turns 2.6
-Texts.write_fixed64                             465.4 + 2.84 each   465.4 + 2.84 each   guess/guess
+Texts.write_fixed64                             464.7 + 2.83 each   464.7 + 2.83 each   guess/guess
 Texts.write_hex usual                           20.9                11.9 + 2.80 each    -/guess      jumps 0.91 0.96 0.00 1.00 0.00, turns 4.1 1.9 0.0
 Texts.write_number usual                        20.3                no limit known      -            jumps 1.00 0.87 0.51 1.00 1.00 0.00 0.50 1.00 1.00 0.00 0.00 0.00, turns 5.0 0.0 2.0 1.0
-Texts.write_padded for i64                      270.8               255.5               guess
-Texts.write_steps for u64                       218.4 + 2.28 each   218.4 + 2.28 each   guess/guess
+Texts.write_padded for i64                      269.0               253.3               guess
+Texts.write_steps for u64                       217.0 + 2.28 each   217.0 + 2.28 each   guess/guess
 Texts.write_value for i64                       5.94                5.94                guess
 Texts.written                                   1.71                1.71                -
 TickEnvs.draw_at                                0.57                0.57                -
@@ -1311,27 +1311,27 @@ Views.is_zero usual                             8.91                8.33 + 0.57 
 Views.read_number for u64                       6.91                6.91                guess
 Views.reverse for u32                           4.43 + 3.75 each    4.43 + 3.75 each    guess/guess
 Views.write_number for u64                      8.29 + 1.43 each    8.29 + 1.43 each    guess/guess
-Wholes.add                                      714.0 + 5.96 each   714.0 + 5.96 each   guess/guess
-Wholes.bits                                     5.73 + 0.29 each    5.73 + 0.29 each    guess/guess
+Wholes.add                                      716.7 + 5.66 each   716.7 + 5.66 each   guess/guess
+Wholes.bits                                     5.04 + 0.29 each    5.04 + 0.29 each    guess/guess
 Wholes.common_divisor                           no limit known      no limit known      guess
-Wholes.compare                                  146.7               146.7               guess
-Wholes.divide                                   93297.2 at 100 each  93297.2 at 100 each  guess/guess
-Wholes.keep                                     9.13 + 0.66 each    9.13 + 0.66 each    guess/guess
-Wholes.larger                                   148.9               148.9               guess
-Wholes.multiply                                 depth not known     148037097.4 at 100 each  depth/guess
+Wholes.compare                                  145.5               145.5               guess
+Wholes.divide                                   91618.6 at 100 each  91618.6 at 100 each  guess/guess
+Wholes.keep                                     8.20 + 0.66 each    8.20 + 0.66 each    guess/guess
+Wholes.larger                                   147.5               147.5               guess
+Wholes.multiply                                 depth not known     147659187.1 at 100 each  depth/guess
 Wholes.negated                                  0.69                0.69                -
 Wholes.number                                   4.57                4.57                -
 Wholes.power_of_two                             42.2 + 0.28 each    42.2 + 0.28 each    guess/guess
-Wholes.smaller                                  148.9               148.9               guess
-Wholes.subtract                                 715.5 + 5.81 each   715.5 + 5.81 each   guess/guess
-Wholes.value                                    6.86                6.86                -
+Wholes.smaller                                  147.5               147.5               guess
+Wholes.subtract                                 716.5 + 5.66 each   716.5 + 5.66 each   guess/guess
+Wholes.value                                    6.57                6.57                -
 Wires.answer                                    6047309.4 at 100 each  6047309.4 at 100 each  guess/guess
-Wires.begin                                     1736719.5 at 100 each  1736719.5 at 100 each  guess/guess
+Wires.begin                                     1736719.4 at 100 each  1736719.4 at 100 each  guess/guess
 Wires.close                                     14.9 + 1.43 each    14.9 + 1.43 each    guess/guess
 Wires.finish                                    17.6 + 1.43 each    17.6 + 1.43 each    guess/guess
 Wires.header                                    33480.8 at 100 each  33480.8 at 100 each  guess/guess
 Wires.open                                      9.71                9.71                -
-Wires.read                                      647983.7 at 100 each  647983.7 at 100 each  guess/guess
+Wires.read                                      647801.7 at 100 each  647801.7 at 100 each  guess/guess
 Wires.words_of                                  8.86                8.86                -
 Wishes.feel                                     12.9                12.9                -
 Wishes.feel_of                                  33.2                33.2                guess
@@ -1343,23 +1343,23 @@ Xml.find                                        7450.9 at 100 each  7450.9 at 10
 Xml.name_of                                     2.57                2.57                -
 Xml.put_element                                 12731.1 at 100 each  12731.1 at 100 each  guess/guess
 Xml.put_text                                    12026.5 at 100 each  12026.5 at 100 each  guess/guess
-Xml.read                                        11184669.4 at 100 each  11184669.4 at 100 each  guess/guess
+Xml.read                                        11189262.9 at 100 each  11189262.9 at 100 each  guess/guess
 Xml.text_of                                     7515.1 at 100 each  7515.1 at 100 each  guess/guess
 Xxh128.begin                                    2.06                2.06                -
 Xxh128.finish                                   24.9 + 3.52 each    24.9 + 3.52 each    guess/guess
-Xxh128.hash                                     26.9 + 3.52 each    26.9 + 3.52 each    guess/guess
-Xxh128.update                                   29.4 + 4.68 each    29.4 + 4.68 each    guess/guess
-world boats                                     31.9                178.9               -
-world cells                                     2241.4              30639.2             -
-world court                                     35.0                287.7               -
+Xxh128.hash                                     19.6 + 4.29 each    19.6 + 4.29 each    guess/guess
+Xxh128.update                                   29.5 + 4.68 each    29.5 + 4.68 each    guess/guess
+world boats                                     31.9                179.0               -
+world cells                                     2167.6              30293.5             -
+world court                                     34.6                287.0               -
 world east                                      2.63                60.1                -
 world gloves                                    63.4                no limit known      -
-world marks                                     6.11                6.11                -
+world marks                                     5.83                5.83                -
 world moon                                      9.83                12.2                -
-world nightshift                                47033.5             no limit known      -
-world nightshift on 4 cores                     16728.9             no limit known      guess
-world pinball                                   1000.5              23628722.5          -
-world shoal                                     38.8                218.2               -
+world nightshift                                42827.0             no limit known      -
+world nightshift on 4 cores                     15729.8             no limit known      guess
+world pinball                                   999.3               23628733.4          -
+world shoal                                     35.9                211.1               -
 world slice                                     11.1                11.1                -
 world stroll                                    34.9                40.5                -
 world tide                                      6.57                17.5                -
