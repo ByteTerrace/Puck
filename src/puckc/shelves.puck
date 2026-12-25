@@ -64,6 +64,7 @@ export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bo
 positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
   let kept = &Commands.kept_of(&m)[0]
   let folder = m.kept_in(out)
+  s.crew = Commands.deep_crew(&m)
   if folder == "" { return s.check() }
   s.own = Commands.own_digest(&m)
   let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
@@ -96,6 +97,7 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   more.session = u64(address(s))
   more.folder = folder
   more.alone = alone
+  more.crew = s.crew
   if m.shared != "" and s.before == 0 {
     s.shelf = Sessions.Shelf(call = u64(address(offer_more)), given = u64(address(more)))
   }
@@ -131,7 +133,7 @@ fn take_one(given: ptr) -> u32 {
 }
 
 // What [offer_more] looks for files with.
-struct More { shell: u64 session: u64 folder: [u8] alone: bool }
+struct More { shell: u64 session: u64 folder: [u8] alone: bool crew: Crews.Crew gate: Crews.Gate }
 
 // Has the session take the [nth] file of the module or interface at [part], or the next one that is there. Returns its
 // number, or 0 if there is none.
@@ -139,6 +141,8 @@ fn offer_more(given: ptr, part: u32, nth: u32) -> u32 {
   let own = &view_from_pointer(&[More], given, 1)[0]
   let m = &view_from_pointer(&[Shell.Shell], ptr(own.shell), 1)[0]
   let s = &view_from_pointer(&[Sessions.Session], ptr(own.session), 1)[0]
+  // The threads that check modules share the memory of the command.
+  Crews.hold(own.crew, &own.gate)
   let mark = m.arena.mark()
   var found: u32 = 0
   for k in nth..most_alike {
@@ -149,6 +153,7 @@ fn offer_more(given: ptr, part: u32, nth: u32) -> u32 {
     }
   }
   m.arena.reset(mark)
+  Crews.let_go(own.crew, &own.gate)
   return found
 }
 
