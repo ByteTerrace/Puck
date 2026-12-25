@@ -344,7 +344,9 @@ positional fn authorize(t: &Stands.Talk) {
   let scope = Stands.asked(&t, "scope")
   let challenge = Stands.asked(&t, "code_challenge")
   let place = j.room.joined([Stands.origin_of(&s, .page), "/back"])
-  let is_near = Texts.starts_with(text = redirect, front = "http://localhost:") or redirect == place
+  let is_near = Texts.starts_with(text = redirect, front = "http://localhost:")
+      or redirect == place
+      or redirect == j.room.joined([Stands.origin_of(&s, .page), "/"])
   if Stands.asked(&t, "client_id") != public_client or not is_near {
     let _ = Stands.answer(&t, 400, "text/plain", "AADSTS50011: The redirect URI does not match.")
     return

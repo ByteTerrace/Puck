@@ -3,7 +3,7 @@
 ///     nettrials <folder>              runs everything, with files in the folder
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureChains, AzureSignatures, AzureTools, AzureTrials, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraStand, Exchanges, Faults, Gates, Heaps, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials, Wires
+raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureChains, AzureSignatures, AzureTools, AzureTrials, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraStand, Exchanges, Faults, Gates, Heaps, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials, Wires
 import AwsTrials
 import AzureTrials
 import BlobStand
@@ -14,6 +14,7 @@ import Lists
 import LiveTrials
 import Native
 import Os
+import PageStand
 import Stands
 import Surroundings
 import Texts
@@ -31,7 +32,7 @@ fn serve(given: ptr) {
     host { if not EntraStand.host(&t) { let _ = CloudStand.host(&t) } }
     cloud { CloudStand.cloud(&t) }
     buckets { CloudStand.buckets(&t) }
-    page { }
+    page { PageStand.page(&t) }
   }
 }
 

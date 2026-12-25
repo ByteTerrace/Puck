@@ -287,7 +287,9 @@ fn run(line: ptr, to: ptr, space: u64, patience: u32, code: ptr) -> i64 {
   return Processes.run(Bytes.borrow_c_string(p = line), &space_at(to, space), patience, code)
 }
 
-fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 { return if Os.warn(text = text(bytes, count)) then 1 else 0 }
+fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
+  return if Os.warn(text = text(bytes, count)) then 1 else 0
+}
 
 fn prompt(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
   let _ = Os.warn(text = text(bytes, count))

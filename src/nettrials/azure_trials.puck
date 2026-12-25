@@ -3,6 +3,7 @@ raw module AzureTrials
 import AzureBlobs
 import AzureChains
 import AzureSignatures
+import AwsTrials
 import AzureTools
 import Admissions
 import Base64
@@ -972,5 +973,168 @@ positional fn refusals(r: &TrialRuns.Run) {
     j.limit(0)
     Surroundings.hang_up(door)
   }
+  TrialRuns.end_job(&j)
+}
+
+// ---- In a page
+
+/// Runs those for a page.
+export positional fn page(r: &TrialRuns.Run) {
+  forbidden(&r)
+  visitors(&r)
+}
+
+// What a page must not have, whatever it is given.
+positional fn forbidden(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "what a page is refused")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let app = stack(Entra.App)
+  let who = stack(Credentials.Credential)
+  let options = stack(Entra.Options)
+  Entra.app_with_secret(&j, &app, EntraStand.tenant, EntraStand.app, EntraStand.app_secret)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a client secret",
+    Entra.application(&j, &who, &app, &options),
+    .unsupported,
+    "every visitor could read",
+  )
+  TrialRuns.fails(
+    &r,
+    &j,
+    "on behalf of",
+    Entra.on_behalf_of(&j, &who, &app, "x", &options),
+    .unsupported,
+    "every visitor could read",
+  )
+  Entra.app_with_certificate(&j, &app, EntraStand.tenant, EntraStand.app, "a", "b")
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a certificate",
+    Entra.application(&j, &who, &app, &options),
+    .unsupported,
+    "every visitor could read",
+  )
+  Entra.public_app(&app, EntraStand.tenant, EntraStand.public_client)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a code for another device",
+    Entra.device_code(&j, &who, &app, &options),
+    .unsupported,
+    "no page",
+  )
+  let is_key = AzureSignatures.shared_key(&j, &who, BlobStand.account, BlobStand.account_key)
+  TrialRuns.fails(&r, &j, "the key of an account", is_key, .unsupported, "every visitor could read")
+  TrialRuns.fails(&r, &j, "a managed identity", ManagedIdentities.system_assigned(&j, &who), .unsupported, "page")
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a tool of a developer",
+    AzureTools.azure_cli(&j, &who, &stack(AzureTools.Options)),
+    .unsupported,
+    "page",
+  )
+  TrialRuns.fails(
+    &r,
+    &j,
+    "the usual chain",
+    AzureChains.usual(&j, &who, &stack(AzureChains.Options)),
+    .unsupported,
+    "page",
+  )
+  let is_set = KeyVaults.set(&j, TrialRuns.origin(&r, .vault), &who, "a", "b", "")
+  TrialRuns.fails(&r, &j, "a key vault", is_set, .unsupported, "another origin")
+  TrialRuns.end_job(&j)
+}
+
+positional fn back_page(r: &TrialRuns.Run, j: &Jobs.Job) -> [u8] {
+  return j.base_of()[0].room.joined([TrialRuns.origin(&r, .page), "/back"])
+}
+
+positional fn visitors(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "visitors who sign in")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let app = stack(Entra.App)
+  let who = stack(Credentials.Credential)
+  let options = stack(Entra.Options(redirect = back_page(&r, &j)))
+  Entra.public_app(&app, EntraStand.tenant, EntraStand.public_client)
+  TrialRuns.teach(&r, "user", "known")
+  let is_quiet = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  TrialRuns.works(&r, &j, "one whom the browser knows, in a frame that nobody sees", is_quiet)
+  let codes = TrialRuns.count(&r, "authorization_code")
+  let grant = stack(Admissions.Grant)
+  let is_other = Credentials.get(&j, &who, &stack(Credentials.Want(scope = vault_scope)), &grant)
+  TrialRuns.works(
+    &r,
+    &j,
+    "another scope by the refresh token",
+    is_other and TrialRuns.count(&r, "authorization_code") == codes,
+  )
+  Credentials.forget_all(&j)
+  TrialRuns.teach(&r, "user", "")
+  let is_window = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  TrialRuns.works(&r, &j, "one who signs in in a window", is_window)
+  let _ = TrialRuns.tell(&r, .blobs, "revoke")
+  let answered = TrialRuns.count(&r, "claims answered")
+  let is_after = gets_in(&r, &j, &who) and TrialRuns.count(&r, "claims answered") == answered + 1
+  TrialRuns.works(&r, &j, "a revoked token is renewed with the claims of the challenge", is_after)
+  for row in stack([
+    Told(says = "lies", why = .failed, word = "belongs to another sign-in", what = "an answer with another state"),
+    Told(says = "replays", why = .failed, word = "nonce", what = "a token with another nonce"),
+    Told(says = "no", why = .refused, word = "access_denied", what = "a visitor who says no")
+  ]) {
+    Credentials.forget_all(&j)
+    TrialRuns.teach(&r, "user", row.says)
+    let is_let = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+    TrialRuns.fails(&r, &j, row.what, is_let, row.why, row.word)
+  }
+  TrialRuns.teach(&r, "user", "")
+  Credentials.forget_all(&j)
+  let _ = Entra.browser(&j, &who, &app, &options)
+  let box = stack(Storage.Box)
+  if open(&r, &j, &box, "page", &who) {
+    StorageTrials.all(&r, &j, &box, .blobs, "Blob Storage from a page")
+    StorageTrials.large(&r, &j, &box, .blobs, 32 << 20)
+  }
+  TrialRuns.begin(&r, "with the sign-in of a visitor")
+  // The keys of a pool for the same visitor, by the token that says who they are.
+  AwsTrials.visitor(&r, &j, &who, AzureBlobs.scope)
+  TrialRuns.end_job(&j)
+}
+
+/// Leaves the page for a sign-in. It goes on with [arrived].
+export positional fn leaves(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "a page that leaves for the sign-in")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let own = &TrialRuns.side(&r)[0]
+  Surroundings.say(own.room.joined([
+    own.room.decimal(r.good),
+    " held and ",
+    own.room.decimal(r.bad),
+    " failed up to here\n"
+  ]))
+  let _ = by_redirect(&r, &j)
+  TrialRuns.hold(&r, "it should not come here", false, j.reason())
+  TrialRuns.end_job(&j)
+}
+
+positional fn by_redirect(r: &TrialRuns.Run, j: &Jobs.Job) -> bool {
+  let app = stack(Entra.App)
+  let who = stack(Credentials.Credential)
+  Entra.public_app(&app, EntraStand.tenant, EntraStand.public_client)
+  let page = j.base_of()[0].room.joined([TrialRuns.origin(&r, .page), "/"])
+  let options = stack(Entra.Options(redirect = page, by_redirect = true))
+  return Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+}
+
+/// Goes on where the page left.
+export positional fn arrived(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "back from the sign-in")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let is_in = by_redirect(&r, &j)
+  TrialRuns.works(&r, &j, "the page goes on with the answer that it was opened with", is_in)
   TrialRuns.end_job(&j)
 }

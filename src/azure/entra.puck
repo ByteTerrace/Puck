@@ -336,8 +336,12 @@ export positional fn browser(j: &Jobs.Job, to: &Credentials.Credential, app: &Ap
   return make(&j, &to, "interactive browser", address(give_browser), &app, &options, "")
 }
 
-/// A user who signs in on another device, with a code that this program shows ([Surroundings.say]).
+/// A user who signs in on another device, with a code that this program shows ([Surroundings.say]). The platform
+/// answers no page that asks for one.
 export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, app: &App, options: &Options) -> bool {
+  if Surroundings.is_page() {
+    return j.fail(.unsupported, ["device code: the platform answers no page of the web; take a sign-in with a browser"])
+  }
   return make(&j, &to, "device code", address(give_device), &app, &options, "")
 }
 
@@ -943,7 +947,8 @@ positional fn by_page(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
   let back: &[u8] = j.room.zeros(16384)
   if not new_attempt(&j, &s, &want, s.redirect, &a) { return false }
   let quiet = sign_in_address(&j, &s, &want, &a, "none")
-  let count = Surroundings.visit(.frame, quiet, s.redirect, &back) else 0
+  // A page that leaves comes back to itself, and a frame would open all of it a second time.
+  let count = if s.by_redirect then 0 else Surroundings.visit(.frame, quiet, s.redirect, &back) else 0
   if count > 0 {
     let pairs = answer_in(back[0..count] else "", s.redirect)
     if take_answer(&j, &s, &want, &a, pairs, &to) { return true }

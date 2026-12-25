@@ -492,3 +492,25 @@ positional fn secrets(r: &TrialRuns.Run) {
   TrialRuns.fails(&r, &j, "get what is not there", is_there, .absent, "ResourceNotFoundException")
   TrialRuns.end_job(&j)
 }
+
+// ---- In a page
+
+/// Runs those for a page.
+export positional fn page(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "what a page is refused")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let who = stack(Credentials.Credential)
+  let nothing = stack(AwsCredentials.Options)
+  let is_key = AwsCredentials.keys(&j, &who, CloudStand.key_id, CloudStand.key_secret, "")
+  TrialRuns.fails(&r, &j, "an access key", is_key, .unsupported, "every visitor could read")
+  TrialRuns.fails(&r, &j, "the usual chain", AwsCredentials.usual(&j, &who, &nothing), .unsupported, "page")
+  TrialRuns.fails(&r, &j, "the role of an instance", AwsCredentials.instance(&j, &who, &nothing), .unsupported, "page")
+  pools(&r)
+  let box = stack(Storage.Box)
+  let guest = AwsCredentials.identity_pool(&j, &who, CloudStand.pool, &stack(Credentials.Credential), "", "")
+  if guest and S3.open(&j, &box, "page", &who, &stack(S3.Options)) {
+    StorageTrials.all(&r, &j, &box, .buckets, "S3 from a page, by the keys of an identity pool")
+    StorageTrials.large(&r, &j, &box, .buckets, 32 << 20)
+  }
+  TrialRuns.end_job(&j)
+}
