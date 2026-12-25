@@ -26,6 +26,23 @@ example {
   sign(n = least(i32)) == -1
 }
 
+// An end or a number is worked out by a call too. In brackets it can have the name of a type that is left open.
+fn end(n: i8) -> u32 {
+  return match n { least(i8)..=-100 { 1 } min(5, 6)..9 { 2 } greatest(i8) { 3 } abs(-100), 101 { 4 } else { 0 } }
+}
+fn is_last(n: T) -> bool where T in integer { return match n { (greatest(T)) { true } else { false } } }
+
+example {
+  end(n = -128) == 1
+  end(n = -99) == 0
+  end(n = 5) == 2
+  end(n = 9) == 0
+  end(n = 127) == 3
+  end(n = 100) == 4
+  is_last(n = 255u8)
+  is_last(n = 255u16) == false
+}
+
 // What the arm names is known in it, and what no arm has to name since it cannot come.
 const names: [u8; 4] = ['a', 'b', 'c', 'd']
 fn name_of(n: u32) -> u8 {

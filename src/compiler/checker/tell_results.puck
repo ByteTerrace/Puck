@@ -424,11 +424,10 @@ export positional fn no_variant(c: &Checking.Checking, node: u32, name: [u8]) {
   let at = c.tree.span(node)
   let say = "`{}` is no name of a variant alone, as an arm of a `match` over an enum has it"
   c.told.book.tell(.T030, at.start, at.end, say, name, "")
-  c.told.book.more(
-    at.start,
-    at.end,
-    if name != "" then "\nfix: {a}" else "\nhelp: Name the variants that the arm takes.",
-  )
+  let help = if name != "" then "\nfix: {a}"
+      else if c.kind(node) == .Invoke then "\nhelp: An arm for one variant gives its value a name, as in `deck(d)`."
+      else "\nhelp: Name the variants that the arm takes."
+  c.told.book.more(at.start, at.end, help)
 }
 
 /// Tells `T030` for the part [node] of an arm of a `match` over numbers, which no constant gives.
@@ -437,6 +436,16 @@ export positional fn no_number(c: &Checking.Checking, node: u32) {
   let at = c.tree.span(node)
   let say = "`{}` is no whole number that is known here\nhelp: An arm takes numbers, constants and ranges of these. Ask for anything else with `if`."
   c.told.book.tell(.T030, at.start, at.end, say, "", "")
+}
+
+/// Tells `T039` for an arm of a `match` over numbers that begins with the name [node] and a name in brackets [behind]
+/// it, which are read as a variant and its value: a call such as `greatest(T)` was meant.
+export positional fn call_in_arm(c: &Checking.Checking, node: u32, behind: u32) {
+  if not c.fault(node) { return }
+  let start = c.start(node)
+  let end = c.tree.span(behind).end
+  let say = "`{}` stands here for a variant and a name for its value, and a number has neither\nhelp: Write a call that gives a number in brackets.\nsuggestion: ({})"
+  c.told.book.tell(.T039, start, end, say, "", "")
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32, name: [u8]) {

@@ -525,6 +525,9 @@ fn length_of(op: u8) -> u32 {
   What can come is the [range](#how-the-checker-infers-ranges) of the value there: `op >> 6` of a `u8` needs arms
   for `0` to `3`.
 - An arm that no such number leads to is refused (`A015`).
+- A number can be worked out by a call, as in `least(i32)..=-1` and `greatest(u8)`.
+  An arm of a name with one other name in brackets is read as a variant and its
+  value, so `(greatest(T))` needs brackets around it (`T039`).
 - `else` takes the rest. It stands last, and takes at least one number (`A012`).
 - Over an enum an `else` takes at least five variants (`A012`). Fewer are named,
   so that the checker tells of a variant that is added later. Leave the `else`

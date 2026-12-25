@@ -66,6 +66,10 @@ fn f(n: u8) -> u32 { return match n { 3(x) { 1 } else { 2 } } }  // says T039 fi
 module BindsAll
 const three: u8 = 3
 fn f(n: u8) -> u32 { return match n { three(x) { 1 } else { 2 } } }  // says T039 fix "`three` holds no value"
+module Calls
+// says T039 suggestion "`greatest(T)` stands here for a variant"
+fn f(n: T) -> u32 where T in unsigned { return match n { greatest(T) { 1 } else { 2 } } }
+example { f(n = 3u8) == 2 }
 module Wide
 fn f(n: u8) -> u32 { return match n { 256 { 1 } else { 2 } } }  // says T002
 module Turned
@@ -73,6 +77,9 @@ fn f(n: u8) -> u32 { return match n { 9..=3 { 1 } else { 2 } } }  // says R015
 module Qualified
 enum Op { load store }
 fn f(op: Op) -> u32 { return match op { Op.load { 1 } store { 2 } } }  // says T030 fix "no name of a variant alone"
+module ValuedArm
+enum Op { load(u8) store }
+fn f(op: Op) -> u32 { return match op { load(2) { 1 } store { 2 } } }  // says T030 "gives its value a name"
 module NumberedArm
 enum Op { load store }
 fn f(op: Op) -> u32 { return match op { 0 { 1 } store { 2 } } }  // says T030

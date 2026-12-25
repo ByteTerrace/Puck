@@ -2077,6 +2077,11 @@ export positional fn stretches(c: &Checking.Checking, node: u32, own: Subject) -
         TellNames.no_payload(&c, one, c.tree.text_of(c.first(part)))
         break
       }
+      let behind = c.after(part, one)
+      if c.kind(behind) == .Bindings and c.kind(one) == .Name {
+        let means = c.meant(one).means
+        if means != .constant and means != .local { TellResults.call_in_arm(&c, one, behind) }
+      }
       let range = numbers_of_arm(&c, one, own.one.kind)
       said[to] = Matches.Stretch(range = range, arm = arm, node = one) else { return [] }
       wrap(to += 1)

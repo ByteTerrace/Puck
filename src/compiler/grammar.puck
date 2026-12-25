@@ -1935,13 +1935,24 @@ positional fn starts_arm(p: &Parser) -> bool {
   return p.kind == .Range or p.kind == .Inclusive or (p.kind != .Dot and p.starts_expr())
 }
 
-// Whether the name here is all of a part of an arm, as that of a variant is, and nothing goes on behind it.
+// Whether the name here is all of a part of an arm, as that of a variant is, and nothing goes on behind it but a name
+// for its value: `food(n)`. Anything else in brackets makes it a call, and so does the name of a type of numbers, as in
+// `greatest(u8)`, or something behind them that goes on.
 positional fn is_name_alone(p: &Parser) -> bool {
-  return p.kind == .Name
-      and p.next != .Dot
-      and p.next != .Range
-      and p.next != .Inclusive
-      and precedence(kind = p.next, word = "") == 0
+  if p.kind != .Name { return false }
+  if p.next != .OpenParen { return not p.goes_on_at(wrap(p.at + 1)) }
+  let value = wrap(p.at + 2)
+  return p.kind_at(value) == .Name
+      and Kinds.named(text = p.text(value)) == none
+      and p.kind_at(wrap(value + 1)) == .CloseParen
+      and p.kind_at(wrap(value + 2)) != .Comma
+      and not p.goes_on_at(wrap(value + 2))
+}
+
+// Whether what stands before the token [i] in an arm goes on with it, as a number or a range.
+positional fn goes_on_at(p: &Parser, i: u32) -> bool {
+  let kind = p.kind_at(i)
+  return kind == .Dot or kind == .Range or kind == .Inclusive or precedence(kind = kind, word = "") > 0
 }
 
 // Parses what an arm takes, with commas between: names of variants, numbers and ranges such as `0x40..=0x7F`, `1..` and
