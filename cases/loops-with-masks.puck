@@ -278,3 +278,65 @@ property(n: u32 in 0..=most, at: u32 in 0..8) {
   moves_together(n = n, at = at, end = 3u8) and moves_together(n = n, at = at, end = 3u16)
   moves_together(n = n, at = at, end = 3u32) and moves_together(n = n, at = at, end = 3u64)
 }
+
+// ---- What is the same for a whole block
+
+// Which row counts is asked in every turn, and the same in each.
+fn by_flag(to: &[T], a: [T], b: [T], first: bool) where T in unsigned {
+  for i in 0..min(length(to), length(a), length(b)) {
+    var x = a[i]
+    if first { x = max(x, b[i]) } else { x = min(x, b[i]) }
+    to[i] = wrap(x + (if first then 1 else 2))
+  }
+}
+
+property(n: u32 in 0..=most, at: u32 in 0..8, first: bool) {
+  let a = stack([u8; room])
+  let b = stack([u8; room])
+  let to = stack([u8; room])
+  draw(to = a, seed = wrap(u64(n) * 80 + at + 50))
+  draw(to = b, seed = wrap(u64(n) * 80 + at + 60))
+  by_flag(to = &to[at..at + n], a = a[at..at + n], b = b[at..at + n], first = first)
+  for i in 0..room {
+    let x = if first then max(a[i], b[i]) else min(a[i], b[i])
+    to[i] == (if i >= at and i < at + n then wrap(x + (if first then 1 else 2)) else 0)
+  }
+}
+
+// A field in which each place takes the most that it or a neighbour has, less one. Its first and last turns look past
+// the edge, and all turns between them do the same.
+const width = 75
+const height = 5
+fn spread(of: [[u8; width]; height], to: &[[u8; width]; height], walls: [[bool; width]; height]) {
+  for y in 0..height {
+    for x in 0..width {
+      if walls[y][x] { to[y][x] = 0 continue }
+      var most_of = of[y][x]
+      for by in stack([(1i64, 0), (-1, 0), (0, 1), (0, -1)]) { most_of = max(most_of, of[y + by.y][x + by.x] else 0) }
+      to[y][x] = max(most_of - 1, 0)
+    }
+  }
+}
+
+property(seed: u64) {
+  let of = stack([[u8; width]; height])
+  let to = stack([[u8; width]; height])
+  let walls = stack([[bool; width]; height])
+  for y in 0..height {
+    for x in 0..width {
+      let one: u64 = wrap(wrap(seed + y * width + x) * 0x9E3779B97F4A7C15)
+      of[y][x] = if one >> 62 == 0 then (one >> 40) & 255 else 0
+      walls[y][x] = (one >> 50) & 7 == 0
+    }
+  }
+  spread(of = of, to = to, walls = walls)
+  for y in 0..height {
+    for x in 0..width {
+      let near = max(
+        max(of[y][x], of[y][x + 1] else 0),
+        max(of[y][x - 1] else 0, max(of[y + 1][x] else 0, of[y - 1][x] else 0)),
+      )
+      to[y][x] == (if walls[y][x] then 0 else sat(near - 1))
+    }
+  }
+}

@@ -1973,7 +1973,8 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   let c = s.read_at(step, 2)
   let from = s.type_of(a)
   let gives = value != nowhere and (type.is_broad() or type.is_mask())
-  if not gives and not from.is_broad() and not from.is_mask() { return false }
+  // What a branch or a loop hands on has a register, whatever it is.
+  if (not gives and not from.is_broad() and not from.is_mask()) or op.within(.call, .leave) { return false }
   if s.note(value).unmade { return true }
   // The lanes that it works on.
   let gathers = op.within(.lanes_sum, .lanes_total)
