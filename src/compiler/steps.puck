@@ -129,6 +129,7 @@ export const all: [Row] = [
   ("lanes.eq", .lanes_equal, " v, v", .first, "F="),
   ("lanes.blend", .lanes_blend, " v, v, v", .second, "F=="),
   ("lanes.sum", .lanes_sum, " v", .sums, "F"),
+  ("lanes.ones", .lanes_ones, " v", .sums, "F"),
   ("lanes.bits", .lanes_bits, " v", .half_word, "F"),
   ("lanes.least", .lanes_least, " v", .lane, "F"),
   ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),

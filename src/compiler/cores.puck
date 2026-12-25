@@ -450,6 +450,8 @@ const rows: [Row] = [
   (2, 0x38, 0x3F, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (2, 0x29, 0x29, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
   (2, 0x37, 0x37, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
+  // `vpopcntq`, which only the upper target has.
+  (2, 0x55, 0x55, .always, into | vectors, (2, f0 | f1), (2, f0 | f1)),
   (2, 0x59, 0x59, .always, into | vectors, (1, f2), (1, f1 | f2)),
   (2, 0x58, 0x58, .always, into | vectors, (4, f2), (1, f1 | f2)),
   (2, 0x78, 0x79, .always, into | vectors, (4, f2), (1, f1 | f2)),
