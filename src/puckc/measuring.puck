@@ -1148,14 +1148,40 @@ positional fn is_narrow(w: &Work, r: &Supplies.Supply, t: Taken, probes: &Lists.
   return true
 }
 
+positional fn far_from_0(x: i64) -> i64 { return if x < 0 then sat(0 - x) else x }
+
 // What is said of the second function beside the first: which takes less, or why nobody can tell.
 positional fn verdict(c: Compared, first: i64) -> [u8] {
-  let size = if c.middle < 0 then sat(0 - c.middle) else c.middle
-  if c.pairs < 8 { return "cannot tell: too few pairs of samples were left" }
+  let size = far_from_0(c.middle)
+  if c.pairs < 8 or c.same_pairs < 8 { return "cannot tell: too few pairs of samples were left" }
   if c.low <= 0 and c.high >= 0 { return "cannot tell: the interval holds no difference" }
-  if size <= sat(c.same_high - c.same_low) { return "cannot tell: the first is as far from itself" }
+  let itself = max(far_from_0(c.same_low), far_from_0(c.same_high), sat(c.same_high - c.same_low))
+  if size <= itself { return "cannot tell: the first is as far from itself" }
   if size < max(least_cycles, first / 100) { return "cannot tell: under 0.9 cycles or a hundredth" }
   return if c.middle < 0 then "B takes less" else "A takes less"
+}
+
+example {
+  let one = Compared(
+    is_there = true,
+    pairs = 200,
+    middle = 1500,
+    low = 1400,
+    high = 1600,
+    same_pairs = 100,
+    same_low = -10,
+    same_high = 10,
+  )
+  verdict(one, 20000) == "A takes less"
+  // The first one took 3 cycles more in every second pass, and always just as many more.
+  var moved = one
+  moved.same = 3000
+  moved.same_low = 3000
+  moved.same_high = 3000
+  verdict(moved, 20000) == "cannot tell: the first is as far from itself"
+  var alone = one
+  alone.same_pairs = 0
+  verdict(alone, 20000) == "cannot tell: too few pairs of samples were left"
 }
 
 // ---- What is said

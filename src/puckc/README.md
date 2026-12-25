@@ -154,7 +154,8 @@ that took a thirty-second more than at its calmest in the row, and a whole row i
 that of the rows before. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
 is from itself, and two functions meet the same cases in the same pass. Their difference is the middle one of these
 pairs, between the two numbers that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval
-holds 0, where the first function is as far from itself, or where the difference is under 0.9 cycles or a hundredth:
+holds 0, where the first function is as far from itself in the two passes, where fewer than eight pairs are left, or
+where the difference is under 0.9 cycles or a hundredth:
 the same code at another place differs by half a cycle.
 
 On Linux it also says how many instructions a call ran, how many jumps, how many of these the processor guessed wrong,
