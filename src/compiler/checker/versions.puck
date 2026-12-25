@@ -62,7 +62,8 @@ export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
 positional fn word(c: &Checking.Checking, node: u32) -> [u8] { return c.word(node, 1) }
 
 positional fn is_free(c: &Checking.Checking, name: [u8], node: u32) {
-  if c.meaning(c.name(name)).means != .nothing { TellDeclared.duplicate_name(&c, node, name) }
+  let what = c.meaning(c.name(name))
+  if what.means != .nothing and not Checking.is_unimported(what) { TellDeclared.duplicate_name(&c, node, name) }
 }
 
 // Whether something in [node] is a vector of the type [name], or with [is_ranged] whether it has limits.
