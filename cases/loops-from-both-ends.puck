@@ -31,6 +31,13 @@ fn trade(to: &[T], a: &[T]) where T in u8, u16, u32, u64 {
     a[n - 1 - i] = it
   }
 }
+fn some_down(to: &[T], a: [T], x: T) where T in u8, u16, u32, u64 {
+  let n = min(length(to), length(a))
+  for i in 0..n {
+    to[n - 1 - i] = wrap(to[n - 1 - i] + a[i])
+    if a[i] < x { to[n - 1 - i] = wrap(a[i] * 3) }
+  }
+}
 fn keep(to: &[T], a: [T], x: T) -> u64 where T in u8, u16, u32, u64 where length(a) <= length(to) {
   var m: u64 = 0
   for i in 0..length(a) {
@@ -51,8 +58,14 @@ fn keep_always(to: &[T], a: [T], x: T) -> u64 where T in u8, u16, u32, u64 where
 }
 
 // The same one turn after the other, by numbers from the start of the buffer.
-fn by_turns(how: u32 in 0..6, all: &[T; 3 * most], to: u32 in 0..=most, from: u32 in 0..=most, n: u32 in 0..=most, x: T) -> u64
-    where T in u8, u16, u32, u64 {
+fn by_turns(
+  how: u32 in 0..7,
+  all: &[T; 3 * most],
+  to: u32 in 0..=most,
+  from: u32 in 0..=most,
+  n: u32 in 0..=most,
+  x: T,
+) -> u64 where T in u8, u16, u32, u64 {
   var m: u32 in 0..=most = 0
   for i in 0..n {
     match how {
@@ -63,6 +76,10 @@ fn by_turns(how: u32 in 0..6, all: &[T; 3 * most], to: u32 in 0..=most, from: u3
         let it = all[to + i]
         all[to + i] = all[from + n - 1 - i]
         all[from + n - 1 - i] = it
+      }
+      6 {
+        all[to + n - 1 - i] = wrap(all[to + n - 1 - i] + all[from + i])
+        if all[from + i] < x { all[to + n - 1 - i] = wrap(all[from + i] * 3) }
       }
       4 {
         if all[from + i] < x {
@@ -81,7 +98,7 @@ fn by_turns(how: u32 in 0..6, all: &[T; 3 * most], to: u32 in 0..=most, from: u3
 }
 
 fn is_same(
-  how: u32 in 0..6,
+  how: u32 in 0..7,
   n: u32 in 0..=most,
   past: u32 in 0..=most,
   up: bool,
@@ -119,13 +136,26 @@ fn is_same(
       trade(to = y, a = z)
       0
     }
+    6 {
+      some_down(to = y, a = z, x = x)
+      0
+    }
     4 { keep(to = y, a = z, x = x) }
     5 { keep_always(to = y, a = z, x = x) }
   }
   return made == want and all(for i in 0..3 * most { a[i] == b[i] })
 }
 
-property(how: u32 in 0..6, n: u32 in 0..=most, near: u32 in 0..=9, far: bool, up: bool, turned: bool, seed: u64, x: u64) {
+property(
+  how: u32 in 0..7,
+  n: u32 in 0..=most,
+  near: u32 in 0..=9,
+  far: bool,
+  up: bool,
+  turned: bool,
+  seed: u64,
+  x: u64,
+) {
   let past = if far then most else near
   is_same(how = how, n = n, past = past, up = up, turned = turned, seed = seed, x = wrap(u8(x)))
   is_same(how = how, n = n, past = past, up = up, turned = turned, seed = seed, x = wrap(u16(x)))

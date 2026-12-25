@@ -1537,6 +1537,13 @@ positional fn give_lanes(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Ac
   b.since = b.loaded.count
 }
 
+// What the row of [a] has at the address [from], with the lane of the first turn in front also where it goes back beside
+// one that goes on.
+positional fn whole_row(c: &Edited.Code, b: &Block, a: Apart.Access, from: u32, mark: u32) -> u32 {
+  let made = put(&c, &b, Pir.Step(op = .load, mark = mark), [from], b.all)
+  return if b.mixed and a.near.turn < 0 then put(&c, &b, Pir.Step(op = .lanes_reversed), [made], b.all) else made
+}
+
 positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   if b.masks {
     take_lanes(&c, &l, &b, at)
@@ -1561,8 +1568,7 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   if certain { c.room.push(&b.sure, a.row) }
   var made = loaded_row(&b, a.row)
   if made == nowhere {
-    made = put(&c, &b, Pir.Step(op = .load, mark = c.step(at).mark), [place_at(&c, &l, &b, row)], b.all)
-    if b.mixed and a.near.turn < 0 { made = put(&c, &b, Pir.Step(op = .lanes_reversed), [made], b.all) }
+    made = whole_row(&c, &b, a, place_at(&c, &l, &b, row), c.step(at).mark)
     c.room.push(&b.loaded, Lanes(row = a.row, value = made))
   }
   let _ = note(&c, &b, c.result(at), known_by(&b, c.type(c.result(at))), made)
@@ -1586,7 +1592,7 @@ positional fn take_half(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32, a: 
     found = true
     if gap.plus < 0 { low = one }
   }
-  if b.back or written or not found or not kind.is_integer() or kind.is_signed() {
+  if b.back or b.mixed or written or not found or not kind.is_integer() or kind.is_signed() {
     b.unfit = true
     return
   }
@@ -1775,7 +1781,7 @@ positional fn both(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     if stands != nowhere {
       var was = loaded_row(&b, one.row)
       if was == nowhere {
-        was = put(&c, &b, Pir.Step(op = .load, mark = c.step(one.at).mark), [to], b.all)
+        was = whole_row(&c, &b, a, to, c.step(one.at).mark)
         c.room.push(&b.loaded, Lanes(row = one.row, value = was))
       }
       let _ = note(&c, &b, stands, known_by(&b, type), was)
@@ -1909,7 +1915,7 @@ positional fn marked(
   let at = c.maker(value)
   let type = c.type(value)
   let bits: u32 = if type.kind.bytes() == 8 then 64 else 32
-  if left == 0 or b.back or not is_whole(type) or bits != 8 * type.kind.bytes() {
+  if left == 0 or b.back or b.mixed or not is_whole(type) or bits != 8 * type.kind.bytes() {
     b.unfit = true
     return
   }
@@ -3152,7 +3158,7 @@ export positional fn run(
       any = true
       continue
     }
-    if not is_for_registers(&c, &l) { continue }
+    if b.mixed or not is_for_registers(&c, &l) { continue }
     b.singly = true
     b.width = registers
     if turns(&c, &l, &b) { any = true }
