@@ -62,11 +62,13 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x | a | b => x | (a | b)
   x ^ a ^ b => x ^ (a ^ b)
   x - (x & a) => x & (top(x) - a) when unsigned(x) and a < 1 << 31
+  x - (x & a) => x & ~a when not unsigned(x)
   x >> a >> b => x >> (a + b) when a + b < bits(x)
   x >> a >> b => 0 when a + b >= bits(x) and unsigned(x)
   (x << a) >> a => x when fits
   (x << a) >> b => x << (a - b) when once and fits and a > b
   (x << a) >> b => x >> (b - a) when once and fits and a < b
+  x - ((x >> a) << a) => x & ((1 << a) - 1) when a < 127
   (x >> a) << a => x & (top(x) - ((1 << a) - 1)) when once and unsigned(x) and a < 31
   (x >> a) << a => x & -(1 << a) when once and not unsigned(x) and a < 31
   raw(fixed64(n)) >> a => i64(n) << (16 - a) when a >= 1 and a <= 16 and bits(n) <= 32

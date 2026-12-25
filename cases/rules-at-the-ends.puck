@@ -75,3 +75,18 @@ property(x: u32, y: i32) {
   cut_more(x = x) == x % (1 << 23) / 8
   kept(x = x % (1 << 20)) == x % (1 << 20) * 16
 }
+
+// What a shift there and back takes off, also of two words, and what a mask does.
+fn past(x: T) -> T where T in integer { return wrap(x - wrap((x >> 5) << 5)) }
+fn below(x: T) -> T where T in integer { return wrap(x - (x & 24)) }
+
+property(x: u128, y: i128, z: i8) {
+  past(x = x) == x % 32
+  past(x = y) == u128(y & greatest(i128)) % 32
+  past(x = z) == (i64(z) + 256) % 32
+  below(x = x) == x & ~24u128
+  below(x = y) == y & ~24i128
+  i64(below(x = z)) == i64(z)
+          - (if (i64(z) + 256) / 8 % 2 == 1 then 8 else 0)
+          - (if (i64(z) + 256) / 16 % 2 == 1 then 16 else 0)
+}
