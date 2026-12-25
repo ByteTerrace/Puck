@@ -224,3 +224,57 @@ property(n: u32 in 0..=most, at: u32 in 0..8) {
   stores(n = n, at = at, with = 77u32)
   stores(n = n, at = at, with = 77u64)
 }
+
+// ---- What the lanes move together
+
+fn kept_of(of: &[T], end: T) -> u32 where T in unsigned {
+  var kept: u32 = 0
+  for i in 0..min(length(of), most) {
+    let it = of[i]
+    of[kept] = it
+    kept += if it < end then 0 else 1
+  }
+  return kept
+}
+// The same by a branch, with a number of another row asked first.
+fn kept_by(of: &[T], by: [T], end: T) -> u32 where T in unsigned {
+  var kept: u32 = 0
+  for i in 0..min(length(of), length(by), most) {
+    let it = of[i]
+    of[kept] = wrap(it + 1)
+    if by[i] >= end or it == 5 { kept += 1 }
+  }
+  return kept
+}
+
+fn plainly(of: &[T], by: [T], end: T, i: u32, kept: u32, both: bool) -> u32 depth most + 2 where T in unsigned {
+  let it = of[i] else { return kept }
+  let asked = by[i] else { return kept }
+  of[kept] = if both then wrap(it + 1) else it else { return kept }
+  let stays = if both then asked >= end or it == 5 else it >= end
+  if i >= most { return kept }
+  return plainly(of = &of, by = by, end = end, i = i + 1, kept = sat(kept + (if stays then 1 else 0)), both = both)
+}
+
+fn moves_together(n: u32 in 0..=most, at: u32 in 0..8, end: T) -> bool where T in unsigned {
+  let one = stack([T; room])
+  let two = stack([T; room])
+  let by = stack([T; room])
+  draw(to = by, seed = wrap(u64(n) * 80 + at + 40))
+  for both in stack([false, true]) {
+    draw(to = one, seed = wrap(u64(n) * 80 + at))
+    draw(to = two, seed = wrap(u64(n) * 80 + at))
+    let own = &one[at..at + n]
+    let other = by[at..at + n]
+    let kept = if both then kept_by(of = own, by = other, end = end) else kept_of(of = own, end = end)
+    if kept != plainly(of = &two[at..at + n], by = other, end = end, i = 0, kept = 0, both = both) { return false }
+    for i in 0..room { if one[i] != two[i] { return false } }
+  }
+  return true
+}
+
+// Behind the last element that stays each place holds what one turn after the other leaves there.
+property(n: u32 in 0..=most, at: u32 in 0..8) {
+  moves_together(n = n, at = at, end = 3u8) and moves_together(n = n, at = at, end = 3u16)
+  moves_together(n = n, at = at, end = 3u32) and moves_together(n = n, at = at, end = 3u64)
+}

@@ -852,6 +852,7 @@ positional fn walk(c: &Edited.Code, l: &Apart.Loop, b: &Block, region: u32) dept
     let step = c.step(at)
     if b.unfit { return }
     if step.op == .load { take(&c, &l, &b, at) }
+    if at == l.pack { continue }
     if step.op == .store {
       let a = access_at(&l, at) else { return }
       // The turns behind one that leaves do not store, and the lanes would.
@@ -1430,6 +1431,58 @@ positional fn settled(c: &Edited.Code, b: &Block, carry: Apart.Carry, start: u32
   return two(&c, &b, .greatest, start, turned(&c, &b, .convert, found, type))
 }
 
+// The lanes in which the count [value] is one more than the parameter [p], where it is that or the same in each.
+positional fn goes_up(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  b: &Block,
+  value: u32,
+  p: u32,
+  left: u32 in 0..=40,
+) -> u32 depth 41 bound 65536 {
+  if value == p { return in_all(&c, &b, false) }
+  if left == 0 { return refuse(&b) }
+  let at = c.maker(value)
+  let op = c.step(at).op
+  let x = c.read_at(at, 0)
+  let y = c.read_at(at, 1)
+  let same = has(&b, value, .same)
+  if same != nowhere { return goes_up(&c, &l, &b, same, p, left - 1) }
+  if op == .prove { return goes_up(&c, &l, &b, x, p, left - 1) }
+  if op == .add and (x == p or y == p) { return ones(&c, &l, &b, if x == p then y else x, 40) }
+  let sides = sides_of(&c, &l, &b, value)
+  if sides.holds == nowhere { return refuse(&b) }
+  let one = goes_up(&c, &l, &b, sides.one, p, left - 1)
+  return either(&c, &b, sides.holds, one, goes_up(&c, &l, &b, sides.other, p, left - 1))
+}
+
+// Moves the elements together that the store [Apart.Loop.pack] keeps: those of the lanes whose turn has the count [next]
+// go on behind those that are there. No other place changes, since the turns that are left may ask for what lies there.
+positional fn pack(c: &Edited.Code, l: &Apart.Loop, b: &Block, carry: &Apart.Carry, next: u32, param: u32) {
+  let taken = among(&c, &b, b.tail, goes_up(&c, &l, &b, next, param, 40))
+  let what = low(&c, &l, &b, c.read_at(l.pack, 0))
+  if b.unfit { return }
+  let word = Pir.single(kind = .u64)
+  let pointer = Pir.single(kind = .ptr)
+  let count_of = put(&c, &b, Pir.Step(op = .count_ones), [which(&c, &b, taken)], word)
+  let together = put(&c, &b, Pir.Step(op = .lanes_pack), [what, taken], b.all)
+  let few = turned(&c, &b, .wrap, count_of, Pir.single(kind = .u32))
+  let line = l.address(&c, c.read_at(l.pack, 1), true)
+  let past: i64 in -(1 << 30)..=1 << 30 = line.plus + c.step(l.pack).number else {
+    b.unfit = true
+    return
+  }
+  let row = put(&c, &b, Pir.Step(op = .index, number = b.bytes), [line.base, carry.bits], pointer)
+  let by = put(&c, &b, Pir.Step(op = .lanes_first), [few], b.all.mask_of())
+  let _ = c.append(
+    Pir.Step(op = .store_lanes, mark = c.step(l.pack).mark, number = past),
+    [together, row, by],
+    c.no_values(),
+    b.to,
+  )
+  carry.bits = two(&c, &b, .add, carry.bits, count_of)
+}
+
 // One block of turns from [index] on. What the lanes gather goes on in [Apart.Carry.lanes].
 positional fn block(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u32) {
   b.index = index
@@ -1469,7 +1522,9 @@ positional fn block(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u32) {
     let param = c.params(l.body)[k + indexed] else nowhere
     let had = carry.lanes
     let counted = carry.bits
-    if is_beside(carry.op) {
+    if l.pack != nowhere and k == l.pack_carry {
+      pack(&c, &l, &b, &carry, next, param)
+    } else if is_beside(carry.op) {
       carry.lanes = gained(&c, &l, &b, next, param, if b.masks then b.tail else nowhere, carry.lanes, &carry, 40)
     } else {
       // A lane without a turn keeps what it has.
@@ -1648,6 +1703,7 @@ export positional fn run(c: &Edited.Code, l: &Apart.Loop, params: [Pir.Param], u
     b.width = 32 / clamp(b.bytes, 1, 8)
     b.all = Pir.vector(kind = lane.kind, lanes = u8(b.width))
     b.top = Evaluator.bits(lane.kind, -1)
+    l.packs = upper
     if not l.ask(&c, at) { continue }
     b.back = all(for one in l.accesses.used() { one.near.turn < 0 })
     b.singly = false
@@ -1659,10 +1715,8 @@ export positional fn run(c: &Edited.Code, l: &Apart.Loop, params: [Pir.Param], u
       b.masks = false
       b.width = 32 / clamp(b.bytes, 1, 8)
       b.all = Pir.vector(kind = lane.kind, lanes = u8(b.width))
-      if is_done {
-        any = true
-        continue
-      }
+      if is_done { any = true }
+      if is_done or l.pack != nowhere { continue }
     }
     if turns(&c, &l, &b) {
       any = true
@@ -2374,9 +2428,11 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let at = l.at
   let step = c.step(at)
   let indexed = step.traits & .indexed == .indexed
-  let stays = any(for one in l.carries.used() { one.way == .stays }) or asks_for_last(&c, &l)
+  // Where elements move together, the last turn leaves behind them what it read, and it alone does.
+  let stays = l.pack != nowhere or any(for one in l.carries.used() { one.way == .stays }) or asks_for_last(&c, &l)
   let gathers = any(for one in l.carries.used() { one.way == .gathers })
   if not l.last.known or (l.leaves and (gathers or b.back)) { return false }
+  if l.pack != nowhere and (l.leaves or b.back) { return false }
   if not all(for k in 0..l.last.terms.count { is_index(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)
   let own: i64 = if stays then 1 else 0  // The turns that the loop keeps for itself.
