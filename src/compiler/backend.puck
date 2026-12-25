@@ -8,6 +8,7 @@ module Backend
 import Abreast
 import Apart
 import Arenas
+import Contents
 import Deposits
 import Edited
 import Emitter
@@ -166,8 +167,13 @@ positional fn pass(
   given.tables = b.tables.used()
   Values.number(&c, &given, &found, &b.loop.facts)
   Unused.remove(&c)
-  let _ = Rooms.run(&c)
   // Other threads may look at what code of a node writes, one word after the other.
+  if Contents.run(&c, body.params, is_shared) {
+    // Values that memory hid are numbers and equal ones now.
+    Values.number(&c, &given, &found, &b.loop.facts)
+    Unused.remove(&c)
+  }
+  let _ = Rooms.run(&c)
   let _ = StructCopies.run(&c, is_shared)
   Regions.group(&c)
   Packed.widen(&c)
