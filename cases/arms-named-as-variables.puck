@@ -1,0 +1,15 @@
+// The names in front of an arm are those of variants, also behind the first one, and read no variable.
+module NamedAsVariables
+enum K { a x b }
+fn f(k: K) -> u32 {
+  var x: u32
+  match k {
+    a, x { x = 1 }
+    b { x = 2 }
+  }
+  return x
+}
+example {
+  f(k = .x) == 1
+  f(k = .b) == 2
+}
