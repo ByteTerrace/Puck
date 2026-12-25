@@ -657,6 +657,23 @@ example {
   Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = end_marked) != none
 }
 
+// A bit that goes into two numbers in memory is made once, for each `or` is one instruction there: `or [rdi], rcx`,
+// `or [rdi + 8], rcx` and `ret`. With its number each would take a load, `bts` and a store.
+const marked_in_memory: [u8] = [0x48, 0x09, 0x0F, 0x48, 0x09, 0x4F, 0x08, 0xC3]
+
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @marks(%own: ptr) -> () effect sim {\n  %n = load u64, %own + 16\n  %one = const u64 1\n  %bit = shl.wrap %one, %n\n  %a = load u64, %own + 0\n  %x = or %a, %bit\n  store %x, %own + 0\n  %b = load u64, %own + 8\n  %y = or %b, %bit\n  store %y, %own + 8\n  return\n}\n"
+  prepared(&of, &m, text, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = marked_in_memory) != none
+}
+
 // A rule is found however deep its left side goes.
 example {
   let kept = stack(Arenas.Arena)
