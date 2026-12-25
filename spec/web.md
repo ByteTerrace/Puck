@@ -170,7 +170,7 @@ The page says what happened, 32 bytes for each thing, and [`Hands`](../src/page/
 8   u32 id       the finger, gamepad or button of the mouse, or the place of the key in `use_keys`, where all ones stand for every key
 12  u32 time     milliseconds
 16  i32 x, y     where a finger is or how far the mouse went in pixels, or the stick from -32767 to 32767, +y down
-24  u32 size     the shorter side of the picture in pixels
+24  u32 size     the shorter side of the picture in pixels, or the right stick, with y in the upper half
 28  u32 buttons  those of a gamepad, by bits in the order of a browser
 ```
 

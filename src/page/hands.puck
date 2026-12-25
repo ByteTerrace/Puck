@@ -30,7 +30,7 @@ export struct Heard {
   time: u32 = 0        /// Milliseconds.
   x: i32 = 0           /// A finger or the way of the mouse in pixels, or a stick from -32767 to 32767.
   y: i32 = 0
-  size: u32 = 0        /// The shorter side of the picture in pixels.
+  size: u32 = 0        /// The shorter side of the picture in pixels, or the right stick, whose y is in the upper half.
   buttons: u32 = 0     /// Those of a pad.
 }
 
@@ -106,7 +106,7 @@ const tap_time: u32 = 250
 const tap_reach: i32 = 8
 const tap_holds: u32 = 100
 
-export struct Device { is_there: bool = false x: i32 = 0 y: i32 = 0 buttons: u32 = 0 }
+export struct Device { is_there: bool = false x: i32 = 0 y: i32 = 0 right: [i32; 2] buttons: u32 = 0 }
 export struct Finger { id: u32 from_x: i32 from_y: i32 x: i32 y: i32 since: u32 }
 
 /// What is down.
@@ -262,6 +262,14 @@ positional fn hold_pad(h: &Hands, one: Heard, ring: &Devices.Ring) {
   let x = i64(one.x) + full * (i64((cross >> 3) & 1) - i64((cross >> 2) & 1))
   let y = i64(one.y) + full * (i64((cross >> 1) & 1) - i64(cross & 1))
   own.set(number, clamp(x, -full, full), clamp(y, -full, full), buttons, true, &ring, one.time)
+  for k in 0..2 {
+    let part: i16 = wrap(one.size >> (k * 16))
+    let to = max(i32(part), -full)
+    if to != own.right[k] {
+      let _ = ring.put(kind = .axis, code = 3 + u16(k), device = number, value = to, time = one.time)
+    }
+    own.right[k] = to
+  }
 }
 
 // Tells what is new of a device. One that does nothing yet is not told of, unless it [comes] by itself.
@@ -277,7 +285,10 @@ positional fn set(d: &Device, number: u32, x: i32, y: i32, buttons: u32, comes: 
     let code = first_button + u16(bit)
     let _ = ring.put(kind = .button, code = code, device = number, value = i32((buttons >> bit) & 1), time = time)
   }
-  d = Device(is_there = true, x = x, y = y, buttons = buttons)
+  d.is_there = true
+  d.x = x
+  d.y = y
+  d.buttons = buttons
 }
 
 fn number_of(name: [u8]) -> u32 { return first_position(for it in keys where it.name == name) else length(keys) }
@@ -293,10 +304,10 @@ example {
   h.hear(Heard(sort = .key, way = .begin, id = number_of(name = "Space")), &ring)
   h.hear(Heard(sort = .key, way = .begin, id = number_of(name = "F5")), &ring)
   not ring.take(&pads)
-  pads.entries[0] == Devices.Pad(x = 32767, buttons = 1, assigned = 1, device = own_device)
+  pads.entries[0] == Devices.Pad(x = 32767, buttons = 1, assigned = 1, device = own_device, pressed = 1)
   h.hear(Heard(sort = .key, way = .end, id = every_key), &ring)
   not ring.take(&pads)
-  pads.entries[0] == Devices.Pad(assigned = 1, device = own_device)
+  pads.entries[0] == Devices.Pad(assigned = 1, device = own_device, pressed = 1)      // No tick took it yet.
 }
 
 // A finger is a stick around where it went down, and a short tap the south button for a moment.
@@ -339,7 +350,7 @@ example {
   pads.hands.down[1] == 0 and pads.entries[0].assigned == 0
 }
 
-// The cross of a pad is its stick too, and one that leaves gives its place back.
+// The cross of a pad is its left stick too, the right one is told beside it, and one that leaves gives its place back.
 example {
   let h = stack(Hands)
   let ring = stack(Devices.Ring)
@@ -351,6 +362,9 @@ example {
   h.hear(Heard(sort = .pad, id = 2, buttons = (1 << cross_up) | (1 << 2)), &ring)
   not ring.take(&pads)
   pads.entries[0].y == -32767 and pads.entries[0].buttons == 1 << 3
+  h.hear(Heard(sort = .pad, id = 2, size = 0x80004000), &ring)
+  not ring.take(&pads)
+  pads.entries[0].right_x == 0x4000 and pads.entries[0].right_y == -32767 and pads.entries[0].y == 0
   h.hear(Heard(sort = .pad, way = .end, id = 2), &ring)
   not ring.take(&pads)
   pads.entries[0].assigned == 0

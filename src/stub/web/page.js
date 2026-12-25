@@ -89,8 +89,8 @@ const heard = [], heard_words = 8;
 // What the world wants of the player, as `Stages.Stage.wishes` has it.
 const wants_keys = 1, wants_mouse = 2;
 let bells = [], keys = [], wishes = 0;
-const tell = (sort, way, id = 0, x = 0, y = 0, buttons = 0) => {
-  heard.push([sort, way, id, performance.now(), x, y, Math.min(canvas.clientWidth, canvas.clientHeight), buttons]);
+const tell = (sort, way, id = 0, x = 0, y = 0, buttons = 0, size = Math.min(canvas.clientWidth, canvas.clientHeight)) => {
+  heard.push([sort, way, id, performance.now(), x, y, size, buttons]);
   for (const [program, word] of bells.splice(0)) if (!program.dead) program.ring(word);
 };
 const events = (program, to, most, bell) => {
@@ -183,10 +183,11 @@ const pads = new Map();
 const poll = () => {
   for (const pad of navigator.getGamepads?.() ?? []) {
     if (!pad?.connected) continue;
-    const [x, y] = [pad.axes[0] ?? 0, pad.axes[1] ?? 0].map(one => Math.round(one * 32767));
+    const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((pad.axes[k] ?? 0) * 32767));
     const buttons = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
-    const now = `${x} ${y} ${buttons}`;
-    if (pads.get(pad.index) !== now) tell(sorts.pad, begins, pad.index, x, y, buttons);
+    const right = (u & 0xffff) | v << 16;
+    const now = `${x} ${y} ${right} ${buttons}`;
+    if (pads.get(pad.index) !== now) tell(sorts.pad, begins, pad.index, x, y, buttons, right);
     pads.set(pad.index, now);
   }
   requestAnimationFrame(poll);
