@@ -21,8 +21,10 @@ import KeptSteps
 import Lists
 import Loops
 import Pir
+import PirText
 import Spans
 import Stores
+import Texts
 import Unused
 
 const nowhere: u32 = Pir.nowhere
@@ -499,7 +501,10 @@ positional fn put_read(c: &Edited.Code, k: &KeptSteps.Keys, m: &Pir.Module, w: &
     // On a cycle of calls it is not done yet, and nobody could say later how it was now.
     if not one.is_made { k.lose() }
     k.put(stack([bit(one.wide), bit(one.hands_on), one.size, one.params]))
-    k.put_code(&m, m.functions.get(one.row - 1) else Pir.Function())
+    let called = m.functions.get(one.row - 1) else Pir.Function()
+    // Its code does not say whom it is for, and [put] asks that of its loops.
+    k.put(stack([bit(called.effect == .node)]))
+    k.put_code(&m, called)
   }
 }
 
@@ -963,4 +968,79 @@ export positional fn put(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, at: u
   }
   c.dissolve(region, at)
   return true
+}
+
+// Two functions with the same code, which call one that is for nodes and one that is not.
+const twins: [u8] = """
+module m
+
+fn @first(%p: ptr 64, %n: u32) -> () effect node {
+  call @alone(%p, %n)
+  return
+}
+
+fn @second(%p: ptr 64, %n: u32) -> () effect node {
+  call @shared(%p, %n)
+  return
+}
+
+fn @alone(%p: ptr 64, %n: u32) -> () effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %i.3 = loop bound 8 ends carry(%i: u32 = %zero) -> (u32) {
+    %a = load u32, %p + 8
+    %b = add.wrap %a, %i
+    store %b, %p + 8
+    %i.2 = add.wrap %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  return
+}
+
+fn @shared(%p: ptr 64, %n: u32) -> () effect node {
+  %zero = const u32 0
+  %one = const u32 1
+  %i.3 = loop bound 8 ends carry(%i: u32 = %zero) -> (u32) {
+    %a = load u32, %p + 8
+    %b = add.wrap %a, %i
+    store %b, %p + 8
+    %i.2 = add.wrap %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  return
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = twins, to = &m, told = &told, from = &arena.source)
+  let store = stack(Stores.Store)
+  store.arena.over(stack([u8; 65536]))
+  store.room.open(&store.arena.source)
+  store.is_open = true
+  store.begin("x")
+  let keys = stack(KeptSteps.Keys)
+  keys.room.open(&arena.source)
+  keys.open(&m, &store)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 19]))
+  c.room.open(&c.arena.source)
+  c.rows.open(&arena.source)
+  run(&c, stack(Edited.Written), &m, stack([.kept, .kept, .none, .none]), stack(Work), &keys, &store)
+  not c.is_short()
+  // Only the loop of the first is quiet, so what is kept of that is not for the second.
+  let quiet = stack([bool; 2])
+  for k in 0..2 {
+    let f = m.functions.get(u32(k)) else Pir.Function()
+    quiet[k] = any(for s in f.steps.each(m.steps.used()) { s.op == .loop and s.traits & .quiet == .quiet })
+    any(for s in f.steps.each(m.steps.used()) { s.op == .loop })
+  }
+  quiet[0] and not quiet[1]
+  keys.wrong == 0
 }

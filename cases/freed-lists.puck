@@ -1,0 +1,31 @@
+/// A list whose memory is given back, and views that show something else.
+module FreedLists
+import Growable
+import Lists
+import Memory
+
+export struct D { row: [[u8]; 3] text: [u8] list: Lists.List(u32) }
+positional fn give(d: &D, v: &[u32], from: &Memory.Source) {
+  d.list = Lists.List(memory = v)
+  Growable.free(of = &d.list, from = &from)
+}
+export positional fn another_one(d: &D, text: [u8], v: &[u32], from: &Memory.Source) -> u32 {
+  d.row[1] = text
+  give(&d, v, &from)
+  return text[0] else 0
+}
+export positional fn what_it_held(l: &Lists.List(u32), v: &[u32], from: &Memory.Source) -> u32 {
+  let x = l.memory
+  l = Lists.List(memory = v)
+  Growable.free(of = &l, from = &from)
+  return x[0] else 0
+}
+positional fn swap_free(l: &Lists.List(u32), v: &[u32], from: &Memory.Source) {
+  l = Lists.List(memory = v)
+  Growable.free(of = &l, from = &from)
+}
+export positional fn what_it_held_before_a_call(l: &Lists.List(u32), v: &[u32], from: &Memory.Source) -> u32 {
+  let x = l.memory
+  swap_free(&l, v, &from)
+  return x[0] else 0
+}

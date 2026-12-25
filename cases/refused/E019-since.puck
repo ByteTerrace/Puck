@@ -1,0 +1,18 @@
+/// What the members of a struct say of each other comes from a function somewhere, which the message names.
+module PutElsewhere
+import Arenas
+
+struct Desk { arena: Arenas.Arena name: [u8] first: [u8] rows: [[u8]; 2] }
+positional fn fill(d: &Desk) { d.name = room([u8; 4], &d.arena.source) else { return } }
+positional fn mark(d: &Desk) { d.first = d.name }
+
+export positional fn late(d: &Desk) -> u8 {
+  d.arena.reset(0)
+  // says E019 no edit "The `name` of a `Desk` shows memory of its `arena`, since `PutElsewhere.fill`"
+  return d.name[0] else 0
+}
+export positional fn copied(d: &Desk) -> u8 {
+  d.arena.reset(0)
+  // says E019 no edit "The `first` of a `Desk` shows what lies at its `name`, since `PutElsewhere.mark`"
+  return d.first[0] else 0
+}

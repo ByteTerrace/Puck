@@ -211,7 +211,10 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
     if let whole = &c.functions.used()[at] { whole.versions = Spans.since(at = first, end = c.functions.count) }
     c.mean(name, .function, at)
   }
-  for it in face.shows { Spent.believe(&c, (types[it.type] else Checking.Known()).type, it) }
+  for shown in face.shows {
+    let it = stack(shown)
+    Spent.believe(&c, (types[it.type] else Checking.Known()).type, &it)
+  }
   for it in face.constants {
     let of = all[it.type] else { break }
     constant(&c, under(&c, home, it.name), it, types[it.type], of)

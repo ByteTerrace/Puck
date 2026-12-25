@@ -815,6 +815,8 @@ export enum Goes: u8 {
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
   /// The memory [Flow.to], which a [room] gave, is a row of structs that a view of the type [Flow.by] shows.
   typed = 34
+  /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
+  alike = 35
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -911,15 +913,21 @@ export struct Told {
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false
-  /// Whether [from] is the place as it stands then, and not as it was when the function began.
+  /// Whether [from] is the place as it stands then, and not as it was when the function began. For [Does.drops],
+  /// whether the memory that the view showed is over for whoever shows it: that is so of a struct without a source of
+  /// its own.
   anew: bool = false
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
-  /// For [Does.reads], [Does.late], [Does.lost] and [Does.drops] a bit for each view that it is so of, the first at
-  /// [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares]
-  /// the same of the places from [into] on, or 0 if it is so of whatever may lie at [from].
+  /// For [Does.reads], [Does.late], [Does.lost], [Does.ends] and [Does.drops] a bit for each view or source that it is
+  /// so of, the first at [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills], [Does.spoils]
+  /// and [Does.spares] the same of the places from [into] on, or 0 if it is so of whatever may lie at [from].
   mask: u256 = 0
+  /// The same for what was given back, so that a struct that ends as a whole is one row: for [Does.late] and
+  /// [Does.lost] a bit for each source or view from [into] on, and for [Does.spares] for each source from [from] on, or
+  /// 0 if it is that place alone. Of each view that [mask] says it is so with each of these.
+  ended: u256 = 0
 }
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
@@ -929,18 +937,24 @@ export struct Told {
 /// which are those in the first.
 export struct Fact {
   type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false rows: u32 = 0
+  by: u32 = 0  /// The function that puts it there, behind the name of its module, as a run of [Checking.types].
   /// Of a row of [Checking.laid_facts], which are in this order for each struct: [of], or the place in the first
   /// element if that is each one of a row.
   like: u32 = 0
 }
 
+/// One more than the first and the last of [Checking.facts] that are about a type, or 0.
+export struct About { first: u32 = 0 last: u32 = 0 }
+
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
 /// rows [facts] of [Checking.laid_facts].
 ///
 /// Of [splits], a part of [Checking.splits], each is a place that can have its memory from more than one other, by the
-/// first [looked] facts.
+/// first [looked] facts. [inner] are the structs that lie in it and itself, a part of [Checking.laid_types]: a fact
+/// about others says nothing of it.
 export struct Laid {
   type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
+  inner: Spans.Span = Spans.Span()
 }
 
 /// The room that `stack` gave as [value], which is a struct of [type], or a row of structs, or what `room` gave, which
@@ -956,8 +970,9 @@ export struct Signature { by: u32 = 0 with: u32 = 0 }
 export struct View { of: u32 = 0 writes: bool = false one: bool = false open: bool = false }
 /// A view that a value leads to, over how many others.
 export struct Reach { deep: u32 = 0 view: View = View() }
-/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one].
-export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false }
+/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one]. With [asks]
+/// it is whether what such a view shows can lie there, as Escapes numbers what it asks.
+export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false asks: u32 = 0 }
 
 /// Why an expression is looked at without its code ([Looks]).
 export enum How: u8 {
@@ -1194,10 +1209,15 @@ export struct Checking {
   splits: Lists.List(u32)
   laid: Lists.List(Laid)         /// What is known of the members of each struct that was asked for,
   laid_facts: Lists.List(Fact)   /// with the distances from its start.
+  laid_types: Lists.List(u32)
+  facts_of: Lists.List(About)    /// Which of [facts] are about each type,
+  facts_next: Lists.List(u32)    /// and for each fact one more than the next one about the same type, or 0.
+  facts_open: Lists.List(u32)    /// Those about a struct that leaves a type open.
   agreed: Maps.Map(Signature, Spans.Span)
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)
   holds: Maps.Map(Holding, bool)
+  takes: Lists.List(u32)         /// For each type 1 if its values hold no address, 2 if they do, and 0 if nobody asked.
   views: Lists.List(Reach)       /// The views that types lead to,
   views_of: Lists.List(Spans.Span)  /// and for each type its own there, or none where it was not asked for them.
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
