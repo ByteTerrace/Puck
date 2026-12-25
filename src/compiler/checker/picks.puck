@@ -1,0 +1,123 @@
+/// `pack(to, from, chosen)`: the elements of a block whose bits a number has go to the front of another block, in their
+/// order, and zeros behind them.
+///
+///     let kept = pack(line, block, positions(for b in block where b != ' '))
+///
+/// All of `from` is read before anything is written, so the two may lie wherever they do. A block goes in vectors of 32
+/// bytes, `lanes.squeeze`, or where it has fewer in words, `bytes.pack`. Each begins where the ones before it end:
+///
+///     %front.2 = lanes.squeeze %block.2, %chosen.2      store %front.2, %to + %count
+module Picks
+import Bounds
+import Checking
+import Kinds
+import Lists
+import Operators
+import Pir
+import Places
+
+const vector_bytes: u32 = 32
+const word_bytes: u32 = 8
+
+/// The most vectors or words that a block has: 64 numbers of eight bytes.
+export const most_parts: u32 = 16
+
+/// The kind that has a bit for each of [count] elements, or none if a block cannot have so many.
+export positional fn kind_for(count: i256) -> Kinds.Kind {
+  return if count == 8 then .u8
+      else if count == 16 then .u16
+      else if count == 32 then .u32
+      else if count == 64 then .u64
+      else .none
+}
+
+positional fn put(c: &Checking.Checking, row: Pir.Step, reads: [u32], kind: Kinds.Kind, range: Bounds.Range) -> u32 {
+  return c.draft.put(row, reads, Pir.single(kind = kind), range, c.labels.t)
+}
+
+positional fn constant(c: &Checking.Checking, kind: Kinds.Kind, number: i256) -> u32 {
+  return c.draft.constant(kind, number, c.labels.c)
+}
+
+// The [count] bits of [word] from [from] on, as a `u32`.
+positional fn some(c: &Checking.Checking, word: u32, from: u32, count: u32) -> u32 {
+  let full = Bounds.full(.u64)
+  let most = (1i256 << min(count, 32)) - 1
+  let shift = Pir.Step(op = .shift_right)
+  let down = if from == 0 then word else put(&c, shift, [word, constant(&c, .u64, from)], .u64, full)
+  let own = put(&c, Pir.Step(op = .bits_and), [down, constant(&c, .u64, most)], .u64, Bounds.between(0, most))
+  return put(&c, Pir.Step(op = .wrap), [own], .u32, Bounds.between(0, most))
+}
+
+// A bit for each byte of elements of [bytes], of which [which] has a bit for each.
+positional fn spread(c: &Checking.Checking, which: u32, bytes: u32) -> u32 {
+  if bytes == 1 { return which }
+  let all = Bounds.between(0, 255)
+  let first: u32 = if bytes == 2 then 0x55 else if bytes == 4 then 0x11 else 1
+  let set = put(&c, Pir.Step(op = .deposit), [which, constant(&c, .u32, first)], .u32, all)
+  return put(&c, Pir.Step(op = .multiply), [set, constant(&c, .u32, (1i256 << min(bytes, 8)) - 1)], .u32, all)
+}
+
+/// Puts the elements of [from] that [chosen] says to the front of [to]. Both have [count] whole numbers of [bytes]
+/// bytes, and [chosen] is a `u64`. Returns how many there are.
+export positional fn pack(
+  c: &Checking.Checking,
+  to: Checking.Found,
+  from: Checking.Found,
+  chosen: Checking.Found,
+  count: u32,
+  bytes: u32,
+) -> Checking.Found {
+  let into = Operators.held(&c, to).value
+  let source = Operators.held(&c, from).value
+  let word = Operators.held(&c, chosen).value
+  let size = count * min(bytes, 8) else 0
+  let is_whole = size >= vector_bytes
+  let each = if is_whole then vector_bytes else word_bytes
+  let lanes = each / clamp(bytes, 1, 8)
+  let lane: Kinds.Kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
+  let type = if is_whole then Pir.vector(kind = lane, lanes = u8(lanes)) else Pir.single(kind = .u64)
+  let parts = stack(Lists.List(u32))
+  for k in 0..min(size / each, most_parts) {
+    let row = Pir.Step(op = .load, number = i64(k) * each)
+    c.kept.push(&parts, c.draft.put(row, [source], type, Bounds.full(type.kind), c.labels.t))
+  }
+  let steps = Bounds.between(0, count)
+  var before = constant(&c, .u32, 0)
+  for k in 0..parts.count {
+    let which = some(&c, word, wrap(k * lanes), lanes)
+    let one = parts.get(k) else 0
+    let made = if is_whole
+        then c.draft.put(Pir.Step(op = .lanes_squeeze), [one, which], type, Bounds.full(type.kind), c.labels.t)
+        else put(&c, Pir.Step(op = .bytes_pack), [one, spread(&c, which, bytes)], .u64, Bounds.full(.u64))
+    var there = into
+    if k > 0 {
+      let far = c.draft.prove(before, Bounds.between(0, i256(k) * lanes), true, Pir.nowhere)
+      let row = Pir.Step(op = .index, number = bytes)
+      there = c.draft.put(row, [into, far], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    }
+    write(&c, made, there, 0)
+    // The first one ends where the block does, or before what is still zero there.
+    if k == 0 {
+      for more in 1..parts.count {
+        let zero = c.draft.code.result(c.draft.typed_after(c.draft.here(), type, 0, c.labels.c))
+        write(&c, zero, into, wrap(more * each))
+      }
+    }
+    let own = put(&c, Pir.Step(op = .count_ones), [which], .u32, Bounds.between(0, lanes))
+    before = if k == 0 then own else put(&c, Pir.Step(op = .add), [before, own], .u32, steps)
+  }
+  // Whatever is known of these places holds no more.
+  Places.forget(&c)
+  let made = c.value(before, c.plain(.u32), c.draft.here())
+  return made
+}
+
+positional fn write(c: &Checking.Checking, value: u32, to: u32, at: u32) {
+  let row = Pir.Step(op = .store, number = at)
+  let _ = c.draft.code.append(row, [value, to], c.draft.code.no_values(), c.draft.region)
+}
+
+example {
+  kind_for(8) == .u8 and kind_for(64) == .u64 and kind_for(24) == .none
+}

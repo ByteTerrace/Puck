@@ -132,6 +132,14 @@ export enum Vector: u8 {
   mask_or = 59
   mask_xor = 60
   mask_not = 61
+  // For 32 bytes, and [lookup] and [pairs_bytes] for 64 too.
+  marks = 62           /// The top bit of each lane.
+  lookup = 63          /// Each byte of the first operand that the byte of the second names, from 0 to 15, at its side.
+  /// The products of bytes, the second with a sign, each two neighbours added in 16 bits and held to their ends.
+  pairs_bytes = 64
+  squeeze = 65         /// Does what [pack] does, for 32 bytes.
+  /// The bytes of the word that its last operand is, put side by side as the entry of a table at the first says.
+  pack_word = 66
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.

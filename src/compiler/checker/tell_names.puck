@@ -552,6 +552,19 @@ export positional fn store_needs_writable(c: &Checking.Checking, node: u32) {
   )
 }
 
+export positional fn pack_needs_writable(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "`pack` requires a writable view\nhelp: Pass a writable view (`&[u8; 32]`) as the destination.\nplaceholder: 0",
+    "",
+    "",
+  )
+}
+
 /// Tells `N011` when taking a writable reference to a read-only view.
 export positional fn cannot_borrow_view(c: &Checking.Checking, node: u32, view_type: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
@@ -622,6 +635,9 @@ const common_builtins: [[u8]] = [
   "all",
   "first",
   "first_position",
+  "positions",
+  "look_up",
+  "pack",
   "length",
   "isqrt",
   "round",
