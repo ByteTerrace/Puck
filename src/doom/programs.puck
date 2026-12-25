@@ -46,10 +46,11 @@ export struct Wish {
   respawn: bool = false
   fight: i32 in 0..=2 = 0
   load: i32 in -1..6 = -1
-  turbo: i32 in 10..=400 = 100
+  turbo: i32 in 0..=400 = 100
 }
 
 export struct Program {
+  index: [u16; Wads.index_most]
   begun: bool = false
   works: bool = false          /// whether the data files are those of a game
   wish: Wish = Wish()
@@ -166,6 +167,7 @@ positional fn read_words(w: &Wish, words: [u8], second: bool) {
 
 positional fn begin(p: &Program, g: &Games.Game, of: &Wads.Files, words: [u8]) {
   p.begun = true
+  Wads.note_names(&p.index, &of)
   p.works = Rounds.open(&g, &of)
   Menus.begin(&p.menu)
   Scenes.size_view(&p.view, p.menu.size + 3, p.menu.low)
@@ -786,8 +788,9 @@ export positional fn draw(p: &Program, g: &Games.Game, of: &Wads.Files) {
   }
 }
 
-/// Takes what the player did, goes one tic on and draws the frame.
-export positional fn turn(p: &Program, g: &Games.Game, of: &Wads.Files, words: [u8], d: Desks.Desk) {
+/// Takes what the player did, goes one tic on and draws the frame, all from the data files [files].
+export positional fn turn(p: &Program, g: &Games.Game, files: [[u8]], words: [u8], d: Desks.Desk) {
+  let of = stack(Wads.Files(all = files, index = p.index))
   if not p.begun { begin(&p, &g, &of, words) }
   if not p.works or g.over { return }
   take_desk(&p, &g, &of, d)

@@ -6,7 +6,34 @@
 module Wads
 
 /// The files, the main one first. A place in one of them is proved nowhere, so whoever reads gets 0 from outside.
-export struct Files { all: [[u8]] }
+export struct Files {
+  all: [[u8]]
+  index: [u16] = []            /// what [note_names] made of them, so that a name is found at once, or nothing
+}
+
+/// The length of an index.
+export const index_most: u32 = 16384
+positional fn slot_of(name: u64) -> u32 in 0..index_most { return wrap(u32((name ^ (name >> 29)) * 0x9E3779B1) >> 18) }
+
+/// Makes the index of [of]: at the place that a name leads to, or behind it, the number of its last lump and one more.
+export positional fn note_names(to: &[u16; index_most], of: &Files) {
+  to = 0
+  let count = min(count(&of), index_most - 1)
+  for i in 0..count {
+    let nth = count - 1 - i
+    let name = name_of(&of, nth)
+    var at: u32 in 0..index_most = slot_of(name)
+    for turn in 0..index_most {
+      let there = to[at]
+      if there == 0 {
+        to[at] = nth + 1
+        break
+      }
+      if name_of(&of, u32(there) - 1) == name { break }
+      at = (at + 1) % index_most
+    }
+  }
+}
 
 /// No lump.
 export const none: u32 = 0xFFFFFFFF
@@ -111,6 +138,15 @@ export positional fn name_of(of: &Files, nth: u32) -> u64 {
 
 /// The number of the last lump with the name [named], or [none].
 export positional fn find(of: &Files, named: u64) -> u32 {
+  if let index = of.index[0..index_most] {
+    var at: u32 in 0..index_most = slot_of(named)
+    for turn in 0..index_most {
+      let there = index[at]
+      if there == 0 { return none }
+      if name_of(&of, u32(there) - 1) == named { return u32(there) - 1 }
+      at = (at + 1) % index_most
+    }
+  }
   var before: u32 = 0
   var found = none
   for file in of.all {
@@ -139,4 +175,8 @@ example {
   lump(&of, 1) == "c" and lump(&of, 2) == "ab" and lump(&of, 4) == ""
   name_of(&of, 3) == name("TWO")
   lump_named(&of, "two") == "c"
+  let index = stack([u16; index_most])
+  note_names(&index, &of)
+  let same = stack(Files(all = [small, small], index = index))
+  find(&same, name("one")) == 2 and find(&same, name("three")) == none and lump_named(&same, "two") == "c"
 }
