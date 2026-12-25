@@ -186,10 +186,11 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
   if n < 2 { return }
   // Much is in order already, or in the opposite one. This asks for each element at most once.
   let falls = before(a = items[1], b = items[0])
-  var done: u64 = 2
-  while done < n bound greatest(u32) {
-    if before(a = items[done], b = items[done - 1]) != falls { break }
-    done += 1
+  var done = n
+  for i in 2..n {
+    if before(a = items[i], b = items[i - 1]) == falls { continue }
+    done = i
+    break
   }
   // None that falls equals the one before it, so that no equals change places.
   if falls and done > n / 2 { turn_around(items = &items[0..done]) }
@@ -242,7 +243,7 @@ fn first_runs(
   let by = levels & (bits(u64) - 1)
   var start: u64 = 0
   var ends: u64 = 0
-  for _ in 0..u64(1) << by bound greatest(u32) {
+  for _ in 0..min(u64(1) << by, n) {
     wrap(ends += n)
     let end = ends >> by
     let own = from[start..end] else { return }
@@ -291,8 +292,8 @@ fn first_runs(
   }
 }
 
-// Two runs, and where they go together: into [low] and [high], which lie behind each other as the two do.
-struct Pair { left: [T] right: [T] low: &[T] high: &[T] } where T in any where length(low) == length(left)
+// Two runs that lie behind each other in [from], and where they go together: into [low] and [high], which lie so too.
+struct Pair { from: [T] left: [T] right: [T] low: &[T] high: &[T] } where T in any where length(low) == length(left)
     and length(high) == length(right)
 
 // Merges each two neighbours of the 1 << [levels] runs of [from] into [to]. Two pairs go at a time, each from both of its
@@ -307,7 +308,7 @@ fn merge_level(
   let by = levels & (bits(u64) - 1)
   if by == 1 {
     let half = n / 2
-    let a = Pair(left = from[0..half], right = from[half..], low = &to[0..half], high = &to[half..])
+    let a = Pair(from = from, left = from[0..half], right = from[half..], low = &to[0..half], high = &to[half..])
     if half == 0 { return }
     if goes_on(of = a, before = before) {
       Views.copy_items(to = to, from = from)
@@ -326,7 +327,7 @@ fn merge_level(
   }
   var start: u64 = 0
   var ends: u64 = 0
-  for _ in 0..(u64(1) << by) / 4 bound greatest(u32) {
+  for _ in 0..min(u64(1) << by, n) / 4 {
     let first = start
     wrap(ends += n)
     let p1 = ends >> by
@@ -336,8 +337,20 @@ fn merge_level(
     let p3 = ends >> by
     wrap(ends += n)
     start = ends >> by
-    let a = Pair(left = from[first..p1], right = from[p1..p2], low = &to[first..p1], high = &to[p1..p2]) else { return }
-    let b = Pair(left = from[p2..p3], right = from[p3..start], low = &to[p2..p3], high = &to[p3..start]) else { return }
+    let a = Pair(
+      from = from[first..p2],
+      left = from[first..p1],
+      right = from[p1..p2],
+      low = &to[first..p1],
+      high = &to[p1..p2],
+    ) else { return }
+    let b = Pair(
+      from = from[p2..start],
+      left = from[p2..p3],
+      right = from[p3..start],
+      low = &to[p2..p3],
+      high = &to[p3..start],
+    ) else { return }
     let m = min(min(length(a.left), length(a.right)), min(length(b.left), length(b.right)))
     if m == 0 { return }
     if goes_together(a = a, b = b, m = m, before = before) { continue }
@@ -391,8 +404,11 @@ fn give_low(
   taken: u64,
   before: fn(a: T, b: T) -> bool,
 ) -> bool where T in any where k < length(of.left) and k < length(of.right) and taken <= k {
-  let right = before(a = of.right[taken], b = of.left[k - taken])
-  put(to = of.low, at = k, one = of.right, i = taken, other = of.left, j = k - taken, takes = right)
+  let one = of.left[k - taken]
+  let other = of.right[taken]
+  let right = before(a = other, b = one)
+  let j = wrap(length(of.left) + taken)
+  put(to = of.low, at = k, from = of.from, one = other, i = j, other = one, j = k - taken, takes = right)
   return right
 }
 
@@ -406,22 +422,29 @@ fn give_high(
 ) -> bool where T in any where k < length(of.left) and k < length(of.right) and taken <= k {
   let at = length(of.left) - 1 - taken
   let from = length(of.right) - 1 - k
-  let left = before(a = of.right[from + taken], b = of.left[at])
-  put(to = of.high, at = from, one = of.left, i = at, other = of.right, j = from + taken, takes = left)
+  let one = of.left[at]
+  let other = of.right[from + taken]
+  let left = before(a = other, b = one)
+  let j = wrap(length(of.left) + from + taken)
+  put(to = of.high, at = from, from = of.from, one = one, i = at, other = other, j = j, takes = left)
   return left
 }
 
-// Writes one[i] or other[j] to to[at]. Numbers and small structs are loaded both ways, as the rule did that already. Of
-// larger ones the place is chosen.
-fn put(to: &[T], at: u64, one: [T], i: u64, other: [T], j: u64, takes: bool) where T in any where at < length(to)
-    and i < length(one)
-    and j < length(other) {
-  if size(one[i..i + 1]) <= most_in_registers {
-    let first = one[i]
-    let second = other[j]
-    to[at] = if takes then first else second
+// Writes one of two elements to to[at]: [one], which lies at from[i], or [other], which lies at from[j]. Numbers and
+// small structs are in registers, as the rule was asked of them. Of larger ones the place is chosen.
+fn put(
+  to: &[T],
+  at: u64,
+  from: [T],
+  one: T,
+  i: u64,
+  other: T,
+  j: u64,
+  takes: bool,
+) where T in any where at < length(to) {
+  if size(to[at..at + 1]) <= most_in_registers {
+    to[at] = if takes then one else other
   } else {
-    let from = if takes then one else other
     to[at] = from[if takes then i else j] else { return }
   }
 }
@@ -437,23 +460,29 @@ fn give_middle(
 ) where T in any where 1 <= length(of.left) and 1 <= length(of.right) {
   let n = length(of.left)
   if n == m and length(of.right) == m { return }
+  // The next of either run, of which one may have come to its end.
   let end = wrap(n - high)
-  var i = min(wrap(m - low), n - 1)
-  var j = min(low, length(of.right) - 1)
+  var next = wrap(m - low)
+  var next_right = low
   if n > m and length(of.right) > m {
-    let right = before(a = of.right[j], b = of.left[i])
-    put(to = of.low, at = m, one = of.right, i = j, other = of.left, j = i, takes = right)
-    let next = wrap(m - low + (if right then 0 else 1))
-    i = min(next, n - 1)
-    j = min(j + (if right then 1 else 0), length(of.right) - 1)
-    put(to = of.high, at = 0, one = of.left, i = i, other = of.right, j = j, takes = next < end)
-    return
+    let i = min(next, n - 1)
+    let j = min(next_right, length(of.right) - 1)
+    let one = of.left[i]
+    let other = of.right[j]
+    let right = before(a = other, b = one)
+    put(to = of.low, at = m, from = of.from, one = other, i = wrap(n + j), other = one, j = i, takes = right)
+    wrap(next += (if right then 0 else 1))
+    wrap(next_right += (if right then 1 else 0))
   }
-  let left = wrap(m - low) < end
-  if n > m {
-    put(to = of.low, at = m, one = of.left, i = i, other = of.right, j = j, takes = left)
+  let i = min(next, n - 1)
+  let j = min(next_right, length(of.right) - 1)
+  let one = of.left[i]
+  let other = of.right[j]
+  let left = next < end
+  if n > m and length(of.right) == m {
+    put(to = of.low, at = m, from = of.from, one = one, i = i, other = other, j = wrap(n + j), takes = left)
   } else {
-    put(to = of.high, at = 0, one = of.left, i = i, other = of.right, j = j, takes = left)
+    put(to = of.high, at = 0, from = of.from, one = one, i = i, other = other, j = wrap(n + j), takes = left)
   }
 }
 
@@ -699,27 +728,36 @@ identity(keys: [u64]) {
 // that a call stays linear. Equal keys never pass one another, so whatever goes on from there keeps them in order too.
 fn insert(all: Pairs) -> bool {
   let keys = all.keys
-  let ids = all.ids
   let n = length(keys)
   var gone: u64 = 0
+  var greatest = keys[0] else { return true }
   for i in 1..n {
-    let key = keys[i]
-    if keys[i - 1] <= key { continue }
-    let id = ids[i]
-    var free: u64 = i  // the free slot, where it goes unless the key to its left is greater
-    while free > 0 bound greatest(u32) {
-      let left = keys[free - 1] else { break }
-      if left <= key { break }
-      keys[free] = left else { break }
-      ids[free] = ids[free - 1]
-      free -= 1
-    }
-    keys[free] = key else { return false }
-    ids[free] = id
-    wrap(gone += i - free)
+    let falls = keys[i] < greatest
+    greatest = max(greatest, keys[i])
+    if not falls { continue }
+    wrap(gone += all.sink(i))
     if gone > n * places_each { return false }
   }
   return true
+}
+
+// Moves the key [i] down behind the last one before it that is not greater, and returns how many places that are.
+fn sink(all: Pairs, i: u64) -> u64 where i < length(all.keys) {
+  let keys = all.keys
+  let ids = all.ids
+  let key = keys[i]
+  let id = ids[i]
+  var free: u64 = i  // the free slot, where it goes unless the key to its left is greater
+  for _ in 0..i {
+    let left = keys[free - 1] else { break }
+    if left <= key { break }
+    keys[free] = left else { break }
+    ids[free] = ids[free - 1]
+    free -= 1
+  }
+  keys[free] = key else { return 0 }
+  ids[free] = id
+  return wrap(i - free)
 }
 
 struct Keyed { key: u64 id: u32 }
