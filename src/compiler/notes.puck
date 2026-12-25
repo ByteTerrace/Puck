@@ -200,7 +200,7 @@ export positional fn call_register(w: &Notes, r: u8) { w.put(call_near, 8, 1, r,
 /// Where a value is or goes: in a register, or in memory at an offset from rbp or rsp.
 export enum At: u8 {
   register = 0
-  word = 1             /// The 8 bytes there, of which a vector register takes 4.
+  word = 1             /// The 8 bytes there, of which a vector register reads and writes 4.
   pair = 2             /// The 16 bytes there.
   whole = 3            /// The 32 bytes there.
   number = 4           /// It is [Spot.number].
@@ -316,7 +316,7 @@ positional fn direct(w: &Notes, to: Spot, from: Spot, dead: bool) {
     } else if from.at == .register and from.register >= 16 {
       w.between(movd, 4, to, from)
     } else {
-      w.between(mov, if from.at == .pair or from.at == .whole then 4 else 8, to, from)
+      w.between(mov, 8, to, from)
     }
     return
   }

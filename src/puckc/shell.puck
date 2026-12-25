@@ -31,7 +31,7 @@ export struct Shell {
   arena: Arenas.Arena
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
-  tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
+  tells_memory: bool  /// Whether to say after each phase what memory holds.
   tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]).
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
@@ -229,24 +229,30 @@ export positional fn make_lasting_folders(path: [u8]) {
 }
 
 /// Whether the command got no memory for something. Then what it makes can lack a part, so it writes no more files, and
-/// ends with that ([MemoryMap.say_full]).
+/// ends with that.
 export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
 
+// For how long (ns) a file waits for its place while another program has the one there open. Windows lets nobody take the
+// place of a file until then, and the node opens the file `edit` of a run every 5 ms. The store waits as long
+// (`spec/release.md` §4).
+const patience: u64 = 500000000
+
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
+/// It waits a moment for who reads what is there.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
-  return m.placed(path, bytes, runs, true)
+  return m.placed(path, bytes, runs, true, patience)
 }
 
 /// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
-/// until it lies on the disk. If it cannot be written, it is made again another time.
-export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.replace(path, bytes) }
+/// until it lies on the disk, or for who reads what is there. If it cannot be written, it is made again another time.
+export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false, 0) }
 
-/// The same, and returns whether it is written.
+/// The same for a file that has to be there: it waits for who reads the one before, and returns whether it is written.
 export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
-  return m.placed(path, bytes, false, false)
+  return m.placed(path, bytes, false, false, patience)
 }
 
-positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool) -> bool {
+positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64) -> bool {
   if m.lacks() { return false }
   make_folders(path)
   let name = stack([u8; 32])
@@ -258,7 +264,13 @@ positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool
   Os.close(file = file)
   if runs { let _ = Os.make_executable(path = at) }
   let to = ended(path, stack([u8; 1024]))
-  if whole and (if lasts then Os.rename(from = at, to = to) else Os.replace(from = at, to = to)) { return true }
+  let until = sat(Os.now_ns() + waits)
+  while whole unbounded {
+    let is_there = if lasts then Os.rename(from = at, to = to) else Os.replace(from = at, to = to)
+    if is_there { return true }
+    if not Os.in_use() or Os.now_ns() >= until { break }
+    Os.sleep_ms(milliseconds = 1)
+  }
   let _ = Os.remove(path = at)
   return false
 }

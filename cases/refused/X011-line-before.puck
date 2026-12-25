@@ -1,0 +1,21 @@
+// Whether a line holds does not hang on the line before it. A call of the first one takes more steps than a call may.
+// Every input of the second one is tried, and the facts rule out what would be the first of them.
+module LineBefore
+fn slowly(x: u32) -> u32 {
+  var made = x
+  for _ in 0..1 << 24 { made = made ^ 1 }
+  return made
+}
+identity(x: u32 in 0..1) {
+  // says X011 "the code runs through more steps than it takes", "To try every input takes too many steps"
+  slowly(x = x) => x
+}
+
+struct Two { a: u8 in 0..=3 b: u8 in 0..=3 = 3 } where a + b == 3
+enum Way { down(Two) up }
+fn turned(w: Way) -> u32 {
+  var made: u32 = match w { down(t) { u32(t.a) + u32(t.b) } up { 3 } }
+  for _ in 0..300000 { made = made ^ 1 }
+  return made
+}
+identity(w: Way) { turned(w = w) => 3 }

@@ -14,10 +14,7 @@ export enum Reason: u16 {
   as_many_elements_as_the_table_has = 8
   at_most_254_waits = 324
   behaviours = 11
-  bit_counts_of_other_types = 12
-  bits_of_numbers_of_another_type = 14
   block_of_one_value = 15
-  bswap_of_other_values = 17
   built_ins = 18
   call_where_several_things_can_fail = 254
   calls_of_a_function_that_nothing_says = 265
@@ -81,7 +78,6 @@ export enum Reason: u16 {
   more_than_256_bits = 102
   more_than_64_buffers_in_one_function = 266
   more_than_64_open_types = 103
-  mul_wide_of_other_values = 104
   name_before_its_value = 106
   no_room = 115
   nothing_known = 116
@@ -157,10 +153,7 @@ const rows: [Row] = [
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.at_most_254_waits, "not proved: at most 254 `wait`s in a script", true),
   (.behaviours, "behaviours", false),
-  (.bit_counts_of_other_types, "bit counts of other types", false),
-  (.bits_of_numbers_of_another_type, "bits of numbers of another type", false),
   (.block_of_one_value, "not proved: a block of one value", true),
-  (.bswap_of_other_values, "`bswap` of other values", false),
   (.built_ins, "what the language has by other names", false),
   (.call_where_several_things_can_fail, "a call of which several things can fail", false),
   (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
@@ -228,7 +221,6 @@ const rows: [Row] = [
   (.more_than_256_bits, "numbers of more than 256 bits", false),
   (.more_than_64_buffers_in_one_function, "more than 64 buffers in one function", false),
   (.more_than_64_open_types, "more than 64 open types", false),
-  (.mul_wide_of_other_values, "`mul_wide` of other values", false),
   (.name_before_its_value, "a name before its value", false),
   (.no_room, "no room", false),
   (.nothing_known, "what no part of the checker knows yet", false),

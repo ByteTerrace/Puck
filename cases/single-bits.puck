@@ -114,6 +114,21 @@ export fn worked_out_late(x: u64, y: u64, n: u32 in 0..word) -> u64 {
   return (wrap(x * y) | bit) ^ (y & ~bit)
 }
 
+/// Two bytes in memory and the number of a bit. One gets the bit, and a mask below it goes into two numbers.
+export struct Marks { a: u8 b: u8 n: u32 }
+
+export fn marked_below(own: &Marks, y: u8) -> u8 {
+  let bit = u8(1) << u8(own.n & 7)
+  own.a = own.a | bit
+  return (own.b & (bit - 1)) ^ (y & (bit - 1))
+}
+
+property(a: u8, b: u8, n: u32, y: u8) {
+  let own = stack(Marks(a = a, b = b, n = n))
+  marked_below(own = &own, y = y) == made_of((i) { i < n % 8 and has(b, i) != has(y, i) })
+  own.a == made_of((i) { has(a, i) or i == n % 8 })
+}
+
 property(x: u64, y: u64, z: u32, k: u32) {
   let n = k % word
   end_marked(x = x, n = n) == made_of((i) { (has(x, i) and i < n) or i == n })

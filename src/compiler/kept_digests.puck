@@ -3,8 +3,10 @@
 ///
 /// Whoever could change these files could change the compiler as well, so nobody gains by a collision. They are of
 /// hundreds of megabytes, and SHA-256 takes seconds for these where the processor has no steps for it. So this is
-/// XXH128 in as many bytes. What others know something by, such as an object or an interface, is named by its SHA-256
-/// ([Images.digest]).
+/// XXH128 in as many bytes. What others know something by, such as an object or an interface, is named by its SHA-256.
+///
+/// Each file that only the same compiler can read, whatever is in it, begins with the same [front_bytes]. So any
+/// compiler can say of it whose it is and whether it is whole.
 module KeptDigests
 import Arenas
 import Pens
@@ -23,6 +25,39 @@ export positional fn digest(room: &Supplies.Supply, data: [u8]) -> [u8] {
   let out = &made[0..Pens.digest_bytes] else { return "" }
   hash(data, out)
   return made
+}
+
+/// How many bytes such a file has in front: the digest of all that is behind them, and the compiler that wrote it.
+export const front_bytes: u64 = 2 * Pens.digest_bytes
+
+/// Writes to [front] what stands before [bytes] in the file of the compiler with the digest [by]. One without a digest
+/// gets zeros.
+export positional fn put_front(front: &[u8; front_bytes], bytes: [u8], by: [u8]) {
+  hash(bytes, &front[0..Pens.digest_bytes])
+  for k in 0..Pens.digest_bytes { front[Pens.digest_bytes + k] = by[k] else 0 }
+}
+
+/// The digest of the compiler that wrote the file with this [front], or nothing if that is too short.
+export positional fn compiler_of(front: [u8]) -> [u8] { return front[Pens.digest_bytes..front_bytes] else "" }
+
+/// Whether the file [all] has the front that [put_front] gives it.
+export positional fn is_whole(all: [u8]) -> bool {
+  let bytes = all[front_bytes..] else { return false }
+  let digest = stack([u8; Pens.digest_bytes])
+  hash(bytes, digest)
+  return all[0..Pens.digest_bytes] == digest
+}
+
+example {
+  let compiler: [u8] = "one digest of thirty-two bytes, "
+  let all = stack([u8; front_bytes + 8])
+  for k in front_bytes..length(all) { all[k] = 7 }
+  put_front(&all[0..front_bytes], all[front_bytes..], compiler)
+  is_whole(all) and compiler_of(all) == compiler and compiler_of(all[0..front_bytes]) == compiler
+  not is_whole(all[0..length(all) - 1]) and not is_whole(all[0..front_bytes]) and not is_whole("")
+  compiler_of("") == ""
+  all[front_bytes] = 8
+  not is_whole(all)
 }
 
 example {

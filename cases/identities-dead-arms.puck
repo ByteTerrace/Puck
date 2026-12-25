@@ -1,0 +1,70 @@
+// The right side of `=>` can have an arm that is dead where a call becomes it. What was proved in that arm is wrong for the
+// numbers of the call, and nothing may trust it any more. Here a constant says that `y` is not what the division needs.
+module Cheap
+fn part(x: u8, y: u8, u: u8, v: u8, w: u8) -> u8 {
+  if y == 0 or w == 0 { return wrap((x ^ 5) + 2 * (u & 5) - 5) }
+  return v / y
+}
+identity(x: u8, y: u8) { part(x = x, y = y, u = x, v = x, w = y) => if y != 0 then x / y else x }
+fn use(x: u8) -> u8 { return part(x = x, y = 0, u = x, v = x, w = 0) }
+property(x: u8) { use(x = x) == x }
+
+// There the right side can cost more, and the call stays: the left side is `x` for this `y`.
+module Dear
+fn part(x: u8, y: u8, u: u8, v: u8, w: u8) -> u8 {
+  if y == 0 or w == 0 { return x & u & v }
+  let q = x / y
+  return wrap((q ^ 9) + 2 * (q & 9) - 9)
+}
+identity(x: u8, y: u8) {
+  part(x = x, y = y, u = x, v = x, w = y) => if y != 0 then x / y else wrap((x ^ 5) + 2 * (x & 5) - 5)
+}
+fn use(x: u8) -> u8 { return part(x = x, y = 0, u = x, v = x, w = 0) }
+property(x: u8) { use(x = x) == x }
+
+// A range says it as well,
+module Low
+fn part(x: u8, y: u8, u: u8, v: u8, w: u8) -> u8 {
+  if y <= 10 or w <= 10 { return wrap((x ^ 5) + 2 * (u & 5) - 5) }
+  return v / y
+}
+identity(x: u8, y: u8) { part(x = x, y = y, u = x, v = x, w = y) => if y > 10 then x / y else x }
+fn use(x: u8, y: u8 in 0..=3) -> u8 { return part(x = x, y = y, u = x, v = x, w = y) }
+property(x: u8, y: u8 in 0..=3) { use(x = x, y = y) == x }
+
+// and one with zero alone, where the arm only asks for another number than that.
+module Zero
+fn part(x: i32 in 0.., y: i32, u: i32 in 0.., v: i32 in 0.., w: i32) -> i32 {
+  if y == 0 or w == 0 { return wrap((x ^ 5) + 2 * (u & 5) - 5) }
+  return v % y
+}
+identity(x: i32 in 0.., y: i32) { part(x = x, y = y, u = x, v = x, w = y) => if y != 0 then x % y else x }
+fn use(x: i32 in 0.., y: i32) -> i32 {
+  if y < 0 or y > 0 { return 1 }
+  return part(x = x, y = y, u = x, v = x, w = y)
+}
+property(x: i32 in 0.., y: i32) { use(x = x, y = y) == (if y == 0 then x else 1) }
+
+// The dead arm can be in the caller: it asks about a result that is a constant now,
+module After
+fn part(x: u8, y: u8) -> u8 { return if y == 0 then 0 else x / y }
+identity(x: u8) { part(x = x, y = 0) => 0 }
+fn use(x: u8) -> u8 {
+  let q = part(x = x, y = 0)
+  return if q != 0 then x / q else 7
+}
+property(x: u8) { use(x = x) == 7 }
+
+// or the call itself stands in it, where the condition of the line holds since the code asked it.
+module Around
+fn part(x: u8, y: u8, u: u8) -> u8 {
+  if y == 0 { return 0 }
+  return wrap((x ^ 5) + 2 * (u & 5) - 5) / y
+}
+identity(x: u8, y: u8) { part(x = x, y = y, u = x) => x / y when y != 0 }
+fn use(x: u8) -> u8 {
+  let y: u8 = 0
+  if y != 0 { return part(x = x, y = y, u = x) }
+  return 1
+}
+property(x: u8) { use(x = x) == 1 }
