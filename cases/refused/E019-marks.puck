@@ -1,0 +1,104 @@
+// Memory that a function which is called took lies behind a mark that was made before the call, and ends with a reset to
+// that.
+module Marks
+import Arenas
+import Lists
+import Supplies
+
+struct Item { text: [u8] }
+struct Desk {
+  a: Arenas.Arena
+  work: Supplies.Supply
+  text: [u8]
+  other: [u8]
+  row: [[u8]; 3]
+  names: Lists.List([u8])
+  items: &[Item]
+}
+
+positional fn fill(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
+positional fn fill_other(d: &Desk) { d.other = room([u8; 4], &d.a.source) else { return } }
+positional fn fill_all(d: &Desk) {
+  fill(&d)
+  d.row[1] = room([u8; 4], &d.a.source) else { return }
+  if length(d.items) != 0 { d.items[0].text = room([u8; 4], &d.a.source) else { return } }
+  let new = room([u8; 4], &d.a.source) else { return }
+  let _ = d.names.push(new)
+}
+positional fn open(d: &Desk) { d.work.open(&d.a.source) }
+positional fn copy(d: &Desk, text: [u8]) { d.text = d.work.copy(text) }
+
+export positional fn at_once(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  fill(&d)
+  d.a.reset(mark)
+  return d.text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+}
+
+// The function takes the memory in one that it calls, and puts it into a row, a list and what a view shows.
+export positional fn in_a_row(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  fill_all(&d)
+  d.a.reset(mark)
+  return max(d.text[0] else 0, d.row[1][0] else 0)  // says E019 "A view is used here after `d.a.reset(mark)`"
+}
+export positional fn in_a_list(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  fill_all(&d)
+  d.a.reset(mark)
+  let one = d.names.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after `d.a.reset(mark)`"
+}
+export positional fn behind_a_view(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  fill_all(&d)
+  d.a.reset(mark)
+  if length(d.items) == 0 { return 0 }
+  return d.items[0].text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+}
+
+// What a supply on the arena gives ends too.
+export positional fn by_a_supply(d: &Desk, text: [u8]) -> u8 {
+  let mark = d.a.mark()
+  copy(&d, text)
+  d.a.reset(mark)
+  return d.text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+}
+
+// Another function is handed the mark, resets to it and reads.
+positional fn read_after(d: &Desk, mark: u64) -> u8 {
+  d.a.reset(mark)
+  return d.text[0] else 0
+}
+positional fn on_the_way(d: &Desk, mark: u64) -> u8 { return read_after(&d, mark) }
+export positional fn handed(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  fill(&d)
+  return on_the_way(&d, mark)  // says E019 "`on_the_way` reads what `d.text` shows"
+}
+
+// The inner of two marks.
+export positional fn inner(d: &Desk) -> u8 {
+  let first = d.a.mark()
+  fill(&d)
+  let second = d.a.mark()
+  fill_other(&d)
+  d.a.reset(second)
+  let one = d.other[0] else 0  // says E019 "A view is used here after `d.a.reset(second)`"
+  d.a.reset(first)
+  return one
+}
+
+// A mark from before the loop, and the read in the next turn.
+export positional fn in_turns(d: &Desk, n: u32) -> u32 {
+  let mark = d.a.mark()
+  var all: u32 = 0
+  d.text = ""
+  for _ in 0..n {
+    let one = d.text[0] else 0  // says E019 "A view is used here after `d.a.reset(mark)`"
+    all = wrap(all + one)
+    fill(&d)
+    d.a.reset(mark)
+  }
+  return all
+}

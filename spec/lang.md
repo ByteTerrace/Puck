@@ -1091,10 +1091,13 @@ export's [interface](plan.md#1-products-and-their-keys) invalidates callers.
 A view cannot be read, written or handed on after its memory was given back
 (`E019`). The checker follows views in structs, lists, optionals and blocks,
 through loops, single arms and calls: a call also fails if its function reads
-what it was handed after it gave that back. What a function puts into a struct
-and gives back before it returns is over for its caller, and so is a view that
-it copies there from a place of the struct whose memory had ended. In a loop a
-`stack` buffer ends when a later turn makes it again. A struct that the
+what it was handed after it gave that back. That is judged by what lay there at
+the call, whatever the caller puts there behind it. What a function puts into a
+struct and gives back before it returns is over for its caller, and so is a
+view that it copies there from a place of the struct whose memory had ended.
+Memory that a function took counts from the call on: it ends with a reset to a
+mark from before the call, and not with one to a mark from behind it. In a loop
+a `stack` buffer ends when a later turn makes it again. A struct that the
 function makes shows nothing until something is put there. What a function
 finds in a struct counts as what the other functions of the module put there,
 in each struct of a row as in one alone. What may be one of several places, as
@@ -1117,6 +1120,8 @@ return kept        // `first[0]` here is E019
 
 It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
+Where a call is handed `all[k]` by a number that is not known, a reset to a
+mark from before it ends nothing of what the call puts there.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than two views deep in what a function is
 handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave
