@@ -23,15 +23,21 @@
   .only aside, .only footer:not(:has(.wrong)) { display: none; }
   .only footer { position: fixed; inset: auto 0 0; max-height: 40%; background: #101014; }
   .only input { display: none; }
+  #panel { position: fixed; inset: 0; display: grid; place-content: center; background: #101014d0; }
+  #panel[hidden] { display: none; }
+  #panel form { display: grid; gap: .75rem; padding: 1.5rem; max-width: 34rem; background: #16161c; border: 1px solid #34343f; border-radius: 4px; }
+  #panel label { display: grid; grid-template-columns: 5rem 1fr 1fr; gap: .5rem; align-items: center; }
+  .only #panel input { display: block; }
 </style>
 <canvas id="canvas" tabindex="0" aria-label="The world. The arrows or WASD move, the space bar, Enter, E, Q and Shift are buttons."></canvas>
 <aside>
-  <nav><select id="world" aria-label="World"></select><select id="file" aria-label="File"></select><button id="fix" title="Takes the edits that the messages suggest">Fix</button><button id="fresh" title="Begins the world again, without its save">Begin again</button><span id="frames"></span></nav>
+  <nav><select id="world" aria-label="World"></select><select id="file" aria-label="File"></select><button id="fix" title="Takes the edits that the messages suggest">Fix</button><button id="data" title="Gives the world a file or words, and begins it again" hidden>Data</button><button id="fresh" title="Begins the world again, without its save">Begin again</button><span id="frames"></span></nav>
   <textarea id="text" spellcheck="false" aria-label="Source"></textarea>
 </aside>
 <footer>
   <pre id="log" role="log"></pre>
   <input id="command" spellcheck="false" autocomplete="off" aria-label="A command of puckc" placeholder="puckc: check worlds/pinball, ask Lists, explain T011, format worlds, run worlds/slice --ticks 600">
 </footer>
+<div id="panel" hidden></div>
 <script type="module" src="page.js"></script>
 </html>

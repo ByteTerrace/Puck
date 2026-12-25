@@ -270,7 +270,9 @@ export class Program {
         if (started) this.words(started, 1)[0] = 1;
         return BigInt(await code);
       }),
-      take_events: (to, most, bell) => this.more.events?.(this, to, most, bell) ?? 0,
+      take_events: (to, most, bell, wishes) => this.more.events?.(this, to, most, bell, wishes) ?? 0,
+      sound_room: rate => this.more.sound?.room(rate) ?? 0,
+      sound: (from, count, rate) => this.more.sound?.play(new Int16Array(this.view(from, 4 * count).slice().buffer), rate),
 
       folder_make: path => { const own = f.whole(this.string(path)); if (f.folders.has(own)) return 0; f.folders_to(own); f.folders.add(own); return 1; },
       folder_is: path => f.folders.has(f.whole(this.string(path))) ? 1 : 0,
