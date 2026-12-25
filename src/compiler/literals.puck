@@ -2,134 +2,15 @@
 /// reads back as the same bits (`spec/pir.md` §3). Both work with whole numbers alone, also for floating-point kinds,
 /// so that every machine reads and writes the same.
 module Literals
-import BigIntegers
 import Bits
+import Decimals
 import Integers
 import Kinds
 import Texts
+import Views
 
-/// The most bytes of a literal.
-export const longest: u32 = 64
-
-// The words of the numbers that the exact quotients here are made of. The largest is 10^124 with 25 bits more.
-const words: u64 = 10
-const tens: [u64; 20] = [for k in 0..20 {
-    var power: u64 = 1
-    for _ in 0..k { wrap(power *= 10) }
-    power
-  }]
 const infinity: u32 = 0x7F800000
 const minus: u32 = 0x80000000
-
-// A number as the quotient of two whole ones.
-struct Ratio { n: [u64; words] d: [u64; words] }
-
-// Multiplies [r] by 10^[power].
-positional fn scale(r: &Ratio, power: i32 in -160..=160) -> bool {
-  let a = if power >= 0 then &r.n else &r.d
-  let by = abs(power)
-  var fits = true
-  for _ in 0..by / 19 { fits = BigIntegers.multiply_add(a = a, by = tens[19], plus = 0, out = &a) and fits }
-  return BigIntegers.multiply_add(a = a, by = tens[by % 19], plus = 0, out = &a) and fits
-}
-
-// Multiplies [r] by 2^[power].
-positional fn shift(r: &Ratio, power: i64 in -65536..=65536) -> bool {
-  let a = if power >= 0 then &r.n else &r.d
-  let was = stack([u64; words])
-  for i in 0..words { was[i] = a[i] }
-  return BigIntegers.shift_left(a = was, by = abs(power), out = &a)
-}
-
-// Makes [r], which is all zeros, [n] × 2^[twos] × 10^[power].
-positional fn begin(r: &Ratio, n: u64, twos: i64 in -65536..=65536, power: i32 in -160..=160) -> bool {
-  r.n[0] = n
-  r.d[0] = 1
-  return r.shift(twos) and r.scale(power)
-}
-
-// The whole number nearest to [r], the even one of two, or `none` if 128 bits do not hold it.
-positional fn nearest(r: &Ratio) -> u128? {
-  let quotient = stack([u64; words])
-  let rest = stack([u64; words])
-  let twice = stack([u64; words])
-  if not BigIntegers.divide(n = r.n[..], d = r.d[..], quotient = quotient, remainder = rest) { return none }
-  if not BigIntegers.shift_left(a = rest, by = 1, out = twice) { return none }
-  let used = BigIntegers.significant(a = quotient) else { return none }
-  if used > 2 { return none }
-  let whole = (u128(quotient[1]) << 64) | u128(quotient[0])
-  let side = BigIntegers.compare(a = twice, b = r.d[..]) else { return none }
-  if side < 0 or (side == 0 and whole % 2 == 0) { return whole }
-  let up: u128 = whole + 1 else { return none }
-  return up
-}
-
-// A literal taken apart: [digits] × 10^[power].
-struct Decimal {
-  digits: Ratio                    // its digits as one number, over 1
-  count: u32 in 0..=longest = 0    // how many there are from the first that is not 0
-  power: i32 in -10100..=10000 = 0
-  negative: bool = false
-  pointed: bool = false
-  raised: bool = false             // whether an exponent stands behind it
-}
-
-// Takes [text] apart, or returns `false` if it is no number.
-positional fn take_apart(text: [u8], to: &Decimal) -> bool {
-  let n = length(text)
-  if n > longest { return false }
-  let digits = &to.digits.n
-  to.digits.d[0] = 1
-  to.negative = n > 0 and text[0] == '-'
-  var at: u32 in 0..=66 = if to.negative then 1 else 0
-  var ends_well = false            // whether a digit stands before `at`
-  while at < n bound 64 {
-    let c = text[at]
-    if Texts.is_digit(c = c) {
-      if not BigIntegers.multiply_add(a = digits, by = 10, plus = sat(c - '0'), out = &digits) { return false }
-      if to.count > 0 or c != '0' { to.count = min(to.count + 1, longest) }
-      if to.pointed { to.power = max(to.power - 1, -64) }
-    } else if c == '.' and ends_well and not to.pointed {
-      to.pointed = true
-    } else {
-      break
-    }
-    ends_well = c != '.'
-    at += 1
-  }
-  if not ends_well { return false }
-  let e = text[at] else { return true }
-  if e != 'e' and e != 'E' { return false }
-  to.raised = true
-  let sign = text[at + 1] else { return false }
-  at += if sign == '-' or sign == '+' then 2 else 1
-  let size = Texts.parse_digits(text = text[at..]) else { return false }
-  let power: i32 in 0..=9999 = size else { return false }
-  to.power = clamp(to.power + (if sign == '-' then -power else power))
-  return true
-}
-
-// The bits of the `float32` nearest to [r] × 10^[power], to the even one of two, without its sign. [r] is a whole
-// number of [count] digits.
-positional fn float_of(r: &Ratio, count: u32 in 0..=longest, power: i32) -> u32? {
-  if count == 0 or i64(power) + count < -60 { return 0 }
-  if i64(power) + count > 45 { return infinity }
-  if not r.scale(clamp(power, -124, 45)) { return none }
-  // Between 1/2 and 2 first, to see its leading bit, which stands for 2^`top`. Then with 24 bits before the point, or
-  // as many as the smallest numbers have.
-  let n_bits = BigIntegers.bits(a = r.n[..]) else { return none }
-  let d_bits = BigIntegers.bits(a = r.d[..]) else { return none }
-  let near = i64(n_bits) - i64(d_bits)
-  if not r.shift(clamp(-near)) { return none }
-  let side = BigIntegers.compare(a = r.n[..], b = r.d[..]) else { return none }
-  let top = if side < 0 then near - 1 else near
-  let up = min(23 - top, 149)
-  if not r.shift(clamp(near + up)) { return none }
-  let whole = r.nearest() else { return none }
-  // The leading bit adds one to the exponent, also where rounding has just made one.
-  let field = 149 - up
-  return if field > 254 then infinity else u32(min((u64(field) << 23) + min(whole, 1 << 24), infinity))
-}
 
 // The bits of the `float16` nearest to the `float32` with the bits [of].
 positional fn half_of(of: u32) -> u16 {
@@ -162,30 +43,48 @@ positional fn whole_of(of: u16) -> u32 {
 
 property(bits: u16) { bits & 0x7C00 == 0x7C00 or half_of(whole_of(bits)) == bits }
 
+positional fn is_below_zero(text: [u8]) -> bool { return (text[0] else 0) == '-' }
+
+// What stands in [text] behind its sign and any zeros in front, which a source can have and [Decimals] refuses.
+positional fn digits_of(text: [u8]) -> [u8] {
+  var from: u64 = if is_below_zero(text) then 1 else 0
+  while (text[from] else 0) == '0' and Texts.is_digit(c = text[from + 1] else 0) bound Views.most { from += 1 }
+  return text[from..] else ""
+}
+
+// The number that all of [digits] is, which is below zero if it [is_negative], or one that ends at 0.
+positional fn whole_text(digits: [u8], is_negative: bool) -> Decimals.Decimal {
+  var of = Decimals.read(digits, 0)
+  if of.end != length(digits) or of.is_negative { return Decimals.Decimal() }
+  of.is_negative = is_negative
+  return of
+}
+
 positional fn read_float(text: [u8], half: bool) -> u128? {
-  let number = stack(Decimal)
   var bits: u32 = infinity
-  if text == "-inf" {
-    number.negative = true
-  } else if text != "inf" {
-    if not take_apart(text, &number) { return none }
-    bits = number.digits.float_of(number.count, number.power) else { return none }
+  let digits = digits_of(text)
+  if digits != "inf" {
+    let of = whole_text(digits, is_below_zero(text))
+    if of.end == 0 { return none }
+    if let near = Decimals.bits_of(digits, of, Decimals.single) { bits = wrap(u32(near)) }
   }
-  if number.negative { bits = bits | minus }
+  if is_below_zero(text) { bits = bits | minus }
   return if half then u128(half_of(bits)) else u128(bits)
 }
 
 positional fn read_fixed(text: [u8], kind: Kinds.Kind) -> u128? {
-  let number = stack(Decimal)
-  if not take_apart(text, &number) or number.raised { return none }
-  if not number.digits.scale(clamp(number.power, -64, 0)) { return none }
-  if not number.digits.shift(kind.fraction()) { return none }
-  let size = number.digits.nearest() else { return none }
-  return signed(size, number.negative, kind)
+  let digits = digits_of(text)
+  if any(for c in digits { c | 0x20 == 'e' }) { return none }
+  let of = whole_text(digits, is_below_zero(text))
+  if kind == .unit64 {
+    let near = Decimals.unit64_of(digits, of) else { return none }
+    return signed(abs(raw(near)), of.is_negative, kind)
+  }
+  let near = Decimals.fixed64_of(digits, of) else { return none }
+  return signed(abs(raw(near)), of.is_negative, kind)
 }
 
 positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
-  if length(text) > longest { return none }
   let negative = length(text) > 0 and text[0] == '-'
   let size = Texts.parse_digits(text = text[u64(if negative then 1 else 0)..] else "") else { return none }
   return signed(size, negative, kind)
@@ -231,30 +130,6 @@ export fn read(text: [u8], kind: Kinds.Kind) -> u128? {
   }
 }
 
-/// The bits of the `float32` that is nearest to [over] / [under], the even one of two.
-export positional fn quotient(over: u128, under: u128 in 1..) -> u32? {
-  if over == 0 { return 0 }
-  let r = stack(Ratio)
-  r.n[0] = wrap(u64(over))
-  r.n[1] = u64(over >> 64)
-  r.d[0] = wrap(u64(under))
-  r.d[1] = u64(under >> 64)
-  return r.float_of(1, 0)
-}
-
-example {
-  quotient(21, 10) == 0x40066666 and quotient(1, 3) == 0x3EAAAAAB and quotient(0, 7) == 0
-  quotient(1 << 100, 1) == 0x71800000 and quotient(1, greatest(u128)) == 0x200000
-  // Halfway between two, the one whose last bit is 0.
-  quotient(16777217, 1) == 0x4B800000 and quotient(16777219, 1) == 0x4B800002
-}
-
-property(digits: u32, places: u32 in 0..=9) {
-  let w = stack(Texts.Writer(to = stack([u8; 32])))
-  w.write_steps(digits, places)
-  quotient(digits, tens[places]) == wrap(u32(read(text = w.written() else "", kind = .float32) else 1))
-}
-
 // Writes the sign of the number of [kind] with the bits [bits], and returns how far that lies from zero.
 positional fn write_sign(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) -> u128 {
   let own = bits & mask(kind)
@@ -263,60 +138,17 @@ positional fn write_sign(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) -> u128
   return wrap(mask(kind) - own + 1)
 }
 
-// The fewest digits, as one number without a zero at its end, and the power of ten of the first of them, that read as
-// the `float32` with the bits `of`.
-struct Short { digits: u64 power: i32 }
-
-positional fn shortest(of: u32 in 1..infinity) -> Short? {
-  let field = of >> 23
-  let whole = if field == 0 then of else (of & 0x7FFFFF) | 0x800000
-  let lowest = max(i32(field), 1) - 150
-  // The power of ten below the leading bit, or the one above that.
-  let leading = lowest + (31 - i32(min(lzcnt(whole), 31)))
-  var power: i32 in -46..=40 = clamp((leading * 78913) >> 18, -46, 39)
-  let first = stack(Ratio)
-  if not first.begin(whole, lowest, -(power + 1)) { return none }
-  let side = BigIntegers.compare(a = first.n[..], b = first.d[..]) else { return none }
-  if side >= 0 { power += 1 }
-  for count in 1..=9 {
-    let r = stack(Ratio)
-    if not r.begin(whole, lowest, i32(count) - 1 - power) { return none }
-    let near = r.nearest() else { return none }
-    // Below a power of two the steps are half as wide, so the next decimal up may read back where the nearest does not.
-    for more in 0..2 {
-      let back = stack(Ratio)
-      var digits: u64 = near + more else { return none }
-      if not back.begin(digits, 0, 0) { return none }
-      let bits = back.float_of(10, power - (i32(count) - 1)) else { return none }
-      if bits != of { continue }
-      if digits >= tens[count] { power = power + 1 else { return none } }
-      while digits % 10 == 0 and digits > 0 bound 20 { digits /= 10 }
-      return Short(digits = digits, power = power)
-    }
-  }
-  return none
-}
-
+// Writes the `float32` with the bits [bits] as [Decimals.written] does.
 positional fn write_float(w: &Texts.Writer, bits: u32) {
-  if bits & minus != 0 { w.write("-") }
   let size = bits & 0x7FFFFFFF
-  if size == 0 or size >= infinity {
-    w.write(if size == 0 then "0" else if size == infinity then "inf" else "nan")
+  let is_negative = bits & minus != 0
+  if size >= infinity {
+    if is_negative { w.write("-") }
+    w.write(if size == infinity then "inf" else "nan")
     return
   }
-  let short = shortest(size) else { return }
-  let behind = count(for k in 1..19 where short.digits >= tens[k])           // digits after the first
-  let power = clamp(short.power, -50, 50)
-  if power >= 9 or power < -4 {
-    w.write_steps(short.digits, behind)
-    w.write(if power < 0 then "e-" else "e+")
-    w.write_padded(value = abs(power), least = 2)
-  } else if i32(behind) >= power {
-    w.write_steps(short.digits, clamp(i32(behind) - power))
-  } else {
-    let all: u128 = short.digits * tens[power - i32(behind)]
-    w.write_number(all)
-  }
+  let short = Decimals.shortest_of(size, Decimals.single)
+  w.write(Decimals.written(short, is_negative, stack([u8; Texts.longest_number])))
 }
 
 /// The length of the longest text of [text], the least `i128`.
@@ -378,10 +210,15 @@ example {
   same("0.33333334", .float32, 0x3EAAAAAB) and same("0.1", .float32, 0x3DCCCCCD)
   same("3.4028235e+38", .float32, 0x7F7FFFFF) and same("1e-45", .float32, 1)
   same("1.2621775e-29", .float32, 0x0F800000)
-  same("850000000", .float32, 0x4E4AA7E2) and same("1e+09", .float32, 0x4E6E6B28)
+  same("850000000", .float32, 0x4E4AA7E2) and same("1000000000", .float32, 0x4E6E6B28)
   same("-inf", .float32, 0xFF800000) and read(text = "1e39", kind = .float32) == 0x7F800000
-  same("0.0001", .float32, 0x38D1B717) and same("1e-05", .float32, 0x3727C5AC)
+  same("0.0001", .float32, 0x38D1B717) and same("0.00001", .float32, 0x3727C5AC)
   same("0.099975586", .float16, 0x2E66)
+  // Zeros in front, more digits than any type has, and what only begins with a number.
+  read(text = "007.50", kind = .fixed64) == 491520 and read(text = "007.50", kind = .float32) == 0x40F00000
+  read(text = "0.1234567890123456789012345678901234567890123456789012345678901234567890", kind = .fixed64) == 8091
+  read(text = "1e3", kind = .fixed64) == none and read(text = "1.5x", kind = .float32) == none
+  read(text = "--1", kind = .float32) == none and read(text = "32768", kind = .fixed32) == none
 }
 
 property(bits: u32) {

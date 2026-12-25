@@ -3,10 +3,9 @@
 raw module CodeAhead
 import Arenas
 import Crews
-import Growable
-import Indexes
 import Linker
 import Lists
+import Names
 import Pir
 import KeptStores
 import Supplies
@@ -42,11 +41,6 @@ fn make_some(given: ptr) -> u32 {
   return 0
 }
 
-positional fn is_key(all: [Wanted], at: u32, key: [u8]) -> bool {
-  let one = all[at] else { return false }
-  return one.key == key
-}
-
 /// Makes the code of the functions of [m] that [l] will ask for and [store] does not have, if the crew of [l] has
 /// threads and there is enough for them to do. Whatever cannot be made here [Linker.link] makes, and says what is
 /// wrong.
@@ -56,20 +50,12 @@ export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &KeptStores.S
   Linker.prepare(&l, &m)
   let wanted = stack(Lists.List(Wanted))
   // Two versions can come out the same.
-  let index = stack(Indexes.Index)
+  let keys = stack(Names.Names)
   var steps: u64 = 0
   for row in 0..m.functions.count {
     let key = Linker.key_ahead(&l, &m, row)
     if key == "" or store.find(key) != "" { continue }
-    let next = min(wanted.count, Indexes.most)
-    let first = Growable.find_or_insert_text(
-      into = &index,
-      text = key,
-      number = next,
-      same = (n) { is_key(wanted.used(), n, key) },
-      from = &l.room.from,
-    ) else { break }
-    if first != next { continue }
+    if keys.number(key, &l.room.from) != wanted.count { continue }
     let count = (m.functions.get(row) else Pir.Function()).steps.count
     steps = sat(steps + count)
     l.room.push(&wanted, Wanted(row = row, steps = count, key = key))

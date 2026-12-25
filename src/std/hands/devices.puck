@@ -12,6 +12,7 @@
 /// to where it rests.
 module Devices
 import Bindings
+import Chance
 import Controls
 import Desks
 import PadFamilies
@@ -1261,10 +1262,9 @@ example {
 property(seed: u64) {
   let t = stack(Trial)
   t.begins()
-  var drawn = seed
   t.says(.pad, 4, 3, 1, 0)
   for i in 0..100 {
-    drawn = wrap(drawn * 6364136223846793005 + 1442695040888963407)
+    let drawn = Chance.splitmix64(seed = seed, index = i)
     let nth = u32((drawn >> 40) & 31)
     let value = i32((drawn >> 50) & 1)
     if (drawn >> 60) & 1 == 0 {
