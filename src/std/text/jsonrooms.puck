@@ -94,6 +94,17 @@ export positional fn push_text(to: &Lists.List(u8), text: [u8], more: &Supplies.
   more.mark_short()
 }
 
+// Texts of up to 60 bytes, one in four with a line in it.
+workload(n: u32 in 0..=60, seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let text = stack([u8; 60])
+  for i in 0..60 { text[i] = if i == 30 and seed % 4 == 0 then '\n' else 'a' }
+  push_text(&stack(Lists.List(u8)), text[0..n], &more)
+}
+
 /// Returns [value] as something that is there, in memory of [more]. Without memory it is nothing.
 export positional fn some(value: T, more: &Supplies.Supply) -> Json.Perhaps(T) where T in zeroed {
   let one: &[T] = more.zeros(1)

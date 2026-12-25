@@ -240,9 +240,32 @@ positional fn has_same_digests(t: &Tree, at: u32, count: u32 in 0..=most_compare
   return false
 }
 
+// An object of four members, one of which holds two, of 60 to 80 bytes.
+positional fn put_example(own: &Tried, bytes: &[u8; 4096], text: &[u8; 120], n: u32 in 0..=20, seed: u64) -> [u8] {
+  own.arena.over(bytes)
+  own.more.open(&own.arena.source)
+  let w = stack(Texts.Writer(to = text))
+  w.write("{\"id\":")
+  w.write_number(1000 + seed % 9000)
+  w.write(",\"name\":\"")
+  w.write("abcdefghijklmnopqrst"[0..n])
+  w.write("\",\"at\":{\"line\":")
+  w.write_number(seed % 101)
+  w.write(",\"character\":7},\"on\":true}")
+  return w.shortened()
+}
+
+struct Tried { arena: Arenas.Arena more: Supplies.Supply tree: Tree }
+
 /// Does what [read] does with a strict reader, for whoever does not ask what is wrong with [text].
 export positional fn read_from(t: &Tree, text: [u8], more: &Supplies.Supply) -> bool {
   return read(&t, &stack(Json.Reader(text = text)), &more)
+}
+
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let text = put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed)
+  read_from(&own.tree, text, &own.more)
 }
 
 // ---- Asking
@@ -324,6 +347,12 @@ export positional fn at(t: &Tree, from: u32, names: [[u8]]) -> u32 {
   return own
 }
 
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  at(&own.tree, 0, ["at", "line"])
+}
+
 /// Returns the text of the member [name] of the whole, or an empty one.
 export positional fn text_of(t: &Tree, name: [u8]) -> [u8] { return text(&t, member(&t, 0, name)) }
 
@@ -403,6 +432,13 @@ export positional fn write(t: &Tree, at: u32, w: &Json.Writer, more: &Supplies.S
   return w.fault == .none and not more.short
 }
 
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  let w = stack(Json.Writer(to = stack([u8; 200])))
+  write(&own.tree, 0, &w, &own.more)
+}
+
 positional fn put(
   t: &Tree,
   at: u32,
@@ -449,8 +485,6 @@ positional fn put(
   }
   return w.put_close(end, if is_object then '}' else ']')
 }
-
-struct Tried { arena: Arenas.Arena more: Supplies.Supply tree: Tree }
 
 positional fn begin(t: &Tried, room: &[u8]) {
   t.arena.over(&room)

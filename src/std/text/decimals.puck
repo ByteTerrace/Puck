@@ -421,6 +421,15 @@ export positional fn bits_of(text: [u8], of: Decimal, as: Format) -> u64? {
   return own | (if of.is_negative then (u64(as.beyond) + 1) << as.bits else 0)
 }
 
+// Numbers of 14 to 17 digits with two in front of the point, as places on a map are.
+workload(n: u32 in 14..=17, seed: u64) {
+  let text = stack([u8; 24])
+  for i in 0..24 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  text[2] = '.'
+  text[n + 1] = ','
+  bits_of(text, read(text, 0), double)
+}
+
 // The bits of the number that is nearest to [digits] × 10^[power], without a sign. An infinite one has the exponent
 // [Format.beyond].
 positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
@@ -626,6 +635,9 @@ export positional fn shortest_of(bits: u64, as: Format) -> Shortest {
   let is_up = if has_below != has_above then has_above else part == 3 or (part == 2 and whole & 1 == 1)
   return without_zeros(Shortest(digits = whole + (if is_up then 1 else 0), power = power))
 }
+
+// Numbers between 1 and 2^10 with all their bits.
+workload(bits: u64 in 0x3FF0000000000000..0x4090000000000000) { shortest_of(bits, double) }
 
 // The upper bits of the product of [bits] and [of], with the lowest one set if anything lies below them.
 positional fn times(bits: u128, of: u64) -> u64 {
