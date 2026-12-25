@@ -120,8 +120,6 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   // What is added to a value in a comparison goes to the other side. With a constant `x < b` is `x <= b - 1` here.
   x - y == 0 => x == y when once
   x - y != 0 => x != y when once
-  x ^ y == 0 => x == y when once
-  x ^ y != 0 => x != y when once
   x + a == b => x == b - a when once
   x + a != b => x != b - a when once
   x - a == b => x == b + a when once
