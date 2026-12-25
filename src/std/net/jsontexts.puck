@@ -1,16 +1,30 @@
-/// JSON of RFC 8259 (2017): a text read into a list of nodes, and one written piece by piece.
+/// The little JSON (RFC 8259) that the requests of this folder and of the services need, until the library has a module
+/// for all of it. It stands behind these functions alone, so that the calls below can go over to that one:
 ///
-///     let d = stack(Json.Document)
-///     if not d.read(text, &room) { return false }
-///     let token = d.text_of("access_token")
+/// - [read], [member], [first_of], [next], [text_at], [text_of], [number_at] and [number_of] read an answer.
+/// - [put_member], [put_number], [put_key] and [put_element] write a small body.
 ///
-/// A [Document] is a list in the order of the text. Each node says where the next one behind all that it holds begins,
-/// so a member or an element is found by going from one to the next. Texts are decoded once, into the memory of the
-/// supply that [read] is given.
+/// What is read:
+///
+/// - The answers of token endpoints: `access_token`, `refresh_token`, `id_token`, `token_type`, `error`,
+///   `error_description`, `claims` (a text that is JSON itself), `device_code`, `user_code`, `verification_uri`,
+///   `message`, and the whole seconds `expires_in`, `refresh_in`, `expires_on` and `interval`, which some write as a
+///   number and some as a text of digits.
+/// - The claims of a token: the texts `nonce`, `aud`, `iss`, `sub` and `tid`, and the whole number `exp`.
+/// - The documents of machines and containers: `access_token`, `client_id`, `AccessKeyId`, `SecretAccessKey`, `Token`,
+///   `Expiration` (a text of RFC 3339, or the milliseconds since 1970 as a number).
+/// - What tools print, and what they keep in files: a flat object, or one in another.
+/// - The secrets of a vault: `value`, `id`, a list of objects, `nextLink`; and the file of kept grants, a list of flat
+///   objects of texts and whole numbers.
+///
+/// Every number is whole and below 2^64. A part behind a point is dropped. What is written is one flat object, or one with
+/// a list of texts or with an object of texts in it: the header and the claims of a signed token, the bodies of requests
+/// of a few members. Nobody compares or signs the bytes of an object that was read, so the canonical form is needed
+/// nowhere: a signature is over the bytes as they were written here, once.
 ///
 /// The text comes from a stranger. So values stand in each other at most [deepest] deep, a text has to be UTF-8, and a
 /// name that an object has twice counts as one that it has not: two programs could each take another one of them.
-module Json
+module JsonTexts
 import Arenas
 import Lists
 import Supplies

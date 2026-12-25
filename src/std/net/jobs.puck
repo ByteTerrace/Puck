@@ -82,6 +82,8 @@ export struct Job {
   code: [u8; 64]                     // What the service calls it.
   code_count: u32 in 0..=64
   text: [u8; reason_bytes]
+  claims: [u8; 2048]                 // What a service wants the user to show before it goes on.
+  claims_count: u32 in 0..=2048
   text_count: u64
 }
 
@@ -276,6 +278,15 @@ export positional fn left(j: &Job, most: u32) -> u32 {
   return u32(min(sat(j.until - Surroundings.now()) / 1000000, most))
 }
 
+/// Returns the setting [name] that [set] made, or an empty text.
+export positional fn setting(j: &Job, name: [u8]) -> [u8] {
+  let b = &base_of(&j)[0]
+  lock(&b)
+  let own = first(for one in b.settings.used() where one.name == name { one.value }) else ""
+  unlock(&b)
+  return own
+}
+
 /// Returns the setting or the variable [name], or an empty text.
 export positional fn variable(j: &Job, name: [u8]) -> [u8] {
   let b = &base_of(&j)[0]
@@ -314,6 +325,7 @@ export positional fn clear(j: &Job) {
   j.status = 0
   j.code_count = 0
   j.text_count = 0
+  j.claims_count = 0
 }
 
 /// Notes [why], and says it by [parts]. Returns `false`, so that a function can return it.
@@ -380,6 +392,18 @@ export positional fn reason(j: &Job) -> [u8] { return j.text[0..min(j.text_count
 
 /// Returns what the service calls the mistake, such as `BlobNotFound`, or an empty text.
 export positional fn code(j: &Job) -> [u8] { return j.code[0..j.code_count] }
+
+/// Notes that a service wants the user to show [claims], as JSON, before it goes on.
+export positional fn want_claims(j: &Job, claims: [u8]) {
+  j.claims_count = 0
+  if length(claims) > 2048 { return }
+  for i in 0..length(claims) { j.claims[i] = claims[i] }
+  j.claims_count = u32(length(claims))
+}
+
+/// Returns the claims that a service wants of the user, as JSON, or an empty text. A server that called it for somebody
+/// answers with them in its own challenge, so that the one who asked signs in again with them.
+export positional fn wanted_claims(j: &Job) -> [u8] { return j.claims[0..j.claims_count] }
 
 /// Says that something did not get its memory.
 export positional fn short(j: &Job) -> bool { return fail(&j, .no_memory, ["there is no memory"]) }

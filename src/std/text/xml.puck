@@ -1,7 +1,7 @@
 /// XML 1.0 as storage and token services answer in it: elements and their text, read into a list of nodes. It is no
 /// reader for all of XML. A document type (`<!DOCTYPE`) is refused, so no entity can be declared, and none stands for a
-/// file, another address or a text that grows without end. Attributes and the prefixes of names are passed over, since
-/// these answers say nothing in them.
+/// file, another address or a text that grows without end. The prefixes of names are passed over, and attributes
+/// stay as they are.
 ///
 ///     let d = stack(Xml.Document)
 ///     if not d.read(text, &room) { return false }
@@ -22,6 +22,7 @@ export const nowhere: u32 = greatest(u32)
 /// An element. Those that stand in it are the nodes behind it, up to [end].
 export struct Node {
   name: [u8] = ""   /// Its name without a prefix.
+  attributes: [u8] = ""  /// What stands behind the name in its tag, as it is.
   text: [u8] = ""   /// The text in it, decoded, if no element stands in it. A blank at its ends stays.
   end: u32 = 0      /// The number of the first node behind this one and all that it holds.
 }
@@ -158,7 +159,10 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
       own.end = 1        // It has an element in it.
     }
     let place = d.nodes.count
-    room.push(&d.nodes, Node(name = bare(name), text = "", end = if is_empty then sat(place + 1) else 0))
+    room.push(&d.nodes, Node(
+      name = bare(name),
+      attributes = rest[size..min(end, length(rest))] else "",
+      text = "", end = if is_empty then sat(place + 1) else 0))
     if room.short { return false }
     if not is_empty {
       open[depth] = place else { return false }

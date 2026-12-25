@@ -397,3 +397,24 @@ export positional fn show(url: [u8]) -> bool {
   let code = stack(8)
   return run_linux(all, &stack([u8; 1024]), 10000, code) >= 0 and load(u32, code) == 0
 }
+
+foreign c { fn standard_handle(which: u32) -> ptr }
+
+/// Reads a line that the user types, without its end. Returns -1 if there is none.
+export positional fn read_line(to: &[u8]) -> i64 {
+  var file: u64 = 1      // The descriptor 0, by the count of [Os].
+  if Os.system == "win" {
+    let handles = kernel(name = "GetStdHandle")
+    if handles == null { return -1 }
+    file = u64(standard_handle(at = handles, which = 0xFFFFFFF6))
+  }
+  var count: u64 = 0
+  while count < length(to) bound greatest(u32) {
+    let got = Os.read(file = file, to = &to[count..count + 1]) else { return -1 }
+    if got == 0 { return if count == 0 then -1 else i64(count) }
+    if to[count] == '\n' { break }
+    count += 1
+  }
+  if count > 0 and count <= length(to) and to[count - 1] == '\r' { count -= 1 }
+  return i64(min(count, greatest(u32)))
+}

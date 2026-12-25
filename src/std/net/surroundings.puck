@@ -49,9 +49,11 @@ export enum Task: u32 {
   ask = 33
   keep = 34
   file_move = 35
+  say = 36
+  prompt = 37
 }
 
-const tasks: u32 = 36
+const tasks: u32 = 38
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
@@ -504,6 +506,26 @@ export positional fn visit(how: Visit, url: [u8], back: [u8], to: &[u8]) -> u64?
     ),
     length(to),
   )
+}
+
+/// Shows [text] to whoever sits in front of the program, such as the code that has to be typed in on another device.
+export positional fn say(text: [u8]) {
+  let f = own(.say)
+  if f != null { let _ = sends(at = f, link = 0, bytes = address(text), count = length(text), until = 0) }
+}
+
+/// Shows [text] and writes the line that the user types to [to], such as the code of an authenticator.
+export positional fn prompt(text: [u8], to: &[u8]) -> u64? {
+  let f = own(.prompt)
+  if f == null { return none }
+  return told(protects(
+    at = f,
+    opens = 0,
+    bytes = address(text),
+    count = length(text),
+    to = address(to),
+    room = length(to),
+  ), length(to))
 }
 
 /// Keeps [text] under [name], which ends with a NUL, as long as the window of the page is open, or forgets it if it is

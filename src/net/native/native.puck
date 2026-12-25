@@ -60,6 +60,8 @@ export fn begin() {
   Surroundings.put(&t, .protect, address(protect))
   Surroundings.put(&t, .run, address(run))
   Surroundings.put(&t, .show, address(show))
+  Surroundings.put(&t, .say, address(say))
+  Surroundings.put(&t, .prompt, address(prompt))
   Surroundings.take(at)
 }
 
@@ -283,6 +285,13 @@ fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
 
 fn run(line: ptr, to: ptr, space: u64, patience: u32, code: ptr) -> i64 {
   return Processes.run(Bytes.borrow_c_string(p = line), &space_at(to, space), patience, code)
+}
+
+fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 { return if Os.warn(text = text(bytes, count)) then 1 else 0 }
+
+fn prompt(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+  let _ = Os.warn(text = text(bytes, count))
+  return Processes.read_line(&space_at(to, space))
 }
 
 fn show(url: ptr) -> u32 { return if Processes.show(Bytes.borrow_c_string(p = url)) then 1 else 0 }
