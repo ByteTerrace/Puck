@@ -1570,6 +1570,11 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   }
   if not to.changes {
     let is = c.row(to.type.type).is
+    // What stopped the checker where the name was made has its message, and nobody knows if it led somewhere.
+    if is.form == .special {
+      c.stop(.fault, node)
+      return
+    }
     if is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes) and to.lane == nowhere {
       Copies.shown(&c, Expressions.target(&c, c.target(node)), last)
       return
