@@ -811,9 +811,7 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
   if o.traits & .tests != .none {
     if not is_memory(&w, 0) and is_number(&w, 1) {
       let bits = number(&w, 1)
-      w.size = if bits <= 0xFF then 1 else if bits <= 0xFFFFFFFF then 4 else 8
-    } else if not is_memory(&w, 0) {
-      w.size = 8
+      w.size = if bits <= 0xFF then 1 else if bits <= 0xFFFFFFFF then 4 else w.size
     }
     w.run(.test)
     return condition(o.op, signed)

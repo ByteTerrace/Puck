@@ -12,6 +12,7 @@ import Os
 import Resources
 import Sessions
 import Shell
+import Shelves
 import Workspace
 
 const parts: [[u8]] = [
@@ -26,6 +27,8 @@ const parts: [[u8]] = [
   "/src/stub/test-root/root.puck",
 ]
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
+// What that compiler finds out of the lines with `=>` of its sources, which a checkout takes from there ([Shelves]).
+const known: [u8] = "/lines"
 
 /// Does the command with these arguments and returns its exit code. `--make` with a folder only writes the programs
 /// that this compiler makes there.
@@ -46,12 +49,15 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if made != 0 { return made }
   let again = make_with(&m, first, second)
   if again != 0 { return again }
-  // The first was made by a compiler of other sources, so only from the second on they have to be the same.
+  // The first was made by a compiler of other sources, so only from the second on they have to be the same. What a
+  // compiler found out of the lines with `=>` lies beside the programs that it made.
   var last = first
+  var lines = second
   if not is_same(&m, first, second) {
     let once_more = make_with(&m, second, third)
     if once_more != 0 { return once_more }
     last = second
+    lines = third
     if not is_same(&m, second, third) {
       return Workspace.refuse(
         first = "the compiler does not make itself again: compare 2 and 3 in `",
@@ -68,6 +74,15 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if (m.read(to) else "") == bytes { continue }
     is_new = true
     if not m.write(to, bytes, true) { return Workspace.refuse(first = "cannot write `", second = to, third = "`") }
+  }
+  let from = m.room.joined([lines, known])
+  let to = m.room.joined([home, "/bootstrap/seed", known])
+  let bytes = m.read(from) else {
+    return Workspace.refuse(first = "cannot read `", second = from, third = "`")
+  }
+  if (m.read(to) else "") != bytes {
+    is_new = true
+    if not m.write(to, bytes, false) { return Workspace.refuse(first = "cannot write `", second = to, third = "`") }
   }
   Shell.say(if is_new then "bootstrap/seed is the compiler of these sources, which makes itself\n"
       else "bootstrap/seed is right: it makes itself\n")
@@ -96,7 +111,7 @@ positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
   return code
 }
 
-// Writes the compiler for both systems to the folder [to].
+// Writes the compiler for both systems to the folder [to], and what the compiler that runs found out of its lines.
 positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   for name in names {
     let is_windows = name == "/puckc.exe"
@@ -114,6 +129,7 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     }
     if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
     Linking.tell(&m, &s, "reading")
+    Shelves.hold_lines(&m, &s)
     if not s.check() {
       return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     }
@@ -125,6 +141,10 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     if file == "" { return 1 }
     let path = m.room.joined([to, name])
     if not m.write(path, file, true) { return Workspace.refuse(first = "cannot write `", second = path, third = "`") }
+  }
+  let lines = m.room.joined([to, known])
+  if not Shelves.write_lines(&m, lines) {
+    return Workspace.refuse(first = "cannot write `", second = lines, third = "`")
   }
   return 0
 }

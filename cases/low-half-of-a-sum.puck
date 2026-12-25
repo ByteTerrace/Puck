@@ -1,0 +1,59 @@
+/// A sum of words of which only the low half is wanted is one of 32 bits, and those cut it. Here it adds a carry too,
+/// which is found to be 0 only once the operations are chosen: the sum without that still has to be cut.
+module LowHalves
+
+enum Sort: u8 { none = 0 skip = 6 twice = 12 }
+
+const sorts: [Sort] = [.none, .twice]
+
+/// Doubles `x` in the low half of a word, and gives whether its product with `y` has more than that.
+export fn is_past(x: u32, y: u32, at: u32) -> bool {
+  var a = x
+  var b = y
+  var carry = false
+  for _ in 0..1 {
+    let sort = sorts[at] else .none
+    match sort {
+      none { }
+      skip { continue }
+      twice {
+        a = wrap(u32(u64(a) + u64(a) + (if carry then 1 else 0)))
+        let product = u64(a) * u64(b)
+        carry = product > 4294967295
+        b = wrap(u32(product >> 32))
+      }
+    }
+  }
+  return carry
+}
+
+/// The same for the sum of two numbers of 128 bits, of which the low word is read.
+export fn is_past_wide(x: u32, y: u32, at: u32) -> bool {
+  var a = x
+  var b = y
+  var carry = false
+  for _ in 0..1 {
+    let sort = sorts[at] else .none
+    match sort {
+      none { }
+      skip { continue }
+      twice {
+        a = wrap(u32(u128(a) * 3 + u128(a) * 5 + (if carry then 1 else 0)))
+        let product = u64(a) * u64(b)
+        carry = product > 4294967295
+        b = wrap(u32(product >> 32))
+      }
+    }
+  }
+  return carry
+}
+
+property(a: u32, b: u32, at: u32 in 0..3) {
+  is_past_wide(x = a, y = b, at = at) == (at == 1 and u64(a) * 8 % 4294967296 * b >= 4294967296)
+}
+
+property(a: u32, b: u32, at: u32 in 0..3) {
+  is_past(x = a, y = b, at = at) == (at == 1 and (a % 2147483648) * 2 * u64(b) >= 4294967296)
+}
+
+example { is_past(x = 2147483648, y = 1, at = 1) == false }
