@@ -76,6 +76,23 @@ property(at: u64 in 0..40, size: u64 in 0..=40) {
   for k in 0..40 { row[k] == same[k] }
 }
 
+// A loop that leaves where nothing is left. The turn that finds that counts for its `bound` too.
+fn take_until_empty(from: &Lists.List(u32)) -> u64 {
+  var sum: u64 = 0
+  while true bound 201 {
+    let one = from.pop() else { break }
+    sum = wrap(sum + one)
+  }
+  return sum
+}
+
+property(size: u32 in 0..=200) {
+  let list = stack(Lists.List(memory = stack([u32; 200])))
+  for k in 0..size { let _ = list.push(k + 1) }
+  take_until_empty(from = &list) == u64(size) * (size + 1) / 2
+  list.count == 0
+}
+
 property(size: u32 in 0..=200, most: u32 in 0..=300) {
   let list = stack(Lists.List(memory = stack([u32; 200])))
   for k in 0..size { let _ = list.push(k + 1) }

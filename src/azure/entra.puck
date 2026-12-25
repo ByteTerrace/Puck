@@ -1,0 +1,1001 @@
+/// Tokens of Microsoft Entra ID, by the grants of the Microsoft identity platform: for an application that proves who
+/// it is, for a user who signs in, and for a service that acts for its caller.
+///
+///     let who = stack(Credentials.Credential)
+///     if not Entra.on_behalf_of(&j, &who, &app, caller_token, &options) { return false }
+///
+/// Each function here makes a [Credentials.Credential] for the services of Azure. It returns `false`, with the reason
+/// in the job, if what it is given cannot be right. In a page of the web it makes only those that a public client may
+/// have: a secret or a private key in a page is one that every visitor has.
+///
+/// The parameters of a request are those of the documents of the platform, each named where it is used
+/// (learn.microsoft.com/entra/identity-platform). The endpoints are asked for as the documents write them, without a
+/// request that looks up where they are, so a wrong tenant is told by the token endpoint itself.
+///
+/// The module is raw because a credential has the addresses of its functions.
+raw module Entra
+import Admissions
+import Base64
+import Credentials
+import Exchanges
+import Jobs
+import JsonTexts
+import Jwts
+import Lists
+import Pkce
+import Readers
+import Secrets
+import Sha256
+import Surroundings
+import Texts
+import Trusted
+import Urls
+import Wires
+
+/// The host that signs in the users of the public cloud.
+export const public_authority: [u8] = "https://login.microsoftonline.com"
+
+/// That of Azure Government.
+export const government_authority: [u8] = "https://login.microsoftonline.us"
+
+/// That of Azure in China.
+export const china_authority: [u8] = "https://login.chinacloudapi.cn"
+
+/// The client that the tools of Azure sign users in with, for a program that has no registration of its own.
+export const developer_client: [u8] = "04b07795-8ddb-461a-bbee-02f9e1bf7b46"
+
+/// What all of the credentials here take.
+export struct Options {
+  authority: [u8] = ""             /// Else `AZURE_AUTHORITY_HOST`, or [public_authority].
+  allowed_tenants: [[u8]] = []     /// The tenants beside its own that it gives tokens of, or `*` for any.
+  no_cae: bool = false             /// Whether no service may turn a token down early (continuous access evaluation).
+  lasts: bool = false              /// Whether tokens go into the file of [Credentials.keep_in].
+  /// Whether a certificate goes along with its chain, for an app that trusts the name in it.
+  sends_chain: bool = false
+  redirect: [u8] = ""              /// Where a sign-in comes back to, exactly as it is registered. A page has to say it.
+  hint: [u8] = ""                  /// The name of the user who is asked to sign in.
+  by_redirect: bool = false        /// Whether a page leaves for the sign-in, in place of a window.
+  patience: u32 = 0                /// How long (s) a user has for a sign-in, or 0 for 15 minutes.
+}
+
+/// How an application proves that it is that one.
+export enum Proof {
+  nothing            /// It is a public client.
+  secret
+  certificate
+  text               /// An assertion that somebody else made.
+  file               /// The same in a file, read anew each time.
+  source             /// The token of another credential.
+}
+
+/// An application, and its proof. Make one with [app_with_secret] and the others.
+export struct App {
+  tenant: [u8] = ""
+  client: [u8] = ""
+  proof: Proof = .nothing
+  secret: Secrets.Secret           // The secret, the assertion, or the password of the certificate.
+  path: [u8] = ""                  // With a NUL behind it for a certificate.
+  source: Credentials.Credential
+  scope: [u8] = ""                 // What [source] is asked for.
+}
+
+struct Setup {
+  app: App
+  authority: [u8]
+  allowed: [[u8]]
+  has_cae: bool
+  sends_chain: bool
+  lasts: bool
+  key: [u8]                        // What [Credentials.Credential.key] has.
+  user: Secrets.Secret             // The token of the caller, or a code.
+  verifier: Secrets.Secret
+  redirect: [u8]
+  hint: [u8]
+  by_redirect: bool
+  patience: u32
+}
+
+// ---- Applications
+
+/// An application that has no secret, such as a program on the machine of a user, or a page.
+export positional fn public_app(to: &App, tenant: [u8], client: [u8]) {
+  to = App(tenant = tenant, client = client, secret = Secrets.Secret(), source = Credentials.Credential())
+}
+
+/// An application with a client secret.
+export positional fn app_with_secret(j: &Jobs.Job, to: &App, tenant: [u8], client: [u8], secret: [u8]) {
+  public_app(&to, tenant, client)
+  to.proof = .secret
+  to.secret = Secrets.kept(secret, &j.base_of()[0].room)
+}
+
+/// An application with a certificate and its private key: the path of a file, PEM or PKCS #12, or
+/// `cert:/CurrentUser/My/<thumbprint>` for one in the store of Windows. [password] opens the file.
+export positional fn app_with_certificate(
+  j: &Jobs.Job,
+  to: &App,
+  tenant: [u8],
+  client: [u8],
+  path: [u8],
+  password: [u8],
+) {
+  public_app(&to, tenant, client)
+  to.proof = .certificate
+  to.path = j.base_of()[0].room.joined([path, "\0"])
+  to.secret = Secrets.kept(password, &j.base_of()[0].room)
+}
+
+/// An application with an assertion that somebody else signed (RFC 7523).
+export positional fn app_with_assertion(j: &Jobs.Job, to: &App, tenant: [u8], client: [u8], assertion: [u8]) {
+  public_app(&to, tenant, client)
+  to.proof = .text
+  to.secret = Secrets.kept(assertion, &j.base_of()[0].room)
+}
+
+/// An application whose assertion lies in the file [path], which somebody renews, as Kubernetes does.
+export positional fn app_with_file(to: &App, tenant: [u8], client: [u8], path: [u8]) {
+  public_app(&to, tenant, client)
+  to.proof = .file
+  to.path = path
+}
+
+/// An application whose assertion is the token that [source] gives for [scope]: a workload identity federation. For a
+/// managed identity as [source] the scope is `api://AzureADTokenExchange/.default` in the public cloud. Another cloud
+/// can be the source as well, if the application trusts its issuer.
+export positional fn app_with_source(
+  to: &App,
+  tenant: [u8],
+  client: [u8],
+  source: &Credentials.Credential,
+  scope: [u8],
+) {
+  public_app(&to, tenant, client)
+  to.proof = .source
+  to.source = source
+  to.scope = scope
+}
+
+// ---- Making a credential
+
+/// Whether [text] can be the name or the number of a tenant: letters, digits, `.` and `-`.
+export positional fn is_tenant(text: [u8]) -> bool {
+  return text != "" and all(for c in text { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '.' or c == '-' })
+}
+
+positional fn digest_text(j: &Jobs.Job, bytes: [u8]) -> [u8] {
+  if length(bytes) == 0 { return "" }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = bytes, out = digest)
+  return j.room.hex(digest)
+}
+
+/// Returns the authority that [options] or the variables say, without a `/` at its end, or an empty text once the job
+/// says what is wrong with it.
+export positional fn authority_of(j: &Jobs.Job, options: &Options) -> [u8] {
+  let said = if options.authority != "" then options.authority else j.variable("AZURE_AUTHORITY_HOST")
+  var host = said
+  if said == "" {
+    host = public_authority
+  } else if Texts.find(text = said, part = "://") == none {
+    host = j.room.joined(["https://", said])
+  }
+  while Texts.ends_with(text = host, end = "/") bound greatest(u32) { host = host[0..sat(length(host) - 1)] }
+  let url = stack(Urls.Url)
+  if not Urls.read(text = host, to = &url) or not Trusted.may_go(&url) {
+    let _ = j.fail(.wrong, ["the authority host `", host, "` is no address with `https`"])
+    return ""
+  }
+  return host
+}
+
+/// Returns the tenants of [options], or else those of `AZURE_ADDITIONALLY_ALLOWED_TENANTS`, for as long as the base
+/// lives.
+export positional fn allowed_of(j: &Jobs.Job, options: &Options) -> [[u8]] {
+  let room = &j.base_of()[0].room
+  let all = stack(Lists.List([u8]))
+  if length(options.allowed_tenants) > 0 {
+    for one in options.allowed_tenants { room.push(&all, room.copy(one)) }
+    return all.used()
+  }
+  let r = stack(Texts.Cursor(rest = j.variable("AZURE_ADDITIONALLY_ALLOWED_TENANTS")))
+  while r.rest != "" bound greatest(u32) {
+    let one = Texts.trimmed(r.read_part(';'))
+    if one != "" { room.push(&all, room.copy(one)) }
+  }
+  return all.used()
+}
+
+// Makes [to] a credential called [name] of [app] that [gives] tokens.
+positional fn make(
+  j: &Jobs.Job,
+  to: &Credentials.Credential,
+  name: [u8],
+  gives: ptr,
+  app: &App,
+  options: &Options,
+  user: [u8],
+) -> bool {
+  j.clear()
+  to = Credentials.Credential()
+  if Surroundings.is_page() and app.proof != .nothing {
+    return j.fail(
+      .unsupported,
+      [
+        name,
+        ": a page of the web must not have this credential, since every visitor could read its secret. Sign the user in instead"
+      ],
+    )
+  }
+  if not is_tenant(app.tenant) { return j.fail(.wrong, [name, ": `", app.tenant, "` is no tenant"]) }
+  if app.client == "" { return j.fail(.wrong, [name, ": there is no client id"]) }
+  let authority = authority_of(&j, &options)
+  if authority == "" { return false }
+  let room = &j.base_of()[0].room
+  let kind = match app.proof {
+    nothing { "public" }
+    secret { "secret" }
+    certificate { "certificate" }
+    text { "assertion" }
+    file { "file" }
+    source { "source" }
+  }
+  let secret = digest_text(&j, Secrets.reveal(app.secret))
+  let asker = digest_text(&j, user)
+  let key = room.joined([
+    authority, "|", app.tenant, "|", app.client, "|", kind, "|", secret, "|", app.path, "|", app.source.name, "|",
+    app.source.key, "|", app.scope, "|", asker, "|", options.hint
+  ])
+  let own_app = App(
+    tenant = room.copy(app.tenant),
+    client = room.copy(app.client),
+    proof = app.proof,
+    secret = app.secret,
+    path = room.copy(app.path),
+    source = app.source,
+    scope = room.copy(app.scope),
+  )
+  let setup = Setup(
+    app = own_app,
+    authority = room.copy(authority),
+    allowed = allowed_of(&j, &options),
+    has_cae = not options.no_cae,
+    sends_chain = options.sends_chain,
+    lasts = options.lasts,
+    key = key,
+    user = Secrets.kept(user, &room),
+    verifier = Secrets.Secret(),
+    redirect = room.copy(options.redirect),
+    hint = room.copy(options.hint),
+    by_redirect = options.by_redirect,
+    patience = if options.patience == 0 then 900 else options.patience,
+  )
+  let own: &[Setup] = room.copy(stack([setup]))
+  to = Credentials.Credential(
+    name = name,
+    gives = u64(gives),
+    hears = u64(address(hear)),
+    own = u64(address(own)),
+    key = key,
+    lasts = options.lasts,
+  )
+  return not room.short or j.short()
+}
+
+positional fn name_of_proof(proof: Proof) -> [u8] {
+  return match proof {
+    nothing { "client" }
+    secret { "client secret" }
+    certificate { "client certificate" }
+    text, file, source { "client assertion" }
+  }
+}
+
+/// The application itself, by whatever proof [app] has (the client credentials grant). Its tokens are for all that it
+/// was given, so a scope ends with `/.default`.
+export positional fn application(j: &Jobs.Job, to: &Credentials.Credential, app: &App, options: &Options) -> bool {
+  if app.proof == .nothing { return j.fail(.wrong, ["a public client has no tokens of its own"]) }
+  return make(&j, &to, name_of_proof(app.proof), address(give_application), &app, &options, "")
+}
+
+/// A service that goes on for the one who called it with [caller], the token that it got: the on-behalf-of flow. The
+/// tokens are kept for each caller apart, by a digest of [caller].
+export positional fn on_behalf_of(
+  j: &Jobs.Job,
+  to: &Credentials.Credential,
+  app: &App,
+  caller: [u8],
+  options: &Options,
+) -> bool {
+  if app.proof == .nothing or caller == "" {
+    return j.fail(.wrong, ["on behalf of: it takes an application with a proof, and the token of the caller"])
+  }
+  return make(&j, &to, "on behalf of", address(give_on_behalf), &app, &options, caller)
+}
+
+/// A user who signed in elsewhere, by the [code] that came back to [Options.redirect], and the [verifier] of PKCE if
+/// one went with the request.
+export positional fn authorization_code(
+  j: &Jobs.Job,
+  to: &Credentials.Credential,
+  app: &App,
+  code: [u8],
+  verifier: [u8],
+  options: &Options,
+) -> bool {
+  if not make(&j, &to, "authorization code", address(give_code), &app, &options, code) { return false }
+  setup_at(ptr(to.own))[0].verifier = Secrets.kept(verifier, &j.base_of()[0].room)
+  return true
+}
+
+/// A user who signs in with a browser: that of the system, which comes back to this program over 127.0.0.1, or a window
+/// of the page. After that it goes on without one as long as it may.
+export positional fn browser(j: &Jobs.Job, to: &Credentials.Credential, app: &App, options: &Options) -> bool {
+  if Surroundings.is_page() and options.redirect == "" {
+    return j.fail(.wrong, ["interactive browser: a page has to say where the sign-in comes back to"])
+  }
+  return make(&j, &to, "interactive browser", address(give_browser), &app, &options, "")
+}
+
+/// A user who signs in on another device, with a code that this program shows ([Surroundings.say]). The platform
+/// answers no page that asks for one.
+export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, app: &App, options: &Options) -> bool {
+  if Surroundings.is_page() {
+    return j.fail(.unsupported, ["device code: the platform answers no page of the web; take a sign-in with a browser"])
+  }
+  return make(&j, &to, "device code", address(give_device), &app, &options, "")
+}
+
+/// Forgets the user of [who], so that the next request asks for a sign-in. The browser may still know them.
+export positional fn sign_out(j: &Jobs.Job, who: &Credentials.Credential) {
+  if who.own != 0 and who.key != "" { Credentials.forget(&j, refresh_name(&setup_at(ptr(who.own))[0])) }
+  Credentials.forget_all(&j)
+}
+
+// ---- The token endpoint
+
+positional fn setup_at(at: ptr) -> &[Setup] where length(result) == 1 { return view_from_pointer(&[Setup], at, 1) }
+
+/// Returns the tenant to ask for [want]: its own, or another one that it is allowed. An empty text once the job says
+/// why not. A service names a tenant in its challenge, and nobody sends a token of every tenant to whoever asks for it.
+export positional fn tenant_for(j: &Jobs.Job, name: [u8], own: [u8], allowed: [[u8]], want: &Credentials.Want) -> [u8] {
+  if want.tenant == "" or want.tenant == own { return own }
+  if not is_tenant(want.tenant) {
+    let _ = j.fail(.wrong, [name, ": the service names a tenant that cannot be one"])
+    return ""
+  }
+  if own == "" or any(for one in allowed { one == "*" or Texts.is_same_word(a = one, b = want.tenant) }) {
+    return want.tenant
+  }
+  let _ = j.fail(
+    .refused,
+    [
+      name, ": the service wants a token of the tenant `", want.tenant,
+      "`, which is not among the additionally allowed tenants"
+    ],
+  )
+  return ""
+}
+
+/// Puts `name=value` behind [form], encoded.
+export positional fn put(j: &Jobs.Job, form: &Lists.List(u8), name: [u8], value: [u8]) {
+  if form.count > 0 { j.room.push(&form, '&') }
+  j.room.push_all(&form, name)
+  j.room.push(&form, '=')
+  let one = stack([u8; 3])
+  for c in value { j.room.push_all(&form, Urls.encoded(c, false, &one)) }
+}
+
+const cp1: [u8] = "\"xms_cc\":{\"values\":[\"cp1\"]}"
+
+// The claims that a request asks for: those of a challenge, and that this client can take a challenge ("cp1" of "Claims
+// challenges, claims requests, and client capabilities").
+positional fn claims_for(j: &Jobs.Job, claims: [u8], has_cae: bool) -> [u8] {
+  if not has_cae { return claims }
+  if claims == "" { return j.room.joined(["{\"access_token\":{", cp1, "}}"]) }
+  // Into the object of `access_token` if there is one, and else in front of the others.
+  let named = Texts.find(text = claims, part = "\"access_token\"") else length(claims)
+  let rest = claims[min(named, length(claims))..]
+  if let open = first_position(for c in rest where c == '{') {
+    let front = claims[0..length(claims) - length(rest)]
+    let behind = rest[open + 1..]
+    let comma = if Texts.starts_with(text = Texts.trimmed(behind), front = "}") then "" else ","
+    return j.room.joined([front, rest[0..open + 1], cp1, comma, behind])
+  }
+  let open = first_position(for c in claims where c == '{') else { return claims }
+  let behind = claims[open + 1..]
+  let comma = if Texts.starts_with(text = Texts.trimmed(behind), front = "}") then "" else ","
+  return j.room.joined(["{\"access_token\":{", cp1, "}", comma, behind])
+}
+
+// Signs an assertion with the certificate of [s] ("Certificate credentials" of the platform): PS256, with the SHA-256
+// thumbprint of the certificate, for ten minutes.
+positional fn certificate_assertion(j: &Jobs.Job, s: &Setup, audience: [u8]) -> [u8] {
+  let key = stack(Surroundings.Key)
+  Surroundings.name_key(&key, s.app.path, "", Secrets.reveal(s.app.secret))
+  let room: &[u8] = j.room.zeros(262144)
+  let count = Surroundings.certificates(&key, &room) else 0
+  let r = stack(Readers.Reader)
+  r.open(room[0..count] else "")
+  let own = r.long_text()
+  if r.cut or length(own) == 0 {
+    let _ = j.fail(
+      .wrong,
+      ["client certificate: there is no certificate with a key where it is said to be, or the password is wrong"],
+    )
+    return ""
+  }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = own, out = digest)
+  let thumbprint = stack(Lists.List(u8))
+  Jwts.put_base64(&j, &thumbprint, digest)
+  let head = stack(Lists.List(u8))
+  j.room.push(&head, '{')
+  JsonTexts.put_member(&j.room, &head, "alg", "PS256")
+  JsonTexts.put_member(&j.room, &head, "typ", "JWT")
+  JsonTexts.put_member(&j.room, &head, "x5t#S256", thumbprint.used())
+  if s.sends_chain {
+    JsonTexts.put_key(&j.room, &head, "x5c")
+    j.room.push(&head, '[')
+    var der = own
+    while length(der) > 0 bound 64 {
+      let to: &[u8] = j.room.zeros(Base64.encoded_length(length(der), .plain))
+      JsonTexts.put_element(&j.room, &head, Base64.encode(bytes = der, to = &to, form = .plain) else "")
+      der = if r.rest == "" then "" else r.long_text()
+    }
+    j.room.push(&head, ']')
+  }
+  j.room.push(&head, '}')
+  let now = j.now()
+  let claims = stack(Lists.List(u8))
+  j.room.push(&claims, '{')
+  JsonTexts.put_member(&j.room, &claims, "aud", audience)
+  JsonTexts.put_member(&j.room, &claims, "iss", s.app.client)
+  JsonTexts.put_member(&j.room, &claims, "sub", s.app.client)
+  JsonTexts.put_member(&j.room, &claims, "jti", Pkce.new_uuid(&j))
+  JsonTexts.put_number(&j.room, &claims, "nbf", now)
+  JsonTexts.put_number(&j.room, &claims, "iat", now)
+  JsonTexts.put_number(&j.room, &claims, "exp", sat(now + 600))
+  j.room.push(&claims, '}')
+  return Jwts.sign(&j, head.used(), claims.used(), .ps256, &key)
+}
+
+// Puts what proves the application behind [form].
+positional fn put_proof(
+  j: &Jobs.Job,
+  s: &Setup,
+  want: &Credentials.Want,
+  endpoint: [u8],
+  form: &Lists.List(u8),
+) -> bool {
+  var assertion = ""
+  match s.app.proof {
+    nothing { return true }
+    secret {
+      put(&j, &form, "client_secret", Secrets.reveal(s.app.secret))
+      return true
+    }
+    certificate {
+      assertion = certificate_assertion(&j, &s, endpoint)
+      if assertion == "" { return false }
+    }
+    text { assertion = Secrets.reveal(s.app.secret) }
+    file {
+      let text = j.file(s.app.path, 262144) else {
+        return j.fail(.wrong, ["client assertion: the file `", s.app.path, "` cannot be read"])
+      }
+      assertion = Texts.trimmed(text)
+    }
+    source {
+      let grant = stack(Admissions.Grant)
+      let own = stack(Credentials.Want(scope = s.app.scope, is_new = want.is_new, is_chained = want.is_chained))
+      if not Credentials.get(&j, &s.app.source, &own, &grant) { return false }
+      assertion = Secrets.reveal(grant.value)
+    }
+  }
+  if assertion == "" { return j.fail(.wrong, ["client assertion: it is empty"]) }
+  put(&j, &form, "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+  put(&j, &form, "client_assertion", assertion)
+  return true
+}
+
+/// Tells why a token endpoint said no in [reply], by its JSON (RFC 6749, section 5.2).
+export positional fn refuse(j: &Jobs.Job, name: [u8], reply: &Exchanges.Reply) -> bool {
+  let d = stack(JsonTexts.Document)
+  if not d.read(reply.body, &j.room) { return Exchanges.refuse(&j, &reply, name, "", "") }
+  let code = d.text_of("error")
+  let _ = Exchanges.refuse(&j, &reply, name, code, d.text_of("error_description"))
+  if code == "interaction_required"
+      or code == "login_required"
+      or code == "consent_required"
+      or code == "invalid_grant"
+      or code == "expired_token" {
+    j.why = .signed_out
+  } else if code == "invalid_client" or code == "unauthorized_client" or code == "access_denied" {
+    j.why = .refused
+  }
+  let claims = d.text_of("claims")
+  if claims != "" { j.want_claims(claims) }
+  return false
+}
+
+positional fn refresh_name(s: &Setup) -> Admissions.Name {
+  let who = stack(Credentials.Credential(name = "refresh token", key = s.key))
+  return Credentials.name_of(&who, &stack(Credentials.Want), "")
+}
+
+// Asks the token endpoint for what [form] has, together with who the application is. [scope] is empty where [form] has
+// one or needs none.
+positional fn ask(
+  j: &Jobs.Job,
+  s: &Setup,
+  want: &Credentials.Want,
+  name: [u8],
+  form: &Lists.List(u8),
+  scope: [u8],
+  nonce: [u8],
+  to: &Admissions.Grant,
+) -> bool {
+  let tenant = tenant_for(&j, name, s.app.tenant, s.allowed, &want)
+  if tenant == "" { return false }
+  let endpoint = j.room.joined([s.authority, "/", tenant, "/oauth2/v2.0/token"])
+  put(&j, &form, "client_id", s.app.client)
+  if scope != "" { put(&j, &form, "scope", scope) }
+  let claims = claims_for(&j, want.claims, s.has_cae)
+  if claims != "" { put(&j, &form, "claims", claims) }
+  if not put_proof(&j, &s, &want, endpoint, &form) { return false }
+  if j.room.short { return j.short() }
+  let reply = stack(Exchanges.Reply)
+  if not post(&j, endpoint, form.used(), &reply) { return false }
+  if reply.status != 200 { return refuse(&j, name, &reply) }
+  return read_token(&j, &s, name, nonce, &reply, &to)
+}
+
+positional fn post(j: &Jobs.Job, url: [u8], body: [u8], reply: &Exchanges.Reply) -> bool {
+  let headers = j.room.copy(stack([
+    Wires.Header(name = "Content-Type", value = "application/x-www-form-urlencoded"),
+    Wires.Header(name = "Accept", value = "application/json")
+  ]))
+  let ask = stack(Exchanges.Ask(
+    request = Wires.Request(method = "POST", url = url, body = body, is_empty = true),
+    headers = headers,
+    most = 1 << 20,
+  ))
+  return Exchanges.send(&j, &ask, &reply)
+}
+
+positional fn read_token(
+  j: &Jobs.Job,
+  s: &Setup,
+  name: [u8],
+  nonce: [u8],
+  reply: &Exchanges.Reply,
+  to: &Admissions.Grant,
+) -> bool {
+  let d = stack(JsonTexts.Document)
+  if not d.read(reply.body, &j.room) or d.text_of("access_token") == "" {
+    return j.fail(.failed, [name, ": the token endpoint answered without a token"])
+  }
+  if not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
+    return j.fail(.failed, [name, ": the token endpoint gave a token of another kind than `Bearer`"])
+  }
+  let proof = d.text_of("id_token")
+  if nonce != "" {
+    let claims = stack(JsonTexts.Document)
+    if not Jwts.claims(&j, proof, &claims) or not Secrets.same(claims.text_of("nonce"), nonce) {
+      return j.fail(.failed, [name, ": the answer is not that of this sign-in, since its nonce is another one"])
+    }
+  }
+  let now = j.now()
+  let life = min(d.number_of("expires_in") else 0, 1 << 30)
+  if life == 0 { return j.fail(.failed, [name, ": the token endpoint did not say how long the token holds"]) }
+  to.value = Secrets.lying(d.text_of("access_token"))
+  to.proof = Secrets.lying(proof)
+  to.expires = sat(now + life)
+  let early = min(d.number_of("refresh_in") else 0, life)
+  if early > 0 { to.refresh_at = sat(now + early) }
+  let refresh = d.text_of("refresh_token")
+  if refresh != "" {
+    let own = stack(Admissions.Grant)
+    own.value = Secrets.lying(refresh)
+    Credentials.remember(&j, refresh_name(&s), &own, s.lasts)
+  }
+  return true
+}
+
+/// The address of [hear], for [Credentials.Credential.hears].
+export fn hears() -> u64 { return u64(address(hear)) }
+
+/// Hears a service that turned a token down. With `insufficient_claims` (continuous access evaluation) it wants a new
+/// one that has the claims of the challenge. Else it may name the tenant that its tokens come from.
+export fn hear(job: ptr, own: ptr, want: ptr, reply: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let answer = &view_from_pointer(&[Exchanges.Reply], reply, 1)[0]
+  if answer.status != 401 { return 0 }
+  let claims = Credentials.challenge(&answer, "Bearer", "claims")
+  if claims != "" and wanted.claims == "" {
+    var text = Jwts.bytes_of(&j, claims, .plain) else ""
+    if length(text) == 0 { text = Jwts.bytes_of(&j, claims, .url) else "" }
+    let d = stack(JsonTexts.Document)
+    if not d.read(text, &j.room) { return 0 }
+    wanted.claims = text
+    wanted.is_new = true
+    return 1
+  }
+  let tenant = challenged_tenant(&answer)
+  if tenant != "" and wanted.tenant == "" {
+    wanted.tenant = tenant
+    return 1
+  }
+  return 0
+}
+
+/// Returns the tenant that a challenge names in the address where its tokens come from, or an empty text.
+export positional fn challenged_tenant(reply: &Exchanges.Reply) -> [u8] {
+  var text = Credentials.challenge(&reply, "Bearer", "authorization_uri")
+  if text == "" { text = Credentials.challenge(&reply, "Bearer", "authorization") }
+  let at = stack(Urls.Url)
+  if not Urls.read(text = text, to = &at) { return "" }
+  return Texts.nth_part(at.path, '/', 1)
+}
+
+// ---- The grants
+
+fn give_application(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let grant = &Credentials.grant_at(to)[0]
+  let s = &setup_at(own)[0]
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "grant_type", "client_credentials")
+  return if ask(&j, &s, &wanted, name_of_proof(s.app.proof), &form, wanted.scope, "", &grant) then 1 else 0
+}
+
+fn give_on_behalf(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let grant = &Credentials.grant_at(to)[0]
+  let s = &setup_at(own)[0]
+  let caller = Secrets.reveal(s.user)
+  let claims = stack(JsonTexts.Document)
+  // A token that is over is not worth a request, and the caller has to know that it is theirs.
+  if Jwts.claims(&j, caller, &claims) {
+    let expires = claims.number_of("exp") else greatest(u64)
+    if expires <= j.now() {
+      let _ = j.fail(.signed_out, ["on behalf of: the token of the caller is over"])
+      return 0
+    }
+  }
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
+  put(&j, &form, "requested_token_use", "on_behalf_of")
+  put(&j, &form, "assertion", caller)
+  return if ask(&j, &s, &wanted, "on behalf of", &form, wanted.scope, "", &grant) then 1 else 0
+}
+
+// The scopes of a user: who it is, and that it may go on without them.
+positional fn user_scope(j: &Jobs.Job, scope: [u8]) -> [u8] {
+  return j.room.joined([scope, " openid profile offline_access"])
+}
+
+// Goes on with the refresh token of an earlier sign-in. It is `none` if there is no such token or it is no longer good,
+// and then somebody has to sign in again.
+positional fn go_on(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, name: [u8], to: &Admissions.Grant) -> bool? {
+  let refresh = stack(Admissions.Grant)
+  if not Credentials.recall(&j, refresh_name(&s), &refresh) { return none }
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "grant_type", "refresh_token")
+  put(&j, &form, "refresh_token", Secrets.reveal(refresh.value))
+  if ask(&j, &s, &want, name, &form, user_scope(&j, want.scope), "", &to) { return true }
+  if j.why != .signed_out { return false }
+  // A service that wants more of the user does not end the sign-in for the others.
+  if j.wanted_claims() == "" { Credentials.forget(&j, refresh_name(&s)) }
+  return none
+}
+
+fn give_code(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let grant = &Credentials.grant_at(to)[0]
+  let s = &setup_at(own)[0]
+  if let is_done = go_on(&j, &s, &wanted, "authorization code", &grant) { return if is_done then 1 else 0 }
+  if not Secrets.is_there(s.user) {
+    let _ = j.fail(.signed_out, ["authorization code: it was used, and what came for it is over"])
+    return 0
+  }
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "grant_type", "authorization_code")
+  put(&j, &form, "code", Secrets.reveal(s.user))
+  if s.redirect != "" { put(&j, &form, "redirect_uri", s.redirect) }
+  if Secrets.is_there(s.verifier) { put(&j, &form, "code_verifier", Secrets.reveal(s.verifier)) }
+  let is_done = ask(&j, &s, &wanted, "authorization code", &form, user_scope(&j, wanted.scope), "", &grant)
+  // A code is good for one time.
+  Secrets.wipe(s.user)
+  s.user = Secrets.Secret()
+  return if is_done then 1 else 0
+}
+
+fn give_device(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let grant = &Credentials.grant_at(to)[0]
+  let s = &setup_at(own)[0]
+  if let is_done = go_on(&j, &s, &wanted, "device code", &grant) { return if is_done then 1 else 0 }
+  return if by_device(&j, &s, &wanted, &grant) then 1 else 0
+}
+
+// "Device authorization grant" of the platform (RFC 8628).
+positional fn by_device(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admissions.Grant) -> bool {
+  let tenant = tenant_for(&j, "device code", s.app.tenant, s.allowed, &want)
+  if tenant == "" { return false }
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "client_id", s.app.client)
+  put(&j, &form, "scope", user_scope(&j, want.scope))
+  let claims = claims_for(&j, want.claims, s.has_cae)
+  if claims != "" { put(&j, &form, "claims", claims) }
+  let reply = stack(Exchanges.Reply)
+  if not post(&j, j.room.joined([s.authority, "/", tenant, "/oauth2/v2.0/devicecode"]), form.used(), &reply) {
+    return false
+  }
+  if reply.status != 200 { return refuse(&j, "device code", &reply) }
+  let d = stack(JsonTexts.Document)
+  if not d.read(reply.body, &j.room) or d.text_of("device_code") == "" {
+    return j.fail(.failed, ["device code: the service answered without a code"])
+  }
+  let place = j.room.joined(["Open ", d.text_of("verification_uri"), " and type ", d.text_of("user_code"), "\n"])
+  let message = d.text_of("message")
+  Surroundings.say(if message != "" then j.room.joined([message, "\n"]) else place)
+  let until = sat(j.now() + min(d.number_of("expires_in") else 900, s.patience))
+  var interval: u32 in 1..=60 = u32(clamp(d.number_of("interval") else 5, 1, 60))
+  let code = d.text_of("device_code")
+  while j.now() < until bound 100000 {
+    if j.left(greatest(u32)) < interval * 1000 { return j.fail(.late, ["device code: nobody signed in in time"]) }
+    Surroundings.sleep(interval * 1000)
+    let next = stack(Lists.List(u8))
+    put(&j, &next, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+    put(&j, &next, "device_code", code)
+    // The scopes and claims went with the first request.
+    if ask(&j, &s, &want, "device code", &next, "", "", &to) { return true }
+    let told = j.room.copy(Jobs.code(&j))
+    // Section 3.5: five seconds more for each such answer.
+    if told == "slow_down" {
+      interval = min(interval + 5, 60)
+    } else if told != "authorization_pending" {
+      if told == "authorization_declined" { j.why = .refused }
+      return false
+    }
+  }
+  return j.fail(.signed_out, ["device code: nobody signed in in time"])
+}
+
+// ---- With a browser
+
+struct Attempt { state: [u8] = "" nonce: [u8] = "" verifier: [u8] = "" redirect: [u8] = "" tenant: [u8] = "" }
+
+// Returns the address of a sign-in for [a] ("Request an authorization code").
+positional fn sign_in_address(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, a: &Attempt, prompt: [u8]) -> [u8] {
+  let query = stack(Lists.List(u8))
+  let challenge = stack([u8; 43])
+  Pkce.challenge(a.verifier, &challenge)
+  put(&j, &query, "client_id", s.app.client)
+  put(&j, &query, "response_type", "code")
+  put(&j, &query, "redirect_uri", a.redirect)
+  // A page takes it from behind the `#`, which no server gets to see.
+  put(&j, &query, "response_mode", if Surroundings.is_page() then "fragment" else "query")
+  put(&j, &query, "scope", user_scope(&j, want.scope))
+  put(&j, &query, "state", a.state)
+  put(&j, &query, "nonce", a.nonce)
+  put(&j, &query, "code_challenge", challenge)
+  put(&j, &query, "code_challenge_method", "S256")
+  if s.hint != "" { put(&j, &query, "login_hint", s.hint) }
+  if prompt != "" { put(&j, &query, "prompt", prompt) }
+  let claims = claims_for(&j, want.claims, s.has_cae)
+  if claims != "" { put(&j, &query, "claims", claims) }
+  return j.room.joined([s.authority, "/", a.tenant, "/oauth2/v2.0/authorize?", query.used()])
+}
+
+positional fn new_attempt(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, redirect: [u8], to: &Attempt) -> bool {
+  let tenant = tenant_for(&j, "interactive browser", s.app.tenant, s.allowed, &want)
+  if tenant == "" { return false }
+  let state = Pkce.new_secret(&j)
+  let nonce = Pkce.new_secret(&j)
+  let verifier = Pkce.new_secret(&j)
+  to = Attempt(state = state, nonce = nonce, verifier = verifier, redirect = redirect, tenant = tenant)
+  return state != "" and nonce != "" and verifier != ""
+}
+
+positional fn decoded(j: &Jobs.Job, pairs: [u8], name: [u8]) -> [u8] {
+  let text = Urls.value_of(pairs = pairs, name = name) else ""
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = true, to = &to) else ""
+}
+
+// Takes the answer [pairs] of a sign-in, checks that it is that of [a], and exchanges its code.
+positional fn take_answer(
+  j: &Jobs.Job,
+  s: &Setup,
+  want: &Credentials.Want,
+  a: &Attempt,
+  pairs: [u8],
+  to: &Admissions.Grant,
+) -> bool {
+  if a.state == "" or not Secrets.same(decoded(&j, pairs, "state"), a.state) {
+    return j.fail(.failed, ["interactive browser: an answer came that belongs to another sign-in, and was thrown away"])
+  }
+  let mistake = decoded(&j, pairs, "error")
+  if mistake != "" {
+    let _ = j.fail(if mistake == "access_denied" then .refused else .signed_out, ["interactive browser: "])
+    j.add_foreign(mistake)
+    j.add(": ")
+    j.add_foreign(Texts.nth_part(decoded(&j, pairs, "error_description"), '\n', 0))
+    j.note(0, mistake)
+    return false
+  }
+  let code = decoded(&j, pairs, "code")
+  if code == "" { return j.fail(.failed, ["interactive browser: the answer has no code in it"]) }
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "grant_type", "authorization_code")
+  put(&j, &form, "code", code)
+  put(&j, &form, "redirect_uri", a.redirect)
+  put(&j, &form, "code_verifier", a.verifier)
+  return ask(&j, &s, &want, "interactive browser", &form, user_scope(&j, want.scope), a.nonce, &to)
+}
+
+fn give_browser(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let grant = &Credentials.grant_at(to)[0]
+  let s = &setup_at(own)[0]
+  if Surroundings.is_page() and s.by_redirect {
+    if let is_done = arrive(&j, &s, &wanted, &grant) { return if is_done then 1 else 0 }
+  }
+  if let is_done = go_on(&j, &s, &wanted, "interactive browser", &grant) { return if is_done then 1 else 0 }
+  if Surroundings.is_page() { return if by_page(&j, &s, &wanted, &grant) then 1 else 0 }
+  return if by_system(&j, &s, &wanted, &grant) then 1 else 0
+}
+
+const thanks: [u8] = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Signed in</title><p>That is all here. You can close this window and go back to the program."
+
+// Has the browser of the system come back to a door on 127.0.0.1. The platform takes any port for `http://localhost`.
+positional fn by_system(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admissions.Grant) -> bool {
+  let asked = stack(Urls.Url)
+  let given = if s.redirect == "" then "http://localhost" else s.redirect
+  if not Urls.read(text = given, to = &asked)
+      or not Urls.has_scheme(url = &asked, scheme = "http")
+      or not (asked.host == "localhost" or asked.host == "127.0.0.1") {
+    return j.fail(.wrong, ["interactive browser: the redirect has to go to this machine, as `http://localhost` does"])
+  }
+  let has_port = Texts.find(text = given[7..] else "", part = ":") != none
+  let port = stack([u32; 1])
+  let door = Surroundings.listen(if has_port then asked.port else 0, port)
+  if door == 0 {
+    return j.fail(.unsupported, ["interactive browser: no port of this machine can be opened for the answer"])
+  }
+  let host = j.room.joined([asked.host, ":", j.room.decimal(port[0])])
+  let redirect = if has_port then given else j.room.joined(["http://", host, asked.path])
+  let a = stack(Attempt)
+  var is_done = false
+  if new_attempt(&j, &s, &want, redirect, &a) {
+    let address = j.room.joined([sign_in_address(&j, &s, &want, &a, ""), "\0"])
+    if j.room.short {
+      let _ = j.short()
+    } else if not Surroundings.show(address) {
+      let _ = j.fail(.unsupported, ["interactive browser: the system opens no browser; take a device code"])
+    } else {
+      let pairs = wait_for_answer(&j, door, host, if asked.path == "" then "/" else asked.path, s.patience)
+      if pairs != "" { is_done = take_answer(&j, &s, &want, &a, pairs, &to) }
+    }
+  }
+  Surroundings.hang_up(door)
+  return is_done
+}
+
+// Waits for the one request that brings the answer, and returns what stands behind its `?`.
+positional fn wait_for_answer(j: &Jobs.Job, door: u64, host: [u8], path: [u8], patience: u32) -> [u8] {
+  let until = sat(Surroundings.now() + u64(j.left(sat(patience * 1000))) * 1000000)
+  while Surroundings.now() < until bound 100000 {
+    let link = Surroundings.accept(door, until)
+    if link == 0 { break }
+    let head: &[u8] = j.room.zeros(16384)
+    var count: u64 = 0
+    let limit = min(until, sat(Surroundings.now() + 10000000000))
+    for _ in 0..1000 {
+      if Texts.find(text = head[0..count], part = "\r\n\r\n") != none { break }
+      let rest = &head[count..] else { break }
+      let got = Surroundings.receive(link, &rest, limit) else 0
+      if got == 0 { break }
+      count = min(sat(count + got), length(head))
+    }
+    let text: [u8] = head[0..count]
+    let line = Texts.nth_part(text, '\r', 0)
+    let target = Texts.nth_part(line, ' ', 1)
+    // Another page in the browser could send something here under another name (DNS rebinding).
+    let is_ours = Texts.find(text = text, part = j.room.joined(["\r\nHost: ", host, "\r\n"])) != none
+        and Texts.nth_part(line, ' ', 0) == "GET"
+        and Texts.nth_part(target, '?', 0) == path
+    let pairs = if is_ours then Texts.nth_part(target, '?', 1) else ""
+    let body = if pairs != "" then thanks else ""
+    let status = if pairs != "" then "HTTP/1.1 200 OK" else "HTTP/1.1 404 Not Found"
+    let answer = j.room.joined([
+      status,
+      "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: ",
+      j.room.decimal(length(body)),
+      "\r\n\r\n",
+      body
+    ])
+    let _ = Surroundings.send(link, answer, limit)
+    Surroundings.hang_up(link)
+    if pairs != "" { return pairs }
+  }
+  let _ = j.fail(.signed_out, ["interactive browser: nobody signed in in time"])
+  return ""
+}
+
+// ---- In a page
+
+// What came back in [url], if it is [redirect] and not another address that begins like it.
+positional fn answer_in(url: [u8], redirect: [u8]) -> [u8] {
+  if not Texts.starts_with(text = url, front = redirect) { return "" }
+  let rest = url[length(redirect)..] else ""
+  if not Texts.starts_with(text = rest, front = "#") and not Texts.starts_with(text = rest, front = "?") { return "" }
+  return rest[1..] else ""
+}
+
+// First in a frame that nobody sees, where the browser still knows the user, and then in a window or by leaving.
+positional fn by_page(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admissions.Grant) -> bool {
+  let a = stack(Attempt)
+  let back: &[u8] = j.room.zeros(16384)
+  if not new_attempt(&j, &s, &want, s.redirect, &a) { return false }
+  let quiet = sign_in_address(&j, &s, &want, &a, "none")
+  // A page that leaves comes back to itself, and a frame would open all of it a second time.
+  let count = if s.by_redirect then 0 else Surroundings.visit(.frame, quiet, s.redirect, &back) else 0
+  if count > 0 {
+    let pairs = answer_in(back[0..count] else "", s.redirect)
+    if take_answer(&j, &s, &want, &a, pairs, &to) { return true }
+  }
+  if not new_attempt(&j, &s, &want, s.redirect, &a) { return false }
+  let address = sign_in_address(&j, &s, &want, &a, "")
+  if s.by_redirect {
+    let kept = stack(Lists.List(u8))
+    j.room.push(&kept, '{')
+    JsonTexts.put_member(&j.room, &kept, "state", a.state)
+    JsonTexts.put_member(&j.room, &kept, "nonce", a.nonce)
+    JsonTexts.put_member(&j.room, &kept, "verifier", a.verifier)
+    JsonTexts.put_member(&j.room, &kept, "tenant", a.tenant)
+    j.room.push(&kept, '}')
+    if not Surroundings.keep_text("sign-in\0", kept.used()) {
+      return j.fail(.unsupported, ["interactive browser: the page has no place to keep the sign-in while it is away"])
+    }
+    let _ = Surroundings.visit(.leave, address, s.redirect, &back)
+    return j.fail(.signed_out, ["interactive browser: the page is on its way to the sign-in"])
+  }
+  let some = Surroundings.visit(.window, address, s.redirect, &back) else 0
+  if some == 0 {
+    return j.fail(
+      .signed_out,
+      ["interactive browser: the window was closed or never opened; a browser opens one only for a click"],
+    )
+  }
+  return take_answer(&j, &s, &want, &a, answer_in(back[0..some] else "", s.redirect), &to)
+}
+
+// Takes the answer that this page was opened with, or says `none` if there is none.
+positional fn arrive(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admissions.Grant) -> bool? {
+  let kept: &[u8] = j.room.zeros(4096)
+  let size = Surroundings.kept_text("sign-in\0", &kept) else { return none }
+  let back: &[u8] = j.room.zeros(16384)
+  let count = Surroundings.visit(.arrived, "", s.redirect, &back) else 0
+  let pairs = answer_in(back[0..count] else "", s.redirect)
+  if pairs == "" { return none }
+  // It is good for one answer.
+  let _ = Surroundings.keep_text("sign-in\0", "")
+  let d = stack(JsonTexts.Document)
+  if not d.read(kept[0..size] else "", &j.room) { return none }
+  let a = stack(Attempt)
+  a.state = d.text_of("state")
+  a.nonce = d.text_of("nonce")
+  a.verifier = d.text_of("verifier")
+  a.redirect = s.redirect
+  a.tenant = d.text_of("tenant")
+  return take_answer(&j, &s, &want, &a, pairs, &to)
+}

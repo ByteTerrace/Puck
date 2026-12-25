@@ -1,0 +1,326 @@
+/// The published examples of signatures, worked out with the cipher of the system: the suite of Signature Version 4,
+/// the examples in the documents of S3, RFC 4231, and the text that Shared Key signs.
+raw module VectorTrials
+import AwsCredentials
+import AzureSignatures
+import Credentials
+import Jobs
+import Lists
+import Signatures4
+import SigningSuite
+import Surroundings
+import Texts
+import TrialRuns
+import Urls
+import Wires
+
+/// Runs them all.
+export positional fn all(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "published examples")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  macs(&r, &j)
+  suite(&r, &j)
+  buckets(&r, &j)
+  shared_key(&r, &j)
+  TrialRuns.end_job(&j)
+}
+
+// RFC 4231, section 4: cases 1, 2, 4 and 6.
+positional fn macs(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let key: &[u8] = j.room.zeros(131)
+  let mac = stack([u8; 32])
+  var good: u32 = 0
+  for i in 0..min(length(key), 20) { key[i] = 0x0B }
+  if Surroundings.hmac(key[0..20] else "", "Hi There", &mac)
+      and j.room.hex(mac) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" {
+    good = sat(good + 1)
+  }
+  if Surroundings.hmac("Jefe", "what do ya want for nothing?", &mac)
+      and j.room.hex(mac) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" {
+    good = sat(good + 1)
+  }
+  let data: &[u8] = j.room.zeros(50)
+  for i in 0..length(data) { data[i] = 0xCD }
+  for i in 0..min(length(key), 25) { key[i] = u8(i + 1) }
+  if Surroundings.hmac(key[0..25] else "", data, &mac)
+      and j.room.hex(mac) == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b" {
+    good = sat(good + 1)
+  }
+  for i in 0..length(key) { key[i] = 0xAA }
+  if Surroundings.hmac(key, "Test Using Larger Than Block-Size Key - Hash Key First", &mac)
+      and j.room.hex(mac) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54" {
+    good = sat(good + 1)
+  }
+  TrialRuns.hold(&r, "HMAC-SHA-256 of the system: 4 cases of RFC 4231", good == 4, "a case differs")
+}
+
+positional fn sign(
+  j: &Jobs.Job,
+  scope: [u8],
+  time: [u8],
+  request: [u8],
+  secret: [u8],
+  region: [u8],
+  service: [u8],
+) -> [u8] {
+  let key = stack([u8; 32])
+  if not Signatures4.signing_key(&j, secret, time, region, service, &key) { return "" }
+  return Signatures4.signature(&j, key, Signatures4.string_to_sign(&j, time, scope, request))
+}
+
+// Each request is taken apart, signed in its header and in its address, and compared with what the suite says.
+positional fn suite(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let time = "20150830T123600Z"
+  let scope = Signatures4.scope_of(&j, time, "us-east-1", "service")
+  var by_header: u32 = 0
+  var by_address: u32 = 0
+  for row in SigningSuite.rows {
+    let end = Texts.find(text = row.request, part = "\n\n") else length(row.request)
+    let body = row.request[end + 2..] else ""
+    let lines = stack(Texts.Cursor(rest = row.request[0..end] else ""))
+    let first = lines.read_part('\n')
+    let method = Texts.nth_part(first, ' ', 0)
+    // A path can have a blank in it.
+    let target = first[length(method) + 1..sat(length(first) - 9)] else ""
+    let path = Texts.nth_part(target, '?', 0)
+    let query = target[length(path) + 1..] else ""
+    let headers = stack(Lists.List(Wires.Header))
+    var name = ""
+    while lines.rest != "" bound 1000 {
+      let line = lines.read_part('\n')
+      if Texts.is_blank(c = line[0] else 'a') {
+        // Folded lines are one value with blanks between.
+        let last = headers.pop() else { break }
+        j.room.push(&headers, Wires.Header(name = name, value = j.room.joined([last.value, " ", Texts.trimmed(line)])))
+        continue
+      }
+      name = Texts.nth_part(line, ':', 0)
+      j.room.push(&headers, Wires.Header(name = name, value = line[length(name) + 1..] else ""))
+    }
+    let digest = Signatures4.digest(&j, body)
+    let how = if row.normalizes then Signatures4.Path.encoded else .encoded_alone
+    let plain = headers.count
+    if true {
+      j.room.push(&headers, Wires.Header(name = "X-Amz-Date", value = time))
+      if row.signs_body { j.room.push(&headers, Wires.Header(name = "x-amz-content-sha256", value = digest)) }
+      if row.token != "" and not row.omits_token {
+        j.room.push(&headers, Wires.Header(name = "X-Amz-Security-Token", value = row.token))
+      }
+      let request = Signatures4.canonical_request(&j, method, path, how, query, headers.used(), digest)
+      let signature = sign(&j, scope, time, request, SigningSuite.secret, "us-east-1", "service")
+      if request == row.canonical and signature == row.signature {
+        by_header = sat(by_header + 1)
+      } else {
+        TrialRuns.hold(&r, row.name, false, request)
+      }
+    }
+    headers.truncate(plain)
+    let names = Signatures4.signed_names(&j, headers.used())
+    let more = stack(Lists.List(u8))
+    j.room.push_all(&more, query)
+    if query != "" { j.room.push(&more, '&') }
+    for part in stack([
+      "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=", SigningSuite.id,
+      "%2F20150830%2Fus-east-1%2Fservice%2Faws4_request&X-Amz-Date=", time, "&X-Amz-Expires=3600&X-Amz-SignedHeaders="
+    ]) {
+      j.room.push_all(&more, part)
+    }
+    let one = stack([u8; 3])
+    for c in names { j.room.push_all(&more, Urls.encoded(c, false, &one)) }
+    if row.token != "" and not row.omits_token {
+      j.room.push_all(&more, "&X-Amz-Security-Token=")
+      for c in row.token { j.room.push_all(&more, Urls.encoded(c, false, &one)) }
+    }
+    let request = Signatures4.canonical_request(&j, method, path, how, more.used(), headers.used(), digest)
+    let signature = sign(&j, scope, time, request, SigningSuite.secret, "us-east-1", "service")
+    if request == row.query_canonical and signature == row.query_signature {
+      by_address = sat(by_address + 1)
+    } else {
+      TrialRuns.hold(&r, j.room.joined([row.name, " in the address"]), false, request)
+    }
+  }
+  let count = length(SigningSuite.rows)
+  TrialRuns.hold(
+    &r,
+    "Signature Version 4: the published suite, 38 requests signed in the header",
+    by_header == count,
+    "",
+  )
+  TrialRuns.hold(&r, "Signature Version 4: the same 38 in the address", by_address == count, "")
+}
+
+const example_secret: [u8] = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+struct Row { method: [u8] path: [u8] query: [u8] name: [u8] value: [u8] body: [u8] signature: [u8] }
+
+const requests: [Row] = [
+  Row(
+    method = "GET",
+    path = "/test.txt",
+    query = "",
+    name = "Range",
+    value = "bytes=0-9",
+    body = "",
+    signature = "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
+  ),
+  Row(
+    method = "PUT",
+    path = "/test%24file.text",
+    query = "",
+    name = "Date",
+    value = "Fri, 24 May 2013 00:00:00 GMT",
+    body = "Welcome to Amazon S3.",
+    signature = "98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd",
+  ),
+  Row(
+    method = "GET",
+    path = "/",
+    query = "lifecycle",
+    name = "",
+    value = "",
+    body = "",
+    signature = "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543",
+  ),
+  Row(
+    method = "GET",
+    path = "/",
+    query = "max-keys=2&prefix=J",
+    name = "",
+    value = "",
+    body = "",
+    signature = "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7",
+  )
+]
+
+// The examples of "Signature calculations" in the reference of S3.
+positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let time = "20130524T000000Z"
+  let scope = Signatures4.scope_of(&j, time, "us-east-1", "s3")
+  var good: u32 = 0
+  for row in requests {
+    let headers = stack(Lists.List(Wires.Header))
+    let digest = Signatures4.digest(&j, row.body)
+    j.room.push(&headers, Wires.Header(name = "Host", value = "examplebucket.s3.amazonaws.com"))
+    j.room.push(&headers, Wires.Header(name = "x-amz-date", value = time))
+    j.room.push(&headers, Wires.Header(name = "x-amz-content-sha256", value = digest))
+    if row.name != "" { j.room.push(&headers, Wires.Header(name = row.name, value = row.value)) }
+    if row.method == "PUT" {
+      j.room.push(&headers, Wires.Header(name = "x-amz-storage-class", value = "REDUCED_REDUNDANCY"))
+    }
+    let request = Signatures4.canonical_request(&j, row.method, row.path, .as_is, row.query, headers.used(), digest)
+    if sign(&j, scope, time, request, example_secret, "us-east-1", "s3") == row.signature { good = sat(good + 1) }
+  }
+  TrialRuns.hold(&r, "S3: 4 documented requests signed in the header", good == 4, "")
+
+  // A page takes no key of a user, and signs addresses with those of a pool.
+  if not Surroundings.is_page() { address_example(&r, &j) }
+
+  // 65 KiB of the letter a, in pieces of 64 KiB, without and with a trailer.
+  let bytes: &[u8] = j.room.zeros(66560)
+  for i in 0..length(bytes) { bytes[i] = 'a' }
+  let key = stack([u8; 32])
+  let _ = Signatures4.signing_key(&j, example_secret, time, "us-east-1", "s3", &key)
+  let plain = Signatures4.in_pieces(
+    &j,
+    key,
+    time,
+    scope,
+    "4f232c4386841ef735655705268965c44a0e4690baa4adea153f7db9fa80a0a9",
+    bytes,
+    65536,
+    "",
+  )
+  let has_all = Texts.starts_with(
+    text = plain,
+    front = "10000;chunk-signature=ad80c730a21e5b8d04586a2213dd63b9a0e99e0e2307b0ade35a65485a288648\r\naaaa",
+  )
+      and Texts.find(
+        text = plain,
+        part = "aaaa\r\n400;chunk-signature=0055627c9e194cb4542bae2aa5492e3c1575bbb81b612b7d234b86a503ef5497\r\naaaa",
+      ) != none
+      and Texts.ends_with(
+        text = plain,
+        end = "aaaa\r\n0;chunk-signature=b6c6ea8a5354eaf15b3cb7646744f4275b71ea724fed81ceb9323e279d449df9\r\n\r\n",
+      )
+  TrialRuns.hold(&r, "S3: the documented body in signed pieces, 66824 bytes", has_all and length(plain) == 66824, "")
+  let trailed = Signatures4.in_pieces(
+    &j,
+    key,
+    time,
+    scope,
+    "106e2a8a18243abcf37539882f36619c00e2dfc72633413f02d3b74544bfeb8e",
+    bytes,
+    65536,
+    "x-amz-checksum-crc32c:sOO8/Q==",
+  )
+  let is_same = Texts.find(
+    text = trailed,
+    part = "10000;chunk-signature=b474d8862b1487a5145d686f57f013e54db672cee1c953b3010fb58501ef5aa2\r\n",
+  ) != none
+      and Texts.find(
+        text = trailed,
+        part = "400;chunk-signature=1c1344b170168f8e65b41376b44b20fe354e373826ccbbe2c1d40a8cae51e5c7\r\n",
+      ) != none
+      and Texts.ends_with(
+        text = trailed,
+        end = "0;chunk-signature=2ca2aba2005185cf7159c6277faf83795951dd77a3a99e6e65d5c9f85863f992\r\nx-amz-checksum-crc32c:sOO8/Q==\r\nx-amz-trailer-signature:d81f82fc3505edab99d459891051a732e8730629a2e4a59689829ca17fe2e435\r\n\r\n",
+      )
+  TrialRuns.hold(&r, "S3: the documented body with a signed trailer", is_same, "")
+}
+
+// The examples of "Authorize with Shared Key".
+positional fn shared_key(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let url = stack(Urls.Url)
+  let headers = stack([
+    Wires.Header(name = "x-ms-version", value = "2015-02-21"),
+    Wires.Header(name = "x-ms-date", value = "Fri, 26 Jun 2015 23:39:12 GMT")
+  ])
+  let _ = Urls.read(
+    text = "https://myaccount.blob.core.windows.net/mycontainer?comp=metadata&restype=container&timeout=20",
+    to = &url,
+  )
+  let first = AzureSignatures.string_to_sign(&j, "myaccount", "GET", &url, headers, 0)
+  let is_first = first == "GET\n\n\n\n\n\n\n\n\n\n\n\nx-ms-date:Fri, 26 Jun 2015 23:39:12 GMT\nx-ms-version:2015-02-21\n/myaccount/mycontainer\ncomp:metadata\nrestype:container\ntimeout:20"
+  let _ = Urls.read(
+    text = "https://myaccount.blob.core.windows.net/mycontainer?restype=container&comp=list&include=snapshots&include=metadata&include=uncommittedblobs",
+    to = &url,
+  )
+  let second = AzureSignatures.string_to_sign(&j, "myaccount", "GET", &url, headers, 0)
+  let is_second = Texts.ends_with(
+    text = second,
+    end = "\n/myaccount/mycontainer\ncomp:list\ninclude:metadata,snapshots,uncommittedblobs\nrestype:container",
+  )
+  TrialRuns.hold(&r, "Blob Storage: the documented texts that Shared Key signs", is_first and is_second, first)
+  // The document names the lines of a signature in an address, and gives no example of one with its key.
+  let terms = stack(AzureSignatures.Terms(
+    account = "myaccount",
+    container = "sascontainer",
+    blob = "blob1.txt",
+    permissions = "rw",
+    start = 1684890835,
+    expiry = 1684919635,
+    addresses = "198.51.100.10-198.51.100.20",
+  ))
+  let text = AzureSignatures.service_text(&j, &terms)
+  let lines = j.room.joined([
+    "rw\n2023-05-24T01:13:55Z\n2023-05-24T09:13:55Z\n/blob/myaccount/sascontainer/blob1.txt\n\n198.51.100.10-198.51.100.20\nhttps\n",
+    AzureSignatures.version, "\nb\n\n\n\n\n\n\n"
+  ])
+  TrialRuns.hold(&r, "Blob Storage: the lines of the documented address with a signature", text == lines, text)
+}
+
+positional fn address_example(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let who = stack(Credentials.Credential)
+  let want = stack(Credentials.Want(
+    scope = "s3",
+    origin = "https://examplebucket.s3.amazonaws.com",
+    region = "us-east-1",
+    moment = 1369353600,
+  ))
+  var link = ""
+  if AwsCredentials.keys(&j, &who, "AKIAIOSFODNN7EXAMPLE", example_secret, "") {
+    link = AwsCredentials.presigned(&j, &who, &want, "GET", "https://examplebucket.s3.amazonaws.com/test.txt", 86400)
+  }
+  let wanted = "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+  TrialRuns.hold(&r, "S3: the documented address with a signature, byte for byte", link == wanted, link)
+}

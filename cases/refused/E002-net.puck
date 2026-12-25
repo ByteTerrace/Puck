@@ -1,0 +1,8 @@
+// What a machine or a service says cannot come into a simulation, not even its clock.
+module Asks
+import Surroundings
+state { n: u64 = 0 }
+tick {
+  // says E002 no edit
+  n = Surroundings.seconds() % 5
+}

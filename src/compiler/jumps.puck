@@ -142,7 +142,7 @@ positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
   }
   for i in 0..count {
     if notes[i].what != .jump or (w.gone[i] else true) { continue }
-    if i >= w.first {
+    if i >= w.first and notes[i].row != Notes.jump_near {
       let to = led(&w, notes, i)
       if to != notes[i].label {
         notes[i].label = to
@@ -169,6 +169,8 @@ positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
       dead = not Notes.goes_on(own)
       continue
     }
+    // It has no other condition, and its label has to stay near.
+    if own.row == Notes.jump_near { continue }
     var to = own.label
     let next = behind(&w, notes, i)
     let after = notes[next] else Assembler.Note()
