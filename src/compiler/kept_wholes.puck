@@ -1,0 +1,236 @@
+/// That a module passed, for the next time that somebody checks the same texts. [KeptTrials] knows the blocks of a
+/// module by the code that they reach. To make that code the module has to be checked with its blocks, and put together
+/// with all that it calls. The key here is of what all of that follows from, so nothing of it is done for a module that
+/// is known:
+///
+///     p.begin(compiler, front, host, beyond, &room)
+///     let key = p.key_of(at, &marks, &room)
+///
+/// What the check of a module gives follows from its text, from what other modules show, from the checker, and from
+/// what it is asked for, which is always the same here. What others show and the code that they have follow from their
+/// texts and from those of all that they import in turn. So the key has
+///
+/// - which compiler this is, the whole of it: any part can change what the checker makes of a text,
+/// - what makes and runs the machine code of a trial, and the number that indexes hash from ([KeptTrials.front_of]),
+/// - what runs it, with all that the processor answers ([KeptTrials.host_words]),
+/// - which modules there are, in their order, by their names, their sorts and the interfaces that they implement, also
+///    those of the library that nobody reads. The checker sees all of these names, whatever the module imports,
+/// - the texts of the module and of all that it leads to ([Part.leads]), by the places of these among the others: what
+///    they import, what the language calls by itself, whose code they call, and who implements an interface,
+/// - whether the `migrate` of one of them is done.
+///
+/// It has nothing that was made of a text, such as an interface or the key of a module that was kept. So a mistake of
+/// what keeps modules ([Sessions]) goes no further here than it would go without this.
+///
+/// Whoever puts a result in looks first whether all that the check looked into has a mark, and all whose code was put
+/// into the trial. A checker that begins to read of another module than these leaves the module without a result, and
+/// not with one whose key leaves something out. The result is only of a module of which nothing was said, not even a
+/// remark. Who takes it says nothing, and counts its blocks.
+module KeptWholes
+import Arenas
+import KeptDigests
+import KeptSteps
+import Lists
+import Pens
+import Supplies
+
+/// A module or an interface, or a world or a node, whose names count too.
+export struct Part {
+  name: [u8] = ""
+  sort: u8 = 0
+  implements: [u8] = ""
+  text: [u8] = ""          /// The digest of its source.
+  leads: [u32] = []        /// The places of those that it leads to, any number of times each.
+  is_settled: bool = false  /// Whether nothing is left to do for its `migrate`.
+  /// Whether it was checked and nothing is wrong with it, and its text says all: not where its `migrate` reads the
+  /// layout of what ran before.
+  is_whole: bool = false
+}
+
+/// The parts of a program, and what all keys have in common.
+export struct Program {
+  is_open: bool
+  parts: Lists.List(Part)  /// Whoever calls [begin] puts them here first.
+  front: [u8]
+}
+
+/// Has [p] be ready for [key_of]. [beyond] are the names of modules that are not among the parts, in memory that stays
+/// as [room] does.
+export positional fn begin(
+  p: &Program,
+  compiler: [u8],
+  front: [u8],
+  host: [u32],
+  beyond: [[u8]],
+  room: &Supplies.Supply,
+) {
+  p.is_open = true
+  p.front = ""
+  if compiler == "" or front == "" { return }
+  let w = stack(Pens.Pen)
+  w.write(&room.from)
+  let _ = w.word(u32(KeptSteps.Of.whole))
+  let _ = w.digest(compiler)
+  let _ = w.digest(front)
+  let _ = w.list(items = host, each = (one) { w.word(one) })
+  let _ = w.word(p.parts.count)
+  for one in p.parts.used() {
+    let _ = w.string(one.name)
+    let _ = w.byte(one.sort)
+    let _ = w.string(one.implements)
+  }
+  for name in beyond { let _ = w.string(name) }
+  if w.is_whole() { p.front = KeptDigests.digest(&room, w.text.used()) }
+}
+
+/// The key of the part at [first], or nothing if it has none. [marks], one for each part, get which ones it leads to,
+/// itself among them.
+export positional fn key_of(p: &Program, first: u32, marks: &[bool], room: &Supplies.Supply) -> [u8] {
+  if p.front == "" or length(marks) != p.parts.count { return "" }
+  let open = stack(Lists.List(u32))
+  marks[first] = true else { return "" }
+  room.push(&open, first)
+  while open.count > 0 bound greatest(u32) {
+    let at = open.pop() else { break }
+    let one = p.parts.get(at) else { return "" }
+    if not one.is_whole or one.text == "" { return "" }
+    let leads = one.leads
+    for next in leads {
+      let is_there = marks[next] else { return "" }
+      if is_there { continue }
+      marks[next] = true
+      room.push(&open, next)
+    }
+  }
+  let w = stack(Pens.Pen)
+  w.write(&room.from)
+  let _ = w.digest(p.front)
+  let _ = w.word(first)
+  for k in 0..p.parts.count {
+    if not (marks[k] else false) { continue }
+    let one = p.parts.get(k) else { break }
+    let _ = w.word(k)
+    let _ = w.digest(one.text)
+    let _ = w.flag(one.is_settled)
+  }
+  return if w.is_whole() and not room.short then KeptDigests.digest(&room, w.text.used()) else ""
+}
+
+// What an example does to the program below, or 0 for nothing.
+enum Change: u8 {
+  none = 0
+  own = 1        // The text of the module,
+  next = 2       // of one that it imports,
+  far = 3        // of one two further on,
+  behind = 4     // and of who implements an interface that this one calls.
+  aside = 5      // The text of a module that nobody imports,
+  called = 6     // and what that is called.
+  more = 7       // One more module that nobody imports,
+  beyond = 8     // and one more name of the library.
+  compiler = 9
+  front = 10
+  host = 11
+  settled = 12
+  swapped = 13   // Two modules change places.
+  before = 14    // A `migrate` far away reads what ran before.
+  lost = 15      // One of them leads to a module that is not there.
+  other = 16     // Someone else implements the interface.
+}
+
+// The key of the module `Top` there: it imports `Near`, that one `Far`, and that one the interface `Face`, which `Own`
+// implements. `Own` imports `Near` in turn.
+positional fn key_after(change: Change, room: &Supplies.Supply) -> [u8] {
+  let p = stack(Program)
+  let text = KeptDigests.digest(&room, "a text")
+  let another = KeptDigests.digest(&room, "another text")
+  let names: [[u8]] = ["Top", "Near", "Far", "Face", "Own", "Aside"]
+  for k in 0..u32(length(names)) {
+    var one = Part(name = names[k], text = text, is_whole = true)
+    if k == 3 { one.sort = 1 }
+    if k == 4 { one.implements = "Face" }
+    if (change == .own and k == 0)
+        or (change == .next and k == 1)
+        or (change == .far and k == 2)
+        or (change == .behind and k == 4)
+        or (change == .aside and k == 5) {
+      one.text = another
+    }
+    if change == .called and k == 5 { one.name = "Beside" }
+    if change == .settled and k == 2 { one.is_settled = true }
+    if change == .before and k == 2 { one.is_whole = false }
+    if change == .other and k == 4 { one.implements = "" }
+    if change == .other and k == 5 { one.implements = "Face" }
+    let places: [u8] = if k == 0 then "11"
+        else if k == 1 then "2"
+        else if k == 2 and change == .lost then "349"
+        else if k == 2 and change == .other then "35"
+        else if k == 2 then "34"
+        else if k == 4 then "13"
+        else ""
+    let leads = stack(Lists.List(u32))
+    for c in places { room.push(&leads, wrap(c - '0')) }
+    one.leads = leads.used()
+    room.push(&p.parts, one)
+  }
+  if change == .more { room.push(&p.parts, Part(name = "More", text = text, is_whole = true)) }
+  if change == .swapped {
+    let far = p.parts.get(2) else Part()
+    let near = p.parts.get(1) else Part()
+    let _ = p.parts.set(index = 1, item = far)
+    let _ = p.parts.set(index = 2, item = near)
+  }
+  let compiler = KeptDigests.digest(&room, if change == .compiler then "one" else "two")
+  let front = KeptDigests.digest(&room, if change == .front then "one" else "two")
+  let library: [[u8]] = ["Lists", "Texts"]
+  p.begin(
+    compiler,
+    front,
+    [1, if change == .host then 3 else 2],
+    library[0..(if change == .beyond then 2 else 1)],
+    &room,
+  )
+  return p.key_of(0, room.zeros(p.parts.count), &room)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 131072]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let key = key_after(.none, &room)
+  key != "" and key_after(.none, &room) == key
+  for k in 1..=u8(Change.other) {
+    let change = Change(k)
+    let now = key_after(change, &room)
+    // Of a module that this one does not lead to only the name counts.
+    if change == .aside {
+      now == key
+    } else if change == .before or change == .lost {
+      now == ""
+    } else {
+      now != "" and now != key
+    }
+  }
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let p = stack(Program)
+  let text = KeptDigests.digest(&room, "a text")
+  for k in 0..3u32 {
+    let leads = stack(Lists.List(u32))
+    if k == 0 { room.push(&leads, 2) }
+    room.push(&p.parts, Part(name = "One", text = text, leads = leads.used(), is_whole = true))
+  }
+  let digest = KeptDigests.digest(&room, "a compiler")
+  let marks = stack([bool; 3])
+  p.begin("", digest, [], [], &room)
+  // Nobody knows which compiler this is.
+  p.is_open and p.key_of(0, &marks, &room) == ""
+  p.begin(digest, digest, [], [], &room)
+  p.key_of(0, &marks, &room) != "" and marks[0] and not marks[1] and marks[2]
+}

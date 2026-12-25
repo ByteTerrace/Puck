@@ -13,8 +13,9 @@ foreign puck { fn work(start: ptr) -> u32 }
 /// What a command has from its start to its end beside its [Shell], which knows where this is ([begin]).
 export struct Kept {
   own: [u8]                    // What [own_digest] gives.
-  lines: KeptResults.Results   /// What is kept of lines with `=>`, and of the blocks of modules. Each is read once for
-  trials: KeptResults.Results  /// the folder that a command keeps things in ([Shelves]).
+  lines: KeptResults.Results   /// What is kept of lines with `=>`, of the blocks of modules by their code, and of
+  trials: KeptResults.Results  /// modules by their texts. Each is read once for the folder that a command keeps things
+  wholes: KeptResults.Results  /// in ([Shelves]).
 }
 
 /// Has [m] know of [kept], which is empty and stays where it is as long as the command lives. Which compiler this is

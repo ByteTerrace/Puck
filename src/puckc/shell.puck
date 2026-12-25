@@ -34,6 +34,7 @@ export struct Shell {
   proves_kept: bool   /// whether to make again what was kept, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   doubts_kept: bool
+  lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
@@ -62,6 +63,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.doubts_kept = kept == "doubt"
   m.proves_kept = m.doubts_kept or kept == "prove"
   m.tells_kept = m.proves_kept or kept == "1"
+  let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
+  m.lessens = processor == "least"
   m.last = now()
   m.start = start
   m.most = 0
