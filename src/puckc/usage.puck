@@ -11,7 +11,7 @@ const lines: [Line] = [
   (
     "run",
     false,
-    "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>]"
+    "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--record]"
   ),
   ("run", false, "                                          [--keep name=file]"),
   (

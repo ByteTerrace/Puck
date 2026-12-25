@@ -62,6 +62,7 @@ struct Options {
   through: Images.Through = .nothing
   // Whether the world in the window sends and gets letters.
   network: bool = false
+  record: bool = false
   given: Lists.List(Given) = Lists.List(memory = [])
   // The names of machines whose addresses go into the words that are given.
   hosts: Lists.List(Shell.Path) = Lists.List(memory = [])
@@ -709,6 +710,10 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
+    if word == "--record" {
+      to.record = true
+      continue
+    }
     if word == "--network" {
       to.network = true
       continue
@@ -984,6 +989,7 @@ positional fn play_in(
   add(&m, &p, p.root)
   add(&m, &p, "--follow")
   if o.network { add(&m, &p, "--network") }
+  if o.record { add(&m, &p, "--record") }
   add_number(&m, &p, "--ticks", o.ticks)
   add_number(&m, &p, "--frames", o.frames)
   add_number(&m, &p, "--cores", m.most)
