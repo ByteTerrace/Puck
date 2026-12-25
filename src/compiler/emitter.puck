@@ -93,13 +93,13 @@ export struct Walk {
   cramped: u32         // The first operation, and 1, whose moves need room in the frame that is not there, or 0.
 }
 
-const push: u8 = row_of("push")
-const pop: u8 = row_of("pop")
-const ret: u8 = row_of("ret")
-const test: u8 = row_of("test")
-const lea: u8 = row_of("lea")
-const zeroupper: u8 = row_of("zeroupper")
-const add: u8 = row_of("add")
+const push: u16 = row_of("push")
+const pop: u16 = row_of("pop")
+const ret: u16 = row_of("ret")
+const test: u16 = row_of("test")
+const lea: u16 = row_of("lea")
+const zeroupper: u16 = row_of("zeroupper")
+const add: u16 = row_of("add")
 const with_subtract: u8 = 5
 const with_compare: u8 = 7
 const rsp: u8 = 4
@@ -113,7 +113,7 @@ const stride: u32 = 4032
 // which finds nothing.
 const rounds: u32 = 16
 
-positional fn row_of(name: [u8]) -> u8 {
+positional fn row_of(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 

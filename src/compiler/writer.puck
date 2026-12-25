@@ -93,11 +93,11 @@ export struct Work {
 
 const none_such: u8 = 255
 const rbp: u8 = 5
-const lea: u8 = row_of("lea")
-const test: u8 = row_of("test")
-const movss: u8 = row_of("movss")
+const lea: u16 = row_of("lea")
+const test: u16 = row_of("test")
+const movss: u16 = row_of("movss")
 
-positional fn row_of(name: [u8]) -> u8 {
+positional fn row_of(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 

@@ -57,23 +57,23 @@ positional fn named(name: [u8]) -> Instructions.Named {
 }
 
 /// The instructions that code asks for by itself.
-export const mov: u8 = named("mov").row
-const lea: u8 = named("lea").row
-const movd: u8 = named("movd").row
-const movss: u8 = named("movss").row
-const movups: u8 = named("movups").row
-const movupd: u8 = named("movupd").row
-const movaps: u8 = named("movaps").row
-const movdqa: u8 = named("movdqa").row
-const movzx: u8 = named("movzx").row
-const movsx: u8 = named("movsx").row
-const movsxd: u8 = named("movsxd").row
-const call_near: u8 = named("call").row
-const xchg: u8 = named("xchg").row
-export const jump_always: u8 = named("jmp").row
-const jump_if: u8 = named("jo").row
-const ret: u8 = named("ret").row
-const undefined: u8 = named("ud1").row
+export const mov: u16 = named("mov").row
+const lea: u16 = named("lea").row
+const movd: u16 = named("movd").row
+const movss: u16 = named("movss").row
+const movups: u16 = named("movups").row
+const movupd: u16 = named("movupd").row
+const movaps: u16 = named("movaps").row
+const movdqa: u16 = named("movdqa").row
+const movzx: u16 = named("movzx").row
+const movsx: u16 = named("movsx").row
+const movsxd: u16 = named("movsxd").row
+const call_near: u16 = named("call").row
+const xchg: u16 = named("xchg").row
+export const jump_always: u16 = named("jmp").row
+const jump_if: u16 = named("jo").row
+const ret: u16 = named("ret").row
+const undefined: u16 = named("ud1").row
 
 /// Whether what follows [n] can run behind it.
 export positional fn goes_on(n: Assembler.Note) -> bool {
@@ -187,7 +187,7 @@ export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u3
 }
 
 /// Notes an instruction by its name, with up to two registers.
-export positional fn put(w: &Notes, row: u8, size: u8, count: u8, a: u8, b: u8) {
+export positional fn put(w: &Notes, row: u16, size: u8, count: u8, a: u8, b: u8) {
   w.add(Assembler.Note(row = row, size = size, a = a, b = b, count = count))
 }
 
@@ -276,7 +276,7 @@ positional fn with_spot(note: Assembler.Note, s: Spot, k: u8) -> Assembler.Note 
 }
 
 // The instruction `row` between two places, on so many bytes.
-positional fn between(w: &Notes, row: u8, size: u8, to: Spot, from: Spot) {
+positional fn between(w: &Notes, row: u16, size: u8, to: Spot, from: Spot) {
   var n = Assembler.Note(row = row, size = size, count = 2)
   n = with_spot(n, to, 0)
   n = with_spot(n, from, 1)

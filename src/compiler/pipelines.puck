@@ -45,8 +45,12 @@ export struct Arguments { of: [i64; 6] by: [i64; 6] }
 /// A register or a word that a turn of a loop changed: its new name, what it is, and what it held before.
 export struct Loosened { name: i64 cell: i64 first: Past }
 
-const carry: u32 = 32
-const flags: u32 = 33
+// Where [State.ready] has the vector registers, the masks, the carry and the other flags, behind the general registers.
+const first_vector: u32 = 16
+const first_mask: u32 = 48
+const carry: u32 = 56
+const flags: u32 = 57
+const all_ready: u32 = 58
 const words: u32 = 128
 const limits: u32 = 32
 const rsp: u32 = 4
@@ -82,7 +86,7 @@ export struct State {
   handed: i64 = 0  // When the caller had stored what it hands over on the stack.
   compared: Compared = Compared()
   registers: [Past; 16]
-  ready: [i64; 34] = 0
+  ready: [i64; 58] = 0
   ended: [i64; 320] = 0
   wrote: [i64; 152] = 0
   queue: [i64; 96] = 0
@@ -416,7 +420,9 @@ positional fn follow_known(m: &Machine, s: &State, i: &Instructions.Step, uses: 
     return
   }
   if uses & (.carry_out | .flags_out) != .nothing { s.compared = Compared() }
-  if uses & .reg_out != .nothing and uses & .reg_vector == .nothing { s.registers[i.reg & 15] = nobody(&m) }
+  if uses & .reg_out != .nothing and uses & (.reg_vector | .reg_mask) == .nothing {
+    s.registers[i.reg & 15] = nobody(&m)
+  }
   if uses & .first_out != .nothing and uses & (.reg_vector | .rm_vector) == .nothing {
     s.registers[i.first & 15] = nobody(&m)
   }
@@ -559,10 +565,10 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   let core = &m.core
   let uses = f.uses
   let counts: u32 = f.counts
-  let is_vector = uses & .reg_vector != .nothing
-  let reg: u32 = (i.reg & 15) + (if is_vector then 16 else 0)
-  let rm: u32 = (i.rm & 15) + (if uses & .rm_vector != .nothing then 16 else 0)
-  let first: u32 = (i.first & 15) + (if uses & (.reg_vector | .rm_vector) != .nothing then 16 else 0)
+  let is_vector = uses & (.reg_vector | .reg_mask) != .nothing
+  let reg = place(i.reg, uses & .reg_vector != .nothing, uses & .reg_mask != .nothing)
+  let rm = place(i.rm, uses & .rm_vector != .nothing, uses & .rm_mask != .nothing)
+  let first = place(i.first, uses & (.reg_vector | .rm_vector) != .nothing, uses & .rm_mask != .nothing)
   let calls = i.is_call()
   let returns = i.map == 0 and i.opcode == 0xC3
   let pushes = i.map == 0 and ((i.opcode >= 0x50 and i.opcode < 0x58) or calls)
@@ -595,6 +601,12 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   var inputs: i64 = 0
   if uses & .reg_in != .nothing { inputs = max(inputs, s.ready[reg]) }
   if uses & .first_in != .nothing { inputs = max(inputs, s.ready[first]) }
+  if i.veil & Instructions.masked != 0 {
+    // What the mask leaves out stays as it was, or becomes zero.
+    inputs = max(inputs, s.ready[first_mask + (i.veil & Instructions.masked)])
+    let keeps = uses & .reg_out != .nothing and uses & .reg_vector != .nothing and i.veil & Instructions.zeroing == 0
+    if keeps { inputs = max(inputs, s.ready[reg]) }
+  }
   if uses & .ax_in != .nothing { inputs = max(inputs, s.ready[0]) }
   if uses & .cx_in != .nothing { inputs = max(inputs, s.ready[1]) }
   if uses & .dx_in != .nothing { inputs = max(inputs, s.ready[2]) }
@@ -692,7 +704,12 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   if calls or returns or (i.is_jump() and not asks) { goes(&m, &s, i.at) }
 }
 
-positional fn out(s: &State, r: u32 in 0..32, ready: i64) {
+// Where [State.ready] has the register with this number.
+positional fn place(number: u8, vector: bool, mask: bool) -> u32 in 0..all_ready {
+  return if mask then first_mask + (number & 7) else if vector then first_vector + (number & 31) else number & 15
+}
+
+positional fn out(s: &State, r: u32 in 0..all_ready, ready: i64) {
   s.ready[r] = ready
   if r < 16 { s.wrote_to[r] = s.order }
 }
@@ -808,7 +825,7 @@ export positional fn wait(m: &Machine, s: &State, more: u64, by: u64) {
   s.registers[rsp] = plus(s.registers[rsp], 8)
   count(&s, more, by)
   next(&s, s.retired, 0)
-  for k in 0..34 { s.ready[k] = s.retired }
+  for k in 0..all_ready { s.ready[k] = s.retired }
 }
 
 /// Begins a call with [count] words of which those in registers wait for the answer in rax of the call that has just
@@ -816,7 +833,7 @@ export positional fn wait(m: &Machine, s: &State, more: u64, by: u64) {
 export positional fn follow(m: &Machine, s: &State, count: u32) {
   let top = s.ready[rsp]
   let answer = s.ready[0]
-  for k in 0..34 { s.ready[k] = answer }
+  for k in 0..all_ready { s.ready[k] = answer }
   s.ready[rsp] = top
   s.handed = s.now
   for k in 0..min(count, 6) { s.ready[min(argument_registers[k], 15)] = free(&s, m.core.loads, answer, 1) }
@@ -830,9 +847,9 @@ export positional fn follow(m: &Machine, s: &State, count: u32) {
 export positional fn join(m: &Machine, a: &State, b: &State) {
   if a.past >= b.past and a.past - b.past < greatest(i64) {
     let apart = i64(min(a.past - b.past, greatest(i64)))
-    for k in 0..34 { a.ready[k] = max(a.ready[k], wrap(b.ready[k] - apart)) }
+    for k in 0..all_ready { a.ready[k] = max(a.ready[k], wrap(b.ready[k] - apart)) }
   } else {
-    for k in 0..34 { a.ready[k] = max(a.ready[k], 0) }
+    for k in 0..all_ready { a.ready[k] = max(a.ready[k], 0) }
   }
   meet(&m, &a, &b)
 }
