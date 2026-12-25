@@ -933,8 +933,9 @@ export positional fn limited(
 }
 
 /// The root of [a], which is not negative.
-export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
-  if not has_operators(&c, a, a, node) { return a }
+export positional fn root(c: &Checking.Checking, of: Checking.Found, node: u32) -> Checking.Found {
+  if not has_operators(&c, of, of, node) { return of }
+  let a = Operators.taken(&c, .root, of)
   let x = plan_of(&c, a, node)
   if not c.goes_on() { return a }
   let f = c.plans.node(x)

@@ -1,0 +1,130 @@
+/// Where a condition cannot hold, nothing gets behind it, and what stands there has nothing to prove. An interpreter
+/// that was made for one program is full of such places. Each condition here asks about a number that is known.
+module WhereNothingGets
+
+struct Small { a: u32 b: u8 = 0 c: [u8; 4] = [1, 2, 3, 4] }
+struct Pair { low: u32 high: u32 } where low <= high
+
+// The count of a shift, in a name and in a member.
+fn shifted(a: u8) -> u8 {
+  let n = u32(40)
+  return if n < 8 then a << n else 0
+}
+fn shifted_by_member(a: u32) -> u32 {
+  let s = stack(Small(a = a))
+  s.b = 48
+  let n = u32(s.b)
+  s.a = if n < 32 then s.a << n else 7
+  return s.a
+}
+fn shifted_down(a: u256, b: u32x4) -> u32 {
+  let n = u32(300)
+  if n < 32 { return u32((a >> n) & 1) | (b >> n).x }
+  return 3
+}
+
+// Behind an early return, on the right of an `and`, in an arm and in a loop.
+fn guarded(a: u32) -> u32 {
+  let n = u32(40)
+  if n >= 32 { return 1 }
+  return a << n
+}
+fn joined(v: [u8]) -> bool {
+  let n = u32(9)
+  return n < 4 and v[n] == 3
+}
+fn chosen(v: [u8; 4], n: u32 in 0..8) -> u32 {
+  let k = n | 8
+  if k < 8 { return match n { 0..=6 { v[k] } 7 { v[n] } } }
+  return k
+}
+fn turns(v: [u8; 4]) -> u32 {
+  let n = u32(9)
+  var sum: u32 = 0
+  while n < 4 bound 3 { sum += v[n] }
+  for i in 0..3 { if n < i { sum += v[n + i] } }
+  return sum
+}
+
+// Divisors, of each sort of number, and a root.
+fn divided(a: u32, b: i256, c: fixed64, d: u32x4) -> u32 {
+  let none_ = u32(0)
+  let wide: i256 = 0
+  let real: fixed64 = 0
+  let below: fixed64 = -2
+  var all: u32 = 1
+  if none_ != 0 { all = a / none_ + a % none_ + (d / u32x4(none_)).x }
+  if wide > 0 { all = u32(b / wide) }
+  if real > 0 { all = u32(floor(c / real)) }
+  if below >= 0 { all = u32(floor(sqrt(below))) }
+  return all
+}
+
+// Indices and parts, of a view, an array and a table, also where the number that is not known stands inside.
+const table: [u8; 4] = [1, 2, 3, 4]
+fn indexed(v: [u8], i: u32) -> u32 {
+  let n = u32(9)
+  let own = stack([u8; 4])
+  if n < 4 {
+    own[n] = v[i]
+    return u32(own[n]) + table[n] + table[i] + u32(length(v[i..n]))
+  }
+  return 5
+}
+
+// What does not fit its type or its place.
+fn fits(n: u32 in 0..4) -> u32 { return n }
+fn ordered(low: u32, high: u32) -> u32 where low <= high { return high - low }
+fn cast(a: u32, i: i64) -> u32 {
+  let n = u32(300)
+  if n < 256 {
+    let one: u8 = u8(n)
+    let two: u32 in 0..9 = a
+    let three: u16 = u16(i)
+    let four = Pair(low = n, high = a)
+    return one + two + three + a + greatest(u32) + fits(n = a) + ordered(low = n, high = a) + four.low + abs(i32(i))
+  }
+  return 6
+}
+
+// By a type. The arm of the other one is there for each.
+fn upper(x: T) -> T where T in unsigned {
+  if bits(T) > 32 { return x >> 32 }
+  return 0
+}
+
+// An `else` for what could fail is not one too many there.
+fn asked(v: [u8], i: u32) -> u32 {
+  let n = u32(300)
+  if n < 256 {
+    let one = v[i] else { return 1 }
+    if let two = v[n] { return two }
+    return one + (v[i] else 0) + (u8(n) else 9)
+  }
+  return 8
+}
+
+// What the arm would have given does not count behind it.
+fn behind(v: [u8; 4], i: u32 in 0..4) -> u8 {
+  let n = u32(9)
+  var at = i
+  if n < 4 { at = 1000 }
+  return v[at]
+}
+
+example {
+  shifted(a = 255) == 0
+  shifted_by_member(a = 5) == 7
+  shifted_down(a = 9, b = u32x4(3)) == 3
+  guarded(a = 5) == 1
+  joined(v = [3, 3]) == false
+  chosen(v = [1, 2, 3, 4], n = 7) == 15
+  turns(v = [1, 2, 3, 4]) == 0
+  divided(a = 9, b = 9, c = 9, d = u32x4(9)) == 1
+  indexed(v = [], i = 70) == 5
+  cast(a = 70, i = -70) == 6
+  upper(x = 5u8) == 0
+  upper(x = 5u64 << 32) == 5
+  asked(v = [], i = 70) == 8
+  behind(v = [1, 2, 3, 4], i = 3) == 4
+}

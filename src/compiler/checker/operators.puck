@@ -371,19 +371,37 @@ export positional fn convert(
   return found
 }
 
+// The number 1 as a value like [a] behind the step [after], or behind all others where that is [Pir.nowhere].
+positional fn one_like(c: &Checking.Checking, a: Checking.Found, after: u32) -> u32 {
+  let here = if after == nowhere then c.draft.here() else after
+  return c.draft.code.result(c.draft.typed_after(here, c.draft.code.type(a.value), 1, c.labels.c))
+}
+
+/// The number [by] as [op] takes it: nothing is divided by zero, shifted past its bits or below, or the root of a
+/// number below zero. Where nothing gets a 1 stands for it, so that the step is one of those that there are, also if it
+/// is worked out in front of the condition.
+export positional fn taken(c: &Checking.Checking, op: Pir.Op, by: Checking.Found) -> Checking.Found {
+  let is_choosy = op == .divide or op == .remainder or op == .shift_left or op == .shift_right or op == .root
+  if not c.learned.is_idle or not is_choosy or not c.goes_on() { return by }
+  if by.gives == .whole or by.gives == .fraction { return c.number(.none, 1, by.after) }
+  if not by.kind.is_integer() and not by.kind.is_fixed() { return by }
+  var own = held(&c, by)
+  own.value = one_like(&c, own, nowhere)
+  own.after = c.draft.here()
+  own.fresh = false
+  own.is_formula = false
+  own.plan = 0
+  return own
+}
+
 /// The value of [a] with a step that says where it lies, if its type says less or [always]. A number needs none. The
 /// step goes behind the step [after], or behind all others where that is [Pir.nowhere].
 export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bool, after: u32) -> u32 {
+  let range = c.range(a)
+  // There is no interval to put in a prove step on a path that cannot run.
+  if range.is_empty() and always and a.gives == .value { return one_like(&c, a, after) }
   if a.gives == .number { return held(&c, a).value }
   if a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant { return a.value }
-  let range = c.range(a)
   if not always and (range.is_empty() or Bounds.full(a.kind).within(range)) { return a.value }
-  // There is no interval to put in a prove step on a path that cannot run. A division
-  // or shift must still have a valid operand even if the step is hoisted.
-  if range.is_empty() {
-    let type = c.draft.code.type(a.value)
-    let here = if after == nowhere then c.draft.here() else after
-    return c.draft.code.result(c.draft.typed_after(here, type, 1, c.labels.c))
-  }
   return c.draft.prove(a.value, range, always, after)
 }

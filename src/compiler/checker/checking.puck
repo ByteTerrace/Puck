@@ -1889,11 +1889,13 @@ export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
 
 /// Where [found] lies, by all that is known here.
 export positional fn range(c: &Checking, found: Found) -> Bounds.Range {
+  if c.learned.is_idle { return Bounds.nothing }
   return if found.gives == .value then c.learned.range(&c.draft, found.value) else found.range
 }
 
 /// Where [found] lies by all that is known of it, as [Learned.proved] says.
 export positional fn proved(c: &Checking, found: Found) -> Bounds.Range {
+  if c.learned.is_idle { return Bounds.nothing }
   return if found.gives == .value then c.learned.proved(&c.draft, found.value) else found.range
 }
 

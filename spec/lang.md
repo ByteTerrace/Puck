@@ -192,9 +192,16 @@ Other expressions take their type's range.
 
 **Conditions.** A branch or `while` body inherits its condition. After an
 early exit the surviving path keeps the opposite facts. Merges keep shared
-facts. Empty ranges mark unreachable code. Comparisons narrow names and
+facts. Comparisons narrow names and
 can exclude zero. Boolean operators propagate constraints. A true `all`
 or false `any` bounds every lane.
+
+Where a condition cannot hold by what is known of its numbers, nothing gets
+behind it. No range, index, count or divisor [has to be proved
+there](../cases/where-nothing-gets.puck), and what a way that nothing takes
+would give does not count behind it. Types are checked as anywhere. Such a condition
+is no mistake, since a type or a constant can decide it. The variant of an enum
+is no number: each arm of a `match` over one is checked.
 
 For unsigned operands, `b < a` proves `a - b >= 1`. Comparing a difference
 or its absolute value bounds both directions per lane. Linear combinations

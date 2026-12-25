@@ -6626,7 +6626,7 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
   let from = seen(&c, node)
   if not c.goes_on() { return from }
   let long = c.proved(from.length)
-  let is_as_long = long.is_one() and long.low.near() == is.count
+  let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == is.count)
   let is_other = from.of != is.of and not (c.migrates and Heirs.moves(&c, from.of, is.of))
   if is_other or not is_as_long or from.at.gives != .value {
     TellTypes.copy(&c, node, is_other or (long.is_one() and not is_as_long))
@@ -7041,7 +7041,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   }
   if writes and not all.at.writes { return TellNames.cannot_pass_view(&c, node, to.type) }
   let long = c.proved(all.length)
-  if want.marks & .sized != .none and not (long.is_one() and long.low.near() == want.count) {
+  let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == want.count)
+  if want.marks & .sized != .none and not is_as_long {
     return TellRanges.size(&c, node, long, want.count)
   }
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
@@ -7698,6 +7699,7 @@ export positional fn asked_for(c: &Checking.Checking, node: u32, to: Checking.Sa
 export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let outer = c.keeps
   let fails = c.fails
+  let from = c.checks.count
   c.keeps = true
   c.fails = true
   let inner = ungrouped(&c, node)
@@ -7709,6 +7711,11 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
   if to.type != 0 and c.row(to.type).is.form == .record { found = valued(&c, node, found) }
   c.keeps = outer
   c.fails = fails
+  // Where nothing gets each answer is yes, which does not make the `else` one too many.
+  let is_there = found.gives == .value or found.gives == .number or found.gives == .parts
+  if c.learned.is_idle and c.checks.count == from and is_there and not Optionals.is_one(&c, found.type) {
+    Elses.require(&c, c.number(.bool, 1, c.draft.here()))
+  }
   return if c.goes_on() and not is_optional and Payloads.is_optional(&c, found.type) then Payloads.opened(&c, found)
       else found
 }

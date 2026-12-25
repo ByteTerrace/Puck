@@ -42,11 +42,12 @@ export positional fn operated(
   c: &Checking.Checking,
   op: Pir.Op,
   one: Checking.Found,
-  two: Checking.Found,
+  other: Checking.Found,
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
+  let two = Operators.taken(&c, op, other)
   if one.gives == .nothing or two.gives == .nothing {
     TellTypes.no_number(&c, node, if one.gives == .nothing then one else two)
     return Checking.Found()
