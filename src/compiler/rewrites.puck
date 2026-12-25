@@ -83,9 +83,11 @@ fn fits(
   found.turned = 0
   found.at[0] = root
   let whole = left[0] else { return false }
-  // What saturates can be asked for. In a rule it is the outermost, and no operation takes its place.
+  // What saturates can be asked for. In a rule it is the outermost, no operation takes its place, and all below it claim
+  // that they fit: held to its type is the exact result, and `sat(wrap(x + y) - x)` is not always `y`.
   let after = left[whole.size] else whole
   let asks = length(left) == whole.size
+  var exactly = false
   for k in 0..min(whole.size, Rules.most) {
     let term = left[k] else { return false }
     see(k = found.at[k], opens = term.is == .step or term.is == .type)
@@ -112,6 +114,7 @@ fn fits(
     if term.is == .type and node.kind != term.kind { return false }
     found.once = found.once and (k == 0 or node.once)
     found.proved = found.proved and node.mode == .proved
+    if k == 0 { exactly = node.mode == .saturate and not asks } else if exactly and node.mode == .wrap { return false }
     if node.op.trades() {
       other = (turns >> min(found.turned, 31)) & 1 == 1
       sat(found.turned += 1)
@@ -445,6 +448,28 @@ example {
   worked(op = .shift_left, a = 1, b = 126) == 1i128 << 126
   worked(op = .shift_left, a = 2, b = 126) == none
   worked(op = .shift_left, a = 1i128 << 100, b = 40) == none
+}
+
+// What saturates goes only where all below it fits.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let terms = stack(Lists.List(Rules.Term))
+  Rules.read(text = "(x + y) - x => y", to = &terms, from = &arena.source) == none
+  for inner in stack([Pir.Mode.proved, .wrap]) {
+    for outer in stack([Pir.Mode.proved, .wrap, .saturate]) {
+      let nodes = stack(Lists.List(Node))
+      let supply = stack(Supplies.Supply)
+      supply.open(&arena.source)
+      supply.push(&nodes, Node(op = .subtract, kind = .u32, mode = outer, a = 1, b = 2))
+      supply.push(&nodes, Node(op = .add, kind = .u32, mode = inner, same = 1, a = 2, b = 3))
+      supply.push(&nodes, Node(kind = .u32, same = 2))
+      supply.push(&nodes, Node(kind = .u32, same = 3))
+      let made = rewrite(terms = terms.used(), nodes = &nodes, root = 0, room = &supply, see = (_, _) { })
+          else Rewritten(rule = 0, node = Pir.nowhere)
+      made.node == (if inner == .wrap and outer == .saturate then Pir.nowhere else 3)
+    }
+  }
 }
 
 // A `not` that is all of a condition holds where what stands behind it does not.

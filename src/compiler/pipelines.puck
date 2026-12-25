@@ -425,8 +425,11 @@ positional fn follow_known(m: &Machine, s: &State, i: &Instructions.Step, uses: 
         else Compared()
     if op == 7 { return }
     let itself = op == 6 and not i.memory and not numbered and i.reg == i.rm
+    let is_logic = (op == 1 or op == 4 or op == 6) and is_number(x) and is_number(y)
+    let logic = if op == 1 then x.by | y.by else if op == 4 then x.by & y.by else x.by ^ y.by
     let made = if op == 0 then sum(&m, x, y, wide)
         else if op == 5 then less(&m, x, y, wide)
+        else if is_logic then cut(Past(by = logic), wide)
         else if itself then Past()
         else nobody(&m)
     if back { s.registers[i.reg & 15] = made } else { put(&s, &i, framed, at, made) }
@@ -964,6 +967,31 @@ positional fn each_of(core: Cores.Core, code: [u8]) -> i64 {
     }
   }
   return i64(sat(cycles(&s) - half) / 2)
+}
+
+// What eax holds behind [code], or -1 for no number that is known.
+positional fn left_in_eax(code: [u8]) -> i64 {
+  let m = stack(Machine)
+  let s = stack(State)
+  begin(&s, 0, false)
+  var at: u32 = 0
+  while at < length(code) bound 64 {
+    let step = stack(Instructions.Step)
+    step = Instructions.read(code, at) else { return -1 }
+    let price = Cores.timing(&m.core, &step) else { return -1 }
+    run(&m, &s, &step, price)
+    at = step.next
+  }
+  return if is_number(s.registers[0]) then s.registers[0].by else -1
+}
+
+// A count that comes of logic is one that is known: `n - n / 8 * 8` is `and eax, 7`.
+example {
+  // mov eax, 78; and eax, 7; then or eax, 8 or xor eax, 7; and `and eax, 7` alone
+  left_in_eax([0xB8, 78, 0, 0, 0, 0x83, 0xE0, 7]) == 6
+  left_in_eax([0xB8, 78, 0, 0, 0, 0x83, 0xE0, 7, 0x83, 0xC8, 8]) == 14
+  left_in_eax([0xB8, 78, 0, 0, 0, 0x83, 0xE0, 7, 0x83, 0xF0, 7]) == 1
+  left_in_eax([0x83, 0xE0, 7]) == -1
 }
 
 // Whether that is as many as were measured, up to a part of ten.

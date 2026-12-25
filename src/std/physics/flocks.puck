@@ -113,6 +113,52 @@ const after_bits = scale_bits - raw_bits
 const margin_bits = 35
 const margin = 1 << margin_bits
 
+// `2^19 / sqrt(k)` in the middle between `k` and `k + 1`, rounded, for each number `k` that the top bits of a sum of squares
+// in [estimated] can be, and 0 for the others.
+const first_root = 64
+const end_root = 768
+const root_bits = 52
+const roots: [u16; 1024] = [for k in 0..1024 {
+    if k >= first_root and k < end_root then u16((isqrt((1u64 << 41) / (2 * u64(k) + 1)) + 1) / 2) else 0
+  }]
+
+// Estimates `2^62 / sqrt(s)` for `s` in 2^58..3 * 2^60, without a root and without a division: it is not too great, and at
+// most 0.75 * 2^-29 of it too small. For any other `s` the result is meaningless.
+//
+// An estimate `y` of `1 / sqrt(x)` that is `1 + e` times too great becomes `y * (3 - x * y * y) / 2`, and that is
+// `1 - 1.5 * e^2 - 0.5 * e^3` times it (Newton). Let `T` be the number that is wanted, which lies in 2^31.2..=2^33.
+// 1. [roots] has `T / 2^17`. Within one step of the table `sqrt(s)` changes by 1 of 128 at most, half to each side, and the
+//    rounding adds 2^-15 where a step is far shorter: `|e| < 1.01 * 2^-8`.
+// 2. `first` is `T / 4` with `|e| < 1.7 * 2^-16`. The bits of `s` that were left out are 2^-26 of it, and what the shifts take
+//    off is less than 2^-29.
+// 3. So the last step comes to less than `1.5 * (1.7 * 2^-16)^2 < 0.27 * 2^-29` too little. The shift of its factor takes less
+//    than 2^-32 off, which is `0.13 * 2^-29`, and the last one less than 1, which is `0.22 * 2^-29`. The factor is too great
+//    by less than 2^-56, which the cube and these hide.
+positional fn over_root(s: u64) -> u64 {
+  let seed: u64 = roots[(s >> root_bits) & 1023]
+  let first = wrap(seed * (wrap((3 << 58) - wrap((s >> 32) * (seed * seed))) >> 12)) >> 32
+  let square: u64 = wrap(first * first)
+  return wrap(first * (wrap((3 << 56) - u64(mul_wide(s, square) >> 64)) >> 25)) >> 30
+}
+
+// `y = over_root(s)` lies where it says, in whole numbers: `y^2 * s` beside 2^124.
+positional fn is_over_root(s: u64 in 1 << 58..3 << 60) -> bool {
+  let y = over_root(s)
+  if y >= 1 << 34 { return false }
+  let one: u256 = 1 << 124
+  let is = u256(y) * y * s
+  return is <= one and is >= one - (one >> 29) - (one >> 30)
+}
+
+property(s: u64 in 1 << 58..3 << 60) { is_over_root(s) }
+
+// The ends of each step of the table, where its numbers are worst.
+property(k: u64 in first_root..end_root, back: u64 in 0..4096) {
+  is_over_root(k << root_bits)
+      and is_over_root((k << root_bits) + back)
+      and is_over_root(((k + 1) << root_bits) - 1 - back)
+}
+
 // The smallest magnitude of the largest lane that [estimated] takes.
 const least_bits = 12
 const least = 1 << least_bits
@@ -124,20 +170,18 @@ const least = 1 << least_bits
 // `t = x * 2^16 / sqrt(S)` is what it would be without the rounding of `d`. Let `u = x * 2^(30 - b)` for each lane, so that
 // the largest `u` lies in 2^29..2^30, and let `N` be the root of the sum of the squares of all `u`. Then
 // `t * 2^46 = 2^62 * u / N`, which is at most 2^62. The estimate is `P = p * scale`.
-// 1. `p = floor(u)`. The root of the sum of the squares of all `p` falls short of `N` by less than `sqrt(3)`, by the triangle
-//    inequality, and `floor` takes less than 1 off it: `N - 2.74 < root <= N`. The largest `p` is at least 2^29, so `root` is
-//    too, and `max` never raises it.
-// 2. `scale = floor(2^62 / root)`, so `2^62 / N - 1 < scale <= 2^62 / root`.
-// 3. From above: `P <= u * 2^62 / root = (2^62 * u / N) * (1 + (N - root) / root)`, so
-//    `P - t * 2^46 < 2^62 * 2.74 / 2^29 = 2.74 * 2^33`.
-// 4. From below, where `u >= 1`: `P > (u - 1) * (2^62 / N - 1) > t * 2^46 - 2^62 / N - u`, with `N >= 2^29` and `u < 2^30`, so
-//    `P - t * 2^46 > -1.13 * 2^33`. Where `u < 1`, `P` is 0 and `t * 2^46 < 2^62 / N <= 2^33`.
+// 1. `p = floor(u)`. The root `R` of the sum of the squares of all `p` falls short of `N` by less than `sqrt(3)`, by the
+//    triangle inequality: `N - 1.74 < R <= N`. The largest `p` is at least 2^29, so `R` is too.
+// 2. `scale` is `2^62 / R` by [over_root], which is never too great and up to `0.75 * 2^-29` of it too little.
+// 3. From above: `P <= u * scale <= (2^62 * u / N) * (1 + (N - R) / R)`, so `P - t * 2^46 < 2^62 * 1.74 / 2^29 = 1.74 * 2^33`.
+// 4. From below, where `u >= 1`: `P > (u - 1) * 2^62 / N * (1 - 0.75 * 2^-29) > t * 2^46 - 2^62 / N - 0.75 * 2^33`, with
+//    `N >= 2^29`, so `P - t * 2^46 > -1.75 * 2^33`. Where `u < 1`, `P` is 0 and `t * 2^46 < 2^62 / N <= 2^33`.
 // 5. `d` is at most 1/2 away from `D = 2^16 * sqrt(S)`, so `|T - t| = x * 2^32 * |D - d| / (d * D) <= t / (2 * d) <= 2^15 / d`.
 //    `sqrt(S)` is at least [least], so `d >= 2^28 - 1/2`, and `|T - t| * 2^46 <= 2^61 / d < 1.01 * 2^33`.
-// Together `|P - T * 2^46| < 3.75 * 2^33`, and [margin] is `4 * 2^33`.
-positional fn estimated(a: u64x3 in 0..=furthest) -> u64x3 in 0..=1 << 63 {
+// Together `|P - T * 2^46| < 2.8 * 2^33`, and [margin] is `4 * 2^33`. So `P` is below `2^62 + 2^35`, and nothing wraps.
+positional fn estimated(a: u64x3 in 0..=furthest) -> u64x3 {
   let p = (a << min(lzcnt(a.x | a.y | a.z), bits(u64) - 1 - least_bits)) >> (bits(u64) - lane_bits)
-  return p * ((1 << scale_bits) / max(isqrt(sum(p * p)), 1 << (lane_bits - 1)))
+  return wrap(p * over_root(sum(p * p)))
 }
 
 // The bits of a fraction from `2 * margin` up.
@@ -152,7 +196,7 @@ const above_margin = (1 << (after_bits - margin_bits - 1)) - 1
 positional fn divided(v: i64x3 in -furthest..=furthest) -> fixed64x3 in -1..=1 {
   let a = u64(abs(v))
   if all(a < least) { return divided_wide(v) }
-  let raised = estimated(a) + (1 << (after_bits - 1)) + margin
+  let raised: u64x3 = wrap(estimated(a) + ((1 << (after_bits - 1)) + margin))
   if any((raised >> (margin_bits + 1)) & above_margin == 0) { return divided_wide(v) }
   // No quotient exceeds 1.0, because `d >= |x| * 2^16`, so `min` never clamps.
   let m = i64(min(raised >> after_bits, one_raw))
