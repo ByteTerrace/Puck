@@ -180,8 +180,7 @@ struct Cell {
   is_filled: bool = false
   is_told: bool = false   // Whether [set] has all that this may show, so that nothing has to be known of its struct.
   doubt: u64 = 0
-  spared: u32 = 0         // The last call that left it as it is, as a number of its own.
-  spared_one: u32 = 0
+  spared: u32 = 0         // The last of what ended that left it as it is, by [Work.sparing].
   hang: u32 = 0           // One more than where in [State.hangs] it stands what [over] hangs on, or 0.
   // One more than the next of [State.cells] in the same thing, and the next one of those at a distance that may be
   // several, or 0.
@@ -276,8 +275,7 @@ struct Work {
   read_heads: &[u32]               // with one more than the last of these for each hash, or 0,
   read_before: Lists.List(u32)     // and the same for the one before each.
   wrong: Lists.List(Wrong)
-  sparing: u32                     // What [Cell.spared] has where what ends now leaves a place as it is,
-  sparing_one: u32                 // and [Cell.spared_one].
+  sparing: u32                     // What [Cell.spared] has where what ends now leaves a place as it is.
   decided: u32                     // The truth value of the result at the next end, as in [Checking.Goes.decides],
   leaf: u32                        // and which of its numbers that is.
   forks: Lists.List(Fork)
@@ -3865,6 +3863,7 @@ struct Due { if_: u32 what: Ending places: Lists.List(Place) }
 // Those of the sources or views that [one] ends which [spares] is about, as [Checking.Told.mask], or 0 for none. If [one]
 // has no such bits it is 1 for the place that it names.
 positional fn spared_of(one: Checking.Told, spares: Checking.Told) -> u256 {
+  if spares.from.key == nowhere { return max(one.mask, 1) }
   if one.does == .drops or one.mask == 0 or spares.ended == 0 {
     let is_that = spares.from == one.from and spares.ended == 0 and (one.does == .drops or one.mask == 0)
     return if not is_that then 0 else max(one.mask, 1)
@@ -3880,16 +3879,11 @@ positional fn spared_of(one: Checking.Told, spares: Checking.Told) -> u256 {
 
 // Has what the call gives back by [tells] be over, as far as that [counts] if its result is as [is] says.
 positional fn end_all(c: &Checking.Checking, w: &Work, tells: [Checking.Told], is: u32) {
-  w.sparing = sat(w.sparing + 2)
-  // Places that show nothing of all that ends, and those of which that is known for some sources.
+  // Places that show nothing of all that ends, or of some sources.
   let some = stack(Lists.List(Checking.Told))
   let firsts = stack(Lists.List(u32))
   for one in tells {
     if one.does != .spares or not counts(one, is) { continue }
-    if one.from.key == nowhere {
-      spare(&c, &w, one, w.sparing)
-      continue
-    }
     let first = first_position(for x in some.used() where x.mask == one.mask and x.into == one.into) else some.count
     put(&c, &firsts, first)
     put(&c, &some, one)
@@ -3922,25 +3916,57 @@ positional fn end_all(c: &Checking.Checking, w: &Work, tells: [Checking.Told], i
   // What ends together ends in one step, and what nothing shows none of comes last.
   for k in 0..all.count {
     let one = all.get(k) else { break }
-    let by = one.by
     let before = all.used()[0..k] else []
-    if by == 0 or any(for x in before { x.by == by }) { continue }
-    w.sparing_one = sat(w.sparing_one + 2)
-    let each = stack(PlaceSets.walk(by))
-    while w.sets.next(&each) bound nowhere {
-      let other = some.get(each.at) else { break }
-      spare(&c, &w, other, w.sparing_one)
+    if one.by != 0 and not any(for x in before { x.by == one.by }) {
+      end_shares(&c, &w, all.used(), some.used(), one.by)
     }
-    end_shares(&c, &w, all.used(), by)
   }
-  w.sparing_one = sat(w.sparing_one + 2)
-  end_shares(&c, &w, all.used(), 0)
+  end_shares(&c, &w, all.used(), some.used(), 0)
 }
 
-// Has what those of [all] end that have [by] be over: what hangs on something first.
-positional fn end_shares(c: &Checking.Checking, w: &Work, all: [Share], by: u64) {
+// Has what those of [all] end that have [by] be over, but for what the rows of [some] show that this names. Where the
+// call may be handed one of several structs, only that of the struct shows nothing of what ended whose own memory did.
+positional fn end_shares(c: &Checking.Checking, w: &Work, all: [Share], some: [Checking.Told], by: u64) {
+  var is_several = false
+  let each = stack(PlaceSets.walk(by))
+  while w.sets.next(&each) bound nowhere {
+    let said = some[each.at] else { break }
+    if not PlaceSets.alone(holders(&c, &w, said.into, nowhere)) { is_several = true }
+  }
+  let done = stack(Lists.List(u32))
+  for one in all {
+    let key = one.one.from.key
+    if one.by != by or has(&done, key) { continue }
+    put(&c, &done, key)
+    let set = possible(&w, known(&w, (w.leads[argument(&w, key).from] else Lead()).set))
+    if not is_several {
+      end_struct(&c, &w, all, some, by, nowhere, nowhere)
+      return
+    }
+    let left = stack(PlaceSets.walk(set))
+    while w.sets.next(&left) bound nowhere { end_struct(&c, &w, all, some, by, key, left.at) }
+  }
+}
+
+// The same for the struct [only] of those that the call is handed as the number [key], or for all if [only] is
+// [nowhere]: what hangs on something first.
+positional fn end_struct(
+  c: &Checking.Checking,
+  w: &Work,
+  all: [Share],
+  some: [Checking.Told],
+  by: u64,
+  key: u32,
+  only: u32,
+) {
+  w.sparing = sat(w.sparing + 1)
+  let each = stack(PlaceSets.walk(by))
+  while w.sets.next(&each) bound nowhere { if let said = some[each.at] { spare(&c, &w, said, key, only) } }
   let dues = stack(Lists.List(Due))
-  for one in all { if one.by == by { ending(&c, &w, one.one, one.if_, one.when, &dues) } }
+  for one in all {
+    if one.by != by or (only != nowhere and one.one.from.key != key) { continue }
+    ending(&c, &w, one.one, one.if_, one.when, only, &dues)
+  }
   for hangs in 0..2 {
     for k in 0..dues.count {
       let one = &dues.used()[k] else { break }
@@ -4763,14 +4789,22 @@ positional fn fill_at(w: &Work, of: u32, at: u32, is_told: bool) {
   if own.is_empty { leave_old(&w, of, at, 0) }
 }
 
-// Notes as [Cell.spared] that what the call gives back is not shown at the places of [said], as it returns.
-positional fn spare(c: &Checking.Checking, w: &Work, said: Checking.Told, turn: u32) {
+// Notes as [Cell.spared] that what the call gives back is not shown at the places of [said], as it returns: of what ends
+// in the struct [only] of those that it is handed as the number [key], or in any if [only] is [nowhere]. Where the call
+// may be handed one of several that is so only of the one that it is.
+positional fn spare(c: &Checking.Checking, w: &Work, said: Checking.Told, key: u32, only: u32) {
   let all = known(&w, holders(&c, &w, said.into, nowhere))
+  let is_own = only != nowhere and said.into.key == key and said.into.deep == 1
+  let if_ = if only == nowhere then 0 else condition(&w, only)
   let row = stack(Row(one = said, left = said.mask))
   while next_place(&row) bound 256 {
+    let at_first = place_in(&c, &w, row.one.into, 0)
     let left = stack(PlaceSets.walk(all))
     while w.sets.next(&left) bound nowhere {
-      let to = place_at(&w, left.at, place_in(&c, &w, row.one.into, 0))
+      let is_it = if is_own then left.at == only
+          else PlaceSets.alone(all) or (if_ != 0 and condition(&w, left.at) == if_ and is_that(&w, left.at, all))
+      if not is_it { continue }
+      let to = place_at(&w, left.at, at_first)
       let of = to.of
       let at = to.at
       var place = cell_at(&w.now, of, at)
@@ -4778,16 +4812,12 @@ positional fn spare(c: &Checking.Checking, w: &Work, said: Checking.Told, turn: 
         place = w.now.cells.count
         add_cell(&c, &w, &w.now, Cell(of = of, at = at, doubt = w.now.ended))
       }
-      if let own = &w.now.cells.used()[place] {
-        if turn == w.sparing { own.spared = turn } else { own.spared_one = turn }
-      }
+      if let own = &w.now.cells.used()[place] { own.spared = w.sparing }
     }
   }
 }
 
-positional fn is_spared(w: &Work, one: Cell) -> bool {
-  return one.spared == w.sparing or one.spared_one == w.sparing_one
-}
+positional fn is_spared(w: &Work, one: Cell) -> bool { return one.spared == w.sparing }
 
 positional fn is_spared_at(w: &Work, of: u32, at: u32) -> bool {
   let one = w.now.cells.get(cell_at(&w.now, of, at)) else { return false }
@@ -4848,19 +4878,20 @@ positional fn sources_from(c: &Checking.Checking, w: &Work, holders: u64, at: u3
   return all
 }
 
-// Puts what the call gives back by [one] into [dues], beside what ends in the same step. It notes that this function does
-// so too.
+// Puts what the call gives back by [one] into [dues], beside what ends in the same step: of the struct [only] of those
+// that it is handed if that is not [nowhere]. It notes that this function does so too.
 positional fn ending(
   c: &Checking.Checking,
   w: &Work,
   one: Checking.Told,
   if_: u32,
   when: u32,
+  only: u32,
   dues: &Lists.List(Due),
 ) {
   let holder = w.leads[argument(&w, one.from.key).from] else { return }
   let since = since_of(&c, &w, one.when, holder.set)
-  let group = stack(Group(left = possible(&w, known(&w, holder.set))))
+  let group = stack(Group(left = if only == nowhere then possible(&w, known(&w, holder.set)) else bit(only)))
   while next_group(&w, &group, holder.at) bound nowhere {
     let own = with_both(group.if_, if_)
     let param = of_param(&w, group.if_)
@@ -6156,8 +6187,8 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
   let mark = c.draft.code.arena.mark()
   let w = stack(Work)
   w.function = at
-  // Odd, so that it is never [Work.sparing].
-  w.sparing_one = 1
+  // More than what a place has of which that was never said.
+  w.sparing = 1
   w.rows = rows
   w.extra = own.flows.count
   for one in rows {
