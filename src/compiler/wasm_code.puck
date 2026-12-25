@@ -48,6 +48,8 @@ export struct Work {
   lasting: Supplies.Supply       /// Where what stays from one function to the next lies.
   names: [Selection.Entry]       /// What each symbol of the module is.
   helps: [WasmHelps.Help]
+  asked: &[bool]                 /// Which of these the code calls.
+  wide: bool                     /// Whether the code is for browsers that have wide arithmetic.
   split_at: u32                  /// The number of the function that runs a loop on several threads, or 0.
   effects: &[WasmFolds.Effect]   /// By its number, how many numbers each function takes and gives.
   first_function: u32            /// The number of the module's first function, behind those that it takes.
@@ -209,6 +211,12 @@ positional fn set(w: &Work, room: &Supplies.Supply, slot: Slot) { w.set_local(&r
 positional fn help(w: &Work, room: &Supplies.Supply, name: [u8]) {
   let place = WasmHelps.place(w.helps, name)
   if place >= length(w.helps) { w.refuse(name) }
+  w.asked[place] = true else { return }
+  if w.wide and WasmHelps.wide_code(name) != 0 {
+    w.op(&room, 0xFC)
+    w.op(&room, WasmHelps.wide_code(name))
+    return
+  }
   w.op(&room, 0x10)
   w.number(&room, u64(w.first_help) + place)
 }
@@ -551,6 +559,18 @@ positional fn sum(
   let stops = step.mode == .saturate or (fixed and step.mode == .proved)
   let own = (w.value_type(w.operand(step, 0))).kind
   if fixed and step.op == .multiply {
+    let shift = i64(if own != other then 62 else i64(kind.fraction()))
+    let is_known = x.low.known or y.low.known
+    let factor = if x.low.known then x.low.number else y.low.number
+    if is_known and factor != 0 and factor < 1 << 63 and factor & sat(factor - 1) == 0 {
+      // Times a power of two.
+      let more = i64(tzcnt(factor)) - shift
+      w.get_long(&room, if x.low.known then y.low else x.low, if x.low.known then other else own)
+      w.long(&room, abs(more))
+      w.help(&room, if more >= 0 then "raise_s" else "near")
+      if kind == .fixed32 { w.hold(&room, kind) } else { w.above_least(&room, kind) }
+      return
+    }
     w.get_long(&room, x.low, own)
     w.get_long(&room, y.low, other)
     w.long(&room, if own != other then 62 else i64(kind.fraction()))
@@ -1810,6 +1830,61 @@ positional fn by_help(w: &Work, room: &Supplies.Supply, step: Pir.Step, name: [u
   w.set_all(&room, v)
 }
 
+// Spreads the low bits of a word over the bits of the known [mask], or gathers them from there, by six steps at most
+// that each move some bits by a power of two (Warren, Hacker's Delight, 7-4 and 7-5).
+positional fn by_mask(w: &Work, room: &Supplies.Supply, step: Pir.Step, mask: u64) {
+  let moved = stack([u64; 6])
+  var rest = mask
+  var before: u64 = wrap(~mask << 1)
+  for i in 0..6 {
+    var odd = before
+    for k in 0..6 { odd = odd ^ wrap(odd << (1u32 << k)) }
+    let some = odd & rest
+    moved[i] = some
+    rest = (rest ^ some) | (some >> (1u32 << i))
+    before = before & ~odd
+  }
+  let a = w.operand(step, 0)
+  let v = step.results.at
+  let held = w.scratch(&room, .i64)
+  w.get_long(&room, w.slot_of(a, 0), w.value_type(a).kind)
+  if step.op == .gather {
+    w.long(&room, wrap(mask))
+    w.op(&room, 0x83)
+  }
+  w.set(&room, held)
+  for turn in 0..6 {
+    let i = if step.op == .gather then turn else 5 - turn
+    let some = moved[i]
+    if some == 0 { continue }
+    // What stays, and what moves.
+    w.get(&room, held)
+    w.long(&room, wrap(~some))
+    w.op(&room, 0x83)
+    w.get(&room, held)
+    if step.op == .gather {
+      w.long(&room, wrap(some))
+      w.op(&room, 0x83)
+      w.long(&room, 1i64 << i)
+      w.op(&room, 0x88)
+    } else {
+      w.long(&room, 1i64 << i)
+      w.op(&room, 0x86)
+      w.long(&room, wrap(some))
+      w.op(&room, 0x83)
+    }
+    w.op(&room, 0x84)
+    w.set(&room, held)
+  }
+  w.get(&room, held)
+  if step.op == .deposit {
+    w.long(&room, wrap(mask))
+    w.op(&room, 0x83)
+  }
+  if type_of(w.value_type(v).kind) == .i32 { w.op(&room, 0xA7) }
+  w.set_all(&room, v)
+}
+
 // Each lane as it points, by the sum of the squares of all.
 positional fn direct(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let a = w.operand(step, 0)
@@ -2074,6 +2149,10 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
     w.by_help(&room, step, if has_sign(w.value_type(w.operand(step, 0)).kind) then "mul_wide_s" else "mul_wide")
   } else if op == .multiply_carryless {
     w.by_help(&room, step, "clmul")
+  } else if (op == .deposit or op == .gather) and w.slot_of(w.operand(step, 1), 0).known {
+    let of = w.operand(step, 1)
+    let mask = w.slot_of(of, 0).number
+    w.by_mask(&room, step, if type_of(w.value_type(of).kind) == .i32 then mask & 0xFFFFFFFF else mask)
   } else if op == .deposit {
     w.by_help(&room, step, "deposit")
   } else if op == .gather {

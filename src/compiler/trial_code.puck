@@ -68,7 +68,7 @@ export struct Host {
   drop: ptr            /// `fn(module: u64)`: takes that away.
   stack: u64           /// How much stack the thread has.
   sha: bool            /// Whether the processor has the x86 SHA instructions.
-  upper: bool          /// Whether the processor runs the code of the upper target.
+  upper: bool          /// Whether the processor, or a browser, runs the code of the upper target.
   windows: bool
   web: bool            /// Whether to try the WebAssembly too.
   /// What code is told that asks the processor. It also says who made that and which one it is: the approximate steps
@@ -78,6 +78,9 @@ export struct Host {
 
 /// Whether [host] can run code.
 export positional fn is_there(host: Host) -> bool { return host.call != null }
+
+/// Whether that is machine code, and not what a browser runs alone.
+export positional fn has_processor(host: Host) -> bool { return host.call != null and host.module == null }
 
 /// How a call ended.
 export enum Way: u8 {
@@ -355,6 +358,7 @@ positional fn make_web(c: &Code, told: &Texts.Writer) -> bool {
     return false
   }
   w.written.counts = c.host.module != null
+  w.written.is_wide = c.host.module != null and c.host.upper
   let is_made = Wasm.write(&room, &work, &m, exports, &told, &w.written)
   work.close()
   if not is_made { return false }

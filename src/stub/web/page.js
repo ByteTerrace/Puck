@@ -154,7 +154,7 @@ class Player {
   async start(words) {
     const { card } = this;
     const program = this.program = new Program(this.files, ['puck', ...words], {
-      shared: isolated && !asks.has('alone'), say, events: card === null ? undefined : events, imports: { gpu: card ? card.calls(() => program) : { ...Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0])), begin: () => 2 } }, stopping: () => card?.release(),
+      shared: isolated && !asks.has('alone'), low: asks.has('low'), say, events: card === null ? undefined : events, imports: { gpu: card ? card.calls(() => program) : { ...Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0])), begin: () => 2 } }, stopping: () => card?.release(),
     });
     this.ended = program.run(await launcher_bytes()).catch(error => { say(2, `${error.stack ?? error}\n`); return 1; });
     this.ended.then(code => { this.over = true; if (code !== 0) say(2, `the world ended with ${code}\n`); });

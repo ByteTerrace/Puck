@@ -852,6 +852,16 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &Wasm
     let v = w.take_whole(&c, 'l')
     let low: Kinds.Kind = if code == 0xC2 then .i8 else if code == 0xC3 then .i16 else .i32
     w.push(&c, 'l', w.extended(&c, v, low, long))
+  } else if code >= 0xFC13 and code <= 0xFC16 {
+    let operands = stack(Lists.List(u32))
+    w.take_all(&c, n.takes, &operands)
+    let symbol = w.twin(WasmLanes.wide[code - 0xFC13])
+    let made = stack([nowhere, nowhere])
+    if w.live {
+      for k in 0..2 { made[k] = c.fresh(long, nowhere, "", 0) }
+      let _ = c.append(Pir.Step(op = .call, symbol = symbol), operands.used(), made, w.here)
+    }
+    for one in made { w.push(&c, 'l', one) }
   } else if code == 0xFC0B {
     let count = w.take_whole(&c, 'l')
     let value = w.take_whole(&c, 'i')
@@ -1454,7 +1464,7 @@ positional fn read_code(
   for k in 0..length(twins) {
     let one = twins[k]
     let code = stack(Lists.List(u8))
-    WasmHelps.write(&room, &code, w.twins, wrap(u32(k)), w.first_twin)
+    WasmHelps.write(&room, &code, w.twins, wrap(u32(k)), w.first_twin, false)
     let body = stack(WasmRules.Bytes(all = code.used()))
     room.push(
       &w.functions,

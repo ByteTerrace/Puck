@@ -65,6 +65,9 @@ const module_of = (bytes, shared) => { if (shared) bytes[needs(bytes).flags] = 7
 class Fault { constructor(at) { this.at = at; } }
 class Left { constructor(call) { this.call = call; } }
 
+// Whether the browser has the instructions for wide arithmetic: a function with an `i64.add128`.
+const is_wide = WebAssembly.validate(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 1, 10, 1, 96, 4, 126, 126, 126, 126, 2, 126, 126, 3, 2, 1, 0, 10, 14, 1, 12, 0, 32, 0, 32, 1, 32, 2, 32, 3, 252, 19, 11));
+
 // Threads that help one that ticks, at most (`Team`).
 const most_helpers = 7;
 
@@ -240,6 +243,7 @@ export class Program {
       wake_up: (at, count) => this.wake(at, count >>> 0),
       thread_with: at => (this.threads.find(one => one.end > at) ?? this.threads[this.threads.length - 1]).id,
       begin_thread: (start, given, end) => { setTimeout(() => { if (!this.dead) this.begin(this.table.get(start), given, end).catch(this.fail); }); return 1; },
+      level: () => is_wide && !this.more.low ? 2 : 1,
       count_cores: () => this.shared ? this.cores() : 1,
       begin_helper: (start, given, end) => {
         const worker = this.spare?.pop();

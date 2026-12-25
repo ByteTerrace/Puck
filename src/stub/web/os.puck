@@ -44,6 +44,8 @@ foreign sysv "page" {
   // The number of the thread that has this address in its stack.
   fn thread_with(at: ptr) -> u64
   fn count_cores() -> u32
+  // 2 where the browser has all that the upper form of the code asks for (`spec/web.md` §4), else 1.
+  fn level() -> u32
   // Places the code that other threads have placed since this one last asked.
   fn take_code()
   fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
@@ -576,6 +578,9 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 
 /// Has a helper know the code that was placed since it last worked.
 export fn catch_up() { take_code() }
+
+/// Which form of the code this browser runs: 2 for the upper one, or 1.
+export fn isa_level() -> u32 { return level() }
 
 /// Has the browser run the module of WebAssembly at [bytes] beside this program, with its constants and cells at
 /// [base]. Writes the addresses of its first [exports] functions to [to], and returns a number for [drop_module], or

@@ -43,7 +43,8 @@ export struct Export { name: [u8] = "" symbol: u32 = 0 }
 /// constants begin in the file. [needs] has what each function takes of the stacks, by its row. [cells_at] is where the
 /// cells begin behind the constants. It takes [needs_bytes] for both. With [counts], which whoever calls [write] sets,
 /// each turn of a loop takes one from the `i64` at [turns_at] behind the constants, and the code stops when that is
-/// below zero.
+/// below zero. With [is_wide], which is set in the same way, it is for browsers that have wide arithmetic, and
+/// [has_wide] says whether that makes other code.
 export struct Made {
   bytes: &[u8]
   tables_at: [u32]
@@ -51,6 +52,8 @@ export struct Made {
   cells_at: u32
   needs_bytes: u32
   counts: bool
+  is_wide: bool
+  has_wide: bool
   turns_at: u32
   needs: [WasmDepths.Need]
 }
@@ -112,6 +115,8 @@ export positional fn write(
   w.lasting.open(&room.from)
   w.names = Selection.index(&room, &m)
   w.helps = WasmHelps.list(&room, WasmHelps.lines)
+  w.asked = room.zeros(length(w.helps))
+  w.wide = made.is_wide
   // The constants: what the checksum looks up, the tables, and behind them the cells, which are zero.
   let constants = stack(Lists.List(u8))
   if any(for step in m.steps.used() { step.op == .checksum }) { put_crc(&room, &constants) }
@@ -238,10 +243,18 @@ export positional fn write(
     }
   }
   let helps = w.helps
+  WasmHelps.mark_called(helps, w.asked)
+  made.has_wide = any(for k in 0..length(helps) { (w.asked[k] else false) and WasmHelps.wide_code(helps[k].name) != 0 })
   for k in 0..length(helps) {
     let one = helps[k]
     WasmBytes.number(&room, &functions, w.signature(typed(&room, one.takes), typed(&room, one.gives)))
-    WasmHelps.write(&room, &code, helps, k, w.first_help)
+    let is_asked = w.asked[k] else false
+    if is_asked {
+      WasmHelps.write(&room, &code, helps, k, w.first_help, w.wide)
+    } else {
+      // Nobody calls it. It keeps its number, and stops.
+      room.push_all(&code, [3, 0, 0, 0x0B])
+    }
   }
   let types = stack(Lists.List(u8))
   WasmBytes.number(&room, &types, w.signatures.count)

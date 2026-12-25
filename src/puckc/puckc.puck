@@ -16,6 +16,7 @@ import Lists
 import Measuring
 import MemoryMap
 import Moving
+import Os
 import Outcomes
 import PageBuilds
 import Planting
@@ -35,8 +36,9 @@ import Why
 import Workspace
 
 entry(start: ptr) -> u32 {
-  let missing = Cpu.missing_baseline_feature()
-  if length(missing) != 0 and Shell.system != "web" {
+  let missing = if Shell.system == "web" then "" else Cpu.missing_baseline_feature()
+  if Shell.system == "web" { Cpu.take_isa(level = Os.isa_level()) }
+  if length(missing) != 0 {
     Shell.warn("puckc needs ")
     Shell.warn(missing)
     Shell.warn(" to run.\n")

@@ -11,9 +11,9 @@
 ///     @name           calls another helper
 ///     b0 ?b0          goes to the block 0, always or if what is on the stack holds
 ///
-/// A number of 128 bits is two words, the low one first. Chrome 159 has the instructions of the wide arithmetic
-/// proposal behind a flag, and Firefox has them since 155. Once all have them, `add_128`, `sub_128`, `mul_wide` and
-/// `mul_wide_s` are one instruction each, and nothing else has to change.
+/// A number of 128 bits is two words, the low one first. Some browsers have instructions for wide arithmetic: Firefox
+/// since 155, and Chrome 159 behind a flag. In code for those `add_128`, `sub_128`, `mul_wide` and `mul_wide_s` are one
+/// instruction each ([wide_code]), wherever they are called.
 module WasmHelps
 import Lists
 import Supplies
@@ -330,13 +330,44 @@ export positional fn list(room: &Supplies.Supply, from: [u8]) -> [Help] {
 
 positional fn plain(letters: [u8]) -> [u8] { return if letters == "_" then "" else letters }
 
+/// What stands behind the prefix 0xFC for the helper [name] in code with wide arithmetic, or 0 for one that stays.
+export positional fn wide_code(name: [u8]) -> u8 {
+  return if name == "add_128" then 0x13
+      else if name == "sub_128" then 0x14
+      else if name == "mul_wide_s" then 0x15
+      else if name == "mul_wide" then 0x16
+      else 0
+}
+
+/// Marks in [asked] all helpers that those which it has call.
+export positional fn mark_called(all: [Help], asked: &[bool]) {
+  var again = true
+  while again bound greatest(u32) {
+    again = false
+    for k in 0..length(all) {
+      if not (asked[k] else false) { continue }
+      let rest = stack(Texts.Cursor(rest = all[k].code))
+      while length(rest.rest) > 0 bound greatest(u32) {
+        let word = rest.read_part(' ')
+        if (word[0] else 0) != '@' { continue }
+        let to = place(all, word[1..] else "")
+        let is_asked = asked[to] else true
+        if is_asked { continue }
+        asked[to] = true else { continue }
+        again = true
+      }
+    }
+  }
+}
+
 /// The place of the helper [name] in [all], or a number past the last.
 export positional fn place(all: [Help], name: [u8]) -> u32 {
   return first_position(for one in all where one.name == name) else greatest(u32)
 }
 
 /// Puts the body of number [nth] of the helpers [all] behind [to], whose functions have the numbers from [first] on.
-export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [Help], nth: u32, first: u32) {
+/// With [wide] they are for a browser that has wide arithmetic.
+export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [Help], nth: u32, first: u32, wide: bool) {
   let one = all[nth] else { return }
   let code = stack(Lists.List(u8))
   let own = one.locals
@@ -348,7 +379,7 @@ export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [He
   let rest = stack(Texts.Cursor(rest = one.code))
   while length(rest.rest) > 0 bound greatest(u32) {
     let word = rest.read_part(' ')
-    if word != "" { put(&room, &code, word, all, first) }
+    if word != "" { put(&room, &code, word, all, first, wide) }
   }
   room.push(&code, 0x0B)
   WasmBytes.number(&room, &to, code.count)
@@ -360,7 +391,7 @@ positional fn number_in(text: [u8], from: u64) -> u32 {
   return clamp(Texts.parse_u64(text = text[from..] else "") else 0)
 }
 
-positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: [Help], first: u32) {
+positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: [Help], first: u32, wide: bool) {
   for one in words {
     if one.text != word { continue }
     room.push(&to, one.code)
@@ -381,6 +412,8 @@ positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: 
   } else if word == "store" or word == "store8" {
     room.push(&to, if word == "store" then 0x37 else 0x3A)
     room.push_all(&to, "\0\0")
+  } else if head == '@' and wide and wide_code(word[1..]) != 0 {
+    room.push_all(&to, [0xFC, wide_code(word[1..])])
   } else if head == '@' {
     room.push(&to, 0x10)
     WasmBytes.number(&room, &to, u64(first) + place(all, word[1..]))

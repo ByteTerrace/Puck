@@ -371,7 +371,7 @@ positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [
 /// and tells why where there is no such program. The file can be read until [close].
 export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores.Store, told: &Texts.Writer) -> &[u8]? {
   w.put_exit()
-  let is_upper = w.linker.target.upper
+  let is_upper = w.linker.target.upper and w.system != .web
   if is_upper and not w.put_guard(&told) { return none }
   let m = &w.merge.to
   let platform = w.linker.target.platform
@@ -440,6 +440,7 @@ positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Wri
   let exports = stack([Wasm.Export; 1])
   exports[0] = Wasm.Export(name = "entry", symbol = main)
   let made = stack(Wasm.Made)
+  made.is_wide = w.linker.target.upper
   let is_made = Wasm.write(&w.linker.room, &work, &m, exports, &told, &made)
   work.close()
   if not is_made { return none }

@@ -7,6 +7,9 @@ import Texts
 /// The name of what fills memory: an address, a byte and a count.
 export const fill: [u8] = "fill"
 
+/// The names of those that do 128 bits in one step, by its code: the sum, the difference and the two products.
+export const wide: [[u8]] = ["wide_add", "wide_sub", "wide_mul_s", "wide_mul"]
+
 /// The name of the twin of the step whose code behind the prefix is [code].
 export positional fn name_of(code: u32, room: &[u8; 8]) -> [u8] {
   let w = stack(Texts.Writer(to = room))
@@ -21,6 +24,19 @@ fn fill lil _ l
 g1 wide 255 & 0x0101010101010101 * s3
 block loop g2 8 <u ?b1 g0 g3 store g0 8 + s0 g2 8 - s2 b0 end end
 block loop g2 eqz ?b1 g0 g3 low store8 g0 1 + s0 g2 1 - s2 b0 end end
+// Numbers of 128 bits
+fn wide_add llll ll l
+g0 g2 + t4 g1 g3 + g4 g0 <u wide +
+fn wide_sub llll ll _
+g0 g2 - g1 g3 - g0 g2 <u wide -
+fn wide_mul ll ll lll
+g0 0xffffffff & g1 0xffffffff & * s2
+g0 32 >>u g1 0xffffffff & * g2 32 >>u + s3
+g0 0xffffffff & g1 32 >>u * g3 0xffffffff & + s4
+g0 g1 * g0 32 >>u g1 32 >>u * g3 32 >>u + g4 32 >>u +
+fn wide_mul_s ll ll ll
+g0 g1 @wide_mul s3 s2
+g2 g3 g0 63 >>s g1 & - g1 63 >>s g0 & -
 // One number in all lanes
 fn v15 i ll l
 g0 wide 255 & 0x0101010101010101 * t1 g1

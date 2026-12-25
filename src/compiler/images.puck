@@ -56,7 +56,8 @@ export struct Work {
   upper: Linker.Linked
   roots: Lists.List(u32)
   system: Programs.System
-  web: Wasm.Made       // The module of WebAssembly, for a page.
+  web: Wasm.Made       // The module of WebAssembly, for a page,
+  wide: Wasm.Made      // and that for a browser with wide arithmetic, if it is another one ([is_two]).
   /// Whether the code goes through WebAssembly and back before it becomes machine code, for whoever wants to see what
   /// that comes to without a browser.
   is_through: bool
@@ -190,7 +191,12 @@ positional fn make_web(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool
     told.write("the system gives no memory for the code")
     return false
   }
-  let is_made = Wasm.write(&room, &work, &m, exports, &told, &w.web)
+  var is_made = Wasm.write(&room, &work, &m, exports, &told, &w.web)
+  if is_made and w.web.has_wide and w.system == .web {
+    w.wide.is_wide = true
+    is_made = Wasm.write(&room, &work, &m, exports, &told, &w.wide)
+    w.is_two = true
+  }
   work.close()
   w.spent.coding = lap(&w)
   return is_made
@@ -198,6 +204,8 @@ positional fn make_web(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool
 
 // Has the module be what a reader makes of the WebAssembly that is written of it, under the names that it had.
 positional fn go_through(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool {
+  // The trials of a check hold the form for every browser, and this the one for those with wide arithmetic.
+  w.web.is_wide = true
   if not w.make_web(&told, &by) { return false }
   let m = &w.merge.to
   let room = &w.merge.room
@@ -278,7 +286,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
       let one = Composer.Import(kind = Composer.of_function, binding = others[at].binding, ordinal = others[at].ordinal)
       room.push(&imports, one)
     }
-    return w.web.bytes
+    return if upper then w.wide.bytes else w.web.bytes
   }
   let text = stack(Lists.List(u8))
   room.push_all(&text, linked.text.used())

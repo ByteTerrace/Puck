@@ -54,7 +54,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
       drop = address(drop),
       stack = stack,
       sha = false,
-      upper = false,
+      upper = Cpu.isa_level() == 2,
       windows = false,
       web = true,
       answers = Answered.Answers(),
