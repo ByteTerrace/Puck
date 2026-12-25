@@ -21,7 +21,7 @@ import Rules
 import Selection
 import Shares
 import Shortages
-import Stores
+import KeptStores
 import Supplied
 import Supplies
 import Swaps
@@ -216,7 +216,7 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
     working { let _ = Worked.run(&c, &to, &m, Worked.patience) }
     inlining {
       let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
-      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(Stores.Store))
+      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(KeptStores.Store))
     }
     handing {
       let stays: &[bool] = c.rows.zeros(m.symbols.count)
@@ -229,7 +229,7 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
         &stack(Blocks.Work),
         &stack(Inliner.Work),
         &stack(KeptSteps.Keys),
-        &stack(Stores.Store),
+        &stack(KeptStores.Store),
       )
     }
     all { }
@@ -1359,7 +1359,7 @@ example {
   bench.emitting.over(&buffer[chosen_end..emitted_end])
   bench.code.room.open(&bench.code.arena.source)
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
-  let nothing = stack(Stores.Store)
+  let nothing = stack(KeptStores.Store)
   let linked = stack(Linker.Linked)
   of.names = Selection.index(&supply, &m)
   let round = Pir.find(of = &m, name = "round") else 0

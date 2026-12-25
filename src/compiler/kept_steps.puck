@@ -1,4 +1,4 @@
-/// What passes made of functions, kept from one build to the next ([Stores]).
+/// What passes made of functions, kept from one build to the next ([KeptStores]).
 ///
 /// A pass makes the steps of one function of what these were, and of what it asks about others. So its key is of the
 /// pass, of the digests of the steps that it reads, and of the answers:
@@ -31,7 +31,7 @@ import Pens
 import Pir
 import PirText
 import Spans
-import Stores
+import KeptStores
 import Supplies
 import Texts
 
@@ -90,7 +90,7 @@ export struct Keys {
 
 /// Begins [k] for the functions of [m]. If [store] is open, it takes and gives what passes make. In a module whose
 /// steps say where they come from it does not: that is not kept.
-export positional fn open(k: &Keys, m: &Pir.Module, store: &Stores.Store) {
+export positional fn open(k: &Keys, m: &Pir.Module, store: &KeptStores.Store) {
   k.keeps = store.is_open and m.marks.count <= 1
   k.takes = k.keeps and store.items.count != 0 and not store.proves
   k.wrong = 0
@@ -227,7 +227,7 @@ positional fn pass(p: &Pens.Pen, it: &Made) {
 export positional fn take(
   k: &Keys,
   c: &Edited.Code,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
   m: &Pir.Module,
   row: u32,
   is_first: bool,
@@ -263,7 +263,7 @@ export positional fn take(
 
 /// Keeps what the pass made of the function in row [row] of [m] under the last key, and the [numbers] that it says.
 /// Whoever changed the function has to come here, also where nothing is kept.
-export positional fn give(k: &Keys, store: &Stores.Store, m: &Pir.Module, row: u32, numbers: [u32], changed: bool) {
+export positional fn give(k: &Keys, store: &KeptStores.Store, m: &Pir.Module, row: u32, numbers: [u32], changed: bool) {
   if not k.keeps { return }
   let f = m.functions.get(row) else { return }
   let made = stack(Made(numbers = numbers, changed = changed))
@@ -440,7 +440,7 @@ struct Did {
 }
 
 // Has a pass add the constant of `own` in [sample], where [now] stands for each [was], and [more] to that of `main`.
-positional fn add(room: &Supplies.Supply, store: &Stores.Store, was: [u8], now: [u8], more: u32) -> Did {
+positional fn add(room: &Supplies.Supply, store: &KeptStores.Store, was: [u8], now: [u8], more: u32) -> Did {
   let source = stack(Lists.List(u8))
   var rest = sample
   while length(rest) > 0 bound nowhere {
@@ -488,7 +488,7 @@ example {
   arena.over(stack([u8; 262144]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let s = stack(Stores.Store)
+  let s = stack(KeptStores.Store)
   s.arena.over(stack([u8; 65536]))
   s.room.open(&s.arena.source)
   s.is_open = true

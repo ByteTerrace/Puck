@@ -24,7 +24,7 @@ import Selection
 import Shell
 import Systems
 import Slices
-import Stores
+import KeptStores
 import Supplies
 import Symbols
 import Texts
@@ -148,7 +148,7 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
   }
   if roots.count == 0 { return }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
-  if not Programs.weave(&code.code, &code.written, &m, roots.used(), &l, stack(Stores.Store), &told) {
+  if not Programs.weave(&code.code, &code.written, &m, roots.used(), &l, stack(KeptStores.Store), &told) {
     w.failed = wrap(w.failed + 1)
     return
   }
