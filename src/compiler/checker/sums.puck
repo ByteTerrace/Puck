@@ -498,7 +498,7 @@ export positional fn is_at_most(l: &Learned.Learned, d: &Draft.Draft, a: u32, mo
   let sum = stack(Sum)
   gather(&d, &sum, a, 1)
   add_number(&sum, sat(0 - most))
-  return is_shown(&l, &d, &sum)
+  return is_low_by_each(&l, &d, &sum, most_nested)
 }
 
 /// Whether [b] is at least [least].
@@ -506,7 +506,7 @@ export positional fn is_reached(l: &Learned.Learned, d: &Draft.Draft, least: i25
   let sum = stack(Sum)
   add_number(&sum, least)
   gather(&d, &sum, b, -1)
-  return is_shown(&l, &d, &sum)
+  return is_low_by_each(&l, &d, &sum, most_nested)
 }
 
 positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {

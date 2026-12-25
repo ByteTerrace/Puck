@@ -184,13 +184,17 @@ export positional fn begin(l: &Learned) {
 
 /// What [value] is beside another value: the same but for a number, over sums with a constant and conversions that keep
 /// it. Where the number is no `i256` it stops in front of that.
-export positional fn term(d: &Draft.Draft, value: u32) -> Term {
+export positional fn term(d: &Draft.Draft, value: u32) -> Term { return walked(&d, value, true) }
+
+// The same, also for a value that a condition left one number, unless it [ends] there: what was known of it before says
+// more than that number.
+positional fn walked(d: &Draft.Draft, value: u32, ends: bool) -> Term {
   var at = value
   var plus: i256 = 0
   while true bound 64 {
     let known = Draft.known(&d, at)[0]
     let own = known.range
-    if own.is_one() {
+    if own.is_one() and (ends or d.code.step(d.code.maker(at)).op == .constant) {
       if let number = own.low.more(plus).held() { return (nowhere, number) }
       break
     }
@@ -522,8 +526,8 @@ export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256
 }
 
 positional fn over(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
-  let x = term(&d, a)
-  let y = term(&d, b)
+  let x = walked(&d, a, false)
+  let y = walked(&d, b, false)
   if l.proved(&d, a).is_empty() or l.proved(&d, b).is_empty() { return greatest(i256) }
   var far = l.beyond(&d, a, b)
   if x.of == nowhere or y.of == nowhere { return far }
