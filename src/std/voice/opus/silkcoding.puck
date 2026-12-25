@@ -669,9 +669,10 @@ export positional fn stereo_encode_pred(ps_range_enc: &OpusCoder.Coder, ix: &[[i
   OpusCoder.ec_enc_icdf(&ps_range_enc, n, SilkTables.stereo_pred_joint_icdf, 8)
   n = 0
   while n < 2 bound 65536 else { return } {
-    let s_1: i32 = ix[n][0]
+    let s_1: i32 = ix[n][0] else 0
     OpusCoder.ec_enc_icdf(&ps_range_enc, s_1, SilkTables.uniform3_icdf, 8)
-    OpusCoder.ec_enc_icdf(&ps_range_enc, ix[n][1], SilkTables.uniform5_icdf, 8) else { return }
+    let s_2: i32 = ix[n][1] else 0
+    OpusCoder.ec_enc_icdf(&ps_range_enc, s_2, SilkTables.uniform5_icdf, 8)
     wrap(n += 1)
   }
 }

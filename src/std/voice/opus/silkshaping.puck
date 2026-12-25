@@ -290,27 +290,29 @@ export positional fn process_gains(ps_enc: &SilkStates.EncoderChannel, ps_enc_ct
     // s = -0.5f * silk_sigmoid( 0.25f * ( psEncCtrl->LTPredCodGain - 12.0f ) );
     let s_q16: i32 = wrap(-SilkMaths.sigm_q15(OpusMaths.rshift_round(wrap(ps_enc_ctrl.ltpred_cod_gain_q7 - 1536), 4)))        // 1536 is 12 in Q7
     for k in 0..ps_enc.s_cmn.nb_subfr {
-      ps_enc_ctrl.gains_q16[k] = OpusMaths.smlawb(ps_enc_ctrl.gains_q16[k], ps_enc_ctrl.gains_q16[k], s_q16)
+      ps_enc_ctrl.gains_q16[k] = OpusMaths.smlawb(ps_enc_ctrl.gains_q16[k], ps_enc_ctrl.gains_q16[k], s_q16) else { return }
     }
   }
   // Limit the quantized signal
   // InvMaxSqrVal = pow( 2.0f, 0.33f * ( 21.0f - SNR_dB ) ) / subfr_length;
-  let inv_max_sqr_val_q16: i32 = SilkMaths.log2lin(OpusMaths.smulwb(wrap(8894 - ps_enc.s_cmn.snr_d_b_q7), 21627)) / ps_enc.s_cmn.subfr_length        // 8894 is 69.4848 in Q7, 21627 is 0.33 in Q16
+  let inv_max_sqr_val_q16: i32 = SilkMaths.log2lin(OpusMaths.smulwb(wrap(8894 - ps_enc.s_cmn.snr_d_b_q7), 21627)) / ps_enc.s_cmn.subfr_length else 0        // 8894 is 69.4848 in Q7, 21627 is 0.33 in Q16
   for k in 0..ps_enc.s_cmn.nb_subfr {
     var res_nrg: i32
     // Soft limit on ratio residual energy and squared gains
-    res_nrg = ps_enc_ctrl.res_nrg[k]
+    res_nrg = ps_enc_ctrl.res_nrg[k] else 0
     var res_nrg_part: i32 = OpusMaths.smulww(res_nrg, inv_max_sqr_val_q16)
-    if ps_enc_ctrl.res_nrg_q[k] > 0 {
-      res_nrg_part = OpusMaths.rshift_round(res_nrg_part, ps_enc_ctrl.res_nrg_q[k])
+    let is_1 = (ps_enc_ctrl.res_nrg_q[k] > 0) else false
+    if is_1 {
+      res_nrg_part = OpusMaths.rshift_round(res_nrg_part, ps_enc_ctrl.res_nrg_q[k]) else 0
     } else {
-      if res_nrg_part >= i32(2147483647) >> wrap(-ps_enc_ctrl.res_nrg_q[k]) {
+      let is_2 = (res_nrg_part >= i32(2147483647) >> (wrap(-ps_enc_ctrl.res_nrg_q[k]) & 31)) else false
+      if is_2 {
         res_nrg_part = 2147483647
       } else {
-        res_nrg_part = wrap(res_nrg_part << wrap(-ps_enc_ctrl.res_nrg_q[k]))
+        res_nrg_part = wrap(res_nrg_part << (wrap(-ps_enc_ctrl.res_nrg_q[k]) & 31)) else 0
       }
     }
-    var gain: i32 = ps_enc_ctrl.gains_q16[k]
+    var gain: i32 = ps_enc_ctrl.gains_q16[k] else 0
     var gain_squared: i32 = OpusMaths.add_sat32(res_nrg_part, OpusMaths.smmul(gain, gain))
     if gain_squared < 32767 {
       // recalculate with higher precision
@@ -319,22 +321,22 @@ export positional fn process_gains(ps_enc: &SilkStates.EncoderChannel, ps_enc_ct
       gain = OpusMaths.sqrt_approx(gain_squared)
       gain = min(gain, 8388607)
       // Q16
-      ps_enc_ctrl.gains_q16[k] = OpusMaths.lshift_sat32(gain, 8)
+      ps_enc_ctrl.gains_q16[k] = OpusMaths.lshift_sat32(gain, 8) else { return }
     } else {
       // Q0
       gain = OpusMaths.sqrt_approx(gain_squared)
       gain = min(gain, 32767)
       // Q16
-      ps_enc_ctrl.gains_q16[k] = OpusMaths.lshift_sat32(gain, 16)
+      ps_enc_ctrl.gains_q16[k] = OpusMaths.lshift_sat32(gain, 16) else { return }
     }
   }
   // Save unquantized gains and gain Index
   OpusMaths.copy(&ps_enc_ctrl.gains_unq_q16, ps_enc_ctrl.gains_q16, ps_enc.s_cmn.nb_subfr)
   ps_enc_ctrl.last_gain_index_prev = ps_shape_st.last_gain_index
   // Quantize gains
-  let own_1 = stack([ps_shape_st.last_gain_index])
-  SilkCoding.gains_quant(&ps_enc.s_cmn.indices.gains_indices, &ps_enc_ctrl.gains_q16, &own_1, (if cond_coding == OpusSizes.code_conditionally then i32(1) else 0), ps_enc.s_cmn.nb_subfr)
-  ps_shape_st.last_gain_index = own_1[0]
+  let own_3 = stack([ps_shape_st.last_gain_index])
+  SilkCoding.gains_quant(&ps_enc.s_cmn.indices.gains_indices, &ps_enc_ctrl.gains_q16, &own_3, (if cond_coding == OpusSizes.code_conditionally then i32(1) else 0), ps_enc.s_cmn.nb_subfr)
+  ps_shape_st.last_gain_index = own_3[0]
   // Set quantizer offset for voiced signals. Larger offset when LTP coding gain is low or tilt is high (ie low-pass)
   if ps_enc.s_cmn.indices.signal_type == OpusSizes.type_voiced {
     // 128 is 1 in Q7
@@ -345,6 +347,6 @@ export positional fn process_gains(ps_enc: &SilkStates.EncoderChannel, ps_enc_ct
     }
   }
   // Quantizer boundary adjustment
-  let quant_offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_enc.s_cmn.indices.signal_type >> 1][ps_enc.s_cmn.indices.quant_offset_type]
+  let quant_offset_q10: i32 = SilkTables.quantization_offsets_q10[ps_enc.s_cmn.indices.signal_type >> 1][ps_enc.s_cmn.indices.quant_offset_type] else 0
   ps_enc_ctrl.lambda_q10 = wrap(1229 + OpusMaths.smulbb(-50, ps_enc.s_cmn.n_states_delayed_decision) + OpusMaths.smulwb(-52428, ps_enc.s_cmn.speech_activity_q8) + OpusMaths.smulwb(-409, ps_enc_ctrl.input_quality_q14) + OpusMaths.smulwb(-818, ps_enc_ctrl.coding_quality_q14) + OpusMaths.smulwb(52429, quant_offset_q10))        // 1229 is 1.2 in Q10, -50 is -0.05 in Q10, -52428 is -0.2 in Q18, -409 is -0.1 in Q12, -818 is -0.2 in Q12, 52429 is 0.8 in Q16
 }
