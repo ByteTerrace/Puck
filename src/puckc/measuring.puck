@@ -45,8 +45,10 @@ const nowhere: u32 = Pir.nowhere
 const nothing: i64 = least(i64)
 // How many cases a function is timed with, of at most twice as many draws.
 const pool: u32 = 4096
-// The bytes of the records of one sample, which the second cache of a core holds.
-const room_bytes: u64 = 384 << 10
+// The bytes of the records of one sample. Those of each of its loops stay in the first cache, where they were just
+// written, as the model has it. Out of the second one some loops wait for each record and some for none, by whether the
+// processor fetches ahead in time.
+const room_bytes: u64 = 36 << 10
 // The cycles that the longer loop of a sample is to take, about 200 microseconds, and the fewest calls of the shorter.
 const aim: u64 = 900000
 const least_batch: u64 = 32
@@ -748,10 +750,6 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
         order[i] = wrap(u32(w.draw() % max(b.cases, 1))) else { break }
         if apart { long_order[i] = (longest.get(wrap(w.draw() % max(longest.count, 1))) else 0) else { break } }
       }
-      if not b.changes() {
-        b.fill(order[0..sat(3 * n)] else [], &usual)
-        if apart { b.fill(long_order[0..sat(3 * n)] else [], &other) }
-      }
       for k in 0..columns { turn[k] = k else { break } }
       Chance.shuffle(items = &turn, seed = (wrap(u32(w.draw())), wrap(u32(w.draw()))))
       for k in turn {
@@ -967,9 +965,9 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
   let small = &room[0..sat(n * stride)] else { return Call() }
   let large = &room[sat(n * stride)..sat(sat(3 * n) * stride)] else { return Call() }
   let before = w.watched()
-  if b.changes() { b.fill(order[0..n] else [], &small) }
+  b.fill(order[0..n] else [], &small)
   let one = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts)
-  if b.changes() { b.fill(order[n..sat(3 * n)] else [], &large) }
+  b.fill(order[n..sat(3 * n)] else [], &large)
   let two = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts)
   let after = w.watched()
   var why = judged(one)

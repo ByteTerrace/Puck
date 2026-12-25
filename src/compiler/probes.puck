@@ -674,9 +674,6 @@ export positional fn fill(b: &Bench, order: [u32], to: &[u8]) {
   }
 }
 
-/// Whether a call can change what a record holds, so that it is filled again before each loop.
-export positional fn changes(b: &Bench) -> bool { return b.stack_bytes != 0 }
-
 // ---- Another function in the place of one
 
 // Whether [a] and [b] take and give the same.
