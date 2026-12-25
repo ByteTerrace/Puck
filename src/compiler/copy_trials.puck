@@ -1,7 +1,7 @@
 /// Tries [StructCopies] on structs whose members come from several places. The struct is written member by member, as
 /// the front end does it, and in most ways that there are ([Way]) a whole one is written to the same address in front
-/// of it or behind it, in pieces of 32 bytes, as `Blocks` does it, or of 64. Then the steps that the pass left are played, and
-/// each member has to hold what it was given last.
+/// of it or behind it, in pieces of 32 bytes, as `Blocks` does it, or of 64. Then the steps that the pass left are
+/// played, and each member has to hold what it was given last.
 ///
 /// Bytes that no member has may hold anything. No other byte in memory may change.
 module CopyTrials

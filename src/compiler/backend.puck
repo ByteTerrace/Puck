@@ -186,6 +186,20 @@ positional fn pass(
   return true
 }
 
+/// Shows in [to] the steps that the passes make of [f] for the [target], which stay until the next function. Returns
+/// `false` if there is no room.
+export positional fn passed(
+  b: &Bench,
+  m: &Pir.Module,
+  names: [Selection.Entry],
+  terms: &[Rules.Term],
+  f: Pir.Function,
+  target: Target,
+  to: &Pir.Body,
+) -> bool {
+  return Pir.show(of = &m, function = f, to = &to) and b.pass(&m, names, terms, target.upper, f.effect == .node, &to)
+}
+
 /// Makes the code of [f], which [Bench.made] has then. [names] says what the symbols of [m] are ([Selection.index]) and
 /// [terms] are the rules that values go by. What is wrong stands in the faults of [Bench.chosen] and [Bench.made].
 export positional fn make(
@@ -208,8 +222,7 @@ export positional fn make(
   s.upper = target.upper
   s.platform = target.platform
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = f, to = &body)
-      or not b.pass(&m, names, terms, target.upper, f.effect == .node, &body) {
+  if not b.passed(&m, names, terms, f, target, &body) {
     s.fault = .room
     return
   }

@@ -455,6 +455,9 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
       return two(&c, &b, .least, held, all(&c, &b, u128(max(limit, 0))))
     }
   }
+  if op == .count_ones and b.upper and b.bytes == 8 and c.type(x) == b.lane {
+    return put(&c, &b, Pir.Step(op = .lanes_ones), [low(&c, &l, &b, x)], b.all)
+  }
   if op.within(.least, .bits_xor) { return two(&c, &b, op, exact(&c, &l, &b, x), exact(&c, &l, &b, y)) }
   if whole and (op.within(.add, .multiply) or op == .shift_left) {
     if step.mode != .saturate { return low(&c, &l, &b, value) }
@@ -2332,7 +2335,14 @@ positional fn doing(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Doing {
 // about as long as so many turns that are foreseen ([foreseen]), however few it has, and one that nobody foresees is
 // worth as many turns as [missed] says. Where no workload tells how often that is, it is two times in five, and never
 // where the turns are `known`.
-const foreseen: [[i64; 4]; 6] = [[1, 1, 1, 1], [5, 5, 5, 5], [6, 6, 6, 6], [10, 9, 8, 7], [9, 8, 7, 4], [14, 19, 15, 13]]
+const foreseen: [[i64; 4]; 6] = [
+  [1, 1, 1, 1],
+  [5, 5, 5, 5],
+  [6, 6, 6, 6],
+  [10, 9, 8, 7],
+  [9, 8, 7, 4],
+  [14, 19, 15, 13],
+]
 const missed: [i64; 6] = [0, 16, 9, 10, 9, 16]
 positional fn masks_from(c: &Edited.Code, l: &Apart.Loop, b: &Block, known: bool) -> i64 in 1..=19 {
   let step = c.step(l.at)

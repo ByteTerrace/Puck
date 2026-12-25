@@ -92,8 +92,8 @@ struct Work {
   is_looked: bool
 }
 
-/// Does all regions of [c]. In code of a node, which is [ordered], it joins only what no other thread looks at. No piece
-/// is larger than [widest] bytes. Returns whether that may decide what it did: some of it has 64 bytes.
+/// Does all regions of [c]. In code of a node, which is [ordered], it joins only what no other thread looks at. No
+/// piece is larger than [widest] bytes. Returns whether that may decide what it did: some of it has 64 bytes.
 export positional fn run(c: &Edited.Code, ordered: bool, widest: u32 in 32..=64) -> bool {
   let w = stack(Work)
   w.widest = widest
@@ -538,16 +538,7 @@ positional fn pieces(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) {
 
 // Has a loop write [turns] times [size] bytes from [to] on: [value], or where that is [nowhere] what lies [at] bytes
 // behind the address [from] and further.
-positional fn repeat(
-  c: &Edited.Code,
-  w: &Work,
-  to: i64,
-  from: u32,
-  at: i64,
-  value: u32,
-  turns: u32,
-  size: u32,
-) {
+positional fn repeat(c: &Edited.Code, w: &Work, to: i64, from: u32, at: i64, value: u32, turns: u32, size: u32) {
   let mark = c.step(w.last).mark
   let word = Pir.single(kind = .u64)
   let start = constant(&c, &w, word, 0)
