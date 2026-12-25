@@ -10,8 +10,7 @@
 /// Each version of a line has a function of its own ([Checking.Test.line]) and so a key of its own. That is the digest
 /// of this compiler, and with it the provers, the rules that they know and how far they look, of the code of that
 /// function, which is both sides, what stands behind `when` and what has to hold for the parameters, of the code of all
-/// that it calls and what they call, and of the types of the parameters, where each number of them lies, and the ranges
-/// and the choices that it has.
+/// that it calls and what they call, and of all that decides which inputs it has ([Drawn.put_key]).
 ///
 /// The code has neither the names nor the order of functions in it, and no names of values. What stands behind `via` is
 /// tried with the tests of a module and says nothing of whether the line holds, so it is not there either.
@@ -92,28 +91,7 @@ export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u
 export positional fn key_of(p: &Proofs, m: &Pir.Module, root: u32, i: &Drawn.Inputs, room: &Supplies.Supply) -> [u8] {
   let more = stack(Lists.List(u32))
   for k in 0..length(p.compiler) / 4 { room.push(&more, load(u32, p.compiler[4 * k..]) else 0) }
-  room.push_all(&more, [i.bytes, i.leaves.count, i.items.count])
-  for one in i.leaves.used() {
-    room.push_all(&more, [u8(one.type.kind), one.type.lanes, one.at, if one.points then 1 else 0])
-  }
-  for one in i.items.used() {
-    var is: u32 = 0
-    for each in stack([one.many, one.closed, one.chooses, one.partial]) { is = 2 * (is & 7) + (if each then 1 else 0) }
-    // Other numbers are only those that are drawn more often.
-    let known = if one.closed then one.known.each(i.known.used()) else []
-    room.push_all(&more, [is, u8(one.kind), one.at, one.tag, wrap(u32(length(known)))])
-    for number in stack([one.low, one.span, one.named]) { put_wide(&room, &more, number) }
-    for number in known { put_wide(&room, &more, number) }
-  }
-  for fact in i.facts.used() {
-    let names = fact.names.each(i.names.used())
-    room.push(&more, wrap(u32(length(names))))
-    put_wide(&room, &more, wrap(fact.plus))
-    for name in names {
-      room.push(&more, name.item)
-      put_wide(&room, &more, wrap(name.times))
-    }
-  }
+  Drawn.put_key(&i, &room, &more)
   // And from what the function says with all that it reaches. In which order the functions stand is no part of that.
   let s = &p.names
   s.begin(.line)
@@ -138,10 +116,6 @@ export positional fn key_of(p: &Proofs, m: &Pir.Module, root: u32, i: &Drawn.Inp
     s.put(stack([s.place(fold)]))
   }
   return s.done()
-}
-
-positional fn put_wide(room: &Supplies.Supply, to: &Lists.List(u32), number: u256) {
-  for part in 0..8u32 { room.push(&to, wrap(u32(number >> (32 * part)))) }
 }
 
 // ---- What is known
@@ -374,41 +348,24 @@ example {
   p.begin(&m, [], "", &room)
   let i = stack(Drawn.Inputs)
   one_input(&i, &room)
+  // Of a view the line takes numbers of one byte, from 0 to 9.
+  room.push(&i.inner, Drawn.Item(kind = .u8, span = 9))
   let key = p.key_of(&m, main, &i, &room)
-  // All that is known of what the line takes counts, but not which numbers are drawn more often.
-  let was = i.items.get(0) else { return false }
-  for k in 0..13 {
-    var one = was
-    let leaf = &i.leaves.used()[0] else { return false }
-    leaf = Drawn.Leaf(type = Pir.single(kind = .u32))
-    i.bytes = 0
-    if k == 0 { one.many = true }
-    if k == 1 { one.kind = .i32 }
-    if k == 2 { one.at = 4 }
-    if k == 3 { one.tag = 0 }
-    if k == 4 { one.named = 1 }
-    if k == 5 { one.low = 1 << 200 }
-    if k == 6 { one.span = 10 }
-    if k == 7 { one.closed = true }
-    if k == 8 { one.chooses = true }
-    if k == 9 { one.partial = true }
-    if k == 10 { leaf.at = 4 }
-    if k == 11 { leaf.points = true }
-    if k == 12 { i.bytes = 64 }
-    i.items.set(index = 0, item = one)
-    p.key_of(&m, main, &i, &room) != key
+  // [Drawn.put_key] shows that all of the inputs counts. Here two lines differ in the range of the numbers in a view
+  // alone, in which parameter a number is of, and in what an element is.
+  for k in 0..3 {
+    let item = &i.items.used()[0] else { return false }
+    let inner = &i.inner.used()[0] else { return false }
+    if k == 0 { inner.span = 10 }
+    if k == 1 { item.owner = 1 }
+    if k == 2 { item.element.count = 1 }
+    let there = p.key_of(&m, main, &i, &room)
+    there != "" and there != key
+    inner.span = 9
+    item.owner = 0
+    item.element.count = 0
   }
-  i.bytes = 0
-  i.leaves.set(index = 0, item = Drawn.Leaf(type = Pir.single(kind = .u32)))
-  var one = was
-  one.known.count = 1
-  i.items.set(index = 0, item = one)
   p.key_of(&m, main, &i, &room) == key
-  one.closed = true
-  i.items.set(index = 0, item = one)
-  let closed = p.key_of(&m, main, &i, &room)
-  i.known.set(index = 0, item = 6)
-  p.key_of(&m, main, &i, &room) != closed
 }
 
 example {

@@ -13,6 +13,7 @@
 /// A number is kept as 256 bits, and a range as its first number and how many more there are. Differences wrap, so this
 /// holds with and without a sign.
 module Drawn
+import Arenas
 import Chance
 import Checking
 import Claims
@@ -1809,4 +1810,130 @@ export positional fn write_part(
     if k >= nth { break }
     write_value(&c, &r, &to, &from, &at, params[k].type.type, false)
   }
+}
+
+// ---- What it follows from
+
+// Puts [number] behind [to], the low half of it first.
+positional fn put_long(r: &Supplies.Supply, to: &Lists.List(u32), number: u64) {
+  r.push(&to, wrap(u32(number)))
+  r.push(&to, wrap(u32(number >> 32)))
+}
+
+positional fn put_wide(r: &Supplies.Supply, to: &Lists.List(u32), number: u256) {
+  for part in 0..4u32 { put_long(&r, &to, wrap(u64(number >> (64 * part)))) }
+}
+
+// Puts all of [one] but its type behind [to]: a type is a number of one check, and what follows from it stands in the
+// other members ([know]).
+positional fn put_item(r: &Supplies.Supply, to: &Lists.List(u32), one: Item) {
+  var is: u32 = 0
+  for each in stack([one.many, one.closed, one.chooses, one.partial]) { is = 2 * (is & 7) + (if each then 1 else 0) }
+  r.push_all(&to, [is, u8(one.kind), one.at, one.tag, one.facts, one.owner, one.length_at, one.stride])
+  for span in stack([one.known, one.names, one.element]) { r.push_all(&to, [span.at, span.count]) }
+  for number in stack([one.named, one.low, one.span]) { put_wide(&r, &to, number) }
+}
+
+/// Puts behind [to] all that decides which inputs [i] has and which of them are made, as [list] left it. So two blocks
+/// that have the same words here are tried on the same inputs, as long as this module is the same.
+export positional fn put_key(i: &Inputs, r: &Supplies.Supply, to: &Lists.List(u32)) {
+  r.push_all(&to, [i.bytes, i.leaves.count, i.items.count, i.inner.count])
+  r.push_all(&to, [i.facts.count, i.names.count, i.known.count])
+  for one in i.leaves.used() {
+    r.push_all(&to, [u8(one.type.kind), one.type.lanes, one.type.open, one.at, if one.points then 1 else 0, one.item])
+  }
+  for one in i.items.used() { put_item(&r, &to, one) }
+  for one in i.inner.used() { put_item(&r, &to, one) }
+  for one in i.facts.used() {
+    r.push_all(&to, [one.names.at, one.names.count])
+    put_wide(&r, &to, bits_of(one.plus))
+  }
+  for one in i.names.used() {
+    r.push_all(&to, [one.item, one.fact, one.next])
+    put_long(&r, &to, wrap(u64(one.times)))
+  }
+  for number in i.known.used() { put_wide(&r, &to, number) }
+}
+
+// Whether the words of [i] are other ones than [was], which they are again once the change is taken back.
+positional fn is_noticed(i: &Inputs, r: &Supplies.Supply, was: [u32]) -> bool {
+  let now = stack(Lists.List(u32))
+  put_key(&i, &r, &now)
+  return now.used() != was
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let i = stack(Inputs)
+  r.push(&i.leaves, Leaf(type = Pir.single(kind = .u32)))
+  r.push(&i.items, Item(kind = .u32, span = 9))
+  r.push(&i.inner, Item(kind = .u8, span = 9))
+  r.push(&i.facts, Fact())
+  r.push(&i.names, Name())
+  r.push(&i.known, 5)
+  let all = stack(Lists.List(u32))
+  put_key(&i, &r, &all)
+  let was = all.used()
+  not is_noticed(&i, &r, was)
+  // Each member of an item counts, of one in a view too, but not the number of its type.
+  for is_inner in stack([false, true]) {
+    let own = if is_inner then i.inner.used() else i.items.used()
+    for k in 0..19 {
+      let one = &own[0] else { return false }
+      let before = one
+      if k == 0 { one.type = 7 }
+      if k == 1 { one.many = true }
+      if k == 2 { one.kind = .i32 }
+      if k == 3 { one.at = 4 }
+      if k == 4 { one.tag = 0 }
+      if k == 5 { one.named = 1 << 200 }
+      if k == 6 { one.low = 1 << 200 }
+      if k == 7 { one.span = 10 }
+      if k == 8 { one.facts = 1 }
+      if k == 9 { one.closed = true }
+      if k == 10 { one.chooses = true }
+      if k == 11 { one.partial = true }
+      if k == 12 { one.owner = 1 }
+      if k == 13 { one.known.count = 1 }
+      if k == 14 { one.names.at = 1 }
+      if k == 15 { one.element.count = 1 }
+      if k == 16 { one.length_at = 8 }
+      if k == 17 { one.stride = 4 }
+      if k == 18 { one.element.at = 1 }
+      is_noticed(&i, &r, was) == (k != 0)
+      one = before
+    }
+  }
+  for k in 0..15 {
+    let leaf = &i.leaves.used()[0] else { return false }
+    let fact = &i.facts.used()[0] else { return false }
+    let name = &i.names.used()[0] else { return false }
+    if k == 0 { leaf.type.kind = .i32 }
+    if k == 1 { leaf.type.lanes = 2 }
+    if k == 2 { leaf.type.open = 1 }
+    if k == 3 { leaf.at = 4 }
+    if k == 4 { leaf.points = true }
+    if k == 5 { leaf.item = 1 }
+    if k == 6 { fact.names.at = 1 }
+    if k == 7 { fact.names.count = 1 }
+    if k == 8 { fact.plus = -1 }
+    if k == 9 { name.item = 1 }
+    if k == 10 { name.times = -1 }
+    if k == 11 { name.fact = 1 }
+    if k == 12 { name.next = 1 }
+    if k == 13 { let _ = i.known.set(index = 0, item = 6) }
+    if k == 14 { i.bytes = 64 }
+    is_noticed(&i, &r, was)
+    leaf = Leaf(type = Pir.single(kind = .u32))
+    fact = Fact()
+    name = Name()
+    let _ = i.known.set(index = 0, item = 5)
+    i.bytes = 0
+  }
+  not is_noticed(&i, &r, was)
+  // A new member of one of these needs a line above and one in [put_key].
+  size(Item) == 168 and size(Leaf) == 16 and size(Fact) == 32 and size(Name) == 24
 }

@@ -1,0 +1,20 @@
+// An `example` that the interpreter gives up on, and that has no machine code since no thread has a stack for all the
+// calls that it may have open: nobody tried it, and that is no pass.
+module TiredExample
+
+// Each call has 4 KiB, and 65536 can be open: 256 MiB.
+fn deep(n: u64) -> u64 depth 65536 bound 65536 {
+  let room = stack([u64; 512])
+  room[n & 511] = n
+  if n == 0 { return room[5] }
+  return (deep(n = n / 2) else 0) ^ room[(n / 3) & 511]
+}
+
+example {
+  var all: u64 = 0
+  for k in 0..4000000u64 { all = wrap(all * 31 + k) }  // says X004 "gives up after ten million steps"
+  deep(n = all) != 1
+}
+
+// Few steps are enough for the interpreter alone.
+example { deep(n = 9) == 0 }

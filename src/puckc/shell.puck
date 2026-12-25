@@ -37,8 +37,7 @@ export struct Shell {
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
   start: ptr      // Where the system put the arguments.
-  own: &[u8]      // Room for what [own_digest] gives,
-  knows_own: bool  // and whether it is there.
+  own: [u8]       // What [own_digest] gives.
 }
 
 /// Opens [m] for the process that began with [start].
@@ -67,7 +66,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
-  m.own = m.room.zeros(Pens.digest_bytes)
+  // Once, and before the command begins: later another file can lie at the path of the program.
+  m.own = m.read_own()
   return true
 }
 
@@ -334,16 +334,16 @@ export positional fn shown(m: &Shell, path: [u8]) -> [u8] {
 }
 
 /// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
-export positional fn own_digest(m: &Shell) -> [u8] {
-  if not m.knows_own {
-    let mark = m.arena.mark()
-    let bytes = m.read(m.own_path()) else { return "" }
-    let to = &m.own[0..Pens.digest_bytes] else { return "" }
-    KeptDigests.hash(bytes, to)
-    m.arena.reset(mark)
-    m.knows_own = true
-  }
-  return m.own
+export positional fn own_digest(m: &Shell) -> [u8] { return m.own }
+
+positional fn read_own(m: &Shell) -> [u8] {
+  let to: &[u8] = m.room.zeros(Pens.digest_bytes)
+  let out = &to[0..Pens.digest_bytes] else { return "" }
+  let mark = m.arena.mark()
+  let bytes = m.read(m.own_path()) else { return "" }
+  KeptDigests.hash(bytes, out)
+  m.arena.reset(mark)
+  return to
 }
 
 /// The path of the program that runs.
