@@ -23,9 +23,12 @@ positional fn late(x: T, y: T, of: fn(x: T, y: T) -> T) -> T where T in integer 
   return made
 }
 
-// What [of] makes of the numbers [i] and [j] of [ends], which are constants here: the compiler works all of it out, and
-// leaves 25 numbers to choose from. Each call hands on a block of its own. That makes it a function of its own, which
-// is called once and so stands where it is called, however many steps [of] takes. [like] says the type.
+// What [of] makes of the numbers [i] and [j] of [ends], which are constants here. Each call hands on a block of its
+// own. That makes it a function of its own, which is called once and so stands where it is called, and [of] goes into
+// its loop if it is short and no loop or call is left in it. Then the compiler works all of it out, and leaves 25
+// numbers to choose from. A rest of 256 bits is a loop of 256 turns, and so are the quotient and the rest of an `i128`,
+// which are made in 256 bits since the quotient of the least number by -1 fits no `i128`. Those stay calls of [of]: the
+// processor works out both sides, and nothing of the compiler is compared. [like] says the type.
 fn known(like: T, i: u32 in 0..5, j: u32 in 0..5, of: fn(x: T, y: T) -> T) -> T where T in integer {
   let top: T = T(1) << (bits(T) - 1)
   let most: T = wrap(top - 1)
@@ -55,6 +58,49 @@ fn known(like: T, i: u32 in 0..5, j: u32 in 0..5, of: fn(x: T, y: T) -> T) -> T 
   if j == 2 { return late(all, most, (a, b) { of(x = a, y = b) }) }
   if j == 3 { return late(all, top, (a, b) { of(x = a, y = b) }) }
   return late(all, all, (a, b) { of(x = a, y = b) })
+}
+
+// [x] out of a loop of one turn: the compiler knows it no sooner than what [late] gives.
+positional fn carried(x: T) -> T where T in integer {
+  var made: T = 0
+  for turn: u32 in 0..1 { made = x }
+  return made
+}
+
+// The product of the numbers [i] and [j] of [ends] that stops at the ends of the type. Of 256 bits it takes more steps
+// than go into the loop of [late] from 25 places, so they stand here for each pair, where both numbers come out of a
+// loop of their own.
+fn known_held_product(like: T, i: u32 in 0..5, j: u32 in 0..5) -> T where T in integer {
+  let zero: T = 0
+  let one: T = 1
+  let top: T = T(1) << (bits(T) - 1)
+  let most: T = wrap(top - 1)
+  let all: T = ~T(0)
+  if i == 0 and j == 0 { return sat(carried(zero) * carried(zero)) }
+  if i == 0 and j == 1 { return sat(carried(zero) * carried(one)) }
+  if i == 0 and j == 2 { return sat(carried(zero) * carried(most)) }
+  if i == 0 and j == 3 { return sat(carried(zero) * carried(top)) }
+  if i == 0 and j == 4 { return sat(carried(zero) * carried(all)) }
+  if i == 1 and j == 0 { return sat(carried(one) * carried(zero)) }
+  if i == 1 and j == 1 { return sat(carried(one) * carried(one)) }
+  if i == 1 and j == 2 { return sat(carried(one) * carried(most)) }
+  if i == 1 and j == 3 { return sat(carried(one) * carried(top)) }
+  if i == 1 and j == 4 { return sat(carried(one) * carried(all)) }
+  if i == 2 and j == 0 { return sat(carried(most) * carried(zero)) }
+  if i == 2 and j == 1 { return sat(carried(most) * carried(one)) }
+  if i == 2 and j == 2 { return sat(carried(most) * carried(most)) }
+  if i == 2 and j == 3 { return sat(carried(most) * carried(top)) }
+  if i == 2 and j == 4 { return sat(carried(most) * carried(all)) }
+  if i == 3 and j == 0 { return sat(carried(top) * carried(zero)) }
+  if i == 3 and j == 1 { return sat(carried(top) * carried(one)) }
+  if i == 3 and j == 2 { return sat(carried(top) * carried(most)) }
+  if i == 3 and j == 3 { return sat(carried(top) * carried(top)) }
+  if i == 3 and j == 4 { return sat(carried(top) * carried(all)) }
+  if j == 0 { return sat(carried(all) * carried(zero)) }
+  if j == 1 { return sat(carried(all) * carried(one)) }
+  if j == 2 { return sat(carried(all) * carried(most)) }
+  if j == 3 { return sat(carried(all) * carried(top)) }
+  return sat(carried(all) * carried(all))
 }
 
 fn sum(x: T, y: T) -> T where T in integer { return wrap(x + y) }
@@ -124,7 +170,7 @@ property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) {
   known(like = like, i = i, j = j, of = difference) == difference(x = x, y = y)
   known(like = like, i = i, j = j, of = held_difference) == held_difference(x = x, y = y)
   known(like = like, i = i, j = j, of = product) == product(x = x, y = y)
-  known(like = like, i = i, j = j, of = held_product) == held_product(x = x, y = y)
+  known_held_product(like = like, i = i, j = j) == held_product(x = x, y = y)
   known(like = like, i = i, j = j, of = rest) == rest(x = x, y = y)
   known(like = like, i = i, j = j, of = less) == less(x = x, y = y)
   known(like = like, i = i, j = j, of = at_most) == at_most(x = x, y = y)
