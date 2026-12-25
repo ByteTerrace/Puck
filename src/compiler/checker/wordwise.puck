@@ -5,6 +5,7 @@
 ///
 /// Of two known numbers each of these is known too.
 module Wordwise
+import Bits
 import Bounds
 import Checking
 import Evaluator
@@ -82,14 +83,13 @@ export positional fn spread(
   }
   // Of a mask that is not known, only its length is.
   let known = to.is_one()
-  let high: i256 = if gathers then min(from.high.near(), ones(if known then popcount(bits) else 64 - lzcnt(bits)))
-      else if known then deposit(ones(64 - lzcnt(most)), bits)
+  let asked: u64 = Bits.low_mask(count = if known then popcount(bits) else Bits.bit_length(x = bits))
+  let given: u64 = Bits.low_mask(count = Bits.bit_length(x = most))
+  let high: i256 = if gathers then min(from.high.near(), asked)
+      else if known then deposit(given, bits)
       else to.high.near()
   return Operators.work(&c, free(op, Bounds.between(0, high)), a, mask)
 }
-
-// The number of [count] one bits.
-positional fn ones(count: u64) -> u64 { return if count >= 64 then greatest(u64) else (1u64 << (count & 63)) - 1 }
 
 /// The product of [a] and [b] in a type of twice the width. Both have one type, of 64 or of 128 bits.
 export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Checking.Found {

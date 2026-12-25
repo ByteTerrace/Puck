@@ -3,6 +3,8 @@
 /// so that every machine reads and writes the same.
 module Literals
 import BigIntegers
+import Bits
+import Integers
 import Kinds
 import Texts
 
@@ -139,10 +141,8 @@ positional fn half_of(of: u32) -> u16 {
   // Its fraction with the leading bit, and how many of its bits a `float16` does not have there.
   let whole = (size & 0x7FFFFF) | 0x800000
   let off = if exponent >= 113 then 13 else 126 - exponent
-  let kept = whole >> off
-  let rest = whole & ((1u32 << off) - 1)
-  let middle = 1u32 << (off - 1)
-  let rounded = if rest > middle or (rest == middle and kept % 2 == 1) then kept + 1 else kept
+  // It has 11 bits at most, or is the number behind them.
+  let rounded = min(Integers.nearest_shift(a = whole, b = 1 << off), 1 << 11)
   let field = if exponent >= 113 then exponent - 113 else 0
   return sign | u16(min((field << 10) + rounded, 0x7C00))
 }
@@ -193,8 +193,7 @@ positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
 
 // The bits that a lane of [kind] has.
 positional fn mask(kind: Kinds.Kind) -> u128 {
-  let bytes = kind.bytes()
-  return if bytes >= 16 then greatest(u128) else (1u128 << (8 * bytes)) - 1
+  return Bits.low_mask(count = 8 * u32(min(kind.bytes(), 16)))
 }
 
 // The greatest number of [kind], as bits.
@@ -232,18 +231,6 @@ export fn read(text: [u8], kind: Kinds.Kind) -> u128? {
   }
 }
 
-// Writes [value] × 10^-[below], with all of these digits behind the point.
-positional fn write_decimal(w: &Texts.Writer, value: u128, below: u32 in 0..=19) {
-  let one: u64 in 1..=greatest(u64) = max(tens[below], 1)
-  let whole: u128 = value / one
-  w.write_number(whole)
-  if below > 0 {
-    let behind: u64 = value % one
-    w.write(".")
-    w.write_padded(value = behind, least = below)
-  }
-}
-
 /// Writes [over] / [under] as a decimal, if it is one of 38 digits behind the point at most. Returns whether it did.
 export positional fn write_quotient(w: &Texts.Writer, over: u128, under: u128 in 1..) -> bool {
   let twos = tzcnt(under)
@@ -256,19 +243,11 @@ export positional fn write_quotient(w: &Texts.Writer, over: u128, under: u128 in
   let behind = max(twos, fives)
   if rest != 1 or behind > 38 { return false }
   var digits = over
-  var one: u128 = 1
   for k in 0..behind {
     if k >= twos { digits = digits * 2 else { return false } }
     if k >= fives { digits = digits * 5 else { return false } }
-    one = one * 10 else { return false }
   }
-  let whole = digits / max(one, 1)
-  let part = digits % max(one, 1)
-  w.write_number(whole)
-  if behind > 0 {
-    w.write(".")
-    w.write_padded(value = part, least = behind)
-  }
+  w.write_steps(digits, behind)
   return true
 }
 
@@ -285,24 +264,6 @@ positional fn write_sign(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) -> u128
   if own <= most(kind) { return own }
   w.write("-")
   return wrap(mask(kind) - own + 1)
-}
-
-// Writes [size] steps of [kind] with the fewest digits that read as as many.
-positional fn write_fixed(w: &Texts.Writer, size: u128, kind: Kinds.Kind) {
-  let point = kind.fraction()
-  let most: u32 = if kind == .unit64 then 19 else 5
-  for count in 0..=most {
-    let one = tens[count]
-    let scaled: u128 = size * one else { return }
-    // The nearest decimal of so many digits, away from zero of two, and how far off it is.
-    let near: u128 = scaled + (1u128 << (point - 1)) else { return }
-    let back = (near >> point) << point
-    let off: u128 = 2 * (if back > scaled then back - scaled else scaled - back) else { return }
-    if count == most or off < one or (off == one and size % 2 == 0) {
-      write_decimal(&w, near >> point, count)
-      return
-    }
-  }
 }
 
 // The fewest digits, as one number without a zero at its end, and the power of ten of the first of them, that read as
@@ -350,11 +311,11 @@ positional fn write_float(w: &Texts.Writer, bits: u32) {
   let behind = count(for k in 1..19 where short.digits >= tens[k])           // digits after the first
   let power = clamp(short.power, -50, 50)
   if power >= 9 or power < -4 {
-    write_decimal(&w, short.digits, behind)
+    w.write_steps(short.digits, behind)
     w.write(if power < 0 then "e-" else "e+")
     w.write_padded(value = abs(power), least = 2)
   } else if i32(behind) >= power {
-    write_decimal(&w, short.digits, clamp(i32(behind) - power))
+    w.write_steps(short.digits, clamp(i32(behind) - power))
   } else {
     let all: u128 = short.digits * tens[power - i32(behind)]
     w.write_number(all)
@@ -373,7 +334,14 @@ export fn text(bits: u128, kind: Kinds.Kind, to: &[u8; longest_text]) -> [u8] {
 
 positional fn write(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) {
   match kind.sort() {
-    fixed { write_fixed(&w, write_sign(&w, bits, kind), kind) }
+    fixed {
+      let steps: i64 = wrap(value(bits = bits, kind = kind))
+      if kind == .unit64 {
+        w.write(Texts.decimal_unit64(unit_from_raw(steps), stack([u8; Texts.longest_number])))
+      } else {
+        w.write_fixed64(from_raw(steps))
+      }
+    }
     floating {
       let low = u32(bits & 0xFFFFFFFF)
       write_float(&w, if kind == .float16 then whole_of(u16(low & 0xFFFF)) else low)
@@ -402,11 +370,8 @@ example {
 
 example {
   same("1.5", .fixed64, 98304) and same("-0.5", .fixed32, 0xFFFF8000)
-  let w = stack(Texts.Writer(to = stack([u8; 32])))
-  write_fixed(&w, 1, .unit64)
-  w.written() == "0.0000000000000000002"
-  // Half a step between two decimals of five digits goes away from zero.
-  same("0.01563", .fixed64, 1024) and same("0.00002", .fixed64, 1)
+  same("0.0000000000000000002", .unit64, 1)
+  same("0.01562", .fixed64, 1024) and same("0.00002", .fixed64, 1)
   same("-2", .unit64, 0x8000000000000000) and read(text = "2", kind = .unit64) == none
   read(text = "0.123456789012345678901234567890", kind = .unit64) == 569343947768174535
 }

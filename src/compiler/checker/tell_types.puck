@@ -1583,9 +1583,15 @@ export positional fn unasked(c: &Checking.Checking, node: u32, other: u32, found
 export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Found) {
   // Recovery may lose the destination of a match after an earlier arm failed. Its other arms still give values.
   if c.telling and c.kind(node) == .Value {
-    let arm = c.tree.parent(c.tree.parent(node))
+    var arm = c.tree.parent(c.tree.parent(node))
     if c.kind(arm) == .Arm or c.kind(arm) == .Otherwise {
-      let choice = c.tree.parent(arm)
+      var choice = c.tree.parent(arm)
+      // An arm of another `match` can end with this one.
+      while c.kind(c.tree.parent(choice)) == .Block bound Pir.nowhere {
+        arm = c.tree.parent(c.tree.parent(choice))
+        if c.kind(arm) != .Arm and c.kind(arm) != .Otherwise { break }
+        choice = c.tree.parent(arm)
+      }
       let parent = c.kind(c.tree.parent(choice))
       if (parent == .Let or parent == .Var or parent == .Assign or parent == .Return) and has_error(&c, choice) {
         let _ = c.fault(node)

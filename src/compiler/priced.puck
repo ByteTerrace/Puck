@@ -847,7 +847,7 @@ export positional fn endless_at(s: &Sessions.Session, by: &Pages.System, home: [
     let from = s.merge.origins.get((m.marks.get(mark) else Pir.Mark()).step) else Merged.Origin()
     let source = s.sources.get((s.parts.get(from.module) else Sessions.Part()).source) else Sessions.Source()
     if from.mark != 0 and source.text != "" {
-      let spot = Excerpts.position(source.text, byte_in(&s, &m, mark, false))
+      let spot = Texts.position(source.text, byte_in(&s, &m, mark, false))
       place = s.room.joined([source.path, ":", s.room.decimal(spot.line), ":", s.room.decimal(spot.column)])
     }
   }

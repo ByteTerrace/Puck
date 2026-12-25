@@ -4,6 +4,7 @@
 /// [Edges] says what an end is: each number of each type, and the sum, the difference and the double of any two, is
 /// one. What goes further is outside of every type. Fixed-point numbers count in their steps.
 module Bounds
+import Bits
 import Edges
 import Kinds
 import Pir
@@ -217,9 +218,7 @@ export positional fn cyclic(kind: Kinds.Kind, value: Edges.End) -> Edges.End {
 
 /// The low bits of [value] as the lane of a constant has them: those of a number of [kind], with zeros above.
 export positional fn bits(kind: Kinds.Kind, value: i256) -> u128 {
-  let width = 8 * kind.bytes()
-  let low = wrap(u128(value))
-  return if width >= 128 then low else low & ((1u128 << width) - 1)
+  return wrap(u128(value)) & Bits.low_mask(count = 8 * u32(min(kind.bytes(), 16)))
 }
 
 example {

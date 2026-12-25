@@ -166,13 +166,6 @@ export positional fn word_of(op: Pir.Op, parts: u32) -> [u8] {
   return ""
 }
 
-/// The line of the rule [nth] in [text], from 0, or nothing.
-export positional fn line_of(text: [u8], nth: u32) -> [u8] {
-  let rest = stack(Texts.Cursor(rest = text))
-  for _ in 0..nth { let _ = rest.read_until('\n') }
-  return rest.read_until('\n') else ""
-}
-
 /// The term that [word] stands for, by itself, or `none` for one that is no word of a rule. Behind [unary] it has one
 /// operand, as `-` can.
 export fn meant(word: [u8], unary: bool) -> Term? {

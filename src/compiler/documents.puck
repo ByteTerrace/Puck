@@ -6,13 +6,6 @@ import Lists
 import Supplies
 import Texts
 
-// Where the text of a line ends that begins at [at] of [text].
-positional fn line_end(text: [u8], at: u32) -> u32 {
-  var end = at
-  while (text[end] else '\n') != '\n' bound greatest(u32) { wrap(end += 1) }
-  return end
-}
-
 positional fn without_end(text: [u8]) -> [u8] {
   var end = length(text)
   while end > 0 bound greatest(u32) {
@@ -39,7 +32,7 @@ positional fn put_lines(
   var is_beside = token > 0
   var is_open = false
   while at < end bound greatest(u32) {
-    let last = min(line_end(text, at), end)
+    let last = u32(min(at + Texts.end_of_part(text[at..] else "", '\n'), end))
     var comment = last
     for k in at..max(at, last) {
       if (text[k..u64(k) + 2] else "") == "//" {

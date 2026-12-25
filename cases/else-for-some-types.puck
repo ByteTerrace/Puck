@@ -1,0 +1,33 @@
+/// In a function for several types an `else` stands for those that need it: a `u8` always fits a `u16`, a `u32` does
+/// not.
+module ElseForSomeTypes
+
+fn as_value(x: T) -> u16 where T in unsigned { return u16(x) else 9 }
+
+fn as_block(x: T) -> u16 where T in unsigned {
+  let k = u16(x) else { return 9 }
+  return k
+}
+
+fn as_question(x: T) -> u16 where T in unsigned {
+  if let k = u16(x) { return k }
+  return 9
+}
+
+fn note(n: u32) where n < 256 { }
+fn as_call(x: T) -> u16 where T in unsigned {
+  var missed: u16 = 0
+  note(n = u32(min(x, 1000))) else { missed = 9 }
+  return missed
+}
+
+example { as_value(x = 7u8) == 7 and as_value(x = 70000u32) == 9 and as_value(x = 5u256 << 200) == 9 }
+example { as_block(x = 7u8) == 7 and as_block(x = 70000u32) == 9 }
+example { as_question(x = 7u8) == 7 and as_question(x = 70000u32) == 9 }
+example { as_call(x = 7u8) == 0 and as_call(x = 70000u32) == 9 }
+
+// The lines of a `property` too, which is tried for each type.
+property(x: T) {
+  let near = u16(x) else 9
+  near == as_value(x = x) and near == as_block(x = x) and near == as_question(x = x)
+}

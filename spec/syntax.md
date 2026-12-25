@@ -119,8 +119,8 @@ fn low(n: u64) -> u32? {
   view of its own `stack`, and none is used after `arena.reset(mark)`. A
   function that gives memory back says `ends of` or `ends of since to`.
 - `x.f(y)` calls `f(x, y)` from the module that declares the type of `x`.
-- A variant is written `.food(2)`, or `Sort.food(2)` where no type is known. `match` names every variant.
-  An `else` in it takes the rest of the numbers, or five and more variants.
+- A variant is written `.food(2)`, or `Sort.food(2)` where no type is known. `match` names every variant,
+  or takes the rest of them with an `else`, as it does of numbers.
 - `for x in v` gives values to read. To write, go by index: `for i in 0..length(v)`.
 - `==` compares what views hold, not where they lie.
 - `//` is for how, `///` for what an export does, with `[name]` as a link.

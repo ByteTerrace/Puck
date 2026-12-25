@@ -17,6 +17,12 @@
 /// count.
 ///
 ///     if v[i] < 4 { w[v[i]] = 0 }     // v[i] is read once.
+///
+/// Where a condition cannot hold by what is known, nothing gets behind it ([Learned.is_idle]). There every value lies
+/// in no range at all and each question is answered with yes, so nothing that code does has to be proved.
+///
+///     let n = 40u32
+///     return if n < 32 then a << n else 0
 module Learned
 import Bounds
 import Draft
@@ -78,8 +84,15 @@ export positional struct Tell { ask: u32 yes: Bounds.Range no: Bounds.Range }
 export positional struct Said { condition: u32 holds: bool }
 
 /// How much is known: the rows of [Learned.facts], of [Learned.changed], of [Learned.memory] and of [Learned.known],
-/// and [Learned.names].
-export positional struct Mark { facts: u32 changed: u32 memory: u32 sums: u32 names: u32 }
+/// [Learned.names] and [Learned.is_idle].
+export struct Mark {
+  facts: u32 = 0
+  changed: u32 = 0
+  memory: u32 = 0
+  sums: u32 = 0
+  names: u32 = 0
+  is_idle: bool = false
+}
 
 /// What was known only behind a condition, for [again].
 export struct Kept {
@@ -87,6 +100,7 @@ export struct Kept {
   ranges: Spans.Span = Spans.Span()
   memory: Spans.Span = Spans.Span()
   sums: Spans.Span = Spans.Span()
+  is_idle: bool = false          /// Whether nothing got there.
 }
 
 /// What the name of a value has more than its number.
@@ -147,6 +161,7 @@ export struct Learned {
   changes: u32                  /// How often something new was known.
   turn: u32                     /// How many questions there were.
   is_told: bool                 /// Whether what is written now has ended the lives in optionals and enums that it can.
+  is_idle: bool                 /// Whether nothing gets here, since a condition around cannot hold.
   outer: u32                    /// The first value that belongs to the turn or the block around this place.
   /// Whether the life of a value from before that turn or block ended in it, where all such had to end in front of it.
   is_surprised: bool
@@ -260,6 +275,7 @@ positional fn keeps(d: &Draft.Draft, step: Pir.Step, from: Bounds.Range, made: u
 
 /// Between which numbers [value] lies, with all that is known by now of what it was made from.
 export positional fn range(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range {
+  if l.is_idle { return Bounds.nothing }
   return again_worked(&l, &d, value) else Draft.known(&d, value)[0].range
 }
 
@@ -293,9 +309,11 @@ positional fn is_sum(op: Pir.Op) -> bool {
 // Has [value] lie in [range], until the condition that says so ends.
 positional fn set(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
   let known = &d.about.used()[value] else { return }
-  // A contrary guard makes its path impossible. It cannot change the bits of a constant. Wides
-  // reads all four words of a constant from this very range after the walk.
-  if range.is_empty() and d.code.step(d.code.maker(value)).op == .constant { return }
+  if range.is_empty() and not known.range.is_empty() {
+    l.is_idle = true
+    // The bits of a constant stay. Wides reads all four words of one from this very range after the walk.
+    if d.code.step(d.code.maker(value)).op == .constant { return }
+  }
   if known.range != range {
     d.code.room.push(&l.changed, Was(value, known.range, known.proved, known.seen))
     known.range = range
@@ -454,6 +472,7 @@ positional fn reach(l: &Learned, d: &Draft.Draft, value: u32, far: i256) {
 
 /// Where [value] lies by all that is known of it, which proves an order and a difference, but not that it fits a type.
 export positional fn proved(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range {
+  if l.is_idle { return Bounds.nothing }
   let _ = l.range(&d, value)
   let known = Draft.known(&d, value)[0]
   let own = within(known)
@@ -479,6 +498,7 @@ export positional fn at_least(gap: i256) -> Edges.End {
 /// The most that is known of how much greater [b] is than [a], or the least number where nothing is. In code that
 /// nothing reaches it is any number. What is known of vectors is so in each lane.
 export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
+  if l.is_idle { return greatest(i256) }
   let far = l.over(&d, a, b)
   if d.lanes.count == 0 { return far }
   let x = Draft.known(&d, a)[0]
@@ -773,7 +793,14 @@ positional fn drop(l: &Learned, d: &Draft.Draft, count: u32) {
 
 /// How much is known here.
 export positional fn mark(l: &Learned) -> Mark {
-  return (l.facts.count, l.changed.count, l.memory.count, l.known.count, l.names)
+  return Mark(
+    facts = l.facts.count,
+    changed = l.changed.count,
+    memory = l.memory.count,
+    sums = l.known.count,
+    names = l.names,
+    is_idle = l.is_idle,
+  )
 }
 
 /// Takes back all that was learned since [to], and keeps it.
@@ -788,7 +815,9 @@ positional fn take(l: &Learned, d: &Draft.Draft, to: Mark, goes: bool) -> Kept {
     ranges = Spans.Span(at = l.kept_ranges.count),
     memory = Spans.Span(at = l.kept_memory.count),
     sums = Spans.Span(at = l.kept_sums.count),
+    is_idle = l.is_idle,
   )
+  l.is_idle = to.is_idle
   let room = &d.code.room
   for k in to.sums..max(l.known.count, to.sums) { room.push(&l.kept_sums, l.known.get(k) else 0) }
   l.known.truncate(to.sums)
@@ -835,11 +864,17 @@ export positional fn again(l: &Learned, d: &Draft.Draft, kept: Kept) {
     d.code.room.push(&l.known, sum)
   }
   l.recall(&d, kept)
+  l.is_idle = l.is_idle or kept.is_idle
   wrap(l.changes += 1)
 }
 
-/// Learns what both of [a] and [b] say, one of which was taken back on each of two ways that lead here.
+/// Learns what both of [a] and [b] say, one of which was taken back on each of two ways that lead here. If nothing got
+/// to one of them, all came by the other.
 export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
+  if a.is_idle or b.is_idle {
+    l.again(&d, if a.is_idle then b else a)
+    return
+  }
   for k in 0..a.facts.count {
     let fact = l.kept_facts.get(a.facts.at + k) else { break }
     for m in 0..b.facts.count {
@@ -1013,6 +1048,7 @@ export positional fn new_fact(l: &Learned, d: &Draft.Draft, a: u32, more: i256, 
 
 /// Learns that [value] lies in [range], and so what it was made from.
 export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
+  if l.is_idle { return }
   var at = value
   var now = range
   while true bound 64 {

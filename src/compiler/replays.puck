@@ -186,7 +186,7 @@ positional fn list_units(h: &History, s: &Sessions.Session) {
     unit.path = source.path
     unit.text = source.text
     unit.tree = s.file_of(k)[0].tree
-    unit.lines = Slices.lines_of(&h.room, source.text)
+    unit.lines = h.room.line_starts(source.text)
     let _ = s.read_face(part.shown, &unit.shown)
     if checked.signatures != "" { let _ = s.read_face(checked.signatures, &unit.own) }
   }

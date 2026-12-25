@@ -2,6 +2,7 @@
 raw module Boards
 import Arenas
 import CallTimes
+import Columns
 import Excerpts
 import Lists
 import Supplies
@@ -75,18 +76,11 @@ export positional fn width(lines: [Line]) -> u64 {
   return most
 }
 
-/// Puts [text] and spaces up to [width] behind [p].
-export positional fn pad(p: &Excerpts.Page, text: [u8], width: u64) {
-  p.write(text)
-  for _ in 0..min(sat(width - length(text)), 256) { p.write(" ") }
-}
-
 /// Puts the two times behind [p] as a line has them.
 export positional fn write_times(p: &Excerpts.Page, usual: CallTimes.Time, longest: CallTimes.Time) {
   let from = p.text.count
   CallTimes.write(&p, usual, "")
-  let count: u64 = sat(p.text.count - from)
-  for _ in count..max(count, usual_width) { p.write(" ") }
+  Columns.pad(&p.room, &p.text, from, usual_width)
   p.write("  ")
   CallTimes.write(&p, longest, "")
 }
@@ -96,7 +90,7 @@ export positional fn write(p: &Excerpts.Page, lines: [Line]) {
   p.write(head)
   let most = width(lines)
   for one in lines {
-    pad(&p, one.name, most)
+    Columns.put(&p.room, &p.text, one.name, most)
     p.write("  ")
     write_times(&p, one.usual, one.longest)
     if one.said != "" { p.write("  ") }

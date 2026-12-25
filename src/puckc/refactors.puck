@@ -3,7 +3,7 @@
 raw module Refactors
 import Alterations
 import Checkout
-import Excerpts
+import Commands
 import Files
 import Grammar
 import Lists
@@ -66,7 +66,7 @@ export positional fn say(first: [u8], second: [u8], third: [u8]) {
 /// Where the byte [at] of the page [of] stands, as `path:line`.
 export positional fn line(w: &Work, of: u32, at: u32) -> [u8] {
   let from = w.table.sources.get(page(&w, of).source) else Symbols.Source()
-  return w.table.room.joined([from.path, ":", w.table.room.decimal(Excerpts.position(from.text, at).line)])
+  return w.table.room.joined([from.path, ":", w.table.room.decimal(Texts.line_of(from.text, at))])
 }
 
 /// Notes that the author should look at the byte [at] of the page [of], and why.
@@ -228,14 +228,15 @@ positional fn has_word(tree: &Grammar.Tree, words: [Shell.Path]) -> bool {
   return false
 }
 
-/// Whether [word] stands in [text] behind one of the bytes [before], or anywhere if there are none, as a word.
+/// Whether [word] stands in [text] as a whole word behind one of the bytes [before], of which a blank is also the start
+/// of [text].
 export positional fn says(text: [u8], word: [u8], before: [u8]) -> bool {
-  let begins = word[0] else { return false }
-  for k in 0..length(text) {
-    if text[k] != begins or (text[k..sat(k + length(word))] else "") != word { continue }
-    let first = if k == 0 then ' ' else text[k - 1]
-    if Texts.is_name_byte(c = first) or Texts.is_name_byte(c = text[sat(k + length(word))] else ' ') { continue }
-    if before == "" or any(for c in before { c == first }) { return true }
+  var from: u64 = 0
+  while true bound Views.most {
+    let at = Texts.find_word(text = text, word = word, from = from) else { return false }
+    let first = if at == 0 then ' ' else text[at - 1]
+    if any(for c in before { c == first }) { return true }
+    from = at + 1
   }
   return false
 }
@@ -441,7 +442,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
       let _ = after.give(path = one.path, text = text, standard = one.standard)
     }
   }
-  if after.read(m.crew()) != none {
+  if after.read(Commands.crew(&m)) != none {
     w.errors = 1
     return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
   }
