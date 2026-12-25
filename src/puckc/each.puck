@@ -647,8 +647,7 @@ const kinds: [[u8]] = [
 
 // [ns] nanoseconds as seconds, with three digits behind the point.
 positional fn seconds(room: &Supplies.Supply, ns: u64) -> [u8] {
-  let ms = ns / 1000000
-  return room.joined([room.decimal(ms / 1000), ".", Texts.padded(ms % 1000, 3, stack([u8; Texts.longest_number]))])
+  return room.copy(Texts.decimal_steps(ns / 1000000, 3, stack([u8; Texts.longest_number])))
 }
 
 // Says where the time of the run went and how much there was of what it hangs on, if `PUCK_KEPT` asks for that. The

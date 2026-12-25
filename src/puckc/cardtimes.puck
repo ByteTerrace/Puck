@@ -207,14 +207,9 @@ positional fn put_in_order(m: &Shell.Shell, to: &Lists.List(u64), number: u64) {
 
 // So many hundredths, with as many digits behind the point as are worth it.
 positional fn put_time(m: &Shell.Shell, to: &Lists.List(u8), time: u64) {
-  if time >= 100000 {
-    m.room.push_number(&to, sat(time + 50) / 100)
-    return
-  }
-  m.room.push_number(&to, time / 100)
-  m.room.push(&to, '.')
-  m.room.push_number(&to, time / 10 % 10)
-  if time < 10000 { m.room.push_number(&to, time % 10) }
+  let places: u32 in 0..=2 = if time >= 100000 then 0 else if time >= 10000 then 1 else 2
+  let steps = if places == 0 then sat(time + 50) / 100 else if places == 1 then time / 10 else time
+  m.room.push_all(&to, Texts.decimal_steps(steps, places, stack([u8; Texts.longest_number])))
 }
 
 positional fn put_padded(m: &Shell.Shell, to: &Lists.List(u8), text: [u8], wide: u64 in 0..=4096, before: bool) {

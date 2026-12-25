@@ -58,6 +58,11 @@ export positional fn write_number(p: &Page, number: u64) {
   p.write(Texts.decimal(number, stack([u8; Texts.longest_number])))
 }
 
+/// Writes [steps] × 10^-[places], as [Texts.decimal_steps] does.
+export positional fn write_steps(p: &Page, steps: u64, places: u32 in 0..=Texts.most_places) {
+  p.write(Texts.decimal_steps(steps, places, stack([u8; Texts.longest_number])))
+}
+
 // The number of a line in five columns, with a bar behind it.
 positional fn write_line_number(p: &Page, line: u64) {
   p.write("\n")

@@ -261,10 +261,7 @@ positional fn say(
   write_more(&p, hidden, " is not noticed and cannot be shown", " are not noticed and cannot be shown")
   write_more(&p, count_of(cases, .unreached), " is not reached", " are not reached")
   p.write(" (")
-  let tenths = sat(Shell.now() - begun) / 100000000
-  p.write_number(tenths / 10)
-  p.write(".")
-  p.write_number(tenths % 10)
+  p.write_steps(sat(Shell.now() - begun) / 100000000, 1)
   p.write(" s)\n")
   return found
 }

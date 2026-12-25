@@ -1310,14 +1310,12 @@ example {
 positional fn hundredths(r: &Supplies.Supply, thousandths: i64) -> [u8] {
   if thousandths == nothing { return "-" }
   let size: u64 = wrap(u64(if thousandths < 0 then sat(0 - thousandths) else thousandths))
-  let all = sat(size + 5) / 10
-  return r.joined([
-    if thousandths < 0 and all != 0 then "-" else "",
-    r.decimal(all / 100),
-    ".",
-    r.decimal(all / 10 % 10),
-    r.decimal(all % 10)
-  ])
+  let all: i64 = wrap(i64(sat(size + 5) / 10))
+  return r.copy(Texts.decimal_steps(
+    if thousandths < 0 then wrap(0 - all) else all,
+    2,
+    stack([u8; Texts.longest_number]),
+  ))
 }
 
 // [part] by [whole] with two digits behind the point, or a dash where one of them is not there.
@@ -1707,7 +1705,6 @@ positional fn put_text(p: &Excerpts.Page, name: [u8], text: [u8]) {
 
 // A number of thousandths with three digits behind the point, or `null`.
 positional fn put_number(p: &Excerpts.Page, name: [u8], thousandths: i64) {
-  let r = &p.room
   p.write("\"")
   p.write(name)
   p.write("\":")
@@ -1715,13 +1712,7 @@ positional fn put_number(p: &Excerpts.Page, name: [u8], thousandths: i64) {
     p.write("null")
     return
   }
-  let size: u64 = wrap(u64(if thousandths < 0 then sat(0 - thousandths) else thousandths))
-  if thousandths < 0 { p.write("-") }
-  p.write_number(size / 1000)
-  p.write(".")
-  p.write(r.decimal(size / 100 % 10))
-  p.write(r.decimal(size / 10 % 10))
-  p.write(r.decimal(size % 10))
+  p.write(Texts.decimal_steps(thousandths, 3, stack([u8; Texts.longest_number])))
 }
 
 positional fn put_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, around: Loop, model: i64) {

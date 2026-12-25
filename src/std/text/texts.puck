@@ -686,6 +686,61 @@ example {
   length(padded(low, 77, stack([u8; longest_number]))) == 78
 }
 
+/// The most places that [decimal_steps] writes: as many digits as each `u128` can have behind its first.
+export const most_places: u32 = 38
+
+/// Returns [steps] × 10^-[places] in decimal digits, with just as many behind a point, or without a point for 0 places.
+/// So 1234 steps of 2 places are `12.34`. It rounds nothing: who has a finer number makes whole steps of it first, and
+/// says there how. The text stands in [to], as that of [decimal] does, and it cannot fail either.
+export positional fn decimal_steps(
+  steps: T,
+  places: u32 in 0..=most_places,
+  to: &[u8; longest_number],
+) -> [u8] where T in u32, u64, i64, u128, i128 {
+  let digits = padded(steps, places + 1, stack([u8; longest_number]))
+  let front = sat(length(digits) - places)
+  let w = stack(Writer(to = to))
+  w.write(digits[0..front])
+  if places > 0 {
+    w.write(".")
+    w.write(digits[front..])
+  }
+  return w.to[0..w.used]
+}
+
+// Without its point it is the number of steps, and behind that stand as many digits as there are places.
+property(steps: T, places: u32 in 1..=most_places) {
+  let text = decimal_steps(steps, places, stack([u8; longest_number]))
+  let point = end_of_part(text, '.')
+  length(text) == point + 1 + places
+  let w = stack(Writer(to = stack([u8; longest_number])))
+  w.write(text[0..point])
+  w.write(text[point + 1..])
+  w.written() == padded(steps, places + 1, stack([u8; longest_number]))
+}
+
+example {
+  decimal_steps(1234u32, 2, stack([u8; longest_number])) == "12.34"
+  decimal_steps(-5i64, 2, stack([u8; longest_number])) == "-0.05"
+  decimal_steps(1234u64, 0, stack([u8; longest_number])) == "1234"
+  decimal_steps(u128(greatest(u128)), 38, stack([u8; longest_number])) == "3.40282366920938463463374607431768211455"
+}
+
+/// Returns the number [text] without the zeros at its end behind a point, and without a point that nothing follows:
+/// `1.5` for `1.50`, `2` for `2.00`, and `100` as it is. With [rounded_fixed64] this gives at most so many places.
+export positional fn without_zeros(text: [u8]) -> [u8] {
+  if end_of_part(text, '.') == length(text) { return text }
+  var end = length(text)
+  while end > 0 and text[end - 1] == '0' bound Views.most { end -= 1 }
+  if end > 0 and text[end - 1] == '.' { end -= 1 }
+  return text[0..end]
+}
+
+example {
+  without_zeros("1.50") == "1.5" and without_zeros("2.00") == "2" and without_zeros("0.0") == "0"
+  without_zeros("100") == "100" and without_zeros("10.01") == "10.01" and without_zeros("") == ""
+}
+
 /// Returns [value] in hexadecimal digits, with zeros in front where it has fewer than [least], and in capitals if you
 /// want them. The digits stand in [to], as those of [decimal] do, and it cannot fail either.
 export fn hexadecimal(
@@ -889,6 +944,15 @@ export fn write_padded(w: &Writer, value: T, least: u32 in 1..longest_number) wh
   w.write(padded(value, least, stack([u8; longest_number])))
 }
 
+/// Writes what [decimal_steps] returns for [steps] and [places].
+export positional fn write_steps(
+  w: &Writer,
+  steps: T,
+  places: u32 in 0..=most_places,
+) where T in u32, u64, i64, u128, i128 {
+  w.write(decimal_steps(steps, places, stack([u8; longest_number])))
+}
+
 /// Writes two lowercase hexadecimal digits for each of [bytes], or as many as fit. [read_hex] reads them. For the
 /// digits of a number see [hexadecimal].
 export fn write_hex(w: &Writer, bytes: [u8]) {
@@ -940,57 +1004,90 @@ const raw_bits = 16
 const one_raw = 1 << raw_bits
 example { raw(fixed64(1)) == one_raw }
 
-// The fractional digits that [shortest] needs at most.
+// The fractional digits that [shortest] needs at most for a `fixed64`.
 const most_shortest: u32 = 5
 const shortest_parts = 100000      // 10 to the power of [most_shortest]
 
-// The most fractional digits that are read, and the powers of 10 up to them.
+// The most fractional digits of a `fixed64` that are read, or written if somebody asks for so many, and the powers of
+// 10 up to them.
 const most_after: u32 = 9
 const tens: [u64] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
 
-// The fraction `value / 10^count`.
-struct Decimal { value: u64 count: u32 in 0..=most_shortest }
+// The same for a `unit64`, whose step is a little more than 2 × 10^-19, so that it needs all of them.
+const most_unit: u32 = 19
+const unit_tens: [u64; most_unit + 1] = [for k in 0..=most_unit {
+    var power: u64 = 1
+    for _ in 0..k { wrap(power *= 10) }
+    power
+  }]
+const unit_bits = 62
 
-// Returns the fewest fractional digits (nearest, ties to even) whose decimal rounds back to `part / 2^16`.
-// No decimal of at most 16 digits lies halfway between two steps (an odd multiple of 2^-17 needs 17 digits), so reading
-// back is strictly within half a step. Five digits always suffice because 10^-5 < 2^-16. With fewer than five digits,
-// a midpoint between adjacent decimals is at least 5 * 10^-5 from each (more than half a step), so neither rounds back.
-fn shortest(part: u64 in 0..one_raw) -> Decimal {
-  for count in 0..most_shortest {
-    let value = (part * tens[count] + one_raw / 2) / one_raw
-    if abs(value * one_raw - part * tens[count]) * 2 < tens[count] { return Decimal(value = value, count = count) }
+// The fraction `value / 10^count`.
+struct Decimal { value: u64 count: u32 in 0..=most_unit }
+
+// Returns [n] / 2^[point], rounded to the nearest whole number, and to the even one of two.
+fn nearest(n: u128, point: u32 in 1..=unit_bits) -> u128 {
+  let odd = (n >> point) & 1
+  return wrap(n + (1u128 << (point - 1)) - 1 + odd) >> point
+}
+
+// Returns the fewest fractional digits (nearest, ties to even) whose decimal rounds back to `part / 2^point`, of
+// [most] at most, which are 5 for the 16 bits of a `fixed64` and 19 for the 62 of a `unit64`.
+// No decimal of so few digits lies halfway between two steps (an odd multiple of 2^-17 needs 17 digits, and one of 2^-63
+// needs 63), so reading back is strictly within half a step. That many digits always suffice because 10^-5 < 2^-16 and
+// 10^-19 < 2^-62. With fewer, a midpoint between adjacent decimals is at least 5 * 10^-5 or 5 * 10^-19 from each (more
+// than half a step), so neither rounds back.
+fn shortest(part: u64, point: u32 in 1..=unit_bits, most: u32 in 0..=most_unit) -> Decimal {
+  for count in 0..most {
+    let exact = u128(part) * unit_tens[count]
+    let value = nearest(n = exact, point = point)
+    let back = wrap(value << point)
+    let off = if back > exact then back - exact else exact - back
+    if wrap(off * 2) < unit_tens[count] { return Decimal(value = wrap(u64(value)), count = count) }
   }
-  return Decimal(value = round(from_raw(i64(part)) * shortest_parts), count = most_shortest)
+  return Decimal(value = wrap(u64(nearest(n = u128(part) * unit_tens[most], point = point))), count = most)
 }
 
 // Checks that [shortest] is the nearest decimal of its length and reads back, and that no shorter one does.
 property(part: u64 in 0..one_raw) {
-  let d = shortest(part = part)
+  let d = shortest(part = part, point = raw_bits, most = most_shortest)
   let value: u32 = d.value else { return false }
-  let off = abs(u64(value) * one_raw - part * tens[d.count])
-  off * 2 < tens[d.count] and off <= one_raw / 2
+  let one = tens[d.count] else { return false }
+  let off = abs(u64(value) * one_raw - part * one)
+  off * 2 < one and off <= one_raw / 2
   if d.count == 0 { return part == 0 }
   d.value % 10 != 0
-  let ten = tens[d.count - 1]
+  let ten = tens[d.count - 1] else { return false }
   let below = part * ten / one_raw
   (part * ten - below * one_raw) * 2 > ten
   ((below + 1) * one_raw - part * ten) * 2 > ten
+}
+
+// Returns [steps] / 2^[point] with the digits that [shortest] finds for it.
+fn shortest_text(
+  steps: i64,
+  point: u32 in 1..=unit_bits,
+  most: u32 in 0..=most_unit,
+  to: &[u8; longest_number],
+) -> [u8] {
+  let size = u64(abs(i128(steps)))
+  let whole = size >> point
+  let fraction = shortest(part = size & ((1u64 << point) - 1), point = point, most = most)
+  let w = stack(Writer(to = to))
+  if steps < 0 { w.write("-") }
+  w.write_number(whole)
+  if fraction.count > 0 {
+    w.write(".")
+    w.write_padded(value = fraction.value, least = fraction.count)
+  }
+  return w.to[0..w.used]
 }
 
 /// Returns the shortest decimal that rounds back to [value] as a literal does, with a `-` in front if it is below zero:
 /// at most 5 fractional digits, of those the nearest, and the even one of two. A whole number has no point. The text
 /// stands in [to], as that of [decimal] does, and it cannot fail either.
 export positional fn decimal_fixed64(value: fixed64, to: &[u8; longest_number]) -> [u8] {
-  let size = u64(abs(raw(value)))
-  let fraction = shortest(part = size % one_raw)
-  let w = stack(Writer(to = to))
-  if value < 0 { w.write("-") }
-  w.write_number(size / one_raw)
-  if fraction.count > 0 {
-    w.write(".")
-    w.write_padded(value = fraction.value, least = fraction.count)
-  }
-  return w.to[0..w.used]
+  return shortest_text(steps = raw(value), point = raw_bits, most = most_shortest, to = &to)
 }
 
 identity(value: fixed64) { parse_fixed64(text = decimal_fixed64(value, stack([u8; longest_number]))) == value }
@@ -1007,6 +1104,13 @@ property(value: fixed64) {
   w.written() == text
 }
 
+/// Does what [decimal_fixed64] does for a `unit64`, with at most 19 fractional digits.
+export positional fn decimal_unit64(value: unit64, to: &[u8; longest_number]) -> [u8] {
+  return shortest_text(steps = raw(value), point = unit_bits, most = most_unit, to = &to)
+}
+
+identity(value: unit64) { parse_unit64(text = decimal_unit64(value, stack([u8; longest_number]))) == value }
+
 fn prints(value: fixed64, text: [u8]) -> bool {
   return decimal_fixed64(value, stack([u8; longest_number])) == text
 }
@@ -1020,6 +1124,36 @@ example {
   prints(value = from_raw(1024), text = "0.01562")
   prints(value = from_raw(3072), text = "0.04688")
   prints(value = from_raw(-9223372036854775807), text = "-140737488355327.99998")
+}
+
+/// Returns [value] with just [places] digits behind the point, or without a point for 0 places: the nearest decimal of
+/// that length, and the even one of two, as `round` does. What rounds to zero has no `-`. The text stands in [to], and
+/// it cannot fail. For at most so many digits, take [without_zeros] of it.
+export positional fn rounded_fixed64(value: fixed64, places: u32 in 0..=most_after, to: &[u8; longest_number]) -> [u8] {
+  let size: i128 = wrap(nearest(n = u128(abs(raw(value))) * tens[places], point = raw_bits))
+  return decimal_steps(if value < 0 then wrap(0 - size) else size, places, to)
+}
+
+// The digits are a whole number of steps that lies within half a step of the exact value, and is even at just half.
+property(value: fixed64, places: u32 in 1..=most_after) {
+  let text = rounded_fixed64(value, places, stack([u8; longest_number]))
+  let r = stack(Cursor(rest = text))
+  let is_below = r.consume_prefix("-")
+  let w = stack(Writer(to = stack([u8; longest_number])))
+  w.write(r.read_until('.') else "")
+  w.write(r.rest)
+  length(r.rest) == places
+  let size = parse_digits(text = w.written() else "") else { return false }
+  let off = abs(i256(size) * one_raw - i256(abs(raw(value))) * tens[places]) * 2
+  off < one_raw or (off == one_raw and size % 2 == 0)
+  is_below == (value < 0 and size != 0)
+}
+
+example {
+  let to = stack([u8; longest_number])
+  rounded_fixed64(0.125, 2, &to) == "0.12" and rounded_fixed64(0.375, 2, &to) == "0.38"
+  rounded_fixed64(-2.5, 0, &to) == "-2" and rounded_fixed64(-0.001, 2, &to) == "0.00"
+  rounded_fixed64(9.996, 2, &to) == "10.00" and without_zeros(rounded_fixed64(1.5, 3, &to)) == "1.5"
 }
 
 /// Returns the `fixed64` nearest to the decimal [text], as a literal is rounded: a whole number as [parse_u64] takes
@@ -1086,17 +1220,7 @@ example {
   parse_fixed64(text = "1.2.3") == none and parse_fixed64(text = "1e5") == none
 }
 
-// The most fractional digits that [parse_unit64] reads, and the powers of 10 up to them. A step of `unit64` is a
-// little more than 2 × 10^-19.
-const most_unit: u32 = 18
-const unit_tens: [u64; most_unit + 1] = [for k in 0..=most_unit {
-    var power: u64 = 1
-    for _ in 0..k { wrap(power *= 10) }
-    power
-  }]
-const unit_bits = 62
-
-/// Returns the `unit64` nearest to the decimal [text], which is written as [parse_fixed64] takes a number, with 1 to 18
+/// Returns the `unit64` nearest to the decimal [text], which is written as [parse_fixed64] takes a number, with 1 to 19
 /// digits behind a point if it has one. Returns `none` for anything else, and for a number outside `unit64`, which
 /// begins at -2 and ends below 2.
 export fn parse_unit64(text: [u8]) -> unit64? {
@@ -1113,22 +1237,31 @@ export fn parse_unit64(text: [u8]) -> unit64? {
   let whole = parse_u64(text = before) else { return none }
   // The nearest step to `part / scale`. A decimal that lies halfway between two has 63 digits, so rounding half up
   // rounds as a literal does.
-  let near = ((u128(part) << (unit_bits + 1)) + scale) / (scale << 1)
+  let near = ((u128(part) << (unit_bits + 1)) + scale) / (u128(scale) << 1)
   let size: i128 = (u128(whole) << unit_bits) + near else { return none }
   let steps: i64 = (if is_below then -size else size) else { return none }
   return unit_from_raw(steps)
 }
 
-// Each decimal of 18 digits is read as the step that lies nearest to it.
+// Each decimal of 19 digits is read as the step that lies nearest to it. Only for the greatest one that is 2, which is
+// none.
 property(part: u64 in 0..unit_tens[most_unit], whole: bool, negative: bool) {
   let w = stack(Writer(to = stack([u8; 24])))
   w.write(if negative then "-" else "")
   w.write(if whole then "1." else "0.")
   w.write_padded(value = part, least = most_unit)
-  let read = parse_unit64(text = w.written() else "") else { return false }
+  let read = parse_unit64(text = w.written() else "") else {
+    return whole and not negative and part == unit_tens[most_unit] - 1
+  }
   let size = (if whole then i256(unit_tens[most_unit]) else 0) + part
   let exact = (if negative then -size else size) << unit_bits
   abs(i256(raw(read)) * unit_tens[most_unit] - exact) * 2 <= unit_tens[most_unit]
+}
+
+example {
+  decimal_unit64(unit_from_raw(1), stack([u8; longest_number])) == "0.0000000000000000002"
+  decimal_unit64(-0.25, stack([u8; longest_number])) == "-0.25"
+  decimal_unit64(-2, stack([u8; longest_number])) == "-2"
 }
 
 example {
@@ -1138,7 +1271,7 @@ example {
   parse_unit64(text = "-2") == unit_from_raw(least(i64)) and parse_unit64(text = "2") == none
   parse_unit64(text = "1.999999999999999999") == unit_from_raw(9223372036854775803)
   parse_unit64(text = "-0.25") == -0.25unit64 and parse_unit64(text = "-2.000000000000000001") == none
-  parse_unit64(text = "0.1234567890123456789") == none and parse_unit64(text = "01") == none
+  parse_unit64(text = "0.12345678901234567890") == none and parse_unit64(text = "01") == none
   parse_unit64(text = "") == none and parse_unit64(text = ".5") == none and parse_unit64(text = "1.") == none
   parse_unit64(text = "3") == none and parse_unit64(text = "1e1") == none
 }

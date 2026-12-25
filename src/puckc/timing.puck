@@ -309,12 +309,7 @@ positional fn word_of(line: &Texts.Cursor) -> [u8] {
 
 // So many microseconds in milliseconds with one digit behind the point.
 positional fn milliseconds(m: &Shell.Shell, time: u64) -> [u8] {
-  let all = stack(Lists.List(u8))
-  let tenths = sat(time + 50) / 100
-  m.room.push_number(&all, tenths / 10)
-  m.room.push(&all, '.')
-  m.room.push_number(&all, tenths % 10)
-  return all.used()
+  return m.room.copy(Texts.decimal_steps(sat(time + 50) / 100, 1, stack([u8; Texts.longest_number])))
 }
 
 // Puts [text] and a blank behind [to], with blanks up to [wide] letters behind it, or [before] it.

@@ -380,8 +380,8 @@ export fn now() -> u64 { return Os.now_ns() }
 export positional fn lap(m: &Shell, name: [u8]) {
   if not m.tells_kept { return }
   let time = now()
-  let tenths: u64 = sat(time - m.last) / 100000
-  warn(m.room.joined([name, " took ", m.room.decimal(tenths / 10), ".", m.room.decimal(tenths % 10), " ms\n"]))
+  let took = Texts.decimal_steps(sat(time - m.last) / 100000, 1, stack([u8; Texts.longest_number]))
+  warn(m.room.joined([name, " took ", took, " ms\n"]))
   m.last = time
 }
 

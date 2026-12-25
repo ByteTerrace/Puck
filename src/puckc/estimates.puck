@@ -166,21 +166,13 @@ export positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
 /// Puts the usual cycles of a statement behind [p], from 8 fractional bits to one digit after the point.
 export positional fn write_cycles(p: &Excerpts.Page, cycles: u64) {
   let tenths = wrap(u64((u128(cycles) * 10 + 128) >> 8))
-  p.write_number(tenths / 10)
-  p.write(".")
-  p.write_number(tenths % 10)
+  p.write_steps(tenths, 1)
   p.write(if tenths == 10 then " usual cycle" else " usual cycles")
 }
 
-// Puts [part] of [whole], with [digits] after the point, behind [p].
-export positional fn write_ratio(p: &Excerpts.Page, part: u128, whole: u128, digits: u32 in 0..=2) {
-  let unit: u128 = if digits == 0 then 1 else if digits == 1 then 10 else 100
-  let made = wrap(u64((min(part, 1 << 110) * unit * 2 + min(whole, 1 << 110)) / max(min(whole, 1 << 110) * 2, 1)))
-  p.write_number(made / max(u64(unit), 1))
-  if digits == 0 { return }
-  p.write(".")
-  if digits == 2 { p.write_number(made / 10 % 10) }
-  p.write_number(made % 10)
+/// Puts [part] of [whole] behind [p] as [Workloads.put_ratio] does, with [places] behind the point.
+export positional fn write_ratio(p: &Excerpts.Page, part: u128, whole: u128, places: u32 in 0..=2) {
+  Workloads.put_ratio(&p.room, &p.text, part, whole, places)
 }
 
 /// The function that an instruction names: what it calls, or what lies outside of the code.
