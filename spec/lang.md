@@ -957,6 +957,9 @@ An instance is the name of a module with its inputs in parentheses, `Ferry(helm 
 Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = pad)`; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
+**For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse` and `over`
+([types and meaning](input.md#8-what-a-world-asks-of-the-machine), `W018`).
+
 **Owner inputs.** `input keys: Keys` binds an earlier instance. With
 `export state` another instance can read fields directly or use
 `shown(keys.key)`. Owner calls pass `&State` implicitly, run immediately

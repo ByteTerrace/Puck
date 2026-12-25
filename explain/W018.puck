@@ -1,0 +1,9 @@
+module Bell
+export state { rings: bool = false tones: [i16; 400] }
+tick { rings = tones[0] != 0 }
+world bay {
+  rate 60
+  Bell()
+  export sound = Bell.tones
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

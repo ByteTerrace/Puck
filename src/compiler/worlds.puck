@@ -792,11 +792,24 @@ positional fn export_(w: &Work, id: u32) {
     let say = "Export `{a}` of a state field has no use for an earlier name\nnote: An earlier name keeps the numbers of the askers of a function.\nhelp: Remove `from`. Worlds that read the field read it under its new name.\nsuggestion: "
     w.tell(.F001, w.tree.span(lineage), say, [named])
   }
+  w.check_wish(id, named, of)
   if of.is != .state {
     w.check_key(id, of)
     w.enough(id, of)
   }
   w.book.supply.push(&w.world.exports, Export(name = named, at = id, was = was, of = of))
+}
+
+// Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
+positional fn check_wish(w: &Work, id: u32, named: [u8], of: Shared) {
+  if named != "sound" and named != "mouse" and named != "over" { return }
+  let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
+  let is_sound = named == "sound"
+  let wants: [u8] = if is_sound then "[i16x2; " else "bool"
+  let front = type[0..length(wants)] else ""
+  if of.is == .state and front == wants and (is_sound or type == wants) { return }
+  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, and whether it is `over`.\nhelp: Export a field of that type, or choose another name."
+  w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, if is_sound then "[i16x2; N]" else "bool", type])
 }
 
 // Checks that an exported function takes the key of this world, with the type that it has in the others.

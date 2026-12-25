@@ -14,7 +14,7 @@ place, and nothing else is.
 | `index.html` `page.js` `system.js` `card.js` | the page: what is on it, what a program finds (§5), and the picture (§6) |
 | `launcher.wasm` | the launcher for every game |
 | `plays` | a line for each folder of worlds: its name and the name of its store |
-| `play/<folder>` | the store of these worlds, a bundle |
+| `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `puckc.wasm` `sources` `worlds` | for an author: the compiler, and the sources of the library, the node and the worlds as bundles |
 | `version` | the digest of all of it |
 
@@ -27,7 +27,8 @@ A bundle has for each file a line `<path> <bytes>` and then its bytes.
 | `Cache-Control: no-cache` and an `ETag` | A file that is still the same is not sent again. |
 
 `?world=<folder>` opens a world with its sources, and `?play=<folder>` the world alone. `seed=<hex>` begins it again with
-that seed. `alone` takes one thread and `low` the form of the code for every browser, as a check of both.
+that seed. A parameter with the name of a data input, such as `words=-warp+1+3`, gives the world these words.
+`alone` takes one thread and `low` the form of the code for every browser, as a check of both.
 
 ## 2. Memory
 
@@ -126,7 +127,8 @@ number is one that never comes. `~` marks what may let other threads run.
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
-| `take_events(to, most, bell) -> i32` | writes what the player did since (§7) |
+| `take_events(to, most, bell, wishes) -> i32` | writes what the player did since (§7). `wishes` has 1 for a world whose seat takes the keyboard, and 2 for one that wants the mouse for itself. |
+| `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
 | `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
@@ -158,8 +160,22 @@ of one player, and the gamepads of the browser from 100 on, which have to be `st
   buttons south, east, north, west, the bumpers and triggers, select and start.
 - A finger or the mouse is a stick around the place where it went down. A short tap is south, and a second finger east.
 - A hidden page tells `window` 3, and the node saves at once.
+- For a world whose seat is a [`Desks.Desk`](../src/std/desks.puck), keys come by their places and the mouse by its
+  motion and buttons, and neither stands for a stick. A finger still does. While such a world wants the mouse, a click or
+  a key has the browser lock the pointer. Escape ends that without a word to the page, which then tells of the key.
 
-## 8. What stays
+## 8. Sound
+
+The page plays the samples of a world by WebAudio at their own rate, one buffer behind the other, 80 ms ahead: a page has
+no thread that comes on time. A browser plays nothing before the player has clicked or typed.
+
+## 9. What a player gives
+
+If a world asks for [data](lang.md#data) and has none, the page asks the player for a file or words for each name. A file
+can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-selector))
+and keeps them like a save, so nothing of them leaves the browser. **Data** beside the sources asks again.
+
+## 10. What stays
 
 The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
 `running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were at
@@ -167,7 +183,7 @@ one moment, and the [saves](release.md) hold as on a disk. It keeps the edited s
 compiler made under `/out/c`, which goes with another `version`. A lock with the name `puck` lets one page keep files at
 a time.
 
-## 9. Browsers
+## 11. Browsers
 
 | Needs | Chrome, Edge | Firefox | Safari |
 |---|---|---|---|

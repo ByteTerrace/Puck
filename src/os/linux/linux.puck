@@ -340,7 +340,7 @@ export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64?
   return out[0]
 }
 
-export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool {
+export fn pump(host: Host, os: &[u8; 4096], ring: ptr, wishes: u32) -> bool {
   let w = &Block(address(os))
   let before = Devices.Ring(ring).written
   w.ring = ring
@@ -825,3 +825,7 @@ fn decimal(r: &Texts.Cursor, end: u8) -> u64? {
   let digits = r.read_until(end) else { return none }
   return Texts.parse_u64(text = digits)
 }
+
+export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool { return false }
+
+export fn silence(host: Host, out: &[u8; 4096]) { }

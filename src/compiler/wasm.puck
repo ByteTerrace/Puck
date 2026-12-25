@@ -323,7 +323,12 @@ export positional fn write(
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.depth == 0 { continue }
-    for n in stack([sat(w.first_function + k), f.depth | (if f.counted then counted else 0), wrap(f.calls), wrap(f.calls >> 32)]) {
+    for n in stack([
+      sat(w.first_function + k),
+      f.depth | (if f.counted then counted else 0),
+      wrap(f.calls),
+      wrap(f.calls >> 32)
+    ]) {
       put_word(&room, &head, n)
     }
   }

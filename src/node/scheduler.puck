@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, WorldSets, Snapshots, Swapchains, TickEnvs, Vk, Web, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, Win
 import Boots
 import Bytes
 import Devices
@@ -25,6 +25,7 @@ import Refusals
 import Sha256
 import Snapshots
 import Sorts
+import Stages
 import States
 import Texts
 import Views
@@ -209,14 +210,14 @@ state {
   spans: [Spans; 2] = 0             // What is in use of each [Pool].
   retiring_most: u32 = 0            // With so many of them the next offers wait too.
   numbered: u64 = 0                 // The number of the last generation of any world. Frames tell scenes apart by it.
-  pads: [u64; 6] = 0
+  pads: [u64; 48] = 0
   players: Players.Table = 0
   moving: WorldSets.Set = 0       // Worlds in which a player may have a place since the last instant ([find_players]).
   bell: u32 = 0    // Wake counter for the tick thread.
   work: u32 = 0    // Wake counter for the worker thread.
   control: Control = .run
   unshown: Refusals.Why = .none  // What the player is told when run ends with code 4: a display error or a stopped world.
-  ended: u32 = 0   // How many of the worker, platform and save threads have exited or failed to start.
+  ended: u32 = 0   // How many of the worker, platform, save and sound threads have exited or failed to start.
   saver: Saver
   agreed: bool = false  // The resumed worlds are known to be of one instant; no world ticks before that.
   unmade: bool = false  // A world's part of the edit under way could not be prepared.
@@ -250,7 +251,7 @@ struct Shared {
   boot: ptr        // The boot record.
   wake: ptr        // The host's [wake], for [watch].
   data: [Object; Boots.given_most]     // What data is given, by digest. It is open as long as the node runs.
-  scratch: Piece   // The pool. It begins with the ring of device events and the window's `Frames.Area`.
+  scratch: Piece   // The pool. It begins with the ring of device events, the [Stages.Stage] and the window's `Frames.Area`.
   saves: Piece     // The pool.
 }
 cell shared
@@ -362,7 +363,8 @@ positional fn hand(node: &State, w: &World, state: CandidateState) {
   node.switching.put(i = w.index, on = state == .made or state == .ready or state == .moved)
   w.candidate.state = state
 }
-fn window_area() -> ptr { return events() + size(Devices.Ring) }
+fn stage() -> ptr { return events() + size(Devices.Ring) }
+fn window_area() -> ptr { return stage() + size(Stages.Stage) }
 
 // What belongs to a generation.
 positional fn kit(g: &Generation) -> ptr { return ptr(g.kit.at) }
@@ -2114,6 +2116,7 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   if node.held.has(i) and w.scheduled == 0 { node.held.drop(i) }
   if length(w.begun_of()) != 0 { node.starting.add(i) }
   node.finished(&w)
+  if i == node.front { stage_of(host, &node, &w) }
   // A replay says what each tick came to (`spec/input.md` §3).
   if length(tape(&w)) != 0 { say(host, &w, "tick # chain % state %", w.tick, 0, w.chain, w.hash, "") }
   if w.candidate.state == .moved {
@@ -2121,6 +2124,38 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   } else if w.scheduled != 0 and (w.tick == w.offer.at or w.waits()) {
     call_worker(host, &node, &w)      // It waits for the worker now, or a switch that came too late is reported.
   }
+}
+
+// Hands on what the world in the window asks of the machine beside its picture (`spec/input.md` §8). A counted run has
+// nobody who hears it.
+positional fn stage_of(host: Host, node: &State, w: &World) {
+  if counted() != 0 { return }
+  let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
+  let state = w.state_of()
+  let to = &Stages.Stage(stage())
+  let sound = Stages.exported(p = &p, state = state, name = "sound")
+  if sound != "" {
+    to.give(samples = sound, rate = w.rate_of())
+    ring_stage(host)
+  }
+  let first = &node.players.places[0]
+  let seats = p.seats
+  var keys = false
+  if first.mark != 0 and first.world == w.index {
+    if let seat = &seats[first.seat] { keys = Devices.takes_desk(seat = &seat) }
+  }
+  let mouse = Stages.exported(p = &p, state = state, name = "mouse")
+  let has_mouse = keys and length(mouse) == 1 and mouse[0] != 0
+  let wishes = (if keys then Stages.wish_keys else 0) | (if has_mouse then Stages.wish_mouse else 0)
+  if wishes != to.wishes { let _ = atomic_exchange(u32, address(to.wishes), wishes) }
+  let over = Stages.exported(p = &p, state = state, name = "over")
+  if length(over) == 1 and over[0] != 0 { stop(host = host, node = &node) }
+}
+
+positional fn ring_stage(host: Host) {
+  let bell = address(Stages.Stage(stage()).bell)
+  let _ = atomic_add(u32, bell, 1)
+  host.wake(word = bell, count = 1)
 }
 
 // Lets w tick no more once it has given its answer, or once it [rests].
@@ -2203,6 +2238,7 @@ positional fn fail_tick(host: Host, node: &State, w: &World) {
     w.hash_state(g = &w.generations[w.current], t = w.tick, out = w.hash)
   }
   restore_states(host, &node, &w)
+  if w.index == node.front { let _ = atomic_exchange(u32, address(Stages.Stage(stage()).wishes), 0) }
   node.asking.put(i = w.index, on = w.is_asking())
   w.kept.keep_failed(wrap(w.tick + 1))
   node.become(&w, .stopped)
@@ -3686,6 +3722,7 @@ export fn events() -> ptr { return ptr(Shared(address(shared)).scratch.at) }
 /// Signals the node to stop after finishing the current tick and worker step, then checkpointing each world.
 export fn stop(host: Host, node: &State) {
   node.control = .stop
+  ring_stage(host)
   ring_saver(host, &node)
   ring_ticks(host, &node)
   ring_worker(host, &node)
@@ -3777,7 +3814,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   let deepest = own.deepest
   let table = own.worlds
   close(host, &node, bytes)
-  let first = size(Devices.Ring) + Frames.room()      // Of the scratch pool.
+  let first = size(Devices.Ring) + size(Stages.Stage) + Frames.room()      // Of the scratch pool.
   if worlds.at == 0 or pools.scratch.at == 0 or pools.scratch.bytes < first {
     return "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget"
   }
@@ -3828,6 +3865,9 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   if host.thread(ordinal = wrap(boot.ordinal + 5), argument = 0, stack = 524288) == 0 {
     log(host, "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends")
     pools.saves.bytes = 0
+    let absent = atomic_add(u32, address(node.ended), 1)
+  }
+  if host.thread(ordinal = wrap(boot.ordinal + 6), argument = 0, stack = 524288) == 0 {
     let absent = atomic_add(u32, address(node.ended), 1)
   }
   // As many as the launcher sees fit. Without any, a tick runs its loops alone. The launcher has 16 places for threads that
@@ -3931,9 +3971,9 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     }
   }
   node.withdraw_saves()
-  while node.ended < 3 unbounded {
+  while node.ended < 4 unbounded {
     let rung = node.bell
-    if node.ended < 3 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
+    if node.ended < 4 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
   }
   save_last(host, &node)
   store(ptr, quit + 8, null)
@@ -4483,7 +4523,8 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
     }
     if helpers == 2 {
       while node.control == .run unbounded {
-        if Frames.platform(host = host, a = window_area(), ring = events()) { ring_ticks(host, &node) }
+        let wishes = atomic_add(u32, address(Stages.Stage(stage()).wishes), 0)
+        if Frames.platform(host = host, a = window_area(), ring = events(), wishes = wishes) { ring_ticks(host, &node) }
       }
     } else {
       give_up(host, &node, .no_thread)
@@ -4571,6 +4612,16 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
     free_gone(host, &node)
     let woken = host.wait(word = address(node.saver.bell), expected = rung, timeout = never)
   }
+  let done = atomic_add(u32, address(node.ended), 1)
+  ring_ticks(host, &node)
+  return 0
+}
+
+/// Runs the thread that hands the sound of the world in the window to the loudspeakers. A machine without any plays on.
+export fn sound_thread(host: Host, node: &State, argument: u64) -> u32 {
+  let out = stack([u8; 4096])
+  while node.control == .run unbounded { if not Os.sound(host = host, out = &out, stage = stage()) { break } }
+  Os.silence(host = host, out = &out)
   let done = atomic_add(u32, address(node.ended), 1)
   ring_ticks(host, &node)
   return 0

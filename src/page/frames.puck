@@ -28,8 +28,8 @@ foreign c {
   fn next(to: ptr) -> u32
   fn draw(frame: ptr)
   // Writes up to [most] events, each a [Heard], and returns how many. After them the page adds one to [bell] and wakes
-  // it as soon as there are more.
-  fn take_events(to: ptr, most: u32, bell: ptr) -> u32
+  // it as soon as there are more. [wishes] is what the world wants of the player ([Stages.Stage.wishes]).
+  fn take_events(to: ptr, most: u32, bell: ptr, wishes: u32) -> u32
 }
 struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr }
 
@@ -237,10 +237,13 @@ positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: pt
 }
 
 /// Puts what the player did into [ring], and waits for more. Returns `true` if there was something.
-export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
+export fn platform(host: Host, a: &Area, ring: ptr, wishes: u32) -> bool {
   let rung = atomic_add(u32, address(a.bell), 0)
   let all = stack([Heard; 64])
-  let count = min(take_events(at = a.page.take_events, to = address(all), most = 64, bell = address(a.bell)), 64)
+  let count = min(
+    take_events(at = a.page.take_events, to = address(all), most = 64, bell = address(a.bell), wishes = wishes),
+    64,
+  )
   let to = &Devices.Ring(ring)
   let now: u32 = wrap(host.now_ns() / 1000000)
   for one in all[0..count] {
@@ -254,7 +257,8 @@ export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
       time = now,
     )
   }
-  if count < 64 { let _ = host.wait(word = address(a.bell), expected = rung, timeout = 1000000000) }
+  // What the world wishes can change with a tick.
+  if count < 64 { let _ = host.wait(word = address(a.bell), expected = rung, timeout = 50000000) }
   return count != 0
 }
 

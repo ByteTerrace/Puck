@@ -303,9 +303,9 @@ and once on departure. An axis or button from an unknown pad also signals arriva
 |---|---|---|
 | 1 pad axis / trigger | `0, 1` left x/y, `3, 4` right x/y; `2, 5` triggers | axes `-32767..32767` (+y down); triggers `0..32767` |
 | 2 pad button | Linux evdev `0x130`–`0x13f`, D-pad `0x220`–`0x223` | `1` down, `0` up |
-| 3 key | platform key code (Win32 virtual key on Windows) | `1` down (once per press), `0` up |
+| 3 key | the place of the key as evdev numbers it (`KEY_*`, below 256) on every system | `1` down (once per press), `0` up |
 | 4 text | UTF-8 byte count `1..4` | one scalar in memory order, unused bytes zero |
-| 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel | signed `x` low 16 and `y` high 16; signed wheel delta |
+| 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel; `3` motion, while the world has the mouse for itself (§8) | signed `x` low 16 and `y` high 16; signed wheel delta |
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
 | 7 window | `1` size; `2` close | `width × 2^16 + height`; `0` |
 | 8 pad | `0` | `1` it is there, `0` it has left |
@@ -315,14 +315,18 @@ Linux reports window events and up to four evdev pads (four axes and buttons
 `0x130..0x13f`). If Steam Input pads `28de:11ff` exist, use only those.
 
 Assign each pad the first free slot of four until disconnect. Each slot
-represents one local player, even without a device. Only recordings admit
-other seat types (`NOD03`).
+represents one local player, even without a device. The keyboard and the
+mouse belong to the first one, who has a device once somebody uses them.
+Only recordings admit other seat types (`NOD03`).
 
 - [`Gamepads.Gamepad`](../src/std/gamepads.puck) has one place. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
   and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit the command when axes and buttons are all zero.
 - `[Gamepads.Gamepad?; n]` has n places. One without a player, or whose player has no device,
   gives `none`. A connected pad at rest is present. Omit the command only when all are empty.
+- [`Desks.Desk`](../src/std/desks.puck) has one place, with all that one player has at hand: keys, mouse and a pad.
+  What went down and how far the mouse went counts since the last tick that took it. The cross of the pad counts as its
+  left stick. Omit the command when nothing is touched.
 
 ### Where a player is
 
@@ -361,3 +365,19 @@ input. If no world claims the player, repeat initial assignment with
 
 The place stays occupied until another transfer. When all places are
 taken, the node answers `false` or `none` without calling the world.
+
+## 8. What a world asks of the machine
+
+The world in the window can ask for more than its picture, by [exports](lang.md#ports) with these names. The composer
+holds them to their types (`W018`), and the node reads them after each tick of that world.
+
+| Export | Type | Meaning |
+|---|---|---|
+| `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. |
+| `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`Desks.Desk`](../src/std/desks.puck), and the focus. |
+| `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
+
+The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
+them. Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or
+slower, whichever keeps some 8 ms waiting when the next tick comes. Without samples there is silence. Runs of a counted
+number of ticks and nodes without a window play nothing. What is heard never comes back into a tick.
