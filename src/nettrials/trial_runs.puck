@@ -9,6 +9,7 @@ import Stands
 import Surroundings
 import Texts
 import Urls
+import Uuids
 import Wires
 
 /// A run of trials.
@@ -49,10 +50,10 @@ positional fn shown(r: &Run, text: [u8]) -> [u8] {
         break
       }
     }
-    if skipped == 0 and is_uuid(rest) {
+    if skipped == 0 and Uuids.read(rest[0..Uuids.size_of_text] else "") != none {
       j.room.push_all(&all, rest[0..4] else "")
       j.room.push_all(&all, "...")
-      skipped = 36
+      skipped = Uuids.size_of_text
     }
     if skipped == 0 {
       j.room.push(&all, rest[0] else ' ')
@@ -61,21 +62,6 @@ positional fn shown(r: &Run, text: [u8]) -> [u8] {
     rest = rest[skipped..] else ""
   }
   return all.used()
-}
-
-positional fn is_uuid(text: [u8]) -> bool {
-  let front = text[0..36] else { return false }
-  return all(for i in 0..36 {
-    if i == 8 or i == 13 or i == 18 or i == 23 then front[i] == '-'
-        else Texts.is_digit(c = front[i])
-            or (Texts.lowercase(c = front[i]) >= 'a' and Texts.lowercase(c = front[i]) <= 'f')
-  })
-}
-
-example {
-  is_uuid("11111111-1111-4111-8111-11111111111a and more")
-  not is_uuid("11111111-1111-4111-8111-11111111111")
-  not is_uuid("11111111 1111-4111-8111-11111111111a")
 }
 
 /// Says that a group of trials begins.

@@ -475,6 +475,14 @@ positional fn buckets(r: &TrialRuns.Run) {
   TrialRuns.end_job(&j)
 }
 
+// Two sources of random numbers that are none: the system says that it has no such numbers, or gives zeros.
+fn gives_none(to: ptr, count: u64) -> u32 { return 0 }
+fn gives_zeros(to: ptr, count: u64) -> u32 {
+  let room = &view_from_pointer(&[u8], to, min(count, 1 << 20))
+  for i in 0..length(room) { room[i] = 0 }
+  return 1
+}
+
 positional fn secrets(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "Secrets Manager")
   let j = &TrialRuns.new_job(&r)[0] else { return }
@@ -488,6 +496,15 @@ positional fn secrets(r: &TrialRuns.Run) {
     "get",
     Secrets.reveal(SecretsManager.get(&j, &who, "trial/first", "", &options)) == "a \"word\"\n",
   )
+  // The name of a version is a UUID, and without random numbers there is none.
+  for source in stack([address(gives_none), address(gives_zeros)]) {
+    let before = Surroundings.swap(.random, source)
+    let is_put = SecretsManager.put(&j, &who, "trial/first", "another", &options)
+    let _ = Surroundings.swap(.random, before)
+    TrialRuns.fails(&r, &j, "put without random numbers", is_put, .unsupported, "random numbers")
+  }
+  let is_kept = Secrets.reveal(SecretsManager.get(&j, &who, "trial/first", "", &options)) == "a \"word\"\n"
+  TrialRuns.works(&r, &j, "what was there stays", is_kept)
   let is_there = Secrets.is_there(SecretsManager.get(&j, &who, "trial/nobody", "", &options))
   TrialRuns.fails(&r, &j, "get what is not there", is_there, .absent, "ResourceNotFoundException")
   TrialRuns.end_job(&j)

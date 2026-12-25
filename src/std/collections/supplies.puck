@@ -328,16 +328,20 @@ export positional fn line_starts(of: &Supply, text: [u8]) -> [u32] {
   return starts
 }
 
+// Room that is plenty for a job, a choice: at least what the lists of one with the most steps take that a property is
+// given, 40, which is less than 1,024 bytes. If it were too little the test would say so.
+const plenty: u32 = 1 << 12
+
 // In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
 // which it never does where there is plenty. A run that fails leaves the one around it as it was.
-property(steps: [u8], bytes: u32 in 0..=4096) {
+property(steps: [u8], bytes: u32 in 0..=plenty) {
   let small = stack(Arenas.Arena)
-  small.over(stack([u8; 4096])[0..bytes])
+  small.over(stack([u8; plenty])[0..bytes])
   let large = stack(Arenas.Arena)
-  large.over(stack([u8; 65536]))
+  large.over(stack([u8; plenty]))
   let job = stack(Job)
   let fits = job.supply.run(from = &small.source, work = () { job.fill(steps) })
-  if fits { job.has(steps) } else { bytes < 4096 }
+  if fits { job.has(steps) } else { bytes < plenty }
   var inner = true
   var went_on = false
   let outer = job.supply.run(from = &large.source, work = () {

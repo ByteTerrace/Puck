@@ -29,7 +29,6 @@ import JsonTrees
 import KeyVaults
 import Lists
 import ManagedIdentities
-import Pkce
 import S3
 import Secrets
 import SecretsManager
@@ -228,8 +227,9 @@ positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
     return
   }
   let place = j.variable("PUCK_LIVE_VAULT")
-  let name = j.room.joined(["puck-identity-test-", Pkce.new_uuid(&j)])
-  let is_set = KeyVaults.set(&j, place, &who, name, "made up", "text/plain")
+  let id = j.new_uuid()
+  let name = j.room.joined(["puck-identity-test-", id])
+  let is_set = id != "" and KeyVaults.set(&j, place, &who, name, "made up", "text/plain")
   TrialRuns.works(&r, &j, "set a secret", is_set)
   if not is_set { return }
   TrialRuns.works(&r, &j, "get it", Secrets.reveal(KeyVaults.get(&j, place, &who, name, "")) == "made up")
