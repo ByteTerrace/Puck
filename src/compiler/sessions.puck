@@ -133,6 +133,8 @@ export struct Part {
   is_doubled: bool = false  // Whether another has its name, so that nobody looks into it.
   runs: [u8] = ""  // The functions that are there all the same, a name on each line.
   is_bare: bool = false  // Whether only what it declares was looked at ([Session.is_early]).
+  lacks: [u8] = ""  // The functions that its constants run where some of them were not there, a name on each line,
+  is_dear: bool = false  // and whether it needs a check of its own functions for another reason.
   is_alike: bool = false  /// Whether it shows what it showed there, though it may be made anew.
 }
 
@@ -1817,6 +1819,7 @@ struct Check {
   lines: Lists.List(Settled.Line)     // What was found out of its lines.
   messages: Lists.List(Message)       // What it said, where it was not the only one under way.
   stops: Lists.List(u8)
+  lacks: Lists.List(u8)               // [Part.lacks].
   is_short: bool                      // Whether the system gave no memory.
   is_refused: bool                    // Whether it closes a circle, which was told.
   is_ended: bool
@@ -1878,16 +1881,17 @@ positional fn begin_check(s: &Session, x: &Check) -> bool {
     return true
   }
   s.pass(at, .begins)
-  let checked = if s.is_bare then s.declared_only(at) else s.ask(at, asked_of(&s, one.sort))
-  if s.is_bare {
-    if checked == 0 {
-      // [check_early] goes on with it.
-      one.state = .waiting
-      x.is_over = true
-      return true
-    }
-    one.is_bare = true
+  let is_bare = s.is_bare and not one.is_dear
+  let checked = if is_bare then s.declared_only(at) else s.ask(at, asked_of(&s, one.sort))
+  if is_bare and checked == 0 {
+    // [check_early] goes on with it.
+    s.room.push_all(&x.lacks, s.lent)
+    one.is_dear = s.lent == ""
+    one.state = .waiting
+    x.is_over = true
+    return true
   }
+  one.is_bare = is_bare
   wrap(s.anew += 1)
   if checked == 0 { return false }
   let from = &checked_at(checked)[0]
@@ -1900,7 +1904,7 @@ positional fn begin_check(s: &Session, x: &Check) -> bool {
   }
   if not is_wrong and has_stopped and not x.cut and not one.is_broken { put_stop(&s, at, &from) }
   x.is_done = not is_wrong and not has_stopped
-  if x.is_done and one.sort == .module and not s.is_bare and not s.look_at_tests(at, checked) {
+  if x.is_done and one.sort == .module and not s.is_early and not s.look_at_tests(at, checked) {
     hand_back(&s, checked)
     return false
   }
@@ -2019,12 +2023,26 @@ positional fn see_within(s: &Session, w: &Checks, nth: u32) {
   }
 }
 
+// Whether [check_early] did the module with the number [nth] before, or has to do more for one that it needs.
+positional fn waits(s: &Session, w: &Checks, nth: u32) -> bool {
+  let needs = w.needs[nth] else { return true }
+  return s.state_of(w, nth) != .waiting or any(for k in needs.each(w.needed) { s.state_of(w, k) == .waiting })
+}
+
+positional fn state_of(s: &Session, w: Checks, nth: u32) -> State {
+  return (s.parts.get(w.order[nth] else nowhere) else Part()).state
+}
+
 fn prepare_check(given: ptr, work: u32, desk: u32, thread: u32) -> u32 {
   let w = &checks_at(given)[0]
   let x = &w.checks[work] else { return 0 }
   let s = &session_at(w.desks[desk] else 0)[0] else { return 0 }
   s.see_within(&w, work)
   x.at = w.order[work] else { return 0 }
+  if s.is_early and s.waits(&w, work) {
+    x.is_over = true
+    return 0
+  }
   if not Watches.goes_on(&s.wanted) {
     x.is_short = true
     return 0
@@ -2079,15 +2097,15 @@ positional fn drop_check(s: &Session, x: &Check) {
   x.taking.place = 0
 }
 
-// Checks the modules in [Session.order], each once all that it needs is checked. What comes of one follows from that
+// Checks the first [count] modules in [Session.order], each once all that it needs is checked. What comes of one follows from that
 // and not from what else is checked by then ([Session.within]), so the threads change nothing but the time. Returns
 // `false` if the system gives no memory.
-positional fn check_modules(s: &Session) -> bool {
+positional fn check_modules(s: &Session, count: u32) -> bool {
   let own = u64(address(s))
   let by = u64(s.by)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &view_from_pointer(&[Pages.System], ptr(by), 1)[0], first = 1 << 24) { return false }
-  let is_done = check_with(own, by, &arena)
+  let is_done = check_with(own, by, count, &arena)
   arena.close()
   return is_done
 }
@@ -2144,14 +2162,14 @@ positional fn by_weight(s: &Session, room: &Supplies.Supply, w: &Checks) -> [u32
 }
 
 // Does that for the session at [own], with the system at [by], in memory of [arena].
-positional fn check_with(own: u64, by: u64, arena: &Arenas.Arena) -> bool {
+positional fn check_with(own: u64, by: u64, most: u32, arena: &Arenas.Arena) -> bool {
   let s = &session_at(own)[0] else { return false }
   let system = &view_from_pointer(&[Pages.System], ptr(by), 1)[0]
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let w = stack(Checks)
   w.main = own
-  w.order = s.order.used()
+  w.order = s.order.used()[0..most] else s.order.used()
   let count = u32(min(length(w.order), most_checks))
   if count == 0 { return true }
   s.list_needs(&room, &w)
@@ -2216,6 +2234,7 @@ positional fn check_with(own: u64, by: u64, arena: &Arenas.Arena) -> bool {
     if let part = &s.parts.used()[x.at] {
       part.digest = s.room.copy(part.digest)
       part.meaning = s.room.copy(part.meaning)
+      if s.is_early { part.lacks = s.room.copy(x.lacks.used()) }
     }
   }
   s.within = &s.within[0..0]
@@ -2859,36 +2878,52 @@ positional fn check_early(s: &Session) -> bool {
   }
   // An interface needs no module.
   if last == nowhere { return true }
-  for at in s.order.used() {
-    let is_last = at == last
-    var is_there = is_declared_early(&s, at, is_last)
-    if not is_there and s.lent != "" {
-      if not s.complete(s.room.copy(s.lent)) { return false }
-      is_there = is_declared_early(&s, at, is_last)
+  let count = u32(first_position(for at in s.order.used() where at == last) else 0)
+  while true bound nowhere {
+    s.is_bare = true
+    let goes_on = s.check_modules(count)
+    s.is_bare = false
+    if not goes_on { return false }
+    // What some of them lack is made for all at once.
+    let names = stack(Lists.List(u8))
+    var is_done = true
+    for at in (s.order.used()[0..count] else []) {
+      let one = &s.parts.used()[at] else { break }
+      if one.state != .waiting { continue }
+      is_done = false
+      if one.lacks == "" { continue }
+      if s.runs_all(one.lacks) { one.is_dear = true } else { s.room.push_all(&names, one.lacks) }
+      one.lacks = ""
     }
-    if s.wanted.is_over or s.room.short { return false }
-    if is_last { return true }
-    if not is_there and not s.check_next(at) { return false }
+    if is_done { break }
+    if names.count != 0 and not s.complete(names.used()) { return false }
   }
-  return false
+  // The one that somebody waits for stays as it is.
+  let checked = s.declared_only(last)
+  if checked != 0 {
+    hand_back(&s, checked)
+  } else if s.lent != "" and not s.complete(s.room.copy(s.lent)) {
+    return false
+  }
+  return not s.wanted.is_over and not s.room.short
 }
 
-// Whether what the part at [at] declares was found without the blocks of its functions. The one that somebody waits for
-// stays as it is.
-positional fn is_declared_early(s: &Session, at: u32, only_asks: bool) -> bool {
-  s.is_bare = true
-  let is_there = if only_asks then stands_alone(&s, at) else s.check_next(at) and is_past(&s, at)
-  s.is_bare = false
-  return is_there
+// Whether the functions [names] are all there, a name such as `Primes.next` on each line.
+positional fn runs_all(s: &Session, names: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = names))
+  while rest.rest != "" bound nowhere {
+    let line = rest.read_part('\n')
+    let dot = first_position(for it in line where it == '.') else { continue }
+    let part = s.parts.get(find(&s, line[0..dot]) else nowhere) else { continue }
+    if not does_run(part, line[dot + 1..]) { return false }
+  }
+  return true
 }
 
-positional fn is_past(s: &Session, at: u32) -> bool { return (s.parts.get(at) else Part()).state != .waiting }
-
-// Whether what the part at [at] declares needs no function to run.
-positional fn stands_alone(s: &Session, at: u32) -> bool {
-  let checked = s.declared_only(at)
-  if checked != 0 { hand_back(&s, checked) }
-  return checked != 0
+positional fn does_run(part: Part, name: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = part.runs))
+  while part.is_bare and rest.rest != "" bound nowhere { if rest.read_part('\n') == name { return true } }
+  return not part.is_bare
 }
 
 struct Run { part: u32 = nowhere name: [u8] = "" is_there: bool = false }
@@ -2943,7 +2978,8 @@ positional fn complete(s: &Session, names: [u8]) -> bool {
 positional fn put_run(s: &Session, to: &Lists.List(Run), module: [u8], name: [u8]) {
   let part = find(&s, module) else { return }
   if any(for one in to.used() { one.part == part and one.name == name }) { return }
-  s.room.push(&to, Run(part = part, name = s.room.copy(name)))
+  let is_there = does_run(s.parts.get(part) else Part(), name)
+  s.room.push(&to, Run(part = part, name = s.room.copy(name), is_there = is_there))
 }
 
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.wanted]
@@ -2958,7 +2994,7 @@ export fn check(s: &Session) -> bool {
   }
   s.put_in_order()
   if s.is_early { return s.check_early() }
-  if not s.check_modules() { return false }
+  if not s.check_modules(s.order.count) { return false }
   s.take_versions()
   s.before = 0
   for k in 0..s.parts.count {
@@ -3394,6 +3430,8 @@ positional fn open_desk(s: &Session, of: &Session) -> bool {
   s.watch = of.watch
   s.wanted = of.wanted
   s.tries = of.tries
+  s.is_early = of.is_early
+  s.is_bare = of.is_bare
   s.held = of.held
   s.proves = of.proves
   s.host = of.host
