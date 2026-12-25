@@ -48,10 +48,12 @@ export fn explain(w: &Texts.Writer, why: Why) {
 
 fn said(why: Why) -> [u8] {
   return match why {
-    none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut, layout_magic, type_index, type_kind, type_size, default_run, layout_rest, budget {
+    none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut,
+        layout_magic, type_index, type_kind, type_size, default_run, layout_rest, budget {
       " the plan or one of its layouts is malformed; recompose the plan"
     }
-    input_cut, flags, command_order, command_size, command_blank, absent, record_size, input_rest, tick, command_value, not_recorded {
+    input_cut, flags, command_order, command_size, command_blank, absent, record_size, input_rest, tick, command_value,
+        not_recorded {
       " the recording is damaged or does not fit the seats and ports of this plan (spec/input.md)"
     }
     rate { " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
@@ -121,7 +123,9 @@ fn said(why: Why) -> [u8] {
     world_failed {
       " the game ran into an error that it cannot continue from. Everything up to that moment is saved, and the game goes on from there when you start it again. If it stops at the same place again, a newer release of the game may fix it"
     }
-    image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell, image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_split, image_slot, image_interface, image_signature, image_raw {
+    image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell,
+        image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_split, image_slot,
+        image_interface, image_signature, image_raw {
       " the launcher rejected the plan's code (spec/image.md); recompose the plan"
     }
   }

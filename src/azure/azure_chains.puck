@@ -1,0 +1,314 @@
+/// The chain of credentials that lets a program run unchanged on the machine of a developer and in Azure, with the
+/// order, the variables and the switches of `DefaultAzureCredential`, and the credentials that are set up by variables
+/// alone.
+///
+///     let who = stack(Credentials.Credential)
+///     if not AzureChains.usual(&j, &who, &options) { return false }
+///
+/// In the usual order the machine is asked before the tools of a developer. The endpoint of a machine without an
+/// identity can fail outright, for example behind a proxy, and then the chain ends there. Programs that people run as
+/// well as servers take [Options.machine_last]: their own sign-in comes first, and on a server, where nobody is signed
+/// in, the machine still has its turn.
+///
+/// The module is raw because a credential has the addresses of its functions.
+raw module AzureChains
+import Admissions
+import AzureTools
+import Credentials
+import Entra
+import Exchanges
+import Jobs
+import JsonTexts
+import ManagedIdentities
+import Secrets
+import Surroundings
+import Texts
+import Wires
+
+/// Which credentials the chain has.
+export flags Without: u32 {
+  environment = 1 workload = 2 managed_identity = 4 visual_studio = 8 visual_studio_code = 16 azure_cli = 32
+  azure_powershell = 64 azure_developer_cli = 128 browser = 256 broker = 512
+}
+
+/// How the chain is made.
+export struct Options {
+  without: Without = Without(0)    /// Those that it does without.
+  with_browser: bool = false       /// Whether a sign-in with a browser stands at its end.
+  machine_last: bool = false       /// Whether the managed identity comes behind the tools of a developer.
+  tenant: [u8] = ""                /// The tenant for the tools and the workload identity, else that of the variables.
+  managed_client: [u8] = ""        /// The client id of a user-assigned identity, else `AZURE_CLIENT_ID`.
+  managed_resource: [u8] = ""      /// Its resource id, in place of the client id.
+  workload_client: [u8] = ""       /// Else `AZURE_CLIENT_ID`.
+  browser_client: [u8] = ""        /// The application of a sign-in with a browser, else that of the developer tools.
+  entra: Entra.Options
+  tools: AzureTools.Options
+}
+
+/// The service principal of the variables `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`, with `AZURE_CLIENT_SECRET`, or with
+/// `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_CLIENT_CERTIFICATE_PASSWORD` and `AZURE_CLIENT_SEND_CERTIFICATE_CHAIN`.
+export positional fn environment(j: &Jobs.Job, to: &Credentials.Credential, options: &Entra.Options) -> bool {
+  j.clear()
+  let b = &j.base_of()[0]
+  let tenant = j.variable("AZURE_TENANT_ID")
+  let client = j.variable("AZURE_CLIENT_ID")
+  let secret = j.variable("AZURE_CLIENT_SECRET")
+  let path = j.variable("AZURE_CLIENT_CERTIFICATE_PATH")
+  if tenant == "" or client == "" or (secret == "" and path == "") {
+    Credentials.absent(
+      &b,
+      &to,
+      "environment",
+      "`AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` or `AZURE_CLIENT_CERTIFICATE_PATH` are not all set",
+    )
+    return true
+  }
+  let app = stack(Entra.App)
+  var own = options
+  if secret != "" {
+    Entra.app_with_secret(&j, &app, tenant, client, secret)
+  } else {
+    Entra.app_with_certificate(&j, &app, tenant, client, path, j.variable("AZURE_CLIENT_CERTIFICATE_PASSWORD"))
+    let sends = j.variable("AZURE_CLIENT_SEND_CERTIFICATE_CHAIN")
+    if sends == "1" or Texts.is_same_word(a = sends, b = "true") { own.sends_chain = true }
+  }
+  if not Entra.application(&j, &to, &app, &stack(own)) { return false }
+  to.name = "environment"
+  return true
+}
+
+/// The identity of a pod of Kubernetes: the token in the file `AZURE_FEDERATED_TOKEN_FILE` for `AZURE_CLIENT_ID` in
+/// `AZURE_TENANT_ID`. An empty [client] and [tenant] are those of the variables.
+export positional fn workload(
+  j: &Jobs.Job,
+  to: &Credentials.Credential,
+  tenant: [u8],
+  client: [u8],
+  options: &Entra.Options,
+) -> bool {
+  j.clear()
+  let own_tenant = if tenant != "" then tenant else j.variable("AZURE_TENANT_ID")
+  let own_client = if client != "" then client else j.variable("AZURE_CLIENT_ID")
+  let path = j.variable("AZURE_FEDERATED_TOKEN_FILE")
+  if own_tenant == "" or own_client == "" or path == "" {
+    Credentials.absent(
+      &j.base_of()[0],
+      &to,
+      "workload identity",
+      "`AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` are not all set",
+    )
+    return true
+  }
+  let app = stack(Entra.App)
+  Entra.app_with_file(&app, own_tenant, own_client, path)
+  if not Entra.application(&j, &to, &app, &options) { return false }
+  to.name = "workload identity"
+  return true
+}
+
+/// A job of Azure Pipelines: its service connection [connection] has a federation with the application [client], and
+/// [access_token] is the `System.AccessToken` of the job.
+export positional fn pipelines(
+  j: &Jobs.Job,
+  to: &Credentials.Credential,
+  tenant: [u8],
+  client: [u8],
+  connection: [u8],
+  access_token: [u8],
+  options: &Entra.Options,
+) -> bool {
+  j.clear()
+  let place = j.variable("SYSTEM_OIDCREQUESTURI")
+  if place == "" {
+    Credentials.absent(
+      &j.base_of()[0],
+      &to,
+      "Azure Pipelines",
+      "`SYSTEM_OIDCREQUESTURI` is not set, so this is no job of a pipeline",
+    )
+    return true
+  }
+  if connection == "" or access_token == "" or any(for c in connection { c <= ' ' or c == '&' or c == '#' }) {
+    return j.fail(.wrong, ["Azure Pipelines: it takes the id of a service connection and the access token of the job"])
+  }
+  let room = &j.base_of()[0].room
+  let own: &[Pipeline] = room.copy(stack([
+    Pipeline(
+      url = room.joined([place, "?api-version=7.1&serviceConnectionId=", connection]),
+      token = Secrets.kept(access_token, &room),
+    )
+  ]))
+  let source = stack(Credentials.Credential(
+    name = "Azure Pipelines",
+    gives = u64(address(give_job_token)),
+    own = u64(address(own)),
+    key = room.copy(connection),
+    is_kept = false,
+  ))
+  let app = stack(Entra.App)
+  Entra.app_with_source(&app, tenant, client, &source, "")
+  if not Entra.application(&j, &to, &app, &options) { return false }
+  to.name = "Azure Pipelines"
+  return true
+}
+
+struct Pipeline { url: [u8] token: Secrets.Secret }
+
+fn give_job_token(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let p = &view_from_pointer(&[Pipeline], own, 1)[0]
+  let headers = j.room.copy(stack([
+    Wires.Header(name = "Authorization", value = j.room.joined(["Bearer ", Secrets.reveal(p.token)])),
+    Wires.Header(name = "Content-Type", value = "application/json"),
+    // Else the service answers a wrong token with a way to a sign-in page.
+    Wires.Header(name = "X-TFS-FedAuthRedirect", value = "Suppress")
+  ]))
+  let ask = stack(Exchanges.Ask(
+    request = Wires.Request(method = "POST", url = p.url, is_empty = true),
+    headers = headers,
+    most = 1 << 20,
+  ))
+  let reply = stack(Exchanges.Reply)
+  if not Exchanges.send(&j, &ask, &reply) { return 0 }
+  let d = stack(JsonTexts.Document)
+  let token = if d.read(reply.body, &j.room) then d.text_of("oidcToken") else ""
+  if reply.status != 200 or token == "" {
+    let _ = Exchanges.refuse(&j, &reply, "Azure Pipelines", "", "there is no token in the answer")
+    if j.why == .refused { j.why = .signed_out }
+    return 0
+  }
+  let grant = &Credentials.grant_at(to)[0]
+  grant.value = Secrets.lying(token)
+  grant.expires = sat(j.now() + 300)
+  return 1
+}
+
+/// Which tokens a federation is asked with, by the authority host of the cloud (`api://AzureADTokenExchange`).
+export positional fn exchange_scope(authority: [u8]) -> [u8] {
+  if authority == Entra.government_authority { return "api://AzureADTokenExchangeUSGov/.default" }
+  if authority == Entra.china_authority { return "api://AzureADTokenExchangeChina/.default" }
+  return "api://AzureADTokenExchange/.default"
+}
+
+/// The application [client] of [tenant], proved by the user-assigned identity [managed_client] of this machine, which
+/// has a federation with it. So a service has no secret at all, also for [Entra.on_behalf_of]: this fills [app] for
+/// that.
+export positional fn app_with_machine(
+  j: &Jobs.Job,
+  app: &Entra.App,
+  tenant: [u8],
+  client: [u8],
+  managed_client: [u8],
+  options: &Entra.Options,
+) -> bool {
+  let machine = stack(Credentials.Credential)
+  let kind = if managed_client == "" then ManagedIdentities.Kind.system else .client
+  if not ManagedIdentities.user_assigned(&j, &machine, kind, managed_client) { return false }
+  let authority = Entra.authority_of(&j, &options)
+  if authority == "" { return false }
+  Entra.app_with_source(&app, tenant, client, &machine, exchange_scope(authority))
+  return true
+}
+
+const broker_reason: [u8] = "it needs the authentication broker of the system, which this library does not have"
+
+positional fn member(j: &Jobs.Job, which: Without, options: &Options, to: &Credentials.Credential) -> bool {
+  let b = &j.base_of()[0]
+  if which == .environment { return environment(&j, &to, &options.entra) }
+  if which == .workload { return workload(&j, &to, options.tenant, options.workload_client, &options.entra) }
+  if which == .managed_identity {
+    if options.managed_resource != "" {
+      return ManagedIdentities.user_assigned(&j, &to, .resource, options.managed_resource)
+    }
+    let client = if options.managed_client != "" then options.managed_client else j.variable("AZURE_CLIENT_ID")
+    return ManagedIdentities.user_assigned(&j, &to, if client == "" then .system else .client, client)
+  }
+  var tools = options.tools
+  if tools.tenant == "" { tools.tenant = options.tenant }
+  let own = stack(tools)
+  if which == .visual_studio { return AzureTools.visual_studio(&j, &to, &own) }
+  if which == .azure_cli { return AzureTools.azure_cli(&j, &to, &own) }
+  if which == .azure_powershell { return AzureTools.azure_powershell(&j, &to, &own) }
+  if which == .azure_developer_cli { return AzureTools.azure_developer_cli(&j, &to, &own) }
+  if which == .visual_studio_code {
+    Credentials.absent(&b, &to, "Visual Studio Code", broker_reason)
+    return true
+  }
+  if which == .broker {
+    Credentials.absent(&b, &to, "broker", broker_reason)
+    return true
+  }
+  let app = stack(Entra.App)
+  let tenant = if options.tenant != "" then options.tenant else "organizations"
+  Entra.public_app(
+    &app,
+    tenant,
+    if options.browser_client != "" then options.browser_client else Entra.developer_client,
+  )
+  return Entra.browser(&j, &to, &app, &options.entra)
+}
+
+/// Makes [to] the usual chain. `AZURE_TOKEN_CREDENTIALS` can narrow it, as with the SDK: `prod` to what a server has,
+/// `dev` to the tools of a developer, or to one credential by its name, such as `AzureCliCredential`. That one is asked
+/// as if it stood alone, so what is wrong with it is told in full.
+export positional fn usual(j: &Jobs.Job, to: &Credentials.Credential, options: &Options) -> bool {
+  j.clear()
+  to = Credentials.Credential()
+  if Surroundings.is_page() {
+    return j.fail(
+      .unsupported,
+      [
+        "the usual chain of Azure: a page has neither variables nor a machine nor tools. Sign the user in, with `Entra.browser`"
+      ],
+    )
+  }
+  let chosen = Texts.trimmed(j.variable("AZURE_TOKEN_CREDENTIALS"))
+  let is_dev = Texts.is_same_word(a = chosen, b = "dev")
+  let is_prod = Texts.is_same_word(a = chosen, b = "prod")
+  if chosen != "" and not is_dev and not is_prod {
+    let names = stack([
+      "EnvironmentCredential",
+      "WorkloadIdentityCredential",
+      "ManagedIdentityCredential",
+      "VisualStudioCredential",
+      "VisualStudioCodeCredential",
+      "AzureCliCredential",
+      "AzurePowerShellCredential",
+      "AzureDeveloperCliCredential",
+      "InteractiveBrowserCredential",
+      "BrokerCredential",
+    ])
+    for i in 0..10 {
+      if Texts.is_same_word(a = names[i], b = chosen) { return member(&j, Without(1u32 << i), &options, &to) }
+    }
+    return j.fail(
+      .wrong,
+      [
+        "`AZURE_TOKEN_CREDENTIALS` is `", chosen,
+        "`, which is neither `dev` nor `prod` nor the name of a credential of the chain"
+      ],
+    )
+  }
+  let order = stack([
+    Without.environment, .workload, .managed_identity, .visual_studio, .visual_studio_code, .azure_cli,
+    .azure_powershell, .azure_developer_cli, .browser, .broker
+  ])
+  let servers = Without.environment | .workload | .managed_identity
+  let all = stack([Credentials.Credential; 11])
+  var count: u32 in 0..=11 = 0
+  for i in 0..11 {
+    // The machine has its place at the third, or behind the tools.
+    let which = if i == 10 then .managed_identity else order[i]
+    if which == .managed_identity and (i == 10) != options.machine_last { continue }
+    if options.without & which != Without(0) { continue }
+    if which == .browser and not options.with_browser { continue }
+    let is_server = servers & which != Without(0)
+    if (is_dev and is_server) or (is_prod and not is_server) or (is_dev and which == .browser) { continue }
+    let next = &all[count] else { break }
+    if not member(&j, which, &options, &next) { return false }
+    count = min(count + 1, 11)
+  }
+  if count == 0 { return j.fail(.wrong, ["the usual chain of Azure: every credential is left out"]) }
+  Credentials.chain(&j.base_of()[0], &to, "the usual chain of Azure", all[0..count], true)
+  return true
+}

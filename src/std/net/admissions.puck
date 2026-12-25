@@ -1,0 +1,41 @@
+/// What a service gave a program to be let in with, and where that is kept until it is over: a token, or a pair of
+/// keys. [Credentials] asks for one and hands it on. Whoever writes a credential of a new kind fills a [Grant].
+///
+/// The memory of a kept grant belongs to a heap that all threads share, under the lock of [Jobs]. A new one is put in
+/// its place once it has come, and then the old one is wiped.
+module Admissions
+import Lists
+import Secrets
+
+/// What a program is let in with. A token is [value] alone. Keys are [id], [value] and, if they are for a time, the
+/// text of the [session].
+export struct Grant {
+  value: Secrets.Secret      /// The token, or the secret key.
+  id: Secrets.Secret         /// The public name of the key.
+  session: Secrets.Secret
+  proof: Secrets.Secret      /// The token that says who signed in (OpenID Connect), if one came along.
+  expires: u64 = 0           /// The second since 1970 at which it is over, or 0 if it never is.
+  refresh_at: u64 = 0        /// When to get a new one ahead of that.
+}
+
+/// The key of a kept grant: the SHA-256 of all that it was asked for with, among it the tokens of others. So nothing of
+/// those stands in the table.
+export struct Name { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 }
+
+/// A grant that is kept.
+export struct Held {
+  name: Name
+  grant: Grant
+  is_there: bool = false
+  is_asked: bool = false     /// Whether a thread is getting a new one. The others take the old one, or wait.
+  lasts: bool = false        /// Whether it goes into the file that lasts longer than the program.
+  not_before: u64 = 0        /// When to try again, if getting a new one failed while the old one still holds.
+}
+
+/// The kept grants. A place never moves to another number.
+export struct Shelf { rows: Lists.List(Held) }
+
+/// Returns the number of the grant called [name], or `none`.
+export positional fn find(s: &Shelf, name: Name) -> u32? {
+  return first_position(for one in s.rows.used() where one.name == name)
+}

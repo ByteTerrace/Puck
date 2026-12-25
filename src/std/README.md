@@ -83,3 +83,11 @@ Which of two neighbours to take:
   Where the order is that of numbers, `sort_by_key` is the fastest: give each key an ID and room for one spare key and ID.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
+- For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,
+  [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
+  promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
+  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
+  [AWS](../aws/README.md) have sections of their own.
+- For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
+  [Xml](text/xml.puck). [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
+  [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.

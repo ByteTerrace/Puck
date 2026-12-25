@@ -32,7 +32,8 @@ fn scale(calls: &[u32; 2], x: fixed64) -> fixed64 {
 fn is_below(calls: &[u32; 2], p: fixed64x3, q: fixed64x3, a: bool, b: bool) -> bool {
   return all(
     p < (if a then q * counted(calls = &calls, at = 0, x = q)
-        else if b then q * scale(calls = &calls, x = q.x) else q * q),
+            else if b then q * scale(calls = &calls, x = q.x)
+            else q * q),
   )
 }
 

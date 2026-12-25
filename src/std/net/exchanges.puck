@@ -1,0 +1,234 @@
+/// A request and its whole answer, tried again where that makes sense.
+///
+///     let ask = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = "https://example.com/")))
+///     let reply = stack(Exchanges.Reply)
+///     if not Exchanges.send(&j, &ask, &reply) { return false }
+///     if reply.status != 200 { ... }
+///
+/// `false` means that nobody answered, and the job says why. An answer with a status of 400 is an answer.
+///
+/// What is tried again: a connection that did not stand or broke, and the statuses 408, 429, 500, 502, 503 and 504. It
+/// waits longer each time, by chance a fifth more or less so that many programs do not come back at once, and as long
+/// as the service says in `Retry-After` (RFC 9110, section 10.2.3) if it says so. Nothing else is tried again, least of
+/// all a refusal: whoever may not do something may not do it a second later either.
+module Exchanges
+import Dates
+import Jobs
+import Lists
+import Surroundings
+import Texts
+import Urls
+import Wires
+
+/// What is asked for, and how.
+export struct Ask {
+  request: Wires.Request       /// Its `headers` are those of [headers] and what a credential puts there.
+  headers: [Wires.Header] = []
+  most: u64 = 1 << 22          /// The most bytes that the answer may have.
+  plain: [u8] = ""             /// The bytes that a signature puts into pieces to make the body, if it signs them so.
+  trailer: [u8] = ""           /// The value of the line that stands behind those pieces, if there is one.
+  into: &[u8] = []             /// Where the body of an answer below 300 goes, if it has any bytes.
+  tries: u32 = 4               /// How often it is sent, at most.
+  delay: u32 = 800             /// The milliseconds before the second time.
+}
+
+/// An answer. Its texts lie in the memory of the job.
+export struct Reply {
+  status: u32 = 0
+  body: [u8] = ""
+  headers: [Wires.Header] = []
+}
+
+/// Returns the value of the header [name] of [reply], or an empty text.
+export positional fn header(reply: &Reply, name: [u8]) -> [u8] {
+  for one in reply.headers { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
+  return ""
+}
+
+/// Returns the host of [url], for a message.
+export positional fn host_of(url: [u8]) -> [u8] {
+  let at = stack(Urls.Url)
+  return if Urls.read(text = url, to = &at) then at.host else "the address"
+}
+
+/// Sends [ask] once.
+export positional fn once(j: &Jobs.Job, ask: &Ask, reply: &Reply) -> bool {
+  reply = Reply()
+  let request = &ask.request
+  let host = host_of(request.url)
+  let left = j.left(request.patience)
+  if left == 0 { return j.fail(.late, [host, ": there is no time left for the request"]) }
+  request.patience = left
+  if j.base_of()[0].agent != "" and not Surroundings.is_page() {
+    let all = stack(Lists.List(Wires.Header))
+    j.room.push_all(&all, request.headers)
+    j.room.push(&all, Wires.Header(name = "User-Agent", value = j.base_of()[0].agent))
+    request.headers = all.used()
+  }
+  if request.proxy == "" and request.pin == "" and not Surroundings.is_page() { request.proxy = proxy_for(&j, host) }
+  let is_head = request.method == "HEAD"
+  if not j.wire.begin(&request, &j.room) or not j.wire.answer(is_head, &j.room) {
+    let _ = j.fail_wire(host)
+    j.wire.close()
+    return false
+  }
+  reply.status = j.wire.status
+  reply.headers = j.wire.headers.used()
+  var count: u64 = 0
+  if length(ask.into) > 0 and reply.status < 300 {
+    while count < length(ask.into) bound greatest(u32) {
+      let got = j.wire.read(&ask.into[count..]) else { return broke(&j, host, &reply) }
+      if got == 0 { break }
+      count = min(sat(count + got), length(ask.into))
+    }
+    let spare: &[u8] = j.room.zeros(1)
+    // One byte more says whether there is more than there is room for.
+    let more = if count < length(ask.into) then 0 else j.wire.read(&spare) else { return broke(&j, host, &reply) }
+    if more != 0 { return too_long(&j, host) }
+    reply.body = ask.into[0..count] else ""
+  } else {
+    let all = stack(Lists.List(u8))
+    let part: &[u8] = j.room.zeros(65536)
+    while true bound greatest(u32) {
+      let got = j.wire.read(&part) else { return broke(&j, host, &reply) }
+      if got == 0 { break }
+      if all.count + got > ask.most { return too_long(&j, host) }
+      let come: [u8] = part[0..got] else ""
+      j.room.push_all(&all, come)
+      if j.room.short { return j.short() }
+    }
+    reply.body = all.used()
+  }
+  j.wire.finish()
+  return true
+}
+
+// The proxy that the variables of the system name for [host], as other programs take it from them.
+positional fn proxy_for(j: &Jobs.Job, host: [u8]) -> [u8] {
+  let small = j.variable("https_proxy")
+  let proxy = if small != "" then small else j.variable("HTTPS_PROXY")
+  if proxy == "" { return "" }
+  let without = j.variable("no_proxy")
+  return if is_without(if without != "" then without else j.variable("NO_PROXY"), host) then "" else proxy
+}
+
+// Whether the list [names] has [host], a domain that it lies in, or `*`.
+positional fn is_without(names: [u8], host: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = names))
+  while r.rest != "" bound greatest(u32) {
+    var name = Texts.trimmed(r.read_part(','))
+    if name == "*" { return true }
+    if Texts.starts_with(text = name, front = ".") { name = name[1..] else "" }
+    if name == "" or length(name) > length(host) { continue }
+    let at = length(host) - length(name)
+    let is_end = Texts.is_same_word(a = host[at..], b = name)
+    if is_end and (at == 0 or host[at - 1] == '.') { return true }
+  }
+  return false
+}
+
+example {
+  is_without("localhost, .example.com", "a.example.com")
+  is_without("Example.com", "example.com")
+  not is_without("example.com", "notexample.com")
+  not is_without("", "example.com") and not is_without(",", "example.com")
+  is_without("a, *", "example.com")
+}
+
+// Half an answer is none.
+positional fn broke(j: &Jobs.Job, host: [u8], reply: &Reply) -> bool {
+  reply = Reply()
+  let _ = j.fail_wire(host)
+  j.wire.close()
+  return false
+}
+
+positional fn too_long(j: &Jobs.Job, host: [u8]) -> bool {
+  j.wire.close()
+  return j.fail(.failed, [host, ": the answer is longer than it may be"])
+}
+
+/// Whether a request with this answer, or without one because of [why], can have another one if it is sent again.
+export positional fn may_pass(status: u32, why: Jobs.Why) -> bool {
+  if status != 0 {
+    return status == 408 or status == 429 or status == 500 or status == 502 or status == 503 or status == 504
+  }
+  return why == .unreachable or why == .late
+}
+
+/// Returns the milliseconds that [reply] asks to wait, or `none` if it does not say.
+export positional fn wanted_pause(reply: &Reply, now: u64) -> u64? {
+  for name in stack(["retry-after-ms", "x-ms-retry-after-ms"]) {
+    if let some = Texts.parse_u64(text = header(&reply, name)) { return some }
+  }
+  let text = header(&reply, "retry-after")
+  if text == "" { return none }
+  if let seconds = Texts.parse_u64(text = text) { return sat(seconds * 1000) }
+  let at = Dates.read_http(text = text) else { return none }
+  return sat(sat(at - now) * 1000)
+}
+
+example {
+  let headers = stack([Wires.Header(name = "Retry-After", value = "7")])
+  let reply = stack(Reply(status = 503, headers = headers))
+  wanted_pause(&reply, 0) == 7000
+  headers[0].value = "Sun, 30 Aug 2015 12:36:00 GMT"
+  wanted_pause(&reply, 1440938150) == 10000 and wanted_pause(&reply, 1440938170) == 0
+  headers[0].value = "soon"
+  wanted_pause(&reply, 0) == none
+  headers[0] = Wires.Header(name = "x-ms-retry-after-ms", value = "20")
+  wanted_pause(&reply, 0) == 20
+}
+
+// The longest that anybody waits between two tries.
+const longest_pause: u64 = 60000
+
+/// Decides behind the try number [turn], from 0, whether there is another one, and waits for its time.
+export positional fn pause(j: &Jobs.Job, ask: &Ask, reply: &Reply, turn: u32) -> bool {
+  if turn + 1 >= ask.tries or not may_pass(reply.status, j.why) { return false }
+  let chance = stack([u8; 1])
+  let _ = Surroundings.random(chance)
+  // From four fifths to six fifths of the pause, which doubles each time.
+  let usual = (u64(ask.delay) << min(turn, 16)) * (800 + u64(chance[0]) * 400 / 255) / 1000
+  let wanted = wanted_pause(&reply, j.now()) else min(usual, longest_pause)
+  if wanted > longest_pause or wanted >= j.left(greatest(u32)) { return false }
+  Surroundings.sleep(u32(wanted))
+  return true
+}
+
+/// Sends [ask] and tries again where that makes sense. Without a credential: with one, take [Credentials.send].
+export positional fn send(j: &Jobs.Job, ask: &Ask, reply: &Reply) -> bool {
+  ask.request.headers = ask.headers
+  for turn in 0..max(ask.tries, 1) bound 64 {
+    let is_answered = once(&j, &ask, &reply)
+    if is_answered and not may_pass(reply.status, .nothing) { return true }
+    if not pause(&j, &ask, &reply, turn) { return is_answered }
+    ask.request.headers = ask.headers
+  }
+  return false
+}
+
+/// Notes why [reply] is a no, with the [code] and the [message] that the service gives, and returns `false`. [what]
+/// says what was asked for.
+export positional fn refuse(j: &Jobs.Job, reply: &Reply, what: [u8], code: [u8], message: [u8]) -> bool {
+  let why = match reply.status {
+    304 { Jobs.Why.unchanged }
+    401, 403 { .refused }
+    404, 410 { .absent }
+    409, 412 { .unmet }
+    429, 503 { .busy }
+    400, 405, 411, 413, 414, 416 { .wrong }
+    else { .failed }
+  }
+  let _ = j.fail(why, [what, ": the service answered ", j.room.decimal(reply.status)])
+  if code != "" {
+    j.add(" ")
+    j.add_foreign(code)
+  }
+  if message != "" {
+    j.add(": ")
+    j.add_foreign(Texts.nth_part(message, '\n', 0))
+  }
+  j.note(reply.status, code)
+  return false
+}

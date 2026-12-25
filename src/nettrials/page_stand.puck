@@ -1,0 +1,21 @@
+/// Serves the page of the trials: the files in `site` of the folder of the stand-ins.
+raw module PageStand
+import Stands
+import Texts
+
+/// Answers with a file, or with nothing.
+export positional fn page(t: &Stands.Talk) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  var name = t.path[1..] else ""
+  if name == "" { name = "index.html" }
+  if name == "back" { name = "back.html" }
+  let is_plain = all(for c in name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '.' or c == '_' })
+  if t.method != "GET" or name == "" or not is_plain or Texts.find(text = name, part = "..") != none { return }
+  let bytes = j.file(j.room.joined([s.folder, "/site/", name]), 1 << 26) else { return }
+  let kind = if Texts.ends_with(text = name, end = ".html") then "text/html; charset=utf-8"
+      else if Texts.ends_with(text = name, end = ".js") then "text/javascript"
+      else "application/wasm"
+  Stands.put_header(&t, "Cache-Control", "no-store")
+  let _ = Stands.answer(&t, 200, kind, bytes)
+}
