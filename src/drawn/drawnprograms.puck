@@ -7,6 +7,7 @@ import Arenas
 import Decisions
 import Judging
 import Lists
+import NumberPrograms
 import Paths
 import Shell
 import Sheets
@@ -27,10 +28,23 @@ draws the program <k> alone, and --shrink then makes it as small as it can while
 
 structs   Whole structs of many shapes: copied, changed, swapped, chosen, lent, in rows, optional and in enums.
 blocks    Large structs through functions of this and another module that leave the type open.
+bitops    Single bits, masks and fields of numbers of 8 to 256 bits, and conditions on them.
+pressed   Many shifts of wide numbers in loops, so that registers are short.
+widecmp   Comparisons of wide numbers with each other and with constants.
 """
 
+enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 }
+struct Named { kind: Kind name: [u8] front: [u8] }
+const kinds: [Named] = [
+  Named(kind = .structs, name = "structs", front = "s"),
+  Named(kind = .blocks, name = "blocks", front = "b"),
+  Named(kind = .bitops, name = "bitops", front = "n"),
+  Named(kind = .pressed, name = "pressed", front = "p"),
+  Named(kind = .widecmp, name = "widecmp", front = "w")
+]
+
 struct Wish {
-  is_open: bool
+  kind: Named
   seed: u64
   count: u32
   only: u32        // The program to draw alone, or [nowhere].
@@ -65,8 +79,7 @@ fn command(start: ptr) -> u32 {
 positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
   let all = m.arguments()
   let kind = (all[0] else Shell.Path()).text
-  if kind != "structs" and kind != "blocks" { return false }
-  wish.is_open = kind == "blocks"
+  wish.kind = first(for it in kinds where it.name == kind) else { return false }
   wish.seed = 1
   wish.count = 100
   wish.only = nowhere
@@ -112,7 +125,28 @@ positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
 }
 
 // One program and the memory that it is made in.
-struct Desk { arena: Arenas.Arena room: Supplies.Supply program: WholePrograms.Program }
+struct Desk {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  whole: WholePrograms.Program
+  numbers: NumberPrograms.Program
+}
+
+// Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
+// back.
+positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
+  if kind == .structs or kind == .blocks {
+    desk.whole.drawn = desk.drawn
+    desk.whole.draw(desk.room, kind == .blocks)
+    desk.drawn = desk.whole.drawn
+    return desk.whole.sheet.text.used()
+  }
+  desk.numbers.drawn = desk.drawn
+  desk.numbers.draw(desk.room, if kind == .bitops then .bits else if kind == .pressed then .pressed else .compared)
+  desk.drawn = desk.numbers.drawn
+  return desk.numbers.sheet.text.used()
+}
 
 positional fn begin(desk: &Desk) {
   desk.arena.reset(0)
@@ -121,7 +155,7 @@ positional fn begin(desk: &Desk) {
 
 // The name of the program [k], without its end.
 positional fn name_of(m: &Shell.Shell, wish: &Wish, k: u32) -> [u8] {
-  return m.room.joined([wish.out, "/", if wish.is_open then "b" else "s", m.room.decimal(k)])
+  return m.room.joined([wish.out, "/", wish.kind.front, m.room.decimal(k)])
 }
 
 positional fn done(m: &Shell.Shell, wish: &Wish) -> u32 {
@@ -135,9 +169,8 @@ positional fn done(m: &Shell.Shell, wish: &Wish) -> u32 {
   let digests = stack(Lists.List(u8))
   for k in first..end {
     desk.begin()
-    desk.program.drawn.begin(desk.room, wish.seed, k)
-    desk.program.draw(desk.room, wish.is_open)
-    let text = desk.program.sheet.text.used()
+    desk.drawn.begin(desk.room, wish.seed, k)
+    let text = draw(&desk, wish.kind.kind)
     let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
     if desk.room.short or not m.replace(path, text) {
       Shell.warn("drawn: cannot make ")
@@ -236,23 +269,22 @@ positional fn shrunk(m: &Shell.Shell, wish: &Wish, desk: &Desk) -> u32 {
   }
   tell(whole, &before)
   let best = stack(Smaller.Best)
-  let from = length(desk.program.sheet.text.used())
-  best.begin(m.room, &desk.program.drawn, from)
-  best.run(&desk.program.drawn, wish.tries, () {
+  let from = length(m.read(whole) else "")
+  best.begin(m.room, &desk.drawn, from)
+  best.run(&desk.drawn, wish.tries, () {
     desk.begin()
-    desk.program.drawn.begin_again(desk.room, best.next.used())
-    desk.program.draw(desk.room, wish.is_open)
-    let size = length(desk.program.sheet.text.used())
-    let is_found = best.is_smaller(&desk.program.drawn, size)
-        and m.replace(small, desk.program.sheet.text.used())
+    desk.drawn.begin_again(desk.room, best.next.used())
+    let text = draw(&desk, wish.kind.kind)
+    let size = length(text)
+    let is_found = best.is_smaller(&desk.drawn, size)
+        and m.replace(small, text)
         and not Judging.check(&m, wish.puckc, "", small, said, &after)
         and Judging.is_same(&after, &before)
     if is_found then size else 0
   })
   desk.begin()
-  desk.program.drawn.begin_again(desk.room, best.given.used())
-  desk.program.draw(desk.room, wish.is_open)
-  let text = desk.program.sheet.text.used()
+  desk.drawn.begin_again(desk.room, best.given.used())
+  let text = draw(&desk, wish.kind.kind)
   if not m.replace(small, text) { return 2 }
   let _ = Judging.check(&m, wish.puckc, "", small, said, &after)
   tell(small, &after)
