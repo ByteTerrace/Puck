@@ -1032,6 +1032,45 @@ fn @once(%x: u64, %y: u64, %at: u32) -> (u64, u64) effect pure {
 
 example { has_code(once, [0x48, 0x0F, 0xAF, 0xFE, 0x8B, 0xC7]) }
 
+// A walk over the bits of a word that goes on while there are some, one less in each turn. It asks for 64 turns, which
+// are no more than there can be bits, so its turns are not counted: `tzcnt rcx, rdi`, `add rax, rcx`, `blsr rdi, rdi`
+// and the jump back.
+const bits_run_out: [u8] = """
+module m
+
+fn @walk(%w: u64, %told: ptr) -> (u64) effect sim {
+  %none = const u64 0
+  %one = const u64 1
+  %first = const u32 0
+  %next = const u32 1
+  %most = const u32 64
+  %some = ne %w, %none
+  %all = if %some -> (u64) {
+    %sum.2, %left.2, %turns.2 = loop bound 65 ends carry(%sum: u64 = %none, %left: u64 = %w, %turns: u32 = %first) -> (u64, u64, u32) {
+      %over = eq %turns, %most
+      if %over {
+        fault %told
+        yield
+      }
+      %at = tzcnt %left
+      %sum.3 = add.wrap %sum, %at
+      %less = sub.wrap %left, %one
+      %left.3 = and %left, %less
+      %turns.3 = add %turns, %next
+      %more = ne %left.3, %none
+      next %sum.3, %left.3, %turns.3 while %more
+    }
+    yield %sum.2
+  } else {
+    yield %none
+  }
+  return %all
+}
+"""
+const walked: [u8] = [0xF3, 0x48, 0x0F, 0xBC, 0xCF, 0x48, 0x03, 0xC1, 0xC4, 0xE2, 0xC0, 0xF3, 0xCF, 0x75, 0xF1]
+
+example { has_code(bits_run_out, walked) }
+
 // A search for one of three arms, of which the last test chooses between two numbers. The arms are too large to be
 // written into both its sides.
 const three_arms: [u8] = """
