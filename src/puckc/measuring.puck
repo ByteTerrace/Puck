@@ -90,6 +90,9 @@ enum Why: u8 {
 // A number for each event. A function can give this back, which it cannot do with an array.
 struct Events { four: i64x4 = i64x4(0) last: i64 = 0 }
 
+// Those of a sample that was thrown away.
+const no_events: Events = Events(four = i64x4(nothing), last = nothing)
+
 positional fn event(of: Events, k: u32 in 0..Probes.most_events) -> i64 { return if k < 4 then of.four[k] else of.last }
 
 // What one loop counted: cycles of the core, the time-stamp counter in the loop, the time in which the core was not
@@ -897,8 +900,11 @@ struct Call {
   ticks: i64 = nothing
   loops: u64x4 = u64x4(0)
   beside: u64 = 0      // The more cycles of the loops of empty calls before and after it, or 0 where both said nothing.
-  events: Events = Events()  // By event how many a call had, in thousandths, or [nothing].
+  events: Events = no_events  // By event how many a call had, in thousandths, or [nothing].
 }
+
+// A sample that was thrown away says nothing of the events, which is not that there were none.
+example { all(for e in 0..Probes.most_events { event(Call().events, e) == nothing }) }
 
 // Runs the loop of calls that do nothing, and gives its cycles, or 0 where the system got in its way. The same loop
 // takes the same on a core that does nothing else, and more where the other thread of the core works: then both
