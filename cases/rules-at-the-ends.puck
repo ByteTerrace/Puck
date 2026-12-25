@@ -1,0 +1,77 @@
+/// Rules that take a sum, a shift or a magnitude apart, at the ends of their types. Each function is worked out a
+/// second way in numbers with more room, where nothing wraps and nothing stops at an end.
+module RulesAtTheEnds
+
+// One of the two that a sum was made of. The outer one stops at an end where the inner one went over another.
+fn rest(x: T, y: T) -> T where T in integer { return wrap(wrap(x + y) - x) }
+fn rest_held(x: T, y: T) -> T where T in integer {
+  let sum: T = wrap(x + y)
+  return sat(sum - x)
+}
+fn back_held(x: T, y: T) -> T where T in integer {
+  let gap: T = wrap(x - y)
+  return sat(gap + y)
+}
+
+property(x: u32, y: u32) {
+  let sum = i64((u64(x) + y) & greatest(u32))
+  let gap = (i64(x) - y) & greatest(u32)
+  rest(x = x, y = y) == y
+  rest_held(x = x, y = y) == max(sum - x, 0)
+  back_held(x = x, y = y) == min(gap + y, greatest(u32))
+}
+
+property(x: i8, y: i8) {
+  let sum = ((i64(x) + y + 128) & 255) - 128
+  let gap = ((i64(x) - y + 128) & 255) - 128
+  rest(x = x, y = y) == y
+  rest_held(x = x, y = y) == clamp(sum - x, -128, 127)
+  back_held(x = x, y = y) == clamp(gap + y, -128, 127)
+}
+
+// What was added in a comparison goes to the other side, but not where it went over the end.
+fn is_near(x: u8) -> bool { return wrap(x + 200) <= 210 }
+fn is_same(x: u8) -> bool { return wrap(x + 200) == 10 }
+fn is_low(x: u8 in 0..=55) -> bool { return x + 200 <= 210 }
+fn is_turned(x: u8) -> bool { return wrap(7 - x) == 250 }
+
+property(x: u8) {
+  is_near(x = x) == ((u32(x) + 200) % 256 <= 210)
+  is_same(x = x) == ((u32(x) + 200) % 256 == 10)
+  is_low(x = min(x, 55)) == (min(x, 55) <= 10)
+  is_turned(x = x) == ((263 - u32(x)) % 256 == 250)
+}
+
+// Bits asked for behind a shift, of a number with a sign too.
+fn has_bits(x: T) -> bool where T in integer { return (x >> 5) & 6 != 0 }
+
+property(x: u8) { has_bits(x = x) == ((u32(x) / 64) % 4 != 0) }
+property(x: i16) { has_bits(x = x) == (((i64(x) + 65536) / 64) % 4 != 0) }
+
+// How far a number is from zero. The least one of a type has no opposite there, and stays what it is where that wraps.
+fn is_close(x: T, most: T in 0..) -> bool where T in signed { return wrap(abs(x)) <= most }
+fn is_within(x: T) -> bool where T in signed { return wrap(abs(x)) <= 100 }
+fn is_far(x: fixed64) -> bool { return abs(x) > 1 }
+
+property(x: i8) { is_within(x = x) == (x == -128 or (i64(x) <= 100 and i64(x) >= -100)) }
+property(x: i64, most: i64 in 0..) { is_close(x = x, most = most) == (x == least(i64) or abs(i128(x)) <= most) }
+property(x: fixed64) { is_far(x = x) == (x > 1 or x < -1) }
+
+example {
+  is_far(x = from_raw(65537)) and not is_far(x = 1) and not is_far(x = -1) and is_far(x = from_raw(-65537))
+  is_far(x = from_raw(least(i64) + 1)) and is_far(x = from_raw(greatest(i64)))
+}
+
+// A shift there and back, and two of them where the first loses bits.
+fn aligned(x: T) -> T where T in integer { return (x >> 3) << 3 }
+fn cut(x: u32) -> u32 { return wrap(x << 9) >> 9 }
+fn cut_more(x: u32) -> u32 { return wrap(x << 9) >> 12 }
+fn kept(x: u32 in 0..1 << 20) -> u32 { return (x << 9) >> 5 }
+
+property(x: u32, y: i32) {
+  aligned(x = x) == x - x % 8
+  aligned(x = y) == i64(y) - (i64(y) + (1 << 40)) % 8
+  cut(x = x) == x % (1 << 23)
+  cut_more(x = x) == x % (1 << 23) / 8
+  kept(x = x % (1 << 20)) == x % (1 << 20) * 16
+}
