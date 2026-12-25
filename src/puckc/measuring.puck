@@ -161,6 +161,7 @@ struct Row {
   is_left_out: bool = false  // Whether it is a line that `when` never lets this version use, of which nobody is told.
   cases: u32 = 0
   longest: u32 = 0     // How many of them take the most steps.
+  unclear: u32 = 0     // How many more were left out ([Workloads.Cases.unclear]).
   batch: u64 = 0
   rounds: u32 = 0
   first: Side = Side()
@@ -525,8 +526,19 @@ positional fn time_workload(
   let f = row_of(&whole, name) else { return }
   let copy = row_of(&whole, call) else { return }
   let cases = stack(Workloads.Cases)
-  if not Workloads.gather(&c, &whole, &r, test, f, copy, name, pool, w.seed, &cases) {
+  if not Workloads.gather(&c, &whole, &r, test, f, copy, name, pool, w.seed, true, &cases) {
     row.why = "the system gives no memory to draw the cases"
+    return
+  }
+  row.unclear = cases.unclear
+  if cases.unclear > cases.redrawn and cases.stacks.count < Workloads.cases {
+    row.why = m.room.joined([
+      "in ",
+      m.room.decimal(cases.unclear),
+      " of ",
+      m.room.decimal(cases.drawn),
+      " cases a number was worked out from an address, which is another one here"
+    ])
     return
   }
   if cases.stacks.count < Workloads.cases {
@@ -1316,6 +1328,14 @@ positional fn say_compared(p: &Excerpts.Page, name: [u8], c: Compared, first: i6
   p.write(".\n")
 }
 
+// Says between [before] and [after] how many cases of [row] were left out.
+positional fn say_unclear(p: &Excerpts.Page, before: [u8], row: &Row, after: [u8]) {
+  p.write(before)
+  p.write_number(row.unclear)
+  p.write(" more were left out, in which a number was worked out from an address")
+  p.write(after)
+}
+
 // Says what came of [row]: a table, or one line where there are many rows.
 positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
   let r = &p.room
@@ -1368,6 +1388,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     cell(&p, ratio_of(&r, long, first.long), 7)
     cell(&p, percent(&r, first.alone.apart), 8)
     p.write(if is_far then " *\n" else "\n")
+    if row.unclear != 0 { say_unclear(&p, "  ", &row, "\n") }
     if is_far and counts_any(&w) {
       p.write("  a call alone:")
       for e in 0..Probes.most_events {
@@ -1392,6 +1413,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     p.write_number(row.longest)
     p.write(" are the longest")
   }
+  if row.unclear != 0 { say_unclear(&p, "; ", &row, "") }
   p.write("; ")
   p.write_number(first.alone.count)
   p.write(" samples of ")
@@ -1581,6 +1603,8 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
   p.write_number(row.cases)
   p.write(",\"longest\":")
   p.write_number(row.longest)
+  p.write(",\"left_out\":")
+  p.write_number(row.unclear)
   p.write(",\"calls\":")
   p.write_number(row.batch)
   p.write(",\"rounds\":")

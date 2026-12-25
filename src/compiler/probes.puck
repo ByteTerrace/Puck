@@ -640,11 +640,10 @@ export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Wr
       }
     }
     if let into = &record[b.stack_at..] { if length(open) <= length(into) { Views.copy(to = &into, from = open) } }
-    // A word of a buffer that could be an address into one of them, or into a table, is taken to be one.
-    for w in 0..length(open) / 8 {
-      let place: u32 = wrap(u32(sat(b.stack_at + sat(8 * w))))
+    // Of an address that leads to a buffer which is no longer open nobody reads anything.
+    for word in (cases.held.get(k) else Spans.Span()).each(cases.places.used()) {
+      let place = sat(b.stack_at + word)
       let value: u64 = Views.read_number(record, place, 8, 0u64)
-      if value < Interpreter.buffers_at or value >= Interpreter.cells_at { continue }
       let there = b.moved(value, length(open)) else { continue }
       if there.own { room.push(&b.fixes, place) }
       Views.write_number(&record, place, 8, there.to)
