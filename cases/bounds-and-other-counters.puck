@@ -1,0 +1,86 @@
+/// A `bound` counts the turns of its loop beside what the source counts. Where both are one number the loop has it
+/// once, and what counts for the `bound` alone goes down to 0. The turn that is one too many stays the same.
+module BoundsAndOtherCounters
+
+const most: u32 = 12
+
+// The turns to 0 that a loop of at most [most] of them has, and 100 if there are more.
+fn model(n: u32) -> u32 { return if n <= most then n else 100 }
+
+// The source counts the same.
+fn twin(n: u32) -> u32 {
+  var left = n
+  var times: u32 = 0
+  while left > 0 bound most else { return 100 } {
+    left -= 1
+    wrap(times += 1)
+  }
+  return times
+}
+// It counts the same in front of what reads it.
+fn read_behind(n: u32, v: [u32; 13]) -> u32 {
+  var left = n
+  var times: u32 = 0
+  var sum: u32 = 0
+  while left > 0 bound most else { return 100 } {
+    left -= 1
+    wrap(times += 1)
+    sum = wrap(sum + v[min(times, 12)])
+  }
+  return sum
+}
+// Nothing else counts.
+fn alone(n: u32) -> u32 {
+  var left = n
+  var bits: u32 = 1
+  while left > 0 bound most else { return 100 } {
+    left -= 1
+    bits = wrap(bits * 2)
+  }
+  return tzcnt(bits)
+}
+// It begins elsewhere, or goes another way, and turns end in several places.
+fn others(n: u32) -> u32 {
+  var left = n
+  var from_two: u32 = 2
+  var by_two: u32 = 0
+  while left > 0 bound most else { return 100 } {
+    left -= 1
+    wrap(from_two += 1)
+    if left == 7 { continue }
+    if left == 77 { return 100 }
+    wrap(by_two += 2)
+  }
+  return if from_two - 2 == by_two / 2 + (if n > 7 then 1 else 0) then sat(from_two - 2) else 55
+}
+// Two of the source beside each other, one of which must not wrap.
+fn both(n: u32) -> u64 {
+  var left = n
+  var one: u64 = 0
+  var two: u64 = 0
+  while left > 0 bound most else { return 100 } {
+    left -= 1
+    wrap(one += 1)
+    if one > 20 { return 77 }
+    two = wrap(two + 1)
+  }
+  return one * 1000 + two else 0
+}
+
+property(n: u32 in 0..30) {
+  let all = model(n = n)
+  let v = stack([1u32, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+  twin(n = n) == all
+  read_behind(n = n, v = v) == all
+  alone(n = n) == all
+  others(n = n) == all
+  both(n = n) == (if n <= most then u64(all) * 1001 else 100)
+}
+
+// The greatest limit there is has no number above it.
+fn long(n: u32) -> u32 {
+  var left = n
+  while left > 1 bound greatest(u32) { left = left / 2 }
+  return left
+}
+property(n: u32) { long(n = n) == min(n, 1) }
