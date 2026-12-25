@@ -857,6 +857,9 @@ export positional fn join(m: &Machine, a: &State, b: &State) {
   } else {
     for k in 0..34 { a.ready[k] = max(a.ready[k], 0) }
   }
+  // Where they went different ways the last jump did not come again and again for both. A loop whose turns can go either
+  // way would else pay in each of them for the end of a loop.
+  a.again = min(a.again, b.again)
   meet(&m, &a, &b)
 }
 
@@ -994,4 +997,18 @@ example {
   each_run(8) >= 11 and each_run(8) <= 14
   each_run(16) >= 19 and each_run(16) <= 24
   each_run(32) >= 35 and each_run(32) <= 46
+}
+
+// Of two ways that join only one took its last jump again and again. What comes behind them does not leave a loop.
+example {
+  let m = stack(Machine)
+  let once = stack(State)
+  let often = stack(State)
+  begin(&once, 0, false)
+  begin(&often, 0, false)
+  for _ in 0..=many { goes(&m, &often, 8) }
+  goes(&m, &once, 8)
+  often.again > many
+  join(&m, &often, &once)
+  often.again == 1
 }

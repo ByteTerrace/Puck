@@ -47,7 +47,7 @@ export positional fn enter(c: &Checking.Checking, loop_: &Turns.Loop) {
     let start = start_of(&c, place, all)
     if start.is_empty() { continue }
     let own = Checking.Pace(spot = place.spot, type = place.type, start = start, gain = all)
-    c.draft.code.room.push(&c.paces, own)
+    c.kept.push(&c.paces, own)
   }
   if c.paces.count > from and any(for node in loop_.node..max(loop_.node, end) { opens(&c, node) }) {
     c.paces.truncate(from)

@@ -756,9 +756,11 @@ positional fn climbed(
 positional fn tell(w: &Walk, q: &Solver.Clauses, places: [u32], roots: [u32], proof: [u32]) {
   let nth = w.files.count / 2 + 1
   if w.about.what == .line { w.line_at = nth }
-  let name = w.c.room.joined([w.called, ".", w.c.room.decimal(nth)])
+  // The gates may be those of a case, whose memory ends with the question. These stay.
+  let room = &w.here.room
+  let name = room.joined([w.called, ".", room.decimal(nth)])
   Questions.put(
-    &w.c.room,
+    &room,
     &w.files,
     name,
     w.about,

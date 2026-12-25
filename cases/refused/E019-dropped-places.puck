@@ -17,6 +17,14 @@ export positional fn a_row(d: &Desk) -> u8 {
   return d.row[1][0] else 0  // says E019 "gave its memory back"
 }
 
+// So is a view that was put there before the call, also beside one by a number that is not known.
+export positional fn put_before(d: &Desk, text: [u8], i: u32 in 0..3) -> u8 {
+  d.row[i] = text
+  d.row[1] = text
+  drop_row(&d)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
 // A view that is put there after that is good, and so is another member.
 export positional fn put_after(d: &Desk, text: [u8]) -> u8 {
   drop_text(&d)
