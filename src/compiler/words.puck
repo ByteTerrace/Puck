@@ -181,16 +181,8 @@ export fn text(of: &Tokens, index: u32) -> [u8] {
 
 /// Returns the decoded value of the token [index], or an empty text for a token without one.
 export fn value(of: &Tokens, index: u32) -> [u8] {
-  let values = of.values
-  var low: u32 = 0
-  var high: u32 = length(values)
-  while low < high bound bits(u32) {
-    let middle = low + (high - low) / 2
-    let one = values[middle]
-    if one.token == index { return of.pool[one.start..one.start + one.length] else "" }
-    if one.token < index { low = middle + 1 } else { high = middle }
-  }
-  return ""
+  let one = of.values[Views.partition_point(items = of.values, before = (it) { it.token < index })] else { return "" }
+  return if one.token == index then (of.pool[one.start..one.start + one.length] else "") else ""
 }
 
 struct State {
@@ -254,9 +246,7 @@ positional fn past(source: [u8], from: u32, class: Class) -> u32 {
 
 // The end of the line that [from] stands in.
 positional fn line_end(source: [u8], from: u32) -> u32 {
-  var at = from
-  while at < length(source) and source[at] != '\n' bound Views.most { at += 1 }
-  return at
+  return wrap(u32(from + Texts.end_of_part(source[from..] else "", '\n')))
 }
 
 positional fn is_bidi(scalar: u32) -> bool {

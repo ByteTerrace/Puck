@@ -3,6 +3,7 @@
 ///
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
 raw module Keeping
+import Commands
 import KeptDigests
 import Lists
 import Shell
@@ -36,7 +37,7 @@ positional fn add(to: &Count, bytes: u64) {
 }
 
 positional fn is_hex(text: [u8]) -> bool {
-  return all(for c in text { Texts.is_digit(c = c) or (c >= 'a' and c <= 'f') })
+  return all(for c in text { Texts.is_lower_hex(c = c) })
 }
 
 // Which file one with the [name] is.
@@ -112,7 +113,7 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   m.list(folder, false, &files)
   let rows = stack(Lists.List(Row))
   let known = stack(Lists.List([u8]))
-  m.room.push(&known, m.own_digest())
+  m.room.push(&known, Commands.own_digest(&m))
   let days = stack([Count; most_days + 1])
   let total = stack(Count)
   var others: u64 = 0
@@ -217,7 +218,7 @@ positional fn put(m: &Shell.Shell, rows: &Lists.List(Row), row: Row, bytes: u64,
 }
 
 positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
-  let own = m.own_digest()
+  let own = Commands.own_digest(&m)
   for row in rows {
     let what = if row.sort == .own then compiler_name(&m, row.compiler, own)
         else if row.sort == .object then "images, shaders, layouts and plans"

@@ -4,6 +4,7 @@
 /// An id is given to what the module names when it is first named. Types and constants that are the same are one, as
 /// the standard asks (§2.8), so that equal shaders are equal words.
 module ShaderWords
+import Graphs
 import Growable
 import Indexes
 import Lists
@@ -12,7 +13,6 @@ import Pir
 import Supplies
 import ShaderCode
 import Spirv
-import Views
 
 /// An input or output of a shader.
 export positional struct Port {
@@ -365,31 +365,25 @@ positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
   }
 }
 
-// Puts the blocks that the first one leads to into [order], each before those that it leads to where no loop goes back:
-// the other way round from the order in which a walk that goes deep first leaves them.
-positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(u32)) {
-  let seen = stack(Lists.List(u32))
-  let path = stack(Lists.List(u32))
-  for _ in 0..g.blocks.count { w.supply.push(&seen, 0) }
-  w.supply.push(&path, 0)
-  if w.supply.short { return }
-  // How many of the ways out of a block the walk has taken, plus one, stands in `seen`.
-  while path.count > 0 bound greatest(u32) {
-    let at = path.used()[path.count - 1] else { break }
-    let b = g.blocks.used()[at] else { break }
-    let taken = seen.used()[at] else { break }
-    let _ = seen.set(index = at, item = min(taken, 2) + 1)
-    let to = if taken == 0 and (b.exit == .jump or b.exit == .branch) then b.to
-        else if taken == 1 and b.exit == .branch then b.other
-        else ShaderCode.nowhere
-    if to == ShaderCode.nowhere {
-      sat(path.count -= 1)
-      w.supply.push(&order, at)
-    } else if seen.get(to) == 0 {
-      w.supply.push(&path, to)
+// The first block and those that it leads to, each behind those that it leads to where no loop goes back. So from the
+// last to the first each stands before them, as the words need it.
+positional fn blocks_behind(w: &Writer, g: &ShaderCode.Graph) -> [u32] {
+  let ways = stack(Lists.List(Graphs.Edge))
+  for k in 0..g.blocks.count {
+    let b = g.blocks.get(k) else { break }
+    if b.exit == .jump or b.exit == .branch { w.supply.push(&ways, Graphs.Edge(from = k, to = b.to)) }
+    if b.exit == .branch { w.supply.push(&ways, Graphs.Edge(from = k, to = b.other)) }
+  }
+  let from = &w.supply.from
+  let graph = stack(Graphs.Graph)
+  if graph.join(edges = ways.used(), count = g.blocks.count, from = &from) {
+    if let order = graph.order(from = &from) {
+      let first = first_position(for at in order where at == 0) else { return [] }
+      return order[0..=first]
     }
   }
-  Views.reverse(items = order.used())
+  w.supply.mark_short()
+  return []
 }
 
 // ---- the module
@@ -428,12 +422,8 @@ positional fn write_all(w: &Writer, g: &ShaderCode.Graph, outside: &Outside, out
   let nothing = w.unique(.type_void, [0])
   let function = w.unique(.type_function, [0, nothing])
   w.tell(.function, [nothing, entry, 0, function])
-  let order = stack(Lists.List(u32))
-  w.order_blocks(&g, &order)
-  for k in 0..order.count {
-    let number = order.used()[k] else { break }
-    w.block(&g, number)
-  }
+  let order = w.blocks_behind(&g)
+  for k in 0..length(order) { w.block(&g, order[length(order) - 1 - k]) }
   w.tell(.function_end, [])
 
   w.supply.push_all(&out, [0x07230203, 0x00010600, 0, w.next, 0])

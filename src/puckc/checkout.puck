@@ -2,6 +2,7 @@
 /// command name, with `--and` between them, or all that the checkout has.
 raw module Checkout
 import Checker
+import Commands
 import Lists
 import Messages
 import Sessions
@@ -76,7 +77,7 @@ export positional fn read(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
       }
     }
   }
-  if let wrong = t.read(m.crew()) {
+  if let wrong = t.read(Commands.crew(&m)) {
     let path = (t.sources.get(wrong) else Symbols.Source()).path
     let _ = Workspace.refuse(first = "the system gives no memory to read `", second = path, third = "`")
     return false

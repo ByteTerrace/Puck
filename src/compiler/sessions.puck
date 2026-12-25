@@ -50,6 +50,7 @@ import Said
 import Settled
 import ShownConstants
 import Spans
+import Splices
 import Supplied
 import Supplies
 import Swaps
@@ -1328,10 +1329,7 @@ positional fn put_stop(s: &Session, at: u32, made: &Checker.Checked) {
   let c = &made.checking
   s.room.push_all(&s.stops, from.path)
   s.room.push(&s.stops, ':')
-  var row: u64 = 1
-  let above = from.text[0..made.at] else ""
-  for b in above { if b == '\n' { sat(row += 1) } }
-  s.room.push_number(&s.stops, row)
+  s.room.push_number(&s.stops, Texts.line_of(from.text, made.at))
   s.room.push_all(&s.stops, "  ")
   s.room.push_all(&s.stops, one.name)
   var name: [u8] = ""
@@ -2225,18 +2223,6 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
   return text.used()
 }
 
-// Whether [name] stands in [text] as a word.
-positional fn names(text: [u8], name: [u8]) -> bool {
-  for k in 0..length(text) {
-    if (text[k..sat(k + length(name))] else "") != name { continue }
-    let before = if k == 0 then ' ' else text[k - 1]
-    if not Texts.is_name_byte(c = before) and not Texts.is_name_byte(c = text[k + length(name)] else ' ') {
-      return true
-    }
-  }
-  return false
-}
-
 // Works out the [value] that a world gives the number [one] of the module [of], as the constant of a module that is
 // there for nothing else. What is wrong with it is told where the world says it.
 positional fn number(
@@ -2258,7 +2244,9 @@ positional fn number(
   for k in 0..s.parts.count {
     let part = s.parts.get(k) else { break }
     if part.sort != .module or part.state != .checked { continue }
-    if not names(said, part.name) and not names(p.text.used(), part.name) { continue }
+    let is_named = Texts.find_word(text = said, word = part.name, from = 0) != none
+        or Texts.find_word(text = p.text.used(), word = part.name, from = 0) != none
+    if not is_named { continue }
     s.room.push_all(&text, "import ")
     s.room.push_all(&text, part.name)
     s.room.push(&text, '\n')
@@ -2464,26 +2452,20 @@ positional fn is_new(s: &Session, one: Said.Mistake, words: [u8]) -> bool {
 /// The text of [source] with the edits of the messages [all]. Of messages whose edits overlap only the first is taken.
 export positional fn with_edits(s: &Session, source: u32, all: [u32]) -> [u8] {
   let from = (s.sources.get(source) else Source()).text
-  let taken = stack(Lists.List(Said.Edit))
-  let words = stack(Lists.List(u8))
+  let taken = stack(Lists.List(Splices.Splice))
   for k in all {
     let one = s.messages.get(k) else { break }
     let mends = s.edits_of(k)
     let is_apart = all_apart(mends, taken.used())
     if one.source != source or not is_apart { continue }
     for e in mends {
-      let own = run_of(one.words, e.text)
-      let run = Said.Run(words.count, wrap(u32(length(own))))
-      s.room.push_all(&words, own)
-      var kept = e
-      kept.text = run
-      s.room.push(&taken, kept)
+      s.room.push(&taken, Splices.Splice(start = e.start, end = e.end, text = run_of(one.words, e.text)))
     }
   }
-  return if taken.count == 0 then from else Excerpts.mended(&s.room, from, taken.used(), words.used())
+  return Splices.spliced(&s.room, from, 0, length(from), taken.used())
 }
 
-positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
+positional fn all_apart(mends: [Said.Edit], taken: [Splices.Splice]) -> bool {
   for e in mends {
     for t in taken {
       let is_apart = (e.end <= t.start or e.start >= t.end) and (e.start != t.start or e.end != t.end)

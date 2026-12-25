@@ -16,6 +16,7 @@ import Places
 import Records
 import Sha256
 import Tables
+import Texts
 import Types
 
 // ---- The type
@@ -68,16 +69,7 @@ export positional fn count(at: u32) -> u32 {
 
 /// The name of the parameter [nth] of the entry [at].
 export positional fn param(at: u32, nth: u32) -> [u8] {
-  let names: [u8] = if at < HostTables.count then HostTables.entries[at].names else ""
-  var from: u64 = 0
-  var left = nth
-  for k in 0..length(names) {
-    if names[k] != ' ' { continue }
-    if left == 0 { return names[min(from, k)..k] }
-    wrap(left -= 1)
-    from = k + 1
-  }
-  return names[min(from, length(names))..length(names)]
+  return if at < HostTables.count then Texts.nth_part(HostTables.entries[at].names, ' ', nth) else ""
 }
 
 /// What the parameter [nth] of the entry [at] is.
