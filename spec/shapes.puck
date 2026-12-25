@@ -61,6 +61,31 @@ workload(i: u32 in 0..16, far: u64) {
   chained(kept = kept, c = Pair(index = i, far = far))
 }
 
+/// One such load behind the two stores that it covers and eight others that leave before it.
+export fn crowded(kept: &[Pair], more: &[u64], i: u32 in 0..16, c: Pair) where length(kept) >= 40
+    and length(more) >= 8 {
+  for k in 0..8 { more[k] = c.far }
+  kept[i] = c
+  kept[i + 20] = kept[i]
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  let more = stack([u64; 8])
+  crowded(kept = kept, more = more, i = i, c = Pair(index = i, far = far))
+}
+
+/// Eight pairs written, and then all of them read whole: the loads can wait together.
+export fn gathered(kept: &[Pair], c: Pair) where length(kept) >= 40 {
+  for k in 0..8 { kept[k] = Pair(index = wrap(c.index + k), far = c.far) }
+  for k in 0..8 { kept[k + 20] = kept[k] }
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  gathered(kept = kept, c = Pair(index = i, far = far))
+}
+
 // ---- Taken jumps. Behind one the code comes a cycle later, and later still where many others were taken since it was,
 // but work that waits hides that.
 
@@ -129,4 +154,230 @@ workload(first: u32) {
   let program = stack([u8; 256])
   for k in 0..256 { program[k] = u8((k % 8) * 0x21) }
   learned(program = program, steps = 256, first = first)
+}
+
+// Two jumps that are taken where [x] is above 2, each at a place of its own wherever this stands.
+positional fn passed(to: &[u32], x: u8, k: u32 in 0..128) where length(to) == 128 {
+  if x == 1 { to[k] = wrap(to[k] * 3) } else if x == 2 { to[k] = wrap(to[k] + 7) }
+}
+
+/// 16 different jumps that are taken, 32 times over.
+export fn jumps_16(to: &[u32], x: [u8]) where length(to) == 128 and length(x) == 128 {
+  for _ in 0..32 { for k in 0..8 { passed(&to, x[k], k) } }
+}
+
+workload(n: u8 in 3..=9) {
+  let to = stack([u32; 128])
+  let x = stack([u8; 128])
+  for k in 0..128 { x[k] = n }
+  jumps_16(to = to, x = x)
+}
+
+positional fn first_64(to: &[u32], x: [u8]) where length(to) == 128 and length(x) == 128 {
+  passed(&to, x[0], 0)
+  passed(&to, x[1], 1)
+  passed(&to, x[2], 2)
+  passed(&to, x[3], 3)
+  passed(&to, x[4], 4)
+  passed(&to, x[5], 5)
+  passed(&to, x[6], 6)
+  passed(&to, x[7], 7)
+  passed(&to, x[8], 8)
+  passed(&to, x[9], 9)
+  passed(&to, x[10], 10)
+  passed(&to, x[11], 11)
+  passed(&to, x[12], 12)
+  passed(&to, x[13], 13)
+  passed(&to, x[14], 14)
+  passed(&to, x[15], 15)
+  passed(&to, x[16], 16)
+  passed(&to, x[17], 17)
+  passed(&to, x[18], 18)
+  passed(&to, x[19], 19)
+  passed(&to, x[20], 20)
+  passed(&to, x[21], 21)
+  passed(&to, x[22], 22)
+  passed(&to, x[23], 23)
+  passed(&to, x[24], 24)
+  passed(&to, x[25], 25)
+  passed(&to, x[26], 26)
+  passed(&to, x[27], 27)
+  passed(&to, x[28], 28)
+  passed(&to, x[29], 29)
+  passed(&to, x[30], 30)
+  passed(&to, x[31], 31)
+}
+
+positional fn second_64(to: &[u32], x: [u8]) where length(to) == 128 and length(x) == 128 {
+  passed(&to, x[32], 32)
+  passed(&to, x[33], 33)
+  passed(&to, x[34], 34)
+  passed(&to, x[35], 35)
+  passed(&to, x[36], 36)
+  passed(&to, x[37], 37)
+  passed(&to, x[38], 38)
+  passed(&to, x[39], 39)
+  passed(&to, x[40], 40)
+  passed(&to, x[41], 41)
+  passed(&to, x[42], 42)
+  passed(&to, x[43], 43)
+  passed(&to, x[44], 44)
+  passed(&to, x[45], 45)
+  passed(&to, x[46], 46)
+  passed(&to, x[47], 47)
+  passed(&to, x[48], 48)
+  passed(&to, x[49], 49)
+  passed(&to, x[50], 50)
+  passed(&to, x[51], 51)
+  passed(&to, x[52], 52)
+  passed(&to, x[53], 53)
+  passed(&to, x[54], 54)
+  passed(&to, x[55], 55)
+  passed(&to, x[56], 56)
+  passed(&to, x[57], 57)
+  passed(&to, x[58], 58)
+  passed(&to, x[59], 59)
+  passed(&to, x[60], 60)
+  passed(&to, x[61], 61)
+  passed(&to, x[62], 62)
+  passed(&to, x[63], 63)
+}
+
+positional fn third_64(to: &[u32], x: [u8]) where length(to) == 128 and length(x) == 128 {
+  passed(&to, x[64], 64)
+  passed(&to, x[65], 65)
+  passed(&to, x[66], 66)
+  passed(&to, x[67], 67)
+  passed(&to, x[68], 68)
+  passed(&to, x[69], 69)
+  passed(&to, x[70], 70)
+  passed(&to, x[71], 71)
+  passed(&to, x[72], 72)
+  passed(&to, x[73], 73)
+  passed(&to, x[74], 74)
+  passed(&to, x[75], 75)
+  passed(&to, x[76], 76)
+  passed(&to, x[77], 77)
+  passed(&to, x[78], 78)
+  passed(&to, x[79], 79)
+  passed(&to, x[80], 80)
+  passed(&to, x[81], 81)
+  passed(&to, x[82], 82)
+  passed(&to, x[83], 83)
+  passed(&to, x[84], 84)
+  passed(&to, x[85], 85)
+  passed(&to, x[86], 86)
+  passed(&to, x[87], 87)
+  passed(&to, x[88], 88)
+  passed(&to, x[89], 89)
+  passed(&to, x[90], 90)
+  passed(&to, x[91], 91)
+  passed(&to, x[92], 92)
+  passed(&to, x[93], 93)
+  passed(&to, x[94], 94)
+  passed(&to, x[95], 95)
+}
+
+positional fn fourth_64(to: &[u32], x: [u8]) where length(to) == 128 and length(x) == 128 {
+  passed(&to, x[96], 96)
+  passed(&to, x[97], 97)
+  passed(&to, x[98], 98)
+  passed(&to, x[99], 99)
+  passed(&to, x[100], 100)
+  passed(&to, x[101], 101)
+  passed(&to, x[102], 102)
+  passed(&to, x[103], 103)
+  passed(&to, x[104], 104)
+  passed(&to, x[105], 105)
+  passed(&to, x[106], 106)
+  passed(&to, x[107], 107)
+  passed(&to, x[108], 108)
+  passed(&to, x[109], 109)
+  passed(&to, x[110], 110)
+  passed(&to, x[111], 111)
+  passed(&to, x[112], 112)
+  passed(&to, x[113], 113)
+  passed(&to, x[114], 114)
+  passed(&to, x[115], 115)
+  passed(&to, x[116], 116)
+  passed(&to, x[117], 117)
+  passed(&to, x[118], 118)
+  passed(&to, x[119], 119)
+  passed(&to, x[120], 120)
+  passed(&to, x[121], 121)
+  passed(&to, x[122], 122)
+  passed(&to, x[123], 123)
+  passed(&to, x[124], 124)
+  passed(&to, x[125], 125)
+  passed(&to, x[126], 126)
+  passed(&to, x[127], 127)
+}
+
+/// 64 different ones, 8 times over.
+export fn jumps_64(to: &[u32], x: [u8]) where length(to) == 128 and length(x) == 128 {
+  for _ in 0..8 { first_64(&to, x) }
+}
+
+workload(n: u8 in 3..=9) {
+  let to = stack([u32; 128])
+  let x = stack([u8; 128])
+  for k in 0..128 { x[k] = n }
+  jumps_64(to = to, x = x)
+}
+
+/// 256 different ones, twice.
+export fn jumps_256(to: &[u32], x: [u8]) where length(to) == 128 and length(x) == 128 {
+  for _ in 0..2 {
+    first_64(&to, x)
+    second_64(&to, x)
+    third_64(&to, x)
+    fourth_64(&to, x)
+  }
+}
+
+workload(n: u8 in 3..=9) {
+  let to = stack([u32; 128])
+  let x = stack([u8; 128])
+  for k in 0..128 { x[k] = n }
+  jumps_256(to = to, x = x)
+}
+
+// ---- Stores beside loads. Zen 2 has a unit for the addresses of stores, which takes no index.
+
+/// Four loads and two stores for each of 64 places, whose addresses have an index.
+export fn indexed(to: &[u64], from: [u64], at: [u32]) where length(to) == 256
+    and length(from) == 256
+    and length(at) == 64 {
+  for k in 0..64 {
+    let i = u64(at[k]) & 127
+    to[i] = from[i]
+    to[i + 40] = from[i + 1] ^ from[i + 17]
+  }
+}
+
+workload(n: u32 in 1..=3) {
+  let to = stack([u64; 256])
+  let from = stack([u64; 256])
+  let at = stack([u32; 64])
+  for k in 0..64 { at[k] = wrap(k * n) }
+  indexed(to = to, from = from, at = at)
+}
+
+/// The same loads, and stores to two places without an index.
+export fn unindexed(to: &[u64], from: [u64], at: [u32]) where length(to) == 256
+    and length(from) == 256
+    and length(at) == 64 {
+  for k in 0..64 {
+    let i = u64(at[k]) & 127
+    to[0] = from[i]
+    to[40] = from[i + 1] ^ from[i + 17]
+  }
+}
+
+workload(n: u32 in 1..=3) {
+  let to = stack([u64; 256])
+  let from = stack([u64; 256])
+  let at = stack([u32; 64])
+  for k in 0..64 { at[k] = wrap(k * n) }
+  unindexed(to = to, from = from, at = at)
 }

@@ -11,7 +11,7 @@ Report the first missing baseline feature and exit 1.
 
 - ISA 1 requires x86-64-v3 and `PCLMULQDQ`, including `OSXSAVE` and
   `XGETBV(0)` bits 1 and 2.
-- ISA 2 adds x86-64-v4, `IFMA`, `VBMI`, `VBMI2`, `GFNI` and `VPCLMULQDQ`.
+- ISA 2 adds x86-64-v4, `IFMA`, `VBMI`, `VBMI2`, `GFNI`, `VPCLMULQDQ` and `VPOPCNTDQ`.
   The OS must also save opmask and `zmm` registers (bits 5–7).
 - Guard [SHA instructions](pir.md#36-steps-not-every-processor-has) separately.
   Choose the highest usable image per entry. `--end low` caps selection at ISA 1.

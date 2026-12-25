@@ -304,6 +304,37 @@ export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
   return if c.kind(last) == .Match or c.kind(last) == .Block then last else nowhere
 }
 
+/// Whether an `else` stands behind the `match` [node], for what its arms end in: one with a value, or one with a block
+/// behind the statement that takes it.
+export positional fn is_covered(c: &Checking.Checking, node: u32) -> bool {
+  var at = node
+  var around = c.tree.parent(at)
+  while c.kind(around) == .Group and c.count(around) == 1 bound nowhere {
+    at = around
+    around = c.tree.parent(at)
+  }
+  let kind = c.kind(around)
+  if kind == .Instead {
+    if c.first(around) == at { return true }
+    // The value between two `else` stands in front of the second one.
+    let above = c.tree.parent(around)
+    return c.kind(above) == .Instead and c.first(above) == around
+  }
+  return (kind == .Let or kind == .Var or kind == .Assign) and c.kind(c.after(around, at)) == .Block
+}
+
+/// The `match` that is all of what the statement [node] takes in front of its first `else`, if some arm does more than
+/// say a value, or [nowhere]. Its arms may do what those of a [value_of] may.
+export positional fn covered_value(c: &Checking.Checking, node: u32) -> u32 {
+  let kind = c.kind(node)
+  if kind != .Let and kind != .Var and kind != .Assign and kind != .Return { return nowhere }
+  let count = c.count(node)
+  var at = c.part(node, max(count, 1) - 1)
+  if c.kind(at) == .Block { at = c.part(node, max(count, 2) - 2) }
+  while c.kind(at) == .Instead or (c.kind(at) == .Group and c.count(at) == 1) bound nowhere { at = c.first(at) }
+  return if c.kind(at) == .Match and is_covered(&c, at) and not only_says(&c, at) then at else nowhere
+}
+
 /// Whether the statement [at] has a way for each case: a `match`, or an `if` with an `else`. As the last statement of
 /// an arm it gives the value of that, and its own ways end as the arm does.
 export positional fn branches(c: &Checking.Checking, at: u32) -> bool {
@@ -451,10 +482,13 @@ export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
       if not is_still(&c, part, c.kind(at) == .Invoke) { return nowhere }
       part = c.after(at, part)
     }
+    // What stands behind an `else` may not run.
+    if c.kind(at) == .Instead and part != c.first(at) { return nowhere }
     at = part
     let what = c.kind(at)
-    // Beside an operator that runs both sides, or inside a call, the match can run before it.
+    // Beside an operator that runs both sides, inside a call or in front of an `else`, the match can run before it.
     let is_op = what == .Unary
+        or what == .Instead
         or what == .Element
         or what == .Select
         or (what == .Binary and c.own(at) != "and" and c.own(at) != "or")

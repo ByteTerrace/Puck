@@ -104,7 +104,7 @@ export positional fn number_of(m: &Pir.Module, table: Pir.Table, nth: u32) -> u1
 
 // Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its
 // answer is known, drops the checks that hold anyway and hoists what each turn would work out again.
-positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param]) {
+positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], upper: bool) {
   let c = &b.code
   if not Abreast.may_run(&c) { return }
   let l = &b.loop
@@ -119,7 +119,9 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param]) {
   given.told = true
   Values.number(&c, &given, &l.counting, &l.facts)
   Unused.remove(&c)
-  let _ = Abreast.run(&c, &l, params)
+  if any(for at in c.order(0) { c.step(at).op == .count_ones }) { b.differs = true }
+  // Sums that lie in lanes and never meet go to registers of their own.
+  if Abreast.run(&c, &l, params, upper) { Regions.carry(&c) }
   c.copies = copies
 }
 
@@ -148,7 +150,8 @@ positional fn pass(
   Regions.carry(&c)
   Loops.share(&c)
   Loops.unroll(&c, false)
-  b.turn_loops(terms, body.params)
+  Loops.leave(&c)
+  b.turn_loops(terms, body.params, upper)
   Loops.unroll(&c, true)
   Regions.thread(&c)
   Regions.choose(&c)
@@ -156,6 +159,7 @@ positional fn pass(
     b.differs = true
     if not upper { Deposits.lower(&c, .shortest) }
   }
+  if any(for step in body.steps { step.op == .lanes_ones }) { b.differs = true }
   let found = stack(Lists.List(u32))
   let given = stack(Values.Given)
   given.rules = terms
@@ -200,6 +204,7 @@ export positional fn make(
   Selection.begin(&s)
   s.names = names
   s.executable = target.executable
+  s.upper = target.upper
   s.platform = target.platform
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body)

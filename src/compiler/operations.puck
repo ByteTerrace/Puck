@@ -104,6 +104,7 @@ export enum Vector: u8 {
   sha_second = 33
   processor = 34       /// What CPUID says of a leaf and a subleaf.
   processor_lane = 35  /// A lane of that, on any processor.
+  ones = 36            /// The number of set bits in each word, on the upper target.
 }
 
 /// An [Operation.share] of all runs, and one that nobody counted.

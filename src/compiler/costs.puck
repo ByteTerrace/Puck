@@ -964,6 +964,8 @@ positional fn walk(
       let on = if jumps then c.copy(here) else here
       let other = &c.state(on)[0] else { break }
       Pipelines.learn(&other, b.opcode, false)
+      let last = c.rows.get(wrap(b.first + b.count - 1)) else { break }
+      Pipelines.falls(&c.machine, &other, last.step.at)
       c.go(&made, within, loop, b.falls, on)
     }
     if jumps {
@@ -1525,6 +1527,7 @@ positional fn stand_for(c: &Cost, first: u32, start: u32, spent: u32, mean: u64)
     let weighed: u64 = sat(c.weighed_of(one.way) - c.weighed_of(start))
     let own = &c.state(one.way)[0] else { continue }
     Pipelines.count(&own, part_of(took, more, 16), part_of(weighed, more, 16))
+    if mean >= 3 * 65536 { Pipelines.leaves(&c.machine, &own) }
     if c.logs {
       let row = Spent(cycles = 0, times = mean, before = own.spent, line = 0, since = spent)
       own.spent = c.room.put(&c.spent, row)
@@ -1696,7 +1699,8 @@ positional fn until(c: &Cost, test: Test, loose: u32, way: u32, limits: bool) ->
   var a = left.first
   var b = right.first
   if a.of != b.of {
-    if not limits { return greatest(u64) }
+    // Of two that stay as they are the limit of one says nothing, such as of the bits that lanes gave this turn.
+    if not limits or step == 0 { return greatest(u64) }
     let s = &c.state(way)[0] else { return greatest(u64) }
     if b.of == 0 {
       let most = Pipelines.limit(&s, a.of) else { return greatest(u64) }

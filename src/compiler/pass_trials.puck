@@ -397,7 +397,10 @@ fn @other(%n: u64) -> (u64) effect sim {
 """
 
 const parts: u32 = 5
-const part_bytes: u64 = 204800
+// The first memory holds the code on its way through all passes.
+const first_bytes: u64 = 524288
+const part_bytes: u64 = 131072
+const all_bytes: u64 = first_bytes + (parts - 1) * part_bytes
 
 // What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of
 // who asked for it.
@@ -409,7 +412,7 @@ positional fn made_beside(
   of: &Linker.Linker,
   m: &Pir.Module,
   row: u32,
-  buffer: &[u8; parts * part_bytes],
+  buffer: &[u8; all_bytes],
   part: u32 in 0..parts,
   refused: u64,
   to: &Supplies.Supply,
@@ -418,11 +421,26 @@ positional fn made_beside(
   let l = &h.linker
   let bench = &l.bench
   l.target = of.target
-  lend(&h.shortages[0], &bench.code.arena, &buffer[0..part_bytes], if part == 0 then refused else 0)
-  lend(&h.shortages[1], &bench.chosen.arena, &buffer[part_bytes..2 * part_bytes], if part == 1 then refused else 0)
-  lend(&h.shortages[2], &bench.emitting, &buffer[2 * part_bytes..3 * part_bytes], if part == 2 then refused else 0)
-  lend(&h.shortages[3], &l.arena, &buffer[3 * part_bytes..4 * part_bytes], if part == 3 then refused else 0)
-  lend(&h.shortages[4], &h.arena, &buffer[4 * part_bytes..], if part == 4 then refused else 0)
+  lend(&h.shortages[0], &bench.code.arena, &buffer[0..first_bytes], if part == 0 then refused else 0)
+  lend(
+    &h.shortages[1],
+    &bench.chosen.arena,
+    &buffer[first_bytes..first_bytes + part_bytes],
+    if part == 1 then refused else 0,
+  )
+  lend(
+    &h.shortages[2],
+    &bench.emitting,
+    &buffer[first_bytes + part_bytes..first_bytes + 2 * part_bytes],
+    if part == 2 then refused else 0,
+  )
+  lend(
+    &h.shortages[3],
+    &l.arena,
+    &buffer[first_bytes + 2 * part_bytes..first_bytes + 3 * part_bytes],
+    if part == 3 then refused else 0,
+  )
+  lend(&h.shortages[4], &h.arena, &buffer[first_bytes + 3 * part_bytes..], if part == 4 then refused else 0)
   bench.code.room.open(&bench.code.arena.source)
   l.room.open(&l.arena.source)
   h.stays.open(&h.arena.source)
@@ -464,12 +482,105 @@ property(part: u32 in 0..parts, upper: bool) {
   // That is asked for before others go to work.
   of.key_ahead(&m, 0) != ""
   of.target.upper = upper
-  let buffer = stack([u8; parts * part_bytes])
+  let buffer = stack([u8; all_bytes])
   let right = made_beside(&of, &m, 0, &buffer, part, 0, &supply)
   right.text != "" and not supply.short
   for refused in 1..=min(right.asked, 10000) {
     let mark = kept.mark()
     let came = made_beside(&of, &m, 0, &buffer, part, refused, &supply)
+    came.text == "" or came.text == right.text
+    kept.reset(mark)
+  }
+}
+
+// Loops that do several turns at once: one that a turn may end, one that counts bits, and one that moves numbers down.
+const loops: [u8] = """
+module m
+
+fn @none(%v: ptr 8 by %n, %n: u64) -> (bool) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %yes = const bool true
+  %some = lt %zero, %n
+  %all = if %some -> (bool) {
+    %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: bool = %yes) -> (u64, bool) {
+      %at = index %v, %i, 8
+      %w = load u64, %at + 0
+      %t = eq %w, %zero
+      %r.2 = and %r, %t
+      %i.2 = add %i, %one
+      %more = lt %i.2, %n
+      next %i.2, %r.2 while %more
+    }
+    yield %r.3
+  } else {
+    yield %yes
+  }
+  return %all
+}
+
+fn @ones(%v: ptr 8 by %n, %n: u64) -> (u64) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %some = lt %zero, %n
+  %all = if %some -> (u64) {
+    %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u64 = %zero) -> (u64, u64) {
+      %at = index %v, %i, 8
+      %w = load u64, %at + 0
+      %t = popcount %w
+      %r.2 = add.wrap %r, %t
+      %i.2 = add %i, %one
+      %more = lt %i.2, %n
+      next %i.2, %r.2 while %more
+    }
+    yield %r.3
+  } else {
+    yield %zero
+  }
+  return %all
+}
+
+fn @down(%v: ptr 8 by %n, %n: u64) -> () effect sim {
+  %one = const u64 1
+  %some = lt %one, %n
+  if %some {
+    %i.3 = loop bound 4294967295 ends carry(%i: u64 = %one) -> (u64) {
+      %at = index %v, %i, 8
+      %w = load u64, %at + 0
+      %j = sub %i, %one
+      %to = index %v, %j, 8
+      store %w, %to + 0
+      %i.2 = add %i, %one
+      %more = lt %i.2, %n
+      next %i.2 while %more
+    }
+    yield
+  }
+  return
+}
+"""
+
+// The passes over these, too, end without memory, and give no other code.
+property(row: u32 in 0..3, upper: bool) {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = loops, to = &m, told = &told, from = &kept.source)
+  let of = stack(Linker.Linker)
+  of.target = Backend.Target(executable = false, platform = .win64, upper = upper)
+  of.room.open(&kept.source)
+  Rules.read(text = OperatorRules.table, to = &of.terms, from = &kept.source) == none
+  of.prepare(&m)
+  let buffer = stack([u8; all_bytes])
+  let right = made_beside(&of, &m, row, &buffer, 0, 0, &supply)
+  told.written() == ""
+  right.text != "" and not supply.short
+  for refused in 1..=min(right.asked, 10000) {
+    let mark = kept.mark()
+    let came = made_beside(&of, &m, row, &buffer, 0, refused, &supply)
     came.text == "" or came.text == right.text
     kept.reset(mark)
   }
@@ -611,7 +722,7 @@ example {
   let m = stack(Pir.Module)
   let of = stack(Linker.Linker)
   prepared(&of, &m, turns, OperatorRules.table, &supply)
-  let buffer = stack([u8; parts * part_bytes])
+  let buffer = stack([u8; all_bytes])
   let made: &[[u8]] = supply.zeros(17)
   if length(made) != 17 { return false }
   for row in 0..17 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
@@ -636,7 +747,7 @@ example {
   let of = stack(Linker.Linker)
   let text = "module m\n\nfn @top(%x: u64) -> (u64) effect pure {\n  %all = const u64 63\n  %n = lzcnt %x\n  %y = sub %all, %n\n  return %y\n}\n"
   prepared(&of, &m, text, OperatorRules.table, &supply)
-  let buffer = stack([u8; parts * part_bytes])
+  let buffer = stack([u8; all_bytes])
   Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
 }
 
@@ -649,7 +760,7 @@ positional fn has_code(text: [u8], part: [u8]) -> bool {
   let m = stack(Pir.Module)
   let of = stack(Linker.Linker)
   if not prepared(&of, &m, text, OperatorRules.table, &supply) { return false }
-  let buffer = stack([u8; parts * part_bytes])
+  let buffer = stack([u8; all_bytes])
   return Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = part) != none
 }
 
@@ -819,7 +930,7 @@ example {
   let of = stack(Linker.Linker)
   let text = "module m\n\nfn @given(%x: u32) -> (u32) effect pure {\n  return %x\n}\n\nfn @deep(%x: u32) -> (u32) effect pure {\n  %a = not %x\n  %b = neg %a\n  %c = not %b\n  %d = neg %c\n  %e = not %d\n  %f = neg %e\n  %g = not %f\n  %h = neg %g\n  return %h\n}\n"
   prepared(&of, &m, text, "-(~(-(~(-(~(-(~x))))))) => x\n", &supply)
-  let buffer = stack([u8; parts * part_bytes])
+  let buffer = stack([u8; all_bytes])
   let first = made_beside(&of, &m, 0, &buffer, 0, 0, &supply)
   let second = made_beside(&of, &m, 1, &buffer, 0, 0, &supply)
   first.text != "" and first.text == second.text
@@ -836,12 +947,12 @@ example {
   let of = stack(Linker.Linker)
   let text = "module m\n\nfn @round(%x: u128, %y: u128) -> (u128) effect pure {\n  %all = const u128 340282366920938463463374607431768211451\n  %a = and %x, %all\n  %b = or %a, %y\n  return %b\n}\n"
   prepared(&of, &m, text, "x + 0 => x\nx | y => y | x\n", &supply)
-  let buffer = stack([u8; parts * part_bytes])
+  let buffer = stack([u8; all_bytes])
   made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text == ""
   let bench = &of.bench
-  bench.code.arena.over(&buffer[0..part_bytes])
-  bench.chosen.arena.over(&buffer[part_bytes..2 * part_bytes])
-  bench.emitting.over(&buffer[2 * part_bytes..3 * part_bytes])
+  bench.code.arena.over(&buffer[0..first_bytes])
+  bench.chosen.arena.over(&buffer[first_bytes..first_bytes + part_bytes])
+  bench.emitting.over(&buffer[first_bytes + part_bytes..first_bytes + 2 * part_bytes])
   bench.code.room.open(&bench.code.arena.source)
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let nothing = stack(Stores.Store)

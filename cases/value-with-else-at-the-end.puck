@@ -1,0 +1,24 @@
+// A block that gives a value ends in one with an `else` too, without brackets around it: an arm, a way of an `if` in
+// one, a block that is handed over and that of a function. The formatter leaves it so.
+// puckc format --check
+module ValueWithElseAtTheEnd
+fn ends(op: u32, a: u32) -> u32 {
+  return match op {
+    0 { a + 1 else 0 }
+    1 { if a > 7 { a * 2 else 1 } else { a - 1 else 2 } }
+    else {
+      let b = a / 2
+      a - b * 3 else b
+    }
+  }
+}
+fn applied(a: u32, does: fn(a: u32) -> u32) -> u32 { return does(a = a) }
+fn handed(a: u32) -> u32 { return applied(a = a, does = (n) { n + 1 else n - 5 else 4 }) }
+
+example {
+  ends(op = 0, a = 0xFFFFFFFF) == 0 and ends(op = 0, a = 1) == 2
+  ends(op = 1, a = 0x80000000) == 1 and ends(op = 1, a = 8) == 16
+  ends(op = 1, a = 0) == 2 and ends(op = 1, a = 7) == 6
+  ends(op = 2, a = 1) == 1 and ends(op = 2, a = 8) == 4
+  handed(a = 1) == 2 and handed(a = 0xFFFFFFFF) == 0xFFFFFFFA
+}

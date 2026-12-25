@@ -1,0 +1,137 @@
+/// Loops that a turn may decide end there, and loops over words, numbers and bytes do several turns at once. Whatever
+/// the length, the answer is that of one turn after the other. Each is held against what it was made of.
+module AnsweredEarly
+
+const most: u32 = 70
+
+fn is_empty(of: [u64]) -> bool { return all(for w in of { w == 0 }) }
+fn meets(a: [u64], b: [u64]) -> bool { return any(for i in 0..min(length(a), length(b)) { a[i] & b[i] != 0 }) }
+fn holds(all: [u64], some: [u64]) -> bool { return all(for i in 0..length(some) { some[i] & ~(all[i] else 0) == 0 }) }
+fn ones(of: [u64]) -> u64 { return sum(for w in of { u64(popcount(w)) }) }
+fn shared(a: [u64], b: [u64]) -> u64 {
+  return sum(for i in 0..min(length(a), length(b)) { u64(popcount(a[i] & b[i])) })
+}
+fn has(of: [T], it: T) -> bool where T in integer { return any(for x in of { x == it }) }
+fn lies_under(of: [T], end: T) -> bool where T in integer { return all(for x in of { x < end }) }
+
+// A loop that somebody wrote. What it counts beside the answer is wanted, so it goes on to the end.
+fn asked_all(of: [u32], it: u32) -> u32 {
+  var found = false
+  var turns: u32 = 0
+  for x in of {
+    found = found or x == it
+    turns = wrap(turns + 1)
+  }
+  return if found then turns else 1000
+}
+
+// Here a turn does more than to answer.
+fn cleared(of: &[u32], it: u32) -> bool {
+  var found = false
+  for i in 0..length(of) {
+    found = found or of[i] == it
+    of[i] = 0
+  }
+  return found
+}
+
+property(n: u32 in 0..=most, at: u32 in 0..most, bit: u64 in 0..64, other: u64 in 0..64) {
+  let a = stack([u64; most])
+  let b = stack([u64; most])
+  is_empty(of = a[0..n])
+  not meets(a = a[0..n], b = b[0..n]) and holds(all = b[0..n], some = a[0..n])
+  a[at] = 1 << bit
+  b[at] = 1 << other
+  let is_there = at < n
+  is_empty(of = a[0..n]) == not is_there
+  meets(a = a[0..n], b = b[0..n]) == (is_there and bit == other)
+  holds(all = b[0..n], some = a[0..n]) == (not is_there or bit == other)
+  holds(all = b[0..at], some = a[0..n]) == not is_there
+  has(of = a[0..n], it = 1u64 << bit) == is_there
+  lies_under(of = a[0..n], end = 1u64 << bit) == not is_there
+}
+
+property(n: u32 in 0..=most, at: u32 in 0..most, it: u32 in 1..=255) {
+  let bytes = stack([u8; most])
+  let halves = stack([u16; most])
+  let numbers = stack([u32; most])
+  bytes[at] = it
+  halves[at] = it * 257
+  numbers[at] = it
+  let is_there = at < n
+  has(of = bytes[0..n], it = u8(it)) == is_there and lies_under(of = bytes[0..n], end = u8(it)) == not is_there
+  has(of = halves[0..n], it = u16(it * 257)) == is_there
+  has(of = numbers[0..n], it = it) == is_there and lies_under(of = numbers[0..n], end = it) == not is_there
+  asked_all(of = numbers[0..n], it = it) == (if is_there then n else 1000)
+  cleared(of = &numbers[0..n], it = it) == is_there
+  numbers[at] == (if is_there then 0 else it)
+}
+
+// Beside a count bit by bit.
+property(a: [u64; most], b: [u64; most], n: u32 in 0..=most) {
+  var one: u64 = 0
+  var both: u64 = 0
+  for i in 0..n {
+    for k in 0..64u64 {
+      one = wrap(one + ((a[i] >> k) & 1))
+      both = wrap(both + ((a[i] >> k) & (b[i] >> k) & 1))
+    }
+  }
+  ones(of = a[0..n]) == one and shared(a = a[0..n], b = b) == both
+}
+
+// Numbers that move up or down within their row, by any distance.
+fn up(of: &[T], from: u32, past: u32, by: u32) where T in integer {
+  if past < from or i64(past) + by > length(of) { return }
+  for k in 0..past - from { of[i64(past) - 1 - k + by] = of[past - 1 - k] }
+}
+fn down(of: &[T], from: u32, past: u32, by: u32) where T in integer {
+  if past < from or past > length(of) or by > from { return }
+  let to = from - by
+  for i in 0..past - from { of[i64(to) + i] = of[i64(from) + i] }
+}
+// This one repeats what lies in front, so no two of its turns can change places.
+fn again(of: &[T], from: u32, past: u32, by: u32) where T in integer {
+  if past < from or past > length(of) or by > from { return }
+  let start = from - by
+  for i in 0..past - from { of[i64(from) + i] = of[i64(start) + i] }
+}
+
+fn moves(was: [T; 80], from: u32, n: u32, by: u32 in 0..=9) -> bool where T in integer {
+  let one = stack([T; 80])
+  let two = stack([T; 80])
+  let three = stack([T; 80])
+  for i in 0..80 {
+    one[i] = was[i]
+    two[i] = was[i]
+    three[i] = was[i]
+  }
+  let past = min(i64(from) + n, 80 - by)
+  up(of = &one, from = min(from, past), past = past, by = by)
+  down(of = &two, from = max(from, by), past = 80, by = by)
+  again(of = &three, from = max(from, by), past = 80, by = by)
+  var fits = true
+  for i in 0..80u32 {
+    let raised = i >= i64(from) + by and i < past + by
+    let lowered = i >= sat(u32(i64(from) - by)) and i < 80 - by
+    fits = fits and one[i] == (if raised then was[i - by] else was[i] else 0)
+    fits = fits and two[i] == (if lowered then was[i + by] else was[i] else 0)
+    let start = max(from, by)
+    let place = if i < start or by == 0 then i else start - by + (i - start) % by
+    fits = fits and three[i] == (was[place] else 0)
+  }
+  return fits
+}
+
+property(
+  bytes: [u8; 80],
+  numbers: [u32; 80],
+  words: [u64; 80],
+  from: u32 in 0..80,
+  n: u32 in 0..=80,
+  by: u32 in 0..=9,
+) {
+  moves(was = bytes, from = from, n = n, by = by)
+  moves(was = numbers, from = from, n = n, by = by)
+  moves(was = words, from = from, n = n, by = by)
+}

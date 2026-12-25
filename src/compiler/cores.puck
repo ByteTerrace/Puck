@@ -94,6 +94,7 @@ export struct Core {
   shared: u32          /// Those queues in which loads and stores wait too.
   loads: u32           /// The units that load,
   stores: u32          /// that store,
+  given: u8            /// how many cycles later than the vector it gets that,
   indexed: u32         /// those of which a store with an index takes one for its address,
   data: u32            /// those of which a store takes one more,
   jumps: u32           /// and those that run a comparison with its jump.
@@ -115,6 +116,7 @@ export struct Core {
   one_after: u32       /// Behind a jump code arrives a cycle later where so many others were taken since,
   two_after: u32       /// two cycles where so many,
   three_after: u32     /// and three.
+  leaves: u32          /// It arrives so many cycles later where the jump before went another way three times and more.
   upper: bool          /// Which of the two it is.
 }
 
@@ -141,7 +143,9 @@ export const units: u32 = 24
 /// in part took 14 cycles behind one store and 20 to 21 behind two to eight, one such load after the other. The code
 /// behind a taken jump came a cycle after it where fewer than some 24 others were taken since that one was, 2 cycles
 /// where fewer than 160 were, and 3 or 4 from there on (2026-12-24). 16 loads and 8 stores took 8 cycles, and 11.8
-/// where the stores had an index (2026-12-25).
+/// where the stores had an index, a vector that had just been loaded was stored 3 cycles later than a number, and the
+/// end of a loop of one cycle a turn took 3 to 5 more from the fourth turn on, up to 12 at 32 turns, also where it
+/// always came after as many (2026-12-25).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -154,6 +158,7 @@ export const low: Core = Core(
   shared = 0,
   loads = 0x30,
   stores = 0x80,
+  given = 3,
   indexed = 0x30,
   data = 0xF,
   jumps = 9,
@@ -184,12 +189,15 @@ export const low: Core = Core(
   one_after = 24,
   two_after = 160,
   three_after = 256,
+  leaves = 3,
   upper = false,
 )
 
-/// The Steam Machine. Its `split` is of one such load alone: whether several go one by one, as they do on the Steam
-/// Deck, and what more stores add was not measured. `puckc measure Shapes.chained spec/shapes.puck` does that. Only a
-/// load by itself takes nothing behind a store there, not one within another instruction.
+/// The Steam Machine. A load that two stores cover took 18.5 cycles there, and sixteen that each wait for the one
+/// before 22.8 each, of which 4 are for the store of the loaded vector, as on the Steam Deck (2026-12-25). One shape on
+/// one machine stands behind each of the two: `same` and `chained` of spec/shapes.puck. What more stores before such a
+/// load add, how often jumps can be taken and whether an index costs a store something was not measured there. Only a
+/// load by itself takes nothing behind a store, not one within another instruction.
 export const high: Core = Core(
   picoseconds = 625,
   cycles = 3,
@@ -202,6 +210,7 @@ export const high: Core = Core(
   shared = 7,
   loads = 0x70,
   stores = 0x180,
+  given = 3,
   indexed = 0,
   data = 0,
   jumps = 0x600,
@@ -232,6 +241,7 @@ export const high: Core = Core(
   one_after = greatest(u32),
   two_after = greatest(u32),
   three_after = greatest(u32),
+  leaves = 0,
   upper = true,
 )
 
@@ -444,6 +454,8 @@ const rows: [Row] = [
   (2, 0x38, 0x3F, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (2, 0x29, 0x29, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
   (2, 0x37, 0x37, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
+  // `vpopcntq`, which only the upper target has.
+  (2, 0x55, 0x55, .always, into | vectors, (2, f0 | f1), (2, f0 | f1)),
   (2, 0x59, 0x59, .always, into | vectors, (1, f2), (1, f1 | f2)),
   (2, 0x58, 0x58, .always, into | vectors, (4, f2), (1, f1 | f2)),
   (2, 0x78, 0x79, .always, into | vectors, (4, f2), (1, f1 | f2)),

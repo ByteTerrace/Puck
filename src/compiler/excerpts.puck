@@ -162,8 +162,8 @@ export positional fn trust(mends: [Said.Edit]) -> Said.Trust {
   return if length(mends) == 0 then .placeholder else least_of
 }
 
-// [source] once each of [mends] has put its text in the place of what is wrong.
-positional fn mended(room: &Supplies.Supply, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
+/// [source] once each of [mends] has put its text in the place of what is wrong.
+export positional fn mended(room: &Supplies.Supply, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
   let all = stack(Lists.List(Splices.Splice))
   for one in mends {
     room.push(&all, Splices.Splice(start = one.start, end = one.end, text = text_of(words, one.text)))
