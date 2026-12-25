@@ -38,6 +38,21 @@ identity(x: u8 in 0..8) { worn(x = x) => x }
 fn never_worn(x: u8 in 0..8) -> u8 { return worn(x = x) }
 property(x: u8 in 0..8) { never_worn(x = x) == x }
 
+// Nor does the price model know a limit for loops within each other that all run up to a number of the program. It takes
+// too long to count their turns, and the right side has a limit.
+fn worn_deep(x: u8 in 0..8) -> u8 {
+  var made = x
+  var n: u32 = 61
+  for turn in 0..4u32 { n = wrap((n ^ made) ^ (made & 255)) }
+  for a in 0..n {
+    for b in 0..n { for c in 0..n { made = made ^ u8((a ^ b ^ c) & 1) ^ u8((c ^ a ^ b) & 1) } }
+  }
+  return made
+}
+identity(x: u8 in 0..8) { worn_deep(x = x) => x }
+fn never_worn_deep(x: u8 in 0..8) -> u8 { return worn_deep(x = x) }
+property(x: u8 in 0..8) { never_worn_deep(x = x) == x }
+
 // Of these there is a proof.
 fn down(x: u8, to: u8 in 1..) -> u8 { return x - x % to }
 identity(x: u8, to: u8 in 1..) {

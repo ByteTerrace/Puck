@@ -13,6 +13,8 @@ export struct Revision {
   operations: Lists.List(Operations.Operation)
   operands: Lists.List(Operations.Operand)
   shapes: [Machine.Shape]
+  calls: [Operations.Call]    /// What its operations name of the convention of calls,
+  places: [Operations.Place]  /// and where that has their values.
   labels: u32          /// Its labels have the numbers below this one.
   ordered: bool        /// Whether other threads see the order of its reads.
   gone: &[bool]        /// By operation whether it goes with the next [sweep].
@@ -61,6 +63,8 @@ export positional fn is(o: Operations.Operand, value: u64) -> bool {
 /// Begins with the function `f`.
 export positional fn open(r: &Revision, f: &Operations.Function) {
   r.shapes = f.shapes
+  r.calls = f.calls
+  r.places = f.places
   r.labels = f.labels
   r.ordered = f.ordered
   r.reads = r.supply.zeros(length(f.shapes))
@@ -88,6 +92,13 @@ export positional fn use(r: &Revision, o: Operations.Operation, k: u32) -> Opera
 }
 export positional fn define(r: &Revision, o: Operations.Operation, k: u32) -> i32 {
   return (r.defines(o)[k] else no_operand).value
+}
+
+/// Where the convention of calls has operand `k` of a call or a return, or parameter `k`.
+export positional fn place(r: &Revision, o: Operations.Operation, k: u32) -> Operations.Place? {
+  if o.code != .call and o.code != .leave and o.code != .parameters { return none }
+  let call = r.calls[o.call] else { return none }
+  return (if o.code == .leave then call.results else call.arguments).each(r.places)[k] else none
 }
 
 /// Whether `o` defines `value`, and at which place.

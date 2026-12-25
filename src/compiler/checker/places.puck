@@ -423,7 +423,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
       let own = (c.parts.get(c.parts.count - 1) else Checking.Found()).value
       let there = length_of(&c, at)
       let was = c.learned.held(length_spot(place), there.type) else Learned.Held()
-      if was.name != 0 { tie(&c, was.value, own) }
+      if was.name != 0 { tie(&c, was, own) }
       hold(&c, there, length_spot(place), own, was.name)
     }
     return Records.made(&c, at.type, parts)
@@ -431,7 +431,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
   let found = c.parts.pop() else Checking.Found()
   if is_known {
     // It is the same number as before, whose code is gone or may not have run.
-    if before.name != 0 { tie(&c, before.value, found.value) }
+    if before.name != 0 { tie(&c, before, found.value) }
     narrow(&c, place, found.value)
     hold(&c, at, place, found.value, before.name)
   }
@@ -442,7 +442,10 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
 /// which whoever reads the place learns to be the same number.
 export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Checking.Said) -> Checking.Found {
   let place = spot(&c, at)
-  if let held = c.learned.held(place, at.type) { return c.value(held.value, at.type, nowhere) }
+  if let held = c.learned.held(place, at.type) {
+    c.learned.refine(&c.draft, held.value, c.learned.lies(&c.draft, held))
+    return c.value(held.value, at.type, nowhere)
+  }
   let value = c.draft.value(c.held_as(own.kind, own.type), own.limits, c.labels.t)
   let bytes = own.kind.bytes()
   let name = c.learned.new_name()
@@ -461,12 +464,13 @@ export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Chec
   return c.value(value, at.type, nowhere)
 }
 
-// Has [value] be the same number as [was]. Where that one lies now a condition may have said, which holds no longer
-// than its block: so it is learned of [value] and taken back with the rest, since whoever reads the place behind that
-// block ties the next value to this one.
-positional fn tie(c: &Checking.Checking, was: u32, value: u32) {
-  c.draft.set_same(value, was)
-  c.learned.refine(&c.draft, value, c.learned.range(&c.draft, was))
+// Has [value] be the number that [was] says a place holds. What is known of that a condition may have said, which holds
+// no longer than its block: so it is learned of [value], and taken back with the rest. Whoever reads the place behind
+// that block asks all that was read there before ([Learned.lies]), and not only this one, which knows nothing then.
+positional fn tie(c: &Checking.Checking, was: Learned.Held, value: u32) {
+  let range = c.learned.lies(&c.draft, was)
+  c.draft.set_same(value, was.value)
+  c.learned.refine(&c.draft, value, range)
 }
 
 // Whether a place of [type] holds a length behind an address. That is read each time, but it stays the same number.
@@ -565,7 +569,7 @@ export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Che
         let type = c.draft.code.type(written)
         let range = c.draft.known(written)[0].range
         held_val = c.draft.put(step, [at.value], type, range, c.labels.t)
-        tie(&c, written, held_val)
+        tie(&c, Learned.Held(value = written), held_val)
       }
     }
     hold(&c, at, place, held_val, 0)

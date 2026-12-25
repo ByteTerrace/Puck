@@ -191,7 +191,7 @@ positional fn parts(s: &Closer, value: u32) -> Spans.Span {
 
 // The values that [value] is now, where it is defined. Those of a parameter of the function are [members] of one struct
 // by their names ([Pir.joins]), as the checker names those of a struct that is written: whoever calls the version hands
-// them over as a whole then ([Blocks]).
+// them over as a whole then ([Blocks]). Of others part 2 is `r.part2` for `r`, since `r.2` is the second value `r`.
 positional fn define(c: &Edited.Code, s: &Closer, value: u32, members: bool) -> Spans.Span {
   let type = c.type(value)
   let leaves = s.own.get(type.open) else Spans.Span()
@@ -201,7 +201,7 @@ positional fn define(c: &Edited.Code, s: &Closer, value: u32, members: bool) -> 
     let leaf = s.leaves.get(wrap(leaves.at + k)) else { break }
     let one = if leaves.count == 1 then c.fresh(leaf.type, value, "", 0)
         else if members then member(&c, leaf.type, value, k)
-        else c.fresh_part(leaf.type, value, k)
+        else c.fresh(leaf.type, value, ".part", k)
     c.room.push(&c.operands, one)
   }
   let made = Spans.since(at = at, end = c.operands.count)
@@ -209,11 +209,9 @@ positional fn define(c: &Edited.Code, s: &Closer, value: u32, members: bool) -> 
   return made
 }
 
-// A new value of [type] for part [nth] of the parameter [like], named as a member: `item'3` for `item`. One that is a
-// member itself has its parts go on in the struct that it is of: `pair'103` for `pair'1`.
+// A new value of [type] for part [nth] of the parameter [like], named as a member: `item'3` for `item`. The parts of one
+// that is a member itself are members of the struct that it is of: `pair'1'3` for `pair'1`.
 positional fn member(c: &Edited.Code, type: Pir.Type, like: u32, nth: u32) -> u32 {
-  let name = (c.values.get(like) else Pir.Value()).name.of(c.names.used()) else ""
-  if Pir.struct_of(name) != "" { return c.fresh(type, like, "0", nth) }
   return if nth == 0 then c.fresh(type, like, "'0", 0) else c.fresh(type, like, "'", nth)
 }
 
@@ -373,8 +371,9 @@ positional fn compare(c: &Edited.Code, s: &Closer, at: u32) {
       var x = a
       var y = b
       if type.lanes > 1 {
-        x = c.fresh_lane(a, lane, "", 0)
-        y = c.fresh_lane(b, lane, "", 0)
+        // They go by the result, since the same value can be compared again.
+        x = c.fresh(Pir.lane(of = type), result, ".a", wrap(nth + 1))
+        y = c.fresh(Pir.lane(of = type), result, ".b", wrap(nth + 1))
         let _ = c.add(Pir.Step(op = .extract, mark = row.mark, number = lane), [a], [x], at)
         let _ = c.add(Pir.Step(op = .extract, mark = row.mark, number = lane), [b], [y], at)
       }

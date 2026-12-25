@@ -1260,7 +1260,8 @@ meet what stands behind `when`. The right side is refused (`X011`) if it is wors
 left one by more than a quarter in one of three things: the usual time, the longest time,
 or the bytes of its code with that of what it still calls. A quarter is how far a price may
 be from what a Steam Deck measures. Less than a cycle (0.29 ns) or 16 bytes never counts,
-since the model cannot tell such code apart. The message has both prices. With `==` the
+since the model cannot tell such code apart. A time for which no limit is known is more than
+any other. The message has both prices. With `==` the
 line stays true and tried, and changes no code:
 
 ```puck
@@ -1314,6 +1315,10 @@ The compiler uses a line before it puts functions into each other, and only wher
   that place. For `over(a = a, b = 1u32 << n)` a product can be better than a division, and
   for an `n` of 3 the left side is one shift. Then the call stays as it is, and nothing is
   said. Of two that take the same time the one with fewer bytes is taken, and else the right.
+  A side with a loop for whose turns no limit is known costs more than one with a limit for
+  each loop, and where both have such loops each of these counts as 100 turns. Where the model
+  has no price for a side the call stays as well, and `puckc proofs` says so of a line that
+  has none where it is written.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
 for it. Shaders are not changed.
