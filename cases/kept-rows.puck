@@ -1,5 +1,6 @@
 // Rows of views, of structs and of lists whose memory ends, read where that is right: at another member, at an element
-// that holds another view for sure since then, after the end of other memory, and at another element that is known.
+// that holds another view for sure since then, after the end of other memory, at another element that is known, and in
+// another struct of a row.
 module KeptRows
 import Arenas
 import Lists
@@ -200,4 +201,84 @@ example {
   l.a.over(stack([u8; 64]))
   again_by_itself(&l, 2) == 3
   again_in_turns(&l, 0, 2, "abc") == 'a'
+}
+
+struct Booth { a: Arenas.Arena texts: [[u8]; 3] }
+struct Fair { booths: [Booth; 2] }
+
+positional fn stock(b: &Booth, at: u32 in 0..3) {
+  let new = room([u8; 4], &b.a.source) else { return }
+  new[0] = 5
+  b.texts[at] = new
+}
+positional fn text_of(b: &Booth, at: u32 in 0..3) -> u8 { return b.texts[at][0] else 0 }
+
+// Each struct of a row has an arena and a row of views with memory of it, and the arena of another struct is reset.
+// What a function put into the row of this one by a number that it does not know stays good,
+export positional fn other_booth(f: &Fair) -> u8 {
+  stock(&f.booths[0], 1)
+  f.booths[1].a.reset(0)
+  return f.booths[0].texts[1][0] else 0
+}
+
+// also for a function that reads it by such a number,
+export positional fn other_booth_read(f: &Fair) -> u8 {
+  stock(&f.booths[0], 1)
+  f.booths[1].a.reset(0)
+  return text_of(&f.booths[0], 1)
+}
+
+// and so does what the function only finds there.
+export positional fn other_booth_found(f: &Fair) -> u8 {
+  f.booths[1].a.reset(0)
+  return f.booths[0].texts[1][0] else 0
+}
+
+example {
+  let f = stack(Fair)
+  f.booths[0].a.over(stack([u8; 64]))
+  f.booths[1].a.over(stack([u8; 64]))
+  other_booth(&f) == 5
+  other_booth_read(&f) == 5
+  other_booth_found(&f) == 5
+}
+
+struct Stall { arenas: [Arenas.Arena; 2] text: [u8] }
+struct Market { stalls: [Stall; 2] }
+
+positional fn stock_first(s: &Stall) {
+  let new = room([u8; 4], &s.arenas[0].source) else { return }
+  new[0] = 5
+  s.text = new
+}
+
+// One arena of another struct of the row is reset, by a number that is not known.
+export positional fn other_stall(m: &Market, j: u32 in 0..2) -> u8 {
+  stock_first(&m.stalls[0])
+  m.stalls[1].arenas[j].reset(0)
+  return m.stalls[0].text[0] else 0
+}
+
+example {
+  let m = stack(Market)
+  m.stalls[0].arenas[0].over(stack([u8; 64]))
+  m.stalls[1].arenas[0].over(stack([u8; 64]))
+  m.stalls[1].arenas[1].over(stack([u8; 64]))
+  other_stall(&m, 1) == 5
+}
+
+struct Sheet { a: Arenas.Arena rows: [[[u8]; 3]; 2] }
+
+// One row of a row of rows takes memory by a number that is not known: the other row stays good.
+export positional fn other_row(s: &Sheet, j: u32 in 0..3, text: [u8]) -> u8 {
+  s.rows[0][2] = text
+  s.rows[1][j] = room([u8; 4], &s.a.source) else { return 0 }
+  s.a.reset(0)
+  return s.rows[0][2][0] else 0
+}
+
+example {
+  let s = stack(Sheet)
+  s.a.over(stack([u8; 64]))
+  other_row(&s, 1, "abc") == 'a'
 }

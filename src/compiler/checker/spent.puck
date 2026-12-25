@@ -35,13 +35,15 @@
 /// tells, nothing is refused.
 ///
 /// What may lead to several places leads to each of them: one with members is known by the place in it, as a
-/// [Sort.part], and an element by a number that is not known may be each one of its row. So what the members of a
-/// struct say of such an element they say of each. What the function found in the row is over at each element but one
-/// at which it has put another view, and what was put there by such a number at each but one at which it has put
-/// another view since that ended ([Cell.is_clear]). What the view of such an element showed may be what each one by a
-/// number that is known showed: what lies in the one lies in the other ([Thing.twins]), and it is over where one of
-/// them is. A choice hangs on what it asked, and so does what ends by it or in one arm ([Hang]). Where that is asked
-/// again it is known which way it went, until a loop turns.
+/// [Sort.part], and an element by a number that is not known may be each one of its row. The rows that this row lies in
+/// stay known, the two outermost of them ([loose]): a view in a row of the struct at `all[1]` is none of the struct at
+/// `all[0]`, also for a function that is handed the one struct. So what the members of a struct say of such an element
+/// they say of each. What the function found in the row is over at each element but one at which it has put another
+/// view, and what was put there by such a number at each but one at which it has put another view since that ended
+/// ([Cell.is_clear]). What the view of such an element showed may be what each one by a number that is known showed:
+/// what lies in the one lies in the other ([Thing.twins]), and it is over where one of them is. A choice hangs on what
+/// it asked, and so does what ends by it or in one arm ([Hang]). Where that is asked again it is known which way it
+/// went, until a loop turns.
 ///
 /// A set of places is one number however many they are ([PlaceSets]). Where something is not followed to its end, that
 /// is a [Checking.Gap], and `puckc check` names the function: nothing is let go without a word.
@@ -63,13 +65,16 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-/// The mark of a distance that is this far and by any number of elements further.
+/// The mark of a distance that is this far and by any number of elements further, in each row that lies on the way to
+/// it. The two marks above it say that the outermost row is the element that the distance names, or the two outermost.
 export const loose: u32 = 1 << 30
 /// The [Checking.Flow.by] of a flow that only [Escapes] asks for: it says of all that a call is given what may lead
 /// where.
 export const unasked: u32 = nowhere - 1
 // A distance that is not known.
 const anywhere: u32 = loose - 1
+// Of how many rows a mark can say that they are known.
+const most_known: u32 = 2
 
 /// The number of the value [leaf] of the parameter [param].
 export positional fn key(param: u32, leaf: u32) -> u32 {
@@ -261,10 +266,35 @@ positional fn put(c: &Checking.Checking, to: &Lists.List(T), one: T) where T in 
   c.draft.code.room.push(&to, one)
 }
 
+// Whether the distance [at] has a mark, so that it is one of several elements.
+positional fn is_loose(at: u32) -> bool { return at >= loose }
+
+// How many of the rows on the way to the distance [at], which has a mark, are the elements that it names: the
+// outermost ones.
+positional fn known_rows(at: u32) -> u32 { return (at >> 30) - 1 else 0 }
+
+// The distance [far] with the mark that the outermost [rows] rows on the way to it are known, and no more.
+positional fn loosely(far: u32, rows: u32) -> u32 {
+  return (far & (loose - 1)) | ((min(rows, most_known) + 1) << 30)
+}
+
+// The distance [at], of which [rows] more rows are known if it has a mark: those that lie around what it was said of.
+positional fn lifted(at: u32, rows: u32) -> u32 {
+  if not is_loose(at) or at == nowhere or rows == 0 { return at }
+  return loosely(at, sat(known_rows(at) + rows))
+}
+
 // Whether the distances [a] and [b] in [one] may be the same.
 positional fn meets(c: &Checking.Checking, one: Thing, a: u32, b: u32) -> bool {
   if a == b or a == anywhere or b == anywhere { return true }
-  return if (a | b) & loose == 0 then false else first_like(&c, one, a) == first_like(&c, one, b)
+  if not is_loose(a) and not is_loose(b) { return false }
+  return first_like(&c, one, a) == first_like(&c, one, b) and same_rows(&c, one, a, b)
+}
+
+// Whether the distances [a] and [b] in [one] lie in the same element of each row that both know.
+positional fn same_rows(c: &Checking.Checking, one: Thing, a: u32, b: u32) -> bool {
+  let rows = min(if is_loose(a) then known_rows(a) else most_known, if is_loose(b) then known_rows(b) else most_known)
+  return rows == 0 or outer_of(&c, one, a, rows) == outer_of(&c, one, b, rows)
 }
 
 // The distance [at] in [one], or where that is in a row, the one of the first element that is as far into itself.
@@ -289,10 +319,110 @@ positional fn first_like(c: &Checking.Checking, one: Thing, at: u32) -> u32 {
   return sat(all + far)
 }
 
+// How far the element that the distance [at] in [one] lies in is behind the first one, over the outermost [rows] rows
+// on the way there. A thing that is a row is the first of them.
+positional fn outer_of(c: &Checking.Checking, one: Thing, at: u32, rows: u32) -> u32 {
+  var far = at & (loose - 1)
+  var by: u32 = 0
+  var left = rows
+  if left != 0 and one.stride != 0 {
+    by = far - far % one.stride
+    far = far % one.stride
+    left = left - 1
+  }
+  var type = one.type
+  for _ in 0..Checking.most_nested {
+    if left == 0 or type == 0 { break }
+    let is = c.row(type).is
+    if is.form == .array {
+      let stride = max(Records.stride(&c, is.of), 1)
+      by = sat(by + (far - far % stride))
+      far = far % stride
+      type = is.of
+      left = left - 1
+      continue
+    }
+    let there = inside(&c, type, far)
+    type = there.type
+    far = sat(far - there.at)
+  }
+  return by
+}
+
+// The distance [at] in [one], or where it has a mark, the first of all that it may be: in each row that is not known
+// it is the first element.
+positional fn first_of(c: &Checking.Checking, one: Thing, at: u32) -> u32 {
+  if not is_loose(at) { return at }
+  let rows = known_rows(at)
+  return loosely(sat(first_like(&c, one, at) + outer_of(&c, one, at, rows)), rows)
+}
+
+// How many rows the row lies in whose elements have [by] bytes each and which the distance [from] in [one] lies in:
+// the outermost such row on the way there, and 0 if none is known.
+positional fn rows_over(c: &Checking.Checking, one: Thing, from: u32, by: u32) -> u32 {
+  var far = from & (loose - 1)
+  var rows: u32 = 0
+  if one.stride != 0 {
+    if one.stride == by { return 0 }
+    far = far % one.stride
+    rows = 1
+  }
+  var type = one.type
+  for _ in 0..Checking.most_nested {
+    if type == 0 { break }
+    let is = c.row(type).is
+    if is.form == .array {
+      let stride = max(Records.stride(&c, is.of), 1)
+      if stride == by { return rows }
+      far = far % stride
+      type = is.of
+      rows = sat(rows + 1)
+      continue
+    }
+    let there = inside(&c, type, far)
+    type = there.type
+    far = sat(far - there.at)
+  }
+  return 0
+}
+
+// How many rows what [shown] is lies in if it begins [from] bytes into [one]: the rows around it and none of its own,
+// and 0 if that is not known. [shown] is what a view of some type shows, as a thing.
+positional fn rows_around(c: &Checking.Checking, one: Thing, from: u32, shown: Thing) -> u32 {
+  if shown.holds == 0 { return 0 }
+  var far = from & (loose - 1)
+  var rows: u32 = 0
+  if one.stride != 0 {
+    // A view of several shows this row or a part of it.
+    if shown.stride != 0 and shown.holds == one.holds { return 0 }
+    far = far % one.stride
+    rows = 1
+    if shown.stride == 0 and far == 0 and shown.holds == one.holds { return rows }
+  }
+  var type = one.type
+  for _ in 0..Checking.most_nested {
+    if type == 0 { break }
+    if shown.stride == 0 and far == 0 and type == shown.holds { return rows }
+    let is = c.row(type).is
+    if is.form == .array {
+      if shown.stride != 0 and is.of == shown.holds { return rows }
+      far = far % max(Records.stride(&c, is.of), 1)
+      type = is.of
+      rows = sat(rows + 1)
+      continue
+    }
+    let there = inside(&c, type, far)
+    type = there.type
+    far = sat(far - there.at)
+  }
+  return 0
+}
+
 // How far [at] is behind [first] in [one], or more than all that a row of [Checking.Told] tells of.
 positional fn behind_by(c: &Checking.Checking, one: Thing, at: u32, first: u32) -> u32 {
   if at == anywhere or first == anywhere { return greatest(u32) }
-  if (at | first) & loose == 0 { return at - first else greatest(u32) }
+  if not is_loose(at) and not is_loose(first) { return at - first else greatest(u32) }
+  if not same_rows(&c, one, at, first) { return greatest(u32) }
   return first_like(&c, one, at) - first_like(&c, one, first) else greatest(u32)
 }
 
@@ -300,7 +430,7 @@ positional fn behind_by(c: &Checking.Checking, one: Thing, at: u32, first: u32) 
 positional fn plus(at: u32, by: u32) -> u32 {
   if at == anywhere or by == nowhere or by >= anywhere { return anywhere }
   let far = (at & (loose - 1)) + by
-  return if far >= anywhere then anywhere else far | (at & loose)
+  return if far >= anywhere then anywhere else far | (at & ~(loose - 1))
 }
 
 positional fn thing(w: &Work, at: u32) -> Thing { return w.things.get(at) else Thing() }
@@ -558,7 +688,8 @@ positional fn lying(c: &Checking.Checking, w: &Work, sort: Sort, of: u32, at: u3
   let own = w.thing(of)
   if own.sort == .rest or of == rest or is_vague(own, at) { return rest }
   if is_shown(own) and is_shown(w.thing(own.of)) { return of }
-  let place = if at & loose == 0 or at == anywhere or own.stride == 0 then at
+  // Any element of a thing that is a row is said by the first one.
+  let place = if not is_loose(at) or own.stride == 0 or known_rows(at) != 0 then at
       else ((at & (loose - 1)) % own.stride) | loose
   var one = Thing(sort = sort, of = of, at = place)
   if own.holds != 0 and place != anywhere {
@@ -767,8 +898,8 @@ positional fn add_fact(c: &Checking.Checking, said: Checking.Fact) -> bool {
     of = sat(of - there.at)
   }
   let held = Thing(type = one.type)
-  one.to = if said.to & loose == 0 then to else first_like(&c, held, to) | loose
-  one.of = if said.of & loose == 0 then of else first_like(&c, held, of) | loose
+  one.to = first_of(&c, held, to | (said.to & ~(loose - 1)))
+  one.of = first_of(&c, held, of | (said.of & ~(loose - 1)))
   if one.to == one.of and one.within == nowhere { return false }
   if any(for own in c.facts.used() { own == one }) { return false }
   c.kept.push(&c.facts, one)
@@ -946,7 +1077,7 @@ positional fn add_once(c: &Checking.Checking, to: &Lists.List(u32), one: u32) {
 }
 
 // The place [at] of a fact that is so of each element of [rows] rows: each one of them, where nobody asks which.
-positional fn each_of(at: u32, rows: u32) -> u32 { return if rows == 0 then at else at | loose }
+positional fn each_of(at: u32, rows: u32) -> u32 { return if rows == 0 then at else loosely(at, 0) }
 
 /// Looks again which places can have their memory from more than one other, as more is known of the members of structs
 /// since the turn [round].
@@ -1006,14 +1137,15 @@ positional fn nested_lay(
     if one.type != type and not (c.row(one.type).traits & .open != .none and Opens.is_one(&c, one.type, type)) {
       continue
     }
-    // What is so of a struct that leaves a type open is so whatever that is, but the members lie elsewhere.
+    // What is so of a struct that leaves a type open is so whatever that is, but the members lie elsewhere. The rows
+    // that the struct lies in are known for a place in it that is one of several.
     let there = stack(Twin)
     there = Twin(body = one.type, here = type)
     var own = one
-    own.to = shifted(by, walk_in(&c, &there, one.to))
+    own.to = lifted(shifted(by, walk_in(&c, &there, one.to)), rows)
     if one.within != nowhere { own.within = step_in(&c, &there, one.within) }
     there = Twin(body = one.type, here = type)
-    own.of = shifted(by, walk_in(&c, &there, one.of))
+    own.of = lifted(shifted(by, walk_in(&c, &there, one.of)), rows)
     own.rows = rows
     c.kept.push(&c.laid_facts, own)
   }
@@ -1032,41 +1164,19 @@ positional fn nested_lay(
   }
 }
 
-// How far the element that the place [at] of a struct of [type] lies in is behind the first one, over the first [rows]
-// rows on the way there.
-positional fn element_of(c: &Checking.Checking, type: u32, at: u32, rows: u32) -> u32 {
-  var far = at
-  var own = type
-  var by: u32 = 0
-  var left = rows
-  for _ in 0..Checking.most_nested {
-    if left == 0 or own == 0 { break }
-    let is = c.row(own).is
-    if is.form == .array {
-      let stride = max(Records.stride(&c, is.of), 1)
-      by = sat(by + (far - far % stride))
-      far = far % stride
-      own = is.of
-      left = left - 1
-      continue
-    }
-    let there = inside(&c, own, far)
-    own = there.type
-    far = sat(far - there.at)
-  }
-  return by
-}
-
 // Where the fact [one] says something if the place [at] of [held] is the one that it says it by, or [nowhere] if that
-// is another place. What is so of each element of some rows is so of the element that [at] lies in, or of each if
-// that is not known.
+// is another place. What is so of the first struct in some rows is so of the one that [at] lies in. Where the rows on
+// the way to [at] do not say which one that is, it is so of each that it may be.
 positional fn said_of(c: &Checking.Checking, held: Thing, one: Checking.Fact, at: u32) -> u32 {
   if one.rows == 0 { return if meets(&c, held, at, one.of) then one.to else nowhere }
-  if is_row(at) {
-    return if meets(&c, held, at, one.of | loose) then first_like(&c, held, one.to) | loose else nowhere
+  if at == anywhere { return loosely(first_like(&c, held, one.to), 0) }
+  let sure = if is_loose(at) then min(known_rows(at), one.rows) else one.rows
+  let by = outer_of(&c, held, at, sure)
+  if sure == one.rows {
+    return if meets(&c, held, at - by else at, one.of) then shifted(by, one.to) else nowhere
   }
-  let by = element_of(&c, held.type, at, one.rows)
-  return if meets(&c, held, sat(at - by), one.of) then shifted(by, one.to) else nowhere
+  if first_like(&c, held, at) != first_like(&c, held, one.of) { return nowhere }
+  return loosely(sat(first_like(&c, held, one.to) + by), sure)
 }
 
 // The same for the place at [nth] of [all].
@@ -1123,7 +1233,7 @@ export positional fn say(c: &Checking.Checking, own: &Checking.Function, node: u
       var one = c.tells.get(k) else { break }
       if one.does == .drops and has_source and one.during { continue }
       one.during = false
-      if one.does == .drops and one.from.at & loose == 0 and c.row(type).traits & .open == .none {
+      if one.does == .drops and not is_loose(one.from.at) and c.row(type).traits & .open == .none {
         // Views that lie near each other are one row.
         let base = one.from.at / in_a_row * in_a_row
         one.mask = u256(1) << (one.from.at % in_a_row / 8)
@@ -1170,7 +1280,7 @@ positional fn nested_ends(
     return
   }
   if is.form == .array {
-    ends_in(&c, key, is.of, by | loose, since)
+    ends_in(&c, key, is.of, loosely(by, 0), since)
     return
   }
   let all = c.members(type)
@@ -1284,7 +1394,7 @@ positional fn add_cell(c: &Checking.Checking, s: &State, one: Cell) {
 }
 
 // Whether the distance [at] may be several, so that another one may be the same.
-positional fn is_row(at: u32) -> bool { return at & loose != 0 or at == anywhere }
+positional fn is_row(at: u32) -> bool { return at >= anywhere }
 
 // Has [s] only have its first [count] cells, which are not where they were.
 positional fn keep_cells(s: &State, count: u32) {
@@ -1608,7 +1718,7 @@ positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen
     if is_twin { continue }
     if own.is_empty {
       if one.is_filled { is_new = false }
-    } else if one.at == at and at & loose == 0 and not is_old_view(&w, one) {
+    } else if one.at == at and not is_loose(at) and not is_old_view(&w, one) {
       is_new = true
     }
   }
@@ -1658,7 +1768,7 @@ positional fn store_at(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen:
   let one = PlaceSets.head(set)
   let is_one = w.sets.alone(set) and one != rest
   let sort = w.thing(one).sort
-  if is_one and at & loose == 0 and at != anywhere and (sort == .own or sort == .param) {
+  if is_one and not is_row(at) and (sort == .own or sort == .param) {
     var own = Cell(of = one, at = at, set = seen.set, far = seen.at, over = seen.over, is_new = true, when = when)
     own.is_clear = when == 0
     // What leads to itself is known by its place.
@@ -1949,7 +2059,7 @@ positional fn ended_by(c: &Checking.Checking, w: &Work, one: Checking.Told) -> E
       else nowhere
   if let own = w.ends.get(place) { return own }
   let holder = w.leads[argument(&w, into.key).from] else { return none }
-  let first = shifted(holder.at, into.at)
+  let first = behind_here(&c, &w, holder.set, holder.at, into.at, into.key)
   if into.deep == 1 and first == anywhere {
     w.gap = .place
     return none
@@ -2429,7 +2539,7 @@ positional fn holds_here(w: &Work, when: u32) -> u32 {
 // Whether there can be a view at [spot] of the call to come. A function that leaves a type open speaks of views in the
 // elements of a list, of which numbers have none.
 positional fn is_there(w: &Work, spot: Checking.Spot) -> bool {
-  if spot.key >= Checking.result_key or (spot.deep < 2 and (spot.deep == 0 or spot.at & loose == 0)) { return true }
+  if spot.key >= Checking.result_key or (spot.deep < 2 and (spot.deep == 0 or not is_loose(spot.at))) { return true }
   return argument(&w, spot.key).by >> 30 > min(spot.deep, 2)
 }
 
@@ -2455,7 +2565,7 @@ positional fn found_at(c: &Checking.Checking, w: &Work, spot: Checking.Spot, by:
     &c,
     &w,
     holders(&c, &w, spot),
-    if spot.deep == 1 then place_in(&w, spot, by) else plus(spot.within, by),
+    if spot.deep == 1 then place_in(&c, &w, spot, by) else plus(spot.within, by),
   )
 }
 
@@ -2522,7 +2632,7 @@ positional fn step_in(c: &Checking.Checking, type: &Twin, at: u32) -> u32 {
   let far = at & (loose - 1)
   let by = max(Records.stride(&c, type.body), 1)
   let past: u32 = sat(far / by * Records.stride(&c, type.here))
-  return shifted(past, walk_in(&c, &type, (far % by) | (at & loose)))
+  return shifted(past, walk_in(&c, &type, (far % by) | (at & ~(loose - 1))))
 }
 
 // The same for what lies [at] into a value of [type].
@@ -2553,7 +2663,7 @@ positional fn walk_in(c: &Checking.Checking, type: &Twin, at: u32) -> u32 {
     left = sat(left - part.at)
     type = Twin(body = part.type, here = (c.members(type.here)[k] else Types.Part()).type)
   }
-  return shifted(made, left | (at & loose))
+  return shifted(made, left | (at & ~(loose - 1)))
 }
 
 // The place [spot] of the function [body], of which the call runs the instance [own], and in [type] what lies there. Of
@@ -2677,21 +2787,59 @@ positional fn runs_here(c: &Checking.Checking, w: &Work, by: u32) -> u32 {
 }
 
 // How far into one of the [holders] the place [spot] of the call to come lies that is over one view, and [by] further.
-positional fn place_in(w: &Work, spot: Checking.Spot, by: u32) -> u32 {
-  return plus(shifted((w.leads[argument(&w, spot.key).from] else Lead()).at, spot.at), by)
+positional fn place_in(c: &Checking.Checking, w: &Work, spot: Checking.Spot, by: u32) -> u32 {
+  let given = w.leads[argument(&w, spot.key).from] else Lead()
+  return plus(behind_here(&c, &w, given.set, given.at, spot.at, spot.key), by)
 }
 
 // The things in which the place [spot] of the call to come lies, which is over a view at least.
 positional fn holders(c: &Checking.Checking, w: &Work, spot: Checking.Spot) -> u64 {
   let first = (w.leads[argument(&w, spot.key).from] else Lead()).set
-  return if spot.deep < 2 then first else seen_in(&c, &w, first, place_in(&w, spot, 0)).set
+  return if spot.deep < 2 then first else seen_in(&c, &w, first, place_in(&c, &w, spot, 0)).set
 }
 
-// The distance [at] of a callee behind the distance [from] here.
+// The distance [at] of a callee behind the distance [from] here. Behind one of several elements it is one of them, by
+// the rows that are known here.
 positional fn shifted(from: u32, at: u32) -> u32 {
   if at == anywhere { return anywhere }
   let far = plus(from, at & (loose - 1))
-  return if far == anywhere then anywhere else far | (at & loose)
+  return if far == anywhere or is_loose(from) then far else far | (at & ~(loose - 1))
+}
+
+// The distance [at] of a callee in what the call at hand is handed as the number [key], which leads [from] into the
+// things of [set]. Where it is one of several elements there, the rows that all of it lies in here are known too.
+positional fn behind_here(c: &Checking.Checking, w: &Work, set: u64, from: u32, at: u32, key: u32) -> u32 {
+  let far = shifted(from, at)
+  if not is_loose(far) or is_row(from) { return far }
+  return lifted(far, rows_about(&c, &w, set, from, key))
+}
+
+// How many rows what the call at hand is handed as the number [key] lies in, where it begins [from] bytes into the
+// things of [set]: the fewest of them, and 0 where that is not known.
+positional fn rows_about(c: &Checking.Checking, w: &Work, set: u64, from: u32, key: u32) -> u32 {
+  let shown = shown_as(&c, &w, key)
+  var left = known(&w, set)
+  if shown.holds == 0 or left == 0 { return 0 }
+  var fewest = most_known
+  while left != 0 bound nowhere {
+    let place = place_at(&w, PlaceSets.head(left), from)
+    left = w.sets.tail(left)
+    // A place that is one of several has a mark of its own.
+    if not is_row(place.at) { fewest = min(fewest, rows_around(&c, w.thing(place.of), place.at, shown)) }
+  }
+  return fewest
+}
+
+// What the view shows that the call at hand hands as the number [key], as a thing: its type, and the bytes of an
+// element if it shows several. Of what is no parameter of a function that is known, nothing.
+positional fn shown_as(c: &Checking.Checking, w: &Work, key: u32) -> Thing {
+  let row = row_at(&w, w.at)
+  if row.goes != .called or key >= Checking.result_key { return Thing() }
+  let call = c.calls_to.get(row.to) else { return Thing() }
+  let own = c.functions.get(call.of) else { return Thing() }
+  if key / Checking.most_leaves >= own.params.count { return Thing() }
+  let param = c.params.get(own.params.at + key / Checking.most_leaves) else { return Thing() }
+  return shown_by_type(&c, Thing(), leaf_type(&c, given_type(&c, param), key % Checking.most_leaves))
 }
 
 // The row since which a call gives memory back, or 0 for all of it, and [Checking.Told.when] for who calls this function.
@@ -3200,7 +3348,7 @@ positional fn found_anew(c: &Checking.Checking, w: &Work, spot: Checking.Spot, b
     let to = place_at(
       &w,
       PlaceSets.head(left),
-      if spot.deep == 1 then place_in(&w, spot, by) else plus(spot.within, by),
+      if spot.deep == 1 then place_in(&c, &w, spot, by) else plus(spot.within, by),
     )
     left = w.sets.tail(left)
     let one = w.now.cells.get(cell_at(&w.now, to.of, to.at)) else { continue }
@@ -3310,7 +3458,7 @@ positional fn put_at(c: &Checking.Checking, w: &Work, into: Checking.Spot, by: u
     }
     return
   }
-  let at = if into.deep == 1 then place_in(&w, into, by) else plus(into.within, by)
+  let at = if into.deep == 1 then place_in(&c, &w, into, by) else plus(into.within, by)
   put_in(&c, &w, holders(&c, &w, into), at, seen)
 }
 
@@ -3420,7 +3568,7 @@ positional fn renew(c: &Checking.Checking, w: &Work, one: Checking.Told) {
   }
   // With no place, or several possible ones, no particular view is known to have been replaced.
   if not w.sets.alone(there.set) { return }
-  let at = place_in(&w, one.into, 0)
+  let at = place_in(&c, &w, one.into, 0)
   let place = place_at(&w, PlaceSets.head(there.set), at)
   // It is another one than the last that a call put there. What it shows other rows say, or [Checking.Does.fills].
   let last = seek(&w, Thing(sort = .later, of = place.of, at = place.at))
@@ -3433,7 +3581,7 @@ positional fn fill(c: &Checking.Checking, w: &Work, one: Checking.Told) {
   let there = w.leads[argument(&w, one.into.key).from] else { return }
   var left = known(&w, there.set)
   while left != 0 bound nowhere {
-    let to = place_at(&w, PlaceSets.head(left), place_in(&w, one.into, 0))
+    let to = place_at(&w, PlaceSets.head(left), place_in(&c, &w, one.into, 0))
     let of = to.of
     let at = to.at
     left = w.sets.tail(left)
@@ -3482,7 +3630,7 @@ positional fn spare(c: &Checking.Checking, w: &Work, said: Checking.Told, turn: 
   while next_place(&row) bound 256 {
     var left = all
     while left != 0 bound nowhere {
-      let to = place_at(&w, PlaceSets.head(left), place_in(&w, row.one.into, 0))
+      let to = place_at(&w, PlaceSets.head(left), place_in(&c, &w, row.one.into, 0))
       let of = to.of
       let at = to.at
       left = w.sets.tail(left)
@@ -3612,7 +3760,7 @@ positional fn ending_in(
   at: u32,
   since: Since,
 ) -> Ending {
-  let first = shifted(at, one.from.at)
+  let first = behind_here(&c, &w, set, at, one.from.at, one.from.key)
   if one.from.deep == 1 and first == anywhere {
     w.gap = .place
     return Ending()
@@ -4212,6 +4360,21 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
   }
 }
 
+// How many rows the row of elements of [by] bytes each lies in that the distance [from] in the things of [set] lies in:
+// the fewest of them, and 0 where none is known.
+positional fn rows_before(c: &Checking.Checking, w: &Work, set: u64, from: u32, by: u32) -> u32 {
+  var left = known(&w, set)
+  if left == 0 { return 0 }
+  var fewest = most_known
+  while left != 0 bound nowhere {
+    let place = place_at(&w, PlaceSets.head(left), from)
+    left = w.sets.tail(left)
+    // A place that is one of several has a mark of its own.
+    if not is_row(place.at) { fewest = min(fewest, rows_over(&c, w.thing(place.of), place.at, by)) }
+  }
+  return fewest
+}
+
 // Has the value [Checking.Flow.to] lead where [Checking.Flow.from] does, some bytes further.
 positional fn derive(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
   let from = w.leads[one.from] else { return }
@@ -4220,7 +4383,6 @@ positional fn derive(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
   var at = plus(from.at, one.by)
   if one.goes == .each {
     let has_stride = one.by != 0 and one.by != nowhere
-    at = if from.at != anywhere then from.at | loose else anywhere
     var left = if has_stride and from.at == 0 then known(&w, from.set) else 0
     while left != 0 bound nowhere {
       if let own = &w.things.used()[PlaceSets.head(left)] {
@@ -4228,6 +4390,9 @@ positional fn derive(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
       }
       left = w.sets.tail(left)
     }
+    // It is one element of the row that it leads into, and the rows that this one lies in stay known.
+    at = if from.at == anywhere or is_loose(from.at) then from.at
+        else loosely(from.at, if has_stride then rows_before(&c, &w, from.set, from.at, one.by) else 0)
   }
   let all = either_of(&c, &w, Seen(set = to.set, at = to.at), Seen(set = from.set, at = at))
   to.set = all.set

@@ -829,7 +829,8 @@ export struct Spot {
   key: u32 = nowhere
   /// Up to 2, or [deeper] for what lies in what the second view shows, wherever that is.
   deep: u32 = 0
-  /// With [Spent.loose] it may lie further, by whole elements.
+  /// With [Spent.loose] or a mark above it, it may lie further, by whole elements of each row on the way there but the
+  /// outermost ones that the mark says are known.
   at: u32 = 0
   /// On the source of a [Does.takes], the number of the block that is taken. Over two views, how many bytes behind what
   /// the second one shows. All further ones count as that.
