@@ -178,7 +178,7 @@ positional fn fact(d: &Draft, it: Interfaces.Fact, members: [Member]) {
     let lane = sat(sat(term.lane - 1) * Measures.width(kind = of.of.lane))
     own[i] = Term(at = sat(of.at + lane), kind = of.of.lane, times = clamp(times))
   }
-  Sorts.sort(items = own, less = (a, b) { a.at < b.at })
+  Sorts.sort(items = own, room = stack([Term; Layouts.most_terms]), less = (a, b) { a.at < b.at })
   let _ = d.pen.long(wrap(u64(plus)))
   let _ = d.pen.long(wrap(u64(plus >> 64)))
   let _ = d.pen.half(clamp(count))

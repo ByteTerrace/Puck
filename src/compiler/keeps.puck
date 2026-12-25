@@ -1,0 +1,590 @@
+/// Holds in a register what the turns of a loop load and store at one address, and stores it once behind the loop
+/// (Cooper and Lu, Register Promotion in C Programs, PLDI 1997):
+///
+///     for x in all { wrap(to.sum += x) }     // `to.sum` is read once, summed in a register and written once
+///
+/// Every way out of a loop comes to the one place behind it, so one store serves all of them. A turn that ends the
+/// program leaves the memory as it was before the loop: nobody looks at it any more.
+///
+/// Nothing else in the loop may read or write these bytes: no call, and no address of which it is not known. Where one
+/// of those is an address that goes on by the turns, it is asked in front of the loop whether all that they touch lies
+/// apart. If so a copy of the loop runs that holds the place, and else the loop as it was. [Abreast] finds a sum that
+/// goes from turn to turn in that, and no memory. If it cannot do that in lanes either, there is no copy
+/// ([Ahead.settle]). `KeepsTrials` tries all this.
+module Keeps
+import Ahead
+import Apart
+import Edited
+import Lists
+import OwnBuffers
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The most places that one loop holds, and the most addresses beside them that are asked for.
+const most_cells: u32 = 4
+const most_others: u32 = 6
+const most_deep: u32 = 30
+// More turns than any loop takes, and more bytes than any row has; and the most bytes that a turn goes on. Together they
+// never pass 64 bits.
+const most_far: i256 = 1 << 46
+const most_wide: i64 = 1 << 16
+// No system gives a program the first 64 KB of its memory, so what lies this far in front of an address has one too.
+const most_before: i64 = 1 << 15
+
+// The [bytes] at [at] behind [base], read and written as [type]. [row] is like the first step that has to do with them.
+struct Cell { base: u32 = nowhere at: i64 = 0 bytes: u32 = 0 type: Pir.Type = Pir.Type() row: Pir.Step = Pir.Step() }
+
+struct Loop {
+  at: u32
+  cells: [Cell; 4]
+  count: u32 in 0..=most_cells
+  others: Lists.List(u32)     // The reads and writes that may meet one of [cells].
+  meets: bool                 // Whether two of [cells] may be the same bytes.
+}
+
+/// Whether [c] has a loop that may write one place in many turns.
+export positional fn may_run(c: &Edited.Code) -> bool {
+  return any(for at in c.order(0) {
+    c.step(at).op == .loop
+        and c.step(at).number != 1
+        and any(for one in c.order(c.step(at).region) { c.step(one).op == .store })
+        and not any(for one in c.order(c.step(at).region) { c.step(one).op == .loop or c.step(one).op == .call })
+  })
+}
+
+/// Does all loops in [c], whose values are numbered, of a function that takes [params]. In code of a node, which is
+/// [ordered], other threads may see each write, so only a buffer of the frame is held. Returns whether there was one.
+///
+/// [copies] gets the branches in front of the loops that have a copy, for [Ahead.settle].
+export positional fn run(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  params: [Pir.Param],
+  ordered: bool,
+  copies: &Lists.List(u32),
+) -> bool {
+  let buffers = stack(OwnBuffers.Known)
+  var changed = false
+  for at in c.order(0) {
+    if c.step(at).op != .loop { continue }
+    let own = stack(Loop)
+    if not look(&c, &own, &buffers, params, ordered, at) { continue }
+    let copy = keep(&c, &l, &own, &buffers, params, ordered)
+    if copy != nowhere { c.room.push(&copies, copy) }
+    buffers.is_looked = false
+    changed = true
+  }
+  if changed { for at in c.order(0) { c.settle(at) } }
+  return changed
+}
+
+// ---- Which places
+
+// The place that the read or write [at] has to do with.
+positional fn place(c: &Edited.Code, at: u32) -> Cell {
+  let step = c.step(at)
+  let is_store = step.op == .store
+  var base = c.stand(c.read_at(at, if is_store then 1 else 0))
+  var past = step.number
+  for _ in 0..nowhere {
+    let maker = c.maker(base)
+    if c.step(maker).op != .offset or c.step(maker).extra.count != 0 { break }
+    past = sat(past + c.step(maker).number)
+    base = c.stand(c.read_at(maker, 0))
+  }
+  let type = c.type(if is_store then c.read_at(at, 0) else c.result(at))
+  // Of a distance that is not known yet nothing is.
+  if step.extra.count != 0 { return Cell() }
+  return Cell(base = base, at = past, bytes = type.kind.bytes() * type.lanes, type = type, row = step)
+}
+
+positional fn is_one(a: Cell, b: Cell) -> bool {
+  return a.base == b.base and a.at == b.at and a.bytes == b.bytes and a.type == b.type
+}
+
+// Finds what the loop [at] can hold. Returns `false` if that is nothing.
+positional fn look(
+  c: &Edited.Code,
+  own: &Loop,
+  buffers: &OwnBuffers.Known,
+  params: [Pir.Param],
+  ordered: bool,
+  at: u32,
+) -> bool {
+  own.at = at
+  let body = c.step(at).region
+  // One turn needs no register, and one without a limit is all that runs.
+  if c.step(at).number == 1 { return false }
+  var cost: u32 = 0
+  for one in c.order(body) {
+    let step = c.step(one)
+    let is_quiet = step.op == .load or step.op == .store or step.op.within(.fault, .next) or step.op == .branch
+    if not is_quiet and not Edited.is_expression(step.op) { return false }
+    // [follow] goes no deeper.
+    if is_deep(&c, one, body) { return false }
+    if step.op == .store and own.count < most_cells {
+      let cell = place(&c, one)
+      let is_held = cell.type.lanes == 1 and cell.bytes <= 8 and cell.type.kind != .none
+      if cell.base == nowhere or Ahead.is_in(&c, cell.base, body) or not is_held { continue }
+      if ordered and not OwnBuffers.is_own(&c, &buffers, cell.base) { continue }
+      if any(for k in 0..own.count { is_one(own.cells[k], cell) }) { continue }
+      own.cells[own.count] = cell else { continue }
+      own.count = min(own.count + 1, most_cells)
+    }
+    wrap(cost += c.cost(one))
+  }
+  var k: u32 = 0
+  while k < own.count bound most_cells {
+    if stays(&c, body, own.cells[k]) and comes_there(&c, params, body, own.cells[k], false) {
+      k += 1
+      continue
+    }
+    own.count = sat(own.count - 1)
+    own.cells[k] = own.cells[min(own.count, most_cells - 1)]
+  }
+  if own.count == 0 { return false }
+  for one in c.order(body) {
+    let step = c.step(one)
+    if step.op != .load and step.op != .store { continue }
+    let other = place(&c, one)
+    if any(for n in 0..own.count { is_one(own.cells[n], other) }) { continue }
+    if all(for n in 0..own.count {
+      lie_apart(&c, &buffers, own.cells[n], other, c.read_at(one, if step.op == .store then 1 else 0))
+    }) {
+      continue
+    }
+    c.room.push(&own.others, one)
+  }
+  own.meets = any(for n in 0..own.count {
+    any(for m in 0..n { not lie_apart(&c, &buffers, own.cells[n], own.cells[m], own.cells[m].base) })
+  })
+  return (own.others.count == 0 and not own.meets) or (own.others.count <= most_others and cost <= Ahead.most_copied)
+}
+
+// Whether the step [at] lies in too many branches of the loop with the body [body].
+positional fn is_deep(c: &Edited.Code, at: u32, body: u32) -> bool {
+  var region = c.place(at).region
+  for _ in 0..most_deep {
+    if region == body { return false }
+    region = c.place((c.regions.get(region) else Pir.Region()).owner).region
+  }
+  return true
+}
+
+// Whether no step in [body] has to do with a part of the bytes of [cell], or reads them as something else.
+positional fn stays(c: &Edited.Code, body: u32, cell: Cell) -> bool {
+  for one in c.order(body) {
+    if c.step(one).op != .load and c.step(one).op != .store { continue }
+    let other = place(&c, one)
+    if other.base != cell.base or is_one(other, cell) { continue }
+    if other.at < sat(cell.at + cell.bytes) and cell.at < sat(other.at + other.bytes) { return false }
+  }
+  return true
+}
+
+// Whether the bytes of [cell] can be read in front of the loop and written behind it, or only read if that [reads],
+// whatever its turns do: each turn comes to such a step, or whoever calls the function says that they are there.
+positional fn comes_there(c: &Edited.Code, params: [Pir.Param], body: u32, cell: Cell, reads: bool) -> bool {
+  let nth = first_position(for it in c.params(0) where it == cell.base) else nowhere
+  if let param = params[nth] {
+    if param.times == nowhere and cell.at >= 0 and sat(cell.at + cell.bytes) <= param.holds { return true }
+  }
+  if c.step(c.maker(cell.base)).op == .stack { return true }
+  for one in c.own(body) {
+    let op = c.step(one).op
+    if (op == .store or (reads and op == .load)) and is_one(place(&c, one), cell) { return true }
+    // What stands behind it may never run.
+    if op == .fault or (op == .branch and any(for in_it in c.order(body) { c.step(in_it).op == .fault })) {
+      return false
+    }
+  }
+  return false
+}
+
+// Whether the bytes of [a] are never those of [b], which the address [address] leads to.
+positional fn lie_apart(c: &Edited.Code, buffers: &OwnBuffers.Known, a: Cell, b: Cell, address: u32) -> bool {
+  if b.base == nowhere { return false }
+  if a.base == b.base { return a.at >= sat(b.at + b.bytes) or b.at >= sat(a.at + a.bytes) }
+  return OwnBuffers.is_apart(&c, &buffers, a.base, c.stand(address))
+}
+
+// ---- The loop
+
+// Has the loop of [own] hold its places, or a copy of it that runs where all else lies apart. Returns the branch that
+// chooses then, or [nowhere].
+positional fn keep(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  own: &Loop,
+  buffers: &OwnBuffers.Known,
+  params: [Pir.Param],
+  ordered: bool,
+) -> u32 {
+  let at = own.at
+  if own.others.count == 0 and not own.meets {
+    hold(&c, &own, at, at)
+    bring(&c, &own, &buffers, params, ordered, at, at)
+    return nowhere
+  }
+  let yes = Ahead.copied(&c, at)
+  let copy = c.ends(yes).first
+  hold(&c, &own, copy, at)
+  bring(&c, &own, &buffers, params, ordered, copy, at)
+  for one in c.order(yes) { c.settle(one) }
+  // How far the turns go is asked of the loop that holds the places: before, the count itself lay in memory.
+  Ahead.meet(&c, &l)
+  return Ahead.choose(&c, at, yes, all_apart(&c, &l, &own, &buffers, copy, at))
+}
+
+// Has the loop [at] hold the places of [own], which are read in front of the step [to].
+positional fn hold(c: &Edited.Code, own: &Loop, at: u32, to: u32) {
+  let region = c.place(at).region
+  let behind = c.place(at).after
+  let slots = stack(Lists.List(Edited.Slot))
+  c.slots(at, &slots)
+  let now = stack([u32; 4])
+  let params = stack([u32; 4])
+  for k in 0..own.count {
+    let cell = own.cells[k]
+    let start = c.fresh(cell.type, nowhere, "kept", wrap(c.values.count))
+    let row = Pir.Step(op = .load, traits = cell.row.traits, mark = cell.row.mark, number = cell.at)
+    let _ = c.add(row, [cell.base], [start], to)
+    params[k] = c.fresh(cell.type, nowhere, "kept", wrap(c.values.count))
+    now[k] = params[k]
+    c.room.push(&slots, Edited.Slot(start = start, param = params[k], next = nowhere, give = nowhere))
+  }
+  follow(&c, &own, c.step(at).region, &now, most_deep) else { return }
+  let first: u32 = sat(slots.count - own.count)
+  for k in 0..own.count {
+    let cell = own.cells[k]
+    let give = c.fresh(cell.type, nowhere, "kept", wrap(c.values.count))
+    if let slot = &slots.used()[first + k] {
+      slot.next = now[k]
+      slot.give = give
+    }
+  }
+  c.set_slots(at, slots.used())
+  for k in 0..own.count {
+    let cell = own.cells[k]
+    let row = Pir.Step(
+      op = .store,
+      traits = cell.row.traits,
+      gap = cell.row.gap,
+      mark = cell.row.mark,
+      number = cell.at,
+    )
+    let give = (slots.get(first + k) else Edited.Slot(start = 0, param = 0, next = 0, give = 0)).give
+    let _ = if behind == nowhere then c.append(row, [give, cell.base], c.no_values(), region)
+        else c.add(row, [give, cell.base], c.no_values(), behind)
+  }
+  for one in c.order(c.step(at).region) { c.settle(one) }
+}
+
+// Has the loop [at], which holds its places by now, read in front of the step [to] what no turn writes: the address of a
+// row that lies beside the count of its elements. Only so it is known what the turns touch in that row. What may be one
+// of the held places stays, so that [all_apart] asks for it. In [ordered] code another thread may write.
+positional fn bring(
+  c: &Edited.Code,
+  own: &Loop,
+  buffers: &OwnBuffers.Known,
+  params: [Pir.Param],
+  ordered: bool,
+  at: u32,
+  to: u32,
+) {
+  let body = c.step(at).region
+  let known = stack(Lists.List(Cell))
+  let values = stack(Lists.List(u32))
+  for one in c.order(body) {
+    if c.step(one).op != .load { continue }
+    let cell = place(&c, one)
+    if cell.base == nowhere or Ahead.is_in(&c, cell.base, body) or not comes_there(&c, params, body, cell, true) {
+      continue
+    }
+    if ordered and not OwnBuffers.is_own(&c, &buffers, cell.base) { continue }
+    if not all(for k in 0..own.count { lie_apart(&c, &buffers, own.cells[k], cell, cell.base) }) { continue }
+    let writes = any(for other in c.order(body) {
+      c.step(other).op == .store and not lie_apart(&c, &buffers, cell, place(&c, other), c.read_at(other, 1))
+    })
+    if writes { continue }
+    var value = values.get(first_position(for it in known.used() where is_one(it, cell)) else nowhere) else nowhere
+    if value == nowhere {
+      value = c.fresh(cell.type, nowhere, "kept", wrap(c.values.count))
+      let row = Pir.Step(
+        op = .load,
+        traits = cell.row.traits,
+        holds = cell.row.holds,
+        buffer = cell.row.buffer,
+        mark = cell.row.mark,
+        number = cell.at,
+      )
+      let _ = c.add(row, [cell.base], [value], to)
+      c.room.push(&known, cell)
+      c.room.push(&values, value)
+    }
+    c.replace(c.result(one), value)
+    c.remove(one)
+  }
+  for one in c.order(body) { c.settle(one) }
+}
+
+// Takes the reads and writes of the places out of [region]. [now] has what they hold in front of it, and behind it then.
+positional fn follow(
+  c: &Edited.Code,
+  own: &Loop,
+  region: u32,
+  now: &[u32; 4],
+  left: u32 in 0..=most_deep,
+) depth most_deep + 2 bound 1 << 20 {
+  if left == 0 { return }
+  for one in c.own(region) {
+    let step = c.step(one)
+    if step.op == .load or step.op == .store {
+      let cell = place(&c, one)
+      let nth = first(for k in 0..own.count where is_one(own.cells[k], cell)) else { continue }
+      if step.op == .load { c.replace(c.result(one), now[nth]) } else { now[nth] = c.stand(c.read_at(one, 0)) }
+      c.remove(one)
+      continue
+    }
+    if step.op != .branch { continue }
+    let first = stack([u32; 4])
+    let second = stack([u32; 4])
+    for k in 0..4 {
+      first[k] = now[k]
+      second[k] = now[k]
+    }
+    follow(&c, &own, step.region, &first, left - 1) else { return }
+    if step.other != 0 { follow(&c, &own, step.other, &second, left - 1) else { return } }
+    for k in 0..own.count {
+      if first[k] == second[k] {
+        now[k] = first[k]
+        continue
+      }
+      now[k] = given(&c, one, first[k], second[k])
+    }
+  }
+}
+
+// A new result of the branch [at], which is [one] in its first side and [two] in the other.
+positional fn given(c: &Edited.Code, at: u32, one: u32, two: u32) -> u32 {
+  let step = c.step(at)
+  var other = step.other
+  if other == 0 {
+    other = c.region(at)
+    if let row = &c.steps.used()[at] { row.other = other }
+    let _ = c.append(Pir.Step(op = .yield), c.no_values(), c.no_values(), other)
+  }
+  let result = c.fresh(c.type(one), nowhere, "kept", wrap(c.values.count))
+  extend(&c, c.ends(step.region).last, one)
+  extend(&c, c.ends(other).last, two)
+  let gives = stack(Lists.List(u32))
+  c.room.push_all(&gives, c.gives(at))
+  c.room.push(&gives, result)
+  c.set_gives(at, gives.used())
+  return result
+}
+
+positional fn extend(c: &Edited.Code, at: u32, value: u32) {
+  let reads = stack(Lists.List(u32))
+  c.room.push_all(&reads, c.reads(at))
+  c.room.push(&reads, value)
+  c.set_reads(at, reads.used())
+}
+
+// ---- Whether all lies apart
+
+// Elements of [each] bytes from [past] behind [base] on, of which the last is at [most] and [more], a number that is known
+// in front of the loop.
+struct Row { base: u32 past: i64 each: i64 most: u32 more: i64 }
+
+// Whether the number [value] of 64 bits is below [most_far], and so not below zero either.
+positional fn is_near(c: &Edited.Code, value: u32, at: u32) -> u32 {
+  return Ahead.put(&c, Pir.Step(op = .less), [value, Ahead.number(&c, most_far, at)], Pir.single(kind = .bool), at)
+}
+
+// The place of the last of the elements of [row].
+positional fn last_of(c: &Edited.Code, row: Row, at: u32) -> u32 {
+  let word = Pir.single(kind = .u64)
+  var most = row.most
+  if c.type(most).kind != .u64 { most = Ahead.put(&c, Pir.Step(op = .convert), [most], word, at) }
+  if row.more == 0 { return most }
+  return Ahead.put(&c, Pir.Step(op = .add, mode = .wrap), [most, Ahead.number(&c, row.more, at)], word, at)
+}
+
+// The elements that the read or write [one] of the loop [loop_] can reach by the address [p], if the place in the row hangs
+// on more than the turns: it is asked whether it lies in the row, or never is more than it was in front of the loop.
+positional fn row_of(c: &Edited.Code, loop_: u32, one: u32, p: u32) -> Row? {
+  let body = c.step(loop_).region
+  var here = c.stand(p)
+  var past: i64 = 0
+  while c.step(c.maker(here)).op == .offset and c.step(c.maker(here)).extra.count == 0 bound nowhere {
+    past = sat(past + c.step(c.maker(here)).number)
+    here = c.stand(c.read_at(c.maker(here), 0))
+  }
+  let maker = c.maker(here)
+  let step = c.step(maker)
+  let base = c.stand(c.read_at(maker, 0))
+  if step.op != .index or step.shape != 0 or step.number < 1 or step.number > most_wide or Ahead.is_in(&c, base, body) {
+    return none
+  }
+  let most = most_of(&c, loop_, one, c.stand(c.read_at(maker, 1)), 12) else { return none }
+  return Row(base = base, past = past, each = step.number, most = most.of, more = most.more)
+}
+
+// That a number is never more than [of] and [more].
+struct Most { of: u32 more: i64 }
+
+// A number from in front of the loop [loop_] that [value], which has no sign, never passes where the step [one] runs.
+positional fn most_of(
+  c: &Edited.Code,
+  loop_: u32,
+  one: u32,
+  value: u32,
+  left: u32 in 0..=12,
+) -> Most? depth 14 bound 1024 {
+  let body = c.step(loop_).region
+  let kind = c.type(value).kind
+  if left == 0 or not c.is_word(value) or kind.is_signed() { return none }
+  if not Ahead.is_in(&c, value, body) { return Most(of = value, more = 0) }
+  // The conditions that lead to the step.
+  var here = c.place(one).region
+  while here != body and here != nowhere bound nowhere {
+    let owner = (c.regions.get(here) else Pir.Region()).owner
+    let asks = c.maker(c.stand(c.read_at(owner, 0)))
+    let first = c.stand(c.read_at(asks, 0))
+    let second = c.stand(c.read_at(asks, 1))
+    if c.step(owner).op == .branch and c.step(asks).op == .less {
+      if c.step(owner).region == here and first == value and not Ahead.is_in(&c, second, body) {
+        return Most(of = second, more = -1)
+      }
+    }
+    here = c.place(owner).region
+  }
+  let maker = c.maker(value)
+  let step = c.step(maker)
+  let from = c.stand(c.read_at(maker, 0))
+  if step.op == .prove
+      or (step.op == .convert and c.type(from).kind.is_integer() and not c.type(from).kind.is_signed()) {
+    return most_of(&c, loop_, one, from, left - 1) else none
+  }
+  if step.op == .subtract and step.mode == .proved {
+    let by = Ahead.small_of(&c, c.read_at(maker, 1)) else { return none }
+    let whole = most_of(&c, loop_, one, from, left - 1) else { return none }
+    return Most(of = whole.of, more = sat(whole.more - by))
+  }
+  let nth = Edited.place_in(c.carried(loop_), value)
+  if nth == nowhere or not falls(&c, c.stand(c.end_read(body, nth)), value, 12) { return none }
+  return Most(of = c.stand(c.read_at(loop_, nth)), more = 0)
+}
+
+// Whether [next], what the next turn gets for [param], is that or less on each way.
+positional fn falls(c: &Edited.Code, next: u32, param: u32, left: u32 in 0..=12) -> bool depth 14 bound 1024 {
+  if next == param { return true }
+  let maker = c.maker(next)
+  let step = c.step(maker)
+  if left == 0 { return false }
+  if step.op == .prove { return falls(&c, c.stand(c.read_at(maker, 0)), param, left - 1) else false }
+  if step.op == .subtract and step.mode != .wrap and not c.type(next).kind.is_signed() {
+    return falls(&c, c.stand(c.read_at(maker, 0)), param, left - 1) else false
+  }
+  if step.op != .branch or step.other == 0 { return false }
+  let nth = Edited.place_in(c.gives(maker), next)
+  let one = falls(&c, c.stand(c.end_read(step.region, nth)), param, left - 1) else false
+  let two = falls(&c, c.stand(c.end_read(step.other, nth)), param, left - 1) else false
+  return one and two
+}
+
+// Says in front of the step [at] whether what the loop [copy] touches lies apart from the places that it holds, or `false`
+// where nobody knows how far it goes. What it touches is taken as one piece from the first to the last byte. That the
+// turns and the start of it are numbers below [most_far] is asked too, so that no sum goes around the end of 64 bits.
+positional fn all_apart(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  own: &Loop,
+  buffers: &OwnBuffers.Known,
+  copy: u32,
+  at: u32,
+) -> u32 {
+  let truth = Pir.single(kind = .bool)
+  let word = Pir.single(kind = .u64)
+  let body = c.step(copy).region
+  let no = Ahead.put(&c, Pir.Step(op = .constant, extra = c.lanes_of(0, truth)), c.no_values(), truth, at)
+  l.count_turns(&c, copy)
+  let last = l.last
+  var holds = nowhere
+  let turns = if Ahead.is_plain(&c, &l, last, body) then Ahead.worked_out(&c, &l, last, last.plus, at) else nowhere
+  if turns != nowhere { holds = is_near(&c, turns, at) }
+  for one in c.order(body) {
+    let step = c.step(one)
+    if step.op != .load and step.op != .store { continue }
+    let p = c.read_at(one, if step.op == .store then 1 else 0)
+    if all(for k in 0..own.count { lie_apart(&c, &buffers, own.cells[k], place(&c, one), p) }) { continue }
+    if step.extra.count != 0 { return no }
+    let type = c.type(if step.op == .store then c.read_at(one, 0) else c.result(one))
+    let bytes = type.kind.bytes() * type.lanes
+    let line = l.address(&c, p, true)
+    let is_line = Ahead.is_plain(&c, &l, line, body) and line.turn >= -most_wide and line.turn <= most_wide
+    let from = sat(line.plus + step.number)
+    var there = nowhere
+    var long = nowhere
+    if is_line and (turns != nowhere or line.turn == 0) {
+      // From the first byte that some turn touches on.
+      var start = Ahead.worked_out(&c, &l, line, from, at)
+      let by = if line.turn < 0 then sat(0 - line.turn) else line.turn
+      let gone = if by == 0 then Ahead.number(&c, 0, at)
+          else Ahead.put(&c, Pir.Step(op = .multiply, mode = .wrap), [turns, Ahead.number(&c, by, at)], word, at)
+      if line.turn < 0 { start = Ahead.put(&c, Pir.Step(op = .subtract, mode = .wrap), [start, gone], word, at) }
+      // A place at a fixed distance is where it is.
+      if line.turn == 0 and line.terms.count == 0 {
+        if from < -most_before { return no }
+      } else {
+        if line.terms.count == 0 and line.turn > 0 {
+          if from < 0 { return no }
+        } else {
+          holds = both(&c, holds, is_near(&c, start, at), at)
+        }
+      }
+      long = Ahead.put(&c, Pir.Step(op = .add, mode = .wrap), [gone, Ahead.number(&c, bytes, at)], word, at)
+      there = Ahead.put(&c, Pir.Step(op = .index, number = 1), [line.base, start], Pir.single(kind = .ptr), at)
+    } else {
+      let row = row_of(&c, copy, one, p) else { return no }
+      if sat(row.past + step.number) < -most_before { return no }
+      let most = last_of(&c, row, at)
+      holds = both(&c, holds, is_near(&c, most, at), at)
+      let more = Ahead.put(&c, Pir.Step(op = .multiply, mode = .wrap), [most, Ahead.number(&c, row.each, at)], word, at)
+      long = Ahead.put(&c, Pir.Step(op = .add, mode = .wrap), [more, Ahead.number(&c, bytes, at)], word, at)
+      there = Ahead.put(
+        &c,
+        Pir.Step(op = .offset, number = sat(row.past + step.number)),
+        [row.base],
+        Pir.single(kind = .ptr),
+        at,
+      )
+    }
+    for k in 0..own.count { holds = beside(&c, holds, own.cells[k], there, long, at) }
+  }
+  for k in 0..own.count {
+    for n in 0..k {
+      let cell = own.cells[n]
+      if lie_apart(&c, &buffers, own.cells[k], cell, cell.base) { continue }
+      let there = Ahead.put(&c, Pir.Step(op = .offset, number = cell.at), [cell.base], Pir.single(kind = .ptr), at)
+      holds = beside(&c, holds, own.cells[k], there, Ahead.number(&c, cell.bytes, at), at)
+    }
+  }
+  return if holds == nowhere then no else holds
+}
+
+// Whether [before] holds, if that is something, and [more].
+positional fn both(c: &Edited.Code, before: u32, more: u32, at: u32) -> u32 {
+  if before == nowhere { return more }
+  return Ahead.put(&c, Pir.Step(op = .bits_and), [before, more], Pir.single(kind = .bool), at)
+}
+
+// Whether [before] holds, if that is something, and the bytes of [cell] are none of the [long] ones at [there].
+positional fn beside(c: &Edited.Code, before: u32, cell: Cell, there: u32, long: u32, at: u32) -> u32 {
+  let truth = Pir.single(kind = .bool)
+  let own = Ahead.put(&c, Pir.Step(op = .offset, number = cell.at), [cell.base], Pir.single(kind = .ptr), at)
+  let made = Ahead.put(&c, Pir.Step(op = .disjoint), [own, Ahead.number(&c, cell.bytes, at), there, long], truth, at)
+  return both(&c, before, made, at)
+}
