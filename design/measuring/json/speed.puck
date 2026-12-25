@@ -4,7 +4,8 @@
 ///     ./speed out/json/bench
 ///
 /// Each line has the least time of many turns, by document and by way: how many megabytes in a second, and for the
-/// small ones the nanoseconds of one.
+/// small ones the nanoseconds of one. A word behind the folder leaves only the lines of one document or one way, and
+/// `twitter/tree` only that one.
 raw module Speed takes Arenas, Boots, Bytes, Cas, Cpu, Faults, Gates, Installs, Memory, Os, Pages, Root, Shell, Terminal
 import Arenas
 import Documents
@@ -134,12 +135,17 @@ fn by_hand(text: [u8], to: &Item) -> bool {
 
 positional fn tenths(n: u64, to: &[u8; Texts.longest_number]) -> [u8] { return Texts.decimal_steps(n, 1, &to) }
 
-struct Work { shell: Shell.Shell arena: Arenas.Arena more: Supplies.Supply to: &[u8] = [] bytes: u64 = 0 }
+struct Work {
+  shell: Shell.Shell arena: Arenas.Arena more: Supplies.Supply to: &[u8] = [] bytes: u64 = 0 only: [u8] = ""
+}
 
 const small_turns: u32 = 1000
 
 // Says how fast [work] goes over [bytes], in `turns` turns beside each other for a small text.
 fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
+  let dot = Texts.find(text = w.only, part = "/") else length(w.only)
+  let is_both = dot != length(w.only) and (w.only[0..dot] else "") == document and (w.only[dot + 1..] else "") == way
+  if w.only != "" and w.only != document and w.only != way and not is_both { return }
   let turns: u32 = if bytes < 10000 then small_turns else 1
   var best: u64 = greatest(u64)
   var is_right = true
@@ -343,6 +349,7 @@ fn command(start: ptr) -> u32 {
   w.to = m.room.zeros(4 << 20)
   let all = m.arguments() else { return 2 }
   let folder = (all[0] else Shell.Path()).text
+  w.only = (all[1] else Shell.Path()).text
   small(w = &w)
   if let text = m.read(m.room.joined([folder, "/twitter.json"])) { twitter(w = &w, text = text) }
   if let text = m.read(m.room.joined([folder, "/canada.json"])) { canada(w = &w, text = text) }

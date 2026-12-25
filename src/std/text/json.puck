@@ -501,16 +501,16 @@ export positional fn read_name(r: &Reader, at: u64) -> Name {
   }
   let own = read_text(&r, at)
   if own.end == 0 { return Name(text = "") }
-  var next = own.end
-  if byte(&r, next) != ':' {
-    next = past_blanks(&r, next)
-    if byte(&r, next) != ':' {
-      return Name(text = "", end = stop(&r, if next >= length(r.text) then .ended else .colon, next))
-    }
-  }
-  let value = past_blanks(&r, sat(next + 1))
-  if value >= length(r.text) { return Name(text = "", end = stop(&r, .ended, value)) }
-  return Name(text = own.text, word = word_of(own.text), end = value)
+  return Name(text = own.text, word = word_of(own.text), end = value_behind(&r, own.end))
+}
+
+/// Goes over the colon behind a name that ends at [at], and returns the place of the value, or 0.
+export positional fn value_behind(r: &Reader, at: u64) -> u64 {
+  if let two = r.text[at..][0..2] { if two[0] == ':' and two[1] > ' ' and two[1] != '/' { return at + 1 } }
+  let colon = past_blanks(&r, at)
+  if byte(&r, colon) != ':' { return stop(&r, if colon >= length(r.text) then .ended else .colon, colon) }
+  let value = past_blanks(&r, sat(colon + 1))
+  return if value >= length(r.text) then stop(&r, .ended, value) else value
 }
 
 // Marks the bytes of [word] that end the plain part of a text or are past ASCII. Above the first one there can be others
@@ -715,12 +715,7 @@ positional fn is_marked(of: &[u64; open_words], deep: u32) -> bool {
 // Goes past the name at [at] to its value.
 positional fn to_value(r: &Reader, at: u64) -> u64 {
   let end = pass_text(&r, at)
-  if end == 0 { return 0 }
-  if let two = r.text[end..][0..2] { if two[0] == ':' and two[1] > ' ' and two[1] != '/' { return end + 1 } }
-  let colon = if byte(&r, end) == ':' then end else past_blanks(&r, end)
-  if byte(&r, colon) != ':' { return stop(&r, if colon >= length(r.text) then .ended else .colon, colon) }
-  let value = past_blanks(&r, sat(colon + 1))
-  return if value >= length(r.text) then stop(&r, .ended, value) else value
+  return if end == 0 then 0 else value_behind(&r, end)
 }
 
 // Goes past the text at [at] without a copy of it.
@@ -744,8 +739,8 @@ positional fn pass_long(r: &Reader, at: u64) -> u64 {
   return 0
 }
 
-// Goes past a value at [at] that holds no others and begins with [c].
-positional fn pass_single(r: &Reader, at: u64, c: u8) -> u64 {
+/// Goes past the value at [at] that begins with [c], which is no `{` and no `[`, as [pass] does.
+export positional fn pass_single(r: &Reader, at: u64, c: u8) -> u64 {
   if c == '"' { return pass_text(&r, at) }
   if c == '-' or Texts.is_digit(c = c) { return pass_number(&r, at) }
   // The words but for the first letter of `false` have four.
@@ -1540,7 +1535,7 @@ export positional fn at_pointer(v: Value, pointer: [u8]) -> Value {
     let part = r.read_part('/')
     let kind = kind(own)
     if kind == .list {
-      let nth: u32 = Texts.parse_u64(text = part) else { return nothing }
+      let nth = place_in(part) else { return nothing }
       own = element(own, nth)
     } else if kind == .object {
       own = member_of(own, part)
@@ -1549,6 +1544,13 @@ export positional fn at_pointer(v: Value, pointer: [u8]) -> Value {
     }
   }
   return own
+}
+
+/// Returns the number of an element that the [part] of a JSON Pointer is, which has no zeros in front, or `none`.
+export positional fn place_in(part: [u8]) -> u32? {
+  if length(part) > 1 and part[0] == '0' { return none }
+  let nth: u32 = Texts.parse_u64(text = part) else { return none }
+  return nth
 }
 
 positional fn member_of(v: Value, part: [u8]) -> Value {

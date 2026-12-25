@@ -42,7 +42,7 @@ const far: i32 = 100000000
 export positional fn read(text: [u8], from: u64) -> Decimal {
   let is_negative = (text[from] else 0) == '-'
   let first = sat(from + (if is_negative then 1 else 0))
-  let whole = digit_by_digit(text, first, 0)
+  let whole = all_digits(text, first, 0)
   if whole.end == first or (whole.end - first > 1 and (text[first] else 0) == '0') { return Decimal() }
   var own = Decimal(digits = whole.digits, from = from, end = whole.end, is_negative = is_negative, is_plain = true)
   let next = text[whole.end] else 0
@@ -52,7 +52,7 @@ export positional fn read(text: [u8], from: u64) -> Decimal {
   var count = whole.end - first
   if next == '.' {
     let behind = sat(whole.end + 1)
-    let part = eight_by_eight(text, behind, whole.digits)
+    let part = all_digits(text, behind, whole.digits)
     if part.end == behind { return Decimal() }
     own.digits = part.digits
     own.end = part.end
@@ -107,29 +107,31 @@ workload place(n: u32 in 14..=16, seed: u64) {
 
 struct Run { digits: u64 end: u64 }
 
-// Goes on with [digits] over the digits from [from] on. What more than 19 of them lose, [long] finds.
-positional fn digit_by_digit(text: [u8], from: u64, digits: u64) -> Run where from <= result.end {
+// Goes on with [digits] over the digits from [from] on, up to eight at a time however many there are. What more than 19 of
+// them lose, [long] finds.
+positional fn all_digits(text: [u8], from: u64, digits: u64) -> Run where from <= result.end {
   var all = digits
   var at = from
   while at < length(text) bound Views.most {
+    let word = load(u64, text[at..][0..8]) else { break }
+    // Where all eight are digits, what follows does not wait for how many there are.
+    if let eight = ByteBlocks.eight_digits(word) {
+      all = wrap(all * 100000000 + eight)
+      at += 8
+      continue
+    }
+    let count = ByteBlocks.place_of(~ByteBlocks.marks_of_digits(word) & ByteBlocks.eight_times(128))
+    if count == 0 { return Run(digits = all, end = at) }
+    all = wrap(all * tens[count] + (ByteBlocks.eight_digits(ByteBlocks.behind_zeros(word, count)) else 0))
+    return Run(digits = all, end = at + count)
+  }
+  while at < length(text) bound 8 {
     let digit: u8 = wrap(text[at] - '0')
     if digit > 9 { break }
     all = wrap(all * 10 + digit)
     at += 1
   }
   return Run(digits = all, end = at)
-}
-
-// The same where there may be many.
-positional fn eight_by_eight(text: [u8], from: u64, digits: u64) -> Run where from <= result.end {
-  var all = digits
-  var at = from
-  while at + 8 <= length(text) bound Views.most {
-    let eight = ByteBlocks.eight_digits(load(u64, text[at..])) else { break }
-    all = wrap(all * 100000000 + eight)
-    at += 8
-  }
-  return digit_by_digit(text, at, all)
 }
 
 // The number [of] with its first 19 digits, which begin behind any zeros. They all go from [first] to before [last].
