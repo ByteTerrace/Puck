@@ -1,0 +1,12 @@
+// A function for several types in a table, which is the version that the type of the table asks for.
+module Versions
+
+fn larger(a: T, b: T) -> T where T in unsigned { return if a > b then a else b }
+fn smaller(a: T, b: T) -> T where T in unsigned { return if a < b then a else b }
+const words: [fn(a: u32, b: u32) -> u32; 2] = [larger, smaller]
+const bytes: [fn(a: u8, b: u8) -> u8; 2] = [larger, smaller]
+
+property(a: u32, b: u32) { words[0](a = a, b = b) == max(a, b) and words[1](a = a, b = b) == min(a, b) }
+property(a: u8, b: u8, at: u32 in 0..2) {
+  bytes[at](a = a, b = b) == (if at == 0 then max(a, b) else min(a, b))
+}
