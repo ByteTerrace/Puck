@@ -54,6 +54,10 @@ export enum Makes: u8 {
   is_turn = 33
   all = 34
   any = 35
+  // The opposite of the answer `A`, asked of the answer itself.
+  is_not = 36
+  is_no = 37
+  denied = 38
 }
 
 // Whether it is a question.
@@ -94,7 +98,10 @@ const spellings: [Spelling] = [
   Spelling(makes = .is_single, text = "A & wrap(A - 1) == 0"),
   Spelling(makes = .is_turn, text = "i != K"),
   Spelling(makes = .all, text = "(A and B)"),
-  Spelling(makes = .any, text = "(A or B)")
+  Spelling(makes = .any, text = "(A or B)"),
+  Spelling(makes = .is_not, text = "((A) == false)"),
+  Spelling(makes = .is_no, text = "((A) != true)"),
+  Spelling(makes = .denied, text = "(not (A))")
 ]
 
 // What each kind draws from. What stands more than once comes more often.
@@ -419,12 +426,22 @@ positional fn draw_asked(p: &Program, level: u32) -> u32 {
   if p.turns != 0 and p.drawn.is_so(15) {
     one.makes = .is_turn
     one.k = p.drawn.below(max(p.turns, 1))
-    return place(&p, one, false, level)
+    return asked_again(&p, place(&p, one, false, level), level)
   }
   one.a = pick(&p, false)
   one.b = pick(&p, true)
   if one.makes == .is_set or one.makes == .is_clear { draw_counts(&p, &one) }
-  return place(&p, one, false, level)
+  return asked_again(&p, place(&p, one, false, level), level)
+}
+
+// Now and then asks about the answer `own` itself, in one of the ways that say its opposite. A question's answer that is
+// compared once more is a value of its own, and what then asks about that value takes the question into itself: a test
+// of one bit became a comparison with the bit's number there once.
+positional fn asked_again(p: &Program, own: u32, level: u32) -> u32 {
+  if not p.drawn.is_so(25) { return own }
+  let way = p.drawn.below(3)
+  let makes: Makes = if way == 0 then .is_not else if way == 1 then .is_no else .denied
+  return place(&p, Value(makes = makes, a = own), false, level)
 }
 
 positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
@@ -777,7 +794,9 @@ positional fn work(p: &Program, own: u32, n: u32, m: u32, turn: u32) {
       if state_word(&p, one.asked, 0) == 0 { load(&p, b, b) }
       p.desk.work(.first, p.type)
     }
-    given, known, less, same, other, more, at_most, at_least, is_set, is_clear, is_single, is_turn, all, any { return }
+    given, known, less, same, other, more, at_most, at_least, is_set, is_clear, is_single, is_turn, all, any, is_not, is_no, denied {
+      return
+    }
   }
   keep(&p, own)
 }
@@ -803,6 +822,7 @@ positional fn with_lowest(p: &Program, a: u32, does: WideNumbers.Does) {
 positional fn is_so(p: &Program, one: Value, by: u32, turn: u32) -> bool {
   if one.makes == .is_turn { return turn != one.k }
   let first = state_word(&p, one.a, 0) != 0
+  if one.makes == .is_not or one.makes == .is_no or one.makes == .denied { return not first }
   let second = state_word(&p, one.b, 0) != 0
   if one.makes == .all { return first and second }
   if one.makes == .any { return first or second }
