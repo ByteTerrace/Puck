@@ -1671,9 +1671,13 @@ export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
   put(&c, Meaning(name = name, means = means, at = at))
 }
 
-/// The number of the token [at] of [node] as a name. The same token is asked for in each walk that goes over it.
+/// The number of the token [at] of [node] as a name.
 export positional fn name_at(c: &Checking, node: u32, at: u32) -> u32 {
-  let token: u32 = wrap(c.tree.node(node).first + at)
+  return c.token_name(wrap(c.tree.node(node).first + at))
+}
+
+/// The number of [token] as a name. The same one is asked for in each walk that goes over it.
+export positional fn token_name(c: &Checking, token: u32) -> u32 {
   let had = c.token_names[token] else 0
   if had != 0 { return had - 1 }
   let number = c.name(c.tree.tokens.text(token))

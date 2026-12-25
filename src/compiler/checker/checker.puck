@@ -177,7 +177,8 @@ export flags Asked: u32 {
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
 /// imports and of those that declare a type in these, [named] the modules among them that its code names without an
 /// `import` ([Mentions.list]), and [lent] is the text of a module with the functions that the constants take, or
-/// nothing before somebody knows of these. [asked] chooses optional outputs (`tests`, `signatures`, `names`,
+/// nothing before somebody knows of these. If [lent_for] says for which functions that is, as [Checked.asks] does, the
+/// module is asked whether it still takes just these. [asked] chooses optional outputs (`tests`, `signatures`, `names`,
 /// `explained`, `waits`, `starts`, `passes`, `witness`, `unfolded`). [given] encodes world-supplied values for numeric
 /// inputs. [before] is the layout of the state that came before, whose fields `migrate` reads, or nothing: then that is
 /// only checked, and is no function of the module. [of] is empty, but for the arena that it lies in, and [tree] and
@@ -189,6 +190,7 @@ export fn check(
   shown: [Checking.Shown],
   named: [[u8]],
   lent: [u8],
+  lent_for: [u8],
   asked: Asked,
   given: [u8],
   by: &Pages.System,
@@ -228,7 +230,7 @@ export fn check(
   c.unfold_given = asked & .unfolded != .none
   // The book grows on the first message. Its memory belongs to the module even after the draft is gone.
   let fits = c.told.book.supply.run(from = &c.kept.from, work = () {
-    of.asks = module(&c, named, lent, given, derived.types)
+    of.asks = module(&c, named, lent, lent_for, given, derived.types)
     let _ = c.is_done(0, false)
     let goes_on = c.stops.count == 0
     of.layout = Sketches.write(&c)
@@ -412,7 +414,15 @@ positional fn write_passes(c: &Checking.Checking, to: &Lists.List(u8)) {
 
 // ---- The module
 
-positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u8], types: [u32]) -> [u8] {
+positional fn module(
+  c: &Checking.Checking,
+  named: [[u8]],
+  taken: [u8],
+  taken_for: [u8],
+  given: [u8],
+  types: [u32],
+) -> [u8] {
+  var lent = taken
   // The empty name is number 0.
   let _ = c.name("")
   labels(&c)
@@ -454,8 +464,13 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
   Imports.read(&c)
   Feeds.owners(&c)
   let waits = not Structs.all(&c, false)
-  let asks = if lent == "" then Workings.asks(&c) else ""
-  if asks != "" { return asks }
+  if lent == "" or taken_for != "" {
+    let asks = Workings.asks(&c)
+    if asks != taken_for {
+      if asks != "" { return asks }
+      lent = ""
+    }
+  }
   let to = stack(Edited.Written)
   let work = stack(Workings.Work)
   if waits {

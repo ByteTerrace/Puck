@@ -112,6 +112,7 @@ positional fn checked(
     shown = [],
     named = [],
     lent = "",
+    lent_for = "",
     asked = .none,
     given = "",
     by = &view_from_pointer(&[Pages.System], desk.take(size(Pages.System)), 1)[0],

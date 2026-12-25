@@ -57,6 +57,8 @@ export struct Work {
   stands: Lists.List(Stand)
   functions: &[bool]           // Those that were met.
   constants: &[bool]
+  shared: Lists.List(bool)     // By name whether all that other modules show of it was met,
+  shared_of: u32               // while there were so many functions.
   is_begun: bool
   own: Pir.Module              // The one that is checked, while [Checking.Checking.module] is what runs.
   flows: u32
@@ -178,7 +180,7 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     }
     if it.task == .constant and what.means == .constant and what.at == it.at { continue }
     if what.means == .function { meet_all(&c, &w, what.at) }
-    if by_type {
+    if by_type and is_new(&c, &w, c.token_name(token)) {
       for home in c.modules.used() {
         let one = c.meaning(Imports.under(&c, c.names.text(home), sign))
         if one.means == .function { meet_all(&c, &w, one.at) }
@@ -200,6 +202,20 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
   return Next()
 }
 
+// Whether nobody asked yet which functions of other modules are called [name], and notes that somebody did. To meet
+// those once more would say nothing new.
+positional fn is_new(c: &Checking.Checking, w: &Work, name: u32) -> bool {
+  if w.shared_of != c.functions.count {
+    w.shared.count = 0
+    w.shared_of = c.functions.count
+  }
+  while w.shared.count <= name and c.goes_on() bound nowhere { c.kept.push(&w.shared, false) }
+  let had = w.shared.get(name) else true
+  if had { return false }
+  let _ = w.shared.set(index = name, item = true)
+  return true
+}
+
 // Meets the function [at]. Which instance it is depends on the types there, so all of them are met.
 positional fn meet_all(c: &Checking.Checking, w: &Work, at: u32) {
   let all = c.versions_of(at)
@@ -210,7 +226,7 @@ positional fn meet_all(c: &Checking.Checking, w: &Work, at: u32) {
 positional fn is_member(c: &Checking.Checking, token: u32) -> bool {
   let all = &c.tree.tokens
   if token < 2 or all.text(token - 1) != "." or all.token(token - 2).kind != .Name { return false }
-  return all.text(wrap(token + 1)) != "(" or c.meaning(c.name(all.text(token - 2))).means == .module
+  return all.text(wrap(token + 1)) != "(" or c.meaning(c.token_name(token - 2)).means == .module
 }
 
 // Whether the name [token] is that of a call such as `text.write(...)`. The module that declares the type of `text` has
@@ -218,13 +234,13 @@ positional fn is_member(c: &Checking.Checking, token: u32) -> bool {
 positional fn is_of_type(c: &Checking.Checking, token: u32, end: u32) -> bool {
   let all = &c.tree.tokens
   if token < 2 or wrap(token + 1) >= end or all.text(wrap(token + 1)) != "(" { return false }
-  return all.text(token - 1) == "." and c.meaning(c.name(all.text(token - 2))).means != .module
+  return all.text(token - 1) == "." and c.meaning(c.token_name(token - 2)).means != .module
 }
 
 // What the name that begins with [token] stands for: `next`, or `Primes.next` of another module.
 positional fn meaning(c: &Checking.Checking, token: u32, end: u32) -> Checking.Meaning {
   let all = &c.tree.tokens
-  let own = c.meaning(c.name(all.text(token)))
+  let own = c.meaning(c.token_name(token))
   let last = wrap(token + 2)
   if own.means != .module or last >= end or all.text(wrap(token + 1)) != "." { return own }
   return c.meaning(Imports.under(&c, all.text(token), all.text(last)))

@@ -293,7 +293,7 @@ positional fn open_facts(d: &Desk, f: &Facts) -> bool {
   return true
 }
 
-/// Empties [f].
+// Empties [f].
 positional fn clear_facts(d: &Desk, f: &Facts) {
   leave(&d, f.file)
   f.file = 0

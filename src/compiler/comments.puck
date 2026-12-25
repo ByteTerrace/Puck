@@ -32,6 +32,8 @@ struct Check {
   // The offers for the comments of one token, which often has several links.
   here: Lists.List(Offer)
   here_for: u32
+  shared: Lists.List(Offer)
+  shared_for: u32
   // What each name of the links leads to, and where the path begins that [lead] follows, or 0 if nobody asks for them.
   links: Lists.List(Linked)
   path_at: u32
@@ -200,26 +202,46 @@ positional fn around(tree: &Grammar.Tree, token: u32) -> Around {
   return Around(top = top, item = item)
 }
 
-// Puts the bare names at [token] into [Check.here]: parameters or members of its item, and what the module declares.
+// Puts the bare names at [token] into [Check.here], the parameters or members of its item, and into [Check.shared], what
+// the module declares, which is the same for all comments of it.
 positional fn put_here(c: &Check, room: &Supplies.Supply, token: u32) {
   if c.here_for == token { return }
   c.here_for = token
   Edited.empty(&c.here, true)
   let tree = &tree_at(c.file)[0].tree
   let at = around(&tree, token)
-  if at.top == nowhere { return }
+  if c.shared_for != at.top { Edited.empty(&c.shared, true) }
+  if at.top == nowhere {
+    c.shared_for = nowhere
+    return
+  }
   let own = Goal(file = c.file, top = at.top, item = at.top)
   if at.item != nowhere {
     put_params(&room, &tree, at.item, &c.here, own)
     put_members(&room, &tree, at.item, &c.here, own)
   }
-  put_items(&room, &tree, &c.here, own, true)
+  if c.shared_for == at.top { return }
+  c.shared_for = at.top
+  put_items(&room, &tree, &c.shared, own, true)
   let end = tree.node(at.top).next
   var k = wrap(at.top + 1)
   while k < end bound nowhere {
-    if tree.kind(k) == .State { put_members(&room, &tree, k, &c.here, own) }
+    if tree.kind(k) == .State { put_members(&room, &tree, k, &c.shared, own) }
     k = tree.node(k).next
   }
+}
+
+// What [name] is in [all], the first of that name.
+positional fn offered(all: [Offer], name: [u8]) -> Goal? {
+  for one in all { if one.name == name { return one.to } }
+  return none
+}
+
+// The name in [all] that is nearest to [part], if it is nearer than [near].
+positional fn nearer(all: [Offer], part: [u8], near: [u8]) -> [u8] {
+  var best = near
+  for one in all { if Spellings.closer(part, one.name, best) { best = one.name } }
+  return best
 }
 
 struct Led {
@@ -253,14 +275,8 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
       Edited.empty(&c.offers, true)
       put_within(&c, &room, goal, &c.offers)
     }
-    let offered = if is_first then c.here.used() else c.offers.used()
-    var next: Goal? = none
-    for one in offered {
-      if one.name == part {
-        next = one.to
-        break
-      }
-    }
+    var next: Goal? = offered(if is_first then c.here.used() else c.offers.used(), part)
+    if next == none and is_first { next = offered(c.shared.used(), part) }
     if next == none and is_first {
       next = c.find(part)
       if let to = next {
@@ -289,7 +305,8 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
     } else {
       var led = Led(from = at, to = end)
       if length(part) > 1 {
-        for one in offered { if Spellings.closer(part, one.name, led.near) { led.near = one.name } }
+        led.near = nearer(if is_first then c.here.used() else c.offers.used(), part, "")
+        if is_first { led.near = nearer(c.shared.used(), part, led.near) }
         if is_first { for one in c.tops { if Spellings.closer(part, one.name, led.near) { led.near = one.name } } }
       }
       if home != "" and goal.item == goal.top {
@@ -622,6 +639,7 @@ export fn check(room: &Supplies.Supply, file: u64, tops: [Top], book: &Said.Book
   c.file = file
   c.tops = tops
   c.here_for = nowhere
+  c.shared_for = nowhere
   let empty = stack(Said.Book)
   c.book = empty
   c.book.source = tree.tokens.source
@@ -650,6 +668,7 @@ export fn links(room: &Supplies.Supply, file: u64, tops: [Top]) -> [Linked] {
   c.file = file
   c.tops = tops
   c.here_for = nowhere
+  c.shared_for = nowhere
   c.book.source = tree.tokens.source
   let fits = c.book.supply.run(from = &room.from, work = () {
     for i in 0..length(tree.tokens.kinds) {

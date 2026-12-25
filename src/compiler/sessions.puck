@@ -195,6 +195,11 @@ export struct Watch { call: u64 = 0 given: u64 = 0 }
 
 foreign puck { fn tell_moment(given: ptr, part: u32, moment: u32) -> u32 }
 
+/// The code [text] that the functions [names] of other modules have, in [arena], for the constants of a module. One
+/// look after another at a text that is being written nearly always takes the same, so a check begins with that while
+/// somebody [looks]. It holds as long as nobody checks other modules.
+export struct Loan { arena: Arenas.Arena names: [u8] text: [u8] looks: bool }
+
 /// What `puckc why` asks of the check beside the code: that each value of the source has a note of its name.
 export const noted: Checker.Asked = .explained | .waits | .signatures
 
@@ -211,6 +216,7 @@ export struct Session {
   walks: Grammar.Span                   // The bytes of the only items whose blocks are walked ([look_at]).
   draft: Arenas.Arena
   scratch: Arenas.Arena
+  loan: Loan                            // What [look_at] had [lend] make last.
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   shelf: Shelf                          /// Who has more for [offer] while it checks.
@@ -401,6 +407,7 @@ export fn close(s: &Session) ends s {
   s.draft.close()
   s.scratch.close()
   close_at(s.spare)
+  s.loan.arena.close()
   Merged.close(&s.merge)
   s.code.arena.close()
   s.arena.close()
@@ -1077,6 +1084,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   let nothing = stack(Tested)
   s.tested = nothing
   var lent: [u8] = ""
+  var lent_for: [u8] = ""
   var is_lent = false
   let own_tree = &file_at(file)[0].tree
   // The check before, while what it asks for is copied.
@@ -1108,6 +1116,10 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     faces.open(&s.faces.source)
     if length(s.entered) == 0 { s.entered = faces.zeros(s.parts.count) }
     made.checking.faces = s.entered
+    if lent == "" and s.loan.looks {
+      lent = s.loan.text
+      lent_for = s.loan.names
+    }
     let own_lent = room.copy(lent)
     let tokens = stack(Lists.List(u32))
     Mentions.list(&tree, tree.child(0, .Module), &s.nameable, &tokens, &room)
@@ -1133,6 +1145,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       shown = shown,
       named = named.used(),
       lent = own_lent,
+      lent_for = lent_for,
       asked = all,
       given = given,
       by = &s.system()[0],
@@ -1161,13 +1174,31 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     last = place
     is_lent = not has_more
     lent = ""
+    lent_for = ""
     if has_more { continue }
     let names = stack(Lists.List(u8))
     s.room.push_all(&names, made.asks)
     lent = s.lend(names.used())
     s.lent = names.used()
+    if s.loan.looks { note_loan(&s, names.used(), lent) }
   }
   return 0
+}
+
+// Has [Session.loan] be the [text] for [names]. Without memory for that it is empty.
+positional fn note_loan(s: &Session, names: [u8], text: [u8]) {
+  let one = &s.loan
+  one.names = ""
+  one.text = ""
+  if not one.arena.is_open() and not one.arena.open(by = &s.system()[0], first = 1 << 22) { return }
+  one.arena.reset(0)
+  let room = stack(Supplies.Supply)
+  room.open(&one.arena.source)
+  let own = room.copy(names)
+  let code = room.copy(text)
+  if room.short { return }
+  one.names = own
+  one.text = code
 }
 
 // The files that constants of the source [source] name, in a list of [room].
@@ -3118,6 +3149,8 @@ positional fn put_run(s: &Session, to: &Lists.List(Run), module: [u8], name: [u8
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.wanted]
 /// ended it. Then only what was checked by then is there, for [lasting].
 export fn check(s: &Session) -> bool {
+  s.loan.names = ""
+  s.loan.text = ""
   s.list()
   if let was = &earlier(&s)[0] { if s.held == 0 { s.held = was.held } }
   for k in 0..s.parts.count { s.find_before(k) }
@@ -4025,7 +4058,9 @@ export positional fn look_at(
     let _ = s.parts.set(index = k, item = now)
     var one = Look(part = k)
     if now.file != file { one.own = now.file }
+    s.loan.looks = true
     one.made = s.ask(k, asked)
+    s.loan.looks = false
     is_whole = one.made != 0
     s.room.push(&to, one)
     if is_whole and is_told {
