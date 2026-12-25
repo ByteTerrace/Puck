@@ -176,6 +176,7 @@ export struct Told {
   anew: bool
   given: u32
   mask: u256
+  ended: u256
 }
 /// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
 /// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
@@ -804,6 +805,7 @@ positional fn some_told(p: &Pens.Pen, it: Told) -> Told {
     anew = p.flag(it.anew),
     given = p.word(it.given),
     mask = some_mask(&p, it.mask),
+    ended = some_mask(&p, it.ended),
   )
 }
 

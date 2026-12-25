@@ -899,10 +899,15 @@ export struct Told {
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
-  /// For [Does.reads], [Does.late], [Does.lost] and [Does.drops] a bit for each view that it is so of, the first at
-  /// [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares]
-  /// the same of the places from [into] on, or 0 if it is so of whatever may lie at [from].
+  /// For [Does.reads], [Does.late], [Does.lost], [Does.ends] and [Does.drops] a bit for each view or source that it is
+  /// so of, the first at [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills],
+  /// [Does.spoils] and [Does.spares] the same of the places from [into] on, or 0 if it is so of whatever may lie at
+  /// [from].
   mask: u256 = 0
+  /// The same for what was given back, so that a struct that ends as a whole is one row: for [Does.late] and
+  /// [Does.lost] a bit for each source or view from [into] on, and for [Does.spares] for each source from [from] on, or
+  /// 0 if it is that place alone. Of each view that [mask] says it is so with each of these.
+  ended: u256 = 0
 }
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
