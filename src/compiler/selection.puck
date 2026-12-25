@@ -115,7 +115,9 @@ export struct Spread {
   whole: Operations.Operand
   is_broad: bool = false
 }
-export struct Later { label: u32 region: u32 }
+/// A region that stands behind the function: what ends the program, or a way that hands [results] on at the label
+/// [end].
+export struct Later { label: u32 region: u32 end: u32 = nowhere results: Spans.Span = Spans.Span() }
 export struct Early { marker: u32 operation: Operations.Operation }
 
 // The last `if` of a region and one of its arms, where what follows the `if` runs behind each arm for itself.
@@ -173,7 +175,6 @@ export struct Work {
   pooled: Lists.List(Pooled)
   labels: u32
   outgoing: u32
-  framed: bool
   fault: Fault
   b: Pir.Body
   notes: &[Note]
@@ -228,7 +229,6 @@ export fn show(s: &Work, ordered: bool, to: &Operations.Function) {
   to.buffers = s.buffers.used()
   to.labels = s.labels
   to.outgoing = s.outgoing
-  to.framed = s.framed
   to.ordered = ordered
 }
 
@@ -1153,7 +1153,6 @@ positional fn routine(s: &Work, name: [u8], args: [Operations.Operand], gives: [
 }
 
 positional fn call(s: &Work, defines: [Operations.Operand], uses: [Operations.Operand], call: Operations.Call) {
-  s.framed = true
   let number = s.room.put(&s.calls, call)
   s.add(Operations.Operation(call = number, code = .call), defines, uses)
 }
@@ -2021,11 +2020,21 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   }
   if op.is_binary() {
     if own.kind.is_signed() and s.select_broad_signed(step, own) { return true }
+    if op == .rotate_left and own.kind.bytes() >= 4 {
+      s.give_broad(value, kind, .rotate_each, 0, [s.broad(a, own), s.broad(b, own)])
+      return true
+    }
     let how = vector_form(if op == .multiply and kind == .u64 then .i32 else kind, op, step.mode) else {
       s.fault = .kind
       return true
     }
     if op == .shift_left or op == .shift_right {
+      if s.type_of(b).lanes > 1 {
+        if kind == .u8 { s.fault = .kind }
+        let each: Operations.Vector = if op == .shift_left then .shift_left_each else .shift_right_each
+        s.give_broad(value, kind, each, 0, [s.broad(a, own), s.broad(b, own)])
+        return true
+      }
       let by = s.one(b)
       if not is_number(by) { s.fault = .kind }
       if kind == .u8 {
@@ -2163,6 +2172,12 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     let held_sum = step.mode == .saturate and (kind == .u32 or kind == .u64)
     let works = form != none and not held_sum and (steady or not shift)
     let vector = form else .constant
+    if shift and s.type_of(b).lanes == type.lanes and u32(type.lanes) * type.kind.bytes() == 32 and type.lanes <= 8 {
+      // Each lane has a count of its own.
+      let each: Operations.Vector = if op == .shift_left then .shift_left_each else .shift_right_each
+      s.set(value, [s.pack(kind, each, 0, [s.whole(a, kind, type.lanes), s.whole(b, kind, type.lanes)])])
+      return true
+    }
     if works {
       let left = s.whole(a, kind, type.lanes)
       if shift and kind == .u8 {
@@ -2445,6 +2460,10 @@ positional fn select_signed(s: &Work, step: Pir.Step) -> bool {
   let how = signed_form(op, step.mode) else { return false }
   let x = s.whole(a, kind, type.lanes)
   if op == .shift_right {
+    if s.type_of(b).lanes == type.lanes and type.kind == .i32 {
+      s.set(value, [s.pack(kind, .shift_right_each_signed, 0, [x, s.whole(b, kind, type.lanes)])])
+      return true
+    }
     if s.type_of(b).lanes != 1 or not is_number(s.one(b)) or kind == .u8 { return false }
     s.set(value, [s.pack(kind, how, wrap(i32(s.one(b).number)), [x])])
     return true
@@ -2491,6 +2510,10 @@ positional fn select_broad_signed(s: &Work, step: Pir.Step, own: Pir.Type) -> bo
   let x = s.broad(s.read_at(step, 0), own)
   let b = s.read_at(step, 1)
   if step.op == .shift_right {
+    if s.type_of(b).lanes > 1 {
+      s.give_broad(value, kind, .shift_right_each_signed, 0, [x, s.broad(b, own)])
+      return true
+    }
     if not is_number(s.one(b)) or kind == .u8 { s.fault = .kind }
     s.give_broad(value, kind, how, wrap(i32(s.one(b).number)), [x])
     return true
@@ -2946,7 +2969,6 @@ positional fn parameters(s: &Work) {
     let l = stack(Conventions.Locator)
     let span = s.places_for(&l, kinds.used())
     let call = s.room.put(&s.calls, Operations.Call(arguments = span))
-    if l.stacked != 0 { s.framed = true }
     s.add(Operations.Operation(call = call, code = .parameters), to.used(), [])
   }
   s.arrived(entry.params.at, entry.params.count)
@@ -2977,9 +2999,7 @@ positional fn leave(s: &Work, step: Pir.Step) {
   }
   let l = stack(Conventions.Locator)
   for kind in takes.used() { let _ = l.take(.puck, kind) }
-  let before = l.stacked
   let span = s.places_from(&l, gives.used())
-  if l.stacked != before { s.framed = true }
   let call = s.room.put(&s.calls, Operations.Call(results = span))
   s.add(Operations.Operation(call = call, code = .leave), [], uses.used())
 }
@@ -3337,15 +3357,25 @@ positional fn select_choice(s: &Work, step: Pir.Step) {
   s.define(value)
   let held = s.note(condition).held
   var asked = Compared(a = s.one(condition), b = no_operand, op = .unequal, kind = .bool)
+  var odds = odds_of(step)
   if held != nowhere {
     let compares = s.step_of(held)
+    odds = odds_of(compares)
     let first = s.read_at(compares, 0)
     asked = s.compared(compares)
     if asked.kind == s.kind_of(first) and not is_wide(asked.kind) and s.note(condition).tested == nowhere {
       asked.kind = s.plain_kind(first, s.read_at(compares, 1))
     }
   }
-  let row = Operations.Operation(code = .select, kind = part(s.kind_of(value)), from = asked.kind, op = asked.op)
+  // It says how often its condition holds, for [Shortcuts] may make that the jump of a path.
+  let row = Operations.Operation(
+    bits = odds.wrong,
+    share = odds.holds,
+    code = .select,
+    kind = part(s.kind_of(value)),
+    from = asked.kind,
+    op = asked.op,
+  )
   for k in 0..s.count_of(value) {
     let to = s.lane(value, k)
     let x = s.lane(a, k)
@@ -3870,6 +3900,13 @@ positional fn choice(s: &Work, m: &Pir.Module, step: Pir.Step) {
     s.mark(otherwise, false)
     return
   }
+  // In a loop it would stand among what other turns do.
+  if step.answers == .apart and s.preheader == 0 {
+    let gives = s.room.put_all(&s.lanes, results.used())
+    s.room.push(&s.later, Later(label = otherwise, region = step.other, end = end, results = gives))
+    s.mark(end, false)
+    return
+  }
   s.jump(end)
   s.mark(otherwise, step.answers == .mostly)
   s.arm(&m, step.other, results.used())
@@ -4166,7 +4203,14 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module) {
     let one = s.later.get(done) else { break }
     wrap(done += 1)
     s.mark(one.label, false)
-    s.region(&m, one.region)
+    if one.end == nowhere {
+      s.region(&m, one.region)
+      continue
+    }
+    let results = stack(Lists.List(Operations.Operand))
+    s.room.push_all(&results, one.results.of(s.lanes.used()) else [])
+    s.arm(&m, one.region, results.used())
+    s.jump(one.end)
   }
   // The constants of each outermost loop take the place that was left for them.
   let all = stack(Lists.List(Operations.Operation))

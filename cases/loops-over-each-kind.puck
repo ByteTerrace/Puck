@@ -8,6 +8,7 @@
 /// a sign taken for a bit shows only with such numbers. They have their turn too where memory ends right behind them,
 /// or begins, as in `LoopsWhereMemoryEnds`.
 raw module LoopsOverEachKind
+import Bits
 
 const most: u32 = 200
 
@@ -690,4 +691,172 @@ property(v: [T; most], n: u32 in 0..=most, x: T, y: T) {
   let room = stack([T; most])
   for k in 0..most { room[k] = v[k] }
   holds_fixed(v = &room[0..n], x = x, y = y)
+}
+
+// ---- Shifts by a count that each number has, or all of them, rotations, and means
+
+fn put_field(to: &[T], b: [T], mask: T, by: u32 in 0..8) where T in u8, u16, u32, u64 {
+  let there = wrap(mask << T(by))
+  for i in 0..min(length(to), length(b)) { to[i] = (to[i] & ~there) | wrap((b[i] & mask) << T(by)) }
+}
+fn shift_up_each(to: &[T], b: [T]) where T in u8, u16, u32, u64 {
+  for i in 0..min(length(to), length(b)) { to[i] = wrap(to[i] << (b[i] % T(bits(T)))) }
+}
+fn shift_down_each(to: &[T], b: [T]) where T in u8, u16, u32, u64 {
+  for i in 0..min(length(to), length(b)) { to[i] = to[i] >> (b[i] % T(bits(T))) }
+}
+fn turn_up_each(to: &[T], b: [T]) where T in u32, u64 {
+  for i in 0..min(length(to), length(b)) { to[i] = rotl(to[i], b[i] % T(bits(T))) }
+}
+fn turn_down_each(to: &[T], b: [T]) where T in u32, u64 {
+  for i in 0..min(length(to), length(b)) { to[i] = rotr(to[i], b[i] % T(bits(T))) }
+}
+fn mean(to: &[T], b: [T]) where T in u8, u16, u32 {
+  for i in 0..min(length(to), length(b)) { to[i] = wrap(T((u64(to[i]) + b[i]) / 2)) }
+}
+fn mean_up(to: &[T], b: [T]) where T in u8, u16, u32 {
+  for i in 0..min(length(to), length(b)) { to[i] = wrap(T((u64(to[i]) + b[i] + 1) / 2)) }
+}
+fn shift_signed_each(to: &[i32], b: [u32]) {
+  for i in 0..min(length(to), length(b)) { to[i] = to[i] >> i32(b[i] % 32) }
+}
+
+fn two_to(by: u128 in 0..64) -> u128 in 1..=1 << 63 { return 1u128 << by }
+
+// Whether shift or field number [how] says of each number what a product and a quotient in 128 bits do.
+fn shifts(how: u32 in 0..3, n: u32 in 0..=most, like: T) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  let to = stack([T; most])
+  draw(to = a[0..n], seed = u64(how) * 1000 + n)
+  draw(to = b[0..n], seed = u64(how) * 1000 + n + 500000)
+  put_back(own = to[0..n], was = a[0..n])
+  let field: u32 in 0..8 = n % 8
+  if how == 0 { put_field(to = to[0..n], b = b[0..n], mask = 5, by = field) }
+  if how == 1 { shift_up_each(to = to[0..n], b = b[0..n]) }
+  if how == 2 { shift_down_each(to = to[0..n], b = b[0..n]) }
+  let all = two_to(by = bits(T) - 1) * 2
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it: u128 = a[at]
+    let by: u128 in 0..64 = b[at] % T(bits(T))
+    let mask = 5 * two_to(by = field)
+    let field_of = (u128(b[at]) & 5) * two_to(by = field)
+    let right = if how == 0 then (it - (it & mask) + field_of) % all
+        else if how == 1 then (it * two_to(by = by)) % all
+        else it / two_to(by = by)
+    if to[at] != right { return false }
+  }
+  return true
+}
+
+fn turns(up: bool, n: u32 in 0..=most, like: T) -> bool where T in u32, u64 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  let to = stack([T; most])
+  draw(to = a[0..n], seed = n)
+  draw(to = b[0..n], seed = n + 500000)
+  put_back(own = to[0..n], was = a[0..n])
+  if up { turn_up_each(to = to[0..n], b = b[0..n]) } else { turn_down_each(to = to[0..n], b = b[0..n]) }
+  let all = two_to(by = bits(T) - 1) * 2
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let by: u128 in 0..64 = b[at] % T(bits(T))
+    // What goes out at the top comes in at the bottom.
+    let first: u128 = if up then a[at] else to[at]
+    let second: u128 = if up then to[at] else a[at]
+    let long = first * two_to(by = by)
+    if second != long % all + long / all { return false }
+  }
+  return true
+}
+
+fn means(up: bool, n: u32 in 0..=most, like: T) -> bool where T in u8, u16, u32 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  let to = stack([T; most])
+  draw(to = a[0..n], seed = n)
+  draw(to = b[0..n], seed = n + 500000)
+  put_back(own = to[0..n], was = a[0..n])
+  if up { mean_up(to = to[0..n], b = b[0..n]) } else { mean(to = to[0..n], b = b[0..n]) }
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let twice = u128(a[at]) + b[at] + (if up then 1 else 0)
+    if to[at] != twice / 2 { return false }
+  }
+  return true
+}
+
+fn shifts_signed(n: u32 in 0..=most) -> bool {
+  let a = stack([i32; most])
+  let b = stack([u32; most])
+  let to = stack([i32; most])
+  draw(to = a[0..n], seed = n)
+  draw(to = b[0..n], seed = n + 500000)
+  put_back(own = to[0..n], was = a[0..n])
+  shift_signed_each(to = to[0..n], b = b[0..n])
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let size: i128 in 1..=1 << 63 = two_to(by = b[at] % 32)
+    let it: i128 = a[at]
+    let below = if it < 0 then 0 - (size - 1 - it) / size else it / size
+    if to[at] != below { return false }
+  }
+  return true
+}
+
+property(how: u32 in 0..3, n: u32 in 0..=most) { shifts(how = how, n = n, like = 0u8) }
+property(how: u32 in 0..3, n: u32 in 0..=most) { shifts(how = how, n = n, like = 0u16) }
+property(how: u32 in 0..3, n: u32 in 0..=most) { shifts(how = how, n = n, like = 0u32) }
+property(how: u32 in 0..3, n: u32 in 0..=most) { shifts(how = how, n = n, like = 0u64) }
+property(up: bool, n: u32 in 0..=most) { turns(up = up, n = n, like = 0u32) }
+property(up: bool, n: u32 in 0..=most) { turns(up = up, n = n, like = 0u64) }
+property(up: bool, n: u32 in 0..=most) { means(up = up, n = n, like = 0u8) }
+property(up: bool, n: u32 in 0..=most) { means(up = up, n = n, like = 0u16) }
+property(up: bool, n: u32 in 0..=most) { means(up = up, n = n, like = 0u32) }
+property(n: u32 in 0..=most) { shifts_signed(n = n) }
+
+// ---- Bytes and bits the other way round
+
+fn swap_each(to: &[T]) where T in u16, u32, u64 { for i in 0..length(to) { to[i] = bswap(to[i]) } }
+
+fn swaps(n: u32 in 0..=most, like: T) -> bool where T in u16, u32, u64 {
+  let a = stack([T; most])
+  let to = stack([T; most])
+  draw(to = a[0..n], seed = n)
+  put_back(own = to[0..n], was = a[0..n])
+  swap_each(to = to[0..n])
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    for j in 0..size(T) {
+      let one = (u128(a[at]) / two_to(by = 8 * j)) % 256
+      let other = (u128(to[at]) / two_to(by = 8 * (size(T) - 1 - j))) % 256
+      if one != other { return false }
+    }
+  }
+  return true
+}
+
+property(n: u32 in 0..=most) { swaps(n = n, like = 0u16) }
+property(n: u32 in 0..=most) { swaps(n = n, like = 0u32) }
+property(n: u32 in 0..=most) { swaps(n = n, like = 0u64) }
+
+fn turn_bits(to: &[u64]) { for i in 0..length(to) { to[i] = Bits.reverse(x = to[i]) } }
+
+property(n: u32 in 0..=most) {
+  let a = stack([u64; most])
+  let to = stack([u64; most])
+  draw(to = a[0..n], seed = n)
+  put_back(own = to[0..n], was = a[0..n])
+  turn_bits(to = to[0..n])
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    var left = a[at]
+    var made: u64 = 0
+    for _ in 0..64 {
+      made = wrap(made * 2 + left % 2)
+      left = left / 2
+    }
+    if to[at] != made { return false }
+  }
 }

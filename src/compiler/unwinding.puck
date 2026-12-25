@@ -1,0 +1,232 @@
+/// What the tables of the systems say of the frames of a function: how whoever stops in its code finds the caller.
+///
+/// A function makes its frame by some [Step]s one after another, and undoes them in the other order. The code says at
+/// which places how many of them stand ([Change]). A function that needs its frame in a part of it alone makes it there
+/// ([Frames]), so that the code around has none, and what stands behind a jump or a return may have another number than
+/// what stands in front of it.
+module Unwinding
+import Arenas
+import Lists
+import Supplies
+
+/// What a step does.
+export enum Does: u8 {
+  saves = 0            /// It pushes the register [Step.register].
+  base = 1             /// It copies rsp to rbp.
+  room = 2             /// It takes [Step.bytes] below rsp.
+  keeps = 3            /// It stores the low half of vector register [Step.register] at [Step.bytes] from rsp.
+}
+
+export struct Step { does: Does = .saves register: u8 = 0 bytes: u32 = 0 }
+
+/// The most steps of a function: rbp and what it is then, two registers, room and ten vector registers of a function
+/// that Windows calls. Any other has five registers and no vector.
+export const most_steps: u32 = 15
+
+/// From the byte [at] of the function on, [stands] of its steps stand. [from] is where the instruction begins that does
+/// or undoes the last one, or [at] if only the place in the code makes the difference. It [ends] the function if
+/// nothing but such instructions and a return follows.
+export struct Change { at: u32 from: u32 stands: u8 ends: bool }
+
+/// A stretch of code with a frame, as Windows has it (RUNTIME_FUNCTION): where it begins and ends in the code, and
+/// where in the data what says how to unwind it (UNWIND_INFO).
+export struct Row { begin: u32 = 0 end: u32 = 0 info: u32 = 0 }
+
+/// What the data of [describe] is written for: where in memory the code and the data begin that its numbers count from.
+export struct Origin { code: u32 = 0 data: u32 = 0 }
+
+// A stretch in the making.
+struct Stretch { begin: u32 = 0 end: u32 = 0 stands: u32 in 0..=most_steps = 0 makes: bool = false }
+
+positional fn put_word(r: &Supplies.Supply, to: &Lists.List(u8), word: u32) {
+  let bytes = stack([u8; 4])
+  store(u32, bytes, word)
+  r.push_all(&to, bytes)
+}
+
+// Writes how to undo the first [stands] of [steps] as they stand, from the last one to the first, where the byte behind
+// each lies so far [behind] the start of the stretch.
+positional fn put_info(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step], stands: u32, behind: [u8]) {
+  let codes = stack(Lists.List(u8))
+  let count = min(stands, length(steps))
+  for k in 0..count {
+    let nth = count - 1 - k
+    let step = steps[nth]
+    let at = behind[nth] else 0
+    let bytes = step.bytes
+    // UWOP_PUSH_NONVOL, UWOP_ALLOC_SMALL, UWOP_ALLOC_LARGE, which counts words of 8 bytes in 16 bits or bytes in 32, and
+    // UWOP_SAVE_XMM128. Of rbp Windows needs to know nothing, since rsp stays where it is.
+    if step.does == .saves {
+      r.push_all(&codes, [at, step.register << 4])
+    } else if step.does == .room and bytes <= 128 {
+      r.push_all(&codes, [at, 2 | (u8(clamp(bytes / 8, 1, 16) - 1) << 4)])
+    } else if step.does == .room and bytes < 512 * 1024 {
+      r.push_all(&codes, [at, 1, u8((bytes / 8) & 0xFF), u8((bytes / 8) >> 8)])
+    } else if step.does == .room {
+      r.push_all(&codes, [at, 0x11])
+      put_word(&r, &codes, bytes)
+    } else if step.does == .keeps {
+      r.push_all(&codes, [at, 8 | (step.register << 4), u8((bytes / 16) & 0xFF), u8(((bytes / 16) >> 8) & 0xFF)])
+    }
+  }
+  let last = if count == 0 then 0 else behind[count - 1] else 0
+  r.push_all(&to, [1, last, u8((codes.count / 2) & 0xFF), 0])
+  r.push_all(&to, codes.used())
+  if to.count % 4 != 0 { r.push_all(&to, [0, 0]) }
+}
+
+/// Puts what Windows is to know of a function with [size] bytes at [offset] of the code behind [rows], in the order of
+/// the code, and behind [data], whose length is a multiple of 4. Behind [chains] goes where in [data] a row lies that
+/// counts from [origin] too.
+export fn describe(
+  r: &Supplies.Supply,
+  steps: [Step],
+  changes: [Change],
+  offset: u32,
+  size: u32,
+  origin: Origin,
+  rows: &Lists.List(Row),
+  data: &Lists.List(u8),
+  chains: &Lists.List(u32),
+) {
+  let behind = stack([u8; most_steps])
+  let nothing: [u8] = stack([u8; most_steps])
+  let all = stack(Lists.List(Stretch))
+  var open = false
+  var now = Stretch()
+  for c in changes {
+    // It finds the end of a function by its instructions, and takes what comes before for the rest of the code.
+    if c.ends { continue }
+    let was: u32 = if open then now.stands else 0
+    let stands: u32 in 0..=most_steps = min(u32(c.stands), most_steps)
+    if stands == was { continue }
+    if open and now.makes and stands > was {
+      behind[was] = clamp(c.at - i64(now.begin)) else { return }
+      now.stands = stands
+      continue
+    }
+    if open {
+      now.end = c.at
+      r.push(&all, now)
+    }
+    open = stands != 0
+    let makes = was == 0 and stands == 1 and c.from != c.at
+    now = Stretch(begin = if makes then c.from else c.at, end = size, stands = stands, makes = makes)
+    if makes { behind[0] = clamp(c.at - i64(c.from)) }
+  }
+  if open { r.push(&all, now) }
+  // The stretch that makes the frame comes first, since the others with all of it name that: Windows takes a jump out of
+  // a stretch for the end of a function, unless it leads to one that names the same.
+  let infos: &[u32] = stack([u32; most_steps + 1])
+  var whole = Row()
+  for turn in 0..2 {
+    for one in all.used() {
+      if one.makes != (turn == 0) { continue }
+      if one.makes {
+        whole = Row(begin = sat(offset + one.begin), end = sat(offset + one.end), info = data.count)
+        put_info(&r, &data, steps, one.stands, behind)
+        whole.begin = sat(origin.code + whole.begin)
+        whole.end = sat(origin.code + whole.end)
+        whole.info = sat(origin.data + whole.info)
+        continue
+      }
+      if infos[one.stands] != 0 { continue }
+      infos[one.stands] = sat(data.count + 1)
+      if one.stands < length(steps) or whole.end == 0 {
+        put_info(&r, &data, steps, one.stands, nothing)
+        continue
+      }
+      // UNW_FLAG_CHAININFO
+      r.push_all(&data, [1 | (4 << 3), 0, 0, 0])
+      r.push(&chains, data.count)
+      for word in stack([whole.begin, whole.end, whole.info]) { put_word(&r, &data, word) }
+    }
+  }
+  for one in all.used() {
+    r.push(
+      &rows,
+      Row(
+        begin = sat(origin.code + sat(offset + one.begin)),
+        end = sat(origin.code + sat(offset + one.end)),
+        info = if one.makes then whole.info else sat(origin.data + sat(infos[one.stands] - 1)),
+      ),
+    )
+  }
+}
+
+/// Where the frame of the caller lies from the byte [at] of a function on: so many [bytes] above rsp, or 16 above rbp
+/// if the frame is [based] there. The caller's rbp is [kept] right below its return address, or still in its register.
+export struct Stand { at: u32 = 0 bytes: u32 = 8 based: bool = false kept: bool = false }
+
+/// What stands at [at] where [stands] of [steps] do.
+export positional fn stand(steps: [Step], stands: u32, at: u32) -> Stand {
+  var made = Stand(at = at)
+  for k in 0..min(stands, length(steps)) {
+    let step = steps[k]
+    if step.does == .base { made.based = true }
+    if step.does == .saves {
+      sat(made.bytes += 8)
+      if step.register == rbp { made.kept = true }
+    }
+    if step.does == .room { sat(made.bytes += step.bytes) }
+  }
+  if made.based { made.bytes = 16 }
+  return made
+}
+
+const rbp: u8 = 5
+
+positional fn numbers(bytes: [u8]) -> [u8] { return bytes }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([Step(register = rbp), Step(does = .base), Step(register = 3), Step(does = .room, bytes = 24)])
+  // A frame from the byte 16 on, which is given back at 40 on a way that goes on, and stands again from 48 up to the
+  // return at 64.
+  let changes = stack([
+    Change(at = 17, from = 16, stands = 1, ends = false),
+    Change(at = 20, from = 17, stands = 2, ends = false),
+    Change(at = 21, from = 20, stands = 3, ends = false),
+    Change(at = 26, from = 21, stands = 4, ends = false),
+    Change(at = 45, from = 40, stands = 3, ends = false),
+    Change(at = 46, from = 45, stands = 2, ends = false),
+    Change(at = 47, from = 46, stands = 0, ends = false),
+    Change(at = 48, from = 48, stands = 4, ends = false),
+    Change(at = 60, from = 56, stands = 3, ends = true),
+    Change(at = 61, from = 60, stands = 2, ends = true),
+    Change(at = 62, from = 61, stands = 0, ends = true),
+    Change(at = 63, from = 63, stands = 0, ends = false)
+  ])
+  let rows = stack(Lists.List(Row))
+  let data = stack(Lists.List(u8))
+  let chains = stack(Lists.List(u32))
+  describe(
+    r = &r,
+    steps = steps,
+    changes = changes,
+    offset = 256,
+    size = 70,
+    origin = Origin(code = 4096, data = 8192),
+    rows = &rows,
+    data = &data,
+    chains = &chains,
+  )
+  let text: [u8] = data.used()
+  not r.short and rows.count == 4 and chains.count == 1
+  // What makes the frame, then all of it: push rbp, push rbx and the room, each behind so many bytes.
+  rows.get(0) == Row(begin = 4096 + 272, end = 4096 + 301, info = 8192)
+  (text[0..10] else "") == numbers([1, 10, 3, 0, 10, 0x22, 5, 0x30, 1, 0x50])
+  // Between two steps back only some stand.
+  rows.get(1) == Row(begin = 4096 + 301, end = 4096 + 302, info = 8192 + 12)
+  (text[12..20] else "") == numbers([1, 0, 2, 0, 0, 0x30, 0, 0x50])
+  (rows.get(2) else Row()).end == 4096 + 303
+  // The rest names what makes the frame.
+  rows.get(3) == Row(begin = 4096 + 304, end = 4096 + 319, info = 8192 + 28)
+  (text[28..32] else "") == numbers([0x21, 0, 0, 0]) and chains.get(0) == 32
+  (load(u32, text[32..] else "") else 0) == 4096 + 272
+  (load(u32, text[40..] else "") else 0) == 8192
+  stand(steps, 1, 7) == Stand(at = 7, bytes = 16, kept = true) and stand(steps, 4, 0).based
+}

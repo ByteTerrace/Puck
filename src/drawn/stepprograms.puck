@@ -241,8 +241,15 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
   if q == 16 {
     let two = draw(&p, kind, level + 1)
     if p.lanes > 1 { return joined(&p, .smaller, one, two) }
-    let whole = joined(&p, .choice, one, two)
-    let left = draw_name(&p, .fixed)
+    // Of two ways that are the same name nothing is left, and nothing of what they hang on.
+    let is_same = node(&p, one).does == .name and node(&p, two).does == .name and node(&p, one).a == node(&p, two).a
+    let whole = if is_same then one else joined(&p, .choice, one, two)
+    // What a condition says of a number can prove that it is not 0, and then its division takes no `else`.
+    var left = draw_name(&p, .fixed)
+    for _ in 0..3 {
+      if divides(&p, whole, node(&p, left).a, 0) { left = named(&p, (node(&p, left).a + 1) % 3) }
+    }
+    if divides(&p, whole, node(&p, left).a, 0) { return one }
     let right = if p.drawn.is_so(50) then draw_name(&p, .fixed) else draw(&p, .fixed, level + 1)
     let asked = joined(&p, .difference, left, right)
     if whole == one or asked == left { return one }
@@ -262,7 +269,9 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
   if kind == .fixed and p.drawn.is_so(20) { return rounded(&p, .turned, .fixed, draw(&p, .unit, level + 1), 0) }
   let square = p.drawn.below(3)
   let own = if square == 0 then single(&p, .size, one) else named_square(&p, kind)
-  let all = if square == 2 then joined(&p, .sum, own, named_square(&p, kind)) else own
+  let sum = if square == 2 then joined(&p, .sum, own, named_square(&p, kind)) else own
+  // What a division leaves can lie above the middle to the next root where the whole number below does not.
+  let all = if p.drawn.is_so(30) then divided(&p, sum, p.drawn.below(length(divisors))) else sum
   let from = node(&p, all)
   let twice = 2 * fraction_of(kind)
   let is_small = from.over < 1024
@@ -270,6 +279,23 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
       and from.bits + twice <= from.frac + 240
       and from.bits <= 200
   return if is_small then rounded(&p, .root, kind, all, 0) else one
+}
+
+// Whether the node [at] divides by the name [own] itself.
+positional fn divides(p: &Program, at: u32, own: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
+  if level == 20 { return true }
+  let one = node(&p, at)
+  match one.does {
+    name, constant { return false }
+    sum, difference, product, smaller, greater { }
+    opposite, size, root, turned, over { return divides(&p, one.a, own, level + 1) }
+    quotient {
+      let by = node(&p, one.b)
+      if by.does == .name and by.a == own { return true }
+    }
+    choice { if divides(&p, one.c, own, level + 1) or divides(&p, one.d, own, level + 1) { return true } }
+  }
+  return divides(&p, one.a, own, level + 1) or divides(&p, one.b, own, level + 1)
 }
 
 // Whether a divisor in the node [at] can be 0.
@@ -724,7 +750,10 @@ positional fn answer(p: &Program, whole: u32) -> u64? {
 
 positional fn signed(p: &Program, a: u64) -> u64 { return if p.drawn.is_so(40) then wrap(0 - a) else a }
 
-positional fn draw_raw(p: &Program, at: u32, is_even: bool) -> u64 {
+// What all numbers of a call have in common: nothing, few factors but two, that they lie at the ends, or next to 0.
+enum Mood: u8 { any = 0 even = 1 ends = 2 tiny = 3 }
+
+positional fn draw_raw(p: &Program, at: u32, mood: Mood) -> u64 {
   let kind = kind_of(at)
   if kind == .whole {
     let q = p.drawn.below(6)
@@ -734,10 +763,10 @@ positional fn draw_raw(p: &Program, at: u32, is_even: bool) -> u64 {
   }
   let end: u64 = (1 << 63) - 1
   let odd = u64(p.drawn.below(8) * 2 + 1)
-  let q = if is_even then 0 else p.drawn.below(16)
+  let q = if mood == .even then 0 else if mood == .ends then 5 else if mood == .tiny then 9 else p.drawn.below(16)
   let near = u64(p.drawn.below(4))
   // Of small odd numbers and powers of two the products and quotients often lie right between two steps.
-  if q < 3 { return signed(&p, wrap(odd << p.drawn.below(if is_even then 18 else 58))) }
+  if q < 3 { return signed(&p, wrap(odd << p.drawn.below(if mood == .even then 18 else 58))) }
   if q == 3 { return signed(&p, wrap((1u64 << p.drawn.below(63)) + near - 1)) }
   if q == 4 { return signed(&p, (u64(p.drawn.below(200)) << fraction_of(kind)) & end) }
   if q == 5 {
@@ -748,12 +777,16 @@ positional fn draw_raw(p: &Program, at: u32, is_even: bool) -> u64 {
   let other = p.given[p.drawn.below(5)]
   let size = (if other >> 63 == 1 then wrap(0 - other) else other) & end
   if q == 6 and size < 1 << 31 { return signed(&p, size * size + near) }
-  if q == 7 { return signed(&p, min(size, end - near) + near) }
+  if q == 7 {
+    // Half of another or twice as much, for a comparison with half of one.
+    let own = if near == 3 then size >> 1 else if near == 2 then (size & (end >> 1)) << 1 else size
+    return signed(&p, min(own, end - near) + near % 2)
+  }
   if q == 8 {
     let k = u64(p.drawn.below(1 << 23))
     return if kind == .unit then (1 << 62) - 1 + near else (((k * k) << 16) + k + near % 2) & end
   }
-  if q == 9 { return near * near }
+  if q == 9 { return signed(&p, near * near + (if mood == .tiny then u64(p.drawn.below(24)) else 0)) }
   let any = (u64(p.drawn.word()) << 32) | p.drawn.word()
   return signed(&p, (any & end) >> p.drawn.below(63))
 }
@@ -784,7 +817,18 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   p.lanes = if p.drawn.is_so(25) then 2 + p.drawn.below(3) else 1
   let sort = p.drawn.below(20)
   p.is_far = not p.drawn.is_so(25)
-  let whole = draw(&p, p.kind, 0)
+  var whole = draw(&p, p.kind, 0)
+  if sort >= 17 and p.lanes == 1 and p.drawn.is_so(25) {
+    // Half of a number against another, which takes one bit more than a word.
+    let half = put(&p, Node(does = .constant, kind = p.kind, a = 1, frac = 1, bits = 1))
+    whole = joined(&p, .product, draw_name(&p, p.kind), half)
+  }
+  if sort < 2 {
+    // Squares added up, which at the ends of the type take more than 128 bits.
+    whole = named_square(&p, p.kind)
+    for _ in 0..1 + p.drawn.below(3) { whole = joined(&p, .sum, whole, named_square(&p, p.kind)) }
+    if p.drawn.is_so(40) { whole = single(&p, .opposite, whole) }
+  }
   let own = node(&p, whole)
   p.form = if sort < 12 then .returned
       else if sort < 14 and own.bits <= own.frac + 62 then (if sort == 12 then .nearest else .under)
@@ -794,7 +838,7 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
       else .returned
   if p.form == .asked {
     p.compares = p.drawn.below(4)
-    p.other = if p.drawn.is_so(50) then draw_name(&p, p.kind) else draw(&p, p.kind, 2)
+    p.other = if p.drawn.is_so(60) then draw_name(&p, p.kind) else draw(&p, p.kind, 2)
     if joined(&p, .difference, whole, p.other) == whole { p.form = .returned }
   }
   p.can_fail = can_fail_in(&p, whole, 0) or (p.form == .asked and can_fail_in(&p, p.other, 0))
@@ -864,10 +908,11 @@ positional fn draw_call(p: &Program, whole: u32, call: u32 in 0..calls) {
   let numbers = stack([u64; 24])
   let gives = stack([u64; 4])
   var is_there = true
-  let is_even = p.drawn.is_so(25)
+  let by = p.drawn.below(16)
+  let mood: Mood = if by < 10 then .any else if by < 13 then .even else if by == 13 then .ends else .tiny
   for lane in 0..p.lanes {
     for i in 0..params {
-      p.given[i] = draw_raw(&p, i, is_even)
+      p.given[i] = draw_raw(&p, i, mood)
       // A `fixed64` has no least number that is one further from 0 than its greatest.
       if i < 3 and p.given[i] == 1 << 63 { p.given[i] = (1 << 63) + 1 }
       numbers[lane * params + i] = p.given[i]

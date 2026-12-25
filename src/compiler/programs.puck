@@ -36,6 +36,7 @@ import Stores
 import Supplied
 import Swaps
 import Texts
+import Unwinding
 import Verifier
 import Wasm
 import Weighed
@@ -489,8 +490,10 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   let linked = &w.linked
   let m = &w.merge.to
   let names = stack(Lists.List(u8))
+  let rows = stack(Lists.List(Unwinding.Row))
   let unwind = stack(Lists.List(u8))
-  let returns = stack(Lists.List(u32))
+  let chains = stack(Lists.List(u32))
+  let stands = stack(Lists.List(Unwinding.Stand))
   let functions = stack(Lists.List(Executables.Function))
   let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
   room.push(&names, 0)
@@ -502,17 +505,31 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
       begin = one.offset,
       size = wrap(u32(length(piece.bytes))),
       name = names.count,
-      unwind = Spans.Span(at = unwind.count),
-      returns = Spans.Span(at = returns.count),
+      stands = Spans.Span(at = stands.count),
     )
     for c in Pir.text(of = &m, symbol = piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)
-    if length(piece.unwind) > 0 {
-      room.push_all(&unwind, piece.unwind)
-      room.push_all(&returns, piece.leaves)
-      row.unwind.count = wrap(u32(length(piece.unwind)))
-      row.returns.count = wrap(u32(length(piece.leaves)))
+    let steps = piece.steps
+    var last = Unwinding.Stand()
+    for c in piece.changes {
+      var next = Unwinding.stand(steps, c.stands, c.at)
+      last.at = c.at
+      if next == last { continue }
+      room.push(&stands, next)
+      last = next
     }
+    row.stands.count = sat(stands.count - row.stands.at)
+    Unwinding.describe(
+      r = &room,
+      steps = steps,
+      changes = piece.changes,
+      offset = one.offset,
+      size = row.size,
+      origin = Unwinding.Origin(),
+      rows = &rows,
+      data = &unwind,
+      chains = &chains,
+    )
     room.push(&functions, row)
   }
   let imports = stack(Lists.List(Executables.Import))
@@ -547,8 +564,10 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   image.data = wrap(u32(64 * u64(m.cells.count)))
   image.functions = functions.used()
   image.names = names.used()
+  image.rows = rows.used()
   image.unwind = unwind.used()
-  image.returns = returns.used()
+  image.chains = chains.used()
+  image.stands = stands.used()
   image.imports = imports.used()
   image.texts = texts.used()
   image.fixups = fixups.used()

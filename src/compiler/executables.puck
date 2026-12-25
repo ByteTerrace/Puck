@@ -13,6 +13,7 @@ import Integers
 import Memory
 import Spans
 import Texts
+import Unwinding
 import Views
 
 /// The most functions that a program can have.
@@ -30,11 +31,8 @@ export struct Function {
   size: u32
   /// Where its name begins in the names of the image.
   name: u32
-  /// Its bytes of the unwind data. A function that has none never moves the stack pointer. Every other one but the
-  /// entry begins with the four bytes that save RBP and copy RSP to it.
-  unwind: Spans.Span
-  /// Its elements of the returns of the image.
-  returns: Spans.Span
+  /// Its elements of the stands of the image. A function that has none never moves the stack pointer.
+  stands: Spans.Span
 }
 
 /// A function of the system: its library, its name there, and the version that an ELF file can ask for. Each is a run
@@ -60,10 +58,14 @@ export struct Image {
   functions: [Function]
   /// The names of the functions, each with a zero byte after it, and a zero byte before the first.
   names: [u8]
-  /// How Windows unwinds the functions: their UNWIND_INFO.
+  /// How Windows unwinds the functions: the stretches of code with a frame in their order, and their UNWIND_INFO. These
+  /// count from the start of the code and of the unwind data, as three words in the latter do from each of its
+  /// [chains].
+  rows: [Unwinding.Row]
   unwind: [u8]
-  /// Where the functions return after they gave RBP back, each counted from the start of its function and rising.
-  returns: [u32]
+  chains: [u32]
+  /// Where in each function its frame changes, in the order of its code.
+  stands: [Unwinding.Stand]
   imports: [Import]
   texts: [u8]
   fixups: [Fixup]

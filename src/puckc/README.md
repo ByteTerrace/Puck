@@ -369,13 +369,14 @@ keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says 
 how many lines with `=>` were settled and priced and how, each version of a function for itself, how many modules were
 known by their texts, checked with their blocks, known by their code, tried or without a key, and why, and how long the parts
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
-it says how long each phase took. With `check --each` it says how many files of each kind there are and how many
-seconds their processes took for them, how many processes it started and how many files one ended, and how many
-marks and bytes of records there were. Images of several modules are made at the same
-time, each on a thread of its own, so their parts together can take longer than the edit. Each has only its own
-functions from the last build, and none that another image makes just then. The machine code of the functions that
-an image or a program has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never
-hangs on how many there are.
+it says how long each phase took. It names the five modules whose check took longest, without the time for their lines
+with `=>`, which hangs on how many of these are known. With `check --each` it says how many files of each kind there
+are and how many seconds their processes took for them, how many processes it started and how many files one ended,
+and how many marks and bytes of records there were. Images of several modules are made at the same time, each on a
+thread of its own, so their parts together can take longer than the edit. Each has only its own functions from the
+last build, and none that another image makes just then. The machine code of the functions that an image or a program
+has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never hangs on how many
+there are.
 `PUCK_KEPT=prove` checks every module, proves and prices every line, tries every block and makes every program, image,
 function and shader again that was kept, and stops at the first that differs: then a key leaves something out. A result
 that differs goes from its file. `PUCK_GUARD=1` and `PUCK_PROOFS` try every block too. `PUCK_KEPT=doubt` shows that the

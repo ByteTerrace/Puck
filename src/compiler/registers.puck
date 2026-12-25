@@ -45,6 +45,9 @@ export struct Given {
   /// The registers of operands that it has for its own once it has read them, one for each [Machine.Take] that finds
   /// one: nothing needs the value behind it.
   lent: u64 = 0
+  /// Whether a copy, a call, a return or the start can find too few of [free] without those that the function saves and
+  /// without the slots from [Choice.parked] on.
+  is_tight: bool = false
 }
 
 /// Why there is no choice.
@@ -84,7 +87,8 @@ export positional fn is_broad(shapes: [Machine.Shape]) -> bool { return any(for 
 // The general registers in the order in which they are tried: first those that a call may change, and of these last the
 // ones that instructions take for themselves, then those that a function has to leave as they were.
 const tried: [u8] = [1, 6, 7, 8, 9, 2, 10, 11, 0, 3, 12, 13, 14, 15]
-const preserved: u64 = (1 << 3) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15)
+/// The registers that a function has to leave as they were, but for rbp.
+export const preserved: u64 = (1 << 3) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15)
 // All but rsp and rbp.
 const usable: u64 = Machine.vectors | Machine.masks | (Machine.generals - (1 << 4) - (1 << 5))
 // How many numbers a register can have.
@@ -122,6 +126,7 @@ struct Value {
   slot: u32            // and its slot if it has none.
   beside: u32          // The next value, and 1, in the same slot of the convention of calls.
   shape: Machine.Shape
+  is_around: bool      // Whether a step reads or writes it that stands around the part of the function that calls.
 }
 
 // A slot of the convention of calls: how much the value at hand would save there, and the first one, and 1, there.
@@ -169,7 +174,17 @@ positional fn pick(open: u64, last: bool) -> u64 {
 }
 
 positional fn value(w: &Work, v: u32) -> Value {
-  let none_such = Value(first = 0, last = 0, one = v, later = 0, own = 0, slot = 0, beside = 0, shape = Machine.Shape())
+  let none_such = Value(
+    first = 0,
+    last = 0,
+    one = v,
+    later = 0,
+    own = 0,
+    slot = 0,
+    beside = 0,
+    shape = Machine.Shape(),
+    is_around = false,
+  )
   return w.values[v] else none_such
 }
 
@@ -220,8 +235,10 @@ positional fn wishes(w: &Work) {
     let defined = s.defined(&w.f)
     let used = s.used(&w.f)
     let depth = w.lives.depth[n] else 0
+    let is_around = s.traits & .around != .none
     for turn in 0..2 {
       for o in if turn == 0 then defined else used {
+        if is_around { if let own = &w.values[o.value] { own.is_around = true } }
         if o.wish != Machine.nowhere { w.link(o.value, .wish, o.wish, depth) }
         if o.slot != Machine.nothing and o.value != Machine.nothing { w.link(o.value, .slot, o.slot, depth) }
       }
@@ -252,6 +269,14 @@ positional fn wishes(w: &Work) {
   }
 }
 
+// Whether one of two values is needed across a call and the other one around the part of the function that calls. As one
+// they would live in a register there that the function saves, and it would do so on every way.
+positional fn leads_out(w: &Work, a: u32, b: u32) -> bool {
+  let (x, y) = (w.life(a).calls, w.life(b).calls)
+  let (p, q) = (w.value(a).is_around, w.value(b).is_around)
+  return (x or y) and (p or q) and not (x and p) and not (y and q)
+}
+
 // Makes one of the values that are copied into each other, where they are of one shape and never needed at once.
 positional fn join(w: &Work) {
   for k in 0..=Lives.deepest {
@@ -259,13 +284,14 @@ positional fn join(w: &Work) {
       let (to, from) = (w.one_of(m.to), w.one_of(m.from))
       let gone = w.value(from)
       if m.depth != Lives.deepest - k or to == from or w.value(to).shape != gone.shape { continue }
-      var apart = w.lives.meet(w.life(to), w.life(from))
+      var apart = w.lives.meet(w.life(to), w.life(from)) or w.leads_out(to, from)
       each_link(w = &w, v = to, tie = .apart, do = (other) { if other == from { apart = true } })
       each_link(w = &w, v = from, tie = .apart, do = (other) { if other == to { apart = true } })
       if apart { continue }
       w.lives.join(to, from)
       w.append(to, gone.first, gone.last)
       if let own = &w.values[from] { own.one = to }
+      if let own = &w.values[to] { own.is_around = own.is_around or gone.is_around }
     }
   }
 }
@@ -734,8 +760,21 @@ positional fn loosen(w: &Work) {
     if min(popcount(left & Machine.generals), popcount(left & Machine.vectors)) < least {
       w.made.parked = w.made.slots
     }
+    let few = min(popcount(left & Machine.generals & ~preserved), popcount(left & Machine.vectors)) < least
+    if few and not w.is_direct(s) {
+      if let given = &w.made.given[n] { given.is_tight = true }
+    }
   }
   if w.made.parked != Machine.nothing { w.made.slots = sat(w.made.slots + park_slots(broad)) }
+}
+
+// Whether all that a step moves goes to general registers. Nothing goes through another one then, and two that would each
+// have what the other one has change places.
+positional fn is_direct(w: &Work, s: Machine.Step) -> bool {
+  if s.what == .leave {
+    return s.named & ~Machine.generals == 0 and not any(for u in s.used(&w.f) { u.slot != Machine.nothing })
+  }
+  return s.what != .call and all(for d in s.defined(&w.f) { w.value(d.value).own & Machine.generals != 0 })
 }
 
 // Whether a step moves something to a slot from another one, and something else out of that at the same time: only then
@@ -1045,4 +1084,39 @@ example {
   made.fault == .none and turned.in_register and on.in_register and next == turned
   given.lent == 1u64 << (turned.number & 63) and (made.temps.used()[given.temps] else 0) == Machine.nothing
   made.saved == 0
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  // The start defines 0. One way copies it to 2. The other one calls, which gives 1, calls again and copies 1 to 2. Both
+  // return 2.
+  let operands = stack([Machine.Operand; 8])
+  for k: u32 in 0..8 { operands[k] = Machine.Operand(if k == 1 or k == 6 or k == 7 then 2 else 0) }
+  operands[3] = Machine.Operand(1)
+  operands[6] = Machine.Operand(1)
+  operands[5] = Machine.Operand(2)
+  let shapes = stack([Machine.Shape; 3])
+  for v in 0..3 { shapes[v] = Machine.Shape() }
+  let steps = stack([Machine.Step; 10])
+  steps[0] = Machine.Step(first = 0, defines = 1, uses = 0, what = .enter, traits = .around)
+  steps[1] = Machine.Step(first = 0, defines = 0, uses = 0, what = .branch, traits = .around)
+  steps[2] = Machine.Step(first = 1, defines = 1, uses = 1, what = .copy, traits = .around)
+  steps[3] = Machine.Step(first = 0, defines = 0, uses = 0, label = 1, what = .jump, traits = .around)
+  steps[4] = Machine.Step(first = 0, defines = 0, uses = 0, what = .label)
+  steps[5] = Machine.Step(first = 3, defines = 1, uses = 1, what = .call)
+  steps[6] = Machine.Step(first = 0, defines = 0, uses = 0, what = .call)
+  steps[7] = Machine.Step(first = 5, defines = 1, uses = 1, what = .copy)
+  steps[8] = Machine.Step(first = 0, defines = 0, uses = 0, label = 1, what = .label, traits = .around)
+  steps[9] = Machine.Step(first = 7, defines = 0, uses = 1, what = .leave, traits = .around)
+  let f = stack(Machine.Function)
+  f = Machine.Function(steps = steps, operands = operands, shapes = shapes, labels = 2)
+  let made = stack(Choice)
+  solve(&f, &made, &arena.source)
+  let called = made.homes[1] else Home()
+  let given = made.homes[2] else Home()
+  // Only the value that the second call has to leave alone lives in a register that the function saves, though it is
+  // copied to the other one.
+  made.fault == .none and called.in_register and given.in_register
+  (preserved >> (called.number & 63)) & 1 == 1 and (preserved >> (given.number & 63)) & 1 == 0
 }

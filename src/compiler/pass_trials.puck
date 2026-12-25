@@ -424,10 +424,13 @@ fn @other(%n: u64) -> (u64) effect sim {
 """
 
 const parts: u32 = 5
-// The first memory holds the code on its way through all passes.
-const first_bytes: u64 = 393216
-const part_bytes: u64 = 163840
-const all_bytes: u64 = first_bytes + (parts - 1) * part_bytes
+// Where the memories end in one buffer. The first one holds the code on its way through all passes, and the third one
+// what becomes the machine code.
+const passed_end: u64 = 458752
+const chosen_end: u64 = 589824
+const emitted_end: u64 = 884736
+const linked_end: u64 = 966656
+const all_bytes: u64 = 1048576
 
 // What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of
 // who asked for it.
@@ -448,26 +451,11 @@ positional fn made_beside(
   let l = &h.linker
   let bench = &l.bench
   l.target = of.target
-  lend(&h.shortages[0], &bench.code.arena, &buffer[0..first_bytes], if part == 0 then refused else 0)
-  lend(
-    &h.shortages[1],
-    &bench.chosen.arena,
-    &buffer[first_bytes..first_bytes + part_bytes],
-    if part == 1 then refused else 0,
-  )
-  lend(
-    &h.shortages[2],
-    &bench.emitting,
-    &buffer[first_bytes + part_bytes..first_bytes + 2 * part_bytes],
-    if part == 2 then refused else 0,
-  )
-  lend(
-    &h.shortages[3],
-    &l.arena,
-    &buffer[first_bytes + 2 * part_bytes..first_bytes + 3 * part_bytes],
-    if part == 3 then refused else 0,
-  )
-  lend(&h.shortages[4], &h.arena, &buffer[first_bytes + 3 * part_bytes..], if part == 4 then refused else 0)
+  lend(&h.shortages[0], &bench.code.arena, &buffer[0..passed_end], if part == 0 then refused else 0)
+  lend(&h.shortages[1], &bench.chosen.arena, &buffer[passed_end..chosen_end], if part == 1 then refused else 0)
+  lend(&h.shortages[2], &bench.emitting, &buffer[chosen_end..emitted_end], if part == 2 then refused else 0)
+  lend(&h.shortages[3], &l.arena, &buffer[emitted_end..linked_end], if part == 3 then refused else 0)
+  lend(&h.shortages[4], &h.arena, &buffer[linked_end..], if part == 4 then refused else 0)
   bench.code.room.open(&bench.code.arena.source)
   l.room.open(&l.arena.source)
   h.stays.open(&h.arena.source)
@@ -778,6 +766,86 @@ example {
   Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
 }
 
+// Three steps of a sum, whose second operands are worked out between them or in front of all, and two products by one
+// number, which stands behind or in front.
+const chains: [u8] = """
+module chains
+
+fn @inside(%a: ptr 32, %b: ptr 32, %flip: u64) -> (u64, u64, u64) effect sim {
+  %none = const bool false
+  %b0 = load u64, %b + 0
+  %x0 = xor %b0, %flip
+  %a0 = load u64, %a + 0
+  %s0, %c0 = add.carry %a0, %x0, %none
+  %b1 = load u64, %b + 8
+  %x1 = xor %b1, %flip
+  %a1 = load u64, %a + 8
+  %s1, %c1 = add.carry %a1, %x1, %c0
+  %b2 = load u64, %b + 16
+  %x2 = xor %b2, %flip
+  %a2 = load u64, %a + 16
+  %s2, %c2 = add.carry %a2, %x2, %c1
+  return %s0, %s1, %s2
+}
+
+fn @before(%a: ptr 32, %b: ptr 32, %flip: u64) -> (u64, u64, u64) effect sim {
+  %none = const bool false
+  %b0 = load u64, %b + 0
+  %x0 = xor %b0, %flip
+  %b1 = load u64, %b + 8
+  %x1 = xor %b1, %flip
+  %b2 = load u64, %b + 16
+  %x2 = xor %b2, %flip
+  %a0 = load u64, %a + 0
+  %s0, %c0 = add.carry %a0, %x0, %none
+  %a1 = load u64, %a + 8
+  %s1, %c1 = add.carry %a1, %x1, %c0
+  %a2 = load u64, %a + 16
+  %s2, %c2 = add.carry %a2, %x2, %c1
+  return %s0, %s1, %s2
+}
+
+fn @first(%x: ptr 16, %by: u64) -> (u128) effect sim {
+  %x0 = load u64, %x + 0
+  %p0 = mul.wide %x0, %by
+  %x1 = load u64, %x + 8
+  %p1 = mul.wide %x1, %by
+  %y = xor %p0, %p1
+  return %y
+}
+
+fn @last(%x: ptr 16, %by: u64) -> (u128) effect sim {
+  %x0 = load u64, %x + 0
+  %p0 = mul.wide %by, %x0
+  %x1 = load u64, %x + 8
+  %p1 = mul.wide %by, %x1
+  %y = xor %p0, %p1
+  return %y
+}
+"""
+
+// The carry goes from `add` to `adc` and `adc` in the flag either way. A word in memory is read where the product is
+// made, and the other factor stays in rdx for both: `mov rdx, rsi`, `mulx`, `mulx`.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  prepared(&of, &m, chains, OperatorRules.table, &supply)
+  let buffer = stack([u8; all_bytes])
+  let made: &[[u8]] = supply.zeros(4)
+  if length(made) != 4 { return false }
+  for row in 0..4 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
+  not supply.short and all(for one in made { one != "" })
+  made[0] == made[1] and made[2] == made[3]
+  let moved = Texts.find(text = made[2], part = factor_moved) else { return false }
+  Texts.find(text = made[2][moved + 1..] else "", part = factor_moved) == none
+}
+
+const factor_moved: [u8] = [0x48, 0x8B, 0xD6]
+
 // Whether the code of the only function in [text] has [part] in it.
 positional fn has_code(text: [u8], part: [u8]) -> bool {
   let kept = stack(Arenas.Arena)
@@ -789,6 +857,14 @@ positional fn has_code(text: [u8], part: [u8]) -> bool {
   if not prepared(&of, &m, text, OperatorRules.table, &supply) { return false }
   let buffer = stack([u8; all_bytes])
   return Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = part) != none
+}
+
+// The size of an element of an open type is so many bytes behind `null`, which is a number: `mov eax, 8` and `ret`.
+example {
+  has_code(
+    "module m\n\nfn @size() -> (u64) effect pure {\n  %none = const ptr null\n  %end = offset %none + 8\n  %size = convert u64, %end\n  return %size\n}\n",
+    [0xB8, 8, 0, 0, 0, 0xC3],
+  )
 }
 
 // A bit that two operations read goes into both. This is `(x & ((1 << n) - 1)) | (1 << n)`: `bzhi rax, rdi, rsi`,
@@ -947,6 +1023,27 @@ example {
   chooses(apart)
 }
 
+// The first step of a sort: two numbers change places where the second one is less.
+const in_order: [u8] = """
+module m
+
+fn @in_order(%to: ptr) -> () effect sim {
+  %a = load u64, %to + 0
+  %b = load u64, %to + 8
+  %is_less = lt %b, %a
+  %first, %second = if guessed %is_less -> (u64, u64) {
+    yield %b, %a
+  } else {
+    yield %a, %b
+  }
+  store %first, %to + 0
+  store %second, %to + 8
+  return
+}
+"""
+
+example { chooses(in_order) }
+
 // A rule is found however deep its left side goes.
 example {
   let kept = stack(Arenas.Arena)
@@ -977,9 +1074,9 @@ example {
   let buffer = stack([u8; all_bytes])
   made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text == ""
   let bench = &of.bench
-  bench.code.arena.over(&buffer[0..first_bytes])
-  bench.chosen.arena.over(&buffer[first_bytes..first_bytes + part_bytes])
-  bench.emitting.over(&buffer[first_bytes + part_bytes..first_bytes + 2 * part_bytes])
+  bench.code.arena.over(&buffer[0..passed_end])
+  bench.chosen.arena.over(&buffer[passed_end..chosen_end])
+  bench.emitting.over(&buffer[chosen_end..emitted_end])
   bench.code.room.open(&bench.code.arena.source)
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let nothing = stack(Stores.Store)

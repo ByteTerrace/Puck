@@ -1630,7 +1630,7 @@ positional fn collect_questions(node: &State, t: u64, home: bool) {
     node.turns[count] = Turn(drawn = lot(x.id, t, 0), world = asking.at)
     count += 1
   }
-  Sorts.sort(items = node.turns[0..count], less = is_before)
+  Sorts.sort(items = node.turns[0..count], room = stack([Turn; worlds_most]), less = is_before)
   for turn in 0..count { node.ask_all(&node.worlds[node.turns[turn].world]) }
 }
 

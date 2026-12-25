@@ -14,6 +14,7 @@ import Pages
 import PirText
 import Shortages
 import Supplies
+import Texts
 import Types
 
 // Something for each part of the checker that keeps lists: types of its own, an open one, a constant that code works
@@ -166,4 +167,44 @@ property(part: u32 in 0..parts) {
     not came.fits or (came.told == 0 and came.text == right.text)
     kept.reset(mark)
   }
+}
+
+// A number read from digits, as every parser has it: the product and the sum have one `else`, whose block does more than
+// to leave, so that both checks are made one.
+const digits: [u8] = """
+module Digits
+
+export fn number(text: [u8]) -> u64 {
+  var all: u64 = 0
+  var fits = true
+  for c in text {
+    all = all * 10 + (c & 15) else {
+      fits = false
+      break
+    }
+  }
+  return if fits then all else 1
+}
+"""
+
+// The product asks its own flag and the sum is made behind that, in the way where it held. So each jumps by the flag that it
+// just made, and none waits in a register for the other.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 262144]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let parsed = stack(Grammar.Parsed)
+  Grammar.read(source = digits, to = &parsed, from = &kept.source)
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 524288]))
+  let buffer = stack([u8; parts * part_bytes])
+  let table = stack([u8; 4 * table_bytes])
+  let came = checked(&desk, &parsed.tree, &buffer, &table, 0, 0, &supply)
+  came.fits and came.told == 0
+  let product = Texts.find(text = came.text, part = "mul.carry") else { return false }
+  let behind = came.text[product..]
+  let asked = Texts.find(text = behind, part = "if ") else { return false }
+  let sum = Texts.find(text = behind, part = "add.carry") else { return false }
+  asked < sum
 }

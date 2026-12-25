@@ -49,7 +49,8 @@ Ordinals count from zero. Each nonempty range starts on a 16-byte boundary
 and fits in text.
 
 Windows registers sorted, disjoint `RUNTIME_FUNCTION` rows
-`{u32 begin, u32 end, u32 unwind_info}` for non-leaf functions.
+`{u32 begin, u32 end, u32 unwind_info}` for the stretches of code with a
+[frame](executables.md#1-the-image). A chained `UNWIND_INFO` holds RVAs too.
 Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
 are 4-aligned in const with at least four bytes per unwind header.
 Linux uses frame pointers.
