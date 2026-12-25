@@ -1,0 +1,29 @@
+/// Whether two words share a bit in their low halves: the test reads these alone, and not the bits above.
+module Shares
+
+export fn is_low(x: u64, y: u64) -> bool { return wrap(u32(x & y)) != 0 }
+
+export fn chosen(x: u64, y: u64, p: u64, q: u64) -> u64 { return if wrap(u32(x & y)) == 0 then p else q }
+
+/// The same as a jump.
+export fn count_low(all: [u64], y: u64) -> u32 {
+  var n: u32 = 0
+  for x in all { if wrap(u32(x & y)) != 0 { n = wrap(n * 3 + 1) } }
+  return n
+}
+
+property(x: u32, y: u32, a: u32, b: u32) {
+  let one = (u64(a) << 32) | x
+  let two = (u64(b) << 32) | y
+  let shares = x & y != 0
+  is_low(x = one, y = two) == shares
+  chosen(x = one, y = two, p = 3, q = 5) == (if shares then 5 else 3)
+  count_low(all = stack([one]), y = two) == (if shares then 1 else 0)
+}
+
+example {
+  let high = stack([u64(4294967296)])
+  is_low(x = high[0], y = high[0]) == false
+  chosen(x = high[0], y = high[0], p = 3, q = 5) == 3
+  count_low(all = high, y = high[0]) == 0
+}

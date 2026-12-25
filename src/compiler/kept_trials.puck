@@ -1,0 +1,409 @@
+/// That the blocks of a module passed, for the next time that somebody tries them ([KeptResults]). One trial of a
+/// module is one result: its blocks are tried on one interpreter, their machine code is made at once, and what a small
+/// function becomes in one of them follows from who else calls it.
+///
+/// The key has all that the trial reads ([key_of]):
+///
+/// - what makes it: the code that tries blocks and that makes and runs their machine code ([OwnCode]), and the number
+///    that indexes hash from ([front_of]),
+/// - what runs it: whether machine code runs at all, on how much stack, for which system, which instruction sets and
+///    which processor. Two processors of one maker and model give the same floating-point numbers, others need not,
+/// - the text of the module, which has what no code has: what is said behind `when` and `via`, and what else is tested,
+/// - of each block its name, its sort, how many conditions it has, and its inputs ([Drawn.put_key]),
+/// - all code that is linked for it, by name, with that of other modules ([Reached]), and whether something of that is
+///    not there, since then no machine code is made.
+///
+/// Some modules have no key and are tried each time ([Why]). A block reaches no file and no clock: what a system gives
+/// is not there in a trial. Whoever gives blocks a file puts the digest of that file into the key, one for the whole
+/// file and not for what a block takes of it.
+///
+/// Only a pass is kept, with its counts ([Tried.Told]). A block that fails is told each time, with the input that shows
+/// it. One that takes too long on the clock fails, so a pass never hangs on how busy a machine was.
+///
+/// Two things are left to luck, as they are where nothing is kept: a fault of the compiler by which machine code reads
+/// bytes of the stack that nobody wrote can stay unseen, and what was lucky once is kept. Trying it again shows it no
+/// sooner than it did before ([KeptResults.Results.proves]).
+///
+/// The module is raw because a [TrialCode.Host] has addresses.
+raw module KeptTrials
+import Arenas
+import Checking
+import Claimed
+import Drawn
+import KeptDigests
+import KeptResults
+import KeptSteps
+import Lists
+import Merged
+import OwnCode
+import Pens
+import Pir
+import PirText
+import Reached
+import Supplies
+import Texts
+import TrialCode
+import Tried
+
+/// Why the blocks of a module have no key.
+export enum Why: u8 {
+  none = 0        /// They have one.
+  unkept = 1      /// Nobody keeps results here.
+  cells = 2       /// They reach a cell, which one block leaves to the next as it is.
+  asks = 3        /// They reach a step that asks for the processor or the time. No key says what that answers.
+  lost = 4        /// Something has no digest, such as two functions with one name.
+}
+
+/// The digest that stands for a trial, or nothing and why there is none.
+export struct Key { digest: [u8] = "" why: Why = .none }
+
+/// How the modules with blocks came out, and how many blocks they have.
+export struct Counts {
+  found: u32         /// Modules that are known to pass,
+  found_blocks: u32
+  tried: u32         /// and those that were tried.
+  tried_blocks: u32
+  cells: u32         /// Of these the ones without a key, by the reason ([Why]).
+  asks: u32
+  lost: u32
+}
+
+/// Counts a module with the blocks in [told].
+export positional fn count(to: &Counts, is_found: bool, why: Why, told: Tried.Told) {
+  let blocks = sat(sat(told.examples + told.properties) + told.identities)
+  if is_found {
+    sat(to.found += 1)
+    sat(to.found_blocks += blocks)
+    return
+  }
+  sat(to.tried += 1)
+  sat(to.tried_blocks += blocks)
+  if why == .cells { sat(to.cells += 1) }
+  if why == .asks { sat(to.asks += 1) }
+  if why == .lost { sat(to.lost += 1) }
+}
+
+/// What [of] has, for whoever asks.
+export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
+  return room.joined([
+    "blocks: ",
+    room.decimal(of.found_blocks),
+    " of ",
+    room.decimal(of.found),
+    " modules known by their keys, ",
+    room.decimal(of.tried_blocks),
+    " of ",
+    room.decimal(of.tried),
+    " tried; of these modules without a key: ",
+    room.decimal(of.cells),
+    " reach a cell, ",
+    room.decimal(of.asks),
+    " ask for the processor or the time, ",
+    room.decimal(of.lost),
+    " have code without a digest"
+  ])
+}
+
+// The words of a result.
+const told_words: u32 = 12
+
+/// The key of all that the keys here have in common: the code of this compiler that tries blocks, where [compiler] is
+/// the digest of the whole program, and the number [secret] that its indexes hash from.
+export positional fn front_of(compiler: [u8], secret: u64, room: &Supplies.Supply) -> [u8] {
+  if compiler == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.digest(OwnCode.digest_of(OwnCode.trial, compiler))
+  let _ = p.digest(OwnCode.digest_of(OwnCode.host, compiler))
+  let _ = p.long(secret)
+  return if p.is_whole() then KeptDigests.digest(&room, p.text.used()) else ""
+}
+
+// Puts [bytes] behind [to], and how many there are.
+positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u32), bytes: [u8]) {
+  room.push(&to, wrap(u32(length(bytes))))
+  for k in 0..(length(bytes) + 3) / 4 {
+    var word: u32 = 0
+    for n in 0..4u32 { word = word | (u32(bytes[4 * k + n] else 0) << (8 * n)) }
+    room.push(&to, word)
+  }
+}
+
+positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: TrialCode.Host) {
+  for is in stack([TrialCode.is_there(host), host.sha, host.upper, host.windows]) {
+    room.push(&to, if is then 1 else 0)
+  }
+  room.push_all(&to, [wrap(u32(host.stack)), wrap(u32(host.stack >> 32)), host.model])
+  room.push_all(&to, [host.maker.x, host.maker.y, host.maker.z, host.maker.w])
+}
+
+// Puts what [Tried.run] reads of the blocks of [c] beside their code in [m].
+positional fn put_blocks(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply, to: &Lists.List(u32)) {
+  let rows = Merged.by_symbol(&room, &m)
+  for k in 0..c.tests.count {
+    let test = c.tests.used()[k] else { break }
+    let row = Tried.row_of(&c, &m, rows, test)
+    if row == 0 { continue }
+    put_text(&room, &to, c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name))
+    // Which of them are versions of one block.
+    let first = first_position(for one in c.tests.used() where one.node == test.node) else 0
+    let about = Tried.about(&c, test)
+    let asked = if about == .identity then Tried.conditions(&c, test) else 0
+    room.push_all(&to, [u8(about), asked, wrap(u32(first))])
+    let i = stack(Drawn.Inputs)
+    Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, rows, row - 1))
+    Drawn.put_key(&i, &room, &to)
+  }
+}
+
+/// Has [to] be the key of the trial of the blocks of [c] by [host]. [m] is the code of these with that of all it calls.
+/// [front] is that of [front_of], and [text] the digest of the source of the module.
+export positional fn key_of(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  front: [u8],
+  text: [u8],
+  host: TrialCode.Host,
+  to: &Key,
+) {
+  if front == "" or text == "" {
+    to.why = .lost
+    return
+  }
+  let words = stack(Lists.List(u32))
+  put_text(&room, &words, front)
+  put_text(&room, &words, text)
+  put_host(&room, &words, host)
+  put_blocks(&c, &m, &room, &words)
+  to = key_with(&m, &room, words.used())
+}
+
+// The key of [words] and of the code [m].
+positional fn key_with(m: &Pir.Module, room: &Supplies.Supply, words: [u32]) -> Key {
+  if m.cells.count != 0 { return Key(why = .cells) }
+  if any(for step in m.steps.used() { step.op == .processor or step.op == .enabled_state or step.op == .stamp }) {
+    return Key(why = .asks)
+  }
+  let w = stack(Reached.Walk)
+  w.open(&room.from, false)
+  w.is_named = true
+  w.put(stack([u32(KeptSteps.Of.trial)]))
+  w.put(words)
+  // Without all of the code no block runs as machine code.
+  w.put(stack([if any(for one in m.externals.used() { one.convention == .puck }) then 1u32 else 0]))
+  w.join(Pir.text(of = &m, symbol = m.name), &m, stack(Reached.Known), &room.from)
+  for f in m.functions.used() { w.root(Pir.text(of = &m, symbol = f.name), true) }
+  let made = w.key(true)
+  return if made == "" then Key(why = .lost) else Key(digest = made)
+}
+
+/// Whether [held] knows that the trial with [key] passed. Then [to] gets its counts.
+export positional fn find(held: &KeptResults.Results, key: [u8], to: &Tried.Told) -> bool {
+  let words = held.find(key) else { return false }
+  if length(words) != told_words { return false }
+  to.examples = words[0]
+  to.properties = words[1]
+  to.identities = words[2]
+  to.whole = words[3]
+  to.inputs = u64(words[4]) | (u64(words[5]) << 32)
+  to.cut = words[6]
+  to.cut_inputs = u64(words[7]) | (u64(words[8]) << 32)
+  to.no_sha = words[9]
+  to.coded = words[10]
+  to.upper = words[11] != 0
+  return true
+}
+
+/// Notes that the trial with [key] passed with the counts [told].
+export positional fn put(held: &KeptResults.Results, key: [u8], told: Tried.Told) {
+  held.put(
+    key,
+    [
+      told.examples,
+      told.properties,
+      told.identities,
+      told.whole,
+      wrap(u32(told.inputs)),
+      wrap(u32(told.inputs >> 32)),
+      told.cut,
+      wrap(u32(told.cut_inputs)),
+      wrap(u32(told.cut_inputs >> 32)),
+      told.no_sha,
+      told.coded,
+      if told.upper then 1 else 0
+    ],
+  )
+}
+
+/// Whether nothing is wrong with the form of the blocks of [c], which hangs on what the checker says of names and not
+/// on what the blocks do ([Claimed]). A trial that passed did not find anything either, unless a name led elsewhere.
+export positional fn are_told(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply) -> bool {
+  let rows = Merged.by_symbol(&room, &m)
+  for k in 0..c.tests.count {
+    let test = c.tests.used()[k] else { break }
+    if Tried.row_of(&c, &m, rows, test) == 0 or Tried.about(&c, test) != .identity { continue }
+    let faults = stack(Lists.List(Claimed.Fault))
+    Claimed.list(&c, &m, &room, test, &faults)
+    if faults.count != 0 { return false }
+  }
+  return true
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+fn @f'example(%at: ptr 576) -> (u32) effect sim {
+  %a = const u32 7
+  %b = call @Other.own(%a) -> (u32)
+  %c = lookup u32, @t, %b
+  return %c
+}
+
+fn @Other.own(%n: u32) -> (u32) effect pure {
+  %a = const u32 9
+  %b = add.wrap %n, %a
+  %c = const u32 1
+  %d = and %b, %c
+  return %d
+}
+
+fn @Other.next(%n: u32) -> (u32) effect pure {
+  %b = add.wrap %n, %n
+  return %b
+}
+
+"""
+
+// The key of the trial with [words] of [sample] with [now] for each [was].
+positional fn key_for(room: &Supplies.Supply, was: [u8], now: [u8], words: [u32]) -> Key {
+  let source = stack(Lists.List(u8))
+  var rest = sample
+  while length(rest) > 0 bound greatest(u32) {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return Key(why = .unkept) }
+  return key_with(&m, &room, words)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let first = key_for(&room, "", "", [1, 2])
+  let key = first.digest
+  key != "" and first.why == .none
+  key_for(&room, "", "", [1, 2]).digest == key
+  // What the block says, a function that it reaches in another module, a constant and a table there, and which of two
+  // functions it calls.
+  for k in 0..5 {
+    let was: [u8] = if k == 0 then "u32 7"
+        else if k == 1 then "add.wrap %n, %a"
+        else if k == 2 then "u32 9"
+        else if k == 3 then "1, 2, 3"
+        else "call @Other.own"
+    let now: [u8] = if k == 0 then "u32 8"
+        else if k == 1 then "add.wrap %a, %a"
+        else if k == 2 then "u32 5"
+        else if k == 3 then "1, 2, 4"
+        else "call @Other.next"
+    let there = key_for(&room, was, now, [1, 2])
+    there.why == .none and there.digest != "" and there.digest != key
+  }
+  // Two names that change places: the code is the same, and what is said of it is not.
+  let named = key_for(&room, "@Other.own", "@Other.owm", [1, 2])
+  named.why == .none and named.digest != key
+  // What the caller says beside the code.
+  key_for(&room, "", "", [1, 3]).digest != key
+  key_for(&room, "", "", [1]).digest != key
+  // A cell is left to the next block as it is, and nobody says what a processor answers.
+  let cell = key_for(&room, "table @t", "cell @c\n\ntable @t", [1, 2])
+  cell.why == .cells and cell.digest == ""
+  let asks = key_for(&room, "  return %b", "  %x = xcr0\n  return %b", [1, 2])
+  asks.why == .asks and asks.digest == ""
+  // One name for two functions says of neither which it is.
+  key_for(&room, "@Other.next", "@Other.own", [1, 2]).why == .lost
+}
+
+// What the host can do counts, each part of it.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let host = TrialCode.Host(
+    place = null,
+    release = null,
+    call = ptr(8),
+    stack = 1 << 28,
+    sha = true,
+    upper = true,
+    windows = false,
+    maker = (1, 2, 3, 4),
+    model = 5,
+  )
+  let was = stack(Lists.List(u32))
+  put_host(&room, &was, host)
+  for k in 0..9 {
+    var other = host
+    if k == 0 { other.call = null }
+    if k == 1 { other.stack = 1 << 27 }
+    if k == 2 { other.stack = (1 << 28) + (1 << 32) }
+    if k == 3 { other.sha = false }
+    if k == 4 { other.upper = false }
+    if k == 5 { other.windows = true }
+    if k == 6 { other.model = 1 }
+    if k == 7 { other.maker.x = 0 }
+    if k == 8 { other.maker.w = 0 }
+    let now = stack(Lists.List(u32))
+    put_host(&room, &now, other)
+    now.used() != was.used()
+  }
+  // Another place of the same functions does not.
+  var moved = host
+  moved.call = ptr(16)
+  let now = stack(Lists.List(u32))
+  put_host(&room, &now, moved)
+  now.used() == was.used()
+  // The digests of the code and the number to hash from come before all of them.
+  let front = front_of("a digest of thirty-two bytes, or", 0, &room)
+  front != "" and front_of("", 0, &room) == ""
+  front_of("a digest of thirty-two bytes, or", 1, &room) != front
+  front_of("and another one of just as many.", 0, &room) != front
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let held = stack(KeptResults.Results)
+  held.room.open(&arena.source)
+  held.is_open = true
+  let key: [u8] = "a digest of thirty-two bytes, or"
+  let told = Tried.Told(
+    examples = 1,
+    properties = 2,
+    identities = 3,
+    whole = 4,
+    inputs = (1 << 40) + 5,
+    cut = 6,
+    cut_inputs = (1 << 50) + 7,
+    no_sha = 8,
+    coded = 9,
+    upper = true,
+  )
+  let now = stack(Tried.Told)
+  not find(&held, key, &now)
+  put(&held, key, told)
+  find(&held, key, &now) and now == told
+  let counts = stack(Counts)
+  counts.count(true, .none, told)
+  counts.count(false, .cells, told)
+  counts.found == 1 and counts.found_blocks == 6 and counts.tried_blocks == 6 and counts.cells == 1
+}

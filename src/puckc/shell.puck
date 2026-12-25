@@ -8,7 +8,6 @@ import Lists
 import Os
 import Pages
 import Paths
-import Pens
 import Supplies
 import Texts
 import Views
@@ -30,13 +29,15 @@ export struct Shell {
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say after each phase what memory holds.
-  tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]).
+  tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]),
+  proves_kept: bool   /// whether to make again what was kept, and to stop where that is something else,
+  /// and whether to change something of it first, which has to be found out.
+  doubts_kept: bool
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
   start: ptr      // Where the system put the arguments.
-  own: &[u8]          /// Room for the digest of the program that runs, as long as the command lives,
-  knows_own: bool     /// and whether somebody put it there.
+  kept: ptr       /// What the program has beside this as long as the command lives, or `null`.
 }
 
 /// Opens [m] for the process that began with [start].
@@ -56,7 +57,9 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
   m.tells_memory = map == "1"
   let kept = Os.variable(name = "PUCK_KEPT", to = &word) else ""
-  m.tells_kept = kept == "1" or kept == "prove"
+  m.doubts_kept = kept == "doubt"
+  m.proves_kept = m.doubts_kept or kept == "prove"
+  m.tells_kept = m.proves_kept or kept == "1"
   m.last = now()
   m.start = start
   m.most = 0
@@ -65,7 +68,6 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
-  m.own = m.room.zeros(Pens.digest_bytes)
   return true
 }
 

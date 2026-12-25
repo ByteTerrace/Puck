@@ -695,6 +695,48 @@ example {
   )
 }
 
+// Where only the low half of a sum of words is wanted, 32 bits are added, though the registers hold more. The code is
+// `mov rcx, [rdi]`, `add ecx, esi`, `mov [rdi], rcx` and `ret`: a sum of the word in memory would keep what goes out.
+const cut_in_place: [u8] = [0x48, 0x8B, 0x0F, 0x03, 0xCE, 0x48, 0x89, 0x0F, 0xC3]
+
+example {
+  has_code(
+    "module m\n\nfn @add(%own: ptr, %x: u64) -> () effect sim {\n  %a = load u64, %own + 0\n  %b = add.wrap %a, %x\n  %low = wrap u32, %b\n  %c = convert u64, %low\n  store %c, %own + 0\n  return\n}\n",
+    cut_in_place,
+  )
+}
+
+// What asks for the bits that the low halves of two words share leaves their other bits alone: `test edi, esi`.
+example {
+  has_code(
+    "module m\n\nfn @share(%x: u64, %y: u64) -> (bool) effect pure {\n  %none = const u32 0\n  %a = and %x, %y\n  %low = wrap u32, %a\n  %some = ne %low, %none\n  return %some\n}\n",
+    [0x33, 0xC0, 0x85, 0xF7, 0x0F],
+  )
+}
+
+// What this sum adds to the product is 0 in the only turn of the loop, which is found once the operations are chosen.
+// The product is one of words, and it was the sum that cut it: behind
+// `imul rdi, rsi`, `mov eax, edi` does so in its place.
+const once: [u8] = """
+module m
+
+fn @once(%x: u64, %y: u64, %at: u32) -> (u64, u64) effect pure {
+  %none = const u64 0
+  %five = const u32 5
+  %a.2, %more.2 = loop %k bound 1 carry(%a: u64 = %y, %more: u64 = %none) -> (u64, u64) {
+    %p = mul.wrap %x, %y
+    %t = add.wrap %p, %more
+    %low = wrap u32, %t
+    %b = convert u64, %low
+    %stays = eq %at, %five
+    next %b, %b while %stays
+  }
+  return %a.2, %more.2
+}
+"""
+
+example { has_code(once, [0x48, 0x0F, 0xAF, 0xFE, 0x8B, 0xC7]) }
+
 // A search for one of three arms, of which the last test chooses between two numbers. The arms are too large to be
 // written into both its sides.
 const three_arms: [u8] = """
