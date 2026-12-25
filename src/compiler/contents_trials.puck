@@ -75,6 +75,7 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
       least { made = min(one, two) }
       convert, wrap { made = one }
       bits_and { made = one & two }
+      bits_or { made = one | two }
       shift_left { made = if two < 64 then one << two else 0 }
       equal, unequal, less, greater, at_most, at_least { made = if step.op.holds(one, two) then 1 else 0 }
       select { made = if one != 0 then two else (p.held[c.read_at(at, 2)] else 0) }

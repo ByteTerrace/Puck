@@ -13,6 +13,9 @@
 ///     }
 ///     code.close()
 ///
+/// Several threads can call the blocks of one module. Each has what a call needs by itself, copies of the images too,
+/// since a block writes to the cells in them ([open_beside]).
+///
 /// The compiler knows no system by itself. Its caller gives it a [Host] whose functions make memory executable and call
 /// code there so that a fault or a loop without an end stops the call alone. The module is raw for these.
 ///
@@ -36,6 +39,7 @@ import Merged
 import Pages
 import Pir
 import Spans
+import Supplies
 import Texts
 import TrialDesks
 import TrialPages
@@ -59,6 +63,7 @@ export struct Host {
   call: ptr
   browser: TrialPages.Browser  /// What runs the WebAssembly in a page, where that is all that is tried.
   stack: u64           /// How much stack the thread has.
+  seats: u32           /// How many calls can run at the same time, each on a thread of its own.
   sha: bool            /// Whether the processor has the x86 SHA instructions.
   upper: bool          /// Whether the processor, or a browser, runs the code of the upper target.
   windows: bool
@@ -91,6 +96,7 @@ export struct Ended {
   way: Way
   count: u32           /// How many bytes [text] has.
   text: &[u8]          /// Room for the words of a fault.
+  seat: u32            /// Which of the calls that run at the same time this is, below [Host.seats].
   address: u64         /// Where the memory lies that the call could not use, for a fault of that kind.
 }
 
@@ -150,6 +156,9 @@ export struct Image {
   isa: u32             // 0 where it is the same for both, and [web_isa] where it went through WebAssembly.
   offsets: [u32]       // By block, from 1, or 0 for one that this thread has no stack for.
   cells: &[u8]         // Its cells.
+  from: u64            // Where that lies which the host placed there, without anything that a block wrote since,
+  bytes: u64           // how much it is,
+  executable: u64      // and how much of it is code.
 }
 
 /// What [isa] says of code that went through WebAssembly.
@@ -184,10 +193,62 @@ export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   return host.web == null or c.web.open(target = target, by = &by)
 }
 
-/// Gives back what [open] and [make] took.
-export fn close(c: &Code) {
+/// Has [c] hold nothing.
+export positional fn clear(c: &Code) {
+  let empty = stack(Code)
+  c = empty
+}
+
+/// Has [c], which holds nothing, call the blocks that [of] has made the code of, as the call number [seat] of those
+/// that run at the same time. It takes memory from [room], and what it takes of the system [close_beside] gives back.
+/// Nobody makes code with it. Returns `false` if the system gives no memory.
+export positional fn open_beside(c: &Code, of: &Code, seat: u32, room: &Supplies.Supply) -> bool {
+  let own = &c.desk.merge.room
+  c.host = of.host
+  c.system = of.system
+  c.placed = of.placed
+  own.open(&room.from)
+  c.ended.text = own.zeros(240)
+  c.ended.seat = seat
+  for k in 0..of.images.count {
+    let one = &of.images.used()[k] else { break }
+    var base = one.base
+    var cells = u64(address(one.cells))
+    // What a browser runs has its cells in one place, and one thread to call it.
+    if base != 0 {
+      let copy = place(at = c.host.place, bytes = ptr(one.from), count = one.bytes, executable = one.executable)
+      if copy == null { return false }
+      cells = wrap(cells - base + u64(copy))
+      base = u64(copy)
+    }
+    let image = Image(
+      base = base,
+      isa = one.isa,
+      offsets = one.offsets,
+      cells = view_from_pointer(&[u8], ptr(cells), min(length(one.cells), greatest(u32))),
+      from = one.from,
+      bytes = one.bytes,
+      executable = one.executable,
+    )
+    own.push(&c.images, image)
+  }
+  return not own.short
+}
+
+/// Gives back what [open_beside] took, and has [c] hold nothing. What a browser has stays with who placed it.
+export positional fn close_beside(c: &Code) {
+  c.release_all()
+  clear(&c)
+}
+
+positional fn release_all(c: &Code) {
   for one in c.images.used() { if one.base != 0 { release(at = c.host.release, copy = ptr(one.base)) } }
   for one in c.spaces.used() { system_of(&c)[0].release(at = ptr(one.at), bytes = one.bytes) }
+}
+
+/// Gives back what [open] and [make] took.
+export fn close(c: &Code) {
+  c.release_all()
   c.placed.take_away(c.host.browser)
   c.desk.close()
   if c.host.web != null { c.web.close() }
@@ -247,7 +308,15 @@ positional fn lay_web(c: &Code, told: &Texts.Writer) -> bool {
     if not c.placed.place(c.host.browser, &d, &work.made, &told) { return false }
     c.desk.merge.room.push(
       &c.images,
-      Image(base = 0, isa = web_isa, offsets = c.placed.offsets, cells = c.placed.cells),
+      Image(
+        base = 0,
+        isa = web_isa,
+        offsets = c.placed.offsets,
+        cells = c.placed.cells,
+        from = 0,
+        bytes = 0,
+        executable = 0,
+      ),
     )
     return not c.desk.merge.room.short
   }
@@ -344,7 +413,16 @@ positional fn lay_out(
   let first = if is_inside then sat(tables + inside.at) else cells
   let count = if is_inside then u64(inside.count) else slot - cells
   let own = view_from_pointer(&[u8], base + first, min(count, greatest(u32)))
-  room.push(&c.images, Image(base = u64(base), isa = isa, offsets = offsets, cells = own))
+  let image = Image(
+    base = u64(base),
+    isa = isa,
+    offsets = offsets,
+    cells = own,
+    from = u64(address(bytes)),
+    bytes = length(bytes),
+    executable = tables,
+  )
+  room.push(&c.images, image)
   return not room.short
 }
 
@@ -402,6 +480,15 @@ export positional fn address_of(c: &Code, image: u32, nth: u32) -> ptr {
   let one = &c.images.used()[image] else { return null }
   let offset = one.offsets[nth] else 0
   return if offset == 0 then null else ptr(one.base) + (offset - 1)
+}
+
+/// The address of the code of the function [name] in [image], or 0 if it has none there.
+export positional fn function_at(c: &Code, image: u32, name: [u8]) -> u64 {
+  let own = &c.images.used()[image] else { return 0 }
+  let symbol = Pir.find(of = &c.desk.merge.to, name = name) else { return 0 }
+  let from = if own.isa == 2 then &c.upper else &c.desk.linked
+  let one = from.functions.get(wrap((from.placed_at.get(symbol) else 0) - 1)) else { return 0 }
+  return sat(own.base + one.offset)
 }
 
 positional fn system_of(c: &Code) -> &[Pages.System] where length(result) == 1 {

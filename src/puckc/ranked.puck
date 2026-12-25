@@ -169,7 +169,6 @@ positional fn tell(
     a.say("Times are the price model's. How often a branch holds and a loop turns was counted: ")
     a.say_count("", c.worlds.count, if c.worlds.count == 1 then " world" else " worlds")
     a.say_count(" played ", Often.ticks, " ticks")
-    if not has_paths { a.say(", and what the node called of the library while it ran them is from the call records") }
     a.say(". A time holds that of what the function calls, so rows do not add up.\n")
   }
   if not g.timed {

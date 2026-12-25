@@ -97,6 +97,50 @@ export struct Cases {
   places: Lists.List(u32)
   /// How many cases were left out since a number in them was worked out from an address.
   unclear: u32
+  /// Where the cases have the address of a function, by case. Whoever runs them has the functions elsewhere and puts
+  /// his own address there ([roots_of]).
+  pointed: Lists.List(Pointed)
+  functions: Lists.List([u8])   /// Their names, each once.
+}
+
+/// In the case [of] the word at the byte [at] of its buffers is the address of the function [nth] of [Cases.functions],
+/// or if it [is_given] the number [at] of what the call took.
+export struct Pointed { of: u32 at: u32 nth: u32 is_given: bool = false }
+
+// Puts behind [to] where the case [of] has the address of a function of [m].
+positional fn find_functions(r: &Supplies.Supply, m: &Pir.Module, of: u32, given: [u128], open: [u8], to: &Cases) {
+  for k in 0..length(given) {
+    let one: u64 = given[k] else { continue }
+    if let nth = function_of(&r, &m, one, &to) {
+      r.push(&to.pointed, Pointed(of = of, at = sat(u32(k)), nth = nth, is_given = true))
+    }
+  }
+  for w in 0..length(open) / 8 {
+    let at: u32 = wrap(u32(8 * w))
+    let one: u64 = Views.read_number(open, at, 8, 0u64)
+    if let nth = function_of(&r, &m, one, &to) { r.push(&to.pointed, Pointed(of = of, at = at, nth = nth)) }
+  }
+}
+
+// Which of [Cases.functions] lies at [address], where the interpreter has the functions of [m], or `none`.
+positional fn function_of(r: &Supplies.Supply, m: &Pir.Module, address: u64, to: &Cases) -> u32? {
+  let row: u32 = address - Interpreter.functions_at else { return none }
+  let f = m.functions.get(row) else { return none }
+  let name = Pir.text(of = &m, symbol = f.name)
+  if let there = first(for k in 0..to.functions.count where (to.functions.get(k) else "") == name) { return there }
+  return r.put(&to.functions, name)
+}
+
+/// The functions [own] of [m], and those whose address the cases have: code that is made for these cases needs all of
+/// them.
+export positional fn roots_of(r: &Supplies.Supply, m: &Pir.Module, from: &Cases, own: [u32]) -> [u32] {
+  let all = stack(Lists.List(u32))
+  r.push_all(&all, own)
+  for name in from.functions.used() {
+    let symbol = Pir.find(of = &m, name = name) else { continue }
+    if not any(for x in all.used() { x == symbol }) { r.push(&all, symbol) }
+  }
+  return all.used()
 }
 
 // How much further everything lies in the second run of a case. All buffers begin at a multiple of 64.
@@ -273,6 +317,7 @@ export positional fn gather(
         r.push_all(&to.given, given)
         let open: &[u8] = r.zeros(length(from))
         for k in 0..length(open) { open[k] = from[k] else { break } }
+        find_functions(&r, &m, to.stacks.count, given, open, &to)
         r.push(&to.stacks, open)
         r.push(&to.held, Spans.since(at = first, end = to.places.count))
       } else {
@@ -288,8 +333,15 @@ export positional fn gather(
   return true
 }
 
-/// What a function did for all cases: [seen] has an element for each step of its module.
-export struct Measured { seen: &[Interpreter.Seen] nones: u32 }
+/// What a function did for all cases: [seen] and [led] have an element for each step of its module. [broken] is how
+/// many of the runs did not come to their end, and [why] what the last of these did.
+export struct Measured {
+  seen: &[Interpreter.Seen]
+  led: &[u32]
+  nones: u32
+  broken: u32
+  why: Interpreter.Stop = .none
+}
 
 positional fn returns_none(m: &Pir.Module, f: Pir.Function) -> bool {
   let gives = f.gives.each(m.outcomes.used())
@@ -314,7 +366,14 @@ export positional fn measure(
   run.module = m
   run.base = base
   if length(to.seen) != m.steps.count { to.seen = r.zeros(m.steps.count) }
+  if length(to.led) != m.steps.count { to.led = r.zeros(m.steps.count) }
   run.seen = to.seen
+  run.led = to.led
+  let there: &[u64] = r.zeros(from.functions.count)
+  for k in 0..length(there) {
+    let row = row_of(&m, from.functions.get(k) else "") else { continue }
+    there[k] = Interpreter.functions_at + row
+  }
   let frame: &[u8] = r.zeros(1 << 16)
   run.memory = &frame
   if not run.open(from = &r.from) { return false }
@@ -323,16 +382,32 @@ export positional fn measure(
   for pass: u32 in 0..2 {
     if pass == 0 and m.cells.count == 0 { continue }
     run.weight = if pass == 0 then 0 else 1
+    var next: u32 = 0
     for k in 0..from.stacks.count {
       let open = from.stacks.used()[k] else { break }
       let room = run.stack_on(wrap(u32(length(open))), &r.from) else { return false }
       for n in 0..length(open) { room[n] = open[n] else { break } }
       let args = run.arguments(from.count, &r.from) else { return false }
       for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
+      while next < from.pointed.count bound nowhere {
+        let one = from.pointed.get(next) else { break }
+        if one.of != k { break }
+        sat(next += 1)
+        let address = there[one.nth] else { continue }
+        if one.is_given {
+          args[one.at] = address else { continue }
+        } else {
+          Views.write_number(&room, one.at, 8, address)
+        }
+      }
       run.left = most_steps
       var stop = run.enter(f, &r.from)
       if stop == .none { stop = run.go(&r.from) }
       if pass == 1 and k < length(took) { took[k] = sat(most_steps - run.left) }
+      if stop != .done and pass == 1 {
+        sat(to.broken += 1)
+        to.why = stop
+      }
       if stop == .done and pass == 1 and maybe {
         let given = run.handed()
         if length(given) > 0 { if given[length(given) - 1] == 0 { sat(to.nones += 1) } }
@@ -349,6 +424,7 @@ export positional fn passes(
   m: &Pir.Module,
   r: &Supplies.Supply,
   seen: [Interpreter.Seen],
+  led: [u32],
   roots: [u32],
   times: u64,
 ) -> [Costs.Passes] {
@@ -359,8 +435,15 @@ export positional fn passes(
       let at: u32 = wrap(own.steps.at + k)
       let step = m.steps.get(at) else { break }
       let did = seen[at] else { break }
-      if (step.op != .call and step.op != .split) or did.whole == 0 { continue }
-      r.push(&all, Costs.Passes(from = own.name, to = step.symbol, times = did.whole))
+      if did.whole == 0 { continue }
+      if step.op == .call or step.op == .split {
+        r.push(&all, Costs.Passes(from = own.name, to = step.symbol, times = did.whole))
+      }
+      if step.op != .call_pointer { continue }
+      let row = led[at] else 0
+      if row == 0 { continue }
+      let there = m.functions.get(row - 1) else { continue }
+      r.push(&all, Costs.Passes(from = own.name, to = there.name, times = did.whole, is_led = true))
     }
   }
   return all.used()
@@ -372,6 +455,17 @@ export positional fn put_noted(r: &Supplies.Supply, from: &Pir.Module, seen: [In
   to = from
   Edited.own_rows(&r, &to)
   Interpreter.note(&to, seen)
+}
+
+// What a run did that ended so, behind "the last one".
+positional fn words_of(why: Interpreter.Stop) -> [u8] {
+  return match why {
+    fault { "ended with a fault." }
+    tired { "took more than ten million steps." }
+    asks_pointer { "called an address where no function lies." }
+    full { "found no memory." }
+    else { "did what no program does." }
+  }
 }
 
 // ---- What the cases did, in words
@@ -479,20 +573,30 @@ positional fn price(
     return true
   }
   let symbol = (m.functions.get(copy) else Pir.Function()).name
-  let roots = stack([u32; 1])
-  roots[0] = symbol
+  let roots = roots_of(&r, &m, &from, [symbol])
   let b = stack(Priced.Bench)
   var is_done = b.open(&by, upper) and b.weave(&m, roots, separate, stack(Stores.Store))
   if is_done {
     let did = stack(Measured)
     let place = row_of(&m, text.used()) else nowhere
     is_done = measure(&m, &r, place, &from, &did, r.zeros(0))
+    if is_done and did.broken > 0 {
+      b.close()
+      let why = stack(Lists.List(u8))
+      s.room.push_number(&why, did.broken)
+      s.room.push_all(&why, " of ")
+      s.room.push_number(&why, from.stacks.count)
+      s.room.push_all(&why, " calls did not come to their end: the last one ")
+      s.room.push_all(&why, words_of(did.why))
+      block.refused = why.used()
+      return true
+    }
     if is_done {
       Interpreter.note(&m, did.seen)
       let kept = stack(Lists.List(u8))
       s.room.push_all(&kept, shares(&m, &r, &did, &from, place))
       block.shares = kept.used()
-      let passed = passes(&m, &r, did.seen, roots, from.stacks.count)
+      let passed = passes(&m, &r, did.seen, did.led, [symbol], from.stacks.count)
       is_done = b.link(&by, &m, roots, stack(Stores.Store))
       if is_done { b.cost.tell(passed) }
     }

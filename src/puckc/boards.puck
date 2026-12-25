@@ -13,12 +13,14 @@ import Views
 const compared: u64 = 100
 const usual_width: u64 = 18
 
-const mark_width: u64 = 5
+const mark_width: u64 = 11
 // The marks as a line has them, in their order.
-const marks: [[u8]; CallTimes.Mark] = [counted = "-", guess = "guess", depth = "depth", stale = "stale"]
+const marks: [[u8]; CallTimes.Mark] = [counted = "-", guess = "guess", depth = "depth"]
+// Behind the mark, where a loop in the longest time has turns that nobody counted.
+const and_longest: [u8] = "/guess"
 
 /// The lines above those of the functions.
-export const head: [u8] = "# nanoseconds on the Steam Deck: usually, then at the longest\n# where nobody knows how often a loop turns: `each` element or `turn` of it, `at 100 each` for such loops in each other, or `no limit known`\n# each is a call by itself: calls behind each other overlap and take up to a few ns less. `usual` is for cases that the processor has not met before: a loop over the same cases guesses their jumps right\n# behind the two times: `-` where the turns, branches and calls of the usual one were counted, `guess` where a loop that nobody counted has 100 turns, 10 or its limit, `depth` where it calls itself as often as nobody knows, `stale` where the record of the worlds is of other code\n"
+export const head: [u8] = "# nanoseconds on the Steam Deck: usually, then at the longest\n# where nobody knows how often a loop turns: `each` element or `turn` of it, `at 100 each` for such loops in each other, or `no limit known`\n# each is a call by itself: calls behind each other overlap and take up to a few ns less. `usual` is for cases that the processor has not met before: a loop over the same cases guesses their jumps right\n# behind the two times: `-` where the turns, branches and calls of the usual one were counted, `guess` where a loop that nobody counted has 100 turns, 10 or its limit, `depth` where it calls itself as often as nobody knows, and behind a `/` the same of the longest one\n"
 
 /// A line. [mark] says what is known of the usual time, and [said] is what stands behind that, such as the shares of a
 /// `workload`.
@@ -35,8 +37,10 @@ export positional fn word_of(mark: CallTimes.Mark) -> [u8] { return marks[mark] 
 
 // The mark that [text] is, or `none`.
 positional fn mark_of(text: [u8]) -> CallTimes.Mark? {
-  let all: [CallTimes.Mark] = [.counted, .guess, .depth, .stale]
-  return first(for one in all where marks[one] == text { one })
+  let all: [CallTimes.Mark] = [.counted, .guess, .depth]
+  // The other mark follows from the longest time itself.
+  let end = Texts.end_of_part(text, '/')
+  return first(for one in all where marks[one] == text[0..end] { one })
 }
 
 // The first field of [text], which ends at two spaces, and where the next one begins.
@@ -119,10 +123,11 @@ export positional fn write(p: &Excerpts.Page, lines: [Line]) {
     write_times(&p, one.usual, one.longest)
     Columns.pad(&p.room, &p.text, from, 2 * usual_width + 2)
     p.write("  ")
-    if one.said == "" {
-      p.write(marks[one.mark])
-    } else {
-      Columns.put(&p.room, &p.text, marks[one.mark], mark_width)
+    let at = p.text.count
+    p.write(marks[one.mark])
+    if CallTimes.is_guess(one.longest) { p.write(and_longest) }
+    if one.said != "" {
+      Columns.pad(&p.room, &p.text, at, mark_width)
       p.write("  ")
       p.write(one.said)
     }

@@ -263,12 +263,15 @@ export struct Cost {
   /// Whether a loop had all the turns that its limit allows, though data can end it sooner, while the usual time was
   /// asked for.
   is_limited: bool
+  /// By function the one that it calls through an address, from 1, or [nowhere] if there are several ([tell]).
+  leads: &[u32]
   passes: &[u64]                       // By function how often it was called where that was counted,
   entries: &[u64]                      // and by cycle of calls how often from outside of that, or 0.
 }
 
 /// How often the function [from] called [to], both by their symbols. For a call from outside of the code [from] is 0.
-export struct Passes { from: u32 to: u32 times: u64 }
+/// Where it did so through an address [is_led].
+export struct Passes { from: u32 to: u32 times: u64 is_led: bool = false }
 
 // ---- Opening
 
@@ -321,6 +324,7 @@ export fn open_beside(c: &Cost, of: &Cost, by: &Pages.System) -> bool {
   c.calls = of.calls
   c.passes = of.passes
   c.entries = of.entries
+  c.leads = of.leads
   c.is_shared = of.is_shared
   c.cores = of.cores
   if not c.arena.open(by = &by, first = 1 << 26) { return false }
@@ -346,8 +350,14 @@ positional fn begin_lists(c: &Cost) {
 export positional fn tell(c: &Cost, passes: [Passes]) {
   c.passes = c.room.zeros(length(c.placed))
   c.entries = c.room.zeros(length(c.placed) + 1)
+  c.leads = c.room.zeros(length(c.placed))
   for one in passes {
     let to = c.place_of(one.to) else { continue }
+    if one.is_led {
+      let from = c.place_of(one.from) else { continue }
+      let had = c.leads[from] else { continue }
+      c.leads[from] = if had == 0 or had == sat(to + 1) then sat(to + 1) else nowhere else { continue }
+    }
     let called = c.placed[to] else { continue }
     let own = c.passes[to] else { continue }
     c.passes[to] = sat(own + one.times) else { continue }
@@ -1158,7 +1168,16 @@ positional fn call(c: &Cost, step: Instructions.Step, way: u32) -> u32 depth dee
     c.waits(way, took, u64(min(u128(weighed) * took / max(alone, 1), greatest(u64))))
     return way
   }
-  // A function of the system is charged for the call alone.
+  // Through an address goes what the runs saw there. Any other one, such as a function of the system, is charged for the
+  // call alone.
+  for from in 0..length(c.leads) {
+    let to = c.leads[from] else { break }
+    if to == 0 or to == nowhere { continue }
+    let own = c.placed[from] else { break }
+    if own.stands and step.at >= own.offset and step.at < u64(own.offset) + length(own.piece.bytes) {
+      return c.into(to - 1, way)
+    }
+  }
   c.waits(way, 0, 0)
   return way
 }

@@ -7,11 +7,25 @@ import Pages
 /// of the `count` addresses from `all` on and waits for that, or 0 for nobody, and what it gets as `given`. [by] is the
 /// address of the [Pages.System] from which each thread can take memory, and [cores] how many can work at a time.
 /// [beside] says that others who take memory from there work at the same time.
-export struct Crew { call: u64 = 0 given: u64 = 0 by: u64 = 0 cores: u32 = 1 beside: bool = false }
+///
+/// Tasks can wait for each other ([hold], [wait]). [sleep] is the address of a `fn(word: ptr, is: u32)`, which returns
+/// once somebody [wake]s who sleeps at `word`, or at once if the `u32` there is not `is`, and sometimes for no reason.
+/// [wake] is that of a `fn(word: ptr, count: u32)`.
+export struct Crew {
+  call: u64 = 0
+  given: u64 = 0
+  by: u64 = 0
+  cores: u32 = 1
+  beside: bool = false
+  sleep: u64 = 0
+  wake: u64 = 0
+}
 
 foreign puck {
   fn together(given: ptr, task: ptr, all: ptr, count: u32)
   fn alone(start: ptr) -> u32
+  fn sleep(word: ptr, is: u32)
+  fn wake(word: ptr, count: u32)
 }
 
 /// Runs the function at [task], a `foreign puck` one that takes an address and gives a number that nobody reads, once
@@ -42,4 +56,46 @@ export positional fn try_run(c: Crew, task: ptr, all: [u64]) {
 /// Where the threads of [c] take memory from.
 export positional fn system(c: Crew) -> &[Pages.System] where length(result) == 1 {
   return view_from_pointer(&[Pages.System], ptr(c.by), 1)
+}
+
+/// What the tasks of a crew share and change: one at a time has it ([hold]), and who finds nothing to do there waits
+/// until another one changed something ([wait], [ring]).
+export struct Gate {
+  held: u32    // 0 for nobody, 1 for one, and 2 where others may sleep until it is free.
+  rung: u32    // How often somebody rang.
+  waits: u32   // How many wait for that.
+}
+
+/// Waits until nobody else has [g], and has it from then on, up to [let_go].
+export positional fn hold(c: Crew, g: &Gate) {
+  if atomic_compare_exchange(u32, at = address(g.held), expected = 0, value = 1) == 0 { return }
+  while atomic_exchange(u32, address(g.held), 2) != 0 unbounded { rest(c, address(g.held), 2) }
+}
+
+/// Gives back what [hold] took.
+export positional fn let_go(c: Crew, g: &Gate) {
+  if atomic_exchange(u32, address(g.held), 0) == 2 { rouse(c, address(g.held), 1) }
+}
+
+/// Lets [g] go until somebody rings, and has it again then. Nothing may have changed for the one who waits, so it
+/// looks.
+export positional fn wait(c: Crew, g: &Gate) {
+  let rung = atomic_add(u32, address(g.rung), 0)
+  g.waits = sat(g.waits + 1)
+  let_go(c, &g)
+  while atomic_add(u32, address(g.rung), 0) == rung unbounded { rest(c, address(g.rung), rung) }
+  hold(c, &g)
+  g.waits = sat(g.waits - 1)
+}
+
+/// Has all who wait at [g] look again. The caller has it.
+export positional fn ring(c: Crew, g: &Gate) {
+  if g.waits == 0 { return }
+  let _ = atomic_add(u32, address(g.rung), 1)
+  rouse(c, address(g.rung), greatest(u32))
+}
+
+positional fn rest(c: Crew, at: ptr, is: u32) { if c.sleep != 0 { sleep(at = ptr(c.sleep), word = at, is = is) } }
+positional fn rouse(c: Crew, at: ptr, count: u32) {
+  if c.wake != 0 { wake(at = ptr(c.wake), word = at, count = count) }
 }

@@ -1,0 +1,29 @@
+/// A turn that stores each field twice, the first one the same both times and the second one not. `Reeled` once took
+/// the second store of the first field for a neighbour of the first store of the second one, and lost the last one.
+module StoredTwiceInATurn
+
+const most: u32 = 40
+
+struct Pair { x: u32 y: u32 }
+
+// It calls itself once, so that it is not taken into the caller, where it is plain that the rows lie apart.
+fn stores_twice(to: &[Pair], a: [Pair], deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    stores_twice(to = &to, a = a, deep = deep - 1)
+    return
+  }
+  for i in 0..min(length(to), length(a)) {
+    to[i].x = a[i].x
+    to[i].y = a[i].y
+    to[i].x = wrap((to[i].x ^ to[i].x) + to[i].x)
+    to[i].y = wrap((to[i].y ^ 5) + to[i].y)
+  }
+}
+
+property(n: u32 in 0..=most, seed: u32) {
+  let a = stack([Pair; most])
+  let to = stack([Pair; most])
+  for i: u32 in 0..most { a[i] = Pair(x = wrap(seed * (i + 1)), y = wrap(seed * (i + 7))) }
+  stores_twice(to = to[0..n], a = a[0..n], deep = 1)
+  all(for i in 0..n { to[i].x == a[i].x and to[i].y == wrap((a[i].y ^ 5) + a[i].y) })
+}

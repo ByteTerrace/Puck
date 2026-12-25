@@ -12,9 +12,11 @@ import Messages
 import Pir
 import Sessions
 import Shell
+import Shifts
 import Spans
 import Symbols
 import Texts
+import TrialCrews
 import Tried
 import Views
 import Workspace
@@ -477,14 +479,17 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
     }
     // The blocks of tests of what is edited are tried too.
     let told = stack(Tried.Told)
+    let asked = stack(Lists.List(u32))
     for k in 0..made[0].parts.count {
       let part = made[0].parts.get(k) else { break }
       let path = (made[0].sources.get(part.source) else Sessions.Source()).path
       let is_one = any(for at in files {
         Alterations.is_edited(&w.edits, at) and (t.sources.get(at) else Symbols.Source()).path == path
       })
-      if is_one { let _ = made[0].test(k, true, &told) }
+      if is_one { m.room.push(&asked, k) }
     }
+    let shares = stack(Lists.List(Shifts.Share))
+    let _ = TrialCrews.run(&made[0], asked.used(), true, Commands.deep_crew(&m), &told, &shares)
     if Symbols.is_wrong(&made[0]) {
       let _ = Messages.say(&m, &made[0])
       for one in made[0].messages.used() { if not one.remark { sat(w.errors += 1) } }

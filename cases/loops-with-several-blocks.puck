@@ -421,3 +421,27 @@ property(n: u32 in 0..=40, past: u32 in 0..=12, up: bool, down: bool, turned: bo
   copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u32)
   copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u64)
 }
+
+// ---- A store on one side of a branch, and a load behind it
+
+fn some_and_all(to: &[T], kept: &[T], x: T) where T in u8, u16, u32, u64 {
+  for i in 0..min(length(to), length(kept)) {
+    if to[i] % 2 == 0 { to[i] = wrap(to[i] + x) }
+    kept[i] = to[i]
+  }
+}
+fn keeps_what_is_stored(n: u32 in 0..=1100, at: u32 in 0..=17, x: T) -> bool where T in u8, u16, u32, u64 {
+  let to = stack([T; 1120])
+  let kept = stack([T; 1120])
+  for i: u32 in 0..1120 { to[i] = wrap(T(i * 7919)) }
+  some_and_all(to = &to[at..at + n], kept = kept[0..n], x = x)
+  for i: u32 in 0..n {
+    let was = wrap(T((at + i) * 7919))
+    if kept[i] != (if was % 2 == 0 then wrap(was + x) else was) or to[at + i] != kept[i] { return false }
+  }
+  return true
+}
+property(n: u32 in 0..=1100, at: u32 in 0..=17, x: u64) {
+  keeps_what_is_stored(n = n, at = at, x = wrap(u8(x))) and keeps_what_is_stored(n = n, at = at, x = wrap(u16(x)))
+  keeps_what_is_stored(n = n, at = at, x = wrap(u32(x))) and keeps_what_is_stored(n = n, at = at, x = x)
+}

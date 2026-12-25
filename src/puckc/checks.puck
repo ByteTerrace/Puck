@@ -209,7 +209,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   let let_go = stack(Lists.List(u8))
   s.put_let_go(&m.room, &let_go)
   Coverage.let_go(let_go.used(), options.json)
-  Linking.tell(&m, &s, "checking and trying the tests")
+  Linking.tell(&m, &s, "trying the tests")
   if any(for one in s.sources.used() { one.named and Cases.speaks(one.text) }) {
     let said = stack(Lists.List(u8))
     Cases.differences(&m, &s, &said)
