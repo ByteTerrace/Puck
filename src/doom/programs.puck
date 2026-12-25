@@ -14,7 +14,9 @@ import Heads
 import Keys
 import Letters
 import Menus
+import Mails
 import MulCrc
+import Nets
 import Noises
 import Palettes
 import Pictures
@@ -99,7 +101,8 @@ export struct Program {
   recorded: [u8; demo_bytes]
   recorded_count: u32 = 0
   // Of each player's command, a number from the tic that it was made for, by which others find out if they differ.
-  checks: [[i16; 16]; 4]
+  checks: [[i16; Nets.kept]; 4]
+  net: Nets.Net
 }
 
 /// What stays when the game is started again: the saved games and what the player chose, as it stayed in files.
@@ -221,6 +224,24 @@ positional fn read_words(w: &Wish, words: [u8], second: bool) {
   }
 }
 
+// Reads who else plays: `-net 1 10.0.0.2 10.0.0.3:5030` with the number of this player and where the others are, and
+// `-port 5030` with where this one is.
+positional fn read_net(n: &Nets.Net, words: [u8]) {
+  for i in 0..256 {
+    let word = word_of(words, i)
+    if word == "" { return }
+    let first = number_of(word_of(words, i + 1))
+    if word == "-port" and first > 0 and first < 65536 { n.port = first }
+    if word != "-net" or first < 1 or first > 4 { continue }
+    for k in 2..5 {
+      let other = word_of(words, i + k)
+      if (other[0] else '-') == '-' { break }
+      Nets.meet(&n, other)
+    }
+    Nets.begin(&n, u32(first) - 1)
+  }
+}
+
 positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, words: [u8]) {
   p.begun = true
   Wads.note_names(&p.index, &of)
@@ -233,10 +254,12 @@ positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, wor
   g.playing[0] = true
   let w = &p.wish
   read_words(&w, words, g.mode == .commercial)
+  read_net(&p.net, words)
   g.no_monsters = w.no_monsters
   g.fast_asked = w.fast
   g.respawn_asked = w.respawn
   g.deathmatch = w.fight
+  if p.net.on { return }
   if w.demo != 0 {
     g.demo = Wads.find(&of, w.demo)
     g.action = .play_demo
@@ -758,13 +781,19 @@ export positional fn turn_game(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads
     if g.playing[i] and g.players[i].living == .reborn and g.stage == .level { Rounds.bring_back(&g, i) }
   }
   act(&p, &k, &g, &of)
-  let slot = wrap(u32(g.tic)) % 16
+  let slot = wrap(u32(if p.net.on then p.net.tic else g.tic)) % Nets.kept
   for i in 0..4 {
     if not g.playing[i] { continue }
     let own = &g.players[i]
     own.cmd = cmds[i]
     if g.demo_playing { if not Rounds.read_demo(&g, &of, i) { end_demo(&p, &g) } }
     if g.demo_recording { record_command(&p, &own.cmd) }
+    let is = p.checks[i][slot]
+    if p.net.on and g.net_game and not g.net_demo and p.net.tic > i32(Nets.kept) and is != own.cmd.consistency {
+      p.net.fails = true
+      p.net.is = own.cmd.consistency
+      p.net.should_be = is
+    }
     p.checks[i][slot] = wrap(i16(wrap(if own.thing != 0 then g.things[own.thing].x else g.other_dice.at)))
   }
   special_buttons(&p, &g)
@@ -919,9 +948,17 @@ export positional fn turn(
   pwad: [u8],
   words: [u8],
   d: Desks.Desk,
+  came: Mails.Box,
+  mail: &Mails.Box,
   to: &[u8; Pictures.frame_bytes],
   colors: &[u32; 256],
 ) {
+  mail = Mails.Box()
+  if g.over and Nets.leaves(&p.net, &mail) {
+    mail.port = p.net.port
+    mail.near = p.net.near
+    return
+  }
   let given = given_by(wad, pwad, words)
   if given != k.given or g.over {
     if p.works { put_choices(&k, &p.menu, &g) }
@@ -940,12 +977,114 @@ export positional fn turn(
     if d.struck != u64x4(0) or d.clicked != 0 or d.pressed != 0 { g.over = true }
     return
   }
+  if p.net.on {
+    mail.port = p.net.port
+    mail.near = p.net.near
+    turn_with_others(&p, &k, &g, &of, d, came, &mail, &to, &colors)
+    return
+  }
   for part in 0..(if p.wish.is_timed then timed_tics else 1) {
     if p.report.shows { return }
     one_tic(&p, &k, &g, &of, d, &to, &colors)
     if not p.wish.is_timed { continue }
     p.report.pictures = MulCrc.hash(data = to[0..64000], seed = hash(colors[0], hash(colors[176], p.report.pictures)))
   }
+}
+
+// Goes on in a game with others by as many tics as there are commands of all for.
+positional fn turn_with_others(
+  p: &Program,
+  k: &Shelf,
+  g: &Games.Game,
+  of: &Wads.Files,
+  d: Desks.Desk,
+  came: Mails.Box,
+  mail: &Mails.Box,
+  to: &[u8; Pictures.frame_bytes],
+  colors: &[u32; 256],
+) {
+  let n = &p.net
+  if n.fails {
+    to = 0
+    let line = stack(Texts.Writer(to = stack([u8; 64])))
+    line.write("consistency failure: ")
+    line.write_number(n.is)
+    line.write(" should be ")
+    line.write_number(n.should_be)
+    Plates.write(&to, 90, line.shortened(), 176)
+    if d.struck != u64x4(0) { g.over = true }
+    return
+  }
+  if not n.begun {
+    let w = &p.wish
+    let asked = stack(Nets.Asked)
+    asked = Nets.Asked(
+      skill = if w.skill >= 0 then u32(min(w.skill, 4)) else 2,
+      episode = u32(clamp(w.episode, 1, 3)),
+      map = u32(clamp(w.map, 1, 63)),
+      deathmatch = w.fight,
+      no_monsters = w.no_monsters,
+      respawn = w.respawn,
+    )
+    if d.struck[0] & 2 != 0 { g.over = true }
+    if not Nets.agree(&n, came, &mail, &asked) {
+      to = 0
+      colors[0] = 0
+      colors[1] = 0xC0C0C0
+      Plates.write(&to, 90, "waiting for the other players", 1)
+      return
+    }
+    g.console = n.console
+    g.display = n.console
+    g.deathmatch = asked.deathmatch
+    g.no_monsters = asked.no_monsters
+    g.respawn_asked = asked.respawn
+    g.net_game = true
+    for i in 0..4 { g.playing[i] = i < n.count }
+    let _ = Rounds.begin_game(&g, &of, asked.skill, asked.episode, i32(asked.map))
+    if w.records { begin_record(&p, &g) }
+    p.palette = -1
+  }
+  let gone = Nets.take(&n, came)
+  if gone < 4 {
+    g.playing[gone] = false
+    let line = stack(Texts.Writer(to = stack([u8; 64])))
+    line.write("Player ")
+    line.write_number(gone + 1)
+    line.write(" left the game")
+    Heads.say(&g, &p.head, g.console, line.shortened())
+  }
+  take_desk(&p, &g, &of, d)
+  if g.to_title {
+    g.to_title = false
+    begin_title(&p, &g)
+  }
+  if not p.wipe.goes {
+    for i in 0..Nets.wanted(&n) {
+      if not Nets.has_room(&n) { break }
+      var own = command(&p, &g)
+      own.consistency = p.checks[g.console][u32(n.made & 0x7FFFFFFF) % Nets.kept]
+      Nets.note(&n, own)
+    }
+  }
+  Nets.tell_all(&n, &mail)
+  if not p.wipe.goes {
+    for i in 0..Nets.ready(&n, g.playing) {
+      let cmds = stack([Games.Command; 4])
+      Nets.commands(&n, &cmds)
+      turn_game(&p, &k, &g, &of, cmds)
+      wrap(n.tic += 1)
+      if n.tic & 127 == 0 { n.marks[u32(n.tic & 0x7FFFFFFF) / 128 % 8] = Rounds.digest(&g) }
+      if n.fails { return }
+    }
+    Sounds.follow(&g)
+  }
+  draw(&p, &g, &of, &to, &colors)
+}
+
+/// Whether the player has left, and the others know.
+export positional fn is_over(p: &Program, g: &Games.Game) -> bool {
+  return g.over and (not p.net.on or p.net.leaving >= 4)
 }
 
 positional fn one_tic(

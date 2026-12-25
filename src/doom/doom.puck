@@ -2,15 +2,17 @@
 // version 2 or later. So is this file: see README.md in this folder.
 /// The game as a world: what the player does goes in, and a frame and a tic of sound come out, 35 times a second. The
 /// data file of the game is given at the start as `wad`, one that changes it as `pwad`, and `words` are those of the
-/// command line, such as `-warp 1 3 -skill 4`.
+/// command line, such as `-warp 1 3 -skill 4`. Letters go to other machines that play the same game.
 module Doom
 import Desks
 import Games
+import Mails
 import Mixers
 import Pictures
 import Programs
 import Wads
 input desk: Desks.Desk
+input post: Mails.Box
 input wad: [u8]
 input pwad: [u8]
 input words: [u8]
@@ -23,12 +25,13 @@ export state {
   shelf: Programs.Shelf
   mouse: bool = false  // Whether the player steers with the mouse, so that no pointer is to be seen.
   over: bool = false
+  mail: Mails.Box
   mixer: Mixers.Mixer
   sound: [i16x2; Mixers.tick]
 }
 
 tick {
-  Programs.turn(&program, &shelf, &game, wad, pwad, words, desk, &points, &colors)
+  Programs.turn(&program, &shelf, &game, wad, pwad, words, desk, post, &mail, &points, &colors)
   if program.works and not program.wish.is_timed {
     let files = stack(Wads.Files(main = wad, extra = pwad, index = program.index))
     Mixers.turn(
@@ -42,7 +45,7 @@ tick {
     )
   }
   mouse = Programs.steers(&program, &game)
-  over = game.over
+  over = Programs.is_over(&program, &game)
 }
 
 // The color of the point of the frame in this column and row, as light, so that two can be mixed.
@@ -89,11 +92,13 @@ pass picture: graphics(screen, clear = (0, 0, 0, 1)) {
 world doom {
   rate 35
   seat desk
+  seat post
   data wad
   data pwad
   data words
-  Doom(desk = desk, wad = wad, pwad = pwad, words = words)
+  Doom(desk = desk, post = post, wad = wad, pwad = pwad, words = words)
   export sound = Doom.sound
+  export mail = Doom.mail
   export mouse = Doom.mouse
   export over = Doom.over
   budget { cpu 64 MiB, gpu 4 MiB }

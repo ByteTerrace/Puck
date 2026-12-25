@@ -1,0 +1,335 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Games of several players on several machines: each machine plays all of them, and tells the others what its own
+/// player did in each tic. A tic is played once that of everybody is there. This is the protocol of the source
+/// (`d_net.c` and the packets of `i_net.c`): eight bytes, and then the commands from one tic on that the other has not
+/// told to have. Who misses some asks for them.
+module Nets
+import Games
+import Mails
+
+/// How many commands are kept of each player.
+export const kept: u32 = 12
+const version: u8 = 110
+/// The port that machines have if none is said.
+export const usual_port: u16 = 5029
+
+const exits: u32 = 0x80000000
+const again: u32 = 0x40000000
+const setup: u32 = 0x20000000
+
+export struct Net {
+  on: bool = false
+  begun: bool = false                  /// whether all know what is played
+  console: u32 in 0..4 = 0
+  count: u32 in 1..=4 = 1              /// the machines, of which this is the first
+  addresses: [u32; 4]
+  ports: [u16; 4]
+  port: u16 = usual_port
+  near: bool = true                    /// whether all of them are this one
+  got: [bool; 4]                       // who answered to what is played
+  own: [Games.Command; kept]
+  all: [[Games.Command; kept]; 4]
+  // Of each machine: up to which tic its commands are there, from where it is told ours, and whether it misses some or we do.
+  tics: [i32; 4]
+  told: [i32; 4]
+  tell_again: [i32; 4]
+  misses: [bool; 4]
+  here: [bool; 4]
+  machine_of: [u32 in 0..4; 4]
+  made: i32 = 0                        // our commands so far
+  tic: i32 = 0                         /// the tics that were played
+  late: i32 in 0..=1 = 0                        // how many more commands to make at once
+  skip: i32 = 0
+  leads: [bool; 4]
+  turn: u32 = 0
+  before: i32 = 0
+  leaving: u32 = 0
+  /// The digests of the game at each 128th tic, by which one can hold two machines against each other.
+  marks: [u64; 8]
+  /// Whether two machines found that they do not play the same, and the two numbers.
+  fails: bool = false
+  is: i32 = 0
+  should_be: i32 = 0
+}
+
+/// What is played, as the first player asked for it.
+export struct Asked {
+  skill: u32 in 0..=4 episode: u32 in 0..4 map: u32 in 0..64 deathmatch: i32 in 0..=2 no_monsters: bool respawn: bool
+}
+
+/// Begins a game with the machine that [text] names, after those before. A player calls this for each other.
+export positional fn meet(n: &Net, text: [u8]) {
+  let address = Mails.address_of(text)
+  if address == 0 or n.count == 4 { return }
+  n.addresses[n.count] = address
+  n.ports[n.count] = Mails.port_of(text, usual_port)
+  if address >> 24 != 127 { n.near = false }
+  n.count = min(n.count + 1, 4)
+}
+
+/// Begins to wait for the others.
+export positional fn begin(n: &Net, console: u32 in 0..4) {
+  n.on = true
+  n.console = console
+  for i in 0..4 { n.here[i] = i < n.count }
+}
+
+// The whole number of a tic of which only the lowest eight bits came.
+positional fn whole(n: &Net, low: u32 in 0..256) -> i32 {
+  let base = wrap(n.made - (n.made & 255))
+  let delta = i32(low) - (n.made & 255)
+  return if delta > 64 then wrap(base - 256 + i32(low))
+      else if delta < -64 then wrap(base + 256 + i32(low))
+      else wrap(base + i32(low))
+}
+example {
+  let n = stack(Net)
+  n.made = 258
+  whole(&n, 1) == 257 and whole(&n, 250) == 250
+  n.made = 250
+  whole(&n, 3) == 259
+}
+
+positional fn head(to: &[u8; 104], what: u32, from: u32, tic: u32, player: u32, count: u32) {
+  store(u32, to[0..4], bswap(what))
+  to[4] = u8(from & 255)
+  to[5] = u8(tic & 255)
+  to[6] = u8(player & 255)
+  to[7] = u8(count & 255)
+}
+
+// Sends the machine [to] the commands that it has not told to have.
+positional fn tell(n: &Net, box: &Mails.Box, to: u32 in 0..4) {
+  let bytes = stack([u8; 104])
+  let from = n.told[to]
+  let count: u32 = u32(clamp(wrap(n.made - from), 0, i32(kept)))
+  n.told[to] = n.made
+  let what: u32 = if n.misses[to] then again else 0
+  head(&bytes, what, if n.misses[to] then u32(n.tics[to] & 255) else 0, u32(from & 255), n.console, count)
+  for i in 0..count {
+    let one = &n.own[u32(wrap(from + i32(i)) & 0x7FFFFFFF) % kept]
+    let at = 8 + i * 8
+    bytes[at] = u8(i32(one.forward) & 255)
+    bytes[at + 1] = u8(i32(one.side) & 255)
+    store(u16, bytes[at + 2..at + 4], bswap(u16(i32(one.turn) & 65535)))
+    store(u16, bytes[at + 4..at + 6], bswap(u16(i32(one.consistency) & 65535)))
+    bytes[at + 6] = one.chat
+    bytes[at + 7] = one.buttons
+  }
+  box.add(address = n.addresses[to], port = n.ports[to], bytes = bytes[0..8 + count * 8])
+}
+
+positional fn signed(x: u8) -> i8 { return wrap(i8(x)) }
+
+// Takes the commands of a letter that begin at [at].
+positional fn command(text: [u8], at: u64 in 0..=1024) -> Games.Command {
+  let own = text[at..at + 8] else { return Games.Command() }
+  return Games.Command(
+    forward = signed(own[0]),
+    side = signed(own[1]),
+    turn = wrap(i16(bswap(load(u16, own[2..4])))),
+    consistency = wrap(i16(bswap(load(u16, own[4..6])))),
+    chat = own[6],
+    buttons = own[7],
+  )
+}
+
+/// Takes the letters [came]. Returns the player who left the game with one of them, or 4.
+export positional fn take(n: &Net, came: Mails.Box) -> u32 in 0..=4 {
+  var gone: u32 in 0..=4 = 4
+  for k in 0..came.count {
+    let from = first(for i in 1..4 where i < n.count
+        and n.addresses[i] == came.letters[k].address
+        and n.ports[i] == came.letters[k].port) else { continue }
+    let text = came.letters[k].bytes[0..came.letters[k].length]
+    if length(text) < 8 { continue }
+    let what = bswap(load(u32, text[0..4]))
+    let count = u32(text[7])
+    if length(text) != 8 + count * 8 or count > kept or what & setup != 0 { continue }
+    let player: u32 = text[6] & 127
+    if player >= 4 { continue }
+    let start = whole(&n, text[5])
+    let end = wrap(start + i32(count))
+    if what & exits != 0 {
+      if n.here[from] { gone = player }
+      n.here[from] = false
+      continue
+    }
+    n.machine_of[player] = from
+    if n.tell_again[from] <= 0 and what & again != 0 {
+      n.told[from] = max(whole(&n, text[4]), wrap(n.made - i32(kept)))
+      n.tell_again[from] = 10
+    } else {
+      wrap(n.tell_again[from] -= 1)
+    }
+    if end <= n.tics[from] { continue }
+    if start > n.tics[from] {
+      n.misses[from] = true
+      continue
+    }
+    n.misses[from] = false
+    for turn in 0..kept {
+      let tic = n.tics[from]
+      if tic >= end { break }
+      n.all[player][u32(tic & 0x7FFFFFFF) % kept] = command(text, 8 + u64(u32(clamp(wrap(tic - start), 0, 11))) * 8)
+      n.tics[from] = wrap(tic + 1)
+    }
+  }
+  return gone
+}
+
+/// Agrees with the others on what is played, which the first player says. Returns `true` once all know.
+export positional fn agree(n: &Net, came: Mails.Box, box: &Mails.Box, asked: &Asked) -> bool {
+  if n.console != 0 {
+    for k in 0..came.count {
+      let text = came.letters[k].bytes[0..came.letters[k].length]
+      if length(text) < 8 { continue }
+      if bswap(load(u32, text[0..4])) & setup == 0 or text[6] != version { continue }
+      asked = Asked(
+        skill = min(text[4] & 15, 4),
+        episode = (text[5] >> 6) & 3,
+        map = text[5] & 63,
+        deathmatch = min((text[4] >> 6) & 3, 2),
+        no_monsters = text[4] & 32 != 0,
+        respawn = text[4] & 16 != 0,
+      )
+      n.begun = true
+    }
+    return n.begun
+  }
+  for k in 0..came.count {
+    let from = first(for i in 1..4 where i < n.count
+        and n.addresses[i] == came.letters[k].address
+        and n.ports[i] == came.letters[k].port) else { continue }
+    if came.letters[k].length >= 8 and bswap(load(u32, came.letters[k].bytes[0..4])) & setup == 0 { n.got[from] = true }
+  }
+  let settings = asked.skill
+      | (u32(asked.deathmatch) << 6)
+      | (if asked.no_monsters then 32 else 0)
+      | (if asked.respawn then 16 else 0)
+  for i in 1..n.count {
+    let bytes = stack([u8; 104])
+    head(&bytes, setup, settings, asked.episode * 64 + asked.map, version, 0)
+    box.add(address = n.addresses[i], port = n.ports[i], bytes = bytes[0..8])
+  }
+  n.begun = all(for i in 1..n.count { n.got[i] })
+  return n.begun
+}
+
+/// How many commands the player is to make at this turn of the clock.
+export positional fn wanted(n: &Net) -> u32 in 0..=2 {
+  var count = 1 + n.late
+  n.late = 0
+  if n.skip <= count {
+    count = wrap(count - n.skip)
+    n.skip = 0
+  } else {
+    n.skip = wrap(n.skip - count)
+    count = 0
+  }
+  return u32(clamp(count, 0, 2))
+}
+
+/// Whether there is room for one more command: nobody is more than five tics ahead of what is played.
+export positional fn has_room(n: &Net) -> bool { return wrap(n.made - n.tic) < i32(kept / 2) - 1 }
+
+/// Notes the next command of the player here.
+export positional fn note(n: &Net, one: Games.Command) {
+  let at = u32(n.made & 0x7FFFFFFF) % kept
+  n.own[at] = one
+  n.all[n.console][at] = one
+  n.made = wrap(n.made + 1)
+  n.tics[0] = n.made
+}
+
+/// Tells all others.
+export positional fn tell_all(n: &Net, box: &Mails.Box) { for i in 1..n.count { if n.here[i] { tell(&n, &box, i) } } }
+
+/// How many tics can be played now. The clocks of the machines go by that of the first player who is there.
+export positional fn ready(n: &Net, playing: [bool; 4]) -> u32 in 0..=2 {
+  var low = n.made
+  for i in 1..n.count { if n.here[i] { low = min(low, n.tics[i]) } }
+  let key = first(for i in 0..4 where playing[i]) else 0
+  if key != n.console {
+    let its = n.tics[n.machine_of[key]]
+    if n.made <= its { n.late = 1 }
+    n.turn = (n.turn + 1) & 3
+    n.leads[n.turn & 3] = n.before > its
+    n.before = n.made
+    if n.leads[0] and n.leads[1] and n.leads[2] and n.leads[3] { n.skip = 1 }
+  }
+  let there = wrap(low - n.tic)
+  return u32(clamp(there, 0, 2))
+}
+
+/// The commands of all for the next tic.
+export positional fn commands(n: &Net, to: &[Games.Command; 4]) {
+  let at = u32(n.tic & 0x7FFFFFFF) % kept
+  for i in 0..4 { to[i] = n.all[i][at] }
+}
+
+/// Tells the others four times that the player leaves. Returns `false` once that is done.
+export positional fn leaves(n: &Net, box: &Mails.Box) -> bool {
+  if not n.on or n.leaving >= 4 { return false }
+  n.leaving += 1
+  for i in 1..n.count {
+    let bytes = stack([u8; 104])
+    head(&bytes, exits, 0, u32(n.made & 255), n.console, 0)
+    if n.here[i] { box.add(address = n.addresses[i], port = n.ports[i], bytes = bytes[0..8]) }
+  }
+  return true
+}
+
+// Two machines, whose letters get lost now and then, come to the same commands in the same tics.
+property(seed: u64) {
+  let a = stack(Net)
+  let b = stack(Net)
+  meet(&a, "127.0.0.1:2")
+  meet(&b, "127.0.0.1:1")
+  begin(&a, 0)
+  begin(&b, 1)
+  let from_a = stack(Mails.Box)
+  let from_b = stack(Mails.Box)
+  var drawn = seed
+  var sum_a: u64 = 0
+  var sum_b: u64 = 0
+  let asked_a = stack(Asked)
+  let asked_b = stack(Asked)
+  asked_a.map = 7
+  asked_a.skill = 3
+  let playing = stack([true, true, false, false])
+  for t in 0..200 {
+    for k in 0..2 {
+      let n = if k == 0 then &a else &b
+      let came = if k == 0 then &from_b else &from_a
+      let box = if k == 0 then &from_a else &from_b
+      drawn = wrap(drawn * 6364136223846793005 + 1442695040888963407)
+      if (drawn >> 40) % 8 == 0 { came.count = 0 }
+      for i in 0..came.count { came.letters[i].port = if k == 0 then 2 else 1 }
+      let read = stack(Mails.Box)
+      read = came
+      box = Mails.Box()
+      if not n.begun {
+        let _ = agree(&n, read, &box, if k == 0 then &asked_a else &asked_b)
+        continue
+      }
+      let _ = take(&n, read)
+      for i in 0..wanted(&n) {
+        if has_room(&n) {
+          note(&n, Games.Command(forward = wrap(i8(n.made * 3 + i32(k))), turn = wrap(i16(n.made * 77))))
+        }
+      }
+      tell_all(&n, &box)
+      for i in 0..ready(&n, playing) {
+        let cmds = stack([Games.Command; 4])
+        commands(&n, &cmds)
+        let sum = hash(cmds[0], hash(cmds[1], hash(n.tic, if k == 0 then sum_a else sum_b)))
+        if k == 0 { if n.tic < 60 { sum_a = sum } } else { if n.tic < 60 { sum_b = sum } }
+        n.tic = wrap(n.tic + 1)
+      }
+    }
+  }
+  a.begun and b.begun and asked_b.map == 7 and asked_b.skill == 3
+  a.tic > 60 and b.tic > 60 and sum_a == sum_b
+}
