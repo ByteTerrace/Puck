@@ -7,6 +7,7 @@ import Pages
 import Said
 import Supplies
 import Texts
+import Utf8
 
 const most_lines: u64 = 6
 const columns: u64 = 120
@@ -78,7 +79,7 @@ positional fn write_line_number(p: &Page, line: u64) {
 // How many UTF-16 units [text] has.
 positional fn units(text: [u8]) -> u64 {
   var n: u64 = 0
-  for c in text { if c & 0xC0 != 0x80 { sat(n += if c >= 0xF0 then 2 else 1) } }
+  for c in text { if not Utf8.is_tail(c) { sat(n += if c >= 0xF0 then 2 else 1) } }
   return n
 }
 
@@ -87,7 +88,7 @@ positional fn byte_at(text: [u8], count: u64) -> u64 {
   var n: u64 = 0
   for k in 0..length(text) {
     let c = text[k]
-    if c & 0xC0 == 0x80 { continue }
+    if Utf8.is_tail(c) { continue }
     if n >= count { return k }
     sat(n += if c >= 0xF0 then 2 else 1)
   }

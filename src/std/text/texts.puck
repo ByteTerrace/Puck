@@ -211,6 +211,29 @@ workload(at: u32 in 0..90) {
   find(text = text, part = " t")
 }
 
+/// Returns the first place from [from] on where [word] stands in [text] as a whole word, or `none` if it does so
+/// nowhere: what lies on both sides of it is no byte of a name ([is_name_byte]). An empty [word] stands nowhere. To
+/// look in a list of words, take [has_word].
+export fn find_word(text: [u8], word: [u8], from: u64) -> u64? where result + length(word) <= length(text) {
+  if word == "" { return none }
+  var at = from
+  while at < length(text) bound Views.most {
+    let next = find(text = text[at..], part = word) else { return none }
+    let here = at + next
+    let is_open = here == 0 or not is_name_byte(c = text[here - 1])
+    if is_open and not is_name_byte(c = text[here + length(word)] else ' ') { return here }
+    at = here + 1
+  }
+  return none
+}
+
+example {
+  let text = "is_a a1 a, b.a"
+  find_word(text = text, word = "a", from = 0) == 8 and find_word(text = text, word = "a", from = 9) == 13
+  find_word(text = text, word = "a", from = 14) == none and find_word(text = text, word = "a", from = 99) == none
+  find_word(text = text, word = "is", from = 0) == none and find_word(text = text, word = "", from = 0) == none
+}
+
 /// Returns whether [c] is a space, a tab or a byte that ends a line (`\r` or `\n`).
 export fn is_blank(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
 

@@ -399,10 +399,7 @@ positional fn find(o: &Ours, front: [u8], marked: [u8], back: [u8], to: &Written
     let rest = flat[at + length(front)..] else ""
     let is_less = (rest[0] else 0) == '-'
     let tail = if is_less then (rest[1..] else "") else rest
-    let digits = first_position(for c in tail where not Texts.is_digit(c = c)
-        and (c < 'a' or c > 'z')
-        and (c < 'A' or c > 'Z'))
-        else 0
+    let digits = first_position(for c in tail where not Texts.is_digit(c = c) and not Texts.is_letter(c = c)) else 0
     let text = rest[0..u64(digits) + (if is_less then 1 else 0)] else ""
     let has_back = Texts.starts_with(text = rest[length(text)..] else "", front = back)
     if has_back and Models.number(text) != none {

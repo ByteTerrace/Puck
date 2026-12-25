@@ -8,6 +8,7 @@ import Arenas
 import Executables
 import Memory
 import Texts
+import Utf8
 import Utf16
 
 /// The texts that name a program.
@@ -218,8 +219,8 @@ const to_end: [u8] = """
 positional fn put_ascii(t: &Executables.Tape, of: [u8], kept: u8) {
   for c in of {
     // The bytes of a character after its first.
-    if c & 0xC0 == 0x80 { continue }
-    let good = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == kept
+    if Utf8.is_tail(c) { continue }
+    let good = Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == kept
     t.put_low(if good then c else '-', 1)
   }
 }

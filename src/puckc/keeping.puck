@@ -36,7 +36,7 @@ positional fn add(to: &Count, bytes: u64) {
 }
 
 positional fn is_hex(text: [u8]) -> bool {
-  return all(for c in text { Texts.is_digit(c = c) or (c >= 'a' and c <= 'f') })
+  return all(for c in text { Texts.is_lower_hex(c = c) })
 }
 
 // Which file one with the [name] is.
