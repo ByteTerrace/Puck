@@ -371,7 +371,7 @@ export positional fn by_symbol(room: &Supplies.Supply, m: &Pir.Module) -> &[u32]
   return rows
 }
 
-/// What of a module some functions reach.
+// What of a module some functions reach.
 struct Kept {
   functions: Lists.List(Pir.Function)
   tables: Lists.List(Pir.Table)

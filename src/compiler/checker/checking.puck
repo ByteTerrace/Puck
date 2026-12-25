@@ -920,7 +920,7 @@ export struct Told {
 /// which are those in the first.
 export struct Fact {
   type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false rows: u32 = 0
-  by: u32 = 0  /// The function that puts it there, behind the name of its module, as [Checking.text] has it.
+  by: u32 = 0  /// The function that puts it there, behind the name of its module, as a run of [Checking.types].
   /// Of a row of [Checking.laid_facts], which are in this order for each struct: [of], or the place in the first
   /// element if that is each one of a row.
   like: u32 = 0
