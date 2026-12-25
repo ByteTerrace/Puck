@@ -25,12 +25,10 @@ import TellDeclared
 import TellNames
 import TellRanges
 import TellTypes
+import TickEnvs
 import Types
 
 const nowhere: u32 = Pir.nowhere
-
-/// Bytes of what a world has for each instance, before the addresses of its inputs (spec/abi.md).
-export const before_inputs: u32 = 40
 
 // ---- What an input is
 
@@ -290,7 +288,7 @@ export positional fn find(c: &Checking.Checking, env: u32) {
       one.value = c.draft.put(Pir.Step(op = .load), [env], c.held_as(own.kind, own.type), own.limits, one.name)
       c.mean(one.name, .local, Locals.declare(&c, one.name, type, [one.value], false))
     } else {
-      let step = Pir.Step(op = .load, number = before_inputs + i64(nth) * 8)
+      let step = Pir.Step(op = .load, number = i64(TickEnvs.input_at(nth = nth)))
       one.value = c.draft.put(step, [env], Pir.single(kind = .ptr), Bounds.any, one.name)
       if one.is_owner {
         c.mean(one.name, .local, Locals.declare(&c, one.name, type, [one.value], false))

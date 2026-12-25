@@ -401,6 +401,8 @@ export positional fn proved(c: &Checking.Checking, a: Checking.Found, always: bo
   // There is no interval to put in a prove step on a path that cannot run.
   if range.is_empty() and always and a.gives == .value { return one_like(&c, a, after) }
   if a.gives == .number { return held(&c, a).value }
+  // Nothing is to be said of an address or a truth value, also where it is known.
+  if not a.kind.is_integer() and not a.kind.is_fixed() { return a.value }
   if a.fresh and c.draft.code.step(c.draft.code.maker(a.value)).op == .constant { return a.value }
   if not always and (range.is_empty() or Bounds.full(a.kind).within(range)) { return a.value }
   return c.draft.prove(a.value, range, always, after)

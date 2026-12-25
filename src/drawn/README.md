@@ -78,6 +78,7 @@ for structs reach:
 | The end of a turn writes a block while an address that a branch chose may still lead to it | By `turns`: 188 of 3,000 |
 | It writes a block while a struct moved by one member is still read from it | By `turns`: 5 of 3,000 |
 | It looks for the first write on one side of a branch only | By `turns`: 10 of 3,000 |
+| It does not ask what the other side of a later branch reads (`is_over` in `is_late`) | Seldom, by `turns`: 1 of 3,000 |
 | `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
