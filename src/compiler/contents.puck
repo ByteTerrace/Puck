@@ -171,9 +171,18 @@ positional fn go(c: &Edited.Code, w: &Work) {
 
 // ---- Places
 
-// Whether [step] may write anywhere, or have others see what was written.
+// Whether [step] may write anywhere, or have others see what was written. So may each that is not named here.
 positional fn is_far(step: Pir.Step) -> bool {
-  return step.op.within(.exchange, .exchange_if) or (step.op.within(.call, .split) and step.member == 0)
+  let op = step.op
+  if op.within(.call, .split) { return step.member == 0 }
+  return not (Edited.is_expression(op)
+      or op == .load
+      or op == .store
+      or op == .stack
+      or op == .table
+      or op == .disjoint
+      or op.within(.sha_rounds, .hash_values)
+      or op.within(.branch, .leave))
 }
 
 // The place that the read or write [at] has to do with, without its value.
