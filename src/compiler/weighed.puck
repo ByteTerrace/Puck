@@ -1,16 +1,18 @@
 /// Weighs the two sides of a line `left => right` of an `identity`: what each costs by the price model, as code of its
 /// own for the baseline target. The answer hangs on the code alone and is the same on every machine.
 ///
-///     let both = Weighed.weigh(&by, rules, &m, row, left, right, given, &tries)
+///     let both = Weighed.weigh(&by, rules, &m, row, left, right, given)
 ///     if both.is_dear() { ... }
 ///
-/// [Settled] asks where a line is written: a right side that is clearly worse is a mistake there ([is_dear]). [Swaps]
-/// asks again wherever a line fits, with the numbers and ranges that are known at that place ([Given]), and takes the
-/// side that costs less ([pays]).
+/// [Settled] asks where a line is written, with nothing known of its parameters: a right side that is clearly worse is
+/// a mistake there ([is_dear]). [Swaps] asks again wherever a line fits, with the numbers and ranges that are known at
+/// that place ([Given]), and takes the side that costs less ([pays]).
 ///
 /// A side is weighed as a caller gets it: what it calls goes into it, and nothing that another line says is used in it.
 /// How often its branches go which way and its loops turn is counted over cases that meet what stands behind `when`.
-/// The longest time knows nothing of `when`.
+/// They are drawn in one way for whoever asks ([draw]): a number that is known is that, one in a known range is drawn
+/// evenly from it, and one of which nothing is known has any number of bits, few, all or one. The longest time knows
+/// nothing of `when`.
 raw module Weighed
 import Chance
 import Cores
@@ -77,8 +79,8 @@ export enum Knows: u8 {
 /// That for a parameter, with the bits of these numbers in its type.
 export struct Given { knows: Knows = .nothing numbers: [u128] = [] }
 
-/// Inputs of a line: the lanes of its parameters, one input after the other, and whether these are all that there are.
-export struct Cases { lanes: Lists.List(u128) each: u32 count: u32 is_whole: bool }
+/// Inputs of a line: the lanes of its parameters, one input after the other.
+export struct Cases { lanes: Lists.List(u128) each: u32 count: u32 }
 
 // ---- What comes of it
 
@@ -183,7 +185,7 @@ export positional fn pays_here(
   }
   let name = (m.functions.get(row) else Pir.Function()).name
   for one in s.memos.used() { if one.name == name and is_same(one.given, given) { return one.pays } }
-  let both = weigh(&system, s.rules.used(), &m, row, left, right, given, stack(Cases))
+  let both = weigh(&system, s.rules.used(), &m, row, left, right, given)
   let kept = stack(Lists.List(Given))
   for one in given { s.room.push(&kept, Given(knows = one.knows, numbers = s.room.copy(one.numbers))) }
   let made = pays(both)
@@ -477,23 +479,6 @@ positional fn draw(r: &Supplies.Supply, type: Pir.Type, given: Given, nth: u64, 
   }
 }
 
-// Puts those of [from] into [to] that meet the condition of the line, and no more than [most_cases].
-positional fn filter(r: &Supplies.Supply, a: &Asking, from: &Cases, to: &Cases) {
-  to.each = from.each
-  to.is_whole = from.is_whole
-  for k in 0..from.count {
-    if to.count >= most_cases {
-      to.is_whole = false
-      break
-    }
-    let at = u64(k) * from.each
-    let one = from.lanes.used()[at..at + from.each] else { break }
-    if not meets(&r, &a, one) { continue }
-    r.push_all(&to.lanes, one)
-    sat(to.count += 1)
-  }
-}
-
 // Puts cases of the function [f] of [m], an `identity`, into [to]: as many as are found of [most] in so many [draws],
 // which hang on [seed].
 positional fn find_cases(
@@ -619,7 +604,6 @@ positional fn work(
   left: [u32],
   right: [u32],
   given: [Given],
-  tries: &Cases,
   to: &Both,
 ) {
   let m = stack(Pir.Module)
@@ -639,16 +623,10 @@ positional fn work(
   let cases = stack(Cases)
   let a = stack(Asking)
   open_asking(&r, &m, wrap(own - 1), &a)
-  if a.is_open {
-    if tries.count != 0 {
-      filter(&r, &a, &tries, &cases)
-    } else {
-      find_cases(&r, &m, line, given, &a, &cases, most_cases, most_draws, 0)
-    }
-  }
+  if a.is_open { find_cases(&r, &m, line, given, &a, &cases, most_cases, most_draws, 0) }
   to.cases = cases.count
-  // A condition that nothing meets leaves this version out.
-  if cases.count == 0 and (tries.count != 0 or a.is_drawn) { return }
+  // A condition that none of the draws meets leaves this version out.
+  if cases.count == 0 and a.is_drawn { return }
   let one = put_side(&r, &m, line, left, given, "'left")
   let other = put_side(&r, &m, line, right, given, "'right")
   if one == 0 or other == 0 { return }
@@ -668,7 +646,7 @@ positional fn work(
   for name in roots.used() { says[wrap(row_of(&m, name) - 1)] = .kept else { return } }
   Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(Stores.Store))
   if c.is_short() or r.short { return }
-  if cases.count >= (if cases.is_whole then 1 else enough_cases) {
+  if cases.count >= enough_cases {
     let seen: &[Interpreter.Seen] = r.zeros(m.steps.count)
     let is_run = all(for name in roots.used() { count_steps(&r, &m, wrap(row_of(&m, name) - 1), &cases, &seen) })
     if is_run { Interpreter.note(&m, seen) }
@@ -687,9 +665,8 @@ positional fn work(
 }
 
 /// Weighs the values [left] and [right] of the function in row [row] of [m], which has the code of an `identity` and
-/// that of all it calls. Its last parameter is the address of a report. [given] says what is known of the others, and
-/// [tries] has inputs of which those count that meet its condition. If it has none, some are drawn. [rules] are those
-/// of the operators.
+/// that of all it calls. Its last parameter is the address of a report. [given] says what is known of the others: the
+/// cases are drawn from that, and those count that meet its condition. [rules] are those of the operators.
 export positional fn weigh(
   by: &Pages.System,
   rules: [Rules.Term],
@@ -698,11 +675,10 @@ export positional fn weigh(
   left: [u32],
   right: [u32],
   given: [Given],
-  tries: &Cases,
 ) -> Both {
   let made = stack(Both)
   let b = stack(Bench)
-  if open(&b, &by, rules) { work(&b, &by, &m, row, left, right, given, &tries, &made) }
+  if open(&b, &by, rules) { work(&b, &by, &m, row, left, right, given, &made) }
   close_bench(&b)
   return made
 }
