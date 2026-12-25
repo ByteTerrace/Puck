@@ -179,7 +179,7 @@ positional fn call_of(f: &Operations.Function, o: Operations.Operation) -> Opera
 positional fn wish(w: &Writer.Work, first: u64, places: [Operations.Place]) {
   for k in 0..length(places) {
     let own = &w.asked[first + k] else { return }
-    if places[k].in_register and own.value != Machine.nothing { own.wish = u8(places[k].number & 31) }
+    if places[k].in_register and own.value != Machine.nothing { own.wish = u8(places[k].number & 63) }
   }
 }
 
@@ -223,8 +223,8 @@ positional fn ask(w: &Writer.Work, i: u32) {
     let call = call_of(&w.f, o)
     let arguments = places_of(&w.f, call.arguments)
     let results = places_of(&w.f, call.results)
-    for p in arguments { if p.in_register { step.named = step.named | (1u32 << (p.number & 31)) } }
-    for p in results { if p.in_register { step.named = step.named | (1u32 << (p.number & 31)) } }
+    for p in arguments { if p.in_register { step.named = step.named | (1u64 << (p.number & 63)) } }
+    for p in results { if p.in_register { step.named = step.named | (1u64 << (p.number & 63)) } }
     if o.code == .call { step.named = step.named | (1 << r11) }
     let first = u64(o.first) + (if o.code == .parameters then 0 else o.defines)
     wish(&w, first, if o.code == .leave then results else arguments)
@@ -472,7 +472,7 @@ positional fn spare(k: &Walk) -> Moves.Spare {
   let w = &k.w
   let given = w.choice.given[w.number] else Registers.Given(temps = 0, reloads = 0, count = 0, free = 0)
   let parked = w.choice.parked != Machine.nothing
-  let last = i64(w.choice.parked) + Registers.park_slots - 1
+  let last = i64(w.choice.parked) + Registers.park_slots(w.notes.broad) - 1
   return Moves.Spare(
     free = given.free,
     parked = parked,
@@ -482,7 +482,7 @@ positional fn spare(k: &Walk) -> Moves.Spare {
 
 // Where the convention of calls has a value: for the function itself if `inside`, or for one that it calls.
 positional fn place(w: &Writer.Work, p: Operations.Place, inside: bool) -> Notes.Spot {
-  return if p.in_register then Notes.register(p.number & 31) else w.at_slot(slot_at(p, inside), 1)
+  return if p.in_register then Notes.register(p.number & 63) else w.at_slot(slot_at(p, inside), 1)
 }
 
 positional fn make(k: &Walk, count: u64, dead: bool) {
@@ -557,7 +557,7 @@ positional fn reload(k: &Walk, after: bool) {
     let r = reloads[i] else { return }
     if not (if after then r.after else r.before) { continue }
     let kept = w.home(wrap(i32(r.value & 0x7FFFFFFF)), false)
-    let own = Notes.register(r.register & 31)
+    let own = Notes.register(r.register & 63)
     if after { w.notes.move(kept, own, 0, false) } else { w.notes.move(own, kept, 0, false) }
   }
 }
@@ -689,7 +689,8 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   let count = length(f.operations)
   let w = &k.w
   w.f = f
-  w.notes.vexed = any(for s in f.shapes { s.slots == 4 })
+  w.notes.broad = Registers.is_broad(f.shapes)
+  w.notes.vexed = w.notes.broad or any(for s in f.shapes { s.slots == 4 })
   w.notes.labels = f.labels
   let operands = f.operands
   let asked = room([Machine.Operand; length(operands)], &from) else { return }

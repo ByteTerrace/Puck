@@ -12,6 +12,8 @@
 ///   the one behind a `/`, where it then stays, or one of its own. `!` asks for a register in any case, and what is no
 ///   value goes into the one behind the `/`. `~` says that the way to here does not pass the instruction that wrote
 ///   `d`.
+/// - Behind the operands `{b}` says that only the lanes count that the mask `b` has, and that `d` keeps what it holds
+///   in the others, or with `{b}z` gets zeros there.
 /// - `mov` without a size moves anything anywhere, and leaves the flags alone. `take d a b` is `mov d a`, but it goes
 ///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on. `take t a b` moves nothing
 ///   where `a` lives in a register, the operation is the last to read it, and no other operand is the same value: the
@@ -738,6 +740,7 @@ export flags Trait: u8 {
   row = 8              /// and how many rows behind.
   counted = 16         /// The number says how long it takes.
   reads = 32           /// It writes none of its operands.
+  zeroing = 64         /// The lanes that [Line.veil] leaves out become zero.
 }
 
 /// One instruction of a text.
@@ -757,6 +760,7 @@ export struct Line {
   b: u8 = 255
   c: u8 = 255
   f: u8 = 255
+  veil: u8 = 255       /// The mask that says which lanes count.
   other: u8 = 255      /// The register behind the `/`,
   into: u8 = 255       /// and the number of the operand in front of that, if it is no address.
   base: u8 = 255
@@ -882,6 +886,11 @@ positional fn line(text: [u8], k: u32) -> Line {
     let c = all[0] else ' '
     if l.what == .jump {
       l.label = wrap(number(all))
+      continue
+    }
+    if c == '{' {
+      l.veil = operand(all[1..2] else "")
+      if (all[3] else 0) == 'z' { l.traits = l.traits | .zeroing }
       continue
     }
     if Texts.is_digit(c = c) or c == '-' or c == '@' or source(all) != .text {
