@@ -456,7 +456,7 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Spans.Span, yes: W
     let range = if yes.dead then b else if no.dead then a else a.join(b)
     set(&c, at, c.draft.value(c.draft.code.type(local.value), range, local.label))
     let value = (c.locals.get(at) else local).value
-    let hidden = (c.leaves and at == c.left) or is_result(&c, at)
+    let hidden = (c.leaves and at == c.left) or is_result(&c, at) or may_miss(&c, at)
     if c.witness and (yes.dead or no.dead or hidden or c.leaves) {
       // The other way leaves. Its slot can still hold a zero, or a code such as return or break.
       if let known = &c.draft.about.used()[value] { known.partial = true }
@@ -476,6 +476,13 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Spans.Span, yes: W
   let results = Checking.args_of(&c, from, c.args.count)
   let _ = c.draft.branch(ask, yes.region, if nothing then nowhere else no.region, results, answers)
   c.args.truncate(from)
+}
+
+// Whether the local [at] is of the value of a `match` with an `else` behind it, which has a zero where that is taken.
+positional fn may_miss(c: &Checking.Checking, at: u32) -> bool {
+  return c.witness and any(for one in c.valued.used() {
+        one.into != nowhere and Optionals.is_one(&c, one.type.type) and numbers_of(&c, one.into).has(at)
+      })
 }
 
 // [merged] without `left` and the results if they are on both ways what they were before, since what would leave had
@@ -949,17 +956,24 @@ positional fn first_part(c: &Checking.Checking, node: u32) -> Rest {
   let value = Matches.value_of(&c, node)
   c.alone = whole_of(&c, node)
   let last = (c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)).node
-  if value != nowhere and last != value {
-    if c.kind(value) == .Block { refused(&c, node, value) } else { work_out(&c, node, value, said_by(&c, node)) }
+  // What an `else` stands behind is worked out in front of that, and the arms of a `match` in it in front of both.
+  let is_open = value == nowhere or (c.kind(value) == .Block and last != value)
+  let covered = if is_open then Matches.covered_value(&c, node) else nowhere
+  if covered != nowhere and last != covered {
+    work_out(&c, node, covered, said_by(&c, node))
     return Rest(part = .given)
   }
-  let inner = if value == nowhere and not is_end(&c, node) then Matches.first_inside(&c, node) else nowhere
+  let inner = if is_open and not is_end(&c, node) then Matches.first_inside(&c, node) else nowhere
   if inner != nowhere and last != inner {
     let type = asked_inside(&c, node, inner) else {
       c.stop(.deep_statements, node)
       return Rest()
     }
     work_out(&c, node, inner, Checking.Valued(node = inner, type = type))
+    return Rest(part = .given)
+  }
+  if value != nowhere and last != value {
+    if c.kind(value) == .Block { refused(&c, node, value) } else { work_out(&c, node, value, said_by(&c, node)) }
     return Rest(part = .given)
   }
   if node == c.test.last {
@@ -1230,8 +1244,14 @@ positional fn second(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   let own = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
   own = rest.loop_
   if rest.part == .given {
-    let _ = statement(&c, node)
+    let next = statement(&c, node)
     let done = c.valued.pop() else Checking.Valued(node = 0)
+    if next.part == .given {
+      // What stands in front of the block of an `else` took the value of a `match`, and that block is next.
+      let _ = c.valued.pop()
+      c.kept.push(&c.valued, done)
+      return next
+    }
     if done.checks.count > 0 { c.checks.truncate(done.checks.at) }
   } else {
     let is_open = own.to != nowhere and not is_asked_here(&c, &own)
@@ -1482,7 +1502,9 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let last = c.part(node, max(c.count(node), 1) - 1)
   if to.locals.count == 0 {
     let own = c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)
-    let is_located = own.node == last and own.there.gives != .nothing
+    // The arms of a `match` ran behind the place, also where an `else` stands behind them.
+    let is_covered = own.node == Matches.covered_value(&c, node)
+    let is_located = (own.node == last or is_covered) and own.there.gives != .nothing
     if is_located and lane != nowhere { c.stop(.where_clauses, node) return }
     let into = if is_located then own.there else Expressions.aimed(&c, member)
     if lane != nowhere and lane >= Lanes.count(&c, into.type) { c.stop(.member_that_there_is, target) return }
@@ -1498,7 +1520,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
       Places.write(&c, there, found)
       return
     }
-    let value = if is_located then c.part(node, sat(c.count(node) - 2)) else last
+    let value = if is_located and not is_covered then c.part(node, sat(c.count(node) - 2)) else last
     if Copies.is_anew(&c, there, value) {
       Copies.anew(&c, there, if is_located then own.found else Checking.Found(), value)
       stirred(&c, there)
@@ -1747,8 +1769,10 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     own.type = to.type
     if to.locals.count == 0 {
       let fails = c.fails
+      let before = c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)
+      let is_there = before.there.gives != .nothing and before.node == Matches.covered_value(&c, of)
       c.fails = true
-      own.there = Expressions.aimed(&c, c.target(of))
+      own.there = if is_there then before.there else Expressions.aimed(&c, c.target(of))
       c.fails = fails
       own.type = Records.said(&c, own.there.type)
     }
@@ -2028,10 +2052,18 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking
   if Matches.valued(&c, node) == nowhere { TellTypes.no_arm(&c, node) }
   var own = said
   own.node = node
+  let is_covered = Matches.is_covered(&c, node)
   own.is_said = own.type.type != 0
-  if not own.is_said { own.type = type_of(&c, node) }
+  if not own.is_said { own.type = if is_covered then type_of_ends(&c, node) else type_of(&c, node) }
   if own.type.type == 0 { c.stop(.type_for_the_value_of_a_match, node) }
-  own.type = Expressions.type_of_arms(&c, node, own.type)
+  if is_covered {
+    // The local has whether there is a value too.
+    own.type = Expressions.covered_type(&c, own.type)
+    own.is_said = true
+  }
+  if not is_covered or not Optionals.is_one(&c, own.type.type) {
+    own.type = Expressions.type_of_arms(&c, node, own.type)
+  }
   if not c.goes_on() { return }
   let all = Records.leaves(&c, own.type.type)
   let from = c.args.count
@@ -2268,6 +2300,33 @@ positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   return type
 }
 
+// The type of what the arms of [node] end with, behind which an `else` stands: that of whole numbers is the widest of
+// them, as in a choice. Nothing is kept of the code.
+positional fn type_of_ends(c: &Checking.Checking, node: u32) -> Checking.Said {
+  for one in c.typed.used() { if one.node == node { return one.type } }
+  let trial = try_out(&c)
+  c.kept.push(&c.valued, Checking.Valued(node = node))
+  let found = Expressions.subject(&c, node)
+  Matches.verify(&c, node, found)
+  let own = Expressions.variant(&c, node, found)
+  let all = Expressions.stretches(&c, node, own)
+  var part = c.after(node, c.first(node))
+  var nth: u32 = 0
+  while part != nowhere and c.goes_on() bound nowhere {
+    let way = begin(&c)
+    Matches.narrow(&c, all, nth, own.one)
+    arm(&c, node, part, own.of)
+    let _ = finish(&c, way, none)
+    part = c.after(node, part)
+    wrap(nth += 1)
+  }
+  var type = given_up(&c, trial).type
+  if not c.goes_on() { return type }
+  if type.type == 0 { type = Records.said(&c, c.plain(.i32)) }
+  c.kept.push(&c.typed, Checking.Typed(node = node, type = type))
+  return type
+}
+
 // The last value [node] of an arm of the innermost `match` that is a value.
 positional fn end_arm(c: &Checking.Checking, node: u32) {
   let at = wrap(c.valued.count - 1)
@@ -2275,7 +2334,12 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
   let value = c.part(node, 0)
   var found = Checking.Found()
   if own.is_said {
-    found = Expressions.fitted(&c, value, own.type)
+    found = if Optionals.is_one(&c, own.type.type)
+        then Expressions.ending(&c, value, Optionals.inner(&c, own.type.type))
+        else Expressions.fitted(&c, value, own.type)
+  } else if Matches.is_covered(&c, own.node) {
+    own.type = Expressions.type_beside(&c, own.type, value)
+    return
   } else {
     found = Expressions.first_value(&c, value)
     own.type = Expressions.said_of(found)

@@ -1,0 +1,271 @@
+// An `else` behind a `match` is for the value that each arm ends in, as one behind `if .. then .. else` is for its ways.
+// Both spellings are held against the computation in a wider type.
+module ElseBehindAMatch
+enum Op { add less twice same mix(u8) }
+
+// The value in the type of [other], or [other].
+fn kept(all: i256, other: T) -> T where T in integer { return T(all) else other }
+
+// What the arms below give, if no type had an end.
+fn model(op: u32, a: i256, b: i256) -> i256 {
+  if op == 0 { return wrap(a + b) }
+  if op == 1 { return wrap(a - b) }
+  if op == 2 { return wrap(a * b) }
+  return a
+}
+
+fn matched(op: u32, a: T, b: T, c: T) -> T where T in integer {
+  return c ^ (match op { 0 { a + b } 1 { a - b } 2 { a * b } else { a } } else b)
+}
+fn chosen(op: u32, a: T, b: T, c: T) -> T where T in integer {
+  return c ^ ((if op == 0 then a + b else if op == 1 then a - b else if op == 2 then a * b else a) else b)
+}
+property(op: u32 in 0..4, a: u8, b: u8) {
+  let all = 9 ^ kept(all = model(op = op, a = a, b = b), other = b)
+  matched(op = op, a = a, b = b, c = 9) == all and chosen(op = op, a = a, b = b, c = 9) == all
+}
+property(op: u32 in 0..4, a: u32, b: u32) {
+  let all = 9 ^ kept(all = model(op = op, a = a, b = b), other = b)
+  matched(op = op, a = a, b = b, c = 9) == all and chosen(op = op, a = a, b = b, c = 9) == all
+}
+property(op: u32 in 0..4, a: u64, b: u64) {
+  let all = 9 ^ kept(all = model(op = op, a = a, b = b), other = b)
+  matched(op = op, a = a, b = b, c = 9) == all and chosen(op = op, a = a, b = b, c = 9) == all
+}
+property(op: u32 in 0..4, a: i64, b: i64) {
+  let all = 9 ^ kept(all = model(op = op, a = a, b = b), other = b)
+  matched(op = op, a = a, b = b, c = 9) == all and chosen(op = op, a = a, b = b, c = 9) == all
+}
+
+// To two levels, in either spelling, with an arm that has an `else` of its own. That one decides there.
+fn nested(op: u32, k: u32, a: T, b: T) -> T where T in integer {
+  return match op {
+    0 { match k { 0 { a + b } else { if k == 1 then a - b else a } } }
+    1 { a * b else 7 }
+    else { (if k == 0 then a else match k { 1 { a - b } else { a + b } }) }
+  } else 5
+}
+fn nested_as_ways(op: u32, k: u32, a: T, b: T) -> T where T in integer {
+  return (if op == 0 then (if k == 0 then a + b else if k == 1 then a - b else a)
+      else if op == 1 then (a * b else 7)
+      else if k == 0 then a
+      else if k == 1 then a - b
+      else a + b)
+      else 5
+}
+fn nested_model(op: u32, k: u32, a: i256, b: i256) -> i256 {
+  let sum: i256 = wrap(a + b)
+  let rest: i256 = wrap(a - b)
+  if op == 0 { return if k == 0 then sum else if k == 1 then rest else a }
+  if op == 1 { return wrap(a * b) }
+  return if k == 0 then a else if k == 1 then rest else sum
+}
+property(op: u32 in 0..3, k: u32 in 0..3, a: u8, b: u8) {
+  let all = kept(all = nested_model(op = op, k = k, a = a, b = b), other = if op == 1 then 7u8 else 5)
+  nested(op = op, k = k, a = a, b = b) == all and nested_as_ways(op = op, k = k, a = a, b = b) == all
+}
+property(op: u32 in 0..3, k: u32 in 0..3, a: u64, b: u64) {
+  let all = kept(all = nested_model(op = op, k = k, a = a, b = b), other = if op == 1 then 7u64 else 5)
+  nested(op = op, k = k, a = a, b = b) == all and nested_as_ways(op = op, k = k, a = a, b = b) == all
+}
+property(op: u32 in 0..3, k: u32 in 0..3, a: i64, b: i64) {
+  let all = kept(all = nested_model(op = op, k = k, a = a, b = b), other = if op == 1 then 7i64 else 5)
+  nested(op = op, k = k, a = a, b = b) == all and nested_as_ways(op = op, k = k, a = a, b = b) == all
+}
+
+// Arms with statements, which are by themselves: only the last value goes to the `else`. Without a type at the name the
+// widest of the arms is that of all.
+fn worked(op: Op, a: u32, b: u16) -> u32 {
+  var times: u32 = 0
+  let one = match op {
+    add {
+      let half = b / 2
+      half + a
+    }
+    less {
+      times = 1
+      b - 3
+    }
+    twice {
+      if a == 9 { return 1 }
+      if a > 1000 { a * 2 } else { match b { 0 { a - 1 } else { a } } }
+    }
+    same { 4 }
+    mix(by) {
+      let part = a & 0xFF
+      part * by * a
+    }
+  } else { return 100 + times }
+  return one ^ times
+}
+fn worked_model(op: Op, a: i256, b: i256) -> i256 {
+  return match op {
+    add { wrap(b / 2 + a) }
+    less { wrap(b - 3) }
+    twice { wrap(if a > 1000 then a * 2 else if b == 0 then a - 1 else a) }
+    same { 4 }
+    mix(by) { wrap((a & 0xFF) * by * a) }
+  }
+}
+property(op: Op, a: u32, b: u16) {
+  let times: u32 = match op { less { 1 } add, twice, same, mix { 0 } }
+  let all = worked_model(op = op, a = a, b = b)
+  let own = if all >= 0 and all <= 0xFFFFFFFF then kept(all = all, other = 0u32) ^ times else 100 + times
+  worked(op = op, a = a, b = b) == (if op == .twice and a == 9 then 1 else own)
+}
+
+// Whatever else can fail in an arm leads there too, for a number, a truth value and a struct, and so it does behind
+// `then`.
+struct Pair { a: u8 b: bool = false }
+fn found(n: u32) -> u32? { if n > 7 { return n } return none }
+fn read(op: u32, v: [u32], i: u32) -> u32 {
+  return match op { 0 { v[i] } 1 { 100 / i } 2 { found(n = i) } else { (i + 1) ^ 1 } } else 77
+}
+fn read_as_ways(op: u32, v: [u32], i: u32) -> u32 {
+  return (if op == 0 then v[i] else if op == 1 then 100 / i else if op == 2 then found(n = i) else (i + 1) ^ 1) else 77
+}
+fn paired(op: u32, v: [bool], i: u32) -> Pair {
+  return match op { 0 { Pair(a = u8(i)) } else { Pair(a = 1, b = v[i]) } } else Pair(a = 9)
+}
+fn is_set(op: u32, v: [bool], i: u32) -> bool { return (match op { 0 { v[i] } else { i > 3 } } else true) }
+property(op: u32 in 0..4, i: u32) {
+  let v = stack([5u32, 6, 7])
+  let there = if i < 3 then 5 + i else 77
+  let by = if i == 0 then 77 else 100 / i
+  let sum = if i == 0xFFFFFFFF then 77 else wrap(i + 1) ^ 1
+  let all = if op == 0 then there else if op == 1 then by else if op == 2 then (if i > 7 then i else 77) else sum
+  read(op = op, v = v, i = i) == all and read_as_ways(op = op, v = v, i = i) == all
+}
+example {
+  let v = stack([true, false])
+  paired(op = 0, v = v, i = 255) == Pair(a = 255)
+  paired(op = 0, v = v, i = 256) == Pair(a = 9)
+  paired(op = 1, v = v, i = 0) == Pair(a = 1, b = true)
+  paired(op = 1, v = v, i = 2) == Pair(a = 9)
+  is_set(op = 0, v = v, i = 1) == false and is_set(op = 0, v = v, i = 2) and is_set(op = 1, v = v, i = 2) == false
+}
+
+// The places of such a value: an optional one, one with limits, a condition with `let`, one `else` after another.
+fn perhaps(op: u32, a: u64) -> u64? { return match op { 0 { a + 1 } else { a - 1 } } else none }
+fn small(op: u32, a: u32) -> u32 {
+  let n: u32 in 0..9 = match op { 0 { a } else { a / 2 } } else 8
+  return n
+}
+fn asked(op: u32, a: u32) -> u32 {
+  if let n = match op { 0 { a + 1 } else { a - 1 } } { return n }
+  return 3
+}
+fn twice(op: u32, a: u32, b: u32) -> u32 { return a - b else match op { 0 { a + b } else { a * b } } else 6 }
+property(op: u32 in 0..2, a: u64) {
+  let all = if op == 0 then i256(a) + 1 else i256(a) - 1
+  let fits = all >= 0 and all <= greatest(u64)
+  if let one = perhaps(op = op, a = a) { return fits and one == kept(all = all, other = 0u64) }
+  not fits
+}
+property(op: u32 in 0..2, a: u32, b: u32) {
+  let half = if op == 0 then a else a / 2
+  small(op = op, a = a) == (if half < 9 then half else 8)
+  asked(op = op, a = a) == kept(all = if op == 0 then i256(a) + 1 else i256(a) - 1, other = 3u32)
+  let other = kept(all = if op == 0 then i256(a) + b else i256(a) * b, other = 6u32)
+  twice(op = op, a = a, b = b) == (if a >= b then a - b else other)
+}
+
+// A unit that adds and subtracts, whose flags are asked by the operation itself.
+struct Flagged { value: u8 zero: bool carry: bool }
+fn flagged(code: u8, a: u8, b: u8, carry: bool) -> Flagged {
+  let c = u8(if carry then 1 else 0)
+  let made: u8 = match code & 7 {
+    0 { a + b }
+    1 { a + b + c }
+    2, 7 { a - b }
+    3 { a - b - c }
+    4 { a & b }
+    5 { a ^ b }
+    6 { a | b }
+  } else {
+    let past: u8 = match code & 7 { 0 { wrap(a + b) } 1 { wrap(a + b + c) } 3 { wrap(a - b - c) } else { wrap(a - b) } }
+    return Flagged(value = if code & 7 == 7 then a else past, zero = past == 0, carry = true)
+  }
+  return Flagged(value = if code & 7 == 7 then a else made, zero = made == 0, carry = false)
+}
+property(code: u8, a: u8, b: u8, carry: bool) {
+  let what = code & 7
+  let c: i32 = if carry and (what == 1 or what == 3) then 1 else 0
+  let all: i32 = if what < 2 then i32(a) + b + c else if what < 4 or what == 7 then i32(a) - b - c else 0
+  let bits = if what == 4 then a & b else if what == 5 then a ^ b else if what == 6 then a | b else 0
+  let low: u8 = if what > 3 and what < 7 then bits else u8(all & 0xFF)
+  let is_past = all < 0 or all > 255
+  let own = flagged(code = code, a = a, b = b, carry = carry)
+  own == Flagged(value = if what == 7 then a else low, zero = low == 0, carry = is_past)
+}
+
+// A function for several types, and a loop whose counter an arm reads.
+fn turned(op: u32, a: T, b: T) -> T where T in integer {
+  var all = a
+  for i: u32 in 0..5 { all = all ^ (match (op + i) % 3 { 0 { all + b } 1 { all - b } else { b } } else a) }
+  return all
+}
+fn turned_as_ways(op: u32, a: T, b: T) -> T where T in integer {
+  var all = a
+  for i: u32 in 0..5 {
+    let at = (op + i) % 3
+    all = all ^ ((if at == 0 then all + b else if at == 1 then all - b else b) else a)
+  }
+  return all
+}
+property(op: u32 in 0..9, a: u32, b: u32) {
+  turned(op = op, a = a, b = b) == turned_as_ways(op = op, a = a, b = b)
+}
+property(op: u32 in 0..9, a: i64, b: i64) {
+  turned(op = op, a = a, b = b) == turned_as_ways(op = op, a = a, b = b)
+}
+// Without a type at the place, and with one that is wider than what some arm adds.
+fn widest_of(op: u32, a: u8, b: u16) -> u16 { return b ^ (match op { 0 { a + 1 } 1 { 3 } else { b + 1 } } else a) }
+property(op: u32 in 0..3, a: u8, b: u16) {
+  let all = if op == 0 then i256(a) + 1 else if op == 1 then 3 else i256(b) + 1
+  widest_of(op = op, a = a, b = b) == b ^ kept(all = all, other = u16(a))
+}
+
+// The value of a block that is handed over.
+fn applied(a: u32, does: fn(a: u32) -> u32) -> u32 { return does(a = a) }
+fn handed(a: u32) -> u32 {
+  return applied(a = a, does = (n) {
+    match n { 0 { n - 1 } else { n + 1 } } else 4
+  })
+}
+example { handed(a = 0) == 4 and handed(a = 1) == 2 and handed(a = 0xFFFFFFFF) == 4 }
+
+// In memory, where the place is worked out before the arms run, and nothing is written if the block leaves.
+fn stored(a: u32, i: u32 in 0..2, n: &[u32; 2]) {
+  var at: u32 in 0..2 = i
+  n[at] = match a & 1 {
+    0 {
+      at = 1 - i
+      let b = a / 2
+      b + a
+    }
+    else { a - 5 }
+  } else 77
+}
+fn stored_or_left(a: u32, i: u32 in 0..2, n: &[u32; 2]) -> u32 {
+  var at: u32 in 0..2 = i
+  n[at] = match a & 1 {
+    0 {
+      at = 1 - i
+      let b = a / 2
+      b + a
+    }
+    else { a - 5 }
+  } else { return at }
+  return 9
+}
+property(a: u32, i: u32 in 0..2) {
+  let n = stack([5u32, 6])
+  let all = if a & 1 == 0 then i256(a) / 2 + a else i256(a) - 5
+  let fits = all >= 0 and all <= 0xFFFFFFFF
+  let left = stored_or_left(a = a, i = i, n = &n)
+  n[i] == (if fits then kept(all = all, other = 0u32) else 5 + i) and n[1 - i] == 6 - i
+  left == (if fits then 9 else if a & 1 == 0 then 1 - i else i)
+  stored(a = a, i = i, n = &n)
+  n[i] == kept(all = all, other = 77u32) and n[1 - i] == 6 - i
+}
