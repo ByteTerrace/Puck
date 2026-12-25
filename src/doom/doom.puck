@@ -6,6 +6,7 @@
 module Doom
 import Desks
 import Games
+import Mixers
 import Pictures
 import Programs
 import Wads
@@ -14,15 +15,33 @@ input wad: [u8]
 input pwad: [u8]
 input words: [u8]
 
-state {
+export state {
   points: [u8; Pictures.frame_bytes]
   colors: [u32; 256]
   game: Games.Game
   program: Programs.Program
+  mouse: bool = false  // Whether the player steers with the mouse, so that no pointer is to be seen.
+  over: bool = false
+  mixer: Mixers.Mixer
+  sound: [i16x2; Mixers.tick]
 }
 
 tick {
   Programs.turn(&program, &game, wad, pwad, words, desk, &points, &colors)
+  if program.works and not program.wish.no_picture {
+    let files = stack(Wads.Files(main = wad, extra = pwad, index = program.index))
+    Mixers.turn(
+      &mixer,
+      &game,
+      &files,
+      not program.wish.no_music,
+      not program.wish.no_noises,
+      program.wish.new_chip,
+      &sound,
+    )
+  }
+  mouse = Programs.steers(&program, &game)
+  over = game.over
 }
 
 // The color of the point of the frame in this column and row, as light, so that two can be mixed.
@@ -73,5 +92,8 @@ world doom {
   data pwad
   data words
   Doom(desk = desk, wad = wad, pwad = pwad, words = words)
+  export sound = Doom.sound
+  export mouse = Doom.mouse
+  export over = Doom.over
   budget { cpu 64 MiB, gpu 4 MiB }
 }

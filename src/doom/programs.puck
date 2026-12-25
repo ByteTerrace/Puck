@@ -41,6 +41,9 @@ export struct Wish {
   alone: bool = false          /// whether nothing comes behind that demo
   no_picture: bool = false     /// whether it plays without one, as fast as it goes
   records: bool = false
+  new_chip: bool = false       /// whether the music has a chip with 18 voices, as `DMXOPTION=-opl3` said
+  no_noises: bool = false
+  no_music: bool = false
   no_monsters: bool = false
   fast: bool = false
   respawn: bool = false
@@ -126,7 +129,8 @@ example {
 }
 
 // Reads what the words of the start ask for: `-warp`, `-skill`, `-episode`, `-playdemo`, `-timedemo`, `-record`,
-// `-nomonsters`, `-fast`, `-respawn`, `-deathmatch`, `-altdeath`, `-loadgame` and `-turbo`, as the program of the time.
+// `-nomonsters`, `-fast`, `-respawn`, `-deathmatch`, `-altdeath`, `-loadgame`, `-turbo`, `-nosound`, `-nosfx` and
+// `-nomusic`, as the program of the time, and `-opl3`, which it had in the variable DMXOPTION.
 positional fn read_words(w: &Wish, words: [u8], second: bool) {
   for i in 0..256 {
     let word = word_of(words, i)
@@ -135,6 +139,9 @@ positional fn read_words(w: &Wish, words: [u8], second: bool) {
     let n = number_of(next)
     if word == "-nomonsters" { w.no_monsters = true }
     if word == "-fast" { w.fast = true }
+    if word == "-opl3" { w.new_chip = true }
+    if word == "-nosfx" or word == "-nosound" { w.no_noises = true }
+    if word == "-nomusic" or word == "-nosound" { w.no_music = true }
     if word == "-respawn" { w.respawn = true }
     if word == "-deathmatch" { w.fight = 1 }
     if word == "-altdeath" { w.fight = 2 }
@@ -839,4 +846,9 @@ export positional fn turn(
     Sounds.follow(&g)
   }
   if not p.wish.no_picture { draw(&p, &g, &of, &to, &colors) }
+}
+
+/// Whether the player walks and looks around, so that the mouse is for that alone.
+export positional fn steers(p: &Program, g: &Games.Game) -> bool {
+  return p.works and g.stage == .level and not g.demo_playing and not p.menu.is_on and not g.paused and not g.over
 }

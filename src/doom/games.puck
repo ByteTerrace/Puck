@@ -282,7 +282,7 @@ export struct Voice {
   separation: i32 = 128        /// 0 to 255 from left to right
   pitch: i32 = 128
   priority: i32 = 0
-  at: u32 = 0                  /// how far it has played, in 65536ths of a sample
+  at: u64 = 0                  /// how far it has played, in 65536ths of a sample
 }
 export const voices_most: u32 = 8
 

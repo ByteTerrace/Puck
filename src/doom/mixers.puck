@@ -1,0 +1,103 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// What is heard: the sounds of the voices of [Sounds], each left and right as loud as it is near, and the music under
+/// them. A sound of the data file is a row of bytes, mostly 11,025 for a second, behind eight that say its rate and its
+/// length. As the library of the time did, the first 16 and the last 16 are not played.
+module Mixers
+import Games
+import Noises
+import Songs
+import Texts
+import Wads
+
+const rate: u32 = Songs.rate
+/// The samples in a tic, of which there are 35 in a second.
+export const tick: u32 = rate / 35
+
+export struct Mixer {
+  song: Songs.Song
+  begun: u32 = 0         // [Games.Game.music_begun] when the piece began
+  stands: bool = false
+  lumps: [u32; Noises.count]      // the lump of each sound and one more, once it was looked for
+}
+
+// The lump of the sound [noise]. One that the data file lacks is that of a pistol.
+positional fn lump_of(m: &Mixer, of: &Wads.Files, noise: u32 in 0..Noises.count) -> [u8] {
+  if m.lumps[noise] == 0 {
+    let name = stack(Texts.Writer(to = stack([u8; 16])))
+    name.write("DS")
+    name.write(Noises.noises[noise].name)
+    var found = Wads.find(&of, Wads.name(name.shortened()))
+    if found == Wads.none { found = Wads.find(&of, Wads.name("DSPISTOL")) }
+    m.lumps[noise] = if found == Wads.none then found else found + 1
+  }
+  return if m.lumps[noise] == Wads.none then "" else Wads.lump(&of, wrap(m.lumps[noise] - 1))
+}
+
+// Adds what a voice gives to [to], and ends it behind its last sample.
+positional fn add_voice(m: &Mixer, of: &Wads.Files, v: &Games.Voice, to: &[i32x2; tick]) {
+  let lump = lump_of(&m, &of, v.noise)
+  let per_second = Wads.u16_at(lump, 2)
+  let count = Wads.u32_at(lump, 4)
+  if Wads.u16_at(lump, 0) != 3 or per_second == 0 or count <= 48 {
+    v.noise = 0
+    return
+  }
+  let samples = lump[8 + 16..u64(count) + 8 - 16] else {
+    v.noise = 0
+    return
+  }
+  let left = clamp((254 - v.separation) * v.loudness / 127, 0, 255)
+  let right = clamp(v.separation * v.loudness / 127, 0, 255)
+  let more = u64(per_second) * 65536 / rate
+  var at = v.at
+  for i in 0..tick {
+    let own = samples[at >> 16] else {
+      v.noise = 0
+      return
+    }
+    let next = samples[(at >> 16) + 1] else own
+    let part = i32(u32(at & 65535) >> 8)
+    // Of 8 bits 16, between this one and the next.
+    let sample = ((i32(own) - 128) * (256 - part) + (i32(next) - 128) * part) * 257 / 256
+    to[i] = wrap(to[i] + (sample * left / 255, sample * right / 255))
+    wrap(at += more)
+  }
+  v.at = at
+}
+
+/// Makes the samples of the next tic of the game [g], with its music and its noises or without. [is_new] says whether
+/// the music has a chip with 18 voices.
+export positional fn turn(
+  m: &Mixer,
+  g: &Games.Game,
+  of: &Wads.Files,
+  has_music: bool,
+  has_noises: bool,
+  is_new: bool,
+  to: &[i16x2; tick],
+) {
+  let sums = stack([i32x2; tick])
+  if m.begun != g.music_begun {
+    m.begun = g.music_begun
+    // The title has a piece of its own for this chip.
+    let has_other = Wads.find(&of, Wads.name("D_INTROA")) != Wads.none
+    let music = if g.music == Noises.mus_intro and has_other then Noises.mus_introa else g.music
+    let name = stack(Texts.Writer(to = stack([u8; 16])))
+    name.write("D_")
+    name.write(Noises.musics[music])
+    let lump = if music == 0 or not has_music then Wads.none else Wads.find(&of, Wads.name(name.shortened()))
+    Songs.play(&m.song, &of, lump, g.music_loops, is_new)
+  }
+  Songs.set_loudness(&m.song, &of, u32(clamp(g.music_volume * 8, 0, 127)))
+  if g.paused != m.stands {
+    m.stands = g.paused
+    if g.paused { Songs.rest(&m.song) }
+  }
+  Songs.turn(&m.song, &of, g.paused, &sums)
+  for i in 0..Games.voices_most {
+    if g.voices[i].noise == 0 { continue }
+    if has_noises { add_voice(&m, &of, &g.voices[i], &sums) } else { g.voices[i].noise = 0 }
+  }
+  for i in 0..tick { to[i] = (clamp(sums[i][0], -32768, 32767), clamp(sums[i][1], -32768, 32767)) }
+}

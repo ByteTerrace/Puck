@@ -1,0 +1,568 @@
+// Ported from Chocolate Doom 3.1 (`src/i_oplmusic.c` and `src/mus2mid.c`) of Simon Howard and Ben Ryves, which is under
+// the GNU General Public License, version 2 or later. So is this file: see README.md in this folder.
+/// Plays the music of the data file on the chip [Opls], as the sound library of the time did: the score is a list of
+/// events that come 140 times a second, and the lump `GENMIDI` says for each instrument how to set the operators. A
+/// file can also have a standard MIDI file in its place, whose tracks go by a tempo of their own.
+module Songs
+import Opls
+import Wads
+
+/// The samples in a second, those between two steps of a score, and those between two looks at a MIDI file.
+export const rate: u32 = 44100
+const step_samples: u32 = 315
+const look_samples: u32 = 35
+
+// The frequency of each 32nd of a half tone, for the first notes and then for one octave.
+const curve: [u16 in 0..1024; 668] = [
+  307, 307, 308, 308, 309, 310, 310, 311, 311, 312, 312, 313, 313, 314, 315, 315, 316, 316, 317, 317, 318, 319, 319,
+  320, 320, 321, 322, 322, 323, 323, 324, 324, 325, 326, 326, 327, 327, 328, 329, 329, 330, 330, 331, 332, 332, 333,
+  333, 334, 335, 335, 336, 336, 337, 338, 338, 339, 339, 340, 341, 341, 342, 343, 343, 344, 344, 345, 346, 346, 347,
+  347, 348, 349, 349, 350, 351, 351, 352, 353, 353, 354, 354, 355, 356, 356, 357, 358, 358, 359, 360, 360, 361, 362,
+  362, 363, 364, 364, 365, 366, 366, 367, 368, 368, 369, 370, 370, 371, 372, 372, 373, 374, 374, 375, 376, 376, 377,
+  378, 378, 379, 380, 380, 381, 382, 382, 383, 384, 385, 385, 386, 387, 387, 388, 389, 389, 390, 391, 392, 392, 393,
+  394, 394, 395, 396, 397, 397, 398, 399, 399, 400, 401, 402, 402, 403, 404, 404, 405, 406, 407, 407, 408, 409, 410,
+  410, 411, 412, 413, 413, 414, 415, 416, 416, 417, 418, 419, 419, 420, 421, 422, 422, 423, 424, 425, 425, 426, 427,
+  428, 429, 429, 430, 431, 432, 432, 433, 434, 435, 436, 436, 437, 438, 439, 440, 440, 441, 442, 443, 444, 444, 445,
+  446, 447, 448, 448, 449, 450, 451, 452, 452, 453, 454, 455, 456, 457, 457, 458, 459, 460, 461, 462, 462, 463, 464,
+  465, 466, 467, 467, 468, 469, 470, 471, 472, 472, 473, 474, 475, 476, 477, 478, 478, 479, 480, 481, 482, 483, 484,
+  485, 485, 486, 487, 488, 489, 490, 491, 492, 493, 493, 494, 495, 496, 497, 498, 499, 500, 501, 502, 502, 503, 504,
+  505, 506, 507, 508, 509, 510, 511, 512, 513, 513, 514, 515, 516, 517, 518, 519, 520, 521, 522, 523, 524, 525, 526,
+  527, 528, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540, 541, 542, 543, 544, 545, 546, 547, 548,
+  549, 550, 551, 552, 553, 554, 555, 556, 557, 558, 559, 560, 561, 562, 563, 564, 565, 566, 567, 568, 569, 570, 571,
+  572, 573, 574, 575, 576, 577, 578, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589, 590, 591, 592, 593, 594, 595,
+  596, 598, 599, 600, 601, 602, 603, 604, 605, 606, 607, 608, 610, 611, 612, 613, 614, 615, 616, 617, 618, 620, 621,
+  622, 623, 624, 625, 626, 627, 629, 630, 631, 632, 633, 634, 635, 637, 638, 639, 640, 641, 642, 644, 645, 646, 647,
+  648, 649, 651, 652, 653, 654, 655, 656, 658, 659, 660, 661, 662, 664, 665, 666, 667, 668, 670, 671, 672, 673, 674,
+  676, 677, 678, 679, 681, 682, 683, 684, 686, 687, 688, 689, 690, 692, 693, 694, 695, 697, 698, 699, 701, 702, 703,
+  704, 706, 707, 708, 709, 711, 712, 713, 715, 716, 717, 718, 720, 721, 722, 724, 725, 726, 728, 729, 730, 732, 733,
+  734, 736, 737, 738, 740, 741, 742, 744, 745, 746, 748, 749, 750, 752, 753, 754, 756, 757, 758, 760, 761, 763, 764,
+  765, 767, 768, 770, 771, 772, 774, 775, 777, 778, 779, 781, 782, 784, 785, 786, 788, 789, 791, 792, 794, 795, 796,
+  798, 799, 801, 802, 804, 805, 807, 808, 809, 811, 812, 814, 815, 817, 818, 820, 821, 823, 824, 826, 827, 829, 830,
+  832, 833, 835, 836, 838, 839, 841, 842, 844, 845, 847, 848, 850, 851, 853, 855, 856, 858, 859, 861, 862, 864, 865,
+  867, 869, 870, 872, 873, 875, 876, 878, 880, 881, 883, 884, 886, 888, 889, 891, 892, 894, 896, 897, 899, 900, 902,
+  904, 905, 907, 909, 910, 912, 914, 915, 917, 919, 920, 922, 924, 925, 927, 929, 930, 932, 934, 935, 937, 939, 940,
+  942, 944, 945, 947, 949, 951, 952, 954, 956, 957, 959, 961, 963, 964, 966, 968, 970, 971, 973, 975, 977, 978, 980,
+  982, 984, 986, 987, 989, 991, 993, 995, 996, 998, 1000, 1002, 1004, 1005, 1007, 1009, 1011, 1013, 1014, 1016, 1018,
+  1020, 1022, 876
+]
+// How loud the 128 steps of a score are.
+const loudness: [u8 in 0..128; 128] = [
+  0, 1, 3, 5, 6, 8, 10, 11, 13, 14, 16, 17, 19, 20, 22, 23, 25, 26, 27, 29, 30, 32, 33, 34, 36, 37, 39, 41, 43, 45, 47,
+  49, 50, 52, 54, 55, 57, 59, 60, 61, 63, 64, 66, 67, 68, 69, 71, 72, 73, 74, 75, 76, 77, 79, 80, 81, 82, 83, 84, 84,
+  85, 86, 87, 88, 89, 90, 91, 92, 92, 93, 94, 95, 96, 96, 97, 98, 99, 99, 100, 101, 101, 102, 103, 103, 104, 105, 105,
+  106, 107, 107, 108, 109, 109, 110, 110, 111, 112, 112, 113, 113, 114, 114, 115, 115, 116, 117, 117, 118, 118, 119,
+  119, 120, 120, 121, 121, 122, 122, 123, 123, 123, 124, 124, 125, 125, 126, 126, 127, 127
+]
+const first_operator: [u8; 9] = [0, 1, 2, 8, 9, 10, 16, 17, 18]
+
+const drums: u32 = 15              // the channel of the percussion
+const no_instrument: u32 = 255
+const nobody: u32 in 0..=16 = 16
+const voices_most: u32 = 18
+const pan_both: u32 = 0x30
+
+export struct Channel {
+  instrument: u32 in 0..256 = 0
+  volume: u32 in 0..128 = 0
+  asked: u32 in 0..128 = 100
+  pan: u32 in 0..256 = pan_both
+  bend: i32 in -64..64 = 0
+}
+
+export struct Voice {
+  instrument: u32 in 0..256 = no_instrument
+  second: bool = false               // whether it plays the second half of an instrument
+  channel: u32 in 0..=16 = nobody
+  key: u32 in 0..128 = 0
+  note: u32 in 0..256 = 0
+  frequency: u32 = 0
+  velocity: u32 in 0..128 = 0
+  carrier: u32 in 0..256 = 0         // what the registers of loudness have
+  modulator: u32 in 0..256 = 0
+  pan: u32 in 0..256 = pan_both
+}
+
+// A track of a MIDI file: where it goes on, where it ends, and how many of its ticks are left until then.
+export struct Track { at: u64 = 0 end: u64 = 0 pause: u32 = 0 status: u32 in 0..256 = 0 over: bool = true }
+const tracks_most: u32 = 64
+
+export struct Song {
+  chip: Opls.Chip
+  begun: bool = false
+  is_new: bool = false               // whether the chip is an OPL3
+  lump: u32 = Wads.none
+  loops: bool = false
+  at: u64 = 0
+  pause: u32 = 0                     // how many steps until the next event
+  // Of a MIDI file: the ticks in a beat, the microseconds of a beat, how much of a tick is over, and its tracks.
+  division: u32 = 0
+  beat: u32 = 500000
+  clock: u64 = 0
+  tracks: [Track; tracks_most]
+  track_count: u32 in 0..=tracks_most = 0
+  volume: u32 in 0..128 = 64
+  first_volume: u32 in 0..128 = 64
+  channels: [Channel; 16]
+  velocities: [u8 in 0..128; 16]
+  voices: [Voice; voices_most]
+  // The voices that are free, the one that is free longest first, and those that play in the order of their notes.
+  free: [u8 in 0..18; voices_most]
+  free_count: u32 in 0..=voices_most = 0
+  used: [u8 in 0..18; voices_most]
+  used_count: u32 in 0..=voices_most = 0
+}
+
+positional fn count(s: &Song) -> u32 in 0..=voices_most { return if s.is_new then 18 else 9 }
+
+// Writes to the register [register] of the voice [nth], or of its operator there.
+positional fn set(s: &Song, nth: u32 in 0..18, register: u32 in 0..256, value: u32) {
+  Opls.write(&s.chip, register + (if nth >= 9 then 256 else 0), u8(value & 255))
+}
+
+// ---- The instruments
+
+const instrument_bytes: u64 = 36
+positional fn instrument_at(s: &Song, bank: [u8], nth: u32 in 0..18) -> u64 in 0..16384 {
+  return 8 + u64(s.voices[nth].instrument) * instrument_bytes
+}
+// Where the half of its instrument begins that the voice plays.
+positional fn half_at(s: &Song, bank: [u8], nth: u32 in 0..18) -> u64 in 0..32768 {
+  return instrument_at(&s, bank, nth) + 4 + (if s.voices[nth].second then 16 else 0)
+}
+
+// Sets an operator as the six bytes at [at] say, and returns what stands in its register of loudness.
+positional fn load_operator(
+  s: &Song,
+  bank: [u8],
+  nth: u32 in 0..18,
+  operator: u32 in 0..32,
+  at: u64 in 0..65536,
+  silent: bool,
+) -> u32 in 0..256 {
+  let level = Wads.u8_at(bank, at + 4) | (if silent then 63 else Wads.u8_at(bank, at + 5))
+  set(&s, nth, 0x40 + operator, level)
+  set(&s, nth, 0x20 + operator, Wads.u8_at(bank, at))
+  set(&s, nth, 0x60 + operator, Wads.u8_at(bank, at + 1))
+  set(&s, nth, 0x80 + operator, Wads.u8_at(bank, at + 2))
+  set(&s, nth, 0xE0 + operator, Wads.u8_at(bank, at + 3))
+  return level
+}
+
+positional fn load_instrument(s: &Song, bank: [u8], nth: u32 in 0..18, instrument: u32 in 0..256, second: bool) {
+  let v = &s.voices[nth]
+  if v.instrument == instrument and v.second == second { return }
+  v.instrument = instrument
+  v.second = second
+  let at = half_at(&s, bank, nth)
+  let feedback = Wads.u8_at(bank, at + 6)
+  let own = first_operator[nth % 9]
+  // The second operator first. Both are silent until [set_volume], but for one that only bends the other.
+  v.carrier = load_operator(&s, bank, nth, own + 3, at + 7, true)
+  v.modulator = load_operator(&s, bank, nth, own, at, feedback & 1 != 0)
+  set(&s, nth, 0xC0 + nth % 9, feedback | v.pan)
+}
+
+positional fn set_volume(s: &Song, bank: [u8], nth: u32 in 0..18, velocity: u32 in 0..128) {
+  let v = &s.voices[nth]
+  v.velocity = velocity
+  let volume = if v.channel < 16 then s.channels[v.channel].volume else 0
+  let whole = (u32(loudness[velocity]) * (2 * (u32(loudness[volume]) + 1))) >> 9
+  let carrier = 63 - min(whole, 63)
+  if carrier == v.carrier & 63 { return }
+  v.carrier = carrier | (v.carrier & 0xC0)
+  let own = first_operator[nth % 9]
+  set(&s, nth, 0x40 + own + 3, v.carrier)
+  let at = half_at(&s, bank, nth)
+  let level = Wads.u8_at(bank, at + 5)
+  if Wads.u8_at(bank, at + 6) & 1 == 0 or level == 63 { return }
+  let modulator = (max(level, carrier) | (v.modulator & 0xC0)) & 255
+  if modulator == v.modulator { return }
+  v.modulator = modulator
+  set(&s, nth, 0x40 + own, modulator | (Wads.u8_at(bank, at + 4) & 0xC0))
+}
+
+// ---- The voices
+
+positional fn key_off(s: &Song, nth: u32 in 0..18) { set(&s, nth, 0xB0 + nth % 9, s.voices[nth].frequency >> 8) }
+
+// Ends the note of the voice at [place] of those that play.
+positional fn release(s: &Song, place: u32) {
+  if place >= s.used_count { return }
+  let nth = s.used[place]
+  key_off(&s, nth)
+  s.voices[nth].channel = nobody
+  s.voices[nth].note = 0
+  for i in place..17 { s.used[i] = s.used[i + 1] }
+  s.used_count = sat(s.used_count - 1)
+  if s.free_count < voices_most {
+    s.free[s.free_count] = nth
+    s.free_count += 1
+  }
+}
+
+// Ends the notes of [channel], or only those of [key].
+positional fn release_all(s: &Song, channel: u32, key: u32) {
+  var at: u32 in 0..=voices_most = 0
+  for turn in 0..voices_most {
+    if at >= s.used_count { return }
+    let v = &s.voices[s.used[at]]
+    if v.channel == channel and (key == 128 or v.key == key) { release(&s, at) } else { at = min(at + 1, voices_most) }
+  }
+}
+
+// Takes the note from a voice, as all have one: the last second half of an instrument, or the last of the highest channel.
+positional fn take_one(s: &Song) {
+  var found: u32 = 0
+  for i in 0..s.used_count {
+    let v = &s.voices[s.used[i]]
+    if v.second or v.channel >= s.voices[s.used[min(found, 17)]].channel { found = i }
+  }
+  release(&s, found)
+}
+
+positional fn frequency_of(s: &Song, bank: [u8], nth: u32 in 0..18) -> u32 {
+  let v = &s.voices[nth]
+  let at = instrument_at(&s, bank, nth)
+  var note = i32(v.note)
+  if Wads.u16_at(bank, at) & 1 == 0 { note += Wads.i16_at(bank, half_at(&s, bank, nth) + 14) }
+  if note < 0 { note = (note % 12 + 12) % 12 }
+  if note > 95 { note = 84 + (note - 84) % 12 }
+  var step = 64 + 32 * clamp(note, 0, 95) + (if v.channel < 16 then s.channels[v.channel].bend else 0)
+  if v.second { step += i32(Wads.u8_at(bank, at + 2) / 2) - 64 }
+  let place = u32(max(step, 0))
+  if place < 284 { return curve[place] }
+  let octave = min((place - 284) / 384, 7)
+  return curve[284 + (place - 284) % 384] | (octave << 10)
+}
+
+positional fn set_frequency(s: &Song, bank: [u8], nth: u32 in 0..18) {
+  let frequency = frequency_of(&s, bank, nth)
+  if s.voices[nth].frequency == frequency { return }
+  s.voices[nth].frequency = frequency
+  set(&s, nth, 0xA0 + nth % 9, frequency & 255)
+  set(&s, nth, 0xB0 + nth % 9, (frequency >> 8) | 0x20)
+}
+
+positional fn play_half(
+  s: &Song,
+  bank: [u8],
+  channel: u32 in 0..16,
+  instrument: u32 in 0..256,
+  second: bool,
+  note: u32 in 0..128,
+  key: u32 in 0..128,
+  velocity: u32 in 0..128,
+) {
+  if s.free_count == 0 { return }
+  let nth = u32(s.free[0])
+  for i in 0..17 { s.free[i] = s.free[i + 1] }
+  s.free_count = sat(s.free_count - 1)
+  if s.used_count < voices_most {
+    s.used[s.used_count] = nth
+    s.used_count += 1
+  }
+  let v = &s.voices[nth]
+  v.channel = channel
+  v.key = key
+  let at = 8 + u64(instrument) * instrument_bytes
+  v.note = if Wads.u16_at(bank, at) & 1 != 0 then Wads.u8_at(bank, at + 3) else note
+  v.pan = s.channels[channel].pan
+  load_instrument(&s, bank, nth, instrument, second)
+  set_volume(&s, bank, nth, velocity)
+  v.frequency = 0
+  set_frequency(&s, bank, nth)
+}
+
+positional fn play_note(s: &Song, bank: [u8], channel: u32 in 0..16, key: u32 in 0..128, velocity: u32 in 0..128) {
+  if velocity == 0 {
+    release_all(&s, channel, key)
+    return
+  }
+  let is_drum = channel == drums
+  if is_drum and (key < 35 or key > 81) { return }
+  let instrument = if is_drum then 128 + key - 35 else s.channels[channel].instrument
+  let note = if is_drum then 60 else key
+  let is_double = Wads.u16_at(bank, 8 + u64(instrument) * instrument_bytes) & 4 != 0
+  if s.free_count == 0 { take_one(&s) }
+  play_half(&s, bank, channel, instrument, false, note, key, velocity)
+  if is_double { play_half(&s, bank, channel, instrument, true, note, key, velocity) }
+}
+
+// ---- The channels
+
+positional fn set_channel(s: &Song, bank: [u8], channel: u32 in 0..16, volume: u32 in 0..128, begins: bool) {
+  let c = &s.channels[channel]
+  c.asked = volume
+  c.volume = min(volume, if begins then min(s.volume, s.first_volume) else s.volume)
+  for nth in 0..count(&s) { if s.voices[nth].channel == channel { set_volume(&s, bank, nth, s.voices[nth].velocity) } }
+}
+
+// The library had left and right the other way around, and the game has been heard like that.
+positional fn set_pan(s: &Song, bank: [u8], channel: u32 in 0..16, pan: u32) {
+  if not s.is_new { return }
+  let both: u32 in 0..256 = if pan >= 96 then 0x10 else if pan <= 48 then 0x20 else pan_both
+  if s.channels[channel].pan == both { return }
+  s.channels[channel].pan = both
+  for nth in 0..count(&s) {
+    if s.voices[nth].channel != channel { continue }
+    s.voices[nth].pan = both
+    set(&s, nth, 0xC0 + nth % 9, Wads.u8_at(bank, half_at(&s, bank, nth) + 6) | both)
+  }
+}
+
+// Bends the notes of a channel. Its voices go behind the others then.
+positional fn bend(s: &Song, bank: [u8], channel: u32 in 0..16, by: i32 in -64..64) {
+  s.channels[channel].bend = by
+  let all = s.used_count
+  let own = stack([u8 in 0..18; voices_most])
+  var others: u32 in 0..=voices_most = 0
+  var count: u32 in 0..=voices_most = 0
+  for i in 0..all {
+    let nth = s.used[i]
+    if s.voices[nth].channel == channel {
+      set_frequency(&s, bank, nth)
+      if count < voices_most {
+        own[count] = nth
+        count += 1
+      }
+    } else if others < voices_most {
+      s.used[others] = nth
+      others += 1
+    }
+  }
+  for i in 0..count { if others + i < voices_most { s.used[others + i] = own[i] } }
+}
+
+positional fn begin_channels(s: &Song) {
+  s.first_volume = s.volume
+  for i in 0..16 { s.channels[i] = Channel(volume = min(s.volume, 100)) }
+}
+
+// ---- The score
+
+/// Sets how loud the music is, 0 to 127.
+export positional fn set_loudness(s: &Song, of: &Wads.Files, volume: u32 in 0..128) {
+  if s.volume == volume { return }
+  s.volume = volume
+  let bank = Wads.lump_named(&of, "GENMIDI")
+  for i in 0..16 { set_channel(&s, bank, i, if i == drums then volume else s.channels[i].asked, false) }
+}
+
+/// Begins the piece in the lump [lump], or silence.
+export positional fn play(s: &Song, of: &Wads.Files, lump: u32, loops: bool, is_new: bool) {
+  if not s.begun or s.is_new != is_new {
+    s.begun = true
+    s.is_new = is_new
+    Opls.begin(&s.chip, is_new)
+    s.used_count = 0
+    s.free_count = count(&s)
+    for i in 0..voices_most {
+      s.voices[i] = Voice()
+      s.free[i] = i
+    }
+  }
+  for i in 0..16 { release_all(&s, i, 128) }
+  s.lump = lump
+  s.loops = loops
+  s.pause = 0
+  for i in 0..16 { s.velocities[i] = 127 }
+  begin(&s, Wads.lump(&of, lump))
+}
+
+// Goes to the first event.
+positional fn begin(s: &Song, score: [u8]) {
+  begin_channels(&s)
+  s.at = Wads.u16_at(score, 6)
+  s.pause = 0
+  s.division = 0
+  s.track_count = 0
+  s.clock = 0
+  s.beat = 500000
+  if Wads.u32_at(score, 0) != 0x6468544D { return }
+  let division = big(score, 12, 2)
+  s.division = if division == 0 or division >= 0x8000 then 96 else division
+  var at: u64 in 0..=0xFFFFFFFF = 14
+  for i in 0..min(big(score, 10, 2), tracks_most) {
+    let long = big(score, at + 4, 4)
+    if big(score, at, 4) != 0x4D54726B or at + long > length(score) { return }
+    let track = &s.tracks[i]
+    track = Track(at = at + 8, end = at + 8 + long, over = false)
+    track.pause = number(score, &track)
+    s.track_count = i + 1
+    at = min(at + 8 + long, 0xFFFFFFFF)
+  }
+}
+
+// The number of [bytes] bytes at [at], the highest first.
+positional fn big(score: [u8], at: u64 in 0..1 << 40, bytes: u32 in 1..=4) -> u32 {
+  var n: u32 = 0
+  for i in 0..bytes { n = (n << 8) | Wads.u8_at(score, at + i) }
+  return n
+}
+
+// The next number of a track, of which each byte has seven bits.
+positional fn number(score: [u8], track: &Track) -> u32 {
+  var n: u32 = 0
+  for k in 0..4 {
+    let part = Wads.u8_at(score, track.at)
+    sat(track.at += 1)
+    n = min(n, 0x1FFFFF) * 128 + (part & 127)
+    if part & 128 == 0 { break }
+  }
+  return n
+}
+
+/// Has the notes end that are not of the percussion, as the game does when it stands still.
+export positional fn rest(s: &Song) {
+  for nth in 0..count(&s) { if s.voices[nth].channel != nobody and s.voices[nth].instrument < 128 { key_off(&s, nth) } }
+}
+
+/// Makes the next samples, whose number is a multiple of 315. If the piece [stands] its last notes ring on.
+export positional fn turn(s: &Song, of: &Wads.Files, stands: bool, to: &[i32x2]) {
+  if not s.begun { return }
+  for i in 0..length(to) {
+    if not stands and i % step_samples == 0 and s.division == 0 { step(&s, &of) }
+    if not stands and i % look_samples == 0 and s.division != 0 { look(&s, &of) }
+    to[i] = Opls.sample(&s.chip, rate)
+  }
+}
+
+// Does what is due in a MIDI file.
+positional fn look(s: &Song, of: &Wads.Files) {
+  if s.lump == Wads.none { return }
+  if s.pause > 0 {
+    s.pause -= 1
+    return
+  }
+  let score = Wads.lump(&of, s.lump)
+  let bank = Wads.lump_named(&of, "GENMIDI")
+  wrap(s.clock += u64(look_samples) * 1000000 * s.division)
+  for turn in 0..256 {
+    let long = u64(max(s.beat, 1)) * rate
+    if s.clock < long { return }
+    s.clock -= long
+    var goes_on = false
+    for i in 0..s.track_count {
+      let track = &s.tracks[i]
+      if track.over { continue }
+      goes_on = true
+      if track.pause > 0 { track.pause -= 1 }
+      for k in 0..4096 {
+        if track.pause > 0 or track.over { break }
+        play_event(&s, bank, score, &track)
+        if track.at >= track.end { track.over = true }
+        if not track.over { track.pause = number(score, &track) }
+      }
+    }
+    if goes_on { continue }
+    if s.loops {
+      begin(&s, score)
+      s.pause = 6
+    } else {
+      s.lump = Wads.none
+    }
+    return
+  }
+}
+
+positional fn play_event(s: &Song, bank: [u8], score: [u8], track: &Track) {
+  let first = Wads.u8_at(score, track.at)
+  if first >= 128 {
+    sat(track.at += 1)
+    if first < 0xF0 { track.status = first }
+  }
+  if first >= 0xF0 {
+    let kind = Wads.u8_at(score, track.at)
+    if first == 0xFF { sat(track.at += 1) }
+    let long = number(score, &track)
+    if first == 0xFF and kind == 0x2F { track.over = true }
+    if first == 0xFF and kind == 0x51 and long == 3 { s.beat = big(score, min(track.at, 0xFFFFFFFF), 3) }
+    sat(track.at += long)
+    return
+  }
+  let a = Wads.u8_at(score, track.at) & 127
+  let b = Wads.u8_at(score, sat(track.at + 1)) & 127
+  let kind = track.status >> 4
+  sat(track.at += if kind == 12 or kind == 13 then 1 else 2)
+  // The percussion has another number there.
+  let told = track.status & 15
+  let channel: u32 in 0..16 = if told == 9 then drums else if told == drums then 9 else told
+  match kind {
+    8 { release_all(&s, channel, a) }
+    9 { play_note(&s, bank, channel, a, b) }
+    11 {
+      if a == 7 { set_channel(&s, bank, channel, b, true) }
+      if a == 10 { set_pan(&s, bank, channel, b) }
+      if a == 123 { release_all(&s, channel, 128) }
+    }
+    12 { s.channels[channel].instrument = a }
+    14 { bend(&s, bank, channel, i32(b) - 64) }
+    else { }
+  }
+}
+
+// Does what a score has for the next of its steps.
+positional fn step(s: &Song, of: &Wads.Files) {
+  if s.lump == Wads.none { return }
+  if s.pause > 0 {
+    s.pause -= 1
+    if s.pause > 0 { return }
+  }
+  let score = Wads.lump(&of, s.lump)
+  let bank = Wads.lump_named(&of, "GENMIDI")
+  // A score without a pause would never end.
+  for turn in 0..4096 {
+    if s.at >= length(score) or Wads.u32_at(score, 0) != 0x1A53554D {
+      s.lump = Wads.none
+      return
+    }
+    let what = Wads.u8_at(score, s.at)
+    let first = Wads.u8_at(score, s.at + 1)
+    let second = Wads.u8_at(score, s.at + 2)
+    let channel = what & 15
+    var bytes: u32 = 2
+    match (what >> 4) & 7 {
+      0 { release_all(&s, channel, first & 127) }
+      1 {
+        if first & 128 != 0 {
+          s.velocities[channel] = second & 127
+          bytes = 3
+        }
+        play_note(&s, bank, channel, first & 127, s.velocities[channel])
+      }
+      2 { bend(&s, bank, channel, i32(first / 2) - 64) }
+      3 { if first == 11 { release_all(&s, channel, 128) } }
+      4 {
+        bytes = 3
+        let value = min(second, 127)
+        if first == 0 { s.channels[channel].instrument = second & 127 }
+        if first == 3 { set_channel(&s, bank, channel, value, true) }
+        if first == 4 { set_pan(&s, bank, channel, value) }
+      }
+      6 {
+        if not s.loops {
+          s.lump = Wads.none
+          return
+        }
+        begin(&s, score)
+        s.pause = 1
+        return
+      }
+      else {
+        s.lump = Wads.none
+        return
+      }
+    }
+    sat(s.at += bytes)
+    if what & 128 == 0 { continue }
+    var pause: u32 = 0
+    for k in 0..5 {
+      let part = Wads.u8_at(score, s.at)
+      sat(s.at += 1)
+      pause = min(pause, 0xFFFFFF) * 128 + (part & 127)
+      if part & 128 == 0 { break }
+    }
+    s.pause = pause
+    if pause != 0 { return }
+  }
+}

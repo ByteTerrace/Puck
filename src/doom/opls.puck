@@ -1,0 +1,414 @@
+// Ported from the Nuked OPL3 emulator 1.8 of Alexey Khokholov (Nuke.YKT), as Chocolate Doom 3.1 has it in `opl/opl3.c`,
+// which is under the GNU General Public License, version 2 or later. So is this file: see README.md in this folder. The
+// emulator thanks the MAME team (Jarek Burczynski, Tatsuyuki Satoh), carbon14 and opl3 of forums.submarine.org.uk, OPLx
+// decapsulated (Matthew Gambrell, Olli Niemitalo) and siliconpr0n.org (John McMaster, digshadow).
+/// The sound chip of the time, a YMF262 (OPL3), register by register and sample by sample at its own 49,716 Hz: 18
+/// voices of two operators, each a wave whose phase the other one can bend. Its rhythm mode and the voices of four
+/// operators are left out, since the music of the game sets no register for them.
+module Opls
+
+/// The samples that the chip makes in a second.
+export const rate: u32 = 49716
+
+// The logarithm of a quarter of a sine, and the power that leads back, as the chip has them in its ROM.
+const log_sine: [u16; 256] = [
+  2137, 1731, 1543, 1419, 1326, 1252, 1190, 1137, 1091, 1050, 1013, 979, 949, 920, 894, 869, 846, 825, 804, 785, 767,
+  749, 732, 717, 701, 687, 672, 659, 646, 633, 621, 609, 598, 587, 576, 566, 556, 546, 536, 527, 518, 509, 501, 492,
+  484, 476, 468, 461, 453, 446, 439, 432, 425, 418, 411, 405, 399, 392, 386, 380, 375, 369, 363, 358, 352, 347, 341,
+  336, 331, 326, 321, 316, 311, 307, 302, 297, 293, 289, 284, 280, 276, 271, 267, 263, 259, 255, 251, 248, 244, 240,
+  236, 233, 229, 226, 222, 219, 215, 212, 209, 205, 202, 199, 196, 193, 190, 187, 184, 181, 178, 175, 172, 169, 167,
+  164, 161, 159, 156, 153, 151, 148, 146, 143, 141, 138, 136, 134, 131, 129, 127, 125, 122, 120, 118, 116, 114, 112,
+  110, 108, 106, 104, 102, 100, 98, 96, 94, 92, 91, 89, 87, 85, 83, 82, 80, 78, 77, 75, 74, 72, 70, 69, 67, 66, 64, 63,
+  62, 60, 59, 57, 56, 55, 53, 52, 51, 49, 48, 47, 46, 45, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29,
+  28, 27, 26, 25, 24, 23, 23, 22, 21, 20, 20, 19, 18, 17, 17, 16, 15, 15, 14, 13, 13, 12, 12, 11, 10, 10, 9, 9, 8, 8, 7,
+  7, 7, 6, 6, 5, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0
+]
+const power: [u16; 256] = [
+  2042, 2037, 2031, 2026, 2020, 2015, 2010, 2004, 1999, 1993, 1988, 1983, 1977, 1972, 1966, 1961, 1956, 1951, 1945,
+  1940, 1935, 1930, 1924, 1919, 1914, 1909, 1904, 1898, 1893, 1888, 1883, 1878, 1873, 1868, 1863, 1858, 1853, 1848,
+  1843, 1838, 1833, 1828, 1823, 1818, 1813, 1808, 1803, 1798, 1794, 1789, 1784, 1779, 1774, 1769, 1765, 1760, 1755,
+  1750, 1746, 1741, 1736, 1732, 1727, 1722, 1717, 1713, 1708, 1704, 1699, 1694, 1690, 1685, 1681, 1676, 1672, 1667,
+  1663, 1658, 1654, 1649, 1645, 1640, 1636, 1631, 1627, 1623, 1618, 1614, 1609, 1605, 1601, 1596, 1592, 1588, 1584,
+  1579, 1575, 1571, 1566, 1562, 1558, 1554, 1550, 1545, 1541, 1537, 1533, 1529, 1525, 1520, 1516, 1512, 1508, 1504,
+  1500, 1496, 1492, 1488, 1484, 1480, 1476, 1472, 1468, 1464, 1460, 1456, 1452, 1448, 1444, 1440, 1436, 1433, 1429,
+  1425, 1421, 1417, 1413, 1409, 1406, 1402, 1398, 1394, 1391, 1387, 1383, 1379, 1376, 1372, 1368, 1364, 1361, 1357,
+  1353, 1350, 1346, 1342, 1339, 1335, 1332, 1328, 1324, 1321, 1317, 1314, 1310, 1307, 1303, 1300, 1296, 1292, 1289,
+  1286, 1282, 1279, 1275, 1272, 1268, 1265, 1261, 1258, 1255, 1251, 1248, 1244, 1241, 1238, 1234, 1231, 1228, 1224,
+  1221, 1218, 1214, 1211, 1208, 1205, 1201, 1198, 1195, 1192, 1188, 1185, 1182, 1179, 1176, 1172, 1169, 1166, 1163,
+  1160, 1157, 1154, 1150, 1147, 1144, 1141, 1138, 1135, 1132, 1129, 1126, 1123, 1120, 1117, 1114, 1111, 1108, 1105,
+  1102, 1099, 1096, 1093, 1090, 1087, 1084, 1081, 1078, 1075, 1072, 1069, 1066, 1064, 1061, 1058, 1055, 1052, 1049,
+  1046, 1044, 1041, 1038, 1035, 1032, 1030, 1027, 1024
+]
+// Twice the factor by which an operator multiplies the frequency.
+const factors: [u8; 16] = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 20, 24, 24, 30, 30]
+const key_levels: [u8; 16] = [0, 32, 40, 45, 48, 51, 53, 55, 56, 58, 59, 60, 61, 62, 63, 64]
+const key_shifts: [u8; 4] = [8, 1, 2, 0]
+const steps: [[u8; 4]; 4] = [[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 1, 0], [1, 1, 1, 0]]
+
+// The operator that a register is about, or 255, and the first operator of each voice. The second is three behind.
+const operator_of: [u8; 32] = [
+  0, 1, 2, 3, 4, 5, 255, 255, 6, 7, 8, 9, 10, 11, 255, 255, 12, 13, 14, 15, 16, 17, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255
+]
+const first_of: [u8 in 0..33; 18] = [0, 1, 2, 6, 7, 8, 12, 13, 14, 18, 19, 20, 24, 25, 26, 30, 31, 32]
+const voice_of: [u8 in 0..18; 36] = [
+  0, 1, 2, 0, 1, 2, 3, 4, 5, 3, 4, 5, 6, 7, 8, 6, 7, 8, 9, 10, 11, 9, 10, 11, 12, 13, 14, 12, 13, 14, 15, 16, 17, 15,
+  16, 17
+]
+
+const operators: u32 = 36
+const voices: u32 = 18
+
+export enum Stage: u8 { attack = 0 decay = 1 sustain = 2 release = 3 }
+
+// An operator: its registers, and where its envelope and its wave are.
+export struct Operator {
+  stage: Stage = .release
+  level: i32 in 0..512 = 511       // how far the envelope is below the loudest
+  out_level: i32 in 0..4096 = 511  // with all that is added to it
+  key_level: i32 in 0..256 = 0
+  starts: bool = false             // whether the wave begins again
+  key: bool = false
+  tremolo: bool = false
+  vibrato: bool = false
+  holds: bool = false
+  scales: bool = false
+  factor: u32 in 0..16 = 0
+  key_scale: u32 in 0..4 = 0
+  total: i32 in 0..64 = 0
+  attack: u32 in 0..16 = 0
+  decay: u32 in 0..16 = 0
+  sustain: i32 in 0..32 = 0
+  release: u32 in 0..16 = 0
+  wave: u32 in 0..8 = 0
+  phase: u32 = 0
+  phase_out: u32 in 0..1024 = 0
+  bends: u32 in 0..places = 0     // what bends its phase, in [Chip.outs]
+  before: i32 in -8192..8192 = 0
+}
+
+export struct Voice {
+  number: u32 in 0..1024 = 0       // the frequency
+  block: u32 in 0..8 = 0
+  value: u32 in 0..16 = 0
+  feedback: u32 in 0..8 = 0
+  adds: bool = false               // whether both operators are heard
+  left: bool = true
+  right: bool = true
+}
+
+// What [Chip.outs] has: nothing, what each operator gives, and that of an operator for itself.
+const places: u32 = 1 + 2 * operators
+const back: u32 = 1 + operators
+
+const waiting: u32 = 1024
+export struct Chip {
+  operators: [Operator; operators]
+  voices: [Voice; voices]
+  outs: [i32 in -8192..8192; places]
+  timer: u32 = 0
+  counter: u64 = 0
+  counter_stays: bool = false
+  odd: bool = false
+  add: u32 in 0..14 = 0
+  is_new: bool = false             // whether it is an OPL3, with 18 voices that are left, right or both
+  split: bool = false
+  vibrato_at: u32 in 0..8 = 0
+  vibrato_shift: u32 in 0..2 = 1
+  tremolo: i32 in 0..64 = 0
+  tremolo_at: u32 in 0..210 = 0
+  tremolo_shift: u32 in 0..=4 = 4
+  mixed_right: i32 = 0
+  // The registers that are to be written, since the chip takes one in two samples.
+  queue: [u32; waiting]
+  first: u32 in 0..waiting = 0
+  count: u32 in 0..=waiting = 0
+  next: u64 = 2
+  now: u64 = 0
+  // Between the samples of the chip and those that are heard.
+  before: i32x2 = i32x2(0)
+  after: i32x2 = i32x2(0)
+  part: u32 = 0
+}
+
+// The wave [shape] at [phase], so far below the loudest as [level] says.
+positional fn wave(shape: u32 in 0..8, phase: u32, level: i32 in 0..4096) -> i32 in -8192..8192 {
+  let at = phase & 0x3FF
+  let falls = at & 0x100 != 0
+  let quarter = log_sine[if falls then (at & 255) ^ 255 else at & 255]
+  let double = log_sine[if at & 0x80 != 0 then ((at ^ 255) << 1) & 255 else (at << 1) & 255]
+  let is_second = at & 0x200 != 0
+  let height: u32 = match shape {
+    0, 2 { quarter }
+    1 { if is_second then 0x1000 else quarter }
+    3 { if falls then 0x1000 else quarter }
+    4, 5 { if is_second then 0x1000 else double }
+    6 { 0 }
+    7 { (if is_second then (at & 0x1FF) ^ 0x1FF else at) << 3 }
+  }
+  let is_low = if shape == 4 then at & 0x300 == 0x100 else (shape == 0 or shape >= 6) and is_second
+  let far = min(height + (u32(level) << 3), 0x1FFF)
+  let out = i32((u32(power[far & 255]) << 1) >> (far >> 8))
+  return if is_low then -out - 1 else out
+}
+
+example {
+  // The loudest place of a sine, its opposite, and silence.
+  wave(0, 255, 0) == 4084 and wave(0, 767, 0) == -4085
+  wave(0, 255, 511) == 0 and wave(0, 767, 511) == -1
+  wave(1, 767, 0) == 0 and wave(2, 767, 0) == 4084
+}
+
+positional fn update_level(c: &Chip, nth: u32 in 0..operators) {
+  let v = &c.voices[voice_of[nth]]
+  let level = (i32(key_levels[v.number >> 6]) << 2) - ((8 - i32(v.block)) << 5)
+  c.operators[nth].key_level = clamp(level, 0, 255)
+}
+
+// Goes one sample on with the envelope of an operator.
+positional fn turn_level(c: &Chip, o: &Operator, value: u32 in 0..16) {
+  o.out_level = clamp(
+    o.level + (o.total << 2) + (o.key_level >> key_shifts[o.key_scale]) + (if o.tremolo then c.tremolo else 0),
+    0,
+    4095,
+  )
+  let starts = o.key and o.stage == .release
+  let register: u32 = if starts then o.attack else match o.stage {
+        attack { o.attack }
+        decay { o.decay }
+        sustain { if o.holds then 0 else o.release }
+        release { o.release }
+      }
+  o.starts = starts
+  let speed = (value >> (if o.scales then 0 else 2)) + (register << 2)
+  let high = min(speed >> 2, 15)
+  let low = speed & 3
+  var shift: u32 in 0..4 = 0
+  if register != 0 {
+    if high < 12 {
+      if c.odd {
+        let at = high + c.add
+        shift = match at { 12 { 1 } 13 { (low >> 1) & 1 } 14 { low & 1 } else { 0 } }
+      }
+    } else {
+      shift = min((high & 3) + steps[low][c.timer & 3], 3)
+      if shift == 0 and c.odd { shift = 1 }
+    }
+  }
+  let was = o.level
+  let is_off = was & 0x1F8 == 0x1F8
+  var level = was
+  if starts and high == 15 { level = 0 }
+  if o.stage != .attack and not starts and is_off { level = 511 }
+  var more: i32 in -512..512 = 0
+  match o.stage {
+    attack {
+      if was == 0 {
+        o.stage = .decay
+      } else if o.key and shift > 0 and high != 15 {
+        more = ((-was - 1) << shift) >> 4
+      }
+    }
+    decay {
+      if was >> 4 == o.sustain {
+        o.stage = .sustain
+      } else if not is_off and not starts and shift > 0 {
+        more = 1 << (shift - 1)
+      }
+    }
+    sustain, release { if not is_off and not starts and shift > 0 { more = 1 << (shift - 1) } }
+  }
+  o.level = (level + more) & 511
+  if starts { o.stage = .attack }
+  if not o.key { o.stage = .release }
+}
+
+// Goes one sample on with the phase of an operator.
+positional fn turn_phase(c: &Chip, o: &Operator, v: &Voice) {
+  var number = i32(v.number)
+  if o.vibrato {
+    let at = c.vibrato_at
+    var range: u32 = if at & 3 == 0 then 0 else (v.number >> 7) & 7
+    if at & 1 != 0 { range = range >> 1 }
+    let by = i32(range >> c.vibrato_shift)
+    number = if at & 4 != 0 then number - by else number + by
+  }
+  let base = (u32(max(number, 0)) << v.block) >> 1
+  o.phase_out = (o.phase >> 9) & 1023
+  if o.starts { o.phase = 0 }
+  wrap(o.phase += (base * factors[o.factor]) >> 1)
+}
+
+// Goes one sample on with the operators from [from] to before [to].
+positional fn turn(c: &Chip, from: u32 in 0..=operators, to: u32 in 0..=operators) {
+  for nth in from..to {
+    let o = &c.operators[nth]
+    let v = &c.voices[voice_of[nth]]
+    let was = c.outs[1 + nth]
+    c.outs[back + nth] = if v.feedback != 0 then (o.before + was) >> (9 - v.feedback) else 0
+    o.before = was
+    turn_level(&c, &o, v.value)
+    turn_phase(&c, &o, &v)
+    c.outs[1 + nth] = wave(o.wave, u32(i32(o.phase_out) + c.outs[o.bends] + 65536), o.out_level)
+  }
+}
+
+// What the voices give that are heard on one side.
+positional fn mixed(c: &Chip, is_left: bool) -> i32 {
+  var sum: i32 in -400000..=400000 = 0
+  for nth in 0..(if c.is_new then voices else voices / 2) {
+    let v = &c.voices[nth]
+    if not (if is_left then v.left else v.right) { continue }
+    let first = u32(first_of[nth])
+    let own = c.outs[first + 4] + (if v.adds then c.outs[first + 1] else 0)
+    sum = clamp(sum + own, -400000, 400000)
+  }
+  return clamp(sum, -32768, 32767)
+}
+
+// Makes the next sample of the chip.
+positional fn next_sample(c: &Chip) -> i32x2 {
+  let right = c.mixed_right
+  turn(&c, 0, 15)
+  let left = mixed(&c, true)
+  turn(&c, 15, 18)
+  // An OPL2 has only the first 18.
+  if c.is_new { turn(&c, 18, 33) }
+  c.mixed_right = mixed(&c, false)
+  if c.is_new { turn(&c, 33, 36) }
+  if c.timer & 63 == 63 { c.tremolo_at = (c.tremolo_at + 1) % 210 }
+  let height = if c.tremolo_at < 105 then c.tremolo_at else 210 - c.tremolo_at
+  c.tremolo = min(i32(height >> c.tremolo_shift), 63)
+  if c.timer & 1023 == 1023 { c.vibrato_at = (c.vibrato_at + 1) & 7 }
+  wrap(c.timer += 1)
+  let zeros = tzcnt(c.counter)
+  c.add = if c.counter == 0 or zeros > 12 then 0 else zeros + 1
+  if c.counter_stays or c.odd {
+    c.counter_stays = c.counter == 0xFFFFFFFFF
+    c.counter = if c.counter_stays then 0 else wrap(c.counter + 1)
+  }
+  c.odd = not c.odd
+  while c.count != 0 and c.next <= c.now bound waiting { take_register(&c) }
+  wrap(c.now += 1)
+  return (left, right)
+}
+
+// Writes the register that waited longest.
+positional fn take_register(c: &Chip) {
+  let one = c.queue[c.first]
+  c.first = (c.first + 1) % waiting
+  if c.count != 0 { c.count -= 1 }
+  wrap(c.next += 2)
+  set(&c, one >> 8, u8(one & 255))
+}
+
+/// Has the chip write [value] into the register [register], those of the second half from 256 on, once it comes to it.
+export positional fn write(c: &Chip, register: u32 in 0..512, value: u8) {
+  if c.count == waiting { take_register(&c) }
+  if c.count == 0 { c.next = max(c.next, c.now) }
+  c.queue[(c.first + c.count) % waiting] = (register << 8) | value
+  if c.count < waiting { c.count += 1 }
+}
+
+// Writes a register at once.
+positional fn set(c: &Chip, register: u32, value: u8) {
+  let high = (register >> 8) & 1
+  let low = register & 255
+  let nth = operator_of[low & 31] + 18 * high
+  let kind = low >> 4
+  if (kind >= 2 and kind < 10) or kind >= 14 {
+    if nth >= operators or operator_of[low & 31] == 255 { return }
+    let o = &c.operators[nth]
+    match kind {
+      2, 3 {
+        o.tremolo = value & 128 != 0
+        o.vibrato = value & 64 != 0
+        o.holds = value & 32 != 0
+        o.scales = value & 16 != 0
+        o.factor = value & 15
+      }
+      4, 5 {
+        o.key_scale = value >> 6
+        o.total = value & 63
+        update_level(&c, nth)
+      }
+      6, 7 {
+        o.attack = value >> 4
+        o.decay = value & 15
+      }
+      8, 9 {
+        o.sustain = if value >> 4 == 15 then 31 else value >> 4
+        o.release = value & 15
+      }
+      else { o.wave = value & (if c.is_new then 7 else 3) }
+    }
+    return
+  }
+  if kind == 0 {
+    if high == 1 and low == 5 { c.is_new = value & 1 != 0 }
+    if high == 0 and low == 8 { c.split = value & 64 != 0 }
+    return
+  }
+  if low == 0xBD and high == 0 {
+    c.tremolo_shift = if value & 128 != 0 then 2 else 4
+    c.vibrato_shift = if value & 64 != 0 then 0 else 1
+    return
+  }
+  if low & 15 >= 9 or kind < 10 or kind > 12 { return }
+  let at: u32 in 0..18 = 9 * high + min(low & 15, 8)
+  let v = &c.voices[at]
+  let first = u32(first_of[at])
+  if kind == 12 {
+    v.feedback = (value >> 1) & 7
+    v.adds = value & 1 != 0
+    v.left = not c.is_new or value & 16 != 0
+    v.right = not c.is_new or value & 32 != 0
+    c.operators[first].bends = back + first
+    c.operators[first + 3].bends = if v.adds then 0 else 1 + first
+    return
+  }
+  if kind == 10 {
+    v.number = (v.number & 0x300) | value
+  } else {
+    v.number = (v.number & 255) | (u32(value & 3) << 8)
+    v.block = (value >> 2) & 7
+  }
+  v.value = (v.block << 1) | ((v.number >> (if c.split then 8 else 9)) & 1)
+  update_level(&c, first)
+  update_level(&c, first + 3)
+  if kind == 11 {
+    c.operators[first].key = value & 32 != 0
+    c.operators[first + 3].key = value & 32 != 0
+  }
+}
+
+/// Begins the chip, as the game does. With [is_new] it is an OPL3 with all its voices, else an OPL2 with nine.
+export positional fn begin(c: &Chip, is_new: bool) {
+  c = Chip()
+  for at in 0..voices {
+    let first = u32(first_of[at])
+    c.operators[first].bends = back + first
+    c.operators[first + 3].bends = 1 + first
+  }
+  if is_new { set(&c, 0x105, 1) }
+  for high in 0..(if is_new then 2 else 1) { for r in 0x40..=0x55 { set(&c, u32(high) * 256 + r, 0x3F) } }
+  set(&c, 1, 0x20)
+  set(&c, 8, 0x40)
+}
+
+/// Makes the next sample at [per_second] samples in a second, between those of the chip.
+export positional fn sample(c: &Chip, per_second: u32 in 8000..=192000) -> i32x2 {
+  let ratio = (per_second << 10) / rate
+  for turn in 0..8 {
+    if c.part < ratio { break }
+    c.before = c.after
+    c.after = next_sample(&c)
+    c.part = sat(c.part - ratio)
+  }
+  let part = i64(min(c.part, ratio))
+  let rest = i64(ratio) - part
+  let left = (c.before[0] * rest + c.after[0] * part) / max(i64(ratio), 1)
+  let right = (c.before[1] * rest + c.after[1] * part) / max(i64(ratio), 1)
+  wrap(c.part += 1024)
+  return (clamp(left, -32768, 32767), clamp(right, -32768, 32767))
+}
