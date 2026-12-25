@@ -4,7 +4,8 @@ A page of the web is a system like Windows and Linux: the [launcher](../src/stub
 [node](../src/os/web/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
 them. The files lie as those of the other systems do: what a program finds in [`src/stub/web`](../src/stub/web/os.puck),
 the window, the sound and the letters in [`src/os/web`](../src/os/web/web.puck), and the card in
-[`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/stub/web/page.js) if it does what this says.
+[`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/stub/web/page.js) if it
+does what this says.
 
 ## 1. What is served
 

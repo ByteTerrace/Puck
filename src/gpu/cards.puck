@@ -6,7 +6,8 @@
 /// [stop] and [close], the swapchain thread [work] and [make], and the frame thread all others. [lost] is for each of
 /// them.
 ///
-/// A frame is [next], [begin], [draw] for each program that it has, and [show]. A node draws one program in it today.
+/// A frame is [next], [begin], [draw] for each program that it has, and [show]. A node draws one program in it today, and
+/// the cards know no more: a [draw] clears the picture first.
 interface Cards platform {
   /// What its frame programs are for, a `FramePrograms.Target`.
   fn target() -> u32
