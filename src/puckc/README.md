@@ -142,7 +142,9 @@ A sample is a loop of n calls and one of 2n. What the longer one takes more is w
 counters and the first turns count for nothing. `empty` is the same sample of a function that does nothing, and for
 calls that wait of one that gives its first argument back: the call, the loads of the arguments and the way from an
 answer to the next arguments. It is printed and taken off, and the price of the model stands beside what is left.
-A function that only stores can hide behind the call in the first loop. A row is far from the model only if both
+Where no sample is left, or the middle one lies under the least that a call takes, so that twice the calls did not take
+twice as long, the command says that the loop was not measured. A function that only stores can hide behind the call in
+the first loop. A row is far from the model only if both
 loops are.
 
 The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does
