@@ -25,6 +25,7 @@ import Pages
 import Secrets
 import Supplies
 import Texts
+import Uuids
 import Wires
 
 /// Why something did not work, as far as a caller can do something about it.
@@ -407,6 +408,28 @@ export positional fn wanted_claims(j: &Job) -> [u8] { return j.claims[0..j.claim
 
 /// Says that something did not get its memory.
 export positional fn short(j: &Job) -> bool { return fail(&j, .no_memory, ["there is no memory"]) }
+
+/// Fills [to] with random numbers that nobody can guess. Returns `false` once [j] says that the system gives none.
+export positional fn random(j: &Job, to: &[u8]) -> bool {
+  return Surroundings.random(&to) or fail(&j, .unsupported, ["the system gives no random numbers"])
+}
+
+/// Returns the text of a new UUID of version 4, which nobody can guess, or an empty one once [j] says why not.
+export positional fn new_uuid(j: &Job) -> [u8] {
+  let bytes = stack([u8; Uuids.size_of_bytes])
+  if not random(&j, bytes) { return "" }
+  let made = Uuids.version_4(bytes) else {
+    // A source that gives zeros is broken.
+    let _ = fail(&j, .unsupported, ["the system gives zeros for random numbers"])
+    return ""
+  }
+  let text: &[u8] = j.room.zeros(Uuids.size_of_text)
+  let to = &text[0..Uuids.size_of_text] else {
+    let _ = short(&j)
+    return ""
+  }
+  return Uuids.write(made, to)
+}
 
 /// Notes why the connection of [j] did not work with [host].
 export positional fn fail_wire(j: &Job, host: [u8]) -> bool {
