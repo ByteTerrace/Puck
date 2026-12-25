@@ -1,4 +1,0 @@
-// Missing: a struct cannot bundle rules such as `at: fn(i: u32) -> u8`.
-module Rules
-// says T045 placeholder
-struct Rules { at: fn(i: u32) -> u8 }

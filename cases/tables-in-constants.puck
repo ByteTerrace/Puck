@@ -1,0 +1,17 @@
+// A constant that is worked out by calls through a table.
+module Worked
+
+fn twice(n: u32) -> u32 { return wrap(n * 2) }
+fn next(n: u32) -> u32 { return wrap(n + 1) }
+const steps: [fn(n: u32) -> u32; 2] = [twice, next]
+
+fn all_of(n: u32, by: [u8]) -> u32 {
+  var sum = n
+  for one in by { sum = steps[one](n = sum) else 0 }
+  return sum
+}
+const plan: [u8; 4] = [1, 0, 0, 1]
+const made: u32 = all_of(n = 3, by = plan)
+const row: [u32; 4] = [for i in 0..4 { steps[i % 2](n = i) }]
+
+example { made == 17 and row[0] == 0 and row[1] == 2 and row[2] == 4 and row[3] == 4 }

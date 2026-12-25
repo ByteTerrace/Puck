@@ -6,6 +6,7 @@ import Checking
 import Claims
 import Conforms
 import Edges
+import Entries
 import Fixed
 import Interfaces
 import Kinds
@@ -534,19 +535,44 @@ positional fn constant(c: &Checking.Checking, f: &Face, one: Checking.Constant) 
   }
   if one.table != 0 {
     let own = c.tables.get(one.table - 1) else Checking.Table()
-    return Interfaces.Constant(name = name, type = type(&c, &f, one.type.type), lanes = rows(&c, own.values, own.pool))
+    return Interfaces.Constant(
+      name = name,
+      type = type(&c, &f, one.type.type),
+      lanes = rows(&c, bare(&c, own.of, own.values), own.pool),
+    )
   }
   let start = if one.start != 0 then one.start else Records.constant(&c, found)
   let own = type(&c, &f, one.type.type)
-  if c.row(one.type.type).traits & .holds_view == .none {
+  let traits = c.row(one.type.type).traits
+  if traits & (.holds_view | .entries) == .none {
     return Interfaces.Constant(name = name, type = own, lanes = lanes(&c, start))
   }
   // The number of a text says something in this process only, and the text goes along.
   let bytes = c.text(start)
   let values: &[u128] = c.kept.zeros(length(bytes) / 16)
   for k in 0..length(values) { if let lane = bytes[16 * k..16 * k + 16] { values[k] = load(u128, lane) } }
-  let pool = Tables.pooled(&c, one.type.type, values)
-  return Interfaces.Constant(name = name, type = own, lanes = rows(&c, values, pool))
+  let pool = if traits & .holds_view == .none then "" else Tables.pooled(&c, one.type.type, values)
+  return Interfaces.Constant(name = name, type = own, lanes = rows(&c, bare(&c, one.type.type, values), pool))
+}
+
+// The numbers [values] of elements of [type], but 0 for each function: its number says something here only, and others
+// call the function that chooses.
+positional fn bare(c: &Checking.Checking, type: u32, values: [u128]) -> [u128] {
+  if not Entries.holds(&c, type) { return values }
+  let own: &[u128] = c.kept.zeros(length(values))
+  let all = Records.leaves(&c, type).each(c.numbers.used())
+  var at: u64 = 0
+  while at < length(own) bound nowhere {
+    let first = at
+    for one in all {
+      for _ in 0..Records.width(one) {
+        if not Entries.is_one(&c, one.type) { own[at] = values[at] else 0 else { return own } }
+        wrap(at += 1)
+      }
+    }
+    if at == first { break }
+  }
+  return own
 }
 
 // The numbers [values], and then the bytes of the texts in [pool], 16 in each number.
@@ -703,8 +729,9 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.form = .table
     made.of = type(&c, &f, row.is.of)
     made.count = row.is.count
-  } else if row.is.form == .behaviour {
-    made.form = .behaviour
+    made.given = given(&c, &f, row.is.given)
+  } else if row.is.form == .behaviour or row.is.form == .entry {
+    made.form = if row.is.form == .entry then .entry else .behaviour
     made.members = members(&c, &f, row.is.parts)
     made.of = type(&c, &f, row.is.of)
   } else if row.is.form == .open {

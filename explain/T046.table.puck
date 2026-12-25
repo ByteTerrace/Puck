@@ -1,0 +1,6 @@
+module Steps
+fn half(n: u32 in 0..=100) -> u32 { return n / 2 }
+fn next(n: u32) -> u32 { return wrap(n + 1) }
+const steps: [fn(n: u32) -> u32; 2] = [half, next]
+fn step(at: u32 in 0..2, n: u32) -> u32 { return steps[at](n = n) }
+example { step(at = 1, n = 4) == 5 }

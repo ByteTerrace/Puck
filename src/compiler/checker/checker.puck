@@ -64,9 +64,11 @@ import TellEarlier
 import Claims
 import Conforms
 import Clauses
+import Dispatches
 import Draws
 import Edited
 import Endings
+import Entries
 import Escapes
 import Examples
 import Expressions
@@ -262,7 +264,7 @@ positional fn write_let_go(c: &Checking.Checking, to: &Lists.List(u8)) {
     let name = (c.functions.get(k) else Checking.Function(outside = "")).name
     if name == 0 or name == last { continue }
     last = name
-    c.kept.push_all(&to, c.names.text(name))
+    c.kept.push_all(&to, c.told_name(name))
     let why = match gap {
       clear { "" }
       place { " (unknown member)" }
@@ -421,6 +423,7 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
   Imports.declare_named(&c, named)
   for k in 0..c.functions.count { Versions.make(&c, k) }
   Asks.place(&c)
+  Entries.begin(&c)
   Scripts.place(&c)
   // Behind the scripts, which give a module without a `state` one.
   Afresh.declare(&c, own)
@@ -445,6 +448,12 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
   for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
   Workings.finish(&c, &work)
   for k in 0..functions { head(&c, k) }
+  c.function = nowhere
+  for k in 0..functions {
+    if (c.functions.get(k) else Checking.Function(outside = "")).through == 0 { continue }
+    Dispatches.settle(&c, k)
+    let _ = c.is_done(0, false)
+  }
   for k in 0..c.foreigns.count { foreign_head(&c, k) }
   Feeds.others(&c)
   Scripts.count_seconds(&c)
@@ -987,12 +996,22 @@ positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: 
 
 // Writes the code of the function [at] to be run.
 positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
+  if (c.functions.get(at) else Checking.Function(outside = "")).through != 0 {
+    c.function = nowhere
+    Dispatches.settle(&c, at)
+  }
   let own = c.functions.get(at) else { return }
   if own.is_unsaid { return }
   let meanings = c.meanings.count
   // Which functions call each other is only known behind the constants, so what counts its calls does not run here.
   let made = c.made.count
-  if own.counts or own.total > 0 { c.stop(.worked_out_constants, own.node) } else { function(&c, at, &to) }
+  if own.counts or own.total > 0 {
+    c.stop(.worked_out_constants, own.node)
+  } else if own.through != 0 {
+    unwritten(&c, at, &to)
+  } else {
+    function(&c, at, &to)
+  }
   stand(&c, made)
   c.made.truncate(made)
   Workings.wrote(&c, &w, at)
@@ -1433,8 +1452,10 @@ positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.distances = c.done_distances
   let calls = c.calls.count
   for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  let is_through = own.through != 0
+  if is_through { Rounds.begin(&c) }
   let end = c.args.count
-  Asks.write(&c, at)
+  if is_through { Dispatches.write(&c, at) } else { Asks.write(&c, at) }
   if not c.goes_on() { return }
   let params = Checking.args_of(&c, 0, end)
   c.draft.code.set_params(0, params)
@@ -1446,7 +1467,8 @@ positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   if not c.draft.code.write(0, &to) { return }
   let row = &c.functions.used()[at] else { return }
   row.calls = Spans.since(at = calls, end = c.calls.count)
-  put(&c, own, &to, own.name)
+  let is_again = is_through and Rounds.is_counted(Rounds.of(&c, at))
+  put(&c, own, &to, if is_again then Rounds.again(&c, own.name) else own.name)
 }
 
 // Begins the code of the function [at], of which nothing is known.
