@@ -2018,6 +2018,16 @@ positional fn plain_kind(s: &Work, a: u32, b: u32) -> Kinds.Kind {
   return if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
 }
 
+// The comparison [op] of [a] and [b]. What has no sign is less than 1 only if it is 0, for which a processor needs no
+// number and the sum in front may have the answer.
+fn beside_zero(a: Operations.Operand, b: Operations.Operand, op: Pir.Op, kind: Kinds.Kind) -> Compared {
+  let is_first = is_number(b) and b.number < 2 and kind.is_integer() and not kind.is_signed()
+  let is_below = if b.number == 1 then op == .less else op == .at_most
+  let is_above = if b.number == 1 then op == .at_least else op == .greater
+  if not is_first or not (is_below or is_above) { return Compared(a = a, b = b, op = op, kind = kind) }
+  return Compared(a = a, b = no_operand, op = if is_below then .equal else .unequal, kind = kind)
+}
+
 // What the comparison [step] compares, with a constant last, and one of two words by one if that is enough.
 positional fn compared(s: &Work, step: Pir.Step) -> Compared {
   let tested = s.note(result(step)).tested
@@ -2028,8 +2038,8 @@ positional fn compared(s: &Work, step: Pir.Step) -> Compared {
   if not is_wide(kind) {
     let x = s.one(a)
     let y = s.one(b)
-    if is_number(x) and kind != .float32 { return Compared(a = y, b = x, op = step.op.mirrored(), kind = kind) }
-    return Compared(a = x, b = y, op = step.op, kind = kind)
+    if is_number(x) and kind != .float32 { return beside_zero(a = y, b = x, op = step.op.mirrored(), kind = kind) }
+    return beside_zero(a = x, b = y, op = step.op, kind = kind)
   }
   var x = s.pair(a, 0)
   var y = s.pair(b, 0)
