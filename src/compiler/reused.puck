@@ -1,9 +1,11 @@
-/// Says what the registers have already of the words of a frame, once every value has its place.
+/// Says what the registers have already of the words of a frame and of each other, once every value has its place.
 ///
 /// - A word of the frame that a register was just written to, or read from, is that register. While the instructions
 ///   are chosen, [holder] says so, and they take the forms that a register has ([Writer]).
 /// - In the notes of the whole function a read of such a word becomes a move or nothing, and an instruction that reads
 ///   it takes the register.
+/// - A move from one register to another that has the same already is needless, as `mov rdx, rsi` in front of the
+///   second of two products by one number.
 /// - A zero that is made between a comparison and what asks for its flags goes in front of the comparison, where `xor`
 ///   may change the flags.
 /// - A comparison of registers or numbers that the flags still tell of is needless, as the second one of `if a < b { ..
@@ -46,6 +48,8 @@ export struct Known {
   words: Words
   at: [i32; 16]        // By register the word that it holds,
   known: u32           // if its bit is set.
+  marks: [u32; 16]     // By register a number that two have only if they hold the same,
+  mark: u32            // and the last one that was given.
   asked: Assembler.Note        // The comparison that the flags tell of,
   is_asked: bool       // if they do.
   ends: bool           // Nothing goes on behind the last note ([Notes.goes_on]).
@@ -56,8 +60,9 @@ export struct Known {
   // which nothing is known 2.
   met: &[u32]
   kept: &[i32]         // Sixteen words for each label,
-  kept_known: &[u32]   // and which of them count.
-  kept_asked: &[Assembler.Note]
+  kept_known: &[u32]   // and which of them count,
+  kept_marks: &[u32]   // the marks,
+  kept_asked: &[Assembler.Note]        // and the comparison.
   kept_is_asked: &[bool]
   back: &[bool]        // Whether a jump to the label stands behind it ([goes_back]).
 }
@@ -70,8 +75,10 @@ export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, l
   w.met = n.supply.zeros(labels)
   w.kept = n.supply.zeros(16 * u64(labels))
   w.kept_known = n.supply.zeros(labels)
+  w.kept_marks = n.supply.zeros(16 * u64(labels))
   w.kept_asked = n.supply.zeros(labels)
   w.kept_is_asked = n.supply.zeros(labels)
+  forget_all(&w)
   w.back = n.supply.zeros(labels)
   w.ready = not n.supply.short
 }
@@ -137,12 +144,18 @@ positional fn keep(w: &Known, label: u32) {
   w.kept_known[label] = w.known else { return }
   w.kept_asked[label] = w.asked else { return }
   w.kept_is_asked[label] = w.is_asked else { return }
-  for r: u32 in 0..16 { w.kept[16 * u64(label) + r] = w.at[r] else { return } }
+  for r: u32 in 0..16 {
+    w.kept[16 * u64(label) + r] = w.at[r] else { return }
+    w.kept_marks[16 * u64(label) + r] = w.marks[r] else { return }
+  }
 }
 positional fn take(w: &Known, label: u32) {
-  w.known = 0
+  forget_all(&w)
   let known = w.kept_known[label] else { return }
-  for r: u32 in 0..16 { w.at[r] = w.kept[16 * u64(label) + r] else { return } }
+  for r: u32 in 0..16 {
+    w.at[r] = w.kept[16 * u64(label) + r] else { return }
+    w.marks[r] = w.kept_marks[16 * u64(label) + r] else { return }
+  }
   w.known = known
   w.asked = w.kept_asked[label] else { return }
   w.is_asked = w.kept_is_asked[label] else { return }
@@ -169,6 +182,21 @@ positional fn ask(w: &Known, n: Assembler.Note) -> bool {
   return false
 }
 
+positional fn forget_all(w: &Known) {
+  w.known = 0
+  forget_registers(&w, 0xFFFF)
+}
+
+// Forgets what the [registers] hold, a bit each.
+positional fn forget_registers(w: &Known, registers: u32) {
+  w.known = w.known & ~registers
+  for r in 0..16 {
+    if (registers >> r) & 1 == 0 { continue }
+    wrap(w.mark += 1)
+    w.marks[r] = w.mark
+  }
+}
+
 // Takes [n] to what is known. Returns it as it stands then, or `none` if it is needless.
 positional fn pass(w: &Known, n: Assembler.Note) -> Assembler.Note? {
   // Another frame has other words.
@@ -181,23 +209,23 @@ positional fn pass(w: &Known, n: Assembler.Note) -> Assembler.Note? {
   if n.what == .jump {
     if meet(&w, n.label, 1) == 0 { keep(&w, n.label) }
     w.ends = not Notes.goes_on(n)
-    if w.ends { w.known = 0 }
+    if w.ends { forget_all(&w) }
   } else if n.what == .bind {
     let alone = (w.met[n.label] else 0) == 1 and not (w.back[n.label] else true)
     w.is_asked = false
-    if w.ends and alone { take(&w, n.label) } else { w.known = 0 }
+    if w.ends and alone { take(&w, n.label) } else { forget_all(&w) }
     w.ends = false
   } else if n.what == .load {
     // It may change the flags where nothing asks for them, and who does so further on is not looked for there.
     w.is_asked = false
-    w.known = w.known & ~(1u32 << (n.a & 15))
+    forget_registers(&w, 1u32 << (n.a & 15))
     w.ends = false
   } else if n.what == .sign {
     w.is_asked = false
     w.ends = false
   } else {
     w.is_asked = false
-    w.known = 0
+    forget_all(&w)
   }
   return n
 }
@@ -246,7 +274,9 @@ positional fn reuse(w: &Known, note: Assembler.Note) -> Assembler.Note? {
     if whole and n.b == Assembler.memory and n.a < 16 {
       let disp = n.disp
       if from == n.a { return none }
+      forget_registers(&w, 1u32 << n.a)
       if from != Instructions.no_register {
+        w.marks[n.a] = w.marks[from & 15]
         n.b = from
         n.base = 0
         n.disp = 0
@@ -269,10 +299,13 @@ positional fn reuse(w: &Known, note: Assembler.Note) -> Assembler.Note? {
     if not reads { forget(&w, n.disp, max(n.size, 8)) }
   }
   // A register that is moved to another one leaves its word there too.
-  let copies = whole and n.a < 16 and n.b < 16 and n.a != n.b and (w.known >> (n.b & 15)) & 1 != 0
+  let copies = whole and n.a < 16 and n.b < 16 and n.a != n.b
+  if copies and w.marks[n.a & 15] == w.marks[n.b & 15] { return none }
+  let is_word_too = copies and (w.known >> (n.b & 15)) & 1 != 0
   let does = Assembler.effects(n)
-  w.known = w.known & ~(if n.row == call then of_calls else does.written)
-  if copies { hold(&w, n.a, w.at[n.b & 15]) }
+  forget_registers(&w, if n.row == call then of_calls else does.written)
+  if copies { w.marks[n.a & 15] = w.marks[n.b & 15] }
+  if is_word_too { hold(&w, n.a, w.at[n.b & 15]) }
   return n
 }
 
@@ -333,6 +366,31 @@ example {
 
 positional fn word(a: u8, b: u8, row: u16) -> Assembler.Note {
   return Assembler.Note(disp = -8, row = row, size = 8, a = a, b = b, count = 2, base = rbp)
+}
+
+positional fn copy(a: u8, b: u8) -> Assembler.Note {
+  return Assembler.Note(row = mov, size = 8, a = a, b = b, count = 2)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  n.add(copy(rdx, 3))
+  n.add(word(rax, Assembler.memory, 0))
+  n.add(copy(rdx, 3))
+  n.add(copy(3, rdx))
+  n.add(word(3, Assembler.memory, mov))
+  n.add(copy(rdx, 3))
+  n.put(call, 4, 0, 0, 0)
+  n.add(copy(rdx, 3))
+  n.gather()
+  run(&n, 0, Words(low = -8, high = 0))
+  let notes = n.body.used()
+  // The two registers are the same until a word goes to one of them, and a call may change the other.
+  length(notes) == 6 and notes[0].a == rdx and notes[1].row == 0 and notes[2].a == 3
+  notes[3].a == rdx and notes[4].row == call and notes[5].a == rdx
 }
 
 example {

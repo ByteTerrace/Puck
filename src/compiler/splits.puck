@@ -60,7 +60,7 @@ positional fn show(r: &Revisions.Revision, w: &Work) -> bool {
   let at: &[u32] = r.supply.zeros(r.labels)
   let reaches: &[bool] = r.supply.zeros(length(all))
   if not w.ways.open(r.operations.count, &r.supply) { return false }
-  let _ = InFrame.mark(all, r.operands.used(), length(r.shapes), reaches, &r.supply)
+  let _ = InFrame.mark(all, r.operands.used(), r.shapes, reaches, &r.supply)
   for i: u32 in 0..length(all) { if all[i].code == .label { at[all[i].number] = i else { return false } } }
   for i in 0..length(all) {
     let o = all[i]

@@ -145,15 +145,15 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   return []
 }
 
-/// Sorts [items] stably by [less]. If the scratch space does not fit, marks [of] short and leaves [items] as they were.
-export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool) where T in any {
-  let scratch: &[u32] = of.zeros(2 * length(items))
-  Sorts.sort_with_scratch(items = items, scratch = scratch, less = less) else { of.mark_short() }
+/// Sorts [items] by [less] as [Sorts.sort] does. If there is no memory for as many elements again, marks [of] short and
+/// leaves [items] as they were.
+export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool) where T in zeroed {
+  Sorts.sort(items = items, room = of.zeros(length(items)), less = less) else { of.mark_short() }
 }
 
 example {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 64]))
+  arena.over(stack([u8; 32]))
   let r = stack(Supply)
   r.open(&arena.source)
   let values = stack([u32; 8])

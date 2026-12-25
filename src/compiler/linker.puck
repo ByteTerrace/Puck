@@ -434,6 +434,7 @@ positional fn say_fault(name: [u8], chosen: Selection.Fault, made: &Emitter.Made
         else if fault == .temps then "an operation needs more registers than it asked for"
         else if fault == .moves then "a copy finds no room in the frame"
         else if fault == .ways then "its frame does not stand where an instruction needs it"
+        else if fault == .gone then "it reads or writes in a frame that was given back"
         else "a table for the system tells of another frame than it has",
   )
   told.write(" (")
