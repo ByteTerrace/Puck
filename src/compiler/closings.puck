@@ -59,6 +59,9 @@ positional fn moved(c: &Edited.Code, value: u32, body: u32) -> Moved {
       continue
     }
     if step.op != .add and step.op != .subtract { return Moved() }
+    // Only a step that claims to fit moves its value by what it adds: one that wraps can come round the end of its
+    // type, and the turns are counted in wider numbers, where that is lost.
+    if step.mode != .proved { return Moved() }
     let by: i64 = Ahead.small_of(&c, c.read_at(at, 1)) else { return Moved() }
     if by > 1 << 20 { return Moved() }
     plus = sat(plus + (if step.op == .add then by else -by))

@@ -50,7 +50,7 @@ export struct Block {
 /// Opens Vulkan on platform window [os] and builds the initial swapchain unless the window is zero-sized or the surface
 /// is lost. Returns [Device.Opened.ready] on success, or the failed initialization stage after cleaning up. With
 /// [free], frames wait neither for the display nor for a present before them.
-export fn open(host: Host, g: &Block, os: &[u8; 4096], free: bool) -> Device.Opened {
+export fn open(host: Host, g: &Block, os: &[u8; 65536], free: bool) -> Device.Opened {
   let opened = Device.open(host = host, d = &g.device, os = os, free = free)
   if opened != .ready {
     g.device.close()
@@ -149,7 +149,7 @@ fn spent(g: &Block, host: Host) -> u32 {
 export fn pace(host: Host, g: &Block) -> u64 {
   let said = stack([u64; 3])
   let known = g.device.mode == .fifo
-      and Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 4096), out = said)
+      and Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 65536), out = said)
   g.pacer.follow(known = known, said = said)
   let at = g.pacer.next_start(host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)

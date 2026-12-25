@@ -814,25 +814,29 @@ positional fn export_(w: &Work, id: u32) {
   w.book.supply.push(&w.world.exports, Export(name = named, at = id, was = was, of = of))
 }
 
+// What the node reads of a world by its name (`spec/input.md` §8), and the type of each: all of it, or as far as the
+// number of the elements.
+positional struct ForNode { name: [u8] type: [u8] many: bool }
+const said_to_node: [ForNode] = [
+  ("sound", "[i16x2; ", true), ("mouse", "bool", false), ("over", "bool", false), ("mail", "Mails.Box", false),
+  ("parting", "[u8; ", true), ("motion", "bool", false), ("writing", "Typings.Writing", false),
+  ("commands", "[Bindings.Bind; ", true), ("feel", "Feels.Feel", false)
+]
+
 // Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
 positional fn check_wish(w: &Work, id: u32, named: [u8], of: Shared) {
-  if named != "sound" and named != "mouse" and named != "over" and named != "mail" and named != "parting" { return }
+  let nth = first_position(for it in said_to_node where Views.equal(a = it.name, b = named)) else { return }
+  let one = said_to_node[nth]
   let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
-  let is_sound = named == "sound"
-  let is_text = named == "parting"
-  let wants: [u8] = if is_sound then "[i16x2; "
-      else if is_text then "[u8; "
-      else if named == "mail" then "Mails.Box"
-      else "bool"
-  let front = type[0..length(wants)] else ""
-  if of.is == .state and front == wants and (is_sound or is_text or type == wants) { return }
-  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `mail` that it sends, and its `parting` words.\nhelp: Export a field of that type, or choose another name."
-  w.tell(
-    .W018,
-    own_span(&w.tree, id, .Name, 1),
-    say,
-    [named, if is_sound then "[i16x2; N]" else if is_text then "[u8; N]" else wants, type],
-  )
+  if of.is == .state {
+    if Views.equal(a = type, b = one.type) { return }
+    if one.many and Texts.starts_with(text = type, front = one.type) { return }
+    // A seat with several places can have one for each.
+    if one.name == "feel" and Texts.starts_with(text = type, front = "[Feels.Feel; ") { return }
+  }
+  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `mail` that it sends, its `parting` words, its table of `commands`, what the devices `feel` like, whether it asks for their `motion`, and where somebody is `writing`.\nhelp: Export a field of that type, or choose another name."
+  let wanted = if one.many then w.text([one.type, "N]"]) else one.type
+  w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, wanted, type])
 }
 
 // Checks that an exported function takes the key of this world, with the type that it has in the others.

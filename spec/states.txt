@@ -3,10 +3,11 @@ boats tick 36000 holds 59f3984d6a202fa842494c4fb584dd59
 cells tick 36000 holds f32c4b0cc15deaf67939a704934ffb92
 court tick 36000 holds ff434fd27b1150078f43add4ca982ecb
 east tick 36000 holds 297bb5240e2c938866dc76491a0adcef
+gloves tick 36000 holds 2491d54d40cc79e37985bbf07cfec87b
 marks tick 36000 holds f920a096bad37d5414f5ae3ce9c73623
 moon tick 36000 holds 97bb920277142300c6b080a862b039ca
-nightshift tick 36000 holds ce18ded2f7b3bbdf43dff4b6bc7b4e1f
-pinball tick 36000 holds 927875a902bf499719293dcec0ff4e64
+nightshift tick 36000 holds 333109fdec980ab3740b3025a02ea1c6
+pinball tick 36000 holds f85bf5d4178804a378afe5deaf2ce3ca
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
 slice tick 36000 holds 584cb3113a39910ffb9e40cc7c8fd289
 stroll tick 36000 holds 5df42abe647e0c57efedb2025441b19d

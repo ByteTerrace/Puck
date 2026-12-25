@@ -46,7 +46,7 @@ fn pilot(own: &State, rounds: u32, lit: bool, north_out: bool) -> Gamepads.Gamep
     var pad = if abs(delta.x) > 0.06 then push(if delta.x > 0 then 1 else -1, 0)
         else push(0, if delta.y > 0 then 1 else -1)
     // Beetles crawl along these three columns.
-    if any(for i in 0..3 { abs(own.pos.x - (i * 12 + 10.5)) < 1 }) { pad.buttons = 1 }
+    if any(for i in 0..3 { abs(own.pos.x - (i * 12 + 10.5)) < 1 }) { pad.buttons = .south }
     return pad
   }
   // At the exit choose a passage. Once the lamps are lit, head home by the nearer end.
@@ -62,7 +62,7 @@ fn pilot(own: &State, rounds: u32, lit: bool, north_out: bool) -> Gamepads.Gamep
 
 // A pad with its stick held one way and no button down.
 positional fn push(x: fixed64 in -1..=1, y: fixed64 in -1..=1) -> Gamepads.Gamepad {
-  return Gamepads.Gamepad(left_stick = (x, y), buttons = 0)
+  return Gamepads.Gamepad(left_stick = (x, y))
 }
 
 fn temperature(heat: u16 in 0..=warmth, glow: u8 in 0..=Light.power, guarding: bool) -> u16 in 0..=warmth {
@@ -94,8 +94,8 @@ tick {
     let north_out = any(for i in 0..3 { lamps.fuel[i] < 2 })
     stick = state.pilot(rounds = shift.rounds, lit = lamps.ready(), north_out = north_out)
   }
-  shield = (stick.buttons & 1) != 0
-  let burn = (stick.buttons & 2) != 0
+  shield = Gamepads.is_down(pad = stick, some = .south)
+  let burn = Gamepads.is_down(pad = stick, some = .east)
   if burn and not burns and heat < warmth and bag > 0 {
     heat = clamp(heat + 450)
     bag -= 1
@@ -103,7 +103,7 @@ tick {
   burns = burn
   let from = pos
   if not stun.running {
-    pace = pace.step2(per_second = stick.left_stick * 3, hz = 30)
+    pace = pace.step2(per_second = Gamepads.push(pad = stick) * 3, hz = 30)
     let step: fixed64x2 in -0.5..=0.5 = pace.step else { return }
     pos = house.walk(at = pos, by = step)
     if beetles.crossed(at = from, to = pos) and not shield {

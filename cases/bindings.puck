@@ -1,0 +1,56 @@
+// A world gets the commands of its player by a table that is a part of its state, and binds one anew: the next control
+// that goes down after a long press of `menu` jumps from then on.
+module Runner
+import Bindings
+import Controls
+
+input told: Bindings.Given
+
+const go: u32 = 0
+const jump: u32 = 4
+const menu: u32 = 5
+export state {
+  commands: [Bindings.Bind; 8] = [
+    Bindings.Bind(control = u16(Controls.left_stick), command = 0, dead = 0.125),
+    Bindings.Bind(control = 30, command = 0, toward = .left),
+    Bindings.Bind(control = 32, command = 0, toward = .right),
+    Bindings.Bind(control = 256, command = 4),
+    Bindings.Bind(control = 57, command = 4),
+    Bindings.Bind(control = 267, after = 300, command = 5, how = .hold),
+    Bindings.Bind(),
+    Bindings.Bind()
+  ]
+  at: fixed64x2 = (0, 0)
+  jumps: u32 = 0
+  waits: bool = false
+}
+tick {
+  at = clamp(at + Bindings.way(given = told, command = go) * 0.01, -100, 100)
+  if waits {
+    if told.touched != 0 {
+      for i in 3..5 { commands[i] = Bindings.Bind() }
+      commands[3] = Bindings.Bind(control = told.touched & 511, command = 4)
+      waits = false
+    }
+  } else if Bindings.has_begun(given = told, command = jump) {
+    jumps = sat(jumps + 1)
+  }
+  if Bindings.has_begun(given = told, command = menu) { waits = true }
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own, told = Bindings.Given(on = 1 << 4, began = 1 << 4, way = (1, 0)))
+  own.jumps == 1 and own.at.x > 0.0099
+  tick(own = &own, told = Bindings.Given(began = 1 << 5))
+  tick(own = &own, told = Bindings.Given(touched = 18))
+  not own.waits and own.commands[3] == Bindings.Bind(control = 18, command = 4) and own.commands[4].control == 0
+}
+
+world runner {
+  rate 60
+  seat hands
+  Runner(told = hands)
+  export commands = Runner.commands
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
