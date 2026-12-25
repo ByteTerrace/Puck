@@ -122,13 +122,15 @@ export enum Fits: u8 {
 export flags Trait: u16 {
   none = 0
   tests = 1            /// It compares the bits that two operands share with zero, not one with the other.
-  by_flag = 2          /// The carry that it takes is in the flag.
+  /// What it takes is in the flags: the carry, or what the last operation with [asked] tells.
+  by_flag = 2
   keeps_carry = 4      /// It leaves that flag alone.
   loops = 8            /// A loop without another one in it begins here.
   guessed = 16         /// Data decides the jump.
   seldom = 32          /// The code behind the label seldom runs.
   swapped = 64         /// The bytes lie in memory the other way round.
   bit = 128            /// It compares with zero the bit of the first operand whose number the second one is.
+  asked = 256          /// Something behind it takes the truth value that it gives from the flags.
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].

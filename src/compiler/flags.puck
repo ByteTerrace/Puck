@@ -21,16 +21,70 @@ positional fn keeps(o: Operations.Operation) -> bool {
       or (c == .multiply_wide and o.kind == .u64)
 }
 
+// Whether `o` is a jump or a choice that asks nothing but whether the truth value `value` holds.
+positional fn asks(r: &Revisions.Revision, o: Operations.Operation, value: i32) -> bool {
+  return (o.code == .jump_unless or o.code == .select)
+      and (o.op == .equal or o.op == .unequal)
+      and o.uses <= 4
+      and o.traits & (.tests | .bit) == .none
+      and Operations.compares(o) == .bool
+      and r.use(o, 0).value == value
+      and Revisions.is(r.use(o, 1), 0)
+}
+
+// Has what asks for the truth value `value` behind operation `i`, which gives that and leaves it in the flags, take it
+// from there. The value stays for whoever else reads it.
+positional fn tell(r: &Revisions.Revision, i: u32, value: i32) {
+  if value < 0 { return }
+  var told = i
+  for k: u32 in sat(i + 1)..r.operations.count {
+    let o = r.at(k)
+    if asks(&r, o, value) {
+      let none_such = Revisions.number(0)
+      var made = r.with(o, [none_such, none_such, r.use(o, 2), r.use(o, 3)])
+      made.uses = o.uses
+      made.traits = made.traits | .by_flag
+      r.set(k, made)
+      r.count(value, -1)
+      for j: u32 in sat(told + 1)..k {
+        var between = r.at(j)
+        between.traits = between.traits | .keeps_carry
+        r.set(j, between)
+      }
+      told = k
+    } else if not keeps(o) {
+      break
+    }
+    if o.code == .jump_unless or r.defines_at(o, value) != none { break }
+  }
+  if told == i { return }
+  var own = r.at(i)
+  own.traits = own.traits | .asked
+  r.set(i, own)
+}
+
 /// Has each step of a long sum take its carry from the flag that the one before it left, where nothing between them
-/// writes that, and a comparison of numbers without a sign ask one flag and not two.
+/// writes that, and a comparison of numbers without a sign ask one flag and not two. What asks for a truth value right
+/// behind the comparison or the sum that made it takes it from the flags too.
 export positional fn run(r: &Revisions.Revision) {
   r.count_reads()
   let n = r.operations.count
   for i: u32 in 0..n {
     let o = r.at(i)
     if o.code == .select { r.set(i, by_carry(&r, o)) }
+    if o.code == .compare and o.kind != .float32 {
+      let truth = r.define(o, 0)
+      tell(&r, i, truth)
+      if r.read(truth) == 0 {
+        var made = r.at(i)
+        made.first = sat(o.first + 1)
+        made.defines = 0
+        r.set(i, made)
+      }
+    }
     if o.code != .carry { continue }
     let carry = r.define(o, 1)
+    tell(&r, i, carry)
     var next = i + 1
     while next < n and keeps(r.at(next)) bound greatest(u32) { sat(next += 1) }
     let other = r.at(next)
@@ -50,7 +104,7 @@ export positional fn run(r: &Revisions.Revision) {
       r.count(carry, -1)
     }
     if carry >= 0 and r.read(carry) == 0 {
-      var made = o
+      var made = r.at(i)
       made.first = r.operands.count
       made.defines = 1
       r.put(Operations.Operand(value = r.define(o, 0)))

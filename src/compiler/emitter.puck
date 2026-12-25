@@ -114,7 +114,7 @@ positional fn row_of(name: [u8]) -> u8 {
 // Whether an operation only works out what it defines, so that it can stand elsewhere.
 positional fn moves(o: Operations.Operation) -> bool {
   let c = o.code
-  return o.traits & .keeps_carry == .none
+  return o.traits & (.keeps_carry | .by_flag | .asked) == .none
       and o.defines > 0
       and (c == .arithmetic
           or c == .unary
@@ -578,7 +578,7 @@ positional fn write(k: &Walk, i: u32) -> u32 {
     }
   }
   let stands = o.code == .select or o.code == .jump_unless or (o.code == .label and not (k.targets[o.number] else true))
-  if not stands { w.stands = 0 }
+  if not stands and not Choices.keeps_comparison(&w) { w.stands = 0 }
   if o.code == .label {
     k.put_label()
   } else if o.code == .jump_unless {
