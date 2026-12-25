@@ -730,8 +730,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   let cycles: &[i64] = r.zeros(slots * (1 + Probes.most_events))
   let ticks: &[i64] = r.zeros(slots)
   let beside: &[u64] = r.zeros(slots)
-  let lows: &[u64x4] = r.zeros(columns)
-  for k in 0..columns { lows[k] = u64x4(greatest(u64)) else { break } }
+  let loops: &[u64x4] = r.zeros(slots)
   let turn: &[u32] = r.zeros(columns)
   let began = Os.now_ns()
   // The round before the first one is for the processor alone.
@@ -756,10 +755,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
         ticks[slot] = call.ticks else { continue }
         beside[slot] = call.beside else { continue }
         for e in 0..Probes.most_events { cycles[(e + 1) * slots + slot] = event(call.events, e) else { break } }
-        if nth == 0 or call.cycles == nothing { continue }
-        let was = lows[k] else { continue }
-        let now = call.loops
-        lows[k] = (min(was.x, now.x), min(was.y, now.y), min(was.z, now.z), min(was.w, now.w)) else { continue }
+        loops[slot] = call.loops else { continue }
       }
     }
     if nth == 0 { continue }
@@ -767,14 +763,14 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
     if sat(Os.now_ns() - began) > w.budget { break }
     if nth < least_rounds or nth % 25 != 0 { continue }
     w.sift(&cycles, &ticks, &beside)
-    let so_far = Taken(cycles = cycles, ticks = ticks, lows = lows, columns = columns, rounds = nth, batch = n)
+    let so_far = Taken(cycles = cycles, ticks = ticks, loops = loops, columns = columns, rounds = nth, batch = n)
     if w.is_narrow(&r, so_far, &probes, b.asked > 1) { break }
   }
   released(memory)
   w.sift(&cycles, &ticks, &beside)
   w.calmest = min(w.calmest, w.calm)
   // What came of it.
-  let all = Taken(cycles = cycles, ticks = ticks, lows = lows, columns = columns, rounds = row.rounds, batch = n)
+  let all = Taken(cycles = cycles, ticks = ticks, loops = loops, columns = columns, rounds = row.rounds, batch = n)
   let empty = find(&probes, b.asked, false, false)
   let link = find(&probes, sat(b.asked + 1), true, false)
   if empty != nowhere { row.empty = loop_of(&r, all, empty) }
@@ -995,9 +991,9 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
 // ---- What the samples say
 
 // What each loop took: a row for each pass of each round from 0 on, of which the first round does not count, and a
-// column for each loop. Behind its cycles [cycles] has as many for each event. [lows] has for each loop the least that its shorter and its longer loop took, as [Call.loops]
-// has them, and [batch] is how many calls the shorter one has.
-struct Taken { cycles: [i64] ticks: [i64] lows: [u64x4] columns: u32 rounds: u32 batch: u64 }
+// column for each loop. Behind its cycles [cycles] has as many for each event. [loops] has what the two loops of each
+// sample took ([Call.loops]), and [batch] is how many calls the shorter one has.
+struct Taken { cycles: [i64] ticks: [i64] loops: [u64x4] columns: u32 rounds: u32 batch: u64 }
 
 // The sample of the loop [k] in the pass [pass] of the round [round].
 positional fn at(of: [i64], t: Taken, k: u32, round: u32, pass: u32) -> i64 {
@@ -1024,6 +1020,28 @@ positional fn event_of(r: &Supplies.Supply, t: Taken, k: u32, e: u32 in 0..Probe
   return if length(all) == 0 then nothing else Samples.middle(sorted = all)
 }
 
+// The least that the shorter and the longer loop took, in cycles and then in ticks, of the samples of the loop [k] that
+// were kept.
+positional fn lows_of(t: Taken, k: u32) -> u64x4 {
+  var low = u64x4(greatest(u64))
+  for round in 1..=t.rounds {
+    for pass in 0..2u32 {
+      if at(t.cycles, t, k, round, pass) == nothing { continue }
+      let now = t.loops[sat(sat((2 * u64(round) + pass) * t.columns) + k)] else { continue }
+      low = (min(low.x, now.x), min(low.y, now.y), min(low.z, now.z), min(low.w, now.w))
+    }
+  }
+  return low
+}
+
+example {
+  // The first round does not count, and neither does what was thrown away.
+  let cycles: [i64] = [1, 1, nothing, 5, 6, nothing]
+  let loops: [u64x4] = [(1, 1, 1, 1), (1, 1, 1, 1), (2, 2, 2, 2), (30, 70, 31, 71), (40, 60, 41, 61), (3, 3, 3, 3)]
+  let t = Taken(cycles = cycles, ticks = cycles, loops = loops, columns = 1, rounds = 2, batch = 1)
+  lows_of(t, 0) == u64x4(30, 60, 31, 61)
+}
+
 positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
   let all = kept(&r, t.cycles, t, k, 2)
   let ticks = kept(&r, t.ticks, t, k, 2)
@@ -1033,7 +1051,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
   let far = if one > two then sat(one - two) else sat(two - one)
   // The least that a call took is what the least longer loop took more than the least shorter one: something else on
   // the core only makes a loop longer.
-  let low = t.lows[k] else u64x4(0)
+  let low = lows_of(t, k)
   let events = Events(
     four = (event_of(&r, t, k, 0), event_of(&r, t, k, 1), event_of(&r, t, k, 2), event_of(&r, t, k, 3)),
     last = event_of(&r, t, k, 4),
