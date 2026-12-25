@@ -167,6 +167,17 @@ positional fn source_in(w: &Work, n: Assembler.Note, k: u32, value: i32) -> Note
   return if (does.written >> (at.register & 15)) & 1 != 0 then own else at
 }
 
+// Reads a value into the register `to`. A general one takes the lowest 4 bytes of a value that has a vector register or
+// lies in the frame in its place: a float is stored in as many, and the slot keeps above them what it held before.
+positional fn bring(w: &Work, to: u8, value: i32) {
+  let at = w.source(value)
+  if to < 16 and Notes.is_slot(at) and w.shape(value).vector {
+    w.notes.extend(to, at, 4, false)
+  } else {
+    w.notes.move(Notes.register(to), at, 0, false)
+  }
+}
+
 // The registers that the operation at hand may write: those of its results and its reloads, and what it takes for
 // itself.
 positional fn writes_all(w: &Work) -> u32 {
@@ -390,7 +401,7 @@ positional fn load(w: &Work, k: u8, other: u8, vector: bool) -> u8 {
     w.fetch(to, a.operand)
   } else if a.operand.value >= 0 {
     w.read(a.use, .none)
-    if not w.asking { w.notes.move(Notes.register(to), w.source(a.operand.value), 0, false) }
+    if not w.asking { w.bring(to, a.operand.value) }
   } else {
     let from = if vector then w.stage(false) else 0
     if not w.asking { w.notes.move(Notes.register(to), w.spot(a.operand), from, false) }
@@ -656,7 +667,7 @@ positional fn move(w: &Work, l: Forms.Line) {
       if l.b & Forms.apart == 0 and a.other == none_such { w.read(a.use, .none) }
       if result { w.ask(u64(w.o.defines) + a.use, if which == 0 then .like_first else .like_second) }
     }
-    if not w.asking { w.notes.move(Notes.register(to), w.source(a.operand.value), 0, false) }
+    if not w.asking { w.bring(to, a.operand.value) }
   } else {
     let by = if to >= 16 then w.stage(false) else 0
     if not w.asking { w.notes.move(Notes.register(to), w.spot(a.operand), by, false) }

@@ -818,11 +818,14 @@ positional fn take_apart(c: &Edited.Code, w: &Work, a: &Around, k: u32) {
   var ends = nowhere
   let early = Facts.constant(&c, first) != none
   if not w.given.asks and (step.op == .less or step.op == .greater) and not c.type(first).kind.is_float() {
-    // A comparison with a constant leaves out no end.
+    // A comparison with a constant leaves out no end, where the number beside the constant is one of the type too:
+    // nothing without a sign is less than 0, and `x <= -1` would then ask whether it is at most the greatest.
     let number: i128? = Facts.constant(&c, if early then first else second)
+    // A type of more than 128 bits has no such range here, and its comparison stays as it is.
+    let all = Bounds.whole(c.type(first)) else Bounds.between(0, -1)
     if let of = number {
-      let least = sat(of + (if early == (step.op == .less) then 1 else -1))
-      if least > least(i128) and least < greatest(i128) {
+      let least: i128 = sat(of + (if early == (step.op == .less) then 1 else -1))
+      if least > least(i128) and least < greatest(i128) and not all.is_empty() and Bounds.exactly(least).within(all) {
         op = if step.op == .less then .at_most else .at_least
         ends = show(&c, &a, nowhere)
         let made = Rewrites.Node(

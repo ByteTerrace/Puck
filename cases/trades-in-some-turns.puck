@@ -1,0 +1,112 @@
+/// Structs of 8 words that trade places in some turns of a loop only. A loop carries each in a block of the frame, and
+/// what a turn hands on behind a condition lies where the branch chose: in the block of the other one, if they traded
+/// places. Then neither block may be written before the other is read. They were written one after the other, so that
+/// both had the same struct afterwards.
+module TradesInSomeTurns
+
+struct Eight { a: u64 = 0 b: u32 = 0 c: u8 = 0 d: u128 = 0 e: u64 = 0 f: u64 = 0 g: u16 = 0 }
+struct Both { first: Eight = Eight() second: Eight = Eight() }
+
+// Each of these calls itself, so that it stays a call and takes its structs by their addresses.
+
+// A `break` ends the loop.
+positional fn until(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3 bound 8 {
+  if left != 0 { return until(p, q, times, left / 8) }
+  var x = p
+  var y = q
+  for k in 0..8 {
+    if k >= times { break }
+    let t = x
+    x = y
+    y = t
+  }
+  return x
+}
+
+// They trade places in every other turn.
+positional fn seldom(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3 bound 8 {
+  if left != 0 { return seldom(p, q, times, left / 8) }
+  var x = p
+  var y = q
+  for k in 0..times {
+    if k % 2 == 0 {
+      let t = x
+      x = y
+      y = t
+    }
+  }
+  return x
+}
+
+// Two conditions, one within the other: the outer branch hands on what the inner one chose.
+positional fn within(p: Eight, q: Eight, times: u32, left: u32) -> Eight depth 3 bound 8 {
+  if left != 0 { return within(p, q, times, left / 8) }
+  var x = p
+  var y = q
+  for k in 0..times {
+    if k % 2 == 0 {
+      if k % 4 == 0 {
+        let t = x
+        x = y
+        y = t
+      }
+    }
+  }
+  return x
+}
+
+// A loop within the turn begins with what the branch chose.
+positional fn before(p: Eight, q: Eight, times: u32, inner: u32, left: u32) -> Eight depth 3 bound 8 {
+  if left != 0 { return before(p, q, times, inner, left / 8) }
+  var x = p
+  var y = q
+  for k in 0..times {
+    if k % 2 == 0 {
+      let t = x
+      x = y
+      y = t
+    }
+    for j in 0..inner {
+      let t = x
+      x = y
+      y = t
+    }
+  }
+  return x
+}
+
+// The halves of one struct, which lies in one block: what the branch chose for a half can be the other half.
+positional fn halves(p: Both, q: Eight, times: u32, left: u32) -> Both depth 3 bound 8 {
+  if left != 0 { return halves(p, q, times, left / 8) }
+  var x = p
+  for k in 0..times {
+    if k % 2 == 0 {
+      let t = x.first
+      x.first = x.second
+      x.second = t
+    } else {
+      x.first = q
+    }
+  }
+  return x
+}
+
+// The first of two after so many trades.
+positional fn traded(p: Eight, q: Eight, trades: u64) -> Eight { return if trades % 2 == 0 then p else q }
+
+property(p: Eight, q: Eight, times: u32 in 0..12) { until(p, q, times, 8) == traded(p, q, min(times, 8)) }
+
+property(p: Eight, q: Eight, times: u32 in 0..12) { seldom(p, q, times, 8) == traded(p, q, (times + 1) / 2) }
+
+property(p: Eight, q: Eight, times: u32 in 0..12) { within(p, q, times, 8) == traded(p, q, (times + 3) / 4) }
+
+property(p: Eight, q: Eight, times: u32 in 0..6, inner: u32 in 0..4) {
+  before(p, q, times, inner, 8) == traded(p, q, (times + 1) / 2 + times * inner)
+}
+
+property(p: Eight, q: Eight, r: Eight, times: u32 in 0..8) {
+  let got = halves(Both(first = p, second = q), r, times, 8)
+  let first = if times == 0 or times == 3 then p else if times == 1 then q else r
+  let second = if times == 0 then q else if times == 1 or times == 2 then p else r
+  got == Both(first = first, second = second)
+}

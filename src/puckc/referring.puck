@@ -71,7 +71,7 @@ export struct Leaf {
   folder: [u8] = ""
   file: [u8] = ""       /// Below the folder of all pages.
   label: [u8] = ""
-  source: [u8] = ""
+  source: [u8] = ""     // From the folder of the checkout on, or from the root on if it lies outside.
   first: u32 = 0        // Its places in [Job.places].
   count: u32 = 0
   mark: [u8] = ""       // The digest of all that others show of it.
@@ -110,6 +110,25 @@ export fn close(j: &Job) {
 
 // ---- What there is
 
+// The folder below that of all pages for the modules whose sources lie in [folder]. One outside of the checkout has its
+// whole path, which goes there without what only the root of a disk can have.
+positional fn folder_for(room: &Supplies.Supply, folder: [u8]) -> [u8] {
+  if not Paths.is_whole(folder) { return folder }
+  let first = folder[0] else { return folder }
+  if first == '/' { return folder[1..] }
+  let rest = folder[2..] else ""
+  return room.joined([folder[0..1], rest])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  folder_for(&room, "src/std") == "src/std" and folder_for(&room, "") == ""
+  folder_for(&room, "D:/a/b") == "D/a/b" and folder_for(&room, "D:") == "D" and folder_for(&room, "/a/b") == "a/b"
+}
+
 positional fn tree_of(a: &Answers.Answer, page: u32) -> &[Grammar.Tree] where length(result) == 1 {
   let file = &a.table.tree((a.table.pages.get(page) else Symbols.Page()).source)[0]
   return view_from_pointer(&[Grammar.Tree], address(file.tree), 1)
@@ -128,10 +147,12 @@ export positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
     let leaf = &leaves[k]
     leaf.is = true
     leaf.source = m.whole((t.sources.get(page.source) else Symbols.Source()).path)
-    if home != "" and (leaf.source[0..length(home)] else "") == home {
+    if home != ""
+        and Texts.starts_with(text = leaf.source, front = home)
+        and (leaf.source[length(home)] else ' ') == '/' {
       leaf.source = leaf.source[length(home) + 1..] else leaf.source
     }
-    let folder = Paths.folder_of(leaf.source)
+    let folder = folder_for(&a.table.room, Paths.folder_of(leaf.source))
     leaf.folder = folder
     let front: [u8] = if folder == "" then "" else a.table.room.joined([folder, "/"])
     leaf.file = a.table.room.joined([front, page.name, ".md"])
@@ -405,11 +426,11 @@ positional fn relative(a: &Answers.Answer, from: [u8], to: [u8]) -> [u8] {
   return url(&a, all.used())
 }
 
-// The way from the page [from], which lies in [Job.out], to the source of the page [to] in the checkout.
+// The way from the page [from], which lies in [Job.out], to the source of the page [to].
 positional fn to_source(a: &Answers.Answer, j: &Job, from: [u8], to: u32) -> [u8] {
   let folder = if from == "" then j.out else a.table.room.joined([j.out, "/", from])
   let own = (j.leaves[to] else Leaf()).source
-  return relative(&a, folder, if j.home == "" then own else a.table.room.joined([j.home, "/", own]))
+  return relative(&a, folder, if Paths.is_whole(own) then own else a.table.room.joined([j.home, "/", own]))
 }
 
 positional fn anchor(a: &Answers.Answer, tree: &Grammar.Tree, one: Place) -> [u8] {

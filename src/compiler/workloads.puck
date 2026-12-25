@@ -3,12 +3,14 @@
 /// of its own, a copy as a caller has it, which then runs for each of them, and what its branches and loops did says
 /// how its machine code usually goes.
 raw module Workloads
+import Arenas
 import CallTimes
 import Checking
 import Drawn
 import Edited
 import Interpreter
 import Lists
+import Memory
 import Pages
 import Pir
 import Priced
@@ -80,11 +82,119 @@ positional fn draw(i: &Drawn.Inputs, r: &Supplies.Supply, d: &Dice, to: &Drawn.I
 
 /// What the call took each time: [count] numbers behind each other in [given], and the buffers that were open then, as
 /// the interpreter has them ([Interpreter.buffers_at]).
-export struct Cases { given: Lists.List(u128) stacks: Lists.List([u8]) count: u32 drawn: u32 redrawn: u32 }
+export struct Cases {
+  given: Lists.List(u128)
+  stacks: Lists.List([u8])
+  count: u32
+  drawn: u32
+  redrawn: u32
+  /// Where [gather] was asked for them, the words of the buffers that hold an address: by case a run of [places], each
+  /// a byte of its buffers.
+  held: Lists.List(Spans.Span)
+  places: Lists.List(u32)
+  /// How many cases were left out since a number in them was worked out from an address.
+  unclear: u32
+}
+
+// How much further everything lies in the second run of a case. All buffers begin at a multiple of 64.
+const further: u32 = 4096
+
+// [m] with its tables [further] on.
+positional fn put_further(r: &Supplies.Supply, m: &Pir.Module, to: &Pir.Module) {
+  to = m
+  to.data = Lists.List(memory = [])
+  to.tables = Lists.List(memory = [])
+  r.push_all(&to.data, r.zeros(further))
+  r.push_all(&to.data, m.data.used())
+  for one in m.tables.used() {
+    var table = one
+    table.at = sat(one.at + further)
+    r.push(&to.tables, table)
+  }
+}
+
+// Runs the block [f] in [run] from the numbers [now] on until it calls a function that [run] watches, with [before]
+// bytes before its first buffer.
+positional fn reach(
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  run: &Interpreter.Run,
+  f: u32,
+  frame: &[u8],
+  before: u32,
+  from: &Memory.Source,
+) -> Interpreter.Stop {
+  Drawn.write(&i, &now, &frame)
+  run.memory = &frame
+  let _ = run.stack_on(before, &from) else { return .full }
+  var lanes: u32 = 1
+  for leaf in i.leaves.used() { lanes = sat(lanes + u32(leaf.type.lanes)) }
+  let args = run.arguments(lanes, &from) else { return .full }
+  var at: u32 = 0
+  for leaf in i.leaves.used() {
+    let bytes = leaf.type.kind.bytes()
+    for lane in 0..u32(leaf.type.lanes) {
+      let value = if leaf.points then u128(sat(base + leaf.at))
+          else Views.read_number(run.memory, sat(leaf.at + lane * bytes), bytes, 0u128)
+      args[at] = value else { break }
+      wrap(at += 1)
+      if leaf.points { break }
+    }
+  }
+  args[at] = base else { return .full }
+  run.left = most_steps
+  let stop = run.enter(f, &from)
+  return if stop == .none then run.go(&from) else stop
+}
+
+// Whether [there] is [here] in a run where everything lies [further] on.
+positional fn is_moved(here: u128, there: u128) -> bool { return there >= here and there - here == u128(further) }
+
+// Finds the words of the buffers [here] that hold an address, by what they hold in [there]: the same case, with
+// everything [further] on. Each is a byte in [to]. Returns `false` where something else differs, which is then a number
+// that was worked out from an address: nobody knows what it is where the buffers lie elsewhere.
+positional fn addresses(r: &Supplies.Supply, here: [u8], there: [u8], to: &Lists.List(u32)) -> bool {
+  if length(here) != length(there) { return false }
+  let words = length(here) / 8
+  for w in 0..words {
+    let at: u32 = wrap(u32(8 * w))
+    let one: u64 = Views.read_number(here, at, 8, 0u64)
+    let other: u64 = Views.read_number(there, at, 8, 0u64)
+    if one == other { continue }
+    if not is_moved(one, other) { return false }
+    r.push(&to, at)
+  }
+  return here[8 * words..] == there[8 * words..]
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  // The first word could be the address of the first buffer, but is a number. The second one is that address.
+  let here = stack([u8; 28])
+  let there = stack([u8; 28])
+  for k: u32 in 0..2 {
+    Views.write_number(&here, 8 * k, 8, Interpreter.buffers_at)
+    let moved: u64 = Interpreter.buffers_at + (if k == 1 then further else 0)
+    Views.write_number(&there, 8 * k, 8, moved)
+  }
+  let found = stack(Lists.List(u32))
+  addresses(&r, here, there, &found)
+  found.count == 1 and found.get(0) == 8
+  // A number that was worked out from an address, and the bytes behind the last word.
+  there[16] = 1
+  not addresses(&r, here, there, &found)
+  there[16] = 0
+  there[27] = 1
+  not addresses(&r, here, there, &found)
+}
 
 /// Runs the block [f] of [m], which is of [test], until [most] inputs reach the call of [copy], and for no more than
-/// twice as many draws. They hang on [name] and on [seed], and are the same for the same two. Returns `false` if the
-/// system gives no memory.
+/// twice as many draws. They hang on [name] and on [seed], and are the same for the same two. With [places] each runs a
+/// second time with all buffers and tables lying further on, which says where the first one has addresses. Returns
+/// `false` if the system gives no memory.
 export positional fn gather(
   c: &Checking.Checking,
   m: &Pir.Module,
@@ -95,19 +205,35 @@ export positional fn gather(
   name: [u8],
   most: u32,
   seed: u64,
+  places: bool,
   to: &Cases,
 ) -> bool {
   let i = stack(Drawn.Inputs)
   Drawn.list(&c, &i, &r, test.function, [])
+  let watched: &[bool] = r.zeros(m.functions.count)
+  watched[copy] = true else { return false }
   let run = stack(Interpreter.Run)
   run.module = m
   run.base = base
   run.weight = 1
-  let watched: &[bool] = r.zeros(m.functions.count)
-  watched[copy] = true else { return false }
   run.watched = watched
   let frame: &[u8] = r.zeros(max(u64(i.bytes), 1 << 16))
   if not run.open(from = &r.from) { return false }
+  // Its cells are its own, so that both runs find there what the cases before left.
+  let far = stack(Interpreter.Run)
+  let other: &[u8] = r.zeros(if places then length(frame) else 0)
+  if places {
+    put_further(&r, &m, &far.module)
+    far.base = base
+    far.weight = 1
+    far.watched = watched
+    if not far.open(from = &r.from) { return false }
+  }
+  let types = stack(Lists.List(Pir.Type))
+  let asked = m.functions.get(copy) else Pir.Function()
+  for one in (asked.values.each(m.values.used())[0..asked.params.count] else []) {
+    for _ in 0..one.type.lanes { r.push(&types, one.type) }
+  }
   let d = stack(Dice)
   seed(&d, name)
   if seed != 0 {
@@ -119,38 +245,42 @@ export positional fn gather(
   while to.stacks.count < most and to.drawn < limit bound nowhere {
     sat(to.drawn += 1)
     draw(&i, &r, &d, &now)
-    Drawn.write(&i, &now, &frame)
-    run.memory = &frame
-    var lanes: u32 = 1
-    for leaf in i.leaves.used() { lanes = sat(lanes + u32(leaf.type.lanes)) }
-    let args = run.arguments(lanes, &r.from) else { return false }
-    var at: u32 = 0
-    for leaf in i.leaves.used() {
-      let bytes = leaf.type.kind.bytes()
-      for lane in 0..u32(leaf.type.lanes) {
-        let value = if leaf.points then u128(sat(base + leaf.at))
-            else Views.read_number(run.memory, sat(leaf.at + lane * bytes), bytes, 0u128)
-        args[at] = value else { break }
-        wrap(at += 1)
-        if leaf.points { break }
-      }
-    }
-    args[at] = base else { return false }
-    run.left = most_steps
-    var stop = run.enter(f, &r.from)
-    if stop == .none { stop = run.go(&r.from) }
+    let stop = reach(&i, &now, &run, f, &frame, 0, &r.from)
+    let and_there = if places then reach(&i, &now, &far, f, &other, further, &r.from) else stop
+    if stop == .full or and_there == .full { return false }
     if stop == .asks_call {
       let given = run.handed()
-      to.count = wrap(u32(length(given)))
-      r.push_all(&to.given, given)
-      let open: &[u8] = r.zeros(run.stacked())
-      let from = run.bytes(1 << 30, length(open)) else &open[0..0]
-      for k in 0..length(open) { open[k] = from[k] else { break } }
-      r.push(&to.stacks, open)
+      let from = run.bytes(Interpreter.buffers_at, run.stacked()) else &frame[0..0]
+      let first = to.places.count
+      var is_clear = true
+      if places {
+        let moved = far.handed()
+        is_clear = and_there == .asks_call and length(moved) == length(given)
+        for k in 0..min(length(given), length(moved)) {
+          if given[k] == moved[k] { continue }
+          let type = types.get(wrap(u32(k))) else Pir.Type()
+          if type.kind != .ptr or not is_moved(given[k], moved[k]) { is_clear = false }
+        }
+        let after = sat(far.stacked() - further)
+        let same = far.bytes(Interpreter.buffers_at + further, after) else &other[0..0]
+        if is_clear { is_clear = addresses(&r, from, same, &to.places) }
+      }
+      if is_clear {
+        to.count = wrap(u32(length(given)))
+        r.push_all(&to.given, given)
+        let open: &[u8] = r.zeros(length(from))
+        for k in 0..length(open) { open[k] = from[k] else { break } }
+        r.push(&to.stacks, open)
+        r.push(&to.held, Spans.since(at = first, end = to.places.count))
+      } else {
+        to.places.truncate(first)
+        sat(to.unclear += 1)
+      }
     } else {
       sat(to.redrawn += 1)
     }
     run.unwind(0)
+    if places { far.unwind(0) }
   }
   return true
 }
@@ -308,7 +438,7 @@ positional fn price(
   let f = row_of(&m, name) else { return false }
   let copy = row_of(&m, text.used()) else { return false }
   let from = stack(Cases)
-  if not gather(&c, &whole, &r, test, f, copy, name, cases, 0, &from) { return false }
+  if not gather(&c, &whole, &r, test, f, copy, name, cases, 0, false, &from) { return false }
   if from.stacks.count < cases {
     let why = stack(Lists.List(u8))
     s.room.push_all(&why, "Only ")

@@ -21,14 +21,17 @@
 /// that no source can write.
 raw module Probes
 import Arenas
+import Backend
 import Cores
 import Costs
 import Interpreter
 import Lists
+import Memory
 import Merged
 import Pages
 import Pir
 import PirText
+import Selection
 import Spans
 import Supplies
 import Texts
@@ -294,6 +297,52 @@ example {
     made.used() == text
     Verifier.verify(of = &m, told = &told, from = &arena.source) == (effect == "node")
   }
+}
+
+// The code of a function that reads the counter [k] with `stamp`, or nothing.
+positional fn stamped(room: &Supplies.Supply, by: &Memory.Source, k: [u8]) -> [u8] {
+  let m = stack(Pir.Module)
+  let text = room.joined([
+    "module m\n\nfn @now(%frame: ptr) -> (u64) effect node {\n  %k = const u64 ", k,
+    "\n  %t = stamp u64, %frame + 8, %k\n  return %t\n}\n"
+  ])
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = text, to = &m, told = &told, from = &by) { return "" }
+  let b = stack(Backend.Bench)
+  b.code.arena.over(room.zeros(1 << 18))
+  b.chosen.arena.over(room.zeros(1 << 18))
+  b.emitting.over(room.zeros(1 << 18))
+  b.code.room.open(&b.code.arena.source)
+  b.make(
+    &m,
+    Selection.index(&room, &m),
+    [],
+    m.functions.get(0) else Pir.Function(),
+    Backend.Target(executable = false, platform = .puck, upper = false),
+  )
+  return room.copy(b.made.code.bytes)
+}
+
+// The kernel numbers the fixed counters of some processors from 1 << 30 on, and `rdpmc` takes all of that.
+example {
+  let all = stack(Lists.List([u8]))
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 4096]))
+  let bytes = stack(Supplies.Supply)
+  bytes.open(&kept.source)
+  for k in stack(["3", "1073741827", "3"]) {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1 << 20]))
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    bytes.push(&all, bytes.copy(stamped(&room, &arena.source, k)))
+  }
+  let near = all.get(0) else ""
+  let far = all.get(1) else ""
+  near != ""
+  near == (all.get(2) else "")
+  length(near) == length(far)
+  near != far
 }
 
 // ---- What is timed
@@ -591,11 +640,10 @@ export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Wr
       }
     }
     if let into = &record[b.stack_at..] { if length(open) <= length(into) { Views.copy(to = &into, from = open) } }
-    // A word of a buffer that could be an address into one of them, or into a table, is taken to be one.
-    for w in 0..length(open) / 8 {
-      let place: u32 = wrap(u32(sat(b.stack_at + sat(8 * w))))
+    // Of an address that leads to a buffer which is no longer open nobody reads anything.
+    for word in (cases.held.get(k) else Spans.Span()).each(cases.places.used()) {
+      let place = sat(b.stack_at + word)
       let value: u64 = Views.read_number(record, place, 8, 0u64)
-      if value < Interpreter.buffers_at or value >= Interpreter.cells_at { continue }
       let there = b.moved(value, length(open)) else { continue }
       if there.own { room.push(&b.fixes, place) }
       Views.write_number(&record, place, 8, there.to)
@@ -625,9 +673,6 @@ export positional fn fill(b: &Bench, order: [u32], to: &[u8]) {
     }
   }
 }
-
-/// Whether a call can change what a record holds, so that it is filled again before each loop.
-export positional fn changes(b: &Bench) -> bool { return b.stack_bytes != 0 }
 
 // ---- Another function in the place of one
 

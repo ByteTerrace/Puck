@@ -10,6 +10,9 @@
 /// module has files for each compiler and each text, and for each text up to [most_alike], since what it imports can be
 /// something else in each checkout. A file comes to its place whole ([Shell.keep]), and who reads it looks at its
 /// digest, so any number of processes read and write there at once.
+///
+/// The one file of the lines has no digest. So it lies on the disk before it takes its place ([Shell.write]), and it
+/// waits a moment for who reads the one before, which every command does: without it the next one proves lines again.
 raw module Shelves
 import Crews
 import Folders
@@ -137,7 +140,7 @@ positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) -> bool {
   let file = stack(Shell.File)
   if not file.open_file(path) { return false }
   Shell.mark(path)
-  let front = stack([u8; KeptModules.front_bytes])
+  let front = stack([u8; KeptDigests.front_bytes])
   if file.fill(front) {
     let place = stack(KeptModules.Place)
     let to = s.place_for(&place, front, file.left)

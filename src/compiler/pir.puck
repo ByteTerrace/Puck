@@ -683,16 +683,23 @@ positional fn stem(body: &Body, value: u32) -> [u8] {
   return struct_of(name)
 }
 
-/// The name of the struct in [name], which is that of a member of it: `row` in `row'3`. It is nothing for a name
-/// without such a number.
+/// The name of the struct in [name], which is that of a member of it: `row` in `row'3`, and in `row'3'0` for a part of
+/// that member. It is nothing for a name without such a number.
 export positional fn struct_of(name: [u8]) -> [u8] {
+  if (name[sat(length(name) - 1)] else '\'') == '\'' { return "" }
+  var end: u64 = 0
   for k in 0..length(name) {
     let i = length(name) - 1 - k
     let byte = name[i]
-    if byte == '\'' { return if k == 0 then "" else name[0..i] }
-    if byte < '0' or byte > '9' { return "" }
+    if byte == '\'' { end = i } else if byte < '0' or byte > '9' { break }
   }
-  return ""
+  return name[0..end]
+}
+
+example {
+  struct_of("row'3") == "row" and struct_of("row'10") == "row" and struct_of("row'1'0") == "row"
+  struct_of("row.2'13'1") == "row.2" and struct_of("row2'0") == "row2"
+  struct_of("row") == "" and struct_of("row'3.2") == "" and struct_of("row'") == "" and struct_of("") == ""
 }
 
 /// Whether the parameter [value] of [body] is a member of the same struct as the one before it. Their names say so:
