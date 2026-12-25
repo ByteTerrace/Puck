@@ -781,7 +781,7 @@ positional fn write_sweep(p: &Program, one: Step) {
   to.put("\n")
 }
 
-// Of the four words that a step takes: before which one something else is put, where they go, and which lane the word [i]
+// Of the four words that a step takes: before which one something else is put, where they go, and which lane the word `i`
 // gets.
 positional fn breaks_of(one: Step) -> u32 in 0..4 { return 1 + one.n % 3 }
 positional fn second_of(one: Step) -> u32 in 0..5 { return (one.n / 4) % 5 }
