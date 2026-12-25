@@ -1,7 +1,7 @@
-/// Writes `src/gpu/vulkan.puck`: what the engine uses of Vulkan, by the list `engine.txt`, as the registry has it. The
-/// names lose their `Vk`, `vk` or `VK_`. Every member has a default, its zero or its prescribed `sType`, so a structure
-/// is written with only the members that matter, and a command takes the one structure that it reads by value. The
-/// module is raw because [Shell] is.
+/// Writes `src/gpu/vulkan/vulkan.puck`: what the engine uses of Vulkan, by the list `engine.txt`, as the registry has
+/// it. The names lose their `Vk`, `vk` or `VK_`. Every member has a default, its zero or its prescribed `sType`, so a
+/// structure is written with only the members that matter, and a command takes the one structure that it reads by
+/// value. The module is raw because [Shell] is.
 raw module Wrappers
 import Paths
 import Phrases

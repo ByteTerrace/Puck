@@ -1,10 +1,10 @@
-// The picture of a page by WebGPU, for `src/page/frames.puck`: pipelines and buffers for two programs, and a frame that
+// The picture of a page by WebGPU, for `src/gpu/web/card.puck`: pipelines and buffers for two programs, and a frame that
 // lies in memory as a list of what to run. `spec/web.md` §6 says what stands where.
 
 const group = { shown: 0, worked: 1, pushed: 2 };
 // What each pass reads of the frame, how far these lie apart in a buffer, and the most of them that a frame has.
 const pushed_bytes = 24, stride = 256, most = 32;
-// Where the members of a frame and of one of its commands lie (`Frame` and `Command` in `src/page/frames.puck`).
+// Where the members of a frame and of one of its commands lie (`Frame` and `Command` in `src/gpu/web/card.puck`).
 const frame_at = { which: 0, is_deep: 4, count: 8, shown: 16, bytes: 24, commands: 32, clear: 40 };
 const command_at = { pipeline: 0, count: 4, instances: 8, is_kernel: 12, pushed: 16 }, command_bytes = 40;
 // The bits of `how` that a pipeline is made with, beside its blend.
@@ -156,6 +156,7 @@ export class Card {
       }),
       next: waits(to => this.next(of(), to)),
       draw: frame => this.draw(of(), Number(frame)),
+      release: () => this.release(),
     };
   }
 

@@ -914,6 +914,11 @@ positional fn hear_touch(w: &Block, t: &Touched) {
   let _ = w.put(kind = .contact, code = code, device = 0, value = Controls.pair(t.x >> 16, t.y >> 16))
 }
 
+// The window and its pads are asked, and a pad has room for so many of its reports.
+export fn rest(host: Host, os: &[u8; 65536]) {
+  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+}
+
 export fn size(os: [u8; 65536]) -> u64 {
   let w = &Block(address(os))
   return (u64(w.width) << 32) | w.height

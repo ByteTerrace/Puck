@@ -1,6 +1,6 @@
 /// What the player does in a page: the browser tells of keys, fingers, pads and text in its own way, and here that
 /// becomes the events that a node takes from each system (`spec/web.md` §7).
-module Hands
+module WebHands
 import Controls
 import Desks
 import Devices
@@ -27,7 +27,7 @@ export enum Sort: u32 {
 }
 export enum Way: u32 { begin = 0 move = 1 end = 2 turn = 3 cancel = 4 place = 5 }
 
-/// One thing that the page tells. It writes them itself, so nothing may move ([page.js](../stub/web/page.js)).
+/// One thing that the page tells. It writes them itself, so nothing may move ([page.js](../../stub/web/page.js)).
 export struct Heard {
   sort: Sort = .none
   way: Way = .begin

@@ -1,8 +1,10 @@
 # Web
 
 A page of the web is a system like Windows and Linux: the [launcher](../src/stub/README.md) and the
-[node](../src/page/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
-them. Another host can take the place of the [page](../src/stub/web/page.js) if it does what this says.
+[node](../src/os/web/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
+them. The files lie as those of the other systems do: what a program finds in [`src/stub/web`](../src/stub/web/os.puck),
+the window, the sound and the letters in [`src/os/web`](../src/os/web/web.puck), and the card in
+[`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/stub/web/page.js) if it does what this says.
 
 ## 1. What is served
 
@@ -46,7 +48,7 @@ to all modules in it. From the lowest:
 | the rest | what the program reserves, in [pieces](../src/std/memory/spaces.puck) of 65536 bytes. The memory grows by it. |
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
-([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/page/node.puck). A launcher gets at
+([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A launcher gets at
 most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
 160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
 
@@ -146,8 +148,9 @@ number is one that never comes. `~` marks what may let other threads run.
 
 ## 6. The picture
 
-[`Frames`](../src/page/frames.puck) takes the same [frame programs](frame.md) as the node of a desktop, with shaders in
-[WGSL](../src/compiler/wgsl.puck). It writes each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
+The node draws by [`Cards`](../src/gpu/cards.puck) on each system, and here [`WebCard`](../src/gpu/web/card.puck) is the
+card. It takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
+each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
 WebGPU. The bind group of a pass has the shown fields at 0 and the words of the kernels at 1. What the pass reads of the
 frame ([24 bytes](frame.md#3-what-a-shader-reads)) are immediates, or the uniform buffer at binding 2 with 256 bytes for
 each pass where a browser has none. The canvas shows sRGB. Depth is `depth32float` and greater is nearer.
@@ -159,11 +162,12 @@ each pass where a browser has none. The canvas shows sRGB. Depth is `depth32floa
 | `pipeline(which, vertex, count, fragment, count, how)` | its next pipeline. `how` has the blend (1 over, 2 add), 4 for a program with depth, 8 for a pass that tests it, and 16 for a kernel. |
 | `~made(which) -> i32` | whether the card took all of them |
 | `~next(to) -> i32` | waits for the display and writes `{ u64 now, u32 width, u32 height }`, or returns 0 once the card is lost |
-| `draw(frame)` | draws a `Frame`, whose fields `frames.puck` has |
+| `draw(frame)` | draws a `Frame`, whose fields `card.puck` has |
+| `release()` | ends the wait of `next`, for a frame thread that is to end while the page is hidden |
 
 ## 7. Input
 
-The page says what happened, 40 bytes for each thing, and [`Hands`](../src/page/hands.puck) makes the
+The page says what happened, 40 bytes for each thing, and [`WebHands`](../src/os/web/webhands.puck) makes the
 [events](input.md#7-devices-and-players) of a node of it:
 
 ```

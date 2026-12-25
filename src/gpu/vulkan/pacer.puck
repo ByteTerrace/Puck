@@ -35,7 +35,6 @@ export struct Record {
   start: u64             // Target frame start timestamp, ns.
   holds: u64             // Predicted display refresh timestamp (ns), or 0 if unknown.
   refresh: u64           // Display refresh timestamp observed when choosing start, ns.
-  world: u64             // World time sampled in 1/65,536-tick units, or 0 without a slot.
   between: u64           // Time outside begin_frame..present since the prior present, ns.
   lost: u64              // Time spent in failed acquire attempts since the prior present, ns.
   tries: u32             // Failed acquire attempt count since the prior present.
