@@ -1,0 +1,28 @@
+/// The bits of a `float32` that lies in the frame over a call. Such a number is stored in 4 bytes of a slot of 8, and
+/// its bits were read with all 8, so that a hash had in it what an earlier call left above them.
+module FloatBits
+
+// Asks itself, so that it stays a call, and leaves words with high bits on the stack.
+fn dirt(n: u64, d: u32 in 0..=4) -> u64 depth d + 1 {
+  if d == 0 { return n }
+  let a = wrap(n * 0x9E3779B97F4A7C15)
+  let b = wrap(n * 0xC2B2AE3D27D4EB4F) ^ a
+  let c = wrap(b * 0x165667B19E3779F9)
+  let x = dirt(n = wrap(a + c), d = d - 1)
+  let y = dirt(n = wrap(x ^ b), d = d - 1)
+  return wrap(x + y * a + b * 3 + c * 5)
+}
+
+fn of(x: T) -> u64 where T in any { return hash(x) }
+
+// The hash begins with the choice that `one` is, which waits in the frame until the call is over.
+fn held(v: float32, n: u64, d: u32 in 0..=4) -> u64 depth d + 1 {
+  let one = if v == 0.0 then 0.0 else v
+  let a = dirt(n = n, d = 2)
+  let h = of(x = v)
+  if d != 0 { return held(v = one, n = wrap(a + n), d = d - 1) }
+  return h
+}
+
+example { held(v = 1.0, n = 7, d = 3) == of(x = 0x3F800000u32) }
+property(k: u16, n: u64) { held(v = float32(k), n = n, d = 3) == of(x = float32(k)) }

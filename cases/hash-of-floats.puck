@@ -1,0 +1,23 @@
+/// `hash` of a `float32`, a vector of them and a struct that holds them gives what it gives through an open type.
+module HashOfFloats
+
+struct Point { at: float32x3 flag: bool size: float32 }
+
+positional fn of(x: T) -> u64 where T in any { return hash(x) }
+
+positional fn one(x: float32) -> bool { return hash(x) == of(x) }
+positional fn three(x: float32x3) -> bool { return hash(x) == of(x) }
+positional fn point(x: Point) -> bool { return hash(x) == of(x) }
+positional fn seeded(x: float32, by: u64) -> u64 { return hash(x, by) }
+
+example {
+  one(1.5) and one(-1.5) and one(0.0) and one(-0.0)
+  three((1.5, -0.0, 3))
+  point(Point(at = (1.5, -2, 0.25), flag = true, size = 0.1))
+  // The two zeros are the same number.
+  seeded(0.0, 7) == seeded(-0.0, 7) and seeded(0.0, 7) != seeded(0.0, 8)
+  // Any other number goes in as its bits.
+  hash(float32(1)) == hash(0x3F800000u32)
+}
+
+property(k: i16, j: u8) { one(float32(k)) and three((float32(k), float32(j), float32(k) / 3)) }
