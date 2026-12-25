@@ -14,7 +14,6 @@
 /// holds with and without a sign.
 module Drawn
 import Arenas
-import Chance
 import Checking
 import Claims
 import Edited
@@ -26,6 +25,7 @@ import Pir
 import Populated
 import Records
 import Spans
+import SplitMix64
 import Supplies
 import Tied
 import Views
@@ -872,7 +872,7 @@ positional fn with_facts(i: &Inputs, free: u64, most: u64) -> u64 {
 
 // ---- Inputs
 
-struct Dice { chance: Chance.Stream near: Lists.List(u256) last: u32 }
+struct Dice { chance: SplitMix64.Stream near: Lists.List(u256) last: u32 }
 
 positional fn next(d: &Dice, below: u32) -> u32 { return d.chance.next_below(max(below, 1)) }
 
@@ -1019,7 +1019,7 @@ export positional fn input(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input
 positional fn drawn(i: &Inputs, r: &Supplies.Supply, nth: u64, told: bool, to: &Input) -> bool {
   let d = stack(Dice)
   for again in 0..most_again {
-    d.chance = Chance.Stream(seed = nth + (u64(again) << 40) else nth)
+    d.chance = SplitMix64.Stream(seed = nth + (u64(again) << 40) else nth)
     if told { d.chance.seed = d.chance.seed | (1 << 56) }
     d.last = 0
     draw_input(&i, &r, &d, nth, again == 0, told, &to)

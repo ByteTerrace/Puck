@@ -1,0 +1,12 @@
+/// A `workload` can call a function that asks how two of its parameters compare, with a number for one of them.
+module WorkloadsBesideANumber
+
+const most: u32 = 40
+
+fn left(n: u32, at: u32) -> u32 where at < n { return n - at }
+
+property(at: u32 in 0..52) { left(n = 52, at = at) >= 1 }
+
+workload near(at: u32 in 0..52) { left(n = 52, at = at) }
+
+workload named(at: u32 in 0..=39) { left(n = most, at = at) }

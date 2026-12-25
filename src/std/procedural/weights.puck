@@ -1,0 +1,175 @@
+/// A choice among things of which some are to come more often: loot, what spawns, the next word of a name.
+///
+/// [once] adds up the weights and takes one, for a list that is short or asked but once. For a list that stays, [build]
+/// makes a table of [Column]s, one for each thing, and [pick] takes the same few nanoseconds of it however long it is.
+/// Both take two uniform draws, as from [Random]:
+///
+///     let kind = Weights.once(weights = [70, 25, 5], draw = (next_random(luck), next_random(luck)))
+///
+/// For things that each come once until all of them have been there, put the numbers into a list, each as often as it
+/// is to come, and [Random.shuffle] it, or take [Permutations].
+module Weights
+import Pcg32
+
+/// The most things in a table.
+export const most = 65536
+
+// The tests have up to this many things.
+const tried = 40
+
+/// What a table has for a thing: with a chance of `keeps / 2^32` it stays with that one, and else goes to [other]. So
+/// all columns are as high, and each holds two things at most.
+export struct Column { keeps: u32 = 0 other: u32 = 0 }
+
+positional fn total_of(weights: [u32]) -> u64 {
+  var all: u64 = 0
+  for weight in weights { sat(all += weight) }
+  return all
+}
+
+// The weight of [at] times the count, for which the average is the total.
+positional fn share(weights: [u32], at: u64) -> u64 where at < length(weights) {
+  return sat(length(weights) * weights[at])
+}
+
+// The first thing from [from] on that is above the average, or the first below it, or the count if there is none.
+positional fn next_of(weights: [u32], total: u64, from: u64, is_heavy: bool) -> u64 where result <= length(weights) {
+  for at in from..length(weights) {
+    let own = share(weights, at)
+    if (if is_heavy then own > total else own < total) { return at }
+  }
+  return length(weights)
+}
+
+// How much of a column [own] fills, in parts of 2^32.
+positional fn part_of(own: u64, total: u64) -> u32 {
+  if own >= total { return greatest(u32) }
+  return u32((u128(own) << bits(u32)) / total) else greatest(u32)
+}
+
+/// Makes the table of [weights] in [columns], and returns whether it could: there are as many columns as weights, up to
+/// [most], and not all weights are 0. The chances are right to within 1 part in 2^32 of all, and what weighs nothing
+/// never comes.
+export fn build(columns: &[Column], weights: [u32]) -> bool {
+  // Walker, "An Efficient Method for Generating Discrete Random Variables with General Distributions", 1977, in one sweep
+  // without lists (Huebschle-Schneider and Sanders, "Parallel Weighted Random Sampling", 2019, section 4.2). With
+  // each weight times the count, the average is the total, so all numbers here are whole and exact.
+  let n = length(weights)
+  if n == 0 or n > most or length(columns) != n { return false }
+  let total = total_of(weights)
+  if total == 0 { return false }
+  // Whoever is on the average keeps its column to itself.
+  for i in 0..n { columns[i] = Column(keeps = greatest(u32), other = u32(i)) }
+  // The next thing below the average, and the one above it that gives away what it has too much, with what it has left.
+  var light = next_of(weights, total, 0, false)
+  var heavy = next_of(weights, total, 0, true)
+  var rest: u64 = if heavy < n then share(weights, heavy) else 0
+  while heavy < n bound 2 * most {
+    if rest > total {
+      if light >= n { break }
+      let own = share(weights, light)
+      columns[light] = Column(keeps = part_of(own, total), other = u32(heavy)) else { break }
+      rest = sat(rest - (total - min(own, total)))
+      light = next_of(weights, total, light + 1, false)
+    } else {
+      // It fell to the average or below it, and the next heavy one fills it up.
+      let more = next_of(weights, total, heavy + 1, true)
+      if rest == total { columns[heavy] = Column(keeps = greatest(u32), other = u32(heavy)) }
+      if more == n { break }
+      if rest < total { columns[heavy] = Column(keeps = part_of(rest, total), other = u32(more)) }
+      rest = sat(share(weights, more) - (total - rest))
+      heavy = more
+    }
+  }
+  return true
+}
+
+// The chance of each thing by a table, in parts of 2^32 for each column: what its own keeps, and what others give it.
+// It is the weight times the count over the total, to within a part for each column that gives it some.
+property(weights: [u32]) {
+  let table = stack([Column; tried])
+  let n = min(length(weights), tried)
+  let columns = &table[0..n]
+  let own = weights[0..n]
+  let total = total_of(own)
+  if not build(columns = columns, weights = own) { return n == 0 or total == 0 }
+  for at in 0..n {
+    var parts: u128 = 0
+    for k in 0..n {
+      let one = columns[k]
+      if one.other == k {
+        if k == at { parts += 1 << 32 }
+      } else {
+        if k == at { parts += one.keeps }
+        if one.other == at { parts += (1 << 32) - u64(one.keeps) }
+      }
+    }
+    // A share is exact where all are, so the difference times the total is what the rounding took.
+    let due = u128(share(own, at)) << 32
+    let got = parts * total
+    let away = if got > due then got - due else due - got
+    away <= u128(total) * (n + 1)
+    if own[at] == 0 { parts == 0 }
+  }
+}
+
+workload(seed: u32x4) {
+  let columns = stack([Column; 4])
+  let weights = stack([seed.x, seed.y, seed.z, seed.w])
+  build(columns = columns, weights = weights)
+}
+
+/// Takes one of the things of a table, by two uniform draws.
+export fn pick(from: [Column], draw: u32x2) -> u64 in 0..length(from) where length(from) >= 1 {
+  // The column and the place in it are the whole number and the fraction of one product.
+  let all = (u64(draw.y) << bits(u32)) | draw.x
+  let at: u64 = (all * length(from)) >> bits(u64)
+  let column = from[at]
+  if wrap(all * length(from)) >> bits(u32) < column.keeps { return at }
+  return min(column.other, length(from) - 1)
+}
+
+workload(draw: u32x2, keeps: u32x4, other: u32x4 in 0..4) {
+  let columns = stack([Column; 4])
+  columns[0] = Column(keeps = keeps.x, other = other.x)
+  columns[1] = Column(keeps = keeps.y, other = other.y)
+  columns[2] = Column(keeps = keeps.z, other = other.z)
+  columns[3] = Column(keeps = keeps.w, other = other.w)
+  pick(from = columns, draw = draw)
+}
+
+/// Takes one of the things by their weights and two uniform draws, or none if all weigh nothing.
+export fn once(weights: [u32], draw: u32x2) -> u64 in 0..length(weights)? {
+  let all = (u64(draw.y) << bits(u32)) | draw.x
+  var left = u64(mul_wide(all, total_of(weights)) >> bits(u64))
+  for at in 0..length(weights) {
+    if left < weights[at] { return at }
+    left -= weights[at]
+  }
+  return none
+}
+
+// Both ways to choose give each thing as often as its weight says, to within six usual deviations.
+property(seed: u32, weights: u32x4 in 0..=9) {
+  let list = stack([weights.x, weights.y, weights.z, weights.w])
+  let total = total_of(list)
+  let columns = stack([Column; 4])
+  if not build(columns = columns, weights = list) { return total == 0 }
+  let counts = stack([u32; 4])
+  let others = stack([u32; 4])
+  let from = stack(Pcg32.stream(seed = seed, id = 0))
+  for _ in 0..1024 {
+    let one = pick(from = columns, draw = (from.next(), from.next()))
+    let two = once(weights = list, draw = (from.next(), from.next())) else { return false }
+    counts[one] = wrap(counts[one] + 1)
+    others[two] = wrap(others[two] + 1)
+  }
+  for i in 0..4 {
+    let due = u32(1024 * u64(list[i]) / total) else 0
+    counts[i] <= due + 97 and counts[i] + 97 >= due
+    others[i] <= due + 97 and others[i] + 97 >= due
+    if list[i] == 0 { counts[i] == 0 and others[i] == 0 }
+  }
+}
+
+workload(draw: u32x2, w: u32x4 in 0..1000) { once(weights = [w.x, w.y, w.z, w.w], draw = draw) }

@@ -3,13 +3,13 @@
 /// the jumps of one that comes again: `short` has those where lanes begin to pay, and `long` some around the 1,003 that
 /// other compilers were compared at.
 module SignedLoops
-import Chance
+import SplitMix64
 
 const few: u32 = 48
 const many: u32 = 1050
 
 fn draw(to: &[T], n: u32, seed: u64) where T in i8, i16, i32, i64 {
-  for i in 0..min(length(to), n) { to[i] = wrap(Chance.splitmix64(seed = seed, index = i)) }
+  for i in 0..min(length(to), n) { to[i] = wrap(SplitMix64.at(seed = seed, index = i)) }
 }
 
 /// The greatest number of [v].

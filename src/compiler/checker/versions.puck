@@ -135,7 +135,8 @@ positional fn are_named_alike(c: &Checking.Checking, one: u32, other: u32) -> bo
   return not any(for k in 0..count { c.word(c.part(a, k), 0) != c.word(c.part(b, k), 0) })
 }
 
-/// Declares the function [name] at [node] if it is the second of its name, which has the numbers of shaders:
+/// Declares the function [name] at [node] if it is the second of its name, which has the numbers of shaders. What it
+/// does follows from its body, as for any other: a block can try one that asks a shader for nothing.
 ///
 ///     fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & greatest(u16)) }
 ///     fn part(x: float32) -> float32 { return fract(x) }                  // This one is called `part'float`.
@@ -166,8 +167,6 @@ export positional fn second(
     node = node,
     is_exported = is_exported,
     is_positional = is_positional,
-    effect = .gpu,
-    needs_gpu = true,
     outside = "",
   )
   let at = c.kept.put(&c.functions, own)

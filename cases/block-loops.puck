@@ -1,7 +1,7 @@
 // What lanes make of loops over blocks beside the three operations (spec/lang.md, Blocks): neighbours, sums of pairs,
 // and numbers held to their type.
 module BlockLoops
-import Chance
+import SplitMix64
 
 /// Tens and ones, of any bytes.
 export fn tens(text: [u8; 64], out: &[u16; 32]) {
@@ -130,7 +130,7 @@ export fn shifted_and_held(from: [u8], to: &[u8]) where length(from) == length(t
   for i in 0..length(to) { to[i] = max(sat((from[i] >> 3) + wrap(from[i] << 2)), 9) }
 }
 
-fn mixed(seed: u32, i: u32) -> u8 { return wrap(u8(Chance.splitmix64(seed = seed, index = i) >> 40)) }
+fn mixed(seed: u32, i: u32) -> u8 { return wrap(u8(SplitMix64.at(seed = seed, index = i) >> 40)) }
 
 // All that is asked of [own], with 7 beside what is written.
 fn holds(own: [u8], start: u32 in 0..8) -> bool where length(own) <= 200 {

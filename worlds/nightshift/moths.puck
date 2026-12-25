@@ -1,9 +1,9 @@
 /// Moths fly at thirty steps per second and choose a heading five times per second.
 module Moths
-import Chance
-import Lattices
-import SpatialGrid
 import Flocks
+import Lattices
+import Random
+import SpatialGrid
 input house: Greenhouse
 input light: Light
 input shift: Shift
@@ -31,7 +31,7 @@ export state {
 
 fn hatch(i: u32 in 0..count, roll: u32) -> SpatialGrid.Point {
   let room = i % 6
-  let x: fixed64 = room % 3 * 12 + 1.5 + Chance.below(draw = roll, n = 11)
+  let x: fixed64 = room % 3 * 12 + 1.5 + Random.below(draw = roll, n = 11)
   let y: fixed64 = fixed64(room / 3) * 10 + (if (roll & 1) == 0 then 3.5 else 7.5)
   return SpatialGrid.Point(index = i, position = (x, y, 0))
 }
@@ -43,7 +43,7 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
   if here == 0 {
     // One draw decides both, as a place in a square. A second one made from the first would follow it.
     let side: u32 = 2 * wander + 1
-    let place = Chance.below(draw = roll, n = side * side)
+    let place = Random.below(draw = roll, n = side * side)
     let row = place / side
     return (fixed64(place % side) - wander, fixed64(row) - wander, 0)
   }

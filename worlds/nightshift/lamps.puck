@@ -2,7 +2,7 @@
 module Lamps
 import Greenhouse
 input shift: Shift
-import Chance
+import Random
 random storm
 
 /// Returns the lamp tile for a house numbered in row order.
@@ -22,7 +22,7 @@ tick {
     state = State()
   } else if shift.phase == .working and shift.age % Shift.interval == 0 {
     // A surge blows one cell in a powered socket.
-    state.surge(Chance.below(draw = next_random(storm), n = 6))
+    state.surge(Random.below(draw = next_random(storm), n = 6))
   }
 }
 

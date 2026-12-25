@@ -2,7 +2,7 @@
 /// answer is that of the words one after the other, from the highest on: also with a sign, where one number stands
 /// still, where a turn writes what it compared, and where something else reads the numbers too.
 module RowsOf256Bits
-import Chance
+import SplitMix64
 
 const size: u32 = 12
 
@@ -86,7 +86,7 @@ fn least_of(x: u256, y: u256) -> u256 { return if order(x = x, y = y, flip = 0) 
 fn some(seed: u64, at: u64) -> u256 {
   var x: u256 = 0
   for k in 0..4 {
-    let own = Chance.splitmix64(seed = seed, index = wrap(at * 4 + k))
+    let own = SplitMix64.at(seed = seed, index = wrap(at * 4 + k))
     let next: u64 = match own >> 61 {
       0 { own }
       1 { 0 }

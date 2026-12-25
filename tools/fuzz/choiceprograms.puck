@@ -6,10 +6,10 @@
 /// Each program says the same twice, with every `match` and `if` in the other spelling. The model goes down the one way
 /// that is taken.
 module ChoicePrograms
-import Chance
 import Decisions
 import Lists
 import Sheets
+import SplitMix64
 import Supplies
 import WideNumbers
 
@@ -772,7 +772,7 @@ positional fn is_typed(p: &Program, at: u32, level: u32 in 0..=20) -> bool depth
 positional fn is_seen_to_fail(p: &Program, whole: u32 in 0..most_nodes) -> bool {
   for t: u32 in 0..96 {
     for i in 0..params + most_row {
-      let one = Chance.splitmix64(seed = 77, index = t * 16 + i)
+      let one = SplitMix64.at(seed = 77, index = t * 16 + i)
       let type = if i < params then p.types[i] else p.row
       let q = one >> 61
       let a = if q < 2 then wrap(u64(wrap(u128(highest(type)))))

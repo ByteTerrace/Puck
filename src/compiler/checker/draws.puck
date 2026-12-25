@@ -15,20 +15,20 @@
 module Draws
 import Bounds
 import Builtins
-import Chance
 import Checking
 import Counts
 import Kinds
 import Locals
 import Operators
 import Origins
+import Philox
 import Pir
-import TellEffects
-import TellNames
 import Quotes
 import Records
 import Repeats
 import Spans
+import TellEffects
+import TellNames
 import TellScripts
 import TellTypes
 import TickEnvs
@@ -234,13 +234,13 @@ positional fn philox(c: &Checking.Checking, own: Checking.RandomSource, index: u
   var w0 = low(&c, at)
   var w1 = if own.is_timeless then high(&c, at) else low(&c, c.drawing.tick)
   var w2 = if own.is_timeless then c.draft.constant(.u32, 0, c.labels.c) else high(&c, c.drawing.tick)
-  for round in 0..Chance.rounds {
+  for round in 0..Philox.rounds {
     if round > 0 {
-      key_a = stepped(&c, key_a, Chance.key_steps.x)
-      key_b = stepped(&c, key_b, Chance.key_steps.y)
+      key_a = stepped(&c, key_a, Philox.key_steps.x)
+      key_b = stepped(&c, key_b, Philox.key_steps.y)
     }
-    let one = times(&c, w0, Chance.multipliers.x)
-    let two = times(&c, w2, Chance.multipliers.y)
+    let one = times(&c, w0, Philox.multipliers.x)
+    let two = times(&c, w2, Philox.multipliers.y)
     w0 = mixed(&c, mixed(&c, high(&c, two), w1), key_a)
     w1 = low(&c, two)
     w2 = mixed(&c, mixed(&c, high(&c, one), w3), key_b)

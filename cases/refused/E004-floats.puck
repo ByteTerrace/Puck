@@ -1,9 +1,9 @@
-/// A function for floating-point numbers calls itself no more than any other of a shader.
+/// A function for floating-point numbers says a depth to call itself, as any other.
 module Around
 
 fn back(x: fixed64) -> fixed64 { return x }
+// says E004
 fn back(x: float32) -> float32 {
-  // says E003 placeholder
   return back(x = x)
 }
 

@@ -6,7 +6,6 @@
 module LaneTrials
 import Arenas
 import Backend
-import Chance
 import Interpreter
 import Lists
 import OperatorRules
@@ -14,6 +13,7 @@ import Pir
 import PirText
 import Rules
 import Selection
+import SplitMix64
 import Supplies
 import Texts
 import Verifier
@@ -311,7 +311,7 @@ positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
       // Many of the numbers are small, and both rows are often the same.
       let small = i % own.bytes != 0 and (i * 7 + n) % 5 != 0
       let place = if i >= had then (i - had) % max(own.bytes * n, 1) else i
-      let bits = Chance.splitmix64(seed = n, index = place / own.bytes)
+      let bits = SplitMix64.at(seed = n, index = place / own.bytes)
       one[i] = if small or i % own.bytes > 1 then 0
           else if nth == 3 and (i + n) % 97 != 0 then u8(place & 255)
           else u8(bits % 7)

@@ -2,9 +2,9 @@
 /// 8259 stands there, says what is right, and both have to agree on texts that are nearly JSON.
 module JsonAgrees
 import Arenas
-import Chance
 import Json
 import JsonTrees
+import SplitMix64
 import Supplies
 import Texts
 import Utf8
@@ -205,7 +205,7 @@ struct Dice { seed: u64 count: u32 = 0 }
 
 positional fn below(d: &Dice, n: u32 in 1..=1000) -> u32 where result < n {
   d.count = sat(d.count + 1)
-  return u32(Chance.splitmix64(seed = d.seed, index = d.count) >> 33) % n
+  return u32(SplitMix64.at(seed = d.seed, index = d.count) >> 33) % n
 }
 
 positional fn blanks(d: &Dice, w: &Texts.Writer) {

@@ -9,14 +9,14 @@
 /// - One that nobody may guess, or that no two machines may make alike, takes the random bytes of the system, such as
 ///   `Surroundings.random`: one call for a whole row, and no UUID at all if it fails. `Jobs.new_uuid` does so.
 /// - One in a simulation, where every machine has to make the same, takes a `random` source of the world or a
-///   [Chance.Stream]. Whoever knows the seed knows all of these.
+///   [SplitMix64.Stream]. Whoever knows the seed knows all of these.
 ///
 /// A UUID begins as [empty], which names nothing and which nobody makes. It is of version 4 like all that are made
 /// here, so whoever takes no other version takes it too: `00000000-0000-4000-8000-000000000000`.
 ///
 /// `==`, `hash`, maps and sets take a UUID as it is. Nothing here takes memory: whoever asks gives the room.
 module Uuids
-import Chance
+import SplitMix64
 import Texts
 
 /// A UUID of any version, as the bits in which it differs from [empty]: those of the first eight bytes, with the first
@@ -122,7 +122,7 @@ export positional fn version_4(random: [u8; size_of_bytes]) -> Uuid? {
   return version_4_of(load(u64, random), load(u64, random[half..]))
 }
 
-/// Does the same with two random numbers, as a [Chance.Stream] has them.
+/// Does the same with two random numbers, as a [SplitMix64.Stream] has them.
 export positional fn version_4_of(front: u64, back: u64) -> Uuid? {
   // The six bits are those of [empty], and no others are set there, so that the rest differs from it as it is.
   let made = Uuid(front = front & ~version_mask, back = back & ~variant_mask)
@@ -162,7 +162,7 @@ workload(front: u64, back: u64) { version_4_of(front, back) }
 
 // Random bytes for the workloads.
 positional fn draw(to: &[u8], seed: u64) {
-  for i in 0..length(to) / half { store(u64, to[half * i..], Chance.splitmix64(seed = seed, index = i)) }
+  for i in 0..length(to) / half { store(u64, to[half * i..], SplitMix64.at(seed = seed, index = i)) }
 }
 
 // Does that, but for what stands there if it returns `false`.
@@ -307,8 +307,8 @@ workload(front: u64, back: u64) { write(Uuid(front = front, back = back), &stack
 // UUIDs for the blocks, of any version.
 positional fn draw_row(to: &[Uuid], seed: u64) {
   for i in 0..length(to) {
-    let front = Chance.splitmix64(seed = seed, index = 2 * i)
-    to[i] = Uuid(front = front, back = Chance.splitmix64(seed = seed, index = 2 * i + 1))
+    let front = SplitMix64.at(seed = seed, index = 2 * i)
+    to[i] = Uuid(front = front, back = SplitMix64.at(seed = seed, index = 2 * i + 1))
   }
 }
 
