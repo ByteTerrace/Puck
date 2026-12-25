@@ -1266,9 +1266,7 @@ positional fn find_splits(c: &Checking.Checking, type: u32, all: [Checking.Fact]
     count += 1
   }
   let sorted = &order[0..count] else []
-  Sorts.sort_with_scratch(items = sorted, scratch = c.draft.code.room.zeros(2 * length(sorted)), less = (a, b) {
-    a < b
-  }) else { c.no_room() }
+  Sorts.sort(items = sorted, room = c.draft.code.room.zeros(length(sorted)), less = (a, b) { a < b }) else { c.no_room() }
   let from = stack(Lists.List(u32))
   for k in 0..length(sorted) {
     let first = all[sorted[k] & greatest(u32)] else { break }
