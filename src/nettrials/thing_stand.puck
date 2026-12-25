@@ -1,0 +1,279 @@
+/// What the stand-ins for storage services have in common: things in containers, whole or in parts, their conditions
+/// and their lists.
+raw module ThingStand
+import Crcs
+import Dates
+import Lists
+import Stands
+import Texts
+import Views
+import Wires
+
+/// Returns the thing [name] in [box], as a view of one, or an empty one.
+export positional fn find(t: &Stands.Talk, box: [u8], name: [u8]) -> &[Stands.Thing] {
+  let s = &Stands.stand_of(&t)[0]
+  for i in 0..s.things.count {
+    let rest = &s.things.used()[i..i + 1] else { break }
+    if length(rest) == 0 { break }
+    if rest[0].door == t.door and rest[0].is_there and rest[0].box == box and rest[0].name == name { return rest }
+  }
+  return []
+}
+
+/// Has the container [box] behind [door] be there from the beginning.
+export positional fn open_box(s: &Stands.Stand, door: Stands.Door, box: [u8]) {
+  let room = &Stands.room_of(&s)[0]
+  room.push(
+    &s.things,
+    Stands.Thing(
+      door = door,
+      box = box,
+      name = "",
+      pieces = [],
+      size = 0,
+      etag = "",
+      kind = "",
+      modified = 0,
+      metadata = [],
+      sum = "",
+      is_there = true,
+    ),
+  )
+}
+
+/// Whether the container [box] is there. A container is a thing without a name.
+export positional fn has_box(t: &Stands.Talk, box: [u8]) -> bool { return length(find(&t, box, "")) > 0 }
+
+/// Returns the CRC-64/NVME of [bytes] in Base64, its `first` byte the highest one or the lowest.
+export positional fn sum_of(t: &Stands.Talk, bytes: [u8], highest_first: bool) -> [u8] {
+  let sum = Crcs.of(data = bytes, kind = .crc64nvme)
+  return shown_sum(&t, sum, highest_first)
+}
+
+/// Returns [sum] in Base64.
+export positional fn shown_sum(t: &Stands.Talk, sum: u64, highest_first: bool) -> [u8] {
+  let to = stack([u8; 8])
+  store(u64, to, if highest_first then bswap(sum) else sum)
+  return Stands.base64(&t, to)
+}
+
+/// Whether the conditions of the request hold for [thing], which is empty if there is none.
+export positional fn is_met(t: &Stands.Talk, thing: [Stands.Thing]) -> bool {
+  let wanted = Stands.header(&t, "If-Match")
+  let unwanted = Stands.header(&t, "If-None-Match")
+  let tag = if length(thing) > 0 then thing[0].etag else ""
+  if wanted != "" and wanted != tag and not (wanted == "*" and tag != "") { return false }
+  return unwanted == "" or (unwanted != tag and not (unwanted == "*" and tag != ""))
+}
+
+/// Puts [pieces] in the place of the thing [name], and answers with its tag.
+export positional fn put(
+  t: &Stands.Talk,
+  box: [u8],
+  name: [u8],
+  pieces: [[u8]],
+  kind: [u8],
+  metadata: [Wires.Header],
+  sum: [u8],
+) {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let room = &Stands.room_of(&s)[0]
+  let before = &find(&t, box, name)
+  if length(before) > 0 { before[0].is_there = false }
+  var all: u64 = 0
+  for one in pieces { all = sat(all + length(one)) }
+  let tag = j.room.joined(["\"0x", j.room.hex(stack([8u8, 0xDD])), j.room.decimal(sat(100000 + Stands.next(&t))), "\""])
+  let now = Stands.now(&t)
+  let kept = stack(Lists.List(Wires.Header))
+  for one in metadata { room.push(&kept, Wires.Header(name = room.copy(one.name), value = room.copy(one.value))) }
+  room.push(
+    &s.things,
+    Stands.Thing(
+      door = t.door,
+      box = room.copy(box),
+      name = room.copy(name),
+      pieces = room.copy(pieces),
+      size = all,
+      etag = room.copy(tag),
+      kind = room.copy(kind),
+      modified = now,
+      metadata = kept.used(),
+      sum = room.copy(sum),
+      is_there = true,
+    ),
+  )
+  Stands.put_header(&t, "ETag", tag)
+  put_date(&t, now)
+}
+
+positional fn put_date(t: &Stands.Talk, seconds: u64) {
+  let j = &Stands.job_of(&t)[0]
+  let to = stack([u8; Dates.longest])
+  let text = Dates.http(seconds = min(seconds, Dates.seconds_end - 1), to = &to)
+  Stands.put_header(&t, "Last-Modified", j.room.copy(text))
+}
+
+/// Returns the headers of the request whose names begin with [front], such as `x-ms-meta-`.
+export positional fn headers_of(t: &Stands.Talk, front: [u8]) -> [Wires.Header] {
+  let j = &Stands.job_of(&t)[0]
+  let all = stack(Lists.List(Wires.Header))
+  for one in t.headers {
+    let name = j.room.copy(one.name)
+    for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
+    if Texts.starts_with(text = name, front = front) { j.room.push(&all, Wires.Header(name = name, value = one.value)) }
+  }
+  return all.used()
+}
+
+/// Answers with the bytes of [thing] that the header [range] asks for, or with its head alone.
+export positional fn give(t: &Stands.Talk, thing: &Stands.Thing, range: [u8]) {
+  let j = &Stands.job_of(&t)[0]
+  t.out.clear()
+  Stands.put_header(&t, "ETag", thing.etag)
+  Stands.put_header(&t, "Content-Type", thing.kind)
+  put_date(&t, thing.modified)
+  for one in thing.metadata { Stands.put_header(&t, one.name, one.value) }
+  if t.method == "HEAD" {
+    t.status = 200
+    Stands.put_header(&t, "Content-Length", j.room.decimal(thing.size))
+    return
+  }
+  var from: u64 = 0
+  var end = thing.size
+  t.status = 200
+  if Texts.starts_with(text = range, front = "bytes=") {
+    let both = range[6..] else ""
+    from = Texts.parse_u64(text = Texts.nth_part(both, '-', 0)) else 0
+    let last = Texts.parse_u64(text = Texts.nth_part(both, '-', 1)) else greatest(u64)
+    if from >= thing.size {
+      t.status = 416
+      Stands.put_header(&t, "Content-Range", j.room.joined(["bytes */", j.room.decimal(thing.size)]))
+      return
+    }
+    end = min(thing.size, sat(last + 1))
+    t.status = 206
+    Stands.put_header(
+      &t,
+      "Content-Range",
+      j.room.joined([
+        "bytes ",
+        j.room.decimal(from),
+        "-",
+        j.room.decimal(sat(end - 1)),
+        "/",
+        j.room.decimal(thing.size)
+      ]),
+    )
+  }
+  j.room.reserve(&t.out, sat(end - from))
+  var place: u64 = 0
+  for one in thing.pieces {
+    let after = sat(place + length(one))
+    if after > from and place < end {
+      let first = sat(from - place)
+      let last = min(length(one), sat(end - place))
+      j.room.push_all(&t.out, one[first..last] else "")
+    }
+    place = after
+  }
+}
+
+/// A line of a list: a thing, or all behind one folder.
+export struct Line { name: [u8] thing: [Stands.Thing] }
+
+/// Returns the lines of a list of [box] behind the name [after], [most] at most, in the order of their names.
+export positional fn lines_of(
+  t: &Stands.Talk,
+  box: [u8],
+  prefix: [u8],
+  delimiter: [u8],
+  after: [u8],
+  most: u64,
+  to: &Lists.List(Line),
+) -> bool {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  var last = after
+  for _ in 0..sat(min(most, 5000) + 1) {
+    var best = ""
+    var place: u32 = greatest(u32)
+    for i in 0..s.things.count {
+      let one = s.things.used()[i] else { break }
+      if one.door != t.door or not one.is_there or one.box != box or one.name == "" { continue }
+      if not Texts.starts_with(text = one.name, front = prefix) { continue }
+      let rest = one.name[length(prefix)..] else ""
+      let cut: u64? = if delimiter == "" then none else Texts.find(text = rest, part = delimiter)
+      var shown = one.name
+      if let at = cut { shown = one.name[0..length(prefix) + at + length(delimiter)] else one.name }
+      if last != "" and not Views.is_less(a = last, b = shown) { continue }
+      if best == "" or Views.is_less(a = shown, b = best) {
+        best = shown
+        place = if cut == none then i else greatest(u32)
+      }
+    }
+    if best == "" { return false }
+    if to.count >= most { return true }
+    let own = if place < s.things.count then (s.things.used()[place..place + 1] else []) else []
+    j.room.push(&to, Line(name = best, thing = own))
+    last = best
+  }
+  return false
+}
+
+/// Keeps a part of an upload.
+export positional fn stage(
+  t: &Stands.Talk,
+  box: [u8],
+  name: [u8],
+  upload: [u8],
+  id: [u8],
+  number: u32,
+  bytes: [u8],
+) -> [u8] {
+  let j = &Stands.job_of(&t)[0]
+  let s = &Stands.stand_of(&t)[0]
+  let room = &Stands.room_of(&s)[0]
+  let tag = j.room.joined(["\"part", j.room.decimal(Stands.next(&t)), "\""])
+  room.push(
+    &s.pieces,
+    Stands.Piece(
+      door = t.door,
+      box = room.copy(box),
+      name = room.copy(name),
+      upload = room.copy(upload),
+      id = room.copy(id),
+      number = number,
+      bytes = room.copy(bytes),
+      etag = room.copy(tag),
+    ),
+  )
+  return tag
+}
+
+/// Returns the part of an upload that was put last under [id] or [number], as a view of one.
+export positional fn staged(
+  t: &Stands.Talk,
+  box: [u8],
+  name: [u8],
+  upload: [u8],
+  id: [u8],
+  number: u32,
+) -> &[Stands.Piece] {
+  let s = &Stands.stand_of(&t)[0]
+  for i in 0..s.pieces.count {
+    let at = s.pieces.count - 1 - i else { break }
+    let rest = &s.pieces.used()[at..at + 1] else { break }
+    if length(rest) == 0 { break }
+    let one = &rest[0]
+    if one.door == t.door
+        and one.box == box
+        and one.name == name
+        and one.upload == upload
+        and one.id == id
+        and one.number == number {
+      return rest
+    }
+  }
+  return []
+}

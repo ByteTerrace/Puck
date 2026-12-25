@@ -12,14 +12,15 @@
 ///     load8 long8     reads an `i32` or an `i64` so many bytes behind an address
 ///     b0 ?b0          goes to the block 0, always or if what is on the stack holds
 ///
-/// A number of 128 bits is two words, the low one first. Some browsers have instructions for wide arithmetic: Firefox
-/// since 155, and Chrome 159 behind a flag. In code for those `add_128`, `sub_128`, `mul_wide` and `mul_wide_s` are one
-/// instruction each ([wide_code]), wherever they are called.
+/// A number of 128 bits is two words, the low one first. Some browsers have instructions for wide arithmetic
+/// (`spec/web.md` §9). In code for those the helpers that [wide_code] names are one instruction each, wherever they are
+/// called.
 module WasmHelps
 import Lists
 import Supplies
 import Texts
 import WasmBytes
+import WasmRules
 
 /// A helper: its name, the letters of what it takes, gives and works with, and its words.
 export struct Help { name: [u8] takes: [u8] gives: [u8] locals: [u8] code: [u8] }
@@ -250,14 +251,6 @@ fn clmul ll ll lll
 block loop g1 eqz ?b1
 g1 ctz s4 g2 g0 g4 << ^ s2 g3 g0 1 >>u 63 g4 - >>u ^ s3
 g1 g1 1 - & s1 b0 end end g2 g3
-fn deposit ll l l
-block loop g1 eqz ?b1
-g0 1 & 0 != if g2 g1 0 g1 - & | s2 end g0 1 >>u s0
-g1 g1 1 - & s1 b0 end end g2
-fn gather ll l ll
-block loop g1 eqz ?b1
-g0 g1 0 g1 - & & 0 != if g2 1 g3 << | s2 end g3 1 + s3
-g1 g1 1 - & s1 b0 end end g2
 // The bytes of a word that have a bit in the second one, side by side
 fn pack_bytes ll l ll
 g1 255 & s1
@@ -310,17 +303,29 @@ fn float_s128 ll f _
 g1 0 <s if g0 g1 @neg_128 @float_u128 -f return end g0 g1 @float_u128
 """
 
-positional struct Word { text: [u8] code: u8 }
+positional struct Word { text: [u8] op: WasmRules.Op }
 
 // The instructions by the words for them.
 const words: [Word] = [
-  ("+", 0x7C), ("-", 0x7D), ("*", 0x7E), ("/s", 0x7F), ("/u", 0x80), ("%s", 0x81), ("%u", 0x82), ("&", 0x83),
-  ("|", 0x84), ("^", 0x85), ("<<", 0x86), (">>s", 0x87), (">>u", 0x88), ("rotl", 0x89), ("rotr", 0x8A), ("clz", 0x79),
-  ("ctz", 0x7A), ("eqz", 0x50), ("=", 0x51), ("!=", 0x52), ("<s", 0x53), ("<u", 0x54), (">s", 0x55), (">u", 0x56),
-  ("<=s", 0x57), ("<=u", 0x58), (">=s", 0x59), (">=u", 0x5A), ("+w", 0x6A), ("-w", 0x6B), ("*w", 0x6C), ("&w", 0x71),
-  ("|w", 0x72), ("^w", 0x73), ("<<w", 0x74), (">>uw", 0x76), (">>>w", 0x78), ("eqzw", 0x45), ("wide", 0xAD),
-  ("low", 0xA7), ("?", 0x1B), ("return", 0x0F), ("end", 0x0B), ("else", 0x05), ("float", 0xB5), ("*f", 0x94),
-  ("-f", 0x8C), ("trap", 0x00)
+  ("+", .i64_add), ("-", .i64_sub), ("*", .i64_mul), ("/s", .i64_div_s), ("/u", .i64_div_u), ("%s", .i64_rem_s),
+  ("%u", .i64_rem_u), ("&", .i64_and), ("|", .i64_or), ("^", .i64_xor), ("<<", .i64_shl), (">>s", .i64_shr_s),
+  (">>u", .i64_shr_u), ("rotl", .i64_rotl), ("clz", .i64_clz), ("ctz", .i64_ctz), ("eqz", .i64_eqz), ("=", .i64_eq),
+  ("!=", .i64_ne), ("<s", .i64_lt_s), ("<u", .i64_lt_u), (">s", .i64_gt_s), (">u", .i64_gt_u), ("<=u", .i64_le_u),
+  (">=s", .i64_ge_s), (">=u", .i64_ge_u), ("+w", .i32_add), ("&w", .i32_and), ("|w", .i32_or), ("^w", .i32_xor),
+  (">>uw", .i32_shr_u), (">>>w", .i32_rotr), ("eqzw", .i32_eqz), ("wide", .i64_extend_i32_u), ("low", .i32_wrap_i64),
+  ("?", .select), ("return", .leave), ("end", .end), ("else", .otherwise), ("float", .f32_convert_i64_u),
+  ("*f", .f32_mul), ("-f", .f32_neg), ("trap", .unreachable)
+]
+
+// And those that begin with what the word says, and go on with a number.
+const numbered: [Word] = [
+  ("load", .i32_load), ("long", .i64_load), ("?b", .br_if), ("b", .br), ("g", .local_get), ("s", .local_set),
+  ("t", .local_tee)
+]
+
+// The helpers that are one instruction where a browser has wide arithmetic.
+const wide_codes: [Word] = [
+  ("add_128", .i64_add128), ("sub_128", .i64_sub128), ("mul_wide_s", .i64_mul_wide_s), ("mul_wide", .i64_mul_wide_u)
 ]
 
 /// Finds the helpers that [from] has the lines of, in memory of [room].
@@ -349,13 +354,9 @@ export positional fn list(room: &Supplies.Supply, from: [u8]) -> [Help] {
 
 positional fn plain(letters: [u8]) -> [u8] { return if letters == "_" then "" else letters }
 
-/// What stands behind the prefix 0xFC for the helper [name] in code with wide arithmetic, or 0 for one that stays.
-export positional fn wide_code(name: [u8]) -> u8 {
-  return if name == "add_128" then 0x13
-      else if name == "sub_128" then 0x14
-      else if name == "mul_wide_s" then 0x15
-      else if name == "mul_wide" then 0x16
-      else 0
+/// The instruction that does what the helper [name] does, in code with wide arithmetic, or `none` for one that stays.
+export positional fn wide_code(name: [u8]) -> WasmRules.Op? {
+  return first(for one in wide_codes where one.text == name { one.op })
 }
 
 /// Marks in [asked] all helpers that those which it has call.
@@ -384,6 +385,39 @@ export positional fn place(all: [Help], name: [u8]) -> u32 {
   return first_position(for one in all where one.name == name) else greatest(u32)
 }
 
+/// The first line of the helper [name] in [from], or `none`.
+export positional fn find(from: [u8], name: [u8]) -> [u8]? {
+  let rest = stack(Texts.Cursor(rest = from))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if (line[0..3] else "") == "fn " and Texts.nth_part(line, ' ', 1) == name { return line }
+  }
+  return none
+}
+
+/// Whether each word of [from] is one that [write] knows, and each helper that it calls is there.
+export positional fn is_right(from: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = from))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = Texts.trimmed(rest.read_part('\n'))))
+    if (line.rest[0..3] else "//") == "fn " or (line.rest[0..2] else "") == "//" { continue }
+    while length(line.rest) > 0 bound greatest(u32) {
+      let word = line.read_part(' ')
+      if (word[0] else 0) == '@' {
+        if find(from, word[1..] else "") == none { return false }
+      } else if meaning(word).sort == .nothing {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+example {
+  is_right(lines) and not is_right("fn a l l _\ng0 plus") and not is_right("fn a l l _\ng0 @b")
+  is_right("fn a l l _\ng0 @b -1 +\nfn b l l _\ng0 0x3f800000f 5w root")
+}
+
 /// Puts the body of number [nth] of the helpers [all] behind [to], whose functions have the numbers from [first] on.
 /// With [wide] they are for a browser that has wide arithmetic.
 export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [Help], nth: u32, first: u32, wide: bool) {
@@ -392,90 +426,121 @@ export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [He
   let own = one.locals
   WasmBytes.number(&room, &code, length(own))
   for letter in own {
-    room.push(&code, 1)
-    room.push(&code, WasmBytes.type_of(letter))
+    WasmBytes.number(&room, &code, 1)
+    room.push(&code, u8(WasmBytes.type_of(letter)))
   }
   let rest = stack(Texts.Cursor(rest = one.code))
   while length(rest.rest) > 0 bound greatest(u32) {
     let word = rest.read_part(' ')
     if word != "" { put(&room, &code, word, all, first, wide) }
   }
-  room.push(&code, 0x0B)
-  WasmBytes.number(&room, &to, code.count)
-  room.push_all(&to, code.used())
+  WasmRules.put(&room, &code, .end)
+  WasmBytes.text(&room, &to, code.used())
 }
 
-// The number that stands in [text] behind [from] bytes.
-positional fn number_in(text: [u8], from: u64) -> u32 {
-  return clamp(Texts.parse_u64(text = text[from..] else "") else 0)
+/// Puts the body of a helper that nobody calls behind [to]. It keeps its number, and stops.
+export positional fn write_unasked(room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let code = stack(Lists.List(u8))
+  WasmBytes.number(&room, &code, 0)
+  WasmRules.put(&room, &code, .unreachable)
+  WasmRules.put(&room, &code, .end)
+  WasmBytes.text(&room, &to, code.used())
+}
+
+// What a word says, but for the call of another helper.
+enum Sort { nothing plain block numbered root base store number }
+struct Meaning { sort: Sort = .nothing op: WasmRules.Op = .unreachable number: u64 = 0 }
+
+positional fn meaning(word: [u8]) -> Meaning {
+  if let op = first(for one in words where one.text == word { one.op }) { return Meaning(sort = .plain, op = op) }
+  if word == "block" { return Meaning(sort = .block, op = .block) }
+  if word == "loop" { return Meaning(sort = .block, op = .loop) }
+  if word == "if" { return Meaning(sort = .block, op = .branch) }
+  if word == "root" { return Meaning(sort = .root) }
+  if word == "base" { return Meaning(sort = .base) }
+  if word == "store" { return Meaning(sort = .store, op = .i64_store) }
+  if word == "store8" { return Meaning(sort = .store, op = .i32_store8) }
+  for one in numbered {
+    if not Texts.starts_with(text = word, front = one.text) { continue }
+    if let number = Texts.parse_u64(text = word[length(one.text)..] else "") {
+      return Meaning(sort = .numbered, op = one.op, number = number)
+    }
+  }
+  let last = word[sat(length(word) - 1)] else 0
+  let is_long = last != 'w' and (last != 'f' or length(word) != 11)
+  let number = value_of(if is_long then word else word[0..sat(length(word) - 1)]) else { return Meaning() }
+  return Meaning(
+    sort = .number,
+    op = if is_long then .i64_const else if last == 'w' then .i32_const else .f32_const,
+    number = number,
+  )
 }
 
 positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: [Help], first: u32, wide: bool) {
-  for one in words {
-    if one.text != word { continue }
-    room.push(&to, one.code)
+  if (word[0] else 0) == '@' {
+    let name = word[1..] else ""
+    if wide {
+      if let op = wide_code(name) {
+        WasmRules.put(&room, &to, op)
+        return
+      }
+    }
+    WasmRules.put(&room, &to, .call)
+    WasmBytes.number(&room, &to, u64(first) + place(all, name))
     return
   }
-  let head = word[0] else { return }
-  if word == "block" or word == "loop" or word == "if" {
-    room.push(&to, if word == "block" then 0x02 else if word == "loop" then 0x03 else 0x04)
-    room.push(&to, 0x40)
-  } else if word == "root" {
-    // The nearest root of 53 digits, cut to a whole number.
-    room.push_all(&to, [0xBA, 0x9F, 0xFC, 0x07])
-  } else if word == "base" {
-    room.push_all(&to, [0x23, WasmBytes.global_base])
-  } else if Texts.starts_with(text = word, front = "load") {
-    room.push_all(&to, [0x28, 0x00])
-    WasmBytes.number(&room, &to, number_in(word, 4))
-  } else if Texts.starts_with(text = word, front = "long") {
-    room.push_all(&to, [0x29, 0x00])
-    WasmBytes.number(&room, &to, number_in(word, 4))
-  } else if word == "store" or word == "store8" {
-    room.push(&to, if word == "store" then 0x37 else 0x3A)
-    room.push_all(&to, "\0\0")
-  } else if head == '@' and wide and wide_code(word[1..]) != 0 {
-    room.push_all(&to, [0xFC, wide_code(word[1..])])
-  } else if head == '@' {
-    room.push(&to, 0x10)
-    WasmBytes.number(&room, &to, u64(first) + place(all, word[1..]))
-  } else if head == 'g' or head == 's' or head == 't' {
-    room.push(&to, if head == 'g' then 0x20 else if head == 's' then 0x21 else 0x22)
-    WasmBytes.number(&room, &to, number_in(word, 1))
-  } else if head == 'b' {
-    room.push(&to, 0x0C)
-    WasmBytes.number(&room, &to, number_in(word, 1))
-  } else if head == '?' {
-    room.push(&to, 0x0D)
-    WasmBytes.number(&room, &to, number_in(word, 2))
-  } else if word[sat(length(word) - 1)] == 'f' and length(word) == 11 {
-    room.push(&to, 0x43)
-    let bits = value_of(word[0..10])
-    for k in 0..4 { room.push(&to, u8((bits >> (8 * k)) & 255)) }
-  } else {
-    let is_half = word[sat(length(word) - 1)] == 'w'
-    let value = value_of(if is_half then word[0..sat(length(word) - 1)] else word)
-    room.push(&to, if is_half then 0x41 else 0x42)
-    WasmBytes.signed(&room, &to, if is_half then i64(wrap(i32(value))) else value)
+  let own = meaning(word)
+  match own.sort {
+    nothing { }
+    plain { WasmRules.put(&room, &to, own.op) }
+    block {
+      WasmRules.put(&room, &to, own.op)
+      room.push(&to, WasmRules.no_results)
+    }
+    numbered {
+      WasmRules.put(&room, &to, own.op)
+      // An alignment stands before what is added to an address.
+      if own.op == .i32_load or own.op == .i64_load { WasmBytes.number(&room, &to, 0) }
+      WasmBytes.number(&room, &to, own.number)
+    }
+    root {
+      // The nearest root of 53 digits, cut to a whole number.
+      for op in stack([WasmRules.Op.f64_convert_i64_u, .f64_sqrt, .i64_trunc_sat_f64_u]) {
+        WasmRules.put(&room, &to, op)
+      }
+    }
+    base {
+      WasmRules.put(&room, &to, .global_get)
+      WasmBytes.number(&room, &to, WasmBytes.global_base)
+    }
+    store {
+      WasmRules.put(&room, &to, own.op)
+      for _ in 0..2 { WasmBytes.number(&room, &to, 0) }
+    }
+    number {
+      WasmRules.put(&room, &to, own.op)
+      if own.op == .f32_const {
+        WasmBytes.fixed(&room, &to, wrap(u32(own.number)))
+      } else {
+        WasmBytes.signed(&room, &to, if own.op == .i32_const then i64(wrap(i32(own.number))) else wrap(i64(own.number)))
+      }
+    }
   }
 }
 
-positional fn value_of(text: [u8]) -> i64 {
-  if (text[0] else '0') == '-' { return wrap(0 - digits_of(text[1..] else "")) }
-  return digits_of(text)
-}
-
-positional fn digits_of(text: [u8]) -> i64 {
-  if (text[0..2] else "") != "0x" { return wrap(Texts.parse_u64(text = text) else 0) }
-  var made: u64 = 0
-  let rest = text[2..] else ""
-  for c in rest {
-    let digit: u64 = if c >= '0' and c <= '9' then c - '0' else if c >= 'a' and c <= 'f' then c - 'a' + 10 else 0
-    made = wrap(made << 4) | digit
+// The number that [text] says in decimal digits or behind `0x` in others, with a sign or without, in 64 bits.
+positional fn value_of(text: [u8]) -> u64? {
+  if Texts.starts_with(text = text, front = "0x") {
+    let number = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
+    return u64(number) else none
   }
-  return wrap(made)
+  if (text[0] else 0) != '-' { return Texts.parse_u64(text = text) }
+  let number = Texts.parse_u64(text = text[1..] else "") else { return none }
+  return wrap(0 - number)
 }
 
 example {
-  value_of("-32767") == -32767 and value_of("0xff") == 255 and value_of("0x8000000000000000") == least(i64)
+  (value_of("-32767") else 0) == wrap(0u64 - 32767)
+  (value_of("0xff") else 0) == 255 and (value_of("0x8000000000000000") else 0) == 1 << 63
+  value_of("") == none and value_of("x") == none
 }

@@ -1,0 +1,381 @@
+/// The signatures of Azure Storage: the key of an account on each request (Shared Key), and addresses that let whoever
+/// has them do one thing for some time (shared access signatures). One of those is signed with the key of the account,
+/// or, better, with a key that Entra ID gives a principal for some days, so that nobody has the key of the account (a
+/// user delegation SAS).
+///
+/// What is signed is written by functions without a secret, with the examples of the documents behind them ("Authorize
+/// with Shared Key", "Create a service SAS", "Create a user delegation SAS"). The layouts are those of [version].
+raw module AzureSignatures
+import Admissions
+import Base64
+import Credentials
+import Dates
+import Exchanges
+import Jobs
+import Lists
+import Secrets
+import Sorts
+import Surroundings
+import Texts
+import Urls
+import Views
+import Wires
+
+/// The version of the storage services that everything here speaks (`x-ms-version`).
+export const version: [u8] = "2025-07-05"
+
+struct Pair { name: [u8] = "" value: [u8] = "" }
+
+positional fn header_of(headers: [Wires.Header], name: [u8]) -> [u8] {
+  for one in headers { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
+  return ""
+}
+
+/// Returns what Shared Key signs of a request to the Blob service. The [account] is the name of the account, and [size]
+/// the bytes of the body.
+export positional fn string_to_sign(
+  j: &Jobs.Job,
+  account: [u8],
+  method: [u8],
+  url: &Urls.Url,
+  headers: [Wires.Header],
+  size: u64,
+) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for name in stack([
+    "",
+    "Content-Encoding",
+    "Content-Language",
+    "Content-Length",
+    "Content-MD5",
+    "Content-Type",
+    "Date",
+    "If-Modified-Since",
+    "If-Match",
+    "If-None-Match",
+    "If-Unmodified-Since",
+    "Range",
+  ]) {
+    let value = if name == "" then method
+        else if name == "Content-Length" then (if size == 0 then "" else j.room.decimal(size))
+        else header_of(headers, name)
+    j.room.push_all(&all, value)
+    j.room.push(&all, '\n')
+  }
+  // All headers of the service, in the order of their names in small letters.
+  let own = stack(Lists.List(Pair))
+  for one in headers {
+    let name = j.room.copy(one.name)
+    for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
+    if Texts.starts_with(text = name, front = "x-ms-") {
+      j.room.push(&own, Pair(name = name, value = Texts.trimmed(one.value)))
+    }
+  }
+  j.room.sort(items = &own.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  for one in own.used() { for text in stack([one.name, ":", one.value, "\n"]) { j.room.push_all(&all, text) } }
+  for text in stack(["/", account, if url.path == "" then "/" else url.path]) { j.room.push_all(&all, text) }
+  let query = stack(Lists.List(Pair))
+  let r = stack(Texts.Cursor(rest = url.query))
+  while r.rest != "" bound greatest(u32) {
+    let pair = stack(Texts.Cursor(rest = r.read_part('&')))
+    let name = j.room.copy(decoded(&j, pair.read_part('=')))
+    for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
+    j.room.push(&query, Pair(name = name, value = decoded(&j, pair.rest)))
+  }
+  j.room.sort(items = &query.used(), less = (a, b) {
+    Views.is_less(a = a.name, b = b.name) or (a.name == b.name and Views.is_less(a = a.value, b = b.value))
+  })
+  var last = ""
+  for one in query.used() {
+    if one.name == last and last != "" {
+      for text in stack([",", one.value]) { j.room.push_all(&all, text) }
+    } else {
+      for text in stack(["\n", one.name, ":", one.value]) { j.room.push_all(&all, text) }
+    }
+    last = one.name
+  }
+  return all.used()
+}
+
+positional fn decoded(j: &Jobs.Job, text: [u8]) -> [u8] {
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = false, to = &to) else ""
+}
+
+/// Returns the signature of [text] under [key], both as the service has them: in Base64.
+export positional fn sign(j: &Jobs.Job, key: [u8], text: [u8]) -> [u8] {
+  let bytes: &[u8] = j.room.zeros(length(key))
+  let own = Base64.decode(text = key, to = &bytes, form = .plain) else ""
+  let mac = stack([u8; 32])
+  if length(own) == 0 or not Surroundings.hmac(own, text, &mac) { return "" }
+  let to: &[u8] = j.room.zeros(44)
+  return Base64.encode(bytes = mac, to = &to, form = .plain) else ""
+}
+
+// ---- The key of an account
+
+struct Account { name: [u8] key: Secrets.Secret }
+
+/// The key [key] of the storage account [account], in Base64 as the portal shows it. Whoever has it may do anything in
+/// the account, so a principal with a role is better ([Entra], [ManagedIdentities]).
+export positional fn shared_key(j: &Jobs.Job, to: &Credentials.Credential, account: [u8], key: [u8]) -> bool {
+  j.clear()
+  to = Credentials.Credential()
+  if Surroundings.is_page() {
+    return j.fail(
+      .unsupported,
+      [
+        "shared key: a page of the web must not have the key of an account, since every visitor could read it. Hand it a link instead"
+      ],
+    )
+  }
+  let room: &[u8] = j.room.zeros(length(key))
+  let bytes = Base64.decode(text = key, to = &room, form = .plain) else ""
+  if account == "" or length(bytes) == 0 {
+    return j.fail(.wrong, ["shared key: it takes the name of an account and its key"])
+  }
+  let base = &j.base_of()[0].room
+  let own: &[Account] = base.copy(stack([Account(name = base.copy(account), key = Secrets.kept(key, &base))]))
+  to = Credentials.Credential(
+    name = "shared key",
+    gives = u64(address(give_key)),
+    applies = u64(address(apply_key)),
+    own = u64(address(own)),
+    is_kept = false,
+  )
+  return true
+}
+
+positional fn account_at(at: ptr) -> &[Account] where length(result) == 1 {
+  return view_from_pointer(&[Account], at, 1)
+}
+
+fn give_key(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  Credentials.grant_at(to)[0].value = account_at(own)[0].key
+  return 1
+}
+
+/// Whether [who] signs with the key of an account.
+export positional fn is_shared_key(who: &Credentials.Credential) -> bool { return who.gives == u64(address(give_key)) }
+
+/// The name and the key of an account that [who] has, for a link that it signs.
+export positional fn key_of(who: &Credentials.Credential, key: &Secrets.Secret) -> [u8] {
+  if not is_shared_key(&who) { return "" }
+  let own = &account_at(ptr(who.own))[0]
+  key = own.key
+  return own.name
+}
+
+fn apply_key(job: ptr, own: ptr, want: ptr, ask: ptr, grant: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let asked = &view_from_pointer(&[Exchanges.Ask], ask, 1)[0]
+  let account = &account_at(own)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let now = if wanted.moment != 0 then wanted.moment else j.now()
+  let date = j.room.copy(Dates.http(seconds = min(now, Dates.seconds_end - 1), to = &stack([u8; Dates.longest])))
+  Credentials.put_header(&j, &asked, "x-ms-date", date)
+  let url = stack(Urls.Url)
+  if not Urls.read(text = asked.request.url, to = &url) {
+    let _ = j.fail(.wrong, ["shared key: the address is none"])
+    return 0
+  }
+  let request = &asked.request
+  let text = string_to_sign(&j, account.name, request.method, &url, request.headers, length(request.body))
+  let signature = sign(&j, Secrets.reveal(Credentials.grant_at(grant)[0].value), text)
+  if signature == "" {
+    let _ = j.fail(.unsupported, ["shared key: the system has no HMAC"])
+    return 0
+  }
+  Credentials.put_header(&j, &asked, "Authorization", j.room.joined(["SharedKey ", account.name, ":", signature]))
+  return if j.room.short then 0 else 1
+}
+
+// ---- An address with a signature in it
+
+/// A shared access signature that somebody handed over, with or without the `?` in front of it.
+export positional fn handed_over(j: &Jobs.Job, to: &Credentials.Credential, signature: [u8]) -> bool {
+  j.clear()
+  let bare: [u8] = signature[if Texts.starts_with(text = signature, front = "?") then 1 else 0..] else ""
+  if Urls.value_of(pairs = bare, name = "sig") == none {
+    to = Credentials.Credential()
+    return j.fail(.wrong, ["shared access signature: there is no `sig` in it"])
+  }
+  let base = &j.base_of()[0].room
+  let own: &[Account] = base.copy(stack([Account(name = "", key = Secrets.kept(bare, &base))]))
+  to = Credentials.Credential(
+    name = "shared access signature",
+    gives = u64(address(give_signature)),
+    applies = u64(address(apply_signature)),
+    own = u64(address(own)),
+    is_kept = false,
+  )
+  return true
+}
+
+fn give_signature(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  Credentials.grant_at(to)[0].value = account_at(own)[0].key
+  return 1
+}
+
+fn apply_signature(job: ptr, own: ptr, want: ptr, ask: ptr, grant: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let asked = &view_from_pointer(&[Exchanges.Ask], ask, 1)[0]
+  let text = Secrets.reveal(account_at(own)[0].key)
+  // A second try finds it there already.
+  if Texts.find(text = asked.request.url, part = text) != none { return 1 }
+  let sign = if Texts.find(text = asked.request.url, part = "?") == none then "?" else "&"
+  asked.request.url = j.room.joined([asked.request.url, sign, text])
+  return if j.room.short then 0 else 1
+}
+
+/// What a signature lets whoever has it do, in the letters of the service and in their order: those of a container, or
+/// of a blob, which have no `l`.
+export struct Terms {
+  account: [u8] = ""
+  container: [u8] = ""
+  blob: [u8] = ""              /// Empty for all of the container.
+  permissions: [u8] = ""
+  start: u64 = 0               /// The second since 1970 from which on it holds, or 0 for at once.
+  expiry: u64 = 0
+  addresses: [u8] = ""
+  is_open: bool = false        /// Whether it works without TLS, as only a stand-in of a test needs.
+  version_id: [u8] = ""
+  // For a user delegation alone:
+  correlation: [u8] = ""
+  agent: [u8] = ""             /// The object id of whom the service takes for the one who asks (`saoid`).
+  user: [u8] = ""              /// The object id of the only user who may use it (`sduoid`).
+}
+
+/// The key that Entra ID gives a principal ("Get User Delegation Key").
+export struct Delegation {
+  object: [u8] = ""
+  tenant: [u8] = ""
+  start: [u8] = ""
+  expiry: [u8] = ""
+  service: [u8] = ""
+  version: [u8] = ""
+  value: [u8] = ""
+}
+
+positional fn time_text(j: &Jobs.Job, seconds: u64) -> [u8] {
+  if seconds == 0 { return "" }
+  return j.room.copy(Dates.rfc3339(seconds = min(seconds, Dates.seconds_end - 1), to = &stack([u8; Dates.longest])))
+}
+
+positional fn resource_kind(t: &Terms) -> [u8] {
+  return if t.blob == "" then "c" else if t.version_id != "" then "bv" else "b"
+}
+
+positional fn protocols(t: &Terms) -> [u8] { return if t.is_open then "https,http" else "https" }
+
+positional fn canonical(j: &Jobs.Job, t: &Terms) -> [u8] {
+  if t.blob == "" { return j.room.joined(["/blob/", t.account, "/", t.container]) }
+  return j.room.joined(["/blob/", t.account, "/", t.container, "/", t.blob])
+}
+
+positional fn lines(j: &Jobs.Job, texts: [[u8]]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for i in 0..length(texts) {
+    if i > 0 { j.room.push(&all, '\n') }
+    j.room.push_all(&all, texts[i])
+  }
+  return all.used()
+}
+
+/// Returns what a service SAS signs, by the layout of version 2020-12-06 and later.
+export positional fn service_text(j: &Jobs.Job, t: &Terms) -> [u8] {
+  return lines(
+    &j,
+    [
+      t.permissions,
+      time_text(&j, t.start),
+      time_text(&j, t.expiry),
+      canonical(&j, &t),
+      "",                          // signedIdentifier
+      t.addresses,
+      protocols(&t),
+      version,
+      resource_kind(&t),
+      t.version_id,
+      "",                          // signedEncryptionScope
+      "",                          // rscc, rscd, rsce, rscl and rsct
+      "",
+      "",
+      "",
+      ""
+    ],
+  )
+}
+
+/// Returns what a user delegation SAS signs, by the layout of version 2025-07-05.
+export positional fn delegation_text(j: &Jobs.Job, t: &Terms, d: &Delegation) -> [u8] {
+  return lines(
+    &j,
+    [
+      t.permissions,
+      time_text(&j, t.start),
+      time_text(&j, t.expiry),
+      canonical(&j, &t),
+      d.object,
+      d.tenant,
+      d.start,
+      d.expiry,
+      d.service,
+      d.version,
+      t.agent,
+      "",                          // signedUnauthorizedUserObjectId
+      t.correlation,
+      "",                          // signedKeyDelegatedUserTenantId
+      t.user,
+      t.addresses,
+      protocols(&t),
+      version,
+      resource_kind(&t),
+      t.version_id,
+      "",                          // signedEncryptionScope
+      "",                          // rscc, rscd, rsce, rscl and rsct
+      "",
+      "",
+      "",
+      ""
+    ],
+  )
+}
+
+positional fn put(j: &Jobs.Job, to: &Lists.List(u8), name: [u8], value: [u8]) {
+  if value == "" { return }
+  if to.count > 0 { j.room.push(&to, '&') }
+  j.room.push_all(&to, name)
+  j.room.push(&to, '=')
+  let one = stack([u8; 3])
+  for c in value { j.room.push_all(&to, Urls.encoded(c, false, &one)) }
+}
+
+/// Returns the parameters of a signature for [t], signed with [key], the key of the account or that of [d], which has
+/// no object for the first. An empty text if the system could not sign.
+export positional fn signed(j: &Jobs.Job, t: &Terms, d: &Delegation, key: [u8]) -> [u8] {
+  let is_delegated = d.object != ""
+  let signature = sign(&j, key, if is_delegated then delegation_text(&j, &t, &d) else service_text(&j, &t))
+  if signature == "" { return "" }
+  let all = stack(Lists.List(u8))
+  put(&j, &all, "sv", version)
+  put(&j, &all, "sr", resource_kind(&t))
+  put(&j, &all, "sp", t.permissions)
+  put(&j, &all, "st", time_text(&j, t.start))
+  put(&j, &all, "se", time_text(&j, t.expiry))
+  put(&j, &all, "sip", t.addresses)
+  put(&j, &all, "spr", protocols(&t))
+  if is_delegated {
+    put(&j, &all, "skoid", d.object)
+    put(&j, &all, "sktid", d.tenant)
+    put(&j, &all, "skt", d.start)
+    put(&j, &all, "ske", d.expiry)
+    put(&j, &all, "sks", d.service)
+    put(&j, &all, "skv", d.version)
+    put(&j, &all, "saoid", t.agent)
+    put(&j, &all, "scid", t.correlation)
+    put(&j, &all, "sduoid", t.user)
+  }
+  put(&j, &all, "sig", signature)
+  return all.used()
+}

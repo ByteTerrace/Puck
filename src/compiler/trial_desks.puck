@@ -1,0 +1,152 @@
+/// The blocks that [Tried] tries as one module, each with a function around it that reads the arguments from a frame
+/// ([Drawn.Leaf]), and the bench on which code is made of it. [TrialCode] has one for machine code, and one more for
+/// WebAssembly: no processor is asked there, so the code can be another one from the beginning on.
+module TrialDesks
+import Backend
+import Drawn
+import Edited
+import Linker
+import Lists
+import Merged
+import Pages
+import Pir
+import Programs
+import Selection
+import Spans
+import Stores
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+/// The bytes of an address in a frame.
+export const pointer_bytes: u32 = 8
+
+export struct Desk {
+  merge: Merged.Merge
+  code: Edited.Code
+  made: Edited.Written
+  linker: Linker.Linker
+  linked: Linker.Linked
+  blocks: Lists.List(u32)        /// The names of the functions around the blocks.
+}
+
+/// Opens [d], which holds nothing, for code of [target]. Returns `false` if the system gives no memory.
+export fn open(d: &Desk, target: Backend.Target, by: &Pages.System) -> bool {
+  if not d.merge.open(&by, 1 << 26) or not d.code.arena.open(by = &by, first = 1 << 26) { return false }
+  d.code.room.open(&d.code.arena.source)
+  d.code.rows.open(&d.merge.memory.source)
+  d.code.hold(&d.merge.to)
+  return d.linker.open(target = target, by = &by)
+}
+
+/// Gives back what [open] took.
+export fn close(d: &Desk) {
+  d.linker.close()
+  d.code.arena.close()
+  d.merge.close()
+}
+
+/// Begins with the module [m], which has the blocks and all that they call.
+export positional fn begin(d: &Desk, m: &Pir.Module) {
+  Merged.begin(&d.merge, Pir.text(of = &m, symbol = m.name))
+  Merged.add(&d.merge, &m, true, 0, [])
+}
+
+positional fn put_name(g: &Merged.Merge, f: &Pir.Function, number: u32) -> Spans.Span {
+  let m = &g.to
+  let at = wrap(m.names.count - f.names.at)
+  g.room.push_all(&m.names, "v")
+  g.room.push_number(&m.names, number)
+  return Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
+}
+
+positional fn put_value(g: &Merged.Merge, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
+  let name = put_name(&g, &f, number)
+  g.room.push(&g.to.values, Pir.Value(type = type, name = name, step = step))
+}
+
+/// Begins with what [from] has once its small functions are in those that call them ([weave]), and with its blocks.
+export positional fn take_over(d: &Desk, from: &Desk) {
+  let m = &from.merge.to
+  d.begin(&m)
+  for one in from.blocks.used() {
+    let name = Merged.symbol_in(&d.merge.room, &d.merge.to, Pir.text(of = &m, symbol = one))
+    d.merge.room.push(&d.blocks, name)
+  }
+}
+
+/// Puts a function around the block [name]. It takes the address of a frame, reads there what [leaves] say, and calls
+/// the block with that and the address of the frame, where the report lies. Behind the [bytes] of the frame it finds
+/// the addresses of what the block gets by an address. Returns the number of the block.
+export positional fn put(d: &Desk, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
+  return d.merge.room.put(&d.blocks, put_around(&d.merge, name, leaves, bytes))
+}
+
+// Puts that function into the module of [g], and returns its symbol.
+positional fn put_around(g: &Merged.Merge, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
+  let room = &g.room
+  let m = &g.to
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, name)
+  room.push_all(&text, "'run")
+  let own = Merged.symbol_in(&room, &m, text.used())
+  let block = Merged.symbol_in(&room, &m, name)
+  let count = wrap(u32(length(leaves)))
+  let f = stack(Pir.Function)
+  f = Pir.begin(of = &m)
+  f.name = own
+  f.effect = .node
+  // Value 0 is the frame, then comes what each leaf has, and at last the line.
+  put_value(&g, &f, 0, Pir.single(kind = .ptr), nowhere)
+  var next = bytes
+  for k in 0..count {
+    let leaf = leaves[k] else { break }
+    put_value(&g, &f, k + 1, leaf.type, k)
+    room.push(&m.operands, 0)
+    let row = Pir.Step(
+      op = .load,
+      results = Spans.Span(at = k + 1, count = 1),
+      operands = Spans.Span(at = k, count = 1),
+      number = if leaf.points then next else leaf.at,
+    )
+    room.push(&m.steps, row)
+    if leaf.points { sat(next += pointer_bytes) }
+  }
+  let line = wrap(count + 1)
+  put_value(&g, &f, line, Pir.single(kind = .u32), count)
+  for k in 0..count { room.push(&m.operands, k + 1) }
+  room.push(&m.operands, 0)
+  let handed = Spans.Span(at = count, count = line)
+  let call = Pir.Step(op = .call, results = Spans.Span(at = line, count = 1), operands = handed, symbol = block)
+  room.push(&m.steps, call)
+  room.push(&m.operands, line)
+  room.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = wrap(2 * count + 1), count = 1)))
+  let whole = Pir.Region(params = Spans.Span(at = 0, count = 1), end = wrap(count + 2), owner = nowhere)
+  room.push(&m.regions, whole)
+  room.push(&m.params, Pir.Param())
+  f.params.count = 1
+  room.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = .u32)))
+  f.gives.count = 1
+  Pir.finish(of = &m, function = &f)
+  room.push(&m.functions, f)
+  return own
+}
+
+/// Puts small functions into those that call them, as a program has it. The functions [apart] stay what they are.
+/// Returns `false`, and tells why, where the code is wrong then.
+export positional fn weave(d: &Desk, apart: [u32], told: &Texts.Writer) -> bool {
+  let m = &d.merge.to
+  return Programs.weave_apart(&d.code, &d.made, &m, d.blocks.used(), apart, &d.linker, stack(Stores.Store), &told)
+}
+
+/// Makes the machine code of all blocks to [to]. Returns `false`, and tells why, if there is none.
+export positional fn link(d: &Desk, to: &Linker.Linked, told: &Texts.Writer) -> bool {
+  return Linker.link(&d.linker, &d.merge.to, d.blocks.used(), &to, stack(Stores.Store), &told)
+}
+
+/// Finds what the symbols of the module are, which [link] asks for.
+export positional fn index(d: &Desk) { d.linker.names = Selection.index(&d.linker.room, &d.merge.to) }
+
+/// Whether there was too little memory.
+export positional fn is_short(d: &Desk) -> bool {
+  return d.merge.room.short or d.code.room.short or d.code.rows.short or d.linker.room.short
+}

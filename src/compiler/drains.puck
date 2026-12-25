@@ -1,0 +1,216 @@
+/// Has a loop that takes one of something in each turn, if there is one left, take them without that question for as
+/// long as there are some (index set splitting, Banerjee, Loop Transformations for Restructuring Compilers, 1994):
+///
+///     for _ in 0..n { sum += list.pop() else 0 }       // `min(n, list.count)` turns that ask nothing, and then the rest
+///     while true { sum += list.pop() else { break } }  // `list.count` turns, and one that leaves
+///
+/// The number that is left starts in front of the loop, and is one less behind each turn that takes one. So it is known
+/// how many turns find some, and a copy of the loop does those. The loop as it was goes on from there, and finds at
+/// once what there is to do when nothing is left: to go on without, to leave, or to end the program at its limit. The
+/// copy stays only if [Abreast] puts it in lanes ([Ahead.settle]). `KeepsTrials` tries it.
+module Drains
+import Ahead
+import Edited
+import Limits
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+const most_deep: u32 = 6
+
+// What is asked in the loop: the branch [asks] goes to the region [some] while the parameter in the place [left] is not
+// 0. The loop goes on while [counted] and one more is less than [end], if that is something.
+struct Drain { asks: u32 some: u32 left: u32 counted: u32 end: u32 }
+
+/// Whether [c] has such a loop.
+export positional fn may_run(c: &Edited.Code) -> bool {
+  return any(for at in c.order(0) { c.step(at).op == .loop and drain_of(&c, at) != none })
+}
+
+/// Does all loops in [c], whose values are numbered. [copies] has the branches in front of the loops that have a copy
+/// already, and gets those of the new ones. Returns whether there was one.
+export positional fn run(c: &Edited.Code, copies: &Lists.List(u32)) -> bool {
+  let before = copies.count
+  for at in c.order(0) {
+    if c.step(at).op != .loop or Ahead.is_left(&c, copies.used(), at) { continue }
+    let found = drain_of(&c, at) else { continue }
+    split(&c, at, found, &copies)
+  }
+  if copies.count == before { return false }
+  for at in c.order(0) { c.settle(at) }
+  return true
+}
+
+// ---- What a loop asks
+
+positional fn drain_of(c: &Edited.Code, at: u32) -> Drain? {
+  let loop_ = c.step(at)
+  let body = loop_.region
+  let last = c.ends(body).last
+  let ends = loop_.traits & .ends == .ends and loop_.traits & .indexed != .indexed
+  if not ends or c.step(last).traits & .optional != .optional or not is_small(&c, body) { return none }
+  for one in c.own(body) {
+    let step = c.step(one)
+    if step.op != .branch or step.other == 0 { continue }
+    let asks = c.maker(c.stand(c.read_at(one, 0)))
+    let op = c.step(asks).op
+    // `0 < left` stands the other way round.
+    let place: u32 = if op == .less then 1 else 0
+    let is_asked = op == .equal or op == .unequal or op == .greater or op == .less
+    if not is_asked or Ahead.small_of(&c, c.read_at(asks, 1 - place)) != 0 { continue }
+    let number = c.stand(c.read_at(asks, place))
+    let some = if op == .equal then step.other else step.region
+    let left = Edited.place_in(c.carried(at), number)
+    if left == nowhere or not c.is_word(number) or c.type(number).kind.is_signed() { continue }
+    let found = stack(Drain(asks = one, some = some, left = left, counted = nowhere, end = nowhere))
+    if not takes_one(&c, body, number, found) { continue }
+    let goes_on = c.end_read(body, loop_.operands.count)
+    let on = goes(&c, at, goes_on, &found, most_deep) else false
+    if on { return found }
+  }
+  return none
+}
+
+// Whether the loop with the body [body] is without calls and other loops, does little in a turn, and reaches memory.
+positional fn is_small(c: &Edited.Code, body: u32) -> bool {
+  var cost: u32 = 0
+  var reaches = false
+  for one in c.order(body) {
+    let op = c.step(one).op
+    if op == .load or op == .store { reaches = true }
+    let is_known = op == .load or op == .store or op == .branch or op.within(.fault, .next)
+    if not is_known and not Edited.is_expression(op) { return false }
+    wrap(cost += c.cost(one))
+  }
+  return reaches and cost <= Ahead.most_copied
+}
+
+// What [value] is behind a turn that found some.
+positional fn found_some(c: &Edited.Code, value: u32, drain: Drain) -> u32 {
+  let own = c.stand(value)
+  let nth = Edited.place_in(c.gives(drain.asks), own)
+  return if nth == nowhere then own else c.stand(c.end_read(drain.some, nth))
+}
+
+// Whether such a turn leaves one less of [param].
+positional fn takes_one(c: &Edited.Code, body: u32, param: u32, drain: Drain) -> bool {
+  let made = c.maker(found_some(&c, c.end_read(body, drain.left), drain))
+  let step = c.step(made)
+  return step.op == .subtract
+      and c.stand(c.read_at(made, 0)) == param
+      and (Ahead.small_of(&c, c.read_at(made, 1)) else 0) == 1
+}
+
+// Whether the loop [at] goes on behind such a turn by [value], but for one count of turns, which is put into [drain].
+positional fn goes(
+  c: &Edited.Code,
+  at: u32,
+  value: u32,
+  drain: &Drain,
+  left: u32 in 0..=most_deep,
+) -> bool depth most_deep + 1 bound 64 {
+  let own = found_some(&c, value, drain)
+  let maker = c.maker(own)
+  let step = c.step(maker)
+  if step.op == .constant { return (Ahead.small_of(&c, own) else 0) == 1 }
+  if step.op == .bits_and and left > 0 {
+    let one = goes(&c, at, c.read_at(maker, 0), &drain, left - 1) else false
+    let two = goes(&c, at, c.read_at(maker, 1), &drain, left - 1) else false
+    return one and two
+  }
+  let body = c.step(at).region
+  let next = found_some(&c, c.read_at(maker, 0), drain)
+  let end = c.stand(c.read_at(maker, 1))
+  if step.op != .less or drain.end != nowhere or Ahead.is_in(&c, end, body) or not c.is_word(end) { return false }
+  let sum = c.maker(next)
+  let param = c.stand(c.read_at(sum, 0))
+  let nth = Edited.place_in(c.carried(at), param)
+  if c.step(sum).op != .add or (Ahead.small_of(&c, c.read_at(sum, 1)) else 0) != 1 or nth == nowhere { return false }
+  if found_some(&c, c.end_read(body, nth), drain) != next or c.type(param).kind.is_signed() { return false }
+  drain.counted = nth
+  drain.end = end
+  return true
+}
+
+// ---- The two loops
+
+// The number [value] without a sign in 64 bits.
+positional fn wide(c: &Edited.Code, value: u32, at: u32) -> u32 {
+  let word = Pir.single(kind = .u64)
+  return if c.type(value).kind == .u64 then value else Ahead.put(&c, Pir.Step(op = .convert), [value], word, at)
+}
+
+positional fn both(c: &Edited.Code, one: u32, two: u32, at: u32) -> u32 {
+  return Ahead.put(&c, Pir.Step(op = .bits_and), [one, two], Pir.single(kind = .bool), at)
+}
+
+// Puts a copy of the loop [at] in front of it that does the turns which find some.
+positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(u32)) {
+  let word = Pir.single(kind = .u64)
+  let truth = Pir.single(kind = .bool)
+  let count = c.step(at).operands.count
+  let yes = Ahead.copied(&c, at)
+  let copy = c.ends(yes).first
+  let own = drain_of(&c, copy) else { return }
+  let limit: Limits.Limit? = Limits.limit_of(&c, copy)
+  let starts = stack(Lists.List(u32))
+  c.room.push_all(&starts, c.reads(at))
+  // The copy runs while more are left than the limit lets stand. Where the loop counts its turns up to an end, it does so up to
+  // that or to where nothing is left, in numbers that are known to be small.
+  let left = wide(&c, c.stand(c.read_at(at, drain.left)), at)
+  let zero = Ahead.number(&c, 0, at)
+  var holds = Ahead.put(&c, Pir.Step(op = .less), [zero, left], truth, at)
+  var most = left
+  if let one = limit {
+    if one.turn == 0 { return }
+    most = Ahead.put(&c, Pir.Step(op = .least), [left, Ahead.number(&c, one.turn, at)], word, at)
+    c.remove(one.at)
+  }
+  let counts = drain.end != nowhere
+  var stop = nowhere
+  if counts {
+    let from = c.stand(c.read_at(at, drain.counted))
+    let wide_from = wide(&c, from, at)
+    holds = both(&c, holds, Ahead.put(&c, Pir.Step(op = .less), [from, drain.end], truth, at), at)
+    stop = Ahead.put(&c, Pir.Step(op = .add, mode = .wrap), [wide_from, most], word, at)
+    if c.type(from).kind.bytes() == 8 or c.type(c.read_at(at, drain.left)).kind.bytes() == 8 {
+      holds = both(&c, holds, Ahead.put(&c, Pir.Step(op = .less), [wide_from, stop], truth, at), at)
+    }
+    stop = Ahead.put(&c, Pir.Step(op = .least), [stop, wide(&c, drain.end, at)], word, at)
+  }
+  let body = c.step(copy).region
+  c.dissolve(own.some, own.asks)
+  for one in c.order(body) { c.settle(one) }
+  let last = c.ends(body).last
+  let next = wide(&c, c.stand(c.read_at(last, if counts then own.counted else own.left)), last)
+  let more = if counts then Ahead.put(&c, Pir.Step(op = .less), [next, stop], truth, last)
+      else Ahead.put(
+        &c,
+        Pir.Step(op = .less),
+        [Ahead.put(&c, Pir.Step(op = .subtract, mode = .wrap), [left, most], word, at), next],
+        truth,
+        last,
+      )
+  let nexts = stack(Lists.List(u32))
+  c.room.push_all(&nexts, c.reads(last)[0..count] else c.no_values())
+  c.room.push(&nexts, more)
+  c.set_reads(last, nexts.used())
+  // Where nothing is there to begin with, the loop begins as it did.
+  let none_left = c.region(nowhere)
+  let _ = c.append(Pir.Step(op = .yield), starts.used(), c.no_values(), none_left)
+  let mids = stack(Lists.List(u32))
+  wrap(c.copies += 1)
+  for v in starts.used() { c.room.push(&mids, c.fresh(c.type(v), v, "^m", c.copies)) }
+  let row = Pir.Step(op = .branch, answers = .mostly, region = yes, other = none_left, mark = c.step(at).mark)
+  let around = c.add(row, [holds], mids.used(), at)
+  for region in stack([yes, none_left]) { if let one = &c.regions.used()[region] { one.owner = around } }
+  c.set_reads(at, mids.used())
+  c.room.push(&copies, around)
+  if drain.end == nowhere { return }
+  // The rest of the turns, if there are some.
+  let over = c.region(nowhere)
+  let _ = c.append(Pir.Step(op = .yield), mids.used(), c.no_values(), over)
+  let begun = mids.get(drain.counted) else nowhere
+  let done = Ahead.put(&c, Pir.Step(op = .at_least), [begun, drain.end], truth, at)
+  let _ = Ahead.choose(&c, at, over, done)
+}

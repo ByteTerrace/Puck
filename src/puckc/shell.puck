@@ -35,6 +35,7 @@ export struct Shell {
   /// and whether to change something of it first, which has to be found out.
   doubts_kept: bool
   lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
+  tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
@@ -45,14 +46,7 @@ export struct Shell {
 
 /// Opens [m] for the process that began with [start].
 export fn open(m: &Shell, start: ptr) -> bool {
-  let from = stack([ptr; 4])
-  Os.memory_functions(to = &from)
-  if Os.system != "linux" {
-    m.system.windows(virtual_alloc = from[0], virtual_free = from[1])
-    m.system.flat = Os.system == "web"
-  } else {
-    m.system.linux(map = from[0], protect = from[1], advise = from[2], unmap = from[3])
-  }
+  Os.open_memory(to = &m.system)
   let word = stack([u8; 1024])
   let number = Os.variable(name = "PUCK_HASHES", to = &word) else ""
   m.system.secret = Texts.parse_u64(text = number) else 0

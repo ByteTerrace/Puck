@@ -46,7 +46,7 @@ positional fn is_jump(c: Operations.Code) -> bool { return c == .jump or c == .j
 positional fn show(r: &Revisions.Revision, w: &Frames.Ways, at: &[u32]) {
   let all = r.operations.used()
   let reaches: &[bool] = r.supply.zeros(length(all))
-  let _ = InFrame.mark(all, r.operands.used(), length(r.shapes), reaches, &r.supply)
+  let _ = InFrame.mark(all, r.operands.used(), r.shapes, reaches, &r.supply)
   for i: u32 in 0..length(all) { if all[i].code == .label { at[all[i].number] = i else { return } } }
   for i in 0..length(all) {
     let o = all[i]

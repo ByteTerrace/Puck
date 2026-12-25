@@ -12,6 +12,7 @@ import Arenas
 import Contents
 import Counters
 import Deposits
+import Drains
 import Edited
 import Emitter
 import Guards
@@ -30,6 +31,7 @@ import Searches
 import Selection
 import Spans
 import StructCopies
+import TwoCarries
 import Unused
 import Values
 import Views
@@ -126,6 +128,10 @@ export positional fn free_loops(
     Values.number(&c, &given, &l.counting, &l.facts)
     Unused.remove(&c)
   }
+  if Drains.run(&c, &ahead) {
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
   if Limits.run(&c, &l, &ahead) {
     Values.number(&c, &given, &l.counting, &l.facts)
     Unused.remove(&c)
@@ -136,7 +142,7 @@ export positional fn free_loops(
 // answer is known, drops the checks that hold anyway and hoists what each turn would work out again.
 positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], upper: bool, is_shared: bool) {
   let c = &b.code
-  if not Abreast.may_run(&c) and not Keeps.may_run(&c) and not Limits.may_run(&c) { return }
+  if not Abreast.may_run(&c) and not Keeps.may_run(&c) and not Limits.may_run(&c) and not Drains.may_run(&c) { return }
   let l = &b.loop
   l.forget()
   let copies = c.copies
@@ -283,6 +289,8 @@ export positional fn make(
   if s.fault != .none { return }
   s.show(ordered = f.effect == .node, to = &made.function)
   made.function.outside = f.inbound != .puck
+  made.function.upper = target.upper
+  if TwoCarries.may_run(made.function.operations) { b.differs = true }
   Emitter.emit(&made, &b.emitting.source)
 }
 

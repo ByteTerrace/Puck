@@ -3,36 +3,26 @@
 ///
 /// All modules that run together share one memory, one table of functions and one stack in memory, each of which has
 /// addresses of 64 bits, as the addresses of the engine are. So an address means the same in each of them, and a
-/// function goes by its place in the table. The module takes these from the page (`src/stub/web/page.js`):
-///
-///     env.memory env.table    what all share
-///     env.stack               where the stack in memory ends, which grows down
-///     env.base                where the constants and the cells of this module go
-///     env.first               from where on its functions go into the table
-///     env.fault               what hears the message of a program that stops
-///     env.split               what runs the steps of a loop on several threads, where the module has such a loop
-///     m.0 m.1 …               the functions of other modules that an image calls, in the order of its slots
-///
-/// The section `puck` says before all others what it needs, each number a `u32`: how many bytes for constants and
-/// cells, how many places in the table, how many bytes of the stack in memory, how many exports it has, and at which
-/// byte the flags of the memory stand, which are 5, or 7 where threads share it. Behind these comes how many functions
-/// can call themselves, and for each its number, how many of its calls can be open at once, and in two numbers, the low
-/// one first, how many there can be in all.
+/// function goes by its place in the table. `spec/web.md` §4 says what a module takes from the page, and what its first
+/// section tells ([ModuleHeads]).
 module Wasm
 import Arenas
 import Backend
-import Graphs
+import Depths
+import Evaluator
 import Linker
 import Lists
-import Memory
+import ModuleHeads
+import Pages
 import Pir
 import Selection
 import Spans
 import Supplies
 import Texts
+import Views
 import WasmBytes
 import WasmCode
-import WasmDepths
+import WasmDesk
 import WasmFolds
 import WasmHelps
 import WasmRules
@@ -40,363 +30,271 @@ import WasmRules
 /// A function that the page or another module finds by [name].
 export struct Export { name: [u8] = "" symbol: u32 = 0 }
 
+/// The exports of a module that others find by their numbers: `e0`, `e1` and so on, for the functions [symbols].
+export positional fn numbered(room: &Supplies.Supply, symbols: [u32]) -> [Export] {
+  let all: &[Export] = room.zeros(length(symbols))
+  for k in 0..length(all) {
+    all[k] = Export(name = room.joined(["e", room.decimal(k)]), symbol = symbols[k] else 0)
+  }
+  return all
+}
+
+/// How [write] writes a module.
+export struct Order {
+  /// Whether it is for browsers that have wide arithmetic.
+  is_wide: bool = false
+  /// Whether each turn of a loop takes one from the `i64` at [Made.turns_at], and the code stops when that is below
+  /// zero.
+  counts: bool = false
+}
+
+/// How much of the two stacks of a page a function takes with all that it calls: of the one in memory, where what a
+/// `stack` gives lies, and of that of the browser, which no code sees.
+export struct Need { memory: u64 = 0 kept: u64 = 0 }
+
+/// What [write] made.
+export struct Made {
+  bytes: &[u8]
+  head: ModuleHeads.Head
+  tables_at: [u32]     /// Where each table lies in the constants, by its symbol and from 1,
+  constants_at: u32    /// where the constants begin in the file,
+  cells_at: u32        /// and the cells behind the constants.
+  has_wide: bool       /// Whether [Order.is_wide] makes other code.
+  /// With [Order.counts] the place of the count behind the constants. Behind that stand more `u64`: where a load or a
+  /// store stopped the code, the least and the greatest address that one may stop at, how many ranges stop it, at most
+  /// [most_ranges], and for each its beginning and its end.
+  turns_at: u32
+  needs: [Need]        /// By the row of a function.
+  /// By the row of a function the calls of other images under it, in [all_outside], with what is in use there of the
+  /// stack that has more in use.
+  outside: [Spans.Span]
+  all_outside: [Depths.Outside]
+}
+
 /// How many ranges can stop a load or a store of code that counts.
 export const most_ranges: u32 = 60
 const guard_bytes: u32 = 40 + 16 * most_ranges + 24
 
-/// What [write] made beside the bytes: where each table lies in the constants, by its symbol and from 1, and where the
-/// constants begin in the file. [needs] has what each function takes of the stacks, by its row. [cells_at] is where the
-/// cells begin behind the constants. It takes [needs_bytes] for both. With [counts], which whoever calls [write] sets,
-/// each turn of a loop takes one from the `i64` at [turns_at] behind the constants, and the code stops when that is
-/// below zero. Behind that stand more `u64`: where a load or a store stopped the code, the least and the greatest
-/// address that one may stop at, how many ranges stop it, at most [most_ranges], and for each its beginning and its
-/// end. With [is_wide], which is set in the same way, it is for browsers that have wide arithmetic, and [has_wide] says
-/// whether that makes other code.
-export struct Made {
-  bytes: &[u8]
-  tables_at: [u32]
-  constants_at: u32
-  cells_at: u32
-  needs_bytes: u32
-  counts: bool
-  is_wide: bool
-  has_wide: bool
-  turns_at: u32
-  needs: [WasmDepths.Need]
-}
+/// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
+export const behind_pointer: u64 = 1 << 20
+
+/// What the browser's own stack has for a program: Chrome gives a thread a little less than 1 MiB, and part of that is
+/// for the page.
+export const browser_stack: u64 = 768 << 10
+
+// What the browser keeps of a call: a word for each local, each parameter and result, and a few more. Nobody says how
+// large these frames are, so this is above what the engines of 2026 use for code of either of their compilers.
+positional fn kept_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
 
 const nowhere: u32 = Pir.nowhere
-const crc_bytes: u32 = 8192
 const cell_bytes: u32 = 64
 // The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
 const most_pages: u32 = 262144
+const no_memory: [u8] = "the system gives no memory for the code"
 
-positional fn put_word(room: &Supplies.Supply, to: &Lists.List(u8), n: u32) {
-  for k in 0..4 { room.push(&to, u8((n >> (8 * k)) & 255)) }
+// What the parts of [write] share: the module, and its sections as they are written.
+struct Work {
+  room: Supplies.Supply
+  code: WasmDesk.Work
+  constants: Lists.List(u8)
+  imports: Lists.List(u8)
+  functions: Lists.List(u8)    // The signature of each function,
+  codes: Lists.List(u8)        // and its code.
+  hints: Lists.List(u8)
+  hinted: u32                  // How many functions have some.
+  shown: Lists.List(u8)
+  frames: &[Depths.Frame]      // What each function takes of the stack in memory,
+  kept: &[Depths.Frame]        // and of the one of the browser.
+  calls: Lists.List(Depths.Call)
 }
+
+/// Writes [m] with the functions [exports] for others to [made], as [order] says, in room from [room]. [l] has the
+/// bench on which the passes over a function run, as they do for machine code that every processor can run ([Backend]).
+/// Returns `false`, and tells why, where there is no code for it.
+export positional fn write(
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  l: &Linker.Linker,
+  m: &Pir.Module,
+  exports: [Export],
+  order: Order,
+  told: &Texts.Writer,
+  made: &Made,
+) -> bool {
+  let w = stack(Work)
+  w.room.open(&room.from)
+  let c = &w.code
+  c.lasting.open(&room.from)
+  c.names = Selection.index(&room, &m)
+  c.helps = WasmHelps.list(&room, WasmHelps.lines)
+  c.asked = room.zeros(length(c.helps))
+  c.wide = order.is_wide
+  w.put_constants(&m, order.counts, &made)
+  let flags_at = w.put_imports(&m)
+  c.effects = w.effects_of(&m)
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 26) {
+    told.write(no_memory)
+    return false
+  }
+  let is_written = w.put_functions(&work, &l, &m, &told)
+  work.close()
+  if not is_written { return false }
+  made.has_wide = w.put_helps()
+  if not w.put_exports(&m, exports, &told) { return false }
+  if not w.measure(&made) {
+    told.write(no_memory)
+    return false
+  }
+  for one in exports {
+    let what = c.names[one.symbol] else Selection.Entry()
+    made.head.stack = max(made.head.stack, clamp((made.needs[what.row] else Need()).memory))
+  }
+  made.head.places = c.elements.count
+  made.head.exports = clamp(length(exports))
+  w.join(&m, flags_at, &made)
+  if not w.room.short and not c.lasting.short { return true }
+  told.write("the system gives no memory for the program")
+  return false
+}
+
+// ---- What a module has beside its code
 
 // The tables that take eight bytes at a time into a CRC-32C, by how many bytes come behind one.
 positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
-  let first = stack([u32; 256])
-  let now = stack([u32; 256])
-  for i in 0..256 {
-    var made: u32 = i
-    for _ in 0..8 { made = (made >> 1) ^ (if made & 1 == 1 then 0x82F63B78 else 0) }
-    first[i] = made
-    now[i] = made
-  }
-  for k in 0..8 {
-    for i in 0..256 {
-      if k > 0 { now[i] = (now[i] >> 8) ^ first[now[i] & 255] }
-      put_word(&room, &to, now[i])
+  for behind in 0..8u32 {
+    for byte in 0..256u32 {
+      let one = Evaluator.worded(.checksum, u128(byte) << (56 - 8 * behind), 0)
+      WasmBytes.fixed(&room, &to, wrap(u32(one)))
     }
   }
 }
 
-positional fn put_name(room: &Supplies.Supply, to: &Lists.List(u8), of: [u8], name: [u8]) {
-  WasmBytes.text(&room, &to, of)
-  WasmBytes.text(&room, &to, name)
-}
-
-// What `env.split` takes: the context, the first step and the end, how many a range has at least, and the function.
-const split_takes: [u8] = "\u{7E}\u{7F}\u{7F}\u{7F}\u{7E}"
-
-// What an external takes or gives, with a byte for each number.
-positional fn types_of(room: &Supplies.Supply, m: &Pir.Module, span: Spans.Span) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for one in span.each(m.types.used()) { WasmCode.put_types(&room, &all, one) }
-  return all.used()
-}
-
-/// Writes [m] with the functions [exports] for others to [made], in room from [room]. [work] is an open arena for the
-/// work, and [l] has the bench on which the passes over a function run, as they do for machine code that every
-/// processor can run ([Backend]). Returns `false`, and tells why, where there is no code for it.
-export positional fn write(
-  room: &Supplies.Supply,
-  work: &Arenas.Arena,
-  l: &Linker.Linker,
-  m: &Pir.Module,
-  exports: [Export],
-  told: &Texts.Writer,
-  made: &Made,
-) -> bool {
-  let w = stack(WasmCode.Work)
-  w.lasting.open(&room.from)
-  w.names = Selection.index(&room, &m)
-  w.helps = WasmHelps.list(&room, WasmHelps.lines)
-  w.asked = room.zeros(length(w.helps))
-  w.wide = made.is_wide
-  // The constants: what the checksum looks up, the tables, and behind them the cells, which are zero.
-  let constants = stack(Lists.List(u8))
-  if any(for step in m.steps.used() { step.op == .checksum }) { put_crc(&room, &constants) }
-  let tables = constants.count
-  let tables_at: &[u32] = room.zeros(m.tables.count)
-  let by_symbol: &[u32] = room.zeros(m.symbols.count)
+// Puts the constants together, what the checksum looks up first and then the tables, and finds the places of the cells
+// behind them, which are zero.
+positional fn put_constants(w: &Work, m: &Pir.Module, counts: bool, made: &Made) {
+  if any(for step in m.steps.used() { step.op == .checksum }) { put_crc(&w.room, &w.constants) }
+  let tables = w.constants.count
+  let tables_at: &[u32] = w.room.zeros(m.tables.count)
+  let by_symbol: &[u32] = w.room.zeros(m.symbols.count)
   for k in 0..m.tables.count {
     let table = m.tables.get(k) else { break }
     let at = sat(tables + table.at)
     tables_at[k] = at else { break }
     by_symbol[table.name] = sat(at + 1) else { break }
   }
-  room.push_all(&constants, m.data.used())
-  let cells: u32 = clamp((u64(constants.count) + (cell_bytes - 1)) / cell_bytes * cell_bytes)
-  let cells_at: &[u32] = room.zeros(m.cells.count)
+  w.room.push_all(&w.constants, m.data.used())
+  let cells: u32 = clamp((u64(w.constants.count) + (cell_bytes - 1)) / cell_bytes * cell_bytes)
+  let cells_at: &[u32] = w.room.zeros(m.cells.count)
   for k in 0..length(cells_at) { cells_at[k] = clamp(cells + k * cell_bytes) }
-  let turns_at: u32 = clamp(cells + u64(m.cells.count) * cell_bytes)
-  let whole: u32 = sat(turns_at + (if made.counts then guard_bytes else 0))
-  w.turns_at = if made.counts then turns_at else nowhere
-  w.tables_at = tables_at
-  w.cells_at = cells_at
-  // The functions that it takes: first the one for faults.
-  let imports = stack(Lists.List(u8))
+  let end: u32 = clamp(cells + u64(m.cells.count) * cell_bytes)
+  w.code.turns_at = if counts then end else nowhere
+  w.code.tables_at = tables_at
+  w.code.cells_at = cells_at
+  made.tables_at = by_symbol
+  made.cells_at = cells
+  made.turns_at = end
+  made.head.bytes = sat(end + (if counts then guard_bytes else 0))
+}
+
+// What `env.split` takes: the context, the first step and the end, how many a range has at least, and the function.
+const split_takes: [u8] = "liiil"
+
+// What an external takes or gives, with a byte for each number.
+positional fn types_of(room: &Supplies.Supply, m: &Pir.Module, span: Spans.Span) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for one in span.each(m.types.used()) { WasmDesk.put_types(&room, &all, one) }
+  return all.used()
+}
+
+positional fn put_name(w: &Work, of: [u8], name: [u8]) {
+  WasmBytes.text(&w.room, &w.imports, of)
+  WasmBytes.text(&w.room, &w.imports, name)
+}
+
+positional fn take_function(w: &Work, of: [u8], name: [u8], takes: [u8], gives: [u8]) {
+  w.put_name(of, name)
+  w.room.push(&w.imports, u8(WasmBytes.Sort.function))
+  WasmBytes.number(&w.room, &w.imports, w.code.signature(takes, gives))
+}
+
+// Writes what the module takes from others, and gives the numbers of the functions. Returns where the flags of the
+// memory stand in that.
+positional fn put_imports(w: &Work, m: &Pir.Module) -> u32 {
+  let room = &w.room
+  let c = &w.code
   let splits = any(for step in m.steps.used() { step.op == .split })
-  WasmBytes.number(&room, &imports, u64(m.externals.count) + (if splits then 7 else 6))
-  put_name(&room, &imports, "env", "fault")
-  room.push(&imports, 0)
-  WasmBytes.number(&room, &imports, w.signature("\u{7E}", ""))
+  // A memory, a table and the globals come behind the functions.
+  WasmBytes.number(
+    &room,
+    &w.imports,
+    u64(m.externals.count) + (if splits then 2 else 1) + 2 + length(WasmBytes.globals),
+  )
+  // The first one is [WasmBytes.fault_function].
+  w.take_function("env", "fault", WasmBytes.typed(&room, "l"), "")
   if splits {
-    put_name(&room, &imports, "env", "split")
-    room.push(&imports, 0)
-    WasmBytes.number(&room, &imports, w.signature(split_takes, "\u{7F}"))
-    w.split_at = 1
+    w.take_function("env", "split", WasmBytes.typed(&room, split_takes), WasmBytes.typed(&room, "i"))
+    c.split_at = 1
   }
   let numbers: &[u32] = room.zeros(m.externals.count)
   let foreign: &[bool] = room.zeros(m.externals.count)
   var slot: u32 = 0
   for k in 0..m.externals.count {
     let one = m.externals.get(k) else { break }
+    let takes = types_of(&room, &m, one.takes)
+    let gives = types_of(&room, &m, one.gives)
     if one.convention == .puck {
-      put_name(&room, &imports, "m", room.decimal(slot))
+      w.take_function("m", room.decimal(slot), takes, gives)
       slot = sat(slot + 1)
     } else {
-      put_name(&room, &imports, Pir.text(of = &m, symbol = one.library), Pir.text(of = &m, symbol = one.symbol))
+      w.take_function(Pir.text(of = &m, symbol = one.library), Pir.text(of = &m, symbol = one.symbol), takes, gives)
       foreign[k] = true else { break }
     }
-    room.push(&imports, 0)
-    WasmBytes.number(&room, &imports, w.signature(types_of(&room, &m, one.takes), types_of(&room, &m, one.gives)))
-    numbers[k] = sat(w.split_at + 1 + k) else { break }
+    numbers[k] = sat(c.split_at + 1 + k) else { break }
   }
-  w.imports = numbers
-  w.foreign = foreign
-  put_name(&room, &imports, "env", "memory")
-  // Its addresses have 64 bits, and it has a limit, without which none can be shared.
-  room.push(&imports, 2)
-  let flags_at = imports.count
-  room.push_all(&imports, [5, 0])
-  WasmBytes.number(&room, &imports, most_pages)
-  put_name(&room, &imports, "env", "table")
-  room.push_all(&imports, [1, 0x70, 4, 0])
-  put_name(&room, &imports, "env", "stack")
-  room.push_all(&imports, [3, 0x7E, 1])
-  put_name(&room, &imports, "env", "base")
-  room.push_all(&imports, [3, 0x7E, 0])
-  put_name(&room, &imports, "env", "first")
-  room.push_all(&imports, [3, 0x7E, 0])
-  w.first_function = sat(m.externals.count + 1 + w.split_at)
-  w.first_help = sat(w.first_function + m.functions.count)
-  let in_all: u32 = sat(m.functions.count + length(w.helps))
-  w.effects = effects_of(&room, &m, &w)
-  // The code, and with it the signature of each function.
-  let functions = stack(Lists.List(u8))
-  let code = stack(Lists.List(u8))
-  let hints = stack(Lists.List(u8))
-  var hinted: u32 = 0
-  WasmBytes.number(&room, &functions, in_all)
-  WasmBytes.number(&room, &code, in_all)
-  let target = Backend.Target(executable = false, platform = .puck, upper = false)
-  let frames: &[WasmDepths.Frame] = room.zeros(m.functions.count)
-  let calls = stack(Lists.List(Graphs.Edge))
-  for k in 0..m.functions.count {
-    let f = m.functions.get(k) else { break }
-    let takes = stack(Lists.List(u8))
-    let gives = stack(Lists.List(u8))
-    let values = f.values.each(m.values.used())
-    for v in 0..f.params.count { WasmCode.put_types(&room, &takes, (values[v] else Pir.Value()).type) }
-    for one in f.gives.each(m.outcomes.used()) { WasmCode.put_types(&room, &gives, one.type) }
-    WasmBytes.number(&room, &functions, w.signature(takes.used(), gives.used()))
-    work.reset(0)
-    let desk = stack(Supplies.Supply)
-    desk.open(&work.source)
-    let body = stack(Pir.Body)
-    if not l.bench.passed(&m, w.names, l.terms.used(), f, target, &body) {
-      told.write("the system gives no memory for the code")
-      return false
-    }
-    if l.bench.code.endless.is_so {
-      Linker.tell_endless(&l, Pir.text(of = &m, symbol = f.name), &told)
-      return false
-    }
-    w.write(&desk, f, &body, &code)
-    if w.refusal != "" {
-      told.write("WEB01 Function `@")
-      told.write(Pir.text(of = &m, symbol = f.name))
-      told.write("`: ")
-      told.write(w.refusal)
-      return false
-    }
-    if desk.short {
-      told.write("the system gives no memory for the code")
-      return false
-    }
-    let numbers_kept = u64(takes.count) + gives.count + w.locals.count + w.doubles
-    let shares = any(for step in f.steps.each(m.steps.used()) { step.op == .split })
-    let memory = sat(w.frame + (if shares then Linker.split_stack else 0))
-    var frame = WasmDepths.Frame(memory = memory, kept = WasmDepths.kept_of(numbers_kept))
-    frame.depth = f.depth
-    frame.counted = f.counted
-    for step in f.steps.each(m.steps.used()) {
-      if step.op == .call_pointer { frame.points = true }
-      if step.op != .call and step.op != .split { continue }
-      let to = w.names[step.symbol] else Selection.Entry()
-      if to.what == .function { room.push(&calls, Graphs.Edge(from = k, to = to.row)) }
-    }
-    frames[k] = frame else { break }
-    if w.hints.count == 0 { continue }
-    hinted = sat(hinted + 1)
-    WasmBytes.number(&room, &hints, w.first_function + k)
-    WasmBytes.number(&room, &hints, w.hints.count)
-    for at in w.hints.used() {
-      WasmBytes.number(&room, &hints, at)
-      // One byte, which says that the condition holds.
-      room.push_all(&hints, [1, 1])
-    }
+  c.imports = numbers
+  c.foreign = foreign
+  w.put_name("env", "memory")
+  room.push(&w.imports, u8(WasmBytes.Sort.memory))
+  let flags_at = w.imports.count
+  // Without a greatest size no memory can be shared.
+  room.push_all(&w.imports, [WasmBytes.has_long_addresses | WasmBytes.has_most, 0])
+  WasmBytes.number(&room, &w.imports, most_pages)
+  w.put_name("env", "table")
+  room.push_all(&w.imports, [u8(WasmBytes.Sort.table), WasmBytes.any_function, WasmBytes.has_long_addresses, 0])
+  for k in 0..length(WasmBytes.globals) {
+    w.put_name("env", WasmBytes.globals[k])
+    // The last says whether it can change.
+    let changes: u8 = if k == WasmBytes.global_stack then 1 else 0
+    room.push_all(&w.imports, [u8(WasmBytes.Sort.global), u8(WasmBytes.Type.i64), changes])
   }
-  let helps = w.helps
-  WasmHelps.mark_called(helps, w.asked)
-  made.has_wide = any(for k in 0..length(helps) { (w.asked[k] else false) and WasmHelps.wide_code(helps[k].name) != 0 })
-  for k in 0..length(helps) {
-    let one = helps[k]
-    WasmBytes.number(&room, &functions, w.signature(typed(&room, one.takes), typed(&room, one.gives)))
-    let is_asked = w.asked[k] else false
-    if is_asked {
-      WasmHelps.write(&room, &code, helps, k, w.first_help, w.wide)
-    } else {
-      // Nobody calls it. It keeps its number, and stops.
-      room.push_all(&code, [3, 0, 0, 0x0B])
-    }
-  }
-  let types = stack(Lists.List(u8))
-  WasmBytes.number(&room, &types, w.signatures.count)
-  for span in w.signatures.used() {
-    let own = span.each(w.types.used())
-    let middle = first_position(for c in own where c == 0) else 0
-    room.push(&types, 0x60)
-    WasmBytes.text(&room, &types, own[0..middle] else "")
-    WasmBytes.text(&room, &types, own[u64(middle) + 1..] else "")
-  }
-  let shown = stack(Lists.List(u8))
-  WasmBytes.number(&room, &shown, length(exports))
-  for one in exports {
-    WasmBytes.text(&room, &shown, one.name)
-    room.push(&shown, 0)
-    let what = w.names[one.symbol] else Selection.Entry()
-    if what.what != .function {
-      told.write("PIR09 No linked module defines `@")
-      told.write(Pir.text(of = &m, symbol = one.symbol))
-      told.write("`; include the module that exports it")
-      return false
-    }
-    WasmBytes.number(&room, &shown, w.first_function + what.row)
-  }
-  let needs = WasmDepths.work_out(&room, frames, calls.used()) else {
-    told.write("the system gives no memory for the code")
-    return false
-  }
-  var most: u64 = 0
-  for one in exports {
-    most = max(most, (needs[(w.names[one.symbol] else Selection.Entry()).row] else WasmDepths.Need()).memory)
-  }
-  let out = stack(Lists.List(u8))
-  room.push_all(&out, "\0asm\u{1}\0\0\0")
-  let head = stack(Lists.List(u8))
-  WasmBytes.text(&room, &head, "puck")
-  put_word(&room, &head, whole)
-  put_word(&room, &head, w.elements.count)
-  put_word(&room, &head, clamp(most))
-  put_word(&room, &head, wrap(u32(length(exports))))
-  let shares_at = head.count
-  put_word(&room, &head, 0)
-  put_word(&room, &head, count(for f in m.functions.used() where f.depth != 0))
-  for k in 0..m.functions.count {
-    let f = m.functions.get(k) else { break }
-    if f.depth == 0 { continue }
-    for n in stack([sat(w.first_function + k), f.depth, wrap(f.calls), wrap(f.calls >> 32)]) {
-      put_word(&room, &head, n)
-    }
-  }
-  WasmBytes.section(&room, &out, 0, head.used())
-  let words_at = out.count - min(head.count, out.count)
-  WasmBytes.section(&room, &out, 1, types.used())
-  WasmBytes.section(&room, &out, 2, imports.used())
-  let own_flags = sat(out.count - sat(imports.count - flags_at))
-  if let to = &out.used()[u64(words_at) + shares_at..u64(words_at) + shares_at + 4] { store(u32, to, own_flags) }
-  WasmBytes.section(&room, &out, 3, functions.used())
-  WasmBytes.section(&room, &out, 7, shown.used())
-  if w.elements.count > 0 {
-    let all = stack(Lists.List(u8))
-    room.push_all(&all, [1, 0, 0x23, WasmBytes.global_first, 0x0B])
-    WasmBytes.number(&room, &all, w.elements.count)
-    for one in w.elements.used() { WasmBytes.number(&room, &all, one) }
-    WasmBytes.section(&room, &out, 9, all.used())
-  }
-  if hinted > 0 {
-    // Which way a jump nearly always goes. A browser that knows nothing of it reads on.
-    let all = stack(Lists.List(u8))
-    WasmBytes.text(&room, &all, "metadata.code.branch_hint")
-    WasmBytes.number(&room, &all, hinted)
-    room.push_all(&all, hints.used())
-    WasmBytes.section(&room, &out, 0, all.used())
-  }
-  WasmBytes.section(&room, &out, 10, code.used())
-  made.constants_at = 0
-  if constants.count > 0 {
-    let all = stack(Lists.List(u8))
-    room.push_all(&all, [1, 0, 0x23, WasmBytes.global_base, 0x0B])
-    WasmBytes.number(&room, &all, constants.count)
-    room.push_all(&all, constants.used())
-    WasmBytes.section(&room, &out, 11, all.used())
-    made.constants_at = sat(out.count - constants.count)
-  }
-  put_names(&room, &m, &w, &out)
-  made.bytes = &out.used()
-  made.tables_at = by_symbol
-  made.cells_at = cells
-  made.needs_bytes = whole
-  made.turns_at = turns_at
-  made.needs = needs
-  if room.short or w.lasting.short {
-    told.write("the system gives no memory for the program")
-    return false
-  }
-  return true
-}
-
-positional fn typed(room: &Supplies.Supply, letters: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for c in letters { room.push(&all, WasmBytes.type_of(c)) }
-  return all.used()
+  c.first_function = sat(m.externals.count + 1 + c.split_at)
+  c.first_help = sat(c.first_function + m.functions.count)
+  return flags_at
 }
 
 // How many numbers each function takes and gives, by the numbers that they have in the module.
-positional fn effects_of(room: &Supplies.Supply, m: &Pir.Module, w: &WasmCode.Work) -> &[WasmFolds.Effect] {
-  let all: &[WasmFolds.Effect] = room.zeros(w.first_help + length(w.helps))
-  put_effect(all, 0, 1, 0)
-  if w.split_at != 0 { put_effect(all, w.split_at, length(split_takes), 1) }
+positional fn effects_of(w: &Work, m: &Pir.Module) -> &[WasmFolds.Effect] {
+  let c = &w.code
+  let room = &w.room
+  let all: &[WasmFolds.Effect] = room.zeros(c.first_help + length(c.helps))
+  put_effect(all, WasmBytes.fault_function, 1, 0)
+  if c.split_at != 0 { put_effect(all, c.split_at, length(split_takes), 1) }
   for k in 0..m.externals.count {
     let one = m.externals.get(k) else { break }
-    put_effect(all, w.imports[k] else 0, length(types_of(&room, &m, one.takes)), length(types_of(&room, &m, one.gives)))
+    put_effect(all, c.imports[k] else 0, length(types_of(&room, &m, one.takes)), length(types_of(&room, &m, one.gives)))
   }
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     let values = f.values.each(m.values.used())
     var takes: u32 = 0
     var gives: u32 = 0
-    for v in 0..f.params.count { takes = sat(takes + WasmCode.count_of((values[v] else Pir.Value()).type)) }
-    for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + WasmCode.count_of(one.type)) }
-    put_effect(all, u64(w.first_function) + k, takes, gives)
+    for v in 0..f.params.count { takes = sat(takes + WasmDesk.count_of((values[v] else Pir.Value()).type)) }
+    for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + WasmDesk.count_of(one.type)) }
+    put_effect(all, u64(c.first_function) + k, takes, gives)
   }
-  let helps = w.helps
-  for k in 0..length(helps) { put_effect(all, u64(w.first_help) + k, length(helps[k].takes), length(helps[k].gives)) }
+  let helps = c.helps
+  for k in 0..length(helps) { put_effect(all, u64(c.first_help) + k, length(helps[k].takes), length(helps[k].gives)) }
   return all
 }
 
@@ -404,15 +302,260 @@ positional fn put_effect(all: &[WasmFolds.Effect], at: u64, takes: u64, gives: u
   all[at] = WasmFolds.Effect(takes = clamp(takes), gives = clamp(gives)) else { return }
 }
 
+// ---- The functions
+
+// Writes the code of all functions of [m], and notes what each takes of the stacks. The work on one is done in [work].
+positional fn put_functions(
+  w: &Work,
+  work: &Arenas.Arena,
+  l: &Linker.Linker,
+  m: &Pir.Module,
+  told: &Texts.Writer,
+) -> bool {
+  let room = &w.room
+  let c = &w.code
+  let in_all: u32 = sat(m.functions.count + length(c.helps))
+  WasmBytes.number(&room, &w.functions, in_all)
+  WasmBytes.number(&room, &w.codes, in_all)
+  w.frames = room.zeros(m.functions.count)
+  w.kept = room.zeros(m.functions.count)
+  let target = Backend.Target(executable = false, platform = .puck, upper = false)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let takes = stack(Lists.List(u8))
+    let gives = stack(Lists.List(u8))
+    let values = f.values.each(m.values.used())
+    for v in 0..f.params.count { WasmDesk.put_types(&room, &takes, (values[v] else Pir.Value()).type) }
+    for one in f.gives.each(m.outcomes.used()) { WasmDesk.put_types(&room, &gives, one.type) }
+    WasmBytes.number(&room, &w.functions, c.signature(takes.used(), gives.used()))
+    work.reset(0)
+    c.room.open(&work.source)
+    let body = stack(Pir.Body)
+    if not l.bench.passed(&m, c.names, l.terms.used(), f, target, &body) {
+      told.write(no_memory)
+      return false
+    }
+    if l.bench.code.endless.is_so {
+      l.tell_endless(Pir.text(of = &m, symbol = f.name), &told)
+      return false
+    }
+    WasmCode.write(&c, f, &body, &w.codes)
+    if c.refusal != "" {
+      told.write("WEB01 Function `@")
+      told.write(Pir.text(of = &m, symbol = f.name))
+      told.write("`: ")
+      told.write(c.refusal)
+      return false
+    }
+    if c.room.short {
+      told.write(no_memory)
+      return false
+    }
+    w.note_stacks(&m, k, f, u64(takes.count) + gives.count)
+    if c.hints.count == 0 { continue }
+    w.hinted = sat(w.hinted + 1)
+    WasmBytes.number(&room, &w.hints, c.first_function + k)
+    WasmBytes.number(&room, &w.hints, c.hints.count)
+    for at in c.hints.used() {
+      WasmBytes.number(&room, &w.hints, at)
+      // One byte, which says that the condition holds.
+      room.push_all(&w.hints, [1, 1])
+    }
+  }
+  return true
+}
+
+// Notes what the function [k] takes, whose code was written last, with so many [numbers] that it takes and gives.
+positional fn note_stacks(w: &Work, m: &Pir.Module, k: u32, f: Pir.Function, numbers: u64) {
+  let c = &w.code
+  var unknown: u64 = 0
+  for step in f.steps.each(m.steps.used()) {
+    if step.op == .call_pointer { unknown = behind_pointer }
+    if step.op != .call and step.op != .split { continue }
+    let to = c.names[step.symbol] else Selection.Entry()
+    if to.what == .function {
+      let above: u64 = if step.op == .split then Linker.split_stack else 0
+      w.room.push(&w.calls, Depths.Call(from = k, to = to.row, above = above))
+    } else if to.what == .external and not (c.foreign[to.row] else true) {
+      w.room.push(&w.calls, Depths.Call(from = k, symbol = step.symbol))
+    }
+  }
+  let own = Depths.Frame(bytes = c.frame, unknown = unknown, depth = f.depth, is_counted = f.counted)
+  w.frames[k] = own else { return }
+  // A local of 128 bits is as long as two.
+  let doubles = count(for one in c.locals.used() where one == u8(WasmBytes.Type.v128))
+  var kept = own
+  kept.bytes = kept_of(sat(numbers + (u64(c.locals.count) + doubles)))
+  w.kept[k] = kept else { return }
+}
+
+// Writes the helpers behind the functions. Returns whether one that is called is an instruction of wide arithmetic.
+positional fn put_helps(w: &Work) -> bool {
+  let c = &w.code
+  let helps = c.helps
+  WasmHelps.mark_called(helps, c.asked)
+  for k in 0..length(helps) {
+    let one = helps[k]
+    let type = c.signature(WasmBytes.typed(&w.room, one.takes), WasmBytes.typed(&w.room, one.gives))
+    WasmBytes.number(&w.room, &w.functions, type)
+    let is_asked = c.asked[k] else false
+    if is_asked {
+      WasmHelps.write(&w.room, &w.codes, helps, k, c.first_help, c.wide)
+    } else {
+      WasmHelps.write_unasked(&w.room, &w.codes)
+    }
+  }
+  return any(for k in 0..length(helps) {
+    (c.asked[k] else false) and WasmHelps.wide_code(helps[k].name) != none
+  })
+}
+
+positional fn put_exports(w: &Work, m: &Pir.Module, exports: [Export], told: &Texts.Writer) -> bool {
+  WasmBytes.number(&w.room, &w.shown, length(exports))
+  for one in exports {
+    let what = w.code.names[one.symbol] else Selection.Entry()
+    if what.what != .function {
+      told.write("PIR09 No linked module defines `@")
+      told.write(Pir.text(of = &m, symbol = one.symbol))
+      told.write("`; include the module that exports it")
+      return false
+    }
+    WasmBytes.text(&w.room, &w.shown, one.name)
+    w.room.push(&w.shown, u8(WasmBytes.Sort.function))
+    WasmBytes.number(&w.room, &w.shown, w.code.first_function + what.row)
+  }
+  return true
+}
+
+// Works out what each function takes of both stacks with all that it calls.
+positional fn measure(w: &Work, made: &Made) -> bool {
+  let d = stack(Depths.Work)
+  if not d.begin(&w.room.from, w.frames, w.calls.used()) { return false }
+  d.measure(w.frames)
+  let memory = d.stacks
+  let theirs = d.all_outside.used()
+  d.measure(w.kept)
+  let needs: &[Need] = w.room.zeros(length(memory))
+  for k in 0..length(needs) { needs[k] = Need(memory = memory[k] else 0, kept = d.stacks[k] else 0) }
+  // Both times the same calls lead out, and stand in the same order.
+  let all = &d.all_outside.used()
+  for k in 0..length(all) { all[k].stack = max(all[k].stack, (theirs[k] else all[k]).stack) }
+  made.needs = needs
+  made.outside = d.outside
+  made.all_outside = all
+  return not d.room.short and not w.room.short
+}
+
+// ---- The file
+
+// Puts the sections together.
+positional fn join(w: &Work, m: &Pir.Module, flags_at: u32, made: &Made) {
+  let room = &w.room
+  let c = &w.code
+  let out = stack(Lists.List(u8))
+  room.push_all(&out, WasmBytes.first_bytes)
+  let head = stack(Lists.List(u8))
+  WasmBytes.text(&room, &head, ModuleHeads.name)
+  let numbers = stack([u8; 20])
+  room.push_all(&head, numbers)
+  WasmBytes.fixed(&room, &head, count(for f in m.functions.used() where f.depth != 0))
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.depth == 0 { continue }
+    WasmBytes.fixed(&room, &head, sat(c.first_function + k))
+    WasmBytes.fixed(&room, &head, f.depth)
+    WasmBytes.fixed(&room, &head, f.calls)
+  }
+  WasmBytes.section(&room, &out, .named, head.used())
+  WasmBytes.section(&room, &out, .types, w.signatures())
+  WasmBytes.section(&room, &out, .imports, w.imports.used())
+  made.head.flags_at = sat(out.count - sat(w.imports.count - flags_at))
+  WasmBytes.section(&room, &out, .functions, w.functions.used())
+  WasmBytes.section(&room, &out, .exports, w.shown.used())
+  if c.elements.count > 0 {
+    let all = stack(Lists.List(u8))
+    w.put_place(&all, WasmBytes.global_first)
+    WasmBytes.number(&room, &all, c.elements.count)
+    for one in c.elements.used() { WasmBytes.number(&room, &all, one) }
+    WasmBytes.section(&room, &out, .elements, all.used())
+  }
+  if w.hinted > 0 {
+    // Which way a jump nearly always goes. A browser that knows nothing of it reads on.
+    let all = stack(Lists.List(u8))
+    WasmBytes.text(&room, &all, "metadata.code.branch_hint")
+    WasmBytes.number(&room, &all, w.hinted)
+    room.push_all(&all, w.hints.used())
+    WasmBytes.section(&room, &out, .named, all.used())
+  }
+  WasmBytes.section(&room, &out, .codes, w.codes.used())
+  if w.constants.count > 0 {
+    let all = stack(Lists.List(u8))
+    w.put_place(&all, WasmBytes.global_base)
+    WasmBytes.text(&room, &all, w.constants.used())
+    WasmBytes.section(&room, &out, .constants, all.used())
+    made.constants_at = sat(out.count - w.constants.count)
+  }
+  w.put_names(&m, &out)
+  made.bytes = &out.used()
+  ModuleHeads.write(head = made.head, to = &numbers)
+  if let at = ModuleHeads.place(file = made.bytes) {
+    if let to = &made.bytes[at..at + length(numbers)] { Views.copy(to = to, from = numbers) }
+  }
+}
+
+// Begins the one group of elements or constants, which lies where the global [at] says.
+positional fn put_place(w: &Work, to: &Lists.List(u8), at: u8) {
+  WasmBytes.number(&w.room, &to, 1)
+  WasmBytes.number(&w.room, &to, 0)
+  WasmRules.put(&w.room, &to, .global_get)
+  WasmBytes.number(&w.room, &to, at)
+  WasmRules.put(&w.room, &to, .end)
+}
+
+positional fn signatures(w: &Work) -> [u8] {
+  let types = stack(Lists.List(u8))
+  WasmBytes.number(&w.room, &types, w.code.signatures.count)
+  for k in 0..w.code.signatures.count {
+    w.room.push(&types, WasmBytes.function_type)
+    WasmBytes.text(&w.room, &types, w.code.takes_of(k))
+    WasmBytes.text(&w.room, &types, w.code.gives_of(k))
+  }
+  return types.used()
+}
+
+// The names of the functions, which a browser shows where a program stops.
+positional fn put_names(w: &Work, m: &Pir.Module, to: &Lists.List(u8)) {
+  let c = &w.code
+  let names = stack(Lists.List(u8))
+  WasmBytes.number(&w.room, &names, u64(m.functions.count) + length(c.helps))
+  for k in 0..m.functions.count {
+    WasmBytes.number(&w.room, &names, u64(c.first_function) + k)
+    WasmBytes.text(&w.room, &names, Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name))
+  }
+  let helps = c.helps
+  for k in 0..length(helps) {
+    WasmBytes.number(&w.room, &names, u64(c.first_help) + k)
+    WasmBytes.text(&w.room, &names, helps[k].name)
+  }
+  let all = stack(Lists.List(u8))
+  WasmBytes.text(&w.room, &all, names_of_functions)
+  // The names of the functions are the part with the number 1.
+  w.room.push(&all, 1)
+  WasmBytes.text(&w.room, &all, names.used())
+  WasmBytes.section(&w.room, &to, .named, all.used())
+}
+
+const names_of_functions: [u8] = "name"
+
 /// The module [file] without the names of its functions, which stand last and take a fiftieth of it.
 export positional fn without_names(file: [u8]) -> [u8] {
-  let b = stack(WasmRules.Bytes(all = file))
-  let _ = b.take(8)
+  let b = stack(WasmBytes.Reader(all = file))
+  let _ = b.take(length(WasmBytes.first_bytes))
   while not b.is_done() bound 64 {
     let from = b.at
     let id = b.byte()
-    let own = stack(WasmRules.Bytes(all = b.text()))
-    if id == 0 and own.text() == "name" { return file[0..from] else file }
+    let own = stack(WasmBytes.Reader(all = b.text_of()))
+    if id == u8(WasmBytes.Section.named) and own.text_of() == names_of_functions { return file[0..from] else file }
   }
   return file
 }
@@ -420,23 +563,4 @@ export positional fn without_names(file: [u8]) -> [u8] {
 example {
   without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0\0\u{6}\u{4}name\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
   without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
-}
-
-// The names of the functions, which a browser shows where a program stops.
-positional fn put_names(room: &Supplies.Supply, m: &Pir.Module, w: &WasmCode.Work, to: &Lists.List(u8)) {
-  let names = stack(Lists.List(u8))
-  WasmBytes.number(&room, &names, u64(m.functions.count) + length(w.helps))
-  for k in 0..m.functions.count {
-    WasmBytes.number(&room, &names, u64(w.first_function) + k)
-    WasmBytes.text(&room, &names, Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name))
-  }
-  let helps = w.helps
-  for k in 0..length(helps) {
-    WasmBytes.number(&room, &names, u64(w.first_help) + k)
-    WasmBytes.text(&room, &names, helps[k].name)
-  }
-  let all = stack(Lists.List(u8))
-  WasmBytes.text(&room, &all, "name")
-  WasmBytes.section(&room, &all, 1, names.used())
-  WasmBytes.section(&room, &to, 0, all.used())
 }

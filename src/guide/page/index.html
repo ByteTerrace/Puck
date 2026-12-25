@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Upload</title>
+<link rel="icon" href="data:,">
+<form id="form">
+  <p><label>Name <input id="name" value="hello.txt" required></label>
+  <p><label>Text <textarea id="text" required>Hello from a page.</textarea></label>
+  <p><button>Sign in and upload</button>
+</form>
+<pre id="log" aria-live="polite"></pre>
+<script type="module">
+  // Beside this lie `system.js` of src/stub/web, `net.js` and `back.html` of src/net/web, and the program.
+  import { Files, Program } from './system.js';
+  import { net } from './net.js';
+  // None of these is a secret. What a real account has to allow for them stands in src/azure/README.md.
+  const variables = {
+    TENANT: 'organizations',
+    CLIENT: '<the client id of the application>',
+    BACK: new URL('back.html', location.href).href,
+    BLOBS: 'https://<account>.blob.core.windows.net',
+    CONTAINER: '<container>',
+  };
+  const at = id => document.getElementById(id);
+  const code = WebAssembly.compileStreaming(fetch('page_upload.wasm'));
+  // A browser opens the window of a sign-in only for a click.
+  at('form').onsubmit = async event => {
+    event.preventDefault();
+    const program = new Program(new Files(), [at('name').value, at('text').value], {
+      variables, say: (kind, text) => { at('log').textContent += text; }, imports: { net: net(() => program) },
+    });
+    try { await program.run(await code); } catch (error) { at('log').textContent += `${error}\n`; }
+  };
+</script>

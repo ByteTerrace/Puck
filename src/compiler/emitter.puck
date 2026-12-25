@@ -18,6 +18,7 @@ import InFrame
 import Instructions
 import Joins
 import Jumps
+import LateSums
 import Lists
 import Machine
 import Memory
@@ -31,6 +32,7 @@ import Shortcuts
 import Spans
 import Splits
 import Tails
+import TwoCarries
 import Unwinding
 import Writer
 
@@ -60,6 +62,7 @@ export enum Fault: u32 {
   temps = 5            /// Operation [Code.step] needs more than it asked for ([Writer.lacks]).
   moves = 6            /// The moves of operation [Code.step] need room in the frame that [Registers] did not keep.
   ways = 7             /// The frame does not stand on some way as an instruction there needs it ([stand_all]).
+  gone = 8             /// Note [Code.step] reads or writes where a frame was ([goes_back]).
 }
 
 /// The code of a function, and what is known of it.
@@ -117,6 +120,9 @@ const test: u16 = row_of("test")
 const lea: u16 = row_of("lea")
 const zeroupper: u16 = row_of("zeroupper")
 const add: u16 = row_of("add")
+const choose: u16 = row_of("cmovo")
+const exchange: u16 = row_of("xchg")
+const call_near: u16 = row_of("call")
 const with_subtract: u8 = 5
 const with_compare: u8 = 7
 const rsp: u8 = 4
@@ -595,6 +601,77 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
     }
   }
   made.steps = k.steps.used()
+  let wrong = k.goes_back()
+  if wrong != 0 {
+    made.fault = .gone
+    made.step = wrong - 1
+  }
+}
+
+// Two bits for what register [r] has by [have]: bit 0 for an address in the frame that stands, and bit 16 for one in a
+// frame that was given back.
+positional fn had(have: u32, r: u8) -> u32 { return if r < 16 then (have >> (r & 15)) & 0x10001 else 0 }
+
+// Follows the addresses that lead into the frame through the registers, on all ways, and finds a note that reads or writes
+// by one once the frame is given back. What lies there is no longer the function's: the system writes there whenever it
+// stops the program, and that is so seldom that no trial of the code would show it. Returns the note, and one more, or 0.
+// [InFrame] has the frame stand for each such operation, and for those whose address was read from memory, which nobody
+// sees here.
+positional fn goes_back(k: &Walk) -> u32 {
+  if not k.parted or not any(for one in k.in_frame { one }) { return 0 }
+  let n = &k.w.notes
+  let notes = n.body.used()
+  let at_label: &[u32] = n.supply.zeros(n.labels)
+  let is_met: &[bool] = n.supply.zeros(n.labels)
+  if n.supply.short { return 0 }
+  var again = true
+  while again bound Frames.nowhere {
+    again = false
+    var have: u32 = 0
+    var runs = true
+    for i: u32 in 0..length(notes) {
+      let one = notes[i]
+      if one.what == .bind {
+        have = (if runs then have else 0) | (at_label[one.label] else 0)
+        runs = runs or (is_met[one.label] else false)
+      }
+      if not runs { continue }
+      if one.what == .bind or one.what == .jump {
+        let was = at_label[one.label] else { continue }
+        if was | have != was or not (is_met[one.label] else true) { again = true }
+        at_label[one.label] = was | have
+        is_met[one.label] = true else { continue }
+      }
+      if one.what == .load { have = have & ~(0x10001u32 << (one.a & 15)) }
+      if one.what == .instruction {
+        let names = (one.count > 0 and one.a == Assembler.memory)
+            or (one.count > 1 and one.b == Assembler.memory)
+            or (one.count > 2 and one.c == Assembler.memory)
+        var there: u32 = 0
+        if names {
+          there = if one.base == rbp or one.base == rsp then 1 else had(have, one.base)
+          // What counts elements is a number, also if a call gave it back.
+          if one.scale == 1 { there = there | had(have, one.index) }
+        }
+        if there >> 16 != 0 and one.row != lea { return i + 1 }
+        let (x, y) = (had(have, one.a), if one.numbered then 0 else had(have, one.b))
+        let is_sum = one.row == add and (one.member == 0 or one.member == with_subtract)
+        let gives = if one.row == lea then there
+            else if one.row == Notes.mov and one.b < 16 then y
+            else if is_sum or one.row == choose or one.row == exchange then x | y
+            else 0
+        let written = if one.row == call_near then 0xFC7 else Assembler.effects(one).written & 0xFFFF
+        have = have & ~(written | (written << 16))
+        // Whoever is called may have been given an address, and give it back in any register that it does not keep.
+        if one.row == call_near { have = have | written }
+        if one.count > 0 and one.a < 16 { have = have | (gives << (one.a & 15)) }
+        if one.row == exchange and one.b < 16 { have = have | (gives << (one.b & 15)) }
+        if Assembler.stands(one) < Assembler.stood(one) { have = (have & 0xFFFF0000) | ((have & 0xFFFF) << 16) }
+      }
+      if not Notes.goes_on(one) { runs = false }
+    }
+  }
+  return 0
 }
 
 // ---- the part with the frame
@@ -641,7 +718,7 @@ positional fn part(k: &Walk) {
   if not w.open(count, &supply) { return }
   let touches = k.w.frame >= stride
   k.in_frame = supply.zeros(count)
-  let _ = InFrame.mark(k.operations, k.w.f.operands, length(k.w.f.shapes), k.in_frame, &supply)
+  let _ = InFrame.mark(k.operations, k.w.f.operands, k.w.f.shapes, k.in_frame, &supply)
   var after = false            // Whether the last operation ends a block.
   k.framed = false
   for i in 0..count {
@@ -904,7 +981,11 @@ positional fn write(k: &Walk, i: u32) -> u32 {
     k.leave()
   } else {
     Choices.run_operation(&w)
-    if o.code == .turn { n.jump_if_so(if o.uses > 1 then .below else .unequal, to) }
+    if o.code == .turn and o.traits & .paired != .none {
+      n.jump_at_some(to)
+    } else if o.code == .turn {
+      n.jump_if_so(if o.uses > 1 then .below else .unequal, to)
+    }
   }
   return i
 }
@@ -957,7 +1038,9 @@ positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
     r.open(&f)
     done = Shortcuts.run(&r) and Joins.run(&r)
     if done {
+      LateSums.run(&r)
       CarryChains.run(&r)
+      if not f.upper { TwoCarries.run(&r) }
       Flags.run(&r)
       Flags.turns(&r)
       Splits.run(&r)

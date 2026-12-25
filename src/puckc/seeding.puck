@@ -10,24 +10,15 @@ import Lists
 import Messages
 import Os
 import Paths
+import Programs
 import Resources
 import Sessions
 import Shell
 import Shelves
+import Systems
 import Texts
 import Workspace
 
-const parts: [[u8]] = [
-  "/src/puckc",
-  "/src/compiler",
-  "/src/std",
-  "/src/stub/gates.puck",
-  "/src/stub/faults.puck",
-  "/src/stub/cas.puck",
-  "/src/stub/installs.puck",
-  "/src/stub/terminal.puck",
-  "/src/stub/test-root/root.puck",
-]
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
 // What that compiler finds out of the lines with `=>` of its sources, which a checkout takes from there ([Shelves]).
 const known: [u8] = "/lines"
@@ -121,7 +112,7 @@ positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
 
 // Has the compiler in the folder [by] write its programs to [to].
 positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
-  let program = m.room.joined([by, if Shell.system == "win" then "/puckc.exe\0" else "/puckc\0"])
+  let program = m.room.joined([by, "/puckc", Shell.suffix, "\0"])
   let arguments = m.room.joined(["seed\0--make\0", to, "\0", m.held()])
   let code = Os.run_program(path = address(program), arguments = arguments) else {
     return Workspace.refuse(first = "cannot start the compiler in `", second = by, third = "`")
@@ -132,13 +123,9 @@ positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
 // Writes the compiler for both systems to the folder [to], and what the compiler that runs found out of its lines.
 positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   for name in names {
-    let is_windows = name == "/puckc.exe"
+    let system: Programs.System = if name == "/puckc.exe" then .windows else .linux
     let paths = stack(Lists.List(Shell.Path))
-    for part in parts { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
-    m.room.push(
-      &paths,
-      Shell.Path(text = m.room.joined([home, if is_windows then "/src/stub/win" else "/src/stub/linux"])),
-    )
+    Systems.compiler(&m, home, system, &paths)
     let l = stack(Workspace.Library)
     Workspace.open_library(&m, &l)
     let s = stack(Sessions.Session)
@@ -154,17 +141,7 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     if Messages.say(&m, &s) { return 1 }
     Linking.tell(&m, &s, "checking")
     let who = stack(Resources.Identity)
-    let file = Linking.program(
-      &m,
-      &s,
-      stack(Builds.Build),
-      "",
-      Linking.entry_of(&s),
-      if is_windows then .windows else .linux,
-      false,
-      false,
-      &who,
-    )
+    let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), system, false, false, &who)
     s.close()
     if file == "" { return 1 }
     let path = m.room.joined([to, name])
