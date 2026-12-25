@@ -387,7 +387,8 @@ example {
   run(&n, 0)
   let notes = n.body.used()
   // cmp, je first, add, jae end, jmp other, ..
-  notes[3].member == u8(Notes.Condition.above_or_equal) and notes[3].label == end and notes[4].label == other
+  length(notes) > 4 and notes[3].member == u8(Notes.Condition.above_or_equal)
+  notes[3].label == end and notes[4].label == other
 }
 
 // Has [copy_ends] look at the notes as they are assembled.
