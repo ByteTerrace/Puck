@@ -330,7 +330,7 @@ Heaps.open                                         23.7                23.7
 Heaps.resize                                       31600.3 at 100 each  31600.3 at 100 each
 Heaps.take                                         30586.5 at 100 each  30586.5 at 100 each
 Heaps.trim                                         2231884.7 at 100 each  2231884.7 at 100 each
-HostTables.digest                                  4599.3 + 790.3 each  4713.0 + 802.1 each
+HostTables.digest                                  1440.7 + 824.6 each  1440.7 + 837.3 each
 HostTables.type_name                               0.86                0.86
 Identities.family                                  16.3                16.3
 Identities.family by the worlds                    13.3                16.3  0.01 a tick
@@ -704,7 +704,7 @@ StateMachines.state_of for u64                     12.3                12.3
 StateMachines.states_of                            11.2 + 0.57 each    17.7 + 0.57 each
 StatePacking.find_shifts                           no limit known      no limit known
 Supplies.copy for u32                              11.1 + 0.93 each    11.1 + 0.93 each
-Supplies.decimal for i64                           277.5               262.1
+Supplies.decimal for i64                           277.7               262.1
 Supplies.hex                                       21.2 + 2.22 each    21.2 + 2.22 each
 Supplies.joined                                    6152.7 at 100 each  6152.7 at 100 each
 Supplies.line_starts                               15.2 + 64.4 each    15.2 + 64.4 each
@@ -712,7 +712,7 @@ Supplies.mark_short                                2.86                2.86
 Supplies.open                                      2.06                2.06
 Supplies.push for u32                              20.1                20.1
 Supplies.push_all for u32                          34.3 + 5.63 each    34.3 + 5.63 each
-Supplies.push_number for i64                       303.5 + 5.33 each   303.5 + 5.43 each
+Supplies.push_number for i64                       302.5 + 5.33 each   302.5 + 5.43 each
 Supplies.put for u32                               20.9                20.9
 Supplies.put_all for u32                           42.4 + 5.53 each    42.4 + 5.53 each
 Supplies.reserve for u32                           15.1                15.1
@@ -729,18 +729,18 @@ Sweeps.sweep usual                                 39.9                124363.7 
 Sweeps.sweep_moving                                0.00 + 4312.3 a turn  132932.6
 Sweeps.sweep_moving by the worlds                  38.8                132932.6  2.29 a tick, 25.4 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius` written in
 Sweeps.sweep_moving usual lift                     441.5               18382.7  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 0.00 0.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.83 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.81 0.81 0.27 0.68 0.00 1.00 0.00 0.50 0.47 0.79 0.63 0.47 1.00 0.00 0.53 1.00 1.00 1.00 1.00 1.00 1.00 0.00 0.53 1.00 1.00 0.00 1.00 0.00 0.50 0.50 0.40 0.60 1.00 0.00 0.07 0.93 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, turns 1.2 2.0 0.0
-SystemErrors.why                                   208.9 + 2.79 each   208.9 + 2.79 each
+SystemErrors.why                                   209.3 + 2.79 each   209.3 + 2.79 each
 Texts.clear                                        0.34                0.34
 Texts.consume_prefix                               13.2 + 0.67 each    13.2 + 0.67 each
-Texts.decimal for i64                              244.1               229.6
-Texts.decimal usual                                20.5                229.6  jumps 0.44 0.51 1.00 0.00 0.46 1.00 1.00 0.00 0.00 0.00, turns 2.2 1.0
-Texts.decimal_fixed64                              452.1 + 3.80 each   452.1 + 3.80 each
-Texts.decimal_fixed64 usual                        69.2                452.1 + 3.80 each  jumps 1.00 1.00 0.03 0.97 0.85 0.51 1.00 1.00 0.57 1.00 0.00, turns 2.6 5.0 0.0 0.0 0.0
-Texts.decimal_steps for u64                        296.6               281.9
-Texts.decimal_unit64                               531.5 + 3.77 each   531.5 + 3.77 each
-Texts.end_of_part                                  9.94 + 1.03 each    9.94 + 1.03 each
-Texts.end_of_part usual line                       6.00                9.94 + 1.03 each  jumps 1.00 1.00 0.06 0.06 0.00, turns 16.6 0.0 0.0
-Texts.end_of_part usual short                      10.9                9.94 + 1.03 each  jumps 0.00 1.00 0.09 1.00 0.00 0.00 0.91 0.15 0.00 1.00 1.00 0.00 0.85 0.97 0.00 0.00 1.00 1.00 1.00, turns 0.0 2.1 1.9
+Texts.decimal for i64                              244.0               230.0
+Texts.decimal usual                                19.0                230.0  jumps 0.44 0.51 1.00 0.00 0.46 1.00 1.00 0.00 0.00 0.00, turns 2.2 1.0
+Texts.decimal_fixed64                              451.6 + 3.82 each   451.6 + 3.82 each
+Texts.decimal_fixed64 usual                        63.4                451.6 + 3.82 each  jumps 1.00 1.00 0.03 0.97 0.85 0.51 1.00 1.00 0.57 1.00 0.00, turns 2.6 5.0 0.0 0.0 0.0
+Texts.decimal_steps for u64                        296.4               282.7
+Texts.decimal_unit64                               533.9 + 3.77 each   533.9 + 3.77 each
+Texts.end_of_part                                  10.1 + 1.14 each    10.1 + 1.14 each
+Texts.end_of_part usual line                       4.40                10.1 + 1.14 each  jumps 1.00 0.03 1.00 0.00 0.00, turns 32.0 0.0 0.0 0.0
+Texts.end_of_part usual short                      10.7                10.1 + 1.14 each  jumps 0.00 1.00 0.09 1.00 0.00 0.00 0.91 0.15 0.00 1.00 1.00 0.00 0.85 0.97 0.00 0.00 1.00 1.00 1.00, turns 0.0 0.0 2.1 1.9
 Texts.end_of_word                                  0.96 + 0.57 each    0.96 + 0.57 each
 Texts.ends_with                                    10.3 + 0.67 each    10.3 + 0.67 each
 Texts.find                                         13256.4 at 100 each  13256.4 at 100 each
@@ -764,9 +764,9 @@ Texts.line_of                                      17.6 + 0.57 each    17.6 + 0.
 Texts.line_starts                                  6.10 + 63.7 each    6.10 + 63.7 each
 Texts.line_starts usual                            169.0               6.10 + 63.7 each  jumps 1.00 1.00 0.00 1.00 1.00 1.00 0.01 0.75 0.00 1.00 1.00 1.00, turns 35.9 0.0 0.0 64.0 1.2
 Texts.lowercase                                    0.91                0.91
-Texts.nth_part                                     3086.9 at 100 each  3086.9 at 100 each
-Texts.nth_part usual                               25.7                3086.9 at 100 each  jumps 0.75 1.00 0.12 0.12 1.00 1.00 1.00 1.00 1.00 0.13 0.13 0.99 0.99, turns 1.9 8.0 7.7
-Texts.padded for i64                               244.6               229.7
+Texts.nth_part                                     12268.6 at 100 each  12268.6 at 100 each
+Texts.nth_part usual                               18.2                12268.6 at 100 each  jumps 0.96 0.12 0.99 0.01 1.00 0.02 0.02 0.04 0.01 1.00 0.00 0.00 0.99 0.05 0.00 1.00 1.00 0.00 0.95 0.99 0.00 0.65 0.35 0.35 0.08 0.75 1.00 1.00 1.00 1.00, turns 32.0 39.9 2.0 1.4 1.9
+Texts.padded for i64                               244.1               229.7
 Texts.parse_digits                                 19.0 + 3.45 each    19.0 + 3.45 each
 Texts.parse_digits usual                           12.8                19.0 + 3.45 each  jumps 0.00 1.00 0.18 0.00 1.00 1.00 1.00 0.82 0.76 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.68 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 2.0 1.3
 Texts.parse_fixed64                                54.4 + 5.64 each    72.7 + 5.64 each
@@ -777,33 +777,33 @@ Texts.parse_i128                                   25.7 + 3.44 each    25.7 + 3.
 Texts.parse_u128                                   21.4 + 3.45 each    21.4 + 3.45 each
 Texts.parse_u64                                    20.3 + 2.67 each    20.3 + 2.67 each
 Texts.parse_u64 usual                              11.9                20.3 + 2.67 each  jumps 0.95 0.00 1.00 0.00 1.00 0.15 0.00 1.00 1.00 1.00 0.85 0.77 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 0.69 0.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 2.0 1.2
-Texts.parse_unit64                                 66.9 + 6.50 each    80.2 + 6.50 each
+Texts.parse_unit64                                 65.8 + 6.39 each    79.0 + 6.39 each
 Texts.position                                     19.5 + 3.97 each    19.5 + 3.97 each
 Texts.read_bytes                                   1.54                1.54
 Texts.read_hex                                     1.69 + 9.15 each    1.69 + 9.15 each
 Texts.read_hex usual                               31.4                1.69 + 9.15 each  jumps 0.00 1.00 1.00 0.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00, turns 8.0 0.0
-Texts.read_part                                    12.1 + 1.03 each    12.1 + 1.03 each
-Texts.read_part usual line                         7.71                12.1 + 1.03 each  jumps 1.00 1.00 0.06 0.06 0.00, turns 16.8 0.0 0.0
-Texts.read_part usual short                        12.3                12.1 + 1.03 each  jumps 0.00 1.00 0.10 1.00 0.00 0.00 0.90 0.14 0.00 1.00 1.00 0.00 0.86 0.95 0.00 0.00 1.00 1.00 1.00, turns 0.0 2.0 1.9
-Texts.read_until                                   11.7 + 1.03 each    11.7 + 1.03 each
-Texts.read_until by the worlds                     7.14                11.7 + 1.03 each  0.00 a tick
+Texts.read_part                                    12.1 + 1.14 each    12.1 + 1.14 each
+Texts.read_part usual line                         6.57                12.1 + 1.14 each  jumps 1.00 0.03 1.00 0.00 0.00, turns 32.0 0.0 0.0 0.0
+Texts.read_part usual short                        12.3                12.1 + 1.14 each  jumps 0.00 1.00 0.10 1.00 0.00 0.00 0.90 0.14 0.00 1.00 1.00 0.00 0.86 0.95 0.00 0.00 1.00 1.00 1.00, turns 0.0 0.0 2.0 1.9
+Texts.read_until                                   11.6 + 1.14 each    11.6 + 1.14 each
+Texts.read_until by the worlds                     9.43                11.6 + 1.14 each  0.00 a tick
 Texts.rounded_fixed64                              601.6 + 2.83 each   601.6 + 2.83 each
 Texts.shared_prefix_length                         10.1 + 1.49 each    10.1 + 1.49 each
 Texts.shared_prefix_length usual                   8.57                10.1 + 1.49 each  jumps 0.16 1.00 0.00 0.00 0.84 0.00 1.00 0.26 0.00 1.00 1.00 0.00 0.00 1.00 1.00 0.00 0.74 0.92 0.00 0.00 1.00 1.00 1.00, turns 1.9 0.0 1.5
 Texts.shortened                                    7.66 + 1.43 each    7.66 + 1.43 each
 Texts.starts_with                                  10.0 + 0.67 each    10.0 + 0.67 each
 Texts.trimmed                                      2.06 + 1.83 each    2.06 + 1.83 each
-Texts.without_zeros                                9.17 + 1.71 each    9.17 + 1.71 each
+Texts.without_zeros                                6.74 + 1.60 each    6.74 + 1.60 each
 Texts.write                                        4.19 + 0.92 each    4.19 + 0.92 each
 Texts.write by the worlds                          no limit known      4.19 + 0.92 each  10.20 a tick
 Texts.write usual                                  6.80                4.19 + 0.92 each  jumps 0.88, turns 2.6
-Texts.write_fixed64                                464.0 + 4.68 each   464.0 + 4.68 each
+Texts.write_fixed64                                462.9 + 4.71 each   462.9 + 4.71 each
 Texts.write_hex                                    12.7 + 3.14 each    12.7 + 3.14 each
 Texts.write_hex by the worlds                      no limit known      12.7 + 3.14 each  0.01 a tick
 Texts.write_hex usual                              20.9                12.7 + 3.14 each  jumps 0.91 0.96 0.00 1.00 0.00, turns 4.1 1.9 0.0
-Texts.write_number for i64                         271.4               255.4
+Texts.write_number for i64                         273.0               255.8
 Texts.write_padded for i64                         273.2               255.1
-Texts.write_steps for u64                          230.8 + 3.66 each   230.8 + 3.66 each
+Texts.write_steps for u64                          232.1 + 3.64 each   232.1 + 3.64 each
 Texts.write_value for i64                          6.06                6.06
 Texts.written                                      1.71                1.71
 Texts.written by the worlds                        1.71                1.71  1.00 a tick
