@@ -46,24 +46,29 @@ positional fn power(a: u128, b: u128, turns: u32 in 0..=8) -> bool {
   return all == right
 }
 
-// Two choices on one comparison, one for each word of what is chosen.
+// Two choices on one comparison, one for each word of what is chosen. The two that they choose from have no bit in
+// common, so that a wrong choice of either word shows.
 positional fn chosen(a: u128, b: u128, c: u128, d: u128) -> bool {
   let x = wrap(a + c)
   let y = wrap(b + c)
-  let right = if differ(x, y) then d else c
-  return (if x == y then c else d) == right
+  let other = ~(d | c)
+  let right = if differ(x, y) then other else c
+  return (if x == y then c else other) == right
 }
 
-// One of the two is what was compared.
-positional fn chosen_of(a: u128, b: u128, c: u128) -> bool {
-  let x = wrap(a + c)
-  let y = wrap(b + c)
-  let right = if differ(x, y) then c else y
-  return (if x == y then y else c) == right
+// The choice of each turn takes the place of the number that it compared.
+positional fn settled(a: u128, b: u128, c: u128, turns: u32 in 0..=6) -> bool {
+  var right = a
+  for _ in 0..turns { right = if differ(right, b) then wrap(right + 1) else c }
+  var all = a
+  for _ in 0..turns { all = if all == b then c else wrap(all + 1) }
+  return all == right
 }
 
 property(a: u128, b: u128, turns: u32 in 0..=8) { product(a, b) and square(a, b) and power(a, b, turns) }
 
 property(h: u64, l: u64) { twins(h, l) }
 
-property(a: u128 in 0..4, b: u128 in 0..4, c: u128, d: u128) { chosen(a, b, c, d) and chosen_of(a, b, c) }
+property(a: u128 in 0..4, b: u128 in 0..6, c: u128, d: u128, turns: u32 in 0..=6) {
+  chosen(a, b, c, d) and settled(a, b, c, turns)
+}
