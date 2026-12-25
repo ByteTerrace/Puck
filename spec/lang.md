@@ -1040,6 +1040,10 @@ proof. In bindings, assignments, returns and arguments, `a else b` supplies
 a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
+Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,
+`a` must fit the type that it has without `else`: `x ^ (x + (if n > 3 then x else y) else y)` with `i8`
+operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
+Operators without exact width need their operands in their type, so `(a + b) ^ c else 0` gives 0 if `a + b` does not fit.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function

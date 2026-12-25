@@ -7712,26 +7712,33 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
       else found
 }
 
-// The same in a place that says nothing of the numbers in it.
+// The same where the place does not say the type of a number. Then it is that of its operands, as it is for a name
+// without a type, and [node] goes there as to any place: what does not fit takes the `else`.
 positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
-  let inner = ungrouped(&c, node)
   let several = Checking.Want(type = if to.kind == .none then to.type else 0, several = true)
-  let is_sum_of_numbers = c.kind(inner) == .Binary and sign(c.own(inner)).carries and Lanes.count(&c, to.type) <= 1
-  if to.kind != .none or not is_sum_of_numbers { return strict(&c, node, several) }
-  let kind = kind_of_all(&c, node, widest(&c, node).kind)
-  if not kind.is_integer() { return strict(&c, node, several) }
-  let found = strict(&c, node, Checking.Want(exact = true, is_sum = true))
-  if Numbers.is_bare(found) { return Numbers.settled(&c, found, .i32, node) }
-  let full = Bounds.full(kind)
-  let is_long = Longs.is_one(&c, found)
-  // As in Checker.Attempt, the check is against the type of the operands in the source. A wider
-  // subtraction such as n - 1 for a u32 still goes to the alternative when n is zero.
-  let known = found.gives == .value and Operators.said(found) == kind and not found.is_cut
-  if is_sum(&c, node) and (is_long or (not known and not c.range(found).within(full))) {
-    return never(&c, .type_for_a_sum_with_else, node)
+  if to.kind != .none or to.type != 0 or not is_worked_out(&c, ungrouped(&c, node)) { return strict(&c, node, several) }
+  let own = widest(&c, node)
+  let kind = Operators.said(own)
+  // What stops it is told where it is worked out.
+  if not c.goes_on() {
+    c.retry()
+  } else if kind.is_integer() and not Numbers.is_bare(own) {
+    return strict_fitted(&c, node, Records.said(&c, c.plain(kind)))
   }
-  if is_long { return Longs.fitted(&c, found, kind, node) }
-  return Operators.into(&c, Elses.within(&c, found, full), kind)
+  return strict(&c, node, several)
+}
+
+// Whether [node] makes a number of others, so that it may have another type than what it gives.
+positional fn is_worked_out(c: &Checking.Checking, node: u32) -> bool {
+  let kind = c.kind(node)
+  if kind == .Binary { return find(c.own(node)) != .nothing and not compares(find(c.own(node))) }
+  return kind == .Unary or is_choice(&c, node) or (kind == .Invoke and not c.is_query(node) and takes_type(&c, node))
+}
+
+// Whether the call [node] gives a number of the type of what it takes.
+positional fn takes_type(c: &Checking.Checking, node: u32) -> bool {
+  let does = c.built_in(node).does
+  return does == .extreme or does == .clamp or does == .absolute or does == .wrap or does == .sat
 }
 
 /// [found], which [failing] gave for a place of the type [to]: that it is one is checked too, and that it fits there.
@@ -7815,14 +7822,15 @@ export positional fn kind_of_all(c: &Checking.Checking, node: u32, none_there: K
   let end = max(node, c.tree.node(node).next)
   var at = node
   while at < end bound nowhere {
-    let one = at
-    let is_one = is_part(c.kind(at)) or (c.kind(at) == .Invoke and c.kind_named(c.part(at, 0)) != .none)
-    at = if is_one then c.tree.node(at).next else wrap(at + 1)
-    // What is called is no member: `k.bytes()` reads `k`, which comes next, and no `bytes` of it.
-    if not is_one and c.kind(one) == .Invoke and c.kind(c.part(one, 0)) == .Select {
-      at = wrap(c.part(one, 0) + 1)
+    let given = behind_question(&c, at)
+    if given != at {
+      at = given
       continue
     }
+    let one = at
+    // What a call takes says nothing of what it gives.
+    let is_one = is_part(c.kind(at)) or (c.kind(at) == .Invoke and not takes_type(&c, at))
+    at = if is_one then c.tree.node(at).next else wrap(at + 1)
     if not is_one and c.kind(one) != .Name { continue }
     let means = c.meant(one).means
     // The type of a constant counts only beside other things than sums.
