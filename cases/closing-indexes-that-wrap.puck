@@ -20,3 +20,19 @@ example {
   let v = stack([1u32, 2, 3, 4, 5, 6, 7, 8])
   thrice(v = v, from = 4294967291) == 1 and v[0] == 1 and v[1] == 6 and v[2] == 9 and v[3] == 4
 }
+
+/// One that stops at the end of its type: `j` stays at 0, so the way between the two gets shorter by one a turn and not
+/// by two. The loop takes nine turns.
+fn stays(v: &[u32], end: u32) -> u32 {
+  var i: u32 = 0
+  var j = end
+  if j >= length(v) { return 0 }
+  while i < wrap(j + 9) bound 1000 {
+    v[j] = wrap(v[j] * 3)
+    wrap(i += 1)
+    sat(j -= 1)
+  }
+  return i
+}
+
+example { stays(v = stack([u32; 8]), end = 1) == 9 }
