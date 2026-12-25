@@ -267,6 +267,54 @@ property(n: u32 in 250..=420, by: i64 in -300..=300) {
   }
 }
 
+// ---- Where a long loop begins
+
+const far: u32 = 5000
+
+// Long rows of numbers whose stores begin at an address that they choose. [n] numbers lie [at] numbers behind the start
+// of a buffer, and what stands around them stays. Of the loops that store one does it, as [what] says.
+fn begins(n: u32 in 0..=far - 128, at: u32 in 0..64, what: u32 in 0..6, x: T) -> bool where T in u8, u16, u32, u64 {
+  let to = stack([T; far])
+  let a = stack([T; far])
+  draw(to = to, seed = n)
+  draw(to = a, seed = at)
+  let was = stack([T; far])
+  for i in 0..far { was[i] = to[i] }
+  let own = &to[at..at + n]
+  match what {
+    0 { set_all(to = own, x = x) }
+    1 { take(to = own, from = a[0..n]) }
+    2 { take_down(to = own, from = a[0..n]) }
+    3 { raise(to = own, x = x) }
+    4 { let _ = Views.copy_within(items = to, to = at, from = i64(at) + 3, count = n) }
+    else { let _ = Views.copy_within(items = to, to = at, from = 0, count = n) }
+  }
+  for k in 0..far {
+    let i = beside(k = k, n = far)
+    let is_there = i >= at and i < at + n
+    let want = if not is_there then was[i] else match what {
+          0 { x }
+          1, 2 { a[i - at] else 0 }
+          3 { wrap(was[i] + x) }
+          4 { was[i + 3] else 0 }
+          else { was[i - at] else 0 }
+        }
+    if to[i] != want { return false }
+  }
+  return true
+}
+
+property(more: u32 in 0..140, at: u32 in 0..64, what: u32 in 0..6, kind: u32 in 0..6) {
+  match kind {
+    0 { begins(n = 1020 + more, at = at, what = what, x = 77u8) }
+    1 { begins(n = 4090 + more, at = at, what = what, x = 77u8) }
+    2 { begins(n = 510 + more, at = at, what = what, x = 77u16) }
+    3 { begins(n = 2040 + more, at = at, what = what, x = 77u16) }
+    4 { begins(n = 1020 + more, at = at, what = what, x = 77u32) }
+    else { begins(n = 508 + more, at = at, what = what, x = 77u64) }
+  }
+}
+
 // ---- As many as the code knows
 
 property(seed: u64) {

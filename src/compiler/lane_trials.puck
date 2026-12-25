@@ -18,7 +18,7 @@ import Texts
 import Verifier
 
 // What each of them has around its loop: two rows of as many elements, of which one at least is there.
-const front: [u8] = ") -> (u64) effect sim {\n  %zero = const u64 0\n  %one = const u64 1\n  %some = lt %zero, %n\n  %all = if %some -> (u64) {\n"
+const front: [u8] = ") -> (u64) effect node {\n  %zero = const u64 0\n  %one = const u64 1\n  %some = lt %zero, %n\n  %all = if %some -> (u64) {\n"
 const back: [u8] = "    yield %out\n  } else {\n    yield %zero\n  }\n  return %all\n}\n"
 
 struct Loop { bytes: u32 in 1..=8 = 1 takes: [u8] body: [u8] }

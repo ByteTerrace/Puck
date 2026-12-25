@@ -31,6 +31,8 @@
 /// Long loops over 32 bytes do two or four blocks a turn ([Several]), each with a register of its own where they
 /// gather.
 ///
+/// Where they store, they begin at an address that is a multiple of 32, behind one block that may lie anywhere.
+///
 /// The upper target has 64 bytes and masks too, and there a loop has no turns left at all ([masked]). Its last turns
 /// are one more block, whose mask says how many there are, and a loop of no more than one block is that alone. A lane
 /// that the mask leaves out neither reads nor writes, so nothing is asked of the memory behind the last turn, and no
@@ -74,6 +76,9 @@ const most_places: u32 = 11
 
 struct Lanes { row: u32 value: u32 }
 
+// A store of the lanes [value] at the address [to] that waits for the end of the loop.
+struct Held { value: u32 to: u32 mark: u32 }
+
 // A store that waits for the other side of a branch.
 struct Waiting { row: u32 value: u32 at: u32 hidden: bool }
 
@@ -93,6 +98,8 @@ struct Block {
   index: u32                // The number of the first turn,
   skip: i64                 // or of one that lies so many turns before it.
   walks: Lists.List(Lanes)  // Rows whose place in that turn is in a register of its own.
+  holds: bool               // Whether stores wait in [held] until the loop is over.
+  held: Lists.List(Held)
   from: i64 in 0..=1 << 32                 // The turns that blocks may have.
   past: i64 in 0..=1 << 32
   upper: bool               // Whether the processor counts the bits of lanes.
@@ -1153,7 +1160,12 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
 
 positional fn give(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Access, value: u32, to: u32) {
   let what = low(&c, &l, &b, value)
-  let _ = c.append(Pir.Step(op = .store, mark = c.step(a.at).mark), [what, to], c.no_values(), b.to)
+  let mark = c.step(a.at).mark
+  if b.holds {
+    c.room.push(&b.held, Held(value = what, to = to, mark = mark))
+  } else {
+    let _ = c.append(Pir.Step(op = .store, mark = mark), [what, to], c.no_values(), b.to)
+  }
   b.since = b.loaded.count
 }
 
@@ -2032,7 +2044,14 @@ positional fn is_for_registers(c: &Edited.Code, l: &Apart.Loop) -> bool {
 //
 // How many blocks a turn does, how many registers each gathering has for them, and the turns of the loop from which on
 // that pays.
-struct Several { by: u32 in 1..=8 = 1 sums: u32 in 1..=8 = 1 line: i64 in 0..=1 << 20 = 0 walks: bool = false }
+// Its stores [walk] if they have registers for their places, and it [aligns] them if a block goes ahead of it.
+struct Several {
+  by: u32 in 1..=8 = 1
+  sums: u32 in 1..=8 = 1
+  line: i64 in 0..=1 << 20 = 0
+  walks: bool = false
+  aligns: bool = false
+}
 
 // What one block of the loop does.
 struct Work {
@@ -2041,6 +2060,7 @@ struct Work {
   lanes: u32        // Operations on lanes, those that take longer counted as several,
   chain: u32        // and how many of them stand one behind the other from a register that gathers to what it has then.
   other: bool       // Whether it does something else, such as a branch that all turns share.
+  late: bool        // Whether it loads something behind a store.
 }
 
 // How many operations on lanes as simple as a sum the step [at] of a block takes about as long as.
@@ -2075,7 +2095,10 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Work {
   for one in had.used() { if one.way == .gathers and one.lanes < length(far) { far[one.lanes] = 1 } }
   for at in c.own(trial) {
     let step = c.step(at)
-    if step.op == .load { wrap(made.loads += 1) }
+    if step.op == .load {
+      wrap(made.loads += 1)
+      if made.stores != 0 { made.late = true }
+    }
     if step.op == .store { wrap(made.stores += 1) }
     if step.op == .branch or step.op == .loop { made.other = true }
     let all = weight(&c, at)
@@ -2125,11 +2148,16 @@ positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several 
   if does.stores != 0 {
     let sums: u32 in 1..=2 = if does.chain == 0 then 1 else 2
     if does.lanes > 8 { return Several() }
-    if does.loads > does.stores { return Several(by = 4, sums = sums, line = 2 * long, walks = true) }
+    // What a loop gathers would have the turns twice that the block in front and the next one share.
+    let aligns = not does.late and not any(for one in l.carries.used() { one.way == .gathers })
+    if does.loads > does.stores {
+      return Several(by = 4, sums = sums, line = 2 * long, walks = true, aligns = aligns)
+    }
     return Several(
       by = if does.lanes == 1 or (does.lanes == 0 and does.loads != 0) then 2 else 4,
       sums = sums,
       line = long,
+      aligns = aligns,
     )
   }
   // In sixths of a cycle: three units work on lanes, and two load.
@@ -2277,6 +2305,22 @@ positional fn several(
     at = wrap(at + many.sums)
   }
   return gives.get(0) else nowhere
+}
+
+// The turns from the first one to one whose store begins at a multiple of 32 bytes: as few as make up [room] bytes, 32
+// or 64, or up to 31 bytes less.
+positional fn to_line(c: &Edited.Code, l: &Apart.Loop, b: &Block, room: u32) -> u32 {
+  let a = first(for one in l.accesses.used() where one.writes) else { return refuse(&b) }
+  let half = Pir.single(kind = .u32)
+  let word = Pir.single(kind = .u64)
+  let first = count(&c, &b, 0)
+  b.index = first
+  let place = turned(&c, &b, .wrap, turned(&c, &b, .convert, address(&c, &l, &b, a.near, b.width), word), half)
+  // Where turns go down the store ends at such a place.
+  let way = if b.back then two(&c, &b, .subtract, first, place) else place
+  let past = two(&c, &b, .bits_and, way, count(&c, &b, 31))
+  let left = two(&c, &b, .subtract, count(&c, &b, room), past)
+  return if b.bytes == 1 then left else two(&c, &b, .shift_right, left, count(&c, &b, trailing(b.bytes)))
 }
 
 // The lanes that leave in the block, as a mask, or those that go on, whichever is there.
@@ -2967,7 +3011,21 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       hands_over(&c, &l, &b, past, &short)
       b.to = c.step(asks).region
       let stop = two(&c, &b, .subtract, last, count(&c, &b, heap + (least - width) - 1))
+      if many.aligns {
+        // A store of 32 bytes that begins elsewhere than at a multiple of these takes Zen 2 a cycle more (a Steam Deck,
+        // 2026-12-24). So one block goes ahead, and the others begin at the first such place in it. It stores what it
+        // has behind the loop, for that may read what stands there now. By the model that takes 1 to 11 cycles in a row
+        // of a thousand numbers, which 11 blocks bring in, and there are 32 here.
+        b.holds = true
+        block(&c, &l, &b, past)
+        b.holds = false
+        past = to_line(&c, &l, &b, 32)
+      }
       past = several(&c, &l, &b, row, many, past, stop, starts.used())
+      for one in b.held.used() {
+        let _ = c.append(Pir.Step(op = .store, mark = one.mark), [one.value, one.to], c.no_values(), b.to)
+      }
+      b.held.count = 0
       let long = stack(Lists.List(u32))
       hands_over(&c, &l, &b, past, &long)
       c.room.push(&long, two(&c, &b, .at_most, past, end))
@@ -3401,6 +3459,46 @@ positional fn blocks(
   b.to = around
 }
 
+// Where a loop with masks begins its blocks, whose last turn is [last]: at the turn [first], or where it is long and
+// stores at the first one whose store begins at a multiple of 32 bytes. A store of 64 bytes takes Zen 4 3 cycles in
+// place of 2 where it begins anywhere else, and a long row 183 in place of 146 (a Steam Machine, 2026-12-25).
+//
+// What reads nothing that it writes does one whole block ahead, which the next one overlaps. By the model that takes 2 to
+// 6 cycles, and it pays from 1 KiB on. Any other loop has the turns up to there in a block through a mask. The next one waits for this if
+// it reads what is stored there, so that loop does it from 4 KiB on.
+positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32, first: u32) -> u32 {
+  let stores = any(for one in l.accesses.used() { one.writes })
+  if not stores or l.leaves or l.pack != nowhere or any(for one in l.carries.used() { one.way == .gathers }) {
+    return first
+  }
+  let around = b.to
+  let is_whole = repeats(&l)
+  let line = (if is_whole then 1024 else 4096) / clamp(b.bytes, 1, 8)
+  let mark = c.step(l.at).mark
+  let mean = c.step(l.at).mean
+  let is_long = two(&c, &b, .at_least, last, count(&c, &b, line))
+  let asks = fork(
+    &c,
+    &b,
+    is_long,
+    Pir.Step(mark = mark, mean = if mean == 0 then 0 else if mean - 1 > line then 2 else 1),
+  )
+  b.to = c.step(asks).region
+  let from = to_line(&c, &l, &b, if is_whole then 64 else 32)
+  if is_whole {
+    block(&c, &l, &b, first)
+  } else {
+    b.tail = put(&c, &b, Pir.Step(op = .lanes_first), [from], b.all.mask_of())
+    block(&c, &l, &b, if b.back then two(&c, &b, .subtract, from, count(&c, &b, 1)) else first)
+    b.tail = nowhere
+  }
+  yields(&c, &b, [from])
+  b.to = c.step(asks).other
+  yields(&c, &b, [first])
+  join(&c, &b, asks, around)
+  return c.result(asks)
+}
+
 // The same as [turns] with 64 bytes and masks: whole blocks as long as more than one is left, and then one more whose
 // mask has the turns that are left, one at least. So the loop itself has nothing to do behind them but the turn that
 // leaves, where what it hands on is not known, and the last one, where that is one of its own. It does all turns where
@@ -3494,6 +3592,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       number = if known then wholes else most / width + 1,
       mean = if known or step.mean == 0 then 0 else fixed64(max(i64(floor((usual - 1) / width)), 1)) + 1,
     )
+    if not known { past = begin_aligned(&c, &l, &b, last, past) }
     let given = stack(Lists.List(u32))
     let made = stack(Lists.List(u32))
     hands_on(&c, &l, &b, past, &given)
