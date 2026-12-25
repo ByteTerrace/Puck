@@ -1,8 +1,8 @@
-/// Plays what the passes over loops leave for the upper target, vectors of 64 bytes and masks, in the [Interpreter],
-/// against the loop as it was. So the steps for these are held to what they say, on any processor, and each byte that a
-/// loop reaches is known: the rows of a loop end where the memory of the program ends, and stand behind bytes that have
-/// to stay. A block that reads or writes one lane past its last turn goes [Interpreter.Stop.astray], which a processor
-/// shows only at the end of a page.
+/// Plays what the passes over loops leave, for the upper target vectors of 64 bytes and masks and for the other one
+/// several blocks of 32 bytes a turn, in the [Interpreter], against the loop as it was. So the steps for these are held
+/// to what they say, on any processor, and each byte that a loop reaches is known: the rows of a loop end where the
+/// memory of the program ends, and stand behind bytes that have to stay. A block that reads or writes one lane past its
+/// last turn goes [Interpreter.Stop.astray], which a processor shows only at the end of a page.
 module LaneTrials
 import Arenas
 import Backend
@@ -18,7 +18,7 @@ import Texts
 import Verifier
 
 // What each of them has around its loop: two rows of as many elements, of which one at least is there.
-const front: [u8] = ") -> (u64) effect sim {\n  %zero = const u64 0\n  %one = const u64 1\n  %some = lt %zero, %n\n  %all = if %some -> (u64) {\n"
+const front: [u8] = ") -> (u64) effect node {\n  %zero = const u64 0\n  %one = const u64 1\n  %some = lt %zero, %n\n  %all = if %some -> (u64) {\n"
 const back: [u8] = "    yield %out\n  } else {\n    yield %zero\n  }\n  return %all\n}\n"
 
 struct Loop { bytes: u32 in 1..=8 = 1 takes: [u8] body: [u8] }
@@ -184,10 +184,46 @@ const loops: [Loop] = [
         %out = convert u64, %r.3
 
     """,
+  ),
+  // A copy, and
+  Loop(
+    bytes = 4,
+    takes = "%v: ptr 4 by %n, %w: ptr 4 by %n, %n: u64",
+    body = """
+        %i.3 = loop bound 4294967295 ends carry(%i: u64 = %zero) -> (u64) {
+          %p = index %v, %i, 4
+          %q = index %w, %i, 4
+          %x = load u32, %q + 0
+          store %x, %p + 0
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2 while %more
+        }
+        %out = sub %i.3, %zero
+
+    """,
+  ),
+  // one number everywhere.
+  Loop(
+    bytes = 2,
+    takes = "%v: ptr 2 by %n, %w: ptr 2 by %n, %n: u64",
+    body = """
+        %x = load u16, %w + 0
+        %i.3 = loop bound 4294967295 ends carry(%i: u64 = %zero) -> (u64) {
+          %p = index %v, %i, 2
+          store %x, %p + 0
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2 while %more
+        }
+        %out = sub %i.3, %zero
+
+    """,
   )
 ]
 
-const most: u32 = 150
+// Up to as many elements, which for numbers of 32 bits is past the length from which on a turn has several blocks.
+const most: u32 = 300
 const room: u32 = 8 * (2 * most + 8)
 
 // What a run left: its answer, or that it did not come to the end.
@@ -217,9 +253,9 @@ positional fn played(m: &Pir.Module, memory: &[u8; room], bytes: u32 in 1..=8, n
   return left
 }
 
-// Whether the code that the passes make of loop number [nth] does the same as the loop itself, for each count up to
-// [most], and has vectors of 64 bytes and masks.
-positional fn plays(nth: u32 in 0..length(loops)) -> bool {
+// Whether the code that the passes make of loop number [nth] for the [upper] target or the other one does the same as
+// the loop itself, for each count up to [most]. For the upper one it has vectors of 64 bytes and masks.
+positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
   let own = loops[nth]
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 786432]))
@@ -238,7 +274,7 @@ positional fn plays(nth: u32 in 0..length(loops)) -> bool {
   bench.code.room.open(&bench.code.arena.source)
   let body = stack(Pir.Body)
   let f = m.functions.get(0) else { return false }
-  let target = Backend.Target(executable = false, platform = .win64, upper = true)
+  let target = Backend.Target(executable = false, platform = .win64, upper = upper)
   if not bench.passed(&m, Selection.index(&supply, &m), terms.used(), f, target, &body) { return false }
   // The same module with those steps.
   let rows = stack(Pir.begin(of = &made))
@@ -250,8 +286,21 @@ positional fn plays(nth: u32 in 0..length(loops)) -> bool {
   supply.push_all(&made.names, body.names)
   Pir.finish(of = &made, function = &rows)
   if let first = &made.functions.used()[0] { first.take_code(rows) }
+  // The passes leave distances below zero behind an address, which no module that is read has.
+  let distances: &[i64] = supply.zeros(made.steps.count)
+  for k in 0..length(distances) {
+    let row = &made.steps.used()[k] else { return false }
+    if (row.op == .load or row.op == .store) and row.number < 0 {
+      distances[k] = row.number
+      row.number = 0
+    }
+  }
   if not Verifier.verify(of = &made, told = &told, from = &kept.source) or supply.short { return false }
-  if not any(for step in body.steps { step.op == .load_lanes }) { return false }
+  for k in 0..length(distances) {
+    let row = &made.steps.used()[k] else { return false }
+    if distances[k] != 0 { row.number = distances[k] }
+  }
+  if upper and not any(for step in body.steps { step.op == .load_lanes or step.op == .store_lanes }) { return false }
 
   for n in 0..=most {
     let one = stack([u8; room])
@@ -275,4 +324,4 @@ positional fn plays(nth: u32 in 0..length(loops)) -> bool {
   return true
 }
 
-property(nth: u32 in 0..length(loops)) { plays(nth) }
+property(nth: u32 in 0..length(loops), upper: bool) { plays(nth, upper) }

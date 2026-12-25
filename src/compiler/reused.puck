@@ -6,6 +6,8 @@
 ///   it takes the register.
 /// - A zero that is made between a comparison and what asks for its flags goes in front of the comparison, where `xor`
 ///   may change the flags.
+/// - A comparison of registers or numbers that the flags still tell of is needless, as the second one of `if a < b { ..
+///   } else if a > b { .. }`.
 ///
 /// What is known ends at a label, unless one jump alone goes there, which stands in front of it, and nothing runs into
 /// it: then it is what was known at that jump. The words are those that [Registers] gave to values: no address leads to
@@ -44,6 +46,8 @@ export struct Known {
   words: Words
   at: [i32; 16]        // By register the word that it holds,
   known: u32           // if its bit is set.
+  asked: Assembler.Note        // The comparison that the flags tell of,
+  is_asked: bool       // if they do.
   ends: bool           // Nothing goes on behind the last note ([Notes.goes_on]).
   ready: bool          // Whether [open] made room for the labels.
   body: u32            // How many notes of the body were gone through, and of those that seldom run.
@@ -53,6 +57,8 @@ export struct Known {
   met: &[u32]
   kept: &[i32]         // Sixteen words for each label,
   kept_known: &[u32]   // and which of them count.
+  kept_asked: &[Assembler.Note]
+  kept_is_asked: &[bool]
   back: &[bool]        // Whether a jump to the label stands behind it ([goes_back]).
 }
 
@@ -64,6 +70,8 @@ export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, l
   w.met = n.supply.zeros(labels)
   w.kept = n.supply.zeros(16 * u64(labels))
   w.kept_known = n.supply.zeros(labels)
+  w.kept_asked = n.supply.zeros(labels)
+  w.kept_is_asked = n.supply.zeros(labels)
   w.back = n.supply.zeros(labels)
   w.ready = not n.supply.short
 }
@@ -127,6 +135,8 @@ positional fn meet(w: &Known, label: u32, more: u32) -> u32 {
 // Leaves what is known for the [label], or takes what was left there.
 positional fn keep(w: &Known, label: u32) {
   w.kept_known[label] = w.known else { return }
+  w.kept_asked[label] = w.asked else { return }
+  w.kept_is_asked[label] = w.is_asked else { return }
   for r: u32 in 0..16 { w.kept[16 * u64(label) + r] = w.at[r] else { return } }
 }
 positional fn take(w: &Known, label: u32) {
@@ -134,6 +144,29 @@ positional fn take(w: &Known, label: u32) {
   let known = w.kept_known[label] else { return }
   for r: u32 in 0..16 { w.at[r] = w.kept[16 * u64(label) + r] else { return } }
   w.known = known
+  w.asked = w.kept_asked[label] else { return }
+  w.is_asked = w.kept_is_asked[label] else { return }
+}
+
+// Whether [n] compares registers, or one with a number, and does nothing else.
+positional fn compares(n: Assembler.Note) -> bool {
+  let is_one = (n.row == 0 and n.member == with_compare) or n.row == test
+  return is_one and n.count == 2 and n.a < 16 and (n.numbered or n.b < 16)
+}
+
+// Takes the instruction [n] to what the flags tell of. Returns whether they do that of [n] already.
+positional fn ask(w: &Known, n: Assembler.Note) -> bool {
+  if compares(n) {
+    if w.is_asked and w.asked == n { return true }
+    w.asked = n
+    w.is_asked = true
+    return false
+  }
+  let does = Assembler.effects(n)
+  let changes = n.row == call or does.told != .kept
+  let reads = (1u32 << (w.asked.a & 15)) | (if w.asked.numbered then 0 else 1u32 << (w.asked.b & 15))
+  if changes or does.written & reads != 0 { w.is_asked = false }
+  return false
 }
 
 // Takes [n] to what is known. Returns it as it stands then, or `none` if it is needless.
@@ -142,6 +175,7 @@ positional fn pass(w: &Known, n: Assembler.Note) -> Assembler.Note? {
   if n.frame != 0 { w.known = 0 }
   if n.what == .instruction {
     w.ends = not Notes.goes_on(n)
+    if ask(&w, n) { return none }
     return reuse(&w, n)
   }
   if n.what == .jump {
@@ -150,14 +184,19 @@ positional fn pass(w: &Known, n: Assembler.Note) -> Assembler.Note? {
     if w.ends { w.known = 0 }
   } else if n.what == .bind {
     let alone = (w.met[n.label] else 0) == 1 and not (w.back[n.label] else true)
+    w.is_asked = false
     if w.ends and alone { take(&w, n.label) } else { w.known = 0 }
     w.ends = false
   } else if n.what == .load {
+    // It may change the flags where nothing asks for them, and who does so further on is not looked for there.
+    w.is_asked = false
     w.known = w.known & ~(1u32 << (n.a & 15))
     w.ends = false
   } else if n.what == .sign {
+    w.is_asked = false
     w.ends = false
   } else {
+    w.is_asked = false
     w.known = 0
   }
   return n
@@ -266,6 +305,30 @@ positional fn lift(notes: [Assembler.Note], i: u64, first: u32, ahead: &[u32]) {
     ahead[i] = wrap(u32(i - back + 1)) else { return }
     return
   }
+}
+
+// `if a < b { .. } else if a > b { .. }` compares once. Behind a sum it compares again.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let other = n.new_label()
+  let compare = Assembler.Note(row = 0, member = with_compare, size = 8, a = rax, b = rdx, count = 2)
+  n.add(compare)
+  n.jump_if_so(.greater_or_equal, other)
+  n.add(Assembler.Note(row = 0, size = 8, a = rax, b = rdx, count = 2))
+  n.add(compare)
+  n.put(ret, 4, 0, 0, 0)
+  n.bind(other, 0)
+  n.add(compare)
+  n.jump_if_so(.greater, other)
+  n.add(compare)
+  n.gather()
+  run(&n, 0, Words())
+  let notes = n.body.used()
+  // The label has a jump behind it too, so there it compares again, and behind that jump it does not.
+  length(notes) == 8 and notes[3] == compare and notes[5].what == .bind and notes[6] == compare
 }
 
 positional fn word(a: u8, b: u8, row: u16) -> Assembler.Note {
