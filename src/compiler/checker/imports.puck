@@ -1,7 +1,7 @@
 /// What a module sees of others. All that an interface shows gets the name here by which the source calls it. After
-/// `import Lists`, the name `Lists.push` stands for a row of [Checking.Checking.functions] as `push` does in the module
-/// itself, so that whoever looks a name up has nothing to know of modules. Such a row has no node, and those of this
-/// module come before it.
+/// `import Lists`, or where the source just writes it, the name `Lists.push` stands for a row of
+/// [Checking.Checking.functions] as `push` does in the module itself, so that whoever looks a name up has nothing to
+/// know of modules. Such a row has no node, and those of this module come before it.
 ///
 /// `orders.push(x)` calls a function of the module that declares the type of `orders`, imported or not. So the
 /// interfaces of these modules are read too. Their names are there, but a source that writes one gets no further than
@@ -46,6 +46,17 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   see(&c, name)
 }
 
+/// Has the names [all] stand for modules as an `import` of each does: those that the code names without one
+/// ([Mentions]). What the module declares by one of these names stays what it is.
+export positional fn declare_named(c: &Checking.Checking, all: [[u8]]) {
+  for one in all {
+    let name = c.name(one)
+    if c.meaning(name).means != .nothing { continue }
+    c.mean(name, .module, Checking.unimported)
+    see(&c, name)
+  }
+}
+
 /// Has [name] stand for the module of that name, whose state an input is, as an `import` does.
 export positional fn bring(c: &Checking.Checking, name: u32) {
   if c.meaning(name).means == .nothing { c.mean(name, .module, 0) }
@@ -57,9 +68,9 @@ export positional fn owner_of(c: &Checking.Checking, name: [u8]) -> u32 {
   return c.entered(Types.Type(form = .owner, name = c.run(name)))
 }
 
-/// Reads the interfaces of the modules that are imported, and of those that declare the types in these. `==` of two
-/// views calls a function of `Views`, `hash` one of `MulCrc`, and a population those of `Populations`, which nobody has
-/// to import for that.
+/// Reads the interfaces of the modules that are imported or named, and of those that declare the types in these. `==`
+/// of two views calls a function of `Views`, `hash` one of `MulCrc`, and a population those of `Populations`, which
+/// nobody has to import for that.
 export positional fn read(c: &Checking.Checking) {
   if c.is_shown("Views") { see(&c, c.name("Views")) }
   if c.is_shown("MulCrc") { see(&c, c.name("MulCrc")) }
