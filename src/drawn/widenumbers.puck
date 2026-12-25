@@ -1,0 +1,199 @@
+/// Numbers of up to 256 bits for a model, worked out on words of 32 bits by plain steps. No operation here is one that
+/// the compiler has to make of several words, so a fault in those cannot also be here.
+///
+/// A number of a narrower type lies in all eight words as it would in 256 bits: with its sign, or with zeros.
+module WideNumbers
+import Sheets
+
+/// The words of a number, the lowest first.
+export const words: u32 = 8
+
+/// The type of a number.
+export struct Type { bits: u32 = 32 is_signed: bool = false }
+
+/// Two numbers and what becomes of them.
+export struct Desk { a: [u32; 8] b: [u32; 8] to: [u32; 8] }
+
+/// What [work] can do.
+export enum Does: u8 {
+  first = 0
+  both = 1        // `a & b`
+  either = 2      // `a | b`
+  one_of = 3      // `a ^ b`
+  not_second = 4  // `a & ~b`
+  sum = 5
+  difference = 6
+  product = 7
+}
+
+const top: u32 = 0x80000000
+
+/// Whether the highest bit of [a] is set.
+export positional fn is_high(a: [u32]) -> bool { return (a[7] else 0) & top != 0 }
+
+/// Makes what lies in [Desk.to] a number of [type]: the bits above it become its sign, or 0.
+export positional fn cut(d: &Desk, type: Type) {
+  let last = (max(type.bits, 1) - 1) / 32
+  let own = (max(type.bits, 1) - 1) % 32
+  let from = d.to[last] else 0
+  let is_filled = type.is_signed and (from >> own) & 1 == 1
+  let fill: u32 = if is_filled then greatest(u32) else 0
+  for i in 0..words {
+    if i > last {
+      d.to[i] = fill
+    } else if i == last and own < 31 {
+      let mask = (1u32 << (own + 1)) - 1
+      d.to[i] = (from & mask) | (fill & ~mask)
+    }
+  }
+}
+
+/// Works out [does] of [Desk.a] and [Desk.b].
+export positional fn work(d: &Desk, does: Does, type: Type) {
+  if does == .product {
+    multiply(&d)
+    cut(&d, type)
+    return
+  }
+  var carry: u64 = if does == .difference then 1 else 0
+  for i in 0..words {
+    let a = d.a[i]
+    let b = d.b[i]
+    let sum = u64(a) + u64(if does == .difference then ~b else b) + carry
+    if does == .sum or does == .difference { carry = min(sum >> 32, 1) }
+    d.to[i] = match does {
+      first { a }
+      both { a & b }
+      either { a | b }
+      one_of { a ^ b }
+      not_second { a & ~b }
+      sum { wrap(sum) }
+      difference { wrap(sum) }
+      product { 0 }
+    }
+  }
+  cut(&d, type)
+}
+
+// The lowest eight words of a product. Halves of words keep each step within 64 bits.
+positional fn multiply(d: &Desk) {
+  for i in 0..words { d.to[i] = 0 }
+  for i in 0..words {
+    var carry: u32 = 0
+    for k in 0..words {
+      let at = i + k
+      if at >= words { break }
+      let sum = u64(d.a[i]) * u64(d.b[k]) + u64(d.to[at]) + carry
+      d.to[at] = wrap(sum)
+      carry = u32(sum >> 32)
+    }
+  }
+}
+
+/// Moves the bits of [Desk.a] up by [by].
+export positional fn up(d: &Desk, by: u32, type: Type) {
+  let whole = by / 32
+  let part = by % 32
+  for i in 0..words {
+    let high = if i >= whole then d.a[i - whole] else 0
+    let low = if i > whole then d.a[i - whole - 1] else 0
+    d.to[i] = if part == 0 then high else wrap(high << part) | (low >> (32 - part))
+  }
+  cut(&d, type)
+}
+
+/// Moves the bits of [Desk.a] down by [by]. Its sign comes in from above, if it has one.
+export positional fn down(d: &Desk, by: u32, type: Type) {
+  let whole = by / 32
+  let part = by % 32
+  let fill: u32 = if type.is_signed and is_high(d.a) then greatest(u32) else 0
+  for i in 0..words {
+    let low = d.a[i + whole] else fill
+    let high = d.a[i + whole + 1] else fill
+    d.to[i] = if part == 0 then low else (low >> part) | wrap(high << (32 - part))
+  }
+  cut(&d, type)
+}
+
+/// Whether [Desk.a] is less than [Desk.b].
+export positional fn is_less(d: &Desk, type: Type) -> bool {
+  let turn: u32 = if type.is_signed then top else 0
+  for back in 0..words {
+    let i = words - 1 - back
+    let a = d.a[i] ^ (if back == 0 then turn else 0)
+    let b = d.b[i] ^ (if back == 0 then turn else 0)
+    if a != b { return a < b }
+  }
+  return false
+}
+
+/// Whether [Desk.a] is [Desk.b].
+export positional fn is_equal(d: &Desk) -> bool { return not any(for i in 0..words { d.a[i] != d.b[i] }) }
+
+/// Writes the number in [a], of [type].
+export positional fn write(to: &Sheets.Sheet, a: [u32], type: Type) {
+  let is_negative = type.is_signed and is_high(a)
+  let own = stack(Desk)
+  for i in 0..words { own.b[i] = a[i] else 0 }
+  if is_negative {
+    // The size of the least number is none of its type, so that one is named.
+    work(&own, .difference, type)
+    if is_high(own.to) {
+      write_name(&to, "least(", type)
+      to.put(")")
+      return
+    }
+    to.put("-")
+  } else {
+    for i in 0..words { own.to[i] = own.b[i] }
+  }
+  to.put("0x")
+  var is_begun = false
+  for back in 0..words {
+    let one = own.to[words - 1 - back]
+    if one == 0 and not is_begun and back != words - 1 { continue }
+    to.hex(one, 8)
+    is_begun = true
+  }
+}
+
+/// Writes [before] and the name of [type].
+export positional fn write_name(to: &Sheets.Sheet, before: [u8], type: Type) {
+  to.put(before)
+  to.count(if type.is_signed then "i" else "u", type.bits)
+}
+
+positional fn load(d: &Desk, a: [u32], b: [u32]) {
+  for i in 0..words {
+    d.a[i] = a[i] else 0
+    d.b[i] = b[i] else 0
+  }
+}
+
+positional fn holds(d: &Desk, all: [u32]) -> bool {
+  return not any(for i in 0..words { d.to[i] != (all[i] else 0) })
+}
+
+// Answers of Python, which has numbers of any size.
+example {
+  let u = Type(bits = 256)
+  let d = stack(Desk)
+  load(&d, [0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 1, 2, 3, 4], [1, 0, 0, 0, 0, 0, 0, 0xFFFFFFFF])
+  work(&d, .sum, u)
+  holds(&d, [0, 0, 0, 0, 2, 2, 3, 3])
+  work(&d, .difference, u)
+  holds(&d, [0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 1, 2, 3, 5])
+  not is_less(&d, Type(bits = 256, is_signed = true)) and is_less(&d, u) and not is_equal(&d)
+}
+example {
+  let i = Type(bits = 128, is_signed = true)
+  let d = stack(Desk)
+  let ones = greatest(u32)
+  load(&d, [0x89ABCDEF, 0x01234567, 0x89ABCDEF, 0x81234567, ones, ones, ones, ones], [3, 0, 0, 0, 0, 0, 0, 0])
+  down(&d, 36, i)
+  holds(&d, [0xF0123456, 0x789ABCDE, 0xF8123456, ones, ones, ones, ones, ones])
+  up(&d, 100, i)
+  holds(&d, [0, 0, 0, 0x9ABCDEF0, ones, ones, ones, ones])
+  work(&d, .product, i)
+  holds(&d, [0x9D0369CD, 0x0369D036, 0x9D0369CD, 0x8369D036, ones, ones, ones, ones])
+}
