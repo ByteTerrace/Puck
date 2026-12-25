@@ -1,0 +1,7 @@
+module Countdowns
+fn last(x: u32) -> u32 {
+  var left = x
+  while left > 1 bound 3 { left -= 1 }
+  return left
+}
+workload(x: u32 in 8..10) { last(x = x) }

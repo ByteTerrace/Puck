@@ -83,6 +83,15 @@ export fn read_until(r: &Cursor, delimiter: u8) -> [u8]? {
   return part
 }
 
+// A word of a line.
+workload(n: u32 in 1..=12, m: u32 in 0..=60) {
+  let text = stack([u8; 73])
+  for i in 0..73 { text[i] = 'a' }
+  text[n] = ' '
+  let r = stack(Cursor(rest = text[0..n + 1 + m]))
+  read_until(r = &r, delimiter = ' ')
+}
+
 /// Returns the text before the next [delimiter] and moves [r] past that, or returns all that is left if there is no
 /// such byte. So this goes through all lines, with or without an end behind the last one:
 ///
@@ -196,6 +205,14 @@ example {
 /// Returns whether [text] begins with [front]. Every text begins with an empty one.
 export fn starts_with(text: [u8], front: [u8]) -> bool {
   return length(front) <= length(text) and text[0..length(front)] == front
+}
+
+// A line and a word of up to 10 bytes, with which one in two begins.
+workload(n: u32 in 1..=40, m: u32 in 1..=10, is_there: bool) {
+  let text = stack([u8; 40])
+  let front = stack([u8; 10])
+  if not is_there { front[0] = 1 }
+  starts_with(text = text[0..n], front = front[0..m])
 }
 
 /// Returns whether [text] ends with [end]. Every text ends with an empty one.
@@ -1271,6 +1288,13 @@ export fn shortened(w: &Writer) -> [u8] {
   return own.to[0..end]
 }
 
+// Texts that fit, but for one in eight.
+workload(n: u32 in 1..=72) {
+  let w = stack(Writer(to = stack([u8; 64])))
+  w.write(stack([u8; 72])[0..n])
+  shortened(w = &w)
+}
+
 /// Empties [w], for the next text in the same room.
 export fn clear(w: &Writer) {
   let own = w
@@ -1380,6 +1404,12 @@ export fn write_value(w: &Writer, value: T) where T in integer {
 /// Writes what [decimal] returns for [value].
 export fn write_number(w: &Writer, value: T) where T in integer {
   w.write(decimal(value, stack([u8; longest_number])))
+}
+
+// Numbers of 1 to 10 digits.
+workload(value: u32, shift: u32 in 0..32) {
+  let w = stack(Writer(to = stack([u8; 64])))
+  write_number(w = &w, value = value >> shift)
 }
 
 /// Writes what [padded] returns for [value] and [least].

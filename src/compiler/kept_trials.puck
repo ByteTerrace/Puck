@@ -150,6 +150,7 @@ export positional fn front_of(side: Side, compiler: [u8], secret: u64, room: &Su
   let _ = p.word(u32(side))
   match side {
     native {
+      let _ = p.digest(OwnCode.digest_of(OwnCode.maker, compiler))
       let _ = p.digest(OwnCode.digest_of(OwnCode.trial, compiler))
       let _ = p.digest(OwnCode.digest_of(OwnCode.host, compiler))
     }
@@ -208,7 +209,7 @@ positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: Trial
   host.answers.put(&room, &to)
 }
 
-// Puts what [Tried.run] reads of the blocks of [c] beside their code in [m].
+// Puts what [Tried.make] and [Tried.try_nth] read of the blocks of [c] beside their code in [m].
 positional fn put_blocks(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply, to: &Lists.List(u32)) {
   let rows = Merged.by_symbol(&room, &m)
   for k in 0..c.tests.count {
@@ -259,6 +260,16 @@ positional fn key_with(m: &Pir.Module, room: &Supplies.Supply, words: [u32]) -> 
 /// Whether [held] knows that the trial with [key] passed. Then [to] gets its counts.
 export positional fn find(held: &KeptResults.Results, key: [u8], to: &Tried.Told) -> bool {
   let words = held.find(key) else { return false }
+  return read_told(words, &to)
+}
+
+/// The same for several threads at a time ([KeptResults.look]).
+export positional fn look(held: &KeptResults.Results, key: [u8], to: &Tried.Told) -> bool {
+  let words = held.look(key) else { return false }
+  return read_told(words, &to)
+}
+
+positional fn read_told(words: [u32], to: &Tried.Told) -> bool {
   if length(words) != told_words { return false }
   to.examples = words[0]
   to.properties = words[1]
@@ -404,6 +415,7 @@ example {
     call = ptr(8),
     browser = TrialPages.Browser(module = null, drop = null),
     stack = 1 << 28,
+    seats = 1,
     sha = true,
     upper = true,
     windows = false,

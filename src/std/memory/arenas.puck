@@ -510,6 +510,16 @@ workload(bytes: u64 in 1..=2048) {
 /// which is the longest: what is filled and emptied in turns then finds room for as much as it once had.
 export fn reset(of: &Arena, to: u64) ends of since to { of.reset_keeping(to = to, spare = kept) }
 
+// Work of up to 4 KB that nobody needs any more, behind what stays.
+workload(kept_bytes: u32 in 0..=256, bytes: u32 in 1..=4096) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 8192]))
+  let _ = arena.take(kept_bytes)
+  let mark = arena.mark()
+  let _ = arena.take(bytes)
+  reset(of = &arena, to = mark)
+}
+
 /// Does [reset], but keeps up to [spare] bytes above the new mark instead of [kept]. More of them suit an arena that is
 /// filled and emptied in turns: clearing a page takes less time than giving it back and taking a new one.
 export fn reset_keeping(of: &Arena, to: u64, spare: u64) ends of since to {
@@ -724,6 +734,16 @@ export fn close(of: &Arena) ends of {
     give_back(by = &system, one = one, kind = kind)
     one = next
   }
+}
+
+// One range, without what the system takes to have it back.
+workload(bytes: u32 in 1..=4096) {
+  let system = stack(Pages.System)
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  arena.by = address(system)
+  let _ = arena.take(bytes)
+  close(of = &arena)
 }
 
 /// Returns the number of bytes in use, including padding and space left behind by [resize].

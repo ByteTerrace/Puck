@@ -253,7 +253,7 @@ const longest_tried: u32 = 2 * chunk + 12
 // How far below the source a test of [copy] writes: past one chunk.
 const most_down: u32 = chunk + 1
 
-// The [copy] `workload` uses 64 byte counts sampled evenly from all calls in `spec/records`.
+// The [copy] `workload` uses 64 byte counts sampled evenly from all calls that the worlds and their node made of it.
 const recorded: [u64] = [
   0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 8, 8, 12, 12, 12, 14, 14,
   14, 14, 16, 16, 16, 16, 18, 18, 19, 19, 32, 32, 32, 32, 32, 32, 32, 32, 45, 45, 64, 184, 256, 777, 4096, 4096, 8192
@@ -500,6 +500,17 @@ example {
   is_less(a = "a", b = "ab")
 }
 
+// Two names, some of which begin alike.
+workload(n: u32 in 1..=31, m: u32 in 1..=31, same: u32 in 0..=31) {
+  let a = stack([u8; 31])
+  let b = stack([u8; 31])
+  for i in 0..31 {
+    a[i] = 'a' + u8(i % 26)
+    b[i] = if i < same then a[i] else 'z'
+  }
+  is_less(a = a[0..n], b = b[0..m])
+}
+
 // Byte reversal puts the first byte in the most significant position for unsigned comparison.
 fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
 
@@ -536,6 +547,13 @@ property(n: u32 in 0..=longest_tried) {
     }
     of[i] = 0
   }
+}
+
+// Structs and buffers, of which one in two has a byte that is not zero.
+workload(n: u32 in 1..=128, at: u32 in 0..256) {
+  let block = stack([u8; 256])
+  block[at] = 1
+  is_zero(of = block[0..n])
 }
 
 // Two loads the size of [by] cover up to `2 * size(T)` bytes. Return `none` if even one load cannot fit.
