@@ -9,7 +9,7 @@ If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).
 
-`check --each` gives its files to [processes of puckc itself](each.puck), four at a time
+`check --each` gives its files to [processes of puckc itself](each.puck), one for each core
 or as many as `--cores` says. A fault that ends puckc on one file so ends one of these:
 that file fails with the code of the process and the line of the fault, the others are
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
@@ -77,13 +77,15 @@ sources, and after an edit checks and makes only what differs. Commands have to 
 since the paths of the sources as they are named from there are part of what is compared. Any number of commands can use
 the folder at once. Only what `reference` keeps is of one tree, and `seed`, `hashes` and `times` take nothing from there.
 
-Linking the compiler takes about 330 MB and checking it 550 MB, however much there is. Leave that much for each command
-that runs at once. A build uses one core for most of its time and never more than four, so it needs no limit while there
-are at least as many cores as builds. With more, give each agent `PUCK_CORES=1`, or `--cores 1` for one command.
-`check --each` keeps all its cores at work all the time: it has a process for each, four unless a number is said, and
-over the cases of this checkout one of them held 120 MB at most. The
-ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share of the
-cores, rounded down. What comes out is the same with any number.
+A command uses all cores of the machine, or as many as `--cores` says. Two threads of one core count as one. It checks
+modules [at the same time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines
+with `=>` side by side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more
+takes memory for the modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four
+and 710 MB on eight, and a check of the library with nothing kept 110, 230 and 380 MB. A check of the compiler with
+all its blocks takes 0.7, 1.1 and 1.5 GB, and with `--web` 1.1, 1.9 and 2.6 GB. So give each of several agents its
+share of the cores with `PUCK_CORES=4`, or `--cores 4` for one command. `check --each` keeps all its cores at work all
+the time: it has a process for each, and over the cases of this checkout one of them held 120 MB at most. The ticks of
+`run` take every core that they get. What comes out is the same with any number.
 
 No build takes anything away from the folder. It grows by what each edit makes anew: some megabytes for most, more
 than a hundred for one that changes what a module shows to most others, and some two hundred for each compiler. Whatever
@@ -371,14 +373,16 @@ keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says 
 how many lines with `=>` were settled and priced and how, each version of a function for itself, how many modules were
 known by their texts, checked with their blocks, known by their code, tried or without a key, and why, and how long the parts
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
-it says how long each phase took. It names the five modules whose check took longest, without the time for their lines
-with `=>`, which hangs on how many of these are known. With `check --each` it says how many files of each kind there
+it says how long each phase took. With `check` it says how long the check of the modules and the trial of their blocks
+took, and how many modules and blocks each thread had. It names the five modules whose check took longest, without the
+time for their lines with `=>`, which hangs on how many of these are known. With `check --each` it says how many files of each kind there
 are and how many seconds their processes took for them, how many processes it started and how many files one ended,
 and how many marks and bytes of records there were. Images of several modules are made at the same time, each on a
 thread of its own, so their parts together can take longer than the edit. Each has only its own functions from the
 last build, and none that another image makes just then. The machine code of the functions that an image or a program
 has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never hangs on how many
-there are.
+there are, and neither does what is kept: `puckc hashes` links the compiler once on several cores and once on one, and
+`PUCK_KEPT=prove` with `--cores 1` finds out again what more of them kept.
 `PUCK_KEPT=prove` checks every module, proves and prices every line, tries every block and makes every program, image,
 function and shader again that was kept, and stops at the first that differs: then a key leaves something out. A result
 that differs goes from its file. `PUCK_GUARD=1` and `PUCK_PROOFS` try every block too. `PUCK_KEPT=doubt` shows that the

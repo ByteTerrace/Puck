@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Commands, Comments, Connections, Costs, Coverage, Cpu, Crews, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Keeping, KeptModules, KeptTrials, Linking, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, PageServing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Systems, Terminal, Ticked, TickEnvs, Timing, TrialCode, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, WebPages, Weighed, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Commands, Comments, Connections, Costs, Coverage, Cpu, Crews, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Keeping, KeptModules, KeptTrials, Linking, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, PageServing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Shifts, Symbols, Systems, Terminal, Ticked, TickEnvs, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, WebPages, Weighed, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
@@ -64,8 +64,8 @@ fn command(start: ptr) -> u32 {
 }
 
 // Puts the words of [all] behind the first one into [rest], without the two options that every command takes: `--cores`
-// with a number and `--kept-at` with a folder. They win over `PUCK_CORES` and `PUCK_KEPT_AT`. Returns `false` once it
-// said what is wrong with one.
+// with a number and `--kept-at` with a folder. They win over `PUCK_CORES` and `PUCK_KEPT_AT`. Nobody but [Cases] says
+// `--take-only`. Returns `false` once it said what is wrong with one.
 positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
   let number = m.variable("PUCK_CORES")
   if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
@@ -74,6 +74,10 @@ positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(She
   while at < length(all) bound 1024 {
     let one = all[at]
     at += 1
+    if one.text == "--take-only" {
+      m.only_takes = true
+      continue
+    }
     if one.text != "--cores" and one.text != "--kept-at" {
       m.room.push(&rest, one)
       continue
