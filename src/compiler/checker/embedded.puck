@@ -46,8 +46,8 @@ positional fn is_json(c: &Checking.Checking, node: u32) -> bool {
       and c.word(node, 2) == "constant"
 }
 
-/// The text that the call [node] of `file` or the text [node] is, or `none` once it is told why there is none. [name]
-/// gets the name of the file.
+// The text that the call [node] of `file` or the text [node] is, or `none` once it is told why there is none. [name]
+// gets the name of the file.
 positional fn text_of(c: &Checking.Checking, node: u32, name: &Named) -> [u8]? {
   if c.kind(node) == .Text { return c.tree.tokens.value(c.tree.node(node).first) }
   let first = c.first(c.first(c.part(node, 1)))

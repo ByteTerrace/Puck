@@ -117,7 +117,7 @@ export struct Work {
   names: u32 = 0
 }
 
-// The function number [nth] of those for [type]: it reads or writes a value. With a [tag], the run of a name, it is a
+// A function for [type]: it reads or writes a value. With a [tag], the run of a name, it is a
 // struct that lies in the object of an enum, whose member of that name says the variant.
 // For writing, [says] is the name of the variant.
 export struct Job { type: u32 tag: u32 = 0 says: u32 = 0 }
@@ -308,7 +308,7 @@ export positional fn type_name(w: &Work, c: &Checking.Checking, type: u32) -> [u
   return c.kept.joined(["json__type_", number(&c, at + 1)])
 }
 
-// The name of the function that reads or writes [type], which is made if it is not there.
+// The name of the function that does [job], which is made if it is not there.
 positional fn function(w: &Work, c: &Checking.Checking, job: Job) -> [u8] {
   let at = first_position(for one in w.jobs.used() where one == job) else w.jobs.count
   if at == w.jobs.count { c.kept.push(&w.jobs, job) }

@@ -36,6 +36,12 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, and [SystemErrors](text/systemerrors.puck) puts into words why a system did
   not take one.
+- [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
+  values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
+  [JsonRooms](text/jsonrooms.puck) does the same with a supply, for lists and maps of any length, and takes a document that
+  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
+  [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
+  and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - [ByteBlocks](text/byteblocks.puck) for a loop over all bytes of a text: blocks of 64 with the last one filled up, for
   `positions`, `look_up` and `pack`, and eight bytes as one number for texts that are shorter than a block.
 - [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
