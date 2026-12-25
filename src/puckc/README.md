@@ -240,8 +240,9 @@ builds, restarts and momentarily empty files.
 `--keep name=file` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
 zeros behind it.
 
-`--network` lets the world in the window send and get [letters](../../spec/input.md#9-letters-between-machines) over UDP.
-Without it a world can ask for that and gets nothing. `puckc page --serve --network` does the same for pages.
+`--network` lets the world in the window, or with `--headless` the one that would be in it, send and get
+[letters](../../spec/input.md#9-letters-between-machines) over UDP. Without it a world can ask for that and gets
+nothing. `puckc page --serve --network` does the same for pages.
 
 ## A page of the web
 

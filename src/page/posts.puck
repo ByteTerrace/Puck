@@ -1,0 +1,35 @@
+/// Letters by the functions of the page, which has a WebSocket to its server for them.
+raw module WebPosts implements Posts
+import Mails
+
+foreign c {
+  fn find(name: ptr) -> ptr
+  // Hands on the letters of a [Mails.Box], or puts those that came into one, whose number it returns.
+  fn mail(box: ptr) -> u32
+}
+
+// The functions of the page for letters, by their addresses.
+struct Postbox { post: ptr collect: ptr }
+
+export fn post(host: Host, socket: &[u8; 64], box: ptr) {
+  let own = &Postbox(address(socket))
+  if own.post == null {
+    let all = host.sym(library = "page", symbol = "find")
+    if all == null { return }
+    own.post = find(at = all, name = "mail_post")
+    own.collect = find(at = all, name = "mail_collect")
+  }
+  if own.post != null { let _ = mail(at = own.post, box = box) }
+}
+
+export fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool {
+  let own = &Postbox(address(socket))
+  if own.collect == null { return false }
+  let came = &Mails.Box(box)
+  came = Mails.Box()
+  let _ = mail(at = own.collect, box = box)
+  // What came is of no use but as it should be.
+  came.count = min(came.count, Mails.letters_most)
+  for i in 0..Mails.letters_most { came.letters[i].length = min(came.letters[i].length, Mails.bytes_most) }
+  return came.count != 0
+}

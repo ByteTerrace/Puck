@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, Frames, Gpu, Headless, Identities, Linux, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, Win
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, Frames, Gpu, Headless, Identities, Linux, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, WebPosts, Win, WinPosts
 import Boots
 import Bytes
 import Devices
@@ -20,6 +20,7 @@ import Os
 import PlanMigrations
 import Plans
 import Players
+import Posts
 import PresentSlots
 import Readers
 import Refusals
@@ -1924,7 +1925,7 @@ positional fn seal_world(host: Host, node: &State, i: u32) {
     let mail = &Stages.Stage(stage()).box
     let has_mail = networked()
         and w.index == node.front
-        and Os.collect(host = host, socket = &Stages.Stage(stage()).socket, box = address(mail))
+        and Posts.collect(host = host, socket = &Stages.Stage(stage()).socket, box = address(mail))
     Devices.commands(
       w = &line,
       state = &Devices.Connected(address(node.pads)),
@@ -2163,7 +2164,7 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
   if wishes != to.wishes { let _ = atomic_exchange(u32, address(to.wishes), wishes) }
   let mail = Stages.exported(p = &p, state = state, name = "mail")
   if networked() and length(mail) == size(Mails.Box) {
-    Os.post(host = host, socket = &to.socket, box = address(mail))
+    Posts.post(host = host, socket = &to.socket, box = address(mail))
   }
   let over = Stages.exported(p = &p, state = state, name = "over")
   if length(over) == 1 and over[0] != 0 { stop(host = host, node = &node) }

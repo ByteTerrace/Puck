@@ -23,7 +23,3 @@ export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool { re
 export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool { return false }
 
 export fn silence(host: Host, out: &[u8; 4096]) { }
-
-export fn post(host: Host, socket: &[u8; 64], box: ptr) { }
-
-export fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool { return false }

@@ -394,6 +394,6 @@ come twice or out of order, and nobody proves who sent one, so a world treats th
 tick puts what came since the last one into the seat of the type `Mails.Box`. So the letters are input like that of a
 player: a recording has them, and a replay sends and needs none.
 
-Only the world in the window can do this, and only if the node was started with `--network`
-([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
+Only the world in the window can do this, or without a window the one that would be in it, and only if the node was
+started with `--network` ([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
 A page has no UDP. There the server of the page [carries the letters](web.md#10-letters).

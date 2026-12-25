@@ -1,7 +1,6 @@
 /// A page of the web as Os. What the page shows, and what it hears, [Frames](frames.puck) takes from it by the
 /// functions that [vulkan] leads to: there is no window to open.
 raw module Web implements Os
-import Mails
 import Stages
 
 foreign c {
@@ -10,8 +9,6 @@ foreign c {
   fn sound_room(rate: u32) -> u32
   // Has the page play [count] samples behind those that it has.
   fn play(from: ptr, count: u32, rate: u32)
-  // Hands on the letters of a [Mails.Box], or puts those that came into one, whose number it returns.
-  fn mail(box: ptr) -> u32
 }
 
 /// The function of the page that finds the others, a `fn(name: ptr) -> ptr`.
@@ -57,29 +54,3 @@ export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
 }
 
 export fn silence(host: Host, out: &[u8; 4096]) { }
-
-// The functions of the page for letters, by their addresses.
-struct Postbox { post: ptr collect: ptr }
-
-export fn post(host: Host, socket: &[u8; 64], box: ptr) {
-  let own = &Postbox(address(socket))
-  if own.post == null {
-    let all = host.sym(library = "page", symbol = "find")
-    if all == null { return }
-    own.post = find(at = all, name = "mail_post")
-    own.collect = find(at = all, name = "mail_collect")
-  }
-  if own.post != null { let _ = mail(at = own.post, box = box) }
-}
-
-export fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool {
-  let own = &Postbox(address(socket))
-  if own.collect == null { return false }
-  let came = &Mails.Box(box)
-  came = Mails.Box()
-  let _ = mail(at = own.collect, box = box)
-  // What came is of no use but as it should be.
-  came.count = min(came.count, Mails.letters_most)
-  for i in 0..Mails.letters_most { came.letters[i].length = min(came.letters[i].length, Mails.bytes_most) }
-  return came.count != 0
-}
