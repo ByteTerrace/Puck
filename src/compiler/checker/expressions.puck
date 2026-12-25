@@ -1933,7 +1933,9 @@ positional fn asked_once(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
   let asked = asked_once(&c, c.part(node, 0))
   if not c.goes_on() { return Checking.Found() }
-  if asked.gives == .number and c.function == nowhere {
+  if c.function == nowhere {
+    // A constant has no enclosing region for the two ways, as in [both].
+    if asked.gives != .number { return never(&c, .worked_out_constants, node) }
     return way(&c, c.part(node, if asked.range.low != Edges.End() then 1 else 2), want.type, want, cut)
   }
   let ask = Operators.held(&c, asked)

@@ -21,3 +21,7 @@ fn both(x: bool, y: bool) -> bool { return all(x) and any(y) }
 fn either(x: bool, y: bool) -> bool { return any(x or y) and all(not x) }
 example { both(x = true, y = true) and not both(x = false, y = true) }
 example { either(x = false, y = true) and not either(x = true, y = true) }
+// What a constant chooses by can be something that only code finds out.
+const by_text: u32 = if "left" == "right" then 1 else 2
+const by_call: [u32; 2] = [if is_blue(h = hue) then 5 else 6, max(if "a" == "a" then 7 else 8, 0)]
+example { by_text == 2 and by_call[0] == 5 and by_call[1] == 7 }
