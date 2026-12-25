@@ -1,4 +1,5 @@
-/// A parameter that can be one number alone is that in every input, also in those where the ends of the parameters meet.
+/// A parameter that can be one number alone is that in every input, also in those where the ends of the parameters
+/// meet.
 module OneNumber
 
 fn doubled(x: T) -> T where T in unsigned { return wrap(x * 2) }
