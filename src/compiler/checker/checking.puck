@@ -780,6 +780,8 @@ export enum Goes: u8 {
   /// The truth value at [Flow.to] of the result is as [Flow.by] says at the next end: 0, or 1, or 2 if nobody knows.
   decides = 32
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
+  /// The memory [Flow.to], which a [room] gave, is a row of structs that a view of the type [Flow.by] shows.
+  typed = 34
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -905,7 +907,8 @@ export struct Laid {
   type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
 }
 
-/// The room that `stack` gave as [value], which is a struct of [type], or a row of structs.
+/// The room that `stack` gave as [value], which is a struct of [type], or a row of structs, or what `room` gave, which
+/// a view of [type] shows.
 export struct Roomed { value: u32 type: u32 }
 
 /// A function with the types of a run, of whose calls the [Tie]s are known. The row of an instance can become that of
@@ -1179,7 +1182,7 @@ export struct Checking {
   stirs: Lists.List(Stir)        /// What it did with populations by now.
   returned: Lists.List(Returned)  /// What its statements have it give.
   exits: Lists.List(Exit)        /// Where its code leaves something.
-  roomed: Lists.List(Roomed)     /// The structs and the rows of structs that lie in its frame.
+  roomed: Lists.List(Roomed)     /// The structs and the rows of structs that lie in its frame or that it takes.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
