@@ -830,6 +830,9 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
       and (b.bytes == 8 or (b.bytes == 4 and l.facts.range(&c, x).within(Bounds.between(0, i256(b.top))))) {
     return put(&c, &b, Pir.Step(op = .lanes_roots), [low(&c, &l, &b, x)], b.all)
   }
+  if b.bytes == 8 and op == .deposit and Facts.constant(&c, y) == 0x5555555555555555 {
+    return put(&c, &b, Pir.Step(op = .lanes_spread), [low(&c, &l, &b, x)], b.all)
+  }
   if op == .leading_zeros and c.type(x).kind.bytes() == b.bytes and (b.bytes == 4 or b.bytes == 8) {
     return put(&c, &b, Pir.Step(op = .lanes_zeros), [low(&c, &l, &b, x)], b.all)
   }
@@ -926,6 +929,16 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
   if by != nowhere {
     let one = low(&c, &l, &b, has(&b, value, .one))
     return blended(&c, &b, by, one, low(&c, &l, &b, has(&b, value, .two)))
+  }
+  if op == .multiply_carryless and b.bytes == 8 {
+    // By all ones each bit gets the parity of those up to it.
+    if Facts.constant(&c, y) != greatest(u64) { return refuse(&b) }
+    var parity = low(&c, &l, &b, x)
+    for far in stack([1u32, 2, 4, 8, 16, 32]) {
+      let up = two(&c, &b, .shift_left, parity, number(&c, &b, b.lane, far))
+      parity = two(&c, &b, .bits_xor, parity, up)
+    }
+    return parity
   }
   if not is_number(type) or type.kind.bytes() < b.bytes { return exact(&c, &l, &b, value) }
   if is_fixed(&c, &l, &b, value) {
@@ -1557,6 +1570,10 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     if not one.hidden and not are_apart(&c, &l, store, a) { hidden = true }
   }
   let certain = b.deep == 0 and not l.leaves
+  if certain and not hidden and is_narrow(&b, a) {
+    take_narrow(&c, &l, &b, at, a)
+    return
+  }
   if hidden or not is_plain(&c, &l, &b, a) or (not certain and not reaches(&c, &l, &b, a)) {
     b.unfit = true
     return
@@ -1572,6 +1589,45 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     c.room.push(&b.loaded, Lanes(row = a.row, value = made))
   }
   let _ = note(&c, &b, c.result(at), known_by(&b, c.type(c.result(at))), made)
+}
+
+// Whether [a] is one of a row of `u32` that goes on by one a turn, where the lanes are words.
+positional fn is_narrow(b: &Block, a: Apart.Access) -> bool {
+  return b.bytes == 8
+      and a.bytes == 4
+      and a.near.turn == 4
+      and a.near.known
+      and a.near.terms.count == 0
+      and a.near.plus > -(1 << 30)
+      and a.near.plus < 1 << 30
+      and not b.back
+      and not b.mixed
+      and not b.masks
+}
+
+// Takes such numbers: half as many bytes as the lanes have, each of them in 64 bits.
+positional fn take_narrow(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32, a: Apart.Access) {
+  let value = c.result(at)
+  if c.type(value) != Pir.single(kind = .u32) {
+    b.unfit = true
+    return
+  }
+  c.room.push(&b.sure, a.row)
+  var made = loaded_row(&b, a.row)
+  if made == nowhere {
+    let pointer = Pir.single(kind = .ptr)
+    let first = turned(&c, &b, .convert, b.index, Pir.single(kind = .u64))
+    let there = put(&c, &b, Pir.Step(op = .index, number = 4), [a.near.base, first], pointer)
+    let past: i64 in -(1 << 31)..=1 << 31 = a.near.plus + 4 * b.skip else {
+      b.unfit = true
+      return
+    }
+    let from = if past == 0 then there else put(&c, &b, Pir.Step(op = .offset, number = past), [there], pointer)
+    let four = put(&c, &b, Pir.Step(op = .load, mark = c.step(at).mark), [from], Pir.vector(kind = .u32, lanes = 4))
+    made = put(&c, &b, Pir.Step(op = .lanes_widened), [four], b.all)
+    c.room.push(&b.loaded, Lanes(row = a.row, value = made))
+  }
+  let _ = note(&c, &b, value, .exact, made)
 }
 
 // Takes the numbers that the step [at] reads, of which each turn reads one of two neighbours: a lane has both. The turns
@@ -2674,6 +2730,8 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   // One unit chooses, and the same one alone tells which of two words is greater.
   if op == .select or (op.within(.less, .at_least) and c.type(c.read_at(at, 0)).kind.bytes() == 8) { return 3 }
   if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
+  if op == .lanes_spread { return 5 }
+  if op == .lanes_widened { return 2 }
   if op == .lanes_zeros { return if bytes == 4 then 7 else 9 }
   if op == .lanes_roots { return 9 }
   return if op == .lanes_pairs or op == .lanes_sum then 3 else 1
@@ -2983,7 +3041,7 @@ positional fn all_apart(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32) -
         &c,
         &b,
         .add,
-        two(&c, &b, .multiply, last, word(&c, &b, b.bytes)),
+        two(&c, &b, .multiply, last, word(&c, &b, span.step)),
         word(&c, &b, sat(span.past - span.from)),
       )
       let at = put(&c, &b, Pir.Step(op = .offset, number = from), [span.base], Pir.single(kind = .ptr))
@@ -4326,6 +4384,8 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       or asks_for_last(&c, &l)
   let gathers = any(for one in l.carries.used() { one.way == .gathers })
   if not l.last.known or b.mixed or (l.leaves and (gathers or b.back)) { return false }
+  // A row of numbers half as wide is read by 16 bytes.
+  if any(for one in l.accesses.used() { one.bytes == 4 and b.bytes == 8 and one.near.turn == 4 }) { return false }
   if l.pack != nowhere and (l.leaves or b.back) { return false }
   if not all(for k in 0..l.last.terms.count { is_index(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)

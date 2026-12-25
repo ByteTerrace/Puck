@@ -58,6 +58,8 @@ const sorts: [Sort] = [
   (.lanes_roots, "matchlanes", .nothing, false),
   (.lanes_reversed, "matchlanes", .nothing, false),
   (.lanes_bits_turned, "matchlanes", .nothing, false),
+  (.lanes_widened, "widelanes", .nothing, false),
+  (.lanes_spread, "matchlanes", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -203,6 +205,13 @@ const refusals: [Refusal] = [
   ),
   (.lanes_reversed, .lanes_reversed, "an", "expects a vector of 32 bytes and gives one, found `({a}) -> {r}`"),
   (.lanes_bits_turned, .lanes_bits_turned, "an", "expects a vector of 64 bytes and gives one, found `({a}) -> {r}`"),
+  (.lanes_widened, .lanes_widened, "ar", "expects a `u32x4` and gives a `u64x4`, found `({a}) -> {r}`"),
+  (
+    .lanes_spread,
+    .lanes_spread,
+    "an",
+    "expects a vector of `u64` with 32 or 64 bytes and gives one, found `({a}) -> {r}`"
+  ),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
   (.negate, .complement, "a", "does not support `{a}`"),
@@ -647,6 +656,7 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
   if op == .lanes_lookup { return c.operand(0).kind == .u8 }
   if op == .lanes_roots { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
   if op == .lanes_zeros { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
+  if op == .lanes_spread { return c.operand(0).kind == .u64 }
   if op == .lanes_reversed { return u32(c.operand(0).lanes) * c.operand(0).kind.bytes() == 32 }
   if op == .lanes_bits_turned { return u32(c.operand(0).lanes) * c.operand(0).kind.bytes() == 64 }
   if op == .lanes_upper { return c.operand(0).kind.bytes() == 2 or c.operand(0).kind.bytes() == 4 }

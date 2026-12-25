@@ -1376,6 +1376,7 @@ positional fn packed(w: &Writer.Work) {
     roots_of_words { .whole_roots_of_words }
     less_if_over { .whole_less_if_over }
     halves_turned { .whole_halves_turned }
+    widened { .whole_widened }
     else { .none }
   }
   if named != .none {
