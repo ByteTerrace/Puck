@@ -87,11 +87,9 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
   if what == "first" or what == "join" {
     let i = stack(Invitations.Invitation)
     if not Invitations.read_all(with, &i) { return false }
-    Engines.take(&e.lock)
-    // Another device of somebody says who that is behind the words.
-    let is_made = Engines.join(&e, own.name[0..own.name_count], u8(own.name_count & 255), &i, "", what == "first")
-    Engines.let_go(&e.lock)
-    if not is_made { return false }
+    if not Engines.join(&e, own.name[0..own.name_count], u8((u32(own.name[0]) * 7 + own.name_count) & 255), &i) {
+      return false
+    }
     return await(&own, 60, (o) { o.engine.circle.way == .inside and rooms_of(o.engine.circle) >= 1 })
   }
   if what == "invite" or what == "inviteself" {

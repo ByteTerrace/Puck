@@ -1,0 +1,910 @@
+/// A window of Windows for a program that paints itself, the words in it, and what else of the desktop the voice
+/// program needs. What the user does goes into the event ring of the engine ([Devices.Ring]), as `spec/input.md` §7 has
+/// it: keys by their place, text, the pointer, fingers, and pads that speak XInput.
+///
+/// Words of every script come from Uniscribe, which joins, turns and stacks letters, and takes them from another
+/// typeface where the first one has none.
+///
+/// The module is raw because it calls functions by their addresses and takes messages.
+raw module Faces
+import Devices
+import Gamepads
+import Os
+import Utf16
+import Utf8
+
+foreign c {
+  fn p0() -> ptr
+  fn p1(a: ptr) -> ptr
+  fn u1(a: ptr) -> u32
+  fn i1(a: i32) -> i32
+  fn v1(a: ptr)
+  fn class(a: ptr) -> u16
+  fn create(
+    ex: u32,
+    class_name: ptr,
+    title: ptr,
+    style: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    parent: ptr,
+    menu: ptr,
+    instance: ptr,
+    data: ptr,
+  ) -> ptr
+  fn cursor(instance: ptr, name: ptr) -> ptr
+  fn show(window: ptr, how: i32) -> i32
+  fn place(window: ptr, after: ptr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32
+  fn rect(window: ptr, to: ptr) -> i32
+  fn peek(to: ptr, window: ptr, first: u32, last: u32, how: u32) -> i32
+  fn wait(count: u32, all: ptr, ms: u32, mask: u32, flags: u32) -> u32
+  fn otherwise(window: ptr, message: u32, wide: u64, long: u64) -> u64
+  fn dc(window: ptr) -> ptr
+  fn undc(window: ptr, dc_: ptr) -> i32
+  fn bits(
+    dc_: ptr,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    from_x: i32,
+    from_y: i32,
+    first: u32,
+    lines: u32,
+    pixels: ptr,
+    info: ptr,
+    use: u32,
+  ) -> i32
+  fn section(dc_: ptr, info: ptr, use: u32, to: ptr, none_: ptr, at_place: u32) -> ptr
+  fn select(dc_: ptr, object: ptr) -> ptr
+  fn color(dc_: ptr, value: u32) -> u32
+  fn font(
+    high: i32,
+    wide: i32,
+    turn: i32,
+    lean: i32,
+    weight: i32,
+    italic: u32,
+    under: u32,
+    strike: u32,
+    set: u32,
+    out: u32,
+    clip: u32,
+    quality: u32,
+    family: u32,
+    name: ptr,
+  ) -> ptr
+  fn analyse(
+    dc_: ptr,
+    text: ptr,
+    count: i32,
+    glyphs: i32,
+    set: i32,
+    flags: u32,
+    wide: i32,
+    control: ptr,
+    state: ptr,
+    steps: ptr,
+    tabs: ptr,
+    classes: ptr,
+    to: ptr,
+  ) -> i32
+  fn size_of_text(of: ptr) -> ptr
+  fn draw_text(of: ptr, x: i32, y: i32, options: u32, clip: ptr, first: i32, last: i32, gray: i32) -> i32
+  fn x_at(of: ptr, at_letter: i32, behind: i32, to: ptr) -> i32
+  fn at_x(of: ptr, x: i32, letter: ptr, behind: ptr) -> i32
+  fn pad(number: u32, to: ptr) -> u32
+  fn key_is(code: i32) -> u16
+  fn touch(id: u32, to: ptr) -> i32
+  fn to_client(window: ptr, at_place: ptr) -> i32
+  fn capture(window: ptr) -> ptr
+  fn uncapture() -> i32
+  fn open_shell(window: ptr, what: ptr, file: ptr, with: ptr, folder: ptr, how: i32) -> u64
+  fn clip_open(window: ptr) -> i32
+  fn clip_none() -> i32
+  fn clip_get(format: u32) -> ptr
+  fn clip_put(format: u32, data: ptr) -> ptr
+  fn memory(flags: u32, bytes: u64) -> ptr
+  fn set_title(window: ptr, text: ptr) -> i32
+  fn get_style(window: ptr, index: i32) -> i64
+  fn set_style(window: ptr, index: i32, value: i64) -> i64
+  fn pick(ask: ptr) -> i32
+  fn context(window: ptr) -> ptr
+  fn uncontext(window: ptr, context_: ptr) -> i32
+  fn form(context_: ptr, to: ptr) -> i32
+  fn dwm(window: ptr, what: u32, value: ptr, bytes: u32) -> i32
+}
+
+positional fn user(name: ptr) -> ptr { return Os.symbol(library = "user32.dll", name = name) }
+positional fn gdi(name: ptr) -> ptr { return Os.symbol(library = "gdi32.dll", name = name) }
+positional fn usp(name: ptr) -> ptr { return Os.symbol(library = "usp10.dll", name = name) }
+positional fn kernel(name: ptr) -> ptr { return Os.symbol(library = "kernel32.dll", name = name) }
+
+struct Class {
+  style: u32
+  procedure: ptr
+  extra: [i32; 2]
+  instance: ptr
+  icon: ptr
+  cursor: ptr
+  background: ptr
+  menu: ptr
+  name: ptr
+}
+struct Posted { window: ptr message: u32 wide: u64 long: u64 time: u32 x: i32 y: i32 }
+struct Info { size: u32 = 40 wide: i32 high: i32 planes: u16 = 1 bits: u16 = 32 rest: [u32; 6] colors: [u32; 4] }
+
+export const fonts_most: u32 = 32
+export struct Font { size: u32 = 0 bold: bool = false of: ptr = null }
+
+/// A window. There is one, and a small one for the strip that lies above everything else.
+export struct Face {
+  window: ptr = null
+  strip: ptr = null
+  wide: i32 = 0
+  high: i32 = 0
+  strip_wide: i32 = 0
+  strip_high: i32 = 0
+  scale: u32 = 96                          /// Pixels in an inch, 96 being one to one.
+  is_painted: bool = true                  /// Whether the system still has what was shown last.
+  strip_painted: bool = true
+  focused: bool = false
+  shown: bool = false
+  ring: ptr = null
+  high_half: u16 = 0
+  buttons: u32 = 0
+  keys: [u64; 4]
+  pads: [Pad; 4]
+  asked_pads: u64 = 0
+  paper: ptr = null                        // A bitmap that words are drawn into, and its pixels.
+  ink: ptr = null
+  fonts: [Font; fonts_most]
+  next_font: u32 in 0..fonts_most = 0
+  strip_clicked: bool = false              /// Whether somebody clicked on the strip, and where.
+  strip_x: i32 = 0
+  strip_y: i32 = 0
+  is_closed: bool = false
+}
+export struct Pad { is_there: bool = false packet: u32 = 0 buttons: u16 = 0 axes: [i32; 6] tried: u64 = 0 }
+
+cell current
+
+const paper_wide: i32 = 4096
+const paper_high: i32 = 256
+
+positional fn wide_text(text: [u8], to: &[u16]) -> u32 in 0..=8192 {
+  let made = Utf16.from_utf8(text = text, to = &to) else { return 0 }
+  return u32(min(length(made), 8192))
+}
+
+/// Two numbers of pixels.
+export struct Two { x: i32 = 0 y: i32 = 0 }
+
+/// Opens a window of [wide] by [high] units, each a 96th of an inch. It is not to be seen before [reveal].
+export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
+  // Each screen has its own size of a pixel (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).
+  let aware = user("SetProcessDpiAwarenessContext")
+  if aware != null { let _ = p1(at = aware, a = ptr(greatest(u64) - 3)) }
+  store(ptr, address(current), address(f))
+  let instance = p1(at = kernel("GetModuleHandleW"), a = null)
+  let name = stack([u16; 32])
+  let _ = wide_text("PuckVoice\0", &name)
+  let c = stack(Class(
+    style = 0x23,
+    procedure = address(hear),
+    instance = instance,
+    icon = null,
+    cursor = cursor(at = user("LoadCursorW"), instance = null, name = ptr(32512u64)),
+    background = null,
+    menu = null,
+    name = address(name),
+  ))
+  if class(at = user("RegisterClassW"), a = address(c)) == 0 { return false }
+  let text = stack([u16; 200])
+  let _ = wide_text(title, &text[0..199])
+  let screen = dc(at = user("GetDC"), window = null)
+  f.scale = clamp(u32(max(i32_of(gdi("GetDeviceCaps"), screen, 88), 0)), 72, 960)
+  let _ = undc(at = user("ReleaseDC"), window = null, dc_ = screen)
+  // A window with a frame that can be sized. CW_USEDEFAULT lets the system find a place.
+  f.window = create(
+    at = user("CreateWindowExW"),
+    ex = 0,
+    class_name = address(name),
+    title = address(text),
+    style = 0x2CF0000,
+    x = -2147483648,
+    y = 0,
+    w = scaled(f, wide),
+    h = scaled(f, high),
+    parent = null,
+    menu = null,
+    instance = instance,
+    data = null,
+  )
+  if f.window == null { return false }
+  let inner = stack([i32; 4])
+  if rect(at = user("GetClientRect"), window = f.window, to = address(inner)) != 0 {
+    f.wide = inner[2]
+    f.high = inner[3]
+  }
+  // The bar at the top goes dark with the rest.
+  let yes = stack([1u32, 0])
+  let sets = Os.symbol(library = "dwmapi.dll", name = "DwmSetWindowAttribute")
+  if sets != null { let _ = dwm(at = sets, window = f.window, what = 20, value = address(yes), bytes = 4) }
+  return open_paper(&f)
+}
+
+foreign c { fn caps(dc_: ptr, which: i32) -> i32 }
+positional fn i32_of(f: ptr, dc_: ptr, which: i32) -> i32 { return caps(at = f, dc_ = dc_, which = which) }
+positional fn scaled(f: Face, units: i32) -> i32 { return i32(clamp(i64(units) * f.scale / 96, 0, 100000)) }
+
+positional fn open_paper(f: &Face) -> bool {
+  let compatible = gdi("CreateCompatibleDC")
+  f.paper = p1(at = compatible, a = null)
+  let info = stack(Info(wide = paper_wide, high = -paper_high))
+  let pixels = stack([u64; 1])
+  let bitmap = section(
+    at = gdi("CreateDIBSection"),
+    dc_ = f.paper,
+    info = address(info),
+    use = 0,
+    to = address(pixels),
+    none_ = null,
+    at_place = 0,
+  )
+  if bitmap == null { return false }
+  let _ = select(at = gdi("SelectObject"), dc_ = f.paper, object = bitmap)
+  let _ = color(at = gdi("SetTextColor"), dc_ = f.paper, value = 0xFFFFFF)
+  let _ = color(at = gdi("SetBkMode"), dc_ = f.paper, value = 1)
+  f.ink = ptr(pixels[0])
+  return true
+}
+
+/// Shows the window, or hides it.
+export positional fn reveal(f: &Face, shown: bool) {
+  let _ = show(at = user("ShowWindow"), window = f.window, how = if shown then 5 else 0)
+  f.shown = shown
+  f.is_painted = false
+}
+
+/// Whether the window is down at the bar of the system, so that nobody sees it.
+export positional fn is_small(f: Face) -> bool { return u1(at = user("IsIconic"), a = f.window) != 0 }
+
+export positional fn close(f: &Face) {
+  let ends = user("DestroyWindow")
+  if f.strip != null { let _ = u1(at = ends, a = f.strip) }
+  if f.window != null { let _ = u1(at = ends, a = f.window) }
+  f.window = null
+  f.strip = null
+}
+
+// ---- What the user does
+
+/// Takes what has happened into [ring], waiting for something until [until].
+export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
+  f.ring = address(ring)
+  let now = Os.now_ns()
+  if until > now {
+    // QS_ALLINPUT, and MWMO_INPUTAVAILABLE for what was seen and not taken.
+    let ms = u32(min((until - now) / 1000000, 1000))
+    let _ = wait(at = user("MsgWaitForMultipleObjectsEx"), count = 0, all = null, ms = ms, mask = 0x4FF, flags = 4)
+  }
+  let m = stack(Posted)
+  let peeks = user("PeekMessageW")
+  let turns = user("TranslateMessage")
+  let hands = user("DispatchMessageW")
+  while peek(at = peeks, to = address(m), window = null, first = 0, last = 0, how = 1) != 0 bound 4096 {
+    if m.message == 0x12 { f.is_closed = true }
+    let _ = u1(at = turns, a = address(m))
+    let _ = u1(at = hands, a = address(m))
+  }
+  read_pads(&f, &ring)
+  f.ring = null
+}
+
+positional fn tell(f: &Face, kind: Devices.Kind, code: u16, value: i32) {
+  if f.ring == null { return }
+  let ring = &Devices.Ring(f.ring)
+  let _ = ring.put(kind = kind, code = code, device = 0, value = value, time = ring.time_at(Os.now_ns()))
+}
+
+// A module that imports from a library by its name can be called by Windows as well.
+foreign win64 "kernel32.dll" { fn GetLastError() -> u32 }
+foreign win64 {
+  fn hear(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
+    let at_face = load(ptr, address(current))
+    if at_face != null {
+      let f = &Face(at_face)
+      if window == f.window and f.window != null { if let done = heard(&f, message, wide, long) { return done } }
+      if window == f.strip and f.strip != null { if let done = heard_strip(&f, message, wide, long) { return done } }
+    }
+    return otherwise(at = user("DefWindowProcW"), window = window, message = message, wide = wide, long = long)
+  }
+}
+
+positional fn heard_strip(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
+  match message {
+    // Never the hands: WM_MOUSEACTIVATE answers MA_NOACTIVATE.
+    0x21 { return 3 }
+    0x201 {
+      f.strip_clicked = true
+      f.strip_x = wrap(i16(u16(long & 0xFFFF)))
+      f.strip_y = wrap(i16(u16((long >> 16) & 0xFFFF)))
+      return 0
+    }
+    0xF { f.strip_painted = false }
+    else { }
+  }
+  return none
+}
+
+positional fn heard(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
+  match message {
+    5 {
+      f.wide = i32(long & 0xFFFF)
+      f.high = i32((long >> 16) & 0xFFFF)
+      f.is_painted = false
+      tell(&f, .window, u16(Devices.Told.size), wrap(i32(wrap(u32((f.wide << 16) | f.high)))))
+      return 0
+    }
+    0x10 {
+      tell(&f, .window, u16(Devices.Told.close), 0)
+      f.is_closed = true
+      return 0
+    }
+    7 { f.focused = true }
+    8 {
+      f.focused = false
+      for i in 0..4 { f.keys[i] = 0 }
+      tell(&f, .window, u16(Devices.Told.blur), 0)
+    }
+    0xF { f.is_painted = false }
+    0x14 { return 1 }
+    // WM_DPICHANGED: the window comes to another screen, with the place that it should take there.
+    0x2E0 {
+      f.scale = clamp(u32(wide & 0xFFFF), 72, 960)
+      let r = ptr(long)
+      let x = load(i32, r)
+      let y = load(i32, r + 4)
+      let _ = place(
+        at = user("SetWindowPos"),
+        window = f.window,
+        after = null,
+        x = x,
+        y = y,
+        w = wrap(load(i32, r + 8) - x),
+        h = wrap(load(i32, r + 12) - y),
+        flags = 0x14,
+      )
+      return 0
+    }
+    0x100, 0x104 {
+      if wide != 0xE5 { key(&f, long, true) }
+      // Alt alone would open a menu that is not there.
+      if message == 0x104 and wide != 0x73 { return 0 }
+    }
+    0x101, 0x105 { key(&f, long, false) }
+    0x112 { if wide & 0xFFF0 == 0xF100 { return 0 } }
+    0x102 {
+      character(&f, u16(wide & 0xFFFF))
+      return 0
+    }
+    0x200 { tell(&f, .pointer, 0, wrap(i32(wrap(u32(long & 0xFFFFFFFF))))) }
+    0x20A { tell(&f, .pointer, 1, wrap(i16(u16((wide >> 16) & 0xFFFF)))) }
+    0x20E { tell(&f, .pointer, 2, wrap(i16(u16((wide >> 16) & 0xFFFF)))) }
+    0x201 { button(&f, 1, true) }
+    0x202 { button(&f, 1, false) }
+    0x204 { button(&f, 2, true) }
+    0x205 { button(&f, 2, false) }
+    0x207 { button(&f, 3, true) }
+    0x208 { button(&f, 3, false) }
+    0x20B {
+      button(&f, 3 + u32((wide >> 16) & 3), true)
+      return 1
+    }
+    0x20C {
+      button(&f, 3 + u32((wide >> 16) & 3), false)
+      return 1
+    }
+    else { }
+  }
+  return none
+}
+
+positional fn button(f: &Face, n: u32, down: bool) {
+  let mask = 1u32 << (n & 31)
+  f.buttons = if down then f.buttons | mask else f.buttons & ~mask
+  if down {
+    let _ = capture(at = user("SetCapture"), window = f.window)
+  } else if f.buttons == 0 {
+    let _ = uncapture(at = user("ReleaseCapture"))
+  }
+  tell(&f, .pointer_button, u16(n & 31), if down then 1 else 0)
+}
+
+// The place of a key as evdev counts it. The usual block has the numbers of the scan codes, and the keys that came later
+// have their own.
+positional fn place_of(scan: u32, is_late: bool) -> u32 in 0..256 {
+  if not is_late { return scan & 0x7F }
+  return match scan {
+    0x1C { 96 }
+    0x1D { 97 }
+    0x35 { 98 }
+    0x38 { 100 }
+    0x47 { 102 }
+    0x48 { 103 }
+    0x49 { 104 }
+    0x4B { 105 }
+    0x4D { 106 }
+    0x4F { 107 }
+    0x50 { 108 }
+    0x51 { 109 }
+    0x52 { 110 }
+    0x53 { 111 }
+    0x5B { 125 }
+    0x5C { 126 }
+    0x5D { 127 }
+    else { 0 }
+  }
+}
+
+positional fn key(f: &Face, long: u64, down: bool) {
+  let n = place_of(u32((long >> 16) & 0xFF), (long >> 24) & 1 != 0)
+  if n == 0 { return }
+  let was = (f.keys[n / 64] >> (n % 64)) & 1 != 0
+  f.keys[n / 64] = if down then f.keys[n / 64] | (1u64 << (n % 64)) else f.keys[n / 64] & ~(1u64 << (n % 64))
+  // A key that is held comes again and again: 2 says so.
+  tell(&f, .key, u16(n), if not down then 0 else if was then 2 else 1)
+}
+
+positional fn character(f: &Face, unit: u16) {
+  if f.ring == null { return }
+  var scalar: u32 = unit
+  if unit >= 0xD800 and unit < 0xDC00 {
+    f.high_half = unit
+    return
+  }
+  if unit >= 0xDC00 and unit < 0xE000 {
+    if f.high_half == 0 { return }
+    scalar = 0x10000 + (((u32(f.high_half) & 0x3FF) << 10) | (u32(unit) & 0x3FF))
+  }
+  f.high_half = 0
+  if scalar < 32 or scalar == 127 or scalar >= Utf8.scalar_end { return }
+  let ring = &Devices.Ring(f.ring)
+  let _ = ring.put_scalar(kind = .text, scalar = scalar, time = ring.time_at(Os.now_ns()))
+}
+
+/// Whether the key at the place [n] is down, also if another program has the keyboard. For a key to talk with.
+export positional fn is_held(n: u32) -> bool {
+  // MAPVK_VSC_TO_VK_EX. The buttons of a mouse have numbers from 1 on.
+  let scan = if n == 97 then 0xE01Du32 else if n == 100 then 0xE038 else n
+  let code = map(at = user("MapVirtualKeyW"), code = scan, how = 3)
+  return code != 0 and key_is(at = user("GetAsyncKeyState"), code = i32(code & 0xFF)) & 0x8000 != 0
+}
+foreign c { fn map(code: u32, how: u32) -> u32 }
+
+// XINPUT_STATE as it lies in memory.
+struct Played {
+  packet: u32 buttons: u16 left_pull: u8 right_pull: u8 left_x: i16 left_y: i16 right_x: i16 right_y: i16
+}
+
+const pad_bits: [u32; 16] = [
+  0x10000, 0x20000, 0x40000, 0x80000, 0x800, 0x400, 0x2000, 0x4000, 0x40, 0x80, 0x1000, 0, 0x1, 0x2, 0x10, 0x8
+]
+
+positional fn read_pads(f: &Face, ring: &Devices.Ring) {
+  let asks = Os.symbol(library = "xinput1_4.dll", name = "XInputGetState")
+  if asks == null { return }
+  let now = Os.now_ns()
+  let time = ring.time_at(now)
+  for i in 0..4 {
+    let p = &f.pads[i]
+    // Asking for one that is not there takes long, so it is done once in two seconds.
+    if not p.is_there and p.tried != 0 and now < sat(p.tried + 2000000000) { continue }
+    p.tried = now
+    let s = stack(Played)
+    let is_there = pad(at = asks, number = i, to = address(s)) == 0
+    let device = i + 1
+    if is_there != p.is_there {
+      p.is_there = is_there
+      p.packet = 0
+      let _ = ring.put(kind = .pad, code = 0, device = device, value = if is_there then 1 else 0, time = time)
+    }
+    if not is_there or s.packet == p.packet { continue }
+    p.packet = s.packet
+    for k in 0..16 {
+      let bit = 1u16 << k
+      if pad_bits[k] == 0 or (s.buttons ^ p.buttons) & bit == 0 { continue }
+      let code = u16(tzcnt(pad_bits[k]) & 31)
+      let _ = ring.put(
+        kind = .button,
+        code = code,
+        device = device,
+        value = if s.buttons & bit != 0 then 1 else 0,
+        time = time,
+      )
+    }
+    p.buttons = s.buttons
+    let axes = stack([i32; 6])
+    axes[0] = s.left_x
+    axes[1] = -i32(s.left_y)
+    axes[2] = i32(s.left_pull) * 128
+    axes[3] = s.right_x
+    axes[4] = -i32(s.right_y)
+    axes[5] = i32(s.right_pull) * 128
+    for k in 0..6 {
+      if axes[k] == p.axes[k] { continue }
+      p.axes[k] = axes[k]
+      let _ = ring.put(kind = .axis, code = u16(k), device = device, value = clamp(axes[k], -32767, 32767), time = time)
+    }
+  }
+}
+
+// ---- What is shown
+
+/// Shows the part of [pixels] that changed. Each row of them has [step] pixels.
+export positional fn present(f: &Face, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
+  if f.window == null or w <= 0 or h <= 0 { return }
+  blit(f.window, pixels, step, x, y, w, h)
+  f.is_painted = true
+}
+
+positional fn blit(window: ptr, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
+  let screen = dc(at = user("GetDC"), window = window)
+  if screen == null or y < 0 { return }
+  let from = pixels[u64(y) * u32(max(step, 0))..] else []
+  let info = stack(Info(wide = step, high = sat(-h)))
+  let _ = bits(
+    at = gdi("SetDIBitsToDevice"),
+    dc_ = screen,
+    x = x,
+    y = y,
+    w = u32(max(w, 0)),
+    h = u32(max(h, 0)),
+    from_x = x,
+    from_y = 0,
+    first = 0,
+    lines = u32(max(h, 0)),
+    pixels = address(from),
+    info = address(info),
+    use = 0,
+  )
+  let _ = undc(at = user("ReleaseDC"), window = window, dc_ = screen)
+}
+
+/// Waits until the picture is on the screen, so that the next one is not made too early. Without a desktop it returns.
+export positional fn settle() {
+  let flushes = Os.symbol(library = "dwmapi.dll", name = "DwmFlush")
+  if flushes != null { let _ = p0(at = flushes) }
+}
+
+/// Shows a small window of [w] by [h] pixels at [x], [y] of the screen above all others, which never takes the hands.
+export positional fn present_strip(f: &Face, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
+  if f.strip == null {
+    let name = stack([u16; 32])
+    let _ = wide_text("PuckVoice\0", &name)
+    // WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE and WS_EX_LAYERED, as a WS_POPUP.
+    f.strip = create(
+      at = user("CreateWindowExW"),
+      ex = 0x8080088,
+      class_name = address(name),
+      title = null,
+      style = 0x80000000,
+      x = x,
+      y = y,
+      w = w,
+      h = h,
+      parent = null,
+      menu = null,
+      instance = null,
+      data = null,
+    )
+    if f.strip == null { return }
+    let sets = user("SetLayeredWindowAttributes")
+    if sets != null { let _ = layered(at = sets, window = f.strip, key_ = 0, cover = 235, flags = 2) }
+  }
+  // SWP_NOACTIVATE and SWP_SHOWWINDOW, above all that is not above all.
+  let _ = place(
+    at = user("SetWindowPos"),
+    window = f.strip,
+    after = ptr(greatest(u64)),
+    x = x,
+    y = y,
+    w = w,
+    h = h,
+    flags = 0x50,
+  )
+  blit(f.strip, pixels, step, 0, 0, w, h)
+  f.strip_painted = true
+}
+foreign c { fn layered(window: ptr, key_: u32, cover: u8, flags: u32) -> i32 }
+
+export positional fn hide_strip(f: &Face) {
+  if f.strip != null { let _ = show(at = user("ShowWindow"), window = f.strip, how = 0) }
+}
+
+/// The size of the screen in pixels.
+export positional fn screen_size() -> Two {
+  let asks = user("GetSystemMetrics")
+  return Two(x = i1(at = asks, a = 0), y = i1(at = asks, a = 1))
+}
+
+// ---- Words
+
+positional fn font_of(f: &Face, size: u32, bold: bool) -> ptr {
+  for i in 0..fonts_most {
+    if f.fonts[i].of != null and f.fonts[i].size == size and f.fonts[i].bold == bold { return f.fonts[i].of }
+  }
+  let name = stack([u16; 32])
+  let _ = wide_text("Segoe UI\0", &name)
+  let i = f.next_font
+  f.next_font = (i + 1) % fonts_most
+  if f.fonts[i].of != null { let _ = u1(at = gdi("DeleteObject"), a = f.fonts[i].of) }
+  f.fonts[i].size = size
+  f.fonts[i].bold = bold
+  f.fonts[i].of = font(
+    at = gdi("CreateFontW"),
+    high = -i32(min(size, 400)),
+    wide = 0,
+    turn = 0,
+    lean = 0,
+    weight = if bold then 600 else 400,
+    italic = 0,
+    under = 0,
+    strike = 0,
+    set = 1,
+    out = 0,
+    clip = 0,
+    quality = 4,
+    family = 0,
+    name = address(name),
+  )
+  return f.fonts[i].of
+}
+
+// Lays [text] out and calls [does] with that.
+positional fn laid(f: &Face, text: [u8], size: u32, bold: bool, does: fn(of: ptr, letters: u32 in 1..=8192)) {
+  let letters = stack([u16; 1024])
+  let count = wide_text(text, &letters)
+  if count == 0 { return }
+  let _ = select(at = gdi("SelectObject"), dc_ = f.paper, object = font_of(&f, size, bold))
+  let own = stack([u64; 1])
+  // SSA_GLYPHS, SSA_FALLBACK and SSA_LINK.
+  let status = analyse(
+    at = usp("ScriptStringAnalyse"),
+    dc_ = f.paper,
+    text = address(letters),
+    count = i32(count),
+    glyphs = i32(count * 3 / 2 + 16),
+    set = -1,
+    flags = 0x10A0,
+    wide = 0,
+    control = null,
+    state = null,
+    steps = null,
+    tabs = null,
+    classes = null,
+    to = address(own),
+  )
+  if status < 0 or own[0] == 0 { return }
+  does(of = ptr(own[0]), letters = count)
+  let _ = u1(at = usp("ScriptStringFree"), a = address(own))
+}
+
+/// How wide [text] is in one line, and how high, with letters of [size] pixels.
+export positional fn measure(f: &Face, text: [u8], size: u32, bold: bool) -> Two {
+  let to = stack([i32; 2])
+  laid(&f, text, size, bold, (of, letters) {
+    let s = size_of_text(at = usp("ScriptString_pSize"), of = of)
+    if s != null {
+      to[0] = load(i32, s)
+      to[1] = load(i32, s + 4)
+    }
+  })
+  return Two(x = to[0], y = to[1])
+}
+
+/// Draws [text] into [to], a mask with [wide] bytes in each row and 255 for what is covered. Returns whether it could.
+export positional fn draw(f: &Face, text: [u8], size: u32, bold: bool, to: &[u8], wide: u32, high: u32) -> bool {
+  let w = min(wide, u32(paper_wide))
+  let h = min(high, u32(paper_high))
+  let pixels = view_from_pointer(&[u32], f.ink, u64(paper_wide * paper_high))
+  for y in 0..h { for x in 0..w { pixels[y * u32(paper_wide) + x] = 0 else { return false } } }
+  let is_done = stack([bool; 1])
+  laid(&f, text, size, bold, (of, letters) {
+    is_done[0] = draw_text(
+      at = usp("ScriptStringOut"),
+      of = of,
+      x = 0,
+      y = 0,
+      options = 0,
+      clip = null,
+      first = 0,
+      last = 0,
+      gray = 0,
+    ) >= 0
+  })
+  let _ = p0(at = gdi("GdiFlush"))
+  for y in 0..h {
+    for x in 0..w { to[y * wide + x] = u8((pixels[y * u32(paper_wide) + x] >> 8) & 255) else { return false } }
+  }
+  return is_done[0]
+}
+
+/// How far to the right the caret stands in front of the byte `at` of [text].
+export positional fn caret(f: &Face, text: [u8], at_byte: u64, size: u32, bold: bool) -> i32 {
+  let front = text[0..at_byte] else text
+  let letters_before = stack([u16; 1024])
+  let before = wide_text(front, &letters_before)
+  let to = stack([i32; 1])
+  laid(&f, text, size, bold, (of, letters) {
+    // Behind the last letter its far side counts.
+    let is_end = before >= letters
+    let n: u32 in 0..=8192 = if is_end then letters - 1 else before
+    let _ = x_at(
+      at = usp("ScriptStringCPtoX"),
+      of = of,
+      at_letter = i32(n),
+      behind = if is_end then 1 else 0,
+      to = address(to),
+    )
+  })
+  return to[0]
+}
+
+/// The byte of [text] that the caret goes in front of for a click at [x].
+export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool) -> u64 {
+  let to = stack([i32; 2])
+  laid(&f, text, size, bold, (of, letters) {
+    let _ = at_x(at = usp("ScriptStringXtoCP"), of = of, x = x, letter = address(to), behind = address(to) + 4)
+  })
+  var units = i64(to[0]) + to[1]
+  var at: u64 = 0
+  while units > 0 and at < length(text) bound 4096 else { return 0 } {
+    let step = Utf8.decode(bytes = text, at = u32(min(at, 1 << 20))).length
+    units = units - (if step == 4 then 2 else 1)
+    at = min(at + step, length(text))
+  }
+  return at
+}
+
+// ---- The rest of the desktop
+
+/// Shows a list of an input method at a place of the window.
+export positional fn put_caret(f: &Face, x: i32, y: i32) {
+  let own = context(at = Os.symbol(library = "imm32.dll", name = "ImmGetContext"), window = f.window)
+  if own == null { return }
+  let to = stack([i32; 7])
+  to[0] = 2
+  to[1] = x
+  to[2] = y
+  let _ = form(
+    at = Os.symbol(library = "imm32.dll", name = "ImmSetCompositionWindow"),
+    context_ = own,
+    to = address(to),
+  )
+  let _ = uncontext(
+    at = Os.symbol(library = "imm32.dll", name = "ImmReleaseContext"),
+    window = f.window,
+    context_ = own,
+  )
+}
+
+/// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
+export positional fn open_link(url: [u8]) -> bool {
+  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
+  if not is_web or length(url) > 1000 { return false }
+  let text = stack([u16; 1024])
+  let _ = wide_text(url, &text[0..1023])
+  let opens = Os.symbol(library = "shell32.dll", name = "ShellExecuteW")
+  return open_shell(
+    at = opens,
+    window = null,
+    what = null,
+    file = address(text),
+    with = null,
+    folder = null,
+    how = 1,
+  ) > 32
+}
+
+/// Puts [text] where another program can paste it from.
+export positional fn copy(f: &Face, text: [u8]) {
+  let units = stack([u16; 8192])
+  let count = wide_text(text[0..4000] else text, &units[0..8191])
+  if clip_open(at = user("OpenClipboard"), window = f.window) == 0 { return }
+  let _ = clip_none(at = user("EmptyClipboard"))
+  let own = memory(at = kernel("GlobalAlloc"), flags = 2, bytes = u64(count) * 2 + 2)
+  let at_place = p1(at = kernel("GlobalLock"), a = own)
+  if at_place != null {
+    for i in 0..count { store(u16, at_place + 2 * u64(i), units[i]) }
+    store(u16, at_place + 2 * u64(count), 0)
+    let _ = u1(at = kernel("GlobalUnlock"), a = own)
+    let _ = clip_put(at = user("SetClipboardData"), format = 13, data = own)
+  }
+  let _ = clip_none(at = user("CloseClipboard"))
+}
+
+/// Writes what another program has copied to [to] and returns its bytes.
+export positional fn paste(f: &Face, to: &[u8]) -> u64 {
+  if clip_open(at = user("OpenClipboard"), window = f.window) == 0 { return 0 }
+  let own = clip_get(at = user("GetClipboardData"), format = 13)
+  var count: u64 = 0
+  if own != null {
+    let at_place = p1(at = kernel("GlobalLock"), a = own)
+    if at_place != null {
+      var units: u64 = 0
+      for i in 0..8000u64 {
+        if load(u16, at_place + 2 * i) == 0 { break }
+        units = i + 1
+      }
+      let made = Utf16.to_utf8(units = view_from_pointer([u16], at_place, units), to = &to) else ""
+      count = length(made)
+      let _ = u1(at = kernel("GlobalUnlock"), a = own)
+    }
+  }
+  let _ = clip_none(at = user("CloseClipboard"))
+  return count
+}
+
+/// Has the program start with the system, or not any more. [line] is what starts it.
+export positional fn start_with_system(line: [u8], on: bool) -> bool {
+  let library: ptr = "advapi32.dll"
+  let text = stack([u16; 600])
+  let count = wide_text(line, &text[0..599])
+  let path = stack([u16; 100])
+  let name = stack([u16; 32])
+  let _ = wide_text("Software\\Microsoft\\Windows\\CurrentVersion\\Run\0", &path)
+  let _ = wide_text("PuckVoice\0", &name)
+  // HKEY_CURRENT_USER.
+  if on {
+    return set_value(
+      at = Os.symbol(library = library, name = "RegSetKeyValueW"),
+      key_ = ptr(0xFFFFFFFF80000001u64),
+      path = address(path),
+      name = address(name),
+      sort = 1,
+      data = address(text),
+      bytes = count * 2 + 2,
+    ) == 0
+  }
+  return drop_value(
+    at = Os.symbol(library = library, name = "RegDeleteKeyValueW"),
+    key_ = ptr(0xFFFFFFFF80000001u64),
+    path = address(path),
+    name = address(name),
+  ) == 0
+}
+foreign c {
+  fn set_value(key_: ptr, path: ptr, name: ptr, sort: u32, data: ptr, bytes: u32) -> i32
+  fn drop_value(key_: ptr, path: ptr, name: ptr) -> i32
+}
+
+/// The hour and minute of a time in seconds since 1970 where this machine is, and how many days ago it was.
+export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }
+export positional fn day_of(seconds: u64) -> Day {
+  let now = Os.unix_seconds()
+  // TIME_ZONE_INFORMATION has the minutes behind UTC first, and those of summer and winter further on.
+  let zone = stack(172)
+  let sort = u1(at = kernel("GetTimeZoneInformation"), a = zone)
+  let more = if sort == 2 then load(i32, zone + 168) else if sort == 1 then load(i32, zone + 84) else 0
+  let shift = i64(load(i32, zone)) + more
+  let local = i64(min(seconds, 1 << 40)) - shift * 60
+  let today = i64(min(now, 1 << 40)) - shift * 60
+  let own = clamp(local, 0, 1 << 41)
+  return Day(
+    hour = u32(own / 3600 % 24),
+    minute = u32(own / 60 % 60),
+    days = u32(clamp(today / 86400 - own / 86400, 0, 100000)),
+  )
+}
+
+/// Writes the path of this program to [to].
+export positional fn program_path(to: &[u8]) -> [u8] {
+  let units = stack([u16; 1024])
+  let count = file_name(at = kernel("GetModuleFileNameW"), module_ = null, to = address(units), room = 1024)
+  return Utf16.to_utf8(units = units[0..min(count, 1024)], to = &to) else ""
+}
+foreign c { fn file_name(module_: ptr, to: ptr, room: u32) -> u32 }

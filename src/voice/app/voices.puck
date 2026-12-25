@@ -1,0 +1,1178 @@
+/// The voice program: a place where friends talk and write (`spec/voice.md`, `spec/presenter.md`).
+///
+///     voice [<folder>]
+///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
+///
+/// The folder has all that is kept, and is beside the settings of the user if none is named.
+raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Keeps, Memory, Native, Os, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults
+import Arenas
+import Bindings
+import Circles
+import CircleWire
+import Controls
+import Devices
+import Docks
+import Engines
+import Faces
+import Gamepads
+import Invitations
+import Keeps
+import Native
+import Os
+import Pages
+import Painters
+import Parts
+import Scripts
+import Sights
+import SoundWays
+import Surroundings
+import Texts
+import Utf8
+
+struct Room {
+  engine: Engines.Engine
+  face: Faces.Face
+  ui: Sights.Ui
+  strip: Sights.Ui
+  ring: Devices.Ring
+  mine: Parts.Parts                          // Only its table: what belongs to the person and to no part.
+  keys: Keeps.Keep
+  stick_x: i32
+  stick_y: i32
+  stick_next: u64
+  back_down: u64                             // When the small button on the left went down.
+  shift: bool
+  ctrl: bool
+  alt: bool
+  saw: u32
+  pressed_at: u64                            // When the last press came, until its picture was shown.
+  slowest: u64                               // From a press to the picture, and to paint it, in nanoseconds.
+  painted: u64
+  presses: u64
+  sum: u64
+  script: Scripts.Script
+  strip_on: bool
+  bytes: [u8; 65536]
+}
+
+const pixels_most: u64 = 3840 * 2160
+
+cell current
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let words = stack([[u8; 1024]; 3])
+  var folder: [u8] = Os.argument(start = start, index = 1, to = &words[0]) else ""
+  let place = stack([u8; 1024])
+  if folder == "" { folder = usual_folder(&place) }
+  let e = &own.engine
+  let f = &own.face
+  let v = &own.ui
+  if not Engines.open(&e, folder) {
+    let _ = Os.warn(text = "The folder cannot be used.\n")
+    return 1
+  }
+  let second = Os.argument(start = start, index = 2, to = &words[1]) else ""
+  if second == "--script" {
+    let path = Os.argument(start = start, index = 3, to = &words[2]) else ""
+    if not Scripts.open(&own.script, path) { return 2 }
+    e.stand.is_on = true
+  }
+  Devices.open(ring = &own.ring, now = Os.now_ns())
+  let wide = if own.script.is_on then own.script.wide else 1240
+  let high = if own.script.is_on then own.script.high else 780
+  if not Faces.open(&f, "Puck voice", wide, high) {
+    let _ = Os.warn(text = "There is no desktop to open a window on.\n")
+    return 1
+  }
+  if own.script.is_on {
+    // The size of a trial does not go by the screen that it happens on.
+    f.scale = 96
+    f.wide = own.script.wide
+    f.high = own.script.high
+  }
+  let memory = Os.reserve(bytes = pixels_most * 4)
+  let low = Os.reserve(bytes = 3840 * 80 * 4)
+  if memory == null or low == null { return 1 }
+  let pixels = view_from_pointer(&[u32], memory, pixels_most)
+  let strip_pixels = view_from_pointer(&[u32], low, 3840 * 80)
+  begin_views(&own)
+  Faces.reveal(&f, not own.script.is_on or own.script.shows)
+  if not Engines.start(&e) { return 1 }
+  while not f.is_closed and not v.wishes_close unbounded { turn(&own, &pixels, &strip_pixels) }
+  Faces.close(&f)
+  keep_views(&own)
+  Engines.stop(&e)
+  return own.script.code
+}
+
+positional fn usual_folder(to: &[u8; 1024]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  let own = stack([u8; 800])
+  let name: [u8] = if Os.system == "win" then "LOCALAPPDATA\0" else "HOME\0"
+  let count = Surroundings.variable(name, &own) else 0
+  w.write(own[0..count] else ".")
+  w.write(if Os.system == "win" then "/PuckVoice" else "/.local/share/puckvoice")
+  return w.written() else "."
+}
+
+// ---- What is kept of the picture
+
+positional fn begin_views(own: &Room) {
+  let v = &own.ui
+  Sights.first_docks(&v)
+  v.zoom = 100
+  v.sort = 2
+  v.by = .mouse
+  v.is_new = true
+  Parts.bind_as_usual(&own.mine)
+  Parts.answers(
+    &own.mine,
+    Parts.bit(.mute)
+        | Parts.bit(.deafen)
+        | Parts.bit(.talk)
+        | Parts.bit(.trade)
+        | Parts.bit(.arrange)
+        | Parts.bit(.back),
+  )
+  if not Keeps.recall(own.engine.vault, &own.keys) { return }
+  let k = stack(Keeps.Keep)
+  k = own.keys
+  v.docks = k.docks
+  v.zoom = clamp(k.zoom, 50, 300)
+  v.still = k.still
+  v.starts = k.starts
+  v.talk_key = k.talk_key
+  v.clearing = k.clearing
+  own.engine.talk.wishes.cleaning.quiets = not k.keeps_noise
+  own.engine.talk.wishes.cleaning.levels = not k.keeps_level
+  own.engine.talk.wishes.cancels = not k.keeps_echo
+  own.engine.talk.wishes.is_open = k.talk_key == 0
+  SoundWays.choose(&own.engine.ways, k.mic, k.speaker)
+}
+
+positional fn keep_views(own: &Room) {
+  let v = &own.ui
+  let k = &own.keys
+  v.docks[v.sort] = v.dock
+  k.docks = v.docks
+  k.zoom = v.zoom
+  k.still = v.still
+  k.starts = v.starts
+  k.talk_key = v.talk_key
+  k.clearing = v.clearing
+  k.keeps_noise = not own.engine.talk.wishes.cleaning.quiets
+  k.keeps_level = not own.engine.talk.wishes.cleaning.levels
+  k.keeps_echo = not own.engine.talk.wishes.cancels
+  k.mic = own.engine.ways.mic.wanted
+  k.speaker = own.engine.ways.speaker.wanted
+  Keeps.remember(own.engine.vault, k)
+}
+
+// ---- One turn
+
+positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
+  let e = &own.engine
+  let f = &own.face
+  let v = &own.ui
+  let now = Os.now_ns()
+  let is_talking = e.circle.talk_room != CircleWire.nowhere
+  // The next picture is needed at once while something moves, 30 times a second while somebody talks, twice a second for a
+  // caret, and otherwise only if something happens. News of the network are looked for four times a second.
+  let is_small = Faces.is_small(f)
+  let pause: u64 = if v.is_new or Sights.is_moving(v) then 0
+      else if own.stick_x != 0 or own.stick_y != 0 then 8000000
+      else if is_talking and not is_small then 33000000
+      else if v.talk_key != 0 and is_talking then 10000000
+      else 100000000
+  Faces.pump(&f, &own.ring, sat(now + pause))
+  if own.script.is_on { play(&own) }
+  hear(&own)
+  steer(&own)
+  let later = Os.now_ns()
+  if v.told_until != 0 and later > v.told_until {
+    v.told_until = 0
+    v.is_new = true
+  }
+  talk_by_key(&own)
+  if e.circle.changes != own.saw {
+    own.saw = e.circle.changes
+    v.is_new = true
+  }
+  let blinks = v.field != 0 and not v.still
+  let needs = v.is_new or not f.is_painted or Sights.is_moving(v) or blinks or (is_talking and not is_small)
+  if needs and not is_small { paint(&own, &pixels) }
+  show_strip(&own, &strip_pixels, is_talking)
+  if own.script.is_on { shoot(&own, pixels) }
+}
+
+positional fn paint(own: &Room, pixels: &[u32]) {
+  let e = &own.engine
+  let f = &own.face
+  let v = &own.ui
+  let was_moving = Sights.is_moving(v)
+  v.is_new = false
+  let begun = Os.now_ns()
+  Engines.take(&e.lock)
+  Sights.draw(&v, &e, &f, clamp(f.wide, 0, 3840), clamp(f.high, 0, 2160), begun)
+  Engines.let_go(&e.lock)
+  let c = stack(Painters.Canvas(pixels = pixels, masks = v.masks, pictures = []))
+  let has_changed = Painters.paint(&v.painter, &c)
+  let done = Os.now_ns()
+  own.painted = max(own.painted, sat(done - begun))
+  if has_changed or not f.is_painted {
+    let a = if f.is_painted then v.painter.changed else Painters.area(0, 0, f.wide, f.high)
+    Faces.present(&f, pixels, Painters.wide_most, a.x, a.y, a.w, a.h)
+  }
+  if own.pressed_at != 0 {
+    let took = sat(Os.now_ns() - own.pressed_at)
+    own.slowest = max(own.slowest, took)
+    own.sum = sat(own.sum + took)
+    own.presses = sat(own.presses + 1)
+    own.pressed_at = 0
+  }
+  // The last picture of a movement shows where all of it ended.
+  if was_moving and not Sights.is_moving(v) { v.is_new = true }
+}
+
+// While the window is down and somebody talks, a strip above all others says who. It never takes the keyboard.
+positional fn show_strip(own: &Room, pixels: &[u32], is_talking: bool) {
+  let f = &own.face
+  let wants = is_talking and f.window != null and (Faces.is_small(f) or own.strip_on)
+  if not wants {
+    Faces.hide_strip(&f)
+    return
+  }
+  let e = &own.engine
+  Engines.take(&e.lock)
+  let wide = Sights.draw_strip(&own.ui, &own.strip, &e, &f, Os.now_ns())
+  Engines.let_go(&e.lock)
+  let c = stack(Painters.Canvas(pixels = pixels, masks = own.strip.masks, pictures = []))
+  let has_changed = Painters.paint(&own.strip.painter, &c)
+  if not has_changed and f.strip_painted { return }
+  let size = Faces.screen_size()
+  Faces.present_strip(&f, pixels, Painters.wide_most, sat(size.x - wide) / 2, 0, wide, own.strip.painter.high)
+  if f.strip_clicked {
+    f.strip_clicked = false
+    press(&own, Sights.Target(act = .mute))
+  }
+}
+
+// The key to talk with works also while another program has the keyboard.
+positional fn talk_by_key(own: &Room) {
+  let e = &own.engine
+  if own.ui.talk_key == 0 or own.script.is_on { return }
+  let is_down = Faces.is_held(own.ui.talk_key)
+  if is_down != e.talk.wishes.holds {
+    e.talk.wishes.holds = is_down
+    own.ui.is_new = true
+  }
+}
+
+// ---- What the user did
+
+positional fn hear(own: &Room) {
+  let r = &own.ring
+  let v = &own.ui
+  while r.read != r.written bound Devices.events_most + 1 {
+    let event = r.events[r.read % Devices.events_most]
+    wrap(r.read += 1)
+    match event.kind {
+      key { key(&own, event.code, event.value, event.time) }
+      text {
+        let bytes = stack([u8; 4])
+        store_text(event.value, &bytes)
+        if v.field != 0 and not own.ctrl and event.code <= 4 {
+          v.by = .keys
+          Sights.type_words(&v.fields[v.field], bytes[0..event.code])
+          v.is_new = true
+        }
+      }
+      pointer {
+        if event.code == 0 {
+          v.mouse_x = i32(wrap(i16(u16(wrap(u32(event.value)) & 0xFFFF))))
+          v.mouse_y = i32(wrap(i16(u16(wrap(u32(event.value)) >> 16))))
+          v.by = .mouse
+          v.is_new = true
+          drag(&own)
+        } else if event.code == 1 {
+          scroll(&own, event.value)
+        }
+      }
+      pointer_button { click(&own, event.code, event.value != 0) }
+      button { pad(&own, event.code, event.value != 0, event.time) }
+      axis {
+        if event.code == 0 { own.stick_x = steps_of(event.value) }
+        if event.code == 1 { own.stick_y = steps_of(event.value) }
+        if event.code == 4 and abs(clamp(event.value, -32767, 32767)) > 12000 { scroll(&own, -event.value / 200) }
+      }
+      window {
+        v.is_new = true
+        if event.code == 4 {
+          own.shift = false
+          own.ctrl = false
+          own.alt = false
+        }
+      }
+      else { }
+    }
+  }
+}
+
+positional fn store_text(value: i32, to: &[u8; 4]) {
+  let all = wrap(u32(value))
+  for i in 0..4 { to[i] = u8((all >> (8 * i)) & 255) }
+}
+
+positional fn steps_of(value: i32) -> i32 { return if value > 16000 then 1 else if value < -16000 then -1 else 0 }
+
+positional fn scroll(own: &Room, by: i32) {
+  let v = &own.ui
+  let step = clamp(by, -4000, 4000) / 2
+  if v.page == .settings {
+    v.scroll_settings = clamp(v.scroll_settings - step, 0, 4000)
+  } else if Painters.holds(v.places.all[Sights.rooms_part], v.mouse_x, v.mouse_y) and v.by == .mouse {
+    v.scroll_rooms = clamp(v.scroll_rooms - step, 0, 20000)
+  } else if Painters.holds(v.places.all[Sights.people_part], v.mouse_x, v.mouse_y) and v.by == .mouse {
+    v.scroll_people = clamp(v.scroll_people - step, 0, 20000)
+  } else {
+    v.scroll = clamp(v.scroll + step, 0, max(v.words_high, 0))
+  }
+  v.is_new = true
+}
+
+positional fn under(v: Sights.Ui) -> Sights.Target {
+  // What was drawn last lies on top.
+  for k in 0..v.count {
+    let i: u32 in 0..Sights.targets_most = clamp(v.count - 1 - k, 0, Sights.targets_most - 1)
+    if Painters.holds(v.targets[i].area, v.mouse_x, v.mouse_y) { return v.targets[i] }
+  }
+  return Sights.Target()
+}
+
+positional fn click(own: &Room, button: u16, down: bool) {
+  let v = &own.ui
+  v.by = .mouse
+  if button != 1 { return }
+  v.is_new = true
+  let t = under(v)
+  if down {
+    note_press(&own)
+    v.down = t
+    // An edge moves from the first moment on, and a field is ready to be written into.
+    if t.act == .edge { v.dragged = t.a + 1 else { return } }
+    if t.act == .field { press(&own, t) } else if v.field == 4 or v.field == 5 { v.field = 0 }
+    return
+  }
+  let was = v.down
+  v.down = Sights.Target()
+  if v.dragged != 0 {
+    v.dragged = 0
+    v.docks[v.sort] = v.dock
+    return
+  }
+  // It counts where it is let go if that is where it went down, so a wrong press can be taken back.
+  if t.act != .none and t.act != .field and t.act == was.act and t.a == was.a and t.b == was.b {
+    v.focus = t
+    press(&own, t)
+  }
+}
+
+positional fn note_press(own: &Room) { if own.pressed_at == 0 { own.pressed_at = Os.now_ns() } }
+
+positional fn drag(own: &Room) {
+  let v = &own.ui
+  if v.dragged == 0 or v.dragged > v.places.count { return }
+  Docks.move(&v.dock, v.places.cuts[(v.dragged - 1) & 31], v.mouse_x, v.mouse_y)
+  v.moved_at = 0
+}
+
+// ---- Keys
+
+positional fn key(own: &Room, code: u16, value: i32, time: u32) {
+  let v = &own.ui
+  let down = value != 0
+  if code == 42 or code == 54 { own.shift = down }
+  if code == 29 or code == 97 { own.ctrl = down }
+  if code == 56 or code == 100 { own.alt = down }
+  // The table of the person stands above everything: no field and no part gets these.
+  if value != 2 and code < Controls.most {
+    if Parts.takes(p = &own.mine, player = 0, control = code, down = down, time = time) {
+      let given = Parts.told_of(p = &own.mine, player = 0, from = time, span = 1000)
+      obey(&own, given)
+      return
+    }
+  }
+  if not down { return }
+  note_press(&own)
+  v.is_new = true
+  if v.capturing {
+    v.capturing = false
+    v.talk_key = if code == 1 then 0 else code
+    own.engine.talk.wishes.is_open = v.talk_key == 0
+    return
+  }
+  v.by = .keys
+  if own.ctrl and own.shift and code == 38 {
+    press(&own, Sights.Target(act = .arrange))
+    return
+  }
+  if own.ctrl and code == 37 {
+    press(&own, Sights.Target(act = .search))
+    return
+  }
+  if own.ctrl and (code == 78 or code == 13) {
+    press(&own, Sights.Target(act = .bigger))
+    return
+  }
+  if own.ctrl and (code == 74 or code == 12) {
+    press(&own, Sights.Target(act = .smaller))
+    return
+  }
+  if own.ctrl and code >= 2 and code <= 10 {
+    // Ctrl and a number opens that room, and with Shift goes in to talk.
+    nth_room(&own, code - 2, own.shift)
+    return
+  }
+  if v.field != 0 and write_key(&own, code) { return }
+  match code {
+    1 { step_back(&own) }
+    15 { next_target(&own, own.shift) }
+    28, 57, 96 { press(&own, v.focus) }
+    103 { go_to(&own, 0, -1) }
+    108 { go_to(&own, 0, 1) }
+    105 { go_to(&own, -1, 0) }
+    106 { go_to(&own, 1, 0) }
+    104 { scroll(&own, 800) }
+    109 { scroll(&own, -800) }
+    107 { v.scroll = 0 }
+    else { }
+  }
+}
+
+positional fn obey(own: &Room, given: Bindings.Given) {
+  if Bindings.has_begun(given = given, command = 4) { press(&own, Sights.Target(act = .mute)) }
+  if Bindings.has_begun(given = given, command = 5) { press(&own, Sights.Target(act = .deafen)) }
+  if Bindings.has_begun(given = given, command = 7) { trade(&own) }
+  if Bindings.has_begun(given = given, command = 8) { press(&own, Sights.Target(act = .arrange)) }
+  if Bindings.has_begun(given = given, command = 9) { step_back(&own) }
+}
+
+// The world and the part on the stage change places, or the two biggest parts if there is no world.
+positional fn trade(own: &Room) {
+  let v = &own.ui
+  let stage = Docks.stage(v.places)
+  var other: u8 = Sights.world_part
+  if stage == other or not Docks.has(v.dock, other) {
+    var most: i64 = -1
+    for i in 1..=5u8 {
+      let size = i64(v.places.all[i].w) * v.places.all[i].h
+      if i != stage and size > most {
+        most = size
+        other = i
+      }
+    }
+  }
+  Docks.trade(&v.dock, stage, other)
+  Sights.settle_parts(&v)
+}
+
+positional fn nth_room(own: &Room, n: u16, talks: bool) {
+  var left = n
+  for i in 0..Circles.rooms_most {
+    if not own.engine.circle.rooms[i].is_there { continue }
+    if left > 0 {
+      left = left - 1
+      continue
+    }
+    open_room(&own, i)
+    if talks { talk_in(&own, i) }
+    return
+  }
+}
+
+// What a key does in a field. Returns whether it did something there.
+positional fn write_key(own: &Room, code: u16) -> bool {
+  let v = &own.ui
+  let x = &v.fields[v.field]
+  let first = min(x.caret, x.anchor)
+  let last = max(x.caret, x.anchor)
+  let is_chosen = first != last
+  match code {
+    14 {
+      if not is_chosen { x.anchor = if own.ctrl then word_back(x, x.caret) else Sights.step_back(x, x.caret) }
+      Sights.type_words(&x, "")
+    }
+    111 {
+      if not is_chosen { x.anchor = Sights.step_on(x, x.caret) }
+      Sights.type_words(&x, "")
+    }
+    105, 106 {
+      if is_chosen and not own.shift {
+        x.caret = if code == 105 then first else last
+      } else {
+        x.caret = if code == 106 then Sights.step_on(x, x.caret)
+            else if own.ctrl then word_back(x, x.caret)
+            else Sights.step_back(x, x.caret)
+      }
+      if not own.shift { x.anchor = x.caret }
+    }
+    102, 107 {
+      x.caret = if code == 102 then 0 else x.count
+      if not own.shift { x.anchor = x.caret }
+    }
+    28, 96 {
+      if v.field == 1 and own.shift { Sights.type_words(&x, "\n") } else { enter(&own) }
+    }
+    103 {
+      // Up in an empty message takes the last one that was sent, to say it better.
+      if v.field != 1 or x.count != 0 { return false }
+      edit_last(&own)
+    }
+    1 {
+      if v.reply != 0 or v.editing != 0 {
+        press(&own, Sights.Target(act = .close, a = 1))
+      } else {
+        v.field = 0
+      }
+    }
+    30, 45, 46, 47 {
+      if not own.ctrl { return false }
+      if code == 30 {
+        x.anchor = 0
+        x.caret = x.count
+      }
+      if code == 46 or code == 45 { Faces.copy(&own.face, x.bytes[first..last] else "") }
+      if code == 45 { Sights.type_words(&x, "") }
+      if code == 47 {
+        let count = Faces.paste(&own.face, &own.bytes)
+        Sights.type_words(&x, own.bytes[0..count] else "")
+      }
+    }
+    else { return false }
+  }
+  return true
+}
+
+positional fn word_back(x: Sights.Field, from: u32) -> u32 in 0..=Sights.field_most {
+  var i: u32 in 0..=Sights.field_most = min(from, x.count)
+  while i > 0 and x.bytes[i - 1] == ' ' bound 8001 { i = i - 1 }
+  while i > 0 and x.bytes[i - 1] != ' ' bound 8001 { i = i - 1 }
+  return i
+}
+
+positional fn enter(own: &Room) {
+  let v = &own.ui
+  match v.field {
+    1 { send(&own) }
+    2 { v.field = 3 }
+    3 { come_in(&own) }
+    5 {
+      let x = v.fields[5].bytes[0..v.fields[5].count]
+      if length(x) > 0 {
+        Engines.take(&own.engine.lock)
+        Circles.make_room(&own.engine.circle, 0, x)
+        Engines.push(&own.engine)
+        Engines.let_go(&own.engine.lock)
+      }
+      v.fields[5].count = 0
+      v.fields[5].caret = 0
+      v.fields[5].anchor = 0
+      v.field = 0
+    }
+    else { v.field = 0 }
+  }
+}
+
+positional fn edit_last(own: &Room) {
+  let v = &own.ui
+  let c = &own.engine.circle
+  for k in 0..min(c.lines_count, 200) {
+    let i: u32 in 0..Circles.lines_most = clamp(c.lines_count - 1 - k, 0, Circles.lines_most - 1)
+    let is_mine = c.lines[i].who == c.who and c.lines[i].sort == .text and not c.lines[i].is_gone
+    if not is_mine { continue }
+    press(&own, Sights.Target(act = .edit, a = i))
+    return
+  }
+}
+
+positional fn step_back(own: &Room) {
+  let v = &own.ui
+  if v.field != 0 {
+    v.field = 0
+  } else if v.moving != 0 {
+    v.moving = 0
+  } else if v.arranging {
+    v.arranging = false
+  } else if v.page == .settings {
+    v.page = .talk
+  } else if v.menu != 0 {
+    v.menu = 0
+  } else {
+    v.scroll = 0
+  }
+  v.is_new = true
+}
+
+// ---- Going from one thing to the next
+
+positional fn next_target(own: &Room, back: bool) {
+  let v = &own.ui
+  let many = max(v.count, 1)
+  if v.count == 0 { return }
+  var at: u32 in 0..=Sights.targets_most = 0
+  for i in 0..v.count {
+    if v.targets[i].act == v.focus.act and v.targets[i].a == v.focus.a and v.targets[i].b == v.focus.b { at = i }
+  }
+  for _ in 0..Sights.targets_most {
+    at = if back then (at + many - 1) % many else (at + 1) % many
+    if at < v.count and v.targets[at].act != .edge { break }
+  }
+  if at < v.count { v.focus = v.targets[at] }
+  v.field = 0
+}
+
+// The nearest thing in a direction: what lies straight ahead counts three times as near as what lies aside.
+positional fn go_to(own: &Room, dx: i32 in -1..=1, dy: i32 in -1..=1) {
+  let v = &own.ui
+  let from = v.focus.area
+  let x = from.x + from.w / 2
+  let y = from.y + from.h / 2
+  var best: i64 = greatest(i64)
+  var at: u32 = 0
+  for i in 0..v.count {
+    let t = v.targets[i]
+    if t.act == .edge or (t.act == v.focus.act and t.a == v.focus.a and t.b == v.focus.b) { continue }
+    let tx = t.area.x + t.area.w / 2 - x
+    let ty = t.area.y + t.area.h / 2 - y
+    let ahead = i64(tx * dx + ty * dy)
+    if ahead <= 4 { continue }
+    // Aside counts only by how far it lies beside, not by where its middle is.
+    let gap = if dx != 0 then max(t.area.y - (from.y + from.h), from.y - (t.area.y + t.area.h), 0)
+        else max(t.area.x - (from.x + from.w), from.x - (t.area.x + t.area.w), 0)
+    let far = ahead + 3 * i64(gap) + i64(abs(tx * dy) + abs(ty * dx)) / 8
+    if far < best {
+      best = far
+      at = i
+    }
+  }
+  if best != greatest(i64) and at < v.count { v.focus = v.targets[at] }
+  v.is_new = true
+}
+
+// ---- The pad
+
+positional fn pad(own: &Room, bit: u16, down: bool, time: u32) {
+  let v = &own.ui
+  let now = Os.now_ns()
+  v.by = .pad
+  if bit == 10 {
+    // View: a tap lets the stage and the part beside it trade, and holding it opens what moves the parts.
+    if down {
+      own.back_down = now
+      return
+    }
+    if now < sat(own.back_down + 400000000) { trade(&own) } else { press(&own, Sights.Target(act = .arrange)) }
+    return
+  }
+  if not down { return }
+  note_press(&own)
+  v.is_new = true
+  match bit {
+    0 { press(&own, v.focus) }
+    1 { step_back(&own) }
+    3 { press(&own, Sights.Target(act = .mute)) }
+    4 { press(&own, Sights.Target(act = .deafen)) }
+    6 { next_part(&own, true) }
+    7 { next_part(&own, false) }
+    11 { press(&own, Sights.Target(act = .settings)) }
+    16 { go_to(&own, 0, -1) }
+    17 { go_to(&own, 0, 1) }
+    18 { go_to(&own, -1, 0) }
+    19 { go_to(&own, 1, 0) }
+    else { }
+  }
+}
+
+// The shoulders go from part to part.
+positional fn next_part(own: &Room, back: bool) {
+  let v = &own.ui
+  var part = v.focus.part
+  for _ in 0..6 {
+    part = if back then (if part <= 1 then 5 else part - 1) else (if part >= 5 then 1 else part + 1)
+    for i in 0..v.count {
+      if v.targets[i].part == part and v.targets[i].act != .edge {
+        v.focus = v.targets[i]
+        return
+      }
+    }
+  }
+}
+
+// A stick that is held goes on: after 300 ms, and then eight times a second.
+positional fn steer(own: &Room) {
+  if own.stick_x == 0 and own.stick_y == 0 {
+    own.stick_next = 0
+    return
+  }
+  let now = Os.now_ns()
+  if now < own.stick_next { return }
+  own.stick_next = sat(now + (if own.stick_next == 0 then 300000000 else 120000000))
+  own.ui.by = .pad
+  if own.stick_x != 0 { go_to(&own, clamp(own.stick_x, -1, 1), 0) } else { go_to(&own, 0, clamp(own.stick_y, -1, 1)) }
+}
+
+// ---- What each thing does
+
+positional fn press(own: &Room, t: Sights.Target) {
+  let e = &own.engine
+  let v = &own.ui
+  let c = &e.circle
+  v.is_new = true
+  match t.act {
+    none, edge { }
+    open_room { open_room(&own, t.a & 31) }
+    talk_here { talk_in(&own, t.a & 31) }
+    leave {
+      Engines.take(&e.lock)
+      Engines.talk(&e, 0, CircleWire.nowhere)
+      Engines.let_go(&e.lock)
+    }
+    mute {
+      v.muted = not v.muted
+      e.talk.wishes.is_mute = v.muted or v.deaf
+    }
+    deafen {
+      v.deaf = not v.deaf
+      e.talk.wishes.is_deaf = v.deaf
+      e.talk.wishes.is_mute = v.muted or v.deaf
+    }
+    settings {
+      v.page = .settings
+      v.scroll_settings = 0
+      v.focus = Sights.Target()
+    }
+    invite, invite_self { invite(&own, t.act == .invite_self) }
+    copy {
+      Faces.copy(&own.face, v.link[0..v.link_count])
+      Sights.tell(&v, "Copied. Send it to your friend.")
+    }
+    close {
+      if t.a == 1 {
+        v.reply = 0
+        if v.editing != 0 { clear(&v, 1) }
+        v.editing = 0
+      } else {
+        v.page = .talk
+        keep_views(&own)
+      }
+    }
+    field, write {
+      v.field = min(t.a, 5)
+      if v.field == 1 and v.has_room { look_at(&own) }
+      place_caret(&own, t)
+    }
+    send { send(&own) }
+    direct { direct(&own, t.a & 63) }
+    menu {
+      v.menu = if v.menu == t.a + 1 then 0 else t.a + 1 else 0
+      v.sure = false
+    }
+    louder, quieter {
+      let step: float32 = if t.act == .louder then 0.1 else -0.1
+      let who = stack([u8; 16])
+      who = c.people[t.a & 63].who
+      for i in 0..Circles.people_most { if c.people[i].who == who { e.loud[i] = clamp(e.loud[i] + step, 0.0, 2.0) } }
+      wrap(c.changes += 1)
+    }
+    sure { v.sure = true }
+    take_out {
+      v.sure = false
+      v.menu = 0
+      let who = stack([u8; 16])
+      who = c.people[t.a & 63].who
+      Engines.take(&e.lock)
+      Circles.take_out(&c, who)
+      Engines.push(&e)
+      Engines.let_go(&e.lock)
+    }
+    new_room {
+      clear(&v, 5)
+      v.field = 5
+    }
+    reply {
+      v.reply = c.lines[t.a % Circles.lines_most].number
+      v.editing = 0
+      v.field = 1
+    }
+    unsay {
+      let number = c.lines[t.a % Circles.lines_most].number
+      let g = c.lines[t.a % Circles.lines_most].group & 7
+      Engines.take(&e.lock)
+      Circles.unsay(&c, g, number)
+      Engines.push(&e)
+      Engines.let_go(&e.lock)
+    }
+    edit {
+      v.editing = c.lines[t.a % Circles.lines_most].number
+      v.reply = 0
+      v.field = 1
+      Sights.put_words(&v.fields[1], Circles.words_of(c, c.lines[t.a % Circles.lines_most]))
+    }
+    link {
+      let words = Circles.words_of(c, c.lines[t.a % Circles.lines_most])
+      let first = Texts.find(text = words, part = "http") else { return }
+      let rest = words[first..]
+      let long = first_blank(rest)
+      let _ = Faces.open_link(rest[0..long] else "")
+    }
+    look {
+      v.clearing = not v.clearing
+      v.scroll_rooms = 0
+    }
+    arrange {
+      v.arranging = not v.arranging
+      v.moving = 0
+      v.page = .talk
+      if not v.arranging { keep_views(&own) }
+    }
+    pick { v.moving = u8(t.a & 7) }
+    drop {
+      let side = Docks.Side(u8(t.b & 3))
+      let _ = Docks.put(&v.dock, v.moving, u8(t.a & 7), side, 380)
+      v.moving = 0
+      Sights.settle_parts(&v)
+    }
+    trade {
+      Docks.trade(&v.dock, v.moving, u8(t.a & 7))
+      v.moving = 0
+      Sights.settle_parts(&v)
+    }
+    hide {
+      Docks.take(&v.dock, u8(t.a & 7))
+      Sights.settle_parts(&v)
+    }
+    bring {
+      let part = u8(t.a & 7)
+      let _ = Docks.put(&v.dock, part, Docks.stage(v.places), if part == Sights.you_part then .under else .right, 330)
+      Sights.settle_parts(&v)
+      v.page = .talk
+    }
+    come_in { come_in(&own) }
+    toggle { toggle(&own, t.a) }
+    mic, speaker {
+      let name = stack(SoundWays.Name)
+      let mic = stack(SoundWays.Name)
+      let speaker = stack(SoundWays.Name)
+      if t.a > 0 { let _ = SoundWays.list(&e.ways, t.act == .mic, t.a - 1, &name) }
+      mic = e.ways.mic.wanted
+      speaker = e.ways.speaker.wanted
+      if t.act == .mic { mic = name } else { speaker = name }
+      SoundWays.choose(&e.ways, mic, speaker)
+      keep_views(&own)
+    }
+    letter {
+      let letter = u8(t.a & 127)
+      if letter == 8 {
+        let x = &v.fields[v.field]
+        if x.caret == x.anchor { x.anchor = Sights.step_back(x, x.caret) }
+        Sights.type_words(&x, "")
+      } else if letter == 13 {
+        enter(&own)
+      } else {
+        Sights.type_words(&v.fields[v.field], [letter])
+      }
+    }
+    search {
+      v.page = .talk
+      if not v.has_room { nth_room(&own, 0, false) }
+      if v.field == 4 {
+        v.field = 1
+      } else {
+        clear(&v, 4)
+        v.field = 4
+      }
+    }
+    jump {
+      let i = t.a % Circles.lines_most
+      for k in 0..Circles.rooms_most {
+        if c.rooms[k].is_there and c.rooms[k].id == c.lines[i].room and c.rooms[k].group == c.lines[i].group {
+          v.room = k
+        }
+      }
+      v.field = 1
+      v.scroll = 0
+      // As far back as the lines behind it are high, near enough.
+      for k in i..c.lines_count {
+        if c.lines[k].room == c.lines[i].room and c.lines[k].group == c.lines[i].group {
+          v.scroll = min(v.scroll + 26, 1000000)
+        }
+      }
+      v.scroll = max(v.scroll - 200, 0)
+    }
+    open_world { v.wishes_world = true }
+    bigger { v.zoom = min(v.zoom + 10, 300) }
+    smaller { v.zoom = clamp(sat(v.zoom - 10), 50, 300) }
+  }
+}
+
+positional fn open_room(own: &Room, i: u32 in 0..Circles.rooms_most) {
+  let v = &own.ui
+  v.room = i
+  v.has_room = true
+  v.scroll = 0
+  v.reply = 0
+  v.editing = 0
+  v.is_new = true
+  if v.by != .pad { v.field = 1 }
+  look_at(&own)
+}
+
+positional fn talk_in(own: &Room, i: u32 in 0..Circles.rooms_most) {
+  let e = &own.engine
+  own.ui.room = i
+  own.ui.has_room = true
+  own.ui.is_new = true
+  let g = e.circle.rooms[i].group
+  let id = e.circle.rooms[i].id
+  Engines.take(&e.lock)
+  Engines.talk(&e, g, id)
+  Engines.let_go(&e.lock)
+}
+
+positional fn first_blank(text: [u8]) -> u64 {
+  for i in 0..length(text) { if text[i] <= ' ' { return i } }
+  return length(text)
+}
+
+positional fn clear(v: &Sights.Ui, which: u32 in 0..6) {
+  v.fields[which].count = 0
+  v.fields[which].caret = 0
+  v.fields[which].anchor = 0
+}
+
+// The room that is shown has been seen up to its last line.
+positional fn look_at(own: &Room) {
+  Engines.take(&own.engine.lock)
+  Circles.read_room(&own.engine.circle, own.ui.room)
+  Engines.push(&own.engine)
+  Engines.let_go(&own.engine.lock)
+}
+
+positional fn place_caret(own: &Room, t: Sights.Target) {
+  let v = &own.ui
+  if v.by != .mouse or v.field == 1 { return }
+  let x = &v.fields[v.field]
+  let size = u32(clamp(i64(15) * v.scale * v.zoom / 9600, 1, 400))
+  let at = Faces.byte_at(&own.face, x.bytes[0..x.count], sat(sat(v.mouse_x - t.area.x) - i32(size)), size, false)
+  x.caret = u32(min(at, x.count))
+  x.anchor = x.caret
+}
+
+positional fn send(own: &Room) {
+  let v = &own.ui
+  let e = &own.engine
+  let x = &v.fields[1]
+  if x.count == 0 or not v.has_room { return }
+  let g = e.circle.rooms[v.room].group
+  let id = e.circle.rooms[v.room].id
+  Engines.take(&e.lock)
+  if v.editing != 0 {
+    Circles.edit(&e.circle, g, v.editing, x.bytes[0..x.count])
+  } else if not Circles.write(&e.circle, g, id, v.reply, x.bytes[0..x.count], "") {
+    Sights.tell(&v, "That is too long to send at once.")
+    Engines.let_go(&e.lock)
+    return
+  }
+  Engines.push(&e)
+  Engines.let_go(&e.lock)
+  v.reply = 0
+  v.editing = 0
+  v.scroll = 0
+  clear(&v, 1)
+}
+
+positional fn direct(own: &Room, i: u32 in 0..64) {
+  let v = &own.ui
+  let e = &own.engine
+  let who = stack([u8; 16])
+  who = e.circle.people[i].who
+  Engines.take(&e.lock)
+  if let g = Circles.begin_direct(&e.circle, who) {
+    for k in 0..Circles.rooms_most {
+      if e.circle.rooms[k].is_there and e.circle.rooms[k].group == g { v.room = k }
+    }
+    v.has_room = true
+    v.field = 1
+  } else {
+    Sights.tell(&v, "A room for the two of you is being made.")
+  }
+  Engines.push(&e)
+  Engines.let_go(&e.lock)
+}
+
+positional fn invite(own: &Room, is_own: bool) {
+  let v = &own.ui
+  let e = &own.engine
+  let secret = stack([u8; Invitations.secret_bytes])
+  Engines.take(&e.lock)
+  let is_made = Circles.invite(&e.circle, is_own, 24, &secret)
+  Engines.push(&e)
+  Engines.let_go(&e.lock)
+  if not is_made {
+    Sights.tell(&v, "First this device has to be in the circle.")
+    return
+  }
+  let place = stack(Texts.Writer(to = stack([u8; 300])))
+  place.write(e.caller.host[0..e.caller.host_count])
+  place.write(":")
+  place.write_number(e.caller.port)
+  let w = stack(Texts.Writer(to = v.link))
+  Invitations.write_link(&w, place.shortened(), secret)
+  v.link_count = u32(min(length(w.shortened()), 400))
+  v.page = .settings
+  v.scroll_settings = 0
+}
+
+positional fn come_in(own: &Room) {
+  let v = &own.ui
+  let e = &own.engine
+  let name = v.fields[2].bytes[0..v.fields[2].count]
+  let i = stack(Invitations.Invitation)
+  if length(name) == 0 {
+    Sights.tell(&v, "Your friends need a name for you.")
+    v.field = 2
+    return
+  }
+  if not Invitations.read_all(v.fields[3].bytes[0..v.fields[3].count], &i) {
+    Sights.tell(&v, "This is no invitation. It has an address and six words.")
+    v.field = 3
+    return
+  }
+  let hue = stack([u8; 1])
+  let _ = Surroundings.random(&hue)
+  let is_made = Engines.join(&e, name, hue[0], &i)
+  v.field = 0
+  if not is_made { Sights.tell(&v, "Nothing can be kept in the folder of the program.") }
+}
+
+positional fn toggle(own: &Room, which: u32) {
+  let v = &own.ui
+  let w = &own.engine.talk.wishes
+  match which {
+    1 { w.cleaning.quiets = not w.cleaning.quiets }
+    2 { w.cleaning.levels = not w.cleaning.levels }
+    3 { w.cancels = not w.cancels }
+    4 {
+      if v.talk_key != 0 {
+        v.talk_key = 0
+        w.is_open = true
+      } else {
+        v.capturing = true
+      }
+    }
+    5 { v.still = not v.still }
+    else {
+      let line = stack(Texts.Writer(to = stack([u8; 500])))
+      line.write("\"")
+      line.write(Faces.program_path(&own.bytes))
+      line.write("\"")
+      if Faces.start_with_system(line.shortened(), not v.starts) { v.starts = not v.starts }
+    }
+  }
+  keep_views(&own)
+}
+
+// ---- A script, for trials
+
+positional fn play(own: &Room) {
+  // One line in each turn, so that everything that it causes is seen.
+  let s = &own.script
+  let v = &own.ui
+  let now = Os.now_ns()
+  if now < s.until { return }
+  let line = Scripts.next(&s) else { return }
+  let blank = min(first_blank(line), length(line))
+  let what = line[0..blank]
+  let with = line[blank + 1..] else ""
+  let ring = &own.ring
+  let time = ring.time_at(now)
+  if what == "wait" {
+    s.until = sat(now + min(Texts.parse_u64(text = with) else 0, 600000) * 1000000)
+  } else if what == "key" {
+    // Names of keys with + between them, all down and then all up.
+    for turn in 0..2 {
+      for n in 0..8 {
+        let code = Scripts.key_in(with, n) else { break }
+        let _ = ring.put(kind = .key, code = code, device = 0, value = if turn == 0 then 1 else 0, time = time)
+      }
+    }
+  } else if what == "type" {
+    var at: u32 = 0
+    while at < length(with) bound 65537 {
+      let c = Utf8.decode(bytes = with, at = at)
+      let _ = ring.put_scalar(kind = .text, scalar = min(c.scalar, Utf8.scalar_end - 1), time = time)
+      at = sat(at + max(c.length, 1))
+    }
+  } else if what == "pad" {
+    let bit = u16(min(Texts.parse_u64(text = with) else 0, 31))
+    let _ = ring.put(kind = .button, code = bit, device = 1, value = 1, time = time)
+    let _ = ring.put(kind = .button, code = bit, device = 1, value = 0, time = time)
+  } else if what == "click" {
+    // The middle of the first thing that does this, by the number of what it does and its own.
+    let act = u32(Texts.parse_u64(text = with[0..first_blank(with)] else "") else 0) else 0
+    let first = u32(Texts.parse_u64(text = with[first_blank(with) + 1..] else "") else 0) else 0
+    for i in 0..v.count {
+      let t = v.targets[i]
+      if u8(t.act) != act or t.a != first { continue }
+      v.mouse_x = t.area.x + t.area.w / 2
+      v.mouse_y = t.area.y + t.area.h / 2
+      let _ = ring.put(kind = .pointer_button, code = 1, device = 0, value = 1, time = time)
+      let _ = ring.put(kind = .pointer_button, code = 1, device = 0, value = 0, time = time)
+      return
+    }
+    s.code = 1
+    told("nothing to click for act ", act)
+  } else if what == "speak" {
+    Scripts.speak(&own.engine, with)
+  } else if what == "shot" {
+    Scripts.name_shot(&s, with)
+  } else if what == "invite" {
+    // Makes an invitation and writes its link to a file, for another program of the same trial.
+    invite(&own, false)
+    v.page = .talk
+    Scripts.write_file(with, v.link[0..v.link_count])
+  } else if what == "strip" {
+    own.strip_on = with == "on"
+  } else if what == "times" {
+    told("longest from a press to the picture, in microseconds ", own.slowest / 1000)
+    told("usual ", own.sum / max(own.presses, 1) / 1000)
+    told("longest to make a picture, in microseconds ", own.painted / 1000)
+  } else if what == "end" {
+    v.wishes_close = true
+  }
+}
+
+positional fn told(text: [u8], count: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(text)
+  w.write_number(count)
+  w.write("\n")
+  let _ = Os.out(text = w.shortened())
+}
+
+positional fn shoot(own: &Room, pixels: [u32]) {
+  if own.script.shot_count == 0 or own.ui.is_new or Sights.is_moving(own.ui) { return }
+  Scripts.write_shot(
+    &own.script,
+    pixels,
+    u32(Painters.wide_most),
+    u32(clamp(own.face.wide, 0, 3840)),
+    u32(clamp(own.face.high, 0, 2160)),
+  )
+}

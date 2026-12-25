@@ -586,7 +586,7 @@ positional fn enter(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
     own.who = who & 63
     own.step = .known
     let _ = save(&r)
-    tell_entered(&r, s)
+    tell_entered(&r, s, true)
     return
   }
   let is_invited = any(for i in 0..CircleWire.invitations_most {
@@ -616,9 +616,10 @@ positional fn enter(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
   for i in 0..CircleWire.sessions_most { if i != s and r.sessions[i].step == .known { show_stranger(&r, i, place) } }
 }
 
-positional fn tell_entered(r: &Relay, s: u32 in 0..CircleWire.sessions_most) {
+positional fn tell_entered(r: &Relay, s: u32 in 0..CircleWire.sessions_most, is_first: bool) {
   let w = stack(MlsWires.Writer(to = r.room))
   w.put8(u8(CircleWire.Tell.entered))
+  w.put8(if is_first then 1 else 0)
   say(&r, s, w)
 }
 
@@ -824,7 +825,7 @@ positional fn let_in(r: &Relay) {
     let who = known_of(r, r.sessions[i].link.other) else { continue }
     r.sessions[i].who = who & 63
     r.sessions[i].step = .known
-    tell_entered(&r, i)
+    tell_entered(&r, i, false)
     settle(&r, i)
   }
   for i in 0..strangers_most {

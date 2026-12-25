@@ -1,0 +1,401 @@
+/// Paints an interface into memory: areas with round corners, rings, words and pictures. A program says each time all
+/// that is to be seen, as a list. That list is cut into tiles of 64 pixels, and only a tile whose part of the list has
+/// changed is painted anew. So nothing costs anything while nothing moves, and what glows somewhere costs its own
+/// tiles.
+///
+/// Colors are 0xRRGGBB with how much covers in the high byte. A pixel lies in memory as blue, green, red.
+module Painters
+
+export const tile: i32 = 64
+export const wide_most: i32 = 3840
+export const high_most: i32 = 2160
+const across_most: i32 = 60
+const down_most: i32 = 34
+const tiles_most: u32 = 60 * 34
+export const items_most: u32 = 4096
+
+/// An area in pixels. [area] makes one from any numbers.
+export struct Area {
+  x: i32 in -far..=far = 0
+  y: i32 in -far..=far = 0
+  w: i32 in 0..=far = 0
+  h: i32 in 0..=far = 0
+}
+
+/// Farther than this from the corner nothing lies.
+export const far: i32 = 100000
+
+export positional fn area(x: i32, y: i32, w: i32, h: i32) -> Area {
+  return Area(x = clamp(x, -far, far), y = clamp(y, -far, far), w = clamp(w, 0, far), h = clamp(h, 0, far))
+}
+
+export enum Sort: u8 { fill = 0 ring = 1 words = 2 picture = 3 glow = 4 edge = 5 }
+
+/// Something that is to be seen. What it means for each sort: a fill has round corners of [round] pixels and goes from
+/// [color] above to [more] below; a ring is a circle [round] pixels thick around the middle; words are a mask of
+/// [Canvas.masks] in one color; a picture is one of [Canvas.pictures] that fills the area; a glow fades from the
+/// middle; and an edge is the rim of a fill, [step] pixels thick.
+export struct Item {
+  sort: Sort = .fill
+  area: Area
+  clip: Area
+  color: u32 = 0
+  more: u32 = 0
+  round: i32 in 0..=far = 0
+  /// Where the mask or the picture begins, how wide its rows are, and what says that it is another.
+  at: u32 = 0
+  step: u32 = 0
+  stamp: u32 = 0
+}
+
+export struct Painter {
+  wide: i32 in 0..=wide_most = 0
+  high: i32 in 0..=high_most = 0
+  count: u32 in 0..=items_most = 0
+  items: [Item; items_most]
+  hashes: [u64; tiles_most]
+  before: [u64; tiles_most]
+  changed: Area                  /// What was painted last, for whoever shows it.
+  painted: u32 = 0               /// How many tiles that were.
+  clips: [Area; 16]
+  clip: u32 in 0..16 = 0
+}
+
+/// The memory that a painter works with. [pixels] has [wide_most] pixels in each row.
+export struct Canvas { pixels: &[u32] masks: [u8] pictures: [u32] }
+
+export positional fn cut(a: Area, b: Area) -> Area {
+  let x = max(a.x, b.x)
+  let y = max(a.y, b.y)
+  return area(x, y, min(a.x + a.w, b.x + b.w) - x, min(a.y + a.h, b.y + b.h) - y)
+}
+
+export positional fn holds(a: Area, x: i32, y: i32) -> bool {
+  return x >= a.x and y >= a.y and x < a.x + a.w and y < a.y + a.h
+}
+
+/// Begins a new list for a picture of [wide] by [high] pixels.
+export positional fn begin(p: &Painter, wide: i32, high: i32) {
+  let w = clamp(wide, 0, wide_most)
+  let h = clamp(high, 0, high_most)
+  if w != p.wide or h != p.high { for i in 0..tiles_most { p.before[i] = 0 } }
+  p.wide = w
+  p.high = h
+  p.count = 0
+  p.clip = 0
+  p.clips[0] = Area(w = w, h = h)
+}
+
+/// Has what follows be seen inside [a] alone, until [leave].
+export positional fn enter(p: &Painter, a: Area) {
+  let now = p.clips[p.clip]
+  p.clip = min(p.clip + 1, 15)
+  p.clips[p.clip] = cut(now, a)
+}
+export positional fn leave(p: &Painter) { p.clip = sat(p.clip - 1) }
+
+/// The area in which something can be seen right now.
+export positional fn seen(p: Painter) -> Area { return p.clips[p.clip] }
+
+positional fn add(p: &Painter, item: Item) {
+  let i = p.count
+  if i >= items_most { return }
+  let visible = cut(p.clips[p.clip], item.area)
+  if visible.w == 0 or visible.h == 0 { return }
+  p.items[i] = item
+  p.items[i].clip = visible
+  p.count = i + 1
+}
+
+export positional fn fill(p: &Painter, a: Area, round: i32, color: u32) {
+  add(&p, Item(area = a, color = color, more = color, round = clamp(round, 0, min(a.w, a.h) / 2)))
+}
+/// A fill that goes from [color] above to [more] below.
+export positional fn shade(p: &Painter, a: Area, round: i32, color: u32, more: u32) {
+  add(&p, Item(area = a, color = color, more = more, round = clamp(round, 0, min(a.w, a.h) / 2)))
+}
+export positional fn ring(p: &Painter, a: Area, thick: i32, color: u32) {
+  add(&p, Item(sort = .ring, area = a, color = color, round = clamp(thick, 0, far)))
+}
+/// The rim of a fill with round corners, [thick] pixels wide.
+export positional fn outline(p: &Painter, a: Area, round: i32, thick: i32, color: u32) {
+  let least = min(a.w, a.h) / 2
+  add(
+    &p,
+    Item(sort = .edge, area = a, color = color, round = min(max(round, 0), least), step = u32(clamp(thick, 1, 100))),
+  )
+}
+export positional fn glow(p: &Painter, a: Area, color: u32) { add(&p, Item(sort = .glow, area = a, color = color)) }
+export positional fn words(p: &Painter, a: Area, color: u32, at: u32, step: u32, stamp: u32) {
+  add(&p, Item(sort = .words, area = a, color = color, at = at, step = step, stamp = stamp))
+}
+/// A picture of [step] pixels a row that fills [a]. [stamp] changes with what it shows.
+export positional fn picture(p: &Painter, a: Area, at: u32, step: u32, high: u32, stamp: u32) {
+  add(&p, Item(sort = .picture, area = a, more = high, at = at, step = step, stamp = stamp))
+}
+
+positional fn mix(h: u64, v: u64) -> u64 {
+  let x = wrap((h ^ v) * 0x9E3779B97F4A7C15)
+  return x ^ (x >> 29)
+}
+
+positional fn pair(a: i32, b: i32) -> u64 { return (u64(wrap(u32(a))) << 32) | u64(wrap(u32(b))) }
+
+positional fn hash_of(i: Item) -> u64 {
+  var h = mix(u64(u8(i.sort)) + 1, pair(i.area.x, i.area.y))
+  h = mix(h, pair(i.area.w, i.area.h))
+  h = mix(h, pair(i.clip.x, i.clip.y))
+  h = mix(h, pair(i.clip.w, i.clip.h))
+  h = mix(h, (u64(i.color) << 32) | i.more)
+  h = mix(h, pair(i.round, wrap(i32(i.at))))
+  return mix(h, (u64(i.step) << 32) | i.stamp)
+}
+
+/// Paints what has changed since the last time. Returns whether anything has.
+export positional fn paint(p: &Painter, c: &Canvas) -> bool {
+  let across = min((p.wide + tile - 1) / tile, across_most)
+  let down = min((p.high + tile - 1) / tile, down_most)
+  for i in 0..tiles_most { p.hashes[i] = 1 }
+  for k in 0..p.count {
+    let item = p.items[k]
+    let h = hash_of(item)
+    let first_x = clamp(item.clip.x / tile, 0, across_most - 1)
+    let last_x = clamp((item.clip.x + item.clip.w - 1) / tile, 0, across_most - 1)
+    let first_y = clamp(item.clip.y / tile, 0, down_most - 1)
+    let last_y = clamp((item.clip.y + item.clip.h - 1) / tile, 0, down_most - 1)
+    for y in first_y..=last_y {
+      for x in first_x..=last_x { p.hashes[y * across_most + x] = mix(p.hashes[y * across_most + x], h) }
+    }
+  }
+  p.painted = 0
+  var left: i32 = wide_most
+  var top: i32 = high_most
+  var right: i32 = 0
+  var low: i32 = 0
+  for y in 0..down {
+    var x: i32 in 0..=across_most = 0
+    while x < across bound across_most + 1 else { break } {
+      if p.hashes[y * across_most + x] == p.before[y * across_most + x] {
+        x = x + 1
+        continue
+      }
+      // Neighbours in a row go together, since a wide area is painted faster in one go.
+      var end = x
+      while end < across and p.hashes[y * across_most + end] != p.before[y * across_most + end] bound across_most
+          + 1 else { break } {
+        p.before[y * across_most + end] = p.hashes[y * across_most + end]
+        end = end + 1
+      }
+      let a = cut(Area(x = x * tile, y = y * tile, w = (end - x) * tile, h = tile), Area(w = p.wide, h = p.high))
+      paint_area(p, &c, a)
+      p.painted = sat(p.painted + u32(end - x))
+      left = min(left, a.x)
+      top = min(top, a.y)
+      right = max(right, a.x + a.w)
+      low = max(low, a.y + a.h)
+      x = end
+    }
+  }
+  p.changed = if p.painted == 0 then Area() else area(left, top, sat(right - left), sat(low - top))
+  return p.painted != 0
+}
+
+workload whole(seed: u32) {
+  let r = stack(Room)
+  let c = stack(Canvas(pixels = r.pixels, masks = "", pictures = []))
+  begin(&r.p, 1280, 128)
+  fill(&r.p, Area(w = 1280, h = 128), 0, 0xFF000000 | seed)
+  fill(&r.p, Area(x = 10, y = 10, w = 600, h = 100), 12, 0xC0FFFFFF)
+  paint(&r.p, &c)
+}
+
+// For trials: a painter with some rows of pixels.
+struct Room { p: Painter pixels: [u32; wide_most * 130] }
+
+positional fn paint_area(p: Painter, c: &Canvas, a: Area) {
+  for k in 0..p.count {
+    let own = cut(p.items[k].clip, a)
+    if own.w == 0 or own.h == 0 { continue }
+    match p.items[k].sort {
+      fill { paint_fill(&c, p.items[k], own) }
+      ring { paint_ring(&c, p.items[k], own) }
+      words { paint_words(&c, p.items[k], own) }
+      picture { paint_picture(&c, p.items[k], own) }
+      glow { paint_glow(&c, p.items[k], own) }
+      edge { paint_edge(&c, p.items[k], own) }
+    }
+  }
+}
+
+// A row of pixels of the area [a].
+positional fn row(c: &Canvas, a: Area, y: i32) -> &[u32] {
+  if y < 0 or a.x < 0 or a.w < 0 { return [] }
+  let at = u64(y) * u64(wide_most) + u64(a.x)
+  return &c.pixels[at..at + u64(a.w)] else []
+}
+
+/// Lays [color] over [under] by how much it covers, from 0 to 255 of its own share.
+export positional fn over(under: u32, color: u32, cover: u32 in 0..=255) -> u32 {
+  let a = (color >> 24) * cover
+  if a == 0 { return under }
+  if a >= 65025 { return color & 0xFFFFFF }
+  // By 256 steps, two channels at once.
+  let share = (a * 256 + 32512) / 65025
+  let rest = 256 - share
+  let rb = wrap((color & 0xFF00FF) * share + (under & 0xFF00FF) * rest)
+  let g = wrap((color & 0xFF00) * share + (under & 0xFF00) * rest)
+  return ((rb >> 8) & 0xFF00FF) | ((g >> 8) & 0xFF00)
+}
+
+// The color [part] of [whole] of the way from the first to the second.
+positional fn between(a: u32, b: u32, part: i32 in -400000..=400000, whole: i32) -> u32 {
+  if a == b or whole <= 0 { return a }
+  let s = u32(clamp(part * 256 / whole, 0, 256))
+  let r = 256 - s
+  let ag = wrap(((a >> 8) & 0xFF00FF) * r + ((b >> 8) & 0xFF00FF) * s)
+  let rb = wrap((a & 0xFF00FF) * r + (b & 0xFF00FF) * s)
+  return (ag & 0xFF00FF00) | ((rb >> 8) & 0xFF00FF)
+}
+
+positional fn paint_fill(c: &Canvas, i: Item, a: Area) {
+  let r = i.round
+  for y in a.y..a.y + a.h {
+    let pixels = &row(&c, a, y)
+    let color = between(i.color, i.more, y - i.area.y, i.area.h)
+    // How far this row is inside the round part above or below, in halves of a pixel.
+    let up = sat(2 * r - 1) - 2 * (y - i.area.y)
+    let down = 2 * (y - i.area.y - i.area.h) + 2 * r + 1
+    let dy = max(up, down, 0)
+    if dy == 0 or r == 0 {
+      if color >> 24 == 255 {
+        let own = color & 0xFFFFFF
+        for x in 0..length(pixels) { pixels[x] = own }
+      } else {
+        for x in 0..length(pixels) { pixels[x] = over(pixels[x], color, 255) }
+      }
+      continue
+    }
+    for x in 0..length(pixels) {
+      let at = a.x + i32(x) - i.area.x
+      let near = sat(2 * r - 1) - 2 * at else 0
+      let other = 2 * (at - i.area.w) + 2 * r + 1 else 0
+      let dx = max(near, other, 0)
+      let cover = if dx == 0 then 255 else round_cover(dx, dy, r)
+      if cover > 0 { pixels[x] = over(pixels[x], color, cover) }
+    }
+  }
+}
+
+// How much of a pixel lies in a circle of [r] pixels, whose middle is [dx] and [dy] halves of a pixel away.
+positional fn round_cover(dx: i32, dy: i32, r: i32) -> u32 in 0..=255 {
+  // The distance in steps of 1/16 of a pixel.
+  let d = i32(isqrt(u32(clamp(dx, 0, 8000)) * u32(clamp(dx, 0, 8000)) * 64
+      + u32(clamp(dy, 0, 8000)) * u32(clamp(dy, 0, 8000)) * 64))
+      else 0
+  return u32(clamp((clamp(r, 0, 8000) * 16 + 8 - d) * 16, 0, 255))
+}
+
+// How much of the pixel [x], [y] a fill with round corners covers.
+positional fn cover_of(a: Area, r: i32 in 0..=far, x: i32, y: i32) -> u32 in 0..=255 {
+  if not holds(a, x, y) { return 0 }
+  let dx = max(2 * r - 1 - 2 * (x - a.x), 2 * (x - a.x - a.w) + 2 * r + 1, 0) else 0
+  let dy = max(2 * r - 1 - 2 * (y - a.y), 2 * (y - a.y - a.h) + 2 * r + 1, 0) else 0
+  return if dx == 0 or dy == 0 then 255 else round_cover(dx, dy, r)
+}
+
+positional fn paint_edge(c: &Canvas, i: Item, a: Area) {
+  let thick = i32(min(i.step, 100))
+  let inside = area(i.area.x + thick, i.area.y + thick, i.area.w - 2 * thick, i.area.h - 2 * thick)
+  let r = max(i.round - thick, 0)
+  for y in a.y..a.y + a.h {
+    let pixels = &row(&c, a, y)
+    for x in 0..length(pixels) {
+      let at = a.x + i32(x)
+      // The middle is left out at once, since most of the area is that.
+      if y >= inside.y + r and y < inside.y + inside.h - r and at >= inside.x and at < inside.x + inside.w { continue }
+      let cover = sat(cover_of(i.area, i.round, at, y) - cover_of(inside, r, at, y))
+      if cover > 0 { pixels[x] = over(pixels[x], i.color, cover) }
+    }
+  }
+}
+
+positional fn paint_ring(c: &Canvas, i: Item, a: Area) {
+  let r = min(i.area.w, i.area.h) / 2
+  for y in a.y..a.y + a.h {
+    let pixels = &row(&c, a, y)
+    let dy = abs(2 * (y - i.area.y) + 1 - i.area.h)
+    for x in 0..length(pixels) {
+      let dx = abs(2 * (a.x + i32(x) - i.area.x) + 1 - i.area.w) else 0
+      let outer = round_cover(dx, dy, r)
+      let inner = if i.round >= r then 0 else round_cover(dx, dy, sat(r - i.round))
+      if outer > inner { pixels[x] = over(pixels[x], i.color, outer - inner) }
+    }
+  }
+}
+
+positional fn paint_glow(c: &Canvas, i: Item, a: Area) {
+  let rx = clamp(i.area.w, 1, 8000)
+  let ry = clamp(i.area.h, 1, 8000)
+  for y in a.y..a.y + a.h {
+    let pixels = &row(&c, a, y)
+    let dy = clamp(2 * (y - i.area.y) + 1 - i.area.h, -8000, 8000) * 256 / ry
+    for x in 0..length(pixels) {
+      let dx = clamp(2 * (a.x + i32(x) - i.area.x) + 1 - i.area.w, -8000, 8000) * 256 / rx
+      let away = min(abs(dx), 256) * min(abs(dx), 256) + min(abs(dy), 256) * min(abs(dy), 256)
+      if away >= 65536 { continue }
+      // The square of what is left falls off softly.
+      let left = u32(65536 - away) >> 8
+      pixels[x] = over(pixels[x], i.color, min((left * left) >> 8, 255))
+    }
+  }
+}
+
+positional fn paint_words(c: &Canvas, i: Item, a: Area) {
+  let skip = u32(max(a.x - i.area.x, 0))
+  for y in a.y..a.y + a.h {
+    let pixels = &row(&c, a, y)
+    let line = u32(max(y - i.area.y, 0))
+    let at = u64(i.at) + u64(line) * i.step + skip
+    let mask = c.masks[at..at + length(pixels)] else ""
+    if length(mask) != length(pixels) { return }
+    for x in 0..length(pixels) { if mask[x] != 0 { pixels[x] = over(pixels[x], i.color, mask[x]) } }
+  }
+}
+
+positional fn paint_picture(c: &Canvas, i: Item, a: Area) {
+  if i.area.w <= 0 or i.area.h <= 0 or i.step == 0 or i.more == 0 { return }
+  for y in a.y..a.y + a.h {
+    let pixels = &row(&c, a, y)
+    let line = u32(clamp(i64(y - i.area.y) * i.more / i.area.h, 0, i.more - 1))
+    let from = c.pictures[u64(i.at) + u64(line) * i.step..] else []
+    // In steps of 1/65,536 of a pixel of the picture.
+    let step = u64(i.step) * 65536 / u32(i.area.w)
+    var at = u64(max(a.x - i.area.x, 0)) * step else 0
+    for x in 0..length(pixels) {
+      let color = from[min(at >> 16, i.step - 1)] else 0
+      pixels[x] = over(pixels[x], color, 255)
+      at = wrap(at + step)
+    }
+  }
+}
+
+example {
+  let r = stack(Room)
+  let c = stack(Canvas(pixels = r.pixels, masks = [0, 255, 128, 0], pictures = [0xFF112233, 0xFF445566]))
+  begin(&r.p, 200, 130)
+  fill(&r.p, Area(w = 200, h = 130), 0, 0xFF101010)
+  fill(&r.p, Area(x = 10, y = 10, w = 40, h = 40), 20, 0xFFFFFFFF)
+  words(&r.p, Area(x = 100, y = 1, w = 2, h = 2), 0xFFFF0000, 0, 2, 1)
+  paint(&r.p, &c) and r.p.painted == 12
+  r.pixels[30 * wide_most + 30] == 0xFFFFFF and r.pixels[10 * wide_most + 10] == 0x101010
+  r.pixels[wide_most + 101] == 0xFF0000 and r.pixels[2 * wide_most + 101] == 0x101010
+  // The same again costs nothing, and what changes costs its tile.
+  begin(&r.p, 200, 130)
+  fill(&r.p, Area(w = 200, h = 130), 0, 0xFF101010)
+  fill(&r.p, Area(x = 10, y = 10, w = 40, h = 40), 20, 0xFFFFFFFF)
+  words(&r.p, Area(x = 100, y = 1, w = 2, h = 2), 0xFF00FF00, 0, 2, 1)
+  paint(&r.p, &c) and r.p.painted == 1 and r.p.changed == Area(x = 64, y = 0, w = 64, h = 64)
+  r.pixels[wide_most + 101] == 0xFF00
+  // Half of it covers half.
+  over(0x000000, 0x80FFFFFF, 255) == 0x808080
+}

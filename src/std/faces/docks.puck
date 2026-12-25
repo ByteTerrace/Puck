@@ -1,0 +1,177 @@
+/// How the parts of a window lie beside each other: a tree of areas that are cut in two, each cut with its own share.
+/// The user moves parts to any side of any other, trades two, sizes, hides and brings back (`spec/presenter.md`).
+///
+/// The same numbers in give the same arrangement, so an arrangement can be kept and sent to another device as it is.
+module Docks
+import Painters
+
+export const nodes_most: u32 = 32
+export const parts_most: u32 = 16
+
+export enum Cut: u8 { none = 0 part = 1 beside = 2 below = 3 }
+/// Where a part goes beside another one.
+export enum Side: u8 { left = 0 right = 1 above = 2 under = 3 }
+
+export struct Node {
+  cut: Cut = .none
+  part: u8 = 0                               /// Which part lies here, if it is one.
+  share: u16 in 0..=1000 = 500               /// How much the first half gets, in thousandths.
+  first: u8 in 0..32 = 0
+  second: u8 in 0..32 = 0
+}
+
+/// An arrangement. The node 0 is the whole window.
+export struct Dock { nodes: [Node; nodes_most] }
+
+positional fn free_node(d: Dock) -> u8 in 0..32? {
+  for i in 1..nodes_most { if d.nodes[i].cut == .none { return u8(i) } }
+  return none
+}
+
+/// The node in which [part] lies.
+export positional fn node_of(d: Dock, part: u8) -> u8 in 0..32? {
+  for i in 0..nodes_most { if d.nodes[i].cut == .part and d.nodes[i].part == part { return u8(i) } }
+  return none
+}
+
+export positional fn has(d: Dock, part: u8) -> bool { return node_of(d, part) != none }
+
+/// Puts [part] on the [side] of [other], with [share] thousandths of its area. A part that is somewhere else leaves
+/// that.
+export positional fn put(d: &Dock, part: u8, other: u8, side: Side, share: u32) -> bool {
+  if part == other { return false }
+  if has(d, part) { take(&d, part) }
+  let at = node_of(d, other) else { return false }
+  let a = free_node(d) else { return false }
+  d.nodes[a] = d.nodes[at]
+  let b = free_node(d) else {
+    d.nodes[a].cut = .none
+    return false
+  }
+  d.nodes[b] = Node(cut = .part, part = part)
+  let own = clamp(share, 80, 920)
+  let is_first = side == .left or side == .above
+  d.nodes[at] = Node(
+    cut = if side == .left or side == .right then .beside else .below,
+    share = if is_first then u16(own) else u16(1000 - own),
+    first = if is_first then b else a,
+    second = if is_first then a else b,
+  )
+  return true
+}
+
+/// Takes [part] out. What lay beside it gets its place. The last one stays.
+export positional fn take(d: &Dock, part: u8) {
+  let at = node_of(d, part) else { return }
+  for i in 0..nodes_most {
+    if d.nodes[i].cut != .beside and d.nodes[i].cut != .below { continue }
+    if d.nodes[i].first != at and d.nodes[i].second != at { continue }
+    let other = if d.nodes[i].first == at then d.nodes[i].second else d.nodes[i].first
+    d.nodes[i] = d.nodes[other]
+    d.nodes[other] = Node()
+    d.nodes[at] = Node()
+    return
+  }
+}
+
+/// Lets two parts change places. If one is not there, the other gives it its own.
+export positional fn trade(d: &Dock, a: u8, b: u8) {
+  for i in 0..nodes_most {
+    if d.nodes[i].cut != .part { continue }
+    if d.nodes[i].part == a { d.nodes[i].part = b } else if d.nodes[i].part == b { d.nodes[i].part = a }
+  }
+}
+
+/// Where each part lies, and the edges between them. A part that is not there has no area.
+export struct Places { all: [Painters.Area; parts_most] cuts: [Edge; nodes_most] count: u32 in 0..=32 = 0 }
+/// An edge between two halves, which can be moved.
+export struct Edge { area: Painters.Area node: u8 in 0..32 = 0 whole: Painters.Area is_beside: bool = false }
+
+struct Open { node: u8 in 0..32 = 0 area: Painters.Area }
+
+export positional fn lay(d: Dock, area: Painters.Area, gap: i32 in 0..=200, to: &Places) {
+  to = Places()
+  let open = stack([Open; 33])
+  var count: u32 in 0..=32 = 1
+  open[0] = Open(area = area)
+  while count > 0 bound 64 else { return } {
+    count = count - 1
+    let one = open[count]
+    let n = d.nodes[one.node]
+    match n.cut {
+      none { }
+      part { if n.part < parts_most { to.all[n.part] = one.area } }
+      beside, below {
+        let is_beside = n.cut == .beside
+        let whole = if is_beside then one.area.w else one.area.h
+        let room = max(whole - gap, 0)
+        let first = i32(room * i32(n.share) / 1000)
+        let a = if is_beside then Painters.area(one.area.x, one.area.y, first, one.area.h)
+            else Painters.area(one.area.x, one.area.y, one.area.w, first)
+        let b = if is_beside then Painters.area(one.area.x + first + gap, one.area.y, room - first, one.area.h)
+            else Painters.area(one.area.x, one.area.y + first + gap, one.area.w, room - first)
+        let k = to.count
+        if k < 32 {
+          to.cuts[k] = Edge(
+            area = if is_beside then Painters.area(one.area.x + first, one.area.y, gap, one.area.h)
+                else Painters.area(one.area.x, one.area.y + first, one.area.w, gap),
+            node = one.node,
+            whole = one.area,
+            is_beside = is_beside,
+          )
+          to.count = k + 1
+        }
+        if count <= 30 {
+          open[count] = Open(node = n.first, area = a)
+          open[count + 1] = Open(node = n.second, area = b)
+          count = count + 2
+        }
+      }
+    }
+  }
+}
+
+/// Moves the edge [e] to [x], [y].
+export positional fn move(d: &Dock, e: Edge, x: i32, y: i32) {
+  let whole = if e.is_beside then e.whole.w else e.whole.h
+  let at = if e.is_beside then sat(x - e.whole.x) else sat(y - e.whole.y)
+  if whole <= 0 { return }
+  d.nodes[e.node].share = u16(clamp(i64(at) * 1000 / whole, 80, 920)) else { return }
+}
+
+/// The part that takes the most room, which is the one on the stage.
+export positional fn stage(p: Places) -> u8 {
+  var best: u8 = 0
+  var most: i64 = -1
+  for i in 0..parts_most {
+    let size = i64(p.all[i].w) * p.all[i].h
+    if size > most {
+      most = size
+      best = u8(i)
+    }
+  }
+  return best
+}
+
+example {
+  let d = stack(Dock)
+  d.nodes[0] = Node(cut = .part, part = 1)
+  put(&d, 2, 1, .right, 400) and put(&d, 3, 1, .under, 250)
+  let p = stack(Places)
+  lay(d, Painters.area(0, 0, 1010, 1010), 10, &p)
+  p.all[1] == Painters.area(0, 0, 600, 750) and p.all[2] == Painters.area(610, 0, 400, 1010)
+  p.all[3] == Painters.area(0, 760, 600, 250)
+  p.count == 2 and stage(p) == 1
+  // Two trade their places, and nothing else moves.
+  trade(&d, 1, 2)
+  lay(d, Painters.area(0, 0, 1010, 1010), 10, &p)
+  p.all[2] == Painters.area(0, 0, 600, 750) and p.all[1] == Painters.area(610, 0, 400, 1010)
+  // One goes, and its neighbour gets the room.
+  take(&d, 3)
+  lay(d, Painters.area(0, 0, 1010, 1010), 10, &p)
+  p.all[2] == Painters.area(0, 0, 600, 1010) and p.all[3].w == 0
+  // The last one cannot go.
+  take(&d, 1)
+  take(&d, 2)
+  has(d, 2)
+}

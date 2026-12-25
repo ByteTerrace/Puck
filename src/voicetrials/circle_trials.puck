@@ -76,7 +76,6 @@ entry(start: ptr) -> u32 {
   if not Circles.begin(&c, names[0], 10, "") { return 1 }
   c.secret = secret
   c.has_invitation = true
-  c.is_founder = true
   meet(&own, 0)
   run(&own)
   holds(c.way == .inside and rooms_of(c) == 2, "no circle with two rooms ")

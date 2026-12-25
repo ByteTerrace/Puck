@@ -144,7 +144,6 @@ export struct Circle {
   package: MlsGroups.Package         /// The one that this device can be let in by.
   secret: [u8; Invitations.secret_bytes]          /// The invitation by which it comes in.
   has_invitation: bool = false
-  is_founder: bool = false           /// Whether the invitation is the one that a new host has written.
   way: Way = .apart
   link: NoiseLinks.Link
   link_id: u32 = 0
@@ -374,8 +373,9 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
     }
     stranger { meet_stranger(&c, &q) }
     entered {
+      let is_first = q.take8() == 1
       c.way = .inside
-      if c.groups[0].is_there { catch_up(&c) } else if c.has_invitation and c.is_founder { found(&c) }
+      if c.groups[0].is_there { catch_up(&c) } else if c.has_invitation and is_first { found(&c) }
       see(&c)
     }
     mail {

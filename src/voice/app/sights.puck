@@ -1,0 +1,1808 @@
+/// What the voice program shows, and what each touch of it does.
+///
+/// All that can be used is one list of [Target]s, made anew with each picture. The mouse and a finger take the one that
+/// they are on, the arrows and the pad go to the nearest one in their direction, and Tab goes through all. So nothing
+/// can be reached by one of them only.
+///
+/// The module is raw because it reads an engine that threads share.
+raw module Sights
+import CircleWire
+import Circles
+import Docks
+import Engines
+import Faces
+import Invitations
+import Painters
+import SoundWays
+import Talks
+import Texts
+import Utf8
+
+// The parts of the window.
+export const rooms_part: u8 = 1
+export const people_part: u8 = 2
+export const words_part: u8 = 3
+export const you_part: u8 = 4
+export const world_part: u8 = 5
+
+// ---- Colors: a clearing at night. Words on it have a contrast of 7 to 1 at least, and what is only decoration 3 to 1.
+const night: u32 = 0xFF10151C
+const ground: u32 = 0xFF171E27
+const ground_low: u32 = 0xFF141A22
+const raised: u32 = 0xFF222C38
+const lit: u32 = 0xFF2C3947
+const line_color: u32 = 0xFF2A3541
+const ink: u32 = 0xFFF1EDE4
+const dim: u32 = 0xFFA9B4C0
+const ember: u32 = 0xFFFFA94D
+const ember_dark: u32 = 0xFF4A3118
+const leaf: u32 = 0xFF7BD88F
+const stop: u32 = 0xFFFF7B72
+const sky: u32 = 0xFF8EC7FF
+
+export enum Act: u8 {
+  none = 0
+  open_room = 1
+  talk_here = 2
+  leave = 3
+  mute = 4
+  deafen = 5
+  settings = 6
+  invite = 7
+  invite_self = 8
+  copy = 9
+  close = 10
+  write = 11
+  send = 12
+  direct = 13
+  menu = 14
+  louder = 15
+  quieter = 16
+  take_out = 17
+  sure = 18
+  new_room = 19
+  reply = 20
+  unsay = 21
+  edit = 22
+  link = 23
+  look = 24                  /// Between the list of rooms and the clearing.
+  arrange = 25
+  hide = 26
+  bring = 27
+  drop = 28                  /// Puts the part that is being moved beside another one.
+  edge = 29
+  trade = 30
+  field = 31
+  come_in = 32
+  toggle = 33
+  mic = 34
+  speaker = 35
+  letter = 36
+  search = 37
+  jump = 38
+  open_world = 39
+  bigger = 40
+  smaller = 41
+  pick = 42
+}
+
+export struct Target { act: Act = .none a: u32 = 0 b: u32 = 0 area: Painters.Area part: u8 = 0 }
+
+export const targets_most: u32 = 512
+
+/// A line of text that can be written into.
+export struct Field {
+  count: u32 in 0..=field_most = 0
+  bytes: [u8; field_most]
+  caret: u32 in 0..=field_most = 0
+  anchor: u32 in 0..=field_most = 0
+}
+export const field_most: u32 = 8000
+
+export struct Run { hash: u64 = 0 at: u32 = 0 w: u16 = 0 h: u16 = 0 step: u16 = 0 drawn: bool = false }
+const runs_most: u32 = 4096
+const masks_most: u32 = 16 << 20
+
+export enum Page { talk welcome settings }
+/// By what the user did something last.
+export enum By { mouse keys pad finger }
+
+export struct Ui {
+  painter: Painters.Painter
+  runs: [Run; runs_most]
+  masks: [u8; masks_most]
+  masks_count: u32 = 0
+  targets: [Target; targets_most]
+  count: u32 in 0..=targets_most = 0
+  part: u8 = 0                               // The part that is being drawn.
+  page: Page = .talk
+  focus: Target                              /// What the arrows and the pad are on.
+  by: By = .mouse
+  mouse_x: i32 = -1
+  mouse_y: i32 = -1
+  down: Target                               /// What the button went down on.
+  dock: Docks.Dock
+  /// One for each sort of width: a phone, a handheld or half a screen, a desk.
+  docks: [Docks.Dock; 3]
+  sort: u32 in 0..3 = 2
+  places: Docks.Places                       /// Where the parts are going, and where they are right now.
+  shown: [Painters.Area; Docks.parts_most]
+  from: [Painters.Area; Docks.parts_most]
+  moved_at: u64 = 0
+  has_places: bool = false
+  still: bool = false                        /// Whether nothing moves, as the user wishes.
+  zoom: u32 in 0..=400 = 100
+  room: u32 in 0..Circles.rooms_most = 0     /// The room whose words are shown.
+  has_room: bool = false
+  clearing: bool = false
+  /// How far back the words are, in pixels, and how far down the lists.
+  scroll: i32 in -reach..=reach = 0
+  scroll_rooms: i32 in -reach..=reach = 0
+  scroll_people: i32 in -reach..=reach = 0
+  scroll_settings: i32 in -reach..=reach = 0
+  words_high: i32 in -reach..=reach = 0
+  fields: [Field; 6]                         /// 1 a message, 2 a name, 3 an invitation, 4 what is looked for, 5 a room.
+  field: u32 in 0..6 = 0                     /// The one that is written into, or 0.
+  reply: u64 = 0
+  editing: u64 = 0
+  menu: u32 = 0                              /// The person whose menu is open, and one more.
+  sure: bool = false
+  arranging: bool = false
+  moving: u8 = 0                             /// The part that is being moved.
+  dragged: u32 = 0                           /// The edge that is being dragged, and one more.
+  link: [u8; 400]                            /// The invitation that was just made.
+  link_count: u32 in 0..=400 = 0
+  told: [u8; 200]                            /// Something to say to the user, until a time.
+  told_count: u32 in 0..=200 = 0
+  told_until: u64 = 0
+  muted: bool = false
+  deaf: bool = false
+  talk_key: u32 = 0                          /// The key to talk with, or 0 for an open microphone.
+  starts: bool = false                       /// Whether the program starts with the system.
+  capturing: bool = false                    /// Whether the next key becomes that one.
+  world_there: bool = false
+  world: Painters.Area                       /// Where the picture of a running world belongs.
+  now: u64 = 0
+  scale: u32 in 0..=1000 = 96
+  wishes_world: bool = false
+  wishes_close: bool = false
+  is_new: bool = true                        /// Whether something changed that has to be painted.
+}
+
+// So far from the corner nothing is reckoned with, in pixels.
+const reach: i32 = 4000000
+
+// So many units, each a 96th of an inch at the usual size, in pixels.
+positional fn u(v: Ui, units: i32 in -10000..=10000) -> i32 in -30000..=30000 {
+  return i32(clamp(i64(units) * v.scale * v.zoom / 9600, -30000, 30000))
+}
+
+// One place moved on.
+positional fn go(from: i32 in -reach..=reach, by: i32) -> i32 in -reach..=reach {
+  return clamp(sat(from + by), -reach, reach)
+}
+
+positional fn at(x: i32, y: i32, w: i32, h: i32) -> Painters.Area { return Painters.area(x, y, w, h) }
+positional fn inner(a: Painters.Area, by: i32 in 0..=1000) -> Painters.Area {
+  return at(a.x + by, a.y + by, a.w - 2 * by, a.h - 2 * by)
+}
+
+/// Says something to the user for four seconds.
+export positional fn tell(v: &Ui, text: [u8]) {
+  let count = min(length(text), 200)
+  for i in 0..count { v.told[i] = text[i] }
+  v.told_count = u32(count)
+  v.told_until = sat(v.now + 4000000000)
+  v.is_new = true
+}
+
+// ---- Words
+
+positional fn hash_of(text: [u8], size: u32, bold: bool) -> u64 {
+  // The size goes through the mill first, or a letter at one size would be another letter at the next.
+  var h: u64 = wrap((0xCBF29CE484222325 ^ (u64(size) * 2 + (if bold then 1 else 0))) * 0x9E3779B97F4A7C15)
+  for c in text { h = wrap((h ^ c) * 0x100000001B3) }
+  return h | 1
+}
+
+// The words as a mask, drawn once. Only its size is worked out until somebody needs the mask.
+positional fn run_of(v: &Ui, f: &Faces.Face, text: [u8], size: u32, bold: bool, draws: bool) -> u32 in 0..runs_most {
+  let h = hash_of(text, size, bold)
+  var i: u32 in 0..runs_most = u32(h >> 40) % runs_most
+  for _ in 0..16 {
+    if v.runs[i].hash == h or v.runs[i].hash == 0 { break }
+    i = (i + 1) % runs_most
+  }
+  let r = &v.runs[i]
+  if r.hash != h {
+    r = Run(hash = h)
+    let s = Faces.measure(&f, text, size, bold)
+    r.w = u16(clamp(s.x, 0, 4000))
+    r.h = u16(clamp(s.y, 0, 250))
+  }
+  if draws and not r.drawn and r.w > 0 {
+    let bytes = u32(r.w) * r.h
+    if bytes > masks_most - min(v.masks_count, masks_most) {
+      // No more room: all are drawn anew as they are needed.
+      let own = r
+      for k in 0..runs_most { v.runs[k].hash = 0 }
+      v.masks_count = 0
+      v.runs[i] = Run(hash = h, w = own.w, h = own.h)
+    }
+    let to = &v.masks[v.masks_count..] else { return i }
+    let _ = Faces.draw(&f, text, size, bold, &to, v.runs[i].w, v.runs[i].h)
+    v.runs[i].at = v.masks_count
+    v.runs[i].step = v.runs[i].w
+    v.runs[i].drawn = true
+    v.masks_count = sat(v.masks_count + bytes)
+  }
+  return i
+}
+
+positional fn wide_of(v: &Ui, f: &Faces.Face, text: [u8], size: i32 in -reach..=reach, bold: bool) -> i32 in 0..=65535 {
+  if length(text) == 0 { return 0 }
+  return v.runs[run_of(&v, &f, text, u32(max(size, 1)), bold, false)].w
+}
+
+enum Align { left middle right }
+
+// Writes [text] in one line of the height of [a]. Returns how wide it is.
+positional fn write(
+  v: &Ui,
+  f: &Faces.Face,
+  a: Painters.Area,
+  text: [u8],
+  size: i32 in -reach..=reach,
+  bold: bool,
+  color: u32,
+  align: Align,
+) -> i32 in 0..=65535 {
+  if length(text) == 0 or a.w <= 0 { return 0 }
+  let i = run_of(&v, &f, text, u32(max(size, 1)), bold, true)
+  let r = v.runs[i]
+  let w = i32(r.w)
+  let room = a.w - w
+  let x = match align { left { a.x } middle { a.x + max(room, 0) / 2 } right { a.x + max(room, 0) } }
+  Painters.enter(&v.painter, a)
+  Painters.words(&v.painter, at(x, a.y + (a.h - r.h) / 2, w, r.h), color, r.at, r.step, u32(r.hash >> 32))
+  Painters.leave(&v.painter)
+  return w
+}
+
+// ---- What can be used
+
+positional fn is_on(v: Ui, t: Target) -> bool {
+  return v.focus.act == t.act and v.focus.a == t.a and v.focus.b == t.b and v.by != .mouse and v.by != .finger
+}
+positional fn is_under(v: Ui, a: Painters.Area) -> bool {
+  return v.by == .mouse and Painters.holds(a, v.mouse_x, v.mouse_y)
+}
+
+positional fn target(v: &Ui, a: Painters.Area, act: Act, first: u32, second: u32) -> bool {
+  let t = Target(act = act, a = first, b = second, area = Painters.cut(a, Painters.seen(v.painter)), part = v.part)
+  let n = v.count
+  if n < targets_most and t.area.w > 0 and t.area.h > 0 {
+    v.targets[n] = t
+    v.count = n + 1
+  }
+  return is_on(v, t)
+}
+
+// The mark of what the arrows are on: two pixels inside its edge, in the color of nothing else.
+positional fn frame(v: &Ui, a: Painters.Area, round: i32 in -reach..=reach) {
+  Painters.outline(&v.painter, a, round, max(u(v, 2), 2), sky)
+}
+
+// A button with words on it.
+positional fn button(
+  v: &Ui,
+  f: &Faces.Face,
+  a: Painters.Area,
+  text: [u8],
+  act: Act,
+  first: u32,
+  second: u32,
+  color: u32,
+  words: u32,
+) {
+  let round = min(a.h / 2, u(v, 10))
+  let is_focus = target(&v, a, act, first, second)
+  let is_down = v.down.act == act and v.down.a == first and v.down.b == second and is_under(v, a)
+  Painters.fill(&v.painter, a, round, if is_down then lit else if is_under(v, a) then brighter(color) else color)
+  let _ = write(&v, &f, inner(a, 2), text, u(v, 14), true, words, .middle)
+  if is_focus { frame(&v, a, round) }
+}
+
+positional fn brighter(c: u32) -> u32 {
+  let r = min(((c >> 16) & 255) + 14, 255)
+  let g = min(((c >> 8) & 255) + 14, 255)
+  let b = min((c & 255) + 14, 255)
+  return (c & 0xFF000000) | (r << 16) | (g << 8) | b
+}
+
+// The color of a person's light, from the number that it chose: twelve hues that can be told apart on the night.
+const lights: [u32] = [
+  0xFFFFB454, 0xFFFF8F6B, 0xFFFF7FA3, 0xFFE58CFF, 0xFFB49CFF, 0xFF8FB4FF, 0xFF6FD0FF, 0xFF5FE0D0, 0xFF74E291,
+  0xFFB6E05C, 0xFFF0DA55, 0xFFD9C7A8
+]
+positional fn light_of(hue: u8) -> u32 { return lights[hue % 12] }
+
+positional fn faded(c: u32, share: i32) -> u32 { return (c & 0xFFFFFF) | (u32(clamp(share, 0, 255)) << 24) }
+
+// A person as a light with its first letter, which glows as loud as it speaks.
+positional fn light(
+  v: &Ui,
+  f: &Faces.Face,
+  x: i32 in -reach..=reach,
+  y: i32 in -reach..=reach,
+  size: i32 in -reach..=reach,
+  p: Circles.Person,
+  loud: float32,
+  is_off: bool,
+) {
+  let c = if is_off then 0xFF55606C else light_of(p.hue)
+  let shine = if v.still then (if loud > 0.03 then 90 else 0) else min(loudness(loud), 110)
+  if shine > 4 {
+    let wide = size + size * shine / 70
+    Painters.glow(&v.painter, at(x + (size - wide) / 2, y + (size - wide) / 2, wide, wide), faded(c, 120 + shine))
+    Painters.ring(&v.painter, at(x - u(v, 3), y - u(v, 3), size + u(v, 6), size + u(v, 6)), max(u(v, 2), 2), c)
+  }
+  Painters.fill(&v.painter, at(x, y, size, size), size / 2, c)
+  let name = Circles.text_of(p.name)
+  let first = name[0..min(length(name), Utf8.decode(bytes = name, at = 0).length)]
+  let _ = write(&v, &f, at(x, y, size, size), first, size / 2, true, 0xFF10151C, .middle)
+}
+
+// From 0 to 110, by steps of 6, so that the picture changes only if one can see it.
+positional fn loudness(level: float32) -> i32 {
+  let x = level * 220.0
+  if x < 6.0 { return 0 }
+  var steps: i32 = 0
+  while steps < 18 and float32(steps) * 6.0 < x bound 20 else { return 110 } { steps = steps + 1 }
+  return steps * 6
+}
+
+// The head of a part, by which it is moved, with its name.
+positional fn head(v: &Ui, f: &Faces.Face, a: Painters.Area, text: [u8]) -> Painters.Area {
+  let high = u(v, 38)
+  let bar = at(a.x, a.y, a.w, high)
+  let _ = write(&v, &f, at(bar.x + u(v, 14), bar.y, bar.w - u(v, 100), high), text, u(v, 13), true, dim, .left)
+  return at(a.x, a.y + high, a.w, a.h - high)
+}
+
+// ---- Fields
+
+export positional fn words_in(x: Field) -> [u8] { return x.bytes[0..x.count] }
+
+export positional fn put_words(x: &Field, text: [u8]) {
+  let count = min(length(text), field_most)
+  for i in 0..count { x.bytes[i] = text[i] }
+  x.count = u32(count)
+  x.caret = x.count
+  x.anchor = x.count
+}
+
+/// Writes [text] where the caret is, over what is chosen.
+export positional fn type_words(x: &Field, text: [u8]) {
+  let first = min(x.caret, x.anchor, x.count)
+  let last = min(max(x.caret, x.anchor), x.count)
+  let rest = sat(x.count - last)
+  let more = u32(min(length(text), field_most))
+  if first + more + rest > field_most { return }
+  // What is behind goes to its new place, from the side that is not written over first.
+  let keep = stack([u8; field_most])
+  for i in 0..rest { keep[i] = x.bytes[last + i] else { return } }
+  for i in 0..more { x.bytes[first + i] = text[i] else { return } }
+  for i in 0..rest { x.bytes[first + more + i] = keep[i] else { return } }
+  x.count = min(first + more + rest, field_most)
+  x.caret = min(first + more, field_most)
+  x.anchor = x.caret
+}
+
+export positional fn step_back(x: Field, from: u32) -> u32 in 0..=field_most {
+  var i: u32 in 0..=field_most = min(from, x.count)
+  if i > 0 { i = i - 1 }
+  while i > 0 and Utf8.is_tail(x.bytes[min(i, field_most - 1)]) bound 8000 { i = i - 1 }
+  return i
+}
+export positional fn step_on(x: Field, from: u32) -> u32 in 0..=field_most {
+  var i: u32 in 0..=field_most = min(sat(from + 1), x.count)
+  while i < x.count and Utf8.is_tail(x.bytes[min(i, field_most - 1)]) bound 8000 { i = min(i + 1, field_most) }
+  return i
+}
+
+positional fn draw_field(v: &Ui, f: &Faces.Face, a: Painters.Area, which: u32 in 0..6, empty: [u8]) {
+  let is_focus = target(&v, a, .field, which, 0)
+  let round = u(v, 10)
+  let is_open = v.field == which
+  Painters.fill(&v.painter, a, round, if is_open then lit else raised)
+  let x = stack(Field)
+  x = v.fields[which]
+  let size = u(v, 15)
+  let room = at(a.x + u(v, 12), a.y, a.w - u(v, 24), a.h)
+  if x.count == 0 { let _ = write(&v, &f, room, empty, size, false, dim, .left) }
+  let words = words_in(x)
+  // Behind a long text the end is seen.
+  let caret = clamp(Faces.caret(&f, words, x.caret, u32(max(size, 1)), false), 0, reach)
+  let shift = max(go(go(caret, -room.w), u(v, 4)), 0)
+  Painters.enter(&v.painter, room)
+  if x.caret != x.anchor and is_open {
+    let other = Faces.caret(&f, words, x.anchor, u32(max(size, 1)), false)
+    Painters.fill(
+      &v.painter,
+      at(go(go(room.x, min(caret, other)), -shift), a.y + a.h / 5, abs(sat(caret - other)), a.h * 3 / 5),
+      0,
+      0xFF3D5A78,
+    )
+  }
+  let _ = write(&v, &f, at(room.x - shift, room.y, room.w + shift, room.h), words, size, false, ink, .left)
+  Painters.leave(&v.painter)
+  if is_open { draw_caret(&v, &f, go(go(room.x, caret), -shift), a.y + a.h / 4, a.h / 2) }
+  if is_focus { frame(&v, a, round) }
+}
+
+positional fn draw_caret(
+  v: &Ui,
+  f: &Faces.Face,
+  x: i32 in -reach..=reach,
+  y: i32 in -reach..=reach,
+  high: i32 in -reach..=reach,
+) {
+  // It blinks once in a second, and not at all if nothing is to move.
+  if v.still or (v.now / 500000000) & 1 == 0 { Painters.fill(&v.painter, at(x, y, max(u(v, 2), 1), high), 0, ember) }
+  Faces.put_caret(&f, x, y)
+}
+
+// ---- Breaking lines
+
+struct Broken { count: u32 in 0..=64 = 0 first: [u32; 65] }
+
+// Whether a line can end around this letter, as in Chinese and Japanese.
+positional fn is_free_letter(c: u32) -> bool {
+  return (c >= 0x2E80 and c < 0xA4D0) or (c >= 0xF900 and c < 0xFB00) or c >= 0x20000
+}
+
+// Finds where the lines of [text] begin if none is wider than [wide].
+positional fn break_lines(
+  v: &Ui,
+  f: &Faces.Face,
+  text: [u8],
+  size: i32 in -reach..=reach,
+  wide: i32 in -reach..=reach,
+  to: &Broken,
+) {
+  to.count = 0
+  var start: u64 = 0
+  var here: u64 = 0
+  var fits: u64 = 0
+  while here < length(text) and to.count < 63 bound 16384 else { return } {
+    // The next piece: a word with the blanks behind it, or one letter that stands alone.
+    var end = here
+    var is_new_line = false
+    while end < length(text) bound 16384 {
+      let c = Utf8.decode(bytes = text, at = u32(min(end, 1 << 20)))
+      let step = max(c.length, 1)
+      if c.scalar == 10 {
+        is_new_line = true
+        break
+      }
+      let was_free = is_free_letter(c.scalar)
+      if was_free and end > here { break }
+      end = min(end + step, length(text))
+      if was_free or c.scalar == ' ' { break }
+    }
+    let line = text[start..end] else ""
+    if wide_of(&v, &f, line, size, false) > wide and fits > start {
+      to.first[to.count] = u32(min(start, 1 << 20))
+      to.count = min(to.count + 1, 64)
+      start = fits
+      continue
+    }
+    if wide_of(&v, &f, line, size, false) > wide {
+      // One word that is wider than the line is cut where it has to be.
+      var cut = Faces.byte_at(&f, line, wide - size / 2, u32(max(size, 1)), false)
+      if cut == 0 or cut >= length(line) { cut = min(length(line), 4) }
+      to.first[to.count] = u32(min(start, 1 << 20))
+      to.count = min(to.count + 1, 64)
+      start = min(start + cut, length(text))
+      here = start
+      fits = start
+      continue
+    }
+    here = end
+    fits = end
+    if is_new_line {
+      to.first[to.count] = u32(min(start, 1 << 20))
+      to.count = min(to.count + 1, 64)
+      here = min(end + 1, length(text))
+      start = here
+      fits = here
+    }
+  }
+  let n = to.count
+  if n < 64 and (start < length(text) or n == 0) {
+    to.first[n] = u32(min(start, 1 << 20))
+    to.count = n + 1
+  }
+  to.first[to.count] = u32(min(length(text), 1 << 20))
+}
+
+positional fn line_in(text: [u8], b: Broken, i: u32 in 0..64) -> [u8] {
+  let line = text[b.first[i]..b.first[i + 1]] else ""
+  if Texts.ends_with(text = line, end = "\n") { return line[0..length(line) - 1] else "" }
+  return line
+}
+
+// Whether a line goes from right to left: its first letter with a direction is Hebrew or Arabic.
+positional fn is_from_right(text: [u8]) -> bool {
+  var i: u32 = 0
+  while i < length(text) bound 64 else { return false } {
+    let c = Utf8.decode(bytes = text, at = i)
+    if (c.scalar >= 0x590 and c.scalar < 0x900) or (c.scalar >= 0xFB1D and c.scalar < 0xFEFD) { return true }
+    if (c.scalar >= 'A' and c.scalar <= 'Z') or (c.scalar >= 'a' and c.scalar <= 'z') or c.scalar >= 0xC0 {
+      return false
+    }
+    i = sat(i + max(c.length, 1))
+  }
+  return false
+}
+
+// ---- Rooms
+
+positional fn is_talking_in(e: &Engines.Engine, r: Circles.Room) -> bool {
+  return e.circle.talk_room == r.id and e.circle.talk_group == r.group
+}
+
+positional fn room_name(e: &Engines.Engine, r: Circles.Room) -> [u8] {
+  if r.group == 0 { return Circles.text_of(r.name) }
+  // A conversation of two has the name of the other one.
+  let who = Circles.other_in(e.circle, r.group)
+  for i in 0..Circles.people_most {
+    if e.circle.people[i].is_there and e.circle.people[i].who[0..16] == who {
+      return Circles.text_of(e.circle.people[i].name)
+    }
+  }
+  return "Two"
+}
+
+positional fn loud_of(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> float32 {
+  if e.circle.people[i].key == e.circle.signer.public { return if e.talk.speaks then e.talk.level else 0.0 }
+  return Talks.level_of(&e.talk, i)
+}
+
+positional fn draw_rooms(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  Painters.shade(&v.painter, a, u(v, 12), ground, ground_low)
+  let body = head(&v, &f, a, "Rooms")
+  let look = at(a.x + a.w - u(v, 98), a.y + u(v, 6), u(v, 88), u(v, 26))
+  button(&v, &f, look, if v.clearing then "as a list" else "clearing", .look, 0, 0, raised, dim)
+  Painters.enter(&v.painter, body)
+  if v.clearing { draw_clearing(&v, &e, &f, body) } else { list_rooms(&v, &e, &f, body) }
+  Painters.leave(&v.painter)
+}
+
+positional fn list_rooms(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  var y: i32 in -reach..=reach = go(a.y, -v.scroll_rooms)
+  for i in 0..Circles.rooms_most {
+    if not e.circle.rooms[i].is_there { continue }
+    let r = stack(Circles.Room)
+    r = e.circle.rooms[i]
+    let inside = count(for k in 0..Circles.people_most where is_inside(e, k, r))
+    let high = u(v, if inside > 0 then 84 else 52)
+    let row = at(a.x + u(v, 8), y, a.w - u(v, 16), high - u(v, 4))
+    let is_open = v.has_room and v.room == i
+    let is_focus = target(&v, row, .open_room, i, 0)
+    let is_here = is_talking_in(&e, r)
+    if is_here {
+      Painters.glow(&v.painter, at(row.x - u(v, 30), row.y - u(v, 10), u(v, 150), row.h + u(v, 20)), 0x30FFA94D)
+    }
+    if is_open or is_under(v, row) { Painters.fill(&v.painter, row, u(v, 10), if is_open then lit else raised) }
+    let has_new = r.last > r.read
+    // A dot says that there are words that were not seen, and a number how often one was named.
+    if has_new { Painters.fill(&v.painter, at(row.x + u(v, 8), row.y + u(v, 20), u(v, 8), u(v, 8)), u(v, 4), ember) }
+    let _ = write(
+      &v,
+      &f,
+      at(row.x + u(v, 24), row.y, row.w - u(v, 128), u(v, 48)),
+      room_name(&e, r),
+      u(v, 16),
+      has_new or is_here,
+      ink,
+      .left,
+    )
+    if r.mentions > 0 { badge(&v, &f, at(row.x + row.w - u(v, 126), row.y + u(v, 13), u(v, 26), u(v, 22)), r.mentions) }
+    let talk = at(row.x + row.w - u(v, 92), row.y + u(v, 8), u(v, 84), u(v, 32))
+    if is_here {
+      button(&v, &f, talk, "Leave", .leave, 0, 0, 0xFF3A2222, stop)
+    } else {
+      button(&v, &f, talk, "Talk", .talk_here, i, 0, ember_dark, ember)
+    }
+    var x: i32 in -reach..=reach = row.x + u(v, 24)
+    for k in 0..Circles.people_most {
+      if not is_inside(e, k, r) { continue }
+      light(&v, &f, x, row.y + u(v, 48), u(v, 24), e.circle.people[k], loud_of(&e, k), false)
+      x = go(x, u(v, 34))
+    }
+    if is_focus { frame(&v, row, u(v, 10)) }
+    y = go(y, high)
+  }
+  let more = at(a.x + u(v, 8), y + u(v, 4), a.w - u(v, 16), u(v, 36))
+  if v.field == 5 {
+    draw_field(&v, &f, more, 5, "Name of the room, then Enter")
+  } else {
+    button(&v, &f, more, "+ A new room", .new_room, 0, 0, ground, dim)
+  }
+}
+
+positional fn badge(v: &Ui, f: &Faces.Face, a: Painters.Area, count: u32) {
+  Painters.fill(&v.painter, a, a.h / 2, ember)
+  let w = stack(Texts.Writer(to = stack([u8; 16])))
+  w.write_number(min(count, 99))
+  let _ = write(&v, &f, a, w.shortened(), u(v, 12), true, night, .middle)
+}
+
+positional fn is_inside(e: Engines.Engine, i: u32 in 0..Circles.people_most, r: Circles.Room) -> bool {
+  let p = stack(Circles.Person)
+  p = e.circle.people[i]
+  return p.is_there and p.is_on and p.room == r.id and p.group == r.group
+}
+
+// The clearing: each room is a fire, and whoever is there a light around it. It says the same as the list.
+positional fn draw_clearing(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let many = max(count(for i in 0..Circles.rooms_most where e.circle.rooms[i].is_there), 1)
+  let across = if a.w > a.h then min(many, 3) else min(many, 2)
+  let down = max((many + across - 1) / across, 1)
+  let w = a.w / i32(across)
+  let h = max(a.h / i32(down), u(v, 150))
+  var n: u32 in 0..=64 = 0
+  for i in 0..Circles.rooms_most {
+    if not e.circle.rooms[i].is_there { continue }
+    let r = stack(Circles.Room)
+    r = e.circle.rooms[i]
+    let own = at(a.x + i32(n % across) * w, a.y + i32(n / across) * h - v.scroll_rooms, w, h)
+    n = min(n + 1, 64)
+    let x = own.x + own.w / 2
+    let y = own.y + own.h * 45 / 100
+    let is_here = is_talking_in(&e, r)
+    let inside = i32(min(count(for k in 0..Circles.people_most where is_inside(e, k, r)), 12))
+    // The more people, the bigger the fire. It flickers a little unless nothing is to move.
+    let flicker = if v.still or inside == 0 then 0 else i32((v.now / 90000000 + i * 7) % 5) * 2
+    let size = u(v, 90 + inside * 14 + flicker)
+    let area = at(x - size / 2, y - size / 2, size, size)
+    let is_focus = target(&v, inner(own, 6), .open_room, i, 0)
+    if is_under(v, own) or (v.has_room and v.room == i) {
+      Painters.fill(&v.painter, inner(own, 6), u(v, 14), 0x30384858)
+    }
+    Painters.glow(&v.painter, at(x - size, y - size, 2 * size, 2 * size), if inside > 0 then 0x50FF8A3D else 0x20708090)
+    Painters.glow(&v.painter, area, if inside > 0 then 0xD0FFB454 else 0x50A08060)
+    if inside > 0 { Painters.glow(&v.painter, inner(area, clamp(size / 4, 1, 1000)), 0xFFFFE9B8) }
+    var k_shown: i32 in 0..=12 = 0
+    for k in 0..Circles.people_most {
+      if not is_inside(e, k, r) or k_shown >= 12 { continue }
+      let seat = seats[u32(k_shown) % 12]
+      let s = min(u(v, 34), max(own.w / 6, u(v, 18)))
+      let far = min(size / 2 + u(v, 34), max(min(own.w, own.h) / 2 - s / 2 - u(v, 10), s))
+      light(
+        &v,
+        &f,
+        x + seat.x * far / 100 - s / 2,
+        y + seat.y * far / 100 - s / 2,
+        s,
+        e.circle.people[k],
+        loud_of(&e, k),
+        false,
+      )
+      k_shown = k_shown + 1
+    }
+    let _ = write(
+      &v,
+      &f,
+      at(own.x, own.y + own.h - u(v, 74), own.w, u(v, 26)),
+      room_name(&e, r),
+      u(v, 16),
+      r.last > r.read,
+      ink,
+      .middle,
+    )
+    let talk = at(x - u(v, 45), own.y + own.h - u(v, 46), u(v, 90), u(v, 32))
+    if is_here {
+      button(&v, &f, talk, "Leave", .leave, 0, 0, 0xFF3A2222, stop)
+    } else {
+      button(&v, &f, talk, "Talk", .talk_here, i, 0, ember_dark, ember)
+    }
+    if is_focus { frame(&v, inner(own, 6), u(v, 14)) }
+  }
+}
+
+struct Seat { x: i32 in -100..=100 y: i32 in -100..=100 }
+const seats: [Seat] = [
+  Seat(x = 0, y = 100),
+  Seat(x = -87, y = 50),
+  Seat(x = 87, y = 50),
+  Seat(x = -87, y = -50),
+  Seat(x = 87, y = -50),
+  Seat(x = 0, y = -100),
+  Seat(x = -50, y = 87),
+  Seat(x = 50, y = 87),
+  Seat(x = -100, y = 0),
+  Seat(x = 100, y = 0),
+  Seat(x = -50, y = -87),
+  Seat(x = 50, y = -87)
+]
+
+// ---- People
+
+positional fn draw_people(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  Painters.shade(&v.painter, a, u(v, 12), ground, ground_low)
+  let body = head(&v, &f, a, "Friends")
+  button(&v, &f, at(a.x + a.w - u(v, 80), a.y + u(v, 6), u(v, 70), u(v, 26)), "Invite", .invite, 0, 0, raised, dim)
+  Painters.enter(&v.painter, body)
+  var y: i32 in -reach..=reach = go(body.y, -v.scroll_people)
+  // Who is there comes first. Of the devices of one person the first one stands for all.
+  for turn in 0..2 {
+    for i in 0..Circles.people_most {
+      let p = stack(Circles.Person)
+      p = e.circle.people[i]
+      if not p.is_there or is_shadowed(e, i) or is_on_anywhere(e, i) != (turn == 0) { continue }
+      let is_self = p.who == e.circle.who
+      let is_open = v.menu == i + 1
+      let high = u(v, if is_open then 140 else 48)
+      let row = at(body.x + u(v, 8), y, body.w - u(v, 16), high - u(v, 4))
+      let top = at(row.x, row.y, row.w, u(v, 44))
+      let is_focus = target(&v, top, .menu, i, 0)
+      if is_open or is_under(v, top) { Painters.fill(&v.painter, row, u(v, 10), raised) }
+      light(&v, &f, row.x + u(v, 8), row.y + u(v, 8), u(v, 28), p, loudest(&e, i), turn == 1)
+      let name = Circles.text_of(p.name)
+      let _ = write(
+        &v,
+        &f,
+        at(row.x + u(v, 46), row.y + u(v, 4), row.w - u(v, 54), u(v, 20)),
+        if length(name) == 0 then "Somebody new" else name,
+        u(v, 15),
+        true,
+        if turn == 0 then ink else dim,
+        .left,
+      )
+      let _ = write(
+        &v,
+        &f,
+        at(row.x + u(v, 46), row.y + u(v, 23), row.w - u(v, 54), u(v, 18)),
+        where_is(&e, i, turn == 0, is_self),
+        u(v, 12),
+        false,
+        dim,
+        .left,
+      )
+      if is_open and not is_self {
+        let third = (row.w - u(v, 40)) / 3
+        let b = row.y + u(v, 50)
+        button(&v, &f, at(row.x + u(v, 10), b, third, u(v, 36)), "Write", .direct, i, 0, lit, ink)
+        button(&v, &f, at(row.x + u(v, 20) + third, b, third, u(v, 36)), "Quieter", .quieter, i, 0, lit, ink)
+        button(&v, &f, at(row.x + u(v, 30) + 2 * third, b, third, u(v, 36)), "Louder", .louder, i, 0, lit, ink)
+        let w = stack(Texts.Writer(to = stack([u8; 60])))
+        w.write("Loudness ")
+        w.write_number(percent(e.loud[i]))
+        w.write(" %")
+        let _ = write(
+          &v,
+          &f,
+          at(row.x + u(v, 14), b + u(v, 42), third * 2, u(v, 36)),
+          w.shortened(),
+          u(v, 13),
+          false,
+          dim,
+          .left,
+        )
+        let out = at(row.x + u(v, 30) + 2 * third, b + u(v, 42), third, u(v, 36))
+        if v.sure {
+          button(&v, &f, out, "Really?", .take_out, i, 0, 0xFF6A2626, ink)
+        } else {
+          button(&v, &f, out, "Take out", .sure, i, 0, 0xFF3A2222, stop)
+        }
+      }
+      if is_focus { frame(&v, top, u(v, 10)) }
+      y = go(y, high)
+    }
+  }
+  Painters.leave(&v.painter)
+}
+
+positional fn percent(x: float32) -> u32 {
+  var n: u32 = 0
+  while n < 40 and float32(i32(n)) * 0.05 + 0.025 < x bound 41 else { return 200 } { n = n + 1 }
+  return n * 5
+}
+
+positional fn is_shadowed(e: Engines.Engine, i: u32 in 0..Circles.people_most) -> bool {
+  return any(for k in 0..i { e.circle.people[k].is_there and e.circle.people[k].who == e.circle.people[i].who })
+}
+positional fn is_on_anywhere(e: Engines.Engine, i: u32 in 0..Circles.people_most) -> bool {
+  return any(for k in 0..Circles.people_most {
+    e.circle.people[k].is_there and e.circle.people[k].who == e.circle.people[i].who and e.circle.people[k].is_on
+  })
+}
+positional fn loudest(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> float32 {
+  var most: float32 = 0.0
+  for k in 0..Circles.people_most {
+    if e.circle.people[k].is_there and e.circle.people[k].who == e.circle.people[i].who {
+      most = max(most, loud_of(&e, k))
+    }
+  }
+  return most
+}
+
+positional fn where_is(e: &Engines.Engine, i: u32 in 0..Circles.people_most, is_on: bool, is_self: bool) -> [u8] {
+  if not is_on { return "away" }
+  for k in 0..Circles.people_most {
+    let p = stack(Circles.Person)
+    p = e.circle.people[k]
+    if not p.is_there or p.who != e.circle.people[i].who or p.room == CircleWire.nowhere { continue }
+    for r in 0..Circles.rooms_most {
+      let room = stack(Circles.Room)
+      room = e.circle.rooms[r]
+      if room.is_there and room.id == p.room and room.group == p.group {
+        return Circles.text_of(e.circle.rooms[r].name)
+      }
+    }
+    return "talks with somebody"
+  }
+  return if is_self then "this is you" else "here"
+}
+
+// ---- What was written
+
+positional fn draw_words(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  Painters.shade(&v.painter, a, u(v, 12), ground, ground_low)
+  let r = stack(Circles.Room)
+  r = e.circle.rooms[v.room]
+  let has_room = v.has_room and r.is_there
+  let body = head(&v, &f, a, if has_room then room_name(&e, r) else "Words")
+  button(&v, &f, at(a.x + a.w - u(v, 80), a.y + u(v, 6), u(v, 70), u(v, 26)), "Find", .search, 0, 0, raised, dim)
+  if not has_room {
+    let _ = write(&v, &f, body, "Choose a room on the list.", u(v, 15), false, dim, .middle)
+    return
+  }
+  let pad = u(v, 12)
+  var low: i32 in -reach..=reach = body.y + body.h - pad
+  // The field below grows with what is written, up to six lines.
+  let size = u(v, 15)
+  let step = u(v, 21)
+  let b = stack(Broken)
+  break_lines(&v, &f, words_in(v.fields[1]), size, body.w - 2 * pad - u(v, 100), &b)
+  let shown = clamp(b.count, 1, 6)
+  let box = at(body.x + pad, low - i32(shown) * step - u(v, 20), body.w - 2 * pad, i32(shown) * step + u(v, 20))
+  draw_message(&v, &f, box, b, size, step)
+  low = box.y - u(v, 6)
+  if v.reply != 0 or v.editing != 0 {
+    let bar = at(box.x, low - u(v, 26), box.w, u(v, 24))
+    let what = if v.editing != 0 then "Says it better" else "An answer to: "
+    let w = write(&v, &f, bar, what, u(v, 12), true, ember, .left)
+    if v.reply != 0 {
+      if let i = Circles.line_of(e.circle, r.group, v.reply) {
+        let _ = write(
+          &v,
+          &f,
+          at(bar.x + w, bar.y, bar.w - w - u(v, 70), bar.h),
+          Circles.words_of(e.circle, e.circle.lines[i]),
+          u(v, 12),
+          false,
+          dim,
+          .left,
+        )
+      }
+    }
+    button(&v, &f, at(bar.x + bar.w - u(v, 64), bar.y, u(v, 64), bar.h), "Cancel", .close, 1, 0, raised, dim)
+    low = bar.y - u(v, 6)
+  }
+  if v.field == 4 {
+    let bar = at(box.x, body.y, box.w, u(v, 34))
+    draw_field(&v, &f, bar, 4, "Find words in all rooms")
+    list_found(&v, &e, &f, at(box.x, body.y + u(v, 42), box.w, low - body.y - u(v, 42)))
+    return
+  }
+  let list = at(body.x, body.y, body.w, low - body.y)
+  Painters.enter(&v.painter, list)
+  list_lines(&v, &e, &f, list, r)
+  Painters.leave(&v.painter)
+}
+
+positional fn draw_message(
+  v: &Ui,
+  f: &Faces.Face,
+  box: Painters.Area,
+  b: Broken,
+  size: i32 in -reach..=reach,
+  step: i32 in -reach..=reach,
+) {
+  let x = stack(Field)
+  x = v.fields[1]
+  let is_open = v.field == 1
+  let is_focus = target(&v, box, .field, 1, 0)
+  Painters.fill(&v.painter, box, u(v, 12), if is_open then lit else raised)
+  let left = box.x + u(v, 12)
+  let first: u32 = sat(b.count - 6)
+  if x.count == 0 {
+    let _ = write(&v, &f, at(left, box.y, box.w - u(v, 100), box.h), "Write to this room", size, false, dim, .left)
+  }
+  let words = words_in(x)
+  for i in first..b.count {
+    if i >= 64 { break }
+    let line = line_in(words, b, i)
+    let y = go(box.y + u(v, 10), i32(min(sat(i - first), 64)) * clamp(step, 0, 1000))
+    let has_caret = x.caret >= b.first[i] and (x.caret < b.first[i + 1] or i + 1 == b.count)
+    if x.caret != x.anchor {
+      let from = min(max(min(x.caret, x.anchor), b.first[i]), b.first[i + 1])
+      let to = min(max(max(x.caret, x.anchor), b.first[i]), b.first[i + 1])
+      if to > from {
+        let xa = Faces.caret(&f, line, sat(from - b.first[i]), u32(max(size, 1)), false)
+        let xb = Faces.caret(&f, line, sat(to - b.first[i]), u32(max(size, 1)), false)
+        Painters.fill(
+          &v.painter,
+          at(go(left, min(xa, xb)), y, i32(clamp(i64(max(xa, xb)) - min(xa, xb), 0, reach)), step),
+          0,
+          0xFF3D5A78,
+        )
+      }
+    }
+    let _ = write(&v, &f, at(left, y, box.w - u(v, 100), step), line, size, false, ink, .left)
+    if has_caret and is_open {
+      let place = Faces.caret(&f, line, sat(x.caret - b.first[i]), u32(max(size, 1)), false)
+      draw_caret(&v, &f, go(left, place), y, step)
+    }
+  }
+  button(
+    &v,
+    &f,
+    at(box.x + box.w - u(v, 74), box.y + box.h - u(v, 38), u(v, 66), u(v, 30)),
+    "Send",
+    .send,
+    0,
+    0,
+    ember_dark,
+    ember,
+  )
+  if is_focus and not is_open { frame(&v, box, u(v, 12)) }
+}
+
+positional fn name_of(e: Engines.Engine, who: [u8; 16]) -> u32 in 0..Circles.people_most? {
+  for i in 0..Circles.people_most { if e.circle.people[i].is_there and e.circle.people[i].who == who { return i } }
+  return none
+}
+
+// The lines of a room from the last one up, as far as there is room.
+positional fn list_lines(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area, r: Circles.Room) {
+  let c = &e.circle
+  let size = u(v, 15)
+  let step = u(v, 21)
+  let left = a.x + u(v, 56)
+  let wide = a.w - u(v, 72)
+  var y: i32 in -reach..=reach = go(a.y + a.h - u(v, 6), v.scroll)
+  var high: i32 in -reach..=reach = 0
+  let b = stack(Broken)
+  for k in 0..c.lines_count {
+    let i: u32 in 0..Circles.lines_most = clamp(c.lines_count - 1 - k, 0, Circles.lines_most - 1)
+    let line = stack(Circles.Line)
+    line = c.lines[i]
+    let is_event = line.sort != .text and r.group == 0 and line.sort != .named
+    if line.group != r.group
+        or line.is_gone
+        or (line.sort == .text and line.room != r.id)
+        or (line.sort != .text and not is_event) {
+      continue
+    }
+    if y < a.y - u(v, 400) { break }
+    if is_event {
+      y = go(y, -(u(v, 28)))
+      high = go(high, u(v, 28))
+      let w = stack(Texts.Writer(to = stack([u8; 120])))
+      if let p = name_of(e, line.who) {
+        w.write(Circles.text_of(c.people[p].name))
+      } else if line.count > 0 {
+        w.write(Circles.words_of(c, line))
+      } else {
+        w.write("Somebody")
+      }
+      w.write(if line.sort == .joined then " came into the circle" else " has left the circle")
+      let _ = write(&v, &f, at(left, y, wide, u(v, 24)), w.shortened(), u(v, 12), false, dim, .left)
+      continue
+    }
+    let words = Circles.words_of(c, line)
+    break_lines(&v, &f, words, size, wide, &b)
+    // Lines of one person within five minutes stand together under one name.
+    let is_first = begins_talk(c, i, r)
+    let above = u(v, if is_first then 24 else 0) + (if line.reply != 0 then u(v, 20) else 0)
+    let gap = u(v, if is_first then 12 else 3)
+    let own = i32(b.count) * step + above + gap
+    y = go(y, -(own))
+    high = go(high, own)
+    let area = at(a.x + u(v, 6), y, a.w - u(v, 12), own)
+    if y > a.y + a.h or y + own < a.y { continue }
+    let is_focus = target(&v, area, .reply, i, 0)
+    let is_near = is_under(v, area) or is_focus
+    if is_near { Painters.fill(&v.painter, area, u(v, 8), 0x40384858) }
+    if Circles.names(c, words) { Painters.fill(&v.painter, at(area.x, y, u(v, 3), own), 0, ember) }
+    var top: i32 in -reach..=reach = go(y, gap)
+    if is_first {
+      if let p = name_of(e, line.who) {
+        light(&v, &f, a.x + u(v, 16), go(y, gap + u(v, 4)), u(v, 28), c.people[p], 0.0, false)
+        let w = write(
+          &v,
+          &f,
+          at(left, top, wide, u(v, 22)),
+          Circles.text_of(c.people[p].name),
+          u(v, 14),
+          true,
+          light_of(c.people[p].hue),
+          .left,
+        )
+        draw_time(&v, &f, at(left + w + u(v, 8), top, u(v, 120), u(v, 22)), line.seconds)
+      } else {
+        let _ = write(&v, &f, at(left, top, wide, u(v, 22)), "Somebody who has left", u(v, 14), true, dim, .left)
+      }
+      top = go(top, u(v, 22))
+    }
+    if line.reply != 0 {
+      var to: [u8] = "something older"
+      if let o = Circles.line_of(c, r.group, line.reply) { to = Circles.words_of(c, c.lines[o]) }
+      Painters.fill(&v.painter, at(left, top + u(v, 2), u(v, 2), u(v, 15)), 0, dim)
+      let _ = write(&v, &f, at(left + u(v, 8), top, wide - u(v, 8), u(v, 19)), to, u(v, 12), false, dim, .left)
+      top = go(top, u(v, 20))
+    }
+    for n in 0..b.count {
+      if n >= 64 { break }
+      let part = line_in(words, b, n)
+      let place = at(left, top + i32(n) * step, wide, step)
+      let _ = write(&v, &f, place, part, size, false, ink, if is_from_right(part) then .right else .left)
+      mark_link(&v, &f, place, part, size, i)
+    }
+    if line.is_edited {
+      let _ = write(&v, &f, at(a.x + u(v, 10), top, u(v, 40), step), "edited", u(v, 10), false, dim, .left)
+    }
+    if is_near and line.who == c.who {
+      button(&v, &f, at(area.x + area.w - u(v, 128), y + u(v, 1), u(v, 60), u(v, 22)), "Edit", .edit, i, 0, lit, ink)
+      button(&v, &f, at(area.x + area.w - u(v, 64), y + u(v, 1), u(v, 60), u(v, 22)), "Unsay", .unsay, i, 0, lit, stop)
+    }
+  }
+  v.words_high = high
+  if high == 0 { let _ = write(&v, &f, a, "Nobody has written here yet.", u(v, 14), false, dim, .middle) }
+}
+
+positional fn begins_talk(c: Circles.Circle, i: u32 in 0..Circles.lines_most, r: Circles.Room) -> bool {
+  if c.lines[i].reply != 0 { return true }
+  for k in 0..min(i, 30) {
+    let before = i - 1 - k
+    if c.lines[before].group != r.group
+        or c.lines[before].room != r.id
+        or c.lines[before].sort != .text
+        or c.lines[before].is_gone {
+      continue
+    }
+    return c.lines[before].who != c.lines[i].who or c.lines[i].seconds > sat(c.lines[before].seconds + 300)
+  }
+  return true
+}
+
+positional fn draw_time(v: &Ui, f: &Faces.Face, a: Painters.Area, seconds: u64) {
+  // The time of day by the clock of the machine, and the days since if it was not today.
+  let own = Faces.day_of(seconds)
+  let w = stack(Texts.Writer(to = stack([u8; 40])))
+  if own.days > 0 {
+    w.write_number(own.days)
+    w.write(if own.days == 1 then " day ago, " else " days ago, ")
+  }
+  w.write_number(own.hour)
+  w.write(if own.minute < 10 then ":0" else ":")
+  w.write_number(own.minute)
+  let _ = write(&v, &f, a, w.shortened(), u(v, 11), false, dim, .left)
+}
+
+// An address of the web in a line can be opened.
+positional fn mark_link(v: &Ui, f: &Faces.Face, a: Painters.Area, line: [u8], size: i32 in -reach..=reach, i: u32) {
+  let first = Texts.find(text = line, part = "http") else { return }
+  let rest = line[first..]
+  if not Texts.starts_with(text = rest, front = "https://") and not Texts.starts_with(text = rest, front = "http://") {
+    return
+  }
+  let long = Texts.find(text = rest, part = " ") else length(rest)
+  let from = clamp(Faces.caret(&f, line, first, u32(max(size, 1)), false), 0, reach)
+  let to = clamp(Faces.caret(&f, line, min(first + long, length(line)), u32(max(size, 1)), false), 0, reach)
+  let own = at(a.x + from, a.y, sat(to - from), a.h)
+  let is_focus = target(&v, own, .link, i, u32(min(first, 100000)))
+  Painters.fill(
+    &v.painter,
+    at(own.x, a.y + a.h - u(v, 3), own.w, max(u(v, 1), 1)),
+    0,
+    if is_under(v, own) or is_focus then ink else sky,
+  )
+}
+
+positional fn list_found(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let words = words_in(v.fields[4])
+  if length(words) < 2 {
+    let _ = write(&v, &f, a, "Write two letters or more.", u(v, 14), false, dim, .middle)
+    return
+  }
+  var y: i32 in -reach..=reach = a.y
+  let c = &e.circle
+  Painters.enter(&v.painter, a)
+  for k in 0..c.lines_count {
+    let i: u32 in 0..Circles.lines_most = clamp(c.lines_count - 1 - k, 0, Circles.lines_most - 1)
+    if y > a.y + a.h { break }
+    if c.lines[i].sort != .text or c.lines[i].is_gone or not has_words(Circles.words_of(c, c.lines[i]), words) {
+      continue
+    }
+    let row = at(a.x, y, a.w, u(v, 44))
+    let is_focus = target(&v, row, .jump, i, 0)
+    if is_under(v, row) { Painters.fill(&v.painter, row, u(v, 8), raised) }
+    if let p = name_of(e, c.lines[i].who) {
+      let _ = write(
+        &v,
+        &f,
+        at(row.x + u(v, 8), y, row.w, u(v, 20)),
+        Circles.text_of(c.people[p].name),
+        u(v, 12),
+        true,
+        light_of(c.people[p].hue),
+        .left,
+      )
+    }
+    let _ = write(
+      &v,
+      &f,
+      at(row.x + u(v, 8), y + u(v, 19), row.w - u(v, 16), u(v, 22)),
+      Circles.words_of(c, c.lines[i]),
+      u(v, 14),
+      false,
+      ink,
+      .left,
+    )
+    if is_focus { frame(&v, row, u(v, 8)) }
+    y = go(y, u(v, 48))
+  }
+  Painters.leave(&v.painter)
+  if y == a.y { let _ = write(&v, &f, a, "Nobody has written that.", u(v, 14), false, dim, .middle) }
+}
+
+// Whether [text] has [part] in it, where large and small letters of the first 128 are the same.
+positional fn has_words(text: [u8], part: [u8]) -> bool {
+  if length(part) == 0 or length(text) < length(part) { return false }
+  for i in 0..=length(text) - length(part) {
+    if Texts.is_same_word(a = text[i..i + length(part)], b = part) { return true }
+  }
+  return false
+}
+
+// ---- The one here
+
+positional fn draw_you(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  Painters.fill(&v.painter, a, u(v, 12), ground)
+  let c = &e.circle
+  let me = stack(Circles.Person)
+  me.name = c.name
+  me.hue = c.hue
+  let high = min(a.h - u(v, 12), u(v, 40))
+  let y = a.y + (a.h - high) / 2
+  let is_in = c.talk_room != CircleWire.nowhere
+  light(
+    &v,
+    &f,
+    a.x + u(v, 12),
+    a.y + (a.h - u(v, 32)) / 2,
+    u(v, 32),
+    me,
+    if is_in and e.talk.speaks then e.talk.level else 0.0,
+    c.way != .inside,
+  )
+  let small = a.w < u(v, 620)
+  if not small {
+    let _ = write(
+      &v,
+      &f,
+      at(a.x + u(v, 54), y, u(v, 160), high / 2),
+      Circles.text_of(c.name),
+      u(v, 14),
+      true,
+      ink,
+      .left,
+    )
+    let state: [u8] = match c.way {
+      inside { if is_in then "in a room" else "not in a room" }
+      apart { "looks for the host" }
+      shaking, outside { "comes in" }
+      waiting { "waits for a friend to open" }
+      refused { "is not in this circle" }
+    }
+    let _ = write(
+      &v,
+      &f,
+      at(a.x + u(v, 54), y + high / 2, u(v, 180), high / 2),
+      state,
+      u(v, 12),
+      false,
+      if c.way == .inside then dim else ember,
+      .left,
+    )
+  }
+  // From the right: the buttons that are used most lie at the edge, where the hand finds them.
+  let w = u(v, if small then 74 else 96)
+  var x: i32 in -reach..=reach = a.x + a.w - u(v, 10) - w
+  button(
+    &v,
+    &f,
+    at(x, y, w, high),
+    if v.muted then "Unmute" else "Mute",
+    .mute,
+    0,
+    0,
+    if v.muted then 0xFF6A2626 else raised,
+    ink,
+  )
+  x = go(x, -(w + u(v, 8)))
+  button(
+    &v,
+    &f,
+    at(x, y, w, high),
+    if v.deaf then "Hear" else "Deafen",
+    .deafen,
+    0,
+    0,
+    if v.deaf then 0xFF6A2626 else raised,
+    ink,
+  )
+  x = go(x, -(w + u(v, 8)))
+  if is_in {
+    button(&v, &f, at(x, y, w, high), "Leave", .leave, 1, 0, 0xFF3A2222, stop)
+    x = go(x, -(w + u(v, 8)))
+  }
+  if not small {
+    button(&v, &f, at(x, y, w, high), "Settings", .settings, 0, 0, raised, ink)
+    x = go(x, -(w + u(v, 8)))
+    button(
+      &v,
+      &f,
+      at(x, y, w, high),
+      "Arrange",
+      .arrange,
+      0,
+      0,
+      if v.arranging then ember_dark else raised,
+      if v.arranging then ember else ink,
+    )
+  } else {
+    button(&v, &f, at(a.x + u(v, 54), y, u(v, 56), high), "More", .settings, 0, 0, raised, ink)
+  }
+}
+
+// ---- A world beside the circle
+
+positional fn draw_world(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let body = head(&v, &f, a, "World")
+  v.world = body
+  if v.world_there {
+    Painters.fill(&v.painter, body, 0, 0xFF000000)
+    return
+  }
+  Painters.fill(&v.painter, body, u(v, 12), 0xFF0C1016)
+  let _ = write(
+    &v,
+    &f,
+    at(body.x, body.y + body.h / 2 - u(v, 50), body.w, u(v, 30)),
+    "No world runs here.",
+    u(v, 15),
+    false,
+    dim,
+    .middle,
+  )
+  button(
+    &v,
+    &f,
+    at(body.x + body.w / 2 - u(v, 70), body.y + body.h / 2 - u(v, 10), u(v, 140), u(v, 40)),
+    "Open a world",
+    .open_world,
+    0,
+    0,
+    ember_dark,
+    ember,
+  )
+}
+
+// ---- Moving parts
+
+const sides: [[u8]] = ["left", "right", "above", "below"]
+
+positional fn draw_arrange(v: &Ui, f: &Faces.Face, a: Painters.Area) {
+  let p = &v.painter
+  // Nothing below can be used meanwhile, and it steps back.
+  Painters.fill(&p, a, u(v, 12), 0xB0101820)
+  var kept: u32 in 0..=targets_most = 0
+  for i in 0..v.count {
+    let t = v.targets[i]
+    if t.part == v.part and v.part != 0 { continue }
+    if kept < targets_most {
+      v.targets[kept] = t
+      kept = kept + 1
+    }
+  }
+  v.count = kept
+  if v.moving == 0 {
+    // Each part says by itself what can be done with it.
+    let w = u(v, 74)
+    let y = a.y + max((a.h - u(v, 28)) / 2, 0)
+    var x: i32 in -reach..=reach = a.x + a.w / 2 - w - u(v, 4)
+    if a.w < u(v, 330) { x = a.x + a.w - 2 * w - u(v, 12) }
+    button(&v, &f, at(x, y, w, u(v, 28)), "Move", .pick, v.part, 0, 0xFF1E3A55, sky)
+    button(&v, &f, at(x + w + u(v, 6), y, w, u(v, 28)), "Hide", .hide, v.part, 0, 0xFF1E3A55, sky)
+    return
+  }
+  if v.moving == v.part {
+    Painters.fill(&p, a, u(v, 12), 0x308EC7FF)
+    return
+  }
+  // Where it can go: to each side of this part, or into its place.
+  if a.h < u(v, 130) {
+    // A low part has them in one row.
+    let wide = min((a.w - u(v, 48)) / 5, u(v, 90))
+    let left = a.x + (a.w - 5 * wide - u(v, 32)) / 2
+    for i in 0..5 {
+      let own = at(left + i32(i) * (wide + u(v, 8)), a.y + u(v, 8), wide, a.h - u(v, 16))
+      if i < 4 {
+        button(&v, &f, own, sides[i], .drop, v.part, i, 0xFF1E3A55, sky)
+      } else {
+        button(&v, &f, own, "trade", .trade, v.part, 0, 0xFF1E3A55, sky)
+      }
+    }
+    return
+  }
+  let w = min(max(a.w / 4, u(v, 50)), u(v, 110))
+  let h = min(max(a.h / 5, u(v, 26)), u(v, 60))
+  let mx = a.x + (a.w - w) / 2
+  let my = a.y + (a.h - h) / 2
+  let all = stack([Painters.Area; 4])
+  all[0] = at(a.x + u(v, 6), my, w, h)
+  all[1] = at(a.x + a.w - w - u(v, 6), my, w, h)
+  all[2] = at(mx, a.y + u(v, 6), w, h)
+  all[3] = at(mx, a.y + a.h - h - u(v, 6), w, h)
+  for i in 0..4 { button(&v, &f, all[i], sides[i], .drop, v.part, i, 0xFF1E3A55, sky) }
+  button(&v, &f, at(mx, my, w, h), "trade", .trade, v.part, 0, 0xFF1E3A55, sky)
+}
+
+// ---- Pages
+
+positional fn draw_welcome(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let w = min(a.w - u(v, 40), u(v, 460))
+  let x = a.x + (a.w - w) / 2
+  var y: i32 in -reach..=reach = a.y + max((a.h - u(v, 400)) / 2, u(v, 16))
+  Painters.glow(&v.painter, at(x + w / 2 - u(v, 200), y - u(v, 120), u(v, 400), u(v, 300)), 0x60FF8A3D)
+  let _ = write(&v, &f, at(x, y, w, u(v, 40)), "A place for your friends", u(v, 26), true, ink, .middle)
+  y = go(y, u(v, 60))
+  let _ = write(&v, &f, at(x, y, w, u(v, 22)), "Your name", u(v, 13), true, dim, .left)
+  draw_field(&v, &f, at(x, y + u(v, 24), w, u(v, 44)), 2, "How your friends call you")
+  y = go(y, u(v, 84))
+  let _ = write(&v, &f, at(x, y, w, u(v, 22)), "The invitation", u(v, 13), true, dim, .left)
+  draw_field(&v, &f, at(x, y + u(v, 24), w, u(v, 44)), 3, "The link, or address and six words")
+  y = go(y, u(v, 88))
+  button(&v, &f, at(x, y, w, u(v, 48)), "Come in", .come_in, 0, 0, ember_dark, ember)
+  y = go(y, u(v, 60))
+  let _ = write(
+    &v,
+    &f,
+    at(x, y, w, u(v, 22)),
+    "No account, and nobody else can read or hear what you say.",
+    u(v, 12),
+    false,
+    dim,
+    .middle,
+  )
+}
+
+positional fn setting(
+  v: &Ui,
+  f: &Faces.Face,
+  x: i32 in -reach..=reach,
+  y: &[i32 in -reach..=reach; 1],
+  w: i32 in -reach..=reach,
+  text: [u8],
+  on: bool,
+  which: u32,
+) {
+  let row = at(x, y[0], w, u(v, 40))
+  let is_focus = target(&v, row, .toggle, which, 0)
+  if is_under(v, row) { Painters.fill(&v.painter, row, u(v, 8), raised) }
+  let _ = write(&v, &f, at(x + u(v, 10), y[0], w - u(v, 80), row.h), text, u(v, 15), false, ink, .left)
+  let own = at(x + w - u(v, 58), y[0] + u(v, 8), u(v, 46), u(v, 24))
+  Painters.fill(&v.painter, own, u(v, 12), if on then leaf else 0xFF55606C)
+  Painters.fill(
+    &v.painter,
+    at(if on then own.x + u(v, 24) else own.x + u(v, 2), own.y + u(v, 2), u(v, 20), u(v, 20)),
+    u(v, 10),
+    0xFFFFFFFF,
+  )
+  if is_focus { frame(&v, row, u(v, 8)) }
+  y[0] = go(y[0], u(v, 42))
+}
+
+positional fn title(
+  v: &Ui,
+  f: &Faces.Face,
+  x: i32 in -reach..=reach,
+  y: &[i32 in -reach..=reach; 1],
+  w: i32 in -reach..=reach,
+  text: [u8],
+) {
+  y[0] = go(y[0], u(v, 14))
+  let _ = write(&v, &f, at(x, y[0], w, u(v, 24)), text, u(v, 13), true, ember, .left)
+  y[0] = go(y[0], u(v, 28))
+}
+
+positional fn draw_settings(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let w = min(a.w - u(v, 40), u(v, 560))
+  let x = a.x + (a.w - w) / 2
+  let y = stack([i32 in -reach..=reach; 1])
+  Painters.enter(&v.painter, a)
+  y[0] = go(a.y + u(v, 16), -v.scroll_settings)
+  button(&v, &f, at(x + w - u(v, 90), y[0], u(v, 90), u(v, 36)), "Done", .close, 0, 0, ember_dark, ember)
+  let _ = write(&v, &f, at(x, y[0], w, u(v, 36)), "Settings", u(v, 22), true, ink, .left)
+  y[0] = go(y[0], u(v, 40))
+
+  title(&v, &f, x, &y, w, "Somebody comes in")
+  let half = (w - u(v, 10)) / 2
+  button(&v, &f, at(x, y[0], half, u(v, 40)), "Invite a friend", .invite, 0, 0, raised, ink)
+  button(&v, &f, at(x + half + u(v, 10), y[0], half, u(v, 40)), "Add my other device", .invite_self, 0, 0, raised, ink)
+  y[0] = go(y[0], u(v, 48))
+  if v.link_count > 0 {
+    let box = at(x, y[0], w, u(v, 44))
+    Painters.fill(&v.painter, box, u(v, 8), raised)
+    let _ = write(
+      &v,
+      &f,
+      at(x + u(v, 10), y[0], w - u(v, 110), box.h),
+      v.link[0..v.link_count],
+      u(v, 13),
+      false,
+      sky,
+      .left,
+    )
+    button(&v, &f, at(x + w - u(v, 90), y[0] + u(v, 6), u(v, 80), u(v, 32)), "Copy", .copy, 0, 0, ember_dark, ember)
+    y[0] = go(y[0], u(v, 48))
+    let _ = write(
+      &v,
+      &f,
+      at(x, y[0], w, u(v, 20)),
+      "It works once, for one day. Give it to nobody else.",
+      u(v, 12),
+      false,
+      dim,
+      .left,
+    )
+    y[0] = go(y[0], u(v, 22))
+  }
+
+  title(&v, &f, x, &y, w, "Sound")
+  setting(&v, &f, x, &y, w, "Take noise away", e.talk.wishes.cleaning.quiets, 1)
+  setting(&v, &f, x, &y, w, "Bring my voice to an even level", e.talk.wishes.cleaning.levels, 2)
+  setting(&v, &f, x, &y, w, "Take the loudspeaker out of the microphone", e.talk.wishes.cancels, 3)
+  setting(&v, &f, x, &y, w, "Talk only while I hold a key", v.talk_key != 0, 4)
+  if v.capturing {
+    let _ = write(&v, &f, at(x + u(v, 10), y[0], w, u(v, 24)), "Press the key now.", u(v, 13), true, ember, .left)
+    y[0] = go(y[0], u(v, 26))
+  }
+  let name = stack(SoundWays.Name)
+  for turn in 0..2 {
+    let _ = write(
+      &v,
+      &f,
+      at(x + u(v, 10), y[0], w, u(v, 26)),
+      if turn == 0 then "Microphone" else "Loudspeaker",
+      u(v, 13),
+      true,
+      dim,
+      .left,
+    )
+    y[0] = go(y[0], u(v, 26))
+    let own = stack(SoundWays.Name)
+    if turn == 0 { own = e.ways.mic.wanted } else { own = e.ways.speaker.wanted }
+    for i in 0..5u32 {
+      name.count = 0
+      if i > 0 and not SoundWays.list(&e.ways, turn == 0, i - 1, &name) { break }
+      let row = at(x, y[0], w, u(v, 32))
+      let is_focus = target(&v, row, if turn == 0 then .mic else .speaker, i, 0)
+      let is_own = name.count == own.count and name.bytes[0..name.count] == own.bytes[0..own.count]
+      if is_under(v, row) { Painters.fill(&v.painter, row, u(v, 8), raised) }
+      Painters.ring(
+        &v.painter,
+        at(x + u(v, 12), y[0] + u(v, 9), u(v, 14), u(v, 14)),
+        if is_own then u(v, 7) else u(v, 2),
+        if is_own then ember else dim,
+      )
+      var text: [u8] = "The one that the system uses"
+      if i > 0 { text = name.bytes[0..name.count] }
+      let _ = write(&v, &f, at(x + u(v, 36), y[0], w - u(v, 40), row.h), text, u(v, 14), false, ink, .left)
+      if is_focus { frame(&v, row, u(v, 8)) }
+      y[0] = go(y[0], u(v, 34))
+    }
+  }
+
+  title(&v, &f, x, &y, w, "Picture")
+  let size = stack(Texts.Writer(to = stack([u8; 40])))
+  size.write("Size ")
+  size.write_number(v.zoom)
+  size.write(" %")
+  let _ = write(&v, &f, at(x + u(v, 10), y[0], w, u(v, 36)), size.shortened(), u(v, 15), false, ink, .left)
+  button(&v, &f, at(x + w - u(v, 178), y[0], u(v, 84), u(v, 34)), "Smaller", .smaller, 0, 0, raised, ink)
+  button(&v, &f, at(x + w - u(v, 88), y[0], u(v, 84), u(v, 34)), "Bigger", .bigger, 0, 0, raised, ink)
+  y[0] = go(y[0], u(v, 42))
+  setting(&v, &f, x, &y, w, "Nothing moves", v.still, 5)
+  setting(&v, &f, x, &y, w, "Start with the system", v.starts, 6)
+  for i in 1..=5u8 {
+    if Docks.has(v.dock, i) { continue }
+    button(&v, &f, at(x, y[0], w, u(v, 36)), part_words(i), .bring, i, 0, raised, ink)
+    y[0] = go(y[0], u(v, 42))
+  }
+
+  title(&v, &f, x, &y, w, "Is nobody between us?")
+  let words = stack([u8; Invitations.words_bytes])
+  let secret = stack([u8; Invitations.secret_bytes])
+  for i in 0..Invitations.secret_bytes { secret[i] = e.circle.groups[0].group.authenticator[i] }
+  Invitations.write(secret, &words)
+  let _ = write(&v, &f, at(x + u(v, 10), y[0], w, u(v, 26)), words, u(v, 15), true, ink, .left)
+  y[0] = go(y[0], u(v, 26))
+  let _ = write(
+    &v,
+    &f,
+    at(x + u(v, 10), y[0], w, u(v, 20)),
+    "Every friend sees these same words right now. If not, somebody is.",
+    u(v, 12),
+    false,
+    dim,
+    .left,
+  )
+  y[0] = go(y[0], u(v, 26))
+  if e.vault.is_weak {
+    let _ = write(
+      &v,
+      &f,
+      at(x + u(v, 10), y[0], w, u(v, 20)),
+      "This system has no place for secrets, so the key lies in a file of yours.",
+      u(v, 12),
+      false,
+      ember,
+      .left,
+    )
+  }
+  Painters.leave(&v.painter)
+}
+
+positional fn part_words(part: u8) -> [u8] {
+  return match part {
+    1 { "Show the rooms" }
+    2 { "Show the friends" }
+    3 { "Show what is written" }
+    4 { "Show the bar with mute" }
+    else { "Show a world" }
+  }
+}
+
+// Letters to choose with a pad or a finger, where there is no keyboard.
+const letters: [[u8]] = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.?"]
+
+positional fn draw_letters(v: &Ui, f: &Faces.Face, a: Painters.Area) {
+  Painters.fill(&v.painter, a, u(v, 12), 0xF0101820)
+  let h = (a.h - u(v, 24)) / 5
+  let w = (a.w - u(v, 20)) / 10
+  for y in 0..4 {
+    let row = letters[y]
+    for x in 0..10 {
+      let key = at(a.x + u(v, 10) + i32(x) * w, a.y + u(v, 8) + i32(y) * h, w - u(v, 4), h - u(v, 4))
+      button(&v, &f, key, row[x..x + 1], .letter, row[x], 0, raised, ink)
+    }
+  }
+  let y = a.y + u(v, 8) + 4 * h
+  button(&v, &f, at(a.x + u(v, 10), y, 6 * w - u(v, 4), h - u(v, 4)), "space", .letter, 32, 0, raised, ink)
+  button(&v, &f, at(a.x + u(v, 10) + 6 * w, y, 2 * w - u(v, 4), h - u(v, 4)), "back", .letter, 8, 0, raised, ink)
+  button(
+    &v,
+    &f,
+    at(a.x + u(v, 10) + 8 * w, y, 2 * w - u(v, 4), h - u(v, 4)),
+    "enter",
+    .letter,
+    13,
+    0,
+    ember_dark,
+    ember,
+  )
+}
+
+// ---- The whole picture
+
+/// The arrangement that a new device begins with, for each sort of width.
+export positional fn first_docks(v: &Ui) {
+  for i in 0..3 {
+    let d = &v.docks[i]
+    d = Docks.Dock()
+    d.nodes[0] = Docks.Node(cut = .part, part = words_part)
+    if i == 0 {
+      // On a phone one above the other.
+      let _ = Docks.put(&d, rooms_part, words_part, .above, 380)
+      let _ = Docks.put(&d, you_part, words_part, .under, 130)
+      continue
+    }
+    let _ = Docks.put(&d, rooms_part, words_part, .left, 300)
+    let _ = Docks.put(&d, people_part, words_part, .right, 270)
+    let _ = Docks.put(&d, you_part, rooms_part, .under, 110)
+    // The bar goes below everything: the whole is cut once more.
+    Docks.take(&d, you_part)
+    let whole = d.nodes[0]
+    d.nodes[30] = whole
+    d.nodes[31] = Docks.Node(cut = .part, part = you_part)
+    d.nodes[0] = Docks.Node(cut = .below, share = 910, first = 30, second = 31)
+  }
+}
+
+positional fn choose_dock(v: &Ui, wide: i32 in -reach..=reach) {
+  let units = i64(wide) * 9600 / max(i64(v.scale) * v.zoom, 1)
+  let sort: u32 in 0..3 = if units < 640 then 0 else if units < 1500 then 1 else 2
+  if sort == v.sort and v.has_places { return }
+  if v.has_places { v.docks[v.sort] = v.dock }
+  v.sort = sort
+  v.dock = v.docks[sort]
+  v.has_places = false
+}
+
+/// Has the parts go to where the arrangement has them, in 120 ms.
+export positional fn settle_parts(v: &Ui) {
+  v.docks[v.sort] = v.dock
+  for i in 0..Docks.parts_most { v.from[i] = v.shown[i] }
+  v.moved_at = v.now
+  v.is_new = true
+}
+
+const motion: u64 = 120000000
+
+/// Whether something moves by itself right now, so that the next picture is needed soon.
+export positional fn is_moving(v: Ui) -> bool { return v.now < sat(v.moved_at + motion) and not v.still }
+
+positional fn place_parts(v: &Ui, a: Painters.Area) {
+  Docks.lay(v.dock, a, clamp(u(v, 8), 0, 200), &v.places)
+  let passed = sat(v.now - v.moved_at)
+  for i in 0..Docks.parts_most {
+    let to = v.places.all[i]
+    if not v.has_places or v.still or passed >= motion or v.moved_at == 0 or v.from[i].w == 0 {
+      v.shown[i] = to
+      continue
+    }
+    // Fast at first and slow at the end.
+    let left = i32((motion - passed) / 1000000)
+    let share = 1000 - left * left * 1000 / 14400
+    let b = v.from[i]
+    v.shown[i] = at(mid(b.x, to.x, share), mid(b.y, to.y, share), mid(b.w, to.w, share), mid(b.h, to.h, share))
+  }
+  v.has_places = true
+}
+
+positional fn mid(a: i32, b: i32, share: i32) -> i32 { return i32(i64(a) + (i64(b) - a) * share / 1000) else b }
+
+/// Makes the list of all that is to be seen in a window of [wide] by [high] pixels. The caller holds the lock of the
+/// engine.
+export positional fn draw(
+  v: &Ui,
+  e: &Engines.Engine,
+  f: &Faces.Face,
+  wide: i32 in -reach..=reach,
+  high: i32 in -reach..=reach,
+  now: u64,
+) {
+  v.now = now
+  v.scale = min(f.scale, 1000)
+  v.count = 0
+  v.part = 0
+  Painters.begin(&v.painter, wide, high)
+  let all = at(0, 0, wide, high)
+  Painters.fill(&v.painter, all, 0, night)
+  v.world = Painters.Area()
+  if not Engines.is_known(&e) { v.page = .welcome } else if v.page == .welcome { v.page = .talk }
+  let needs_letters = (v.by == .pad or v.by == .finger) and v.field != 0
+  let main = if needs_letters then at(0, 0, wide, high - high * 2 / 5) else all
+  match v.page {
+    welcome { draw_welcome(&v, &e, &f, main) }
+    settings { draw_settings(&v, &e, &f, main) }
+    talk {
+      choose_dock(&v, wide)
+      place_parts(&v, inner(main, clamp(u(v, 8), 0, 100)))
+      for i in 1..=5u8 {
+        let a = v.shown[i]
+        if a.w <= 0 or a.h <= 0 or not Docks.has(v.dock, i) { continue }
+        v.part = i
+        match i {
+          1 { draw_rooms(&v, &e, &f, a) }
+          2 { draw_people(&v, &e, &f, a) }
+          3 { draw_words(&v, &e, &f, a) }
+          4 { draw_you(&v, &e, &f, a) }
+          else { draw_world(&v, &e, &f, a) }
+        }
+        if v.arranging { draw_arrange(&v, &f, a) }
+      }
+      v.part = 0
+      for i in 0..v.places.count {
+        if i < 32 {
+          let edge = v.places.cuts[i].area
+          let grip = at(edge.x - 2, edge.y - 2, edge.w + 4, edge.h + 4)
+          let _ = target(&v, grip, .edge, i, 0)
+          if is_under(v, grip) or v.dragged == i + 1 { Painters.fill(&v.painter, edge, 2, sky) }
+        }
+      }
+      if v.arranging { draw_arranging(&v, &f, all) }
+    }
+  }
+  if needs_letters { draw_letters(&v, &f, at(0, main.h, wide, high - main.h)) }
+  if v.told_until > now and v.told_count > 0 {
+    let w = wide_of(&v, &f, v.told[0..v.told_count], u(v, 14), true) + u(v, 40)
+    let box = at((wide - w) / 2, u(v, 18), w, u(v, 40))
+    Painters.fill(&v.painter, box, u(v, 20), 0xF0303E4C)
+    let _ = write(&v, &f, box, v.told[0..v.told_count], u(v, 14), true, ink, .middle)
+  }
+  if v.focus.act == .none and v.count > 0 { v.focus = v.targets[0] }
+}
+
+positional fn draw_arranging(v: &Ui, f: &Faces.Face, a: Painters.Area) {
+  let text: [u8] = if v.moving == 0 then "Move or hide parts, or drag the edges between them."
+      else "Where should it go?"
+  let box = at(a.x + (a.w - u(v, 560)) / 2, a.y + a.h - u(v, 130), u(v, 560), u(v, 44))
+  Painters.fill(&v.painter, box, u(v, 22), 0xF01E3A55)
+  let _ = write(&v, &f, at(box.x + u(v, 20), box.y, box.w - u(v, 130), box.h), text, u(v, 14), false, ink, .left)
+  button(
+    &v,
+    &f,
+    at(box.x + box.w - u(v, 98), box.y + u(v, 6), u(v, 90), u(v, 32)),
+    "Done",
+    .arrange,
+    0,
+    0,
+    ember_dark,
+    ember,
+  )
+}
+
+/// Writes the strip that lies above a game: who speaks, and whether the one here is muted. Returns how wide it is.
+export positional fn draw_strip(v: &Ui, p: &Ui, e: &Engines.Engine, f: &Faces.Face, now: u64) -> i32 {
+  let high = u(v, 34)
+  p.now = now
+  p.scale = v.scale
+  p.zoom = v.zoom
+  p.still = v.still
+  p.count = 0
+  let c = &e.circle
+  var x: i32 in -reach..=reach = u(v, 8)
+  Painters.begin(&p.painter, u(v, 900), high)
+  Painters.fill(&p.painter, at(0, 0, u(v, 900), high), 0, ground)
+  Painters.ring(&p.painter, at(x, u(v, 11), u(v, 12), u(v, 12)), u(v, 6), if v.muted or v.deaf then stop else leaf)
+  x = go(x, u(v, 20))
+  let word: [u8] = if v.deaf then "deaf" else if v.muted then "muted" else ""
+  if length(word) > 0 {
+    x = go(x, write(&p, &f, at(x, 0, u(v, 80), high), word, u(v, 13), true, stop, .left) + u(v, 10))
+  }
+  for i in 0..Circles.people_most {
+    let person = stack(Circles.Person)
+    person = c.people[i]
+    if not person.is_there or person.room != c.talk_room or person.group != c.talk_group or not person.is_on {
+      continue
+    }
+    if x > u(v, 780) { break }
+    light(&p, &f, x, u(v, 6), u(v, 22), person, loud_of(&e, i), false)
+    let speaks = loud_of(&e, i) > 0.03
+    x = go(x, u(v, 28))
+    x = go(
+      x,
+      write(
+        &p,
+        &f,
+        at(x, 0, u(v, 120), high),
+        Circles.text_of(person.name),
+        u(v, 13),
+        speaks,
+        if speaks then ink else dim,
+        .left,
+      )
+          + u(v, 14),
+    )
+  }
+  return x
+}

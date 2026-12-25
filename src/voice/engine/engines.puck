@@ -53,6 +53,7 @@ export struct Stand {
 export struct Engine {
   lock: Lock                         /// For the circle and its connection.
   sound_lock: Lock                   /// For the talk.
+  save_lock: Lock                    /// For what is written to the disk.
   circle: Circles.Circle
   caller: Callers.Caller
   talk: Talks.Talk
@@ -96,8 +97,19 @@ positional fn take_raw(r: &MlsWires.Reader, place: ptr, count: u64) {
   if length(own) == count { for i in 0..count { to[i] = own[i] else { return } } }
 }
 
-/// Keeps who this is, the keys and what is known of the circle. The words go to a file of their own.
+/// Keeps who this is, the keys and what is known of the circle. The words go to a file of their own. One thread at a
+/// time does this. It holds the lock only while it looks, and not while the disk works, since a disk can take its time.
 export positional fn save(e: &Engine) -> bool {
+  take(&e.save_lock)
+  take(&e.lock)
+  let count = pack(&e)
+  let_go(&e.lock)
+  let is_kept = count != 0 and Vaults.keep(e.vault, "device", e.file[0..count] else "", &e.room) and save_lines(&e)
+  let_go(&e.save_lock)
+  return is_kept
+}
+
+positional fn pack(e: &Engine) -> u64 {
   let c = &e.circle
   let w = stack(MlsWires.Writer(to = e.file))
   w.put(magic)
@@ -107,7 +119,6 @@ export positional fn save(e: &Engine) -> bool {
   put_raw(&w, address(c.name), size(c.name))
   w.put8(c.hue)
   w.put8(if c.has_invitation then 1 else 0)
-  w.put8(if c.is_founder then 1 else 0)
   w.put(c.secret)
   put_raw(&w, address(c.package), size(c.package))
   w.put_row(e.caller.host[0..e.caller.host_count])
@@ -122,32 +133,42 @@ export positional fn save(e: &Engine) -> bool {
   put_raw(&w, address(c.left), size(c.left))
   put_raw(&w, address(c.outbox), size(c.outbox))
   put_raw(&w, address(e.loud), size(e.loud))
-  if w.is_full { return false }
-  return Vaults.keep(e.vault, "device", w.written(), &e.room) and save_lines(&e)
+  return if w.is_full then 0 else w.at
 }
 
 // Lines go behind the ones that are there. Where one of those changed, all are written anew, so that what was taken back is
 // not on the disk any more.
 positional fn save_lines(e: &Engine) -> bool {
+  while true bound Circles.lines_most else { return false } {
+    take(&e.lock)
+    let first = e.lines_file
+    let count = pack_lines(&e)
+    let at = if e.lines_file < first then 0 else first
+    let_go(&e.lock)
+    if count == 0 { return true }
+    e.lines_file = Vaults.add(e.vault, "words", at, e.file[0..count] else "", &e.room) else { return false }
+  }
+  return true
+}
+
+positional fn pack_lines(e: &Engine) -> u64 {
   let c = &e.circle
   if c.lines_dirty or c.lines_count < e.lines_saved {
     c.lines_dirty = false
     e.lines_saved = 0
     e.lines_file = 0
   }
-  while e.lines_saved < c.lines_count bound Circles.lines_most else { return false } {
-    let w = stack(MlsWires.Writer(to = e.file))
-    var i = e.lines_saved
-    while i < c.lines_count and w.at < 1 << 20 bound Circles.lines_most else { return false } {
-      put_raw(&w, address(c.lines[i]), size(c.lines[i]))
-      w.put_row(Circles.words_of(c, c.lines[i]))
-      w.put_row(Circles.files_of(c, c.lines[i]))
-      i = i + 1
-    }
-    e.lines_file = Vaults.add(e.vault, "words", e.lines_file, w.written(), &e.room) else { return false }
-    e.lines_saved = i
+  if e.lines_saved >= c.lines_count { return 0 }
+  let w = stack(MlsWires.Writer(to = e.file))
+  var i = e.lines_saved
+  while i < c.lines_count and w.at < 1 << 20 bound Circles.lines_most else { return 0 } {
+    put_raw(&w, address(c.lines[i]), size(c.lines[i]))
+    w.put_row(Circles.words_of(c, c.lines[i]))
+    w.put_row(Circles.files_of(c, c.lines[i]))
+    i = i + 1
   }
-  return true
+  e.lines_saved = i
+  return if w.is_full then 0 else w.at
 }
 
 /// Reads what [save] kept. Returns `false` if this device is new here.
@@ -161,7 +182,6 @@ export positional fn read_kept(e: &Engine) -> bool {
   take_raw(&r, address(c.name), size(c.name))
   c.hue = r.take8()
   c.has_invitation = r.take8() == 1
-  c.is_founder = r.take8() == 1
   take_raw(&r, address(c.secret), size(c.secret))
   take_raw(&r, address(c.package), size(c.package))
   let host = r.take_row()
@@ -215,22 +235,16 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
 /// Whether this device is one of a circle, or on its way into one.
 export positional fn is_known(e: &Engine) -> bool { return e.circle.name.count != 0 }
 
-/// Makes this device one of the circle that [invitation] is for. The first one of all is the [founder].
-export positional fn join(
-  e: &Engine,
-  name: [u8],
-  hue: u8,
-  invitation: &Invitations.Invitation,
-  who: [u8],
-  founder: bool,
-) -> bool {
+/// Makes this device one of the circle that [invitation] is for. The caller does not hold the lock.
+export positional fn join(e: &Engine, name: [u8], hue: u8, invitation: &Invitations.Invitation) -> bool {
   let c = &e.circle
-  if not Circles.begin(&c, name, hue, who) { return false }
+  take(&e.lock)
+  let is_made = Circles.begin(&c, name, hue, "")
   c.secret = invitation.secret
   c.has_invitation = true
-  c.is_founder = founder
   Callers.open(&e.caller, invitation.host, invitation.port)
-  return save(&e)
+  let_go(&e.lock)
+  return is_made and save(&e)
 }
 
 /// Starts the threads.
@@ -314,9 +328,9 @@ export positional fn net_step(e: &Engine) {
   if has_news {
     e.saw = e.circle.changes
     e.saved_at = now
-    let _ = save(&e)
   }
   let_go(&e.lock)
+  if has_news { let _ = save(&e) }
 }
 
 // The keys for sound go by those of the group in which the one here talks.

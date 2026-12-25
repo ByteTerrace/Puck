@@ -1,0 +1,157 @@
+/// What a trial does with the voice program: lines of a file, one in each turn, and pictures of what is seen.
+///
+/// The first line can say `size <wide> <high>`. After that: `wait <ms>`, `key ctrl+shift+l`, `type <words>`, `click
+/// <what> <which>`, `pad <button>`, `speak <file>`, `shot <file.bmp>`, `invite <file>`, `strip on`, `times` and `end`.
+raw module Scripts
+import Engines
+import Os
+import Surroundings
+import Texts
+
+export struct Script {
+  is_on: bool = false
+  shows: bool = false
+  wide: i32 = 1240
+  high: i32 = 780
+  text: [u8; 65536]
+  count: u32 in 0..=65536 = 0
+  at: u32 in 0..=200000 = 0
+  until: u64 = 0
+  code: u32 = 0
+  shot: [u8; 512]
+  shot_count: u32 in 0..=511 = 0
+}
+
+export positional fn open(s: &Script, path: [u8]) -> bool {
+  let name = stack([u8; 1024])
+  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  let file = Os.open_read(path = address(name))
+  if file == 0 { return false }
+  var count: u64 in 0..=65536 = 0
+  while count < 65536 bound 65536 else { return false } {
+    let got = Os.read(file = file, to = &s.text[count..]) else 0
+    if got == 0 { break }
+    count = min(sat(count + got), 65536)
+  }
+  Os.close(file = file)
+  s.count = u32(count)
+  s.is_on = true
+  s.wide = 1240
+  s.high = 780
+  if Texts.starts_with(text = s.text[0..s.count], front = "size ") {
+    let line = next(&s) else ""
+    s.wide = i32(min(Texts.parse_u64(text = Texts.nth_part(line, ' ', 1)) else 1240, 3840))
+    s.high = i32(min(Texts.parse_u64(text = Texts.nth_part(line, ' ', 2)) else 780, 2160))
+  }
+  if Texts.starts_with(text = s.text[s.at..s.count] else "", front = "shown") {
+    s.shows = true
+    let _ = next(&s)
+  }
+  return true
+}
+
+/// The next line, or `none` at the end.
+export positional fn next(s: &Script) -> [u8]? {
+  let rest = s.text[s.at..s.count] else { return none }
+  if length(rest) == 0 { return none }
+  let end = min(Texts.find(text = rest, part = "\n") else length(rest), length(rest))
+  s.at = u32(min(s.at + end + 1, 200000))
+  let line = rest[0..end]
+  if length(line) > 0 and line[length(line) - 1] == '\r' { return line[0..length(line) - 1] }
+  return line
+}
+
+struct Named { name: [u8] code: u16 }
+const named: [Named] = [
+  Named(name = "ctrl", code = 29),
+  Named(name = "shift", code = 42),
+  Named(name = "alt", code = 56),
+  Named(name = "enter", code = 28),
+  Named(name = "esc", code = 1),
+  Named(name = "tab", code = 15),
+  Named(name = "space", code = 57),
+  Named(name = "back", code = 14),
+  Named(name = "up", code = 103),
+  Named(name = "down", code = 108),
+  Named(name = "left", code = 105),
+  Named(name = "right", code = 106),
+  Named(name = "a", code = 30),
+  Named(name = "k", code = 37),
+  Named(name = "l", code = 38),
+  Named(name = "m", code = 50),
+  Named(name = "n", code = 49),
+  Named(name = "1", code = 2),
+  Named(name = "2", code = 3),
+  Named(name = "3", code = 4)
+]
+
+/// The place of the [nth] key that [text] names, with a + between each two.
+export positional fn key_in(text: [u8], nth: u32) -> u16? {
+  let name = Texts.nth_part(text, '+', nth)
+  if length(name) == 0 { return none }
+  for k in named { if k.name == name { return k.code } }
+  return none
+}
+
+/// Has the engine speak what a file has, in the place of a microphone.
+export positional fn speak(e: &Engines.Engine, path: [u8]) {
+  let name = stack([u8; 1024])
+  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  let file = Os.open_read(path = address(name))
+  let at = Os.reserve(bytes = 1 << 26)
+  if file == 0 or at == null { return }
+  let to = view_from_pointer(&[u8], at, 1 << 26)
+  var count: u64 in 0..=1 << 26 = 0
+  while count < 1 << 26 bound 1 << 26 else { return } {
+    let got = Os.read(file = file, to = &to[count..]) else 0
+    if got == 0 { break }
+    count = min(sat(count + got), 1 << 26)
+  }
+  Os.close(file = file)
+  e.stand.spoken = at
+  e.stand.spoken_count = count / 2
+  e.stand.at = 0
+}
+
+export positional fn name_shot(s: &Script, path: [u8]) {
+  s.shot_count = u32(min(length(path), 511))
+  for i in 0..s.shot_count { s.shot[i] = path[i] else 0 }
+  s.shot[s.shot_count] = 0
+}
+
+/// Writes the picture to the file that was named last, as a bitmap.
+export positional fn write_shot(s: &Script, pixels: [u32], step: u32, wide: u32 in 0..=4000, high: u32 in 0..=4000) {
+  let _ = Os.remove(path = address(s.shot))
+  let file = Os.open_over(path = address(s.shot))
+  s.shot_count = 0
+  if file == 0 {
+    s.code = 1
+    return
+  }
+  let head = stack(56)
+  for i in 0..14u64 { store(u32, head + 4 * i, 0) }
+  store(u16, head + 2, 0x4D42)
+  store(u32, head + 4, sat(56 + sat(wide * high * 4)))
+  store(u32, head + 12, 54)
+  store(u32, head + 16, 40)
+  store(u32, head + 20, wide)
+  // Rows from the top on have a height below zero.
+  store(u32, head + 24, wrap(0 - high))
+  store(u16, head + 28, 1)
+  store(u16, head + 30, 32)
+  let _ = Os.write(file = file, bytes = view_from_pointer([u8], head + 2, 54))
+  for y in 0..min(high, 2160) {
+    let row = pixels[u64(y) * step..u64(y) * step + wide] else []
+    let _ = Os.write(file = file, bytes = view_from_pointer([u8], address(row), min(length(row), 4000) * 4))
+  }
+  Os.close(file = file)
+}
+
+export positional fn write_file(path: [u8], text: [u8]) {
+  let name = stack([u8; 1024])
+  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  let _ = Os.remove(path = address(name))
+  let file = Os.open_over(path = address(name))
+  let _ = Os.write(file = file, bytes = text)
+  Os.close(file = file)
+}
