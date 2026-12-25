@@ -11,8 +11,12 @@ const root = path.join(__dirname, '../../..');
 const seed = path.join(root, 'bootstrap/seed', process.platform === 'win32' ? 'puckc.exe' : 'puckc');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'puck language '));
 
+// How VS Code writes the name of a file: with a small letter for a disk, and `%3A` behind it.
+const asCode = uri => uri.replace(/^file:\/\/\/([A-Z]):/, (_, disk) => `file:///${disk.toLowerCase()}%3A`);
+
 class Editor {
-  constructor(options = {}) {
+  constructor(options = {}, uriOf = file => pathToFileURL(file).href) {
+    this.uriOf = uriOf;
     this.next = 1;
     this.waits = new Map();
     this.problems = new Map();
@@ -31,7 +35,7 @@ class Editor {
         rest = rest.subarray(head + 4 + size);
       }
     });
-    this.ready = this.ask('initialize', { processId: null, rootUri: pathToFileURL(folder).href, capabilities: { textDocument: { completion: { completionItem: { snippetSupport: true } } } }, initializationOptions: options })
+    this.ready = this.ask('initialize', { processId: null, rootUri: this.uriOf(folder), capabilities: { textDocument: { completion: { completionItem: { snippetSupport: true } } } }, initializationOptions: options })
       .then(said => { this.can = said.capabilities; this.tell('initialized', {}); });
   }
   take(message) {
@@ -64,7 +68,7 @@ class Text {
   constructor(editor, name, text) {
     this.editor = editor;
     this.file = path.join(folder, name);
-    this.uri = pathToFileURL(this.file).href;
+    this.uri = editor.uriOf(this.file);
     this.text = text;
     this.version = 1;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
@@ -189,4 +193,37 @@ test('a file that comes and goes changes the program', async () => {
   fs.rmSync(more.file);
   editor.tell('workspace/didChangeWatchedFiles', { changes: [{ uri: more.uri, type: 3 }] });
   await editor.until('a mistake without it', () => counts.problems()?.length > 0);
+});
+
+test('a file has the name that VS Code gives it, whether it is open or not', async () => {
+  const other = new Editor({}, file => asCode(pathToFileURL(file).href));
+  try {
+    await other.ready;
+    const below = new Text(other, 'names/below.puck', '/// Below.\nmodule Below\n\n/// Three.\nexport const three: u32 = 3\n');
+    const above = new Text(other, 'names/above.puck', 'module Above\nimport Below\n\n/// Three more.\nexport const six: u32 = Below.three + 3\n\nexample { six == 6 }\n').open();
+    await above.right();
+    const to = await other.until('the declaration', () => above.ask('textDocument/definition', { position: above.at('three') }));
+    assert.equal(to.uri, below.uri);
+    below.open();
+    below.put('three: u32', 'four: u32');
+    await other.until('the mistake above', () => above.problems()?.length > 0);
+    below.put('four: u32', 'three: u32');
+    await above.right();
+    for (const uri of other.problems.keys()) assert.equal(uri, asCode(uri));
+  } finally {
+    // An editor that is gone says nothing more, and the server goes too.
+    other.child.stdin.end();
+    await other.ended;
+  }
+});
+
+test('a text with the line ends of Windows is right, and keeps its places', async () => {
+  const text = 'module Ends\r\n\r\n/// Four.\r\nexport const four: u32 = 4\r\n\r\nexample { four == 4 }\r\n';
+  const ends = new Text(editor, 'ends/ends.puck', text).open();
+  await ends.right();
+  ends.put('four ==', 'fuor ==');
+  const one = await ends.wrong('N001');
+  assert.deepEqual(one.range.start, { line: 5, character: 10 });
+  ends.put('fuor ==', 'four ==');
+  await ends.right();
 });

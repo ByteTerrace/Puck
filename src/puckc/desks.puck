@@ -164,6 +164,8 @@ export struct Desk {
   can_refresh: bool                 /// Whether the editor takes the colours again if it is told to.
   takes_snippets: bool              /// Whether what is offered may have places to fill in.
   shows_progress: bool              /// Whether the editor wants to know.
+  disk_is_capital: bool             // How the editor writes a disk of Windows: `C` or `c`,
+  disk_is_plain: bool               // and `:` or `%3A` behind that ([learn_disk]).
   office: u64                       /// The address of whoever does long work beside this.
   tries_saved: bool                 /// Whether the blocks of a text are tried once it is saved.
   is_done: bool                     /// Whether the editor said that it needs no more.
@@ -314,6 +316,7 @@ export positional fn clear_facts(d: &Desk, f: &Facts) {
 
 /// Opens the document [uri] of the file [path] with [text]. Returns its number, or [nowhere] without memory.
 export positional fn open_document(d: &Desk, uri: [u8], path: [u8], version: [u8], text: [u8]) -> u32 {
+  learn_disk(&d, uri)
   let at = made_document(&d, uri, path)
   let own = &document(&d, at)[0] else { return nowhere }
   own.is_open = true
@@ -997,12 +1000,35 @@ export positional fn take_whole(d: &Desk, at: u32) {
 
 // ---- The protocol
 
+const disk_front: [u8] = "file:///"
+
+/// Has [uri_of] write a disk of Windows as the editor does in [uri], if that names a file on one. Each editor has its
+/// own way, and one that compares the names as texts takes a file with two of them for two files.
+export positional fn learn_disk(d: &Desk, uri: [u8]) {
+  if not Texts.starts_with(text = uri, front = disk_front) { return }
+  let rest = uri[length(disk_front)..] else ""
+  let letter = rest[0] else 0
+  let behind = rest[1..4] else ""
+  let is_plain = (rest[1] else 0) == ':'
+  if not Texts.is_letter(c = letter) or not (is_plain or behind == "%3A" or behind == "%3a") { return }
+  d.disk_is_capital = letter <= 'Z'
+  d.disk_is_plain = is_plain
+}
+
 /// The name of the file [path] in the protocol.
 export positional fn uri_of(d: &Desk, path: [u8]) -> [u8] {
   let r = &shell(&d)[0].room
   let made = stack(Lists.List(u8))
-  r.push_all(&made, if (path[0] else 0) == '/' then "file://" else "file:///")
-  for c in path {
+  r.push_all(&made, if (path[0] else 0) == '/' then "file://" else disk_front)
+  // [path_of] has the letter of a disk as a capital.
+  let letter = path[0] else 0
+  let is_disk = letter >= 'A' and letter <= 'Z' and (path[1] else 0) == ':'
+  if is_disk {
+    r.push(&made, if d.disk_is_capital then letter else letter + ('a' - 'A'))
+    r.push_all(&made, if d.disk_is_plain then ":" else "%3A")
+  }
+  let rest = path[if is_disk then 2 else 0..] else ""
+  for c in rest {
     let is_plain = Texts.is_letter(c = c)
         or Texts.is_digit(c = c)
         or c == '/'

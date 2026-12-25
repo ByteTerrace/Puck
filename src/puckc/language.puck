@@ -269,10 +269,10 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
   let m = &d.shell()[0]
   let r = &d.room
   let folders = j.member(given, "workspaceFolders")
-  var root = d.path_of(j.text_of(j.member(given, "rootUri"), &m.room))
-  if j.first_in(folders) != nowhere {
-    root = d.path_of(j.text_of(j.member(j.first_in(folders), "uri"), &m.room))
-  }
+  var uri = j.text_of(j.member(given, "rootUri"), &m.room)
+  if j.first_in(folders) != nowhere { uri = j.text_of(j.member(j.first_in(folders), "uri"), &m.room) }
+  let root = d.path_of(uri)
+  d.learn_disk(uri)
   if root != "" { m.here = r.copy(root) }
   d.home = r.copy(Workspace.home(&m))
   if d.out == "" {
