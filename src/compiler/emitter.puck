@@ -31,6 +31,7 @@ import Spans
 import Splits
 import Tails
 import Unwinding
+import Unwound
 import Writer
 
 /// Where an instruction holds the distance to a symbol and so many bytes more.
@@ -59,6 +60,7 @@ export enum Fault: u32 {
   temps = 5            /// Operation [Code.step] needs more than it asked for ([Writer.lacks]).
   moves = 6            /// The moves of operation [Code.step] need room in the frame that [Registers] did not keep.
   ways = 7             /// The frame does not stand on some way as an instruction there needs it ([stand_all]).
+  tables = 8           /// The tables of the systems tell of another frame than stands at note [Code.step] ([Unwound]).
 }
 
 /// The code of a function, and what is known of it.
@@ -581,6 +583,29 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
     }
   }
   made.steps = k.steps.used()
+  k.try_tables(&made, placed, before)
+}
+
+// Has the tables that come of this read as the systems read them, from each instruction that some way leads to. What
+// stands [before] each note is what they have to tell.
+positional fn try_tables(k: &Walk, made: &Code, placed: [Assembler.Placed], before: [u32]) {
+  let n = &k.w.notes
+  let notes = n.body.used()
+  let trial = stack(Unwound.Trial)
+  trial.begin(&n.supply, made.steps, made.changes.used(), made.bytes)
+  if n.supply.short { return }
+  var back = false
+  for i: u32 in 0..length(notes) {
+    let own = placed[i] else { break }
+    let one = notes[i]
+    let stands = before[i] else 0
+    if own.size != 0 and stands != 0 and not trial.holds(own.at, 0, stands - 1, back) {
+      made.fault = .tables
+      made.step = i
+      return
+    }
+    if own.size != 0 { back = Assembler.stands(one) < Assembler.stood(one) }
+  }
 }
 
 // ---- the part with the frame

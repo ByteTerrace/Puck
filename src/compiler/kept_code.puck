@@ -181,13 +181,15 @@ export positional fn pass(p: &Pens.Pen, it: &Stored) {
   it.steps = p.list(items = it.steps, each = (one) {
     let does = Unwinding.Does(p.byte(u8(one.does))) else .saves
     let register = u8(p.byte(one.register) & 0xFF)
-    Unwinding.Step(does = does, register = register, bytes = p.word(one.bytes))
+    let part = u8(p.byte(one.part) & 0xFF)
+    Unwinding.Step(does = does, register = register, part = part, bytes = p.word(one.bytes))
   })
   it.changes = p.list(items = it.changes, each = (one) {
     let at = p.word(one.at)
     let from = p.word(one.from)
     let stands = u8(p.byte(one.stands) & 0xFF)
-    Unwinding.Change(at = at, from = from, stands = stands, ends = p.flag(one.ends))
+    let part = u8(p.byte(one.part) & 0xFF)
+    Unwinding.Change(at = at, from = from, stands = stands, part = part, ends = p.flag(one.ends))
   })
   it.links = p.list(items = it.links, each = (one) {
     var link = one

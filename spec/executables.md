@@ -14,13 +14,15 @@ Bind one 8-byte slot per distinct import before entry. Library, symbol and
 optional version use printable ASCII without spaces. PE ignores library name case
 and versions. ELF requires one library and version per symbol.
 
-List functions in code order with offsets, sizes, names and the places where the
-frame changes: how far above `rsp` or `rbp` that of the caller begins, and whether the
-caller's `rbp` lies in it. A function without such a place leaves `rsp` alone.
+List functions in code order with offsets, sizes, names and their call frames of DWARF:
+where the frame changes, how far above `rsp` or `rbp` that of the caller begins, and
+where each saved register lies. A function without such a place leaves `rsp` alone.
 A [part of a function](../src/compiler/frames.puck) can have the frame, and code
 behind a jump another one than code in front of it. For Windows list the
 [stretches](../src/compiler/unwinding.puck) with a frame too, with their unwind data.
 Unwinding stops at the entry.
+The compiler [reads both tables back](../src/compiler/unwound.puck) for every instruction
+of a function and refuses one whose tables name another frame than stands there.
 
 ## 2. ELF64 (x86-64 Linux)
 
@@ -36,7 +38,7 @@ Use `ET_DYN` with equal file offsets and virtual addresses.
 
 Number distinct (library, version) pairs from 2 in first-use order. Indices 0 and 1 mean local and global.
 End RELRO exactly on a page boundary because glibc rounds down. The CIE puts the return address at CFA − 8.
-Describe each change of the frame and mark the entry's return address undefined (DWARF `rsp` 7, `rbp` 6, `rip` 16).
+Describe each change of the frame with the place of each saved register, and mark the entry's return address undefined (DWARF `rsp` 7, `rbp` 6, `rip` 16).
 
 ## 3. PE32+ (Windows)
 

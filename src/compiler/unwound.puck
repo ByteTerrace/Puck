@@ -1,0 +1,379 @@
+/// Reads the tables that [Unwinding] writes as the systems do, and finds the caller from any instruction of a function.
+/// The [Emitter] asks for each instruction whether that is the frame that it follows on the ways through the code, so
+/// no function is made whose tables tell something else.
+///
+/// For Windows it does what `RtlVirtualUnwind` does with a table of version 1: behind the steps that make a frame it
+/// looks whether the instructions from there on are the end of a function, and else undoes what the table says. Of
+/// .eh_frame it knows the operations that [Unwinding.tell] writes.
+module Unwound
+import Arenas
+import Lists
+import Supplies
+import Unwinding
+
+const none_such: i64 = -1
+const rbp: u8 = 5
+
+/// Where the caller's things lie, in bytes above rsp: the return address, and each register that is not in its place,
+/// the vector registers behind the general ones.
+export struct Found { back: i64 saved: [i64; 32] }
+
+/// The tables of one function, and how far they were read.
+export struct Trial {
+  steps: [Unwinding.Step]
+  code: [u8]
+  rows: Lists.List(Unwinding.Row)
+  data: Lists.List(u8)
+  frames: Lists.List(u8)
+  row: u32             // The first row that does not end in front of the last place.
+  // What .eh_frame says of that place, how far it was read, and to which byte of the code that leads.
+  told: Told
+  kept: Told           // What it remembers.
+  read: u64
+  at: u32
+  // What stands of the last part and number that was asked for.
+  known: Found
+  part: u32
+  stands: u32
+  is_known: bool
+}
+
+/// Where .eh_frame finds the caller's things: the register that the frame of the caller is counted from, and how far,
+/// and by general register how many words below that it lies, or 0.
+export struct Told { register: u8 bytes: i64 words: [u32; 16] }
+
+// What the tables count from here: some place that is no other's.
+const origin: Unwinding.Origin = Unwinding.Origin(code = 0x10000, data = 0x40000)
+const offset: u32 = 64
+// No function has as many bytes.
+const far: u32 = 1 << 30
+
+/// Has [t] read the tables of a function with this [code], whose frames change as [changes] say.
+export positional fn begin(
+  t: &Trial,
+  r: &Supplies.Supply,
+  steps: [Unwinding.Step],
+  changes: [Unwinding.Change],
+  code: [u8],
+) {
+  t.steps = steps
+  t.code = code
+  t.told.register = 7
+  t.told.bytes = 8
+  t.kept = t.told
+  if length(steps) == 0 { return }
+  let chains = stack(Lists.List(u32))
+  Unwinding.describe(
+    r = &r,
+    steps = steps,
+    changes = changes,
+    offset = offset,
+    size = sat(u32(length(code))),
+    origin = origin,
+    rows = &t.rows,
+    data = &t.data,
+    chains = &chains,
+  )
+  Unwinding.tell(&r, &t.frames, steps, changes)
+}
+
+// Has nothing lie on the stack but the return address, on top.
+positional fn clear(to: &Found) {
+  to.back = 0
+  for r in 0..32 { to.saved[r] = none_such }
+}
+
+// Finds where everything lies where so many steps of a part stand.
+positional fn stand(steps: [Unwinding.Step], stands: u32, made: &Found) {
+  clear(&made)
+  for k in 0..min(stands, length(steps)) {
+    let step = steps[k]
+    let by: i64 = if step.does == .saves then 8 else if step.does == .room then i64(step.bytes) else 0
+    if by != 0 {
+      made.back = sat(made.back + by)
+      for r in 0..32 { if made.saved[r] != none_such { made.saved[r] = sat(made.saved[r] + by) } }
+    }
+    if step.does == .saves { made.saved[step.register & 15] = 0 }
+    if step.does == .keeps { made.saved[16 + (step.register & 15)] = step.bytes }
+  }
+}
+
+// ---- Windows
+
+positional fn byte(t: &Trial, at: u64) -> u8 { return t.code[at] else 0 }
+
+positional fn info(t: &Trial, row: Unwinding.Row, past: u32) -> u8 {
+  return t.data.get(i64(row.info) - origin.data + past) else 0
+}
+
+positional fn word(t: &Trial, row: Unwinding.Row, past: u32) -> u32 {
+  var made: u32 = 0
+  for k: u32 in 0..4 { made = made | (u32(info(&t, row, sat(past + k))) << (8 * k)) }
+  return made
+}
+
+positional fn is_chained(t: &Trial, row: Unwinding.Row) -> bool { return (info(&t, row, 0) >> 3) & 4 != 0 }
+
+// The row that the last of its codes names, if it is chained, or itself.
+positional fn first_of(t: &Trial, row: Unwinding.Row) -> Unwinding.Row {
+  if not is_chained(&t, row) { return row }
+  let at = 4 + 2 * ((u32(info(&t, row, 2)) + 1) / 2 * 2)
+  return Unwinding.Row(begin = word(&t, row, at), end = word(&t, row, at + 4), info = word(&t, row, at + 8))
+}
+
+positional fn row_of(t: &Trial, place: u32) -> Unwinding.Row? {
+  return first(for one in t.rows.used() where one.begin <= place and place < one.end { one })
+}
+
+// Whether a jump from [row] to [place] leaves the function, so that it is the end of one.
+positional fn leaves(t: &Trial, row: Unwinding.Row, place: u32) -> bool {
+  if row.begin <= place and place < row.end { return place == row.begin and not is_chained(&t, row) }
+  let own = first_of(&t, row)
+  let there = row_of(&t, place) else { return true }
+  let other = first_of(&t, there)
+  return other != own or place == own.begin
+}
+
+// Undoes what the instructions at [at] do, if they are the end of a function.
+positional fn ends(t: &Trial, row: Unwinding.Row, at: u32, to: &Found) -> bool {
+  var place: u32 in 0..=far = min(at, far)
+  var bytes: i64 = 0
+  let made = stack(Found)
+  clear(&made)
+  // add rsp, by a number of one byte or four
+  if byte(&t, place) == 0x48 and byte(&t, place + 2) == 0xC4 {
+    if byte(&t, place + 1) == 0x83 {
+      bytes = byte(&t, place + 3)
+      place = min(place + 4, far)
+    } else if byte(&t, place + 1) == 0x81 {
+      for k: u32 in 0..4 { bytes = bytes | (i64(byte(&t, place + 3 + k)) << (8 * k)) }
+      place = min(place + 7, far)
+    }
+  }
+  for _ in 0..=Unwinding.most_steps {
+    let high = byte(&t, place) & 0xF0 == 0x40
+    let own = byte(&t, if high then place + 1 else place)
+    if own < 0x58 or own > 0x5F { break }
+    made.saved[(own & 7) | (if high and byte(&t, place) & 1 != 0 then 8 else 0)] = bytes
+    sat(bytes += 8)
+    place = min(place + (if high then 2 else 1), far)
+  }
+  made.back = bytes
+  let last = byte(&t, place)
+  if last == 0xC3 {
+    to = made
+    return true
+  }
+  if last != 0xEB and last != 0xE9 { return false }
+  var by: u32 = byte(&t, place + 1)
+  if last == 0xEB {
+    if by >= 128 { by = by | 0xFFFFFF00 }
+  } else {
+    for k: u32 in 1..4 { by = by | (u32(byte(&t, place + 1 + k)) << (8 * k)) }
+  }
+  let next: u32 = wrap(place + (if last == 0xEB then 2 else 5))
+  if not leaves(&t, row, wrap(origin.code + offset + wrap(next + by))) { return false }
+  to = made
+  return true
+}
+
+// Undoes the codes of [row] that are done [behind] so many of its bytes, and then all that it is chained to.
+positional fn undo(t: &Trial, row: Unwinding.Row, behind: u32, to: &Found) {
+  clear(&to)
+  var bytes: i64 = 0
+  var now = row
+  var past = behind
+  for _ in 0..2 {
+    let count = u32(info(&t, now, 2))
+    var k: u32 = 0
+    while k < count bound 256 {
+      let at = 4 + 2 * k
+      let done = info(&t, now, at) <= past
+      let code = info(&t, now, at + 1)
+      let (does, own) = (code & 15, code >> 4)
+      let half = u32(info(&t, now, at + 2)) | (u32(info(&t, now, at + 3)) << 8)
+      k += if does == 0 or does == 2 then 1 else if does == 1 and own != 0 then 3 else 2
+      if not done { continue }
+      if does == 0 {
+        to.saved[own] = bytes
+        sat(bytes += 8)
+      } else if does == 1 {
+        sat(bytes += if own == 0 then 8 * half else word(&t, now, at + 2))
+      } else if does == 2 {
+        sat(bytes += 8 * (u32(own) + 1))
+      } else if does == 8 {
+        to.saved[16 + own] = 16 * half
+      }
+    }
+    if not is_chained(&t, now) { break }
+    now = first_of(&t, now)
+    past = 255
+  }
+  to.back = bytes
+}
+
+// Finds the caller from the instruction at [at] by the table of Windows. The places asked for rise. Returns whether an
+// end of the function told it, which says nothing of vector registers: they have what the caller had there again.
+positional fn by_rows(t: &Trial, at: u32, to: &Found) -> bool {
+  let place = origin.code + offset + (at & 0x3FFFFFFF)
+  while (t.rows.get(t.row) else Unwinding.Row(end = greatest(u32))).end <= place bound greatest(u32) { sat(t.row += 1) }
+  let row = t.rows.get(t.row) else Unwinding.Row(begin = greatest(u32))
+  // A function that is in no table has the return address on top.
+  if place < row.begin {
+    clear(&to)
+    return false
+  }
+  let behind = place - row.begin
+  if (behind >= info(&t, row, 1) or is_chained(&t, row)) and ends(&t, row, at, &to) { return true }
+  undo(&t, row, behind, &to)
+  return false
+}
+
+// ---- Linux
+
+positional fn next(t: &Trial) -> u8 {
+  let made = t.frames.get(t.read) else 0
+  sat(t.read += 1)
+  return made
+}
+
+positional fn number(t: &Trial, count: u32) -> u32 {
+  var made: u32 = 0
+  for k: u32 in 0..min(count, 4) { made = made | (u32(next(&t)) << (8 * k)) }
+  return made
+}
+
+positional fn leb(t: &Trial) -> u32 {
+  var made: u32 = 0
+  for k: u32 in 0..5 {
+    let one = next(&t)
+    made = made | wrap(u32(u64(one & 127) << (7 * k)))
+    if one < 128 { break }
+  }
+  return made
+}
+
+// The number of the processor for a register of DWARF.
+positional fn general(number: u8) -> u8 in 0..16 {
+  return if number == 1 then 2
+      else if number == 2 then 1
+      else if number == 4 then 6
+      else if number == 5 then 7
+      else if number == 6 then 5
+      else if number == 7 then 4
+      else number & 15
+}
+
+// Reads the operations of .eh_frame up to those for the byte [at]. Returns `false` at one that is not written.
+positional fn read_to(t: &Trial, at: u32) -> bool {
+  while t.read < t.frames.count bound greatest(u32) {
+    let was = t.read
+    let one = next(&t)
+    let low = one & 63
+    if one >> 6 == 1 or (one >= 2 and one <= 4) {
+      let by = if one >> 6 == 1 then u32(low)
+          else number(&t, 1u32 << (if one == 2 then 0u32 else if one == 3 then 1 else 2))
+      if t.at + u64(by) > at {
+        t.read = was
+        return true
+      }
+      sat(t.at += by)
+    } else if one >> 6 == 2 {
+      t.told.words[general(low)] = leb(&t)
+    } else if one >> 6 == 3 {
+      t.told.words[general(low)] = 0
+    } else if one == 0x0A {
+      t.kept = t.told
+    } else if one == 0x0B {
+      t.told = t.kept
+    } else if one >= 0x0C and one <= 0x0E {
+      if one != 0x0E { t.told.register = next(&t) }
+      if one != 0x0D { t.told.bytes = leb(&t) }
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+// ---- both
+
+/// Whether both tables find what the caller had from the instruction at [at], which follows that of the last question,
+/// where [stands] of the steps of the part [part] stand. Between two steps [back] .eh_frame still names the registers
+/// that were popped, as nothing is written over them yet.
+export positional fn holds(t: &Trial, at: u32, part: u32, stands: u32, back: bool) -> bool {
+  let own = Unwinding.steps_of(t.steps, part)
+  if not t.is_known or t.part != part or t.stands != stands {
+    stand(own, stands, &t.known)
+    t.part = part
+    t.stands = stands
+    t.is_known = true
+  }
+  let found = stack(Found)
+  let is_end = by_rows(&t, at, &found)
+  if found.back != t.known.back { return false }
+  for r in 0..if is_end then 16 else 32 { if found.saved[r] != t.known.saved[r] { return false } }
+
+  if not read_to(&t, at) { return false }
+  // rbp points at its own place in the frame.
+  let is_based = t.told.register == 6
+  if is_based and not any(for k in 0..min(stands, length(own)) { own[k].does == .base }) { return false }
+  let base: i64 = if is_based then t.known.saved[rbp] else 0
+  let above: i64 = sat(base + t.told.bytes)
+  if above != sat(t.known.back + 8) { return false }
+  for r in 0..16 {
+    let words = t.told.words[r]
+    let lies = if words == 0 then none_such else sat(above - 8 * i64(words))
+    if lies != t.known.saved[r] and not (back and t.known.saved[r] == none_such and lies < 0) { return false }
+  }
+  return true
+}
+
+// A step less than so many, or one where there is none.
+positional fn other(stands: u32) -> u32 { return if stands == 0 then 1 else stands - 1 }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let steps = stack([
+    Unwinding.Step(register = rbp),
+    Unwinding.Step(does = .base),
+    Unwinding.Step(register = 12),
+    Unwinding.Step(does = .room, bytes = 8)
+  ])
+  // nop; push rbp; mov rbp, rsp; push r12; sub rsp, 8; nop; add rsp, 8; pop r12; pop rbp; ret; nop
+  let code = stack([
+    0x90u8, 0x55, 0x48, 0x89, 0xE5, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x08, 0x90, 0x48, 0x83, 0xC4, 0x08, 0x41, 0x5C, 0x5D,
+    0xC3, 0x90
+  ])
+  let changes = stack([
+    Unwinding.Change(at = 2, from = 1, stands = 1),
+    Unwinding.Change(at = 5, from = 2, stands = 2),
+    Unwinding.Change(at = 7, from = 5, stands = 3),
+    Unwinding.Change(at = 11, from = 7, stands = 4),
+    Unwinding.Change(at = 16, from = 12, stands = 3, ends = true),
+    Unwinding.Change(at = 18, from = 16, stands = 2, ends = true),
+    Unwinding.Change(at = 19, from = 18, stands = 0, ends = true),
+    Unwinding.Change(at = 20, from = 20, stands = 0)
+  ])
+  let places = stack([0u32, 1, 2, 5, 7, 11, 12, 16, 18, 19, 20])
+  let stands = stack([0u32, 0, 1, 2, 3, 4, 4, 3, 2, 0, 0])
+  let right = stack(Trial)
+  begin(&right, &r, steps, changes, code)
+  all(for k in 0..11 { holds(&right, places[k], 0, stands[k], k == 7 or k == 8) })
+  // A step less than stands there, or one where none does, or a table that says the frame stands where it does not, is found.
+  for wrong in 0..11 {
+    let t = stack(Trial)
+    begin(&t, &r, steps, changes, code)
+    let told = all(for k in 0..=wrong {
+      holds(&t, places[k], 0, if k == wrong then other(stands[k]) else stands[k], k == 7)
+    })
+    if told { return false }
+  }
+  changes[7].stands = 4
+  let lies = stack(Trial)
+  begin(&lies, &r, steps, changes, code)
+  not all(for k in 0..11 { holds(&lies, places[k], 0, stands[k], k == 7 or k == 8) }) and not r.short
+}
