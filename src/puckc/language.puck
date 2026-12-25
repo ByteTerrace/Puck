@@ -274,6 +274,8 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
   return false
 }
 
+fn traces(value: [u8]) -> bool { return value == "messages" or value == "verbose" }
+
 // The byte of the document [at] where the author asks.
 positional fn byte_of(d: &Desks.Desk, j: &Jsons.Document, at: u32, given: u32) -> u32 {
   let own = &d.document(at)[0] else { return 0 }
@@ -305,6 +307,7 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
   d.can_refresh = j.is_true(j.at(given, ["capabilities", "workspace", "semanticTokens", "refreshSupport"]))
   let item = j.at(given, ["capabilities", "textDocument", "completion", "completionItem"])
   d.takes_snippets = j.is_true(j.member(item, "snippetSupport"))
+  d.traces = traces(value = j.text_of(j.member(given, "trace"), &m.room))
   d.shows_progress = j.is_true(j.at(given, ["capabilities", "window", "workDoneProgress"]))
   d.write(",\"result\":{\"serverInfo\":{\"name\":\"puckc\"},\"capabilities\":{")
   d.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
@@ -373,6 +376,8 @@ positional fn notice(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u3
       let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
       let _ = Errands.send(&office, &d, d.find(uri), .tries, "", Grammar.Span(0, 0), "", "", false)
     }
+  } else if method == "$/setTrace" {
+    d.traces = traces(value = j.text_of(j.member(given, "value"), &r))
   } else if method == "textDocument/didClose" {
     d.close_document(d.find(uri))
   } else if method == "workspace/didChangeWatchedFiles" {

@@ -130,6 +130,7 @@ export struct Part {
   /// Whether something it imports had a mistake when it was checked. What was made of it then is not what a check with
   /// that import whole makes, so no later session takes it over.
   is_cut: bool = false
+  is_doubled: bool = false  // Whether another has its name, so that nobody looks into it.
   is_bare: bool = false  // Whether only what it declares was looked at ([Session.is_early]).
   is_alike: bool = false  /// Whether it shows what it showed there, though it may be made anew.
 }
@@ -741,7 +742,10 @@ positional fn list_parts(s: &Session) {
           first = name,
           second = what,
         )
-        if is_module { one.state = .failed }
+        if is_module {
+          one.state = .failed
+          one.is_doubled = true
+        }
         continue
       }
       var made = Part(name = name, sort = sort, state = .waiting, source = source, node = node, file = from.file)
@@ -2425,7 +2429,15 @@ positional fn is_in_test(tree: &Grammar.Tree, at: u32) -> bool {
 // Checks what [Session.first] needs, and of that only what it declares, but for the functions that constants run: their
 // modules have to be there as a whole.
 positional fn check_early(s: &Session) -> bool {
-  let last = find(&s, s.first) else { return false }
+  let source = (s.parts.get(find(&s, s.first) else nowhere) else Part(source = nowhere)).source
+  // A text can have more than one. What it says of worlds and nodes waits.
+  var last = nowhere
+  for at in s.order.used() {
+    let one = s.parts.get(at) else { break }
+    if one.source == source { last = at }
+  }
+  // An interface needs no module.
+  if last == nowhere { return true }
   for at in s.order.used() {
     let is_last = at == last
     var is_there = is_declared_early(&s, at, is_last)
@@ -2968,6 +2980,56 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
 /// the address of its [Checker.Checked].
 export struct Look { part: u32 made: u64 = 0 own: u64 = 0 }
 
+// Tells which imports in the text [file] of the source [source] close a cycle, as [check] does. Returns for each part
+// whether it stands in one, or nothing if the text imports what it did and there was none.
+positional fn tell_cycles(s: &Session, source: u32, file: u64) -> [bool] {
+  let tree = &file_at(file)[0].tree
+  let was = stack(Lists.List(Part))
+  s.room.push_all(&was, s.parts.used())
+  let order = s.order
+  let links = s.links.count
+  var is_new = false
+  for k in 0..s.parts.count {
+    let one = &s.parts.used()[k] else { break }
+    if one.source != source or one.sort != .module { continue }
+    let node = node_of(&tree, one.sort, one.name) else { continue }
+    let now = s.read_links(&tree, node)
+    if (one.state == .failed and one.made == 0) or not s.names_alike(one.imports, now) { is_new = true }
+    one.imports = now
+  }
+  let marks: &[bool] = s.room.zeros(if is_new then s.parts.count else 0)
+  if is_new {
+    for k in 0..s.parts.count { if let one = &s.parts.used()[k] { one.state = .waiting } }
+    s.order = Lists.List(memory = [])
+    let first = s.messages.count
+    s.put_in_order()
+    // What it says of other texts is theirs.
+    var count = first
+    for k in first..s.messages.count {
+      let one = s.messages.get(k) else { break }
+      if one.source != source { continue }
+      let _ = s.messages.set(index = count, item = one)
+      sat(count += 1)
+    }
+    s.messages.truncate(count)
+    for k in 0..length(marks) { marks[k] = (s.parts.get(k) else Part()).state == .failed }
+  }
+  for k in 0..was.count { let _ = s.parts.set(index = k, item = was.get(k) else Part()) }
+  s.order = order
+  s.links.truncate(links)
+  return marks
+}
+
+positional fn names_alike(s: &Session, a: Spans.Span, b: Spans.Span) -> bool {
+  let x = a.each(s.links.used())
+  let y = b.each(s.links.used())
+  return length(x) == length(y) and all(for k in 0..length(x) { x[k].name == y[k].name })
+}
+
+positional fn node_of(tree: &Grammar.Tree, sort: Sort, name: [u8]) -> u32? {
+  return first(for at in 1..tree.node(0).next where sort_of(&tree, at) == sort and tree.own_name(at, 1) == name { at })
+}
+
 /// Checks the modules and interfaces of the source [source] of [s], which is checked, as they stand in the [Files.File]
 /// at [file], and puts what the checker found behind [to]. The other sources stay what they are, so this takes as long
 /// as these modules alone, and shows nothing of what others make of a change. What is wrong stands in
@@ -2991,35 +3053,20 @@ export positional fn look_at(
     one.before = nowhere
   }
   s.walks = only
+  let marks = s.tell_cycles(source, file)
   var is_whole = true
   for k in 0..s.parts.count {
     let was = s.parts.get(k) else { break }
     if was.source != source or u8(was.sort) > u8(Sort.platform) { continue }
-    let node = first(for at in 1..tree.node(0).next where sort_of(&tree, at) == was.sort
-        and tree.own_name(at, 1) == was.name { at }) else { continue }
+    let node = node_of(&tree, was.sort, was.name) else { continue }
     let links = s.links.count
     var now = was
     now.node = node
     now.file = s.only(source, node)
     now.is_broken = length(file_at(file)[0].mistakes) > 0
     now.imports = s.read_links(&tree, node)
-    // [check] looks no further at a module that names itself, so nothing else of it is told here.
-    var is_told = true
-    for at in links..s.links.count {
-      let link = s.links.get(at) else { break }
-      if link.name != was.name { continue }
-      let text = if link.is_import then itself else names_itself
-      s.say(
-        source = source,
-        code = .N013,
-        start = link.start,
-        end = link.end,
-        text = text,
-        first = was.name,
-        second = was.name,
-      )
-      is_told = false
-    }
+    // [check] looks no further at such a module, so nothing else of it is told here.
+    let is_told = not was.is_doubled and not (marks[k] else false)
     let _ = s.parts.set(index = k, item = now)
     var one = Look(part = k)
     if now.file != file { one.own = now.file }

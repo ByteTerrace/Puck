@@ -3,7 +3,7 @@ const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const seeds = [20003, 22039, 30001, 30026, 32018, 32035, 33030, 50043, 50048];
+const seeds = [20003, 22039, 30001, 30026, 32018, 32035, 33030, 50043, 50048, 67024, 67040, 83035, 86014, 102012];
 
 for (const seed of seeds) {
   test(`session ${seed}`, () => new Promise((done, fail) => {

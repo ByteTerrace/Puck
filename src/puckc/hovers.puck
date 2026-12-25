@@ -32,14 +32,13 @@ export positional fn next(from: &Texts.Cursor, to: &Worth) -> bool {
 positional fn worth_around(d: &Desks.Desk, of: u32, start: u32, end: u32) -> Worth {
   let own = &d.document(of)[0] else { return Worth() }
   let by = Goals.since(&d, of)
-  let from = Desks.moved_back(by, start)
-  let to = Desks.moved_back(by, end)
+  let had = Desks.place_before(by, start, end)
   let rest = stack(Texts.Cursor(rest = own.facts.worths))
   let one = stack(Worth)
   var best = Worth()
   while next(&rest, &one) bound nowhere {
     // A number without a type has nothing to show.
-    if one.start > from or one.end < to or one.type == "value" { continue }
+    if one.start > had.start or one.end < had.end or one.type == "value" { continue }
     if best.end == 0 or one.end - one.start <= best.end - best.start { best = one }
   }
   return best
@@ -131,14 +130,15 @@ positional fn first_worth(d: &Desks.Desk, of: u32, goal: &Goals.Goal) -> Worth {
     let last = last_part(&tree, node)
     let span = tree.span(last)
     let worth = worth_around(&d, of, span.start, span.end)
-    let is_whole = Desks.moved(since, worth.start) == span.start and Desks.moved(since, worth.end) == span.end
+    let is_whole = Desks.moved_start(since, worth.start, worth.end) == span.start
+        and Desks.moved(since, worth.end) == span.end
     if worth.end != 0 and is_whole and kind == .Let { return worth }
   }
   let rest = stack(Texts.Cursor(rest = Goals.names_of(&d, of)))
   let one = stack(Goals.Named)
   while Goals.next(&rest, &one) bound nowhere {
     if one.home != "local" or one.name != goal.name or one.member != goal.member { continue }
-    let start = Desks.moved(since, one.start)
+    let start = Desks.moved_start(since, one.start, one.end)
     if start == goal.start { continue }
     let end = Desks.moved(since, one.end)
     let worth = worth_around(&d, of, start, end)
@@ -243,7 +243,7 @@ positional fn write_location(d: &Desks.Desk, path: [u8], file: u64, start: u32, 
 export positional fn definition(d: &Desks.Desk, of: u32, at: u32) -> bool {
   let goal = stack(Goals.Goal)
   Goals.find(&d, of, at, &goal)
-  if not goal.is_there { return nothing(&d) }
+  if not goal.is_there or Goals.is_gone(&d, goal.path) { return nothing(&d) }
   let path = goal.path
   d.write(",\"result\":")
   write_location(&d, path, goal.file, goal.start, goal.end)

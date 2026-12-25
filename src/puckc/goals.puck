@@ -10,6 +10,7 @@ import KeptModules
 import Lists
 import Pir
 import Sessions
+import Shell
 import Supplies
 import Symbols
 import Texts
@@ -254,12 +255,11 @@ positional fn goal_at(d: &Desks.Desk, of: u32, at: u32) -> Goal {
     return marked(&tree, here)
   }
   let since = since(&d, of)
-  let start = Desks.moved_back(since, place.start)
-  let end = Desks.moved_back(since, place.end)
+  let had = Desks.place_before(since, place.start, place.end)
   let rest = stack(Texts.Cursor(rest = names_of(&d, of)))
   let one = stack(Named)
   while next(&rest, &one) bound nowhere {
-    if one.start != start or one.end != end { continue }
+    if one.start != had.start or one.end != had.end { continue }
     if one.home == "local" { return local(&d, of, one, since) }
     let home = if one.home == "" then here else module(&d, own.program, one.home)
     let found = item(home, one.name, one.member)
@@ -278,7 +278,7 @@ positional fn goal_at(d: &Desks.Desk, of: u32, at: u32) -> Goal {
 // The variable that the line [one] of the names of the document [of] is about.
 positional fn local(d: &Desks.Desk, of: u32, one: Named, by: Desks.Change) -> Goal {
   let own = &d.document(of)[0] else { return Goal() }
-  let start = Desks.moved(by, number(one.name))
+  let start = Desks.moved_start(by, number(one.name), nowhere)
   return Goal(
     is_there = true,
     is_local = true,
@@ -356,9 +356,17 @@ export positional fn uses(d: &Desks.Desk, of: u32, goal: &Goal, room: &Supplies.
       let file = if newest == 0 then entry.file else newest
       if file == 0 or was == 0 { continue }
       let by = Desks.change_of(Desks.text_at(was), Desks.text_at(file))
+      let had = to.count
       put_uses(&room, &to, names, part.name, &goal, Use(path = entry.path, file = file), by)
+      if to.count > had and is_gone(&d, entry.path) { to.truncate(had) }
     }
   }
+}
+
+/// Whether the file at [path], which a check read, is neither open nor on the disk any more.
+export positional fn is_gone(d: &Desks.Desk, path: [u8]) -> bool {
+  if let own = &d.document(d.find_path(path))[0] { if own.is_open { return false } }
+  return not Shell.is_file(path)
 }
 
 positional fn put_uses(
@@ -382,7 +390,7 @@ positional fn put_uses(
     if goal.name == "" and one.name != "" { continue }
     var made = as
     if Desks.is_touched(by, one.start, one.end) { continue }
-    made.start = Desks.moved(by, one.start)
+    made.start = Desks.moved_start(by, one.start, one.end)
     made.end = Desks.moved(by, one.end)
     made.use = one.use
     let is_known = any(for had in to.used() { had.start == made.start and had.path == made.path })
@@ -419,7 +427,7 @@ export positional fn uses_in(d: &Desks.Desk, of: u32, goal: &Goal, room: &Suppli
     if one.home != "local" or one.name != goal.name or one.member != goal.member { continue }
     if Desks.is_touched(since, one.start, one.end) { continue }
     var made = as
-    made.start = Desks.moved(since, one.start)
+    made.start = Desks.moved_start(since, one.start, one.end)
     made.end = Desks.moved(since, one.end)
     made.use = one.use
     room.push(&to, made)
