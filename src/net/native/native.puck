@@ -9,6 +9,7 @@ raw module Native
 import Bytes
 import Ciphers
 import Os
+import Pages
 import Surroundings
 import Processes
 import Sockets
@@ -22,14 +23,11 @@ cell table
 
 /// Hands the functions of this system to [Surroundings].
 export fn begin() {
-  let all = stack([ptr; 4])
-  Os.memory_functions(to = &all)
   // It stays as long as the program.
   let at = Os.reserve(bytes = size(Surroundings.Table))
   if at == null { return }
   let t = &Surroundings.Table(at)
-  t.is_linux = Os.system == "linux"
-  for i in 0..4 { t.memory[i] = all[i] }
+  Surroundings.put(&t, .memory, address(memory))
   Surroundings.put(&t, .now, address(now))
   Surroundings.put(&t, .seconds, address(seconds))
   Surroundings.put(&t, .sleep, address(sleep))
@@ -75,6 +73,7 @@ positional fn space_at(at: ptr, count: u64) -> &[u8] {
 
 positional fn told(count: u64) -> i64 { return i64(min(count, 0x7FFFFFFFFFFFFFFF)) }
 
+fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
 fn now() -> u64 { return Os.now_ns() }
 fn seconds() -> u64 { return Os.unix_seconds() }
 fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
