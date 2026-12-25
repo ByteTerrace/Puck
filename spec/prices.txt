@@ -790,7 +790,7 @@ Wholes.number                                      4.7                 4.7
 Wholes.power_of_two                                26.4 + 0.4 each     26.4 + 0.4 each
 Wholes.smaller                                     6.8 + 1.3 each      6.8 + 1.3 each
 Wholes.subtract                                    331.8 + 6.8 each    331.8 + 6.8 each
-Wholes.value                                       4.4                 4.4
+Wholes.value                                       5.2                 5.2
 Xxh128.begin                                       2.1                 2.1
 Xxh128.begin by the worlds                         2.1                 2.1  2.01 a tick
 Xxh128.finish                                      24.9 + 3.5 each     24.9 + 3.5 each
