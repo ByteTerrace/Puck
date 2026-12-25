@@ -19,6 +19,7 @@ import Pir
 import PirText
 import Rules
 import Selection
+import Shares
 import Shortages
 import Stores
 import Supplied
@@ -1010,6 +1011,58 @@ fn @either(%v: ptr, %x: u64, %y: u64) -> () effect sim {
 """
 
 example { has_code(either_vector, [0x4C, 0xC0, 0x20]) }
+
+// A long loop whose turns call a function that chooses which of two rows it reads.
+const reads_either: [u8] = """
+module m
+
+fn @least(%a: ptr, %b: ptr, %k: u64) -> (u64) effect sim {
+  %x = load u64, %a + 0
+  %y = load u64, %b + 0
+  %is_less = lt %x, %y
+  %from = select %is_less, %a, %b
+  %at = index %from, %k, 8
+  %v = load u64, %at + 0
+  return %v
+}
+
+fn @all(%a: ptr 524288, %b: ptr 524288) -> (u64) effect sim {
+  %zero = const u64 0
+  %n = const u64 65536
+  %to = stack 524288
+  %k.4 = loop bound 65536 ends carry(%k: u64 = %zero) -> (u64) {
+    %v = call @least(%a, %b, %k) -> (u64)
+    %at = index %to, %k, 8
+    store %v, %at + 0
+    %one = const u64 1
+    %k.2 = add %k, %one
+    %more = lt %k.2, %n
+    next %k.2 while %more
+  }
+  %first = load u64, %to + 0
+  return %first
+}
+"""
+
+// Its turns can run on several cores: each reads one of the rows, and writes its own place in a buffer of the function.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  prepared(&of, &m, reads_either, OperatorRules.table, &supply)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1048576]))
+  c.room.open(&c.arena.source)
+  c.rows.open(&kept.source)
+  let made = stack(Edited.Written)
+  let trials = stack(Lists.List(Shares.Trial))
+  let told = stack(Lists.List(Shares.Decision))
+  Shares.run(&c, &made, &m, &trials, true, false, &told, &stack(Shares.Seen))
+  trials.count == 1 and not c.room.short and not supply.short
+}
 
 // A rule is found however deep its left side goes.
 example {
