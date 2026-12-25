@@ -32,7 +32,9 @@ import Texts
 import WasmBytes
 import WasmCode
 import WasmDepths
+import WasmFolds
 import WasmHelps
+import WasmRules
 
 /// A function that the page or another module finds by [name].
 export struct Export { name: [u8] = "" symbol: u32 = 0 }
@@ -179,6 +181,7 @@ export positional fn write(
   w.first_function = sat(m.externals.count + 1 + w.split_at)
   w.first_help = sat(w.first_function + m.functions.count)
   let in_all: u32 = sat(m.functions.count + length(w.helps))
+  w.effects = effects_of(&room, &m, &w)
   // The code, and with it the signature of each function.
   let functions = stack(Lists.List(u8))
   let code = stack(Lists.List(u8))
@@ -340,6 +343,51 @@ positional fn typed(room: &Supplies.Supply, letters: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   for c in letters { room.push(&all, WasmBytes.type_of(c)) }
   return all.used()
+}
+
+// How many numbers each function takes and gives, by the numbers that they have in the module.
+positional fn effects_of(room: &Supplies.Supply, m: &Pir.Module, w: &WasmCode.Work) -> &[WasmFolds.Effect] {
+  let all: &[WasmFolds.Effect] = room.zeros(w.first_help + length(w.helps))
+  put_effect(all, 0, 1, 0)
+  if w.split_at != 0 { put_effect(all, w.split_at, length(split_takes), 1) }
+  for k in 0..m.externals.count {
+    let one = m.externals.get(k) else { break }
+    put_effect(all, w.imports[k] else 0, length(types_of(&room, &m, one.takes)), length(types_of(&room, &m, one.gives)))
+  }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let values = f.values.each(m.values.used())
+    var takes: u32 = 0
+    var gives: u32 = 0
+    for v in 0..f.params.count { takes = sat(takes + WasmCode.count_of((values[v] else Pir.Value()).type)) }
+    for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + WasmCode.count_of(one.type)) }
+    put_effect(all, u64(w.first_function) + k, takes, gives)
+  }
+  let helps = w.helps
+  for k in 0..length(helps) { put_effect(all, u64(w.first_help) + k, length(helps[k].takes), length(helps[k].gives)) }
+  return all
+}
+
+positional fn put_effect(all: &[WasmFolds.Effect], at: u64, takes: u64, gives: u64) {
+  all[at] = WasmFolds.Effect(takes = clamp(takes), gives = clamp(gives)) else { return }
+}
+
+/// The module [file] without the names of its functions, which stand last and take a fiftieth of it.
+export positional fn without_names(file: [u8]) -> [u8] {
+  let b = stack(WasmRules.Bytes(all = file))
+  let _ = b.take(8)
+  while not b.is_done() bound 64 {
+    let from = b.at
+    let id = b.byte()
+    let own = stack(WasmRules.Bytes(all = b.text()))
+    if id == 0 and own.text() == "name" { return file[0..from] else file }
+  }
+  return file
+}
+
+example {
+  without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0\0\u{6}\u{4}name\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
+  without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
 }
 
 // The names of the functions, which a browser shows where a program stops.

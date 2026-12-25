@@ -132,10 +132,11 @@ const load = async path => { const got = await fetch(path); if (!got.ok) throw n
 const later = work => { let made; return () => made ??= work(); };
 // What only an author needs comes when somebody edits or asks.
 const author_parts = later(async () => {
-  const [bytes, sources] = await Promise.all([load('puckc.wasm'), load('sources')]);
+  // A browser keeps the code that it made of a module which it compiled as it came.
+  const [module, sources] = await Promise.all([WebAssembly.compileStreaming(fetch('puckc.wasm')), load('sources')]);
   const files = unpack(sources);
   files.put('/web/launcher.wasm', await launcher_bytes());
-  return { bytes, module: await WebAssembly.compile(bytes), files };
+  return { module, files };
 });
 const launcher_bytes = later(() => load('launcher.wasm'));
 
@@ -166,9 +167,9 @@ class Player {
 
 // Runs `puckc` with [args] in a worker over [files]. [on] hears its messages. Returns the worker and a promise of its end.
 async function puckc(args, files, on = {}) {
-  const { bytes, module } = await author_parts(), worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
+  const { module } = await author_parts(), worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
   const done = new Promise(end => { worker.onmessage = ({ data }) => { if (data.text !== undefined) say(data.kind, data.text); else if (data.files) on.files?.(data.files); else if (data.run) on.run?.(data.run); else if (data.end) on.end?.(data.end); else if ('code' in data) { worker.terminate(); end(data); } }; worker.onerror = event => { say(2, `${event.message}\n`); end({ code: 1 }); }; });
-  worker.postMessage({ command: { module, bytes, args: ['puckc', ...args], files, tells: true, variables: asks.has('tells') ? { PUCK_KEPT: '1', PUCK_MEMORY: '1' } : {} } });
+  worker.postMessage({ command: { module, args: ['puckc', ...args], files, tells: true, variables: asks.has('tells') ? { PUCK_KEPT: '1', PUCK_MEMORY: '1' } : {} } });
   return { worker, done };
 }
 
@@ -196,11 +197,11 @@ async function start() {
   let session, turn = 0, folder;
 
   // Has `puckc run` build the world, and give it to the one that plays or start it. It takes every edit from then on.
-  const author = async () => {
+  const author = async (...more) => {
     const mine = turn, own = player, { files } = await author_parts();
     const all = [...all_of(files), ...edits, ...all_of(own.files), ...await kept.read('/out/c/')];
     if (mine !== turn) return;
-    const made = await puckc(['run', '/worlds/' + folder, '--out', '/out', ...(card ? [] : ['--headless'])], all, {
+    const made = await puckc(['run', '/worlds/' + folder, '--out', '/out', ...more, ...(card ? [] : ['--headless'])], all, {
       files: all => {
         own.files.take(all.filter(([path]) => path.startsWith(own.root)));
         kept.write(all.filter(([path]) => path.startsWith('/out/c/') || (path.startsWith(own.root) && !path.endsWith('/running'))));
@@ -228,7 +229,8 @@ async function start() {
     player = new Player(name, files, card);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
-    if ((saved.length && is_new) || is_changed) await author(); else player.start(['run', `/out/run/${name}`, '--follow', ...(card ? [] : ['--ticks', asks.get('ticks') ?? '36000'])]);
+    const seed = asks.get('seed');
+    if (seed) await author('--fresh', '--seed', seed); else if ((saved.length && is_new) || is_changed) await author(); else player.start(['run', `/out/run/${name}`, '--follow', ...(card ? [] : ['--ticks', asks.get('ticks') ?? '36000'])]);
     let last = 0, before = performance.now();
     const count = () => { if (mine !== turn) return; const now = performance.now(), frames = card?.frames ?? 0; at('frames').textContent = `${name}: ${((frames - last) * 1000 / (now - before)).toFixed(0)} frames a second`; last = frames; before = now; setTimeout(count, 1000); };
     count();

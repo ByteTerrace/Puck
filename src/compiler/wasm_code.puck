@@ -21,6 +21,7 @@ import Supplies
 import Texts
 import Views
 import WasmBytes
+import WasmFolds
 import WasmHelps
 
 const nowhere: u32 = Pir.nowhere
@@ -48,6 +49,7 @@ export struct Work {
   names: [Selection.Entry]       /// What each symbol of the module is.
   helps: [WasmHelps.Help]
   split_at: u32                  /// The number of the function that runs a loop on several threads, or 0.
+  effects: &[WasmFolds.Effect]   /// By its number, how many numbers each function takes and gives.
   first_function: u32            /// The number of the module's first function, behind those that it takes.
   first_help: u32                /// The number of the first helper.
   imports: [u32]                 /// By row of an external, the number of the function that stands for it.
@@ -70,6 +72,9 @@ export struct Work {
   owned: &[bool]                 // By value whether its slots are locals of its own.
   code: Lists.List(u8)
   locals: Lists.List(u8)         // The types of all locals behind the parameters.
+  // The code names a local by a number of its own for each time that it is taken: which one it is, for these.
+  taken: Lists.List(u32)
+  empty_vector: u32              // The one that stays zero, and 1, or 0 for none yet.
   doubles: u32                   /// How many of these have 128 bits, which are as long as two.
   takes: u32
   free_words: Lists.List(u32)
@@ -86,9 +91,6 @@ export struct Work {
   frame: u64                     // The bytes of its stack in memory, and the local with its lowest address.
   frame_local: u32
   written: u64                   // How much of that the steps before took.
-  set_at: u32                    // Where a `local.set` stands that ends the code, and the end of it.
-  set_end: u32
-  set_last: u32
   hints: Lists.List(u32)         /// Where a jump stands that nearly always goes the first way, in the last function.
 }
 
@@ -170,27 +172,22 @@ positional fn on_vectors(w: &Work, room: &Supplies.Supply, code: u8) {
 }
 
 positional fn get_local(w: &Work, room: &Supplies.Supply, local: u32) {
-  // What was set just now stays on the stack.
-  if w.set_last == local and w.set_end == w.code.count and w.set_end != 0 {
-    let _ = w.code.set(index = w.set_at, item = 0x22)
-    w.set_end = 0
-    return
-  }
   w.op(&room, 0x20)
   w.number(&room, local)
 }
 
 positional fn set_local(w: &Work, room: &Supplies.Supply, local: u32) {
-  w.set_at = w.code.count
   w.op(&room, 0x21)
   w.number(&room, local)
-  w.set_end = w.code.count
-  w.set_last = local
 }
 
 positional fn get(w: &Work, room: &Supplies.Supply, slot: Slot) {
   if not slot.known {
     w.get_local(&room, clamp(slot.number))
+  } else if slot.type == .v128 and slot.number == 0 and slot.high == 0 {
+    // A local that nobody writes, which takes two bytes and not eighteen.
+    if w.empty_vector == 0 { w.empty_vector = sat(w.new_vector(&room) + 1) }
+    w.get_local(&room, sat(w.empty_vector - 1))
   } else if slot.type == .v128 {
     w.on_vectors(&room, 0x0C)
     for half in stack([slot.number, slot.high]) {
@@ -244,28 +241,41 @@ positional fn trim(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind) {
 positional fn put_at(of: &[u32], at: u64, item: u32) { of[at] = item else { return } }
 
 positional fn new_local(w: &Work, room: &Supplies.Supply, type: Type) -> u32 {
+  var own = nowhere
   if type == .i32 {
-    if let free = w.free_words.pop() { return free }
+    own = w.free_words.pop() else nowhere
   } else if type == .i64 {
-    if let free = w.free_longs.pop() { return free }
+    own = w.free_longs.pop() else nowhere
   } else if type == .v128 {
-    if let free = w.free_vectors.pop() { return free }
+    own = w.free_vectors.pop() else nowhere
   } else {
-    if let free = w.free_reals.pop() { return free }
+    own = w.free_reals.pop() else nowhere
   }
-  room.push(&w.locals, u8(type))
-  return sat(w.takes + sat(w.locals.count - 1))
+  if own == nowhere {
+    room.push(&w.locals, u8(type))
+    own = sat(w.takes + sat(w.locals.count - 1))
+  }
+  room.push(&w.taken, own)
+  return sat(w.takes + sat(w.taken.count - 1))
+}
+
+// A local for a vector that nobody had before.
+positional fn new_vector(w: &Work, room: &Supplies.Supply) -> u32 {
+  room.push(&w.locals, u8(Type.v128))
+  room.push(&w.taken, sat(w.takes + sat(w.locals.count - 1)))
+  return sat(w.takes + sat(w.taken.count - 1))
 }
 
 positional fn give_back(w: &Work, room: &Supplies.Supply, local: u32, type: Type) {
+  let own = if local < w.takes then local else w.taken.get(sat(i64(local) - w.takes)) else nowhere
   if type == .i32 {
-    room.push(&w.free_words, local)
+    room.push(&w.free_words, own)
   } else if type == .i64 {
-    room.push(&w.free_longs, local)
+    room.push(&w.free_longs, own)
   } else if type == .v128 {
-    room.push(&w.free_vectors, local)
+    room.push(&w.free_vectors, own)
   } else {
-    room.push(&w.free_reals, local)
+    room.push(&w.free_reals, own)
   }
 }
 
@@ -1448,7 +1458,7 @@ positional fn pack(w: &Work, room: &Supplies.Supply, v: u32, lanes: [Slot]) {
   }
 }
 
-// Gets one half of a vector like the packed value [as], where [v] has its lanes or the one number for all of them.
+// Gets one half of a vector of the packed value [v], or of one that has a single number in all lanes.
 positional fn get_half(w: &Work, room: &Supplies.Supply, v: u32, half: u32) {
   let type = w.value_type(v)
   w.get(&room, w.slot_of(v, if is_packed(type) then half else 0))
@@ -2068,6 +2078,8 @@ export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: 
   w.slots = Lists.List(memory = [])
   w.code = Lists.List(memory = [])
   w.locals = Lists.List(memory = [])
+  w.taken = Lists.List(memory = [])
+  w.empty_vector = 0
   w.free_words = Lists.List(memory = [])
   w.free_longs = Lists.List(memory = [])
   w.free_reals = Lists.List(memory = [])
@@ -2075,7 +2087,6 @@ export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: 
   w.spare = Lists.List(memory = [])
   w.opens = Lists.List(memory = [])
   w.hints.clear()
-  w.set_end = 0
   w.written = 0
   w.prepare(&room)
   w.takes = 0
@@ -2122,26 +2133,15 @@ export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: 
   }
   w.op(&room, 0x0B)
   w.doubles = count(for one in w.locals.used() where one == u8(Type.v128))
-  // The locals, as many as there are of a type in a row.
-  let head = stack(Lists.List(u8))
-  let runs = stack(Lists.List(u8))
-  var count: u32 = 0
-  var at: u32 = 0
-  while at < w.locals.count bound nowhere {
-    let type = w.locals.get(at) else 0
-    let from = at
-    while at < w.locals.count and (w.locals.get(at) else 0) == type bound nowhere { at += 1 }
-    WasmBytes.number(&room, &runs, sat(at - from))
-    room.push(&runs, type)
-    count = sat(count + 1)
+  let shapes: &[WasmFolds.Effect] = room.zeros(w.signatures.count)
+  for k in 0..length(shapes) {
+    let own = (w.signatures.get(k) else Spans.Span()).each(w.types.used())
+    let middle = first_position(for c in own where c == 0) else 0
+    shapes[k] = WasmFolds.Effect(takes = middle, gives = clamp(length(own) - min(length(own), u64(middle) + 1)))
   }
-  WasmBytes.number(&room, &head, count)
-  WasmBytes.number(&w.lasting, &to, u64(head.count) + runs.count + w.code.count)
-  for k in 0..w.hints.count {
-    let place = u64(w.hints.get(k) else 0) + head.count + runs.count
-    let _ = w.hints.set(index = k, item = clamp(place))
-  }
-  w.lasting.push_all(&to, head.used())
-  w.lasting.push_all(&to, runs.used())
-  w.lasting.push_all(&to, w.code.used())
+  let all = stack(Lists.List(u8))
+  let hints = &w.hints.used()
+  WasmFolds.fold(&room, w.code.used(), w.takes, w.locals.used(), w.taken.used(), w.effects, shapes, hints, &all)
+  WasmBytes.number(&w.lasting, &to, all.count)
+  w.lasting.push_all(&to, all.used())
 }

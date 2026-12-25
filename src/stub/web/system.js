@@ -55,6 +55,9 @@ function needs(bytes) {
   return { bytes: view.getUint32(0, true), places: view.getUint32(4, true), stack: view.getUint32(8, true), flags: view.getUint32(16, true) };
 }
 
+// The same of a module that a browser has compiled.
+const needs_of = module => { const view = new DataView(WebAssembly.Module.customSections(module, 'puck')[0]); return { bytes: view.getUint32(0, true), places: view.getUint32(4, true), stack: view.getUint32(8, true) }; };
+
 // The module of [bytes] for a memory that threads share or not. The bytes may be changed.
 const module_of = (bytes, shared) => { if (shared) bytes[needs(bytes).flags] = 7; return new WebAssembly.Module(bytes); };
 
@@ -98,16 +101,17 @@ export class Program {
     });
   }
 
-  // Runs the program [bytes], whose [module] may be there already, and returns a promise of its exit code.
-  async run(bytes, module) {
-    const need = needs(bytes);
+  // Runs the program [from], its bytes or its module, and returns a promise of its exit code.
+  async run(from) {
+    const is_module = from instanceof WebAssembly.Module, need = is_module ? needs_of(from) : needs(from);
     // A browser starts a worker only while the page waits, which a program that hurries does not. So they are there before.
     const workers = this.shared ? Promise.all(Array.from({ length: Math.min(this.cores() - 1, most_helpers) }, () => new Promise(done => {
       const worker = new Worker(import.meta.url, { type: 'module' });
       worker.onmessage = () => done(worker); worker.onerror = () => done(null);
     }))) : [];
-    this.bytes_of = { bytes, need };
-    module ??= await WebAssembly.compile(this.shared ? (() => { const own = bytes.slice(); own[need.flags] = 7; return own; })() : bytes);
+    this.places = need.places;
+    let module = from;
+    if (!is_module) { const own = from.slice(); if (this.shared) own[need.flags] = 7; module = await WebAssembly.compile(own); }
     this.module = module;
     this.spare = (await workers).filter(one => one);
     if (this.dead) { this.stop(true); return 0; }
@@ -242,7 +246,7 @@ export class Program {
         if (!worker) return 0;
         (this.helpers ??= []).push(worker);
         worker.onmessage = ({ data }) => this.more.say?.(2, data);
-        worker.postMessage({ helps: { module: this.module, memory: this.memory, base: this.base, places: this.bytes_of.need.places, start, given, end, id: BigInt(1000 + this.helpers.length) } });
+        worker.postMessage({ helps: { module: this.module, memory: this.memory, base: this.base, places: this.places, start, given, end, id: BigInt(1000 + this.helpers.length) } });
         return 1;
       },
       // Helpers find it in a place that every program leaves free.
@@ -349,7 +353,7 @@ if (typeof WorkerGlobalScope !== 'undefined') {
     if (data.ended) { here.ended(data.ended.code); return; }
     if (data.stop) { here.program.stop(data.stop === 'hard'); return; }
     // A command of `puckc` over the files that come along. What it changes goes back as it changes.
-    const files = new Files(), { module, bytes, args, variables } = data.command;
+    const files = new Files(), { module, args, variables } = data.command;
     files.take(data.command.files);
     if (data.command.tells) files.listeners.push(all => postMessage({ files: all.filter(([path]) => path.startsWith('/out/') || path.startsWith('/worlds/')) }));
     const program = new Program(files, args, {
@@ -359,7 +363,7 @@ if (typeof WorkerGlobalScope !== 'undefined') {
     });
     here = { files, program };
     let code = 1;
-    try { code = await program.run(bytes, module); } catch (error) { postMessage({ kind: 2, text: `${error?.stack ?? error}\n` }); }
+    try { code = await program.run(module); } catch (error) { postMessage({ kind: 2, text: `${error?.stack ?? error}\n` }); }
     files.tell();
     postMessage({ code, memory: program.memory.buffer.byteLength });
   };

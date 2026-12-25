@@ -16,6 +16,7 @@ import Shell
 import Shelves
 import Supplies
 import Texts
+import Wasm
 import Workspace
 
 // The parts of the compiler, with a space between them.
@@ -135,6 +136,10 @@ positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)
   m.sort_paths(&folders.used())
+  // A store keeps what it had before, which no player needs.
+  let before = stack(Lists.List(Shell.Path))
+  m.list_all(m.room.joined([work, "/run"]), "", &before)
+  for one in before.used() { Shell.remove(one.text) }
   let plays = stack(Lists.List(u8))
   for one in folders.used() {
     let root = Running.prepare(&m, one.text, work) else { return 1 }
@@ -251,7 +256,8 @@ positional fn link(m: &Shell.Shell, home: [u8], parts: [u8], work: [u8]) -> [u8]
   let who = stack(Resources.Identity)
   let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), .web, false, false, &who)
   s.close()
-  if file != "" { b.put_program(name, key, file) }
+  let short = Wasm.without_names(file)
+  if short != "" { b.put_program(name, key, short) }
   b.close()
-  return file
+  return short
 }
