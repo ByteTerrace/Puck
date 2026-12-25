@@ -1,8 +1,9 @@
 /// Loops over rows of structs whose fields have one type, or of `u256`. All fields of an element are worked out the
 /// same way, each from its own neighbours, or one of them another way: it adds another number, reads another field,
-/// asks another table or is left alone. A compiler may do such a loop field by field, or in lanes, only if they are all
-/// the same and the rows do not lie over each other. They often do here. The model has one number after the other and
-/// works out what each turn stores before it stores that.
+/// asks another table or is left alone. Some structs hold each field below a limit of its own, which its type says or
+/// not. A compiler may do such a loop field by field, or in lanes, only if they are all the same and the rows do not
+/// lie over each other. They often do here. The model has one number after the other and works out what each turn
+/// stores before it stores that.
 module FieldPrograms
 import Decisions
 import Lists
@@ -39,7 +40,13 @@ export enum Op: u8 {
 }
 
 // A row is read at the turn itself or, if it [is_back], at the one before.
-export struct Node { op: Op = .to shift: u32 in 0..8 = 0 n: u64 = 0 is_back: bool = false }
+export struct Node {
+  op: Op = .to
+  shift: u32 in 0..8 = 0
+  n: u64 = 0
+  is_back: bool = false
+  is_each: bool = false     // Whether each field has a number of its own, made of `n`.
+}
 
 // What a turn stores in one row. The field [odd] has [other] in the place of the node [at], if it is one of them.
 export struct Part {
@@ -50,6 +57,7 @@ export struct Part {
   other: Node
   is_apart: bool    // A store for each field, one behind the other, in place of a whole struct,
   left: u32         // and none for this one.
+  holds: u32 in 0..=3  // How it keeps a field below its limit, where there are some: by `&`, `min`, `%` or `clamp`.
 }
 
 // A loop. A later part reads what an earlier one stored, if it goes to the same place. It begins at the turn [from].
@@ -66,6 +74,9 @@ export struct Program {
   fields: u32 in 0..=8
   bits: u32 in 0..=64
   is_wide: bool             // Whether an element is a `u256`, which has four words.
+  has_limits: bool          // Whether each field has a limit, the greatest number that it holds,
+  limits: [u64; 8]
+  says: [bool; 8]           // and whether its type says so.
   tables: [[u64; 8]; 2]
   spread: u64
   start: u32
@@ -99,7 +110,13 @@ positional fn draw_node(p: &Program, ends: bool, has_back: bool) -> Node {
         else if q < 10 then .k
         else if q < 11 or p.is_wide then .number
         else .turn
-    return Node(op = op, shift = shift, n = draw_number(&p), is_back = has_back and p.drawn.is_so(25))
+    return Node(
+      op = op,
+      shift = shift,
+      n = draw_number(&p),
+      is_back = has_back and p.drawn.is_so(25),
+      is_each = op == .number and not p.is_wide and p.drawn.is_so(50),
+    )
   }
   if p.is_wide { return Node(op = match p.drawn.below(3) { 0 { .crosses } 1 { .shares } 2 { .joins } }) }
   let op: Op = match p.drawn.below(14) {
@@ -116,7 +133,11 @@ positional fn draw_node(p: &Program, ends: bool, has_back: bool) -> Node {
     13 { .looks }
   }
   let most = clamp(p.bits, 2, 64) - 1
-  return Node(op = op, n = if op == .looks then u64(p.drawn.below(2)) else u64(1 + p.drawn.below(most)))
+  return Node(
+    op = op,
+    n = if op == .looks then u64(p.drawn.below(2)) else u64(1 + p.drawn.below(most)),
+    is_each = (op == .down or op == .up) and p.drawn.is_so(30),
+  )
 }
 
 // How many nodes stand under one of [op].
@@ -146,6 +167,7 @@ positional fn draw_part(p: &Program, l: &Part, has_back: bool) {
   if under(l.nodes[0].op) == 0 and p.drawn.is_so(80) { l.nodes[0] = Node(op = if p.is_wide then .crosses else .adds) }
   l.odd = greatest(u32)
   l.left = greatest(u32)
+  l.holds = p.drawn.below(4)
   if not p.is_wide {
     if p.drawn.is_so(35) { change(&p, &l) }
     l.is_apart = p.drawn.is_so(40)
@@ -181,8 +203,22 @@ positional fn change(p: &Program, l: &Part) {
   }
 }
 
-positional fn node_of(l: &Part, field: u32, at: u32 in 0..15) -> Node {
-  return if l.odd == field and l.at == at then l.other else l.nodes[at]
+// The number that the field [field] has where each has one of its own. Some are 0 or have all bits, since a field that a
+// number leaves as it is may still go with the others.
+positional fn number_of(p: &Program, n: u64, field: u32) -> u64 {
+  return match wrap((n + field) * 0x9E3779B97F4A7C15) >> 61 {
+    0 { 0 }
+    1 { cut(&p, greatest(u64)) }
+    else { cut(&p, word_of(n, field)) }
+  }
+}
+
+positional fn node_of(p: &Program, l: &Part, field: u32, at: u32 in 0..15) -> Node {
+  let one = stack(if l.odd == field and l.at == at then l.other else l.nodes[at])
+  if one.is_each {
+    one.n = if one.op == .number then number_of(&p, one.n, field) else 1 + (one.n + field) % max(sat(p.bits - 1), 1)
+  }
+  return one
 }
 
 // ---- Writing
@@ -208,7 +244,7 @@ positional fn put_field(p: &Program, field: u32) { if not p.is_wide { p.sheet.co
 
 positional fn put_expression(p: &Program, l: &Part, field: u32, at: u32 in 0..15, left: u32 in 0..=4) depth left
     + 2 bound 1 << 12 {
-  let one = node_of(&l, field, at)
+  let one = node_of(&p, &l, field, at)
   let to = &p.sheet
   let other = (field + one.shift) % max(p.fields, 1)
   if under(one.op) == 0 or left == 0 {
@@ -286,6 +322,27 @@ positional fn put_expression(p: &Program, l: &Part, field: u32, at: u32 in 0..15
   to.put(")")
 }
 
+positional fn has_limit(p: &Program, field: u32) -> bool {
+  return p.has_limits and p.limits[field % 8] != greatest(u64)
+}
+
+// Behind it stands a number for the field, which [put_held_end] keeps below the limit of the field.
+positional fn put_held(p: &Program, by: u32 in 0..=3, field: u32) {
+  if has_limit(&p, field) { p.sheet.put(match by { 0, 2 { "(" } 1 { "min(" } 3 { "clamp(" } }) }
+}
+positional fn put_held_end(p: &Program, by: u32 in 0..=3, field: u32) {
+  if not has_limit(&p, field) { return }
+  p.sheet.put(match by { 0 { ") & " } 1 { ", " } 2 { ") % " } 3 { ", 0, " } })
+  let limit = p.limits[field % 8]
+  put_number(&p, if by == 2 then sat(limit + 1) else limit)
+  if by & 1 == 1 { p.sheet.put(")") }
+}
+positional fn held(p: &Program, by: u32 in 0..=3, field: u32, x: u64) -> u64 {
+  if not has_limit(&p, field) { return x }
+  let limit = p.limits[field % 8]
+  return match by { 0 { x & limit } 2 { x % max(sat(limit + 1), 1) } 1, 3 { min(x, limit) } }
+}
+
 positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   let to = &p.sheet
   to.count("fn run", number)
@@ -315,7 +372,9 @@ positional fn write_part(p: &Program, l: &Part) {
         to.count("      f", f)
         to.put(" = ")
       }
+      put_held(&p, l.holds, f)
       put_expression(&p, &l, f, 0, 3)
+      put_held_end(&p, l.holds, f)
       to.put(if p.is_wide then "\n" else ",\n")
     }
     if not p.is_wide { to.put("    )\n") }
@@ -326,7 +385,9 @@ positional fn write_part(p: &Program, l: &Part) {
     to.put(row)
     to.count(".f", f)
     to.put(" = ")
+    put_held(&p, l.holds, f)
     put_expression(&p, &l, f, 0, 3)
+    put_held_end(&p, l.holds, f)
     to.put("\n")
   }
 }
@@ -339,6 +400,10 @@ positional fn write_world(p: &Program) {
       to.count("  f", f)
       to.put(": ")
       put_type(&p)
+      if has_limit(&p, f) and p.says[f % 8] {
+        to.put(" in 0..=")
+        put_number(&p, p.limits[f % 8])
+      }
       to.put("\n")
     }
     to.put("}\n")
@@ -374,10 +439,14 @@ positional fn write_world(p: &Program) {
   } else {
     for f in 0..p.fields {
       to.count("    row[i].f", f)
-      to.put(" = wrap(")
+      to.put(" = ")
+      put_held(&p, 1, f)
+      to.put("wrap(")
       put_type(&p)
       to.count("(first(at = at + ", f)
-      to.put(")))\n")
+      to.put(")))")
+      put_held_end(&p, 1, f)
+      to.put("\n")
     }
   }
   to.put("  }\n}\nfn seen(h: u32, row: &[")
@@ -411,6 +480,21 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.spread = if p.drawn.is_so(50) then 1 + p.drawn.below(50) else 0x9E3779B97F4A7C15
   p.start = p.drawn.below(50)
   p.under = if p.drawn.is_so(30) then 1 + u64(p.drawn.below(12)) else greatest(u64)
+  p.has_limits = p.drawn.is_so(40) and not p.is_wide
+  let all_say = p.drawn.is_so(60)
+  let top = cut(&p, greatest(u64))
+  for f in 0..8 {
+    // Small ones, all below a power of two, or more than half of what the type holds: a compiler may compare numbers up
+    // to there as if they had a sign.
+    let q = p.drawn.below(4)
+    let more = p.drawn.below(clamp(p.bits, 4, 64) - 2)
+    p.limits[f] = if q < 2 then 1 + u64(p.drawn.below(20))
+        else if q == 2 then (2 << more) - 1
+        else max(1, sat(sat(top - 1) - (draw_number(&p) & (top / 4))))
+    p.says[f] = all_say or p.drawn.is_so(60)
+    // One without a limit beside the others.
+    if p.drawn.is_so(15) { p.limits[f] = greatest(u64) }
+  }
   for t in 0..2 { for i in 0..8 { p.tables[t][i] = draw_number(&p) } }
   p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
   write_world(&p)
@@ -421,7 +505,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     write_loop(&p, k, &p.loops[k])
     p.drawn.close(group)
   }
-  for i in 0..cells { p.cell[i] = cut(&p, wrap((u64(i) + p.start) * p.spread) % max(p.under, 1)) }
+  for i in 0..cells {
+    p.cell[i] = held(&p, 1, u32(i % 8), cut(&p, wrap((u64(i) + p.start) * p.spread) % max(p.under, 1)))
+  }
   let to = &p.sheet
   to.put("fn all(o: u32) -> u32 {\n  let one = stack([")
   put_element(&p)
@@ -491,7 +577,7 @@ struct Turn { to: u32 kept: u32 a: u32 b: u32 i: u32 k: u64 }
 
 positional fn work(p: &Program, l: &Part, t: Turn, field: u32, at: u32 in 0..15, left: u32 in 0..=4) -> u64 depth left
     + 2 bound 1 << 12 {
-  let one = node_of(&l, field, at)
+  let one = node_of(&p, &l, field, at)
   let other = (field + one.shift) % max(p.fields, 1)
   if under(one.op) == 0 or left == 0 {
     return match one.op {
@@ -540,7 +626,7 @@ positional fn run(p: &Program, l: &Loop, to: View, kept: View, a: View, b: View,
       let made = stack([u64; 8])
       for f in 0..p.fields {
         if f == part.left { continue }
-        made[f] = work(&p, &part, t, f, 0, 3)
+        made[f] = held(&p, part.holds, f, work(&p, &part, t, f, 0, 3))
         if part.is_apart { set(&p, row, f, made[f]) }
       }
       if not part.is_apart { for f in 0..p.fields { set(&p, row, f, made[f]) } }

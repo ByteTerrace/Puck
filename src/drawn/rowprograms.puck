@@ -116,6 +116,12 @@ export enum Does: u8 {
   picked_back = 98  // or from the end on.
   picked_into = 99  // Puts something there
   picked_adds = 100  // or adds it to what stands there.
+  // These have one of a few numbers in each turn, by its lowest bits, as in [beats].
+  beats_put = 101
+  beats_some = 102  // Only where that number says it.
+  beats_least = 103  // Of the other view.
+  beats_back = 104  // From the end on.
+  beats_total = 105
 }
 
 enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 turned = 5 swapped = 6 }
@@ -125,7 +131,8 @@ enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 turned = 5 swa
 // `#m` how many places both have, and `#t` the type. `#l` and `#h` are the less and the greater of two numbers, `#p` is the
 // type of twice the bits, `#n` how many bits there are, `#s` fewer than that, `#o` what is
 // left of them then, and `#u` the type of a wide sum. `#c` is a count for a shift, and `#y` a divisor. `#j` is a place
-// that the turn makes, `#e` how many there are, `#f` one less, and `#N` a number of turns.
+// that the turn makes, `#e` how many there are, `#f` one less, and `#N` a number of turns. `#B` is a number for
+// the turn, by its lowest bits `#M`, and `#S` the turn that a loop begins with.
 struct Shape { does: Does text: [u8] of: Of = .all }
 const shapes: [Shape] = [
   Shape(does = .any_of, text = "return if any(for x in #a { x#q }) then 1 else 2"),
@@ -362,7 +369,26 @@ const shapes: [Shape] = [
   Shape(
     does = .picked_adds,
     text = "if length(#a) < #e { return 3 }\n  for i in 0..#m { #a[#j] = wrap(#a[#j] + #b[i]) }\n  return 0",
+  ),
+  Shape(does = .beats_put, text = "for i in #S..length(#a) { #a[i] = wrap((#a[i] ^ #B) + #B) }\n  return 0"),
+  Shape(does = .beats_some, text = "for i in #S..length(#a) { if #a[i] < #B { #a[i] = #B } }\n  return 0"),
+  Shape(does = .beats_least, text = "for i in #S..#m { #a[i] = min(#b[i], #B) }\n  return 0"),
+  Shape(
+    does = .beats_back,
+    text = "let n = length(#a)\n  for i in #S..n { #a[n - 1 - i] = wrap(#a[n - 1 - i] - #B) }\n  return 0",
+  ),
+  Shape(
+    does = .beats_total,
+    text = "var s: #t = 0\n  for i in #S..length(#a) { s = wrap(s + (#a[i] & #B)) }\n  return wrap(u32(s))",
   )
+]
+
+// Of the numbers `#K`, `#L` and `#O` the one for a turn. `#R` is one that its lowest bits can be.
+const beats: [[u8]] = [
+  "(if (i & #M) == #R then #t(#K) else #t(#L))",
+  "(if (i & #M) != #R then #t(#K) else #t(#L))",
+  "(if (i & 1) == 0 then #t(#K) else if (i & #M) == #R then #t(#L) else #t(#O))",
+  "(if ((i + #N) & #M) == #R then #t(#K) else #t(#L))",
 ]
 
 // The places that a turn makes, each below `#e`. The two with a mask are for powers of two.
@@ -693,6 +719,16 @@ positional fn spell(p: &Program, one: Row, text: [u8], level: u32 in 0..=1) dept
       to.count("", one.spun)
     } else if c == 'j' {
       if level == 0 { spell(&p, one, picks[one.pick], 1) }
+    } else if c == 'B' {
+      if level == 0 { spell(&p, one, beats[one.pick % 4], 1) }
+    } else if c == 'M' {
+      to.count("", beat_bits(one))
+    } else if c == 'R' {
+      to.count("", one.fixed & beat_bits(one))
+    } else if c == 'S' {
+      to.count("", one.fixed % 6)
+    } else if c == 'K' or c == 'L' or c == 'O' {
+      put_number(&p, &p.body, if c == 'K' then one.k else if c == 'L' then p.hit else third_of(&p, one))
     } else if c == 'c' {
       if level == 0 { spell(&p, one, counts[count_kind(&p, one)], 1) }
     } else if c == 'v' {
@@ -721,6 +757,23 @@ positional fn put_k(p: &Program, one: Row) {
   }
 }
 
+// The lowest bits by which a turn chooses.
+positional fn beat_bits(one: Row) -> u32 { return match one.wheel % 4 { 0 { 1 } 1 { 3 } 2 { 7 } else { 15 } } }
+positional fn third_of(p: &Program, one: Row) -> u64 { return cut(&p, wrap(one.k * 3 + p.hit + 1)) }
+
+// What [beats] says for the turn [i].
+positional fn beat(p: &Program, one: Row, i: u32) -> u64 {
+  let own = one.fixed & beat_bits(one)
+  let is_so = match one.pick % 4 {
+    0 { i & beat_bits(one) == own }
+    1 { i & beat_bits(one) != own }
+    2 { i & 1 == 0 }
+    else { wrap(i + one.spun) & beat_bits(one) == own }
+  }
+  if is_so { return one.k }
+  return if one.pick % 4 != 2 or i & beat_bits(one) == own then p.hit else third_of(&p, one)
+}
+
 positional fn is_picker(does: Does) -> bool { return u8(does) >= u8(Does.picked_total) }
 
 positional fn is_writer(does: Does) -> bool {
@@ -740,7 +793,7 @@ positional fn is_writer(does: Does) -> bool {
       or does == .zeros
       or does == .roots
       or (own >= u8(Does.shifts) and own <= u8(Does.fields) and does != .downs_total)
-      or own >= u8(Does.picked_put)
+      or (own >= u8(Does.picked_put) and does != .beats_total)
 }
 
 struct Uses { b: bool = false k: bool = false d: bool = false }
@@ -1408,6 +1461,26 @@ positional fn work(p: &Program, one: Row) -> u32 {
           all = wrap(all + x)
         } else if is_so(&p, q, x, k) {
           all = wrap(all + of_a(&p, i))
+        }
+      }
+      return low(cut(&p, all))
+    }
+    beats_put, beats_some, beats_least, beats_back, beats_total {
+      var all: u64 = 0
+      for i in one.fixed % 6..(if one.does == .beats_least then pairs else n) {
+        let own = beat(&p, one, i)
+        let at: u32 = if one.does == .beats_back then sat(sat(n - 1) - i) else i
+        let x = if one.does == .beats_least then of_b(&p, i) else of_a(&p, at)
+        if one.does == .beats_total {
+          all = wrap(all + (x & own))
+        } else if one.does == .beats_put {
+          put_a(&p, at, wrap((x ^ own) + own))
+        } else if one.does == .beats_back {
+          put_a(&p, at, wrap(x - own))
+        } else if one.does == .beats_least {
+          put_a(&p, at, if is_less(&p, x, own) then x else own)
+        } else if is_less(&p, x, own) {
+          put_a(&p, at, own)
         }
       }
       return low(cut(&p, all))
