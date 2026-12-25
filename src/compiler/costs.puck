@@ -2150,11 +2150,13 @@ positional fn put_line(c: &Cost, to: &Lists.List(Line), statement: u32, cycles: 
 
 // The picoseconds of [code], a function that calls none, with so many elements, as [about] says them, or with what is
 // [told] of its places.
-positional fn alone(code: [u8], elements: u64, told: [Linker.Told]) -> u64 { return within(code, elements, told, 0, 0) }
+positional fn alone(code: [u8], elements: u64, told: [Linker.Told]) -> u64 {
+  return within(code, elements, told, 0, 0, false)
+}
 
 // The same for one that calls itself up to [limit] times, if that is not 0, and was counted to do so [calls] times for
 // each call from outside, or 0 if nobody counted.
-positional fn within(code: [u8], elements: u64, told: [Linker.Told], limit: u64, calls: u64) -> u64 {
+positional fn within(code: [u8], elements: u64, told: [Linker.Told], limit: u64, calls: u64, guesses: bool) -> u64 {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1048576]))
   let c = stack(Cost)
@@ -2184,7 +2186,7 @@ positional fn within(code: [u8], elements: u64, told: [Linker.Told], limit: u64,
     }
   }
   c.renew(elements = elements, turns = 0)
-  let time = c.about(0)
+  let time = if guesses then c.time(0, false) else c.about(0)
   let is_known = (elements == 0 or c.is_unknown) and c.is_deep == (limit != 0 and calls == 0)
   return if c.is_wrong or not is_known then 0 else time
 }
@@ -2233,6 +2235,30 @@ example {
   each[0] > 0 and each[1] > 3 * each[0]
 }
 
+// A number that is sought in forty rows of two. The jump that finds it leaves both loops, and is guessed wrong once in all
+// those turns: that costs one wrong guess and not one for each loop.
+example {
+  // xor ecx, ecx; row: xor eax, eax; next: mov edx, [rdi+4*rax]; test edx, edx; je end; add rax, 1; cmp rax, 2; jb next;
+  // add ecx, 1; cmp ecx, 100; jb row; end: ret
+  let code: [u8] = [
+    0x31, 0xC9, 0x31, 0xC0, 0x8B, 0x14, 0x87, 0x85, 0xD2, 0x74, 0x12, 0x48, 0x83, 0xC0, 0x01, 0x48, 0x83, 0xF8, 0x02,
+    0x72, 0xEF, 0x83, 0xC1, 0x01, 0x83, 0xF9, 0x64, 0x72, 0xE5, 0xC3
+  ]
+  let each = stack([u64; 2])
+  for k in 0..2 {
+    // Never, and once in 80 turns.
+    let wrong: u64 = if k == 0 then 1 else 1 + 65536 / 80
+    each[k] = within(code, 0, [
+        Linker.Told(at = 2, mark = .loop, number = 100),
+        Linker.Told(at = 2, mark = .usual, number = (1 << 32) | (40 << 16)),
+        Linker.Told(at = 4, mark = .loop, number = 2),
+        Linker.Told(at = 4, mark = .usual, number = (1 << 32) | (2 << 16)),
+        Linker.Told(at = 9, mark = .taken, number = (wrong << 32) | (always / 80))
+      ], 0, 0, true)
+  }
+  each[0] > 0 and each[1] > each[0] and each[1] - each[0] < 6000
+}
+
 // A search in a loop, which mostly ends where the inner loop finds nothing. A jump that no turn comes to would always
 // leave, and one in front of the search could.
 example {
@@ -2264,8 +2290,8 @@ example {
 example {
   // test rdi, rdi; je end; sub rdi, 1; call itself; end: ret
   let code: [u8] = [0x48, 0x85, 0xFF, 0x74, 0x09, 0x48, 0x83, 0xEF, 0x01, 0xE8, 0xF2, 0xFF, 0xFF, 0xFF, 0xC3]
-  let few_calls = within(code, 0, [], 1000, 5)
-  let more_calls = within(code, 0, [], 1000, 20)
-  let all_calls = within(code, 0, [], 1000, 0)
+  let few_calls = within(code, 0, [], 1000, 5, false)
+  let more_calls = within(code, 0, [], 1000, 20, false)
+  let all_calls = within(code, 0, [], 1000, 0, false)
   few_calls > 0 and more_calls > 3 * few_calls and more_calls < 5 * few_calls and all_calls > 40 * more_calls
 }

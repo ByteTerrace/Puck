@@ -178,9 +178,12 @@ long ones, to time what several turns at once make of them.
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
 cases are those of the block, drawn once and taken in a new order in every pass, since a processor learns jumps
-that come again. Their records are written and read once before each loop, no more than the first cache holds, unless
-one alone is large. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and a
-call finds them as the block left them.
+that come again. Their records are written and read once before each loop, and are no more than the first cache holds
+where 64 of them fit into it. A function over long arrays finds these in the second cache, and the price of the model
+has them in the first. `--near` gives each loop as few calls as it takes for their records to stay in the first one, and
+adds up as many loops for a sample; a call that reads more than half of it alone still leaves it. The command says how
+much a loop goes through. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and
+a call finds them as the block left them.
 
 A sample is a loop of n calls and one of 2n. What the longer one takes more is what n calls take, so the reads of the
 counters and the first turns count for nothing. `empty` is the same sample of a function that does nothing, and for
