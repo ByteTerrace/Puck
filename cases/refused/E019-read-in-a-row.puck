@@ -1,6 +1,7 @@
 // A view that was read in a row by a number that is not known may be the one element whose memory ends.
 module Read
 import Arenas
+import Lists
 
 struct Desk { a: Arenas.Arena row: [[u8]; 3] }
 
@@ -13,5 +14,20 @@ export positional fn read_before(d: &Desk, i: u32 in 0..3) -> u8 {
   put_second(&d)
   let one = d.row[i]
   d.a.reset(0)
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// The same of what lies in one list of a row.
+struct Rack { a: Arenas.Arena names: [Lists.List([u8]); 3] }
+
+positional fn push_second(r: &Rack) {
+  let new = room([u8; 4], &r.a.source) else { return }
+  let _ = r.names[1].push(new)
+}
+
+export positional fn in_a_list(r: &Rack, i: u32 in 0..3) -> u8 {
+  push_second(&r)
+  let one = r.names[i].get(0) else ""
+  r.a.reset(0)
   return one[0] else 0  // says E019 "`one` is used after"
 }

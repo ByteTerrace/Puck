@@ -142,12 +142,33 @@ export positional fn other_list(r: &Rack, text: [u8]) -> u8 {
   return one[0] else 0
 }
 
+// What was read in that list before the reset stays good too, also beside a view that was read in one of the lists by a
+// number which is not known.
+export positional fn other_list_read(r: &Rack, text: [u8], i: u32 in 0..3) -> u8 {
+  let x = room([u8; 4], &r.a.source) else { return 0 }
+  let _ = r.names[1].push(x)
+  let _ = r.names[2].push(text)
+  let one = r.names[2].get(0) else ""
+  let any = r.names[i].get(0) else ""
+  let first = any[0] else 0
+  r.a.reset(0)
+  return max(one[0] else 0, first)
+}
+
 example {
   let r = stack(Rack)
   r.a.over(stack([u8; 64]))
   r.names[1] = Lists.List(memory = stack([[u8]; 2]))
   r.names[2] = Lists.List(memory = stack([[u8]; 2]))
   other_list(&r, "abc") == 'a'
+}
+
+example {
+  let r = stack(Rack)
+  r.a.over(stack([u8; 64]))
+  r.names[1] = Lists.List(memory = stack([[u8]; 2]))
+  r.names[2] = Lists.List(memory = stack([[u8]; 2]))
+  other_list_read(&r, "abc", 0) == 'a'
 }
 
 struct Ledger { a: Arenas.Arena row: [[u8]; 3] }

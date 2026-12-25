@@ -2215,6 +2215,7 @@ positional fn by_facts(c: &Checking.Checking, w: &Work, of: u32, pools: u64, gon
       var there = lying_at(&c, &w, of, to)
       while there != 0 bound nowhere {
         all = w.sets.both(all, end_there(&c, &w, PlaceSets.head(there), one.within))
+        views_in(&c, &w, PlaceSets.head(there), one.within)
         there = w.sets.tail(there)
       }
       // That is one place whatever ended, unless it is the element of a row that did.
@@ -2222,6 +2223,21 @@ positional fn by_facts(c: &Checking.Checking, w: &Work, of: u32, pools: u64, gon
     }
   }
   return Ending(pools = copies, gone = known(&w, all))
+}
+
+// Notes as [Work.views] what was read at [at] in what another view of the same row as the thing [k] showed, which may
+// be the view that [k] is of: that is over as what somebody holds, and what lies there is as it was.
+positional fn views_in(c: &Checking.Checking, w: &Work, k: u32, at: u32) {
+  var twins = w.thing(k).twins
+  while twins != 0 bound nowhere {
+    let twin = PlaceSets.head(twins)
+    twins = w.sets.tail(twins)
+    let held = w.thing(twin)
+    for x in 0..w.things.count {
+      let one = w.thing(x)
+      if is_shown(one) and one.of == twin and meets(&c, held, one.at, at) { w.views = w.sets.both(w.views, bit(x)) }
+    }
+  }
 }
 
 // Finds the places in the struct [of] of the sources that ended, and those that show memory of one, and returns what is
