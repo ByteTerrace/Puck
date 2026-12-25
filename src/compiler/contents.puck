@@ -94,7 +94,8 @@ export positional fn run(c: &Edited.Code, params: [Pir.Param], ordered: bool) ->
   c.changed = false
   go(&c, &w)
   if w.has_loop {
-    // The buffers and the steps are others now.
+    // What nobody asked for goes first, or its readers would count. The buffers and the steps are others then.
+    if c.changed { Unused.remove(&c) }
     w.carries = true
     w.buffers.is_looked = false
     prepare(&c, &w)
