@@ -106,6 +106,9 @@ const rsp: u8 = 4
 const rbp: u8 = 5
 const r11: u8 = 11
 const page: u32 = 4096
+// How often equal ends are looked for. None of the compiler's own functions takes more than seven times, the last of
+// which finds nothing.
+const rounds: u32 = 16
 
 positional fn row_of(name: [u8]) -> u8 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
@@ -424,7 +427,6 @@ export positional fn leave(k: &Walk) {
       if (k.w.choice.saved >> r) & 1 != 0 { n.put(pop, 8, 1, r, 0) }
     }
     n.put(pop, 8, 1, rbp, 0)
-    n.mark(.leave, 0)
   }
   n.put(ret, 4, 0, 0, 0)
 }
@@ -740,12 +742,17 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   let n = &w.notes
   n.gather()
   Reused.run(&n, k.prologue, words)
-  Tails.run(&n, k.prologue)
-  Jumps.run(&n, k.prologue)
+  // [Reused] goes first: at a label that joining makes, it would forget what the registers hold. What is left out of an
+  // end or a jump that goes elsewhere can make other ends equal.
+  for round in 0..rounds {
+    let joined = Tails.run(&n, k.prologue, round != 0)
+    if round != 0 and not joined { break }
+    let _ = Jumps.run(&n, k.prologue)
+  }
   finish(&k, &made.code, &from)
 }
 
-// Makes the bytes of the notes, and says where in them everything is that was marked.
+// Makes the bytes of the notes, twice where [Jumps.copy_ends] finds a jump that is no shorter than its end.
 positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   let n = &k.w.notes
   if k.w.short != 0 {
@@ -758,25 +765,43 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
     made.step = sat(k.cramped - 1)
     return
   }
-  let notes = n.body.used()
-  // An instruction has 15 bytes at most, and the gap in front of a loop 63.
-  let code = room([u8; 64 * u64(length(notes))], &from) else { return }
-  let placed = room([Assembler.Placed; length(notes)], &from) else { return }
-  let labels = room([u32; n.labels], &from) else { return }
-  let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
-  if own.wrong != 0 {
-    made.fault = .instruction
-    made.wrong = notes[own.wrong - 1] else Assembler.Note()
+  for copied in stack([false, true]) {
+    let notes = n.body.used()
+    // An instruction has 15 bytes at most, and the gap in front of a loop 63.
+    let code = room([u8; 64 * u64(length(notes))], &from) else { return }
+    let placed = room([Assembler.Placed; length(notes)], &from) else { return }
+    let labels = room([u32; n.labels], &from) else { return }
+    let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
+    if own.wrong != 0 {
+      made.fault = .instruction
+      made.wrong = notes[own.wrong - 1] else Assembler.Note()
+      return
+    }
+    if not copied and Jumps.copy_ends(&n, k.prologue, placed) { continue }
+    made.bytes = code[0..own.length] else { return }
+    made.line = own.line
+    tell(&k, &made, own, placed)
     return
   }
-  made.bytes = code[0..own.length] else { return }
-  made.line = own.line
+}
+
+// Says where in the code everything is that was marked.
+positional fn tell(k: &Walk, made: &Code, own: Assembler.Finished, placed: [Assembler.Placed]) {
+  let n = &k.w.notes
+  let notes = n.body.used()
   let end = Assembler.Placed(at = own.length, size = 0, field = 0)
   made.body = (placed[n.split] else end).at
   for i in 0..n.marks.count {
     let s = n.marks.used()[i] else { break }
     let item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
     n.supply.push(&made.told, item)
+  }
+  // In front of each return the frame is given back. Who describes that wants them in the order of the code.
+  if k.framed {
+    for i in 0..length(notes) {
+      if notes[i].what != .instruction or notes[i].row != ret { continue }
+      n.supply.push(&made.told, Told(at = (placed[i] else end).at, mark = .leave, number = 0))
+    }
   }
   for i in 0..n.outside.count {
     let o = n.outside.used()[i] else { break }

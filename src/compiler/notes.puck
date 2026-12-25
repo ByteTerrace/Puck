@@ -124,8 +124,9 @@ export const most_ahead: u32 = 16
 
 /// Leaves out the notes that are [gone] once all are one list ([gather]). One that goes [ahead] of an earlier one,
 /// whose number from 1 stands there, comes in front of that, and the label that [binds] has for a note, from 1, in
-/// front of it too. What was marked in front of a note is so in front of what stands there now.
-export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u32]) {
+/// front of it too. In place of a jump come the notes from the one on that [ends] has for it, from 1, up to a return.
+/// What was marked in front of a note is so in front of what stands there now.
+export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u32], ends: [u32]) {
   let notes = w.body.used()
   let count = u32(length(notes)) else { return }
   let made = stack(Lists.List(Assembler.Note))
@@ -145,17 +146,26 @@ export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u3
     }
     if (gone[i] else false) or (ahead[i] else 0) != 0 { continue }
     now[i] = made.count else { return }
-    w.supply.push(&made, notes[i])
+    let end = ends[i] else 0
+    if end == 0 {
+      w.supply.push(&made, notes[i])
+      continue
+    }
+    for n in (notes[end - 1..] else []) {
+      if n.what != .bind { w.supply.push(&made, n) }
+      if not goes_on(n) { break }
+    }
   }
   next[count] = made.count else { return }
   if w.supply.short { return }
-  // What is said of an instruction goes with it.
+  // What is said of an instruction goes with it, and what is said of a label stays.
   let marks = w.marks.used()
   var kept: u32 = 0
   for k in 0..length(marks) {
     var one = marks[k]
     let is_gone = gone[one.note] else false
-    if is_gone and one.mark != .begin and one.mark != .end { continue }
+    let is_label = (notes[one.note] else Assembler.Note()).what == .bind
+    if is_gone and not is_label and one.mark != .begin and one.mark != .end { continue }
     one.note = next[one.note] else made.count
     marks[kept] = one else { break }
     kept += 1
