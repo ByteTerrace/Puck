@@ -2906,8 +2906,8 @@ positional fn several(
   return gives.get(0) else nowhere
 }
 
-// The turns from the first one to one whose store begins at a multiple of 32 bytes: as few as make up [room] bytes, 32
-// or 64, or up to 31 bytes less.
+// The turns from the first one to one whose store begins at a multiple of [room] bytes, 32 or 64: as few as make up so
+// many or less.
 positional fn to_line(c: &Edited.Code, l: &Apart.Loop, b: &Block, room: u32) -> u32 {
   let a = first(for one in l.accesses.used() where one.writes) else { return refuse(&b) }
   let half = Pir.single(kind = .u32)
@@ -2917,7 +2917,7 @@ positional fn to_line(c: &Edited.Code, l: &Apart.Loop, b: &Block, room: u32) -> 
   let place = turned(&c, &b, .wrap, turned(&c, &b, .convert, address(&c, &l, &b, a.near, b.width), word), half)
   // Where turns go down the store ends at such a place.
   let way = if b.back then two(&c, &b, .subtract, first, place) else place
-  let past = two(&c, &b, .bits_and, way, count(&c, &b, 31))
+  let past = two(&c, &b, .bits_and, way, count(&c, &b, i64(room) - 1))
   let left = two(&c, &b, .subtract, count(&c, &b, room), past)
   return if b.bytes == 1 then left else two(&c, &b, .shift_right, left, count(&c, &b, trailing(b.bytes)))
 }
@@ -4211,13 +4211,13 @@ positional fn is_close(c: &Edited.Code, l: &Apart.Loop, to: Apart.Access, at: u3
 }
 
 // Where a loop with masks begins its blocks, whose last turn is [last]: at the turn [first], or where it is long and
-// stores at the first one whose store begins at a multiple of 32 bytes. A store of 64 bytes takes Zen 4 3 cycles in
-// place of 2 where it begins anywhere else, and a long row 183 in place of 146 (a Steam Machine, 2026-12-25).
+// stores at the first one whose store begins at a multiple of 64 bytes. A Steam Machine filled 4,096 bytes in 136 cycles
+// from there, in 146 from the middle of a line and in 183 from anywhere else (2026-12-25).
 //
 // What reads nothing that it writes does one whole block ahead, which the next one overlaps. By the model that takes 2 to
 // 6 cycles, and it pays from 1 KiB on. Any other loop has both of these worked out before it stores one, so the turns
 // that they share are done from what stood there. The Steam Machine raised 950 to 1,003 `u32` where they stand in 193
-// cycles by 64 bytes from any place on, and in 164 by 32 bytes that begin at such a place.
+// cycles from any place on, and in 156 from a multiple of 32. A row that begins at a line stays there.
 positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32, first: u32) -> u32 {
   let stores = any(for one in l.accesses.used() { one.writes })
   if not stores or l.leaves or l.pack != nowhere or any(for one in l.carries.used() { one.way == .gathers }) {
@@ -4238,7 +4238,7 @@ positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u3
     Pir.Step(mark = mark, mean = if mean == 0 then 0 else if mean - 1 > line then 2 else 1),
   )
   b.to = c.step(asks).region
-  var from = to_line(&c, &l, &b, if is_whole then 64 else 32)
+  var from = to_line(&c, &l, &b, 64)
   if is_whole {
     block(&c, &l, &b, first)
   } else {
