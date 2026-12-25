@@ -216,7 +216,9 @@ export struct End {
   value: u32 = nowhere
   of: u32 = nowhere      /// The local, where a loop on trial notes what was done to one.
   range: Bounds.Range = Bounds.Range()
-  steady: bool = false   /// Whether all that a loop does with it is to add to it.
+  steady: bool = false   /// Whether all that a loop does with it is to add to it,
+  can_lie: bool = false  /// or whether it is a number that the loop sets otherwise, of which a trial can say where,
+  is_given: bool = false  /// and whether something in the loop does more than move it: then the trial is worth it.
   /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
   gain: Gains.Gain? = none
 }
@@ -236,6 +238,8 @@ export struct Turn {
   pairs: Spans.Span = Spans.Span()
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
   is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
+  checks: bool = false    /// Whether its code stays, so that what trials found has to hold where it ends.
+  strays: bool = false    /// Whether some of that did not.
 }
 
 /// A condition behind which code runs only if it holds, where an `else` is there for that. [Elses] has more.

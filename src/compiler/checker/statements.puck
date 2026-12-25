@@ -1454,7 +1454,11 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   if what != .Binary and what != .Unary { return false }
   let look = Looks.mark(&c)
   let mark = look.learned
+  // A trial asks this as the walk behind it does, or the name stands for another number there.
+  let tries = c.tries
+  c.tries = false
   let plain = Expressions.expression(&c, node, Checking.Want(several = true))
+  c.tries = tries
   Looks.undo(&c, look)
   if c.goes_on() or not c.is_unproved() { return false }
   // Deferring a sum can recover its width, but cannot reconcile different operand types.
@@ -3881,10 +3885,29 @@ positional fn limited(c: &Checking.Checking, node: u32, had: i256) -> Rest {
   return if own.over == nowhere then Rest() else Rest(part = .past, loop_ = own)
 }
 
-// Tries the loop [l], and writes it.
+// Tries the loop [l], and writes it. Where a guess of a trial does not hold in the code that stays, that is given up, and
+// the loop is written without any.
 positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   hand_over(&c)
   if not c.goes_on() { return }
+  let mark = Looks.mark(&c)
+  let exits = c.exits.count
+  let before = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
+  before = l
+  written_loop(&c, &l)
+  if not l.strays {
+    Looks.keep(&c, mark)
+    return
+  }
+  if not c.goes_on() { c.retry() }
+  Looks.undo(&c, mark)
+  c.exits.truncate(exits)
+  l = before
+  l.is_plain = true
+  written_loop(&c, &l)
+}
+
+positional fn written_loop(c: &Checking.Checking, l: &Turns.Loop) {
   let paces = c.paces.count
   Paces.enter(&c, &l)
   let from = c.merged.count
@@ -3923,9 +3946,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     Turns.gained(&c, &l)
   } else {
     var unlimited = Turns.unlimited(&c, &l)
-    if unlimited > 0 or (l.is_limited() and Turns.is_worthwhile(&c, &l)) {
-      if try_turn(&c, &l, .gains) { l.gains = l.noted }
-    }
+    if l.guesses and try_turn(&c, &l, .gains) { l.gains = l.noted }
     // Of two that change places a turn finds the limits of one after those of the other.
     for _ in 0..2 {
       let left = Turns.unlimited(&c, &l)
@@ -3933,7 +3954,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
       l.gains = l.noted
       unlimited = left
     }
-    if not c.turn.is_tried {
+    if not c.turn.is_tried and not l.is_plain {
       Turns.pair_up(&c, &l)
       for tries in 0..=3 {
         let stood = Turns.standing(&c, &l)
@@ -4075,7 +4096,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   }
   fresh(&c, l.merged)
   l.noted = c.ended.count
-  Turns.begin(&c, &l, how == .pairs)
+  Turns.begin(&c, &l, how == .pairs, how == .code)
   Turns.reach(&c, &l, if l.asks == nowhere then max(l.turns - 1, 0) else l.limit)
   if how != .gains {
     if how == .pairs {
@@ -4126,6 +4147,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   Reports.place(&c, told)
   if not c.dead { Turns.note(&c) }
   let went = finish(&c, way, l.merged)
+  l.strays = l.strays or c.turn.strays
   c.turn = outer
   Looks.end(&c, around)
   return went
