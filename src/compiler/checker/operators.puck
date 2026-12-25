@@ -125,6 +125,7 @@ export positional fn put(
   if let known = &c.draft.about.used()[value] {
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
+    known.asks = made.ease == .asked
   }
   var found = c.value(value, if type.kind == .open then a.type else c.plain_of(type), c.draft.code.maker(value))
   found.fresh = true
