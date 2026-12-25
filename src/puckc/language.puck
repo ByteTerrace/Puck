@@ -5,6 +5,8 @@
 /// while a check runs, and all else ends the check first ([ask]).
 raw module Language
 import Desks
+import Fixes
+import Hovers
 import Jsons
 import Letters
 import Lists
@@ -13,6 +15,7 @@ import Os
 import Shell
 import Supplies
 import Texts
+import Tints
 import Usage
 import Workspace
 
@@ -74,7 +77,9 @@ positional fn needs_of(method: [u8]) -> Needs {
       or method == "textDocument/hover"
       or method == "textDocument/definition"
       or method == "textDocument/documentHighlight"
+      or method == "textDocument/references"
       or method == "textDocument/semanticTokens/full"
+      or method == "textDocument/codeAction"
       or method == "textDocument/codeLens"
       or method == "textDocument/signatureHelp"
       or method == "textDocument/formatting"
@@ -151,10 +156,40 @@ positional fn document_of(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> u32
 
 positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u32) -> bool {
   let at = document_of(&d, &j, given)
+  // What names mean is best asked of the newest text. A check that runs is not in the way: then nobody looks.
+  if d.doing == .answering { d.look_first(at) }
   if method == "textDocument/documentSymbol" { return Outlines.symbols(&d, at) }
   if method == "textDocument/foldingRange" { return Outlines.folds(&d, at) }
   if method == "textDocument/formatting" { return Outlines.format(&d, at) }
+  if method == "textDocument/semanticTokens/full" { return Tints.tokens(&d, at) }
+  if method == "textDocument/codeAction" {
+    let range = j.member(given, "range")
+    let own = &d.document(at)[0] else { return Hovers.nothing(&d) }
+    let text = Desks.text_at(own.file)
+    let only = j.first_in(j.at(given, ["context", "only"]))
+    let kind = if only == nowhere then "" else j.text_of(only, &d.shell()[0].room)
+    return Fixes.actions(
+      &d,
+      at,
+      place(&j, text, j.member(range, "start")),
+      place(&j, text, j.member(range, "end")),
+      kind,
+    )
+  }
+  if method == "textDocument/hover" { return Hovers.hover(&d, at, byte_of(&d, &j, at, given)) }
+  if method == "textDocument/definition" { return Hovers.definition(&d, at, byte_of(&d, &j, at, given)) }
+  if method == "textDocument/documentHighlight" { return Hovers.highlight(&d, at, byte_of(&d, &j, at, given)) }
+  if method == "textDocument/references" {
+    let with_own = j.is_true(j.at(given, ["context", "includeDeclaration"]))
+    return Hovers.references(&d, at, byte_of(&d, &j, at, given), with_own)
+  }
   return false
+}
+
+// The byte of the document [at] where the author asks.
+positional fn byte_of(d: &Desks.Desk, j: &Jsons.Document, at: u32, given: u32) -> u32 {
+  let own = &d.document(at)[0] else { return 0 }
+  return place(&j, Desks.text_at(own.file), j.member(given, "position"))
 }
 
 positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
@@ -177,10 +212,19 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
     add_program(&d, j.text_of(one, &m.room))
     one = j.behind(programs, one)
   }
+  d.can_refresh = j.is_true(j.at(given, ["capabilities", "workspace", "semanticTokens", "refreshSupport"]))
   d.shows_progress = j.is_true(j.at(given, ["capabilities", "window", "workDoneProgress"]))
   d.write(",\"result\":{\"serverInfo\":{\"name\":\"puckc\"},\"capabilities\":{")
   d.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
-  d.write("\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true")
+  d.write("\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true,")
+  d.write("\"hoverProvider\":true,\"definitionProvider\":true,\"documentHighlightProvider\":true")
+  d.write(",\"referencesProvider\":true")
+  d.write(",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.puck\"]}")
+  d.write(",\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[")
+  d.write(Tints.sorts)
+  d.write("],\"tokenModifiers\":[")
+  d.write(Tints.marks)
+  d.write("]}}")
   d.write("}}")
 }
 

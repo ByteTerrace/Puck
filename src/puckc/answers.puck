@@ -162,7 +162,11 @@ export positional fn said(a: &Answer, of: u32, node: u32) -> [u8] {
 /// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says
 /// how many values a constant may have to be shown with them.
 export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
-  let tree = &a.table.tree(page(&a, of).source)[0].tree
+  return head(&a.table.tree(page(&a, of).source)[0].tree, node, values)
+}
+
+/// How the item [node] of [tree] is declared, as [signature] gives it.
+export positional fn head(tree: &Grammar.Tree, node: u32, values: u32) -> [u8] {
   var whole = tree.span(node)
   if tree.is_exported(node) { whole.start = tree.tokens.token(tree.node(node).first + 1 else 0).start }
   let end = tree.node(node).next
@@ -173,7 +177,7 @@ export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [
     last = at
     at = tree.node(at).next
   }
-  var head = a.slice(of, whole.start, whole.end)
+  var head = tree.tokens.source[whole.start..whole.end] else ""
   if tree.kind(node) == .Constant and last != nowhere {
     var count: u32 = 0
     if tree.kind(last) == .List {

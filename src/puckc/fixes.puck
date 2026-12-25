@@ -1,0 +1,124 @@
+/// The edits that mend what is wrong at a place, for an editor that offers them there.
+raw module Fixes
+import Desks
+import Lists
+import Said
+import Supplies
+import Texts
+
+const nowhere: u32 = greatest(u32)
+
+/// Answers with the fixes for what is wrong in the bytes from [start] to [end] of the document [of], and with one that
+/// makes all sure ones of the text at once. [kind] is the only sort that is asked for, if that says something.
+export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind: [u8]) -> bool {
+  d.write(",\"result\":[")
+  let own = &d.document(of)[0] else {
+    d.write("]")
+    return true
+  }
+  let r = &d.shell()[0].room
+  let all = d.remarks_of(of, &r)
+  let text = Desks.text_at(own.file)
+  var is_first = true
+  if kind == "" or Texts.starts_with(text = "quickfix", front = kind) {
+    for k in 0..length(all) {
+      let one = all[k]
+      if length(one.edits) == 0 or one.start > end or one.end < start { continue }
+      // What nobody would write as it stands is no fix: the text is as it was then.
+      if not is_first { d.write(",") }
+      is_first = false
+      d.write("{\"title\":")
+      d.write_text(title(&r, text, one))
+      d.write(",\"kind\":\"quickfix\"")
+      if one.trust == .fix { d.write(",\"isPreferred\":true") }
+      d.write(",\"diagnostics\":[")
+      d.write_remark(text, all[k..])
+      d.write("],\"edit\":{\"changes\":{")
+      d.write_text(own.uri)
+      d.write(":[")
+      write_edits(&d, text, one.edits, true)
+      d.write("]}}}")
+    }
+  }
+  if kind != "" and not Texts.starts_with(text = kind, front = "source") {
+    d.write("]")
+    return true
+  }
+  let sure = stack(Lists.List(Desks.Edit))
+  for one in all {
+    if one.trust != .fix or length(one.edits) == 0 { continue }
+    let is_free = not any(for had in sure.used() { meets(had, one.edits) })
+    if is_free { r.push_all(&sure, one.edits) }
+  }
+  if sure.count > 0 {
+    if not is_first { d.write(",") }
+    d.write("{\"title\":\"Make all sure fixes\",\"kind\":\"source.fixAll.puck\",\"edit\":{\"changes\":{")
+    d.write_text(own.uri)
+    d.write(":[")
+    write_edits(&d, text, sure.used(), true)
+    d.write("]}}}")
+  }
+  d.write("]")
+  return true
+}
+
+// Whether [one] and any of [others] change the same bytes.
+positional fn meets(one: Desks.Edit, others: [Desks.Edit]) -> bool {
+  for other in others { if one.start <= other.end and other.start <= one.end { return true } }
+  return false
+}
+
+/// Writes [edits] of [text] as the protocol has them.
+export positional fn write_edits(d: &Desks.Desk, text: [u8], edits: [Desks.Edit], is_first: bool) {
+  var first = is_first
+  for one in edits {
+    if not first { d.write(",") }
+    first = false
+    d.write("{\"range\":")
+    d.write_range(text, one.start, one.end)
+    d.write(",\"newText\":")
+    d.write_text(one.text)
+    d.write("}")
+  }
+}
+
+// What the fix of [one] does, in a line.
+positional fn title(r: &Supplies.Supply, text: [u8], one: Desks.Remark) -> [u8] {
+  let made = stack(Lists.List(u8))
+  let help = first_line(one.help)
+  // An edit that only shows where something is missing leaves the rest to the author.
+  if one.trust == .placeholder { r.push_all(&made, "Fill in: ") }
+  if help != "" {
+    r.push_all(&made, if Texts.ends_with(text = help, end = ".") then help[0..sat(length(help) - 1)] else help)
+    return made.used()
+  }
+  let edit = one.edits[0] else Desks.Edit()
+  let was = first_line(text[edit.start..edit.end] else "")
+  let now = first_line(Texts.trimmed(edit.text))
+  if was == "" {
+    r.push_all(&made, "Insert `")
+    r.push_all(&made, now)
+  } else if now == "" {
+    r.push_all(&made, "Remove `")
+    r.push_all(&made, was)
+  } else {
+    r.push_all(&made, "Replace `")
+    r.push_all(&made, was)
+    r.push_all(&made, "` with `")
+    r.push_all(&made, now)
+  }
+  r.push(&made, '`')
+  return made.used()
+}
+
+// The first line of [text], cut where it gets long.
+positional fn first_line(text: [u8]) -> [u8] {
+  let line = text[0..Texts.end_of_part(text, '\n')]
+  if length(line) <= 100 { return line }
+  var end: u64 = 100
+  while end > 0 bound 4 {
+    if line[end] & 0xC0 != 0x80 { break }
+    end -= 1
+  }
+  return line[0..end]
+}

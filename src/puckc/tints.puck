@@ -1,0 +1,199 @@
+/// The colour of each name for an editor, by what it stands for. Words, numbers and texts have theirs from the grammar
+/// of the editor, which knows nothing of names.
+raw module Tints
+import Desks
+import Goals
+import Grammar
+import Lists
+import Symbols
+import Texts
+
+const nowhere: u32 = greatest(u32)
+
+/// The sorts of names, in the order in which the answers count them.
+export const sorts: [u8] = "\"namespace\",\"type\",\"function\",\"method\",\"variable\",\"parameter\",\"property\",\"enumMember\""
+/// What can be said of one beside that.
+export const marks: [u8] = "\"declaration\",\"readonly\",\"modification\""
+
+const is_namespace: u32 = 0
+const is_type: u32 = 1
+const is_function: u32 = 2
+const is_variable: u32 = 4
+const is_parameter: u32 = 5
+const is_property: u32 = 6
+const is_variant: u32 = 7
+const nothing: u32 = nowhere
+
+const declares: u32 = 1
+const lasts: u32 = 2
+const changes: u32 = 4
+
+positional struct Tint { sort: u32 marks: u32 }
+
+// What an item is that somebody asked for, so that not each of its uses looks for it.
+struct Seen { home: [u8] = "" name: [u8] = "" kind: Grammar.SyntaxKind = .Error }
+
+/// Answers with the sort of each name of the document [of].
+export positional fn tokens(d: &Desks.Desk, of: u32) -> bool {
+  d.write(",\"result\":{\"data\":[")
+  let own = &d.document(of)[0] else {
+    d.write("]}")
+    return true
+  }
+  let r = &d.shell()[0].room
+  let tree = &Desks.file_at(own.file)[0].tree
+  let count = length(tree.tokens.kinds)
+  let all: &[Tint] = r.zeros(count)
+  for k in 0..length(all) { all[k] = Tint(nothing, 0) }
+  declared(&tree, all)
+  named(&d, of, all)
+  let starts = r.line_starts(tree.tokens.source)
+  var line: u32 = 0
+  var column: u32 = 0
+  var is_first = true
+  for k in 0..length(all) {
+    let one = all[k]
+    if one.sort == nothing or (tree.tokens.kinds[k] else .End) != .Name { continue }
+    let token = tree.tokens.token(sat(u32(k)))
+    let at = Desks.line_in(starts, token.start)
+    let from = starts[at] else 0
+    let front = tree.tokens.source[from..token.start] else ""
+    let place = Desks.units(front)
+    if not is_first { d.write(",") }
+    is_first = false
+    d.write_number(sat(at - line))
+    d.write(",")
+    d.write_number(if at == line then sat(place - column) else place)
+    d.write(",")
+    d.write_number(sat(token.end - token.start))
+    d.write(",")
+    d.write_number(one.sort)
+    d.write(",")
+    d.write_number(one.marks)
+    line = at
+    column = place
+  }
+  d.write("]}")
+  return true
+}
+
+// What the tree alone says: the names that something declares, and types.
+positional fn declared(tree: &Grammar.Tree, to: &[Tint]) {
+  for node in 1..sat(u32(max(1, length(tree.nodes)))) {
+    let kind = tree.kind(node)
+    var token = nowhere
+    var tint = Tint(nothing, 0)
+    if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
+      token = tree.own_token_of(id = node, kind = .Name, nth = 1) else nowhere
+      tint = Tint(is_namespace, declares)
+    } else if kind == .Import {
+      token = tree.own_token_of(id = node, kind = .Name, nth = 1) else nowhere
+      tint = Tint(is_namespace, 0)
+    } else if kind == .Struct or kind == .Enum {
+      token = tree.name_token(node) else nowhere
+      tint = Tint(is_type, declares)
+    } else if kind == .Function or kind == .InterfaceFunction or kind == .ForeignFunction or kind == .Script {
+      token = tree.name_token(node) else nowhere
+      tint = Tint(is_function, declares)
+    } else if kind == .Constant {
+      token = tree.name_token(node) else nowhere
+      tint = Tint(is_variable, declares | lasts)
+    } else if kind == .Cell or kind == .Input or kind == .Random {
+      token = tree.name_token(node) else nowhere
+      tint = Tint(is_variable, declares)
+    } else if kind == .Field or kind == .Member {
+      token = tree.own_token_of(id = node, kind = .Name, nth = 0) else nowhere
+      tint = Tint(is_property, declares)
+    } else if kind == .EnumValue {
+      token = tree.own_token_of(id = node, kind = .Name, nth = 0) else nowhere
+      tint = Tint(is_variant, declares)
+    } else if kind == .Parameter {
+      token = tree.own_token_of(id = node, kind = .Name, nth = 0) else nowhere
+      tint = Tint(is_parameter, declares)
+    } else if kind == .Argument {
+      // `f(x = 1)` names what `f` takes.
+      token = tree.own_token_of(id = node, kind = .Name, nth = 0) else nowhere
+      tint = Tint(is_parameter, 0)
+    } else if kind == .NamedType {
+      let whole = tree.node(node)
+      token = whole.first
+      tint = Tint(is_type, 0)
+      if tree.tokens.text(sat(token + 1)) == "." and sat(token + 1) < whole.end {
+        to[token] = Tint(is_namespace, 0) else { continue }
+        token = sat(token + 2)
+      }
+    }
+    if token != nowhere { to[token] = tint else { continue } }
+  }
+}
+
+// What the last look found out of the names of the document [of].
+positional fn named(d: &Desks.Desk, of: u32, to: &[Tint]) {
+  let own = &d.document(of)[0] else { return }
+  let tree = &Desks.file_at(own.file)[0].tree
+  let since = Goals.since(&d, of)
+  let r = &d.shell()[0].room
+  let seen = stack(Lists.List(Seen))
+  let rest = stack(Texts.Cursor(rest = Goals.names_of(&d, of)))
+  let one = stack(Goals.Named)
+  let goal = stack(Goals.Goal)
+  var token: u32 = 0
+  while Goals.next(&rest, &one) bound nowhere {
+    if one.start < since.end and one.end > since.start and since.start != nowhere { continue }
+    let start = Desks.moved(since, one.start)
+    if token > 0 and tree.tokens.token(token).start > start { token = 0 }
+    while u64(token) < length(to) and tree.tokens.token(token).start < start bound nowhere { token = sat(token + 1) }
+    if tree.tokens.token(token).start != start { continue }
+    let had = to[token] else { break }
+    let is_own = had.marks & declares != 0
+    var made = Tint(nothing, 0)
+    if one.home == "local" {
+      made = Tint(is_variable, 0)
+      let first = Goals.token_at(&tree, Desks.moved(since, Goals.number(one.name)))
+      if first != nowhere {
+        if first == token {
+          made = Tint(if had.sort == is_parameter then is_parameter else is_variable, declares)
+          if tree.tokens.text(sat(first - 1)) == "let" { made.marks = made.marks | lasts }
+        } else {
+          let from = to[first] else Tint(nothing, 0)
+          made = Tint(from.sort, from.marks & lasts)
+        }
+      }
+    } else if one.use == 1 {
+      made = Tint(is_function, 0)
+    } else if one.member == "" and one.use == 5 {
+      made = Tint(if one.name == "" then is_namespace else is_type, 0)
+    } else {
+      let home = if one.home == "" then own_home(&tree, start) else one.home
+      let known = first(for x in seen.used() where x.name == one.name and x.home == home { x.kind }) else .Error
+      var kind = known
+      if kind == .Error {
+        Goals.find_item(&d, own.program, home, one.name, &goal)
+        kind = if goal.is_there then Desks.file_at(goal.file)[0].tree.kind(goal.node) else .File
+        r.push(&seen, Seen(home = home, name = one.name, kind = kind))
+      }
+      if one.member != "" {
+        made = if kind == .Enum then Tint(is_variant, 0) else Tint(is_property, 0)
+      } else {
+        made = Tint(is_variable, if kind == .Constant then lasts else 0)
+      }
+    }
+    if one.use == 4 { made.marks = made.marks | changes }
+    if not is_own or one.home == "local" { to[token] = made else { break } }
+  }
+  // A module stands in front of a dot.
+  let from = &d.held(own.program)[0] else { return }
+  for k in 0..length(to) {
+    if to[k].sort != nothing
+        or (tree.tokens.kinds[k] else .End) != .Name
+        or (tree.tokens.kinds[k + 1] else .End) != .Dot {
+      continue
+    }
+    let text = tree.tokens.text(sat(u32(k)))
+    let first = text[0] else 0
+    if first < 'A' or first > 'Z' { continue }
+    if any(for part in from.session.parts.used() { part.name == text }) { to[k] = Tint(is_namespace, 0) }
+  }
+}
+
+positional fn own_home(tree: &Grammar.Tree, at: u32) -> [u8] { return tree.own_name(Goals.top_at(&tree, at), 1) }

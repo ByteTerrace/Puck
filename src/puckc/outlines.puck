@@ -7,7 +7,6 @@ import Grammar
 import Lists
 import Symbols
 import Texts
-import Views
 
 const nowhere: u32 = greatest(u32)
 
@@ -144,12 +143,14 @@ export positional fn symbols(d: &Desks.Desk, at: u32) -> bool {
 }
 
 positional fn is_folding(kind: Grammar.SyntaxKind) -> bool {
-  return kind == .World or kind == .Node or kind == .Struct or kind == .Enum or kind == .State or kind == .Interface or kind == .Foreign or kind == .Pass
-}
-
-// The line of the byte [at], from 0.
-positional fn line_in(starts: [u32], at: u32) -> u32 {
-  return sat(u32(Views.partition_point(items = starts, before = (it) { it <= at })) - 1)
+  return kind == .World
+      or kind == .Node
+      or kind == .Struct
+      or kind == .Enum
+      or kind == .State
+      or kind == .Interface
+      or kind == .Foreign
+      or kind == .Pass
 }
 
 /// Answers with the lines of the document [at] that fold: items, blocks, and comments of several lines.
@@ -168,8 +169,8 @@ export positional fn folds(d: &Desks.Desk, at: u32) -> bool {
     let folds = kind == .Block or kind == .Match or kind == .List or is_folding(kind)
     if not folds { continue }
     let span = tree.span(node)
-    let first = line_in(starts, span.start)
-    let end = line_in(starts, sat(span.end - 1))
+    let first = Desks.line_in(starts, span.start)
+    let end = Desks.line_in(starts, sat(span.end - 1))
     // The line with the closing brace stays.
     if end <= first + 1 or first == last { continue }
     last = first

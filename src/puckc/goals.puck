@@ -1,0 +1,410 @@
+/// What the name at a place of a text stands for, and where else that is named, for an editor.
+///
+/// The last look at the text wrote down what its names mean ([References.write]). The text may have changed since, so
+/// places go back and forth between the two ([Desks.Change]).
+raw module Goals
+import Comments
+import Desks
+import Grammar
+import KeptModules
+import Lists
+import Pir
+import Sessions
+import Supplies
+import Symbols
+import Texts
+
+const nowhere: u32 = greatest(u32)
+
+/// What a name leads to. [node] is an item, a member or a parameter in the tree of [file], or the module itself, and
+/// [start] and [end] are the bytes of its own name there. A variable has no node of its own that matters.
+export struct Goal {
+  is_there: bool = false
+  is_local: bool = false
+  path: [u8] = ""
+  file: u64 = 0          /// The address of a [Files.File].
+  top: u32 = 0           /// The module or interface that has it.
+  node: u32 = 0
+  start: u32 = 0
+  end: u32 = 0
+  home: [u8] = ""        /// The name of that module,
+  name: [u8] = ""        /// of the item in it, or nothing for the module itself,
+  member: [u8] = ""      /// and of the member of that, or of the variable.
+}
+
+/// A line of what [References.write] gives.
+export struct Named {
+  start: u32 = 0
+  end: u32 = 0
+  use: u32 = 0
+  home: [u8] = ""
+  name: [u8] = ""
+  member: [u8] = ""
+}
+
+/// Reads the next line of [from] into [to]. Returns `false` at the end.
+export positional fn next(from: &Texts.Cursor, to: &Named) -> bool {
+  if from.rest == "" { return false }
+  let line = stack(Texts.Cursor(rest = from.read_part('\n')))
+  to.start = number(line.read_part('\t'))
+  to.end = number(line.read_part('\t'))
+  to.use = number(line.read_part('\t'))
+  to.home = line.read_part('\t')
+  to.name = line.read_part('\t')
+  to.member = line.rest
+  return true
+}
+
+/// The number that [text] says.
+export positional fn number(text: [u8]) -> u32 { return sat(u32(Texts.parse_u64(text = text) else 0)) }
+
+/// What the names of the document [at] meant at the last look.
+export positional fn names_of(d: &Desks.Desk, at: u32) -> [u8] {
+  let own = &d.document(at)[0] else { return "" }
+  return own.facts.names
+}
+
+/// How one comes from the text of that look to the newest.
+export positional fn since(d: &Desks.Desk, at: u32) -> Desks.Change {
+  let own = &d.document(at)[0] else { return Desks.Change() }
+  if own.facts.file == 0 or own.facts.file == own.file {
+    return Desks.Change(start = nowhere, end = nowhere, now_end = nowhere)
+  }
+  return Desks.change_of(Desks.text_at(own.facts.file), Desks.text_at(own.file))
+}
+
+/// The token of [tree] that has the byte [at], or that ends there if it is a name, or [nowhere].
+export positional fn token_at(tree: &Grammar.Tree, at: u32) -> u32 {
+  let count = sat(u32(length(tree.tokens.kinds)))
+  var low: u32 = 0
+  var high = count
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if tree.tokens.token(middle).end < at { low = middle + 1 } else { high = middle }
+  }
+  if low >= count { return nowhere }
+  // Behind a name one still means it, unless the next one begins there.
+  let next = sat(low + 1)
+  let is_next = next < count and tree.tokens.token(next).start <= at and at < tree.tokens.token(next).end
+  let here = if is_next and (tree.tokens.kinds[next] else .End) == .Name then next else low
+  let token = tree.tokens.token(here)
+  return if token.start <= at and at <= token.end then here else nowhere
+}
+
+/// The node of the module, the interface, the world or the node of [tree] that has the byte [at], or 0.
+export positional fn top_at(tree: &Grammar.Tree, at: u32) -> u32 {
+  var top: u32 = 1
+  while top < tree.node(0).next bound nowhere {
+    let span = tree.span(top)
+    if at >= span.start and at <= span.end { return top }
+    top = tree.node(top).next
+  }
+  return 0
+}
+
+/// The item of [tree] that has the byte [at], or 0.
+export positional fn item_at(tree: &Grammar.Tree, at: u32) -> u32 {
+  let top = top_at(&tree, at)
+  if top == 0 { return 0 }
+  var item = Symbols.next_item(&tree, top, nowhere)
+  while item != nowhere bound nowhere {
+    let span = tree.span(item)
+    if at >= span.start and at <= span.end { return item }
+    item = Symbols.next_item(&tree, top, item)
+  }
+  return 0
+}
+
+// The module or interface [name] as a goal, for whoever writes in a file of the program [program].
+positional fn module(d: &Desks.Desk, program: u32, name: [u8]) -> Goal {
+  if name == "" { return Goal() }
+  let from = &d.held(program)[0] else { return Goal() }
+  let s = &from.session
+  for one in s.parts.used() {
+    if one.name != name or u8(one.sort) > u8(Sessions.Sort.platform) { continue }
+    return module_in(&d, (from.entries.get(one.source) else Desks.Entry()).path, name)
+  }
+  // It may be one that nothing imports yet.
+  for one in s.beyond.used() {
+    if one.name != name or one.file == 0 { continue }
+    return Goal(is_there = true, file = one.file, top = one.node, node = one.node, home = name)
+  }
+  return Goal()
+}
+
+// The module [name] in the newest text of [path].
+positional fn module_in(d: &Desks.Desk, path: [u8], name: [u8]) -> Goal {
+  let file = d.newest(path)
+  if file == 0 { return Goal() }
+  let tree = &Desks.file_at(file)[0].tree
+  var top: u32 = 1
+  while top < tree.node(0).next bound nowhere {
+    let kind = tree.kind(top)
+    if (kind == .Module or kind == .Interface) and tree.own_name(top, 1) == name {
+      return marked(&tree, Goal(is_there = true, path = path, file = file, top = top, node = top, home = name))
+    }
+    top = tree.node(top).next
+  }
+  return Goal()
+}
+
+// [goal] with the bytes of its name.
+positional fn marked(tree: &Grammar.Tree, goal: Goal) -> Goal {
+  let kind = tree.kind(goal.node)
+  let is_part = Symbols.is_member(&tree, goal.node) or kind == .Parameter
+  let is_top = kind == .Module or kind == .Interface or kind == .World or kind == .Node
+  let first = tree.node(goal.node).first
+  var token = first
+  if is_part {
+    token = tree.own_token_of(id = goal.node, kind = .Name, nth = 0) else first
+  } else if is_top {
+    // `raw` is a node of its own.
+    token = tree.own_token_of(id = goal.node, kind = .Name, nth = 1) else first
+  } else {
+    token = tree.name_token(goal.node) else first
+  }
+  var made = goal
+  made.start = tree.tokens.token(token).start
+  made.end = tree.tokens.token(token).end
+  return made
+}
+
+// The item [name] of the module of [of], or its member [member] if that says something.
+positional fn item(of: Goal, name: [u8], member: [u8]) -> Goal {
+  if not of.is_there or name == "" { return of }
+  let tree = &Desks.file_at(of.file)[0].tree
+  var made = of
+  made.name = name
+  made.member = member
+  var node = item_of(&tree, of.top, name)
+  if node == nowhere { return Goal() }
+  if member != "" {
+    let whole = node
+    node = first(for at in whole + 1..max(whole + 1, tree.node(whole).next) where Symbols.is_member(&tree, at)
+        and tree.own_name(at, 0) == member { at }) else { return Goal() }
+  }
+  made.node = node
+  return marked(&tree, made)
+}
+
+/// The item [name] of the module at [top], or [nowhere].
+export positional fn item_of(tree: &Grammar.Tree, top: u32, name: [u8]) -> u32 {
+  var item = Symbols.next_item(&tree, top, nowhere)
+  while item != nowhere bound nowhere {
+    let of = tree.titled(item)
+    if tree.kind(item) != .Import and (of == name or (of == "state" and name == "State")) { return item }
+    item = Symbols.next_item(&tree, top, item)
+  }
+  return nowhere
+}
+
+/// Has [to] be the module or interface [name], for whoever writes in a file of the program [program].
+export positional fn find_module(d: &Desks.Desk, program: u32, name: [u8], to: &Goal) {
+  to = module(&d, program, name)
+}
+
+/// Has [to] be the item [name] of the module or interface [home].
+export positional fn find_item(d: &Desks.Desk, program: u32, home: [u8], name: [u8], to: &Goal) {
+  to = item(module(&d, program, home), name, "")
+}
+
+/// Has [to] be what stands at the byte [at] of the document [of].
+export positional fn find(d: &Desks.Desk, of: u32, at: u32, to: &Goal) { to = goal_at(&d, of, at) }
+
+positional fn goal_at(d: &Desks.Desk, of: u32, at: u32) -> Goal {
+  let own = &d.document(of)[0] else { return Goal() }
+  if own.file == 0 { return Goal() }
+  let tree = &Desks.file_at(own.file)[0].tree
+  let token = token_at(&tree, at)
+  if token == nowhere or (tree.tokens.kinds[token] else .End) != .Name { return in_comment(&d, of, at) }
+  let place = tree.tokens.token(token)
+  let text = tree.tokens.text(token)
+  let top = top_at(&tree, at)
+  let here = Goal(
+    is_there = true,
+    path = own.path,
+    file = own.file,
+    top = top,
+    node = top,
+    home = tree.own_name(top, 1),
+  )
+  // What an item declares it names.
+  let item = item_at(&tree, at)
+  if item != 0 {
+    if (tree.name_token(item) else nowhere) == token and tree.kind(item) != .Import {
+      return item(here, tree.titled(item), "")
+    }
+    for node in sat(item + 1)..max(sat(item + 1), tree.node(item).next) {
+      if not Symbols.is_member(&tree, node) { continue }
+      if (tree.own_token_of(id = node, kind = .Name, nth = 0) else nowhere) == token {
+        return item(here, tree.titled(item), text)
+      }
+    }
+  } else if top != 0 and tree.tokens.text(sat(token - 1)) == tree.own_name(top, 0) {
+    return marked(&tree, here)
+  }
+  let since = since(&d, of)
+  let start = Desks.moved_back(since, place.start)
+  let end = Desks.moved_back(since, place.end)
+  let rest = stack(Texts.Cursor(rest = names_of(&d, of)))
+  let one = stack(Named)
+  while next(&rest, &one) bound nowhere {
+    if one.start != start or one.end != end { continue }
+    if one.home == "local" { return local(&d, of, one, since) }
+    let home = if one.home == "" then here else module(&d, own.program, one.home)
+    let found = item(home, one.name, one.member)
+    if found.is_there { return found }
+  }
+  // A module in front of a dot, in an import, or in a world.
+  let found = module(&d, own.program, text)
+  if found.is_there { return found }
+  return if top != 0 then item(here, text, "") else Goal()
+}
+
+// The variable that the line [one] of the names of the document [of] is about.
+positional fn local(d: &Desks.Desk, of: u32, one: Named, by: Desks.Change) -> Goal {
+  let own = &d.document(of)[0] else { return Goal() }
+  let start = Desks.moved(by, number(one.name))
+  return Goal(
+    is_there = true,
+    is_local = true,
+    path = own.path,
+    file = own.file,
+    start = start,
+    end = sat(start + sat(u32(length(one.member)))),
+    name = one.name,
+    member = one.member,
+  )
+}
+
+// What the link in a comment around the byte [at] leads to.
+positional fn in_comment(d: &Desks.Desk, of: u32, at: u32) -> Goal {
+  let own = &d.document(of)[0] else { return Goal() }
+  let from = &d.held(own.program)[0] else { return Goal() }
+  let s = &from.session
+  let r = &d.shell()[0].room
+  let tops = Desks.tops_of(&r, &s, from.source_in(own.path), own.file)
+  for one in Comments.links(room = &r, file = own.file, tops = tops) {
+    if at < one.start or at > one.end { continue }
+    let tree = &Desks.file_at(one.file)[0].tree
+    let path = d.path_at(one.file)
+    let whole = Goal(is_there = true, path = path, file = one.file, top = one.top, node = one.top)
+    var made = whole
+    made.home = tree.own_name(one.top, 1)
+    if one.item == one.top or one.item == 0 { return marked(&tree, made) }
+    let item = item_around(&tree, one.top, one.item)
+    return item(made, tree.titled(item), if item == one.item then "" else tree.own_name(one.item, 0))
+  }
+  return Goal()
+}
+
+positional fn item_around(tree: &Grammar.Tree, top: u32, node: u32) -> u32 {
+  var item = Symbols.next_item(&tree, top, nowhere)
+  while item != nowhere bound nowhere {
+    if node >= item and node < tree.node(item).next { return item }
+    item = Symbols.next_item(&tree, top, item)
+  }
+  return node
+}
+
+// ---- Uses
+
+/// A place that names something: bytes of the newest text of [path], which lies in [file].
+export struct Use { path: [u8] = "" file: u64 = 0 start: u32 = 0 end: u32 = 0 use: u32 = 0 }
+
+/// Puts all places that name [goal] behind [to], in memory of [room]. All programs that were checked are asked.
+export positional fn uses(d: &Desks.Desk, of: u32, goal: &Goal, room: &Supplies.Supply, to: &Lists.List(Use)) {
+  if not goal.is_there { return }
+  if goal.is_local {
+    uses_in(&d, of, &goal, &room, &to)
+    return
+  }
+  for k in 0..d.programs.count {
+    let from = &d.held(k)[0] else { continue }
+    let s = &from.session
+    for part in s.parts.used() {
+      if u8(part.sort) > u8(Sessions.Sort.platform) or part.made == 0 { continue }
+      let entry = from.entries.get(part.source) else Desks.Entry()
+      var names = KeptModules.made_at(part.made)[0].names
+      var was = entry.file
+      // Whoever looked at a newer text knows better.
+      if let own = &d.document(d.find_path(entry.path))[0] {
+        if own.facts.file != 0 {
+          if own.facts.file == was and length(names) > 0 {
+            was = own.facts.file
+          } else {
+            names = own.facts.names
+            was = own.facts.file
+          }
+        }
+      }
+      let file = d.newest(entry.path)
+      if file == 0 or was == 0 { continue }
+      let by = Desks.change_of(Desks.text_at(was), Desks.text_at(file))
+      put_uses(&room, &to, names, part.name, &goal, Use(path = entry.path, file = file), by)
+    }
+  }
+}
+
+positional fn put_uses(
+  room: &Supplies.Supply,
+  to: &Lists.List(Use),
+  names: [u8],
+  part: [u8],
+  goal: &Goal,
+  as: Use,
+  by: Desks.Change,
+) {
+  let rest = stack(Texts.Cursor(rest = names))
+  let one = stack(Named)
+  while next(&rest, &one) bound nowhere {
+    if one.member != goal.member and goal.name != "" { continue }
+    let home = if one.home == "" then part else one.home
+    if home != goal.home or one.home == "local" { continue }
+    let is_state = one.name == "State" and goal.name == "state"
+    if goal.name != "" and one.name != goal.name and not is_state { continue }
+    // A use of the module itself has no name behind it.
+    if goal.name == "" and one.name != "" { continue }
+    var made = as
+    made.start = Desks.moved(by, one.start)
+    made.end = Desks.moved(by, one.end)
+    made.use = one.use
+    let is_known = any(for had in to.used() { had.start == made.start and had.path == made.path })
+    if not is_known { room.push(&to, made) }
+  }
+}
+
+/// Does [uses] for the document [of] alone, as it was looked at last.
+export positional fn uses_in(d: &Desks.Desk, of: u32, goal: &Goal, room: &Supplies.Supply, to: &Lists.List(Use)) {
+  let own = &d.document(of)[0] else { return }
+  if not goal.is_there { return }
+  let since = since(&d, of)
+  let as = Use(path = own.path, file = own.file)
+  if not goal.is_local {
+    let tree = &Desks.file_at(own.file)[0].tree
+    var top: u32 = 1
+    // The names of all modules of a text stand in one list, and one without a module means its own.
+    while top < tree.node(0).next bound nowhere {
+      let span = tree.span(top)
+      let from = to.count
+      put_uses(&room, &to, names_of(&d, of), tree.own_name(top, 1), &goal, as, since)
+      var k = from
+      while k < to.count bound nowhere {
+        let one = to.get(k) else { break }
+        if one.start >= span.start and one.end <= span.end { k += 1 } else { let _ = to.swap_remove(k) }
+      }
+      top = tree.node(top).next
+    }
+    return
+  }
+  let rest = stack(Texts.Cursor(rest = names_of(&d, of)))
+  let one = stack(Named)
+  while next(&rest, &one) bound nowhere {
+    if one.home != "local" or one.name != goal.name or one.member != goal.member { continue }
+    var made = as
+    made.start = Desks.moved(since, one.start)
+    made.end = Desks.moved(since, one.end)
+    made.use = one.use
+    room.push(&to, made)
+  }
+}

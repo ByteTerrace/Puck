@@ -1,0 +1,299 @@
+/// What an editor shows of the name under the pointer: how it is declared, what its comment says, and what is known of
+/// the value there. And where it is declared, and where it is used.
+raw module Hovers
+import Answers
+import Desks
+import Documents
+import Goals
+import Grammar
+import Lists
+import Supplies
+import Symbols
+import Texts
+import Views
+
+const nowhere: u32 = greatest(u32)
+
+/// What the checker found of an expression, as [Worths.write] has it.
+export struct Worth { start: u32 = 0 end: u32 = 0 type: [u8] = "" range: [u8] = "" }
+
+/// Reads the next line of [from] into [to]. Returns `false` at the end.
+export positional fn next(from: &Texts.Cursor, to: &Worth) -> bool {
+  if from.rest == "" { return false }
+  let line = stack(Texts.Cursor(rest = from.read_part('\n')))
+  to.start = Goals.number(line.read_part('\t'))
+  to.end = Goals.number(line.read_part('\t'))
+  to.type = line.read_part('\t')
+  to.range = line.rest
+  return true
+}
+
+// The smallest expression of the document [of] that has all bytes from [start] to [end], or an empty one.
+positional fn worth_around(d: &Desks.Desk, of: u32, start: u32, end: u32) -> Worth {
+  let own = &d.document(of)[0] else { return Worth() }
+  let by = Goals.since(&d, of)
+  let from = Desks.moved_back(by, start)
+  let to = Desks.moved_back(by, end)
+  let rest = stack(Texts.Cursor(rest = own.facts.worths))
+  let one = stack(Worth)
+  var best = Worth()
+  while next(&rest, &one) bound nowhere {
+    if one.start > from or one.end < to { continue }
+    if best.end == 0 or one.end - one.start <= best.end - best.start { best = one }
+  }
+  return best
+}
+
+// Writes what is known of [one]: its type, and between which numbers it lies.
+positional fn put_worth(r: &Supplies.Supply, to: &Lists.List(u8), one: Worth) {
+  r.push_all(&to, one.type)
+  if one.range == "" { return }
+  let is_one = Texts.find(text = one.range, part = "..") == none
+  r.push_all(&to, if is_one then " = " else " in ")
+  r.push_all(&to, one.range)
+}
+
+/// Answers with what the byte [at] of the document [of] means.
+export positional fn hover(d: &Desks.Desk, of: u32, at: u32) -> bool {
+  let r = &d.shell()[0].room
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let tree = &Desks.file_at(own.file)[0].tree
+  let token = Goals.token_at(&tree, at)
+  if token == nowhere { return nothing(&d) }
+  let place = tree.tokens.token(token)
+  let whole = stack(Lists.List(u8))
+  let worth = worth_around(&d, of, place.start, place.end)
+  if goal.is_local {
+    r.push_all(&whole, "```puck\n")
+    r.push_all(&whole, goal.member)
+    r.push_all(&whole, ": ")
+    let is_here = worth.end != 0 and Desks.moved(Goals.since(&d, of), worth.end) == place.end
+    put_worth(&r, &whole, if is_here and place.start != goal.start then worth else first_worth(&d, of, &goal))
+    r.push_all(&whole, "\n```")
+  } else if goal.is_there {
+    put_goal(&r, &whole, &goal)
+    let kind = Desks.file_at(goal.file)[0].tree.kind(goal.node)
+    let is_value = kind == .Function or kind == .Field or kind == .Member or kind == .Constant or kind == .Input
+    let is_here = place.start != goal.start or own.file != goal.file
+    if is_value and is_here and worth.range != "" {
+      r.push_all(&whole, "\n\nHere: `")
+      put_worth(&r, &whole, worth)
+      r.push_all(&whole, "`")
+    }
+  } else if worth.end != 0 {
+    r.push_all(&whole, "```puck\n")
+    put_worth(&r, &whole, worth)
+    r.push_all(&whole, "\n```")
+  } else {
+    return nothing(&d)
+  }
+  d.write(",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":")
+  d.write_text(whole.used())
+  d.write("},\"range\":")
+  d.write_range(tree.tokens.source, place.start, place.end)
+  d.write("}")
+  return true
+}
+
+/// Answers with nothing.
+export positional fn nothing(d: &Desks.Desk) -> bool {
+  d.write(",\"result\":null")
+  return true
+}
+
+// What is known of the variable [goal] where it is declared: what it is given there, or how its first use finds it.
+positional fn first_worth(d: &Desks.Desk, of: u32, goal: &Goals.Goal) -> Worth {
+  let tree = &Desks.file_at(goal.file)[0].tree
+  let token = Goals.token_at(&tree, goal.start)
+  let since = Goals.since(&d, of)
+  // A parameter says what it is.
+  for node in 0..sat(u32(length(tree.nodes))) {
+    let whole = tree.node(node)
+    if token < whole.first or token >= whole.end { continue }
+    let kind = tree.kind(node)
+    if kind != .Parameter and kind != .Let and kind != .Var { continue }
+    if (tree.own_token_of(id = node, kind = .Name, nth = if kind == .Parameter then 0 else 1) else nowhere) != token {
+      continue
+    }
+    if kind == .Parameter {
+      let text = Texts.trimmed(tree.tokens.source[goal.end..tree.span(node).end] else "")
+      return Worth(
+        end = 1,
+        type = if Texts.starts_with(text = text, front = ":") then Texts.trimmed(text[1..] else "") else text,
+      )
+    }
+    let value = node + 1
+    // With a type of its own the value comes second.
+    if value >= whole.next { break }
+    let last = last_part(&tree, node)
+    let span = tree.span(last)
+    let worth = worth_around(&d, of, span.start, span.end)
+    let is_whole = Desks.moved(since, worth.start) == span.start and Desks.moved(since, worth.end) == span.end
+    if worth.end != 0 and is_whole and kind == .Let { return worth }
+  }
+  let rest = stack(Texts.Cursor(rest = Goals.names_of(&d, of)))
+  let one = stack(Goals.Named)
+  while Goals.next(&rest, &one) bound nowhere {
+    if one.home != "local" or one.name != goal.name or one.member != goal.member { continue }
+    let start = Desks.moved(since, one.start)
+    if start == goal.start { continue }
+    let end = Desks.moved(since, one.end)
+    let worth = worth_around(&d, of, start, end)
+    if worth.end == one.end and worth.start == one.start { return Worth(end = 1, type = worth.type) }
+  }
+  return Worth(end = 1, type = "?")
+}
+
+positional fn last_part(tree: &Grammar.Tree, node: u32) -> u32 {
+  var last = node
+  var at = wrap(node + 1)
+  while at < tree.node(node).next bound nowhere {
+    last = at
+    at = tree.node(at).next
+  }
+  return last
+}
+
+/// Puts how [goal] is declared and what its comment says behind [to], for an editor that reads Markdown.
+export positional fn put_goal(r: &Supplies.Supply, to: &Lists.List(u8), goal: &Goals.Goal) {
+  let tree = &Desks.file_at(goal.file)[0].tree
+  let kind = tree.kind(goal.node)
+  r.push_all(&to, "```puck\n")
+  if goal.member != "" {
+    r.push_all(&to, tree.tokens.source[tree.span(goal.node).start..tree.span(goal.node).end] else "")
+    r.push_all(&to, "\n```\nof `")
+    if goal.home != "" {
+      r.push_all(&to, goal.home)
+      r.push_all(&to, ".")
+    }
+    r.push_all(&to, goal.name)
+    r.push_all(&to, "`")
+  } else if goal.node == goal.top {
+    r.push_all(&to, if kind == .Interface then "interface " else if kind == .Module then "module " else "")
+    r.push_all(&to, goal.home)
+    r.push_all(&to, "\n```")
+  } else {
+    if goal.home != "" {
+      r.push_all(&to, "module ")
+      r.push_all(&to, goal.home)
+      r.push_all(&to, "\n")
+    }
+    r.push_all(&to, Answers.head(&tree, goal.node, 8))
+    r.push_all(&to, "\n```")
+  }
+  let said = Documents.said(&r, &tree, goal.node)
+  if said != "" {
+    r.push_all(&to, "\n\n")
+    put_comment(&r, &to, said)
+  }
+}
+
+// Whether [text] is a name, or several with dots between.
+positional fn is_path(text: [u8]) -> bool {
+  if text == "" { return false }
+  for c in text { if not Texts.is_name_byte(c = c) and c != '.' { return false } }
+  return true
+}
+
+/// Puts the comment [said] behind [to]: links as code, and examples of code as such.
+export positional fn put_comment(r: &Supplies.Supply, to: &Lists.List(u8), said: [u8]) {
+  var is_code = false
+  var k: u64 = 0
+  while k < length(said) bound greatest(u32) {
+    let c = said[k]
+    if c == '`' { is_code = not is_code }
+    // A bracket with a name in it is a link, and one for the web has its address behind it.
+    if c == '[' and not is_code {
+      let rest = said[k + 1..]
+      let end = Texts.end_of_part(rest, ']')
+      let name = rest[0..end]
+      let is_name = is_path(name)
+      if is_name and (rest[end + 1] else ' ') != '(' {
+        r.push(&to, '`')
+        r.push_all(&to, name)
+        r.push(&to, '`')
+        k = sat(k + end + 2)
+        continue
+      }
+    }
+    r.push(&to, c)
+    k += 1
+  }
+}
+
+positional fn write_location(d: &Desks.Desk, path: [u8], file: u64, start: u32, end: u32) {
+  d.write("{\"uri\":")
+  let known = &d.document(d.find_path(path))[0] else {
+    d.write_text(d.uri_of(path))
+    d.write(",\"range\":")
+    d.write_range(Desks.text_at(file), start, end)
+    d.write("}")
+    return
+  }
+  d.write_text(known.uri)
+  d.write(",\"range\":")
+  d.write_range(Desks.text_at(file), start, end)
+  d.write("}")
+}
+
+/// Answers with where that is declared which the byte [at] of the document [of] names.
+export positional fn definition(d: &Desks.Desk, of: u32, at: u32) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  if not goal.is_there { return nothing(&d) }
+  let path = goal.path
+  d.write(",\"result\":")
+  write_location(&d, path, goal.file, goal.start, goal.end)
+  return true
+}
+
+/// Answers with all places that name what the byte [at] of the document [of] names, and, if [with_own], where that is
+/// declared.
+export positional fn references(d: &Desks.Desk, of: u32, at: u32, with_own: bool) -> bool {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let all = stack(Lists.List(Goals.Use))
+  let r = &d.shell()[0].room
+  Goals.uses(&d, of, &goal, &r, &all)
+  d.write(",\"result\":[")
+  var is_first = true
+  if with_own and goal.is_there and goal.path != "" and not goal.is_local {
+    write_location(&d, goal.path, goal.file, goal.start, goal.end)
+    is_first = false
+  }
+  for one in all.used() {
+    let is_own = one.start == goal.start and one.path == goal.path
+    if is_own and (not with_own or not is_first) { continue }
+    if not is_first { d.write(",") }
+    is_first = false
+    write_location(&d, one.path, one.file, one.start, one.end)
+  }
+  d.write("]")
+  return true
+}
+
+/// Answers with the places in the document [of] that name what its byte [at] names.
+export positional fn highlight(d: &Desks.Desk, of: u32, at: u32) -> bool {
+  let own = &d.document(of)[0] else { return nothing(&d) }
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, of, at, &goal)
+  let all = stack(Lists.List(Goals.Use))
+  let r = &d.shell()[0].room
+  Goals.uses_in(&d, of, &goal, &r, &all)
+  d.write(",\"result\":[")
+  var is_first = true
+  if goal.is_there and not goal.is_local and goal.path == own.path {
+    r.push(&all, Goals.Use(path = goal.path, file = goal.file, start = goal.start, end = goal.end, use = 2))
+  }
+  for one in all.used() {
+    if not is_first { d.write(",") }
+    is_first = false
+    d.write("{\"range\":")
+    d.write_range(Desks.text_at(own.file), one.start, one.end)
+    d.write("}")
+  }
+  d.write("]")
+  return true
+}
