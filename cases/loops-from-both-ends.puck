@@ -185,7 +185,8 @@ property(n: u32 in 0..=most, whole: bool, seed: u64) {
 // ---- Two counts that close in on each other
 
 // Several ways to say that both ends have not met. Each keeps the loop out of the caller, where the ends are known.
-fn close_in(how: u32 in 0..6, a: &[T], from: u64, deep: u32 in 0..2) -> u64 depth deep + 1 where T in u8, u16, u32, u64 {
+fn close_in(how: u32 in 0..6, a: &[T], from: u64, deep: u32 in 0..2) -> u64 depth deep
+    + 1 where T in u8, u16, u32, u64 {
   if deep > 0 { return close_in(how = how, a = &a, from = from, deep = deep - 1) }
   if length(a) < 2 { return 0 }
   var i = from
@@ -275,8 +276,13 @@ fn close_slowly(how: u32 in 0..6, a: &[T], from: u64, no: [bool]) -> u64 where T
   }
   return wrap(i * 1000 + j)
 }
-fn closes_alike(how: u32 in 0..6, n: u32 in 0..=most, from: u32 in 0..=20, seed: u64, like: T) -> bool
-    where T in u8, u16, u32, u64 {
+fn closes_alike(
+  how: u32 in 0..6,
+  n: u32 in 0..=most,
+  from: u32 in 0..=20,
+  seed: u64,
+  like: T,
+) -> bool where T in u8, u16, u32, u64 {
   let a = stack([T; most])
   let b = stack([T; most])
   draw(to = a, seed = seed ^ like)
