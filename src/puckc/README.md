@@ -230,8 +230,13 @@ too much is not kept: each check judges the price that it finds.
 That the blocks of a module passed is kept the same way, in the file `trials`, with the counts that the last line of
 `check` needs. A module whose [key](../compiler/kept_trials.puck) is there is not tried again: the last line is the
 one of a run that tries all. The key covers the text of the module, all code that its blocks reach, their inputs, the
-code of puckc that tries them, and the processor. A block that fails is never kept. A module whose blocks reach a cell,
-or a step that asks for the processor or the time, has no key and is tried each time, and so are cases.
+code of puckc that tries them, and the processor. A block that fails is never kept. A module whose blocks reach a step
+that asks for the time, or for something of the processor that the key does not have, has no key and is tried each time,
+and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
+there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
+
+With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. Their results are
+kept apart from those of the processor as it is, by the same key.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
 that each reaches into the program. So a new puckc proves and tries again only what the change can matter for. `link`
