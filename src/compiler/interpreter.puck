@@ -61,9 +61,9 @@ export enum Stop: u8 {
 }
 
 /// What a step did, over all times that it ran: how often a condition held, how many turns a loop took, the bits of the
-/// quotients, the set bits of the masks or the 16 bytes that were cleared, and of how many times. Each counts
-/// [Run.weight] times. [wrong] is how often a processor would not have foreseen a condition, or whether a loop goes on
-/// ([Foresight]).
+/// quotients, the set bits of the masks or the 16 bytes that were cleared, and of how many times. Of a call it is only
+/// how many times. Each counts [Run.weight] times. [wrong] is how often a processor would not have foreseen a
+/// condition, or whether a loop goes on ([Foresight]).
 export struct Seen {
   part: u64 = 0
   whole: u64 = 0
@@ -889,6 +889,8 @@ export positional fn note(m: &Pir.Module, seen: [Seen]) {
   for k in 0..m.steps.count {
     let step = &m.steps.used()[k] else { break }
     let did = seen[k] else { break }
+    // How often a call runs is asked of [seen] itself: it says nothing of how that goes.
+    if step.op == .call or step.op == .split { continue }
     if did.whole == 0 {
       if step.op == .loop or (step.op == .stack and step.operands.count != 0) {
         step.mean = 1
@@ -1230,6 +1232,7 @@ positional fn leads(r: &Run, from: &Memory.Source) -> Stop {
   let row = &r.rows[r.now.at] else { return .unknown }
   let first = r.own()[row.a] else 0
   r.hand(if op == .call_pointer then 1 else 0)
+  if (op == .call or op == .split) and length(r.seen) != 0 { r.saw(r.now.at, 1) }
   if op == .call {
     let handed = r.handed_over(step.symbol)
     if handed != Pir.nowhere { return r.calls_handed(handed, &from) }

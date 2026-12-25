@@ -80,6 +80,10 @@ export positional fn run(
   }
 }
 
+positional fn max_mark(a: CallTimes.Mark, b: CallTimes.Mark) -> CallTimes.Mark {
+  return if u8(a) >= u8(b) then a else b
+}
+
 // Prices one tick of the world in [h]. With several [cores] that is only told of one with a loop that they share.
 positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History, cores: u32, to: &Boards.Line) -> bool {
   var shares = false
@@ -91,6 +95,7 @@ positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History,
     let symbol = Pir.find(of = &code.merge.to, name = "tick") else { continue }
     if times == 0 { continue }
     let own = stack(Pir.Module)
+    let passed = Workloads.passes(&code.merge.to, &r, code.run.seen, [], 0)
     Workloads.put_noted(&r, &code.merge.to, code.run.seen, &own)
     let b = stack(Priced.Bench)
     let roots = stack([u32; 1])
@@ -104,13 +109,15 @@ positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History,
     let is_there = is_open and b.make(&by, &own, roots, false)
     if is_there {
       if b.linked.splits { shares = true }
+      b.cost.tell(passed)
       usual = sat(usual + sat(b.counted(symbol, false, cores) * times))
+      to.mark = max_mark(to.mark, b.mark())
       longest = sat(longest + sat(b.counted(symbol, true, cores) * times))
     }
     b.close()
     if not is_there { return false }
   }
-  to.usual = CallTimes.whole(usual)
+  to.usual = if to.mark == .depth then CallTimes.deep else CallTimes.whole(usual)
   to.longest = CallTimes.whole(longest)
   return shares or cores == 0
 }

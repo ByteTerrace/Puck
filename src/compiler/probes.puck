@@ -551,6 +551,9 @@ export positional fn make(
     }
   }
   Interpreter.note(&m, did.seen)
+  let roots = stack(Lists.List(u32))
+  for k in 0..b.asked { if let side = b.sides.get(k) { room.push(&roots, side.name) } }
+  let passed = Workloads.passes(&m, &room, did.seen, roots.used(), cases.stacks.count)
   if not c.link(&told) { return false }
   b.image = if baseline then sat(c.images.count - 1) else 0
   b.core = if c.host.upper then Cores.high else Cores.low
@@ -563,6 +566,7 @@ export positional fn make(
     told.write("the system gives no memory for the price model")
     return false
   }
+  b.cost.tell(passed)
   let nobody = greatest(u64)
   let words = min(b.words(), 63)
   for k in 0..b.asked {
