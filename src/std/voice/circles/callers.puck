@@ -1,0 +1,207 @@
+/// The connection of a device to its host: one that stands, which carries all that has to arrive, and datagrams beside it
+/// for sound where the way lets them through. It comes back by itself after a loss.
+///
+/// [step] does all that can be done now and never waits longer than it was told, but for a new connection.
+module Callers
+import CircleWire
+import Circles
+import MlsWires
+import Relays
+import SFrames
+import Surroundings
+
+const second: u64 = 1000000000
+
+export struct Caller {
+  host: [u8; 256]
+  host_count: u32 in 0..=256 = 0
+  port: u32 = 0
+  link: u64 = 0
+  box: u64 = 0
+  place: [u8; 18]                  /// Where the host is.
+  next_try: u64 = 0                /// When a new connection is tried, and how long the pause after the next failure is.
+  pause: u64 = second
+  asked: u64 = 0                   /// When the host was asked last whether it is there, and heard of last.
+  heard: u64 = 0
+  knocked: u64 = 0                 /// The same for datagrams.
+  answered: u64 = 0
+  sent: u64 = 0
+  seen: SFrames.Seen
+  why: Surroundings.Met = .there   /// Why the last connection did not come about.
+  round: u64 = 0                   /// How long a datagram went to the host and back, in nanoseconds.
+}
+
+export positional fn open(k: &Caller, host: [u8], port: u32) {
+  k = Caller(port = port)
+  if length(host) > 256 { return }
+  for i in 0..length(host) { k.host[i] = host[i] }
+  k.host_count = u32(length(host))
+}
+
+/// Whether datagrams go through.
+export positional fn has_datagrams(k: Caller, now: u64) -> bool { return k.answered != 0 and sat(now - k.answered) < 12 * second }
+
+positional fn drop(c: &Circles.Circle, k: &Caller, now: u64) {
+  Surroundings.hang_up(k.link)
+  Surroundings.hang_up(k.box)
+  k.link = 0
+  k.box = 0
+  if c.way != .refused { c.way = .apart }
+  // Longer pauses between tries, up to half a minute, and never all devices at the same moment.
+  let chance = stack([u8; 1])
+  let _ = Surroundings.random(&chance)
+  k.next_try = sat(now + sat(k.pause + u64(chance[0]) * 4000000))
+  k.pause = min(sat(k.pause * 2), 30 * second)
+  wrap(c.changes += 1)
+}
+
+positional fn dial(c: &Circles.Circle, k: &Caller, now: u64) {
+  let why = stack([Surroundings.Met.there])
+  k.link = Surroundings.connect(k.host[0..k.host_count], k.port, sat(now + 6 * second), why)
+  k.why = why[0]
+  let met = Surroundings.now()
+  if k.link == 0 {
+    drop(&c, &k, met)
+    return
+  }
+  k.heard = met
+  k.asked = met
+  k.answered = 0
+  k.knocked = 0
+  k.sent = 0
+  k.seen = SFrames.Seen()
+  if not Circles.call(&c) {
+    drop(&c, &k, met)
+    return
+  }
+  let got = stack([u32; 1])
+  if not Surroundings.is_page() and Surroundings.address_of(k.link, &k.place) {
+    k.box = Surroundings.open_door(true, 0, false, got)
+  }
+}
+
+/// Does what there is to do with [c] by the connection [k], waiting for something to come until [until] at most. [is_awake]
+/// says whether somebody is there who wants to be connected at once.
+export positional fn step(c: &Circles.Circle, k: &Caller, until: u64, is_awake: bool) {
+  var now = Surroundings.now()
+  if k.link == 0 {
+    if c.way == .refused { return }
+    if now < k.next_try and not (is_awake and now + second > k.next_try) {
+      if until > now { Surroundings.sleep(u32(min((min(until, k.next_try) - now) / 1000000 else 0, 1000))) }
+      return
+    }
+    dial(&c, &k, now)
+    return
+  }
+  flush(&c, &k, now)
+  if until > now and k.link != 0 {
+    let all = stack([u64; 2])
+    all[0] = k.link
+    all[1] = k.box
+    Surroundings.wait_links(all[0..if k.box == 0 then 1 else 2], until)
+    now = Surroundings.now()
+  }
+  take_datagrams(&c, &k, now)
+  take_stream(&c, &k, now)
+  if k.link == 0 { return }
+  if c.way == .inside { k.pause = second }
+  if c.way == .refused or c.way == .apart {
+    drop(&c, &k, now)
+    return
+  }
+  // A connection that says nothing for long can be one that is over.
+  if sat(now - k.heard) > 15 * second and sat(now - k.asked) > 15 * second {
+    Circles.ping(&c, now)
+    k.asked = now
+  }
+  if sat(now - k.heard) > 40 * second {
+    drop(&c, &k, now)
+    return
+  }
+  // Keeps the way for datagrams open, and finds out whether there is one: often at first and then every 5 seconds.
+  let pause = if k.answered == 0 and k.sent < 10 then second / 4 else 5 * second
+  if k.box != 0 and c.way == .inside and sat(now - k.knocked) > pause {
+    k.knocked = now
+    let mark = stack(MlsWires.Writer(to = stack([u8; 8])))
+    mark.put64(now)
+    post(&c, &k, 0, mark.written())
+  }
+  flush(&c, &k, now)
+}
+
+positional fn flush(c: &Circles.Circle, k: &Caller, now: u64) {
+  while k.link != 0 bound 1024 else { return } {
+    let out = Circles.waiting(c)
+    if length(out) == 0 { return }
+    let part = out[0..min(length(out), 16384)]
+    if not Surroundings.send(k.link, part, sat(now + 10 * second)) {
+      drop(&c, &k, now)
+      return
+    }
+    Circles.went(&c, length(part))
+  }
+}
+
+positional fn take_stream(c: &Circles.Circle, k: &Caller, now: u64) {
+  let room = stack([u8; 32768])
+  for _ in 0..16 {
+    if k.link == 0 or Surroundings.is_calm(k.link) { return }
+    let got = Surroundings.receive(k.link, &room, sat(now + second)) else {
+      drop(&c, &k, now)
+      return
+    }
+    if got == 0 {
+      drop(&c, &k, now)
+      return
+    }
+    k.heard = now
+    Circles.feed(&c, room[0..got] else "")
+  }
+}
+
+positional fn post(c: &Circles.Circle, k: &Caller, sort: u8, bytes: [u8]) {
+  let to = stack([u8; CircleWire.datagram_most])
+  let count = Relays.write_datagram(c.link_id, c.up, k.sent, sort, bytes, &to) else { return }
+  k.sent = sat(k.sent + 1)
+  Surroundings.post(k.box, k.place, to[0..count] else "")
+}
+
+positional fn take_datagrams(c: &Circles.Circle, k: &Caller, now: u64) {
+  if k.box == 0 { return }
+  let room = stack([u8; CircleWire.datagram_most + 1])
+  let from = stack([u8; 18])
+  let plain = stack([u8; 1 + CircleWire.frame_most])
+  for _ in 0..256 {
+    let count = Surroundings.take_post(k.box, &from, &room, 0) else { return }
+    if from != k.place or count > CircleWire.datagram_most { continue }
+    let datagram = room[0..count] else { return }
+    let q = stack(MlsWires.Reader(rest = datagram))
+    let id = q.take32()
+    let number = q.take64()
+    if q.is_bad or id != c.link_id { continue }
+    let got = Relays.read_datagram(c.down, datagram, &plain) else { continue }
+    if got == 0 or not SFrames.is_new(&k.seen, number) { continue }
+    k.heard = now
+    let body = plain[1..got] else { continue }
+    if plain[0] == 0 {
+      let mark = stack(MlsWires.Reader(rest = body))
+      let sent = mark.take64()
+      k.answered = now
+      if not mark.is_bad and sent <= now { k.round = now - sent }
+    } else if plain[0] == 1 {
+      Circles.add_frame(&c, body)
+    }
+  }
+}
+
+/// Sends a [frame] for the room by the quicker way that there is.
+export positional fn send_frame(c: &Circles.Circle, k: &Caller, frame: [u8]) {
+  if k.link == 0 or c.way != .inside { return }
+  let now = Surroundings.now()
+  if k.box != 0 and has_datagrams(k, now) {
+    post(&c, &k, 1, frame)
+  } else {
+    Circles.send_media(&c, frame)
+    flush(&c, &k, now)
+  }
+}

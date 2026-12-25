@@ -61,9 +61,10 @@ export enum Task: u32 {
   address_of = 45
   post = 46
   take_post = 47
+  wait_links = 48
 }
 
-const tasks: u32 = 48
+const tasks: u32 = 49
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
@@ -148,6 +149,7 @@ foreign puck {
   fn opens_door(is_box: u32, port: u32, near: u32, got: ptr) -> u64
   fn finds_address(link: u64, to: ptr) -> u32
   fn posts(box: u64, to: ptr, bytes: ptr, count: u64)
+  fn waits_links(list: ptr, count: u32, until: u64)
   fn takes_post(box: u64, from: ptr, to: ptr, room: u64, until: u64) -> i64
   fn lists(key: ptr, to: ptr, room: u64) -> i64
   fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
@@ -424,6 +426,12 @@ export positional fn take_post(box: u64, from: &[u8; 18], to: &[u8], until: u64)
     takes_post(at = f, box = box, from = address(from), to = address(to), room = length(to), until = until),
     length(to),
   )
+}
+
+/// Waits until something has come over one of [links], which are connections and boxes, or until the clock is at [until].
+export positional fn wait_links(links: [u64], until: u64) {
+  let f = own(.wait_links)
+  if f != null and length(links) > 0 { waits_links(at = f, list = address(links), count = u32(min(length(links), 16)), until = until) }
 }
 
 // ---- Requests of a page

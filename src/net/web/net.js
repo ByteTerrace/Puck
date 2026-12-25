@@ -107,6 +107,11 @@ export function net(program) {
       return BigInt(done);
     }),
     link_held: link => links.get(link)?.held ?? 0,
+    link_wait: waits(async (list, count, until) => {
+      const bytes = copy(list, 8 * count), view = new DataView(bytes.buffer), all = Array.from({ length: count }, (_, i) => links.get(view.getBigUint64(8 * i, true))).filter(own => own);
+      if (all.some(own => own.held > 0 || own.is_over) || until_ms(until) <= 0) { await pause(0); return; }
+      await Promise.race(all.length ? all.map(own => news(own, until)) : [pause(until_ms(until))]);
+    }),
     link_end: link => { const own = links.get(link); if (own) { links.delete(link); own.socket.close(); } },
 
     aes_gcm: waits(async (opens, key, key_count, nonce, more, more_count, bytes, count, to) => {

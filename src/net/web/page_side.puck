@@ -22,6 +22,7 @@ foreign sysv "net" {
   fn link_send(link: u64, bytes: ptr, count: u64) -> u32
   fn link_take(link: u64, to: ptr, room: u64, until: u64) -> i64
   fn link_held(link: u64) -> u32
+  fn link_wait(list: ptr, count: u32, until: u64)
   fn link_end(link: u64)
   fn aes_gcm(
     opens: u32,
@@ -85,6 +86,7 @@ export fn begin() {
   Surroundings.put(&t, .receive, address(receive))
   Surroundings.put(&t, .is_calm, address(is_calm))
   Surroundings.put(&t, .hang_up, address(hang_up))
+  Surroundings.put(&t, .wait_links, address(wait_links))
   Surroundings.put(&t, .ask, address(visit))
   Surroundings.put(&t, .keep, address(keep))
   Surroundings.put(&t, .say, address(say))
@@ -271,6 +273,7 @@ fn receive(link: u64, to: ptr, space: u64, until: u64) -> i64 {
   return link_take(link = link, to = to, room = space, until = until)
 }
 fn is_calm(link: u64) -> u32 { return if link_held(link = link) == 0 then 1 else 0 }
+fn wait_links(list: ptr, count: u32, until: u64) { link_wait(list = list, count = count, until = until) }
 fn hang_up(link: u64) { link_end(link = link) }
 
 fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64) -> i64 {

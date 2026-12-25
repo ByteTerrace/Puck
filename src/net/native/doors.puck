@@ -12,6 +12,7 @@ foreign c {
   fn wait_at(s: u64, waiting: i32) -> i32
   fn place_of_socket(s: u64, to: ptr, count: ptr) -> i32
   fn send_there(s: u64, bytes: ptr, count: u64, flags: i32, to: ptr, length: i32) -> i64
+  fn wait_for(all: ptr, count: u64, milliseconds: i32) -> i32
   fn take_there(s: u64, to: ptr, room: u64, flags: i32, from: ptr, length: ptr) -> i64
 }
 
@@ -160,4 +161,35 @@ export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
     return min(u64(some), length(to))
   }
   return none
+}
+
+/// The most sockets that [wait] waits for.
+export const waits_most: u32 = 64
+
+/// A socket that [wait] waits for: until something can be read, and if it [sends] until more can go out as well.
+export struct Watched { socket: u64 = 0 sends: bool = false reads: bool = false can_send: bool = false is_over: bool = false }
+
+/// Waits until one of [all] is ready, [milliseconds] at most, and writes down which are.
+export positional fn wait(all: &[Watched], milliseconds: u32) {
+  let waits = net(name = if is_win then "WSAPoll" else "poll")
+  if waits == null or length(all) == 0 or length(all) > waits_most { return }
+  let step: u64 = if is_win then 16 else 8
+  let list = stack(16 * waits_most)
+  let at: u64 = if is_win then 8 else 4
+  // POLLRDNORM and POLLWRNORM are other bits on Windows.
+  let reads: u16 = if is_win then 0x300 else 1
+  let sends: u16 = if is_win then 0x10 else 4
+  for i in 0..length(all) {
+    let one = list + i * step
+    if is_win { store(u64, one, all[i].socket) } else { store(u32, one, u32(own(all[i].socket) & 0x7FFFFFFF)) }
+    store(u16, one + at, if all[i].sends then reads | sends else reads)
+    store(u16, one + at + 2, 0)
+  }
+  let got = wait_for(at = waits, all = list, count = length(all), milliseconds = i32(min(milliseconds, 60000)))
+  for i in 0..length(all) {
+    let came: u16 = if got > 0 then load(u16, list + i * step + at + 2) else 0
+    // An error or an end shows when somebody reads.
+    all[i].reads = came & (reads | (0x1F & ~sends)) != 0
+    all[i].can_send = came & sends != 0
+  }
 }

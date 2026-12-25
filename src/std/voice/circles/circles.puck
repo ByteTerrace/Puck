@@ -122,6 +122,20 @@ export struct Door {
   package: [u8; MlsGroups.package_most]
 }
 
+/// A frame of sound or pictures that came over the connection, until somebody takes it ([take_frame]).
+export struct Frame { count: u32 in 0..=CircleWire.frame_most = 0 bytes: [u8; CircleWire.frame_most] }
+const frames_most: u32 = 64
+
+/// What came of a part of a file that was asked for or sent: [total] is 0 if there is no such file.
+export struct Part {
+  is_there: bool = false
+  name: [u8; 16]
+  at: u64 = 0
+  total: u64 = 0
+  count: u32 in 0..=CircleWire.part_most + 16 = 0
+  bytes: [u8; CircleWire.part_most + 16]
+}
+
 export struct Circle {
   signer: Hpke.Pair
   who: [u8; 16]
@@ -176,6 +190,12 @@ export struct Circle {
   number: u32 = 0
   talk_group: u32 in 0..groups_most = 0
   talk_room: u16 = CircleWire.nowhere
+  frames: [Frame; frames_most]
+  frames_in: u32 = 0
+  frames_out: u32 = 0
+  part: Part                         /// The part that came last, and how far the host has a file that is sent.
+  stored: u64 = 0
+  stored_name: [u8; 16]
   seconds: u64 = 0                   /// The clock of the host, near enough.
   changes: u32 = 0                   /// Counts what somebody could see.
   keys_changed: u32 = 0              /// Counts changes of the circle's keys, for the sound.
@@ -366,8 +386,73 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
       if why == .stranger and c.way == .waiting { c.way = .refused }
       see(&c)
     }
-    media, stored, part, pong { }
+    media { add_frame(&c, q.rest) }
+    stored {
+      copy(&c.stored_name, q.take(16))
+      c.stored = q.take64()
+    }
+    part {
+      copy(&c.part.name, q.take(16))
+      c.part.at = q.take64()
+      c.part.total = q.take64()
+      let bytes = q.take_row()
+      if q.is_bad or length(bytes) > length(c.part.bytes) { return }
+      for i in 0..length(bytes) { c.part.bytes[i] = bytes[i] }
+      c.part.count = u32(length(bytes))
+      c.part.is_there = true
+    }
+    pong { }
   }
+}
+
+/// Keeps a frame that came, by whatever way. The oldest goes if nobody takes them.
+export positional fn add_frame(c: &Circle, bytes: [u8]) {
+  if length(bytes) == 0 or length(bytes) > CircleWire.frame_most { return }
+  if sat(c.frames_in - c.frames_out) >= frames_most { c.frames_out = sat(c.frames_out + 1) }
+  let one = &c.frames[c.frames_in % frames_most]
+  for i in 0..length(bytes) { one.bytes[i] = bytes[i] }
+  one.count = u32(length(bytes))
+  c.frames_in = sat(c.frames_in + 1)
+}
+
+/// Takes the next frame that came into [to] and returns its length, 0 if there is none.
+export positional fn take_frame(c: &Circle, to: &[u8; CircleWire.frame_most]) -> u32 in 0..=CircleWire.frame_most {
+  if c.frames_out >= c.frames_in {
+    c.frames_in = 0
+    c.frames_out = 0
+    return 0
+  }
+  let i = c.frames_out % frames_most
+  c.frames_out = sat(c.frames_out + 1)
+  to = c.frames[i].bytes
+  return c.frames[i].count
+}
+
+/// Asks for a part of a file, which comes into `part`.
+export positional fn load_part(c: &Circle, name: [u8; 16], at: u64, count: u32) {
+  c.part.is_there = false
+  let w = stack(ask(&c, .load))
+  w.put(name)
+  w.put64(at)
+  w.put32(count)
+  say(&c, w)
+}
+
+/// Sends a part of a file, which is encrypted. `stored` says how far the host has it then.
+export positional fn store_part(c: &Circle, name: [u8; 16], at: u64, total: u64, bytes: [u8]) {
+  let w = stack(ask(&c, .store))
+  w.put(name)
+  w.put64(at)
+  w.put64(total)
+  w.put_row(bytes)
+  say(&c, w)
+}
+
+/// Asks the host for a sign that it is still there.
+export positional fn ping(c: &Circle, number: u64) {
+  let w = stack(ask(&c, .ping))
+  w.put64(number)
+  say(&c, w)
 }
 
 positional fn see(c: &Circle) { wrap(c.changes += 1) }

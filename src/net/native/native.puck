@@ -72,6 +72,7 @@ export fn begin() {
   Surroundings.put(&t, .address_of, address(address_of))
   Surroundings.put(&t, .post, address(post))
   Surroundings.put(&t, .take_post, address(take_post))
+  Surroundings.put(&t, .wait_links, address(wait_links))
   Surroundings.put(&t, .certificates, address(certificates))
   Surroundings.put(&t, .protect, address(protect))
   Surroundings.put(&t, .run, address(run))
@@ -278,6 +279,16 @@ fn take_post(box: u64, from: ptr, to: ptr, space: u64, until: u64) -> i64 {
     return told(got)
   }
   return -1
+}
+
+fn wait_links(list: ptr, count: u32, until: u64) {
+  let all = stack([Doors.Watched; 16])
+  let some = min(count, 16)
+  for i in 0..some { all[i] = Doors.Watched(socket = Link(ptr(load(u64, list + 8 * i))).socket) }
+  let now = Os.now_ns()
+  // The time in whole milliseconds, and no wait that ends at once again and again.
+  let left = if until <= now then 0 else min((until - now + 999999) / 1000000, 60000)
+  Doors.wait(&all[0..some], u32(left))
 }
 
 fn listen(port: u32, got: ptr) -> u64 {

@@ -1,0 +1,438 @@
+/// The host of a circle of friends, a small program for a machine that is always on. It brings what the devices say to each
+/// other and can read none of it (`spec/voice.md`).
+///
+///     voicehost <folder> [--port 18777] [--near] [--name <address>]
+///
+/// The folder has all that it keeps. With `--near` only this machine reaches it, for trials. `--name` is the address by
+/// which others find it, for the invitation that it shows until the first one has come in. Ctrl+C ends it at any moment.
+///
+/// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks. The
+/// program is raw because sockets are.
+raw module VoiceHost takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+import Arenas
+import CircleWire
+import Doors
+import Hpke
+import Invitations
+import Native
+import Os
+import Pages
+import Relays
+import Surroundings
+import Texts
+import WebSockets
+
+const connections_most: u32 = CircleWire.sessions_most
+// How many connections one address can have, so that one machine cannot take all.
+const near_most: u32 = 8
+
+enum Sort { unknown plain web }
+
+struct Connection {
+  is_there: bool = false
+  socket: u64 = 0
+  session: u32 = 0
+  sort: Sort = .unknown
+  place: [u8; 18]
+  asked: [u8; WebSockets.request_most]          // The request of a page, until all of it is there.
+  asked_count: u32 in 0..=WebSockets.request_most = 0
+  front: [u8; 14]                               // The front of the frame that comes, and how much of it is there.
+  front_count: u32 in 0..=14 = 0
+  left: u64 = 0                                 // Bytes of the frame that are still to come, and the place in its mask.
+  turn: u32 = 0
+  kind: WebSockets.Kind = .bytes
+  control: [u8; 125]
+  control_count: u32 in 0..=125 = 0
+  sent: [u8; 256]                               // The front of the frame that goes out, or an answer.
+  sent_count: u32 in 0..=256 = 0
+  frame: u64 = 0                                // Bytes of that frame that are still to go.
+  ends: bool = false
+}
+
+struct Room {
+  relay: Relays.Relay
+  all: [Connection; connections_most]
+  room: [u8; 65536]
+  watched: [Doors.Watched; connections_most + 2]
+}
+
+struct Wishes { folder: [u8] = "" port: u32 = Invitations.usual_port near: bool = false name: [u8] = "" }
+
+positional fn say(parts: [u8]) { let _ = Os.out(text = parts) }
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let kept = stack([[u8; 1024]; 8])
+  let wishes = stack(Wishes)
+  for i in 0..8 {
+    let word = Os.argument(start = start, index = i + 1, to = &kept[i]) else { break }
+    let before: [u8] = if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else ""
+    if word == "--near" {
+      wishes.near = true
+    } else if before == "--port" {
+      wishes.port = u32(clamp(Texts.parse_u64(text = word) else 0, 1, 65535))
+    } else if before == "--name" {
+      wishes.name = word
+    } else if i == 0 {
+      wishes.folder = word
+    }
+  }
+  if wishes.folder == "" {
+    say("voicehost <folder> [--port 18777] [--near] [--name <address>]\n")
+    return 2
+  }
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let _ = Os.listen_quit()
+  return serve(&own, wishes)
+}
+
+// ---- What it keeps of its own: its key, and the invitation for the first one
+
+positional fn path_in(folder: [u8], name: [u8], to: &[u8; 1024]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(folder)
+  w.write("/")
+  w.write(name)
+  w.write("\0")
+  return w.written() else ""
+}
+
+positional fn read_small(path: [u8], to: &[u8]) -> u64 {
+  let file = Surroundings.open_file(path, .reads)
+  if file == 0 { return 0 }
+  let count = Surroundings.read_file(file, 0, &to) else 0
+  Surroundings.close_file(file)
+  return count
+}
+
+// The key of the host. Where the system can seal it for this user alone, it does. Else the file is for this user alone.
+positional fn read_key(folder: [u8], to: &Hpke.Pair) -> bool {
+  let place = stack([u8; 1024])
+  let path = path_in(folder, "key", &place)
+  let kept = stack([u8; 1024])
+  let count = read_small(path, &kept)
+  let plain = stack([u8; 64])
+  if count > 1 {
+    let bytes = kept[1..count] else { return false }
+    var size = length(bytes)
+    if kept[0] == 1 {
+      size = Surroundings.protect(true, bytes, &plain) else { return false }
+    } else if size <= 64 {
+      for i in 0..size { plain[i] = bytes[i] }
+    }
+    if size != 32 { return false }
+    for i in 0..32 { to.private[i] = plain[i] }
+    return Surroundings.public_of(to.private, &to.public)
+  }
+  if not Hpke.make(&to) { return false }
+  var size: u64 = 32
+  kept[0] = 1
+  if let sealed = Surroundings.protect(false, to.private, &kept[1..]) {
+    size = sealed
+  } else {
+    kept[0] = 0
+    for i in 0..32 { kept[1 + i] = to.private[i] }
+    say("This system has no place for secrets, so the key of the host lies in a file for this user alone.\n")
+  }
+  return Surroundings.keep_file(path, kept[0..size + 1] else "")
+}
+
+positional fn read_secret(folder: [u8], to: &[u8; Invitations.secret_bytes]) -> bool {
+  let place = stack([u8; 1024])
+  let path = path_in(folder, "first", &place)
+  if read_small(path, &to) == Invitations.secret_bytes { return true }
+  return Surroundings.random(&to) and Surroundings.keep_file(path, to)
+}
+
+positional fn show_way_in(wishes: Wishes, port: u32, secret: [u8; Invitations.secret_bytes]) {
+  let place = stack(Texts.Writer(to = stack([u8; 300])))
+  place.write(if wishes.name != "" then wishes.name else if wishes.near then "127.0.0.1" else "<this machine>")
+  if wishes.name == "" or Texts.find(text = wishes.name, part = ":") == none {
+    place.write(":")
+    place.write_number(port)
+  }
+  let w = stack(Texts.Writer(to = stack([u8; 600])))
+  w.write("Nobody is in this circle yet. The first one comes in with:\n\n    ")
+  Invitations.write_link(&w, place.shortened(), secret)
+  w.write("\n\nThis works once. Everybody else is invited by somebody who is in.\n")
+  say(w.shortened())
+}
+
+// ---- The wait for everything
+
+positional fn serve(own: &Room, wishes: Wishes) -> u32 {
+  let key = stack(Hpke.Pair)
+  let secret = stack([u8; Invitations.secret_bytes])
+  let name = stack([u8; 16])
+  if not read_key(wishes.folder, &key)
+      or not read_secret(wishes.folder, &secret)
+      or not Invitations.name_of(secret, &name)
+      or not Relays.open(&own.relay, wishes.folder, key, name) {
+    say("The folder cannot be used.\n")
+    return 1
+  }
+  let port = stack([u32; 1])
+  let door = Doors.open(false, wishes.port, wishes.near, port)
+  let box = Doors.open(true, wishes.port, wishes.near, port)
+  if door == 0 or box == 0 {
+    say("The port is taken by another program.\n")
+    return 1
+  }
+  own.relay.box = box
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write("The host is at port ")
+  w.write_number(port[0])
+  w.write(", TCP and UDP.\n")
+  say(w.shortened())
+  if not own.relay.has_founder { show_way_in(wishes, port[0], secret) }
+
+  var tidied: u64 = 0
+  while Os.times_asked() == 0 unbounded {
+    var count: u32 in 0..=connections_most + 2 = 2
+    own.watched[0] = Doors.Watched(socket = door)
+    own.watched[1] = Doors.Watched(socket = box)
+    let which = stack([u8; connections_most + 2])
+    for i in 0..connections_most {
+      let c = &own.all[i]
+      if not c.is_there or count >= connections_most + 2 { continue }
+      own.watched[count] = Doors.Watched(socket = c.socket, sends = has_more(own, i))
+      which[count] = u8(i)
+      count = count + 1
+    }
+    Doors.wait(&own.watched[0..count], 1000)
+    let now = Os.now_ns()
+    let seconds = Os.unix_seconds()
+    if own.watched[1].reads { take_datagrams(&own, box, now) }
+    for k in 2..count {
+      let i = which[k] & 31
+      if own.watched[k].reads { read_from(&own, i, now, seconds) }
+    }
+    if own.watched[0].reads { greet(&own, door, now) }
+    for i in 0..connections_most {
+      if not own.all[i].is_there { continue }
+      flush(&own, i)
+      if own.all[i].ends or Relays.is_over(own.relay, own.all[i].session & 31, now) { hang_up(&own, i) }
+    }
+    if now > sat(tidied + 60000000000) {
+      tidied = now
+      Relays.tidy(&own.relay, seconds)
+    }
+  }
+  say("The host ends.\n")
+  return 0
+}
+
+positional fn take_datagrams(own: &Room, box: u64, now: u64) {
+  let from = stack([u8; 18])
+  let bytes = stack([u8; CircleWire.datagram_most + 1])
+  // Not without an end, so that datagrams cannot keep the connections from their turn.
+  for _ in 0..512 {
+    let count = Doors.take(box, &from, &bytes) else { return }
+    if count <= CircleWire.datagram_most { Relays.take_datagram(&own.relay, from, bytes[0..count], now) }
+  }
+}
+
+positional fn greet(own: &Room, door: u64, now: u64) {
+  for _ in 0..8 {
+    let s = Os.accept(s = door)
+    if s == 0 { return }
+    Os.send_at_once(s = s)
+    let place = stack([u8; 18])
+    let _ = Doors.address_of(s, &place)
+    let near = count(for i in 0..connections_most where own.all[i].is_there and own.all[i].place[0..16] == place[0..16])
+    let free = first(for i in 0..connections_most where not own.all[i].is_there { i }) else connections_most
+    let is_local = place[12] == 127 and place[10] == 0xFF
+    if free >= connections_most or (near >= near_most and not is_local) {
+      Os.close_socket(s = s)
+      continue
+    }
+    let session = Relays.meet(&own.relay, now) else {
+      Os.close_socket(s = s)
+      continue
+    }
+    let c = &own.all[free]
+    c.is_there = true
+    c.socket = s
+    c.session = session
+    c.sort = .unknown
+    c.place = place
+    c.asked_count = 0
+    c.front_count = 0
+    c.left = 0
+    c.control_count = 0
+    c.sent_count = 0
+    c.frame = 0
+    c.ends = false
+  }
+}
+
+positional fn hang_up(own: &Room, i: u32 in 0..connections_most) {
+  let c = &own.all[i]
+  Relays.part(&own.relay, c.session & 31)
+  Os.close_socket(s = c.socket)
+  c.is_there = false
+}
+
+// ---- What comes in
+
+positional fn read_from(own: &Room, i: u32 in 0..connections_most, now: u64, seconds: u64) {
+  let c = &own.all[i]
+  for _ in 0..8 {
+    let got = Os.receive(s = c.socket, to = &own.room)
+    if got < 0 and Os.unfinished() { return }
+    if got <= 0 {
+      c.ends = true
+      return
+    }
+    take_bytes(&own, i, own.room[0..got] else "", now, seconds)
+    if c.ends { return }
+  }
+}
+
+positional fn take_bytes(own: &Room, i: u32 in 0..connections_most, bytes: [u8], now: u64, seconds: u64) {
+  let c = &own.all[i]
+  var rest = bytes
+  if c.sort == .unknown {
+    // The first message of a handshake has 65 bytes, so its first byte is 0. A page begins with `GET `.
+    let first = rest[0] else { return }
+    c.sort = if c.asked_count == 0 and first == 0 then .plain else .unknown
+    if c.sort == .unknown {
+      let room = min(length(rest), sat(WebSockets.request_most - c.asked_count))
+      for k in 0..room { c.asked[c.asked_count + k] = rest[k] else { return } }
+      c.asked_count = u32(min(c.asked_count + room, WebSockets.request_most))
+      let g = WebSockets.answer(c.asked[0..c.asked_count], "puck.voice.v1", &c.sent)
+      match g.what {
+        waits { return }
+        refused {
+          c.ends = true
+          return
+        }
+        answered {
+          c.sort = .web
+          c.sent_count = u32(min(g.count, 256))
+          // Whatever came behind the request belongs to the first frame.
+          let more = sat(c.asked_count - g.used)
+          rest = rest[length(rest) - min(more, length(rest))..]
+        }
+      }
+    }
+  }
+  if c.sort == .plain {
+    Relays.feed(&own.relay, c.session & 31, rest, now, seconds)
+    return
+  }
+  while length(rest) > 0 and not c.ends bound 65537 else { return } {
+    if c.left > 0 {
+      let some = min(length(rest), c.left)
+      let part = stack([u8; 4096])
+      let count = min(some, 4096)
+      for k in 0..count {
+        part[k] = rest[k] ^ (mask_of(c, k))
+      }
+      c.turn = (c.turn + u32(count)) & 3
+      c.left = c.left - count else 0
+      rest = rest[count..]
+      take_part(&own, i, part[0..count], now, seconds)
+      continue
+    }
+    let place = c.front_count
+    if place >= 14 {
+      c.ends = true
+      return
+    }
+    c.front[place] = rest[0]
+    c.front_count = place + 1
+    rest = rest[1..]
+    let f = WebSockets.read(c.front[0..c.front_count])
+    if f.reading == .waits { continue }
+    if f.reading == .wrong or f.kind == .text or f.count > 1 << 20 {
+      c.ends = true
+      return
+    }
+    if c.front_count < f.size { continue }
+    c.left = f.count
+    c.kind = f.kind
+    c.turn = 0
+    // The mask goes to where a part finds it.
+    for k in 0..4 { c.front[k] = c.front[f.size - 4 + k] else 0 }
+    c.front_count = 0
+    if f.count == 0 { take_part(&own, i, "", now, seconds) }
+  }
+}
+
+positional fn mask_of(c: Connection, k: u64) -> u8 { return c.front[(c.turn + k) & 3] }
+
+positional fn take_part(own: &Room, i: u32 in 0..connections_most, bytes: [u8], now: u64, seconds: u64) {
+  let c = &own.all[i]
+  match c.kind {
+    bytes, more { Relays.feed(&own.relay, c.session & 31, bytes, now, seconds) }
+    ping {
+      for k in 0..length(bytes) {
+        let place = c.control_count
+        if place >= 125 { break }
+        c.control[place] = bytes[k]
+        c.control_count = place + 1
+      }
+      // An answer goes between two frames. One that finds no room is left out, and the page asks again.
+      if c.left == 0 and c.frame == 0 and c.sent_count == 0 {
+        let front = stack([u8; 10])
+        let size = WebSockets.write(.pong, c.control_count, &front)
+        for k in 0..size { c.sent[k] = front[k] }
+        for k in 0..c.control_count { c.sent[size + k] = c.control[k] }
+        c.sent_count = size + c.control_count
+      }
+      if c.left == 0 { c.control_count = 0 }
+    }
+    pong { }
+    close, text { c.ends = true }
+  }
+}
+
+// ---- What goes out
+
+positional fn has_more(own: Room, i: u32 in 0..connections_most) -> bool {
+  return own.all[i].sent_count > 0 or length(Relays.waiting(own.relay, own.all[i].session & 31)) > 0
+}
+
+positional fn flush(own: &Room, i: u32 in 0..connections_most) {
+  let c = &own.all[i]
+  let s = c.session & 31
+  for _ in 0..64 {
+    if c.sent_count > 0 {
+      let done = Os.send(s = c.socket, bytes = c.sent[0..c.sent_count])
+      if done <= 0 {
+        if not Os.unfinished() { c.ends = true }
+        return
+      }
+      let some = u32(clamp(done, 0, 256))
+      let left = sat(c.sent_count - some)
+      for k in 0..left { c.sent[k] = c.sent[some + k] else { break } }
+      c.sent_count = min(left, 256)
+      continue
+    }
+    let out = Relays.waiting(own.relay, s)
+    if length(out) == 0 { return }
+    if c.sort == .web and c.frame == 0 {
+      // As much as is there goes as one frame.
+      let front = stack([u8; 10])
+      c.frame = min(length(out), 16384)
+      let size = WebSockets.write(.bytes, c.frame, &front)
+      for k in 0..size { c.sent[k] = front[k] }
+      c.sent_count = size
+      continue
+    }
+    if c.sort == .unknown { return }
+    let part = if c.sort == .web then out[0..min(length(out), c.frame)] else out
+    let done = Os.send(s = c.socket, bytes = part)
+    if done <= 0 {
+      if not Os.unfinished() { c.ends = true }
+      return
+    }
+    Relays.went(&own.relay, s, u64(done))
+    if c.sort == .web { c.frame = sat(c.frame - u64(done)) }
+  }
+}
