@@ -666,12 +666,11 @@ export positional fn set_known(c: &Code, value: u32, like: u32) {
 
 /// Whether a step of [op] gives a number and does nothing else, and reads no memory but tables.
 export positional fn is_expression(op: Pir.Op) -> bool {
-  let n = u8(op)
-  return (n >= 1 and n <= 39 and op != .table and op != .disjoint)
-      or (n >= 45 and n <= 50)
+  return (op.within(.constant, .direction) and op != .table and op != .disjoint)
+      or op.is_comparison()
       or op == .select
       or op == .clamp
-      or (n >= 64 and n <= 73)
+      or op.within(.convert, .insert)
       or op == .offset
       or op == .lookup
       or op == .address
@@ -685,7 +684,7 @@ export positional fn cost(c: &Code, at: u32) -> u32 {
   if op == .constant or op == .prove or op == .vector or op == .extract or op == .insert { return 0 }
   if op == .yield or op == .next or op == .leave { return 0 }
   if op == .store { return c.type(c.read_at(at, 0)).lanes }
-  if op == .add_carry or op == .subtract_borrow or op == .call_pointer { return 1 }
+  if op.has_carry() or op == .call_pointer { return 1 }
   var lanes: u32 = 0
   for v in c.listed(step.results) { wrap(lanes += c.type(v).lanes) }
   return lanes

@@ -1,5 +1,5 @@
-/// Numbers that come of where something begins: the draw words of a module instance, and what tells its populations
-/// from all others.
+/// Numbers that come of where something begins: the draw words of a module instance and of a random source, and what
+/// tells the populations of an instance from all others.
 module Origins
 import Layouts
 import Measures
@@ -13,6 +13,16 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
   h.update("puck.draw.v1\0")
   h.update(world)
   add_text(h = &h, text = instance)
+  finish(h = &h, out = out)
+}
+
+/// Writes the draw words e0, e1 and e2 of a random source (`spec/arithmetic.md` §4) to [out], from the oldest name of
+/// [source] and that of the [block] that draws, which is empty for a timeless source.
+export fn source_draws(out: &[u8; 12], source: [u8], block: [u8]) {
+  let h = stack(Sha256.Hasher)
+  h.update("puck.source.v1\0")
+  add_text(h = &h, text = source)
+  add_text(h = &h, text = block)
   finish(h = &h, out = out)
 }
 

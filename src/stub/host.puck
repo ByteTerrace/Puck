@@ -14,19 +14,12 @@ import Bytes
 import Faults
 import Http
 import Gates
+import HostTables
 import Identities
 import Saves
 import Team
 import Terminal
 import Texts
-
-// SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
-const interface: [u8] = [
-  80, 92, 126, 21, 247, 253, 195, 146, 242, 248, 29, 175, 25, 174, 233, 193, 96, 198, 252, 237, 15, 137, 139, 121, 143,
-  87, 123, 33, 80, 244, 86, 1
-]
-
-const entry_count: u32 = 33
 
 struct State {
   next: ptr            // 32-byte digest of the plan that run swaps to on return code 1.
@@ -67,47 +60,18 @@ export fn table(directory: ptr) -> ptr {
   // Layout: 4 KiB each for table, next plan digest, workers, retired plans, gate table, and last log line.
   let t = Os.reserve(bytes = 24576)
   if t == null { return null }
-  Bytes.copy(to = t, from = address(interface), count = 32)
-  store(u32, t + 32, 1)
-  store(u32, t + 36, Os.platform)
-  store(u32, t + 40, 1)
-  store(u32, t + 44, 4096)
-  store(u32, t + 48, 1)
-  store(u32, t + 52, entry_count)
-  let entries = view_from_pointer(&[ptr], t + 56, entry_count)
-  entries[0] = address(log)
-  entries[1] = address(now_ns)
-  entries[2] = address(sym)
-  entries[3] = address(object)
-  entries[4] = address(fetch)
-  entries[5] = address(keep)
-  entries[6] = address(release)
-  entries[7] = address(map)
-  entries[8] = address(unmap)
-  entries[9] = address(exported)
-  entries[10] = address(reserve)
-  entries[11] = address(seal)
-  entries[12] = address(commit)
-  entries[13] = address(decommit)
-  entries[14] = address(thread)
-  entries[15] = address(wait)
-  entries[16] = address(wake)
-  entries[17] = address(quiescent)
-  entries[18] = address(gate)
-  entries[19] = address(next)
-  entries[20] = address(stage_stub)
-  entries[21] = address(spawn)
-  entries[22] = address(install)
-  entries[23] = address(cpu)
-  entries[24] = address(ready)
-  entries[25] = address(quit)
-  entries[26] = address(save)
-  entries[27] = address(saved)
-  entries[28] = address(edit)
-  entries[29] = address(team)
-  entries[30] = address(attempt)
-  entries[31] = address(each)
-  entries[32] = address(recall)
+  let head = &HostTables.Head(t)
+  HostTables.digest(out = head.digest)
+  head.version = HostTables.version
+  head.platform = Os.platform
+  head.isa = 1
+  head.page_bytes = 4096
+  head.capabilities = 1
+  head.count = HostTables.count
+  let entries = view_from_pointer(&[ptr], t + size(HostTables.Head), HostTables.count)
+  for i in 0..HostTables.count {
+    entries[i] = entry(call = HostTables.Call(i))
+  }
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
   Cas.set_root(at = directory)
   let s = &State(address(state))
@@ -121,6 +85,45 @@ export fn table(directory: ptr) -> ptr {
   Gates.init(table = t + 16384)
   Os.steady_waits()
   return t
+}
+
+// The function that a node calls as [call].
+fn entry(call: HostTables.Call) -> ptr {
+  return match call {
+    log { address(log) }
+    now_ns { address(now_ns) }
+    sym { address(sym) }
+    object { address(object) }
+    fetch { address(fetch) }
+    store { address(keep) }
+    release { address(release) }
+    map { address(map) }
+    unmap { address(unmap) }
+    export { address(exported) }
+    reserve { address(reserve) }
+    seal { address(seal) }
+    commit { address(commit) }
+    decommit { address(decommit) }
+    thread { address(thread) }
+    wait { address(wait) }
+    wake { address(wake) }
+    quiescent { address(quiescent) }
+    gate { address(gate) }
+    next { address(next) }
+    stage_stub { address(stage_stub) }
+    spawn { address(spawn) }
+    install { address(install) }
+    cpu { address(cpu) }
+    ready { address(ready) }
+    quit { address(quit) }
+    save { address(save) }
+    saved { address(saved) }
+    edit { address(edit) }
+    team { address(team) }
+    attempt { address(attempt) }
+    each { address(each) }
+    recall { address(recall) }
+  }
 }
 
 /// Reserves the memory that protected calls need ([Faults]). Returns `false` if the OS refuses it.

@@ -1024,17 +1024,11 @@ positional fn blocks_of(w: &Work, plan: &Blueprints.Plan, sheets: [u32]) -> [Der
   return blocks
 }
 
-// The digest by which a plan knows from which arena a state comes: of what lies in it, and where.
+// The digest of the arena of [plan].
 positional fn arena(w: &Work, plan: &Blueprints.Plan) -> [u8] {
-  let p = stack(w.pen())
-  let _ = p.raw_bytes("puck.arena.v1\0")
-  let _ = (p.word(plan.arena), p.word(length(plan.blocks)))
-  for one in plan.blocks {
-    let _ = p.string(one.key)
-    let _ = p.digest(one.layout)
-    let _ = (p.word(one.offset), p.word(one.bytes))
-  }
-  return w.digest(w.written(&p))
+  let all: &[u8] = w.supply.zeros(Pens.digest_bytes)
+  if let out = &all[0..Pens.digest_bytes] { Blueprints.arena_digest(it = &plan, out = out) }
+  return all
 }
 
 // Derives the program that takes a state [before] to the plan, for a state from the arena [from].

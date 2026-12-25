@@ -9,7 +9,9 @@ Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
 [Contracts](contracts/) say what two programs hand each other, such as the launcher and
-the node, or the compiler and the node: both sides take it from there.
+the node, or the compiler and the node: both sides take it from there. Such are the
+[table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
+[digests of a plan](contracts/plandigests.puck) and the [draw words](contracts/origins.puck).
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 

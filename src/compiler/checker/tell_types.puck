@@ -2213,13 +2213,13 @@ export positional fn hide(c: &Checking.Checking, node: u32) {
   )
 }
 
-/// Tells that the `match` [node] is over [found], which is no enum.
+/// Tells that the `match` [node] is over [found], which is no enum and no whole number.
 export positional fn matched(c: &Checking.Checking, node: u32, found: Checking.Found) {
   let what = c.first(node)
   if c.row(found.type).is.form == .maybe or c.row(found.type).is.marks & .optional != .none {
     if not start(&c, what) { return }
     let of = c.tree.span(what)
-    let say = "This value may be `none`, and `match` needs an enum\nhelp: Open it first, as in `if let one = {}`."
+    let say = "This value may be `none`, and `match` needs an enum or a whole number\nhelp: Open it first, as in `if let one = {}`."
     c.told.book.tell(.T032, of.start, of.end, say, "", "")
     return
   }
@@ -2229,7 +2229,7 @@ export positional fn matched(c: &Checking.Checking, node: u32, found: Checking.F
     .T030,
     at.start,
     at.end,
-    "`match` needs an enum, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
+    "`match` needs an enum or a whole number, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
     actual(&c, found),
     "",
   )

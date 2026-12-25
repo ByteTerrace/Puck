@@ -76,6 +76,9 @@ MigrateEnv, 8-aligned
 28        u32 0
 ```
 
+[TickEnvs](../src/std/contracts/tickenvs.puck) holds `TickEnv` for the node, which fills it, and
+for the compiler, whose code reads it.
+
 The stub’s [boot record](../src/std/contracts/boots.puck) stays read-only until `run` returns.
 [Boots](../src/std/contracts/boots.puck) requires nonempty families and nonzero starting
 and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5.
@@ -159,9 +162,10 @@ off        field
 ```
 
 Hash the entries below as ASCII including
-the final LF. The [checker](../src/compiler/checker/hosts.puck) and
-[stub](../src/stub/host.puck) use this order. Before calling even `log`,
-compare the digest to `host_interface_hash`. Return 5 on mismatch (`ABI01`).
+the final LF. [HostTables](../src/std/contracts/hosttables.puck) holds these fields, the
+entries and their digest. The [checker](../src/compiler/checker/hosts.puck) and
+[stub](../src/stub/host.puck) take them from there. Before calling even `log`,
+compare the digest to `host_interface_hash`, which is that of the compiler. Return 5 on mismatch (`ABI01`).
 
 ```
 0 log fn(ptr,u64)->()

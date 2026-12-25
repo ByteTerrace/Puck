@@ -7,9 +7,9 @@ state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), uses = .rea
 export fn run(m: &State, p: &Kinds.Shape) -> u32 {
   match m.row.phase {
     idle { m.row.phase = .busy }
-    // says A012 placeholder
-    else { }
     busy { m.row.phase = .idle }
+    // says A012 fix
+    else { }
   }
   return Kinds.grow(s = &p) & Kinds.sizes[1]
 }

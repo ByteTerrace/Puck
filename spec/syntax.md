@@ -72,6 +72,7 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `a && b \|\| !c` | `a and b or not c` |
 | `c ? a : b` | `if c then a else b` |
 | `if (a) x = 1;` | `if a { x = 1 }`, always with braces and without semicolons |
+| `switch (op) { case 0: case 1: f(); break; default: g(); }` | `match op { 0, 1 { f() } 0x40..=0x7F { h() } else { g() } }`, where one arm runs |
 | `null`, `nil`, `Some(x)`, exceptions | `none` in a `T?`, and plain `x` |
 | `x!`, `x?.y`, `x ?? 0` | `x else 0`, `let y = x else { return }`, `if let y = x { ... }` |
 | `f(1, 2)` | `f(a = 1, b = 2)`, in the order of the declaration. The one before the dot and a last single one go without |
@@ -119,6 +120,7 @@ fn low(n: u64) -> u32? {
   function that gives memory back says `ends of` or `ends of since to`.
 - `x.f(y)` calls `f(x, y)` from the module that declares the type of `x`.
 - A variant is written `.food(2)`, or `Sort.food(2)` where no type is known. `match` names every variant.
+  An `else` in it takes the rest of the numbers, or five and more variants.
 - `for x in v` gives values to read. To write, go by index: `for i in 0..length(v)`.
 - `==` compares what views hold, not where they lie.
 - `//` is for how, `///` for what an export does, with `[name]` as a link.
