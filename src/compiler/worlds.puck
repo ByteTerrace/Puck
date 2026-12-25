@@ -1379,7 +1379,7 @@ positional fn budget(w: &Work, id: u32) {
 // ---- A node
 
 // The systems for which there are nodes, by their numbers in a plan.
-const systems: [[u8]] = ["", "windows", "linux"]
+const systems: [[u8]] = ["", "windows", "linux", "web"]
 // The most worlds, or plans on their way out, that a node can have.
 const most_limit: u64 = 65536
 // What the launcher calls, by the kinds of its numbers.

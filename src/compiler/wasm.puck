@@ -41,6 +41,8 @@ export struct Made { bytes: &[u8] tables_at: [u32] constants_at: u32 cells_at: u
 
 const crc_bytes: u32 = 8192
 const cell_bytes: u32 = 64
+// The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
+const most_pages: u32 = 262144
 
 positional fn put_word(room: &Supplies.Supply, to: &Lists.List(u8), n: u32) {
   for k in 0..4 { room.push(&to, u8((n >> (8 * k)) & 255)) }
@@ -115,6 +117,7 @@ export positional fn write(
   room.push(&imports, 0)
   WasmBytes.number(&room, &imports, w.signature("\u{7E}", ""))
   let numbers: &[u32] = room.zeros(m.externals.count)
+  let foreign: &[bool] = room.zeros(m.externals.count)
   var slot: u32 = 0
   for k in 0..m.externals.count {
     let one = m.externals.get(k) else { break }
@@ -123,14 +126,20 @@ export positional fn write(
       slot = sat(slot + 1)
     } else {
       put_name(&room, &imports, Pir.text(of = &m, symbol = one.library), Pir.text(of = &m, symbol = one.symbol))
+      foreign[k] = true else { break }
     }
     room.push(&imports, 0)
     WasmBytes.number(&room, &imports, w.signature(types_of(&room, &m, one.takes), types_of(&room, &m, one.gives)))
     numbers[k] = k + 1 else { break }
   }
   w.imports = numbers
+  w.foreign = foreign
   put_name(&room, &imports, "env", "memory")
-  room.push_all(&imports, [2, 4, 0])
+  // Its addresses have 64 bits, and it has a limit, without which none can be shared.
+  room.push(&imports, 2)
+  let flags_at = imports.count
+  room.push_all(&imports, [5, 0])
+  WasmBytes.number(&room, &imports, most_pages)
   put_name(&room, &imports, "env", "table")
   room.push_all(&imports, [1, 0x70, 4, 0])
   put_name(&room, &imports, "env", "stack")
@@ -239,6 +248,9 @@ export positional fn write(
   put_word(&room, &head, clamp(cells + u64(m.cells.count) * cell_bytes))
   put_word(&room, &head, w.elements.count)
   put_word(&room, &head, clamp(most))
+  put_word(&room, &head, wrap(u32(length(exports))))
+  let shares_at = head.count
+  put_word(&room, &head, 0)
   put_word(&room, &head, count(for f in m.functions.used() where f.depth != 0))
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
@@ -248,8 +260,11 @@ export positional fn write(
     }
   }
   WasmBytes.section(&room, &out, 0, head.used())
+  let words_at = out.count - min(head.count, out.count)
   WasmBytes.section(&room, &out, 1, types.used())
   WasmBytes.section(&room, &out, 2, imports.used())
+  let own_flags = sat(out.count - sat(imports.count - flags_at))
+  if let to = &out.used()[u64(words_at) + shares_at..u64(words_at) + shares_at + 4] { store(u32, to, own_flags) }
   WasmBytes.section(&room, &out, 3, functions.used())
   WasmBytes.section(&room, &out, 7, shown.used())
   if w.elements.count > 0 {

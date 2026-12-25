@@ -1,300 +1,280 @@
-// What a page gives the programs of the engine, and nothing more: files in memory, a clock, a place for text, and the
-// calls of WebGPU. `src/stub/web/os.puck` and `src/player` say what each function means. Addresses are BigInts, as all
-// numbers of 64 bits are between WebAssembly and JavaScript.
+// The page: it loads the parts, keeps what is to stay in the browser, hands on what the player does, and shows what the
+// programs say. Playing is `puck run`, the launcher that `src/stub` is on every system, on the thread of the page. What
+// an author does is `puckc`, in a worker for each command, and `puckc run` takes edits into the world that plays.
 
-const unit = 65536;
-const stack_bytes = 64 << 20;
+import { Card } from './card.js';
+import { Files, Program, isolated, unpack } from './system.js';
 
-// ---- Files
+const at = id => document.getElementById(id), log = at('log'), canvas = at('canvas');
+const asks = new URLSearchParams(location.search), only = asks.get('play');
+const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
+const say = (kind, text) => {
+  const line = document.createElement('span');
+  line.className = kind === 2 ? 'wrong' : kind === 3 ? 'own' : ''; line.textContent = text;
+  log.append(line);
+  while (log.childNodes.length > 2000) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+};
 
-export class Files {
-  constructor() { this.all = new Map(); this.folders = new Set(['/']); this.open = [null]; }
-  whole(path) {
-    const parts = [];
-    for (const part of path.split('/')) if (part === '..') parts.pop(); else if (part && part !== '.') parts.push(part);
-    return '/' + parts.join('/');
+// ---- What stays in the browser
+
+// Files by their paths in IndexedDB, which each browser has. All that one turn changed goes in one step, so what is
+// there is what the files were at one moment.
+class Kept {
+  static async open() {
+    const kept = new Kept();
+    // Two pages of one game would write over each other's saves: the second one keeps nothing.
+    kept.mine = !navigator.locks || await new Promise(done => navigator.locks.request('puck', { ifAvailable: true }, lock => { done(lock !== null); return lock && new Promise(() => {}); }));
+    try { kept.base = await new Promise((done, fail) => { const ask = indexedDB.open('puck', 1); ask.onupgradeneeded = () => ask.result.createObjectStore('files'); ask.onsuccess = () => done(ask.result); ask.onerror = () => fail(ask.error); }); } catch { kept.mine = false; }
+    if (!kept.mine) say(2, 'This page keeps nothing: another one has the game open, or the browser gives no place for it.\n');
+    navigator.storage?.persist?.();
+    return kept;
   }
-  folders_to(path) { for (let at = path.indexOf('/', 1); at > 0; at = path.indexOf('/', at + 1)) this.folders.add(path.slice(0, at)); }
-  put(path, bytes) { path = this.whole(path); this.folders_to(path); this.all.set(path, { bytes, count: bytes.length }); }
-  get(path) { const file = this.all.get(this.whole(path)); return file && file.bytes.subarray(0, file.count); }
-  names(path, folders) {
-    const front = this.whole(path) === '/' ? '/' : this.whole(path) + '/';
-    const names = [];
-    for (const one of folders ? this.folders : this.all.keys()) {
-      if (one.length > front.length && one.startsWith(front) && one.indexOf('/', front.length) < 0) names.push(one.slice(front.length));
-    }
-    return names.sort();
-  }
-}
-
-// ---- Programs
-
-// A program in memory of its own, with what [more] gives it beside the files.
-export class Program {
-  constructor(files, args, say, more = {}) {
-    this.files = files; this.args = args; this.say = say; this.more = more; this.names = [];
-    this.memory = new WebAssembly.Memory({ address: 'i64', initial: BigInt(stack_bytes / unit + 1), maximum: 262144n });
-    this.table = new WebAssembly.Table({ element: 'anyfunc', address: 'i64', initial: 1n });
-    this.stack = new WebAssembly.Global({ value: 'i64', mutable: true }, BigInt(stack_bytes + unit));
-    this.end = stack_bytes + unit;
-    this.text = new TextDecoder(); this.bytes = new TextEncoder();
-  }
-  view(at, count) { return new Uint8Array(this.memory.buffer, Number(at), Number(count)); }
-  string(at) { const all = new Uint8Array(this.memory.buffer); let end = Number(at); while (all[end]) end++; return this.text.decode(all.slice(Number(at), end)); }
-  put(to, room, text) { const bytes = this.bytes.encode(text); if (bytes.length > Number(room)) return -1n; this.view(to, bytes.length).set(bytes); return BigInt(bytes.length); }
-  grow(end) { const more = Math.ceil((end - this.memory.buffer.byteLength) / unit); if (more <= 0) return 1; try { this.memory.grow(BigInt(more)); return 1; } catch { return 0; } }
-
-  // Puts [module] into the memory, with its constants at [base] or behind all else, and the functions [called] of others.
-  place(module, base, called = {}) {
-    const need = new DataView(WebAssembly.Module.customSections(module, 'puck')[0]);
-    if (base === undefined) { base = this.end; this.end = Math.ceil((base + need.getUint32(0, true)) / unit) * unit; this.grow(this.end); }
-    const first = this.table.length;
-    this.table.grow(BigInt(need.getUint32(4, true)));
-    const constant = value => new WebAssembly.Global({ value: 'i64' }, value);
-    return new WebAssembly.Instance(module, {
-      env: { memory: this.memory, table: this.table, stack: this.stack, base: constant(BigInt(base)), first: constant(first), fault: at => { throw new Error(this.string(at)); } },
-      m: called, page: this.system(), ...this.more,
+  // The files whose paths begin with [front].
+  read(front) {
+    if (!this.base) return [];
+    return new Promise((done, fail) => {
+      const range = IDBKeyRange.bound(front, front + '\uffff'), files = this.base.transaction('files').objectStore('files'), names = files.getAllKeys(range), all = files.getAll(range);
+      all.onsuccess = () => done(names.result.map((name, k) => [name, all.result[k]])); all.onerror = () => fail(all.error);
     });
   }
-  run(module) { this.instance = this.place(module); return this.instance.exports.entry(0n); }
-
-  system() {
-    const f = this.files;
-    return {
-      say: (kind, at, count) => this.say(kind, this.text.decode(this.view(at, count).slice())),
-      now: () => BigInt(Math.round(performance.now() * 1e6)),
-      seconds: () => BigInt(Math.floor(Date.now() / 1000)),
-      chance: (to, count) => { crypto.getRandomValues(this.view(to, count)); },
-      heap: () => BigInt(this.end),
-      grow_to: end => this.grow(Number(end)),
-      argument_of: (nth, to, room) => nth < this.args.length ? this.put(to, room, this.args[nth]) : -1n,
-      variable_of: (name, to, room) => { const value = (this.variables ?? {})[this.string(name)]; return value === undefined ? -1n : this.put(to, room, value); },
-      folder_make: path => { const own = f.whole(this.string(path)); if (f.folders.has(own)) return 0; f.folders_to(own); f.folders.add(own); return 1; },
-      folder_is: path => f.folders.has(f.whole(this.string(path))) ? 1 : 0,
-      entry_name: (path, folders, nth, to, room) => {
-        if (nth === 0) this.names.push(f.names(this.string(path), folders));
-        const names = this.names[this.names.length - 1];
-        if (nth < names.length) return this.put(to, room, names[nth]);
-        this.names.pop();
-        return -1n;
-      },
-      file_open: (path, how) => {
-        path = f.whole(this.string(path));
-        let file = f.all.get(path);
-        if (how === 0 ? !file : how === 1 && file) return 0;
-        if (!file) { f.folders_to(path); file = { bytes: new Uint8Array(4096), count: 0 }; f.all.set(path, file); }
-        f.open.push({ file, at: how === 2 ? file.count : 0 });
-        return f.open.length - 1;
-      },
-      file_size_of: file => BigInt(f.open[file].file.count),
-      file_read: (file, to, count) => {
-        const own = f.open[file], some = Math.min(Number(count), own.file.count - own.at);
-        this.view(to, some).set(own.file.bytes.subarray(own.at, own.at + some));
-        own.at += some;
-        return BigInt(some);
-      },
-      file_write: (file, from, count) => {
-        const own = f.open[file], end = own.at + Number(count);
-        if (end > own.file.bytes.length) { const more = new Uint8Array(Math.max(end, 2 * own.file.bytes.length)); more.set(own.file.bytes.subarray(0, own.file.count)); own.file.bytes = more; }
-        own.file.bytes.set(this.view(from, count), own.at);
-        own.at = end; own.file.count = Math.max(own.file.count, end);
-        return count;
-      },
-      file_seek: (file, at) => { f.open[file].at = Number(at); },
-      file_close: file => { f.open[file] = null; while (f.open.length > 1 && !f.open[f.open.length - 1]) f.open.pop(); },
-      file_move: (from, to) => { from = f.whole(this.string(from)); to = f.whole(this.string(to)); const file = f.all.get(from); if (!file) return 0; f.all.delete(from); f.folders_to(to); f.all.set(to, file); return 1; },
-      file_remove: path => f.all.delete(f.whole(this.string(path))) ? 1 : 0,
-    };
+  write(all) {
+    if (!this.mine) return;
+    const change = this.base.transaction('files', 'readwrite', { durability: 'relaxed' }), files = change.objectStore('files');
+    for (const [path, bytes] of all) if (bytes) files.put(bytes, path); else files.delete(path);
+    change.onabort = () => say(2, `The browser kept no save: ${change.error?.message}\n`);
   }
+  clear(front) { if (this.mine) this.base.transaction('files', 'readwrite').objectStore('files').delete(IDBKeyRange.bound(front, front + '\uffff')); }
 }
 
-// ---- Worlds
+// ---- What the player does
 
-// What a player asks beside the files: images beside itself, frames, and what is pressed.
-export class Player {
-  constructor(files, args, say, gpu) {
-    this.images = []; this.pressed = new Int32Array(4); this.call = null;
-    const own = {
-      image: (code, bytes, count, base, slots, slot_count) => {
-        const p = this.program, at = new DataView(p.memory.buffer), called = {};
-        for (let k = 0; k < slot_count; k++) {
-          const from = Number(slots) + 8 * k;
-          called[k] = this.images[at.getUint32(from, true)].exports['e' + at.getUint32(from + 4, true)];
-        }
-        this.images[code] = p.place(new WebAssembly.Module(p.view(bytes, count).slice()), Number(base), called);
-        return 1;
-      },
-      export_of: (code, ordinal) => { const table = this.program.table, at = table.grow(1n); table.set(at, this.images[code].exports['e' + ordinal]); return at; },
-      each_frame: call => { this.call = this.program.table.get(call); },
-      pad: to => { new Int32Array(this.program.memory.buffer, Number(to), 4).set(this.pressed); },
-    };
-    this.program = new Program(files, args, say, { gpu: gpu ? gpu.calls(this) : new Proxy({}, { get: () => () => 0 }) });
-    const system = this.program.system.bind(this.program);
-    this.program.system = () => ({ ...system(), ...own });
+// The events of devices, as `Devices.Event` has them: 1 an axis, 2 a button, 7 the window, 8 a device that comes or goes.
+const heard = [];
+let bell = [];
+const tell = (kind, code, device, value) => { heard.push([kind, code, device, value]); for (const [program, word] of bell.splice(0)) if (!program.dead) program.ring(word); };
+const events = (program, to, most, word) => {
+  const count = Math.min(most, heard.length), out = new Int32Array(program.memory.buffer, Number(to), 4 * count);
+  heard.splice(0, count).forEach((one, k) => out.set(one, 4 * k));
+  bell = [[program, word]];
+  return count;
+};
+
+const full = 32767, south = 0x130;
+// A device and what it told last.
+class Device {
+  constructor(number) { this.number = number; this.axes = [0, 0]; this.buttons = 0; this.here = false; }
+  set(x, y, buttons) {
+    const axes = [x, y].map(one => Math.round(Math.max(-1, Math.min(1, one)) * full));
+    if (!this.here) { if (!axes[0] && !axes[1] && !buttons) return; this.come(); }
+    axes.forEach((one, k) => { if (one !== this.axes[k]) tell(1, k, this.number, one); });
+    for (let bit = 0; bit < 16; bit++) if ((buttons ^ this.buttons) >> bit & 1) tell(2, south + bit, this.number, buttons >> bit & 1);
+    this.axes = axes; this.buttons = buttons;
   }
+  come() { if (!this.here) { this.here = true; tell(8, 0, this.number, 1); } }
+  go() { if (this.here) tell(8, 0, this.number, 0); this.here = false; this.axes = [0, 0]; this.buttons = 0; }
 }
 
-// ---- WebGPU
+// Keys: the stick, and buttons by their bits in `Gamepads.Gamepad`.
+const sticks = { ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0], ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1] };
+const buttons = { Space: 0, Enter: 1, KeyE: 3, KeyQ: 4, ShiftLeft: 6, ShiftRight: 7, KeyZ: 8, KeyC: 9, Backspace: 10, Escape: 11 };
+const keyboard = new Device(1), touch = new Device(2), pads = new Map(), held = new Set();
+const typed = () => {
+  let x = 0, y = 0, bits = 0;
+  for (const code of held) { x += sticks[code]?.[0] ?? 0; y += sticks[code]?.[1] ?? 0; if (code in buttons) bits |= 1 << buttons[code]; }
+  keyboard.set(x, y, bits);
+};
+const press = (event, down) => {
+  if (/^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(event.target.tagName) || event.ctrlKey || event.metaKey || event.altKey || !(event.code in sticks || event.code in buttons)) return;
+  event.preventDefault();
+  if (down) held.add(event.code); else held.delete(event.code);
+  typed();
+};
+addEventListener('keydown', event => press(event, true)); addEventListener('keyup', event => press(event, false));
+addEventListener('blur', () => { held.clear(); typed(); });
 
-const use = globalThis.GPUBufferUsage;
+// A finger or the mouse is a stick around the place where it went down. A short tap is the south button, and a second
+// finger the east one.
+const fingers = new Map();
+const touched = extra => {
+  const [first] = fingers.values(), reach = Math.max(40, Math.min(canvas.clientWidth, canvas.clientHeight) / 8);
+  touch.set(first ? (first.x - first.from[0]) / reach : 0, first ? (first.y - first.from[1]) / reach : 0, (fingers.size > 1 ? 2 : 0) | (extra ?? 0));
+};
+canvas.addEventListener('pointerdown', event => { canvas.focus(); canvas.setPointerCapture(event.pointerId); fingers.set(event.pointerId, { from: [event.clientX, event.clientY], x: event.clientX, y: event.clientY, time: performance.now() }); touched(); });
+canvas.addEventListener('pointermove', event => { const one = fingers.get(event.pointerId); if (one) { one.x = event.clientX; one.y = event.clientY; touched(); } });
+const lift = event => {
+  const one = fingers.get(event.pointerId);
+  if (!fingers.delete(event.pointerId)) return;
+  const taps = performance.now() - one.time < 250 && Math.hypot(one.x - one.from[0], one.y - one.from[1]) < 8;
+  touched(taps ? 1 : 0);
+  if (taps) setTimeout(() => touched(), 100);
+};
+canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 
-// The card and a canvas. What takes time in WebGPU is done before a world starts, so no call has to wait.
-export class Card {
-  static async open(canvas, say) {
-    const adapter = await navigator.gpu?.requestAdapter();
-    if (!adapter) throw new Error('this browser gives no WebGPU adapter');
-    if (!navigator.gpu.wgslLanguageFeatures.has('immediate_address_space')) throw new Error('this browser has no immediates in WebGPU (Chrome 149 has them)');
-    const card = new Card();
-    card.canvas = canvas; card.say = say; card.pipelines = [null];
-    card.device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
-    card.device.addEventListener('uncapturederror', event => say(2, event.error.message + '\n'));
-    card.format = navigator.gpu.getPreferredCanvasFormat();
-    card.context = canvas.getContext('webgpu');
-    // The passes give linear colours, and the canvas has them as sRGB.
-    card.context.configure({ device: card.device, format: card.format, viewFormats: [card.format + '-srgb'], alphaMode: 'opaque' });
-    const layout = (visibility, last) => card.device.createBindGroupLayout({ entries: [0, 1].map(binding => ({ binding, visibility, buffer: { type: binding ? last : 'read-only-storage' } })) });
-    card.groups = [layout(GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, 'read-only-storage'), layout(GPUShaderStage.COMPUTE, 'storage')];
-    card.layouts = card.groups.map(group => card.device.createPipelineLayout({ bindGroupLayouts: [group], immediateSize: 24 }));
-    return card;
+// The buttons of a standard gamepad by their bits: those of a pad on Linux, which the engine has for all systems.
+const standard = [0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, , , , , 12];
+const poll = () => {
+  for (const pad of navigator.getGamepads?.() ?? []) {
+    if (!pad?.connected) continue;
+    let own = pads.get(pad.index), bits = 0;
+    if (!own) pads.set(pad.index, own = new Device(100 + pad.index));
+    own.come();
+    pad.buttons.forEach((one, k) => { if (one.pressed && standard[k] !== undefined) bits |= 1 << standard[k]; });
+    const cross = k => pad.buttons[k]?.pressed ? 1 : 0;
+    own.set((pad.axes[0] ?? 0) + cross(15) - cross(14), (pad.axes[1] ?? 0) + cross(13) - cross(12), bits);
   }
+};
+addEventListener('gamepaddisconnected', ({ gamepad }) => pads.get(gamepad.index)?.go());
 
-  calls(player) {
-    const device = this.device, view = (at, count) => player.program.view(at, count);
-    const shader = (at, count) => {
-      const module = device.createShaderModule({ code: new TextDecoder().decode(view(at, count).slice()) });
-      module.getCompilationInfo().then(info => { for (const one of info.messages) this.say(2, `wgsl ${one.lineNum}:${one.linePos} ${one.message}\n`); });
-      return module;
-    };
-    let shown, encoder, pass, depth, deep, view_of, clear, bound;
-    const kernels = () => { if (!pass) { pass = encoder.beginComputePass(); pass.setBindGroup(0, bound[1]); } };
-    const drawing = () => {
-      if (pass?.dispatchWorkgroups) { pass.end(); pass = null; }
-      if (pass) return;
-      pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: view_of, loadOp: 'clear', storeOp: 'store', clearValue: clear }],
-        ...(deep ? { depthStencilAttachment: { view: depth.createView(), depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 0 } } : {}),
-      });
-      pass.setBindGroup(0, bound[0]);
-    };
-    return {
-      buffers: (count, work) => {
-        const buffer = bytes => device.createBuffer({ size: Math.max(Number(bytes), 16), usage: use.STORAGE | use.COPY_DST });
-        shown = buffer(count);
-        const worked = buffer(work);
-        bound = this.groups.map(layout => device.createBindGroup({ layout, entries: [shown, worked].map((buffer, binding) => ({ binding, resource: { buffer } })) }));
-      },
-      // As `Drawing.pipeline_for` numbers them: the blend, 4 where a pass has depth, 8 for one that tests it, 16 a kernel.
-      pipeline: (vertex, vertex_count, fragment, fragment_count, how) => {
-        if (how === 16) return this.pipelines.push(device.createComputePipeline({ layout: this.layouts[1], compute: { module: shader(vertex, vertex_count), entryPoint: 'main' } })) - 1;
-        const blend = how & 3, part = { srcFactor: 'one', dstFactor: blend === 1 ? 'one-minus-src-alpha' : 'one', operation: 'add' };
-        return this.pipelines.push(device.createRenderPipeline({
-          layout: this.layouts[0],
-          vertex: { module: shader(vertex, vertex_count), entryPoint: 'main' },
-          fragment: { module: shader(fragment, fragment_count), entryPoint: 'main', targets: [{ format: this.format + '-srgb', ...(blend ? { blend: { color: part, alpha: part } } : {}) }] },
-          primitive: { topology: 'triangle-list' },
-          ...(how & 4 ? { depthStencil: { format: 'depth32float', depthCompare: how & 8 ? 'greater-equal' : 'always', depthWriteEnabled: !!(how & 8) && !blend } } : {}),
-        })) - 1;
-      },
-      show: (from, count) => { if (count) device.queue.writeBuffer(shown, 0, view(from, count)); },
-      open: (from, is_deep) => {
-        const target = this.context.getCurrentTexture();
-        view_of = target.createView({ format: this.format + '-srgb' });
-        clear = [...new Float32Array(player.program.memory.buffer, Number(from), 4)];
-        deep = is_deep;
-        if (deep && (depth?.width !== target.width || depth.height !== target.height)) { depth?.destroy(); depth = device.createTexture({ size: [target.width, target.height], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT }); }
-        encoder = device.createCommandEncoder(); pass = null;
-      },
-      dispatch: (pipeline, pushed, groups) => { kernels(); pass.setPipeline(this.pipelines[pipeline]); pass.setImmediates(0, view(pushed, 24)); pass.dispatchWorkgroups(groups); },
-      draw: (pipeline, pushed, vertices, instances) => { drawing(); pass.setPipeline(this.pipelines[pipeline]); pass.setImmediates(0, view(pushed, 24)); pass.draw(vertices, instances); },
-      close: () => { drawing(); pass.end(); device.queue.submit([encoder.finish()]); player.frames = (player.frames ?? 0) + 1; },
-    };
+// ---- The parts
+
+const load = async path => { const got = await fetch(path); if (!got.ok) throw new Error(`the page has no ${path}`); return new Uint8Array(await got.arrayBuffer()); };
+const later = work => { let made; return () => made ??= work(); };
+// What only an author needs comes when somebody edits or asks.
+const author_parts = later(async () => {
+  const [bytes, sources] = await Promise.all([load('puckc.wasm'), load('sources')]);
+  const files = unpack(sources);
+  files.put('/web/launcher.wasm', await launcher_bytes());
+  return { bytes, module: await WebAssembly.compile(bytes), files };
+});
+const launcher_bytes = later(() => load('launcher.wasm'));
+
+// ---- Playing
+
+let card, player, kept;
+
+// The world of the store [name] under /out/run, and the program that plays it.
+class Player {
+  constructor(name, files) {
+    this.name = name; this.files = files; this.root = '/out/run/' + name;
+    files.listeners.push(all => kept.write(all.filter(([path]) => !path.endsWith('/running') && !path.endsWith('/log.txt'))));
   }
-}
-
-// ---- The compiler, on a thread of its own
-
-if (typeof WorkerGlobalScope !== 'undefined') {
-  onmessage = ({ data }) => {
-    const files = new Files();
-    for (const [path, bytes] of data.files) files.put(path, bytes);
-    let code = 1;
-    try { code = new Program(files, data.args, (kind, text) => postMessage({ kind, text })).run(data.module); } catch (error) { postMessage({ kind: 2, text: error.stack + '\n' }); }
-    postMessage({ code, files: [...files.all].filter(([path]) => path.startsWith('/out/')).map(([path, file]) => [path, file.bytes.slice(0, file.count)]) });
-  };
-}
-
-function compile(module, files, args, say) {
-  return new Promise(resolve => {
-    const worker = new Worker(import.meta.url, { type: 'module' });
-    worker.onmessage = ({ data }) => { if (data.text !== undefined) { say(data.kind, data.text); return; } worker.terminate(); resolve(data); };
-    worker.postMessage({ module, files, args });
-  });
-}
-
-// ---- The page
-
-// The sources lie in one file: for each a line with its path and its bytes, and then these.
-async function sources(url) {
-  const all = new Uint8Array(await (await fetch(url)).arrayBuffer()), files = [], text = new TextDecoder();
-  for (let at = 0; at < all.length;) {
-    const end = all.indexOf(10, at), line = text.decode(all.subarray(at, end)), space = line.lastIndexOf(' '), count = Number(line.slice(space + 1));
-    files.push([line.slice(0, space), all.slice(end + 1, end + 1 + count)]);
-    at = end + 1 + count;
+  async start(words) {
+    const program = this.program = new Program(this.files, ['puck', ...words], {
+      shared: isolated && !asks.has('alone'), say, events, imports: { gpu: card ? card.calls(() => program) : new Proxy({}, { get: () => () => 0 }) }, stopping: () => card?.release(),
+    });
+    this.ended = program.run(await launcher_bytes()).catch(error => { say(2, `${error.stack ?? error}\n`); return 1; });
+    this.ended.then(code => { this.over = true; if (code !== 0) say(2, `the world ended with ${code}\n`); });
+    return this.ended;
   }
-  return files;
+  async stop() { if (!this.program || this.over) return; this.program.stop(); await Promise.race([this.ended, new Promise(done => setTimeout(done, 4000))]); this.files.tell(); this.program.stop(true); this.over = true; }
 }
 
-const keys = { ArrowLeft: [0, -1], KeyA: [0, -1], ArrowRight: [0, 1], KeyD: [0, 1], ArrowUp: [1, -1], KeyW: [1, -1], ArrowDown: [1, 1], KeyS: [1, 1], Space: [2, 1], Enter: [2, 2], KeyE: [2, 8], KeyQ: [2, 16], ShiftLeft: [2, 64], ShiftRight: [2, 128] };
+// ---- Authoring
+
+// Runs `puckc` with [args] in a worker over [files]. [on] hears its messages. Returns the worker and a promise of its end.
+async function puckc(args, files, on = {}) {
+  const { bytes, module } = await author_parts(), worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
+  const done = new Promise(end => { worker.onmessage = ({ data }) => { if (data.text !== undefined) say(data.kind, data.text); else if (data.files) on.files?.(data.files); else if (data.run) on.run?.(data.run); else if (data.end) on.end?.(data.end); else if ('code' in data) { worker.terminate(); end(data); } }; worker.onerror = event => { say(2, `${event.message}\n`); end({ code: 1 }); }; });
+  worker.postMessage({ command: { module, bytes, args: ['puckc', ...args], files, tells: true, variables: asks.has('tells') ? { PUCK_KEPT: '1', PUCK_MEMORY: '1' } : {} } });
+  return { worker, done };
+}
+
+const all_of = files => [...files.all].map(([path, file]) => [path, file.bytes.slice(0, file.count)]);
 
 async function start() {
-  const at = id => document.getElementById(id), log = at('log'), canvas = at('canvas');
-  const say = (kind, text) => { const line = document.createElement('span'); line.className = kind === 2 ? 'wrong' : ''; line.textContent = text; log.append(line); log.scrollTop = log.scrollHeight; };
-  try {
-    const [puckc, player, base] = await Promise.all([WebAssembly.compileStreaming(fetch('puckc.wasm')), WebAssembly.compileStreaming(fetch('player.wasm')), sources('sources')]);
-    const files = new Map(base), text = new TextDecoder();
-    for (const path of files.keys()) { const world = path.match(/^\/worlds\/(\w+)\//)?.[1]; if (world && ![...at('world').options].some(one => one.value === world)) at('world').add(new Option(world)); }
-    at('world').value = new URLSearchParams(location.search).get('world') ?? 'pinball';
-    const held = new Set();
-    let card, now, turn = 0;
-    const show = () => { const own = [...files.keys()].filter(path => path.startsWith(`/worlds/${at('world').value}/`) && path.endsWith('.puck')); const first = own.find(path => /^world /m.test(text.decode(files.get(path)))); at('file').replaceChildren(...own.map(path => new Option(path.split('/').pop(), path))); at('file').value = first; at('text').value = text.decode(files.get(first)); };
-    // Compiles what the page has now and plays that. Until it is there the world before goes on.
-    const play = async () => {
-      const mine = ++turn, world = at('world').value;
-      log.replaceChildren();
-      const began = performance.now();
-      const made = await compile(puckc, [...files], ['puckc', 'compose', '/worlds/' + world, '--out', '/out'], say);
-      if (made.code !== 0 || mine !== turn) return;
-      const took = performance.now() - began;
-      card ??= await Card.open(canvas, say);
-      const own = new Files();
-      for (const [path, bytes] of made.files) own.put(path, bytes);
-      const name = own.names('/out/w', false)[0];
-      const next = new Player(own, ['player', '/out', name], say, card);
-      if (next.program.run(player) !== 0) return;
-      now = next; globalThis.player = next;
-      say(1, `${name}: compiled in ${took.toFixed(0)} ms\n`);
-      const step = time => {
-        if (now !== next) return;
-        const scale = devicePixelRatio, width = Math.max(1, Math.round(canvas.clientWidth * scale)), height = Math.max(1, Math.round(canvas.clientHeight * scale));
-        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-        next.pressed.fill(0);
-        next.pressed[3] = play.touched ? 1 : 0;
-        for (const code of held) { const [where, value] = keys[code]; if (where === 2) next.pressed[2] |= value; else next.pressed[where] = Math.max(-32767, Math.min(32767, next.pressed[where] + value * 32767)); }
-        if (next.call(BigInt(Math.round(time * 1e6)), width, height) === 0) return;
-        at('frames').textContent = `${name}, ${next.frames} frames`;
-        requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    };
-    const press = (event, down) => { if (event.target.tagName === 'TEXTAREA' || !keys[event.code]) return; event.preventDefault(); if (down) { held.add(event.code); play.touched = true; } else held.delete(event.code); };
-    addEventListener('keydown', event => press(event, true)); addEventListener('keyup', event => press(event, false)); addEventListener('blur', () => held.clear());
-    at('world').onchange = () => { show(); play(); };
-    at('file').onchange = () => { at('text').value = text.decode(files.get(at('file').value)); };
-    at('text').onchange = () => { files.set(at('file').value, new TextEncoder().encode(at('text').value)); };
-    at('play').onclick = play;
-    show();
-    await play();
-  } catch (error) { say(2, error.stack ?? String(error)); }
+  kept = await Kept.open();
+  const [plays, version] = (await Promise.all([load('plays'), load('version')])).map(decode);
+  const worlds = new Map(plays.trim().split('\n').map(line => line.split(' ')));
+  if (only) document.body.classList.add('only');
+  try { card = await Card.open(canvas, say); } catch (error) { say(2, `${error.message}. The worlds go on without a picture.\n`); }
+  globalThis.puck = { get player() { return player; }, card, tell, Device, kept, isolated };
+  const step = () => { poll(); requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { tell(7, 3, 0, 1); player?.files.tell(); } });
+  addEventListener('pagehide', () => player?.files.tell());
+
+  // What an older release kept of its work says nothing to this one. The saves stay.
+  const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array());
+  const is_new = was !== version;
+  if (is_new) { kept.clear('/out/c/'); kept.write([['/version', encode(version)]]); }
+
+  // Edits of the sources that the browser kept.
+  const edits = new Map(await kept.read('/worlds/'));
+  let session, turn = 0, folder;
+
+  // Has `puckc run` build the world, and give it to the one that plays or start it. It takes every edit from then on.
+  const author = async () => {
+    const mine = turn, own = player, { files } = await author_parts();
+    const all = [...all_of(files), ...edits, ...all_of(own.files), ...await kept.read('/out/c/')];
+    if (mine !== turn) return;
+    const made = await puckc(['run', '/worlds/' + folder, '--out', '/out', ...(card ? [] : ['--headless'])], all, {
+      files: all => {
+        own.files.take(all.filter(([path]) => path.startsWith(own.root)));
+        kept.write(all.filter(([path]) => path.startsWith('/out/c/') || (path.startsWith(own.root) && !path.endsWith('/running'))));
+      },
+      run: async ({ words }) => { const code = await (own.program && !own.over ? own.ended : own.start(words)); made.worker.postMessage({ ended: { code } }); },
+      end: hard => own.program?.stop(hard === 'hard'),
+    });
+    if (mine !== turn) { made.worker.terminate(); return; }
+    session = made;
+    own.files.listeners.push(all => { if (session === made) made.worker.postMessage({ files: all }); });
+    made.done.then(() => { if (session === made) session = undefined; });
+  };
+
+  const play = async (next, fresh = false) => {
+    const mine = ++turn;
+    session?.worker.terminate(); session = undefined;
+    await player?.stop();
+    if (mine !== turn) return;
+    folder = next;
+    const name = worlds.get(folder), root = `/out/run/${name}/`;
+    if (fresh) kept.clear(root);
+    const files = new Files(), saved = fresh ? [] : await kept.read(root);
+    unpack(await load(`play/${folder}`), files);
+    files.take(saved);
+    player = new Player(name, files);
+    // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
+    const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
+    if ((saved.length && is_new) || is_changed) await author(); else player.start(['run', `/out/run/${name}`, '--follow', ...(card ? [] : ['--ticks', asks.get('ticks') ?? '36000'])]);
+    let last = 0, before = performance.now();
+    const count = () => { if (mine !== turn) return; const now = performance.now(), frames = card?.frames ?? 0; at('frames').textContent = `${name}: ${((frames - last) * 1000 / (now - before)).toFixed(0)} frames a second`; last = frames; before = now; setTimeout(count, 1000); };
+    count();
+  };
+
+  const first = worlds.has(only ?? asks.get('world')) ? only ?? asks.get('world') : 'pinball';
+  if (only) { await play(first); return; }
+
+  const { files } = await Promise.resolve({ files: unpack(await load('worlds')) });
+  for (const [path, bytes] of edits) files.put(path, bytes);
+  for (const world of worlds.keys()) at('world').add(new Option(world));
+  const show = () => {
+    const own = [...files.all.keys()].filter(path => path.startsWith(`/worlds/${at('world').value}/`) && path.endsWith('.puck')).sort(), main = own.find(path => /^world /m.test(decode(files.get(path)))) ?? own[0];
+    at('file').replaceChildren(...own.map(path => new Option(path.split('/').pop(), path)));
+    at('file').value = main; read();
+  };
+  const read = () => { at('text').value = decode(files.get(at('file').value) ?? new Uint8Array()); };
+  let waiting;
+  // An edit goes on to the world that plays, a moment after the last key.
+  const edit = (path, bytes) => {
+    files.put(path, bytes); edits.set(path, bytes); kept.write([[path, bytes]]);
+    if (session) session.worker.postMessage({ files: [[path, bytes]] }); else { clearTimeout(waiting); waiting = setTimeout(() => author().catch(error => say(2, `${error.stack}\n`))); }
+  };
+  at('text').oninput = () => { clearTimeout(waiting); const path = at('file').value; waiting = setTimeout(() => edit(path, encode(at('text').value)), 250); };
+  at('text').onkeydown = event => { if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); document.execCommand('insertText', false, '  '); } };
+  at('world').onchange = () => { show(); play(at('world').value); };
+  at('file').onchange = read;
+  at('fresh').onclick = () => play(at('world').value, true);
+
+  // A command of `puckc`. What it changes in the sources counts as an edit.
+  const command = async line => {
+    say(3, `puckc ${line}\n`);
+    const parts = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^"|"$/g, '')), all = await author_parts();
+    const { done } = await puckc(parts, [...all_of(all.files), ...edits], { files: changed => { for (const [path, bytes] of changed) if (path.startsWith('/worlds/') && bytes && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit(path, bytes); read(); }, run: () => {} });
+    const { code } = await done;
+    if (code !== 0) say(3, `ended with ${code}\n`);
+    return code;
+  };
+  at('fix').onclick = () => command(`check --fix /worlds/${at('world').value}`);
+  const lines = [];
+  at('command').onkeydown = event => {
+    if (event.key === 'ArrowUp') { at('command').value = lines.at(-1) ?? ''; return; }
+    if (event.key !== 'Enter' || !at('command').value.trim()) return;
+    lines.push(at('command').value); command(at('command').value.trim().replace(/^puckc /, '')); at('command').value = '';
+  };
+  Object.assign(globalThis.puck, { command, edit, play });
+  at('world').value = first; show();
+  await play(first);
 }
 
-if (typeof document !== 'undefined') start();
+start().catch(error => say(2, `${error.stack ?? error}\n`));

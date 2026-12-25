@@ -1,10 +1,17 @@
-/// What a program finds in a browser, in place of a system (mirrors `stub/linux/os.puck`). The page has the files, all
-/// in its memory, and says what the program writes ([page.js](page.js)). There is one thread, no other process, no
-/// socket and no machine code: whoever asks for one of these hears that there is none. A file has a number from 1 on,
-/// and 0 stands for none. The module is raw since the page takes addresses.
+/// What a program finds in a browser, in place of a system (mirrors `stub/linux/os.puck`). `spec/web.md` says what each
+/// function of the page does ([page.js](page.js) has them).
+///
+/// The page has the files, all in its memory, and keeps those of a game for the next visit. A file has a number from 1
+/// on, and 0 stands for none. There is no socket.
+///
+/// The threads of a program take turns on the one thread of the page: one goes on until it waits, and then the page runs
+/// another one whose wait is over, or draws. Only [helper] starts one that works beside the others, if the page can. The
+/// module is raw since the page takes addresses.
 raw module Os
 import Bytes
+import Faults
 import Texts
+import Views
 
 foreign sysv "page" {
   fn say(kind: u32, text: ptr, count: u64)
@@ -26,6 +33,22 @@ foreign sysv "page" {
   fn chance(to: ptr, count: u64)
   fn heap() -> u64
   fn grow_to(end: u64) -> u32
+  // Waits until somebody wakes [at] or the time (ns) is over, which the greatest number is not. Returns 0 if woken.
+  fn wait(at: ptr, expected: u32, time: u64) -> u32
+  fn wake_up(at: ptr, count: u32)
+  fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32
+  fn begin_helper(start: ptr, given: ptr, stack: ptr) -> u32
+  // The number of the thread that has this address in its stack.
+  fn thread_with(at: ptr) -> u64
+  fn count_cores() -> u32
+  // Places the code that other threads have placed since this one last asked.
+  fn take_code()
+  fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
+  fn end_attempt(call: ptr)
+  // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
+  fn run_program_at(path: ptr, arguments: ptr, count: u64, started: ptr) -> i64
+  fn hear_end(quit: ptr)
+  fn end_of(process: u32, hard: u32) -> u32
 }
 
 /// The number of this system in plans.
@@ -36,6 +59,9 @@ export const system = "web"
 
 /// What the names of programs end in.
 export const suffix = ".wasm"
+
+/// The bytes of a deep stack, for a thread that goes over programs of any size.
+export const deep_stack: u64 = 64 << 20
 
 /// The longest path that it takes, without the NUL behind it.
 export const longest_path: u64 = 4095
@@ -48,7 +74,7 @@ const no_entry: u32 = 2
 const is_there: u32 = 17
 const not_here: u32 = 38
 
-struct Memory { rows: ptr count: u64 used: u64 failed: u32 }
+struct Memory { rows: ptr count: u32 used: u64 failed: u32 }
 cell memory
 
 fn fails(why: u32) { Memory(address(memory)).failed = why }
@@ -229,94 +255,141 @@ export fn make_dir(path: ptr) -> bool {
 
 // ---- Memory
 
-// A range of addresses that was reserved, or is free again. All behind [clean] bytes of it was never written.
-struct Range { at: u64 bytes: u64 clean: u64 is_free: bool }
+// A piece of the memory, which was given out or is free. All behind the first [clean] bytes of it was never written. The
+// pieces lie in their order without a gap between them, and no two free ones beside each other.
+struct Piece { at: u64 bytes: u64 clean: u64 is_free: bool }
 
-const most_ranges: u64 = 1 << 16
+const most_pieces: u32 = 1 << 16
 const unit: u64 = 65536
 
-positional fn range_at(m: &Memory, k: u64) -> ptr { return m.rows + wrap(k * size(Range)) }
+fn pieces() -> &[Piece] where length(result) == most_pieces {
+  return view_from_pointer(&[Piece], Memory(address(memory)).rows, most_pieces)
+}
 
-// Takes addresses behind all others, and has the memory go on to there.
-positional fn fresh(m: &Memory, bytes: u64) -> u64 {
-  let at = m.used
-  let end = wrap(at + bytes)
-  if grow_to(end = end) == 0 { return 0 }
+// Has the memory go on to [end].
+positional fn reach(m: &Memory, end: u64) -> bool {
+  if grow_to(end = end) == 0 { return false }
   m.used = end
-  return at
+  return true
 }
 
 fn begins() -> bool {
   let m = &Memory(address(memory))
   if m.rows != null { return true }
-  m.used = wrap(heap() + (unit - 1)) / unit * unit
-  let rows = fresh(&m, most_ranges * size(Range))
-  m.rows = ptr(rows)
-  return rows != 0
+  let from = wrap(heap() + (unit - 1)) / unit * unit
+  if not reach(&m, wrap(from + u64(most_pieces) * size(Piece))) { return false }
+  m.rows = ptr(from)
+  return true
 }
 
-/// Reserves [bytes] bytes, which can be used at once, or returns null.
+// Puts [new] at the place [k] of the pieces, before the one that is there.
+positional fn put_piece(m: &Memory, k: u32, new: Piece) -> bool {
+  let count = m.count
+  if count >= most_pieces or k > count { return false }
+  let all = &pieces()
+  let _ = Views.copy_within(items = &all, to = k + 1, from = k, count = count - k)
+  m.count = count + 1
+  all[k] = new
+  return true
+}
+
+positional fn take_piece(m: &Memory, k: u32) {
+  if k >= m.count { return }
+  let _ = Views.copy_within(items = &pieces(), to = k, from = k + 1, count = i64(m.count) - k - 1)
+  sat(m.count -= 1)
+}
+
+// The place of the piece that has the address [at], or [most_pieces].
+positional fn place_of(m: &Memory, at: u64) -> u32 {
+  let all = pieces()
+  var low: u32 = 0
+  var high = min(m.count, most_pieces)
+  while low < high bound 32 {
+    let middle = low + (high - low) / 2
+    if all[middle].at <= at { low = middle + 1 } else { high = middle }
+  }
+  let k: u32 in 0..most_pieces = low - 1 else { return most_pieces }
+  return if wrap(at - all[k].at) < all[k].bytes then k else most_pieces
+}
+
+/// Reserves [bytes] bytes, which can be used at once and are zero, or returns null.
 export fn reserve(bytes: u64) -> ptr {
   let m = &Memory(address(memory))
-  if not begins() or bytes > 1 << 40 { return null }
-  let some = (bytes + (unit - 1)) / unit * unit
-  // The smallest free one that is not much too large.
-  var best: ptr = null
-  for k in 0..min(m.count, most_ranges) {
-    let one = &Range(range_at(&m, k))
-    if not one.is_free or one.bytes < some or one.bytes / 4 > some { continue }
-    if best == null or one.bytes < Range(best).bytes { best = address(one) }
+  if bytes > 1 << 40 or not begins() { return null }
+  let some = (max(bytes, 1) + (unit - 1)) / unit * unit
+  let all = pieces()
+  // The smallest free one that is large enough.
+  var best = most_pieces
+  for k in 0..min(m.count, most_pieces) {
+    if not all[k].is_free or all[k].bytes < some { continue }
+    if best >= most_pieces or all[k].bytes < all[best].bytes { best = k }
   }
-  if best != null {
-    let one = &Range(best)
-    Bytes.fill(to = ptr(one.at), value = 0, count = one.clean)
-    one.clean = 0
-    one.is_free = false
-    return ptr(one.at)
+  if best >= most_pieces {
+    // The last one grows, if it is free.
+    let last = sat(m.count - 1)
+    let is_free = m.count > 0 and last < most_pieces and all[last].is_free
+    let from = if is_free then all[last].at else m.used
+    if not reach(&m, wrap(from + some)) { return null }
+    if is_free {
+      all[last].bytes = some
+      best = last
+    } else {
+      best = m.count
+      if not put_piece(&m, best, Piece(at = from, bytes = some, clean = 0, is_free = true)) { return null }
+    }
   }
-  if m.count >= most_ranges { return null }
-  let at = fresh(&m, some)
-  if at == 0 { return null }
-  let new = &Range(range_at(&m, m.count))
-  new = Range(at = at, bytes = some, clean = 0, is_free = false)
-  m.count = wrap(m.count + 1)
-  return ptr(at)
-}
-
-// The range that has the address [at], or null. The last ones are asked for most.
-positional fn range_of(at: ptr) -> ptr {
-  let m = &Memory(address(memory))
-  for back in 0..min(m.count, most_ranges) {
-    let row = range_at(&m, wrap(m.count - 1 - back))
-    let one = &Range(row)
-    if u64(at) >= one.at and u64(at) - one.at < one.bytes { return row }
+  if best >= most_pieces { return null }
+  let one = &all[best]
+  if one.bytes > some {
+    let rest = Piece(
+      at = wrap(one.at + some),
+      bytes = wrap(one.bytes - some),
+      clean = sat(one.clean - some),
+      is_free = true,
+    )
+    // Without a place for the rest the piece stays whole.
+    if put_piece(&m, best + 1, rest) {
+      one.bytes = some
+      one.clean = min(one.clean, some)
+    }
   }
-  return null
+  Bytes.fill(to = ptr(one.at), value = 0, count = one.clean)
+  one.clean = one.bytes
+  one.is_free = false
+  return ptr(one.at)
 }
 
 /// Gives back what [reserve] gave.
 export fn release(at: ptr) {
-  let row = range_of(at)
-  if row != null { Range(row).is_free = true }
+  let m = &Memory(address(memory))
+  if at == null or m.rows == null { return }
+  let all = pieces()
+  var k = place_of(&m, u64(at))
+  if k >= most_pieces or all[k].is_free { return }
+  all[k].is_free = true
+  if k + 1 < m.count and k + 1 < most_pieces and all[k + 1].is_free {
+    if all[k + 1].clean > 0 { all[k].clean = wrap(all[k].bytes + all[k + 1].clean) }
+    wrap(all[k].bytes += all[k + 1].bytes)
+    take_piece(&m, k + 1)
+  }
+  if k > 0 and all[k - 1].is_free {
+    k -= 1
+    if all[k + 1].clean > 0 { all[k].clean = wrap(all[k].bytes + all[k + 1].clean) }
+    wrap(all[k].bytes += all[k + 1].bytes)
+    take_piece(&m, k + 1)
+  }
 }
 
-// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved
-// can be used, and is zero where nobody wrote, so that to commit it only notes how far it was used.
+// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved can
+// be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
 foreign sysv {
-  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr { return taken(at, bytes, kind) }
+  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
+    return if kind & 0x2000 != 0 then reserve(bytes = bytes) else at
+  }
   fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
     if kind & 0x8000 != 0 { release(at = at) } else { Bytes.fill(to = at, value = 0, count = bytes) }
     return 1
   }
-}
-
-positional fn taken(at: ptr, bytes: u64, kind: u32) -> ptr {
-  if kind & 0x2000 != 0 { return reserve(bytes = bytes) }
-  let row = range_of(at)
-  if row == null { return null }
-  let one = &Range(row)
-  one.clean = max(one.clean, wrap(u64(at) + bytes - one.at))
-  return at
 }
 
 /// The functions that give and take memory, in the order in which `Pages.windows` takes them.
@@ -325,10 +398,10 @@ export fn memory_functions(to: &[ptr; 4]) {
   to[1] = address(free)
 }
 
-/// Nothing here runs what lies in memory.
-export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return not executable }
+/// Nobody can keep a program from what lies in its memory, and nothing there runs.
+export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return true }
 
-/// Tells who unwinds a stack of code in memory.
+/// Nobody unwinds a stack here.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
 /// Takes that back.
@@ -338,33 +411,41 @@ export fn remove_unwind(rows: ptr) -> bool { return true }
 export fn reserve_space(bytes: u64) -> ptr { return reserve(bytes = bytes) }
 
 /// Has addresses be used.
-export fn commit_pages(at: ptr, bytes: u64) -> bool { return taken(at, bytes, 0x1000) != null }
+export fn commit_pages(at: ptr, bytes: u64) -> bool { return true }
 
 /// Clears them.
 export fn decommit_pages(at: ptr, bytes: u64) { Bytes.fill(to = at, value = 0, count = bytes) }
 
-// ---- What there is not
+// ---- Other programs
 
-/// Another program cannot be started.
-export fn run_program(path: ptr, arguments: [u8]) -> u32? { return none }
+/// Runs the program at [path] with [arguments], each with a NUL behind it, until it ends. Returns its exit code, or
+/// `none` if the page starts none. The one that a page starts is the launcher of a game.
+export fn run_program(path: ptr, arguments: [u8]) -> u32? {
+  return run_program_told(path = path, arguments = arguments, to = 0, started = null)
+}
 
 /// The same.
-export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? { return none }
+export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
+  return run_program_told(path = path, arguments = arguments, to = to, started = null)
+}
 
-/// The same.
-export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? { return none }
+/// The same, and writes the number of the program to [started] once it runs.
+export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+  let code = run_program_at(path = path, arguments = address(arguments), count = length(arguments), started = started)
+  return code else none
+}
 
-/// How a program learns that the one that started it has ended.
+/// How a program learns that the one that started it has ended. A page ends both, so the numbers say nothing.
 export struct Bond { given: u64 kept: u64 }
 
-/// There is none.
-export fn bond() -> Bond? { return none }
+/// Makes one.
+export fn bond() -> Bond? { return Bond(given = 1, kept = 0) }
 
-/// There is no other process to ask.
-export fn ask_end(process: u32) -> bool { return false }
+/// Asks a program for what Ctrl+C asks of it.
+export fn ask_end(process: u32) -> bool { return end_of(process = process, hard = 0) != 0 }
 
-/// The same.
-export fn end_process(process: u32) { }
+/// Ends it at once.
+export fn end_process(process: u32) { let _ = end_of(process = process, hard = 1) }
 
 /// The program lies where the page puts it.
 export fn own_path(to: &[u8; 1024]) -> [u8]? {
@@ -382,19 +463,54 @@ export fn last_error() -> u32 { return Memory(address(memory)).failed }
 /// Files need no leave to run.
 export fn make_executable(path: ptr) -> bool { return true }
 
-/// Finds a function of a library: there is none.
-export fn symbol(library: ptr, name: ptr) -> ptr { return null }
+foreign puck { fn finds(library: ptr, name: ptr) -> ptr }
+cell finder
+
+/// Has [symbol] ask the function at [find], a `fn(library: ptr, name: ptr) -> ptr`.
+export fn find_symbols(find: ptr) { store(ptr, address(finder), find) }
+
+/// Finds a function of a library. Only the launcher of a game has some, for its node.
+export fn symbol(library: ptr, name: ptr) -> ptr {
+  let find = load(ptr, address(finder))
+  return if find == null then null else finds(at = find, library = library, name = name)
+}
 
 /// The calls of a system into the program.
 export fn gate_address(index: u32) -> ptr { return null }
 
-/// Faults end the program.
-export fn hear_faults() -> bool { return false }
+positional fn protected(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 {
+  let own = &Faults.Call(call)
+  return attempt(
+    call = call,
+    target = target,
+    context = context,
+    from = from,
+    to = to,
+    place = place,
+    cause = address(own.cause),
+    text = address(own.text),
+  )
+}
 
-/// The same.
-export fn end_by_fault(call: ptr) { }
+positional fn protected_tick(call: ptr, target: ptr, context: ptr) {
+  let _ = protected(call, target, context, 0, 0, 0)
+}
 
-/// Stops a call on another thread.
+positional fn left(call: ptr) { end_attempt(call = call) }
+
+/// Has the page make protected calls: a fault ends the call that it met.
+export fn hear_faults() -> bool {
+  Faults.through(run = address(protected), tick = address(protected_tick), leave = address(left))
+  return true
+}
+
+/// Ends the program with the fault [call].
+export fn end_by_fault(call: ptr) {
+  let _ = warn(text = Faults.line(to = stack([u8; 512]), fault = &Faults.Call(call)))
+  end_attempt(call = call)
+}
+
+/// Nothing stops a call on another thread here: it goes on to its end, and nobody uses what it did.
 export fn stop(call: ptr) { }
 
 // ---- Time and chance
@@ -411,18 +527,39 @@ export fn random(to: &[u8]) -> bool {
   return true
 }
 
-/// The page cannot sleep.
-export fn sleep_ms(milliseconds: u32) { }
+cell sleeping
 
-// ---- The one thread
-
-foreign puck { fn body(argument: ptr) -> u32 }
-
-/// Runs [start] at once, and returns when it has ended.
-export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
-  let _ = body(at = start, argument = given)
-  return true
+/// Lets [milliseconds] pass. For none it returns at once: whoever waits for a helper looks again.
+export fn sleep_ms(milliseconds: u32) {
+  if milliseconds == 0 { return }
+  let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * 1000000)
 }
+
+// ---- Threads
+
+// Memory for the stack of a thread, whose end is the greatest address, a multiple of 16.
+fn stack_end(bytes: u64) -> ptr {
+  let some = max(bytes, unit) & ~15u64
+  let at = reserve(bytes = some)
+  return if at == null then null else at + some
+}
+
+/// Starts a thread that takes turns with the others ([wait_u32]) with a stack in memory of [stack] bytes.
+export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
+  let end = stack_end(bytes = stack)
+  return end != null and begin_thread(start = start, given = given, stack = end) != 0
+}
+
+/// Starts one that works beside the others, for work that never waits for the page. Returns `false` where the page can
+/// start none, which is so unless its server isolates it.
+export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
+  if count_cores() < 2 { return false }
+  let end = stack_end(bytes = stack)
+  return end != null and begin_helper(start = start, given = given, stack = end) != 0
+}
+
+/// Has a helper know the code that was placed since it last worked.
+export fn catch_up() { take_code() }
 
 /// Waits need no better clock.
 export fn steady_waits() { }
@@ -433,19 +570,24 @@ export enum Waited: u32 {
   late = 2
 }
 
-/// Nobody else can wake this thread.
+/// Waits until [wake] is called for [at], for [timeout] ns at most, if [expected] stands there. Meanwhile other threads
+/// go on, and the page draws.
 export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
-  return if load(u32, at) != expected then .differed else .late
+  if load(u32, at) != expected { return .differed }
+  return if wait(at = at, expected = expected, time = timeout) == 0 then .woken else .late
 }
 
-/// Wakes nobody.
-export fn wake(at: ptr, count: u32) { }
+/// Wakes up to [count] threads that wait for [at].
+export fn wake(at: ptr, count: u32) { wake_up(at = at, count = count) }
 
-/// One core.
-export fn cores() -> u32 in 1.. { return 1 }
+/// The cores that helpers can use, with this one.
+export fn cores() -> u32 in 1.. { return max(count_cores(), 1) }
 
 /// The number of the thread.
-export fn thread_id() -> u64 { return 1 }
+export fn thread_id() -> u64 {
+  let here = stack([u64; 1])
+  return thread_with(at = address(here))
+}
 
 /// It stays where it is.
 export fn pin_thread() -> i32 { return 0 }
@@ -473,17 +615,37 @@ cell quitting
 /// What says that the program is to end.
 export fn quit_cell() -> ptr { return address(quitting) }
 
-/// Nobody owns the program.
-export fn follow_owner(bond: u64) -> bool { return false }
+/// The page asks both programs to end together.
+export fn follow_owner(bond: u64) -> bool { return true }
 
-/// Nobody asks.
-export fn times_asked() -> u32 { return 0 }
+/// How often the page asked for the end.
+export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
 
-/// Nobody can.
-export fn listen_quit() -> [u8] { return "" }
+/// Has the page ask for the end by [quit_cell]: it sets the first word, counts in the one behind the bell, and wakes the
+/// bell.
+export fn listen_quit() -> [u8] {
+  hear_end(quit = address(quitting))
+  let _ = hear_faults()
+  return ""
+}
 
-/// The same.
+/// Nobody waits for that.
 export fn quit_ended() { }
+
+// ---- Sockets, of which there are none
+
+export fn open_socket() -> u64 { return 0 }
+export fn close_socket(s: u64) { }
+export fn connect(s: u64, to: ptr) -> bool { return false }
+export fn connected(s: u64) -> bool { return false }
+export fn unfinished() -> bool { return false }
+export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? { return none }
+export fn send(s: u64, bytes: [u8]) -> i64 { return -1 }
+export fn send_at_once(s: u64) { }
+export fn end_sending(s: u64) { }
+export fn receive(s: u64, to: &[u8]) -> i64 { return -1 }
+export fn listen(at: ptr) -> u64 { return 0 }
+export fn accept(s: u64) -> u64 { return 0 }
 
 // ---- Arguments
 

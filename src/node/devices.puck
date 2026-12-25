@@ -12,7 +12,7 @@ export enum Kind: u16 {
   none = 0 axis = 1 button = 2 key = 3 text = 4 pointer = 5 pointer_button = 6 window = 7 pad = 8
 }
 /// Window event code stored in [Event.code] when [Event.kind] is [Kind.window].
-export enum Told: u16 { size = 1 close = 2 }
+export enum Told: u16 { size = 1 close = 2 leave = 3 }
 
 /// Raw event pushed by the platform thread into [Ring].
 export struct Event {
@@ -22,8 +22,9 @@ export struct Event {
   value: i32           /// axis in `-32767..=32767`; button `1` down / `0` up; pad `1` connected / `0` disconnected
   time: u32            /// event timestamp in milliseconds (used only for latency measurement)
 }
-/// Single-producer single-consumer event ring (platform writes [written] and [events]; tick thread writes [read]).
-export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 rest: [u64; 5] events: [Event; 1024] }
+/// Single-producer single-consumer event ring (platform writes [written] and [events]; tick thread writes the others).
+/// [leaves] says that the window may not come back, as when a page of the web is hidden: whoever reads that saves.
+export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 leaves: bool rest: [u64; 4] events: [Event; 1024] }
 /// Active controller slots tracked by the tick thread.
 export struct Connected { entries: [Pad; 4] }
 /// State of one controller slot: [assigned] is 1 while a device occupies it, and an empty slot is all zeros.
@@ -60,6 +61,7 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
   while ring.read != ring.written bound 1024 else { return closing } {
     let event = &ring.events[ring.read & 1023]
     if event.kind == .window and event.code == u16(Told.close) { closing = true }
+    if event.kind == .window and event.code == u16(Told.leave) { ring.leaves = true }
     if event.kind == .axis or event.kind == .button or event.kind == .pad { state.turn(&event) }
     wrap(ring.read += 1)
   }

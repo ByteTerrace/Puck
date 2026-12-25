@@ -93,6 +93,9 @@ export const system = "linux"
 /// What the names of programs end in.
 export const suffix = ""
 
+/// The bytes of a deep stack, for a thread that goes over programs of any size.
+export const deep_stack: u64 = 256 << 20
+
 /// The longest path that it takes, without the NUL behind it.
 export const longest_path: u64 = 4095
 
@@ -630,6 +633,14 @@ foreign sysv {
     return null
   }
 }
+
+/// Starts a thread as [thread] does, for work that never waits for the system.
+export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
+  return thread(start = start, given = given, stack = stack)
+}
+
+/// Has a helper know the code that was mapped since it last worked, which each thread sees here at once.
+export fn catch_up() { }
 
 /// Starts a detached pthread calling `start(given)` with a stack size of at least 64 KiB. Returns `false` on failure.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {

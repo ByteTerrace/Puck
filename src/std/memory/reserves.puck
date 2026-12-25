@@ -65,7 +65,7 @@ export struct Reserve {
 export fn open(of: &Reserve, by: &Pages.System, long: u64 in Pages.step..=most_bytes) -> bool {
   if of.by != null { return false }
   if not of.small.open(by = &by, first = 1 << 26) { return false }
-  of.guarded = by.guard != null
+  of.guarded = by.guard != null or by.flat
   of.long = if of.guarded then Pages.step else long
   of.kind = 0
   of.ranges = room([Long; most_ranges], &of.small.source) else {

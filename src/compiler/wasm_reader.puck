@@ -687,9 +687,33 @@ positional fn root(w: &Work, c: &Edited.Code) {
   w.push(&c, 'l', w.put(&c, .select, stack([is_odd, more, lower]), long))
 }
 
+// Reads and writes a word in one step. Those steps stand in the table by their codes behind the prefix.
+positional fn atomic(w: &Work, c: &Edited.Code, n: &WasmRules.Next) {
+  let is_long = n.code == 0xFE11 or n.code == 0xFE1F or n.code == 0xFE42 or n.code == 0xFE49
+  let type = if is_long then long else half
+  w.must(n.number == (if is_long then 3 else 2), "a word that threads share has another alignment")
+  let letter: u8 = if is_long then 'l' else 'i'
+  if n.code == 0xFE10 or n.code == 0xFE11 {
+    let at = w.take_whole(&c, 'l')
+    let own: u8 = if n.code == 0xFE11 then 'l' else 'i'
+    w.push(&c, own, w.read_at(&c, at, n.more, type_of(own).kind))
+    return
+  }
+  let op: Pir.Op = if n.code <= 0xFE1F then .exchange_add else if n.code <= 0xFE42 then .exchange else .exchange_if
+  let last = w.take_whole(&c, letter)
+  let first = if op == .exchange_if then w.take_whole(&c, letter) else nowhere
+  let at = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
+  let row = Pir.Step(op = op, number = wrap(n.more))
+  let made = if op == .exchange_if then w.put_row(&c, row, stack([at, first, last]), type)
+      else w.put_row(&c, row, stack([at, last]), type)
+  w.push(&c, letter, made)
+}
+
 positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmRules.Bytes, n: &WasmRules.Next) {
   let code = n.code
-  if code >= WasmRules.prefix_vector {
+  if code >= WasmRules.prefix_atomic {
+    w.atomic(&c, &n)
+  } else if code >= WasmRules.prefix_vector {
     w.vector(&c, &n)
   } else if code == 0x00 {
     if w.live {
@@ -1220,8 +1244,9 @@ positional fn read_imports(w: &Work, room: &Supplies.Supply, b: &WasmRules.Bytes
       let _ = b.number(64)
       w.has_table = true
     } else if sort == 2 {
-      w.must(library == "env" and name == "memory" and b.byte() & 0xFC == 4, "it has another memory")
-      let _ = b.number(64)
+      w.must(library == "env" and name == "memory" and b.byte() == 5, "it has another memory")
+      let least = b.number(64)
+      w.must(least == 0 and b.number(64) <= 1 << 48, "its memory has other limits")
     } else {
       let names: [[u8]] = ["stack", "base", "first"]
       let own = names[w.globals] else ""
@@ -1279,6 +1304,9 @@ export positional fn read(
         w.need = number_at(&s)
         let _ = number_at(&s)
         w.stack = number_at(&s)
+        w.must(number_at(&s) == length(names), "it shows another number of functions than it says")
+        let flags = number_at(&s)
+        w.must((bytes[flags] else 0) == 5, "the flags of its memory are not where it says")
         room.push_all(&deep, s.all[s.at..] else "")
       }
       continue

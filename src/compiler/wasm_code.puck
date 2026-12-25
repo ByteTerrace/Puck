@@ -74,6 +74,9 @@ export struct Work {
   free_reals: Lists.List(u32)
   spare: Lists.List(u32)         // Locals that one step needs for itself.
   opens: Lists.List(Open)
+  foreign: &[bool]               /// Which externals are functions of the page.
+  has_atomics: bool              // Whether the function has a step on a word that threads share, and
+  waits: u32                     // how many loops are open that have no limit.
   frame: u64                     // The bytes of its stack in memory, and the local with its lowest address.
   frame_local: u32
   written: u64                   // How much of that the steps before took.
@@ -1064,7 +1067,19 @@ positional fn call(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let function = w.function_of(step.symbol)
   w.op(&room, 0x10)
   w.number(&room, function)
+  if w.is_foreign(step.symbol) {
+    // While the page has the way, another thread can move the end of the stack in memory.
+    w.get_local(&room, w.frame_local)
+    w.op(&room, 0x24)
+    w.number(&room, WasmBytes.global_stack)
+  }
   w.set_results(&room, step)
+}
+
+// Whether [symbol] is a function of the page.
+positional fn is_foreign(w: &Work, symbol: u32) -> bool {
+  let what = w.names[symbol] else Selection.Entry()
+  return what.what == .external and (w.foreign[what.row] else false)
 }
 
 positional fn call_pointer(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
@@ -1130,6 +1145,7 @@ positional fn open_loop(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32
     w.set_local(&room, turns - 1)
   }
   room.push(&w.opens, Open(step = k, turns = turns))
+  if step.number == 0 { sat(w.waits += 1) }
   w.op(&room, 0x03)
   w.op(&room, 0x40)
 }
@@ -1137,6 +1153,7 @@ positional fn open_loop(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32
 positional fn close_loop(w: &Work, room: &Supplies.Supply, next: Pir.Step) {
   let open = w.opens.pop() else { return }
   let step = w.body.steps[open.step] else { return }
+  if step.number == 0 { sat(w.waits -= 1) }
   let params = (w.body.regions[step.region] else Pir.Region()).params
   let is_indexed = step.traits & .indexed == .indexed
   let skip: u32 = if is_indexed then 1 else 0
@@ -1442,32 +1459,48 @@ positional fn across(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   }
 }
 
-// Reads and writes a word in one step: nothing else runs meanwhile.
+// Reads and writes a word in one step. Its address is a multiple of its size, or the page stops.
 positional fn exchange(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
-  let place = w.lane_of(w.operand(step, 0), 0).low
   let v = step.results.at
-  let kind = w.value_type(v).kind
-  let second = w.lane_of(w.operand(step, 1), 0).low
-  let third = w.lane_of(w.operand(step, 2), 0).low
-  let had = w.slot_of(v, 0)
-  w.load(&room, v, place, step.number)
-  let rest = w.get_place(&room, place, step.number)
-  let is_word = type_of(kind) == .i32
-  if step.op == .exchange {
-    w.get(&room, second)
-  } else if step.op == .exchange_add {
-    w.get(&room, had)
-    w.get(&room, second)
-    w.op(&room, if is_word then 0x6A else 0x7C)
-  } else {
-    w.get(&room, third)
-    w.get(&room, had)
-    w.get(&room, had)
-    w.get(&room, second)
-    w.op(&room, if is_word then 0x46 else 0x51)
-    w.op(&room, 0x1B)
-  }
-  w.reach(&room, store_code(kind), rest)
+  let is_word = type_of(w.value_type(v).kind) == .i32
+  let rest = w.get_place(&room, w.lane_of(w.operand(step, 0), 0).low, step.number)
+  w.get(&room, w.lane_of(w.operand(step, 1), 0).low)
+  if step.op == .exchange_if { w.get(&room, w.lane_of(w.operand(step, 2), 0).low) }
+  let code: u8 = if step.op == .exchange_add then 0x1E else if step.op == .exchange then 0x41 else 0x48
+  w.shared(&room, code + (if is_word then 0 else 1), is_word, rest)
+  w.set(&room, w.slot_of(v, 0))
+}
+
+// An instruction on a word that threads share.
+positional fn shared(w: &Work, room: &Supplies.Supply, code: u8, is_word: bool, more: u64) {
+  w.op(&room, 0xFE)
+  w.op(&room, code)
+  w.op(&room, if is_word then 2 else 3)
+  w.number(&room, more)
+}
+
+// Reads the word [v] in a loop that goes on until another thread has written it. A browser may read such a word once
+// for all turns, but for an atomic instruction. That one stops at an address that is no multiple of the size, where a
+// plain one reads.
+positional fn load_again(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: i64) {
+  let is_word = type_of(w.value_type(v).kind) == .i32
+  let at = w.scratch(&room, .i64)
+  w.get(&room, place)
+  w.long(&room, more)
+  w.op(&room, 0x7C)
+  w.set(&room, at)
+  w.get(&room, at)
+  w.long(&room, if is_word then 3 else 7)
+  w.op(&room, 0x83)
+  w.op(&room, 0x50)
+  w.op(&room, 0x04)
+  w.op(&room, 0x40)
+  w.get(&room, at)
+  w.shared(&room, if is_word then 0x10 else 0x11, is_word, 0)
+  w.set(&room, w.slot_of(v, 0))
+  w.op(&room, 0x05)
+  w.load(&room, v, at, 0)
+  w.op(&room, 0x0B)
 }
 
 positional fn is_apart(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
@@ -1518,7 +1551,14 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
   for j in 0..step.results.count { w.own(&room, wrap(step.results.at + j)) }
   let v = step.results.at
   if op == .load {
-    w.load(&room, v, w.lane_of(w.operand(step, 0), 0).low, step.number)
+    let place = w.lane_of(w.operand(step, 0), 0).low
+    let type = w.value_type(v)
+    let is_word = type.lanes == 1 and (type.kind == .u32 or type.kind == .u64)
+    if is_word and w.has_atomics and w.waits != 0 and step.traits & .loose != .loose {
+      w.load_again(&room, v, place, step.number)
+    } else {
+      w.load(&room, v, place, step.number)
+    }
   } else if op == .store {
     w.store(&room, w.operand(step, 0), w.lane_of(w.operand(step, 1), 0).low, step.number)
   } else if op == .call {
@@ -1644,8 +1684,19 @@ export positional fn write(w: &Work, room: &Supplies.Supply, m: &Pir.Module, f: 
     }
   }
   w.frame = 0
+  w.has_atomics = false
+  w.waits = 0
+  var asks = false
   for step in w.body.steps {
     if step.op == .stack { w.frame = wrap(w.frame + (clamp(step.number, 0, 1 << 40) + 15) / 16 * 16) }
+    if step.op.within(.exchange, .exchange_add) or step.op == .exchange_if { w.has_atomics = true }
+    asks = asks or (step.op == .call and w.is_foreign(step.symbol))
+  }
+  if asks and w.frame == 0 {
+    w.frame_local = w.new_local(&room, .i64)
+    w.op(&room, 0x23)
+    w.number(&room, WasmBytes.global_stack)
+    w.set_local(&room, w.frame_local)
   }
   if w.frame != 0 {
     w.frame_local = w.new_local(&room, .i64)

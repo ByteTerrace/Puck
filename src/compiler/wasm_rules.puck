@@ -24,6 +24,7 @@ export positional struct Rule { first: u32 last: u32 form: Form takes: [u8] give
 
 export const prefix_more: u32 = 0xFC00
 export const prefix_vector: u32 = 0xFD00
+export const prefix_atomic: u32 = 0xFE00
 
 export const all: [Rule] = [
   (0x00, 0x00, .plain, "*", ""),
@@ -106,7 +107,15 @@ export const all: [Rule] = [
   (0xFDCB, 0xFDCD, .plain, "vi", "v"),
   (0xFDCE, 0xFDCE, .plain, "vv", "v"),
   (0xFDD1, 0xFDD1, .plain, "vv", "v"),
-  (0xFDD6, 0xFDD7, .plain, "vv", "v")
+  (0xFDD6, 0xFDD7, .plain, "vv", "v"),
+  (0xFE10, 0xFE10, .place, "l", "i"),
+  (0xFE11, 0xFE11, .place, "l", "l"),
+  (0xFE1E, 0xFE1E, .place, "li", "i"),
+  (0xFE1F, 0xFE1F, .place, "ll", "l"),
+  (0xFE41, 0xFE41, .place, "li", "i"),
+  (0xFE42, 0xFE42, .place, "ll", "l"),
+  (0xFE48, 0xFE48, .place, "lii", "i"),
+  (0xFE49, 0xFE49, .place, "lll", "l")
 ]
 
 /// The bytes of a module, read from the front. Where they end too early, or a number is longer than its type, [cut]
@@ -190,7 +199,7 @@ export struct Next {
 /// Reads the next instruction to [made].
 export positional fn next(b: &Bytes, made: &Next) {
   made = Next(code = b.byte())
-  if made.code == 0xFC or made.code == 0xFD {
+  if made.code >= 0xFC and made.code <= 0xFE {
     made.code = (made.code << 8) | u32(b.number(32) & 0xFF)
   }
   // The table is in order.
