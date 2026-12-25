@@ -30,9 +30,9 @@
 /// Only a pass is kept, with its counts ([Tried.Told]). A block that fails is told each time, with the input that shows
 /// it. One that takes too long on the clock fails, so a pass never hangs on how busy a machine was.
 ///
-/// Two things are left to luck, as they are where nothing is kept: a fault of the compiler by which machine code reads
-/// bytes of the stack that nobody wrote can stay unseen, and what was lucky once is kept. Trying it again shows it no
-/// sooner than it did before ([KeptResults.Results.proves]).
+/// One thing can stay unseen, as it does where nothing is kept: a fault of the compiler by which machine code reads
+/// bytes of the stack that nobody wrote. These are zeros where a block begins, or what the block left there itself
+/// ([TrialCode]), so it is no matter of luck: trying the block again shows the same.
 ///
 /// The module is raw because a [TrialCode.Host] has addresses.
 raw module KeptTrials
@@ -413,6 +413,7 @@ example {
     place = null,
     release = null,
     call = ptr(8),
+    enter = null,
     browser = TrialPages.Browser(module = null, drop = null),
     stack = 1 << 28,
     seats = 1,

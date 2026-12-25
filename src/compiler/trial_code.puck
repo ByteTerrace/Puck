@@ -25,7 +25,9 @@
 /// reach. It ends where these do, or begins there ([lend]). So an access one byte outside of it ends the call with a
 /// fault, also where the answer is right whatever was read there: code that takes several elements at a time can read
 /// some behind the last one and leave them out. A buffer that the block makes itself lies in its frame among others,
-/// and an access that leaves one of those is not seen.
+/// and an access that leaves one of those is not seen as long as it stays on the stack of the block. That stack is one
+/// of its own, all zeros when the block begins, as large as the linker found that it can need, and with pages around it
+/// that nobody can reach. So nothing that a block writes gets to what the compiler has on its own stack.
 raw module TrialCode
 import Answered
 import Backend
@@ -61,6 +63,8 @@ export struct Host {
   release: ptr         /// `fn(copy: ptr)`: gives a copy back.
   /// `fn(target: ptr, frame: ptr, ended: ptr) -> u32`: calls it, and tells in an [Ended] how it ended.
   call: ptr
+  /// `fn(seat: u32)`: the thread that calls this makes the calls with that [Ended.seat] from here on.
+  enter: ptr
   browser: TrialPages.Browser  /// What runs the WebAssembly in a page, where that is all that is tried.
   stack: u64           /// How much stack the thread has.
   seats: u32           /// How many calls can run at the same time, each on a thread of its own.
@@ -97,6 +101,10 @@ export struct Ended {
   count: u32           /// How many bytes [text] has.
   text: &[u8]          /// Room for the words of a fault.
   seat: u32            /// Which of the calls that run at the same time this is, below [Host.seats].
+  /// The most stack that the block takes in any image, and whether this is the first call of it, so that it gets a new
+  /// one.
+  stack: u64
+  is_first: bool
   address: u64         /// Where the memory lies that the call could not use, for a fault of that kind.
 }
 
@@ -147,6 +155,7 @@ foreign puck {
   fn place(bytes: ptr, count: u64, executable: u64) -> ptr
   fn release(copy: ptr)
   fn call(target: ptr, frame: ptr, ended: ptr) -> u32
+  fn enter(seat: u32)
   fn make_web(work: ptr, told: ptr) -> u32
 }
 
@@ -154,7 +163,8 @@ foreign puck {
 export struct Image {
   base: u64            // Its address.
   isa: u32             // 0 where it is the same for both, and [web_isa] where it went through WebAssembly.
-  offsets: [u32]       // By block, from 1, or 0 for one that this thread has no stack for.
+  offsets: [u32]       // By block, from 1, or 0 for one that this thread has no stack for,
+  stacks: [u64]        // and the most stack that it takes.
   cells: &[u8]         // Its cells.
   from: u64            // Where that lies which the host placed there, without anything that a block wrote since,
   bytes: u64           // how much it is,
@@ -225,6 +235,7 @@ export positional fn open_beside(c: &Code, of: &Code, seat: u32, room: &Supplies
       base = base,
       isa = one.isa,
       offsets = one.offsets,
+      stacks = one.stacks,
       cells = view_from_pointer(&[u8], ptr(cells), min(length(one.cells), greatest(u32))),
       from = one.from,
       bytes = one.bytes,
@@ -232,8 +243,12 @@ export positional fn open_beside(c: &Code, of: &Code, seat: u32, room: &Supplies
     )
     own.push(&c.images, image)
   }
+  c.enter_seat()
   return not own.short
 }
+
+/// Has the thread that calls this make the calls of [c], which stays with it. Without that a fault can end the program.
+export positional fn enter_seat(c: &Code) { if c.host.enter != null { enter(at = c.host.enter, seat = c.ended.seat) } }
 
 /// Gives back what [open_beside] took, and has [c] hold nothing. What a browser has stays with who placed it.
 export positional fn close_beside(c: &Code) {
@@ -312,6 +327,7 @@ positional fn lay_web(c: &Code, told: &Texts.Writer) -> bool {
         base = 0,
         isa = web_isa,
         offsets = c.placed.offsets,
+        stacks = [],
         cells = c.placed.cells,
         from = 0,
         bytes = 0,
@@ -394,11 +410,13 @@ positional fn lay_out(
     store(i32, own, wrap(i32(wrap(i64(target)) + x.past - i64(x.next))))
   }
   let offsets: &[u32] = room.zeros(length(blocks))
+  let stacks: &[u64] = room.zeros(length(blocks))
   for k in 0..length(blocks) {
     let name = blocks[k]
     let one = from.functions.get(wrap((from.placed_at.get(name) else 0) - 1)) else { continue }
     // The rest of the stack is for whoever calls and for the handlers of the system.
     if one.stack < sat(c.host.stack - spare_stack) { offsets[k] = one.offset + 1 else { break } }
+    stacks[k] = one.stack else { break }
   }
   if room.short {
     told.write("the system gives no memory for the code")
@@ -417,6 +435,7 @@ positional fn lay_out(
     base = u64(base),
     isa = isa,
     offsets = offsets,
+    stacks = stacks,
     cells = own,
     from = u64(address(bytes)),
     bytes = length(bytes),
@@ -457,6 +476,8 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   let offset = one.offsets[nth] else 0
   if offset == 0 { return }
   let target = ptr(one.base) + (offset - 1)
+  c.ended.stack = 0
+  for own in c.images.used() { c.ended.stack = max(c.ended.stack, own.stacks[nth] else 0) }
   let in_page = is_page(c.host)
   if in_page {
     let spans = stack([TrialPages.Span; TrialPages.most_spans])
@@ -536,6 +557,7 @@ export positional fn take_frame(c: &Code, bytes: u32) {
 /// Takes the frame of a block with the inputs [i], and places for what it gets by an address. The frame ends where its
 /// pages do, and begins on a multiple of the longest vector. Returns `false` if the system gives no memory.
 export positional fn take_places(c: &Code, i: &Drawn.Inputs) -> bool {
+  c.ended.is_first = true
   for k in 0..c.places.count { if let one = &c.places.used()[k] { one.is_taken = false } }
   Edited.empty(&c.lent, true)
   for k in 0..i.leaves.count {
