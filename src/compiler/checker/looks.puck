@@ -57,6 +57,7 @@ export struct Sizes {
   handed: u32
   blocks: u32
   touched: u32
+  lates: u32
   fillers: u32
   distances: u32
 }
@@ -73,6 +74,7 @@ export positional fn sizes(c: &Checking.Checking) -> Sizes {
     handed = c.gives_over.count,
     blocks = c.blocks.count,
     touched = c.touched.count,
+    lates = c.lates.count,
     fillers = c.module.fillers.count,
     distances = c.module.distances.count,
   )
@@ -91,6 +93,7 @@ export positional fn shrink(c: &Checking.Checking, to: Sizes) {
   c.gives_over.truncate(to.handed)
   c.blocks.truncate(to.blocks)
   c.touched.truncate(to.touched)
+  c.lates.truncate(to.lates)
   c.module.fillers.truncate(to.fillers)
   c.module.distances.truncate(to.distances)
 }
