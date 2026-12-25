@@ -1,9 +1,9 @@
 /// Sets of places for one function in Spent. A set is one word, so copying the state at a fork shares everything, and
 /// equal sets are equal words, which tells when a loop has settled. A set of places below 63 is a bit mask, and a
-/// single one above that is itself. Any other word is the number of a [Part]: up to 64 places near each other, and the
-/// word of the set left without them. So what is asked of two sets costs a step for 64 places, and nothing where they
-/// share a rest: a function can take thousands of blocks of memory, and most of what it asks is of all that came so
-/// far.
+/// single one above that is itself. Any other word is the number of a [Part]: up to 64 places near each other, or two
+/// sets that a bit of the places tells apart. So a place that is put into a set, or taken out, costs a step for each
+/// time that the set can be halved, and what two sets have alike costs nothing: a function can take thousands of blocks
+/// of memory, and most of what it asks is of all that came so far.
 module PlaceSets
 import Arenas
 import Growable
@@ -15,167 +15,240 @@ export struct Table {
   room: Supplies.Supply
   parts: Lists.List(Part)
   index: Indexes.Index
-  saved: Lists.List(Kept)
 }
 
-// The places of a set whose number divided by 64 is [level] less one, by the rest of that, and the set of all below.
-// A mask has the level 0, and is not in the table.
-export struct Part { next: u64 = 0 bits: u64 = 0 level: u32 in 0..=most_levels = 0 }
+// The places whose number divided by 64 is [at], by the rest of that in [low]. Or if [bit] is not 0, a power of two, all
+// places for which it is as in [at] above that: the set [low] of those that do not have it, and the set [high] of the
+// others. Neither of them is empty.
+export struct Part { low: u64 = 0 high: u64 = 0 at: u32 = 0 bit: u32 = 0 }
 
-// The places that stay on one level, and what the two sets were there: often the set that is made is one of them.
-export struct Kept { bits: u64 level: u32 in 0..=most_levels a: u64 b: u64 }
-
-const high: u64 = 1 << 63
-// The levels of all numbers that a place can have.
-const most_levels: u32 = 1 << 26
+const above: u64 = 1 << 63
+// More than what a place divided by 64 can be.
+const most_blocks: u32 = 1 << 26
 // The mark of a word that is a single place.
-const single: u64 = high | (1 << 62)
+const single: u64 = above | (1 << 62)
 
 /// A set of the place [k] alone.
 export positional fn one(k: u32) -> u64 { return if k < 63 then 1u64 << k else single | k }
 
 /// Whether [set] names exactly one place.
-export positional fn alone(set: u64) -> bool { return if set < high then popcount(set) == 1 else set >= single }
+export positional fn alone(set: u64) -> bool { return if set < above then popcount(set) == 1 else set >= single }
 
 /// The place of a [set] that is [alone].
-export positional fn only(set: u64) -> u32 { return if set < high then u32(tzcnt(set)) else u32(set & greatest(u32)) }
+export positional fn only(set: u64) -> u32 { return if set < above then u32(tzcnt(set)) else u32(set & greatest(u32)) }
 
-// The greatest places of [set].
+// What the word [set] stands for.
 positional fn part(t: &Table, set: u64) -> Part {
-  if set < high { return Part(bits = set) }
+  if set < above { return Part(low = set) }
   if set >= single {
     let k = only(set)
-    return Part(bits = 1u64 << (k % 64), level = k / 64 + 1)
+    return Part(low = 1u64 << (k % 64), at = k / 64)
   }
   return t.parts.get(u32(set & greatest(u32))) else Part()
 }
 
-// The place [nth] of the 64 of a [level] above 0.
-positional fn place(level: u32 in 0..=most_levels, nth: u32 in 0..64) -> u32 { return sat(sat(level - 1) * 64 + nth) }
+// Whether the places [at] of a [Part] lie below [one], which has two sets.
+positional fn covers(one: Part, at: u32) -> bool { return at & ~(one.bit | wrap(one.bit - 1)) == one.at }
 
 /// The places of a set that are still to come, and the one [at] hand.
-export struct Walk { at: u32 = 0 bits: u64 = 0 level: u32 in 0..=most_levels = 0 next: u64 = 0 }
+export struct Walk { at: u32 = 0 bits: u64 = 0 block: u32 = most_blocks set: u64 = 0 }
 
 /// Begins to go over the places of [set]. What becomes of the set on the way does not matter.
-export positional fn walk(set: u64) -> Walk { return Walk(next = set) }
+export positional fn walk(set: u64) -> Walk { return Walk(set = set) }
 
 /// Has [Walk.at] be the next place, or returns `false` if there is none.
 export positional fn next(t: &Table, walk: &Walk) -> bool {
   if walk.bits == 0 {
-    if walk.next == 0 { return false }
-    let one = part(&t, walk.next)
-    walk.bits = one.bits
-    walk.level = one.level
-    walk.next = one.next
+    if walk.set == 0 { return false }
+    let one = if walk.set < above then Part(low = walk.set) else last_below(&t, walk.set, walk.block)
+    walk.bits = one.low
+    walk.block = one.at
+    if one.low == 0 or one.at == 0 { walk.set = 0 }
+    if one.low == 0 { return false }
   }
   let bits = walk.bits
-  if walk.level == 0 {
+  if walk.block == 0 and bits < above {
     walk.at = u32(tzcnt(bits))
     walk.bits = bits & wrap(bits - 1)
     return true
   }
   let nth: u32 in 0..64 = 63 - min(lzcnt(bits), 63)
-  walk.at = place(walk.level, nth)
+  walk.at = sat(sat(walk.block * 64) + nth)
   walk.bits = bits & ~(1u64 << nth)
   return true
 }
 
+// The greatest places of [set] whose number divided by 64 is less than [limit], or none.
+positional fn last_below(t: &Table, set: u64, limit: u32) -> Part {
+  var left = set
+  // All of these are less, and more than all others that are.
+  var known: u64 = 0
+  while left != 0 bound 64 {
+    let one = part(&t, left)
+    if one.bit == 0 {
+      if one.at < limit { return one }
+      break
+    }
+    let is_there = limit > one.at | one.bit
+    if is_there { known = one.low }
+    left = if is_there then one.high else one.low
+  }
+  while known != 0 bound 64 {
+    let one = part(&t, known)
+    if one.bit == 0 { return one }
+    known = one.high
+  }
+  return Part()
+}
+
 /// Whether [set] has place [k].
 export positional fn has(t: &Table, set: u64, k: u32) -> bool {
-  let level = k / 64 + 1
+  let at = k / 64
   var left = set
-  while left >= high bound greatest(u32) {
-    let there = part(&t, left)
-    if there.level < level { return false }
-    if there.level == level and there.bits & (1u64 << (k % 64)) != 0 { return true }
-    left = there.next
+  while left >= above bound 64 {
+    let one = part(&t, left)
+    if one.bit == 0 { return one.at == at and one.low & (1u64 << (k % 64)) != 0 }
+    if not covers(one, at) { return false }
+    left = if at & one.bit != 0 then one.high else one.low
   }
-  return k < 63 and left & (1u64 << (k % 64)) != 0
+  return at == 0 and left & (1u64 << (k % 64)) != 0
 }
 
 /// The places in either set.
 export positional fn both(t: &Table, a: u64, b: u64) -> u64 {
-  if (a | b) < high { return a | b }
+  if (a | b) < above { return a | b }
   if a == b or b == 0 { return a }
   return if a == 0 then b else merge(&t, a, b, .either)
 }
 
 /// The places in both sets.
 export positional fn common(t: &Table, a: u64, b: u64) -> u64 {
-  if (a | b) < high { return a & b }
+  if (a | b) < above { return a & b }
   if a == b { return a }
   return if a == 0 or b == 0 then 0 else merge(&t, a, b, .common)
 }
 
 /// The places of [a] that are absent from [b].
 export positional fn without(t: &Table, a: u64, b: u64) -> u64 {
-  if (a | b) < high { return a & ~b }
+  if (a | b) < above { return a & ~b }
   if a == b { return 0 }
   return if a == 0 or b == 0 then a else merge(&t, a, b, .without)
 }
 
+// Each step down comes to a lesser bit in one of the two sets at least.
+const most_deep: u32 = 64
+const most_steps: u32 = greatest(u32)
+
 /// Whether some place is in both sets.
 export positional fn overlap(t: &Table, a: u64, b: u64) -> bool {
-  var x = a
-  var y = b
-  while (x | y) >= high and x != 0 and y != 0 bound greatest(u32) {
-    if x == y { return true }
-    let i = part(&t, x)
-    let j = part(&t, y)
-    if i.level == j.level and i.bits & j.bits != 0 { return true }
-    if i.level >= j.level { x = i.next }
-    if j.level >= i.level { y = j.next }
+  if (a | b) < above { return a & b != 0 }
+  if a == 0 or b == 0 { return false }
+  return a == b or (overlap_in(&t, a, b) else true)
+}
+
+positional fn overlap_in(t: &Table, a: u64, b: u64) -> bool depth most_deep bound most_steps {
+  let x = part(&t, a)
+  let y = part(&t, b)
+  if x.bit == y.bit {
+    if x.at != y.at { return false }
+    if x.bit == 0 { return x.low & y.low != 0 }
+    return overlap(&t, x.high, y.high) or overlap(&t, x.low, y.low)
   }
-  return x != 0 and y != 0 and x & y != 0
+  if x.bit > y.bit { return covers(x, y.at) and overlap(&t, if y.at & x.bit != 0 then x.high else x.low, b) }
+  return covers(y, x.at) and overlap(&t, a, if x.at & y.bit != 0 then y.high else y.low)
 }
 
 /// Whether all places of [a] are in [b].
 export positional fn is_in(t: &Table, a: u64, b: u64) -> bool {
-  var x = a
-  var y = b
-  while (x | y) >= high and x != 0 and y != 0 bound greatest(u32) {
-    if x == y { return true }
-    let i = part(&t, x)
-    let j = part(&t, y)
-    if i.level > j.level or (i.level == j.level and i.bits & ~j.bits != 0) { return false }
-    if i.level == j.level { x = i.next }
-    y = j.next
+  if (a | b) < above { return a & ~b == 0 }
+  if a == 0 or a == b { return true }
+  return b != 0 and (is_within(&t, a, b) else false)
+}
+
+positional fn is_within(t: &Table, a: u64, b: u64) -> bool depth most_deep bound most_steps {
+  let x = part(&t, a)
+  let y = part(&t, b)
+  if x.bit > y.bit { return false }
+  if x.bit == y.bit {
+    if x.at != y.at { return false }
+    if x.bit == 0 { return x.low & ~y.low == 0 }
+    return is_in(&t, x.high, y.high) and is_in(&t, x.low, y.low)
   }
-  return x == 0 or (y != 0 and (x | y) < high and x & ~y == 0)
+  return covers(y, x.at) and is_in(&t, a, if x.at & y.bit != 0 then y.high else y.low)
 }
 
 enum Keep { either common without }
 
-// Walk down the two sets together until they agree or both are masks, then put the places kept back in order.
 positional fn merge(t: &Table, a: u64, b: u64, keep: Keep) -> u64 {
-  var x = a
-  var y = b
-  t.saved.clear()
-  while x != y and (x | y) >= high and x != 0 and y != 0 bound greatest(u32) {
-    let i = part(&t, x)
-    let j = part(&t, y)
-    let level = max(i.level, j.level)
-    let ours = if i.level == level then i.bits else 0
-    let theirs = if j.level == level then j.bits else 0
-    let bits = match keep { either { ours | theirs } common { ours & theirs } without { ours & ~theirs } }
-    if bits != 0 { t.room.push(&t.saved, Kept(bits = bits, level = level, a = x, b = y)) }
-    if ours != 0 { x = i.next }
-    if theirs != 0 { y = j.next }
-  }
-  var made = match keep { either { x | y } common { x & y } without { x & ~y } }
-  while t.saved.count != 0 bound greatest(u32) {
-    let one = t.saved.pop() else { break }
-    made = before(&t, one, made)
+  if a == b { return if keep == .without then 0 else a }
+  if a == 0 { return if keep == .either then b else 0 }
+  if b == 0 { return if keep == .common then 0 else a }
+  if (a | b) < above { return match keep { either { a | b } common { a & b } without { a & ~b } } }
+  let made = merge_in(&t, a, b, keep) else {
+    t.room.mark_short()
+    return 0
   }
   return made
 }
 
-// The places of [kept] and those of [set], which are all below them.
-positional fn before(t: &Table, kept: Kept, set: u64) -> u64 {
-  if set == 0 and popcount(kept.bits) == 1 { return one(place(kept.level, min(u32(tzcnt(kept.bits)), 63))) }
-  let made = Part(next = set, bits = kept.bits, level = kept.level)
-  if kept.a >= high and kept.a < single and part(&t, kept.a) == made { return kept.a }
-  if kept.b >= high and kept.b < single and part(&t, kept.b) == made { return kept.b }
+// Goes down the two sets together where they differ. What comes out is often one of them.
+positional fn merge_in(t: &Table, a: u64, b: u64, keep: Keep) -> u64 depth most_deep bound most_steps {
+  let x = part(&t, a)
+  let y = part(&t, b)
+  if x.bit == y.bit and x.at == y.at {
+    if x.bit == 0 {
+      let bits = match keep { either { x.low | y.low } common { x.low & y.low } without { x.low & ~y.low } }
+      return if bits == x.low then a else if bits == y.low then b else leaf(&t, x.at, bits)
+    }
+    let high = merge(&t, x.high, y.high, keep)
+    let low = merge(&t, x.low, y.low, keep)
+    return if low == x.low and high == x.high then a else if low == y.low and high == y.high then b
+        else branch(&t, Part(low = low, high = high, at = x.at, bit = x.bit))
+  }
+  if x.bit > y.bit and covers(x, y.at) {
+    let is_high = y.at & x.bit != 0
+    let was = if is_high then x.high else x.low
+    let made = merge(&t, was, b, keep)
+    if keep == .common { return made }
+    if made == was { return a }
+    return branch(
+      &t,
+      Part(low = if is_high then x.low else made, high = if is_high then made else x.high, at = x.at, bit = x.bit),
+    )
+  }
+  if y.bit > x.bit and covers(y, x.at) {
+    let is_high = x.at & y.bit != 0
+    let was = if is_high then y.high else y.low
+    let made = merge(&t, a, was, keep)
+    if keep != .either { return made }
+    if made == was { return b }
+    return branch(
+      &t,
+      Part(low = if is_high then y.low else made, high = if is_high then made else y.high, at = y.at, bit = y.bit),
+    )
+  }
+  if keep != .either { return if keep == .common then 0 else a }
+  // The greatest bit that tells them apart.
+  let bit = 1u32 << (31 - min(lzcnt(x.at ^ y.at), 31))
+  let at = x.at & ~(bit | wrap(bit - 1))
+  let is_first = x.at < y.at
+  return branch(&t, Part(low = if is_first then a else b, high = if is_first then b else a, at = at, bit = bit))
+}
+
+// The set of the places that [bits] says of the 64 at [at].
+positional fn leaf(t: &Table, at: u32, bits: u64) -> u64 {
+  if bits == 0 or (at == 0 and bits < above) { return bits }
+  if popcount(bits) == 1 { return one(sat(sat(at * 64) + u32(tzcnt(bits)))) }
+  return find(&t, Part(low = bits, at = at))
+}
+
+// The set of the places in both sets of [one], of which one may be empty.
+positional fn branch(t: &Table, one: Part) -> u64 {
+  if one.low == 0 { return one.high }
+  return if one.high == 0 then one.low else find(&t, one)
+}
+
+positional fn find(t: &Table, made: Part) -> u64 {
   let count = t.parts.count
   if count >= most { t.room.mark_short() return 0 }
   let place = Growable.find_or_insert(
@@ -189,11 +262,11 @@ positional fn before(t: &Table, kept: Kept, set: u64) -> u64 {
     return 0
   }
   if place == count { t.room.push(&t.parts, made) }
-  return high | place
+  return above | place
 }
 
 // A view of the parts has fewer than 2^32 bytes.
-const most: u32 = 1 << 28
+const most: u32 = 1 << 27
 
 example {
   let arena = stack(Arenas.Arena)
@@ -215,6 +288,24 @@ example {
   each = walk(all)
   t.next(&each) and each.at == 200 and t.next(&each) and each.at == 63
   t.next(&each) and each.at == 0 and t.next(&each) and each.at == 5 and not t.next(&each)
+}
+
+// Far apart, and the same whatever came first.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let t = stack(Table)
+  t.room.open(&arena.source)
+  let last = greatest(u32)
+  let some = t.both(t.both(one(last), one(70)), t.both(one(4096), one(3)))
+  some == t.both(one(3), t.both(one(70), t.both(one(4096), one(last))))
+  t.has(some, last) and t.has(some, 4096) and t.has(some, 70) and t.has(some, 3) and not t.has(some, last - 1)
+  t.without(some, one(last)) == t.both(one(3), t.both(one(4096), one(70)))
+  t.common(some, t.both(one(4096), one(4097))) == one(4096) and t.is_in(one(70), some) and not t.is_in(some, one(70))
+  let each = stack(Walk)
+  each = walk(some)
+  t.next(&each) and each.at == last and t.next(&each) and each.at == 4096 and t.next(&each) and each.at == 70
+  t.next(&each) and each.at == 3 and not t.next(&each)
 }
 
 // It does what a row of truth values does, one for each place.
