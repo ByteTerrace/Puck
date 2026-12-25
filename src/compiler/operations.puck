@@ -166,7 +166,10 @@ export struct Operation {
   traits: Trait = .none
   code: Code = .label
   kind: Kinds.Kind = .none
-  from: Kinds.Kind = .none  /// What it converts, or what a [Code.select] compares.
+  /// What it converts, or what a [Code.select] compares. Of an arithmetic on whole numbers of less than a word it is
+  /// the kind of the operands if that is not [Operation.kind]: then the low bytes of these are read, and what lies
+  /// above them in their registers is not zero, nor a sign.
+  from: Kinds.Kind = .none
   op: Pir.Op = .nothing
   vector: Vector = .constant
   bit: Bit = .without
