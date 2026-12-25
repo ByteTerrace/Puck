@@ -19,6 +19,7 @@ import Guests
 import Invitations
 import Keeps
 import Native
+import Neighbors
 import Os
 import Pages
 import Painters
@@ -68,6 +69,7 @@ struct Room {
   preview: ptr                               // The pixels of a picture that is chosen.
   news: u32                                  // What was seen of the files on their way, and which of them were done.
   known_done: u32
+  knocks: bool
   bytes: [u8; 65536]
 }
 
@@ -118,6 +120,8 @@ entry(start: ptr) -> u32 {
   let pixels = view_from_pointer(&[u32], memory, pixels_most)
   let strip_pixels = view_from_pointer(&[u32], low, 3840 * 80)
   begin_views(&own)
+  // A second program on this machine, as in a trial, gets another port.
+  Neighbors.open(&e.near, if own.script.is_on then own.script.letters else Neighbors.usual_port)
   own.pixels = memory
   own.preview = Os.reserve(bytes = u64(Previews.pixels_most) * 4)
   f.again = address(go_on)
@@ -282,6 +286,10 @@ positional fn tend_files(own: &Room) {
   let v = &own.ui
   let e = &own.engine
   let f = &own.face
+  if e.near.asks != own.knocks {
+    own.knocks = e.near.asks
+    v.is_new = true
+  }
   if e.parcels.news != own.news {
     own.news = e.parcels.news
     v.is_new = true
@@ -1240,6 +1248,11 @@ positional fn press(own: &Room, t: Sights.Target) {
       v.scroll = max(v.scroll - 200, 0)
     }
     open_world { v.wishes_world = min(t.a, 15) + 1 }
+    let_place {
+      Engines.take(&e.lock)
+      Neighbors.allow(&e.near, t.a == 1)
+      Engines.let_go(&e.lock)
+    }
     add_file { Faces.pick_file(&own.face) }
     take_file { take_file(&own, t.a, t.b) }
     drop_job {

@@ -1,0 +1,243 @@
+/// Friends who talk and stand in a world, as that world knows them. The voice program of this machine tells who is
+/// there, who speaks and where each one stands, and the world tells it where its player stands and how each friend is
+/// to be heard from there (`spec/voice.md` §9). All of it goes by [Mails], so it is input of a tick: a recording has
+/// it, and a replay ends with the same state and needs neither friends nor a voice.
+///
+///     friends.take(letters)                                 // what came since the last tick
+///     friends.all[i].heard = hearing(from, at, facing, walls, Carry())
+///     friends.say(&post, "clearing", me, zone, Program())
+///
+/// A world hears of a color and a place and never of a name or a word.
+module Nearby
+import Mails
+
+export const friends_most: u32 = 20
+/// Where the voice program listens if nobody says otherwise, and only for this machine.
+export const usual_port: u16 = 18778
+/// Where the voice program is: on this machine, at the usual port.
+export struct Program { address: u32 = 0x7F000001 port: u16 = usual_port }
+/// Within [near] meters a voice is as loud as beside the ear, and behind [far] nothing is left of it.
+export struct Carry { near: fixed64 in 0.1..=64 = 1.5 far: fixed64 in 1..=256 = 14 }
+/// Places go as 1/256 of a meter, up to 127 meters from the middle of the world.
+export const reach: fixed64 = 127
+
+/// How somebody is heard: [loud] in 1/128, [side] from -127 at the left to 127 at the right, and [muffled] in 1/255.
+export struct Heard { loud: u8 = 128 side: i8 in -127..=127 = 0 muffled: u8 = 0 }
+
+export struct Friend {
+  id: u8 in 0..64 = 0
+  is_there: bool = false
+  speaks: bool = false
+  level: u8 = 0                          /// How loud the voice is now.
+  has_place: bool = false                /// Whether the friend stands in a world as well.
+  place: fixed64x3 in -128..=128 = fixed64x3(0)
+  /// Which part of a world, for one that has several. What it means the world says.
+  zone: u16 = 0
+  hue: u8 = 0                            /// The color of this friend in the voice program.
+  silent: u16 in 0..=600 = 0             /// The ticks since it was heard of.
+  heard: Heard = Heard()
+}
+
+export struct Friends {
+  all: [Friend; friends_most]
+  is_near: bool = false                  /// Whether the voice program answers.
+  silent: u32 in 0..=600 = 600
+}
+
+positional fn byte(b: [u8], at: u32) -> u32 in 0..256 { return b[at] else 0 }
+positional fn meters(b: [u8], at: u32) -> fixed64 in -128..128 {
+  let n = i32((byte(b, at) << 8) | byte(b, sat(at + 1)))
+  return fixed64(if n >= 32768 then n - 65536 else n) / 256
+}
+
+/// Takes what the voice program has said since the last tick. Anybody on this machine can send such letters, so what
+/// they say is only ever a color, a place and a level.
+export fn take(f: &Friends, box: Mails.Box) {
+  f.silent = min(f.silent + 1, 600)
+  for i in 0..friends_most {
+    let one = &f.all[i]
+    one.silent = min(one.silent + 1, 600)
+    // Two seconds at 60 ticks.
+    if one.silent > 120 { one.is_there = false }
+  }
+  for n in 0..min(box.count, Mails.letters_most) {
+    let b = box.letters[n].bytes[0..box.letters[n].length]
+    if length(b) < 5 or b[0] != 'P' or b[1] != 'V' or b[2] != 1 or b[3] != 2 { continue }
+    f.silent = 0
+    for k in 0..min(byte(b, 4), 9) {
+      let at = 5 + k * 12
+      if at + 12 > length(b) { break }
+      let id = u8(byte(b, at) & 63)
+      let i = place_for(&f, id) else { continue }
+      let one = &f.all[i]
+      let flags = byte(b, at + 1)
+      let before = one.heard
+      one = Friend(
+        id = id,
+        is_there = true,
+        speaks = flags & 1 != 0,
+        level = u8(byte(b, at + 2)),
+        has_place = flags & 2 != 0,
+        place = (meters(b, at + 4), meters(b, at + 6), meters(b, at + 8)),
+        zone = u16((byte(b, at + 10) << 8) | byte(b, at + 11)),
+        hue = u8(byte(b, at + 3)),
+        heard = before,
+      )
+    }
+  }
+  f.is_near = f.silent < 120
+}
+
+// The row of the friend [id], or a free one.
+positional fn place_for(f: &Friends, id: u8) -> u32 in 0..friends_most? {
+  for i in 0..friends_most { if f.all[i].is_there and f.all[i].id == id { return i } }
+  for i in 0..friends_most { if not f.all[i].is_there { return i } }
+  return none
+}
+
+/// How a voice [from] sounds for somebody [at] who looks along [facing] (x to the right and y down, of any length).
+/// Each of the [walls] between takes most of what makes words clear, and a part of the sound.
+export positional fn hearing(
+  from: fixed64x3 in -128..=128,
+  at: fixed64x3 in -128..=128,
+  facing: fixed64x2 in -1..=1,
+  walls: u32,
+  carry: Carry,
+) -> Heard {
+  let way = from - at
+  let far_away = sqrt(way.x * way.x + way.y * way.y + way.z * way.z)
+  if far_away >= carry.far { return Heard(loud = 0) }
+  // As sound falls off in the open, and to nothing at the end so that nobody drops out in the middle of a word.
+  let falls = if far_away <= carry.near then fixed64(1) else carry.near / max(far_away, 0.1)
+  let rest = clamp((carry.far - far_away) / max(carry.far * 0.25, 0.25), 0, 1)
+  let behind: fixed64 = if walls == 0 then 1 else if walls == 1 then 0.5 else 0.25
+  let loud = clamp(falls * rest * behind, 0, 1)
+  let look = sqrt(facing.x * facing.x + facing.y * facing.y)
+  var side: fixed64 = 0
+  if look > 0.01 and far_away > 0.1 {
+    let across = (way.x * -facing.y + way.y * facing.x) / look / far_away
+    // Close by a voice goes around the head.
+    side = clamp(across, -1, 1) * clamp(far_away / 1.5, 0, 1)
+  }
+  return Heard(
+    loud = u8(clamp(floor(loud * 128 + 0.5), 0, 128)),
+    side = i8(clamp(floor(side * 127 + 0.5), -127, 127)),
+    muffled = if walls == 0 then 0 else if walls == 1 then 170 else 230,
+  )
+}
+
+/// Tells the voice program where the player of this machine stands and how the friends are to be heard from there: once
+/// in a few ticks is enough. A friend who stands in no world is heard as without one.
+export positional fn say(
+  f: &Friends,
+  box: &Mails.Box,
+  name: [u8],
+  at: fixed64x3 in -128..=128,
+  zone: u16,
+  to_program: Program,
+) {
+  let b = stack([u8; Mails.bytes_most])
+  b[0] = 'P'
+  b[1] = 'V'
+  b[2] = 1
+  b[3] = 1
+  let long = min(length(name), 16)
+  b[4] = u8(long)
+  for i in 0..16 { b[5 + i] = name[i] else 0 }
+  put(&b, 21, at.x)
+  put(&b, 23, at.y)
+  put(&b, 25, at.z)
+  b[27] = u8(zone >> 8)
+  b[28] = u8(zone & 255)
+  var count: u32 in 0..=friends_most = 0
+  for i in 0..friends_most {
+    let one = f.all[i]
+    if not one.is_there or not one.has_place { continue }
+    let from = 30 + i * 4
+    let to = 30 + count * 4
+    if to + 4 > Mails.bytes_most { break }
+    b[to] = one.id
+    b[to + 1] = one.heard.loud
+    b[to + 2] = u8(i32(one.heard.side) + 128)
+    b[to + 3] = one.heard.muffled
+    count = min(count + 1, friends_most)
+  }
+  b[29] = u8(count)
+  box.add(address = to_program.address, port = to_program.port, bytes = b[0..min(30 + count * 4, Mails.bytes_most)])
+}
+
+positional fn put(b: &[u8; Mails.bytes_most], at: u32 in 0..=100, meters_: fixed64 in -128..=128) {
+  let n = i32(clamp(floor(meters_ * 256 + 0.5), -32768, 32767))
+  let raw_ = u32(if n < 0 then n + 65536 else n)
+  b[at] = u8((raw_ >> 8) & 255)
+  b[at + 1] = u8(raw_ & 255)
+}
+
+positional fn tried(from: fixed64x3 in -128..=128, facing: fixed64x2 in -1..=1, walls: u32) -> Heard {
+  return hearing(from, (0, 0, 0), facing, walls, Carry())
+}
+
+example {
+  // Beside the ear, across the room, behind the back, too far, and through a wall.
+  tried((1, 0, 0), (0, -1), 0).loud == 128
+  tried((6, 0, 0), (0, -1), 0) == Heard(loud = 32, side = 127) and tried((-6, 0, 0), (0, -1), 0).side == -127
+  tried((0, 6, 0), (0, -1), 0).side == 0 and tried((6, 0, 0), (0, 1), 0).side == -127
+  tried((14, 0, 0), (0, -1), 0) == Heard(loud = 0)
+  tried((6, 0, 0), (0, -1), 1).loud == 16
+}
+
+example {
+  // A letter as the voice program writes it: two friends, of whom one speaks and stands at (1.5, -2, 0).
+  let post = stack(Mails.Box)
+  let words = stack([
+    u8('P'),
+    'V',
+    1,
+    2,
+    2,
+    7,
+    3,
+    200,
+    30,
+    1,
+    128,
+    254,
+    0,
+    0,
+    0,
+    0,
+    4,
+    9,
+    0,
+    0,
+    90,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ])
+  post.add(address = 1, port = 2, bytes = words)
+  let f = stack(Friends)
+  f.take(post)
+  f.is_near and f.all[0].id == 7 and f.all[0].speaks and f.all[0].place == (1.5, -2, 0) and f.all[0].zone == 4
+  f.all[1].id == 9 and not f.all[1].has_place and f.all[1].hue == 90
+  f.all[0].heard = tried(f.all[0].place, (0, -1), 0)
+  let out = stack(Mails.Box)
+  f.say(&out, "clearing", (1, -1, 0), 2, Program())
+  out.count == 1 and out.letters[0].length == 34 and out.letters[0].port == usual_port
+  let b = &out.letters[0].bytes
+  b[4] == 8 and b[21] == 1 and b[22] == 0 and b[23] == 255 and b[24] == 0 and b[28] == 2 and b[29] == 1 and b[30] == 7
+  // Letters that are nothing, or say more than they have.
+  let odd = stack(Mails.Box)
+  odd.add(address = 1, port = 2, bytes = "PV")
+  odd.add(address = 1, port = 2, bytes = stack([u8('P'), 'V', 1, 2, 255, 1, 1, 1]))
+  f.take(odd)
+  not f.all[2].is_there
+  let none_ = stack(Mails.Box)
+  for i in 0..200 { f.take(none_) }
+  not f.is_near and not f.all[0].is_there
+}

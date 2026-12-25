@@ -97,12 +97,20 @@ export positional fn meet(c: &Circles.Circle, k: &Caller, link: u64) {
   flush(&c, &k, now)
 }
 
-/// Waits until something has come from the host, or until [until].
-export positional fn wait(k: Caller, until: u64) {
-  let all = stack([u64; 2])
+/// Waits until something has come from the host or into the box [more], if that is not 0, or until [until].
+export positional fn wait(k: Caller, more: u64, until: u64) {
+  let all = stack([u64; 3])
   all[0] = k.link
-  all[1] = k.box
-  Surroundings.wait_links(all[0..if k.box == 0 then 1 else 2], until)
+  var count: u32 in 1..=3 = 1
+  if k.box != 0 {
+    all[1] = k.box
+    count = 2
+  }
+  if more != 0 {
+    all[count] = more
+    count = min(count + 1, 3)
+  }
+  Surroundings.wait_links(all[0..count], until)
 }
 
 /// Takes what has come and sends what waits, without waiting for either.

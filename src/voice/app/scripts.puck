@@ -1,8 +1,8 @@
 /// What a trial does with the voice program: lines of a file, one in each turn, and pictures of what is seen.
 ///
-/// The first line can say `size <wide> <high>`. After that: `wait <ms>`, `key ctrl+shift+l`, `type <words>`, `click
-/// <what> <which>`, `pad <button>`, `speak <file>`, `shot <file.bmp>`, `invite <file>`, `strip on`, `world <name>`,
-/// `give <file>`, `times` and `end`.
+/// The first lines can say `size <wide> <high>`, `letters <port>` for the letters of worlds, and `shown`. After that:
+/// `wait <ms>`, `key ctrl+shift+l`, `type <words>`, `click <what> <which>`, `pad <button>`, `speak <file>`, `shot
+/// <file.bmp>`, `invite <file>`, `strip on`, `world <name>`, `give <file>`, `times` and `end`.
 raw module Scripts
 import Engines
 import Os
@@ -12,6 +12,7 @@ import Texts
 export struct Script {
   is_on: bool = false
   shows: bool = false
+  letters: u32 in 0..=65535 = 0
   wide: i32 = 1240
   high: i32 = 780
   text: [u8; 65536]
@@ -43,6 +44,10 @@ export positional fn open(s: &Script, path: [u8]) -> bool {
     let line = next(&s) else ""
     s.wide = i32(min(Texts.parse_u64(text = Texts.nth_part(line, ' ', 1)) else 1240, 3840))
     s.high = i32(min(Texts.parse_u64(text = Texts.nth_part(line, ' ', 2)) else 780, 2160))
+  }
+  if Texts.starts_with(text = s.text[s.at..s.count] else "", front = "letters ") {
+    let line = next(&s) else ""
+    s.letters = u32(min(Texts.parse_u64(text = Texts.nth_part(line, ' ', 1)) else 0, 65535))
   }
   if Texts.starts_with(text = s.text[s.at..s.count] else "", front = "shown") {
     s.shows = true

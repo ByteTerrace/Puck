@@ -11,6 +11,7 @@ import CircleWire
 import Circles
 import Invitations
 import MlsWires
+import Neighbors
 import Parcels
 import SFrames
 import SoundWays
@@ -82,6 +83,7 @@ export struct Engine {
   is_awake: bool = true              /// Whether somebody looks at the program.
   hearing: [Talks.Hearing; Circles.people_most]        /// How each device is heard, by its place.
   loud: [float32; Circles.people_most]                 /// And how loud the one here wants it.
+  near: Neighbors.Neighbors            /// The world that places the voices, if one does.
   parcels: Parcels.Parcels             /// Files and pictures on their way.
   file: [u8; file_room]
   room: [u8; file_room]
@@ -288,6 +290,7 @@ fn run_net(given: ptr) -> u32 {
     net_step(&e)
   }
   take(&e.lock)
+  Neighbors.close(&e.near)
   Callers.close(&e.circle, &e.caller)
   let_go(&e.lock)
   let _ = atomic_add(u32, address(e.running), greatest(u32))
@@ -310,7 +313,7 @@ export positional fn net_step(e: &Engine) {
     return
   }
   // The connection wakes this at once, and sound and words go out by whoever has them.
-  Callers.wait(e.caller, sat(now + 20000000))
+  Callers.wait(e.caller, e.near.box, sat(now + 20000000))
   Parcels.work(&e.parcels)
   let came_at = Surroundings.now()
   if e.net_last != 0 { e.net_gap = max(e.net_gap, sat(came_at - e.net_last)) }
@@ -328,6 +331,9 @@ export positional fn net_step(e: &Engine) {
     let _ = atomic_exchange(u32, address(e.came_put), wrap(put + 1))
   }
   use_keys(&e)
+  take(&e.sound_lock)
+  Neighbors.step(&e.near, &e.circle, &e.talk, Surroundings.now())
+  let_go(&e.sound_lock)
   if Parcels.step(&e.parcels, &e.circle, Surroundings.now()) { push(&e) }
   let has_news = e.circle.changes != e.saw and sat(now - e.saved_at) > 400000000
   if has_news {
@@ -438,7 +444,7 @@ positional fn take_in(e: &Engine) {
   for i in 0..Talks.voices_most {
     let v = &e.talk.voices[i]
     if not v.is_there { continue }
-    v.hearing = e.hearing[v.who]
+    v.hearing = if e.near.is_near then e.near.hearing[v.who] else e.hearing[v.who]
     v.hearing.loud = v.hearing.loud * e.loud[v.who]
   }
   let_go(&e.sound_lock)

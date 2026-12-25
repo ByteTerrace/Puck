@@ -173,7 +173,10 @@ export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; 
   let is_voice = if t.wishes.is_open then Cleaners.is_voice(t.cleaner) else t.wishes.holds
   let is_on = is_voice and not t.wishes.is_mute and t.has_keys
   let ends = not is_on and t.speaks
-  if not is_on and not ends { return 0 }
+  if not is_on and not ends {
+    // Who stands in a world and is silent still stands there, and says so ten times a second.
+    return if t.has_position and t.has_keys and t.time % 4800 == 0 then write_place(&t, &to) else 0
+  }
   if is_on and not t.speaks {
     t.encoder.set(
       how = OpusEncoder.Settings(
@@ -202,6 +205,19 @@ positional fn write_frame(t: &Talk, time: u32, sound: [i16; frame], ends: bool, 
   w.put16(u16(min(count, 700)))
   w.put(packet[0..count] else "")
   while w.at % 24 != 0 and not w.is_full bound 24 else { return 0 } { w.put8(0) }
+  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
+  t.count = sat(t.count + 1)
+  return u32(min(made, frame_bytes))
+}
+
+// A frame that says only where somebody stands.
+positional fn write_place(t: &Talk, to: &[u8; frame_bytes]) -> u32 {
+  let w = stack(MlsWires.Writer(to = stack([u8; 24])))
+  w.put8(6)
+  w.put32(t.time)
+  w.put8(0)
+  for i in 0..4 { w.put16(raw_of(t.position[i])) }
+  while w.at < 24 and not w.is_full bound 24 else { return 0 } { w.put8(0) }
   let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
   t.count = sat(t.count + 1)
   return u32(min(made, frame_bytes))
@@ -286,6 +302,7 @@ positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
   if r.is_bad { return }
   v.has_position = has_position
   v.heard = t.clock
+  if what & 4 != 0 { return }
   v.level = max(v.level, float32(level) * 0.0039)
   measure(&v, t.clock, time)
   if what & 1 != 0 {
@@ -500,6 +517,12 @@ positional fn place_voice(v: &Voice, sound: [float32; block], left: &[float32; b
 
 /// How long the voice [v] takes from its frame coming in to the loudspeaker, in samples.
 export positional fn waits(v: &Voice) -> u32 { return v.wants }
+
+/// The voice of the member at the place [who], or [voices_most] if there is none.
+export positional fn voice_at(t: &Talk, who: u32) -> u32 in 0..=voices_most {
+  for i in 0..voices_most { if t.voices[i].is_there and t.voices[i].who == who { return i } }
+  return voices_most
+}
 
 /// Whether the member at the place [who] is heard right now, and how loud.
 export positional fn level_of(t: &Talk, who: u32) -> float32 {

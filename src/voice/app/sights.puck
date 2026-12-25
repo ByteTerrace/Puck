@@ -91,6 +91,7 @@ export enum Act: u8 {
   take_file = 45             /// Brings the file `b` of a line, or shows where it lies.
   add_file = 46
   drop_job = 47
+  let_place = 48             /// Whether the world that knocks may place the voices: `a` is 1 for yes.
   let_out = 43               /// Gives the world back to the desktop.
   whole = 44
 }
@@ -1973,6 +1974,7 @@ export positional fn draw(
       if v.arranging { draw_arranging(&v, &f, all) }
     }
   }
+  if e.near.asks { draw_knock(&v, &e, &f, all) }
   if needs_letters { draw_letters(&v, &f, at(0, main.h, wide, high - main.h)) }
   if v.told_until > now and v.told_count > 0 {
     let w = wide_of(&v, &f, v.told[0..v.told_count], u(v, 14), true) + u(v, 40)
@@ -1981,6 +1983,41 @@ export positional fn draw(
     let _ = write(&v, &f, box, v.told[0..v.told_count], u(v, 14), true, ink, .middle)
   }
   if v.focus.act == .none and v.count > 0 { v.focus = v.targets[0] }
+}
+
+// A world on this machine wants to know who is here, which it only does once the user says so.
+positional fn draw_knock(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let wide = min(u(v, 620), a.w - u(v, 24))
+  let box = at(a.x + (a.w - wide) / 2, a.y + u(v, 14), wide, u(v, 62))
+  Painters.fill(&v.painter, box, u(v, 14), 0xF01E3A55)
+  let w = stack(Texts.Writer(to = stack([u8; 120])))
+  w.write("The world ")
+  w.write(e.near.world[0..e.near.world_count])
+  w.write(" wants to place the voices.")
+  let words = wide - u(v, 200)
+  let _ = write(
+    &v,
+    &f,
+    at(box.x + u(v, 18), box.y + u(v, 8), words, u(v, 24)),
+    w.shortened(),
+    u(v, 14),
+    true,
+    ink,
+    .left,
+  )
+  let _ = write(
+    &v,
+    &f,
+    at(box.x + u(v, 18), box.y + u(v, 32), words, u(v, 20)),
+    "It learns who speaks and where they stand, and no name or word.",
+    u(v, 12),
+    false,
+    dim,
+    .left,
+  )
+  let x = box.x + box.w - u(v, 178)
+  button(&v, &f, at(x, box.y + u(v, 14), u(v, 80), u(v, 34)), "Let it", .let_place, 1, 0, ember_dark, ember)
+  button(&v, &f, at(x + u(v, 86), box.y + u(v, 14), u(v, 80), u(v, 34)), "No", .let_place, 0, 0, lit, dim)
 }
 
 positional fn draw_arranging(v: &Ui, f: &Faces.Face, a: Painters.Area) {

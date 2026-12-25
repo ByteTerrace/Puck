@@ -1,0 +1,154 @@
+/// Letters with a world on this machine, which `Nearby` has the other side of (`spec/voice.md` §9): it says where its
+/// player stands and how everybody is to be heard from there, and gets back who is there, who speaks and where they
+/// stand.
+///
+/// Only this machine reaches the port. Still any program on it can write there, so a world gets an answer, and a say in
+/// how voices sound, only after the user has allowed it. It never gets a name or a word.
+module Neighbors
+import Circles
+import CircleWire
+import MlsWires
+import Spectra
+import Surroundings
+import Talks
+
+export const usual_port: u32 = 18778
+const letter_most: u32 = 120
+// A world that says nothing for so long is gone, in nanoseconds.
+const patience: u64 = 2000000000
+
+export struct Neighbors {
+  box: u64 = 0
+  port: u32 = 0                          /// Where it listens, 0 if that could not be.
+  asks: bool = false                     /// Whether a world has knocked that was not answered yet.
+  is_allowed: bool = false
+  is_refused: bool = false
+  is_near: bool = false                  /// Whether a world places the voices now.
+  world: [u8; 16]                        /// What it calls itself.
+  world_count: u32 in 0..=16 = 0
+  heard: u64 = 0
+  place: [i16; 4]
+  hearing: [Talks.Hearing; Circles.people_most]
+  next: u32 in 0..64 = 0
+}
+
+export positional fn open(n: &Neighbors, port: u32) {
+  let got = stack([u32; 1])
+  n.box = Surroundings.open_door(true, port, true, got)
+  n.port = if n.box == 0 then 0 else got[0]
+}
+
+export positional fn close(n: &Neighbors) {
+  if n.box != 0 { Surroundings.hang_up(n.box) }
+  n.box = 0
+}
+
+/// Lets the world that knocks place the voices, or sends it away until the program ends.
+export positional fn allow(n: &Neighbors, yes: bool) {
+  n.is_allowed = yes
+  n.is_refused = not yes
+  n.asks = false
+}
+
+// Whether a letter came from this machine: 127.0.0.0/8, in the form that IPv6 has for it, or ::1.
+positional fn is_own(from: [u8; 18]) -> bool {
+  for i in 0..10 { if from[i] != 0 { return false } }
+  if from[10] == 255 and from[11] == 255 { return from[12] == 127 }
+  return from[10] == 0 and from[11] == 0 and from[12] == 0 and from[13] == 0 and from[14] == 0 and from[15] == 1
+}
+
+/// Takes what worlds have said and answers it. The caller holds the locks of the circle and of the talk.
+export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, now: u64) {
+  if n.box == 0 { return }
+  let room = stack([u8; 256])
+  let from = stack([u8; 18])
+  for _ in 0..16 {
+    let count = Surroundings.take_post(n.box, &from, &room, 0) else { break }
+    if count == 0 { break }
+    if count > letter_most or not is_own(from) { continue }
+    take(&n, &c, &t, room[0..count], from, now)
+  }
+  if n.is_near and now > sat(n.heard + patience) {
+    n.is_near = false
+    for i in 0..Circles.people_most { n.hearing[i] = Talks.Hearing() }
+  }
+  t.has_position = n.is_near
+  t.position = n.place
+}
+
+positional fn take(n: &Neighbors, c: &Circles.Circle, t: &Talks.Talk, bytes: [u8], from: [u8; 18], now: u64) {
+  let r = stack(MlsWires.Reader(rest = bytes))
+  if r.take8() != 'P' or r.take8() != 'V' or r.take8() != 1 or r.take8() != 1 { return }
+  let long = min(r.take8(), 16)
+  let name = r.take(16)
+  let place = stack([i16; 4])
+  for i in 0..4 { place[i] = wrap(i16(r.take16())) }
+  let count = r.take8()
+  if r.is_bad { return }
+  if not n.is_allowed {
+    if not n.is_refused {
+      n.asks = true
+      for i in 0..long { n.world[i] = name[i] else '?' }
+      n.world_count = long
+    }
+    return
+  }
+  n.heard = now
+  n.is_near = true
+  n.place = place
+  for i in 0..Circles.people_most { n.hearing[i] = Talks.Hearing() }
+  for _ in 0..min(count, 22) {
+    let who = r.take8()
+    let loud = r.take8()
+    let side = r.take8()
+    let muffled = r.take8()
+    if r.is_bad or who >= Circles.people_most { break }
+    n.hearing[who] = Talks.Hearing(
+      loud = min(float32(loud) * 0.0078125, 1.0),
+      side = clamp((float32(side) - 128.0) * 0.00787402, -1.0, 1.0),
+      muffled = clamp(float32(muffled) * 0.00392157, 0.0, 1.0),
+    )
+  }
+  answer(&n, c, &t, from)
+}
+
+positional fn answer(n: &Neighbors, c: Circles.Circle, t: &Talks.Talk, to: [u8; 18]) {
+  if c.talk_room == CircleWire.nowhere { return }
+  // Nine friends fit into a letter, and the next ones go with the next one.
+  let room = stack([u8; letter_most])
+  let w = stack(MlsWires.Writer(to = room))
+  w.put8('P')
+  w.put8('V')
+  w.put8(1)
+  w.put8(2)
+  w.put8(0)
+  var count: u32 in 0..=9 = 0
+  var last: u32 in 0..64 = n.next
+  for k in 0..Circles.people_most {
+    let i: u32 in 0..64 = (n.next + k) % 64
+    if count == 9 { break }
+    let is_here = c.people[i].is_there
+        and c.people[i].is_on
+        and c.people[i].room == c.talk_room
+        and c.people[i].group == c.talk_group
+        and i != t.own
+    if not is_here { continue }
+    let level = Talks.level_of(&t, i)
+    let v = Talks.voice_at(&t, i)
+    let has_place = v < Talks.voices_most and (t.voices[v % Talks.voices_most].has_position)
+    w.put8(u8(i))
+    w.put8((if level > 0.06 then 1u8 else 0) | (if has_place then 2 else 0))
+    w.put8(u8(clamp(Spectra.nearest(level * 255.0), 0, 255)))
+    w.put8(c.people[i].hue)
+    for p in 0..4 {
+      let at: i32 = if has_place then t.voices[v % Talks.voices_most].position[p] else 0
+      w.put16(u16(at & 0xFFFF))
+    }
+    count = min(count + 1, 9)
+    last = (i + 1) % 64
+  }
+  n.next = last
+  // The number of friends is known only now.
+  room[4] = u8(count)
+  Surroundings.post(n.box, to, room[0..w.at] else "")
+}
