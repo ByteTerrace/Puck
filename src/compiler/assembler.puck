@@ -319,15 +319,11 @@ export positional fn tells_behind(notes: [Note], asked: Note) -> bool {
 // How many notes back that is looked for.
 const most_behind: u64 = 8
 
-// Whether no instruction from [from] on reads what the flags hold before it. Where the code goes on at a label or behind
-// a jump that asks for them, it takes them to be read. No code takes them along on a jump that asks for nothing.
-positional fn is_unread(notes: [Note], from: u64, left: &Left, labels: [u32]) -> bool {
+// Whether no instruction from [from] on reads what the flags hold before it. Behind a jump that asks for them, it takes
+// them to be read. No code takes them along on a jump that asks for nothing. Other ways into a label bring their own.
+positional fn is_unread(notes: [Note], from: u64, left: &Left) -> bool {
   for k in from..min(sat(from + most_ahead), length(notes)) {
     let n = notes[k]
-    if n.what == .bind {
-      if is_wanted(n, labels) { return false }
-      continue
-    }
     if n.what == .jump { return n.row == jmp }
     if n.what == .sign { return not tells(&left, n) }
     if n.what != .instruction { continue }
@@ -414,7 +410,7 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
     made.wrong = i + 1
     var field: u32 = 0
     if n.what == .load {
-      t.put_load(&left, n.a, n.number, n.number == 0 and is_unread(notes, i + 1, &left, labels))
+      t.put_load(&left, n.a, n.number, n.number == 0 and is_unread(notes, i + 1, &left))
     } else if n.what == .bind {
       // Where no jump comes in, the registers and the flags are what they were.
       if is_wanted(n, labels) {
@@ -515,6 +511,20 @@ example {
   made.wrong == 0 and made.length == 11 and placed[2].at == 4
   load(u64, to) == 0x75FFC18329040348
   to[8] == 0xFB and to[9] == 0xEB and to[10] == 0xF9
+}
+
+// xor ecx, ecx in front of the label that a loop goes back to: add ecx, -1; jne.
+example {
+  let notes: &[Note] = stack([
+    Note(what = .load, a = 1),
+    Note(what = .bind),
+    Note(number = -1, a = 1, count = 1, numbered = true),
+    Note(what = .jump, row = first_of("j$c"), member = 5)
+  ])
+  let to = stack([u8; 64])
+  let placed = stack([Placed; 4])
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]))
+  made.wrong == 0 and made.length == 7 and placed[1].at == 2
 }
 
 // Whether [Instructions.read] finds in the code of row [i] on vectors of 64 bytes what it was asked for. Four bits each of
