@@ -12,6 +12,9 @@ and the runtime. The [selector](src/selector/selector.puck) chooses a [stub](src
 The stub loads the [node](src/node/README.md), which runs worlds and hands
 scenes to the [GPU](src/gpu/README.md).
 
+A program outside of a world can reach [Azure](src/azure/README.md) and [AWS](src/aws/README.md)
+by one [interface](spec/identity.md). [Three programs](src/guide) show how.
+
 ## Build
 
 Nothing has to be built: the [seed](bootstrap/seed/README.md) is the compiler. After a

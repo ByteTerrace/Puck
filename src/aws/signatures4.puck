@@ -1,0 +1,270 @@
+/// Signature Version 4 of AWS ("Create a signed AWS API request"): a request signed in its header or in its address,
+/// and a body that goes in pieces with a signature each.
+///
+/// What is signed is written by functions without a secret: [canonical_request], [string_to_sign] and [piece_to_sign].
+/// The key goes to the library of the system alone ([Surroundings.hmac]). The published suite of signed requests stands
+/// in the trials of this folder.
+module Signatures4
+import Lists
+import Jobs
+import Sha256
+import Surroundings
+import Texts
+import Urls
+import Views
+import Wires
+
+/// The name of the way.
+export const algorithm: [u8] = "AWS4-HMAC-SHA256"
+
+/// What stands for the digest of a body that nobody signs, over TLS and only where the service allows it.
+export const unsigned: [u8] = "UNSIGNED-PAYLOAD"
+
+/// What stands for the digest of a body whose pieces are signed each, and of one with a checksum behind them.
+export const pieces: [u8] = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"
+
+/// The same with a signed checksum behind the last piece.
+export const pieces_and_trailer: [u8] = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER"
+
+/// How the path of an address stands in what is signed.
+export enum Path {
+  as_is              /// As it is in the address, as S3 wants it.
+  encoded            /// Encoded once more, and without `.`, `..` and empty parts, as all others want it.
+  encoded_alone      /// Encoded once more, and otherwise as it is.
+}
+
+struct Pair { name: [u8] = "" value: [u8] = "" }
+
+/// Returns the SHA-256 of [bytes] in 64 hexadecimal digits.
+export positional fn digest(j: &Jobs.Job, bytes: [u8]) -> [u8] {
+  let own = stack([u8; 32])
+  Sha256.hash(data = bytes, out = own)
+  return j.room.hex(own)
+}
+
+positional fn put_encoded(j: &Jobs.Job, to: &Lists.List(u8), text: [u8], slashes: bool) {
+  let one = stack([u8; 3])
+  for c in text { j.room.push_all(&to, Urls.encoded(c, slashes, &one)) }
+}
+
+// Takes the parts `.`, `..` and the empty ones out of a path (RFC 3986, section 5.2.4), and keeps a `/` at its end.
+positional fn plain_path(j: &Jobs.Job, path: [u8]) -> [u8] {
+  let parts = stack(Lists.List([u8]))
+  let r = stack(Texts.Cursor(rest = path))
+  let ends_open = Texts.ends_with(text = path, end = "/")
+  while r.rest != "" bound greatest(u32) {
+    let part = r.read_part('/')
+    if part == "" or part == "." { continue }
+    if part == ".." { let _ = parts.pop() } else { j.room.push(&parts, part) }
+  }
+  let all = stack(Lists.List(u8))
+  for one in parts.used() { for text in stack(["/", one]) { j.room.push_all(&all, text) } }
+  if ends_open or parts.count == 0 { j.room.push(&all, '/') }
+  return all.used()
+}
+
+positional fn lowered(j: &Jobs.Job, text: [u8]) -> [u8] {
+  let own = j.room.copy(text)
+  for i in 0..length(own) { own[i] = Texts.lowercase(c = own[i]) }
+  return own
+}
+
+// A value without blanks at its ends, and with one for each run of them.
+positional fn tightened(j: &Jobs.Job, text: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  var was_blank = false
+  for c in Texts.trimmed(text) {
+    let is_blank = Texts.is_blank(c = c)
+    if not is_blank { j.room.push(&all, c) } else if not was_blank { j.room.push(&all, ' ') }
+    was_blank = is_blank
+  }
+  return all.used()
+}
+
+/// Returns the query [text] in the order and the letters that are signed.
+export positional fn canonical_query(j: &Jobs.Job, text: [u8]) -> [u8] {
+  let pairs = stack(Lists.List(Pair))
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let pair = stack(Texts.Cursor(rest = r.read_part('&')))
+    let name = pair.read_part('=')
+    if name == "" and pair.rest == "" { continue }
+    j.room.push(&pairs, Pair(name = recoded(&j, name), value = recoded(&j, pair.rest)))
+  }
+  j.room.sort(items = &pairs.used(), less = (a, b) {
+    Views.is_less(a = a.name, b = b.name) or (a.name == b.name and Views.is_less(a = a.value, b = b.value))
+  })
+  let all = stack(Lists.List(u8))
+  for one in pairs.used() {
+    if all.count > 0 { j.room.push(&all, '&') }
+    for part in stack([one.name, "=", one.value]) { j.room.push_all(&all, part) }
+  }
+  return all.used()
+}
+
+positional fn recoded(j: &Jobs.Job, text: [u8]) -> [u8] {
+  let to: &[u8] = j.room.zeros(length(text))
+  let plain = Urls.decode(text = text, form = false, to = &to) else text
+  let all = stack(Lists.List(u8))
+  put_encoded(&j, &all, plain, false)
+  return all.used()
+}
+
+/// Returns the names of [headers] in the order of the alphabet, with a `;` between them.
+export positional fn signed_names(j: &Jobs.Job, headers: [Wires.Header]) -> [u8] {
+  let names = stack(Lists.List([u8]))
+  for one in headers {
+    let name = lowered(&j, one.name)
+    if not any(for other in names.used() { other == name }) { j.room.push(&names, name) }
+  }
+  j.room.sort(items = &names.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  let all = stack(Lists.List(u8))
+  for one in names.used() {
+    if all.count > 0 { j.room.push(&all, ';') }
+    j.room.push_all(&all, one)
+  }
+  return all.used()
+}
+
+/// Returns the canonical request. All of [headers] are signed. [body] is the digest of the body, or what stands for it.
+export positional fn canonical_request(
+  j: &Jobs.Job,
+  method: [u8],
+  path: [u8],
+  how: Path,
+  query: [u8],
+  headers: [Wires.Header],
+  body: [u8],
+) -> [u8] {
+  let all = stack(Lists.List(u8))
+  j.room.push_all(&all, method)
+  j.room.push(&all, '\n')
+  let whole = if path == "" then "/" else path
+  match how {
+    as_is { j.room.push_all(&all, whole) }
+    encoded { put_encoded(&j, &all, plain_path(&j, whole), true) }
+    encoded_alone { put_encoded(&j, &all, whole, true) }
+  }
+  j.room.push(&all, '\n')
+  j.room.push_all(&all, canonical_query(&j, query))
+  j.room.push(&all, '\n')
+  let names = signed_names(&j, headers)
+  let r = stack(Texts.Cursor(rest = names))
+  while r.rest != "" bound greatest(u32) {
+    let name = r.read_part(';')
+    j.room.push_all(&all, name)
+    j.room.push(&all, ':')
+    var is_first = true
+    // Those with one name stand behind each other in the order in which they go.
+    for one in headers {
+      if not Texts.is_same_word(a = one.name, b = name) { continue }
+      if not is_first { j.room.push(&all, ',') }
+      is_first = false
+      j.room.push_all(&all, tightened(&j, one.value))
+    }
+    j.room.push(&all, '\n')
+  }
+  for text in stack(["\n", names, "\n", body]) { j.room.push_all(&all, text) }
+  return all.used()
+}
+
+/// Returns the scope of a signature: the day of [time], which has the form `20150830T123600Z`, the region and the
+/// service.
+export positional fn scope_of(j: &Jobs.Job, time: [u8], region: [u8], service: [u8]) -> [u8] {
+  let day = time[0..8] else ""
+  return j.room.joined([day, "/", region, "/", service, "/aws4_request"])
+}
+
+/// Returns what is signed of the canonical request [request].
+export positional fn string_to_sign(j: &Jobs.Job, time: [u8], scope: [u8], request: [u8]) -> [u8] {
+  return j.room.joined([algorithm, "\n", time, "\n", scope, "\n", digest(&j, request)])
+}
+
+/// Returns what is signed of a piece of a body, behind the signature [before].
+export positional fn piece_to_sign(j: &Jobs.Job, time: [u8], scope: [u8], before: [u8], bytes: [u8]) -> [u8] {
+  return j.room.joined([
+    "AWS4-HMAC-SHA256-PAYLOAD\n",
+    time,
+    "\n",
+    scope,
+    "\n",
+    before,
+    "\n",
+    digest(&j, ""),
+    "\n",
+    digest(&j, bytes)
+  ])
+}
+
+/// Returns what is signed of the lines [trailer] behind the last piece, each with a `\n` at its end.
+export positional fn trailer_to_sign(j: &Jobs.Job, time: [u8], scope: [u8], before: [u8], trailer: [u8]) -> [u8] {
+  return j.room.joined(["AWS4-HMAC-SHA256-TRAILER\n", time, "\n", scope, "\n", before, "\n", digest(&j, trailer)])
+}
+
+/// Writes the key of a day, a region and a service to [to], made of the [secret] key. Returns `false` if the system has
+/// no HMAC.
+export positional fn signing_key(
+  j: &Jobs.Job,
+  secret: [u8],
+  time: [u8],
+  region: [u8],
+  service: [u8],
+  to: &[u8; 32],
+) -> bool {
+  let key = stack([u8; 32])
+  if not Surroundings.hmac(j.room.joined(["AWS4", secret]), time[0..8] else "", &key) { return false }
+  for part in stack([region, service, "aws4_request"]) {
+    if not Surroundings.hmac(key, part, &to) { return false }
+    for i in 0..32 { key[i] = to[i] }
+  }
+  Views.clear(of = key)
+  return true
+}
+
+/// Returns the signature of [text] in hexadecimal digits, or an empty text if the system has no HMAC.
+export positional fn signature(j: &Jobs.Job, key: [u8; 32], text: [u8]) -> [u8] {
+  let mac = stack([u8; 32])
+  return if Surroundings.hmac(key, text, &mac) then j.room.hex(mac) else ""
+}
+
+/// Returns [body] in pieces of [size] bytes, each with its signature, and behind them the [trailer], a line
+/// `name:value` or an empty text. [seed] is the signature of the head of the request.
+export positional fn in_pieces(
+  j: &Jobs.Job,
+  key: [u8; 32],
+  time: [u8],
+  scope: [u8],
+  seed: [u8],
+  body: [u8],
+  size: u32 in 8192..=1 << 24,
+  trailer: [u8],
+) -> [u8] {
+  let all = stack(Lists.List(u8))
+  j.room.reserve(&all, sat(length(body) + (length(body) / size + 3) * 96 + 256))
+  var before = seed
+  var rest = body
+  while true bound greatest(u32) else { return "" } {
+    let piece = rest[0..min(length(rest), size)]
+    rest = rest[length(piece)..]
+    before = signature(&j, key, piece_to_sign(&j, time, scope, before, piece))
+    if before == "" { return "" }
+    let count = Texts.hexadecimal(
+      value = length(piece),
+      least = 1,
+      capitals = false,
+      to = &stack([u8; Texts.longest_number]),
+    )
+    for text in stack([count, ";chunk-signature=", before, "\r\n"]) { j.room.push_all(&all, text) }
+    j.room.push_all(&all, piece)
+    // Behind the last piece stands the trailer in the place of the empty line.
+    if length(piece) == 0 { break }
+    j.room.push_all(&all, "\r\n")
+  }
+  if trailer != "" {
+    let last = signature(&j, key, trailer_to_sign(&j, time, scope, before, j.room.joined([trailer, "\n"])))
+    if last == "" { return "" }
+    for text in stack([trailer, "\r\nx-amz-trailer-signature:", last, "\r\n"]) { j.room.push_all(&all, text) }
+  }
+  j.room.push_all(&all, "\r\n")
+  return all.used()
+}
