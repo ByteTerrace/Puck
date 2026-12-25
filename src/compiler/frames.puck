@@ -462,7 +462,10 @@ positional fn decide(w: &Ways, supply: &Supplies.Supply) {
     let is_open = k == 0 or not (row.in_loop or w.at(row.first).is_held)
     let one = if is_open then alone(row) else no_way
     // One that costs the same begins as late as it can, but at the start of the function rather than behind that.
-    row.splits = sum < one or (sum == one and k != 0)
+    // Where every way that returns needs a frame, one for all of them is made once: several are more code, and spare
+    // nobody a frame.
+    let is_for_all = parts > 1 and row.spared == 0 and one != no_way
+    row.splits = not is_for_all and (sum < one or (sum == one and k != 0))
     row.most = price(all)
     if row.splits and parts > 1 {
       let most = w.longest(k, &supply)
@@ -543,7 +546,7 @@ positional fn leaves(w: &Ways, part: u32, i: u64) -> bool {
   return (w.part[i] else 0) != part or (w.done[i] else false)
 }
 
-// A function of [text], a letter for each operation: `n` needs the frame, `r` returns, `f` faults and `l` is a label. The
+// A function of [text], a letter for each operation: `n` needs the frame, `m` one with room in it, `r` returns, `f` faults and `l` is a label. The
 // digit k jumps to the label with k before it if something holds, and the capital letter with k before it always does.
 positional fn read(w: &Ways, text: [u8], supply: &Supplies.Supply) -> bool {
   if not w.open(u32(length(text)), &supply) { return false }
@@ -551,7 +554,7 @@ positional fn read(w: &Ways, text: [u8], supply: &Supplies.Supply) -> bool {
     let c = text[i]
     let always_goes = c >= 'A' and c <= 'Z'
     var own = Operation(
-      needs = if c == 'n' then calls else 0,
+      needs = if c == 'n' then calls else if c == 'm' then memory else 0,
       falls = c != 'r' and c != 'f' and not always_goes,
       is_label = c == 'l',
       returns = c == 'r',
@@ -604,6 +607,8 @@ example {
   // one together.
   is_part(text = ".0nrl1nrlr", says = "..11..22..") or is_part(text = ".0nrl1nrlr", says = "..22..11..")
   is_part(text = ".0nl1nlr", says = "")
+  // Two that never meet have one together too where no third way leaves both out, also if one needs less of it.
+  is_part(text = ".0nrlmr", says = "")
   // Every way has the need, or no way returns without it.
   is_part(text = "n0lr", says = "")
   is_part(text = ".0nrlf", says = "")
