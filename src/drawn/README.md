@@ -11,8 +11,10 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
 | `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
+| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
+| `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type |
 | `widecmp` | Compare wide numbers with each other and with constants |
 
 ## A model that shares a fault with the compiler
@@ -24,7 +26,8 @@ pass. No reader can see that from the code. Three things stand against it:
 1. Build `drawn` with the seed of `vnext`, and try another head with it.
 2. No model does wide arithmetic. That of whole structs [moves cells](wholeprograms.puck),
    and each cell holds the number of a drawn literal. That of [numbers](numberprograms.puck)
-   works on [32-bit words](widenumbers.puck) in plain steps.
+   works on [32-bit words](widenumbers.puck) in plain steps. That of [machines](machineprograms.puck)
+   adds and shifts one bit after the other, and works no flag out in a way that the programs have.
 3. Answers of Python stay as examples of those steps.
 
 ## Decisions
@@ -80,6 +83,10 @@ for structs reach:
 | It looks for the first write on one side of a branch only | By `turns`: 10 of 3,000 |
 | It does not ask what the other side of a later branch reads (`is_over` in `is_late`) | Seldom, by `turns`: 1 of 3,000 |
 | `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
+
+In [the common ends of blocks](../compiler/tails.puck) `common` joins them though a jump
+in them still asks for flags: `machines` finds it, in 2 of 1,500 programs, and `bitops`
+and `turns` do not.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a

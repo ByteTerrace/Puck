@@ -7,6 +7,7 @@ import Arenas
 import Decisions
 import Judging
 import Lists
+import MachinePrograms
 import NumberPrograms
 import Paths
 import Shell
@@ -29,17 +30,21 @@ draws the program <k> alone, and --shrink then makes it as small as it can while
 structs   Whole structs of many shapes: copied, changed, swapped, chosen, lent, in rows, optional and in enums.
 blocks    Large structs through functions of this and another module that leave the type open.
 turns     Large structs that loops carry from turn to turn, with swaps, branches and calls.
+machines  Interpreters of small machines: a `match` with many arms in a loop, flags and unknown shifts.
 bitops    Single bits, masks and fields of numbers of 8 to 256 bits, and conditions on them.
 pressed   Many shifts of wide numbers in loops, so that registers are short.
+checked   Sums, differences and products of 8 to 128 bits that may not fit their type.
 widecmp   Comparisons of wide numbers with each other and with constants.
 """
 
-enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 }
+enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 machines = 6 checked = 7 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
   Named(kind = .structs, name = "structs", front = "s"),
   Named(kind = .blocks, name = "blocks", front = "b"),
   Named(kind = .turns, name = "turns", front = "t"),
+  Named(kind = .machines, name = "machines", front = "m"),
+  Named(kind = .checked, name = "checked", front = "c"),
   Named(kind = .bitops, name = "bitops", front = "n"),
   Named(kind = .pressed, name = "pressed", front = "p"),
   Named(kind = .widecmp, name = "widecmp", front = "w")
@@ -133,6 +138,7 @@ struct Desk {
   drawn: Decisions.Decisions
   whole: WholePrograms.Program
   numbers: NumberPrograms.Program
+  machine: MachinePrograms.Program
 }
 
 // Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
@@ -144,8 +150,20 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.drawn = desk.whole.drawn
     return desk.whole.sheet.text.used()
   }
+  if kind == .machines {
+    desk.machine.drawn = desk.drawn
+    desk.machine.draw(desk.room)
+    desk.drawn = desk.machine.drawn
+    return desk.machine.sheet.text.used()
+  }
   desk.numbers.drawn = desk.drawn
-  desk.numbers.draw(desk.room, if kind == .bitops then .bits else if kind == .pressed then .pressed else .compared)
+  desk.numbers.draw(
+    desk.room,
+    if kind == .bitops then .bits
+        else if kind == .pressed then .pressed
+        else if kind == .checked then .checked
+        else .compared,
+  )
   desk.drawn = desk.numbers.drawn
   return desk.numbers.sheet.text.used()
 }
