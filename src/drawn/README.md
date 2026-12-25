@@ -11,6 +11,7 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
 | `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
+| `machines` | Interpret the code of small machines: a `match` with up to 100 arms in a loop, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
 | `widecmp` | Compare wide numbers with each other and with constants |
@@ -24,7 +25,8 @@ pass. No reader can see that from the code. Three things stand against it:
 1. Build `drawn` with the seed of `vnext`, and try another head with it.
 2. No model does wide arithmetic. That of whole structs [moves cells](wholeprograms.puck),
    and each cell holds the number of a drawn literal. That of [numbers](numberprograms.puck)
-   works on [32-bit words](widenumbers.puck) in plain steps.
+   works on [32-bit words](widenumbers.puck) in plain steps. That of [machines](machineprograms.puck)
+   adds and shifts one bit after the other, and works no flag out in a way that the programs have.
 3. Answers of Python stay as examples of those steps.
 
 ## Decisions
