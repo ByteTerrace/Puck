@@ -1326,6 +1326,9 @@ export positional fn again(c: &Checking.Checking, at: u32) {
 
 // Looks for what is left behind in the function [at], unless it is known that there is nothing.
 positional fn tell_wrong(c: &Checking.Checking, at: u32, turn: u32) {
+  // The program as it is written was asked first (`puckc why`). A note between a number and who reads it, such as a mark,
+  // hides that they are one.
+  if c.explaining { return }
   if (c.followed.get(at) else Checking.Followed()).is_good and not is_stale(&c, at) { return }
   let _ = follow(&c, at, turn, true)
 }

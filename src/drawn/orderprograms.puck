@@ -20,8 +20,8 @@ const names: [[u8]; 3] = ["p", "q", "r"]
 export enum Op: u8 { adds = 0 takes = 1 crosses = 2 shares = 3 joins = 4 least = 5 most = 6 times = 7 }
 export enum Way: u8 { whole = 0 each = 1 one = 2 }
 
-/// A number of a row, of the caller, or one that is written.
-export struct Leaf { row: u32 in 0..=4 = 0 shift: u32 in 0..4 = 0 n: u64 = 0 }
+/// A number of a row, of the caller, or one that is written, which is [by] more in each field than in the one before.
+export struct Leaf { row: u32 in 0..=4 = 0 shift: u32 in 0..4 = 0 n: u64 = 0 by: u64 = 0 }
 
 /// Stores `(x one y) two z` into the row [row]: in every field, each from its own neighbours, or in [field] alone. The
 /// field [odd] has [other] in the place of `y`. If it [asks], only where the first field of the row [asked] is odd.
@@ -73,7 +73,9 @@ positional fn draw_leaf(p: &Program, near: u32 in 0..3) -> Leaf {
   let q = p.drawn.below(10)
   let row: u32 in 0..=4 = if q < 4 then near else if q < 8 then p.drawn.below(3) else if q == 8 then 3 else 4
   let shift = if p.drawn.is_so(8) then p.drawn.below(4) % max(p.fields, 1) else 0
-  return Leaf(row = row, shift = shift, n = draw_number(&p))
+  let n = draw_number(&p)
+  let by = if row == 4 and p.drawn.is_so(50) then draw_number(&p) else 0
+  return Leaf(row = row, shift = shift, n = n, by = by)
 }
 
 positional fn draw_op(p: &Program) -> Op {
@@ -146,10 +148,13 @@ positional fn put_leaf(p: &Program, one: Leaf, field: u32) {
   } else {
     put_type(&p)
     p.sheet.put("(")
-    put_number(&p, one.n)
+    put_number(&p, written(&p, one, field))
     p.sheet.put(")")
   }
 }
+
+// The number [one] of the field [field].
+positional fn written(p: &Program, one: Leaf, field: u32) -> u64 { return cut(&p, wrap(one.n + one.by * field)) }
 
 positional fn front(op: Op) -> [u8] {
   return match op {
@@ -366,7 +371,7 @@ positional fn place_of(p: &Program, rows: [View; 3], i: u32, row: u32 in 0..3) -
 }
 
 positional fn read(p: &Program, rows: [View; 3], i: u32, one: Leaf, field: u32, k: u64) -> u64 {
-  if one.row >= 3 { return if one.row == 3 then k else one.n }
+  if one.row >= 3 { return if one.row == 3 then k else written(&p, one, field) }
   return p.cell[place_of(&p, rows, i, one.row) * most_fields + (field + one.shift) % max(p.fields, 1)] else 0
 }
 

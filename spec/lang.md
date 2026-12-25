@@ -93,6 +93,8 @@ from one tick, the latest unless `shown_before` asks for the earlier one. Open t
 resolves `old` against the prior plan and layout.
 Rename a field with `level: fixed64 = 0 from height`, or drop it with
 `retired total`. See [field lineage](layout.md#5-field-identity-and-lineage).
+A script goes on under another name with `script stun() from daze { ... }`: it has a [field of its
+own](../cases/scripts-that-had-another-name.puck) in the state or the struct.
 
 For a change of units, introduce a new field. The [composer](../src/compiler/derivation.puck)
 copies an unchanged instance layout without calling `migrate`, even if

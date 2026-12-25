@@ -19,7 +19,7 @@ import Usage
 import Workspace
 
 // [worker] is the file for the records of a process that `--each` started ([Each.work]), which nobody else asks for.
-struct Options { fix: bool json: bool each: bool say: bool pages: [u8] worker: [u8] }
+struct Options { fix: bool json: bool each: bool say: bool why: bool pages: [u8] worker: [u8] }
 
 const most_rounds: u32 = 20
 
@@ -114,6 +114,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.tries_web = true
     } else if word == "--scribble" {
       m.scribbles = true
+    } else if word == "--why" {
+      options.why = true
     } else if word == "--each" {
       options.each = true
     } else if word == "--say" {
@@ -133,7 +135,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       or is_folder
       or is_worker
       or options.worker != ""
-      or (options.pages != "" and (options.each or options.say)) {
+      or (options.pages != "" and (options.each or options.say))
+      or (options.why and (options.each or options.say)) {
     return Usage.tell("check")
   }
   // The workers read the library, each for itself.
@@ -175,6 +178,22 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
     s.close()
     if not is_changed { break }
   }
+  return true
+}
+
+// Checks the sources of [paths], in which nothing is wrong, with the notes that `puckc why` plays. What is refused then
+// is a fault of `puckc`: the notes change no number. Returns whether something was.
+positional fn is_lost(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> bool {
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return true }
+  s.asked = Sessions.noted
+  if not Shelves.check_here(&m, &s, false) {
+    let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
+    return true
+  }
+  if options.json { return Messages.say_lines(&m, &s) }
+  if not Messages.say(&m, &s) { return false }
+  Shell.say("`puckc why` cannot play this, though nothing is wrong with it. That is a fault of `puckc`.\n")
   return true
 }
 
@@ -238,6 +257,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   }
   let is_wrong = if options.json then Messages.say_lines(&m, &s) else Messages.say(&m, &s)
   if is_wrong { return 1 }
+  if options.why and is_lost(&m, &l, options, paths) { return 1 }
   if not has_pages and not r.write_one() { return 1 }
   if not options.json {
     if options.pages != "" { r.say_index() }

@@ -89,7 +89,11 @@ const lines: [Line] = [
     "                                          Without a field, tell why the world stopped: the tick that failed,"
   ),
   ("why", false, "                                          its line and the values there."),
-  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--say] [--reference <dir>]"),
+  (
+    "check",
+    false,
+    "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--why] [--say] [--reference <dir>]"
+  ),
   (
     "check",
     false,
@@ -132,6 +136,11 @@ const lines: [Line] = [
     "check",
     false,
     "                                          a time and overwrites the memory below the stack behind each."
+  ),
+  (
+    "check",
+    false,
+    "                                          --why checks them too as `puckc why` plays them, as before a merge."
   ),
   ("check", false, "                                          --say writes into each file what the check says of it."),
   (
