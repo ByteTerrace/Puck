@@ -90,6 +90,9 @@ export struct System {
   kind: u32 = 0
   /// Whether an arena gives back all whole pages above its mark on reset.
   strict: bool = false
+  /// Whether an address that is reserved takes memory, as in a page of the web, where the memory of a program is one
+  /// piece. Set it behind [windows]. Then an arena begins with a small range and goes on in further ones ([Arenas]).
+  flat: bool = false
   /// `VirtualAlloc` on Windows, or `mmap` on Linux.
   first: ptr
   /// `VirtualFree` on Windows, or `mprotect` on Linux.

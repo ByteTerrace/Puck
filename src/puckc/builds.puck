@@ -35,6 +35,7 @@ import Pages
 import Pens
 import Pir
 import Priced
+import Programs
 import Reached
 import Rules
 import Said
@@ -137,6 +138,8 @@ export struct Build {
   proves: bool         /// and to make again what was kept.
   doubts: bool         /// Whether to read each file in [folder] before it counts: a power cut can have left it damaged.
   program: [u8]        // The file of the pack of the program that is made, or nothing.
+  system: Programs.System  /// Whom the images and the shaders are for: this system, if nobody says another.
+  is_through: bool     /// Whether the code of the images goes through WebAssembly first ([Images.Work.is_through]).
 }
 
 positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
@@ -147,6 +150,7 @@ positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
 /// that is nowhere, nothing is kept. Returns `false` if the system gives no memory.
 export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -> bool {
   b.shell = address(m)
+  b.system = if Shell.system == "win" then .windows else if Shell.system == "web" then .web else .linux
   b.kept = m.kept_in(out)
   b.is_shared = m.shared != ""
   b.folder = folder
@@ -167,6 +171,16 @@ export positional fn close(b: &Build) {
   b.drop_open()
   b.store.close()
   b.arena.close()
+}
+
+// The name of [system] in the keys.
+positional fn system_name(system: Programs.System) -> [u8] {
+  return if system == .windows then "win" else if system == .web then "web" else "linux"
+}
+
+// Whom something is made for, in the keys.
+positional fn whom(b: &Build) -> [u8] {
+  return if b.is_through then b.room.joined([system_name(b.system), " through web"]) else system_name(b.system)
 }
 
 positional fn path_in(b: &Build, folder: [u8], digest: [u8]) -> [u8] {
@@ -348,7 +362,7 @@ positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [
   let p = stack(Pens.Pen)
   p.write(&b.room.from)
   let _ = p.digest(b.own)
-  let _ = p.string(Shell.system)
+  let _ = p.string(b.whom())
   let _ = p.long_text(given)
   if given != "" {
     // With other numbers the checker goes over the text again, and may find code that it left out for the usual ones.
@@ -375,7 +389,7 @@ positional fn path_of(b: &Build, sort: [u8], key: [u8]) -> [u8] {
   p.write(&b.room.from)
   let _ = p.string(sort)
   let _ = p.digest(b.own)
-  let _ = p.string(Shell.system)
+  let _ = p.string(b.whom())
   let _ = p.digest(key)
   return b.path_in(b.kept, KeptDigests.digest(&b.room, p.text.used()))
 }
@@ -388,7 +402,7 @@ positional fn pack_of(b: &Build, sort: [u8], name: [u8], key: [u8]) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&b.room.from)
   let _ = p.string(sort)
-  let _ = p.string(Shell.system)
+  let _ = p.string(b.whom())
   let _ = p.string(name)
   if b.is_shared {
     let _ = p.digest(b.own)
@@ -836,7 +850,8 @@ positional fn join_image(
   o.has_image = true
   o.system = address(system)
   o.session = address(s)
-  let is_open = w.open(by = &system, windows = Shell.system == "win") and (b.is_lean or o.store.open(by = &system))
+  let is_open = w.open(by = &system, system = b.system) and (b.is_lean or o.store.open(by = &system))
+  w.is_through = b.is_through
   if not is_open {
     b.close_open(&o)
     b.say("the system gives no memory for the code", "", "")
@@ -1016,6 +1031,8 @@ positional fn take_passes(
   return true
 }
 
+positional fn words_of(words: [u32]) -> [u8] { return view_from_pointer([u8], address(words), 4 * length(words)) }
+
 // Makes the shader of the function [name] with all that it calls, and returns its digest.
 positional fn shader(
   b: &Build,
@@ -1051,8 +1068,11 @@ positional fn shader(
   let source = &s.code.room.from
   let m = &s.merge.to
   if Verifier.verify(of = &m, told = &told, from = &source) {
-    if let words = Shaders.write(of = &m, entry = name, from = &source, told = &told) {
-      let digest = b.put(view_from_pointer([u8], address(words), 4 * length(words)))
+    let is_web = b.system == .web
+    let bytes: [u8] = if is_web then (Shaders.write_text(of = &m, entry = name, from = &source, told = &told) else "")
+        else words_of(Shaders.write(of = &m, entry = name, from = &source, told = &told) else [])
+    if bytes != "" {
+      let digest = b.put(bytes)
       if not is_named(objects.used(), digest) { b.room.push(&objects, digest) }
       if not b.is_proved("shader ", name, was, digest) { return none }
       if is_sound and was == "" { b.keep(path, digest) }
@@ -1204,6 +1224,7 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
   order.chosen = parts.chosen.used()
   order.sheets = parts.sheets.used()
   order.cuts = cuts
+  order.graphics = if b.system == .web then Composer.graphics_web else Composer.graphics_vulkan
   for before in s.running.used() {
     if before.world != part.name { continue }
     order.before = before.text

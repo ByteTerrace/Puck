@@ -36,13 +36,15 @@ import Stores
 import Supplied
 import Swaps
 import Texts
+import Unwinding
 import Verifier
+import Wasm
 import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
 /// The system that starts the program.
-export enum System: u8 { windows = 0 linux = 1 }
+export enum System: u8 { windows = 0 linux = 1 web = 2 }
 
 /// What was just done on the way to a program.
 export enum Phase: u32 {
@@ -231,6 +233,8 @@ positional fn mark_plain(w: &Work, entry: u32) {
 // The functions of the system that ends a program, which the start of a program calls.
 positional fn put_exit(w: &Work) {
   let m = &w.merge.to
+  // The page calls `entry` itself, and hears what that returns.
+  if w.system == .web { return }
   let windows = w.system == .windows
   let text: [u8] = if windows then "ExitProcess" else "exit"
   let name = Merged.symbol_in(&w.merge.room, &m, text)
@@ -368,7 +372,7 @@ positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [
 /// and tells why where there is no such program. The file can be read until [close].
 export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores.Store, told: &Texts.Writer) -> &[u8]? {
   w.put_exit()
-  let is_upper = w.linker.target.upper
+  let is_upper = w.linker.target.upper and w.system != .web
   if is_upper and not w.put_guard(&told) { return none }
   let m = &w.merge.to
   let platform = w.linker.target.platform
@@ -387,6 +391,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   let roots = stack(Lists.List(u32))
   let entry = Merged.symbol_in(&w.merge.room, &m, "entry")
   w.merge.room.push(&roots, if is_upper then w.linker.first else entry)
+  if w.system == .web { return w.write_web(entry, &by, &told) }
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
   // The code of the entry is that of the upper target, so it is no part of what asks whether that can run.
   let own: [u32] = stack([entry])
@@ -419,6 +424,35 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   }
   image.constants = tables
   return w.write_image(&image, window, &who, &told)
+}
+
+// Makes the module of WebAssembly. What a store has is code for another processor, so it takes none.
+positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Writer) -> &[u8]? {
+  let m = &w.merge.to
+  let roots = stack([u32; 1])
+  roots[0] = main
+  if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(Stores.Store), &told, w.watch) { return none }
+  tell(w.watch, .verified)
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 26) {
+    told.write("the system gives no memory for the code")
+    return none
+  }
+  let exports = stack([Wasm.Export; 1])
+  exports[0] = Wasm.Export(name = "entry", symbol = main)
+  let made = stack(Wasm.Made)
+  made.is_wide = w.linker.target.upper
+  let is_made = Wasm.write(&w.linker.room, &work, &w.linker, &m, exports, &told, &made)
+  work.close()
+  if not is_made { return none }
+  tell(w.watch, .linked)
+  let file = made.bytes
+  if OwnCode.waits(&m) {
+    let whole = w.linker.room.copy(file)
+    let constants = &file[made.constants_at..] else { return none }
+    if not OwnCode.fill_program(&m, made.tables_at, &constants, whole) { return none }
+  }
+  return file
 }
 
 positional fn write_image(
@@ -456,8 +490,10 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   let linked = &w.linked
   let m = &w.merge.to
   let names = stack(Lists.List(u8))
+  let rows = stack(Lists.List(Unwinding.Row))
   let unwind = stack(Lists.List(u8))
-  let returns = stack(Lists.List(u32))
+  let chains = stack(Lists.List(u32))
+  let stands = stack(Lists.List(Unwinding.Stand))
   let functions = stack(Lists.List(Executables.Function))
   let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
   room.push(&names, 0)
@@ -469,17 +505,31 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
       begin = one.offset,
       size = wrap(u32(length(piece.bytes))),
       name = names.count,
-      unwind = Spans.Span(at = unwind.count),
-      returns = Spans.Span(at = returns.count),
+      stands = Spans.Span(at = stands.count),
     )
     for c in Pir.text(of = &m, symbol = piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)
-    if length(piece.unwind) > 0 {
-      room.push_all(&unwind, piece.unwind)
-      room.push_all(&returns, piece.leaves)
-      row.unwind.count = wrap(u32(length(piece.unwind)))
-      row.returns.count = wrap(u32(length(piece.leaves)))
+    let steps = piece.steps
+    var last = Unwinding.Stand()
+    for c in piece.changes {
+      var next = Unwinding.stand(steps, c.stands, c.at)
+      last.at = c.at
+      if next == last { continue }
+      room.push(&stands, next)
+      last = next
     }
+    row.stands.count = sat(stands.count - row.stands.at)
+    Unwinding.describe(
+      r = &room,
+      steps = steps,
+      changes = piece.changes,
+      offset = one.offset,
+      size = row.size,
+      origin = Unwinding.Origin(),
+      rows = &rows,
+      data = &unwind,
+      chains = &chains,
+    )
     room.push(&functions, row)
   }
   let imports = stack(Lists.List(Executables.Import))
@@ -514,8 +564,10 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   image.data = wrap(u32(64 * u64(m.cells.count)))
   image.functions = functions.used()
   image.names = names.used()
+  image.rows = rows.used()
   image.unwind = unwind.used()
-  image.returns = returns.used()
+  image.chains = chains.used()
+  image.stands = stands.used()
   image.imports = imports.used()
   image.texts = texts.used()
   image.fixups = fixups.used()

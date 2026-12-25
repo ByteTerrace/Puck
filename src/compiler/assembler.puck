@@ -43,6 +43,21 @@ export struct Note {
   scale: u8 = 1
   veil: u8 = 0         /// The mask of a form with EVEX and what goes with it, as [Instructions.Step.veil].
   numbered: bool = false         /// Whether a number is among the operands.
+  /// How many steps of the frame stand before it ([stood]), 16 times, and behind it ([stands]), if it makes or undoes
+  /// some, or 0.
+  frame: u8 = 0
+}
+
+/// How many steps of the frame stand before [n], if it makes or undoes some ([Unwinding.Step]),
+export positional fn stood(n: Note) -> u8 { return n.frame >> 4 }
+/// and behind it.
+export positional fn stands(n: Note) -> u8 { return n.frame & 15 }
+
+/// The note [n] with that. A frame has 15 steps at most.
+export positional fn stepped(n: Note, before: u32, behind: u32) -> Note {
+  var own = n
+  own.frame = u8(((before & 15) << 4) | (behind & 15))
+  return own
 }
 
 /// Where the code of a note lies.

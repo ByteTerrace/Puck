@@ -1,0 +1,269 @@
+/// What the instructions of WebAssembly look like and take, as far as [WasmCode], [WasmHelps] and [WasmLanes] write
+/// them (WebAssembly 3.0, chapters 3 and 5). [WasmReader] holds a module to this table as a browser holds it to the
+/// specification, so an instruction that a back end begins to write has to come in here first.
+module WasmRules
+
+/// What stands behind the code of an instruction.
+export enum Form: u8 {
+  plain = 0      /// Nothing.
+  number = 1     /// A number without a sign: a local, a global, a label or a function.
+  word = 2       /// An `i32`.
+  long = 3       /// An `i64`.
+  real = 4       /// The four bytes of an `f32`.
+  place = 5      /// An alignment, and the bytes behind an address.
+  block = 6      /// The type of a block, of which only the one without results is written.
+  two = 7        /// Two numbers: a type and a table.
+  bytes = 8      /// Sixteen bytes: a `v128`, or the lanes of a shuffle.
+  lane = 9       /// The number of a lane.
+}
+
+/// Instructions whose codes stand beside each other and that take and give the same: a letter for each number, `i` for
+/// an `i32`, `l` for an `i64`, `f` for an `f32`, `d` for an `f64` and `v` for a `v128`. The codes behind the prefixes
+/// 0xFC and 0xFD have 0xFC00 and 0xFD00 before them. `*` says that [WasmReader] has a rule of its own for it.
+export positional struct Rule { first: u32 last: u32 form: Form takes: [u8] gives: [u8] }
+
+export const prefix_more: u32 = 0xFC00
+export const prefix_vector: u32 = 0xFD00
+export const prefix_atomic: u32 = 0xFE00
+
+export const all: [Rule] = [
+  (0x00, 0x00, .plain, "*", ""),
+  (0x02, 0x04, .block, "*", ""),
+  (0x05, 0x05, .plain, "*", ""),
+  (0x0B, 0x0B, .plain, "*", ""),
+  (0x0C, 0x0D, .number, "*", ""),
+  (0x0F, 0x0F, .plain, "*", ""),
+  (0x10, 0x10, .number, "*", ""),
+  (0x11, 0x11, .two, "*", ""),
+  (0x1A, 0x1B, .plain, "*", ""),
+  (0x20, 0x24, .number, "*", ""),
+  (0x28, 0x28, .place, "l", "i"),
+  (0x29, 0x29, .place, "l", "l"),
+  (0x2A, 0x2A, .place, "l", "f"),
+  (0x2C, 0x2F, .place, "l", "i"),
+  (0x30, 0x35, .place, "l", "l"),
+  (0x36, 0x36, .place, "li", ""),
+  (0x37, 0x37, .place, "ll", ""),
+  (0x38, 0x38, .place, "lf", ""),
+  (0x3A, 0x3B, .place, "li", ""),
+  (0x3C, 0x3E, .place, "ll", ""),
+  (0x41, 0x41, .word, "", "i"),
+  (0x42, 0x42, .long, "", "l"),
+  (0x43, 0x43, .real, "", "f"),
+  (0x45, 0x45, .plain, "i", "i"),
+  (0x46, 0x4F, .plain, "ii", "i"),
+  (0x50, 0x50, .plain, "l", "i"),
+  (0x51, 0x5A, .plain, "ll", "i"),
+  (0x5B, 0x60, .plain, "ff", "i"),
+  (0x67, 0x69, .plain, "i", "i"),
+  (0x6A, 0x78, .plain, "ii", "i"),
+  (0x79, 0x7B, .plain, "l", "l"),
+  (0x7C, 0x8A, .plain, "ll", "l"),
+  (0x8B, 0x8C, .plain, "f", "f"),
+  (0x91, 0x91, .plain, "f", "f"),
+  (0x92, 0x95, .plain, "ff", "f"),
+  (0x9F, 0x9F, .plain, "d", "d"),
+  (0xA7, 0xA7, .plain, "l", "i"),
+  (0xAC, 0xAD, .plain, "i", "l"),
+  (0xB2, 0xB3, .plain, "i", "f"),
+  (0xB4, 0xB5, .plain, "l", "f"),
+  (0xBA, 0xBA, .plain, "l", "d"),
+  (0xBC, 0xBC, .plain, "f", "i"),
+  (0xC0, 0xC1, .plain, "i", "i"),
+  (0xC2, 0xC4, .plain, "l", "l"),
+  (0xFC07, 0xFC07, .plain, "d", "l"),
+  (0xFC0B, 0xFC0B, .number, "lil", ""),
+  (0xFC13, 0xFC14, .plain, "llll", "ll"),
+  (0xFC15, 0xFC16, .plain, "ll", "ll"),
+  (0xFD00, 0xFD00, .place, "l", "v"),
+  (0xFD0B, 0xFD0B, .place, "lv", ""),
+  (0xFD0C, 0xFD0C, .bytes, "", "v"),
+  (0xFD0D, 0xFD0D, .bytes, "vv", "v"),
+  (0xFD0E, 0xFD0E, .plain, "vv", "v"),
+  (0xFD0F, 0xFD11, .plain, "i", "v"),
+  (0xFD12, 0xFD12, .plain, "l", "v"),
+  (0xFD1B, 0xFD1B, .lane, "v", "i"),
+  (0xFD1C, 0xFD1C, .lane, "vi", "v"),
+  (0xFD1D, 0xFD1D, .lane, "v", "l"),
+  (0xFD1E, 0xFD1E, .lane, "vl", "v"),
+  (0xFD23, 0xFD23, .plain, "vv", "v"),
+  (0xFD27, 0xFD27, .plain, "vv", "v"),
+  (0xFD2D, 0xFD2D, .plain, "vv", "v"),
+  (0xFD31, 0xFD31, .plain, "vv", "v"),
+  (0xFD37, 0xFD37, .plain, "vv", "v"),
+  (0xFD3B, 0xFD3B, .plain, "vv", "v"),
+  (0xFD4D, 0xFD4D, .plain, "v", "v"),
+  (0xFD4E, 0xFD51, .plain, "vv", "v"),
+  (0xFD52, 0xFD52, .plain, "vvv", "v"),
+  (0xFD62, 0xFD62, .plain, "v", "v"),
+  (0xFD64, 0xFD64, .plain, "v", "i"),
+  (0xFD6B, 0xFD6D, .plain, "vi", "v"),
+  (0xFD6E, 0xFD73, .plain, "vv", "v"),
+  (0xFD76, 0xFD79, .plain, "vv", "v"),
+  (0xFD7D, 0xFD7D, .plain, "v", "v"),
+  (0xFD7F, 0xFD7F, .plain, "v", "v"),
+  (0xFD84, 0xFD84, .plain, "v", "i"),
+  (0xFD86, 0xFD86, .plain, "vv", "v"),
+  (0xFD8B, 0xFD8D, .plain, "vi", "v"),
+  (0xFD8E, 0xFD93, .plain, "vv", "v"),
+  (0xFD95, 0xFD99, .plain, "vv", "v"),
+  (0xFD9E, 0xFD9F, .plain, "vv", "v"),
+  (0xFDA4, 0xFDA4, .plain, "v", "i"),
+  (0xFDAB, 0xFDAD, .plain, "vi", "v"),
+  (0xFDAE, 0xFDAE, .plain, "vv", "v"),
+  (0xFDB1, 0xFDB1, .plain, "vv", "v"),
+  (0xFDB5, 0xFDBA, .plain, "vv", "v"),
+  (0xFDC4, 0xFDC4, .plain, "v", "i"),
+  (0xFDCB, 0xFDCD, .plain, "vi", "v"),
+  (0xFDCE, 0xFDCE, .plain, "vv", "v"),
+  (0xFDD1, 0xFDD1, .plain, "vv", "v"),
+  (0xFDD5, 0xFDD7, .plain, "vv", "v"),
+  (0xFDD9, 0xFDD9, .plain, "vv", "v"),
+  (0xFDDC, 0xFDDF, .plain, "vv", "v"),
+  (0xFE10, 0xFE10, .place, "l", "i"),
+  (0xFE11, 0xFE11, .place, "l", "l"),
+  (0xFE1E, 0xFE1E, .place, "li", "i"),
+  (0xFE1F, 0xFE1F, .place, "ll", "l"),
+  (0xFE41, 0xFE41, .place, "li", "i"),
+  (0xFE42, 0xFE42, .place, "ll", "l"),
+  (0xFE48, 0xFE48, .place, "lii", "i"),
+  (0xFE49, 0xFE49, .place, "lll", "l")
+]
+
+/// The bytes of a module, read from the front. Where they end too early, or a number is longer than its type, [cut]
+/// says so and everything behind it is zero.
+export struct Bytes { all: [u8] at: u64 = 0 cut: bool = false }
+
+/// The next byte.
+export positional fn byte(b: &Bytes) -> u8 {
+  let made = b.all[b.at] else {
+    b.cut = true
+    return 0
+  }
+  b.at = sat(b.at + 1)
+  return made
+}
+
+/// The next number without a sign, of at most [bits] bits.
+export positional fn number(b: &Bytes, bits: u32 in 1..=64) -> u64 {
+  var made: u64 = 0
+  var at: u32 in 0..=70 = 0
+  while at < bits bound 10 {
+    let one = b.byte()
+    let own = u64(one & 127)
+    let shift = min(at, 63)
+    if at + 7 > bits and own >> (min(bits - at, 7)) != 0 { b.cut = true }
+    made = made | wrap(own << shift)
+    if one < 128 { return made }
+    at = min(at + 7, 70)
+  }
+  b.cut = true
+  return 0
+}
+
+/// The next number with a sign, of [bits] bits.
+export positional fn signed(b: &Bytes, bits: u32 in 1..=64) -> i64 {
+  var made: u64 = 0
+  var at: u32 in 0..=70 = 0
+  while at < bits bound 10 {
+    let one = b.byte()
+    let shift = min(at, 63)
+    made = made | wrap(u64(one & 127) << shift)
+    at = min(at + 7, 70)
+    if one < 128 {
+      let up = 64 - min(at, 64)
+      if up == 0 or up > 63 { return wrap(made) }
+      let high: i64 = wrap(wrap(made << up))
+      return high >> up
+    }
+  }
+  b.cut = true
+  return 0
+}
+
+/// The next [count] bytes.
+export positional fn take(b: &Bytes, count: u64) -> [u8] {
+  let made = b.all[b.at..sat(b.at + count)] else {
+    b.cut = true
+    return ""
+  }
+  b.at = sat(b.at + count)
+  return made
+}
+
+/// The next bytes with their count before them.
+export positional fn text(b: &Bytes) -> [u8] { return b.take(b.number(32)) }
+
+/// Whether nothing is left.
+export positional fn is_done(b: &Bytes) -> bool { return b.cut or b.at >= length(b.all) }
+
+/// An instruction and what stands behind its code.
+export struct Next {
+  code: u32 = 0
+  takes: [u8] = ""  /// As its [Rule] says.
+  gives: [u8] = ""
+  known: bool = false  /// Whether [all] has it.
+  number: u64 = 0  /// The number, or the bits of the constant.
+  more: u64 = 0  /// The second one: of a place the bytes behind the address.
+  bytes: [u8] = ""
+}
+
+/// Reads the next instruction to [made].
+export positional fn next(b: &Bytes, made: &Next) {
+  made = Next(code = b.byte())
+  if made.code >= 0xFC and made.code <= 0xFE {
+    made.code = (made.code << 8) | u32(b.number(32) & 0xFF)
+  }
+  // The table is in order.
+  var form: Form = .plain
+  for rule in all {
+    if made.code < rule.first { break }
+    if made.code > rule.last { continue }
+    made.takes = rule.takes
+    made.gives = rule.gives
+    made.known = true
+    form = rule.form
+    break
+  }
+  match form {
+    plain { }
+    number { made.number = b.number(32) }
+    word { made.number = wrap(b.signed(32)) }
+    long { made.number = wrap(b.signed(64)) }
+    real { for k in 0..4 { made.number = made.number | (u64(b.byte()) << (8 * k)) } }
+    place {
+      made.number = b.number(32)
+      made.more = b.number(64)
+    }
+    block { made.number = b.byte() }
+    two {
+      made.number = b.number(32)
+      made.more = b.number(32)
+    }
+    bytes { made.bytes = b.take(16) }
+    lane { made.number = b.byte() }
+  }
+}
+
+/// The letter for the type that a module has as [byte], or 0 for one that no back end writes.
+export positional fn letter(byte: u8) -> u8 {
+  return if byte == 0x7F then 'i'
+      else if byte == 0x7E then 'l'
+      else if byte == 0x7D then 'f'
+      else if byte == 0x7C then 'd'
+      else if byte == 0x7B then 'v'
+      else 0
+}
+
+example {
+  let b = stack(Bytes(all = "\u{7F}\u{41}\u{42}\u{7}"))
+  b.signed(64) == -1 and b.number(32) == 0x41
+  let one = stack(Next)
+  b.next(&one)
+  one.known and one.number == 7 and one.gives == "l" and b.is_done() and not b.cut
+  let _ = b.byte()
+  b.cut
+}
+
+// The codes rise, so that [next] finds each.
+example { all(for k in 1..length(all) { all[k].first > all[k - 1].last and all[k].last >= all[k].first }) }

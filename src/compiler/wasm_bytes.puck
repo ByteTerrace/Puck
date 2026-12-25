@@ -1,0 +1,47 @@
+/// The bytes that a module of WebAssembly is made of (WebAssembly 3.0, chapter 5): numbers in groups of seven bits,
+/// types, and sections with their size before them.
+module WasmBytes
+import Lists
+import Supplies
+
+/// The globals that every module takes, each an address of 64 bits: where the stack in memory ends, where the constants
+/// of the module begin, and the place in the table of functions from which on it has its own.
+export const global_stack: u8 = 0
+export const global_base: u8 = 1
+export const global_first: u8 = 2
+
+/// Puts [n] behind [to].
+export positional fn number(room: &Supplies.Supply, to: &Lists.List(u8), n: u64) {
+  var rest = n
+  while rest >= 128 bound 10 {
+    room.push(&to, u8(rest & 127) | 128)
+    rest = rest >> 7
+  }
+  room.push(&to, u8(rest & 127))
+}
+
+/// Puts [n], which has a sign, behind [to].
+export positional fn signed(room: &Supplies.Supply, to: &Lists.List(u8), n: i64) {
+  var rest = n
+  while rest < -64 or rest > 63 bound 10 {
+    room.push(&to, u8(rest & 127) | 128)
+    rest = rest >> 7
+  }
+  room.push(&to, u8(rest & 127))
+}
+
+/// Puts [text] behind [to], with its length before it.
+export positional fn text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+  number(&room, &to, length(text))
+  room.push_all(&to, text)
+}
+
+/// The type that the letter [of] stands for: `i` an `i32`, `l` an `i64` and `f` an `f32`.
+export positional fn type_of(of: u8) -> u8 { return if of == 'l' then 0x7E else if of == 'f' then 0x7D else 0x7F }
+
+/// Puts the section [id] with [content] behind [to].
+export positional fn section(room: &Supplies.Supply, to: &Lists.List(u8), id: u8, content: [u8]) {
+  room.push(&to, id)
+  number(&room, &to, length(content))
+  room.push_all(&to, content)
+}

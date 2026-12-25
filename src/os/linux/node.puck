@@ -1,0 +1,10 @@
+// The node on Linux.
+node Linux {
+  os linux
+  rate 60
+  worlds 4096
+  retiring 2
+  Linux()
+  entry Scheduler()
+  budget { code 16 MiB, gpu 256 MiB, scratch 64 MiB, saves 64 MiB, staging 32 MiB, worlds 256 MiB }
+}

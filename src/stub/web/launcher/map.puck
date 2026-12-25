@@ -1,0 +1,259 @@
+/// Places the images of a plan in a page: modules of WebAssembly (`spec/web.md` §4), which take the memory, the stack
+/// and the table of functions of the program that is there. The address of a function is its place in that table. Every
+/// thread of a page has a table of its own, so what lies where stands in rows that all of them read ([Image]), and each
+/// thread fills its table by them.
+raw module Map
+import Bytes
+import Cas
+import Cpu
+import Os
+import Pictures
+import Pkm
+import Plan
+import Readers
+import Team
+import Texts
+
+foreign sysv "page" {
+  // Places the image of the row [nth], whose stamp is set, for this thread, or takes it away where the stamp is 0.
+  // Returns 0 where the bytes are no module that the browser takes.
+  fn place_image(nth: u32) -> u32
+  // Says where the rows are, and which function runs the loops of images on several threads.
+  fn images_at(rows: ptr, count: u32, last: ptr, split: ptr)
+}
+
+/// An image that is placed. The page reads this.
+export struct Image {
+  stamp: u64           /// Another number for each image that a row had, or 0 for a free one.
+  bytes: ptr           /// The module, which stays there as long as the image does.
+  count: u64
+  base: ptr            /// Its constants and cells.
+  first: u64           /// The first of its places in the table: those that it asks for, and behind them its exports.
+  places: u32
+  exports: u32
+  slots: ptr           /// For each function that it takes from others the row of the image that has it, and its number.
+  slot_count: u32
+  room: u32            // How many places in the table this row has had. They stay its own.
+}
+
+const most_images: u32 = 4096
+
+struct State { rows: ptr last: u64 table: u64 }
+cell state
+
+// Header for a mapped plan stored in reserved memory, followed by a [Entry] for each code image.
+struct Mapping { plan: Plan.Plan file: [u8] slots: ptr memory: ptr }
+struct Entry { file: [u8] row: u32 placed: bool }
+
+positional fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
+  return view_from_pointer(&[Mapping], mapping, 1)
+}
+
+positional fn entries_of(mapping: ptr) -> &[Entry] {
+  return view_from_pointer(&[Entry], mapping + size(Mapping), header(mapping)[0].plan.codes)
+}
+
+fn find_symbol(library: ptr, name: ptr) -> ptr { return Pictures.find(library = library, name = name) }
+
+fn rows() -> &[Image] {
+  let s = &State(address(state))
+  if s.rows == null {
+    Os.find_symbols(find = address(find_symbol))
+    s.rows = Os.reserve(bytes = most_images * size(Image))
+    if s.rows != null {
+      images_at(rows = s.rows, count = most_images, last = address(s.last), split = Team.split_steps())
+    }
+  }
+  return view_from_pointer(&[Image], s.rows, if s.rows == null then 0 else most_images)
+}
+
+// The number at [nth] of what the first section of a module says that it needs (`spec/web.md` §4), or none for bytes
+// that do not begin so.
+positional fn needs(file: [u8], nth: u32 in 0..8) -> u32? {
+  let head = file[0..8] else { return none }
+  if load(u64, head) != 0x16D736100 or (file[8] else 1) != 0 { return none }
+  var at: u64 = 9
+  while (file[at] else 0) >= 128 bound 5 { at += 1 }
+  let name = file[at + 1..at + 6] else { return none }
+  if name != "\u{4}puck" { return none }
+  return load(u32, file[at + 6 + 4 * nth..] else "") else none
+}
+
+/// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the [file],
+/// which [Cas.open_object] opened, until [unmap]. On failure it remains the caller's.
+export fn map(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
+  if pages == null { return .pages }
+  let m = &header(pages)[0]
+  m.plan = plan
+  let refused = place(m = &m, entries = &entries_of(pages))
+  if refused == .none {
+    m.file = file
+    store(ptr, out, pages)
+  } else {
+    unmap(mapping = pages)
+  }
+  return refused
+}
+
+fn place(m: &Mapping, entries: &[Entry]) -> Pkm.Refusal {
+  let r = stack(Readers.Reader)
+  r.rest = m.plan.code
+  let next = stack(Plan.Code)
+  let all = rows()
+  if length(all) == 0 { return .pages }
+  var bytes: u64 = 0
+  var slots: u64 = 0
+  for i in 0..length(entries) {
+    Plan.next_code(r = &r, isa = Cpu.isa_level(), code = &next)
+    let name = next.image[0..32] else { return .header }
+    let opened = stack(Texts.Cursor)
+    let found = Cas.open_object(folder = .objects, name = name, to = &opened)
+    if found != .good { return if found == .refused then .pages else .unverified }
+    entries[i].file = opened.rest
+    let need = needs(opened.rest, 0) else { return .magic }
+    bytes = sat(bytes + (u64(need) + 63) / 64 * 64)
+    sat(slots += length(next.slots) / 8)
+  }
+  m.memory = Os.reserve(bytes = bytes)
+  m.slots = Os.reserve(bytes = sat(slots * 8))
+  if m.memory == null or m.slots == null { return .pages }
+  // Each gets its row first: two images of a plan can name each other only by those.
+  for i in 0..length(entries) {
+    let row = first_position(for one in all where one.stamp == 0 and one.bytes == null) else { return .full }
+    let image = &all[row]
+    let own = entries[i].file
+    image.bytes = address(own)
+    image.count = length(own)
+    entries[i].row = row
+    entries[i].placed = true
+  }
+  r.rest = m.plan.code
+  var at = m.memory
+  var slot = m.slots
+  for i in 0..length(entries) {
+    Plan.next_code(r = &r, isa = Cpu.isa_level(), code = &next)
+    let image = &all[entries[i].row] else { return .slot }
+    let own = entries[i].file
+    image.base = at
+    at += (u64(needs(own, 0) else 0) + 63) / 64 * 64
+    image.places = needs(own, 1) else 0
+    image.exports = needs(own, 3) else 0
+    image.take_places()
+    image.slots = slot
+    image.slot_count = 0
+    let pairs = stack(Readers.Reader)
+    pairs.rest = next.slots
+    while length(pairs.rest) >= 8 bound greatest(u32) {
+      let code = pairs.word()
+      let ordinal = pairs.word()
+      let other = &entries[code] else { return .slot }
+      let there = &all[other.row] else { return .slot }
+      if ordinal >= (needs(other.file, 3) else 0) { return .slot }
+      let _ = there
+      store(u32, slot, other.row)
+      store(u32, slot + 4, ordinal)
+      slot += 8
+      sat(image.slot_count += 1)
+    }
+  }
+  return enter(entries = &entries)
+}
+
+// Has each image stand behind those that it calls, for a module takes functions that are there.
+fn enter(entries: &[Entry]) -> Pkm.Refusal {
+  let s = &State(address(state))
+  let all = rows()
+  var left = length(entries)
+  while left > 0 bound greatest(u32) {
+    let before = left
+    for i in 0..length(entries) {
+      let image = &all[entries[i].row] else { return .slot }
+      if image.stamp != 0 { continue }
+      var waits = false
+      for k in 0..image.slot_count {
+        let row = load(u32, image.slots + u64(k) * 8)
+        if let other = &all[row] { waits = waits or other.stamp == 0 }
+      }
+      if waits { continue }
+      s.last = wrap(s.last + 1)
+      atomic_exchange(u64, address(image.stamp), s.last)
+      if place_image(nth = entries[i].row) == 0 { return .header }
+      sat(left -= 1)
+    }
+    // Images that call each other in a circle: no compiler makes them.
+    if left == before { return .slot }
+  }
+  return .none
+}
+
+// Gives a row as many places in the table as it needs. Those that it had before are enough for many an edit.
+positional fn take_places(image: &Image) {
+  let s = &State(address(state))
+  let wanted = sat(image.places + image.exports)
+  if image.room >= wanted and image.first != 0 { return }
+  if s.table == 0 { s.table = first_place }
+  image.first = s.table
+  image.room = sat(sat(wanted + wanted / 4) + 4)
+  wrap(s.table += image.room)
+}
+
+// The places before this one are those of the program itself.
+const first_place: u64 = 1 << 16
+
+/// Returns the address of export [ordinal] in [code], or null if absent.
+export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
+  let e = &entries_of(mapping)[code] else { return null }
+  let image = &rows()[e.row] else { return null }
+  return if ordinal < image.exports then ptr(wrap(image.first + image.places + ordinal)) else null
+}
+
+/// Returns the address of export [ordinal] in block [instance], or null if absent.
+export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
+  let code = header(mapping)[0].plan.code_of(instance) else { return null }
+  return export_address(mapping = mapping, code = code, ordinal = ordinal)
+}
+
+/// An instruction in the code of a mapped plan.
+export struct Place {
+  image: [u8]          /// SHA-256 digest of the image that holds it
+  offset: u32          /// offset in that image, in bytes
+}
+
+/// Which image of [mapping] an instruction lies in, nobody can say here: a browser tells it to people and not to
+/// programs. So this names no image, and the message says what happened.
+export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
+  to.image = ""
+  to.offset = 0
+  return true
+}
+
+/// Returns the byte capacity of reservable pool [pool] ([Plan.pool_bytes]).
+export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
+  return header(mapping)[0].plan.pool_bytes(pool)
+}
+
+/// Takes the images away, and gives back their memory and the retained plan file.
+export fn unmap(mapping: ptr) {
+  let m = &header(mapping)[0]
+  let entries = entries_of(mapping)
+  let all = rows()
+  let s = &State(address(state))
+  for i in 0..length(entries) {
+    let e = &entries[i]
+    if e.placed {
+      if let image = &all[e.row] {
+        s.last = wrap(s.last + 1)
+        atomic_exchange(u64, address(image.stamp), 0)
+        let _ = place_image(nth = e.row)
+        image.bytes = null
+      }
+    }
+    if length(e.file) > 0 { Cas.drop(file = e.file) }
+  }
+  if m.memory != null { Os.release(at = m.memory) }
+  if m.slots != null { Os.release(at = m.slots) }
+  let file = m.file
+  if length(file) > 0 { Cas.drop(file = file) }
+  Os.release(at = mapping)
+}

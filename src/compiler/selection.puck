@@ -173,7 +173,6 @@ export struct Work {
   pooled: Lists.List(Pooled)
   labels: u32
   outgoing: u32
-  framed: bool
   fault: Fault
   b: Pir.Body
   notes: &[Note]
@@ -228,7 +227,6 @@ export fn show(s: &Work, ordered: bool, to: &Operations.Function) {
   to.buffers = s.buffers.used()
   to.labels = s.labels
   to.outgoing = s.outgoing
-  to.framed = s.framed
   to.ordered = ordered
 }
 
@@ -1153,7 +1151,6 @@ positional fn routine(s: &Work, name: [u8], args: [Operations.Operand], gives: [
 }
 
 positional fn call(s: &Work, defines: [Operations.Operand], uses: [Operations.Operand], call: Operations.Call) {
-  s.framed = true
   let number = s.room.put(&s.calls, call)
   s.add(Operations.Operation(call = number, code = .call), defines, uses)
 }
@@ -2946,7 +2943,6 @@ positional fn parameters(s: &Work) {
     let l = stack(Conventions.Locator)
     let span = s.places_for(&l, kinds.used())
     let call = s.room.put(&s.calls, Operations.Call(arguments = span))
-    if l.stacked != 0 { s.framed = true }
     s.add(Operations.Operation(call = call, code = .parameters), to.used(), [])
   }
   s.arrived(entry.params.at, entry.params.count)
@@ -2977,9 +2973,7 @@ positional fn leave(s: &Work, step: Pir.Step) {
   }
   let l = stack(Conventions.Locator)
   for kind in takes.used() { let _ = l.take(.puck, kind) }
-  let before = l.stacked
   let span = s.places_from(&l, gives.used())
-  if l.stacked != before { s.framed = true }
   let call = s.room.put(&s.calls, Operations.Call(results = span))
   s.add(Operations.Operation(call = call, code = .leave), [], uses.used())
 }
