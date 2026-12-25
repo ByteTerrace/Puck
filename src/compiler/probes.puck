@@ -21,14 +21,17 @@
 /// that no source can write.
 raw module Probes
 import Arenas
+import Backend
 import Cores
 import Costs
 import Interpreter
 import Lists
+import Memory
 import Merged
 import Pages
 import Pir
 import PirText
+import Selection
 import Spans
 import Supplies
 import Texts
@@ -294,6 +297,52 @@ example {
     made.used() == text
     Verifier.verify(of = &m, told = &told, from = &arena.source) == (effect == "node")
   }
+}
+
+// The code of a function that reads the counter [k] with `stamp`, or nothing.
+positional fn stamped(room: &Supplies.Supply, by: &Memory.Source, k: [u8]) -> [u8] {
+  let m = stack(Pir.Module)
+  let text = room.joined([
+    "module m\n\nfn @now(%frame: ptr) -> (u64) effect node {\n  %k = const u64 ", k,
+    "\n  %t = stamp u64, %frame + 8, %k\n  return %t\n}\n"
+  ])
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = text, to = &m, told = &told, from = &by) { return "" }
+  let b = stack(Backend.Bench)
+  b.code.arena.over(room.zeros(1 << 18))
+  b.chosen.arena.over(room.zeros(1 << 18))
+  b.emitting.over(room.zeros(1 << 18))
+  b.code.room.open(&b.code.arena.source)
+  b.make(
+    &m,
+    Selection.index(&room, &m),
+    [],
+    m.functions.get(0) else Pir.Function(),
+    Backend.Target(executable = false, platform = .puck, upper = false),
+  )
+  return room.copy(b.made.code.bytes)
+}
+
+// The kernel numbers the fixed counters of some processors from 1 << 30 on, and `rdpmc` takes all of that.
+example {
+  let all = stack(Lists.List([u8]))
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 4096]))
+  let bytes = stack(Supplies.Supply)
+  bytes.open(&kept.source)
+  for k in stack(["3", "1073741827", "3"]) {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1 << 20]))
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    bytes.push(&all, bytes.copy(stamped(&room, &arena.source, k)))
+  }
+  let near = all.get(0) else ""
+  let far = all.get(1) else ""
+  near != ""
+  near == (all.get(2) else "")
+  length(near) == length(far)
+  near != far
 }
 
 // ---- What is timed

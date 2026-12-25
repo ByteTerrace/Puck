@@ -2849,7 +2849,7 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
     let first = s.one(s.read_at(step, 1))
     if op == .stamp {
       // Which counter it is goes with the operation, which reads no register for it.
-      let which: i32 = if is_number(first) then wrap(i32(first.number & 0xFF)) else 0
+      let which: i32 = if is_number(first) then wrap(i32(first.number)) else 0
       s.memory(
         Operations.Operation(number = which, code = .atomic, kind = .u64, op = op),
         [s.one(value)],
