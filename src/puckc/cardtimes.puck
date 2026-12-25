@@ -174,7 +174,8 @@ positional fn hundredths(text: [u8]) -> u64 {
   let first = rest.read_part('.')
   let behind = rest.rest
   let whole = sat((Texts.parse_u64(text = first) else 0) * 100)
-  return sat(whole + digit(behind[0] else '0') * 10 + digit(behind[1] else '0'))
+  let tenths = sat(digit(behind[0] else '0') * 10)
+  return sat(sat(whole + tenths) + digit(behind[1] else '0'))
 }
 
 positional fn digit(byte: u8) -> u64 { return if byte >= '0' and byte <= '9' then u64(byte - '0') else 0 }
