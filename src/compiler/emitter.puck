@@ -8,6 +8,7 @@
 /// instruction that makes some of a frame or undoes it says so in its note, and once all have their last order,
 /// [stand_all] follows the ways through them: what stands at each is what the tables of the systems say ([Unwinding]).
 module Emitter
+import Arenas
 import Assembler
 import Choices
 import Flags
@@ -56,7 +57,7 @@ export enum Fault: u32 {
   instruction = 4      /// [Code.wrong] is a note for which there is no instruction.
   temps = 5            /// Operation [Code.step] needs more than it asked for ([Writer.lacks]).
   moves = 6            /// The moves of operation [Code.step] need room in the frame that [Registers] did not keep.
-  ways = 7             /// Two ways come to one instruction with other frames, or one returns with some of it.
+  ways = 7             /// The frame does not stand on some way as an instruction there needs it ([stand_all]).
 }
 
 /// The code of a function, and what is known of it.
@@ -496,9 +497,16 @@ positional fn end_of(notes: [Assembler.Note], places: [u32], at: u64) -> u64 {
   return 0
 }
 
+// Whether [n] writes a register that a function has to leave as it was.
+positional fn writes_saved(n: Assembler.Note) -> bool {
+  if n.what == .load { return is_saved(1u64 << (n.a & 15)) }
+  return n.what == .instruction and Notes.goes_on(n) and is_saved(Assembler.effects(n).written)
+}
+
 // Follows the frame on all ways through the code, and notes where another number of steps stands. Whoever undoes a step
 // that does not stand there, or comes to one place with two frames, or returns with one, or names something in the frame
-// where that does not stand, is wrong. Windows would take a jump between two steps for the end of the function.
+// where that does not stand, is wrong. So is whoever writes a register there that the function saves. Windows would take a
+// jump between two steps for the end of the function.
 positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
   let n = &k.w.notes
   let notes = n.body.used()
@@ -551,6 +559,10 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
       n.supply.push(&made.changes, Unwinding.Change(at = own.at, from = own.at, stands = clamp(here), ends = false))
       stands = here
       ended = 0
+    }
+    if stands == 0 and one.frame == 0 and writes_saved(one) {
+      made.fault = .ways
+      return
     }
     if one.frame != 0 {
       let end = if Assembler.stands(one) < Assembler.stood(one) then end_of(notes, places, i) else 0
@@ -1098,4 +1110,44 @@ positional fn tell(k: &Walk, made: &Code, own: Assembler.Finished, placed: [Asse
   made.fault = .none
   k.stand_all(&made, placed)
   if n.supply.short { made.fault = .room }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  // The start defines 0. Where that is no 1 it is returned. Else a call gives 1, and their sum 2 is returned.
+  let operands = stack([Operations.Operand; 10])
+  for k in 0..10 {
+    operands[k] = Operations.Operand(value = if k == 4 or k == 7 then 1 else if k == 6 or k == 9 then 2 else 0)
+  }
+  operands[2] = Revisions.number(1)
+  let made = stack(Made)
+  let f = &made.function
+  f.operations = stack([
+    Operations.Operation(first = 0, defines = 1, call = 0, code = .parameters),
+    Operations.Operation(first = 1, uses = 2, code = .jump_unless, kind = .u64, op = .unequal),
+    Operations.Operation(first = 3, uses = 1, call = 1, code = .leave),
+    Operations.Operation(code = .label),
+    Operations.Operation(first = 4, defines = 1, uses = 1, call = 2, code = .call),
+    Operations.Operation(first = 6, defines = 1, uses = 2, code = .arithmetic, kind = .u64, op = .add),
+    Operations.Operation(first = 9, uses = 1, call = 1, code = .leave)
+  ])
+  f.operands = operands
+  f.shapes = stack([Machine.Shape(), Machine.Shape(), Machine.Shape()])
+  f.places = stack([Operations.Place(number = 7, in_register = true), Operations.Place(number = 0, in_register = true)])
+  f.calls = stack([
+    Operations.Call(arguments = Spans.Span(at = 0, count = 1)),
+    Operations.Call(results = Spans.Span(at = 1, count = 1)),
+    Operations.Call(arguments = Spans.Span(at = 0, count = 1), results = Spans.Span(at = 1, count = 1), target = 0)
+  ])
+  f.labels = 1
+  emit(&made, &arena.source)
+  let changes = made.code.changes.used()
+  // The return around the call has no frame. In front of the call stand push rbp, mov rbp, rsp, push rbx and the room
+  // that aligns the stack, and the end undoes them.
+  let steps = made.code.steps
+  made.code.fault == .none and length(steps) == 4 and steps[0].register == rbp and steps[1].does == .base
+  steps[2].register == 3 and steps[3].does == .room and steps[3].bytes == 8
+  length(changes) == 7 and all(for k in 0..4 { changes[k].stands == k + 1 and not changes[k].ends })
+  changes[0].from > 0 and all(for k in 4..7 { changes[k].ends }) and changes[6].stands == 0
 }
