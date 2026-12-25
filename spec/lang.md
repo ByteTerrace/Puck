@@ -1039,16 +1039,17 @@ through loops, single arms and calls: a call also fails if its function reads
 what it was handed after it gave that back. In a loop a `stack` buffer ends
 when a later turn makes it again. A struct that the function makes shows
 nothing until something is put there. What a function finds in a struct counts
-as what the other functions of the module put there. What may be one of
-several places, as in `if c then &p.a else &p.b` or `all[k]`, counts as each
-of them until the same condition is asked again. So what a function puts at
-`all[k]` lies at each element for the functions that call it, beside what the
-row held, and `all[1] = x` then makes that one element another view. Once each
-element was written again, a loop over the row finds nothing of what it held.
-Of the rows that such a row lies in, the two outermost stay known:
-`slots[1].texts[k]` is no element of `slots[0].texts`. The message names the
-use, the place that ended the memory and the function that said so. Copy what
-is still needed first, or take the view again:
+as what the other functions of the module put there, in each struct of a row
+as in one alone. What may be one of several places, as in `if c then &p.a else
+&p.b` or `all[k]`, counts as each of them until the same condition is asked
+again. So what a function puts at `all[k]` lies at each element for the
+functions that call it, beside what the row held, and `all[1] = x` then makes
+that one element another view. Once each element was written again, a loop
+over the row finds nothing of what it held. Of the rows that such a row lies
+in, the two outermost stay known: `slots[1].texts[k]` is no element of
+`slots[0].texts`. The message names the use, the place that ended the memory
+and the function that said so. Copy what is still needed first, or take the
+view again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }

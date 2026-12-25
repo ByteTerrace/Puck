@@ -351,3 +351,54 @@ example {
   t.a.over(stack([u8; 64]))
   each_again(&t, "abc") == 291
 }
+
+// A row of structs that a view shows, or that the function made: the arena of another element is reset.
+positional fn other_in_a_view(all: &[Slot]) -> u8 {
+  if length(all) < 2 { return 0 }
+  fill(&all[1])
+  all[0].a.reset(0)
+  return all[1].text[0] else 0
+}
+
+export positional fn other_of_its_own(first: &[u8]) -> u8 {
+  let all = stack([Slot; 2])
+  all[1].a.over(first)
+  fill(&all[1])
+  all[0].a.reset(0)
+  return all[1].text[0] else 0
+}
+
+example {
+  let all = stack([Slot; 2])
+  all[1].a.over(stack([u8; 64]))
+  other_in_a_view(&all) == 5
+  other_of_its_own(stack([u8; 64])) == 5
+}
+
+struct Lane { arena: Arenas.Arena at: u32 }
+struct Depot { small: Arenas.Arena lanes: &[Lane] lacks: u32 }
+
+positional fn open(d: &Depot) {
+  d.lanes = room([Lane; 4], &d.small.source) else {
+    d.lanes = []
+    return
+  }
+}
+positional fn close(d: &Depot) ends d {
+  let lanes = d.lanes
+  for k in 0..length(lanes) { lanes[k].arena.reset(0) }
+  d.lanes = []
+  d.small.reset(0)
+}
+positional fn close_if_short(d: &Depot) {
+  if d.lacks == 0 { return }
+  d.lacks = 0
+  close(&d)
+}
+
+// A function gives a row of structs back on one of its ways and leaves it on the other. Then the row is no more or
+// as it was, and who goes over it reads no struct whose memory ended.
+export positional fn closed_or_not(d: &Depot) {
+  close_if_short(&d)
+  close(&d)
+}

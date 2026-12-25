@@ -41,3 +41,41 @@ export positional fn by_a_supply(d: &Desk, text: [u8]) -> u8 {
   d.slots[1].a.reset(0)
   return x[0] else 0  // says E019 "`x` is used after"
 }
+
+// A row of structs that a view shows,
+positional fn in_a_view(all: &[Slot]) -> u8 {
+  if length(all) < 2 { return 0 }
+  fill(&all[1])
+  all[1].a.reset(0)
+  return all[1].text[0] else 0  // says E019 "gave its memory back"
+}
+
+// one that a view in a struct shows,
+struct Hall { slots: &[Slot] }
+export positional fn in_a_member(h: &Hall) -> u8 {
+  if length(h.slots) < 2 { return 0 }
+  h.slots[1].a.reset(0)
+  return h.slots[1].text[0] else 0  // says E019 "gave its memory back"
+}
+
+// and one that the function made.
+export positional fn of_its_own(first: &[u8]) -> u8 {
+  let all = stack([Slot; 3])
+  all[1].a.over(first)
+  fill(&all[1])
+  all[1].a.reset(0)
+  return all[1].text[0] else 0  // says E019 "gave its memory back"
+}
+
+// What the function puts into one struct of its own row, a function that is handed that struct finds there.
+struct Lone { a: Arenas.Arena text: [u8] }
+positional fn spend(s: &Lone) -> u8 {
+  s.a.reset(0)
+  return s.text[0] else 0  // says E019 "gave its memory back"
+}
+export positional fn handed_on(first: &[u8]) -> u8 {
+  let all = stack([Lone; 3])
+  all[1].a.over(first)
+  all[1].text = room([u8; 4], &all[1].a.source) else { return 0 }
+  return spend(&all[1])
+}

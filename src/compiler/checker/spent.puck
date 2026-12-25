@@ -29,10 +29,11 @@
 /// A source is known by the place that it lies in, and a copy of it stands for the same memory, so what a
 /// `Supplies.Supply` gave ends with the arena that it was opened on. What a function finds in a struct came there in
 /// others: those of the module and those that it calls tell which member shows memory of which source of the same
-/// struct ([Checking.Fact]), and what is so of a struct is so of each one in a row of them, for that element. That
-/// counts only for what it finds: what it puts there itself comes first, and so does what a call puts there, which says
-/// from where if the members alone leave that open. In a struct that it makes there is nothing until then. Where nobody
-/// tells, nothing is refused.
+/// struct ([Checking.Fact]), and what is so of a struct is so of each one in a row of them, for that element: in a row
+/// that is a member, in one that a view shows and in one that the function made. That counts only for what it finds:
+/// what it puts there itself comes first, and so does what a call puts there, which says from where if the members
+/// alone leave that open. In a struct that it makes there is nothing until then. Where nobody tells, nothing is
+/// refused.
 ///
 /// What may lead to several places leads to each of them: one with members is known by the place in it, as a
 /// [Sort.part], and an element by a number that is not known may be each one of its row. The rows that this row lies in
@@ -1047,7 +1048,15 @@ positional fn facts_of(c: &Checking.Checking, type: u32, place: u32) -> [Checkin
     if own.known == c.facts.count { return own.facts.each(c.laid_facts.used()) }
   }
   let from = c.laid_facts.count
-  lay(&c, type, 0, 0)
+  // Of a row of structs it is what is known of one of them.
+  var inner = type
+  var rows: u32 = 0
+  for _ in 0..Checking.most_nested {
+    if c.row(inner).is.form != .array { break }
+    inner = c.row(inner).is.of
+    rows = sat(rows + 1)
+  }
+  lay(&c, inner, 0, rows)
   var made = c.laid.get(place) else Checking.Laid(type = type)
   made.known = c.facts.count
   made.facts = Spans.since(at = from, end = c.laid_facts.count)
@@ -1204,17 +1213,22 @@ positional fn nested_lay(
 
 // Where the fact [one] says something if the place [at] of [held] is the one that it says it by, or [nowhere] if that
 // is another place. What is so of the first struct in some rows is so of the one that [at] lies in. Where the rows on
-// the way to [at] do not say which one that is, it is so of each that it may be.
+// the way to [at] do not say which one that is, it is so of each that it may be. A thing that is a row of such structs
+// is one more row around them.
 positional fn said_of(c: &Checking.Checking, held: Thing, one: Checking.Fact, at: u32) -> u32 {
-  if one.rows == 0 { return if meets(&c, held, at, one.of) then one.to else nowhere }
-  if at == anywhere { return loosely(first_like(&c, held, one.to), 0) }
-  let sure = if is_loose(at) then min(known_rows(at), one.rows) else one.rows
+  let more: u32 = if held.stride != 0 then 1 else 0
+  let rows = sat(one.rows + more)
+  let to = lifted(one.to, more)
+  let of = lifted(one.of, more)
+  if rows == 0 { return if meets(&c, held, at, of) then to else nowhere }
+  if at == anywhere { return loosely(first_like(&c, held, to), 0) }
+  let sure = if is_loose(at) then min(known_rows(at), rows) else rows
   let by = outer_of(&c, held, at, sure)
-  if sure == one.rows {
-    return if meets(&c, held, at - by else at, one.of) then shifted(by, one.to) else nowhere
+  if sure == rows {
+    return if meets(&c, held, at - by else at, of) then shifted(by, to) else nowhere
   }
-  if first_like(&c, held, at) != first_like(&c, held, one.of) { return nowhere }
-  return loosely(sat(first_like(&c, held, one.to) + by), sure)
+  if first_like(&c, held, at) != first_like(&c, held, of) { return nowhere }
+  return loosely(sat(first_like(&c, held, to) + by), sure)
 }
 
 // The same for the place at [nth] of [all].
@@ -2144,7 +2158,7 @@ positional fn ended_by(c: &Checking.Checking, w: &Work, one: Checking.Told) -> E
     let of = PlaceSets.head(hit)
     hit = w.sets.tail(hit)
     let own = w.thing(of)
-    if own.type == 0 or own.stride != 0 { continue }
+    if own.type == 0 { continue }
     let ended = stack(Lists.List(u32))
     let shown = stack(Lists.List(u32))
     let facts = spread(&c, &w, of, raw, made.gone, &ended, &shown)
@@ -2161,7 +2175,7 @@ positional fn ended_by(c: &Checking.Checking, w: &Work, one: Checking.Told) -> E
           put(&c, &places, Place(of = PlaceSets.head(there), at = x.within))
           there = w.sets.tail(there)
         }
-        if x.rows == 0 { break }
+        if x.rows == 0 and own.stride == 0 { break }
       }
     }
   }
@@ -2214,9 +2228,23 @@ positional fn tell_own(c: &Checking.Checking, w: &Work) {
   }
 }
 
+// Notes that in a thing of [type] that this function made the view at [to] shows what the one at [of] shows, or memory
+// of the source there if it [takes] that. In a row of structs that is so of the one that both lie in, if they do.
 positional fn note_fact(c: &Checking.Checking, w: &Work, type: u32, to: u32, of: u32, takes: bool) {
   if to == of { return }
-  let fact = Checking.Fact(type = type, to = to, of = of, takes = takes)
+  var own = type
+  var first = to
+  var second = of
+  for _ in 0..Checking.most_nested {
+    let is = c.row(own).is
+    if is.form != .array { break }
+    let stride = max(Records.stride(&c, is.of), 1)
+    if is_row(first) or is_row(second) or first / stride != second / stride { return }
+    first = first % stride
+    second = second % stride
+    own = is.of
+  }
+  let fact = Checking.Fact(type = own, to = first, of = second, takes = takes)
   if not any(for x in w.facts.used() { x == fact }) { put(&c, &w.facts, fact) }
 }
 
@@ -2322,7 +2350,8 @@ positional fn give_back(c: &Checking.Checking, w: &Work, what: Ending, if_: u32)
     let of = PlaceSets.head(hit)
     hit = w.sets.tail(hit)
     let own = w.thing(of)
-    if own.type == 0 or own.stride != 0 { continue }
+    // What lies in what a place shows is as that is: a view that the call spared shows what it did.
+    if own.type == 0 or (is_shown(own) and is_spared_at(&w, own.of, own.at)) { continue }
     let more = by_facts(&c, &w, of, pools, gone, what.since == 0)
     all = w.sets.both(all, more.gone)
     ended = w.sets.both(ended, more.pools)
@@ -2390,7 +2419,7 @@ positional fn by_facts(c: &Checking.Checking, w: &Work, of: u32, pools: u64, gon
         there = w.sets.tail(there)
       }
       // That is one place whatever ended, unless it is the element of a row that did.
-      if one.rows == 0 { break }
+      if one.rows == 0 and held.stride == 0 { break }
     }
   }
   return Ending(pools = copies, gone = known(&w, all))
