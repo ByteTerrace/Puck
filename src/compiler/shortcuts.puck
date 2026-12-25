@@ -3,9 +3,10 @@
 /// Structured code joins the arms of a choice, or the ways out of a loop, before it tests which one it took. On the
 /// path from one arm that value is a constant or a comparison that was just made: the arm goes where the test would
 /// send it, or makes the comparison its own jump (Mueller and Whalley, Avoiding Conditional Branches by Code
-/// Replication, PLDI 1995). A path passes over labels, copies and tests alone, and over what turns a truth value that
-/// it knows, and so repeats nothing but the copies that are still read. It never passes the head of a loop, which would
-/// then have two.
+/// Replication, PLDI 1995). A choice between two constants that the test tells apart is such a comparison too. A path
+/// passes over labels, copies and tests alone, and over what turns a truth value that it knows, and so repeats nothing
+/// but the copies that are still read. A test right behind such a comparison or choice asks it too. A path never passes
+/// the head of a loop, which would then have two.
 module Shortcuts
 import BitSets
 import Lists
@@ -36,7 +37,7 @@ struct Way {
   found: bool
   to: u32              // The operation at which it goes on,
   otherwise: u32       // and the one it jumps to unless the test holds.
-  test: u32            // The comparison that it makes its jump, or Machine.nothing,
+  test: u32            // The comparison or the choice that it makes its jump, or Machine.nothing,
   holds: bool          // whether that or its opposite sends it on,
   guessed: bool        // and whether data decides it.
   copies: u32          // Its copies, from this one on.
@@ -51,7 +52,8 @@ struct Search {
   places: &[u32]       // By label the operation that is there,
   blocks: &[u32]       // by operation the block that begins there,
   held: &[Held]        // by value what it holds,
-  constants: &[u64]    // and that constant.
+  constants: &[u64]    // and that constant,
+  reads: &[u32]        // and how many operands read it.
   puts: &[Operations.Operand]  // By value what the path has put there, where the stamp is that of the path.
   stamps: &[u32]
   changed: &[u32]      // The same for the values that changed since a comparison.
@@ -133,6 +135,7 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
   s.blocks = r.supply.zeros(n)
   s.held = r.supply.zeros(values)
   s.constants = r.supply.zeros(values)
+  s.reads = r.supply.zeros(values)
   s.puts = r.supply.zeros(values)
   s.stamps = r.supply.zeros(values)
   s.changed = r.supply.zeros(values)
@@ -144,6 +147,7 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
     let o = s.r.at(i)
     if o.code == .label { s.places[u32(max(o.number, 0))] = i else { return none } }
     s.settle(o)
+    for u in s.r.uses(o) { s.reads[u.value] = sat(s.reads[u.value] + 1) else { continue } }
   }
   for b in 0..s.flow.count { s.blocks[s.flow.start(b)] = b else { return none } }
 
@@ -154,6 +158,7 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
   var changed = false
   for i: u32 in 0..n {
     firsts[i] = after.count
+    if i + 1 < n and s.ask_itself(i) { changed = true }
     let o = s.r.at(i)
     if i + 1 >= n and o.code != .jump { continue }
     if o.code == .jump_unless {
@@ -206,6 +211,23 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
   return changed
 }
 
+// Has the jump `i` ask the comparison itself whose choice it tests, where that stands in front of it with no other way in
+// between. A choice that something else reads too stays, and then its comparison would be made twice. Returns whether it
+// did.
+positional fn ask_itself(s: &Search, i: u32) -> bool {
+  let o = s.r.at(i)
+  if o.code != .jump_unless or o.uses != 2 or i == 0 { return false }
+  let v = s.r.use(o, 0).value
+  let own = s.reads[v] else { return false }
+  sat(s.path += 1)
+  let way = s.asked(o, sat(i - 1), v)
+  if not way.found { return false }
+  let made = s.reads[s.r.define(s.r.at(way.test), 0)] else { return false }
+  if own != 1 or made != 1 { return false }
+  s.r.set(i, jump_by(s.r.at(way.test), way, o.number, o.at))
+  return true
+}
+
 // Puts the copies, the test and the jump of a path behind the others.
 positional fn append(s: &Search, way: Way, after: &Lists.List(Operations.Operation)) {
   let r = &s.r
@@ -222,22 +244,26 @@ positional fn append(s: &Search, way: Way, after: &Lists.List(Operations.Operati
     Revisions.add(&after, &r, o)
   }
   if way.test != Machine.nothing {
-    let test = r.at(way.test)
-    var o = Revisions.no_operation
-    o.code = .jump_unless
-    o.op = if way.holds then test.op else test.op.opposite()
-    o.kind = test.kind
-    o.number = s.label(way.otherwise)
-    if way.guessed { o.traits = .guessed }
-    o.share = if way.holds and test.share != Operations.unknown then sat(Operations.always - test.share) else test.share
-    o.bits = test.bits
-    o.at = way.at
-    // A comparison has the value that it defines before its operands.
-    o.first = test.first + test.defines else { return }
-    o.uses = test.uses
-    Revisions.add(&after, &r, o)
+    Revisions.add(&after, &r, jump_by(r.at(way.test), way, s.label(way.otherwise), way.at))
   }
   Revisions.add(&after, &r, jump(s.label(way.to), way.at))
+}
+
+// The jump to the label `to` unless `test` sends the path on as `way` says.
+positional fn jump_by(test: Operations.Operation, way: Way, to: i32, at: u32) -> Operations.Operation {
+  var o = Revisions.no_operation
+  o.code = .jump_unless
+  o.op = if way.holds then test.op else test.op.opposite()
+  o.kind = Operations.compares(test)
+  o.number = to
+  if way.guessed { o.traits = .guessed }
+  o.share = if way.holds and test.share != Operations.unknown then sat(Operations.always - test.share) else test.share
+  o.bits = test.bits
+  o.at = at
+  // A comparison has the value that it defines before its operands, and a choice what it gives behind them.
+  o.first = wrap(test.first + test.defines)
+  o.uses = if test.code == .select then 2 else test.uses
+  return o
 }
 
 positional fn jump(to: i32, at: u32) -> Operations.Operation {
@@ -402,19 +428,40 @@ positional fn is_wanted(s: &Search, place: u32, v: i32) -> bool {
   return s.flow.is_read(s.blocks[place] else 0, wrap(u32(v)))
 }
 
-// The path where `o`, at `at`, tests a bit that a comparison on it made: it makes that comparison its jump.
+// Which comparison `o` asks, where it tests the value `v` that a comparison made, or a choice between two constants, and
+// the code comes from operation `from`. Of the way only the comparison is known.
+positional fn asked(s: &Search, o: Operations.Operation, from: u32, v: i32) -> Way {
+  let r = &s.r
+  let maker = s.maker(from, v) else { return no_way }
+  let test = r.at(maker)
+  let is_choice = test.code == .select
+  let yes = if is_choice then r.use(test, 2) else Revisions.number(1)
+  let no = if is_choice then r.use(test, 3) else Revisions.number(0)
+  // Which way the test goes where the comparison holds, and where it does not.
+  let holds = answered(o, [yes, r.use(o, 1)], (u) { s.settled(u) }) else { return no_way }
+  let fails = answered(o, [no, r.use(o, 1)], (u) { s.settled(u) }) else { return no_way }
+  if holds == fails { return no_way }
+  var way = no_way
+  way.found = true
+  way.test = maker
+  way.holds = holds
+  way.guessed = is_choice or o.traits & .guessed != .none
+  return way
+}
+
+// The path where `o`, at `at`, tests what [asked] knows: it makes that comparison its jump.
 positional fn compared(s: &Search, o: Operations.Operation, from: u32, at: u32) -> Way {
   let r = &s.r
-  if (o.op != .equal and o.op != .unequal) or o.uses != 2 or not Revisions.is(r.use(o, 1), 0) { return no_way }
-  if r.use(o, 0).value < 0 { return no_way }
+  if o.uses != 2 or r.use(o, 0).value < 0 { return no_way }
   let v = s.now(r.use(o, 0))
   if v.value < 0 { return no_way }
-  let maker = s.maker(from, v.value) else { return no_way }
-  var way = s.made(sat(at + 1), s.place(o.number), maker, o.at)
-  way.holds = o.op == .unequal
-  way.guessed = o.traits & .guessed != .none
+  let by = s.asked(o, from, v.value)
+  if not by.found { return no_way }
+  var way = s.made(sat(at + 1), s.place(o.number), by.test, o.at)
+  way.holds = by.holds
+  way.guessed = by.guessed
   let copies = s.copies.used()[way.copies..u64(way.copies) + way.count] else { return no_way }
-  for u in r.uses(r.at(maker)) { if any(for c in copies { c.to == u.value }) { return no_way } }
+  for u in r.uses(r.at(by.test)) { if any(for c in copies { c.to == u.value }) { return no_way } }
   return way
 }
 
@@ -449,8 +496,14 @@ positional fn held_at(s: &Search, from: u32, taken: bool, value: i32) -> u64? {
   return none
 }
 
-// The comparison of whole numbers that made what `value` holds where the path leaves `from`, if what it compared still
-// stands.
+// Whether `o` chooses one of two constants by one comparison.
+positional fn chooses(s: &Search, o: Operations.Operation) -> bool {
+  if o.code != .select or o.uses != 4 or Revisions.is_pair(o.kind) { return false }
+  return s.r.use(o, 2).value == Operations.constant and s.r.use(o, 3).value == Operations.constant
+}
+
+// The comparison of whole numbers that made what `value` holds where the path leaves `from`, or that chose it of two
+// constants, if what it compared still stands.
 positional fn maker(s: &Search, from: u32, value: i32) -> u32? {
   let r = &s.r
   var v = value
@@ -462,7 +515,7 @@ positional fn maker(s: &Search, from: u32, value: i32) -> u32? {
     if o.code == .jump_unless { return none }
     if let k = r.defines_at(o, v) {
       if o.code != .moves or r.use(o, k).value < 0 {
-        if o.code != .compare or o.kind == .float32 { return none }
+        if (o.code != .compare and not s.chooses(o)) or Operations.compares(o) == .float32 { return none }
         for u in r.uses(o) {
           if Operations.is_memory(u) or (u.value >= 0 and (s.changed[u.value] else 0) == s.path) { return none }
         }
@@ -516,7 +569,7 @@ positional fn keep_reached(r: &Revisions.Revision) -> bool {
   return true
 }
 
-// Drops the copies and the comparisons that nothing reads any more on the ways that go on from them.
+// Drops the copies, the comparisons and the choices that nothing reads any more on the ways that go on from them.
 positional fn drop_unread(r: &Revisions.Revision) -> bool {
   let m = stack(Machine.Function)
   let flow = stack(Lives.Flow)
@@ -530,7 +583,8 @@ positional fn drop_unread(r: &Revisions.Revision) -> bool {
       let i: u32 = sat(i64(end) - 1 - j)
       let o = r.at(i)
       var s = m.steps[i] else { return false }
-      if o.code == .compare and not BitSets.contains(of = live, number = wrap(u32(r.define(o, 0)))) {
+      let idles = o.code == .compare or (o.code == .select and o.defines == 1)
+      if idles and not BitSets.contains(of = live, number = wrap(u32(r.define(o, 0)))) {
         r.drop(i)
         continue
       }

@@ -1,0 +1,129 @@
+/// A copy of a loop that can go another way than the loop itself, behind a question in front of both, and the numbers
+/// that such a question is made of. [Keeps] and [Limits] make them for [Abreast]: a loop that gets no lanes by it is as
+/// it was before ([settle]).
+module Ahead
+import Apart
+import Edited
+import Facts
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+/// The most that a turn may cost whose loop gets a copy.
+export const most_copied: u32 = 48
+
+/// Makes a region with a copy of the loop [at], which it hands on what that gives. It belongs to no step yet.
+export positional fn copied(c: &Edited.Code, at: u32) -> u32 {
+  wrap(c.copies += 1)
+  let made = c.region(nowhere)
+  c.begin()
+  c.copy_step(at, made, "^k", c.copies)
+  let gives = stack(Lists.List(u32))
+  for v in c.gives(at) { c.room.push(&gives, c.now(v)) }
+  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
+  return made
+}
+
+/// Has the region [yes] of [copied] run in the place of the loop [at] where [question] holds. Returns the branch.
+export positional fn choose(c: &Edited.Code, at: u32, yes: u32, question: u32) -> u32 {
+  let was = stack(Lists.List(u32))
+  c.room.push_all(&was, c.gives(at))
+  let no = c.region(nowhere)
+  let row = Pir.Step(op = .branch, answers = .mostly, region = yes, other = no, mark = c.step(at).mark)
+  let around = c.add(row, [question], was.used(), at)
+  for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
+  c.remove(at)
+  c.put_last(at, no)
+  wrap(c.copies += 1)
+  let gives = stack(Lists.List(u32))
+  for v in was.used() { c.room.push(&gives, c.fresh(c.type(v), v, "^o", c.copies)) }
+  c.set_gives(at, gives.used())
+  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), no)
+  return around
+}
+
+/// Whether the loop [at] is one that runs where the question of one of [copies] does not hold.
+export positional fn is_left(c: &Edited.Code, copies: [u32], at: u32) -> bool {
+  return any(for one in copies { c.step(one).op == .branch and c.within(at, c.step(one).other) })
+}
+
+/// Has the loops run as they were whose copy does not work in lanes, behind [Abreast]: a processor writes a place in
+/// each turn as fast as it counts, so that alone is not worth the code and the question.
+export positional fn settle(c: &Edited.Code, copies: [u32]) {
+  for at in copies {
+    if c.step(at).op != .branch { continue }
+    if any(for one in c.order(c.step(at).region) { any(for v in c.gives(one) { c.type(v).lanes > 1 }) }) { continue }
+    let truth = Pir.single(kind = .bool)
+    let no = put(&c, Pir.Step(op = .constant, extra = c.lanes_of(0, truth)), c.no_values(), truth, at)
+    c.set_reads(at, [no])
+  }
+}
+
+/// The number that [value] is, if that is a constant from 0 to 2 to the 32nd.
+export positional fn small_of(c: &Edited.Code, value: u32) -> i64 in 0..=1 << 32? {
+  let number = c.known(c.stand(value))[0] else { return none }
+  if c.step(c.maker(c.stand(value))).op != .constant or number > 1 << 32 { return none }
+  return i64(number)
+}
+
+/// Whether [value] is made in the region [body], or handed to it.
+export positional fn is_in(c: &Edited.Code, value: u32, body: u32) -> bool {
+  let maker = c.maker(value)
+  if maker != nowhere { return c.within(maker, body) }
+  return (c.values.get(value) else Pir.Value(region = body)).region == body
+}
+
+/// Makes room in [l] for what is known of values that are new since [Values.number].
+export positional fn meet(c: &Edited.Code, l: &Apart.Loop) {
+  while l.facts.about.count < c.values.count and not c.room.short bound nowhere {
+    c.room.push(&l.facts.about, Facts.About(uses = 0))
+  }
+}
+
+/// Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives.
+export positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
+  let value = c.fresh(type, nowhere, "apart", wrap(c.values.count))
+  let _ = c.add(row, reads, [value], at)
+  return value
+}
+
+/// The constant [value] of 64 bits.
+export positional fn number(c: &Edited.Code, value: i256, at: u32) -> u32 {
+  let type = Pir.single(kind = .u64)
+  return put(&c, Pir.Step(op = .constant, extra = c.lanes_of(u128(wrap(u64(value))), type)), c.no_values(), type, at)
+}
+
+/// The bits of `line`, whose terms are values from in front of the loop, and of [plus] in the place of its number.
+export positional fn worked_out(c: &Edited.Code, l: &Apart.Loop, line: Apart.Line, plus: i256, at: u32) -> u32 {
+  let type = Pir.single(kind = .u64)
+  var sum = number(&c, plus, at)
+  for k in 0..line.terms.count {
+    let one = l.term_at(line, k)
+    let kind = c.type(one.of).kind
+    var value = one.of
+    if kind.is_signed() and kind.bytes() < 8 {
+      value = put(&c, Pir.Step(op = .convert), [value], Pir.single(kind = .i64), at)
+    }
+    if c.type(value).kind != .u64 {
+      value = put(&c, Pir.Step(op = if c.type(value).kind.bytes() < 8 then .convert else .wrap), [value], type, at)
+    }
+    if one.by != 1 {
+      value = put(&c, Pir.Step(op = .multiply, mode = .wrap), [value, number(&c, one.by, at)], type, at)
+    }
+    sum = put(&c, Pir.Step(op = .add, mode = .wrap), [sum, value], type, at)
+  }
+  return sum
+}
+
+/// Whether [line] is made of numbers alone that are there in front of the loop with the body [body].
+export positional fn is_plain(c: &Edited.Code, l: &Apart.Loop, line: Apart.Line, body: u32) -> bool {
+  if not line.known or line.plus < -(1 << 40) or line.plus > 1 << 40 { return false }
+  for k in 0..line.terms.count {
+    let one = l.term_at(line, k)
+    if one.turns or not c.is_word(one.of) or is_in(&c, one.of, body) or one.by < -(1 << 31) or one.by > 1 << 31 {
+      return false
+    }
+  }
+  return true
+}

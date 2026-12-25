@@ -3434,15 +3434,25 @@ positional fn select_choice(s: &Work, step: Pir.Step) {
   s.define(value)
   let held = s.note(condition).held
   var asked = Compared(a = s.one(condition), b = no_operand, op = .unequal, kind = .bool)
+  var odds = odds_of(step)
   if held != nowhere {
     let compares = s.step_of(held)
+    odds = odds_of(compares)
     let first = s.read_at(compares, 0)
     asked = s.compared(compares)
     if asked.kind == s.kind_of(first) and not is_wide(asked.kind) and s.note(condition).tested == nowhere {
       asked.kind = s.plain_kind(first, s.read_at(compares, 1))
     }
   }
-  let row = Operations.Operation(code = .select, kind = part(s.kind_of(value)), from = asked.kind, op = asked.op)
+  // It says how often its condition holds, for [Shortcuts] may make that the jump of a path.
+  let row = Operations.Operation(
+    bits = odds.wrong,
+    share = odds.holds,
+    code = .select,
+    kind = part(s.kind_of(value)),
+    from = asked.kind,
+    op = asked.op,
+  )
   for k in 0..s.count_of(value) {
     let to = s.lane(value, k)
     let x = s.lane(a, k)

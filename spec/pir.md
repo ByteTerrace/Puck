@@ -220,6 +220,11 @@ See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault r
 
 ### 3.10 Byte loops
 
+[Keeps](../src/compiler/keeps.puck) first has a loop hold in a value what each turn loads and stores at one address, and
+stores it once behind the loop. The program ends at a `fault` in the loop without that store.
+In `node` code it does so for buffers of the frame alone.
+[Limits](../src/compiler/limits.puck) asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
+
 [Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
 All four support `const load store add.wrap sub.wrap min max and or xor`
 and the `lanes.` operations above. The following limits apply to the
