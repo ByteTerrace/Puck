@@ -22,7 +22,7 @@ import Lists
 import Notes
 
 const nowhere: u32 = greatest(u32)
-const ret: u8 = named("ret")
+const ret: u16 = named("ret")
 
 // How many ends of one place are compared with each other.
 const most_ends: u32 = 256
@@ -30,7 +30,7 @@ const most_ends: u32 = 256
 // How many notes back it is looked for what is done already.
 const most_behind: u64 = 32
 
-positional fn named(name: [u8]) -> u8 {
+positional fn named(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 
