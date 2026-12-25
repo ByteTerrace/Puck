@@ -49,6 +49,9 @@ const sorts: [Sort] = [
   (.lanes_least, "gatherlanes", .nothing, false),
   (.lanes_pack, "masklanes", .nothing, false),
   (.lanes_pairs, "matchlanes", .nothing, false),
+  (.lanes_marks, "gatherlanes", .nothing, false),
+  (.lanes_lookup, "lookuplanes", .nothing, false),
+  (.bytes_pack, "pack", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -157,8 +160,22 @@ const refusals: [Refusal] = [
     .lanes_pairs,
     .lanes_pairs,
     "ab",
-    "expects two vectors of 32 or 64 bytes, of `i16`, `i32` or `u32`, and gives `{g}`, found `({a}, {b}) -> {r}`"
+    "expects two vectors of 32 or 64 bytes, of `u8`, `i16`, `i32` or `u32`, and gives `{g}`, found `({a}, {b}) -> {r}`"
   ),
+  (.lanes_marks, .lanes_marks, "a", "expects a vector of 32 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (
+    .lanes_lookup,
+    .lanes_lookup,
+    "abn",
+    "expects two vectors of 32 or 64 `u8` and gives one, found `({a}, {b}) -> {r}`"
+  ),
+  (
+    .lanes_squeeze,
+    .lanes_squeeze,
+    "ab",
+    "expects a vector of 32 bytes and a `u32` and gives such a vector, found `({a}, {b}) -> {r}`"
+  ),
+  (.bytes_pack, .bytes_pack, "ab", "expects a `u64` and a `u32` and gives a `u64`, found `({a}, {b}) -> {r}`"),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
   (.negate, .complement, "a", "does not support `{a}`"),
@@ -519,7 +536,7 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     carrying { one and kind.is_integer() and (kind.bytes() == 4 or kind.bytes() == 8) }
     vector { t.lanes > 1 }
     paired {
-      (kind == .i16 or kind == .i32 or kind == .u32) and (t.lanes * kind.bytes() == 32 or t.is_broad())
+      (kind == .u8 or kind == .i16 or kind == .i32 or kind == .u32) and (t.lanes * kind.bytes() == 32 or t.is_broad())
     }
     full { is_full(t) }
     filled { is_full(t) or t.is_broad() }
@@ -600,6 +617,7 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
     return step.extra.count == type.lanes and (type.kind != .ptr or c.number(0) == 0)
   }
   if op == .deposit or op == .gather { return c.effect != .gpu }
+  if op == .lanes_lookup { return c.operand(0).kind == .u8 }
   if op == .hash_values { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
   if is_conversion(op) { return converts(op, c.operand(0), c.result()) }
   if op == .vector { return step.operands.count == c.result().lanes }
@@ -710,7 +728,8 @@ positional fn known(c: &Check, number: u32) -> Known {
 positional fn check_numbers(c: &Check) {
   let op = c.step.op
   let asks = op == .prove or op == .root or op == .divide or op == .remainder or op == .lookup
-  if not asks and op != .shift_left and op != .shift_right { return }
+  let looks = op == .lanes_lookup or (op == .lanes_pairs and c.operand(0).kind == .u8)
+  if not asks and not looks and op != .shift_left and op != .shift_right { return }
   let a = c.known(c.read(0))
   let b = c.known(c.read(1))
   let first = c.operand(0)
@@ -756,6 +775,21 @@ positional fn check_numbers(c: &Check) {
     c.must(
       b.low >= 0 and b.high <= c.x,
       "PIR13 {F} `{i}` `{R}` shift count `{B}` is not proved within `0..={x}`. Establish that `{B}` lies between `0` and `{x}` inclusive.",
+    )
+  }
+  if op == .lanes_lookup {
+    c.must(
+      b.low >= 0 and b.high <= 15,
+      "PIR13 {F} `lanes.lookup` `{R}` index `{B}` is not proved within `0..=15`. Where a lane is past that, the processors differ.",
+    )
+  }
+  if op == .lanes_pairs and first.kind == .u8 {
+    // The processor takes the one as numbers without a sign and the other, and the sum, as numbers with one.
+    c.x = greatest(i16)
+    let sum = 2 * clamp(a.high, 0, 255) * clamp(b.high, 0, 127)
+    c.must(
+      b.high <= 127 and sum <= c.x,
+      "PIR13 {F} `lanes.pairs` `{R}` of `{A}` and `{B}` is not proved within `0..={x}`. Where a sum is past that, the processor holds it to the end or wraps it.",
     )
   }
   if op == .lookup {

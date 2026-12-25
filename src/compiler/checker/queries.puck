@@ -369,6 +369,13 @@ export positional fn add(c: &Checking.Checking, q: &Query, value: Checking.Found
       let mode: Pir.Mode = if q.way == .sum and kind.is_fixed() then .proved else .wrap
       return Operators.work(&c, Operators.Made(op = .add, mode = mode, range = Bounds.full(kind)), q.into, more)
     }
+    positions {
+      // The number of the turn is below that of the bits.
+      let one = c.number(kind, 1, c.draft.here())
+      let turn = c.value(q.counter, c.plain(.u32), c.draft.here())
+      let bit = Numbers.operate(&c, .shift_left, one, turn, Checking.Want(mode = .wrap), q.node)
+      return Operators.work(&c, Operators.Made(op = .bits_or, range = Bounds.full(kind)), q.into, bit)
+    }
     any { return if value.gives == .nothing then c.number(.bool, 1, c.draft.here()) else value }
     none, all, first, position { return value }
     less, more {
@@ -637,6 +644,7 @@ positional fn start(c: &Checking.Checking, q: &Query, kind: Kinds.Kind, number: 
 positional fn reach(c: &Checking.Checking, q: &Query, kind: Kinds.Kind, each: Bounds.Range) -> Bounds.Range {
   let full = Bounds.full(kind)
   if q.way == .count { return Bounds.between(0, q.turns) }
+  if q.way == .positions { return Bounds.between(0, (1i256 << min(q.turns, 64)) - 1) }
   if q.way != .sum { return full }
   let all = Bounds.result(.multiply, each, Bounds.exactly(q.turns)).join(Bounds.Range())
   if not all.within(full) { let _ = TellMath.sum(&c, q.node, kind, all) }

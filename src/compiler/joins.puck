@@ -1529,6 +1529,7 @@ positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
         or how == .add_held_signed
         or how == .pairs
         or how == .multiply_signed
+        or how == .multiply_halves
     if how == .ones or how == .magnitude { return first }
     if how == .subtract
         or how == .subtract_held
@@ -1543,7 +1544,8 @@ positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
   if how == .subtract or how == .subtract_held or how == .subtract_held_signed or how == .above { return second }
   if how == .ones or how == .magnitude { return first }
   let signed = how == .least_signed or how == .greatest_signed or how == .add_held_signed
-  if signed or how == .pairs or how == .multiply_signed { return second | first | swapped }
+  let products = how == .pairs or how == .multiply_signed or how == .multiply_halves
+  if signed or products { return second | first | swapped }
   let trades = how == .add or how == .multiply or how == .bits_and or how == .bits_or or how == .bits_xor
   let more = how == .least or how == .greatest or how == .add_held or how == .matches
   return if trades or more then second | first | swapped else 0

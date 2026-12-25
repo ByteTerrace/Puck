@@ -614,7 +614,9 @@ Text, `bool` and fixed-point numbers have no arms (`T030`).
 `if ... then ... else` can: as an [operand, an argument, a condition or a
 member](../cases/match-in-an-expression.puck), and means the same there. It runs
 where it stands and works out once what it asks. The place says its type. If it
-says none, whole numbers have the widest type of the arms, and all else has that
+says none, whole numbers have in both spellings the widest type that a way has, and
+a number without one goes with it or, if that does not hold it, is
+[refused](../cases/refused/T002-ways-without-a-place.puck) (`T002`). All else has the type
 of the first arm that names one. Constants and the numbers of a type exclude it (`E002`).
 
 An arm can end with another `match`, or with an `if` that has an `else`. Their
@@ -642,7 +644,7 @@ return match shape {
 
 ### Queries
 
-`count`, `sum`, `any`, `all`, `min`, `max`, `first` and `first_position` take a loop (range, array, view, or population) with optional `where` and block:
+`count`, `sum`, `any`, `all`, `min`, `max`, `first`, `first_position` and `positions` take a loop (range, array, view, or population) with optional `where` and block:
 
 ```puck
 let moored = count(for b in boats where b.moored)
@@ -659,6 +661,9 @@ let name = first(for r in known where r.text == text { r.meant }) else ""
 - `count` yields `u32` up to max steps and takes no block (`T018`). `any` defaults `false`, `all` defaults `true` (and requires a block). `sum` requires the max-step total to fit its element type (`R001`). `min`/`max` yield `T?` (`none` if empty).
 - `first` stops at the first item that `where` picks and yields `T?` (`none` if there is none). The block runs once, for that item. `where` is required, since a condition in the block would be the result (`T018`). The result cannot itself be `none` (`T032`) or stay in memory, as members with arrays do: give their ID or index (`T011`). A counter keeps its bounds, so for `at` from `first(for i in 0..length(keys) where ...)`, `keys[at]` needs no check.
 - `first_position` stops there too and yields the item's position in the list as `u32?`, or as the integer type of its destination. It counts from the start of the list that the loop names: in `keys[10..]`, a match at `keys[10]` has position 0. `keys[at]` above needs no check, and a function that promises `where result < length(keys)` can return the position. `where` is required and a block is not allowed (`T018`). It needs an array or view: a range gives its number through `first`, and a population its ID, `first(for (id, b) in boats where b.moored { id })` (`T018`).
+- `positions` says of each step whether `where` picks it, as a number with a bit for each, the first one lowest. The loop
+  has 8, 16, 32 or 64 steps, and the result is a `u8`, `u16`, `u32` or `u64`. `where` is required and a block is not
+  allowed (`T018`). See [blocks](#blocks).
 - `where` facts hold inside the block. Queries are forbidden in constants and shaders (`E002`).
 
 ### Operators and loops
@@ -719,6 +724,45 @@ A `while` needs a bound unless its [script](#scripts) waits on every path
 or node code specifies `unbounded`. A bound is at most 2³² − 1.
 Attempting another iteration faults or takes `bound 64 else { return none }`.
 The turns before it ran, and a loop that leaves by itself in time attempts none.
+
+#### Blocks
+
+A block is a view of 8, 16, 32 or 64 whole numbers, such as `text[at..][0..32]`. The source says its length, never the
+processor, so a program gives the same everywhere. Three operations and an ordinary `for` go over all of it at once.
+
+```puck
+module Squeezing
+
+const classes: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0]
+
+/// Writes [block] without its blanks to the front of [to], and returns how many bytes that are.
+fn squeezed(to: &[u8; 32], block: [u8; 32]) -> u32 in 0..=32 {
+  let ends = positions(for b in block where b < 16 and look_up(classes, b & 15) == 1)
+  let spaces = positions(for b in block where b == ' ')
+  return pack(to, block, ~(ends | spaces))
+}
+
+example {
+  let to = stack([u8; 32])
+  squeezed(to = &to, block = "a line with blanks,\n\tof 32 bytes") == 25 and to[0..25] == "alinewithblanks,of32bytes"
+}
+```
+
+- `positions(for b in block where c)` is a [query](#queries). Its number is a set as
+  [BitSets](../src/std/collections/bitsets.puck) has them: `tzcnt` finds the first place, `popcount` counts them and
+  `bits & (bits - 1)` drops the lowest.
+- `look_up(table, k)` gives the byte `k` of a `[u8; 16]`. It is `table[k]` for a table that one instruction can hold
+  (`T018`), and `k` is proved to be in `0..=15` (`R005`), also before an `else`: `b & 15`, or `b >> 4` of a `u8`. Outside of
+  that processors differ. Over a block, a constant table is read for 32 bytes at once.
+- `pack(to, from, chosen)` writes the elements of `from` whose bits `chosen` has to the front of `to`, in their order, and
+  zeros behind them. It returns how many there are, a `u32`. Both views have the same 8, 16, 32 or 64 whole numbers of
+  up to 64 bits, whose type has no range (`T018`), and `chosen` has a bit for each. All of `from` is read before anything is
+  written, so the two can overlap.
+
+A loop over a block does the rest: `for i in 0..32 { out[i] = classes[block[i] >> 4] }`. Loops of whole blocks, with turns
+that [do not depend on each other](../src/compiler/apart.puck), run in [lanes](pir.md#310-byte-loops). They
+[also](../cases/block-loops.puck) read the bytes before, as `text[i - 1]` beside `text[i]`, hold sums with `sat`, and add two
+neighbouring bytes that each count so often, as `d[2 * i] * 10 + d[2 * i + 1]` does.
 
 #### Integers of 256 bits
 

@@ -1985,6 +1985,10 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
         lanes = max(type.lanes, from.lanes),
       )
   let kind = held(own)
+  if op == .prove {
+    s.set(value, [s.broad(a, own)])
+    return true
+  }
   if type.is_mask() and op == .bits_and {
     // A comparison that only this reads asks the lanes of the other mask alone.
     for k in 0..2 {
@@ -2021,6 +2025,24 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
     if op == .shift_left or op == .shift_right {
       let by = s.one(b)
       if not is_number(by) { s.fault = .kind }
+      if kind == .u8 {
+        // Lanes of two bytes shift, and what came from the neighbour goes.
+        let count: u32 = clamp(by.number, 0, 7)
+        let kept: u64 = if op == .shift_left then (0xFFu64 << count) & 0xFF else 0xFFu64 >> count
+        let all = stack([u64; 64])
+        for k in 0..64 { all[k] = kept }
+        let moved = s.new_broad(own)
+        let shift = Operations.Operation(
+          number = i32(count),
+          traits = .broad,
+          code = .packed,
+          kind = .u16,
+          vector = how,
+        )
+        s.add(shift, [moved], [s.broad(a, own)])
+        s.give_broad(value, kind, .bits_and, 0, [moved, s.broad_constant(kind, all)])
+        return true
+      }
       s.give_broad(value, kind, how, wrap(i32(by.number)), [s.broad(a, own)])
       return true
     }
@@ -2086,6 +2108,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op == .lanes_first { s.give_broad(value, kind, .first_lanes, 0, [s.one(a)]) }
   if op == .lanes_which { s.give_broad(value, kind, .which, 0, [s.one(a)]) }
   if op == .lanes_pack { s.give_broad(value, kind, .pack, 0, [s.one(b), s.one(a)]) }
+  if op == .lanes_lookup { s.give_broad(value, kind, .lookup, 0, [s.one(a), s.one(b)]) }
   let row = Operations.Operation(traits = .broad, code = .packed, kind = kind)
   if op == .load or op == .load_lanes {
     var reads = row
@@ -2103,6 +2126,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   let is_known = op == .complement
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
+      or op == .lanes_lookup
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2127,7 +2151,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     let steady = s.type_of(b).lanes == 1 and is_number(s.one(b))
     if s.is_halves(step) {
       let left = s.whole(s.low_half(a), .u64, 4)
-      s.set(value, [s.pack(.u64, .multiply, 0, [left, s.whole(s.low_half(b), .u64, 4)])])
+      s.set(value, [s.pack(.u64, .multiply_halves, 0, [left, s.whole(s.low_half(b), .u64, 4)])])
       return true
     }
     if has_lane_signs(type) and s.select_signed(step) { return true }
@@ -2138,7 +2162,15 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     let vector = form else .constant
     if works {
       let left = s.whole(a, kind, type.lanes)
-      if shift {
+      if shift and kind == .u8 {
+        // Lanes of two bytes shift, and what came from the neighbour goes.
+        let by: u32 = clamp(s.one(b).number, 0, 7)
+        let kept: u64 = if op == .shift_left then (0xFFu64 << by) & 0xFF else 0xFFu64 >> by
+        let all = stack([u64; 32])
+        for k in 0..32 { all[k] = kept }
+        let moved = s.pack(.u16, vector, i32(by), [left])
+        s.set(value, [s.pack(.u8, .bits_and, 0, [moved, s.vector_constant(.u8, all)])])
+      } else if shift {
         s.set(value, [s.pack(kind, vector, wrap(i32(s.one(b).number)), [left])])
       } else {
         s.set(value, [s.pack(kind, vector, 0, [left, s.whole(b, kind, type.lanes)])])
@@ -2196,13 +2228,35 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     s.by_lane(value, Operations.Operation(code = .unary, kind = .u64, op = .count_ones), words.used(), [])
     return true
   }
+  if op == .lanes_squeeze {
+    // The bits go into a mask. On the lower target [Packs] has put words in the place of this step.
+    let mask = s.new_broad(Pir.vector(kind = .bool, lanes = max(type.lanes, 8)))
+    s.add(
+      Operations.Operation(traits = .broad, code = .packed, kind = kind, vector = .mask_constant),
+      [mask],
+      [s.one(b)],
+    )
+    s.set(value, [s.pack(kind, .squeeze, 0, [mask, s.one(a)])])
+    return true
+  }
+  if op == .lanes_lookup {
+    s.set(value, [s.pack(held(from), .lookup, 0, [s.one(a), s.one(b)])])
+    return true
+  }
+  if op == .bytes_pack {
+    s.pack_bytes(value, a, b)
+    return true
+  }
   if op == .lanes_sum and from.kind.bytes() < 8 and from.kind != .u8 {
     s.set(value, [s.halves_added(s.one(a), from)])
     return true
   }
-  if op == .lanes_sum or op == .lanes_bits or op == .lanes_least {
+  if op == .lanes_sum or op == .lanes_bits or op == .lanes_marks or op == .lanes_least {
     let to = if op == .lanes_sum then s.new_vector(.u64) else s.new(type.kind)
-    let how: Operations.Vector = if op == .lanes_sum then .sums else if op == .lanes_bits then .bits else .least_lane
+    let how: Operations.Vector = if op == .lanes_sum then .sums
+        else if op == .lanes_bits then .bits
+        else if op == .lanes_marks then .marks
+        else .least_lane
     s.add(Operations.Operation(code = .packed, kind = held(from), vector = how), [to], [s.one(a)])
     s.set(value, [to])
     return true
@@ -2449,18 +2503,17 @@ positional fn pair_broad(s: &Work, step: Pir.Step) {
   let from = s.type_of(s.read_at(step, 0))
   let x = s.one(s.read_at(step, 0))
   let y = s.one(s.read_at(step, 1))
-  if from.kind.bytes() == 2 {
-    s.give_broad(value, .i32, .pairs, 0, [x, y])
+  if from.kind.bytes() <= 2 {
+    let is_bytes = from.kind.bytes() == 1
+    s.give_broad(value, if is_bytes then .u8 else .i32, if is_bytes then .pairs_bytes else .pairs, 0, [x, y])
     return
   }
-  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply
-  // Of `u32` the kind of this says that lanes of twice the width take their lower halves.
-  let kind: Kinds.Kind = if from.kind.is_signed() then .u64 else .i32
+  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply_halves
   let word = Pir.vector(kind = .u64, lanes = 8)
   let low = s.new_broad(word)
   let high = s.new_broad(word)
   let ups = stack([s.new_broad(word), s.new_broad(word)])
-  let row = Operations.Operation(traits = .broad, code = .packed, kind = kind, vector = how)
+  let row = Operations.Operation(traits = .broad, code = .packed, kind = .u64, vector = how)
   let shift = Operations.Operation(number = 32, traits = .broad, code = .packed, kind = .u64, vector = .shift_right)
   s.add(row, [low], [x, y])
   s.add(shift, [ups[0]], [x])
@@ -2475,11 +2528,13 @@ positional fn select_pairs(s: &Work, step: Pir.Step) {
   let from = s.type_of(a)
   let x = s.one(a)
   let y = s.one(b)
-  if from.kind.bytes() == 2 {
-    s.set(result(step), [s.pack(.i32, .pairs, 0, [x, y])])
+  if from.kind.bytes() <= 2 {
+    let is_bytes = from.kind.bytes() == 1
+    let how: Operations.Vector = if is_bytes then .pairs_bytes else .pairs
+    s.set(result(step), [s.pack(if is_bytes then .u8 else .i32, how, 0, [x, y])])
     return
   }
-  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply
+  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply_halves
   let low = s.pack(.u64, how, 0, [x, y])
   let up = s.pack(.u64, .shift_right, 32, [x])
   let high = s.pack(.u64, how, 0, [up, if x == y then up else s.pack(.u64, .shift_right, 32, [y])])
@@ -2516,6 +2571,44 @@ positional fn convert_lanes(s: &Work, step: Pir.Step, packed: bool) {
     }
   }
   if packed { s.set(value, [s.pack(to, .build, 0, lanes.used())]) } else { s.set(value, lanes.used()) }
+}
+
+// The table of [Pir.Op.bytes_pack]: a word for each choice of eight bytes, whose bytes say which one goes there, or 8 for
+// none.
+const packed_bytes: [u8; 2048] = [for k in 0..2048 { chosen_byte(k / 8, k % 8) }]
+
+positional fn chosen_byte(which: u32 in 0..256, place: u32 in 0..8) -> u8 {
+  var left = place
+  for k in 0..8 {
+    if (which >> k) & 1 == 0 { continue }
+    if left == 0 { return k }
+    left -= 1
+  }
+  return 8
+}
+
+example {
+  chosen_byte(0, 0) == 8 and chosen_byte(255, 7) == 7 and chosen_byte(0xA4, 1) == 5
+  chosen_byte(0xA4, 2) == 7 and chosen_byte(0xA4, 3) == 8
+}
+
+// Has [value] be the bytes of the word [a] whose bits [b] has, side by side: a shuffle by a word of a table.
+positional fn pack_bytes(s: &Work, value: u32, a: u32, b: u32) {
+  let before = s.symbols.count
+  let symbol = s.named(.table, "u8x8x256(bytes.pack)", length(packed_bytes))
+  if symbol == before {
+    let data: &[u8] = s.room.zeros(length(packed_bytes))
+    for k in 0..length(data) { data[k] = packed_bytes[k] else 0 }
+    s.room.push(&s.pooled, Pooled(symbol = symbol, bytes = data))
+  }
+  let word = s.one(a)
+  let most = s.limits(b)
+  let which = if most.low.near() >= 0 and most.high.near() <= 255 then s.one(b)
+      else s.word(.bits_and, .u32, s.one(b), number(255))
+  s.define(value)
+  let row = Operations.Operation(code = .packed, kind = .u64, vector = .pack_word)
+  let from = Address(from = of_symbol(symbol, 0), index = which, indexed = true, scale = 8, lookup = true)
+  s.memory(row, [s.one(value)], from, 0, [word])
 }
 
 // ---- Conditions

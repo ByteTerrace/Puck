@@ -585,17 +585,20 @@ positional fn apart_for(s: &State, place: &Place) -> i64 in 1..=2 {
 
 // How long the two units of Zen 4 hold a vector of [size] bytes that is stored: 2 cycles, and 4 for one of 64 bytes.
 // Across two lines it is half as long again: nobody knows where a vector lies, and of those of 64 bytes only one
-// place in 64 is a line of its own. Of 32 bytes every second one lies across, for which this takes twice as long. That is
-// as on the Steam Deck; the Steam Machine timed only those of 64 bytes.
+// place in 64 is a line of its own. Of 32 bytes every second one lies across. The Steam Machine filled 4,096 bytes in 136
+// cycles from the start of a line, in 146 from its middle and in 182 to 184 from elsewhere, by 64 bytes at once, and in
+// 146, 147 and 180 by 32 (2026-12-25).
 positional fn across_for(s: &State, size: u8) -> i64 in 2..=6 {
-  return if size == 64 then 6 else if size == 32 and s.stored & 1 == 0 then 4 else 2
+  return if size == 64 then 6 else if size == 32 and s.stored & 1 == 0 then 3 else 2
 }
 
 /// Runs one instruction.
 export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores.Timing) {
   let core = &m.core
   let uses = f.uses
-  let counts: u32 = f.counts
+  // A store with an index is one operation more on Zen 4, and so has two of the units for addresses.
+  let is_apart = i.memory and i.index != Instructions.no_register and f.uses & (.rm_out | .rm_in) == .rm_out
+  let counts: u32 = f.counts + (if is_apart then core.parts else 0)
   let is_vector = uses & (.reg_vector | .reg_mask) != .nothing
   let reg = place(i.reg, uses & .reg_vector != .nothing, uses & .reg_mask != .nothing)
   let rm = place(i.rm, uses & .rm_vector != .nothing, uses & .rm_mask != .nothing)
@@ -701,6 +704,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
     // where the instruction loads from there too, that was done with the load.
     let indexed = i.memory and i.index != Instructions.no_register and uses & .rm_in == .nothing
     if indexed and core.indexed != 0 { from = free(&s, core.indexed, from, 1, core.levels) }
+    if core.addressed != 0 { let _ = free(&s, core.addressed, from, 1, core.levels) }
     let left = free(&s, core.stores, from, takes, core.levels)
     done = max(done, wrap(left + 1))
     whole = done
@@ -965,11 +969,29 @@ example {
   read_about([0x62, 0xF2, 0x7D, 0x48, 0x8D, 0xC1], 50)
 }
 
+// A load from any of the 64 bytes behind the address of a masked store waits for it, also from those that the mask leaves
+// out: kmovd k1, eax; vmovdqu32 [rsp-64]{k1}, zmm0; and `mov eax, [rsp-8]` or `mov eax, [rsp]`, of which only the first
+// lies there. `Rings.pop_into` took 49 cycles on the Steam Machine where a struct lay so, and 13 where it did not.
+example {
+  each_of(
+    Cores.high,
+    [0xC5, 0xFB, 0x92, 0xC8, 0x62, 0xF1, 0x7E, 0x49, 0x7F, 0x44, 0x24, 0xFF, 0x8B, 0x44, 0x24, 0xF8],
+  ) >= 250
+  each_of(Cores.high, [0xC5, 0xFB, 0x92, 0xC8, 0x62, 0xF1, 0x7E, 0x49, 0x7F, 0x44, 0x24, 0xFF, 0x8B, 0x04, 0x24]) <= 40
+}
+
+// Stores with an index take two of the three units that load, and other stores one: `mov [rdi+rcx*4], esi` with
+// `mov eax, [rdx]` twice, and `mov [rdi], esi` with the same.
+example {
+  read_about([0x89, 0x34, 0x8F, 0x8B, 0x02, 0x8B, 0x02], 13)
+  read_about([0x89, 0x37, 0x8B, 0x02, 0x8B, 0x02], 10)
+}
+
 // So often each goes where none waits for another one, and for the two stores where they lie across lines of 64 bytes as
 // `across_for` says.
 example {
   // `vmovupd [rsi], ymm0`; `vmovdqu32 [rsp-64], zmm0`; `vpcmpltub k1, zmm0, zmm1`
-  read_about([0xC5, 0xFD, 0x11, 0x06], 15)
+  read_about([0xC5, 0xFD, 0x11, 0x06], 13)
   read_about([0x62, 0xF1, 0x7E, 0x48, 0x7F, 0x44, 0x24, 0xFF], 30)
   read_about([0x62, 0xF3, 0x7D, 0x48, 0x3E, 0xC9, 0x01], 10)
   // kmovq k1, rax; kmovq rax, k1; kortestq k1, k1

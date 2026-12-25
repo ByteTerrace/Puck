@@ -18,8 +18,8 @@
 /// The reads stay where the last of them was, so whatever writes between them and the writes changes nothing, and none
 /// comes before a word that another thread may have written first. All of them come before the first of the writes,
 /// since the two places may overlap: `p.last = Last(a = p.next, b = p.last.a)` shifts the members by one. Only where
-/// one of them is a buffer of the frame that the other cannot be ([is_apart]) does each piece go by itself, and many in
-/// a loop. A member that something else reads too is still read by itself as well.
+/// one of them is a buffer of the frame that the other cannot be ([OwnBuffers.is_apart]) does each piece go by itself,
+/// and many in a loop. A member that something else reads too is still read by itself as well.
 ///
 /// What other threads may look at goes one word after the other: in code of a node only steps that are loose
 /// ([Pir.Traits]) are joined.
@@ -28,6 +28,7 @@ import Arenas
 import Bits
 import Edited
 import Lists
+import OwnBuffers
 import Pir
 import PirText
 import Supplies
@@ -87,9 +88,7 @@ struct Work {
   first: u32             // The first and the last of them.
   last: u32
   zeros: [u32; 3]        // The zeros of 16, of 32 and of 64 bytes for them, or [nowhere].
-  // Whether the address of the buffer that each step makes goes anywhere but into reads and writes, once [is_looked].
-  leaks: &[bool]
-  is_looked: bool
+  buffers: OwnBuffers.Known
 }
 
 /// Does all regions of [c]. In code of a node, which is [ordered], it joins only what no other thread looks at. No
@@ -140,18 +139,14 @@ positional fn begin(w: &Work, sort: u32 in 0..3) {
 }
 
 // Where the address [value] leads: 0 for memory that others can reach, 1 for a block of `Blocks`, and 2 for one that a
-// branch or a loop chose, which can be either. The blocks are a buffer of the frame of which nothing is cleared, and no
-// address in it is ever kept.
+// branch or a loop chose, which can be either.
 positional fn sort_of(c: &Edited.Code, value: u32) -> u32 in 0..3 {
-  let from = root(&c, value)
+  let from = OwnBuffers.root(&c, value)
   let maker = c.maker(from)
   if maker == nowhere { return if (c.values.get(from) else Pir.Value(region = 1)).region == 0 then 0 else 2 }
   let step = c.step(maker)
   if step.op == .load or step.op == .call or step.op == .address { return 0 }
-  if step.op != .stack { return 2 }
-  if step.operands.count == 0 { return 0 }
-  let used = c.step(c.maker(c.listed(step.operands)[0] else nowhere))
-  return if used.op == .constant and (c.numbers.get(used.extra.at) else 1) == 0 then 1 else 0
+  return if step.op != .stack then 2 else if OwnBuffers.is_blocks(&c, maker) then 1 else 0
 }
 
 // Puts the read [at] into its stretch, if it [is_free]. The writes that were met last go on behind it if they change
@@ -161,7 +156,7 @@ positional fn read(c: &Edited.Code, w: &Work, at: u32, is_free: bool) {
   let sort = sort_of(&c, from)
   var stretch = w.now[sort]
   if w.all.count != 0 {
-    if is_apart(&c, &w, from, w.to) {
+    if OwnBuffers.is_apart(&c, &w.buffers, from, w.to) {
       stretch = w.before[sort]
     } else {
       place(&c, &w)
@@ -448,53 +443,6 @@ positional fn goes_on(c: &Edited.Code, w: &Work, start: Write, one: Write, past:
       and c.read_at(one.read, 0) == c.read_at(start.read, 0)
 }
 
-// The address that [value] goes on from.
-positional fn root(c: &Edited.Code, value: u32) -> u32 {
-  var here = value
-  for _ in 0..nowhere {
-    let op = c.step(c.maker(here)).op
-    if op != .offset and op != .index { break }
-    here = c.read_at(c.maker(here), 0)
-  }
-  return here
-}
-
-// Whether what lies behind the address [a] and what lies behind [b] never overlap: one of them is a buffer of the frame,
-// and the other is another one, came from the caller, or was read where the address of the first never went.
-positional fn is_apart(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {
-  let x = root(&c, a)
-  let y = root(&c, b)
-  return x != y and (is_beside(&c, &w, x, y) or is_beside(&c, &w, y, x))
-}
-
-positional fn is_beside(c: &Edited.Code, w: &Work, buffer: u32, other: u32) -> bool {
-  let at = c.maker(buffer)
-  if c.step(at).op != .stack { return false }
-  let maker = c.maker(other)
-  let op = c.step(maker).op
-  let is_given = maker == nowhere and (c.values.get(other) else Pir.Value(region = 1)).region == 0
-  if is_given or op == .stack or op == .address { return true }
-  if op != .load and op != .call { return false }
-  if sort_of(&c, buffer) == 1 { return true }
-  if not w.is_looked { look(&c, &w) }
-  return not (w.leaks[at] else true)
-}
-
-// Finds out which buffers of the frame something else may know of.
-positional fn look(c: &Edited.Code, w: &Work) {
-  w.is_looked = true
-  w.leaks = c.room.zeros(c.steps.count)
-  for at in c.order(0) {
-    let op = c.step(at).op
-    let reads = c.reads(at)
-    for k in 0..length(reads) {
-      if c.type(reads[k]).kind != .ptr or (op == .load or op == .offset or op == .index) { continue }
-      if op == .store and k == 1 { continue }
-      w.leaks[c.maker(root(&c, reads[k]))] = true else { continue }
-    }
-  }
-}
-
 // Whether the [bytes] of [all] take fewer steps in pieces. A member that something else reads stays a read of its own.
 positional fn is_less(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) -> bool {
   let others = count(for one in all where (w.uses[c.result(one.read)] else 0) > 1)
@@ -510,7 +458,7 @@ positional fn pieces(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) {
   let from = c.read_at(start.read, 0)
   let traits = c.step(start.step).traits & c.step(start.read).traits & .loose
   let is_near = stretch == w.before[sort_of(&c, from)]
-  let is_single = is_near and is_apart(&c, &w, from, w.to)
+  let is_single = is_near and OwnBuffers.is_apart(&c, &w.buffers, from, w.to)
   var done: u32 = 0
   if is_single and bytes / w.widest > most_listed {
     repeat(&c, &w, start.to, from, start.at, nowhere, bytes / w.widest, w.widest)
