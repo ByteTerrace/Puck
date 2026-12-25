@@ -3,10 +3,11 @@
 ///
 ///     for i in 0..n { to[i] = to[i] ^ from[i] }        // of `u256`, which are four words, and so 4 n times of `u64`
 ///
-/// The same goes for the fields of a struct that are of one type. Where one row begins in the middle of an element of
-/// the other, a neighbour would be read after it was written. So the new loop runs where the rows that the loop writes
-/// are apart from the others, which is asked in front of it, and else the loop as it was. The new one stays only if it
-/// gets lanes ([Ahead.settle]).
+/// The same goes for the fields of a struct that are of one type, and for a number of 128 bits, which is one value: its
+/// two words are done alike where a turn only moves it and joins its bits with others. Where one row begins in the
+/// middle of an element of the other, a neighbour would be read after it was written. So the new loop runs where the
+/// rows that the loop writes are apart from the others, which is asked in front of it, and else the loop as it was. The
+/// new one stays only if it gets lanes ([Ahead.settle]).
 module Reeled
 import Ahead
 import Apart
@@ -55,7 +56,7 @@ positional fn stores_several(c: &Edited.Code, at: u32) -> bool {
   for here in c.own(c.step(at).region) {
     let op = c.step(here).op
     if op == .store {
-      wrap(stores += 1)
+      wrap(stores += if is_long(c.type(c.read_at(here, 0))) then 2 else 1)
     } else if op != .load and op != .next and not Edited.is_expression(op) {
       return false
     }
@@ -63,9 +64,23 @@ positional fn stores_several(c: &Edited.Code, at: u32) -> bool {
   return stores >= 2
 }
 
+positional fn is_long(type: Pir.Type) -> bool { return type.lanes == 1 and type.kind.bytes() == 16 }
+
+// The bytes that a turn of the new loop does.
+positional fn grain(l: &Apart.Loop) -> u32 in 0..=8 {
+  let one = l.accesses.get(0) else { return 0 }
+  return min(one.bytes, 8)
+}
+
+// How many neighbours one number is.
+positional fn parts_of(l: &Apart.Loop) -> u32 in 1..=2 {
+  let one = l.accesses.get(0) else { return 1 }
+  return if one.bytes == 16 then 2 else 1
+}
+
 positional fn neighbours(l: &Apart.Loop) -> u32 in 0..=most_neighbours {
   let one = l.accesses.get(0) else { return 0 }
-  let count = one.near.turn / max(one.bytes, 1)
+  let count = one.near.turn / max(grain(&l), 1)
   return if count < 0 or count > most_neighbours then 0 else u32(count)
 }
 
@@ -74,7 +89,7 @@ positional fn neighbours(l: &Apart.Loop) -> u32 in 0..=most_neighbours {
 positional fn may_go(c: &Edited.Code, l: &Apart.Loop) -> bool {
   let count = neighbours(&l)
   let one = l.accesses.get(0) else { return false }
-  if count < 2 or one.bytes > 8 or l.leaves or l.last.terms.count == 0 { return false }
+  if count < 2 or (one.bytes > 8 and one.bytes != 16) or l.leaves or l.last.terms.count == 0 { return false }
   if not Ahead.is_plain(&c, &l, l.last, l.body) or any(for own in l.carries.used() { own.way != .counts }) {
     return false
   }
@@ -85,7 +100,7 @@ positional fn may_go(c: &Edited.Code, l: &Apart.Loop) -> bool {
   return all(for own in l.accesses.used() {
     own.bytes == one.bytes
         and own.near.known
-        and own.near.turn == count * one.bytes
+        and own.near.turn == count * grain(&l)
         and own.near.terms.count == 0
         and own.near.plus > -ends
         and own.near.plus < ends
@@ -108,7 +123,9 @@ positional fn beside(l: &Apart.Loop, first: Apart.Access, plus: u32) -> Apart.Ac
 
 // Leaves in [to] the store of the first neighbour of each row, if all others do the same as that one, each to its own.
 positional fn find_firsts(c: &Edited.Code, l: &Apart.Loop, to: &Lists.List(u32)) -> bool {
-  let count = neighbours(&l)
+  // A long number is several neighbours by itself.
+  let parts = parts_of(&l)
+  let count = neighbours(&l) / parts
   var stores: u32 = 0
   for one in l.accesses.used() {
     if not one.writes { continue }
@@ -118,7 +135,8 @@ positional fn find_firsts(c: &Edited.Code, l: &Apart.Loop, to: &Lists.List(u32))
     }) {
       continue
     }
-    let bytes = min(one.bytes, 8)
+    if parts == 2 and not is_joined(&c, &l, value_of(&c, one), deepest) { return false }
+    let bytes = min(one.bytes, 16)
     for k in 1..count {
       let other = beside(&l, one, k * bytes)
       if other.at == one.at { return false }
@@ -127,6 +145,26 @@ positional fn find_firsts(c: &Edited.Code, l: &Apart.Loop, to: &Lists.List(u32))
     c.room.push(&to, one.at)
   }
   return to.count != 0 and stores == to.count * count
+}
+
+// Whether each word of the long number [v] hangs on the same word of others alone.
+positional fn is_joined(c: &Edited.Code, l: &Apart.Loop, v: u32, left: u32 in 0..=deepest) -> bool depth deepest
+    + 1 bound 65536 {
+  if is_even(&c, v) { return true }
+  if left == 0 or not is_long(c.type(v)) or not Ahead.is_in(&c, v, l.body) { return false }
+  let at = c.maker(v)
+  let op = c.step(at).op
+  if op == .load { return true }
+  if op != .bits_and and op != .bits_or and op != .bits_xor and op != .complement { return false }
+  return all(for one in c.reads(at) { is_joined(&c, &l, one, left - 1) })
+}
+
+// Whether both words of the long number [v] are one that is known.
+positional fn is_even(c: &Edited.Code, v: u32) -> bool {
+  let there = c.stand(v)
+  if not is_long(c.type(v)) or c.maker(there) == nowhere or c.step(c.maker(there)).op != .constant { return false }
+  let number = c.known(there)[0] else { return false }
+  return number >> 64 == number & greatest(u64)
 }
 
 // Whether [y] is worked out as [x] is, from what lies [plus] bytes further on. In the row that the loop writes that lies
@@ -204,7 +242,7 @@ positional fn all_apart(c: &Edited.Code, l: &Apart.Loop) -> u32 {
     let all = Ahead.put(&c, Pir.Step(op = .multiply, mode = .wrap), [count, step], word, at)
     // The last turn goes from the first neighbour that the loop touches to the end of the last one.
     let long = clamp(past, -(1 << 40), 1 << 40) - clamp(from, -(1 << 40), 1 << 40)
-    let more = Ahead.number(&c, long + min(one.bytes, 8) - clamp(one.near.turn, 0, 1 << 20), at)
+    let more = Ahead.number(&c, long + min(one.bytes, 16) - clamp(one.near.turn, 0, 1 << 20), at)
     c.room.push(&far, Ahead.put(&c, Pir.Step(op = .add, mode = .wrap), [all, more], word, at))
     c.room.push(&bases, one.near.base)
     c.room.push(&writes, written)
@@ -285,13 +323,21 @@ positional fn place_of(c: &Edited.Code, l: &Apart.Loop, m: &Made, at: u32) -> u3
   let one = l.accesses.get(nth) else { return nowhere }
   let first = m.places.get(nth) else { return nowhere }
   let there = c.fresh(Pir.single(kind = .ptr), nowhere, "^p", wrap(c.values.count))
-  let _ = c.append(Pir.Step(op = .index, number = one.bytes), [first, m.index], [there], m.body)
+  let _ = c.append(Pir.Step(op = .index, number = grain(&l)), [first, m.index], [there], m.body)
   return there
 }
 
 // The value [v] of the first neighbour as the new loop has it.
 positional fn again(c: &Edited.Code, l: &Apart.Loop, m: &Made, v: u32, left: u32 in 0..=deepest) -> u32 depth deepest
     + 1 bound 65536 {
+  let long = is_long(c.type(v))
+  let word = Pir.single(kind = .u64)
+  if long and is_even(&c, v) {
+    let bits = (c.known(c.stand(v))[0] else 0) & greatest(u64)
+    let one = c.fresh(word, nowhere, "^c", wrap(c.values.count))
+    let _ = c.append(Pir.Step(op = .constant, extra = c.lanes_of(bits, word)), c.no_values(), [one], m.body)
+    return one
+  }
   if not Ahead.is_in(&c, v, l.body) or left == 0 { return v }
   let had = c.now(v)
   if had != v { return had }
@@ -303,7 +349,7 @@ positional fn again(c: &Edited.Code, l: &Apart.Loop, m: &Made, v: u32, left: u32
   } else {
     for k: u32 in 0..u32(length(c.reads(at))) { c.room.push(&reads, again(&c, &l, &m, c.read_at(at, k), left - 1)) }
   }
-  let made = c.fresh(c.type(v), nowhere, "^l", wrap(c.values.count))
+  let made = c.fresh(if long then word else c.type(v), nowhere, "^l", wrap(c.values.count))
   var row = Pir.Step(op = step.op, mode = step.mode, extra = step.extra, mark = step.mark, number = step.number)
   if step.op == .load { row.number = 0 }
   let _ = c.append(row, reads.used(), [made], m.body)

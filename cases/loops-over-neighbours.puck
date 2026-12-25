@@ -173,3 +173,39 @@ property(n: u32 in 0..=most, seed: u32, k: u32x4) {
   by_lanes(to = to[0..n], a = a, k = k)
   all(for i in 0..n { to[i].x == a[i].x ^ k.x and to[i].y == a[i].y ^ k.y })
 }
+
+// ---- Numbers of 128 bits
+
+fn long(how: u32 in 0..6, to: &[u128], a: [u128], x: u128) {
+  let n = min(length(to), length(a))
+  match how {
+    0 { for i in 0..n { to[i] = to[i] ^ a[i] } }
+    1 { for i in 0..n { to[i] = to[i] & ~a[i] } }
+    2 { for i in 0..n { to[i] = a[i] } }
+    3 { for i in 0..n { to[i] = ~to[i] | a[i] } }
+    4 { for i in 0..n { to[i] = to[i] ^ x } }
+    5 { for i in 0..n { to[i] = wrap(to[i] + a[i]) } }
+  }
+}
+fn one_long(how: u32 in 0..6, to: u128, a: u128, x: u128) -> u128 {
+  return match how {
+    0 { to ^ a }
+    1 { to & ~a }
+    2 { a }
+    3 { ~to | a }
+    4 { to ^ x }
+    5 { wrap(to + a) }
+  }
+}
+property(how: u32 in 0..6, n: u32 in 0..=most, m: u32 in 0..=most, x: u128, seed: u64) {
+  let words = stack([u64; 4 * most])
+  draw(to = words, seed = seed)
+  let a = view_from_pointer(&[u128], address(words[0]), most)
+  let to = view_from_pointer(&[u128], address(words[2 * most]), most)
+  let was = stack([u128; most])
+  for i in 0..most { was[i] = to[i] }
+  long(how = how, to = to[0..n], a = a[0..m], x = x)
+  all(for i in 0..most {
+    to[i] == (if i < min(n, m) then one_long(how = how, to = was[i], a = a[i], x = x) else was[i])
+  })
+}
