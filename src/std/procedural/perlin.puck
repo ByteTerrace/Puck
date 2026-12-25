@@ -142,6 +142,27 @@ property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
   abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1
 }
 
+// Over a plane it is as often above 0 as below, uses most of its range, and rises along no axis or diagonal more than
+// along another.
+property(seed: u32) {
+  let on = Lattices.Lattice(seed = seed)
+  var total: fixed64 = 0
+  var most: fixed64 = 0
+  var squares: fixed64x4 = (0, 0, 0, 0)
+  for i in 0..4096 {
+    let p = (fixed64(i % 64) * 0.7, fixed64(i / 64) * 0.7)
+    let s = value_and_gradient(on = on, cell = (0, 0), at = p)
+    total += s.x
+    most = max(most, abs(s.x))
+    let (up, down) = (s.y + s.z, s.y - s.z)
+    squares += (s.y * s.y, s.z * s.z, up * up / 2, down * down / 2)
+  }
+  abs(total) < 4096 * 0.04
+  most > 0.6
+  let all = squares.x + squares.y
+  all(squares > fixed64x4(all * 0.42)) and all(squares < fixed64x4(all * 0.58))
+}
+
 workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
   value_and_gradient(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
 }
