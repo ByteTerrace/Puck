@@ -46,8 +46,9 @@ Which of two neighbours to take:
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - [ByteBlocks](text/byteblocks.puck) for a loop over all bytes of a text: blocks of 64 with the last one filled up, for
   `positions`, `look_up` and `pack`, and eight bytes as one number for texts that are shorter than a block.
-- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
-  for a record that is both written and read here, so that its order is said once.
+- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, also numbers in
+  groups of 7 bits (LEB128), which [Supplies](collections/supplies.puck) writes, and [Pens](pens.puck) for a record
+  that is both written and read here, so that its order is said once.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
@@ -65,7 +66,7 @@ Which of two neighbours to take:
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
   [Lattices](maths/lattices.puck) gives a number for a place. For a test, `Chance.splitmix64` gives the numbers of
-  its cases and [Fnv](hashing/fnv.puck) one number for a long result.
+  its cases, a `Chance.Stream` one after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
@@ -73,7 +74,7 @@ Which of two neighbours to take:
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
 - For results that last from one run of a program to the next, found by the digest of all that they follow from:
-  [Stores](kept/stores.puck) keeps in a pack what its last build asked for, and [KeptResults](kept/keptresults.puck) has one
+  [KeptStores](kept/keptstores.puck) keeps in a pack what its last build asked for, and [KeptResults](kept/keptresults.puck) has one
   file for many commands, from which the ones go that nobody took for the longest time. Neither opens a file.
   [KeptDigests](kept/keptdigests.puck) gives their keys, and says of a file who wrote it and whether it is whole.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside

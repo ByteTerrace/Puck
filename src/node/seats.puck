@@ -85,6 +85,20 @@ export fn says(p: &Plans.Plan, state: [u8], name: [u8]) -> bool {
   return length(value) == 1 and value[0] != 0
 }
 
+// Whether somebody writes in the world.
+fn is_writing(p: &Plans.Plan, state: [u8]) -> bool {
+  let writing = exported(p = &p, state = state, name = "writing")
+  return length(writing) == size(Typings.Writing) and Typings.Writing(address(writing)).on
+}
+
+// The table by which the world gets the commands of its players.
+fn binds_of(p: &Plans.Plan, state: [u8]) -> [Bindings.Bind] {
+  let table = exported(p = &p, state = state, name = "commands")
+  let rows = length(table) / size(Bindings.Bind)
+  let count = if rows * size(Bindings.Bind) == length(table) then rows else 0
+  return view_from_pointer([Bindings.Bind], address(table), count)
+}
+
 /// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
 /// place there, what the first one wrote, and the letters [mail] or none. The device of a player with a bit in [held]
 /// is at rest, whatever it does, and so is that of one whose hands are on another part of the window. Omits a seat of a
@@ -107,16 +121,6 @@ export fn commands(
   w.write_value(0u16)
   var count: u32 = 0
   let has_first = has_hands(devices = &devices, players = &players, person = 0, world = world)
-  let moves = says(p = &p, state = state, name = "motion")
-  let writing = exported(p = &p, state = state, name = "writing")
-  let writes = length(writing) == size(Typings.Writing) and Typings.Writing(address(writing)).on
-  let table = exported(p = &p, state = state, name = "commands")
-  let rows = length(table) / size(Bindings.Bind)
-  let binds = view_from_pointer(
-    [Bindings.Bind],
-    address(table),
-    if rows * size(Bindings.Bind) == length(table) then rows else 0,
-  )
   for i in 0..length(seats) bound 65535 {
     let seat = &seats[i]
     let bytes = seat.layout.bytes
@@ -129,7 +133,7 @@ export fn commands(
       is_told = length(mail) == bytes
     } else if seat.record == words[..] {
       // What somebody types while no text is asked for is keys and nothing else, on every system.
-      if has_first and writes {
+      if has_first and is_writing(p = &p, state = state) {
         devices.words_of(words = &Typings.Words(address(to)))
       } else if has_first {
         devices.forget_words()
@@ -155,9 +159,11 @@ export fn commands(
           if seat.record == pad[..] {
             Gamepads.Gamepad(address(record)) = devices.pad_of(player = person, now = now, all = true)
           } else if seat.record == desk[..] {
+            let moves = says(p = &p, state = state, name = "motion")
             Desks.Desk(address(record)) = devices.desk_of(player = person, now = now, moves = moves)
           } else {
             let heard = &meanings[person]
+            let binds = binds_of(p = &p, state = state)
             follow(b = &heard, world = world, turn = devices.parts.turn_of(person), binds = binds, time = now)
             Bindings.Given(address(record)) = devices.given_of(
               reader = &heard.reader,

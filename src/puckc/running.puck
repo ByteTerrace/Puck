@@ -162,7 +162,7 @@ export positional fn node(
     Workspace.replace(&l, declared, replaced(&m, text, line, "\n  Headless()\n"))
   }
   let paths = stack(Lists.List(Shell.Path))
-  Systems.node(&m, home, system, &paths)
+  Systems.node(&m, home, &paths)
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   b.doubts = true

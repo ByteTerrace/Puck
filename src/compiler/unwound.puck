@@ -8,6 +8,7 @@
 module Unwound
 import Arenas
 import Lists
+import Readers
 import Supplies
 import Unwinding
 
@@ -24,12 +25,11 @@ export struct Trial {
   code: [u8]
   rows: Lists.List(Unwinding.Row)
   data: Lists.List(u8)
-  frames: Lists.List(u8)
   row: u32             // The first row that does not end in front of the last place.
-  // What .eh_frame says of that place, how far it was read, and to which byte of the code that leads.
+  // What .eh_frame says of that place, what of it was not read yet, and to which byte of the code that leads.
   told: Told
   kept: Told           // What it remembers.
-  read: u64
+  frames: Readers.Reader
   at: u32
   // What stands of the last part and number that was asked for.
   known: Found
@@ -74,7 +74,9 @@ export positional fn begin(
     data = &t.data,
     chains = &chains,
   )
-  Unwinding.tell(&r, &t.frames, steps, changes)
+  let frames = stack(Lists.List(u8))
+  Unwinding.tell(&r, &frames, steps, changes)
+  t.frames.open(frames.used())
 }
 
 // Has nothing lie on the stack but the return address, on top.
@@ -231,28 +233,6 @@ positional fn by_rows(t: &Trial, at: u32, to: &Found) -> bool {
 
 // ---- Linux
 
-positional fn next(t: &Trial) -> u8 {
-  let made = t.frames.get(t.read) else 0
-  sat(t.read += 1)
-  return made
-}
-
-positional fn number(t: &Trial, count: u32) -> u32 {
-  var made: u32 = 0
-  for k: u32 in 0..min(count, 4) { made = made | (u32(next(&t)) << (8 * k)) }
-  return made
-}
-
-positional fn leb(t: &Trial) -> u32 {
-  var made: u32 = 0
-  for k: u32 in 0..5 {
-    let one = next(&t)
-    made = made | wrap(u32(u64(one & 127) << (7 * k)))
-    if one < 128 { break }
-  }
-  return made
-}
-
 // The number of the processor for a register of DWARF.
 positional fn general(number: u8) -> u8 in 0..16 {
   return if number == 1 then 2
@@ -266,20 +246,22 @@ positional fn general(number: u8) -> u8 in 0..16 {
 
 // Reads the operations of .eh_frame up to those for the byte [at]. Returns `false` at one that is not written.
 positional fn read_to(t: &Trial, at: u32) -> bool {
-  while t.read < t.frames.count bound greatest(u32) {
-    let was = t.read
-    let one = next(&t)
+  while t.frames.rest != "" bound greatest(u32) {
+    let was = t.frames
+    let one = t.frames.byte()
     let low = one & 63
     if one >> 6 == 1 or (one >= 2 and one <= 4) {
-      let by = if one >> 6 == 1 then u32(low)
-          else number(&t, 1u32 << (if one == 2 then 0u32 else if one == 3 then 1 else 2))
+      let by = if one >> 6 == 1 then low
+          else if one == 2 then t.frames.byte()
+          else if one == 3 then t.frames.half()
+          else t.frames.word()
       if t.at + u64(by) > at {
-        t.read = was
+        t.frames = was
         return true
       }
       sat(t.at += by)
     } else if one >> 6 == 2 {
-      t.told.words[general(low)] = leb(&t)
+      t.told.words[general(low)] = clamp(t.frames.leb(32))
     } else if one >> 6 == 3 {
       t.told.words[general(low)] = 0
     } else if one == 0x0A {
@@ -287,8 +269,8 @@ positional fn read_to(t: &Trial, at: u32) -> bool {
     } else if one == 0x0B {
       t.told = t.kept
     } else if one >= 0x0C and one <= 0x0E {
-      if one != 0x0E { t.told.register = next(&t) }
-      if one != 0x0D { t.told.bytes = leb(&t) }
+      if one != 0x0E { t.told.register = t.frames.byte() }
+      if one != 0x0D { t.told.bytes = clamp(t.frames.leb(32)) }
     } else {
       return false
     }

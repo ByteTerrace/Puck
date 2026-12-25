@@ -33,13 +33,15 @@ slots. Keep pool offsets in state. Migrate into a fresh arena so refusal needs n
 
 ## The window
 
+[Frames](frames.puck) is one module for all systems. It has the window from [Os](../os/os.puck)
+and the card from [Cards](../gpu/cards.puck), and the declaration of a node
+([Windows](../os/win/node.puck), [Linux](../os/linux/node.puck), [web](../os/web/node.puck)) says whose these are.
+
 The [platform](../os/win/README.md) thread owns the window. It keeps pumping
 through the last presentation and swapchain worker shutdown. Close the GPU
 before destroying the window. Treat external destruction or a lost X connection
 as a close. On [display failure](../../spec/frame.md#5-the-frame-thread),
 checkpoint and leave the diagnostic last for the stub.
-
-A page of the web has [Frames](../page/frames.puck) of its own, with the same functions for the scheduler.
 
 Enable `watch` before reading scenes. Advance `drawn` only when the GPU releases
 all older scenes. A refused program can release them because the fallback owns

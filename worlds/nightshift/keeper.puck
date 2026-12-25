@@ -62,7 +62,7 @@ fn pilot(own: &State, rounds: u32, lit: bool, north_out: bool) -> Gamepads.Gamep
 
 // A pad with its stick held one way and no button down.
 positional fn push(x: fixed64 in -1..=1, y: fixed64 in -1..=1) -> Gamepads.Gamepad {
-  return Gamepads.Gamepad(left_stick = (x, y))
+  return Gamepads.Gamepad(push = (x, y))
 }
 
 fn temperature(heat: u16 in 0..=warmth, glow: u8 in 0..=Light.power, guarding: bool) -> u16 in 0..=warmth {
@@ -103,7 +103,7 @@ tick {
   burns = burn
   let from = pos
   if not stun.running {
-    pace = pace.step2(per_second = Gamepads.push(pad = stick) * 3, hz = 30)
+    pace = pace.step2(per_second = stick.push * 3, hz = 30)
     let step: fixed64x2 in -0.5..=0.5 = pace.step else { return }
     pos = house.walk(at = pos, by = step)
     if beetles.crossed(at = from, to = pos) and not shield {

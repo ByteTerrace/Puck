@@ -8,6 +8,7 @@
 /// goes through both. One in this table would not, so [WasmIndex] compares it with the text of the specification.
 module WasmRules
 import Lists
+import Readers
 import Supplies
 import WasmBytes
 
@@ -239,7 +240,7 @@ export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), op: Op) {
     return
   }
   room.push(&to, u8(code >> 8))
-  WasmBytes.number(&room, &to, code & 255)
+  room.push_leb(&to, code & 255)
 }
 
 /// An instruction and what stands behind its bytes.
@@ -254,14 +255,14 @@ export struct Next {
 }
 
 /// Whether the next instruction of [b], which stays there, is [Op.end].
-export positional fn is_end(b: &WasmBytes.Reader) -> bool { return (b.all[b.at] else 0) == u16(Op.end) }
+export positional fn is_end(b: &Readers.Reader) -> bool { return (b.rest[0] else 0) == u16(Op.end) }
 
 /// Reads the next instruction of [b] to [made].
-export positional fn next(b: &WasmBytes.Reader, made: &Next) {
+export positional fn next(b: &Readers.Reader, made: &Next) {
   made = Next()
   var code: u64 = b.byte()
   // The prefixes. A number behind one that has more bits than a row can have is that of no row.
-  if code >= 0xFC and code <= 0xFE { code = sat((code << 8) + b.number_of(32)) }
+  if code >= 0xFC and code <= 0xFE { code = sat((code << 8) + b.leb(32)) }
   if code > greatest(u16) or (code > 0xFF and code < 0xFC00) { return }
   made.op = Op(u16(code)) else { return }
   made.known = true
@@ -270,25 +271,25 @@ export positional fn next(b: &WasmBytes.Reader, made: &Next) {
   made.gives = rule.gives
   match rule.form {
     plain { }
-    number { made.number = b.number_of(32) }
-    word { made.number = wrap(b.signed_of(32)) }
-    long { made.number = wrap(b.signed_of(64)) }
+    number { made.number = b.leb(32) }
+    word { made.number = wrap(b.signed_leb(32)) }
+    long { made.number = wrap(b.signed_leb(64)) }
     real { made.number = b.word() }
     place {
-      made.number = b.number_of(32)
-      made.more = b.number_of(64)
+      made.number = b.leb(32)
+      made.more = b.leb(64)
     }
     block, lane { made.number = b.byte() }
     two {
-      made.number = b.number_of(32)
-      made.more = b.number_of(32)
+      made.number = b.leb(32)
+      made.more = b.leb(32)
     }
     bytes { made.bytes = b.take(16) }
   }
 }
 
 example {
-  let b = stack(WasmBytes.Reader(all = [0x42, 7, 0xFC, 0x8B, 0, 0, 0xFD, 0x80, 2]))
+  let b = stack(Readers.Reader(rest = [0x42, 7, 0xFC, 0x8B, 0, 0, 0xFD, 0x80, 2]))
   let one = stack(Next)
   next(&b, &one)
   one.known and one.op == .i64_const and one.number == 7 and one.gives == "l"
@@ -297,5 +298,5 @@ example {
   one.known and one.op == .memory_fill
   // The relaxed `i8x16.swizzle` ends in the same byte as `v128.load`.
   next(&b, &one)
-  not one.known and b.is_done() and not b.cut
+  not one.known and b.rest == "" and not b.cut
 }

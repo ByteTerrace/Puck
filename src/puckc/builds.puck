@@ -43,7 +43,7 @@ import Sessions
 import Shaders
 import Shell
 import Shelves
-import Stores
+import KeptStores
 import Supplies
 import Systems
 import Texts
@@ -88,7 +88,7 @@ struct Open {
   has_image: bool           // Whether an image has to be made. Then the rest is for that:
   work: Images.Work
   system: ptr               // the [Pages.System],
-  store: Stores.Store       // the code of its functions from its last build,
+  store: KeptStores.Store       // the code of its functions from its last build,
   pack: [u8]                // the file of that,
   why: [u8; 4096]
   told: u32                 // and how much of [why] says why there is no image.
@@ -121,7 +121,7 @@ export struct Build {
   shell: ptr
   arena: Arenas.Arena
   room: Supplies.Supply
-  store: Stores.Store  // The code of functions from the last builds of the images that this one makes.
+  store: KeptStores.Store  // The code of functions from the last builds of the images that this one makes.
   rules: Lists.List(Rules.Term)  // [Linker.Linker.rules] for the images behind the first one.
   kept: [u8]           // The folder for what the next command takes, or nothing,
   is_shared: bool      // and whether other checkouts take from it and put there too.
@@ -396,7 +396,7 @@ positional fn path_of(b: &Build, sort: [u8], key: [u8]) -> [u8] {
 }
 
 // The file of the pack of what is made of the sort [sort] for [name]. It is the same for each compiler, so there is one
-// for each thing that is built: [Stores.Store.own] says whose results lie in it. Where other checkouts have theirs too,
+// for each thing that is built: [KeptStores.Store.own] says whose results lie in it. Where other checkouts have theirs too,
 // each compiler has a file of its own, and so has each [key] of a pack with one thing. Else they would write over those
 // of each other all the time.
 positional fn pack_of(b: &Build, sort: [u8], name: [u8], key: [u8]) -> [u8] {
@@ -414,11 +414,11 @@ positional fn pack_of(b: &Build, sort: [u8], name: [u8], key: [u8]) -> [u8] {
 
 /// Has [to] take what is asked for of the sort [sort] for [name], and have what the last build put there. Returns the
 /// file that [put_pack] writes.
-export positional fn take_pack(b: &Build, to: &Stores.Store, sort: [u8], name: [u8]) -> [u8] {
+export positional fn take_pack(b: &Build, to: &KeptStores.Store, sort: [u8], name: [u8]) -> [u8] {
   return b.take_from(&to, sort, name, "")
 }
 
-positional fn take_from(b: &Build, to: &Stores.Store, sort: [u8], name: [u8], key: [u8]) -> [u8] {
+positional fn take_from(b: &Build, to: &KeptStores.Store, sort: [u8], name: [u8], key: [u8]) -> [u8] {
   let m = &shell_of(&b)[0]
   let path = b.pack_of(sort, name, key)
   let mark = m.arena.mark()
@@ -428,7 +428,7 @@ positional fn take_from(b: &Build, to: &Stores.Store, sort: [u8], name: [u8], ke
 }
 
 /// Writes what [from] took since [take_pack] gave [path], if that is anything new.
-export positional fn put_pack(b: &Build, from: &Stores.Store, path: [u8]) {
+export positional fn put_pack(b: &Build, from: &KeptStores.Store, path: [u8]) {
   let m = &shell_of(&b)[0]
   let mark = b.arena.mark()
   let bytes = from.write(&b.room)
@@ -458,9 +458,9 @@ export positional fn keeps(b: &Build) -> bool { return b.shell != null and not b
 
 /// The store for the code of the functions of the program [name], with what the last build of it made. [keep_program]
 /// ends that. It takes nothing if [b] is not open or keeps nothing, or for a program without a name.
-export positional fn begin_program(b: &Build, name: [u8]) -> &[Stores.Store] where length(result) == 1 {
+export positional fn begin_program(b: &Build, name: [u8]) -> &[KeptStores.Store] where length(result) == 1 {
   if b.keeps() and name != "" { b.program = b.take_pack(&b.store, "functions of the program", name) }
-  return view_from_pointer(&[Stores.Store], address(b.store), 1)
+  return view_from_pointer(&[KeptStores.Store], address(b.store), 1)
 }
 
 /// Keeps the code of the program that [begin_program] began.
@@ -479,7 +479,7 @@ export positional fn one_of(b: &Build, sort: [u8], name: [u8], key: [u8]) -> [u8
   if not b.keeps() { return "" }
   let m = &shell_of(&b)[0]
   // It is large, so it gives its memory back at once.
-  let store = stack(Stores.Store)
+  let store = stack(KeptStores.Store)
   if not store.open(by = &m.system) { return "" }
   store.own = b.own
   let _ = b.take_from(&store, sort, name, key)
@@ -491,7 +491,7 @@ export positional fn one_of(b: &Build, sort: [u8], name: [u8], key: [u8]) -> [u8
 /// Keeps [bytes] as the one thing of the sort [sort] for [name] that follows from [key].
 export positional fn put_one(b: &Build, sort: [u8], name: [u8], key: [u8], bytes: [u8]) {
   if not b.keeps() { return }
-  let store = stack(Stores.Store)
+  let store = stack(KeptStores.Store)
   if not store.open(by = &shell_of(&b)[0].system) { return }
   store.own = b.own
   if store.begin(name) { store.put(key, bytes) }

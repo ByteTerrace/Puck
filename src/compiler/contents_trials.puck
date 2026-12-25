@@ -205,8 +205,7 @@ export positional fn show(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, sour
 struct Drawn {
   room: Supplies.Supply
   text: Lists.List(u8)
-  seed: u64
-  nth: u64
+  chance: Chance.Stream
   names: u32
   left: u32                 // How many more steps there may be.
   loops: u32
@@ -219,10 +218,7 @@ struct Drawn {
 // The value that was read [at] so many bytes behind the address [place].
 struct Read { value: u32 place: u32 at: u32 in 0..=12 }
 
-positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below {
-  wrap(d.nth += 1)
-  return wrap(u32(Chance.splitmix64(seed = d.seed, index = d.nth) >> 32)) % below
-}
+positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below { return d.chance.next_below(below) }
 
 positional fn say(d: &Drawn, text: [u8]) { d.room.push_all(&d.text, text) }
 
@@ -438,7 +434,7 @@ positional fn region(d: &Drawn, deep: u32 in 0..=4) depth 5 bound 4096 {
 // Draws the code that [seed] says into [d].
 positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
   d.room.open(&from.source)
-  d.seed = seed
+  d.chance.seed = seed
   d.names = 9
   d.left = 60
   say(&d, front)
