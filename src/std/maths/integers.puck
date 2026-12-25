@@ -111,8 +111,8 @@ identity(a: T in 0.., b: T in 1..) {
   floor_modulo(a = a, b = b) == a % b when bits(T) > 128
 }
 
-// Gallery model, not recorded: once per tick, a world converts its clock in seconds (worlds/gallery/shapes.puck:1823)
-// to the time of a day that lasts 7 hours, 6 minutes and 47 seconds (worlds/gallery/day.puck:2).
+// Gallery model, not recorded: once per tick, a world converts its clock in seconds to the time of a day that lasts
+// 7 hours, 6 minutes and 47 seconds.
 workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = (7 * 60 + 6) * 60 + 47) }
 
 // ---- products

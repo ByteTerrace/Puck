@@ -17,9 +17,8 @@ export fn around(center: fixed64xN, half: fixed64xN) -> Box(N) where N in 2..=3 
 
 /// Returns `true` if box [of] is empty (any minimum coordinate exceeds its maximum).
 export fn is_empty(of: Box(N)) -> bool where N in 2..=3 { return any(of.minimum > of.maximum) }
-// Gallery model, not recorded: the broad phase tests a body's box against up to 32 nearby collider boxes
-// (worlds/standard/collision-policy.puck:7). A body is 2.06 m tall and 0.7 m wide
-// (worlds/gallery/building/layout.puck:644). Most pairs have an empty intersection.
+// Gallery model, not recorded: the broad phase tests a body's box against up to 32 nearby collider boxes. A body is
+// 2.06 m tall and 0.7 m wide. Most pairs have an empty intersection.
 workload pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed64x3 in 0.1..=8) {
   let body: fixed64x3 = (0.7, 2.06, 0.7)
   Box(minimum = max(at, at + near), maximum = min(at + body, at + near + size)).is_empty()
@@ -37,7 +36,7 @@ example {
   not a.overlap(a.expanded(fixed64x2(-2)))
 }
 
-// Gallery model, not recorded: the same pairs tested for overlap (worlds/standard/collision-policy.puck:7).
+// Gallery model, not recorded: the same pairs tested for overlap.
 workload pairs(at: fixed64x3 in -28..=86, near: fixed64x3 in -4..=4, size: fixed64x3 in 0.1..=8) {
   let body: fixed64x3 = (0.7, 2.06, 0.7)
   Box(minimum = at, maximum = at + body).overlap(Box(minimum = at + near, maximum = at + near + size))
@@ -207,8 +206,7 @@ export fn clip_segment3(of: Box(3), from: fixed64x3, by: fixed64x3) -> Span? {
 }
 
 // Gallery model, not recorded: a moving body sweeps each slice of its move, no longer than half its radius of 0.35 m,
-// against the colliders near it (docs/reference/physics.md:484; worlds/gallery/building/layout.puck:644): 1 to 3 slices a
-// tick at 5 to 15 m/s and 30 Hz.
+// against the colliders near it: 1 to 3 slices a tick at 5 to 15 m/s and 30 Hz.
 workload sweeps(from: fixed64x3 in -2..=2, by: fixed64x3 in -0.175..=0.175, size: fixed64x3 in 0.1..=4) {
   Box(minimum = fixed64x3(0), maximum = size).clip_segment3(from = from, by = by)
 }
@@ -300,8 +298,8 @@ example {
   b.shortest_exit((0, 0, 3.5)) == none
 }
 
-// Gallery model, not recorded: a walking body's sphere left inside a nearby box collider by rounding
-// (docs/reference/physics.md:342). Box half-extents are 0.25..=4 m and point coordinates are -4..=4 m.
+// Gallery model, not recorded: a walking body's sphere left inside a nearby box collider by rounding. Box half-extents
+// are 0.25..=4 m and point coordinates are -4..=4 m.
 workload(half: fixed64x3 in 0.25..=4, point: fixed64x3 in -4..=4) {
   around(center = (0, 0, 0), half = half).shortest_exit(point)
 }

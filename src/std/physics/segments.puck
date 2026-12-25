@@ -143,8 +143,7 @@ example {
       )
 }
 
-// Gallery model, not recorded: capsule core up to 2 m against a nearby box collider (docs/reference/physics.md:347;
-// worlds/standard/collision-policy.puck:7).
+// Gallery model, not recorded: capsule core up to 2 m against a nearby box collider.
 workload(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
   closest_to_box(half = half, from = from, by = by)
 }
@@ -299,8 +298,7 @@ example {
       )
 }
 
-// Gallery model, not recorded: sphere and capsule pairs between bodies (docs/reference/physics.md:334) with capsule
-// cores up to 2 m near each other.
+// Gallery model, not recorded: sphere and capsule pairs between bodies with capsule cores up to 2 m near each other.
 workload(a: fixed64x3 in -2..=2, a_by: fixed64x3 in -2..=2, b: fixed64x3 in -2..=2, b_by: fixed64x3 in -2..=2) {
   closest_points(a = a, a_by = a_by, b = b, b_by = b_by)
 }
@@ -515,7 +513,7 @@ example {
 }
 
 // Gallery model, not recorded: capsule core up to 2 m against a nearby cylinder of radius up to 2 m and half-height up
-// to 4 m (docs/reference/physics.md:353).
+// to 4 m.
 workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, from: fixed64x3 in -6..=6, by: fixed64x3 in -2..=2) {
   closest_to_cylinder(radius = radius, half = half, from = from, by = by)
 }
@@ -673,8 +671,8 @@ example {
   shortest_exit_from_box(half = (1, 1, 1), from = (2, 0.5, 0), by = (-1.5, 1.5, 0)) == none
 }
 
-// Gallery model, not recorded: capsule core (1.36 m, from 0.35 m radius and 2.06 m height at
-// worlds/gallery/building/layout.puck:644) overlapping a nearby box with half-extents up to 4 m (docs/reference/physics.md:347).
+// Gallery model, not recorded: capsule core (1.36 m, from 0.35 m radius and 2.06 m height) overlapping a nearby box
+// with half-extents up to 4 m.
 workload(half: fixed64x3 in 0.25..=4, from: fixed64x3 in -4..=4, by: fixed64x3 in -1.36..=1.36) {
   shortest_exit_from_box(half = half, from = from, by = by)
 }
