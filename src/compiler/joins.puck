@@ -6,6 +6,10 @@
 /// goes into all of its readers. A load, unless it is known to stay in a table, never moves past what may write its
 /// address: a store, a call or a change in memory. In code that other threads run beside, it does not move past another
 /// load either.
+///
+/// An operation can read less of its operands than their registers hold, and can leave more in its result than its kind
+/// has. The case `cut-words` tries each operation with what cuts its result and what reads that: a new join belongs
+/// there, as an operation, a cut or a reader that it needs.
 module Joins
 import Kinds
 import Machine

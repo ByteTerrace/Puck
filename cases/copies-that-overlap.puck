@@ -1,0 +1,31 @@
+/// A loop that turns once writes `w` twice in a row at the same place: with the whole of `c`, and then with `b`, whose
+/// even members come from `c` too. Those were copied again in pieces of 32 bytes, behind the odd ones and over them.
+module CopiesThatOverlap
+
+struct S { m0: u64 m1: u64 m2: u64 m3: u64 m4: u64 m5: u64 m6: u64 m7: u64 }
+
+fn mixed(a: S, c: S) -> u64 {
+  let b = S(m0 = c.m0, m1 = a.m1, m2 = c.m2, m3 = a.m3, m4 = c.m4, m5 = a.m5, m6 = c.m6, m7 = a.m7)
+  var w = c
+  for _ in 0..1 { w = b }
+  return wrap(w.m0
+      + w.m1 * 10
+      + w.m2 * 100
+      + w.m3 * 1000
+      + w.m4 * 10000
+      + w.m5 * 100000
+      + w.m6 * 1000000
+      + w.m7 * 10000000)
+}
+
+// It calls itself and so stays a call, which hands the structs on by their addresses.
+fn far(a: S, c: S, deep: u32 in 0..2) -> u64 depth deep + 1 {
+  if deep > 0 { return far(a = a, c = c, deep = deep - 1) }
+  return mixed(a = a, c = c)
+}
+
+example {
+  let a = S(m0 = 1, m1 = 1, m2 = 1, m3 = 1, m4 = 1, m5 = 1, m6 = 1, m7 = 1)
+  let c = S(m0 = 2, m1 = 2, m2 = 2, m3 = 2, m4 = 2, m5 = 2, m6 = 2, m7 = 2)
+  far(a = a, c = c, deep = 1) == 12121212
+}

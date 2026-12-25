@@ -10,6 +10,10 @@
 ///
 /// What lies between two members is written only where both steps say that no member has it ([Pir.Step.gap]).
 ///
+/// One place can be written twice in a row: a loop that turns once leaves `w = b` behind `w = c`. A piece that is read
+/// from `c` must not come behind a member that `b` has from elsewhere, so such writes are left as they are.
+/// `CopyTrials` tries this.
+///
 /// The reads stay where the last of them was, so whatever writes between them and the writes changes nothing, and none
 /// comes before a word that another thread may have written first. All of them come before the first of the writes,
 /// since the two places may overlap: `p.last = Last(a = p.next, b = p.last.a)` shifts the members by one. Only where
@@ -257,11 +261,14 @@ positional fn place(c: &Edited.Code, w: &Work) {
   w.all.count = 0
   if count < 2 { return }
   c.room.sort(items = &all, less = (a, b) { a.to < b.to })
-  // Two writes to one place are left alone, but for pieces of one copy that overlap.
-  for k in 1..count {
-    let past = wrap(all[k].to - all[k - 1].to)
-    let is_same = all[k - 1].from == .read and goes_on(&c, &w, all[k - 1], all[k], past)
-    if past < all[k - 1].bytes and not is_same { return }
+  // Writes to one place are left alone, but for pieces of one copy that overlap: whoever joins them loses which came
+  // last. A wide one can lie over several, so each is held against the one so far that reaches furthest, and not only
+  // against the one in front of it.
+  var far = all[0]
+  for one in all[1..] {
+    let past = wrap(one.to - far.to)
+    if past < far.bytes and not (far.from == .read and goes_on(&c, &w, far, one, past)) { return }
+    if sat(past + one.bytes) > far.bytes { far = one }
   }
   w.zeros = nowhere
   let numbers = stack(Lists.List(Number))
@@ -605,6 +612,36 @@ const with_gaps: [u8] = """
   return
 """
 
+// A copy of 32 bytes, and a struct over it that has every other member from there.
+const written_twice: [u8] = """
+  %a = load loose u64x4, %from + 0
+  %b = load loose u64, %from + 0
+  %c = load loose u64, %from + 40
+  %d = load loose u64, %from + 16
+  %e = load loose u64, %from + 56
+  store loose %a, %to + 0
+  store loose %b, %to + 0
+  store loose %c, %to + 8
+  store loose %d, %to + 16
+  store loose %e, %to + 24
+  return
+"""
+
+// The same with all members from there.
+const written_again: [u8] = """
+  %a = load loose u64x4, %from + 0
+  %b = load loose u64, %from + 0
+  %c = load loose u64, %from + 8
+  %d = load loose u64, %from + 16
+  %e = load loose u64, %from + 24
+  store loose %a, %to + 0
+  store loose %b, %to + 0
+  store loose %c, %to + 8
+  store loose %d, %to + 16
+  store loose %e, %to + 24
+  return
+"""
+
 const with_numbers: [u8] = """
   %a = const u32 0
   %b = const u8 3
@@ -628,4 +665,7 @@ example {
   joined(with_gaps, true, &arena) == "r4@0 r16@0 r1@16 r1@24 w16@8 w1@24 w1@32 "
   // Zeros go over the word that was read, and that is written after them. Behind the last of them is a hole.
   joined(with_numbers, true, &arena) == "r8@0 w32@0 w4@4 w8@16 w4@40 "
+  // The wide copy lies over the member behind the next one too.
+  joined(written_twice, true, &arena) == "r32@0 r8@0 r8@40 r8@16 r8@56 w32@0 w8@0 w8@8 w8@16 w8@24 "
+  joined(written_again, true, &arena) == "r32@0 w32@0 "
 }
