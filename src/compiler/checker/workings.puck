@@ -317,7 +317,7 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
       }
       if not c.goes_on() { return }
       to.count = sat(u32(all))
-      Listings.read(&c, &to.cells, value, of, count, 0, 0)
+      Listings.read(&c, &to.cells, value, of, count, to.by)
     } else {
       to.type = Expressions.said(&c, type)
       c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))

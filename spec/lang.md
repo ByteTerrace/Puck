@@ -521,8 +521,9 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
   more than the type says (`T046`). It cannot ask for more in a `where`. So a call proves what the type asks for
   whichever function runs, and knows only what the type says of the result. A function for several types is the
   version that the type asks for. Where nothing is to happen, name a function that does nothing: there is no `none`.
-- The index is proved or stands before an `else`, as that of any table. [A table by an enum](#built-ins) is called with
-  a variant, `moves[kind](x = x)`, and needs neither.
+- The index is proved or stands before an `else`, as that of any table. [A table by an enum](#built-ins), such as
+  `const moves: [fn(x: i32) -> i32; Kind] = [idle = stay, hunt = nearer]`, is called with a variant,
+  `moves[kind](x = x)`, and needs neither.
 - A call does what all functions there do together: what a simulation or a shader may run, which
   [memory ends](#functions-that-give-memory-back) and which views are kept. Functions that call back through the table
   [state a depth](#functions-that-call-themselves). Where they state formulas of the same
@@ -779,9 +780,12 @@ const largest: u32 = {
 - `cave[y][x]` indexes in shaders too; `cave[y]` gives a row view.
 - Tables infer length, so `length(rails)` is constant for `const rails: [Rail] = [...]`.
   Private tables can infer element type too.
-- With an enum in the place of the length, as in `const prices: [u32; Item] = [3, 5]`, a constant table has one element
-  for each variant, in the order of their numbers (`T016`). A value of the enum reads it, `prices[item]`, and always
-  finds one. No number does (`T001`). The enum holds no payloads, and its numbers go from 0 on without a gap.
+- With an enum in the place of the length a constant table has an element for each variant, and the list names them as
+  a struct names its members: `const prices: [u32; Item] = [soup = 3, bread = 5]`. Each variant stands there once
+  (`T016`, `N002`), in any order, so another order in the enum changes nothing. `puckc format` keeps the order of the
+  list. One without names is refused (`T033`). `puckc check --fix` names what stands there in the order of the numbers.
+  A value of the enum reads the table, `prices[item]`, and always finds an element. No number does (`T001`). The enum
+  holds no payloads, and its numbers go from 0 on without a gap.
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).

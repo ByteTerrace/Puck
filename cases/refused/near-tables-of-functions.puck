@@ -158,7 +158,7 @@ const rules: [fn(n: u32) -> u32; 3] = [same, same]  // says T016
 module OneVariantLess
 enum Kind { idle hunt flee }
 fn same(n: u32) -> u32 { return n }
-const rules: [fn(n: u32) -> u32; Kind] = [same, same]  // says T016
+const rules: [fn(n: u32) -> u32; Kind] = [idle = same, flee = same]  // says T016 "no element for `hunt`"
 module ByAnEnumWithValues
 enum Kind { idle hunt(u32) }
 fn same(n: u32) -> u32 { return n }
@@ -174,7 +174,7 @@ module OtherEnum
 enum Kind { idle hunt }
 enum Tone { low high }
 fn same(n: u32) -> u32 { return n }
-const rules: [fn(n: u32) -> u32; Kind] = [same, same]
+const rules: [fn(n: u32) -> u32; Kind] = [idle = same, hunt = same]
 fn f(tone: Tone) -> u32 { return rules[tone](n = 1) }  // says T001
 module EnumWithoutATable
 enum Kind { idle hunt }

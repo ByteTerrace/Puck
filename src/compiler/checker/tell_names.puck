@@ -1927,6 +1927,66 @@ export positional fn bad_match_arm(c: &Checking.Checking, type: u32, arm: u32, n
   }
 }
 
+/// Tells of the element [part] in the list of a table by the enum [type] that its name is that of an earlier one, or of
+/// no variant.
+export positional fn bad_element(c: &Checking.Checking, type: u32, part: u32, is_duplicate: bool) {
+  if not TellTypes.start(&c, part) { return }
+  let first = c.tree.tokens.token(c.tree.node(part).first)
+  let whole = c.tree.span(part)
+  let name = c.word(part, 0)
+  let b = &c.told.book
+  if is_duplicate {
+    b.tell(
+      .N002,
+      first.start,
+      first.end,
+      "Variant `{a}` already has an element\nhelp: Remove one of the two.",
+      name,
+      "",
+    )
+    b.more(whole.start, whole.end, "\nplaceholder: ")
+    return
+  }
+  b.tell(.N010, first.start, first.end, "Enum `{a}` has no variant `{b}`", qualified_type_name(&c, type), name)
+  let near = near_variant(&c, type, name)
+  b.c = near
+  if near != "" { b.more(first.start, first.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}") }
+}
+
+/// Tells that the elements of the table by the enum [type] in [node] have no names. Where there is one for each of the
+/// [count] variants, they were meant in the order of the numbers of these.
+export positional fn unnamed_elements(c: &Checking.Checking, type: u32, node: u32, count: u32) {
+  if not TellTypes.start(&c, node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .T033,
+    at.start,
+    at.end,
+    "The elements of a table by `{a}` have the names of its variants\nhelp: Write each as `{b} = value`. Their order says nothing.",
+    qualified_type_name(&c, type),
+    c.text((c.variants(type)[0] else Types.Part()).name),
+  )
+  if c.kind(node) != .List or c.count(node) != count { return }
+  let source = c.tree.tokens.source
+  let made = stack(Lists.List(u8))
+  var from = at.start
+  var part = c.first(node)
+  for nth in 0..count {
+    if c.kind(part) == .For or c.kind(part) == .Argument { return }
+    let start = c.start(part)
+    let own = first(for one in c.variants(type) where c.limit_of(one.number) == nth { one.name }) else 0
+    c.kept.push_all(&made, source[from..start] else "")
+    c.kept.push_all(&made, c.text(own))
+    c.kept.push_all(&made, " = ")
+    from = start
+    part = c.after(node, part)
+  }
+  c.kept.push_all(&made, source[from..at.end] else "")
+  b.c = made.used()
+  b.more(at.start, at.end, "\nfix: {c}")
+}
+
 /// Tells `T039` where the names [node] of an arm take a payload that its variant or number [name] does not have, or one
 /// of several variants, where [name] is empty.
 export positional fn no_payload(c: &Checking.Checking, node: u32, name: [u8]) {
