@@ -1,0 +1,86 @@
+# Doom
+
+Doom (1993) as a world of this engine: the same simulation tic for tic, the same picture point for point, its sounds,
+and its music by the sound chip of the time. The game's data is not here. You need its data file, such as `doom1.wad`
+of the shareware, `doom.wad`, `doom2.wad` or those of [Freedoom](https://freedoom.github.io).
+
+## Playing
+
+    puckc run src/doom --data wad=doom1.wad
+    puckc page src/doom --serve
+
+The second one gives a page at `http://127.0.0.1:8080/?play=doom` that asks for the data file and keeps it in the
+browser. Click into the picture for the mouse, and press Escape to have it back.
+
+The arrows walk and turn, W, A, S and D walk too, Ctrl shoots, the space bar or E opens, Shift runs, Alt and the arrows step aside, `,` and `.` do
+that too, 1 to 7 choose a weapon, Tab shows the map, and Escape the menu. The mouse turns and shoots, and a gamepad works
+too. Saved games and what the menu chooses stay in the run directory, or in the browser.
+
+`--text "words=..."` gives the words of the command line of the time, and in a page `&words=...`:
+
+| Words | Meaning |
+|---|---|
+| `-warp 1 3` `-warp 7` `-skill 4` `-episode 2` | begins there |
+| `-nomonsters` `-fast` `-respawn` `-turbo 200` | as they say |
+| `-playdemo demo1` | plays a demo, and leaves |
+| `-timedemo demo1` | plays it as fast as it goes, with all its frames, and shows how many tics it had and what they came to |
+| `-record x` | records one until Q. `--keep demo=x.lmp` takes it out, and `--data pwad=x.lmp` with `-playdemo demo` plays it. |
+| `-loadgame 0` | begins with a saved game |
+| `-nosound` `-nosfx` `-nomusic` `-opl3` | silence, or music on a chip with 18 voices |
+| `-net 1 10.0.0.2` `-port 5029` `-deathmatch` `-altdeath` | a game with others, with `--network` |
+
+`--data pwad=more.wad` gives a file that changes the game.
+
+For a game of several, each names its own number and where all others are, in the order of their numbers. The first one
+says what is played. On two machines:
+
+    puckc run src/doom --data wad=doom1.wad --network --text "words=-net 1 10.0.0.2 -warp 1 1"
+    puckc run src/doom --data wad=doom1.wad --network --text "words=-net 2 10.0.0.1"
+
+A machine can also be `10.0.0.2:5030`. A page plays along with `?play=doom&network&words=-net 2 10.0.0.1`, if its server
+runs with `--network` and its machine is reached at the port.
+
+## What it comes to
+
+| Demo of `doom1.wad` (1.9) | Tics | Game at the end | All frames |
+|---|---|---|---|
+| `DEMO1` | 5026 | `5de515ab42528623` | `82bad04957790313` |
+| `DEMO2` | 3836 | `d5c26c8c10a9601c` | `a61240e7fb3dcc43` |
+| `DEMO3` | 2134 | `f2503bcb3af99d9c` | `b38f0a7aeaab8a32` |
+
+`-timedemo` shows these on every system. A demo is a list of what the player did, so it goes wrong soon after the first
+difference from the program that recorded it. In each of these the player dies 53 to 58 tics before the end, and nothing is
+pressed from then on.
+
+## Origin and license
+
+The files here are ported from these sources and are under the [GNU General Public License](LICENSE), version 2 or, at
+your option, any later one:
+
+- [the Doom source](https://github.com/id-Software/DOOM) of id Software, Inc., `linuxdoom-1.10`, Copyright (C) 1993-1996
+- [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) 3.1.0 of Simon Howard and others, Copyright (C)
+  2005-2014: what the released source lacks or has differently from the program of 1995 (below), the player of the music
+  and the mixing
+- the Nuked OPL3 emulator 1.8 of Alexey Khokholov, Copyright (C) 2013-2018, which is part of that
+
+`plates.puck` and `doom.puck` are new, and under the same license. Nothing outside of this folder has code of these
+sources. The story and the messages in [sayings.puck](sayings.puck) are those of the source. No picture, sound, music
+or level is here.
+
+## What differs from the released source
+
+The release is of a later state than the program whose demos are above, and Linux needed other things. Taken from
+Chocolate Doom, which restored them, are:
+
+- a skull that hits the floor turns around only in the Ultimate and Final Doom, and which death ends a level goes by the
+  game too
+- a shot goes on through a line without a back side, and a missile whose shooter is gone names nobody
+- more than eight crossed lines in one step write over what lies behind them, as far as games depend on that, and a
+  donut without a neighbour takes the height that lay in its place in memory
+- a table of rejected sights that is too short is filled up as the memory of the time was
+- floors and ceilings are drawn with ten bits for the whole and six for the part of a place, as the program of the time did
+
+Crossing more than 128 things and lines in one trace is not like the program of the time, which wrote over other numbers
+then. The limits on planes, walls and sprites in a view are higher, so that no level ends the game.
+
+The text page at the end, joysticks of the time, and serial lines and modems are not here.
