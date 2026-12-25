@@ -105,6 +105,7 @@ export struct Program {
   drawn: Decisions.Decisions
   types: WholeTypes.Types
   is_turning: bool                  // Whether most of it is loops that carry structs.
+  is_branching: bool                // Whether the turn that is drawn is one branch after the other, with calls in them.
   is_open: bool                     // Whether it calls functions with an open type,
   is_apart: bool                    // and whether these are in another module.
   is_far: bool                      // Whether the example calls `all` through a function that calls itself.
@@ -132,6 +133,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
   p.room = room
   p.is_open = open
   p.is_turning = kind == .turning
+  p.is_branching = false
   p.variables = Lists.List(memory = [])
   p.places = Lists.List(memory = [])
   p.changes = Lists.List(memory = [])
@@ -295,6 +297,10 @@ const turning_steps: [Does] = [
   .passed, .divided, .divided, .divided, .divided, .divided, .changed, .ended, .repeated
 ]
 
+// In a turn of branches, and in one of these.
+const branching_steps: [Does] = [.divided, .divided, .divided, .divided, .divided, .exchanged, .exchanged, .copied]
+const branched_steps: [Does] = [.copied, .copied, .copied, .copied, .chosen, .passed, .passed, .passed]
+
 // Draws at least [least] steps and at most [most], within [level] others.
 positional fn draw_steps(p: &Program, least: u32, most: u32, level: u32 in 0..=2) depth 6 - level - level bound 65536 {
   for i in 0..most {
@@ -305,9 +311,64 @@ positional fn draw_steps(p: &Program, least: u32, most: u32, level: u32 in 0..=2
   }
 }
 
+// Draws which members come from the other place, one bit for each.
+positional fn draw_mix(p: &Program, spaced: u32 in 0..=100) -> u32 {
+  let any = p.drawn.below(1 << WholeTypes.most_members)
+  if not p.drawn.is_so(spaced) { return any }
+  // Every second or third, from one on and up to one, or all but these.
+  let even = if p.drawn.is_so(70) then 0x55555555u32 else 0x49249249u32
+  let some = (even << p.drawn.below(3)) & (greatest(u32) >> p.drawn.below(32))
+  return if p.drawn.is_so(30) then ~some else some
+}
+
+// A place takes the mix of two others in a short loop and holds one of the two before it. What it holds already need
+// not be copied, and that is easy to get wrong.
+positional fn draw_mixed(p: &Program) {
+  let variable = p.variables.get(p.drawn.below(max(p.variables.count, 1))) else Variable()
+  let whole = WholeTypes.Type(sort = .whole, of = variable.of)
+  let of = Step(does = .copied, of = variable.of, type = whole)
+  let one = place(&p, whole)
+  let other = place(&p, whole)
+  let mix = place(&p, whole)
+  let to = place(&p, whole)
+  var step = of
+  step.a = to
+  step.b = if p.drawn.is_so(50) then one else other
+  push_ended(&p, step)
+  step = of
+  step.does = .members
+  step.a = mix
+  step.b = one
+  step.c = other
+  step.k = draw_mix(&p, 80)
+  push_ended(&p, step)
+  step = of
+  step.does = .repeated
+  step.times = p.drawn.below(by_argument + 1)
+  let at = p.steps.count
+  p.room.push(&p.steps, step)
+  step = of
+  step.a = to
+  step.b = mix
+  push_ended(&p, step)
+  if let own = &p.steps.used()[at] { own.end = p.steps.count }
+}
+
+positional fn push_ended(p: &Program, step: Step) {
+  var one = step
+  one.end = p.steps.count + 1
+  p.room.push(&p.steps, one)
+}
+
 positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - level bound 65536 {
+  if p.is_turning and level == 0 and p.drawn.is_so(15) {
+    draw_mixed(&p)
+    return
+  }
   let all = if p.is_turning then turning_steps else if p.is_open then open_steps else closed_steps
   var does = all[p.drawn.below(clamp(max(length(all), 1)))]
+  if p.is_branching and level == 1 { does = branching_steps[p.drawn.below(clamp(length(branching_steps), 1, 64))] }
+  if p.is_branching and level == 2 { does = branched_steps[p.drawn.below(clamp(length(branched_steps), 1, 64))] }
   if p.is_turning and level == 0 and p.drawn.below(4) != 3 { does = .repeated }
   if level == 2 and (does == .repeated or does == .divided) { does = .copied }
   if p.around == no_loop and does == .ended { does = .moved }
@@ -348,13 +409,14 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
   }
   one.times = p.drawn.below(by_argument + 1)
   one.asks = if p.drawn.below(2) == 1 then .d else .c
-  if p.around != no_loop and p.drawn.is_so(60) {
+  if p.is_branching and does == .passed { one.times = 1 + p.drawn.below(2) }
+  if p.around != no_loop and p.drawn.is_so(if p.is_branching then 90 else 60) {
     one.asks = .turn
     one.loop = p.around
-    one.when = p.drawn.below(3)
+    one.when = p.drawn.below(if p.is_branching then 2 else 3)
   }
   if does == .shifted { one.l = p.drawn.below(2) }
-  if does == .members { one.k = p.drawn.below(1 << WholeTypes.most_members) }
+  if does == .members { one.k = draw_mix(&p, 40) }
   if does == .wrapped { one.k = p.drawn.below(by_argument + 1) }
   if does == .found and p.drawn.is_so(40) { one.k = variable.rows }
   if does == .both {
@@ -370,7 +432,14 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     if one.does == .repeated {
       let around = p.around
       p.around = level
-      if p.is_turning { draw_steps(&p, 2, 6, level + 1) } else { draw_steps(&p, 1, 4, level + 1) }
+      if p.is_turning {
+        // Two branches in a turn, and on one side of a third a call with a loop in it, reached what no other shape did.
+        p.is_branching = level == 0 and p.drawn.is_so(60)
+        draw_steps(&p, if p.is_branching then 3 else 2, 6, level + 1)
+        p.is_branching = false
+      } else {
+        draw_steps(&p, 1, 4, level + 1)
+      }
       p.around = around
     }
     if one.does == .divided {

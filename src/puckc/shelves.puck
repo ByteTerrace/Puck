@@ -114,7 +114,7 @@ fn write_one(given: ptr, file: ptr) -> u32 {
   let one = &view_from_pointer(&[Questions.File], file, 1)[0]
   let mark = m.arena.mark()
   let path = m.room.joined([own.folder, "/", one.name])
-  if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
+  if not m.write(path, one.text, false) { let _ = Workspace.cannot(&m, "write", path) }
   m.arena.reset(mark)
   return 0
 }

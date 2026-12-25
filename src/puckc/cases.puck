@@ -4,7 +4,8 @@
 /// edit is trusted, and texts in double quotes that its problem, note or help holds. `// edits mend it` asks that the
 /// edits of the messages, put in round after round, leave a program that checks. `// puckc rename Small.far near` asks
 /// that this edit makes of the program what stands in the file `NAME.after.puck` beside it. Without that file the
-/// command has to end well and leave the program as it is.
+/// command has to end well and leave the program as it is. With ` fails "text"` behind it the command has to fail and
+/// say that text.
 ///
 /// This module judges one file. [Each] has the files of `puckc check --each` judged, each in a process that may end on
 /// it.
@@ -29,6 +30,7 @@ const says: [u8] = "// says "
 const mends: [u8] = "// edits mend it"
 const most_rounds: u32 = 12
 const command: [u8] = "// puckc "
+const fails: [u8] = " fails "
 
 // What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
 struct Expected { source: u32 = 0 line: u32 = 0 code: [u8] = "" trust: [u8] = "" texts: [u8] = "" met: bool = false }
@@ -372,13 +374,15 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
   }
   Shell.make_folders(copy)
   if not m.write(copy, rest.used(), false) {
-    put(&m, &to, "the system does not take the copy for its edits\n")
+    put(&m, &to, m.room.joined(["cannot write `", copy, "` for its edits: ", m.why(), "\n"]))
     return
   }
   for one in asked.used() {
     Shell.remove(log)
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
-    let words = m.room.joined([split(&m, one), copy, "\0", m.held()])
+    let end: u64 = Texts.find(text = one, part = fails) else length(one)
+    let wanted = Texts.trimmed(one[end + length(fails)..] else "")
+    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0", m.held()])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,
@@ -386,9 +390,16 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     )
         else greatest(u32)
     if file != 0 { Os.close(file = file) }
-    if code == 0 { continue }
+    let said = m.read(log) else ""
+    if wanted == "" {
+      if code == 0 { continue }
+    } else {
+      // A fault of `puckc` is no answer.
+      let part = wanted[1..sat(length(wanted) - 1)] else ""
+      if (code == 1 or code == 2) and part != "" and Texts.find(text = said, part = part) != none { continue }
+    }
     put(&m, &to, m.room.joined(["`puckc ", one, "` ends with the code ", m.room.decimal(code), ":\n"]))
-    put(&m, &to, m.read(log) else "")
+    put(&m, &to, said)
     return
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
@@ -638,7 +649,7 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     let made = spoken(&m, &s, at)
     if made != text {
       if not m.write(one.text, made, false) {
-        return Workspace.refuse(first = "cannot write `", second = one.text, third = "`")
+        return Workspace.cannot(&m, "write", one.text)
       }
       if not json {
         Shell.say("wrote what the check says into ")

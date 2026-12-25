@@ -1,0 +1,147 @@
+// What a function puts into a row by a number that it does not know lies at each element of the row for all others.
+module Rows
+import Arenas
+import Supplies
+
+struct Desk { a: Arenas.Arena row: [[u8]; 3] }
+
+positional fn put(d: &Desk, at: u32 in 0..3) {
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = 214
+  d.row[at] = new
+}
+positional fn handed_on(d: &Desk, at: u32 in 0..3) { put(&d, at) }
+positional fn second_of(d: &Desk) -> u8 { return d.row[1][0] else 0 }
+positional fn after(a: &Arenas.Arena, row: [[u8]]) -> u8 {
+  a.reset(0)
+  let one = row[1] else ""
+  return one[0] else 0
+}
+
+// The number is a parameter of the function that is called.
+export positional fn by_parameter(d: &Desk) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+export positional fn two_calls_deep(d: &Desk) -> u8 {
+  handed_on(&d, 1)
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+export positional fn read_before(d: &Desk) -> u8 {
+  put(&d, 1)
+  let one = d.row[1]
+  d.a.reset(0)
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+export positional fn by_another(d: &Desk) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  return second_of(&d)  // says E019 "`second_of` reads what `d.row` shows"
+}
+
+// The function that gives the memory back reads through another parameter, which shows the row of the same desk.
+export positional fn by_the_row(d: &Desk) -> u8 {
+  put(&d, 1)
+  return after(&d.a, d.row)  // says E019 "`after` reads what `row` shows"
+}
+
+export positional fn own_desk(first: &[u8]) -> u8 {
+  let d = stack(Desk)
+  d.a.over(first)
+  put(&d, 1)
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// The number is a local of the function that is called,
+struct Local { a: Arenas.Arena row: [[u8]; 3] }
+positional fn put_local(d: &Local, n: u32) {
+  let at = n % 3
+  d.row[at] = room([u8; 4], &d.a.source) else { return }
+}
+export positional fn by_local(d: &Local) -> u8 {
+  put_local(&d, 7)
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// the variable of a loop,
+struct Looped { a: Arenas.Arena row: [[u8]; 3] }
+positional fn put_each(d: &Looped) {
+  for at in 0..3 { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+}
+export positional fn by_turn(d: &Looped) -> u8 {
+  put_each(&d)
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// a member of the struct,
+struct Counted { a: Arenas.Arena next: u32 in 0..3 row: [[u8]; 3] }
+positional fn put_next(d: &Counted) { d.row[d.next] = room([u8; 4], &d.a.source) else { return } }
+export positional fn by_member(d: &Counted) -> u8 {
+  put_next(&d)
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// or what another call gave.
+struct Picked { a: Arenas.Arena row: [[u8]; 3] }
+positional fn pick(n: u32) -> u32 in 0..3 { return n % 3 }
+positional fn put_picked(d: &Picked, n: u32) { d.row[pick(n)] = room([u8; 4], &d.a.source) else { return } }
+export positional fn by_result(d: &Picked) -> u8 {
+  put_picked(&d, 7)
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// A row of rows, and a row of structs.
+struct Named { name: [u8] title: [u8] }
+struct Nested { a: Arenas.Arena rows: [[[u8]; 3]; 2] pairs: [Named; 3] }
+positional fn put_nested(d: &Nested, i: u32 in 0..2, j: u32 in 0..3) {
+  d.rows[i][j] = room([u8; 4], &d.a.source) else { return }
+}
+positional fn put_title(d: &Nested, at: u32 in 0..3) {
+  d.pairs[at].title = room([u8; 4], &d.a.source) else { return }
+}
+export positional fn in_rows(d: &Nested) -> u8 {
+  put_nested(&d, 1, 2)
+  d.a.reset(0)
+  return d.rows[1][2][0] else 0  // says E019 "gave its memory back"
+}
+export positional fn in_a_struct(d: &Nested) -> u8 {
+  put_title(&d, 1)
+  d.a.reset(0)
+  return d.pairs[1].title[0] else 0  // says E019 "gave its memory back"
+}
+
+// A version of a function that leaves a type open.
+struct Shelf { a: Arenas.Arena first: T rows: [&[T]; 3] } where T in zeroed
+positional fn put_open(s: &Shelf(T), at: u32 in 0..3) where T in zeroed {
+  s.rows[at] = room([T; 4], &s.a.source) else { return }
+}
+export positional fn of_numbers(s: &Shelf(u32)) -> u32 {
+  put_open(&s, 1)
+  s.a.reset(0)
+  return s.rows[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// The memory comes from one of a row of arenas, or from one of a row of supplies that are opened on one arena.
+struct Camp { arenas: [Arenas.Arena; 2] works: [Supplies.Supply; 2] text: [u8] }
+positional fn put_from(d: &Camp, at: u32 in 0..2) { d.text = room([u8; 4], &d.arenas[at].source) else { return } }
+positional fn open(d: &Camp, at: u32 in 0..2) { d.works[at].open(&d.arenas[0].source) }
+export positional fn from_a_row(d: &Camp) -> u8 {
+  put_from(&d, 1)
+  d.arenas[1].reset(0)
+  return d.text[0] else 0  // says E019 "gave its memory back"
+}
+export positional fn by_a_supply(d: &Camp, text: [u8]) -> u8 {
+  let x = d.works[1].copy(text)
+  d.arenas[0].reset(0)
+  return x[0] else 0  // says E019 "`x` is used after"
+}

@@ -143,7 +143,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
       if now == from.text { continue }
       let path = m.whole(from.path)
       if not m.write(path, now, false) {
-        let _ = Workspace.refuse(first = "cannot write `", second = from.path, third = "`")
+        let _ = Workspace.cannot(&m, "write", from.path)
         return false
       }
       Workspace.replace(&l, path, now)

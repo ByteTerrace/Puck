@@ -96,6 +96,9 @@ export const suffix = ""
 /// The longest path that it takes, without the NUL behind it.
 export const longest_path: u64 = 4095
 
+/// What [last_error] says of a path that is too long.
+export const too_long: u32 = 36
+
 fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
 
 fn handle(descriptor: i32) -> u64 { return if descriptor < 0 then 0 else descriptor + 1 }

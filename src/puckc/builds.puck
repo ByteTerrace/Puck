@@ -202,7 +202,9 @@ export positional fn put(b: &Build, bytes: [u8]) -> [u8] {
   let digest = Images.digest(&b.room, bytes)
   let path = b.path_in(b.folder, digest)
   let m = &shell_of(&b)[0]
-  if not b.has_object(digest) and not m.write(path, bytes, false) { b.say("cannot write ", path, "") }
+  if not b.has_object(digest) and not m.write(path, bytes, false) {
+    b.say(m.room.joined(["cannot write `", path, "`: "]), m.why(), "")
+  }
   if b.shares() {
     let shared = b.path_in(b.kept, digest)
     let mark = m.arena.mark()

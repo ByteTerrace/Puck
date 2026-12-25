@@ -65,10 +65,12 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   let from = m.room.joined([home, "/worlds/", one.world])
   m.list(from, false, &files)
   for file in files.used() {
-    let text = m.read(file.text) else { return "cannot read the world" }
+    let text = m.read(file.text) else {
+      return m.room.joined(["cannot read `", file.text, "`: ", m.why()])
+    }
     let name = file.text[length(from)..] else ""
     let to = m.room.joined([folder, name])
-    if not put(&m, to, text) { return "cannot copy the world" }
+    if not put(&m, to, text) { return m.room.joined(["cannot write `", to, "`: ", m.why()]) }
   }
   let path = m.room.joined([folder, "/", one.file])
   let text = m.read(path) else ""

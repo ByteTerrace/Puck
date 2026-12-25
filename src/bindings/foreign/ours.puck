@@ -105,7 +105,7 @@ export positional fn read(m: &Shell.Shell, home: [u8], path: [u8], o: &Ours) -> 
   let whole = m.room.joined([home, "/", path])
   o.path = path
   o.source = m.read(whole) else {
-    Models.told(&m, ["cannot read `", whole, "`"])
+    Models.told(&m, ["cannot read `", whole, "`: ", m.why()])
     return false
   }
   let is_read = Grammar.read(source = o.source, to = &o.parsed, from = &m.room.from)

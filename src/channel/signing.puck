@@ -35,7 +35,7 @@ const files: [[u8]] = ["tool", "library", "metadata", "certificate"]
 
 /// Reads the settings in the file at [path] to [to]. Returns `false` once it said what is wrong with them.
 export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
-  let text = m.read(path) else { return bad(path, "the file cannot be read", "") }
+  let text = m.read(path) else { return bad(path, "the file cannot be read: ", m.why()) }
   let r = stack(Texts.Cursor(rest = text))
   var has_title = false
   while length(r.rest) > 0 bound 65536 {
@@ -152,7 +152,7 @@ export positional fn sign(m: &Shell.Shell, name: [u8], program: [u8], by: &Setti
 }
 
 positional fn signed(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings, path: [u8], said: [u8]) -> [u8]? {
-  if not m.write(path, program, true) { return failed(name, "cannot write the program to sign", "") }
+  if not m.write(path, program, true) { return failed(name, "cannot write the program to sign: ", m.why()) }
   let words = stack(Lists.List(u8))
   put_word(&m, &words, "sign")
   put_word(&m, &words, "/v")
@@ -175,12 +175,15 @@ positional fn signed(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings, 
   }
   put_word(&m, &words, path)
   let log = Os.open_new(path = ended(&m, said))
-  if log == 0 { return failed(name, "cannot write what SignTool says", "") }
+  if log == 0 {
+    m.heed()
+    return failed(name, "cannot write what SignTool says: ", m.why())
+  }
   let code = Os.run_program_into(path = ended(&m, by.tool), arguments = words.used(), to = log) else greatest(u32)
   Os.close(file = log)
   // Also 2 is a failure: SignTool warns with it that there is no time stamp.
   if code != 0 { return failed(name, "REL28 SignTool failed and said:\n", m.read(said) else "") }
-  let now = m.read(path) else { return failed(name, "the signed program is gone", "") }
+  let now = m.read(path) else { return failed(name, "cannot read the signed program: ", m.why()) }
   let told = stack(Texts.Writer)
   let bare = Pe.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
     return failed(name, "REL28 SignTool made another program", "")

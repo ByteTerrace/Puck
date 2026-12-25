@@ -454,7 +454,7 @@ positional fn put(r: &Run, file: [u8], text: [u8]) -> bool {
   let m = &shell_of(&r)[0]
   let path = m.room.joined([r.out, "/", file])
   if not m.replace(path, text) {
-    let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
+    let _ = Workspace.cannot(&m, "write", path)
     return false
   }
   return true

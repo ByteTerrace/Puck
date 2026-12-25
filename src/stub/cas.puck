@@ -9,6 +9,7 @@ raw module Cas
 import Boots
 import Os
 import Bytes
+import SystemErrors
 import Sha256
 import Texts
 
@@ -62,7 +63,7 @@ export struct Writer {
 
 struct State {
   root: ptr
-  failure: ptr         // "<operation> <path>: OS error <n>", or the reason from may_follow, in a page of its own once there is one.
+  failure: ptr         // "<operation> <path>: <why>", with the reason of the system or from may_follow, in a page of its own.
   unlocked: ptr        // An Unlocked, reserved with the first world in it.
   opened: ptr          // An Opened, or null if every file in objects/ is on the disk once it is there.
   // Set while this process does not hold <root>/open shared; allows reads while preventing races with tmp/ cleanup.
@@ -83,8 +84,8 @@ export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)
 
 /// Records the OS error for [what] on [path] before subsequent calls overwrite it. Always returns `false`.
 export fn note(what: [u8], path: ptr) -> bool {
-  let number = Texts.decimal(Os.last_error(), stack([u8; Texts.longest_number]))
-  return note_why(what = what, path = path, why = ": OS error ", more = number)
+  let said = SystemErrors.why(Os.last_error(), Os.system == "win", stack([u8; SystemErrors.longest]))
+  return note_why(what = what, path = path, why = ": ", more = said)
 }
 
 fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {

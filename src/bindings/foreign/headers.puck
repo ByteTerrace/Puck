@@ -127,7 +127,7 @@ positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question])
   let errors = file(&m, &clang, "ask.txt")
   Shell.make_folders(source)
   if not m.write(source, code.used(), false) {
-    Models.told(&m, ["cannot write `", source, "`"])
+    Models.told(&m, ["cannot write `", source, "`: ", m.why()])
     return none
   }
   Shell.remove(made)
@@ -140,7 +140,8 @@ positional fn run(m: &Shell.Shell, clang: &Clang, before: [u8], all: [Question])
   Phrases.add(&m, &words, ["-o\0", made, "\0", source, "\0"])
   let log = Os.open_new(path = address(m.room.joined([errors, "\0"])))
   if log == 0 {
-    Models.told(&m, ["cannot write `", errors, "`"])
+    m.heed()
+    Models.told(&m, ["cannot write `", errors, "`: ", m.why()])
     return none
   }
   let end = Os.run_program_into(
