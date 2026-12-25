@@ -10,7 +10,9 @@
 /// on to other calls as it is. Only a struct that a loop carries has a block that each turn writes anew ([Turn]): at
 /// its end, or before where nothing reads any more what the turn found there. A function reads a word where it needs
 /// it, and not all of them when it starts, which would only copy them again. No address of a block goes into another
-/// block or outlives its frame: it is an operand of calls and what a branch hands on, and nothing else.
+/// block or outlives its frame: it is an operand of calls and what a branch hands on, and nothing else. What a branch
+/// hands on can be the block of a turn, so a value behind such an address counts as lying in each block that the branch
+/// chose from.
 ///
 /// In a block the values lie as the members of a struct do in memory. So [StructCopies] copies a struct as a whole from
 /// one to the other, and not each member by itself.
@@ -77,7 +79,8 @@ export struct Block {
   body: u32 = 0
 }
 
-export struct Flow { from: u32 next: u32 }
+// A block that a branch chose from, and the bytes before what it chose there.
+export struct Flow { from: u32 at: u32 next: u32 }
 
 // Where a value lies.
 export struct Home {
@@ -1014,8 +1017,8 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
     if aimed.count != 0
         and not is_moved(&c, &w, aimed.block, one[k..][0..aimed.count] else [])
         and not is_moved(&c, &w, aimed.block, two[k..][0..aimed.count] else [])
-        and not is_kept(&w, aimed.block, one, k, aimed.count)
-        and not is_kept(&w, aimed.block, two, k, aimed.count) {
+        and not is_kept(&c, &w, aimed.block, one, k, aimed.count)
+        and not is_kept(&c, &w, aimed.block, two, k, aimed.count) {
       fill(&c, &w, aimed.block, 0, one[k..][0..aimed.count] else [], ends[0], step.region, 0)
       fill(&c, &w, aimed.block, 0, two[k..][0..aimed.count] else [], ends[1], step.other, 0)
       lay(&c, &w, &w.homes, gives[k..][0..aimed.count] else [], aimed.block, 0, region)
@@ -1066,12 +1069,12 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
     // A side may hand it on in another place too, and then it is needed behind the branch.
     let first_there = is_there(&c, &w, first, count, at, step.region)
         or is_moved(&c, &w, first.block, twos)
-        or is_kept(&w, first.block, one, start, count)
-        or is_kept(&w, first.block, two, start, count)
+        or is_kept(&c, &w, first.block, one, start, count)
+        or is_kept(&c, &w, first.block, two, start, count)
     let second_there = is_there(&c, &w, second, count, at, step.other)
         or is_moved(&c, &w, second.block, ones)
-        or is_kept(&w, second.block, one, start, count)
-        or is_kept(&w, second.block, two, start, count)
+        or is_kept(&c, &w, second.block, one, start, count)
+        or is_kept(&c, &w, second.block, two, start, count)
     if (first_there or is_first) and (second_there or is_second) {
       let a = holding(&c, &w, ones, ends[0])
       let b = holding(&c, &w, twos, ends[1])
@@ -1086,8 +1089,8 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
       for from in stack([a.block, b.block]) {
         goes_on(&w, from)
       }
-      c.room.push(&w.flows, Flow(from = a.block, next = 0))
-      c.room.push(&w.flows, Flow(from = b.block, next = w.flows.count))
+      c.room.push(&w.flows, Flow(from = a.block, at = a.at, next = 0))
+      c.room.push(&w.flows, Flow(from = b.block, at = b.at, next = w.flows.count))
       let made = add_block(
         &c,
         &w,
@@ -1110,28 +1113,53 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
 }
 
 // Whether one of [values] lies in [number] at another place than it has among them, so that they cannot be written over
-// that block.
+// that block. What lies in a block that a branch chose lies wherever the branch can have chosen from.
 positional fn is_moved(c: &Edited.Code, w: &Work, number: u32, values: [u32]) -> bool {
   var at: u32 = 0
   for v in values {
     let other = w.others[v] else Home()
     at = place_for(c.type(v), at)
     for one in stack([home(&w, v), other]) {
-      let there = whole(&w, one.block)
-      if one.block != 0 and there.block == number and wrap(there.at + one.at) != at { return true }
+      if one.block != 0 and strays(&c, &w, one.block, one.at, number, at) { return true }
     }
     wrap(at += bytes_of(c.type(v)))
   }
   return false
 }
 
-// Whether one of [values] lies in [number], but for the [count] from [start] on.
-positional fn is_kept(w: &Work, number: u32, values: [u32], start: u32, count: u32) -> bool {
+// Whether what lies [at] bytes into [number] can lie in the block [to] elsewhere than [place] bytes into it: [number]
+// is a part of that block, or can be one by what branches chose.
+positional fn strays(c: &Edited.Code, w: &Work, number: u32, at: u32, to: u32, place: u32) -> bool {
+  let first = whole(&w, number)
+  let start = Found(block = first.block, at = wrap(first.at + at))
+  if block(&w, start.block).flows == 0 { return start.block == to and start.at != place }
+  let open = stack(Lists.List(Found))
+  let seen = stack(Lists.List(Found))
+  c.room.push(&open, start)
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { break }
+    if one.block == to and one.at != place { return true }
+    if any(for had in seen.used() { had.block == one.block and had.at == one.at }) { continue }
+    c.room.push(&seen, one)
+    var row = block(&w, one.block).flows
+    while row != 0 bound nowhere {
+      let flow = w.flows.get(wrap(row - 1)) else { break }
+      let from = whole(&w, flow.from)
+      c.room.push(&open, Found(block = from.block, at = wrap(from.at + flow.at + one.at)))
+      row = flow.next
+    }
+  }
+  return false
+}
+
+// Whether one of [values] lies in [number], but for the [count] from [start] on. What lies in a block that a branch
+// chose lies in [number] too where the branch can have chosen from there: its address is another name for that block.
+positional fn is_kept(c: &Edited.Code, w: &Work, number: u32, values: [u32], start: u32, count: u32) -> bool {
   for k in 0..length(values) {
     if number == 0 or (k >= start and k < u64(start) + count) { continue }
     let own = home(&w, values[k])
     let other = w.others[values[k]] else Home()
-    if whole(&w, own.block).block == number or whole(&w, other.block).block == number { return true }
+    if leads_to(&c, &w, own.block, number) or leads_to(&c, &w, other.block, number) { return true }
   }
   return false
 }
@@ -1300,7 +1328,7 @@ positional fn enter(c: &Edited.Code, w: &Work, at: u32) {
     let aimed = target(&c, &w, gives.used()[from..] else [], at)
     let is_same = aimed.count == count
         and not is_moved(&c, &w, aimed.block, first)
-        and not is_kept(&w, aimed.block, starts.used(), from, count)
+        and not is_kept(&c, &w, aimed.block, starts.used(), from, count)
     let number = if is_same then aimed.block else add_block(&c, &w, Block(bytes = bytes_in(&c, own), region = region))
     let before = block(&w, number).body
     if let there = &w.blocks.used()[wrap(number - 1)] { there.body = body }
@@ -1330,14 +1358,15 @@ positional fn go_on(c: &Edited.Code, w: &Work, at: u32) {
   let turns = stack(Lists.List(Turn))
   for one in w.turns.used() { if one.step == loop { c.room.push(&turns, one) } }
   for one in turns.used() { count_off(&w, c.listed(one.values)) }
-  // What another block has now, or this one at another place, is put aside before anything is written over it.
+  // What another block has now, or this one at another place, is put aside before anything is written over it. So is
+  // what lies behind an address that a branch chose, where it can have chosen from there.
   let aside: &[u32] = c.room.zeros(turns.count)
   for k in 0..turns.count {
     let one = turns.get(k) else { break }
     let values = c.room.copy(c.listed(one.values))
     var is_crossed = is_moved(&c, &w, one.block, values)
     for other in turns.used() {
-      if other.block != one.block and is_kept(&w, other.block, values, 0, 0) { is_crossed = true }
+      if other.block != one.block and is_kept(&c, &w, other.block, values, 0, 0) { is_crossed = true }
     }
     if not is_crossed { continue }
     let made = add_block(&c, &w, Block(bytes = bytes_in(&c, values), region = c.place(at).region))
@@ -1449,7 +1478,8 @@ positional fn leads_to(c: &Edited.Code, w: &Work, number: u32, to: u32) -> bool 
 }
 
 // Whether [number] can lie in [into], which a turn writes anew before the step [at], from its first write on: nothing
-// reads there any more what the turn found, and nothing needs [number] later.
+// reads there any more what the turn found, and nothing needs [number] later. Where the sides of a branch write
+// [number], each of them has a first write, behind which nothing on that side may read what the turn found.
 positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32) -> bool {
   let root = whole(&w, number).block
   let to = whole(&w, into).block
@@ -1461,20 +1491,27 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
     if here == nowhere or c.step(here).op == .loop { return false }
   }
   let uses = w.uses.used()
-  let start = first_position(for use in uses where whole(&w, use.block).block == root) else { return true }
-  let first = uses[start].step
-  // The loop within the turn that the first write stands in, the outermost of them.
   let body = block(&w, to).body
-  var around = nowhere
-  here = first
-  while here != nowhere and c.place(here).region != body bound nowhere {
-    here = owner(&c, here)
-    if here != nowhere and c.step(here).op == .loop { around = here }
-  }
-  for k in 0..length(uses) {
-    if not leads_to(&c, &w, uses[k].block, to) { continue }
-    if k > start and not is_apart(&c, first, uses[k].step) { return false }
-    if around != nowhere and here != nowhere and stands_under(&c, uses[k].step, around) { return false }
+  // The regions whose first write was looked at: a later write in one of them says nothing more.
+  let sides = stack(Lists.List(u32))
+  for j in 0..length(uses) {
+    if whole(&w, uses[j].block).block != root { continue }
+    let first = uses[j].step
+    let side = c.place(first).region
+    if any(for had in sides.used() { had == side }) { continue }
+    c.room.push(&sides, side)
+    // The loop within the turn that this write stands in, the outermost of them.
+    var around = nowhere
+    here = first
+    while here != nowhere and c.place(here).region != body bound nowhere {
+      here = owner(&c, here)
+      if here != nowhere and c.step(here).op == .loop { around = here }
+    }
+    for k in 0..length(uses) {
+      if not leads_to(&c, &w, uses[k].block, to) { continue }
+      if k > j and not is_apart(&c, first, uses[k].step) { return false }
+      if around != nowhere and here != nowhere and stands_under(&c, uses[k].step, around) { return false }
+    }
   }
   return true
 }
