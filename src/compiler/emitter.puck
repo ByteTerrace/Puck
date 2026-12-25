@@ -747,11 +747,10 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
     if round != 0 and not joined { break }
     let _ = Jumps.run(&n, k.prologue)
   }
-  Jumps.copy_ends(&n, k.prologue)
   finish(&k, &made.code, &from)
 }
 
-// Makes the bytes of the notes, and says where in them everything is that was marked.
+// Makes the bytes of the notes, twice where [Jumps.copy_ends] finds a jump that is no shorter than its end.
 positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   let n = &k.w.notes
   if k.w.short != 0 {
@@ -759,19 +758,30 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
     made.step = sat(k.w.short - 1)
     return
   }
-  let notes = n.body.used()
-  // An instruction has 15 bytes at most, and the gap in front of a loop 63.
-  let code = room([u8; 64 * u64(length(notes))], &from) else { return }
-  let placed = room([Assembler.Placed; length(notes)], &from) else { return }
-  let labels = room([u32; n.labels], &from) else { return }
-  let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
-  if own.wrong != 0 {
-    made.fault = .instruction
-    made.wrong = notes[own.wrong - 1] else Assembler.Note()
+  for copied in stack([false, true]) {
+    let notes = n.body.used()
+    // An instruction has 15 bytes at most, and the gap in front of a loop 63.
+    let code = room([u8; 64 * u64(length(notes))], &from) else { return }
+    let placed = room([Assembler.Placed; length(notes)], &from) else { return }
+    let labels = room([u32; n.labels], &from) else { return }
+    let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
+    if own.wrong != 0 {
+      made.fault = .instruction
+      made.wrong = notes[own.wrong - 1] else Assembler.Note()
+      return
+    }
+    if not copied and Jumps.copy_ends(&n, k.prologue, placed) { continue }
+    made.bytes = code[0..own.length] else { return }
+    made.line = own.line
+    tell(&k, &made, own, placed)
     return
   }
-  made.bytes = code[0..own.length] else { return }
-  made.line = own.line
+}
+
+// Says where in the code everything is that was marked.
+positional fn tell(k: &Walk, made: &Code, own: Assembler.Finished, placed: [Assembler.Placed]) {
+  let n = &k.w.notes
+  let notes = n.body.used()
   let end = Assembler.Placed(at = own.length, size = 0, field = 0)
   made.body = (placed[n.split] else end).at
   for i in 0..n.marks.count {
@@ -783,7 +793,7 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   if k.framed {
     for i in 0..length(notes) {
       if notes[i].what != .instruction or notes[i].row != ret { continue }
-      n.supply.push(&made.told, Told(at = placed[i].at, mark = .leave, number = 0))
+      n.supply.push(&made.told, Told(at = (placed[i] else end).at, mark = .leave, number = 0))
     }
   }
   for i in 0..n.outside.count {

@@ -10,8 +10,8 @@
 /// - What stands behind a `jmp` or a return, up to a label that some jump goes to, never runs and is left out.
 ///
 /// Each of them makes room for the others, so they run until nothing changes. A label that no jump goes to then is left
-/// out, so that no pass takes it for a way in. At the very end [copy_ends] has a copy of the shortest ends in place of
-/// the jumps to them.
+/// out, so that no pass takes it for a way in. Once it is known how long each jump is, [copy_ends] has a copy of the
+/// end in place of a jump to one that is no longer.
 module Jumps
 import Arenas
 import Assembler
@@ -73,43 +73,44 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
   return true
 }
 
-/// Puts a copy of an end in place of each `jmp` to it from the note [first] on, if the end has two bytes at most: no
-/// jump has less. That is a return, or one behind the `pop` of a register that takes no prefix. [Tails] has to be done,
-/// since it joins no returns. Windows knows such an end wherever it stands by its instructions, and no table names it.
-export positional fn copy_ends(n: &Notes.Notes, first: u32) {
+/// Puts a copy of an end in place of each `jmp` to it from the note [first] on, if the end takes no more bytes than the
+/// jump: two or five. Where the code of each note lies says [placed], so the notes are to be assembled again if this
+/// returns true. [Tails] has to be done, since it joins no returns. Windows knows by its instructions where an end
+/// gives the frame back, wherever that stands, and takes what comes before that for the body, so no table names it.
+export positional fn copy_ends(n: &Notes.Notes, first: u32, placed: [Assembler.Placed]) -> bool {
   let notes = n.body.used()
-  let count = u32(length(notes)) else { return }
-  // By label the first note of the end that it binds, and one more, or 0.
-  let short: &[u32] = n.supply.zeros(n.labels)
+  let count = u32(min(length(notes), length(placed))) else { return false }
+  // By label the note that binds it, and one more, or 0.
+  let places: &[u32] = n.supply.zeros(n.labels)
   let ends: &[u32] = n.supply.zeros(count)
-  if n.supply.short { return }
-  for i in 0..count {
-    if notes[i].what == .bind and is_short(notes, i) { short[notes[i].label] = i + 1 else { return } }
-  }
+  if n.supply.short { return false }
+  for i in 0..count { if notes[i].what == .bind { places[notes[i].label] = i + 1 else { return false } } }
   var found = false
   for i in first..count {
     let own = notes[i]
     if own.what != .jump or own.row != Notes.jump_always { continue }
-    let end = short[own.label] else 0
-    if end == 0 { continue }
+    let end = places[own.label] else 0
+    if end == 0 or not is_end(notes, placed, end, placed[i].size) { continue }
     ends[i] = end else { break }
     found = true
   }
-  if not found { return }
+  if not found { return false }
   n.rearrange([], [], [], ends)
   // An end that no jump goes to any more may never run.
   let _ = run(&n, first)
+  return true
 }
 
-// Whether what stands behind the label at [at] is an end of two bytes at most.
-positional fn is_short(notes: [Assembler.Note], at: u32) -> bool {
-  var popped = false
-  for n in (notes[at..] else []) {
-    if n.what == .bind { continue }
-    if n.what != .instruction { return false }
-    if n.row == ret { return true }
-    if popped or n.row != pop or n.size != 8 or n.count != 1 or n.a >= 8 { return false }
-    popped = true
+// Whether the code from the note [at] on goes up to a return without a jump and takes at most so many bytes. In five no
+// instruction has room that holds an address outside, with the return behind it, so none of `outside` is copied.
+positional fn is_end(notes: [Assembler.Note], placed: [Assembler.Placed], at: u32, most: u32) -> bool {
+  var all: u32 = 0
+  for k in u64(at)..min(length(notes), length(placed)) {
+    let n = notes[k]
+    if n.what == .jump or n.what == .align { return false }
+    sat(all += placed[k].size)
+    if all > most { return false }
+    if not Notes.goes_on(n) { return n.row == ret }
   }
   return false
 }
@@ -289,10 +290,15 @@ example {
   n.put(pop, 8, 1, 5, 0)
   n.put(ret, 4, 0, 0, 0)
   n.gather()
-  copy_ends(&n, 0)
+  let copied = assembled_and_copied(&n)
   let notes = n.body.used()
   // test, je other, pop, ret, other:, mov, pop, ret
-  length(notes) == 8 and notes[2] == notes[6] and notes[2].row == pop and notes[3].row == ret and notes[7].row == ret
+  copied
+      and length(notes) == 8
+      and notes[2] == notes[6]
+      and notes[2].row == pop
+      and notes[3].row == ret
+      and notes[7].row == ret
   let mark = n.marks.get(0) else { return false }
   notes[4].what == .bind and mark.note == 5 and mark.mark == .begin
 }
@@ -318,23 +324,41 @@ example {
   length(notes) == 2 and notes[1].row == ret
 }
 
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 32768]))
-  let n = stack(Notes.Notes)
-  n.supply.open(&arena.source)
+// Has [copy_ends] look at the notes as they are assembled.
+positional fn assembled_and_copied(n: &Notes.Notes) -> bool {
+  let placed = stack([Assembler.Placed; 64])
+  let to = stack([u8; 512])
+  let notes = n.body.used()
+  let made = Assembler.assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 8]))
+  return made.wrong == 0 and copy_ends(&n, 0, placed[0..length(notes)] else [])
+}
+
+// A jump over [between] steps of three bytes to an end of five: `pop` of r12, rbx and rbp, and `ret`.
+positional fn far_end(n: &Notes.Notes, between: u32) {
   let other = n.new_label()
   let end = n.new_label()
   n.jump_if_so(.equal, other)
   n.jump(end)
   n.bind(other, 0)
-  n.add(on("mov", 3, 1))
+  for _ in 0..between { n.add(on("mov", 3, 1)) }
   n.bind(end, 0)
-  // The `pop` of r12 takes a prefix, so a copy would be longer than a jump may be.
-  n.put(pop, 8, 1, 12, 0)
+  for r in stack([12u8, 3, 5]) { n.put(pop, 8, 1, r, 0) }
   n.put(ret, 4, 0, 0, 0)
   n.gather()
-  copy_ends(&n, 0)
-  let notes = n.body.used()
-  length(notes) == 7 and notes[1].what == .jump
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let near = stack(Notes.Notes)
+  let far = stack(Notes.Notes)
+  near.supply.open(&arena.source)
+  far.supply.open(&arena.source)
+  far_end(&near, 42)
+  far_end(&far, 43)
+  // Over 126 bytes the jump has two, and the copy would be longer. Over 129 it has five.
+  not assembled_and_copied(&near) and assembled_and_copied(&far)
+  let notes = far.body.used()
+  // je other, pop, pop, pop, ret, other:, 43 times mov, pop, pop, pop, ret
+  length(notes) == 53 and notes[1].row == pop and notes[1].a == 12 and notes[4].row == ret and notes[5].what == .bind
 }
