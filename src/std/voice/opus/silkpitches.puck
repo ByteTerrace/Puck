@@ -209,7 +209,7 @@ positional fn pitch_analysis_core(
   var length_d_comp: i32 = 0
   i = 16
   while i < 147 bound 65536 else { return 0 } {
-    let is_7 = (d_comp[i - 13] > 0) else false
+    let is_7 = (d_comp[i - 13] > 0)
     if is_7 {
       d_comp[length_d_comp] = wrap(i - 2) else { return 0 }
       wrap(length_d_comp += 1)
@@ -229,7 +229,7 @@ positional fn pitch_analysis_core(
     let target_ptr_9 = target_ptr[target_ptr_at..] else { return 0 }
     energy_target = wrap(SilkMaths.inner_prod_aligned(target_ptr_8, target_ptr_9, OpusSizes.sf_length_8khz) + 1)
     for j in 0..length_d_comp {
-      d = d_comp[j] else 0
+      d = d_comp[j]
       basis_ptr_at = wrap(target_ptr_at - d)
       // Check that we are within range of the array
       let target_ptr_10 = target_ptr[target_ptr_at..]
@@ -290,7 +290,7 @@ positional fn pitch_analysis_core(
   }
   var ccmax_new: i32
   for k in 0..length_d_srch {
-    d = d_srch[k] else 0
+    d = d_srch[k]
     for j in 0..nb_cbk_search {
       cc[j] = 0 else { return 0 }
       i = 0
@@ -306,9 +306,9 @@ positional fn pitch_analysis_core(
     var cbimax_new: i32 = 0
     i = 0
     while i < nb_cbk_search bound 65536 else { return 0 } {
-      let is_14 = (cc[i] > ccmax_new) else false
+      let is_14 = (cc[i] > ccmax_new)
       if is_14 {
-        ccmax_new = cc[i] else 0
+        ccmax_new = cc[i]
         cbimax_new = i
       }
       wrap(i += 1) else { return 0 }

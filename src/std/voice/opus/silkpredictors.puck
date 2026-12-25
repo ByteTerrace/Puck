@@ -338,7 +338,7 @@ export positional fn a2nlsf(nlsf: &[i16], a_q16: &[i32], d: i32) {
   while true bound 65536 else { return } {
     // Evaluate polynomial
     // Q12
-    var xhi: i32 = SilkTables.lsfcos_tab_fix_q12[k] else 0
+    var xhi: i32 = SilkTables.lsfcos_tab_fix_q12[k]
     var yhi: i32 = a2nlsf_eval_poly(&p, xhi, dd)
     // Detect zero crossing
     if (ylo <= 0 and yhi >= thr) or (ylo >= 0 and yhi <= -thr) {
@@ -390,7 +390,7 @@ export positional fn a2nlsf(nlsf: &[i16], a_q16: &[i32], d: i32) {
       p = &pq[root_ix & 1]
       // Evaluate polynomial
       // Q12
-      xlo = SilkTables.lsfcos_tab_fix_q12[k - 1] else 0
+      xlo = SilkTables.lsfcos_tab_fix_q12[k - 1]
       ylo = wrap(wrap(1 - (root_ix & 2)) << 12)
     } else {
       // Increment loop counter

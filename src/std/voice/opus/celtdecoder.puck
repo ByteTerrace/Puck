@@ -518,9 +518,9 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
       let decay_length: i32 = exc_length >> 1
       i = 0
       while i < decay_length bound 65536 else { return } {
-        var e: i16 = exc_2[exc_at + (OpusSizes.max_period - decay_length + i)] else 0
+        var e: i16 = exc_2[exc_at + (OpusSizes.max_period - decay_length + i)]
         e1 = wrap(e1 + (OpusMaths.mult16_16(e, e) >> (shift & 31)))
-        e = exc_2[exc_at + (OpusSizes.max_period - 2 * decay_length + i)] else 0
+        e = exc_2[exc_at + (OpusSizes.max_period - 2 * decay_length + i)]
         e2 = wrap(e2 + (OpusMaths.mult16_16(e, e) >> (shift & 31)))
         wrap(i += 1)
       }
