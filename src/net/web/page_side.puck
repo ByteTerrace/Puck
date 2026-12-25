@@ -70,6 +70,9 @@ export fn begin() {
   Surroundings.put(&t, .file_keep, address(keep_file))
   Surroundings.put(&t, .file_remove, address(remove_file))
   Surroundings.put(&t, .file_move, address(move_file))
+  Surroundings.put(&t, .file_look, address(look_file))
+  Surroundings.put(&t, .file_make, address(make_file))
+  Surroundings.put(&t, .why_not, address(why_not))
   Surroundings.put(&t, .fetch, address(fetch))
   Surroundings.put(&t, .fetched, address(fetched))
   Surroundings.put(&t, .fetch_read, address(fetch_read))
@@ -177,6 +180,28 @@ fn open_file(path: ptr, how: u32) -> u64 {
   if how == 1 { let _ = Os.remove(path = path) }
   return Os.open_over(path = path)
 }
+
+fn look_file(path: ptr, to: ptr, code: ptr) -> u32 {
+  let file = Os.open_read(path = path)
+  store(u64, to, file)
+  if file != 0 { return 0 }
+  store(u32, code, Os.last_error())
+  return if Os.absent() then 1 else 2
+}
+
+// Threads of a page take turns, and nobody else has its files.
+fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
+  let there = Os.open_read(path = path)
+  if there != 0 {
+    Os.close(file = there)
+    return 1
+  }
+  let is_absent = Os.absent()
+  store(u32, code, Os.last_error())
+  return if is_absent and keep_file(path = path, bytes = bytes, count = count) == 1 then 0 else 2
+}
+
+fn why_not() -> u32 { return Os.last_error() }
 
 fn size_of(file: u64) -> i64 {
   let size = Os.file_size(file = file) else { return -1 }

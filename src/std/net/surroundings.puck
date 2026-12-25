@@ -62,9 +62,12 @@ export enum Task: u32 {
   post = 46
   take_post = 47
   wait_links = 48
+  file_look = 49
+  file_make = 50
+  why_not = 51
 }
 
-const tasks: u32 = 49
+const tasks: u32 = 52
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
@@ -129,6 +132,9 @@ foreign puck {
   fn closes(number: u64)
   fn keeps_file(path: ptr, bytes: ptr, count: u64) -> u32
   fn removes(path: ptr) -> u32
+  fn looks(path: ptr, to: ptr, code: ptr) -> u32
+  fn makes(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32
+  fn says_why() -> u32
   fn moves_file(from: ptr, to: ptr) -> u32
   fn connects(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
   fn secures(link: u64, host: ptr, count: u64, pin: ptr, pin_count: u64, until: u64) -> u32
@@ -272,6 +278,52 @@ export positional fn open_file(path: [u8], use: Use) -> u64 {
   return opens(at = f, path = address(path), how = u32(use))
 }
 
+/// Whether a file could be opened: it is `there`, there is `none`, or it is `closed`, which is all else, such as no
+/// permission, a share that is away or another program that holds it.
+export enum Look { there none closed }
+
+/// Opens the file [path] for reading and writes it to [file], or says what the system says: only `none` means that
+/// there is no such file. [code] gets the number of the error.
+export positional fn look(path: [u8], file: &[u64; 1], code: &[u32; 1]) -> Look {
+  let f = own(.file_look)
+  file[0] = 0
+  code[0] = 0
+  if f == null or not ends_with_zero(path) { return .closed }
+  return match looks(at = f, path = address(path), to = address(file), code = address(code)) {
+    0 { .there }
+    1 { .none }
+    else { .closed }
+  }
+}
+
+/// What came of making a file. `already` says that there is one, which is as it was.
+export enum Made { made already failed }
+
+/// Makes the file [path] with [bytes] for this user alone if there is none. It appears whole, and one that is there
+/// stays whole, also if two programs do this at once. [code] gets the number of the error if it `failed`.
+export positional fn make_file(path: [u8], bytes: [u8], code: &[u32; 1]) -> Made {
+  let f = own(.file_make)
+  code[0] = 0
+  if f == null or not ends_with_zero(path) { return .failed }
+  return match makes(
+    at = f,
+    path = address(path),
+    bytes = address(bytes),
+    count = length(bytes),
+    code = address(code),
+  ) {
+    0 { .made }
+    1 { .already }
+    else { .failed }
+  }
+}
+
+/// The number of the error for which a file was last not kept, moved, read or written, by whatever thread.
+export positional fn why_not() -> u32 {
+  let f = own(.why_not)
+  return if f == null then 0 else says_why(at = f)
+}
+
 /// Returns the bytes of [file].
 export positional fn size_of(file: u64) -> u64? {
   let f = own(.file_size)
@@ -299,7 +351,8 @@ export positional fn close_file(file: u64) {
 }
 
 /// Puts [bytes] in the place of the file [path] in one step, as a file that only the user of the program can read.
-/// Makes the folder that it lies in if there is none.
+/// Makes the folder that it lies in if there is none. A loss of power leaves the old file or the new one. It also takes
+/// the place of a file that could not be read, so whoever keeps something looks first ([look]).
 export positional fn keep_file(path: [u8], bytes: [u8]) -> bool {
   let f = own(.file_keep)
   return f != null
@@ -428,10 +481,13 @@ export positional fn take_post(box: u64, from: &[u8; 18], to: &[u8], until: u64)
   )
 }
 
-/// Waits until something has come over one of [links], which are connections and boxes, or until the clock is at [until].
+/// Waits until something has come over one of [links], which are connections and boxes, or until the clock is at
+/// [until].
 export positional fn wait_links(links: [u64], until: u64) {
   let f = own(.wait_links)
-  if f != null and length(links) > 0 { waits_links(at = f, list = address(links), count = u32(min(length(links), 16)), until = until) }
+  if f != null and length(links) > 0 {
+    waits_links(at = f, list = address(links), count = u32(min(length(links), 16)), until = until)
+  }
 }
 
 // ---- Requests of a page

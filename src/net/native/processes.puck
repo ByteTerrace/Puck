@@ -53,6 +53,9 @@ foreign c {
   fn wait_program(process: i32, status: ptr, options: i32) -> i32
   fn send_signal(process: i32, signal: i32) -> i32
   fn set_group(process: i32, group: i32) -> i32
+  fn move_as(from: ptr, to: ptr, how: u32) -> i32
+  fn rename_as(a: i32, from: ptr, b: i32, to: ptr, how: u32) -> i32
+  fn link_as(from: ptr, to: ptr) -> i32
   fn open_as(path: ptr, flags: i32, mode: u32) -> i32
   fn move_place(file: i32, bytes: ptr, count: u64, place: i64) -> i64
   fn get_text(name: ptr) -> ptr
@@ -140,6 +143,28 @@ export positional fn open_private(path: ptr) -> u64 {
   // O_WRONLY, O_CREAT, O_EXCL and O_CLOEXEC with the mode 0600.
   let file = open_as(at = opens, path = path, flags = 0x800C1, mode = 384)
   return if file < 0 then 0 else u64(file) + 1
+}
+
+/// Moves the file [from] to [to] if nothing is there, in one step. Otherwise the error is that there is one.
+export positional fn move_new(from: ptr, to: ptr) -> bool {
+  if Os.system == "win" {
+    let moves = kernel(name = "MoveFileExW")
+    let one = stack([u16; 1100])
+    let two = stack([u16; 1100])
+    let _ = Utf16.from_utf8(text = Bytes.borrow_c_string(p = from), to = &one[0..1099]) else { return false }
+    let _ = Utf16.from_utf8(text = Bytes.borrow_c_string(p = to), to = &two[0..1099]) else { return false }
+    // MOVEFILE_WRITE_THROUGH, and not MOVEFILE_REPLACE_EXISTING.
+    return moves != null and move_as(at = moves, from = address(one), to = address(two), how = 8) != 0
+  }
+  // renameat2 with RENAME_NOREPLACE. A file system without it says EINVAL, and then a second name for the file does the
+  // same, which it gets only if nobody has that.
+  let moves = libc(name = "renameat2")
+  if moves != null and rename_as(at = moves, a = -100, from = from, b = -100, to = to, how = 1) == 0 { return true }
+  if moves != null and Os.last_error() == 17 { return false }
+  let links = libc(name = "link")
+  if links == null or link_as(at = links, from = from, to = to) != 0 { return false }
+  let _ = Os.remove(path = from)
+  return true
 }
 
 /// Has the shell run [line] for [patience] ms at most, and gives what it wrote to its standard output in [to]. Returns

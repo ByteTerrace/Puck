@@ -44,11 +44,13 @@ export function net(program) {
   const signs = { name: 'ECDSA', hash: 'SHA-256' };
 
   // The key that seals what this browser keeps. It cannot be taken out of the browser, only used.
-  const own_key = async () => {
+  // To open something no new one is made: that could open nothing, and the old one may be back tomorrow.
+  const own_key = async makes => {
     const asks = (request, then) => new Promise((done, fails) => { request.onsuccess = () => done(request.result); request.onerror = () => fails(request.error); if (then) request.onupgradeneeded = () => then(request.result); });
     const base = await asks(indexedDB.open('puck.keys', 1), made => made.createObjectStore('keys'));
     const found = await asks(base.transaction('keys').objectStore('keys').get('own'));
     if (found) { base.close(); return found; }
+    if (!makes) { base.close(); throw new Error('the browser has no key any more'); }
     const made = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     // Another window can have been faster: then its key counts.
     const place = base.transaction('keys', 'readwrite').objectStore('keys');
@@ -151,7 +153,7 @@ export function net(program) {
     }),
     keep_sealed: waits(async (opens, bytes, count, to, room) => {
       try {
-        const own = await own_key(), given = copy(bytes, count);
+        const own = await own_key(!opens), given = copy(bytes, count);
         let made;
         if (opens) made = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: given.subarray(0, 12) }, own, given.subarray(12)));
         else {
