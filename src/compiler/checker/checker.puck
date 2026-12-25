@@ -1220,7 +1220,7 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     } else if kind == .Fact {
       own.params.count = sat(c.params.count - own.params.at)
       Clauses.read(&c, &own, part)
-    } else if kind != .Block and kind != .Where {
+    } else if kind != .Block and kind != .Where and kind != .Lineage {
       own.params.count = sat(c.params.count - own.params.at)
       if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
       let result = c.row(own.gives.type)

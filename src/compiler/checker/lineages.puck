@@ -12,19 +12,22 @@ const nowhere: u32 = Pir.nowhere
 
 /// Checks that no name of the declaration [block], whose parts are of [kind], stands there twice, whether it is one
 /// that it has, had or retires. Returns the run of those that a struct or a state retires, or 0. Variants have numbers,
-/// so these are parts of their own.
-export positional fn retired(c: &Checking.Checking, block: u32, kind: Grammar.SyntaxKind) -> u32 {
+/// so these are parts of their own. The scripts of the struct [of], or of the state if that is 0, have fields there
+/// too.
+export positional fn retired(c: &Checking.Checking, block: u32, kind: Grammar.SyntaxKind, of: u32) -> u32 {
   let all = stack(Lists.List(u32))
   var part = c.first(block)
   while part != nowhere bound nowhere {
     if c.kind(part) == kind { c.kept.push(&all, c.run(c.word(part, 0))) }
     part = c.after(block, part)
   }
+  for one in c.scripts.used() { if one.of == of { c.kept.push(&all, c.run(c.names.text(one.name))) } }
   part = c.first(block)
   while part != nowhere bound nowhere {
     if c.kind(part) == kind or c.kind(part) == .Retired { take(&c, &all, c.child(part, .Lineage), false) }
     part = c.after(block, part)
   }
+  for one in c.scripts.used() { if one.of == of { take(&c, &all, c.child(one.node, .Lineage), false) } }
   let from = all.count
   part = c.first(block)
   while part != nowhere bound nowhere {
