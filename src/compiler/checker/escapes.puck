@@ -261,7 +261,8 @@ struct Notes {
   epoch: u32             // How many calls and ways of the code came by now,
   used: Lists.List(u32)  // and the last of these in which each value was used.
   names: &[u32]          // What the source calls each value, or 0.
-  asked: Lists.List(u32)  // The truth values that were asked, each once.
+  asked: Lists.List(u32)  // The truth values that were asked, each once,
+  elements: Lists.List(u32)  // and the addresses of elements.
 }
 
 /// Notes where the addresses go in the code of the function [Checking.Checking.function].
@@ -283,6 +284,7 @@ export positional fn note(c: &Checking.Checking) {
     used = Lists.List(memory = []),
     names = code.room.zeros(first),
     asked = Lists.List(memory = []),
+    elements = Lists.List(memory = []),
   ))
   for one in c.named.used() {
     if one.value < length(n.names) and n.names[one.value] == 0 { n.names[one.value] = one.label }
@@ -680,6 +682,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     let goes: Checking.Goes = if op == .index then .each else .same
     let by = if op == .offset and step.operands.count != 1 then nowhere else further(&c, step)
     for from in code.reads(at) { tell_both(&c, goes, from, code.result(at), by) }
+    if op == .index { alike_element(&c, &n, at) }
   } else {
     // An address that is made of none leads anywhere, but for `null`.
     let is_new = op != .constant and not any(for from in code.reads(at) { is_address(&c, from) })
@@ -688,6 +691,42 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
       for from in code.reads(at) { tell_both(&c, .same, from, to, 0) }
     }
   }
+}
+
+// Notes that the step [at], which gives the address of an element, gives the one that a step before it does.
+positional fn alike_element(c: &Checking.Checking, n: &Notes, at: u32) {
+  let own = c.draft.code.result(at)
+  for one in n.elements.used() {
+    let is_same = is_same_value(&c, one, own) else false
+    if is_same {
+      tell(&c, .alike, one, own, 0)
+      return
+    }
+  }
+  if n.elements.count < most_asked { c.draft.code.room.push(&n.elements, own) }
+}
+
+// Whether the values [a] and [b] are one number or address, whatever the code read before: the same steps make them of
+// the same values.
+positional fn is_same_value(c: &Checking.Checking, a: u32, b: u32) -> bool depth 8 bound 256 {
+  if a == b { return true }
+  let code = &c.draft.code
+  let one = code.maker(a)
+  let two = code.maker(b)
+  if one == nowhere or two == nowhere or code.type(a) != code.type(b) { return false }
+  let x = code.step(one)
+  let y = code.step(two)
+  if x.op != y.op or x.number != y.number or x.shape != y.shape or x.mode != y.mode { return false }
+  if x.op == .constant {
+    let range = c.draft.known(a)[0].range
+    return range.low == range.high and range == c.draft.known(b)[0].range
+  }
+  let is_plain = x.op == .index or x.op == .convert or x.op == .prove or (x.op == .offset and x.extra.count + y.extra.count == 0)
+  if not is_plain or x.operands.count != y.operands.count or x.operands.count > 2 { return false }
+  for nth in 0..x.operands.count {
+    if not (is_same_value(&c, code.read_at(one, nth), code.read_at(two, nth)) else false) { return false }
+  }
+  return true
 }
 
 // Notes that the block with the number [at] makes the buffer [nth].
@@ -1317,7 +1356,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
           if join(&l, l.lends, from) { grows = true }
         }
         returned, room, used, param, given, counted, gets, answer { }
-        either, way, met, turns, again, over, runs, block, closed, done, decides, holds, typed { }
+        either, way, met, turns, again, over, runs, block, closed, done, decides, holds, typed, alike { }
         passed {
           let inside = c.insides.get(one.by) else 0
           let what = Checking.Origin(own = from.own & ~inside, lent = from.lent, out = from.out)

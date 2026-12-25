@@ -798,6 +798,7 @@ export enum Goes: u8 {
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
   /// The memory [Flow.to], which a [room] gave, is a row of structs that a view of the type [Flow.by] shows.
   typed = 34
+  alike = 35   /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
