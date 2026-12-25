@@ -24,9 +24,25 @@ export const murmur_prime: u32 = {
   wrap(prime)
 }
 
+/// The first prime after the second multiplier of the last steps of MurmurHash3, which xxHash takes in its place.
+export const murmur_second_prime: u32 = {
+  let prime = Primes.next_prime(n = 0xC2B2AE35) else 0
+  wrap(prime)
+}
+
+/// The first prime after a multiplier of Thomas Wang's, the fourth number of xxHash.
+export const wang_prime: u32 = {
+  let prime = Primes.next_prime(n = 0x27D4EB2D) else 0
+  wrap(prime)
+}
+
+/// A prime that Bob Jenkins used in a hash function for integers, the fifth number of xxHash.
+export const jenkins_prime: u32 = 0x165667B1
+
 // As the hashes that use them print them.
 example {
   golden == 0x9E3779B97F4A7C15 and golden & 1 == 1
   golden_prime == 0x9E3779B1 and golden_prime == 2654435761
   murmur_prime == 0x85EBCA77
+  murmur_second_prime == 3266489917 and wang_prime == 668265263 and jenkins_prime == 374761393
 }

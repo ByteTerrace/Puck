@@ -1,68 +1,45 @@
-/// Hashes of points on a grid, for noise and for choices that hang on a place, and never to look something up.
+/// Numbers for places on a grid, for noise and for choices that hang on a place, and never to look something up.
 ///
-/// The same seed and point always give the same number, in every version of std, and no table is kept. Take [MulCrc] to
-/// look something up and [Random] for draws that follow each other.
+/// The same seed and place always give the same number, on every machine and in shaders, and no table is kept. Any bit
+/// of a number is as good as any other, so one of them can be cut into several small ones. Take [MulCrc] to look
+/// something up and [Random] for draws that follow each other.
 module Lattices
+import Angles
 import Multipliers
-import Primes
 
-// PCG3D from "Hash Functions for GPU Rendering" (Jarzynski and Olano, 2020). Each lane takes one step of a linear
-// congruential generator, and then the lanes are mixed. The result is x, so only the first update of the last round is
-// needed.
+// The rounds and the end of xxHash32 (Collet, 2014), one round for each coordinate but the last. "Hash Functions for GPU
+// Rendering" (Jarzynski and Olano, Journal of Computer Graphics Techniques 9(3), 2020) names it beside PCG3D as one of
+// the two to take. PCG3D stood here before: of its numbers the high bits of a coordinate never reach the low bits, and
+// some bits of the upper half change for 3 or for 7 of 10 places where they should for 5. It took as long.
 
-// Knuth suggested the multiplier. No formula gives it.
-const multiplier: u32 = 1664525
+// How far a round turns the bits, and by how many the end lays them on themselves, as xxHash32 does.
+const turned = 17
+const first_shift = 15
+const second_shift = 13
+const last_shift = 16
 
-// The fractional part of the square root of 5, rounded down to steps of 2^-32.
-const root5: u64 = Primes.root_fraction(rank = 2, cube = false) >> bits(u32)
+fn turn(x: u32xN) -> u32xN where N in 1..=4 { return (x << turned) | (x >> (bits(u32) - turned)) }
 
-const increment: u32 = {
-  let prime = Primes.previous_prime(n = root5) else 0
-  wrap(prime)
+/// The number of the row [y] of a grid of numbers. [along] gives those in it. What several places share is worked out
+/// once so: a plane of space is the `row` of a seed, and [hash3] is `along(row = row(seed = row(seed = seed, y = z), y
+/// = y), x = x)`.
+export fn row(seed: u32xN, y: i32xN) -> u32xN where N in 1..=4 {
+  return wrap(turn(x = wrap(seed + Multipliers.jenkins_prime + wrap(u32(y)) * Multipliers.murmur_second_prime))
+      * Multipliers.wang_prime)
 }
 
-// The value in the generator `ranqd1` of "Numerical Recipes", from which the paper takes both numbers.
-example { increment == 1013904223 }
-
-// The mix lays the high half of a lane on the low one.
-const half = bits(u32) / 2
-
-fn pcg3d(a: u32xN, b: u32xN, c: u32xN) -> u32xN where N in 1..=4 {
-  var x = wrap(a * multiplier + increment)
-  var y = wrap(b * multiplier + increment)
-  var z = wrap(c * multiplier + increment)
-  wrap(x += y * z)
-  wrap(y += z * x)
-  wrap(z += x * y)
-  x = x ^ (x >> half)
-  y = y ^ (y >> half)
-  z = z ^ (z >> half)
-  return wrap(x + y * z)
+/// The number at [x] in a [row].
+export fn along(row: u32xN, x: i32xN) -> u32xN where N in 1..=4 {
+  var h = wrap(row + wrap(u32(x)) * Multipliers.murmur_second_prime)
+  h = wrap((h ^ (h >> first_shift)) * Multipliers.murmur_prime)
+  h = wrap((h ^ (h >> second_shift)) * Multipliers.murmur_second_prime)
+  return h ^ (h >> last_shift)
 }
 
-// Mixed into the seed so that equal coordinates on different axes hash differently.
-const y_salt: u32 = Multipliers.golden >> bits(u32)
-const z_salt: u32 = Multipliers.murmur_prime
-
-/// Returns a deterministic `u32` hash for each 3D lattice point ([x], [y], [z]) and [seed], in up to four lanes at
-/// once. For a seed that differs by world, take one `random_at` from a timeless source.
-export fn hash3(seed: u32, x: i32xN, y: i32xN, z: i32xN) -> u32xN where N in 1..=4 {
-  return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ (seed ^ y_salt), c = wrap(u32(z)) ^ (seed ^ z_salt))
-}
-
-identity(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
-  hash3(seed = seed, x = x, y = y, z = z).y == hash3(seed = seed, x = x.y, y = y.y, z = z.y)
-  hash3(seed = seed, x = x, y = y, z = z).z == hash3(seed = seed, x = x.z, y = y.z, z = z.z)
-}
-
-example {
-  hash3(seed = 0, x = 0, y = 0, z = 0) == 607769583
-  hash3(seed = 3, x = -1, y = 2, z = 4) == 316431373
-}
-
-/// Returns a deterministic `u32` hash for each 2D lattice point ([x], [y]) and [seed], in up to four lanes at once.
+/// The number at ([x], [y]) for [seed], for up to four places at once. For a seed that differs by world, take one
+/// `random_at` from a timeless source.
 export fn hash2(seed: u32, x: i32xN, y: i32xN) -> u32xN where N in 1..=4 {
-  return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = u32xN(seed))
+  return along(row = row(seed = u32xN(seed), y = y), x = x)
 }
 
 identity(seed: u32, x: i32x4, y: i32x4) {
@@ -70,7 +47,268 @@ identity(seed: u32, x: i32x4, y: i32x4) {
   hash2(seed = seed, x = x, y = y).w == hash2(seed = seed, x = x.w, y = y.w)
 }
 
+workload(seed: u32, x: i32, y: i32) { hash2(seed = seed, x = x, y = y) }
+
+/// The number at ([x], [y], [z]) for [seed], for up to four places at once.
+export fn hash3(seed: u32, x: i32xN, y: i32xN, z: i32xN) -> u32xN where N in 1..=4 {
+  return along(row = row(seed = row(seed = u32xN(seed), y = z), y = y), x = x)
+}
+
+identity(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
+  hash3(seed = seed, x = x, y = y, z = z).y == hash3(seed = seed, x = x.y, y = y.y, z = z.y)
+}
+
+workload(seed: u32, x: i32, y: i32, z: i32) { hash3(seed = seed, x = x, y = y, z = z) }
+
+/// The number at ([x], [y], [z], [w]) for [seed], for up to four places at once.
+export fn hash4(seed: u32, x: i32xN, y: i32xN, z: i32xN, w: i32xN) -> u32xN where N in 1..=4 {
+  return along(row = row(seed = row(seed = row(seed = u32xN(seed), y = w), y = z), y = y), x = x)
+}
+
+identity(seed: u32, x: i32x4, y: i32x4, z: i32x4, w: i32x4) {
+  hash4(seed = seed, x = x, y = y, z = z, w = w).z == hash4(seed = seed, x = x.z, y = y.z, z = z.z, w = w.z)
+}
+
+workload(seed: u32, x: i32, y: i32, z: i32, w: i32) { hash4(seed = seed, x = x, y = y, z = z, w = w) }
+
+// Beside each other, over small coordinates and small seeds, as noise asks for them.
+const places = 256
+
+// The numbers that lie beside each other in a row, a column and a plane, and those of the next seed.
+fn near(k: u32, i: u32) -> u32 {
+  let x = i32(i % 16) - 8
+  let y = i32(i / 16) - 8
+  return match k {
+    0 { hash3(seed = 1, x = x, y = y, z = 0) }
+    1 { hash3(seed = 1, x = wrap(x + 1), y = y, z = 0) }
+    2 { hash3(seed = 1, x = x, y = wrap(y + 1), z = 0) }
+    3 { hash3(seed = 1, x = x, y = y, z = 1) }
+    4 { hash3(seed = 2, x = x, y = y, z = 0) }
+    else { hash2(seed = 1, x = x, y = y) }
+  }
+}
+
+// Avalanche: whichever bit of the seed or of a coordinate changes, each bit of the number changes for about half of the
+// places. The bounds are six times the usual deviation of 256 throws of a coin, which is 8.
+property(bit: u32 in 0..4 * bits(u32)) {
+  let counts = stack([u32; 32])
+  for i in 0..places {
+    let (x, y, z) = (i32(i % 16) - 8, i32(i / 16) - 8, i32(i % 7))
+    let one = 1u32 << (bit % bits(u32))
+    let to = bit / bits(u32)
+    let was = hash3(seed = i % 5, x = x, y = y, z = z)
+    let now = hash3(
+      seed = (i % 5) ^ (if to == 0 then one else 0),
+      x = x ^ wrap(i32(if to == 1 then one else 0)),
+      y = y ^ wrap(i32(if to == 2 then one else 0)),
+      z = z ^ wrap(i32(if to == 3 then one else 0)),
+    )
+    for b in 0..32 { counts[b] = wrap(counts[b] + (((was ^ now) >> b) & 1)) }
+  }
+  all(for n in counts { n >= places / 2 - 48 and n <= places / 2 + 48 })
+}
+
+// Neither the numbers nor whether those of two neighbours agree in a bit favour either value.
+property(k: u32 in 0..=5, b: u32 in 0..bits(u32)) {
+  let ones = count(for i in 0..places where (near(k = k, i = i) >> b) & 1 == 1)
+  ones >= places / 2 - 48 and ones <= places / 2 + 48
+  if k == 0 { return true }
+  let same = count(for i in 0..places where ((near(k = k, i = i) ^ near(k = 0, i = i)) >> b) & 1 == 0)
+  same >= places / 2 - 48 and same <= places / 2 + 48
+}
+
+/// A grid of numbers. A coordinate is taken `&` its mask first, so a mask of `2^k - 1` makes everything that is drawn
+/// from the grid come again after `2^k` cells, without a seam, for a world whose ends meet. The mask -1 never repeats.
+export struct Lattice { seed: u32 = 0 x: i32 = -1 y: i32 = -1 z: i32 = -1 }
+
+/// The grid of octave [k] of [of], whose cells are `2^k` times as fine: another seed, and masks that repeat at the same
+/// places as [of] does.
+export fn octave(of: Lattice, k: u32 in 0..bits(u32)) -> Lattice {
+  let more: i32 = wrap((1i32 << k) - 1)
+  return Lattice(
+    seed = wrap(of.seed + k * golden),
+    x = (of.x << k) | more,
+    y = (of.y << k) | more,
+    z = (of.z << k) | more,
+  )
+}
+
+const golden: u32 = Multipliers.golden >> bits(u32)
+
+property(seed: u32, m: u32 in 0..16, k: u32 in 0..16, x: i32) {
+  let of = Lattice(seed = seed, x = (1i32 << m) - 1)
+  octave(of = of, k = 0) == of
+  octave(of = Lattice(seed = seed), k = k) == Lattice(seed = wrap(seed + k * golden))
+  // A cell of the octave lies in the cell of `of` that the mask gives.
+  (x & octave(of = of, k = k).x) >> k == ((x >> k) & of.x)
+}
+
+/// The numbers of the corners (x, y), (x + 1, y), (x, y + 1) and (x + 1, y + 1) of a cell of [on].
+export fn corners(on: Lattice, x: i32, y: i32) -> u32x4 {
+  let (west, east) = (x & on.x, wrap(x + 1) & on.x)
+  let south = row(seed = on.seed, y = y & on.y)
+  let north = row(seed = on.seed, y = wrap(y + 1) & on.y)
+  return along(row = (south, south, north, north), x = (west, east, west, east))
+}
+
+/// The four corners of a cell of space on the side [z] of it.
+export fn corners3(on: Lattice, x: i32, y: i32, z: i32) -> u32x4 {
+  return corners(on = Lattice(seed = row(seed = on.seed, y = z & on.z), x = on.x, y = on.y), x = x, y = y)
+}
+
+property(on: Lattice, x: i32, y: i32, z: i32) {
+  let all = corners3(on = on, x = x, y = y, z = z)
+  all.y == hash3(seed = on.seed, x = wrap(x + 1) & on.x, y = y & on.y, z = z & on.z)
+  all.z == hash3(seed = on.seed, x = x & on.x, y = wrap(y + 1) & on.y, z = z & on.z)
+}
+
+/// The cell that a coordinate lies in. That of a `fixed64` wraps to `i32`, and that of a `float32` ends at its limits.
+export positional fn whole(x: fixed64) -> i32 { return wrap(floor(x)) }
+/// The cell that a coordinate lies in, for shaders.
+export positional fn whole(x: float32) -> i32 { return sat(floor(x)) }
+
+/// The place of a coordinate in its cell.
+export positional fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & greatest(u16)) }
+/// The place of a coordinate in its cell, for shaders.
+export positional fn part(x: float32) -> float32 { return fract(x) }
+
+property(x: fixed64 in -1000000..=1000000) { whole(x) + part(x) == x }
+
+// The cosines of 1/32, 3/32, 5/32 and 7/32 of a turn, as steps of a `fixed64`, so that ticks and shaders have the same
+// ones.
+const cosines: [fixed64; 4] = [for i in 0..4 { fixed64(Angles.cos(turns = unit64(fixed64(2 * i + 1) / 32))) }]
+const first: fixed64 = cosines[0]
+const second: fixed64 = cosines[1]
+const seventh: fixed64 = cosines[2]
+const last: fixed64 = cosines[3]
+
+/// One of 16 directions in a plane, each as likely as any other, as a vector of length 1. None lies along an axis or a
+/// diagonal, where it would stand out.
+export positional fn way2(word: u32) -> fixed64x2 in -1..=1 {
+  let long = if word & 1 != 0 then second else first
+  let short = if word & 1 != 0 then seventh else last
+  let x = if word & 2 != 0 then short else long
+  let y = if word & 2 != 0 then long else short
+  return (if word & 4 != 0 then -x else x, if word & 8 != 0 then -y else y)
+}
+
+/// [way2] for shaders, to the bit.
+export positional fn float_way2(word: u32) -> float32x2 {
+  let long = float32(if word & 1 != 0 then second else first)
+  let short = float32(if word & 1 != 0 then seventh else last)
+  let x = if word & 2 != 0 then short else long
+  let y = if word & 2 != 0 then long else short
+  return (if word & 4 != 0 then -x else x, if word & 8 != 0 then -y else y)
+}
+
+// The corners of an icosahedron are the cyclic orders of (0, 1, golden ratio), with each sign, over the length of that.
+const golden_ratio = 1.618033988749895
+const edge: fixed64 = sqrt(1.0fixed64 / (1 + golden_ratio * golden_ratio))
+const corner: fixed64 = sqrt(golden_ratio * golden_ratio / (1.0fixed64 + golden_ratio * golden_ratio))
+
+/// One of the 12 directions to the corners of an icosahedron, each as likely as any other, as a vector of length 1. No
+/// 12 directions lie more evenly.
+export positional fn way3(word: u32) -> fixed64x3 in -1..=1 {
+  let a = if word & 1 != 0 then -edge else edge
+  let b = if word & 2 != 0 then -corner else corner
+  let axis = ((word >> 16) * 3) >> 16
+  return (
+    if axis == 0 then 0 else if axis == 1 then a else b,
+    if axis == 1 then 0 else if axis == 2 then a else b,
+    if axis == 2 then 0 else if axis == 0 then a else b
+  )
+}
+
+/// [way3] for shaders, to the bit.
+export positional fn float_way3(word: u32) -> float32x3 {
+  let a = float32(if word & 1 != 0 then -edge else edge)
+  let b = float32(if word & 2 != 0 then -corner else corner)
+  let axis = ((word >> 16) * 3) >> 16
+  return (
+    if axis == 0 then 0 else if axis == 1 then a else b,
+    if axis == 1 then 0 else if axis == 2 then a else b,
+    if axis == 2 then 0 else if axis == 0 then a else b
+  )
+}
+
+const third: fixed64 = sqrt(1.0fixed64 / 3)
+
+/// One of the 32 directions to the middles of the edges of a cube in four dimensions, as a vector of length 1.
+export positional fn way4(word: u32) -> fixed64x4 in -1..=1 {
+  let a = if word & 1 != 0 then -third else third
+  let b = if word & 2 != 0 then -third else third
+  let c = if word & 4 != 0 then -third else third
+  let axis = (word >> 3) & 3
+  return (
+    if axis == 0 then 0 else a,
+    if axis == 1 then 0 else if axis == 0 then a else b,
+    if axis == 2 then 0 else if axis == 3 then c else b,
+    if axis == 3 then 0 else c
+  )
+}
+
+/// [way4] for shaders, to the bit.
+export positional fn float_way4(word: u32) -> float32x4 {
+  let a = float32(if word & 1 != 0 then -third else third)
+  let b = float32(if word & 2 != 0 then -third else third)
+  let c = float32(if word & 4 != 0 then -third else third)
+  let axis = (word >> 3) & 3
+  return (
+    if axis == 0 then 0 else a,
+    if axis == 1 then 0 else if axis == 0 then a else b,
+    if axis == 2 then 0 else if axis == 3 then c else b,
+    if axis == 3 then 0 else c
+  )
+}
+
+// The directions have length 1, and all of them together none.
 example {
-  hash2(seed = 0, x = 0, y = 0) == 2611992518
-  hash2(seed = 3, x = -1, y = 2) == 1398477850
+  var plane: fixed64x2 = (0, 0)
+  var space: fixed64x3 = (0, 0, 0)
+  for i in 0..16 {
+    let way: fixed64x2 = way2(i)
+    plane += way
+    abs(way.x * way.x + way.y * way.y - 1) < 0.0001
+  }
+  for i in 0..12 {
+    let way: fixed64x3 = way3((((i / 4) * 0x5556) << 16) | (i % 4))
+    space += way
+    abs(way.x * way.x + way.y * way.y + way.z * way.z - 1) < 0.0001
+  }
+  plane == 0 and space == 0
+  // Each of the 32 has three lanes that are not 0, and no other is the same.
+  var change: fixed64x4 = (0, 0, 0, 0)
+  for i in 0u32..32 {
+    let way = way4(i)
+    change += way
+    abs(way.x * way.x + way.y * way.y + way.z * way.z + way.w * way.w - 1) < 0.0001
+    all(for k in 0u32..i { way4(k) != way })
+  }
+  change == 0
+}
+
+/// Two fractions in `0..1` of 16 bits each, exact as `fixed64` and as `float32`.
+export positional fn fractions2(word: u32) -> Tx2 where T in fixed64, float32 {
+  return (T(word >> 16) / 65536, T(word & 0xFFFF) / 65536)
+}
+
+/// Three fractions in `0..1` of 10 bits each, exact as `fixed64` and as `float32`.
+export positional fn fractions3(word: u32) -> Tx3 where T in fixed64, float32 {
+  return (T(word >> 22) / 1024, T((word >> 12) & 0x3FF) / 1024, T((word >> 2) & 0x3FF) / 1024)
+}
+
+// Ticks and shaders have the same directions and the same fractions.
+property(word: u32) {
+  let a: fixed64x2 = way2(word)
+  let b: float32x2 = float_way2(word)
+  (float32(a.x), float32(a.y)) == b
+  let c: fixed64x3 = fractions3(word)
+  let d: float32x3 = fractions3(word)
+  (float32(c.x), float32(c.y), float32(c.z)) == d
+  let g: fixed64x3 = way3(word)
+  let h: float32x3 = float_way3(word)
+  (float32(g.x), float32(g.y), float32(g.z)) == h
+  let e: fixed64x2 = fractions2(word)
+  let f: float32x2 = fractions2(word)
+  (float32(e.x), float32(e.y)) == f
 }
