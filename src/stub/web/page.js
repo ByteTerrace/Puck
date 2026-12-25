@@ -83,11 +83,14 @@ class Kept {
 
 // What the page tells of, as `Hands.Heard` has it: what it is, whether it begins (0), goes on (1) or ends (2), its
 // number, the time, the place, the shorter side of the picture, and the buttons of a pad.
-const sorts = { key: 1, finger: 2, pad: 3, leave: 4 }, begins = 0, moves = 1, ends = 2, every_key = 0xffffffff;
+const sorts = { key: 1, finger: 2, pad: 3, leave: 4, mouse: 5 };
+const begins = 0, moves = 1, ends = 2, turns = 3, every_key = 0xffffffff;
 const heard = [], heard_words = 8;
-let bells = [], keys = [];
-const tell = (sort, way, id = 0, x = 0, y = 0, buttons = 0) => {
-  heard.push([sort, way, id, performance.now(), x, y, Math.min(canvas.clientWidth, canvas.clientHeight), buttons]);
+// What the world wants of the player, as `Stages.Stage.wishes` has it.
+const wants_keys = 1, wants_mouse = 2;
+let bells = [], keys = [], wishes = 0;
+const tell = (sort, way, id = 0, x = 0, y = 0, buttons = 0, size = Math.min(canvas.clientWidth, canvas.clientHeight)) => {
+  heard.push([sort, way, id, performance.now(), x, y, size, buttons]);
   for (const [program, word] of bells.splice(0)) if (!program.dead) program.ring(word);
 };
 const events = (program, to, most, bell) => {
@@ -100,18 +103,75 @@ const events = (program, to, most, bell) => {
 
 const press = (event, way) => {
   const is_typing = /^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(event.target.tagName), key = keys.indexOf(event.code);
-  if (is_typing || event.ctrlKey || event.metaKey || event.altKey || key < 0) return;
+  // With a seat for the keyboard, Ctrl and Alt are keys as the others are.
+  const is_command = event.metaKey || (!(wishes & wants_keys) && (event.ctrlKey || event.altKey));
+  if (is_typing || is_command || key < 0) return;
   event.preventDefault();
-  if (!event.repeat) tell(sorts.key, way, key);
+  if (event.repeat) return;
+  if (way === begins) speaker.wake();
+  // Whoever types steers, so the browser gives the mouse again.
+  if (event.code === 'Escape') escaped = performance.now(); else if (way === begins) take_mouse();
+  tell(sorts.key, way, key);
 };
 addEventListener('keydown', event => press(event, begins));
 addEventListener('keyup', event => press(event, ends));
 addEventListener('blur', () => tell(sorts.key, ends, every_key));
 
-const point = way => event => tell(sorts.finger, way, event.pointerId, event.clientX, event.clientY);
+// The mouse of a world that wants it for itself. A browser gives it back at the key Escape and tells the page nothing of
+// that key, so the page says so to the world.
+let escaped = 0, gives_back = false;
+const has_mouse = () => document.pointerLockElement === canvas;
+const take_mouse = () => {
+  if (!(wishes & wants_mouse) || has_mouse()) return;
+  // Not every browser gives the way of the mouse as it is.
+  canvas.requestPointerLock({ unadjustedMovement: true })?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
+};
+document.addEventListener('pointerlockchange', () => {
+  const key = keys.indexOf('Escape'), was_told = performance.now() - escaped < 100;
+  if (!has_mouse() && !gives_back && wishes & wants_mouse && document.hasFocus() && !was_told) {
+    tell(sorts.key, begins, key);
+    setTimeout(() => tell(sorts.key, ends, key), 60);
+  }
+  gives_back = false;
+});
+const use_keys = (names, wants) => {
+  keys = names;
+  wishes = wants;
+  if (!(wants & wants_mouse) && has_mouse()) {
+    gives_back = true;
+    document.exitPointerLock();
+  }
+};
+canvas.addEventListener('mousemove', event => {
+  if (wishes & wants_keys && has_mouse()) tell(sorts.mouse, moves, 0, event.movementX, event.movementY);
+});
+canvas.addEventListener('wheel', event => {
+  if (!(wishes & wants_keys)) return;
+  event.preventDefault();
+  tell(sorts.mouse, turns, 0, 0, event.deltaY > 0 ? -120 : 120);
+}, { passive: false });
+const click = way => event => {
+  if (!(wishes & wants_keys)) return;
+  event.preventDefault();
+  canvas.focus();
+  if (wishes & wants_mouse && !has_mouse()) {
+    if (way === begins) take_mouse();
+    return;
+  }
+  tell(sorts.mouse, way, event.button);
+};
+canvas.addEventListener('mousedown', click(begins));
+canvas.addEventListener('mouseup', click(ends));
+canvas.addEventListener('contextmenu', event => event.preventDefault());
+
+// A world with a seat for the keyboard has the mouse as it is, and only fingers are fingers there.
+const point = way => event => {
+  if (wishes & wants_keys && event.pointerType === 'mouse') return;
+  tell(sorts.finger, way, event.pointerId, event.clientX, event.clientY);
+};
 canvas.addEventListener('pointerdown', event => {
   canvas.focus();
-  canvas.setPointerCapture(event.pointerId);
+  if (!(wishes & wants_keys && event.pointerType === 'mouse')) canvas.setPointerCapture(event.pointerId);
   point(begins)(event);
 });
 canvas.addEventListener('pointermove', event => { if (event.buttons) point(moves)(event); });
@@ -123,10 +183,11 @@ const pads = new Map();
 const poll = () => {
   for (const pad of navigator.getGamepads?.() ?? []) {
     if (!pad?.connected) continue;
-    const [x, y] = [pad.axes[0] ?? 0, pad.axes[1] ?? 0].map(one => Math.round(one * 32767));
+    const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((pad.axes[k] ?? 0) * 32767));
     const buttons = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
-    const now = `${x} ${y} ${buttons}`;
-    if (pads.get(pad.index) !== now) tell(sorts.pad, begins, pad.index, x, y, buttons);
+    const right = (u & 0xffff) | v << 16;
+    const now = `${x} ${y} ${right} ${buttons}`;
+    if (pads.get(pad.index) !== now) tell(sorts.pad, begins, pad.index, x, y, buttons, right);
     pads.set(pad.index, now);
   }
   requestAnimationFrame(poll);
@@ -134,6 +195,87 @@ const poll = () => {
 addEventListener('gamepaddisconnected', ({ gamepad }) => {
   if (pads.delete(gamepad.index)) tell(sorts.pad, ends, gamepad.index);
 });
+
+// ---- What the player hears
+
+// The samples of the world, one piece behind the other. A browser plays nothing before the player has touched the page.
+const speaker = {
+  ahead: 0.08,
+  end: 0,
+  wake() { if (this.context?.state === 'suspended') this.context.resume().catch(() => {}); },
+  open(rate) {
+    if (this.context?.sampleRate === rate) return;
+    this.context?.close();
+    this.context = new AudioContext({ sampleRate: rate, latencyHint: 'interactive' });
+    this.end = 0;
+  },
+  // How many samples are to come, so that so much of a second waits.
+  room(rate) {
+    try { this.open(rate); } catch { return 0; }
+    if (this.context.state !== 'running') return 0;
+    const waits = Math.max(0, this.end - this.context.currentTime);
+    return Math.max(0, Math.round((this.ahead - waits) * rate));
+  },
+  play(samples, rate) {
+    const count = samples.length / 2, { context } = this, buffer = context.createBuffer(2, count, rate);
+    for (let side = 0; side < 2; side++) {
+      const to = buffer.getChannelData(side);
+      for (let k = 0; k < count; k++) to[k] = samples[2 * k + side] / 32768;
+    }
+    if (this.end < context.currentTime) this.end = context.currentTime + 0.02;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start(this.end);
+    this.end += count / rate;
+  },
+};
+addEventListener('pointerdown', () => speaker.wake());
+
+// ---- Letters
+
+// What a world sends and gets (`Mails.Box`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
+// Only `?network` lets a world do that. A box has 8 bytes and then 16 letters of 128, whose first 8 say whom and how long.
+const letters_most = 16, letter_bytes = 128, bytes_most = 120, again_after = 1000;
+const mail = {
+  came: [], asked: '',
+  post(box) {
+    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), port = view.getUint16(0, true);
+    const asked = port ? `port=${port}${view.getUint8(2) ? '&near' : ''}` : '', now = performance.now();
+    const is_gone = asked && this.socket?.readyState === WebSocket.CLOSED && now - this.since > again_after;
+    if (asked !== this.asked || is_gone) this.open(asked, now);
+    if (this.socket?.readyState !== WebSocket.OPEN) return 0;
+    for (let k = 0; k < Math.min(view.getUint32(4, true), letters_most); k++) {
+      const from = 8 + letter_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
+      const one = new Uint8Array(6 + long), head = new DataView(one.buffer);
+      head.setUint32(0, view.getUint32(from, true));
+      head.setUint16(4, view.getUint16(from + 4, true));
+      one.set(box.subarray(from + 8, from + 8 + long), 6);
+      this.socket.send(one);
+    }
+    return 1;
+  },
+  open(asked, now) {
+    this.socket?.close();
+    Object.assign(this, { asked, since: now, came: [], socket: null });
+    if (!asked) return;
+    this.socket = new WebSocket(`ws://${location.host}/mail?${asked}`);
+    this.socket.binaryType = 'arraybuffer';
+    this.socket.onmessage = ({ data }) => { if (this.came.length < 256) this.came.push(new Uint8Array(data)); };
+  },
+  collect(box) {
+    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), some = this.came.splice(0, letters_most);
+    some.forEach((one, k) => {
+      const to = 8 + letter_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
+      view.setUint32(to, head.getUint32(0), true);
+      view.setUint16(to + 4, head.getUint16(4), true);
+      view.setUint16(to + 6, one.length - 6, true);
+      box.set(one.subarray(6), to + 8);
+    });
+    view.setUint32(4, some.length, true);
+    return some.length;
+  },
+};
 
 // ---- The parts
 
@@ -181,7 +323,8 @@ class Player {
     const drawn = this.shows ? card : undefined;
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
-      events: this.shows ? events : undefined, keys: names => { keys = names; }, stopping: () => drawn?.release(),
+      events: this.shows ? events : undefined, keys: use_keys, sound: this.shows ? speaker : undefined,
+      mail: asks.has('network') ? mail : undefined, stopping: () => drawn?.release(),
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
@@ -193,6 +336,7 @@ class Player {
   }
 
   async stop() {
+    this.stopped = true;
     if (!this.program || this.over) return;
     this.program.stop();
     await Promise.race([this.ended, new Promise(done => setTimeout(done, 4000))]);
@@ -201,6 +345,67 @@ class Player {
     this.over = true;
   }
 }
+
+// ---- What the player gives a world (`spec/release.md` §4)
+
+// The names of the data that the world in the store at [root] asks for, each with the digest of what it has.
+const data_of = (files, root) => {
+  const lines = decode(files.get(root + 'data') ?? new Uint8Array()).split('\n').filter(line => line);
+  return new Map(lines.map(line => line.split(' ')));
+};
+const digest_of = async bytes => {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return [...digest].map(one => one.toString(16).padStart(2, '0')).join('');
+};
+async function give(files, root, name, bytes) {
+  const names = data_of(files, root), digest = bytes.length ? await digest_of(bytes) : '';
+  names.set(name, digest);
+  const all = [[root + 'data', encode([...names].map(one => one.join(' ') + '\n').join(''))]];
+  if (digest) all.push([`${root}objects/${digest}`, bytes]);
+  files.take(all);
+  kept.write(all);
+}
+
+// Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name.
+const ask = (text, names, press) => new Promise(done => {
+  const panel = at('panel'), form = document.createElement('form'), button = document.createElement('button');
+  const rows = names.map(name => {
+    const row = document.createElement('label'), file = document.createElement('input');
+    const words = document.createElement('input');
+    Object.assign(file, { type: 'file', name });
+    Object.assign(words, { name: name + '.words', placeholder: 'or words' });
+    row.append(name, file, words);
+    return { name, row, file, words };
+  });
+  button.textContent = press;
+  form.append(text, ...rows.map(one => one.row), button);
+  panel.replaceChildren(form);
+  panel.hidden = false;
+  button.focus();
+  const end = async more => {
+    const chosen = new Map(more);
+    for (const { name, file, words } of rows) {
+      if (file.files[0]) chosen.set(name, new Uint8Array(await file.files[0].arrayBuffer()));
+      else if (words.value) chosen.set(name, encode(words.value));
+    }
+    panel.hidden = true;
+    panel.ondrop = panel.ondragover = null;
+    canvas.focus();
+    done(chosen);
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    speaker.wake();
+    end();
+  };
+  // A file that is dropped is the first one.
+  panel.ondragover = event => event.preventDefault();
+  panel.ondrop = async event => {
+    event.preventDefault();
+    const [file] = event.dataTransfer.files;
+    if (file && names.length) end([[names[0], new Uint8Array(await file.arrayBuffer())]]);
+  };
+});
 
 // ---- Authoring
 
@@ -278,7 +483,7 @@ async function start() {
     made.done.then(() => { if (session === made) session = undefined; });
   };
 
-  const play = async (next, fresh = false) => {
+  const play = async (next, fresh = false, asks_data = false) => {
     const mine = ++turn;
     session?.worker.terminate();
     session = undefined;
@@ -289,12 +494,29 @@ async function start() {
     if (fresh) kept.clear(root);
     const files = unpack(await load(`play/${folder}`)), saved = fresh ? [] : await kept.read(root);
     files.take(saved);
-    player = new Player(name, files, true);
+    const names = [...data_of(files, root).keys()], open = names.filter(one => !asks.has(one));
+    for (const one of names) if (asks.has(one)) await give(files, root, one, encode(asks.get(one)));
+    // A world is asked for once, unless the author wants to give it something else.
+    if (asks_data || (open.length && open.every(one => !data_of(files, root).get(one)))) {
+      const chosen = await ask(`${name} takes these from you. They stay in this browser.`, open, 'Play');
+      for (const [one, bytes] of chosen) await give(files, root, one, bytes);
+    }
+    if (mine !== turn) return;
+    at('data').hidden = !names.length;
+    const own = player = new Player(name, files, true);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`)), seed = asks.get('seed');
     if (seed) await author('--fresh', '--seed', seed);
     else if ((saved.length && is_new) || is_changed) await author();
-    else player.start(['run', `/out/run/${name}`, '--follow']);
+    else {
+      const words = ['run', `/out/run/${name}`, '--follow', ...(asks.has('network') ? ['--network'] : [])];
+      // A world that ends by itself can be played again.
+      player.start(words).then(async () => {
+        if (mine !== turn || own.stopped || session) return;
+        await ask(`${name} has ended.`, [], 'Play again');
+        if (mine === turn) play(next).catch(say_error);
+      });
+    }
     let last = 0, before = performance.now();
     const count = () => {
       if (mine !== turn) return;
@@ -391,6 +613,7 @@ async function start() {
     at('world').onchange = () => { show(); play(at('world').value).catch(say_error); };
     at('file').onchange = read;
     at('fresh').onclick = () => play(at('world').value, true).catch(say_error);
+    at('data').onclick = () => play(at('world').value, false, true).catch(say_error);
     at('fix').onclick = () => command(`check --fix /worlds/${at('world').value}`).catch(say_error);
     at('command').onkeydown = event => {
       const box = at('command');

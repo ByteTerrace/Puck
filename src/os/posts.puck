@@ -1,0 +1,9 @@
+/// Sends and gets the letters of a world (`spec/input.md` §9), implemented per platform under src/os/linux, src/os/win
+/// and src/page. It is apart from [Os] because a node without a window has letters too.
+interface Posts platform {
+  /// Sends the letters of the [Mails.Box] at [box] over UDP, from the port and with the reach that it says, where 0 is
+  /// none. Only the tick thread calls this and [collect], always with the same [socket], zeroed before the first call.
+  fn post(host: Host, socket: &[u8; 64], box: ptr)
+  /// Puts the letters that came since the last call into the [Mails.Box] at [box]. Returns `false` if there are none.
+  fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool
+}

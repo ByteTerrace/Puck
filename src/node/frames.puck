@@ -68,7 +68,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.size_seen = Os.size(os = a.os)
   let opened = Gpu.open(host = host, g = &a.gpu, os = a.os, free = most != 0)
   if opened != .ready {
-    let moved = Os.pump(host = host, os = a.os, ring = ring)
+    let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = 0)
     Os.close(host = host, os = a.os)
     atomic_exchange(Window, address(a.opened), .failed)
     return why_not(opened = opened)
@@ -141,8 +141,8 @@ fn prepare(host: Host, a: &Area) {
 
 /// Pumps window and controller events into [ring], notifies swapchains on resize, and waits up to 4 ms for quit.
 /// Returns `true` if new events arrived.
-export fn platform(host: Host, a: &Area, ring: ptr) -> bool {
-  let moved = Os.pump(host = host, os = a.os, ring = ring)
+export fn platform(host: Host, a: &Area, ring: ptr, wishes: u32) -> bool {
+  let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = wishes)
   let now = Os.size(os = a.os)
   if now != a.size_seen {
     a.size_seen = now
@@ -408,7 +408,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     }
     let limit = if asked_quit then sat(frame_bound + sat(a.slowest_step * 2)) else frame_bound
     if wrap(host.now_ns() - since) > limit { break }
-    let moved = Os.pump(host = host, os = a.os, ring = ring)
+    let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = 0)
     let woken = host.wait(word = address(a.left), expected = done, timeout = 4000000)
   }
   if not ended_ {
@@ -419,7 +419,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     return false
   }
   if not a.gpu.close() {
-    let moved = Os.pump(host = host, os = a.os, ring = ring)
+    let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = 0)
     return false
   }
   for k in 0..2 {

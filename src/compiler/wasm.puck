@@ -463,7 +463,7 @@ positional fn join(w: &Work, m: &Pir.Module, flags_at: u32, made: &Made) {
     let f = m.functions.get(k) else { break }
     if f.depth == 0 { continue }
     WasmBytes.fixed(&room, &head, sat(c.first_function + k))
-    WasmBytes.fixed(&room, &head, f.depth)
+    WasmBytes.fixed(&room, &head, f.depth | (if f.counted then ModuleHeads.counted else 0))
     WasmBytes.fixed(&room, &head, f.calls)
   }
   WasmBytes.section(&room, &out, .named, head.used())

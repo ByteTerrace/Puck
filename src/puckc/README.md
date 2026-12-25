@@ -15,6 +15,10 @@ that file fails with the code of the process and the line of the fault, the othe
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
 what that looks like.
 
+`puckc links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
+or to no heading. Run it after a heading or a file gets another name. Without a path it takes the checkout, but for
+`out` and what is hidden.
+
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
 
@@ -235,6 +239,19 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+`--data name=file` gives the [data](../../spec/lang.md#data) of that name to every world that asks for it, and
+`--text name=words` gives words. Both stay with the run directory, whose store has them as objects, listed in its file
+`data`. A name without anything behind its `=` takes them back.
+
+`--keep name=file` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
+zeros behind it.
+
+`--network` lets the world in the window, or with `--headless` the one that would be in it, send and get
+[letters](../../spec/input.md#9-letters-between-machines) over UDP. Without it a world can ask for that and gets
+nothing. `puckc page --serve --network` does the same for pages. `--find mate.local` looks this machine up before the
+start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
+`mate.local:5030`. So a world, and a replay of it, knows only addresses.
+
 ## A page of the web
 
     puckc page --serve
@@ -242,7 +259,8 @@ builds, restarts and momentarily empty files.
 writes `out/page` and gives it to browsers of this machine at `http://127.0.0.1:8080/` (`--port` takes another port)
 until Ctrl+C. The page has the worlds of the checkout, the launcher and this compiler as WebAssembly, and the sources
 that an author needs. [Web](../../spec/web.md) says what the files are and what a browser has to have. `--made` writes
-nothing and serves what is there. Any server of files can show the folder, but without the two headers of the
+nothing and serves what is there. Folders of worlds that are not under `worlds` can be named, such as
+`puckc page mine --serve`. Any server of files can show the folder, but without the two headers of the
 [server](pageserving.puck) a browser runs a world on one thread.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and

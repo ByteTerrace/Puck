@@ -13,6 +13,7 @@ import Texts
 foreign sysv "libc.so.6" {
   fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
   fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn sys_isatty(fd: i32) -> i32 as "isatty" version "GLIBC_2.2.5"
   fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
   fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
   fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
@@ -59,6 +60,22 @@ foreign sysv "libc.so.6" {
   fn sys_accept4(s: i32, address: ptr, length: ptr, flags: i32) -> i32 as "accept4" version "GLIBC_2.10"
   fn sys_shutdown(s: i32, how: i32) -> i32 as "shutdown" version "GLIBC_2.2.5"
   fn sys_setsockopt(s: i32, level: i32, name: i32, value: ptr, length: u32) -> i32 as "setsockopt" version "GLIBC_2.2.5"
+  fn sys_sendto(
+    s: i32,
+    bytes: ptr,
+    count: u64,
+    flags: i32,
+    to: ptr,
+    length: u32,
+  ) -> i64 as "sendto" version "GLIBC_2.2.5"
+  fn sys_recvfrom(
+    s: i32,
+    bytes: ptr,
+    count: u64,
+    flags: i32,
+    from: ptr,
+    length: ptr,
+  ) -> i64 as "recvfrom" version "GLIBC_2.2.5"
   fn sys_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
   fn sys_poll(fds: ptr, count: u64, timeout: i32) -> i32 as "poll" version "GLIBC_2.2.5"
   fn sys_getsockopt(s: i32, level: i32, name: i32, value: ptr, length: ptr) -> i32 as "getsockopt" version "GLIBC_2.2.5"
@@ -122,6 +139,10 @@ fn write_all(descriptor: i32, bytes: [u8]) -> bool {
 
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = text) }
+
+/// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
+/// Returns `false` if that is no terminal, and nothing was written.
+export fn show(text: [u8]) -> bool { return sys_isatty(fd = 1) != 0 and out(text = text) }
 
 /// Writes [text] to standard error.
 export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }
@@ -554,6 +575,41 @@ export fn receive(s: u64, to: &[u8]) -> i64 {
 }
 
 export fn close_socket(s: u64) { close(file = s) }
+
+/// Opens a UDP socket at the IPv4 address at [at], whose calls never wait. Returns `0` on failure.
+export fn open_letters(at: ptr) -> u64 {
+  let s = handle(descriptor = sys_socket(family = 2, kind = 0x80802, protocol = 17))      // SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC
+  if s == 0 or sys_bind(s = fd(of = s), address = at, length = 16) == 0 { return s }
+  close(file = s)
+  return 0
+}
+
+/// Sends one letter from [s] to the IPv4 address at [to].
+export fn send_letter(s: u64, to: ptr, bytes: [u8]) {
+  let _ = sys_sendto(
+    s = fd(of = s),
+    bytes = address(bytes),
+    count = min(length(bytes), 65535),
+    flags = 0,
+    to = to,
+    length = 16,
+  )
+}
+
+/// Receives one letter into [to], and writes to [from] where it came from. Returns how long it is, or a number below 0
+/// if there is none or if an earlier one found nobody ([unfinished] tells them apart).
+export fn receive_letter(s: u64, from: ptr, to: &[u8]) -> i64 {
+  let long = stack(8)
+  store(u32, long, 16)
+  return sys_recvfrom(
+    s = fd(of = s),
+    bytes = address(to),
+    count = min(length(to), 65535),
+    flags = 0,
+    from = from,
+    length = long,
+  )
+}
 
 /// Has [s] send small pieces at once and not wait for an answer to those before (`TCP_NODELAY`).
 export fn send_at_once(s: u64) {

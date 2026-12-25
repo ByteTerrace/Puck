@@ -285,6 +285,13 @@ export positional fn is_kept(types: [Type], at: u32) -> bool {
   return of.holds & ~.name == .none
 }
 
+/// Whether a seat can give a value of the type [at] of [types]: as [is_kept], but it can also have arrays. The checker
+/// lets no population in, and what asks another world is no seat.
+export positional fn is_given(types: [Type], at: u32) -> bool {
+  let of = types[at] else { return false }
+  return of.holds & ~(.name | .place) == .none
+}
+
 /// The type in the optional of a state that the type [at] of [types] is, or `none`.
 export positional fn held_by(types: [Type], at: u32) -> u32? {
   let of = types[at] else { return none }

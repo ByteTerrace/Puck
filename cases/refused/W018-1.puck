@@ -1,0 +1,21 @@
+// What a world says to the machine has a type of its own.
+module Bell
+export state { rings: bool = false tones: [i16x2; 400] wave: [i16; 400] }
+tick { rings = tones[0].x != 0 }
+export fn ring(self: &State, who: asker in 0..8) { self.rings = true }
+world bay {
+  rate 60
+  Bell()
+  export sound = Bell.wave  // says W018
+  export mouse = Bell.ring  // says W018
+  export over = Bell.rings
+  export parting = Bell.rings  // says W018
+  budget { cpu 8 KiB, gpu 1 MiB }
+}
+world cove {
+  rate 60
+  Bell()
+  export sound = Bell.tones
+  export mouse = Bell.rings
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

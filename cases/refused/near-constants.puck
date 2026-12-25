@@ -94,7 +94,7 @@ module Constants20
 const n: u8 = "abc"[1]
 fn f() -> u8 { return n }
 module Constants21
-struct S { x: [u32; 3] }
+struct S { x: [u32; 3] y: float32 }
 fn g() -> u32 { let s = stack(S) return s.x[1] }
 // says A004
 const n: u32 = g()
