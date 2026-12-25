@@ -57,6 +57,9 @@ export enum Does: u8 {
   build = 13        // Makes the part of one from three numbers, which may lie in that part.
   hold = 14         // Keeps a whole struct in the frame while something is put elsewhere, and then puts it down.
   four = 15         // Takes four words of a row as one, and puts them down, with something put elsewhere in between.
+  either = 16       // Puts something to a place or leaves it, and reads the other name of it before and after,
+  race = 17         // or writes it by both names in each turn of a loop.
+  few = 18          // Goes over the first few of a view and changes some, with a read of one of them before and after.
 }
 
 // The steps from the next one up to [mid] belong to it, and those from there to [end] to its `else`.
@@ -77,7 +80,8 @@ export struct Step {
   end: u32 = 0
 }
 
-export struct Function { first: u32 = 0 end: u32 = 0 }
+// One that [stays] a call calls itself.
+export struct Function { first: u32 = 0 end: u32 = 0 stays: bool = false }
 
 struct Member { name: [u8] bits: u32 cell: u32 }
 const members: [Member] = [
@@ -151,24 +155,30 @@ positional fn bits_of(at: Place) -> u32 {
   return if at.base == .y or at.base == .p_small or at.base == .q_small then 8 else 32
 }
 
+// The same place by another name, if both lead to one thing.
+positional fn renamed(one: Place) -> Place {
+  var again = one
+  again.base = match one.base {
+    p { .q }
+    q { .p }
+    s { .s }
+    v { .w }
+    w { .v }
+    y { .p_small }
+    p_row { .q_row }
+    q_row { .p_row }
+    p_small { .q_small }
+    q_small { .y }
+  }
+  return again
+}
+
 positional fn draw_place(p: &Program) -> Place {
   // Often the same as before, or the same member by another name.
   let q = p.drawn.below(10)
   if q == 9 { return p.last }
   if q == 8 or q == 7 {
-    var again = p.last
-    again.base = match p.last.base {
-      p { .q }
-      q { .p }
-      s { .s }
-      v { .w }
-      w { .v }
-      y { .p_small }
-      p_row { .q_row }
-      q_row { .p_row }
-      p_small { .q_small }
-      q_small { .y }
-    }
+    let again = renamed(p.last)
     p.last = again
     return again
   }
@@ -216,7 +226,7 @@ positional fn draw_view(p: &Program) -> Base {
 
 positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
   let group = p.drawn.open()
-  let q = p.drawn.below(38)
+  let q = p.drawn.below(44)
   // The second and the third function are called in loops, so they have none within another.
   let is_deep = level >= 2 or (p.own != 0 and p.is_in_loop)
   let does: Does = if q < 8 then .put
@@ -234,7 +244,10 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
       else if q < 32 then .sweep
       else if q < 34 then .build
       else if q < 36 then .hold
-      else .four
+      else if q < 38 then .four
+      else if q < 40 then .either
+      else if q < 42 then (if is_deep then .either else .race)
+      else .few
   let at = p.room.put(&p.steps, Step(does = does))
   let one = stack(Step)
   one.does = does
@@ -258,6 +271,19 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
     one.second = draw_view(&p)
     one.bytes = match p.drawn.below(3) { 0 { .y } 1 { .p_small } else { .q_small } }
     one.value = draw_value(&p)
+    // The same put to one place in front of the call and behind it, which the call may write.
+    one.other = Value(form = match p.drawn.below(3) { 0 { .number } 1 { .k } 2 { .j } }, n = p.drawn.below(6))
+    one.place = draw_place(&p)
+  } else if does == .either or does == .race {
+    one.place = draw_place(&p)
+    // The same by another name, more often than by chance.
+    one.other = Value(form = .place, one = if p.drawn.is_so(75) then renamed(one.place) else draw_place(&p))
+    one.value = draw_value(&p)
+  } else if does == .few {
+    one.view = draw_view(&p)
+    one.second = if p.drawn.is_so(50) then one.view else draw_view(&p)
+    one.value = Value(n = p.drawn.below(6))
+    one.place = Place(base = one.view, n = p.drawn.below(8))
   } else if does == .build {
     one.to = match p.drawn.below(3) { 0 { .p } 1 { .q } else { .s } }
     one.place = draw_place(&p)
@@ -547,6 +573,11 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       to.put(" }\n")
     }
     call {
+      if one.is_equal {
+        put_store(&p, one.place, one.other, at, level, nowhere, false)
+        indent(&p, level)
+      }
+      let stays = (p.made[one.n] else Function()).stays
       to.count("r", one.n % locals)
       to.count(" = f", one.n)
       to.put("(p = &")
@@ -563,7 +594,11 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       put_base(&p, one.bytes)
       to.put(", k = wrap(u32(")
       put_value(&p, one.value)
-      to.put(")), j = k)\n")
+      to.put(if stays then ")), j = k, deep = 1)\n" else ")), j = k)\n")
+      if one.is_equal {
+        indent(&p, level)
+        put_store(&p, one.place, one.other, sat(at + 2000), level, nowhere, false)
+      }
     }
     copy {
       put_base(&p, one.to)
@@ -578,6 +613,68 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       to.put(if one.from == .s then "\n" else ".part\n")
     }
     sweep { write_sweep(&p, one) }
+    either {
+      put_both_reads(&p, one, 0, level)
+      let whole = one.place
+      if is_there(whole.base) {
+        put_place(&p, whole)
+        let bits = bits_of(whole)
+        to.count(if bits == 64 then " = u" else " = wrap(u", bits)
+        to.count("(if r", one.n % locals)
+        to.count(" % 2 == ", (one.n / 3) % 2)
+        to.put(" then ")
+        put_value(&p, one.value)
+        to.put(" else ")
+        put_read(&p, whole)
+        to.put(if bits == 64 then ")\n" else "))\n")
+      } else {
+        to.count("if r", one.n % locals)
+        to.count(" % 2 == ", (one.n / 3) % 2)
+        to.put(" {\n")
+        indent(&p, level + 1)
+        put_store(&p, whole, one.value, at, level + 1, nowhere, false)
+        indent(&p, level)
+        to.put("}\n")
+      }
+      indent(&p, level)
+      put_both_reads(&p, one, 1, 9)
+    }
+    race {
+      let outer = p.loops
+      let before = p.is_in_loop
+      p.loops = min(outer + 1, 9)
+      to.count("for i", p.loops)
+      to.count(": u32 in 0..", 1 + one.n % 6)
+      to.put(" {\n")
+      p.is_in_loop = true
+      indent(&p, level + 1)
+      put_store(&p, one.place, one.value, at, level + 1, nowhere, true)
+      indent(&p, level + 1)
+      put_store(&p, one.other.one, Value(form = .turn), sat(at + 3000), level + 1, nowhere, one.is_equal)
+      p.is_in_loop = before
+      p.loops = outer
+      indent(&p, level)
+      to.put("}\n")
+      indent(&p, level)
+      put_both_reads(&p, one, 1, 9)
+    }
+    few {
+      put_both_reads(&p, Step(other = Value(one = one.place), n = one.n), 0, level)
+      to.put("for e in 0..min(min(length(")
+      put_base(&p, one.view)
+      to.put("), length(")
+      put_base(&p, one.second)
+      to.count(")), ", most_few(one))
+      to.put(") { if ")
+      put_base(&p, one.second)
+      to.count("[e] & 1 == ", (one.n / 2) % 2)
+      to.put(" { ")
+      put_base(&p, one.view)
+      to.count("[e] = ", one.value.n)
+      to.put(" } }\n")
+      indent(&p, level)
+      put_both_reads(&p, Step(other = Value(one = one.place), n = one.n), 1, 9)
+    }
     build {
       put_base(&p, one.to)
       to.put(if one.to == .s then " = Part(x = wrap(u32(" else ".part = Part(x = wrap(u32(")
@@ -695,7 +792,22 @@ positional fn lane_of(one: Step, i: u32 in 0..4) -> u32 in 0..4 {
   return (i + (if one.n < 12 then 0 else one.n % 4)) % 4
 }
 
-const parameters: [u8] = "(p: &Box, q: &Box, s: &Part, v: &[u32], w: &[u32], y: &[u8], k: u32, j: u32) -> u32 {\n"
+// Adds what the other place of [one] holds to a local, the [nth] time. With a [level] below 9 another line follows.
+positional fn put_both_reads(p: &Program, one: Step, nth: u32 in 0..=1, level: u32) {
+  let to = &p.body
+  let r = (one.n + nth) % locals
+  to.count("r", r)
+  to.count(" = wrap(r", r)
+  to.count(" * ", 3 + 2 * nth)
+  to.put(" + ")
+  put_read(&p, one.other.one)
+  to.put(")\n")
+  if level < 9 { indent(&p, level) }
+}
+
+positional fn most_few(one: Step) -> u32 in 1..=15 { return 1 + (one.n * 5 + 6) % 15 }
+
+const parameters: [u8] = "(p: &Box, q: &Box, s: &Part, v: &[u32], w: &[u32], y: &[u8], k: u32, j: u32"
 
 positional fn write_function(p: &Program, k: u32) {
   let own = p.made[k] else { return }
@@ -704,6 +816,13 @@ positional fn write_function(p: &Program, k: u32) {
   p.own = k
   p.body.count("fn f", k)
   p.body.put(parameters)
+  if own.stays {
+    // It calls itself first, so that it stays a call and does not know what its names lead to.
+    p.body.count(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return f", k)
+    p.body.put("(p = &p, q = &q, s = &s, v = &v, w = &w, y = &y, k = k, j = j, deep = deep - 1) }\n")
+  } else {
+    p.body.put(") -> u32 {\n")
+  }
   p.body.put("  var r0: u64 = k\n  var r1: u64 = 1\n  var r2: u64 = j\n")
   write_steps(&p, own.first, own.end, 0)
   p.body.put("  return low(x = wrap(r0 + r1 * 5 + r2 * 25))\n}\n")
@@ -786,6 +905,24 @@ property(a: [u32; 24], n: u32 in 0..=24, c: [u8; 40], m: u32 in 0..=40, ends: bo
   all(for i in 0..n { u[i] == v[i] }) and all(for i in 0..m { z[i] == y[i] })
 }
 """
+const ends_text_deep: [u8] = """
+property(a: [u32; 24], n: u32 in 0..=24, c: [u8; 40], m: u32 in 0..=40, ends: bool, k: u32, j: u32) {
+  let one = stack(World)
+  let two = stack(World)
+  fill(w = &one)
+  fill(w = &two)
+  let v = view_from_pointer(&[u32], address(a) + (if ends then 24 - n else 0) * 4, n)
+  let y = view_from_pointer(&[u8], address(c) + (if ends then 40 - m else 0), m)
+  let u = &two.all[8..8 + n]
+  let z = &two.bytes[20..20 + m]
+  for i in 0..n { u[i] = v[i] }
+  for i in 0..m { z[i] = y[i] }
+  let p = &one.boxes[0]
+  let q = &two.boxes[0]
+  f0(p = &p, q = &p, s = &p.part, v = &v, w = &v, y = &y, k = k, j = j, deep = 1) == f0(p = &q, q = &q, s = &q.part, v = &u, w = &u, y = &z, k = k, j = j, deep = 1)
+  all(for i in 0..n { u[i] == v[i] }) and all(for i in 0..m { z[i] == y[i] })
+}
+"""
 
 positional fn filled(p: &Program, at: u32) -> u32 { return wrap(at * p.spread + p.start) % max(p.under, 1) }
 
@@ -811,10 +948,13 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
       p.drawn.close(group)
       if is_last { break }
     }
-    p.made[k] = Function(first = first, end = p.steps.count)
+    p.made[k] = Function(first = first, end = p.steps.count, stays = p.drawn.is_so(75))
   }
   for k in 0..functions { write_function(&p, functions - 1 - k) }
-  p.sheet.put("/// Drawn by src/drawn.\nraw module Made\n")
+  // Only a raw module may take views by an address. Other threads may see what one does, so a compiler leaves much there
+  // as it is written, and most programs are none.
+  let is_raw = p.drawn.is_so(15)
+  p.sheet.put(if is_raw then "/// Drawn by src/drawn.\nraw module Made\n" else "/// Drawn by src/drawn.\nmodule Made\n")
   p.sheet.put(world_text)
   p.sheet.count("fn first(at: u32 in 0..200) -> u32 { return wrap(at * ", p.spread)
   p.sheet.count(" + ", p.start)
@@ -823,7 +963,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.sheet.put(p.body.text.used())
   draw_calls(&p)
   p.sheet.put(if p.is_far then "example { far(o = 0, deep = 1) == 0 }\n" else "example { all(o = 0) == 0 }\n")
-  if p.drawn.is_so(25) { p.sheet.put(ends_text) }
+  if is_raw { p.sheet.put(if p.made[0].stays then ends_text_deep else ends_text) }
 }
 
 // Draws the calls, one after the other in the same world. `all` returns the number of the first one that gives something
@@ -919,7 +1059,9 @@ positional fn draw_call(p: &Program, number: u32 in 1..=6) {
   to.count(if is_open then "), j = wrap(o + " else ", j = ", names.j)
   p.gave = 0
   p.run_function(&names, 0)
-  to.count(if is_open then ")) != " else ") != ", p.gave)
+  let is_deep = (p.made[0]).stays
+  to.put(if is_open then ")" else "")
+  to.count(if is_deep then ", deep = 1) != " else ") != ", p.gave)
   to.count(" { return ", 2 * number)
   var h: u32 = 0
   for i in 0..cells { h = wrap(h * 31 + low(p.cell[i])) }
@@ -1094,10 +1236,13 @@ positional fn run_step(
       inner.v = view_of(&n, one.view)
       inner.w = view_of(&n, one.second)
       inner.y = view_of(&n, one.bytes)
+      let same = work(&p, &n, one.other)
+      if one.is_equal { write(&p, &n, one.place, same) }
       inner.k = wrap(u32(work(&p, &n, one.value)))
       inner.j = n.k
       run_function(&p, &inner, to)
       n.held[one.n % locals] = p.gave
+      if one.is_equal { write(&p, &n, one.place, same) }
     }
     copy {
       let from = if one.from == .p then n.p else n.q
@@ -1106,6 +1251,36 @@ positional fn run_step(
     }
     copy_part { copy(&p, part_of(&n, one.to), part_of(&n, one.from), 3) }
     sweep { run_sweep(&p, &n, one) }
+    either {
+      add_read(&p, &n, one.n, one.other.one, 0)
+      if n.held[one.n % locals] % 2 == (one.n / 3) % 2 { write(&p, &n, one.place, work(&p, &n, one.value)) }
+      add_read(&p, &n, one.n, one.other.one, 1)
+    }
+    race {
+      let turn = n.turn
+      let was = p.is_in_loop
+      p.is_in_loop = true
+      for i in 0..1 + one.n % 6 {
+        n.turn = i
+        let more = work(&p, &n, one.value)
+        write(&p, &n, one.place, wrap(read(&p, &n, one.place) + more))
+        let there = if one.is_equal then read(&p, &n, one.other.one) else 0
+        write(&p, &n, one.other.one, wrap(there + i))
+      }
+      p.is_in_loop = was
+      n.turn = turn
+      add_read(&p, &n, one.n, one.other.one, 1)
+    }
+    few {
+      add_read(&p, &n, one.n, one.place, 0)
+      let a = view_of(&n, one.view)
+      let b = view_of(&n, one.second)
+      for i in 0..min(min(a.count, b.count), most_few(one)) {
+        let asked = p.cell[wrap(b.first + i)] else 0
+        if asked & 1 == (one.n / 2) % 2 { set_cell(&p, wrap(a.first + i), one.value.n) }
+      }
+      add_read(&p, &n, one.n, one.place, 1)
+    }
     build {
       let x = read(&p, &n, one.place)
       let y = read(&p, &n, one.value.one)
@@ -1140,6 +1315,12 @@ positional fn run_step(
     }
   }
   return .on
+}
+
+positional fn add_read(p: &Program, n: &Names, number: u32, one: Place, nth: u32 in 0..=1) {
+  let there = read(&p, &n, one)
+  let r = (number + nth) % locals
+  n.held[r] = wrap(n.held[r] * (3 + 2 * nth) + there)
 }
 
 positional fn part_of(n: &Names, one: Base) -> u32 {

@@ -1143,7 +1143,10 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let written = p.sheet.text.used()
   p.sheet = whole
   p.sheet.begin(room)
-  p.sheet.put("/// Drawn by src/drawn.\nraw module Made\n")
+  // Only a raw module may take views by an address, for [write_property]. Other threads may see what one does, so a
+  // compiler leaves much there as it is written: half of the programs are none.
+  let is_raw = p.drawn.is_so(50)
+  p.sheet.put(if is_raw then "/// Drawn by src/drawn.\nraw module Made\n" else "/// Drawn by src/drawn.\nmodule Made\n")
   if p.uses_sets { p.sheet.put("import BitSets\n") }
   if p.uses_lists { p.sheet.put("import Lists\n") }
   if p.uses_queues { p.sheet.put("import Queues\n") }
@@ -1174,5 +1177,5 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.sheet.put("\n")
   }
   p.sheet.put("}\n\n")
-  write_property(&p, uses[0..count])
+  if is_raw { write_property(&p, uses[0..count]) }
 }
