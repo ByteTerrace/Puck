@@ -77,7 +77,8 @@ positional fn through(w: &Work, n: &Notes.Notes, kind: u32) -> u8 {
   let aside = kind & ~frame & ~(if w.making then mentions(w.now) else 0)
   let dead = lowest(aside & w.written_later() & ~w.read_later())
   if dead != none_such { return dead }
-  let unnamed = lowest(aside & ~w.named)
+  // No move names the register that a value of a ring waits in, but one to come reads it: it is not taken until then.
+  let unnamed = lowest(aside & ~w.named & ~w.read_later())
   let done = if unnamed != none_such then unnamed else lowest(aside & ~w.written_later() & ~w.read_later())
   let taken = if done != none_such then done else lowest(aside)
   if vector {
@@ -227,10 +228,12 @@ positional fn arrives(drawn: u32, free: u32, parked: bool) -> bool {
     let wanted = if k < 8 and own & 8 != 0 then (if from < 4 then from else 13 + from) else at
     if holds[at] != wanted and (k < 8 or (free >> k) & 1 == 0) { return false }
   }
+  // The registers that are no place: rsp and rbp, and two more that keep what they had unless they are free.
+  for r: u32 in 4..8 { if holds[r] != r and (r < 6 or (free >> r) & 1 == 0) { return false } }
   // Without room in the frame its offset is 0, and what would wait there lies on the saved rbp and the return address.
   return fits and holds[16] == 16
 }
-property(drawn: u32, free: u32) { arrives(drawn, free & 0x0300, true) }
+property(drawn: u32, free: u32) { arrives(drawn, free & 0x03C0, true) }
 
 // Without room in the frame two free registers serve any moves, as `Registers.loosen` counts: one takes a value from
 // slot to slot, and one keeps the first value of a ring, ring after ring.
@@ -242,3 +245,8 @@ example { arrives(0xCD << 16, 1 << 8, true) }
 // Two rings of a register and a slot each, one free register and no room in the frame: the register that the first
 // ring's value waited in serves the second one. It stayed taken once, and the second value went to the return address.
 example { arrives(0x9800DC, 1 << 8, false) }
+
+// A ring of four registers, then two slots that change places, with room in the frame and one free register, which is
+// the lowest that no move names. The first slot's value waits in it while the other one goes from slot to slot, and
+// that move must not take it as the register it goes through: it did once, and the second slot got its own value back.
+example { arrives(0xCD8BA9, 1 << 6, true) }
