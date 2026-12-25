@@ -488,7 +488,7 @@ export positional fn save(w: &Work, m: &Shell.Shell) -> bool {
     if not Alterations.is_edited(&w.edits, k) { continue }
     let path = (w.table.sources.get(k) else Symbols.Source()).path
     if m.write(path, (w.next[k] else Shell.Path()).text, false) { continue }
-    let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
+    let _ = Workspace.cannot(&m, "write", path)
     return false
   }
   return true

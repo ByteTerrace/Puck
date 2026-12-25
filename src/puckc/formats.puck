@@ -32,7 +32,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for one in files.used() {
     let shown = m.shown(one.text)
     let text = m.read(one.text) else {
-      return Workspace.refuse(first = "cannot read `", second = shown, third = "`")
+      return Workspace.cannot(&m, "read", shown)
     }
     let at = Files.read(source = text, asked = .text, by = &m.system)
     if u64(at) == 0 {
@@ -62,7 +62,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       Shell.say(shown)
       Shell.say("\n")
       if writes and not m.write(one.text, file.text, false) {
-        return Workspace.refuse(first = "cannot write `", second = shown, third = "`")
+        return Workspace.cannot(&m, "write", shown)
       }
     }
     file.arena.close()

@@ -180,7 +180,7 @@ positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shel
 
 // Writes the program [file] to [out], and says so. Returns the exit code.
 positional fn put(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 {
-  if not m.write(out, file, true) { return Workspace.refuse(first = "cannot write `", second = out, third = "`") }
+  if not m.write(out, file, true) { return Workspace.cannot(&m, "write", out) }
   Shell.say(out)
   Shell.say("\n")
   return 0

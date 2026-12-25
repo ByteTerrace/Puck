@@ -295,10 +295,13 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
   Workspace.open_library(&m, &l)
   let folder = Paths.folder_of(own)
   let list = m.read(m.room.joined([folder, "/list"])) else {
-    return Workspace.refuse(first = "cannot read the files of the round in `", second = folder, third = "`")
+    return Workspace.cannot(&m, "read", m.room.joined([folder, "/list"]))
   }
   let records = Os.open_append(path = address(m.room.joined([own, "\0"])))
-  if records == 0 { return Workspace.refuse(first = "cannot write `", second = own, third = "`") }
+  if records == 0 {
+    m.heed()
+    return Workspace.cannot(&m, "write", own)
+  }
   let lines = stack(Texts.Cursor(rest = list))
   let each = clamp(Texts.parse_u64(text = lines.read_part('\n')) else 1, 1, 1024)
   let jobs = stack(Lists.List(Job))
@@ -339,9 +342,10 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
       if not is_written { break }
     }
   }
+  if not is_written { m.heed() }
   Os.close(file = records)
   if is_written { return 0 }
-  return Workspace.refuse(first = "cannot write `", second = own, third = "`")
+  return Workspace.cannot(&m, "write", own)
 }
 
 // Takes the next files that no other worker has, for the worker [name]: whoever makes the mark of a range has its
@@ -422,15 +426,13 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
     r.program = m.room.joined([m.own_path(), "\0"])
     r.compiler = Commands.own_digest(&m)
     if r.compiler == "" {
-      return Workspace.refuse(
-        first = "cannot read the program that runs, to start it for the files",
-        second = "",
-        third = "",
-      )
+      // [Commands.begin] could not either.
+      let _ = m.read(m.own_path())
+      return Workspace.cannot(&m, "read", m.own_path())
     }
     r.folder = made_folder(&m)
     if r.folder == "" {
-      return Workspace.refuse(first = "cannot make a folder for this run under `", second = root, third = "`")
+      return Workspace.cannot(&m, "make a folder for this run in", root)
     }
     // Each round ends a file at least, or is the last.
     for nth in 1..=files.count {
@@ -449,8 +451,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
 positional fn made_folder(m: &Shell.Shell) -> [u8] {
   for _ in 0..100 {
     let path = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
-    Shell.make_folders(path)
-    if Os.create_dir(path = address(m.room.joined([path, "\0"]))) { return path }
+    if m.make_folder(path) { return path }
   }
   return ""
 }
@@ -475,7 +476,7 @@ positional fn do_round(r: &Run, m: &Shell.Shell, nth: u32) -> u32 {
   r.why = ""
   sat(r.rounds += 1)
   if not m.replace(m.room.joined([folder, "/list"]), list.used()) {
-    r.why = m.room.joined(["the list of the files to check cannot be written to `", folder, "`\n"])
+    r.why = m.room.joined(["cannot write the list of the files to check to `", folder, "`: ", m.why(), "\n"])
     return 0
   }
   let ranges = (u64(open) + each - 1) / each
@@ -490,6 +491,10 @@ positional fn do_round(r: &Run, m: &Shell.Shell, nth: u32) -> u32 {
       if m.shared == "" then "" else m.room.joined(["--kept-at\0", m.shared, "\0"])
     ])
     w.log = Os.open_append(path = address(m.room.joined([w.own, ".txt\0"])))
+    if w.log == 0 and r.why == "" {
+      m.heed()
+      r.why = m.room.joined(["cannot write `", w.own, ".txt`: ", m.why(), "\n"])
+    }
     if w.log != 0 and Os.thread(start = address(follow), given = address(w), stack = 1 << 20) { continue }
     if w.log != 0 { Os.close(file = w.log) }
     atomic_exchange(u32, address(w.done), 1)

@@ -70,19 +70,20 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_new = false
   for name in names {
     let to = m.room.joined([home, "/bootstrap/seed", name])
-    let bytes = m.read(m.room.joined([last, name])) else { return 1 }
+    let from = m.room.joined([last, name])
+    let bytes = m.read(from) else { return Workspace.cannot(&m, "read", from) }
     if (m.read(to) else "") == bytes { continue }
     is_new = true
-    if not m.write(to, bytes, true) { return Workspace.refuse(first = "cannot write `", second = to, third = "`") }
+    if not m.write(to, bytes, true) { return Workspace.cannot(&m, "write", to) }
   }
   let from = m.room.joined([lines, known])
   let to = m.room.joined([home, "/bootstrap/seed", known])
   let bytes = m.read(from) else {
-    return Workspace.refuse(first = "cannot read `", second = from, third = "`")
+    return Workspace.cannot(&m, "read", from)
   }
   if (m.read(to) else "") != bytes {
     is_new = true
-    if not m.write(to, bytes, false) { return Workspace.refuse(first = "cannot write `", second = to, third = "`") }
+    if not m.write(to, bytes, false) { return Workspace.cannot(&m, "write", to) }
   }
   Shell.say(if is_new then "bootstrap/seed is the compiler of these sources, which makes itself\n"
       else "bootstrap/seed is right: it makes itself\n")
@@ -140,11 +141,11 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     s.close()
     if file == "" { return 1 }
     let path = m.room.joined([to, name])
-    if not m.write(path, file, true) { return Workspace.refuse(first = "cannot write `", second = path, third = "`") }
+    if not m.write(path, file, true) { return Workspace.cannot(&m, "write", path) }
   }
   let lines = m.room.joined([to, known])
   if not Shelves.write_lines(&m, lines) {
-    return Workspace.refuse(first = "cannot write `", second = lines, third = "`")
+    return Workspace.cannot(&m, "write", lines)
   }
   return 0
 }

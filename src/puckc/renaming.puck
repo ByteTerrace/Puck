@@ -43,7 +43,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   let wanted = stack(Lists.List(Asked))
   if (now[0] else ' ') == '@' {
     let text = m.read(now[1..] else "") else {
-      return Workspace.refuse(first = "cannot read `", second = now[1..] else "", third = "`")
+      return Workspace.cannot(&m, "read", now[1..] else "")
     }
     list_wanted(&w, text, &wanted)
   } else {
@@ -639,7 +639,7 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
       continue
     }
     if not m.write(to, (w.next[source] else Shell.Path()).text, false) {
-      let _ = Workspace.refuse(first = "cannot write `", second = to, third = "`")
+      let _ = Workspace.cannot(&m, "write", to)
       return false
     }
     Shell.remove(from.path)

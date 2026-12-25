@@ -847,10 +847,10 @@ positional fn play_in(
   let file = p.launcher[0..length(p.launcher) - 1] else ""
   let is_there = (m.read(file) else "") == program
   if not is_there and not m.write(file, program, true) {
-    return Workspace.refuse(first = "cannot write `", second = file, third = "`")
+    return Workspace.cannot(&m, "write", file)
   }
-  if not publish(&m, p.root, worlds.used())
-      or not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
+  if not publish(&m, p.root, worlds.used()) { return Workspace.cannot(&m, "write", m.room.joined([p.root, "/edit"])) }
+  if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
   let text = m.room.hex(seed)

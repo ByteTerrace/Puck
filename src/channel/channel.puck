@@ -99,7 +99,10 @@ positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return 1
 }
 
-positional fn unreadable(path: [u8]) -> u32 { return refuse("cannot read `", path, "`") }
+// Says that the file at [path] cannot be read or written, as [what] says, and why.
+positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
+  return refuse(m.room.joined(["cannot ", what, " `", path]), "`: ", m.why())
+}
 
 // ---- Serving
 
@@ -133,7 +136,7 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
 
 positional fn read_secret(m: &Shell.Shell, path: [u8], to: &[u8; Keys.secret_bytes]) -> bool {
   let bytes = m.read(path) else {
-    let _ = unreadable(path)
+    let _ = cannot(&m, "read", path)
     return false
   }
   if length(bytes) != Keys.secret_bytes {
@@ -148,7 +151,7 @@ positional fn key(m: &Shell.Shell, path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not Shell.is_file(path) {
     if not Keys.new_secret(secret) { return refuse("the system makes no key", "", "") }
-    if not m.write(path, m.room.copy(secret), false) { return refuse("cannot write `", path, "`") }
+    if not m.write(path, m.room.copy(secret), false) { return cannot(&m, "write", path) }
   } else if not read_secret(&m, path, secret) {
     return 1
   }
@@ -164,7 +167,7 @@ positional fn certify(m: &Shell.Shell, secret_path: [u8], key_path: [u8], channe
   if not read_secret(&m, secret_path, secret) { return 1 }
   let root = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, root) { return refuse("`", secret_path, "` is no private key of P-384") }
-  let file = m.read(key_path) else { return unreadable(key_path) }
+  let file = m.read(key_path) else { return cannot(&m, "read", key_path) }
   let end = first_position(for c in file where c <= ' ') else wrap(u32(length(file)))
   let digits = file[0..end] else file
   let to = stack(Lists.List(u8))
@@ -189,8 +192,8 @@ positional fn certify(m: &Shell.Shell, secret_path: [u8], key_path: [u8], channe
 positional fn sign_build(m: &Shell.Shell, secret_path: [u8], body_path: [u8], certificate_path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not read_secret(&m, secret_path, secret) { return 1 }
-  let body = m.read(body_path) else { return unreadable(body_path) }
-  let certificate = m.read(certificate_path) else { return unreadable(certificate_path) }
+  let body = m.read(body_path) else { return cannot(&m, "read", body_path) }
+  let certificate = m.read(certificate_path) else { return cannot(&m, "read", certificate_path) }
   let b = stack(Release.Association)
   let wrong = Release.association(text = body, is_body = true, b = &b)
   if wrong != .none { return refuse(Papers.told(wrong), "", "") }
@@ -211,7 +214,7 @@ positional fn sign_build(m: &Shell.Shell, secret_path: [u8], body_path: [u8], ce
 positional fn sign_input(m: &Shell.Shell, kind: [u8], secret_path: [u8], body_path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not read_secret(&m, secret_path, secret) { return 1 }
-  let body = m.read(body_path) else { return unreadable(body_path) }
+  let body = m.read(body_path) else { return cannot(&m, "read", body_path) }
   let public = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, public) { return refuse("`", secret_path, "` is no private key of P-384") }
   let signer = stack([u8; 32])
@@ -241,11 +244,11 @@ positional fn sign_programs(m: &Shell.Shell, settings_path: [u8], programs: [She
   let settings = stack(Signing.Settings)
   if not Signing.read(&m, settings_path, &settings) { return 1 }
   for one in programs {
-    let program = m.read(one.text) else { return unreadable(one.text) }
+    let program = m.read(one.text) else { return cannot(&m, "read", one.text) }
     if not Publishing.may_release(&m, "win", program) { return 1 }
     let bare = Publishing.stamped(&m, program, "", "") else { return 1 }
     let signed = Signing.sign(&m, Paths.name_of(one.text), bare, &settings) else { return 1 }
-    if not m.write(one.text, signed, true) { return refuse("cannot write `", one.text, "`") }
+    if not m.write(one.text, signed, true) { return cannot(&m, "write", one.text) }
     let name = stack([u8; 32])
     Sha256.hash(data = signed, out = name)
     Shell.say("signed ")
@@ -273,7 +276,7 @@ positional fn read_publisher(m: &Shell.Shell, words: [Shell.Path], p: &Publishin
   }
   if not read_secret(&m, at(words, 2), p.secret) { return false }
   p.certificate = m.read(at(words, 3)) else {
-    let _ = unreadable(at(words, 3))
+    let _ = cannot(&m, "read", at(words, 3))
     return false
   }
   return true
@@ -310,7 +313,7 @@ positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       tell_usage()
       return 2
     }
-    let bytes = m.read(role.value) else { return unreadable(role.value) }
+    let bytes = m.read(role.value) else { return cannot(&m, "read", role.value) }
     m.room.push(&products, Publishing.Product(kind = role.kind, name = role.name, bytes = bytes))
   }
   let all = &products.used()
@@ -323,7 +326,7 @@ positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
   let path = m.room.joined([folder, "/o/", name])
   let bytes = m.read(path) else {
-    let _ = unreadable(path)
+    let _ = cannot(&m, "read", path)
     return none
   }
   let hash = stack([u8; 32])
@@ -428,9 +431,9 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     var bytes: [u8] = ""
     if Shell.is_file(role.value) {
-      bytes = m.read(role.value) else { return unreadable(role.value) }
+      bytes = m.read(role.value) else { return cannot(&m, "read", role.value) }
     } else {
-      if role.kind == "stub" { return unreadable(role.value) }
+      if role.kind == "stub" { return cannot(&m, "read", role.value) }
       bytes = product(&m, folder, role.value) else { return 1 }
     }
     if role.kind == "stub" {

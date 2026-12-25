@@ -1,0 +1,7 @@
+// A command that cannot write says why: here a folder lies where the program should go.
+
+// puckc link --platform windows --out out/each fails "cannot write `out/each`: it is a folder"
+// puckc link --platform linux --out out/each fails "cannot write `out/each`: it is a folder"
+raw module Unwritten
+
+entry(start: ptr) -> u32 { return 0 }

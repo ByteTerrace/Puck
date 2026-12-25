@@ -63,6 +63,14 @@ export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return 1
 }
 
+/// Says that the command cannot `read` or `write` the file at [path], as [what] says, and why ([Shell.why]). Returns
+/// the exit code of that.
+export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
+  let why = m.why()
+  for text in stack(["puckc: cannot ", what, " `", path, "`: ", why, "\n"]) { Shell.warn(text) }
+  return 1
+}
+
 /// A module of the standard library, and the file that has it.
 export struct Volume { name: [u8] = "" path: [u8] = "" }
 
@@ -178,7 +186,7 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
     next += 1
     let lines = stack(Texts.Cursor)
     lines.rest = text_at(&m, &l, path) else {
-      let _ = refuse(first = "cannot read `", second = m.shown(path), third = "`")
+      let _ = cannot(&m, "read", m.shown(path))
       return none
     }
     while lines.rest != "" bound greatest(u32) {

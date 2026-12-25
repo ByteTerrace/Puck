@@ -8,6 +8,7 @@ import Lists
 import Os
 import Pages
 import Paths
+import SystemErrors
 import Supplies
 import Texts
 import Views
@@ -36,6 +37,7 @@ export struct Shell {
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
+  refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
   kept: ptr       /// What the program has beside this as long as the command lives, or `null`.
 }
@@ -136,20 +138,40 @@ export positional fn is_folder(path: [u8]) -> bool {
   return Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024])))
 }
 
+/// Why [read], [write], [replace] or [make_folder] failed last, or what [heed] heard, in a few words.
+export positional fn why(m: &Shell) -> [u8] {
+  if m.lacks() { return "the system gives no memory" }
+  return m.room.copy(SystemErrors.why(m.refused, Os.system == "win", stack([u8; SystemErrors.longest])))
+}
+
+/// Has [why] say what the system said last, for somebody who asked it himself. It has to follow at once.
+export positional fn heed(m: &Shell) { m.refused = Os.last_error() }
+
+// What the system said last to somebody who asked for [path]. Of the folders on the way it had refused one with
+// [above], or none if that is 0: then that says more than that the path leads nowhere.
+positional fn said_of(path: [u8], above: u32) -> u32 {
+  // Of a path that is too long Windows only says that it leads nowhere.
+  if length(path) > longest or (Os.absent() and length(path) > Os.longest_path) { return Os.too_long }
+  return if above != 0 and Os.absent() then above else Os.last_error()
+}
+
 /// A file that is read from its start on, a part at a time.
 export struct File {
   own: u64
   left: u64  /// How many bytes come after those that were read.
+  refused: u32  // What the system said if it did not give the file or a part of it, or 0.
 }
 
 /// Opens [f] at the start of the file at [path]. Returns whether it can be read, and then [close_file] has to follow.
 export positional fn open_file(f: &File, path: [u8]) -> bool {
   f.own = Os.open_read(path = ended(path, stack([u8; 1024])))
+  f.refused = if f.own == 0 then said_of(path, 0) else 0
   if f.own == 0 { return false }
   if let bytes = Os.file_size(file = f.own) {
     f.left = bytes
     return true
   }
+  f.refused = Os.last_error()
   f.close_file()
   return false
 }
@@ -162,7 +184,10 @@ export positional fn fill(f: &File, to: &[u8]) -> bool {
   var at: u64 = 0
   while at < length(to) bound greatest(u32) {
     let rest = &to[at..] else { break }
-    let got = Os.read(file = f.own, to = &rest) else 0
+    let got = Os.read(file = f.own, to = &rest) else {
+      f.refused = Os.last_error()
+      return false
+    }
     if got == 0 { return false }
     at = sat(at + got)
   }
@@ -170,15 +195,21 @@ export positional fn fill(f: &File, to: &[u8]) -> bool {
   return true
 }
 
-/// What the file at [path] holds, or `none` if it cannot be read.
+/// What the file at [path] holds, or `none` if it cannot be read ([why]).
 export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
   let file = stack(File)
-  if not file.open_file(path) { return none }
+  if not file.open_file(path) {
+    m.refused = file.refused
+    return none
+  }
   let bytes = file.left
   let made: &[u8] = m.room.zeros(bytes)
   let is_whole = length(made) == bytes and file.fill(&made)
   file.close_file()
-  if not is_whole { return none }
+  if not is_whole {
+    m.refused = file.refused
+    return none
+  }
   return made
 }
 
@@ -205,13 +236,30 @@ export positional fn take(m: &Shell, path: [u8]) -> [u8]? {
 }
 
 /// Makes the folders that [path] names on its way to its last part.
-export positional fn make_folders(path: [u8]) {
+export positional fn make_folders(path: [u8]) { let _ = folders_of(path) }
+
+// Does [make_folders], and returns what the system said of the first folder that it did not make, or 0 if all of them
+// are there.
+positional fn folders_of(path: [u8]) -> u32 {
+  var refused: u32 = 0
   for i in 1..length(path) {
-    if path[i] == '/' {
-      let above = path[0..i] else { break }
-      let _ = Os.make_dir(path = ended(above, stack([u8; 1024])))
-    }
+    if path[i] != '/' { continue }
+    let one = path[0..i] else { break }
+    if Os.make_dir(path = ended(one, stack([u8; 1024]))) { continue }
+    let said = Os.last_error()
+    // The root of a disk cannot be made, and is there.
+    if refused == 0 and not is_folder(one) { refused = said }
   }
+  return refused
+}
+
+/// Makes the folder at [path], and those on the way there. Returns `false` if it was there already or cannot be made
+/// ([why]).
+export positional fn make_folder(m: &Shell, path: [u8]) -> bool {
+  let above = folders_of(path)
+  if Os.create_dir(path = ended(path, stack([u8; 1024]))) { return true }
+  m.refused = said_of(path, above)
+  return false
 }
 
 /// The same, and the name of each folder that it makes lies on the disk when it returns, if the system can do that.
@@ -238,7 +286,7 @@ export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
 const patience: u64 = 500000000
 
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
-/// It waits a moment for who reads what is there.
+/// It waits a moment for who reads what is there. If it returns `false`, [why] says the reason.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
   return m.placed(path, bytes, runs, true, patience)
 }
@@ -254,24 +302,34 @@ export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
 
 positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64) -> bool {
   if m.lacks() { return false }
-  make_folders(path)
-  let name = stack([u8; 32])
+  let above = folders_of(path)
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
   let at = ended(draft, stack([u8; 1024]))
   let file = Os.open_new(path = at)
-  if file == 0 { return false }
-  let whole = Os.write(file = file, bytes = bytes)
+  if file == 0 {
+    m.refused = said_of(draft, above)
+    return false
+  }
+  let is_whole = Os.write(file = file, bytes = bytes)
+  if not is_whole { m.heed() }
   Os.close(file = file)
   if runs { let _ = Os.make_executable(path = at) }
   let to = ended(path, stack([u8; 1024]))
+  if is_whole and m.moved(at, to, lasts, waits) { return true }
+  let _ = Os.remove(path = at)
+  return false
+}
+
+// Moves the file at [from] to [to], and waits up to [waits] ns for who has one of them open.
+positional fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: u64) -> bool {
   let until = sat(Os.now_ns() + waits)
-  while whole unbounded {
-    let is_there = if lasts then Os.rename(from = at, to = to) else Os.replace(from = at, to = to)
+  while true unbounded {
+    let is_there = if lasts then Os.rename(from = from, to = to) else Os.replace(from = from, to = to)
     if is_there { return true }
-    if not Os.in_use() or Os.now_ns() >= until { break }
+    m.heed()
+    if not Os.in_use() or Os.now_ns() >= until { return false }
     Os.sleep_ms(milliseconds = 1)
   }
-  let _ = Os.remove(path = at)
   return false
 }
 

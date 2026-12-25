@@ -1,0 +1,94 @@
+/// Why a system did not open, write, make, move or remove a file, in a few words. Windows and Linux say it with a
+/// number, and somebody who reads a message should not have to look that up. Nothing here asks a system.
+module SystemErrors
+import Texts
+
+/// The longest text that [why] writes itself.
+export const longest: u32 = 32
+
+/// Returns what the number [code] of an error means, which is one of `GetLastError` with [is_windows] and else one of
+/// `errno`. Of a number that is not known here it writes the number itself to [to].
+export positional fn why(code: u32, is_windows: bool, to: &[u8; longest]) -> [u8] {
+  if code == 0 { return "the system does not say why" }
+  let known = if is_windows then of_windows(code) else of_linux(code)
+  if known != "" { return known }
+  let w = stack(Texts.Writer(to = &to))
+  w.write(if is_windows then "Windows" else "Linux")
+  w.write(" says error ")
+  w.write_number(code)
+  return w.written() else ""
+}
+
+const no_permission = "no permission"
+const no_file = "there is no such file or folder"
+const no_memory = "the system gives no memory"
+const is_there = "it is there already"
+const elsewhere = "that is on another disk"
+const no_room = "that disk is full"
+const read_only = "that disk can only be read"
+const too_many = "too many files are open"
+const too_long = "its path is too long"
+const is_folder = "it is a folder"
+const is_full = "that folder is not empty"
+const no_quota = "the user's quota on that disk is used up"
+const is_held = "another program has it open"
+
+positional fn of_linux(code: u32) -> [u8] {
+  return match code {
+    1, 13 { no_permission }
+    2 { no_file }
+    5 { "that disk fails" }
+    11 { is_held }
+    12 { no_memory }
+    16 { "it is busy" }
+    17 { is_there }
+    18 { elsewhere }
+    20 { "a part of its path is a file" }
+    21 { is_folder }
+    23, 24 { too_many }
+    26 { "it is a program that runs" }
+    27 { "it is too large for that disk" }
+    28 { no_room }
+    30 { read_only }
+    36 { too_long }
+    39 { is_full }
+    40 { "its links lead around in a circle" }
+    122 { no_quota }
+    else { "" }
+  }
+}
+
+positional fn of_windows(code: u32) -> [u8] {
+  return match code {
+    2 { no_file }
+    3 { "there is no such folder" }
+    4 { too_many }
+    // Windows says the same of a program that runs, a file that somebody has open and one that only may be read.
+    5 { "no permission, or a program runs it or has it open" }
+    8, 14 { no_memory }
+    17 { elsewhere }
+    19 { read_only }
+    21 { "that disk is not ready" }
+    32, 33, 1224 { is_held }
+    39, 112 { no_room }
+    80, 183 { is_there }
+    123 { "that is no name for a file" }
+    145 { is_full }
+    206 { too_long }
+    336 { is_folder }
+    1295 { no_quota }
+    else { "" }
+  }
+}
+
+example {
+  let to = stack([u8; longest])
+  why(122, false, to) == "the user's quota on that disk is used up" and why(1295, true, to) == why(122, false, to)
+  why(28, false, to) == "that disk is full" and why(112, true, to) == why(28, false, to)
+  why(30, false, to) == "that disk can only be read" and why(19, true, to) == why(30, false, to)
+  why(21, false, to) == "it is a folder" and why(336, true, to) == why(21, false, to)
+  why(20, false, to) == "a part of its path is a file" and why(3, true, to) == "there is no such folder"
+  why(71, false, to) == "Linux says error 71"
+  why(4294967295, true, to) == "Windows says error 4294967295"
+  why(0, true, to) == "the system does not say why" and why(0, false, to) == why(0, true, to)
+}
