@@ -23,7 +23,7 @@ import Loops
 import Pir
 import PirText
 import Spans
-import Stores
+import KeptStores
 import Texts
 import Unused
 
@@ -120,7 +120,7 @@ export positional fn run(
   says: [Says],
   w: &Work,
   keys: &KeptSteps.Keys,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
 ) {
   w.all = c.rows.zeros(m.symbols.count)
   let all = &w.all
@@ -312,7 +312,7 @@ positional fn tell(
   w: &Work,
   order: [u32],
   keys: &KeptSteps.Keys,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
 ) {
   let said = stack(Lists.List(u32))
   let all = &w.all
@@ -534,7 +534,7 @@ positional fn make(
   w: &Work,
   symbol: u32,
   keys: &KeptSteps.Keys,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
 ) {
   let own = &w.all[symbol] else { return }
   let row: u32 = wrap(own.row - 1)
@@ -1020,7 +1020,7 @@ example {
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   PirText.read(source = twins, to = &m, told = &told, from = &arena.source)
-  let store = stack(Stores.Store)
+  let store = stack(KeptStores.Store)
   store.arena.over(stack([u8; 65536]))
   store.room.open(&store.arena.source)
   store.is_open = true

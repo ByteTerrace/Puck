@@ -14,7 +14,7 @@
 ///
 /// A pack says who made it ([Store.own]). That of another compiler gives nothing, so its file can have the same name
 /// and is written over.
-module Stores
+module KeptStores
 import Arenas
 import Growable
 import Indexes

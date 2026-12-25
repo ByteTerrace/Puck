@@ -11,7 +11,7 @@
 /// arithmetic that wraps. Only [divide] and [divide_word] refuse a short view without writing. There are no negative
 /// numbers, but [subtract] from zero gives the two's complement in as many words as the result has.
 module BigIntegers
-import ByteBlocks
+import AsciiWords
 import Chance
 import Primes
 import Texts
@@ -1297,9 +1297,9 @@ const eight_digits: u64 = 100000000
 positional fn write_group(to: &[u8; 19], n: u64) {
   let upper_part = n / (eight_digits * eight_digits)
   let rest = n % (eight_digits * eight_digits)
-  store(u32, to[0..4], wrap(u32(ByteBlocks.digits_of(upper_part) >> 40)))
-  store(u64, to[3..11], ByteBlocks.digits_of(rest / eight_digits))
-  store(u64, to[11..19], ByteBlocks.digits_of(rest % eight_digits))
+  store(u32, to[0..4], wrap(u32(AsciiWords.digits_of(upper_part) >> 40)))
+  store(u64, to[3..11], AsciiWords.digits_of(rest / eight_digits))
+  store(u64, to[11..19], AsciiWords.digits_of(rest % eight_digits))
 }
 
 // Writes the digits of the number that [f] is as a fraction of 10^(19 m), for m groups of [digits] digits. The words
@@ -1427,10 +1427,10 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
 // The number that the digits [text] are, at most [digits], or `none` if one is none.
 positional fn read_group(text: [u8]) -> u64? {
   if length(text) == digits {
-    let front = ByteBlocks.behind_zeros(load(u64, text[0..8]), 3)
-    let a = ByteBlocks.eight_digits(front) else { return none }
-    let b = ByteBlocks.eight_digits(load(u64, text[3..11])) else { return none }
-    let c = ByteBlocks.eight_digits(load(u64, text[11..19])) else { return none }
+    let front = AsciiWords.behind_zeros(load(u64, text[0..8]), 3)
+    let a = AsciiWords.eight_digits(front) else { return none }
+    let b = AsciiWords.eight_digits(load(u64, text[3..11])) else { return none }
+    let c = AsciiWords.eight_digits(load(u64, text[11..19])) else { return none }
     return wrap((u64(a) * eight_digits + b) * eight_digits + c)
   }
   var all: u64 = 0

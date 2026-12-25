@@ -34,12 +34,12 @@ state {
 }
 const stride: fixed64 = 0.125
 tick {
-  x = clamp(x + helm.left_stick.x * stride)
+  x = clamp(x + helm.push.x * stride)
 }
 example {
   let ferry = stack(State)
   for i in 0..8 {
-    tick(own = &ferry, helm = Gamepads.Gamepad(left_stick = (1, 0)))
+    tick(own = &ferry, helm = Gamepads.Gamepad(push = (1, 0)))
   }
   ferry.x == 0.75
 }
@@ -83,7 +83,7 @@ use a [new field and a conversion](lang.md#2-migration).
 
 ### Without a screen or controller
 
-For automatic motion replace `helm.left_stick.x * stride` with `stride`.
+For automatic motion replace `helm.push.x * stride` with `stride`.
 With the original stride, run
 `puckc run out/ferry --out out/ferry-test --fresh --ticks 2`.
 The two ticks move `x` to `0.25`. Repeat without `--fresh` to reach `0.5`.

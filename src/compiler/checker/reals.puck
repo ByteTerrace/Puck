@@ -4,6 +4,7 @@
 module Reals
 import Bounds
 import Checking
+import Decimals
 import Fixed
 import Integers
 import Kinds
@@ -30,7 +31,8 @@ positional fn quotient(text: [u8]) -> u32? {
   let over = Texts.parse_digits(text = Fixed.over_of(text)) else { return none }
   let under = Texts.parse_digits(text = Fixed.under_of(text)) else { return none }
   if under == 0 { return none }
-  return Literals.quotient(over, under)
+  let bits = Decimals.bits_of_quotient(over, under, Decimals.single) else { return none }
+  return wrap(u32(bits))
 }
 
 /// The number without a type [found] as a [kind], which is the nearest one.

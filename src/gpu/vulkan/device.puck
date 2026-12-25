@@ -4,12 +4,8 @@
 raw module Device
 import Bytes
 import Os
+import Refusals
 import Vk
-
-/// Result of opening Vulkan: [ready], or the initialization stage that failed.
-export enum Opened {
-  ready no_loader no_instance no_surface no_device no_objects no_swapchain
-}
 
 /// Logical device, queue, surface, and detected capabilities. Zero-fill before calling [open].
 export struct Block {
@@ -44,12 +40,11 @@ export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
 // Extension list buffer filled by Vulkan enumeration calls.
 struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 
-/// Opens Vulkan 1.3 on platform window [os] and populates [d]. Returns [Opened.ready] on success, or the first stage
-/// that failed ([Opened.no_loader], [Opened.no_instance], [Opened.no_surface], [Opened.no_device], or
-/// [Opened.no_objects]). With [free], frames do not wait for the display if the surface lets them.
-export fn open(host: Host, d: &Block, os: &[u8; 65536], free: bool) -> Opened {
+/// Opens Vulkan 1.3 on platform window [os] and populates [d]. Returns `none` as the reason on success, or what the
+/// first stage that failed lacks. With [free], frames do not wait for the display if the surface lets them.
+export fn open(host: Host, d: &Block, os: &[u8; 65536], free: bool) -> Refusals.Why {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
-  if d.instance.getInstanceProcAddr == null { return .no_loader }
+  if d.instance.getInstanceProcAddr == null { return .no_vulkan }
   let found = stack(Extensions)
   if not d.make_instance(&found) {
     d.instance.handle = null
@@ -57,10 +52,10 @@ export fn open(host: Host, d: &Block, os: &[u8; 65536], free: bool) -> Opened {
   }
   d.os = address(os)
   if not new_surface(host = host, d = &d) { return .no_surface }
-  if not d.choose(host) { return .no_device }
+  if not d.choose(host) { return .no_gpu }
   found.count = most_extensions
   let listed = d.instance.enumerateDeviceExtensionProperties(d.physical, null, address(found.count), address(found.of))
-  if listed != .success { return .no_objects }
+  if listed != .success { return .gpu_refused }
   d.mode = if free and d.presents_at_once() then .immediate else .fifo
   if free and d.mode == .fifo {
     let line = "this window shows no frame before the display takes it, so frames wait for the display"
@@ -73,7 +68,7 @@ export fn open(host: Host, d: &Block, os: &[u8; 65536], free: bool) -> Opened {
       and found.has(Vk.KHR_present_wait2())
       and d.surface_waits()
   d.statistics = found.has(Vk.KHR_pipeline_executable_properties())
-  return if d.make_device() and d.choose_format() then .ready else .no_objects
+  return if d.make_device() and d.choose_format() then .none else .gpu_refused
 }
 
 /// Creates a Vulkan surface for [d]'s window and stores it in [d.surface]. If [d.vk.handle] is already open, verifies

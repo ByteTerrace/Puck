@@ -1,0 +1,112 @@
+/// Eight bytes as one number, a word: for texts too short to fill a block, and for what is asked of all eight at once.
+///
+/// The first byte is the lowest. A mark is the highest bit of a byte, so [place_of] says which byte the first of some
+/// marks stands in:
+///
+///     let at = ByteWords.place_of(ByteWords.marks_of(ByteWords.first_word(text), ' '))     // the first blank, or 8
+///
+/// A text of 8 to 31 bytes takes a few such words, of which the last one ends where the text does and has some bytes
+/// that the one before it had too. Nothing here reads past the end of a text. What digits and letters are in a word,
+/// AsciiWords says, and a long text goes by the blocks of `Views.block_at`.
+module ByteWords
+import Views
+
+/// The bits of a byte.
+export const byte_bits: u32 = bits(u8)
+
+/// How many bytes a word has.
+export const size_of_word: u32 = bits(u64) / byte_bits
+/// How many bytes half a word has.
+export const size_of_half: u32 = size_of_word / 2
+
+/// How long a text is that goes in blocks of half the size of `Views.block_at`, and not word by word.
+export const least_in_blocks: u32 = Views.size_of_block / 2
+
+/// The bits of half a word.
+export const half_bits: u32 = bits(u64) / 2
+/// The bits of a quarter of a word.
+export const quarter_bits: u32 = half_bits / 2
+
+/// All bits of a byte.
+export const byte_mask: u64 = greatest(u8)
+
+/// The highest bit of a byte alone, which is its mark.
+export const top: u8 = 1 << (byte_bits - 1)
+
+/// A 1 in each byte of a word.
+export const ones: u64 = greatest(u64) / greatest(u8)
+/// The highest bit of each byte.
+export const tops: u64 = ones << (byte_bits - 1)
+/// All bits but those of [tops].
+export const others: u64 = ~tops
+
+/// A 1 in each quarter of a word.
+export const quarter_ones: u64 = greatest(u64) / greatest(u16)
+/// A 1 in each half of a word.
+export const half_ones: u64 = greatest(u64) / greatest(u32)
+
+/// The lower byte of each quarter.
+export const bytes_of_quarters: u64 = quarter_ones * byte_mask
+/// The lower quarter of each half.
+export const quarters_of_halves: u64 = half_ones * greatest(u16)
+
+/// Returns the first eight bytes of [text] as a number, and zeros for those behind its end.
+export positional fn first_word(text: [u8]) -> u64 {
+  let n = length(text)
+  if n >= size_of_word { return load(u64, text) }
+  // Two halves that have as many bytes in common as there are too few. These are the same in both.
+  if n >= size_of_half {
+    return load(u32, text) | (u64(load(u32, text[n - size_of_half..])) << (byte_bits * (n - size_of_half)))
+  }
+  if n == 0 { return 0 }
+  return text[0] | (u64(text[n / 2]) << (byte_bits * (n / 2))) | (u64(text[n - 1]) << (byte_bits * (n - 1)))
+}
+
+property(text: [u8; size_of_word + size_of_half], n: u32 in 0..=size_of_word + size_of_half) {
+  let word = first_word(text[0..n])
+  all(for i in 0..size_of_word { (word >> (byte_bits * i)) & byte_mask == (if i < n then text[i] else 0) })
+}
+
+/// Returns a word of eight times [byte].
+export positional fn eight_times(byte: u8) -> u64 { return ones * byte }
+
+/// Returns a mark for each byte of [word] that is 0.
+export positional fn marks_of_none(word: u64) -> u64 { return ~(((word & others) + others) | word) & tops }
+
+/// Returns a mark for each byte of [word] that is [byte].
+export positional fn marks_of(word: u64, byte: u8) -> u64 { return marks_of_none(word ^ eight_times(byte)) }
+
+/// Returns a mark for each byte of [word] that is not 0.
+export positional fn marks_of_some(word: u64) -> u64 { return (((word & others) + others) | word) & tops }
+
+/// Returns the number of the first byte that has a mark or any other bit in [marks], or 8 if there is none.
+export positional fn place_of(marks: u64) -> u32 in 0..=size_of_word { return tzcnt(marks) / byte_bits }
+
+property(a: u64, byte: u8, at: u32 in 0..size_of_word, seen: u32 in 0..3) {
+  // A byte that is there, one beside it, or any.
+  let own: u8 = wrap(a >> (byte_bits * at))
+  let one: u8 = if seen == 0 then own else if seen == 1 then own ^ 1 else byte
+  let marks = marks_of(a, one)
+  let some = marks_of_some(a)
+  for i in 0..size_of_word {
+    let c: u8 = wrap(a >> (byte_bits * i))
+    (marks >> (byte_bits * i)) & byte_mask == (if c == one then top else 0)
+    (some >> (byte_bits * i)) & byte_mask == (if c != 0 then top else 0)
+  }
+  place_of(marks) == (first(for i in 0..size_of_word where (a >> (byte_bits * i)) & byte_mask == one) else size_of_word)
+}
+
+/// Returns the four bytes of [bytes] as four numbers of 16 bits, in their order.
+export positional fn spread(bytes: u32) -> u64 {
+  let two = (bytes | (u64(bytes) << quarter_bits)) & quarters_of_halves
+  return (two | (two << byte_bits)) & bytes_of_quarters
+}
+
+/// Returns the lower bytes of the four numbers of 16 bits in [units], in their order.
+export positional fn narrowed(units: u64) -> u32 {
+  let low = units & bytes_of_quarters
+  let two = (low | (low >> byte_bits)) & quarters_of_halves
+  return wrap(u32(two | (two >> quarter_bits)))
+}
+
+identity(bytes: u32) { narrowed(spread(bytes)) == bytes }

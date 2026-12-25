@@ -13,7 +13,7 @@ import Pir
 import PirText
 import Spans
 import Steps
-import Stores
+import KeptStores
 import Supplies
 import Texts
 
@@ -419,7 +419,7 @@ positional fn time(
     let told = stack(Texts.Writer(to = stack([u8; 256])))
     let is_there = make(&w.merge, &b, steps, is_none)
     if is_there { w.gather([title]) }
-    if is_there and w.make(stack(Stores.Store), &told, &by) {
+    if is_there and w.make(stack(KeptStores.Store), &told, &by) {
       let linked = if upper and w.is_two then &w.upper else &w.low
       let c = stack(Costs.Cost)
       if c.open(linked = &linked, m = &w.merge.to, core = if upper then Cores.high else Cores.low, by = &by) {

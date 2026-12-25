@@ -14,7 +14,8 @@
 /// worked out, and where these differ, all digits are compared with what lies halfway between. Writing takes three
 /// products (Giulietti, The Schubfach Way to Render Doubles, 2020). Both read a table of the powers of ten.
 module Decimals
-import ByteBlocks
+import AsciiWords
+import ByteWords
 import Chance
 import Texts
 import Views
@@ -115,14 +116,14 @@ positional fn all_digits(text: [u8], from: u64, digits: u64) -> Run where from <
   while at < length(text) bound Views.most {
     let word = load(u64, text[at..][0..8]) else { break }
     // Where all eight are digits, what follows does not wait for how many there are.
-    if let eight = ByteBlocks.eight_digits(word) {
+    if let eight = AsciiWords.eight_digits(word) {
       all = wrap(all * 100000000 + eight)
       at += 8
       continue
     }
-    let count = ByteBlocks.place_of(~ByteBlocks.marks_of_digits(word) & ByteBlocks.eight_times(128))
+    let count = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(128))
     if count == 0 { return Run(digits = all, end = at) }
-    all = wrap(all * tens[count] + (ByteBlocks.eight_digits(ByteBlocks.behind_zeros(word, count)) else 0))
+    all = wrap(all * tens[count] + (AsciiWords.eight_digits(AsciiWords.behind_zeros(word, count)) else 0))
     return Run(digits = all, end = at + count)
   }
   while at < length(text) bound 8 {
@@ -241,11 +242,19 @@ example {
   whole("1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000001") == none
 }
 
-property(n: u256, zeros: u32 in 1..=30) {
-  let w = stack(Texts.Writer(to = stack([u8; 120])))
+// So many zeros that digits are left out behind them, however few stand in front. Twice as many as fit is a choice: at
+// least one more.
+const many_zeros: [u8; 2 * most_digits] = [for _ in 0..2 * most_digits { '0' }]
+
+// How long a number is with a point, those and one more digit.
+const longest_behind: u32 = Texts.longest_number + 1 + length(many_zeros) + 1
+
+property(n: u256, zeros: u32 in 1..=length(many_zeros)) {
+  let w = stack(Texts.Writer(to = stack([u8; longest_behind])))
   w.write_number(n)
   whole(w.written() else "") == n
-  w.write(".000000000000000000000000000000"[0..zeros + 1])
+  w.write(".")
+  w.write(many_zeros[0..zeros])
   whole(w.written() else "") == n
 }
 
@@ -338,22 +347,27 @@ positional fn twice(all: &Apart) -> u64 in 0..=1 {
 positional fn fixed(text: [u8]) -> fixed64? { return fixed64_of(text, read(text, 0)) }
 positional fn unit(text: [u8]) -> unit64? { return unit64_of(text, read(text, 0)) }
 
+// A 1 behind so many zeros never brings a number to what lies halfway between two steps. That is at least 1 / (5^c × 2^17)
+// away from a decimal with c digits behind its point, and the 1 adds 1 / 10^(c + 6).
+const fewest_zeros: u32 = 5
+
 // What Texts writes comes back, and with any more digits behind it too.
-property(value: fixed64, zeros: u32 in 10..=30) {
-  let w = stack(Texts.Writer(to = stack([u8; 80])))
+property(value: fixed64, zeros: u32 in fewest_zeros..=length(many_zeros)) {
+  let w = stack(Texts.Writer(to = stack([u8; longest_behind])))
   w.write_fixed64(value)
   let text = w.written() else ""
   fixed(text) == value
   if first_position(for c in text where c == '.') == none { w.write(".") }
-  w.write("0000000000000000000000000000001"[30 - zeros..])
+  w.write(many_zeros[0..zeros])
+  w.write("1")
   fixed(w.written() else "") == value
 }
 
 property(value: unit64) { unit(Texts.decimal_unit64(value, stack([u8; Texts.longest_number]))) == value }
 
 // The short way and the long one say the same.
-property(digits: u64 in 0..10000000000000000000, power: i32 in -19..=0, point: u32 in 1..=unit_bits) {
-  let w = stack(Texts.Writer(to = stack([u8; 40])))
+property(digits: u64 in 0..tens[most_digits], power: i32 in -i32(most_digits)..=0, point: u32 in 1..=unit_bits) {
+  let w = stack(Texts.Writer(to = stack([u8; Texts.longest_number])))
   w.write_number(digits)
   w.write("e")
   w.write_number(power)
@@ -562,7 +576,7 @@ positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bo
 
 // The table against whole numbers of any length: 5 to the power itself, or for one below 0 what gives a power of two with
 // it. That lies between the products with the number of the table and with the next one.
-property(at: u32 in 0..667) {
+property(at: u32 in 0..length(powers)) {
   let power = i32(at) + least_power
   let one = stack(Long)
   multiply(&one, 1, 1)
@@ -605,6 +619,43 @@ positional fn times_all(to: &Long, of: Long, by: u128) {
     to.words[i] = wrap(u64(sum))
     carry = wrap(u64(sum >> 64))
   }
+}
+
+/// Returns the bits of the number of the format [as] that is nearest to [over] / [under], the even one of two, or
+/// `none` if it lies outside.
+export positional fn bits_of_quotient(over: u128, under: u128 in 1.., as: Format) -> u64? {
+  if over == 0 { return 0 }
+  // With so many zeros behind it the quotient has at least 127 bits, more than any format keeps.
+  let zeros: u32 in 128..=255 = 128 + min(lzcnt(over), 127)
+  let all = wrap(u256(over) << zeros)
+  let quotient = all / under
+  let top: u32 in 0..=255 = 255 - min(lzcnt(quotient), 255)
+  let exponent = i64(top) - i64(zeros) - as.least
+  // Below the least exponent there are fewer bits.
+  let off: u32 in 1..=255 = clamp(i64(top) - as.bits + max(1 - exponent, 0), 1, 255)
+  var whole: u64 = wrap(u64(quotient >> off))
+  let half = (quotient >> (off - 1)) & 1 == 1
+  let is_more = quotient & wrap((u256(1) << (off - 1)) - 1) != 0 or all % under != 0
+  if half and (is_more or whole & 1 == 1) { whole = wrap(whole + 1) }
+  // The highest bit adds one to the exponent, also where rounding has just made it.
+  let own = wrap((u64(max(exponent - 1, 0)) << as.bits) + whole)
+  return if own >> as.bits >= as.beyond then none else own
+}
+
+example {
+  bits_of_quotient(21, 10, single) == 0x40066666 and bits_of_quotient(1, 3, single) == 0x3EAAAAAB
+  bits_of_quotient(1, 3, double) == 0x3FD5555555555555 and bits_of_quotient(0, 7, single) == 0
+  bits_of_quotient(1 << 100, 1, single) == 0x71800000 and bits_of_quotient(1, greatest(u128), single) == 0x200000
+  bits_of_quotient(greatest(u128), 1, single) == none and bits_of_quotient(greatest(u128), 1, double) != none
+  // Halfway between two, the one whose last bit is 0.
+  bits_of_quotient(16777217, 1, single) == 0x4B800000 and bits_of_quotient(16777219, 1, single) == 0x4B800002
+}
+
+property(digits: u32, places: u32 in 0..=9) {
+  let w = stack(Texts.Writer(to = stack([u8; 32])))
+  w.write_steps(digits, places)
+  bits_of_quotient(digits, tens[places], single) == (singled(w.written() else "") else 1)
+  bits_of_quotient(digits, tens[places], double) == (doubled(w.written() else "") else 1)
 }
 
 // ---- As few digits as there can be
@@ -748,12 +799,12 @@ example {
 
 property(bits: u64) {
   // Of what is infinite or no number there is no text.
-  if (bits >> 52) & 0x7FF == 0x7FF { return true }
+  if (bits >> double.bits) & double.beyond == double.beyond { return true }
   doubled(written(shortest_of(bits, double), bits >> 63 == 1, stack([u8; Texts.longest_number]))) == bits
 }
 
 property(bits: u32) {
-  if (bits >> 23) & 0xFF == 0xFF { return true }
+  if (bits >> single.bits) & single.beyond == single.beyond { return true }
   singled(written(shortest_of(bits, single), bits >> 31 == 1, stack([u8; Texts.longest_number]))) == bits
 }
 

@@ -1,6 +1,6 @@
 /// Decides which loops of the code of a world run on several cores ([Shares]): each long one is split on trial, and the
-/// price model says what its turns take. What it said of code that is the same is in a [Stores.Store], and so is all
-/// that a trial makes of functions that are the same.
+/// price model says what its turns take. What it said of code that is the same is in a [KeptStores.Store], and so is
+/// all that a trial makes of functions that are the same.
 module Grains
 import Arenas
 import Edited
@@ -13,7 +13,7 @@ import Reached
 import Rules
 import Shares
 import Spans
-import Stores
+import KeptStores
 import Supplies
 import Texts
 import Views
@@ -38,7 +38,7 @@ export positional fn split(
   m: &Pir.Module,
   by: &Pages.System,
   rules: [Rules.Term],
-  store: &Stores.Store,
+  store: &KeptStores.Store,
   why: &Texts.Writer,
 ) -> bool {
   if not any(for one in m.steps.used() { one.op == .loop }) { return true }
@@ -108,7 +108,7 @@ positional fn time_of(
   rules: [Rules.Term],
   m: &Pir.Module,
   one: Shares.Trial,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
 ) -> u64 {
   let most = max(one.most, 1)
   // With as much for each turn, all of them take enough.
@@ -137,7 +137,7 @@ positional fn call_of(
   name: u32,
   count: u64,
   enough: u64,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
 ) -> u64 {
   let m = stack(Pir.Module)
   m = from

@@ -562,3 +562,47 @@ fn short_zero(of: [u8], by: T) -> bool? where T in unsigned {
   if n < size(T) { return none }
   return load(T, of) | load(T, of[n - size(T)..n]) == 0
 }
+
+// ---- Bytes in blocks
+
+/// How many bytes [block_at] gives.
+export const size_of_block: u32 = 64
+
+// How many whole blocks the texts of the properties have at most. This is a choice, and at least two, so that one of them
+// has another in front of it. A word follows them, so that the longest texts end inside a block.
+const blocks_tried: u32 = 3
+const longest_text: u32 = blocks_tried * size_of_block + size(u64)
+
+/// Returns the 64 bytes of [text] that begin at [from], for a loop that takes a text in
+/// [blocks](../../../spec/lang.md#blocks) and has the last one filled up. Those behind the end of [text] are [pad], and
+/// then the block lies in [room], which holds it until the next one is asked for.
+export positional fn block_at(
+  text: [u8],
+  from: u64,
+  pad: u8,
+  room: &[u8; size_of_block],
+) -> [u8] where length(result) == size_of_block {
+  let rest = text[min(from, length(text))..]
+  if let whole = rest[0..size_of_block] { return whole }
+  for i in 0..size_of_block { room[i] = pad }
+  for i in 0..min(length(rest), size_of_block) { room[i] = rest[i] }
+  return room
+}
+
+// Blocks that begin anywhere in a text, and up to a word behind its end.
+property(text: [u8; longest_text], n: u32 in 0..=longest_text, from: u32 in 0..=longest_text + size(u64), pad: u8) {
+  let block = block_at(text[0..n], from, pad, stack([u8; size_of_block]))
+  all(for i in 0..size_of_block { block[i] == (if from + i < n then text[from + i] else pad) })
+}
+
+// Every length at every start, and each block of it with the ones that begin behind its end.
+property(start: u32 in 0..size(u64), n: u32 in 0..=longest_text, nth: u32 in 0..=blocks_tried) {
+  let text = stack([u8; longest_text + size(u64)])
+  for i in 0..longest_text + size(u64) { text[i] = u8(i) }
+  let own = text[start..start + n]
+  let from = nth * size_of_block
+  let block = block_at(own, from, greatest(u8), stack([u8; size_of_block]))
+  all(for i in 0..size_of_block {
+    block[i] == (if from + i < n then u8((start + from + i) % (greatest(u8) + 1)) else greatest(u8))
+  })
+}
