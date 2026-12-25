@@ -20,6 +20,7 @@ export struct Run {
   ahead: i64 = 0                 /// How far the clocks of all are ahead.
   is_small: bool = false         /// Whether large things are smaller, as in a page.
   spoken: Lists.List([u8])       /// What must stand in no message.
+  names: Lists.List([u8])        /// The names of a real account, which a run shows as `<account>`.
 }
 
 /// The job of the run itself.
@@ -27,7 +28,51 @@ export positional fn side(r: &Run) -> &[Jobs.Job] where length(result) == 1 { re
 
 positional fn say(r: &Run, parts: [[u8]]) {
   let j = &side(&r)[0]
-  Surroundings.say(j.room.joined([j.room.joined(parts), "\n"]))
+  Surroundings.say(j.room.joined([shown(&r, j.room.joined(parts)), "\n"]))
+}
+
+// Returns [text] without the names of an account, and with 4 letters of each UUID.
+positional fn shown(r: &Run, text: [u8]) -> [u8] {
+  let j = &side(&r)[0]
+  if r.names.count == 0 { return text }
+  let all = stack(Lists.List(u8))
+  var rest = text
+  while rest != "" bound greatest(u32) {
+    var skipped: u64 = 0
+    for one in r.names.used() {
+      if one != "" and Texts.starts_with(text = rest, front = one) {
+        j.room.push_all(&all, "<account>")
+        skipped = length(one)
+        break
+      }
+    }
+    if skipped == 0 and is_uuid(rest) {
+      j.room.push_all(&all, rest[0..4] else "")
+      j.room.push_all(&all, "...")
+      skipped = 36
+    }
+    if skipped == 0 {
+      j.room.push(&all, rest[0] else ' ')
+      skipped = 1
+    }
+    rest = rest[skipped..] else ""
+  }
+  return all.used()
+}
+
+positional fn is_uuid(text: [u8]) -> bool {
+  let front = text[0..36] else { return false }
+  return all(for i in 0..36 {
+    if i == 8 or i == 13 or i == 18 or i == 23 then front[i] == '-'
+        else Texts.is_digit(c = front[i])
+            or (Texts.lowercase(c = front[i]) >= 'a' and Texts.lowercase(c = front[i]) <= 'f')
+  })
+}
+
+example {
+  is_uuid("11111111-1111-4111-8111-11111111111a and more")
+  not is_uuid("11111111-1111-4111-8111-11111111111")
+  not is_uuid("11111111 1111-4111-8111-11111111111a")
 }
 
 /// Says that a group of trials begins.

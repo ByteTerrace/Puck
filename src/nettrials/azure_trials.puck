@@ -763,7 +763,13 @@ positional fn cache(r: &TrialRuns.Run) {
   Entra.app_with_secret(&j, &app, EntraStand.tenant, EntraStand.app, EntraStand.app_secret)
   let path = if r.folder == "" then "" else j.base_of()[0].room.joined([r.folder, "/tokens.sealed"])
   if path != "" { let _ = Surroundings.remove_file(j.room.joined([path, "\0"])) }
-  let is_open = path == "" or Credentials.keep_in(&j, path, false)
+  // A Linux without a keyring seals nothing. There the file is open, and only its user can read it.
+  let is_sealed = Surroundings.protect(false, "x", &stack([u8; 1024])) != none
+  if path != "" and not is_sealed {
+    let is_kept = Credentials.keep_in(&j, path, false)
+    TrialRuns.fails(&r, &j, "no file for tokens where nothing seals it", is_kept, .unsupported, "seals")
+  }
+  let is_open = path == "" or Credentials.keep_in(&j, path, not is_sealed)
   let is_in = Entra.application(&j, &who, &app, &options) and gets_in(&r, &j, &who)
   let first = TrialRuns.count(&r, "tokens")
   TrialRuns.step(&r, &j, 40000)
@@ -775,16 +781,22 @@ positional fn cache(r: &TrialRuns.Run) {
   if path != "" {
     let next = &TrialRuns.new_job(&r)[0] else { return }
     let same = stack(Credentials.Credential)
-    let is_read = Credentials.keep_in(&next, path, false)
+    let is_read = Credentials.keep_in(&next, path, not is_sealed)
         and Entra.application(&next, &same, &app, &options)
         and gets_in(&r, &next, &same)
     let is_quiet = is_read and TrialRuns.count(&r, "tokens") == first + 1
-    TrialRuns.works(&r, &next, "another run of the program finds it in its sealed file", is_open and is_quiet)
+    TrialRuns.works(
+      &r,
+      &next,
+      if is_sealed then "another run of the program finds it in its sealed file"
+          else "another run finds it in the file that the program allowed",
+      is_open and is_quiet,
+    )
     let sealed = next.file(path, 1 << 20) else ""
     let is_shut = sealed != ""
         and Texts.find(text = sealed, part = "eyJ") == none
         and Texts.find(text = sealed, part = "tenant") == none
-    TrialRuns.hold(&r, "in which nothing can be read", is_shut, "")
+    if is_sealed { TrialRuns.hold(&r, "in which nothing can be read", is_shut, "") }
     TrialRuns.end_job(&next)
   }
   TrialRuns.step(&r, &j, 44000)

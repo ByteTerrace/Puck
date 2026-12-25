@@ -31,7 +31,10 @@ export positional fn all(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, doo
   trouble(&r, &j, &box, door)
 }
 
-positional fn is_text(bytes: [u8], count: u64, wanted: [u8]) -> bool { return (bytes[0..count] else "") == wanted }
+/// Whether the first [count] of [bytes] are [wanted].
+export positional fn is_text(bytes: [u8], count: u64, wanted: [u8]) -> bool {
+  return (bytes[0..count] else "") == wanted
+}
 
 positional fn small(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let thing = stack(Storage.Thing)
@@ -237,6 +240,15 @@ export positional fn large(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, d
     TrialRuns.works(&r, &j, "and get the same back by ranges (SHA-256)", place == size and a == b)
     return
   }
+  let _ = TrialRuns.tell(&r, door, "cut?times=3")
+  large_file(&r, &j, &box, "large", size)
+}
+
+/// Puts a file of [size] bytes up as [name] and gets it back into another one, several parts at a time.
+export positional fn large_file(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, name: [u8], size: u64) {
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How(kind = "application/octet-stream", lanes = 6))
+  let megabytes = j.room.decimal(size >> 20)
   let path = j.room.joined([r.folder, "/large.bin"])
   let back = j.room.joined([r.folder, "/large.back"])
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .begins)
@@ -250,7 +262,7 @@ export positional fn large(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, d
   }
   Surroundings.close_file(file)
   let began = Surroundings.now()
-  let is_up = Storage.upload_file(&j, &box, "large", path, &how, &thing)
+  let is_up = Storage.upload_file(&j, &box, name, path, &how, &thing)
   let up = sat(Surroundings.now() - began) / 1000000
   TrialRuns.works(
     &r,
@@ -258,16 +270,10 @@ export positional fn large(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, d
     j.room.joined(["upload a file of ", megabytes, " MiB in parts, 6 at a time, in ", j.room.decimal(up), " ms"]),
     is_up and thing.size == size,
   )
-  let _ = TrialRuns.tell(&r, door, "cut?times=3")
   let next = Surroundings.now()
-  let is_down = Storage.download_file(&j, &box, "large", back, &stack(Storage.How(lanes = 6)), &thing)
+  let is_down = Storage.download_file(&j, &box, name, back, &stack(Storage.How(lanes = 6)), &thing)
   let down = sat(Surroundings.now() - next) / 1000000
-  TrialRuns.works(
-    &r,
-    &j,
-    j.room.joined(["download it, 6 ranges at a time with 3 breaks, in ", j.room.decimal(down), " ms"]),
-    is_down,
-  )
+  TrialRuns.works(&r, &j, j.room.joined(["download it, 6 ranges at a time, in ", j.room.decimal(down), " ms"]), is_down)
   let a = stack([u8; 32])
   let b = stack([u8; 32])
   let is_same = digest_file(&j, path, &a) == size and digest_file(&j, back, &b) == size and a == b
