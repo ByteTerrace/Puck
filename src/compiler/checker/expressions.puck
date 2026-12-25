@@ -7711,11 +7711,8 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
   if to.type != 0 and c.row(to.type).is.form == .record { found = valued(&c, node, found) }
   c.keeps = outer
   c.fails = fails
-  // Where nothing gets each answer is yes, which does not make the `else` one too many.
   let is_there = found.gives == .value or found.gives == .number or found.gives == .parts
-  if c.learned.is_idle and c.checks.count == from and is_there and not Optionals.is_one(&c, found.type) {
-    Elses.require(&c, c.number(.bool, 1, c.draft.here()))
-  }
+  if is_there and not Optionals.is_one(&c, found.type) { Elses.stay(&c, from) }
   return if c.goes_on() and not is_optional and Payloads.is_optional(&c, found.type) then Payloads.opened(&c, found)
       else found
 }

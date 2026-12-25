@@ -1050,7 +1050,8 @@ Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, `a else b` supplies
 a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
-lanes still need proof except inside `sum`.
+lanes still need proof except inside `sum`. An `else` behind what cannot fail is refused (`T032`), but not in a
+function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function

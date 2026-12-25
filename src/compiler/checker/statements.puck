@@ -1575,8 +1575,8 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   hand_over(&c)
   if found.gives != .nothing { TellTypes.unasked(&c, node, other, found) }
   if c.checks.count > wrap(from + 1) { c.stop(.call_where_several_things_can_fail, node) }
+  Elses.stay(&c, from)
   if not c.goes_on() { return }
-  if c.learned.is_idle and c.checks.count == from { Elses.require(&c, c.number(.bool, 1, c.draft.here())) }
   let check = c.checks.get(from) else {
     let _ = TellTypes.sure(&c, node, c.first(node), true)
     return
