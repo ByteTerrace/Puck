@@ -1,7 +1,7 @@
 /// Hashes of points on a grid, for noise and for choices that hang on a place, and never to look something up.
 ///
 /// The same seed and point always give the same number, in every version of std, and no table is kept. Take [MulCrc] to
-/// look something up and [Chance] for draws that follow each other.
+/// look something up and [Random] for draws that follow each other.
 module Lattices
 import Multipliers
 import Primes

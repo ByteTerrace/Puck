@@ -1,67 +1,21 @@
-/// Random helpers: bounded integers and probabilities from a draw, and Philox4x32-10. For a number that hangs on a
-/// place, take [Lattices]. [splitmix64] makes the cases of a test, and never the draws of a world.
+/// What a world makes of its random words: numbers below a limit, chances and an order.
 ///
 /// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next_random` or
 /// `random_at` in `begin`, `tick` or a script:
 ///
-///     import Chance
+///     import Random
 ///     random luck
 ///     state { die: u32 = 1 }
-///     tick { die = Chance.below(draw = next_random(luck), n = 6) + 1 }
-module Chance
+///     tick { die = Random.below(draw = next_random(luck), n = 6) + 1 }
+module Random
 import Bits
-import Multipliers
-import Primes
-
-// Philox4x32 with ten rounds, from "Parallel Random Numbers: As Easy as 1, 2, 3" (Salmon, Moraes, Dror and Shaw,
-// SC11).
-
-/// The rounds of [philox]. The compiler writes the same steps into the code of a draw, and takes this and the next two
-/// from here.
-export const rounds: u32 = 10
-
-/// What a round of [philox] multiplies the first and the third lane of the counter by. The authors chose both so that
-/// changing one input bit changes each output bit about half the time. No formula gives them.
-export const multipliers: u32x2 = (0xD2511F53, 0xCD9E8D57)
-
-/// What each round of [philox] adds to the lanes of the key: the first 32 bits after the point of the golden ratio and
-/// of the square root of 3.
-export const key_steps: u32x2 = (
-  Multipliers.golden >> bits(u32),
-  Primes.root_fraction(rank = 1, cube = false) >> bits(u32)
-)
+import Philox
 
 // How many bits of a `fixed64` lie after the point.
 const fraction_bits: u32 = Bits.fixed64_fraction
 
 // The most elements that a test shuffles.
 const tried: u64 = 32
-
-// As in the authors' `philox.h`.
-example { key_steps == (0x9E3779B9, 0xBB67AE85) }
-
-/// Returns the four words of Philox4x32-10 for [counter] under [key]. A random draw takes one word from a Philox4x32-10
-/// block (`spec/arithmetic.md` §4).
-export fn philox(counter: u32x4, key: u32x2) -> u32x4 {
-  var c = counter
-  var k = key
-  for _ in 0..rounds {
-    let p0 = u64(c.x) * multipliers.x
-    let p1 = u64(c.z) * multipliers.y
-    c = (u32(p1 >> bits(u32)) ^ c.y ^ k.x, wrap(p1), u32(p0 >> bits(u32)) ^ c.w ^ k.y, wrap(p0))
-    k = wrap(k + key_steps)
-  }
-  return c
-}
-
-// Known answers of Random123 (tests/kat_vectors).
-example {
-  philox(counter = (0, 0, 0, 0), key = (0, 0)) == (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8)
-  let ones = philox(counter = u32x4(0xFFFFFFFF), key = u32x2(0xFFFFFFFF))
-  ones == (0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD)
-  let pi = philox(counter = (0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344), key = (0xA4093822, 0x299F31D0))
-  pi == (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1)
-}
 
 /// Returns an integer in `0..n` from one uniform [draw], by Lemire's multiplication (2019). Unless [n] is a power of
 /// two, the 2^32 draws do not divide evenly among [n] integers, and some integers get one draw more than others: for an
@@ -135,7 +89,7 @@ export fn shuffle(items: &[T], seed: u32x2) where T in any {
   let n = min(length(items), greatest(u32))
   for i in 1..n {
     let last = n - i
-    let words = philox(counter = (last, 0, 0, 0), key = seed)
+    let words = Philox.block(counter = (last, 0, 0, 0), key = seed)
     let other = below_large(draw = (words.x, words.y), n = last + 1)
     let it = items[last]
     items[last] = items[other]
@@ -165,45 +119,4 @@ property(seed: u32) {
     orders[order] = wrap(orders[order] + 1)
   }
   all(for times in orders { times > usual / 2 and times < usual + usual / 2 })
-}
-
-// ---- Numbers for tests
-
-// David Stafford found these and the shifts beside them by a search ("Better Bit Mixing", 2011, mix 13).
-const first_mix: u64 = 0xBF58476D1CE4E5B9
-const second_mix: u64 = 0x94D049BB133111EB
-
-/// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]: numbers to
-/// make the cases of a test from, and never the draws of a world. It is faster than [philox] for one number and the
-/// same in every version of std, but gives no independent streams: every seed begins somewhere in the same cycle.
-export fn splitmix64(seed: u64, index: u64) -> u64 {
-  var z = wrap(seed + (index + 1) * Multipliers.golden)
-  z = wrap((z ^ (z >> 30)) * first_mix)
-  z = wrap((z ^ (z >> 27)) * second_mix)
-  return z ^ (z >> 31)
-}
-
-// The first numbers of the reference program with the seed 0.
-example {
-  splitmix64(seed = 0, index = 0) == 0xE220A8397B1DCDAF
-  splitmix64(seed = 0, index = 1) == 0x6E789E6AA1B965F4
-}
-
-/// The numbers of [splitmix64] from [seed], one after the other, for a test that finds out as it goes how many it
-/// takes.
-export struct Stream { seed: u64 = 0 index: u64 = 0 }
-
-/// Takes the next number.
-export fn next(from: &Stream) -> u64 {
-  let made = splitmix64(seed = from.seed, index = from.index)
-  wrap(from.index += 1)
-  return made
-}
-
-/// Takes the next number as one below [n].
-export positional fn next_below(from: &Stream, n: u32 in 1..) -> u32 in 0..n { return wrap(u32(from.next() >> 32)) % n }
-
-example {
-  let stream = stack(Stream)
-  stream.next() == 0xE220A8397B1DCDAF and stream.next_below(1000) == 0x6E789E6A % 1000 and stream.index == 2
 }

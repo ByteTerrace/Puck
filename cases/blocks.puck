@@ -1,6 +1,6 @@
 // The three operations on blocks (spec/lang.md, Blocks) against a loop that says the same of one element after the other.
 module BlockOperations
-import Chance
+import SplitMix64
 
 const low: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 const high: [u8; 16] = [128, 64, 32, 16, 8, 4, 2, 1, 255, 254, 253, 252, 251, 250, 249, 248]
@@ -216,7 +216,7 @@ export fn without_zeros(to: &[u8], from: [u8]) -> u64 where length(to) >= length
   return n
 }
 
-fn mixed(seed: u32, i: u32) -> u8 { return wrap(u8(Chance.splitmix64(seed = seed, index = i) >> 40)) }
+fn mixed(seed: u32, i: u32) -> u8 { return wrap(u8(SplitMix64.at(seed = seed, index = i) >> 40)) }
 
 // All that is asked of [own], with 7 beside what is written.
 fn holds(own: [u8], start: u32 in 0..8) -> bool where length(own) <= 200 {

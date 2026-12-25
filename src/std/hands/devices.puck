@@ -12,16 +12,16 @@
 /// to where it rests.
 module Devices
 import Bindings
-import Chance
 import Controls
 import Desks
-import PadFamilies
 import Gamepads
 import Glyphs
 import Mappings
+import PadFamilies
 import Parts
-import Utf8
+import SplitMix64
 import Typings
+import Utf8
 
 /// What an event is.
 export enum Kind: u16 {
@@ -1274,7 +1274,7 @@ property(seed: u64) {
   t.begins()
   t.says(.pad, 4, 3, 1, 0)
   for i in 0..100 {
-    let drawn = Chance.splitmix64(seed = seed, index = i)
+    let drawn = SplitMix64.at(seed = seed, index = i)
     let nth = u32((drawn >> 40) & 31)
     let value = i32((drawn >> 50) & 1)
     if (drawn >> 60) & 1 == 0 {

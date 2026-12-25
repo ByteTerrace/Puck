@@ -12,8 +12,8 @@
 /// numbers, but [subtract] from zero gives the two's complement in as many words as the result has.
 module BigIntegers
 import AsciiWords
-import Chance
 import Primes
+import SplitMix64
 import Texts
 
 /// The bits of a word.
@@ -64,12 +64,12 @@ const literal_words = 10
 const priced = 64
 
 positional fn words(to: &[u64; priced], n: u64 in 0..=priced, seed: u64) -> [u64] {
-  for i in 0..n { to[i] = Chance.splitmix64(seed = seed, index = i) }
+  for i in 0..n { to[i] = SplitMix64.at(seed = seed, index = i) }
   return to[0..n]
 }
 
 positional fn texts(to: &[u8; 1216], n: u64 in 0..=1216, seed: u64) -> [u8] {
-  for i in 0..n { to[i] = '0' + Chance.splitmix64(seed = seed, index = i) % 10 }
+  for i in 0..n { to[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
   return to[0..n]
 }
 
@@ -1648,7 +1648,7 @@ const marks: [u8; 6] = ['0', '9', '/', ':', '-', 0xB0]
 // zeros in front, which [read_decimal] lets pass.
 property(seed: u64, count: u32 in 1..=text_digits, at: u32 in 0..text_digits, mark: u32 in 0..6) {
   let text = stack([u8; text_digits])
-  for i in 0..text_digits { text[i] = '0' + Chance.splitmix64(seed = seed, index = i) % 10 }
+  for i in 0..text_digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
   text[at] = marks[mark]
   let whole = stack([u64; text_words])
   let is_number = at >= count or mark < 2
@@ -1710,7 +1710,7 @@ const lengthy = 70
 // carries run far and the halves of a product are equal or 0.
 positional fn write_kind(to: &[u64; lengthy], n: u32 in 0..=lengthy, kind: u32 in 0..4, seed: u64) -> [u64] {
   for i in 0..n {
-    let one = Chance.splitmix64(seed = seed, index = i)
+    let one = SplitMix64.at(seed = seed, index = i)
     to[i] = match kind {
       0 { one }
       1 { greatest(u64) }

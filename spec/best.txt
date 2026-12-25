@@ -71,9 +71,9 @@ Bytes.fill                         -        -     -     -             -         
 Bytes.borrow_c_string              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes; behind: byte by byte; as Bytes.c_string_length
 Bytes.c_string_length              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes, names of 4 to 40 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
 Bytes.decode_hex                   -        -     -     -             -                  -           -      -  Mula, pmaddubsw, 64 digits, 32 digits; behind: digit by digit, without a jump; a few names at a start
-Chance.below                     6.3        5   6.1   4.9  f9d583bd38d6.99aa  f9d583bd38d6.99aa      -      -  Lemire 2019; behind: up to 2 cycles of ours are the probe's own, which keeps n above 0
-Chance.uniform                     -        -  12.6   9.8             -       fd7dc207e0ae.bb00      -  10.04  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
-Chance.bernoulli                 3.2        3   3.6   3.2  c6c6c064fe88.cb2b  c6c6c064fe88.cb2b   3.00   3.00  LLVM 22 for znver2
+Random.below                     6.3        5   6.1   4.9  f9d583bd38d6.99aa  f9d583bd38d6.99aa      -      -  Lemire 2019; behind: up to 2 cycles of ours are the probe's own, which keeps n above 0
+Random.uniform                     -        -  12.6   9.8             -       fd7dc207e0ae.bb00      -  10.04  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
+Random.bernoulli                 3.2        3   3.6   3.2  c6c6c064fe88.cb2b  c6c6c064fe88.cb2b   3.00   3.00  LLVM 22 for znver2
 Lattices.hash2                    24     21.5  24.3  21.3  ee7f80bf9a3e.38f2  ee7f80bf9a3e.38f2      -      -  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
 Lattices.hash2_four             32.3     41.1  40.4  50.9             -                  -           -      -  PCG3D, LLVM 22 for znver2, four single ones
 Lattices.hash3                    26       27  26.8  28.2  724f3df6a5ee.479c  724f3df6a5ee.479c      -      -  PCG3D, LLVM 22 for znver2

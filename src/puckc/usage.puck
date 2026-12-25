@@ -365,7 +365,7 @@ const lines: [Line] = [
   (
     "ask",
     false,
-    "                                          Use a module name such as Chance to list its exports in source order."
+    "                                          Use a module name such as Random to list its exports in source order."
   ),
   ("ask", false, "puckc ask <Module.function> --code [--called] [--upper] [<path>...]"),
   (

@@ -173,7 +173,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 
 ## 4. Random draws
 
-Each [random draw](lang.md#random-draws) selects one word of [Philox4x32-10](../src/std/maths/chance.puck)
+Each [random draw](lang.md#random-draws) selects one word of [Philox4x32-10](../src/std/procedural/philox.puck)
 ([Salmon et al., SC11](https://www.thesalmons.org/john/random123/papers/random123sc11.pdf)), which maps a counter
 `c = (c0, c1, c2, c3)` and a key `k = (k0, k1)`, all `u32`, to four `u32` words. With `M0 = 0xD2511F53`,
 `M1 = 0xCD9E8D57`, `W0 = 0x9E3779B9` and `W1 = 0xBB67AE85`, ten rounds run in order. The first uses `k`; each later

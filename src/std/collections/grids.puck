@@ -28,9 +28,9 @@
 /// If the grid has more cells than the number has bits, no cell has a neighbor in them. To join, intersect and count
 /// numbers, use `|`, `&` and `popcount`. For one cell on 8x8 cells the tables of the module BitGrids take less time.
 module Grids
-import BitSets
 import Bits
-import Chance
+import BitSets
+import SplitMix64
 
 const word = bits(u64)
 const word_log2: u32 = tzcnt(bits(u64))
@@ -334,7 +334,7 @@ struct Trial {
 
 // Draws about one, two or three cells of four, or a single cell, or all: five ways.
 fn draw(to: &[u64], from: [u64], cells: u32 in 1.., seed: u64) {
-  let few = Chance.splitmix64(seed = seed, index = 1u64)
+  let few = SplitMix64.at(seed = seed, index = 1u64)
   let way = few % 5
   if way == 0 {
     let one = u32(few >> bits(u32)) % cells
@@ -342,8 +342,8 @@ fn draw(to: &[u64], from: [u64], cells: u32 in 1.., seed: u64) {
     return
   }
   for i in 0..length(to) {
-    let a = Chance.splitmix64(seed = seed, index = 2 * i + 2)
-    let b = Chance.splitmix64(seed = seed, index = 2 * i + 3)
+    let a = SplitMix64.at(seed = seed, index = 2 * i + 2)
+    let b = SplitMix64.at(seed = seed, index = 2 * i + 3)
     let drawn = if way == 1 then ~0u64 else if way == 2 then a & b else if way == 3 then a else a | b
     to[i] = drawn & (from[i] else 0)
   }
@@ -365,13 +365,13 @@ fn prepare(of: &Trial, by: Drawn, memory: &[u64]) -> bool {
   if not lay_out(of = &of.shape, rectangle = rectangle, memory = memory) { return false }
   // One grid of three has holes.
   if seed % 3 == 0 {
-    draw(to = &of.existing, from = whole, cells = cells, seed = Chance.splitmix64(seed = seed, index = 1u64))
+    draw(to = &of.existing, from = whole, cells = cells, seed = SplitMix64.at(seed = seed, index = 1u64))
     keep_only(of = &of.shape, cells = of.existing)
   } else {
     of.existing = whole
   }
-  draw(to = &of.cells, from = of.existing, cells = cells, seed = Chance.splitmix64(seed = seed, index = 2u64))
-  draw(to = &of.others, from = of.existing, cells = cells, seed = Chance.splitmix64(seed = seed, index = 3u64))
+  draw(to = &of.cells, from = of.existing, cells = cells, seed = SplitMix64.at(seed = seed, index = 2u64))
+  draw(to = &of.others, from = of.existing, cells = cells, seed = SplitMix64.at(seed = seed, index = 3u64))
   return true
 }
 

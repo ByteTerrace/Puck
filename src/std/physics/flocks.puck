@@ -3,11 +3,11 @@
 /// affect results. Matches FixedFlockSteering.
 module Flocks
 import Bits
-import Chance
 import Fnv
 import Integers
 import Multipliers
 import SpatialGrid
+import SplitMix64
 
 // The bits after the point of a `fixed64`, and 1.0 in raw steps.
 const raw_bits = Bits.fixed64_fraction
@@ -842,7 +842,7 @@ workload(i: u64 in 0..tried_agents, tick: u64 in 0..1024, grounded: bool) {
 
 // Deterministic velocities for [SpatialGrid.stress], within 0.5 m/s per lane.
 const drift: [fixed64x3; tried_agents] = [for k in 0..tried_agents {
-    let word = Chance.splitmix64(seed = 0, index = k)
+    let word = SplitMix64.at(seed = 0, index = k)
     let parts: u64x3 = (word, word >> bits(u16), word >> bits(u32))
     from_raw(i64(parts & greatest(u16))) - 0.5
   }]
@@ -954,7 +954,7 @@ struct Draws { seed: u64 count: u64 }
 positional fn draw(d: &Draws) -> u64 {
   let index = d.count
   d.count = wrap(index + 1)
-  return Chance.splitmix64(seed = d.seed, index = index)
+  return SplitMix64.at(seed = d.seed, index = index)
 }
 
 // Generates a signed [bits]-bit raw fixed64 value centered at zero, returning 0 one time in eight.

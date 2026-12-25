@@ -14,16 +14,16 @@
 /// evenly from it, and one of which nothing is known has any number of bits, few, all or one. The longest time knows
 /// nothing of `when`.
 raw module Weighed
-import Chance
+import Arenas
+import Backend
 import Cores
 import Costs
 import Edited
-import Arenas
 import Inliner
 import Interpreter
+import KeptStores
 import Linker
 import Lists
-import Backend
 import Merged
 import OperatorRules
 import Pages
@@ -32,7 +32,7 @@ import Reports
 import Rules
 import Selection
 import Spans
-import KeptStores
+import SplitMix64
 import Supplied
 import Supplies
 import Texts
@@ -479,8 +479,8 @@ positional fn draw(r: &Supplies.Supply, type: Pir.Type, given: Given, nth: u64, 
       r.push(&to, given.numbers[if length(given.numbers) == 1 then 0u32 else lane] else 0)
       continue
     }
-    let one = Chance.splitmix64(seed = nth, index = at)
-    let two = Chance.splitmix64(seed = nth, index = wrap(at + 1))
+    let one = SplitMix64.at(seed = nth, index = at)
+    let two = SplitMix64.at(seed = nth, index = wrap(at + 1))
     at = wrap(at + 2)
     let whole = (u128(one) << 64) | two
     if type.kind == .bool {

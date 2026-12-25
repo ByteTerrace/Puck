@@ -8,7 +8,7 @@
 /// History Length Branch Prediction, 2006). Four tables know a jump by the last 5, 14, 40 and 112 ways that any jumps
 /// went, and the longest one that knows it says what comes. `base` is what the jump alone suggests.
 module Foresight
-import Chance
+import SplitMix64
 
 const lengths: [u32] = [5, 14, 40, 112]
 const rows: u64 = 4096
@@ -108,6 +108,6 @@ example {
   // The end of a loop that always takes 30 turns is learned.
   missed(6000, (nth) { nth % 30 == 29 }) < 30
   // Nothing foresees what follows no rule: of 3 in 10 it misses a few more than those.
-  let random = missed(6000, (nth) { Chance.splitmix64(seed = 1, index = nth) % 10 < 3 })
+  let random = missed(6000, (nth) { SplitMix64.at(seed = 1, index = nth) % 10 < 3 })
   random > 850 and random < 1300
 }

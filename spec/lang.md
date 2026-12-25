@@ -924,12 +924,12 @@ A floating-point overload immediately follows its fixed-point function with iden
 `random sea` declares a stateless [Philox source](arithmetic.md#4-random-draws).
 
 ```puck
-import Chance
+import Random
 random sea
 random land timeless
 random spray from foam
 state { die: u32 = 1 }
-tick { die = Chance.below(draw = next_random(sea), n = 6) + 1 }
+tick { die = Random.below(draw = next_random(sea), n = 6) + 1 }
 ```
 
 `next_random(sea)` counts from zero for each run of `begin`, `tick` or a

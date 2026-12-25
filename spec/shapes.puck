@@ -2,7 +2,7 @@
 /// (`Pipelines` in src/compiler) against a machine: `puckc measure Shapes spec/shapes.puck` on the Steam Deck, and with
 /// the upper target on the Steam Machine. What they compute is of no use.
 module Shapes
-import Chance
+import SplitMix64
 
 // ---- Structs that are written by their members and read whole. A load of more than one store wrote waits until these
 // have left, and in a loop each such load waits for the one before.
@@ -141,7 +141,7 @@ export fn interpreted(program: [u8], steps: u32 in 0..=256, first: u32) -> u32 w
 
 workload(seed: u64, first: u32) {
   let program = stack([u8; 256])
-  for k in 0..256 { program[k] = u8(Chance.splitmix64(seed = seed, index = k) & 255) }
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) & 255) }
   interpreted(program = program, steps = 256, first = first)
 }
 

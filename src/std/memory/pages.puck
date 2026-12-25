@@ -21,7 +21,7 @@
 /// after a [decommit].
 raw module Pages
 import Bytes
-import Chance
+import SplitMix64
 
 foreign c {
   fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
@@ -217,7 +217,7 @@ property(seed: u64, steps: u32 in 0..=64) {
   var peak: u64 = 0
   var refused: u64 = 0
   for i in 0..steps {
-    let draw = Chance.splitmix64(seed = seed, index = i)
+    let draw = SplitMix64.at(seed = seed, index = i)
     let k = draw % 8
     if sizes[k] != 0 {
       s.unclaim(sizes[k])

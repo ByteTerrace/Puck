@@ -10,9 +10,9 @@
 /// clauses that were asked, and is all that has to be right for a proof to count.
 module Solver
 import Arenas
-import Chance
 import Lists
 import Spans
+import SplitMix64
 import Supplies
 
 /// Clauses, each a span of [bits]. A bit is twice its number, and one more for its opposite. Number 0 is not used.
@@ -475,7 +475,7 @@ positional fn open(a: &Asked, room: &[u8]) {
 // Adds [count] clauses of three bits among eight.
 positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
   for k in 0..count {
-    let draw = Chance.splitmix64(seed = seed, index = k)
+    let draw = SplitMix64.at(seed = seed, index = k)
     add(&c, [u32(2 + (draw & 15)), u32(2 + ((draw >> 8) & 15)), u32(2 + ((draw >> 16) & 15))])
   }
   c.count = 9

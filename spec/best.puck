@@ -8,12 +8,12 @@ module Best
 import Angles
 import Bits
 import Boxes
-import Chance
 import Headings
 import Integers
 import Lattices
 import Morton
 import Noise
+import Random
 import Rates
 import Rotations
 import Springs
@@ -485,10 +485,10 @@ workload(
 }
 
 // probes.py: below
-/// The cases on which spec/best.txt timed `Chance.below`.
+/// The cases on which spec/best.txt timed `Random.below`.
 export fn chance_below(a: u32, b: u32) -> i64 {
   // std takes n of 1 or more now; the Deck's probe kept it above 0 (spec/best.txt).
-  let r = i64(Chance.below(draw = a, n = max(b, 1)))
+  let r = i64(Random.below(draw = a, n = max(b, 1)))
   return r
 }
 
@@ -497,9 +497,9 @@ workload(a: u32, b: u32) {
 }
 
 // probes.py: cbetween
-/// The cases on which spec/best.txt timed `Chance.uniform`.
+/// The cases on which spec/best.txt timed `Random.uniform`.
 export fn chance_uniform(a: u32x2, b: i32, c: i32) -> i64 {
-  let r = i64(Chance.uniform(draw = a, low = b, high = c))
+  let r = i64(Random.uniform(draw = a, low = b, high = c))
   return r
 }
 
@@ -508,9 +508,9 @@ workload(a: u32x2, b: i32 in -1024..1024, c: i32 in 0..2048) {
 }
 
 // probes.py: chance
-/// The cases on which spec/best.txt timed `Chance.bernoulli`.
+/// The cases on which spec/best.txt timed `Random.bernoulli`.
 export fn chance_bernoulli(a: u32, b: fixed64) -> i64 {
-  let r: i64 = if Chance.bernoulli(draw = a, probability = b) then 1 else 0
+  let r: i64 = if Random.bernoulli(draw = a, probability = b) then 1 else 0
   return r
 }
 

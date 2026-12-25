@@ -11,7 +11,6 @@ import Arenas
 import Audits
 import BitProofs
 import Bits
-import Chance
 import Edited
 import Interpreter
 import Kinds
@@ -26,6 +25,7 @@ import Rules
 import SameCode
 import Shortages
 import Solver
+import SplitMix64
 import Steps
 import Supplies
 import Swaps
@@ -118,7 +118,7 @@ struct Draft {
 // ---- What is drawn
 
 // The draw [index] of [seed]. What is taken from it are its low bits, which the built-in `hash` does not mix.
-positional fn nth(seed: u64, index: u64) -> u64 { return Chance.splitmix64(seed = seed, index = index) }
+positional fn nth(seed: u64, index: u64) -> u64 { return SplitMix64.at(seed = seed, index = index) }
 
 fn draw(d: &Draft) -> u64 {
   let one = nth(d.seed, d.draws)

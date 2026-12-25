@@ -34,9 +34,9 @@
 /// regions (1997).
 raw module Arenas
 import Bytes
-import Chance
 import Memory
 import Pages
+import SplitMix64
 
 const aligned: u64 = Memory.aligned
 
@@ -294,7 +294,7 @@ property(seed: u64, first: u64 in 1..=1024, blocks: u32 in 0..=200, scale: u32 i
   var here: u64 = 0
   var ranges: u64 in 0..=1024 = 1
   for i in 0..blocks {
-    let bytes = Chance.splitmix64(seed = seed, index = i) % (1u64 << scale) + 1
+    let bytes = SplitMix64.at(seed = seed, index = i) % (1u64 << scale) + 1
     if here + bytes > last {
       last = next_range(last = last, bytes = bytes)
       last % Pages.step == 0 and last >= head + bytes
@@ -586,7 +586,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
   var used: u32 in 0..=4096 = 0
   var peak: u32 = 0
   for i in 0..steps {
-    let draw = Chance.splitmix64(seed = seed, index = i)
+    let draw = SplitMix64.at(seed = seed, index = i)
     let kind = draw % 8
     let size: u32 = (draw >> 8) % (if kind == 0 then 1 else if kind == 1 then 1500 else 100)
     let next = (used + 15) / 16 * 16
@@ -853,7 +853,7 @@ property(seed: u64, steps: u32 in 0..=60) {
   var blocks: u32 in 0..=60 = 0
   var next: u64 in 0..=8192 = 512
   for i in 0..steps {
-    let draw = Chance.splitmix64(seed = seed, index = i)
+    let draw = SplitMix64.at(seed = seed, index = i)
     let size = (draw >> 8) % 300 + 1
     if draw % 4 == 0 and blocks > 0 {
       let k = u32((draw >> 32) % blocks)

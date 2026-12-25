@@ -1,7 +1,7 @@
 /// What there is to say of numbers that somebody took one after another, such as times: the one in the middle, and
 /// between which two numbers the middle of others like them lies.
 module Samples
-import Chance
+import SplitMix64
 
 /// How often [interval] draws the numbers again.
 export const draws: u32 = 1000
@@ -34,7 +34,7 @@ export fn interval(sorted: [i64], seed: u64, work: &[u32]) -> Interval {
   for round in 0..draws {
     for i in 0..n { counts[i] = 0 }
     for j in 0..n {
-      let at = Chance.splitmix64(seed = wrap(seed + round), index = j) % n
+      let at = SplitMix64.at(seed = wrap(seed + round), index = j) % n
       counts[at] = sat(counts[at] + 1) else { continue }
     }
     // The number that half of the draw lies below.
