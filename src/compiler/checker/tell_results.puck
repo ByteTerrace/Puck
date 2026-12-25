@@ -344,20 +344,6 @@ export positional fn idle_else(c: &Checking.Checking, node: u32) {
   )
 }
 
-/// Tells `A012` for the `else` [node] of a `match` over an enum that takes only the few variants [names].
-export positional fn short_else(c: &Checking.Checking, node: u32, names: [u8]) {
-  if not c.fault(node) { return }
-  let start = c.start(node)
-  c.told.book.tell(
-    .A012,
-    start,
-    wrap(start + 4),
-    "This `else` takes only `{a}`\nhelp: Name them, so that the checker tells of a variant that is added later.\nfix: {a}",
-    names,
-    "",
-  )
-}
-
 /// Tells `A012` for an arm [node] behind the `else` of its `match`.
 export positional fn behind_else(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
