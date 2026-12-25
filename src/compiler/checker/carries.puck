@@ -9,6 +9,9 @@
 ///     %word.2, %carry.2 = add.carry %t.3, %t.4, %carry    // and the high ones
 ///     %test = eq %carry.2, %c
 ///     %t.5 = if %test -> (..) { .. } else { .. }
+///
+/// What is known of numbers in the end, as when a function is copied into its caller, can still say that nothing is
+/// past an end: [Values] makes a plain step of it then.
 module Carries
 import Bounds
 import Checking

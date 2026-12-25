@@ -11,6 +11,18 @@ fn next(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 
 fn before(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return a - 1 else none }
 fn moved(a: T, by: u8) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return a + by else none }
 
+// The same with numbers that say more: nothing is past an end, or a shift or a sum gives the product.
+fn none_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return product(a = a, b = 0) }
+fn one_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return product(a = a, b = 1) }
+fn two_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return a * 2 else none }
+fn eight_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return a * 8 else none }
+fn ten_of(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64 { return 10 * a else none }
+fn itself(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 { return sum(a = a, b = 0) }
+fn less_itself(a: T) -> T? where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 {
+  return difference(a = a, b = a)
+}
+fn less_low(a: T) -> T? where T in u8, u16, u32, u64, u128 { return difference(a = a, b = a & 15) }
+
 // Whether [made] is [whole] if the type holds that, and nothing if not.
 fn is_right(made: T?, whole: i256) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64, u128, i128 {
   let is_there = whole >= least(T) and whole <= greatest(T)
@@ -26,12 +38,19 @@ fn sums_right(a: T, b: T, by: u8) -> bool where T in u8, i8, u16, i16, u32, i32,
       and is_right(made = next(a = a), whole = wrap(x + 1))
       and is_right(made = before(a = a), whole = wrap(x - 1))
       and is_right(made = moved(a = a, by = by), whole = wrap(x + by))
+      and is_right(made = itself(a = a), whole = x)
+      and is_right(made = less_itself(a = a), whole = 0)
 }
 
 fn products_right(a: T, b: T) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
   let x: i256 = a
   let y: i256 = b
   return is_right(made = product(a = a, b = b), whole = wrap(x * y))
+      and is_right(made = none_of(a = a), whole = 0)
+      and is_right(made = one_of(a = a), whole = x)
+      and is_right(made = two_of(a = a), whole = wrap(x * 2))
+      and is_right(made = eight_of(a = a), whole = wrap(x * 8))
+      and is_right(made = ten_of(a = a), whole = wrap(x * 10))
 }
 
 // A number near the end or the middle of the type that [which] says, or [drawn].
@@ -121,6 +140,9 @@ property(all: [i64; 5]) {
   let made = total(all = all)
   made.sum == whole and made.past == past
 }
+
+property(a: u64) { is_right(made = less_low(a = a), whole = wrap(i256(a) - (a & 15))) }
+property(a: u128) { is_right(made = less_low(a = a), whole = wrap(i256(a) - (a & 15))) }
 
 // Lines about products that fit are proved from the same bits as the product in twice the width.
 fn fits_twice(a: u64) -> bool {
