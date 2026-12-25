@@ -760,14 +760,22 @@ positional fn is_needed(w: &Work, v: u32, at: u32) -> bool {
 // Says which registers each step may write once it has read them: those of the operands that lend theirs, where
 // nothing needs the value while the step writes. A value that the step defines may have such a register too. A step
 // that still uses it after it wrote that value says so, as of an operand that it reads then ([Machine.Ask.after_first]).
+//
+// What needs the register then may be one of the first two values that the step defines, made one with the operand:
+// a number that a loop works on in place. The step writes that behind all that it reads here too, since `join` keeps
+// apart what a step reads after it wrote. It lends nothing where it writes the operand itself anew, of which no step
+// says when it reads it.
 positional fn lend(w: &Work) {
   let steps = w.f.steps
   for n in 0..length(steps) {
+    let defined = steps[n].defined(&w.f)
     var lent: u32 = 0
     for o in steps[n].used(&w.f) {
       if o.asks & .lends == .none { continue }
-      let own = w.value(o.value).own
-      if own != 0 and not w.is_needed(o.value, wrap(2 * n + 1)) { lent = lent | own }
+      let own = w.value(o.value)
+      let begins = any(for i in 0..min(length(defined), 2) where defined[i].value != o.value
+          and w.value(defined[i].value).one == own.one)
+      if own.own != 0 and (begins or not w.is_needed(o.value, wrap(2 * n + 1))) { lent = lent | own.own }
     }
     if let given = &w.made.given[n] { given.lent = lent }
   }
@@ -936,4 +944,42 @@ example {
   made.fault == .none and not to.in_register and on.in_register and ends.in_register
   given.lent == 1u32 << (ends.number & 31)
   given.count == 1 and reload.value == 8 and reload.register == ends.number
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  // A loop. The start defines the values 0 to 8. In each turn step 2 makes the value 9 of 8 and 7 and would write the
+  // register of either, the copy behind it gives 8 what 9 is, and the branch goes back. The return reads all nine.
+  let operands = stack([Machine.Operand; 23])
+  for v: u32 in 0..9 {
+    operands[v] = Machine.Operand(v)
+    operands[14 + v] = Machine.Operand(v)
+  }
+  operands[9] = Machine.Operand(9)
+  operands[10] = Machine.Operand(8, Machine.nowhere, .lends)
+  operands[11] = Machine.Operand(7, Machine.nowhere, .lends)
+  operands[12] = Machine.Operand(8)
+  operands[13] = Machine.Operand(9)
+  let shapes = stack([Machine.Shape; 10])
+  for v in 0..10 { shapes[v] = Machine.Shape() }
+  let steps = stack([Machine.Step; 6])
+  steps[0] = Machine.Step(first = 0, defines = 9, uses = 0, what = .enter)
+  steps[1] = Machine.Step(first = 0, defines = 0, uses = 0, what = .label)
+  steps[2] = Machine.Step(first = 9, defines = 1, uses = 2)
+  steps[3] = Machine.Step(first = 12, defines = 1, uses = 1, what = .copy)
+  steps[4] = Machine.Step(first = 0, defines = 0, uses = 0, what = .branch)
+  steps[5] = Machine.Step(first = 14, defines = 0, uses = 9, what = .leave)
+  let f = stack(Machine.Function)
+  f = Machine.Function(steps = steps, operands = operands, shapes = shapes, labels = 1)
+  let made = stack(Choice)
+  solve(&f, &made, &arena.source)
+  let given = made.given[2] else Given(temps = 0, reloads = 0, count = 0, free = 0)
+  let turned = made.homes[8] else Home()
+  let next = made.homes[9] else Home()
+  let on = made.homes[7] else Home()
+  // The values 8 and 9 are one, in one register. Step 2 may write that once it has read it, though the value that it
+  // defines needs it then, and not the one of 7, which the next turn reads.
+  made.fault == .none and turned.in_register and on.in_register and next == turned
+  given.lent == 1u32 << (turned.number & 31)
 }
