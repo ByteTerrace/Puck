@@ -1605,14 +1605,18 @@ positional fn adds_alone(l: &Apart.Loop) -> bool {
   return sums and not more and not any(for one in l.accesses.used() { one.writes })
 }
 
-// The turns from which on a sum over lanes of [bytes] is faster than one after the other, by the prices of Zen 2. The
-// lanes are added up behind the blocks, which takes as long as several blocks do.
-positional fn pays_from(bytes: u32) -> i64 in 0..=20 { return if bytes == 8 then 20 else if bytes == 4 then 16 else 0 }
+// The turns from which on a sum over lanes of [bytes] is faster than one after the other, as measured on Zen 2: the
+// lanes are added up behind the blocks, which costs 8 to 11 cycles where the sum is waited for, so at 16 turns lanes
+// lose 1 to 3 cycles waiting and win 11 to 14 alone.
+positional fn pays_from(bytes: u32) -> i64 in 0..=16 { return if bytes == 8 or bytes == 4 then 16 else 0 }
 
-// The same where each turn has registers of its own.
+// The same where each turn has registers of its own. Not settled: on Zen 2, with one length for all calls of a run,
+// four sums win from 8 words on; a machine that is no target showed that a line inside the usual lengths costs a
+// jump guessed wrong once the length changes from call to call, and by the price model a line of 32 makes a count of
+// 100 words 8 % dearer. It stays where it was until Zen 2 is measured with lengths drawn anew for each call.
 const singly_from: i64 = 16
-// The same for a loop over words that a turn may leave: what the lanes say takes a while to get to a register.
-const asks_from: i64 = 8
+// The same for a loop over words that a turn may leave, as measured on Zen 2: from the first whole block of 4 words on.
+const asks_from: i64 = 4
 
 // Has blocks do as many turns of the loop as they can. Before them stands one question: are there enough turns for a
 // block, and are the views apart? Where a turn reads what the loop writes, or a sum counts each turn, a last block would do
