@@ -1426,7 +1426,8 @@ positional fn declared_range(p: &Parser) {
   if open or inclusive or (p.starts_expr() and not ends) { p.expression() }
 }
 
-// Parses a name with its type.
+// Parses a name with its type, and what stands for it where a call leaves it out. Only `none` of a block can, which the
+// checker says.
 positional fn parameter(p: &Parser, what: [u8], sample: [u8]) {
   let from = p.mark()
   if p.lacks_name() {
@@ -1440,6 +1441,7 @@ positional fn parameter(p: &Parser, what: [u8], sample: [u8]) {
   p.name(what, sample)
   p.need(.Colon)
   p.type_of(false)
+  if p.accept(.Assign) { p.expression() }
   p.close(from, .Parameter)
 }
 

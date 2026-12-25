@@ -1,0 +1,3 @@
+module RankWide
+// says T011 placeholder "cannot hold the order of `u128`"
+fn use(a: u128) -> u64 { return rank(a) }

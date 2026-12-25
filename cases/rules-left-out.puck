@@ -1,0 +1,87 @@
+// A call can leave a block out whose parameter says `= none`, here a rule for the order of two values. The function asks
+// with `if let` whether it was given, and has a version for either answer, each with one of the two parts: so a call
+// with a rule asks nothing of its type, and one without a rule only that its values have an order of their own.
+module Orders
+
+/// Whether [a] comes before [b], by the rule [less] or else by the order of their type.
+export fn is_before(a: T, b: T, less: fn(a: T, b: T) -> bool = none) -> bool where T in any {
+  if let rule = less { return rule(a = a, b = b) } else { return rank(a) < rank(b) }
+}
+
+/// The place of the first value that comes before all others, or 0.
+export fn lowest(of: [T], less: fn(a: T, b: T) -> bool = none, from: u32) -> u32 where T in any {
+  var at = from
+  for k in 0..u32(min(length(of), 1000)) {
+    let one = of[at] else { return 0 }
+    // A part with `return` in it, and the other one behind it.
+    if is_lower(a = of[k], b = one, less = (a, b) {
+      if let rule = less { rule(a = a, b = b) } else { is_before(a = a, b = b) }
+    }) {
+      at = k
+    }
+  }
+  return at
+}
+
+fn is_lower(a: T, b: T, less: fn(a: T, b: T) -> bool) -> bool where T in any { return less(a = a, b = b) }
+
+/// Which way the function went, whose second part stands behind the first one.
+export fn way(a: T, less: fn(a: T, b: T) -> bool = none) -> u64 where T in any {
+  if let rule = less { return if rule(a = a, b = a) then 1 else 2 }
+  return rank(a)
+}
+
+/// Asks itself in its other form.
+export fn turned(a: T, b: T, less: fn(a: T, b: T) -> bool = none) -> bool where T in any {
+  if let rule = less {
+    return rule(a = b, b = a)
+  } else {
+    return turned(a = a, b = b, less = (one, other) { rank(one) < rank(other) })
+  }
+}
+
+/// No type is open here, and nothing is done without the block.
+export fn told(n: u32, tell: fn(n: u32) = none) -> u32 {
+  if let say = tell { for k in 0..min(n, 10) { say(n = k) } }
+  return n
+}
+
+module RulesLeftOut
+import Orders
+
+enum Colour: u8 { red = 3 green = 1 blue = 2 }
+
+struct Card { suit: Colour rank: u32 }
+
+// `T` is open here too, so each call of this one says whether it has an order.
+fn through(a: T, b: T) -> bool where T in any { return Orders.is_before(a = a, b = b) }
+
+example {
+  Orders.is_before(a = 1u32, b = 2u32)
+  Orders.is_before(a = -5i32, b = 2i32)
+  not Orders.is_before(a = 2i64, b = -2i64)
+  Orders.is_before(a = false, b = true)
+  not Orders.is_before(a = Colour.red, b = Colour.blue)
+  through(a = fixed64(-0.5), b = fixed64(0.25))
+  not through(a = Colour.red, b = .green)
+  let card = Card(suit = .red, rank = 5)
+  Orders.is_before(a = card, b = Card(suit = .blue, rank = 9), less = (a, b) { a.rank < b.rank })
+  not Orders.is_before(a = 1u32, b = 2u32, less = (a, b) { a > b })
+}
+
+fn is_far(a: i32, b: i32) -> bool { return abs(a) > abs(b) }
+
+example {
+  let all = stack([3i32, -7, 5, -1])
+  Orders.lowest(of = all, from = 0) == 1
+  Orders.lowest(of = all, less = (a, b) { a > b }, from = 0) == 2
+  Orders.lowest(of = all, less = is_far, from = 0) == 1
+  Orders.way(a = 7u8) == 7
+  Orders.way(a = 7u8, less = (a, b) { a < b }) == 2
+  Orders.turned(a = 7u8, b = 3u8)
+  Orders.turned(a = 3u8, b = 7u8, less = (a, b) { a < b }) == false
+  var sum: u32 = 0
+  Orders.told(n = 5) == 5 and sum == 0
+  let all_told = Orders.told(n = 5, tell = (n) { wrap(sum += n) })
+  all_told == 5 and sum == 10
+}

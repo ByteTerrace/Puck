@@ -244,6 +244,8 @@ export enum Op: u8 {
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
   next = 116
   leave = 117             /// Ends the function with its results.
+  /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
+  rank = 118
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.

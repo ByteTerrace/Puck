@@ -93,7 +93,8 @@ const sorts: [Sort] = [
   (.fault, "fault", .memory, false),
   (.yield, "yield", .nothing, true),
   (.next, "next", .nothing, true),
-  (.leave, "return", .nothing, true)
+  (.leave, "return", .nothing, true),
+  (.rank, "rank", .nothing, true)
 ]
 
 // What is said of the steps [first] to [last] where one of the places [at] is not as it should be: an operand from `a`
@@ -287,7 +288,8 @@ const refusals: [Refusal] = [
   ),
   (.branch, .branch, "a", "condition `{A}` must have type `bool`, found `{a}`"),
   (.fault, .fault, "a", "requires a `ptr` to a zero-terminated message"),
-  (.constant, .leave, "abcdnr", "returns `{r}`, expected `{g}`")
+  (.rank, .rank, "an", "takes a value of an open type, found `{a}`"),
+  (.constant, .rank, "abcdnr", "returns `{r}`, expected `{g}`")
 ]
 
 // What a parameter or a result of a stage can be bound to, beside `location` and `element`, and the type that it has.
@@ -647,7 +649,7 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
     return type.kind == .u32 or (type.kind == .u64 and type.lanes == 8)
   }
   if op == .lanes_upper { return c.operand(0).kind.bytes() == 2 or c.operand(0).kind.bytes() == 4 }
-  if op == .hash_values { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
+  if op == .hash_values or op == .rank { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
   if is_conversion(op) { return converts(op, c.operand(0), c.result()) }
   if op == .vector { return step.operands.count == c.result().lanes }
   let named = c.place(step.symbol)

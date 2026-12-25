@@ -1941,7 +1941,13 @@ positional fn settle_lines(
 const unshared: [u8] = "Cannot export {a}: {b}, and callers need its body\nhelp: Export it from a module whose bodies can be inlined."
 
 positional fn needs_body(form: Interfaces.Form) -> bool {
-  return form == .behaviour or form == .open or form == .zeroed or form == .compared or form == .zeroed_and_compared
+  return form == .behaviour
+      or form == .open
+      or form == .zeroed
+      or form == .compared
+      or form == .zeroed_and_compared
+      or form == .ranked
+      or form == .zeroed_and_ranked
 }
 
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.

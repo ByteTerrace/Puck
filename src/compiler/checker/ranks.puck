@@ -1,0 +1,63 @@
+/// `rank(x)`: a word that has the order of the values of a type, so that `a < b` exactly where `rank(a) < rank(b)`. The
+/// least value of the kind has the least word, for a kind with a sign too.
+///
+///     rank(-3i32)     // %low = wrap u32, %a    %r = xor %low, 0x80000000    %w = convert u64, %r
+///
+/// Of a value of an open type only the code for each type knows the kind, so that gets one step ([Closed]).
+module Ranks
+import Bounds
+import Checking
+import Kinds
+import Opens
+import Pir
+import Records
+import TellTypes
+
+positional fn put(c: &Checking.Checking, op: Pir.Op, reads: [u32], kind: Kinds.Kind, range: Bounds.Range) -> u32 {
+  return c.draft.put(Pir.Step(op = op), reads, Pir.single(kind = kind), range, c.name("r"))
+}
+
+/// The word for [found], which the call [node] of `rank` is given.
+export positional fn of(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let is_open = c.row(found.type).is.form == .open
+  if not is_open and not Opens.has_order(&c, found.type) { TellTypes.rank(&c, node, found.type) }
+  if not c.goes_on() { return Checking.Found() }
+  c.outside("`rank`")
+  let is_early = Records.is_early(&c, found)
+  let first = c.args.count
+  let _ = Records.values(&c, found, false)
+  let value = c.args.get(first) else Pir.nowhere
+  c.args.truncate(first)
+  var made = value
+  let word = Bounds.full(.u64)
+  if is_open {
+    let _ = Opens.ranked(&c, c.function, found.type)
+    made = put(&c, .rank, [value], .u64, word)
+  } else {
+    var kind = c.draft.code.type(value).kind
+    if kind == .bool {
+      let yes = c.draft.constant(.u64, 1, c.labels.c)
+      made = put(&c, .select, [value, yes, c.draft.constant(.u64, 0, c.labels.c)], .u64, Bounds.between(0, 1))
+      kind = .u64
+    } else if kind == .fixed32 {
+      made = put(&c, .convert, [made], .fixed64, Bounds.full(.fixed64))
+      kind = .fixed64
+    }
+    if kind == .fixed64 or kind == .unit64 {
+      made = put(&c, .raw, [made], .i64, Bounds.full(.i64))
+      kind = .i64
+    }
+    let plain = kind.unsigned_of()
+    if plain != kind { made = put(&c, .wrap, [made], plain, Bounds.full(plain)) }
+    if kind.is_signed() {
+      let top = c.draft.constant(plain, i256(1) << (wrap(8 * plain.bytes() - 1) & 63), c.labels.c)
+      made = put(&c, .bits_xor, [made, top], plain, Bounds.full(plain))
+    }
+    if plain != .u64 { made = put(&c, .convert, [made], .u64, Bounds.full(plain)) }
+  }
+  if not c.goes_on() { return Checking.Found() }
+  var own = c.value(made, c.plain(.u64), c.draft.code.maker(made))
+  own.fresh = true
+  if not is_early { own.ease = .asked }
+  return own
+}

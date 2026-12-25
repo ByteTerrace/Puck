@@ -64,6 +64,7 @@ export flags Marks: u32 {
   names = 4096         /// What names one of the `count` members of a population.
   fails = 8192         /// A struct whose start values are not as its facts say.
   fails_zero = 16384   /// A struct of which zeros are not as its facts say.
+  ranked = 32768       /// An open type whose values have an order of their own.
 }
 
 /// What follows for a type from what it is made of.

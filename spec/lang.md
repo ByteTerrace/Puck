@@ -481,6 +481,27 @@ Each final path supplies a value. Blocks exclude `return`, `break` and
 Calls specialize even in shaders and across modules whose
 [bodies travel](plan.md#1-products-and-their-keys). Raw exports exclude callbacks.
 
+#### A block that a call can leave out
+
+With `= none` behind its type a call can leave the block out. The function asks with `if let`, and the name from
+there is the block:
+
+```puck
+export fn is_before(a: T, b: T, less: fn(a: T, b: T) -> bool = none) -> bool where T in any {
+  if let rule = less { return rule(a = a, b = b) } else { return rank(a) < rank(b) }
+}
+
+is_before(a = 1u32, b = 2u32)                               // by their own order
+is_before(a = one, b = other, less = (a, b) { a.at < b.at })
+```
+
+- Each call settles it. The function has a version for either answer, and each has only its part of the `if`: no code
+  asks anything while it runs, and what only one part needs of a type binds only the calls that take it. So the
+  second call above asks nothing of its `T`, and the first one that it has a [`rank`](#built-ins) (`T011`).
+- Outside of `if let` there is no such name (`N001`). To hand the block on, open it and give the call the name from there.
+- A function has one such parameter, any other value is given by each call, and types from a list
+  (`where T in u32, u64`) do not go with it (`T033`).
+
 ### Functions in constants
 
 A constant table can have functions for its elements, and a constant struct can have one for a member.
@@ -554,11 +575,11 @@ export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T 
 let low = Views.partition_point(items = keys, before = (it) { it < key })
 ```
 
-- Allowed ops on `T`: move, store, return, pass, `==`/`!=`, and [`hash`](#built-ins). Pass behaviour for ordering/fields and `room: &[T]` for storage.
+- Allowed ops on `T`: move, store, return, pass, `==`/`!=`, [`hash`](#built-ins) and [`rank`](#built-ins). Pass behaviour for other ordering/fields and `room: &[T]` for storage.
 - `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
 - Views and structs holding them work when the function only moves values,
   as in `Lists.List([u8])`. Comparing or hashing such a `T`, even through a
-  callee, would compare addresses (`T011`). Stored views must outlive the
+  callee, would compare addresses (`T011`). `rank` in a function binds its callers in the same way. Stored views must outlive the
   [storage](#proofs-and-lifetimes).
 - Infer `T` from container elements, then values, then the expected result.
   Bare numbers supply no type. A result-only `T` needs a typed destination
@@ -787,6 +808,11 @@ without views. It ignores struct padding. `hash(x, seed)` overrides the
 zero seed with any `u64`. For bytes use [MulCrc.hash](../src/std/hashing/mul_crc.puck).
 The compiler needs that module among its inputs (`N004`) even though `hash` needs no import.
 Shaders cannot hash (`E003`).
+
+`rank(x)` returns a `u64` with the order of the type of `x`: `a < b` exactly when `rank(a) < rank(b)`. It takes integers of
+up to 64 bits, `fixed64`, `unit64`, `bool`, enums without payload, by their numbers, and open types. The least value of
+a signed type has rank 0. Wider integers, floats, flags, structs and views have none (`T011`): there a function
+needs a rule, which it can [take as a block](#a-block-that-a-call-can-leave-out). Shaders have no `rank` (`E003`).
 
 For a table of 2^k slots take the highest k bits. Only the high 32 bits are mixed.
 Compare the keys themselves. Limit how many keys a stranger can send, even with

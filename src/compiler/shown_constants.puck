@@ -80,7 +80,7 @@ positional fn leads(form: Interfaces.Form) -> bool {
   return match form {
     none, number, ranged, special, owner, record, named, begun, asking, exact { false }
     array, table, reference, view, optional, population, member, behaviour, entry, open, given { true }
-    zeroed, compared, zeroed_and_compared { true }
+    zeroed, compared, zeroed_and_compared, ranked, zeroed_and_ranked { true }
   }
 }
 

@@ -68,6 +68,8 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
   }
   let open = c.args.count
   let end = c.tree.node(own.node).next
+  var gone = nowhere
+  var past: u32 = 0
   for node in own.node..max(own.node, sat(end + 1)) {
     while c.args.count > open bound nowhere {
       let last = c.args.get(c.args.count - 1) else { break }
@@ -82,7 +84,13 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
       }
       if c.dispatches.count != 0 { by_name(&c, own.node, last, first, count) }
     }
-    if node < end and c.kind(node) == .Invoke { c.kept.push(&c.args, node) }
+    if node < end {
+      // Of an `if` about the block that a call can leave out the function has one part.
+      let has = Leads.settled(&c, at, node)
+      if has != 0 { gone = c.part(node, if has == 1 then 2 else 1) }
+      if node == gone { past = c.tree.node(node).next }
+    }
+    if node >= past and node < end and c.kind(node) == .Invoke { c.kept.push(&c.args, node) }
   }
   c.args.truncate(open)
   c.forget(meanings)

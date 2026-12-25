@@ -126,6 +126,17 @@ export fn is_integer(of: Kind) -> bool { return of.sort() == .unsigned or of.sor
 /// Whether [of] holds whole numbers on both sides of zero.
 export fn is_signed(of: Kind) -> bool { return of.sort() == .signed }
 
+/// The kind of whole numbers without a sign that take as many bytes as those of [of].
+export fn unsigned_of(of: Kind) -> Kind {
+  let bytes = of.bytes()
+  return if bytes <= 1 then .u8
+      else if bytes == 2 then .u16
+      else if bytes <= 4 then .u32
+      else if bytes <= 8 then .u64
+      else if bytes == 16 then .u128
+      else .u256
+}
+
 /// Whether [of] counts steps of a fixed size.
 export fn is_fixed(of: Kind) -> bool { return of.sort() == .fixed }
 

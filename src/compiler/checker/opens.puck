@@ -10,6 +10,7 @@
 /// are checked.
 module Opens
 import Checking
+import Kinds
 import Payloads
 import Pir
 import Records
@@ -120,7 +121,22 @@ positional fn takes(c: &Checking.Checking, is: Types.Type) -> [Types.Part] {
 
 // ---- What compares
 
-/// Notes that the function that is checked calls the instance [at], which may compare values of its types.
+// What the code asks of the values of an open type.
+enum Asks: u8 { compares = 0 ranks = 1 }
+
+const asked: [Asks] = [.compares, .ranks]
+
+// A bit for each open type of [of] of which it asks [what].
+positional fn bits(of: Checking.Function, what: Asks) -> u64 {
+  return if what == .compares then of.compares else of.ranks
+}
+
+positional fn has_bit(of: Checking.Function, what: Asks, open: u32) -> bool {
+  return bits(of, what) & (1u64 << (open & 63)) != 0
+}
+
+/// Notes that the function that is checked calls the instance [at], which may compare values of its types or ask for
+/// their order.
 export positional fn compares(c: &Checking.Checking, at: u32, node: u32) {
   let to = c.body_of(at)
   if to == at { return }
@@ -130,44 +146,77 @@ export positional fn compares(c: &Checking.Checking, at: u32, node: u32) {
     let type = given[k] else { break }
     if own.node != 0 {
       c.kept.push(&c.closes, Checking.Closes(by = c.function, of = to, open = k, type = type, node = node))
-    } else if c.row(c.opens.get(own.opens.at + k) else 0).is.marks & .compared != .none {
-      let _ = compared(&c, c.function, type)
+      continue
     }
+    let marks = c.row(c.opens.get(own.opens.at + k) else 0).is.marks
+    if marks & .compared != .none { let _ = compared(&c, c.function, type) }
+    if marks & .ranked != .none { let _ = ranked(&c, c.function, type) }
   }
 }
 
 /// Notes that the function [at] compares values of [type]. Returns whether that is new for one that it leaves open.
 export positional fn compared(c: &Checking.Checking, at: u32, type: u32) -> bool {
+  return asks(&c, at, type, .compares)
+}
+
+/// The same where it asks for the order of the values of [type] itself.
+export positional fn ranked(c: &Checking.Checking, at: u32, type: u32) -> bool { return asks(&c, at, type, .ranks) }
+
+positional fn asks(c: &Checking.Checking, at: u32, type: u32, what: Asks) -> bool {
   let own = c.functions.get(at) else { return false }
-  var all = own.compares
+  let was = bits(own, what)
+  var all = was
   for k in 0..own.opens.count {
     if has(&c, type, c.opens.get(own.opens.at + k) else 0) { all = all | (1u64 << (k & 63)) }
   }
-  if let row = &c.functions.used()[at] { row.compares = all }
-  return all != own.compares
+  if let row = &c.functions.used()[at] { if what == .compares { row.compares = all } else { row.ranks = all } }
+  return all != was
 }
 
-/// Works out which open types the functions of the module compare in what they call, and refuses a type with views for
-/// one of these.
+/// Works out which open types the functions of the module compare or put in order in what they call, and refuses a type
+/// that cannot do so for one of these.
 export positional fn agree(c: &Checking.Checking) {
   var grows = true
   while grows bound nowhere {
     grows = false
     for one in c.closes.used() {
       let to = c.functions.get(one.of) else { return }
-      if to.compares & (1u64 << (one.open & 63)) == 0 { continue }
-      if compared(&c, one.by, one.type) { grows = true }
+      for what in asked { if has_bit(to, what, one.open) and asks(&c, one.by, one.type, what) { grows = true } }
     }
   }
   // A call may be visited many times. Tell its fault once, when all the comparisons are known.
   for one in c.closes.used() {
     let to = c.functions.get(one.of) else { return }
-    if to.compares & (1u64 << (one.open & 63)) == 0 or c.row(one.type).traits & .holds_view == .none { continue }
-    if c.final_fault(one.node) {
-      TellTypes.requirement(&c, one.node, c.opens.get(to.opens.at + one.open) else 0, one.type, false)
-      let _ = c.is_done((c.functions.get(one.by) else Checking.Function(outside = "")).name, false)
+    let has_view = has_bit(to, .compares, one.open) and c.row(one.type).traits & .holds_view != .none
+    let lacks_order = has_bit(to, .ranks, one.open) and not may_rank(&c, one.type)
+    if (not has_view and not lacks_order) or not c.final_fault(one.node) { continue }
+    let open = c.opens.get(to.opens.at + one.open) else 0
+    if has_view {
+      TellTypes.requirement(&c, one.node, open, one.type, false)
+    } else {
+      TellTypes.needs_rule(&c, one.node, open, one.type)
     }
+    let _ = c.is_done((c.functions.get(one.by) else Checking.Function(outside = "")).name, false)
   }
+}
+
+/// Whether the values of [type] have an order of their own that a word can hold: numbers of up to 64 bits, truth values
+/// and the variants of an enum that hold nothing, by their numbers.
+export positional fn has_order(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  if is.form == .choice { return is.marks & (.set | .optional) == .none and c.row(type).traits & .holds == .none }
+  return is.form == .plain and is.lanes == 1 and is_ranked(is.kind)
+}
+
+// Whether that is so of the numbers of [kind].
+positional fn is_ranked(kind: Kinds.Kind) -> bool {
+  let is_number = kind.is_integer() or kind == .fixed32 or kind == .fixed64 or kind == .unit64 or kind == .bool
+  return is_number and kind.bytes() <= 8
+}
+
+// Whether the values of [type] have an order of their own. Of one that is left open itself each call says it.
+positional fn may_rank(c: &Checking.Checking, type: u32) -> bool {
+  return c.row(type).is.form == .open or has_order(&c, type)
 }
 
 // ---- Closing
@@ -243,6 +292,9 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
     TellTypes.required(&c, node, open, type, true)
   }
   if marks & .compared != .none and traits & .holds_view != .none { TellTypes.required(&c, node, open, type, false) }
+  if marks & .ranked != .none and not may_rank(&c, type) and TellTypes.start(&c, node) {
+    TellTypes.needs_rule(&c, node, open, type)
+  }
   return c.goes_on()
 }
 
