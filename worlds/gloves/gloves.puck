@@ -1,0 +1,380 @@
+/// Shows everything that the players of a machine have in their hands, lets it be felt, and says at the end what it has
+/// seen: for whoever has a device that nobody has tried yet. See the [README](README.md).
+module Gloves
+import Controls
+import Desks
+import Feels
+import Gamepads
+import Glyphs
+import PadFamilies
+import Texts
+import Typings
+
+input desks: [Desks.Desk?; 4]
+input words: Typings.Words
+
+// What was seen of one player, and what is shown.
+export struct Seen {
+  family: PadFamilies.Family = .none
+  shows: PadFamilies.Family = .none        // Whose signs stand on the buttons.
+  buttons: Gamepads.Buttons = .none
+  now: Gamepads.Buttons = .none
+  left: fixed64x2 = (0, 0)
+  right: fixed64x2 = (0, 0)
+  least_left: fixed64x2 = (0, 0)
+  most_left: fixed64x2 = (0, 0)
+  least_right: fixed64x2 = (0, 0)
+  most_right: fixed64x2 = (0, 0)
+  pulls: fixed64x2 = (0, 0)
+  most_pulls: fixed64x2 = (0, 0)
+  turned: fixed64x3 = fixed64x3(0)         // All turns together, with their sign,
+  went: fixed64x3 = fixed64x3(0)           // and how far that was in all.
+  pull: fixed64x3 = fixed64x3(0)
+  pose: unit64x4 = (0, 0, 0, 1)
+  power: PadFamilies.Power = .unknown
+  charge: u8 in 0..=100 = 0
+  presses: u32 = 0
+  fingers: u32 = 0                         // How many touches began on a touchpad or on the screen,
+  hardest: fixed64 in 0..=1 = 0            // and how hard the hardest one was.
+  least_touch: fixed64x2 = (1, 1)
+  most_touch: fixed64x2 = (0, 0)
+  touch: fixed64x2 = (0, 0)                // Where the first one is now,
+  touches: bool = false
+  keys: u64x4 = u64x4(0)                   // The keys that went down.
+  moved: i64x2 = (0, 0)
+  clicks: u16 = 0
+  wheel: i64 = 0
+}
+
+export state {
+  seen: [Seen; 4]
+  looks: [Glyphs.Look; 128]
+  feel: [Feels.Feel; 4]
+  motion: bool = true
+  writing: Typings.Writing = Typings.Writing()
+  over: bool = false
+  leaving: u32 = 0
+  letters: Glyphs.Letters
+  typed_count: u32 in 0..=64 = 0
+  typed: [u8; 64]
+  parting: [u8; 8192]
+}
+
+const leave_after: u32 = 60
+
+tick {
+  over = false
+  for k in 0..4 {
+    if let desk = desks[k] {
+      seen[k].take(desk = desk)
+      if seen[k].shows != desk.took and desk.took != .none {
+        seen[k].shows = desk.took
+        for nth in 0..32 {
+          looks[k * 32 + nth] = Glyphs.look(control = Controls.first_button + nth, family = desk.took)
+        }
+      }
+      feel[k] = felt(desk = desk, before = feel[k])
+      if k == 0 {
+        letters.learn(desk.letter)
+        if Desks.is_struck(desk = desk, key = 15) { writing.on = not writing.on }       // Tab
+        if Desks.is_struck(desk = desk, key = 1) { over = true }                        // Escape
+        writing.x = 32767
+        writing.y = 60000
+        writing.height = 2000
+      }
+      // Both small buttons for a second end it too.
+      if Gamepads.is_down(pad = desk.pad, some = .back) and Gamepads.is_down(pad = desk.pad, some = .start) {
+        leaving = min(leaving + 1, leave_after)
+        if leaving == leave_after { over = true }
+      } else if k == 0 {
+        leaving = 0
+      }
+    }
+  }
+  for c in Typings.typed(words = words) {
+    if typed_count < 64 {
+      typed[typed_count] = c
+      typed_count += 1
+    }
+  }
+  if over { tell(own = &state) }
+}
+
+fn take(s: &Seen, desk: Desks.Desk) {
+  let pad = desk.pad
+  if desk.took != .none and desk.took != .keys and desk.took != .touch { s.family = desk.took }
+  s.now = pad.buttons
+  s.buttons = s.buttons | pad.pressed | pad.buttons
+  s.left = pad.left_stick
+  s.right = pad.right_stick
+  s.least_left = min(s.least_left, pad.left_stick)
+  s.most_left = max(s.most_left, pad.left_stick)
+  s.least_right = min(s.least_right, pad.right_stick)
+  s.most_right = max(s.most_right, pad.right_stick)
+  s.pulls = (pad.left_trigger, pad.right_trigger)
+  s.most_pulls = max(s.most_pulls, s.pulls)
+  s.turned = s.turned + desk.motion.turned
+  s.went = s.went + abs(desk.motion.turned)
+  s.pull = desk.motion.pull
+  if desk.motion.pose != 0 { s.pose = desk.motion.pose }
+  if desk.power != .unknown {
+    s.power = desk.power
+    s.charge = desk.charge
+  }
+  for nth in 0..Desks.presses_most { if Desks.press(desk = desk, nth = nth) != none { s.presses = sat(s.presses + 1) } }
+  s.touches = false
+  for nth in 0..Desks.touches_most {
+    let one = Desks.touch(desk = desk, nth = nth) else { break }
+    if one.sort == .mouse { continue }
+    if one.began { s.fingers = sat(s.fingers + 1) }
+    s.hardest = max(s.hardest, one.force)
+    s.touch = (one.x, one.y)
+    s.touches = true
+    s.least_touch = min(s.least_touch, s.touch)
+    s.most_touch = max(s.most_touch, s.touch)
+  }
+  s.keys = s.keys | desk.struck
+  s.moved = (sat(s.moved.x + abs(i64(desk.moved.x))), sat(s.moved.y + abs(i64(desk.moved.y))))
+  s.clicks = s.clicks | desk.clicked
+  s.wheel = sat(s.wheel + abs(i64(desk.wheel)))
+}
+
+// What a player feels: each of the four buttons has a motor, the shoulders let the triggers push back, and a press of a
+// touchpad clicks. The light follows the sticks.
+fn felt(desk: Desks.Desk, before: Feels.Feel) -> Feels.Feel {
+  let pad = desk.pad
+  var to = Feels.Feel()
+  if Gamepads.is_down(pad = pad, some = .south) { to.low = 255 }
+  if Gamepads.is_down(pad = pad, some = .east) { to.high = 255 }
+  if Gamepads.is_down(pad = pad, some = .west) { to.left = 255 }
+  if Gamepads.is_down(pad = pad, some = .north) { to.right = 255 }
+  if Gamepads.is_down(pad = pad, some = .left_shoulder) {
+    to.left_pull = Feels.Trigger(pull = .stiff, from = 2, strength = 8)
+  }
+  if Gamepads.is_down(pad = pad, some = .right_shoulder) {
+    to.right_pull = Feels.Trigger(pull = .gun, from = 3, to = 6, strength = 8)
+  }
+  let red = u32(floor(clamp(abs(pad.left_stick.x) * 255, 0, 255)))
+  let green = u32(floor(clamp(abs(pad.left_stick.y) * 255, 0, 255)))
+  let blue = u32(floor(clamp(abs(pad.right_stick.x) * 255, 0, 255)))
+  to.light = if red + green + blue < 48 then 0x202020 else (red << 16) | (green << 8) | blue
+  to.left_tap = before.left_tap
+  to.right_tap = before.right_tap
+  let tap = Feels.Tap(play = .pulses, first = 2000, second = 2000, count = 12)
+  if Gamepads.is_pressed(pad = pad, some = .touchpad_left) {
+    to.left_tap = tap
+    to.left_tap.turn = wrap(before.left_tap.turn + 1)
+  }
+  if Gamepads.is_pressed(pad = pad, some = .touchpad) {
+    to.right_tap = tap
+    to.right_tap.turn = wrap(before.right_tap.turn + 1)
+  }
+  return to
+}
+
+// ---- What is said at the end
+
+fn put(w: &Texts.Writer, name: [u8], value: fixed64) {
+  w.write(name)
+  w.write(Texts.rounded_fixed64(value, 2, stack([u8; Texts.longest_number])))
+}
+
+fn tell(own: &State) {
+  own.parting = 0
+  let w = stack(Texts.Writer(to = &own.parting))
+  for k in 0..4 {
+    let s = own.seen[k]
+    if s.shows == .none { continue }
+    w.write("player ")
+    w.write_number(k + 1)
+    w.write(": ")
+    w.write(PadFamilies.name(family = if s.family != .none then s.family else s.shows))
+    w.write(", ")
+    w.write_number(s.presses)
+    w.write(" presses\n")
+    if s.family != .none { tell_pad(w = &w, s = s) }
+    if s.fingers != 0 {
+      w.write("  touches: ")
+      w.write_number(s.fingers)
+      put(w = &w, name = ", from ", value = s.least_touch.x)
+      put(w = &w, name = " ", value = s.least_touch.y)
+      put(w = &w, name = " to ", value = s.most_touch.x)
+      put(w = &w, name = " ", value = s.most_touch.y)
+      put(w = &w, name = ", hardest ", value = s.hardest)
+      w.write("\n")
+    }
+    if s.keys != 0 {
+      w.write("  keys:")
+      for key in 1u32..256 {
+        if (s.keys[key >> 6] >> (key & 63)) & 1 == 0 { continue }
+        w.write(" ")
+        w.write(Controls.name(key))
+        let room = stack([u8; 4])
+        let letter = own.letters.key_word(place = key, room = &room)
+        if key < 128 and own.letters.of[key & 127] > ' ' {
+          w.write("(")
+          w.write(letter)
+          w.write(")")
+        }
+      }
+      w.write("\n")
+    }
+    if s.moved != 0 or s.clicks != 0 or s.wheel != 0 {
+      w.write("  mouse: went ")
+      w.write_number(s.moved.x)
+      w.write(" and ")
+      w.write_number(s.moved.y)
+      w.write(", buttons ")
+      w.write_number(s.clicks)
+      w.write(", wheel ")
+      w.write_number(s.wheel / 120)
+      w.write("\n")
+    }
+  }
+  if own.typed_count != 0 {
+    w.write("written: ")
+    w.write(own.typed[0..own.typed_count])
+    w.write("\n")
+  }
+}
+
+fn tell_pad(w: &Texts.Writer, s: Seen) {
+  for turn in 0..2 {
+    w.write(if turn == 0 then "  seen:" else "  not seen:")
+    for nth in 0u32..32 {
+      let word = Glyphs.word(control = Controls.first_button + nth, family = s.family)
+      let was = s.buttons & Gamepads.Buttons(1u32 << nth) != .none
+      if (word == "" and not was) or was != (turn == 0) { continue }
+      w.write(" ")
+      w.write(Controls.name(Controls.first_button + nth))
+      w.write("(")
+      w.write(word)
+      w.write(")")
+    }
+    w.write("\n")
+  }
+  put(w = &w, name = "  left stick: ", value = s.least_left.x)
+  put(w = &w, name = " to ", value = s.most_left.x)
+  put(w = &w, name = " across, ", value = s.least_left.y)
+  put(w = &w, name = " to ", value = s.most_left.y)
+  put(w = &w, name = " along\n  right stick: ", value = s.least_right.x)
+  put(w = &w, name = " to ", value = s.most_right.x)
+  put(w = &w, name = " across, ", value = s.least_right.y)
+  put(w = &w, name = " to ", value = s.most_right.y)
+  put(w = &w, name = " along\n  triggers: ", value = s.most_pulls.x)
+  put(w = &w, name = " and ", value = s.most_pulls.y)
+  put(w = &w, name = "\n  turned, in degrees: x ", value = clamp(s.turned.x * 360, -99999, 99999))
+  put(w = &w, name = ", y ", value = clamp(s.turned.y * 360, -99999, 99999))
+  put(w = &w, name = ", z ", value = clamp(s.turned.z * 360, -99999, 99999))
+  put(w = &w, name = " (in all ", value = clamp(s.went.x * 360, 0, 99999))
+  put(w = &w, name = " ", value = clamp(s.went.y * 360, 0, 99999))
+  put(w = &w, name = " ", value = clamp(s.went.z * 360, 0, 99999))
+  put(w = &w, name = ")\n  feels, in g: ", value = s.pull.x)
+  put(w = &w, name = " ", value = s.pull.y)
+  put(w = &w, name = " ", value = s.pull.z)
+  w.write("\n  battery: ")
+  if s.power == .unknown {
+    w.write("it says nothing\n")
+    return
+  }
+  w.write_number(s.charge)
+  w.write(match s.power {
+    battery { " percent\n" }
+    charging { " percent, charging\n" }
+    charged { " percent, full\n" }
+    else { " percent, plugged in and not charging\n" }
+  })
+}
+
+// ---- The picture: a row for each player with all buttons, the sticks, the triggers and how the pad is held
+
+const columns: u32 = 16
+
+fn place(k: u32, nth: u32, size: float32x2) -> float32x2 {
+  let across = float32(nth % columns) - 7.5
+  let down = float32(k) * 2.6 - 4.2 + float32(nth / columns)
+  let step = min(0.1142857, 0.1739130 * size.y / size.x)
+  return (across * step, down * step * size.x / size.y)
+}
+fn reach(size: float32x2) -> float32x2 {
+  let step = min(0.1142857, 0.1739130 * size.y / size.x) * 0.44
+  return (step, step * size.x / size.y)
+}
+const corners: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+
+pass buttons: graphics(screen, clear = (0.02, 0.025, 0.035, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, which: u32) {
+    if shown(seen[n / 32].shows) == .none { return ((2, 2, 0, 1), (0, 0), n) }
+    return (
+      (place(k = n / 32, nth = n % 32, size = screen_size) + corners[i] * reach(size = screen_size), 0, 1),
+      corners[i],
+      n
+    )
+  }
+  fragment(at: float32x2, which: u32) -> color0 {
+    let nth = which % 128
+    let look = latest(looks[nth])
+    let got = Glyphs.ink(shape = u32(look.shape), points = look.points, at = at, point = 0.05)
+    let ever = (u32(latest(seen[nth / 32].buttons)) >> (nth % 32)) & 1
+    let now = (u32(latest(seen[nth / 32].now)) >> (nth % 32)) & 1
+    let ink: float32x3 = (
+      float32((look.color >> 16) & 255) / 255,
+      float32((look.color >> 8) & 255) / 255,
+      float32(look.color & 255) / 255
+    )
+    let body: float32x3 = if now != 0 then (0.95, 0.75, 0.2)
+        else if ever != 0 then (0.08, 0.3, 0.16)
+        else (0.09, 0.1, 0.13)
+    let sign: float32x3 = if now != 0 then (0.05, 0.05, 0.05) else ink
+    return (body * got.x * (1 - got.y) + sign * got.y + (0.02, 0.025, 0.035) * (1 - max(got.x, got.y)), 1)
+  }
+  draw 6, instances = 128
+}
+
+// Two rings with the sticks, the triggers beside them, and the first finger.
+pass sticks: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, sort: u32) {
+    let k = n / 8
+    let part = n % 8
+    if shown(seen[k].shows) == .none { return ((2, 2, 0, 1), (0, 0), 0) }
+    let unit = reach(size = screen_size)
+    let row = place(k = k, nth = 0, size = screen_size) + (0, unit.y * 4.4)
+    let right: float32 = if part % 2 == 1 then 1 else 0
+    let middle: float32x2 = row + (unit.x * (2 + right * 6), 0)
+    let held = shown(seen[k].left) * (1 - right) + shown(seen[k].right) * right
+    let pull = shown(seen[k].pulls)
+    let far = pull.x * (1 - right) + pull.y * right
+    let dot = middle + held * unit * 0.9
+    let bar = row + (unit.x * (13 + right * 3), 0)
+    let finger = row + ((shown(seen[k].touch) - (0.5, 0.5)) * (4, 2) + (22, 0)) * unit
+    let to = if part < 2 then middle + corners[i] * unit * 1.1
+        else if part < 4 then dot + corners[i] * unit * 0.35
+        else if part < 6 then bar + (corners[i].x * 0.9, 1 - (corners[i].y * 0.5 + 0.5) * 2 * max(far, 0.04)) * unit
+        else finger + corners[i] * unit * (if part == 6 and shown(seen[k].touches) then 0.4 else 0)
+    return ((to, 0, 1), corners[i], part / 2)
+  }
+  fragment(at: float32x2, sort: u32) -> color0 {
+    let far = sqrt(at.x * at.x + at.y * at.y)
+    if sort == 0 {
+      let ring = clamp((0.08 - abs(far - 0.88)) * 20, 0, 1)
+      return (0.35 * ring, 0.4 * ring, 0.5 * ring, ring)
+    }
+    if sort == 2 { return (0.3, 0.65, 0.9, 1) }
+    let dot = clamp((0.95 - far) * 8, 0, 1)
+    return (0.95 * dot, 0.75 * dot, 0.2 * dot, dot)
+  }
+  draw 6, instances = 32
+}
+
+world gloves {
+  rate 60
+  seat desk
+  seat words
+  Gloves(desks = desk, words = words)
+  export motion = Gloves.motion
+  export feel = Gloves.feel
+  export writing = Gloves.writing
+  export over = Gloves.over
+  export parting = Gloves.parting
+  budget { cpu 512 KiB, gpu 1 MiB }
+}

@@ -20,10 +20,10 @@ export struct Words {
 }
 
 /// What was written.
-export fn typed(words: &Words) -> [u8] { return words.typed_bytes[0..words.typed_count] }
+export fn typed(words: Words) -> [u8] { return words.typed_bytes[0..words.typed_count] }
 
 /// What is not decided yet.
-export fn composed(words: &Words) -> [u8] { return words.composed_bytes[0..words.composed_count] }
+export fn composed(words: Words) -> [u8] { return words.composed_bytes[0..words.composed_count] }
 
 /// Whether somebody writes, and where the caret is as a part of the window in 1/65,535, so that an input method shows
 /// its choices beside it. A world exports it as `writing`.
@@ -42,7 +42,7 @@ export fn type(words: &Words, scalar: u32 in 0..Utf8.scalar_end) -> bool {
 example {
   let words = stack(Words)
   words.type('a') and words.type(0x1F41F)
-  typed(words = &words) == "a\u{1F41F}" and composed(words = &words) == ""
+  typed(words = words) == "a\u{1F41F}" and composed(words = words) == ""
   for i in 0..14 { words.type(0x1F41F) }
   words.type(0xE9) and not words.type(0x1F41F) and words.type('.') and not words.type('.')
 }

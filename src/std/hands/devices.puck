@@ -1076,8 +1076,8 @@ example {
   not t.takes()
   let words = stack(Typings.Words)
   t.state.words_of(words = &words)
-  Typings.typed(words = &words) == "a\u{3042}"
-      and Typings.composed(words = &words) == "\u{306B}\u{307B}"
+  Typings.typed(words = words) == "a\u{3042}"
+      and Typings.composed(words = words) == "\u{306B}\u{307B}"
       and words.caret == 3
   t.state.keys.typed == 0
   t.state.desk_of(player = 0, now = 0, moves = false).letter == Glyphs.told(place = 16, scalar = 'a')

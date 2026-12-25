@@ -36,6 +36,8 @@ export struct Played {
   now: Pads.Report = Pads.Report()             /// What it is made to do,
   rate: fixed64x3 = fixed64x3(0)              /// how fast it turns around each axis, in turns per second,
   pull: fixed64x3 = fixed64x3(0)              /// and what it feels, in g.
+  told: Pads.Report = Pads.Report()
+  owes: u32 = 0                /// How long ago the next report should have come, in microseconds.
   packet: u32 = 0
   micros: u32 = 0                  /// The clock of the device.
 }
@@ -74,6 +76,14 @@ export positional fn play(r: &Rehearsal, text: [u8], ring: &Devices.Ring, now: u
       if let due = when {
         if due > passed { break }
         if not does(&r, &words, &ring, time) and r.wrong == 0 { r.wrong = sat(r.line + 1) }
+        // What a hand does comes in a report of its own, also if the next line comes at the same time.
+        for k in 0..pads_most {
+          let one = &r.pads[k]
+          if one.is_there and one.now != one.told {
+            sends(&one, &ring, 0, time, now)
+            one.told = one.now
+          }
+        }
       } else if r.wrong == 0 {
         r.wrong = sat(r.line + 1)
       }
@@ -86,7 +96,14 @@ export positional fn play(r: &Rehearsal, text: [u8], ring: &Devices.Ring, now: u
   for k in 0..pads_most {
     let one = &r.pads[k]
     if not one.is_there { continue }
-    sends(&one, &ring, step, time, now)
+    // It tells its state all the time, as often as such a device does.
+    let period: u32 = match one.device.family { switch_pro { 15000 } steam { 9000 } else { 4000 } }
+    one.owes = min(sat(one.owes + step), 1000000)
+    while one.owes >= period bound 256 else { return } {
+      one.owes = sat(one.owes - period)
+      wrap(one.packet += 1)
+      sends(&one, &ring, period, wrap(time - one.owes), now)
+    }
   }
 }
 
@@ -283,7 +300,6 @@ fn button_named(word: [u8]) -> Gamepads.Buttons? {
 
 // Lets a pad send one report, [step] microseconds after the last one.
 positional fn sends(p: &Played, ring: &Devices.Ring, step: u32, time: u32, now: u64) {
-  wrap(p.packet += 1)
   wrap(p.micros += step)
   let out = stack([u8; 128])
   let count = compose(p = &p, out = &out)
@@ -577,6 +593,7 @@ fn begins(t: &Trial, vendor: u16, product: u16, is_bluetooth: bool) {
 // Goes on by 4 ms.
 positional fn step(t: &Trial) {
   wrap(t.now += 4000000)
+  wrap(t.played.packet += 1)
   sends(&t.played, &t.ring, 4000, t.ring.time_at(t.now), t.now)
   let _ = t.ring.take(&t.state)
 }
