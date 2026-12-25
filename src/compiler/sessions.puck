@@ -34,6 +34,7 @@ import KeptDigests
 import KeptModules
 import KeptProofs
 import KeptResults
+import KeptTrials
 import Lists
 import Memory
 import Merged
@@ -184,10 +185,12 @@ export struct Session {
   proofs: [u32]                         // its [KeptModules.Made.proofs],
   facts: [u32]                          // its [KeptModules.Made.facts],
   tested: Tested                        // and what the check of its blocks of tests adds.
-  /// The address of the [KeptResults.Results] with what is known of lines with `=>`, or 0 for nobody who keeps these.
-  /// It counts only if [own] is there.
+  /// The addresses of the [KeptResults.Results] with what is known of lines with `=>`, and of the blocks of whole
+  /// modules, or 0 for nobody who keeps these. They count only if [own] is there.
   held: u64
+  trials: u64
   lines: KeptProofs.Lines               /// How the lines with `=>` came out.
+  tried: KeptTrials.Counts              /// How the blocks of modules came out.
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
   numbered: u32                         /// how many modules with the numbers of a world,
   again: u32                            /// and how many of all these twice, as their constants run code of others.
@@ -219,6 +222,7 @@ export struct Session {
   trial_arena: Arenas.Arena
   trial: Supplies.Supply          /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
+  front: [u8]                           /// What the keys in [trials] begin with ([KeptTrials.front_of]).
   coded: TrialCode.Code                 /// Their machine code.
   terms: Lists.List(Rules.Term)         // The rules that lines with `=>` are proved with, once there is one.
 }
@@ -2633,10 +2637,39 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
+  let nothing = stack(KeptResults.Results)
+  let kept = &s.results_at(s.trials)[0] else &nothing
+  let key = stack(KeptTrials.Key(why = .unkept))
+  if kept.is_open {
+    let text = KeptDigests.digest(&s.trial, c.tree.tokens.source)
+    KeptTrials.key_of(&c, &s.merge.to, &s.trial, s.front, text, s.host, &key)
+    // The room of the trial is emptied before its result is there.
+    key.digest = s.room.copy(key.digest)
+  }
+  let was = stack(Tried.Told)
+  let is_known = KeptTrials.find(&kept, key.digest, &was)
+  // Which names stand for what beside the code is not in the key, so that is asked again.
+  if is_known and not kept.proves and KeptTrials.are_told(&c, &s.merge.to, &s.trial) {
+    s.tried.count(true, key.why, was)
+    Tried.add(&to, was)
+    return not s.trial.short
+  }
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
   TrialCode.clear(&s.coded)
-  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.system()[0], &failures, &to) { return false }
+  let told = stack(Tried.Told)
+  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.system()[0], &failures, &told) { return false }
+  Tried.add(&to, told)
+  s.tried.count(false, key.why, told)
   s.tell_failures(one.source, failures.used())
-  return not s.trial.short
+  if s.trial.short { return false }
+  let holds = failures.count == 0
+  if is_known and (not holds or told != was) {
+    kept.drop(key.digest)
+    s.tell_kept(one, "its blocks were kept as passing, or with other counts: a key leaves something out")
+  }
+  if holds { KeptTrials.put(&kept, key.digest, told) }
+  return true
 }
 
 /// A module that was checked with another text, by [checked_as]. [made] is the address of its [Checker.Checked].

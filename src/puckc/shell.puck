@@ -42,8 +42,8 @@ export struct Shell {
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
   start: ptr      // Where the system put the arguments.
   own: [u8]       // What [own_digest] gives.
-  /// What is kept of lines with `=>`. It is read once for the folder that a command keeps things in ([Shelves]).
-  lines: KeptResults.Results
+  lines: KeptResults.Results   /// What is kept of lines with `=>`, and of the blocks of modules. Each is read once for
+  trials: KeptResults.Results  /// the folder that a command keeps things in ([Shelves]).
 }
 
 /// Opens [m] for the process that began with [start].

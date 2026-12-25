@@ -3,9 +3,10 @@
 /// that keeps all that the checker works out has none from there.
 ///
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
-/// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. One file more is
-/// for every module and every session: `lines` says which lines with `=>` hold and what they cost ([KeptProofs]). It
-/// has its results by their keys ([KeptResults]), and a command puts its own to those that are there.
+/// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. Two files more
+/// are for every module and every session: `lines` says which lines with `=>` hold and what they cost ([KeptProofs]),
+/// and `trials` which modules had blocks that passed ([KeptTrials]). Both have their results by their keys
+/// ([KeptResults]), and a command puts its own to those that are there when it ends.
 ///
 /// In a folder that several checkouts share ([Shell.kept_in]) they would write over the files of each other. There a
 /// module has files for each compiler and each text, and for each text up to [most_alike], since what it imports can be
@@ -16,6 +17,7 @@ import Crews
 import KeptDigests
 import KeptModules
 import KeptResults
+import KeptTrials
 import Lists
 import Os
 import OwnCode
@@ -268,6 +270,31 @@ export positional fn hold_lines(m: &Shell.Shell, s: &Sessions.Session) {
 export positional fn write_lines(m: &Shell.Shell, path: [u8]) -> bool {
   let bytes = m.lines.write("", &m.room)
   return bytes != "" and m.write(path, bytes, false)
+}
+
+/// Has [s] take what is kept of the blocks of its modules, of which nothing is wrong so far. The folder is that of
+/// [check_here].
+export positional fn hold(m: &Shell.Shell, s: &Sessions.Session) {
+  let home = Workspace.home(&m)
+  let folder = m.kept_in(if home == "" then "" else m.room.joined([home, "/out"]))
+  if folder == "" or s.own == "" { return }
+  if not m.trials.is_open {
+    if not m.trials.open(&m.system) { return }
+    // What somebody watches with a guard has to run.
+    m.trials.proves = s.proves or m.system.guard != null
+    m.trials.doubts = m.doubts_kept
+  }
+  take_results(&m, &m.trials, folder, "trials")
+  s.trials = u64(address(m.trials))
+  s.front = KeptTrials.front_of(s.own, m.system.secret, &s.room)
+}
+
+/// Puts what [s] found out of the blocks of its modules since [hold] where the next command finds it, and says how much
+/// that was if `PUCK_KEPT` asks for it.
+export positional fn give_held(m: &Shell.Shell, s: &Sessions.Session) {
+  give_results(&m, &m.trials, "trials")
+  if m.tells_kept { Shell.warn(m.room.joined([KeptTrials.said(&s.tried, &m.room), "\n"])) }
+  if m.trials.doubts and not m.trials.has_doubted { s.stop("PUCK_KEPT=doubt: no result of a block was there to doubt") }
 }
 
 /// Says how many modules [s] checked and what it did for their lines with `=>`, if `PUCK_KEPT` asks for it.

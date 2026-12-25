@@ -45,6 +45,10 @@ export struct Host {
   sha: bool            /// Whether the processor has the x86 SHA instructions.
   upper: bool          /// Whether the processor runs the code of the upper target.
   windows: bool
+  /// Who made the processor and which one it is, as CPUID has it: the leaf 0, and EAX of the leaf 1. The approximate
+  /// steps of two makers give other floating-point numbers.
+  maker: u32x4
+  model: u32
 }
 
 /// Whether [host] can run code.
