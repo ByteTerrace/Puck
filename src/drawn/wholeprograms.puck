@@ -43,6 +43,14 @@ export enum Does: u32 {
   ended = 26        // Leaves the loop around it, or this turn of it.
   passed = 27       // Goes from hand to hand in a function with a loop, which stays a call.
   parted = 28       // Handed on by one side of a branch, and read for the last time by the other, behind a write.
+  shifted = 29      // Member by member, each from the one beside it where that has its type.
+}
+
+/// What the programs are of.
+export enum Kind: u8 {
+  closed = 0   /// Structs of many shapes, in functions that know their type.
+  open = 1     /// Large structs through functions that leave the type open.
+  turning = 2  /// Large structs that a loop carries from turn to turn.
 }
 
 export struct Step {
@@ -96,6 +104,7 @@ export struct Program {
   room: Supplies.Supply
   drawn: Decisions.Decisions
   types: WholeTypes.Types
+  is_turning: bool                  // Whether most of it is loops that carry structs.
   is_open: bool                     // Whether it calls functions with an open type,
   is_apart: bool                    // and whether these are in another module.
   is_far: bool                      // Whether the example calls `all` through a function that calls itself.
@@ -117,11 +126,12 @@ export struct Program {
 const most_held: u32 = 256
 const no_loop: u32 = 2
 
-/// Draws a program from the decisions in [Program.drawn], which has begun, and writes it to [Program.sheet]. With
-/// [open] its functions leave the type open.
-export positional fn draw(p: &Program, room: Supplies.Supply, open: bool) {
+/// Draws a program of [kind] from the decisions in [Program.drawn], which has begun, and writes it to [Program.sheet].
+export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
+  let open = kind == .open
   p.room = room
   p.is_open = open
+  p.is_turning = kind == .turning
   p.variables = Lists.List(memory = [])
   p.places = Lists.List(memory = [])
   p.changes = Lists.List(memory = [])
@@ -132,7 +142,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply, open: bool) {
   p.sheet.begin(room)
   p.is_apart = open and p.drawn.is_so(60)
   p.is_far = not p.drawn.is_so(25)
-  p.types.draw(room, &p.drawn, open or p.drawn.is_so(40))
+  let is_even = p.is_turning and p.drawn.is_so(60)
+  p.types.draw(room, &p.drawn, open or p.is_turning or p.drawn.is_so(40), is_even)
   for k in 0..p.types.shapes.count { draw_change(&p, k) }
   draw_variables(&p)
   for v in 0..p.variables.count {
@@ -142,7 +153,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply, open: bool) {
     }
   }
   p.around = no_loop
-  draw_steps(&p, 2 + p.drawn.below(3), 9, 0)
+  if p.is_turning { draw_steps(&p, 1, 3, 0) } else { draw_steps(&p, 2 + p.drawn.below(3), 9, 0) }
   p.state = p.room.zeros(p.cells)
   p.held = p.room.zeros(3 * most_held)
   for i in 0..5 {
@@ -185,6 +196,12 @@ positional fn draw_variables(p: &Program) {
     add_variable(&p, second, 0, false)
     add_variable(&p, first, rows, false)
     add_variable(&p, second, rows, false)
+    return
+  }
+  if p.is_turning {
+    let last = count - 1
+    for _ in 0..3 + p.drawn.below(2) { add_variable(&p, last, 0, false) }
+    if p.drawn.is_so(50) { add_variable(&p, last, 1 + p.drawn.below(2), true) }
     return
   }
   let first = p.drawn.below(count)
@@ -272,6 +289,12 @@ const open_steps: [Does] = [
   .members, .chosen, .swapped, .picked, .parted, .parted
 ]
 
+// In a loop that carries structs. The simplest first.
+const turning_steps: [Does] = [
+  .copied, .copied, .exchanged, .exchanged, .exchanged, .members, .members, .shifted, .shifted, .chosen, .passed,
+  .passed, .divided, .divided, .divided, .divided, .divided, .changed, .ended, .repeated
+]
+
 // Draws at least [least] steps and at most [most], within [level] others.
 positional fn draw_steps(p: &Program, least: u32, most: u32, level: u32 in 0..=2) depth 6 - level - level bound 65536 {
   for i in 0..most {
@@ -283,8 +306,9 @@ positional fn draw_steps(p: &Program, least: u32, most: u32, level: u32 in 0..=2
 }
 
 positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - level bound 65536 {
-  let all = if p.is_open then open_steps else closed_steps
+  let all = if p.is_turning then turning_steps else if p.is_open then open_steps else closed_steps
   var does = all[p.drawn.below(clamp(max(length(all), 1)))]
+  if p.is_turning and level == 0 and p.drawn.below(4) != 3 { does = .repeated }
   if level == 2 and (does == .repeated or does == .divided) { does = .copied }
   if p.around == no_loop and does == .ended { does = .moved }
   let at = p.steps.count
@@ -298,6 +322,9 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     one.type = member.type
     one.value = p.values.count
     p.types.draw_value(&p.drawn, member.type, &p.values)
+  } else if p.is_turning and (does == .exchanged or does == .moved) {
+    one.a = place(&p, whole)
+    for _ in 0..3 { if one.b == one.a or one.b == 0 { one.b = place(&p, whole) } }
   } else if does == .moved or does == .exchanged {
     let member = p.places.get(p.drawn.below(max(p.places.count, 1))) else Place()
     one.a = member.at
@@ -326,6 +353,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     one.loop = p.around
     one.when = p.drawn.below(3)
   }
+  if does == .shifted { one.l = p.drawn.below(2) }
   if does == .members { one.k = p.drawn.below(1 << WholeTypes.most_members) }
   if does == .wrapped { one.k = p.drawn.below(by_argument + 1) }
   if does == .found and p.drawn.is_so(40) { one.k = variable.rows }
@@ -342,7 +370,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     if one.does == .repeated {
       let around = p.around
       p.around = level
-      draw_steps(&p, 1, 4, level + 1)
+      if p.is_turning { draw_steps(&p, 2, 6, level + 1) } else { draw_steps(&p, 1, 4, level + 1) }
       p.around = around
     }
     if one.does == .divided {
@@ -487,6 +515,19 @@ positional fn take(p: &Program, one: Step, call: Call) {
         at = sat(at + cells)
       }
     }
+    shifted {
+      read(&p, 0, one.b, count)
+      var at: u32 = 0
+      let types = p.types.members_of(one.of)
+      for i in 0..length(types) {
+        let cells = p.types.cells_of(types[i])
+        let from = beside(&p, one, wrap(u32(i)))
+        var start: u32 = 0
+        for j in 0..length(types) { if j < from { start = sat(start + p.types.cells_of(types[j])) } }
+        for j in 0..cells { p.state[one.a + at + j] = p.held[start + j] else 0 else { break } }
+        at = sat(at + cells)
+      }
+    }
     repeated { }
     divided { }
     ended { }
@@ -561,6 +602,15 @@ positional fn take(p: &Program, one: Step, call: Call) {
       store(&p, other, 0, count)
     }
   }
+}
+
+// From which member of its struct the step [one] gives the member [i]: the one beside it, if that has its type.
+positional fn beside(p: &Program, one: Step, i: u32) -> u32 {
+  let types = p.types.members_of(one.of)
+  let other: u32 = if one.l == 0 then (if i == 0 then 0 else i - 1) else sat(i + 1)
+  let own = types[i] else { return i }
+  let there = types[other] else { return i }
+  return if own == there then other else i
 }
 
 // Whether a step does [does], to the struct [of] if that is one.
@@ -813,15 +863,17 @@ positional fn write_step(p: &Program, one: Step) {
     write_cells(&p, one.type, one.value)
     return
   }
-  if one.does == .members {
+  if one.does == .members or one.does == .shifted {
     write_place(&p, one.a, whole)
     p.sheet.count(" = S", one.of)
     p.sheet.put("(")
     for i in 0..length(p.types.members_of(one.of)) {
       p.sheet.count(if i == 0 then "m" else ", m", wrap(u32(i)))
       p.sheet.put(" = ")
-      write_place(&p, if i < 32 and (one.k >> i) & 1 == 1 then one.c else one.b, whole)
-      p.sheet.count(".m", wrap(u32(i)))
+      let own: u32 = wrap(u32(i))
+      let is_other = one.does == .members and i < 32 and (one.k >> i) & 1 == 1
+      write_place(&p, if is_other then one.c else one.b, whole)
+      p.sheet.count(".m", if one.does == .shifted then beside(&p, one, own) else own)
     }
     p.sheet.put(")")
     return
