@@ -110,7 +110,6 @@ export enum Reason: u16 {
   states_of_other_types = 389
   table_of_single_numbers = 167
   test_that_calls_it = 400
-  type_for_a_sum_with_else = 171
   type_for_each_that_is_left_open = 173
   type_for_the_value_of_a_match = 174
   type_of_a_view = 176
@@ -253,7 +252,6 @@ const rows: [Row] = [
   (.states_of_other_types, "states of other types", false),
   (.table_of_single_numbers, "not proved: a table of single numbers", true),
   (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
-  (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
   (.type_for_each_that_is_left_open, "not proved: a type for each that is left open", true),
   (.type_for_the_value_of_a_match, "not proved: a type for the value of a `match`", true),
   (.type_of_a_view, "not proved: the type of a view", true),

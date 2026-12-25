@@ -1,9 +1,0 @@
-module Light
-enum Phase { idle dim busy bright }
-fn level(p: Phase) -> u8 {
-  match p {
-    idle { return 0 }
-    dim { return 1 }
-    else { return 2 }
-  }
-}

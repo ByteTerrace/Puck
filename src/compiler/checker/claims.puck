@@ -118,6 +118,7 @@ export positional fn shows(c: &Checking.Checking, one: Checking.Claim, values: [
 }
 
 positional fn proved(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  if c.learned.is_idle { return true }
   let own = stack(Reduced)
   if not reduce(one, values, &own) { return false }
   if own.count == 0 { return own.plus <= 0 }
@@ -130,6 +131,7 @@ positional fn proved(c: &Checking.Checking, one: Checking.Claim, values: [Checki
 /// Whether the claim [one] of [values] is known outright, so that it is still where this way meets another. A proof
 /// takes more steps than that. Two numbers are beside each other also where each has got an end of its own.
 export positional fn is_told(c: &Checking.Checking, one: Checking.Claim, values: [Checking.Found]) -> bool {
+  if c.learned.is_idle { return true }
   let own = stack(Reduced)
   if not reduce(one, values, &own) { return false }
   if not own.is_pair {

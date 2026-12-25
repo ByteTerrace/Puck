@@ -50,6 +50,43 @@ fn decode(op: u8) -> Step {
   }
 }
 
+// The same as one value, where the choice in a group is the end of its arm.
+fn decoded(op: u8) -> Step {
+  let field = (op >> 3) & 7
+  return match op >> 6 {
+    0 {
+      match op & 15 {
+        0 { if op == 0 { Step(act = .idle, cycles = 1) } else { Step(act = .jump, cycles = 3, field = field) } }
+        1, 6, 14 { Step(act = .load, cycles = 2, field = field) }
+        4..=5, 12..=13 { Step(act = .add, cycles = 1, field = field) }
+        9 { Step(act = .add, cycles = 2, field = field) }
+        else { Step(act = .other, cycles = 1) }
+      }
+    }
+    1 {
+      let from = op & 7
+      match op {
+        0x76 { Step(act = .halt, cycles = 1) }
+        else { Step(act = .load, cycles = if from == 6 then 2 else 1, field = from) }
+      }
+    }
+    2 {
+      match op & 7 {
+        6 { Step(act = .compute, cycles = 2, field = field) }
+        else { Step(act = .compute, cycles = 1, field = field) }
+      }
+    }
+    3 {
+      match op {
+        0xC3, 0xE9 { Step(act = .jump, cycles = 4) }
+        0xCD { Step(act = .call, cycles = 6) }
+        0xC4, 0xCC, 0xD4, 0xDC { Step(act = .call, cycles = 3) }
+        else { Step(act = .other, cycles = 2) }
+      }
+    }
+  }
+}
+
 // The same by a table that says it for each byte: 16 rows of 16, the act in the high digit and the cycles in the low one.
 const table: [u8; 256] = [
   0x01, 0x12, 0x71, 0x71, 0x21, 0x21, 0x12, 0x71, 0x71, 0x22, 0x71, 0x71, 0x21, 0x21, 0x12, 0x71, 0x53, 0x12, 0x71,
@@ -73,4 +110,5 @@ property(op: u8) {
   let said = table[op]
   u8(own.act) == said >> 4
   own.cycles == said & 15
+  decoded(op = op) == own
 }

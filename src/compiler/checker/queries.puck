@@ -71,16 +71,16 @@ export struct Query {
   nexts: Carried = Carried()   /// and where the next does.
   has_member: u32 = nowhere  /// Whether the turn has a member,
   ends: u32 = nowhere        /// the region around what it does with that,
-  known: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  known: Learned.Mark = Learned.Mark()
   stirs: u32 = 0
   // While it is walked.
   from: u32 = nowhere        /// The step behind which the answer begins.
   ask: u32 = nowhere         /// Whether there is any turn, unless that is known.
   outer: u32 = nowhere       /// The region around the loop,
   middle: u32 = nowhere      /// and the one that runs if there is any turn.
-  before: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
-  mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
-  picked: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  before: Learned.Mark = Learned.Mark()
+  mark: Learned.Mark = Learned.Mark()
+  picked: Learned.Mark = Learned.Mark()
   picks: Checking.Found = Checking.Found()  /// What `where` asks.
   inside: Spans.Span = Spans.Span()  /// What the loop itself comes to, in [Checking.Checking.args].
   drawn: Spans.Span = Spans.Span()  /// The counts of random draws that a turn changes, in [Checking.Checking.turning].

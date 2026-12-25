@@ -230,9 +230,12 @@ export positional fn set_same(d: &Draft, value: u32, first: u32) {
   if let own = &d.about.used()[value] { own.same = if was != 0 then was else sat(first + 1) }
 }
 
-/// Where the numbers that the step [step] reads lay when it was put there.
+/// Where the numbers that the step [step] reads lay when it was put there. Where nothing gets nobody knows.
 export positional fn reach(d: &Draft, step: u32) -> Reach {
-  return first(for one in d.reaches.used() where one.step == step) else Reach()
+  var all = first(for one in d.reaches.used() where one.step == step) else Reach()
+  if all.a.is_empty() { all.a = Bounds.any }
+  if all.b.is_empty() { all.b = Bounds.any }
+  return all
 }
 
 /// Has [value] lie in [range] from here on.

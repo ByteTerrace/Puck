@@ -1,0 +1,49 @@
+// Behind a condition that cannot hold nothing has to be proved. Beside it and behind it everything has.
+module OtherWay
+fn f(a: u32) -> u32 {
+  let n = u32(40)
+  return if n < 32 then a else a << n  // says R004
+}
+module Behind
+fn f(v: [u8; 4], i: u32) -> u8 {
+  let n = u32(9)
+  var sum: u8 = 0
+  if n < 4 { sum = v[i] }
+  return v[i]  // says R011
+}
+module BehindALoop
+fn f(v: [u8; 4], i: u32) -> u8 {
+  var k: u32 = 0
+  while true bound 9 {
+    if k > 5 { break }
+    k += 1
+  }
+  return v[i]  // says R011
+}
+module BesideAnAnd
+fn f(v: [u8; 4], i: u32) -> bool {
+  let n = u32(9)
+  return (n < 4 and v[i] == 0) or v[i] == 1  // says R011
+}
+module InALaterTurn
+fn f(v: [u8; 4], i: u32) -> u8 {
+  var n: u32 = 9
+  var sum: u8 = 0
+  for _ in 0..3 {
+    if n < 4 { sum = v[i] }  // says R011
+    n = 0
+  }
+  return sum
+}
+module Both
+fn f(v: [u8; 4], i: u32) -> u8 {
+  let n = u32(9)
+  if n < 4 { return 1 } else { return v[i] }  // says R011
+}
+module Types
+fn f(a: u32) -> bool {
+  let n = u32(9)
+  // What a number is stays a question there. How great it is does not.
+  if n < 4 { return a }  // says T001
+  return true
+}
