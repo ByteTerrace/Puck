@@ -1618,7 +1618,8 @@ positional fn until(c: &Cost, test: Test, loose: u32, way: u32, limits: bool) ->
   var a = left.first
   var b = right.first
   if a.of != b.of {
-    if not limits { return greatest(u64) }
+    // Of two that stay as they are the limit of one says nothing, such as of the bits that lanes gave this turn.
+    if not limits or step == 0 { return greatest(u64) }
     let s = &c.state(way)[0] else { return greatest(u64) }
     if b.of == 0 {
       let most = Pipelines.limit(&s, a.of) else { return greatest(u64) }
