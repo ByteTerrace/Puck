@@ -14,6 +14,7 @@ import ShaderWords
 import Spirv
 import Steps
 import Texts
+import Wgsl
 
 // A function whose code is being laid in place, and where its caller goes on.
 struct Frame {
@@ -753,6 +754,32 @@ const most_push: u32 = 128
 /// room. Then [told] says why, with the code of the mistake first, or nothing for want of room.
 export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts.Writer) -> [u32]? {
   let w = stack(Work)
+  let f = made_graph(&of, entry, &from, &told, &w) else { return none }
+  let words = ShaderWords.write(g = &w.graph, outside = &w.outside, from = &from) else { return none }
+  if not ShaderRules.check(words = words, stage = f.stage, from = &from, told = &told) { return none }
+  return words
+}
+
+/// Writes the stage as [write] does, but as the text of a module of WGSL.
+export fn write_text(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts.Writer) -> [u8]? {
+  let w = stack(Work)
+  let f = made_graph(&of, entry, &from, &told, &w) else { return none }
+  let text = Wgsl.write(g = &w.graph, outside = &w.outside, from = &from) else { return none }
+  if length(w.graph.refusal) > 0 {
+    tell(&told, &w, Pir.text(of = &of, symbol = f.name), "PIR11", w.graph.refusal)
+    return none
+  }
+  return text
+}
+
+// Makes the graph of the stage [entry], or says why there is none.
+positional fn made_graph(
+  of: &Pir.Module,
+  entry: [u8],
+  from: &Memory.Source,
+  told: &Texts.Writer,
+  w: &Work,
+) -> Pir.Function? {
   let g = &w.graph
   let symbol = of.find(entry) else ShaderCode.nowhere
   let f = of.function(symbol) else {
@@ -780,7 +807,5 @@ export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts
     tell(&told, &w, Pir.text(of = &of, symbol = w.function.name), "PIR11", g.refusal)
     return none
   }
-  let words = ShaderWords.write(g = &g, outside = &w.outside, from = &from) else { return none }
-  if not ShaderRules.check(words = words, stage = f.stage, from = &from, told = &told) { return none }
-  return words
+  return f
 }

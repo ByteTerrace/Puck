@@ -107,3 +107,29 @@ export class Program {
     };
   }
 }
+
+// ---- Worlds
+
+// What a player asks beside the files: images beside itself, frames, and what is pressed.
+export class Player {
+  constructor(files, args, say, gpu) {
+    this.images = []; this.pressed = new Int32Array(4); this.call = null;
+    const own = {
+      image: (code, bytes, count, base, slots, slot_count) => {
+        const p = this.program, at = new DataView(p.memory.buffer), called = {};
+        for (let k = 0; k < slot_count; k++) {
+          const from = Number(slots) + 8 * k;
+          called[k] = this.images[at.getUint32(from, true)].exports['e' + at.getUint32(from + 4, true)];
+        }
+        this.images[code] = p.place(new WebAssembly.Module(p.view(bytes, count).slice()), Number(base), called);
+        return 1;
+      },
+      export_of: (code, ordinal) => { const table = this.program.table, at = table.grow(1n); table.set(at, this.images[code].exports['e' + ordinal]); return at; },
+      each_frame: call => { this.call = this.program.table.get(call); },
+      pad: to => { new Int32Array(this.program.memory.buffer, Number(to), 4).set(this.pressed); },
+    };
+    this.program = new Program(files, args, say, { gpu: gpu ? gpu.calls(this) : new Proxy({}, { get: () => () => 0 }) });
+    const system = this.program.system.bind(this.program);
+    this.program.system = () => ({ ...system(), ...own });
+  }
+}

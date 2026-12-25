@@ -1,7 +1,7 @@
 /// Makes the image of a module (`spec/image.md`): its code with that of all modules which others may take into their
 /// own, once for every processor and once more for those with the upper instructions, if that code is another.
 ///
-///     work.open(by = &by, windows = true)
+///     work.open(by = &by, system = .windows)
 ///     work.begin("Game")
 ///     work.join("Lists")
 ///     work.add(&game, true)
@@ -35,6 +35,7 @@ import Supplied
 import Supplies
 import Swaps
 import Texts
+import Wasm
 import Worked
 
 const nowhere: u32 = Pir.nowhere
@@ -53,6 +54,8 @@ export struct Work {
   low: Linker.Linked
   upper: Linker.Linked
   roots: Lists.List(u32)
+  system: Programs.System
+  web: Wasm.Made       // The module of WebAssembly, for a page.
   is_two: bool         /// Whether the code for the upper instructions is another one.
   spent: Spent         /// How long each part of the work took, if [Linker.Linker.clock] of [linker] says the time.
   last: u64
@@ -73,8 +76,9 @@ positional fn lap(w: &Work) -> u64 {
 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.
-export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
-  let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
+export fn open(w: &Work, by: &Pages.System, system: Programs.System) -> bool {
+  w.system = system
+  let platform = if system == .windows then Pir.Convention.win64 else Pir.Convention.sysv
   if not w.merge.open(&by, 1 << 26) or not w.code.arena.open(by = &by, first = 1 << 26) { return false }
   w.code.room.open(&w.code.arena.source)
   w.code.rows.open(&w.merge.memory.source)
@@ -142,6 +146,7 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   Supplied.run(&w.code, &w.made, &m)
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
   w.spent.passes = lap(&w)
+  if w.system == .web { return w.make_web(&told, &by) }
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
     if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
@@ -162,6 +167,28 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   w.spent.coding = l.spent
   w.spent.laying = sat(lap(&w) - l.spent)
   return true
+}
+
+// Makes the module of WebAssembly, whose functions `e0`, `e1` and so on are the exports. A page runs each loop on one
+// core. What a store has is code for another processor, so it takes none.
+positional fn make_web(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool {
+  let m = &w.merge.to
+  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, stack(Stores.Store), &told) { return false }
+  let room = &w.linker.room
+  let exports: &[Wasm.Export] = room.zeros(w.roots.count)
+  for k in 0..length(exports) {
+    let symbol = w.roots.get(k) else { break }
+    exports[k] = Wasm.Export(name = room.joined(["e", room.decimal(k)]), symbol = symbol)
+  }
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 26) {
+    told.write("the system gives no memory for the code")
+    return false
+  }
+  let is_made = Wasm.write(&room, &work, &m, exports, &told, &w.web)
+  work.close()
+  w.spent.coding = lap(&w)
+  return is_made
 }
 
 /// Writes the digest of [text] to a text of its own in [room].
@@ -218,6 +245,21 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   let linked = if upper then &w.upper else &w.low
   let room = &w.linker.room
   let m = &w.merge.to
+  if w.system == .web {
+    // The module names the functions of others by their places among these.
+    let others = face.others
+    for e in m.externals.used() {
+      if e.convention != .puck { continue }
+      let library = Pir.text(of = &m, symbol = e.library)
+      let symbol = Pir.text(of = &m, symbol = e.symbol)
+      let at = first_position(for it in others where it.library == library and it.symbol == symbol) else {
+        return ""
+      }
+      let one = Composer.Import(kind = Composer.of_function, binding = others[at].binding, ordinal = others[at].ordinal)
+      room.push(&imports, one)
+    }
+    return w.web.bytes
+  }
   let text = stack(Lists.List(u8))
   room.push_all(&text, linked.text.used())
   let constants = stack(Lists.List(u8))

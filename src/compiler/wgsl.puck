@@ -1,0 +1,626 @@
+/// Writes the code of a shader (ShaderCode) as WGSL, which is what WebGPU takes (the draft of 2026-11-28): one entry
+/// point `main`, with the push block as `var<immediate>` and the two buffers of words in group 0.
+///
+/// Each lane is a value of its own, `v12_0`. A number of 64 bits, which WGSL does not have, is a `vec2u` with its low
+/// half first, and a few functions work on it ([longs]). A value that only its own block reads is a `let`. Any other is
+/// a variable of the function, as blocks of WGSL hide what is declared in them. The graph says where the ways of each
+/// branch meet again, so its blocks become `if` and `loop` in the order in which [write] meets them.
+///
+/// The y axis of clip space points down in Vulkan and up in WebGPU, so a vertex stage turns it over.
+module Wgsl
+import Lists
+import Memory
+import Pir
+import ShaderCode
+import ShaderWords
+import Spirv
+import Supplies
+import Texts
+
+const nowhere: u32 = ShaderCode.nowhere
+
+// The functions on 64 bits, and those that they call.
+const longs: [u8] = "fn add64(a: vec2u, b: vec2u) -> vec2u { let x = a.x + b.x; return vec2u(x, a.y + b.y + select(0u, 1u, x < a.x)); }\nfn sub64(a: vec2u, b: vec2u) -> vec2u { return vec2u(a.x - b.x, a.y - b.y - select(0u, 1u, a.x < b.x)); }\nfn wide(a: u32, b: u32) -> vec2u { let p = (a & 65535u) * (b & 65535u); let q = (a >> 16u) * (b & 65535u) + (p >> 16u); let r = (a & 65535u) * (b >> 16u) + (q & 65535u); return vec2u(a * b, (a >> 16u) * (b >> 16u) + (q >> 16u) + (r >> 16u)); }\nfn mul64(a: vec2u, b: vec2u) -> vec2u { let p = wide(a.x, b.x); return vec2u(p.x, p.y + a.x * b.y + a.y * b.x); }\nfn high64(a: vec2u, b: vec2u) -> vec2u { let p = wide(a.x, b.x); let q = add64(wide(a.y, b.x), vec2u(p.y, 0u)); let r = add64(wide(a.x, b.y), vec2u(q.x, 0u)); return add64(add64(wide(a.y, b.y), vec2u(q.y, 0u)), vec2u(r.y, 0u)); }\nfn high64s(a: vec2u, b: vec2u) -> vec2u { return sub64(sub64(high64(a, b), select(vec2u(), b, a.y >= 0x80000000u)), select(vec2u(), a, b.y >= 0x80000000u)); }\nfn shl64(a: vec2u, n: u32) -> vec2u { let m = n & 31u; if (n & 32u) != 0u { return vec2u(0u, a.x << m); } return vec2u(a.x << m, (a.y << m) | ((a.x >> 1u) >> (31u - m))); }\nfn shr64(a: vec2u, n: u32) -> vec2u { let m = n & 31u; if (n & 32u) != 0u { return vec2u(a.y >> m, 0u); } return vec2u((a.x >> m) | ((a.y << 1u) << (31u - m)), a.y >> m); }\nfn shr64s(a: vec2u, n: u32) -> vec2u { let m = n & 31u; let h = bitcast<i32>(a.y); if (n & 32u) != 0u { return vec2u(bitcast<u32>(h >> m), bitcast<u32>(h >> 31u)); } return vec2u((a.x >> m) | ((a.y << 1u) << (31u - m)), bitcast<u32>(h >> m)); }\nfn less64(a: vec2u, b: vec2u) -> bool { return a.y < b.y || (a.y == b.y && a.x < b.x); }\nfn less64s(a: vec2u, b: vec2u) -> bool { return less64(vec2u(a.x, a.y ^ 0x80000000u), vec2u(b.x, b.y ^ 0x80000000u)); }\nfn real64(a: vec2u) -> f32 { return f32(a.y) * 4294967296.0 + f32(a.x); }\nfn real64s(a: vec2u) -> f32 { if a.y >= 0x80000000u { return -real64(sub64(vec2u(), a)); } return real64(a); }\n"
+
+// What one lane is.
+enum Sort: u8 { truth = 0 unsigned = 1 signed = 2 real = 3 long = 4 long_signed = 5 }
+
+// What is still to be written: a block, or words between blocks.
+struct Todo { block: u32 = nowhere text: [u8] = "" }
+
+struct Writer {
+  supply: Supplies.Supply
+  out: Lists.List(u8)
+  homes: Lists.List(u32)     // By value the block that gives it,
+  crosses: Lists.List(u32)   // and whether another one reads it.
+  todo: Lists.List(Todo)     // The last comes first.
+  is_met: Lists.List(u32)    // By block whether somebody around it goes on there.
+  names: u32                 // How many names of its own the code has.
+}
+
+positional fn say(w: &Writer, text: [u8]) { w.supply.push_all(&w.out, text) }
+positional fn say_number(w: &Writer, n: u64) { w.supply.push_number(&w.out, n) }
+
+positional fn sort_of(type: Pir.Type) -> Sort {
+  let below = ShaderCode.signed(type) or ShaderCode.fixed(type)
+  if type.kind == .bool { return .truth }
+  if ShaderCode.floating(type) { return .real }
+  if ShaderCode.width(type) >= 64 { return if below then .long_signed else .long }
+  return if below then .signed else .unsigned
+}
+
+positional fn is_long(sort: Sort) -> bool { return sort == .long or sort == .long_signed }
+
+// The lanes of [type]. A number of 128 bits is two words.
+positional fn lanes_of(type: Pir.Type) -> u32 { return if ShaderCode.width(type) == 128 then 2 else max(type.lanes, 1) }
+
+positional fn name_of(sort: Sort) -> [u8] {
+  return match sort {
+    truth { "bool" }
+    unsigned { "u32" }
+    signed { "i32" }
+    real { "f32" }
+    long, long_signed { "vec2u" }
+  }
+}
+
+positional fn hex(w: &Writer, n: u32) {
+  say(&w, "0x")
+  for k in 0..8 {
+    let digit = u8((n >> (28 - 4 * k)) & 15)
+    w.supply.push(&w.out, if digit < 10 then '0' + digit else 'a' + (digit - 10))
+  }
+  say(&w, "u")
+}
+
+// Writes lane [k] of the value [v].
+positional fn lane(w: &Writer, g: &ShaderCode.Graph, v: u32, k: u32) {
+  let value = g.value(v)
+  let own = if lanes_of(value.type) == 1 then 0 else k
+  if not value.constant {
+    say(&w, "v")
+    say_number(&w, v)
+    say(&w, "_")
+    say_number(&w, own)
+    return
+  }
+  let bits = value.bits
+  let lane = if own == 0 then bits.x else if own == 1 then bits.y else if own == 2 then bits.z else bits.w
+  let low: u32 = wrap(lane)
+  let sort = sort_of(value.type)
+  if sort == .truth {
+    say(&w, if lane != 0 then "true" else "false")
+  } else if sort == .unsigned {
+    hex(&w, low)
+  } else if is_long(sort) {
+    say(&w, "vec2u(")
+    hex(&w, low)
+    say(&w, ", ")
+    hex(&w, wrap(lane >> 32))
+    say(&w, ")")
+  } else {
+    say(&w, if sort == .real then "bitcast<f32>(" else "bitcast<i32>(")
+    hex(&w, low)
+    say(&w, ")")
+  }
+}
+
+// ---- What a node gives
+
+positional struct Sign { code: Spirv.Code text: [u8] long: [u8] = "" }
+
+// Instructions on two numbers: the sign between them, and the function on 64 bits.
+const signs: [Sign] = [
+  (.i_add, "+", "add64"), (.f_add, "+"), (.i_sub, "-", "sub64"), (.f_sub, "-"), (.i_mul, "*", "mul64"), (.f_mul, "*"),
+  (.u_div, "/"), (.s_div, "/"), (.f_div, "/"), (.u_mod, "%"), (.logical_equal, "=="), (.logical_not_equal, "!="),
+  (.logical_or, "|"), (.logical_and, "&"), (.f_ord_equal, "=="), (.f_unord_not_equal, "!="), (.f_ord_less_than, "<"),
+  (.f_ord_greater_than, ">"), (.f_ord_less_than_equal, "<="), (.f_ord_greater_than_equal, ">="),
+  (.bitwise_or, "|", "|"), (.bitwise_xor, "^", "^"), (.bitwise_and, "&", "&"), (.shift_left_logical, "<<", "shl64"),
+  (.shift_right_logical, ">>", "shr64"), (.shift_right_arithmetic, ">>", "shr64s"), (.i_equal, "=="),
+  (.i_not_equal, "!="), (.u_less_than, "<", "less64"), (.s_less_than, "<", "less64s"), (.u_greater_than, ">", "less64"),
+  (.s_greater_than, ">", "less64s"), (.u_less_than_equal, "<=", "less64"), (.s_less_than_equal, "<=", "less64s"),
+  (.u_greater_than_equal, ">=", "less64"), (.s_greater_than_equal, ">=", "less64s")
+]
+
+positional struct Function { math: Spirv.Math text: [u8] }
+
+const functions: [Function] = [
+  (.round_even, "round"), (.f_abs, "abs"), (.s_abs, "abs"), (.floor, "floor"), (.fract, "fract"), (.sin, "sin"),
+  (.cos, "cos"), (.atan2, "atan2"), (.pow, "pow"), (.exp, "exp"), (.sqrt, "sqrt"), (.f_min, "min"), (.u_min, "min"),
+  (.s_min, "min"), (.f_max, "max"), (.u_max, "max"), (.s_max, "max"), (.smooth_step, "smoothstep"),
+  (.find_i_lsb, "firstTrailingBit"), (.find_u_msb, "firstLeadingBit"), (.n_clamp, "clamp")
+]
+
+positional fn math(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u32) {
+  let sort = sort_of(g.type_of(n.arguments.x))
+  let a = n.arguments
+  if is_long(sort) {
+    let is_least = n.math == .u_min or n.math == .s_min
+    if not is_least and n.math != .u_max and n.math != .s_max {
+      g.refuse("takes a function of 64 bits that WGSL does not have.")
+      return
+    }
+    // select(b, a, a < b), and turned for the greater one.
+    say(&w, "select(")
+    lane(&w, &g, a.y, k)
+    say(&w, ", ")
+    lane(&w, &g, a.x, k)
+    say(&w, if sort == .long_signed then ", less64s(" else ", less64(")
+    lane(&w, &g, if is_least then a.x else a.y, k)
+    say(&w, ", ")
+    lane(&w, &g, if is_least then a.y else a.x, k)
+    say(&w, "))")
+    return
+  }
+  for one in functions {
+    if one.math != n.math { continue }
+    say(&w, one.text)
+    say(&w, "(")
+    for i in 0..n.count {
+      if i > 0 { say(&w, ", ") }
+      lane(&w, &g, ShaderCode.nth(a, i), k)
+    }
+    say(&w, ")")
+    return
+  }
+  g.refuse("takes a function that WGSL does not have.")
+}
+
+// Writes [text] around lane [k] of the first argument.
+positional fn around(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u32, text: [u8]) {
+  say(&w, text)
+  say(&w, "(")
+  lane(&w, &g, n.arguments.x, k)
+  say(&w, ")")
+}
+
+positional fn compute(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u32) {
+  let a = n.arguments
+  let code = n.code
+  let from = sort_of(g.type_of(a.x))
+  let to = sort_of(g.type_of(n.out))
+  if code == .select {
+    say(&w, "select(")
+    lane(&w, &g, a.z, k)
+    say(&w, ", ")
+    lane(&w, &g, a.y, k)
+    say(&w, ", ")
+    lane(&w, &g, a.x, k)
+    say(&w, ")")
+  } else if code == .composite_construct {
+    lane(&w, &g, ShaderCode.nth(a, k), 0)
+  } else if code == .composite_extract {
+    lane(&w, &g, a.x, n.literal else 0)
+  } else if code == .composite_insert {
+    if (n.literal else 0) == k { lane(&w, &g, a.x, 0) } else { lane(&w, &g, a.y, k) }
+  } else if code == .u_mul_extended or code == .s_mul_extended {
+    say(&w, if k == 0 then "mul64(" else if code == .u_mul_extended then "high64(" else "high64s(")
+    lane(&w, &g, a.x, 0)
+    say(&w, ", ")
+    lane(&w, &g, a.y, 0)
+    say(&w, ")")
+  } else if code == .bitcast {
+    if is_long(from) or from == to {
+      lane(&w, &g, a.x, k)
+    } else {
+      around(
+        &w,
+        &g,
+        n,
+        k,
+        if to == .real then "bitcast<f32>" else if to == .signed then "bitcast<i32>" else "bitcast<u32>",
+      )
+    }
+  } else if code == .u_convert or code == .s_convert {
+    resize(&w, &g, n, k, from, to, code == .s_convert)
+  } else if code == .signed_to_float or code == .unsigned_to_float {
+    let signed = code == .signed_to_float
+    around(&w, &g, n, k, if is_long(from) then (if signed then "real64s" else "real64") else "f32")
+  } else if code == .float_to_signed or code == .float_to_unsigned {
+    around(&w, &g, n, k, if code == .float_to_signed then "i32" else "u32")
+  } else if code == .s_negate or code == .f_negate {
+    around(&w, &g, n, k, if is_long(from) then "sub64(vec2u(), " else "-")
+    if is_long(from) { say(&w, ")") }
+  } else if code == .complement or code == .logical_not {
+    around(&w, &g, n, k, if code == .complement then "~" else "!")
+  } else if code == .bit_count {
+    around(&w, &g, n, k, "countOneBits")
+  } else {
+    between(&w, &g, n, k, from)
+  }
+}
+
+// Changes the width of a whole number.
+positional fn resize(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u32, from: Sort, to: Sort, signed: bool) {
+  let a = n.arguments.x
+  if is_long(from) == is_long(to) {
+    lane(&w, &g, a, k)
+  } else if is_long(to) {
+    say(&w, "vec2u(")
+    around(&w, &g, n, k, "bitcast<u32>")
+    say(&w, ", ")
+    if signed {
+      say(&w, "bitcast<u32>(")
+      around(&w, &g, n, k, "bitcast<i32>")
+      say(&w, " >> 31u)")
+    } else {
+      say(&w, "0u")
+    }
+    say(&w, ")")
+  } else {
+    say(&w, if to == .signed then "bitcast<i32>(" else "(")
+    lane(&w, &g, a, k)
+    say(&w, ".x)")
+  }
+}
+
+positional fn between(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u32, from: Sort) {
+  let a = n.arguments
+  let code = n.code
+  let shifts = code == .shift_left_logical or code == .shift_right_logical or code == .shift_right_arithmetic
+  for one in signs {
+    if one.code != code { continue }
+    let is_word = is_long(from) and (one.text == "&" or one.text == "|" or one.text == "^")
+    let is_equal = is_long(from) and (one.text == "==" or one.text == "!=")
+    if is_long(from) and not is_word and not is_equal {
+      if one.long == "" { break }
+      // Whether one is at most another is whether that is not less.
+      let turned = one.text == ">" or one.text == "<="
+      if one.text == "<=" or one.text == ">=" { say(&w, "!") }
+      say(&w, one.long)
+      say(&w, "(")
+      lane(&w, &g, if turned then a.y else a.x, k)
+      say(&w, ", ")
+      lane(&w, &g, if turned then a.x else a.y, k)
+      if shifts and is_long(sort_of(g.type_of(a.y))) { say(&w, ".x") }
+      say(&w, ")")
+      return
+    }
+    if is_equal { say(&w, if one.text == "==" then "all(" else "any(") } else { say(&w, "(") }
+    lane(&w, &g, a.x, k)
+    say(&w, " ")
+    say(&w, one.text)
+    say(&w, " ")
+    if shifts {
+      say(&w, "bitcast<u32>(")
+      lane(&w, &g, a.y, k)
+      say(&w, ")")
+    } else {
+      lane(&w, &g, a.y, k)
+    }
+    say(&w, ")")
+    return
+  }
+  g.refuse("takes a step that WGSL does not have.")
+}
+
+// ---- What a stage takes and gives
+
+positional fn port_type(w: &Writer, type: Pir.Type) {
+  if type.lanes > 1 {
+    say(&w, "vec")
+    say_number(&w, type.lanes)
+    say(&w, "<")
+  }
+  say(&w, name_of(sort_of(type)))
+  if type.lanes > 1 { say(&w, ">") }
+}
+
+// The number of a built-in value in SPIR-V, its name here and its type.
+positional struct BuiltIn { number: u32 name: [u8] type: [u8] }
+const built_ins: [BuiltIn] = [
+  (0, "position", "vec4<f32>"), (15, "position", "vec4<f32>"), (22, "frag_depth", "f32"),
+  (26, "workgroup_id", "vec3<u32>"), (27, "local_invocation_id", "vec3<u32>"),
+  (28, "global_invocation_id", "vec3<u32>"), (42, "vertex_index", "u32"), (43, "instance_index", "u32")
+]
+
+positional fn port(w: &Writer, p: ShaderWords.Port, is_between: bool, name: [u8], nth: u64) {
+  if p.built_in != nowhere {
+    for one in built_ins {
+      if one.number != p.built_in { continue }
+      say(&w, "@builtin(")
+      say(&w, one.name)
+      say(&w, ") ")
+      say(&w, name)
+      say_number(&w, nth)
+      say(&w, ": ")
+      say(&w, one.type)
+    }
+    return
+  }
+  say(&w, "@location(")
+  say_number(&w, p.location)
+  say(&w, ") ")
+  if is_between and not p.type.kind.is_float() { say(&w, "@interpolate(flat) ") }
+  say(&w, name)
+  say_number(&w, nth)
+  say(&w, ": ")
+  port_type(&w, p.type)
+}
+
+// Reads lane [k] of an input.
+positional fn input(w: &Writer, p: ShaderWords.Port, nth: u32, k: u32) {
+  let turned = p.built_in == 42 or p.built_in == 43
+  if turned { say(&w, "bitcast<i32>(") }
+  say(&w, "in")
+  say_number(&w, nth)
+  if p.type.lanes > 1 {
+    say(&w, "[")
+    say_number(&w, k)
+    say(&w, "u]")
+  }
+  if turned { say(&w, ")") }
+}
+
+// Reads lane [k] of a member of the push block, by its word.
+positional fn pushed(w: &Writer, o: &ShaderWords.Outside, nth: u32, k: u32) {
+  let member = o.members.get(nth) else { return }
+  let sort = sort_of(member.type)
+  say(&w, "bitcast<")
+  say(&w, name_of(sort))
+  say(&w, ">(push.w")
+  say_number(&w, u64(member.offset / 4) + k)
+  say(&w, ")")
+}
+
+// ---- Steps and blocks
+
+positional fn give(w: &Writer, g: &ShaderCode.Graph, v: u32, k: u32) {
+  let is_far = (w.crosses.get(v) else 0) != 0
+  if not is_far { say(&w, "let ") }
+  say(&w, "v")
+  say_number(&w, v)
+  say(&w, "_")
+  say_number(&w, k)
+  say(&w, " = ")
+}
+
+positional fn node(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, n: ShaderCode.Node) {
+  if n.what == .nothing { return }
+  let own = n.literal else 0
+  if n.what == .store_word {
+    say(&w, "computed[")
+    lane(&w, &g, n.arguments.x, 0)
+    say(&w, "] = ")
+    lane(&w, &g, n.arguments.y, 0)
+    say(&w, ";\n")
+    return
+  }
+  if n.what == .store_output {
+    let p = o.outputs.get(own) else { return }
+    let is_position = p.built_in == 0
+    say(&w, "out.o")
+    say_number(&w, own)
+    say(&w, " = ")
+    let n_lanes = lanes_of(p.type)
+    if n_lanes > 1 {
+      port_type(&w, p.type)
+      say(&w, "(")
+    }
+    for k in 0..n_lanes {
+      if k > 0 { say(&w, ", ") }
+      if is_position and k == 1 { say(&w, "-") }
+      lane(&w, &g, n.arguments.x, k)
+    }
+    say(&w, if n_lanes > 1 then ");\n" else ";\n")
+    return
+  }
+  for k in 0..lanes_of(g.type_of(n.out)) {
+    give(&w, &g, n.out, k)
+    match n.what {
+      compute { compute(&w, &g, n, k) }
+      math { math(&w, &g, n, k) }
+      load_input { input(&w, o.inputs.get(own) else ShaderWords.Port(Pir.Type(), nowhere), own, k) }
+      load_push { pushed(&w, &o, own, k) }
+      load_shown, load_computed {
+        say(&w, if n.what == .load_shown then "shown[" else "computed[")
+        lane(&w, &g, n.arguments.x, 0)
+        say(&w, "]")
+      }
+      else { }
+    }
+    say(&w, ";\n")
+  }
+}
+
+// Gives the phis of the block [to] what they have when it is reached from [from]. All is read before any is written.
+positional fn arrive(w: &Writer, g: &ShaderCode.Graph, from: u32, to: u32) {
+  let block = g.blocks.get(to) else { return }
+  if block.phis.count == 0 { return }
+  let first = w.names
+  for is_second in stack([false, true]) {
+    var name = first
+    for p in block.phis.each(g.phis.used()) {
+      if p.from.x != from and p.from.y != from { continue }
+      let value = if p.from.x == from then p.values.x else p.values.y
+      for k in 0..lanes_of(g.type_of(p.out)) {
+        if is_second {
+          say(&w, "v")
+          say_number(&w, p.out)
+          say(&w, "_")
+          say_number(&w, k)
+          say(&w, " = t")
+          say_number(&w, name)
+        } else {
+          say(&w, "let t")
+          say_number(&w, name)
+          say(&w, " = ")
+          lane(&w, &g, value, k)
+        }
+        say(&w, ";\n")
+        name = sat(name + 1)
+      }
+    }
+    w.names = name
+  }
+}
+
+positional fn later(w: &Writer, block: u32, text: [u8]) { w.supply.push(&w.todo, Todo(block = block, text = text)) }
+
+positional fn meets(w: &Writer, block: u32) { let _ = w.is_met.set(index = block, item = 1) }
+
+// Goes on at [to] from the block [from], unless somebody around does.
+positional fn go_on(w: &Writer, g: &ShaderCode.Graph, from: u32, to: u32) {
+  arrive(&w, &g, from, to)
+  if (w.is_met.get(to) else 1) == 0 { later(&w, to, "") }
+}
+
+positional fn block(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, number: u32) {
+  let b = g.blocks.get(number) else { return }
+  for n in b.nodes.each(g.nodes.used()) { node(&w, &g, &o, n) }
+  if b.exit == .leave {
+    say(&w, if o.stage == .compute then "return;\n" else "return out;\n")
+    return
+  }
+  if b.exit == .drop {
+    say(&w, "discard;\n")
+    return
+  }
+  if b.merge != nowhere and b.turn != nowhere {
+    // The first block of a loop has its phis and goes on into its body.
+    say(&w, "loop {\n")
+    meets(&w, b.merge)
+    meets(&w, b.turn)
+    later(&w, b.merge, "")
+    later(&w, nowhere, "}\n")
+    later(&w, b.turn, "")
+    go_on(&w, &g, number, b.to)
+    return
+  }
+  if b.exit == .jump {
+    go_on(&w, &g, number, b.to)
+    return
+  }
+  if b.merge == nowhere {
+    // What ends a turn of a loop.
+    say(&w, "if !")
+    lane(&w, &g, b.condition, 0)
+    say(&w, " {\n")
+    arrive(&w, &g, number, b.other)
+    say(&w, "break;\n}\n")
+    arrive(&w, &g, number, b.to)
+    return
+  }
+  say(&w, "if ")
+  lane(&w, &g, b.condition, 0)
+  say(&w, " {\n")
+  meets(&w, b.merge)
+  later(&w, b.merge, "")
+  later(&w, nowhere, "}\n")
+  if b.other != b.merge {
+    later(&w, b.other, "")
+    later(&w, nowhere, "} else {\n")
+  }
+  if b.to != b.merge { later(&w, b.to, "") }
+}
+
+// ---- The module
+
+positional fn read_at(w: &Writer, g: &ShaderCode.Graph, v: u32, block: u32) {
+  if g.value(v).constant { return }
+  if (w.homes.get(v) else nowhere) != block { let _ = w.crosses.set(index = v, item = 1) }
+}
+
+// Finds the values that more than one block has to do with.
+positional fn find_far(w: &Writer, g: &ShaderCode.Graph) {
+  for _ in 0..g.values.count {
+    w.supply.push(&w.homes, nowhere)
+    w.supply.push(&w.crosses, 0)
+  }
+  for k in 0..g.blocks.count {
+    let b = g.blocks.get(k) else { break }
+    w.supply.push(&w.is_met, 0)
+    for p in b.phis.each(g.phis.used()) { let _ = w.crosses.set(index = p.out, item = 1) }
+    for n in b.nodes.each(g.nodes.used()) { let _ = w.homes.set(index = n.out, item = k) }
+  }
+  for k in 0..g.blocks.count {
+    let b = g.blocks.get(k) else { break }
+    for n in b.nodes.each(g.nodes.used()) {
+      for i in 0..n.count { read_at(&w, &g, ShaderCode.nth(n.arguments, i), k) }
+    }
+    if b.exit == .branch { read_at(&w, &g, b.condition, k) }
+    for p in b.phis.each(g.phis.used()) {
+      read_at(&w, &g, p.values.x, p.from.x)
+      read_at(&w, &g, p.values.y, p.from.y)
+    }
+  }
+}
+
+positional fn write_all(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside) {
+  let is_compute = o.stage == .compute
+  find_far(&w, &g)
+  if o.members.count > 0 { say(&w, "requires immediate_address_space;\n") }
+  if any(for value in g.values.used() { is_long(sort_of(value.type)) }) { say(&w, longs) }
+  if o.members.count > 0 {
+    var words: u32 = 0
+    for one in o.members.used() { words = max(words, sat(one.offset / 4 + one.type.lanes)) }
+    say(&w, "struct Push { ")
+    for k in 0..words {
+      say(&w, "w")
+      say_number(&w, k)
+      say(&w, ": u32, ")
+    }
+    say(&w, "}\nvar<immediate> push: Push;\n")
+  }
+  if any(for n in g.nodes.used() { n.what == .load_shown }) {
+    say(&w, "@group(0) @binding(0) var<storage, read> shown: array<u32>;\n")
+  }
+  if any(for n in g.nodes.used() { n.what == .load_computed or n.what == .store_word }) {
+    say(&w, "@group(0) @binding(1) var<storage, ")
+    say(&w, if is_compute then "read_write" else "read")
+    say(&w, "> computed: array<u32>;\n")
+  }
+  if not is_compute {
+    say(&w, "struct Out {\n")
+    for k in 0..o.outputs.count {
+      let one = o.outputs.get(k) else { break }
+      port(&w, one, o.stage == .vertex, "o", k)
+      say(&w, ",\n")
+    }
+    say(&w, "}\n")
+  }
+  if is_compute {
+    say(&w, "@compute @workgroup_size(")
+    for n in stack([o.local.x, o.local.y, o.local.z]) {
+      say_number(&w, n)
+      say(&w, ", ")
+    }
+    say(&w, ") fn main(")
+  } else {
+    say(&w, if o.stage == .vertex then "@vertex fn main(" else "@fragment fn main(")
+  }
+  for k in 0..o.inputs.count {
+    if k > 0 { say(&w, ", ") }
+    let one = o.inputs.get(k) else { break }
+    port(&w, one, o.stage == .fragment, "in", k)
+  }
+  say(&w, if is_compute then ") {\n" else ") -> Out {\nvar out: Out;\n")
+  for v in 0..g.values.count {
+    if (w.crosses.get(v) else 0) == 0 { continue }
+    let type = g.type_of(v)
+    for k in 0..lanes_of(type) {
+      say(&w, "var v")
+      say_number(&w, v)
+      say(&w, "_")
+      say_number(&w, k)
+      say(&w, ": ")
+      say(&w, name_of(sort_of(type)))
+      say(&w, ";\n")
+    }
+  }
+  later(&w, 0, "")
+  while w.todo.count > 0 bound nowhere {
+    let next = w.todo.last() else { break }
+    w.todo.truncate(sat(w.todo.count - 1))
+    if next.block == nowhere { say(&w, next.text) } else { block(&w, &g, &o, next.block) }
+  }
+  say(&w, "}\n")
+}
+
+/// Writes the shader [g] with what [outside] says as a text in room from [from], or returns `none` if there is not
+/// enough. What WGSL cannot do stands in [ShaderCode.Graph.refusal].
+export fn write(g: &ShaderCode.Graph, outside: &ShaderWords.Outside, from: &Memory.Source) -> [u8]? {
+  let w = stack(Writer)
+  if not w.supply.run(from = &from, work = () { write_all(&w, &g, &outside) }) { return none }
+  return w.out.used()
+}
