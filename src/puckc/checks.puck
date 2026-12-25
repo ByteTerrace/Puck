@@ -100,6 +100,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       options.fix = true
     } else if word == "--json" {
       options.json = true
+    } else if word == "--web" {
+      m.tries_web = true
     } else if word == "--each" {
       options.each = true
     } else if word == "--say" {

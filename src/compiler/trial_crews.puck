@@ -28,8 +28,9 @@ const most: u32 = 1 << 20
 
 struct Work { exam: Sessions.Exam is_done: bool }
 
-// What the threads work with: the modules, the addresses of the sessions that are desks, and those of the benches.
-struct Shared { works: &[Work] desks: [u64] benches: &[u64] on: &[u32] }
+// What the threads work with: the modules, the addresses of the sessions that are desks and of the code that each makes,
+// and those of the benches, with the module that each has, from 1.
+struct Shared { works: &[Work] desks: [u64] codes: &[u64] benches: &[u64] on: &[u32] }
 
 positional fn shared_at(given: ptr) -> &[Shared] where length(result) == 1 {
   return view_from_pointer(&[Shared], given, 1)
@@ -37,6 +38,10 @@ positional fn shared_at(given: ptr) -> &[Shared] where length(result) == 1 {
 
 positional fn session_at(at: u64) -> &[Sessions.Session] where length(result) <= 1 {
   return view_from_pointer(&[Sessions.Session], ptr(at), if at == 0 then 0 else 1)
+}
+
+positional fn code_at(at: u64) -> &[TrialCode.Code] where length(result) <= 1 {
+  return view_from_pointer(&[TrialCode.Code], ptr(at), if at == 0 then 0 else 1)
 }
 
 positional fn bench_at(at: u64) -> &[Sessions.Bench] where length(result) <= 1 {
@@ -47,7 +52,8 @@ fn prepare(given: ptr, work: u32, desk: u32, thread: u32) -> u32 {
   let s = &shared_at(given)[0]
   let one = &s.works[work] else { return 0 }
   let session = &session_at(s.desks[desk] else 0)[0] else { return 0 }
-  session.prepare(&one.exam)
+  let code = &code_at(s.codes[desk] else 0)[0] else { return 0 }
+  session.prepare(&one.exam, &code)
   one.is_done = true
   return u32(min(length(one.exam.blocks), most))
 }
@@ -56,12 +62,13 @@ fn try_block(given: ptr, work: u32, desk: u32, thread: u32, nth: u32) {
   let s = &shared_at(given)[0]
   let one = &s.works[work] else { return }
   let session = &session_at(s.desks[desk] else 0)[0] else { return }
+  let code = &code_at(s.codes[desk] else 0)[0] else { return }
   let b = &bench_at(s.benches[thread] else 0)[0] else {
     one.exam.is_short = true
     return
   }
   if (s.on[thread] else 0) != work + 1 {
-    if not b.take_module_of(&session) { one.exam.is_short = true }
+    if not b.take_module_of(&session, &code) { one.exam.is_short = true }
     s.on[thread] = work + 1 else { return }
   }
   // Of one without memory nothing is known, so nobody has to try the rest.
@@ -77,7 +84,8 @@ fn leave(given: ptr, thread: u32) {
 fn end(given: ptr, work: u32, desk: u32, thread: u32) {
   let s = &shared_at(given)[0]
   let one = &s.works[work] else { return }
-  if let session = &session_at(s.desks[desk] else 0)[0] { session.end_exam(&one.exam) }
+  let code = &code_at(s.codes[desk] else 0)[0] else { return }
+  if let session = &session_at(s.desks[desk] else 0)[0] { session.end_exam(&one.exam, &code) }
 }
 
 /// Checks the blocks of tests of the modules [all] of [s], which are checked, and tries them if [runs], or else only
@@ -102,18 +110,19 @@ export positional fn run(
   return is_done
 }
 
-// Does [x] from its beginning on, with the bench at [by] and nothing beside it. Returns `false` if the system gives no memory.
-positional fn redo(own: u64, by: u64, x: &Sessions.Exam) -> bool {
+// Does [x] from its beginning on, with the bench at [by], the code at [made] and nothing beside it. Returns `false` if the system gives no memory.
+positional fn redo(own: u64, by: u64, made: u64, x: &Sessions.Exam) -> bool {
   let s = &session_at(own)[0] else { return false }
   Sessions.begin_again(&x)
   let b = &bench_at(by)[0] else { return false }
-  s.prepare(&x)
+  let code = &code_at(made)[0] else { return false }
+  s.prepare(&x, &code)
   if not x.is_short and length(x.blocks) != 0 {
-    if not b.take_module_of(&s) { x.is_short = true }
+    if not b.take_module_of(&s, &code) { x.is_short = true }
     for k in 0..u32(min(length(x.blocks), most)) { if not x.is_short { b.try_block(&s, &x, k) } }
   }
   b.leave_module()
-  s.end_exam(&x)
+  s.end_exam(&x, &code)
   return not x.is_short
 }
 
@@ -164,6 +173,8 @@ positional fn run_in(
   let desks = if s.keeps or j.threads == 1 then 1 else min(j.threads + (j.threads + 3) / 4, order.count)
   o.desks = s.open_desks(desks, &arena, &room)
   j.desks = u32(min(length(o.desks), most))
+  o.codes = room.zeros(j.desks)
+  for k in 0..length(o.codes) { o.codes[k] = u64(arena.take(size(TrialCode.Code))) else { break } }
   o.benches = room.zeros(j.threads)
   o.on = room.zeros(j.threads)
   let bench_bytes = size(Sessions.Bench)
@@ -184,7 +195,7 @@ positional fn run_in(
   for k in 0..length(o.works) {
     let one = &o.works[k] else { break }
     let is_lost = one.exam.is_open and (one.exam.is_short or not one.is_done)
-    if is_lost and not redo(own, o.benches[0] else 0, &one.exam) { is_whole = false }
+    if is_lost and not redo(own, o.benches[0] else 0, o.codes[0] else 0, &one.exam) { is_whole = false }
     s.take_exam(&one.exam, &told)
   }
   for at in o.benches { if let b = &bench_at(at)[0] { b.close_bench() } }

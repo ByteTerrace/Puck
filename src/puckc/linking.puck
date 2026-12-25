@@ -21,8 +21,18 @@ import Sessions
 import Shell
 import Shelves
 import Stores
+import Systems
 import Texts
 import Workspace
+
+positional fn refuse_words() -> u32 {
+  let _ = Workspace.refuse(
+    first = "link takes a path and --platform windows, --platform linux or --platform web",
+    second = "",
+    third = "",
+  )
+  return 2
+}
 
 /// Does the command with these arguments and returns its exit code.
 export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
@@ -70,15 +80,8 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
       return 2
     }
   }
-  let system = system_of(platform) else .web
-  if paths.count == 0 or (system == .web and platform != "web") {
-    let _ = Workspace.refuse(
-      first = "link takes a path and --platform windows, --platform linux or --platform web",
-      second = "",
-      third = "",
-    )
-    return 2
-  }
+  let system = Systems.named(platform) else { return refuse_words() }
+  if paths.count == 0 { return refuse_words() }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   let files = stack(Lists.List(Shell.Path))
@@ -86,12 +89,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if upper { Workspace.add(&m, &library, &files, Programs.asker) }
   // What is kept goes by the name of the program too, so that comes first.
   if out == "" {
-    out = name_of_entry(
-      &m,
-      &library,
-      files.used(),
-      if platform == "windows" then ".exe" else if platform == "web" then ".wasm" else "",
-    )
+    out = name_of_entry(&m, &library, files.used(), Systems.suffix_of(system))
   }
   let folder = Paths.folder_of(out)
   let b = stack(Builds.Build)
@@ -99,7 +97,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   // Wherever it goes, a program of this name comes out the same.
-  let name = m.room.joined([platform, if upper then " upper " else " ", Paths.name_of(out)])
+  let name = m.room.joined([Systems.word_of(system), if upper then " upper " else " ", Paths.name_of(out)])
   let window_word: [u8] = if window then "gui" else "console"
   let key = key_of(&m, &library, files.used(), named, [name, window_word], &who)
   let kept = b.program_of(name, key)
@@ -192,13 +190,6 @@ positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shel
     if has_other { return "" }
   }
   return name
-}
-
-/// The system that `--platform` names with [word], or `none`.
-export positional fn system_of(word: [u8]) -> Programs.System? {
-  if word == "windows" { return .windows }
-  if word == "linux" { return .linux }
-  return if word == "web" then .web else none
 }
 
 // Writes the program [file] to [out], and says so. Returns the exit code.

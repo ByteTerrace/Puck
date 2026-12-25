@@ -9,22 +9,10 @@ import Linking
 import Lists
 import Paths
 import Shell
+import Systems
 import Workspace
 
 const seeds: [u64; 2] = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF]
-const parts: [[u8]] = [
-  "/src/puckc",
-  "/src/compiler",
-  "/src/std",
-  "/src/stub/",
-  "/src/stub/faults.puck",
-  "/src/stub/gates.puck",
-  "/src/stub/cas.puck",
-  "/src/stub/installs.puck",
-  "/src/stub/terminal.puck",
-  "/src/stub/test-root",
-]
-
 /// `puckc hashes`.
 export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if length(words) != 0 {
@@ -51,12 +39,9 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     m.system.secret = seeds[k]
     m.most = if k == 0 then most else 1
     let link = stack(Lists.List(Shell.Path))
-    for part in parts {
-      let path = m.room.joined([home, part])
-      m.room.push(&link, Shell.Path(text = if part == "/src/stub/" then m.room.joined([path, Shell.system]) else path))
-    }
+    Systems.compiler(&m, home, Systems.own, &link)
     m.room.push(&link, Shell.Path(text = "--platform"))
-    m.room.push(&link, Shell.Path(text = if Shell.system == "win" then "windows" else "linux"))
+    m.room.push(&link, Shell.Path(text = Systems.word_of(Systems.own)))
     m.room.push(&link, Shell.Path(text = "--out"))
     m.room.push(&link, Shell.Path(text = m.room.joined([folder, "/puckc"])))
     let compose = stack([Shell.Path; 3])

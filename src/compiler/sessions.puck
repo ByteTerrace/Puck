@@ -241,8 +241,8 @@ export struct Session {
   trial_arena: Arenas.Arena
   trial: Supplies.Supply          /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
-  front: [u8]                           /// What the keys in [trials] begin with ([KeptTrials.front_of]).
-  coded: TrialCode.Code                 /// Their machine code.
+  front: [u8]                           /// What the keys in [trials] begin with ([KeptTrials.front_of]),
+  web_front: [u8]                       /// and those of the WebAssembly.
   texts: KeptWholes.Program             // What the keys in [wholes] are made of, once all is checked.
   /// The threads that check modules at the same time, each with as deep a stack as the one that calls [check], or
   /// nobody. Set it before that.
@@ -3036,12 +3036,63 @@ export struct Exam {
   stops: Lists.List(u8)                 // and where it stopped.
   is_merged: bool
   is_counted: bool                      // Whether its blocks were tried, or known by their code.
-  code_key: KeptTrials.Key              // That key, whether a result was there, and what the result is.
-  is_found: bool
+  code_key: KeptTrials.Key              // That key, and what is known of each side by it.
+  native: Half
+  web: Half
+  is_found: bool                        // Whether that is all, so that nothing is tried.
   told: Tried.Told
   failures: Lists.List(Tried.Failure)
   is_covered: bool                      // Whether [marks] has all that was read of others.
   is_short: bool                        /// Whether the system gave no memory. Then nothing is known of it.
+}
+
+/// The trial of a module on one side ([KeptTrials.Side]).
+export struct Half {
+  key: [u8]
+  told: Tried.Told      // What is kept of it, and later what came of it.
+  is_asked: bool
+  is_known: bool
+  is_open: bool         // Whether it is to run.
+}
+
+// Has [to] be what [kept] has of the trial of [host], whose keys begin with [front], for the blocks with the key [code].
+// Others look there at the same time, so what is taken is only noted by [take_half].
+positional fn look_up(
+  s: &Session,
+  kept: &KeptResults.Results,
+  front: [u8],
+  host: TrialCode.Host,
+  code: [u8],
+  to: &Half,
+) {
+  // The room of the trial is emptied before its result is there.
+  to.key = s.room.copy(KeptTrials.key_on(front, host, code, &s.trial))
+  to.is_asked = true
+  to.is_known = KeptTrials.look(&kept, to.key, &to.told)
+  to.is_open = not to.is_known
+}
+
+// Notes that what [kept] has of [half] is of use, and has it again: whoever doubts that gets something else.
+positional fn take_half(kept: &KeptResults.Results, half: &Half) {
+  if half.is_asked { half.is_known = KeptTrials.find(&kept, half.key, &half.told) }
+}
+
+// Keeps what came of [half], if it ran and [holds].
+positional fn keep_half(s: &Session, kept: &KeptResults.Results, one: Part, half: &Half, now: Tried.Told, holds: bool) {
+  if not half.is_open { return }
+  if half.is_known and (not holds or now != half.told) {
+    kept.drop(half.key)
+    s.tell_kept(one, "its blocks were kept as passing, or with other counts: a key leaves something out")
+  }
+  half.told = now
+  if holds { KeptTrials.put(&kept, half.key, now) }
+}
+
+// What came of both sides, whose blocks and inputs are the same.
+positional fn both(native: Half, web: Half) -> Tried.Told {
+  var all = if native.is_asked then native.told else web.told
+  all.web = web.told.web
+  return all
 }
 
 /// What came of a block.
@@ -3143,6 +3194,7 @@ positional fn open_desk(s: &Session, of: &Session) -> bool {
   s.proves = of.proves
   s.host = of.host
   s.front = of.front
+  s.web_front = of.web_front
   s.trials = of.trials
   s.types = u64(Types.open(by = &by))
   if s.types == 0 or not s.faces.open(by = &by, first = 1 << 26) or not s.trial_arena.open(by = &by, first = 1 << 26) {
@@ -3165,11 +3217,11 @@ fn close_desk(s: &Session) ends s {
   s.close_beside()
 }
 
-/// Checks the module of [x] with its blocks, and makes the code of these unless it is known what comes of them.
-/// [Exam.blocks] has what is to be tried then.
-export positional fn prepare(s: &Session, x: &Exam) {
+/// Checks the module of [x] with its blocks, and makes the code of these in [code], which holds nothing, unless it is
+/// known what comes of them. [Exam.blocks] has what is to be tried then.
+export positional fn prepare(s: &Session, x: &Exam, code: &TrialCode.Code) {
   let from = s.stops.count
-  let is_done = s.prepare_blocks(&x)
+  let is_done = s.prepare_blocks(&x, &code)
   // Where the checker stopped is told in the order of the modules.
   let stops: [u8] = s.stops.used()[from..] else ""
   s.room.push_all(&x.stops, stops)
@@ -3178,7 +3230,7 @@ export positional fn prepare(s: &Session, x: &Exam) {
 }
 
 // Does that, and returns `false` if the system gives no memory.
-positional fn prepare_blocks(s: &Session, x: &Exam) -> bool {
+positional fn prepare_blocks(s: &Session, x: &Exam, code: &TrialCode.Code) -> bool {
   x.place = s.ask(x.at, .tests)
   if x.place == 0 { return false }
   let made = &checked_at(x.place)[0]
@@ -3218,28 +3270,38 @@ positional fn prepare_blocks(s: &Session, x: &Exam) -> bool {
   x.code_key.why = .unkept
   if kept.is_open {
     let text = KeptDigests.digest(&s.trial, c.tree.tokens.source)
-    KeptTrials.key_of(&c, &s.merge.to, &s.trial, s.front, text, s.host, &x.code_key)
-    // The room of the trial is emptied before its result is there.
-    x.code_key.digest = s.room.copy(x.code_key.digest)
+    KeptTrials.key_of(&c, &s.merge.to, &s.trial, text, &x.code_key)
   }
   x.is_counted = true
   x.came = if right == .passed and x.code_key.why != .none and x.code_key.why != .unkept then .keyless else right
-  // Which names stand for what beside the code is not in the key, so that is asked again.
-  if not kept.proves
-      and KeptTrials.look(&kept, x.code_key.digest, &x.told)
-      and KeptTrials.are_told(&c, &s.merge.to, &s.trial) {
-    x.is_found = true
-    return not s.trial.short
+  if s.host.native or s.host.web == null {
+    var host = s.host
+    host.web = null
+    s.look_up(&kept, s.front, host, x.code_key.digest, &x.native)
   }
-  let none_yet = stack(Tried.Told)
-  x.told = none_yet
+  if s.host.web != null {
+    var host = s.host
+    host.native = false
+    s.look_up(&kept, s.web_front, host, x.code_key.digest, &x.web)
+  }
+  x.code_key.digest = ""
+  // Which names stand for what beside the code is not in the key, so that is asked again.
+  let is_known = x.native.is_known or x.web.is_known
+  if is_known and (kept.proves or not KeptTrials.are_told(&c, &s.merge.to, &s.trial)) {
+    x.native.is_open = x.native.is_asked
+    x.web.is_open = x.web.is_asked
+  }
+  x.is_found = not x.native.is_open and not x.web.is_open
+  if x.is_found { return not s.trial.short }
+  var host = s.host
+  host.native = host.native and x.native.is_open
+  if not x.web.is_open { host.web = null }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
-  TrialCode.clear(&s.coded)
   x.rows = Merged.by_symbol(&s.trial, &s.merge.to)
   let blocks = stack(Lists.List(Tried.Block))
   let failures = stack(Lists.List(Tried.Failure))
-  if not Tried.make(&c, &s.merge.to, x.rows, &s.trial, s.host, &s.coded, &s.system()[0], &blocks, &failures) {
+  if not Tried.make(&c, &s.merge.to, x.rows, &s.trial, host, &code, &s.system()[0], &blocks, &failures) {
     return false
   }
   s.keep_failures(&x.failures, failures.used())
@@ -3296,15 +3358,15 @@ export positional fn leave_module(b: &Bench) {
   b.is_on = false
 }
 
-/// Has [b] try blocks of the module that [s] has [prepare]d. Returns `false` if the system gives no memory.
-export positional fn take_module_of(b: &Bench, s: &Session) -> bool {
+/// Has [b] try blocks of the module that [s] has [prepare]d in [code]. Returns `false` if the system gives no memory.
+export positional fn take_module_of(b: &Bench, s: &Session, code: &TrialCode.Code) -> bool {
   b.leave_module()
   b.arena.reset(0)
   b.room.open(&b.arena.source)
   let nothing = stack(Tried.Trial)
   b.trial = nothing
   b.is_on = true
-  return b.code.open_beside(&s.coded, b.seat, &b.room) and Tried.open(&b.room, &s.merge.to, &b.trial)
+  return b.code.open_beside(&code, b.seat, &b.room) and Tried.open(&b.room, &s.merge.to, &b.trial)
 }
 
 /// Tries the block [nth] of [x], which [s] has [prepare]d, with [b].
@@ -3324,15 +3386,15 @@ export positional fn try_block(b: &Bench, s: &Session, x: &Exam, nth: u32) {
   if b.room.short or b.keeps.short { x.is_short = true }
 }
 
-/// Puts together what came of the blocks of [x], once all are tried, and gives back what [s] had for them.
-export positional fn end_exam(s: &Session, x: &Exam) {
+/// Puts together what came of the blocks of [x], once all are tried, and gives back what [s] and [code] had for them.
+export positional fn end_exam(s: &Session, x: &Exam, code: &TrialCode.Code) {
   for one in x.tries {
     Tried.add(&x.told, one.told)
     // Their notes lie with whoever tried the block.
     s.keep_failures(&x.failures, one.failures)
   }
-  if TrialCode.is_there(s.coded.host) { s.coded.close() }
-  TrialCode.clear(&s.coded)
+  if TrialCode.is_there(code.host) { code.close() }
+  TrialCode.clear(&code)
   if x.place == 0 { return }
   let made = &checked_at(x.place)[0]
   x.is_covered = x.came == .passed and x.key != "" and s.is_within(x.at, &made, x.marks)
@@ -3367,16 +3429,28 @@ export positional fn take_exam(s: &Session, x: &Exam, to: &Tried.Told) {
   var came = x.came
   if x.is_counted {
     let trials = &s.results_at(s.trials)[0] else &nothing
-    let was = stack(Tried.Told)
-    let is_there = KeptTrials.find(&trials, x.code_key.digest, &was)
-    s.tried.count(x.is_found, x.code_key.why, x.told)
-    s.tell_failures(one.source, x.failures.used())
-    let holds = x.failures.count == 0
-    if is_there and (not holds or x.told != was) {
-      trials.drop(x.code_key.digest)
-      s.tell_kept(one, "its blocks were kept as passing, or with other counts: a key leaves something out")
+    take_half(&trials, &x.native)
+    take_half(&trials, &x.web)
+    if x.is_found {
+      x.told = both(x.native, x.web)
+    } else {
+      s.tell_failures(one.source, x.failures.used())
+      let holds = x.failures.count == 0
+      var part = x.told
+      part.web = false
+      s.keep_half(&trials, one, &x.native, part, holds)
+      // The counts of both are the same but for how they ran, and are kept with those of the processor if it ran them.
+      part = x.told
+      if x.native.is_asked {
+        let nothing_told = stack(Tried.Told)
+        part = nothing_told
+        part.web = x.told.web
+      }
+      s.keep_half(&trials, one, &x.web, part, holds)
+      x.told = both(x.native, x.web)
+      if not holds { came = .failed }
     }
-    if holds { KeptTrials.put(&trials, x.code_key.digest, x.told) } else { came = .failed }
+    s.tried.count(x.is_found, x.code_key.why, x.told)
   }
   Tried.add(&to, x.told)
   let is_covered = came == .passed and x.is_covered

@@ -373,7 +373,8 @@ export positional fn hold(m: &Shell.Shell, s: &Sessions.Session) {
   if not take_blocks(&m, &kept.wholes, folder, "wholes", s.proves) { return }
   s.trials = u64(address(kept.trials))
   s.wholes = u64(address(kept.wholes))
-  s.front = KeptTrials.front_of(s.own, m.system.secret, &s.room)
+  s.front = KeptTrials.front_of(.native, s.own, m.system.secret, &s.room)
+  s.web_front = KeptTrials.front_of(.web, s.own, m.system.secret, &s.room)
 }
 
 // Has [to] know what the file [name] in [folder] says of the blocks of modules. Returns `false` without memory.

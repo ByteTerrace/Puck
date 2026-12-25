@@ -1,138 +1,126 @@
-/// What the steps of WebAssembly on vectors of 128 bits do, said on words: a vector is two of them, the low one first.
-/// [WasmReader] calls these in the place of such a step, so that what a vector step has to give stands here once more,
-/// and in another way than any processor works it out. They are written as [WasmHelps] says.
+/// What the instructions of WebAssembly on vectors of 128 bits do, said on words: a vector is two of them, the low one
+/// first. [WasmReader] calls these in the place of such an instruction, so that what it has to give stands here once
+/// more, and in another way than any processor works it out. Each has the name that [WasmRules] has for its
+/// instruction. So do the few on words that PIR has no step for. The others are what these share. They are written as
+/// [WasmHelps] says.
 module WasmLanes
 import Texts
-
-/// The name of what fills memory: an address, a byte and a count.
-export const fill: [u8] = "fill"
-
-/// The names of those that do 128 bits in one step, by its code: the sum, the difference and the two products.
-export const wide: [[u8]] = ["wide_add", "wide_sub", "wide_mul_s", "wide_mul"]
-
-/// The name of the twin of the step whose code behind the prefix is [code].
-export positional fn name_of(code: u32, room: &[u8; 8]) -> [u8] {
-  let w = stack(Texts.Writer(to = room))
-  w.write("v")
-  w.write_number(code)
-  return w.shortened()
-}
+import WasmHelps
+import WasmRules
 
 /// The lines of all of them.
 export const lines: [u8] = """
-fn fill lil _ l
+fn memory.fill lil _ l
 g1 wide 255 & 0x0101010101010101 * s3
 block loop g2 8 <u ?b1 g0 g3 store g0 8 + s0 g2 8 - s2 b0 end end
 block loop g2 eqz ?b1 g0 g3 low store8 g0 1 + s0 g2 1 - s2 b0 end end
 // Numbers of 128 bits
-fn wide_add llll ll l
+fn i64.add128 llll ll l
 g0 g2 + t4 g1 g3 + g4 g0 <u wide +
-fn wide_sub llll ll _
+fn i64.sub128 llll ll _
 g0 g2 - g1 g3 - g0 g2 <u wide -
-fn wide_mul ll ll lll
+fn i64.mul_wide_u ll ll lll
 g0 0xffffffff & g1 0xffffffff & * s2
 g0 32 >>u g1 0xffffffff & * g2 32 >>u + s3
 g0 0xffffffff & g1 32 >>u * g3 0xffffffff & + s4
 g0 g1 * g0 32 >>u g1 32 >>u * g3 32 >>u + g4 32 >>u +
-fn wide_mul_s ll ll ll
-g0 g1 @wide_mul s3 s2
+fn i64.mul_wide_s ll ll ll
+g0 g1 @i64.mul_wide_u s3 s2
 g2 g3 g0 63 >>s g1 & - g1 63 >>s g0 & -
 // One number in all lanes
-fn v15 i ll l
+fn i8x16.splat i ll l
 g0 wide 255 & 0x0101010101010101 * t1 g1
-fn v16 i ll l
+fn i16x8.splat i ll l
 g0 wide 65535 & 0x0001000100010001 * t1 g1
-fn v17 i ll l
+fn i32x4.splat i ll l
 g0 wide 0x0000000100000001 * t1 g1
-fn v18 l ll _
+fn i64x2.splat l ll _
 g0 g0
 // The byte of two vectors that the low five bits of the fifth word name
 fn byte_at lllll l _
 g3 g2 g4 8 & 0 != ? g1 g0 g4 8 & 0 != ? g4 16 & 0 != ? g4 7 & 8 * >>u 255 &
 // Every byte from one of the two by its number
-fn v13 llllll ll lll
+fn i8x16.shuffle llllll ll lll
 0 s8
 block loop g8 8 >=u ?b1
 g6 g0 g1 g2 g3 g4 g8 3 << >>u 31 & @byte_at g8 3 << << | s6
 g7 g0 g1 g2 g3 g5 g8 3 << >>u 31 & @byte_at g8 3 << << | s7
 g8 1 + s8 b0 end end g6 g7
 // Bits
-fn v77 ll ll _
+fn v128.not ll ll _
 g0 -1 ^ g1 -1 ^
-fn v78 llll ll _
+fn v128.and llll ll _
 g0 g2 & g1 g3 &
-fn v79 llll ll _
-g0 g2 -1 ^ & g1 g3 -1 ^ &
-fn v80 llll ll _
+fn v128.or llll ll _
 g0 g2 | g1 g3 |
-fn v81 llll ll _
+fn v128.xor llll ll _
 g0 g2 ^ g1 g3 ^
-fn v82 llllll ll _
+fn v128.bitselect llllll ll _
 g0 g4 & g2 g4 -1 ^ & | g1 g5 & g3 g5 -1 ^ & |
 fn ones_in l l _
 g0 g0 1 >>u 0x5555555555555555 & - s0
 g0 0x3333333333333333 & g0 2 >>u 0x3333333333333333 & + s0
 g0 g0 4 >>u + 0x0f0f0f0f0f0f0f0f &
-fn v98 ll ll _
+fn i8x16.popcnt ll ll _
 g0 @ones_in g1 @ones_in
 fn tops l l _
 g0 0x8080808080808080 & 0x0002040810204081 * 56 >>u
-fn v100 ll i _
+fn i8x16.bitmask ll i _
 g0 @tops g1 @tops 8 << | low
 // Shifts: of a word, by how much, what a lane can hold, and a one in every lane
 fn lane_up llll l _
 g0 g1 << g2 g1 << g2 & g3 * &
 fn lane_down llll l _
 g0 g1 >>u g2 g1 >>u g3 * &
-fn v107 lli ll l
+fn i8x16.shl lli ll l
 g2 wide 7 & s3 g0 g3 255 0x0101010101010101 @lane_up g1 g3 255 0x0101010101010101 @lane_up
-fn v109 lli ll l
+fn i8x16.shr_u lli ll l
 g2 wide 7 & s3 g0 g3 255 0x0101010101010101 @lane_down g1 g3 255 0x0101010101010101 @lane_down
-fn v139 lli ll l
+fn i16x8.shl lli ll l
 g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 @lane_up g1 g3 65535 0x0001000100010001 @lane_up
-fn v141 lli ll l
+fn i16x8.shr_u lli ll l
 g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 @lane_down g1 g3 65535 0x0001000100010001 @lane_down
-fn v171 lli ll l
+fn i32x4.shl lli ll l
 g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 @lane_up g1 g3 0xffffffff 0x0000000100000001 @lane_up
-fn v173 lli ll l
+fn i32x4.shr_u lli ll l
 g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 @lane_down g1 g3 0xffffffff 0x0000000100000001 @lane_down
-fn v203 lli ll _
+fn i64x2.shl lli ll _
 g0 g2 wide << g1 g2 wide <<
-fn v205 lli ll _
+fn i64x2.shr_u lli ll _
 g0 g2 wide >>u g1 g2 wide >>u
 // Sums and differences, by the top bit of every lane
 fn lane_add lll l _
 g0 g2 -1 ^ & g1 g2 -1 ^ & + g0 g1 ^ g2 & ^
 fn lane_sub lll l _
 g0 g2 | g1 g2 -1 ^ & - g0 g1 -1 ^ ^ g2 & ^
-fn v110 llll ll _
+fn i8x16.add llll ll _
 g0 g2 0x8080808080808080 @lane_add g1 g3 0x8080808080808080 @lane_add
-fn v113 llll ll _
+fn i8x16.sub llll ll _
 g0 g2 0x8080808080808080 @lane_sub g1 g3 0x8080808080808080 @lane_sub
-fn v142 llll ll _
+fn i16x8.add llll ll _
 g0 g2 0x8000800080008000 @lane_add g1 g3 0x8000800080008000 @lane_add
-fn v145 llll ll _
+fn i16x8.sub llll ll _
 g0 g2 0x8000800080008000 @lane_sub g1 g3 0x8000800080008000 @lane_sub
-fn v174 llll ll _
+fn i32x4.add llll ll _
 g0 g2 0x8000000080000000 @lane_add g1 g3 0x8000000080000000 @lane_add
-fn v177 llll ll _
+fn i32x4.sub llll ll _
 g0 g2 0x8000000080000000 @lane_sub g1 g3 0x8000000080000000 @lane_sub
-fn v206 llll ll _
+fn i64x2.add llll ll _
 g0 g2 + g1 g3 +
-fn v209 llll ll _
+fn i64x2.sub llll ll _
 g0 g2 - g1 g3 -
 // Products
 fn short_product lll l _
 g0 g2 >>u g1 g2 >>u * 65535 & g2 <<
 fn short_products ll l _
 g0 g1 0 @short_product g0 g1 16 @short_product | g0 g1 32 @short_product | g0 g1 48 @short_product |
-fn v149 llll ll _
+fn i16x8.mul llll ll _
 g0 g2 @short_products g1 g3 @short_products
 fn half_products ll l _
 g0 g1 * 0xffffffff & g0 32 >>u g1 32 >>u * 32 << |
-fn v181 llll ll _
+fn i32x4.mul llll ll _
 g0 g2 @half_products g1 g3 @half_products
-fn v213 llll ll _
+fn i64x2.mul llll ll _
 g0 g2 * g1 g3 *
 fn greater ll l _
 g0 g1 g0 g1 >s ?
@@ -146,47 +134,47 @@ fn lane_none lll l _
 g0 g1 -1 ^ & g1 -1 ^ + g0 | g1 & g1 ^ g2 >>u g2 1 + @lane_full
 fn lane_less llll l _
 g0 -1 ^ g1 & g0 -1 ^ g1 | g0 g1 g2 @lane_sub & | g2 & g3 >>u g3 1 + @lane_full
-fn v35 llll ll _
+fn i8x16.eq llll ll _
 g0 g2 ^ 0x8080808080808080 7 @lane_none g1 g3 ^ 0x8080808080808080 7 @lane_none
-fn v45 llll ll _
+fn i16x8.eq llll ll _
 g0 g2 ^ 0x8000800080008000 15 @lane_none g1 g3 ^ 0x8000800080008000 15 @lane_none
-fn v55 llll ll _
+fn i32x4.eq llll ll _
 g0 g2 ^ 0x8000000080000000 31 @lane_none g1 g3 ^ 0x8000000080000000 31 @lane_none
-fn v214 llll ll _
+fn i64x2.eq llll ll _
 0 g0 g2 = wide - 0 g1 g3 = wide -
 fn lane_min llll l l
 g0 g1 g2 g3 @lane_less s4 g0 g4 & g1 g4 -1 ^ & |
 fn lane_max llll l l
 g0 g1 g2 g3 @lane_less s4 g1 g4 & g0 g4 -1 ^ & |
-fn v119 llll ll _
+fn i8x16.min_u llll ll _
 g0 g2 0x8080808080808080 7 @lane_min g1 g3 0x8080808080808080 7 @lane_min
-fn v121 llll ll _
+fn i8x16.max_u llll ll _
 g0 g2 0x8080808080808080 7 @lane_max g1 g3 0x8080808080808080 7 @lane_max
-fn v151 llll ll _
+fn i16x8.min_u llll ll _
 g0 g2 0x8000800080008000 15 @lane_min g1 g3 0x8000800080008000 15 @lane_min
-fn v153 llll ll _
+fn i16x8.max_u llll ll _
 g0 g2 0x8000800080008000 15 @lane_max g1 g3 0x8000800080008000 15 @lane_max
-fn v183 llll ll _
+fn i32x4.min_u llll ll _
 g0 g2 0x8000000080000000 31 @lane_min g1 g3 0x8000000080000000 31 @lane_min
-fn v185 llll ll _
+fn i32x4.max_u llll ll _
 g0 g2 0x8000000080000000 31 @lane_max g1 g3 0x8000000080000000 31 @lane_max
 // Sums and differences that stop at the ends
 fn lane_add_stop llll l l
 g0 g1 g2 @lane_add s4 g4 g4 g0 g2 g3 @lane_less |
 fn lane_sub_stop llll l _
 g0 g1 g2 @lane_sub g0 g1 g2 g3 @lane_less -1 ^ &
-fn v112 llll ll _
+fn i8x16.add_sat_u llll ll _
 g0 g2 0x8080808080808080 7 @lane_add_stop g1 g3 0x8080808080808080 7 @lane_add_stop
-fn v115 llll ll _
+fn i8x16.sub_sat_u llll ll _
 g0 g2 0x8080808080808080 7 @lane_sub_stop g1 g3 0x8080808080808080 7 @lane_sub_stop
-fn v144 llll ll _
+fn i16x8.add_sat_u llll ll _
 g0 g2 0x8000800080008000 15 @lane_add_stop g1 g3 0x8000800080008000 15 @lane_add_stop
-fn v147 llll ll _
+fn i16x8.sub_sat_u llll ll _
 g0 g2 0x8000800080008000 15 @lane_sub_stop g1 g3 0x8000800080008000 15 @lane_sub_stop
 // The sums of lanes that stand beside each other
-fn v125 ll ll _
+fn i16x8.extadd_pairwise_i8x16_u ll ll _
 g0 0x00ff00ff00ff00ff & g0 8 >>u 0x00ff00ff00ff00ff & + g1 0x00ff00ff00ff00ff & g1 8 >>u 0x00ff00ff00ff00ff & +
-fn v127 ll ll _
+fn i32x4.extadd_pairwise_i16x8_u ll ll _
 g0 0x0000ffff0000ffff & g0 16 >>u 0x0000ffff0000ffff & + g1 0x0000ffff0000ffff & g1 16 >>u 0x0000ffff0000ffff & +
 // Lanes with a sign: which are greater, the smaller and the greater, and sums and differences that stop at the ends
 fn lane_above llll l _
@@ -203,39 +191,42 @@ fn lane_sub_signed llll l l
 g0 g1 g2 @lane_sub s4 g0 g4 g0 g1 ^ g0 g4 ^ & g2 g3 @lane_stop
 fn lane_down_signed lllll l _
 g0 g4 ^ g1 g2 g3 @lane_down g4 g1 >>u g4 @lane_sub
-fn v39 llll ll _
+fn i8x16.gt_s llll ll _
 g0 g2 0x8080808080808080 7 @lane_above g1 g3 0x8080808080808080 7 @lane_above
-fn v49 llll ll _
+fn i16x8.gt_s llll ll _
 g0 g2 0x8000800080008000 15 @lane_above g1 g3 0x8000800080008000 15 @lane_above
-fn v59 llll ll _
+fn i32x4.gt_s llll ll _
 g0 g2 0x8000000080000000 31 @lane_above g1 g3 0x8000000080000000 31 @lane_above
-fn v118 llll ll _
+fn i8x16.min_s llll ll _
 g0 g2 0x8080808080808080 7 @lane_lower g1 g3 0x8080808080808080 7 @lane_lower
-fn v150 llll ll _
+fn i16x8.min_s llll ll _
 g0 g2 0x8000800080008000 15 @lane_lower g1 g3 0x8000800080008000 15 @lane_lower
-fn v182 llll ll _
+fn i32x4.min_s llll ll _
 g0 g2 0x8000000080000000 31 @lane_lower g1 g3 0x8000000080000000 31 @lane_lower
-fn v120 llll ll _
+fn i8x16.max_s llll ll _
 g0 g2 0x8080808080808080 7 @lane_upper g1 g3 0x8080808080808080 7 @lane_upper
-fn v152 llll ll _
+fn i16x8.max_s llll ll _
 g0 g2 0x8000800080008000 15 @lane_upper g1 g3 0x8000800080008000 15 @lane_upper
-fn v184 llll ll _
+fn i32x4.max_s llll ll _
 g0 g2 0x8000000080000000 31 @lane_upper g1 g3 0x8000000080000000 31 @lane_upper
-fn v111 llll ll _
+fn i8x16.add_sat_s llll ll _
 g0 g2 0x8080808080808080 7 @lane_add_signed g1 g3 0x8080808080808080 7 @lane_add_signed
-fn v143 llll ll _
+fn i16x8.add_sat_s llll ll _
 g0 g2 0x8000800080008000 15 @lane_add_signed g1 g3 0x8000800080008000 15 @lane_add_signed
-fn v114 llll ll _
+fn i8x16.sub_sat_s llll ll _
 g0 g2 0x8080808080808080 7 @lane_sub_signed g1 g3 0x8080808080808080 7 @lane_sub_signed
-fn v146 llll ll _
+fn i16x8.sub_sat_s llll ll _
 g0 g2 0x8000800080008000 15 @lane_sub_signed g1 g3 0x8000800080008000 15 @lane_sub_signed
-fn v108 lli ll l
-g2 wide 7 & s3 g0 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed g1 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed
-fn v140 lli ll l
-g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed g1 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
-fn v172 lli ll l
-g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed g1 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
-fn v217 llll ll _
+fn i8x16.shr_s lli ll l
+g2 wide 7 & s3 g0 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed
+g1 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed
+fn i16x8.shr_s lli ll l
+g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
+g1 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
+fn i32x4.shr_s lli ll l
+g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
+g1 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
+fn i64x2.gt_s llll ll _
 0 g0 g2 >s wide - 0 g1 g3 >s wide -
 // Products of lanes in twice the width
 fn short_at ll l _
@@ -243,24 +234,24 @@ g0 48 g1 - << 48 >>s
 fn short_dot ll l _
 g0 0 @short_at g1 0 @short_at * g0 16 @short_at g1 16 @short_at * + 0xffffffff &
 g0 32 @short_at g1 32 @short_at * g0 48 @short_at g1 48 @short_at * + 32 << |
-fn v186 llll ll _
+fn i32x4.dot_i16x8_s llll ll _
 g0 g2 @short_dot g1 g3 @short_dot
 fn long_products ll ll _
 g0 32 << 32 >>s g1 32 << 32 >>s * g0 32 >>s g1 32 >>s *
 fn wide_products ll ll _
 g0 0xffffffff & g1 0xffffffff & * g0 32 >>u g1 32 >>u *
-fn v220 llll ll _
+fn i64x2.extmul_low_i32x4_s llll ll _
 g0 g2 @long_products
-fn v221 llll ll _
+fn i64x2.extmul_high_i32x4_s llll ll _
 g1 g3 @long_products
-fn v222 llll ll _
+fn i64x2.extmul_low_i32x4_u llll ll _
 g0 g2 @wide_products
-fn v223 llll ll _
+fn i64x2.extmul_high_i32x4_u llll ll _
 g1 g3 @wide_products
 // The bytes of a table by their numbers, and nothing for one that it does not have
 fn table_byte l l _
 g0 16 g0 16 <u ?
-fn v14 llll ll lll
+fn i8x16.swizzle llll ll lll
 0 s6
 block loop g6 8 >=u ?b1
 g4 g0 g1 0 0 g2 g6 3 << >>u 255 & @table_byte @byte_at g6 3 << << | s4
@@ -269,13 +260,13 @@ g6 1 + s6 b0 end end g4 g5
 // The top bit of every lane
 fn marks_4 l l _
 g0 15 >>u 1 & g0 30 >>u 2 & | g0 45 >>u 4 & | g0 60 >>u 8 & |
-fn v132 ll i _
+fn i16x8.bitmask ll i _
 g0 @marks_4 g1 @marks_4 4 << | low
 fn marks_2 l l _
 g0 31 >>u 1 & g0 62 >>u 2 & |
-fn v164 ll i _
+fn i32x4.bitmask ll i _
 g0 @marks_2 g1 @marks_2 2 << | low
-fn v196 ll i _
+fn i64x2.bitmask ll i _
 g0 63 >>u g1 63 >>u 1 << | low
 // Products of bytes in 16 bits, of the first four from a place on, and 32 bits held to 16 without a sign
 fn byte_product lll l _
@@ -283,14 +274,38 @@ g0 g2 >>u 255 & g1 g2 >>u 255 & *
 fn byte_products lll l l
 g0 g2 >>u s3 g1 g2 >>u s1
 g3 g1 0 @byte_product g3 g1 8 @byte_product 16 << | g3 g1 16 @byte_product 32 << | g3 g1 24 @byte_product 48 << |
-fn v158 llll ll _
+fn i16x8.extmul_low_i8x16_u llll ll _
 g0 g2 0 @byte_products g0 g2 32 @byte_products
-fn v159 llll ll _
+fn i16x8.extmul_high_i8x16_u llll ll _
 g1 g3 0 @byte_products g1 g3 32 @byte_products
 fn held_short ll l _
 g0 32 g1 - << 32 >>s 0 @greater 65535 @lesser
 fn shorts_of ll l _
 g0 0 @held_short g0 32 @held_short 16 << | g1 0 @held_short 32 << | g1 32 @held_short 48 << |
-fn v134 llll ll _
+fn i16x8.narrow_i32x4_u llll ll _
 g0 g1 @shorts_of g2 g3 @shorts_of
 """
+
+example { WasmHelps.is_right(lines) }
+
+// Each is the twin of an instruction or a part of one, and takes what that takes: a vector is two words. A shuffle has
+// its lanes as one more vector.
+example {
+  all(for rule in WasmRules.all { has_no_other(rule) })
+}
+
+// Whether the function with the name of an instruction, if there is one, takes and gives what that does.
+positional fn has_no_other(rule: WasmRules.Rule) -> bool {
+  let line = WasmHelps.find(lines, rule.name) else { return true }
+  let takes = stack(Texts.Writer(to = stack([u8; 32])))
+  let gives = stack(Texts.Writer(to = stack([u8; 32])))
+  put_words(&takes, rule.takes)
+  if rule.op == .i8x16_shuffle { put_words(&takes, "v") }
+  put_words(&gives, rule.gives)
+  return Texts.nth_part(line, ' ', 2) == takes.shortened()
+      and Texts.nth_part(line, ' ', 3) == (if rule.gives == "" then "_" else gives.shortened())
+}
+
+positional fn put_words(to: &Texts.Writer, letters: [u8]) {
+  for k in 0..length(letters) { to.write(if letters[k] == 'v' then "ll" else letters[k..k + 1]) }
+}

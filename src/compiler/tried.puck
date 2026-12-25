@@ -211,9 +211,9 @@ export positional fn try_nth(
   }
   if has_code(&t, &code, 0) {
     sat(told.coded += 1)
-    told.low = told.low or TrialCode.has_processor(host)
+    told.low = told.low or host.native
     told.upper = told.upper or host.upper
-    told.web = told.web or host.web
+    told.web = told.web or TrialCode.tries_web(host)
   } else {
     // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
     t.nth = 0

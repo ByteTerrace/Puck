@@ -23,6 +23,10 @@
 /// and it is zeros when a block begins ([Tried.try_block]). So all that is ever in it comes from the code of the block,
 /// its inputs in their order, and what the code is told of the processor, which are in the key.
 ///
+/// The machine code of this processor and the WebAssembly are two results ([Side]), each with the code of its own back
+/// end in the key. That of the WebAssembly has neither the code generator of the processor on which it was read back
+/// nor what draws the inputs: a pass says that the two sides of the writer agreed, which no change of those takes back.
+///
 /// Only a pass is kept, with its counts ([Tried.Told]). A block that fails is told each time, with the input that shows
 /// it. One that takes too long on the clock fails, so a pass never hangs on how busy a machine was.
 ///
@@ -50,6 +54,7 @@ import Reached
 import Supplies
 import Texts
 import TrialCode
+import TrialPages
 import Tried
 
 /// Why the blocks of a module have no key.
@@ -133,16 +138,41 @@ export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
 // The words of a result.
 const told_words: u32 = 12
 
-/// The key of all that the keys here have in common: the code of this compiler that tries blocks, where [compiler] is
+/// What the blocks run as.
+export enum Side: u8 { native = 0 web = 1 }
+
+/// What all keys of one [Side] have in common: the code of this compiler that tries blocks as that, where [compiler] is
 /// the digest of the whole program, and the number [secret] that its indexes hash from.
-export positional fn front_of(compiler: [u8], secret: u64, room: &Supplies.Supply) -> [u8] {
+export positional fn front_of(side: Side, compiler: [u8], secret: u64, room: &Supplies.Supply) -> [u8] {
   if compiler == "" { return "" }
   let p = stack(Pens.Pen)
   p.write(&room.from)
-  let _ = p.digest(OwnCode.digest_of(OwnCode.maker, compiler))
-  let _ = p.digest(OwnCode.digest_of(OwnCode.trial, compiler))
-  let _ = p.digest(OwnCode.digest_of(OwnCode.host, compiler))
+  let _ = p.word(u32(side))
+  match side {
+    native {
+      let _ = p.digest(OwnCode.digest_of(OwnCode.maker, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.trial, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.host, compiler))
+    }
+    web {
+      let _ = p.digest(OwnCode.digest_of(OwnCode.web, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.versions, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.inliner, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.interpreter, compiler))
+    }
+  }
   let _ = p.long(secret)
+  return if p.is_whole() then KeptDigests.digest(&room, p.text.used()) else ""
+}
+
+/// The key of the trial of [host] on one side, whose keys begin with [front]. [code] is that of [key_of].
+export positional fn key_on(front: [u8], host: TrialCode.Host, code: [u8], room: &Supplies.Supply) -> [u8] {
+  if front == "" or code == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.digest(front)
+  let _ = p.list(items = host_words(&room, host), each = (one) { p.word(one) })
+  let _ = p.digest(code)
   return if p.is_whole() then KeptDigests.digest(&room, p.text.used()) else ""
 }
 
@@ -164,7 +194,15 @@ export positional fn host_words(room: &Supplies.Supply, host: TrialCode.Host) ->
 }
 
 positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: TrialCode.Host) {
-  for is in stack([TrialCode.is_there(host), host.sha, host.upper, host.windows, host.web]) {
+  for is in stack([
+    TrialCode.is_there(host),
+    TrialCode.is_page(host),
+    host.sha,
+    host.upper,
+    host.windows,
+    host.native,
+    host.web != null
+  ]) {
     room.push(&to, if is then 1 else 0)
   }
   room.push_all(&to, [wrap(u32(host.stack)), wrap(u32(host.stack >> 32))])
@@ -190,25 +228,15 @@ positional fn put_blocks(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.
   }
 }
 
-/// Has [to] be the key of the trial of the blocks of [c] by [host]. [m] is the code of these with that of all it calls.
-/// [front] is that of [front_of], and [text] the digest of the source of the module.
-export positional fn key_of(
-  c: &Checking.Checking,
-  m: &Pir.Module,
-  room: &Supplies.Supply,
-  front: [u8],
-  text: [u8],
-  host: TrialCode.Host,
-  to: &Key,
-) {
-  if front == "" or text == "" {
+/// Has [to] be the key of the blocks of [c], for [key_on]. [m] is the code of these with that of all it calls, and
+/// [text] the digest of the source of the module.
+export positional fn key_of(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply, text: [u8], to: &Key) {
+  if text == "" {
     to.why = .lost
     return
   }
   let words = stack(Lists.List(u32))
-  put_text(&room, &words, front)
   put_text(&room, &words, text)
-  put_host(&room, &words, host)
   put_blocks(&c, &m, &room, &words)
   to = key_with(&m, &room, words.used())
 }
@@ -385,19 +413,19 @@ example {
     place = null,
     release = null,
     call = ptr(8),
-    module = null,
-    drop = null,
+    browser = TrialPages.Browser(module = null, drop = null),
     stack = 1 << 28,
     seats = 1,
     sha = true,
     upper = true,
     windows = false,
-    web = true,
+    native = true,
+    web = ptr(8),
     answers = Answered.Answers(first = (1, 2, 3, 4), one = (5, 0, 0, 0), saved = 7),
   )
   let was = stack(Lists.List(u32))
   put_host(&room, &was, host)
-  for k in 0..14 {
+  for k in 0..16 {
     var other = host
     if k == 0 { other.call = null }
     if k == 1 { other.stack = 1 << 27 }
@@ -412,7 +440,9 @@ example {
     if k == 10 { other.answers.extended.x = 1 }
     if k == 11 { other.answers.more.z = 1 }
     if k == 12 { other.answers.saved = 7 | (1 << 40) }
-    if k == 13 { other.web = false }
+    if k == 13 { other.web = null }
+    if k == 14 { other.native = false }
+    if k == 15 { other.browser.module = ptr(8) }
     let now = stack(Lists.List(u32))
     put_host(&room, &now, other)
     now.used() != was.used()
@@ -424,10 +454,15 @@ example {
   put_host(&room, &now, moved)
   now.used() == was.used()
   // The digests of the code and the number to hash from come before all of them.
-  let front = front_of("a digest of thirty-two bytes, or", 0, &room)
-  front != "" and front_of("", 0, &room) == ""
-  front_of("a digest of thirty-two bytes, or", 1, &room) != front
-  front_of("and another one of just as many.", 0, &room) != front
+  let front = front_of(.native, "a digest of thirty-two bytes, or", 0, &room)
+  front != "" and front_of(.native, "", 0, &room) == ""
+  front_of(.native, "a digest of thirty-two bytes, or", 1, &room) != front
+  front_of(.native, "and another one of just as many.", 0, &room) != front
+  // Each side has its own.
+  front_of(.web, "a digest of thirty-two bytes, or", 0, &room) != front
+  let code: [u8] = "a digest of thirty-two bytes, or"
+  key_on(front, host, code, &room) == key_on(front, moved, code, &room) and key_on("", host, code, &room) == ""
+  key_on(front, host, front, &room) != key_on(front, host, code, &room)
 }
 
 example {
