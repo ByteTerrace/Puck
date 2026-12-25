@@ -162,7 +162,7 @@ const lines: [Line] = [
   (
     "link",
     false,
-    "                                          Link one entry module and all it needs. Output defaults to the module"
+    "                                          Link one entry module and its imports. Output defaults to the module"
   ),
   (
     "link",
@@ -426,7 +426,7 @@ const lines: [Line] = [
   (
     "",
     false,
-    "A path is a .puck file or directory. The default output directory is out. Standard modules load automatically."
+    "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."
   ),
   (
     "",

@@ -1,6 +1,6 @@
 # Standard modules
 
-`import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
+`import Vectors` resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
 Keep host and OS calls outside this tree. [Paging](../os/paging.puck)

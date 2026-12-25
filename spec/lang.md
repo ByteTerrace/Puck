@@ -14,10 +14,6 @@
 ## 1. Source and drawing
 
 Names match `[A-Za-z_][A-Za-z_0-9]*` and distinguish case. Built-ins need no import.
-`Lists.push` names `push` of the module or interface `Lists` among the sources given and the standard modules, with
-`import Lists` or without. A declaration, a parameter or a variable called `Lists` wins where it can be seen, and is
-refused beside such an `import` (`N002`). To need a module is the same either way, so imports and uses together form
-no cycle (`N013`).
 Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
 expression that it can, such as `- x` below `let y = a`. There a line may not begin with `-` or `&` right in front of
 its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
@@ -270,7 +266,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
   ]
   ```
 - `x.f(...)` looks up `f` only in the module declaring the struct or enum
-  of `x`, which nothing has to import or name. Private functions stay local (`N010`).
+  of `x`. It needs no import. Private functions stay local (`N010`).
   `orders.push(order)` means `Queues.push(to = &orders, item = order)`.
   A first parameter of type `&T` requires writable storage (`N011`, `T026`).
   In a tick, `state.f(...)` passes `&state`.
@@ -285,6 +281,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
   export fn add(to: &Order, count: u32) { to.count = sat(to.count + count) }
 
   module Shop
+  import Orders
   fn doubled(order: &Orders.Order) -> u64 {
     order.add(order.count)
     return order.total()
@@ -959,7 +956,7 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 
 ## 9. Interfaces
 
-Call the functions of an interface by its name, as those of a module; implement it after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
+Import interfaces by name; implement after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
 
 ```puck
 interface Tides {

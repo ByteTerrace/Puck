@@ -52,7 +52,7 @@ L008 A quote that cannot end the text it stands in needs no escape.
 L009 A single-quoted character literal must be one ASCII character; put other text in double quotes.
 L010 A single-quoted character literal must contain exactly one character.
 L011 Control characters in a character literal must use an escape sequence such as `\t`.
-N001 A name is not declared here or built in, and in front of a dot it is no module either.
+N001 A name is not declared here, imported or built in.
 N002.import An owner input already imports its module. Remove the extra `import`.
 N002.name Choose a distinct name for each field or declaration in a scope.
 N002.parameter Each parameter needs its own name.
@@ -69,7 +69,7 @@ N010.member A type, module or `host` has no member, variant or function by that 
 N010.function `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
 N011 A `let`, a parameter or a read-only view `[T]` is not written; write through `var`, `&` or `&[T]`.
 N012 A graphics pass has a `vertex`, a `fragment` and a `draw`.
-N013 What modules import or name forms no cycle, and a module neither imports nor names itself.
+N013 Imports form no cycle, and a module never imports itself.
 N014 A module that implements an interface exports exactly the interface's functions, in its order.
 N015 A module implements an interface that is declared among the sources.
 R001 An integer or `unit64` result cannot be proved to fit its type.

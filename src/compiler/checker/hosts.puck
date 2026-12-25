@@ -32,13 +32,10 @@ export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
   return is.form == .special and c.text(is.name) == "Host"
 }
 
-/// Whether the type [node] is written as `Host`, and the module has no type of that name, which a mistake may have left
-/// unknown.
+/// Whether the type [node] is written as `Host`.
 export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {
   let whole = c.tree.node(node)
-  if whole.end != whole.first + 1 or c.word(node, 0) != "Host" { return false }
-  let what = c.meaning(c.name("Host"))
-  return what.means != .later or what.hides != .type
+  return whole.end == whole.first + 1 and c.word(node, 0) == "Host"
 }
 
 // ---- Its digest

@@ -12,7 +12,6 @@ import Graphs
 import KeptModules
 import Kinds
 import Lists
-import Mentions
 import Spellings
 import Pir
 import Sessions
@@ -468,8 +467,7 @@ positional fn say_module(a: &Answers.Answer, at: u32) {
   say_module_links(&a, page.name)
 }
 
-// The byte where the page [from] imports the module [name] or has its state as an input, or else names it first, or
-// [nowhere].
+// The byte where the page [from] first names the module [name] as one that it needs, or [nowhere].
 positional fn imports_at(a: &Answers.Answer, from: u32, name: [u8]) -> u32 {
   let page = page(&a, from)
   let tree = &a.table.tree(page.source)[0].tree
@@ -491,8 +489,7 @@ positional fn imports_at(a: &Answers.Answer, from: u32, name: [u8]) -> u32 {
     if is_owner { return tree.span(type).start }
     item = Symbols.next_item(&tree, page.node, item)
   }
-  let named = Mentions.first_of(&tree, page.node, name, &a.table.room)
-  return if named == nowhere then nowhere else tree.tokens.token(named).start
+  return nowhere
 }
 
 // The pages by the paths of their files.
