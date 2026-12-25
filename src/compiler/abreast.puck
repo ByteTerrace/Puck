@@ -406,6 +406,12 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     if op == .subtract { return less(&c, &b, exact(&c, &l, &b, x), exact(&c, &l, &b, y)) }
   }
   if op == .shift_right and not type.kind.is_signed() { return shifted(&c, &b, op, exact(&c, &l, &b, x), y) }
+  if whole and op == .rotate_left and limit > 0 and limit < 8 * b.bytes {
+    // Lanes only shift: what the one shift drops comes back by the other.
+    let from = exact(&c, &l, &b, x)
+    let back = number(&c, &b, b.lane, u128(max(8 * i128(b.bytes) - limit, 0)))
+    return two(&c, &b, .bits_or, shifted(&c, &b, .shift_left, from, y), two(&c, &b, .shift_right, from, back))
+  }
   if op == .convert or op == .wrap {
     let from = Bounds.whole(c.type(x)) else Bounds.between(0, 1)
     let holds = from.low.near() >= 0 and from.high.is_within((Bounds.whole(type) else Bounds.Range()).high)
