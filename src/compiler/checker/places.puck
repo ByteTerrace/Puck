@@ -229,8 +229,8 @@ export positional fn begin(c: &Checking.Checking, at: Checking.Found) -> u32 {
 }
 
 /// Adds the stride for the element [nth] of the type [of], which goes by the value that it is, and returns how far that
-/// lies beside it, for [step]. It is `none` where nothing is known of the value: then such an element is no other one that
-/// a name leads to, and above all not the first.
+/// lies beside it, for [step]. It is `none` where nothing is known of the value: then such an element is no other one
+/// that a name leads to, and above all not the first.
 export positional fn by_value(c: &Checking.Checking, nth: Checking.Found, of: u32) -> i256? {
   if nth.gives != .value { return none }
   let far = Records.stride(&c, of)
