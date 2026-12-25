@@ -48,7 +48,10 @@ export positional fn language(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   d.ask = u64(address(ask))
   let office = stack(Errands.Office)
   d.office = u64(address(office))
-  return serve(&d)
+  if not d.begin_answers() { return 1 }
+  let code = serve(&d)
+  d.keep()
+  return code
 }
 
 positional fn serve(d: &Desks.Desk) -> u32 {
@@ -62,9 +65,8 @@ positional fn serve(d: &Desks.Desk) -> u32 {
       continue
     }
     let mark = m.arena.mark()
-    d.doing = .answering
     let code = answer(&d, Letters.read(at)[0].sort, Letters.read(at)[0].body)
-    d.doing = .nothing
+
     m.arena.reset(mark)
     Letters.drop(at)
     if code != nowhere { return code }
@@ -72,13 +74,11 @@ positional fn serve(d: &Desks.Desk) -> u32 {
   return 0
 }
 
-// What a message asks for: what is known already, a new text, or something for which the check has to end.
-enum Needs: u8 { known = 0 text = 1 work = 2 }
+// What a message asks for: what is known already, something for which no look at a text may run, or the end.
+enum Needs: u8 { known = 0 work = 1 end = 2 }
 
 positional fn needs_of(method: [u8]) -> Needs {
-  if Texts.starts_with(text = method, front = "textDocument/did") or method == "workspace/didChangeWatchedFiles" {
-    return .text
-  }
+  if method == "exit" { return .end }
   if method == "textDocument/documentSymbol"
       or method == "textDocument/foldingRange"
       or method == "textDocument/hover"
@@ -94,7 +94,6 @@ positional fn needs_of(method: [u8]) -> Needs {
       or method == "puck/blocks"
       or method == "puck/try"
       or method == "textDocument/prepareRename"
-      or method == "textDocument/rename"
       or method == "workspace/executeCommand"
       or method == "$/cancelRequest"
       or method == "$/setTrace"
@@ -104,23 +103,27 @@ positional fn needs_of(method: [u8]) -> Needs {
   return .work
 }
 
-// Whether the check that runs goes on: letters that need no more than what is known are answered here.
+// Whether the work that runs goes on. What comes meanwhile is answered here: beside the check of a program all letters
+// but the last, and beside a look at a text those that need no more than what is known.
 fn ask(given: ptr) -> u32 {
   let d = &Desks.desk_at(given)[0]
   let m = &d.shell()[0]
   while true unbounded {
     let next = Letters.next(&d.box)
     if length(next) == 0 { return 1 }
-    if next[0].sort != .message { return if next[0].sort == .closed then 0 else 1 }
+    if next[0].sort == .closed { return 0 }
+    if next[0].sort == .tried {
+      let at = Letters.take(&d.box)
+      Errands.take(&d, Letters.read(at)[0].body)
+      Letters.drop(at)
+      continue
+    }
     let mark = m.arena.mark()
     let j = stack(Jsons.Document)
     let is_read = Jsons.read(&j, next[0].body, &m.room)
     let needs = needs_of(j.text_of(j.member(0, "method"), &m.room))
-    // As long as a program was never checked there is nothing to go back to, and its check goes on with the old text.
-    let is_first = d.doing == .holding and length(d.held(d.busy)) == 0
-    let is_now = not is_read or needs == .known or (is_first and needs == .text)
     m.arena.reset(mark)
-    if not is_now { return 0 }
+    if is_read and (needs == .end or (needs == .work and d.is_looking)) { return 0 }
     let at = Letters.take(&d.box)
     let again = m.arena.mark()
     let _ = answer(&d, .message, Letters.read(at)[0].body)
@@ -202,7 +205,6 @@ positional fn later(d: &Desks.Desk, j: &Jsons.Document, method: [u8], id: [u8], 
   let own = &d.document(at)[0] else { return false }
   let byte = byte_of(&d, &j, at, given)
   let name = j.text_of(j.member(given, "newName"), &r)
-  d.doing = .answering
   d.look_first(at)
   let goal = stack(Goals.Goal)
   Goals.find(&d, at, byte, &goal)
@@ -233,8 +235,8 @@ positional fn document_of(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> u32
 
 positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u32) -> bool {
   let at = document_of(&d, &j, given)
-  // What names mean is best asked of the newest text. A check that runs is not in the way: then nobody looks.
-  if d.doing == .answering { d.look_first(at) }
+  // What names mean is best asked of the newest text.
+  if not d.is_looking { d.look_first(at) }
   if method == "textDocument/documentSymbol" { return Outlines.symbols(&d, at) }
   if method == "textDocument/foldingRange" { return Outlines.folds(&d, at) }
   if method == "textDocument/formatting" { return Outlines.format(&d, at) }

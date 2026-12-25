@@ -21,10 +21,12 @@ export fn ${name}${k}(a: u32 in 0..=1000, b: u32 in 1..=1000) -> u32 in 0..=2000
 `).join('');
 
 // A program that nobody checked yet, whose check takes a second or two. Each test has its own.
+// Each part but the first uses that.
+const partOf = (k, functions) => `/// Part ${k}.\nmodule Part${k}\n${k ? 'import Part0\n\n/// One of the first.\nexport fn one(a: u32 in 0..=9) -> u32 { return Part0.step0(a = a, b = 1) }\n' : ''}${work('step', functions)}`;
 let count = 0;
 async function opened(modules, functions, text) {
   const name = `slow${count++}`;
-  for (let k = 0; k < modules; k++) new Text({ uriOf: String }, `${name}/part${k}.puck`, `/// Part ${k}.\nmodule Part${k}\n${work('step', functions)}`);
+  for (let k = 0; k < modules; k++) new Text({ uriOf: String }, `${name}/part${k}.puck`, partOf(k, functions));
   const editor = new Editor({}, undefined, path.join(folder, 'kept', name));
   await editor.ready;
   return { editor, top: new Text(editor, `${name}/top.puck`, text).open() };
@@ -43,24 +45,36 @@ test('the first mistake shows before the check of all is done', async () => {
   } finally { await gone(editor); }
 });
 
-test('a check of all gives way to a new text', async () => {
+test('a new text does not wait for the first check of all, which goes on', async () => {
   const { editor, top } = await opened(24, 60, small);
   try {
     await hears(editor, `${all}: begins`);
     for (const [was, now] of [['b = 1)', 'b = 1) + mroe'], ['mroe', 'mreo']]) {
-      const begun = traces(editor).length;
       top.put(was, now);
       await top.wrong('N001');
-      const since = traces(editor).slice(begun);
-      assert.ok(!since.includes(`${all}: done`), since.join('\n'));
-      await editor.until('the check to begin again', () => traces(editor).slice(begun).includes(`${all}: begins`));
+      assert.ok(!traces(editor).includes(`${all}: done`), traces(editor).join('\n'));
     }
-    assert.ok(traces(editor).filter(x => x === `${all}: given up`).length >= 2);
     top.put(' + mreo', '');
     await top.right();
     await hears(editor, `${all}: done`);
-    // Of all that began just the last one ran to its end.
-    assert.equal(traces(editor).filter(x => x === `${all}: done`).length, 1);
+    assert.ok(!traces(editor).includes(`${all}: given up`));
+  } finally { await gone(editor); }
+});
+
+test('a later check of all gives way to a new text', async () => {
+  const { editor, top } = await opened(24, 60, small);
+  try {
+    await hears(editor, `${all}: done`);
+    // All that uses the text is checked anew if its functions take something else.
+    const part = new Text(editor, `${path.basename(path.dirname(top.file))}/part0.puck`, partOf(0, 60)).open();
+    const begun = traces(editor).length;
+    const since = word => traces(editor).slice(begun).filter(x => x === `${all}: ${word}`).length;
+    part.put('b: u32 in 1..=1000', 'b: u32 in 1..=1001');
+    await editor.until('the check of the new text', () => since('begins') === 1);
+    part.put('b: u32 in 1..=1001', 'b: u32 in 1..=1002');
+    await editor.until('the check of the newest text', () => since('begins') === 2);
+    await editor.until('its end', () => since('done') === 1);
+    assert.equal(since('given up'), 1);
   } finally { await gone(editor); }
 });
 
@@ -92,11 +106,33 @@ test('a look at a long text gives way to a new one', async () => {
   } finally { await gone(editor); }
 });
 
-test('a check ends with the text that it was for, and with the editor', async () => {
+test('a question about what is known does not end the look at a long text', async () => {
+  const { editor, top } = await opened(1, 1, `/// Long.\nmodule Top\n${work('step', 1500)}`);
+  try {
+    await hears(editor, `${all}: done`);
+    await editor.until('the first look', () => traces(editor).at(-1) === `${look}: done`);
+    const begun = traces(editor).length;
+    top.put('return min(sum, 1000)', 'return mni(sum, 1000)');
+    await editor.until('the look at the rest', () => traces(editor).slice(begun).filter(x => x === `${look}: begins`).length === 2);
+    assert.match(JSON.stringify(await top.ask('textDocument/hover', { position: top.at('step0') })), /step0/);
+    assert.equal(traces(editor).at(-1), `${look}: begins`);
+    await editor.until('its end', () => traces(editor).slice(begun).filter(x => x === `${look}: done`).length === 2);
+    assert.ok(!traces(editor).includes(`${look}: given up`));
+  } finally { await gone(editor); }
+});
+
+test('what one server checked is there for the next one', async () => {
+  const { editor } = await opened(24, 60, small);
+  await hears(editor, `${all}: done`);
+  await gone(editor);
+  const kept = fs.readdirSync(path.join(folder, 'kept', `slow${count - 1}`));
+  assert.ok(kept.length >= 25, `${kept.length} files`);
+});
+
+test('the check of all ends with the editor', async () => {
   const { editor, top } = await opened(24, 60, small);
   await hears(editor, `${all}: begins`);
-  editor.tell('textDocument/didClose', { textDocument: { uri: top.uri } });
-  await editor.until('the check to begin again', () => traces(editor).filter(x => x === `${all}: begins`).length === 2);
+  
   await gone(editor);
-  assert.deepEqual(traces(editor), [`${one}: begins`, `${one}: done`, `${look}: begins`, `${look}: done`, `${all}: begins`, `${all}: given up`, `${all}: begins`, `${all}: given up`]);
+  assert.deepEqual(traces(editor), [`${one}: begins`, `${one}: done`, `${look}: begins`, `${look}: done`, `${all}: begins`, `${all}: given up`]);
 });

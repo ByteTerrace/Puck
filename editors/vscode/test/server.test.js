@@ -32,6 +32,40 @@ test('it leads to where it is declared, and to all its uses', async () => {
   assert.equal((await counts.ask('textDocument/references', { position: counts.at('next(n)'), context: { includeDeclaration: true } })).length, 2);
 });
 
+test('the name that a call gives a value is the parameter', async () => {
+  counts.put('  return more', '  let _ = Sums.both(of = &stack(Sums.Pair(first = more)))\n  return more');
+  await counts.right();
+  const at = counts.at('of = &');
+  assert.match((await counts.ask('textDocument/hover', { position: at })).contents.value, /of: &Pair/);
+  const to = await counts.ask('textDocument/definition', { position: at });
+  assert.equal(to.uri, sums.uri);
+  assert.deepEqual(to.range.start, sums.at('of: &Pair', 0));
+  // Where it is declared, twice in the function, and in the call.
+  const all = await counts.ask('textDocument/references', { position: at, context: { includeDeclaration: true } });
+  assert.deepEqual(all.map(one => one.uri === sums.uri), [true, true, true, false]);
+  const changes = (await counts.ask('textDocument/rename', { position: at, newName: 'pair' })).changes;
+  assert.equal(changes[counts.uri].length, 1);
+  // The link in the comment too.
+  assert.deepEqual(changes[sums.uri].map(one => one.newText), ['pair', 'pair: &Pair) -> u32 { return sat(pair.first + pair']);
+  counts.put('  let _ = Sums.both(of = &stack(Sums.Pair(first = more)))\n  return more', '  return more');
+  await counts.right();
+});
+
+test('the words of the language say what they mean', async () => {
+  counts.put('  return more', '  let _ = max(more, 3)\n  return more');
+  await counts.right();
+  const said = async (text, by) => (await counts.ask('textDocument/hover', { position: counts.at(text, by) }))?.contents.value;
+  assert.match(await said('max('), /The greatest of them[^]*Here: `u32 in 3\.\.=101`/);
+  assert.match(await said('let _'), /A name for a value/);
+  assert.match(await said('u32'), /A whole number from 0/);
+  assert.match(await said('module'), /Begins a module/);
+  assert.match(await said('example'), /must hold/);
+  const all = await counts.ask('textDocument/completion', { position: counts.at('max(', 2) });
+  assert.match(all.items.find(one => one.label === 'max').documentation.value, /The greatest/);
+  counts.put('  let _ = max(more, 3)\n  return more', '  return more');
+  await counts.right();
+});
+
 test('a mistake shows and brings its fix', async () => {
   counts.put('return more', 'return mroe');
   const one = await counts.wrong('N001');
@@ -162,4 +196,28 @@ test('what the first look cannot know waits for the check of all', async () => {
     other.child.stdin.end();
     await other.ended;
   }
+});
+
+test('worlds lead to what they play, and to each other', async () => {
+  const text = 'module Ferry\ninput wind: u32? = none\nexport state { speed: u32 = 0 }\ntick { speed = wind else 0 }\n\nworld river {\n  rate 60\n  port wind from lake.speed\n  Ferry(wind = wind)\n  export speed = Ferry.speed\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n\nworld lake {\n  rate 60\n  port gust from river.speed\n  slow: Ferry(wind = gust)\n  export speed = slow.speed\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n';
+  const ferry = new Text(editor, 'worlds/ferry/ferry.puck', text);
+  ferry.open();
+  await ferry.right();
+  const leads = async (from, by, to, into = 0) => {
+    const found = await ferry.ask('textDocument/definition', { position: ferry.at(from, by) });
+    assert.deepEqual(found?.range.start, ferry.at(to, into), `${from} leads to ${to}`);
+  };
+  await leads('lake.speed', 0, 'lake {');
+  await leads('lake.speed', 5, 'speed = slow');
+  await leads('river.speed', 6, 'speed = Ferry');
+  await leads('Ferry(wind = wind', 0, 'Ferry\n');
+  await leads('(wind = wind', 1, 'wind: u32');
+  await leads('(wind = wind', 8, 'wind from lake');
+  await leads('= Ferry.speed', 8, 'speed: u32');
+  await leads('= slow.speed', 2, 'slow: ');
+  await leads('= slow.speed', 7, 'speed: u32');
+  assert.match((await ferry.ask('textDocument/hover', { position: ferry.at('rate') })).contents.value, /How often in a second/);
+  assert.match((await ferry.ask('textDocument/hover', { position: ferry.at('lake.speed', 5) })).contents.value, /world lake\nexport speed = slow\.speed/);
+  const uses = await ferry.ask('textDocument/references', { position: ferry.at('speed: u32'), context: { includeDeclaration: false } });
+  assert.deepEqual(uses.map(one => one.range.start.line), [3, 9, 17]);
 });

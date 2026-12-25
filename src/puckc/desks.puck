@@ -122,6 +122,7 @@ export struct Held {
   session: Sessions.Session
   entries: Lists.List(Entry)        /// By the numbers of [Sessions.Session.sources].
   number: u64                       /// The how manieth check of all it was.
+  unkept: u32                       // The first of its modules that no file has yet for the next check.
   named: u32                        /// How many of them the program names, which are the first.
   is_early: bool                    /// Whether only what one text needs was looked at, before the first check of all.
 }
@@ -133,9 +134,6 @@ export struct Program {
   is_stale: bool = true             /// Whether a file of it has another text since.
   since: u64 = 0                    /// When that was, by [Os.now_ns].
 }
-
-/// What is done right now.
-export enum Doing: u8 { nothing = 0 looking = 1 holding = 2 answering = 3 }
 
 /// All of it. It is large and stays where it is.
 export struct Desk {
@@ -154,15 +152,15 @@ export struct Desk {
   stored: Lists.List(Stored)
   programs: Lists.List(Program)
   tried: Facts                      /// What [try_item] found.
-  doing: Doing
+  is_looking: bool                  /// Whether a text is looked at right now.
   is_ended: bool                    // Whether somebody ended the last check of a program.
-  busy: u32                         /// Which program is checked, for [Doing.holding].
-  waited: u32                       // The document that has no answer yet while its program is checked first.
+  busy: u32                         // Which program is checked, or was last.
+
   /// The address of a `fn(given: ptr) -> u32` that gives 0 if what comes next needs the work to end, and what it gets.
   ask: u64
-  progress: u32                     // How many parts the check under way has done when the editor heard of it last,
-  told_at: u64                      // when that was,
-  progress_open: bool               // and whether it knows of the check.
+  stage: u32                        // How the check of a program is that runs, for the threads that share it.
+  told_at: u64                      // When the editor heard of a check last,
+  progress_open: bool               // and whether it knows of the one that runs.
   can_refresh: bool                 /// Whether the editor takes the colours again if it is told to.
   takes_snippets: bool              /// Whether what is offered may have places to fill in.
   traces: bool                      /// Whether the editor wants to hear when a check begins and ends.
@@ -192,7 +190,7 @@ export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
   d.room.open(&d.arena.source)
   Letters.open(&d.box, &m.system)
   Letters.open(&d.parked, &m.system)
-  d.waited = nowhere
+
   // Those that hold lists of others may not move while somebody goes over them.
   d.room.reserve(&d.programs, 256)
   return not d.room.short
@@ -509,6 +507,21 @@ export positional fn is_unknown(d: &Desk, at: u32) -> bool {
 }
 
 // Gives back the check at [at].
+// Puts the next module of [h] where the next check finds it. Returns `false` if it has no more.
+positional fn keep_one(d: &Desk, h: &Held) -> bool {
+  if h.is_early or h.unkept >= h.session.parts.count { return false }
+  Shelves.put_one(&shell(&d)[0], &h.session, d.out, h.unkept)
+  sat(h.unkept += 1)
+  return true
+}
+
+positional fn keep_all(d: &Desk, h: &Held) { while keep_one(&d, &h) bound nowhere { } }
+
+/// Puts all that was checked where the next process finds it.
+export positional fn keep(d: &Desk) {
+  for k in 0..d.programs.count { if let own = &held(&d, k)[0] { keep_all(&d, &own) } }
+}
+
 positional fn drop_held(d: &Desk, at: u64) {
   if at == 0 { return }
   let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
@@ -562,17 +575,81 @@ positional fn read_files(d: &Desk, l: &Workspace.Library, files: [Shell.Path]) -
 /// The [Desk] at [at], for those who only get an address.
 export positional fn desk_at(at: ptr) -> &[Desk] where length(result) == 1 { return view_from_pointer(&[Desk], at, 1) }
 
-/// Whether the work that is done goes on, for [Watches].
+/// Whether the look at a text goes on, for [Watches]. What an editor asks meanwhile is answered right there.
 export fn is_wanted(given: ptr) -> u32 {
   let d = &desk_at(given)[0]
-  // Several threads can check modules. Who comes while another one is here goes on, and asks again soon.
+  return if d.is_looking then wants(at = ptr(d.ask), given = given) else 1
+}
+
+// How a whole check is, for [Desk.stage]: nobody checks a program, one is checked and another thread may answer, or
+// that check is to end.
+const at_rest: u32 = 0
+const at_work: u32 = 1
+const at_end: u32 = 2
+
+// Whether the check of a program goes on. The threads that check ask this, and none of them answers an editor: that
+// takes a thread which is free.
+fn holds_on(given: ptr) -> u32 {
+  let d = &desk_at(given)[0]
+  let stage = atomic_compare_exchange(u32, at = address(d.stage), expected = at_rest, value = at_work)
+  if stage == at_rest { Os.wake(at = address(d.stage), count = 1) }
+  return if stage == at_end then 0 else 1
+}
+
+/// Starts the thread that answers an editor while a program is checked, and says that this goes on. The threads that
+/// check can have a long function each, and nobody should wait for one. Returns `false` if the system gives none.
+export positional fn begin_answers(d: &Desk) -> bool {
+  return Os.thread(start = address(attend), given = address(d), stack = Shell.stack_bytes)
+}
+
+// What that thread does, up to the letter that ends the server.
+fn attend(given: ptr) -> u32 {
+  let d = &desk_at(given)[0]
+  let m = &shell(&d)[0]
+  // Nobody else may write between the messages.
+  let heard = stack(Shell.Heard)
+  heard.room.open(&d.arena.source)
+  Shell.say_into(address(heard))
+  let gate = &Commands.kept_of(&m)[0].gate
+  while true unbounded {
+    let stage = atomic_add(u32, address(d.stage), 0)
+    if stage == at_rest {
+      let _ = Os.wait_u32(at = address(d.stage), expected = stage, timeout = greatest(u64))
+      continue
+    }
+    var wait: u64 = 0
+    var is_over = false
+    Crews.hold(Commands.crew(&m), &gate)
+    // The check can have ended before the gate was free.
+    if atomic_add(u32, address(d.stage), 0) != at_rest {
+      tell_progress(&d, false)
+      is_over = wants(at = ptr(d.ask), given = given) == 0
+      if not is_over { wait = min(look_next(&d), each_told) }
+      if is_over or is_vain(&d) {
+        let _ = atomic_compare_exchange(u32, at = address(d.stage), expected = at_work, value = at_end)
+      }
+    }
+    Crews.let_go(Commands.crew(&m), &gate)
+    if is_over { break }
+    if wait != 0 { Letters.wait(&d.box, wait) }
+  }
+  return 0
+}
+
+// Whether the check that runs has a text that is old by now. The first one of a program goes on all the same: what it
+// finds out of the other texts is worth more than a new start.
+positional fn is_vain(d: &Desk) -> bool {
+  let p = d.programs.get(d.busy) else { return false }
+  return p.is_stale and any(for own in held_of(p.held) { not own.is_early })
+}
+
+// Has the thread of [begin_answers] be done with [d], which belongs to the caller alone from then on.
+positional fn close_stage(d: &Desk) {
   let m = &shell(&d)[0]
   let gate = &Commands.kept_of(&m)[0].gate
-  if not Crews.try_hold(&gate) { return 1 }
-  if d.doing == .holding { tell_progress(&d, false) }
-  let goes_on = wants(at = ptr(d.ask), given = given)
+  Crews.hold(Commands.crew(&m), &gate)
+  let _ = atomic_exchange(u32, address(d.stage), at_rest)
   Crews.let_go(Commands.crew(&m), &gate)
-  return goes_on
 }
 
 foreign puck { fn wants(given: ptr) -> u32 }
@@ -585,11 +662,10 @@ export positional fn hold(d: &Desk, at: u32, first: u32) -> bool {
   if let one = &d.programs.used()[at] { one.is_stale = false }
   let m = &shell(&d)[0]
   let mark = m.arena.mark()
-  d.doing = .holding
   d.busy = at
-  d.waited = first
-  d.progress = 0
   d.told_at = Os.now_ns()
+  // The files that are not written yet are what this check begins with.
+  if let own = &held(&d, at)[0] { keep_all(&d, &own) }
   let made = u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held)))
   var is_done = false
   if made != 0 {
@@ -597,10 +673,10 @@ export positional fn hold(d: &Desk, at: u32, first: u32) -> bool {
     own.room.open(&own.arena.source)
     is_done = fill(&d, from, &own, first)
     // What was checked by then is there the next time.
-    if own.session.own != "" and not own.is_early { Shelves.put(&m, &own.session, d.out) }
+    if not is_done { keep_all(&d, &own) }
   }
   tell_progress(&d, true)
-  d.doing = .nothing
+
   // A text that was opened meanwhile can have added a program, which moves them all.
   let p = &d.programs.used()[at] else { return false }
   if not is_done and d.is_ended { p.is_stale = true }
@@ -683,11 +759,13 @@ positional fn fill(d: &Desk, p: Program, to: &Held, first: u32) -> bool {
     to.is_early = p.held == 0 and s.first != "" and length(file_at(own.file)[0].mistakes) == 0
     s.is_early = to.is_early
   }
-  s.wanted = Watches.Watch(call = u64(address(is_wanted)), given = u64(address(d)))
+  s.wanted = Watches.Watch(call = u64(address(holds_on)), given = u64(address(d)))
   d.is_ended = false
   let what = if to.is_early then check_of_one else check_of_all
   trace(&d, what, "begins")
-  let is_done = Shelves.check(&m, &s, d.out) and not s.wanted.is_over
+  let is_checked = Shelves.check(&m, &s, d.out)
+  close_stage(&d)
+  let is_done = is_checked and not s.wanted.is_over
   trace(&d, what, outcome(is_done = is_done))
   if not is_done {
     d.is_ended = s.wanted.is_over
@@ -905,7 +983,6 @@ export positional fn look_first(d: &Desk, at: u32) {
   let own = &document(&d, at)[0] else { return }
   if not own.is_open or not own.is_new or length(held(&d, own.program)) == 0 { return }
   let _ = look(&d, at)
-  d.doing = .answering
 }
 
 /// Checks the item around the byte [at] of [file], which has the text of the document [of] as it could go on, and puts
@@ -918,7 +995,6 @@ export positional fn try_item(d: &Desk, of: u32, file: u64, at: u32) -> bool {
   if source == nowhere or item.end == 0 or not open_facts(&d, &d.tried) { return false }
   let is_done = walk(&d, &from.session, source, file, item, &d.tried)
   d.tried.file = 0
-  d.doing = .answering
   return is_done
 }
 
@@ -961,7 +1037,7 @@ positional fn walk(d: &Desk, s: &Sessions.Session, source: u32, file: u64, only:
   let messages = s.messages
   s.messages = Lists.List(memory = [])
   let links = s.links
-  d.doing = .looking
+  d.is_looking = true
   s.wanted = Watches.Watch(call = u64(address(is_wanted)), given = u64(address(d)))
   let found = stack(Lists.List(Sessions.Look))
   trace(&d, look_at_one, "begins")
@@ -991,7 +1067,7 @@ positional fn walk(d: &Desk, s: &Sessions.Session, source: u32, file: u64, only:
   s.links = links
   s.arena.reset(inner)
   m.arena.reset(mark)
-  d.doing = .nothing
+  d.is_looking = false
   return is_done
 }
 
@@ -1413,7 +1489,6 @@ positional fn trace(d: &Desk, what: [u8], how: [u8]) {
 fn outcome(is_done: bool) -> [u8] { return if is_done then "done" else "given up" }
 
 positional fn tell_progress(d: &Desk, is_over: bool) {
-  sat(d.progress += 1)
   if not d.shows_progress { return }
   let now = Os.now_ns()
   if is_over {
@@ -1448,16 +1523,15 @@ positional fn write_progress(d: &Desk, kind: [u8], text: [u8]) {
   send(&d)
 }
 
-/// The next work that nobody asked for: to look at a new text, or to check a program anew. Returns for how long (ns)
-/// one can wait for the next letter before it is time for more, which is 0 if something was done.
-export positional fn go_on(d: &Desk) -> u64 {
+// Looks at the next new text whose program was checked. Returns for how long (ns) nothing of that is to be done, which
+// is 0 if something was.
+positional fn look_next(d: &Desk) -> u64 {
   for k in 0..d.documents.count {
     let one = &document(&d, k)[0] else { break }
     if not one.is_open or not one.is_new { continue }
     if length(held(&d, one.program)) == 0 {
       tell_grammar(&d, k)
-      if hold(&d, one.program, k) { take_whole(&d, one.program) }
-      return 0
+      continue
     }
     let _ = look(&d, k)
     return 0
@@ -1474,6 +1548,21 @@ export positional fn go_on(d: &Desk) -> u64 {
     }
     least = min(least, sat(due - now))
   }
+  return least
+}
+
+/// The next work that nobody asked for: to look at a new text, or to check a program anew. Returns for how long (ns)
+/// one can wait for the next letter before it is time for more, which is 0 if something was done.
+export positional fn go_on(d: &Desk) -> u64 {
+  var least = look_next(&d)
+  if least == 0 { return 0 }
+  for k in 0..d.documents.count {
+    let one = &document(&d, k)[0] else { break }
+    if not one.is_open or not one.is_new { continue }
+    if hold(&d, one.program, k) { take_whole(&d, one.program) }
+    return 0
+  }
+  let now = Os.now_ns()
   for k in 0..d.programs.count {
     let p = d.programs.get(k) else { break }
     // What was said of a program once has to stay true, whether a text of it is open or not.
@@ -1489,6 +1578,8 @@ export positional fn go_on(d: &Desk) -> u64 {
     }
     least = min(least, sat(due - now))
   }
+  // Files for the next check are for when nobody waits.
+  for k in 0..d.programs.count { if let own = &held(&d, k)[0] { if keep_one(&d, &own) { return 0 } } }
   return least
 }
 

@@ -233,6 +233,24 @@ positional fn find_spot(w: &Refactors.Work, every: [Symbols.Name], there: Spot, 
       return
     }
   }
+  // The name that a call gives to a value is that of the parameter.
+  let tree = &w.tree(there.page)[0].tree
+  let token = first(for k in 0..sat(u32(length(tree.tokens.kinds))) where tree.tokens.token(k).start == there.at {
+    k
+  }) else {
+    return
+  }
+  let callee = Symbols.callee_at(&tree, token)
+  if callee == nowhere { return }
+  for k in w.table.outgoing(there.page) {
+    let r = stack(all[k] else Symbols.Reference())
+    if r.is_local or r.use != .calls or r.end != tree.tokens.token(callee).end { continue }
+    for one in every {
+      if one.page != r.to or not one.is_parameter or one.of != r.name or one.member != there.word { continue }
+      room.push(&to, Wish(name = one, was = there.word))
+      return
+    }
+  }
 }
 
 positional fn last_of(w: &Refactors.Work, n: Symbols.Name) -> [u8] {

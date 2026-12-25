@@ -11,6 +11,7 @@ import Documents
 import Files
 import Goals
 import Grammar
+import HostTables
 import Hovers
 import Jsons
 import Kinds
@@ -20,6 +21,7 @@ import Sessions
 import Supplies
 import Symbols
 import Texts
+import Vocabulary
 
 const nowhere: u32 = greatest(u32)
 
@@ -160,10 +162,17 @@ struct Candidate {
   label: [u8] = ""
   sort: u32 = is_word
   detail: [u8] = ""
+  says: [u8] = ""          // Its comment, if nobody has to look for that.
   order: u8 = '5'
   insert: [u8] = ""        // What is written, if that is not the label. It has places to fill in.
   data: [u8] = ""          // The module, the name and the member that its comment stands with.
   needs: [u8] = ""         // The module that has to be imported.
+}
+
+positional fn write_said(d: &Desks.Desk, says: [u8]) {
+  d.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
+  d.write_text(says)
+  d.write("}")
 }
 
 positional fn put(d: &Desks.Desk, p: &Place, one: Candidate) {
@@ -174,9 +183,18 @@ positional fn put(d: &Desks.Desk, p: &Place, one: Candidate) {
   d.write_text(one.label)
   d.write(",\"kind\":")
   d.write_number(one.sort)
+  let word = stack(Vocabulary.Word("", .inner, "", ""))
+  let is_words = one.data == ""
+      and one.detail == ""
+      and (one.sort == is_word or one.sort == is_struct or one.insert != "")
   if one.detail != "" {
     d.write(",\"detail\":")
     d.write_text(one.detail)
+    if one.says != "" { write_said(&d, one.says) }
+  } else if is_words and Vocabulary.find_any(one.label, one.sort == is_function, &word) {
+    d.write(",\"detail\":")
+    d.write_text(word.shows)
+    write_said(&d, word.says)
   }
   d.write(",\"sortText\":")
   let r = &d.shell()[0].room
@@ -303,24 +321,31 @@ positional fn put_items(d: &Desks.Desk, p: &Place, home: &Goals.Goal, is_own: bo
     let kind = tree.kind(item)
     let name = tree.titled(item)
     var one = Candidate(label = name, order = order, data = data_of(&r, home.home, name, ""))
-    let is_type = kind == .Struct or kind == .Enum
+    let is_type = kind == .Struct or kind == .Enum or kind == .State
     if kind == .Function or kind == .InterfaceFunction or kind == .ForeignFunction {
       one.sort = is_function
       one.detail = shape(&d, &tree, item)
       one.insert = call(&r, &tree, item, name, 0)
-    } else if is_type {
+    } else if is_type and kind != .State {
       one.sort = if kind == .Struct then is_struct else is_enum
     } else if kind == .Constant {
       one.sort = is_constant
       one.detail = shape(&d, &tree, item)
-    } else if kind == .Cell or kind == .Input or kind == .Random {
+    } else if kind == .Script {
+      one.sort = is_function
+      one.detail = shape(&d, &tree, item)
+    } else if kind == .State and not is_own {
+      one.label = "State"
+      one.sort = is_struct
+      one.data = data_of(&r, home.home, "state", "")
+    } else if kind == .Cell or kind == .Input or kind == .Random or kind == .Pass {
       one.sort = is_variable
       one.detail = shape(&d, &tree, item)
     } else {
       one.label = ""
     }
     if only_types and not is_type { one.label = "" }
-    if not is_own and not is_face and not tree.is_exported(item) { one.label = "" }
+    if not is_own and not is_face and kind != .State and not tree.is_exported(item) { one.label = "" }
     put(&d, &p, one)
     item = Symbols.next_item(&tree, home.top, item)
   }
@@ -337,7 +362,58 @@ positional fn find_type(d: &Desks.Desk, p: &Place, home: [u8], type: [u8], to: &
   let own = if dot < length(name) then name[dot + 1..] else name
   if own == "" or not Texts.is_name_start(c = own[0] else ' ') { return false }
   Goals.find_item(&d, p.program, of, own, "", &to)
+  if to.is_there { return true }
+  // The state of a module, by its name as a type or by that of the module alone, as an input has it.
+  let module = if own == "State" then of else own
+  Goals.find_item(&d, p.program, module, "state", "", &to)
+  to.name = "State"
   return to.is_there
+}
+
+// A type as it is written, and the module where that is.
+struct Declared { type: [u8] = "" home: [u8] = "" }
+
+// The type of the member or the input that the token [name] names, as it is written where that is declared, for an
+// element of it with each [taken].
+positional fn declared_type(d: &Desks.Desk, p: &Place, name: u32, taken: u32) -> Declared {
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, p.of, Desks.file_at(p.file)[0].tree.tokens.token(name).start, &goal)
+  if not goal.is_there or goal.is_local { return Declared() }
+  let tree = &Desks.file_at(goal.file)[0].tree
+  if tree.kind(goal.node) != .Input and not Symbols.is_member(&tree, goal.node) { return Declared() }
+  let span = tree.span(goal.node)
+  let whole = tree.tokens.source[span.start..span.end] else ""
+  var type = whole[Texts.end_of_part(whole, ':') + 1..] else ""
+  for _ in 0..taken {
+    type = Texts.trimmed(type)
+    while (type[0] else ' ') == '&' bound nowhere { type = type[1..] else "" }
+    if (type[0] else ' ') != '[' { return Declared() }
+    type = type[1..] else ""
+  }
+  let end = first_position(for c in type where c == '=' or c == ';' or c == ']' or c == '\n') else length(type)
+  type = Texts.trimmed(type[0..end] else type)
+  return Declared(type = type[0..Texts.end_of_part(type, ' ')], home = goal.home)
+}
+
+// The token of the name that the elements ending with the token [last] are of, and how many brackets stand behind it.
+struct Named { token: u32 = nowhere taken: u32 = 0 }
+
+positional fn named_before(tree: &Grammar.Tree, last: u32) -> Named {
+  var name = last
+  var depth: u32 = 0
+  var taken: u32 = 0
+  while tree.tokens.text(name) == "]" or depth != 0 bound nowhere {
+    let word = tree.tokens.text(name)
+    if word == "]" { sat(depth += 1) }
+    if word == "[" {
+      sat(depth -= 1)
+      if depth == 0 { sat(taken += 1) }
+    }
+    if name == 0 { return Named() }
+    name -= 1
+  }
+  if (tree.tokens.kinds[name] else .End) != .Name { return Named() }
+  return Named(token = name, taken = taken)
 }
 
 // Puts the members of the type [of], and the functions that take one in front of a dot.
@@ -364,8 +440,14 @@ positional fn put_members(d: &Desks.Desk, p: &Place, of: &Goals.Goal, home: [u8]
     )
   }
   if not with_functions { return }
+  let is_state = tree.kind(of.node) == .State
   var item = Symbols.next_item(&tree, of.top, nowhere)
   while item != nowhere bound nowhere {
+    if is_state and tree.kind(item) == .Script {
+      let name = tree.titled(item)
+      let data = data_of(&r, of.home, name, "")
+      put(&d, &p, Candidate(label = name, sort = is_method, detail = shape(&d, &tree, item), order = '2', data = data))
+    }
     if tree.kind(item) == .Function and (of.home == home or tree.is_exported(item)) {
       if takes(&tree, item, &of) {
         let name = tree.titled(item)
@@ -413,17 +495,58 @@ export positional fn complete(d: &Desks.Desk, of: u32, at: u32, snippets: bool) 
   let before = if p.before == nowhere then "" else tree.tokens.text(p.before)
   let top = Goals.top_at(&tree, p.from)
   let r = &d.shell()[0].room
-  let item = Goals.item_at(&tree, p.from)
+  // At the first word of a module or a world somebody can write another one in front of it.
+  let is_front = top != 0 and tree.span(top).start == p.from
+  let item = if is_front then 0 else Goals.item_at(&tree, p.from)
   let start = if item != 0 then tree.span(item).start else if top != 0 then tree.span(top).start else 0
   let text = patched(&r, &p, start)
   let file = u64(Files.read(source = text, asked = .tree, by = &d.shell()[0].system))
   if file == 0 { return Hovers.nothing(&d) }
   d.write(",\"result\":{\"isIncomplete\":false,\"items\":[")
   let home = tree.own_name(top, 1)
-  if before == "." { put_behind_dot(&d, &p, file, home) } else { put_names(&d, &p, file, home, before, item, top) }
+  let is_plan = tree.kind(top) == .World or tree.kind(top) == .Node
+  if before == "." and is_plan {
+    put_of_world(&d, &p, top)
+  } else if before == "." {
+    put_behind_dot(&d, &p, file, home)
+  } else {
+    put_names(&d, &p, file, home, before, item, if is_front then 0 else top)
+  }
   d.write("]}")
   Desks.file_at(file)[0].arena.close()
   return true
+}
+
+// Puts what can stand behind a dot in the world [top]: what another world exports, or a module has.
+positional fn put_of_world(d: &Desks.Desk, p: &Place, top: u32) {
+  let tree = &Desks.file_at(p.file)[0].tree
+  let r = &d.shell()[0].room
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, p.of, tree.tokens.token(sat(p.before - 1)).start, &goal)
+  if not goal.is_there { return }
+  let of = &Desks.file_at(goal.file)[0].tree
+  let kind = of.kind(goal.node)
+  if kind == .World {
+    var node = wrap(goal.node + 1)
+    while node < of.node(goal.node).next bound nowhere {
+      let span = of.span(node)
+      let detail = Outlines.one_line(&d, of.tokens.source[span.start..span.end] else "")
+      if of.kind(node) == .Export {
+        put(&d, &p, Candidate(label = of.own_name(node, 1), sort = is_field, detail = detail, order = '1'))
+      }
+      node = of.node(node).next
+    }
+    return
+  }
+  // An instance with a name of its own says its module behind that.
+  if kind == .Instance {
+    let module = r.joined([of.tokens.text(wrap(of.node(goal.node).first + 2))])
+    Goals.find_module(&d, p.program, module, &goal)
+  }
+  if not goal.is_there { return }
+  put_items(&d, &p, &goal, false, false, '2')
+  Goals.find_item(&d, p.program, r.joined([goal.home]), "state", "", &goal)
+  if goal.is_there { put_members(&d, &p, &goal, "", false) }
 }
 
 // Puts what can stand behind a dot. [file] has the text that the checker gets.
@@ -469,10 +592,21 @@ positional fn put_behind_dot(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
     }
     return
   }
+  put_given(&d, &p, last)
+  if tree.tokens.text(last) == "host" { put_host(&d, &p) }
   let type = type_before(f.worths, dot.start)
   if type != "" {
-    if find_type(&d, &p, home, type, &goal) { put_members(&d, &p, &goal, home, true) }
+    put_of(&d, &p, home, type, home)
     return
+  }
+  // The checker says nothing of some that are in front of a mistake. What they are is written where they are declared.
+  let named = named_before(&tree, last)
+  if named.token != nowhere {
+    let own = declared_type(&d, &p, named.token, named.taken)
+    if own.type != "" {
+      put_of(&d, &p, own.home, own.type, home)
+      return
+    }
   }
   // A call that lacks a value is not checked further. What stands in front of the dot is, once it stands alone.
   let first = chain_start(&tree, last)
@@ -496,6 +630,85 @@ positional fn put_behind_dot(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
     if find_type(&d, &p, home, type_before(d.tried.worths, end), &goal) { put_members(&d, &p, &goal, home, true) }
   }
   Desks.file_at(alone)[0].arena.close()
+}
+
+// Puts what the type [type] has, which the module [from] calls that way, for the module [home].
+positional fn put_of(d: &Desks.Desk, p: &Place, from: [u8], type: [u8], home: [u8]) {
+  let goal = stack(Goals.Goal)
+  if find_type(&d, &p, from, type, &goal) {
+    put_members(&d, &p, &goal, home, true)
+    return
+  }
+  put_lanes(&d, &p, type)
+  // What stands for a member of a population has the name of that as its type.
+  Goals.find_item(&d, p.program, from, "state", type, &goal)
+  if goal.is_there { put_words(&d, &p, .member, "id.", '1') }
+}
+
+// Puts what the language itself gives to what ends with the token [last], a population, a port or a script.
+positional fn put_given(d: &Desks.Desk, p: &Place, last: u32) {
+  let tree = &Desks.file_at(p.file)[0].tree
+  let name = named_before(&tree, last).token
+  if name == nowhere { return }
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, p.of, tree.tokens.token(name).start, &goal)
+  if not goal.is_there or goal.is_local { return }
+  let of = &Desks.file_at(goal.file)[0].tree
+  let kind = of.kind(goal.node)
+  let span = of.span(goal.node)
+  let whole = of.tokens.source[span.start..span.end] else ""
+  if kind == .Script { put_words(&d, &p, .member, "script.", '1') }
+  if kind == .Input { put_words(&d, &p, .member, "port.", '3') }
+  if Symbols.is_member(&of, goal.node) and Texts.find(text = whole, part = "; ..") != none {
+    put_words(&d, &p, .member, "flock.", '1')
+  }
+}
+
+// Puts the words of the language that mean something in the place [at] and are shown with [front] first.
+positional fn put_words(d: &Desks.Desk, p: &Place, at: Vocabulary.Place, front: [u8], order: u8) {
+  for one in Vocabulary.words {
+    if one.place != at or one.text == "_" or not Texts.starts_with(text = one.shows, front = front) { continue }
+    let is_call = Texts.ends_with(text = one.shows, end = ")")
+    let sort = if at != .member then is_word else if is_call then is_method else is_property
+    put(&d, &p, Candidate(label = one.text, sort = sort, detail = one.shows, says = one.says, order = order))
+  }
+}
+
+// Puts the functions that the launcher gives a node.
+positional fn put_host(d: &Desks.Desk, p: &Place) {
+  let r = &d.shell()[0].room
+  for one in HostTables.entries {
+    let shows = Vocabulary.find_host(&r, one.name)
+    let insert = stack(Lists.List(u8))
+    r.push_all(&insert, one.name)
+    r.push(&insert, '(')
+    for k in 0..sat(u32(length(one.takes))) {
+      let name = Texts.nth_part(one.names, ' ', k)
+      if k != 0 { r.push_all(&insert, ", ") }
+      r.push_all(&insert, name)
+      r.push_all(&insert, " = ${")
+      r.push_number(&insert, u64(k) + 1)
+      r.push(&insert, ':')
+      r.push_all(&insert, name)
+      r.push(&insert, '}')
+    }
+    r.push(&insert, ')')
+    put(&d, &p, Candidate(label = one.name, sort = is_method, detail = shows, order = '1', insert = insert.used()))
+  }
+}
+
+// Puts the lanes of a vector of the type [type], such as `fixed64x3`.
+positional fn put_lanes(d: &Desks.Desk, p: &Place, type: [u8]) {
+  if length(type) < 3 { return }
+  let at = length(type) - 2
+  let count = Texts.parse_u64(text = type[at + 1..]) else { return }
+  if type[at] != 'x' or count < 2 or count > 4 { return }
+  let names = "xyzw"
+  for k in 0..4 {
+    if k < count {
+      put(&d, &p, Candidate(label = names[k..k + 1], sort = is_field, detail = type[0..at], order = '1'))
+    }
+  }
 }
 
 // The type of the longest expression in [worths] that ends at the byte [end], or nothing.
@@ -542,19 +755,26 @@ positional fn put_names(d: &Desks.Desk, p: &Place, file: u64, home: [u8], before
   let goal = stack(Goals.Goal)
   let from = &d.held(p.program)[0] else { return }
   let is_import = before == "import"
-  let is_type = before == ":" or before == "->" or before == "&"
+  let is_type = is_type_place(&p)
   let own = &Desks.file_at(p.file)[0].tree
+  if item != 0 { put_arms(&d, &p, file, home) }
   // The names that a call wants come first.
   if before == "(" or before == "," { put_labels(&d, &p) }
   if not is_import {
-    if not is_type and item != 0 { put_locals(&d, &p, file) }
+    if item != 0 { put_locals(&d, &p, file, is_type) }
+    if top != 0 and (own.kind(top) == .World or own.kind(top) == .Node) {
+      put_parts(&d, &p, top)
+      return
+    }
     if top != 0 {
       goal.is_there = true
       goal.file = p.file
       goal.top = top
       goal.home = home
       if own.kind(top) == .Module or own.kind(top) == .Interface {
-        put_items(&d, &p, &goal, true, before == ":" or before == "->", '3')
+        // An input can be questions to a function of another world, by the name of that.
+        put_items(&d, &p, &goal, true, is_type and own.kind(item) != .Input, '3')
+        put_fields(&d, &p, item, top, is_type)
       }
     }
   }
@@ -585,22 +805,137 @@ positional fn put_names(d: &Desks.Desk, p: &Place, file: u64, home: [u8], before
     }
   }
   if is_import { return }
-  if item == 0 {
+  // At the start of an item another one can stand too, or the word behind `export`.
+  let starts = item != 0 and is_start(&own, item, p.from)
+  if item == 0 or starts {
     for k in 0..length(Grammar.items) { put(&d, &p, Candidate(label = Grammar.items[k], order = '2')) }
     put(&d, &p, Candidate(label = "module", order = '2'))
     put(&d, &p, Candidate(label = "world", order = '2'))
+    put(&d, &p, Candidate(label = "interface", order = '2'))
+    put(&d, &p, Candidate(label = "node", order = '2'))
+    put(&d, &p, Candidate(label = "raw", order = '2'))
     return
   }
+  put_words(&d, &p, .inner, "", '6')
   for text in types {
     if text != "" { put(&d, &p, Candidate(label = text, sort = is_struct, order = if is_type then '1' else '5')) }
   }
-  if before == ":" or before == "->" { return }
+  if is_type { return }
   for k in 0..length(Grammar.reserved) { put(&d, &p, Candidate(label = Grammar.reserved[k], order = '5')) }
   for k in 1..length(Builtins.rows) {
     let name = Builtins.rows[k].text
     if Kinds.named(text = name) == none {
       put(&d, &p, Candidate(label = name, sort = is_function, order = '5', insert = r.joined([name, "($1)"])))
     }
+  }
+}
+
+// Puts the values of an enum where an arm of a `match` begins.
+positional fn put_arms(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
+  let tree = &Desks.file_at(p.file)[0].tree
+  if p.before == nowhere or Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "") != "" { return }
+  var k = sat(p.before + 1)
+  var depth: u32 = 0
+  while k > 0 bound nowhere {
+    k -= 1
+    let word = tree.tokens.text(k)
+    if word == "}" or word == ")" or word == "]" { sat(depth += 1) }
+    if word != "{" and word != "(" and word != "[" { continue }
+    if depth == 0 { break }
+    depth -= 1
+  }
+  if k < 2 or tree.tokens.text(k) != "{" { return }
+  let node = first(for n in 1..tree.node(0).next where tree.kind(n) == .Match
+      and tree.tokens.token(k).start > tree.span(n).start
+      and tree.span(wrap(n + 1)).end == tree.tokens.token(k - 1).end { n }) else { return }
+  if not d.try_item(p.of, file, p.from) { return }
+  let goal = stack(Goals.Goal)
+  if find_type(&d, &p, home, type_before(d.tried.worths, tree.span(wrap(node + 1)).end), &goal) {
+    if Desks.file_at(goal.file)[0].tree.kind(goal.node) == .Enum { put_members(&d, &p, &goal, home, false) }
+  }
+}
+
+// Whether what stands at the cursor is a type: behind `:` or `->`, also with `&` or `[` between.
+positional fn is_type_place(p: &Place) -> bool {
+  let tree = &Desks.file_at(p.file)[0].tree
+  var k = p.before
+  if k == nowhere { return false }
+  while k > 0 bound nowhere {
+    let word = tree.tokens.text(k)
+    if word != "&" and word != "[" { return word == ":" or word == "->" }
+    k -= 1
+  }
+  return false
+}
+
+// Whether the byte [at] lies in the words that the item [item] begins with, such as `export positional fn`.
+positional fn is_start(tree: &Grammar.Tree, item: u32, at: u32) -> bool {
+  let whole = tree.node(item)
+  for k in whole.first..max(whole.first, whole.end) {
+    if tree.tokens.token(k).start == at { return true }
+    let word = tree.tokens.text(k)
+    if word != "export" and word != "positional" { return false }
+  }
+  return false
+}
+
+// Puts the fields of the state where [item] can name them alone, as `tick` does.
+positional fn put_fields(d: &Desks.Desk, p: &Place, item: u32, top: u32, only_types: bool) {
+  let tree = &Desks.file_at(p.file)[0].tree
+  let kind = tree.kind(item)
+  let r = &d.shell()[0].room
+  let sees = kind == .Begin or kind == .Tick or kind == .Script or kind == .Pass or kind == .Migrate
+  var state = Symbols.next_item(&tree, top, nowhere)
+  while state != nowhere and tree.kind(state) != .State bound nowhere { state = Symbols.next_item(&tree, top, state) }
+  if state == nowhere { return }
+  let home = tree.own_name(top, 1)
+  put(&d, &p, Candidate(label = "State", sort = is_struct, order = '3', data = data_of(&r, home, "state", "")))
+  if not sees or only_types { return }
+  put(&d, &p, Candidate(label = "state", sort = is_variable, order = '3', data = data_of(&r, home, "state", "")))
+  for node in sat(state + 1)..max(sat(state + 1), tree.node(state).next) {
+    if not Symbols.is_member(&tree, node) { continue }
+    let name = tree.own_name(node, 0)
+    let span = tree.span(node)
+    let whole = tree.tokens.source[span.start..span.end] else ""
+    let detail = Outlines.one_line(&d, whole[length(name)..] else "")
+    let data = data_of(&r, home, "state", name)
+    put(&d, &p, Candidate(label = name, sort = is_field, detail = detail, order = '2', data = data))
+  }
+}
+
+// Puts what can stand in the world or the node [top]: the words that begin a part, the names of its parts, and modules.
+positional fn put_parts(d: &Desks.Desk, p: &Place, top: u32) {
+  let tree = &Desks.file_at(p.file)[0].tree
+  let r = &d.shell()[0].room
+  let line = Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "")
+  if line == "" { put_words(&d, &p, .world, "", '2') }
+  let is_port = Texts.starts_with(text = line, front = "port ")
+  if is_port {
+    // The worlds that somebody can ask.
+    let from = &d.held(p.program)[0] else { return }
+    for part in from.session.parts.used() {
+      if part.sort == .world { put(&d, &p, Candidate(label = part.name, sort = is_module, order = '1')) }
+    }
+    put_words(&d, &p, .inner, "name: Type from", '3')
+    return
+  }
+  var node = wrap(top + 1)
+  while node < tree.node(top).next bound nowhere {
+    let kind = tree.kind(node)
+    let nth: u32 = if kind == .Instance then 0 else 1
+    let is_name = kind == .Seat
+        or kind == .Port
+        or kind == .Instance
+        or (kind == .Export and Texts.ends_with(text = line, end = "from"))
+    let name = tree.own_name(node, nth)
+    if is_name and name != "" { put(&d, &p, Candidate(label = name, sort = is_variable, order = '1')) }
+    node = tree.node(node).next
+  }
+  put_words(&d, &p, .inner, "", '6')
+  let from = &d.held(p.program)[0] else { return }
+  for part in from.session.parts.used() {
+    if u8(part.sort) > u8(Sessions.Sort.platform) { continue }
+    put(&d, &p, Candidate(label = part.name, sort = is_module, order = '3', data = data_of(&r, part.name, "", "")))
   }
 }
 
@@ -626,18 +961,42 @@ const types: [[u8]] = [
   "float16",
   "float32",
   "ptr",
+  "Host",
+  "fixed64x2",
+  "fixed64x3",
+  "fixed64x4",
+  "unit64x2",
+  "unit64x3",
+  "unit64x4",
+  "float32x2",
+  "float32x3",
+  "float32x4",
+  "u32x2",
+  "u32x3",
+  "u32x4",
+  "i32x2",
+  "i32x3",
+  "i32x4",
 ]
 
 struct Label { text: [u8] }
 
-// Puts the variables and parameters that are there at the cursor in the text of [file].
-positional fn put_locals(d: &Desks.Desk, p: &Place, file: u64) {
+// Puts the variables and parameters that are there at the cursor in the text of [file], or with [only_types] the types
+// alone that the item leaves open.
+positional fn put_locals(d: &Desks.Desk, p: &Place, file: u64, only_types: bool) {
   let tree = &Desks.file_at(file)[0].tree
   let item = Goals.item_at(&tree, p.from)
   if item == 0 { return }
   let r = &d.shell()[0].room
   let end = tree.node(item).next
   let known = stack(Lists.List(Label))
+  let whole = tree.node(item)
+  for k in whole.first..max(whole.first, whole.end) {
+    if Goals.is_open_type(&tree, k) {
+      put(&d, &p, Candidate(label = tree.tokens.text(k), sort = is_struct, order = '1'))
+    }
+  }
+  if only_types { return }
   var block = nowhere
   for node in item..max(item, end) {
     let kind = tree.kind(node)
@@ -662,7 +1021,7 @@ positional fn put_locals(d: &Desks.Desk, p: &Place, file: u64) {
       let at = tree.own_token_of(id = node, kind = .Name, nth = nth) else { break }
       let name = tree.tokens.text(at)
       if nth < first and kind != .Bindings { continue }
-      if is_reserved(name) or name == filler { continue }
+      if is_reserved(name) or name == filler or name == "_" { continue }
       if any(for one in known.used() { one.text == name }) { continue }
       r.push(&known, Label(text = name))
       let detail = if kind == .Parameter
@@ -740,13 +1099,27 @@ positional fn put_labels(d: &Desks.Desk, p: &Place) {
   let call = call_around(&p)
   if call.name == nowhere { return }
   let goal = stack(Goals.Goal)
+  let word = tree.tokens.text(call.name)
+  let top = Goals.top_at(&tree, p.from)
+  if tree.kind(top) == .World or tree.kind(top) == .Node {
+    // An instance gets its inputs, and what its state begins with.
+    Goals.find_module(&d, p.program, word, &goal)
+    if goal.is_there { put_inputs(&d, &p, &goal, call, true) }
+    return
+  }
+  if word == "tick" or word == "begin" {
+    put_label(&d, &p, call, "own", ": &State")
+    goal.file = p.file
+    goal.top = top
+    put_inputs(&d, &p, &goal, call, false)
+    return
+  }
   if not find_called(&d, &p, call.name, &goal) { return }
   let of = &Desks.file_at(goal.file)[0].tree
   let kind = of.kind(goal.node)
   if of.is_positional(goal.node) { return }
   let all = if kind == .Struct then goal.node else parameters(&of, goal.node)
   if all == nowhere { return }
-  let r = &d.shell()[0].room
   var skip = if kind == .Struct then 0 else led(&d, &p, call.name, &goal)
   for node in sat(all + 1)..max(sat(all + 1), of.node(all).next) {
     if of.kind(node) != .Parameter and not Symbols.is_member(&of, node) { continue }
@@ -754,13 +1127,34 @@ positional fn put_labels(d: &Desks.Desk, p: &Place) {
       skip -= 1
       continue
     }
-    let name = of.own_name(node, 0)
-    let is_given = any(for k in call.open..sat(p.before + 1) {
-      tree.tokens.text(k) == name and tree.tokens.text(sat(k + 1)) == "="
-    })
-    if is_given { continue }
-    let label = r.joined([name, " = "])
-    put(&d, &p, Candidate(label = label, sort = is_property, detail = type_of(&d, &of, node), order = '0'))
+    put_label(&d, &p, call, of.own_name(node, 0), type_of(&d, &of, node))
+  }
+}
+
+// Puts the name [name] of a value of the call [call], if that has none for it yet.
+positional fn put_label(d: &Desks.Desk, p: &Place, call: Call, name: [u8], detail: [u8]) {
+  let tree = &Desks.file_at(p.file)[0].tree
+  let is_given = any(for k in call.open..sat(p.before + 1) {
+    tree.tokens.text(k) == name and tree.tokens.text(sat(k + 1)) == "="
+  })
+  if is_given { return }
+  let label = d.shell()[0].room.joined([name, " = "])
+  put(&d, &p, Candidate(label = label, sort = is_property, detail = detail, order = '0'))
+}
+
+// Puts the names of the inputs of the module [of] for the call [call], and with [with_state] of what its state has.
+positional fn put_inputs(d: &Desks.Desk, p: &Place, of: &Goals.Goal, call: Call, with_state: bool) {
+  let tree = &Desks.file_at(of.file)[0].tree
+  var item = Symbols.next_item(&tree, of.top, nowhere)
+  while item != nowhere bound nowhere {
+    let kind = tree.kind(item)
+    if kind == .Input { put_label(&d, &p, call, tree.titled(item), type_of(&d, &tree, item)) }
+    if kind == .State and with_state {
+      for node in sat(item + 1)..max(sat(item + 1), tree.node(item).next) {
+        if Symbols.is_member(&tree, node) { put_label(&d, &p, call, tree.own_name(node, 0), type_of(&d, &tree, node)) }
+      }
+    }
+    item = Symbols.next_item(&tree, of.top, item)
   }
 }
 

@@ -11,6 +11,7 @@ import Supplies
 import Symbols
 import Texts
 import Views
+import Vocabulary
 
 const nowhere: u32 = greatest(u32)
 
@@ -65,6 +66,8 @@ export positional fn hover(d: &Desks.Desk, of: u32, at: u32) -> bool {
   let place = tree.tokens.token(token)
   let whole = stack(Lists.List(u8))
   let worth = worth_around(&d, of, place.start, place.end)
+  let word = stack(Vocabulary.Word("", .inner, "", ""))
+  if not goal.is_there { find_word(&d, &tree, token, &word) }
   if goal.is_local {
     r.push_all(&whole, "```puck\n")
     r.push_all(&whole, goal.member)
@@ -78,6 +81,13 @@ export positional fn hover(d: &Desks.Desk, of: u32, at: u32) -> bool {
     let is_value = kind == .Function or kind == .Field or kind == .Member or kind == .Constant or kind == .Input
     let is_here = place.start != goal.start or own.file != goal.file
     if is_value and is_here and worth.range != "" {
+      r.push_all(&whole, "\n\nHere: `")
+      put_worth(&r, &whole, worth)
+      r.push_all(&whole, "`")
+    }
+  } else if word.shows != "" {
+    put_word(&r, &whole, word)
+    if word.place == .function and worth.end != 0 {
       r.push_all(&whole, "\n\nHere: `")
       put_worth(&r, &whole, worth)
       r.push_all(&whole, "`")
@@ -97,6 +107,48 @@ export positional fn hover(d: &Desks.Desk, of: u32, at: u32) -> bool {
   return true
 }
 
+// Puts what the word [word] of the language means behind [to], as Markdown.
+positional fn put_word(r: &Supplies.Supply, to: &Lists.List(u8), word: Vocabulary.Word) {
+  r.push_all(&to, "```puck\n")
+  r.push_all(&to, word.shows)
+  r.push_all(&to, "\n```")
+  if word.says == "" { return }
+  r.push_all(&to, "\n\n")
+  r.push_all(&to, word.says)
+}
+
+// Has [to] be what the token [token] means as a word of the language, where it declares and names nothing.
+positional fn find_word(d: &Desks.Desk, tree: &Grammar.Tree, token: u32, to: &Vocabulary.Word) {
+  let text = tree.tokens.text(token)
+  let before = tree.tokens.text(sat(token - 1))
+  let is_called = tree.tokens.text(wrap(token + 1)) == "("
+  let callee = Symbols.callee_at(&tree, token)
+  if callee != nowhere and tree.tokens.text(sat(callee - 2)) == "host" {
+    let shows = Vocabulary.find_host(&d.shell()[0].room, tree.tokens.text(callee))
+    to = Vocabulary.Word("", .function, shows, "")
+    return
+  }
+  if before == "." {
+    let is_hosts = is_called and tree.tokens.text(sat(token - 2)) == "host"
+    if not is_hosts and Vocabulary.find(text, .member, &to) { return }
+    to = Vocabulary.Word("", .function, if is_hosts then Vocabulary.find_host(&d.shell()[0].room, text) else "", "")
+    return
+  }
+  if is_called and Vocabulary.find(text, .function, &to) { return }
+  if Vocabulary.find(text, .statement, &to) or Vocabulary.find_type(text, &to) { return }
+  // What begins an item or a part of a world stands first in it, or behind `export`, `positional` and `raw`.
+  let top = Goals.top_at(&tree, tree.tokens.token(token).start)
+  let kind = tree.kind(top)
+  let is_first = any(for node in top..max(top, tree.node(top).next) { tree.node(node).first == token })
+      or before == "export"
+      or before == "positional"
+      or before == "raw"
+  let is_inside = (kind == .World or kind == .Node) and token != tree.node(top).first
+  if is_first and is_inside and Vocabulary.find(text, .world, &to) { return }
+  if is_first and Vocabulary.find(text, .item, &to) { return }
+  let _ = Vocabulary.find(text, .inner, &to)
+}
+
 /// Answers with nothing.
 export positional fn nothing(d: &Desks.Desk) -> bool {
   d.write(",\"result\":null")
@@ -112,6 +164,7 @@ positional fn first_worth(d: &Desks.Desk, of: u32, goal: &Goals.Goal) -> Worth {
   for node in 0..sat(u32(length(tree.nodes))) {
     let whole = tree.node(node)
     if token < whole.first or token >= whole.end { continue }
+    if Goals.is_open_type(&tree, token) { return Worth(end = 1, type = tree.tokens.text(wrap(token + 2))) }
     let kind = tree.kind(node)
     if kind != .Parameter and kind != .Let and kind != .Var { continue }
     if (tree.own_token_of(id = node, kind = .Name, nth = if kind == .Parameter then 0 else 1) else nowhere) != token {
@@ -157,6 +210,13 @@ positional fn last_part(tree: &Grammar.Tree, node: u32) -> u32 {
   return last
 }
 
+// The word before the name of what holds items, with a space.
+positional fn word_of(kind: Grammar.SyntaxKind) -> [u8] {
+  if kind == .Interface { return "interface " }
+  if kind == .World { return "world " }
+  return if kind == .Node then "node " else "module "
+}
+
 /// Puts how [goal] is declared and what its comment says behind [to], for an editor that reads Markdown.
 export positional fn put_goal(r: &Supplies.Supply, to: &Lists.List(u8), goal: &Goals.Goal) {
   let tree = &Desks.file_at(goal.file)[0].tree
@@ -172,15 +232,17 @@ export positional fn put_goal(r: &Supplies.Supply, to: &Lists.List(u8), goal: &G
     r.push_all(&to, goal.name)
     r.push_all(&to, "`")
   } else if goal.node == goal.top {
-    r.push_all(&to, if kind == .Interface then "interface " else if kind == .Module then "module " else "")
+    r.push_all(&to, word_of(kind))
     r.push_all(&to, goal.home)
     r.push_all(&to, "\n```")
   } else {
     if goal.home != "" {
-      r.push_all(&to, "module ")
+      r.push_all(&to, word_of(tree.kind(goal.top)))
       r.push_all(&to, goal.home)
       r.push_all(&to, "\n")
     }
+    // What a world exports is no item of a module.
+    if kind == .Export { r.push_all(&to, "export ") }
     r.push_all(&to, Answers.head(&tree, goal.node, 8))
     r.push_all(&to, "\n```")
   }
@@ -259,14 +321,11 @@ export positional fn references(d: &Desks.Desk, of: u32, at: u32, with_own: bool
   let r = &d.shell()[0].room
   Goals.uses(&d, of, &goal, &r, &all)
   d.write(",\"result\":[")
-  var is_first = true
-  if with_own and goal.is_there and goal.path != "" and not goal.is_local {
-    write_location(&d, goal.path, goal.file, goal.start, goal.end)
-    is_first = false
-  }
+  let has_own = with_own and goal.is_there and goal.path != ""
+  if has_own { write_location(&d, goal.path, goal.file, goal.start, goal.end) }
+  var is_first = not has_own
   for one in all.used() {
-    let is_own = one.start == goal.start and one.path == goal.path
-    if is_own and (not with_own or not is_first) { continue }
+    if one.start == goal.start and one.path == goal.path { continue }
     if not is_first { d.write(",") }
     is_first = false
     write_location(&d, one.path, one.file, one.start, one.end)
@@ -283,6 +342,7 @@ export positional fn highlight(d: &Desks.Desk, of: u32, at: u32) -> bool {
   let all = stack(Lists.List(Goals.Use))
   let r = &d.shell()[0].room
   Goals.uses_in(&d, of, &goal, &r, &all)
+  Goals.arguments_in(&d, of, &goal, &r, &all)
   d.write(",\"result\":[")
   var is_first = true
   if goal.is_there and not goal.is_local and goal.path == own.path {

@@ -22,6 +22,7 @@ import Symbols
 import Texts
 import Usage
 import Views
+import Vocabulary
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
@@ -223,6 +224,20 @@ positional fn put_sentence(m: &Shell.Shell, text: [u8], path: [u8], line: u32, w
 }
 
 // Says two sentences of the specification: rather those that introduce the word, and the word alone.
+// Says what [asked] means as a word of the language, in each place where it does.
+positional fn say_words(a: &Answers.Answer, asked: [u8]) -> u32 {
+  var said: u32 = 0
+  for one in Vocabulary.words {
+    if one.text != asked { continue }
+    sat(said += 1)
+    a.say(one.shows)
+    a.say("\n  ")
+    a.say(one.says)
+    a.say("\n")
+  }
+  return said
+}
+
 positional fn say_described(a: &Answers.Answer, m: &Shell.Shell, word: [u8]) -> u32 {
   let all = stack(Lists.List(Sentence))
   describe(&m, word, &all)
@@ -283,7 +298,8 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   let is_plain = not any(for c in asked { c == '.' })
   var told: u32 = 0
   if is_plain {
-    told = say_described(&a, &m, asked)
+    told = say_words(&a, asked)
+    sat(told += say_described(&a, &m, asked))
     sat(told += say_modules(&a, asked))
     let has_standard = any(for n in found.used() { is_standard(&a, n) })
     if not has_standard { sat(told += say_near(&a, all.used(), asked)) }

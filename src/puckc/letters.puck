@@ -62,7 +62,7 @@ positional fn put(box: &Box, at: u64) {
   box.last = at
   unlock(&box)
   let _ = atomic_add(u32, address(box.bell), 1)
-  Os.wake(at = address(box.bell), count = 1)
+  Os.wake(at = address(box.bell), count = greatest(u32))
 }
 
 /// Puts [text] into [box] as a letter of the sort [sort]. Any thread may do this.

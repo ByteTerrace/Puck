@@ -245,20 +245,29 @@ positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) -> bool {
 /// after this. A file that cannot be written costs the next process a check and nothing else.
 export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) { give(&m, &s, out, false) }
 
+/// Does [put] for the module or interface at [at] alone, so that somebody can do something else between two of them.
+export positional fn put_one(m: &Shell.Shell, s: &Sessions.Session, out: [u8], at: u32) {
+  let folder = m.kept_in(out)
+  if at == 0 and folder != "" and s.own != "" { give_results(&m, &Commands.kept_of(&m)[0].lines, "lines") }
+  if s.own != "" { give_one(&m, &s, at, folder, false) }
+}
+
 positional fn give(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) {
   let kept = &Commands.kept_of(&m)[0]
   let folder = m.kept_in(out)
   if folder != "" and s.own != "" {
     give_results(&m, &kept.lines, "lines")
   }
-  for k in 0..s.parts.count {
-    let mark = m.arena.mark()
-    let first = path_of(&m, &s, k, folder, alone, 0)
-    let bytes = if first == "" then "" else s.lasting(k, &m.room)
-    let path = if bytes == "" or m.shared == "" then first else free_path(&m, &s, k, folder, alone, bytes)
-    if bytes != "" and path != "" { m.keep(path, bytes) }
-    m.arena.reset(mark)
-  }
+  for k in 0..s.parts.count { give_one(&m, &s, k, folder, alone) }
+}
+
+positional fn give_one(m: &Shell.Shell, s: &Sessions.Session, at: u32, folder: [u8], alone: bool) {
+  let mark = m.arena.mark()
+  let first = path_of(&m, &s, at, folder, alone, 0)
+  let bytes = if first == "" then "" else s.lasting(at, &m.room)
+  let path = if bytes == "" or m.shared == "" then first else free_path(&m, &s, at, folder, alone, bytes)
+  if bytes != "" and path != "" { m.keep(path, bytes) }
+  m.arena.reset(mark)
 }
 
 // The file where [bytes] of the module or interface at [at] go in a folder that others share, or nothing if one of its

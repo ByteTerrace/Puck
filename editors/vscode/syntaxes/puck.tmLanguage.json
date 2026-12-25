@@ -5,6 +5,7 @@
     { "include": "#comments" },
     { "include": "#text" },
     { "include": "#head" },
+    { "include": "#plans" },
     { "include": "#declarations" },
     { "include": "#control" },
     { "include": "#words" },
@@ -37,6 +38,7 @@
     },
     "text": {
       "patterns": [
+        { "name": "string.quoted.triple.puck", "begin": "\"\"\"\\s*$", "end": "^\\s*\"\"\"" },
         {
           "name": "string.quoted.double.puck",
           "begin": "\"",
@@ -128,6 +130,12 @@
     "control": {
       "patterns": [
         {
+          "match": "^\\s*(wait)(?=\\s+[A-Za-z_0-9(])",
+          "captures": {
+            "1": { "name": "keyword.control.puck" }
+          }
+        },
+        {
           "name": "keyword.control.puck",
           "match": "\\b(if|then|else|for|in|while|bound|unbounded|return|break|continue|match|discard|where|until|when|via|depth|ends|since|keeps|from|retired)\\b(?!\\s*[:.(=])"
         },
@@ -143,7 +151,7 @@
         { "name": "constant.language.puck", "match": "\\b(true|false|null|none)\\b" },
         {
           "name": "support.function.builtin.puck",
-          "match": "\\b(wrap|sat|min|max|clamp|abs|least|greatest|bits|popcount|lzcnt|tzcnt|raw|from_raw|unit_from_raw|round|floor|ceil|sqrt|length|stack|size|address|load|store|view_from_pointer|room|count|sum|any|all|first|first_position|positions|atomic_add|atomic_exchange|unsigned|signed|wide|shown|latest|migrated)\\b(?=\\s*\\()"
+          "match": "\\b(wrap|sat|min|max|clamp|abs|least|greatest|bits|unsigned|signed|wide|popcount|lzcnt|tzcnt|raw|from_raw|unit_from_raw|round|floor|length|stack|room|size|load|store|address|view_from_pointer|atomic_exchange|atomic_add|atomic_compare_exchange|cpuid|xcr0|sha256_rnds2|sha256_msg1|sha256_msg2|next_random|random_at|hash|rotl|rotr|bswap|deposit|extract|mul_wide|clmul|crc32|isqrt|sqrt|unit_vector|corner|sin_turns|cos_turns|angle_turns|fract|exp|pow|smoothstep|shown|shown_now|shown_before|latest|add_carry|sub_borrow|count|sum|any|all|first|first_position|positions|look_up|pack|migrated)\\b(?=\\s*\\()"
         }
       ]
     },
@@ -157,6 +165,13 @@
     },
     "numbers": {
       "patterns": [
+        {
+          "match": "(?<![A-Za-z_0-9.])([0-9]+)\\s+(B|KiB|MiB|GiB|ns|us|ms|seconds?)\\b",
+          "captures": {
+            "1": { "name": "constant.numeric.puck" },
+            "2": { "name": "keyword.other.unit.puck" }
+          }
+        },
         {
           "match": "(?<![A-Za-z_0-9])(0x[0-9A-Fa-f]+?|0b[01]+|[0-9]+(?:\\.[0-9]+)?(?:e[+-]?[0-9]+)?)((?:[iu](?:8|16|32|64|128|256)|fixed32|fixed64|unit64|snorm16|float16|float32)(?:x[0-9]+)?)?\\b",
           "captures": {
@@ -205,6 +220,56 @@
         { "name": "punctuation.section.array.puck", "match": "[\\[\\]]" },
         { "name": "punctuation.section.block.puck", "match": "[{}]" },
         { "name": "punctuation.section.group.puck", "match": "[()]" }
+      ]
+    },
+    "plans": {
+      "patterns": [
+        {
+          "match": "^\\s*(rate|worlds|retiring)(?=\\s+[0-9])",
+          "captures": {
+            "1": { "name": "keyword.declaration.world.puck" }
+          }
+        },
+        {
+          "match": "^\\s*(os)\\s+(windows|linux|web)\\b",
+          "captures": {
+            "1": { "name": "keyword.declaration.world.puck" },
+            "2": { "name": "constant.language.puck" }
+          }
+        },
+        {
+          "match": "^\\s*(entry)(?=\\s+[A-Za-z_])",
+          "captures": {
+            "1": { "name": "keyword.declaration.world.puck" }
+          }
+        },
+        {
+          "match": "^\\s*(budget)(?=\\s*\\{)",
+          "captures": {
+            "1": { "name": "keyword.declaration.world.puck" }
+          }
+        },
+        {
+          "match": "^\\s*(seat)\\s+([A-Za-z_][A-Za-z_0-9]*)(?:\\s+(from)\\s+([A-Za-z_][A-Za-z_0-9]*))?",
+          "captures": {
+            "1": { "name": "keyword.declaration.world.puck" },
+            "2": { "name": "variable.other.readwrite.puck" },
+            "3": { "name": "keyword.control.puck" },
+            "4": { "name": "entity.name.function.puck" }
+          }
+        },
+        {
+          "match": "^\\s*(port)\\s+([A-Za-z_][A-Za-z_0-9]*)\\s+(from)\\s+(?:(new)\\s+(?=[A-Za-z_]))?([A-Za-z_][A-Za-z_0-9]*)(\\.)([A-Za-z_][A-Za-z_0-9]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.world.puck" },
+            "2": { "name": "variable.other.readwrite.puck" },
+            "3": { "name": "keyword.control.puck" },
+            "4": { "name": "keyword.control.puck" },
+            "5": { "name": "entity.name.namespace.puck" },
+            "6": { "name": "punctuation.accessor.puck" },
+            "7": { "name": "variable.object.property.puck" }
+          }
+        }
       ]
     }
   }

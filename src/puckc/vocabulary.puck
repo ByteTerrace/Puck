@@ -1,0 +1,697 @@
+/// What the words of the language mean, for `puckc ask` and for editors: those that begin items and statements, the
+/// types, and the functions that need no import. The [reference](../../spec/lang.md) has all rules of them.
+module Vocabulary
+import Builtins
+import Grammar
+import HostTables
+import Kinds
+import Supplies
+import Texts
+
+/// Where a word means that.
+export enum Place: u8 {
+  item = 0       /// It begins an item of a module, or what holds items.
+  statement = 1  /// It is part of statements and expressions, and no name.
+  type = 2       /// It is a type.
+  function = 3   /// It is a function, with `(` behind it.
+  world = 4      /// It begins a part of a world or a node.
+  inner = 5      /// It means this in some places only, and is a name elsewhere.
+  member = 6     /// It stands behind a dot.
+}
+
+/// A word: how one writes it, and what that does, as Markdown.
+export positional struct Word { text: [u8] place: Place shows: [u8] says: [u8] }
+
+/// All of them. A word can mean something else in another place.
+export const words: [Word] = [
+  (
+    "module",
+    .item,
+    "module Name",
+    "Begins a module: all items down to the next one belong to it. `raw module` may use addresses."
+  ),
+  (
+    "interface",
+    .item,
+    "interface Name { fn f() -> u32 }",
+    "Functions that each system has its own module for, which says `implements` and the name."
+  ),
+  (
+    "world",
+    .item,
+    "world name { rate 60 Module() budget { cpu 1 MiB, gpu 1 MiB } }",
+    "Something that runs: a tick rate, instances of modules, and what it may take. With `by key` there is one for each key."
+  ),
+  ("node", .item, "node Name { os windows ... entry Module() budget { ... } }", "What runs the worlds on one system."),
+  (
+    "import",
+    .item,
+    "import Module",
+    "Names a module that this one uses. `Module.name` works without it too, unless something here has that name."
+  ),
+  (
+    "input",
+    .item,
+    "input name: Type",
+    "What a world gives the instance: an earlier instance, a seat, a port, or a number, which can have a default."
+  ),
+  (
+    "state",
+    .item,
+    "state { field: Type = value }",
+    "What the module keeps from tick to tick. It is saved, and is the same on every machine."
+  ),
+  (
+    "random",
+    .item,
+    "random name",
+    "A source of random numbers, for `next_random(name)` and `random_at(name, i)`. A `timeless` one repeats in every tick."
+  ),
+  ("const", .item, "const name: Type = value", "A value that is worked out when the program is made."),
+  (
+    "struct",
+    .item,
+    "struct Name { member: Type = value }",
+    "Values with names, that go together. A `where` behind the `}` says what always holds."
+  ),
+  (
+    "enum",
+    .item,
+    "enum Name { one two(u32) }",
+    "One of several variants, each with a payload if it has one. `enum Name: u32 { one = 1 }` has numbers instead."
+  ),
+  ("flags", .item, "flags Name: u32 { read = 1 write = 2 }", "A set of bits with names, for `|`, `&`, `^` and `~`."),
+  ("begin", .item, "begin { ... }", "Runs once, when the instance is new. The state has its defaults then."),
+  ("tick", .item, "tick { ... }", "Runs at the rate of the world. It sees the inputs and changes the state."),
+  (
+    "migrate",
+    .item,
+    "migrate { field = old.field }",
+    "Takes the state over from the version before, which it reads through `old`."
+  ),
+  (
+    "fn",
+    .item,
+    "fn name(a: Type) -> Type { ... }",
+    "A function. A call says the names of what it gives, in this order: `name(a = 1)`."
+  ),
+  (
+    "positional",
+    .item,
+    "positional fn name(a: Type) { ... }",
+    "A function or a struct whose parts are given without their names: `name(1)`."
+  ),
+  (
+    "export",
+    .item,
+    "export fn name()",
+    "Lets other modules see the item. In a world, lets other worlds see a field or a function."
+  ),
+  (
+    "foreign",
+    .item,
+    "foreign c \"library\" { fn name(a: u32) -> u32 }",
+    "Functions that are no Puck code, with the convention by which they are called."
+  ),
+  ("cell", .item, "cell name", "A place for an address that the system fills. Only raw modules have them."),
+  ("entry", .item, "entry(start: ptr) -> u32 { ... }", "Where a program starts. What it returns is the exit code."),
+  (
+    "pass",
+    .item,
+    "pass name: graphics(screen) { ... }",
+    "What the graphics processor does in each frame. With `compute(n)` it works out n values for later passes."
+  ),
+  (
+    "example",
+    .item,
+    "example { f(a = 1) == 2 }",
+    "Runs with `puckc check`. Each line of it that is a truth value must hold."
+  ),
+  ("property", .item, "property(a: u32, b: u32) { ... }", "Must hold for all inputs, and is tried with many."),
+  (
+    "identity",
+    .item,
+    "identity(x: u32) { f(x = f(x = x)) == x when x > 0 }",
+    "Both sides must be the same for all inputs. With `=>` the compiler puts the right side in the place of the left one."
+  ),
+  (
+    "workload",
+    .item,
+    "workload(x: u64 in 0..100) { f(x = x) }",
+    "What a function usually gets, by which the compiler lays out and prices its code."
+  ),
+  (
+    "script",
+    .item,
+    "script name(a: Type) { ... wait 2 seconds ... }",
+    "Code of a module that goes on over many ticks. `tick` starts it, and `name.running` says whether it goes on."
+  ),
+  ("rules", .item, "rules { x + 0 => x }", "What the operators can become. Only the module `OperatorRules` has them."),
+  (
+    "let",
+    .statement,
+    "let name = value",
+    "A name for a value, which stays. With `else { ... }` behind it, that runs if there is no value, and leaves."
+  ),
+  ("var", .statement, "var name = value", "A variable that can change."),
+  (
+    "if",
+    .statement,
+    "if condition { ... } else { ... }",
+    "As a value: `if condition then a else b`. `if let x = maybe { ... }` runs if there is a value."
+  ),
+  ("then", .statement, "if condition then a else b", "The value if the condition holds."),
+  (
+    "else",
+    .statement,
+    "value else other",
+    "The other value where the first is `none`, out of range, or does not fit. Of an `if`, what counts if its condition does not hold."
+  ),
+  (
+    "for",
+    .statement,
+    "for i in 0..n { ... }",
+    "Goes over numbers, or over the elements of a view. With `where c` it takes only those for which c holds."
+  ),
+  ("in", .statement, "n: u32 in 1..=8", "Between which numbers a value lies. Of a `for`, what it goes over."),
+  (
+    "while",
+    .statement,
+    "while condition bound 100 { ... }",
+    "Goes on while the condition holds, and at most as often as `bound` says."
+  ),
+  (
+    "bound",
+    .statement,
+    "while condition bound 100 { ... } else { ... }",
+    "How often a loop turns at most. The `else` runs if it was not done by then."
+  ),
+  (
+    "unbounded",
+    .statement,
+    "while condition unbounded { ... }",
+    "Lets a loop turn as often as it wants. Worlds have none."
+  ),
+  ("return", .statement, "return value", "Leaves the function with this value."),
+  ("break", .statement, "break", "Leaves the innermost loop."),
+  ("continue", .statement, "continue", "Goes on with the next turn of the innermost loop."),
+  ("true", .statement, "true", "The truth value of what holds."),
+  ("false", .statement, "false", "The truth value of what does not hold."),
+  ("null", .statement, "null", "The address 0, for a `ptr`."),
+  ("not", .statement, "not a", "Whether a does not hold."),
+  ("and", .statement, "a and b", "Whether both hold. If a does not, b is not worked out."),
+  ("or", .statement, "a or b", "Whether one of them holds. If a does, b is not worked out."),
+  ("old", .statement, "old.field", "The state of the version before, in `migrate`."),
+  (
+    "match",
+    .statement,
+    "match value { one { ... } two(x) { ... } else { ... } }",
+    "Runs the arm of the variant or the number that the value is."
+  ),
+  ("none", .inner, "none", "No value, in a `T?`."),
+  (
+    "where",
+    .inner,
+    "where condition",
+    "Of a function, what each call must keep to. Of a loop, which elements it takes. Of a struct, what always holds."
+  ),
+  ("implements", .inner, "module Name implements Interface", "Says of which interface this module has the functions."),
+  (
+    "raw",
+    .inner,
+    "raw module Name",
+    "A module that may use addresses. As a function, `raw(x)` is the whole number that a fixed-point one is stored as."
+  ),
+  (
+    "timeless",
+    .inner,
+    "random name timeless",
+    "A random source that gives the same numbers in every tick. Only `random_at` reads it."
+  ),
+  (
+    "retired",
+    .inner,
+    "retired name",
+    "A field, a variant or a flag that is gone, and whose place in saved states nothing else may take."
+  ),
+  (
+    "wait",
+    .inner,
+    "wait 2 seconds",
+    "Lets a script go on later: after so many ticks or seconds, or with `wait until c` once c holds."
+  ),
+  (
+    "until",
+    .inner,
+    "until c { ... } else { ... }",
+    "Leaves the block of a script for the `else` as soon as c holds, or after so many seconds."
+  ),
+  ("seconds", .inner, "wait 2 seconds", "Counts seconds and not ticks."),
+  ("rate", .world, "rate 60", "How often in a second the world ticks. It divides 50400."),
+  ("seat", .world, "seat pad", "What a player's controls give the inputs that the name is bound to."),
+  ("port", .world, "port name from world.export", "Binds an input to what another world exports."),
+  ("export", .world, "export name = Module.item", "Lets other worlds read a field or call a function of an instance."),
+  ("budget", .world, "budget { cpu 256 KiB, gpu 1 MiB }", "How much memory it may take at most."),
+  ("os", .world, "os windows", "The system that the node is for: `windows`, `linux` or `web`."),
+  ("worlds", .world, "worlds 4096", "How many worlds can run at once."),
+  (
+    "retiring",
+    .world,
+    "retiring 2",
+    "How many earlier versions of the programs can wait to be given back before a new one has to wait."
+  ),
+  ("entry", .world, "entry Module()", "The instance whose `run` the node starts with."),
+  (
+    "vertex",
+    .inner,
+    "vertex(i: vertex_index) -> (position, ink: float32x3) { ... }",
+    "Says where each corner of the triangles lies, and what goes on to `fragment`."
+  ),
+  ("fragment", .inner, "fragment(ink: float32x3) -> color0 { ... }", "Says which color a pixel gets."),
+  ("kernel", .inner, "kernel(i: element_index) -> u32 { ... }", "Works out one element of a compute pass."),
+  ("draw", .inner, "draw 3, instances = 2", "How many corners are drawn, and how often."),
+  (
+    "graphics",
+    .inner,
+    "pass name: graphics(screen, clear = (0, 0, 0, 1)) { ... }",
+    "A pass that draws triangles. It can have `depth`, `blend = over` or `blend = add`, and `clear`."
+  ),
+  (
+    "compute",
+    .inner,
+    "pass name: compute(777) { ... }",
+    "A pass that works out so many values, which later ones read as `name[i]`."
+  ),
+  ("vertex_index", .inner, "i: vertex_index", "The number of the corner."),
+  ("instance_index", .inner, "n: instance_index", "The number of the instance that is drawn."),
+  ("element_index", .inner, "i: element_index", "The number of the element."),
+  (
+    "position",
+    .inner,
+    "-> (position, ink: float32x3)",
+    "Where the corner lies. Of a `fragment` with depth, how far away the pixel is."
+  ),
+  ("color0", .inner, "-> color0", "The color of the pixel."),
+  ("discard", .inner, "discard", "Leaves the pixel as it is."),
+  ("screen_size", .inner, "screen_size", "The width and height of the screen in pixels."),
+  ("cpu", .inner, "cpu 256 KiB", "Of a budget: the memory that the state of the world and its work take."),
+  ("gpu", .inner, "gpu 1 MiB", "Of a budget: the memory of the graphics processor."),
+  ("code", .inner, "code 16 MiB", "Of the budget of a node: the machine code of the worlds."),
+  ("scratch", .inner, "scratch 64 MiB", "Of the budget of a node: what its threads work in."),
+  ("saves", .inner, "saves 64 MiB", "Of the budget of a node: saved states."),
+  ("staging", .inner, "staging 32 MiB", "Of the budget of a node: what is on its way to the graphics processor."),
+  ("worlds", .inner, "worlds 256 MiB", "Of the budget of a node: the states of all worlds."),
+  ("KiB", .inner, "256 KiB", "1024 bytes."),
+  ("MiB", .inner, "1 MiB", "1024 KiB, which are 1048576 bytes."),
+  ("GiB", .inner, "1 GiB", "1024 MiB."),
+  (
+    "from",
+    .inner,
+    "name: Type from earlier",
+    "The name that this had before, so that saved states keep it. Of a port, where it comes from."
+  ),
+  ("by", .inner, "world name by key { ... }", "Makes a world for each key that somebody asks with."),
+  ("layout", .inner, "layout(Module.Struct)", "The hash of how a struct lies in memory, 32 bytes."),
+  (
+    "add",
+    .member,
+    "flock.add(member)",
+    "Puts something into a population and gives its `Id`, or `none` if that is full."
+  ),
+  ("remove", .member, "flock.remove(id)", "Takes something out of a population, and gives whether it was there."),
+  ("clear", .member, "flock.clear()", "Takes all out of a population."),
+  ("count", .member, "flock.count", "How many a population has."),
+  ("slot", .member, "id.slot", "The place of a member of a population, below the most that there can be."),
+  ("Id", .member, "flock.Id", "The type of what stands for a member of a population, as long as that is there."),
+  (
+    "ask",
+    .member,
+    "port.ask(a = 1)",
+    "Asks a function of another world. Gives `false` while an earlier question waits."
+  ),
+  ("answer", .member, "port.answer", "What came back, in the tick in which it comes. Of a script, what it returned."),
+  ("waits", .member, "port.waits", "Whether a question to another world has no answer yet."),
+  ("question", .member, "port.question", "What the last question to another world gave."),
+  ("running", .member, "script.running", "Whether a script goes on."),
+  ("ticks_left", .member, "script.ticks_left", "How many ticks a script still waits."),
+  ("stop", .member, "script.stop()", "Ends a script."),
+  ("as", .inner, "fn name() as \"symbol\"", "What a foreign function is called in its library."),
+  ("version", .inner, "as \"write\" version \"GLIBC_2.2.5\"", "The version of the symbol in a library of Linux."),
+  ("screen", .inner, "graphics(screen)", "What the pass draws on."),
+  ("clear", .inner, "graphics(screen, clear = (0, 0, 0, 1))", "The color that the screen has before the first pass."),
+  ("depth", .inner, "graphics(screen, depth)", "Lets what is nearer hide what is farther away."),
+  ("blend", .inner, "blend = over", "Mixes colors with those that are there: `over` covers them, `add` adds to them."),
+  (
+    "instances",
+    .inner,
+    "draw 3, instances = 2",
+    "How often the corners are drawn, with another `instance_index` each time."
+  ),
+  ("sysv", .inner, "foreign sysv \"library\" { ... }", "How functions are called on Linux."),
+  ("win64", .inner, "foreign win64 \"library\" { ... }", "How functions are called on Windows."),
+  ("c", .inner, "foreign c { ... }", "How C functions are called on the system that this is for."),
+  ("puck", .inner, "foreign puck { ... }", "How exported functions of programs are called that are mapped later."),
+  ("takes", .inner, "raw module Name takes Other", "Which raw modules a program may use."),
+  ("asker", .inner, "asker in 0..40", "Who asks: a number for each place that can ask at once."),
+  ("_", .inner, "let _ = value", "No name, for what nobody needs."),
+  ("any", .inner, "where T in any", "All types."),
+  ("zeroed", .inner, "where T in zeroed", "All types whose value can be all zero bytes."),
+  ("key", .inner, "where T in key", "All types that can be compared and hashed."),
+  ("unsigned", .inner, "where T in unsigned", "The whole numbers without a sign: `u8` to `u256`."),
+  ("signed", .inner, "where T in signed", "The whole numbers with a sign: `i8` to `i256`."),
+  ("fractional", .inner, "where T in fractional", "`fixed64`, `unit64` and `float32`."),
+  ("number", .inner, "where T in number", "All whole numbers, `fixed64`, `unit64` and `float32`."),
+  ("second", .inner, "wait 1 second", "Counts seconds and not ticks."),
+  ("ms", .inner, "frame 1 ms", "A thousandth of a second."),
+  ("us", .inner, "tick 20 us", "A millionth of a second."),
+  ("ns", .inner, "tick 900 ns", "A thousandth of a millionth of a second."),
+  ("tick", .inner, "tick 20 us @ deck", "Of a budget: how long a tick should take at most on that device."),
+  ("frame", .inner, "frame 1 ms @ deck", "Of a budget: how long a frame should take at most on that device."),
+  ("bake", .inner, "bake 2 MiB", "Of a budget: what is worked out before the world starts."),
+  ("deck", .inner, "@ deck", "The device that a target is for: the Steam Deck."),
+  ("integer", .inner, "where T in integer", "All whole numbers."),
+  ("bool", .type, "bool", "`true` or `false`."),
+  ("u8", .type, "u8", "A whole number from 0 to 255. Text is `[u8]`."),
+  ("i8", .type, "i8", "A whole number from -128 to 127."),
+  ("u16", .type, "u16", "A whole number from 0 to 65535."),
+  ("i16", .type, "i16", "A whole number from -32768 to 32767."),
+  ("u32", .type, "u32", "A whole number from 0 to 4294967295."),
+  ("i32", .type, "i32", "A whole number from -2147483648 to 2147483647."),
+  ("u64", .type, "u64", "A whole number from 0 to 2^64 - 1."),
+  ("i64", .type, "i64", "A whole number from -2^63 to 2^63 - 1."),
+  ("u128", .type, "u128", "A whole number from 0 to 2^128 - 1."),
+  ("i128", .type, "i128", "A whole number from -2^127 to 2^127 - 1."),
+  ("u256", .type, "u256", "A whole number from 0 to 2^256 - 1."),
+  ("i256", .type, "i256", "A whole number from -2^255 to 2^255 - 1."),
+  (
+    "fixed64",
+    .type,
+    "fixed64",
+    "A number in steps of 1/65536, stored in 64 bits. A formula is exact inside and rounded once."
+  ),
+  (
+    "fixed32",
+    .type,
+    "fixed32",
+    "A number in steps of 1/65536, stored in 32 bits. It is only stored: calculate with `fixed64`."
+  ),
+  ("unit64", .type, "unit64", "A number from -2 to just below 2, in steps of 2^-62, for directions and rotations."),
+  ("snorm16", .type, "snorm16", "A number from -1 to 1 in 16 bits. It is only stored: calculate with `fixed64`."),
+  (
+    "float16",
+    .type,
+    "float16",
+    "A floating-point number in 16 bits, for shaders and what is drawn. The state of a world has none."
+  ),
+  (
+    "float32",
+    .type,
+    "float32",
+    "A floating-point number in 32 bits, for shaders and what is drawn. The state of a world has none."
+  ),
+  ("ptr", .type, "ptr", "An address, in raw modules. `p + n` moves it by n bytes."),
+  ("Host", .type, "host: Host", "What the launcher gives a node of the system, such as `host.log(...)`."),
+  (
+    "wrap",
+    .function,
+    "wrap(a + b)",
+    "The result without what does not fit into its type: the lowest bits. Of a statement, as in `wrap(n += 1)`, too."
+  ),
+  (
+    "sat",
+    .function,
+    "sat(a + b)",
+    "The result of one operation, or the nearest number that fits. Of a statement, as in `sat(n += 1)`, too."
+  ),
+  (
+    "min",
+    .function,
+    "min(a, b)",
+    "The least of them. Of a loop, as in `min(for b in boats { b.draft })`, that of its turns, or `none`."
+  ),
+  (
+    "max",
+    .function,
+    "max(a, b)",
+    "The greatest of them. Of a loop, as in `max(for b in boats { b.draft })`, that of its turns, or `none`."
+  ),
+  ("clamp", .function, "clamp(x, low, high)", "x, or the nearer end if it lies outside: `min(max(x, low), high)`."),
+  ("abs", .function, "abs(x)", "How far x is from zero."),
+  ("least", .function, "least(T)", "The least number of the type."),
+  ("greatest", .function, "greatest(T)", "The greatest number of the type."),
+  ("bits", .function, "bits(T)", "How many bits a number of the type has."),
+  (
+    "unsigned",
+    .function,
+    "unsigned(T)",
+    "The type without a sign that has as many bits. Of a number, its bits as that."
+  ),
+  ("signed", .function, "signed(T)", "The type with a sign that has as many bits. Of a number, its bits as that."),
+  ("wide", .function, "wide(T)", "The type with twice as many bits."),
+  ("popcount", .function, "popcount(x)", "How many bits of x are 1."),
+  ("lzcnt", .function, "lzcnt(x)", "How many bits above the highest 1 are 0: all of them if x is 0."),
+  ("tzcnt", .function, "tzcnt(x)", "The place of the lowest bit that is 1, or how many bits x has if it is 0."),
+  ("raw", .function, "raw(x)", "The whole number that a fixed-point one is stored as, an `i64`."),
+  ("from_raw", .function, "from_raw(n)", "The `fixed64` that is stored as n: n / 65536."),
+  ("unit_from_raw", .function, "unit_from_raw(n)", "The `unit64` that is stored as n: n / 2^62."),
+  ("round", .function, "round(x)", "The nearest whole number, and of two the even one."),
+  ("floor", .function, "floor(x)", "The greatest whole number that is not above x."),
+  ("length", .function, "length(v)", "How many elements the view or the array has, a `u64`."),
+  (
+    "stack",
+    .function,
+    "stack(T)",
+    "Makes a thing that lasts as long as the block, with its defaults. `stack([u8; 64])` is an array, and `stack(T(a = 1))` begins with that."
+  ),
+  (
+    "room",
+    .function,
+    "room([T; n], &source) else ...",
+    "Memory for n elements, all zero, from a `Memory.Source`. With an old view behind it, that gets the new length."
+  ),
+  ("size", .function, "size(T)", "How many bytes a type or a view has."),
+  ("load", .function, "load(T, v[i..])", "The number of the type T that the bytes begin with, the lowest one first."),
+  ("store", .function, "store(T, v[i..], x)", "Writes x to the bytes as a T, the lowest one first."),
+  ("address", .function, "address(x)", "The address of a variable, a member, a view or a function."),
+  (
+    "view_from_pointer",
+    .function,
+    "view_from_pointer([T], p, n) else ...",
+    "The n elements at the address p. You answer for it that they are there, and stay."
+  ),
+  (
+    "atomic_exchange",
+    .function,
+    "atomic_exchange(T, p, x)",
+    "Writes x at the address p in one step with reading what was there, which it gives."
+  ),
+  (
+    "atomic_add",
+    .function,
+    "atomic_add(T, p, x)",
+    "Adds x at the address p in one step with reading what was there, which it gives."
+  ),
+  (
+    "atomic_compare_exchange",
+    .function,
+    "atomic_compare_exchange(T, at = p, expected = a, value = b)",
+    "Writes b at the address p if a is there, in one step, and gives what was there."
+  ),
+  ("cpuid", .function, "cpuid(leaf = n, subleaf = m)", "What the processor says of itself, as four numbers."),
+  (
+    "xcr0",
+    .function,
+    "xcr0()",
+    "Which registers the system keeps for a thread. Only where `cpuid` says that this can be asked."
+  ),
+  (
+    "sha256_rnds2",
+    .function,
+    "sha256_rnds2(hgdc = a, feba = b, words = w)",
+    "Two rounds of SHA-256. Only where the processor has that."
+  ),
+  (
+    "sha256_msg1",
+    .function,
+    "sha256_msg1(words = a, next = b)",
+    "The first step to the next words of SHA-256. Only where the processor has that."
+  ),
+  (
+    "sha256_msg2",
+    .function,
+    "sha256_msg2(words = a, last = b)",
+    "The second step to the next words of SHA-256. Only where the processor has that."
+  ),
+  (
+    "next_random",
+    .function,
+    "next_random(source)",
+    "The next number of a random source, any `u32`. It counts from zero in each tick."
+  ),
+  ("random_at", .function, "random_at(source, i)", "The number i of a random source in this tick, any `u32`."),
+  (
+    "hash",
+    .function,
+    "hash(x)",
+    "A `u64` from all that x holds, always the same for the same. `hash(x, seed)` gives others."
+  ),
+  ("rotl", .function, "rotl(x, n)", "x with its bits turned to the left by n places, for `u32` and `u64`."),
+  ("rotr", .function, "rotr(x, n)", "x with its bits turned to the right by n places, for `u32` and `u64`."),
+  ("bswap", .function, "bswap(x)", "x with its bytes the other way round."),
+  ("deposit", .function, "deposit(a, mask)", "Puts the lowest bits of a where the mask has a 1, one after the other."),
+  ("extract", .function, "extract(a, mask)", "Takes the bits of a where the mask has a 1, next to each other."),
+  ("mul_wide", .function, "mul_wide(a, b)", "The whole product, in twice as many bits."),
+  ("clmul", .function, "clmul(a, b)", "The product of two `u64` without carries, a `u128`."),
+  ("crc32", .function, "crc32(crc, x)", "Goes on with a CRC-32C over the eight bytes of x."),
+  ("isqrt", .function, "isqrt(n)", "The greatest whole number whose square is not above n."),
+  ("sqrt", .function, "sqrt(x)", "The square root, rounded to the nearest."),
+  ("unit_vector", .function, "unit_vector(v)", "The direction of v, as `unit64`, or zero if v is zero."),
+  (
+    "corner",
+    .function,
+    "corner(i)",
+    "The corners 0 to 2 of a triangle around the middle: (-0.5, -0.5), (0, 0.5) and (0.5, -0.5)."
+  ),
+  ("sin_turns", .function, "sin_turns(x)", "The sine of an angle in whole turns, in shaders."),
+  ("cos_turns", .function, "cos_turns(x)", "The cosine of an angle in whole turns, in shaders."),
+  ("angle_turns", .function, "angle_turns(v)", "The angle of a direction in whole turns, in shaders."),
+  ("fract", .function, "fract(x)", "x without its whole part, in shaders."),
+  ("exp", .function, "exp(x)", "e to the power of x, in shaders."),
+  ("pow", .function, "pow(x, y)", "x to the power of y, in shaders, for an x that is not below 0."),
+  (
+    "smoothstep",
+    .function,
+    "smoothstep(from, to, x)",
+    "Goes smoothly from 0 to 1 while x goes from the one to the other, in shaders."
+  ),
+  (
+    "shown",
+    .function,
+    "shown(field)",
+    "A field of the state as it is to be seen now, between the last two ticks, in passes."
+  ),
+  ("shown_now", .function, "shown_now(field)", "A field of the state after the last tick, in passes."),
+  (
+    "shown_before",
+    .function,
+    "shown_before(field)",
+    "A field of the state after the tick before the last one, in passes."
+  ),
+  ("latest", .function, "latest(field)", "A field of the state after the last tick with its own type, in passes."),
+  (
+    "add_carry",
+    .function,
+    "add_carry(a = x, b = y, carry = c)",
+    "The lowest bits of a + b + carry, and whether that did not fit."
+  ),
+  (
+    "sub_borrow",
+    .function,
+    "sub_borrow(a = x, b = y, borrow = c)",
+    "The lowest bits of a - b - borrow, and whether that did not fit."
+  ),
+  ("count", .function, "count(for x in v where c)", "How many of them there are."),
+  ("sum", .function, "sum(for x in v { x.size })", "What they are together."),
+  (
+    "any",
+    .function,
+    "any(for x in v where c)",
+    "Whether c holds for one of them. Of a vector of truth values, whether one holds."
+  ),
+  (
+    "all",
+    .function,
+    "all(for x in v { c })",
+    "Whether c holds for each of them. Of a vector of truth values, whether all hold."
+  ),
+  ("first", .function, "first(for x in v where c { x.name })", "The first one for which c holds, or `none`."),
+  (
+    "first_position",
+    .function,
+    "first_position(for x in v where c)",
+    "The place of the first one for which c holds, or `none`."
+  ),
+  (
+    "positions",
+    .function,
+    "positions(for x in block where c)",
+    "A number with a 1 for each of the 8, 16, 32 or 64 for which c holds, that of the first one lowest."
+  ),
+  ("look_up", .function, "look_up(table, k)", "The byte k of a table of 16, in one step for a whole block."),
+  (
+    "pack",
+    .function,
+    "pack(to, from, chosen)",
+    "Writes the elements whose bits `chosen` has to the front of `to`, and gives how many there are."
+  )
+]
+
+/// Has [to] be what the word [text] means in the place [at]. Returns `false` if it means nothing there.
+export positional fn find(text: [u8], at: Place, to: &Word) -> bool {
+  to = own(text, at)
+  return to.shows != ""
+}
+
+positional fn own(text: [u8], at: Place) -> Word {
+  return first(for one in words where one.place == at and one.text == text) else Word(text, at, "", "")
+}
+
+/// Has [to] be what the word [text] means where nothing says which place it is in, or as a function if it [is_called].
+/// Returns `false` if it is no word of the language.
+export positional fn find_any(text: [u8], is_called: bool, to: &Word) -> bool {
+  if is_called { return find(text, .function, &to) }
+  return find(text, .statement, &to) or find(text, .item, &to) or find(text, .type, &to) or find(text, .inner, &to)
+}
+
+// The type names whose numbers of lanes follow, as in `fixed64x3`.
+positional fn is_lanes(text: [u8]) -> bool {
+  let count = text[0] else { return false }
+  return length(text) <= 2
+      and ((count >= '2' and count <= '9') or text == "16" or text == "32" or text == "xN" or count == 'N')
+}
+
+/// Has [to] be what the type [text] is, also one with lanes such as `fixed64x3`. Returns `false` if there is none.
+export positional fn find_type(text: [u8], to: &Word) -> bool {
+  if find(text, .type, &to) { return true }
+  let at = first(for k in 1..length(text) where text[k] == 'x' and is_lanes(text[k + 1..]) { k }) else { return false }
+  if not find(text[0..at], .type, &to) { return false }
+  to = Word(
+    text,
+    .type,
+    text,
+    "Several numbers side by side, which are calculated with at once: `v.x`, `v.y`, or `(a, b)` for a new one.",
+  )
+  return true
+}
+
+/// How one calls the function [name] of the launcher, or no text if there is none: `host.wake(word: ptr, count: u32)`.
+export positional fn find_host(r: &Supplies.Supply, name: [u8]) -> [u8] {
+  let own = first(for one in HostTables.entries where one.name == name) else { return "" }
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  w.write("host.")
+  w.write(name)
+  w.write("(")
+  for k in 0..length(own.takes) {
+    if k != 0 { w.write(", ") }
+    w.write(Texts.nth_part(own.names, ' ', k))
+    w.write(": ")
+    w.write(HostTables.type_name(sign = own.takes[k]))
+  }
+  w.write(")")
+  if let gives = own.gives[0] {
+    w.write(" -> ")
+    w.write(HostTables.type_name(sign = gives))
+  }
+  let text = w.written() else { return "" }
+  return r.joined([text])
+}
+
+// No word may be missing here.
+example {
+  let one = stack(Word("", .item, "", ""))
+  all(for word in Grammar.reserved { own(word, .statement).shows != "" })
+  all(for word in Grammar.items { own(word, .item).shows != "" })
+  all(for k in 1..length(Builtins.rows) { own(Builtins.rows[k].text, .function).shows != "" })
+  find_type("fixed64x3", &one) and one.shows == "fixed64x3" and find_type("u32x16", &one)
+  not find_type("max", &one) and not find_type("fixed64x99", &one)
+}

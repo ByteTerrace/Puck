@@ -640,3 +640,24 @@ export positional fn outgoing(t: &Table, from: u32) -> [u32] {
   let last = Views.partition_point(items = t.leaving, before = (it) { (all[it] else Reference()).from <= from })
   return t.leaving[first..last] else t.leaving[0..0]
 }
+
+/// The last token of what is called where the token [token] names a value, as `b` does in `f(a = 1, b = 2)`, or
+/// [nowhere].
+export positional fn callee_at(tree: &Grammar.Tree, token: u32) -> u32 {
+  let before = tree.tokens.text(sat(token - 1))
+  if token < 2 or tree.tokens.text(wrap(token + 1)) != "=" or (before != "(" and before != ",") { return nowhere }
+  var depth: u32 = 0
+  var k = token
+  while k > 1 bound nowhere {
+    k -= 1
+    let word = tree.tokens.text(k)
+    if word == ")" or word == "]" or word == "}" { sat(depth += 1) }
+    if word != "(" and word != "[" and word != "{" { continue }
+    if depth == 0 {
+      let is_call = word == "(" and (tree.tokens.kinds[k - 1] else .End) == .Name
+      return if is_call then k - 1 else nowhere
+    }
+    depth -= 1
+  }
+  return nowhere
+}
