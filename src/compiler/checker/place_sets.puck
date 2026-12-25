@@ -212,7 +212,8 @@ positional fn merge_in(t: &Table, a: u64, b: u64, keep: Keep) -> u64 depth most_
     }
     let high = merge(&t, x.high, y.high, keep)
     let low = merge(&t, x.low, y.low, keep)
-    return if low == x.low and high == x.high then a else if low == y.low and high == y.high then b
+    return if low == x.low and high == x.high then a
+        else if low == y.low and high == y.high then b
         else branch(&t, Part(low = low, high = high, at = x.at, bit = x.bit))
   }
   if x.bit > y.bit and covers(x, y.at) {

@@ -131,3 +131,13 @@ export positional fn held_by_the_caller(t: &Two, v: [u8]) -> u64 {
   // says E019 no edit
   return mine[0] else 0
 }
+// It is made empty if [d] is so and [c] is not, which [d] alone does not say.
+export positional fn known_by_half(t: &Two, v: [u8], c: bool, d: bool) -> u64 {
+  let one = if c then &t.third else if d then &t.first else &t.second
+  put(&t.first, v)
+  shut(&t.first)
+  clear(&one)
+  if not d { return 0 }
+  // says E019 no edit
+  return see(&t.first)
+}

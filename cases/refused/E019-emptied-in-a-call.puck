@@ -1,0 +1,20 @@
+/// A function empties one of two structs, and its callers do not know which: of each it says that it shows nothing of
+/// its own source, and nothing of the other one's.
+module EmptiedInACall
+import Arenas
+
+struct Desk { arena: Arenas.Arena text: [u8] }
+struct Two { first: Desk second: Desk is_second: bool }
+positional fn take(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+positional fn empty_one(t: &Two) {
+  let one = if t.is_second then &t.first else &t.second
+  one.arena.reset(0)
+  one.text = ""
+}
+export positional fn emptied_in_a_call(t: &Two) -> u64 {
+  take(&t.second)
+  t.first.text = t.second.text
+  empty_one(&t)
+  // says E019 no edit
+  return t.first.text[0] else 0
+}

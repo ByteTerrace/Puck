@@ -92,15 +92,7 @@ export enum Late: u8 { through = 0 given = 1 inside = 2 }
 /// import shows nothing this is not known.
 ///
 /// [since] says who put the view there and where, if it is over by what members of a struct say of each other.
-export positional fn spent(
-  c: &Checking.Checking,
-  node: u32,
-  by: u32,
-  name: u32,
-  how: Late,
-  place: [u8],
-  since: [u8],
-) {
+export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32, how: Late, place: [u8], since: [u8]) {
   if c.is_cut() { return }
   let b = &c.told.book
   b.source = c.tree.tokens.source

@@ -748,7 +748,10 @@ positional fn is_same_value(c: &Checking.Checking, a: u32, b: u32) -> bool depth
     let range = c.draft.known(a)[0].range
     return range.low == range.high and range == c.draft.known(b)[0].range
   }
-  let is_plain = x.op == .index or x.op == .convert or x.op == .prove or (x.op == .offset and x.extra.count + y.extra.count == 0)
+  let is_plain = x.op == .index
+      or x.op == .convert
+      or x.op == .prove
+      or (x.op == .offset and x.extra.count + y.extra.count == 0)
   if not is_plain or x.operands.count != y.operands.count or x.operands.count > 2 { return false }
   for nth in 0..x.operands.count {
     if not (is_same_value(&c, code.read_at(one, nth), code.read_at(two, nth)) else false) { return false }

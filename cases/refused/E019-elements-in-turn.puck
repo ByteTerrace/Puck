@@ -158,3 +158,25 @@ export positional fn in_a_member(h: &Hall, i: u32) -> u8 {
   }
   return n
 }
+positional fn give(d: &Desk) ends d { }
+export positional fn given_back_whole(all: &[Desk], text: [u8]) -> u8 {
+  var n: u8 = 0
+  for k in 0..length(all) {
+    all[k].text = text
+    give(&all[k])
+    // says E019 no edit
+    n = max(n, first(&all[k]))
+  }
+  return n
+}
+export positional fn at_the_start_of_a_turn(all: &[Desk], i: u32) -> u8 {
+  var n: u8 = 0
+  for k in 0..length(all) {
+    let d = &all[k]
+    // says E019 no edit
+    n = max(n, d.text[0] else 0)
+    wipe(&all[i]) else { break }
+    fill(&d, 1)
+  }
+  return n
+}

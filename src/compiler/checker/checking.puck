@@ -798,7 +798,8 @@ export enum Goes: u8 {
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
   /// The memory [Flow.to], which a [room] gave, is a row of structs that a view of the type [Flow.by] shows.
   typed = 34
-  alike = 35   /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
+  /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
+  alike = 35
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -895,16 +896,16 @@ export struct Told {
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false
-  /// Whether [from] is the place as it stands then, and not as it was when the function began. For [Does.drops], whether
-  /// the memory that the view showed is over for whoever shows it: that is so of a struct without a source of its own.
+  /// Whether [from] is the place as it stands then, and not as it was when the function began. For [Does.drops],
+  /// whether the memory that the view showed is over for whoever shows it: that is so of a struct without a source of
+  /// its own.
   anew: bool = false
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
   /// For [Does.reads], [Does.late], [Does.lost], [Does.ends] and [Does.drops] a bit for each view or source that it is
-  /// so of, the first at [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills],
-  /// [Does.spoils] and [Does.spares] the same of the places from [into] on, or 0 if it is so of whatever may lie at
-  /// [from].
+  /// so of, the first at [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills], [Does.spoils]
+  /// and [Does.spares] the same of the places from [into] on, or 0 if it is so of whatever may lie at [from].
   mask: u256 = 0
   /// The same for what was given back, so that a struct that ends as a whole is one row: for [Does.late] and
   /// [Does.lost] a bit for each source or view from [into] on, and for [Does.spares] for each source from [from] on, or

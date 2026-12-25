@@ -1240,9 +1240,14 @@ each element for the functions that call it, beside what the row held, and
 `all[1] = x` then makes that one element another view. Once each element was
 written again, a loop over the row finds nothing of what it held. The rows
 that such a row lies in stay known: `slots[1].texts[k]` is no element of
-`slots[0].texts`. The message names the use, the place that ended the memory
-and the function that said so. Copy what is still needed first, or take the
-view again:
+`slots[0].texts`. In one turn of a loop `all[k]` is one element: what is put
+there is what is read there until its memory ends, whatever the row held. A
+struct that is one of several is empty after a function that closes it and
+makes it empty, whichever it is, and the others are as they were. The message
+names the use, the place that ended the memory and the function that said so,
+and if it follows from what members of a struct show of each other, the
+function that puts it there. Copy what is still needed first, or take the view
+again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }
@@ -1255,7 +1260,9 @@ It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
 Where a call is handed `all[k]` by a number that is not known, a reset to a
 mark from before it ends nothing of what the call puts there. `ends of` ends
-the view where it lies in `of`, and not one that the caller holds beside that.
+the views where they lie in `of`. If `of` has no source of its own, as a list,
+that is the memory they show, for whoever shows it. Beside a source of its own
+it can be memory of others, so a view that the caller holds beside that stays.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than two views deep in what a function is
 handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave

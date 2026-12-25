@@ -43,3 +43,11 @@ export positional fn freed_in_a_call(l: &Lists.List(u32), v: &[u32], from: &Memo
   // says E019 no edit
   return v[0] else 0
 }
+export struct Pair { one: [u8] same: [u8] }
+positional fn note(p: &Pair) { p.same = p.one }
+positional fn drop_one(p: &Pair) ends p.one { p.one = "" }
+export positional fn shown_twice(p: &Pair) -> u8 {
+  drop_one(&p)
+  // says E019 no edit
+  return p.same[0] else 0
+}
