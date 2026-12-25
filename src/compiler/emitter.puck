@@ -2,8 +2,9 @@
 /// a place chosen for each value ([Registers]), writes the instructions in the order that came of that, and has the
 /// [Assembler] make bytes of them.
 ///
-/// A frame begins with `push rbp; mov rbp, rsp`, so that whoever walks up the frames can. The stack pointer stays where
-/// it is from there on. A function that needs its frame in a part of it alone makes it there ([Frames]). Every
+/// A frame begins with `push rbp; mov rbp, rsp`, so that whoever walks up the frames can. One that has nothing but
+/// saved registers, in a function that calls nothing, goes without: nobody walks through it. The stack pointer stays
+/// where it is from there on. A function that needs its frame in a part of it alone makes it there ([Frames]). Every
 /// instruction that makes some of a frame or undoes it says so in its note, and once all have their last order,
 /// [stand_all] follows the ways through them: what stands at each is what the tables of the systems say ([Unwinding]).
 module Emitter
@@ -391,6 +392,7 @@ export positional fn begin(k: &Walk, framed: bool, saved: u32, bytes: u32) {
   k.w.choice.saved = saved
   k.w.saved = popcount(saved)
   k.w.frame = wrap(i32(min(bytes, 1 << 30)))
+  k.w.based = true
   if framed { k.enter() }
   k.prologue = k.w.notes.here()
 }
@@ -417,8 +419,10 @@ export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
 // In the middle of a function the flags can still tell something, and only a frame that is touched writes them there.
 positional fn enter(k: &Walk) {
   let n = &k.w.notes
-  k.makes(on_register(push, rbp), Unwinding.Step(register = rbp))
-  k.makes(Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = rsp, count = 2), Unwinding.Step(does = .base))
+  if k.w.based {
+    k.makes(on_register(push, rbp), Unwinding.Step(register = rbp))
+    k.makes(Assembler.Note(row = Notes.mov, size = 8, a = rbp, b = rsp, count = 2), Unwinding.Step(does = .base))
+  }
   for r: u8 in 0..16 {
     if (k.w.choice.saved >> r) & 1 != 0 { k.makes(on_register(push, r), Unwinding.Step(register = r)) }
   }
@@ -525,7 +529,7 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
       if (one.frame != 0 and now != u32(Assembler.stood(one)) + 1)
           or (one.what == .jump and one.row == Notes.jump_always and now != 1 and now != sat(k.steps.count + 1))
           or (one.what == .instruction and one.row == ret and now != 1)
-          or (one.what == .instruction and one.base == rbp and now != sat(k.steps.count + 1)) {
+          or (one.what == .instruction and one.base == rbp and (now != sat(k.steps.count + 1) or not k.w.based)) {
         made.fault = .ways
         return
       }
@@ -909,6 +913,7 @@ positional fn lay_out(k: &Walk) -> i64 {
   let calls = any(for o in w.f.operations { o.code == .call })
   let taken: i64 = sat(below + 8 * i64(w.f.outgoing))
   let all = if calls then aligned(taken) else taken
+  w.based = calls or taken > 8 * i64(w.saved)
   w.frame = sat(i32(clamp(all, 0, 1 << 60) - 8 * i64(w.saved)))
   return all
 }
@@ -997,7 +1002,7 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   k.moves = room([Moves.Move; widest], &from) else { return }
   k.follow(&waiting)
   k.part()
-  made.code.frame = if k.framed then u64(max(all, 0)) + 16 else 8
+  made.code.frame = if not k.framed then 8 else if w.based then u64(max(all, 0)) + 16 else 8 + 8 * u64(max(w.saved, 0))
   w.bare = not k.framed or k.parted
   if not w.bare { k.enter() }
   k.prologue = w.notes.here()
