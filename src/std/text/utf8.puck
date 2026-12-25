@@ -16,7 +16,7 @@
 /// One scalar is read by its lead ([decode]), which is what a lexer needs at a single place. An ill-formed sequence
 /// counts byte by byte: its first byte alone is the fault, and reading goes on at the next byte.
 module Utf8
-import ByteBlocks
+import ByteWords
 import Chance
 
 /// One scalar read from bytes: its value, how many bytes it took, and whether they were well formed. An ill-formed byte
@@ -78,12 +78,12 @@ export fn past_ascii(bytes: [u8], from: u32) -> u32 {
   }
   while at + size(u64) <= n bound greatest(u32) {
     let eight = load(u64, bytes[at..at + size(u64)]) & high
-    if eight != 0 { return u32(at + ByteBlocks.place_of(eight)) }
+    if eight != 0 { return u32(at + ByteWords.place_of(eight)) }
     at += size(u64)
   }
   if at >= n { return u32(n) }
-  let last = ByteBlocks.first_word(bytes[at..]) & high
-  return if last == 0 then u32(n) else u32(min(at + ByteBlocks.place_of(last), n))
+  let last = ByteWords.first_word(bytes[at..]) & high
+  return if last == 0 then u32(n) else u32(min(at + ByteWords.place_of(last), n))
 }
 
 property(plain: [u8], at: u32 in 0..tried, from: u32 in 0..=tried) {

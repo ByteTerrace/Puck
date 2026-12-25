@@ -14,7 +14,8 @@
 /// worked out, and where these differ, all digits are compared with what lies halfway between. Writing takes three
 /// products (Giulietti, The Schubfach Way to Render Doubles, 2020). Both read a table of the powers of ten.
 module Decimals
-import ByteBlocks
+import AsciiWords
+import ByteWords
 import Chance
 import Texts
 import Views
@@ -115,14 +116,14 @@ positional fn all_digits(text: [u8], from: u64, digits: u64) -> Run where from <
   while at < length(text) bound Views.most {
     let word = load(u64, text[at..][0..8]) else { break }
     // Where all eight are digits, what follows does not wait for how many there are.
-    if let eight = ByteBlocks.eight_digits(word) {
+    if let eight = AsciiWords.eight_digits(word) {
       all = wrap(all * 100000000 + eight)
       at += 8
       continue
     }
-    let count = ByteBlocks.place_of(~ByteBlocks.marks_of_digits(word) & ByteBlocks.eight_times(128))
+    let count = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(128))
     if count == 0 { return Run(digits = all, end = at) }
-    all = wrap(all * tens[count] + (ByteBlocks.eight_digits(ByteBlocks.behind_zeros(word, count)) else 0))
+    all = wrap(all * tens[count] + (AsciiWords.eight_digits(AsciiWords.behind_zeros(word, count)) else 0))
     return Run(digits = all, end = at + count)
   }
   while at < length(text) bound 8 {

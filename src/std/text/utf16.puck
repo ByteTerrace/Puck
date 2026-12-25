@@ -3,7 +3,7 @@
 /// Both ways refuse ill-formed text, a surrogate without its other half among it: a letter put in its place would name
 /// another file. Neither ends the text with a NUL.
 module Utf16
-import ByteBlocks
+import ByteWords
 import Utf8
 import Views
 
@@ -36,7 +36,7 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
     if at + 4 <= length(text) and n + 4 <= length(to) {
       let four = load(u32, text[at..])
       if four & 0x80808080 == 0 {
-        store(u64, to[n..], ByteBlocks.spread(four))
+        store(u64, to[n..], ByteWords.spread(four))
         wrap(at += 4)
         wrap(n += 4)
         continue
@@ -84,7 +84,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     if at + 4 <= length(units) and high == 0 and n + 4 <= length(to) {
       let four = load(u64, units[at..])
       if four & 0xFF80FF80FF80FF80 == 0 {
-        store(u32, to[n..], ByteBlocks.narrowed(four))
+        store(u32, to[n..], ByteWords.narrowed(four))
         at += 4
         wrap(n += 4)
         continue

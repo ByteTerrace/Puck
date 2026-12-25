@@ -3,7 +3,6 @@
 /// needs them.
 module Words
 import Arenas
-import ByteBlocks
 import Chance
 import Lists
 import Memory
@@ -200,7 +199,7 @@ struct State {
   words: u64
   gaps: u64
   ends: u64
-  room: [u8; ByteBlocks.size_of_block]
+  room: [u8; Views.size_of_block]
 }
 
 // What a byte can be part of.
@@ -273,13 +272,13 @@ positional fn byte_at(source: [u8], i: u32) -> u8 { return source[i] else 0 }
 
 // Has the block at hand be the one of the byte [at], with zeros behind the end of the source, which are of no class.
 positional fn see(s: &State, at: u32) {
-  let from = at & ~(ByteBlocks.size_of_block - 1)
+  let from = at & ~(Views.size_of_block - 1)
   if from == s.from { return }
-  let block = ByteBlocks.block_at(s.source, from, 0, &s.room)
+  let block = Views.block_at(s.source, from, 0, &s.room)
   var words: u64 = 0
   var gaps: u64 = 0
   var ends: u64 = 0
-  for i in 0..ByteBlocks.size_of_block {
+  for i in 0..Views.size_of_block {
     let c = block[i]
     let all = groups(c = c)
     if all & of_word != 0 { words = words | (1u64 << i) }
@@ -300,12 +299,12 @@ positional fn run_end(s: &State, from: u32, run: Run) -> u32 {
   var at = from
   while at < length(s.source) bound Views.most {
     s.see(at)
-    let past = at & (ByteBlocks.size_of_block - 1)
+    let past = at & (Views.size_of_block - 1)
     let goes = if run == .word then s.words else if run == .gap then s.gaps else ~s.ends
     // The bits that come in from above end the run where the block does.
     let count = tzcnt(~(goes >> past))
-    wrap(at += min(count, ByteBlocks.size_of_block - past))
-    if past + count < ByteBlocks.size_of_block { break }
+    wrap(at += min(count, Views.size_of_block - past))
+    if past + count < Views.size_of_block { break }
   }
   return min(at, u32(length(s.source)))
 }
@@ -974,12 +973,12 @@ positional fn scan_all(s: &State) {
   var at: u32 = 0
   while at < length(source) bound Views.most {
     s.see(at)
-    let past = at & (ByteBlocks.size_of_block - 1)
+    let past = at & (Views.size_of_block - 1)
     // What stands between two tokens, up to the end of the block.
     let gap = tzcnt(~(s.gaps >> past))
     if gap != 0 {
       wrap(at += gap)
-      if past + gap >= ByteBlocks.size_of_block { continue }
+      if past + gap >= Views.size_of_block { continue }
     }
     let start = at
     let c = source[at] else { break }
@@ -993,7 +992,7 @@ positional fn scan_all(s: &State) {
         continue
       }
       wrap(at += size)
-      if past + gap + size >= ByteBlocks.size_of_block { at = s.run_end(at, .word) }
+      if past + gap + size >= Views.size_of_block { at = s.run_end(at, .word) }
       s.put(.Name, start, at)
       continue
     }

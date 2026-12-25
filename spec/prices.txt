@@ -31,6 +31,16 @@ Arenas.root                                     20021.1 + 1029.5 each  20021.1 +
 Arenas.root_range                               20017.7 + 1029.5 each  20017.7 + 1029.5 each  guess/guess
 Arenas.take                                     14580.5 + 20.9 each  14580.5 + 20.9 each  guess/guess
 Arenas.widen                                    13633.8 + 20.6 each  13633.8 + 20.6 each  guess/guess
+AsciiWords.are_same_letters                     4.34                4.34                -
+AsciiWords.behind_zeros                         1.43                1.43                -
+AsciiWords.digits_of                            9.20                9.20                -
+AsciiWords.eight_digits                         6.06                6.06                -
+AsciiWords.eight_hex                            4.63                4.63                -
+AsciiWords.eight_nibbles                        3.14                3.14                -
+AsciiWords.four_bytes                           2.40                2.40                -
+AsciiWords.four_digits_of                       6.00                6.00                -
+AsciiWords.lowered                              2.06                2.06                -
+AsciiWords.marks_of_digits                      1.54                1.54                -
 Base64.decode                                   10.5 + 38.1 each    10.5 + 38.1 each    guess/guess
 Base64.encode                                   10.8 + 25.9 each    10.8 + 25.9 each    guess/guess
 Base64.encoded_length                           2.97                2.97                -
@@ -177,25 +187,14 @@ BroadPhase.query                                14600880.9 at 100 each  16601698
 Buffers.over                                    7.83                7.83                -
 Buffers.resize                                  27340.1 + 43.8 each  27340.1 + 43.8 each  guess/guess
 Buffers.take                                    13622.6 + 20.9 each  13622.6 + 20.9 each  guess/guess
-ByteBlocks.are_same_letters                     4.34                4.34                -
-ByteBlocks.behind_zeros                         1.43                1.43                -
-ByteBlocks.block_at                             27.1                27.1                guess
-ByteBlocks.digits_of                            9.20                9.20                -
-ByteBlocks.eight_digits                         6.06                6.06                -
-ByteBlocks.eight_hex                            4.63                4.63                -
-ByteBlocks.eight_nibbles                        3.14                3.14                -
-ByteBlocks.eight_times                          0.97                0.97                -
-ByteBlocks.first_word                           5.71                5.71                -
-ByteBlocks.four_bytes                           2.40                2.40                -
-ByteBlocks.four_digits_of                       6.00                6.00                -
-ByteBlocks.lowered                              2.06                2.06                -
-ByteBlocks.marks_of                             2.63                2.63                -
-ByteBlocks.marks_of_digits                      1.54                1.54                -
-ByteBlocks.marks_of_none                        1.54                1.54                -
-ByteBlocks.marks_of_some                        1.26                1.26                -
-ByteBlocks.narrowed                             1.77                1.77                -
-ByteBlocks.place_of                             0.86                0.86                -
-ByteBlocks.spread                               1.77                1.77                -
+ByteWords.eight_times                           0.97                0.97                -
+ByteWords.first_word                            5.71                5.71                -
+ByteWords.marks_of                              2.63                2.63                -
+ByteWords.marks_of_none                         1.54                1.54                -
+ByteWords.marks_of_some                         1.26                1.26                -
+ByteWords.narrowed                              1.77                1.77                -
+ByteWords.place_of                              0.86                0.86                -
+ByteWords.spread                                1.77                1.77                -
 Bytes.append_c_string                           5.47 + 0.74 each    5.47 + 0.74 each    guess/guess
 Bytes.borrow_c_string                           2.70 + 0.29 each    2.70 + 0.29 each    guess/guess
 Bytes.c_string_length                           2.24 + 0.29 each    2.24 + 0.29 each    guess/guess
@@ -1267,6 +1266,7 @@ Vectors.within_distance for fixed64x3           6.74                6.74        
 Vectors.within_distance for fixed64x4           8.17                8.17                -
 Vectors.within_distance usual attention         4.63                6.40                -            jumps 0.09 0.18 0.26 0.75
 Vectors.within_distance usual fields            1.66                6.40                -            jumps 0.95 1.00 1.00 0.00
+Views.block_at                                  27.1                27.1                guess
 Views.clear                                     2.50 + 0.57 each    2.50 + 0.57 each    guess/guess
 Views.clear by the worlds                       6.86                2.50 + 0.57 each    -/guess      0.01 a tick
 Views.copy usual                                8.57                4.84 + 0.57 each    -/guess      jumps 0.14 0.33 0.70 0.30 0.30 0.76 0.24 0.47 0.79 0.21 0.58 0.41 0.59 0.83 0.43 0.57, turns 34.1
