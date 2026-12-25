@@ -30,7 +30,14 @@ export positional fn choose(c: &Edited.Code, at: u32, yes: u32, question: u32) -
   let was = stack(Lists.List(u32))
   c.room.push_all(&was, c.gives(at))
   let no = c.region(nowhere)
-  let row = Pir.Step(op = .branch, answers = .mostly, region = yes, other = no, mark = c.step(at).mark)
+  let row = Pir.Step(
+    op = .branch,
+    answers = .mostly,
+    region = yes,
+    other = no,
+    mark = c.step(at).mark,
+    mean = if c.step(at).mean != 0 then 2 else 0,
+  )
   let around = c.add(row, [question], was.used(), at)
   for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
   c.remove(at)

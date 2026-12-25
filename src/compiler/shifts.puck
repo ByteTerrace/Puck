@@ -1,0 +1,295 @@
+/// Work in steps for the threads of a crew: each piece of work is prepared, then come its parts, which can be done at
+/// the same time, and then its end. One can need others, and begins when these have ended.
+///
+///     let j = stack(Shifts.Job)
+///     j.crew = crew
+///     j.order = order.used()
+///     j.prepare = address(prepare)
+///     ...
+///     Shifts.run(&j, &room, &shares)
+///
+/// A thread takes a part of the work that it is at, or of the one with the most parts left, and else prepares the next
+/// one of [Job.order] that can begin. So work with many parts keeps no thread waiting, and neither does much work
+/// without any. What is begun last has to be waited for, so the longest stands first in the order.
+///
+/// From its beginning to its end, work has one of the desks to itself, for all that takes memory. With more of them
+/// than threads one is free while the last parts of others are still done.
+///
+/// Which thread does what hangs on the time, so nobody may tell what a thread did by its results. Whoever calls [run]
+/// puts them together afterwards, in an order of his own.
+raw module Shifts
+import Crews
+import Lists
+import Spans
+import Supplies
+
+const nowhere: u32 = greatest(u32)
+const most: u32 = 1 << 20
+
+/// Work that is to be done. The functions get [given], the number of the work, that of the desk that it lies on, and
+/// that of the thread.
+export struct Job {
+  crew: Crews.Crew
+  threads: u32          /// How many threads work at the same time, at least 1,
+  desks: u32            /// and how much work is under way at the same time.
+  count: u32            /// The work has the numbers from 0 to this.
+  order: [u32]          /// Those of them that are to be done, the first ones first.
+  needs: [Spans.Span]   /// For each the work that has to end before it begins, in [needed], or nothing for all.
+  needed: [u32]
+  given: ptr
+  prepare: ptr          /// `fn(given: ptr, work: u32, desk: u32, thread: u32) -> u32`: how many parts there are,
+  part: ptr             /// `fn(given: ptr, work: u32, desk: u32, thread: u32, nth: u32)`: does one of these,
+  leave: ptr            /// `fn(given: ptr, thread: u32)`: the thread does no more parts of the work that it was at,
+  end: ptr              /// `fn(given: ptr, work: u32, desk: u32, thread: u32)`: all parts are done.
+}
+
+foreign puck {
+  fn prepare(given: ptr, work: u32, desk: u32, thread: u32) -> u32
+  fn part(given: ptr, work: u32, desk: u32, thread: u32, nth: u32)
+  fn leave(given: ptr, thread: u32)
+  fn end(given: ptr, work: u32, desk: u32, thread: u32)
+}
+
+/// What a thread did, for whoever asks.
+export struct Share { works: u32 parts: u32 }
+
+// How far work is.
+enum State: u8 {
+  waits = 0
+  open = 1       // Some of its parts can be taken.
+  closed = 2     // A thread prepares it, or all parts are taken. Who does the last of them ends it.
+  done = 3
+}
+
+struct Work {
+  state: State = .waits
+  desk: u32 = 0
+  parts: u32 = 0
+  next: u32 = 0      // Which part is taken next,
+  left: u32 = 0      // and how many are not done.
+}
+
+struct Shared {
+  job: Job
+  gate: Crews.Gate
+  works: &[Work]
+  desks: &[bool]        // Whether each is taken.
+  began: u32            // How much work of the order began,
+  under_way: u32        // and how much of that has not ended.
+  first: u32            // All before this in the order began.
+}
+
+struct Thread { shared: u64 number: u32 share: Share }
+
+// What a thread does next: the part [part] of [work], or with [nowhere] for that to prepare it. There is nothing left
+// for it where it [ends].
+struct Step { work: u32 = nowhere part: u32 = nowhere ends: bool = false }
+
+positional fn is_ready(s: &Shared, work: u32) -> bool {
+  let needs = s.job.needs[work] else { return true }
+  return not any(for k in needs.each(s.job.needed) { (s.works[k] else Work()).state != .done })
+}
+
+// Finds the next step for a thread that is at the work [own], or at [nowhere]. The caller has the gate.
+positional fn choose(s: &Shared, own: u32) -> Step {
+  var from = own
+  if (s.works[own] else Work()).state != .open {
+    from = nowhere
+    var most_left: u32 = 0
+    for k in s.job.order {
+      let one = s.works[k] else { break }
+      let left = sat(one.parts - one.next)
+      if one.state == .open and left > most_left {
+        most_left = left
+        from = k
+      }
+    }
+  }
+  if let one = &s.works[from] {
+    let part = one.next
+    one.next = sat(part + 1)
+    if one.next >= one.parts { one.state = .closed }
+    return Step(work = from, part = part)
+  }
+  if s.began >= length(s.job.order) {
+    // Work that is prepared right now can have parts.
+    return Step(ends = not any(for k in s.job.order { is_begun(s.works[k] else Work()) }))
+  }
+  let desk = first_position(for taken in s.desks where not taken) else { return Step() }
+  for at in s.first..max(s.first, u32(min(length(s.job.order), most))) {
+    let k = s.job.order[at] else { break }
+    let one = &s.works[k] else { break }
+    if one.state != .waits {
+      if at == s.first { s.first = sat(s.first + 1) }
+      continue
+    }
+    if not is_ready(&s, k) { continue }
+    one.state = .closed
+    one.desk = wrap(u32(desk))
+    s.desks[desk] = true else { break }
+    s.began = sat(s.began + 1)
+    s.under_way = sat(s.under_way + 1)
+    return Step(work = k)
+  }
+  // Only a circle leaves work that nobody can begin.
+  return Step(ends = s.under_way == 0)
+}
+
+// Whether someone prepares it.
+positional fn is_begun(one: Work) -> bool { return one.state == .closed and one.parts == 0 }
+
+// Notes that [work] is prepared and has so many [parts]. Returns whether it is time to end it.
+positional fn note_prepared(s: &Shared, work: u32, parts: u32) -> bool {
+  let one = &s.works[work] else { return false }
+  one.parts = parts
+  one.left = parts
+  if parts != 0 { one.state = .open }
+  return parts == 0
+}
+
+// The same for a part of it that is done.
+positional fn note_part(s: &Shared, work: u32) -> bool {
+  let one = &s.works[work] else { return false }
+  one.left = sat(one.left - 1)
+  return one.left == 0
+}
+
+// Notes that it has ended.
+positional fn note_end(s: &Shared, work: u32) {
+  let one = &s.works[work] else { return }
+  one.state = .done
+  s.under_way = sat(s.under_way - 1)
+  s.desks[one.desk] = false else { return }
+}
+
+fn work_on(start: ptr) -> u32 {
+  let t = &view_from_pointer(&[Thread], start, 1)[0]
+  let s = &view_from_pointer(&[Shared], ptr(t.shared), 1)[0]
+  let crew = s.job.crew
+  var own = nowhere
+  Crews.hold(crew, &s.gate)
+  while true bound greatest(u32) {
+    let step = choose(&s, own)
+    if step.ends { break }
+    let one = &s.works[step.work] else {
+      Crews.wait(crew, &s.gate)
+      continue
+    }
+    Crews.let_go(crew, &s.gate)
+    var is_last = false
+    if step.part == nowhere {
+      let parts = prepare(at = s.job.prepare, given = s.job.given, work = step.work, desk = one.desk, thread = t.number)
+      sat(t.share.works += 1)
+      Crews.hold(crew, &s.gate)
+      is_last = note_prepared(&s, step.work, parts)
+    } else {
+      if own != step.work and own != nowhere { leave(at = s.job.leave, given = s.job.given, thread = t.number) }
+      own = step.work
+      part(at = s.job.part, given = s.job.given, work = own, desk = one.desk, thread = t.number, nth = step.part)
+      sat(t.share.parts += 1)
+      Crews.hold(crew, &s.gate)
+      is_last = note_part(&s, own)
+    }
+    if is_last {
+      Crews.let_go(crew, &s.gate)
+      if own == step.work {
+        leave(at = s.job.leave, given = s.job.given, thread = t.number)
+        own = nowhere
+      }
+      end(at = s.job.end, given = s.job.given, work = step.work, desk = one.desk, thread = t.number)
+      Crews.hold(crew, &s.gate)
+      note_end(&s, step.work)
+    }
+    // Others may find parts, a desk or work that waited for this.
+    if is_last or step.part == nowhere { Crews.ring(crew, &s.gate) }
+  }
+  // Who still waits may have nothing left either.
+  Crews.ring(crew, &s.gate)
+  Crews.let_go(crew, &s.gate)
+  if own != nowhere { leave(at = s.job.leave, given = s.job.given, thread = t.number) }
+  return 0
+}
+
+/// Does the work of [j], and puts what each thread did behind [shares], in memory of [room]. Returns `false` if there
+/// is not enough of that, or if some work needs itself: then some of it was not begun.
+export positional fn run(j: &Job, room: &Supplies.Supply, shares: &Lists.List(Share)) -> bool {
+  let s = stack(Shared)
+  s.job = j
+  s.works = room.zeros(j.count)
+  s.desks = room.zeros(max(j.desks, 1))
+  let threads: &[Thread] = room.zeros(clamp(j.threads, 1, most))
+  let starts: &[u64] = room.zeros(length(threads))
+  if room.short { return false }
+  for k in 0..min(length(threads), length(starts)) {
+    let one = &threads[k]
+    one.shared = u64(address(s))
+    one.number = wrap(u32(k))
+    starts[k] = u64(address(one))
+  }
+  Crews.run(j.crew, address(work_on), starts)
+  for one in threads { room.push(&shares, one.share) }
+  return s.began == length(j.order) and not room.short
+}
+
+// ---- The order in which it goes
+
+// What comes of the steps that [threads] threads take in turns, each doing one while the others choose: the numbers of
+// the work that is prepared, 100 more for a part and 200 more for an end. [parts] are those of each.
+positional fn played(s: &Shared, parts: [u32], threads: u32, log: &Lists.List(u32)) {
+  let steps = stack([Step; 4])
+  let own = stack([u32; 4])
+  for k in 0..4 { own[k] = nowhere }
+  for _ in 0..100 {
+    for k in 0..min(threads, 4) {
+      // It ends the step that it chose before, and chooses the next one.
+      let step = steps[k]
+      if step.work != nowhere {
+        var is_last = false
+        if step.part == nowhere {
+          is_last = note_prepared(&s, step.work, parts[step.work] else 0)
+          own[k] = nowhere
+        } else {
+          is_last = note_part(&s, step.work)
+          own[k] = step.work
+        }
+        if is_last {
+          note_end(&s, step.work)
+          let _ = log.push(200 + step.work % 100)
+        }
+      }
+      steps[k] = choose(&s, own[k])
+      let next = steps[k]
+      if next.work != nowhere { let _ = log.push((if next.part == nowhere then 0 else 100) + next.work % 100) }
+    }
+  }
+}
+
+// Work 2 stands first and has two parts, and work 0 needs work 1, which stands behind it.
+example {
+  for threads in 1..=3 {
+    let s = stack(Shared)
+    s.job.order = [2, 0, 1]
+    s.job.needs = [Spans.Span(at = 0, count = 1), Spans.Span(), Spans.Span()]
+    s.job.needed = [1]
+    s.works = stack([Work; 3])
+    s.desks = stack([bool; 3])[0..(if threads == 3 then 3 else 1)]
+    let log = stack(Lists.List(memory = stack([u32; 32])))
+    played(&s, [1, 0, 2], threads, &log)
+    log.count == 9 and s.under_way == 0 and all(for one in s.works { one.state == .done })
+    let ended = first_position(for one in log.used() where one == 201) else { return false }
+    let began = first_position(for one in log.used() where one == 0) else { return false }
+    ended < began
+    if threads == 1 { log.used() == stack([2u32, 102, 102, 202, 1, 201, 0, 100, 200]) }
+  }
+}
+
+// What needs itself is never begun, and nobody waits for it.
+example {
+  let s = stack(Shared)
+  s.job.order = [0]
+  s.job.needs = [Spans.Span(at = 0, count = 1)]
+  s.job.needed = [0]
+  s.works = stack([Work; 1])
+  s.desks = stack([bool; 1])
+  choose(&s, nowhere) == Step(ends = true) and s.began == 0
+}

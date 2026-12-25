@@ -33,7 +33,16 @@ const most_wide: i64 = 1 << 16
 const most_before: i64 = 1 << 15
 
 // The [bytes] at [at] behind [base], read and written as [type]. [row] is like the first step that has to do with them.
-struct Cell { base: u32 = nowhere at: i64 = 0 bytes: u32 = 0 type: Pir.Type = Pir.Type() row: Pir.Step = Pir.Step() }
+// It [stands] there whatever runs if a step on the way from the base says so ([Pir.Step.holds]): where the code of a
+// function was taken in, that has what was said of its parameter.
+struct Cell {
+  base: u32 = nowhere
+  at: i64 = 0
+  bytes: u32 = 0
+  type: Pir.Type = Pir.Type()
+  row: Pir.Step = Pir.Step()
+  stands: bool = false
+}
 
 struct Loop {
   at: u32
@@ -54,7 +63,8 @@ export positional fn may_run(c: &Edited.Code) -> bool {
 }
 
 /// Does all loops in [c], whose values are numbered, of a function that takes [params]. In code of a node, which is
-/// [ordered], other threads may see each write, so only a buffer of the frame is held. Returns whether there was one.
+/// [ordered], other threads may see each write, so only a buffer of the frame is held, but for a loop that is quiet
+/// ([Pir.Traits]). Returns whether there was one.
 ///
 /// [copies] gets the branches in front of the loops that have a copy, for [Ahead.settle].
 export positional fn run(
@@ -69,8 +79,9 @@ export positional fn run(
   for at in c.order(0) {
     if c.step(at).op != .loop { continue }
     let own = stack(Loop)
-    if not look(&c, &own, &buffers, params, ordered, at) { continue }
-    let copy = keep(&c, &l, &own, &buffers, params, ordered)
+    let shared = ordered and c.step(at).traits & .quiet == .none
+    if not look(&c, &own, &buffers, params, shared, at) { continue }
+    let copy = keep(&c, &l, &own, &buffers, params, shared)
     if copy != nowhere { c.room.push(&copies, copy) }
     buffers.is_looked = false
     changed = true
@@ -84,19 +95,24 @@ export positional fn run(
 // The place that the read or write [at] has to do with.
 positional fn place(c: &Edited.Code, at: u32) -> Cell {
   let step = c.step(at)
-  let is_store = step.op == .store
-  var base = c.stand(c.read_at(at, if is_store then 1 else 0))
-  var past = step.number
-  for _ in 0..nowhere {
-    let maker = c.maker(base)
-    if c.step(maker).op != .offset or c.step(maker).extra.count != 0 { break }
-    past = sat(past + c.step(maker).number)
-    base = c.stand(c.read_at(maker, 0))
-  }
-  let type = c.type(if is_store then c.read_at(at, 0) else c.result(at))
   // Of a distance that is not known yet nothing is.
   if step.extra.count != 0 { return Cell() }
-  return Cell(base = base, at = past, bytes = type.kind.bytes() * type.lanes, type = type, row = step)
+  let is_store = step.op == .store
+  let type = c.type(if is_store then c.read_at(at, 0) else c.result(at))
+  let bytes = type.kind.bytes() * type.lanes
+  var base = c.stand(c.read_at(at, if is_store then 1 else 0))
+  var past = step.number
+  var stands = false
+  for _ in 0..nowhere {
+    let maker = c.step(c.maker(base))
+    // Behind an [Pir.Op.offset] with a count they are the bytes of one element.
+    let says = maker.op == .load or (maker.op == .offset and maker.operands.count == 1)
+    if says and past >= 0 and sat(past + bytes) <= maker.holds { stands = true }
+    if maker.op != .offset or maker.extra.count != 0 { break }
+    past = sat(past + maker.number)
+    base = c.stand(c.read_at(c.maker(base), 0))
+  }
+  return Cell(base = base, at = past, bytes = bytes, type = type, row = step, stands = stands)
 }
 
 positional fn is_one(a: Cell, b: Cell) -> bool {
@@ -186,6 +202,7 @@ positional fn stays(c: &Edited.Code, body: u32, cell: Cell) -> bool {
 // Whether the bytes of [cell] can be read in front of the loop and written behind it, or only read if that [reads],
 // whatever its turns do: each turn comes to such a step, or whoever calls the function says that they are there.
 positional fn comes_there(c: &Edited.Code, params: [Pir.Param], body: u32, cell: Cell, reads: bool) -> bool {
+  if cell.stands { return true }
   let nth = first_position(for it in c.params(0) where it == cell.base) else nowhere
   if let param = params[nth] {
     if param.times == nowhere and cell.at >= 0 and sat(cell.at + cell.bytes) <= param.holds { return true }

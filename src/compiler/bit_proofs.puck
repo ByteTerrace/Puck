@@ -2163,6 +2163,8 @@ property(
 ) {
   let mode: Pir.Mode = if way == 0 then .proved else if way == 1 then .wrap else .saturate
   let given = stack([a, b, z])
+  let d = stack(Desk)
+  open_desk(&d, stack([u8; 1 << 20]), stack([u8; 1 << 19]), stack([u8; 1 << 18]))
   for k in 0..3u32 {
     let kind = tried_kinds[4 * k + from]
     // Some are at an end of what the kind can be, or one beside it.
@@ -2172,20 +2174,58 @@ property(
       let end = if one & 4 != 0 then 0 else half
       given[nth] = if (ends >> nth) & 1 == 0 then one else wrap(end + (one & 3) - 1)
     }
-    all(for op in tried { agrees(Pir.Step(op = op, mode = mode), kind, tried_kinds[to], given, is_known) })
+    all(for op in tried { agrees(&d, Pir.Step(op = op, mode = mode), kind, tried_kinds[to], given, is_known) })
   }
 }
 
 // The least number of a type that rounds is one more than its bits could say, and a quotient has fewer bits than it.
 example {
+  let d = stack(Desk)
+  open_desk(&d, stack([u8; 1 << 20]), stack([u8; 1 << 19]), stack([u8; 1 << 18]))
   let low = stack([(1u128 << 63) + 5, (1u128 << 63) + 5, 0])
-  agrees(Pir.Step(op = .add), .fixed64, .fixed64, low, false)
-      and agrees(Pir.Step(op = .add), .unit64, .unit64, low, false)
+  agrees(&d, Pir.Step(op = .add), .fixed64, .fixed64, low, false)
+      and agrees(&d, Pir.Step(op = .add), .unit64, .unit64, low, false)
   low[1] = 1 << 32
-  agrees(Pir.Step(op = .divide), .fixed64, .fixed64, low, true)
+  agrees(&d, Pir.Step(op = .divide), .fixed64, .fixed64, low, true)
 }
 
-positional fn agrees(step: Pir.Step, kind: Kinds.Kind, other: Kinds.Kind, given: [u128], is_known: bool) -> bool {
+// Room for the gates of a step, for the audit of them, and to work in. One input asks of a hundred steps, and each uses
+// little of it: only that is cleared for the next.
+struct Desk { gates: Arenas.Arena audit: Arenas.Arena work: Arenas.Arena }
+
+positional fn open_desk(d: &Desk, gates: &[u8], audit: &[u8], work: &[u8]) {
+  d.gates.over(gates)
+  d.audit.over(audit)
+  d.work.over(work)
+}
+
+positional fn agrees(
+  d: &Desk,
+  step: Pir.Step,
+  kind: Kinds.Kind,
+  other: Kinds.Kind,
+  given: [u128],
+  is_known: bool,
+) -> bool {
+  d.gates.reset(0)
+  d.audit.reset(0)
+  let w = stack(Walk)
+  d.work.move(&w.desk)
+  let is_so = agrees_in(&w, &d, step, kind, other, given, is_known)
+  w.desk.reset(0)
+  w.desk.move(&d.work)
+  return is_so
+}
+
+positional fn agrees_in(
+  w: &Walk,
+  d: &Desk,
+  step: Pir.Step,
+  kind: Kinds.Kind,
+  other: Kinds.Kind,
+  given: [u128],
+  is_known: bool,
+) -> bool {
   let turns = step.op == .wrap or step.op == .narrow or step.op == .convert or step.op == .floor or step.op == .round
   let gives: Kinds.Kind = if step.op.is_comparison() then .bool
       else if step.op == .raw then .i64
@@ -2204,10 +2244,7 @@ positional fn agrees(step: Pir.Step, kind: Kinds.Kind, other: Kinds.Kind, given:
   )
   if count == 0 { return true }
   // Nothing is asked here, so all the room is for the gates.
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1 << 20]))
-  let w = stack(Walk)
-  w.c.room.open(&arena.source)
+  w.c.room.open(&d.gates.source)
   Ways.begin(&w.here, &w.c.room)
   Circuits.begin(&w.c, 400000)
   let words = stack([Spans.Span; 3])
@@ -2215,9 +2252,7 @@ positional fn agrees(step: Pir.Step, kind: Kinds.Kind, other: Kinds.Kind, given:
   for k in 0..3 { words[k] = Circuits.inputs(&w.c, wide) }
   if is_known { words[1] = Circuits.number(&w.c, given[1] else 0, wide) }
   let audit = stack(Audits.Audit)
-  let more = stack(Arenas.Arena)
-  more.over(stack([u8; 1 << 19]))
-  audit.room.open(&more.source)
+  audit.room.open(&d.audit.source)
   audit.given = given
   audit.wide = stack([wide, wide, wide])
   audit.count = 1
@@ -2228,8 +2263,6 @@ positional fn agrees(step: Pir.Step, kind: Kinds.Kind, other: Kinds.Kind, given:
   // Whatever is remembered of the step has to be so too.
   Audits.see(&audit, &w.c, &w.here, &w.unknowns, [], [], .enters, Circuits.yes, 0)
   if Audits.number(&audit, &w.c, word, 0) != made[0] or audit.wrong != .none { return audit.room.short }
-  let desk = stack([u8; 1 << 18])
-  w.desk.over(&desk)
   var all = Circuits.no
   for k in 0..word.count { all = Circuits.differ(&w.c, all, Circuits.at(&w.c, word, k)) }
   for by in w.splits.used() {
