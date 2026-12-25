@@ -895,7 +895,8 @@ export struct Told {
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false
-  /// Whether [from] is the place as it stands then, and not as it was when the function began.
+  /// Whether [from] is the place as it stands then, and not as it was when the function began. For [Does.drops], whether
+  /// the memory that the view showed is over for whoever shows it: that is so of a struct without a source of its own.
   anew: bool = false
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.

@@ -1525,6 +1525,8 @@ export positional fn say(c: &Checking.Checking, own: &Checking.Function, node: u
       var one = c.tells.get(k) else { break }
       if one.does == .drops and has_source and one.during { continue }
       one.during = false
+      // What a struct shows beside a source of its own can be memory of others, which stays.
+      one.anew = one.does == .drops and not has_source
       if not is_loose(one.from.at) and one.from.at % 8 == 0 and c.row(type).traits & .open == .none {
         // Views that lie near each other are one row, and so are sources.
         let base = one.from.at / in_a_row * in_a_row
@@ -1543,7 +1545,8 @@ export positional fn say(c: &Checking.Checking, own: &Checking.Function, node: u
     c.tells.truncate(kept)
   }
   if c.tells.count == from {
-    c.kept.push(&c.tells, Checking.Told(does = .drops, from = Checking.Spot(key = first), when = since_when))
+    let from_first = Checking.Spot(key = first)
+    c.kept.push(&c.tells, Checking.Told(does = .drops, from = from_first, when = since_when, anew = true))
   }
   own.says_ends.count = sat(c.tells.count - own.says_ends.at)
 }
@@ -5158,7 +5161,7 @@ positional fn found_gone(c: &Checking.Checking, w: &Work, one: Checking.Told, se
       if (one.mask != 0 or by != 0) and (far >= 256 or one.mask & (u256(1) << (far % 256)) == 0) { continue }
       // Where another view lies by now that one is given back, and not what it showed before.
       let cell = w.now.cells.get(cell_at(&w.now, of, near.at)) else Cell(of = of, at = near.at)
-      if not w.sets.has(beside(&w, cell), inside.at) { continue }
+      if near.sort == .behind and not held.is_empty and not is_old_view(&w, cell) { continue }
       gone = w.sets.both(gone, bit(inside.at))
       // What lies deeper goes with what it lies in.
       if not w.sets.has(set, inside.at) { gone = w.sets.both(gone, near.inside) }
@@ -5218,7 +5221,8 @@ positional fn ending_in(
   var held: u64 = 0
   if one.from.deep == 1 and since.at == 0 {
     note_places(&c, &w, set, first, one.mask)
-    held = end_held(&c, &w, one, set, first)
+    let shown = end_held(&c, &w, one, set, first)
+    if one.anew { held = shown }
   }
   let gone = w.sets.both(found_gone(&c, &w, one, set, at, first), held)
   var by = note_held_ends(&c, &w, held)
@@ -5244,7 +5248,7 @@ positional fn ending_in(
     note(
       &c,
       &w,
-      Checking.Told(does = .drops, from = from, into = Checking.Spot(at = w.asks), when = since.when, mask = bits),
+      Checking.Told(does = .drops, from = from, into = Checking.Spot(at = w.asks), when = since.when, anew = one.anew, mask = bits),
     )
     let of = if one.from.deep == 0 then k else number(&c, &w, Thing(sort = .span, of = k, at = first))
     note_over(&c, &w, .lost, Near(at = from, bits = bits, of = bit(of)), since.when)
@@ -5304,7 +5308,7 @@ positional fn note_held_ends(c: &Checking.Checking, w: &Work, all: u64) -> u64 {
     if from.key == nowhere or from.deep > 1 { continue }
     let of = if from.deep == 0 then left.at
         else number(&c, &w, Thing(sort = .span, of = w.thing(left.at).of, at = from.at))
-    note(&c, &w, Checking.Told(does = .drops, from = from, into = Checking.Spot(at = w.asks)))
+    note(&c, &w, Checking.Told(does = .drops, from = from, into = Checking.Spot(at = w.asks), anew = true))
     note_over(&c, &w, .lost, Near(at = from, of = bit(of)), 0)
     by = w.sets.both(by, bit(of))
   }
