@@ -60,6 +60,21 @@ const witness_calls: u64 = 2000
 // The least difference that is told, in thousandths of a cycle: 0.9 cycles, and no less than a hundredth.
 const least_cycles: i64 = 900
 
+// What the processor counts beside the cycles, where the system lets a program read that: what `perf_event_open` calls
+// it on every processor, or for the last two the code that Zen has for it, and how it is told.
+struct Event { kind: u32 code: u64 name: [u8] key: [u8] }
+const told_events: [Event; Probes.most_events] = [
+  Event(kind = 0, code = 1, name = "instructions", key = "instructions"),
+  Event(kind = 0, code = 4, name = "jumps", key = "jumps"),
+  Event(kind = 0, code = 5, name = "guessed wrong", key = "wrong"),
+  // Lines that a load or store waited for, from wherever they came (PMCx043).
+  Event(kind = 4, code = 0x5B43, name = "cache fills", key = "fills"),
+  // Loads that a store before them held up, as it had only some of their bytes (PMCx024).
+  Event(kind = 4, code = 0x0224, name = "held up", key = "held")
+]
+// `rdpmc` gives so many bits.
+const event_bits: u64 = (1 << 48) - 1
+
 foreign puck { fn timed(frame: ptr) -> u32 }
 
 // Why a sample was thrown away.
@@ -72,6 +87,11 @@ enum Why: u8 {
   shared = 5           // The core did other work beside it.
 }
 
+// A number for each event. A function can give this back, which it cannot do with an array.
+struct Events { four: i64x4 = i64x4(0) last: i64 = 0 }
+
+positional fn event(of: Events, k: u32 in 0..Probes.most_events) -> i64 { return if k < 4 then of.four[k] else of.last }
+
 // What one loop counted: cycles of the core, the time-stamp counter in the loop, the time in which the core was not
 // halted, and around the call the time-stamp counter beside what the system says that the thread ran of it.
 struct Run {
@@ -82,6 +102,7 @@ struct Run {
   own: u64 = 0
   is_counted: bool = false
   moves: u64 = 0
+  events: Events = Events()
 }
 
 // A loop that is timed: the side that it is around, whether its calls wait for each other, whether it takes the
@@ -97,6 +118,7 @@ struct Loop {
   least_ticks: i64 = 0
   ticks: i64 = 0
   apart: i64 = 0
+  events: Events = Events()  // By event how many a call had, in thousandths, or [nothing].
 }
 
 // A function that was timed, with the prices of the model in thousandths of a cycle.
@@ -133,6 +155,7 @@ struct Compared {
 struct Row {
   name: [u8] = ""
   why: [u8] = ""       // Why it was not timed.
+  is_left_out: bool = false  // Whether it is a line that `when` never lets this version use, of which nobody is told.
   cases: u32 = 0
   longest: u32 = 0     // How many of them take the most steps.
   batch: u64 = 0
@@ -167,6 +190,9 @@ struct Work {
   board: bool          // Whether each row is one line.
   core: i32            // The processor that the thread stays on, or -1.
   is_preferred: bool
+  // By event the address of what says its counter, and the number of that from 1 on, or 0 for one that nobody counts.
+  pages: [u64; Probes.most_events]
+  numbers: [u64; Probes.most_events]
   hertz: u64           // What the time-stamp counter counts in a second.
   drawn: u64
   tried: u64           // The samples,
@@ -278,6 +304,12 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   w.counts = not plain_time and has_cycles()
   w.core = Os.pin_thread()
   w.is_preferred = Os.prefer_thread()
+  let is_zen = is_zen()
+  for k in 0..Probes.most_events {
+    if told_events[k].kind == 0 or is_zen {
+      w.pages[k] = opened(told_events[k].kind, told_events[k].code)
+    }
+  }
   let clock: &[u8] = m.room.zeros(Probes.frame_bytes)
   w.clock = u64(address(clock))
   w.bench = reserved(size(Probes.Bench))
@@ -325,6 +357,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 fn has_cycles() -> bool {
   if cpuid(leaf = 0x80000000, subleaf = 0).x < 0x80000008 { return false }
   return cpuid(leaf = 0x80000008, subleaf = 0).y & 0x10 != 0
+}
+
+// Whether the processor is an AMD one of the families 17h or 19h, Zen to Zen 4.
+fn is_zen() -> bool {
+  let maker = cpuid(leaf = 0, subleaf = 0)
+  if (maker.y, maker.w, maker.z) != (0x68747541, 0x69746E65, 0x444D4163) { return false }      // "AuthenticAMD"
+  let family = (cpuid(leaf = 1, subleaf = 0).x >> 20) & 0xFF
+  return family == 8 or family == 10
 }
 
 // The name that the processor gives itself.
@@ -383,6 +423,7 @@ positional fn rows_of(
       row.first.name = "its left side"
       row.second.name = "its right side"
       w.time_line(&m, &s, at, fact.name, &row)
+      if row.is_left_out { continue }
       w.say_row(&m, &p, &row)
       rows = sat(rows + 1)
     }
@@ -517,6 +558,10 @@ positional fn time_line(w: &Work, m: &Shell.Shell, s: &Sessions.Session, at: u32
   let whole = stack(Pir.Module)
   whole = s.merge.to
   let line = row_of(&whole, name) else { return }
+  if Swaps.is_left_out(&r, &whole, line) {
+    row.is_left_out = true
+    return
+  }
   let left = stack(Lists.List(u32))
   let right = stack(Lists.List(u32))
   if not Swaps.sides_in(&r, &whole, line, &left, &right) {
@@ -555,6 +600,10 @@ positional fn time(w: &Work, m: &Shell.Shell, s: &Sessions.Session, names: [[u8]
   }
   let told = stack(Texts.Writer(to = r.zeros(1024)))
   let took: &[u64] = r.zeros(cases.stacks.count)
+  for k in 0..Probes.most_events {
+    w.numbers[k] = counter_at(w.pages[k])
+    b.events[k] = if w.numbers[k] == 0 then 0 else wrap(u32(w.numbers[k] + 2))
+  }
   let is_made = b.begin(&s.merge.to, names, &cases, w.counts, &told)
       and b.make(&m.system, &cases, &took, w.baseline, &told)
       and b.lay_out(&cases, &told)
@@ -662,7 +711,8 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   // What a call took in each loop, for each pass of each round: a row for each pass, a column for each loop.
   let columns = probes.count
   let slots = sat(2 * u64(most_rounds + 1) * columns)
-  let cycles: &[i64] = r.zeros(slots)
+  // Behind the cycles is the same for each event.
+  let cycles: &[i64] = r.zeros(slots * (1 + Probes.most_events))
   let ticks: &[i64] = r.zeros(slots)
   let beside: &[u64] = r.zeros(slots)
   let lows: &[u64x4] = r.zeros(columns)
@@ -690,6 +740,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
         cycles[slot] = call.cycles else { continue }
         ticks[slot] = call.ticks else { continue }
         beside[slot] = call.beside else { continue }
+        for e in 0..Probes.most_events { cycles[(e + 1) * slots + slot] = event(call.events, e) else { break } }
         if nth == 0 or call.cycles == nothing { continue }
         let was = lows[k] else { continue }
         let now = call.loops
@@ -751,6 +802,11 @@ positional fn released(at: u64) { Os.release(at = ptr(at)) }
 
 positional fn cleared(at: u64, bytes: u64) { Bytes.fill(to = ptr(at), value = 0, count = bytes) }
 
+// What says the counter of an event ([Os.open_counter]), and the number of that.
+positional fn opened(kind: u32, code: u64) -> u64 { return u64(Os.open_counter(kind = kind, event = code)) }
+
+positional fn counter_at(page: u64) -> u64 { return Os.counter_number(page = ptr(page)) }
+
 // Says in the frame at [frame] which records the next loop takes.
 positional fn begun(frame: u64, records: u64, count: u64) {
   let to = ptr(frame)
@@ -775,6 +831,13 @@ positional fn spun(now: u64, clock: u64) -> u64 {
   return max(wrap(u64(u128(ticks) * 1000000000 / max(sat(last - from), 1))), 1)
 }
 
+// How many of the event [k] the loop had that wrote into the frame at [frame].
+positional fn counted(frame: u64, k: u32 in 0..Probes.most_events) -> i64 {
+  let from = ptr(frame) + 8 * k
+  return wrap(i64(wrap(load(u64, from + Probes.events_after_at) - load(u64, from + Probes.events_before_at))
+      & event_bits))
+}
+
 // Runs the loop at [code] with the frame at [frame] over [count] records from [records] on, and reads what it
 // counted. The code at [now] reads the time around it into the frame at [clock]. With [counts] the loop read the
 // cycles of the core.
@@ -794,6 +857,10 @@ positional fn clocked(now: u64, clock: u64, frame: u64, code: u64, records: u64,
   let ticks: u64 = wrap(load(u64, to + Probes.after_at) - load(u64, to + (Probes.before_at + 16)))
   let cycles: u64 = wrap(load(u64, to + (Probes.after_at + 8)) - load(u64, to + (Probes.before_at + 8)))
   let other: u64 = wrap(load(u64, to + (Probes.after_at + 16)) - load(u64, to + Probes.before_at))
+  let events = Events(
+    four = (counted(frame, 0), counted(frame, 1), counted(frame, 2), counted(frame, 3)),
+    last = counted(frame, 4),
+  )
   return Run(
     cycles = if counts then cycles else ticks,
     ticks = ticks,
@@ -802,6 +869,7 @@ positional fn clocked(now: u64, clock: u64, frame: u64, code: u64, records: u64,
     own = own,
     is_counted = ran != 0,
     moves = moves,
+    events = events,
   )
 }
 
@@ -829,6 +897,7 @@ struct Call {
   ticks: i64 = nothing
   loops: u64x4 = u64x4(0)
   beside: u64 = 0      // The more cycles of the loops of empty calls before and after it, or 0 where both said nothing.
+  events: Events = Events()  // By event how many a call had, in thousandths, or [nothing].
 }
 
 // Runs the loop of calls that do nothing, and gives its cycles, or 0 where the system got in its way. The same loop
@@ -853,8 +922,17 @@ positional fn sift(w: &Work, cycles: &[i64], ticks: &[i64], beside: &[u64]) {
     if (cycles[k] else nothing) == nothing { continue }
     cycles[k] = nothing else { continue }
     ticks[k] = nothing else { continue }
+    for e in 0..Probes.most_events { cycles[(e + 1) * length(beside) + k] = nothing else { break } }
     w.dropped[5] = sat(w.dropped[5] + 1)
   }
+}
+
+// How many of the event [k] a call had, in thousandths, by the loops [one] of [n] calls and [two] of twice as many, or
+// [nothing].
+positional fn more_of(w: &Work, one: Run, two: Run, n: u64, k: u32 in 0..Probes.most_events) -> i64 {
+  // The system can have given the event another counter.
+  if w.numbers[k] == 0 or counter_at(w.pages[k]) != w.numbers[k] { return nothing }
+  return wrap(i64(clamp(i128(event(two.events, k)) - event(one.events, k), -(1 << 48), 1 << 48) * 1000 / max(n, 1)))
 }
 
 // Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room].
@@ -883,18 +961,23 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
     if at < 6 { w.dropped[at] = sat(w.dropped[at] + 1) }
     return Call()
   }
+  let more = Events(
+    four = (w.more_of(one, two, n, 0), w.more_of(one, two, n, 1), w.more_of(one, two, n, 2), w.more_of(one, two, n, 3)),
+    last = w.more_of(one, two, n, 4),
+  )
   return Call(
     cycles = wrap(i64(min(u128(sat(two.cycles - one.cycles)) * 1000 / max(n, 1), 1 << 62))),
     ticks = wrap(i64(min(u128(sat(two.ticks - one.ticks)) * 1000 / max(n, 1), 1 << 62))),
     loops = (one.cycles, two.cycles, one.ticks, two.ticks),
     beside = max(before, after),
+    events = more,
   )
 }
 
 // ---- What the samples say
 
 // What each loop took: a row for each pass of each round from 0 on, of which the first round does not count, and a
-// column for each loop. [lows] has for each loop the least that its shorter and its longer loop took, as [Call.loops]
+// column for each loop. Behind its cycles [cycles] has as many for each event. [lows] has for each loop the least that its shorter and its longer loop took, as [Call.loops]
 // has them, and [batch] is how many calls the shorter one has.
 struct Taken { cycles: [i64] ticks: [i64] lows: [u64x4] columns: u32 rounds: u32 batch: u64 }
 
@@ -917,6 +1000,12 @@ positional fn kept(r: &Supplies.Supply, of: [i64], t: Taken, k: u32, pass: u32) 
   return made
 }
 
+// The middle one of how many of the event [e] a call had in the samples of the loop [k], or [nothing].
+positional fn event_of(r: &Supplies.Supply, t: Taken, k: u32, e: u32 in 0..Probes.most_events) -> i64 {
+  let all = kept(&r, t.cycles[(e + 1) * length(t.ticks)..] else [], t, k, 2)
+  return if length(all) == 0 then nothing else Samples.middle(sorted = all)
+}
+
 positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
   let all = kept(&r, t.cycles, t, k, 2)
   let ticks = kept(&r, t.ticks, t, k, 2)
@@ -927,6 +1016,10 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
   // The least that a call took is what the least longer loop took more than the least shorter one: something else on
   // the core only makes a loop longer.
   let low = t.lows[k] else u64x4(0)
+  let events = Events(
+    four = (event_of(&r, t, k, 0), event_of(&r, t, k, 1), event_of(&r, t, k, 2), event_of(&r, t, k, 3)),
+    last = event_of(&r, t, k, 4),
+  )
   return Loop(
     count = wrap(u32(length(all))),
     least = wrap(i64(min(u128(sat(low.y - low.x)) * 1000 / max(t.batch, 1), 1 << 62))),
@@ -934,6 +1027,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
     least_ticks = wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))),
     ticks = Samples.middle(sorted = ticks),
     apart = if middle > 0 then wrap(i64(i128(far) * 1000000 / middle)) else 0,
+    events = events,
   )
 }
 
@@ -1119,6 +1213,10 @@ positional fn say_machine(w: &Work, p: &Excerpts.Page) {
   p.write(".\nA call takes what a loop of 2n calls takes more than one of n. `empty` is the same loop around a ")
   p.write("function that does\nnothing, and for calls that wait around one that gives its first argument back. ")
   p.write("`net` is a call without\nthat, and `ratio` is `net` by the price of the model.\n")
+  if not counts_any(&w) { return }
+  p.write("The events are those of the code alone, without the empty loop: `guessed wrong` are jumps, `cache fills` lines ")
+  p.write("that a\nload or a store waited for, and `held up` loads that needed a store before them which had only a part ")
+  p.write("of their bytes.\n")
 }
 
 positional fn say_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, empty: i64, model: i64) {
@@ -1140,10 +1238,37 @@ positional fn say_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, empt
   p.write("\n")
 }
 
+// How many of the event [e] a call of [loop] had without those of the [empty] loop, in thousandths, or [nothing].
+positional fn net_event(loop: Loop, empty: Loop, e: u32 in 0..Probes.most_events) -> i64 {
+  let all = event(loop.events, e)
+  let own = event(empty.events, e)
+  return if all == nothing or own == nothing then nothing else sat(all - own)
+}
+
+positional fn counts_any(w: &Work) -> bool { return any(for one in w.numbers { one != 0 }) }
+
+// What the processor counted beside the cycles in the calls of [side].
+positional fn say_events(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
+  let r = &p.room
+  if not counts_any(&w) { return }
+  label(&p, "events a call", 18)
+  for one in told_events { cell(&p, one.name, 14) }
+  p.write("\n")
+  label(&p, "alone", 18)
+  for e in 0..Probes.most_events { cell(&p, hundredths(&r, net_event(side.alone, row.empty, e)), 14) }
+  p.write("\n")
+  if side.has_chain {
+    label(&p, "waiting", 18)
+    for e in 0..Probes.most_events { cell(&p, hundredths(&r, net_event(side.chained, row.link, e)), 14) }
+    p.write("\n")
+  }
+}
+
 positional fn say_side(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
   w.say_loop(&p, "alone", side.alone, row.empty.middle, side.usual)
   if side.has_chain { w.say_loop(&p, "waiting", side.chained, row.link.middle, side.chains) }
   w.say_loop(&p, "longest cases", side.longest, row.empty.middle, side.long)
+  w.say_events(&p, &row, &side)
 }
 
 // A number of millionths as hundredths of a hundredth: "0.12 %".
@@ -1237,6 +1362,16 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     cell(&p, ratio_of(&r, long, first.long), 7)
     cell(&p, percent(&r, first.alone.apart), 8)
     p.write(if is_far then " *\n" else "\n")
+    if is_far and counts_any(&w) {
+      p.write("  a call alone:")
+      for e in 0..Probes.most_events {
+        p.write(if e == 0 then " " else ", ")
+        p.write(told_events[e].name)
+        p.write(" ")
+        p.write(hundredths(&r, net_event(first.alone, row.empty, e)))
+      }
+      p.write("\n")
+    }
     Shell.say(p.text.used())
     p.text.count = 0
     return
@@ -1359,7 +1494,7 @@ positional fn put_number(p: &Excerpts.Page, name: [u8], thousandths: i64) {
   p.write(r.decimal(size % 10))
 }
 
-positional fn put_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, empty: i64, model: i64) {
+positional fn put_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, around: Loop, model: i64) {
   p.write("\"")
   p.write(name)
   p.write("\":{\"samples\":")
@@ -1369,14 +1504,20 @@ positional fn put_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, empt
   p.write(",")
   put_number(&p, "middle", loop.middle)
   p.write(",")
-  put_number(&p, "empty", empty)
+  put_number(&p, "empty", around.middle)
   p.write(",")
   put_number(&p, "model", model)
   p.write(",")
   put_number(&p, "ns", w.time_of(loop.ticks))
   p.write(",")
   put_number(&p, "passes", loop.apart / 1000)
-  p.write("}")
+  // Without those of the empty loop.
+  p.write(",\"events\":{")
+  for e in 0..Probes.most_events {
+    if e != 0 { p.write(",") }
+    put_number(&p, told_events[e].key, net_event(loop, around, e))
+  }
+  p.write("}}")
 }
 
 positional fn put_side_json(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
@@ -1385,13 +1526,13 @@ positional fn put_side_json(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side)
   p.write(",\"bytes\":")
   p.write_number(side.bytes)
   p.write(",")
-  w.put_loop(&p, "alone", side.alone, row.empty.middle, side.usual)
+  w.put_loop(&p, "alone", side.alone, row.empty, side.usual)
   p.write(",")
   if side.has_chain {
-    w.put_loop(&p, "waiting", side.chained, row.link.middle, side.chains)
+    w.put_loop(&p, "waiting", side.chained, row.link, side.chains)
     p.write(",")
   }
-  w.put_loop(&p, "longest", side.longest, row.empty.middle, side.long)
+  w.put_loop(&p, "longest", side.longest, row.empty, side.long)
   p.write("}")
 }
 

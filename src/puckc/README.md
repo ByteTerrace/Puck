@@ -157,6 +157,13 @@ pairs, between the two numbers that the middle of 95 of 100 such draws lies in. 
 holds 0, where the first function is as far from itself, or where the difference is under 0.9 cycles or a hundredth:
 the same code at another place differs by half a cycle.
 
+On Linux it also says how many instructions a call ran, how many jumps, how many of these the processor guessed wrong,
+and on Zen how many lines of memory it waited for and how many loads a store before them held up. These are read with
+`rdpmc` in the same loops, from counters that `perf_event_open` gives to any user where `perf_event_paranoid` is at
+most 2. What the empty loop does is taken off. That one has a return, but no loads of the arguments where no call
+waits, so these count for the call there. Where calls wait it has the load of the first one, a move and a return. A
+table of many rows says them under a row that is far from the model.
+
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
 

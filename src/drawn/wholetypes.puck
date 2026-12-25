@@ -1,0 +1,312 @@
+/// Structs of many shapes, and what they hold, for the programs that move whole structs ([WholePrograms.draw]).
+///
+/// What a member holds is a cell: the number of a literal that was drawn for it. The model never works with the number
+/// that the literal spells, so it cannot share a fault with what the compiler makes of wide numbers. An optional value
+/// has a cell more, which says whether it is there, and an enum one that says which variant it is and one for the
+/// number. Cells of what is not there are 0, so the same value has the same cells.
+module WholeTypes
+import Decisions
+import Lists
+import Sheets
+import Supplies
+
+/// The kinds of members.
+export enum Sort: u32 {
+  plain = 0        /// A number, a vector or a truth value,
+  maybe = 1        /// one that can be missing,
+  whole = 2        /// a struct,
+  maybe_whole = 3  /// one that can be missing,
+  either = 4       /// and an enum with nothing, a number or a struct.
+}
+
+/// A type: what [sort] says of the plain type or the struct [of].
+export struct Type { sort: Sort = .plain of: u32 = 0 }
+
+struct Plain { name: [u8] lane: [u8] bits: u32 lanes: u32 is_signed: bool }
+
+// The simplest first.
+const plains: [Plain] = [
+  Plain(name = "u32", lane = "u32", bits = 32, lanes = 1, is_signed = false),
+  Plain(name = "u64", lane = "u64", bits = 64, lanes = 1, is_signed = false),
+  Plain(name = "bool", lane = "bool", bits = 1, lanes = 1, is_signed = false),
+  Plain(name = "u8", lane = "u8", bits = 8, lanes = 1, is_signed = false),
+  Plain(name = "i8", lane = "i8", bits = 8, lanes = 1, is_signed = true),
+  Plain(name = "u16", lane = "u16", bits = 16, lanes = 1, is_signed = false),
+  Plain(name = "i16", lane = "i16", bits = 16, lanes = 1, is_signed = true),
+  Plain(name = "i32", lane = "i32", bits = 32, lanes = 1, is_signed = true),
+  Plain(name = "i64", lane = "i64", bits = 64, lanes = 1, is_signed = true),
+  Plain(name = "u128", lane = "u128", bits = 128, lanes = 1, is_signed = false),
+  Plain(name = "u256", lane = "u256", bits = 256, lanes = 1, is_signed = false),
+  Plain(name = "u8x4", lane = "u8", bits = 8, lanes = 4, is_signed = false),
+  Plain(name = "u16x3", lane = "u16", bits = 16, lanes = 3, is_signed = false),
+  Plain(name = "u32x2", lane = "u32", bits = 32, lanes = 2, is_signed = false),
+  Plain(name = "u32x3", lane = "u32", bits = 32, lanes = 3, is_signed = false),
+  Plain(name = "u64x2", lane = "u64", bits = 64, lanes = 2, is_signed = false),
+  Plain(name = "i32x4", lane = "i32", bits = 32, lanes = 4, is_signed = true)
+]
+const scalars: u32 = 11
+
+// Of which plain types the members of one program are, as places in [plains]: a struct of bytes alone goes other ways
+// through the registers than one of words.
+const styles: [[u32]] = [[0, 1, 7, 8], [3, 4, 5, 2, 11], [3, 3, 3, 5], [9, 10, 1, 3, 14]]
+
+/// The most members, bits and cells of a struct.
+export const most_members: u32 = 12
+const most_bits: u32 = 5000
+const most_cells: u32 = 160
+
+/// A struct: its members lie from [first] to [end] in [Types.members].
+export struct Shape { first: u32 = 0 end: u32 = 0 bits: u32 = 0 cells: u32 = 0 }
+
+/// Where a literal lies in [Types.spelled].
+export struct Literal { first: u32 end: u32 }
+
+/// The structs of a program and the literals in it.
+export struct Types {
+  room: Supplies.Supply
+  members: Lists.List(Type)
+  shapes: Lists.List(Shape)
+  literals: Lists.List(Literal)
+  spelled: Sheets.Sheet
+}
+
+/// Draws the structs of a program. With [large] the last one has as many members as go by address, or more.
+export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisions, large: bool) {
+  t.room = room
+  t.members = Lists.List(memory = [])
+  t.shapes = Lists.List(memory = [])
+  t.literals = Lists.List(memory = [])
+  t.spelled.begin(room)
+  t.room.push(&t.literals, Literal(first = 0, end = 0))
+  let style = d.below(length(styles) + 2)
+  let count = 1 + d.below(4)
+  for k in 0..count {
+    let group = d.open()
+    let shape = stack(Shape)
+    shape = Shape(first = t.members.count)
+    for i in 0..most_members {
+      if i != 0 and not d.is_so(78) { break }
+      let type = member(&t, &d, k, style)
+      if shape.bits + bits_of(&t, type) > most_bits or shape.cells + cells_of(&t, type) > most_cells { break }
+      add(&t, &shape, type)
+    }
+    // Nine members, since some of them can be small.
+    if large and k + 1 == count { for _ in shape.cells..9 { add(&t, &shape, Type(of = 1)) } }
+    t.room.push(&t.shapes, shape)
+    d.close(group)
+  }
+}
+
+positional fn add(t: &Types, shape: &Shape, type: Type) {
+  t.room.push(&t.members, type)
+  shape.end = t.members.count
+  shape.bits = sat(shape.bits + bits_of(&t, type))
+  shape.cells = sat(shape.cells + cells_of(&t, type))
+}
+
+// Draws the type of a member of the struct [k], which can hold those before it.
+positional fn member(t: &Types, d: &Decisions.Decisions, k: u32, style: u32) -> Type {
+  let which = d.below(100)
+  let few = styles[style] else []
+  let plain = if length(few) != 0 then few[d.below(clamp(length(few)))] else d.below(length(plains))
+  if k == 0 or which < 56 {
+    return Type(sort = if which >= 50 and which < 56 and plain < scalars then .maybe else .plain, of = plain)
+  }
+  let of = d.below(k)
+  return Type(sort = if which < 84 then .whole else if which < 94 then .maybe_whole else .either, of = of)
+}
+
+/// How many bits a value of [type] has, at least about.
+export positional fn bits_of(t: &Types, type: Type) -> u32 {
+  if type.sort == .plain or type.sort == .maybe {
+    let plain = plains[type.of] else { return 0 }
+    return plain.bits * plain.lanes + (if type.sort == .maybe then 8 else 0)
+  }
+  let shape = t.shapes.get(type.of) else Shape()
+  return sat(shape.bits + (if type.sort == .whole then 0 else 8))
+}
+
+/// How many cells a value of [type] has.
+export positional fn cells_of(t: &Types, type: Type) -> u32 {
+  let shape = t.shapes.get(type.of) else Shape()
+  return match type.sort {
+    plain { 1 }
+    maybe { 2 }
+    whole { shape.cells }
+    maybe_whole { sat(shape.cells + 1) }
+    either { sat(shape.cells + 2) }
+  }
+}
+
+/// The types of the members of the struct [of].
+export positional fn members_of(t: &Types, of: u32) -> [Type] {
+  let shape = t.shapes.get(of) else Shape()
+  return t.members.used()[shape.first..shape.end] else []
+}
+
+/// Draws a value of [type] and puts its cells behind [to].
+export positional fn draw_value(
+  t: &Types,
+  d: &Decisions.Decisions,
+  type: Type,
+  to: &Lists.List(u32),
+) depth 16 bound 65536 {
+  match type.sort {
+    plain { t.room.push(&to, literal(&t, &d, type.of)) }
+    whole { for one in members_of(&t, type.of) { draw_value(&t, &d, one, &to) } }
+    maybe {
+      if d.is_so(65) {
+        t.room.push(&to, 1)
+        t.room.push(&to, literal(&t, &d, type.of))
+      } else {
+        put_nothing(&t, 2, &to)
+      }
+    }
+    maybe_whole {
+      if d.is_so(65) {
+        t.room.push(&to, 1)
+        draw_value(&t, &d, Type(sort = .whole, of = type.of), &to)
+      } else {
+        put_nothing(&t, cells_of(&t, type), &to)
+      }
+    }
+    either {
+      let which = d.below(4)
+      if which == 3 {
+        t.room.push(&to, 2)
+        t.room.push(&to, 0)
+        draw_value(&t, &d, Type(sort = .whole, of = type.of), &to)
+      } else if which == 2 {
+        t.room.push(&to, 1)
+        t.room.push(&to, literal(&t, &d, 0))
+        put_nothing(&t, sat(cells_of(&t, type) - 2), &to)
+      } else {
+        put_nothing(&t, cells_of(&t, type), &to)
+      }
+    }
+  }
+}
+
+positional fn put_nothing(t: &Types, count: u32, to: &Lists.List(u32)) { for _ in 0..count { t.room.push(&to, 0) } }
+
+// Draws a literal of the plain type [of] and returns its number.
+positional fn literal(t: &Types, d: &Decisions.Decisions, of: u32) -> u32 {
+  let plain = plains[of] else plains[0]
+  let first = t.spelled.text.count
+  if plain.lanes > 1 { t.spelled.put("(") }
+  for lane in 0..plain.lanes {
+    if lane != 0 { t.spelled.put(", ") }
+    spell(&t.spelled, &d, plain)
+  }
+  if plain.lanes > 1 { t.spelled.put(")") }
+  return t.room.put(&t.literals, Literal(first = first, end = t.spelled.text.count))
+}
+
+// Spells a number of one lane of [plain]. A wide one is drawn and spelled 32 bits at a time.
+positional fn spell(to: &Sheets.Sheet, d: &Decisions.Decisions, plain: Plain) {
+  if plain.bits == 1 {
+    to.put(if d.below(2) == 0 then "false" else "true")
+    return
+  }
+  let which = d.below(6)
+  if which < 2 {
+    to.put(if which == 0 then "0" else "1")
+    return
+  }
+  if which == 2 and plain.is_signed {
+    to.put("least(")
+    to.put(plain.lane)
+    to.put(")")
+    return
+  }
+  // A negative number has as many digits as a positive one, of which the highest bit is not used.
+  let is_less = plain.is_signed and d.below(2) == 1
+  to.put(if is_less then "-0x" else "0x")
+  let digits = min(plain.bits / 4, 8)
+  for k in 0..max(plain.bits / 32, 1) {
+    let drawn = if which == 2 then greatest(u32) else d.word()
+    let cut = if digits == 8 then drawn else drawn & ((1u32 << (4 * digits)) - 1)
+    to.hex(if k == 0 and plain.is_signed then cut & ~(8u32 << (4 * (max(digits, 1) - 1))) else cut, digits)
+  }
+}
+
+/// Writes the name of [type].
+export positional fn write_name(t: &Types, to: &Sheets.Sheet, type: Type) {
+  match type.sort {
+    plain { to.put((plains[type.of] else plains[0]).name) }
+    maybe {
+      to.put((plains[type.of] else plains[0]).name)
+      to.put("?")
+    }
+    whole { to.count("S", type.of) }
+    maybe_whole {
+      to.count("S", type.of)
+      to.put("?")
+    }
+    either { to.count("E", type.of) }
+  }
+}
+
+/// Writes the value of [type] that has [cells].
+export positional fn write_value(t: &Types, to: &Sheets.Sheet, type: Type, cells: [u32]) depth 16 bound 65536 {
+  let tag = cells[0] else 0
+  match type.sort {
+    plain { write_literal(&t, &to, tag) }
+    maybe { if tag == 0 { to.put("none") } else { write_literal(&t, &to, cells[1] else 0) } }
+    whole {
+      to.count("S", type.of)
+      to.put("(")
+      let members = members_of(&t, type.of)
+      var at: u32 = 0
+      for i in 0..length(members) {
+        to.count(if i == 0 then "m" else ", m", wrap(u32(i)))
+        to.put(" = ")
+        write_value(&t, &to, members[i], cells[at..] else [])
+        at = sat(at + cells_of(&t, members[i]))
+      }
+      to.put(")")
+    }
+    maybe_whole {
+      if tag == 0 {
+        to.put("none")
+      } else {
+        write_value(&t, &to, Type(sort = .whole, of = type.of), cells[1..] else [])
+      }
+    }
+    either {
+      if tag == 0 {
+        to.put(".none_of")
+      } else if tag == 1 {
+        to.put(".number(")
+        write_literal(&t, &to, cells[1] else 0)
+        to.put(")")
+      } else {
+        to.put(".held(")
+        write_value(&t, &to, Type(sort = .whole, of = type.of), cells[2..] else [])
+        to.put(")")
+      }
+    }
+  }
+}
+
+positional fn write_literal(t: &Types, to: &Sheets.Sheet, number: u32) {
+  let one = t.literals.get(number) else Literal(first = 0, end = 0)
+  to.put(t.spelled.text.used()[one.first..one.end] else "")
+}
+
+/// Writes the structs and the enums that hold them.
+export positional fn write_types(t: &Types, to: &Sheets.Sheet) {
+  for k in 0..t.shapes.count {
+    to.count("struct S", k)
+    to.put(" {")
+    let members = members_of(&t, k)
+    for i in 0..length(members) {
+      to.count(" m", wrap(u32(i)))
+      to.put(": ")
+      write_name(&t, &to, members[i])
+    }
+    to.count(" }\nenum E", k)
+    to.count(" { none_of number(u32) held(S", k)
+    to.put(") }\n")
+  }
+}
