@@ -1,5 +1,7 @@
 /// Unsigned integers of up to [most_words] words, as views of 64-bit words with the lowest first. The caller gives the
 /// memory for each result: a `stack` buffer in a tick, any view in node code. Nothing here allocates or calls the OS.
+/// Long numbers take room of their own on the stack: less than 20 KiB for the digits of [most_words] words, and less
+/// than 4 KiB for a product.
 ///
 /// Zero words at the top of a view do not change its number: `[5]` and `[5, 0, 0]` are both 5, and an empty view is 0.
 /// A view of more than [most_words] words is refused, and nothing is written. A result must not share words with the
