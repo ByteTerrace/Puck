@@ -191,7 +191,7 @@ positional fn parts(s: &Closer, value: u32) -> Spans.Span {
 
 // The values that [value] is now, where it is defined. Those of a parameter of the function are [members] of one struct
 // by their names ([Pir.joins]), as the checker names those of a struct that is written: whoever calls the version hands
-// them over as a whole then ([Blocks]).
+// them over as a whole then ([Blocks]). Of others part 2 is `r.part2` for `r`, since `r.2` is the second value `r`.
 positional fn define(c: &Edited.Code, s: &Closer, value: u32, members: bool) -> Spans.Span {
   let type = c.type(value)
   let leaves = s.own.get(type.open) else Spans.Span()
@@ -201,7 +201,7 @@ positional fn define(c: &Edited.Code, s: &Closer, value: u32, members: bool) -> 
     let leaf = s.leaves.get(wrap(leaves.at + k)) else { break }
     let one = if leaves.count == 1 then c.fresh(leaf.type, value, "", 0)
         else if members then member(&c, leaf.type, value, k)
-        else c.fresh_part(leaf.type, value, k)
+        else c.fresh(leaf.type, value, ".part", k)
     c.room.push(&c.operands, one)
   }
   let made = Spans.since(at = at, end = c.operands.count)
@@ -371,8 +371,9 @@ positional fn compare(c: &Edited.Code, s: &Closer, at: u32) {
       var x = a
       var y = b
       if type.lanes > 1 {
-        x = c.fresh_lane(a, lane, "", 0)
-        y = c.fresh_lane(b, lane, "", 0)
+        // They go by the result, since the same value can be compared again.
+        x = c.fresh(Pir.lane(of = type), result, ".a", wrap(nth + 1))
+        y = c.fresh(Pir.lane(of = type), result, ".b", wrap(nth + 1))
         let _ = c.add(Pir.Step(op = .extract, mark = row.mark, number = lane), [a], [x], at)
         let _ = c.add(Pir.Step(op = .extract, mark = row.mark, number = lane), [b], [y], at)
       }

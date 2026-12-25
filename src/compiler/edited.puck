@@ -253,11 +253,6 @@ export positional fn fresh_lane(c: &Code, like: u32, nth: u32, tag: [u8], number
   return c.named(Pir.lane(of = c.type(like)), like, nth, tag, number)
 }
 
-/// A new value of [type] for part [nth] of [like], whose name says so.
-export positional fn fresh_part(c: &Code, type: Pir.Type, like: u32, nth: u32) -> u32 {
-  return c.named(type, like, nth, "", 0)
-}
-
 positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], number: u32) -> u32 {
   let at = c.names.count
   let before = (c.values.get(like) else Pir.Value()).name
