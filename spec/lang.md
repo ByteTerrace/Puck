@@ -1078,7 +1078,7 @@ Neither side exports types or constants; signatures exclude structs and enums. F
 
 ## 10. Exports, enums and flag sets
 
-`export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, array-free structs of these, struct refs, and [views](#11-views). A parameter can also be a struct with an array, which the function only reads.
+`export` exposes functions, constants, structs, enums, flag sets, and dependent types (qualified by module). Boundaries allow scalars, vectors, bools, pointers, enums, [views](#11-views), array-free structs of [all these](../cases/structs-with-views-across-modules.puck), and struct refs. A parameter can also be a struct with an array, which the function only reads.
 
 An unnumbered enum has 1 to 256 variants, as in `enum At { shelf deck(u8 in 0..4) }`.
 Use `At.shelf` without a type context and `.shelf` with one (`T037`).

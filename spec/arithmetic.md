@@ -99,6 +99,8 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 |---|---|
 | `raw` / `from_raw` | `fixed64` to `i64` unchanged / `i64` to `fixed64` with `S_63` |
 | `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
+| `raw` / `float32_from_raw` | the 32 bits of a `float32` as a `u32`, and back, unchanged; non-`sim` only |
+| [decimal text](../src/std/text/decimals.puck) of any length, with a point and an exponent → any number | `Decimals` returns the exact whole number, `RNE(d × S)` for fixed point, or the nearest number of IEEE 754 with ties to even. Out of range is none. |
 | stored `fixed64` → `unit64` / reverse | [Source](../src/compiler/checker/fixed.puck) must prove `−131072 ≤ raw ≤ 131071`. [PIR](../src/compiler/evaluator.puck) shifts left 46 and saturates. The reverse gives `RNE(raw / 2^46)`. |
 | integer `i` → `unit64` | [Source](../src/compiler/checker/numbers.puck) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../src/compiler/evaluator.puck) clamps `i × 2^62` to signed 64 bits. |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |

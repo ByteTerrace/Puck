@@ -1,0 +1,29 @@
+/// Structs that hold views go to functions of other modules and come from them. What they show goes along: a buffer of
+/// the caller stays the caller's.
+module Parts
+export struct Part { text: [u8] end: u64 = 0 }
+export struct Two { a: Part b: [u8] }
+export struct Row { count: u64 boxes: &[Part] }
+export positional fn part(of: [u8], end: u64) -> Part { return Part(text = of[0..end] else "", end = end) }
+export positional fn two(of: [u8], other: [u8]) -> Two { return Two(a = part(of, 2), b = other) }
+export positional fn first(of: Two) -> [u8] { return of.a.text }
+export fn put(row: Row, text: [u8]) {
+  let boxes = &row.boxes
+  if row.count > 0 and length(boxes) > 0 { boxes[0].text = text }
+}
+
+module Uses
+import Parts
+
+fn sizes(x: [u8]) -> u64 {
+  let own = stack([u8; 4])
+  let t = Parts.two(x, own)
+  return sat(length(Parts.first(t)) + length(t.b) + t.a.end)
+}
+
+example {
+  sizes(x = "abc") == 8
+  let all = stack([Parts.Part; 2])
+  Parts.put(row = Parts.Row(count = 1, boxes = &all), text = "ab")
+  all[0].text == "ab" and all[1].text == ""
+}

@@ -1,3 +1,2 @@
 raw module Wrong
-export struct Two { a: [u8] b: [u8] }
-fn f(v: [u8]) -> Two { return Two(a = v, b = v) }
+entry(start: ptr) -> u32 { return if start == null then 1 else 0 }

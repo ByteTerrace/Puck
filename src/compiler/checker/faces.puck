@@ -416,7 +416,7 @@ positional fn nested_crosses(c: &Checking.Checking, type: u32) -> bool depth Che
   let row = c.row(type)
   if row.is.form == .plain { return row.is.kind != .float16 }
   if row.is.form == .record {
-    return row.traits & (.in_place | .holds_view) == .none
+    return row.traits & .in_place == .none
         and not any(for one in c.members(type) { not crosses(&c, one.type) })
   }
   if row.is.form == .maybe { return crosses(&c, row.is.of) }
