@@ -1,0 +1,35 @@
+/// What `tick` and `begin` of a module get beside their state (`spec/abi.md` §1). The node fills it, and the compiler
+/// writes code that reads it, by the places that are said here.
+raw module TickEnvs
+
+/// The head. The addresses of the inputs follow it, in the order in which the module declares them.
+export struct TickEnv {
+  tick: u64            /// the only member that changes from tick to tick
+  world: ptr           /// the 32 bytes of the WorldId
+  draws: [u8; 12]      /// the draw words of the instance ([Origins.draws])
+  zero: u32
+  inputs: u32          /// how many addresses follow
+  rest: u32            /// zero
+}
+
+/// Returns where in a [TickEnv] the number of the tick lies.
+export fn tick_at() -> u32 { return wrap(u64(address(TickEnv(null).tick))) }
+
+/// Returns where the draw word [nth] lies.
+export fn draw_at(nth: u32 in 0..3) -> u32 { return wrap(u64(address(TickEnv(null).draws)) + size(u32) * nth) }
+
+/// Returns where the number of the inputs lies.
+export fn inputs_at() -> u32 { return wrap(u64(address(TickEnv(null).inputs))) }
+
+/// Returns where the address of the input [nth] lies. For the number of all inputs that is where everything ends.
+export fn input_at(nth: u32) -> u64 in 0..=size(TickEnv) + (size(ptr) << bits(u32)) {
+  return size(TickEnv) + u64(nth) * size(ptr)
+}
+
+// As `spec/abi.md` §1 has it.
+example {
+  tick_at() == 0
+  draw_at(nth = 0) == 16 and draw_at(nth = 2) == 24
+  inputs_at() == 32
+  input_at(nth = 0) == 40 and input_at(nth = 2) == 56
+}

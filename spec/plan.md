@@ -96,6 +96,9 @@ off    size  field
 | `sim_plan` | `SHA-256(tag("puck.simplan.v1") ‖ u32 kind ‖ u32 os ‖ sim section)` | state hash ([`layout.md` §9](layout.md#9-the-state-hash)) |
 | present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots ([`layout.md` §10](layout.md#10-present-blocks-and-snapshot-tags)), frame program |
 
+[PlanDigests](../src/std/contracts/plandigests.puck) makes the last two for the compiler, the tools and
+the node, and the [arena digest](#3-arena-blocks-and-what-an-instance-sees).
+
 Kind, OS, entry block and run ordinal must agree (`PLN03`). The composer
 emits no seats, ports, exports, asks or answers for a node and writes three
 zero words for its present section. `Plan.Validate` does not enforce all those zeros.

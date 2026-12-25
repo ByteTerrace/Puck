@@ -12,6 +12,8 @@ import Arenas
 import Growable
 import Migrations
 import Pens
+import PlanDigests
+import Sha256
 
 /// What a plan is for.
 export enum Kind: u32 { none = 0 world = 1 node = 2 }
@@ -340,6 +342,24 @@ export positional fn pass(p: &Pens.Pen, it: &Plan) -> bool {
       and p.bytes.rest == ""
 }
 
+/// Writes the digest of the arena of [it] to [out], by which a plan knows from which arena a state comes: of what lies
+/// in it, and where.
+export fn arena_digest(it: &Plan, out: &[u8; Sha256.digest_bytes]) {
+  let h = stack(Sha256.Hasher)
+  PlanDigests.begin_arena(h = &h, bytes = it.arena, count = wrap(length(it.blocks)))
+  for one in it.blocks {
+    PlanDigests.add_block(h = &h, key = one.key, layout = one.layout, offset = one.offset, bytes = one.bytes)
+  }
+  h.finish(out)
+}
+
+// Whether [digest] is that of what [p] has written.
+fn is_of(digest: [u8; Sha256.digest_bytes], p: &Pens.Pen) -> bool {
+  let own = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = p.text.used(), out = own)
+  return p.is_whole() and own == digest
+}
+
 // A list of [item] alone, in the room that [p] has.
 positional fn one(p: &Pens.Pen, item: T) -> [T] where T in zeroed {
   let made = room([T; 1], &p.from) else { return [] }
@@ -432,6 +452,33 @@ example {
   again.write(&arena.source)
   pass(&again, &read)
   again.text.used() == text
+
+  // The digests are those of what `spec/plan.md` says, written here by a pen.
+  let digest = stack([u8; Sha256.digest_bytes])
+  let tick = stack(Pens.Pen)
+  tick.write(&arena.source)
+  let _ = tick.raw_bytes("puck.simplan.v1\0")
+  let _ = (tick.word(u32(it.kind)), tick.word(it.os))
+  simulation(&tick, &it)
+  PlanDigests.simulation(plan = text, out = digest)
+  is_of(digest = digest, p = &tick)
+  let shows = stack(Pens.Pen)
+  shows.write(&arena.source)
+  let _ = shows.raw_bytes("puck.present.v1\0")
+  presentation(&shows, &it)
+  PlanDigests.presentation(plan = text, out = digest)
+  is_of(digest = digest, p = &shows)
+  let lies = stack(Pens.Pen)
+  lies.write(&arena.source)
+  let _ = lies.raw_bytes("puck.arena.v1\0")
+  let _ = (lies.word(it.arena), lies.word(length(it.blocks)))
+  for one in it.blocks {
+    let _ = lies.string(one.key)
+    let _ = lies.digest(one.layout)
+    let _ = (lies.word(one.offset), lies.word(one.bytes))
+  }
+  arena_digest(it = &read, out = digest)
+  is_of(digest = digest, p = &lies)
 
   // What is cut off is no plan.
   if length(text) == 0 { return false }
