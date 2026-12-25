@@ -8,13 +8,13 @@ import Grammar
 import Interfaces
 import KeptModules
 import Kinds
-import Lists
 import Literals
 import Pages
 import Pens
 import Pir
 import Shell
 import Symbols
+import Views
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
@@ -119,19 +119,10 @@ export positional fn line(a: &Answer, source: u32, at: u32) -> u32 {
   var starts = own.starts
   if length(starts) == 0 {
     let text = (a.table.sources.get(source) else Symbols.Source()).text
-    let all = stack(Lists.List(u32))
-    a.table.room.push(&all, 0)
-    for k in 0..length(text) { if text[k] == '\n' { a.table.room.push(&all, sat(k + 1)) } }
-    starts = all.used()
+    starts = a.table.room.line_starts(text)
     own.starts = starts
   }
-  var low: u32 = 0
-  var high = u32(length(starts))
-  while high > low + 1 bound 40 {
-    let middle = low + (high - low) / 2
-    if starts[middle] <= at { low = middle } else { high = middle }
-  }
-  return low + 1
+  return sat(u32(Views.partition_point(items = starts, before = (it) { it <= at })))
 }
 
 positional fn page(a: &Answer, at: u32) -> Symbols.Page { return a.table.pages.get(at) else Symbols.Page() }

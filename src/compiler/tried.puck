@@ -781,7 +781,7 @@ positional fn stands(c: &Checking.Checking, test: Checking.Test, line: u32) -> u
   let node = test.node
   if test.line != nowhere { return test.line }
   let begin = c.start(node)
-  let text = tree.tokens.source
+  let text = tree.tokens.source[begin..] else ""
   var found = nowhere
   var around = nowhere
   for block in node..max(node, tree.node(node).next) {
@@ -789,10 +789,7 @@ positional fn stands(c: &Checking.Checking, test: Checking.Test, line: u32) -> u
     let end = tree.node(block).next
     var at = wrap(block + 1)
     while at < end bound nowhere {
-      let from = c.start(at)
-      let above = text[begin..max(begin, from)] else ""
-      let own = wrap(u32(count(for one in above where one == '\n')) + 1)
-      if own == line {
+      if Texts.line_of(text, sat(c.start(at) - begin)) == line {
         let kind = tree.kind(at)
         if kind == .For or kind == .While or kind == .If or kind == .Match {
           if around == nowhere { around = at }

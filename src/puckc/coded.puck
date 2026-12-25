@@ -24,6 +24,7 @@ import CallRecords
 import CallTimes
 import CodeKeys
 import Codes
+import Commands
 import Costs
 import Crews
 import Estimates
@@ -521,7 +522,7 @@ export positional fn make(c: &Work, s: &Sessions.Session) -> bool {
   c.scratch.reset(0)
   let room = stack(Supplies.Supply)
   room.open(&c.scratch.source)
-  let crew = m.crew()
+  let crew = Commands.crew(&m)
   let shared = c.scratch.take(size(Shared))
   if shared == null { return false }
   let a = &view_from_pointer(&[Shared], shared, 1)[0]

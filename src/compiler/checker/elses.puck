@@ -80,6 +80,15 @@ export positional fn nonzero(c: &Checking.Checking, by: Checking.Found) -> Check
   return own
 }
 
+/// Has an `else` around what asked for nothing since the check [from] stand all the same where that does not say that
+/// it is one too many: in code that nothing gets to, and in a function for one of several types, of which another may
+/// need it.
+export positional fn stay(c: &Checking.Checking, from: u32) {
+  if not c.goes_on() or c.checks.count != from or c.turn.is_tried { return }
+  let own = c.functions.get(c.function) else { return }
+  if c.learned.is_idle or own.whole != nowhere { require(&c, c.number(.bool, 1, c.draft.here())) }
+}
+
 /// What was asked for in code of which nothing is kept, where no `else` is meant.
 export positional struct Outer { fails: bool tries: bool nobody: bool }
 

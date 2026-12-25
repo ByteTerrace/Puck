@@ -5,6 +5,7 @@ import Boards
 import CallRecords
 import CallTimes
 import Codes
+import Columns
 import Excerpts
 import Lists
 import Messages
@@ -166,7 +167,7 @@ positional fn say_changes(m: &Shell.Shell, p: &Excerpts.Page, now: [Boards.Line]
     let line = now[one.line] else { continue }
     let at = Boards.find(stored, line.name) else { continue }
     let was = stored[at] else { continue }
-    Boards.pad(&p, line.name, width)
+    Columns.put(&p.room, &p.text, line.name, width)
     p.write(if one.is_longest then "  only at the longest: " else "  ")
     CallTimes.write(&p, if one.is_longest then line.longest else line.usual, "")
     p.write(", was ")
@@ -177,7 +178,7 @@ positional fn say_changes(m: &Shell.Shell, p: &Excerpts.Page, now: [Boards.Line]
   if length(stored) > 0 {
     for one in now {
       if Boards.find(stored, one.name) != none { continue }
-      Boards.pad(&p, one.name, width)
+      Columns.put(&p.room, &p.text, one.name, width)
       p.write("  ")
       Boards.write_times(&p, one.usual, one.longest)
       p.write(", new\n")
@@ -187,7 +188,7 @@ positional fn say_changes(m: &Shell.Shell, p: &Excerpts.Page, now: [Boards.Line]
   for one in stored {
     if Boards.find(now, one.name) != none { continue }
     sat(removed += 1)
-    Boards.pad(&p, one.name, width)
+    Columns.put(&p.room, &p.text, one.name, width)
     p.write("  removed, was ")
     Boards.write_times(&p, one.usual, one.longest)
     p.write("\n")
@@ -338,11 +339,7 @@ positional fn price_worlds(
     if price_alone(&s, &whole, row.symbol, true, &line) != "" { continue }
     line.longest = longest_of(&to, row.line, mark, end)
     p.text.count = 0
-    let hundredths = wrap(u64((u128(pool.calls) * 200 + pool.ticks) / max(u128(pool.ticks) * 2, 1)))
-    p.write_number(hundredths / 100)
-    p.write(".")
-    p.write_number(hundredths / 10 % 10)
-    p.write_number(hundredths % 10)
+    Workloads.put_ratio(&p.room, &p.text, pool.calls, pool.ticks, 2)
     p.write(" a tick")
     if pool.written != "" { write_written(&m, &s, &p, &pool, row.symbol) }
     let said = stack(Lists.List(u8))
@@ -502,10 +499,10 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
   let title: [u8] = if upper then "block (upper target, Zen 4)" else "block (baseline target, Zen 2)"
   var width = length(title)
   for one in pairs.used() { width = max(width, length(one.name)) }
-  Boards.pad(&p, title, width)
+  Columns.put(&p.room, &p.text, title, width)
   p.write("        inlined       separate       diff  separate/inlined\n")
   for one in pairs.used() {
-    Boards.pad(&p, one.name, width)
+    Columns.put(&p.room, &p.text, one.name, width)
     write_right(&p, one.woven, 15)
     write_right(&p, one.alone, 15)
     if one.woven.sort != .endless and one.alone.sort != .endless {
@@ -514,14 +511,10 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
       let far = if less then one.woven.call - one.alone.call else sat(one.alone.call - one.woven.call)
       p.write(if less then "-" else "")
       CallTimes.write_number(&p, far)
-      align(&p, from, 11)
+      Columns.pad_right(&p.room, &p.text, from, 11)
       let next = p.text.count
-      let share = wrap(u64((u128(one.alone.call) * 100 + 50) / max(one.woven.call, 100)))
-      p.write_number(share / 100)
-      p.write(".")
-      p.write_number(share / 10 % 10)
-      p.write_number(share % 10)
-      align(&p, next, 18)
+      Workloads.put_ratio(&p.room, &p.text, one.alone.call, max(one.woven.call, 100), 2)
+      Columns.pad_right(&p.room, &p.text, next, 18)
     }
     p.write("\n")
   }
@@ -532,16 +525,5 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
 positional fn write_right(p: &Excerpts.Page, time: CallTimes.Time, width: u32 in 0..=64) {
   let from = p.text.count
   CallTimes.write(&p, time, "")
-  align(&p, from, width)
-}
-
-// Moves what stands behind [from] to the right, so that it ends [width] characters behind there.
-positional fn align(p: &Excerpts.Page, from: u32, width: u32 in 0..=64) {
-  let count = sat(p.text.count - from)
-  if count >= width { return }
-  let kept = stack([u8; 64])
-  for k in 0..count { kept[k] = p.text.get(wrap(from + k)) else ' ' else { break } }
-  p.text.truncate(from)
-  for _ in count..width { p.write(" ") }
-  p.write(kept[0..count])
+  Columns.pad_right(&p.room, &p.text, from, width)
 }

@@ -4,6 +4,7 @@
 /// An edit of what most programs have in few places first puts that there ([Edit.before]), and then changes it.
 raw module Varied
 import Alterations
+import Chance
 import Files
 import Grammar
 import Lists
@@ -69,17 +70,13 @@ export struct File { path: [u8] = "" text: [u8] = "" named: bool = false standar
 export struct Edit { before: [File] after: [File] said: [u8] }
 
 /// What the edits are made with. The texts are from [room]. [seed] decides which edits come.
-export struct Maker { room: Supplies.Supply by: ptr seed: u64 count: u32 }
+export struct Maker { room: Supplies.Supply by: ptr seed: u64 drawn: u64 count: u32 }
 
 /// A number below [end], and another one each time.
 export positional fn draw(w: &Maker, end: u32) -> u32 {
-  var x = max(w.seed, 1)
-  x = x ^ (x >> 12)
-  x = x ^ wrap(x << 25)
-  x = x ^ (x >> 27)
-  w.seed = x
-  let mixed: u64 = wrap(x * 0x2545F4914F6CDD1D)
-  return wrap(u32((mixed >> 32) % max(end, 1)))
+  let draw = Chance.splitmix64(seed = w.seed, index = w.drawn)
+  wrap(w.drawn += 1)
+  return Chance.below(draw = u32(draw >> 32), n = max(end, 1))
 }
 
 // ---- A file
@@ -147,7 +144,7 @@ positional fn is_function(tree: &Grammar.Tree, node: u32) -> bool {
 }
 
 positional fn is_plain_number(text: [u8]) -> bool {
-  return length(text) > 0 and all(for c in text { (c >= '0' and c <= '9') or c == '.' })
+  return length(text) > 0 and all(for c in text { Texts.is_digit(c = c) or c == '.' })
 }
 
 positional fn has_point(text: [u8]) -> bool { return any(for c in text { c == '.' }) }
@@ -161,12 +158,7 @@ positional fn spliced(w: &Maker, text: [u8], start: u64, end: u64, now: [u8]) ->
 }
 
 positional fn line_end(text: [u8], at: u64) -> u64 {
-  for k in at..length(text) { if text[k] == '\n' { return k } }
-  return length(text)
-}
-
-positional fn is_letter(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+  return wrap(at + Texts.end_of_part(text[at..] else "", '\n'))
 }
 
 positional fn is_upper(word: [u8]) -> bool { return length(word) > 0 and word[0] >= 'A' and word[0] <= 'Z' }
@@ -175,7 +167,7 @@ positional fn is_upper(word: [u8]) -> bool { return length(word) > 0 and word[0]
 positional fn word_before(text: [u8], end: u64) -> [u8] {
   var from = min(end, length(text))
   while from > 0 bound nowhere {
-    if not is_letter(text[from - 1]) { break }
+    if not Texts.is_name_byte(c = text[from - 1]) { break }
     from -= 1
   }
   return text[from..end] else ""
@@ -191,7 +183,7 @@ positional fn renamed(w: &Maker, text: [u8], is_own: bool, module: [u8], was: [u
     if text[k] != first or (text[k..sat(k + length(was))] else "") != was { continue }
     let end = sat(k + length(was))
     let before = if k == 0 then ' ' else text[k - 1]
-    if is_letter(before) or is_letter(text[end] else ' ') { continue }
+    if Texts.is_name_byte(c = before) or Texts.is_name_byte(c = text[end] else ' ') { continue }
     var is_it = is_own
     if before == '.' {
       let of = word_before(text, k - 1)

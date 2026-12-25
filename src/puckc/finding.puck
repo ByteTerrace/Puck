@@ -17,6 +17,7 @@ import Rules
 import Shell
 import Sorts
 import Symbols
+import Texts
 import Usage
 import Values
 import Views
@@ -307,8 +308,7 @@ positional fn say_spot(a: &Answers.Answer, spot: Spot) {
   a.say("  ")
   let text = a.table.text_of(spot.page)
   let rest = text[spot.at..] else ""
-  let end = first_position(for x in rest where x == '\n') else length(rest)
-  let whole = rest[0..end] else ""
+  let whole = rest[0..Texts.end_of_part(rest, '\n')]
   if length(whole) > 90 {
     a.say(whole[0..87])
     a.say("...")

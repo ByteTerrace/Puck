@@ -7,7 +7,8 @@
 raw module Proving
 import Arenas
 import Arrows
-import Excerpts
+import Columns
+import Commands
 import KeptDigests
 import Lists
 import Messages
@@ -79,7 +80,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     one.is_known = has(known, one.key)
     if not one.is_known { m.room.push(&all, u64(address(one))) }
   }
-  m.together(address(work_on), all.used())
+  Commands.together(&m, address(work_on), all.used())
   var whole: u64 = 0
   var is_wrong = false
   let keys = stack(Lists.List(u8))
@@ -114,7 +115,7 @@ positional fn put_key(m: &Shell.Shell, one: &Task) {
   p.write(&m.room.from)
   let _ = p.string("rule")
   let _ = p.string(one.text)
-  let _ = p.string(m.own_digest())
+  let _ = p.string(Commands.own_digest(&m))
   KeptDigests.hash(p.text.used(), &one.key)
 }
 
@@ -200,11 +201,13 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
     if last == nowhere or not Arrows.is_same_line(&one, &was) {
       wrap(count += 1)
       last = k
-      let at = Excerpts.position(from.text, one.start)
       let text = from.text[one.start..one.end] else ""
-      Shell.say(r.joined([from.path, ":", r.decimal(at.line), "  ", text, "\n"]))
+      Shell.say(r.joined([from.path, ":", r.decimal(Texts.line_of(from.text, one.start)), "  ", text, "\n"]))
     }
-    Shell.say(r.joined(["    ", one.of, "            "[min(length(one.of), 11)..], Arrows.said(&r, &one), "\n"]))
+    let line = stack(Lists.List(u8))
+    r.push_all(&line, "    ")
+    Columns.put(&r, &line, one.of, 11)
+    Shell.say(r.joined([line.used(), " ", Arrows.said(&r, &one), "\n"]))
   }
   Shell.say_number(count)
   Shell.say(if count == 1 then " line with `=>`.\n" else " lines with `=>`.\n")
