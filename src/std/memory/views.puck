@@ -167,6 +167,14 @@ property(of: [T; most_tried], to: u32 in 0..=most_tried, from: u32 in 0..=most_t
   all(for i in 0..most_tried { some[i] == want[i] })
 }
 
+// Rows of up to 24 numbers, and one of a thousand. On a processor with masks the first is a block or two.
+workload usual(n: u32 in 0..=24) {
+  copy_items(to = stack([u32; 24]), from = stack([u32; 24])[0..n])
+}
+workload long(n: u32 in 1000..=1024) {
+  copy_items(to = stack([u32; 1024]), from = stack([u32; 1024])[0..n])
+}
+
 /// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
 /// time in [count]. Returns `false` without writing if either range is outside [items] or [count] is negative. An empty
 /// range may start just past the last element.
@@ -231,6 +239,9 @@ property(of: [T; most_tried], value: T, from: u32 in 0..=most_tried, end: u32 in
   if let part = &some[from..end] { fill(to = part, value = value) }
   all(for i in 0..most_tried { some[i] == (if i >= from and i < end then value else of[i]) })
 }
+
+workload usual(n: u32 in 0..=24, value: u32) { fill(to = stack([u32; 24])[0..n], value = value) }
+workload long(n: u32 in 1000..=1024, value: u32) { fill(to = stack([u32; 1024])[0..n], value = value) }
 
 // ---- Bytes
 

@@ -1,0 +1,81 @@
+// A call through a table ends the memory that one function of it may give back, whatever the others do. Each module is
+// a program of its own, and has to be refused where it says so.
+module Named
+import Arenas
+struct Step { name: [u8] does: fn(of: &Arenas.Arena) }
+fn stay(of: &Arenas.Arena) { let _ = of.mark() }
+fn clear(of: &Arenas.Arena) { of.reset(0) }
+const steps: [Step; 3] = [Step(name = "a", does = stay), Step(name = "b", does = stay), Step(name = "c", does = clear)]
+fn f(arena: &Arenas.Arena, at: u32 in 0..3) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  let step = steps[at]
+  step.does(of = &arena)
+  return first[0]  // says E019
+}
+module Alone
+import Arenas
+struct Step { does: fn(of: &Arenas.Arena) }
+fn clear(of: &Arenas.Arena) { of.reset(0) }
+const step: Step = Step(does = clear)
+fn f(arena: &Arenas.Arena) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  step.does(of = &arena)
+  return first[0]  // says E019
+}
+module OneKeepsIt
+import Arenas
+struct Page { text: [u8] = "" }
+fn leave(of: &Page, text: [u8]) { let _ = text of.text = "" }
+fn keep(of: &Page, text: [u8]) { of.text = text }
+const puts: [fn(of: &Page, text: [u8]); 2] = [leave, keep]
+fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
+  let page = stack(Page)
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  puts[at](of = &page, text = first)
+  arena.reset(0)
+  return page.text[0] else 0  // says E019
+}
+module OneGivesIt
+import Arenas
+fn nothing(of: [u8]) -> [u8] { let _ = of return "" }
+fn half(of: [u8]) -> [u8] { return of[0..length(of) / 2] }
+const cuts: [fn(of: [u8]) -> [u8]; 2] = [nothing, half]
+fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  let part = cuts[at](of = first)
+  arena.reset(0)
+  return part[0] else 0  // says E019
+}
+module OneReadsWhatItEnded
+import Arenas
+fn stay(of: &Arenas.Arena, first: [u8]) -> u8 { let _ = of.mark() return first[0] else 0 }
+fn late(of: &Arenas.Arena, first: [u8]) -> u8 { of.reset(0) return first[0] else 0 }
+const reads: [fn(of: &Arenas.Arena, first: [u8]) -> u8; 2] = [stay, late]
+fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  return reads[at](of = &arena, first = first)  // says E019
+}
+module Steps
+import Arenas
+/// What can be done with an arena.
+export const steps: [fn(of: &Arenas.Arena); 2] = [stay, clear]
+fn stay(of: &Arenas.Arena) { let _ = of.mark() }
+fn clear(of: &Arenas.Arena) { of.reset(0) }
+module FromAnother
+import Arenas
+import Steps
+fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  Steps.steps[at](of = &arena)
+  return first[0]  // says E019
+}
+module NobodyEndsIt
+import Arenas
+fn stay(of: &Arenas.Arena) { let _ = of.mark() }
+fn look(of: &Arenas.Arena) { let _ = of.mark() }
+const steps: [fn(of: &Arenas.Arena); 2] = [stay, look]
+fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  steps[at](of = &arena)
+  return first[0]
+}

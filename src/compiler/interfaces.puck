@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 16]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 17]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -53,6 +53,7 @@ export enum Form: u32 {
   given = 19           /// a record of which the open types are given
   zeroed = 20          /// an open one of which zeros are a value
   compared = 21        /// an open one that `==` compares
+  entry = 22           /// a function in a constant, which another function calls by the number of its element
   zeroed_and_compared = 23
 }
 
@@ -141,7 +142,7 @@ export struct Type {
   facts: [Fact]
   variants: [Variant]
   retired: [Variant]
-  given: [u32]
+  given: [u32]         /// what the open types of a record are, or the enum whose variants read a table
 
   // What follows from the rest.
   bytes: u32 in 0..=Measures.most = 0                /// what a value takes in memory
@@ -312,8 +313,8 @@ export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> b
   }
   match one.form {
     array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
-    none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, open, given, zeroed,
-        compared, zeroed_and_compared {
+    none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, entry, open, given,
+        zeroed, compared, zeroed_and_compared {
       return true
     }
   }
@@ -350,7 +351,7 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepe
     return
   }
   match of.form {
-    none, behaviour { say(&p, of.low) }
+    none, behaviour, entry { say(&p, of.low) }
     exact {
       say(&p, of.home)
       if of.name != "1" { say_two(&p, "/", of.name) }
@@ -513,6 +514,10 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       if (types[t.of].form else .none) != .view or (types[t.of].count else 0) != 0 { put_number(&p, &to, truth, 1) }
       t.holds = .loose | (types[t.of].holds else .none)
     }
+    entry {
+      put_number(&p, &to, half_long, 1)
+      t.holds = .loose
+    }
     member {
       // The place, how often that was given, and the number of the population.
       put_number(&p, &to, half_long, 1)
@@ -647,7 +652,7 @@ positional fn some_members(p: &Pens.Pen, form: Form, it: [Member], types: [Type]
     let type = one_of(&p, m.type, clamp(length(types)))
     // A parameter has no more than these.
     var was = m.was
-    if form != .behaviour { was = names(&p, m.was) }
+    if form != .behaviour and form != .entry { was = names(&p, m.was) }
     let begins = if form == .begun then p.byte(m.begins) else 0
     let lanes = some_lanes(&p, default_lanes(types, type, begins), m.lanes)
     Member(name = name, type = type, was = was, begins = begins, lanes = lanes)
@@ -709,6 +714,7 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
     array, table {
       it.of = p.word(it.of)
       it.count = p.word(it.count)
+      if it.form == .table { it.given = some_of(&p, it.given, clamp(length(types))) }
     }
     reference, optional { it.of = p.word(it.of) }
     view {
@@ -732,7 +738,7 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.name = p.string(it.name)
       it.count = p.word(it.count)
     }
-    behaviour {
+    behaviour, entry {
       it.members = some_members(&p, it.form, it.members, types)
       it.of = p.word(it.of)
     }

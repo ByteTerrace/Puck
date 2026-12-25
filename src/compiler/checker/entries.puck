@@ -1,0 +1,293 @@
+/// Functions in constants: `[fn(m: &Monster); 3]`, or a struct with such a member. Nothing else holds one, so the
+/// checker sees each function that a call can run. All that code has of an element is its number:
+///
+///     const actions: [fn(m: &Monster); 3] = [walk, chase, fire]
+///     actions[at](m = &m)     // calls `actions'call`, which takes `at` and `m` and calls one of the three
+///
+/// So there is a function that no source writes for each place in an element that has one, which [Dispatches] makes
+/// before any code is there. All that looks at the calls of functions sees the three behind it. Other modules call the
+/// constant of this one by the same name.
+///
+/// While constants are made such a place holds the number of one of [Checking.Checking.entries]. In a function it is
+/// the number of the element, of the type of the place with the name of the function that chooses. No source names that
+/// type, and only a `let` keeps one, so two tables are never mixed up.
+module Entries
+import Checking
+import Interfaces
+import Operators
+import Pir
+import Records
+import References
+import Supplies
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// What the parameter is called that is the number of the element. No source writes such a name.
+export const element_name: [u8] = "'element"
+
+/// Whether [type] is that of a function in a constant.
+export positional fn is_one(c: &Checking.Checking, type: u32) -> bool { return c.row(type).is.form == .entry }
+
+/// Whether a value of [type] has a function in it.
+export positional fn holds(c: &Checking.Checking, type: u32) -> bool {
+  return c.row(type).traits & .entries != .none
+}
+
+/// The name of the function that calls those at the place [nth] of the constant [name], counted from 0.
+export positional fn call_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
+  let last: [u8] = if nth == 0 then "" else c.kept.decimal(nth)
+  return c.name(c.kept.joined([c.names.text(name), "'call", last]))
+}
+
+/// How many functions stand among the first [count] numbers of a value of [type].
+export positional fn before(c: &Checking.Checking, type: u32, count: u32) -> u32 {
+  let all = Records.leaves(&c, type).each(c.numbers.used())
+  return count(for one in all[0..min(count, length(all))] where is_one(&c, one.type))
+}
+
+/// The number [which] as what is called at the place [nth] of the constant [name], whose elements have there one of
+/// [type].
+export positional fn chosen(
+  c: &Checking.Checking,
+  type: u32,
+  name: u32,
+  nth: u32,
+  which: Checking.Found,
+) -> Checking.Found {
+  var is = c.row(type).is
+  is.name = c.run(c.names.text(call_name(&c, name, nth)))
+  var own = which
+  if own.gives == .number { own.after = c.draft.here() }
+  own = Operators.turn(&c, own, .u32)
+  own.type = c.entered(is)
+  return own
+}
+
+/// Whether code asks for elements here, and no constant that is made of them.
+export positional fn are_called(c: &Checking.Checking) -> bool {
+  return c.function != nowhere and (c.calls_entry or not c.in_constant())
+}
+
+/// The value [found] of the constant [name], where code has it: each function in it is there to be called.
+export positional fn bind(c: &Checking.Checking, name: u32, found: Checking.Found) -> Checking.Found {
+  if not are_called(&c) or not c.goes_on() or found.gives != .parts or not holds(&c, found.type) { return found }
+  var nth: u32 = 0
+  let from = c.parts.count
+  for k in 0..Records.count(found) {
+    var one = Records.leaf(&c, found, k)
+    if is_one(&c, one.type) {
+      one = chosen(&c, one.type, name, nth, c.number(.u32, 0, c.draft.here()))
+      wrap(nth += 1)
+    }
+    c.kept.push(&c.parts, one)
+  }
+  return Records.made(&c, found.type, from)
+}
+
+/// The function that the number [found] is the element for, in [Checking.Checking.functions], or [nowhere].
+export positional fn chooser(c: &Checking.Checking, found: Checking.Found) -> u32 {
+  let is = c.row(Records.leaf(&c, found, 0).type).is
+  if is.form != .entry or is.name == 0 { return nowhere }
+  return function_of(&c, c.name(c.text(is.name)))
+}
+
+positional fn function_of(c: &Checking.Checking, name: u32) -> u32 {
+  let what = c.meaning(name)
+  return if what.means == .function then what.at else nowhere
+}
+
+// ---- What a node leads to
+
+/// What a name with members and elements behind it leads to in a constant, or in what a `let` or a loop calls an
+/// element of one.
+export struct Place {
+  constant: u32 = nowhere  /// In [Checking.Checking.constants], or [nowhere] if it does not lead into one.
+  local: u32 = nowhere     /// In [Checking.Checking.locals], or [nowhere].
+  sample: u32 = nowhere    /// In [Checking.Checking.samples], where a shader names an element, or [nowhere].
+  element: u32 = nowhere   /// The node that says the element, if the constant is a table.
+  type: u32 = 0
+  leaf: u32 = 0            /// Which of the numbers of the element, or of the constant, is the first of it.
+}
+
+/// The place in a constant that [node] names, by what is known of the constants.
+export positional fn place(c: &Checking.Checking, node: u32) -> Place { return nested_place(&c, node) else Place() }
+
+positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .Group and c.count(node) == 1 { return place(&c, c.part(node, 0)) }
+  if kind != .Name and kind != .Select and kind != .Element { return Place() }
+  var at = node
+  var depth: u32 = 0
+  while c.kind(at) == .Element bound nowhere {
+    at = c.part(at, 0)
+    sat(depth += 1)
+  }
+  let what = if c.kind(at) == .Name or c.kind(at) == .Select then c.meant(at) else Checking.Meaning()
+  if what.means == .constant {
+    let own = c.constants.get(what.at) else { return Place() }
+    if depth == 0 { return if own.table != 0 then Place() else Place(constant = what.at, type = own.type.type) }
+    let table = c.tables.get(own.table - 1) else { return Place() }
+    var row = table.row
+    var levels: u32 = 1
+    while c.row(row).is.form == .array bound Checking.most_nested else { return Place() } {
+      row = c.row(row).is.of
+      sat(levels += 1)
+    }
+    return if levels == depth then Place(constant = what.at, element = node, type = table.of) else Place()
+  }
+  if what.means == .local and depth == 0 {
+    let type = (c.locals.get(what.at) else Checking.Local()).type
+    return if holds(&c, type) then Place(local = what.at, type = type) else Place()
+  }
+  if what.means == .sampled and depth == 0 {
+    let one = c.samples.get(what.at) else { return Place() }
+    let is_whole = one.type == (c.tables.get(one.table - 1) else Checking.Table()).of
+    return if is_whole and holds(&c, one.type) then Place(sample = what.at, type = one.type) else Place()
+  }
+  if kind != .Select or what.means != .nothing { return Place() }
+  var own = place(&c, c.part(node, 0))
+  if own.constant == nowhere and own.local == nowhere and own.sample == nowhere { return Place() }
+  let name = Records.selected(&c, node)
+  let member = Records.member(&c, own.type, name) else { return Place() }
+  References.member(&c, References.last(&c, node), own.type, name)
+  own.type = member.type.type
+  own.leaf = sat(own.leaf + member.leaves.at)
+  return own
+}
+
+/// The function that the call [node] goes to if it calls an element, or [nowhere].
+export positional fn called(c: &Checking.Checking, node: u32) -> u32 {
+  if not c.has_entries or c.kind(node) != .Invoke { return nowhere }
+  let own = place(&c, c.part(node, 0))
+  if not is_one(&c, own.type) { return nowhere }
+  if let it = c.constants.get(own.constant) {
+    let whole = if own.element == nowhere then it.type.type else (c.tables.get(it.table - 1) else Checking.Table()).of
+    return function_of(&c, call_name(&c, it.name, before(&c, whole, own.leaf)))
+  }
+  if let one = c.samples.get(own.sample) {
+    let table = c.tables.get(one.table - 1) else { return nowhere }
+    return function_of(&c, call_name(&c, table.name, before(&c, table.of, own.leaf)))
+  }
+  let local = c.locals.get(own.local) else { return nowhere }
+  let is = c.row((c.locals.get(local.parts.at + own.leaf) else Checking.Local()).type).is
+  if own.leaf >= local.parts.count or is.form != .entry or is.name == 0 { return nowhere }
+  return function_of(&c, c.name(c.text(is.name)))
+}
+
+// ---- Which functions there are
+
+/// Keeps rows for the functions that call those of the constants of this module, before those of other modules are
+/// known and before any type is. So it counts by the words of the types. A row that nobody needs has no code and falls
+/// away.
+export positional fn begin(c: &Checking.Checking) {
+  for k in 0..c.constants.count {
+    let own = c.constants.get(k) else { break }
+    if c.kind(own.node) == .Rules or c.meaning(own.name).means != .constant { continue }
+    for nth in 0..in_node(&c, c.part(own.node, 0)) {
+      c.has_entries = true
+      let name = call_name(&c, own.name, nth)
+      let through = wrap(c.kept.put(&c.dispatches, Checking.Dispatch(constant = k, nth = nth)) + 1)
+      let row = Checking.Function(
+        name = name,
+        node = own.node,
+        is_exported = own.is_exported,
+        is_said = true,
+        is_unsaid = true,
+        outside = "",
+        is_unwritten = true,
+        through = through,
+      )
+      c.mean(name, .function, c.kept.put(&c.functions, row))
+    }
+  }
+}
+
+// How many functions a value has whose type [node] says, or that [node] makes where no type is written.
+positional fn in_node(c: &Checking.Checking, node: u32) -> u32 { return nested_in(&c, node) else 0 }
+
+positional fn nested_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .BehaviourType { return 1 }
+  if kind == .ArrayType or kind == .ViewType or kind == .MaybeType or kind == .List or kind == .Invoke {
+    return in_node(&c, c.part(node, 0))
+  }
+  if kind != .NamedType and kind != .Name and kind != .Select { return 0 }
+  if c.word(node, 1) == "." { return shown_in(&c, c.word(node, 0), c.word(node, 2)) }
+  let what = c.meaning(c.name(c.word(node, 0)))
+  if what.means != .type { return 0 }
+  let own = (c.structs.get(what.at) else Checking.Struct()).node
+  var all: u32 = 0
+  var part = c.first(own)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == .Member { sat(all += in_node(&c, c.part(part, 0))) }
+    part = c.after(own, part)
+  }
+  return all
+}
+
+// The same for the type [name] of the module [home].
+positional fn shown_in(c: &Checking.Checking, home: [u8], name: [u8]) -> u32 {
+  for one in c.shown {
+    if one.module != home or length(one.interface) == 0 { continue }
+    if let there = c.faces[one.at] {
+      if there.is_there {
+        let named = there.named
+        for k in 0..length(named) {
+          let is_so = named[k].name == name and named[k].home == home and Interfaces.is_record(named[k].form)
+          if is_so { return in_type(&c, (there.types[k] else Checking.Known()).type) }
+        }
+        return 0
+      }
+    }
+    let room = stack(Supplies.Supply)
+    room.open(&c.scratch.source)
+    let face = stack(Interfaces.Interface)
+    var all: u32 = 0
+    if Interfaces.read(one.interface, one.face, &c.scratch.source, &face) {
+      let types = face.types
+      // What a type is made of stands before it.
+      let counts: &[u32] = room.zeros(length(types))
+      for k in 0..min(length(counts), length(types)) {
+        let own = types[k]
+        if own.form == .entry { counts[k] = 1 }
+        if not Interfaces.is_record(own.form) { continue }
+        for part in own.members { counts[k] = sat(counts[k] + (counts[part.type] else 0)) }
+        if own.name == name and own.home == home { all = counts[k] }
+      }
+      if length(counts) < length(types) { c.no_room() }
+    } else {
+      c.no_room()
+    }
+    c.scratch.reset(0)
+    return all
+  }
+  return 0
+}
+
+/// How many functions a value of [type] has.
+export positional fn in_type(c: &Checking.Checking, type: u32) -> u32 {
+  return if holds(&c, type) then before(&c, type, greatest(u32)) else 0
+}
+
+/// The name of the member that is the function at the place [nth] of a value of [type], or 0 if that is one itself.
+export positional fn member_name(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  var at = type
+  var left = nth
+  while not is_one(&c, at) bound Checking.most_nested else { return 0 } {
+    var next: u32 = 0
+    for one in c.members(at) {
+      let count = in_type(&c, one.type)
+      if left < count {
+        if is_one(&c, one.type) { return c.name(c.text(one.name)) }
+        next = one.type
+        break
+      }
+      left -= count
+    }
+    if next == 0 { return 0 }
+    at = next
+  }
+  return 0
+}

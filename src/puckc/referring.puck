@@ -653,7 +653,7 @@ positional fn write_bare_type(p: &Pens.Pen, types: [Interfaces.Type], at: u32) d
     return
   }
   match of.form {
-    none, behaviour { let _ = p.raw_bytes(of.low) }
+    none, behaviour, entry { let _ = p.raw_bytes(of.low) }
     exact {
       let _ = p.raw_bytes(of.home)
       if of.name != "1" {
