@@ -569,6 +569,24 @@ fn @many.32(%x: u32, %n: u32) -> (u32) effect pure {
   %y = rotl %x, %n
   return %y
 }
+
+fn @apart.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 1
+  %m = const u32 31
+  %y = shl.wrap %x, %n
+  %z = shr %x, %m
+  %d = or %z, %y
+  return %d
+}
+
+fn @crossed.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 1
+  %m = const u32 31
+  %y = shl.wrap %x, %n
+  %z = shr %x, %m
+  %d = xor %y, %z
+  return %d
+}
 """
 
 // Reads [text] into [m], and has [of] make code by the rules [rules]. Everything lies in memory of [room].
@@ -584,7 +602,7 @@ positional fn prepared(of: &Linker.Linker, m: &Pir.Module, text: [u8], rules: [u
 }
 
 // What a rotation by whole turns leaves is the code of a function that gives what it gets. A rotation to one side is the
-// same as one to the other by the rest of the turn.
+// same as one to the other by the rest of the turn, and as two shifts that share the bits between them.
 example {
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 1048576]))
@@ -594,13 +612,14 @@ example {
   let of = stack(Linker.Linker)
   prepared(&of, &m, turns, OperatorRules.table, &supply)
   let buffer = stack([u8; parts * part_bytes])
-  let made: &[[u8]] = supply.zeros(15)
-  if length(made) != 15 { return false }
-  for row in 0..15 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
-  not supply.short and m.functions.count == 15 and all(for one in made { one != "" })
+  let made: &[[u8]] = supply.zeros(17)
+  if length(made) != 17 { return false }
+  for row in 0..17 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
+  not supply.short and m.functions.count == 17 and all(for one in made { one != "" })
   for row in 1..5 { made[row] == made[0] }
   for row in 6..10 { made[row] == made[5] }
   made[10] == made[11] and made[10] != made[0]
+  made[15] == made[10] and made[16] == made[10]
   made[12] == made[13] and made[14] != made[0]
 }
 
@@ -619,6 +638,23 @@ example {
   prepared(&of, &m, text, OperatorRules.table, &supply)
   let buffer = stack([u8; parts * part_bytes])
   Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
+}
+
+// A bit that two operations read goes into both. This is `(x & ((1 << n) - 1)) | (1 << n)`: `bzhi rax, rdi, rsi`,
+// `bts rax, rsi` and `ret`.
+const end_marked: [u8] = [0xC4, 0xE2, 0xC8, 0xF5, 0xC7, 0x48, 0x0F, 0xAB, 0xF0, 0xC3]
+
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @marked(%x: u64, %n: u64) -> (u64) effect pure {\n  %one = const u64 1\n  %bit = shl.wrap %one, %n\n  %mask = sub.wrap %bit, %one\n  %low = and %x, %mask\n  %y = or %low, %bit\n  return %y\n}\n"
+  prepared(&of, &m, text, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = end_marked) != none
 }
 
 // A rule is found however deep its left side goes.

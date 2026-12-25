@@ -41,15 +41,20 @@ import Workloads
 /// code knows nothing of. Then what the loop writes: three counters before the first call, three after the last one,
 /// and what the last call gave where each waits for the one before. Before the loop they are the time in which the core
 /// was not halted (MPERF), the cycles of the core (APERF) and the time, and after it the time, the cycles and the time
-/// in which the core was not halted.
+/// in which the core was not halted. Behind that are the events that somebody asked for ([Bench.events]), as they were
+/// before the first call and after the last one.
 export const cases_at: u32 = 0
 export const count_at: u32 = 8
 export const mask_at: u32 = 16
 export const before_at: u32 = 32
 export const after_at: u32 = 56
 export const sum_at: u32 = 80
+export const events_before_at: u32 = 88
+export const events_after_at: u32 = 128
+/// How many events a loop counts at most.
+export const most_events: u32 = 5
 /// The bytes of a frame.
-export const frame_bytes: u32 = 128
+export const frame_bytes: u32 = 192
 
 // The module of the loops.
 const home: [u8] = "Probe"
@@ -81,6 +86,8 @@ export struct Bench {
   /// takes says whether the core does other work meanwhile.
   witness: u32
   none: u32                      // The function that it calls.
+  /// By event the counter that `stamp` reads for it, or 0 for one that is not counted.
+  events: [u32; most_events]
   takes: Lists.List(Pir.Type)    /// What each of them takes,
   places: Lists.List(u32)        /// and where that lies in a record.
   lanes: u32                     /// How many numbers a case has.
@@ -199,6 +206,12 @@ positional fn put_loop(
   put(&r, &t, ["  %count = load u64, %frame + ", r.decimal(count_at), "\n"])
   if chains { put(&r, &t, ["  %mask = load u64, %frame + ", r.decimal(mask_at), "\n"]) }
   put(&r, &t, ["  %zero = const u64 0\n  %one = const u64 1\n"])
+  for k in 0..most_events {
+    if b.events[k] == 0 { continue }
+    put(&r, &t, ["  %n", r.decimal(k), " = const u64 ", r.decimal(b.events[k]), "\n"])
+    let place = r.decimal(events_before_at + 8 * k)
+    put(&r, &t, ["  %e", r.decimal(k), " = stamp u64, %frame + ", place, ", %n", r.decimal(k), "\n"])
+  }
   if counts {
     put(&r, &t, ["  %two = const u64 2\n"])
     // The cycles before the other time at both ends, so that the two are counted for as long.
@@ -254,6 +267,11 @@ positional fn put_loop(
     put(&r, &t, ["  %c1 = stamp u64, %frame + ", r.decimal(after_at + 8), ", %two\n"])
     put(&r, &t, ["  %m1 = stamp u64, %frame + ", r.decimal(after_at + 16), ", %one\n"])
   }
+  for k in 0..most_events {
+    if b.events[k] == 0 { continue }
+    let place = r.decimal(events_after_at + 8 * k)
+    put(&r, &t, ["  %f", r.decimal(k), " = stamp u64, %frame + ", place, ", %n", r.decimal(k), "\n"])
+  }
   if chains { put(&r, &t, ["  store %s.e, %frame + ", r.decimal(sum_at), "\n"]) }
   put(&r, &t, ["  %done = const u32 0\n  return %done\n}\n"])
 }
@@ -296,7 +314,8 @@ positional fn block(b: &Bench, name: [u8]) -> u32 {
 
 /// Begins with the module [m], which has the functions [names] and all that they call, and puts the loops around them.
 /// All of them take the same, and [cases] has what they are called with. With [counts] the loops read the cycles of the
-/// core with `rdpru`. Returns `false`, and tells why, where there is nothing to time.
+/// core with `rdpru`, and those of [Bench.events] with `rdpmc`. Returns `false`, and tells why, where there is nothing
+/// to time.
 export positional fn begin(
   b: &Bench,
   m: &Pir.Module,
