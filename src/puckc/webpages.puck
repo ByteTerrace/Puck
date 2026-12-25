@@ -49,8 +49,9 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var port: u32 = 8080
   var serves = false
   var makes = true
+  let more = stack(Lists.List(Shell.Path))
   var at: u64 = 0
-  while at < length(words) bound 16 {
+  while at < length(words) bound 64 {
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
@@ -69,18 +70,24 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       }
       serves = true
       at = sat(at + 1)
+    } else if (word[0] else '-') != '-' {
+      let folder = m.whole(word)
+      if not Shell.is_folder(folder) {
+        return Workspace.refuse(first = "there is no folder `", second = word, third = "`")
+      }
+      m.room.push(&more, Shell.Path(text = folder))
     } else {
       return Workspace.refuse(first = "page does not take `", second = word, third = "`; see `puckc help page`")
     }
   }
   if makes {
-    let code = make(&m, home, out)
+    let code = make(&m, home, out, more.used())
     if code != 0 { return code }
   }
   return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535)) else 0
 }
 
-positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
+positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -> u32 {
   let work = m.room.joined([out, "/work"])
   let known = lines_of(&m, home, work)
   if known == "" { return 1 }
@@ -123,18 +130,29 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
   let digest = m.room.hex(Images.digest(&m.room, m.room.joined([program, launcher, all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
-  return worlds(&m, home, out, work)
+  return worlds(&m, home, out, work, more)
 }
 
-// Writes the sources of the worlds, and for each of their folders a store that a launcher plays as it is.
-positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 {
+// Writes the sources of the worlds, and for each of their folders a store that a launcher plays as it is. The folders
+// [more] count as if they were beside the others.
+positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [Shell.Path]) -> u32 {
   let sources = stack(Lists.List(u8))
   let files = stack(Lists.List(Shell.Path))
   m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
   for one in files.used() { add(&m.room, &sources, one.text[length(home)..] else one.text, m.read(one.text) else "") }
+  for folder in more {
+    let own = stack(Lists.List(Shell.Path))
+    m.list_all(folder.text, ".puck", &own)
+    let name = m.room.joined(["/worlds/", Paths.name_of(folder.text)])
+    for one in own.used() {
+      let rest = one.text[length(folder.text)..] else ""
+      add(&m.room, &sources, m.room.joined([name, rest]), m.read(one.text) else "")
+    }
+  }
   if not put(&m, m.room.joined([out, "/worlds"]), sources.used()) { return 1 }
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)
+  for folder in more { m.room.push(&folders, folder) }
   m.sort_paths(&folders.used())
   // A store keeps what it had before, which no player needs.
   let before = stack(Lists.List(Shell.Path))

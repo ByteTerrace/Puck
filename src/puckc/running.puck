@@ -951,7 +951,7 @@ positional fn play_in(
     return Workspace.cannot(&m, "write", file)
   }
   if not publish(&m, p.root, worlds.used()) { return Workspace.cannot(&m, "write", m.room.joined([p.root, "/edit"])) }
-  if not give_data(&m, &p, o.given.used()) { return 1 }
+  if not give_data(&m, &p, o.given.used(), Sessions.data_of(&s), o.prepares) { return 1 }
   if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
@@ -1081,9 +1081,11 @@ positional fn play_in(
 }
 
 // Puts what the worlds are given into the store, and notes in its file `data` which object each name stands for. What was
-// given to an earlier run stays, but for a name that is given again. A name without a file has nothing from then on.
-positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given]) -> bool {
-  if length(given) == 0 { return true }
+// given to an earlier run stays, but for a name that is given again. A name without a file has nothing from then on. One
+// that the worlds ask for by [asked] and that has nothing stands there alone, for a page that asks the player for it.
+positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]], makes_page: bool) -> bool {
+  if length(given) == 0 and length(asked) == 0 { return true }
+  let has = stack(Lists.List([u8]))
   let path = m.room.joined([p.root, "/data"])
   let all = stack(Lists.List(u8))
   var left = m.read(path) else ""
@@ -1092,7 +1094,8 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given]) -> bool {
     let line = left[0..end]
     left = left[end + 1..]
     let blank = first_position(for c in line where c == ' ') else { continue }
-    if any(for one in given { one.name == line[0..blank] }) { continue }
+    if blank + 1 == end or any(for one in given { one.name == line[0..blank] }) { continue }
+    m.room.push(&has, line[0..blank])
     m.room.push_all(&all, line)
     m.room.push(&all, '\n')
   }
@@ -1105,10 +1108,21 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given]) -> bool {
     if not Shell.is_file(object) and not m.write(object, bytes, false) {
       return Workspace.cannot(&m, "write", object) == 0
     }
+    m.room.push(&has, one.name)
     m.room.push_all(&all, one.name)
     m.room.push(&all, ' ')
     m.room.push_all(&all, name)
     m.room.push(&all, '\n')
+  }
+  for name in asked {
+    if any(for one in has.used() { one == name }) { continue }
+    m.room.push_all(&all, name)
+    m.room.push_all(&all, " \n")
+    if not makes_page {
+      Shell.say(m.room.joined([
+        "the worlds ask for `", name, "`, which has nothing: `--data ", name, "=<file>` gives it\n"
+      ]))
+    }
   }
   return m.write(path, all.used(), false) or Workspace.cannot(&m, "write", path) == 0
 }

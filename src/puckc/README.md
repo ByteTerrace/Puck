@@ -232,7 +232,8 @@ builds, restarts and momentarily empty files.
 writes `out/page` and gives it to browsers of this machine at `http://127.0.0.1:8080/` (`--port` takes another port)
 until Ctrl+C. The page has the worlds of the checkout, the launcher and this compiler as WebAssembly, and the sources
 that an author needs. [Web](../../spec/web.md) says what the files are and what a browser has to have. `--made` writes
-nothing and serves what is there. Any server of files can show the folder, but without the two headers of the
+nothing and serves what is there. Folders of worlds that are not under `worlds` can be named, such as
+`puckc page src/doom --serve`. Any server of files can show the folder, but without the two headers of the
 [server](pageserving.puck) a browser runs a world on one thread.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
