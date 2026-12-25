@@ -20,6 +20,8 @@ identity(a: T in 0.., b: T in 1..) {
 
 /// Returns `a / b` rounded down, also for negative [a], where `/` rounds toward zero.
 export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
+  // A division of 256 bits is a loop, and most callers have a power of two.
+  if bits(T) > 128 and b & (b - 1) == 0 { return a >> tzcnt(b) }
   let q = a / b
   return if a % b < 0 then q - 1 else q
 }
@@ -59,6 +61,8 @@ property(a: T in 0.., by: u32 in 0..bits(T) - 1) {
 
 /// Returns `a / b` rounded to the nearest integer, ties to even.
 export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
+  // As in [floor_divide].
+  if bits(T) > 128 and b & (b - 1) == 0 { return nearest_shift(a = a, b = b) }
   let q = a / b
   let r = abs(a % b)
   let away: T = if a < 0 then -1 else 1
@@ -189,6 +193,11 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
   var y = odd(x = b)
   for _ in 0..bits(T) {
     if x == y { break }
+    // Steps of 256 bits take longer than this question, and only 1 divides 1.
+    if bits(T) > 128 and (x == 1 or y == 1) {
+      x = 1
+      break
+    }
     let (forward, backward) = (wrap(y - x), wrap(x - y))
     let distance = if y > x then forward else backward
     x = min(x, y)
