@@ -17,30 +17,33 @@ const most_nodes: u32 = 15        // Three levels: the node `i` has `2 i + 1` an
 const most_loops: u32 = 3
 
 export enum Op: u8 {
-  to = 0            // The field as the row holds it that is written,
+  to = 0            // The field as one of the two rows holds it that are written,
   a = 1             // or one of the two others.
   b = 2
   k = 3
   number = 4
   turn = 5
-  adds = 6
-  takes = 7
-  times = 8
-  crosses = 9
-  shares = 10
-  joins = 11
-  least = 12
-  most = 13
-  picks = 14        // One of two, by which is less.
-  down = 15
-  up = 16
-  looks = 17        // Looks up one of eight in one of two tables.
+  kept = 6
+  adds = 7
+  takes = 8
+  times = 9
+  crosses = 10
+  shares = 11
+  joins = 12
+  least = 13
+  most = 14
+  picks = 15        // One of two, by which is less.
+  down = 16
+  up = 17
+  looks = 18        // Looks up one of eight in one of two tables.
 }
 
-export struct Node { op: Op = .to shift: u32 in 0..8 = 0 n: u64 = 0 }
+// A row is read at the turn itself or, if it [is_back], at the one before.
+export struct Node { op: Op = .to shift: u32 in 0..8 = 0 n: u64 = 0 is_back: bool = false }
 
-// A loop. The field [odd] has [other] in the place of the node [at], if it is one of them.
-export struct Loop {
+// What a turn stores in one row. The field [odd] has [other] in the place of the node [at], if it is one of them.
+export struct Part {
+  is_kept: bool     // Into the second row that is written.
   nodes: [Node; 15]
   odd: u32
   at: u32
@@ -48,6 +51,9 @@ export struct Loop {
   is_apart: bool    // A store for each field, one behind the other, in place of a whole struct,
   left: u32         // and none for this one.
 }
+
+// A loop. A later part reads what an earlier one stored, if it goes to the same place. It begins at the turn [from].
+export struct Loop { parts: [Part; 3] count: u32 in 0..=3 from: u32 in 0..=1 }
 
 struct View { first: u32 in 0..400 = 0 count: u32 in 0..=130 = 0 }
 
@@ -82,17 +88,18 @@ positional fn draw_number(p: &Program) -> u64 {
 }
 
 // A leaf of a tree if it [ends], and else mostly something made of two others.
-positional fn draw_node(p: &Program, ends: bool) -> Node {
+positional fn draw_node(p: &Program, ends: bool, has_back: bool) -> Node {
   let shift = if p.drawn.is_so(6) and not p.is_wide then p.drawn.below(8) % max(p.fields, 1) else 0
   if ends or p.drawn.is_so(20) {
     let q = p.drawn.below(12)
-    let op: Op = if q < 4 then .to
+    let op: Op = if q < 3 then .to
+        else if q < 5 then .kept
         else if q < 8 then .a
         else if q < 9 then .b
         else if q < 10 then .k
         else if q < 11 or p.is_wide then .number
         else .turn
-    return Node(op = op, shift = shift, n = draw_number(&p))
+    return Node(op = op, shift = shift, n = draw_number(&p), is_back = has_back and p.drawn.is_so(25))
   }
   if p.is_wide { return Node(op = match p.drawn.below(3) { 0 { .crosses } 1 { .shares } 2 { .joins } }) }
   let op: Op = match p.drawn.below(14) {
@@ -114,11 +121,27 @@ positional fn draw_node(p: &Program, ends: bool) -> Node {
 
 // How many nodes stand under one of [op].
 positional fn under(op: Op) -> u32 in 0..=2 {
-  return if u8(op) <= u8(Op.turn) then 0 else if u8(op) >= u8(Op.down) then 1 else 2
+  return if u8(op) <= u8(Op.kept) then 0 else if u8(op) >= u8(Op.down) then 1 else 2
 }
 
 positional fn draw_loop(p: &Program, l: &Loop) {
-  for i in 0..most_nodes { l.nodes[i] = draw_node(&p, i >= 7) }
+  let many = p.drawn.below(10)
+  l.count = if many < 5 then 1 else if many < 9 then 2 else 3
+  l.from = if p.drawn.is_so(25) then 1 else 0
+  for k in 0..l.count {
+    draw_part(&p, &l.parts[k], l.from == 1)
+    l.parts[k].is_kept = p.drawn.is_so(if k == 0 then 10 else 70)
+    // Mostly a later part takes what the one before it stored.
+    if k != 0 and p.drawn.is_so(70) {
+      let stored: Op = if l.parts[sat(k - 1)].is_kept then .kept else .to
+      l.parts[k].nodes[if under(l.parts[k].nodes[0].op) == 0 then 0 else 1] = Node(op = stored)
+    }
+  }
+}
+
+positional fn draw_part(p: &Program, l: &Part, has_back: bool) {
+  let leaves: u32 = if p.drawn.is_so(50) then 1 else 7
+  for i in 0..most_nodes { l.nodes[i] = draw_node(&p, i >= leaves, has_back) }
   // Mostly something is done, and not only copied.
   if under(l.nodes[0].op) == 0 and p.drawn.is_so(80) { l.nodes[0] = Node(op = if p.is_wide then .crosses else .adds) }
   l.odd = greatest(u32)
@@ -131,7 +154,7 @@ positional fn draw_loop(p: &Program, l: &Loop) {
 }
 
 // Has one field go its own way at one node that it uses.
-positional fn change(p: &Program, l: &Loop) {
+positional fn change(p: &Program, l: &Part) {
   l.odd = p.drawn.below(max(p.fields, 1))
   var at: u32 in 0..15 = 0
   for _ in 0..3 {
@@ -158,7 +181,7 @@ positional fn change(p: &Program, l: &Loop) {
   }
 }
 
-positional fn node_of(l: &Loop, field: u32, at: u32 in 0..15) -> Node {
+positional fn node_of(l: &Part, field: u32, at: u32 in 0..15) -> Node {
   return if l.odd == field and l.at == at then l.other else l.nodes[at]
 }
 
@@ -183,23 +206,16 @@ positional fn word_of(x: u64, field: u32) -> u64 { return wrap(x * (2 * u64(fiel
 
 positional fn put_field(p: &Program, field: u32) { if not p.is_wide { p.sheet.count(".f", field) } }
 
-positional fn put_expression(p: &Program, l: &Loop, field: u32, at: u32 in 0..15, left: u32 in 0..=4) depth left
+positional fn put_expression(p: &Program, l: &Part, field: u32, at: u32 in 0..15, left: u32 in 0..=4) depth left
     + 2 bound 1 << 12 {
   let one = node_of(&l, field, at)
   let to = &p.sheet
   let other = (field + one.shift) % max(p.fields, 1)
   if under(one.op) == 0 or left == 0 {
     match one.op {
-      to {
-        to.put("to[i]")
-        put_field(&p, other)
-      }
-      a {
-        to.put("a[i]")
-        put_field(&p, other)
-      }
-      b {
-        to.put("b[i]")
+      to, kept, a, b {
+        to.put(if one.op == .to then "to" else if one.op == .kept then "kept" else if one.op == .a then "a" else "b")
+        to.put(if one.is_back then "[i - 1]" else "[i]")
         put_field(&p, other)
       }
       k { to.put("k") }
@@ -273,7 +289,7 @@ positional fn put_expression(p: &Program, l: &Loop, field: u32, at: u32 in 0..15
 positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   let to = &p.sheet
   to.count("fn run", number)
-  for text in stack(["(to: &[", "], a: [", "], b: ["]) {
+  for text in stack(["(to: &[", "], kept: &[", "], a: [", "], b: ["]) {
     to.put(text)
     put_element(&p)
   }
@@ -281,10 +297,19 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   put_type(&p)
   to.put(", deep: u32 in 0..2) depth deep + 1 {\n  if deep > 0 {\n")
   to.count("    run", number)
-  to.put("(to = &to, a = a, b = b, k = k, deep = deep - 1)\n    return\n  }\n")
-  to.put("  for i in 0..min(length(to), length(a), length(b)) {\n")
+  to.put("(to = &to, kept = &kept, a = a, b = b, k = k, deep = deep - 1)\n    return\n  }\n")
+  to.count("  for i in ", l.from)
+  to.put("..min(length(to), length(kept), length(a), length(b)) {\n")
+  for k in 0..l.count { write_part(&p, &l.parts[k]) }
+  to.put("  }\n}\n")
+}
+
+positional fn write_part(p: &Program, l: &Part) {
+  let to = &p.sheet
+  let row: [u8] = if l.is_kept then "    kept[i]" else "    to[i]"
   if p.is_wide or not l.is_apart {
-    to.put(if p.is_wide then "    to[i] = " else "    to[i] = Element(\n")
+    to.put(row)
+    to.put(if p.is_wide then " = " else " = Element(\n")
     for f in 0..(if p.is_wide then 1 else p.fields) {
       if not p.is_wide {
         to.count("      f", f)
@@ -294,16 +319,16 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
       to.put(if p.is_wide then "\n" else ",\n")
     }
     if not p.is_wide { to.put("    )\n") }
-  } else {
-    for f in 0..p.fields {
-      if f == l.left { continue }
-      to.count("    to[i].f", f)
-      to.put(" = ")
-      put_expression(&p, &l, f, 0, 3)
-      to.put("\n")
-    }
+    return
   }
-  to.put("  }\n}\n")
+  for f in 0..p.fields {
+    if f == l.left { continue }
+    to.put(row)
+    to.count(".f", f)
+    to.put(" = ")
+    put_expression(&p, &l, f, 0, 3)
+    to.put("\n")
+  }
 }
 
 positional fn write_world(p: &Program) {
@@ -437,6 +462,8 @@ positional fn draw_call(p: &Program, number: u32) {
   to.count("  run", which)
   to.put("(to = &")
   let own = draw_view(&p, count, View())
+  to.put(", kept = &")
+  let kept = draw_view(&p, count, own)
   to.put(", a = ")
   let a = draw_view(&p, sat(count - more), own)
   to.put(", b = ")
@@ -445,7 +472,7 @@ positional fn draw_call(p: &Program, number: u32) {
   let k = draw_number(&p)
   if p.is_wide { put_wide(&p, k) } else { put_number(&p, k) }
   to.put(", deep = 1)\n")
-  run(&p, &p.loops[which], own, a, b, k)
+  run(&p, &p.loops[which], own, kept, a, b, k)
   var h: u32 = 0
   for r: u32 in 0..2 * most_elements {
     for f in 0..p.fields {
@@ -460,17 +487,18 @@ positional fn draw_call(p: &Program, number: u32) {
 
 // ---- The model
 
-struct Turn { to: u32 a: u32 b: u32 i: u32 k: u64 }
+struct Turn { to: u32 kept: u32 a: u32 b: u32 i: u32 k: u64 }
 
-positional fn work(p: &Program, l: &Loop, t: Turn, field: u32, at: u32 in 0..15, left: u32 in 0..=4) -> u64 depth left
+positional fn work(p: &Program, l: &Part, t: Turn, field: u32, at: u32 in 0..15, left: u32 in 0..=4) -> u64 depth left
     + 2 bound 1 << 12 {
   let one = node_of(&l, field, at)
   let other = (field + one.shift) % max(p.fields, 1)
   if under(one.op) == 0 or left == 0 {
     return match one.op {
-      to { p.cell[t.to * most_fields + other] else 0 }
-      a { p.cell[t.a * most_fields + other] else 0 }
-      b { p.cell[t.b * most_fields + other] else 0 }
+      to, kept, a, b {
+        let row = if one.op == .to then t.to else if one.op == .kept then t.kept else if one.op == .a then t.a else t.b
+        p.cell[(if one.is_back then sat(row - 1) else row) * most_fields + other] else 0
+      }
       k { if p.is_wide then word_of(t.k, field) else t.k }
       turn { cut(&p, t.i) }
       else { if p.is_wide then word_of(one.n, field) else one.n }
@@ -496,16 +524,27 @@ positional fn work(p: &Program, l: &Loop, t: Turn, field: u32, at: u32 in 0..15,
   }
 }
 
-positional fn run(p: &Program, l: &Loop, to: View, a: View, b: View, k: u64) {
-  for i in 0..min(to.count, a.count, b.count) {
-    let t = Turn(to = wrap(to.first + i), a = wrap(a.first + i), b = wrap(b.first + i), i = i, k = k)
-    let made = stack([u64; 8])
-    for f in 0..p.fields {
-      if f == l.left { continue }
-      made[f] = work(&p, &l, t, f, 0, 3)
-      if l.is_apart { set(&p, t.to, f, made[f]) }
+positional fn run(p: &Program, l: &Loop, to: View, kept: View, a: View, b: View, k: u64) {
+  for i in l.from..min(to.count, kept.count, a.count, b.count) {
+    let t = Turn(
+      to = wrap(to.first + i),
+      kept = wrap(kept.first + i),
+      a = wrap(a.first + i),
+      b = wrap(b.first + i),
+      i = i,
+      k = k,
+    )
+    for n in 0..l.count {
+      let part = &l.parts[n]
+      let row = if part.is_kept then t.kept else t.to
+      let made = stack([u64; 8])
+      for f in 0..p.fields {
+        if f == part.left { continue }
+        made[f] = work(&p, &part, t, f, 0, 3)
+        if part.is_apart { set(&p, row, f, made[f]) }
+      }
+      if not part.is_apart { for f in 0..p.fields { set(&p, row, f, made[f]) } }
     }
-    if not l.is_apart { for f in 0..p.fields { set(&p, t.to, f, made[f]) } }
   }
 }
 
