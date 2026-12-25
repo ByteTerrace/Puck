@@ -86,8 +86,8 @@ example {
   closest_point(radius = 1, half = 1, point = (0.7072, 0, 0.7072)) == (from_raw(46341), 0, from_raw(46341))
 }
 
-// Gallery model, not recorded: a walking body's sphere or capsule end against a nearby pillar
-// (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -6..=6 m.
+// Gallery model, not recorded: a walking body's sphere or capsule end against a nearby pillar. Radius is 0.1..=2 m,
+// half-height is 0.25..=4 m, and point coordinates are -6..=6 m.
 workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -6..=6) {
   closest_point(radius = radius, half = half, point = point)
 }
@@ -157,8 +157,8 @@ example {
   shortest_exit(radius = 1, half = 1, point = (1, 0, 0.5)) == none
 }
 
-// Gallery model, not recorded: a walking body's sphere left inside a nearby pillar by rounding
-// (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -2..=2 m.
+// Gallery model, not recorded: a walking body's sphere left inside a nearby pillar by rounding. Radius is 0.1..=2 m,
+// half-height is 0.25..=4 m, and point coordinates are -2..=2 m.
 workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -2..=2) {
   shortest_exit(radius = radius, half = half, point = point)
 }

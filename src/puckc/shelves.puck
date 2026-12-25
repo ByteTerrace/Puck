@@ -15,10 +15,12 @@
 /// waits a moment for who reads the one before, which every command does: without it the next one proves lines again.
 raw module Shelves
 import Crews
+import Folders
 import KeptDigests
 import KeptModules
 import Lists
 import Pens
+import Questions
 import Sessions
 import Shell
 import Supplies
@@ -50,9 +52,10 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   let folder = m.kept_in(out)
   if folder == "" { return s.check() }
   s.own = m.own_digest()
-  let asked = m.variable("PUCK_PROOFS")
-  s.lines.tells = asked != ""
-  s.proves = asked != "" or m.variable("PUCK_KEPT") == "prove"
+  let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
+  let reads = Folders.Folder(call = u64(address(write_one)), given = u64(address(asked)))
+  s.lines.folder = if asked.folder == "" then Folders.Folder() else reads
+  s.proves = asked.folder != "" or m.variable("PUCK_KEPT") == "prove"
   if s.before == 0 {
     let start = m.arena.mark()
     s.lines.read(m.take(lines_in(&m, folder)) else "", &s.room)
@@ -80,12 +83,24 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   }
   let is_checked = s.check()
   s.shelf = Sessions.Shelf()
-  if not is_checked { return false }
-  for one in s.lines.files.used() {
-    let path = m.room.joined([asked, "/", one.name])
-    if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
-  }
-  return true
+  s.lines.folder = Folders.Folder()
+  return is_checked
+}
+
+// Where what was asked about the lines with `=>` goes, for somebody who reads it.
+struct Asked { shell: u64 folder: [u8] }
+
+// Writes the [Questions.File] at [file] into the folder of [given], an [Asked]. Each line hands its files over when it
+// is settled, so the check holds none of them.
+fn write_one(given: ptr, file: ptr) -> u32 {
+  let own = &view_from_pointer(&[Asked], given, 1)[0]
+  let m = &view_from_pointer(&[Shell.Shell], ptr(own.shell), 1)[0]
+  let one = &view_from_pointer(&[Questions.File], file, 1)[0]
+  let mark = m.arena.mark()
+  let path = m.room.joined([own.folder, "/", one.name])
+  if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
+  m.arena.reset(mark)
+  return 0
 }
 
 // The file at [path] for the module or interface at [at].

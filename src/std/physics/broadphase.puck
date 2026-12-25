@@ -156,8 +156,8 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
   return true
 }
 
-// Gallery model, not recorded: up to 32 spheres (worlds/standard/collision-policy.puck:7) within 4 m and radii below
-// 0.7 m (twice the 0.35 m visitor radius at worlds/gallery/building/layout.puck:644), rebuilt from the previous order.
+// Gallery model, not recorded: up to 32 spheres within 4 m and radii below 0.7 m (twice the 0.35 m visitor radius),
+// rebuilt from the previous order.
 workload(seed: u32) {
   let balls = stack([BoundingSphere; tried])
   drawn(seed = seed, count = 32, spread = 4, size = 0.7, balls = balls)
@@ -241,8 +241,8 @@ export fn pairs(grid: &Grid, budget: u32, out: &[Pair]) -> PairResult? {
   return PairResult(count = count, candidate_limit_reached = limited, output_full = false)
 }
 
-// Gallery model, not recorded: pairs among up to 32 spheres with budget 32 (worlds/standard/collision-policy.puck:7),
-// within 4 m and radii below 0.7 m (twice the 0.35 m visitor radius at worlds/gallery/building/layout.puck:644).
+// Gallery model, not recorded: pairs among up to 32 spheres with budget 32, within 4 m and radii below 0.7 m (twice
+// the 0.35 m visitor radius).
 workload(seed: u32) {
   let balls = stack([BoundingSphere; tried])
   drawn(seed = seed, count = 32, spread = 4, size = 0.7, balls = balls)

@@ -102,7 +102,7 @@ property(marks: u64) {
 }
 
 // Gallery model, not recorded: a game search follows lines over a grid of 64 cells, for checkers with six candidates
-// per tick (worlds/gallery/game-station.md:620).
+// per tick.
 workload grid(marks: u64) { prefix_xor(marks = marks) }
 
 /// Returns a mask with the lowest [count] bits set (`0` when [count] is `0`; all bits set at `bits(T)`).
@@ -121,8 +121,7 @@ identity() {
   low_mask(count = bits(T)) => greatest(T)
 }
 
-// Gallery model, not recorded: a game search masks the first [count] of the 64 cells of a grid
-// (worlds/gallery/game-station.md:620).
+// Gallery model, not recorded: a game search masks the first [count] of the 64 cells of a grid.
 workload grid(count: u32 in 0..=word) {
   let mask: u64 = low_mask(count = count)
 }
