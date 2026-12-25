@@ -394,7 +394,7 @@ struct Run {
   cores: u32            // How many workers run at a time.
   folder: [u8]          // The folder of the run,
   program: [u8]         // the path of `puckc` with a NUL behind it,
-  compiler: [u8]        // and the digest of that program as the run began.
+  compiler: [u8]        // and the digest of this one.
   files: [Shell.Path]   // The files by their numbers,
   all: &[Outcome]       // and what the run knows of each.
   why: [u8]             // Why the first worker of the round that does not count does not.
@@ -426,9 +426,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
     r.program = m.room.joined([m.own_path(), "\0"])
     r.compiler = Commands.own_digest(&m)
     if r.compiler == "" {
-      // [Commands.begin] could not either.
-      let _ = m.read(m.own_path())
-      return Workspace.cannot(&m, "read", m.own_path())
+      return Workspace.refuse(
+        first = "`check --each` cannot tell whether its processes are this puckc: ",
+        second = "the one that linked it puts no digest into a program. ",
+        third = "Link it once more with this one",
+      )
     }
     r.folder = made_folder(&m)
     if r.folder == "" {
