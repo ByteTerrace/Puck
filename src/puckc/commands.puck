@@ -47,8 +47,8 @@ const most_tasks: u32 = 1 << 20
 // without what it allows for the system).
 const crew_stack: u64 = 6 << 20
 
-// The most threads of a crew where nobody said a number. Each works in some 10 MB of its own, and with more of them a
-// link of the compiler would hold more while it makes the code of functions than it does anywhere.
+// The most threads of a crew where nobody said a number. Each works in some 10 MB of its own while it makes the code of
+// functions, and in as much as a module takes while it checks one or tries its blocks.
 const most_threads: u32 = 4
 
 // The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
