@@ -1476,7 +1476,10 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
       return if size == 1 then 0 else second | first | swapped
     }
     packed { return loads_of_lanes(o) }
-    unary { return if o.op == .count_ones and (size == 8 or kind == .u32) then first else 0 }
+    // `popcnt r, [memory]` waits for the old value of `r` on Intel processors before Ice Lake, three cycles each, so
+    // several into one register stand in line (a count of 1,024 words: 1.5 times slower there, where the load in a
+    // register of its own with `popcnt r, r` is 1.7 times faster). The baseline's code runs on those too.
+    unary { return 0 }
     label, jump, turn, moves, parameters, leave, call, load, store, update, atomic, address { return 0 }
     address_of, buffer, divide, multiply_carryless, deposit, extract, enabled_state, fault { return 0 }
     accumulate { return 0 }
