@@ -253,7 +253,9 @@ export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.
     if at == nowhere or known.placed or step.op == .convert or step.op == .wrap { continue }
     let kind = code.type(value).kind
     if (step.mode == .wrap and not known.fits) or step.op == .complement {
-      if kind != .bool and known.range == Bounds.full(kind) { return true }
+      // Where only the type is asked, a sum has the range that it has without an end.
+      let is_all = known.range == Bounds.full(kind) or not known.range.within(Bounds.full(kind))
+      if kind != .bool and is_all { return true }
       continue
     }
     if step.mode == .saturate {
