@@ -168,9 +168,9 @@ fn steep(south: u32, north: u32, to: &[Spot; near_edge]) {
   for k in 0..near_edge { to[k] = all[2 * near_corner + k] }
 }
 
-/// Makes tile [nth], whose bits are the colours of its corners, the south west one first and then to the east: a word
-/// for each of its [points], those with a low rank first, with 12 bits each for x and y and 8 for the rank.
-export fn make(nth: u32 in 0..count, to: &[u32; points]) {
+// Makes tile [nth], whose bits are the colours of its corners, the south west one first and then to the east: a word for
+// each of its [points], x in the high half and y in the low one. The first of them alone are spread as evenly as all.
+fn make(nth: u32 in 0..count, to: &[u32; points]) {
   let (sw, se) = (nth & 1, (nth >> 1) & 1)
   let (nw, ne) = ((nth >> 2) & 1, (nth >> 3) & 1)
   let all = stack([Spot; 4 * near_corner + 4 * near_edge + inside])
