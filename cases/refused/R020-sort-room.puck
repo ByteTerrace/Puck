@@ -1,0 +1,6 @@
+module ShortRoom
+import Sorts
+fn order(items: &[u32; 8]) {
+  // says R020 "length(items) <= length(room)"
+  let _ = Sorts.sort(items = items, room = stack([u32; 7]), less = (x, y) { x < y })
+}

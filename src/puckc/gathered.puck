@@ -385,12 +385,12 @@ positional fn add_called(
 positional fn compare(g: &Facts) {
   let count = g.all.count
   let order: &[u32] = g.room.zeros(count)
-  let scratch: &[u32] = g.room.zeros(2 * u64(count))
+  let spare: &[u32] = g.room.zeros(count)
   let all = &g.all.used()
   for by_form in 0..2 {
     for k in 0..length(order) { order[k] = wrap(u32(k)) }
-    if 2 * length(order) > length(scratch) { g.room.mark_short() return }
-    Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
+    if length(order) > length(spare) { g.room.mark_short() return }
+    Sorts.sort(items = &order, room = &spare, less = (x, y) {
       Views.is_less(a = record_of(&all, x, by_form == 1), b = record_of(&all, y, by_form == 1))
     })
     var from: u64 = 0

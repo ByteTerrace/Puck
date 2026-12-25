@@ -602,11 +602,11 @@ positional fn leaves_before(all: [Reference], a: u32, b: u32) -> bool {
 export fn settle(t: &Table, links: bool) {
   if links { follow(&t) }
   let order: &[u32] = t.room.zeros(t.references.count)
-  let scratch: &[u32] = t.room.zeros(2 * length(order))
+  let spare: &[u32] = t.room.zeros(length(order))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   let all = t.references.used()
-  if 2 * length(order) > length(scratch) { t.room.mark_short() return }
-  Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, a, b) })
+  if length(order) > length(spare) { t.room.mark_short() return }
+  Sorts.sort(items = &order, room = &spare, less = (a, b) { is_before(all, a, b) })
   let kept = stack(Lists.List(Reference))
   for k in order {
     let one = all[k] else { break }
@@ -620,8 +620,8 @@ export fn settle(t: &Table, links: bool) {
   let now = kept.used()
   let leaving = &order[0..kept.count] else { return }
   for k in 0..length(leaving) { leaving[k] = wrap(u32(k)) }
-  if 2 * length(leaving) > length(scratch) { t.room.mark_short() return }
-  Sorts.sort_with_scratch(items = &leaving, scratch = &scratch, less = (a, b) { leaves_before(now, a, b) })
+  if length(leaving) > length(spare) { t.room.mark_short() return }
+  Sorts.sort(items = &leaving, room = &spare, less = (a, b) { leaves_before(now, a, b) })
   t.leaving = leaving
 }
 

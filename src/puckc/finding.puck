@@ -218,14 +218,13 @@ positional fn tell(
 ) {
   let r = &a.table.room
   let spots = &found.used()[0..found.count] else { return }
-  let scratch: &[u32] = r.zeros(2 * length(spots) + 2)
-  if 2 * length(spots) > length(scratch) { r.mark_short() return }
-  Sorts.sort_with_scratch(items = &spots, scratch = &scratch, less = (x, y) { stands_before(x, y) })
+  let spare: &[Spot] = r.zeros(length(spots))
+  if length(spots) > length(spare) { r.mark_short() return }
+  Sorts.sort(items = &spots, room = &spare, less = (x, y) { stands_before(x, y) })
   let all = stack(Lists.List(Form))
   list_forms(&a, &m, &spots, upper, &all)
   let forms = &all.used()[0..all.count] else { return }
-  if 2 * length(forms) > length(scratch) { r.mark_short() return }
-  Sorts.sort_with_scratch(items = &forms, scratch = &scratch, less = (x, y) {
+  r.sort(items = &forms, less = (x, y) {
     weight(x) > weight(y) or (weight(x) == weight(y) and x.places > y.places)
   })
   var places: u64 = 0
@@ -269,8 +268,8 @@ positional fn tell(
     a.say(")\n")
     a.say(f.listing)
     a.say("   runs a tick  place\n")
-    if 2 * length(own) > length(scratch) { r.mark_short() return }
-    Sorts.sort_with_scratch(items = &own, scratch = &scratch, less = (x, y) { runs_before(x, y) })
+    if length(own) > length(spare) { r.mark_short() return }
+    Sorts.sort(items = &own, room = &spare, less = (x, y) { runs_before(x, y) })
     for n in 0..min(f.places, most) {
       let spot = own[n] else { break }
       say_spot(&a, spot)

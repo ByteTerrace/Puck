@@ -589,15 +589,15 @@ positional fn read_all(names: &Names, to: &List) -> Found {
   let count = names.count
   if count == 0 { return .whole }
   // Behind the entries is room to sort the names.
-  to.pages = Os.reserve(bytes = count * (size(World) + 12))
+  to.pages = Os.reserve(bytes = count * (size(World) + 8))
   if to.pages == null { return .unreadable }
   let worlds = view_from_pointer(&[World], to.pages, count)
   let ids = view_from_pointer(&[[u8; 32]], names.at, count)
   let order = view_from_pointer(&[u32], to.pages + count * size(World), count)
   for i in 0..count { order[i] = i }
-  Sorts.sort_with_scratch(
+  Sorts.sort(
     items = order,
-    scratch = view_from_pointer(&[u32], address(order) + count * 4, count * 2),
+    room = view_from_pointer(&[u32], address(order) + count * 4, count),
     less = (a, b) { Views.is_less(a = ids[min(a, count - 1)], b = ids[min(b, count - 1)]) },
   )
   var n: u32 = 0

@@ -1,6 +1,0 @@
-module ShortScratch
-import Sorts
-fn order(items: &[u32; 8]) {
-  // says R020 "length(items) * 2 <= length(scratch)"
-  let _ = Sorts.sort_with_scratch(items = items, scratch = stack([u32; 15]), less = (x, y) { x < y })
-}
