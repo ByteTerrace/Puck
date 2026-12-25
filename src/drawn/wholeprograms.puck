@@ -42,6 +42,7 @@ export enum Does: u32 {
   exchanged = 25    // or two that trade places, within one struct too.
   ended = 26        // Leaves the loop around it, or this turn of it.
   passed = 27       // Goes from hand to hand in a function with a loop, which stays a call.
+  parted = 28       // Handed on by one side of a branch, and read for the last time by the other, behind a write.
 }
 
 export struct Step {
@@ -97,6 +98,7 @@ export struct Program {
   types: WholeTypes.Types
   is_open: bool                     // Whether it calls functions with an open type,
   is_apart: bool                    // and whether these are in another module.
+  is_far: bool                      // Whether the example calls `all` through a function that calls itself.
   variables: Lists.List(Variable)
   places: Lists.List(Place)
   changes: Lists.List(Change)
@@ -129,6 +131,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply, open: bool) {
   p.cells = 0
   p.sheet.begin(room)
   p.is_apart = open and p.drawn.is_so(60)
+  p.is_far = not p.drawn.is_so(25)
   p.types.draw(room, &p.drawn, open or p.drawn.is_so(40))
   for k in 0..p.types.shapes.count { draw_change(&p, k) }
   draw_variables(&p)
@@ -257,12 +260,12 @@ positional fn variable_at(p: &Program, at: u32) -> u32 {
 const closed_steps: [Does] = [
   .copied, .copied, .copied, .put, .put, .changed, .changed, .changed_in, .changed_in, .picked, .picked, .chosen,
   .swapped, .swapped, .maybe, .wrapped, .members, .members, .repeated, .repeated, .divided, .divided, .moved, .moved,
-  .exchanged, .exchanged, .ended, .ended, .passed, .passed, .passed
+  .exchanged, .exchanged, .ended, .ended, .passed, .passed, .passed, .parted, .parted
 ]
 const open_steps: [Does] = [
   .copied, .put, .changed, .handed, .handed, .picked_open, .turned, .traded, .twice, .often, .deep, .found, .boxed,
   .both, .filled, .swapped_rows, .repeated, .repeated, .divided, .moved, .exchanged, .ended, .passed, .passed, .members,
-  .members, .chosen, .swapped, .picked
+  .members, .chosen, .swapped, .picked, .parted, .parted
 ]
 
 // Draws at least [least] steps and at most [most], within [level] others.
@@ -481,6 +484,16 @@ positional fn take(p: &Program, one: Step, call: Call) {
     ended { }
     passed { copy(&p, one.a, if times % 2 == 0 then one.b else one.c, count) }
     moved { copy(&p, one.a, one.b, p.types.cells_of(one.type)) }
+    parted {
+      let is_first = times % 2 == 0
+      read(&p, 1, if is_first then one.b else one.c, count)
+      if is_so {
+        store(&p, one.a, 1, count)
+      } else {
+        copy(&p, one.a, if is_first then one.c else one.b, count)
+        store(&p, one.c, 1, count)
+      }
+    }
     exchanged {
       let few = p.types.cells_of(one.type)
       read(&p, 0, one.a, few)
@@ -660,7 +673,10 @@ positional fn write_closed(p: &Program, of: u32) {
     write_cells(&p, one.type, one.value)
     p.sheet.put(" }\n")
   }
-  for each in closed { if is_done(&p, each.does, of) { write_numbered(&p.sheet, each.text, of) } }
+  let is_parted = is_done(&p, .parted, of)
+  for each in closed {
+    if is_done(&p, each.does, of) or (is_parted and each.does == .passed) { write_numbered(&p.sheet, each.text, of) }
+  }
 }
 
 // Writes the value of [type] whose cells begin at [value].
@@ -753,6 +769,10 @@ const spellings: [Spelling] = [
   Spelling(does = .exchanged, text = "let t~ = A A = B B = t~"),
   Spelling(does = .ended, text = "if Q { E }"),
   Spelling(does = .passed, text = "A = pass#(a = B, b = C, times = T)"),
+  Spelling(
+    does = .parted,
+    text = "let t~ = pass#(a = B, b = C, times = T) if Q { A = t~ } else { A = pass#(a = C, b = B, times = T) C = t~ }",
+  ),
   Spelling(does = .changed, text = "A = change#(one = B)"),
   Spelling(does = .changed_in, text = "change_in#(one = &A)"),
   Spelling(does = .picked, text = "A = pick#(a = B, b = C, c = Q)"),
@@ -828,8 +848,8 @@ positional fn write_step(p: &Program, one: Step) {
   }
 }
 
-// What the parameters of `all` are for, and the arguments for them.
-enum Side: u8 { parameters = 0 arguments = 1 }
+// What the parameters of `all` are for, the arguments for them, and those that hand on parameters of the same names.
+enum Side: u8 { parameters = 0 arguments = 1 names = 2 }
 
 // Writes the parameters of `all` or the arguments of [call]: what each variable holds at the start, or with [after] at
 // the end.
@@ -845,7 +865,11 @@ positional fn write_side(p: &Program, side: Side, call: Call, number: u32, after
       p.sheet.put(if side == .parameters then ": " else " = ")
       let is_lent = one.comes_lent and not after
       if is_lent { p.sheet.put("&") }
-      if side == .parameters {
+      if side == .names {
+        p.sheet.count(if after then "is" else "v", v)
+        if one.rows != 0 { p.sheet.count("_", row) }
+        p.sheet.put(if after then "" else "_in")
+      } else if side == .parameters {
         p.types.write_name(&p.sheet, type)
       } else if is_lent {
         p.sheet.count("at", number)
@@ -855,6 +879,10 @@ positional fn write_side(p: &Program, side: Side, call: Call, number: u32, after
       }
     }
     if v + 1 == p.variables.count and not after {
+      if side == .names {
+        p.sheet.put(", c = c, d = d, k = k")
+        continue
+      }
       p.sheet.put(if side == .parameters then ", c: bool, d: bool, k: u32 in 0..4" else ", c = ")
       if side == .arguments {
         p.sheet.put(if call.c then "true, d = " else "false, d = ")
@@ -888,6 +916,21 @@ positional fn write_checks(p: &Program, v: u32, row: u32, at: u32, type: WholeTy
   write_path(&p, whole, at, type)
   p.sheet.count(" { bad = bad | ", 1u32 << min(v, 15))
   p.sheet.put(" }\n")
+}
+
+// Writes a function that calls itself once and then `all`. The compiler does not take such a one into the example, where
+// it would work out a part of the answer from the literals and leave no code to try.
+positional fn write_far(p: &Program) {
+  p.sheet.put("fn far(")
+  write_side(&p, .parameters, Call(), 0, false)
+  write_side(&p, .parameters, Call(), 0, true)
+  p.sheet.put(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return far(")
+  write_side(&p, .names, Call(), 0, false)
+  write_side(&p, .names, Call(), 0, true)
+  p.sheet.put(", deep = deep - 1) }\n  return all(")
+  write_side(&p, .names, Call(), 0, false)
+  write_side(&p, .names, Call(), 0, true)
+  p.sheet.put(")\n}\n")
 }
 
 positional fn write(p: &Program) {
@@ -940,7 +983,9 @@ positional fn write(p: &Program) {
     if one.is_left { continue }
     for row in 0..max(one.rows, 1) { write_checks(&p, v, row, 0, WholeTypes.Type(sort = .whole, of = one.of)) }
   }
-  p.sheet.put("  return wrap(bad * 256 + u)\n}\n\nexample {\n")
+  p.sheet.put("  return wrap(bad * 256 + u)\n}\n")
+  if p.is_far { write_far(&p) }
+  p.sheet.put("\nexample {\n")
   for number in 0..p.calls.count {
     let call = p.calls.get(number) else Call()
     for v in 0..p.variables.count {
@@ -959,10 +1004,10 @@ positional fn write(p: &Program) {
         }
       }
     }
-    p.sheet.put("  all(")
+    p.sheet.put(if p.is_far then "  far(" else "  all(")
     write_side(&p, .arguments, call, number, false)
     write_side(&p, .arguments, call, number, true)
-    p.sheet.count(") == ", call.sum)
+    p.sheet.count(if p.is_far then ", deep = 1) == " else ") == ", call.sum)
     p.sheet.put("\n")
   }
   p.sheet.put("}\n")
