@@ -17,6 +17,8 @@ export const tools: [Tool; 3] = [
 ]
 /// The same functions alone.
 export const plain: [fn(a: u32, b: u32) -> u32; 3] = [add, mix, mask]
+/// Two of them in turn, which are found by a table of bytes.
+export const turns: [fn(a: u32, b: u32) -> u32; 12] = [add, mix, add, mix, add, mix, add, mix, add, mix, add, mix]
 /// The one that is meant where nobody says one.
 export const usual: Tool = Tool(name = "usual", does = mix)
 
@@ -32,6 +34,7 @@ property(at: u32 in 0..3, a: u32, b: u32) {
   Tools.tools[at].does(a = a, b = b) == said
   Tools.plain[at](a = a, b = b) == said
   Tools.usual.does(a = a, b = b) == a ^ rotl(b, 5)
+  all(for i in 0..length(Tools.turns) { Tools.turns[i](a = a, b = b) == Tools.plain[i % 2](a = a, b = b) })
 }
 example {
   own[0].does(a = 7, b = 9) == 7

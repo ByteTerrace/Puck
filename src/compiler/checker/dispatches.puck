@@ -297,8 +297,9 @@ positional fn choose(
     Rounds.count(&c, c.body_of(to))
     let found = Handed.call(&c, to, from, nowhere, Spans.Span(), of.node)
     if not c.goes_on() { return [] }
-    let all = Records.values(&c, found, false)
-    return c.kept.copy(all.each(c.args.used()))
+    let made = c.kept.copy(Records.values(&c, found, false).each(c.args.used()))
+    c.args.truncate(from)
+    return made
   }
   let half = wrap(low + sat(high - low) / 2)
   let first = c.number(.u32, of.starts[half] else 0, d.here())

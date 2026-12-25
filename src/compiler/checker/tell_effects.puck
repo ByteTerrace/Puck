@@ -188,8 +188,7 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
       else if own.outside == "" then "an operation that depends on the machine"
       else own.outside
   let params = c.child(own.node, .Parameters)
-  let name = if params == nowhere then c.told_name(own.name)
-      else c.tree.tokens.text(sat(c.tree.node(params).first - 1))
+  let name = if params == nowhere then c.told_name(own.name) else c.tree.tokens.text(sat(c.tree.node(params).first - 1))
   var site = own.node
   // The effect of a helper reaches its callers. Name the operation only if it is unambiguous here.
   var count: u32 = 0
