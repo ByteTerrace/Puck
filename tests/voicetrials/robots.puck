@@ -16,7 +16,7 @@
 ///     speak=<file>        speaks this from the next `talk` on: samples of 16 bits at 48 kHz
 ///     hear=<file>         writes what is heard there, for the left and the right ear
 ///     try=                says something to hear it itself, as the settings have it
-///     show=<screen or made>    shows it from the next `talk` on, to whoever watches
+///     share=<screen or made>   shows it from the next `talk` on, to whoever watches
 ///     watch=<file>        watches who shows something in the next `talk`, and writes the last picture there
 ///     record=<file>       records the next `talk` there
 ///     letters=<port>      lets a world place the voices, whose letters come to this port
@@ -235,7 +235,7 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     write_heard(&own)
     return is_done
   }
-  if what == "show" {
+  if what == "share" {
     own.shows = if with == "made" then .made else .screen
     return true
   }
