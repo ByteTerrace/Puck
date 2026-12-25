@@ -1478,7 +1478,8 @@ positional fn leads_to(c: &Edited.Code, w: &Work, number: u32, to: u32) -> bool 
 }
 
 // Whether [number] can lie in [into], which a turn writes anew before the step [at], from its first write on: nothing
-// reads there any more what the turn found, and nothing needs [number] later.
+// reads there any more what the turn found, and nothing needs [number] later. Where the sides of a branch write
+// [number], each of them has a first write, behind which nothing on that side may read what the turn found.
 positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32) -> bool {
   let root = whole(&w, number).block
   let to = whole(&w, into).block
@@ -1490,20 +1491,27 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
     if here == nowhere or c.step(here).op == .loop { return false }
   }
   let uses = w.uses.used()
-  let start = first_position(for use in uses where whole(&w, use.block).block == root) else { return true }
-  let first = uses[start].step
-  // The loop within the turn that the first write stands in, the outermost of them.
   let body = block(&w, to).body
-  var around = nowhere
-  here = first
-  while here != nowhere and c.place(here).region != body bound nowhere {
-    here = owner(&c, here)
-    if here != nowhere and c.step(here).op == .loop { around = here }
-  }
-  for k in 0..length(uses) {
-    if not leads_to(&c, &w, uses[k].block, to) { continue }
-    if k > start and not is_apart(&c, first, uses[k].step) { return false }
-    if around != nowhere and here != nowhere and stands_under(&c, uses[k].step, around) { return false }
+  // The regions whose first write was looked at: a later write in one of them says nothing more.
+  let sides = stack(Lists.List(u32))
+  for j in 0..length(uses) {
+    if whole(&w, uses[j].block).block != root { continue }
+    let first = uses[j].step
+    let side = c.place(first).region
+    if any(for had in sides.used() { had == side }) { continue }
+    c.room.push(&sides, side)
+    // The loop within the turn that this write stands in, the outermost of them.
+    var around = nowhere
+    here = first
+    while here != nowhere and c.place(here).region != body bound nowhere {
+      here = owner(&c, here)
+      if here != nowhere and c.step(here).op == .loop { around = here }
+    }
+    for k in 0..length(uses) {
+      if not leads_to(&c, &w, uses[k].block, to) { continue }
+      if k > j and not is_apart(&c, first, uses[k].step) { return false }
+      if around != nowhere and here != nowhere and stands_under(&c, uses[k].step, around) { return false }
+    }
   }
   return true
 }
