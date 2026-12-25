@@ -17,7 +17,7 @@
 /// ([Json.word_of]), and a `match` goes to the member that has it, which then compares the name itself.
 module Derived
 import Bounds
-import ByteBlocks
+import ByteWords
 import Checking
 import Decimals
 import Edges
@@ -985,10 +985,10 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
 positional fn front_of(c: &Checking.Checking, name: [u8]) -> [u8] {
   let front = c.kept.joined([named(&c, name), ":"])
   let n = length(front)
-  let first = number(&c, ByteBlocks.first_word(front[0..min(n, 8)]))
+  let first = number(&c, ByteWords.first_word(front[0..min(n, 8)]))
   if n <= 8 { return c.kept.joined(["r.past_word(at, ", first, ", ", number(&c, n), ")"]) }
   if n <= 16 {
-    let last = number(&c, ByteBlocks.first_word(front[n - 8..]))
+    let last = number(&c, ByteWords.first_word(front[n - 8..]))
     return c.kept.joined(["r.past_words(at, ", first, ", ", last, ", ", number(&c, n), ")"])
   }
   return c.kept.joined(["r.past_long(at, ", first, ", ", quoted(&c, front), ")"])
@@ -1103,9 +1103,9 @@ positional fn led_by(c: &Checking.Checking, piece: [u8]) -> [u8] { return piece_
 positional fn piece_of(c: &Checking.Checking, by: [u8], piece: [u8]) -> [u8] {
   let n = length(piece)
   if n == 0 or n > 16 { return c.kept.joined([by, "(at, ", quoted(&c, piece), ")"]) }
-  let first = number(&c, ByteBlocks.first_word(piece[0..min(n, 8)]))
+  let first = number(&c, ByteWords.first_word(piece[0..min(n, 8)]))
   if n <= 8 { return c.kept.joined([by, "_word(at, ", first, ", ", number(&c, n), ")"]) }
-  let last = number(&c, ByteBlocks.first_word(piece[n - 8..]))
+  let last = number(&c, ByteWords.first_word(piece[n - 8..]))
   return c.kept.joined([by, "_words(at, ", first, ", ", last, ", ", number(&c, n), ")"])
 }
 

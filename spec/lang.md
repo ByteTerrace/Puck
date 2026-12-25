@@ -233,6 +233,8 @@ one per step keeps its bound relative to the counter, including for a final slic
 A number that turns set otherwise lies [where it began or where a turn puts
 it](../cases/limits-set-in-loops.puck), which counts what is known in every turn.
 Behind `var at: u32 = 0`, `at = (at + 1) % 8` keeps it below 8.
+A count of which each step [only takes away](../cases/counts-that-only-fall.puck) stays at most at what it was, also by
+`sat(j -= 1)`, and by `wrap(j -= 1)` where that is proved not to come round. One that only rises stays at least there.
 
 **Polynomials.** For repeated fixed-point names the checker intersects
 intervals with Bernstein bounds. The [limits](../src/compiler/checker/formulas.puck) are 16 names, degree 15 per

@@ -3,7 +3,6 @@
 module Pkce
 import Base64
 import Jobs
-import Surroundings
 import Sha256
 
 const letters: u64 = 43      // 32 bytes in Base64.
@@ -12,24 +11,10 @@ const letters: u64 = 43      // 32 bytes in Base64.
 /// section 4.1 recommends it, and as good a `state` or `nonce`.
 export positional fn new_secret(j: &Jobs.Job) -> [u8] {
   let bytes = stack([u8; 32])
-  if not Surroundings.random(bytes) {
-    let _ = j.fail(.unsupported, ["the system gives no random numbers"])
-    return ""
-  }
+  if not j.random(bytes) { return "" }
   let text = Base64.encode(bytes = bytes, to = &j.room.zeros(letters), form = .url) else ""
   if text == "" { let _ = j.short() }
   return text
-}
-
-/// Returns a new UUID, version 4 (RFC 9562).
-export positional fn new_uuid(j: &Jobs.Job) -> [u8] {
-  let bytes = stack([u8; 16])
-  let _ = Surroundings.random(bytes)
-  bytes[6] = (bytes[6] & 0x0F) | 0x40
-  bytes[8] = (bytes[8] & 0x3F) | 0x80
-  let all = j.room.hex(bytes)
-  if length(all) != 32 { return "" }
-  return j.room.joined([all[0..8], "-", all[8..12], "-", all[12..16], "-", all[16..20], "-", all[20..32]])
 }
 
 /// Writes the `code_challenge` of [verifier] to [to], by the way that has the name `S256`.

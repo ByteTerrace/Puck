@@ -9,6 +9,7 @@ import Stands
 import Surroundings
 import Texts
 import Urls
+import Uuids
 import Wires
 
 /// A run of trials.
@@ -49,10 +50,10 @@ positional fn shown(r: &Run, text: [u8]) -> [u8] {
         break
       }
     }
-    if skipped == 0 and is_uuid(rest) {
+    if skipped == 0 and Uuids.read(rest[0..Uuids.size_of_text] else "") != none {
       j.room.push_all(&all, rest[0..4] else "")
       j.room.push_all(&all, "...")
-      skipped = 36
+      skipped = Uuids.size_of_text
     }
     if skipped == 0 {
       j.room.push(&all, rest[0] else ' ')
@@ -63,20 +64,20 @@ positional fn shown(r: &Run, text: [u8]) -> [u8] {
   return all.used()
 }
 
-positional fn is_uuid(text: [u8]) -> bool {
-  let front = text[0..36] else { return false }
-  return all(for i in 0..36 {
-    if i == 8 or i == 13 or i == 18 or i == 23 then front[i] == '-'
-        else Texts.is_digit(c = front[i])
-            or (Texts.lowercase(c = front[i]) >= 'a' and Texts.lowercase(c = front[i]) <= 'f')
-  })
+// Two sources of random numbers that are none: the system says that it has no such numbers, or gives zeros.
+fn gives_none(to: ptr, count: u64) -> u32 { return 0 }
+fn gives_zeros(to: ptr, count: u64) -> u32 {
+  let room = &view_from_pointer(&[u8], to, min(count, 1 << 20))
+  for i in 0..length(room) { room[i] = 0 }
+  return 1
 }
 
-example {
-  is_uuid("11111111-1111-4111-8111-11111111111a and more")
-  not is_uuid("11111111-1111-4111-8111-11111111111")
-  not is_uuid("11111111 1111-4111-8111-11111111111a")
+/// Has the system have no random numbers from now on, or give [zeros] for them, until [give_random] gets what this
+/// returns.
+export positional fn take_random(zeros: bool) -> ptr {
+  return Surroundings.swap(.random, if zeros then address(gives_zeros) else address(gives_none))
 }
+export positional fn give_random(before: ptr) { let _ = Surroundings.swap(.random, before) }
 
 /// Says that a group of trials begins.
 export positional fn begin(r: &Run, name: [u8]) {

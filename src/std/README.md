@@ -44,8 +44,10 @@ Which of two neighbours to take:
   arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
-- [ByteBlocks](text/byteblocks.puck) for a loop over all bytes of a text: blocks of 64 with the last one filled up, for
-  `positions`, `look_up` and `pack`, and eight bytes as one number for texts that are shorter than a block.
+- For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
+  up, for `positions`, `look_up` and `pack`. [ByteWords](memory/bytewords.puck) takes eight bytes as one number, for views
+  that are shorter than a block, and marks those of them that somebody looks for. [AsciiWords](text/asciiwords.puck)
+  reads and writes the digits in such a word, and compares its letters without regard to capitals.
 - [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, also numbers in
   groups of 7 bits (LEB128), which [Supplies](collections/supplies.puck) writes, and [Pens](pens.puck) for a record
   that is both written and read here, so that its order is said once.
@@ -67,6 +69,8 @@ Which of two neighbours to take:
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
   [Lattices](maths/lattices.puck) gives a number for a place. For a test, `Chance.splitmix64` gives the numbers of
   its cases, a `Chance.Stream` one after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
+- [Uuids](maths/uuids.puck) for names that nobody hands out: UUIDs of version 4 from the random bytes that you give it,
+  one or a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.

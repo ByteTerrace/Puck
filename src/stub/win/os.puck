@@ -9,6 +9,7 @@ import Gates
 import Pages
 import Texts
 import Utf16
+import Uuids
 
 foreign win64 "kernel32.dll" {
   fn GetStdHandle(which: u32) -> ptr
@@ -1013,7 +1014,7 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
 foreign win64 { fn win_verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2 policy GUID for embedded Authenticode signatures.
-const generic_verify: [u8] = [107, 197, 170, 0, 68, 205, 208, 17, 140, 194, 0, 192, 79, 194, 149, 238]
+const generic_verify: [u32; 4] = [for i in 0..4 { Uuids.guid("00aac56b-cd44-11d0-8cc2-00c04fc295ee", i) }]
 const unsigned: u32 = 0x800B0100
 
 // Checks Authenticode signature offline (no UI, no revocation checks). Returns 0 if trusted, or for example [unsigned].

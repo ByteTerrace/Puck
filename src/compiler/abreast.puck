@@ -1432,7 +1432,13 @@ positional fn is_plain(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Acce
     return false
   }
   if line.plus < -(1 << 30) or line.plus > 1 << 30 { return false }
-  return all(for k in 0..line.terms.count { is_index(&c, l.term_at(line, k).of) })
+  // A term that is made inside the loop is another number each turn, such as `t % 3` in an index: the address then
+  // does not go on by the same step, whatever the line says of the turn.
+  return all(for k in 0..line.terms.count { is_outer_index(&c, &l, l.term_at(line, k).of) })
+}
+
+positional fn is_outer_index(c: &Edited.Code, l: &Apart.Loop, value: u32) -> bool {
+  return is_index(&c, value) and not l.is_inside(&c, value)
 }
 
 positional fn is_index(c: &Edited.Code, value: u32) -> bool {
