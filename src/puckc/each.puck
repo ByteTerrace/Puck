@@ -293,6 +293,8 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
   // A fault of `puckc` tells its line from here on. A check hears faults only once a program has no mistake, and
   // [Runs] is who asks for that, once in a process.
   let _ = Runs.host(to = stack(TrialCode.Host), stack = Shell.stack_bytes)
+  // The run has a worker for each core.
+  let _ = m.hold("1")
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let folder = Paths.folder_of(own)

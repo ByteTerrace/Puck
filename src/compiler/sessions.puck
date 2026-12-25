@@ -1729,9 +1729,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     wrap(s.anew += 1)
     if checked == 0 { return false }
     let from = &checked_at(checked)[0]
-    let is_wrong = any(for x in from.checking.told.book.mistakes.used() {
-      x.code != .E018 and x.code != .T043 and x.code != .X005
-    })
+    let is_wrong = any(for x in from.checking.told.book.mistakes.used() { not is_mere_remark(x) })
     let has_stopped = from.why != "" or from.checking.stops.count > 0
     // A built-in can lean on a module that nobody has to import, and that shows nothing.
     if not is_wrong and from.checking.is_cut() {
@@ -2588,56 +2586,359 @@ positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
   })
 }
 
-/// Checks the blocks of tests of the module at [at] of [Session.parts], which is checked, and tries them. [to] counts
-/// them if [runs], or else only says what is wrong with them. Returns `false` if the system gives no memory.
-export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> bool {
-  let one = &s.parts.used()[at] else { return true }
-  if one.sort != .module or one.made == 0 or one.is_broken { return true }
+/// How the blocks of a module come out. Several modules can be looked at at the same time, each step of one behind the
+/// other: [begin_exam], [prepare], a [try_block] for each of [blocks], [end_exam] and [take_exam]. The first and the
+/// last one change the session that has the modules, so these are done one after the other, in the order of the
+/// modules. What is between them needs a session of its own ([open_desk]), and may be done on any thread.
+export struct Exam {
+  at: u32                               /// The module, in [Session.parts],
+  is_open: bool                         /// whether there is anything to do for it,
+  runs: bool                            /// and whether to try its blocks, or else only to check them.
+  is_asked: bool                        // Whether results are kept.
+  key: [u8]                             // The key of its texts, the modules that has, and what is known of it.
+  marks: [bool]
+  is_known: bool
+  was: Tried.Told
+  place: u64                            // Where the [Checker.Checked] of the module with its blocks lies.
+  rows: &[u32]
+  blocks: &[Tried.Block]                /// What there is to try.
+  tries: &[Try]                         // What came of each.
+  came: Came
+  mistakes: Lists.List(Said.Mistake)    // What the checker said, with the edits and the words of that,
+  edits: Lists.List(Said.Edit)
+  words: Lists.List(u8)
+  stops: Lists.List(u8)                 // and where it stopped.
+  is_merged: bool
+  is_counted: bool                      // Whether its blocks were tried, or known by their code.
+  code_key: KeptTrials.Key              // That key, whether a result was there, and what the result is.
+  is_found: bool
+  told: Tried.Told
+  failures: Lists.List(Tried.Failure)
+  is_covered: bool                      // Whether [marks] has all that was read of others.
+  is_short: bool                        /// Whether the system gave no memory. Then nothing is known of it.
+}
+
+/// What came of a block.
+export struct Try { told: Tried.Told failures: [Tried.Failure] }
+
+/// Begins [x] for the module at [at] of [Session.parts], which is checked. With [runs] its blocks are tried, or else
+/// only what is wrong with them is found. [Exam.is_open] says whether anything is left to do.
+export positional fn begin_exam(s: &Session, at: u32, runs: bool, x: &Exam) {
+  let one = &s.parts.used()[at] else { return }
+  x.at = at
+  if one.sort != .module or one.made == 0 or one.is_broken { return }
   // Without a block there is nothing that the first check did not see.
-  if not s.keeps and not s.has_block(at, .Example) { return true }
+  if not s.keeps and not s.has_block(at, .Example) { return }
   if one.state != .checked {
     // What is wrong with its imports would be told again.
     for link in one.imports.each(s.links.used()) {
-      if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return true }
+      if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return }
     }
   }
   let nothing = stack(KeptResults.Results)
   let kept = &s.results_at(s.wholes)[0] else &nothing
   // Whoever keeps what the checker works out wants to have it.
-  let is_asked = runs and kept.is_open and not s.keeps
-  let marks: &[bool] = s.room.zeros(if is_asked then s.parts.count else 0)
-  let key = if is_asked then s.texts_key(at, &marks) else ""
-  let was = stack(Tried.Told)
-  let is_known = KeptTrials.find(&kept, key, &was)
-  if is_known and not kept.proves {
-    s.tried.count_whole(was)
-    Tried.add(&to, was)
-    return true
+  x.is_asked = runs and kept.is_open and not s.keeps
+  x.runs = runs
+  let marks: &[bool] = s.room.zeros(if x.is_asked then s.parts.count else 0)
+  x.key = if x.is_asked then s.texts_key(at, &marks) else ""
+  x.marks = marks
+  x.is_known = KeptTrials.find(&kept, x.key, &x.was)
+  x.is_open = not x.is_known or kept.proves
+}
+
+/// Has [x] be as [begin_exam] left it.
+export positional fn begin_again(x: &Exam) {
+  let was = stack(Exam)
+  was.at = x.at
+  was.is_open = x.is_open
+  was.runs = x.runs
+  was.is_asked = x.is_asked
+  was.key = x.key
+  was.marks = x.marks
+  was.is_known = x.is_known
+  was.was = x.was
+  x = was
+}
+
+/// How much text the module of [x] leads to: what its check and its code take goes with that.
+export positional fn weight(s: &Session, x: &Exam) -> u64 {
+  var all: u64 = 0
+  for k in 0..s.parts.count {
+    let is_one = if length(x.marks) == 0 then k == x.at else x.marks[k] else false
+    let one = s.parts.get(k) else { break }
+    if is_one and one.file != 0 { sat(all += length(file_at(one.file)[0].tree.tokens.source)) }
   }
-  let place = s.ask(at, .tests)
-  if place == 0 { return false }
-  sat(s.tried.checked += 1)
-  let made = &checked_at(place)[0]
-  let told = stack(Tried.Told)
-  let came = s.try_blocks(at, &made, runs, &told) else {
-    close_at(place)
+  return all
+}
+
+/// Has [s], which is not open, look at the blocks of modules of [of] as that does itself. What the checker works out
+/// for it lies in memory of its own, the numbers of types too, so several of these can work at a time as long as nobody
+/// changes [of]. [close_desk] gives that back. Returns `false` if the system gives no memory.
+export positional fn open_desk(s: &Session, of: &Session) -> bool {
+  let by = &of.system()[0]
+  if not s.open_beside(&of, &by) { return false }
+  s.nameable = of.nameable
+  s.beyond = of.beyond
+  s.mended = of.mended
+  s.host = of.host
+  s.front = of.front
+  s.trials = of.trials
+  s.types = u64(Types.open(by = &by))
+  if s.types == 0 or not s.faces.open(by = &by, first = 1 << 26) or not s.trial_arena.open(by = &by, first = 1 << 26) {
+    s.close_desk()
     return false
   }
-  Tried.add(&to, told)
-  // What came of too little memory is none of a result.
-  let is_covered = came == .passed and key != "" and s.is_within(at, &made, marks) and not s.room.short
-  if is_known and (not is_covered or told != was) {
-    kept.drop(key)
+  s.trial.open(&s.trial_arena.source)
+  return true
+}
+
+/// Gives back what [open_desk] took, and what was made there.
+export fn close_desk(s: &Session) ends s {
+  if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
+  s.types = 0
+  s.trial_arena.close()
+  s.faces.close()
+  s.draft.close()
+  s.scratch.close()
+  close_at(s.spare)
+  s.spare = 0
+  s.close_beside()
+}
+
+/// Notes of each module of [s] whether others may take its code, which [open_desk] needs: nobody finds that out while
+/// several look.
+export positional fn note_travels(s: &Session) { for k in 0..s.parts.count { let _ = travels(&s, k) } }
+
+/// Checks the module of [x] with its blocks, and makes the code of these unless it is known what comes of them.
+/// [Exam.blocks] has what is to be tried then.
+export positional fn prepare(s: &Session, x: &Exam) {
+  let from = s.stops.count
+  let is_done = s.prepare_blocks(&x)
+  // Where the checker stopped is told in the order of the modules.
+  let stops: [u8] = s.stops.used()[from..] else ""
+  s.room.push_all(&x.stops, stops)
+  s.stops.truncate(from)
+  if not is_done or s.room.short { x.is_short = true }
+}
+
+// Does that, and returns `false` if the system gives no memory.
+positional fn prepare_blocks(s: &Session, x: &Exam) -> bool {
+  x.place = s.ask(x.at, .tests)
+  if x.place == 0 { return false }
+  let made = &checked_at(x.place)[0]
+  let book = &made.checking.told.book
+  s.room.push_all(&x.words, book.words.used())
+  s.room.push_all(&x.edits, book.edits.used())
+  s.room.push_all(&x.mistakes, book.mistakes.used())
+  if not x.runs or any(for one in x.mistakes.used() { not is_mere_remark(one) }) { return true }
+  if made.why != "" or made.checking.stops.count > 0 {
+    put_stop(&s, x.at, &made)
+    return true
+  }
+  let right: Came = if x.mistakes.count == 0 then .passed else .remarked
+  let c = &made.checking
+  if not any(for one in c.tests.used() { one.sort == .example or one.sort == .property }) {
+    x.came = right
+    return true
+  }
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
+  // Whoever links this code later, as `plant` does, gets the lines that hold too.
+  s.take_held(x.at, &c.module)
+  let own = stack(Pir.Module)
+  s.take_module(&own, &c.module, &s.trial, true)
+  if s.trial.short { return false }
+  let is_right = s.is_sound(x.at, &own) else { return false }
+  if not is_right { return true }
+  x.is_merged = true
+  if s.linked(x.at, &own, true, "") == 0 {
+    x.came = right
+    return true
+  }
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
+  let nothing = stack(KeptResults.Results)
+  let kept = &s.results_at(s.trials)[0] else &nothing
+  x.code_key.why = .unkept
+  if kept.is_open {
+    let text = KeptDigests.digest(&s.trial, c.tree.tokens.source)
+    KeptTrials.key_of(&c, &s.merge.to, &s.trial, s.front, text, s.host, &x.code_key)
+    // The room of the trial is emptied before its result is there.
+    x.code_key.digest = s.room.copy(x.code_key.digest)
+  }
+  x.is_counted = true
+  x.came = if right == .passed and x.code_key.why != .none and x.code_key.why != .unkept then .keyless else right
+  // Which names stand for what beside the code is not in the key, so that is asked again.
+  if not kept.proves
+      and KeptTrials.look(&kept, x.code_key.digest, &x.told)
+      and KeptTrials.are_told(&c, &s.merge.to, &s.trial) {
+    x.is_found = true
+    return not s.trial.short
+  }
+  let none_yet = stack(Tried.Told)
+  x.told = none_yet
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
+  TrialCode.clear(&s.coded)
+  x.rows = Merged.by_symbol(&s.trial, &s.merge.to)
+  let blocks = stack(Lists.List(Tried.Block))
+  let failures = stack(Lists.List(Tried.Failure))
+  if not Tried.make(&c, &s.merge.to, x.rows, &s.trial, s.host, &s.coded, &s.system()[0], &blocks, &failures) {
+    return false
+  }
+  s.keep_failures(&x.failures, failures.used())
+  x.blocks = &blocks.used()
+  x.tries = s.room.zeros(length(x.blocks))
+  return length(x.tries) == length(x.blocks)
+}
+
+// Puts [all] behind [to], with their notes in memory that stays as long as [s].
+positional fn keep_failures(s: &Session, to: &Lists.List(Tried.Failure), all: [Tried.Failure]) {
+  for one in all {
+    var own = one
+    own.note = s.room.copy(one.note)
+    s.room.push(&to, own)
+  }
+}
+
+/// What a thread tries blocks with: a run of the interpreter, the calls of the machine code, and the memory for both.
+/// It can go from one module to another.
+export struct Bench {
+  seat: u32                             // Which of those that work at the same time it is.
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  lasts: Arenas.Arena                   // What came of a block lies here until [end_exam] took it.
+  keeps: Supplies.Supply
+  trial: Tried.Trial
+  code: TrialCode.Code
+  is_on: bool                           // Whether it has the code of a module.
+}
+
+/// Opens [b], which is empty, as the one with the number [seat]. Returns `false` if the system gives no memory.
+export positional fn open_bench(b: &Bench, seat: u32, by: &Pages.System) -> bool {
+  b.seat = seat
+  if not b.arena.open(by = &by, first = 1 << 26) { return false }
+  if not b.lasts.open(by = &by, first = 1 << 20) {
+    b.arena.close()
+    return false
+  }
+  b.room.open(&b.arena.source)
+  b.keeps.open(&b.lasts.source)
+  return true
+}
+
+/// Gives back what [b] took.
+export fn close_bench(b: &Bench) {
+  b.leave_module()
+  b.lasts.close()
+  b.arena.close()
+}
+
+/// Has [b] have nothing of the module whose blocks it tried last, which can go then.
+export positional fn leave_module(b: &Bench) {
+  if b.is_on { b.code.close_beside() }
+  b.is_on = false
+}
+
+/// Has [b] try blocks of the module that [s] has [prepare]d. Returns `false` if the system gives no memory.
+export positional fn take_module_of(b: &Bench, s: &Session) -> bool {
+  b.leave_module()
+  b.arena.reset(0)
+  b.room.open(&b.arena.source)
+  let nothing = stack(Tried.Trial)
+  b.trial = nothing
+  b.is_on = true
+  return b.code.open_beside(&s.coded, b.seat, &b.room) and Tried.open(&b.room, &s.merge.to, &b.trial)
+}
+
+/// Tries the block [nth] of [x], which [s] has [prepare]d, with [b].
+export positional fn try_block(b: &Bench, s: &Session, x: &Exam, nth: u32) {
+  let block = x.blocks[nth] else { return }
+  let to = &x.tries[nth] else { return }
+  let failures = stack(Lists.List(Tried.Failure))
+  let c = &checked_at(x.place)[0].checking
+  Tried.try_nth(&c, &s.merge.to, x.rows, &b.room, &b.trial, &b.code, block, &failures, &to.told)
+  let own: &[Tried.Failure] = b.keeps.zeros(failures.count)
+  for k in 0..length(own) {
+    own[k] = failures.used()[k] else { break }
+    own[k].note = b.keeps.copy(own[k].note)
+  }
+  to.failures = own
+  // Several threads can find that at once, and all say the same.
+  if b.room.short or b.keeps.short { x.is_short = true }
+}
+
+/// Puts together what came of the blocks of [x], once all are tried, and gives back what [s] had for them.
+export positional fn end_exam(s: &Session, x: &Exam) {
+  for one in x.tries {
+    Tried.add(&x.told, one.told)
+    // Their notes lie with whoever tried the block.
+    s.keep_failures(&x.failures, one.failures)
+  }
+  if TrialCode.is_there(s.coded.host) { s.coded.close() }
+  TrialCode.clear(&s.coded)
+  if x.place == 0 { return }
+  let made = &checked_at(x.place)[0]
+  x.is_covered = x.came == .passed and x.key != "" and s.is_within(x.at, &made, x.marks)
+  if s.trial.short or s.room.short { x.is_short = true }
+  if s.keeps { return }
+  close_at(x.place)
+  x.place = 0
+}
+
+/// Tells what came of [x], in the order of the modules. [to] counts its blocks. If [Exam.is_short] nothing is known.
+export positional fn take_exam(s: &Session, x: &Exam, to: &Tried.Told) {
+  let one = &s.parts.used()[x.at] else { return }
+  let nothing = stack(KeptResults.Results)
+  let kept = &s.results_at(s.wholes)[0] else &nothing
+  if x.is_known and not x.is_open {
+    s.tried.count_whole(x.was)
+    Tried.add(&to, x.was)
+  }
+  if not x.is_open { return }
+  sat(s.tried.checked += 1)
+  if s.keeps { one.tested = x.place }
+  // What the text of a message shows lies in memory of who found it.
+  let words = s.room.copy(x.words.used())
+  let edits = s.room.copy(x.edits.used())
+  for it in x.mistakes.used() {
+    if is_told(&s, one.source, it) { continue }
+    let message = Message(source = one.source, said = it, words = words, edits = edits, remark = is_mere_remark(it))
+    s.room.push(&s.messages, message)
+  }
+  s.room.push_all(&s.stops, x.stops.used())
+  if x.is_merged { sat(s.tried.merged += 1) }
+  var came = x.came
+  if x.is_counted {
+    let trials = &s.results_at(s.trials)[0] else &nothing
+    let was = stack(Tried.Told)
+    let is_there = KeptTrials.find(&trials, x.code_key.digest, &was)
+    s.tried.count(x.is_found, x.code_key.why, x.told)
+    s.tell_failures(one.source, x.failures.used())
+    let holds = x.failures.count == 0
+    if is_there and (not holds or x.told != was) {
+      trials.drop(x.code_key.digest)
+      s.tell_kept(one, "its blocks were kept as passing, or with other counts: a key leaves something out")
+    }
+    if holds { KeptTrials.put(&trials, x.code_key.digest, x.told) } else { came = .failed }
+  }
+  Tried.add(&to, x.told)
+  let is_covered = came == .passed and x.is_covered
+  if x.is_known and (not is_covered or x.told != x.was) {
+    kept.drop(x.key)
     s.tell_kept(
-      s.parts.get(at) else Part(),
+      one,
       "its texts were kept as passing with nothing to say, or with other counts: a key leaves something out",
     )
   }
-  if is_covered { KeptTrials.put(&kept, key, told) }
-  if is_asked and came == .remarked { sat(s.tried.remarked += 1) }
-  if is_asked and came == .passed and not is_covered { sat(s.tried.open += 1) }
-  if s.keeps { one.tested = place } else { close_at(place) }
-  return true
+  if is_covered { KeptTrials.put(&kept, x.key, x.told) }
+  if x.is_asked and came == .remarked { sat(s.tried.remarked += 1) }
+  if x.is_asked and came == .passed and not is_covered { sat(s.tried.open += 1) }
+}
+
+positional fn is_mere_remark(one: Said.Mistake) -> bool {
+  return one.code == .E018 or one.code == .T043 or one.code == .X005
 }
 
 // The key of the module at [at] by its text and those of all that it leads to, which get [marks], or nothing if it has
@@ -2693,85 +2994,12 @@ positional fn is_within(s: &Session, at: u32, made: &Checker.Checked, marks: [bo
   return not any(for k in all.used() { not (marks[k] else false) })
 }
 
-// How the check of a module with its blocks and their trial came out.
-enum Came: u8 {
+/// How the check of a module with its blocks and their trial came out.
+export enum Came: u8 {
   failed = 0     // Something is wrong, or nobody asked whether there is.
   remarked = 1   // All is right, and something was said of it.
   keyless = 2    // All is right, and follows from what no key has ([KeptTrials.Why]).
   passed = 3
-}
-
-// Says what is wrong with the module at [at], of which the checker made [made] with its blocks of tests, and tries them.
-// Returns `none` if the system gives no memory.
-positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: bool, to: &Tried.Told) -> Came? {
-  let one = s.parts.get(at) else { return .failed }
-  let book = &made.checking.told.book
-  let words = s.room.copy(book.words.used())
-  let edits = s.room.copy(book.edits.used())
-  var is_wrong = false
-  for x in book.mistakes.used() {
-    let is_remark = x.code == .E018 or x.code == .T043 or x.code == .X005
-    if not is_remark { is_wrong = true }
-    if is_told(&s, one.source, x) { continue }
-    let message = Message(source = one.source, said = x, words = words, edits = edits, remark = is_remark)
-    s.room.push(&s.messages, message)
-  }
-  if is_wrong or not runs { return .failed }
-  if made.why != "" or made.checking.stops.count > 0 {
-    put_stop(&s, at, &made)
-    return .failed
-  }
-  let right: Came = if book.mistakes.count == 0 then .passed else .remarked
-  let c = &made.checking
-  if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return right }
-  s.trial_arena.reset(0)
-  s.trial.open(&s.trial_arena.source)
-  // Whoever links this code later, as `plant` does, gets the lines that hold too.
-  s.take_held(at, &c.module)
-  let own = stack(Pir.Module)
-  s.take_module(&own, &c.module, &s.trial, true)
-  if s.trial.short { return none }
-  let is_right = s.is_sound(at, &own) else { return none }
-  if not is_right { return .failed }
-  sat(s.tried.merged += 1)
-  if s.linked(at, &own, true, "") == 0 { return right }
-  let failures = stack(Lists.List(Tried.Failure))
-  s.trial_arena.reset(0)
-  s.trial.open(&s.trial_arena.source)
-  let nothing = stack(KeptResults.Results)
-  let kept = &s.results_at(s.trials)[0] else &nothing
-  let key = stack(KeptTrials.Key(why = .unkept))
-  if kept.is_open {
-    let text = KeptDigests.digest(&s.trial, c.tree.tokens.source)
-    KeptTrials.key_of(&c, &s.merge.to, &s.trial, s.front, text, s.host, &key)
-    // The room of the trial is emptied before its result is there.
-    key.digest = s.room.copy(key.digest)
-  }
-  let was = stack(Tried.Told)
-  let is_known = KeptTrials.find(&kept, key.digest, &was)
-  // Which names stand for what beside the code is not in the key, so that is asked again.
-  if is_known and not kept.proves and KeptTrials.are_told(&c, &s.merge.to, &s.trial) {
-    s.tried.count(true, key.why, was)
-    Tried.add(&to, was)
-    return if s.trial.short then none else right
-  }
-  s.trial_arena.reset(0)
-  s.trial.open(&s.trial_arena.source)
-  TrialCode.clear(&s.coded)
-  let told = stack(Tried.Told)
-  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.system()[0], &failures, &told) { return none }
-  Tried.add(&to, told)
-  s.tried.count(false, key.why, told)
-  s.tell_failures(one.source, failures.used())
-  if s.trial.short { return none }
-  let holds = failures.count == 0
-  if is_known and (not holds or told != was) {
-    kept.drop(key.digest)
-    s.tell_kept(one, "its blocks were kept as passing, or with other counts: a key leaves something out")
-  }
-  if not holds { return .failed }
-  KeptTrials.put(&kept, key.digest, told)
-  return if right == .passed and key.why != .none and key.why != .unkept then .keyless else right
 }
 
 /// A module that was checked with another text, by [checked_as]. [made] is the address of its [Checker.Checked].
@@ -2808,9 +3036,7 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   }
   if again.made != 0 {
     let made = &checked_at(again.made)[0]
-    let is_wrong = any(for x in made.checking.told.book.mistakes.used() {
-      x.code != .E018 and x.code != .T043 and x.code != .X005
-    })
+    let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not is_mere_remark(x) })
     if not is_wrong and made.why == "" and made.checking.stops.count == 0 { return again }
   }
   let_go(again)

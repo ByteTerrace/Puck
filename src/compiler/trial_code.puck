@@ -13,6 +13,9 @@
 ///     }
 ///     code.close()
 ///
+/// Several threads can call the blocks of one module. Each has what a call needs by itself, copies of the images too,
+/// since a block writes to the cells in them ([open_beside]).
+///
 /// The compiler knows no system by itself. Its caller gives it a [Host] whose functions make memory executable and call
 /// code there so that a fault or a loop without an end stops the call alone. The module is raw for these.
 ///
@@ -40,6 +43,7 @@ import Programs
 import Selection
 import Spans
 import Stores
+import Supplies
 import Texts
 import Views
 import Wasm
@@ -68,6 +72,7 @@ export struct Host {
   module: ptr
   drop: ptr            /// `fn(module: u64)`: takes that away.
   stack: u64           /// How much stack the thread has.
+  seats: u32           /// How many calls can run at the same time, each on a thread of its own.
   sha: bool            /// Whether the processor has the x86 SHA instructions.
   upper: bool          /// Whether the processor, or a browser, runs the code of the upper target.
   windows: bool
@@ -96,6 +101,7 @@ export struct Ended {
   way: Way
   count: u32           /// How many bytes [text] has.
   text: &[u8]          /// Room for the words of a fault.
+  seat: u32            /// Which of the calls that run at the same time this is, below [Host.seats].
   address: u64         /// Where the memory lies that the call could not use, for a fault of that kind.
 }
 
@@ -156,6 +162,9 @@ export struct Image {
   isa: u32             // 0 where it is the same for both, and [web_isa] where it went through WebAssembly.
   offsets: [u32]       // By block, from 1, or 0 for one that this thread has no stack for.
   cells: &[u8]         // Its cells.
+  from: u64            // Where that lies which the host placed there, without anything that a block wrote since,
+  bytes: u64           // how much it is,
+  executable: u64      // and how much of it is code.
 }
 
 /// What [isa] says of code that went through WebAssembly.
@@ -225,10 +234,55 @@ export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   return c.linker.open(target = target, by = &by)
 }
 
-/// Gives back what [open] and [make] took.
-export fn close(c: &Code) {
+/// Has [c], which holds nothing, call the blocks that [of] has made the code of, as the call number [seat] of those
+/// that run at the same time. It takes memory from [room], and what it takes of the system [close_beside] gives back.
+/// Nobody makes code with it. Returns `false` if the system gives no memory.
+export positional fn open_beside(c: &Code, of: &Code, seat: u32, room: &Supplies.Supply) -> bool {
+  c.host = of.host
+  c.system = of.system
+  c.web.turns = of.web.turns
+  c.merge.room.open(&room.from)
+  c.ended.text = c.merge.room.zeros(240)
+  c.ended.seat = seat
+  for k in 0..of.images.count {
+    let one = &of.images.used()[k] else { break }
+    var base = one.base
+    var cells = u64(address(one.cells))
+    // What a browser runs has its cells in one place, and one thread to call it.
+    if base != 0 {
+      let own = place(at = c.host.place, bytes = ptr(one.from), count = one.bytes, executable = one.executable)
+      if own == null { return false }
+      cells = wrap(cells - base + u64(own))
+      base = u64(own)
+    }
+    let image = Image(
+      base = base,
+      isa = one.isa,
+      offsets = one.offsets,
+      cells = view_from_pointer(&[u8], ptr(cells), min(length(one.cells), greatest(u32))),
+      from = one.from,
+      bytes = one.bytes,
+      executable = one.executable,
+    )
+    c.merge.room.push(&c.images, image)
+  }
+  return not c.merge.room.short
+}
+
+/// Gives back what [open_beside] took, and has [c] hold nothing.
+export positional fn close_beside(c: &Code) {
+  c.release_all()
+  clear(&c)
+}
+
+positional fn release_all(c: &Code) {
   for one in c.images.used() { if one.base != 0 { release(at = c.host.release, copy = ptr(one.base)) } }
   for one in c.spaces.used() { system_of(&c)[0].release(at = ptr(one.at), bytes = one.bytes) }
+}
+
+/// Gives back what [open] and [make] took.
+export fn close(c: &Code) {
+  c.release_all()
   c.linker.close()
   c.code.arena.close()
   c.merge.close()
@@ -414,7 +468,8 @@ positional fn place_web(c: &Code, told: &Texts.Writer) -> bool {
     if known <= WasmDepths.browser_stack { offsets[k] = wrap(u32(to[k] else 0) + 1) else { break } }
   }
   let own = view_from_pointer(&[u8], base + w.written.cells_at, cell_bytes * u64(min(w.merge.to.cells.count, 1 << 20)))
-  c.merge.room.push(&c.images, Image(base = 0, isa = web_isa, offsets = offsets, cells = own))
+  let image = Image(base = 0, isa = web_isa, offsets = offsets, cells = own, from = 0, bytes = 0, executable = 0)
+  c.merge.room.push(&c.images, image)
   return not c.merge.room.short
 }
 
@@ -511,7 +566,16 @@ positional fn lay_out(
   let first = if is_inside then sat(tables + cells_in) else cells
   let count = if is_inside then cells_there else slot - cells
   let own = view_from_pointer(&[u8], base + first, min(count, greatest(u32)))
-  room.push(&c.images, Image(base = u64(base), isa = isa, offsets = offsets, cells = own))
+  let image = Image(
+    base = u64(base),
+    isa = isa,
+    offsets = offsets,
+    cells = own,
+    from = u64(address(bytes)),
+    bytes = length(bytes),
+    executable = tables,
+  )
+  room.push(&c.images, image)
   return not room.short
 }
 

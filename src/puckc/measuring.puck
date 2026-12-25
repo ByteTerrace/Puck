@@ -18,6 +18,7 @@ import Bytes
 import Chance
 import Checking
 import Columns
+import Commands
 import Excerpts
 import KeptModules
 import KeptProofs
@@ -34,6 +35,7 @@ import Shelves
 import Supplies
 import Swaps
 import Texts
+import TrialCrews
 import TrialCode
 import Tried
 import Usage
@@ -336,10 +338,11 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   // The check of a program passes over its blocks. A mistake in one would leave its module without any to time.
   let told = stack(Tried.Told)
-  for one in modules.used() {
-    if not s.test(one.part, false, &told) {
-      return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
-    }
+  let asked = stack(Lists.List(u32))
+  for one in modules.used() { m.room.push(&asked, one.part) }
+  let shares = stack(Lists.List(TrialCrews.Share))
+  if not TrialCrews.run(&s, asked.used(), false, Commands.deep_crew(&m), &told, &shares) {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   if not Runs.host(to = &w.host, stack = Shell.stack_bytes) {

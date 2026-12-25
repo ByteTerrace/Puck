@@ -67,7 +67,10 @@ fn join_crew(given: ptr) -> u32 {
 
 /// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
 /// time on a processor with several cores, and waits for all. What one works with no other may touch.
-export positional fn together(m: &Shell.Shell, task: ptr, given: [u64]) {
+export positional fn together(m: &Shell.Shell, task: ptr, given: [u64]) { together_on(&m, crew_stack, task, given) }
+
+// The same on threads with [stack] bytes of stack.
+positional fn together_on(m: &Shell.Shell, stack: u64, task: ptr, given: [u64]) {
   let count: u32 = clamp(length(given))
   let c = stack(Crew)
   c.work = task
@@ -77,7 +80,7 @@ export positional fn together(m: &Shell.Shell, task: ptr, given: [u64]) {
   // This thread works too.
   for _ in 1..min(cores(&m), count) {
     let _ = atomic_add(u32, address(c.busy), 1)
-    if Os.thread(start = address(join_crew), given = address(c), stack = crew_stack) { continue }
+    if Os.thread(start = address(join_crew), given = address(c), stack = stack) { continue }
     let _ = atomic_add(u32, address(c.busy), greatest(u32))
     break
   }
@@ -94,13 +97,30 @@ fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
   together(&m, task, view_from_pointer([u64], all, min(count, most_tasks)))
 }
 
+fn run_deep(given: ptr, task: ptr, all: ptr, count: u32) {
+  let m = &view_from_pointer(&[Shell.Shell], given, 1)[0]
+  together_on(&m, Shell.stack_bytes, task, view_from_pointer([u64], all, min(count, most_tasks)))
+}
+
+fn sleep(word: ptr, is: u32) { let _ = Os.wait_u32(at = word, expected = is, timeout = greatest(u64)) }
+
+fn wake(word: ptr, count: u32) { Os.wake(at = word, count = count) }
+
 /// The threads of this command, for [Crews.run]. [m] has to stay where it is.
-export positional fn crew(m: &Shell.Shell) -> Crews.Crew {
+export positional fn crew(m: &Shell.Shell) -> Crews.Crew { return crew_of(&m, address(run_together)) }
+
+/// The same threads, each with a stack as deep as that of the command, for work that checks modules or calls the code
+/// of their blocks.
+export positional fn deep_crew(m: &Shell.Shell) -> Crews.Crew { return crew_of(&m, address(run_deep)) }
+
+positional fn crew_of(m: &Shell.Shell, call: ptr) -> Crews.Crew {
   return Crews.Crew(
-    call = u64(address(run_together)),
+    call = u64(call),
     given = u64(address(m)),
     by = u64(address(m.system)),
     cores = cores(&m),
+    sleep = u64(address(sleep)),
+    wake = u64(address(wake)),
   )
 }
 

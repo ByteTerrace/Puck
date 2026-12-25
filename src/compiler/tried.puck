@@ -142,58 +142,83 @@ export struct Trial {
   lent: Lists.List(Spans.Span)  // For [Interpreter.Run.lent].
 }
 
-/// Tries all blocks of [c]. [m] is its code with that of all it calls, without anything left open. [room] is for the
-/// work, and keeps what [failures] shows. [host] runs machine code, if it can, which is made in [code]. Returns `false`
-/// if the system gives no memory.
-export positional fn run(
+/// A block that is to be tried: its place in the tests of its module, that of its function in the code, and its number
+/// in the machine code, from 1, or 0 where there is none.
+export struct Block { test: u32 row: u32 nth: u32 }
+
+/// Puts the blocks of [c] that there are to try behind [blocks], and makes their machine code in [code] if [host] can
+/// run some. Then [code] is open, and whoever tries the blocks closes it behind them. [m] is the code of [c] with that
+/// of all it calls, without anything left open, and [rows] where each symbol lies there ([Merged.by_symbol]). There are
+/// no blocks with a message in [failures] that their code cannot be made. [room] is for the work, and keeps what
+/// [failures] shows. Returns `false` if the system gives no memory.
+export positional fn make(
   c: &Checking.Checking,
   m: &Pir.Module,
+  rows: &[u32],
   room: &Supplies.Supply,
   host: TrialCode.Host,
   code: &TrialCode.Code,
   by: &Pages.System,
+  blocks: &Lists.List(Block),
   failures: &Lists.List(Failure),
-  told: &Told,
 ) -> bool {
-  let rows = Merged.by_symbol(&room, &m)
-  let t = stack(Trial)
-  if not open(&room, &m, &t) { return false }
   let nths: &[u32] = room.zeros(c.tests.count)
-  let has_host = TrialCode.is_there(host)
-  if has_host {
+  if TrialCode.is_there(host) {
     if not code.open(host = host, by = &by) { return false }
     if not make_code(&c, &m, &room, rows, &code, &nths, &failures) {
       // Without memory nothing is wrong with a block.
       let is_short = code.is_short()
       code.close()
+      TrialCode.clear(&code)
       return not is_short
     }
   }
   for k in 0..c.tests.count {
     let test = c.tests.used()[k] else { break }
     let row = row_of(&c, &m, rows, test)
-    if row == 0 { continue }
-    let used = inspect(&m, &room, rows, row - 1)
-    let i = stack(Drawn.Inputs)
-    Drawn.list(&c, &i, &room, test.function, used.numbers)
-    t.nth = nths[k] else 0
-    if used.sha and not host.sha and has_code(&t, &code, 0) {
-      sat(told.no_sha += 1)
-      t.nth = 0
-    }
-    if has_code(&t, &code, 0) {
-      sat(told.coded += 1)
-      told.low = told.low or TrialCode.has_processor(host)
-      told.upper = told.upper or host.upper
-      told.web = told.web or host.web
-    } else {
-      // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
-      t.nth = 0
-    }
-    try_block(&c, &m, &room, &t, &code, &i, test, row - 1, &failures, &told)
+    if row != 0 { room.push(&blocks, Block(test = k, row = row - 1, nth = nths[k] else 0)) }
   }
-  if has_host { code.close() }
-  return true
+  return not room.short
+}
+
+/// Tries [block], one of those that [make] found. [t] is open for the module, and [code] calls what [make] made
+/// ([TrialCode.open_beside]). Several threads can each try another block of one module, with [room], [t], [code],
+/// [failures] and [told] of their own: nothing else is written to, and what comes of a block follows from it alone.
+export positional fn try_nth(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  rows: &[u32],
+  room: &Supplies.Supply,
+  t: &Trial,
+  code: &TrialCode.Code,
+  block: Block,
+  failures: &Lists.List(Failure),
+  told: &Told,
+) {
+  let test = c.tests.used()[block.test] else { return }
+  let host = code.host
+  let used = inspect(&m, &room, rows, block.row)
+  let i = stack(Drawn.Inputs)
+  Drawn.list(&c, &i, &room, test.function, used.numbers)
+  // How the last call in [t] ended says nothing of this block.
+  t.tired = false
+  t.stop = .none
+  t.line = 0
+  t.nth = block.nth
+  if used.sha and not host.sha and has_code(&t, &code, 0) {
+    sat(told.no_sha += 1)
+    t.nth = 0
+  }
+  if has_code(&t, &code, 0) {
+    sat(told.coded += 1)
+    told.low = told.low or TrialCode.has_processor(host)
+    told.upper = told.upper or host.upper
+    told.web = told.web or host.web
+  } else {
+    // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
+    t.nth = 0
+  }
+  try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
 }
 
 /// Opens [t] for calls of the functions of [m]. Returns `false` if the system gives no memory.
