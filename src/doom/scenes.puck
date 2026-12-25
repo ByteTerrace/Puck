@@ -1,0 +1,1190 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Draws what a player sees, as the program of the time did: it goes through the map from near to far and draws the
+/// walls in columns, notes where floors and ceilings are seen and draws these in rows, and then the things from far to
+/// near between what it noted of the walls.
+module Scenes
+import Catalogs
+import Fixeds
+import Games
+import Pictures
+import Reach
+import States
+import TrigTables
+import Wads
+
+const unit: i32 = Fixeds.unit
+const planes_most: u32 = 384
+const walls_most: u32 = 1024
+const seen_most: u32 = 512
+const openings_most: u32 = 49152
+const spans_most: u32 = 162
+const no_opening: u32 = 0xFFFFFFFF
+// What the first of the openings are for: a row that is -1 everywhere, and one with the height of the view.
+const above_all: u32 = 0
+const below_all: u32 = 320
+const scale_lights: u32 = 48
+const far_lights: u32 = 128
+
+/// The window through which the world is seen, and what follows from its size alone.
+export struct View {
+  blocks: i32 = 0              /// 3 to 11, the size that the player chose. With 11 there is nothing around it.
+  low: bool = false            /// whether each column is drawn twice
+  wide: i32 in 0..=320 = 0     /// in columns
+  tall: i32 in 0..=200 = 0
+  full_wide: i32 in 0..=320 = 0
+  x: i32 in 0..=160 = 0        /// where it begins on the screen
+  y: i32 in 0..=100 = 0
+  center_x: i32 in 0..=160 = 0
+  center_y: i32 in 0..=100 = 0
+  clip: u32 = 0                /// how far to the left and to the right the view goes
+  columns: [i16 in -1..=321; 4096]         // the column of each angle
+  angles: [u32; 321]                       // the angle of each column
+  slopes: [i32; 200]
+  spreads: [i32; 320]
+  by_scale: [[u8 in 0..32; 48]; 16]        // which colormap by the light of a sector and how near it is
+  by_far: [[u8 in 0..32; 128]; 16]
+}
+
+/// Works out the view for a size that the player chose.
+export positional fn size_view(v: &View, blocks: i32, low: bool) {
+  let size = clamp(blocks, 3, 11)
+  v.blocks = size
+  v.low = low
+  v.full_wide = if size == 11 then 320 else size * 32
+  v.tall = if size == 11 then 200 else size * 168 / 10 / 8 * 8
+  let wide: i32 in 1..=320 = max(if low then v.full_wide / 2 else v.full_wide, 1)
+  v.wide = wide
+  v.x = (320 - v.full_wide) / 2
+  v.y = if size >= 10 then 0 else (168 - v.tall) / 2 else 0
+  v.center_y = v.tall / 2
+  v.center_x = wide / 2
+  let center: i32 = v.center_x * unit
+  let focal = Fixeds.div(center, Fixeds.tangent(2048 + 1024))
+  for i in 0..4096 {
+    let t = Fixeds.tangent(i)
+    let column: i32 = wrap(center - Fixeds.mul(t, focal) + unit - 1) >> 16
+    v.columns[i] = if t > 2 * unit then -1 else if t < -2 * unit then wide + 1 else clamp(column, -1, wide + 1)
+  }
+  for x in 0..=wide {
+    let k = first(for i in 0..4096 where v.columns[i] <= x) else 4095
+    v.angles[x] = wrap((k << Fixeds.fine_shift) - Fixeds.ang90)
+  }
+  for i in 0..4096 { v.columns[i] = clamp(v.columns[i], 0, wide) }
+  v.clip = v.angles[0]
+  for y in 0..v.tall {
+    let off: i32 = (y - v.tall / 2) * unit + unit / 2
+    v.slopes[y] = Fixeds.div((if low then wide * 2 else wide) / 2 * unit, Fixeds.magnitude(off))
+  }
+  for x in 0..wide { v.spreads[x] = Fixeds.div(unit, Fixeds.magnitude(Fixeds.cosine(v.angles[x]))) }
+  for light in 0..16 {
+    let first: i32 = (15 - light) * 2 * 32 / 16
+    for i in 0..scale_lights {
+      v.by_scale[light][i] = clamp(first - i32(i) * 320 / (if low then wide * 2 else wide) / 2, 0, 31)
+    }
+    for i in 0..far_lights {
+      let scale = Fixeds.div(160 * unit, i32(i + 1) << 20) >> 12
+      v.by_far[light][i] = clamp(i64(first) - scale / 2, 0, 31)
+    }
+  }
+}
+
+// A floor or a ceiling: the columns where it is seen, and from where to where in each. A place more on both sides is
+// for the end.
+struct Plane {
+  height: i32 = 0
+  flat: u16 = 0
+  light: i32 = 0
+  least: i32 in 0..=320 = 320
+  most: i32 in -1..320 = -1
+  top: [u8; 322]
+  bottom: [u8; 322]
+}
+
+// What was drawn of a wall, for the things before and behind it.
+struct Wall {
+  seg: u16 in 0..Games.segs_most = 0
+  x1: i32 in 0..320 = 0
+  x2: i32 in 0..320 = 0
+  scale1: i32 = 0
+  scale2: i32 = 0
+  step: i32 = 0
+  hides: u32 in 0..=3 = 0      // 1 for what is below, 2 for what is above
+  bottom_height: i32 = 0
+  top_height: i32 = 0
+  // Where in the openings the first column would stand for what is open above and below, and for the columns of a wall
+  // through which one sees.
+  top_clip: u32 = 0
+  bottom_clip: u32 = 0
+  masked: u32 = 0
+}
+
+// A thing that is seen.
+struct Seen {
+  x1: i32 in 0..320 = 0
+  x2: i32 in 0..320 = 0
+  gx: i32 = 0
+  gy: i32 = 0
+  gz: i32 = 0
+  gzt: i32 = 0
+  start: i32 = 0
+  scale: i32 = 0
+  step: i32 = 0
+  middle: i32 = 0
+  lump: u16 = 0
+  shade: u8 = 0                // the colormap, or [fuzzy]
+  flags: u32 = 0
+}
+const fuzzy: u8 = 255
+
+struct Range { first: i32 = 0 last: i32 = 0 }
+
+// All that a frame needs while it is drawn.
+struct Scene {
+  files: Wads.Files
+  screen: &[u8]
+  maps: [u8]                   // the colormaps
+  view_x: i32 = 0
+  view_y: i32 = 0
+  view_z: i32 = 0
+  angle: u32 = 0
+  sine: i32 = 0
+  cosine: i32 = 0
+  extra: i32 = 0
+  fixed: i32 in 0..=33 = 0     // the colormap for all, or 0 for one by the light
+  fuzz: u32 in 0..50 = 0
+  time: i32 = 0
+  planes: [Plane; planes_most]
+  plane_count: u32 in 0..=planes_most = 0
+  floor: u32 in 0..=planes_most = planes_most      // that of the sector, or none
+  ceiling: u32 in 0..=planes_most = planes_most
+  walls: [Wall; walls_most]
+  wall_count: u32 in 0..=walls_most = 0
+  things: [Seen; seen_most]
+  thing_count: u32 in 0..=seen_most = 0
+  openings: [i16; openings_most]
+  opening_count: u32 in 0..=openings_most = 0
+  floor_clip: [i16; 320]
+  ceiling_clip: [i16; 320]
+  solids: [Range; spans_most]
+  solid_count: u32 in 0..=spans_most = 0
+  looked: [u64; 24]            // the sectors whose things were looked at
+}
+
+// ---- Points
+
+// Where the point `(x, y)` of the view lies in the frame.
+positional fn place(v: &View, x: i32, y: i32) -> u32 in 0..65536 {
+  return u32((v.y + y) * 320 + v.x + (if v.low then x * 2 else x)) else 0
+}
+
+// 128 points of a texture from the beginning of [from] on, with zeros behind its end, for which [room] is.
+positional fn points(from: [u8], room: &[u8; 128]) -> [u8] where length(result) == 128 {
+  if let all = from[0..128] { return all }
+  for i in 0..128 { room[i] = from[i] else 0 }
+  return room
+}
+
+// How a column is drawn.
+struct Paint { x: i32 = 0 top: i32 = 0 bottom: i32 = 0 step: i32 = 0 middle: i32 = 0 shade: u32 = 0 }
+
+positional fn shade_of(s: &Scene, nth: u32) -> [u8] where length(result) == 256 {
+  let from = u64(nth) * 256
+  return s.maps[from..][0..256] else s.maps[0..256] else no_colors
+}
+const no_colors: [u8; 256] = [for i in 0..256 { i }]
+
+positional fn draw_column(v: &View, s: &Scene, p: Paint, source: [u8; 128]) {
+  if p.top > p.bottom or p.top < 0 or p.bottom >= 200 { return }
+  let colors = shade_of(&s, p.shade)
+  let out = s.screen[0..Pictures.frame_bytes] else { return }
+  var frac: i32 = wrap(p.middle + (p.top - v.center_y) * p.step)
+  var at: u32 = place(&v, p.x, p.top)
+  if v.low {
+    for y in p.top..=p.bottom {
+      let color = colors[source[(frac >> 16) & 127]]
+      out[at & 65535] = color
+      out[(at | 1) & 65535] = color
+      wrap(at += 320)
+      wrap(frac += p.step)
+    }
+    return
+  }
+  for y in p.top..=p.bottom {
+    out[at & 65535] = colors[source[(frac >> 16) & 127]]
+    wrap(at += 320)
+    wrap(frac += p.step)
+  }
+}
+
+positional fn draw_translated(v: &View, s: &Scene, p: Paint, source: [u8; 128], color: u32) {
+  // The green of a player's clothes becomes grey, brown or red.
+  let own = stack([u8; 128])
+  let base: u32 = 0x60 - (wrap(color + 3) & 3) * 0x20
+  for i in 0..128 {
+    let c = source[i]
+    own[i] = if c >= 0x70 and c <= 0x7F then wrap(u8((base + (c & 15)) & 255)) else c
+  }
+  draw_column(&v, &s, p, own)
+}
+
+const fuzz_up: [bool; 50] = [
+  false, true, false, true, false, false, true, false, false, true, false, false, false, true, false, false, false, true,
+  true, true, true, false, true, true, false, false, false, false, true, false, true, false, false, true, true, false,
+  false, true, true, true, true, false, false, false, false, true, false, false, true, false
+]
+
+// Darkens what lies there, seen a row higher or lower.
+positional fn draw_fuzz(v: &View, s: &Scene, p: Paint) {
+  let top = max(p.top, 1)
+  let bottom = if p.bottom == v.tall - 1 then v.tall - 2 else p.bottom
+  if top > bottom or bottom >= 200 { return }
+  let colors = shade_of(&s, 6)
+  let out = s.screen[0..Pictures.frame_bytes] else { return }
+  var at: u32 = place(&v, p.x, top)
+  for y in top..=bottom {
+    let from: u32 = if fuzz_up[s.fuzz] then wrap(at - 320) else wrap(at + 320)
+    out[at & 65535] = colors[out[from & 65535]]
+    if v.low { out[(at | 1) & 65535] = colors[out[(from | 1) & 65535]] }
+    s.fuzz = (s.fuzz + 1) % 50
+    wrap(at += 320)
+  }
+}
+
+// ---- Textures
+
+// What the number of a texture or a flat shows now, where some go round.
+positional fn now_shown(g: &Games.Game, s: &Scene, of: u32, is_texture: bool) -> u32 {
+  for i in 0..g.catalog.loop_count {
+    let l = g.catalog.loops[i]
+    if l.is_texture == is_texture and of >= l.base and of < u32(l.base) + l.count and l.count != 0 {
+      return u32(l.base) + wrap(u32(s.time) / 8 + of) % l.count
+    }
+  }
+  return of
+}
+
+positional fn height_of(g: &Games.Game, texture: u32) -> i32 {
+  let t = &g.catalog.textures[texture] else { return 0 }
+  return wrap(t.tall * unit)
+}
+
+// How many patches of a texture have its column `x`, and the last of them.
+struct Cover { count: u32 patch: u32 }
+positional fn cover(g: &Games.Game, t: &Catalogs.Texture, x: i32) -> Cover {
+  var c = Cover(count = 0, patch = 0)
+  for i in 0..t.count {
+    let at = u32(t.first) + i
+    let p = g.catalog.patches[at] else { break }
+    if x >= p.x and x < i32(p.x) + p.wide { c = Cover(count = wrap(c.count + 1), patch = at) }
+  }
+  return c
+}
+
+// The posts of the patch number [patch] for the column [x] of its texture.
+positional fn posts_of(g: &Games.Game, s: &Scene, patch: u32, x: i32) -> [u8] {
+  let p = g.catalog.patches[patch] else { return "" }
+  return Pictures.column(Wads.lump(&s.files, p.lump), wrap(x - p.x))
+}
+
+// The points of the column [column] of [texture]. Where one patch alone has it they are those of its first post as
+// they lie in the file, and else the patches over one another. Behind the end of such a column the next one of them
+// follows, and a texture that is lower than 128 shows that.
+positional fn texture_column(g: &Games.Game, s: &Scene, texture: u32, column: i32, room: &[u8; 128]) -> [u8] where length(result) == 128 {
+  let t = &g.catalog.textures[texture] else { return room }
+  let x: i32 = column & t.mask
+  let one = cover(&g, &t, x)
+  if one.count == 1 { return points(posts_of(&g, &s, one.patch, x)[3..] else "", &room) }
+  room = 0
+  if t.tall == 0 { return room }
+  var at: u32 = 0
+  for next in x..i32(t.wide) {
+    if at >= 128 { break }
+    if next != x and cover(&g, &t, next).count < 2 { continue }
+    for i in 0..t.count {
+      let nth = u32(t.first) + i
+      let p = g.catalog.patches[nth] else { break }
+      if next >= p.x and next < i32(p.x) + p.wide { lay(&room, at, t.tall, p.y, posts_of(&g, &s, nth, next)) }
+    }
+    wrap(at += t.tall)
+  }
+  return room
+}
+
+// Lays the posts of a patch that begins at [y] into a column of [tall] points, which begins at [at] of [room].
+positional fn lay(room: &[u8; 128], at: u32, tall: u32, y: i32, posts: [u8]) {
+  var left = posts
+  for turn in 0..256 {
+    let from = left[0] else { return }
+    if from == 255 { return }
+    let count = left[1] else { return }
+    for k in 0..count {
+      let row: i32 = wrap(y + from + k)
+      if row < 0 or row >= tall { continue }
+      room[at + u32(row)] = left[u32(k) + 3] else { continue }
+    }
+    left = left[u32(count) + 4..] else { return }
+  }
+}
+
+// ---- Floors and ceilings
+
+// Draws the row [y] of a flat from the column [x1] to [x2].
+positional fn draw_row(v: &View, s: &Scene, flat: [u8; 4096], light: u32 in 0..16, height: i32, y: i32, x1: i32, x2: i32) {
+  if y < 0 or y >= v.tall or x1 < 0 or x2 < x1 or x2 >= v.wide { return }
+  let far = Fixeds.mul(height, v.slopes[y])
+  let turn: u32 = wrap(s.angle - Fixeds.ang90)
+  let step_x = Fixeds.mul(far, Fixeds.div(Fixeds.cosine(turn), v.center_x * unit))
+  let step_y = Fixeds.mul(far, wrap(-Fixeds.div(Fixeds.sine(turn), v.center_x * unit)))
+  let along = Fixeds.mul(far, v.spreads[x1])
+  let angle: u32 = wrap(s.angle + v.angles[x1])
+  let at_x: i32 = wrap(s.view_x + Fixeds.mul(Fixeds.cosine(angle), along))
+  let at_y: i32 = wrap(-s.view_y - Fixeds.mul(Fixeds.sine(angle), along))
+  let shade = if s.fixed != 0 then u32(s.fixed) else u32(v.by_far[light][min(wrap(u32(wrap(far))) >> 20, far_lights - 1)])
+  let colors = shade_of(&s, shade)
+  let out = s.screen[0..Pictures.frame_bytes] else { return }
+  // Both places in one word, as the program of the time had them: ten bits behind the point are enough.
+  var place_now: u32 = joined(at_x, at_y)
+  let step = joined(step_x, step_y)
+  var at: u32 = place(&v, x1, y)
+  for x in x1..=x2 {
+    let color = colors[flat[(place_now >> 26) | ((place_now >> 4) & 0xFC0)]]
+    out[at & 65535] = color
+    if v.low {
+      out[(at | 1) & 65535] = color
+      wrap(at += 1)
+    }
+    wrap(at += 1)
+    wrap(place_now += step)
+  }
+}
+positional fn joined(x: i32, y: i32) -> u32 {
+  let a: u32 = wrap(x)
+  let b: u32 = wrap(y)
+  return ((a << 10) & 0xFFFF0000) | ((b >> 6) & 0xFFFF)
+}
+
+positional fn find_plane(g: &Games.Game, s: &Scene, height: i32, flat: u16, light: i32) -> u32 in 0..=planes_most {
+  let sky = flat == g.catalog.sky_flat
+  let own_height = if sky then 0 else height
+  let own_light = if sky then 0 else light
+  for i in 0..s.plane_count {
+    let p = &s.planes[i]
+    if p.height == own_height and p.flat == flat and p.light == own_light { return i }
+  }
+  return new_plane(&s, own_height, flat, own_light)
+}
+positional fn new_plane(s: &Scene, height: i32, flat: u16, light: i32) -> u32 in 0..=planes_most {
+  let at = s.plane_count
+  if at >= planes_most { return planes_most }
+  s.plane_count = at + 1
+  let p = &s.planes[at]
+  p.height = height
+  p.flat = flat
+  p.light = light
+  p.least = 320
+  p.most = -1
+  p.top = 255
+  return at
+}
+
+// The plane [of] for the columns from [first] to [last], or a new one like it if it is seen in one of them already.
+positional fn stretch_plane(s: &Scene, of: u32 in 0..=planes_most, first: i32 in 0..320, last: i32 in 0..320) -> u32 in 0..=planes_most {
+  if of >= planes_most { return of }
+  let p = &s.planes[of]
+  let taken = any(for x in max(first, p.least)..=min(last, p.most) where p.top[x + 1] != 255)
+  if not taken {
+    p.least = min(first, p.least)
+    p.most = max(last, p.most)
+    return of
+  }
+  let new = new_plane(&s, p.height, p.flat, p.light)
+  if new < planes_most {
+    s.planes[new].least = first
+    s.planes[new].most = last
+  }
+  return new
+}
+
+positional fn draw_planes(g: &Games.Game, v: &View, s: &Scene) {
+  let room = stack([u8; 128])
+  let starts = stack([i32; 256])
+  for i in 0..s.plane_count {
+    let p = &s.planes[i]
+    if p.least > p.most { continue }
+    if p.flat == g.catalog.sky_flat {
+      let wide = max(v.wide, 1)
+      let step = 320 * unit / wide / (if v.low then 2 else 1)
+      for x in p.least..=p.most {
+        let top = p.top[x + 1]
+        let bottom = p.bottom[x + 1]
+        if top > bottom { continue }
+        let angle: u32 = wrap(s.angle + v.angles[x])
+        // The sky is drawn as bright as it is, also for who is invulnerable.
+        let paint = Paint(x = x, top = top, bottom = bottom, step = step, middle = 100 * unit, shade = 0)
+        draw_column(&v, &s, paint, texture_column(&g, &s, g.sky, angle >> 22, &room))
+      }
+      continue
+    }
+    let lump = Wads.lump(&s.files, wrap(g.catalog.first_flat + now_shown(&g, &s, p.flat, false)))
+    let flat = lump[0..4096] else { continue }
+    let light: u32 in 0..16 = clamp(wrap((p.light >> 4) + s.extra), 0, 15)
+    let height = Fixeds.magnitude(wrap(p.height - s.view_z))
+    p.top[p.least] = 255
+    p.top[p.most + 2] = 255
+    for x in p.least..=p.most + 1 {
+      // Rows that end before this column are drawn, and those that begin here are noted.
+      var t1: i32 = p.top[x]
+      var b1: i32 = p.bottom[x]
+      var t2: i32 = p.top[x + 1]
+      var b2: i32 = p.bottom[x + 1]
+      while t1 < t2 and t1 <= b1 bound 256 else { break } {
+        draw_row(&v, &s, flat, light, height, t1, starts[t1 & 255], x - 1)
+        wrap(t1 += 1)
+      }
+      while b1 > b2 and b1 >= t1 bound 256 else { break } {
+        draw_row(&v, &s, flat, light, height, b1, starts[b1 & 255], x - 1)
+        wrap(b1 -= 1)
+      }
+      while t2 < t1 and t2 <= b2 bound 256 else { break } {
+        starts[t2 & 255] = x
+        wrap(t2 += 1)
+      }
+      while b2 > b1 and b2 >= t2 bound 256 else { break } {
+        starts[b2 & 255] = x
+        wrap(b2 -= 1)
+      }
+    }
+  }
+}
+
+// ---- Walls
+
+positional fn angle_to(s: &Scene, x: i32, y: i32) -> u32 { return Fixeds.angle_to(s.view_x, s.view_y, x, y) }
+
+positional fn distance_to(s: &Scene, x: i32, y: i32) -> i32 {
+  let dx = Fixeds.magnitude(wrap(x - s.view_x))
+  let dy = Fixeds.magnitude(wrap(y - s.view_y))
+  let long = max(dx, dy)
+  let slope = if long != 0 then Fixeds.div(min(dx, dy), long) else 0
+  let angle = TrigTables.angles[min(wrap(u32(wrap(slope))) >> 5, 2048)]
+  return Fixeds.div(long, Fixeds.sine(wrap(angle + Fixeds.ang90)))
+}
+
+// What a wall is drawn with from column to column.
+struct Run {
+  middle: u32 = 0
+  upper: u32 = 0
+  lower: u32 = 0
+  masked: bool = false
+  marks_floor: bool = false
+  marks_ceiling: bool = false
+  middle_mid: i32 = 0
+  upper_mid: i32 = 0
+  lower_mid: i32 = 0
+  normal: u32 = 0
+  center: u32 = 0
+  far: i32 = 0
+  offset: i32 = 0
+  scale: i32 = 0
+  step: i32 = 0
+  top: i32 = 0
+  top_step: i32 = 0
+  bottom: i32 = 0
+  bottom_step: i32 = 0
+  high: i32 = 0
+  high_step: i32 = 0
+  low: i32 = 0
+  low_step: i32 = 0
+  light: u32 in 0..16 = 0
+}
+
+// How large the wall is in the column that [angle] leads through.
+positional fn scale_at(v: &View, s: &Scene, r: &Run, angle: u32) -> i32 {
+  let a = Fixeds.sine(wrap(Fixeds.ang90 + angle - s.angle))
+  let b = Fixeds.sine(wrap(Fixeds.ang90 + angle - r.normal))
+  let num: i32 = wrap(i64(Fixeds.mul(v.center_x * unit, b)) << (if v.low then 1 else 0))
+  let den = Fixeds.mul(r.far, a)
+  if den <= num >> 16 { return 64 * unit }
+  return clamp(Fixeds.div(num, den), 256, 64 * unit)
+}
+
+// Which row of the lights a wall has: one that goes along an axis is a little darker or brighter.
+positional fn wall_light(s: &Scene, seg: Games.Seg, light: i32) -> u32 in 0..16 {
+  let more = if seg.y == seg.to_y then -1 else if seg.x == seg.to_x then 1 else 0
+  return clamp(wrap((light >> 4) + s.extra + more), 0, 15)
+}
+
+positional fn store_wall(g: &Games.Game, v: &View, s: &Scene, at: u32 in 0..Games.segs_most, first: i32, last: i32, begin: u32) {
+  if first < 0 or last >= v.wide or first > last or last >= 320 { return }
+  let nth = s.wall_count
+  if nth >= walls_most { return }
+  let seg = g.segs[at]
+  let side = g.sides[seg.side]
+  let line = &g.lines[seg.line]
+  line.flags = line.flags | Games.LINE_MAPPED
+  let front = &g.sectors[seg.front]
+  let r = stack(Run)
+  r.normal = wrap(seg.angle + Fixeds.ang90)
+  let aside: u32 = wrap(u32(wrap(Fixeds.magnitude(wrap(i64(r.normal) - begin)))))
+  let far = distance_to(&s, seg.x, seg.y)
+  r.far = Fixeds.mul(far, Fixeds.sine(Fixeds.ang90 - min(aside, Fixeds.ang90)))
+  let w = &s.walls[nth]
+  w = Wall(seg = at, x1 = first, x2 = last, top_clip = no_opening, bottom_clip = no_opening, masked = no_opening)
+  r.scale = scale_at(&v, &s, &r, wrap(s.angle + v.angles[first]))
+  w.scale1 = r.scale
+  w.scale2 = r.scale
+  if last > first {
+    w.scale2 = scale_at(&v, &s, &r, wrap(s.angle + v.angles[last]))
+    r.step = wrap(w.scale2 - r.scale) / (last - first)
+    w.step = r.step
+  }
+  var top: i32 = wrap(front.ceiling - s.view_z)
+  var bottom: i32 = wrap(front.floor - s.view_z)
+  var high: i32 = 0
+  var low: i32 = 0
+  let has_back = seg.back < Games.sectors_most
+  let unpeg_bottom = line.flags & Games.LINE_UNPEG_BOTTOM != 0
+  if let back = &g.sectors[seg.back] {
+    if front.floor > back.floor {
+      w.hides = 1
+      w.bottom_height = front.floor
+    } else if back.floor > s.view_z {
+      w.hides = 1
+      w.bottom_height = greatest(i32)
+    }
+    if front.ceiling < back.ceiling {
+      w.hides = w.hides | 2
+      w.top_height = front.ceiling
+    } else if back.ceiling < s.view_z {
+      w.hides = w.hides | 2
+      w.top_height = least(i32)
+    }
+    if back.ceiling <= front.floor {
+      w.bottom_clip = above_all
+      w.bottom_height = greatest(i32)
+      w.hides = w.hides | 1
+    }
+    if back.floor >= front.ceiling {
+      w.top_clip = below_all
+      w.top_height = least(i32)
+      w.hides = w.hides | 2
+    }
+    high = wrap(back.ceiling - s.view_z)
+    low = wrap(back.floor - s.view_z)
+    // Between two parts under the sky there is no upper wall.
+    let sky = g.catalog.sky_flat
+    if front.ceiling_flat == sky and back.ceiling_flat == sky { top = high }
+    let closed = back.ceiling <= front.floor or back.floor >= front.ceiling
+    r.marks_floor = low != bottom or back.floor_flat != front.floor_flat or back.light != front.light or closed
+    r.marks_ceiling = high != top or back.ceiling_flat != front.ceiling_flat or back.light != front.light or closed
+    if high < top {
+      r.upper = now_shown(&g, &s, side.upper, true)
+      r.upper_mid = if line.flags & Games.LINE_UNPEG_TOP != 0 then top
+          else wrap(back.ceiling + height_of(&g, side.upper) - s.view_z)
+    }
+    if low > bottom {
+      r.lower = now_shown(&g, &s, side.lower, true)
+      r.lower_mid = if unpeg_bottom then top else low
+    }
+    wrap(r.upper_mid += side.down)
+    wrap(r.lower_mid += side.down)
+    if side.middle != 0 {
+      r.masked = true
+      w.masked = take_openings(&s, first, last)
+    }
+  } else {
+    r.middle = now_shown(&g, &s, side.middle, true)
+    r.marks_floor = true
+    r.marks_ceiling = true
+    r.middle_mid = wrap((if unpeg_bottom then wrap(front.floor + height_of(&g, side.middle) - s.view_z) else top) + side.down)
+    w.hides = 3
+    w.top_clip = below_all
+    w.bottom_clip = above_all
+    w.bottom_height = greatest(i32)
+    w.top_height = least(i32)
+  }
+  if r.middle != 0 or r.upper != 0 or r.lower != 0 or r.masked {
+    let turn: u32 = wrap(r.normal - begin)
+    let turned = min(if turn > Fixeds.ang180 then wrap(0 - turn) else turn, Fixeds.ang90)
+    let across = Fixeds.mul(far, Fixeds.sine(turned))
+    r.offset = wrap((if turn < Fixeds.ang180 then wrap(-across) else across) + side.across + seg.across)
+    r.center = wrap(Fixeds.ang90 + s.angle - r.normal)
+    r.light = wall_light(&s, seg, front.light)
+  }
+  if front.floor >= s.view_z { r.marks_floor = false }
+  if front.ceiling <= s.view_z and front.ceiling_flat != g.catalog.sky_flat { r.marks_ceiling = false }
+  // From here on with four bits less, so that the products fit.
+  let center = v.center_y * 4096
+  r.top_step = wrap(-Fixeds.mul(r.step, top >> 4))
+  r.top = wrap(center - Fixeds.mul(top >> 4, r.scale))
+  r.bottom_step = wrap(-Fixeds.mul(r.step, bottom >> 4))
+  r.bottom = wrap(center - Fixeds.mul(bottom >> 4, r.scale))
+  if has_back {
+    if high >> 4 < top >> 4 {
+      r.high = wrap(center - Fixeds.mul(high >> 4, r.scale))
+      r.high_step = wrap(-Fixeds.mul(r.step, high >> 4))
+    }
+    if low >> 4 > bottom >> 4 {
+      r.low = wrap(center - Fixeds.mul(low >> 4, r.scale))
+      r.low_step = wrap(-Fixeds.mul(r.step, low >> 4))
+    }
+  }
+  if r.marks_ceiling { s.ceiling = stretch_plane(&s, s.ceiling, first, last) }
+  if r.marks_floor { s.floor = stretch_plane(&s, s.floor, first, last) }
+  draw_wall(&g, &v, &s, &r, first, last, w.masked)
+  if (w.hides & 2 != 0 or r.masked) and w.top_clip == no_opening { w.top_clip = keep_clip(&s, false, first, last) }
+  if (w.hides & 1 != 0 or r.masked) and w.bottom_clip == no_opening { w.bottom_clip = keep_clip(&s, true, first, last) }
+  if r.masked and w.hides & 2 == 0 {
+    w.hides = w.hides | 2
+    w.top_height = least(i32)
+  }
+  if r.masked and w.hides & 1 == 0 {
+    w.hides = w.hides | 1
+    w.bottom_height = greatest(i32)
+  }
+  s.wall_count = nth + 1
+}
+
+// Takes openings for these columns, and returns where column 0 would stand among them.
+positional fn take_openings(s: &Scene, first: i32 in 0..320, last: i32 in 0..320) -> u32 {
+  let at = s.opening_count
+  if last < first or at < 640 { return no_opening }
+  let after = at + u32(last - first + 1)
+  if after > openings_most { return no_opening }
+  s.opening_count = after
+  return at - u32(first)
+}
+positional fn keep_clip(s: &Scene, below: bool, first: i32 in 0..320, last: i32 in 0..320) -> u32 {
+  let at = take_openings(&s, first, last)
+  if at == no_opening { return if below then below_all else above_all }
+  for x in first..=last { s.openings[at + u32(x)] = if below then s.floor_clip[x] else s.ceiling_clip[x] else { break } }
+  return at
+}
+
+positional fn draw_wall(g: &Games.Game, v: &View, s: &Scene, r: &Run, first: i32 in 0..320, last: i32 in 0..320, masked: u32) {
+  let room = stack([u8; 128])
+  let textured = r.middle != 0 or r.upper != 0 or r.lower != 0 or r.masked
+  for x in first..=last {
+    let above: i32 = s.ceiling_clip[x]
+    let below: i32 = s.floor_clip[x]
+    let top: i32 = max(wrap(r.top + 4095) >> 12, above + 1)
+    if r.marks_ceiling and s.ceiling < planes_most {
+      let end = min(wrap(top - 1), below - 1)
+      if above + 1 <= end {
+        s.planes[s.ceiling].top[x + 1] = u8(above + 1) else 255
+        s.planes[s.ceiling].bottom[x + 1] = u8(end) else 0
+      }
+    }
+    let bottom: i32 = min(r.bottom >> 12, below - 1)
+    if r.marks_floor and s.floor < planes_most {
+      let begin = max(wrap(bottom + 1), above + 1)
+      if begin <= below - 1 {
+        s.planes[s.floor].top[x + 1] = u8(begin) else 255
+        s.planes[s.floor].bottom[x + 1] = u8(below - 1) else 0
+      }
+    }
+    var column: i32 = 0
+    var paint = Paint(x = x)
+    if textured {
+      let angle: u32 = wrap(r.center + v.angles[x]) >> Fixeds.fine_shift
+      column = wrap(r.offset - Fixeds.mul(Fixeds.tangent(angle & 4095), r.far)) >> 16
+      paint.shade = if s.fixed != 0 then u32(s.fixed) else u32(v.by_scale[r.light][clamp(r.scale >> 12, 0, 47)])
+      paint.step = wrap(u32(0xFFFFFFFF / wrap(u32(wrap(r.scale))) else 0))
+    }
+    if r.middle != 0 {
+      paint.top = top
+      paint.bottom = bottom
+      paint.middle = r.middle_mid
+      draw_column(&v, &s, paint, texture_column(&g, &s, r.middle, column, &room))
+      s.ceiling_clip[x] = v.tall
+      s.floor_clip[x] = -1
+    } else {
+      var open_top: i32 = above
+      if r.upper != 0 {
+        let mid = min(r.high >> 12, below - 1)
+        wrap(r.high += r.high_step)
+        if mid >= top {
+          paint.top = top
+          paint.bottom = mid
+          paint.middle = r.upper_mid
+          draw_column(&v, &s, paint, texture_column(&g, &s, r.upper, column, &room))
+          open_top = mid
+        } else {
+          open_top = wrap(top - 1)
+        }
+      } else if r.marks_ceiling {
+        open_top = wrap(top - 1)
+      }
+      s.ceiling_clip[x] = i16(open_top) else 0
+      if r.lower != 0 {
+        let mid = max(wrap(r.low + 4095) >> 12, wrap(open_top + 1))
+        wrap(r.low += r.low_step)
+        if mid <= bottom {
+          paint.top = mid
+          paint.bottom = bottom
+          paint.middle = r.lower_mid
+          draw_column(&v, &s, paint, texture_column(&g, &s, r.lower, column, &room))
+          s.floor_clip[x] = i16(mid)
+        } else {
+          s.floor_clip[x] = i16(wrap(bottom + 1)) else 0
+        }
+      } else if r.marks_floor {
+        s.floor_clip[x] = i16(wrap(bottom + 1)) else 0
+      }
+      let opening: u32 = wrap(masked + u32(x))
+      if r.masked and masked != no_opening and opening < openings_most { s.openings[opening] = wrap(column) }
+    }
+    wrap(r.scale += r.step)
+    wrap(r.top += r.top_step)
+    wrap(r.bottom += r.bottom_step)
+  }
+}
+
+// ---- The way through the map
+
+// Draws a wall where nothing is before it, and notes that nothing behind it is seen.
+positional fn clip_solid(g: &Games.Game, v: &View, s: &Scene, seg: u32 in 0..Games.segs_most, first: i32, last: i32, begin: u32) {
+  let at = first_solid(&s, first)
+  if first < s.solids[at].first {
+    if last < s.solids[at].first - 1 {
+      store_wall(&g, &v, &s, seg, first, last, begin)
+      let count = s.solid_count
+      if count >= spans_most { return }
+      for i in 0..count {
+        let k = count - i
+        if k <= at { break }
+        s.solids[k] = s.solids[k - 1]
+      }
+      s.solids[at] = Range(first = first, last = last)
+      s.solid_count = count + 1
+      return
+    }
+    store_wall(&g, &v, &s, seg, first, wrap(s.solids[at].first - 1), begin)
+    s.solids[at].first = first
+  }
+  if last <= s.solids[at].last { return }
+  var next: u32 in 0..spans_most = at
+  for turn in 0..spans_most {
+    if next + 1 >= spans_most { return }
+    if last < s.solids[next + 1].first - 1 {
+      store_wall(&g, &v, &s, seg, wrap(s.solids[next].last + 1), last, begin)
+      s.solids[at].last = last
+      break
+    }
+    store_wall(&g, &v, &s, seg, wrap(s.solids[next].last + 1), wrap(s.solids[next + 1].first - 1), begin)
+    next += 1
+    if last <= s.solids[next].last {
+      s.solids[at].last = s.solids[next].last
+      break
+    }
+  }
+  if next == at { return }
+  // The ranges behind `at` up to `next` are part of the first now.
+  var to: u32 = at + 1
+  for from in next + 1..s.solid_count {
+    if to >= spans_most or from >= spans_most { return }
+    s.solids[to] = s.solids[from]
+    to += 1
+  }
+  s.solid_count = min(to, spans_most)
+}
+
+positional fn first_solid(s: &Scene, first: i32) -> u32 in 0..spans_most {
+  return first(for i in 0..spans_most where s.solids[i].last >= i64(first) - 1) else 0
+}
+
+// Draws a wall through which one sees what is behind it, where nothing is before it.
+positional fn clip_open(g: &Games.Game, v: &View, s: &Scene, seg: u32 in 0..Games.segs_most, first: i32, last: i32, begin: u32) {
+  var at: u32 in 0..spans_most = first_solid(&s, first)
+  if first < s.solids[at].first {
+    if last < s.solids[at].first - 1 {
+      store_wall(&g, &v, &s, seg, first, last, begin)
+      return
+    }
+    store_wall(&g, &v, &s, seg, first, wrap(s.solids[at].first - 1), begin)
+  }
+  if last <= s.solids[at].last { return }
+  for turn in 0..spans_most {
+    if at + 1 >= spans_most { return }
+    if last < s.solids[at + 1].first - 1 { break }
+    store_wall(&g, &v, &s, seg, wrap(s.solids[at].last + 1), wrap(s.solids[at + 1].first - 1), begin)
+    at += 1
+    if last <= s.solids[at].last { return }
+  }
+  store_wall(&g, &v, &s, seg, wrap(s.solids[at].last + 1), last, begin)
+}
+
+// The columns between two angles, or none where all of them are outside of the view.
+struct Columns { seen: bool first: i32 = 0 last: i32 = 0 }
+positional fn columns_between(v: &View, s: &Scene, from: u32, to: u32, span: u32) -> Columns {
+  let clip = v.clip
+  let both: u32 = wrap(clip * 2)
+  var a: u32 = wrap(from - s.angle)
+  var b: u32 = wrap(to - s.angle)
+  let left: u32 = wrap(a + clip)
+  if left > both {
+    if left - both >= span { return Columns(seen = false) }
+    a = clip
+  }
+  let right: u32 = wrap(clip - b)
+  if right > both {
+    if right - both >= span { return Columns(seen = false) }
+    b = wrap(0 - clip)
+  }
+  let first = v.columns[(wrap(a + Fixeds.ang90) >> Fixeds.fine_shift) & 4095]
+  let last = v.columns[(wrap(b + Fixeds.ang90) >> Fixeds.fine_shift) & 4095]
+  return Columns(seen = first != last, first = first, last = wrap(last - 1))
+}
+
+positional fn add_seg(g: &Games.Game, v: &View, s: &Scene, at: u32 in 0..Games.segs_most) {
+  let seg = g.segs[at]
+  let begin = angle_to(&s, seg.x, seg.y)
+  let end = angle_to(&s, seg.to_x, seg.to_y)
+  let span: u32 = wrap(begin - end)
+  if span >= Fixeds.ang180 { return }
+  let c = columns_between(&v, &s, begin, end, span)
+  if not c.seen { return }
+  let front = &g.sectors[seg.front]
+  if let back = &g.sectors[seg.back] {
+    if back.ceiling > front.floor and back.floor < front.ceiling {
+      let same = back.ceiling == front.ceiling and back.floor == front.floor
+      let plain = back.ceiling_flat == front.ceiling_flat and back.floor_flat == front.floor_flat and back.light == front.light
+      if same and plain and g.sides[seg.side].middle == 0 { return }
+      clip_open(&g, &v, &s, at, c.first, c.last, begin)
+      return
+    }
+  }
+  clip_solid(&g, &v, &s, at, c.first, c.last, begin)
+}
+
+// The two corners of a box that one sees furthest to the left and right, by where one stands.
+const corners: [[u8 in 0..4; 4]; 12] = [
+  [3, 0, 2, 1], [3, 0, 2, 0], [3, 1, 2, 0], [0, 0, 0, 0],
+  [2, 0, 2, 1], [0, 0, 0, 0], [3, 1, 3, 0], [0, 0, 0, 0],
+  [2, 0, 3, 1], [2, 1, 3, 1], [2, 1, 3, 0], [0, 0, 0, 0]
+]
+
+// Whether something of a box can still be seen.
+positional fn can_see(v: &View, s: &Scene, box: [i32; 4]) -> bool {
+  let across: u32 in 0..=2 = if s.view_x <= box[Games.left] then 0 else if s.view_x < box[Games.right] then 1 else 2
+  let along: u32 in 0..=2 = if s.view_y >= box[Games.top] then 0 else if s.view_y > box[Games.bottom] then 1 else 2
+  let at = along * 4 + across
+  if at == 5 { return true }
+  let c = corners[at][..]
+  let begin = angle_to(&s, box[c[0]], box[c[1]])
+  let end = angle_to(&s, box[c[2]], box[c[3]])
+  let span: u32 = wrap(begin - end)
+  if span >= Fixeds.ang180 { return true }
+  let own = columns_between(&v, &s, begin, end, span)
+  if not own.seen { return false }
+  let solid = first(for i in 0..spans_most where s.solids[i].last >= own.last) else 0
+  return own.first < s.solids[solid].first or own.last > s.solids[solid].last
+}
+
+positional fn draw_part(g: &Games.Game, v: &View, s: &Scene, at: u32) {
+  let part = g.subsectors[at & (Games.nodes_most - 1)]
+  let sector = &g.sectors[part.sector]
+  let sky = sector.ceiling_flat == g.catalog.sky_flat
+  s.floor = if sector.floor < s.view_z then find_plane(&g, &s, sector.floor, sector.floor_flat, sector.light) else planes_most
+  s.ceiling = if sector.ceiling > s.view_z or sky then find_plane(&g, &s, sector.ceiling, sector.ceiling_flat, sector.light)
+      else planes_most
+  add_things(&g, &v, &s, part.sector)
+  let floor = s.floor
+  let ceiling = s.ceiling
+  for i in 0..part.count {
+    let seg = u32(part.first) + i
+    if seg >= Games.segs_most { break }
+    add_seg(&g, &v, &s, seg)
+  }
+}
+
+positional fn draw_node(g: &Games.Game, v: &View, s: &Scene, at: u32 in 0..=65535) depth 256 bound 65536 {
+  if at & 0x8000 != 0 {
+    draw_part(&g, &v, &s, if at == 65535 then 0 else at & 0x7FFF)
+    return
+  }
+  let n = &g.nodes[at & (Games.nodes_most - 1)]
+  let near = Reach.side_of_node(s.view_x, s.view_y, &n)
+  draw_node(&g, &v, &s, n.child[near])
+  if can_see(&v, &s, n.boxes[near ^ 1]) { draw_node(&g, &v, &s, n.child[near ^ 1]) }
+}
+
+// ---- Things
+
+// The picture of a thing, and whether it is drawn the other way round.
+struct Look { known: bool lump: u16 = 0 flipped: bool = false }
+positional fn look_of(g: &Games.Game, sprite: u32 in 0..States.sprite_count, frame: u32, side: u32 in 0..8) -> Look {
+  let of = g.catalog.sprites[sprite]
+  let letter = frame & 0x7FFF
+  if letter >= of.count { return Look(known = false) }
+  let f = &g.catalog.frames[u32(of.first) + letter] else { return Look(known = false) }
+  let own = if f.turns then side else 0
+  return Look(known = f.known, lump = f.lumps[own], flipped = (f.flips >> own) & 1 != 0)
+}
+
+positional fn add_things(g: &Games.Game, v: &View, s: &Scene, sector: u32 in 0..Games.sectors_most) {
+  let bit = 1u64 << (sector & 63)
+  if s.looked[sector >> 6] & bit != 0 { return }
+  s.looked[sector >> 6] = s.looked[sector >> 6] | bit
+  let light: u32 in 0..16 = clamp(wrap((i32(g.sectors[sector].light) >> 4) + s.extra), 0, 15)
+  var t: u32 in 0..Games.things_most = g.sectors[sector].things
+  while t != 0 bound Games.things_most else { return } {
+    add_thing(&g, &v, &s, &g.things[t], light)
+    t = g.things[t].sector_next
+  }
+}
+
+positional fn add_thing(g: &Games.Game, v: &View, s: &Scene, mo: &Games.Thing, light: u32 in 0..16) {
+  let x: i32 = wrap(mo.x - s.view_x)
+  let y: i32 = wrap(mo.y - s.view_y)
+  let deep: i32 = wrap(Fixeds.mul(x, s.cosine) + Fixeds.mul(y, s.sine))
+  if deep < 4 * unit { return }
+  let scale = Fixeds.div(v.center_x * unit, deep)
+  var across: i32 = wrap(Fixeds.mul(x, s.sine) - Fixeds.mul(y, s.cosine))
+  if Fixeds.magnitude(across) > wrap(deep << 2) { return }
+  let side = wrap(angle_to(&s, mo.x, mo.y) - mo.angle + (Fixeds.ang45 / 2) * 9) >> 29
+  let look = look_of(&g, mo.sprite, mo.frame, side & 7)
+  if not look.known { return }
+  let patch = Wads.lump(&s.files, look.lump)
+  let wide = Pictures.width_of(patch) * unit
+  wrap(across -= Pictures.left_of(patch) * unit)
+  let center: i32 = v.center_x * unit
+  let x1 = wrap(center + Fixeds.mul(across, scale)) >> 16
+  if x1 > v.wide { return }
+  wrap(across += wide)
+  let x2 = (wrap(center + Fixeds.mul(across, scale)) >> 16) - 1
+  if x2 < 0 or v.wide == 0 { return }
+  let at = s.thing_count
+  if at >= seen_most { return }
+  s.thing_count = at + 1
+  let t = &s.things[at]
+  t = Seen()
+  t.flags = mo.flags
+  t.scale = wrap(i64(scale) << (if v.low then 1 else 0))
+  t.gx = mo.x
+  t.gy = mo.y
+  t.gz = mo.z
+  t.gzt = wrap(mo.z + Pictures.top_of(patch) * unit)
+  t.middle = wrap(t.gzt - s.view_z)
+  t.x1 = clamp(x1, 0, 319)
+  t.x2 = clamp(min(x2, v.wide - 1), 0, 319)
+  let step = Fixeds.div(unit, scale)
+  t.step = if look.flipped then wrap(-step) else step
+  t.start = if look.flipped then wrap(wide - 1) else 0
+  if t.x1 > x1 { wrap(t.start += wrap(i64(t.step) * (t.x1 - i64(x1)))) }
+  t.lump = look.lump
+  t.shade = if mo.flags & States.MF_SHADOW != 0 then fuzzy
+      else if s.fixed != 0 then u8(s.fixed)
+      else if mo.frame & States.full_bright != 0 then 0 else v.by_scale[light][clamp(scale >> 12, 0, 47)]
+}
+
+// The rows between which a column of things is open: [above] and [below] are the last closed ones.
+positional fn draw_posts(v: &View, s: &Scene, p: Paint, posts: [u8], scale: i32, above: i32, below: i32, flags: u32) {
+  let room = stack([u8; 128])
+  let screen_top: i32 = wrap(v.center_y * unit - Fixeds.mul(p.middle, scale))
+  var left = posts
+  for turn in 0..256 {
+    let from = left[0] else { return }
+    if from == 255 { return }
+    let count = left[1] else { return }
+    let top: i32 = wrap(i64(screen_top) + i64(scale) * from)
+    let bottom: i32 = wrap(i64(top) + i64(scale) * count)
+    var own = p
+    own.top = max(wrap(top + unit - 1) >> 16, wrap(above + 1))
+    own.bottom = min(wrap(bottom - 1) >> 16, wrap(below - 1))
+    own.middle = wrap(p.middle - from * unit)
+    if own.top <= own.bottom {
+      if p.shade == fuzzy {
+        draw_fuzz(&v, &s, own)
+      } else {
+        let source = points(left[3..] else "", &room)
+        let color = (flags & States.MF_TRANSLATION) >> States.MF_TRANSSHIFT
+        if color == 0 { draw_column(&v, &s, own, source) } else { draw_translated(&v, &s, own, source, color) }
+      }
+    }
+    left = left[u32(count) + 4..] else { return }
+  }
+}
+
+positional fn draw_seen(v: &View, s: &Scene, t: Seen, above: [i16; 320], below: [i16; 320]) {
+  let patch = Wads.lump(&s.files, t.lump)
+  var frac = t.start
+  let step = Fixeds.magnitude(t.step) >> (if v.low then 1 else 0)
+  for x in t.x1..=t.x2 {
+    let paint = Paint(x = x, step = step, middle = t.middle, shade = t.shade)
+    draw_posts(&v, &s, paint, Pictures.column(patch, frac >> 16), t.scale, above[x], below[x], t.flags)
+    wrap(frac += t.step)
+  }
+}
+
+// Draws the wall [nth] through which one sees, from the column [first] to [last].
+positional fn draw_masked(g: &Games.Game, v: &View, s: &Scene, nth: u32 in 0..walls_most, first: i32 in 0..320, last: i32 in 0..320) {
+  let w = s.walls[nth]
+  let seg = g.segs[w.seg]
+  let side = g.sides[seg.side]
+  let texture = now_shown(&g, &s, side.middle, true)
+  let front = &g.sectors[seg.front]
+  let back = &g.sectors[seg.back] else { return }
+  let light = wall_light(&s, seg, front.light)
+  let t = &g.catalog.textures[texture] else { return }
+  var middle: i32 = if g.lines[seg.line].flags & Games.LINE_UNPEG_BOTTOM != 0
+      then wrap(max(front.floor, back.floor) + height_of(&g, texture) - s.view_z)
+      else wrap(min(front.ceiling, back.ceiling) - s.view_z)
+  wrap(middle += side.down)
+  var scale: i32 = wrap(w.scale1 + wrap((first - w.x1) * w.step))
+  for x in first..=last {
+    let at: u32 = wrap(w.masked + u32(x))
+    if at < openings_most and s.openings[at] != 32767 {
+      let column = i32(s.openings[at])
+      s.openings[at] = 32767
+      let shade = if s.fixed != 0 then u32(s.fixed) else u32(v.by_scale[light][clamp(scale >> 12, 0, 47)])
+      let step: i32 = wrap(u32(0xFFFFFFFF / wrap(u32(wrap(scale))) else 0))
+      let paint = Paint(x = x, step = step, middle = middle, shade = shade)
+      let above = s.openings[wrap(w.top_clip + u32(x))] else -1
+      let below = s.openings[wrap(w.bottom_clip + u32(x))] else 0
+      let own: i32 = column & t.mask
+      draw_posts(&v, &s, paint, posts_of(&g, &s, cover(&g, &t, own).patch, own), scale, above, below, 0)
+    }
+    wrap(scale += w.step)
+  }
+}
+
+// Draws the thing [t] behind the walls that are before it, and the walls through which one sees it from behind.
+positional fn draw_thing(g: &Games.Game, v: &View, s: &Scene, t: Seen) {
+  let below = stack([i16; 320])
+  let above = stack([i16; 320])
+  for x in t.x1..=t.x2 {
+    below[x] = -2
+    above[x] = -2
+  }
+  for i in 0..s.wall_count {
+    let nth: u32 = wrap(s.wall_count - 1 - i)
+    if nth >= walls_most { return }
+    let w = s.walls[nth]
+    if w.x1 > t.x2 or w.x2 < t.x1 or (w.hides == 0 and w.masked == no_opening) { continue }
+    let first = max(w.x1, t.x1)
+    let last = min(w.x2, t.x2)
+    let far = max(w.scale1, w.scale2) < t.scale
+    if far or (min(w.scale1, w.scale2) < t.scale and not is_behind(g.segs[w.seg], t.gx, t.gy)) {
+      if w.masked != no_opening { draw_masked(&g, &v, &s, nth, first, last) }
+      continue
+    }
+    if w.hides & 1 != 0 and t.gz < w.bottom_height {
+      for x in first..=last { if below[x] == -2 { below[x] = s.openings[wrap(w.bottom_clip + u32(x))] else { continue } } }
+    }
+    if w.hides & 2 != 0 and t.gzt > w.top_height {
+      for x in first..=last { if above[x] == -2 { above[x] = s.openings[wrap(w.top_clip + u32(x))] else { continue } } }
+    }
+  }
+  for x in t.x1..=t.x2 {
+    if below[x] == -2 { below[x] = v.tall }
+    if above[x] == -2 { above[x] = -1 }
+  }
+  draw_seen(&v, &s, t, above, below)
+}
+
+// Whether the point lies behind the line of a wall.
+positional fn is_behind(seg: Games.Seg, x: i32, y: i32) -> bool {
+  let n = stack(Games.Node(x = seg.x, y = seg.y, dx = wrap(seg.to_x - seg.x), dy = wrap(seg.to_y - seg.y)))
+  return Reach.side_of_node(x, y, &n) != 0
+}
+
+// Draws the weapon of the player, or the light of its shot.
+positional fn draw_overlay(g: &Games.Game, v: &View, s: &Scene, o: Games.Overlay, light: u32 in 0..16, fuzz: bool) {
+  let state = States.states[o.state]
+  let look = look_of(&g, state.sprite, state.frame, 0)
+  if not look.known or v.wide == 0 { return }
+  let patch = Wads.lump(&s.files, look.lump)
+  let scale = unit * v.wide / 320
+  let step = unit * 320 / max(v.wide, 1)
+  let center: i32 = v.center_x * unit
+  let wide = Pictures.width_of(patch) * unit
+  var across: i32 = wrap(o.x - 160 * unit - Pictures.left_of(patch) * unit)
+  let x1 = wrap(center + Fixeds.mul(across, scale)) >> 16
+  if x1 > v.wide { return }
+  wrap(across += wide)
+  let x2 = (wrap(center + Fixeds.mul(across, scale)) >> 16) - 1
+  if x2 < 0 { return }
+  var t = Seen()
+  t.x1 = clamp(x1, 0, 319)
+  t.x2 = clamp(min(x2, v.wide - 1), 0, 319)
+  t.middle = wrap(100 * unit + unit / 2 - (o.y - i64(Pictures.top_of(patch) * unit)))
+  t.scale = wrap(i64(scale) << (if v.low then 1 else 0))
+  t.step = if look.flipped then -step else step
+  t.start = if look.flipped then wrap(wide - 1) else 0
+  if t.x1 > x1 { wrap(t.start += wrap(i64(t.step) * (t.x1 - i64(x1)))) }
+  t.lump = look.lump
+  t.shade = if fuzz then fuzzy else if s.fixed != 0 then u8(s.fixed)
+      else if state.frame & States.full_bright != 0 then 0 else v.by_scale[light][47]
+  let above = stack([i16; 320])
+  let below = stack([i16; 320])
+  above = -1
+  below = v.tall
+  draw_seen(&v, &s, t, above, below)
+}
+
+positional fn draw_things(g: &Games.Game, v: &View, s: &Scene, p: u32 in 0..4) {
+  // From the furthest to the nearest, and of those as near as each other first the one that was seen first.
+  let done = stack([bool; seen_most])
+  for i in 0..s.thing_count {
+    var least = greatest(i32)
+    var best: u32 in 0..=seen_most = seen_most
+    for k in 0..s.thing_count {
+      if not done[k] and (s.things[k].scale < least or best == seen_most) {
+        least = s.things[k].scale
+        best = k
+      }
+    }
+    if best >= seen_most { break }
+    done[best] = true
+    draw_thing(&g, &v, &s, s.things[best])
+  }
+  for i in 0..s.wall_count {
+    let nth: u32 = wrap(s.wall_count - 1 - i)
+    if nth >= walls_most { return }
+    let w = s.walls[nth]
+    if w.masked != no_opening { draw_masked(&g, &v, &s, nth, w.x1, w.x2) }
+  }
+  let own = &g.players[p]
+  let light: u32 in 0..16 = clamp(wrap((i32(g.sectors[g.things[own.thing].sector].light) >> 4) + s.extra), 0, 15)
+  let hidden = own.powers[Games.PW_INVISIBILITY]
+  for i in 0..2 {
+    if own.overlays[i].state != 0 { draw_overlay(&g, &v, &s, own.overlays[i], light, hidden > 128 or hidden & 8 != 0) }
+  }
+}
+
+/// Draws what the player [p] sees into the part of [screen] that [v] says. [fuzz] is how far the row of numbers is by
+/// which what is nearly invisible shimmers, and goes on with each such thing that is drawn.
+export positional fn draw(g: &Games.Game, v: &View, of: &Wads.Files, screen: &[u8; Pictures.frame_bytes], p: u32 in 0..4, fuzz: u32 in 0..50) -> u32 in 0..50 {
+  let own = &g.players[p]
+  let mo = &g.things[own.thing]
+  let s = stack(Scene(files = Wads.Files(all = of.all), screen = screen, maps = Wads.lump_named(&of, "COLORMAP")))
+  if length(s.maps) < 34 * 256 { return fuzz }
+  s.view_x = mo.x
+  s.view_y = mo.y
+  s.view_z = own.view_z
+  s.angle = mo.angle
+  s.sine = Fixeds.sine(mo.angle)
+  s.cosine = Fixeds.cosine(mo.angle)
+  s.extra = own.extra_light
+  s.fixed = clamp(own.fixed_colormap, 0, 33)
+  s.fuzz = fuzz
+  // What goes round was set before the last tic counted.
+  s.time = max(wrap(g.level_time - 1), 0)
+  for x in 0..320 {
+    s.openings[above_all + x] = -1
+    s.openings[below_all + x] = v.tall
+    s.floor_clip[x] = v.tall
+    s.ceiling_clip[x] = -1
+  }
+  s.opening_count = 640
+  s.solids[0] = Range(first = -0x7FFFFFFF, last = -1)
+  s.solids[1] = Range(first = v.wide, last = 0x7FFFFFFF)
+  s.solid_count = 2
+  for i in 2..spans_most { s.solids[i] = Range(first = 0x7FFFFFFF, last = 0x7FFFFFFF) }
+  if g.node_count == 0 { draw_part(&g, &v, &s, 0) } else { draw_node(&g, &v, &s, g.node_count - 1) }
+  draw_planes(&g, &v, &s)
+  draw_things(&g, &v, &s, p)
+  return s.fuzz
+}
