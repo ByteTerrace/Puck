@@ -47,10 +47,6 @@ const most_tasks: u32 = 1 << 20
 // without what it allows for the system).
 const crew_stack: u64 = 6 << 20
 
-// The most threads of a crew where nobody said a number. Each works in some 10 MB of its own while it makes the code of
-// functions, and in as much as a module takes while it checks one or tries its blocks.
-const most_threads: u32 = 4
-
 // The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
 struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 }
 
@@ -124,7 +120,11 @@ positional fn crew_of(m: &Shell.Shell, call: ptr) -> Crews.Crew {
   )
 }
 
-// How many threads work at a time. The guard of arenas is for one.
-positional fn cores(m: &Shell.Shell) -> u32 {
-  return if m.system.guard != null then 1 else min(Os.cores(), if m.most == 0 then most_threads else m.most)
+/// How many threads work at a time: one for each core, or as many as somebody allows. Each works in some 10 MB of its
+/// own while it makes the code of functions, and in as much as a module takes while it checks one or tries its blocks.
+/// Two threads of one core count as one: [Runs] ends a call by the clock, and they would slow each other down. The
+/// guard of arenas is for one thread.
+export positional fn cores(m: &Shell.Shell) -> u32 in 1.. {
+  if m.system.guard != null { return 1 }
+  return max(if m.most == 0 then Os.cores() else min(Os.cores(), m.most), 1)
 }

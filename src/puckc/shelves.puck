@@ -311,7 +311,7 @@ positional fn take_results(m: &Shell.Shell, to: &KeptResults.Results, folder: [u
 // lock of the folder, and each joins its own with what the file has by then. If the lock or the file cannot be had, the
 // results are lost and the file stays what it was.
 positional fn give_results(m: &Shell.Shell, from: &KeptResults.Results, name: [u8]) {
-  if not from.is_open or not from.has_news() { return }
+  if m.only_takes or not from.is_open or not from.has_news() { return }
   let start = m.arena.mark()
   let path = m.room.joined([from.folder, "/", name])
   Shell.make_folders(path)

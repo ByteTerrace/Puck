@@ -16,6 +16,10 @@
 /// command has used for the longest time, and never one that this command used or made. A file whose bytes are not
 /// those that somebody wrote has none.
 ///
+/// As long as a file is no more than half full nothing is about to go. Then the results stand in the order of their
+/// keys, so the same ones are the same bytes whichever command came first. In a fuller one they stand in the order in
+/// which they were used.
+///
 /// In a [Stores.Store] a pack has only what its last build asked for. Here nothing goes since one command had no use
 /// for it.
 module KeptResults
@@ -28,6 +32,7 @@ import Pages
 import Pens
 import Spans
 import Supplies
+import Views
 
 /// How many results a file keeps. The lines with `=>` of the library and the compiler take two thousand and all their
 /// modules five hundred for each compiler that proves, prices or tries them in another way, so this is enough for some
@@ -195,9 +200,9 @@ positional fn has_news_for(s: &Results, limit: u32) -> bool {
   return any(for one in early { one.is_used and not one.is_lent })
 }
 
-/// The bytes for the file, which has [there] by now, in memory of [room]: first the results of others that nobody used
-/// here, and last those that were made here. They are empty if there is no memory. Once the file has them, [settle] has
-/// to follow.
+/// The bytes for the file, which has [there] by now, in memory of [room]. In one that is more than half full the
+/// results of others that nobody used here come first, and last those that were made here. They are empty if there is
+/// no memory. Once the file has them, [settle] has to follow.
 export positional fn write(s: &Results, there: [u8], room: &Supplies.Supply) -> [u8] {
   return write_within(&s, there, &room, most)
 }
@@ -233,9 +238,13 @@ positional fn write_within(s: &Results, there: [u8], room: &Supplies.Supply, lim
   p.write(&room.from)
   let _ = p.digest("")
   let _ = p.word(sat(left + own.count))
-  let kept = others.used()[s.gone..] else []
-  for row in kept { put_row(&p, row.key, row.words) }
-  for row in own.used() { put_row(&p, row.key, row.words) }
+  let all_rows = stack(Lists.List(Row))
+  room.push_all(&all_rows, others.used()[s.gone..] else [])
+  room.push_all(&all_rows, own.used())
+  if all_rows.count <= limit / 2 {
+    room.sort(items = &all_rows.used(), less = (a, b) { Views.is_less(a = a.key, b = b.key) })
+  }
+  for row in all_rows.used() { put_row(&p, row.key, row.words) }
   if not p.is_whole() or room.short or s.room.short { return "" }
   let all = p.text.used()
   let digest = &all[0..Pens.digest_bytes] else { return "" }
@@ -362,6 +371,30 @@ example {
   // The first one that is taken is another one where somebody doubts.
   b.doubts = true
   not b.has_doubted and has(&b, 2, 21) and b.has_doubted and has(&b, 2, 21)
+}
+
+// The same results are the same bytes, whoever put them there first.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = stack(Results)
+  over(&one, stack([u8; 16384]))
+  put_at(&one, 7, 70)
+  put_at(&one, 1, 10)
+  let other = stack(Results)
+  over(&other, stack([u8; 16384]))
+  put_at(&other, 4, 40)
+  let first = other.write(one.write("", &room), &room)
+  let second = one.write(other.write("", &room), &room)
+  first != "" and first == second
+  // Past the half it counts who used them last.
+  one.write_within(other.write_within("", &room, 4), &room, 4) != other.write_within(
+        one.write_within("", &room, 4),
+        &room,
+        4,
+      )
 }
 
 // With too many the oldest go that nobody used here.

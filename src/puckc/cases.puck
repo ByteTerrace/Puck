@@ -388,7 +388,8 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
 
 // Makes the edits that the lines behind [command] say in a copy of the program at [path], one after the other, and says
 // where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
-// that a fault in it is told of this case. The copy lies under [folder].
+// that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process keeps
+// of it would be of no use to anyone, so it keeps nothing.
 positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &Lists.List(u8)) {
   var name = path
   for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { name = path[k + 1..] } }
@@ -416,7 +417,7 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
     let end: u64 = Texts.find(text = one, part = fails) else length(one)
     let wanted = Texts.trimmed(one[end + length(fails)..] else "")
-    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0", m.held()])
+    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0--take-only\0", m.held()])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,
