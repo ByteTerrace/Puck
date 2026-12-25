@@ -947,6 +947,27 @@ example {
   chooses(apart)
 }
 
+// The first step of a sort: two numbers change places where the second one is less.
+const in_order: [u8] = """
+module m
+
+fn @in_order(%to: ptr) -> () effect sim {
+  %a = load u64, %to + 0
+  %b = load u64, %to + 8
+  %is_less = lt %b, %a
+  %first, %second = if guessed %is_less -> (u64, u64) {
+    yield %b, %a
+  } else {
+    yield %a, %b
+  }
+  store %first, %to + 0
+  store %second, %to + 8
+  return
+}
+"""
+
+example { chooses(in_order) }
+
 // A rule is found however deep its left side goes.
 example {
   let kept = stack(Arenas.Arena)
