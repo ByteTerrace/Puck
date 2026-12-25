@@ -34,8 +34,12 @@ export struct Cursor { rest: [u8] }
 /// parts, take [read_part].
 export positional fn end_of_part(text: [u8], delimiter: u8) -> u64 in 0..=length(text) {
   let n = length(text)
-  // With one way out it is compiled to a search of 32 bytes at a time.
-  if n >= ByteBlocks.least_in_blocks { return min(first_position(for c in text where c == delimiter) else n, n) }
+  if n >= ByteBlocks.least_in_blocks {
+    // Most parts end in the first block. The place comes out of its bits, so nothing asks again whether there was one.
+    let found = positions(for c in text[0..32] where c == delimiter)
+    if found != 0 { return min(tzcnt(found), n) }
+    return min(first_position(for c in text where c == delimiter) else n, n)
+  }
   // Of so few bytes each is looked at sooner than they make a word.
   if n < 4 { return min(first_position(for c in text where c == delimiter) else n, n) }
   if n < 8 { return min(ByteBlocks.place_of(ByteBlocks.marks_of(ByteBlocks.first_word(text), delimiter)), n) }
@@ -140,13 +144,9 @@ workload short(n: u32 in 1..=31) {
 /// not so many parts. For a few words or fields that stand in one text, as in "let var".
 export positional fn nth_part(text: [u8], delimiter: u8, nth: u32) -> [u8] {
   var rest = text
-  // The search stands here itself, for a call for each part takes longer than a short part.
-  for _ in 0..nth {
-    let at = first_position(for c in rest where c == delimiter) else { return "" }
-    rest = rest[at + 1..] else { return "" }
-  }
-  let end = first_position(for c in rest where c == delimiter) else { return rest }
-  return rest[0..end]
+  // The search stands in a call for each part, which costs less than a loop here that guesses the end of each one wrong.
+  for _ in 0..nth { rest = rest[end_of_part(rest, delimiter) + 1..] else { return "" } }
+  return rest[0..end_of_part(rest, delimiter)]
 }
 
 example {
