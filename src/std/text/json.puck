@@ -46,8 +46,8 @@ import Views
 ///     let r = stack(Json.Reader(text = text))
 ///     if not r.read(&config) { return r.message(&line) }
 ///
-/// Members come in any order, by the names that they have in the struct or behind an `as`. One that begins with something
-/// may be left out, and then stays as it was. The compiler writes the code for each type: see [the
+/// Members come in any order, by the names that they have in the struct or behind an `as`. One that begins with
+/// something may be left out, and then stays as it was. The compiler writes the code for each type: see [the
 /// contract](../../../spec/json.md#types).
 export fn read(r: &Reader, to: &T) -> bool where T in data { }
 
@@ -1430,8 +1430,8 @@ export positional fn unknown(r: &Reader, name: [u8], from: u64, at: u64, names: 
   return stop_in(&r, name, names)
 }
 
-/// Notes that the object that ends at [at] lacks a member, and returns 0. The first bit of [bits] says which of [names],
-/// one on each line.
+/// Notes that the object that ends at [at] lacks a member, and returns 0. The first bit of [bits] says which of
+/// [names], one on each line.
 export positional fn lacks(r: &Reader, at: u64, bits: u64, names: [u8]) -> u64 {
   let _ = stop(&r, .missing, at)
   return stop_in(&r, Texts.nth_part(names, '\n', tzcnt(bits)), "a value")
@@ -1468,8 +1468,8 @@ export positional fn unit_at(r: &Reader, of: Decimals.Decimal) -> unit64? { retu
 /// Returns the `float32` nearest to [of], or `none` if it lies outside.
 export positional fn float_at(r: &Reader, of: Decimals.Decimal) -> float32? { return Decimals.float32_of(r.text, of) }
 
-/// Returns the whole number that the name [text] of a member is, for a map whose keys are numbers. Each has one spelling
-/// only, that of [put_key].
+/// Returns the whole number that the name [text] of a member is, for a map whose keys are numbers. Each has one
+/// spelling only, that of [put_key].
 export positional fn key_of(text: [u8]) -> Whole {
   let is_negative = Texts.starts_with(text = text, front = "-")
   let size = Texts.parse_u64(text = text[(if is_negative then 1 else 0)..] else "") else { return Whole() }

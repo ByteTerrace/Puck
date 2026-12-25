@@ -1,5 +1,5 @@
-/// A world reads JSON that came as an input and writes its own state as JSON: without memory of its own, and without what
-/// the state keeps of its scripts.
+/// A world reads JSON that came as an input and writes its own state as JSON: without memory of its own, and without
+/// what the state keeps of its scripts.
 module JsonWorlds
 import Json
 

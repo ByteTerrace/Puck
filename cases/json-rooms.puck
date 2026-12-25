@@ -9,7 +9,9 @@ import Supplies
 
 export enum Sort { tool food(u32) }
 export struct Thing { name: [u8] price: u32 in 0..=100 sort: Sort = .tool tags: [[u8]] = [] }
-struct Shop { name: [u8] all: [Thing] counts: Maps.Map(u32, u32) line: Lists.List(u8) rows: [[u32]] by_name: [Json.Entry(u32)] }
+struct Shop {
+  name: [u8] all: [Thing] counts: Maps.Map(u32, u32) line: Lists.List(u8) rows: [[u32]] by_name: [Json.Entry(u32)]
+}
 
 struct Tried { arena: Arenas.Arena more: Supplies.Supply }
 
@@ -40,6 +42,8 @@ example {
   own.arena.over(stack([u8; 64]))
   own.more.open(&own.arena.source)
   let shop = stack(Shop)
-  let r = stack(Json.Reader(text = "{\"name\":\"\",\"all\":[{\"name\":\"1\",\"price\":1},{\"name\":\"1\",\"price\":1}]}"))
+  let r = stack(Json.Reader(
+    text = "{\"name\":\"\",\"all\":[{\"name\":\"1\",\"price\":1},{\"name\":\"1\",\"price\":1}]}",
+  ))
   not JsonRooms.read_in(r = &r, to = &shop, more = &own.more) and r.fault == .room
 }

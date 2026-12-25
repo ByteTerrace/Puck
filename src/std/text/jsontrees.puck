@@ -6,9 +6,9 @@
 ///     let first = t.whole(t.find(0, "/items/0/id")) else { return none }
 ///
 /// The tree is a list of nodes in the order of the text, and a node is known by its number: 0 is the whole. Each says
-/// where the next one behind all that it holds begins, so a member is found by going from one to the next. In an object a
-/// node with the name stands before each value. A node takes 16 bytes and shows the bytes of the text, and only a text
-/// with escapes is written anew.
+/// where the next one behind all that it holds begins, so a member is found by going from one to the next. In an object
+/// a node with the name stands before each value. A node takes 16 bytes and shows the bytes of the text, and only a
+/// text with escapes is written anew.
 ///
 /// Of a name that an object has twice the last one counts, if the reader allows that at all.
 module JsonTrees
@@ -50,8 +50,8 @@ struct Open { node: u32 count: u32 }
 // The most open ones that take no memory of the supply.
 const usual_depth: u32 = 32
 
-/// Reads the text of [r] into [t], with memory from [more]. Returns `false` if it is no JSON, and then [r] says why, or if
-/// there was too little memory.
+/// Reads the text of [r] into [t], with memory from [more]. Returns `false` if it is no JSON, and then [r] says why, or
+/// if there was too little memory.
 export positional fn read(t: &Tree, r: &Json.Reader, more: &Supplies.Supply) -> bool {
   t.source = r.text
   t.nodes = Lists.List(memory = [])
@@ -121,13 +121,7 @@ positional fn count(open: &Lists.List(Open)) {
 }
 
 // Goes on behind a value in what is open, to the next value or to its end.
-positional fn go_on(
-  t: &Tree,
-  r: &Json.Reader,
-  at: u64,
-  open: &Lists.List(Open),
-  more: &Supplies.Supply,
-) -> u64 {
+positional fn go_on(t: &Tree, r: &Json.Reader, at: u64, open: &Lists.List(Open), more: &Supplies.Supply) -> u64 {
   let own = open.last() else { return 0 }
   let is_object = (t.nodes.get(own.node) else Node()).kind == .object
   let next = if is_object then r.next_member(at) else r.next_element(at)
@@ -376,7 +370,8 @@ positional fn put(
   var one = first_of(&t, at)
   var is_first = true
   while one != nowhere bound Views.most {
-    end = if is_object then w.put_name(end, is_first, name_of(&t, one)) else w.put_front(end, if is_first then "[" else ",")
+    end = if is_object then w.put_name(end, is_first, name_of(&t, one))
+        else w.put_front(end, if is_first then "[" else ",")
     end = put(&t, one, &w, end, &more, left - 1)
     is_first = false
     one = next(&t, at, one)
@@ -395,7 +390,9 @@ example {
   let own = stack(Tried)
   begin(&own, stack([u8; 65536]))
   let t = &own.tree
-  let r = stack(Json.Reader(text = " {\"a\":[1,-2.5e+3,{\"b\":null},[]],\"c\\u00e4\":\"x\\ud83d\\ude00\\n\",\"t\":true, \"m~/\":{}}"))
+  let r = stack(Json.Reader(
+    text = " {\"a\":[1,-2.5e+3,{\"b\":null},[]],\"c\\u00e4\":\"x\\ud83d\\ude00\\n\",\"t\":true, \"m~/\":{}}",
+  ))
   t.read(&r, &own.more)
   t.text(t.member(0, "c\u{E4}")) == "x\u{1F600}\n" and t.truth(t.member(0, "t")) == true
   let list = t.member(0, "a")
@@ -422,7 +419,9 @@ example {
   let s = stack(Json.Reader(text = twice, allows = .repeated_names))
   t.read(&s, &own.more) and t.whole(t.find(0, "/b/a")) == 2
   // More names than are compared with each other.
-  let many = stack(Json.Reader(text = "{\"a\":0,\"b\":0,\"c\":0,\"d\":0,\"e\":0,\"f\":0,\"g\":0,\"h\":0,\"i\":0,\"j\":0,\"k\":0,\"l\":0,\"m\":0,\"d\":0}"))
+  let many = stack(Json.Reader(
+    text = "{\"a\":0,\"b\":0,\"c\":0,\"d\":0,\"e\":0,\"f\":0,\"g\":0,\"h\":0,\"i\":0,\"j\":0,\"k\":0,\"l\":0,\"m\":0,\"d\":0}",
+  ))
   not t.read(&many, &own.more) and many.fault == .repeated
   let alone = stack(Json.Reader(text = "-7"))
   t.read(&alone, &own.more) and t.whole(0) == -7

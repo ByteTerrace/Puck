@@ -46,7 +46,17 @@ example {
 }
 
 example {
-  let v = stack(Choices(a = .tool, b = .tool, c = .tool, d = .few, e = .read, f = .read, g = .left, h = .left, i = .left))
+  let v = stack(Choices(
+    a = .tool,
+    b = .tool,
+    c = .tool,
+    d = .few,
+    e = .read,
+    f = .read,
+    g = .left,
+    h = .left,
+    i = .left,
+  ))
   let text = "{\"a\":\"tool\",\"b\":{\"food\":12},\"c\":\"very heavy\",\"d\":\"none_yet\",\"e\":[\"read\",\"run\"],\"f\":[],\"g\":{\"type\":\"moved\",\"by\":[1,-2],\"fast\":true},\"h\":{\"type\":\"said\",\"text of\":9},\"i\":{\"type\":\"gone\"}}"
   let r = stack(Json.Reader(text = text))
   r.read(&v)
@@ -133,10 +143,19 @@ fn limits_say(text: [u8], to: &[u8]) -> [u8] {
 example {
   let to = stack([u8; 300])
   limits_say(text = "{\"percent\":100,\"below\":-10,\"part\":0.5}", to = &to) == "right"
-  limits_say(text = "{\"percent\":101}", to = &to) == "1:12: /percent: `percent` takes a whole number in 0..=100, and this is 101"
-  limits_say(text = "{\"below\": 0}", to = &to) == "1:11: /below: `below` takes a whole number in -10..=-1, and this is 0"
+  limits_say(
+    text = "{\"percent\":101}",
+    to = &to,
+  ) == "1:12: /percent: `percent` takes a whole number in 0..=100, and this is 101"
+  limits_say(
+    text = "{\"below\": 0}",
+    to = &to,
+  ) == "1:11: /below: `below` takes a whole number in -10..=-1, and this is 0"
   limits_say(text = "{\"part\": 0.25}", to = &to) == "1:10: /part: `part` takes a number in 0.5..=1, and this is 0.25"
-  limits_say(text = "{\"part\": \"no\"}", to = &to) == "1:10: /part: `part` takes a number in 0.5..=1, and this is \"no\""
+  limits_say(
+    text = "{\"part\": \"no\"}",
+    to = &to,
+  ) == "1:10: /part: `part` takes a number in 0.5..=1, and this is \"no\""
   limits_say(text = "{\"percent\":1,\"part\":1}", to = &to) == "1:22: `below` is missing"
   limits_say(text = "{\"percemt\":1}", to = &to) == "1:2: `percemt` is no member that this has. Did you mean `percent`?"
   limits_say(text = "{\"percent\":1,\n\"percent\":2}", to = &to) == "2:1: `percent` is there twice"

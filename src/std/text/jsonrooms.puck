@@ -21,8 +21,8 @@ import Maps
 import Supplies
 import Views
 
-/// Does what [Json.read] does for any type that is data, with memory from [more]. It returns `false` too where there was
-/// not enough, and then the fault is [Json.Fault.room].
+/// Does what [Json.read] does for any type that is data, with memory from [more]. It returns `false` too where there
+/// was not enough, and then the fault is [Json.Fault.room].
 export fn read_in(r: &Json.Reader, to: &T, more: &Supplies.Supply) -> bool where T in data { }
 
 /// Does what [Json.read_next] does, with memory from [more].
@@ -67,8 +67,8 @@ export positional fn put_in(
   if more.short or not Growable.put(into = &into, key = key, value = value, from = &more.from) { more.mark_short() }
 }
 
-/// Returns [value] as a text in memory of [more], with [indent] blanks for each level or in one line for 0, or `none` if
-/// something in it has no form in JSON or there is no memory.
+/// Returns [value] as a text in memory of [more], with [indent] blanks for each level or in one line for 0, or `none`
+/// if something in it has no form in JSON or there is no memory.
 export fn text_of(value: T, indent: u32 in 0..=16, more: &Supplies.Supply) -> [u8]? where T in data { }
 
 /// Returns [value] in the canonical form of RFC 8785 in memory of [more], for a digest or a signature, or `none` as

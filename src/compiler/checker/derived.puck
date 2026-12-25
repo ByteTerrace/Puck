@@ -47,7 +47,7 @@ const functions: [Named] = [
   Named(module = "JsonRooms", name = "read_in", does = .read_in),
   Named(module = "JsonRooms", name = "read_next_in", does = .read_next_in),
   Named(module = "JsonRooms", name = "text_of", does = .text_of),
-  Named(module = "JsonRooms", name = "canonical_of", does = .canonical_of),
+  Named(module = "JsonRooms", name = "canonical_of", does = .canonical_of)
 ]
 
 /// Whether the function [own] leaves a type open as data, so that the compiler writes it for each.
@@ -222,7 +222,9 @@ positional fn nested_why(
     entries { return nested_why(&w, &c, given(&c, it, 0)) }
     map {
       let key = shape_of(&w, &c, given(&c, it, 0))
-      if key != .word and key != .whole { return "the keys of a map are names in JSON, so they have to be whole numbers or an enum" }
+      if key != .word and key != .whole {
+        return "the keys of a map are names in JSON, so they have to be whole numbers or an enum"
+      }
       return nested_why(&w, &c, given(&c, it, 1))
     }
     variant {
@@ -651,7 +653,11 @@ positional fn read_map(
   let value = given(&c, type, 1)
   let n = fresh(&w, &c, "n")
   put(&w, &c, [place, ".clear()\nat = r.into_object(at)\nif at == 0 ", fails])
-  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\nlet ", n, " = r.read_name(at)\nif ", n, ".end == 0 { return 0 }\n"])
+  put(
+    &w,
+    &c,
+    ["while not r.is_end(at) bound 4294967295 {\nlet ", n, " = r.read_name(at)\nif ", n, ".end == 0 { return 0 }\n"],
+  )
   let k = local(&w, &c, key)
   if shape_of(&w, &c, key) == .word {
     put(&w, &c, [k, " = "])
@@ -673,14 +679,7 @@ positional fn read_map(
   put(&w, &c, ["at = r.next_member(at)\nif at == 0 { return 0 }\n}\nat = r.out_of(at)\n"])
 }
 
-positional fn read_number(
-  w: &Work,
-  c: &Checking.Checking,
-  place: [u8],
-  type: u32,
-  fails: [u8],
-  lies_out: [u8],
-) {
+positional fn read_number(w: &Work, c: &Checking.Checking, place: [u8], type: u32, fails: [u8], lies_out: [u8]) {
   let is = c.row(type).is
   let v = fresh(&w, &c, "v")
   if is.kind.is_integer() {
@@ -774,7 +773,11 @@ positional fn read_variant(
   }
   let has_bare = any(for one in all { one.type == 0 })
   if has_bare {
-    put(&w, &c, ["if (r.text[at] else 0) == '\"' {\nlet ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, place, " = "])
+    put(
+      &w,
+      &c,
+      ["if (r.text[at] else 0) == '\"' {\nlet ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, place, " = "],
+    )
     match_words(&w, &c, v, type, lies_out)
     put(&w, &c, ["at = ", v, ".end\n} else {\n"])
   }
@@ -818,7 +821,11 @@ positional fn read_struct(w: &Work, c: &Checking.Checking, job: Job) {
     }
     places[k] = v
   }
-  if is.marks & .positional != .none { read_by_order(&w, &c, all, places) } else { read_by_name(&w, &c, job, all, places) }
+  if is.marks & .positional != .none {
+    read_by_order(&w, &c, all, places)
+  } else {
+    read_by_name(&w, &c, job, all, places)
+  }
   if is_tied {
     put(&w, &c, ["to = ", type_name(&w, &c, job.type), "("])
     for k in 0..min(length(places), length(all)) {
@@ -854,7 +861,11 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
   let count = u32(min(length(all), greatest(u16)))
   put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\n"])
   for k in 0..(count + 63) / 64 { put(&w, &c, ["var seen", number(&c, k), ": u64 = 0\n"]) }
-  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\nlet name = r.read_name(at)\nif name.end == 0 { return 0 }\n"])
+  put(
+    &w,
+    &c,
+    ["while not r.is_end(at) bound 4294967295 {\nlet name = r.read_name(at)\nif name.end == 0 { return 0 }\n"],
+  )
   put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = ", number(&c, count), "\nmatch name.word {\n"])
   for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
   if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
@@ -1179,7 +1190,9 @@ export positional fn tell(c: &Checking.Checking) {
     let line = source[from..from + Texts.end_of_part(source[from..], '\n')]
     let all: [u8] = b.words.used()
     let said = all[it.problem.start..][0..it.problem.length] else ""
-    let words = c.kept.joined(["puckc wrote code for a type as JSON that it refuses itself, which is its fault: ", said, " in `", line, "`"])
+    let words = c.kept.joined([
+      "puckc wrote code for a type as JSON that it refuses itself, which is its fault: ", said, " in `", line, "`"
+    ])
     it.problem = (b.words.count, sat(u32(min(length(words), Views.most))))
     c.kept.push_all(&b.words, words)
     it.start = 0
