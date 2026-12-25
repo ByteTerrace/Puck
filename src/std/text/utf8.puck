@@ -48,7 +48,8 @@ const in_tail = (1 << tail_bits) - 1
 const in_two = (1 << 5) - 1
 const in_three = (1 << 4) - 1
 const in_four = (1 << 3) - 1
-const longest = 4
+/// How many bytes a scalar has at most.
+export const longest = 4
 
 /// How many bytes [faults_in] takes at a time.
 export const size_of_block: u32 = 32
