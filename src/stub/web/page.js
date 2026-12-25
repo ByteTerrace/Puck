@@ -136,8 +136,8 @@ const load = async path => { const got = await fetch(path); if (!got.ok) throw n
 const later = work => { let made; return () => made ??= work(); };
 // What only an author needs comes when somebody edits or asks.
 const author_parts = later(async () => {
-  // A browser keeps the code that it made of a module which it compiled as it came.
-  const [module, sources] = await Promise.all([WebAssembly.compileStreaming(fetch('puckc.wasm')), load('sources')]);
+  // A browser keeps the code that it made of a module which it compiled as it came. Not every server says what it is.
+  const [module, sources] = await Promise.all([WebAssembly.compileStreaming(fetch('puckc.wasm')).catch(async () => WebAssembly.compile(await load('puckc.wasm'))), load('sources')]);
   const files = unpack(sources);
   files.put('/web/launcher.wasm', await launcher_bytes());
   return { module, files };
