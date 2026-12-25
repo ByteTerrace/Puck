@@ -60,7 +60,11 @@ struct Options {
   web: bool
   // Whether to make the store of a page and play nothing ([prepare]).
   prepares: bool
+  given: Lists.List(Given)
 }
+
+// Data that the worlds are given: how they call it, and the file or the words that it is.
+struct Given { name: [u8] text: [u8] is_file: bool }
 
 // What plays: its store, and the program that runs it on a thread of its own.
 struct Play {
@@ -743,6 +747,16 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.headless = true
     } else if word == "--frames" and number > 0 {
       to.frames = number
+    } else if word == "--data" or word == "--text" {
+      let cut = first_position(for c in next where c == '=') else 0
+      if cut == 0 or cut > 64 {
+        let _ = Workspace.refuse(first = "`", second = word, third = "` takes a name, `=` and what it stands for")
+        return false
+      }
+      m.room.push(
+        &to.given,
+        Given(name = next[0..cut] else "", text = next[cut + 1..] else "", is_file = word == "--data"),
+      )
     } else if word == "--end" and next == "low" {
       to.low = true
     } else if word == "--end" and next == "web" {
@@ -937,6 +951,7 @@ positional fn play_in(
     return Workspace.cannot(&m, "write", file)
   }
   if not publish(&m, p.root, worlds.used()) { return Workspace.cannot(&m, "write", m.room.joined([p.root, "/edit"])) }
+  if not give_data(&m, &p, o.given.used()) { return 1 }
   if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
@@ -1063,6 +1078,39 @@ positional fn play_in(
   }
   if p.code != 0 or not o.headless { return p.code }
   return if say_all(&m, &p, names, known.used(), &told) then 0 else 1
+}
+
+// Puts what the worlds are given into the store, and notes in its file `data` which object each name stands for. What was
+// given to an earlier run stays, but for a name that is given again. A name without a file has nothing from then on.
+positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given]) -> bool {
+  if length(given) == 0 { return true }
+  let path = m.room.joined([p.root, "/data"])
+  let all = stack(Lists.List(u8))
+  var left = m.read(path) else ""
+  for turn in 0..1024 {
+    let end = first_position(for c in left where c == '\n') else { break }
+    let line = left[0..end]
+    left = left[end + 1..]
+    let blank = first_position(for c in line where c == ' ') else { continue }
+    if any(for one in given { one.name == line[0..blank] }) { continue }
+    m.room.push_all(&all, line)
+    m.room.push(&all, '\n')
+  }
+  for one in given {
+    if one.text == "" { continue }
+    var bytes = one.text
+    if one.is_file { bytes = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) == 0 } }
+    let name = m.room.hex(Images.digest(&m.room, bytes))
+    let object = m.room.joined([p.objects, "/", name])
+    if not Shell.is_file(object) and not m.write(object, bytes, false) {
+      return Workspace.cannot(&m, "write", object) == 0
+    }
+    m.room.push_all(&all, one.name)
+    m.room.push(&all, ' ')
+    m.room.push_all(&all, name)
+    m.room.push(&all, '\n')
+  }
+  return m.write(path, all.used(), false) or Workspace.cannot(&m, "write", path) == 0
 }
 
 // The checkpoint [digest] of the store, if it is whole.

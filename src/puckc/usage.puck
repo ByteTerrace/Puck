@@ -8,7 +8,11 @@ positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
   ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
-  ("run", false, "                                          [--end low] [--end web]"),
+  (
+    "run",
+    false,
+    "                                          [--end low] [--end web] [--data name=file] [--text name=words]"
+  ),
   (
     "run",
     false,

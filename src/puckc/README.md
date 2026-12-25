@@ -221,6 +221,10 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+`--data name=file` gives the [data](../../spec/lang.md#data) of that name to every world that asks for it, and
+`--text name=words` gives words. Both stay with the run directory, whose store has them as objects, listed in its file
+`data`. A name without anything behind its `=` takes them back.
+
 ## A page of the web
 
     puckc page --serve
