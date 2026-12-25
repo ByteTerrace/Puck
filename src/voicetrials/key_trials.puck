@@ -2,6 +2,7 @@
 ///
 ///     key_trials vectors <file>        the cases of a file, a word and a value in hexadecimal digits on each line
 ///     key_trials basics                the published numbers for what the system's library does
+///     key_trials link                  a handshake and some messages, as digits, for whoever checks them with other means
 ///     key_trials groups <rounds>       members come and go, and all have to end with the same keys
 ///
 /// It ends with 0 if all held.
@@ -11,7 +12,9 @@ import Hpke
 import MlsGroups
 import MlsWires
 import Native
+import NoiseLinks
 import Os
+import SFrames
 import Pages
 import Surroundings
 import Texts
@@ -42,6 +45,7 @@ entry(start: ptr) -> u32 {
   let own = &room([Room; 1], &arena.source)[0] else { return 1 }
   if what == "vectors" { return vectors(&own, kept[1]) }
   if what == "basics" { return basics() }
+  if what == "link" { return link() }
   if what == "groups" { return groups(&own, u32(Texts.parse_u64(text = more) else 3) else 3) }
   return 2
 }
@@ -238,8 +242,68 @@ fn basics() -> u32 {
     told("opened what was changed ", 1)
     wrong = sat(wrong + 1)
   }
+  // RFC 9605 §C.3 for this suite.
+  let base = stack([u8; 16])
+  let frame = stack([u8; 64])
+  let keys = stack(SFrames.Keys)
+  hex("000102030405060708090a0b0c0d0e0f", &base)
+  let is_derived = SFrames.derive(base, 0x123, &keys)
+  let size = SFrames.seal(keys, 0x4567, "IETF SFrame WG", "draft-ietf-sframe-enc", &frame) else 0
+  if not is_derived
+      or not is_hex(
+        frame[0..size] else "",
+        "9901234567b7412c2513a1b66dbb48841bbaf17f598751176ad847681a69c6d0b091c07018ce4adb34eb",
+      )
+      or SFrames.open(keys, SFrames.read_header(frame), "IETF SFrame WG", frame[0..size] else "", &back) != 21 {
+    told("wrong frame ", 1)
+    wrong = sat(wrong + 1)
+  }
   told("basics that did not hold ", wrong)
   return if wrong == 0 then 0 else 1
+}
+
+// ---- A link
+
+positional fn shown(word: [u8], bytes: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 1200])))
+  w.write(word)
+  w.write(" ")
+  w.write_hex(bytes)
+  w.write("\n")
+  let _ = Os.out(text = w.written() else "")
+}
+
+fn link() -> u32 {
+  let keys = stack([Hpke.Pair; 2])
+  let sides = stack([NoiseLinks.Link; 2])
+  let message = stack([u8; 400])
+  let back = stack([u8; 400])
+  for i in 0..2 {
+    if not Hpke.make(&keys[i]) or not NoiseLinks.begin(&sides[i], i == 0, keys[i], "about") { return 1 }
+    shown("static", keys[i].private)
+    shown("short", sides[i].short.private)
+  }
+  for step in 0..3 {
+    let from = step & 1
+    let count = NoiseLinks.write(&sides[from], "carried along", &message) else { return 1 }
+    shown("message", message[0..count] else "")
+    let got = NoiseLinks.read(&sides[1 - from], message[0..count] else "", &back) else { return 1 }
+    let other = back[0..got] != "carried along" else true
+    if other { return 1 }
+  }
+  if sides[0].other != keys[1].public or sides[1].other != keys[0].public { return 1 }
+  for step in 0..4 {
+    let from = step & 1
+    let count = NoiseLinks.seal(&sides[from], "and on", &message) else { return 1 }
+    shown("message", message[0..count] else "")
+    let got = NoiseLinks.open(&sides[1 - from], message[0..count] else "", &back) else { return 1 }
+    let other = back[0..got] != "and on" else true
+    if other { return 1 }
+  }
+  // One that was changed ends it.
+  let count = NoiseLinks.seal(&sides[0], "x", &message) else { return 1 }
+  message[0] = message[0] ^ 1
+  return if NoiseLinks.open(&sides[1], message[0..count] else "", &back) == none then 0 else 1
 }
 
 // ---- Groups by chance
