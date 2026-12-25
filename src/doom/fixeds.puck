@@ -1,0 +1,123 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The numbers of the game: 16.16 in an `i32`, which wraps, and angles in a `u32`, where a turn has 2^32 parts.
+module Fixeds
+import TrigTables
+
+/// One.
+export const unit: i32 = 65536
+/// Angles of an eighth, a quarter, a half and three quarters of a turn.
+export const ang45: u32 = 0x20000000
+export const ang90: u32 = 0x40000000
+export const ang180: u32 = 0x80000000
+export const ang270: u32 = 0xC0000000
+/// How far an angle goes to the right for one of 8192 parts of a turn.
+export const fine_shift: u32 = 19
+export const fine_angles: u32 = 8192
+
+/// The product, rounded down.
+export positional fn mul(a: i32, b: i32) -> i32 { return wrap((i64(a) * b) >> 16) }
+
+/// The quotient, rounded towards zero, or the end of the numbers on that side if it is too large for them.
+export positional fn div(a: i32, b: i32) -> i32 {
+  if size_of(a) >> 14 >= size_of(b) or b == 0 { return if (a ^ b) < 0 then least(i32) else greatest(i32) }
+  return wrap((i64(a) * 65536) / b)
+}
+
+// The size of a number, but for the least one, which stays below zero.
+positional fn size_of(a: i32) -> i32 { return if a < 0 then wrap(-a) else a }
+
+/// The size of [a], where the least number has none and stays.
+export positional fn magnitude(a: i32) -> i32 { return size_of(a) }
+
+example {
+  mul(3 * unit, unit / 2) == 98304
+  mul(-1, 1) == -1
+  div(unit, 3 * unit) == 21845
+  div(-unit, 3 * unit) == -21845
+  div(unit, 0) == greatest(i32) and div(-unit, 1) == least(i32)
+  div(least(i32), unit) == least(i32)
+}
+
+/// The sine of [angle].
+export positional fn sine(angle: u32) -> i32 { return TrigTables.sines[angle >> fine_shift] }
+/// The cosine of [angle].
+export positional fn cosine(angle: u32) -> i32 { return TrigTables.sines[(angle >> fine_shift) + fine_angles / 4] }
+
+/// The tangent of the angle [at] of 8192 parts of a turn, counted from a quarter of a turn below 0.
+export positional fn tangent(at: u32 in 0..4096) -> i32 {
+  if at < 2048 { return TrigTables.tangents[at] }
+  return wrap(-TrigTables.tangents[4095 - at])
+}
+
+example {
+  sine(0) == 25 and sine(ang90) == 65535 and cosine(0) == 65535
+  sine(ang180) == -25
+  tangent(0) == -170910304 and tangent(4095) == 170910304
+  tangent(2048) == 25 and tangent(2047) == -25
+  sum(for s in TrigTables.sines { i64(s) }) == 85444615
+}
+
+/// Which row of [TrigTables.angles] the slope `n / d` has.
+export positional fn slope(n: u32, d: u32) -> u32 in 0..=2048 {
+  if d < 512 { return 2048 }
+  return min((n << 3) / (d >> 8), 2048)
+}
+
+/// The angle from one point to another.
+export positional fn angle_to(from_x: i32, from_y: i32, to_x: i32, to_y: i32) -> u32 {
+  let dx: i32 = wrap(to_x - from_x)
+  let dy: i32 = wrap(to_y - from_y)
+  if dx == 0 and dy == 0 { return 0 }
+  let x: i32 = if dx >= 0 then dx else wrap(-dx)
+  let y: i32 = if dy >= 0 then dy else wrap(-dy)
+  let flat = x > y
+  let part = if flat then angle_of(y, x) else angle_of(x, y)
+  if dx >= 0 {
+    if dy >= 0 { return if flat then part else wrap(ang90 - 1 - part) }
+    return if flat then wrap(0 - part) else wrap(ang270 + part)
+  }
+  if dy >= 0 { return if flat then wrap(ang180 - 1 - part) else wrap(ang90 + part) }
+  return if flat then wrap(ang180 + part) else wrap(ang270 - 1 - part)
+}
+
+positional fn angle_of(n: i32, d: i32) -> u32 { return TrigTables.angles[slope(wrap(n), wrap(d))] }
+
+example {
+  angle_to(0, 0, unit, 0) == 0
+  angle_to(0, 0, 0, unit) == ang90 - 1
+  angle_to(0, 0, -unit, 0) == ang180 - 1
+  angle_to(0, 0, 0, -unit) == ang270
+  angle_to(0, 0, unit, unit) == ang45 - 1
+}
+
+/// A length that is nearly that of the way `(dx, dy)`.
+export positional fn about_distance(dx: i32, dy: i32) -> i32 {
+  let x = size_of(dx)
+  let y = size_of(dy)
+  return if x < y then wrap(x + y - (x >> 1)) else wrap(x + y - (y >> 1))
+}
+example { about_distance(3 * unit, -4 * unit) == 360448 }
+
+/// How far a row of random numbers has gone.
+export struct Dice { at: u8 = 0 }
+
+/// The next random number of [dice].
+export positional fn draw(dice: &Dice) -> i32 in 0..=255 {
+  wrap(dice.at += 1)
+  return TrigTables.chances[dice.at]
+}
+
+/// The difference of two random numbers, the first one minus the second.
+export positional fn draw_twice(dice: &Dice) -> i32 in -255..=255 {
+  let first = draw(&dice)
+  return first - draw(&dice)
+}
+
+// The first draws after the start, and the same again after 256 of them.
+example {
+  let dice = stack(Dice)
+  draw(&dice) == 8 and draw(&dice) == 109 and draw(&dice) == 220
+  for i in 0..253 { let _ = draw(&dice) }
+  dice.at == 0 and draw_twice(&dice) == 8 - 109
+}

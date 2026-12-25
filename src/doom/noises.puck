@@ -1,0 +1,313 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The sounds and the music of the game by their numbers.
+module Noises
+
+/// A sound: its name in the data file behind `DS`, and what it weighs against others.
+export positional struct Noise { name: [u8] priority: u8 }
+
+/// How many sounds there are, with the one that is none.
+export const count: u32 = 109
+/// The sounds by their numbers.
+export const noises: [Noise; 109] = [
+  ("none", 0),
+  ("pistol", 64),
+  ("shotgn", 64),
+  ("sgcock", 64),
+  ("dshtgn", 64),
+  ("dbopn", 64),
+  ("dbcls", 64),
+  ("dbload", 64),
+  ("plasma", 64),
+  ("bfg", 64),
+  ("sawup", 64),
+  ("sawidl", 118),
+  ("sawful", 64),
+  ("sawhit", 64),
+  ("rlaunc", 64),
+  ("rxplod", 70),
+  ("firsht", 70),
+  ("firxpl", 70),
+  ("pstart", 100),
+  ("pstop", 100),
+  ("doropn", 100),
+  ("dorcls", 100),
+  ("stnmov", 119),
+  ("swtchn", 78),
+  ("swtchx", 78),
+  ("plpain", 96),
+  ("dmpain", 96),
+  ("popain", 96),
+  ("vipain", 96),
+  ("mnpain", 96),
+  ("pepain", 96),
+  ("slop", 78),
+  ("itemup", 78),
+  ("wpnup", 78),
+  ("oof", 96),
+  ("telept", 32),
+  ("posit1", 98),
+  ("posit2", 98),
+  ("posit3", 98),
+  ("bgsit1", 98),
+  ("bgsit2", 98),
+  ("sgtsit", 98),
+  ("cacsit", 98),
+  ("brssit", 94),
+  ("cybsit", 92),
+  ("spisit", 90),
+  ("bspsit", 90),
+  ("kntsit", 90),
+  ("vilsit", 90),
+  ("mansit", 90),
+  ("pesit", 90),
+  ("sklatk", 70),
+  ("sgtatk", 70),
+  ("skepch", 70),
+  ("vilatk", 70),
+  ("claw", 70),
+  ("skeswg", 70),
+  ("pldeth", 32),
+  ("pdiehi", 32),
+  ("podth1", 70),
+  ("podth2", 70),
+  ("podth3", 70),
+  ("bgdth1", 70),
+  ("bgdth2", 70),
+  ("sgtdth", 70),
+  ("cacdth", 70),
+  ("skldth", 70),
+  ("brsdth", 32),
+  ("cybdth", 32),
+  ("spidth", 32),
+  ("bspdth", 32),
+  ("vildth", 32),
+  ("kntdth", 32),
+  ("pedth", 32),
+  ("skedth", 32),
+  ("posact", 120),
+  ("bgact", 120),
+  ("dmact", 120),
+  ("bspact", 100),
+  ("bspwlk", 100),
+  ("vilact", 100),
+  ("noway", 78),
+  ("barexp", 60),
+  ("punch", 64),
+  ("hoof", 70),
+  ("metal", 70),
+  ("chgun", 64),
+  ("tink", 60),
+  ("bdopn", 100),
+  ("bdcls", 100),
+  ("itmbk", 100),
+  ("flame", 32),
+  ("flamst", 32),
+  ("getpow", 60),
+  ("bospit", 70),
+  ("boscub", 70),
+  ("bossit", 70),
+  ("bospn", 70),
+  ("bosdth", 70),
+  ("manatk", 70),
+  ("mandth", 70),
+  ("sssit", 70),
+  ("ssdth", 70),
+  ("keenpn", 70),
+  ("keendt", 70),
+  ("skeact", 70),
+  ("skesit", 70),
+  ("skeatk", 70),
+  ("radio", 60)
+]
+
+export const sfx_None: u32 = 0
+export const sfx_pistol: u32 = 1
+export const sfx_shotgn: u32 = 2
+export const sfx_sgcock: u32 = 3
+export const sfx_dshtgn: u32 = 4
+export const sfx_dbopn: u32 = 5
+export const sfx_dbcls: u32 = 6
+export const sfx_dbload: u32 = 7
+export const sfx_plasma: u32 = 8
+export const sfx_bfg: u32 = 9
+export const sfx_sawup: u32 = 10
+export const sfx_sawidl: u32 = 11
+export const sfx_sawful: u32 = 12
+export const sfx_sawhit: u32 = 13
+export const sfx_rlaunc: u32 = 14
+export const sfx_rxplod: u32 = 15
+export const sfx_firsht: u32 = 16
+export const sfx_firxpl: u32 = 17
+export const sfx_pstart: u32 = 18
+export const sfx_pstop: u32 = 19
+export const sfx_doropn: u32 = 20
+export const sfx_dorcls: u32 = 21
+export const sfx_stnmov: u32 = 22
+export const sfx_swtchn: u32 = 23
+export const sfx_swtchx: u32 = 24
+export const sfx_plpain: u32 = 25
+export const sfx_dmpain: u32 = 26
+export const sfx_popain: u32 = 27
+export const sfx_vipain: u32 = 28
+export const sfx_mnpain: u32 = 29
+export const sfx_pepain: u32 = 30
+export const sfx_slop: u32 = 31
+export const sfx_itemup: u32 = 32
+export const sfx_wpnup: u32 = 33
+export const sfx_oof: u32 = 34
+export const sfx_telept: u32 = 35
+export const sfx_posit1: u32 = 36
+export const sfx_posit2: u32 = 37
+export const sfx_posit3: u32 = 38
+export const sfx_bgsit1: u32 = 39
+export const sfx_bgsit2: u32 = 40
+export const sfx_sgtsit: u32 = 41
+export const sfx_cacsit: u32 = 42
+export const sfx_brssit: u32 = 43
+export const sfx_cybsit: u32 = 44
+export const sfx_spisit: u32 = 45
+export const sfx_bspsit: u32 = 46
+export const sfx_kntsit: u32 = 47
+export const sfx_vilsit: u32 = 48
+export const sfx_mansit: u32 = 49
+export const sfx_pesit: u32 = 50
+export const sfx_sklatk: u32 = 51
+export const sfx_sgtatk: u32 = 52
+export const sfx_skepch: u32 = 53
+export const sfx_vilatk: u32 = 54
+export const sfx_claw: u32 = 55
+export const sfx_skeswg: u32 = 56
+export const sfx_pldeth: u32 = 57
+export const sfx_pdiehi: u32 = 58
+export const sfx_podth1: u32 = 59
+export const sfx_podth2: u32 = 60
+export const sfx_podth3: u32 = 61
+export const sfx_bgdth1: u32 = 62
+export const sfx_bgdth2: u32 = 63
+export const sfx_sgtdth: u32 = 64
+export const sfx_cacdth: u32 = 65
+export const sfx_skldth: u32 = 66
+export const sfx_brsdth: u32 = 67
+export const sfx_cybdth: u32 = 68
+export const sfx_spidth: u32 = 69
+export const sfx_bspdth: u32 = 70
+export const sfx_vildth: u32 = 71
+export const sfx_kntdth: u32 = 72
+export const sfx_pedth: u32 = 73
+export const sfx_skedth: u32 = 74
+export const sfx_posact: u32 = 75
+export const sfx_bgact: u32 = 76
+export const sfx_dmact: u32 = 77
+export const sfx_bspact: u32 = 78
+export const sfx_bspwlk: u32 = 79
+export const sfx_vilact: u32 = 80
+export const sfx_noway: u32 = 81
+export const sfx_barexp: u32 = 82
+export const sfx_punch: u32 = 83
+export const sfx_hoof: u32 = 84
+export const sfx_metal: u32 = 85
+export const sfx_chgun: u32 = 86
+export const sfx_tink: u32 = 87
+export const sfx_bdopn: u32 = 88
+export const sfx_bdcls: u32 = 89
+export const sfx_itmbk: u32 = 90
+export const sfx_flame: u32 = 91
+export const sfx_flamst: u32 = 92
+export const sfx_getpow: u32 = 93
+export const sfx_bospit: u32 = 94
+export const sfx_boscub: u32 = 95
+export const sfx_bossit: u32 = 96
+export const sfx_bospn: u32 = 97
+export const sfx_bosdth: u32 = 98
+export const sfx_manatk: u32 = 99
+export const sfx_mandth: u32 = 100
+export const sfx_sssit: u32 = 101
+export const sfx_ssdth: u32 = 102
+export const sfx_keenpn: u32 = 103
+export const sfx_keendt: u32 = 104
+export const sfx_skeact: u32 = 105
+export const sfx_skesit: u32 = 106
+export const sfx_skeatk: u32 = 107
+export const sfx_radio: u32 = 108
+
+/// How many pieces of music there are, with the one that is none.
+export const music_count: u32 = 68
+/// The names of the music behind `D_`.
+export const musics: [[u8]; 68] = [
+  "", "e1m1", "e1m2", "e1m3", "e1m4", "e1m5", "e1m6", "e1m7", "e1m8", "e1m9", "e2m1", "e2m2", "e2m3", "e2m4",
+  "e2m5", "e2m6", "e2m7", "e2m8", "e2m9", "e3m1", "e3m2", "e3m3", "e3m4", "e3m5", "e3m6", "e3m7", "e3m8", "e3m9",
+  "inter", "intro", "bunny", "victor", "introa", "runnin", "stalks", "countd", "betwee", "doom", "the_da", "shawn",
+  "ddtblu", "in_cit", "dead", "stlks2", "theda2", "doom2", "ddtbl2", "runni2", "dead2", "stlks3", "romero",
+  "shawn2", "messag", "count2", "ddtbl3", "ampie", "theda3", "adrian", "messg2", "romer2", "tense", "shawn3",
+  "openin", "evil", "ultima", "read_m", "dm2ttl", "dm2int"
+]
+
+export const mus_None: u32 = 0
+export const mus_e1m1: u32 = 1
+export const mus_e1m2: u32 = 2
+export const mus_e1m3: u32 = 3
+export const mus_e1m4: u32 = 4
+export const mus_e1m5: u32 = 5
+export const mus_e1m6: u32 = 6
+export const mus_e1m7: u32 = 7
+export const mus_e1m8: u32 = 8
+export const mus_e1m9: u32 = 9
+export const mus_e2m1: u32 = 10
+export const mus_e2m2: u32 = 11
+export const mus_e2m3: u32 = 12
+export const mus_e2m4: u32 = 13
+export const mus_e2m5: u32 = 14
+export const mus_e2m6: u32 = 15
+export const mus_e2m7: u32 = 16
+export const mus_e2m8: u32 = 17
+export const mus_e2m9: u32 = 18
+export const mus_e3m1: u32 = 19
+export const mus_e3m2: u32 = 20
+export const mus_e3m3: u32 = 21
+export const mus_e3m4: u32 = 22
+export const mus_e3m5: u32 = 23
+export const mus_e3m6: u32 = 24
+export const mus_e3m7: u32 = 25
+export const mus_e3m8: u32 = 26
+export const mus_e3m9: u32 = 27
+export const mus_inter: u32 = 28
+export const mus_intro: u32 = 29
+export const mus_bunny: u32 = 30
+export const mus_victor: u32 = 31
+export const mus_introa: u32 = 32
+export const mus_runnin: u32 = 33
+export const mus_stalks: u32 = 34
+export const mus_countd: u32 = 35
+export const mus_betwee: u32 = 36
+export const mus_doom: u32 = 37
+export const mus_the_da: u32 = 38
+export const mus_shawn: u32 = 39
+export const mus_ddtblu: u32 = 40
+export const mus_in_cit: u32 = 41
+export const mus_dead: u32 = 42
+export const mus_stlks2: u32 = 43
+export const mus_theda2: u32 = 44
+export const mus_doom2: u32 = 45
+export const mus_ddtbl2: u32 = 46
+export const mus_runni2: u32 = 47
+export const mus_dead2: u32 = 48
+export const mus_stlks3: u32 = 49
+export const mus_romero: u32 = 50
+export const mus_shawn2: u32 = 51
+export const mus_messag: u32 = 52
+export const mus_count2: u32 = 53
+export const mus_ddtbl3: u32 = 54
+export const mus_ampie: u32 = 55
+export const mus_theda3: u32 = 56
+export const mus_adrian: u32 = 57
+export const mus_messg2: u32 = 58
+export const mus_romer2: u32 = 59
+export const mus_tense: u32 = 60
+export const mus_shawn3: u32 = 61
+export const mus_openin: u32 = 62
+export const mus_evil: u32 = 63
+export const mus_ultima: u32 = 64
+export const mus_read_m: u32 = 65
+export const mus_dm2ttl: u32 = 66
+export const mus_dm2int: u32 = 67

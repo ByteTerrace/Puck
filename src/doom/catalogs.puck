@@ -1,0 +1,284 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// What the data files have to draw with, once their lists are read: the textures of the walls with the patches that
+/// make them, the flats of floors and ceilings, and the pictures of the things. All of it follows from the files, so it
+/// is made at the start and stays.
+module Catalogs
+import States
+import Wads
+
+export const textures_most: u32 = 2048
+export const patches_most: u32 = 12288
+export const frames_most: u32 = 4096
+const slots: u32 = 4096
+
+export struct Texture { name: u64 = 0 wide: u16 = 0 tall: u16 = 0 mask: u16 = 0 first: u16 = 0 count: u16 = 0 }
+/// A patch of a texture: where it lies there, its lump, and how wide it is.
+export struct Patch { x: i16 = 0 y: i16 = 0 lump: u16 = 0 wide: u16 = 0 }
+
+/// A picture of a thing: the lumps for the eight sides from which one looks at it, and a bit for each that is drawn
+/// the other way round. Without [turns] all are one.
+export struct Frame { turns: bool = false known: bool = false flips: u8 = 0 lumps: [u16; 8] }
+export struct Sprite { first: u16 = 0 count: u16 = 0 }
+
+/// What goes round: pictures from [base] on, a new one every eight tics.
+export struct Loop { is_texture: bool = false base: u16 = 0 count: u16 = 0 }
+
+export struct Catalog {
+  textures: [Texture; textures_most]
+  texture_count: u32 in 0..=textures_most = 0
+  patches: [Patch; patches_most]
+  by_name: [u16; slots]        // The number of a texture and one more, at the place that its name leads to or behind it.
+  first_flat: u32 = 0
+  flat_count: u32 = 0
+  sky_flat: u16 = 0
+  sprites: [Sprite; States.sprite_count]
+  frames: [Frame; frames_most]
+  loops: [Loop; 32]
+  loop_count: u32 in 0..=32 = 0
+  switches: [u16; 100]
+  switch_count: u32 in 0..=100 = 0
+}
+
+positional struct Switch { name: [u8] kind: u8 }
+// The walls with a switch behind `SW1` and `SW2`, and from which game on they are there.
+const switch_names: [Switch] = [
+  ("BRCOM", 1),
+  ("BRN1", 1),
+  ("BRN2", 1),
+  ("BRNGN", 1),
+  ("BROWN", 1),
+  ("COMM", 1),
+  ("COMP", 1),
+  ("DIRT", 1),
+  ("EXIT", 1),
+  ("GRAY", 1),
+  ("GRAY1", 1),
+  ("METAL", 1),
+  ("PIPE", 1),
+  ("SLAD", 1),
+  ("STARG", 1),
+  ("STON1", 1),
+  ("STON2", 1),
+  ("STONE", 1),
+  ("STRTN", 1),
+  ("BLUE", 2),
+  ("CMT", 2),
+  ("GARG", 2),
+  ("GSTON", 2),
+  ("HOT", 2),
+  ("LION", 2),
+  ("SATYR", 2),
+  ("SKIN", 2),
+  ("VINE", 2),
+  ("WOOD", 2),
+  ("PANEL", 3),
+  ("ROCK", 3),
+  ("MET2", 3),
+  ("WDMET", 3),
+  ("BRIK", 3),
+  ("MOD1", 3),
+  ("ZIM", 3),
+  ("STON6", 3),
+  ("TEK", 3),
+  ("MARB", 3),
+  ("SKULL", 3)
+]
+positional struct Round { is_texture: bool first: [u8] last: [u8] }
+const rounds: [Round] = [
+  (false, "NUKAGE1", "NUKAGE3"),
+  (false, "FWATER1", "FWATER4"),
+  (false, "SWATER1", "SWATER4"),
+  (false, "LAVA1", "LAVA4"),
+  (false, "BLOOD1", "BLOOD3"),
+  (false, "RROCK05", "RROCK08"),
+  (false, "SLIME01", "SLIME04"),
+  (false, "SLIME05", "SLIME08"),
+  (false, "SLIME09", "SLIME12"),
+  (true, "BLODGR1", "BLODGR4"),
+  (true, "SLADRIP1", "SLADRIP3"),
+  (true, "BLODRIP1", "BLODRIP4"),
+  (true, "FIREWALA", "FIREWALL"),
+  (true, "GSTFONT1", "GSTFONT3"),
+  (true, "FIRELAV3", "FIRELAVA"),
+  (true, "FIREMAG1", "FIREMAG3"),
+  (true, "FIREBLU1", "FIREBLU2"),
+  (true, "ROCKRED1", "ROCKRED3"),
+  (true, "BFALL1", "BFALL4"),
+  (true, "SFALL1", "SFALL4"),
+  (true, "WFALL1", "WFALL4"),
+  (true, "DBRAIN1", "DBRAIN4")
+]
+
+positional fn slot_of(name: u64) -> u32 in 0..slots { return wrap(u32((name ^ (name >> 32)) * 2654435761)) >> 20 }
+
+/// The number of the texture [name], or `none`. The first of several has it.
+export positional fn texture_at(c: &Catalog, name: u64) -> u32? {
+  if name & 255 == '-' { return 0 }
+  var at: u32 in 0..slots = slot_of(name)
+  for i in 0..slots {
+    let found = c.by_name[at]
+    if found == 0 { return none }
+    if (c.textures[found - 1].name else 0) == name { return u32(found) - 1 }
+    at = (at + 1) % slots
+  }
+  return none
+}
+
+/// The number of the texture [name], or 0, which nobody sees.
+export positional fn texture(c: &Catalog, name: u64) -> u16 {
+  let at = texture_at(&c, name) else { return 0 }
+  return u16(at) else 0
+}
+
+/// The number of the flat [name], or 0.
+export positional fn flat(c: &Catalog, of: &Wads.Files, name: u64) -> u16 {
+  let at = Wads.find(&of, name)
+  if at == Wads.none or at < c.first_flat { return 0 }
+  return u16(at - c.first_flat) else 0
+}
+
+/// Reads the lists of [of] for a game that has the walls up to [kind]: 1, 2 or 3.
+export positional fn read(c: &Catalog, of: &Wads.Files, kind: u32) {
+  c = Catalog()
+  read_textures(&c, &of)
+  c.first_flat = sat(Wads.find(&of, Wads.name("F_START")) + 1)
+  let last = Wads.find(&of, Wads.name("F_END"))
+  c.flat_count = if last != Wads.none and last > c.first_flat then last - c.first_flat else 0
+  c.sky_flat = flat(&c, &of, Wads.name("F_SKY1"))
+  read_sprites(&c, &of)
+  for r in rounds {
+    let loop = if r.is_texture then texture_loop(&c, r.first, r.last) else flat_loop(&c, &of, r.first, r.last)
+    if loop.count >= 2 and c.loop_count < 32 {
+      c.loops[c.loop_count] = loop
+      c.loop_count += 1
+    }
+  }
+  for s in switch_names {
+    if s.kind > kind { continue }
+    let at = c.switch_count
+    if at + 2 > 100 { return }
+    let own = stack([u8; 8])
+    own[0] = 'S'
+    own[1] = 'W'
+    own[2] = '1'
+    for i in 0..min(length(s.name), 5) { own[3 + i] = s.name[i] }
+    c.switches[at] = texture(&c, Wads.name(own))
+    own[2] = '2'
+    c.switches[at + 1] = texture(&c, Wads.name(own))
+    c.switch_count = at + 2
+  }
+}
+
+positional fn texture_loop(c: &Catalog, first: [u8], last: [u8]) -> Loop {
+  let from = texture_at(&c, Wads.name(first)) else { return Loop() }
+  let to = texture_at(&c, Wads.name(last)) else { return Loop() }
+  return if to > from then Loop(is_texture = true, base = u16(from) else 0, count = u16(to - from + 1) else 0) else Loop()
+}
+positional fn flat_loop(c: &Catalog, of: &Wads.Files, first: [u8], last: [u8]) -> Loop {
+  if Wads.find(&of, Wads.name(first)) == Wads.none { return Loop() }
+  let from = flat(&c, &of, Wads.name(first))
+  let to = flat(&c, &of, Wads.name(last))
+  return if to > from then Loop(base = from, count = u16(to - from + 1) else 0) else Loop()
+}
+
+positional fn read_textures(c: &Catalog, of: &Wads.Files) {
+  let names = Wads.lump_named(&of, "PNAMES")
+  // The lump of each patch, by its number in the list of names.
+  let lumps = stack([u16; 8192])
+  let widths = stack([u16; 8192])
+  for i in 0..min(Wads.u32_at(names, 0), 8192) {
+    let lump = Wads.find(&of, Wads.name_at(names, 4 + u64(i) * 8))
+    lumps[i] = u16(lump) else 65535
+    widths[i] = wrap(Wads.u16_at(Wads.lump(&of, lump), 0))
+  }
+  var used: u32 = 0
+  for part in 0..2 {
+    let list = Wads.lump_named(&of, if part == 0 then "TEXTURE1" else "TEXTURE2")
+    for i in 0..min(Wads.u32_at(list, 0), textures_most) {
+      let nth = c.texture_count
+      if nth >= textures_most { return }
+      let at = u64(Wads.u32_at(list, 4 + u64(i) * 4))
+      let count = Wads.u16_at(list, at + 20)
+      let t = &c.textures[nth]
+      t.name = Wads.name_at(list, at)
+      t.wide = wrap(Wads.u16_at(list, at + 12))
+      t.tall = wrap(Wads.u16_at(list, at + 14))
+      t.mask = if t.wide == 0 then 0 else wrap((0x8000u16 >> (lzcnt(t.wide) & 15)) - 1)
+      t.first = u16(used) else 0
+      for k in 0..count {
+        if used >= patches_most { break }
+        let from = at + 22 + u64(k) * 10
+        let own = Wads.u16_at(list, from + 4)
+        c.patches[used] = Patch(
+          x = Wads.i16_at(list, from),
+          y = Wads.i16_at(list, from + 2),
+          lump = lumps[own] else 65535,
+          wide = widths[own] else 0,
+        )
+        used += 1
+        wrap(t.count += 1)
+      }
+      note(&c, t.name, nth)
+      c.texture_count = nth + 1
+    }
+  }
+}
+
+// Lets the name lead to the texture `nth`, if none before has it.
+positional fn note(c: &Catalog, name: u64, nth: u32 in 0..textures_most) {
+  if texture_at(&c, name) != none { return }
+  var at: u32 in 0..slots = slot_of(name)
+  for i in 0..slots {
+    if c.by_name[at] == 0 {
+      c.by_name[at] = nth + 1
+      return
+    }
+    at = (at + 1) % slots
+  }
+}
+
+positional fn read_sprites(c: &Catalog, of: &Wads.Files) {
+  let first = Wads.find(&of, Wads.name("S_START"))
+  let last = Wads.find(&of, Wads.name("S_END"))
+  if first == Wads.none or last == Wads.none or last <= first { return }
+  let mended = length(of.all) > 1
+  var used: u32 = 0
+  let names = stack([u64; 8192])
+  let count = min(last - first - 1, 8192)
+  for i in 0..count { names[i] = Wads.name_of(&of, sat(first + 1 + i)) }
+  for s in 0..States.sprite_count {
+    let four = u64(load(u32, States.sprites[s]))
+    c.sprites[s].first = u16(used) else 0
+    var most: u32 = 0
+    for i in 0..count {
+      let name = names[i]
+      if name & 0xFFFFFFFF != four { continue }
+      let lump: u32 = sat(first + 1 + i)
+      let own = if mended then Wads.find(&of, name) else lump
+      most = max(most, put(&c, used, wrap(name >> 32), own, false))
+      if name >> 48 != 0 { most = max(most, put(&c, used, wrap(name >> 48), lump, true)) }
+    }
+    c.sprites[s].count = u16(most) else 0
+    used = min(used + most, frames_most)
+  }
+}
+
+// Puts a lump where the letter and the digit of `sign` say, and returns how many pictures the sprite has with that.
+positional fn put(c: &Catalog, first: u32, sign: u16, lump: u32, flipped: bool) -> u32 in 0..=29 {
+  let letter = (sign & 255) - 'A' else { return 0 }
+  let side = (sign >> 8) - '0' else { return 0 }
+  if letter >= 29 or side > 8 { return 0 }
+  let to = &c.frames[first + letter] else { return 0 }
+  if side == 0 {
+    to.turns = false
+    to.flips = if flipped then 255 else 0
+    for k in 0..8 { to.lumps[k] = u16(lump) else 0 }
+  } else {
+    to.turns = true
+    to.lumps[side - 1] = u16(lump) else 0
+    if flipped { to.flips = to.flips | (1u8 << (side - 1)) }
+  }
+  to.known = true
+  return letter + 1
+}

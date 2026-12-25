@@ -1,0 +1,142 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Reads the data files. Each begins with `IWAD` or `PWAD`, the number of its lumps and where the list of them lies,
+/// which has for each its place, its size and its name in eight bytes. A lump goes here by its number through all
+/// files, and one of a later file is found before one of the same name in an earlier.
+module Wads
+
+/// The files, the main one first. A place in one of them is proved nowhere, so whoever reads gets 0 from outside.
+export struct Files { all: [[u8]] }
+
+/// No lump.
+export const none: u32 = 0xFFFFFFFF
+
+const entry_bytes: u64 = 16
+
+/// The bytes of [v] at [at] as a number, or 0 outside.
+export positional fn u8_at(v: [u8], at: u64) -> u32 in 0..256 { return v[at] else 0 }
+export positional fn u16_at(v: [u8], at: u64) -> u32 in 0..65536 {
+  let two = v[at..][0..2] else { return 0 }
+  return load(u16, two)
+}
+export positional fn i16_at(v: [u8], at: u64) -> i32 in -32768..=32767 {
+  let two = v[at..][0..2] else { return 0 }
+  return load(i16, two)
+}
+export positional fn u32_at(v: [u8], at: u64) -> u32 {
+  let four = v[at..][0..4] else { return 0 }
+  return load(u32, four)
+}
+/// The eight bytes of a name at [at], in capitals and with zeros behind its end.
+export positional fn name_at(v: [u8], at: u64) -> u64 {
+  let eight = v[at..][0..8] else { return 0 }
+  return tidy(load(u64, eight))
+}
+
+// A name in capitals. What stands behind the first zero is not part of it.
+positional fn tidy(name: u64) -> u64 {
+  var out: u64 = 0
+  for i in 0..8 {
+    let c = (name >> (i * 8)) & 255
+    if c == 0 { return out }
+    out = out | ((if c >= 'a' and c <= 'z' then c - 32 else c) << (i * 8))
+  }
+  return out
+}
+
+/// The text [text], of which only eight letters count, as such a name.
+export positional fn name(text: [u8]) -> u64 {
+  var out: u64 = 0
+  for i in 0..min(length(text), 8) { out = out | (u64(text[i]) << (i * 8)) }
+  return tidy(out)
+}
+example {
+  name("e1m1") == 0x314D3145
+  name("TITLEPIC") == name("titlepicture")
+  name_at("..map01\0xyz", 2) == name("MAP01")
+  u16_at("ab", 1) == 0 and u16_at("ab", 0) == 0x6261 and i16_at("\u{7F}\u{7F}\u{7F}", 1) == 0x7F7F
+}
+
+/// Whether [file] begins as a data file does. [main] asks for one that a game can begin with.
+export positional fn is_wad(file: [u8], main: bool) -> bool {
+  let kind = u32_at(file, 0)
+  return length(file) >= 12 and (kind == 0x44415749 or (not main and kind == 0x44415750))
+}
+
+/// How many lumps [file] has.
+export positional fn count_in(file: [u8]) -> u32 {
+  if not is_wad(file, false) { return 0 }
+  let room = (length(file) - 12) / entry_bytes
+  return min(u32_at(file, 4), min(room, 65535))
+}
+
+/// How many lumps there are.
+export positional fn count(of: &Files) -> u32 {
+  var n: u32 = 0
+  for file in of.all { n = sat(n + count_in(file)) }
+  return n
+}
+
+// The entry of the lump `nth`, with the file that it is in.
+struct Entry { file: [u8] at: u64 in 0..=0xFFFFFFFFFFFF }
+positional fn entry(of: &Files, nth: u32, out: &Entry) -> bool {
+  var left = nth
+  for file in of.all {
+    let own = count_in(file)
+    if left < own {
+      out.file = file
+      out.at = u64(u32_at(file, 8)) + u64(left) * entry_bytes
+      return true
+    }
+    left -= own
+  }
+  return false
+}
+
+/// The bytes of the lump [nth], or none if there is no such lump.
+export positional fn lump(of: &Files, nth: u32) -> [u8] {
+  let e = stack(Entry)
+  if not entry(&of, nth, &e) { return "" }
+  let from = u64(u32_at(e.file, e.at))
+  let bytes = u64(u32_at(e.file, e.at + 4))
+  return e.file[from..from + bytes] else ""
+}
+
+/// The name of the lump [nth].
+export positional fn name_of(of: &Files, nth: u32) -> u64 {
+  let e = stack(Entry)
+  if not entry(&of, nth, &e) { return 0 }
+  return name_at(e.file, e.at + 8)
+}
+
+/// The number of the last lump with the name [named], or [none].
+export positional fn find(of: &Files, named: u64) -> u32 {
+  var before: u32 = 0
+  var found = none
+  for file in of.all {
+    let own = count_in(file)
+    let list = u64(u32_at(file, 8))
+    for i in 0..own {
+      let k = own - 1 - i
+      if name_at(file, list + u64(k) * entry_bytes + 8) == named {
+        found = sat(before + k)
+        break
+      }
+    }
+    before = sat(before + own)
+  }
+  return found
+}
+
+/// The bytes of the lump called [named], or none.
+export positional fn lump_named(of: &Files, named: [u8]) -> [u8] { return lump(&of, find(&of, name(named))) }
+
+const small: [u8] = "PWAD\u{2}\0\0\0\u{F}\0\0\0abc\u{C}\0\0\0\u{2}\0\0\0ONE\0\0\0\0\0\u{E}\0\0\0\u{1}\0\0\0TWO\0\0\0\0\0"
+example {
+  let of = stack(Files(all = [small, small]))
+  count(&of) == 4
+  find(&of, name("one")) == 2 and find(&of, name("three")) == none
+  lump(&of, 1) == "c" and lump(&of, 2) == "ab" and lump(&of, 4) == ""
+  name_of(&of, 3) == name("TWO")
+  lump_named(&of, "two") == "c"
+}

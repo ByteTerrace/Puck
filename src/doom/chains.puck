@@ -1,0 +1,82 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The chain of all that has a turn in each tic, things and movers, in the order in which they came. One that ends
+/// stays until its next turn, and only then gives its place back.
+module Chains
+import Games
+
+/// Empties the chain, and with it all places.
+export positional fn clear(g: &Games.Game) {
+  g.next[0] = 0
+  g.last[0] = 0
+  g.things_out = 0
+  g.things_in = 0
+  g.movers_out = 0
+  g.movers_in = 0
+  for i in 1..Games.things_most {
+    g.things[i] = Games.Thing(id = i)
+    g.things_free[g.things_in % Games.things_most] = i
+    wrap(g.things_in += 1)
+  }
+  g.things[0] = Games.Thing()
+  for i in 1..Games.movers_most {
+    g.movers[i] = Games.Mover()
+    g.movers_free[g.movers_in % Games.movers_most] = i
+    wrap(g.movers_in += 1)
+  }
+}
+
+positional fn add(g: &Games.Game, at: u32 in 1..Games.thinkers_most) {
+  let end = g.last[0]
+  g.next[end] = at
+  g.next[at] = 0
+  g.last[at] = end
+  g.last[0] = at
+}
+
+/// Takes the place of a thing at the end of the chain, with zeros in it. It is 0 if there is none left.
+export positional fn take_thing(g: &Games.Game) -> u32 in 0..Games.things_most {
+  if g.things_in == g.things_out { return 0 }
+  let at = g.things_free[g.things_out % Games.things_most]
+  wrap(g.things_out += 1)
+  if at == 0 { return 0 }
+  g.things[at] = Games.Thing(id = at, alive = true)
+  add(&g, at)
+  return at
+}
+
+/// Takes the place of a mover at the end of the chain, with zeros in it. It is 0 if there is none left.
+export positional fn take_mover(g: &Games.Game) -> u32 in 0..Games.movers_most {
+  if g.movers_in == g.movers_out { return 0 }
+  let at = g.movers_free[g.movers_out % Games.movers_most]
+  wrap(g.movers_out += 1)
+  if at == 0 { return 0 }
+  g.movers[at] = Games.Mover()
+  add(&g, Games.things_most + at)
+  return at
+}
+
+/// Takes [at] out of the chain and gives its place back.
+export positional fn give_back(g: &Games.Game, at: u32 in 1..Games.thinkers_most) {
+  let next = g.next[at]
+  let last = g.last[at]
+  g.last[next] = last
+  g.next[last] = next
+  if at < Games.things_most {
+    g.things_free[g.things_in % Games.things_most] = at
+    wrap(g.things_in += 1)
+  } else {
+    g.movers_free[g.movers_in % Games.movers_most] = at - Games.things_most
+    wrap(g.movers_in += 1)
+  }
+}
+
+/// The next thing that is alive behind [at] in the chain, or 0 behind the last one. A search begins with 0.
+export positional fn next_thing(g: &Games.Game, at: u32 in 0..Games.things_most) -> u32 in 0..Games.things_most {
+  var k: u32 in 0..Games.thinkers_most = g.next[at]
+  while k != 0 bound Games.thinkers_most else { return 0 } {
+    if k < Games.things_most and g.things[k].alive { return k }
+    k = g.next[k]
+  }
+  return 0
+}

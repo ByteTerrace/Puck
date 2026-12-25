@@ -1,0 +1,317 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Where things are on the map: on which side of a line, in which part, in which cell, and what a way across the map
+/// meets.
+module Reach
+import Fixeds
+import Games
+
+const cell_shift: u32 = 23
+const cell_size: i32 = 0x800000
+
+/// On which side of the line from `(x, y)` along `(dx, dy)` a point lies: 0 in front, 1 behind. A map asks with whole
+/// parts of the way, a sight or a shot with 256ths.
+export positional fn side_of_line(px: i32, py: i32, x: i32, y: i32, dx: i32, dy: i32) -> u32 in 0..=1 {
+  if dx == 0 { return if px <= x then truth(dy > 0) else truth(dy < 0) }
+  if dy == 0 { return if py <= y then truth(dx < 0) else truth(dx > 0) }
+  let to_x: i32 = wrap(px - x)
+  let to_y: i32 = wrap(py - y)
+  return if Fixeds.mul(to_y, dx >> 16) < Fixeds.mul(dy >> 16, to_x) then 0 else 1
+}
+positional fn truth(is: bool) -> u32 in 0..=1 { return if is then 1 else 0 }
+
+/// The same for a line that a way across the map makes.
+export positional fn side_of_way(px: i32, py: i32, way: Games.Way) -> u32 in 0..=1 {
+  if way.dx == 0 { return if px <= way.x then truth(way.dy > 0) else truth(way.dy < 0) }
+  if way.dy == 0 { return if py <= way.y then truth(way.dx < 0) else truth(way.dx > 0) }
+  let to_x: i32 = wrap(px - way.x)
+  let to_y: i32 = wrap(py - way.y)
+  if (way.dy ^ way.dx ^ to_x ^ to_y) < 0 { return truth((way.dy ^ to_x) < 0) }
+  return if Fixeds.mul(to_y >> 8, way.dx >> 8) < Fixeds.mul(way.dy >> 8, to_x >> 8) then 0 else 1
+}
+
+/// The same for the line that parts a node.
+export positional fn side_of_node(px: i32, py: i32, n: &Games.Node) -> u32 in 0..=1 {
+  if n.dx == 0 { return if px <= n.x then truth(n.dy > 0) else truth(n.dy < 0) }
+  if n.dy == 0 { return if py <= n.y then truth(n.dx < 0) else truth(n.dx > 0) }
+  let to_x: i32 = wrap(px - n.x)
+  let to_y: i32 = wrap(py - n.y)
+  if (n.dy ^ n.dx ^ to_x ^ to_y) < 0 { return truth((n.dy ^ to_x) < 0) }
+  return if Fixeds.mul(to_y, n.dx >> 16) < Fixeds.mul(n.dy >> 16, to_x) then 0 else 1
+}
+
+/// On which side of [line] the point lies.
+export positional fn side_of(px: i32, py: i32, line: &Games.Line) -> u32 in 0..=1 {
+  return side_of_line(px, py, line.x, line.y, line.dx, line.dy)
+}
+
+/// On which side of [line] the box lies, or -1 where the line goes through it.
+export positional fn side_of_box(box: [i32; 4], line: &Games.Line) -> i32 in -1..=1 {
+  var a: u32 in 0..=1 = 0
+  var b: u32 in 0..=1 = 0
+  match line.slope {
+    flat {
+      a = truth(box[Games.top] > line.y)
+      b = truth(box[Games.bottom] > line.y)
+      if line.dx < 0 {
+        a = a ^ 1
+        b = b ^ 1
+      }
+    }
+    upright {
+      a = truth(box[Games.right] < line.x)
+      b = truth(box[Games.left] < line.x)
+      if line.dy < 0 {
+        a = a ^ 1
+        b = b ^ 1
+      }
+    }
+    rising {
+      a = side_of(box[Games.left], box[Games.top], &line)
+      b = side_of(box[Games.right], box[Games.bottom], &line)
+    }
+    falling {
+      a = side_of(box[Games.right], box[Games.top], &line)
+      b = side_of(box[Games.left], box[Games.bottom], &line)
+    }
+  }
+  return if a == b then a else -1
+}
+
+/// The part of the map in which the point lies.
+export positional fn subsector_at(g: &Games.Game, x: i32, y: i32) -> u32 in 0..Games.nodes_most {
+  if g.node_count == 0 { return 0 }
+  var at: u32 in 0..=65535 = g.node_count - 1
+  while at & 0x8000 == 0 bound Games.nodes_most else { return 0 } {
+    let n = &g.nodes[at & (Games.nodes_most - 1)]
+    at = n.child[side_of_node(x, y, &n)]
+  }
+  return at & (Games.nodes_most - 1)
+}
+
+/// How far along [trace] the way [other] crosses it, in 65536ths, or 0 where they never do.
+export positional fn crossing(trace: Games.Way, other: Games.Way) -> i32 {
+  let den: i32 = wrap(Fixeds.mul(other.dy >> 8, trace.dx) - Fixeds.mul(other.dx >> 8, trace.dy))
+  if den == 0 { return 0 }
+  let to_x: i32 = wrap(other.x - trace.x)
+  let to_y: i32 = wrap(trace.y - other.y)
+  return Fixeds.div(wrap(Fixeds.mul(to_x >> 8, other.dy) + Fixeds.mul(to_y >> 8, other.dx)), den)
+}
+
+/// Finds what lies open between the two sides of [line], for [Games.Game.open_top] and the others.
+export positional fn open_line(g: &Games.Game, line: &Games.Line) {
+  if line.side[1] == Games.none {
+    g.open_range = 0
+    return
+  }
+  let front = &g.sectors[line.front]
+  let back = &g.sectors[line.back] else { return }
+  g.open_top = min(front.ceiling, back.ceiling)
+  if front.floor > back.floor {
+    g.open_bottom = front.floor
+    g.low_floor = back.floor
+  } else {
+    g.open_bottom = back.floor
+    g.low_floor = front.floor
+  }
+  g.open_range = wrap(g.open_top - g.open_bottom)
+}
+
+/// The cell of the map that `x` lies in, from the left, and `y` from below, where [from] is where the map begins.
+export positional fn cell(at: i32, from: i32) -> i32 in -256..=255 { return wrap(at - from) >> cell_shift }
+
+/// The number of the cell `(x, y)`, or `none` outside of the map.
+export positional fn cell_number(g: &Games.Game, x: i32, y: i32) -> u32 in 0..Games.cells_most? {
+  if x < 0 or y < 0 or x >= g.map_wide or y >= g.map_tall { return none }
+  return u32(y * g.map_wide + x) else none
+}
+
+/// Takes [thing] out of its sector and its cell.
+export positional fn lift(g: &Games.Game, thing: &Games.Thing) {
+  if thing.flags & 8 == 0 {
+    if thing.sector_next != 0 { g.things[thing.sector_next].sector_last = thing.sector_last }
+    if thing.sector_last != 0 {
+      g.things[thing.sector_last].sector_next = thing.sector_next
+    } else {
+      g.sectors[thing.sector].things = thing.sector_next
+    }
+  }
+  if thing.flags & 16 == 0 {
+    if thing.cell_next != 0 { g.things[thing.cell_next].cell_last = thing.cell_last }
+    if thing.cell_last != 0 {
+      g.things[thing.cell_last].cell_next = thing.cell_next
+    } else if let at = cell_number(&g, cell(thing.x, g.map_x), cell(thing.y, g.map_y)) {
+      g.cells[at] = thing.cell_next
+    }
+  }
+}
+
+/// Puts [thing] where it is now: first in its sector and in its cell.
+export positional fn put(g: &Games.Game, thing: &Games.Thing) {
+  let part = subsector_at(&g, thing.x, thing.y)
+  thing.subsector = part
+  thing.sector = g.subsectors[part].sector
+  if thing.flags & 8 == 0 {
+    let first = g.sectors[thing.sector].things
+    thing.sector_last = 0
+    thing.sector_next = first
+    if first != 0 { g.things[first].sector_last = thing.id }
+    g.sectors[thing.sector].things = thing.id
+  }
+  if thing.flags & 16 == 0 {
+    thing.cell_last = 0
+    thing.cell_next = 0
+    if let at = cell_number(&g, cell(thing.x, g.map_x), cell(thing.y, g.map_y)) {
+      let first = g.cells[at]
+      thing.cell_next = first
+      if first != 0 { g.things[first].cell_last = thing.id }
+      g.cells[at] = thing.id
+    }
+  }
+}
+
+/// Where the list of the lines of a cell begins, or `none` outside of the map. [line_at] reads it.
+export positional fn lines_of(g: &Games.Game, x: i32, y: i32) -> u32? {
+  let at = cell_number(&g, x, y) else { return none }
+  return g.block_map[at + 4]
+}
+
+/// The line that the list has at [at], or `none` behind its end.
+export positional fn line_at(g: &Games.Game, at: u32) -> u32 in 0..Games.lines_most? {
+  let line = g.block_map[at] else { return none }
+  if line >= Games.lines_most { return none }
+  return line
+}
+
+// What the way crosses is noted for all cells that it goes through, and looked at from near to far then.
+positional fn note(g: &Games.Game, crossing: Games.Crossing) {
+  let at = g.crossing_count
+  if at >= 512 { return }
+  g.crossings[at] = crossing
+  g.crossing_count = at + 1
+}
+
+positional fn note_line(g: &Games.Game, at: u32 in 0..Games.lines_most, early: bool) -> bool {
+  let line = &g.lines[at]
+  let trace = g.trace
+  let long: i32 = 16 * Fixeds.unit
+  let far = trace.dx > long or trace.dy > long or trace.dx < -long or trace.dy < -long
+  let a = if far then side_of_way(line.x, line.y, trace) else side_of(trace.x, trace.y, &line)
+  let b = if far then side_of_way(line.to_x, line.to_y, trace)
+      else side_of(wrap(trace.x + trace.dx), wrap(trace.y + trace.dy), &line)
+  if a == b { return true }
+  let frac = crossing(trace, Games.Way(x = line.x, y = line.y, dx = line.dx, dy = line.dy))
+  if frac < 0 { return true }
+  if early and frac < Fixeds.unit and line.back == Games.none { return false }
+  note(&g, Games.Crossing(frac = frac, is_line = true, of = at))
+  return true
+}
+
+positional fn note_thing(g: &Games.Game, thing: &Games.Thing) {
+  let trace = g.trace
+  let rises = (trace.dx ^ trace.dy) > 0
+  let r = thing.radius
+  let x: i32 = wrap(thing.x - r)
+  let to_x: i32 = wrap(thing.x + r)
+  let y: i32 = if rises then wrap(thing.y + r) else wrap(thing.y - r)
+  let to_y: i32 = if rises then wrap(thing.y - r) else wrap(thing.y + r)
+  if side_of_way(x, y, trace) == side_of_way(to_x, to_y, trace) { return }
+  let frac = crossing(trace, Games.Way(x = x, y = y, dx = wrap(to_x - x), dy = wrap(to_y - y)))
+  if frac < 0 { return }
+  note(&g, Games.Crossing(frac = frac, is_line = false, of = thing.id))
+}
+
+/// Notes what the way from one point to the other crosses, lines and things as asked. With [early] it gives up at a
+/// line with one side and returns `false`. [next_crossing] tells them from near to far.
+export positional fn trace(
+  g: &Games.Game,
+  x: i32,
+  y: i32,
+  to_x: i32,
+  to_y: i32,
+  with_lines: bool,
+  with_things: bool,
+  early: bool,
+) -> bool {
+  wrap(g.seen += 1)
+  g.crossing_count = 0
+  var x1: i32 = x
+  var y1: i32 = y
+  if wrap(x1 - g.map_x) & (cell_size - 1) == 0 { wrap(x1 += Fixeds.unit) }
+  if wrap(y1 - g.map_y) & (cell_size - 1) == 0 { wrap(y1 += Fixeds.unit) }
+  g.trace = Games.Way(x = x1, y = y1, dx = wrap(to_x - x1), dy = wrap(to_y - y1))
+  wrap(x1 -= g.map_x)
+  wrap(y1 -= g.map_y)
+  let x2: i32 = wrap(to_x - g.map_x)
+  let y2: i32 = wrap(to_y - g.map_y)
+  let last_x = x2 >> cell_shift
+  let last_y = y2 >> cell_shift
+  var at_x = x1 >> cell_shift
+  var at_y = y1 >> cell_shift
+  let way_x: i32 = wrap(x2 - x1)
+  let way_y: i32 = wrap(y2 - y1)
+  let step_x: i32 = if last_x > at_x then 1 else if last_x < at_x then -1 else 0
+  let step_y: i32 = if last_y > at_y then 1 else if last_y < at_y then -1 else 0
+  let part_x = (x1 >> 7) & (Fixeds.unit - 1)
+  let part_y = (y1 >> 7) & (Fixeds.unit - 1)
+  let rise = if step_x == 0 then 256 * Fixeds.unit else Fixeds.div(way_y, Fixeds.magnitude(way_x))
+  let run = if step_y == 0 then 256 * Fixeds.unit else Fixeds.div(way_x, Fixeds.magnitude(way_y))
+  let begin_x = if step_x > 0 then Fixeds.unit - part_x else if step_x < 0 then part_x else Fixeds.unit
+  let begin_y = if step_y > 0 then Fixeds.unit - part_y else if step_y < 0 then part_y else Fixeds.unit
+  var cross_y: i32 = wrap((y1 >> 7) + Fixeds.mul(begin_x, rise))
+  var cross_x: i32 = wrap((x1 >> 7) + Fixeds.mul(begin_y, run))
+  for turn in 0..64 {
+    if with_lines {
+      if let first = lines_of(&g, at_x, at_y) {
+        var k: u32 = first
+        for i in 0..Games.map_words {
+          let line = line_at(&g, k) else { break }
+          wrap(k += 1)
+          if g.lines[line].seen == g.seen { continue }
+          g.lines[line].seen = g.seen
+          if not note_line(&g, line, early) { return false }
+        }
+      }
+    }
+    if with_things {
+      if let cell = cell_number(&g, at_x, at_y) {
+        var t: u32 in 0..Games.things_most = g.cells[cell]
+        while t != 0 bound Games.things_most else { break } {
+          note_thing(&g, &g.things[t])
+          t = g.things[t].cell_next
+        }
+      }
+    }
+    if at_x == last_x and at_y == last_y { break }
+    if cross_y >> 16 == at_y {
+      wrap(cross_y += rise)
+      wrap(at_x += step_x)
+    } else if cross_x >> 16 == at_x {
+      wrap(cross_x += run)
+      wrap(at_y += step_y)
+    }
+  }
+  return true
+}
+
+/// The nearest of what [trace] noted that was not told yet, up to the end of the way, or `none`.
+export positional fn next_crossing(g: &Games.Game) -> Games.Crossing? {
+  var least: i32 = greatest(i32)
+  var at: u32 in 0..512 = 0
+  for i in 0..g.crossing_count {
+    if g.crossings[i].frac < least {
+      least = g.crossings[i].frac
+      at = i
+    }
+  }
+  if least > Fixeds.unit { return none }
+  let found = g.crossings[at]
+  g.crossings[at].frac = greatest(i32)
+  return found
+}
+
+example {
+  let line = Games.Way(x = 10 * Fixeds.unit, y = -5 * Fixeds.unit, dx = 0, dy = 10 * Fixeds.unit)
+  crossing(Games.Way(dx = 20 * Fixeds.unit), line) == Fixeds.unit / 2
+  side_of_way(0, 0, line) == 1 and side_of_way(20 * Fixeds.unit, 0, line) == 0
+}

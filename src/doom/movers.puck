@@ -1,0 +1,696 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Starts what moves the floors and ceilings of a map and changes its lights: doors, lifts, stairs, crushers. Each
+/// function takes the tag of the line that asks, and starts what every sector with that tag needs. What they do in
+/// their turns stands in `Actors`, as it moves what is on them.
+module Movers
+import Chains
+import Fixeds
+import Games
+import Noises
+import Sounds
+
+export const DOOR_NORMAL: u8 = 0
+export const DOOR_CLOSE30: u8 = 1
+export const DOOR_CLOSE: u8 = 2
+export const DOOR_OPEN: u8 = 3
+export const DOOR_RAISE5: u8 = 4
+export const DOOR_BLAZE_RAISE: u8 = 5
+export const DOOR_BLAZE_OPEN: u8 = 6
+export const DOOR_BLAZE_CLOSE: u8 = 7
+export const door_speed: i32 = 2 * Fixeds.unit
+export const door_wait: i32 = 150
+
+export const FLOOR_LOWER: u8 = 0
+export const FLOOR_LOWEST: u8 = 1
+export const FLOOR_TURBO_LOWER: u8 = 2
+export const FLOOR_RAISE: u8 = 3
+export const FLOOR_NEAREST: u8 = 4
+export const FLOOR_TO_TEXTURE: u8 = 5
+export const FLOOR_LOWER_CHANGE: u8 = 6
+export const FLOOR_RAISE24: u8 = 7
+export const FLOOR_RAISE24_CHANGE: u8 = 8
+export const FLOOR_CRUSH: u8 = 9
+export const FLOOR_RAISE_TURBO: u8 = 10
+export const FLOOR_DONUT: u8 = 11
+export const FLOOR_RAISE512: u8 = 12
+
+export const CEILING_TO_FLOOR: u8 = 0
+export const CEILING_HIGHEST: u8 = 1
+export const CEILING_LOWER_CRUSH: u8 = 2
+export const CEILING_CRUSH: u8 = 3
+export const CEILING_FAST_CRUSH: u8 = 4
+export const CEILING_SILENT_CRUSH: u8 = 5
+
+export const PLAT_PERPETUAL: u8 = 0
+export const PLAT_DOWN_WAIT_UP: u8 = 1
+export const PLAT_RAISE_CHANGE: u8 = 2
+export const PLAT_NEAREST_CHANGE: u8 = 3
+export const PLAT_BLAZE: u8 = 4
+export const STATUS_UP: u8 = 0
+export const STATUS_DOWN: u8 = 1
+export const STATUS_WAITING: u8 = 2
+export const STATUS_HALTED: u8 = 3
+
+const unit: i32 = Fixeds.unit
+const second: i32 = 35
+
+// ---- What lies around a sector
+
+// The sector on the other side of the line [line] from [sector], or [Games.none] behind a line with one side.
+positional fn beyond(g: &Games.Game, line: u32 in 0..Games.lines_most, sector: u32) -> u16 {
+  let l = &g.lines[line]
+  if l.flags & Games.LINE_TWO_SIDED == 0 { return Games.none }
+  return if l.front == sector then l.back else l.front
+}
+
+// The sector behind the line `nth` of [sector], if there is one.
+positional fn other(g: &Games.Game, sector: u32 in 0..Games.sectors_most, nth: u32) -> u32 in 0..Games.sectors_most? {
+  let at = beyond(&g, Games.line_in(&g, &g.sectors[sector], nth), sector)
+  if at >= Games.sectors_most { return none }
+  return at
+}
+
+positional fn lowest_floor(g: &Games.Game, sector: u32 in 0..Games.sectors_most) -> i32 {
+  var floor = g.sectors[sector].floor
+  for i in 0..g.sectors[sector].lines_count {
+    let o = other(&g, sector, i) else { continue }
+    floor = min(floor, g.sectors[o].floor)
+  }
+  return floor
+}
+
+positional fn highest_floor(g: &Games.Game, sector: u32 in 0..Games.sectors_most) -> i32 {
+  var floor: i32 = -500 * unit
+  for i in 0..g.sectors[sector].lines_count {
+    let o = other(&g, sector, i) else { continue }
+    floor = max(floor, g.sectors[o].floor)
+  }
+  return floor
+}
+
+// The lowest of the floors around that are higher than [than], or that one. The source keeps 20 of them and went on
+// into other memory from the 21st: its height became the one to compare with.
+positional fn next_floor(g: &Games.Game, sector: u32 in 0..Games.sectors_most, than: i32) -> i32 {
+  var height = than
+  var least = greatest(i32)
+  var found: u32 = 0
+  for i in 0..g.sectors[sector].lines_count {
+    let o = other(&g, sector, i) else { continue }
+    let floor = g.sectors[o].floor
+    if floor <= height { continue }
+    if found == 21 { height = floor }
+    least = min(least, floor)
+    wrap(found += 1)
+  }
+  return if found == 0 then than else least
+}
+
+export positional fn lowest_ceiling(g: &Games.Game, sector: u32 in 0..Games.sectors_most) -> i32 {
+  var height = greatest(i32)
+  for i in 0..g.sectors[sector].lines_count {
+    let o = other(&g, sector, i) else { continue }
+    height = min(height, g.sectors[o].ceiling)
+  }
+  return height
+}
+
+positional fn highest_ceiling(g: &Games.Game, sector: u32 in 0..Games.sectors_most) -> i32 {
+  var height: i32 = 0
+  for i in 0..g.sectors[sector].lines_count {
+    let o = other(&g, sector, i) else { continue }
+    height = max(height, g.sectors[o].ceiling)
+  }
+  return height
+}
+
+positional fn least_light(g: &Games.Game, sector: u32 in 0..Games.sectors_most, most: i32) -> i32 {
+  var least = most
+  for i in 0..g.sectors[sector].lines_count {
+    let o = other(&g, sector, i) else { continue }
+    least = min(least, g.sectors[o].light)
+  }
+  return least
+}
+
+/// The next sector behind [after] with [tag], where -1 begins, or -1.
+export positional fn tagged(g: &Games.Game, tag: i32, after: i32) -> i32 in -1..Games.sectors_most {
+  for i in (if after < 0 then 0u32 else u32(after) + 1)..g.sector_count { if g.sectors[i].tag == tag { return i } }
+  return -1
+}
+
+// Takes a mover for [sector], which is its only one if [holds].
+positional fn begin(g: &Games.Game, sector: u32 in 0..Games.sectors_most, moves: Games.Moves, holds: bool) -> u32 in 0..Games.movers_most {
+  let at = Chains.take_mover(&g)
+  g.movers[at].moves = moves
+  g.movers[at].sector = sector
+  if holds { g.sectors[sector].mover = at }
+  return at
+}
+
+// ---- Doors
+
+/// Starts a door of [type] in each sector with [tag], and says whether there was one.
+export positional fn do_door(g: &Games.Game, tag: i32, type: u8) -> bool {
+  var any = false
+  var s: i32 in -1..Games.sectors_most = tagged(&g, tag, -1)
+  while s >= 0 bound Games.sectors_most else { return any } {
+    let sector: u32 in 0..Games.sectors_most = u32(s)
+    s = tagged(&g, tag, s)
+    if g.sectors[sector].mover != 0 { continue }
+    any = true
+    let door = &g.movers[begin(&g, sector, .door, true)]
+    door.type = type
+    door.wait = door_wait
+    door.speed = door_speed
+    let fast = type == DOOR_BLAZE_CLOSE or type == DOOR_BLAZE_RAISE or type == DOOR_BLAZE_OPEN
+    if fast { door.speed = door_speed * 4 }
+    let ceiling = g.sectors[sector].ceiling
+    door.high = if type == DOOR_CLOSE30 then ceiling else wrap(lowest_ceiling(&g, sector) - 4 * unit)
+    if type == DOOR_CLOSE or type == DOOR_CLOSE30 or type == DOOR_BLAZE_CLOSE {
+      door.direction = -1
+      Sounds.start_in(&g, sector, if fast then Noises.sfx_bdcls else Noises.sfx_dorcls)
+    } else {
+      door.direction = 1
+      if door.high != ceiling { Sounds.start_in(&g, sector, if fast then Noises.sfx_bdopn else Noises.sfx_doropn) }
+    }
+  }
+  return any
+}
+
+/// Opens the door in [sector] for [line], or turns one that moves already. [by_player] says who opens
+/// it: a monster never closes one.
+export positional fn use_door(g: &Games.Game, sector: u32 in 0..Games.sectors_most, line: u32 in 0..Games.lines_most, by_player: bool) {
+  let special = g.lines[line].special
+  let held = g.sectors[sector].mover
+  if held != 0 and (special == 1 or special == 26 or special == 27 or special == 28 or special == 117) {
+    let door = &g.movers[held]
+    if door.moves == .plat {
+      // The source took a lift for a door here, and so gave it a time to wait that never ends.
+      if by_player { door.wait = -1 }
+    } else if door.direction == -1 {
+      door.direction = 1
+    } else if by_player {
+      door.direction = -1
+    }
+    return
+  }
+  let fast = special == 117 or special == 118
+  Sounds.start_in(&g, sector, if fast then Noises.sfx_bdopn else Noises.sfx_doropn)
+  let door = &g.movers[begin(&g, sector, .door, true)]
+  door.direction = 1
+  door.speed = if fast then door_speed * 4 else door_speed
+  door.wait = door_wait
+  door.type = DOOR_NORMAL
+  match special {
+    31, 32, 33, 34 {
+      door.type = DOOR_OPEN
+      g.lines[line].special = 0
+    }
+    117 { door.type = DOOR_BLAZE_RAISE }
+    118 {
+      door.type = DOOR_BLAZE_OPEN
+      g.lines[line].special = 0
+    }
+    else { }
+  }
+  door.high = wrap(lowest_ceiling(&g, sector) - 4 * unit)
+}
+
+positional fn close_in_30(g: &Games.Game, sector: u32 in 0..Games.sectors_most) {
+  g.sectors[sector].special = 0
+  let door = &g.movers[begin(&g, sector, .door, true)]
+  door.type = DOOR_NORMAL
+  door.speed = door_speed
+  door.count = 30 * second
+}
+
+positional fn open_in_5_minutes(g: &Games.Game, sector: u32 in 0..Games.sectors_most) {
+  g.sectors[sector].special = 0
+  let door = &g.movers[begin(&g, sector, .door, true)]
+  door.type = DOOR_RAISE5
+  door.direction = 2
+  door.speed = door_speed
+  door.high = wrap(lowest_ceiling(&g, sector) - 4 * unit)
+  door.wait = door_wait
+  door.count = 300 * second
+}
+
+// ---- Floors
+
+/// Starts a floor of [type] in each sector with [tag], where [front] is the sector before the line that asks.
+export positional fn do_floor(g: &Games.Game, tag: i32, front: u32 in 0..Games.sectors_most, type: u8) -> bool {
+  var any = false
+  var s: i32 in -1..Games.sectors_most = tagged(&g, tag, -1)
+  while s >= 0 bound Games.sectors_most else { return any } {
+    let sector: u32 in 0..Games.sectors_most = u32(s)
+    s = tagged(&g, tag, s)
+    if g.sectors[sector].mover != 0 { continue }
+    any = true
+    let at = begin(&g, sector, .floor, true)
+    let floor = &g.movers[at]
+    let now = g.sectors[sector].floor
+    floor.type = type
+    floor.direction = 1
+    floor.speed = unit
+    match type {
+      FLOOR_LOWER {
+        floor.direction = -1
+        floor.high = highest_floor(&g, sector)
+      }
+      FLOOR_LOWEST {
+        floor.direction = -1
+        floor.high = lowest_floor(&g, sector)
+      }
+      FLOOR_TURBO_LOWER {
+        floor.direction = -1
+        floor.speed = 4 * unit
+        floor.high = highest_floor(&g, sector)
+        if floor.high != now { wrap(floor.high += 8 * unit) }
+      }
+      FLOOR_CRUSH, FLOOR_RAISE {
+        floor.high = min(lowest_ceiling(&g, sector), g.sectors[sector].ceiling)
+        if type == FLOOR_CRUSH {
+          floor.crush = 1
+          wrap(floor.high -= 8 * unit)
+        }
+      }
+      FLOOR_RAISE_TURBO {
+        floor.speed = 4 * unit
+        floor.high = next_floor(&g, sector, now)
+      }
+      FLOOR_NEAREST { floor.high = next_floor(&g, sector, now) }
+      FLOOR_RAISE24 { floor.high = wrap(now + 24 * unit) }
+      FLOOR_RAISE512 { floor.high = wrap(now + 512 * unit) }
+      FLOOR_RAISE24_CHANGE {
+        floor.high = wrap(now + 24 * unit)
+        g.sectors[sector].floor_flat = g.sectors[front].floor_flat
+        g.sectors[sector].special = g.sectors[front].special
+      }
+      FLOOR_TO_TEXTURE { floor.high = wrap(now + shortest_lower(&g, sector)) }
+      FLOOR_LOWER_CHANGE {
+        floor.direction = -1
+        floor.high = lowest_floor(&g, sector)
+        floor.texture = g.sectors[sector].floor_flat
+        take_change(&g, at, sector)
+      }
+      else { }
+    }
+  }
+  return any
+}
+
+// How tall the shortest of the lower walls around [sector] is.
+positional fn shortest_lower(g: &Games.Game, sector: u32 in 0..Games.sectors_most) -> i32 {
+  var least = greatest(i32)
+  for i in 0..g.sectors[sector].lines_count {
+    let line = &g.lines[Games.line_in(&g, &g.sectors[sector], i)]
+    if line.flags & Games.LINE_TWO_SIDED == 0 { continue }
+    for k in 0..2 {
+      let side = &g.sides[line.side[k]] else { continue }
+      let texture = &g.catalog.textures[side.lower] else { continue }
+      least = min(least, texture.tall * unit)
+    }
+  }
+  return least
+}
+
+// Finds the flat and the special that a floor takes when it is down: those of a sector around it that lies there. The
+// source goes on with the lines of the last sector that it looked at.
+positional fn take_change(g: &Games.Game, floor: u32 in 0..Games.movers_most, sector: u32 in 0..Games.sectors_most) {
+  var at: u32 in 0..Games.sectors_most = sector
+  for i in 0..65535 {
+    if i >= g.sectors[at].lines_count { return }
+    let line = &g.lines[Games.line_in(&g, &g.sectors[sector], i)]
+    if line.flags & Games.LINE_TWO_SIDED == 0 { continue }
+    let own = g.sides[line.side[0]].sector else { continue }
+    at = if own == sector then g.sides[line.side[1]].sector else own else { continue }
+    if g.sectors[at].floor == g.movers[floor].high {
+      g.movers[floor].texture = g.sectors[at].floor_flat
+      g.movers[floor].new_special = g.sectors[at].special
+      return
+    }
+  }
+}
+
+/// Builds stairs from each sector with [tag] on, over all that follow with the same flat.
+export positional fn build_stairs(g: &Games.Game, tag: i32, fast: bool) -> bool {
+  let speed: i32 = if fast then 4 * unit else unit / 4
+  let step: i32 = if fast then 16 * unit else 8 * unit
+  var any = false
+  var s: i32 in -1..Games.sectors_most = tagged(&g, tag, -1)
+  while s >= 0 bound Games.sectors_most else { return any } {
+    var sector: u32 in 0..Games.sectors_most = u32(s)
+    if g.sectors[sector].mover != 0 {
+      s = tagged(&g, tag, s)
+      continue
+    }
+    any = true
+    var height: i32 = wrap(g.sectors[sector].floor + step)
+    raise_stair(&g, sector, speed, height)
+    let flat = g.sectors[sector].floor_flat
+    for turn in 0..Games.sectors_most {
+      var next: u32 in 0..=Games.sectors_most = Games.sectors_most
+      for i in 0..g.sectors[sector].lines_count {
+        let line = &g.lines[Games.line_in(&g, &g.sectors[sector], i)]
+        if line.flags & Games.LINE_TWO_SIDED == 0 or line.front != sector { continue }
+        let back = line.back
+        if back >= Games.sectors_most { continue }
+        if g.sectors[back].floor_flat != flat { continue }
+        wrap(height += step)
+        if g.sectors[back].mover != 0 { continue }
+        next = back
+        break
+      }
+      if next == Games.sectors_most { break }
+      sector = next
+      raise_stair(&g, sector, speed, height)
+    }
+    // The search for the tag goes on behind the last stair, as in the source.
+    s = tagged(&g, tag, sector)
+  }
+  return any
+}
+
+positional fn raise_stair(g: &Games.Game, sector: u32 in 0..Games.sectors_most, speed: i32, height: i32) {
+  let floor = &g.movers[begin(&g, sector, .floor, true)]
+  floor.direction = 1
+  floor.speed = speed
+  floor.high = height
+  floor.type = FLOOR_LOWER
+  // What the source leaves as it finds it here was seldom 0, and never 1.
+  floor.crush = 10
+}
+
+/// Raises the ring around each sector with [tag] and lowers what is in it.
+export positional fn do_donut(g: &Games.Game, tag: i32) -> bool {
+  var any = false
+  var s: i32 in -1..Games.sectors_most = tagged(&g, tag, -1)
+  while s >= 0 bound Games.sectors_most else { return any } {
+    let hole: u32 in 0..Games.sectors_most = u32(s)
+    s = tagged(&g, tag, s)
+    if g.sectors[hole].mover != 0 { continue }
+    any = true
+    let ring = other(&g, hole, 0) else { return any }
+    for i in 0..g.sectors[ring].lines_count {
+      let around = g.lines[Games.line_in(&g, &g.sectors[ring], i)].back
+      if around == hole { continue }
+      let there = around < Games.sectors_most
+      let height: i32 = if there then g.sectors[around].floor else 0
+      let flat: u16 = if there then g.sectors[around].floor_flat else 0x16
+      let up = &g.movers[begin(&g, ring, .floor, true)]
+      up.type = FLOOR_DONUT
+      up.direction = 1
+      up.speed = unit / 2
+      up.texture = flat
+      up.high = height
+      let down = &g.movers[begin(&g, hole, .floor, true)]
+      down.type = FLOOR_LOWER
+      down.direction = -1
+      down.speed = unit / 2
+      down.high = height
+      break
+    }
+  }
+  return any
+}
+
+// ---- Ceilings
+
+/// Starts a ceiling of [type] in each sector with [tag], and goes on with those that were stopped.
+export positional fn do_ceiling(g: &Games.Game, tag: i32, type: u8) -> bool {
+  if type == CEILING_FAST_CRUSH or type == CEILING_SILENT_CRUSH or type == CEILING_CRUSH {
+    for i in 0..30 {
+      let c = &g.movers[g.ceilings[i]]
+      if g.ceilings[i] != 0 and c.tag == tag and c.direction == 0 {
+        c.direction = c.old_direction
+        c.halted = false
+      }
+    }
+  }
+  var any = false
+  var s: i32 in -1..Games.sectors_most = tagged(&g, tag, -1)
+  while s >= 0 bound Games.sectors_most else { return any } {
+    let sector: u32 in 0..Games.sectors_most = u32(s)
+    s = tagged(&g, tag, s)
+    if g.sectors[sector].mover != 0 { continue }
+    any = true
+    let at = begin(&g, sector, .ceiling, true)
+    let c = &g.movers[at]
+    c.type = type
+    c.tag = g.sectors[sector].tag
+    c.speed = unit
+    c.direction = -1
+    c.low = wrap(g.sectors[sector].floor + 8 * unit)
+    match type {
+      CEILING_FAST_CRUSH {
+        c.crush = 1
+        c.high = g.sectors[sector].ceiling
+        c.speed = 2 * unit
+      }
+      CEILING_SILENT_CRUSH, CEILING_CRUSH {
+        c.crush = 1
+        c.high = g.sectors[sector].ceiling
+      }
+      CEILING_TO_FLOOR { c.low = g.sectors[sector].floor }
+      CEILING_HIGHEST {
+        c.low = 0
+        c.high = highest_ceiling(&g, sector)
+        c.direction = 1
+      }
+      else { }
+    }
+    if let free = first(for i in 0..30 where g.ceilings[i] == 0) { g.ceilings[free] = at }
+  }
+  return any
+}
+
+/// Stops the crushers with [tag] where they are.
+export positional fn stop_ceilings(g: &Games.Game, tag: i32) -> bool {
+  var any = false
+  for i in 0..30 {
+    let c = &g.movers[g.ceilings[i]]
+    if g.ceilings[i] == 0 or c.tag != tag or c.direction == 0 { continue }
+    c.old_direction = c.direction
+    c.direction = 0
+    c.halted = true
+    any = true
+  }
+  return any
+}
+
+/// Ends the ceiling [at]. One that never got a place in the list goes on for ever, as in the source.
+export positional fn end_ceiling(g: &Games.Game, at: u32 in 0..Games.movers_most) {
+  for i in 0..30 {
+    if g.ceilings[i] != at { continue }
+    g.sectors[g.movers[at].sector].mover = 0
+    g.movers[at].gone = true
+    g.ceilings[i] = 0
+    return
+  }
+}
+
+// ---- Lifts
+
+/// Starts a lift of [type] in each sector with [tag], where [front] is the sector before the line that asks.
+export positional fn do_plat(g: &Games.Game, tag: i32, front: u32 in 0..Games.sectors_most, type: u8, amount: i32 in 0..=64) -> bool {
+  if type == PLAT_PERPETUAL {
+    for i in 0..length(g.plats) {
+      let p = &g.movers[g.plats[i]]
+      if g.plats[i] != 0 and p.tag == tag and p.status == STATUS_HALTED {
+        p.status = p.old_status
+        p.halted = false
+      }
+    }
+  }
+  var any = false
+  var s: i32 in -1..Games.sectors_most = tagged(&g, tag, -1)
+  while s >= 0 bound Games.sectors_most else { return any } {
+    let sector: u32 in 0..Games.sectors_most = u32(s)
+    s = tagged(&g, tag, s)
+    if g.sectors[sector].mover != 0 { continue }
+    any = true
+    let at = begin(&g, sector, .plat, true)
+    let p = &g.movers[at]
+    let now = g.sectors[sector].floor
+    p.type = type
+    p.tag = tag
+    match type {
+      PLAT_NEAREST_CHANGE, PLAT_RAISE_CHANGE {
+        p.speed = unit / 2
+        g.sectors[sector].floor_flat = g.sectors[front].floor_flat
+        p.high = if type == PLAT_RAISE_CHANGE then wrap(now + amount * unit) else next_floor(&g, sector, now)
+        p.status = STATUS_UP
+        if type == PLAT_NEAREST_CHANGE { g.sectors[sector].special = 0 }
+        Sounds.start_in(&g, sector, Noises.sfx_stnmov)
+      }
+      PLAT_DOWN_WAIT_UP, PLAT_BLAZE {
+        p.speed = if type == PLAT_BLAZE then 8 * unit else 4 * unit
+        p.low = min(lowest_floor(&g, sector), now)
+        p.high = now
+        p.wait = 3 * second
+        p.status = STATUS_DOWN
+        Sounds.start_in(&g, sector, Noises.sfx_pstart)
+      }
+      else {
+        p.speed = unit
+        p.low = min(lowest_floor(&g, sector), now)
+        p.high = max(highest_floor(&g, sector), now)
+        p.wait = 3 * second
+        p.status = u8(Fixeds.draw(&g.play_dice) & 1)
+        Sounds.start_in(&g, sector, Noises.sfx_pstart)
+      }
+    }
+    if let free = first(for i in 0..128 where g.plats[i] == 0) { g.plats[free] = at }
+  }
+  return any
+}
+
+/// Stops the lifts with [tag] where they are.
+export positional fn stop_plats(g: &Games.Game, tag: i32) {
+  for i in 0..length(g.plats) {
+    let p = &g.movers[g.plats[i]]
+    if g.plats[i] == 0 or p.status == STATUS_HALTED or p.tag != tag { continue }
+    p.old_status = p.status
+    p.status = STATUS_HALTED
+    p.halted = true
+  }
+}
+
+/// Ends the lift [at].
+export positional fn end_plat(g: &Games.Game, at: u32 in 0..Games.movers_most) {
+  g.sectors[g.movers[at].sector].mover = 0
+  g.movers[at].gone = true
+  for i in 0..length(g.plats) { if g.plats[i] == at { g.plats[i] = 0 } }
+}
+
+// ---- Lights
+
+positional fn begin_light(g: &Games.Game, sector: u32 in 0..Games.sectors_most, moves: Games.Moves) -> u32 in 0..Games.movers_most {
+  let at = begin(&g, sector, moves, false)
+  let light = g.sectors[sector].light
+  g.movers[at].high = light
+  g.movers[at].low = least_light(&g, sector, light)
+  g.sectors[sector].special = 0
+  return at
+}
+
+positional fn strobe(g: &Games.Game, sector: u32 in 0..Games.sectors_most, dark: i32, together: bool) {
+  let l = &g.movers[begin_light(&g, sector, .strobe)]
+  l.dark_time = dark
+  l.bright_time = 5
+  if l.low == l.high { l.low = 0 }
+  l.count = if together then 1 else (Fixeds.draw(&g.play_dice) & 7) + 1
+}
+
+/// Has the light of each sector with [tag] flash.
+export positional fn strobe_tagged(g: &Games.Game, tag: i32) {
+  var s: i32 in -1..Games.sectors_most = tagged(&g, tag, -1)
+  while s >= 0 bound Games.sectors_most else { return } {
+    let sector: u32 in 0..Games.sectors_most = u32(s)
+    if g.sectors[sector].mover == 0 { strobe(&g, sector, 35, false) }
+    s = tagged(&g, tag, s)
+  }
+}
+
+/// Makes each sector with [tag] as dark as the darkest around it.
+export positional fn darken(g: &Games.Game, tag: i32) {
+  for i in 0..g.sector_count {
+    if g.sectors[i].tag == tag { g.sectors[i].light = i16(least_light(&g, i, g.sectors[i].light)) else 0 }
+  }
+}
+
+/// Gives each sector with [tag] the light [bright], or with 0 that of the brightest around the first one, and from then
+/// on what that gave.
+export positional fn lighten(g: &Games.Game, tag: i32, bright: i32) {
+  var light = bright
+  for i in 0..g.sector_count {
+    if g.sectors[i].tag != tag { continue }
+    if light == 0 {
+      for k in 0..g.sectors[i].lines_count {
+        let o = other(&g, i, k) else { continue }
+        light = max(light, g.sectors[o].light)
+      }
+    }
+    g.sectors[i].light = i16(light) else 0
+  }
+}
+
+/// Gives a light its turn.
+export positional fn turn_light(g: &Games.Game, l: &Games.Mover) {
+  let s = &g.sectors[l.sector]
+  match l.moves {
+    flicker {
+      wrap(l.count -= 1)
+      if l.count != 0 { return }
+      let amount = (Fixeds.draw(&g.play_dice) & 3) * 16
+      s.light = i16(if s.light - amount < l.low then l.low else wrap(l.high - amount)) else 0
+      l.count = 4
+    }
+    flash {
+      wrap(l.count -= 1)
+      if l.count != 0 { return }
+      let bright = s.light == l.high
+      s.light = i16(if bright then l.low else l.high) else 0
+      l.count = (Fixeds.draw(&g.play_dice) & (if bright then 7 else 64)) + 1
+    }
+    strobe {
+      wrap(l.count -= 1)
+      if l.count != 0 { return }
+      let dark = s.light == l.low
+      s.light = i16(if dark then l.high else l.low) else 0
+      l.count = if dark then l.bright_time else l.dark_time
+    }
+    glow {
+      let next = i32(s.light) + (if l.direction < 0 then -8 else 8)
+      if l.direction < 0 {
+        if next <= l.low { l.direction = 1 } else { s.light = i16(next) else 0 }
+      } else {
+        if next >= l.high { l.direction = -1 } else { s.light = i16(next) else 0 }
+      }
+    }
+    else { }
+  }
+}
+
+/// Starts what the sectors and lines of a map that was just read do by themselves.
+export positional fn begin_level(g: &Games.Game, limit: i32) {
+  g.timer = if limit > 0 and g.deathmatch != 0 then wrap(limit * 60 * second) else -1
+  g.plats = 0
+  g.ceilings = 0
+  for i in 0..16 { g.buttons[i] = Games.Button() }
+  for i in 0..g.sector_count {
+    match g.sectors[i].special {
+      1 {
+        let l = &g.movers[begin_light(&g, i, .flash)]
+        l.count = (Fixeds.draw(&g.play_dice) & 64) + 1
+      }
+      2 { strobe(&g, i, 15, false) }
+      3 { strobe(&g, i, 35, false) }
+      4 {
+        strobe(&g, i, 15, false)
+        g.sectors[i].special = 4
+      }
+      8 { g.movers[begin_light(&g, i, .glow)].direction = -1 }
+      9 { wrap(g.total_secrets += 1) }
+      10 { close_in_30(&g, i) }
+      12 { strobe(&g, i, 35, true) }
+      13 { strobe(&g, i, 15, true) }
+      14 { open_in_5_minutes(&g, i) }
+      17 {
+        let l = &g.movers[begin_light(&g, i, .flicker)]
+        wrap(l.low += 16)
+        l.count = 4
+      }
+      else { }
+    }
+  }
+  g.scrolling_count = 0
+  for i in 0..g.line_count {
+    let n = g.scrolling_count
+    if g.lines[i].special == 48 and n < 1024 {
+      g.scrolling[n] = i
+      g.scrolling_count = n + 1
+    }
+  }
+}

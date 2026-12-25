@@ -1,0 +1,127 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Which sounds play at once, and how loud and from where: a sound takes a voice from one that counts for less. What
+/// they sound like is made elsewhere.
+module Sounds
+import Fixeds
+import Games
+import Noises
+
+const clip: i32 = 1200 * Fixeds.unit
+const near: i32 = 200 * Fixeds.unit
+const swing: i32 = 96 * Fixeds.unit
+const middle: i32 = 128
+
+struct Place { x: i32 y: i32 }
+positional fn place(g: &Games.Game, origin: u32) -> Place {
+  if origin >= Games.from_sector {
+    let s = &g.sectors[origin - Games.from_sector] else { return Place(x = 0, y = 0) }
+    return Place(x = s.sound_x, y = s.sound_y)
+  }
+  let t = &g.things[origin] else { return Place(x = 0, y = 0) }
+  return Place(x = t.x, y = t.y)
+}
+
+// How a sound from there is heard here.
+struct Heard { loudness: i32 separation: i32 }
+
+positional fn heard(g: &Games.Game, origin: u32) -> Heard {
+  let whole = i32(g.noise_volume) * 8
+  let ear = &g.things[g.players[g.console].thing]
+  if origin == 0 or origin == ear.id { return Heard(loudness = whole, separation = middle) }
+  let from = place(&g, origin)
+  let far = Fixeds.about_distance(wrap(ear.x - from.x), wrap(ear.y - from.y))
+  if g.map != 8 and far > clip { return Heard(loudness = 0, separation = middle) }
+  let to = Fixeds.angle_to(ear.x, ear.y, from.x, from.y)
+  let angle: u32 = if to > ear.angle then to - ear.angle else wrap(to + (0xFFFFFFFF - ear.angle))
+  let side: i32 = middle - (Fixeds.mul(swing, Fixeds.sine(angle)) >> 16)
+  let left = (clip - clamp(far, near, clip)) >> 16
+  let loudness = if far < near then whole
+      else if g.map == 8 then 15 + (whole - 15) * left / 1000 else whole * left / 1000
+  return Heard(loudness = loudness, separation = if from.x == ear.x and from.y == ear.y then middle else side)
+}
+
+/// Ends the sound that comes from [origin].
+export positional fn stop(g: &Games.Game, origin: u32) {
+  for i in 0..Games.voices_most {
+    if g.voices[i].noise != 0 and g.voices[i].origin == origin {
+      g.voices[i].noise = 0
+      return
+    }
+  }
+}
+
+// The voice for a sound of this weight, or `none` if all that play count for more.
+positional fn free_voice(g: &Games.Game, origin: u32, priority: i32) -> u32 in 0..Games.voices_most? {
+  for i in 0..Games.voices_most {
+    if g.voices[i].noise == 0 or (origin != 0 and g.voices[i].origin == origin) { return i }
+  }
+  return first(for i in 0..Games.voices_most where g.voices[i].priority >= priority)
+}
+
+/// Begins the sound [noise] at [origin], if it can be heard.
+export positional fn start(g: &Games.Game, origin: u32, noise: u32 in 1..Noises.count) {
+  let how = heard(&g, origin)
+  if how.loudness <= 0 { return }
+  // The program of the time had these draws, and nothing came of them.
+  if noise != Noises.sfx_itemup and noise != Noises.sfx_tink { let _ = Fixeds.draw(&g.other_dice) }
+  stop(&g, origin)
+  let priority = i32(Noises.noises[noise].priority)
+  let at = free_voice(&g, origin, priority) else { return }
+  g.voices[at] = Games.Voice(
+    noise = noise,
+    origin = origin,
+    loudness = how.loudness,
+    separation = how.separation,
+    priority = priority,
+  )
+}
+
+/// Begins the sound at the thing [from].
+export positional fn start_at(g: &Games.Game, from: &Games.Thing, noise: u32 in 0..Noises.count) {
+  if noise != 0 { start(&g, from.id, noise) }
+}
+/// Begins the sound in the middle of [sector].
+export positional fn start_in(g: &Games.Game, sector: u32 in 0..Games.sectors_most, noise: u32 in 1..Noises.count) {
+  start(&g, Games.from_sector + sector, noise)
+}
+
+/// Follows what moved since the last tic, and silences what is too far away now.
+export positional fn follow(g: &Games.Game) {
+  for i in 0..Games.voices_most {
+    if g.voices[i].noise == 0 { continue }
+    let how = heard(&g, g.voices[i].origin)
+    if how.loudness <= 0 {
+      g.voices[i].noise = 0
+      continue
+    }
+    g.voices[i].loudness = how.loudness
+    g.voices[i].separation = how.separation
+  }
+}
+
+/// Begins the piece of music [music], unless it plays already.
+export positional fn play(g: &Games.Game, music: u32 in 0..Noises.music_count, loops: bool) {
+  if g.music == music { return }
+  g.music = music
+  g.music_loops = loops
+  wrap(g.music_begun += 1)
+}
+
+const fourth: [u8; 9] = [
+  Noises.mus_e3m4, Noises.mus_e3m2, Noises.mus_e3m3, Noises.mus_e1m5, Noises.mus_e2m7, Noises.mus_e2m4,
+  Noises.mus_e2m6, Noises.mus_e2m5, Noises.mus_e1m9
+]
+
+/// Silences everything, and begins the music of the level.
+export positional fn begin_level(g: &Games.Game) {
+  for i in 0..Games.voices_most { g.voices[i].noise = 0 }
+  let map = clamp(g.map, 1, 32) - 1
+  if g.mode == .commercial {
+    play(&g, min(Noises.mus_runnin + u32(map), Noises.music_count - 1), true)
+  } else if g.episode < 4 {
+    play(&g, Noises.mus_e1m1 + u32((clamp(g.episode, 1, 3) - 1) * 9 + min(map, 8)), true)
+  } else {
+    play(&g, fourth[min(map, 8)], true)
+  }
+}

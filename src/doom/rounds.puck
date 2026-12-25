@@ -1,0 +1,364 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// How a game goes from level to level: what begins one, brings players back to life, counts at its end and says which
+/// is next, and what a demo plays.
+module Rounds
+import Actors
+import Catalogs
+import Chains
+import Fixeds
+import Games
+import Levels
+import Movers
+import Noises
+import Reach
+import Sounds
+import States
+import Wads
+
+/// Finds out which game the data files have, and reads what it draws with. Returns `false` if they have none.
+export positional fn open(g: &Games.Game, of: &Wads.Files) -> bool {
+  let main = of.all[0] else { return false }
+  if not Wads.is_wad(main, true) { return false }
+  let has = stack([bool; 4])
+  let marks: [[u8]] = ["MAP01", "E4M1", "E3M1", "E1M1"]
+  for i in 0..4 { has[i] = Wads.find(&of, Wads.name(marks[i])) != Wads.none }
+  g.mode = if has[0] then .commercial else if has[1] then .retail else if has[2] then .registered else .shareware
+  if not has[0] and not has[3] { return false }
+  g.final = Wads.find(&of, Wads.name("REDTNT2")) != Wads.none or Wads.find(&of, Wads.name("CAMO1")) != Wads.none
+  // The program with the fourth episode has other rules for a skull that hits the floor and for the last map.
+  g.ultimate = g.mode == .retail or g.final
+  g.has_secrets = Wads.find(&of, Wads.name("MAP31")) != Wads.none
+  Catalogs.read(&g.catalog, &of, match g.mode { commercial { 3 } shareware { 1 } else { 2 } })
+  return true
+}
+
+/// Begins the level that the game says, and returns `false` if the data files do not have it.
+export positional fn begin_level(g: &Games.Game, of: &Wads.Files) -> bool {
+  let at = Wads.find(&of, Levels.name_of(g.mode, g.episode, g.map))
+  g.level_start_tic = g.tic
+  g.stage = .level
+  g.action = .nothing
+  for p in 0..4 {
+    let own = &g.players[p]
+    if g.playing[p] and own.living == .dead { own.living = .reborn }
+    for i in 0..4 { own.frags[i] = 0 }
+    own.kills = 0
+    own.secrets = 0
+    own.items = 0
+  }
+  g.total_kills = 0
+  g.total_items = 0
+  g.total_secrets = 0
+  g.outcome.frags = 0
+  g.outcome.par = 180
+  g.players[g.console].view_z = 1
+  Sounds.begin_level(&g)
+  Chains.clear(&g)
+  g.level_time = 0
+  if at == Wads.none { return false }
+  if not Levels.load(&g, &g.catalog, &of, at) { return false }
+  g.body_slot = 0
+  g.fight_start_count = 0
+  for i in 0..4 { g.start_seen[i] = false }
+  let things = Wads.lump(&of, sat(at + u32(Levels.Lump.things)))
+  for i in 0..u32(min(length(things) / 10, 65535)) {
+    let spot = Levels.spot(things, i)
+    // The first game does not know these, and stops reading at one.
+    if g.mode != .commercial {
+      match spot.type { 64..=69, 71, 84, 88, 89 { break } else { } }
+    }
+    Actors.spawn_spot(&g, spot)
+  }
+  if g.deathmatch != 0 {
+    for p in 0..4 {
+      if not g.playing[p] { continue }
+      g.players[p].thing = 0
+      fight_spawn(&g, p)
+    }
+  }
+  g.respawn_head = 0
+  g.respawn_tail = 0
+  Movers.begin_level(&g, 0)
+  g.display = g.console
+  g.paused = false
+  return true
+}
+
+/// Begins a new game at this map.
+export positional fn begin_game(g: &Games.Game, of: &Wads.Files, skill: u32, episode: i32, map: i32) -> bool {
+  g.paused = false
+  g.skill = min(skill, 4)
+  g.episode = if g.ultimate then (if episode == 0 then 4 else episode) else clamp(episode, 1, 3)
+  if g.episode > 1 and g.mode == .shareware { g.episode = 1 }
+  g.map = max(if g.mode == .commercial then map else min(map, 9), 1)
+  g.play_dice.at = 0
+  g.other_dice.at = 0
+  g.respawn = g.skill == 4 or g.respawn_asked
+  g.fast = g.skill == 4 or g.fast_asked
+  for p in 0..4 { g.players[p].living = .reborn }
+  g.user_game = true
+  g.demo_playing = false
+  g.automap = false
+  let sky = if g.mode == .commercial then (if g.map < 12 then "SKY1" else if g.map < 21 then "SKY2" else "SKY3")
+      else match g.episode { 2 { "SKY2" } 3 { "SKY3" } 4 { "SKY4" } else { "SKY1" } }
+  g.sky = Catalogs.texture(&g.catalog, Wads.name(sky))
+  return begin_level(&g, &of)
+}
+
+/// Forgets what a demo or the words of the start asked for, for a game that a player begins from the menu.
+export positional fn begin_alone(g: &Games.Game) {
+  g.demo_playing = false
+  g.net_demo = false
+  g.net_game = false
+  g.deathmatch = 0
+  for p in 1..4 { g.playing[p] = false }
+  g.playing[0] = true
+  g.respawn_asked = false
+  g.fast_asked = false
+  g.no_monsters = false
+  g.console = 0
+}
+
+// ---- Players who come back
+
+// Where the mist of who arrives is, seen from the spot. At four of the eight angles the source reads the wrong table.
+positional fn mist(degrees: i32) -> Games.Way {
+  let at = degrees / 45
+  match at {
+    4 { return Games.Way(x = Fixeds.tangent(2048), y = Fixeds.tangent(0)) }
+    5 { return Games.Way(x = Fixeds.tangent(3072), y = Fixeds.tangent(1024)) }
+    6 { return Games.Way(x = Fixeds.sine(0), y = Fixeds.tangent(2048)) }
+    7 { return Games.Way(x = Fixeds.sine(1024 << 19), y = Fixeds.tangent(3072)) }
+    else {
+      let angle: u32 = wrap(i64(Fixeds.ang45) * at)
+      return Games.Way(x = Fixeds.cosine(angle), y = Fixeds.sine(angle))
+    }
+  }
+}
+
+// Whether the player [p] can stand there, who leaves his body behind.
+positional fn check_spot(g: &Games.Game, p: u32 in 0..4, spot: Games.Spot) -> bool {
+  let x = spot.x * Fixeds.unit
+  let y = spot.y * Fixeds.unit
+  if g.players[p].thing == 0 {
+    for i in 0..p { if g.things[g.players[i].thing].x == x and g.things[g.players[i].thing].y == y { return false } }
+    return true
+  }
+  if not Actors.check_position(&g, &g.things[g.players[p].thing], x, y) { return false }
+  let slot = g.body_slot % 32
+  if g.body_slot >= 32 { Actors.remove(&g, &g.things[g.bodies[slot]]) }
+  g.bodies[slot] = g.players[p].thing
+  wrap(g.body_slot += 1)
+  let floor = g.sectors[g.subsectors[Reach.subsector_at(&g, x, y)].sector].floor
+  let by = mist(spot.angle)
+  let fog = Actors.spawn(&g, wrap(x + 20 * by.x), wrap(y + 20 * by.y), floor, States.MT_TFOG)
+  if g.players[g.console].view_z != 1 { Sounds.start(&g, fog, Noises.sfx_telept) }
+  return true
+}
+
+positional fn spawn_as(g: &Games.Game, p: u32 in 0..4, spot: Games.Spot) {
+  var own = spot
+  own.type = p + 1
+  Actors.spawn_player(&g, own)
+}
+
+positional fn fight_spawn(g: &Games.Game, p: u32 in 0..4) {
+  let count = g.fight_start_count
+  if count != 0 {
+    for turn in 0..20 {
+      let spot = g.fight_starts[u32(Fixeds.draw(&g.play_dice)) % count]
+      if check_spot(&g, p, spot) {
+        spawn_as(&g, p, spot)
+        return
+      }
+    }
+  }
+  spawn_as(&g, p, g.starts[p])
+}
+
+/// Brings the player [p] back: alone the level begins again, and with others he comes to his place or to a free one.
+export positional fn bring_back(g: &Games.Game, p: u32 in 0..4) {
+  if not g.net_game {
+    g.action = .load_level
+    return
+  }
+  g.things[g.players[p].thing].player = 0
+  if g.deathmatch != 0 {
+    fight_spawn(&g, p)
+    return
+  }
+  if check_spot(&g, p, g.starts[p]) {
+    spawn_as(&g, p, g.starts[p])
+    return
+  }
+  for i in 0..4 {
+    if check_spot(&g, p, g.starts[i]) {
+      spawn_as(&g, p, g.starts[i])
+      return
+    }
+  }
+  spawn_as(&g, p, g.starts[p])
+}
+
+// ---- The end of a level
+
+const pars: [[u16; 10]; 4] = [
+  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  [0, 30, 75, 120, 90, 165, 180, 180, 30, 165],
+  [0, 90, 90, 90, 120, 90, 360, 240, 30, 170],
+  [0, 90, 45, 90, 150, 90, 90, 165, 30, 135]
+]
+const second_pars: [u16; 32] = [
+  30, 90, 120, 120, 90, 150, 120, 120, 270, 90, 210, 150, 150, 150, 210, 150, 420, 150, 210, 150, 240, 150, 180, 150,
+  150, 300, 330, 420, 300, 180, 120, 30
+]
+
+/// Ends the level: counts what was done and says which one is next, for the intermission. Returns `false` where the
+/// story ends an episode instead.
+export positional fn finish_level(g: &Games.Game) -> bool {
+  g.action = .nothing
+  for p in 0..4 {
+    if not g.playing[p] { continue }
+    let own = &g.players[p]
+    for i in 0..6 {
+      own.powers[i] = 0
+      own.cards[i] = false
+    }
+    let mo = &g.things[own.thing]
+    mo.flags = mo.flags & ~States.MF_SHADOW
+    own.extra_light = 0
+    own.fixed_colormap = 0
+    own.damage_count = 0
+    own.bonus_count = 0
+  }
+  g.automap = false
+  let second = g.mode == .commercial
+  if not second and g.map == 8 {
+    g.action = .victory
+    return false
+  }
+  if not second and g.map == 9 { for p in 0..4 { g.players[p].did_secret = true } }
+  let o = &g.outcome
+  o.did_secret = g.players[g.console].did_secret
+  o.episode = wrap(g.episode - 1)
+  o.last = wrap(g.map - 1)
+  o.next = if second then (
+        if g.secret_exit and g.map == 15 then 30 else if g.secret_exit and g.map == 31 then 31
+        else if not g.secret_exit and (g.map == 31 or g.map == 32) then 15 else g.map
+      ) else if g.secret_exit then 8
+      else if g.map == 9 then match g.episode { 1 { 3 } 2 { 5 } 3 { 6 } else { 2 } } else g.map
+  o.kills = g.total_kills
+  o.items = g.total_items
+  o.secrets = g.total_secrets
+  o.frags = 0
+  o.par = 35 * (if second then i32(second_pars[g.map - 1] else 0) else if g.episode < 4 then i32(pars[clamp(g.episode, 0, 3)][clamp(g.map, 0, 9)]) else i32(second_pars[g.map] else 0))
+  o.own = g.console
+  for p in 0..4 {
+    let own = &g.players[p]
+    let to = &o.players[p]
+    to.playing = g.playing[p]
+    to.kills = own.kills
+    to.items = own.items
+    to.secrets = own.secrets
+    to.time = g.level_time
+    for i in 0..4 { to.frags[i] = own.frags[i] }
+  }
+  g.stage = .intermission
+  return true
+}
+
+/// Goes on to the next level.
+export positional fn go_on(g: &Games.Game, of: &Wads.Files) -> bool {
+  g.map = wrap(g.outcome.next + 1)
+  return begin_level(&g, &of)
+}
+
+// ---- Demos
+
+const demo_version: u32 = 109
+const demo_end: u32 = 0x80
+
+/// Begins the game of the demo in the lump [lump]. Returns `false` if there is none that this can play.
+export positional fn begin_demo(g: &Games.Game, of: &Wads.Files, lump: u32) -> bool {
+  let v = Wads.lump(&of, lump)
+  g.action = .nothing
+  if Wads.u8_at(v, 0) != demo_version or length(v) < 14 { return false }
+  g.deathmatch = min(Wads.u8_at(v, 4), 2)
+  g.respawn_asked = Wads.u8_at(v, 5) != 0
+  g.fast_asked = Wads.u8_at(v, 6) != 0
+  g.no_monsters = Wads.u8_at(v, 7) != 0
+  g.console = Wads.u8_at(v, 8) & 3
+  for p in 0..4 { g.playing[p] = Wads.u8_at(v, 9 + p) != 0 }
+  g.net_demo = g.playing[1]
+  if g.net_demo { g.net_game = true }
+  // A shot that follows its target turns at every fourth tic of the program. Here these are counted from the demo on.
+  g.tic = 0
+  let good = begin_game(&g, &of, Wads.u8_at(v, 1), Wads.u8_at(v, 2), Wads.u8_at(v, 3))
+  g.user_game = false
+  g.demo_playing = true
+  g.demo = lump
+  g.demo_at = 13
+  return good
+}
+
+/// Reads from the demo what the player [p] does in this tic. Returns `false` at its end.
+export positional fn read_demo(g: &Games.Game, of: &Wads.Files, p: u32 in 0..4) -> bool {
+  let v = Wads.lump(&of, g.demo)
+  let at = u64(g.demo_at)
+  if Wads.u8_at(v, at) == demo_end or at + 4 > length(v) { return false }
+  let cmd = &g.players[p].cmd
+  cmd.forward = wrap(i8(wrap(Wads.u8_at(v, at))))
+  cmd.side = wrap(i8(wrap(Wads.u8_at(v, at + 1))))
+  cmd.turn = wrap(i16(wrap(Wads.u8_at(v, at + 2) << 8)))
+  cmd.buttons = wrap(Wads.u8_at(v, at + 3))
+  wrap(g.demo_at += 4)
+  return true
+}
+
+/// Ends the demo, and forgets for whom it was.
+export positional fn end_demo(g: &Games.Game) { begin_alone(&g) }
+
+positional fn mixed(h: u64, all: [i32]) -> u64 {
+  var out = h
+  for x in all { out = hash(x, out) }
+  return out
+}
+
+/// A number that two runs share only if all that a level is made of is the same in both: players, things, sectors,
+/// sides and lines, movers, and how far the random numbers are.
+export positional fn digest(g: &Games.Game) -> u64 {
+  var h: u64 = hash(g.play_dice.at, u64(wrap(u32(g.level_time))))
+  for p in 0..4 {
+    let own = &g.players[p]
+    h = hash(own.living, h)
+    h = hash(own.cmd, h)
+    h = mixed(h, [own.view_z, own.view_height, own.bob, own.health, own.armor, own.armor_type, own.refire, own.kills, own.items, own.secrets, own.damage_count, own.bonus_count])
+    for x in own.powers { h = hash(x, h) }
+    for x in own.ammo { h = hash(x, h) }
+    for x in own.overlays { h = hash(x, h) }
+    h = hash(own.ready, h)
+  }
+  var k: u32 in 0..Games.thinkers_most = g.next[0]
+  for turn in 0..Games.thinkers_most {
+    if k == 0 { break }
+    if k < Games.things_most {
+      let mo = &g.things[k]
+      h = mixed(h, [mo.x, mo.y, mo.z, mo.mom_x, mo.mom_y, mo.mom_z, mo.health, mo.tics, mo.floor_z, mo.ceiling_z, mo.move_count, mo.threshold, mo.reaction_time])
+      h = mixed(h, [wrap(mo.angle), wrap(mo.flags), i32(mo.state), i32(mo.type), mo.move_dir])
+    } else {
+      let m = &g.movers[k % Games.things_most % Games.movers_most]
+      h = mixed(h, [m.direction, m.speed, m.low, m.high, m.wait, m.count])
+      h = hash(m.moves, h)
+      h = hash(m.sector, h)
+    }
+    k = g.next[k]
+  }
+  for i in 0..g.sector_count {
+    let s = &g.sectors[i]
+    h = mixed(h, [s.floor, s.ceiling, i32(s.light), i32(s.special)])
+  }
+  for i in 0..g.side_count { h = hash(g.sides[i], h) }
+  for i in 0..g.line_count { h = hash(g.lines[i].special, h) }
+  return h
+}

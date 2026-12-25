@@ -1,0 +1,267 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Reads a map from the data files into the game: its lines, sides and sectors, the parts into which it is cut, and the
+/// cells that tell what is near.
+module Levels
+import Catalogs
+import Fixeds
+import Games
+import Wads
+
+/// The lumps of a map behind its name, in their order.
+export enum Lump: u32 {
+  things = 1 lines = 2 sides = 3 vertexes = 4 segs = 5 subsectors = 6 nodes = 7 sectors = 8 reject = 9 blocks = 10
+}
+
+/// The name of the map of the game: `E1M1` or `MAP01`.
+export positional fn name_of(mode: Games.Mode, episode: i32, map: i32) -> u64 {
+  let m = u32(map) else 0
+  let digits = u64('0' + m / 10 % 10) | (u64('0' + m % 10) << 8)
+  if mode == .commercial { return Wads.name("MAP") | (digits << 24) }
+  let e = u32(episode) else 0
+  return u64('E') | (u64('0' + e % 10) << 8) | (u64('M') << 16) | ((digits >> 8) << 24)
+}
+example {
+  name_of(.shareware, 1, 5) == Wads.name("E1M5")
+  name_of(.commercial, 1, 7) == Wads.name("MAP07") and name_of(.commercial, 1, 31) == Wads.name("MAP31")
+}
+
+/// The spot [nth] of the things of a map.
+export positional fn spot(things: [u8], nth: u32) -> Games.Spot {
+  let at = u64(nth) * 10
+  return Games.Spot(
+    x = Wads.i16_at(things, at),
+    y = Wads.i16_at(things, at + 2),
+    angle = Wads.i16_at(things, at + 4),
+    type = Wads.i16_at(things, at + 6),
+    options = Wads.i16_at(things, at + 8),
+  )
+}
+
+positional fn whole(v: [u8], at: u64) -> i32 { return Wads.i16_at(v, at) * Fixeds.unit }
+
+// How many entries of [bytes] bytes the lump has, but at most [most].
+positional fn entries(v: [u8], bytes: u32 in 1..=64, most: u32) -> u32 in 0..=most { return min(length(v) / bytes, most) }
+
+/// Reads the map whose name is the lump number [at]. Its things and what its lines and sectors do come later. Returns
+/// `false` if the map is no map, or larger than the game has room for.
+export positional fn load(g: &Games.Game, c: &Catalogs.Catalog, of: &Wads.Files, at: u32) -> bool {
+  let blocks = Wads.lump(&of, sat(at + u32(Lump.blocks)))
+  let vertexes = Wads.lump(&of, sat(at + u32(Lump.vertexes)))
+  let sectors = Wads.lump(&of, sat(at + u32(Lump.sectors)))
+  let sides = Wads.lump(&of, sat(at + u32(Lump.sides)))
+  let lines = Wads.lump(&of, sat(at + u32(Lump.lines)))
+  let parts = Wads.lump(&of, sat(at + u32(Lump.subsectors)))
+  let nodes = Wads.lump(&of, sat(at + u32(Lump.nodes)))
+  let segs = Wads.lump(&of, sat(at + u32(Lump.segs)))
+  let reject = Wads.lump(&of, sat(at + u32(Lump.reject)))
+  if length(sectors) > Games.sectors_most * 26 or length(sides) > Games.sides_most * 30 { return false }
+  if length(lines) > Games.lines_most * 14 or length(segs) > Games.segs_most * 12 { return false }
+  if length(parts) > Games.nodes_most * 4 or length(nodes) > Games.nodes_most * 28 { return false }
+  if length(blocks) > Games.map_words * 2 or length(sectors) < 26 or length(blocks) < 8 { return false }
+  if not load_blocks(&g, blocks) { return false }
+  load_sectors(&g, &c, &of, sectors)
+  load_sides(&g, &c, sides)
+  load_lines(&g, lines, vertexes)
+  g.subsector_count = entries(parts, 4, Games.nodes_most)
+  for i in 0..g.subsector_count {
+    g.subsectors[i] = Games.Subsector(count = wrap(Wads.u16_at(parts, u64(i) * 4)), first = wrap(Wads.u16_at(parts, u64(i) * 4 + 2)))
+  }
+  load_nodes(&g, nodes)
+  load_segs(&g, segs, vertexes)
+  let grouped = group(&g) else { return false }
+  load_reject(&g, reject, grouped)
+  return true
+}
+
+positional fn load_blocks(g: &Games.Game, v: [u8]) -> bool {
+  g.map_x = whole(v, 0)
+  g.map_y = whole(v, 2)
+  g.map_wide = max(Wads.i16_at(v, 4), 0)
+  g.map_tall = max(Wads.i16_at(v, 6), 0)
+  if g.map_wide * g.map_tall > Games.cells_most { return false }
+  g.block_map = 0
+  for i in 0..entries(v, 2, Games.map_words) { g.block_map[i] = wrap(Wads.u16_at(v, u64(i) * 2)) }
+  g.cells = 0
+  return true
+}
+
+positional fn load_sectors(g: &Games.Game, c: &Catalogs.Catalog, of: &Wads.Files, v: [u8]) {
+  g.sector_count = entries(v, 26, Games.sectors_most)
+  for i in 0..g.sector_count {
+    let at = u64(i) * 26
+    let s = &g.sectors[i]
+    s = Games.Sector()
+    s.floor = whole(v, at)
+    s.ceiling = whole(v, at + 2)
+    s.floor_flat = Catalogs.flat(&c, &of, Wads.name_at(v, at + 4))
+    s.ceiling_flat = Catalogs.flat(&c, &of, Wads.name_at(v, at + 12))
+    s.light = Wads.i16_at(v, at + 20)
+    s.special = Wads.i16_at(v, at + 22)
+    s.tag = Wads.i16_at(v, at + 24)
+  }
+}
+
+positional fn load_sides(g: &Games.Game, c: &Catalogs.Catalog, v: [u8]) {
+  g.side_count = entries(v, 30, Games.sides_most)
+  for i in 0..g.side_count {
+    let at = u64(i) * 30
+    let sector = Wads.u16_at(v, at + 28)
+    g.sides[i] = Games.Side(
+      across = whole(v, at),
+      down = whole(v, at + 2),
+      upper = Catalogs.texture(&c, Wads.name_at(v, at + 4)),
+      lower = Catalogs.texture(&c, Wads.name_at(v, at + 12)),
+      middle = Catalogs.texture(&c, Wads.name_at(v, at + 20)),
+      sector = if sector < Games.sectors_most then sector else 0,
+    )
+  }
+}
+
+// The sector on that side of a line, or [Games.none] without one.
+positional fn sector_of(g: &Games.Game, side: u32) -> u16 {
+  if side >= g.side_count or side >= Games.sides_most { return Games.none }
+  return g.sides[side].sector
+}
+
+positional fn load_lines(g: &Games.Game, v: [u8], vertexes: [u8]) {
+  g.line_count = entries(v, 14, Games.lines_most)
+  for i in 0..g.line_count {
+    let at = u64(i) * 14
+    let from = u64(Wads.u16_at(v, at)) * 4
+    let to = u64(Wads.u16_at(v, at + 2)) * 4
+    let line = &g.lines[i]
+    line = Games.Line()
+    line.x = whole(vertexes, from)
+    line.y = whole(vertexes, from + 2)
+    line.to_x = whole(vertexes, to)
+    line.to_y = whole(vertexes, to + 2)
+    line.dx = wrap(line.to_x - line.x)
+    line.dy = wrap(line.to_y - line.y)
+    line.slope = if line.dx == 0 then .upright else if line.dy == 0 then .flat
+        else if Fixeds.div(line.dy, line.dx) > 0 then .rising else .falling
+    line.box[Games.left] = min(line.x, line.to_x)
+    line.box[Games.right] = max(line.x, line.to_x)
+    line.box[Games.bottom] = min(line.y, line.to_y)
+    line.box[Games.top] = max(line.y, line.to_y)
+    line.flags = wrap(Wads.u16_at(v, at + 4))
+    line.special = Wads.i16_at(v, at + 6)
+    line.tag = Wads.i16_at(v, at + 8)
+    line.side[0] = wrap(Wads.u16_at(v, at + 10))
+    line.side[1] = wrap(Wads.u16_at(v, at + 12))
+    let front = sector_of(&g, line.side[0])
+    line.front = if front < Games.sectors_most then front else 0
+    line.back = sector_of(&g, line.side[1])
+  }
+}
+
+positional fn load_nodes(g: &Games.Game, v: [u8]) {
+  g.node_count = entries(v, 28, Games.nodes_most)
+  for i in 0..g.node_count {
+    let at = u64(i) * 28
+    let n = &g.nodes[i]
+    n.x = whole(v, at)
+    n.y = whole(v, at + 2)
+    n.dx = whole(v, at + 4)
+    n.dy = whole(v, at + 6)
+    for side in 0..2 {
+      for k in 0..4 { n.boxes[side][k] = whole(v, at + 8 + u64(side) * 8 + u64(k) * 2) }
+      n.child[side] = wrap(Wads.u16_at(v, at + 24 + u64(side) * 2))
+    }
+  }
+}
+
+positional fn load_segs(g: &Games.Game, v: [u8], vertexes: [u8]) {
+  g.seg_count = entries(v, 12, Games.segs_most)
+  for i in 0..g.seg_count {
+    let at = u64(i) * 12
+    let from = u64(Wads.u16_at(v, at)) * 4
+    let to = u64(Wads.u16_at(v, at + 2)) * 4
+    let nth = Wads.u16_at(v, at + 6)
+    let line = &g.lines[nth] else { continue }
+    let side = Wads.u16_at(v, at + 8) & 1
+    let own = line.side[side]
+    let seg = &g.segs[i]
+    seg.x = whole(vertexes, from)
+    seg.y = whole(vertexes, from + 2)
+    seg.to_x = whole(vertexes, to)
+    seg.to_y = whole(vertexes, to + 2)
+    seg.angle = Wads.u16_at(v, at + 4) << 16
+    seg.across = whole(v, at + 10)
+    seg.line = if nth < Games.lines_most then nth else 0
+    seg.side = if own < Games.sides_most then own else 0
+    seg.front = g.sides[seg.side].sector
+    seg.back = if line.flags & Games.LINE_TWO_SIDED != 0 then sector_of(&g, line.side[side ^ 1]) else Games.none
+  }
+}
+
+// Notes which lines each sector has, where it is, and in which cells its things can be. Returns how many lines the
+// sectors have together, or `none` if they are too many.
+positional fn group(g: &Games.Game) -> u32? {
+  for i in 0..g.subsector_count {
+    let seg = g.segs[g.subsectors[i].first] else { continue }
+    g.subsectors[i].sector = g.sides[seg.side].sector
+  }
+  for i in 0..g.line_count {
+    let line = &g.lines[i]
+    wrap(g.sectors[line.front].lines_count += 1)
+    if line.back != line.front {
+      if let back = &g.sectors[line.back] { wrap(back.lines_count += 1) }
+    }
+  }
+  var used: u32 = 0
+  for i in 0..g.sector_count {
+    let s = &g.sectors[i]
+    if used + s.lines_count >= Games.group_most { return none }
+    s.lines_at = u16(used) else 0
+    wrap(used += s.lines_count)
+    s.lines_count = 0
+  }
+  for i in 0..g.line_count {
+    let front = g.lines[i].front
+    let back = g.lines[i].back
+    add_line(&g, front, i)
+    if back != front and back < Games.sectors_most { add_line(&g, back, i) }
+  }
+  for i in 0..g.sector_count { bound_sector(&g, i) }
+  return used
+}
+
+positional fn add_line(g: &Games.Game, sector: u32 in 0..Games.sectors_most, line: u32 in 0..Games.lines_most) {
+  let s = &g.sectors[sector]
+  g.groups[u32(s.lines_at) + s.lines_count] = line else { return }
+  wrap(s.lines_count += 1)
+}
+
+const reach: i32 = 32 * Fixeds.unit
+positional fn bound_sector(g: &Games.Game, sector: u32 in 0..Games.sectors_most) {
+  var top = least(i32)
+  var bottom = greatest(i32)
+  var left = greatest(i32)
+  var right = least(i32)
+  let s = &g.sectors[sector]
+  for i in 0..s.lines_count {
+    let line = &g.lines[Games.line_in(&g, &s, i)]
+    top = max(top, line.box[Games.top])
+    bottom = min(bottom, line.box[Games.bottom])
+    left = min(left, line.box[Games.left])
+    right = max(right, line.box[Games.right])
+  }
+  s.sound_x = wrap(right + left) / 2
+  s.sound_y = wrap(top + bottom) / 2
+  s.box[Games.top] = min(wrap(wrap(top - g.map_y) + reach) >> 23, g.map_tall - 1)
+  s.box[Games.bottom] = max(wrap(wrap(bottom - g.map_y) - reach) >> 23, 0)
+  s.box[Games.right] = min(wrap(wrap(right - g.map_x) + reach) >> 23, g.map_wide - 1)
+  s.box[Games.left] = max(wrap(wrap(left - g.map_x) - reach) >> 23, 0)
+}
+
+// A list that is too short was read on into what lay behind it: the head of the next piece of memory, for [lines]
+// addresses of lines.
+positional fn load_reject(g: &Games.Game, v: [u8], lines: u32) {
+  let pad: &[u32] = stack([wrap(((lines * 4u64 + 3) & 0xFFFFFFFC) + 24), 0, 50, 0x1D4A11])
+  for i in 0..(g.sector_count * g.sector_count + 7) / 8 {
+    let past = sat(u64(i) - length(v))
+    g.reject[i] = if i < length(v) then v[i]
+        else if past < 16 then u8((pad[past / 4] >> (past % 4 * 8)) & 255) else 0
+  }
+}

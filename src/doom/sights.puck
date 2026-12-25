@@ -1,0 +1,89 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Whether one thing can see another.
+module Sights
+import Fixeds
+import Games
+import Reach
+
+// The line of sight, and how far up and down it can still go.
+struct Look {
+  way: Games.Way = Games.Way()
+  to_x: i32 = 0
+  to_y: i32 = 0
+  from_z: i32 = 0
+  top: i32 = 0
+  bottom: i32 = 0
+}
+
+// On which side of a line a point lies, or 2 on the line itself. The source compares an x with a y here, and the
+// demos were made with that.
+positional fn side(px: i32, py: i32, way: Games.Way) -> u32 in 0..=2 {
+  if way.dx == 0 {
+    if px == way.x { return 2 }
+    return if (px <= way.x) == (way.dy > 0) and way.dy != 0 then 1 else 0
+  }
+  if way.dy == 0 {
+    if px == way.y { return 2 }
+    return if (py <= way.y) == (way.dx < 0) then 1 else 0
+  }
+  let to_x: i32 = wrap(px - way.x)
+  let to_y: i32 = wrap(py - way.y)
+  let a: i32 = wrap((way.dy >> 16) * (to_x >> 16))
+  let b: i32 = wrap((to_y >> 16) * (way.dx >> 16))
+  return if b < a then 0 else if a == b then 2 else 1
+}
+
+// Whether nothing in the part [at] of the map ends the sight.
+positional fn crosses_part(g: &Games.Game, look: &Look, at: u32) -> bool {
+  let part = g.subsectors[at & (Games.nodes_most - 1)]
+  for i in 0..part.count {
+    let seg = g.segs[part.first + i] else { return true }
+    let line = &g.lines[seg.line]
+    if line.seen == g.seen { continue }
+    line.seen = g.seen
+    if side(line.x, line.y, look.way) == side(line.to_x, line.to_y, look.way) { continue }
+    let own = Games.Way(x = line.x, y = line.y, dx = wrap(line.to_x - line.x), dy = wrap(line.to_y - line.y))
+    if side(look.way.x, look.way.y, own) == side(look.to_x, look.to_y, own) { continue }
+    if line.back == Games.none or line.flags & Games.LINE_TWO_SIDED == 0 { return false }
+    let front = &g.sectors[seg.front]
+    let back = &g.sectors[seg.back] else { return false }
+    if front.floor == back.floor and front.ceiling == back.ceiling { continue }
+    let open_top = min(front.ceiling, back.ceiling)
+    let open_bottom = max(front.floor, back.floor)
+    if open_bottom >= open_top { return false }
+    let frac = Reach.crossing(look.way, own)
+    if front.floor != back.floor { look.bottom = max(look.bottom, Fixeds.div(wrap(open_bottom - look.from_z), frac)) }
+    if front.ceiling != back.ceiling { look.top = min(look.top, Fixeds.div(wrap(open_top - look.from_z), frac)) }
+    if look.top <= look.bottom { return false }
+  }
+  return true
+}
+
+positional fn crosses(g: &Games.Game, look: &Look, at: u32 in 0..=65535) -> bool depth 256 bound 65536 {
+  if at & 0x8000 != 0 { return crosses_part(&g, &look, if at == 65535 then 0 else at & 0x7FFF) }
+  let n = &g.nodes[at & (Games.nodes_most - 1)]
+  let own = Games.Way(x = n.x, y = n.y, dx = n.dx, dy = n.dy)
+  let near = side(look.way.x, look.way.y, own) & 1
+  if not crosses(&g, &look, n.child[near]) { return false }
+  if near == side(look.to_x, look.to_y, own) { return true }
+  return crosses(&g, &look, n.child[near ^ 1])
+}
+
+/// Whether [from] can see [to]: no line between them leaves too little open.
+export positional fn sees(g: &Games.Game, from: &Games.Thing, to: &Games.Thing) -> bool {
+  let bit = u32(from.sector) * g.sector_count + to.sector
+  if (g.reject[bit >> 3] >> (bit & 7)) & 1 != 0 { return false }
+  wrap(g.seen += 1)
+  let z: i32 = wrap(from.z + from.height - (from.height >> 2))
+  let look = stack(Look(
+    way = Games.Way(x = from.x, y = from.y, dx = wrap(to.x - from.x), dy = wrap(to.y - from.y)),
+    to_x = to.x,
+    to_y = to.y,
+    from_z = z,
+    top = wrap(to.z + to.height - z),
+    bottom = wrap(to.z - z),
+  ))
+  if g.node_count == 0 { return crosses_part(&g, &look, 0) }
+  return crosses(&g, &look, g.node_count - 1)
+}

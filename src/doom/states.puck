@@ -1,0 +1,2462 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// What each thing of the game does in what order: the rows of its states, and what each kind of thing is.
+module States
+
+/// What a state does when it begins.
+export enum Act {
+  nothing light0 weapon_ready lower raise punch re_fire fire_pistol light1 fire_shotgun light2
+  fire_shotgun2 check_reload open_shotgun2 load_shotgun2 close_shotgun2 fire_c_gun gun_flash fire_missile
+  saw fire_plasma bf_gsound fire_bfg bfg_spray explode pain player_scream fall x_scream look chase
+  face_target pos_attack scream s_pos_attack vile_chase vile_start vile_target vile_attack start_fire
+  fire fire_crackle tracer skel_whoosh skel_fist skel_missile fat_raise fat_attack1 fat_attack2
+  fat_attack3 boss_death c_pos_attack c_pos_refire troop_attack sarg_attack head_attack bruis_attack
+  skull_attack metal spid_refire baby_metal bspi_attack hoof cyber_attack pain_attack pain_die keen_die
+  brain_pain brain_scream brain_die brain_awake brain_spit spawn_sound spawn_fly brain_explode
+}
+
+/// One state: the picture that it shows, for how many tics, what it does first, and the one behind it.
+export positional struct State {
+  sprite: u8 in 0..138
+  frame: u16           /// the letter of the picture, and [full_bright]
+  tics: i16            /// -1 for one that stays
+  act: Act
+  next: u16 in 0..967
+}
+
+/// Set in [State.frame] where the picture is as bright as it can be, wherever it stands.
+export const full_bright: u32 = 0x8000
+/// How many states there are.
+export const count: u32 = 967
+/// How many names of pictures there are.
+export const sprite_count: u32 = 138
+/// How many kinds of things there are.
+export const kind_count: u32 = 137
+
+/// The four letters with which the pictures of each sprite begin.
+export const sprites: [[u8; 4]; 138] = [
+  "TROO", "SHTG", "PUNG", "PISG", "PISF", "SHTF", "SHT2", "CHGG", "CHGF", "MISG", "MISF", "SAWG", "PLSG", "PLSF",
+  "BFGG", "BFGF", "BLUD", "PUFF", "BAL1", "BAL2", "PLSS", "PLSE", "MISL", "BFS1", "BFE1", "BFE2", "TFOG", "IFOG",
+  "PLAY", "POSS", "SPOS", "VILE", "FIRE", "FATB", "FBXP", "SKEL", "MANF", "FATT", "CPOS", "SARG", "HEAD", "BAL7",
+  "BOSS", "BOS2", "SKUL", "SPID", "BSPI", "APLS", "APBX", "CYBR", "PAIN", "SSWV", "KEEN", "BBRN", "BOSF", "ARM1",
+  "ARM2", "BAR1", "BEXP", "FCAN", "BON1", "BON2", "BKEY", "RKEY", "YKEY", "BSKU", "RSKU", "YSKU", "STIM", "MEDI",
+  "SOUL", "PINV", "PSTR", "PINS", "MEGA", "SUIT", "PMAP", "PVIS", "CLIP", "AMMO", "ROCK", "BROK", "CELL", "CELP",
+  "SHEL", "SBOX", "BPAK", "BFUG", "MGUN", "CSAW", "LAUN", "PLAS", "SHOT", "SGN2", "COLU", "SMT2", "GOR1", "POL2",
+  "POL5", "POL4", "POL3", "POL1", "POL6", "GOR2", "GOR3", "GOR4", "GOR5", "SMIT", "COL1", "COL2", "COL3", "COL4",
+  "CAND", "CBRA", "COL6", "TRE1", "TRE2", "ELEC", "CEYE", "FSKU", "COL5", "TBLU", "TGRN", "TRED", "SMBT", "SMGT",
+  "SMRT", "HDB1", "HDB2", "HDB3", "HDB4", "HDB5", "HDB6", "POB1", "POB2", "BRS1", "TLMP", "TLP2"
+]
+
+/// The states by their numbers.
+export const states: [State; 967] = [
+  (0, 0, -1, .nothing, 0),
+  (1, 4, 0, .light0, 0),
+  (2, 0, 1, .weapon_ready, 2),
+  (2, 0, 1, .lower, 3),
+  (2, 0, 1, .raise, 4),
+  (2, 1, 4, .nothing, 6),
+  (2, 2, 4, .punch, 7),
+  (2, 3, 5, .nothing, 8),
+  (2, 2, 4, .nothing, 9),
+  (2, 1, 5, .re_fire, 2),
+  (3, 0, 1, .weapon_ready, 10),
+  (3, 0, 1, .lower, 11),
+  (3, 0, 1, .raise, 12),
+  (3, 0, 4, .nothing, 14),
+  (3, 1, 6, .fire_pistol, 15),
+  (3, 2, 4, .nothing, 16),
+  (3, 1, 5, .re_fire, 10),
+  (4, 0x8000 | 0, 7, .light1, 1),
+  (1, 0, 1, .weapon_ready, 18),
+  (1, 0, 1, .lower, 19),
+  (1, 0, 1, .raise, 20),
+  (1, 0, 3, .nothing, 22),
+  (1, 0, 7, .fire_shotgun, 23),
+  (1, 1, 5, .nothing, 24),
+  (1, 2, 5, .nothing, 25),
+  (1, 3, 4, .nothing, 26),
+  (1, 2, 5, .nothing, 27),
+  (1, 1, 5, .nothing, 28),
+  (1, 0, 3, .nothing, 29),
+  (1, 0, 7, .re_fire, 18),
+  (5, 0x8000 | 0, 4, .light1, 31),
+  (5, 0x8000 | 1, 3, .light2, 1),
+  (6, 0, 1, .weapon_ready, 32),
+  (6, 0, 1, .lower, 33),
+  (6, 0, 1, .raise, 34),
+  (6, 0, 3, .nothing, 36),
+  (6, 0, 7, .fire_shotgun2, 37),
+  (6, 1, 7, .nothing, 38),
+  (6, 2, 7, .check_reload, 39),
+  (6, 3, 7, .open_shotgun2, 40),
+  (6, 4, 7, .nothing, 41),
+  (6, 5, 7, .load_shotgun2, 42),
+  (6, 6, 6, .nothing, 43),
+  (6, 7, 6, .close_shotgun2, 44),
+  (6, 0, 5, .re_fire, 32),
+  (6, 1, 7, .nothing, 46),
+  (6, 0, 3, .nothing, 33),
+  (6, 0x8000 | 8, 5, .light1, 48),
+  (6, 0x8000 | 9, 4, .light2, 1),
+  (7, 0, 1, .weapon_ready, 49),
+  (7, 0, 1, .lower, 50),
+  (7, 0, 1, .raise, 51),
+  (7, 0, 4, .fire_c_gun, 53),
+  (7, 1, 4, .fire_c_gun, 54),
+  (7, 1, 0, .re_fire, 49),
+  (8, 0x8000 | 0, 5, .light1, 1),
+  (8, 0x8000 | 1, 5, .light2, 1),
+  (9, 0, 1, .weapon_ready, 57),
+  (9, 0, 1, .lower, 58),
+  (9, 0, 1, .raise, 59),
+  (9, 1, 8, .gun_flash, 61),
+  (9, 1, 12, .fire_missile, 62),
+  (9, 1, 0, .re_fire, 57),
+  (10, 0x8000 | 0, 3, .light1, 64),
+  (10, 0x8000 | 1, 4, .nothing, 65),
+  (10, 0x8000 | 2, 4, .light2, 66),
+  (10, 0x8000 | 3, 4, .light2, 1),
+  (11, 2, 4, .weapon_ready, 68),
+  (11, 3, 4, .weapon_ready, 67),
+  (11, 2, 1, .lower, 69),
+  (11, 2, 1, .raise, 70),
+  (11, 0, 4, .saw, 72),
+  (11, 1, 4, .saw, 73),
+  (11, 1, 0, .re_fire, 67),
+  (12, 0, 1, .weapon_ready, 74),
+  (12, 0, 1, .lower, 75),
+  (12, 0, 1, .raise, 76),
+  (12, 0, 3, .fire_plasma, 78),
+  (12, 1, 20, .re_fire, 74),
+  (13, 0x8000 | 0, 4, .light1, 1),
+  (13, 0x8000 | 1, 4, .light1, 1),
+  (14, 0, 1, .weapon_ready, 81),
+  (14, 0, 1, .lower, 82),
+  (14, 0, 1, .raise, 83),
+  (14, 0, 20, .bf_gsound, 85),
+  (14, 1, 10, .gun_flash, 86),
+  (14, 1, 10, .fire_bfg, 87),
+  (14, 1, 20, .re_fire, 81),
+  (15, 0x8000 | 0, 11, .light1, 89),
+  (15, 0x8000 | 1, 6, .light2, 1),
+  (16, 2, 8, .nothing, 91),
+  (16, 1, 8, .nothing, 92),
+  (16, 0, 8, .nothing, 0),
+  (17, 0x8000 | 0, 4, .nothing, 94),
+  (17, 1, 4, .nothing, 95),
+  (17, 2, 4, .nothing, 96),
+  (17, 3, 4, .nothing, 0),
+  (18, 0x8000 | 0, 4, .nothing, 98),
+  (18, 0x8000 | 1, 4, .nothing, 97),
+  (18, 0x8000 | 2, 6, .nothing, 100),
+  (18, 0x8000 | 3, 6, .nothing, 101),
+  (18, 0x8000 | 4, 6, .nothing, 0),
+  (19, 0x8000 | 0, 4, .nothing, 103),
+  (19, 0x8000 | 1, 4, .nothing, 102),
+  (19, 0x8000 | 2, 6, .nothing, 105),
+  (19, 0x8000 | 3, 6, .nothing, 106),
+  (19, 0x8000 | 4, 6, .nothing, 0),
+  (20, 0x8000 | 0, 6, .nothing, 108),
+  (20, 0x8000 | 1, 6, .nothing, 107),
+  (21, 0x8000 | 0, 4, .nothing, 110),
+  (21, 0x8000 | 1, 4, .nothing, 111),
+  (21, 0x8000 | 2, 4, .nothing, 112),
+  (21, 0x8000 | 3, 4, .nothing, 113),
+  (21, 0x8000 | 4, 4, .nothing, 0),
+  (22, 0x8000 | 0, 1, .nothing, 114),
+  (23, 0x8000 | 0, 4, .nothing, 116),
+  (23, 0x8000 | 1, 4, .nothing, 115),
+  (24, 0x8000 | 0, 8, .nothing, 118),
+  (24, 0x8000 | 1, 8, .nothing, 119),
+  (24, 0x8000 | 2, 8, .bfg_spray, 120),
+  (24, 0x8000 | 3, 8, .nothing, 121),
+  (24, 0x8000 | 4, 8, .nothing, 122),
+  (24, 0x8000 | 5, 8, .nothing, 0),
+  (25, 0x8000 | 0, 8, .nothing, 124),
+  (25, 0x8000 | 1, 8, .nothing, 125),
+  (25, 0x8000 | 2, 8, .nothing, 126),
+  (25, 0x8000 | 3, 8, .nothing, 0),
+  (22, 0x8000 | 1, 8, .explode, 128),
+  (22, 0x8000 | 2, 6, .nothing, 129),
+  (22, 0x8000 | 3, 4, .nothing, 0),
+  (26, 0x8000 | 0, 6, .nothing, 131),
+  (26, 0x8000 | 1, 6, .nothing, 132),
+  (26, 0x8000 | 0, 6, .nothing, 133),
+  (26, 0x8000 | 1, 6, .nothing, 134),
+  (26, 0x8000 | 2, 6, .nothing, 135),
+  (26, 0x8000 | 3, 6, .nothing, 136),
+  (26, 0x8000 | 4, 6, .nothing, 137),
+  (26, 0x8000 | 5, 6, .nothing, 138),
+  (26, 0x8000 | 6, 6, .nothing, 139),
+  (26, 0x8000 | 7, 6, .nothing, 140),
+  (26, 0x8000 | 8, 6, .nothing, 141),
+  (26, 0x8000 | 9, 6, .nothing, 0),
+  (27, 0x8000 | 0, 6, .nothing, 143),
+  (27, 0x8000 | 1, 6, .nothing, 144),
+  (27, 0x8000 | 0, 6, .nothing, 145),
+  (27, 0x8000 | 1, 6, .nothing, 146),
+  (27, 0x8000 | 2, 6, .nothing, 147),
+  (27, 0x8000 | 3, 6, .nothing, 148),
+  (27, 0x8000 | 4, 6, .nothing, 0),
+  (28, 0, -1, .nothing, 0),
+  (28, 0, 4, .nothing, 151),
+  (28, 1, 4, .nothing, 152),
+  (28, 2, 4, .nothing, 153),
+  (28, 3, 4, .nothing, 150),
+  (28, 4, 12, .nothing, 149),
+  (28, 0x8000 | 5, 6, .nothing, 154),
+  (28, 6, 4, .nothing, 157),
+  (28, 6, 4, .pain, 149),
+  (28, 7, 10, .nothing, 159),
+  (28, 8, 10, .player_scream, 160),
+  (28, 9, 10, .fall, 161),
+  (28, 10, 10, .nothing, 162),
+  (28, 11, 10, .nothing, 163),
+  (28, 12, 10, .nothing, 164),
+  (28, 13, -1, .nothing, 0),
+  (28, 14, 5, .nothing, 166),
+  (28, 15, 5, .x_scream, 167),
+  (28, 16, 5, .fall, 168),
+  (28, 17, 5, .nothing, 169),
+  (28, 18, 5, .nothing, 170),
+  (28, 19, 5, .nothing, 171),
+  (28, 20, 5, .nothing, 172),
+  (28, 21, 5, .nothing, 173),
+  (28, 22, -1, .nothing, 0),
+  (29, 0, 10, .look, 175),
+  (29, 1, 10, .look, 174),
+  (29, 0, 4, .chase, 177),
+  (29, 0, 4, .chase, 178),
+  (29, 1, 4, .chase, 179),
+  (29, 1, 4, .chase, 180),
+  (29, 2, 4, .chase, 181),
+  (29, 2, 4, .chase, 182),
+  (29, 3, 4, .chase, 183),
+  (29, 3, 4, .chase, 176),
+  (29, 4, 10, .face_target, 185),
+  (29, 5, 8, .pos_attack, 186),
+  (29, 4, 8, .nothing, 176),
+  (29, 6, 3, .nothing, 188),
+  (29, 6, 3, .pain, 176),
+  (29, 7, 5, .nothing, 190),
+  (29, 8, 5, .scream, 191),
+  (29, 9, 5, .fall, 192),
+  (29, 10, 5, .nothing, 193),
+  (29, 11, -1, .nothing, 0),
+  (29, 12, 5, .nothing, 195),
+  (29, 13, 5, .x_scream, 196),
+  (29, 14, 5, .fall, 197),
+  (29, 15, 5, .nothing, 198),
+  (29, 16, 5, .nothing, 199),
+  (29, 17, 5, .nothing, 200),
+  (29, 18, 5, .nothing, 201),
+  (29, 19, 5, .nothing, 202),
+  (29, 20, -1, .nothing, 0),
+  (29, 10, 5, .nothing, 204),
+  (29, 9, 5, .nothing, 205),
+  (29, 8, 5, .nothing, 206),
+  (29, 7, 5, .nothing, 176),
+  (30, 0, 10, .look, 208),
+  (30, 1, 10, .look, 207),
+  (30, 0, 3, .chase, 210),
+  (30, 0, 3, .chase, 211),
+  (30, 1, 3, .chase, 212),
+  (30, 1, 3, .chase, 213),
+  (30, 2, 3, .chase, 214),
+  (30, 2, 3, .chase, 215),
+  (30, 3, 3, .chase, 216),
+  (30, 3, 3, .chase, 209),
+  (30, 4, 10, .face_target, 218),
+  (30, 0x8000 | 5, 10, .s_pos_attack, 219),
+  (30, 4, 10, .nothing, 209),
+  (30, 6, 3, .nothing, 221),
+  (30, 6, 3, .pain, 209),
+  (30, 7, 5, .nothing, 223),
+  (30, 8, 5, .scream, 224),
+  (30, 9, 5, .fall, 225),
+  (30, 10, 5, .nothing, 226),
+  (30, 11, -1, .nothing, 0),
+  (30, 12, 5, .nothing, 228),
+  (30, 13, 5, .x_scream, 229),
+  (30, 14, 5, .fall, 230),
+  (30, 15, 5, .nothing, 231),
+  (30, 16, 5, .nothing, 232),
+  (30, 17, 5, .nothing, 233),
+  (30, 18, 5, .nothing, 234),
+  (30, 19, 5, .nothing, 235),
+  (30, 20, -1, .nothing, 0),
+  (30, 11, 5, .nothing, 237),
+  (30, 10, 5, .nothing, 238),
+  (30, 9, 5, .nothing, 239),
+  (30, 8, 5, .nothing, 240),
+  (30, 7, 5, .nothing, 209),
+  (31, 0, 10, .look, 242),
+  (31, 1, 10, .look, 241),
+  (31, 0, 2, .vile_chase, 244),
+  (31, 0, 2, .vile_chase, 245),
+  (31, 1, 2, .vile_chase, 246),
+  (31, 1, 2, .vile_chase, 247),
+  (31, 2, 2, .vile_chase, 248),
+  (31, 2, 2, .vile_chase, 249),
+  (31, 3, 2, .vile_chase, 250),
+  (31, 3, 2, .vile_chase, 251),
+  (31, 4, 2, .vile_chase, 252),
+  (31, 4, 2, .vile_chase, 253),
+  (31, 5, 2, .vile_chase, 254),
+  (31, 5, 2, .vile_chase, 243),
+  (31, 0x8000 | 6, 0, .vile_start, 256),
+  (31, 0x8000 | 6, 10, .face_target, 257),
+  (31, 0x8000 | 7, 8, .vile_target, 258),
+  (31, 0x8000 | 8, 8, .face_target, 259),
+  (31, 0x8000 | 9, 8, .face_target, 260),
+  (31, 0x8000 | 10, 8, .face_target, 261),
+  (31, 0x8000 | 11, 8, .face_target, 262),
+  (31, 0x8000 | 12, 8, .face_target, 263),
+  (31, 0x8000 | 13, 8, .face_target, 264),
+  (31, 0x8000 | 14, 8, .vile_attack, 265),
+  (31, 0x8000 | 15, 20, .nothing, 243),
+  (31, 0x8000 | 26, 10, .nothing, 267),
+  (31, 0x8000 | 27, 10, .nothing, 268),
+  (31, 0x8000 | 28, 10, .nothing, 243),
+  (31, 16, 5, .nothing, 270),
+  (31, 16, 5, .pain, 243),
+  (31, 16, 7, .nothing, 272),
+  (31, 17, 7, .scream, 273),
+  (31, 18, 7, .fall, 274),
+  (31, 19, 7, .nothing, 275),
+  (31, 20, 7, .nothing, 276),
+  (31, 21, 7, .nothing, 277),
+  (31, 22, 7, .nothing, 278),
+  (31, 23, 5, .nothing, 279),
+  (31, 24, 5, .nothing, 280),
+  (31, 25, -1, .nothing, 0),
+  (32, 0x8000 | 0, 2, .start_fire, 282),
+  (32, 0x8000 | 1, 2, .fire, 283),
+  (32, 0x8000 | 0, 2, .fire, 284),
+  (32, 0x8000 | 1, 2, .fire, 285),
+  (32, 0x8000 | 2, 2, .fire_crackle, 286),
+  (32, 0x8000 | 1, 2, .fire, 287),
+  (32, 0x8000 | 2, 2, .fire, 288),
+  (32, 0x8000 | 1, 2, .fire, 289),
+  (32, 0x8000 | 2, 2, .fire, 290),
+  (32, 0x8000 | 3, 2, .fire, 291),
+  (32, 0x8000 | 2, 2, .fire, 292),
+  (32, 0x8000 | 3, 2, .fire, 293),
+  (32, 0x8000 | 2, 2, .fire, 294),
+  (32, 0x8000 | 3, 2, .fire, 295),
+  (32, 0x8000 | 4, 2, .fire, 296),
+  (32, 0x8000 | 3, 2, .fire, 297),
+  (32, 0x8000 | 4, 2, .fire, 298),
+  (32, 0x8000 | 3, 2, .fire, 299),
+  (32, 0x8000 | 4, 2, .fire_crackle, 300),
+  (32, 0x8000 | 5, 2, .fire, 301),
+  (32, 0x8000 | 4, 2, .fire, 302),
+  (32, 0x8000 | 5, 2, .fire, 303),
+  (32, 0x8000 | 4, 2, .fire, 304),
+  (32, 0x8000 | 5, 2, .fire, 305),
+  (32, 0x8000 | 6, 2, .fire, 306),
+  (32, 0x8000 | 7, 2, .fire, 307),
+  (32, 0x8000 | 6, 2, .fire, 308),
+  (32, 0x8000 | 7, 2, .fire, 309),
+  (32, 0x8000 | 6, 2, .fire, 310),
+  (32, 0x8000 | 7, 2, .fire, 0),
+  (17, 1, 4, .nothing, 312),
+  (17, 2, 4, .nothing, 313),
+  (17, 1, 4, .nothing, 314),
+  (17, 2, 4, .nothing, 315),
+  (17, 3, 4, .nothing, 0),
+  (33, 0x8000 | 0, 2, .tracer, 317),
+  (33, 0x8000 | 1, 2, .tracer, 316),
+  (34, 0x8000 | 0, 8, .nothing, 319),
+  (34, 0x8000 | 1, 6, .nothing, 320),
+  (34, 0x8000 | 2, 4, .nothing, 0),
+  (35, 0, 10, .look, 322),
+  (35, 1, 10, .look, 321),
+  (35, 0, 2, .chase, 324),
+  (35, 0, 2, .chase, 325),
+  (35, 1, 2, .chase, 326),
+  (35, 1, 2, .chase, 327),
+  (35, 2, 2, .chase, 328),
+  (35, 2, 2, .chase, 329),
+  (35, 3, 2, .chase, 330),
+  (35, 3, 2, .chase, 331),
+  (35, 4, 2, .chase, 332),
+  (35, 4, 2, .chase, 333),
+  (35, 5, 2, .chase, 334),
+  (35, 5, 2, .chase, 323),
+  (35, 6, 0, .face_target, 336),
+  (35, 6, 6, .skel_whoosh, 337),
+  (35, 7, 6, .face_target, 338),
+  (35, 8, 6, .skel_fist, 323),
+  (35, 0x8000 | 9, 0, .face_target, 340),
+  (35, 0x8000 | 9, 10, .face_target, 341),
+  (35, 10, 10, .skel_missile, 342),
+  (35, 10, 10, .face_target, 323),
+  (35, 11, 5, .nothing, 344),
+  (35, 11, 5, .pain, 323),
+  (35, 11, 7, .nothing, 346),
+  (35, 12, 7, .nothing, 347),
+  (35, 13, 7, .scream, 348),
+  (35, 14, 7, .fall, 349),
+  (35, 15, 7, .nothing, 350),
+  (35, 16, -1, .nothing, 0),
+  (35, 16, 5, .nothing, 352),
+  (35, 15, 5, .nothing, 353),
+  (35, 14, 5, .nothing, 354),
+  (35, 13, 5, .nothing, 355),
+  (35, 12, 5, .nothing, 356),
+  (35, 11, 5, .nothing, 323),
+  (36, 0x8000 | 0, 4, .nothing, 358),
+  (36, 0x8000 | 1, 4, .nothing, 357),
+  (22, 0x8000 | 1, 8, .nothing, 360),
+  (22, 0x8000 | 2, 6, .nothing, 361),
+  (22, 0x8000 | 3, 4, .nothing, 0),
+  (37, 0, 15, .look, 363),
+  (37, 1, 15, .look, 362),
+  (37, 0, 4, .chase, 365),
+  (37, 0, 4, .chase, 366),
+  (37, 1, 4, .chase, 367),
+  (37, 1, 4, .chase, 368),
+  (37, 2, 4, .chase, 369),
+  (37, 2, 4, .chase, 370),
+  (37, 3, 4, .chase, 371),
+  (37, 3, 4, .chase, 372),
+  (37, 4, 4, .chase, 373),
+  (37, 4, 4, .chase, 374),
+  (37, 5, 4, .chase, 375),
+  (37, 5, 4, .chase, 364),
+  (37, 6, 20, .fat_raise, 377),
+  (37, 0x8000 | 7, 10, .fat_attack1, 378),
+  (37, 8, 5, .face_target, 379),
+  (37, 6, 5, .face_target, 380),
+  (37, 0x8000 | 7, 10, .fat_attack2, 381),
+  (37, 8, 5, .face_target, 382),
+  (37, 6, 5, .face_target, 383),
+  (37, 0x8000 | 7, 10, .fat_attack3, 384),
+  (37, 8, 5, .face_target, 385),
+  (37, 6, 5, .face_target, 364),
+  (37, 9, 3, .nothing, 387),
+  (37, 9, 3, .pain, 364),
+  (37, 10, 6, .nothing, 389),
+  (37, 11, 6, .scream, 390),
+  (37, 12, 6, .fall, 391),
+  (37, 13, 6, .nothing, 392),
+  (37, 14, 6, .nothing, 393),
+  (37, 15, 6, .nothing, 394),
+  (37, 16, 6, .nothing, 395),
+  (37, 17, 6, .nothing, 396),
+  (37, 18, 6, .nothing, 397),
+  (37, 19, -1, .boss_death, 0),
+  (37, 17, 5, .nothing, 399),
+  (37, 16, 5, .nothing, 400),
+  (37, 15, 5, .nothing, 401),
+  (37, 14, 5, .nothing, 402),
+  (37, 13, 5, .nothing, 403),
+  (37, 12, 5, .nothing, 404),
+  (37, 11, 5, .nothing, 405),
+  (37, 10, 5, .nothing, 364),
+  (38, 0, 10, .look, 407),
+  (38, 1, 10, .look, 406),
+  (38, 0, 3, .chase, 409),
+  (38, 0, 3, .chase, 410),
+  (38, 1, 3, .chase, 411),
+  (38, 1, 3, .chase, 412),
+  (38, 2, 3, .chase, 413),
+  (38, 2, 3, .chase, 414),
+  (38, 3, 3, .chase, 415),
+  (38, 3, 3, .chase, 408),
+  (38, 4, 10, .face_target, 417),
+  (38, 0x8000 | 5, 4, .c_pos_attack, 418),
+  (38, 0x8000 | 4, 4, .c_pos_attack, 419),
+  (38, 5, 1, .c_pos_refire, 417),
+  (38, 6, 3, .nothing, 421),
+  (38, 6, 3, .pain, 408),
+  (38, 7, 5, .nothing, 423),
+  (38, 8, 5, .scream, 424),
+  (38, 9, 5, .fall, 425),
+  (38, 10, 5, .nothing, 426),
+  (38, 11, 5, .nothing, 427),
+  (38, 12, 5, .nothing, 428),
+  (38, 13, -1, .nothing, 0),
+  (38, 14, 5, .nothing, 430),
+  (38, 15, 5, .x_scream, 431),
+  (38, 16, 5, .fall, 432),
+  (38, 17, 5, .nothing, 433),
+  (38, 18, 5, .nothing, 434),
+  (38, 19, -1, .nothing, 0),
+  (38, 13, 5, .nothing, 436),
+  (38, 12, 5, .nothing, 437),
+  (38, 11, 5, .nothing, 438),
+  (38, 10, 5, .nothing, 439),
+  (38, 9, 5, .nothing, 440),
+  (38, 8, 5, .nothing, 441),
+  (38, 7, 5, .nothing, 408),
+  (0, 0, 10, .look, 443),
+  (0, 1, 10, .look, 442),
+  (0, 0, 3, .chase, 445),
+  (0, 0, 3, .chase, 446),
+  (0, 1, 3, .chase, 447),
+  (0, 1, 3, .chase, 448),
+  (0, 2, 3, .chase, 449),
+  (0, 2, 3, .chase, 450),
+  (0, 3, 3, .chase, 451),
+  (0, 3, 3, .chase, 444),
+  (0, 4, 8, .face_target, 453),
+  (0, 5, 8, .face_target, 454),
+  (0, 6, 6, .troop_attack, 444),
+  (0, 7, 2, .nothing, 456),
+  (0, 7, 2, .pain, 444),
+  (0, 8, 8, .nothing, 458),
+  (0, 9, 8, .scream, 459),
+  (0, 10, 6, .nothing, 460),
+  (0, 11, 6, .fall, 461),
+  (0, 12, -1, .nothing, 0),
+  (0, 13, 5, .nothing, 463),
+  (0, 14, 5, .x_scream, 464),
+  (0, 15, 5, .nothing, 465),
+  (0, 16, 5, .fall, 466),
+  (0, 17, 5, .nothing, 467),
+  (0, 18, 5, .nothing, 468),
+  (0, 19, 5, .nothing, 469),
+  (0, 20, -1, .nothing, 0),
+  (0, 12, 8, .nothing, 471),
+  (0, 11, 8, .nothing, 472),
+  (0, 10, 6, .nothing, 473),
+  (0, 9, 6, .nothing, 474),
+  (0, 8, 6, .nothing, 444),
+  (39, 0, 10, .look, 476),
+  (39, 1, 10, .look, 475),
+  (39, 0, 2, .chase, 478),
+  (39, 0, 2, .chase, 479),
+  (39, 1, 2, .chase, 480),
+  (39, 1, 2, .chase, 481),
+  (39, 2, 2, .chase, 482),
+  (39, 2, 2, .chase, 483),
+  (39, 3, 2, .chase, 484),
+  (39, 3, 2, .chase, 477),
+  (39, 4, 8, .face_target, 486),
+  (39, 5, 8, .face_target, 487),
+  (39, 6, 8, .sarg_attack, 477),
+  (39, 7, 2, .nothing, 489),
+  (39, 7, 2, .pain, 477),
+  (39, 8, 8, .nothing, 491),
+  (39, 9, 8, .scream, 492),
+  (39, 10, 4, .nothing, 493),
+  (39, 11, 4, .fall, 494),
+  (39, 12, 4, .nothing, 495),
+  (39, 13, -1, .nothing, 0),
+  (39, 13, 5, .nothing, 497),
+  (39, 12, 5, .nothing, 498),
+  (39, 11, 5, .nothing, 499),
+  (39, 10, 5, .nothing, 500),
+  (39, 9, 5, .nothing, 501),
+  (39, 8, 5, .nothing, 477),
+  (40, 0, 10, .look, 502),
+  (40, 0, 3, .chase, 503),
+  (40, 1, 5, .face_target, 505),
+  (40, 2, 5, .face_target, 506),
+  (40, 0x8000 | 3, 5, .head_attack, 503),
+  (40, 4, 3, .nothing, 508),
+  (40, 4, 3, .pain, 509),
+  (40, 5, 6, .nothing, 503),
+  (40, 6, 8, .nothing, 511),
+  (40, 7, 8, .scream, 512),
+  (40, 8, 8, .nothing, 513),
+  (40, 9, 8, .nothing, 514),
+  (40, 10, 8, .fall, 515),
+  (40, 11, -1, .nothing, 0),
+  (40, 11, 8, .nothing, 517),
+  (40, 10, 8, .nothing, 518),
+  (40, 9, 8, .nothing, 519),
+  (40, 8, 8, .nothing, 520),
+  (40, 7, 8, .nothing, 521),
+  (40, 6, 8, .nothing, 503),
+  (41, 0x8000 | 0, 4, .nothing, 523),
+  (41, 0x8000 | 1, 4, .nothing, 522),
+  (41, 0x8000 | 2, 6, .nothing, 525),
+  (41, 0x8000 | 3, 6, .nothing, 526),
+  (41, 0x8000 | 4, 6, .nothing, 0),
+  (42, 0, 10, .look, 528),
+  (42, 1, 10, .look, 527),
+  (42, 0, 3, .chase, 530),
+  (42, 0, 3, .chase, 531),
+  (42, 1, 3, .chase, 532),
+  (42, 1, 3, .chase, 533),
+  (42, 2, 3, .chase, 534),
+  (42, 2, 3, .chase, 535),
+  (42, 3, 3, .chase, 536),
+  (42, 3, 3, .chase, 529),
+  (42, 4, 8, .face_target, 538),
+  (42, 5, 8, .face_target, 539),
+  (42, 6, 8, .bruis_attack, 529),
+  (42, 7, 2, .nothing, 541),
+  (42, 7, 2, .pain, 529),
+  (42, 8, 8, .nothing, 543),
+  (42, 9, 8, .scream, 544),
+  (42, 10, 8, .nothing, 545),
+  (42, 11, 8, .fall, 546),
+  (42, 12, 8, .nothing, 547),
+  (42, 13, 8, .nothing, 548),
+  (42, 14, -1, .boss_death, 0),
+  (42, 14, 8, .nothing, 550),
+  (42, 13, 8, .nothing, 551),
+  (42, 12, 8, .nothing, 552),
+  (42, 11, 8, .nothing, 553),
+  (42, 10, 8, .nothing, 554),
+  (42, 9, 8, .nothing, 555),
+  (42, 8, 8, .nothing, 529),
+  (43, 0, 10, .look, 557),
+  (43, 1, 10, .look, 556),
+  (43, 0, 3, .chase, 559),
+  (43, 0, 3, .chase, 560),
+  (43, 1, 3, .chase, 561),
+  (43, 1, 3, .chase, 562),
+  (43, 2, 3, .chase, 563),
+  (43, 2, 3, .chase, 564),
+  (43, 3, 3, .chase, 565),
+  (43, 3, 3, .chase, 558),
+  (43, 4, 8, .face_target, 567),
+  (43, 5, 8, .face_target, 568),
+  (43, 6, 8, .bruis_attack, 558),
+  (43, 7, 2, .nothing, 570),
+  (43, 7, 2, .pain, 558),
+  (43, 8, 8, .nothing, 572),
+  (43, 9, 8, .scream, 573),
+  (43, 10, 8, .nothing, 574),
+  (43, 11, 8, .fall, 575),
+  (43, 12, 8, .nothing, 576),
+  (43, 13, 8, .nothing, 577),
+  (43, 14, -1, .nothing, 0),
+  (43, 14, 8, .nothing, 579),
+  (43, 13, 8, .nothing, 580),
+  (43, 12, 8, .nothing, 581),
+  (43, 11, 8, .nothing, 582),
+  (43, 10, 8, .nothing, 583),
+  (43, 9, 8, .nothing, 584),
+  (43, 8, 8, .nothing, 558),
+  (44, 0x8000 | 0, 10, .look, 586),
+  (44, 0x8000 | 1, 10, .look, 585),
+  (44, 0x8000 | 0, 6, .chase, 588),
+  (44, 0x8000 | 1, 6, .chase, 587),
+  (44, 0x8000 | 2, 10, .face_target, 590),
+  (44, 0x8000 | 3, 4, .skull_attack, 591),
+  (44, 0x8000 | 2, 4, .nothing, 592),
+  (44, 0x8000 | 3, 4, .nothing, 591),
+  (44, 0x8000 | 4, 3, .nothing, 594),
+  (44, 0x8000 | 4, 3, .pain, 587),
+  (44, 0x8000 | 5, 6, .nothing, 596),
+  (44, 0x8000 | 6, 6, .scream, 597),
+  (44, 0x8000 | 7, 6, .nothing, 598),
+  (44, 0x8000 | 8, 6, .fall, 599),
+  (44, 9, 6, .nothing, 600),
+  (44, 10, 6, .nothing, 0),
+  (45, 0, 10, .look, 602),
+  (45, 1, 10, .look, 601),
+  (45, 0, 3, .metal, 604),
+  (45, 0, 3, .chase, 605),
+  (45, 1, 3, .chase, 606),
+  (45, 1, 3, .chase, 607),
+  (45, 2, 3, .metal, 608),
+  (45, 2, 3, .chase, 609),
+  (45, 3, 3, .chase, 610),
+  (45, 3, 3, .chase, 611),
+  (45, 4, 3, .metal, 612),
+  (45, 4, 3, .chase, 613),
+  (45, 5, 3, .chase, 614),
+  (45, 5, 3, .chase, 603),
+  (45, 0x8000 | 0, 20, .face_target, 616),
+  (45, 0x8000 | 6, 4, .s_pos_attack, 617),
+  (45, 0x8000 | 7, 4, .s_pos_attack, 618),
+  (45, 0x8000 | 7, 1, .spid_refire, 616),
+  (45, 8, 3, .nothing, 620),
+  (45, 8, 3, .pain, 603),
+  (45, 9, 20, .scream, 622),
+  (45, 10, 10, .fall, 623),
+  (45, 11, 10, .nothing, 624),
+  (45, 12, 10, .nothing, 625),
+  (45, 13, 10, .nothing, 626),
+  (45, 14, 10, .nothing, 627),
+  (45, 15, 10, .nothing, 628),
+  (45, 16, 10, .nothing, 629),
+  (45, 17, 10, .nothing, 630),
+  (45, 18, 30, .nothing, 631),
+  (45, 18, -1, .boss_death, 0),
+  (46, 0, 10, .look, 633),
+  (46, 1, 10, .look, 632),
+  (46, 0, 20, .nothing, 635),
+  (46, 0, 3, .baby_metal, 636),
+  (46, 0, 3, .chase, 637),
+  (46, 1, 3, .chase, 638),
+  (46, 1, 3, .chase, 639),
+  (46, 2, 3, .chase, 640),
+  (46, 2, 3, .chase, 641),
+  (46, 3, 3, .baby_metal, 642),
+  (46, 3, 3, .chase, 643),
+  (46, 4, 3, .chase, 644),
+  (46, 4, 3, .chase, 645),
+  (46, 5, 3, .chase, 646),
+  (46, 5, 3, .chase, 635),
+  (46, 0x8000 | 0, 20, .face_target, 648),
+  (46, 0x8000 | 6, 4, .bspi_attack, 649),
+  (46, 0x8000 | 7, 4, .nothing, 650),
+  (46, 0x8000 | 7, 1, .spid_refire, 648),
+  (46, 8, 3, .nothing, 652),
+  (46, 8, 3, .pain, 635),
+  (46, 9, 20, .scream, 654),
+  (46, 10, 7, .fall, 655),
+  (46, 11, 7, .nothing, 656),
+  (46, 12, 7, .nothing, 657),
+  (46, 13, 7, .nothing, 658),
+  (46, 14, 7, .nothing, 659),
+  (46, 15, -1, .boss_death, 0),
+  (46, 15, 5, .nothing, 661),
+  (46, 14, 5, .nothing, 662),
+  (46, 13, 5, .nothing, 663),
+  (46, 12, 5, .nothing, 664),
+  (46, 11, 5, .nothing, 665),
+  (46, 10, 5, .nothing, 666),
+  (46, 9, 5, .nothing, 635),
+  (47, 0x8000 | 0, 5, .nothing, 668),
+  (47, 0x8000 | 1, 5, .nothing, 667),
+  (48, 0x8000 | 0, 5, .nothing, 670),
+  (48, 0x8000 | 1, 5, .nothing, 671),
+  (48, 0x8000 | 2, 5, .nothing, 672),
+  (48, 0x8000 | 3, 5, .nothing, 673),
+  (48, 0x8000 | 4, 5, .nothing, 0),
+  (49, 0, 10, .look, 675),
+  (49, 1, 10, .look, 674),
+  (49, 0, 3, .hoof, 677),
+  (49, 0, 3, .chase, 678),
+  (49, 1, 3, .chase, 679),
+  (49, 1, 3, .chase, 680),
+  (49, 2, 3, .chase, 681),
+  (49, 2, 3, .chase, 682),
+  (49, 3, 3, .metal, 683),
+  (49, 3, 3, .chase, 676),
+  (49, 4, 6, .face_target, 685),
+  (49, 5, 12, .cyber_attack, 686),
+  (49, 4, 12, .face_target, 687),
+  (49, 5, 12, .cyber_attack, 688),
+  (49, 4, 12, .face_target, 689),
+  (49, 5, 12, .cyber_attack, 676),
+  (49, 6, 10, .pain, 676),
+  (49, 7, 10, .nothing, 692),
+  (49, 8, 10, .scream, 693),
+  (49, 9, 10, .nothing, 694),
+  (49, 10, 10, .nothing, 695),
+  (49, 11, 10, .nothing, 696),
+  (49, 12, 10, .fall, 697),
+  (49, 13, 10, .nothing, 698),
+  (49, 14, 10, .nothing, 699),
+  (49, 15, 30, .nothing, 700),
+  (49, 15, -1, .boss_death, 0),
+  (50, 0, 10, .look, 701),
+  (50, 0, 3, .chase, 703),
+  (50, 0, 3, .chase, 704),
+  (50, 1, 3, .chase, 705),
+  (50, 1, 3, .chase, 706),
+  (50, 2, 3, .chase, 707),
+  (50, 2, 3, .chase, 702),
+  (50, 3, 5, .face_target, 709),
+  (50, 4, 5, .face_target, 710),
+  (50, 0x8000 | 5, 5, .face_target, 711),
+  (50, 0x8000 | 5, 0, .pain_attack, 702),
+  (50, 6, 6, .nothing, 713),
+  (50, 6, 6, .pain, 702),
+  (50, 0x8000 | 7, 8, .nothing, 715),
+  (50, 0x8000 | 8, 8, .scream, 716),
+  (50, 0x8000 | 9, 8, .nothing, 717),
+  (50, 0x8000 | 10, 8, .nothing, 718),
+  (50, 0x8000 | 11, 8, .pain_die, 719),
+  (50, 0x8000 | 12, 8, .nothing, 0),
+  (50, 12, 8, .nothing, 721),
+  (50, 11, 8, .nothing, 722),
+  (50, 10, 8, .nothing, 723),
+  (50, 9, 8, .nothing, 724),
+  (50, 8, 8, .nothing, 725),
+  (50, 7, 8, .nothing, 702),
+  (51, 0, 10, .look, 727),
+  (51, 1, 10, .look, 726),
+  (51, 0, 3, .chase, 729),
+  (51, 0, 3, .chase, 730),
+  (51, 1, 3, .chase, 731),
+  (51, 1, 3, .chase, 732),
+  (51, 2, 3, .chase, 733),
+  (51, 2, 3, .chase, 734),
+  (51, 3, 3, .chase, 735),
+  (51, 3, 3, .chase, 728),
+  (51, 4, 10, .face_target, 737),
+  (51, 5, 10, .face_target, 738),
+  (51, 0x8000 | 6, 4, .c_pos_attack, 739),
+  (51, 5, 6, .face_target, 740),
+  (51, 0x8000 | 6, 4, .c_pos_attack, 741),
+  (51, 5, 1, .c_pos_refire, 737),
+  (51, 7, 3, .nothing, 743),
+  (51, 7, 3, .pain, 728),
+  (51, 8, 5, .nothing, 745),
+  (51, 9, 5, .scream, 746),
+  (51, 10, 5, .fall, 747),
+  (51, 11, 5, .nothing, 748),
+  (51, 12, -1, .nothing, 0),
+  (51, 13, 5, .nothing, 750),
+  (51, 14, 5, .x_scream, 751),
+  (51, 15, 5, .fall, 752),
+  (51, 16, 5, .nothing, 753),
+  (51, 17, 5, .nothing, 754),
+  (51, 18, 5, .nothing, 755),
+  (51, 19, 5, .nothing, 756),
+  (51, 20, 5, .nothing, 757),
+  (51, 21, -1, .nothing, 0),
+  (51, 12, 5, .nothing, 759),
+  (51, 11, 5, .nothing, 760),
+  (51, 10, 5, .nothing, 761),
+  (51, 9, 5, .nothing, 762),
+  (51, 8, 5, .nothing, 728),
+  (52, 0, -1, .nothing, 763),
+  (52, 0, 6, .nothing, 765),
+  (52, 1, 6, .nothing, 766),
+  (52, 2, 6, .scream, 767),
+  (52, 3, 6, .nothing, 768),
+  (52, 4, 6, .nothing, 769),
+  (52, 5, 6, .nothing, 770),
+  (52, 6, 6, .nothing, 771),
+  (52, 7, 6, .nothing, 772),
+  (52, 8, 6, .nothing, 773),
+  (52, 9, 6, .nothing, 774),
+  (52, 10, 6, .keen_die, 775),
+  (52, 11, -1, .nothing, 0),
+  (52, 12, 4, .nothing, 777),
+  (52, 12, 8, .pain, 763),
+  (53, 0, -1, .nothing, 0),
+  (53, 1, 36, .brain_pain, 778),
+  (53, 0, 100, .brain_scream, 781),
+  (53, 0, 10, .nothing, 782),
+  (53, 0, 10, .nothing, 783),
+  (53, 0, -1, .brain_die, 0),
+  (51, 0, 10, .look, 784),
+  (51, 0, 181, .brain_awake, 786),
+  (51, 0, 150, .brain_spit, 786),
+  (54, 0x8000 | 0, 3, .spawn_sound, 788),
+  (54, 0x8000 | 1, 3, .spawn_fly, 789),
+  (54, 0x8000 | 2, 3, .spawn_fly, 790),
+  (54, 0x8000 | 3, 3, .spawn_fly, 787),
+  (32, 0x8000 | 0, 4, .fire, 792),
+  (32, 0x8000 | 1, 4, .fire, 793),
+  (32, 0x8000 | 2, 4, .fire, 794),
+  (32, 0x8000 | 3, 4, .fire, 795),
+  (32, 0x8000 | 4, 4, .fire, 796),
+  (32, 0x8000 | 5, 4, .fire, 797),
+  (32, 0x8000 | 6, 4, .fire, 798),
+  (32, 0x8000 | 7, 4, .fire, 0),
+  (22, 0x8000 | 1, 10, .nothing, 800),
+  (22, 0x8000 | 2, 10, .nothing, 801),
+  (22, 0x8000 | 3, 10, .brain_explode, 0),
+  (55, 0, 6, .nothing, 803),
+  (55, 0x8000 | 1, 7, .nothing, 802),
+  (56, 0, 6, .nothing, 805),
+  (56, 0x8000 | 1, 6, .nothing, 804),
+  (57, 0, 6, .nothing, 807),
+  (57, 1, 6, .nothing, 806),
+  (58, 0x8000 | 0, 5, .nothing, 809),
+  (58, 0x8000 | 1, 5, .scream, 810),
+  (58, 0x8000 | 2, 5, .nothing, 811),
+  (58, 0x8000 | 3, 10, .explode, 812),
+  (58, 0x8000 | 4, 10, .nothing, 0),
+  (59, 0x8000 | 0, 4, .nothing, 814),
+  (59, 0x8000 | 1, 4, .nothing, 815),
+  (59, 0x8000 | 2, 4, .nothing, 813),
+  (60, 0, 6, .nothing, 817),
+  (60, 1, 6, .nothing, 818),
+  (60, 2, 6, .nothing, 819),
+  (60, 3, 6, .nothing, 820),
+  (60, 2, 6, .nothing, 821),
+  (60, 1, 6, .nothing, 816),
+  (61, 0, 6, .nothing, 823),
+  (61, 1, 6, .nothing, 824),
+  (61, 2, 6, .nothing, 825),
+  (61, 3, 6, .nothing, 826),
+  (61, 2, 6, .nothing, 827),
+  (61, 1, 6, .nothing, 822),
+  (62, 0, 10, .nothing, 829),
+  (62, 0x8000 | 1, 10, .nothing, 828),
+  (63, 0, 10, .nothing, 831),
+  (63, 0x8000 | 1, 10, .nothing, 830),
+  (64, 0, 10, .nothing, 833),
+  (64, 0x8000 | 1, 10, .nothing, 832),
+  (65, 0, 10, .nothing, 835),
+  (65, 0x8000 | 1, 10, .nothing, 834),
+  (66, 0, 10, .nothing, 837),
+  (66, 0x8000 | 1, 10, .nothing, 836),
+  (67, 0, 10, .nothing, 839),
+  (67, 0x8000 | 1, 10, .nothing, 838),
+  (68, 0, -1, .nothing, 0),
+  (69, 0, -1, .nothing, 0),
+  (70, 0x8000 | 0, 6, .nothing, 843),
+  (70, 0x8000 | 1, 6, .nothing, 844),
+  (70, 0x8000 | 2, 6, .nothing, 845),
+  (70, 0x8000 | 3, 6, .nothing, 846),
+  (70, 0x8000 | 2, 6, .nothing, 847),
+  (70, 0x8000 | 1, 6, .nothing, 842),
+  (71, 0x8000 | 0, 6, .nothing, 849),
+  (71, 0x8000 | 1, 6, .nothing, 850),
+  (71, 0x8000 | 2, 6, .nothing, 851),
+  (71, 0x8000 | 3, 6, .nothing, 848),
+  (72, 0x8000 | 0, -1, .nothing, 0),
+  (73, 0x8000 | 0, 6, .nothing, 854),
+  (73, 0x8000 | 1, 6, .nothing, 855),
+  (73, 0x8000 | 2, 6, .nothing, 856),
+  (73, 0x8000 | 3, 6, .nothing, 853),
+  (74, 0x8000 | 0, 6, .nothing, 858),
+  (74, 0x8000 | 1, 6, .nothing, 859),
+  (74, 0x8000 | 2, 6, .nothing, 860),
+  (74, 0x8000 | 3, 6, .nothing, 857),
+  (75, 0x8000 | 0, -1, .nothing, 0),
+  (76, 0x8000 | 0, 6, .nothing, 863),
+  (76, 0x8000 | 1, 6, .nothing, 864),
+  (76, 0x8000 | 2, 6, .nothing, 865),
+  (76, 0x8000 | 3, 6, .nothing, 866),
+  (76, 0x8000 | 2, 6, .nothing, 867),
+  (76, 0x8000 | 1, 6, .nothing, 862),
+  (77, 0x8000 | 0, 6, .nothing, 869),
+  (77, 1, 6, .nothing, 868),
+  (78, 0, -1, .nothing, 0),
+  (79, 0, -1, .nothing, 0),
+  (80, 0, -1, .nothing, 0),
+  (81, 0, -1, .nothing, 0),
+  (82, 0, -1, .nothing, 0),
+  (83, 0, -1, .nothing, 0),
+  (84, 0, -1, .nothing, 0),
+  (85, 0, -1, .nothing, 0),
+  (86, 0, -1, .nothing, 0),
+  (87, 0, -1, .nothing, 0),
+  (88, 0, -1, .nothing, 0),
+  (89, 0, -1, .nothing, 0),
+  (90, 0, -1, .nothing, 0),
+  (91, 0, -1, .nothing, 0),
+  (92, 0, -1, .nothing, 0),
+  (93, 0, -1, .nothing, 0),
+  (94, 0x8000 | 0, -1, .nothing, 0),
+  (95, 0, -1, .nothing, 0),
+  (96, 0, 10, .nothing, 889),
+  (96, 1, 15, .nothing, 890),
+  (96, 2, 8, .nothing, 891),
+  (96, 1, 6, .nothing, 888),
+  (28, 13, -1, .nothing, 0),
+  (28, 18, -1, .nothing, 0),
+  (97, 0, -1, .nothing, 0),
+  (98, 0, -1, .nothing, 0),
+  (99, 0, -1, .nothing, 0),
+  (100, 0x8000 | 0, 6, .nothing, 898),
+  (100, 0x8000 | 1, 6, .nothing, 897),
+  (101, 0, -1, .nothing, 0),
+  (102, 0, 6, .nothing, 901),
+  (102, 1, 8, .nothing, 900),
+  (103, 0, -1, .nothing, 0),
+  (104, 0, -1, .nothing, 0),
+  (105, 0, -1, .nothing, 0),
+  (106, 0, -1, .nothing, 0),
+  (107, 0, -1, .nothing, 0),
+  (108, 0, -1, .nothing, 0),
+  (109, 0, -1, .nothing, 0),
+  (110, 0, -1, .nothing, 0),
+  (111, 0, -1, .nothing, 0),
+  (112, 0x8000 | 0, -1, .nothing, 0),
+  (113, 0x8000 | 0, -1, .nothing, 0),
+  (114, 0, -1, .nothing, 0),
+  (115, 0, -1, .nothing, 0),
+  (116, 0, -1, .nothing, 0),
+  (117, 0, -1, .nothing, 0),
+  (118, 0x8000 | 0, 6, .nothing, 918),
+  (118, 0x8000 | 1, 6, .nothing, 919),
+  (118, 0x8000 | 2, 6, .nothing, 920),
+  (118, 0x8000 | 1, 6, .nothing, 917),
+  (119, 0x8000 | 0, 6, .nothing, 922),
+  (119, 0x8000 | 1, 6, .nothing, 923),
+  (119, 0x8000 | 2, 6, .nothing, 921),
+  (120, 0, 14, .nothing, 925),
+  (120, 1, 14, .nothing, 924),
+  (121, 0x8000 | 0, 4, .nothing, 927),
+  (121, 0x8000 | 1, 4, .nothing, 928),
+  (121, 0x8000 | 2, 4, .nothing, 929),
+  (121, 0x8000 | 3, 4, .nothing, 926),
+  (122, 0x8000 | 0, 4, .nothing, 931),
+  (122, 0x8000 | 1, 4, .nothing, 932),
+  (122, 0x8000 | 2, 4, .nothing, 933),
+  (122, 0x8000 | 3, 4, .nothing, 930),
+  (123, 0x8000 | 0, 4, .nothing, 935),
+  (123, 0x8000 | 1, 4, .nothing, 936),
+  (123, 0x8000 | 2, 4, .nothing, 937),
+  (123, 0x8000 | 3, 4, .nothing, 934),
+  (124, 0x8000 | 0, 4, .nothing, 939),
+  (124, 0x8000 | 1, 4, .nothing, 940),
+  (124, 0x8000 | 2, 4, .nothing, 941),
+  (124, 0x8000 | 3, 4, .nothing, 938),
+  (125, 0x8000 | 0, 4, .nothing, 943),
+  (125, 0x8000 | 1, 4, .nothing, 944),
+  (125, 0x8000 | 2, 4, .nothing, 945),
+  (125, 0x8000 | 3, 4, .nothing, 942),
+  (126, 0x8000 | 0, 4, .nothing, 947),
+  (126, 0x8000 | 1, 4, .nothing, 948),
+  (126, 0x8000 | 2, 4, .nothing, 949),
+  (126, 0x8000 | 3, 4, .nothing, 946),
+  (127, 0, -1, .nothing, 0),
+  (128, 0, -1, .nothing, 0),
+  (129, 0, -1, .nothing, 0),
+  (130, 0, -1, .nothing, 0),
+  (131, 0, -1, .nothing, 0),
+  (132, 0, -1, .nothing, 0),
+  (133, 0, -1, .nothing, 0),
+  (134, 0, -1, .nothing, 0),
+  (135, 0, -1, .nothing, 0),
+  (136, 0x8000 | 0, 4, .nothing, 960),
+  (136, 0x8000 | 1, 4, .nothing, 961),
+  (136, 0x8000 | 2, 4, .nothing, 962),
+  (136, 0x8000 | 3, 4, .nothing, 959),
+  (137, 0x8000 | 0, 4, .nothing, 964),
+  (137, 0x8000 | 1, 4, .nothing, 965),
+  (137, 0x8000 | 2, 4, .nothing, 966),
+  (137, 0x8000 | 3, 4, .nothing, 963)
+]
+
+export const S_NULL: u32 = 0
+export const S_LIGHTDONE: u32 = 1
+export const S_PUNCH: u32 = 2
+export const S_PUNCHDOWN: u32 = 3
+export const S_PUNCHUP: u32 = 4
+export const S_PUNCH1: u32 = 5
+export const S_PUNCH2: u32 = 6
+export const S_PUNCH3: u32 = 7
+export const S_PUNCH4: u32 = 8
+export const S_PUNCH5: u32 = 9
+export const S_PISTOL: u32 = 10
+export const S_PISTOLDOWN: u32 = 11
+export const S_PISTOLUP: u32 = 12
+export const S_PISTOL1: u32 = 13
+export const S_PISTOL2: u32 = 14
+export const S_PISTOL3: u32 = 15
+export const S_PISTOL4: u32 = 16
+export const S_PISTOLFLASH: u32 = 17
+export const S_SGUN: u32 = 18
+export const S_SGUNDOWN: u32 = 19
+export const S_SGUNUP: u32 = 20
+export const S_SGUN1: u32 = 21
+export const S_SGUN2: u32 = 22
+export const S_SGUN3: u32 = 23
+export const S_SGUN4: u32 = 24
+export const S_SGUN5: u32 = 25
+export const S_SGUN6: u32 = 26
+export const S_SGUN7: u32 = 27
+export const S_SGUN8: u32 = 28
+export const S_SGUN9: u32 = 29
+export const S_SGUNFLASH1: u32 = 30
+export const S_SGUNFLASH2: u32 = 31
+export const S_DSGUN: u32 = 32
+export const S_DSGUNDOWN: u32 = 33
+export const S_DSGUNUP: u32 = 34
+export const S_DSGUN1: u32 = 35
+export const S_DSGUN2: u32 = 36
+export const S_DSGUN3: u32 = 37
+export const S_DSGUN4: u32 = 38
+export const S_DSGUN5: u32 = 39
+export const S_DSGUN6: u32 = 40
+export const S_DSGUN7: u32 = 41
+export const S_DSGUN8: u32 = 42
+export const S_DSGUN9: u32 = 43
+export const S_DSGUN10: u32 = 44
+export const S_DSNR1: u32 = 45
+export const S_DSNR2: u32 = 46
+export const S_DSGUNFLASH1: u32 = 47
+export const S_DSGUNFLASH2: u32 = 48
+export const S_CHAIN: u32 = 49
+export const S_CHAINDOWN: u32 = 50
+export const S_CHAINUP: u32 = 51
+export const S_CHAIN1: u32 = 52
+export const S_CHAIN2: u32 = 53
+export const S_CHAIN3: u32 = 54
+export const S_CHAINFLASH1: u32 = 55
+export const S_CHAINFLASH2: u32 = 56
+export const S_MISSILE: u32 = 57
+export const S_MISSILEDOWN: u32 = 58
+export const S_MISSILEUP: u32 = 59
+export const S_MISSILE1: u32 = 60
+export const S_MISSILE2: u32 = 61
+export const S_MISSILE3: u32 = 62
+export const S_MISSILEFLASH1: u32 = 63
+export const S_MISSILEFLASH2: u32 = 64
+export const S_MISSILEFLASH3: u32 = 65
+export const S_MISSILEFLASH4: u32 = 66
+export const S_SAW: u32 = 67
+export const S_SAWB: u32 = 68
+export const S_SAWDOWN: u32 = 69
+export const S_SAWUP: u32 = 70
+export const S_SAW1: u32 = 71
+export const S_SAW2: u32 = 72
+export const S_SAW3: u32 = 73
+export const S_PLASMA: u32 = 74
+export const S_PLASMADOWN: u32 = 75
+export const S_PLASMAUP: u32 = 76
+export const S_PLASMA1: u32 = 77
+export const S_PLASMA2: u32 = 78
+export const S_PLASMAFLASH1: u32 = 79
+export const S_PLASMAFLASH2: u32 = 80
+export const S_BFG: u32 = 81
+export const S_BFGDOWN: u32 = 82
+export const S_BFGUP: u32 = 83
+export const S_BFG1: u32 = 84
+export const S_BFG2: u32 = 85
+export const S_BFG3: u32 = 86
+export const S_BFG4: u32 = 87
+export const S_BFGFLASH1: u32 = 88
+export const S_BFGFLASH2: u32 = 89
+export const S_BLOOD1: u32 = 90
+export const S_BLOOD2: u32 = 91
+export const S_BLOOD3: u32 = 92
+export const S_PUFF1: u32 = 93
+export const S_PUFF2: u32 = 94
+export const S_PUFF3: u32 = 95
+export const S_PUFF4: u32 = 96
+export const S_TBALL1: u32 = 97
+export const S_TBALL2: u32 = 98
+export const S_TBALLX1: u32 = 99
+export const S_TBALLX2: u32 = 100
+export const S_TBALLX3: u32 = 101
+export const S_RBALL1: u32 = 102
+export const S_RBALL2: u32 = 103
+export const S_RBALLX1: u32 = 104
+export const S_RBALLX2: u32 = 105
+export const S_RBALLX3: u32 = 106
+export const S_PLASBALL: u32 = 107
+export const S_PLASBALL2: u32 = 108
+export const S_PLASEXP: u32 = 109
+export const S_PLASEXP2: u32 = 110
+export const S_PLASEXP3: u32 = 111
+export const S_PLASEXP4: u32 = 112
+export const S_PLASEXP5: u32 = 113
+export const S_ROCKET: u32 = 114
+export const S_BFGSHOT: u32 = 115
+export const S_BFGSHOT2: u32 = 116
+export const S_BFGLAND: u32 = 117
+export const S_BFGLAND2: u32 = 118
+export const S_BFGLAND3: u32 = 119
+export const S_BFGLAND4: u32 = 120
+export const S_BFGLAND5: u32 = 121
+export const S_BFGLAND6: u32 = 122
+export const S_BFGEXP: u32 = 123
+export const S_BFGEXP2: u32 = 124
+export const S_BFGEXP3: u32 = 125
+export const S_BFGEXP4: u32 = 126
+export const S_EXPLODE1: u32 = 127
+export const S_EXPLODE2: u32 = 128
+export const S_EXPLODE3: u32 = 129
+export const S_TFOG: u32 = 130
+export const S_TFOG01: u32 = 131
+export const S_TFOG02: u32 = 132
+export const S_TFOG2: u32 = 133
+export const S_TFOG3: u32 = 134
+export const S_TFOG4: u32 = 135
+export const S_TFOG5: u32 = 136
+export const S_TFOG6: u32 = 137
+export const S_TFOG7: u32 = 138
+export const S_TFOG8: u32 = 139
+export const S_TFOG9: u32 = 140
+export const S_TFOG10: u32 = 141
+export const S_IFOG: u32 = 142
+export const S_IFOG01: u32 = 143
+export const S_IFOG02: u32 = 144
+export const S_IFOG2: u32 = 145
+export const S_IFOG3: u32 = 146
+export const S_IFOG4: u32 = 147
+export const S_IFOG5: u32 = 148
+export const S_PLAY: u32 = 149
+export const S_PLAY_RUN1: u32 = 150
+export const S_PLAY_RUN2: u32 = 151
+export const S_PLAY_RUN3: u32 = 152
+export const S_PLAY_RUN4: u32 = 153
+export const S_PLAY_ATK1: u32 = 154
+export const S_PLAY_ATK2: u32 = 155
+export const S_PLAY_PAIN: u32 = 156
+export const S_PLAY_PAIN2: u32 = 157
+export const S_PLAY_DIE1: u32 = 158
+export const S_PLAY_DIE2: u32 = 159
+export const S_PLAY_DIE3: u32 = 160
+export const S_PLAY_DIE4: u32 = 161
+export const S_PLAY_DIE5: u32 = 162
+export const S_PLAY_DIE6: u32 = 163
+export const S_PLAY_DIE7: u32 = 164
+export const S_PLAY_XDIE1: u32 = 165
+export const S_PLAY_XDIE2: u32 = 166
+export const S_PLAY_XDIE3: u32 = 167
+export const S_PLAY_XDIE4: u32 = 168
+export const S_PLAY_XDIE5: u32 = 169
+export const S_PLAY_XDIE6: u32 = 170
+export const S_PLAY_XDIE7: u32 = 171
+export const S_PLAY_XDIE8: u32 = 172
+export const S_PLAY_XDIE9: u32 = 173
+export const S_POSS_STND: u32 = 174
+export const S_POSS_STND2: u32 = 175
+export const S_POSS_RUN1: u32 = 176
+export const S_POSS_RUN2: u32 = 177
+export const S_POSS_RUN3: u32 = 178
+export const S_POSS_RUN4: u32 = 179
+export const S_POSS_RUN5: u32 = 180
+export const S_POSS_RUN6: u32 = 181
+export const S_POSS_RUN7: u32 = 182
+export const S_POSS_RUN8: u32 = 183
+export const S_POSS_ATK1: u32 = 184
+export const S_POSS_ATK2: u32 = 185
+export const S_POSS_ATK3: u32 = 186
+export const S_POSS_PAIN: u32 = 187
+export const S_POSS_PAIN2: u32 = 188
+export const S_POSS_DIE1: u32 = 189
+export const S_POSS_DIE2: u32 = 190
+export const S_POSS_DIE3: u32 = 191
+export const S_POSS_DIE4: u32 = 192
+export const S_POSS_DIE5: u32 = 193
+export const S_POSS_XDIE1: u32 = 194
+export const S_POSS_XDIE2: u32 = 195
+export const S_POSS_XDIE3: u32 = 196
+export const S_POSS_XDIE4: u32 = 197
+export const S_POSS_XDIE5: u32 = 198
+export const S_POSS_XDIE6: u32 = 199
+export const S_POSS_XDIE7: u32 = 200
+export const S_POSS_XDIE8: u32 = 201
+export const S_POSS_XDIE9: u32 = 202
+export const S_POSS_RAISE1: u32 = 203
+export const S_POSS_RAISE2: u32 = 204
+export const S_POSS_RAISE3: u32 = 205
+export const S_POSS_RAISE4: u32 = 206
+export const S_SPOS_STND: u32 = 207
+export const S_SPOS_STND2: u32 = 208
+export const S_SPOS_RUN1: u32 = 209
+export const S_SPOS_RUN2: u32 = 210
+export const S_SPOS_RUN3: u32 = 211
+export const S_SPOS_RUN4: u32 = 212
+export const S_SPOS_RUN5: u32 = 213
+export const S_SPOS_RUN6: u32 = 214
+export const S_SPOS_RUN7: u32 = 215
+export const S_SPOS_RUN8: u32 = 216
+export const S_SPOS_ATK1: u32 = 217
+export const S_SPOS_ATK2: u32 = 218
+export const S_SPOS_ATK3: u32 = 219
+export const S_SPOS_PAIN: u32 = 220
+export const S_SPOS_PAIN2: u32 = 221
+export const S_SPOS_DIE1: u32 = 222
+export const S_SPOS_DIE2: u32 = 223
+export const S_SPOS_DIE3: u32 = 224
+export const S_SPOS_DIE4: u32 = 225
+export const S_SPOS_DIE5: u32 = 226
+export const S_SPOS_XDIE1: u32 = 227
+export const S_SPOS_XDIE2: u32 = 228
+export const S_SPOS_XDIE3: u32 = 229
+export const S_SPOS_XDIE4: u32 = 230
+export const S_SPOS_XDIE5: u32 = 231
+export const S_SPOS_XDIE6: u32 = 232
+export const S_SPOS_XDIE7: u32 = 233
+export const S_SPOS_XDIE8: u32 = 234
+export const S_SPOS_XDIE9: u32 = 235
+export const S_SPOS_RAISE1: u32 = 236
+export const S_SPOS_RAISE2: u32 = 237
+export const S_SPOS_RAISE3: u32 = 238
+export const S_SPOS_RAISE4: u32 = 239
+export const S_SPOS_RAISE5: u32 = 240
+export const S_VILE_STND: u32 = 241
+export const S_VILE_STND2: u32 = 242
+export const S_VILE_RUN1: u32 = 243
+export const S_VILE_RUN2: u32 = 244
+export const S_VILE_RUN3: u32 = 245
+export const S_VILE_RUN4: u32 = 246
+export const S_VILE_RUN5: u32 = 247
+export const S_VILE_RUN6: u32 = 248
+export const S_VILE_RUN7: u32 = 249
+export const S_VILE_RUN8: u32 = 250
+export const S_VILE_RUN9: u32 = 251
+export const S_VILE_RUN10: u32 = 252
+export const S_VILE_RUN11: u32 = 253
+export const S_VILE_RUN12: u32 = 254
+export const S_VILE_ATK1: u32 = 255
+export const S_VILE_ATK2: u32 = 256
+export const S_VILE_ATK3: u32 = 257
+export const S_VILE_ATK4: u32 = 258
+export const S_VILE_ATK5: u32 = 259
+export const S_VILE_ATK6: u32 = 260
+export const S_VILE_ATK7: u32 = 261
+export const S_VILE_ATK8: u32 = 262
+export const S_VILE_ATK9: u32 = 263
+export const S_VILE_ATK10: u32 = 264
+export const S_VILE_ATK11: u32 = 265
+export const S_VILE_HEAL1: u32 = 266
+export const S_VILE_HEAL2: u32 = 267
+export const S_VILE_HEAL3: u32 = 268
+export const S_VILE_PAIN: u32 = 269
+export const S_VILE_PAIN2: u32 = 270
+export const S_VILE_DIE1: u32 = 271
+export const S_VILE_DIE2: u32 = 272
+export const S_VILE_DIE3: u32 = 273
+export const S_VILE_DIE4: u32 = 274
+export const S_VILE_DIE5: u32 = 275
+export const S_VILE_DIE6: u32 = 276
+export const S_VILE_DIE7: u32 = 277
+export const S_VILE_DIE8: u32 = 278
+export const S_VILE_DIE9: u32 = 279
+export const S_VILE_DIE10: u32 = 280
+export const S_FIRE1: u32 = 281
+export const S_FIRE2: u32 = 282
+export const S_FIRE3: u32 = 283
+export const S_FIRE4: u32 = 284
+export const S_FIRE5: u32 = 285
+export const S_FIRE6: u32 = 286
+export const S_FIRE7: u32 = 287
+export const S_FIRE8: u32 = 288
+export const S_FIRE9: u32 = 289
+export const S_FIRE10: u32 = 290
+export const S_FIRE11: u32 = 291
+export const S_FIRE12: u32 = 292
+export const S_FIRE13: u32 = 293
+export const S_FIRE14: u32 = 294
+export const S_FIRE15: u32 = 295
+export const S_FIRE16: u32 = 296
+export const S_FIRE17: u32 = 297
+export const S_FIRE18: u32 = 298
+export const S_FIRE19: u32 = 299
+export const S_FIRE20: u32 = 300
+export const S_FIRE21: u32 = 301
+export const S_FIRE22: u32 = 302
+export const S_FIRE23: u32 = 303
+export const S_FIRE24: u32 = 304
+export const S_FIRE25: u32 = 305
+export const S_FIRE26: u32 = 306
+export const S_FIRE27: u32 = 307
+export const S_FIRE28: u32 = 308
+export const S_FIRE29: u32 = 309
+export const S_FIRE30: u32 = 310
+export const S_SMOKE1: u32 = 311
+export const S_SMOKE2: u32 = 312
+export const S_SMOKE3: u32 = 313
+export const S_SMOKE4: u32 = 314
+export const S_SMOKE5: u32 = 315
+export const S_TRACER: u32 = 316
+export const S_TRACER2: u32 = 317
+export const S_TRACEEXP1: u32 = 318
+export const S_TRACEEXP2: u32 = 319
+export const S_TRACEEXP3: u32 = 320
+export const S_SKEL_STND: u32 = 321
+export const S_SKEL_STND2: u32 = 322
+export const S_SKEL_RUN1: u32 = 323
+export const S_SKEL_RUN2: u32 = 324
+export const S_SKEL_RUN3: u32 = 325
+export const S_SKEL_RUN4: u32 = 326
+export const S_SKEL_RUN5: u32 = 327
+export const S_SKEL_RUN6: u32 = 328
+export const S_SKEL_RUN7: u32 = 329
+export const S_SKEL_RUN8: u32 = 330
+export const S_SKEL_RUN9: u32 = 331
+export const S_SKEL_RUN10: u32 = 332
+export const S_SKEL_RUN11: u32 = 333
+export const S_SKEL_RUN12: u32 = 334
+export const S_SKEL_FIST1: u32 = 335
+export const S_SKEL_FIST2: u32 = 336
+export const S_SKEL_FIST3: u32 = 337
+export const S_SKEL_FIST4: u32 = 338
+export const S_SKEL_MISS1: u32 = 339
+export const S_SKEL_MISS2: u32 = 340
+export const S_SKEL_MISS3: u32 = 341
+export const S_SKEL_MISS4: u32 = 342
+export const S_SKEL_PAIN: u32 = 343
+export const S_SKEL_PAIN2: u32 = 344
+export const S_SKEL_DIE1: u32 = 345
+export const S_SKEL_DIE2: u32 = 346
+export const S_SKEL_DIE3: u32 = 347
+export const S_SKEL_DIE4: u32 = 348
+export const S_SKEL_DIE5: u32 = 349
+export const S_SKEL_DIE6: u32 = 350
+export const S_SKEL_RAISE1: u32 = 351
+export const S_SKEL_RAISE2: u32 = 352
+export const S_SKEL_RAISE3: u32 = 353
+export const S_SKEL_RAISE4: u32 = 354
+export const S_SKEL_RAISE5: u32 = 355
+export const S_SKEL_RAISE6: u32 = 356
+export const S_FATSHOT1: u32 = 357
+export const S_FATSHOT2: u32 = 358
+export const S_FATSHOTX1: u32 = 359
+export const S_FATSHOTX2: u32 = 360
+export const S_FATSHOTX3: u32 = 361
+export const S_FATT_STND: u32 = 362
+export const S_FATT_STND2: u32 = 363
+export const S_FATT_RUN1: u32 = 364
+export const S_FATT_RUN2: u32 = 365
+export const S_FATT_RUN3: u32 = 366
+export const S_FATT_RUN4: u32 = 367
+export const S_FATT_RUN5: u32 = 368
+export const S_FATT_RUN6: u32 = 369
+export const S_FATT_RUN7: u32 = 370
+export const S_FATT_RUN8: u32 = 371
+export const S_FATT_RUN9: u32 = 372
+export const S_FATT_RUN10: u32 = 373
+export const S_FATT_RUN11: u32 = 374
+export const S_FATT_RUN12: u32 = 375
+export const S_FATT_ATK1: u32 = 376
+export const S_FATT_ATK2: u32 = 377
+export const S_FATT_ATK3: u32 = 378
+export const S_FATT_ATK4: u32 = 379
+export const S_FATT_ATK5: u32 = 380
+export const S_FATT_ATK6: u32 = 381
+export const S_FATT_ATK7: u32 = 382
+export const S_FATT_ATK8: u32 = 383
+export const S_FATT_ATK9: u32 = 384
+export const S_FATT_ATK10: u32 = 385
+export const S_FATT_PAIN: u32 = 386
+export const S_FATT_PAIN2: u32 = 387
+export const S_FATT_DIE1: u32 = 388
+export const S_FATT_DIE2: u32 = 389
+export const S_FATT_DIE3: u32 = 390
+export const S_FATT_DIE4: u32 = 391
+export const S_FATT_DIE5: u32 = 392
+export const S_FATT_DIE6: u32 = 393
+export const S_FATT_DIE7: u32 = 394
+export const S_FATT_DIE8: u32 = 395
+export const S_FATT_DIE9: u32 = 396
+export const S_FATT_DIE10: u32 = 397
+export const S_FATT_RAISE1: u32 = 398
+export const S_FATT_RAISE2: u32 = 399
+export const S_FATT_RAISE3: u32 = 400
+export const S_FATT_RAISE4: u32 = 401
+export const S_FATT_RAISE5: u32 = 402
+export const S_FATT_RAISE6: u32 = 403
+export const S_FATT_RAISE7: u32 = 404
+export const S_FATT_RAISE8: u32 = 405
+export const S_CPOS_STND: u32 = 406
+export const S_CPOS_STND2: u32 = 407
+export const S_CPOS_RUN1: u32 = 408
+export const S_CPOS_RUN2: u32 = 409
+export const S_CPOS_RUN3: u32 = 410
+export const S_CPOS_RUN4: u32 = 411
+export const S_CPOS_RUN5: u32 = 412
+export const S_CPOS_RUN6: u32 = 413
+export const S_CPOS_RUN7: u32 = 414
+export const S_CPOS_RUN8: u32 = 415
+export const S_CPOS_ATK1: u32 = 416
+export const S_CPOS_ATK2: u32 = 417
+export const S_CPOS_ATK3: u32 = 418
+export const S_CPOS_ATK4: u32 = 419
+export const S_CPOS_PAIN: u32 = 420
+export const S_CPOS_PAIN2: u32 = 421
+export const S_CPOS_DIE1: u32 = 422
+export const S_CPOS_DIE2: u32 = 423
+export const S_CPOS_DIE3: u32 = 424
+export const S_CPOS_DIE4: u32 = 425
+export const S_CPOS_DIE5: u32 = 426
+export const S_CPOS_DIE6: u32 = 427
+export const S_CPOS_DIE7: u32 = 428
+export const S_CPOS_XDIE1: u32 = 429
+export const S_CPOS_XDIE2: u32 = 430
+export const S_CPOS_XDIE3: u32 = 431
+export const S_CPOS_XDIE4: u32 = 432
+export const S_CPOS_XDIE5: u32 = 433
+export const S_CPOS_XDIE6: u32 = 434
+export const S_CPOS_RAISE1: u32 = 435
+export const S_CPOS_RAISE2: u32 = 436
+export const S_CPOS_RAISE3: u32 = 437
+export const S_CPOS_RAISE4: u32 = 438
+export const S_CPOS_RAISE5: u32 = 439
+export const S_CPOS_RAISE6: u32 = 440
+export const S_CPOS_RAISE7: u32 = 441
+export const S_TROO_STND: u32 = 442
+export const S_TROO_STND2: u32 = 443
+export const S_TROO_RUN1: u32 = 444
+export const S_TROO_RUN2: u32 = 445
+export const S_TROO_RUN3: u32 = 446
+export const S_TROO_RUN4: u32 = 447
+export const S_TROO_RUN5: u32 = 448
+export const S_TROO_RUN6: u32 = 449
+export const S_TROO_RUN7: u32 = 450
+export const S_TROO_RUN8: u32 = 451
+export const S_TROO_ATK1: u32 = 452
+export const S_TROO_ATK2: u32 = 453
+export const S_TROO_ATK3: u32 = 454
+export const S_TROO_PAIN: u32 = 455
+export const S_TROO_PAIN2: u32 = 456
+export const S_TROO_DIE1: u32 = 457
+export const S_TROO_DIE2: u32 = 458
+export const S_TROO_DIE3: u32 = 459
+export const S_TROO_DIE4: u32 = 460
+export const S_TROO_DIE5: u32 = 461
+export const S_TROO_XDIE1: u32 = 462
+export const S_TROO_XDIE2: u32 = 463
+export const S_TROO_XDIE3: u32 = 464
+export const S_TROO_XDIE4: u32 = 465
+export const S_TROO_XDIE5: u32 = 466
+export const S_TROO_XDIE6: u32 = 467
+export const S_TROO_XDIE7: u32 = 468
+export const S_TROO_XDIE8: u32 = 469
+export const S_TROO_RAISE1: u32 = 470
+export const S_TROO_RAISE2: u32 = 471
+export const S_TROO_RAISE3: u32 = 472
+export const S_TROO_RAISE4: u32 = 473
+export const S_TROO_RAISE5: u32 = 474
+export const S_SARG_STND: u32 = 475
+export const S_SARG_STND2: u32 = 476
+export const S_SARG_RUN1: u32 = 477
+export const S_SARG_RUN2: u32 = 478
+export const S_SARG_RUN3: u32 = 479
+export const S_SARG_RUN4: u32 = 480
+export const S_SARG_RUN5: u32 = 481
+export const S_SARG_RUN6: u32 = 482
+export const S_SARG_RUN7: u32 = 483
+export const S_SARG_RUN8: u32 = 484
+export const S_SARG_ATK1: u32 = 485
+export const S_SARG_ATK2: u32 = 486
+export const S_SARG_ATK3: u32 = 487
+export const S_SARG_PAIN: u32 = 488
+export const S_SARG_PAIN2: u32 = 489
+export const S_SARG_DIE1: u32 = 490
+export const S_SARG_DIE2: u32 = 491
+export const S_SARG_DIE3: u32 = 492
+export const S_SARG_DIE4: u32 = 493
+export const S_SARG_DIE5: u32 = 494
+export const S_SARG_DIE6: u32 = 495
+export const S_SARG_RAISE1: u32 = 496
+export const S_SARG_RAISE2: u32 = 497
+export const S_SARG_RAISE3: u32 = 498
+export const S_SARG_RAISE4: u32 = 499
+export const S_SARG_RAISE5: u32 = 500
+export const S_SARG_RAISE6: u32 = 501
+export const S_HEAD_STND: u32 = 502
+export const S_HEAD_RUN1: u32 = 503
+export const S_HEAD_ATK1: u32 = 504
+export const S_HEAD_ATK2: u32 = 505
+export const S_HEAD_ATK3: u32 = 506
+export const S_HEAD_PAIN: u32 = 507
+export const S_HEAD_PAIN2: u32 = 508
+export const S_HEAD_PAIN3: u32 = 509
+export const S_HEAD_DIE1: u32 = 510
+export const S_HEAD_DIE2: u32 = 511
+export const S_HEAD_DIE3: u32 = 512
+export const S_HEAD_DIE4: u32 = 513
+export const S_HEAD_DIE5: u32 = 514
+export const S_HEAD_DIE6: u32 = 515
+export const S_HEAD_RAISE1: u32 = 516
+export const S_HEAD_RAISE2: u32 = 517
+export const S_HEAD_RAISE3: u32 = 518
+export const S_HEAD_RAISE4: u32 = 519
+export const S_HEAD_RAISE5: u32 = 520
+export const S_HEAD_RAISE6: u32 = 521
+export const S_BRBALL1: u32 = 522
+export const S_BRBALL2: u32 = 523
+export const S_BRBALLX1: u32 = 524
+export const S_BRBALLX2: u32 = 525
+export const S_BRBALLX3: u32 = 526
+export const S_BOSS_STND: u32 = 527
+export const S_BOSS_STND2: u32 = 528
+export const S_BOSS_RUN1: u32 = 529
+export const S_BOSS_RUN2: u32 = 530
+export const S_BOSS_RUN3: u32 = 531
+export const S_BOSS_RUN4: u32 = 532
+export const S_BOSS_RUN5: u32 = 533
+export const S_BOSS_RUN6: u32 = 534
+export const S_BOSS_RUN7: u32 = 535
+export const S_BOSS_RUN8: u32 = 536
+export const S_BOSS_ATK1: u32 = 537
+export const S_BOSS_ATK2: u32 = 538
+export const S_BOSS_ATK3: u32 = 539
+export const S_BOSS_PAIN: u32 = 540
+export const S_BOSS_PAIN2: u32 = 541
+export const S_BOSS_DIE1: u32 = 542
+export const S_BOSS_DIE2: u32 = 543
+export const S_BOSS_DIE3: u32 = 544
+export const S_BOSS_DIE4: u32 = 545
+export const S_BOSS_DIE5: u32 = 546
+export const S_BOSS_DIE6: u32 = 547
+export const S_BOSS_DIE7: u32 = 548
+export const S_BOSS_RAISE1: u32 = 549
+export const S_BOSS_RAISE2: u32 = 550
+export const S_BOSS_RAISE3: u32 = 551
+export const S_BOSS_RAISE4: u32 = 552
+export const S_BOSS_RAISE5: u32 = 553
+export const S_BOSS_RAISE6: u32 = 554
+export const S_BOSS_RAISE7: u32 = 555
+export const S_BOS2_STND: u32 = 556
+export const S_BOS2_STND2: u32 = 557
+export const S_BOS2_RUN1: u32 = 558
+export const S_BOS2_RUN2: u32 = 559
+export const S_BOS2_RUN3: u32 = 560
+export const S_BOS2_RUN4: u32 = 561
+export const S_BOS2_RUN5: u32 = 562
+export const S_BOS2_RUN6: u32 = 563
+export const S_BOS2_RUN7: u32 = 564
+export const S_BOS2_RUN8: u32 = 565
+export const S_BOS2_ATK1: u32 = 566
+export const S_BOS2_ATK2: u32 = 567
+export const S_BOS2_ATK3: u32 = 568
+export const S_BOS2_PAIN: u32 = 569
+export const S_BOS2_PAIN2: u32 = 570
+export const S_BOS2_DIE1: u32 = 571
+export const S_BOS2_DIE2: u32 = 572
+export const S_BOS2_DIE3: u32 = 573
+export const S_BOS2_DIE4: u32 = 574
+export const S_BOS2_DIE5: u32 = 575
+export const S_BOS2_DIE6: u32 = 576
+export const S_BOS2_DIE7: u32 = 577
+export const S_BOS2_RAISE1: u32 = 578
+export const S_BOS2_RAISE2: u32 = 579
+export const S_BOS2_RAISE3: u32 = 580
+export const S_BOS2_RAISE4: u32 = 581
+export const S_BOS2_RAISE5: u32 = 582
+export const S_BOS2_RAISE6: u32 = 583
+export const S_BOS2_RAISE7: u32 = 584
+export const S_SKULL_STND: u32 = 585
+export const S_SKULL_STND2: u32 = 586
+export const S_SKULL_RUN1: u32 = 587
+export const S_SKULL_RUN2: u32 = 588
+export const S_SKULL_ATK1: u32 = 589
+export const S_SKULL_ATK2: u32 = 590
+export const S_SKULL_ATK3: u32 = 591
+export const S_SKULL_ATK4: u32 = 592
+export const S_SKULL_PAIN: u32 = 593
+export const S_SKULL_PAIN2: u32 = 594
+export const S_SKULL_DIE1: u32 = 595
+export const S_SKULL_DIE2: u32 = 596
+export const S_SKULL_DIE3: u32 = 597
+export const S_SKULL_DIE4: u32 = 598
+export const S_SKULL_DIE5: u32 = 599
+export const S_SKULL_DIE6: u32 = 600
+export const S_SPID_STND: u32 = 601
+export const S_SPID_STND2: u32 = 602
+export const S_SPID_RUN1: u32 = 603
+export const S_SPID_RUN2: u32 = 604
+export const S_SPID_RUN3: u32 = 605
+export const S_SPID_RUN4: u32 = 606
+export const S_SPID_RUN5: u32 = 607
+export const S_SPID_RUN6: u32 = 608
+export const S_SPID_RUN7: u32 = 609
+export const S_SPID_RUN8: u32 = 610
+export const S_SPID_RUN9: u32 = 611
+export const S_SPID_RUN10: u32 = 612
+export const S_SPID_RUN11: u32 = 613
+export const S_SPID_RUN12: u32 = 614
+export const S_SPID_ATK1: u32 = 615
+export const S_SPID_ATK2: u32 = 616
+export const S_SPID_ATK3: u32 = 617
+export const S_SPID_ATK4: u32 = 618
+export const S_SPID_PAIN: u32 = 619
+export const S_SPID_PAIN2: u32 = 620
+export const S_SPID_DIE1: u32 = 621
+export const S_SPID_DIE2: u32 = 622
+export const S_SPID_DIE3: u32 = 623
+export const S_SPID_DIE4: u32 = 624
+export const S_SPID_DIE5: u32 = 625
+export const S_SPID_DIE6: u32 = 626
+export const S_SPID_DIE7: u32 = 627
+export const S_SPID_DIE8: u32 = 628
+export const S_SPID_DIE9: u32 = 629
+export const S_SPID_DIE10: u32 = 630
+export const S_SPID_DIE11: u32 = 631
+export const S_BSPI_STND: u32 = 632
+export const S_BSPI_STND2: u32 = 633
+export const S_BSPI_SIGHT: u32 = 634
+export const S_BSPI_RUN1: u32 = 635
+export const S_BSPI_RUN2: u32 = 636
+export const S_BSPI_RUN3: u32 = 637
+export const S_BSPI_RUN4: u32 = 638
+export const S_BSPI_RUN5: u32 = 639
+export const S_BSPI_RUN6: u32 = 640
+export const S_BSPI_RUN7: u32 = 641
+export const S_BSPI_RUN8: u32 = 642
+export const S_BSPI_RUN9: u32 = 643
+export const S_BSPI_RUN10: u32 = 644
+export const S_BSPI_RUN11: u32 = 645
+export const S_BSPI_RUN12: u32 = 646
+export const S_BSPI_ATK1: u32 = 647
+export const S_BSPI_ATK2: u32 = 648
+export const S_BSPI_ATK3: u32 = 649
+export const S_BSPI_ATK4: u32 = 650
+export const S_BSPI_PAIN: u32 = 651
+export const S_BSPI_PAIN2: u32 = 652
+export const S_BSPI_DIE1: u32 = 653
+export const S_BSPI_DIE2: u32 = 654
+export const S_BSPI_DIE3: u32 = 655
+export const S_BSPI_DIE4: u32 = 656
+export const S_BSPI_DIE5: u32 = 657
+export const S_BSPI_DIE6: u32 = 658
+export const S_BSPI_DIE7: u32 = 659
+export const S_BSPI_RAISE1: u32 = 660
+export const S_BSPI_RAISE2: u32 = 661
+export const S_BSPI_RAISE3: u32 = 662
+export const S_BSPI_RAISE4: u32 = 663
+export const S_BSPI_RAISE5: u32 = 664
+export const S_BSPI_RAISE6: u32 = 665
+export const S_BSPI_RAISE7: u32 = 666
+export const S_ARACH_PLAZ: u32 = 667
+export const S_ARACH_PLAZ2: u32 = 668
+export const S_ARACH_PLEX: u32 = 669
+export const S_ARACH_PLEX2: u32 = 670
+export const S_ARACH_PLEX3: u32 = 671
+export const S_ARACH_PLEX4: u32 = 672
+export const S_ARACH_PLEX5: u32 = 673
+export const S_CYBER_STND: u32 = 674
+export const S_CYBER_STND2: u32 = 675
+export const S_CYBER_RUN1: u32 = 676
+export const S_CYBER_RUN2: u32 = 677
+export const S_CYBER_RUN3: u32 = 678
+export const S_CYBER_RUN4: u32 = 679
+export const S_CYBER_RUN5: u32 = 680
+export const S_CYBER_RUN6: u32 = 681
+export const S_CYBER_RUN7: u32 = 682
+export const S_CYBER_RUN8: u32 = 683
+export const S_CYBER_ATK1: u32 = 684
+export const S_CYBER_ATK2: u32 = 685
+export const S_CYBER_ATK3: u32 = 686
+export const S_CYBER_ATK4: u32 = 687
+export const S_CYBER_ATK5: u32 = 688
+export const S_CYBER_ATK6: u32 = 689
+export const S_CYBER_PAIN: u32 = 690
+export const S_CYBER_DIE1: u32 = 691
+export const S_CYBER_DIE2: u32 = 692
+export const S_CYBER_DIE3: u32 = 693
+export const S_CYBER_DIE4: u32 = 694
+export const S_CYBER_DIE5: u32 = 695
+export const S_CYBER_DIE6: u32 = 696
+export const S_CYBER_DIE7: u32 = 697
+export const S_CYBER_DIE8: u32 = 698
+export const S_CYBER_DIE9: u32 = 699
+export const S_CYBER_DIE10: u32 = 700
+export const S_PAIN_STND: u32 = 701
+export const S_PAIN_RUN1: u32 = 702
+export const S_PAIN_RUN2: u32 = 703
+export const S_PAIN_RUN3: u32 = 704
+export const S_PAIN_RUN4: u32 = 705
+export const S_PAIN_RUN5: u32 = 706
+export const S_PAIN_RUN6: u32 = 707
+export const S_PAIN_ATK1: u32 = 708
+export const S_PAIN_ATK2: u32 = 709
+export const S_PAIN_ATK3: u32 = 710
+export const S_PAIN_ATK4: u32 = 711
+export const S_PAIN_PAIN: u32 = 712
+export const S_PAIN_PAIN2: u32 = 713
+export const S_PAIN_DIE1: u32 = 714
+export const S_PAIN_DIE2: u32 = 715
+export const S_PAIN_DIE3: u32 = 716
+export const S_PAIN_DIE4: u32 = 717
+export const S_PAIN_DIE5: u32 = 718
+export const S_PAIN_DIE6: u32 = 719
+export const S_PAIN_RAISE1: u32 = 720
+export const S_PAIN_RAISE2: u32 = 721
+export const S_PAIN_RAISE3: u32 = 722
+export const S_PAIN_RAISE4: u32 = 723
+export const S_PAIN_RAISE5: u32 = 724
+export const S_PAIN_RAISE6: u32 = 725
+export const S_SSWV_STND: u32 = 726
+export const S_SSWV_STND2: u32 = 727
+export const S_SSWV_RUN1: u32 = 728
+export const S_SSWV_RUN2: u32 = 729
+export const S_SSWV_RUN3: u32 = 730
+export const S_SSWV_RUN4: u32 = 731
+export const S_SSWV_RUN5: u32 = 732
+export const S_SSWV_RUN6: u32 = 733
+export const S_SSWV_RUN7: u32 = 734
+export const S_SSWV_RUN8: u32 = 735
+export const S_SSWV_ATK1: u32 = 736
+export const S_SSWV_ATK2: u32 = 737
+export const S_SSWV_ATK3: u32 = 738
+export const S_SSWV_ATK4: u32 = 739
+export const S_SSWV_ATK5: u32 = 740
+export const S_SSWV_ATK6: u32 = 741
+export const S_SSWV_PAIN: u32 = 742
+export const S_SSWV_PAIN2: u32 = 743
+export const S_SSWV_DIE1: u32 = 744
+export const S_SSWV_DIE2: u32 = 745
+export const S_SSWV_DIE3: u32 = 746
+export const S_SSWV_DIE4: u32 = 747
+export const S_SSWV_DIE5: u32 = 748
+export const S_SSWV_XDIE1: u32 = 749
+export const S_SSWV_XDIE2: u32 = 750
+export const S_SSWV_XDIE3: u32 = 751
+export const S_SSWV_XDIE4: u32 = 752
+export const S_SSWV_XDIE5: u32 = 753
+export const S_SSWV_XDIE6: u32 = 754
+export const S_SSWV_XDIE7: u32 = 755
+export const S_SSWV_XDIE8: u32 = 756
+export const S_SSWV_XDIE9: u32 = 757
+export const S_SSWV_RAISE1: u32 = 758
+export const S_SSWV_RAISE2: u32 = 759
+export const S_SSWV_RAISE3: u32 = 760
+export const S_SSWV_RAISE4: u32 = 761
+export const S_SSWV_RAISE5: u32 = 762
+export const S_KEENSTND: u32 = 763
+export const S_COMMKEEN: u32 = 764
+export const S_COMMKEEN2: u32 = 765
+export const S_COMMKEEN3: u32 = 766
+export const S_COMMKEEN4: u32 = 767
+export const S_COMMKEEN5: u32 = 768
+export const S_COMMKEEN6: u32 = 769
+export const S_COMMKEEN7: u32 = 770
+export const S_COMMKEEN8: u32 = 771
+export const S_COMMKEEN9: u32 = 772
+export const S_COMMKEEN10: u32 = 773
+export const S_COMMKEEN11: u32 = 774
+export const S_COMMKEEN12: u32 = 775
+export const S_KEENPAIN: u32 = 776
+export const S_KEENPAIN2: u32 = 777
+export const S_BRAIN: u32 = 778
+export const S_BRAIN_PAIN: u32 = 779
+export const S_BRAIN_DIE1: u32 = 780
+export const S_BRAIN_DIE2: u32 = 781
+export const S_BRAIN_DIE3: u32 = 782
+export const S_BRAIN_DIE4: u32 = 783
+export const S_BRAINEYE: u32 = 784
+export const S_BRAINEYESEE: u32 = 785
+export const S_BRAINEYE1: u32 = 786
+export const S_SPAWN1: u32 = 787
+export const S_SPAWN2: u32 = 788
+export const S_SPAWN3: u32 = 789
+export const S_SPAWN4: u32 = 790
+export const S_SPAWNFIRE1: u32 = 791
+export const S_SPAWNFIRE2: u32 = 792
+export const S_SPAWNFIRE3: u32 = 793
+export const S_SPAWNFIRE4: u32 = 794
+export const S_SPAWNFIRE5: u32 = 795
+export const S_SPAWNFIRE6: u32 = 796
+export const S_SPAWNFIRE7: u32 = 797
+export const S_SPAWNFIRE8: u32 = 798
+export const S_BRAINEXPLODE1: u32 = 799
+export const S_BRAINEXPLODE2: u32 = 800
+export const S_BRAINEXPLODE3: u32 = 801
+export const S_ARM1: u32 = 802
+export const S_ARM1A: u32 = 803
+export const S_ARM2: u32 = 804
+export const S_ARM2A: u32 = 805
+export const S_BAR1: u32 = 806
+export const S_BAR2: u32 = 807
+export const S_BEXP: u32 = 808
+export const S_BEXP2: u32 = 809
+export const S_BEXP3: u32 = 810
+export const S_BEXP4: u32 = 811
+export const S_BEXP5: u32 = 812
+export const S_BBAR1: u32 = 813
+export const S_BBAR2: u32 = 814
+export const S_BBAR3: u32 = 815
+export const S_BON1: u32 = 816
+export const S_BON1A: u32 = 817
+export const S_BON1B: u32 = 818
+export const S_BON1C: u32 = 819
+export const S_BON1D: u32 = 820
+export const S_BON1E: u32 = 821
+export const S_BON2: u32 = 822
+export const S_BON2A: u32 = 823
+export const S_BON2B: u32 = 824
+export const S_BON2C: u32 = 825
+export const S_BON2D: u32 = 826
+export const S_BON2E: u32 = 827
+export const S_BKEY: u32 = 828
+export const S_BKEY2: u32 = 829
+export const S_RKEY: u32 = 830
+export const S_RKEY2: u32 = 831
+export const S_YKEY: u32 = 832
+export const S_YKEY2: u32 = 833
+export const S_BSKULL: u32 = 834
+export const S_BSKULL2: u32 = 835
+export const S_RSKULL: u32 = 836
+export const S_RSKULL2: u32 = 837
+export const S_YSKULL: u32 = 838
+export const S_YSKULL2: u32 = 839
+export const S_STIM: u32 = 840
+export const S_MEDI: u32 = 841
+export const S_SOUL: u32 = 842
+export const S_SOUL2: u32 = 843
+export const S_SOUL3: u32 = 844
+export const S_SOUL4: u32 = 845
+export const S_SOUL5: u32 = 846
+export const S_SOUL6: u32 = 847
+export const S_PINV: u32 = 848
+export const S_PINV2: u32 = 849
+export const S_PINV3: u32 = 850
+export const S_PINV4: u32 = 851
+export const S_PSTR: u32 = 852
+export const S_PINS: u32 = 853
+export const S_PINS2: u32 = 854
+export const S_PINS3: u32 = 855
+export const S_PINS4: u32 = 856
+export const S_MEGA: u32 = 857
+export const S_MEGA2: u32 = 858
+export const S_MEGA3: u32 = 859
+export const S_MEGA4: u32 = 860
+export const S_SUIT: u32 = 861
+export const S_PMAP: u32 = 862
+export const S_PMAP2: u32 = 863
+export const S_PMAP3: u32 = 864
+export const S_PMAP4: u32 = 865
+export const S_PMAP5: u32 = 866
+export const S_PMAP6: u32 = 867
+export const S_PVIS: u32 = 868
+export const S_PVIS2: u32 = 869
+export const S_CLIP: u32 = 870
+export const S_AMMO: u32 = 871
+export const S_ROCK: u32 = 872
+export const S_BROK: u32 = 873
+export const S_CELL: u32 = 874
+export const S_CELP: u32 = 875
+export const S_SHEL: u32 = 876
+export const S_SBOX: u32 = 877
+export const S_BPAK: u32 = 878
+export const S_BFUG: u32 = 879
+export const S_MGUN: u32 = 880
+export const S_CSAW: u32 = 881
+export const S_LAUN: u32 = 882
+export const S_PLAS: u32 = 883
+export const S_SHOT: u32 = 884
+export const S_SHOT2: u32 = 885
+export const S_COLU: u32 = 886
+export const S_STALAG: u32 = 887
+export const S_BLOODYTWITCH: u32 = 888
+export const S_BLOODYTWITCH2: u32 = 889
+export const S_BLOODYTWITCH3: u32 = 890
+export const S_BLOODYTWITCH4: u32 = 891
+export const S_DEADTORSO: u32 = 892
+export const S_DEADBOTTOM: u32 = 893
+export const S_HEADSONSTICK: u32 = 894
+export const S_GIBS: u32 = 895
+export const S_HEADONASTICK: u32 = 896
+export const S_HEADCANDLES: u32 = 897
+export const S_HEADCANDLES2: u32 = 898
+export const S_DEADSTICK: u32 = 899
+export const S_LIVESTICK: u32 = 900
+export const S_LIVESTICK2: u32 = 901
+export const S_MEAT2: u32 = 902
+export const S_MEAT3: u32 = 903
+export const S_MEAT4: u32 = 904
+export const S_MEAT5: u32 = 905
+export const S_STALAGTITE: u32 = 906
+export const S_TALLGRNCOL: u32 = 907
+export const S_SHRTGRNCOL: u32 = 908
+export const S_TALLREDCOL: u32 = 909
+export const S_SHRTREDCOL: u32 = 910
+export const S_CANDLESTIK: u32 = 911
+export const S_CANDELABRA: u32 = 912
+export const S_SKULLCOL: u32 = 913
+export const S_TORCHTREE: u32 = 914
+export const S_BIGTREE: u32 = 915
+export const S_TECHPILLAR: u32 = 916
+export const S_EVILEYE: u32 = 917
+export const S_EVILEYE2: u32 = 918
+export const S_EVILEYE3: u32 = 919
+export const S_EVILEYE4: u32 = 920
+export const S_FLOATSKULL: u32 = 921
+export const S_FLOATSKULL2: u32 = 922
+export const S_FLOATSKULL3: u32 = 923
+export const S_HEARTCOL: u32 = 924
+export const S_HEARTCOL2: u32 = 925
+export const S_BLUETORCH: u32 = 926
+export const S_BLUETORCH2: u32 = 927
+export const S_BLUETORCH3: u32 = 928
+export const S_BLUETORCH4: u32 = 929
+export const S_GREENTORCH: u32 = 930
+export const S_GREENTORCH2: u32 = 931
+export const S_GREENTORCH3: u32 = 932
+export const S_GREENTORCH4: u32 = 933
+export const S_REDTORCH: u32 = 934
+export const S_REDTORCH2: u32 = 935
+export const S_REDTORCH3: u32 = 936
+export const S_REDTORCH4: u32 = 937
+export const S_BTORCHSHRT: u32 = 938
+export const S_BTORCHSHRT2: u32 = 939
+export const S_BTORCHSHRT3: u32 = 940
+export const S_BTORCHSHRT4: u32 = 941
+export const S_GTORCHSHRT: u32 = 942
+export const S_GTORCHSHRT2: u32 = 943
+export const S_GTORCHSHRT3: u32 = 944
+export const S_GTORCHSHRT4: u32 = 945
+export const S_RTORCHSHRT: u32 = 946
+export const S_RTORCHSHRT2: u32 = 947
+export const S_RTORCHSHRT3: u32 = 948
+export const S_RTORCHSHRT4: u32 = 949
+export const S_HANGNOGUTS: u32 = 950
+export const S_HANGBNOBRAIN: u32 = 951
+export const S_HANGTLOOKDN: u32 = 952
+export const S_HANGTSKULL: u32 = 953
+export const S_HANGTLOOKUP: u32 = 954
+export const S_HANGTNOBRAIN: u32 = 955
+export const S_COLONGIBS: u32 = 956
+export const S_SMALLPOOL: u32 = 957
+export const S_BRAINSTEM: u32 = 958
+export const S_TECHLAMP: u32 = 959
+export const S_TECHLAMP2: u32 = 960
+export const S_TECHLAMP3: u32 = 961
+export const S_TECHLAMP4: u32 = 962
+export const S_TECH2LAMP: u32 = 963
+export const S_TECH2LAMP2: u32 = 964
+export const S_TECH2LAMP3: u32 = 965
+export const S_TECH2LAMP4: u32 = 966
+
+export const MF_SPECIAL: u32 = 0x1
+export const MF_SOLID: u32 = 0x2
+export const MF_SHOOTABLE: u32 = 0x4
+export const MF_NOSECTOR: u32 = 0x8
+export const MF_NOBLOCKMAP: u32 = 0x10
+export const MF_AMBUSH: u32 = 0x20
+export const MF_JUSTHIT: u32 = 0x40
+export const MF_JUSTATTACKED: u32 = 0x80
+export const MF_SPAWNCEILING: u32 = 0x100
+export const MF_NOGRAVITY: u32 = 0x200
+export const MF_DROPOFF: u32 = 0x400
+export const MF_PICKUP: u32 = 0x800
+export const MF_NOCLIP: u32 = 0x1000
+export const MF_SLIDE: u32 = 0x2000
+export const MF_FLOAT: u32 = 0x4000
+export const MF_TELEPORT: u32 = 0x8000
+export const MF_MISSILE: u32 = 0x10000
+export const MF_DROPPED: u32 = 0x20000
+export const MF_SHADOW: u32 = 0x40000
+export const MF_NOBLOOD: u32 = 0x80000
+export const MF_CORPSE: u32 = 0x100000
+export const MF_INFLOAT: u32 = 0x200000
+export const MF_COUNTKILL: u32 = 0x400000
+export const MF_COUNTITEM: u32 = 0x800000
+export const MF_SKULLFLY: u32 = 0x1000000
+export const MF_NOTDMATCH: u32 = 0x2000000
+export const MF_TRANSLATION: u32 = 0xc000000
+export const MF_TRANSSHIFT: u32 = 0x1a
+
+/// What a kind of thing is. The states stand for what it does when it is made, sees somebody, is hurt, and so on, with
+/// 0 for none, and the sounds are those of `Noises`.
+export positional struct Kind {
+  number: i16          /// by which a map names it, or -1
+  spawn_state: u16 in 0..967
+  spawn_health: i32
+  see_state: u16 in 0..967
+  see_sound: u8 in 0..109
+  reaction_time: i32
+  attack_sound: u8 in 0..109
+  pain_state: u16 in 0..967
+  pain_chance: i32
+  pain_sound: u8 in 0..109
+  melee_state: u16 in 0..967
+  missile_state: u16 in 0..967
+  death_state: u16 in 0..967
+  xdeath_state: u16 in 0..967
+  death_sound: u8 in 0..109
+  speed: i32
+  radius: i32
+  height: i32
+  mass: i32
+  damage: i32
+  active_sound: u8 in 0..109
+  flags: u32
+  raise_state: u16 in 0..967
+}
+
+/// The kinds by their numbers.
+export const kinds: [Kind; 137] = [
+  (-1, 149, 100, 150, 0, 0, 0, 156, 255, 25, 0, 154, 158, 165, 57, 0, 1048576, 3670016, 100, 0, 0, 33557510, 0),  // MT_PLAYER
+  (3004, 174, 20, 176, 36, 8, 1, 187, 200, 27, 0, 184, 189, 194, 59, 8, 1310720, 3670016, 100, 0, 75, 4194310, 203),  // MT_POSSESSED
+  (9, 207, 30, 209, 37, 8, 0, 220, 170, 27, 0, 217, 222, 227, 60, 8, 1310720, 3670016, 100, 0, 75, 4194310, 236),  // MT_SHOTGUY
+  (64, 241, 700, 243, 48, 8, 0, 269, 10, 28, 0, 255, 271, 0, 71, 15, 1310720, 3670016, 500, 0, 80, 4194310, 0),  // MT_VILE
+  (-1, 281, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 528, 0),  // MT_FIRE
+  (66, 321, 300, 323, 106, 8, 0, 343, 100, 27, 335, 339, 345, 0, 74, 10, 1310720, 3670016, 500, 0, 105, 4194310, 351),  // MT_UNDEAD
+  (-1, 316, 1000, 0, 107, 8, 0, 0, 0, 0, 0, 0, 318, 0, 82, 655360, 720896, 524288, 100, 10, 0, 67088, 0),  // MT_TRACER
+  (-1, 311, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 528, 0),  // MT_SMOKE
+  (67, 362, 600, 364, 49, 8, 0, 386, 80, 29, 0, 376, 388, 0, 100, 8, 3145728, 4194304, 1000, 0, 75, 4194310, 398),  // MT_FATSO
+  (-1, 357, 1000, 0, 16, 8, 0, 0, 0, 0, 0, 0, 359, 0, 17, 1310720, 393216, 524288, 100, 8, 0, 67088, 0),  // MT_FATSHOT
+  (65, 406, 70, 408, 37, 8, 0, 420, 170, 27, 0, 416, 422, 429, 60, 8, 1310720, 3670016, 100, 0, 75, 4194310, 435),  // MT_CHAINGUY
+  (3001, 442, 60, 444, 39, 8, 0, 455, 200, 27, 452, 452, 457, 462, 62, 8, 1310720, 3670016, 100, 0, 76, 4194310, 470),  // MT_TROOP
+  (3002, 475, 150, 477, 41, 8, 52, 488, 180, 26, 485, 0, 490, 0, 64, 10, 1966080, 3670016, 400, 0, 77, 4194310, 496),  // MT_SERGEANT
+  (58, 475, 150, 477, 41, 8, 52, 488, 180, 26, 485, 0, 490, 0, 64, 10, 1966080, 3670016, 400, 0, 77, 4456454, 496),  // MT_SHADOWS
+  (3005, 502, 400, 503, 42, 8, 0, 507, 128, 26, 0, 504, 510, 0, 65, 8, 2031616, 3670016, 400, 0, 77, 4211206, 516),  // MT_HEAD
+  (3003, 527, 1000, 529, 43, 8, 0, 540, 50, 26, 537, 537, 542, 0, 67, 8, 1572864, 4194304, 1000, 0, 77, 4194310, 549),  // MT_BRUISER
+  (-1, 522, 1000, 0, 16, 8, 0, 0, 0, 0, 0, 0, 524, 0, 17, 983040, 393216, 524288, 100, 8, 0, 67088, 0),  // MT_BRUISERSHOT
+  (69, 556, 500, 558, 47, 8, 0, 569, 50, 26, 566, 566, 571, 0, 72, 8, 1572864, 4194304, 1000, 0, 77, 4194310, 578),  // MT_KNIGHT
+  (3006, 585, 100, 587, 0, 8, 51, 593, 256, 26, 0, 589, 595, 0, 17, 8, 1048576, 3670016, 50, 3, 77, 16902, 0),  // MT_SKULL
+  (7, 601, 3000, 603, 45, 8, 2, 619, 40, 26, 0, 615, 621, 0, 69, 12, 8388608, 6553600, 1000, 0, 77, 4194310, 0),  // MT_SPIDER
+  (68, 632, 500, 634, 46, 8, 0, 651, 128, 26, 0, 647, 653, 0, 70, 12, 4194304, 4194304, 600, 0, 78, 4194310, 660),  // MT_BABY
+  (16, 674, 4000, 676, 44, 8, 0, 690, 20, 26, 0, 684, 691, 0, 68, 16, 2621440, 7208960, 1000, 0, 77, 4194310, 0),  // MT_CYBORG
+  (71, 701, 400, 702, 50, 8, 0, 712, 128, 30, 0, 708, 714, 0, 73, 8, 2031616, 3670016, 400, 0, 77, 4211206, 720),  // MT_PAIN
+  (84, 726, 50, 728, 101, 8, 0, 742, 170, 27, 0, 736, 744, 749, 102, 8, 1310720, 3670016, 100, 0, 75, 4194310, 758),  // MT_WOLFSS
+  (72, 763, 100, 0, 0, 8, 0, 776, 256, 103, 0, 0, 764, 0, 104, 0, 1048576, 4718592, 10000000, 0, 0, 4195078, 0),  // MT_KEEN
+  (88, 778, 250, 0, 0, 8, 0, 779, 255, 97, 0, 0, 780, 0, 98, 0, 1048576, 1048576, 10000000, 0, 0, 6, 0),  // MT_BOSSBRAIN
+  (89, 784, 1000, 785, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 2097152, 100, 0, 0, 24, 0),  // MT_BOSSSPIT
+  (87, 0, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 2097152, 100, 0, 0, 24, 0),  // MT_BOSSTARGET
+  (-1, 787, 1000, 0, 94, 8, 0, 0, 0, 0, 0, 0, 0, 0, 17, 655360, 393216, 2097152, 100, 3, 0, 71184, 0),  // MT_SPAWNSHOT
+  (-1, 791, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 528, 0),  // MT_SPAWNFIRE
+  (2035, 806, 20, 0, 0, 8, 0, 0, 0, 0, 0, 0, 808, 0, 82, 0, 655360, 2752512, 100, 0, 0, 524294, 0),  // MT_BARREL
+  (-1, 97, 1000, 0, 16, 8, 0, 0, 0, 0, 0, 0, 99, 0, 17, 655360, 393216, 524288, 100, 3, 0, 67088, 0),  // MT_TROOPSHOT
+  (-1, 102, 1000, 0, 16, 8, 0, 0, 0, 0, 0, 0, 104, 0, 17, 655360, 393216, 524288, 100, 5, 0, 67088, 0),  // MT_HEADSHOT
+  (-1, 114, 1000, 0, 14, 8, 0, 0, 0, 0, 0, 0, 127, 0, 82, 1310720, 720896, 524288, 100, 20, 0, 67088, 0),  // MT_ROCKET
+  (-1, 107, 1000, 0, 8, 8, 0, 0, 0, 0, 0, 0, 109, 0, 17, 1638400, 851968, 524288, 100, 5, 0, 67088, 0),  // MT_PLASMA
+  (-1, 115, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 117, 0, 15, 1638400, 851968, 524288, 100, 100, 0, 67088, 0),  // MT_BFG
+  (-1, 667, 1000, 0, 8, 8, 0, 0, 0, 0, 0, 0, 669, 0, 17, 1638400, 851968, 524288, 100, 5, 0, 67088, 0),  // MT_ARACHPLAZ
+  (-1, 93, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 528, 0),  // MT_PUFF
+  (-1, 90, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 16, 0),  // MT_BLOOD
+  (-1, 130, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 528, 0),  // MT_TFOG
+  (-1, 142, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 528, 0),  // MT_IFOG
+  (14, 0, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 24, 0),  // MT_TELEPORTMAN
+  (-1, 123, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 528, 0),  // MT_EXTRABFG
+  (2018, 802, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC0
+  (2019, 804, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC1
+  (2014, 816, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_MISC2
+  (2015, 822, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_MISC3
+  (5, 828, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 33554433, 0),  // MT_MISC4
+  (13, 830, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 33554433, 0),  // MT_MISC5
+  (6, 832, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 33554433, 0),  // MT_MISC6
+  (39, 838, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 33554433, 0),  // MT_MISC7
+  (38, 836, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 33554433, 0),  // MT_MISC8
+  (40, 834, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 33554433, 0),  // MT_MISC9
+  (2011, 840, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC10
+  (2012, 841, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC11
+  (2013, 842, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_MISC12
+  (2022, 848, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_INV
+  (2023, 852, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_MISC13
+  (2024, 853, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_INS
+  (2025, 861, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC14
+  (2026, 862, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_MISC15
+  (2045, 868, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_MISC16
+  (83, 857, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 8388609, 0),  // MT_MEGA
+  (2007, 870, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_CLIP
+  (2048, 871, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC17
+  (2010, 872, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC18
+  (2046, 873, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC19
+  (2047, 874, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC20
+  (17, 875, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC21
+  (2008, 876, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC22
+  (2049, 877, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC23
+  (8, 878, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC24
+  (2006, 879, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC25
+  (2002, 880, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_CHAINGUN
+  (2005, 881, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC26
+  (2003, 882, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC27
+  (2004, 883, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_MISC28
+  (2001, 884, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_SHOTGUN
+  (82, 885, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 1, 0),  // MT_SUPERSHOTGUN
+  (85, 959, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC29
+  (86, 963, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC30
+  (2028, 886, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC31
+  (30, 907, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC32
+  (31, 908, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC33
+  (32, 909, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC34
+  (33, 910, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC35
+  (37, 913, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC36
+  (36, 924, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC37
+  (41, 917, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC38
+  (42, 921, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC39
+  (43, 914, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC40
+  (44, 926, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC41
+  (45, 930, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC42
+  (46, 934, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC43
+  (55, 938, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC44
+  (56, 942, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC45
+  (57, 946, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC46
+  (47, 906, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC47
+  (48, 916, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC48
+  (34, 911, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC49
+  (35, 912, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC50
+  (49, 888, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 4456448, 100, 0, 0, 770, 0),  // MT_MISC51
+  (50, 902, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 5505024, 100, 0, 0, 770, 0),  // MT_MISC52
+  (51, 903, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 5505024, 100, 0, 0, 770, 0),  // MT_MISC53
+  (52, 904, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 4456448, 100, 0, 0, 770, 0),  // MT_MISC54
+  (53, 905, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 3407872, 100, 0, 0, 770, 0),  // MT_MISC55
+  (59, 902, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 5505024, 100, 0, 0, 768, 0),  // MT_MISC56
+  (60, 904, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 4456448, 100, 0, 0, 768, 0),  // MT_MISC57
+  (61, 903, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 3407872, 100, 0, 0, 768, 0),  // MT_MISC58
+  (62, 905, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 3407872, 100, 0, 0, 768, 0),  // MT_MISC59
+  (63, 888, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 4456448, 100, 0, 0, 768, 0),  // MT_MISC60
+  (22, 515, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC61
+  (15, 164, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC62
+  (18, 193, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC63
+  (21, 495, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC64
+  (23, 600, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC65
+  (20, 461, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC66
+  (19, 226, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC67
+  (10, 173, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC68
+  (12, 173, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC69
+  (28, 894, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC70
+  (24, 895, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 0, 0),  // MT_MISC71
+  (27, 896, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC72
+  (29, 897, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC73
+  (25, 899, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC74
+  (26, 900, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC75
+  (54, 915, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2097152, 1048576, 100, 0, 0, 2, 0),  // MT_MISC76
+  (70, 813, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 1048576, 100, 0, 0, 2, 0),  // MT_MISC77
+  (73, 950, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 5767168, 100, 0, 0, 770, 0),  // MT_MISC78
+  (74, 951, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 5767168, 100, 0, 0, 770, 0),  // MT_MISC79
+  (75, 952, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 4194304, 100, 0, 0, 770, 0),  // MT_MISC80
+  (76, 953, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 4194304, 100, 0, 0, 770, 0),  // MT_MISC81
+  (77, 954, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 4194304, 100, 0, 0, 770, 0),  // MT_MISC82
+  (78, 955, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576, 4194304, 100, 0, 0, 770, 0),  // MT_MISC83
+  (79, 956, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 16, 0),  // MT_MISC84
+  (80, 957, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 16, 0),  // MT_MISC85
+  (81, 958, 1000, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1310720, 1048576, 100, 0, 0, 16, 0)  // MT_MISC86
+]
+
+export const MT_PLAYER: u32 = 0
+export const MT_POSSESSED: u32 = 1
+export const MT_SHOTGUY: u32 = 2
+export const MT_VILE: u32 = 3
+export const MT_FIRE: u32 = 4
+export const MT_UNDEAD: u32 = 5
+export const MT_TRACER: u32 = 6
+export const MT_SMOKE: u32 = 7
+export const MT_FATSO: u32 = 8
+export const MT_FATSHOT: u32 = 9
+export const MT_CHAINGUY: u32 = 10
+export const MT_TROOP: u32 = 11
+export const MT_SERGEANT: u32 = 12
+export const MT_SHADOWS: u32 = 13
+export const MT_HEAD: u32 = 14
+export const MT_BRUISER: u32 = 15
+export const MT_BRUISERSHOT: u32 = 16
+export const MT_KNIGHT: u32 = 17
+export const MT_SKULL: u32 = 18
+export const MT_SPIDER: u32 = 19
+export const MT_BABY: u32 = 20
+export const MT_CYBORG: u32 = 21
+export const MT_PAIN: u32 = 22
+export const MT_WOLFSS: u32 = 23
+export const MT_KEEN: u32 = 24
+export const MT_BOSSBRAIN: u32 = 25
+export const MT_BOSSSPIT: u32 = 26
+export const MT_BOSSTARGET: u32 = 27
+export const MT_SPAWNSHOT: u32 = 28
+export const MT_SPAWNFIRE: u32 = 29
+export const MT_BARREL: u32 = 30
+export const MT_TROOPSHOT: u32 = 31
+export const MT_HEADSHOT: u32 = 32
+export const MT_ROCKET: u32 = 33
+export const MT_PLASMA: u32 = 34
+export const MT_BFG: u32 = 35
+export const MT_ARACHPLAZ: u32 = 36
+export const MT_PUFF: u32 = 37
+export const MT_BLOOD: u32 = 38
+export const MT_TFOG: u32 = 39
+export const MT_IFOG: u32 = 40
+export const MT_TELEPORTMAN: u32 = 41
+export const MT_EXTRABFG: u32 = 42
+export const MT_MISC0: u32 = 43
+export const MT_MISC1: u32 = 44
+export const MT_MISC2: u32 = 45
+export const MT_MISC3: u32 = 46
+export const MT_MISC4: u32 = 47
+export const MT_MISC5: u32 = 48
+export const MT_MISC6: u32 = 49
+export const MT_MISC7: u32 = 50
+export const MT_MISC8: u32 = 51
+export const MT_MISC9: u32 = 52
+export const MT_MISC10: u32 = 53
+export const MT_MISC11: u32 = 54
+export const MT_MISC12: u32 = 55
+export const MT_INV: u32 = 56
+export const MT_MISC13: u32 = 57
+export const MT_INS: u32 = 58
+export const MT_MISC14: u32 = 59
+export const MT_MISC15: u32 = 60
+export const MT_MISC16: u32 = 61
+export const MT_MEGA: u32 = 62
+export const MT_CLIP: u32 = 63
+export const MT_MISC17: u32 = 64
+export const MT_MISC18: u32 = 65
+export const MT_MISC19: u32 = 66
+export const MT_MISC20: u32 = 67
+export const MT_MISC21: u32 = 68
+export const MT_MISC22: u32 = 69
+export const MT_MISC23: u32 = 70
+export const MT_MISC24: u32 = 71
+export const MT_MISC25: u32 = 72
+export const MT_CHAINGUN: u32 = 73
+export const MT_MISC26: u32 = 74
+export const MT_MISC27: u32 = 75
+export const MT_MISC28: u32 = 76
+export const MT_SHOTGUN: u32 = 77
+export const MT_SUPERSHOTGUN: u32 = 78
+export const MT_MISC29: u32 = 79
+export const MT_MISC30: u32 = 80
+export const MT_MISC31: u32 = 81
+export const MT_MISC32: u32 = 82
+export const MT_MISC33: u32 = 83
+export const MT_MISC34: u32 = 84
+export const MT_MISC35: u32 = 85
+export const MT_MISC36: u32 = 86
+export const MT_MISC37: u32 = 87
+export const MT_MISC38: u32 = 88
+export const MT_MISC39: u32 = 89
+export const MT_MISC40: u32 = 90
+export const MT_MISC41: u32 = 91
+export const MT_MISC42: u32 = 92
+export const MT_MISC43: u32 = 93
+export const MT_MISC44: u32 = 94
+export const MT_MISC45: u32 = 95
+export const MT_MISC46: u32 = 96
+export const MT_MISC47: u32 = 97
+export const MT_MISC48: u32 = 98
+export const MT_MISC49: u32 = 99
+export const MT_MISC50: u32 = 100
+export const MT_MISC51: u32 = 101
+export const MT_MISC52: u32 = 102
+export const MT_MISC53: u32 = 103
+export const MT_MISC54: u32 = 104
+export const MT_MISC55: u32 = 105
+export const MT_MISC56: u32 = 106
+export const MT_MISC57: u32 = 107
+export const MT_MISC58: u32 = 108
+export const MT_MISC59: u32 = 109
+export const MT_MISC60: u32 = 110
+export const MT_MISC61: u32 = 111
+export const MT_MISC62: u32 = 112
+export const MT_MISC63: u32 = 113
+export const MT_MISC64: u32 = 114
+export const MT_MISC65: u32 = 115
+export const MT_MISC66: u32 = 116
+export const MT_MISC67: u32 = 117
+export const MT_MISC68: u32 = 118
+export const MT_MISC69: u32 = 119
+export const MT_MISC70: u32 = 120
+export const MT_MISC71: u32 = 121
+export const MT_MISC72: u32 = 122
+export const MT_MISC73: u32 = 123
+export const MT_MISC74: u32 = 124
+export const MT_MISC75: u32 = 125
+export const MT_MISC76: u32 = 126
+export const MT_MISC77: u32 = 127
+export const MT_MISC78: u32 = 128
+export const MT_MISC79: u32 = 129
+export const MT_MISC80: u32 = 130
+export const MT_MISC81: u32 = 131
+export const MT_MISC82: u32 = 132
+export const MT_MISC83: u32 = 133
+export const MT_MISC84: u32 = 134
+export const MT_MISC85: u32 = 135
+export const MT_MISC86: u32 = 136
+
+export const SPR_TROO: u32 = 0
+export const SPR_SHTG: u32 = 1
+export const SPR_PUNG: u32 = 2
+export const SPR_PISG: u32 = 3
+export const SPR_PISF: u32 = 4
+export const SPR_SHTF: u32 = 5
+export const SPR_SHT2: u32 = 6
+export const SPR_CHGG: u32 = 7
+export const SPR_CHGF: u32 = 8
+export const SPR_MISG: u32 = 9
+export const SPR_MISF: u32 = 10
+export const SPR_SAWG: u32 = 11
+export const SPR_PLSG: u32 = 12
+export const SPR_PLSF: u32 = 13
+export const SPR_BFGG: u32 = 14
+export const SPR_BFGF: u32 = 15
+export const SPR_BLUD: u32 = 16
+export const SPR_PUFF: u32 = 17
+export const SPR_BAL1: u32 = 18
+export const SPR_BAL2: u32 = 19
+export const SPR_PLSS: u32 = 20
+export const SPR_PLSE: u32 = 21
+export const SPR_MISL: u32 = 22
+export const SPR_BFS1: u32 = 23
+export const SPR_BFE1: u32 = 24
+export const SPR_BFE2: u32 = 25
+export const SPR_TFOG: u32 = 26
+export const SPR_IFOG: u32 = 27
+export const SPR_PLAY: u32 = 28
+export const SPR_POSS: u32 = 29
+export const SPR_SPOS: u32 = 30
+export const SPR_VILE: u32 = 31
+export const SPR_FIRE: u32 = 32
+export const SPR_FATB: u32 = 33
+export const SPR_FBXP: u32 = 34
+export const SPR_SKEL: u32 = 35
+export const SPR_MANF: u32 = 36
+export const SPR_FATT: u32 = 37
+export const SPR_CPOS: u32 = 38
+export const SPR_SARG: u32 = 39
+export const SPR_HEAD: u32 = 40
+export const SPR_BAL7: u32 = 41
+export const SPR_BOSS: u32 = 42
+export const SPR_BOS2: u32 = 43
+export const SPR_SKUL: u32 = 44
+export const SPR_SPID: u32 = 45
+export const SPR_BSPI: u32 = 46
+export const SPR_APLS: u32 = 47
+export const SPR_APBX: u32 = 48
+export const SPR_CYBR: u32 = 49
+export const SPR_PAIN: u32 = 50
+export const SPR_SSWV: u32 = 51
+export const SPR_KEEN: u32 = 52
+export const SPR_BBRN: u32 = 53
+export const SPR_BOSF: u32 = 54
+export const SPR_ARM1: u32 = 55
+export const SPR_ARM2: u32 = 56
+export const SPR_BAR1: u32 = 57
+export const SPR_BEXP: u32 = 58
+export const SPR_FCAN: u32 = 59
+export const SPR_BON1: u32 = 60
+export const SPR_BON2: u32 = 61
+export const SPR_BKEY: u32 = 62
+export const SPR_RKEY: u32 = 63
+export const SPR_YKEY: u32 = 64
+export const SPR_BSKU: u32 = 65
+export const SPR_RSKU: u32 = 66
+export const SPR_YSKU: u32 = 67
+export const SPR_STIM: u32 = 68
+export const SPR_MEDI: u32 = 69
+export const SPR_SOUL: u32 = 70
+export const SPR_PINV: u32 = 71
+export const SPR_PSTR: u32 = 72
+export const SPR_PINS: u32 = 73
+export const SPR_MEGA: u32 = 74
+export const SPR_SUIT: u32 = 75
+export const SPR_PMAP: u32 = 76
+export const SPR_PVIS: u32 = 77
+export const SPR_CLIP: u32 = 78
+export const SPR_AMMO: u32 = 79
+export const SPR_ROCK: u32 = 80
+export const SPR_BROK: u32 = 81
+export const SPR_CELL: u32 = 82
+export const SPR_CELP: u32 = 83
+export const SPR_SHEL: u32 = 84
+export const SPR_SBOX: u32 = 85
+export const SPR_BPAK: u32 = 86
+export const SPR_BFUG: u32 = 87
+export const SPR_MGUN: u32 = 88
+export const SPR_CSAW: u32 = 89
+export const SPR_LAUN: u32 = 90
+export const SPR_PLAS: u32 = 91
+export const SPR_SHOT: u32 = 92
+export const SPR_SGN2: u32 = 93
+export const SPR_COLU: u32 = 94
+export const SPR_SMT2: u32 = 95
+export const SPR_GOR1: u32 = 96
+export const SPR_POL2: u32 = 97
+export const SPR_POL5: u32 = 98
+export const SPR_POL4: u32 = 99
+export const SPR_POL3: u32 = 100
+export const SPR_POL1: u32 = 101
+export const SPR_POL6: u32 = 102
+export const SPR_GOR2: u32 = 103
+export const SPR_GOR3: u32 = 104
+export const SPR_GOR4: u32 = 105
+export const SPR_GOR5: u32 = 106
+export const SPR_SMIT: u32 = 107
+export const SPR_COL1: u32 = 108
+export const SPR_COL2: u32 = 109
+export const SPR_COL3: u32 = 110
+export const SPR_COL4: u32 = 111
+export const SPR_CAND: u32 = 112
+export const SPR_CBRA: u32 = 113
+export const SPR_COL6: u32 = 114
+export const SPR_TRE1: u32 = 115
+export const SPR_TRE2: u32 = 116
+export const SPR_ELEC: u32 = 117
+export const SPR_CEYE: u32 = 118
+export const SPR_FSKU: u32 = 119
+export const SPR_COL5: u32 = 120
+export const SPR_TBLU: u32 = 121
+export const SPR_TGRN: u32 = 122
+export const SPR_TRED: u32 = 123
+export const SPR_SMBT: u32 = 124
+export const SPR_SMGT: u32 = 125
+export const SPR_SMRT: u32 = 126
+export const SPR_HDB1: u32 = 127
+export const SPR_HDB2: u32 = 128
+export const SPR_HDB3: u32 = 129
+export const SPR_HDB4: u32 = 130
+export const SPR_HDB5: u32 = 131
+export const SPR_HDB6: u32 = 132
+export const SPR_POB1: u32 = 133
+export const SPR_POB2: u32 = 134
+export const SPR_BRS1: u32 = 135
+export const SPR_TLMP: u32 = 136
+export const SPR_TLP2: u32 = 137
