@@ -7,6 +7,7 @@ import Commands
 import Files
 import Grammar
 import Lists
+import Mentions
 import Messages
 import Pir
 import Sessions
@@ -185,11 +186,23 @@ export positional fn module_of(w: &Work, at: u32) -> [u8] {
   return if own.implements != "" then own.implements else own.name
 }
 
-/// Has the page [at] import [name], if it does not yet, in the order of the names.
+/// Has the page [at] import [name], if it does not yet, in the order of the names. A module that names others and
+/// imports none, or that names this one, goes on as it does.
 export positional fn import_into(w: &Work, at: u32, name: [u8]) {
   let own = page(&w, at)
   if own.name == name or own.kind != .Module { return }
   let of = &tree(&w, at)[0].tree
+  let room = &w.table.room
+  if Mentions.first_of(&of, own.node, name, &room) != nowhere { return }
+  if of.child(own.node, .Import) == nowhere {
+    let known = stack(Mentions.Known)
+    for one in w.table.pages.used() {
+      if one.kind == .Module or one.kind == .Interface { known.add(one.name, &room) }
+    }
+    let named = stack(Lists.List(u32))
+    Mentions.list(&of, own.node, &known, &named, &room)
+    if named.count != 0 { return }
+  }
   var last = nowhere
   var k: u32 = 0
   while k < of.node(own.node).next bound nowhere {

@@ -1,5 +1,6 @@
-/// The modules and interfaces of a program, read and checked: each after all that it imports, with what those show and
-/// with the code that its constants run. What comes of it is the code of every module and the messages to the author.
+/// The modules and interfaces of a program, read and checked: each after all that it imports or names, with what those
+/// show and with the code that its constants run. What comes of it is the code of every module and the messages to the
+/// author.
 ///
 ///     session.open(by = &by)
 ///     session.give(path = "game.puck", text = text, standard = false)
@@ -38,6 +39,7 @@ import KeptTrials
 import KeptWholes
 import Lists
 import Memory
+import Mentions
 import Merged
 import Pages
 import Pens
@@ -102,7 +104,7 @@ export struct Part {
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
   implements: [u8] = ""  /// The interface that it implements, or nothing.
-  imports: Spans.Span = Spans.Span()  /// In [Session.links].
+  imports: Spans.Span = Spans.Span()  /// In [Session.links], with the modules that it names without an `import`.
   /// The address of the [KeptModules.Made] of the module without its blocks of tests, or 0.
   made: u64 = 0
   /// The address of the [Checker.Checked] of the module with them, or 0 where [Session.keeps] does not ask for it.
@@ -149,8 +151,9 @@ export struct Realm {
 }
 export struct Numbers { given: [u8] }
 
-/// A module that another imports, and where it says so.
-export struct Link { name: [u8] = "" start: u32 = 0 end: u32 = 0 }
+/// A module that another imports, or that its code just names, and where it says so first. For all that a module needs
+/// the two are the same.
+export struct Link { name: [u8] = "" start: u32 = 0 end: u32 = 0 is_import: bool = true }
 
 /// A message to the author. The runs of [said] lie in [words], and its edits in [edits].
 export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.Edit] remark: bool }
@@ -200,6 +203,8 @@ export struct Session {
   sources: Lists.List(Source)
   parts: Lists.List(Part)
   names: Indexes.Index                  // The places in [parts] of the modules and interfaces, by their names.
+  /// What code can name in front of a dot: these but for those that implement an interface, and those in [beyond].
+  nameable: Mentions.Known
   links: Lists.List(Link)
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
@@ -519,14 +524,15 @@ positional fn is_population(tree: &Grammar.Tree, type: u32) -> bool {
           or tree.own_token_of(id = type, kind = .Range, nth = 0) != none)
 }
 
-positional fn put_link(s: &Session, tree: &Grammar.Tree, from: u32, name: [u8], token: u32) {
+positional fn put_link(s: &Session, tree: &Grammar.Tree, from: u32, name: [u8], token: u32, is_import: bool) {
   if name == "" { return }
   for k in from..s.links.count { if (s.links.used()[k] else Link()).name == name { return } }
   let at = tree.tokens.token(token)
-  s.room.push(&s.links, Link(name = name, start = at.start, end = at.end))
+  s.room.push(&s.links, Link(name = name, start = at.start, end = at.end, is_import = is_import))
 }
 
-// Puts what [module] imports behind [Session.links], also the owners of its inputs and what its populations call.
+// Puts what [module] imports or names behind [Session.links], also the owners of its inputs and what its populations
+// call.
 positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Spans.Span {
   let from = s.links.count
   let whole = tree.node(module)
@@ -535,20 +541,23 @@ positional fn read_links(s: &Session, tree: &Grammar.Tree, module: u32) -> Spans
     let kind = tree.kind(at)
     if kind == .Import {
       if let token = tree.own_token_of(id = at, kind = .Name, nth = 1) {
-        put_link(&s, &tree, from, tree.tokens.text(token), token)
+        put_link(&s, &tree, from, tree.tokens.text(token), token, true)
       }
     } else if kind == .Input and tree.kind(at + 1) == .NamedType {
       let token = tree.node(at + 1).first
       let name = tree.tokens.text(token)
       let is_module = tree.own_token_of(id = at + 1, kind = .Dot, nth = 0) == none and s.has(name)
-      if is_module and not is_declared(&tree, module, name) { put_link(&s, &tree, from, name, token) }
+      if is_module and not is_declared(&tree, module, name) { put_link(&s, &tree, from, name, token, true) }
     }
     at = tree.node(at).next
   }
+  let named = stack(Lists.List(u32))
+  Mentions.list(&tree, module, &s.nameable, &named, &s.room)
+  for token in named.used() { put_link(&s, &tree, from, tree.tokens.text(token), token, false) }
   // The first population of all, in a field, a member or a local.
   for id in wrap(module + 1)..whole.next {
     if not is_population(&tree, id) { continue }
-    put_link(&s, &tree, from, "Populations", tree.node(id).first)
+    put_link(&s, &tree, from, "Populations", tree.node(id).first, false)
     break
   }
   return Spans.since(at = from, end = s.links.count)
@@ -634,7 +643,9 @@ fn say(s: &Session, source: u32, code: Said.Code, start: u32, end: u32, text: [u
   let empty = stack(Said.Book)
   b = empty
   b.source = from.text
-  let item = if code == .N013 then item_around(&file_at(from.file)[0].tree, start) else Grammar.Span(0, 0)
+  // An import that closes a cycle can go as a whole, and code that does cannot.
+  let is_whole = code == .N013 and (text == itself or text == cycle)
+  let item = if is_whole then item_around(&file_at(from.file)[0].tree, start) else Grammar.Span(0, 0)
   let fits = b.supply.run(from = &s.room.from, work = () {
     Said.tell(&b, code, start, end, text, first, second)
     if item.end > 0 { Said.more(&b, item.start, item.end, "\nplaceholder: ") }
@@ -726,7 +737,11 @@ positional fn list_parts(s: &Session) {
       s.room.push(&s.parts, made)
     }
   }
-  // The owners of inputs are known only once all names are.
+  for one in s.parts.used() {
+    if u8(one.sort) <= u8(Sort.platform) and one.implements == "" { s.nameable.add(one.name, &s.room) }
+  }
+  for one in s.beyond.used() { if not s.has(one.name) { s.nameable.add(one.name, &s.room) } }
+  // The owners of inputs and what code names are known only once all names are.
   for k in 0..s.parts.count {
     let one = &s.parts.used()[k] else { break }
     if one.sort != .module and one.sort != .interface and one.sort != .platform { continue }
@@ -744,6 +759,8 @@ struct Visit { part: u32 next: u32 }
 
 const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."
 const cycle: [u8] = "Import of `{a}` by `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
+const names_itself: [u8] = "Module `{a}` names itself in front of what it declares\nhelp: Leave out `{a}.`; local declarations are already in scope."
+const named_cycle: [u8] = "Use of `{a}` in `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
 
 positional fn visit(s: &Session, first: u32, marks: &[u8]) {
   let open = stack(Lists.List(Visit))
@@ -765,7 +782,8 @@ positional fn visit(s: &Session, first: u32, marks: &[u8]) {
     if (s.parts.get(to) else Part()).sort != .module { continue }
     let mark = marks[to] else { break }
     if mark == 1 {
-      let text = if to == from then itself else cycle
+      let text = if to == from then (if link.is_import then itself else names_itself)
+          else (if link.is_import then cycle else named_cycle)
       s.say(
         source = one.source,
         code = .N013,
@@ -971,6 +989,10 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     if length(s.entered) == 0 { s.entered = faces.zeros(s.parts.count) }
     made.checking.faces = s.entered
     let own_lent = room.copy(lent)
+    let tokens = stack(Lists.List(u32))
+    Mentions.list(&tree, tree.child(0, .Module), &s.nameable, &tokens, &room)
+    let named = stack(Lists.List([u8]))
+    for token in tokens.used() { room.push(&named, tree.tokens.text(token)) }
     if room.short {
       close_at(place)
       return 0
@@ -986,6 +1008,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       tree = &tree,
       types = &types,
       shown = shown,
+      named = named.used(),
       lent = own_lent,
       asked = all,
       given = given,
@@ -1684,7 +1707,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
   if one.state == .failed { return true }
   one.state = .failed
-  // A failed import shows no interface, and the checker passes over what follows only from that. What is wrong by
+  // A module that failed shows no interface, and the checker passes over what follows only from that. What is wrong by
   // itself in this module is still told.
   var cut = false
   for link in one.imports.each(s.links.used()) {
@@ -2146,8 +2169,8 @@ positional fn permit(s: &Session, w: &Worlds.Work, names: [u32]) {
   }
 }
 
-/// The modules and interfaces that the module at [at] of [Session.parts] uses: those that it imports, and then those
-/// whose functions its code calls without that.
+/// The modules and interfaces that the module at [at] of [Session.parts] uses: those that it imports or names, and then
+/// those whose functions its code calls without that.
 export positional fn uses(s: &Session, at: u32) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   let one = s.parts.get(at) else { return [] }
@@ -2227,7 +2250,8 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
 }
 
 // Works out the [value] that a world gives the number [one] of the module [of], as the constant of a module that is
-// there for nothing else. What is wrong with it is told where the world says it.
+// there for nothing else, and that names the modules of the value and of its type. What is wrong with it is told where
+// the world says it.
 positional fn number(
   s: &Session,
   realm: &Realm,
@@ -2244,16 +2268,6 @@ positional fn number(
   let said = w.tree.tokens.source[there.start..there.end] else ""
   let text = stack(Lists.List(u8))
   s.room.push_all(&text, "module _Number\n")
-  for k in 0..s.parts.count {
-    let part = s.parts.get(k) else { break }
-    if part.sort != .module or part.state != .checked { continue }
-    let is_named = Texts.find_word(text = said, word = part.name, from = 0) != none
-        or Texts.find_word(text = p.text.used(), word = part.name, from = 0) != none
-    if not is_named { continue }
-    s.room.push_all(&text, "import ")
-    s.room.push_all(&text, part.name)
-    s.room.push(&text, '\n')
-  }
   s.room.push_all(&text, "export const ")
   s.room.push_all(&text, one.name)
   s.room.push_all(&text, ": ")
@@ -2887,7 +2901,7 @@ export fn reached(s: &Session, first: u32, to: &Lists.List(u32)) {
     let last = &open.used()[open.count - 1] else { break }
     let one = s.parts.get(last.part) else { break }
     let m = &KeptModules.made_at(one.made)[0].module
-    // First what it imports, and then what its code calls without an import.
+    // First what it imports or names, and then what its code calls without that.
     let nth = last.next
     sat(last.next += 1)
     var name: [u8] = ""
