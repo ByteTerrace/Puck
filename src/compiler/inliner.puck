@@ -930,7 +930,6 @@ export positional fn put(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, at: u
   let call = m.marks.get(c.step(at).mark) else Pir.Mark()
   for k in first..c.steps.count {
     let step = &c.steps.used()[k] else { break }
-    if step.op == .loop and f.effect != .node { step.traits = step.traits | .quiet }
     let mark = m.marks.get(step.mark) else Pir.Mark()
     if mark.step != 0 {
       step.mark = c.rows.put(
@@ -938,6 +937,14 @@ export positional fn put(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, at: u
         Pir.Mark(step = mark.step, call = if call.call != 0 then call.call else call.step),
       )
     }
+  }
+  // One that works with numbers alone is the same loop wherever it stands: [Loops.share] and the proof of a line with
+  // `=>` compare it with one that the caller has itself.
+  for k in first..c.steps.count {
+    let own = c.step(k)
+    if own.op != .loop or f.effect == .node { continue }
+    if not any(for one in c.order(own.region) { c.step(one).op == .load or c.step(one).op == .store }) { continue }
+    if let step = &c.steps.used()[k] { step.traits = step.traits | .quiet }
   }
   let params = c.params(region)
   let loops = any(for s in body.steps { s.op == .loop })
