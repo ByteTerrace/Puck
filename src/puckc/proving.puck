@@ -7,6 +7,7 @@
 raw module Proving
 import Arenas
 import Arrows
+import Columns
 import Commands
 import Excerpts
 import KeptDigests
@@ -205,7 +206,10 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
       let text = from.text[one.start..one.end] else ""
       Shell.say(r.joined([from.path, ":", r.decimal(at.line), "  ", text, "\n"]))
     }
-    Shell.say(r.joined(["    ", one.of, "            "[min(length(one.of), 11)..], Arrows.said(&r, &one), "\n"]))
+    let line = stack(Lists.List(u8))
+    r.push_all(&line, "    ")
+    Columns.put(&r, &line, one.of, 11)
+    Shell.say(r.joined([line.used(), " ", Arrows.said(&r, &one), "\n"]))
   }
   Shell.say_number(count)
   Shell.say(if count == 1 then " line with `=>`.\n" else " lines with `=>`.\n")

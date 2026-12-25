@@ -17,6 +17,7 @@ raw module Measuring
 import Bytes
 import Chance
 import Checking
+import Columns
 import Excerpts
 import KeptModules
 import KeptProofs
@@ -1340,14 +1341,12 @@ positional fn time_of(w: &Work, ticks: i64) -> i64 {
 
 // [text] at the right end of [width] columns.
 positional fn cell(p: &Excerpts.Page, text: [u8], width: u64) {
-  for _ in 0..clamp(sat(width - length(text)), 1, 64) { p.write(" ") }
-  p.write(text)
+  Columns.right(&p.room, &p.text, text, sat(u32(sat(width - 1))))
 }
 
 // [text] at the left end of them.
 positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
-  p.write(text)
-  for _ in 0..min(sat(width - length(text)), 64) { p.write(" ") }
+  Columns.put(&p.room, &p.text, text, width)
 }
 
 // Whether what is left of [loop] without [empty] is more than a quarter from [model].
