@@ -140,8 +140,17 @@ export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(pa
 /// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`, mode 0644). Returns `0` on failure.
 export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
 
-/// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails.
+/// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails and for a directory, which
+/// [last_error] then says. Linux opens a directory for reading and gives it a size, which can be more than any memory
+/// has.
 export fn file_size(file: u64) -> u64? {
+  let told = stack(256)
+  // statx of the open file itself (AT_EMPTY_PATH), with STATX_TYPE. The mode lies at 28, and S_IFDIR in it is 0x4000.
+  let nothing: ptr = ""
+  if sys_syscall(332, fd(of = file), nothing, 0x1000, 1, told) == 0 and load(u16, told + 28) & 0xF000 == 0x4000 {
+    store(i32, sys_errno(), 21)      // EISDIR
+    return none
+  }
   let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
   return if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = 0) == 0 then u64(end) else none
 }
