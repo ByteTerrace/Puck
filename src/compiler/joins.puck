@@ -190,6 +190,12 @@ positional fn base_away(r: &Revisions.Revision, i: u32) {
   }
 }
 
+// Whether the arithmetic `o` reads the low bytes alone of operands that are of another kind
+// ([Operations.Operation.from]). Its result has nothing of what these hold above, so that none of them can stand for it.
+positional fn takes_low(o: Operations.Operation) -> bool {
+  return Kinds.bytes(of = o.kind) < 8 and o.from != .none and o.from != o.kind
+}
+
 // A sum with 0, and what else gives one of its operands or 0 beside that, becomes a copy.
 positional fn settle_sum(r: &Revisions.Revision, holds: &[Holds], i: u32) {
   let o = r.at(i)
@@ -205,7 +211,15 @@ positional fn settle_sum(r: &Revisions.Revision, holds: &[Holds], i: u32) {
       else if left and turns then r.use(o, 1)
       else Revisions.no_operand
   if one.value != Operations.constant and one.value < 0 { return }
-  var made = r.with(o, [one])
+  if takes_low(o) and one.value >= 0 {
+    // Without the sum nothing takes off what the operand has above.
+    var cut = r.with(o, [one])
+    cut.code = .convert
+    cut.op = .wrap
+    r.set(i, cut)
+    return
+  }
+  var made = r.with(o, [if takes_low(o) then Revisions.number(one.number & all_of(o.kind)) else one])
   made.code = .moves
   r.set(i, made)
   let own = &holds[r.define(o, 0)] else { return }
@@ -1332,6 +1346,7 @@ positional fn halve(r: &Revisions.Revision, i: u32) {
         for k in 0..4u32 { uses[k] = if k == slot then a else r.use(o, k) }
         var made = r.with(o, uses)
         made.uses = o.uses
+        if o.code == .convert or own.from != o.kind { made.from = own.from }
         r.set(i, made)
         continue
       }
