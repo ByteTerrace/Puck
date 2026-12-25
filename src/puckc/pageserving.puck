@@ -139,7 +139,13 @@ positional fn reply(socket: u64, head: [u8]) {
   let size = Os.file_size(file = file) else 0
   let at = Os.reserve(bytes = max(size, 1))
   let bytes = view_from_pointer(&[u8], at, if at == null then 0 else min(size, greatest(u32)))
-  let got = Os.read(file = file, to = &bytes) else 0
+  // The system gives a part at a time.
+  var got: u64 = 0
+  while got < length(bytes) bound greatest(u32) {
+    let part = Os.read(file = file, to = &bytes[got..]) else 0
+    if part == 0 { break }
+    got = min(sat(got + part), length(bytes))
+  }
   Os.close(file = file)
   if got == size { give(socket, head, target, bytes, method == "HEAD") } else { refuse(socket, "500 Internal Server Error") }
   if at != null { Os.release(at = at) }

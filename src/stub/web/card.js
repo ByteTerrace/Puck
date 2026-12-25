@@ -8,7 +8,7 @@ export class Card {
   // The card and a canvas, or an error that says what the browser lacks.
   static async open(canvas, say) {
     if (!navigator.gpu) throw new Error('this browser has no WebGPU');
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) ?? await navigator.gpu.requestAdapter();
+    const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('this browser gives no WebGPU adapter');
     const card = new Card();
     card.canvas = canvas; card.say = say; card.programs = [null, null]; card.frames = 0;

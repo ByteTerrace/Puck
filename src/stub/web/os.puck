@@ -21,6 +21,9 @@ foreign sysv "page" {
   fn file_write(file: u32, from: ptr, count: u64) -> i64
   fn file_seek(file: u32, at: u64)
   fn file_close(file: u32)
+  // Opens the file as [file_open] does with 3, and holds it alone or together with others who share it, until it is closed.
+  // Returns 0 if somebody holds it otherwise.
+  fn file_lock(path: ptr, shares: u32) -> u32
   fn file_move(from: ptr, to: ptr) -> u32
   fn file_remove(path: ptr) -> u32
   fn folder_make(path: ptr) -> u32
@@ -161,21 +164,30 @@ positional fn moved(from: ptr, to: ptr) -> bool {
   return false
 }
 
-/// Whether another program holds a file: there is none.
-export fn in_use() -> bool { return false }
+const held: u32 = 11
 
-/// Takes the lock of a file.
-export fn lock_file(path: ptr) -> u64 { return open_over(path = path) }
+/// Whether the last file could not be opened since somebody holds it.
+export fn in_use() -> bool { return last_error() == held }
+
+positional fn locked(path: ptr, shares: u32) -> u64 {
+  let file = file_lock(path = path, shares = shares)
+  if file == 0 { fails(why = held) }
+  return file
+}
+
+/// Takes the lock of a file. Returns `0` if somebody holds it.
+export fn lock_file(path: ptr) -> u64 { return locked(path, 0) }
 
 /// The same, and says in [made] whether the file is new.
 export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   let new = open_new(path = path)
   made[0] = new != 0
-  return if new != 0 then new else open_over(path = path)
+  if new != 0 { close(file = new) }
+  return locked(path, 0)
 }
 
 /// Shares the lock of a file.
-export fn share_file(path: ptr) -> u64 { return open_over(path = path) }
+export fn share_file(path: ptr) -> u64 { return locked(path, 1) }
 
 /// Whether files have no locks.
 export fn no_locks() -> bool { return false }

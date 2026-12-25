@@ -16,7 +16,7 @@ import Texts
 // Functions of the page, whose addresses [open] asks for.
 foreign c {
   fn find(name: ptr) -> ptr
-  // Whether the page has a card to draw with.
+  // Whether the page has a card to draw with, or 2 where it wants no picture.
   fn begin() -> u32
   // Begins the program [which], and forgets the one that was there.
   fn program(which: u32, shown: u64, work: u64)
@@ -74,6 +74,7 @@ struct Area {
   left: u32
   bell: u32            // The page adds to it when the player does something.
   opened: bool
+  blind: bool          // Whether nothing is to be drawn.
   page: Page
   lost: bool
   // What the frame thread asks for before it writes [asked].
@@ -129,7 +130,9 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
     take_events = find(at = all, name = "take_events"),
   )
   let start = find(at = all, name = "begin")
-  a.opened = start != null and begin(at = start) != 0
+  let has = if start == null then 0 else begin(at = start)
+  a.opened = has != 0
+  a.blind = has == 2
   return if a.opened then .none else .no_gpu
 }
 
@@ -256,9 +259,9 @@ export fn frame(
   rate: u32,
   origin: u64,
 ) -> u64 {
-  if number == 0 {
-    let _ = host.wait(word = address(a.quit), expected = 0, timeout = 4000000)
-    return a.held
+  if number == 0 or a.blind {
+    let _ = host.wait(word = address(a.quit), expected = 0, timeout = if number == 0 then 4000000 else 50000000)
+    return if a.blind then number else a.held
   }
   let prepared = a.ready
   let same = a.drawing != none and a.programs[a.drawing & 1].schema == schema

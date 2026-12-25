@@ -125,7 +125,7 @@ export class Program {
       const own = { done, until: time === never ? Infinity : performance.now() + Number(time) / 1e6 }, key = Number(at), here = this.waits.get(key);
       if (here) here.push(own); else this.waits.set(key, [own]);
       own.end = result => { const all = this.waits.get(key); all.splice(all.indexOf(own), 1); if (!all.length) this.waits.delete(key); clearTimeout(own.timer); if (!this.dead) done(result); };
-      if (time !== never) own.timer = setTimeout(() => own.end(2), Math.min(Number(time) / 1e6, 2 ** 31 - 1));
+      if (time !== never) own.timer = setTimeout(() => own.end(2), Math.max(0, Math.min(Number(time) / 1e6, 2 ** 31 - 1)));
     });
   }
   // Ends the waits whose time is over: a frame comes behind the ticks that are due.
@@ -245,8 +245,8 @@ export class Program {
         this.names.pop();
         return -1n;
       },
-      file_open: (path, how) => {
-        path = f.whole(this.string(path));
+      file_open: (path, how) => this.calls.file_open_at(f.whole(this.string(path)), how),
+      file_open_at: (path, how) => {
         let file = f.all.get(path);
         if (how === 0 ? !file : how === 1 && file) return 0;
         if (!file) { f.folders_to(path); file = { bytes: new Uint8Array(256), count: 0 }; f.all.set(path, file); f.note(path); }
@@ -269,6 +269,14 @@ export class Program {
         return count;
       },
       file_seek: (file, at) => { f.open[file].at = Number(at); },
+      // Nobody else has these files, so the locks are those between the handles of one program.
+      file_lock: (path, shares) => {
+        path = f.whole(this.string(path));
+        if (f.open.some(one => one?.path === path && one.locks && !(shares && one.locks === 'shared'))) return 0;
+        const file = this.calls.file_open_at(path, 3);
+        f.open[file].locks = shares ? 'shared' : 'alone';
+        return file;
+      },
       file_close: file => { f.open[file] = null; while (f.open.length > 1 && !f.open[f.open.length - 1]) f.open.pop(); },
       file_move: (from, to) => {
         from = f.whole(this.string(from)); to = f.whole(this.string(to));
@@ -290,7 +298,9 @@ export class Program {
 // A helper runs one function of a program, whose memory it shares, until the page ends it. It never comes back to the
 // page, so it waits by itself, and asks for new code whenever it wakes.
 function help({ module, memory, base, places, start, given, end, id }) {
-  const own = new Program(new Files(), [], { memory, shared: true, say: (kind, text) => postMessage(text) });
+  // It draws nothing, and only the module says what it would take for that.
+  const nothing = Object.fromEntries(WebAssembly.Module.imports(module).filter(one => one.module === 'gpu').map(one => [one.name, () => 0]));
+  const own = new Program(new Files(), [], { memory, shared: true, say: (kind, text) => postMessage(text), imports: { gpu: nothing } });
   own.threads = [{ id, end }];
   own.table.grow(BigInt(Math.max(places, 1)));
   const calls = own.system();

@@ -222,7 +222,7 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   let budgeted = r.word()
   let zero = r.word()
   if r.cut { return .plan_cut }
-  if not ((p.kind == .world and os == 0) or (p.kind == .node and (os == 1 or os == 2))) {
+  if not ((p.kind == .world and os == 0) or (p.kind == .node and os >= 1 and os <= 3)) {
     return .plan_kind
   }
   let rest = r.rest
