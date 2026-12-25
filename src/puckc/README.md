@@ -144,8 +144,10 @@ are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take t
 
 A line can move though its code is not slower:
 
-- A loop that never settles goes on at the mean of a few thousand instructions. That is within about 2 %, and more in
-  loops within each other.
+- `each` is a turn of the dearest loop, and not one thing that a caller gives. A loop that takes four words a turn where
+  it took one has a dearer turn and is faster.
+- A loop that never settles goes on at the mean of a few thousand instructions. That is within about 2 %. Loops within
+  others, and those that settle in one of several rhythms, can differ by up to a tenth.
 - A function without a `workload` has the time of its dearer way. Where a choice becomes a jump, the ways are priced
   apart, and the cheaper one does not show.
 - The plain functions of a module share a program. A function that another one calls too can go into its callers or
