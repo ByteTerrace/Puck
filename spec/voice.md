@@ -58,6 +58,9 @@ Frames of a room go as UDP datagrams at the same port once one has gone there an
 otherwise. A datagram has a number, a count and AES-GCM of its own with a key that the connection gave, so nobody else
 can send in the name of a session. A frame is at most 1,100 bytes. With 48 kb/s and all fronts a voice takes 9 KB a second.
 
+A host answers to IPv6 and IPv4 at that port, and to IPv4 alone on a system that has no IPv6. Nobody whose only address is
+one of IPv6 reaches it then. A host that does not get its port says why and ends.
+
 A device looks for a lost host again after 1 s, 2 s and so on up to 30 s, and at once while somebody looks at the
 program. It says again what has no answer yet. An entry that comes twice counts once.
 If a host has less than a device has seen, the device goes on from what there is: nothing old can be opened twice.

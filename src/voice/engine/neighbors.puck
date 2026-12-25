@@ -150,5 +150,6 @@ positional fn answer(n: &Neighbors, c: Circles.Circle, t: &Talks.Talk, to: [u8; 
   n.next = last
   // The number of friends is known only now.
   room[4] = u8(count)
-  Surroundings.post(n.box, to, room[0..w.at] else "")
+  // It goes to where a letter came from through the same box.
+  let _ = Surroundings.post(n.box, to, room[0..w.at] else "")
 }

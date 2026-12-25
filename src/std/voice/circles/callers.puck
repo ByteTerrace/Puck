@@ -184,7 +184,10 @@ positional fn post(c: &Circles.Circle, k: &Caller, sort: u8, bytes: [u8]) {
   let to = stack([u8; CircleWire.datagram_most])
   let count = Relays.write_datagram(c.link_id, c.up, k.sent, sort, bytes, &to) else { return }
   k.sent = sat(k.sent + 1)
-  Surroundings.post(k.box, k.place, to[0..count] else "")
+  if Surroundings.post(k.box, k.place, to[0..count] else "") { return }
+  // No datagram gets to that host from here, so all goes over the connection.
+  Surroundings.hang_up(k.box)
+  k.box = 0
 }
 
 positional fn take_datagrams(c: &Circles.Circle, k: &Caller, now: u64) {

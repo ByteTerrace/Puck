@@ -1,4 +1,4 @@
-/// Why a system did not open, write, make, move or remove a file, in a few words. Windows and Linux say it with a
+/// Why a system did not open, write, make, move or remove a file, or did not give a port, in a few words. Windows and Linux say it with a
 /// number, and somebody who reads a message should not have to look that up. Nothing here asks a system.
 module SystemErrors
 import Texts
@@ -9,8 +9,36 @@ export const longest: u32 = 32
 /// Returns what the number [code] of an error means, which is one of `GetLastError` with [is_windows] and else one of
 /// `errno`. Of a number that is not known here it writes the number itself to [to].
 export positional fn why(code: u32, is_windows: bool, to: &[u8; longest]) -> [u8] {
+  return told(code, if is_windows then of_windows(code) else of_linux(code), is_windows, &to)
+}
+
+/// The same for a port that a program did not get.
+export positional fn why_no_port(code: u32, is_windows: bool, to: &[u8; longest]) -> [u8] {
+  let known: [u8] = if is_windows then match code {
+        10013 { "the system keeps that port for itself, or gives no permission" }
+        10024 { "the program has too many connections" }
+        10047 { "the system has neither IPv6 nor IPv4" }
+        10048 { "another program has it" }
+        10049 { "this machine has no such address" }
+        10050 { "the network is down" }
+        10055 { no_memory }
+        else { "" }
+      }
+      else match code {
+        1, 13 { "no permission for that port" }
+        12, 105 { no_memory }
+        23, 24 { "too many files and connections are open" }
+        97 { "the system has neither IPv6 nor IPv4" }
+        98 { "another program has it" }
+        99 { "this machine has no such address" }
+        100 { "the network is down" }
+        else { "" }
+      }
+  return told(code, known, is_windows, &to)
+}
+
+positional fn told(code: u32, known: [u8], is_windows: bool, to: &[u8; longest]) -> [u8] {
   if code == 0 { return "the system does not say why" }
-  let known = if is_windows then of_windows(code) else of_linux(code)
   if known != "" { return known }
   let w = stack(Texts.Writer(to = &to))
   w.write(if is_windows then "Windows" else "Linux")
@@ -90,5 +118,7 @@ example {
   why(20, false, to) == "a part of its path is a file" and why(3, true, to) == "there is no such folder"
   why(71, false, to) == "Linux says error 71"
   why(4294967295, true, to) == "Windows says error 4294967295"
+  why_no_port(98, false, to) == "another program has it" and why_no_port(10048, true, to) == "another program has it"
+  why_no_port(2, false, to) == "Linux says error 2" and why_no_port(0, false, to) == why(0, false, to)
   why(0, true, to) == "the system does not say why" and why(0, false, to) == why(0, true, to)
 }

@@ -135,7 +135,7 @@ fn open_file(path: ptr, how: u32) -> u64 {
   }
 }
 
-// The last error of a file, for whoever has to put it into words.
+// The last error of a file or a door, for whoever has to put it into words.
 cell said
 positional fn note(code: u32) { let _ = atomic_exchange(u32, address(said), code) }
 fn why_not() -> u32 { return atomic_add(u32, address(said), 0) }
@@ -345,8 +345,10 @@ fn open_door(is_box: u32, port: u32, near: u32, got: ptr) -> u64 {
   let own = Os.reserve(bytes = size(Link))
   if own == null { return 0 }
   let to = stack([u32; 1])
-  let s = Doors.open(is_box != 0, port, near != 0, to)
+  let code = stack([u32; 1])
+  let s = Doors.open(is_box != 0, port, near != 0, to, code)
   if s == 0 {
+    note(code[0])
     Os.release(at = own)
     return 0
   }
@@ -359,8 +361,9 @@ fn address_of(link: u64, to: ptr) -> u32 {
   return if Doors.address_of(Link(ptr(link)).socket, &Place(to).bytes) then 1 else 0
 }
 
-fn post(box: u64, to: ptr, bytes: ptr, count: u64) {
-  Doors.send(Link(ptr(box)).socket, Place(to).bytes, text(bytes, count))
+// 0 if none ever gets there from this box.
+fn post(box: u64, to: ptr, bytes: ptr, count: u64) -> u32 {
+  return if Doors.send(Link(ptr(box)).socket, Place(to).bytes, text(bytes, count)) == .no_way then 0 else 1
 }
 
 fn take_post(box: u64, from: ptr, to: ptr, space: u64, until: u64) -> i64 {

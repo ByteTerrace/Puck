@@ -1,5 +1,5 @@
-/// Sockets that other machines reach: a door for connections and a box for datagrams, both for IPv6 and IPv4 at once.
-/// An address is 18 bytes, the 16 of IPv6 and the port with its high byte first. One of IPv4 stands there as RFC 4291
+/// Sockets that other machines reach: a door for connections and a box for datagrams, both for IPv6 and IPv4 at once, or
+/// for IPv4 alone where the system has no IPv6. An address is 18 bytes, the 16 of IPv6 and the port with its high byte first. One of IPv4 stands there as RFC 4291
 /// §2.5.5.2 maps it. The module is raw because sockets take addresses. A page has none of these.
 raw module Doors
 import Os
@@ -26,9 +26,27 @@ positional fn own(s: u64) -> u64 { return if is_win then s else wrap(s - 1) }
 
 struct Place { family: u16 = 0 port: u16 = 0 flow: u32 = 0 bytes: [u8; 16] scope: u32 = 0 }
 
+const family_v4: u32 = 2
 const family_v6: u32 = if is_win then 23 else 10
 
-positional fn socket_for(kind: i32, protocol: i32) -> u64 {
+// The family that is asked for first in a trial, or 0.
+cell first_family
+/// Has [open] ask for the sockets of [family] in the place of those of IPv6, or for those again with 0. A trial names one
+/// that no system has, and so it is told what a machine without IPv6 is told.
+export fn ask_first(family: u32) { let _ = atomic_exchange(u32, address(first_family), family) }
+
+// Whether a socket of this program is for IPv4 alone, which [send] has to know. Nearly never one is.
+cell has_v4
+
+// EAFNOSUPPORT and EADDRNOTAVAIL. The second is said of `::` where IPv6 is there and shut off.
+positional fn lacks_family(code: u32) -> bool {
+  return if is_win then code == 10047 or code == 10049 else code == 97 or code == 99
+}
+
+/// Whether [code], which [open] gave, says that somebody has that port already.
+export positional fn is_taken(code: u32) -> bool { return code == (if is_win then 10048 else 98) }
+
+positional fn socket_for(family: u32, kind: i32, protocol: i32, code: &[u32; 1]) -> u64 {
   // Winsock starts with the first socket of [Os].
   let first = Os.open_socket()
   if first != 0 { Os.close_socket(s = first) }
@@ -38,48 +56,80 @@ positional fn socket_for(kind: i32, protocol: i32) -> u64 {
   let zero = stack(8)
   let one = stack(8)
   store(u32, one, 1)
+  let is_v4 = family == family_v4
   if is_win {
-    let s = make_socket(at = makes, family = 23, kind = kind, protocol = protocol)
+    let s = make_socket(at = makes, family = i32(family & 0xFFFF), kind = kind, protocol = protocol)
     let controls = net(name = "ioctlsocket")
-    if s == greatest(u64) or controls == null { return 0 }
+    if s == greatest(u64) or controls == null {
+      code[0] = Os.last_error()
+      return 0
+    }
     // IPV6_V6ONLY off, and FIONBIO.
-    let _ = choose(at = chooses, s = s, level = 41, name = 27, value = zero, count = 4)
+    if not is_v4 { let _ = choose(at = chooses, s = s, level = 41, name = 27, value = zero, count = 4) }
     if control(at = controls, s = s, command = 0x8004667E, value = one) == 0 { return s }
+    code[0] = Os.last_error()
     Os.close_socket(s = s)
     return 0
   }
   // SOCK_NONBLOCK | SOCK_CLOEXEC, then IPV6_V6ONLY off and SO_REUSEADDR.
-  let s = make_socket(at = makes, family = 10, kind = kind | 0x80800, protocol = protocol) & 0xFFFFFFFF
-  if s > 0x7FFFFFFF { return 0 }
-  let _ = choose(at = chooses, s = s, level = 41, name = 26, value = zero, count = 4)
+  let s = make_socket(at = makes, family = i32(family & 0xFFFF), kind = kind | 0x80800, protocol = protocol) & 0xFFFFFFFF
+  if s > 0x7FFFFFFF {
+    code[0] = Os.last_error()
+    return 0
+  }
+  if not is_v4 { let _ = choose(at = chooses, s = s, level = 41, name = 26, value = zero, count = 4) }
   if kind == 1 { let _ = choose(at = chooses, s = s, level = 1, name = 2, value = one, count = 4) }
   return s + 1
 }
 
 /// Opens a door for connections, or a box for datagrams if [is_box], at [port], where 0 lets the system choose. Only
-/// this machine reaches it if [near]. Writes the port to [got]. Returns 0 if that cannot be.
-export positional fn open(is_box: bool, port: u32, near: bool, got: &[u32; 1]) -> u64 {
-  let s = if is_box then socket_for(2, 17) else socket_for(1, 6)
+/// this machine reaches it if [near]. Writes the port to [got]. Returns 0 if that cannot be, and [code] has the number of
+/// the error then. A system without IPv6 gives one for IPv4 alone.
+export positional fn open(is_box: bool, port: u32, near: bool, got: &[u32; 1], code: &[u32; 1]) -> u64 {
+  let asked = atomic_add(u32, address(first_family), 0)
+  code[0] = 0
+  let s = open_for(if asked == 0 then family_v6 else asked, is_box, port, near, &got, &code)
+  if s != 0 or not lacks_family(code[0]) { return s }
+  let other = open_for(family_v4, is_box, port, near, &got, &code)
+  if other != 0 { let _ = atomic_exchange(u32, address(has_v4), 1) }
+  return other
+}
+
+positional fn open_for(
+  family: u32,
+  is_box: bool,
+  port: u32,
+  near: bool,
+  got: &[u32; 1],
+  code: &[u32; 1],
+) -> u64 {
+  let s = if is_box then socket_for(family, 2, 17, &code) else socket_for(family, 1, 6, &code)
   if s == 0 { return 0 }
   let binds = net(name = "bind")
   let waits = net(name = "listen")
   let asks = net(name = "getsockname")
-  let place = stack(Place(family = u16(family_v6), port = bswap(u16(min(port, 65535)))))
+  let place = stack(Place(family = u16(family & 0xFFFF), port = bswap(u16(min(port, 65535)))))
+  let is_v4 = family == family_v4
   if near {
-    // 127.0.0.1 as IPv6 has it.
-    place.bytes[10] = 0xFF
-    place.bytes[11] = 0xFF
-    place.bytes[12] = 127
-    place.bytes[15] = 1
+    if is_v4 {
+      place.flow = bswap(0x7F000001u32)
+    } else {
+      // 127.0.0.1 as IPv6 has it.
+      place.bytes[10] = 0xFF
+      place.bytes[11] = 0xFF
+      place.bytes[12] = 127
+      place.bytes[15] = 1
+    }
   }
   let count = stack(8)
   store(u32, count, 28)
   if binds == null
       or waits == null
       or asks == null
-      or bind_to(at = binds, s = own(s), at_place = address(place), count = 28) != 0
+      or bind_to(at = binds, s = own(s), at_place = address(place), count = if is_v4 then 16 else 28) != 0
       or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0
       or (not is_box and wait_at(at = waits, s = own(s), waiting = 64) != 0) {
+    code[0] = Os.last_error()
     Os.close_socket(s = s)
     return 0
   }
@@ -88,7 +138,7 @@ export positional fn open(is_box: bool, port: u32, near: bool, got: &[u32; 1]) -
 }
 
 positional fn write_address(place: Place, to: &[u8; 18]) {
-  if place.family == 2 {
+  if place.family == family_v4 {
     // sockaddr_in has its address where the other has the flow.
     let v4 = stack([u8; 4])
     store(u32, v4, place.flow)
@@ -115,21 +165,45 @@ export positional fn address_of(s: u64, to: &[u8; 18]) -> bool {
   return true
 }
 
-/// Sends [bytes] from the box [s] to the address [to]. It can get lost, and nobody hears of it.
-export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) {
+/// What became of a datagram: it went out, it did not, as can happen to each, or none ever gets from this box to that
+/// address, because the box has IPv4 alone and the address is one of IPv6.
+export enum Sent { gone lost no_way }
+
+positional fn is_v4_alone(s: u64) -> bool {
+  if atomic_add(u32, address(has_v4), 0) == 0 { return false }
+  let asks = net(name = "getsockname")
+  let place = stack(Place)
+  let count = stack(8)
+  store(u32, count, 28)
+  return asks != null
+      and place_of_socket(at = asks, s = own(s), to = address(place), count = count) == 0
+      and place.family == family_v4
+}
+
+/// Sends [bytes] from the box [s] to the address [to].
+export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) -> Sent {
   let sends = net(name = "sendto")
-  if sends == null { return }
+  if sends == null { return .lost }
   let place = stack(Place(family = u16(family_v6), port = bswap((u16(to[16]) << 8) | to[17])))
-  for i in 0..16 { place.bytes[i] = to[i] }
-  let _ = send_there(
+  let is_v4 = is_v4_alone(s)
+  if is_v4 {
+    if not (all(for i in 0..10 { to[i] == 0 }) and to[10] == 0xFF and to[11] == 0xFF) { return .no_way }
+    place.family = u16(family_v4)
+    place.flow = load(u32, to[12..16])
+  } else {
+    for i in 0..16 { place.bytes[i] = to[i] }
+  }
+  let some = send_there(
     at = sends,
     s = own(s),
     bytes = address(bytes),
     count = length(bytes),
     flags = 0,
     to = address(place),
-    length = 28,
+    length = if is_v4 then 16 else 28,
   )
+  // Winsock answers in 32 bits.
+  return if (if is_win then i64(wrap(i32(some))) else some) < 0 then .lost else .gone
 }
 
 /// Takes the next datagram out of the box [s] into [to], and writes who sent it to [from]. Returns `none` if none is

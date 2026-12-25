@@ -21,6 +21,7 @@ import Os
 import Pages
 import Relays
 import Surroundings
+import SystemErrors
 import Texts
 import WebSockets
 import WholeFiles
@@ -329,6 +330,24 @@ positional fn show_way_in(wishes: Wishes, port: u32, secret: [u8; Invitations.se
 
 // ---- The wait for everything
 
+// Says why the port is not to be had. Only the system knows whether another program has it.
+positional fn refuse_port(port: u32, sort: [u8], code: u32) -> u32 {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write("Port ")
+  w.write_number(port)
+  if Doors.is_taken(code) {
+    w.write(" is taken by another program.\n")
+  } else {
+    w.write(" cannot be opened for ")
+    w.write(sort)
+    w.write(": ")
+    w.write(SystemErrors.why_no_port(code, Os.system == "win", &stack([u8; SystemErrors.longest])))
+    w.write(".\n")
+  }
+  say(w.shortened())
+  return 1
+}
+
 positional fn serve(own: &Room, wishes: Wishes) -> u32 {
   let key = stack(Hpke.Pair)
   let secret = stack([u8; Invitations.secret_bytes])
@@ -347,13 +366,12 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
   if not Relays.open(&own.relay, wishes.folder, key, name) { return refuse(wishes.folder, own.relay.trouble) }
   own.relay.files_most = wishes.files
   let port = stack([u32; 1])
-  let door = Doors.open(false, wishes.port, wishes.near, port)
+  let code = stack([u32; 1])
+  let door = Doors.open(false, wishes.port, wishes.near, port, code)
+  if door == 0 { return refuse_port(wishes.port, "connections", code[0]) }
   own.relay.box = Surroundings.open_door(true, wishes.port, wishes.near, port)
   let box = Native.socket_of(own.relay.box)
-  if door == 0 or box == 0 {
-    say("The port is taken by another program.\n")
-    return 1
-  }
+  if box == 0 { return refuse_port(wishes.port, "datagrams", Surroundings.why_not()) }
   let w = stack(Texts.Writer(to = stack([u8; 200])))
   w.write("The host is at port ")
   w.write_number(port[0])

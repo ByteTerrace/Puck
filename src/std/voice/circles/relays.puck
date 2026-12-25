@@ -1147,7 +1147,8 @@ positional fn send_datagram(r: &Relay, s: u32 in 0..CircleWire.sessions_most, so
   let to = stack([u8; CircleWire.datagram_most])
   let count = write_datagram(id_of(r, s), own.down, own.sent, sort, bytes, &to) else { return }
   own.sent = sat(own.sent + 1)
-  Surroundings.post(r.box, own.place, to[0..count] else "")
+  // Who cannot be reached so gets the next ones over the connection.
+  if not Surroundings.post(r.box, own.place, to[0..count] else "") { own.has_place = false }
 }
 
 /// Takes a [datagram] that came from the address [from]. Who cannot prove it with the key of its session is not
