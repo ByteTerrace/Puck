@@ -706,6 +706,14 @@ example {
   )
 }
 
+// What asks for the bits that the low halves of two words share leaves their other bits alone: `test edi, esi`.
+example {
+  has_code(
+    "module m\n\nfn @share(%x: u64, %y: u64) -> (bool) effect pure {\n  %none = const u32 0\n  %a = and %x, %y\n  %low = wrap u32, %a\n  %some = ne %low, %none\n  return %some\n}\n",
+    [0x33, 0xC0, 0x85, 0xF7, 0x0F],
+  )
+}
+
 // What this sum adds to the product is 0 in the only turn of the loop, which is found once the operations are chosen.
 // The product is one of words, and it was the sum that cut it: behind
 // `imul rdi, rsi`, `mov eax, edi` does so in its place.
