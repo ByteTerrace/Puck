@@ -982,7 +982,7 @@ Sha384.finish                                   353.6 + 301.1 each  353.6 + 301.
 Sha384.hash                                     701.3 + 602.1 each  701.3 + 602.1 each  guess/guess
 Sha384.update                                   348.6 + 301.2 each  348.6 + 301.2 each  guess/guess
 Shortages.over                                  2.34                2.34                -
-Smaller.begin                                   69.6 + 5.32 each    69.6 + 5.35 each    guess/guess
+Smaller.begin                                   68.7 + 5.33 each    68.7 + 5.33 each    guess/guess
 Smaller.is_smaller                              14.9 + 0.86 each    14.9 + 0.86 each    guess/guess
 Solver.add                                      45.0 + 3.05 each    45.0 + 3.05 each    guess/guess
 Solver.holds                                    3912973.2 at 100 each  3912973.2 at 100 each  guess/guess
@@ -1260,9 +1260,9 @@ Uuids.read_all usual long                       21491.8             9.03 + 8.00 
 Uuids.read_all usual row                        100.9               9.03 + 8.00 each    -/guess      jumps 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00, turns 16.0
 Uuids.version                                   0.91                0.91                -
 Uuids.version_4                                 3.49                3.49                -
-Uuids.version_4_all usual long                  4301.8              5.31 + 2.48 each    -/guess      jumps 1.00 1.00 1.00 0.00, turns 4096.0 0.0
-Uuids.version_4_all usual one                   3.89                5.31 + 2.48 each    -/guess      jumps 1.00 1.00 1.00 0.00, turns 1.0 0.0
-Uuids.version_4_all usual row                   20.1                5.31 + 2.48 each    -/guess      jumps 1.00 1.00 1.00 0.00, turns 16.0 0.0
+Uuids.version_4_all usual long                  2880.5              0.13 + 2.91 each    -/guess      jumps 1.00 1.00 1.00 1.00 0.00 0.00, turns 4096.0 4096.0 0.0
+Uuids.version_4_all usual one                   4.74                0.13 + 2.91 each    -/guess      jumps 1.00 1.00 1.00 1.00 0.00 0.00, turns 1.0 1.0 0.0
+Uuids.version_4_all usual row                   18.1                0.13 + 2.91 each    -/guess      jumps 1.00 1.00 1.00 1.00 0.00 0.00, turns 16.0 16.0 0.0
 Uuids.version_4_of usual                        1.09                2.51                -            jumps 0.00 1.00, none 0.00
 Uuids.write usual                               11.4                11.4                -
 Uuids.write_all usual long                      17153.7             8.71 + 4.86 each    -/guess      jumps 1.00 1.00 1.00, turns 4096.0
