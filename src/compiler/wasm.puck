@@ -16,8 +16,8 @@
 /// The section `puck` says before all others what it needs, each number a `u32`: how many bytes for constants and
 /// cells, how many places in the table, how many bytes of the stack in memory, how many exports it has, and at which
 /// byte the flags of the memory stand, which are 5, or 7 where threads share it. Behind these comes how many functions
-/// can call themselves, and for each its number, how many of its calls can be open at once, and in two numbers, the low
-/// one first, how many there can be in all.
+/// can call themselves, and for each its number, how many of its calls can be open at once, with [counted] added where
+/// its code counts them, and in two numbers, the low one first, how many there can be in all.
 module Wasm
 import Arenas
 import Backend
@@ -36,6 +36,9 @@ import WasmDepths
 import WasmFolds
 import WasmHelps
 import WasmRules
+
+/// What is added to the depth of a function that counts its calls, for the reader of the section.
+export const counted: u32 = 1 << 31
 
 /// A function that the page or another module finds by [name].
 export struct Export { name: [u8] = "" symbol: u32 = 0 }
@@ -320,7 +323,7 @@ export positional fn write(
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.depth == 0 { continue }
-    for n in stack([sat(w.first_function + k), f.depth, wrap(f.calls), wrap(f.calls >> 32)]) {
+    for n in stack([sat(w.first_function + k), f.depth | (if f.counted then counted else 0), wrap(f.calls), wrap(f.calls >> 32)]) {
       put_word(&room, &head, n)
     }
   }

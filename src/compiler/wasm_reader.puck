@@ -24,6 +24,7 @@ import Spans
 import Supplies
 import Texts
 import Views
+import Wasm
 import WasmBytes
 import WasmHelps
 import WasmLanes
@@ -42,6 +43,7 @@ struct Function {
   name: u32 = 0        // Its symbol in the module that is made.
   stacks: bool = false  // Whether it uses the stack in memory, so that it takes its end.
   depth: u32 = 0
+  counted: bool = false
   calls: u64 = 0
   asked: bool = false  // Whether anything calls it, if it is one of [WasmLanes].
 }
@@ -1123,6 +1125,7 @@ positional fn read_function(
   made.name = f.name
   made.effect = .node
   made.depth = f.depth
+  made.counted = f.counted
   made.calls = f.calls
   let params = stack(Lists.List(u32))
   let count = length(f.shape.takes)
@@ -1457,7 +1460,9 @@ positional fn read_code(
   let d = stack(WasmRules.Bytes(all = deep))
   for _ in 0..number_at(&d) bound greatest(u32) {
     let own = &w.functions.used()[number_at(&d)] else { break }
-    own.depth = number_at(&d)
+    let depth = number_at(&d)
+    own.depth = depth & ~Wasm.counted
+    own.counted = depth & Wasm.counted != 0
     own.calls = number_at(&d) | (u64(number_at(&d)) << 32)
   }
   // The twins come behind the functions of the module.

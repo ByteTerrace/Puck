@@ -1,0 +1,48 @@
+// Functions that call each other, of which one alone says how deep they go. All of them are too long to go into another.
+module Turns
+state { total: u32 = 0 marks: [u32; 64] }
+
+positional fn down(s: &State, n: u32) -> u32 depth 40 bound 1000 {
+  if n == 0 { return 0 }
+  if n % 3 == 1 { return left(&s, n - 1) ^ 1 }
+  if n % 3 == 2 { return right(&s, n - 2) ^ 2 }
+  return if n % 2 == 0 then left(&s, n / 2) else right(&s, n / 2)
+}
+
+positional fn left(s: &State, n: u32) -> u32 {
+  var most: u32 = 0
+  for i in 0..64 {
+    most = max(most, s.marks[i])
+    s.marks[i] = s.marks[i] ^ (n ^ i)
+  }
+  for i in 0..32 { s.marks[i] = s.marks[63 - i] / 2 + s.marks[i] / 3 }
+  return if most % 5 == 1 then right(&s, n / 4) else down(&s, n / 3)
+}
+
+positional fn right(s: &State, n: u32) -> u32 {
+  var least: u32 = 0
+  for i in 0..64 {
+    least = min(least, s.marks[i])
+    s.marks[i] = s.marks[i] ^ ((n / 3) ^ i)
+  }
+  for i in 0..32 { s.marks[i] = s.marks[63 - i] / 5 + s.marks[i] / 7 }
+  return down(&s, n / 3) ^ least
+}
+
+tick {
+  let a = down(&state, 100000)
+  let b = left(&state, 77)
+  total = a ^ b
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.total == 1
+}
+
+world turns {
+  rate 60
+  Turns()
+  budget { cpu 1 MiB, gpu 0 }
+}
