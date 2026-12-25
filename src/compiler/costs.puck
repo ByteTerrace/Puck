@@ -919,24 +919,24 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     to.missed = u32(min(missed, always))
   }
   if said == 0 { return }
-  var most: u32 = 0
-  for k in 1..count { if shares[k] > (shares[most] else 0) { most = k } }
-  if let to = &c.loops.used()[which] { to.ends = places[most] else nowhere }
+  var most: u32 in 0..most_ends = 0
+  for k in 1..count { if shares[k] > shares[most] { most = k } }
+  if let to = &c.loops.used()[which] { to.ends = places[most] }
   if count < 2 { return }
   let left: u64 = sat(always - said)
-  var last: u32 = 0
-  for k in 1..count { if open[k] > (open[last] else 0) { last = k } }
-  if (open[last] else 0) != 0 { shares[last] = sat(shares[last] + left) else { return } }
+  var last: u32 in 0..most_ends = 0
+  for k in 1..count { if open[k] > open[last] { last = k } }
+  if open[last] != 0 { shares[last] = sat(shares[last] + left) }
   var all: u64 = 0
   most = 0
   for k in 0..count {
     all = sat(all + shares[k])
-    if shares[k] > (shares[most] else 0) { most = k }
+    if shares[k] > shares[most] { most = k }
   }
-  let rarer = always - min(part_of(shares[most] else 0, always, 0) / max(all, 1), always)
+  let rarer = always - min(part_of(shares[most], always, 0) / max(all, 1), always)
   c.room.push(&c.shares, u32(rarer))
   if let to = &c.loops.used()[which] {
-    to.mostly = places[most] else nowhere
+    to.mostly = places[most]
     to.number = c.shares.count
   }
 }

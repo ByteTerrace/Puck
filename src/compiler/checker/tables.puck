@@ -563,6 +563,12 @@ export positional fn is_text(c: &Checking.Checking, table: u32) -> bool {
   return own.of == c.plain(.u8) and own.row == 0
 }
 
+/// Whether a constant can have a view of all of the table with the number [table] - 1: it holds the bytes of that, as
+/// it does of a list.
+export positional fn is_held(c: &Checking.Checking, table: u32) -> bool {
+  return row_of(&c, table) == 0 and is_shown(&c, table)
+}
+
 /// Whether a view can show the table with the number [table] - 1: its elements are single numbers.
 export positional fn is_shown(c: &Checking.Checking, table: u32) -> bool {
   let own = c.tables.get(table - 1) else { return false }
@@ -574,7 +580,7 @@ export positional fn shown(c: &Checking.Checking, table: u32) -> Checking.Found 
   let row = row_of(&c, table)
   let of = if row == 0 then (c.tables.get(table - 1) else Checking.Table()).of else row
   let type = c.entered(Types.Type(form = .view, of = of))
-  let at = if c.function == nowhere and is_text(&c, table) then Quotes.known(&c, bytes(&c, table)) else first(&c, table)
+  let at = if c.function == nowhere and is_held(&c, table) then Quotes.known(&c, bytes(&c, table)) else first(&c, table)
   return Places.view(&c, type, at, c.number(.u64, length_of(&c, table), c.draft.here()), false)
 }
 
@@ -584,12 +590,17 @@ export positional fn rows(c: &Checking.Checking, table: u32) -> Places.Seen {
   return Places.Seen(length = c.number(.u64, count(&c, table), c.draft.here()), of = of)
 }
 
-/// The bytes of the table with the number [table] - 1, which has nothing else.
+/// The bytes of the table with the number [table] - 1, whose elements are single numbers, one behind the other.
 export positional fn bytes(c: &Checking.Checking, table: u32) -> [u8] {
-  let values = (c.tables.get(table - 1) else Checking.Table()).values
-  let made: &[u8] = c.kept.zeros(length(values))
-  for k in 0..min(length(made), length(values)) { made[k] = wrap(u8(values[k])) }
-  return made
+  let own = c.tables.get(table - 1) else Checking.Table()
+  let size = min((c.numbers.get(Records.leaves(&c, own.of).at) else Checking.Said()).kind.bytes(), 16)
+  let made = stack(Lists.List(u8))
+  let one = stack([u8; 16])
+  for value in own.values {
+    store(u128, one, value)
+    c.kept.push_all(&made, one[0..size])
+  }
+  return made.used()
 }
 
 /// The length of the table with the number [table] - 1, which has the type of its place. What asks one of single

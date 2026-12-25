@@ -1,0 +1,93 @@
+/// What leaves a number past the row in one way through a turn, before the loop or behind it, is still refused.
+module LimitsSetInLoops
+
+fn one_way(all: [u8; 8], n: u32) -> u32 {
+  var at: u32 = 0
+  var sum: u32 = 0
+  for turn in 0..100 {
+    sum = min(sum + all[at], 100000)  // says R011 "`0..=102`"
+    at = (at + 1) % 8
+    if n == 7 { at = turn + 3 }
+  }
+  return sum
+}
+
+fn goes_on(all: [u8; 8], n: u32) -> u32 {
+  var at: u32 = 0
+  var sum: u32 = 0
+  for turn in 0..100 {
+    sum = min(sum + all[at], 100000)  // says R011 "`0..=9`"
+    if n == turn {
+      at = 9
+      continue
+    }
+    at = (at + 1) % 8
+  }
+  return sum
+}
+
+fn leaves(all: [u8; 8], n: u32) -> u32 {
+  var at: u32 = 0
+  for turn in 0..100 {
+    if n == turn {
+      at = 9
+      break
+    }
+    at = (at + 1) % 8
+  }
+  return all[at]  // says R011 "`0..=9`"
+}
+
+fn before(all: [u8; 8], start: u32 in 0..9) -> u32 {
+  var at = start
+  var sum: u32 = 0
+  for turn in 0..100 {
+    sum = min(sum + all[at], 100000)  // says R011 "`0..=8`"
+    at = (at + 1) % 8
+  }
+  return sum
+}
+
+// The first turn leaves in `there` what `here` was in front of the loop.
+fn both(all: [u8; 8]) -> u32 {
+  var here: u32 = 8
+  var there: u32 = 0
+  var sum: u32 = 0
+  for turn in 0..100 {
+    sum = min(sum + all[there], 100000)  // says R011 "`0..=8`"
+    there = here
+    here = (here + 1) % 8
+  }
+  return sum
+}
+
+// What `there` is left as in some turns is what `here` began the turn with, and nobody knows that.
+fn other(all: [u8; 8], n: u32) -> u32 {
+  var here: u32 = n
+  var there: u32 = 0
+  var sum: u32 = 0
+  for turn in 0..100 {
+    sum = min(sum + all[there], 100000)  // says R011
+    if turn % 2 == 0 { here = 3 }
+    there = here
+    if n == turn { here = n }
+  }
+  return sum
+}
+
+// What a loop within is given can be what this turn began with.
+fn within(all: [u8; 8], n: u32) -> u32 {
+  var at: u32 = n
+  var there: u32 = 0
+  var sum: u32 = 0
+  for turn in 0..10 {
+    sum = min(sum + all[there], 100000) // says R011
+    if turn % 2 == 0 { at = 3 }
+    let was = at
+    at = 0
+    for k in 0..2 { at = was }
+    there = at
+    at = was
+  }
+  return sum
+}

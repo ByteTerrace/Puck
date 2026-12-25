@@ -1,0 +1,71 @@
+/// A loop that gives a variable another number leaves it where that lies, whatever it was: `(at + 1) % 8` is below 8.
+module LimitsSetInLoops
+
+fn walk(all: [u8; 8]) -> u32 {
+  var at: u32 = 0
+  var sum: u32 = 0
+  for turn in 0..100 {
+    sum = min(sum + all[at], 100000)
+    at = (at + 1) % 8
+  }
+  return sum + all[at]
+}
+
+// What one takes from the other has the limits of that.
+fn both(all: [u8; 8], turns: u32 in 0..=100) -> u32 {
+  var here: u32 = 0
+  var there: u32 = 0
+  var sum: u32 = 0
+  for turn in 0..turns {
+    sum = min(sum + 3 * all[here] + all[there], 100000)
+    there = here
+    here = (here + 1) % 8
+  }
+  return sum + all[there]
+}
+
+// Each way that ends a turn counts, and so does what a turn within leaves.
+fn ways(all: [u8; 8], turns: u32 in 0..=100) -> u32 {
+  var at: u32 = 7
+  var sum: u32 = 0
+  var left = turns
+  while left > 0 bound 100 {
+    left -= 1
+    sum = min(sum + all[at], 100000)
+    if left % 3 == 0 {
+      at = 2
+      continue
+    }
+    for k in 0..left % 4 { at = min(at ^ 5, 6) }
+    if sum > 9000 { break }
+  }
+  return sum + all[at]
+}
+
+// What a turn leaves alone lies where it lay.
+fn at_times(all: [u8; 8], turns: u32 in 0..=100) -> u32 {
+  var at: u32 = 3
+  var sum: u32 = 0
+  for turn in 0..turns {
+    sum = min(sum + all[at], 100000)
+    if turn % 2 == 1 { at = (at + 1) % 8 }
+    at = if turn % 5 == 4 then all[at] % 8 else at
+  }
+  return sum
+}
+
+fn slowly(all: [u8; 8], turns: u32 in 0..=100) -> u32 {
+  var sum: u32 = 0
+  for turn in 0..turns {
+    sum = min(sum + 3 * all[turn % 8] + (if turn == 0 then all[0] else all[(turn - 1) % 8]), 100000)
+  }
+  return sum + (if turns == 0 then all[0] else all[(turns - 1) % 8])
+}
+
+property(a: u64, turns: u32 in 0..=100) {
+  let all = stack([u8; 8])
+  for k in 0..8 { all[k] = wrap(u8((a >> (8 * k)) & 255)) }
+  both(all = all, turns = turns) == slowly(all = all, turns = turns)
+  ways(all = all, turns = turns) <= 25755 and at_times(all = all, turns = turns) <= 25500
+  walk(all = all) == sum(for k in 0u32..100 { u32(all[k % 8]) }) + all[4]
+}

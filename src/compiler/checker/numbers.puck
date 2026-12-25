@@ -807,7 +807,8 @@ export positional fn extreme(
   let a = both.a
   let b = both.b
   if a.kind.is_fixed() or b.kind.is_fixed() { return Fixed.extreme(&c, op, a, b, node) }
-  if a.kind != b.kind or not a.kind.is_integer() {
+  if a.kind != b.kind and (a.kind.is_integer() or b.kind.is_integer()) { return TellTypes.together(&c, node, a, b) }
+  if not a.kind.is_integer() {
     c.stop(.operands_of_one_type, node)
     return a
   }

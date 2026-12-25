@@ -204,6 +204,14 @@ export positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
   return first_position(for m in w.known where m.name == named) else Blueprints.none
 }
 
+/// The number of the module that the node says its `entry` is of, or [Blueprints.none]. A module with mistakes is no
+/// instance, and this names it all the same.
+export positional fn entry_of(w: &Work) -> u32 {
+  let entry = w.parts(&w.tree, w.at, .NodeEntry)[0] else { return Blueprints.none }
+  let id = w.parts(&w.tree, entry, .Instance)[0] else { return Blueprints.none }
+  return w.module_of(&w.tree, id)
+}
+
 // The value of the export [id].
 positional fn value_of(tree: &Grammar.Tree, id: u32) -> u32 {
   let value = wrap(id + 1)

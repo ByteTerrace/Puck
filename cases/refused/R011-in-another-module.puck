@@ -1,0 +1,24 @@
+/// A mistake in one module says nothing in another that uses it. Here the state has a member of a type that the first
+/// one shows once it is right, so that the shader of the second does not know yet where the others lie.
+module Broken
+export struct Table { rows: [u32; 16] }
+export positional fn next(t: &Table, i: u32) -> u32 {
+  return t.rows[i]  // says R011
+}
+
+module Shows
+import Broken
+export state { colors: [u32; 256] points: [u8; 1024] table: Broken.Table }
+tick { let _ = Broken.next(&table, 3) }
+fn light(color: u32) -> float32x3 { return (float32(color & 255), 0, 0) }
+pass picture: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let p = (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1)
+    ((p, 0, 1), p)
+  }
+  fragment(at: float32x2) -> color0 {
+    let a = light(color = latest(colors[latest(points[3])]))
+    (a, 1)
+  }
+  draw 3
+}

@@ -1,0 +1,34 @@
+/// A node allows what the module of its `entry` takes, also while that module has a mistake of its own. No other
+/// instance is asked instead.
+raw module Peeks
+export fn one() -> u32 { return 1 }
+
+raw module Runs
+state { }
+export fn run(host: Host, node: &State, boot: ptr) -> u32 { return 1 }
+
+raw module Keys
+import Peeks
+state { n: u32 = 0 }
+export fn read(own: &State) -> u32 {
+  own.n = Peeks.one()
+  return 1
+}
+
+raw module Sched takes Peeks, Keys
+import Keys
+import Peeks
+state { }
+export fn run(host: Host, node: &State, boot: ptr) -> u32 {
+  return missing()  // says N001
+}
+
+node Windows {
+  os windows
+  rate 60
+  worlds 16
+  retiring 2
+  keys: Keys()
+  entry Sched()
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}
