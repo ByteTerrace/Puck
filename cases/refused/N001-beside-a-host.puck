@@ -1,0 +1,10 @@
+// A struct called `Host` whose member comes from a module with a mistake is no `Host` of the language, so nothing more is
+// said of what takes it.
+module Broken
+export struct Part { size: u32 }
+export fn f() -> u32 { return missing }  // says N001 "Cannot find `missing`"
+
+module Uses
+export struct Host { call: u32 = 0 part: Broken.Part }
+struct Code { host: Host }
+fn is_there(host: Host) -> bool { return host.call != 0 }

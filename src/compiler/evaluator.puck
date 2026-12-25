@@ -7,7 +7,7 @@ import Kinds
 import Pir
 
 /// The most lanes that a value has.
-export const most_lanes: u32 = 32
+export const most_lanes: u32 = 64
 
 /// What is known of an operand: its type, and the bits of each lane.
 export struct Known { type: Pir.Type lanes: [u128] }
@@ -95,13 +95,18 @@ export fn evaluate(
   let first_other = b.lanes[0] else 0
   let out = to[0..count] else { return 0 }
   if op == .direction { return if a.direction(count, &to) then count else 0 }
-  if op.within(.lanes_sum, .lanes_least) { return if a.across(op, &out) then count else 0 }
+  if op.within(.lanes_sum, .lanes_total) or op == .lanes_marks { return if a.across(op, &out) then count else 0 }
+  if op == .lanes_pairs { return if a.paired(&b, type.kind, &out) then count else 0 }
+  if op.within(.lanes_first, .lanes_pack) { return if masked(op, &a, &b, &out) then count else 0 }
+  if op.within(.lanes_lookup, .bytes_pack) { return if a.moved(&b, op, type.kind, &out) then count else 0 }
   if op == .sha_rounds or op == .sha_first or op == .sha_second {
     return if hashed(op, a.lanes, b.lanes, c.lanes, &out) then count else 0
   }
   for k in 0..length(out) {
     if op == .select {
-      let chosen = if first != 0 then b.lanes else c.lanes
+      // By a mask each lane is chosen for itself.
+      let holds = if a.type.lanes > 1 then a.lanes[k] else first else { return 0 }
+      let chosen = if holds != 0 then b.lanes else c.lanes
       out[k] = chosen[k] else { return 0 }
       continue
     }
@@ -111,7 +116,7 @@ export fn evaluate(
       out[k] = if op == .insert and step.number == k then first_other else kept
       continue
     }
-    if op == .table or op == .lanes_equal or op == .lanes_blend {
+    if op == .table or op == .lanes_equal or op == .lanes_blend or op == .lanes_above {
       out[k] = by_bits(step, type.kind, a.bits_at(k), b.bits_at(k), c.bits_at(k)) else { return 0 }
       continue
     }
@@ -161,6 +166,11 @@ export positional fn bits_at(of: &Known, k: u32) -> u128 { return of.lanes[if of
 positional fn by_bits(step: Pir.Step, kind: Kinds.Kind, x: u128, y: u128, z: u128) -> u128? {
   let all: u128 = u128(greatest(u128)) >> (128 - width(kind))
   if step.op == .lanes_equal { return if x == y then all else 0 }
+  if step.op == .lanes_above {
+    // With the top bit turned, the numbers without a sign lie as those with one do.
+    let top = all ^ (all >> 1)
+    return if x ^ top > y ^ top then all else 0
+  }
   if step.op == .lanes_blend { return if x == all then y else if x == 0 then z else none }
   var made: u128 = 0
   for k in 0..8 {
@@ -170,7 +180,32 @@ positional fn by_bits(step: Pir.Step, kind: Kinds.Kind, x: u128, y: u128, z: u12
   return made & all
 }
 
-// What a step gathers from all lanes of a vector of 32 bytes.
+// What a step does with a mask: to make one, to say which lanes it has, or to take those together.
+positional fn masked(op: Pir.Op, a: &Known, b: &Known, out: &[u128]) -> bool {
+  let first = a.lanes[0] else { return false }
+  if op == .lanes_first {
+    // A count past the last lane would be a mask of its low bits alone.
+    if first > length(out) { return false }
+    for k in 0..length(out) { out[k] = if k < first then 1 else 0 }
+    return true
+  }
+  if op == .lanes_which {
+    var all: u128 = 0
+    for k in 0..min(length(a.lanes), most_lanes) { all = all | ((a.lanes[k] & 1) << k) }
+    out[0] = all else { return false }
+    return true
+  }
+  var next: u64 = 0
+  for k in 0..length(out) {
+    if (b.lanes[k] else 0) == 0 { continue }
+    out[next] = a.lanes[k] else { return false }
+    next += 1
+  }
+  for k in next..length(out) { out[k] = 0 }
+  return true
+}
+
+// What a step gathers from all lanes of a vector of 32 or 64 bytes.
 positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
   let bytes = clamp(of.type.kind.bytes(), 1, 16)
   let lanes = of.lanes
@@ -180,15 +215,67 @@ positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
     let one = lanes[k]
     if op == .lanes_least {
       all = min(all, one)
+    } else if op == .lanes_total {
+      all = wrap(all + one) & greatest(u64)
     } else if op == .lanes_sum or op == .lanes_ones {
       if k * bytes % 8 == 0 { all = 0 }
       wrap(all += if op == .lanes_sum then one else popcount(one))
       out[k * bytes / 8] = all else { return false }
     } else {
-      for byte in 0..bytes { all = all | (((one >> (8 * byte + 7)) & 1) << ((k * bytes + byte) & 31)) }
+      let whole = op == .lanes_marks
+      for byte in 0..bytes {
+        if whole and byte != bytes - 1 { continue }
+        all = all | (((one >> (8 * byte + 7)) & 1) << ((if whole then k else k * bytes + byte) & 31))
+      }
     }
   }
   if op != .lanes_sum and op != .lanes_ones { out[0] = all }
+  return true
+}
+
+// What a step makes of the lanes of [of] by those of [by]: a look-up by nibble, and lanes packed together.
+positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &[u128]) -> bool {
+  if op == .bytes_pack {
+    let word = of.bits_at(0)
+    let which = by.bits_at(0)
+    var made: u128 = 0
+    var place: u32 in 0..=8 = 0
+    for k in 0..8 {
+      if (which >> k) & 1 == 0 { continue }
+      made = made | (((word >> (8 * k)) & 255) << (8 * place))
+      place = min(place + 1, 8)
+    }
+    out[0] = made else { return false }
+    return true
+  }
+  if op == .lanes_squeeze {
+    var place: u32 = 0
+    for k in 0..length(out) { out[k] = 0 }
+    for k in 0..min(length(out), 32) {
+      if (by.bits_at(0) >> k) & 1 == 0 { continue }
+      out[place] = of.lanes[k] else { return false }
+      wrap(place += 1)
+    }
+    return true
+  }
+  for k in 0..length(out) {
+    let which = by.lanes[k] else { return false }
+    if which > 15 { return false }
+    out[k] = of.lanes[(k & 48) + which] else { return false }
+  }
+  return true
+}
+
+// The products of the lanes of two vectors, each two that lie beside each other added in a lane of [kind].
+positional fn paired(of: &Known, by: &Known, kind: Kinds.Kind, out: &[u128]) -> bool {
+  for k in 0..length(out) {
+    var all: i256 = 0
+    for part in 0..2 {
+      let x = clamp(of.lane(wrap(2 * k + part)) else 0, -(1 << 32), 1 << 32)
+      wrap(all += x * clamp(by.lane(wrap(2 * k + part)) else 0, -(1 << 32), 1 << 32))
+    }
+    out[k] = bits(kind, all)
+  }
   return true
 }
 
@@ -381,6 +468,16 @@ positional fn direction(of: &Known, count: u32 in 0..=most_lanes, to: &[u128]) -
     to[k] = bits(.unit64, if x < 0 then -near else near) else { return false }
   }
   return true
+}
+
+// The greatest sum of two products of 16 bits is one that only a number without a sign holds.
+example {
+  let ends = stack([0x8000u128, 0x8000, 0xFFFF, 2])
+  let x = stack(Known(type = Pir.vector(kind = .i16, lanes = 4), lanes = ends))
+  let out = stack([u128; 2])
+  x.paired(&x, .u32, &out) and out[0] == 0x80000000 and out[1] == 5
+  by_bits(Pir.Step(op = .lanes_above), .u8, 0x7F, 0x80, 0) == 0xFF
+  by_bits(Pir.Step(op = .lanes_above), .u8, 0xFF, 0, 0) == 0 and by_bits(Pir.Step(op = .lanes_above), .u8, 0, 0, 0) == 0
 }
 
 // The way that 3 and -4 point is 0.6 and -0.8, whatever the size of a step of theirs.

@@ -2,6 +2,7 @@
 /// operands and its result have, and which numbers it takes. PirText reads and writes a step by its row in [all], and
 /// Verifier holds it to that.
 module Steps
+import Kinds
 import Pir
 
 /// What the text of a step has behind its name: a letter for each part, in the order in which they stand. Every other
@@ -45,16 +46,17 @@ export enum Gives: u8 {
   second = 4           // that of the second
   both = 5             // that of the two, of which a single number stands for every lane
   lane = 6             // that of a lane of the first
-  truth = 7
+  truth = 7            // a truth value, or one for each lane
   half_word = 8        // u32
   word = 9             // u64
   double = 10          // u128
   wide = 11            // u128, or i128 for two of i64
   quad = 12            // u32x4
-  sums = 13            // u64x4
+  sums = 13            // as many u64 as the bytes of the first operand hold
   root = 14            // that of the operand, or i64 for a u128
   pointer = 15
   carried = 16         // that of the first operand, and a bool
+  pairs = 17           // half as many lanes of twice the width, without a sign
 }
 
 /// Which types an operand or a result can have.
@@ -73,14 +75,22 @@ export enum Class: u8 {
   lane = 'e'           /// One lane of the first operand.
   part = 'E'           /// One lane of the result.
   single = 'S'         /// One lane of whatever kind.
-  plain = 'C'          /// One lane that is no address.
+  plain = 'C'          /// One lane that is no address, or a vector of 64 bytes.
   placeless = 'H'      /// No address.
   integer = 'I'        /// One whole number.
   bits = 'W'           /// One u32 or u64.
   double = 'D'         /// One u64 or i64.
   carrying = 'Z'       /// One u32, i32, u64 or i64.
   vector = 'V'
-  full = 'F'           /// A vector of 32 bytes.
+  full = 'F'           /// A vector of 32 bytes,
+  filled = 'A'         /// or of 32 or 64.
+  broad = 'P'          /// A vector of 64 bytes,
+  words = 't'          /// or of eight u64.
+  mask = 'k'           /// A mask,
+  own_mask = 'O'       /// one over the lanes of the first operand,
+  given_mask = 'T'     /// or over those of the result.
+  chooses = 'Y'        /// A truth value, or a mask over the lanes of the second operand.
+  paired = 'n'         /// u8, i16, i32 or u32 in each lane of 32 or 64 bytes.
   integers = 'J'       /// Whole numbers in each lane.
   logic = 'L'          /// Whole numbers or truth values.
   numbers = 'N'
@@ -128,10 +138,20 @@ export const all: [Row] = [
   ("bits.table", .table, " t, b, v, v, v", .said, ".~"),
   ("lanes.eq", .lanes_equal, " v, v", .first, "F="),
   ("lanes.blend", .lanes_blend, " v, v, v", .second, "F=="),
-  ("lanes.sum", .lanes_sum, " v", .sums, "F"),
-  ("lanes.ones", .lanes_ones, " v", .sums, "F"),
+  ("lanes.sum", .lanes_sum, " v", .sums, "A"),
+  ("lanes.ones", .lanes_ones, " v", .sums, "A"),
   ("lanes.bits", .lanes_bits, " v", .half_word, "F"),
-  ("lanes.least", .lanes_least, " v", .lane, "F"),
+  ("lanes.least", .lanes_least, " v", .lane, "A"),
+  ("lanes.total", .lanes_total, " v", .word, "t"),
+  ("lanes.first", .lanes_first, " t, v", .said, "kh"),
+  ("lanes.which", .lanes_which, " v", .word, "k"),
+  ("lanes.pack", .lanes_pack, " v, v", .first, "PO"),
+  ("lanes.gt", .lanes_above, " v, v", .first, "F="),
+  ("lanes.pairs", .lanes_pairs, " v, v", .pairs, "n="),
+  ("lanes.marks", .lanes_marks, " v", .half_word, "F"),
+  ("lanes.lookup", .lanes_lookup, " v, v", .first, "A="),
+  ("lanes.squeeze", .lanes_squeeze, " v, v", .first, "Fh"),
+  ("bytes.pack", .bytes_pack, " v, v", .word, "wh"),
   ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),
   ("crc32", .checksum, " v, v", .half_word, "hw"),
   ("neg", .negate, " v", .first, "G"),
@@ -156,7 +176,7 @@ export const all: [Row] = [
   ("gt", .greater, " v, v", .truth, "C="),
   ("ge", .at_least, " v, v", .truth, "C="),
   ("hash", .hash_values, " Vf", .word, "H"),
-  ("select", .select, " v, v, v", .second, "b.2"),
+  ("select", .select, " v, v, v", .second, "Y.2"),
   ("clamp", .clamp, " v, v, v", .first, "N="),
   ("shade sqrt", .shade_root, " : t v", .said, "=R"),
   ("shade sin", .shade_sine, " : t v", .said, "=R"),
@@ -179,7 +199,9 @@ export const all: [Row] = [
   ("extract", .extract, " v, b", .lane, "Vl"),
   ("insert", .insert, " v, b, v", .first, "Vel"),
   ("load", .load, "l th, v + ndg", .said, ".p0"),
+  ("load.lanes", .load_lanes, " t, v + n, v", .said, "PpT0"),
   ("store", .store, "l v, v + ndg", .nothing, ".p0"),
+  ("store.lanes", .store_lanes, " v, v + n, v", .nothing, "PpO0"),
   ("atomic.exchange", .exchange, " t, v + n, v", .said, "Wprr0"),
   ("atomic.add", .exchange_add, " t, v + n, v", .said, "Wprr0"),
   ("stamp", .stamp, " t, v + n, v", .said, "Wprr0"),
@@ -234,13 +256,17 @@ export positional fn given(gives: Gives, a: Pir.Type, b: Pir.Type) -> Pir.Type {
       if mixed then Pir.vector(kind = .fixed64, lanes = max(a.lanes, b.lanes)) else if a.lanes > 1 then a else b
     }
     lane { a.lane() }
-    truth { Pir.single(kind = .bool) }
+    truth { Pir.vector(kind = .bool, lanes = a.lanes) }
     half_word { Pir.single(kind = .u32) }
     word { Pir.single(kind = .u64) }
     double { Pir.single(kind = .u128) }
     wide { Pir.single(kind = if a.kind.is_signed() then .i128 else .u128) }
     quad { Pir.vector(kind = .u32, lanes = 4) }
-    sums { Pir.vector(kind = .u64, lanes = 4) }
+    sums { Pir.vector(kind = .u64, lanes = if a.is_broad() then 8 else 4) }
+    pairs {
+      let wide: Kinds.Kind = if a.kind.bytes() == 1 then .u16 else if a.kind.bytes() == 2 then .u32 else .u64
+      Pir.vector(kind = wide, lanes = a.lanes / 2)
+    }
     root { if a.kind == .u128 then Pir.single(kind = .i64) else a }
     pointer { Pir.single(kind = .ptr) }
   }

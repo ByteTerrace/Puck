@@ -344,10 +344,13 @@ positional fn cost_always(c: &Edited.Code, region: u32) -> u32? {
   return cost
 }
 
-positional fn is_plain(c: &Edited.Code, value: u32) -> bool { return c.is_word(value) or c.type(value).kind == .bool }
+/// Whether [value] is one number of at most 64 bits or a truth value.
+export positional fn is_plain(c: &Edited.Code, value: u32) -> bool {
+  return c.is_word(value) or c.type(value).kind == .bool
+}
 
-// Whether the step [at] of a side can run where nothing is known of the condition.
-positional fn can_always(c: &Edited.Code, at: u32) -> bool {
+/// Whether the step [at] of a side can run where nothing is known of the condition: it stops for no numbers.
+export positional fn can_always(c: &Edited.Code, at: u32) -> bool {
   let step = c.step(at)
   let op = step.op
   if any(for v in c.gives(at) { not is_plain(&c, v) }) { return false }
@@ -418,15 +421,17 @@ export positional fn carry(c: &Edited.Code) {
 }
 
 // Whether a vector of [type] can be carried as its lanes: one of whole numbers, but none of 32 bytes in more than four
-// lanes, which no operation makes of as many numbers again.
+// lanes, one of 64 or a mask, which no operation makes of as many numbers again.
 positional fn is_whole(type: Pir.Type) -> bool {
-  return type.lanes > 1 and (type.kind.is_integer() or type.kind == .bool) and not (is_full(type) and type.lanes > 4)
+  let is_one = type.is_broad() or type.is_mask() or (is_full(type) and type.lanes > 4)
+  return type.lanes > 1 and (type.kind.is_integer() or type.kind == .bool) and not is_one
 }
 
-/// Whether a vector of [type] fills 32 bytes with words of a processor.
+/// Whether a vector of [type] fills 32 bytes with words of a processor. Four of them with a sign stay apart.
 export positional fn is_full(type: Pir.Type) -> bool {
   let kind = type.kind
-  return (kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64) and kind.bytes() * type.lanes == 32
+  let fits = kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64 or (kind.is_signed() and type.lanes > 4)
+  return fits and kind.bytes() * type.lanes == 32
 }
 
 positional fn put_at(to: &[u32], at: u32, value: u32) { if at < length(to) { to[at] = value } }

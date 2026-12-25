@@ -34,6 +34,8 @@ export flags Uses: u32 {
   asks = 1048576       /// It reads what its condition asks for. Only in the table.
   names = 2097152      /// It writes the register that VEX names, if it has that. Only in the table.
   divides = 4194304    /// Its time depends on the bits of a quotient or of a mask.
+  reg_mask = 8388608
+  rm_mask = 16777216
 }
 
 const nothing: Uses = .nothing
@@ -56,6 +58,8 @@ const flags_in: Uses = .flags_in
 const flags_out: Uses = .flags_out
 const reg_vector: Uses = .reg_vector
 const rm_vector: Uses = .rm_vector
+const reg_mask: Uses = .reg_mask
+const rm_mask: Uses = .rm_mask
 const later: Uses = .later
 const asks: Uses = .asks
 const names: Uses = .names
@@ -65,6 +69,8 @@ const into: Uses = .rm_in | .reg_out
 const both: Uses = .rm_in | .reg_out | .reg_in
 const vectors: Uses = .reg_vector | .rm_vector
 const packs: Uses = .rm_in | .reg_out | .reg_in | .reg_vector | .rm_vector
+const masks_both: Uses = .rm_in | .reg_out | .first_in | .reg_mask | .rm_mask
+const compares: Uses = .rm_in | .reg_out | .first_in | .reg_mask | .rm_vector
 
 /// What a load costs that meets a store on its way: `split` for one that covers it in part, from when that retired, and
 /// `split_more` where others were still to leave before it; `plain` and `vector` behind the data; and where both have
@@ -93,9 +99,12 @@ export struct Core {
   takes: u32           /// and how many one takes in a cycle.
   shared: u32          /// Those queues in which loads and stores wait too.
   loads: u32           /// The units that load,
+  widely: u32          /// those of them that load a vector,
   stores: u32          /// that store,
   given: u8            /// how many cycles later than the vector it gets that,
   indexed: u32         /// those of which a store with an index takes one for its address,
+  addressed: u32       /// those of which any store takes one,
+  parts: u32 in 0..=1  /// how many operations more a store with an index is,
   data: u32            /// those of which a store takes one more,
   jumps: u32           /// and those that run a comparison with its jump.
   kept: u32 in 1..=64            /// How many stores a load is compared with.
@@ -116,8 +125,11 @@ export struct Core {
   one_after: u32       /// Behind a jump code arrives a cycle later where so many others were taken since,
   two_after: u32       /// two cycles where so many,
   three_after: u32     /// and three.
-  leaves: u32          /// It arrives so many cycles later where the jump before went another way three times and more.
+  leaves: u32          /// It arrives so many cycles later behind the end of a loop of more than a few turns.
   upper: bool          /// Which of the two it is.
+  /// Whether an operation that several units can run goes to the one of them that worked the least, so that those that
+  /// only few can run find theirs. The times of the Steam Deck came out without it, and nobody asked it there.
+  levels: bool
 }
 
 // The units, the lowest four of which have queues.
@@ -132,6 +144,7 @@ const f1: u32 = 0x1000
 const f2: u32 = 0x2000
 const f3: u32 = 0x4000
 const floats: u32 = 0x7800
+const f4: u32 = 0x8000        // Of Zen 4, from masks and vectors to general registers.
 const roots: u32 = 0x8000
 const quotients: u32 = 0x10000
 
@@ -144,8 +157,8 @@ export const units: u32 = 24
 /// behind a taken jump came a cycle after it where fewer than some 24 others were taken since that one was, 2 cycles
 /// where fewer than 160 were, and 3 or 4 from there on (2026-12-24). 16 loads and 8 stores took 8 cycles, and 11.8
 /// where the stores had an index, a vector that had just been loaded was stored 3 cycles later than a number, and the
-/// end of a loop of one cycle a turn took 3 to 5 more from the fourth turn on, up to 12 at 32 turns, also where it
-/// always came after as many (2026-12-25).
+/// end of a loop of one cycle a turn took 3 to 5 more from the sixth turn on, up to 12 at 32 turns, also where it
+/// always came after as many, and 2 from the third turn on if a jump leaves from its middle (2026-12-25).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -157,9 +170,12 @@ export const low: Core = Core(
   takes = 5,
   shared = 0,
   loads = 0x30,
+  widely = 0x30,
   stores = 0x80,
   given = 3,
   indexed = 0x30,
+  addressed = 0,
+  parts = 0,
   data = 0xF,
   jumps = 9,
   kept = 48,
@@ -191,13 +207,18 @@ export const low: Core = Core(
   three_after = 256,
   leaves = 3,
   upper = false,
+  levels = false,
 )
 
 /// The Steam Machine. A load that two stores cover took 18.5 cycles there, and sixteen that each wait for the one
-/// before 22.8 each, of which 4 are for the store of the loaded vector, as on the Steam Deck (2026-12-25). One shape on
-/// one machine stands behind each of the two: `same` and `chained` of spec/shapes.puck. What more stores before such a
-/// load add, how often jumps can be taken and whether an index costs a store something was not measured there. Only a
-/// load by itself takes nothing behind a store, not one within another instruction.
+/// before 22.8 each, of which 4 are for the store of the loaded vector, as on the Steam Deck. One shape on one machine
+/// stands behind each of the two: `same` and `chained` of spec/shapes.puck. A jump took 1.05 cycles among 16 and 1.16
+/// among 256 of its kind, which is less than the model can say. The end of a loop costs no more than its jump: 32 loops
+/// of 4 and of 8 turns took 158 and 286 cycles, and from 32 turns on each was 2 to 3 more. A vector of 64 bytes that
+/// lies across two lines took 1.5 cycles to load and 3 to store, in place of 1 and 2 (all of 2026-12-25). Only a load
+/// by itself takes nothing behind a store, not one within another instruction. By uops.info it loads two vectors of 16
+/// or 32 bytes in a cycle and stores one, and a store with an index is two operations. That each operation of a store
+/// takes one of the three units that load is what `turned`, `translated`, `indexed` and `unindexed` say there.
 export const high: Core = Core(
   picoseconds = 625,
   cycles = 3,
@@ -209,9 +230,12 @@ export const high: Core = Core(
   takes = 2,
   shared = 7,
   loads = 0x70,
+  widely = 0x30,
   stores = 0x180,
   given = 3,
-  indexed = 0,
+  indexed = 0x70,
+  addressed = 0x70,
+  parts = 1,
   data = 0,
   jumps = 0x600,
   kept = 64,
@@ -243,6 +267,7 @@ export const high: Core = Core(
   three_after = greatest(u32),
   leaves = 0,
   upper = true,
+  levels = true,
 )
 
 /// How many cycles later than behind others code arrives behind a jump, where [since] other jumps were taken since it
@@ -259,9 +284,17 @@ export struct Timing {
   latency: u16 = 0
   holds: u16 = 1
   counts: u8 = 1
+  veil: u16 = 0      /// How much longer it takes from its mask than from the rest.
 }
 
-positional struct Price { latency: u16 places: u32 holds: u16 = 1 counts: u8 = 1 }
+positional struct Price {
+  latency: u16
+  places: u32
+  holds: u16 = 1
+  counts: u8 = 1
+  full: u16 = 0      // How much longer it takes with 64 bytes,
+  veil: u16 = 0      // and from its mask.
+}
 
 // Which of the instructions with an opcode a row is for.
 enum When: u8 {
@@ -279,23 +312,23 @@ enum When: u8 {
   multiplies = 11
   lowers = 12
   changes = 13
-  broad = 14           // Of 64 bytes.
+  masks = 14           // Of masks alone.
   plain = 15           // Without a prefix.
 }
 
 positional struct Row { map: u8 first: u8 last: u8 when: When uses: Uses low: Price high: Price }
 
-// The cycles of `pext` and `pdep` for a mask of [masks] set bits, as a Steam Deck measured them on 2026-12-24.
-const masks: [i32] = [0, 1, 2, 4, 8, 16, 32, 64]
+// The cycles of `pext` and `pdep` for a mask of [set_bits] set bits, as a Steam Deck measured them on 2026-12-24.
+const set_bits: [i32] = [0, 1, 2, 4, 8, 16, 32, 64]
 const gathers: [i32] = [19, 22, 27, 30, 46, 69, 133, 265]
 const deposits: [i32] = [19, 20, 22, 26, 36, 66, 134, 282]
 
 // Between two of those masks it is on the line from one to the other.
 positional fn by_mask(times: [i32], count: i32 in 0..=128) -> i32 in 0..=4096 {
-  for k in 1..length(masks) {
-    let to = masks[k]
+  for k in 1..length(set_bits) {
+    let to = set_bits[k]
     if count > to { continue }
-    let from = masks[k - 1]
+    let from = set_bits[k - 1]
     let less = i64(times[k - 1] else 0)
     let more = i64(times[k] else 0)
     return i32(clamp(less + (more - less) * (i64(count) - from) / max(to - from, 1), 0, 4096))
@@ -311,7 +344,22 @@ example {
 }
 
 // The first row that fits says it. The eight operations of `add` and `lea` are not here ([timing]).
+//
+// Masks and AVX-512 stand there for Zen 4 alone: (M) as uops.info measured them (html-instr/<NAME>.html, read on
+// 2026-12-25), (D) as it quotes them from AMD's document 57647, and (S) as a Steam Machine took them on that day.
 const rows: [Row] = [
+  // (M) KANDQ and KADDQ, one a cycle. Those of 16 bits go twice as often.
+  (1, 0x41, 0x4B, .masks, masks_both, (1, f2 | f3, 2), (1, f2 | f3, 2)),
+  (1, 0x90, 0x90, .masks, into | reg_mask | rm_mask, (1, f2 | f3, 2), (1, f2 | f3, 2)),
+  (1, 0x91, 0x91, .masks, reg_in | rm_out | reg_mask | rm_mask, (0, 0), (0, 0)),
+  // `kmovq` into a mask and out again takes 10 cycles, and about 6 of them the way in (S). It goes in once each 1.33
+  // cycles and out once each 2 (M). `kmovd` takes 9 for both and goes once a cycle.
+  (1, 0x92, 0x92, .masks, into | reg_mask, (6, f0 | f1, 3, 2), (6, f0 | f1, 3, 2)),
+  (1, 0x93, 0x93, .masks, into | rm_mask, (4, f4, 2), (4, f4, 2)),
+  // `kortest` and `ktest`: 5 cycles (D, S), one a cycle (M).
+  (1, 0x98, 0x99, .masks, reg_in | rm_in | reg_mask | rm_mask | sets, (5, f4, 1, 2), (5, f4, 1, 2)),
+  // (M) KSHIFTRQ. KSHIFTRD takes 1 cycle and goes twice as often.
+  (3, 0x30, 0x33, .masks, into | reg_mask | rm_mask, (2, f2 | f3, 2), (2, f2 | f3, 2)),
   (0, 0x33, 0x33, .same, reg_out | sets, (1, alu), (1, alu)),
   (0, 0x50, 0x57, .always, rm_in, (0, 0), (0, 0)),
   (0, 0x58, 0x5F, .always, rm_out, (0, 0), (0, 0)),
@@ -391,8 +439,9 @@ const rows: [Row] = [
   (1, 0x11, 0x11, .always, reg_in | rm_out | vectors, (0, 0), (0, 0)),
   (1, 0x29, 0x29, .always, reg_in | rm_out | vectors, (0, 0), (0, 0)),
   (1, 0x7F, 0x7F, .always, reg_in | rm_out | vectors, (0, 0), (0, 0)),
-  (1, 0x6E, 0x6E, .always, into | reg_vector, (3, f3), (4, f3, 1, 2)),
-  (1, 0x7E, 0x7E, .always, reg_in | rm_out | reg_vector, (3, f2), (3, f2)),
+  // `vmovq` there and back takes 6 cycles on Zen 4 (S).
+  (1, 0x6E, 0x6E, .always, into | reg_vector, (3, f3), (3, f3, 1, 2)),
+  (1, 0x7E, 0x7E, .always, reg_in | rm_out | reg_vector, (3, f2), (3, f4)),
   (1, 0x2A, 0x2A, .always, into | reg_vector, (7, f3, 1, 2), (6, f3, 1, 2)),
   (1, 0x2C, 0x2D, .always, into | rm_vector, (6, f3, 1, 2), (6, f3, 1, 2)),
   (1, 0x2E, 0x2E, .always, reg_in | rm_in | vectors | sets, (5, f0 | f1, 1, 2), (5, f0 | f1, 1, 2)),
@@ -419,13 +468,25 @@ const rows: [Row] = [
   (1, 0xDE, 0xDE, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (1, 0xDC, 0xDD, .always, packs, (1, f0 | f3), (1, floats)),
   (1, 0xD8, 0xD9, .always, packs, (1, f0 | f3), (1, floats)),
+  // The same with a sign: compared, the lesser and the greater, and sums held to their ends.
+  (1, 0x64, 0x66, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xEA, 0xEA, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xEE, 0xEE, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xEC, 0xED, .always, packs, (1, f0 | f3), (1, floats)),
+  (1, 0xE8, 0xE9, .always, packs, (1, f0 | f3), (1, floats)),
+  (2, 0x1C, 0x1E, .always, into | vectors, (1, f0 | f1 | f3), (1, floats)),
+  (2, 0x28, 0x28, .always, packs, (3, f0), (3, f0 | f1)),
+  (1, 0xF5, 0xF5, .always, packs, (3, f0), (3, f0 | f1)),
   (1, 0xD5, 0xD5, .always, packs, (3, f0), (3, f0 | f1)),
   (1, 0xF6, 0xF6, .always, packs, (3, f0), (3, f0 | f1)),
   (1, 0xF4, 0xF4, .always, packs, (3, f0), (3, f0 | f1)),
   (3, 0x02, 0x02, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (3, 0x0E, 0x0E, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0x50, 0x50, .always, into | rm_vector, (5, f2), (5, f1 | f2)),
   (1, 0xD7, 0xD7, .always, into | rm_vector, (5, f2), (5, f1 | f2)),
   (2, 0x41, 0x41, .always, into | vectors, (3, f0, 2), (3, f0 | f3, 2)),
+  (1, 0x63, 0x63, .always, packs, (1, f1 | f2), (2, f1 | f2)),
+  (2, 0x04, 0x04, .always, packs, (4, f0), (3, f0 | f1)),
   (1, 0x62, 0x62, .always, packs, (1, f1 | f2), (1, f1 | f2 | f3)),
   (1, 0x6C, 0x6C, .always, packs, (1, f1 | f2), (1, f1 | f2 | f3)),
   (1, 0xC6, 0xC6, .always, packs, (1, f1 | f2), (1, f1 | f2 | f3)),
@@ -456,6 +517,27 @@ const rows: [Row] = [
   (2, 0x37, 0x37, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
   // `vpopcntq`, which only the upper target has.
   (2, 0x55, 0x55, .always, into | vectors, (2, f0 | f1), (2, f0 | f1)),
+  (2, 0x44, 0x44, .always, into | vectors, (2, f0 | f1), (2, f0 | f1)),
+  (2, 0x1F, 0x1F, .always, into | vectors, (1, floats), (1, floats)),
+  // Comparisons into a mask (M, S).
+  (2, 0x26, 0x27, .always, compares, (4, f0 | f1, 1, 1, 1), (4, f0 | f1, 1, 1, 1)),
+  // Permutes across the whole vector (M).
+  (2, 0x36, 0x36, .always, packs, (4, f1 | f2), (4, f1 | f2, 1, 1, 1)),
+  (2, 0x8D, 0x8D, .always, packs, (4, f1 | f2), (4, f1 | f2, 1, 1, 1)),
+  // With 64 bytes and the way back 7 cycles (M), of which that takes 3.
+  (2, 0x7A, 0x7C, .always, into | reg_vector, (4, f1 | f2, 1, 2), (4, f1 | f2, 1, 2)),
+  (2, 0x7D, 0x7E, .always, both | first_in | vectors, (4, f1 | f2), (4, f1 | f2, 1, 1, 1)),
+  (2, 0x64, 0x66, .always, packs, (1, floats), (1, floats)),
+  // `vpcompress` and `vpexpand` wait 4 cycles longer for the mask than for the numbers (M, S).
+  (2, 0x62, 0x62, .always, into | vectors, (4, f1 | f2, 1, 2), (4, f1 | f2, 1, 2, 1, 4)),
+  (2, 0x89, 0x89, .always, into | vectors, (4, f1 | f2, 1, 2), (4, f1 | f2, 1, 2, 1, 4)),
+  // To memory it is a loop on Zen 4, of which one ends every 71 cycles (S). No code should have that form.
+  (2, 0x63, 0x63, .memory, reg_in | rm_out | vectors, (142, floats, 142, 200), (142, floats, 142, 200)),
+  (2, 0x8B, 0x8B, .memory, reg_in | rm_out | vectors, (142, floats, 142, 200), (142, floats, 142, 200)),
+  (2, 0x63, 0x63, .always, reg_in | rm_out | vectors, (4, f1 | f2, 1, 2), (4, f1 | f2, 1, 2, 1, 4)),
+  (2, 0x8B, 0x8B, .always, reg_in | rm_out | vectors, (4, f1 | f2, 1, 2), (4, f1 | f2, 1, 2, 1, 4)),
+  (3, 0x1E, 0x1F, .always, compares, (4, f0 | f1, 1, 1, 1), (4, f0 | f1, 1, 1, 1)),
+  (3, 0x3E, 0x3F, .always, compares, (4, f0 | f1, 1, 1, 1), (4, f0 | f1, 1, 1, 1)),
   (2, 0x59, 0x59, .always, into | vectors, (1, f2), (1, f1 | f2)),
   (2, 0x58, 0x58, .always, into | vectors, (4, f2), (1, f1 | f2)),
   (2, 0x78, 0x79, .always, into | vectors, (4, f2), (1, f1 | f2)),
@@ -467,9 +549,11 @@ const rows: [Row] = [
   (3, 0x16, 0x16, .always, reg_in | rm_out | reg_vector, (4, f2, 2, 2), (4, f2, 2, 2)),
   (3, 0x22, 0x22, .always, both | reg_vector, (4, f1 | f2, 2, 2), (4, f1 | f2, 2, 2)),
   (3, 0x38, 0x38, .always, packs, (1, f2), (1, f1 | f2)),
+  (3, 0x3A, 0x3A, .always, packs, (1, f2), (1, f1 | f2)),
   (3, 0x39, 0x39, .always, reg_in | rm_out | vectors, (3, f2), (1, f1 | f2)),
-  (3, 0x25, 0x25, .broad, both | first_in | vectors, (1, floats, 2), (1, floats, 2)),
+  (3, 0x3B, 0x3B, .always, reg_in | rm_out | vectors, (3, f2), (1, f1 | f2)),
   (3, 0x25, 0x25, .always, both | first_in | vectors, (1, floats), (1, floats)),
+  (3, 0x4A, 0x4B, .always, packs, (1, f0 | f1), (1, f0 | f1)),
   (3, 0x4C, 0x4C, .always, packs, (1, f0), (1, f0 | f1)),
   (3, 0x44, 0x44, .always, packs, (4, f0 | f1, 4, 6), (4, f0 | f1, 4, 4)),
   (3, 0xF0, 0xF0, .always, into, (1, alu), (1, one | two))
@@ -493,7 +577,7 @@ positional fn fits(i: &Instructions.Step, when: When) -> bool {
     multiplies { e == 4 or e == 5 }
     lowers { e == 1 }
     changes { e > 4 }
-    broad { i.size == 64 }
+    masks { (Instructions.rows[i.row] else Instructions.rows[0]).forms & .masks != .none }
     plain { i.prefix == 0 }
   }
 }
@@ -556,12 +640,20 @@ export positional fn timing(on: &Core, i: &Instructions.Step) -> Timing? {
     if uses & .reg_in != .nothing and uses & .reg_vector != .nothing and names_first(&i) {
       uses = (uses & ~reg_in) | .first_in
     }
+    // An operation on 64 bytes runs twice on one unit of 32 bytes, the lower half first, and is one operation until then.
+    // A store of so many is two, with a mask or without. A load through a mask goes through a unit too, for a cycle.
+    let is_full = i.vector == 64
+    let halves: u16 = if is_full and price.places & floats != 0 then 2 else 1
+    if i.veil & Instructions.masked != 0 and i.memory and not i.stores and price.places == 0 {
+      return Timing(uses = uses, places = floats, latency = 1, holds = if is_full then 2 else 1)
+    }
     let made = Timing(
       uses = uses,
       places = price.places,
-      latency = price.latency,
-      holds = price.holds,
-      counts = price.counts,
+      latency = if is_full then wrap(price.latency + price.full) else price.latency,
+      holds = wrap(price.holds * halves),
+      counts = if i.stores and i.size == 64 then max(price.counts, 2) else price.counts,
+      veil = price.veil,
     )
     return if uses & .divides != .nothing then on.sized(&i, made, if i.wide then 64 else 32) else made
   }

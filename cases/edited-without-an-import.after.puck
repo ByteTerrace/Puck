@@ -1,0 +1,12 @@
+// A rename and a move find what names a module without an `import`, and write no `import` where none stands.
+module Field
+/// What stands there.
+export struct Crate { weight: u32 }
+export const most: u32 = 9
+
+module Shop
+fn is_heavy(c: Field.Crate) -> bool { return Scale.outweighs(a = c, b = Field.Crate(weight = Field.most)) }
+module Scale
+export fn halved(c: Field.Crate) -> u32 { return c.weight / 2 }
+
+export fn outweighs(a: Field.Crate, b: Field.Crate) -> bool { return a.weight > b.weight }

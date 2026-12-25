@@ -18,6 +18,8 @@ const nowhere: u32 = Pir.nowhere
 // Farther than any buffer reaches.
 const far: i256 = 1 << 64
 const everything: Bounds.Range = Bounds.any
+// The most values that are looked at for the ends of a loop. A `min` of so many is not written.
+const most_ends: u32 = 64
 
 /// [by] times the value [of], or times the number of the turn of the loop around whose step is [of], if [turns] says
 /// so.
@@ -47,7 +49,11 @@ export struct Carry {
   step: i64        /// How much a count goes on by. Behind the last turn it may have wrapped.
   op: Pir.Op       /// What gathers: a sum, the least or greatest, or bits. A subtraction counts as a sum.
   chooses: bool    /// Whether not each turn takes part in the same way.
-  lanes: u32       /// For [Abreast]: what the lanes gathered so far.
+  lanes: u32       /// For [Abreast]: what the lanes gathered so far,
+  bits: u32 = 0    /// and what was counted beside them, by the bits of masks.
+  adds: bool = false     /// Whether some block added to [lanes],
+  counts: bool = false   /// and whether one did to [bits].
+  over: i64 = 0    /// How much more than it has each turn adds to [lanes].
 }
 
 /// A load or store of the loop.
@@ -98,6 +104,12 @@ export struct Loop {
   final: Line                      // and by turns of the loops around.
   summing: Lists.List(u32)         /// The values that a sum runs through.
   wide: bool                       /// Whether loops and calls inside it are followed, and a turn may fault.
+  /// Whether who asks can take a store that moves some elements together: what each turn read goes so many elements
+  /// behind the start of the same row as the carry [pack_carry] says, which goes on by one or stays. [pack] is the
+  /// store, or [Pir.nowhere] where a loop has none.
+  packs: bool
+  pack: u32
+  pack_carry: u32
   summaries: &[Summary]            /// By the symbols of the functions.
   tables: &[bool]                  /// The symbols of the tables, which nothing writes.
   touches: Lists.List(Touch)
@@ -487,6 +499,8 @@ positional fn carried(c: &Edited.Code, l: &Loop, slot: Edited.Slot, place: u32) 
     let taken = count(for v in c.reads(at) where c.is_marked(v))
     let first = c.is_marked(c.read_at(at, 0))
     let result = c.result(at)
+    // The place of a store that moves elements together says how many there are so far.
+    if l.pack != nowhere and place == l.pack_carry and leads_to_pack(&c, &l, at) { continue }
     if step.op == .branch {
       for k in 0..c.give_count(at) {
         let one = c.is_marked(c.end_read(step.region, k))
@@ -529,6 +543,91 @@ positional fn carried(c: &Edited.Code, l: &Loop, slot: Edited.Slot, place: u32) 
   if other or not c.is_marked(slot.next) { return none }
   for v in 0..c.values.count { if c.is_marked(v) { c.room.push(&l.summing, v) } }
   return found
+}
+
+// Whether the step [at] of the loop works out where [Loop.pack] stores, or is that store.
+positional fn leads_to_pack(c: &Edited.Code, l: &Loop, at: u32) -> bool {
+  if at == l.pack { return true }
+  var here = c.maker(c.read_at(l.pack, 1))
+  for _ in 0..8 {
+    if here == nowhere or not c.within(here, l.body) { return false }
+    if here == at { return true }
+    let step = c.step(here)
+    here = c.maker(c.read_at(here, if step.op == .index then 1 else 0))
+  }
+  return false
+}
+
+// Finds the store of the loop, if it has one alone, that may move elements together ([Loop.packs]): each turn makes it,
+// and its place is that of a number that begins at zero. Nothing else reads what leads to that place.
+positional fn find_pack(c: &Edited.Code, l: &Loop, slots: [Edited.Slot]) {
+  l.pack = nowhere
+  l.pack_carry = nowhere
+  if not l.packs { return }
+  var found = nowhere
+  for at in c.order(l.body) {
+    if c.step(at).op != .store { continue }
+    if found != nowhere or c.place(at).region != l.body { return }
+    found = at
+  }
+  if found == nowhere { return }
+  let line = l.address(&c, c.read_at(found, 1), true)
+  let one = term_at(&l, line, 0)
+  let bytes = c.type(c.read_at(found, 0)).kind.bytes()
+  if not line.known or line.turn != 0 or line.terms.count != 1 or one.turns or one.by != bytes { return }
+  // The number itself, or it in 64 bits.
+  var number = one.of
+  for _ in 0..2 { if c.step(c.maker(number)).op == .convert { number = c.read_at(c.maker(number), 0) } }
+  let place = first_position(for slot in slots where slot.param == number) else { return }
+  if (Facts.constant(&c, slots[place].start) else 1) != 0 { return }
+  l.pack = found
+  for at in c.order(l.body) {
+    if leads_to_pack(&c, &l, at) { continue }
+    for v in c.reads(at) {
+      if v != number and c.maker(v) != nowhere and leads_to_pack(&c, &l, c.maker(v)) {
+        l.pack = nowhere
+        return
+      }
+    }
+  }
+  l.pack_carry = place
+}
+
+// Whether the loop may move elements together as [Loop.pack] does: the row is one that each turn reads one element on,
+// from the first place that the store has. So no turn reads what was stored before, for there are never more elements
+// together than turns. What else is read must lie apart from that row.
+positional fn may_pack(c: &Edited.Code, l: &Loop) -> bool {
+  let place = l.address(&c, c.read_at(l.pack, 1), true)
+  let start = sat(place.plus + c.step(l.pack).number)
+  let from = l.address(&c, c.read_at(l.pack, 1), false).base
+  var row = nowhere
+  for k in 0..l.accesses.count {
+    let one = l.accesses.get(k) else { return false }
+    let is_row = one.near.known and one.near.base == place.base and one.near.terms.count == 0
+    if is_row and one.near.turn == one.bytes and one.near.plus >= start and is_before(&c, &l, one.at, l.pack) {
+      if one.near.plus == start and c.place(one.at).region == l.body { row = k }
+    } else if not one.whole.known or one.whole.base == from {
+      return false
+    }
+  }
+  let own = l.accesses.get(row) else { return false }
+  for other in l.accesses.used() {
+    if other.whole.base == from { continue }
+    if lies_apart(&c, &l, from, other.whole.base) or lies_apart(&c, &l, other.whole.base, from) { continue }
+    let x = spanned(&c, &l, own) else { return false }
+    let y = spanned(&c, &l, other) else { return false }
+    meeting(&c, &l, x, y)
+  }
+  return true
+}
+
+// Whether the step [a] of the loop stands in front of the step [b].
+positional fn is_before(c: &Edited.Code, l: &Loop, a: u32, b: u32) -> bool {
+  for at in c.order(l.body) {
+    if at == a { return true }
+    if at == b { return false }
+  }
+  return false
 }
 
 // ---- How often it runs
@@ -736,7 +835,8 @@ positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others:
 positional fn spanned(c: &Edited.Code, l: &Loop, a: Access) -> Span? {
   if not a.near.known { return none }
   let all = l.reach(&c, a.near, Bounds.Range(), true)
-  if (a.near.turn != a.bytes and not l.wide)
+  // A turn goes on by what it touches, or reads one of two neighbours.
+  if (a.near.turn != a.bytes and (a.writes or a.near.turn != 2 * i64(a.bytes)) and not l.wide)
       or all.low.near() < -(1 << 30)
       or all.high.near() > 1 << 30
       or a.long > 1 << 30 {
@@ -774,6 +874,7 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
   learn_around(&c, &l)
   let slots = stack(Lists.List(Edited.Slot))
   c.slots(at, &slots)
+  find_pack(&c, &l, slots.used())
   for k in 0..slots.count {
     let slot = slots.get(k) else { return false }
     let one = carried(&c, &l, slot, k) else { return false }
@@ -786,6 +887,7 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
   learn_ends(&c, &l)
   for here in c.order(l.body) {
     let step = c.step(here)
+    if here == l.pack { continue }
     if step.op == .load or step.op == .store {
       let writes = step.op == .store
       let bytes = c.type(if writes then c.read_at(here, 0) else c.result(here))
@@ -807,16 +909,26 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
       return false
     }
   }
-  return not c.room.short
+  return not c.room.short and (l.pack == nowhere or may_pack(&c, &l))
 }
 
-// Learns that the loop goes past neither of two ends of which it goes to the lesser: `for i in 0..min(length(a), n)`.
+// Learns that the loop goes past none of some ends of which it goes to the least:
+// `for i in 0..min(length(a), length(b), n)`.
 positional fn learn_ends(c: &Edited.Code, l: &Loop) {
   for k in 0..l.final.terms.count {
     let one = term_at(&l, l.final, k)
-    let at = if one.turns then nowhere else c.maker(one.of)
-    if at == nowhere or c.step(at).op != .least or c.type(one.of).lanes != 1 { continue }
-    for end in c.reads(at) { c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0)) }
+    let last = if one.turns then nowhere else c.maker(one.of)
+    if last == nowhere or c.type(one.of).lanes != 1 { continue }
+    let open = stack(Lists.List(u32))
+    c.room.push(&open, last)
+    while open.count != 0 bound most_ends {
+      let at = open.pop() else { break }
+      if c.step(at).op != .least { continue }
+      for end in c.reads(at) {
+        c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0))
+        if c.maker(end) != nowhere { c.room.push(&open, c.maker(end)) }
+      }
+    }
   }
 }
 

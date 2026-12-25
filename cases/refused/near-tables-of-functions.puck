@@ -1,0 +1,338 @@
+// Constant tables of functions. The world keeps the number of an element and never the element, all that a table can
+// run is known where it is called, and that counts for all of it. Each module is a program of its own, and has to be
+// refused.
+
+// ---- Where no function is kept
+
+module KeptInState
+state { act: fn(n: u32) -> u32 }  // says T045
+module KeptInRows
+state { all: [fn(n: u32) -> u32; 4] }  // says T045
+module KeptInAStruct
+struct Rule { of: fn(n: u32) -> u32 }
+state { now: Rule }  // says T045
+module KeptInAnArray
+struct Rule { of: fn(n: u32) -> u32 }
+struct Mob { x: u32 rules: [Rule; 2] }  // says T045
+state { all: [Mob; 4] }
+module KeptInAPopulation
+struct Mob { x: u32 of: fn(n: u32) -> u32 }
+state { all: [Mob; ..=4] }  // says T045
+module KeptInAnEnum
+struct Rule { of: fn(n: u32) -> u32 }
+enum Does { nothing one(Rule) }  // says T045
+module KeptByAScript
+struct Rule { of: fn(n: u32) -> u32 }
+state { n: u32 = 0 }
+script go(rule: Rule) {  // says T045
+  wait 1
+  n = rule.of(n = n)
+}
+tick { }
+module TakenByAFunction
+struct Rule { of: fn(n: u32) -> u32 }
+fn run(rule: Rule) -> u32 { return rule.of(n = 1) }  // says T045
+module TakenAsATable
+fn run(rules: [fn(n: u32) -> u32; 2]) -> u32 { return rules[0](n = 1) }  // says T045
+module GivenByAFunction
+struct Rule { of: fn(n: u32) -> u32 }
+fn same(n: u32) -> u32 { return n }
+const rules: [Rule; 1] = [Rule(of = same)]
+fn pick(at: u32 in 0..1) -> Rule { return rules[at] }  // says T045
+module GivenAlone
+fn pick() -> fn(n: u32) -> u32 { return 0 }  // says T045
+module InAVariable
+fn same(n: u32) -> u32 { return n }
+fn next(n: u32) -> u32 { return wrap(n + 1) }
+const rules: [fn(n: u32) -> u32; 2] = [same, next]
+fn f(at: u32 in 0..2) -> u32 {
+  var act = rules[0]  // says T045
+  act = rules[at]  // says T045
+  return act(n = 1)
+}
+module MadeInAFunction
+struct Rule { of: fn(n: u32) -> u32 }
+fn same(n: u32) -> u32 { return n }
+fn f() -> u32 {
+  let rule = Rule(of = same)  // says T045
+  return rule.of(n = 1)
+}
+module InAStack
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn f() -> u32 {
+  let all = stack([rules[0]])  // says T045
+  return all[0](n = 1)
+}
+module InAnOpenType
+struct Pair { a: T b: T } where T in any
+struct Rule { of: fn(n: u32) -> u32 }
+fn f(p: Pair(Rule)) -> u32 { return p.a.of(n = 1) }  // says T011
+module AsAnOpenValue
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn keep(x: T) -> T where T in any { return x }
+fn f() -> u32 {
+  let act = keep(rules[0])  // says T011
+  return act(n = 1)
+}
+
+// ---- What is done with an element
+
+module ChosenBetweenTwo
+fn same(n: u32) -> u32 { return n }
+fn next(n: u32) -> u32 { return wrap(n + 1) }
+const a: [fn(n: u32) -> u32; 1] = [same]
+const b: [fn(n: u32) -> u32; 1] = [next]
+fn f(c: bool) -> u32 {
+  let act = if c then a[0] else b[0]  // says T045
+  return act(n = 1)
+}
+module ChosenByAMatch
+struct Rule { of: fn(n: u32) -> u32 }
+fn same(n: u32) -> u32 { return n }
+fn next(n: u32) -> u32 { return wrap(n + 1) }
+const a: [Rule; 1] = [Rule(of = same)]
+const b: [Rule; 1] = [Rule(of = next)]
+fn f(c: u32 in 0..2) -> u32 {
+  let rule = match c { 0 { a[0] } 1 { b[0] } }  // says T045, T045
+  return rule.of(n = 1)
+}
+module ComparedWithAnother
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 2] = [same, same]
+fn f(at: u32 in 0..2) -> bool { return rules[at] == rules[0] }  // says T045
+module HandedAsABlock
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn each(do: fn(n: u32) -> u32) -> u32 { return do(n = 1) }
+fn f() -> u32 { return each(do = rules[0]) }  // says T046
+module MixedUpWithNumbers
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn f() -> u32 { return rules[0] + 1 }  // says T045
+module AsANumber
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn f() -> u32 { return rules[0] }  // says T001
+raw module AsAnAddress
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn f() -> ptr { return address(rules[0]) }  // says N008
+
+// ---- What stands in a table
+
+module Narrower
+fn near(n: u32 in 0..4) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [near]  // says T046
+module WiderResult
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32 in 0..4; 1] = [same]  // says T046
+module OtherName
+fn sub(a: u32, b: u32) -> u32 { return wrap(a - b) }
+const rules: [fn(b: u32, a: u32) -> u32; 1] = [sub]  // says T046
+module OtherCount
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32, k: u32) -> u32; 1] = [same]  // says T046
+module GivesNothing
+fn drop(n: u32) { let _ = n }
+const rules: [fn(n: u32) -> u32; 1] = [drop]  // says T046
+module AsksForMore
+fn left(bag: u32, taken: u32) -> u32 where taken <= bag { return bag - taken }
+const rules: [fn(bag: u32, taken: u32) -> u32; 1] = [left]  // says T046
+module OnlyReads
+struct Mob { x: [u32; 2] }
+fn write(m: &Mob) { m.x[0] = 1 }
+const rules: [fn(m: Mob); 1] = [write]  // says T046
+module NoSuchVersion
+fn larger(a: T, b: T) -> T where T in u8, u16 { return if a > b then a else b }
+const rules: [fn(a: u32, b: u32) -> u32; 1] = [larger]  // says T046
+module NoSuchFunction
+const rules: [fn(n: u32) -> u32; 1] = [nobody]  // says N001
+module MayBeNothing
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32?; 2] = [same, none]  // says T046
+module TooFew
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 3] = [same, same]  // says T016
+module OneVariantLess
+enum Kind { idle hunt flee }
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; Kind] = [idle = same, flee = same]  // says T016 "no element for `hunt`"
+module ByAnEnumWithValues
+enum Kind { idle hunt(u32) }
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; Kind] = [same, same]  // says T016
+
+// ---- The number
+
+module NotProved
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 2] = [same, same]
+fn f(at: u32) -> u32 { return rules[at](n = 1) }  // says R005
+module OtherEnum
+enum Kind { idle hunt }
+enum Tone { low high }
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; Kind] = [idle = same, hunt = same]
+fn f(tone: Tone) -> u32 { return rules[tone](n = 1) }  // says T001
+module EnumWithoutATable
+enum Kind { idle hunt }
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 2] = [same, same]
+fn f(kind: Kind) -> u32 { return rules[kind](n = 1) }  // says T001
+
+// ---- The call
+
+module NoNames
+fn sub(a: u32, b: u32) -> u32 { return wrap(a - b) }
+const rules: [fn(a: u32, b: u32) -> u32; 1] = [sub]
+fn f() -> u32 { return rules[0](1, 2) }  // says T033
+module TooFewArguments
+fn sub(a: u32, b: u32) -> u32 { return wrap(a - b) }
+const rules: [fn(a: u32, b: u32) -> u32; 1] = [sub]
+fn f() -> u32 { return rules[0](a = 1) }  // says T018
+module ArgumentOutOfRange
+fn same(n: u32 in 0..4) -> u32 { return n }
+const rules: [fn(n: u32 in 0..4) -> u32; 1] = [same]
+fn f(n: u32) -> u32 { return rules[0](n = n) }  // says R015
+module ResultOfTheTable
+// The type of the table says what all of them give, and not what one of them does.
+fn small(n: u32) -> u32 in 0..4 { return n % 4 }
+const rules: [fn(n: u32) -> u32; 1] = [small]
+fn f() -> u32 in 0..4 { return rules[0](n = 1) }  // says R015
+
+// ---- What counts for all of it
+
+module OneLeaksItsArgument
+struct Kept { text: [u8] = "" }
+fn drop(to: &Kept, text: [u8]) { let _ = text to.text = "" }
+fn keep(to: &Kept, text: [u8]) { to.text = text }
+const rules: [fn(to: &Kept, text: [u8]); 2] = [drop, keep]
+fn fill(to: &Kept, at: u32 in 0..2) {
+  let own = stack([u8; 4])
+  rules[at](to = &to, text = own)  // says E011
+}
+module OneGivesItsArgument
+fn none_of(text: [u8]) -> [u8] { let _ = text return "" }
+fn all_of(text: [u8]) -> [u8] { return text }
+const rules: [fn(text: [u8]) -> [u8]; 2] = [none_of, all_of]
+fn f(at: u32 in 0..2) -> [u8] {
+  let own = stack([u8; 4])
+  return rules[at](text = own)  // says E011
+}
+module OneEndsTheMemory
+import Arenas
+fn leave(of: &Arenas.Arena) { let _ = of.mark() }
+fn clear(of: &Arenas.Arena) { of.reset(0) }
+const rules: [fn(of: &Arenas.Arena); 2] = [leave, clear]
+fn f(arena: &Arenas.Arena, at: u32 in 0..2) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  rules[at](of = &arena)
+  return first[0]  // says E019
+}
+module OneReachesTheNode
+interface Tides { fn now() -> u64 }
+module Shore
+import Tides
+state { n: u64 = 0 }
+fn stay(n: u64) -> u64 { return n }
+fn far(n: u64) -> u64 { return n + Tides.now() % 5 else 0 }
+const rules: [fn(n: u64) -> u64; 2] = [stay, far]
+tick {
+  n = rules[n % 2](n = n)  // says E002
+}
+module NoDepth
+fn down(n: u32) -> u32 { return if n == 0 then 0 else rules[n % 2](n = n - 1) }  // says E004
+fn stop(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 2] = [down, stop]
+module NoDepthByAName
+struct Rule { of: fn(n: u32) -> u32 }
+fn down(n: u32) -> u32 {  // says E004
+  if n == 0 { return 0 }
+  let rule = rules[n % 2]
+  return rule.of(n = n - 1)
+}
+fn stop(n: u32) -> u32 { return n }
+const rules: [Rule; 2] = [Rule(of = down), Rule(of = stop)]
+module NotSmaller
+fn down(n: u32 in 0..=9) -> u32 depth n + 1 { return if n == 0 then 0 else rules[n % 2](n = n) }  // says E004
+fn stop(n: u32 in 0..=9) -> u32 { return n }
+const rules: [fn(n: u32 in 0..=9) -> u32; 2] = [down, stop]
+module OneIsNoShader
+fn light(x: float32) -> float32 { return x }
+fn heavy(x: float32) -> float32 {
+  let all = stack([float32; 2])
+  all[0] = x
+  return all[0]
+}
+const rules: [fn(x: float32) -> float32; 2] = [light, heavy]
+pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 {  // says E003
+    (rules[1](x = 1.0), 0, 0, 1)
+  }
+  draw 3
+}
+
+// ---- More of where one is and what may be done with it
+
+module TypedName
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn f() -> u32 {
+  let act: fn(n: u32) -> u32 = rules[0]  // says T045
+  return act(n = 1)
+}
+module MemberWithADefault
+fn same(n: u32) -> u32 { return n }
+struct Rule { of: fn(n: u32) -> u32 = same }  // says T045
+const rule: Rule = Rule()  // says T021
+fn f() -> u32 { return rule.of(n = 1) }
+module TakesAFunction
+const rules: [fn(do: fn(n: u32)); 1] = [each]  // says T045
+fn each(do: fn(n: u32)) { do(n = 1) }
+module ExportedWithTheState
+export state { n: u32 = 0 }
+fn count(own: &State) { sat(own.n += 1) }
+export const rules: [fn(own: &State); 1] = [count]  // says T045
+module Lender
+export struct Rule { of: fn(n: u32) -> u32 }
+fn same(n: u32) -> u32 { return n }
+export const rule: Rule = Rule(of = same)
+export const one: [fn(n: u32) -> u32; 1] = [same]
+module ElementOfAnother
+import Lender
+const own: [Lender.Rule; 1] = [Lender.rule]  // says T045
+fn f() -> u32 { return own[0].of(n = 1) }
+module GivenToAScript
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+state { n: u32 = 0 }
+script go() {
+  let act = rules[0]  // says A013
+  wait 1
+  n = act(n = n)
+}
+tick { go() }
+module HashedElement
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; 1] = [same]
+fn f() -> u64 { return hash(rules[0]) }  // says T045
+module OneIsBroken
+// What is wrong is told once, and not at each call.
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u64) -> u32; 1] = [same]  // says T046
+fn f() -> u32 { return rules[0](n = 1) }
+fn g() -> u32 { return rules[0](n = 2) }
+module AnotherTableIsNoOther
+// The name of an element is that of one table.
+struct Rule { of: fn(n: u32) -> u32 }
+fn same(n: u32) -> u32 { return n }
+const a: [Rule; 1] = [Rule(of = same)]
+const b: [Rule; 1] = [Rule(of = same)]
+fn f() -> u32 {
+  var rule = a[0]  // says T045
+  for i in 0..2 { if i == 1 { rule = b[0] } }  // says T045
+  return rule.of(n = 1)
+}

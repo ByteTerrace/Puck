@@ -638,6 +638,51 @@ export positional fn position_block(c: &Checking.Checking, block: u32) -> Checki
   )
 }
 
+export positional fn positions_block(c: &Checking.Checking, block: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    block,
+    .T018,
+    "`positions` takes no block\nhelp: Use `where` to choose the elements whose bits are set.\nplaceholder: ",
+  )
+}
+
+export positional fn positions_count(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T018,
+    "`positions` needs a loop of 8, 16, 32 or 64 steps, a bit for each\nhelp: Go over a view of such a length, as in `block: [u8; 32]` or `text[at..][0..64]`.",
+  )
+}
+
+export positional fn table_of_16(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T018,
+    "`look_up` takes a byte from a table of 16\nhelp: Give it a `[u8; 16]`. Any other table is read by index.",
+  )
+}
+
+export positional fn nibble(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .R005,
+    "`look_up` takes a number from 0 to 15, also before an `else`\nhelp: Take half of a byte, `b & 15` or `b >> 4`.\nplaceholder: 0",
+  )
+}
+
+export positional fn blocks_of_one_size(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return TellTypes.wrong(
+    &c,
+    node,
+    .T018,
+    "`pack` needs two views of 8, 16, 32 or 64 whole numbers of one type without a range\nhelp: Say the length in the type, `[u8; 32]`, or take a part of one, `text[at..][0..32]`.\nplaceholder: 0",
+  )
+}
+
 export positional fn position_in_range(c: &Checking.Checking, node: u32) -> Checking.Found {
   return TellTypes.wrong(
     &c,

@@ -1,0 +1,78 @@
+// A constant table with an element for each variant of an enum, which a value of the enum reads.
+module Kinds
+
+enum Kind { idle hunt flee }
+enum Tone: u8 { low = 0 high = 1 }
+
+fn stay(x: i32) -> i32 { return x }
+fn nearer(x: i32) -> i32 { return if x > 0 then x - 1 else x }
+fn further(x: i32) -> i32 { return if x < 100 then x + 1 else x }
+
+const moves: [fn(x: i32) -> i32; Kind] = [idle = stay, hunt = nearer, flee = further]
+const tones: [fn(x: i32) -> i32; Tone] = [high = further, low = nearer]
+// So may any other constant table.
+const speeds: [u32; Kind] = [flee = 5, idle = 0, hunt = 3]
+
+struct Mood { kind: Kind move: fn(x: i32) -> i32 next: Kind }
+const moods: [Mood; Kind] = [
+  idle = Mood(kind = .idle, move = stay, next = .hunt),
+  hunt = Mood(kind = .hunt, move = nearer, next = .flee),
+  flee = Mood(kind = .flee, move = further, next = .idle)
+]
+
+property(kind: Kind, x: i32) {
+  let as_named = match kind { idle { stay(x = x) } hunt { nearer(x = x) } flee { further(x = x) } }
+  moves[kind](x = x) == as_named
+  moods[kind].move(x = x) == as_named
+  moods[kind].kind == kind
+  speeds[kind] == (match kind { idle { 0 } hunt { 3 } flee { 5 } })
+}
+property(tone: Tone, x: i32) {
+  tones[tone](x = x) == (if tone == .low then nearer(x = x) else further(x = x))
+}
+
+example {
+  length(moves) == 3 and length(moods) == 3
+  moves[.flee](x = 5) == 6
+  var kind = Kind.idle
+  for _ in 0..4 { kind = moods[kind].next }
+  kind == .hunt
+}
+
+module Menu
+/// What there is.
+export enum Dish { soup bread pie }
+fn small(n: u32) -> u32 { return n }
+fn large(n: u32) -> u32 { return wrap(n * 3) }
+/// What so many of a dish cost.
+export const costs: [fn(n: u32) -> u32; Dish] = [soup = small, bread = small, pie = large]
+/// How long each takes.
+export const minutes: [[u32; 2]; Dish] = [pie = [5, 6], soup = [1, 2], bread = [3, 4]]
+
+module Table
+import Menu
+fn bill(of: Menu.Dish, n: u32) -> u32 { return Menu.costs[of](n = n) }
+example {
+  bill(of = .pie, n = 2) == 6 and bill(of = .soup, n = 2) == 2
+  Menu.minutes[.bread][1] == 4
+}
+
+// The same table for two enums that differ in the order of their variants. Each value means what its name says.
+module Order
+enum Day { dawn noon dusk }
+enum Turned { dusk dawn noon }
+fn low(n: u32) -> u32 { return n }
+fn high(n: u32) -> u32 { return wrap(n * 9) }
+fn falling(n: u32) -> u32 { return n / 2 }
+const light: [fn(n: u32) -> u32; Day] = [dawn = low, noon = high, dusk = falling]
+const turned: [fn(n: u32) -> u32; Turned] = [dawn = low, noon = high, dusk = falling]
+const hours: [[u32; Day]; 2] = [[dawn = 6, noon = 12, dusk = 18], [dusk = 21, noon = 13, dawn = 5]]
+const turned_hours: [[u32; Turned]; 2] = [[dawn = 6, noon = 12, dusk = 18], [dusk = 21, noon = 13, dawn = 5]]
+const squares: [u32; Day] = [dusk = low(n = 9), dawn = { let one: u32 = 1 one }, noon = 4]
+fn same(a: Day) -> Turned { return match a { dawn { .dawn } noon { .noon } dusk { .dusk } } }
+property(day: Day, n: u32, row: u32 in 0..2) {
+  light[day](n = n) == turned[same(a = day)](n = n)
+  hours[row][day] == turned_hours[row][same(a = day)]
+  squares[day] == (match day { dawn { 1 } noon { 4 } dusk { 9 } })
+}
+example { light[.dusk](n = 8) == 4 and turned[.dusk](n = 8) == 4 and hours[1][.dawn] == 5 }

@@ -10,12 +10,17 @@
 ///     %test = eq %carry.2, %c
 ///     %t.5 = if %test -> (..) { .. } else { .. }
 ///
+/// A sum in a sum, as `a + (b + 1)`, asks its own carry in front of what is made of it, if all of it leaves the type
+/// wherever that part does ([is_implied]). What the ways of a choice give is asked behind them, by a carry that comes
+/// along with the word. So neither needs a wider number.
+///
 /// What is known of numbers in the end, as when a function is copied into its caller, can still say that nothing is
 /// past an end: [Values] makes a plain step of it then.
 module Carries
 import Bounds
 import Checking
 import Draft
+import Edited
 import Kinds
 import Numerals
 import Pir
@@ -29,20 +34,153 @@ const kinds: [Kinds.Kind] = [.u32, .i32, .u64, .i64, .u128, .i128]
 // How many proofs and conversions around an operand are looked through.
 const most_around: u32 = 4
 
+// How many parts of one number are looked at.
+const most_parts: u32 = 16
+
+// The types of half as many bits as those of 128 and of 256 have.
+const halves: [[Kinds.Kind; 2]; 2] = [[.u64, .i64], [.u128, .i128]]
+
+/// The parts of a number that are asked for themselves, each before those that it is a part of.
+export struct Parts { count: u32 in 0..=most_parts = 0 all: [u32; 16] }
+
+// Whether [step] is one of those that can leave the type [kind], gives what numbers without an end would, and has a flag
+// for whether it did. A product of two words has none for that.
+positional fn is_sum(step: Pir.Step, kind: Kinds.Kind) -> bool {
+  return is_one(step.op) and Draft.is_exact(step) and (step.op != .multiply or kind.bytes() <= 8)
+}
+
+// Whether [step] gives one of two numbers.
+positional fn is_choice(step: Pir.Step) -> bool {
+  return step.op == .select or (step.op == .branch and step.other != 0)
+}
+
+// Whether the step [at] gives the number that it reads: a proof, or a conversion to a type of as many bits that holds it.
+positional fn is_same(c: &Checking.Checking, at: u32) -> bool {
+  let code = &c.draft.code
+  let op = code.step(at).op
+  if op == .prove { return true }
+  if op != .convert and op != .wrap { return false }
+  let from = code.stand(code.read_at(at, 0))
+  let one = code.type(from)
+  let two = code.type(code.result(at))
+  return one.kind.is_integer()
+      and two.kind.is_integer()
+      and one.kind.bytes() == two.kind.bytes()
+      and one.kind.bytes() > 8
+      and one.lanes == 1
+      and c.draft.known(from)[0].range.within(Bounds.full(two.kind))
+}
+
+// The value that [value] is another name of ([is_same]).
+positional fn bare(c: &Checking.Checking, value: u32) -> u32 {
+  let code = &c.draft.code
+  var from = code.stand(value)
+  for _ in 0..most_around {
+    let at = code.maker(from)
+    if not is_same(&c, at) { break }
+    from = code.stand(code.read_at(at, 0))
+  }
+  return from
+}
+
+// The first operand of the sum that [value] is or the second one, as [nth] says, or what the first way of a choice gives
+// or the second one.
+positional fn operand(c: &Checking.Checking, value: u32, nth: u32 in 0..2) -> u32 {
+  let code = &c.draft.code
+  let at = code.maker(value)
+  let step = code.step(at)
+  if step.op == .select { return bare(&c, code.read_at(at, nth + 1)) }
+  if step.op != .branch { return bare(&c, code.read_at(at, nth)) }
+  let last = code.ends(if nth == 0 then step.region else step.other).last
+  if code.step(last).op != .yield { return nowhere }
+  return bare(&c, code.read_at(last, Edited.place_in(code.gives(at), value)))
+}
+
+// Whether the sum [value] leaves [kind] wherever its operand [nth] does. Then that can be asked first, and all is worked
+// out in [kind]:
+//
+//     a + (b + 1)     // of numbers that are not negative no sum is less than one of them
+//     a - (b + 1)     // where `a` fits, and what is taken from it is past the greatest number, too little is left
+//     a * (b + 1)     // only if `a` is at least 1: 0 times whatever does not fit is 0, and that fits
+//     a + (b - c)     // not so: what is less than 0 can be made up for by `a`
+//
+// That goes for numbers with a sign too, but of these the other one seldom says on which side of 0 it lies.
+positional fn is_implied(c: &Checking.Checking, value: u32, nth: u32 in 0..2, kind: Kinds.Kind) -> bool {
+  let op = c.draft.code.step(c.draft.code.maker(value)).op
+  let ends = Bounds.full(kind)
+  let own = c.draft.known(operand(&c, value, nth))[0].range
+  let other = c.draft.known(operand(&c, value, 1 - nth))[0].range
+  if own.is_empty() or other.is_empty() { return false }
+  if op == .multiply { return other.low.near() >= 1 }
+  let is_over = ends.high.is_below(own.high)
+  let is_under = own.low.is_below(ends.low)
+  if op == .subtract and nth == 1 {
+    let both = ends.high.plus(ends.low)
+    return (not is_over or other.high.is_within(both)) and (not is_under or both.is_within(other.low))
+  }
+  let more = if op == .add then other.low else other.high.turned()
+  let less = if op == .add then other.high else other.low.turned()
+  return (not is_over or more.near() >= 0) and (not is_under or less.near() <= 0)
+}
+
+/// The type of half as many bits as [value] has that holds [ends], if all of [value] can be worked out there and is out
+/// of [ends] wherever some part of it leaves that type, and else none. [to] gets the parts that have to be asked first.
+export positional fn split(c: &Checking.Checking, value: u32, ends: Bounds.Range, to: &Parts) -> Kinds.Kind {
+  let own = c.draft.code.type(value)
+  if not own.kind.is_integer() or own.kind.bytes() <= 8 or own.lanes != 1 { return .none }
+  for kind in halves[if own.kind.bytes() > 16 then 1 else 0] {
+    if ends.within(Bounds.full(kind)) and is_split(&c, value, kind, &to) { return kind }
+  }
+  return .none
+}
+
+// What [split] has still to look at.
+struct Part { value: u32 is_asked: bool }
+
+positional fn is_split(c: &Checking.Checking, value: u32, kind: Kinds.Kind, to: &Parts) -> bool {
+  let code = &c.draft.code
+  let all = stack([Part; most_parts])
+  var count: u32 in 0..=most_parts = 1
+  to.count = 0
+  all[0] = Part(value = bare(&c, value), is_asked = true)
+  for k in 0..most_parts {
+    if k >= count { return true }
+    let own = all[k]
+    let step = code.step(code.maker(own.value))
+    let is_sum = is_sum(step, kind)
+    if not is_sum and not is_choice(step) { return false }
+    for nth in 0..2 {
+      let part = operand(&c, own.value, nth)
+      if is_held(&c, part, kind) { continue }
+      if is_sum and not is_implied(&c, own.value, nth, kind) { return false }
+      // What a way of a choice gives is asked behind that, together with the other way.
+      let is_asked = is_sum and own.is_asked
+      if is_asked {
+        to.all[to.count] = part else { return false }
+        to.count = min(to.count + 1, most_parts)
+      }
+      all[count] = Part(value = part, is_asked = is_asked) else { return false }
+      count = min(count + 1, most_parts)
+    }
+  }
+  return count < most_parts
+}
+
 /// Notes that whoever goes on asked whether [value] lies in [ends]: by [low] whether it is below them and by [high]
-/// whether it is above, where it may be. If either says no, the same is done.
-export positional fn note(c: &Checking.Checking, value: u32, ends: Bounds.Range, low: u32, high: u32) {
+/// whether it is above, where it may be. If either says no, the same is done. The parts of it that can be out of [ends]
+/// were asked before if it [is_parted].
+export positional fn note(c: &Checking.Checking, value: u32, ends: Bounds.Range, low: u32, high: u32, is_parted: bool) {
   let code = &c.draft.code
   let step = code.step(code.maker(value))
   let kind = first(for one in kinds where Bounds.full(one) == ends) else { return }
-  if step.mode != .proved or not is_one(step.op) or code.type(value).kind.bytes() <= kind.bytes() { return }
-  if step.op == .multiply and kind.bytes() > 8 { return }
-  if kind.bytes() == 4 {
+  let bytes = code.type(value).kind.bytes()
+  if bytes <= kind.bytes() or not (is_sum(step, kind) or (is_choice(step) and bytes > 8)) { return }
+  if kind.bytes() == 4 and bytes <= 8 {
     // A register holds the wide number of these as well. The flag serves where that takes two comparisons, or a register
     // for the greatest `u32`, which no instruction holds. A product without a sign would need its upper half looked at.
     if (if kind.is_signed() then low == nowhere or high == nowhere else step.op != .add) { return }
   }
-  code.room.push(&c.draft.overs, Draft.Over(value = value, kind = kind, low = low, high = high))
+  code.room.push(&c.draft.overs, Draft.Over(value = value, kind = kind, low = low, high = high, is_parted = is_parted))
 }
 
 positional fn is_one(op: Pir.Op) -> bool { return op == .add or op == .subtract or op == .multiply }
@@ -57,8 +195,27 @@ export positional fn all(c: &Checking.Checking) {
     let one = d.overs.get(k) else { return }
     if d.code.stand(one.value) == one.value and one.value < length(by) { by[one.value] = k + 1 }
   }
+  // The parts of it that nobody asked, as in the ways of a choice, come behind.
+  var next: u32 = 0
+  while next < d.overs.count bound nowhere {
+    add_parts(&c, &by, next)
+    next += 1
+  }
   each(&c, (region) { find(&c, &by, region) })
-  for k in 0..d.overs.count { if let one = &d.overs.used()[k] { if one.is_read and not one.is_kept { put(&c, &one) } } }
+  // What stays wide reads its parts so, and is no word for who reads it. What is made early takes its parts before.
+  var changed = true
+  while changed bound nowhere {
+    changed = false
+    for k in 0..d.overs.count {
+      let one = &d.overs.used()[k] else { break }
+      if not one.is_kept and is_left(&c, by, k) {
+        one.is_kept = true
+        changed = true
+      }
+      if (one.is_kept or one.is_early) and tell_parts(&c, by, one) { changed = true }
+    }
+  }
+  each(&c, (region) { put_in(&c, by, region) })
   each(&c, (region) { take(&c, by, region) })
 }
 
@@ -70,7 +227,30 @@ positional fn each(c: &Checking.Checking, does: fn(region: u32)) {
   }
 }
 
-// Notes of each wide number that a step in [region] reads whether that is one of the comparisons, or takes the word.
+// Whether [one] can have parts with a row of their own, as a register holds no number twice as wide.
+positional fn has_parts(c: &Checking.Checking, one: Draft.Over) -> bool {
+  return Numerals.kind(&c, one.value).bytes() > 8 and one.kind.bytes() >= 8
+}
+
+// Adds a row for each part of the row at [k] that is worked out like that and has none.
+positional fn add_parts(c: &Checking.Checking, by: &[u32], k: u32) {
+  let d = &c.draft
+  let one = d.overs.get(k) else { return }
+  if not has_parts(&c, one) { return }
+  let is_sum = is_sum(d.code.step(d.code.maker(one.value)), one.kind)
+  for nth in 0..2 {
+    let part = operand(&c, one.value, nth)
+    if is_held(&c, part, one.kind) or (by[part] else 1) != 0 { continue }
+    let step = d.code.step(d.code.maker(part))
+    if not is_sum(step, one.kind) and not is_choice(step) { continue }
+    if is_sum and not is_implied(&c, one.value, nth, one.kind) { continue }
+    d.code.room.push(&d.overs, Draft.Over(value = part, kind = one.kind, low = nowhere, high = nowhere))
+    by[part] = d.overs.count else { return }
+  }
+}
+
+// Notes of each wide number that a step in [region] reads whether that is one of the comparisons, takes the word, or
+// makes another wide number of it.
 positional fn find(c: &Checking.Checking, by: &[u32], region: u32) {
   let code = &c.draft.code
   var walk = code.walk(region)
@@ -80,20 +260,86 @@ positional fn find(c: &Checking.Checking, by: &[u32], region: u32) {
     walk = code.next(walk)
     let step = code.step(at)
     if done and step.region != 0 { continue }
+    let owner = if step.op == .yield then (code.regions.get(code.place(at).region) else Pir.Region()).owner else nowhere
     for nth in 0..step.operands.count {
       let which = by[code.stand(code.read_at(at, nth))] else 0
       if which == 0 { continue }
       let one = &c.draft.overs.used()[which - 1] else { continue }
-      let made = code.result(at)
-      if step.op == .prove {
+      let made = if owner != nowhere then code.give_at(owner, nth) else code.result(at)
+      if owner == nowhere and is_same(&c, at) {
         if made < length(by) { by[made] = which }
-      } else if made == one.low or made == one.high or (step.op == .wrap and code.type(made).kind == one.kind) {
+        continue
+      }
+      let first = code.maker(if one.low != nowhere then one.low else one.high)
+      if at == first { one.is_asked = true }
+      let is_there = one.is_asked and code.within(at, code.place(first).region)
+      if not is_there and not is_parted(&c, by, made) { one.is_early = true }
+      if made == one.low
+          or made == one.high
+          or (step.op == .wrap and code.type(made).kind == one.kind)
+          or is_part(&c, by, made, one.kind) {
         one.is_read = true
       } else {
         one.is_kept = true
       }
     }
   }
+}
+
+// Whether [made] is a number that has a row for the type [kind] and can have parts.
+positional fn is_part(c: &Checking.Checking, by: [u32], made: u32, kind: Kinds.Kind) -> bool {
+  let which = by[made] else 0
+  let one = c.draft.overs.get(which - 1) else { return false }
+  return one.kind == kind and has_parts(&c, one)
+}
+
+// Whether [made] has a row whose parts were asked before it, so that it can stand behind that.
+positional fn is_parted(c: &Checking.Checking, by: [u32], made: u32) -> bool {
+  let one = c.draft.overs.get((by[made] else 0) - 1) else { return false }
+  return one.is_parted
+}
+
+// Whether the row at [k] stays a wide number: something else reads it, nobody does, or a part of it is no number of its
+// type.
+positional fn is_left(c: &Checking.Checking, by: [u32], k: u32) -> bool {
+  let one = c.draft.overs.get(k) else { return true }
+  if one.is_kept or not one.is_read { return true }
+  for nth in 0..2 {
+    let part = operand(&c, one.value, nth)
+    if is_held(&c, part, one.kind) { continue }
+    let which = by[part] else 0
+    let own = c.draft.overs.get(which - 1) else { return true }
+    if own.is_kept or own.kind != one.kind or not has_parts(&c, one) { return true }
+  }
+  return false
+}
+
+// Has the parts of [one] be kept and early where that is. Returns whether one was not.
+positional fn tell_parts(c: &Checking.Checking, by: [u32], one: Draft.Over) -> bool {
+  if not has_parts(&c, one) { return false }
+  var changed = false
+  for nth in 0..2 {
+    let which = by[operand(&c, one.value, nth)] else 0
+    let own = &c.draft.overs.used()[which - 1] else { continue }
+    if (own.is_kept or not one.is_kept) and (own.is_early or not one.is_early) { continue }
+    own.is_kept = own.is_kept or one.is_kept
+    own.is_early = own.is_early or one.is_early
+    changed = true
+  }
+  return changed
+}
+
+// Whether [part] has a value of [kind] for the operand [value].
+positional fn is_held(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> bool {
+  let code = &c.draft.code
+  let at = code.maker(value)
+  let op = code.step(at).op
+  if op == .constant {
+    let range = c.draft.known(value)[0].range
+    return range.is_one() and range.within(Bounds.full(kind))
+  }
+  let own = code.type(code.stand(code.read_at(at, 0))).kind
+  return op == .convert and own.is_integer() and Bounds.full(own).within(Bounds.full(kind))
 }
 
 // The value of [kind] that the operand [value] is, which was made wider for the operator, or [nowhere].
@@ -129,24 +375,63 @@ positional fn words(c: &Checking.Checking, value: u32) -> u32x2 {
   return (Numerals.cast(&c, value, .u64), Numerals.cast(&c, high, if own.is_signed() then .i64 else .u64))
 }
 
-// Puts the word or the two of [one] in front of the step that made the wide number.
-positional fn put(c: &Checking.Checking, one: &Draft.Over) {
+// Puts what [region] has instead of the wide numbers that are made there, each behind its parts.
+positional fn put_in(c: &Checking.Checking, by: [u32], region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere bound nowhere {
+    let at = walk.at
+    let done = walk.done
+    walk = code.next(walk)
+    if not done { continue }
+    // A choice gives more in the end than it did, and that is what it gives itself.
+    for nth in 0..code.give_count(at) {
+      let which = by[code.give_at(at, nth)] else 0
+      if which == 0 or is_same(&c, at) { continue }
+      let one = &c.draft.overs.used()[which - 1] else { continue }
+      if one.is_kept { continue }
+      if is_choice(code.step(at)) { put_choice(&c, by, &one) } else { put(&c, by, &one) }
+    }
+  }
+}
+
+// A number of the type of a row, and whether it stands for one that leaves that, or [nowhere] if it cannot.
+positional struct Word { word: u32 past: u32 }
+
+// What there is for the operand [value] of a row for [kind].
+positional fn word_of(c: &Checking.Checking, by: [u32], value: u32, kind: Kinds.Kind) -> Word {
+  let which = by[value] else 0
+  if which == 0 or is_held(&c, value, kind) { return (part(&c, value, kind), nowhere) }
+  let one = c.draft.overs.get(which - 1) else { return (nowhere, nowhere) }
+  return (one.word, one.past)
+}
+
+// Whether [a] holds or [b], of which one may be [nowhere] and never does.
+positional fn either(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  return if a == nowhere then b else if b == nowhere then a else Numerals.term(&c, .bits_or, a, b)
+}
+
+// Puts the word or the two of the sum [one] in front of the step that made the wide number.
+positional fn put(c: &Checking.Checking, by: [u32], one: &Draft.Over) {
   let code = &c.draft.code
   let at = code.maker(one.value)
   let op = code.step(at).op
-  c.draft.put_before(at)
-  let a = part(&c, code.read_at(at, 0), one.kind)
-  let b = part(&c, code.read_at(at, 1), one.kind)
-  if a == nowhere or b == nowhere { return }
+  let parts = stack([operand(&c, one.value, 0), operand(&c, one.value, 1)])
+  // A carry is asked best right behind the sum, and what is made of a part behind that.
+  let is_late = not one.is_early and (one.low != nowhere or one.high != nowhere)
+  c.draft.put_before(if is_late then code.maker(if one.low != nowhere then one.low else one.high) else at)
+  let a = word_of(&c, by, parts[0], one.kind)
+  let b = word_of(&c, by, parts[1], one.kind)
+  if a.word == nowhere or b.word == nowhere { return }
   let no = Numerals.constant(&c, .bool, 0)
   var past = nowhere
   if op == .multiply {
     one.word = Numerals.made(&c, one.kind, "word")
     past = Numerals.made(&c, .bool, "carry")
-    Numerals.put(&c, Pir.Step(op = .multiply_carry), [a, b], [one.word, past])
+    Numerals.put(&c, Pir.Step(op = .multiply_carry), [a.word, b.word], [one.word, past])
   } else {
-    let x = words(&c, a)
-    let y = words(&c, b)
+    let x = words(&c, a.word)
+    let y = words(&c, b.word)
     let low = Numerals.carried(&c, op == .subtract, x.x, y.x, no)
     one.word = low.word
     past = low.next
@@ -156,9 +441,73 @@ positional fn put(c: &Checking.Checking, one: &Draft.Over) {
       past = high.next
     }
   }
-  // The first comparison asks for both ends, and what stands behind it runs only if it holds.
-  let fits = Numerals.test(&c, .equal, past, no)
-  code.replace(if one.low != nowhere then one.low else one.high, fits)
+  one.past = if one.is_parted then past else either(&c, past, either(&c, a.past, b.past))
+  fits(&c, &one)
+}
+
+// Has the choice [one] give the word of the way that is taken, and whether that is past an end.
+positional fn put_choice(c: &Checking.Checking, by: [u32], one: &Draft.Over) {
+  let code = &c.draft.code
+  let at = code.maker(one.value)
+  let step = code.step(at)
+  let parts = stack([operand(&c, one.value, 0), operand(&c, one.value, 1)])
+  if step.op == .select {
+    c.draft.put_before(at)
+    let a = word_of(&c, by, parts[0], one.kind)
+    let b = word_of(&c, by, parts[1], one.kind)
+    let ask = code.stand(code.read_at(at, 0))
+    one.word = Numerals.take(&c, ask, a.word, b.word)
+    if a.past == nowhere and b.past == nowhere {
+      // Neither way can leave the type, as where a way within gives numbers that fit in the type of the ones around.
+      one.past = nowhere
+    } else if b.past == nowhere and not code.step(code.maker(ask)).op.is_comparison() {
+      one.past = Numerals.term(&c, .bits_and, ask, a.past)
+    } else {
+      // The flags of a comparison choose twice.
+      let no = Numerals.constant(&c, .bool, 0)
+      one.past = Numerals.take(
+        &c,
+        ask,
+        if a.past == nowhere then no else a.past,
+        if b.past == nowhere then no else b.past,
+      )
+    }
+  } else {
+    let nth = Edited.place_in(code.gives(at), one.value)
+    for way in 0..2 {
+      let last = code.ends(if way == 0 then step.region else step.other).last
+      c.draft.put_before(last)
+      let own = word_of(&c, by, parts[way], one.kind)
+      let past = if own.past == nowhere then Numerals.constant(&c, .bool, 0) else own.past
+      let from = c.args.count
+      for k in 0..code.step(last).operands.count {
+        c.kept.push(&c.args, if k == nth then own.word else code.read_at(last, k))
+      }
+      c.kept.push(&c.args, past)
+      code.set_reads(last, Checking.args_of(&c, from, c.args.count))
+      c.args.truncate(from)
+    }
+    one.word = Numerals.made(&c, one.kind, "word")
+    one.past = Numerals.made(&c, .bool, "carry")
+    let from = c.args.count
+    for k in 0..code.give_count(at) { c.kept.push(&c.args, if k == nth then one.word else code.give_at(at, k)) }
+    c.kept.push(&c.args, one.past)
+    code.set_gives(at, Checking.args_of(&c, from, c.args.count))
+    c.args.truncate(from)
+  }
+  fits(&c, &one)
+}
+
+// Puts whether [one] fits behind what made it, in the place of the comparisons. The first of these asks for both ends,
+// and what stands behind it runs only if it holds.
+positional fn fits(c: &Checking.Checking, one: &Draft.Over) {
+  if one.low == nowhere and one.high == nowhere { return }
+  let code = &c.draft.code
+  let first = if one.low != nowhere then one.low else one.high
+  c.draft.put_before(code.maker(first))
+  let no = Numerals.constant(&c, .bool, 0)
+  let past = if one.past == nowhere then no else one.past
+  code.replace(first, Numerals.test(&c, .equal, past, no))
   if one.low != nowhere and one.high != nowhere { code.replace(one.high, Numerals.constant(&c, .bool, 1)) }
 }
 
@@ -171,7 +520,7 @@ positional fn take(c: &Checking.Checking, by: [u32], region: u32) {
     let done = walk.done
     walk = code.next(walk)
     let step = code.step(at)
-    if step.region != 0 or not done { continue }
+    if step.region != 0 or not done or step.op == .yield { continue }
     let made = code.result(at)
     let of = by[made] else 0
     let read = by[code.stand(code.read_at(at, 0))] else 0

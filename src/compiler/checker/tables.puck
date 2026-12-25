@@ -11,6 +11,7 @@
 module Tables
 import Bounds
 import Checking
+import Entries
 import Evaluator
 import Kinds
 import Lists
@@ -66,13 +67,27 @@ export positional fn put(c: &Checking.Checking, values: &[u128], nth: u32, of: u
   return Records.put(&c, found, to)
 }
 
-/// The type of a table of [count] elements or rows of the type [of].
-export positional fn type_of(c: &Checking.Checking, of: u32, count: u32) -> Checking.Said {
+/// The type of a table of [count] elements or rows of the type [of], which the variants of the enum [by] read unless
+/// that is 0.
+export positional fn type_of(c: &Checking.Checking, of: u32, count: u32, by: u32) -> Checking.Said {
   let one = as_table(&c, of) else {
     c.stop(.deep_types, 0)
     return Checking.Said()
   }
-  return Checking.Said(type = c.entered(Types.Type(form = .table, of = one, count = count)))
+  return Checking.Said(type = c.entered(Types.Type(form = .table, of = one, count = count, given = listed_by(&c, by))))
+}
+
+/// The enum [by] as the [Types.Type.given] of an array or a table, or 0 for none.
+export positional fn listed_by(c: &Checking.Checking, by: u32) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  return if by == 0 then 0 else types.enter_types([by])
+}
+
+/// The enum whose variants are the numbers of the elements of [type], or 0.
+export positional fn enum_of(c: &Checking.Checking, type: u32) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let is = types.row(type).is
+  return if is.form != .array and is.form != .table then 0 else types.types(is.given)[0] else 0
 }
 
 /// Makes the table [name] of [rows] elements of the type [of], and returns 1 more than its number. In [values] a text
@@ -104,6 +119,12 @@ export positional fn add(c: &Checking.Checking, name: u32, of: u32, rows: u32, v
   }
   own.columns = columns
   return wrap(c.kept.put(&c.tables, own) + 1)
+}
+
+/// Has the variants of the enum [by] read the table with the number [table] - 1, unless that is 0, and returns [table].
+export positional fn read_by(c: &Checking.Checking, table: u32, by: u32) -> u32 {
+  if let own = &c.tables.used()[table - 1] { own.by = by }
+  return table
 }
 
 /// Makes the table [name] of [bytes] and lays it, unless it is there already. Returns 1 more than its number.
@@ -142,8 +163,11 @@ export positional fn lay(c: &Checking.Checking, at: u32) {
     column(&c, own.text, .u8, u32(min(length(own.pool), greatest(u32))))
     c.kept.push_all(&c.module.data, own.pool)
   }
+  let numbers = Records.leaves(&c, own.of)
   for nth in 0..length(own.columns) {
     let one = own.columns[nth]
+    // Which functions it has is no data: [Entries] calls them by the number of the element.
+    if Entries.holds(&c, own.of) and is_entry(&c, numbers, nth) { continue }
     column(&c, one.name, one.kind, own.count)
     let bytes = stack([u8; 16])
     for k in 0..own.count {
@@ -151,6 +175,18 @@ export positional fn lay(c: &Checking.Checking, at: u32) {
       c.kept.push_all(&c.module.data, bytes[0..min(one.kind.bytes(), 16)])
     }
   }
+}
+
+// Whether the column [nth] of elements that are the numbers [all] says functions.
+positional fn is_entry(c: &Checking.Checking, all: Spans.Span, nth: u32) -> bool {
+  var left = nth
+  for k in 0..all.count {
+    let one = c.numbers.get(all.at + k) else { break }
+    let width = Records.width(one)
+    if left < width { return Entries.is_one(&c, one.type) }
+    left = sat(left - width)
+  }
+  return false
 }
 
 // Begins a table of the module with [count] numbers of [kind], which come next.
@@ -225,7 +261,7 @@ export positional fn cell(c: &Checking.Checking, start: Checking.Found, nth: Che
 positional fn as_table(c: &Checking.Checking, row: u32) -> u32 depth Checking.most_nested bound Views.most {
   let is = c.row(row).is
   if is.form != .array { return row }
-  return c.entered(Types.Type(form = .table, of = as_table(&c, is.of), count = is.count))
+  return c.entered(Types.Type(form = .table, of = as_table(&c, is.of), count = is.count, given = is.given))
 }
 
 /// The array that has the elements of the table type [type], or [type] if that is none.
@@ -240,7 +276,7 @@ export positional fn as_array(c: &Checking.Checking, type: u32) -> u32 {
 positional fn nested_array(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
   if is.form != .table { return type }
-  return c.entered(Types.Type(form = .array, of = nested_array(&c, is.of), count = is.count))
+  return c.entered(Types.Type(form = .array, of = nested_array(&c, is.of), count = is.count, given = is.given))
 }
 
 // ---- Texts
@@ -386,7 +422,8 @@ export positional fn element(
   part: Records.Member,
 ) -> Checking.Found {
   let own = c.tables.get(table - 1) else { return Checking.Found() }
-  if c.function != nowhere {
+  // A function in it is only a number, and nothing is read for that.
+  if c.function != nowhere and not Entries.is_one(&c, part.type.type) {
     c.outside("a table")
     lay(&c, wrap(table - 1))
   }
@@ -394,11 +431,21 @@ export positional fn element(
   if not c.goes_on() { return Checking.Found() }
   if Records.is_view(&c, part.type.type) { reaches(&c) }
   let from = c.parts.count
+  let calls = Entries.are_called(&c) and Entries.holds(&c, part.type.type)
+  var functions = if calls then Entries.before(&c, own.of, part.leaves.at) else 0
   var before = Kinds.Kind.none
   var at = Records.widths(&c, Spans.Span(at = Records.leaves(&c, own.of).at, count = part.leaves.at))
   for k in 0..all.count {
     let said = c.numbers.get(all.at + k) else { break }
-    let one = if c.function == nowhere then known(&c, own, nth, at, said)
+    let is_entry = Entries.is_one(&c, said.type)
+    if is_entry and calls {
+      c.kept.push(&c.parts, Entries.chosen(&c, said.type, own.name, functions, nth))
+      wrap(at += 1)
+      wrap(functions += 1)
+      before = .none
+      continue
+    }
+    let one = if c.function == nowhere or is_entry then known(&c, own, nth, at, said)
         else if said.kind == .ptr then address(&c, own, nth, at)
         else if Records.width(said) > 1 then several(&c, own, nth, at, said)
         else number_at(&c, own, nth, at)
