@@ -89,7 +89,13 @@ export positional fn run_operation(w: &Writer.Work) {
       w.run(.update)
     }
     atomic {
-      w.run(if o.op == .exchange_if then .exchange_if else if o.op == .exchange_add then .exchange_add else .exchange)
+      if o.op == .stamp {
+        // The time is counter 0. `rdpru` numbers the two behind it from 0, and `rdpmc` those behind these.
+        w.n = if o.number >= 3 then o.number - 3 else max(o.number, 1) - 1
+        w.run(if o.number == 0 then .stamp else if o.number < 3 then .stamp_counter else .stamp_event)
+      } else {
+        w.run(if o.op == .exchange_if then .exchange_if else if o.op == .exchange_add then .exchange_add else .exchange)
+      }
     }
     address { w.run(.address) }
     address_of { w.run(.move) }

@@ -179,6 +179,7 @@ export const all: [Row] = [
   ("store", .store, "l v, v + ndg", .nothing, ".p0"),
   ("atomic.exchange", .exchange, " t, v + n, v", .said, "Wprr0"),
   ("atomic.add", .exchange_add, " t, v + n, v", .said, "Wprr0"),
+  ("stamp", .stamp, " t, v + n, v", .said, "Wprr0"),
   ("atomic.swap_if", .exchange_if, " t, v + n, v, v", .said, "Wprr0"),
   ("offset", .offset, " v + ndx", .pointer, "pw"),
   ("push", .push, " B.M : t", .said, "."),

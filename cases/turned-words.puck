@@ -1,0 +1,89 @@
+/// Words that are turned by two shifts, for which the processor has one instruction, beside the same done bit by bit.
+module TurnedWords
+
+const most: u32 = 40
+
+// The bits of [x], one of `width` bits, each `by` places further up, and round at the end.
+positional fn moved(x: u64, width: u32 in 1..=bits(u64), by: u32) -> u64 {
+  var all: u64 = 0
+  for n in 0..width { if x / (1u64 << n) % 2 == 1 { all = wrap(all + (1u64 << ((n + by % width) % width))) } }
+  return all
+}
+
+positional fn moved_half(x: u32, by: u32) -> u32 { return wrap(moved(x, 32, by)) }
+
+/// Each way to write it: with the shifts in either order, and with the ends joined by each operator that can.
+export fn up(x: u64) -> u64 { return (x << 13) | (x >> 51) }
+export fn down(x: u64) -> u64 { return (x >> 13) | wrap(x << 51) }
+export fn crossed(x: u64) -> u64 { return wrap(x << 1) ^ (x >> 63) }
+export fn as_products(x: u32) -> u32 { return wrap(x * 128) | (x / (1 << 25)) }
+export fn half(x: u32) -> u32 { return (x >> 16) ^ (x << 16) }
+export fn twice(x: u32) -> u32 { return up_five(x = up_five(x = x)) }
+fn up_five(x: u32) -> u32 { return (x << 5) | (x >> 27) }
+
+/// What is no turn: other counts, two numbers, a sign that comes in from above, and numbers that no instruction turns.
+export fn short(x: u64) -> u64 { return (x << 13) | (x >> 50) }
+export fn long(x: u32) -> u32 { return (x << 13) | (x >> 20) }
+export fn of_two(x: u64, y: u64) -> u64 { return (x << 13) | (y >> 51) }
+export fn signed(x: i32) -> i32 { return wrap(x << 9) | (x >> 23) }
+export fn of_byte(x: u8) -> u8 { return wrap(x << 3) | (x >> 5) }
+export fn of_two_words(x: u128) -> u128 { return wrap(x << 100) | (x >> 28) }
+
+property(x: u64, y: u64, z: u32) {
+  up(x = x) == moved(x, 64, 13)
+  down(x = x) == moved(x, 64, 51)
+  crossed(x = x) == moved(x, 64, 1)
+  as_products(x = z) == moved(z, 32, 7)
+  half(x = z) == moved(z, 32, 16)
+  twice(x = z) == moved(z, 32, 10)
+}
+
+property(x: u64, y: u64, z: u32, b: u8) {
+  short(x = x) == (moved(x, 64, 13) & ~0x1FFFu64) | (x / (1u64 << 50))
+  long(x = z) == (moved(z, 32, 13) & ~0x1FFFu64) | (z / (1 << 20))
+  of_two(x = x, y = y) == (moved(x, 64, 13) & ~0x1FFFu64) | (y / (1u64 << 51))
+  let below: i32 = wrap(z)
+  let sign: u32 = if below < 0 then 0xFFFFFE00 else 0
+  wrap(u32(signed(x = below))) == (moved_half(z, 9) & ~0x1FFu32) | (z / (1 << 23)) | sign
+  of_byte(x = b) == moved(b, 8, 3)
+  let both = of_two_words(x = (u128(x) << 64) | y)
+  // It is turned by a word and by 36 bits more.
+  let low = moved(x, 64, 36)
+  let high = moved(y, 64, 36)
+  let mask: u64 = (1 << 36) - 1
+  u64(both >> 64) == (high & ~mask) | (low & mask)
+  let lower: u64 = wrap(both)
+  lower == (low & ~mask) | (high & mask)
+}
+
+/// Loops that turn one number after the other.
+export fn turn_all(to: &[u64]) { for k in 0..length(to) { to[k] = (to[k] << 13) | (to[k] >> 51) } }
+export fn turn_named(to: &[u32], x: u32) { for k in 0..length(to) { to[k] = rotr(to[k], 7) ^ x } }
+export fn turn_some(to: &[u32], from: [u32]) {
+  for k in 0..min(length(to), length(from)) { if from[k] > to[k] { to[k] = wrap(rotl(from[k], 31) + to[k]) } }
+}
+
+property(x: u64, seed: u32, count: u32) {
+  let n = count % (most + 1)
+  let words = stack([u64; most])
+  let halves = stack([u32; most])
+  let others = stack([u32; most])
+  let was = stack([u32; most])
+  for i in 0..most {
+    words[i] = wrap(x * (2 * i + 1))
+    halves[i] = wrap(seed * (2 * i + 3))
+    others[i] = halves[i]
+    was[i] = wrap(seed ^ (0x9E3779B9 * i))
+  }
+  turn_all(to = &words[0..n])
+  turn_named(to = &halves[0..n], x = seed)
+  turn_some(to = &others[0..n], from = was)
+  for i in 0..most {
+    let word: u64 = wrap(x * (2 * i + 1))
+    let own: u32 = wrap(seed * (2 * i + 3))
+    words[i] == (if i < n then moved(word, 64, 13) else word)
+    halves[i] == (if i < n then moved_half(own, 25) ^ seed else own)
+    let more: u32 = wrap(moved_half(was[i], 31) + own)
+    others[i] == (if i < n and was[i] > own then more else own)
+  }
+}

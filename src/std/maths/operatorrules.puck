@@ -25,6 +25,9 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   rotr(x, a) => rotl(x, bits(x) - a % bits(x)) when a % bits(x) != 0
   rotl(x, a) => rotl(x, a % bits(x)) when a % bits(x) >= 0 and a % bits(x) < a
   rotl(rotl(x, a), b) => rotl(x, (a + b) % bits(x))
+  // The bits that one shift drops are those that the other one keeps. Only words turn by one instruction.
+  (x << a) | (x >> b) => rotl(x, a) when a + b == bits(x) and (bits(x) == 32 or bits(x) == 64) and unsigned(x)
+  (x << a) ^ (x >> b) => rotl(x, a) when a + b == bits(x) and (bits(x) == 32 or bits(x) == 64) and unsigned(x)
   // What stands on both sides.
   x - x => 0
   x ^ x => 0

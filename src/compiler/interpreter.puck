@@ -33,10 +33,11 @@ import Pir
 import Spans
 import Views
 
-// Where what an address can name begins. The program's own memory lies below all of these.
-const buffers_at: u64 = 1 << 30      // the buffers of `stack`
-const tables_at: u64 = 3 << 29
-const cells_at: u64 = 13 << 27
+/// Where what an address can name begins: the buffers of `stack`, the tables by where each lies in [Pir.Module.data],
+/// and the cells. The program's own memory lies below all of these.
+export const buffers_at: u64 = 1 << 30
+export const tables_at: u64 = 3 << 29
+export const cells_at: u64 = 13 << 27
 const functions_at: u64 = 7 << 28    // one address for each function
 const cell_bytes: u32 = 64
 
@@ -1116,6 +1117,10 @@ positional fn reaches(r: &Run) -> Stop {
     let other_count = lanes[last] else 0
     let is_apart = wrap(x + y) <= other or wrap(other + other_count) <= x
     lanes[row.to] = if is_apart then 1 else 0 else { return .unknown }
+  } else if op == .stamp {
+    // No processor has anything that code could ask for.
+    if not r.writes(moved(x, row.number), &row, [0]) { return .astray }
+    lanes[row.to] = 0 else { return .unknown }
   } else if op == .exchange or op == .exchange_add or op == .exchange_if {
     let to = moved(x, row.number)
     let was = stack([u128; 1])

@@ -182,32 +182,35 @@ export enum Op: u8 {
   /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
   exchange = 76
   exchange_add = 77      /// Adds the second there, and gives what was there.
-  exchange_if = 78       /// Writes the third there if the second was there, and gives what was.
+  /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
+  /// [Step.number] bytes, and gives it.
+  stamp = 78
+  exchange_if = 79       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 79
-  push = 80              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 81           /// Ends a fragment without a colour.
-  shown = 82             /// Reads a word of the snapshot.
-  computed = 83          /// Reads an element of what a compute stage wrote.
-  lookup = 84            /// Reads an element of the table [Step.symbol].
-  address = 85           /// Gives the address of [Step.symbol].
+  offset = 80
+  push = 81              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 82           /// Ends a fragment without a colour.
+  shown = 83             /// Reads a word of the snapshot.
+  computed = 84          /// Reads an element of what a compute stage wrote.
+  lookup = 85            /// Reads an element of the table [Step.symbol].
+  address = 86           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 86
-  index = 87             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 88              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 89      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 87
+  index = 88             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 89              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 90      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 90
-  branch = 91            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 91
+  branch = 92            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 92
-  fault = 93             /// Ends the program with the message at an address.
-  yield = 94             /// Ends a region of a [Op.branch] with its results.
+  loop = 93
+  fault = 94             /// Ends the program with the message at an address.
+  yield = 95             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 95
-  leave = 96             /// Ends the function with its results.
+  next = 96
+  leave = 97             /// Ends the function with its results.
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.

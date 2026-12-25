@@ -86,6 +86,76 @@ property(x: u32, y: u8, k: u32) {
   is_set(x = y, n = m) == has(y, m) and is_clear(x = y, n = m) == not has(y, m)
 }
 
+/// One bit or one mask that several operations read, all of which can take its number instead, or not all.
+export fn end_marked(x: T, n: u32 in 0..bits(T)) -> T where T in unsigned {
+  let bit = T(1) << T(n)
+  return (x & (bit - 1)) | bit
+}
+export fn handed_over(x: u64, y: u64, n: u32) -> u64x2 {
+  let bit = 1u64 << (n & 63)
+  return (x & ~bit, y ^ bit)
+}
+export fn three_marked(x: u64, y: u64, z: u64, n: u32 in 0..word) -> u64x3 {
+  let bit = 1u64 << u64(n)
+  return (x | bit, y | bit, z ^ bit)
+}
+export fn rank(x: u64, y: u64, n: u32 in 0..word) -> u32 {
+  let bit = 1u64 << u64(n)
+  let more = popcount(y & (bit - 1))
+  return (if x & bit != 0 then 100u32 else 0) + u32(popcount(x & (bit - 1)) + more)
+}
+export fn also_stored(to: &[u64], x: u64, n: u32 in 0..word) -> u64 {
+  let bit = 1u64 << u64(n)
+  if length(to) > 0 { to[0] = bit }
+  return x | bit
+}
+export fn worked_out_late(x: u64, y: u64, n: u32 in 0..word) -> u64 {
+  let bit = 1u64 << u64(n)
+  return (wrap(x * y) | bit) ^ (y & ~bit)
+}
+
+property(x: u64, y: u64, z: u32, k: u32) {
+  let n = k % word
+  end_marked(x = x, n = n) == made_of((i) { (has(x, i) and i < n) or i == n })
+  end_marked(x = z, n = k % 32) == made_of((i) { (has(z, i) and i < k % 32) or i == k % 32 })
+  let over = handed_over(x = x, y = y, n = k)
+  over.x == made_of((i) { has(x, i) and i != n })
+  over.y == made_of((i) { has(y, i) != (i == n) })
+  let marked = three_marked(x = x, y = y, z = z, n = n)
+  marked.x == made_of((i) { has(x, i) or i == n })
+  marked.y == made_of((i) { has(y, i) or i == n })
+  marked.z == made_of((i) { has(z, i) != (i == n) })
+  let below = made_of((i) { has(x, i) and i < n })
+  let more = made_of((i) { has(y, i) and i < n })
+  rank(x = x, y = y, n = n) == u32(popcount(below) + popcount(more)) + (if has(x, n) then 100 else 0)
+  let to = stack([0u64])
+  also_stored(to = to, x = x, n = n) == made_of((i) { has(x, i) or i == n })
+  to[0] == made_of((i) { i == n })
+  let product: u64 = wrap(x * y)
+  worked_out_late(x = x, y = y, n = n) == made_of((i) { (has(product, i) or i == n) != (has(y, i) and i != n) })
+}
+
+/// Bits that are set in a loop, which reads what the last turn left.
+export fn mixed_in(from: [u32], x: u64) -> u64 {
+  var all = x
+  for own in from {
+    let bit = 1u64 << (own & 63)
+    all = wrap((all & (bit - 1)) | bit) ^ wrap(x << 1)
+  }
+  return all
+}
+
+property(x: u64, a: u32, b: u32, c: u32) {
+  var all = x
+  for own in stack([a, b, c]) {
+    let n = own % word
+    let was = all
+    let more: u64 = wrap(x * 2)
+    all = made_of((i) { ((has(was, i) and i < n) or i == n) != has(more, i) })
+  }
+  mixed_in(from = stack([a, b, c]), x = x) == all
+}
+
 /// Bits of numbers with a sign, up to the one that is the sign.
 export fn sign_bits(x: i64, y: i32, n: u32 in 0..64, m: u32 in 0..32) -> u32 {
   let a: u32 = if (x >> n) & 1 != 0 then 1 else 0
