@@ -309,6 +309,8 @@ positional fn ask_itself(r: &Revisions.Revision, i: u32) {
       for k in 2..o.uses bound 8 { r.put(r.use(o, k)) }
       if o.code == .select { made.from = own.kind } else { made.kind = own.kind }
       made.op = if o.op == .unequal then own.op else own.op.opposite()
+      // How the comparison asks goes with it: one that tests bits, or one bit by its number, is no comparison of the two.
+      made.traits = made.traits | (own.traits & (.tests | .bit))
     } else {
       return
     }
