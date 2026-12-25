@@ -872,20 +872,13 @@ positional fn with_facts(i: &Inputs, free: u64, most: u64) -> u64 {
 
 // ---- Inputs
 
-struct Dice { seed: u64 drawn: u64 near: Lists.List(u256) last: u32 }
+struct Dice { chance: Chance.Stream near: Lists.List(u256) last: u32 }
 
-positional fn next(d: &Dice, below: u32) -> u32 {
-  let word = Chance.splitmix64(seed = d.seed, index = d.drawn)
-  wrap(d.drawn += 1)
-  return wrap(u32((word >> 32) % max(below, 1)))
-}
+positional fn next(d: &Dice, below: u32) -> u32 { return d.chance.next_below(max(below, 1)) }
 
 positional fn wide(d: &Dice) -> u256 {
   var made: u256 = 0
-  for _ in 0..4 {
-    made = (made << 64) | Chance.splitmix64(seed = d.seed, index = d.drawn)
-    wrap(d.drawn += 1)
-  }
+  for _ in 0..4 { made = (made << 64) | d.chance.next() }
   return made
 }
 
@@ -1026,9 +1019,8 @@ export positional fn input(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input
 positional fn drawn(i: &Inputs, r: &Supplies.Supply, nth: u64, told: bool, to: &Input) -> bool {
   let d = stack(Dice)
   for again in 0..most_again {
-    d.seed = nth + (u64(again) << 40) else nth
-    if told { d.seed = d.seed | (1 << 56) }
-    d.drawn = 0
+    d.chance = Chance.Stream(seed = nth + (u64(again) << 40) else nth)
+    if told { d.chance.seed = d.chance.seed | (1 << 56) }
     d.last = 0
     draw_input(&i, &r, &d, nth, again == 0, told, &to)
     if i.facts.count == 0 or meet(&i, &r, &d, &to, false) { return true }
@@ -1259,7 +1251,7 @@ positional fn at_ends(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) -> 
 positional fn settles(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) -> bool {
   if i.facts.count == 0 { return true }
   let d = stack(Dice)
-  d.seed = nth
+  d.chance.seed = nth
   return meet(&i, &r, &d, &to, true) or input(&i, &r, nth, &to)
 }
 

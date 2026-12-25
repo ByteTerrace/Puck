@@ -256,6 +256,40 @@ workload(value: u32, shift: u32 in 0..32) {
   desk.push_number(&text, value >> shift)
 }
 
+/// Puts [number] at the end of [to] as `Readers.leb` reads it, and one with a sign as `Readers.signed_leb` does: in as
+/// few groups of 7 bits as it needs.
+export positional fn push_leb(of: &Supply, to: &Lists.List(u8), number: u64) {
+  var rest = number
+  while rest >= 128 bound 10 {
+    of.push(&to, u8(rest & 127) | 128)
+    rest = rest >> 7
+  }
+  of.push(&to, u8(rest & 127))
+}
+export positional fn push_signed_leb(of: &Supply, to: &Lists.List(u8), number: i64) {
+  var rest = number
+  while rest < -64 or rest > 63 bound 10 {
+    of.push(&to, u8(rest & 127) | 128)
+    rest = rest >> 7
+  }
+  of.push(&to, u8(rest & 127))
+}
+
+property(number: u64, shift: u32 in 0..64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let one = number >> shift
+  let signed: i64 = wrap(number)
+  let two = signed >> shift
+  let to = stack(Lists.List(u8))
+  desk.push_leb(&to, one)
+  desk.push_signed_leb(&to, two)
+  let r = stack(Readers.Reader(rest = to.used()))
+  r.leb(64) == one and r.signed_leb(64) == two and r.rest == "" and not r.cut
+}
+
 /// Returns [number] in decimal digits, or an empty text if there is no memory.
 export positional fn decimal(of: &Supply, number: T) -> [u8] where T in integer {
   return of.copy(Texts.decimal(number, stack([u8; Texts.longest_number])))

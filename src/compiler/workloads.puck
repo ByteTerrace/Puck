@@ -14,6 +14,7 @@ import Lists
 import Memory
 import Pages
 import Pir
+import PirText
 import Priced
 import Sessions
 import Sha256
@@ -101,6 +102,8 @@ export struct Cases {
   /// his own address there ([roots_of]).
   pointed: Lists.List(Pointed)
   functions: Lists.List([u8])   /// Their names, each once.
+  /// The constants of the module that the cases were drawn from: a case can have the address of one of them.
+  data: [u8]
 }
 
 /// In the case [of] the word at the byte [at] of its buffers is the address of the function [nth] of [Cases.functions],
@@ -146,16 +149,19 @@ export positional fn roots_of(r: &Supplies.Supply, m: &Pir.Module, from: &Cases,
 // How much further everything lies in the second run of a case. All buffers begin at a multiple of 64.
 const further: u32 = 4096
 
-// [m] with its tables [further] on.
-positional fn put_further(r: &Supplies.Supply, m: &Pir.Module, to: &Pir.Module) {
+// [m] with [before] in front of its constants, and all of its tables so much further on.
+positional fn put_behind(r: &Supplies.Supply, m: &Pir.Module, before: [u8], to: &Pir.Module) {
   to = m
   to.data = Lists.List(memory = [])
   to.tables = Lists.List(memory = [])
-  r.push_all(&to.data, r.zeros(further))
+  r.push_all(&to.data, before)
+  // Each table begins at a multiple of 64 or of less, as it did.
+  r.push_all(&to.data, r.zeros(wrap(0 - length(before)) & 63))
+  let on = to.data.count
   r.push_all(&to.data, m.data.used())
   for one in m.tables.used() {
     var table = one
-    table.at = sat(one.at + further)
+    table.at = sat(one.at + on)
     r.push(&to.tables, table)
   }
 }
@@ -270,12 +276,13 @@ export positional fn gather(
   let far = stack(Interpreter.Run)
   let other: &[u8] = r.zeros(if places then length(frame) else 0)
   if places {
-    put_further(&r, &m, &far.module)
+    put_behind(&r, &m, r.zeros(further), &far.module)
     far.base = base
     far.weight = 1
     far.watched = watched
     if not far.open(from = &r.from) { return false }
   }
+  to.data = r.copy(m.data.used())
   let types = stack(Lists.List(Pir.Type))
   let asked = m.functions.get(copy) else Pir.Function()
   for one in (asked.values.each(m.values.used())[0..asked.params.count] else []) {
@@ -363,7 +370,8 @@ export positional fn measure(
   let own = m.functions.get(f) else { return false }
   let maybe = returns_none(&m, own)
   let run = stack(Interpreter.Run)
-  run.module = m
+  // A case has a constant where it lay when the case was drawn. In [m] another one can lie there, or none.
+  put_behind(&r, &m, from.data, &run.module)
   run.base = base
   if length(to.seen) != m.steps.count { to.seen = r.zeros(m.steps.count) }
   if length(to.led) != m.steps.count { to.led = r.zeros(m.steps.count) }
@@ -416,6 +424,40 @@ export positional fn measure(
     }
   }
   return true
+}
+
+// A case that has the address of a text of its own module finds that also where another module has numbers there.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let text = """
+  module m
+
+  table @own u32 [1, 1]
+
+  fn @is_a(%p: ptr) -> (u8, bool) effect sim {
+    %a = const u8 65
+    %v = load u8, %p + 0
+    %is = eq %v, %a
+    return %v, %is
+  }
+  """
+  PirText.read(source = text, to = &m, told = &told, from = &arena.source)
+  let drawn = stack(Cases)
+  drawn.count = 1
+  drawn.data = "A"
+  room.push(&drawn.given, Interpreter.tables_at)
+  room.push(&drawn.stacks, "")
+  let did = stack(Measured)
+  measure(&m, &room, 0, &drawn, &did, room.zeros(0))
+  did.broken == 0 and did.nones == 0
+  drawn.data = "B"
+  measure(&m, &room, 0, &drawn, &did, room.zeros(0))
+  did.broken == 0 and did.nones == 1
 }
 
 /// How often the functions of [m] called each other, as [seen] counted it, for [Costs.tell]. Those of the symbols

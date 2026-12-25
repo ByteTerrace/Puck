@@ -621,6 +621,43 @@ positional fn times_all(to: &Long, of: Long, by: u128) {
   }
 }
 
+/// Returns the bits of the number of the format [as] that is nearest to [over] / [under], the even one of two, or
+/// `none` if it lies outside.
+export positional fn bits_of_quotient(over: u128, under: u128 in 1.., as: Format) -> u64? {
+  if over == 0 { return 0 }
+  // With so many zeros behind it the quotient has at least 127 bits, more than any format keeps.
+  let zeros: u32 in 128..=255 = 128 + min(lzcnt(over), 127)
+  let all = wrap(u256(over) << zeros)
+  let quotient = all / under
+  let top: u32 in 0..=255 = 255 - min(lzcnt(quotient), 255)
+  let exponent = i64(top) - i64(zeros) - as.least
+  // Below the least exponent there are fewer bits.
+  let off: u32 in 1..=255 = clamp(i64(top) - as.bits + max(1 - exponent, 0), 1, 255)
+  var whole: u64 = wrap(u64(quotient >> off))
+  let half = (quotient >> (off - 1)) & 1 == 1
+  let is_more = quotient & wrap((u256(1) << (off - 1)) - 1) != 0 or all % under != 0
+  if half and (is_more or whole & 1 == 1) { whole = wrap(whole + 1) }
+  // The highest bit adds one to the exponent, also where rounding has just made it.
+  let own = wrap((u64(max(exponent - 1, 0)) << as.bits) + whole)
+  return if own >> as.bits >= as.beyond then none else own
+}
+
+example {
+  bits_of_quotient(21, 10, single) == 0x40066666 and bits_of_quotient(1, 3, single) == 0x3EAAAAAB
+  bits_of_quotient(1, 3, double) == 0x3FD5555555555555 and bits_of_quotient(0, 7, single) == 0
+  bits_of_quotient(1 << 100, 1, single) == 0x71800000 and bits_of_quotient(1, greatest(u128), single) == 0x200000
+  bits_of_quotient(greatest(u128), 1, single) == none and bits_of_quotient(greatest(u128), 1, double) != none
+  // Halfway between two, the one whose last bit is 0.
+  bits_of_quotient(16777217, 1, single) == 0x4B800000 and bits_of_quotient(16777219, 1, single) == 0x4B800002
+}
+
+property(digits: u32, places: u32 in 0..=9) {
+  let w = stack(Texts.Writer(to = stack([u8; 32])))
+  w.write_steps(digits, places)
+  bits_of_quotient(digits, tens[places], single) == (singled(w.written() else "") else 1)
+  bits_of_quotient(digits, tens[places], double) == (doubled(w.written() else "") else 1)
+}
+
 // ---- As few digits as there can be
 
 /// The number [digits] × 10^[power].

@@ -147,7 +147,7 @@ export positional fn op(w: &Work, op: WasmRules.Op) { WasmRules.put(&w.room, &w.
 
 export positional fn byte(w: &Work, n: u8) { w.room.push(&w.code, n) }
 
-export positional fn number(w: &Work, n: u64) { WasmBytes.number(&w.room, &w.code, n) }
+export positional fn number(w: &Work, n: u64) { w.room.push_leb(&w.code, n) }
 
 /// An instruction with a number behind it: a local, a global, a label or a function.
 export positional fn op_to(w: &Work, op: WasmRules.Op, n: u64) {
@@ -169,12 +169,12 @@ export positional fn op_at(w: &Work, op: WasmRules.Op, more: u64) {
 
 export positional fn word(w: &Work, n: i32) {
   w.op(.i32_const)
-  WasmBytes.signed(&w.room, &w.code, n)
+  w.room.push_signed_leb(&w.code, n)
 }
 
 export positional fn long(w: &Work, n: i64) {
   w.op(.i64_const)
-  WasmBytes.signed(&w.room, &w.code, n)
+  w.room.push_signed_leb(&w.code, n)
 }
 
 export positional fn real(w: &Work, bits: u32) {
