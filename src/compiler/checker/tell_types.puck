@@ -20,10 +20,10 @@ export positional fn start(c: &Checking.Checking, node: u32) -> bool {
 }
 
 /// Tells `R013` where the checker stops in the function [node] for a reason that nothing has told. One such message is
-/// enough: who calls the function stops for the same reason.
+/// enough: who calls the function stops for the same reason. Where an import shows nothing, that is why, or may be.
 export positional fn beyond(c: &Checking.Checking, node: u32) {
   if c.why == .none or c.why == .fault or c.why == .earlier_state or c.why == .no_room or c.tries { return }
-  if any(for one in c.told.book.mistakes.used() { one.code != .X005 }) { return }
+  if c.is_cut() or any(for one in c.told.book.mistakes.used() { one.code != .X005 }) { return }
   let where = if c.where == 0 then node else c.where
   let at = c.tree.span(where)
   let words = Reasons.words(c.why)
