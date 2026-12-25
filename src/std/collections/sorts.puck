@@ -682,8 +682,8 @@ fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32])
 /// last tick if you have it. Up to 36 other keys go through [sort], and more through radix sort by digits of 8 bits, of
 /// which it leaves out what is the same in all keys. It takes the highest two digits, or three of more than 16,384
 /// keys, and the few keys that these leave in the wrong order go to their places by insertion. Where three in four keys
-/// share these digits, it sets the others apart first. Only where many keys share them in smaller groups does it take
-/// all digits.
+/// share these digits, it takes the highest ones in which those differ, and moves the others to their side. Only where
+/// many keys share them in smaller groups does it take all digits.
 export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) where length(keys) == length(ids)
     and length(keys) <= length(room)
     and length(keys) <= length(room_ids) {
@@ -888,17 +888,13 @@ fn settled(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) ->
   return falls == 0 or insert(all = all, number = number, carries = carries)
 }
 
-// Puts where the digits of 8 bits begin that together have every bit that decides into [to], the highest first, and
-// returns how many they are.
-fn digits_of(
-  keys: [T],
-  to: &[u64 in 0..bits(u64); most_digits],
-  number: fn(it: T) -> u64,
-) -> u64 in 0..=most_digits where T in any {
-  var left = deciding(keys = keys, number = number)
+// Puts where the digits of 8 bits begin that together have every bit of [bits] into [to], the highest first, and returns
+// how many they are.
+fn digits_of(bits: u64, to: &[u64 in 0..64; most_digits]) -> u64 in 0..=most_digits {
+  var left = bits
   var count: u64 in 0..=most_digits = 0
   while left != 0 and count < most_digits bound most_digits {
-    let first = (bits(u64) - 1 - lzcnt(left | (buckets - 1))) - (digit_bits - 1)
+    let first = (64 - 1 - lzcnt(left | (buckets - 1))) - (digit_bits - 1)
     to[count] = first
     count += 1
     left = left & ((1 << first) - 1)
@@ -906,64 +902,36 @@ fn digits_of(
   return count
 }
 
-// Sorts elements that are not nearly in order. Where most of them share their highest digits, the few others go to
-// their side first, and the rest again by the digits in which they do differ. A digit that hardly ever changes would have
-// each element wait for the one before, which counts at the same place.
+// Sorts elements that are not nearly in order.
 fn by_radix(
   all: Pairs(T, I),
   spare: Pairs(T, I),
   number: fn(it: T) -> u64,
   carries: fn() -> bool,
 ) where T in any, I in any where length(spare.keys) == length(all.keys) {
-  var from: u64 = 0
-  var to = length(all.keys)
   let firsts = stack([u64 in 0..bits(u64); most_digits])
-  // Each round but the last one leaves out at least two digits.
-  for _ in 0..most_digits / 2 {
-    let own = Pairs(keys = all.keys[from..to], ids = all.ids[from..to]) else { return }
-    let room = Pairs(keys = spare.keys[from..to], ids = spare.ids[from..to]) else { return }
-    let n = length(own.keys)
-    let digits = digits_of(keys = own.keys, to = &firsts, number = number)
-    let enough: u64 = if n <= many then 2 else 3
-    if digits > enough {
-      let high = ~((u64(1) << firsts[enough - 1]) - 1)
-      if not alike(keys = own.keys, high = high, number = number) {
-        by_digits(all = own, spare = room, firsts = firsts, count = enough, number = number, carries = carries)
-        if settled(all = own, number = number, carries = carries) { return }
-      } else if let sides = split(all = own, spare = room, high = high, number = number, carries = carries) {
-        let low = from + sides.x else { return }
-        let high_end = to - sides.y else { return }
-        by_all(all = all, spare = spare, from = from, to = low, number = number, carries = carries)
-        by_all(all = all, spare = spare, from = high_end, to = to, number = number, carries = carries)
-        from = low
-        to = high_end
-        continue
-      }
+  let digits = digits_of(bits = deciding(keys = all.keys, number = number), to = &firsts)
+  let enough: u64 = if length(all.keys) <= many then 2 else 3
+  if digits > enough {
+    let high = ~((u64(1) << firsts[enough - 1]) - 1)
+    if not alike(keys = all.keys, high = high, number = number) {
+      by_digits(all = all, spare = spare, firsts = firsts, count = enough, number = number, carries = carries)
+      if settled(all = all, number = number, carries = carries) { return }
+    } else if let member = member_of_most(keys = all.keys, high = high, number = number) {
+      // The highest digits in which these differ among themselves, and then the few others to their side.
+      let bits = deciding(keys = all.keys, number = (it) {
+        let key = number(it = it)
+        if (key ^ member) & high == 0 then key else member
+      })
+      let own = stack([u64 in 0..64; most_digits])
+      let count = digits_of(bits = bits, to = &own)
+      let least = min(count, enough)
+      by_digits(all = all, spare = spare, firsts = own, count = least, number = number, carries = carries)
+      set_apart(all = all, spare = spare, high = high, shared = member & high, number = number, carries = carries)
+      if settled(all = all, number = number, carries = carries) { return }
     }
-    by_digits(all = own, spare = room, firsts = firsts, count = digits, number = number, carries = carries)
-    return
   }
-  by_all(all = all, spare = spare, from = from, to = to, number = number, carries = carries)
-}
-
-// Sorts the elements from [from] up to [to] by all of their digits, or a few of them by insertion.
-fn by_all(
-  all: Pairs(T, I),
-  spare: Pairs(T, I),
-  from: u64,
-  to: u64,
-  number: fn(it: T) -> u64,
-  carries: fn() -> bool,
-) where T in any, I in any {
-  let own = Pairs(keys = all.keys[from..to], ids = all.ids[from..to]) else { return }
-  let room = Pairs(keys = spare.keys[from..to], ids = spare.ids[from..to]) else { return }
-  if length(own.keys) <= few {
-    for i in 1..length(own.keys) { let _ = sink(all = own, i = i, number = number, carries = carries) }
-    return
-  }
-  let firsts = stack([u64 in 0..bits(u64); most_digits])
-  let count = digits_of(keys = own.keys, to = &firsts, number = number)
-  by_digits(all = own, spare = room, firsts = firsts, count = count, number = number, carries = carries)
+  by_digits(all = all, spare = spare, firsts = firsts, count = digits, number = number, carries = carries)
 }
 
 // Whether many of [keys] have the same bits in [high] and differ in others, as far as pairs of them tell that lie half of
@@ -980,47 +948,56 @@ fn alike(keys: [T], high: u64, number: fn(it: T) -> u64) -> bool where T in any 
   return same > most_alike
 }
 
-// Where three in four elements have the same bits in [high], puts those that are less in front of them and those that
-// are greater behind, all in their order, and returns how many either are.
-fn split(
+// The number of an element whose bits in [high] at least three in four have, or `none`.
+fn member_of_most(keys: [T], high: u64, number: fn(it: T) -> u64) -> u64? where T in any {
+  let half = length(keys) / 2
+  let one = keys[0..half]
+  let other = keys[half..half * 2]
+  // Of so many, two that lie half of all apart are the same more often than not.
+  var member: u64 = 0
+  for i in 0..half {
+    member = number(it = one[i])
+    if (member ^ number(it = other[i])) & high == 0 { break }
+  }
+  var same: u64 = 0
+  for i in 0..length(keys) { same += (if (number(it = keys[i]) ^ member) & high == 0 then 1 else 0) }
+  if same < length(keys) - length(keys) / 4 { return none }
+  return member
+}
+
+// Puts the elements with less than [shared] in the bits of [high] in front of those that have it, and those with more
+// behind, all in their order.
+fn set_apart(
   all: Pairs(T, I),
   spare: Pairs(T, I),
   high: u64,
+  shared: u64,
   number: fn(it: T) -> u64,
   carries: fn() -> bool,
-) -> u64x2? where T in any, I in any where length(spare.keys) == length(all.keys) {
+) where T in any, I in any where length(spare.keys) == length(all.keys) {
   let n = length(all.keys)
-  let half = n / 2
-  // Of three in four, two that lie half of all apart are the same more often than not.
-  let pair = first(for i in 0..half where (number(it = all.keys[i]) ^ number(it = all.keys[half + i]))
-      & high == 0) else { return none }
-  let shared = number(it = all.keys[pair]) & high
-  var below: u64 = 0
-  var same: u64 = 0
+  var middle: u64 = 0
+  var more: u64 = 0
   for i in 0..n {
     let key = number(it = all.keys[i]) & high
-    below += (if key < shared then 1 else 0)
-    same += (if key == shared then 1 else 0)
+    middle += (if key < shared then 1 else 0)
+    more += (if key <= shared then 1 else 0)
   }
-  if same < n - n / 4 { return none }
   var less: u64 = 0
-  var middle = below
-  var more = wrap(below + same)
   for i in 0..n {
     let own = all.keys[i]
     let key = number(it = own) & high
     let is_less = key < shared
     let is_same = key == shared
     let at = if is_less then less else if is_same then middle else more
-    spare.keys[at] = own else { return none }
-    if carries() { spare.ids[at] = all.ids[i] else { return none } }
+    spare.keys[at] = own else { return }
+    if carries() { spare.ids[at] = all.ids[i] else { return } }
     wrap(less += (if is_less then 1 else 0))
     wrap(middle += (if is_same then 1 else 0))
     wrap(more += (if is_less or is_same then 0 else 1))
   }
   Views.copy_items(to = all.keys, from = spare.keys)
   if carries() { Views.copy_items(to = all.ids, from = spare.ids) }
-  return (below, wrap(n - below - same))
 }
 
 // Sorts [all] by the digits that begin at the bits [firsts], the highest first, with the lowest one before all others.
