@@ -24,6 +24,7 @@ What is simulation and what is not:
   and compares what it holds with [spec/states.txt](../../spec/states.txt).
 - The waddle of the penguin, the six arms of a flake, the colours that run along the fibres, the beat of the star and the light of a window on
   the glass are presentation.
+- The fox in front is presentation too. Whether it watches or sleeps it reads from the heaps of snow.
 
 The four largest bulbs hang lowest on the tall fir: one for the Deck, one for the Steam Machine, one for the 2060 and
 one for the 4070, which built this compiler together.
