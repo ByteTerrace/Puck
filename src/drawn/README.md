@@ -233,9 +233,18 @@ had this fault, and none without.
 | A row ends one number too early, or begins at the last field that is touched | No: here rows lie over each other by whole elements |
 
 `closing` was made after a pass counted the turns of such a loop in front of it and was wrong where `wrap(i + 5)` went
-over the end. It found that the same pass took `sat(j -= 1)` for a step that always goes on: 137 of 12,000 programs were
+over the end. It found that the same pass took `sat(j -= 1)` for a step that always goes on: 135 of 12,000 programs were
 wrong, about half of them for the one and half for the other. A place that the checker may not know to be an element is
 asked for by one `if` around its statement, since a loop goes in lanes only where most need no question.
+
+In 6,000 programs it finds these in [counts that close in](../compiler/closings.puck):
+
+| Planted | Found |
+|---|---|
+| What the question adds to the count that goes down is left out | 586 |
+| What it adds to the one that goes up is left out | 520 |
+| One turn less where the loop goes on while both are equal | 143 |
+| A step by two counts as one by one | 6 |
 
 `orders` was made after a load behind a store read the old number, in two passes at once, and `fields` had one statement a
 turn then. In 3,000 programs it finds:
