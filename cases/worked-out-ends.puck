@@ -26,7 +26,7 @@ positional fn late(x: T, y: T, of: fn(x: T, y: T) -> T) -> T where T in integer 
 // What [of] makes of the numbers [i] and [j] of [ends], which are constants here. Each call hands on a block of its
 // own. That makes it a function of its own, which is called once and so stands where it is called, and [of] goes into
 // its loop if it is short and no loop or call is left in it. Then the compiler works all of it out, and leaves 25
-// numbers to choose from. A rest of 256 bits is a loop of 256 turns, and so are the quotient and the rest of an `i128`,
+// numbers to choose from. A quotient and a rest of 256 bits are loops of 256 turns, and so are those of an `i128`,
 // which are made in 256 bits since the quotient of the least number by -1 fits no `i128`. Those stay calls of [of]: the
 // processor works out both sides, and nothing of the compiler is compared. [like] says the type.
 fn known(like: T, i: u32 in 0..5, j: u32 in 0..5, of: fn(x: T, y: T) -> T) -> T where T in integer {
@@ -187,14 +187,14 @@ property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) {
 }
 
 // A quotient has `else` for a divisor of 0 and for the least number by -1. That of the least `i256` by -1 fits no type,
-// which the checker refuses: so this is for the types of up to 128 bits.
-fn quotient(x: T, y: T) -> T where T in u8, u16, u32, u64, u128, i8, i16, i32, i64, i128 { return x / y else 0 }
+// which the checker refuses: so this is for all types but `i256`.
+fn quotient(x: T, y: T) -> T where T in u8, u16, u32, u64, u128, u256, i8, i16, i32, i64, i128 { return x / y else 0 }
 
 fn is_quotient_known(
   like: T,
   i: u32 in 0..5,
   j: u32 in 0..5,
-) -> bool where T in u8, u16, u32, u64, u128, i8, i16, i32, i64, i128 {
+) -> bool where T in u8, u16, u32, u64, u128, u256, i8, i16, i32, i64, i128 {
   let five = stack([T; 5])
   ends(to = &five)
   return known(like = like, i = i, j = j, of = quotient) == quotient(x = five[i], y = five[j])
