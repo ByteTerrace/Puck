@@ -130,7 +130,8 @@ positional fn module(d: &Desks.Desk, program: u32, name: [u8]) -> Goal {
   let s = &from.session
   for one in s.parts.used() {
     if one.name != name or u8(one.sort) > u8(Sessions.Sort.platform) { continue }
-    return module_in(&d, (from.entries.get(one.source) else Desks.Entry()).path, name)
+    let entry = from.entries.get(one.source) else Desks.Entry()
+    return module_in(&d, entry.path, entry.file, name)
   }
   // It may be one that nothing imports yet.
   for one in s.beyond.used() {
@@ -140,9 +141,10 @@ positional fn module(d: &Desks.Desk, program: u32, name: [u8]) -> Goal {
   return Goal()
 }
 
-// The module [name] in the newest text of [path].
-positional fn module_in(d: &Desks.Desk, path: [u8], name: [u8]) -> Goal {
-  let file = d.newest(path)
+// The module [name] in the newest text of [path], or in [had] where the disk has another one that nobody has read.
+positional fn module_in(d: &Desks.Desk, path: [u8], had: u64, name: [u8]) -> Goal {
+  let newest = d.newest(path)
+  let file = if newest == 0 then had else newest
   if file == 0 { return Goal() }
   let tree = &Desks.file_at(file)[0].tree
   var top: u32 = 1
@@ -350,7 +352,8 @@ export positional fn uses(d: &Desks.Desk, of: u32, goal: &Goal, room: &Supplies.
           }
         }
       }
-      let file = d.newest(entry.path)
+      let newest = d.newest(entry.path)
+      let file = if newest == 0 then entry.file else newest
       if file == 0 or was == 0 { continue }
       let by = Desks.change_of(Desks.text_at(was), Desks.text_at(file))
       put_uses(&room, &to, names, part.name, &goal, Use(path = entry.path, file = file), by)

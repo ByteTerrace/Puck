@@ -1,0 +1,22 @@
+{
+  "Module": { "prefix": "module", "body": ["module ${1:${TM_FILENAME_BASE}}", "", "$0"], "description": "A module" },
+  "Exported function": {
+    "prefix": "export fn",
+    "body": ["/// ${1:What it does.}", "export fn ${2:name}(${3:n: u32}) -> ${4:u32} {", "  $0", "}"],
+    "description": "A function that others can call"
+  },
+  "Function": { "prefix": "fn", "body": ["fn ${1:name}(${2:n: u32}) -> ${3:u32} {", "  $0", "}"], "description": "A function" },
+  "Example": { "prefix": "example", "body": ["example { ${1:name(n = 1)} == ${2:1} }"], "description": "A block that must hold" },
+  "Property": {
+    "prefix": "property",
+    "body": ["property(${1:n: u32}) {", "  ${2:name(n = n) >= n}", "}"],
+    "description": "A block that must hold for every input"
+  },
+  "Struct": { "prefix": "struct", "body": ["struct ${1:Name} {", "  ${2:member}: ${3:u32}", "}"], "description": "A struct" },
+  "Enum": { "prefix": "enum", "body": ["enum ${1:Name}: u8 { ${2:first} = 0 ${3:second} = 1 }"], "description": "An enum" },
+  "State": { "prefix": "state", "body": ["state {", "  ${1:count}: ${2:u32} = ${3:0}", "}"], "description": "What a module of a world remembers" },
+  "Tick": { "prefix": "tick", "body": ["tick {", "  $0", "}"], "description": "What happens in each tick" },
+  "For": { "prefix": "for", "body": ["for ${1:k} in 0..${2:count} {", "  $0", "}"], "description": "A loop over a range" },
+  "While": { "prefix": "while", "body": ["while ${1:condition} bound ${2:1024} {", "  $0", "}"], "description": "A loop with a bound" },
+  "If let": { "prefix": "if let", "body": ["if let ${1:one} = ${2:value} {", "  $0", "}"], "description": "A block for a value that may be missing" }
+}

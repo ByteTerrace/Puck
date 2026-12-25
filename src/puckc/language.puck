@@ -197,7 +197,7 @@ positional fn later(d: &Desks.Desk, j: &Jsons.Document, method: [u8], id: [u8], 
   let is_seen = not goal.is_local and Desks.file_at(goal.file)[0].tree.is_exported(goal.node)
   let is_wide = d.home != ""
       and (is_seen or goal.member != "" or goal.name == "")
-      and Texts.starts_with(text = own.path, front = d.home)
+      and Texts.starts_with(text = own.path, front = r.joined([d.home, "/src/"]))
   return Errands.send(&office, &d, at, .rename, id, Grammar.Span(0, 0), asked, name, is_wide)
 }
 
@@ -347,7 +347,8 @@ positional fn notice(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u3
     while one != nowhere bound greatest(u32) {
       let path = d.path_of(j.text_of(j.member(one, "uri"), &r))
       // What an editor has open counts, whatever the disk says.
-      if path != "" and d.find_path(path) == nowhere {
+      let is_known = d.newest(path) != 0 and Desks.text_at(d.newest(path)) == (m.read(path) else "")
+      if path != "" and d.find_path(path) == nowhere and not is_known {
         d.forget_text(path)
         d.stale(path)
       }

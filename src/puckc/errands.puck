@@ -273,7 +273,7 @@ positional fn give_renamed(d: &Desks.Desk, e: &Errand) {
     d.write(",\"error\":{\"code\":-32803,\"message\":")
     let why: [u8] = if is_old then "A text changed meanwhile. Rename it again."
         else if said == "" then "This name cannot be changed here."
-        else said
+        else first_mistake(said)
     d.write_text(why)
     d.write("}")
     d.send()
@@ -290,6 +290,16 @@ positional fn give_renamed(d: &Desks.Desk, e: &Errand) {
   }
   d.write("}}")
   d.send()
+}
+
+// The words of the first mistake in [said], which has all as a terminal shows it, or all of it.
+positional fn first_mistake(said: [u8]) -> [u8] {
+  let front = ": error "
+  let at = Texts.find(text = said, part = front) else { return said }
+  // Behind the code stands a colon.
+  let rest = said[at + length(front)..]
+  let words = rest[Texts.end_of_part(rest, ' ') + 1..] else ""
+  return words[0..Texts.end_of_part(words, '\n')]
 }
 
 // Writes what makes [one.now] of [one.was]: an edit for each line if they have as many lines, or else one for all that

@@ -138,6 +138,22 @@ const lines: [Line] = [
     "                                          and exits with 1 if any need changes. It writes nothing."
   ),
   (
+    "language",
+    false,
+    "puckc language [--out <dir>]              Answer an editor by the Language Server Protocol on standard input"
+  ),
+  (
+    "language",
+    false,
+    "                                          and output: errors while you type, fixes, hover, completion and"
+  ),
+  (
+    "language",
+    false,
+    "                                          more. Editors start it. What is kept of checks lies in <dir>, or"
+  ),
+  ("language", false, "                                          out/editor of the checkout."),
+  (
     "build",
     false,
     "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
