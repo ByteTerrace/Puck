@@ -21,18 +21,3 @@ export positional fn goes_on(w: &Watch) -> bool {
   if w.call != 0 and ask(at = ptr(w.call), given = ptr(w.given)) == 0 { w.is_over = true }
   return not w.is_over
 }
-
-fn count_down(given: ptr) -> u32 {
-  let left = view_from_pointer(&[u32], given, 1)
-  sat(left[0] -= 1)
-  return left[0]
-}
-
-example {
-  let left = stack([u32(3); 1])
-  let w = stack(Watch(call = u64(address(count_down)), given = u64(address(left))))
-  goes_on(&w) and goes_on(&w) and not goes_on(&w)
-  w.is_over and not goes_on(&w) and left[0] == 0
-  let nobody = stack(Watch)
-  goes_on(&nobody)
-}

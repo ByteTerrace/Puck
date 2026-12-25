@@ -23,7 +23,7 @@ import Texts
 
 const nowhere: u32 = greatest(u32)
 
-/// The name that stands where the author writes.
+// The name that stands where the author writes.
 const filler: [u8] = "zz_"
 
 // The numbers of the protocol for sorts of candidates.
@@ -40,7 +40,7 @@ const is_variant: u32 = 20
 const is_constant: u32 = 21
 const is_struct: u32 = 22
 
-/// Where the author writes.
+// Where the author writes.
 struct Place {
   of: u32               // the document,
   text: [u8]
@@ -249,7 +249,7 @@ positional fn data_of(r: &Supplies.Supply, first: [u8], second: [u8], third: [u8
 
 // ---- Items and members
 
-/// The node of the parameters of the function [item], or [nowhere].
+// The node of the parameters of the function [item], or [nowhere].
 positional fn parameters(tree: &Grammar.Tree, item: u32) -> u32 { return tree.child(item, .Parameters) }
 
 // What is written for a call of the function [item]: its names with a place for each value. [from] parameters come in
@@ -689,7 +689,7 @@ positional fn is_reserved(word: [u8]) -> bool {
 
 // ---- Calls
 
-/// The call around the cursor: the token of its name, or [nowhere], and which value the cursor is in, from 0.
+// The call around the cursor: the token of its name, or [nowhere], and which value the cursor is in, from 0.
 struct Call { name: u32 = nowhere nth: u32 = 0 open: u32 = 0 }
 
 positional fn call_around(p: &Place) -> Call {

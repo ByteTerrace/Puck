@@ -388,6 +388,14 @@ export positional fn moved_back(by: Change, at: u32) -> u32 {
   return moved(Change(start = by.start, end = by.now_end, now_end = by.end), at)
 }
 
+example {
+  let by = change_of("let more = 1", "let most = 1")
+  by.start == 6 and by.end == 8 and by.now_end == 8
+  let longer = change_of("a + b", "a + c + b")
+  moved(longer, 1) == 1 and moved(longer, 5) == 9
+  moved_back(longer, 9) == 5
+}
+
 // Has the remarks of [f] go with a change of their text. Those in what changed go.
 positional fn shift(f: &Facts, was: [u8], now: [u8]) {
   let by = change_of(was, now)
@@ -1101,6 +1109,8 @@ export positional fn units(text: [u8]) -> u32 {
   return count
 }
 
+example { units("aé😀") == 4 }
+
 /// Where a byte of [text] stands for an editor, which counts lines and columns from 0 and columns in UTF-16.
 export positional fn write_place(d: &Desk, text: [u8], at: u32) {
   let there = u64(address(text))
@@ -1146,6 +1156,13 @@ export positional fn byte_at(text: [u8], line: u32, column: u32) -> u32 {
     at = sat(at + bytes)
   }
   return sat(u32(min(at, length(text))))
+}
+
+example {
+  let text = "é = 1\n😀 = 2\n"
+  byte_at(text, 0, 1) == 2 and byte_at(text, 1, 2) == 11
+  // Behind the end of a line and of the text one gets these ends.
+  byte_at(text, 0, 99) == 6 and byte_at(text, 9, 0) == 16
 }
 
 /// Writes all of [all], which were said of [text].
