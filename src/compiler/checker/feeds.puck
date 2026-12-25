@@ -123,7 +123,7 @@ positional fn typed(c: &Checking.Checking, one: &Checking.Input) {
     return
   }
   // A seat gives zeros where nobody plays, and a port gives nothing until the value is there.
-  let is_begun = row.traits & (.can_start | .kept) == (.can_start | .kept) and row.traits & .begins_apart == .none
+  let is_begun = row.traits & (.can_start | .lodges) == (.can_start | .lodges) and row.traits & .begins_apart == .none
   let of = c.row(row.is.of)
   let is_places = row.is.form == .array and is_optional(of) and holds_struct(&c, of)
   let is_seat = (row.is.form == .record and is_begun) or is_places
