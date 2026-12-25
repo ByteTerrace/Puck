@@ -219,6 +219,13 @@ export positional fn whole_of(text: [u8], of: Decimal) -> u256? {
   return all.front
 }
 
+workload(n: u32 in 1..=30, seed: u64) {
+  let text = stack([u8; 40])
+  for i in 0..40 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  text[n] = ','
+  whole_of(text, read(text, 0))
+}
+
 positional fn whole(text: [u8]) -> u256? { return whole_of(text, read(text, 0)) }
 
 example {
@@ -269,6 +276,14 @@ export positional fn unit64_of(text: [u8], of: Decimal) -> unit64? {
   let size = steps_of(text, of, unit_bits) else { return none }
   let steps: i64 = (if of.is_negative then -i128(size) else i128(size)) else { return none }
   return unit_from_raw(steps)
+}
+
+workload(n: u32 in 1..=17, seed: u64) {
+  let text = stack([u8; 24])
+  for i in 0..24 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  store(u16, text, '0' | ('.' << 8))
+  text[n + 2] = ','
+  unit64_of(text, read(text, 0))
 }
 
 // The number [of] without its sign in steps of 2^-[point], rounded to the nearest and the even one of two, or `none` if
@@ -690,6 +705,10 @@ export positional fn written(of: Shortest, is_negative: bool, to: &[u8; Texts.lo
     w.write_number(abs(point - 1))
   }
   return w.to[0..w.used]
+}
+
+workload(bits: u64 in 0x3FF0000000000000..0x4090000000000000) {
+  written(shortest_of(bits, double), false, stack([u8; Texts.longest_number]))
 }
 
 positional fn doubled(text: [u8]) -> u64? { return bits_of(text, read(text, 0), double) }

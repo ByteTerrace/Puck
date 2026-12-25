@@ -37,12 +37,33 @@ export positional fn read_text(r: &Json.Reader, at: u64, more: &Supplies.Supply)
   return r.read_text(at)
 }
 
+// Texts without an escape, as most are.
+workload(n: u32 in 0..=40) {
+  let text = stack([u8; 80])
+  for i in 0..80 { text[i] = if i == 0 or i == n + 1 then '"' else 'a' }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  read_text(&stack(Json.Reader(text = text)), 0, &more)
+}
+
 /// Does that for the name of a member, as [Json.read_name] does.
 export positional fn read_name(r: &Json.Reader, at: u64, more: &Supplies.Supply) -> Json.Name {
   let own = r.read_name(at)
   if own.end != 0 or r.fault != .room { return own }
   give_room(&r, at, &more)
   return r.read_name(at)
+}
+
+workload(n: u32 in 2..=20) {
+  let text = stack([u8; 80])
+  for i in 0..80 { text[i] = if i == 0 or i == n + 1 then '"' else if i == n + 2 then ':' else 'a' }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  read_name(&stack(Json.Reader(text = text)), 0, &more)
 }
 
 // Has [r] write texts with escapes into as much room as the text at [at] can take, since each escape is longer than what
@@ -139,9 +160,27 @@ example {
   as_text(stack([97u8, 0xFF, 98, 0xC3]), &more) == "a\u{FFFD}b\u{FFFD}" and as_text("\u{E9}", &more) == "\u{E9}"
 }
 
+workload(n: u32 in 0..=60) {
+  let text = stack([u8; 60])
+  for i in 0..60 { text[i] = 'a' }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  as_text(text[0..n], &more)
+}
+
 /// Returns a writer over new room for a text whose size nobody knows. The code of [text_of] calls it.
 export positional fn writer(indent: u32 in 0..=16, is_canonical: bool, more: &Supplies.Supply) -> Json.Writer {
   return Json.Writer(to = more.zeros(usual_text), indent = indent, is_canonical = is_canonical)
+}
+
+workload(is_canonical: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  writer(0, is_canonical, &more)
 }
 
 /// Gives [w] room that just fits what was written, if that did not fit. Returns whether it has to be written once more.
@@ -185,6 +224,16 @@ export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) {
   more.push_all(&of.held, bytes)
 }
 
+workload(n: u32 in 1..=60) {
+  let text = stack([u8; 60])
+  for i in 0..60 { text[i] = '7' }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  add(&stack(Pieces), text[0..n], &more)
+}
+
 /// Returns the next value that is there as a whole, or `none` if none is yet. With [is_last] no piece will follow, so
 /// that a number at the end is a whole one, and what is left of a value that has no end is given as it is.
 export positional fn next(of: &Pieces, is_last: bool) -> [u8]? {
@@ -217,4 +266,16 @@ example {
   p.next(false) == " \"x\\\"y\"" and p.next(false) == none
   p.add("3", &more)
   p.next(true) == " 123" and p.next(true) == none and not more.short
+}
+
+workload(n: u32 in 1..=50) {
+  let text = stack([u8; 60])
+  for i in 0..60 { text[i] = if i == 0 then '[' else if i == n then ']' else '7' }
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let p = stack(Pieces)
+  p.add(text, &more)
+  next(&p, false)
 }

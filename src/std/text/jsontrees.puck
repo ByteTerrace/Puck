@@ -301,8 +301,20 @@ export positional fn digits(t: &Tree, at: u32) -> [u8] {
 /// Returns the whole number that [at] is, or `none` if it is none.
 export positional fn whole(t: &Tree, at: u32) -> i128? { return Json.whole(Json.look(digits(&t, at))) }
 
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  whole(&own.tree, own.tree.member(0, "id"))
+}
+
 /// Returns the `fixed64` nearest to the number that [at] is, or `none` if it is none or lies outside.
 export positional fn fixed(t: &Tree, at: u32) -> fixed64? { return Json.fixed(Json.look(digits(&t, at))) }
+
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  fixed(&own.tree, own.tree.member(0, "id"))
+}
 
 /// Returns whether [at] is `true`, or `none` if it is neither that nor `false`.
 export positional fn truth(t: &Tree, at: u32) -> bool? {
@@ -340,6 +352,12 @@ export positional fn member(t: &Tree, at: u32, name: [u8]) -> u32 {
   return found
 }
 
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  member(&own.tree, 0, "at")
+}
+
 /// Returns the member of a member of [from], as [names] lead there, or [nowhere].
 export positional fn at(t: &Tree, from: u32, names: [[u8]]) -> u32 {
   var own = from
@@ -356,6 +374,12 @@ workload(n: u32 in 0..=20, seed: u64) {
 /// Returns the text of the member [name] of the whole, or an empty one.
 export positional fn text_of(t: &Tree, name: [u8]) -> [u8] { return text(&t, member(&t, 0, name)) }
 
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  text_of(&own.tree, "name")
+}
+
 /// Returns the bytes of [at] as they stand in the source, a text with its quotes, or nothing if it is not there.
 export positional fn written(t: &Tree, at: u32) -> [u8] {
   let own = node(&t, at)
@@ -371,6 +395,12 @@ export positional fn written(t: &Tree, at: u32) -> [u8] {
   return Json.written_as(Json.Value(text = t.source, at = from))
 }
 
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  written(&own.tree, own.tree.member(0, "at"))
+}
+
 /// Returns the whole number that [at] is, also if it is written as a text of digits, or `none`. A part behind a point
 /// is dropped. Services write their seconds in all these ways.
 export positional fn amount(t: &Tree, at: u32) -> u64? {
@@ -379,8 +409,20 @@ export positional fn amount(t: &Tree, at: u32) -> u64? {
   return Texts.parse_u64(text = Texts.nth_part(text_at(&t, at), '.', 0))
 }
 
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  amount(&own.tree, own.tree.member(0, "id"))
+}
+
 /// Returns that for the member [name] of the whole.
 export positional fn amount_of(t: &Tree, name: [u8]) -> u64? { return amount(&t, member(&t, 0, name)) }
+
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  amount_of(&own.tree, "id")
+}
 
 /// Returns the element [nth] of the list [at], from 0 on, or [nowhere].
 export positional fn element(t: &Tree, at: u32, nth: u32) -> u32 {
@@ -388,6 +430,14 @@ export positional fn element(t: &Tree, at: u32, nth: u32) -> u32 {
   var one = first_of(&t, at)
   for _ in 0..nth { one = next(&t, at, one) }
   return one
+}
+
+workload(nth: u32 in 0..4) {
+  let own = stack(Tried)
+  own.arena.over(stack([u8; 4096]))
+  own.more.open(&own.arena.source)
+  let _ = own.tree.read_from("[1,[2,3],{},4]", &own.more)
+  element(&own.tree, 0, nth)
 }
 
 /// Returns the value that [pointer] leads to from [at] on, as RFC 6901 writes it, or [nowhere].
@@ -408,6 +458,12 @@ export positional fn find(t: &Tree, at: u32, pointer: [u8]) -> u32 {
     }
   }
   return own
+}
+
+workload(n: u32 in 0..=20, seed: u64) {
+  let own = stack(Tried)
+  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
+  find(&own.tree, 0, "/at/line")
 }
 
 positional fn member_of(t: &Tree, at: u32, part: [u8]) -> u32 {
