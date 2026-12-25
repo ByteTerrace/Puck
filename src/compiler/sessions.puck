@@ -2870,13 +2870,30 @@ export positional fn look_at(
     now.file = s.only(source, node)
     now.is_broken = length(file_at(file)[0].mistakes) > 0
     now.imports = s.read_links(&tree, node)
+    // [check] looks no further at a module that names itself, so nothing else of it is told here.
+    var is_told = true
+    for at in links..s.links.count {
+      let link = s.links.get(at) else { break }
+      if link.name != was.name { continue }
+      let text = if link.is_import then itself else names_itself
+      s.say(
+        source = source,
+        code = .N013,
+        start = link.start,
+        end = link.end,
+        text = text,
+        first = was.name,
+        second = was.name,
+      )
+      is_told = false
+    }
     let _ = s.parts.set(index = k, item = now)
     var one = Look(part = k)
     if now.file != file { one.own = now.file }
     one.made = s.ask(k, asked)
     is_whole = one.made != 0
     s.room.push(&to, one)
-    if is_whole {
+    if is_whole and is_told {
       let book = &checked_at(one.made)[0].checking.told.book
       s.tell_found(k, book.mistakes.used(), book.edits.used(), book.words.used())
     }

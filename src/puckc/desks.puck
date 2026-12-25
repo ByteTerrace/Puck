@@ -332,7 +332,11 @@ export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> boo
   let count = min(length(version), length(own.version_room))
   Views.copy(to = &own.version_room[0..count], from = version[0..count])
   own.version = own.version_room[0..count]
-  if own.file != 0 and text_at(own.file) == text { return true }
+  if own.file != 0 and text_at(own.file) == text {
+    // The editor waits for what is said of this version all the same.
+    own.is_new = true
+    return true
+  }
   let made = u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
   if made == 0 { return false }
   let was = own.file
@@ -359,6 +363,8 @@ export positional fn close_document(d: &Desk, at: u32) {
   forget_text(&d, own.path)
   leave(&d, was)
   stale(&d, own.path)
+  // What was wrong with a text that nobody saved is gone with it.
+  publish(&d, at)
 }
 
 /// Where two texts differ: up to [start] they are the same, and behind [end] of the first and [now_end] of the second.
@@ -385,6 +391,9 @@ export positional fn moved(by: Change, at: u32) -> u32 {
   if at <= by.start { return at }
   return if at >= by.end then sat(sat(at - by.end) + by.now_end) else by.start
 }
+
+/// Whether something of the bytes [start] to [end] of the first text of [by] is not in the second any more.
+export positional fn is_touched(by: Change, start: u32, end: u32) -> bool { return start < by.end and end > by.start }
 
 /// Where the byte [at] of the second text of [by] lies in the first.
 export positional fn moved_back(by: Change, at: u32) -> u32 {
@@ -714,6 +723,17 @@ positional fn is_in_world(file: u64, at: u32) -> bool {
   return false
 }
 
+// Whether the byte [at] of [tree] lies in a block of tests.
+positional fn is_in_test(tree: &Grammar.Tree, at: u32) -> bool {
+  for k in 1..max(1, tree.node(0).next) {
+    let kind = tree.kind(k)
+    if kind != .Example and kind != .Identity { continue }
+    let span = tree.span(k)
+    if span.start <= at and at < span.end { return true }
+  }
+  return false
+}
+
 // Puts what is wrong with the comments of the text [file] behind [f].
 positional fn put_comments(d: &Desk, f: &Facts, s: &Sessions.Session, source: u32, file: u64) {
   let m = &shell(&d)[0]
@@ -772,9 +792,11 @@ export positional fn look(d: &Desk, at: u32) -> bool {
   let from = &held[0] else { return true }
   let source = source_in(&from, own.path)
   if source == nowhere or needs_whole(&from.session, source, own.file) {
-    // Only the check of the program finds what else belongs to it now.
+    // Only the check of the program finds what else belongs to it now. Until then the grammar is all that is known.
     accept(&d, at)
     own.is_new = false
+    own.is_rough = false
+    tell_grammar(&d, at)
     return true
   }
   let known = from.number
@@ -897,8 +919,14 @@ positional fn walk(d: &Desk, s: &Sessions.Session, source: u32, file: u64, only:
     to.file = file
     to.only = only
     put_grammar(&to, file)
-    for one in s.messages.used() { put_remark(&to, .look, one) }
-    if length(file_at(file)[0].mistakes) == 0 { put_comments(&d, &to, &s, source, file) }
+    // Beside a mistake of the grammar nobody looks at the tests, but what they name counts for the module.
+    let is_broken = length(file_at(file)[0].mistakes) > 0
+    let tree = &file_at(file)[0].tree
+    for one in s.messages.used() {
+      let counts = not is_broken or one.said.code == .N013 or not is_in_test(&tree, one.said.start)
+      if counts { put_remark(&to, .look, one) }
+    }
+    put_comments(&d, &to, &s, source, file)
     let names = stack(Lists.List(u8))
     let worths = stack(Lists.List(u8))
     for one in found.used() {
@@ -1378,7 +1406,8 @@ export positional fn go_on(d: &Desk) -> u64 {
   }
   for k in 0..d.programs.count {
     let p = d.programs.get(k) else { break }
-    var is_used = false
+    // What was said of a program once has to stay true, whether a text of it is open or not.
+    var is_used = p.held != 0
     for n in 0..d.documents.count {
       if let one = &document(&d, n)[0] { if one.is_open and one.program == k { is_used = true } }
     }
@@ -1393,7 +1422,7 @@ export positional fn go_on(d: &Desk) -> u64 {
   return least
 }
 
-// Tells what the parser says of the document [at], whose program nobody has checked yet.
+// Tells what the parser says of the document [at], which only the check of its program can say more of.
 positional fn tell_grammar(d: &Desk, at: u32) {
   let own = &document(&d, at)[0] else { return }
   if own.facts.file == own.file { return }

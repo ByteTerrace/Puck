@@ -381,6 +381,7 @@ positional fn put_uses(
     // A use of the module itself has no name behind it.
     if goal.name == "" and one.name != "" { continue }
     var made = as
+    if Desks.is_touched(by, one.start, one.end) { continue }
     made.start = Desks.moved(by, one.start)
     made.end = Desks.moved(by, one.end)
     made.use = one.use
@@ -416,6 +417,7 @@ export positional fn uses_in(d: &Desks.Desk, of: u32, goal: &Goal, room: &Suppli
   let one = stack(Named)
   while next(&rest, &one) bound nowhere {
     if one.home != "local" or one.name != goal.name or one.member != goal.member { continue }
+    if Desks.is_touched(since, one.start, one.end) { continue }
     var made = as
     made.start = Desks.moved(since, one.start)
     made.end = Desks.moved(since, one.end)
