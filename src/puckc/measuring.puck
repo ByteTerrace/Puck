@@ -166,6 +166,7 @@ struct Row {
   is_left_out: bool = false  // Whether it is a line that `when` never lets this version use, of which nobody is told.
   cases: u32 = 0
   longest: u32 = 0     // How many of them take the most steps.
+  isa: u32 = 0         // Which target its code is for ([TrialCode.isa]).
   unclear: u32 = 0     // How many more were left out ([Workloads.Cases.unclear]).
   batch: u64 = 0
   rounds: u32 = 0
@@ -187,8 +188,10 @@ struct Work {
   bench: u64           // The address of the bench, which lies in memory of the system.
   clock: u64
   now: u64
-  isa: u32             // Which target their code is for, as [TrialCode.isa] says it,
-  upper: bool          // whether the model is that of the upper processor,
+  // How many rows have code that is the same for both targets, that of the baseline one and that of the upper one, in
+  // the order of [TrialCode.isa].
+  targets: [u64; 3]
+  upper: bool          // Whether the model is that of the upper processor,
   cycles: u32          // and how many of its cycles
   picoseconds: u32     // are so many picoseconds.
   seed: u64
@@ -647,7 +650,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   let image = b.image
   b.code.take_frame(Probes.frame_bytes)
   w.frame = u64(address(b.code.frame))
-  w.isa = b.code.isa(image)
+  row.isa = b.code.isa(image)
   w.upper = b.core.upper
   w.cycles = b.core.cycles
   w.picoseconds = b.core.picoseconds
@@ -1297,6 +1300,11 @@ positional fn is_far(loop: Loop, empty: i64, model: i64) -> bool {
   return 4 * i128(left) > 5 * i128(model) or 4 * i128(left) < 3 * i128(model)
 }
 
+// Which target the code is for that [TrialCode.isa] calls [isa].
+positional fn target(isa: u32) -> [u8] {
+  return if isa == 2 then "the upper target" else if isa == 1 then "the baseline target" else "both targets"
+}
+
 // What stands above the first row.
 positional fn say_machine(w: &Work, p: &Excerpts.Page) {
   let r = &p.room
@@ -1314,11 +1322,7 @@ positional fn say_machine(w: &Work, p: &Excerpts.Page) {
   p.write(hundredths(&r, wrap(i64(w.hertz / 1000000))))
   p.write(" GHz.")
   if not w.is_preferred { p.write(" The system did not let the thread run before others.") }
-  let isa = w.isa
-  p.write(if isa == 2 then "\nThe code is that of the upper target"
-      else if isa == 1 then "\nThe code is that of the baseline target"
-      else "\nThe code is the same for both targets")
-  p.write(", and the model is that of ")
+  p.write("\nThe model is that of ")
   p.write(if w.upper then "Zen 4 (the Steam Machine)" else "Zen 2 (the Steam Deck)")
   p.write(".\nA call takes what a loop of 2n calls takes more than one of n. `empty` is the same loop around a ")
   p.write("function that does\nnothing, and for calls that wait around one that gives its first argument back. ")
@@ -1467,6 +1471,8 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     return
   }
   w.rows = sat(w.rows + 1)
+  let kind = min(row.isa, 2)
+  w.targets[kind] = sat(w.targets[kind] + 1)
   let first = &row.first
   let is_far = is_far(first.alone, row.empty.middle, first.usual)
       and (not first.has_chain or is_far(first.chained, row.link.middle, first.chains))
@@ -1527,7 +1533,9 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
   p.write_number(row.batch)
   p.write(" and ")
   p.write_number(sat(2 * row.batch))
-  p.write(" calls\n")
+  p.write(" calls; code for ")
+  p.write(target(row.isa))
+  p.write("\n")
   label(&p, "cycles a call", 18)
   p.write("    least   middle    empty      net    model  ratio   ns: least   middle\n")
   if row.has_second {
@@ -1579,6 +1587,16 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
     p.write(" at most. ")
     p.write_number(w.far)
     p.write(" are more than a quarter from the model in both loops (*).\n")
+    var is_first = true
+    for isa: u32 in 0..3 {
+      if w.targets[isa] == 0 { continue }
+      p.write(if is_first then "The code of " else ", that of ")
+      is_first = false
+      p.write_number(w.targets[isa])
+      p.write(" rows is for ")
+      p.write(target(isa))
+    }
+    p.write(".\n")
   }
   let gone = sat(sat(sat(w.dropped[1] + w.dropped[2]) + sat(w.dropped[3] + w.dropped[4])) + w.dropped[5])
   p.write("Of ")
@@ -1712,6 +1730,8 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
   w.rows = sat(w.rows + 1)
   p.write(",\"cycles\":\"")
   p.write(if w.counts then "core" else "time")
+  p.write("\",\"target\":\"")
+  p.write(if row.isa == 2 then "upper" else if row.isa == 1 then "baseline" else "both")
   p.write("\",\"cases\":")
   p.write_number(row.cases)
   p.write(",\"longest\":")
