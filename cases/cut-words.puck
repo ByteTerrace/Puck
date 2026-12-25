@@ -1,0 +1,564 @@
+/// What is joined behind selection, tried beside its neighbours: an operation on words, what takes the low bits of its
+/// result, and what reads those. The compiler may make one instruction of the three, and which one hangs on all of
+/// them.
+///
+/// The table at the end has a block for each operation. It says it in two ways: as code, and what comes out for the
+/// numbers themselves, which are worked out in 256 bits. The two share no step. A block goes over all types of a word
+/// and tries each [Cell] with all [inputs].
+///
+/// Where one fails, `cell = Cell(cut = .u32, reader = .place)` says which code is wrong: `own.a = wrap(u32(a + b))`.
+/// Observed is the width of the type and two digits for the input, from 1, and that below 0 for a type with a sign.
+///
+/// Another operation is one more block. Another reader is a variant of [Reader], its code in [ask] or [keep], and in
+/// [wanted] what that has to leave.
+module CutWords
+
+/// What takes the low bits of a word, and as a number of which type.
+export enum Cut: u8 { whole = 0 u64 = 1 u32 = 2 i32 = 3 u16 = 4 u8 = 5 i8 = 6 }
+
+/// What reads them. Those up to [Reader.fits] read a number of the type of the cut, and the others a word again.
+export enum Reader: u8 {
+  given = 0            /// A return.
+  zero = 1             /// A comparison with zero as a truth value,
+  chosen = 2           /// for a choice,
+  branched = 3         /// and for a jump, where the operands lie in memory.
+  negative = 4         /// The same for whether it is below zero.
+  below = 5            /// A comparison with another number,
+  number = 6           /// and with a constant.
+  signs = 7            /// Two choices beside each other that both compare it with zero.
+  added = 8            /// A sum of the type of the cut,
+  shared = 9           /// the bits that it has in common with another number,
+  fits = 10            /// and a sum that asks for its carry.
+  both = 11            /// It is not cut alone: the whole word is stored too.
+  place = 12           /// It goes back to the word that it was read from: a member,
+  element = 13         /// and an element.
+  widened = 14         /// The first operand is a number of 32 bits in memory.
+  /// The operands are the low part of words that have other bits, and it goes back to one of these.
+  dirty = 15
+  turns = 16           /// It goes along from turn to turn of a loop, and the one of the turn before too.
+  /// The second operand and the count are zero in the only turn of a loop that something can leave by `continue`. That
+  /// is found once the operations are chosen.
+  late = 17
+  late_first = 18      /// The same for the first operand.
+}
+
+/// One place of the matrix.
+export struct Cell { cut: Cut reader: Reader }
+
+struct Own {
+  a: T
+  b: T
+  row: [T; 2]
+  low: [u64; 2]        // The words of `dirty`, for a type of up to 32 bits,
+  wide: [u128; 2]      // and for others.
+  small: [u32; 2]
+  n: u32
+  at: u32 in 0..2
+  turns: u32
+} where T in any
+
+// What a call gave and what it left, as bits.
+struct Seen { gives: u128 = 0 a: u128 = 0 b: u128 = 0 row: u128 = 0 low: u64 = 0 wide: u128 = 0 }
+
+struct Input { a: u128 b: u128 n: u32 }
+
+const inputs: [Input] = [
+  // Both have the same bits, all of them above a cut.
+  Input(a = 0x00000001000000010000000100000000, b = 0x00000001000000010000000100000000, n = 32),
+  Input(a = 0x00010000000100000001000000010000, b = 0x00010000000100000001000000010000, n = 16),
+  Input(a = 0x01000100010001000100010001000100, b = 0x01000100010001000100010001000100, n = 8),
+  // Something goes out of the whole word, and out of a part of it.
+  Input(a = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, b = 1, n = 0),
+  Input(a = 0xFFFFFFFF, b = 1, n = 31),
+  // Each part has the sign alone, or all but that.
+  Input(a = 0x80000000000000008000000080008080, b = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, n = 1),
+  Input(a = 0x80000000000000008000000000000000, b = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, n = 64),
+  Input(a = 0x80000000, b = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, n = 65),
+  Input(a = 0x7FFFFFFFFFFFFFFF7FFFFFFF7FFF7F7F, b = 0xFFFFFFFF0000000080000000, n = 63),
+  Input(a = 0x9E3779B97F4A7C15F39CC0605CEDC834, b = 0x1082276BF3A27251F86C6A11D0C18E95, n = 97)
+]
+
+positional fn raw(v: T) -> u128 where T in integer { return wrap(v) }
+
+positional fn to_u64(w: T) -> u64 where T in integer { return wrap(w) }
+positional fn to_u32(w: T) -> u32 where T in integer { return wrap(w) }
+positional fn to_i32(w: T) -> i32 where T in integer { return wrap(w) }
+positional fn to_u16(w: T) -> u16 where T in integer { return wrap(w) }
+positional fn to_u8(w: T) -> u8 where T in integer { return wrap(w) }
+positional fn to_i8(w: T) -> i8 where T in integer { return wrap(w) }
+
+// ---- The code
+
+// The readers of a number `made` of operands in registers, or `loaded` from memory.
+positional fn ask(reader: Reader, other: T, made: fn() -> T, loaded: fn() -> T, move: fn()) -> u128 where T in integer {
+  match reader {
+    given { return raw(made()) }
+    zero { return if made() == 0 then 1 else 0 }
+    chosen { return if made() == 0 then raw(other) else 7 }
+    branched {
+      if loaded() != 0 { move() }
+      return 0
+    }
+    negative {
+      if loaded() < 0 { move() }
+      return 0
+    }
+    below { return if made() < other then 1 else 0 }
+    number { return if made() == 0x70 then 1 else 0 }
+    signs {
+      let v = made()
+      let first = raw(if v < 0 then other else 3)
+      let second = raw(if v <= 0 then 5 else other)
+      return wrap(first * 3 + second)
+    }
+    added { return raw(wrap(made() + other)) }
+    shared { return raw(made() & other) }
+    fits { return raw(loaded() + other else 0) }
+    else { return 0 }
+  }
+}
+
+// The low part of a word that has more.
+positional fn part(low: u64, wide: u128, like: T) -> T where T in integer {
+  if bits(T) <= 32 { return wrap(low) }
+  return wrap(wide)
+}
+
+// The readers that keep it in a word.
+positional fn keep(
+  reader: Reader,
+  own: &Own(T),
+  y: T,
+  n: u32,
+  by: fn(a: T, b: T, n: u32) -> T,
+  cut: fn(w: T) -> T,
+) where T in integer {
+  match reader {
+    both {
+      let w = by(a = own.a, b = y, n = n)
+      own.a = w
+      own.b = cut(w = w)
+    }
+    place { own.a = cut(w = by(a = own.a, b = y, n = n)) }
+    element { own.row[own.at] = cut(w = by(a = own.row[own.at], b = y, n = n)) }
+    widened { own.a = cut(w = by(a = wrap(T(own.small[1])), b = y, n = n)) }
+    dirty {
+      let v = cut(w = by(a = part(own.low[0], own.wide[0], y), b = part(own.low[1], own.wide[1], y), n = n))
+      if bits(T) <= 32 { own.low[0] = wrap(v) } else { own.wide[0] = wrap(v) }
+    }
+    turns {
+      var now = own.a
+      var before = y
+      for _ in 0..own.turns {
+        before = now
+        now = cut(w = by(a = now, b = y, n = n))
+      }
+      own.a = now
+      own.b = before
+    }
+    late {
+      var now = own.a
+      var other: T = 0
+      var count: u32 = 0
+      for _ in 0..1 {
+        if own.turns == 9 { continue }
+        now = cut(w = by(a = now, b = other, n = count))
+        other = y
+        count = n
+      }
+      own.a = now
+      own.b = other
+      own.n = count
+    }
+    late_first {
+      var now = y
+      var other: T = 0
+      for _ in 0..1 {
+        if own.turns == 9 { continue }
+        now = cut(w = by(a = other, b = now, n = n))
+        other = y
+      }
+      own.a = now
+      own.b = other
+    }
+    else { }
+  }
+}
+
+// Runs the code of [cell] and returns what it gives, or `none` where a word of this type is not cut so: each is cut to
+// half of its bits, and to what a register holds in another way.
+positional fn run(
+  cell: Cell,
+  own: &Own(T),
+  y: T,
+  n: u32,
+  by: fn(a: T, b: T, n: u32) -> T,
+  made: fn() -> T,
+  loaded: fn() -> T,
+  move: fn(),
+) -> u128? where T in integer {
+  let r = cell.reader
+  match cell.cut {
+    whole {
+      if bits(T) == 128 { return none }
+      if u8(r) < u8(Reader.both) { return ask(r, y, () { made() }, () { loaded() }, move) }
+      keep(r, &own, y, n, by, (w) { w })
+    }
+    u64 {
+      if bits(T) != 128 { return none }
+      if u8(r) < u8(Reader.both) { return ask(r, to_u64(y), () { to_u64(made()) }, () { to_u64(loaded()) }, move) }
+      keep(r, &own, y, n, by, (w) { wrap(T(to_u64(w))) })
+    }
+    u32 {
+      if bits(T) == 32 { return none }
+      if u8(r) < u8(Reader.both) { return ask(r, to_u32(y), () { to_u32(made()) }, () { to_u32(loaded()) }, move) }
+      keep(r, &own, y, n, by, (w) { wrap(T(to_u32(w))) })
+    }
+    i32 {
+      if bits(T) == 32 { return none }
+      if u8(r) < u8(Reader.both) { return ask(r, to_i32(y), () { to_i32(made()) }, () { to_i32(loaded()) }, move) }
+      keep(r, &own, y, n, by, (w) { wrap(T(to_i32(w))) })
+    }
+    u16 {
+      if bits(T) != 32 { return none }
+      if u8(r) < u8(Reader.both) { return ask(r, to_u16(y), () { to_u16(made()) }, () { to_u16(loaded()) }, move) }
+      keep(r, &own, y, n, by, (w) { wrap(T(to_u16(w))) })
+    }
+    u8 {
+      if bits(T) != 64 { return none }
+      if u8(r) < u8(Reader.both) { return ask(r, to_u8(y), () { to_u8(made()) }, () { to_u8(loaded()) }, move) }
+      keep(r, &own, y, n, by, (w) { wrap(T(to_u8(w))) })
+    }
+    i8 {
+      if bits(T) != 32 { return none }
+      if u8(r) < u8(Reader.both) { return ask(r, to_i8(y), () { to_i8(made()) }, () { to_i8(loaded()) }, move) }
+      keep(r, &own, y, n, by, (w) { wrap(T(to_i8(w))) })
+    }
+  }
+  return 0
+}
+
+// ---- What it says
+
+// A type of numbers.
+struct Sort { width: u32 in 1..=128 signed: bool }
+
+// The number that the lowest bits of `of` are in the type [as].
+positional fn low(of: i256, as: Sort) -> i256 in -past..=past {
+  let up = 256 - as.width
+  if as.signed { return clamp((of << up) >> up, -past, past) }
+  let all: u256 = wrap(of)
+  return clamp((all << up) >> up, 0, u256(past))
+}
+
+const past: i256 = 1 << 128
+const cuts: [Sort] = [
+  Sort(width = 128, signed = false),
+  Sort(width = 64, signed = false),
+  Sort(width = 32, signed = false),
+  Sort(width = 32, signed = true),
+  Sort(width = 16, signed = false),
+  Sort(width = 8, signed = false),
+  Sort(width = 8, signed = true)
+]
+
+// What the code of [cell] has to give and to leave for the operands [a], [b] and [n] of the sort [word], where `exact`
+// gives the result of the operation as a number.
+positional fn wanted(
+  cell: Cell,
+  word: Sort,
+  start: Seen,
+  a: i256 in -past..=past,
+  b: i256 in -past..=past,
+  n: u32,
+  exact: fn(a: i256 in -past..=past, b: i256 in -past..=past, n: u32) -> i256,
+) -> Seen {
+  let r = cell.reader
+  let cut = if cell.cut == .whole then word else cuts[u8(cell.cut)]
+  let first = if r == .late_first then 0 else if r == .widened then low(a & 0xFFFFFFFF, word) else a
+  let second = if r == .late then 0 else b
+  let whole = low(exact(a = first, b = second, n = if r == .late then 0 else n), word)
+  let v = low(whole, cut)
+  let other = low(b, cut)
+  // As it lies in a word again.
+  let kept = low(v, word)
+  var seen = start
+  match r {
+    given { seen.gives = raw(v) }
+    zero { seen.gives = if v == 0 then 1 else 0 }
+    chosen { seen.gives = if v == 0 then raw(other) else 7 }
+    branched { if v != 0 { seen.b = seen.a } }
+    negative { if v < 0 { seen.b = seen.a } }
+    below { seen.gives = if v < other then 1 else 0 }
+    number { seen.gives = if v == 0x70 then 1 else 0 }
+    signs { seen.gives = wrap((if v < 0 then raw(other) else 3) * 3 + (if v <= 0 then 5 else raw(other))) }
+    added { seen.gives = raw(low(v + other, cut)) }
+    shared { seen.gives = raw(v & other) }
+    fits { seen.gives = if low(v + other, cut) == v + other then raw(v + other) else 0 }
+    both {
+      seen.a = raw(whole)
+      seen.b = raw(kept)
+    }
+    place, widened, late, late_first { seen.a = raw(kept) }
+    element { seen.row = raw(kept) }
+    dirty { if word.width <= 32 { seen.low = wrap(kept) } else { seen.wide = raw(kept) } }
+    turns {
+      seen.a = raw(low(low(low(exact(a = kept, b = b, n = n), word), cut), word))
+      seen.b = raw(kept)
+    }
+  }
+  return seen
+}
+
+// [v], or [other] where that is past an end of the type.
+positional fn held(v: i256, least: i256, most: i256, other: i256) -> i256 {
+  return if v < least or v > most then other else v
+}
+
+// The lowest [width] bits of [v] turned up by [n].
+positional fn turned(v: i256, n: u32 in 0..128, width: u32 in 1..=128) -> i256 {
+  return wrap(v * (1i256 << n)) | (v >> (width - min(n, width)))
+}
+
+// ---- Both
+
+// The number [v] in the low bits of a word that has others above it.
+positional fn among(v: T) -> u128 where T in integer {
+  let width = bits(T)
+  if width >= 128 { return raw(v) }
+  let mask = (1u128 << width) - 1
+  return (0x9E3779B97F4A7C159E3779B97F4A7C15 & ~mask) | (raw(v) & mask)
+}
+
+// Tries [cell] with all inputs, for the operation `by` on words and `exact` on numbers. Returns 0, or where they are not
+// the same what the head of this file says.
+positional fn differs(
+  cell: Cell,
+  like: T,
+  by: fn(a: T, b: T, n: u32) -> T,
+  exact: fn(a: i256 in -past..=past, b: i256 in -past..=past, n: u32) -> i256,
+) -> i32 where T in u32, i32, u64, i64, u128, i128 {
+  let word = Sort(width = bits(T), signed = least(T) < 0)
+  for k in 0..length(inputs) {
+    let input = inputs[k]
+    let a: T = wrap(input.a)
+    let b: T = wrap(input.b)
+    let n = input.n % bits(T)
+    let own = stack(Own(T))
+    own.a = a
+    own.b = b
+    own.n = n
+    own.at = 1
+    own.turns = 2
+    own.row[1] = a
+    own.small[1] = wrap(u32(raw(a) & 0xFFFFFFFF))
+    own.wide[0] = among(a)
+    own.wide[1] = among(b)
+    for j in 0..2 { own.low[j] = wrap(u64(own.wide[j])) }
+    let start = Seen(a = raw(a), b = raw(b), row = raw(a), low = own.low[0], wide = own.wide[0])
+    let gives = run(
+      cell,
+      &own,
+      b,
+      n,
+      by,
+      () { by(a = a, b = b, n = n) },
+      () { by(a = own.a, b = own.b, n = own.n) },
+      () { own.b = own.a },
+    ) else { return 0 }
+    let seen = Seen(
+      gives = gives,
+      a = raw(own.a),
+      b = raw(own.b),
+      row = raw(own.row[1]),
+      low = own.low[0],
+      wide = own.wide[0],
+    )
+    if seen != wanted(cell, word, start, i256(a), i256(b), n, exact) {
+      let at = i32(100 * u32(bits(T)) + k + 1)
+      return if word.signed then -at else at
+    }
+  }
+  return 0
+}
+
+// ---- The table
+
+/// The types of a word whose sign no operation asks for.
+export fn word(of: T) -> T where T in u32, u64, u128 { return of }
+
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(a + b) }, (a, b, n) { a + b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(a - b) }, (a, b, n) { a - b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(a * b) }, (a, b, n) { wrap(a * b) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a & b }, (a, b, n) { a & b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a | b }, (a, b, n) { a | b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a ^ b }, (a, b, n) { a ^ b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a & ~b }, (a, b, n) { a & ~b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a << (n % bits(T)) }, (a, b, n) { a << (n % bits(T)) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a << (b & (bits(T) - 1)) }, (a, b, n) { a << (b & (bits(T) - 1)) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { (a << (n % bits(T))) | (a >> ((bits(T) - n % bits(T)) % bits(T))) },
+    (a, b, n) { turned(a, n % bits(T), bits(T)) },
+  ) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a & 0x70 }, (a, b, n) { a & 0x70 }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { (a >> 5) & 0x3F }, (a, b, n) { (a >> 5) & 0x3F }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(a + b + 7) }, (a, b, n) { a + b + 7 }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(a * 8 + b) }, (a, b, n) { a * 8 + b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(a + b + (n & 1)) }, (a, b, n) { a + b + (n & 1) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a ^ (T(1) << (n % bits(T))) }, (a, b, n) { a ^ (1i256 << (n % bits(T))) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { a & wrap((T(1) << (n % bits(T))) - 1) },
+    (a, b, n) { a & wrap((1i256 << (n % bits(T))) - 1) },
+  ) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { (a + b else wrap(b - a)) },
+    (a, b, n) { held(a + b, least(T), greatest(T), b - a) },
+  ) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { (a - b else wrap(b * 3)) },
+    (a, b, n) { held(a - b, least(T), greatest(T), b * 3) },
+  ) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { (a * b else a ^ b) },
+    (a, b, n) { held(wrap(a * b), least(T), greatest(T), a ^ b) },
+  ) == 0
+}
+
+/// And those of one that has a sign.
+export fn signed_word(of: T) -> T where T in i32, i64, i128 { return of }
+
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(a + b) }, (a, b, n) { a + b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { wrap(0 - a) }, (a, b, n) { -a }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a & b }, (a, b, n) { a & b }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a >> (n % bits(T)) }, (a, b, n) { a >> (n % bits(T)) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { (a >> (n % bits(T))) & 1 }, (a, b, n) { (a >> (n % bits(T))) & 1 }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { (a >> (bits(T) - 4)) & 0x1FF }, (a, b, n) { (a >> (bits(T) - 4)) & 0x1FF }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { a & wrap(a - 1) }, (a, b, n) { a & (a - 1) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { min(a, b) }, (a, b, n) { min(a, b) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { max(a, wrap(0 - a)) }, (a, b, n) { if a == least(T) then a else max(a, -a) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { if a < b then wrap(a + b) else a }, (a, b, n) { if a < b then a + b else a }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { (a + b else b) }, (a, b, n) { held(a + b, least(T), greatest(T), b) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { (a - b else b) }, (a, b, n) { held(a - b, least(T), greatest(T), b) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { (a * b else b) }, (a, b, n) { held(wrap(a * b), least(T), greatest(T), b) }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { sat(a + b) }, (a, b, n) { clamp(a + b, least(T), greatest(T)) }) == 0
+}
+
+// Adds the carry out of a sum to that sum, and takes the borrow out of a difference away from that.
+positional fn chained(a: T, b: T, carry: bool) -> T where T in u64 {
+  let one = add_carry(a = a, b = b, carry = carry)
+  return add_carry(a = one.sum, b = 0, carry = one.carry).sum
+}
+positional fn unchained(a: T, b: T, borrow: bool) -> T where T in u64 {
+  let one = sub_borrow(a = a, b = b, borrow = borrow)
+  return sub_borrow(a = one.difference, b = 0, borrow = one.borrow).difference
+}
+
+/// And the one that has a carry as an operand.
+export fn long_word(of: T) -> T where T in u64 { return of }
+
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { add_carry(a = a, b = b, carry = n % 2 == 1).sum }, (a, b, n) { a + b + n % 2 }) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { if add_carry(a = a, b = b, carry = n % 2 == 1).carry then 1 else 0 },
+    (a, b, n) { (a + b + n % 2) >> 64 },
+  ) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { chained(a, b, n % 2 == 1) },
+    (a, b, n) { a + b + n % 2 + ((a + b + n % 2) >> 64) },
+  ) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(
+    cell,
+    like,
+    (a, b, n) { unchained(a, b, n % 2 == 1) },
+    (a, b, n) { a - b - n % 2 - (if a < b + n % 2 then 1 else 0) },
+  ) == 0
+}
+property(cell: Cell, like: T in 0..=0) {
+  differs(cell, like, (a, b, n) { rotl(a, T(n)) }, (a, b, n) { turned(a, n % 64, 64) }) == 0
+}
