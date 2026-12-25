@@ -2614,6 +2614,12 @@ struct Several {
   aligns: bool = false
 }
 
+// Whether the loop reads two buffers.
+positional fn reads_two(l: &Apart.Loop) -> bool {
+  let one = first(for it in l.accesses.used() where not it.writes) else { return false }
+  return any(for it in l.accesses.used() { not it.writes and it.whole.base != one.whole.base })
+}
+
 // What one block of the loop does.
 struct Work {
   loads: u32
@@ -2634,6 +2640,8 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   let bytes = type.kind.bytes()
   if op == .multiply { return if bytes == 2 then 1 else 9 }
   if op == .least or op == .greatest { return if bytes == 8 then 9 else 1 }
+  // One unit chooses, and the same one alone tells which of two words is greater.
+  if op == .select or (op.within(.less, .at_least) and c.type(c.read_at(at, 0)).kind.bytes() == 8) { return 3 }
   if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
   return if op == .lanes_pairs or op == .lanes_sum then 3 else 1
 }
@@ -2693,15 +2701,18 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, begins_anew: b
 
 // What the price model says of these for Zen 2, with 1,003 numbers of 32 bits in cycles, one block a turn and then as
 // here: the greatest 160 and 93, a sum 168 and 100, a count of what is greater 170 and 149, a sum with a number that is
-// stored 189 and 150, a copy 179 and 132, a clamp 192 and 152, a place where a number is 162 and 127. Where a block has
-// three operations or more and gathers, these take all units, and it is as fast alone.
+// stored 189 and 150, a clamp 192 and 152, a place where a number is 162 and 127. Where a block has three operations or
+// more and gathers, these take all units, and it is as fast alone.
 //
 // The place of a store with an index takes a unit that loads have too. Where a turn loads twice as often as it stores
-// that is the limit, so there the stores have registers of their own for their places: a sum of two rows into a third
-// takes 191 cycles and then 168, and one that is held to the ends of its type 335 and 285.
+// that is the limit, as for the bits of a big integer that move up or down. There the stores have registers of their own
+// for their places.
 //
 // The way in asks once more, the registers have to begin and to come together, and one more loop ends. 32 blocks bring
 // that in where half a cycle a block is saved or where a block stores, and 64 where less is.
+//
+// A loop that reads two buffers or copies one has one block a turn. The model gives it 154 cycles in place of 205 for the
+// sum of two rows, and 160 in place of 191 for a copy, but a Steam Deck takes 420 and 427, and 373 and 377 (2026-12-25).
 //
 // On the upper target a block of 64 bytes takes the only unit that loads or stores so many for as long as the rest of a
 // turn takes. By the model two or four of them a turn are no faster, at any length.
@@ -2713,8 +2724,8 @@ positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several 
   if b.marking { return Several() }
   let does = work_of(&c, &l, &b, false)
   if does.other or b.unfit { return Several() }
+  if reads_two(&l) or (does.stores != 0 and does.loads != 0 and does.lanes == 0) { return Several() }
   if l.leaves {
-    // What compares two rows and nothing else is held up by its loads.
     return if does.lanes <= 3 and does.lanes >= does.loads then Several(by = 4, line = 2 * long) else Several()
   }
   if does.stores != 0 {
@@ -2725,12 +2736,7 @@ positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several 
     if does.loads > does.stores {
       return Several(by = 4, sums = sums, line = 2 * long, walks = true, aligns = aligns)
     }
-    return Several(
-      by = if does.lanes == 1 or (does.lanes == 0 and does.loads != 0) then 2 else 4,
-      sums = sums,
-      line = long,
-      aligns = aligns,
-    )
+    return Several(by = if does.lanes == 1 then 2 else 4, sums = sums, line = long, aligns = aligns)
   }
   // In sixths of a cycle: three units work on lanes, and two load.
   let less = 6 * i64(does.chain) - max(2 * i64(does.lanes), 3 * i64(does.loads))
