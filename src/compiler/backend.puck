@@ -185,6 +185,8 @@ positional fn pass(
     // Values that memory hid are numbers and equal ones now.
     Values.number(&c, &given, &found, &b.loop.facts)
     Unused.remove(&c)
+    // A side that read what a register has costs nothing now.
+    Regions.choose(&c)
   }
   let _ = Rooms.run(&c)
   if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }

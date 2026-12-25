@@ -973,6 +973,28 @@ fn @in_order(%to: ptr) -> () effect sim {
 
 example { chooses(in_order) }
 
+// Sides that load again what was compared, which is in registers.
+const loaded_again: [u8] = """
+module m
+
+fn @step(%v: ptr, %w: ptr, %to: ptr) -> () effect sim {
+  %a = load u64, %v + 0
+  %b = load u64, %w + 0
+  %is_less = lt %a, %b
+  %least = if guessed %is_less -> (u64) {
+    %one = load u64, %v + 0
+    yield %one
+  } else {
+    %other = load u64, %w + 0
+    yield %other
+  }
+  store %least, %to + 0
+  return
+}
+"""
+
+example { chooses(loaded_again) }
+
 // A rule is found however deep its left side goes.
 example {
   let kept = stack(Arenas.Arena)
