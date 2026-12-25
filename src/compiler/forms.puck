@@ -686,9 +686,11 @@ const vectors = [
   "",
   "pshufd.16 x a n; mov d x",
   "",
+  "",
+  "popcntq.32 d a",
 ]
 
-const every: u32 = named + 72
+const every: u32 = named + 74
 
 // Text number [k].
 positional fn text(k: u32) -> [u8] {

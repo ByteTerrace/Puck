@@ -230,6 +230,7 @@ const lines = [
   "sha256msg2 rx,mx 0F38CD",
   "pternlogd rx,vx,mx,u1 66.0F3A25 e",
   "pternlogq rx,vx,mx,u1 66.0F3A25 eW",
+  "popcntq rx,mx 66.0F3855 eW",
   "zeroupper - 0F77 z >",
 ]
 

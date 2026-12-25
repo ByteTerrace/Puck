@@ -154,6 +154,7 @@ struct Shuffled { vector: Operations.Vector number: i32 a: u32 b: u32 }
 export struct Work {
   arena: Arenas.Arena
   room: Supplies.Supply
+  upper: bool              /// Whether the processor has what the upper target has.
   executable: bool         /// Whether `c` functions are called as the platform does, not through slots of the image.
   platform: Pir.Convention
   names: [Entry]           /// What each symbol of the module is ([index]).
@@ -1852,6 +1853,16 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .lanes_blend {
     s.set(value, [s.pack(kind, .blend, 0, [s.one(a), s.one(b), s.one(c)])])
+    return true
+  }
+  if op == .lanes_ones {
+    if s.upper {
+      s.set(value, [s.pack(.u64, .ones, 0, [s.one(a)])])
+      return true
+    }
+    let words = stack(Lists.List(Operations.Operand))
+    for k in 0..4 { s.room.push(&words, s.lane_of(.u64, s.one(a), k)) }
+    s.by_lane(value, Operations.Operation(code = .unary, kind = .u64, op = .count_ones), words.used(), [])
     return true
   }
   if op == .lanes_sum or op == .lanes_bits or op == .lanes_least {
