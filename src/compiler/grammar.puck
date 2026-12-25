@@ -1559,6 +1559,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
     p.while_statement()
   } else if word == "match" {
     p.match_statement()
+    // With a value behind an `else` it is the value of the block around it, and no statement.
+    if p.at_alternative() { p.end_statement(from) }
   } else if word == "return" {
     p.take()
     let value = p.mark()
@@ -1737,9 +1739,19 @@ positional fn given(p: &Parser) {
   let from = p.mark()
   p.expression()
   if p.word == "else" and p.again(wrap(p.at + 1)) { p.drop(false) }
-  while p.word == "else"
+  p.alternatives(from)
+}
+
+// Whether an `else` with a value stands here, and none with a block or with what leaves.
+positional fn at_alternative(p: &Parser) -> bool {
+  return p.word == "else"
       and p.next != .OpenBrace
-      and not Texts.has_word("return break continue", p.text(wrap(p.at + 1))) bound Views.most {
+      and not Texts.has_word("return break continue", p.text(wrap(p.at + 1)))
+}
+
+// Parses the values that follow the one since [from] with `else`.
+positional fn alternatives(p: &Parser, from: Mark) {
+  while p.at_alternative() bound Views.most {
     p.take()
     p.expression()
     p.close(from, .Instead)
@@ -1801,6 +1813,7 @@ positional fn end_statement(p: &Parser, from: Mark) {
     p.failing()
     p.close(from, .Call)
   } else {
+    p.alternatives(from)
     p.close(from, if p.kind == .CloseBrace then .Value else .Call)
   }
 }
@@ -2800,6 +2813,11 @@ example {
   made.tree.is(14, .Name, 14, 15, 15)
   made.tree.is(15, .Number, 17, 18, 16)
   made.tree.adds(12)
+}
+
+example {
+  holds("module M\nfn f(a: u32) -> u32 { a + 1 else 0 }\n", [.Value, .Instead])
+  holds("module M\nfn f(a: u32) -> u32 { match a { 0 { a } else { a } } else 0 }\n", [.Value, .Instead, .Match])
 }
 
 const all_items: [SyntaxKind] = [

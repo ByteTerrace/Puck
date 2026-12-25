@@ -1049,8 +1049,9 @@ after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards
 `room` without `else`. Reads inside `e` still need proof.
 
 Conditions, returns and right operands of `and`, `or` and `then` require
-proof. In bindings, assignments, returns and arguments, `a else b` supplies
-a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
+proof. In bindings, assignments, returns and arguments, and as the last value of
+a block or an arm, `a else b` supplies a lazy fallback, as in
+`f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,
