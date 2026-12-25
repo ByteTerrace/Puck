@@ -1,0 +1,49 @@
+// What lies in what one view of a row of rows shows lies in what each other one shows that may be the same view, also
+// where both are found by numbers that are not known.
+module Grids
+import Arenas
+import Lists
+
+struct Grid { a: Arenas.Arena lists: [[Lists.List([u8]); 3]; 2] }
+
+positional fn push_at(g: &Grid, j: u32 in 0..3) {
+  let new = room([u8; 4], &g.a.source) else { return }
+  let _ = g.lists[1][j].push(new)
+}
+
+// A function pushes to a list by one number that it does not know, and the list is read by the other one.
+export positional fn by_a_call(g: &Grid, i: u32 in 0..2) -> u8 {
+  push_at(&g, 2)
+  g.a.reset(0)
+  let one = g.lists[i][2].get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// The list was read before the memory ended.
+export positional fn read_before(g: &Grid, i: u32 in 0..2) -> u8 {
+  push_at(&g, 2)
+  let one = g.lists[i][2].get(0) else ""
+  g.a.reset(0)
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// The function pushes itself.
+struct Own { a: Arenas.Arena lists: [[Lists.List([u8]); 3]; 2] }
+export positional fn by_itself(g: &Own, i: u32 in 0..2, j: u32 in 0..3) -> u8 {
+  let x = room([u8; 4], &g.a.source) else { return 0 }
+  let _ = g.lists[1][j].push(x)
+  g.a.reset(0)
+  let one = g.lists[i][2].get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// Two lists whose places are both known stay two.
+struct Apart { a: Arenas.Arena lists: [[Lists.List([u8]); 3]; 2] }
+export positional fn other_list(g: &Apart, text: [u8]) -> u8 {
+  let x = room([u8; 4], &g.a.source) else { return 0 }
+  let _ = g.lists[1][1].push(x)
+  let _ = g.lists[1][2].push(text)
+  g.a.reset(0)
+  let one = g.lists[1][2].get(0) else ""
+  return one[0] else 0
+}

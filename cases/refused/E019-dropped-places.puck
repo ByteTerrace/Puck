@@ -1,0 +1,30 @@
+// What a function gives back of the views of a struct is over where they lie, also where nobody read them before.
+module Dropped
+import Arenas
+
+struct Desk { a: Arenas.Arena text: [u8] row: [[u8]; 3] }
+
+positional fn drop_text(d: &Desk) ends d.text { }
+positional fn drop_row(d: &Desk) ends d.row { }
+
+export positional fn one_view(d: &Desk) -> u8 {
+  drop_text(&d)
+  return d.text[0] else 0  // says E019 "gave its memory back"
+}
+
+export positional fn a_row(d: &Desk) -> u8 {
+  drop_row(&d)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// A view that is put there after that is good, and so is another member.
+export positional fn put_after(d: &Desk, text: [u8]) -> u8 {
+  drop_text(&d)
+  d.text = text
+  return d.text[0] else 0
+}
+
+export positional fn other_member(d: &Desk) -> u8 {
+  drop_text(&d)
+  return d.row[1][0] else 0
+}

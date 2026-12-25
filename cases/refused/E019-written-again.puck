@@ -1,0 +1,44 @@
+// An element of a row that the function wrote is good only as long as nothing in the row became over after that.
+module Again
+import Arenas
+
+struct Desk { a: Arenas.Arena row: [[u8]; 3] }
+
+// The row takes memory by a number that is not known after the element was written, and that ends.
+export positional fn after_it(d: &Desk, i: u32 in 0..3, j: u32 in 0..3, text: [u8]) -> u8 {
+  d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
+  d.a.reset(0)
+  d.row[1] = text
+  d.row[j] = room([u8; 4], &d.a.source) else { return 0 }
+  d.a.reset(0)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// The element is written again on one way only.
+export positional fn on_one_way(d: &Desk, i: u32 in 0..3, again: bool, text: [u8]) -> u8 {
+  d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
+  d.a.reset(0)
+  if again { d.row[1] = text }
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// Each turn of a loop lets the memory of the row end after it wrote the element.
+export positional fn in_turns(d: &Desk, i: u32 in 0..3, n: u32, text: [u8]) -> u8 {
+  for _ in 0..n {
+    d.row[1] = text
+    d.row[i] = room([u8; 4], &d.a.source) else { return 0 }
+    d.a.reset(0)
+  }
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
+
+// A function that is called writes the element and then lets the memory of the row end.
+positional fn churn(d: &Desk, j: u32 in 0..3, text: [u8]) {
+  d.row[1] = text
+  d.row[j] = room([u8; 4], &d.a.source) else { return }
+  d.a.reset(0)
+}
+export positional fn by_a_call(d: &Desk, text: [u8]) -> u8 {
+  churn(&d, 1, text)
+  return d.row[1][0] else 0  // says E019 "gave its memory back"
+}
