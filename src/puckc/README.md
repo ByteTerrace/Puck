@@ -413,6 +413,29 @@ stop messages, links, test blocks and machine code. `change` deliberately
 rewrites calls and requires only a successful check. Review references
 outside `.puck` files separately.
 
+## Editing
+
+`puckc language` answers an editor by the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/)
+on standard input and output. The [extension for VS Code](../../editors/vscode/README.md) starts it, and any editor that
+speaks the protocol can.
+
+[Desks](desks.puck) keeps the last whole check of each program. While somebody types, only the modules of that text are
+checked, against what that check found of the others, and in a large text at first only the item that changed. Once
+nobody has typed for 0.3 seconds and the text is right, the program is checked as a whole, from what `out/editor` keeps.
+So a mistake in the text shows at once, and what it does to other files a moment later.
+
+One thread does all of this. A question that needs only what is known is answered in the middle of a check, and a new
+text ends the check: [Watches](../compiler/watches.puck) has the checker ask between two functions. Trying blocks and
+renaming run on a [thread of their own](errands.puck).
+
+The server knows the checker by few things: [Sessions.look_at](../compiler/sessions.puck), the messages, what names
+mean ([References](../compiler/checker/references.puck)) and what expressions are
+([Worths](../compiler/checker/worths.puck)). A checker that gives these can take its place.
+
+Two requests go beyond the protocol. `puck/blocks` lists the `example`, `property` and `identity` blocks of a text, and
+`puck/try` tries the one at a `line`, or all. With the option `triesOnSave` the notification `puck/tried` says what the
+blocks of a saved text gave.
+
 ## Native code
 
 - Startup and thunks run before the [CPU check](../../spec/abi.md#1-the-puck-abi).

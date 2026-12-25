@@ -44,9 +44,9 @@ import Worths
 /// The number of nothing.
 export const nowhere: u32 = greatest(u32)
 
-/// How long (ns) nobody may have typed before a program is checked as a whole.
+// How long (ns) nobody may have typed before a program is checked as a whole.
 const quiet: u64 = 300000000
-/// How long (ns) a look at a whole text may take for the next to be one again.
+// How long (ns) a look at a whole text may take for the next to be one again.
 const most_waited: u64 = 60000000
 
 /// A text that was read. [uses] counts who still needs it: a document and each check of a program.

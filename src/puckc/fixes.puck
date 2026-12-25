@@ -102,7 +102,7 @@ positional fn first_line(text: [u8]) -> [u8] {
   let line = text[0..Texts.end_of_part(text, '\n')]
   if length(line) <= 100 { return line }
   var end: u64 = 100
-  while end > 0 bound 4 {
+  while end > 0 bound 100 {
     if line[end] & 0xC0 != 0x80 { break }
     end -= 1
   }
