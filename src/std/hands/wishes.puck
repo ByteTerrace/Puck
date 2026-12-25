@@ -1,0 +1,74 @@
+/// What the program in a window asks of the system for its players: which devices it wants to itself, what the pads are to
+/// do, and where somebody writes. One thread writes it, and the thread that has the window reads it, each time that it
+/// asks the system what happened (`Os.pump`).
+// Raw: two threads share the words.
+raw module Wishes
+import Feels
+import Words
+
+/// What is wished. Zeros wish nothing.
+export struct Wishes {
+  some: u32                    /// [keys], [mouse], [motion] and [text].
+  felt: u32                    // A number that is odd while what follows is written.
+  devices: [u32; 4]            // The device that each player has, or 0.
+  feels: [Feels.Feel; 4]
+  felt_at: u64                 // When it was said last, in nanoseconds of the system.
+  writing: Words.Writing       /// Where somebody writes.
+}
+/// Set if the program hears the keyboard, and not only the keys that stand for a pad.
+export const keys: u32 = 1
+/// Set if it wants to have the mouse for itself.
+export const mouse: u32 = 2
+/// Set if it asks how the pads are held.
+export const motion: u32 = 4
+/// Set if somebody writes text, so that an input method may take the keys.
+export const text: u32 = 8
+
+// Whoever says nothing more lets go of the motors after this.
+const lasts: u64 = 250000000
+
+/// Says what is wished.
+export positional fn wish(w: &Wishes, some: u32) {
+  if w.some != some { let _ = atomic_exchange(u32, address(w.some), some) }
+}
+
+/// Returns what is wished.
+export positional fn wished(w: &Wishes) -> u32 { return atomic_add(u32, address(w.some), 0) }
+
+/// Says what the pads are to do from [now] on: for each player the device, and what it does.
+export fn feel(w: &Wishes, devices: [u32; 4], feels: &[Feels.Feel; 4], now: u64) {
+  let _ = atomic_add(u32, address(w.felt), 1)
+  w.devices = devices
+  for k in 0..4 { w.feels[k] = feels[k] }
+  w.felt_at = now
+  let _ = atomic_add(u32, address(w.felt), 1)
+}
+
+/// Writes to [to] what [device] is to do at [now]. Returns the player who has it, or `none` if nobody does, or if it is
+/// just being said.
+export fn feel_of(w: &Wishes, device: u32, now: u64, to: &Feels.Feel) -> u32 in 0..4? {
+  let turn = atomic_add(u32, address(w.felt), 0)
+  if turn & 1 != 0 or device == 0 { return none }
+  let k: u32 in 0..4 = first(for i in 0u32..4 where w.devices[i] == device) else { return none }
+  let own = w.feels[k]
+  let is_over = now > w.felt_at and now - w.felt_at > lasts
+  if atomic_add(u32, address(w.felt), 0) != turn { return none }
+  to = if is_over then Feels.at_rest(k) else own
+  return k
+}
+
+example {
+  let w = stack(Wishes)
+  let to = stack(Feels.Feel)
+  let feels = stack([Feels.Feel; 4])
+  feels[2] = Feels.Feel(low = 200)
+  feel(w = &w, devices = stack([5u32, 0, 7, 0]), feels = &feels, now = 1000000000)
+  feel_of(w = &w, device = 7, now = 1100000000, to = &to) == 2
+  to.low == 200
+  // The world has stopped: nothing rumbles any more, and the light still says whose pad it is.
+  feel_of(w = &w, device = 7, now = 1300000000, to = &to) == 2
+  to == Feels.at_rest(2)
+  feel_of(w = &w, device = 9, now = 1100000000, to = &to) == none and feel_of(w = &w, device = 0, now = 0, to = &to) == none
+  w.wish(keys | mouse)
+  w.wished() == 3
+}

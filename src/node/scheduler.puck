@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, Frames, Gpu, Headless, Identities, Linux, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, WebPosts, Win, WinPosts
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, Frames, Gpu, Headless, Identities, Linux, LinuxPads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, WebPosts, Win, WinPads, WinPosts, Wishes
 import Boots
 import Bytes
 import Devices
@@ -24,6 +24,7 @@ import Posts
 import PresentSlots
 import Readers
 import Refusals
+import Seats
 import Sha256
 import Snapshots
 import Sorts
@@ -31,6 +32,7 @@ import Stages
 import States
 import Texts
 import Views
+import Wishes
 import WorldSets
 import Xxh128
 
@@ -212,7 +214,8 @@ state {
   spans: [Spans; 2] = 0             // What is in use of each [Pool].
   retiring_most: u32 = 0            // With so many of them the next offers wait too.
   numbered: u64 = 0                 // The number of the last generation of any world. Frames tell scenes apart by it.
-  pads: [u64; 48] = 0
+  pads: Devices.Connected         // What each player has in the hands,
+  meanings: [Seats.Meaning; Players.most]         // and what that means by the table of a world.
   players: Players.Table = 0
   moving: WorldSets.Set = 0       // Worlds in which a player may have a place since the last instant ([find_players]).
   bell: u32 = 0    // Wake counter for the tick thread.
@@ -723,7 +726,7 @@ positional fn assemble(
   let p = &k.plan
   // Only the plan that w is to play on needs its devices, and neither a recording nor a headless run of so many ticks has any.
   if g.plan == w.offer.plan and Views.is_zero(of = w.recording) and counted() == 0 {
-    why = Devices.reaches(p = &p)
+    why = Seats.reaches(p = &p)
     if why != .none { return why }
   }
   g.arena = p.arena
@@ -1321,12 +1324,12 @@ positional fn seat_players(node: &State, w: &World) {
   for k in 0..Players.most {
     if node.players.places[k].mark != 0 { continue }
     // Whoever sits in front of the window has a keyboard, before the first key. So the mouse can be given to the world.
-    let has_device = Devices.Connected(address(node.pads)).has(k)
+    let has_device = node.pads.has(k)
     let is_here = k == 0 and Os.windows() and counted() == 0
     if not has_device and not is_here { continue }
     for s in 0..length(w.seats_of()) bound 65535 {
       let seat = &w.seats_of()[s] else { break }
-      if Devices.takes_mail(seat = &seat) or (not has_device and not Devices.takes_desk(seat = &seat)) { continue }
+      if Seats.takes_nobody(seat = &seat) or (not has_device and not Seats.takes_keys(seat = &seat)) { continue }
       let place = node.free_place(&w, wrap(u32(s)), k) else { continue }
       node.players.sit(player = k, world = w.index, seat = wrap(u32(s)), place = place)
       break
@@ -1926,14 +1929,17 @@ positional fn seal_world(host: Host, node: &State, i: u32) {
     let has_mail = networked()
         and w.index == node.front
         and Posts.collect(host = host, socket = &Stages.Stage(stage()).socket, box = address(mail))
-    Devices.commands(
+    Seats.commands(
       w = &line,
-      state = &Devices.Connected(address(node.pads)),
+      devices = &node.pads,
+      meanings = &node.meanings,
       players = &node.players,
       world = w.index,
       held = node.leaving_players(&w),
       p = &p,
+      state = state,
       mail = if has_mail then view_from_pointer([u8], address(mail), size(Mails.Box)) else "",
+      now = Devices.Ring(events()).time_at(host.now_ns()),
     )
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.has(w.index) then k.waiting(node.instants) else k.picks[0..0]
@@ -2131,6 +2137,7 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   if length(w.begun_of()) != 0 { node.starting.add(i) }
   node.finished(&w)
   if i == node.front { stage_of(host, &node, &w) }
+  wish_of(host, &node, &w)
   // A replay says what each tick came to (`spec/input.md` §3).
   if length(tape(&w)) != 0 { say(host, &w, "tick # chain % state %", w.tick, 0, w.chain, w.hash, "") }
   if w.candidate.state == .moved {
@@ -2147,27 +2154,33 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
   let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
   let state = w.state_of()
   let to = &Stages.Stage(stage())
-  let sound = Stages.exported(p = &p, state = state, name = "sound")
+  let sound = Seats.exported(p = &p, state = state, name = "sound")
   if sound != "" {
     to.give(samples = sound, rate = w.rate_of())
     ring_stage(host)
   }
-  let first = &node.players.places[0]
-  let seats = p.seats
-  var keys = false
-  if first.mark != 0 and first.world == w.index {
-    if let seat = &seats[first.seat] { keys = Devices.takes_desk(seat = &seat) }
-  }
-  let mouse = Stages.exported(p = &p, state = state, name = "mouse")
-  let has_mouse = keys and length(mouse) == 1 and mouse[0] != 0
-  let wishes = (if keys then Stages.wish_keys else 0) | (if has_mouse then Stages.wish_mouse else 0)
-  if wishes != to.wishes { let _ = atomic_exchange(u32, address(to.wishes), wishes) }
-  let mail = Stages.exported(p = &p, state = state, name = "mail")
+  let mail = Seats.exported(p = &p, state = state, name = "mail")
   if networked() and length(mail) == size(Mails.Box) {
     Posts.post(host = host, socket = &to.socket, box = address(mail))
   }
-  let over = Stages.exported(p = &p, state = state, name = "over")
-  if length(over) == 1 and over[0] != 0 { stop(host = host, node = &node) }
+  if Seats.says(p = &p, state = state, name = "over") { stop(host = host, node = &node) }
+}
+
+// Hands on what w asks of the devices of its players.
+positional fn wish_of(host: Host, node: &State, w: &World) {
+  if counted() != 0 { return }
+  let is_front = w.index == node.front
+  if not is_front and not any(for one in node.players.places where one.mark != 0 and one.world == w.index) { return }
+  Seats.wish(
+    wishes = &Stages.Stage(stage()).wishes,
+    devices = &node.pads,
+    players = &node.players,
+    world = w.index,
+    front = is_front,
+    p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan,
+    state = w.state_of(),
+    now = host.now_ns(),
+  )
 }
 
 positional fn ring_stage(host: Host) {
@@ -2256,7 +2269,7 @@ positional fn fail_tick(host: Host, node: &State, w: &World) {
     w.hash_state(g = &w.generations[w.current], t = w.tick, out = w.hash)
   }
   restore_states(host, &node, &w)
-  if w.index == node.front { let _ = atomic_exchange(u32, address(Stages.Stage(stage()).wishes), 0) }
+  if w.index == node.front { Wishes.wish(&Stages.Stage(stage()).wishes, 0) }
   node.asking.put(i = w.index, on = w.is_asking())
   w.kept.keep_failed(wrap(w.tick + 1))
   node.become(&w, .stopped)
@@ -3842,7 +3855,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   node.spans[u32(Pool.worlds)].end = wrap(worlds.at + worlds.bytes)
   node.spans[u32(Pool.scratch)].from = Integers.align_down(x = wrap(pools.scratch.at + first + 63), to = 64)
   node.spans[u32(Pool.scratch)].end = wrap(pools.scratch.at + pools.scratch.bytes)
-  Devices.open(ring = &Devices.Ring(events()))
+  Devices.open(ring = &Devices.Ring(events()), now = host.now_ns())
   bind_wake(host)
   if table != worlds_most or boot.worlds > worlds_most {
     return "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table"
@@ -3954,7 +3967,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       break
     }
     let now = host.now_ns()
-    if Devices.take(ring = &Devices.Ring(events()), state = &Devices.Connected(address(node.pads))) {
+    if Devices.take(ring = &Devices.Ring(events()), state = &node.pads) {
       stop(host = host, node = &node)
       break
     }
@@ -4542,7 +4555,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
     }
     if helpers == 2 {
       while node.control == .run unbounded {
-        let wishes = atomic_add(u32, address(Stages.Stage(stage()).wishes), 0)
+        let wishes = address(Stages.Stage(stage()).wishes)
         if Frames.platform(host = host, a = window_area(), ring = events(), wishes = wishes) { ring_ticks(host, &node) }
       }
     } else {

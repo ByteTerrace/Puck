@@ -252,7 +252,7 @@ export fn windows() -> bool { return true }
 // Connects to the X server named by DISPLAY, makes a window, and opens gamepads. A window that is not mapped is drawn to as
 // fast as one that is (tried with RADV under Xwayland). gamescope lets each frame wait for the display and takes none from
 // a window that is not mapped, so there it is always shown.
-export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool {
+export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let connect = xcb(host, "xcb_connect")
   if connect == null { return false }
   let c = xcb_connect(at = connect, display = null, screen = null)
@@ -378,7 +378,7 @@ positional fn atom(host: Host, w: &Block, name: [u8]) -> u32 {
   return given
 }
 
-export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64? {
+export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
   let create = vk_get_instance_proc_addr(at = gipa, instance = instance, name = "vkCreateXcbSurfaceKHR")
   if create == null { return none }
   let info = stack(XcbSurface)
@@ -398,7 +398,7 @@ export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64?
   return out[0]
 }
 
-export fn pump(host: Host, os: &[u8; 4096], ring: ptr, wishes: u32) -> bool {
+export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
   let w = &Block(address(os))
   let before = Devices.Ring(ring).written
   w.ring = ring
@@ -800,12 +800,12 @@ fn is_steam(w: &Block, fd: i32) -> bool {
   return id.vendor == 0x28DE and id.product == 0x11FF
 }
 
-export fn size(os: [u8; 4096]) -> u64 {
+export fn size(os: [u8; 65536]) -> u64 {
   let w = &Block(address(os))
   return (u64(w.width) << 32) | w.height
 }
 
-export fn close(host: Host, os: &[u8; 4096]) {
+export fn close(host: Host, os: &[u8; 65536]) {
   let w = &Block(address(os))
   if w.conn == null { return }
   for i in 0..4 { w.leave(&w.pads[i]) }
@@ -821,7 +821,7 @@ export fn close(host: Host, os: &[u8; 4096]) {
 
 // Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as [host.now_ns] (1 us, and 30 us
 // at most on Steam Machine).
-export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool {
+export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   let w = &Block(address(os))
   let cycle = w.cycle
   if cycle == 0 { return false }
