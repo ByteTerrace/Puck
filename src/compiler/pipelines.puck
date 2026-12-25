@@ -895,9 +895,9 @@ export positional fn join(m: &Machine, a: &State, b: &State) {
   } else {
     for k in 0..all_ready { a.ready[k] = max(a.ready[k], 0) }
   }
-  // Where they went different ways the last jump did not come again and again for both. A loop whose turns can go either
-  // way would else pay in each of them for the end of a loop.
-  a.again = min(a.again, b.again)
+  // Where they went different ways the last jump did not come again and again for both, and not once if it is another
+  // one for each. A loop whose turns can go either way would else pay in each of them for the end of a loop.
+  a.again = if a.jumped[0] == b.jumped[0] then min(a.again, b.again) else 0
   meet(&m, &a, &b)
 }
 
@@ -1068,4 +1068,23 @@ example {
   often.again > many
   join(&m, &often, &once)
   often.again == 1
+}
+
+// The turns of a walk in which a jump is taken or not, as in `Arenas.close`: they end no loop, and the last jump of
+// one way is another one than that of the other. 50 turns take a cycle or two each.
+example {
+  let m = stack(Machine)
+  let s = stack(State)
+  begin(&s, 0, false)
+  for _ in 0..50 {
+    let other = stack(State)
+    other = s
+    goes(&m, &other, 4)
+    falls(&m, &s, 4)
+    // The way without the jump is the later one.
+    join(&m, &s, &other)
+    goes(&m, &s, 8)
+    s.again <= 1
+  }
+  s.now <= 110
 }
