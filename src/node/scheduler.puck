@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, Frames, Gpu, Headless, Identities, Linux, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, WebPosts, Win, WinPosts
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, Frames, Gpu, Headless, Identities, Linux, LinuxPads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, WebPosts, Win, WinPads, WinPosts, Wishes
 import Boots
 import Bytes
 import Devices
@@ -14,9 +14,11 @@ import Inputs
 import Integers
 import Layouts
 import Mails
+import Mappings
 import Migrations
 import Origins
 import Os
+import Parts
 import PlanMigrations
 import Plans
 import Players
@@ -24,6 +26,7 @@ import Posts
 import PresentSlots
 import Readers
 import Refusals
+import Seats
 import Sha256
 import Snapshots
 import Sorts
@@ -31,6 +34,7 @@ import Stages
 import States
 import Texts
 import Views
+import Wishes
 import WorldSets
 import Xxh128
 
@@ -212,7 +216,8 @@ state {
   spans: [Spans; 2] = 0             // What is in use of each [Pool].
   retiring_most: u32 = 0            // With so many of them the next offers wait too.
   numbered: u64 = 0                 // The number of the last generation of any world. Frames tell scenes apart by it.
-  pads: [u64; 48] = 0
+  pads: Devices.Connected         // What each player has in the hands,
+  meanings: [Seats.Meaning; Players.people]       // and what that means by the table of a world.
   players: Players.Table = 0
   moving: WorldSets.Set = 0       // Worlds in which a player may have a place since the last instant ([find_players]).
   bell: u32 = 0    // Wake counter for the tick thread.
@@ -228,8 +233,12 @@ state {
   names: u64 = 1   // Grows whenever the world or the plan changes to which a name of a port leads.
   linked: u64 = 0  // The value of names for which the ports of all worlds know their worlds ([link]).
   settled: u64 = 0  // The value of linked for which each family sleeps that ports start worlds of ([settle_patterns]).
-  home: u32 in 0..worlds_most = 0   // The first world that runs by itself. New players get their place there.
-  front: u32 in 0..worlds_most = 0  // The world that frames show: where the first player is, or home before one came.
+  // The first world that runs by itself, and with [Boots.beside] the next ones. New players get their place there.
+  homes: [u32 in 0..worlds_most; Players.ways] = 0
+  beside: u32 in 0..=Players.ways = 0      // How many of them are parts of the window, or 0 for one that has it alone.
+  // The world that frames show, which is in the main place: where the first player is, or home before one came.
+  front: u32 in 0..worlds_most = 0
+  hands: u32 = 0                    // Which hands of the first player that was, by [Parts.turn_of].
   short: u64 = 0   // Host timestamp (ns) from which it may be logged again that a question waits for its world.
   retry: u64 = 0   // Host timestamp (ns) from which the next question may start one after that.
   short_of_room: bool = false  // A question found no room for its world, so those that rest are to be saved now.
@@ -260,6 +269,7 @@ cell shared
 
 fn boot() -> ptr { return Shared(address(shared)).boot }
 fn follows() -> bool { return Boots.follow(boot = &Boots.Boot(boot())) }
+fn stands_beside() -> bool { return Boots.Boot(boot()).flags & Boots.beside != 0 }
 fn networked() -> bool { return Boots.Boot(boot()).flags & Boots.networked != 0 }
 fn counted() -> u64 { return Boots.Boot(boot()).ticks }
 
@@ -723,7 +733,7 @@ positional fn assemble(
   let p = &k.plan
   // Only the plan that w is to play on needs its devices, and neither a recording nor a headless run of so many ticks has any.
   if g.plan == w.offer.plan and Views.is_zero(of = w.recording) and counted() == 0 {
-    why = Devices.reaches(p = &p)
+    why = Seats.reaches(p = &p)
     if why != .none { return why }
   }
   g.arena = p.arena
@@ -1286,8 +1296,8 @@ positional fn find_players(node: &State) {
 
 // Lets frames show the world where the first player is. The window and the first controller slot belong together.
 positional fn show_first(node: &State) {
-  let first = &node.players.places[0]
-  node.front = if first.mark != 0 then min(first.world, worlds_most - 1) else node.home
+  let way: u32 in 0..Players.ways = node.pads.parts.main_world() else { return }
+  node.front = node.shown_by(way)
 }
 
 // Returns true if the players of this machine can have places in w. A world that plays a recording has the players of its
@@ -1315,20 +1325,22 @@ positional fn has_players(w: &World) -> bool {
   return false
 }
 
-// Gives each player who has a device but no place the first free one of w, which takes questions at this instant.
-positional fn seat_players(node: &State, w: &World) {
+// Gives each player who has a device but no place the first free one of w, which takes questions at this instant. It is
+// the home [way], and whoever has the hands elsewhere comes when they come here.
+positional fn seat_players(node: &State, w: &World, way: u32 in 0..Players.ways) {
   if not w.has_devices() { return }
-  for k in 0..Players.most {
-    if node.players.places[k].mark != 0 { continue }
+  for k in 0..Players.people {
+    let player = Players.player_in(k, way)
+    if node.players.places[player].mark != 0 or node.pads.parts.world_of(k) != way { continue }
     // Whoever sits in front of the window has a keyboard, before the first key. So the mouse can be given to the world.
-    let has_device = Devices.Connected(address(node.pads)).has(k)
+    let has_device = node.pads.has(k)
     let is_here = k == 0 and Os.windows() and counted() == 0
     if not has_device and not is_here { continue }
     for s in 0..length(w.seats_of()) bound 65535 {
       let seat = &w.seats_of()[s] else { break }
-      if Devices.takes_mail(seat = &seat) or (not has_device and not Devices.takes_desk(seat = &seat)) { continue }
-      let place = node.free_place(&w, wrap(u32(s)), k) else { continue }
-      node.players.sit(player = k, world = w.index, seat = wrap(u32(s)), place = place)
+      if Seats.takes_nobody(seat = &seat) or (not has_device and not Seats.takes_keys(seat = &seat)) { continue }
+      let place = node.free_place(&w, wrap(u32(s)), player) else { continue }
+      node.players.sit(player = player, world = w.index, seat = wrap(u32(s)), place = place)
       break
     }
   }
@@ -1603,8 +1615,8 @@ fn is_before(a: Turn, b: Turn) -> bool { return a.drawn < b.drawn or (a.drawn ==
 // Collects the questions that wait for the worlds which take some at this instant ([node.asked]), in one pass over the
 // worlds that ask. A place without a row gets one ([take_row]). The worlds take turns in the order that lot draws for tick
 // t, so that no world always gets the last rows. A question for which no row is left waits. New players come first, if the
-// world that takes them ticks now ([home]).
-positional fn collect_questions(node: &State, t: u64, home: bool) {
+// world that takes them ticks now, which has a bit in [homes].
+positional fn collect_questions(node: &State, t: u64, homes: u32) {
   let taking = stack(WorldSets.Walk)
   while node.asked.next(&taking) bound worlds_most {
     let w = &node.worlds[taking.at]
@@ -1621,7 +1633,9 @@ positional fn collect_questions(node: &State, t: u64, home: bool) {
     }
     node.ask_own(&w)
   }
-  if home { node.seat_players(&node.worlds[node.home]) }
+  for way in 0..Players.ways {
+    if (homes >> way) & 1 != 0 { node.seat_players(&node.worlds[node.homes[way]], way) }
+  }
   if not node.asked.any() { return }
   var count: u32 in 0..=worlds_most = 0
   let asking = stack(WorldSets.Walk)
@@ -1926,14 +1940,17 @@ positional fn seal_world(host: Host, node: &State, i: u32) {
     let has_mail = networked()
         and w.index == node.front
         and Posts.collect(host = host, socket = &Stages.Stage(stage()).socket, box = address(mail))
-    Devices.commands(
+    Seats.commands(
       w = &line,
-      state = &Devices.Connected(address(node.pads)),
+      devices = &node.pads,
+      meanings = &node.meanings,
       players = &node.players,
       world = w.index,
       held = node.leaving_players(&w),
       p = &p,
+      state = state,
       mail = if has_mail then view_from_pointer([u8], address(mail), size(Mails.Box)) else "",
+      now = Devices.Ring(events()).time_at(host.now_ns()),
     )
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.has(w.index) then k.waiting(node.instants) else k.picks[0..0]
@@ -2131,6 +2148,7 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   if length(w.begun_of()) != 0 { node.starting.add(i) }
   node.finished(&w)
   if i == node.front { stage_of(host, &node, &w) }
+  wish_of(host, &node, &w)
   // A replay says what each tick came to (`spec/input.md` §3).
   if length(tape(&w)) != 0 { say(host, &w, "tick # chain % state %", w.tick, 0, w.chain, w.hash, "") }
   if w.candidate.state == .moved {
@@ -2147,27 +2165,42 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
   let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
   let state = w.state_of()
   let to = &Stages.Stage(stage())
-  let sound = Stages.exported(p = &p, state = state, name = "sound")
+  let sound = Seats.exported(p = &p, state = state, name = "sound")
   if sound != "" {
     to.give(samples = sound, rate = w.rate_of())
     ring_stage(host)
   }
-  let first = &node.players.places[0]
-  let seats = p.seats
-  var keys = false
-  if first.mark != 0 and first.world == w.index {
-    if let seat = &seats[first.seat] { keys = Devices.takes_desk(seat = &seat) }
-  }
-  let mouse = Stages.exported(p = &p, state = state, name = "mouse")
-  let has_mouse = keys and length(mouse) == 1 and mouse[0] != 0
-  let wishes = (if keys then Stages.wish_keys else 0) | (if has_mouse then Stages.wish_mouse else 0)
-  if wishes != to.wishes { let _ = atomic_exchange(u32, address(to.wishes), wishes) }
-  let mail = Stages.exported(p = &p, state = state, name = "mail")
+  let mail = Seats.exported(p = &p, state = state, name = "mail")
   if networked() and length(mail) == size(Mails.Box) {
     Posts.post(host = host, socket = &to.socket, box = address(mail))
   }
-  let over = Stages.exported(p = &p, state = state, name = "over")
-  if length(over) == 1 and over[0] != 0 { stop(host = host, node = &node) }
+  if Seats.says(p = &p, state = state, name = "over") { stop(host = host, node = &node) }
+}
+
+// The world where the first player is on the way [way], or would be.
+positional fn shown_by(node: &State, way: u32 in 0..Players.ways) -> u32 in 0..worlds_most {
+  let first = &node.players.places[Players.player_in(0, way)]
+  return if first.mark != 0 then min(first.world, worlds_most - 1) else node.homes[way]
+}
+
+// Hands on what w asks of the devices of its players.
+positional fn wish_of(host: Host, node: &State, w: &World) {
+  if counted() != 0 { return }
+  // Whoever sits nowhere yet has the hands on the world where a place will be.
+  let is_front = any(for way in 0u32..Players.ways where node.pads.parts.world_of(0) == way {
+    w.index == node.shown_by(way)
+  })
+  if not is_front and not any(for one in node.players.places where one.mark != 0 and one.world == w.index) { return }
+  Seats.wish(
+    wishes = &Stages.Stage(stage()).wishes,
+    devices = &node.pads,
+    players = &node.players,
+    world = w.index,
+    front = is_front,
+    p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan,
+    state = w.state_of(),
+    now = host.now_ns(),
+  )
 }
 
 positional fn ring_stage(host: Host) {
@@ -2256,7 +2289,7 @@ positional fn fail_tick(host: Host, node: &State, w: &World) {
     w.hash_state(g = &w.generations[w.current], t = w.tick, out = w.hash)
   }
   restore_states(host, &node, &w)
-  if w.index == node.front { let _ = atomic_exchange(u32, address(Stages.Stage(stage()).wishes), 0) }
+  if w.index == node.front { Wishes.wish(&Stages.Stage(stage()).wishes, 0) }
   node.asking.put(i = w.index, on = w.is_asking())
   w.kept.keep_failed(wrap(w.tick + 1))
   node.become(&w, .stopped)
@@ -2783,7 +2816,8 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
 // Puts the worlds to sleep of whose family ports start worlds now, and wakes the others. Frames show the first world that
 // runs by itself and does not sleep, until a player has a place. One that plays a recording is the last choice.
 positional fn settle_patterns(host: Host, node: &State) {
-  var home: u32 in 0..worlds_most? = none
+  let homes = stack([u32 in 0..worlds_most; Players.ways])
+  var count: u32 in 0..=Players.ways = 0
   var played: u32 in 0..worlds_most? = none
   let all = stack(WorldSets.Walk)
   while node.lasting.next(&all) bound worlds_most {
@@ -2802,11 +2836,29 @@ positional fn settle_patterns(host: Host, node: &State) {
       node.go_on(&w, node.after)
       node.rename()
     }
-    if home == none and w.has_devices() { home = all.at }
+    if count < (if stands_beside() then Players.ways else 1) and w.has_devices() {
+      homes[count] = all.at
+      count += 1
+    }
     if played == none and w.has_state() and w.state != .pattern { played = all.at }
   }
-  node.home = home else played else { return }
+  if count == 0 { homes[0] = played else { return } }
+  node.homes = homes
+  if stands_beside() and count != node.beside { node.put_beside(count) }
   node.show_first()
+}
+
+// Shows the first [count] homes as parts of the window. As long as nothing draws several of them, the one in the main place
+// has the whole of it, and the others are not shown.
+positional fn put_beside(node: &State, count: u32 in 0..=Players.ways) {
+  let all = stack([Parts.Part; Players.ways])
+  for way in 0..count {
+    all[way] = Parts.Part(id = way + 1, of = .world, number = way)
+    if way == 0 { all[way].pane.extent = (1, 1) }
+    all[way].picture = Mappings.Picture(width = 1, height = 1)
+  }
+  node.beside = count
+  node.pads.parts.arrange(all[0..count])
 }
 
 // Lets go the worlds that x started for questions which are not open any more.
@@ -3067,7 +3119,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     let edit = node.edits()
     node.asked.clear()
     var t: u64 = 0
-    var home = false
+    var homes: u32 = 0
     var count: u32 in 0..=worlds_most = 0
     for b in 0..64 {
       if node.first[b] > next { continue }
@@ -3083,7 +3135,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
         if node.switching.has(i) { switch_on_time(host, &node, &w) }
         if edit or length(tape(&w)) != 0 { continue }
         t = max(t, sat(w.tick + 1))
-        home = home or i == node.home
+        for way in 0..max(node.beside, 1) { if i == node.homes[way] { homes = homes | (1 << way) } }
         if length(w.answers_of()) != 0 {
           node.asked.add(i)
         }
@@ -3092,7 +3144,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     node.link()
     sat(node.instants += 1)
     node.find_players()
-    node.collect_questions(t, home)
+    node.collect_questions(t, homes)
     run_instant(host, &node, count)
     node.played = node.played or count != 0
     node.after = sat(next + 1)
@@ -3395,7 +3447,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
   if why == .none {
     if wakes and resumes and w.older == 0 and w.last_time() >= node.after {
       // At the start of this run the others went back to the save before ([agree]), when this one was asleep.
-      go_back(host, &node, &w, &node.worlds[node.home])
+      go_back(host, &node, &w, &node.worlds[node.homes[0]])
       return
     }
     if w.behind { why = catch_up(host, &node, &w, w.offer.plan) }
@@ -3842,7 +3894,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   node.spans[u32(Pool.worlds)].end = wrap(worlds.at + worlds.bytes)
   node.spans[u32(Pool.scratch)].from = Integers.align_down(x = wrap(pools.scratch.at + first + 63), to = 64)
   node.spans[u32(Pool.scratch)].end = wrap(pools.scratch.at + pools.scratch.bytes)
-  Devices.open(ring = &Devices.Ring(events()))
+  Devices.open(ring = &Devices.Ring(events()), now = host.now_ns())
   bind_wake(host)
   if table != worlds_most or boot.worlds > worlds_most {
     return "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table"
@@ -3930,6 +3982,15 @@ positional fn judged(node: &State, count: u32, now: u64) -> u64 {
 // Returns true while any world ticks or may still start.
 positional fn plays(node: &State) -> bool { return node.awake.any() or node.coming.any() }
 
+// Does what the players want by their own controls, whatever part has the hands. Whoever has them next says anew what it
+// wishes.
+positional fn hear_people(node: &State, now: u32) {
+  for k in 0u32..Players.people { let _ = node.pads.mine_of(player = k, now = now) }
+  if node.pads.parts.turn_of(0) == node.hands { return }
+  node.hands = node.pads.parts.turn_of(0)
+  Wishes.wish(&Stages.Stage(stage()).wishes, if node.pads.parts.count > 1 then Wishes.keys else 0)
+}
+
 /// Runs all worlds listed in [boot] until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
 /// failure or after the world in the window stopped, or `5` on host-table mismatch (ABI01) or startup failure.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
@@ -3947,6 +4008,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   store(ptr, quit + 8, address(node.bell))
   var proven = never
   var starting = min(Boots.Boot(boot).worlds, worlds_most)
+  node.pads.parts.bind_as_usual()
   while node.control == .run unbounded {
     let rung = node.bell
     if atomic_add(u32, quit, 0) != 0 {
@@ -3954,11 +4016,12 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       break
     }
     let now = host.now_ns()
-    if Devices.take(ring = &Devices.Ring(events()), state = &Devices.Connected(address(node.pads))) {
+    if Devices.take(ring = &Devices.Ring(events()), state = &node.pads) {
       stop(host = host, node = &node)
       break
     }
     let ring = &Devices.Ring(events())
+    node.hear_people(ring.time_at(now))
     if ring.leaves {
       ring.leaves = false
       node.saver.at = 0
@@ -4542,7 +4605,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
     }
     if helpers == 2 {
       while node.control == .run unbounded {
-        let wishes = atomic_add(u32, address(Stages.Stage(stage()).wishes), 0)
+        let wishes = address(Stages.Stage(stage()).wishes)
         if Frames.platform(host = host, a = window_area(), ring = events(), wishes = wishes) { ring_ticks(host, &node) }
       }
     } else {

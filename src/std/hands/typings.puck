@@ -1,0 +1,48 @@
+/// Text that the first player writes, as text and not as keys: with the accents, capitals and scripts of the layout and
+/// of an input method. A world with a field to write in takes `input words: Typings.Words` on a `seat`, and says by its
+/// export `writing` when somebody writes, and where (`spec/input.md` §8).
+module Typings
+import Utf8
+
+/// How many bytes one tick can bring. What is longer, as what somebody pastes, goes on with the next tick.
+export const typed_most: u32 = 64
+/// How many bytes are told of what is not decided yet.
+export const composed_most: u32 = 128
+
+/// What was written since the last tick, in UTF-8, and what an input method has not decided yet: a syllable or a word
+/// that the player still changes. It is shown where the caret is, and never kept. No character is cut in two.
+export struct Words {
+  typed_count: u8 in 0..=typed_most = 0
+  composed_count: u8 in 0..=composed_most = 0
+  caret: u8 in 0..=composed_most = 0       /// The byte of [composed] in front of which the caret stands.
+  typed_bytes: [u8; typed_most]
+  composed_bytes: [u8; composed_most]
+}
+
+/// What was written.
+export fn typed(words: Words) -> [u8] { return words.typed_bytes[0..words.typed_count] }
+
+/// What is not decided yet.
+export fn composed(words: Words) -> [u8] { return words.composed_bytes[0..words.composed_count] }
+
+/// Whether somebody writes, and where the caret is as a part of the window in 1/65,535, so that an input method shows
+/// its choices beside it. A world exports it as `writing`.
+export struct Writing { on: bool = false x: u16 = 0 y: u16 = 0 height: u16 = 0 }
+
+/// Puts one character behind what was written. Returns `false` if there is no room, and it has to wait.
+export fn type(words: &Words, scalar: u32 in 0..Utf8.scalar_end) -> bool {
+  let one = Utf8.encode(scalar = scalar)
+  let from = u32(words.typed_count)
+  if from + one.length > typed_most { return false }
+  for i in 0..one.length { words.typed_bytes[from + i] = u8((one.bytes >> (i * 8)) & 0xFF) else { return false } }
+  words.typed_count = from + one.length else { return false }
+  return true
+}
+
+example {
+  let words = stack(Words)
+  words.type('a') and words.type(0x1F41F)
+  typed(words = words) == "a\u{1F41F}" and composed(words = words) == ""
+  for i in 0..14 { words.type(0x1F41F) }
+  words.type(0xE9) and not words.type(0x1F41F) and words.type('.') and not words.type('.')
+}

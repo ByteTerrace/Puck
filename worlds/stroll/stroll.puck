@@ -10,7 +10,7 @@ state {
 }
 tick {
   pace = pace.follow(
-    target = steer.left_stick * 0.03,
+    target = Gamepads.push(pad = steer) * 0.03,
     frequency_hz = 3,
     bounce = 0,
     response = 0,

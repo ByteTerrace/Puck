@@ -1,0 +1,419 @@
+/// The Switch Pro Controller of Nintendo, by `hid-nintendo` of Linux, `SDL_hidapi_switch` of SDL and what dekuNukem
+/// wrote down of it. A cable needs a handshake before the pad speaks as a gamepad. Then it is asked for what it knows
+/// of its sticks and its sensors, one command after another, each with an answer. Every report that goes out carries
+/// the rumbling of now, so that no command interrupts it.
+module Switches
+import Controls
+import Devices
+import PadFamilies
+import Feels
+import Gamepads
+import Pads
+
+const full: u8 = 0x30
+const reply: u8 = 0x21
+// What a try takes until the next one, how many there are, and the space between two reports that the pad needs.
+const try_time: u64 = 200000000
+const most_tries: u8 = 5
+positional fn space(d: &Pads.Device) -> u64 { return if d.is_bluetooth then 60000000 else 20000000 }
+
+// The steps of the beginning. A command of the cable has an answer of its own (0x81), and one that reads is for a piece
+// of the memory of the pad.
+enum Sort { cable asks reads lamps light }
+positional struct Way { sort: Sort what: u16 value: u8 = 0 needs: bool = false }
+const steps: [Way] = [
+  (.cable, 1), (.cable, 2), (.cable, 3), (.cable, 2), (.cable, 4), (.asks, 0x02),                                                        // Who it is.
+  (.reads, left_own, 11), (.reads, left_made, 9), (.reads, right_own, 11), (.reads, right_made, 9),
+  (.reads, sensors_own, 26), (.reads, sensors_made, 24), (.asks, 0x40, 1, true), (.asks, 0x03, full, true),
+  (.asks, 0x48, 1, true),       // The sensors, all reports, the motors.
+  (.lamps, 0x30), (.light, 0x38), (.cable, 4)
+]
+const all_steps: u32 = 18
+// Where the pad keeps how its sticks and sensors are: as the player has set them, behind two bytes that say that, and as
+// they were made.
+const left_own: u16 = 0x8010
+const left_made: u16 = 0x603D
+const right_own: u16 = 0x801B
+const right_made: u16 = 0x6046
+const sensors_own: u16 = 0x8026
+const sensors_made: u16 = 0x6020
+
+// Where [Pads.Device.numbers] has what: the middle of a stick, how far it goes below and above that, for x and y. Then
+// what the gyroscope says at rest, its spans, and the spans of the accelerometer.
+const right_at: u32 = 6
+const bias_at: u32 = 12
+const spans_at: u32 = 15
+const pulls_at: u32 = 18
+// What [Pads.Device.flags] says: what was read of the player's own settings.
+const has_left: u32 = 1
+const has_right: u32 = 2
+const has_sensors: u32 = 4
+const light_told: u32 = 8
+const wakes: u32 = 16         // The sensors are to run again.
+
+/// Begins with a pad: its scales are the usual ones until it says its own.
+export positional fn begin(d: &Pads.Device) {
+  for k in 0u32..2 {
+    for lane in 0u32..2 {
+      d.numbers[k * 6 + lane] = 2048
+      d.numbers[k * 6 + 2 + lane] = 1800
+      d.numbers[k * 6 + 4 + lane] = 1800
+    }
+  }
+  for k in 0u32..3 {
+    d.numbers[bias_at + k] = 0
+    d.numbers[spans_at + k] = 13371
+    d.numbers[pulls_at + k] = 16384
+  }
+  d.period = 15000
+}
+
+/// Takes one report. Returns whether it told what the controls do.
+export positional fn hear(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8], time: u32, now: u64) -> bool {
+  if length(bytes) < 2 { return false }
+  if bytes[0] == 0x81 {
+    let step = steps[d.step] else { return false }
+    if step.sort == .cable and bytes[1] == step.what { goes_on(&d) }
+    return false
+  }
+  if bytes[0] == reply { hear_reply(&d, bytes) }
+  let is_full = bytes[0] == full and length(bytes) >= 49
+  // An answer has the buttons and sticks too. One that comes before the first whole report is no sign that it runs.
+  if (not is_full and (bytes[0] != reply or not d.has_clock)) or length(bytes) < 13 { return false }
+  let right = bytes[3]
+  let shared = bytes[4]
+  let left = bytes[5]
+  var all: Gamepads.Buttons = .none
+  for it in rights { if right & it.bit != 0 { all = all | it.button } }
+  for it in shareds { if shared & it.bit != 0 { all = all | it.button } }
+  for it in lefts { if left & it.bit != 0 { all = all | it.button } }
+  d.now.buttons = all
+  d.now.left_trigger = if left & 0x80 != 0 then 32767 else 0
+  d.now.right_trigger = if right & 0x80 != 0 then 32767 else 0
+  d.now.left = stick(&d, bytes[6..9], 0)
+  d.now.right = stick(&d, bytes[9..12], right_at)
+  let level = bytes[2] >> 5
+  d.now.power = if level > 4 then .unknown
+      else if bytes[2] & 0x10 != 0 then .charging
+      else if bytes[2] & 1 != 0 and level == 4 then .charged
+      else .battery
+  d.now.charge = u8(min(level, 4) * 25)
+  d.teller.tell(&ring, d.now, time)
+  if not is_full { return true }
+  // It has no clock that says much, so the time between its reports is measured over many of them.
+  if d.has_clock {
+    let took = clamp(i64(wrap(time - d.clock)), 2000, 50000)
+    d.period = clamp((i64(d.period) * 63 + took) / 64, 2000, 50000)
+  }
+  d.has_clock = true
+  d.clock = time
+  let is_silent = load(u32, bytes[13..17]) == 0 and load(u16, bytes[17..19]) == 0
+  if is_silent {
+    // It has forgotten that its sensors are to run.
+    if now >= d.due and d.step >= all_steps {
+      d.due = wrap(now + 3000000000)
+      d.flags = d.flags | wakes
+    }
+    return true
+  }
+  for k in 0u32..3 {
+    let sample = bytes[13 + k * 12..][0..12] else { return true }
+    let n = &d.numbers
+    let px = part(load(i16, sample[0..2]), 0, 4, n[pulls_at])
+    let py = part(load(i16, sample[2..4]), 0, 4, n[pulls_at + 1])
+    let pz = part(load(i16, sample[4..6]), 0, 4, n[pulls_at + 2])
+    // 936 degrees in a second over the span, which are 2.6 turns.
+    let gx = part(load(i16, sample[6..8]), n[bias_at], 26, n[spans_at])
+    let gy = part(load(i16, sample[8..10]), n[bias_at + 1], 26, n[spans_at + 1])
+    let gz = part(load(i16, sample[10..12]), n[bias_at + 2], 26, n[spans_at + 2])
+    // The pad has x to its front, y to the left and z up.
+    let rate: fixed64x3 in -16..=16 = clamp((-gy / 10, gz / 10, -gx / 10), -16, 16)
+    d.feel_motion(&ring, rate, clamp((-py, pz, -px), -16, 16), d.period / 3, wrap(time - (2 - k) * (d.period / 3)))
+  }
+  return true
+}
+
+positional fn part(value: i32, bias: i32, times: i32 in 1..=26, span: i32) -> fixed64 in -160..=160 {
+  if span == 0 { return 0 }
+  return clamp(fixed64((i64(value) - bias) * times) / fixed64(span), -160, 160)
+}
+
+positional struct Bit { bit: u8 button: Gamepads.Buttons }
+// By their places: what is called B lies lowest.
+const rights: [Bit] = [(0x01, .west), (0x02, .north), (0x04, .south), (0x08, .east), (0x40, .right_shoulder)]
+const shareds: [Bit] = [
+  (0x01, .back), (0x02, .start), (0x04, .right_stick), (0x08, .left_stick), (0x10, .guide), (0x20, .capture)
+]
+const lefts: [Bit] = [(0x01, .down), (0x02, .up), (0x04, .right), (0x08, .left), (0x40, .left_shoulder)]
+
+// Two numbers of 12 bits.
+positional fn twelve(b: [u8; 3]) -> u32x2 in 0..=4095 {
+  return (b[0] | ((u32(b[1]) & 15) << 8), (u32(b[1]) >> 4) | (u32(b[2]) << 4))
+}
+
+positional fn stick(d: &Pads.Device, b: [u8; 3], at: u32 in 0..=right_at) -> i32 {
+  let (x, y) = twelve(b)
+  let n = &d.numbers
+  // It has y up.
+  return Controls.pair(
+    Pads.calibrated(i32(x), n[at], n[at + 2], n[at + 4]),
+    -Pads.calibrated(i32(y), n[at + 1], n[at + 3], n[at + 5]),
+  )
+}
+
+positional fn goes_on(d: &Pads.Device) {
+  d.tries = 0
+  d.due = 0
+  d.step = min(sat(d.step + 1), u8(all_steps))
+}
+
+// Takes the answer to a command.
+positional fn hear_reply(d: &Pads.Device, bytes: [u8]) {
+  let step = steps[d.step] else { return }
+  if length(bytes) < 20 or bytes[13] & 0x80 == 0 { return }
+  if step.sort != .reads {
+    if step.sort == .cable or bytes[14] != step.what { return }
+    if step.what == 0x02 { if let own = bytes[19..][0..6] { for k in 0..6 { d.name[k] = own[k] } } }
+    goes_on(&d)
+    return
+  }
+  // An answer says which piece of the memory it is, so that a late one is not taken for another.
+  if bytes[14] != 0x10 or load(u32, bytes[15..19]) != step.what or bytes[19] != step.value { return }
+  let data = bytes[20..][0..step.value] else { return }
+  take_piece(&d, step.what, data)
+  goes_on(&d)
+}
+
+positional fn take_piece(d: &Pads.Device, from: u16, data: [u8]) {
+  let is_own = from == left_own or from == right_own or from == sensors_own
+  if is_own and (length(data) < 2 or data[0] != 0xB2 or data[1] != 0xA1) { return }
+  let rest = if is_own then (data[2..] else "") else data
+  if from == left_own or from == left_made {
+    if from == left_made and d.flags & has_left != 0 { return }
+    if take_stick(&d, 0, rest) and is_own { d.flags = d.flags | has_left }
+  } else if from == right_own or from == right_made {
+    if from == right_made and d.flags & has_right != 0 { return }
+    if take_stick(&d, right_at, rest) and is_own { d.flags = d.flags | has_right }
+  } else {
+    if from == sensors_made and d.flags & has_sensors != 0 { return }
+    if take_sensors(&d, rest) and is_own { d.flags = d.flags | has_sensors }
+  }
+}
+
+// Six numbers in three pairs: above, middle and below for the left stick, and middle, below and above for the right one.
+// Those that no stick has are not taken.
+positional fn take_stick(d: &Pads.Device, at: u32 in 0..=right_at, data: [u8]) -> bool {
+  if length(data) < 9 { return false }
+  let (ax, ay) = twelve(data[0..3])
+  let (bx, by) = twelve(data[3..6])
+  let (cx, cy) = twelve(data[6..9])
+  let is_left = at == 0
+  let middle: u32x2 = if is_left then (bx, by) else (ax, ay)
+  let below: u32x2 = if is_left then (cx, cy) else (bx, by)
+  let above: u32x2 = if is_left then (ax, ay) else (cx, cy)
+  let is_good = all(middle >= 512)
+      and all(middle <= 3583)
+      and all(below >= 128)
+      and all(below <= 2400)
+      and all(above >= 128)
+      and all(above <= 2400)
+  if not is_good { return false }
+  for lane in 0u32..2 {
+    d.numbers[at + lane] = i32(min(middle[lane], 4095))
+    d.numbers[at + 2 + lane] = i32(min(below[lane], 4095))
+    d.numbers[at + 4 + lane] = i32(min(above[lane], 4095))
+  }
+  return true
+}
+
+// For each axis what a sensor says at rest and at a known pull or turn. Spans that are far from the usual ones are not taken.
+positional fn take_sensors(d: &Pads.Device, data: [u8]) -> bool {
+  if length(data) < 24 { return false }
+  let n = stack([i16; 12])
+  for k in 0..12 { n[k] = load(i16, data[k * 2..][0..2]) }
+  for k in 0..3 {
+    let pull = i32(n[3 + k]) - n[k]
+    let turn = i32(n[9 + k]) - n[6 + k]
+    if abs(16384 - pull) * 2 > abs(pull) or abs(13371 - turn) * 2 > abs(turn) { return false }
+  }
+  for k in 0u32..3 {
+    d.numbers[pulls_at + k] = i32(n[3 + k]) - n[k]
+    d.numbers[bias_at + k] = n[6 + k]
+    d.numbers[spans_at + k] = i32(n[9 + k]) - n[6 + k]
+  }
+  return true
+}
+
+/// Says what the pad is to be told next.
+export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.Want {
+  if d.scope != .all { return .nothing }
+  if d.is_bluetooth { while d.step < all_steps and is_cable(d.step) bound 32 else { return .nothing } { goes_on(&d) } }
+  if wrap(now - d.wrote) < space(&d) { return .nothing }
+  for i in 0..128 { out[i] = 0 }
+  let count: u32 in 0..=128 = if d.is_bluetooth then 49 else 64
+  if let step = steps[d.step] {
+    if now < d.due { return .nothing }
+    if d.tries >= most_tries {
+      // Without its sensors and its whole reports it is no use, and begins anew.
+      if step.needs {
+        d.is_lost = true
+        return .nothing
+      }
+      goes_on(&d)
+      return .nothing
+    }
+    d.tries = sat(d.tries + 1)
+    d.due = wrap(now + try_time)
+    d.wrote = now
+    match step.sort {
+      cable {
+        out[0] = 0x80
+        out[1] = u8(step.what & 0xFF)
+        // The last one has no answer.
+        if step.what == 4 { goes_on(&d) }
+      }
+      asks { command(&d, &out, step.what, step.value) }
+      reads {
+        command(&d, &out, 0x10, 0)
+        store(u32, &out[11..15], step.what)
+        out[15] = step.value
+      }
+      lamps { command(&d, &out, step.what, lamps_of(&d)) }
+      light { light_up(&d, &out) }
+    }
+    d.stale = true
+    return .write(count)
+  }
+  // Another program can put a pad on a cable back to what it was. It hears nothing then until it is told again.
+  if not d.is_bluetooth and d.has_clock and wrap(now - d.heard) > 100000000 and wrap(now - d.wrote) > 100000000 {
+    out[0] = 0x80
+    out[1] = 4
+    d.wrote = now
+    return .write(count)
+  }
+  if d.flags & wakes != 0 {
+    d.flags = d.flags & ~wakes
+    command(&d, &out, 0x40, 1)
+    d.wrote = now
+    return .write(count)
+  }
+  // The motors stop by themselves unless they are told again.
+  let shakes = d.feel.low != 0 or d.feel.high != 0
+  if not d.stale and not ((shakes or d.ends != 0) and wrap(now - d.wrote) >= 50000000) { return .nothing }
+  d.wrote = now
+  if d.stale and d.flags & light_told != 0 {
+    // One report for the light, and the next one for the lamps.
+    d.flags = d.flags & ~light_told
+    light_up(&d, &out)
+    return .write(count)
+  }
+  if shakes { d.ends = 3 } else { d.ends = sat(d.ends - 1) }
+  if d.stale and d.left_turn != lamps_of(&d) {
+    d.left_turn = lamps_of(&d)
+    command(&d, &out, 0x30, lamps_of(&d))
+    return .write(count)
+  }
+  d.stale = false
+  head(&d, &out, 0x10)
+  return .write(count)
+}
+
+positional fn is_cable(step: u8) -> bool {
+  let it = steps[step] else { return false }
+  return it.sort == .cable
+}
+
+/// Lets the pad know that another light is wanted.
+export positional fn relight(d: &Pads.Device) { d.flags = d.flags | light_told }
+
+/// Stops the motors, for a pad that somebody else will have.
+export positional fn farewell(d: &Pads.Device, nth: u32, out: &[u8; 128]) -> Pads.Want {
+  if nth != 0 or d.scope != .all or not d.has_clock { return .nothing }
+  d.feel = Feels.Feel()
+  for i in 0..128 { out[i] = 0 }
+  head(&d, &out, 0x10)
+  return .write(if d.is_bluetooth then 49 else 64)
+}
+
+// What each report begins with: its number, a count and the rumbling of both sides.
+positional fn head(d: &Pads.Device, out: &[u8; 128], id: u8) {
+  out[0] = id
+  out[1] = u8(d.packet & 15)
+  wrap(d.packet += 1)
+  let side = rumble(d.feel)
+  store(u32, &out[2..6], side)
+  store(u32, &out[6..10], side)
+}
+
+positional fn command(d: &Pads.Device, out: &[u8; 128], what: u16, value: u8) {
+  head(&d, &out, 1)
+  out[10] = u8(what & 0xFF)
+  out[11] = value
+}
+
+const lamps: [u8; 8] = [0x1, 0x3, 0x7, 0xF, 0x9, 0x5, 0xD, 0x6]
+positional fn lamps_of(d: &Pads.Device) -> u8 {
+  let number = if d.feel.number != 0 then d.feel.number else u8(min(u32(d.player) + 1, 7))
+  return lamps[(number - 1) & 7]
+}
+
+// The ring around the home button holds one brightness of 16.
+positional fn light_up(d: &Pads.Device, out: &[u8; 128]) {
+  command(&d, &out, 0x38, 1)
+  out[12] = u8(((Pads.brightness(d.feel.light) + 8) / 17) << 4)
+}
+
+// ---- Rumbling
+
+// Each side has a low and a high tone, each with a strength of its own, in four bytes together.
+positional fn rumble(feel: Feels.Feel) -> u32 {
+  let high = (max(code_of(clamp(if feel.high_tone == 0 then 320 else feel.high_tone, 82, 1253)), 0x60) - 0x60) * 4
+  let low = code_of(clamp(if feel.low_tone == 0 then 160 else feel.low_tone, 41, 626)) - 0x40
+  let strong = strength_of(feel.high)
+  let weak = strength_of(feel.low)
+  let a = high & 0xFF
+  let b = strong * 2 + ((high >> 8) & 1)
+  let c = low | ((weak & 1) << 7)
+  let e = 0x40 + weak / 2
+  return a | (b << 8) | (c << 16) | (e << 24)
+}
+
+// 32 steps to an octave from 10 hertz on, to the nearest one.
+positional fn code_of(hertz: u16 in 41..=1253) -> u32 in 0x41..=0xE0 {
+  var left = u32(hertz) * 65536 / 10
+  var code: u32 in 0..=320 = 0
+  while left >= halves[31] bound 10 else { return 0x41 } {
+    left = left / 2
+    code = min(code + 32, 288)
+  }
+  for k in 0..31 { if left >= halves[k] { code = min(code + 1, 320) } }
+  return clamp(code, 0x41, 0xE0)
+}
+// Where each step of an octave begins, half a step below it, in 1/65,536.
+const halves: [u32; 32] = [
+  66250, 67700, 69183, 70698, 72246, 73828, 75444, 77096, 78785, 80510, 82273, 84074, 85915, 87796, 89719, 91684, 93691,
+  95743, 97839, 99982, 102171, 104408, 106694, 109031, 111418, 113858, 116351, 118899, 121502, 124163, 126882, 129660
+]
+
+// The first strength that is as large as asked for. They go up to 1,003.
+positional fn strength_of(value: u8) -> u32 in 0..=100 {
+  if value == 0 { return 0 }
+  let wanted = u32(value) * 1003
+  return first(for k in 0u32..=100 where u32(strengths[k]) * 255 >= wanted) else 100
+}
+const strengths: [u16; 101] = [
+  0, 10, 12, 14, 17, 20, 24, 28, 33, 40, 47, 56, 67, 80, 95, 112, 117, 123, 128, 134, 140, 146, 152, 159, 166, 173, 181,
+  189, 198, 206, 215, 225, 230, 235, 240, 245, 251, 256, 262, 268, 273, 279, 286, 292, 298, 305, 311, 318, 325, 332,
+  340, 347, 355, 362, 370, 378, 387, 395, 404, 413, 422, 431, 440, 450, 460, 470, 480, 491, 501, 512, 524, 535, 547,
+  559, 571, 584, 596, 609, 623, 636, 650, 665, 679, 694, 709, 725, 741, 757, 773, 790, 808, 825, 843, 862, 881, 900,
+  920, 940, 960, 981, 1003
+]
+
+example {
+  // 160 and 320 hertz at rest, and as strong as they go.
+  rumble(Feels.Feel()) == 0x40400100
+  rumble(Feels.Feel(low = 255, high = 255)) == 0x7240C900
+  // The ends of both tones.
+  rumble(Feels.Feel(low = 255, high = 255, low_tone = 41, high_tone = 1253)) == 0x7201C9FC
+  rumble(Feels.Feel(low_tone = 1, high_tone = 5000)) == 0x400101FC
+}
