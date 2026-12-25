@@ -216,6 +216,15 @@ positional fn every(c: &Edited.Code, b: &Block, mask: u32) -> Every {
   return if bits == 0 then .none else if bits == (if b.masks then 1 else b.top) then .all else .some
 }
 
+// The opposite of [mask] where that is there or takes one step, or [nowhere].
+positional fn turned_round(c: &Edited.Code, b: &Block, mask: u32) -> u32 {
+  let known = has(&b, mask, .opposite)
+  let at = c.maker(mask)
+  let asked = c.step(at)
+  if known != nowhere or not asked.op.is_comparison() { return known }
+  return put(&c, &b, Pir.Step(op = asked.op.opposite()), c.reads(at), b.all.mask_of())
+}
+
 positional fn no(c: &Edited.Code, b: &Block, mask: u32) -> u32 {
   let known = has(&b, mask, .opposite)
   if known != nowhere { return known }
@@ -223,6 +232,16 @@ positional fn no(c: &Edited.Code, b: &Block, mask: u32) -> u32 {
   if holds != .some { return in_all(&c, &b, holds != .all) }
   let at = c.maker(mask)
   let asked = c.step(at)
+  if b.masks and (asked.op == .bits_and or asked.op == .bits_or) {
+    // Two comparisons the other way round, of which one can ask only the lanes that the other one leaves.
+    let one = turned_round(&c, &b, c.read_at(at, 0))
+    let other = turned_round(&c, &b, c.read_at(at, 1))
+    if one != nowhere and other != nowhere {
+      let both = two(&c, &b, if asked.op == .bits_or then .bits_and else .bits_or, one, other)
+      let _ = note(&c, &b, both, .opposite, mask)
+      return both
+    }
+  }
   let made = if not b.masks then two(&c, &b, .bits_xor, mask, all(&c, &b, b.top))
       else if asked.op.is_comparison()
       then put(&c, &b, Pir.Step(op = asked.op.opposite()), c.reads(at), b.all.mask_of())

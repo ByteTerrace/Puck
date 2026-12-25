@@ -36,8 +36,8 @@ export struct Place {
   retired: i64 = 0  /// Of a store when it retired,
   left: i64 = 0     /// and when it left at the earliest: one goes in a cycle, in order.
   size: u8 = 0
-  /// Whether a store wrote only the lanes of a mask there. A load behind it is taken to wait as for one that covers it in
-  /// part: nobody measured that yet (`veiled` of spec/shapes.puck).
+  /// Whether a store wrote only the lanes of a mask there. A load behind it is taken to wait as for one that covers it
+  /// in part: nobody measured that yet (`veiled` of spec/shapes.puck).
   veiled: bool = false
 }
 

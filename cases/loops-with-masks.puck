@@ -359,7 +359,7 @@ fn unless_both(to: &[T], v: [T], w: [T]) where T in unsigned {
 // Both sides write, each to a row of its own.
 fn sorted_out(low: &[T], high: &[T], v: [T], w: [T]) where T in unsigned {
   for i in 0..min(length(low), length(high), length(v), length(w)) {
-    if v[i] < 3 and w[i] < 3 { low[i] = v[i] } else { high[i] = wrap(w[i] + 1) }
+    if v[i] < 3 and w[i] < 3 and v[i] != w[i] { low[i] = v[i] } else { high[i] = wrap(w[i] + 1) }
   }
 }
 fn any_over(v: [u8; 100]) -> bool { return any(for x in v { x > 200 }) }
@@ -396,7 +396,7 @@ fn asks_more(n: u32 in 0..=most, at: u32 in 0..8, one: T) -> bool where T in uns
   sorted_out(low = &low[at..at + n], high = &high[at..at + n], v = v, w = w)
   for i in 0..room {
     let inside = i >= at and i < at + n
-    let is_low = a[i] < 3 and b[i] < 3
+    let is_low = a[i] < 3 and b[i] < 3 and a[i] != b[i]
     if low[i] != (if inside and is_low then a[i] else 0) { return false }
     if high[i] != (if inside and not is_low then wrap(b[i] + 1) else 0) { return false }
   }
