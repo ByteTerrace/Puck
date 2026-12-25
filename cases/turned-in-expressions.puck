@@ -22,7 +22,7 @@ property(x: u64, a: u32, b: u32) {
   shifted_far(x = x) == moved(x, 64, 57) % (1 << 59) / 16
   crossed(a = a, b = b) == moved(a, 32, 3) ^ moved(b, 32, 27)
   let sum: u32 = wrap(moved(b, 32, 1) + a)
-  let left: u32 = 0xFFFFFFFF - u32(moved(a, 32, 23) / 8 else 0)
+  let left: u32 = 0xFFFFFFFF - (u32(moved(a, 32, 23) / 8) else 0)
   nested(a = a, b = b) == moved(left & sum, 32, 30)
   of_signed(x = wrap(a)) == moved(a, 32, 7) / 512
 }
