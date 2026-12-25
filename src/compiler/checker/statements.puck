@@ -1297,6 +1297,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     if c.telling and c.why == .fault { TellEffects.local(&c, node, type) }
   } else if c.kind(last) == .Match or c.kind(last) == .Block {
     found = Matches.given(&c)
+    Expressions.meets_type(&c, if c.kind(last) == .Match then last else c.part(node, max(c.count(node), 2) - 2), found)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   } else {
     if not changes and Expressions.is_sum(&c, last) and defers(&c, last, name) { return }
@@ -1388,6 +1389,7 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   }
   if not c.goes_on() { return }
   if Lanes.is_one(&c, found) {
+    Expressions.meets_type(&c, c.part(node, 1), found)
     apart(&c, node, names, found, changes)
     return
   }
@@ -1705,6 +1707,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
     if c.turn.is_tried { c.stop(.something_that_can_fail, node) } else { TellTypes.always_there(&c, last) }
   }
   if own.type.type == 0 {
+    Expressions.meets_type(&c, last, found)
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, last) }
     own.type = Expressions.said_of(found)
   }
