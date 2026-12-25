@@ -8,6 +8,7 @@
 module Worths
 import Bounds
 import Checking
+import Grammar
 import Kinds
 import Lists
 import Pir
@@ -41,23 +42,45 @@ positional fn put_range(c: &Checking.Checking, to: &Lists.List(u8), one: Checkin
   c.kept.push_all(&to, TellRanges.bare(&c, one.kind, one.range))
 }
 
+// Puts a line about the bytes of [span] behind [to].
+positional fn put(c: &Checking.Checking, to: &Lists.List(u8), span: Grammar.Span, one: Checking.Worth, is_bare: bool) {
+  c.kept.push_number(&to, span.start)
+  c.kept.push(&to, '\t')
+  c.kept.push_number(&to, span.end)
+  c.kept.push(&to, '\t')
+  if is_bare {
+    c.kept.push(&to, '\t')
+    c.kept.push_all(&to, TellRanges.bare(&c, .i128, one.range))
+  } else {
+    c.kept.push_all(&to, if one.type == 0 and one.kind != .none then one.kind.name() else TellTypes.name(&c, one.type))
+    c.kept.push(&to, '\t')
+    put_range(&c, &to, one)
+  }
+  c.kept.push(&to, '\n')
+}
+
 /// A line for each expression that something was found of: the bytes from and to, its type, and between which numbers
-/// it lies if that is known, with a tab between.
+/// it lies if that is known, with a tab between. The name of a constant that is worked out has one too, unless its
+/// value stands there as a number. One that has no type says none.
 export positional fn write(c: &Checking.Checking) -> [u8] {
   let w = stack(Lists.List(u8))
+  for one in c.constants.used() {
+    let is_bare = one.found.gives == .whole
+    let is_number = is_bare or one.found.kind.is_integer() or one.found.kind.is_fixed()
+    if one.node == 0 or not one.is_worked or not is_number or one.table != 0 or c.count(one.node) == 0 { continue }
+    if c.kind(c.part(one.node, sat(c.count(one.node) - 1))) == .Number { continue }
+    let at = c.tree.name_token(one.node) else { continue }
+    let name = c.tree.tokens.token(at)
+    let range = c.noted(one.found)
+    if range.low != range.high { continue }
+    let worth = Checking.Worth(is_there = true, kind = one.found.kind, type = one.found.type, range = range)
+    put(&c, &w, Grammar.Span(name.start, name.end), worth, is_bare)
+  }
   for node in 0..sat(u32(length(c.worths))) {
     let one = c.worths[node] else { break }
     let kind = c.kind(node)
     if not one.is_there or kind == .Number or kind == .Group { continue }
-    let span = c.tree.span(node)
-    c.kept.push_number(&w, span.start)
-    c.kept.push(&w, '\t')
-    c.kept.push_number(&w, span.end)
-    c.kept.push(&w, '\t')
-    c.kept.push_all(&w, if one.type == 0 and one.kind != .none then one.kind.name() else TellTypes.name(&c, one.type))
-    c.kept.push(&w, '\t')
-    put_range(&c, &w, one)
-    c.kept.push(&w, '\n')
+    put(&c, &w, c.tree.span(node), one, false)
   }
   return w.used()
 }

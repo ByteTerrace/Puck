@@ -50,7 +50,7 @@ positional fn put_worth(r: &Supplies.Supply, to: &Lists.List(u8), one: Worth) {
   r.push_all(&to, one.type)
   if one.range == "" { return }
   let is_one = Texts.find(text = one.range, part = "..") == none
-  r.push_all(&to, if is_one then " = " else " in ")
+  if one.type != "" { r.push_all(&to, if is_one then " = " else " in ") }
   r.push_all(&to, one.range)
 }
 
@@ -80,8 +80,9 @@ export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
     let kind = OpenTexts.file_at(goal.file)[0].tree.kind(goal.node)
     let is_value = kind == .Function or kind == .Field or kind == .Member or kind == .Constant or kind == .Input
     let is_here = place.start != goal.start or own.file != goal.file
-    if is_value and is_here and worth.range != "" {
-      r.push_all(&whole, "\n\nHere: `")
+    let is_declared = not is_here and kind == .Constant and worth.start == place.start and worth.end == place.end
+    if is_value and (is_here or is_declared) and worth.range != "" {
+      r.push_all(&whole, if is_here then "\n\nHere: `" else "\n\nIt is `")
       put_worth(&r, &whole, worth)
       r.push_all(&whole, "`")
     }

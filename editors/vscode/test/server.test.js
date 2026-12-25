@@ -105,6 +105,40 @@ test('what a change does to another file shows after a while', async () => {
   await counts.right();
 });
 
+test('a constant follows the functions of other modules that it takes', async () => {
+  const times = (name, by) => `/// [a] times ${by}.\nexport positional fn ${name}(a: u32 in 0..=100) -> u32 in 0..=400 {\n  let all = a * ${by}\n  return all\n}\n\n`;
+  const more = times('thrice', 3) + times('fourfold', 4);
+  sums.put('/// A pair.', `${more}/// A pair.`);
+  counts.put('example {', '/// What is left.\nexport const left: u32 = 5 - Sums.next(4)\n\nexample {');
+  await counts.right();
+  const shows = async value => assert.match((await counts.ask('textDocument/hover', { position: counts.at('left: u32') })).contents.value, value);
+  await shows(/= 0\b/);
+  counts.put('left: u32', 'left');
+  assert.match((await counts.ask('textDocument/hover', { position: counts.at('left =') })).contents.value, /It is `0`/);
+  counts.put('left =', 'left: u32 =');
+  // While something else is wrong, one look follows another, and no check of all sets right what the last one kept.
+  counts.put('example {', '/// Too much.\nexport const much: u8 = 300\n\nexample {');
+  await counts.wrong('T002');
+  let now = '5 - Sums.next(4)';
+  for (const [next, value] of [['5 - Sums.thrice(1)', 2], ['5 - Sums.fourfold(1)', 1], ['5 - Sums.fourfold(2)'], ['9 - Sums.thrice(Sums.next(1))', 3], ['4 + 0', 4], ['5 - Sums.next(4)', 0]]) {
+    counts.put(now, next);
+    await editor.until(next, () => counts.problems()?.length === (value === undefined ? 2 : 1));
+    if (value !== undefined) await shows(new RegExp(`= ${value}\\b`));
+    now = next;
+  }
+  counts.put('/// Too much.\nexport const much: u8 = 300\n\n', '');
+  await counts.right();
+  // What the function gives changes in its own file.
+  sums.put('{ return a + 1 }', '{ return if a > 100 then 1 else min(a + 2, 101) }');
+  await counts.wrong('R001');
+  sums.put('{ return if a > 100 then 1 else min(a + 2, 101) }', '{ return a + 1 }');
+  await counts.right();
+  await shows(/= 0\b/);
+  counts.put('/// What is left.\nexport const left: u32 = 5 - Sums.next(4)\n\n', '');
+  sums.put(more, '');
+  await counts.right();
+});
+
 test('a new name goes everywhere, and one that is taken nowhere', async () => {
   const all = await counts.ask('textDocument/rename', { position: counts.at('next(n)'), newName: 'following' });
   assert.deepEqual(Object.keys(all.changes).sort(), [counts.uri, sums.uri].sort());
