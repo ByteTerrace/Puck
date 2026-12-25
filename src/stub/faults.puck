@@ -200,7 +200,7 @@ export fn run_trial(
   let call = &Call(call_at(place))
   call.cause = .none
   call.stack = null
-  // [stop] knows the code of the call by this, so it is not the way there.
+  // `stop` knows the code of the call by this, so it is not the way there.
   call.target = target
   call.from = number
   call.low = if moves then low else 0
