@@ -148,6 +148,7 @@ positional fn pass(
   Regions.carry(&c)
   Loops.share(&c)
   Loops.unroll(&c, false)
+  Loops.leave(&c)
   b.turn_loops(terms, body.params)
   Loops.unroll(&c, true)
   Regions.thread(&c)

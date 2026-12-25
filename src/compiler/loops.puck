@@ -1,5 +1,5 @@
 /// Repeats the steps of loops, so that fewer jumps back are left (Dongarra and Hinds, Unrolling Loops in FORTRAN,
-/// 1979).
+/// 1979), and ends those whose answer is there ([leave]).
 ///
 /// [unroll] takes only a loop that says how often it runs, without a condition, whose steps hold no other loop, call or
 /// buffer. Where no turn is left to count, an index is a constant that later passes see, and carries can stay in the
@@ -44,6 +44,186 @@ export positional fn unroll(c: &Edited.Code, twice: bool) {
     }
   }
 }
+
+// ---- Answers
+
+/// Has each loop that only asks whether a turn answers yes, or whether all do, end with the turn that decides it. The
+/// front end writes `any(for x in v { x != 0 })` as a loop that goes on to its last turn and asks nothing more:
+///
+///     %r = if %any { yield true } else { ..; yield %t }
+///
+/// So a truth value that a turn sets and none takes back is looked for, in a loop that then does nothing but count and
+/// hands nothing else on. Turns that leave may stand beside each other in lanes ([Abreast]).
+export positional fn leave(c: &Edited.Code) {
+  let order = c.order(0)
+  if not any(for at in order { c.step(at).op == .loop and any(for p in c.carried(at) { c.type(p).kind == .bool }) }) {
+    return
+  }
+  let read: &[bool] = c.room.zeros(c.values.count)
+  for at in order { for v in c.reads(at) { if v < length(read) { read[v] = true } } }
+  var has_any = false
+  for at in order {
+    // One without a limit may never end, which is no answer.
+    if c.step(at).op != .loop or c.step(at).number == 0 { continue }
+    let slots = stack(Lists.List(Edited.Slot))
+    c.slots(at, &slots)
+    let nth = first_position(for one in slots.used() where (read[one.give] else true)) else { continue }
+    let one = slots.get(nth) else { continue }
+    let starts = truth_of(&c, one.start) else { continue }
+    let alone = count(for other in slots.used() where (read[other.give] else true)) == 1
+    if not alone or c.type(one.param).lanes != 1 or c.end_read(c.step(at).region, nth) == one.param { continue }
+    if not is_final(&c, one, one.next, not starts, most_deep) or not is_quiet(&c, one, c.step(at).region, not starts) {
+      continue
+    }
+    end_at(&c, at, one, nth, not starts)
+    has_any = true
+  }
+  if has_any { for at in c.order(0) { c.settle(at) } }
+}
+
+// What the constant [value] of a truth value says, or `none` for any other value.
+positional fn truth_of(c: &Edited.Code, value: u32) -> bool? {
+  let step = c.step(c.maker(value))
+  if step.op != .constant or c.type(value) != Pir.single(kind = .bool) { return none }
+  return (c.numbers.get(step.extra.at) else 0) != 0
+}
+
+// Whether [value] is [truth] in each turn that finds the parameter of [slot] to be that.
+positional fn is_final(
+  c: &Edited.Code,
+  slot: Edited.Slot,
+  value: u32,
+  truth: bool,
+  left: u32 in 0..=most_deep,
+) -> bool depth most_deep + 1 bound nowhere {
+  if value == slot.param { return true }
+  if let is = truth_of(&c, value) { return is == truth }
+  let at = c.maker(value)
+  let step = c.step(at)
+  if left == 0 { return false }
+  // What decides an `and` or an `or` is enough on one side.
+  if step.op == (if truth then Pir.Op.bits_or else Pir.Op.bits_and) {
+    return is_final(&c, slot, c.read_at(at, 0), truth, left - 1)
+        or is_final(&c, slot, c.read_at(at, 1), truth, left - 1)
+  }
+  if step.op != .branch or step.other == 0 { return false }
+  let place = Edited.place_in(c.gives(at), value)
+  let asks = c.read_at(at, 0) == slot.param
+  return ((asks and not truth) or is_final(&c, slot, c.end_read(step.region, place), truth, left - 1))
+      and ((asks and truth) or is_final(&c, slot, c.end_read(step.other, place), truth, left - 1))
+}
+
+// Whether a turn that finds the parameter of [slot] to be [truth] only works numbers out and reads memory: nobody misses
+// it.
+positional fn is_quiet(c: &Edited.Code, slot: Edited.Slot, region: u32, truth: bool) -> bool depth deepest
+    + 1 bound nowhere {
+  for at in c.own(region) {
+    let step = c.step(at)
+    if step.op == .load or step.op == .prove or Edited.is_expression(step.op) { continue }
+    if step.op != .branch { return false }
+    let asks = c.read_at(at, 0) == slot.param
+    if not asks or truth {
+      let is_one = is_quiet(&c, slot, step.region, truth) else false
+      if not is_one { return false }
+    }
+    if step.other != 0 and (not asks or not truth) {
+      let is_other = is_quiet(&c, slot, step.other, truth) else false
+      if not is_other { return false }
+    }
+  }
+  return true
+}
+
+// Ends the loop [at] with the first turn that hands on [truth] in [slot], its place [nth]. No turn then finds that.
+positional fn end_at(c: &Edited.Code, at: u32, slot: Edited.Slot, nth: u32, truth: bool) {
+  let step = c.step(at)
+  let last = c.ends(step.region).last
+  for here in c.order(step.region) {
+    c.settle(here)
+    let row = c.step(here)
+    if row.op == .branch and c.read_at(here, 0) == slot.param and row.other != 0 {
+      c.dissolve(if truth then row.other else row.region, here)
+    }
+  }
+  c.replace(slot.param, slot.start)
+  c.settle(last)
+  let found = c.end_read(step.region, nth)
+  wrap(c.copies += 1)
+  let type = Pir.single(kind = .bool)
+  // The branch gives what the next turn gets, and behind that whether there is one.
+  let own = c.reads(last)[0..step.operands.count] else c.no_values()
+  let more = if c.step(last).traits & .optional == .optional then c.read_at(last, step.operands.count) else nowhere
+  let gives = stack(Lists.List(u32))
+  for v in own { c.room.push(&gives, c.fresh(c.type(v), v, "^e", c.copies)) }
+  c.room.push(&gives, c.fresh(type, slot.param, "^goes", c.copies))
+  // Where the turns were counted all of them ran. How soon one now leaves was not, so the estimate has none that does.
+  let mean: fixed64 = if step.mean == 0 then 0 else if truth then 1 else 2
+  let ask = c.add(Pir.Step(op = .branch, mark = step.mark, mean = mean), [found], gives.used(), last)
+  let sides = stack([c.region(ask), c.region(ask)])
+  if let row = &c.steps.used()[ask] {
+    row.region = sides[0]
+    row.other = sides[1]
+  }
+  for k in 0..2 {
+    let said = k == 0
+    if said != truth { sink(&c, step.region, ask, sides[k]) }
+    let answer = constant(&c, said, slot.param, sides[k])
+    let hands = stack(Lists.List(u32))
+    for j in 0..length(own) {
+      // Nobody reads what else a turn hands on that leaves.
+      let was = c.carried(at)[j] else nowhere
+      c.room.push(&hands, if j == nth then answer else if said == truth then was else own[j])
+    }
+    c.room.push(
+      &hands,
+      if said == truth or more == nowhere then constant(&c, said != truth, slot.param, sides[k]) else more,
+    )
+    let _ = c.append(Pir.Step(op = .yield), hands.used(), c.no_values(), sides[k])
+  }
+  c.set_reads(last, gives.used())
+  if let row = &c.steps.used()[last] { row.traits = .optional }
+}
+
+// Moves what [region] works out for the next turn alone, such as the number of that, from before the branch [ask] into
+// its side [to].
+positional fn sink(c: &Edited.Code, region: u32, ask: u32, to: u32) {
+  c.begin()
+  let all = c.own(region)
+  let moved = stack(Lists.List(u32))
+  c.mark(c.read_at(ask, 0))
+  for back in 1..=length(all) {
+    let at = all[length(all) - back]
+    if at == ask { continue }
+    if Edited.is_expression(c.step(at).op) and not any(for v in c.gives(at) { c.is_marked(v) }) {
+      c.room.push(&moved, at)
+      continue
+    }
+    for v in c.reads(at) { c.mark(v) }
+    if c.step(at).region != 0 { for here in c.order(c.step(at).region) { for v in c.reads(here) { c.mark(v) } } }
+    if c.step(at).other != 0 { for here in c.order(c.step(at).other) { for v in c.reads(here) { c.mark(v) } } }
+  }
+  while moved.count != 0 bound nowhere {
+    let at = moved.pop() else { return }
+    c.remove(at)
+    c.put_last(at, to)
+  }
+}
+
+// The truth value [says] at the end of [region], named after [like].
+positional fn constant(c: &Edited.Code, says: bool, like: u32, region: u32) -> u32 {
+  let type = Pir.single(kind = .bool)
+  let made = c.fresh(type, like, if says then "^yes" else "^no", c.copies)
+  wrap(c.copies += 1)
+  let _ = c.append(
+    Pir.Step(op = .constant, extra = c.lanes_of(if says then 1 else 0, type)),
+    c.no_values(),
+    [made],
+    region,
+  )
+  return made
+}
+
+// ---- Loops that do the same
 
 // Two values that are the same, one of each of two loops.
 struct Pair { one: u32 other: u32 }
