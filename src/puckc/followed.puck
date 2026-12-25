@@ -107,13 +107,15 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   return ""
 }
 
-// Writes [text] in the place of the file at [path], which the program that runs may be reading.
+// Writes [text] in the place of the file at [path]. Another program can have that open for longer than [Shell.write]
+// waits, which says nothing of `puckc run`. So this has the patience of each other step.
 positional fn put(m: &Shell.Shell, path: [u8], text: [u8]) -> bool {
-  for _ in 0..100 {
-    if m.write(path, text, false) { return true }
+  let began = Shell.now()
+  while not m.write(path, text, false) unbounded {
+    if m.lacks() or Os.times_asked() != 0 or is_late(from = began) { return false }
     Os.sleep_ms(milliseconds = each_look)
   }
-  return false
+  return true
 }
 
 struct Store { root: [u8] = "" why: [u8] = "" }

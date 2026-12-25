@@ -10,6 +10,9 @@
 /// module has files for each compiler and each text, and for each text up to [most_alike], since what it imports can be
 /// something else in each checkout. A file comes to its place whole ([Shell.keep]), and who reads it looks at its
 /// digest, so any number of processes read and write there at once.
+///
+/// The one file of the lines has no digest. So it lies on the disk before it takes its place ([Shell.write]), and it
+/// waits a moment for who reads the one before, which every command does: without it the next one proves lines again.
 raw module Shelves
 import Crews
 import Folders
