@@ -237,7 +237,7 @@ const back_places: u64 = (1 << 16) | (1 << 56)
 const front_hyphens: u64 = front_places * '-'
 const back_hyphens: u64 = back_places * '-'
 
-// The 32 digits go in four lanes of eight. `ByteBlocks.eight_hex` and `eight_nibbles` do the same for one lane.
+// The 32 digits go in four lanes of eight. `AsciiWords.eight_hex` and `eight_nibbles` do the same for one lane.
 const ones: u64 = greatest(u64) / greatest(u8)
 const tops: u64 = ones << (bits(u8) - 1)
 const nibbles_of_bytes: u64 = ones * 0xF
