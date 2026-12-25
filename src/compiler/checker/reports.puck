@@ -14,6 +14,7 @@ import Peopled
 import Pir
 import Scripts
 import TellDeclared
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -60,8 +61,7 @@ export positional fn is_property(c: &Checking.Checking, node: u32) -> bool {
 export positional fn line(c: &Checking.Checking, node: u32) -> u32 {
   if c.test.line != nowhere { return 1 }
   let from = c.start(c.test.node)
-  let text = c.tree.tokens.source[from..max(from, c.start(node))] else ""
-  return wrap(u32(count(for one in text where one == '\n')) + 1)
+  return Texts.line_of(c.tree.tokens.source[from..] else "", sat(c.start(node) - from))
 }
 
 positional fn store(c: &Checking.Checking, value: u32, at: i64) -> u32 {

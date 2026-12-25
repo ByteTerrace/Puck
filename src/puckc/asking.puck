@@ -165,11 +165,7 @@ positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
     var first: u32 = 1
     var line: u32 = 1
     while at <= length(text) bound greatest(u32) {
-      var end = at
-      while end < length(text) bound greatest(u32) {
-        if text[end] == '\n' { break }
-        sat(end += 1)
-      }
+      let end = at + Texts.end_of_part(text[at..], '\n')
       let own = text[at..end]
       // The table of contents stands before the first chapter.
       if (own[0..3] else "") == "## " { has_begun = true }
@@ -203,9 +199,6 @@ positional fn put_sentence(m: &Shell.Shell, text: [u8], path: [u8], line: u32, w
     end += 1
   }
   let made: &[u8] = m.room.zeros(sat(end - from))
-  var row = line
-  let before = text[0..from] else ""
-  for c in before { if c == '\n' { sat(row += 1) } }
   for k in 0..length(made) {
     let c = text[sat(from + k)] else ' '
     made[k] = if c == '\n' or c == '\r' then ' ' else c
@@ -215,7 +208,7 @@ positional fn put_sentence(m: &Shell.Shell, text: [u8], path: [u8], line: u32, w
     &to,
     Sentence(
       path = m.shown(path),
-      line = row,
+      line = sat(line + (Texts.line_of(text, from) - 1)),
       text = made,
       opens = there.at <= sat(from + 12),
       alone = not any(for c in code { c == ' ' }),

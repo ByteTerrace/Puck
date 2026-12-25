@@ -339,11 +339,7 @@ positional fn price_worlds(
     if price_alone(&s, &whole, row.symbol, true, &line) != "" { continue }
     line.longest = longest_of(&to, row.line, mark, end)
     p.text.count = 0
-    let hundredths = wrap(u64((u128(pool.calls) * 200 + pool.ticks) / max(u128(pool.ticks) * 2, 1)))
-    p.write_number(hundredths / 100)
-    p.write(".")
-    p.write_number(hundredths / 10 % 10)
-    p.write_number(hundredths % 10)
+    Workloads.put_ratio(&p.room, &p.text, pool.calls, pool.ticks, 2)
     p.write(" a tick")
     if pool.written != "" { write_written(&m, &s, &p, &pool, row.symbol) }
     let said = stack(Lists.List(u8))
@@ -517,11 +513,7 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
       CallTimes.write_number(&p, far)
       Columns.pad_right(&p.room, &p.text, from, 11)
       let next = p.text.count
-      let share = wrap(u64((u128(one.alone.call) * 100 + 50) / max(one.woven.call, 100)))
-      p.write_number(share / 100)
-      p.write(".")
-      p.write_number(share / 10 % 10)
-      p.write_number(share % 10)
+      Workloads.put_ratio(&p.room, &p.text, one.alone.call, max(one.woven.call, 100), 2)
       Columns.pad_right(&p.room, &p.text, next, 18)
     }
     p.write("\n")

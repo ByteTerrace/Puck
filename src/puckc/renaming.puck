@@ -2,7 +2,6 @@
 /// Nothing is written if anything but names would change.
 raw module Renaming
 import Alterations
-import Excerpts
 import Grammar
 import Lists
 import Paths
@@ -171,7 +170,7 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
     for i in node.first..max(node.first, node.end) {
       let one = tree.tokens.token(i)
       if one.kind != .Name { continue }
-      let place = Excerpts.position(source.text, one.start)
+      let place = Texts.position(source.text, one.start)
       if place.line == line and place.column == column {
         return Spot(page = k, at = one.start, word = tree.tokens.text(i))
       }
@@ -695,6 +694,10 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
 
 positional fn is_named(w: &Refactors.Work, line: [u8], one: Wish) -> bool {
   if one.name.member != "" or one.start != nowhere { return false }
-  if one.name.of == "" { return Refactors.says(line, one.was, "`[") or Refactors.says(line, file_of(&w, one.was), "") }
-  return Refactors.says(line, text_of(&w, one.name), "") or Refactors.says(line, one.was, "`")
+  if one.name.of == "" { return Refactors.says(line, one.was, "`[") or has_word(line, file_of(&w, one.was)) }
+  return has_word(line, text_of(&w, one.name)) or Refactors.says(line, one.was, "`")
+}
+
+positional fn has_word(line: [u8], word: [u8]) -> bool {
+  return Texts.find_word(text = line, word = word, from = 0) != none
 }

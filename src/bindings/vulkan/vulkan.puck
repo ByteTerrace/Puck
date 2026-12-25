@@ -2,11 +2,11 @@
 /// Without a path it takes the registry of an installed SDK that has the version of the list.
 raw module VulkanBindings takes Arenas, Bytes, Cpu, Faults, Files, Gates, Markup, Memory, Os, Pages, Phrases, Registry, Shell, Wrappers
 import Phrases
-import Excerpts
 import Files
 import Lists
 import Registry
 import Shell
+import Texts
 import Wrappers
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
@@ -66,8 +66,7 @@ positional fn written(m: &Shell.Shell, path: [u8], text: [u8], from: [u8]) -> u3
   if at == null { return refuse("the system gives no memory", "", "") }
   let file = &view_from_pointer(&[Files.File], at, 1)[0]
   if let said = file.mistakes[0] {
-    let where = Excerpts.position(text, said.start)
-    return refuse("wrote no Puck: ", m.room.joined(["line ", m.room.decimal(where.line)]), "")
+    return refuse("wrote no Puck: ", m.room.joined(["line ", m.room.decimal(Texts.line_of(text, said.start))]), "")
   }
   if not m.write(path, file.text, false) { return refuse("cannot write `", path, "`") }
   let lines = count(for c in file.text where c == '\n')

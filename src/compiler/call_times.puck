@@ -77,10 +77,7 @@ export positional fn at(t: Time, elements: u64) -> u64 {
 
 /// Puts [picoseconds] behind [p] in nanoseconds with one digit after the point.
 export positional fn write_number(p: &Excerpts.Page, picoseconds: u64) {
-  let tenths = sat(picoseconds + 50) / 100
-  p.write_number(tenths / 10)
-  p.write(".")
-  p.write_number(tenths % 10)
+  p.write_steps(sat(picoseconds + 50) / 100, 1)
 }
 
 /// Puts the time in words behind [p], with [unit] behind each number.

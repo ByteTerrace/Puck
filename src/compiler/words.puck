@@ -246,9 +246,7 @@ positional fn past(source: [u8], from: u32, class: Class) -> u32 {
 
 // The end of the line that [from] stands in.
 positional fn line_end(source: [u8], from: u32) -> u32 {
-  var at = from
-  while at < length(source) and source[at] != '\n' bound Views.most { at += 1 }
-  return at
+  return wrap(u32(from + Texts.end_of_part(source[from..] else "", '\n')))
 }
 
 positional fn is_bidi(scalar: u32) -> bool {
