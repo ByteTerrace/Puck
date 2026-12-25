@@ -105,27 +105,40 @@ export enum Vector: u8 {
   processor = 34       /// What CPUID says of a leaf and a subleaf.
   processor_lane = 35  /// A lane of that, on any processor.
   ones = 36            /// The number of set bits in each word, on the upper target.
+  // These read their lanes with a sign, of 32 or 64 bytes.
+  above = 37           /// All bits of the lanes of the first that are the greater ones.
+  least_signed = 38
+  greatest_signed = 39
+  add_held_signed = 40      /// The sum held to the ends of a lane of 1 or 2 bytes,
+  subtract_held_signed = 41  /// or the difference.
+  shift_right_signed = 42
+  magnitude = 43       /// Each lane without its sign.
+  pairs = 44           /// The products of lanes of 2 bytes, each two neighbours added.
+  multiply_signed = 45  /// The product of the low halves of each word.
+  choose_signed = 46          /// Each lane of the second or the third operand by the top bit of the first.
   // What follows is there for 64 bytes alone ([Trait.broad]). A mask is the first of its operands.
-  total = 37           /// The sum of all lanes, which are words, in a general register.
-  compare = 38         /// The mask of the lanes that compare as [Operation.number] says ([Broad]).
-  choose = 39          /// Each lane of the second or the third operand by the mask,
-  keep = 40            /// or of the second one, or zero.
-  pack = 41            /// The lanes of the second operand that the mask has, one behind the other, and zeros.
-  load_lanes = 42      /// Reads the lanes of the mask, the second operand, and gives zeros in the others.
-  store_lanes = 43     /// Writes the lanes of the mask, the third operand.
-  first_lanes = 44     /// The mask of as many of the first lanes as the operand says.
-  which = 45           /// The bits of a mask in a general register.
-  mask_constant = 46   /// The mask that its operand is, or that of all lanes without one.
-  mask_and = 47
-  mask_or = 48
-  mask_xor = 49
-  mask_not = 50
+  total = 47           /// The sum of all lanes, which are words, in a general register.
+  compare = 48         /// The mask of the lanes that compare as [Operation.number] says ([Broad]).
+  choose = 49          /// Each lane of the second or the third operand by the mask,
+  keep = 50            /// or of the second one, or zero.
+  pack = 51            /// The lanes of the second operand that the mask has, one behind the other, and zeros.
+  load_lanes = 52      /// Reads the lanes of the mask, the second operand, and gives zeros in the others.
+  store_lanes = 53     /// Writes the lanes of the mask, the third operand.
+  first_lanes = 54     /// The mask of as many of the first lanes as the operand says.
+  which = 55           /// The bits of a mask in a general register.
+  mask_constant = 56   /// The mask that its operand is, or that of all lanes without one.
+  mask_and = 57
+  mask_or = 58
+  mask_xor = 59
+  mask_not = 60
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
 export const among: i32 = 256
 /// The same where it asks for zero: of the bits that its first two operands share.
 export const shared: i32 = 512
+/// And where the lanes have a sign.
+export const signed: i32 = 1024
 
 /// What a [Vector.compare] asks, by the numbers of the processor. The last two ask it of a lane and zero.
 export enum Broad: u8 {

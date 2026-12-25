@@ -1253,7 +1253,8 @@ positional fn packed(w: &Writer.Work) {
   w.n = o.number
   w.lane = lanes
   let vector = o.vector
-  if o.traits & .broad != .none {
+  let is_broad = o.traits & .broad != .none
+  if is_broad and vector != .table {
     broad(&w, lanes)
     return
   }
@@ -1274,7 +1275,8 @@ positional fn packed(w: &Writer.Work) {
     }
     w.n = w.n & 0xFF
     w.lane = if o.kind == .u64 then 1 else 0
-    w.size = if whole then 32 else 16
+    w.size = if is_broad then 64 else if whole then 32 else 16
+    if is_broad { w.takes = 64 }
     w.run(.ternary)
     return
   }
@@ -1330,13 +1332,13 @@ positional fn packed(w: &Writer.Work) {
     return
   }
   if vector == .sums {
-    w.run(if size == 8 then .whole_same
-        else if size == 4 then .whole_sums_four
-        else if size == 2 then .whole_sums_two
-        else .whole_sums_bytes)
+    w.run(if size == 8 then .whole_same else .whole_sums_bytes)
     return
   }
-  if vector == .multiply or vector == .shift_left or vector == .shift_right { w.lane = sat(lanes - 1) }
+  if vector == .multiply or vector == .shift_left or vector == .shift_right or vector == .shift_right_signed {
+    w.lane = sat(lanes - 1)
+  }
+  if vector == .choose_signed { w.lane = sat(lanes - 2) }
   w.run_vector(vector, true)
 }
 
@@ -1371,14 +1373,21 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
     greatest { w.run(.broad_greatest) }
     add_held { w.run(.broad_add_held) }
     subtract_held { w.run(.broad_subtract_held) }
-    shift_left, shift_right {
+    least_signed { w.run(.broad_least_signed) }
+    greatest_signed { w.run(.broad_greatest_signed) }
+    add_held_signed { w.run(.broad_add_held_signed) }
+    subtract_held_signed { w.run(.broad_subtract_held_signed) }
+    magnitude { w.run(.broad_magnitude) }
+    pairs { w.run(.broad_pairs) }
+    multiply_signed { w.run(.broad_multiply_signed) }
+    shift_left, shift_right, shift_right_signed {
       w.lane = sat(lanes - 1)
-      w.run(if o.vector == .shift_left then .broad_shift_left else .broad_shift_right)
+      w.run(if o.vector == .shift_left then .broad_shift_left
+          else if o.vector == .shift_right then .broad_shift_right
+          else .broad_shift_right_signed)
     }
     complement { w.run(.broad_complement) }
-    sums {
-      w.run(if lanes == 0 then .broad_sums_bytes else if lanes == 1 then .broad_sums_two else .broad_sums_four)
-    }
+    sums { w.run(.broad_sums_bytes) }
     ones { w.run(.broad_counts) }
     least_lane {
       w.run(.broad_least_halves)
@@ -1413,6 +1422,8 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
         w.run(if is_among then .broad_is_zero_among else .broad_is_zero)
       } else if w.n == u8(Operations.Broad.is_some) {
         w.run(if is_among then .broad_is_some_among else .broad_is_some)
+      } else if o.number & Operations.signed != 0 {
+        w.run(if is_among then .broad_compare_signed_among else .broad_compare_signed)
       } else {
         w.run(if is_among then .broad_compare_among else .broad_compare)
       }
