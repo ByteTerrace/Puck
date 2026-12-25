@@ -38,7 +38,8 @@ positional fn worth_around(d: &Desks.Desk, of: u32, start: u32, end: u32) -> Wor
   let one = stack(Worth)
   var best = Worth()
   while next(&rest, &one) bound nowhere {
-    if one.start > from or one.end < to { continue }
+    // A number without a type has nothing to show.
+    if one.start > from or one.end < to or one.type == "value" { continue }
     if best.end == 0 or one.end - one.start <= best.end - best.start { best = one }
   }
   return best

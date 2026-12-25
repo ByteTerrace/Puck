@@ -140,7 +140,8 @@ export struct Desk {
   shell_at: u64                     /// The address of the [Shell.Shell].
   arena: Arenas.Arena
   room: Supplies.Supply             /// For what lasts as long as the server.
-  page: Excerpts.Page               /// The message that is written.
+  pages: [Excerpts.Page; 3]         // The message that is written, and those that others wait for behind it.
+  deep: u32                         // How many of them are begun.
   lined: u64                        // The address of the text whose lines [starts] has, for the message under way.
   lined_length: u64
   starts: [u32]
@@ -150,6 +151,7 @@ export struct Desk {
   documents: Lists.List(u64)        /// The address of each [Document].
   stored: Lists.List(Stored)
   programs: Lists.List(Program)
+  tried: Facts                      /// What [try_item] found.
   doing: Doing
   is_ended: bool                    // Whether somebody ended the last check of a program.
   busy: u32                         /// Which program is checked, for [Doing.holding].
@@ -160,6 +162,7 @@ export struct Desk {
   told_at: u64                      // when that was,
   progress_open: bool               // and whether it knows of the check.
   can_refresh: bool                 /// Whether the editor takes the colours again if it is told to.
+  takes_snippets: bool              /// Whether what is offered may have places to fill in.
   shows_progress: bool              /// Whether the editor wants to know.
   is_done: bool                     /// Whether the editor said that it needs no more.
   holds: u64                        // How many whole checks there were.
@@ -174,7 +177,10 @@ export positional fn shell(d: &Desk) -> &[Shell.Shell] where length(result) == 1
 /// Opens [d]. Returns `false` if the system gives no memory.
 export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
   d.shell_at = u64(address(m))
-  if not d.arena.open(by = &m.system, first = 1 << 24) or not d.page.open(&m.system) { return false }
+  if not d.arena.open(by = &m.system, first = 1 << 24)
+      or not all(for k in 0..length(d.pages) { d.pages[k].open(&m.system) }) {
+    return false
+  }
   d.room.open(&d.arena.source)
   Letters.open(&d.box, &m.system)
   d.waited = nowhere
@@ -774,6 +780,20 @@ export positional fn look_first(d: &Desk, at: u32) {
   d.doing = .answering
 }
 
+/// Checks the item around the byte [at] of [file], which has the text of the document [of] as it could go on, and puts
+/// what that found into [Desk.tried]. Returns `false` if somebody ended it or nobody can check it.
+export positional fn try_item(d: &Desk, of: u32, file: u64, at: u32) -> bool {
+  let own = &document(&d, of)[0] else { return false }
+  let from = &held(&d, own.program)[0] else { return false }
+  let source = source_in(&from, own.path)
+  let item = item_around(&file_at(file)[0].tree, at, at)
+  if source == nowhere or item.end == 0 or not open_facts(&d, &d.tried) { return false }
+  let is_done = walk(&d, &from.session, source, file, item, &d.tried)
+  d.tried.file = 0
+  d.doing = .answering
+  return is_done
+}
+
 // The item of [now] that holds all that is new since [was], if it stands there in both.
 positional fn changed_item(was: u64, now: u64) -> Grammar.Span? {
   let by = change_of(text_at(was), text_at(now))
@@ -984,30 +1004,42 @@ export positional fn path_of(d: &Desk, uri: [u8]) -> [u8] {
   return capital.used()
 }
 
-/// Begins a message.
+// The message that is written.
+positional fn page(d: &Desk) -> &[Excerpts.Page] where length(result) == 1 {
+  let at = clamp(d.deep, 1, 3)
+  return &d.pages[at - 1..at]
+}
+
+/// Begins a message. Another one may be under way, which goes on once this one is sent.
 export positional fn begin(d: &Desk) {
+  sat(d.deep += 1)
   d.starts = []
-  d.page.arena.reset(0)
-  d.page.room.open(&d.page.arena.source)
-  d.page.text = Lists.List(memory = [])
   d.lined = 0
-  d.page.write("{\"jsonrpc\":\"2.0\",")
+  let own = &page(&d)[0]
+  own.arena.reset(0)
+  own.room.open(&own.arena.source)
+  own.text = Lists.List(memory = [])
+  own.write("{\"jsonrpc\":\"2.0\",")
 }
 
 /// Ends it with a brace and sends it.
 export positional fn send(d: &Desk) {
-  d.page.write("}")
-  if not d.page.room.short { Letters.send(d.page.text.used()) }
+  let own = &page(&d)[0]
+  own.write("}")
+  if not own.room.short { Letters.send(own.text.used()) }
+  d.starts = []
+  d.lined = 0
+  sat(d.deep -= 1)
 }
 
 /// Puts [text] behind the message.
-export positional fn write(d: &Desk, text: [u8]) { d.page.write(text) }
+export positional fn write(d: &Desk, text: [u8]) { page(&d)[0].write(text) }
 
 /// Puts [text] behind it as a string.
-export positional fn write_text(d: &Desk, text: [u8]) { Messages.write_text(&d.page, text) }
+export positional fn write_text(d: &Desk, text: [u8]) { Messages.write_text(&page(&d)[0], text) }
 
 /// Puts [number] behind it.
-export positional fn write_number(d: &Desk, number: u64) { d.page.write_number(number) }
+export positional fn write_number(d: &Desk, number: u64) { page(&d)[0].write_number(number) }
 
 /// The line of the byte [at], from 0, of a text whose lines begin at [starts].
 export positional fn line_in(starts: [u32], at: u32) -> u32 {
@@ -1028,25 +1060,25 @@ export positional fn write_place(d: &Desk, text: [u8], at: u32) {
   if d.lined != there or d.lined_length != length(text) {
     d.lined = there
     d.lined_length = length(text)
-    d.starts = d.page.room.line_starts(text)
+    d.starts = page(&d)[0].room.line_starts(text)
   }
   let line = line_in(d.starts, at)
   let from = d.starts[line] else 0
   let column = units(text[from..at] else "")
-  d.page.write("{\"line\":")
-  d.page.write_number(line)
-  d.page.write(",\"character\":")
-  d.page.write_number(column)
-  d.page.write("}")
+  page(&d)[0].write("{\"line\":")
+  page(&d)[0].write_number(line)
+  page(&d)[0].write(",\"character\":")
+  page(&d)[0].write_number(column)
+  page(&d)[0].write("}")
 }
 
 /// The bytes [start] to [end] of [text] as a range.
 export positional fn write_range(d: &Desk, text: [u8], start: u32, end: u32) {
-  d.page.write("{\"start\":")
+  page(&d)[0].write("{\"start\":")
   write_place(&d, text, start)
-  d.page.write(",\"end\":")
+  page(&d)[0].write(",\"end\":")
   write_place(&d, text, end)
-  d.page.write("}")
+  page(&d)[0].write("}")
 }
 
 /// The byte of [text] at the line [line] and the column [column], as an editor counts them.
@@ -1090,7 +1122,7 @@ export positional fn write_remark(d: &Desk, text: [u8], all: [Remark]) {
   if one.code == "E018" { write(&d, ",\"tags\":[1]") }
   write(&d, ",\"message\":")
   let whole = stack(Lists.List(u8))
-  let r = &d.page.room
+  let r = &page(&d)[0].room
   r.push_all(&whole, one.problem)
   if one.note != "" {
     r.push_all(&whole, "\nnote: ")

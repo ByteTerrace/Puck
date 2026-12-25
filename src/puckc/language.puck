@@ -4,6 +4,7 @@
 /// One thread does all of it, in the order in which the letters came. What needs only what is known already is answered
 /// while a check runs, and all else ends the check first ([ask]).
 raw module Language
+import Completions
 import Desks
 import Fixes
 import Hovers
@@ -82,6 +83,7 @@ positional fn needs_of(method: [u8]) -> Needs {
       or method == "textDocument/codeAction"
       or method == "textDocument/codeLens"
       or method == "textDocument/signatureHelp"
+      or method == "completionItem/resolve"
       or method == "textDocument/formatting"
       or method == "puck/blocks"
       or method == "$/cancelRequest"
@@ -176,6 +178,11 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
       kind,
     )
   }
+  if method == "textDocument/completion" {
+    return Completions.complete(&d, at, byte_of(&d, &j, at, given), d.takes_snippets)
+  }
+  if method == "completionItem/resolve" { return Completions.resolve(&d, &j, given) }
+  if method == "textDocument/signatureHelp" { return Completions.signature(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/hover" { return Hovers.hover(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/definition" { return Hovers.definition(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/documentHighlight" { return Hovers.highlight(&d, at, byte_of(&d, &j, at, given)) }
@@ -213,6 +220,8 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
     one = j.behind(programs, one)
   }
   d.can_refresh = j.is_true(j.at(given, ["capabilities", "workspace", "semanticTokens", "refreshSupport"]))
+  let item = j.at(given, ["capabilities", "textDocument", "completion", "completionItem"])
+  d.takes_snippets = j.is_true(j.member(item, "snippetSupport"))
   d.shows_progress = j.is_true(j.at(given, ["capabilities", "window", "workDoneProgress"]))
   d.write(",\"result\":{\"serverInfo\":{\"name\":\"puckc\"},\"capabilities\":{")
   d.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
@@ -225,6 +234,8 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
   d.write("],\"tokenModifiers\":[")
   d.write(Tints.marks)
   d.write("]}}")
+  d.write(",\"completionProvider\":{\"triggerCharacters\":[\".\"],\"resolveProvider\":true}")
+  d.write(",\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}")
   d.write("}}")
 }
 

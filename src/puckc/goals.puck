@@ -203,9 +203,9 @@ export positional fn find_module(d: &Desks.Desk, program: u32, name: [u8], to: &
   to = module(&d, program, name)
 }
 
-/// Has [to] be the item [name] of the module or interface [home].
-export positional fn find_item(d: &Desks.Desk, program: u32, home: [u8], name: [u8], to: &Goal) {
-  to = item(module(&d, program, home), name, "")
+/// Has [to] be the item [name] of the module or interface [home], or its member [member] if that says something.
+export positional fn find_item(d: &Desks.Desk, program: u32, home: [u8], name: [u8], member: [u8], to: &Goal) {
+  to = item(module(&d, program, home), name, member)
 }
 
 /// Has [to] be what stands at the byte [at] of the document [of].
@@ -258,6 +258,10 @@ positional fn goal_at(d: &Desks.Desk, of: u32, at: u32) -> Goal {
   // A module in front of a dot, in an import, or in a world.
   let found = module(&d, own.program, text)
   if found.is_there { return found }
+  if tree.tokens.text(sat(token - 1)) == "." and token >= 2 {
+    let named = module(&d, own.program, tree.tokens.text(token - 2))
+    return if named.is_there then item(named, text, "") else Goal()
+  }
   return if top != 0 then item(here, text, "") else Goal()
 }
 

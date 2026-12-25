@@ -168,7 +168,7 @@ positional fn named(d: &Desks.Desk, of: u32, to: &[Tint]) {
       let known = first(for x in seen.used() where x.name == one.name and x.home == home { x.kind }) else .Error
       var kind = known
       if kind == .Error {
-        Goals.find_item(&d, own.program, home, one.name, &goal)
+        Goals.find_item(&d, own.program, home, one.name, "", &goal)
         kind = if goal.is_there then Desks.file_at(goal.file)[0].tree.kind(goal.node) else .File
         r.push(&seen, Seen(home = home, name = one.name, kind = kind))
       }
