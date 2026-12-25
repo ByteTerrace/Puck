@@ -20,6 +20,7 @@ raw module Builds
 import Arenas
 import Blueprints
 import Clocks
+import Commands
 import Composer
 import Drafts
 import Grammar
@@ -151,7 +152,7 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.folder = folder
   if not b.arena.open(by = &m.system, first = 1 << 26) or not b.store.open(by = &m.system) { return false }
   b.room.open(&b.arena.source)
-  b.own = m.own_digest()
+  b.own = Commands.own_digest(&m)
   // Nobody could say which compiler made it.
   b.is_lean = b.own == "" or b.kept == ""
   let word = m.variable("PUCK_KEPT")
@@ -610,7 +611,7 @@ export positional fn end(b: &Build) -> bool {
     let _ = make_open(given = ptr(all[0]))
   } else {
     for at in all { open_at(at)[0].work.linker.crew.beside = true }
-    shell_of(&b)[0].together(address(make_open), all)
+    Commands.together(&shell_of(&b)[0], address(make_open), all)
   }
   for at in all {
     let o = &open_at(at)[0]
@@ -841,7 +842,7 @@ positional fn join_image(
     return false
   }
   if b.rules.count == 0 { b.store.room.push_all(&b.rules, w.linker.terms.used()) }
-  w.linker.crew = shell_of(&b)[0].crew()
+  w.linker.crew = Commands.crew(&shell_of(&b)[0])
   if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
   w.begin(name)
   let others = parts[1..] else []

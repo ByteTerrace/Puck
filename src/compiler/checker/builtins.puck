@@ -9,6 +9,7 @@
 module Builtins
 import Kinds
 import Pir
+import Texts
 
 /// What one of them does. Several do the same but for the step or the kind that their row says.
 export enum Does: u8 {
@@ -195,22 +196,5 @@ export positional fn converts(kind: Kinds.Kind) -> BuiltIn {
 
 /// The name that the value [nth] of a call of the row [at] has there, or no text if it has none.
 export positional fn word(at: u32, nth: u32) -> [u8] {
-  return split(rows[if at < length(rows) then at else 0].words, nth)
-}
-
-positional fn split(words: [u8], nth: u32) -> [u8] {
-  var from: u32 = 0
-  var at: u32 = 0
-  for k in 0..min(length(words), 256) {
-    if words[k] != ' ' { continue }
-    if at == nth { return words[min(from, k)..k] }
-    from = u32(k) + 1
-    wrap(at += 1)
-  }
-  return if at == nth and from <= length(words) then words[from..] else ""
-}
-
-example {
-  split("a bc d", 0) == "a" and split("a bc d", 1) == "bc" and split("a bc d", 2) == "d" and split("a bc d", 3) == ""
-  split("", 0) == "" and split("", 1) == ""
+  return Texts.nth_part(rows[if at < length(rows) then at else 0].words, ' ', nth)
 }

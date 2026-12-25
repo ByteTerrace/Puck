@@ -13,6 +13,7 @@ export enum Kind: u8 {
   bits = 0      /// Single bits, masks and fields, and conditions on them.
   pressed = 1   /// Many shifts of wide numbers in loops, so that registers are short.
   compared = 2  /// Comparisons with each other and with constants.
+  checked = 3   /// Sums, differences and products that may not fit their type.
 }
 
 // What a value is. `Q` is a question, `A` and `B` are values, `C` is a count, `K` and `L` are numbers, and `T` is the type.
@@ -42,29 +43,32 @@ export enum Makes: u8 {
   most = 22
   chosen = 23
   lone = 24
+  sum_or = 25         // The other one where it does not fit the type.
+  difference_or = 26
+  product_or = 27
   // Questions.
-  less = 25
-  same = 26
-  other = 27
-  more = 28
-  at_most = 29
-  at_least = 30
-  is_set = 31
-  is_clear = 32
-  is_single = 33
-  is_turn = 34
-  all = 35
-  any = 36
-  meets = 37
-  misses = 38
-  handed = 39     // By a function.
+  less = 28
+  same = 29
+  other = 30
+  more = 31
+  at_most = 32
+  at_least = 33
+  is_set = 34
+  is_clear = 35
+  is_single = 36
+  is_turn = 37
+  all = 38
+  any = 39
+  meets = 40
+  misses = 41
+  handed = 42     // By a function.
   // Questions about the answers `A` and `B`.
-  is_not = 40
-  is_no = 41
-  denied = 42
-  is_yes = 43
-  agrees = 44
-  differs = 45
+  is_not = 43
+  is_no = 44
+  denied = 45
+  is_yes = 46
+  agrees = 47
+  differs = 48
 }
 
 // Whether it is a question.
@@ -95,6 +99,9 @@ const spellings: [Spelling] = [
   Spelling(makes = .most, text = "max(A, B)"),
   Spelling(makes = .chosen, text = "(if Q then A else B)"),
   Spelling(makes = .lone, text = "(1T << C)"),
+  Spelling(makes = .sum_or, text = "(own#(x = A) + own#(x = B) else B)"),
+  Spelling(makes = .difference_or, text = "(own#(x = A) - own#(x = B) else A)"),
+  Spelling(makes = .product_or, text = "(own#(x = A) * own#(x = B) else K)"),
   Spelling(makes = .less, text = "A < B"),
   Spelling(makes = .same, text = "A == B"),
   Spelling(makes = .other, text = "A != B"),
@@ -130,6 +137,10 @@ const of_pressed: [Makes] = [
 ]
 const of_compared: [Makes] = [
   .both, .sum, .sum, .difference, .down, .one_of, .least, .most, .chosen, .chosen, .chosen, .product
+]
+const of_checked: [Makes] = [
+  .sum_or, .sum_or, .sum_or, .difference_or, .difference_or, .difference_or, .product_or, .product_or, .sum,
+  .difference, .product, .down, .one_of, .both, .least, .most, .chosen
 ]
 const asked_of_bits: [Makes] = [
   .is_set, .is_set, .is_clear, .is_clear, .meets, .meets, .misses, .handed, .handed, .is_single, .less, .same, .same,
@@ -252,6 +263,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
 
 positional fn draw_function(p: &Program, number: u32) {
   p.type = if p.kind == .bits then any_type[p.drawn.below(clamp(length(any_type)))]
+      else if p.kind == .checked then any_type[p.drawn.below(10)]
       else wide_type[p.drawn.below(clamp(length(wide_type)))]
   p.values = Lists.List(memory = [])
   p.numbers = Lists.List(memory = [])
@@ -271,6 +283,13 @@ positional fn draw_function(p: &Program, number: u32) {
   p.result = if result < 3 then .z else if result == 3 then .h else .are_same
   if p.kind == .pressed or p.drawn.is_so(30) { draw_loop(&p) } else { draw_block(&p, 1 + p.drawn.below(5), 0) }
   if p.drawn.is_so(20) { draw_statement(&p, 0) }
+  if p.kind == .checked {
+    // The compiler refuses an `else` where it knows that the sum fits. It knows nothing of what a function gives.
+    p.sheet.count("fn own", number)
+    WideNumbers.write_name(&p.sheet, "(x: ", p.type)
+    WideNumbers.write_name(&p.sheet, ") -> ", p.type)
+    p.sheet.put(" { return x }\n")
+  }
   if p.is_handed {
     p.sheet.count("fn has", number)
     WideNumbers.write_name(&p.sheet, "(x: ", p.type)
@@ -510,7 +529,10 @@ positional fn asked_again(p: &Program, own: u32, level: u32) -> u32 {
 
 positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
   let one = stack(Value)
-  let from = if p.kind == .bits then of_bits else if p.kind == .pressed then of_pressed else of_compared
+  let from = if p.kind == .bits then of_bits
+      else if p.kind == .pressed then of_pressed
+      else if p.kind == .checked then of_checked
+      else of_compared
   one.makes = from[p.drawn.below(clamp(length(from), 1, 64))]
   one.a = pick(&p, false)
   one.b = pick(&p, one.makes != .not_second)
@@ -888,6 +910,22 @@ positional fn work(p: &Program, own: u32, n: u32, m: u32, turn: u32) {
     chosen {
       if state_word(&p, one.asked, 0) == 0 { load(&p, b, b) }
       p.desk.work(.first, p.type)
+    }
+    sum_or, difference_or, product_or {
+      // Whether it fits shows in twice the bits.
+      let wide = WideNumbers.Type(bits = 256, is_signed = p.type.is_signed)
+      p.desk.work(
+        if one.makes == .sum_or then .sum else if one.makes == .difference_or then .difference else .product,
+        wide,
+      )
+      go_on(&p)
+      p.desk.work(.first, p.type)
+      if any(for i in 0..words { p.desk.a[i] != p.desk.to[i] }) {
+        let other = if one.makes == .sum_or then b else a
+        load(&p, other, other)
+        if one.makes == .product_or { for i in 0..words { p.desk.a[i] = if i == 0 then one.k else 0 } }
+        p.desk.work(.first, p.type)
+      }
     }
     lone {
       put_bit(&p, by)

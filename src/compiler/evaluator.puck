@@ -2,6 +2,7 @@
 /// where a step claims what does not hold. What the passes and the interpreter know of a step stands here, but for
 /// numbers with a floating point (`Floats`) and for steps that reach memory or go elsewhere (`Interpreter`).
 module Evaluator
+import Integers
 import Kinds
 import Pir
 
@@ -56,11 +57,7 @@ positional fn formed(kind: Kinds.Kind, mode: Pir.Mode, value: i256) -> i256? {
 // `above / below` rounded to the nearest whole number, and to an even one from the middle.
 positional fn nearest(above: i256, below: i256) -> i256? {
   if below <= 0 { return none }
-  let low = if above % below < 0 then wrap(above / below - 1) else above / below
-  // What is left over is below [below], and more than half of it if it is more than what then lacks.
-  let rest = wrap(above - wrap(low * below))
-  let lacks = wrap(below - rest)
-  return if rest > lacks or (rest == lacks and low & 1 == 1) then wrap(low + 1) else low
+  return Integers.nearest_divide(a = above, b = below)
 }
 
 // The greatest number below 2 to the 64 whose square, times [by], is at most [value].

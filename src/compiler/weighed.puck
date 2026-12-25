@@ -152,8 +152,8 @@ export positional fn said(room: &Supplies.Supply, of: Weight) -> [u8] {
 /// So many picoseconds as nanoseconds with two digits behind the point.
 export positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
   if time == greatest(u64) { return "no limit known" }
-  let all = (time + 5) / 10
-  return room.joined([room.decimal(all / 100), ".", room.decimal(all / 10 % 10), room.decimal(all % 10)])
+  let all: u64 = (time + 5) / 10
+  return room.copy(Texts.decimal_steps(all, 2, stack([u8; Texts.longest_number])))
 }
 
 // ---- Where a line is used

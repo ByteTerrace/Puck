@@ -3,6 +3,7 @@
 /// counts, as other work on the computer only makes one longer.
 raw module Timing
 import Builds
+import Columns
 import Lists
 import Messages
 import Paths
@@ -128,10 +129,12 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       let first = cold[k] else 0
       let second = warm[k] else 0
       let line = stack(Lists.List(u8))
-      put_padded(&m, &line, job.name, 14, false)
-      put_padded(&m, &line, stages[k], 8, false)
-      put_padded(&m, &line, milliseconds(&m, first), 9, true)
-      put_padded(&m, &line, milliseconds(&m, second), 9, true)
+      Columns.put(&m.room, &line, job.name, 14)
+      m.room.push(&line, ' ')
+      Columns.put(&m.room, &line, stages[k], 8)
+      Columns.right(&m.room, &line, milliseconds(&m, first), 9)
+      Columns.right(&m.room, &line, milliseconds(&m, second), 9)
+      m.room.push(&line, ' ')
       m.room.push_all(&written, line.used())
       m.room.push(&written, '\n')
       Shell.say(line.used())
@@ -309,19 +312,5 @@ positional fn word_of(line: &Texts.Cursor) -> [u8] {
 
 // So many microseconds in milliseconds with one digit behind the point.
 positional fn milliseconds(m: &Shell.Shell, time: u64) -> [u8] {
-  let all = stack(Lists.List(u8))
-  let tenths = sat(time + 50) / 100
-  m.room.push_number(&all, tenths / 10)
-  m.room.push(&all, '.')
-  m.room.push_number(&all, tenths % 10)
-  return all.used()
-}
-
-// Puts [text] and a blank behind [to], with blanks up to [wide] letters behind it, or [before] it.
-positional fn put_padded(m: &Shell.Shell, to: &Lists.List(u8), text: [u8], wide: u64 in 0..=100, before: bool) {
-  let blanks = wide - min(length(text), wide)
-  if before { for _ in 0..blanks { m.room.push(&to, ' ') } }
-  m.room.push_all(&to, text)
-  if not before { for _ in 0..blanks { m.room.push(&to, ' ') } }
-  m.room.push(&to, ' ')
+  return m.room.copy(Texts.decimal_steps(sat(time + 50) / 100, 1, stack([u8; Texts.longest_number])))
 }

@@ -1352,12 +1352,6 @@ positional fn say_members(a: &Answers.Answer, j: &Job, item: Place, folder: [u8]
   return true
 }
 
-positional fn count_lines(text: [u8]) -> u32 {
-  var n: u32 = 1
-  for c in text { if c == '\n' { sat(n += 1) } }
-  return n
-}
-
 positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   let one = j.places.get(at) else { return }
   let leaf = j.leaves[one.page] else { return }
@@ -1438,7 +1432,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
       let after = tree.node(next).next
       if Texts.starts_with(text = text, front = "property") or Texts.starts_with(text = text, front = "identity") {
         room.push(&laws, next)
-        sat(law_lines += count_lines(text))
+        sat(law_lines += Texts.line_of(text, length(text)))
       } else if Texts.starts_with(text = text, front = "workload") {
         room.push(&workloads, text)
       } else {
