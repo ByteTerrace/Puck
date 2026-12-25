@@ -1,0 +1,751 @@
+/// `puckc check --each` gives its files to workers, which are processes of `puckc` itself, and says what they found of
+/// each. So a fault of `puckc` on one file ends a worker and not the run: that file fails, with the code that the
+/// worker ended with and the line of its fault, and all others are checked.
+///
+/// A run has a folder of its own under `out/each`, so that two runs in one folder never meet, and in it a folder for
+/// each round. A round has `list` with the files that are open, and for the worker `w1` its records in `w1`, what it
+/// said in `w1.txt`, and what its files write under `w1.d`. A worker takes the next files of the list that no other has
+/// by making the file `m<number>` for them. It writes a record as it begins a file, and one as that is ended, with all
+/// that the run says of the file.
+///
+/// The records of a worker count only if it ended with 0 and is the compiler that started it. Of any other the run
+/// believes only that it began a file and did not end it: `puckc` stopped on that file. A file without a record that
+/// counts is open for the next round, and a round that ends no file fails those that are left. Nothing is kept for the
+/// next run. The folder goes with the run, unless `puckc` stopped on a file or what the run says of one names a file in
+/// there.
+raw module Each
+import Arenas
+import Cases
+import Coverage
+import Lists
+import Messages
+import Os
+import Paths
+import Pens
+import Runs
+import Shell
+import Supplies
+import Texts
+import Tried
+import TrialCode
+import Workspace
+
+// Where the runs have their folders, from the folder that the command runs in.
+const root: [u8] = "out/each"
+
+// How many files a worker takes at a time in the first round: there is a mark for every sixteen files, where one for
+// each would be a file more for each. For that, up to fifteen files wait behind one of their range that takes long,
+// also while other workers have nothing left to do. In the rounds behind the first a worker takes one: they have what
+// a worker left that ended badly, and a file that ends its worker again should take no other with it.
+const share: u32 = 16
+
+// The most workers at a time where nobody said a number: as many as a command has threads then ([Shell.together]).
+// Each holds the memory of a command. No number of them makes a run shorter than its longest file, and with more of
+// them than cores a test can come to the seconds after which [Runs] ends it.
+const most_workers: u32 = 4
+
+// ---- Records
+
+// What stands first in a record.
+const is_head: u32 = 1    // Then the compiler that the worker is: the digest of its program.
+const is_begin: u32 = 2   // Then the number and the path of a file that it begins.
+const is_end: u32 = 3     // Then the number of the file that it ended, and what it [Found].
+
+// What a worker found of a file.
+struct Found {
+  wrong: bool        // With `--json`, whether one of [lines] is a mistake.
+  text: [u8]         // What is wrong with the file, as the run says it under its path.
+  lines: [u8]        // With `--json`, the diagnostics of a program that is no case.
+  let_go: [u8]       // The functions that the memory check let go.
+  told: Tried.Told   // What came of its blocks.
+  kind: u32          // Which [Cases.Kind] the file is of,
+  ns: u64            // and how long the worker took for it.
+}
+
+// What the run knows of a file.
+struct Outcome {
+  is_known: bool     // Whether a worker that counts ended it, one stopped on it, or a round gave it up.
+  is_stopped: bool   // Whether `puckc` stopped on it.
+  found: Found
+}
+
+positional fn pass_told(p: &Pens.Pen, it: Tried.Told) -> Tried.Told {
+  return Tried.Told(
+    examples = p.word(it.examples),
+    properties = p.word(it.properties),
+    identities = p.word(it.identities),
+    whole = p.word(it.whole),
+    inputs = p.long(it.inputs),
+    cut = p.word(it.cut),
+    cut_inputs = p.long(it.cut_inputs),
+    no_sha = p.word(it.no_sha),
+    coded = p.word(it.coded),
+    upper = p.flag(it.upper),
+  )
+}
+
+positional fn pass_found(p: &Pens.Pen, it: Found) -> Found {
+  return Found(
+    wrong = p.flag(it.wrong),
+    text = p.long_text(it.text),
+    lines = p.long_text(it.lines),
+    let_go = p.long_text(it.let_go),
+    told = pass_told(&p, it.told),
+    kind = p.byte(it.kind),
+    ns = p.long(it.ns),
+  )
+}
+
+// What [body] wrote as it lies in the file of a worker: behind its length, so that a record that was cut off shows. It
+// is empty where there was no memory for it.
+positional fn framed(room: &Supplies.Supply, body: &Pens.Pen) -> [u8] {
+  if not body.is_whole() { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.long_text(body.text.used())
+  if not p.is_whole() { return "" }
+  return p.text.used()
+}
+
+positional fn head_record(room: &Supplies.Supply, compiler: [u8]) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.byte(is_head)
+  let _ = p.digest(compiler)
+  return framed(&room, &p)
+}
+
+positional fn begin_record(room: &Supplies.Supply, number: u32, path: [u8]) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.byte(is_begin)
+  let _ = p.word(number)
+  let _ = p.string(path)
+  return framed(&room, &p)
+}
+
+positional fn end_record(room: &Supplies.Supply, number: u32, it: Found) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.byte(is_end)
+  let _ = p.word(number)
+  let _ = pass_found(&p, it)
+  return framed(&room, &p)
+}
+
+// The compiler that the records [bytes] of a worker begin with, or nothing.
+positional fn compiler_of(room: &Supplies.Supply, bytes: [u8]) -> [u8] {
+  let all = stack(Pens.Pen)
+  all.read(bytes, &room.from)
+  let p = stack(Pens.Pen)
+  p.read(all.long_text(""), &room.from)
+  if p.byte(0) != is_head { return "" }
+  let digest = p.digest("")
+  return if all.is_whole() and p.is_whole() then digest else ""
+}
+
+// What the records of a worker say beside what it found.
+struct Taken {
+  is_open: bool   // Whether it began a file and did not end it,
+  open: u32       // and the number of that file.
+  ended: u32      // How many files it ended.
+}
+
+// Reads the records [bytes] of a worker, whose files have the [paths] by their numbers. If they count, what the worker
+// found of a file goes into [all], unless the run knows of that file. A record that is cut off or does not follow from
+// those before it ends the reading: a worker that was ended wrote no more than a part of its last one.
+positional fn take(room: &Supplies.Supply, bytes: [u8], counts: bool, paths: [Shell.Path], all: &[Outcome]) -> Taken {
+  let made = stack(Taken)
+  let blank = stack(Found)
+  let frames = stack(Pens.Pen)
+  frames.read(bytes, &room.from)
+  while frames.bytes.rest != "" bound greatest(u32) {
+    let p = stack(Pens.Pen)
+    p.read(frames.long_text(""), &room.from)
+    if not frames.is_whole() { break }
+    let kind = p.byte(0)
+    if kind == is_head { continue }
+    let number = p.word(0)
+    if kind == is_begin {
+      let path = p.string("")
+      if made.is_open or not p.is_whole() or path != (paths[number] else Shell.Path()).text { break }
+      made.is_open = true
+      made.open = number
+      continue
+    }
+    if kind != is_end or not made.is_open or made.open != number { break }
+    let it = pass_found(&p, blank)
+    if not p.is_whole() { break }
+    made.is_open = false
+    sat(made.ended += 1)
+    if not counts { continue }
+    if let one = &all[number] {
+      if not one.is_known {
+        one.is_known = true
+        one.found = it
+      }
+    }
+  }
+  return made
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let paths = stack([Shell.Path; 2])
+  paths[0] = Shell.Path(text = "a.puck")
+  paths[1] = Shell.Path(text = "b.puck")
+  let found = stack(Found)
+  found.text = "a.puck:1: the check says what the case does not say:\n"
+  found.told.examples = 3
+  found.ns = 7
+  let written = stack(Lists.List(u8))
+  room.push_all(&written, head_record(&room, ""))
+  room.push_all(&written, begin_record(&room, 0, "a.puck"))
+  room.push_all(&written, end_record(&room, 0, found))
+  room.push_all(&written, begin_record(&room, 1, "b.puck"))
+  let bytes: [u8] = written.used()
+  not room.short and length(compiler_of(&room, bytes)) == Pens.digest_bytes
+
+  // A worker that counts: the run knows what it found of the first file, and that it left the second.
+  let all = stack([Outcome; 2])
+  let whole = take(&room, bytes, true, paths, &all)
+  whole.ended == 1 and whole.is_open and whole.open == 1
+  all[0].is_known and all[0].found.text == found.text and all[0].found.told.examples == 3 and all[0].found.ns == 7
+  not all[1].is_known
+
+  // One that does not: the run knows of no file, and still on which the worker stopped.
+  let none_of = stack([Outcome; 2])
+  let other = take(&room, bytes, false, paths, &none_of)
+  other.ended == 1 and other.is_open and other.open == 1 and not none_of[0].is_known
+
+  // Of a record that was cut off nothing is believed, and neither of one for another file than the run has there.
+  let less = bytes[0..length(bytes) - 3] else ""
+  let short = take(&room, less, false, paths, &none_of)
+  short.ended == 1 and not short.is_open
+  paths[1] = Shell.Path(text = "c.puck")
+  not take(&room, bytes, false, paths, &none_of).is_open
+}
+
+// ---- A worker that stopped
+
+// Where the line begins with which a worker told of the fault that ended it ([Os.hear_faults]), if [said] ends with
+// such a line.
+positional fn fault_at(said: [u8]) -> u64? {
+  var end = length(said)
+  while end > 0 and Texts.is_blank(c = said[sat(end - 1)] else ' ') bound greatest(u32) { end -= 1 }
+  var start = end
+  while start > 0 and (said[sat(start - 1)] else '\n') != '\n' bound greatest(u32) { start -= 1 }
+  if Texts.starts_with(text = said[start..end] else "", front = "fault: ") { return start }
+  return none
+}
+
+// The code that a program ended with, as Windows writes one that says what went wrong: in hexadecimal.
+positional fn code_text(room: &Supplies.Supply, code: u32) -> [u8] {
+  if code < 256 { return room.decimal(code) }
+  let digits = Texts.hexadecimal(value = code, least = 8, capitals = true, to = stack([u8; Texts.longest_number]))
+  return room.joined(["0x", digits])
+}
+
+// What the run says of a file on which a worker stopped with [code], and of the [fault] that it told of, if any.
+positional fn stopped(room: &Supplies.Supply, code: u32, fault: [u8]) -> [u8] {
+  return room.joined([
+    "`puckc` stopped while it checked this, with the code ",
+    code_text(&room, code),
+    if fault == "" then "\n" else ":\n",
+    fault,
+    if fault == "" then "" else "\n"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said: [u8] = "checked 0 of 9 modules\nfault: Checker.check loop 2 reached its iteration limit\n"
+  let at = fault_at(said) else { return false }
+  at == 23
+  stopped(
+    &room,
+    0xC000001D,
+    Texts.trimmed(said[at..]),
+  ) == "`puckc` stopped while it checked this, with the code 0xC000001D:\nfault: Checker.check loop 2 reached its iteration limit\n"
+  stopped(&room, 1, "") == "`puckc` stopped while it checked this, with the code 1\n"
+  // Only what a worker said last is of its end.
+  fault_at("fault: A.b loop 1 reached its iteration limit\nchecked 0 of 9 modules\n") == none
+  fault_at("") == none
+}
+
+// ---- The worker
+
+// A file of a round, by its number in the run.
+struct Job { number: u32 = 0 path: [u8] = "" }
+
+/// Does what a worker does, whose records go to the file at [own]: it takes files of the round in whose folder that
+/// lies, checks each, and writes what it found. Returns the exit code, which is 0 only if it wrote every record.
+export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
+  // A fault of `puckc` tells its line from here on. A check hears faults only once a program has no mistake, and
+  // [Runs] is who asks for that, once in a process.
+  let _ = Runs.host(to = stack(TrialCode.Host), stack = Shell.stack_bytes)
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let folder = Paths.folder_of(own)
+  let list = m.read(m.room.joined([folder, "/list"])) else {
+    return Workspace.refuse(first = "cannot read the files of the round in `", second = folder, third = "`")
+  }
+  let records = Os.open_append(path = address(m.room.joined([own, "\0"])))
+  if records == 0 { return Workspace.refuse(first = "cannot write `", second = own, third = "`") }
+  let lines = stack(Texts.Cursor(rest = list))
+  let each = clamp(Texts.parse_u64(text = lines.read_part('\n')) else 1, 1, 1024)
+  let jobs = stack(Lists.List(Job))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    let number = Texts.parse_u64(text = line.read_part(' ')) else greatest(u64)
+    if number <= greatest(u32) { m.room.push(&jobs, Job(number = u32(number), path = line.rest)) }
+  }
+  let scratch = m.room.joined([own, ".d"])
+  let ranges = (u64(jobs.count) + each - 1) / each
+  var next: u64 = 0
+  var is_written = Os.write(file = records, bytes = head_record(&m.room, m.own_digest()))
+  while is_written bound greatest(u32) {
+    let nth = next_range(&m, folder, Paths.name_of(own), next, ranges) else { break }
+    next = sat(nth + 1)
+    for step in 0..each {
+      let job = jobs.used()[nth * each + step] else { break }
+      let mark = m.arena.mark()
+      is_written = Os.write(file = records, bytes = begin_record(&m.room, job.number, job.path))
+      m.arena.reset(mark)
+      if not is_written { break }
+      let began = Shell.now()
+      let report = stack(Cases.Report)
+      report.folder = scratch
+      report.json = json
+      Cases.judge_file(&m, &l, job.path, &report)
+      let it = stack(Found)
+      it.wrong = report.wrong
+      it.text = report.text.used()
+      it.lines = report.lines.used()
+      it.let_go = report.let_go.used()
+      it.told = report.told
+      it.kind = u8(report.kind)
+      it.ns = sat(Shell.now() - began)
+      let after = m.arena.mark()
+      is_written = Os.write(file = records, bytes = end_record(&m.room, job.number, it))
+      m.arena.reset(after)
+      if not is_written { break }
+    }
+  }
+  Os.close(file = records)
+  if is_written { return 0 }
+  return Workspace.refuse(first = "cannot write `", second = own, third = "`")
+}
+
+// Takes the next files that no other worker has, for the worker [name]: whoever makes the mark of a range has its
+// files. [from] is the first of the [ranges] that may be free. Returns the range, or `none` once all are taken.
+positional fn next_range(m: &Shell.Shell, folder: [u8], name: [u8], from: u64, ranges: u64) -> u64? {
+  for nth in from..ranges bound greatest(u32) {
+    let mark = m.arena.mark()
+    let file = Os.open_new(path = address(m.room.joined([folder, "/m", m.room.decimal(nth), "\0"])))
+    m.arena.reset(mark)
+    if file == 0 { continue }
+    let _ = Os.write(file = file, bytes = name)
+    Os.close(file = file)
+    return nth
+  }
+  return none
+}
+
+// ---- The run
+
+// A worker, as the thread that waits for it sees it.
+struct Worker {
+  program: [u8]     // The path of `puckc` and what it is given, each with a NUL behind it.
+  arguments: [u8]
+  own: [u8]         // The path of its records.
+  log: u64          // The file that it says things to.
+  ran: bool         // Whether it was started,
+  code: u32         // and what it ended with.
+  done: u32         // Not 0 once the thread is done with it.
+}
+
+fn follow(given: ptr) -> u32 {
+  let w = &view_from_pointer(&[Worker], given, 1)[0]
+  if let code = Os.run_program_into(path = address(w.program), arguments = w.arguments, to = w.log) {
+    w.code = code
+    w.ran = true
+  }
+  Os.close(file = w.log)
+  atomic_exchange(u32, address(w.done), 1)
+  Os.wake(at = address(w.done), count = 1)
+  return 0
+}
+
+// A run, and what it counts for whoever asks where its time went.
+struct Run {
+  json: bool
+  cores: u32            // How many workers run at a time.
+  folder: [u8]          // The folder of the run,
+  program: [u8]         // the path of `puckc` with a NUL behind it,
+  compiler: [u8]        // and the digest of that program as the run began.
+  files: [Shell.Path]   // The files by their numbers,
+  all: &[Outcome]       // and what the run knows of each.
+  why: [u8]             // Why the first worker of the round that does not count does not.
+  began: u64
+  rounds: u32
+  started: u32          // How many workers were started,
+  least: u32            // and how many files the one ended that ended the fewest, and the one that ended the most.
+  most: u32
+  marks: u64            // How many ranges of files there were to take,
+  bytes: u64            // and how many bytes of records the workers wrote.
+}
+
+/// Checks each file under [paths] as a program of its own, and the code of each page, in workers, and says which do not
+/// say or do what they should. Returns the exit code.
+export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> u32 {
+  let files = stack(Lists.List(Shell.Path))
+  if not Cases.files(&m, paths, &files) { return 2 }
+  let r = stack(Run)
+  r.json = json
+  r.cores = min(Os.cores(), if m.most == 0 then most_workers else m.most)
+  r.files = files.used()
+  r.all = m.room.zeros(files.count)
+  r.began = Shell.now()
+  r.least = greatest(u32)
+  if length(r.all) != files.count {
+    return Workspace.refuse(first = "the system gives no memory to check these files", second = "", third = "")
+  }
+  if files.count > 0 {
+    r.program = m.room.joined([m.own_path(), "\0"])
+    r.compiler = m.own_digest()
+    if r.compiler == "" {
+      return Workspace.refuse(
+        first = "cannot read the program that runs, to start it for the files",
+        second = "",
+        third = "",
+      )
+    }
+    r.folder = made_folder(&m)
+    if r.folder == "" {
+      return Workspace.refuse(first = "cannot make a folder for this run under `", second = root, third = "`")
+    }
+    // Each round ends a file at least, or is the last.
+    for nth in 1..=files.count {
+      if all(for one in r.all { one.is_known }) { break }
+      if r.do_round(&m, nth) > 0 { continue }
+      r.give_up()
+      break
+    }
+  }
+  r.tell(&m)
+  r.clear(&m)
+  return r.say(&m)
+}
+
+// Makes the folder of a run, which no other run has, and returns its path, or nothing if the system lets none be made.
+positional fn made_folder(m: &Shell.Shell) -> [u8] {
+  for _ in 0..100 {
+    let path = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
+    Shell.make_folders(path)
+    if Os.create_dir(path = address(m.room.joined([path, "\0"]))) { return path }
+  }
+  return ""
+}
+
+// Does the round [nth]: gives the files that are open to workers, waits for them, and takes what they found. Returns
+// how many files it ended.
+positional fn do_round(r: &Run, m: &Shell.Shell, nth: u32) -> u32 {
+  let folder = m.room.joined([r.folder, "/", m.room.decimal(nth)])
+  let each: u32 = if nth == 1 then share else 1
+  let list = stack(Lists.List(u8))
+  m.room.push_number(&list, each)
+  m.room.push(&list, '\n')
+  let known = r.all
+  let open = count(for one in known where not one.is_known)
+  for n in 0..length(known) {
+    if known[n].is_known { continue }
+    m.room.push_number(&list, n)
+    m.room.push(&list, ' ')
+    m.room.push_all(&list, (r.files[n] else Shell.Path()).text)
+    m.room.push(&list, '\n')
+  }
+  r.why = ""
+  sat(r.rounds += 1)
+  if not m.replace(m.room.joined([folder, "/list"]), list.used()) {
+    r.why = m.room.joined(["the list of the files to check cannot be written to `", folder, "`\n"])
+    return 0
+  }
+  let ranges = (u64(open) + each - 1) / each
+  r.marks = sat(r.marks + ranges)
+  let workers: &[Worker] = m.room.zeros(min(u64(r.cores), ranges))
+  for k in 0..length(workers) {
+    let w = &workers[k]
+    w.own = m.room.joined([folder, "/w", m.room.decimal(k + 1)])
+    w.program = r.program
+    w.arguments = m.room.joined([
+      "check\0--each\0--worker\0", w.own, "\0--cores\0", "1\0", if r.json then "--json\0" else "",
+      if m.shared == "" then "" else m.room.joined(["--kept-at\0", m.shared, "\0"])
+    ])
+    w.log = Os.open_append(path = address(m.room.joined([w.own, ".txt\0"])))
+    if w.log != 0 and Os.thread(start = address(follow), given = address(w), stack = 1 << 20) { continue }
+    if w.log != 0 { Os.close(file = w.log) }
+    atomic_exchange(u32, address(w.done), 1)
+  }
+  for k in 0..length(workers) {
+    let w = &workers[k]
+    while atomic_add(u32, address(w.done), 0) == 0 unbounded {
+      let _ = Os.wait_u32(at = address(w.done), expected = 0, timeout = greatest(u64))
+    }
+  }
+  var ended: u32 = 0
+  for k in 0..length(workers) { ended = sat(ended + r.take_from(&m, &workers[k])) }
+  return ended
+}
+
+// Takes what the worker [w] wrote and said, which has ended. Returns how many files the run knows of since.
+positional fn take_from(r: &Run, m: &Shell.Shell, w: &Worker) -> u32 {
+  let bytes = m.read(w.own) else ""
+  let said = m.read(m.room.joined([w.own, ".txt"])) else ""
+  let is_same = w.ran and compiler_of(&m.room, bytes) == r.compiler
+  let counts = is_same and w.code == 0
+  let before = count(for one in r.all where one.is_known)
+  let taken = take(&m.room, bytes, counts, r.files, &r.all)
+  if w.ran {
+    sat(r.started += 1)
+    r.least = min(r.least, taken.ended)
+    r.most = max(r.most, taken.ended)
+  }
+  r.bytes = sat(r.bytes + length(bytes))
+  if not counts and r.why == "" { r.why = why_not(&m, &w, is_same) }
+  // What a worker says goes where the run says what went wrong, but for the fault that is told of a file.
+  var told = length(said)
+  if is_same and w.code != 0 and taken.is_open {
+    if let one = &r.all[taken.open] {
+      if not one.is_known {
+        var fault: [u8] = ""
+        if let at = fault_at(said) {
+          fault = Texts.trimmed(said[at..] else "")
+          told = at
+        }
+        let it = stack(Found)
+        it.text = stopped(&m.room, w.code, fault)
+        one.found = it
+        one.is_known = true
+        one.is_stopped = true
+      }
+    }
+  }
+  Shell.warn(said[0..told] else said)
+  return sat(count(for one in r.all where one.is_known) - before)
+}
+
+// Why what the worker [w] found does not count, as the run says it of each file that its last round leaves.
+positional fn why_not(m: &Shell.Shell, w: &Worker, is_same: bool) -> [u8] {
+  if not w.ran { return m.room.joined(["`puckc` could not start itself at `", m.own_path(), "` to check this\n"]) }
+  if w.code != 0 {
+    return m.room.joined([
+      "`puckc` ended with the code ",
+      code_text(&m.room, w.code),
+      ", so nothing that it found counts\n"
+    ])
+  }
+  if not is_same { return "another `puckc` lies at the path of this one now, so nothing that it found counts\n" }
+  return ""
+}
+
+const unsaid: [u8] = "`puckc` ended without a word of this\n"
+
+// Fails the files that the last round left: no worker said of them what counts.
+positional fn give_up(r: &Run) {
+  let known = r.all
+  for n in 0..length(known) {
+    let one = &known[n]
+    if one.is_known { continue }
+    let it = stack(Found)
+    it.text = if r.why == "" then unsaid else r.why
+    one.found = it
+    one.is_known = true
+  }
+}
+
+// Adds what [more] counts to [to].
+positional fn add(to: &Tried.Told, more: Tried.Told) {
+  to.examples = sat(to.examples + more.examples)
+  to.properties = sat(to.properties + more.properties)
+  to.identities = sat(to.identities + more.identities)
+  to.whole = sat(to.whole + more.whole)
+  to.inputs = sat(to.inputs + more.inputs)
+  to.cut = sat(to.cut + more.cut)
+  to.cut_inputs = sat(to.cut_inputs + more.cut_inputs)
+  to.no_sha = sat(to.no_sha + more.no_sha)
+  to.coded = sat(to.coded + more.coded)
+  to.upper = to.upper or more.upper
+}
+
+// Says what the run found, in the order of the files, as one process says it that checks them one after another.
+// Returns the exit code.
+positional fn say(r: &Run, m: &Shell.Shell) -> u32 {
+  var wrong: u32 = 0
+  let totals = stack(Tried.Told)
+  let let_go = stack(Lists.List(u8))
+  let files = r.files
+  for n in 0..length(files) {
+    let one = r.all[n] else { break }
+    let it = one.found
+    add(&totals, it.told)
+    if it.let_go != "" {
+      if let_go.count > 0 { m.room.push_all(&let_go, ", ") }
+      m.room.push_all(&let_go, it.let_go)
+    }
+    if it.lines != "" { Shell.say(it.lines) }
+    let text = if one.is_known then it.text else unsaid
+    if text == "" and not it.wrong { continue }
+    wrong = sat(wrong + 1)
+    let path = m.shown(files[n].text)
+    if r.json {
+      if text != "" { Messages.say_case(&m, path, text) }
+      continue
+    }
+    Shell.say(path)
+    Shell.say(":\n")
+    var rest = text
+    while length(rest) > 0 bound greatest(u32) {
+      let end: u64 = first_position(for c in rest where c == '\n') else length(rest)
+      Shell.say("  ")
+      Shell.say(rest[0..end] else "")
+      Shell.say("\n")
+      rest = rest[end + 1..] else ""
+    }
+  }
+  Coverage.tests(totals, r.json)
+  Coverage.let_go(let_go.used(), r.json)
+  if r.json { return if wrong == 0 then 0 else 1 }
+  if wrong == 0 {
+    Shell.say("All ")
+    Shell.say_number(length(files))
+    Shell.say(" programs say and do what they should.\n")
+    return 0
+  }
+  Shell.say_number(wrong)
+  Shell.say(" of ")
+  Shell.say_number(length(files))
+  Shell.say(" programs say or do otherwise.\n")
+  return 1
+}
+
+// What [tell] calls the files of each [Cases.Kind], by its number.
+const kinds: [[u8]] = [
+  "programs that say nothing of themselves",
+  "cases",
+  "cases whose edits are put in",
+  "files with a state from before",
+  "files that `puckc` edits",
+  "pages",
+]
+
+// [ns] nanoseconds as seconds, with three digits behind the point.
+positional fn seconds(room: &Supplies.Supply, ns: u64) -> [u8] {
+  let ms = ns / 1000000
+  return room.joined([room.decimal(ms / 1000), ".", Texts.padded(ms % 1000, 3, stack([u8; Texts.longest_number]))])
+}
+
+// Says where the time of the run went and how much there was of what it hangs on, if `PUCK_KEPT` asks for that. The
+// seconds of a kind are those of the workers, which run side by side.
+positional fn tell(r: &Run, m: &Shell.Shell) {
+  if not m.tells_kept { return }
+  let counts = stack([u32; 6])
+  let times = stack([u64; 6])
+  for one in r.all {
+    let kind = one.found.kind
+    // What no worker ended took no time that anybody knows.
+    if kind >= 6 or one.found.ns == 0 { continue }
+    counts[kind] = sat(counts[kind] + 1)
+    times[kind] = sat(times[kind] + one.found.ns)
+  }
+  Shell.warn(m.room.joined([
+    "check --each: ",
+    m.room.decimal(length(r.files)),
+    " files in ",
+    seconds(&m.room, sat(Shell.now() - r.began)),
+    " s. Rounds: ",
+    m.room.decimal(r.rounds),
+    ". Workers started: ",
+    m.room.decimal(r.started),
+    ", at most ",
+    m.room.decimal(r.cores),
+    " at a time. Files that one worker ended: ",
+    m.room.decimal(if r.started == 0 then 0 else r.least),
+    " to ",
+    m.room.decimal(r.most),
+    ". Marks: ",
+    m.room.decimal(r.marks),
+    ". Bytes of records: ",
+    m.room.decimal(r.bytes),
+    ".\nBy kind of file, how many there are and the seconds that their workers took for them:\n"
+  ]))
+  for k in 0..6 {
+    if counts[k] == 0 { continue }
+    Shell.warn(m.room.joined([
+      "  ",
+      kinds[k],
+      ": ",
+      m.room.decimal(counts[k]),
+      ", ",
+      seconds(&m.room, times[k]),
+      " s\n"
+    ]))
+  }
+  // No number of workers makes a run shorter than its longest file.
+  Shell.warn("The files that took longest:\n")
+  let all = r.all
+  let told: &[bool] = m.room.zeros(length(all))
+  for _ in 0..most_told {
+    var longest: u64 = 0
+    var at = length(all)
+    for n in 0..length(all) {
+      if (told[n] else true) or all[n].found.ns <= longest { continue }
+      longest = all[n].found.ns
+      at = n
+    }
+    told[at] = true else { break }
+    let path = m.shown((r.files[at] else Shell.Path()).text)
+    Shell.warn(m.room.joined(["  ", path, ": ", seconds(&m.room, longest), " s\n"]))
+  }
+}
+
+// Of how many files [tell] says how long they took.
+const most_told: u32 = 8
+
+// Takes the folder of the run away, unless `puckc` stopped on a file or what the run says of one names a file in
+// there. Then it says that the folder stays.
+positional fn clear(r: &Run, m: &Shell.Shell) {
+  if r.folder == "" { return }
+  if any(for one in r.all { one.is_stopped or Texts.find(text = one.found.text, part = r.folder) != none }) {
+    Shell.warn(m.room.joined(["puckc: `", r.folder, "` keeps what the workers of this run wrote and said\n"]))
+    return
+  }
+  remove_all(&m, r.folder)
+  Shell.remove_folder(root)
+}
+
+// Takes the folder at [path] away, with all that lies in it.
+positional fn remove_all(m: &Shell.Shell, path: [u8]) {
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(path, "", &files)
+  for one in files.used() { Shell.remove(one.text) }
+  let folders = stack(Lists.List(Shell.Path))
+  m.room.push(&folders, Shell.Path(text = path))
+  var next: u32 = 0
+  while next < folders.count bound greatest(u32) {
+    let one = folders.used()[next] else { break }
+    next += 1
+    m.list(one.text, true, &folders)
+  }
+  // A folder goes once those in it are gone, and those were found behind it.
+  while true bound greatest(u32) {
+    let one = folders.pop() else { break }
+    Shell.remove_folder(one.text)
+  }
+}

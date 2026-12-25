@@ -1,0 +1,41 @@
+/// A struct of nine words that a loop carries. A branch chose eight words in a row of it, from the first word on or
+/// from the second, and the turn writes them back from the second word on. Where the branch chose from the first word,
+/// they lie over the place that they go to: the end of the turn copied them there in two pieces, and the second piece
+/// read what the first had written.
+module OneWordFurther
+struct Nine { m0: u64 m1: u64 m2: u64 m3: u64 m4: u64 m5: u64 m6: u64 m7: u64 m8: u64 }
+struct Eight { a: u64 b: u64 c: u64 d: u64 e: u64 f: u64 g: u64 h: u64 }
+
+// The buffer keeps the function a call, which takes a struct by its address.
+fn all(x_in: Nine, c: bool, is: Nine) -> u32 {
+  var x = x_in
+  let v3 = stack([Nine; 1])
+  v3[0] = x_in
+  for _ in 0..1 {
+    var t = Eight(a = x.m1, b = x.m2, c = x.m3, d = x.m4, e = x.m5, f = x.m6, g = x.m7, h = x.m8)
+    if c { t = Eight(a = x.m0, b = x.m1, c = x.m2, d = x.m3, e = x.m4, f = x.m5, g = x.m6, h = x.m7) }
+    x = Nine(m0 = x.m0, m1 = t.a, m2 = t.b, m3 = t.c, m4 = t.d, m5 = t.e, m6 = t.f, m7 = t.g, m8 = t.h)
+  }
+  var bad: u32 = 0
+  if x.m0 != is.m0 { bad = bad | 1 }
+  if x.m1 != is.m1 { bad = bad | 2 }
+  if x.m2 != is.m2 { bad = bad | 4 }
+  if x.m3 != is.m3 { bad = bad | 8 }
+  if x.m4 != is.m4 { bad = bad | 16 }
+  if x.m5 != is.m5 { bad = bad | 32 }
+  if x.m6 != is.m6 { bad = bad | 64 }
+  if x.m7 != is.m7 { bad = bad | 128 }
+  if x.m8 != is.m8 { bad = bad | 256 }
+  if v3[0].m0 != x_in.m0 { bad = bad | 512 }
+  return bad
+}
+
+example {
+  let x = Nine(m0 = 10, m1 = 11, m2 = 12, m3 = 13, m4 = 14, m5 = 15, m6 = 16, m7 = 17, m8 = 18)
+  all(
+    x_in = x,
+    c = true,
+    is = Nine(m0 = 10, m1 = 10, m2 = 11, m3 = 12, m4 = 13, m5 = 14, m6 = 15, m7 = 16, m8 = 17),
+  ) == 0
+  all(x_in = x, c = false, is = x) == 0
+}
