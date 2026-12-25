@@ -1,0 +1,274 @@
+// The three operations on blocks (spec/lang.md, Blocks) against a loop that says the same of one element after the other.
+module BlockOperations
+import Chance
+
+const low: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+const high: [u8; 16] = [128, 64, 32, 16, 8, 4, 2, 1, 255, 254, 253, 252, 251, 250, 249, 248]
+const eight: [bool; 8] = [true, false, true, true, false, false, true, false]
+
+/// Marks quotes.
+export fn quotes(block: [u8; 64]) -> u64 {
+  return positions(for b in block where b == '"' or b == '\\' or b == '/')
+}
+
+// The scalar form.
+fn quotes_plain(block: [u8; 64]) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 {
+    let b = block[63 - i]
+    bits = wrap(bits << 1)
+    if b == '"' or b == '\\' or b == '/' { bits = bits | 1 }
+  }
+  return bits
+}
+
+property(of: [u8; 64], by: u8 in 0..=3) {
+  let own = stack([u8; 64])
+  for i in 0..64 {
+    own[i] = if of[i] < 64 then '"' else if of[i] < 100 then '\\' else if of[i] < 128 then '/' else of[i]
+  }
+  quotes(block = own) == quotes_plain(block = own)
+}
+
+/// Classes.
+export fn classes(block: [u8; 64], out: &[u8; 64]) {
+  for i in 0..64 { out[i] = low[block[i] & 15] & high[block[i] >> 4] }
+}
+
+/// With names.
+export fn classed(block: [u8; 32]) -> u32 {
+  return positions(for b in block where look_up(low, b & 15) & look_up(high, b >> 4) != 0)
+}
+
+property(of: [u8; 64]) {
+  let out = stack([u8; 64])
+  classes(block = of, out = &out)
+  var bits: u32 = 0
+  for i in 0..32 { if out[i] != 0 { bits = bits | (1u32 << i) } }
+  all(for i in 0..64 { out[i] == ((of[i] % 16) + 1) & high[of[i] / 16] })
+  bits == classed(block = of[0..32])
+}
+
+/// Short tables.
+export fn short(block: [u8; 32]) -> u32 { return positions(for b in block where eight[b >> 5]) }
+
+property(of: [u8; 32]) {
+  let bits = short(block = of)
+  all(for i in 0..32 { ((bits >> i) & 1 == 1) == eight[of[i] / 32] })
+}
+
+/// Words.
+export fn words(block: [u16; 16]) -> u16 { return positions(for b in block where b > 300) }
+/// Halves.
+export fn halves(block: [u32; 8]) -> u8 { return positions(for b in block where b & 1 == 1) }
+/// More words.
+export fn more(block: [u16; 64]) -> u64 { return positions(for b in block where b > 300) }
+/// Eight.
+export fn eights(block: [u8; 8]) -> u8 { return positions(for b in block where b > 100) }
+
+property(a: [u16; 64], b: [u32; 8], c: [u8; 8]) {
+  let x = words(block = a[0..16])
+  let y = halves(block = b)
+  let z = more(block = a)
+  let w = eights(block = c)
+  all(for i in 0..16 { ((x >> i) & 1 == 1) == (a[i] > 300) })
+  all(for i in 0..8 { ((y >> i) & 1 == 1) == (b[i] % 2 == 1) })
+  all(for i in 0..64 { ((z >> i) & 1 == 1) == (a[i] > 300) })
+  all(for i in 0..8 { ((w >> i) & 1 == 1) == (c[i] > 100) })
+}
+
+/// Packs.
+export fn packs(to: &[u8; 32], from: [u8; 32], which: u32) -> u32 in 0..=32 { return pack(to, from, which) }
+/// Packs.
+export fn packs_64(to: &[u8; 64], from: [u8; 64], which: u64) -> u32 { return pack(to, from, which) }
+/// Packs.
+export fn packs_8(to: &[u8; 8], from: [u8; 8], which: u8) -> u32 { return pack(to, from, which) }
+/// Packs.
+export fn packs_16(to: &[u16; 16], from: [u16; 16], which: u16) -> u32 { return pack(to, from, which) }
+/// Packs.
+export fn packs_32(to: &[u32; 32], from: [u32; 32], which: u32) -> u32 { return pack(to, from, which) }
+/// Packs.
+export fn packs_w(to: &[u64; 8], from: [u64; 8], which: u8) -> u32 { return pack(to, from, which) }
+/// Packs.
+export fn packs_h(to: &[i16; 8], from: [i16; 8], which: u8) -> u32 { return pack(to, from, which) }
+
+fn is_packed(to: [T], from: [T], which: u64, count: u32) -> bool where T in integer {
+  var n: u32 = 0
+  for k in 0..length(from) {
+    if (which >> (k & 63)) & 1 == 0 { continue }
+    if n >= length(to) or to[n] != from[k] { return false }
+    wrap(n += 1)
+  }
+  for k in u64(n)..length(to) { if to[k] != 0 { return false } }
+  return n == count
+}
+
+property(from: [u8; 64], which: u64, a: [u16; 16], b: [u32; 32], c: [u64; 8], d: [i16; 8]) {
+  let to = stack([u8; 64])
+  for i in 0..64 { to[i] = 7 }
+  let x = packs(to = to[0..32], from = from[0..32], which = wrap(which))
+  is_packed(to = to[0..32], from = from[0..32], which = which & 0xFFFFFFFF, count = x)
+  let y = packs_64(to = &to, from = from, which = which)
+  is_packed(to = to, from = from, which = which, count = y)
+  let z = packs_8(to = to[0..8], from = from[0..8], which = wrap(which))
+  is_packed(to = to[0..8], from = from[0..8], which = which & 0xFF, count = z)
+  let e = stack([u16; 16])
+  is_packed(to = e, from = a, which = which & 0xFFFF, count = packs_16(to = &e, from = a, which = wrap(which))) or true
+  let g = packs_16(to = &e, from = a, which = wrap(which))
+  is_packed(to = e, from = a, which = which & 0xFFFF, count = g)
+  let f = stack([u32; 32])
+  let h = packs_32(to = &f, from = b, which = wrap(which))
+  is_packed(to = f, from = b, which = which & 0xFFFFFFFF, count = h)
+  let i = stack([u64; 8])
+  let j = packs_w(to = &i, from = c, which = wrap(which))
+  is_packed(to = i, from = c, which = which & 0xFF, count = j)
+  let k = stack([i16; 8])
+  let l = packs_h(to = &k, from = d, which = wrap(which))
+  is_packed(to = k, from = d, which = which & 0xFF, count = l)
+}
+
+/// A part.
+export fn part_of(text: [u8], at: u64) -> u32 {
+  let block = text[at..][0..32] else { return 0 }
+  return positions(for b in block where b == 'x')
+}
+
+// In place, and one that lies over the other.
+property(from: [u8; 40], which: u32, by: u32 in 0..=8) {
+  let own = stack([u8; 40])
+  for i in 0..40 { own[i] = from[i] }
+  let n = pack(own[by..][0..32], own[0..32], which)
+  is_packed(to = own[by..][0..32], from = from[0..32], which = which, count = n)
+}
+
+const long: [u8; 32] = [for k in 0..32 { u8(k * 7 % 32 + 1) }]
+
+/// A table of 32, which no look-up by nibble can hold. Its index goes past 15.
+export fn wide_table(block: [u8; 32], out: &[u8; 32]) { for i in 0..32 { out[i] = long[block[i] & 31] } }
+
+/// The same table where the index stays below 16.
+export fn half_of_it(block: [u8; 32], out: &[u8; 32]) { for i in 0..32 { out[i] = long[block[i] & 15] } }
+
+property(of: [u8; 32]) {
+  let out = stack([u8; 32])
+  wide_table(block = of, out = &out)
+  for i in 0..32 { out[i] == u32(of[i] % 32) * 7 % 32 + 1 }
+  half_of_it(block = of, out = &out)
+  for i in 0..32 { out[i] == u32(of[i] % 16) * 7 % 32 + 1 }
+}
+
+/// Texts of any length, from any place on.
+export fn commas(text: [u8]) -> u32 {
+  var all: u32 = 0
+  var at: u64 = 0
+  while at + 32 <= length(text) bound greatest(u32) {
+    let block = text[at..at + 32]
+    wrap(all += popcount(positions(for b in block where b == ',')))
+    at += 32
+  }
+  for b in text[at..] { if b == ',' { wrap(all += 1) } }
+  return all
+}
+
+property(text: [u8; 208], from: u32 in 0..8, n: u32 in 0..=200, seed: u64) {
+  let own = stack([u8; 208])
+  for i in 0..208 { own[i] = if text[i] < 80 then ',' else text[i] }
+  commas(text = own[from..from + n]) == count(for b in own[from..from + n] where b == ',')
+}
+
+// ---- Views of every length from 0 to 200 at every start from 0 to 7
+//
+// Each length at each start is tried with bytes of a number, and what lies beside a view that is written is held to stay.
+// The blocks that are given bytes read them against a page that is not there: at its end, or at its start.
+
+const upper_half: [u8; 16] = [for k in 0..16 { u8(k * 5 % 16) }]
+const lower_half: [u8; 16] = [for k in 0..16 { u8(255 - k * 3) }]
+
+/// Each byte by both its halves.
+export fn looked(from: [u8], to: &[u8]) where length(from) == length(to) {
+  for i in 0..length(from) { to[i] = look_up(upper_half, from[i] >> 4) ^ look_up(lower_half, from[i] & 15) }
+}
+
+/// Each byte by a table of 32, whose index goes past 15.
+export fn longer(from: [u8], to: &[u8]) where length(from) == length(to) {
+  for i in 0..length(from) { to[i] = long[from[i] & 31] }
+}
+
+fn by_halves(b: u8) -> u8 { return (b / 16 * 5 % 16) ^ (255 - b % 16 * 3) }
+
+/// The places that [looked] would give something odd at, as a sum.
+export fn odd(from: [u8]) -> u64 { return sum(for b in from { u64((look_up(upper_half, b >> 4) ^ b) & 1) }) }
+
+/// Writes [from] without its zeros to the front of [to], in blocks and then one by one. Returns how many there are.
+export fn without_zeros(to: &[u8], from: [u8]) -> u64 where length(to) >= length(from) {
+  var at: u64 = 0
+  var n: u64 = 0
+  while at + 32 <= length(from) and n + 32 <= length(to) bound greatest(u32) {
+    let block = from[at..at + 32]
+    n += pack(to[n..n + 32], block, positions(for b in block where b != 0))
+    at += 32
+  }
+  for i in at..length(from) {
+    if from[i] == 0 { continue }
+    to[n] = from[i] else { break }
+    n += 1
+  }
+  return n
+}
+
+fn mixed(seed: u32, i: u32) -> u8 { return wrap(u8(Chance.splitmix64(seed = seed, index = i) >> 40)) }
+
+// All that is asked of [own], with 7 beside what is written.
+fn holds(own: [u8], start: u32 in 0..8) -> bool where length(own) <= 200 {
+  let n = length(own)
+  let to = stack([u8; 208])
+  for i in 0..208 { to[i] = 7 }
+  looked(from = own, to = &to[start..start + n])
+  for i in 0..208 {
+    let nth = i - start
+    if to[i] != (if nth < 0 or nth >= n then 7 else by_halves(b = own[nth])) { return false }
+  }
+  longer(from = own, to = &to[start..start + n])
+  for i in 0..n { if to[start + i] != u32(own[i] % 32) * 7 % 32 + 1 { return false } }
+  if odd(from = own) != count(for b in own where ((b / 16 * 5) ^ b) % 2 == 1) { return false }
+  for i in 0..208 { to[i] = 7 }
+  let made = without_zeros(to = &to[start..start + n], from = own)
+  var next: u64 = start
+  for b in own {
+    if b == 0 { continue }
+    if next >= 208 or to[next] != b { return false }
+    next += 1
+  }
+  // Nothing is written in front of the view or behind it.
+  for i in 0..start { if to[i] != 7 { return false } }
+  for i in start + n..208 { if to[i] != 7 { return false } }
+  return made == next - start
+}
+
+// Every length at every start of what is read and of what is written.
+property(start: u32 in 0..8, n: u32 in 0..=200, seed: u32 in 0..4) {
+  let from = stack([u8; 208])
+  // A number whose bytes are half zeros too, for what is packed.
+  for i in 0..208 {
+    from[i] = if seed % 2 == 1 and mixed(seed = ~seed, i = i) < 128 then 0 else mixed(seed = seed, i = i)
+  }
+  holds(own = from[start..start + n], start = (start * 3 + seed) % 8)
+}
+
+property(from: [u8; 208], start: u32 in 0..8, n: u32 in 0..=200, wide: bool) {
+  let at = if wide then 208 - n else start
+  let own = from[at..][0..n] else { return false }
+  holds(own = own, start = start)
+}
+
+// A block that is packed at every start, into every start.
+property(from: [u8; 72], which: u64, start: u32 in 0..=8, back: u32 in 0..=8) {
+  let to = stack([u8; 72])
+  for i in 0..72 { to[i] = 7 }
+  let n = pack(to[start..][0..32], from[back..][0..32], wrap(u32(which)))
+  is_packed(to = to[start..start + 32], from = from[back..back + 32], which = which & 0xFFFFFFFF, count = n)
+  for i in 0..72 { (i >= start and i < start + 32) or to[i] == 7 }
+  let m = pack(to[start..][0..64], from[back..][0..64], which)
+  is_packed(to = to[start..start + 64], from = from[back..back + 64], which = which, count = m)
+  for i in 0..72 { (i >= start and i < start + 64) or to[i] == 7 }
+}

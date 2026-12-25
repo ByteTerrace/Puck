@@ -38,11 +38,36 @@ export positional fn unroll(c: &Edited.Code, twice: bool) {
     let cost = cost_of_turn(&c, step.region) else { continue }
     if twice {
       if cost <= short and turns >= many and turns % 2 == 0 { pair(&c, at) }
-    } else if turns >= 2 and turns <= most_turns {
+      // Lanes had no use for it.
+      if turns == 8 and sets_bits(&c, step.region) { write_out(&c, at, 8) }
+    } else if turns >= 2 and turns <= most_turns and not (turns == 8 and sets_bits(&c, step.region)) {
       let looks = any(for one in c.order(step.region) { c.step(one).op == .lookup })
       if cost * turns <= (if looks then most_with_lookup else most_written) { write_out(&c, at, u32(turns)) }
     }
   }
+}
+
+// Whether each turn of [region] sets the bit of its number by a word of four bytes. Eight of these fill the lanes of
+// [Abreast].
+positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
+  let index = c.params(region)[0] else { return false }
+  var sets = false
+  var reads = false
+  for at in c.order(region) {
+    let op = c.step(at).op
+    if op == .store { return false }
+    if op == .shift_left {
+      var by = c.read_at(at, 1)
+      while c.step(c.maker(by)).op == .prove or c.step(c.maker(by)).op == .convert bound 8 {
+        by = c.read_at(c.maker(by), 0)
+      }
+      if by == index { sets = true }
+    }
+    if op != .load { continue }
+    if c.type(c.result(at)).kind.bytes() != 4 { return false }
+    reads = true
+  }
+  return sets and reads
 }
 
 // ---- Answers

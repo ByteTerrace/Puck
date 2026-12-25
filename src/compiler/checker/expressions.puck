@@ -57,6 +57,7 @@ import TellEffects
 import TellResults
 import TellScripts
 import TellMath
+import Picks
 import Places
 import Reals
 import Shading
@@ -4313,6 +4314,8 @@ positional fn native(
       let a = fitted(&c, first, word)
       return Wordwise.carryless(&c, a, fitted(&c, argument(&c, node, 1), word))
     }
+    look_up { return looked_up(&c, first, argument(&c, node, 1), node) }
+    pack { return packed_into(&c, first, argument(&c, node, 1), argument(&c, node, 2), node) }
     carry {
       let word = Records.said(&c, c.plain(.u64))
       let a = fitted(&c, first, word)
@@ -4421,6 +4424,53 @@ positional fn stored(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   return Checking.Found()
 }
 
+// `look_up(table, k)`: the byte of a table of 16 that a number names, which is proved to be one of them.
+positional fn looked_up(c: &Checking.Checking, of: u32, by: u32, node: u32) -> Checking.Found {
+  let table = table(&c, of)
+  let is_flat = table != 0 and Tables.row_of(&c, table) == 0
+  let all = if table == 0 then seen(&c, of) else if is_flat then Tables.rows(&c, table) else Places.Seen()
+  if not c.goes_on() { return Checking.Found() }
+  let is = c.row(all.of).is
+  let count = many_of(&c, all.length)
+  if is.form != .plain or is.kind != .u8 or is.lanes != 1 or count != 16 { return TellCalls.table_of_16(&c, of) }
+  // Whatever is outside is refused here, so an `else` around it has nothing to do.
+  let nth = subscript(&c, by, 16, 0)
+  if not c.goes_on() { return Checking.Found() }
+  if not c.range(nth).within(Bounds.between(0, 15)) { return TellCalls.nibble(&c, by) }
+  if table != 0 { return Tables.element(&c, table, nth, Tables.whole(&c, table)) }
+  let from = c.draft.here()
+  return Places.read(&c, stepped(&c, all, Operators.turn(&c, nth, .u64), by), from)
+}
+
+// How many elements a view of the length [of] has, or 0 where that is not one number.
+positional fn many_of(c: &Checking.Checking, of: Checking.Found) -> i256 {
+  let range = c.proved(of)
+  return if range.low == range.high then range.low.near() else 0
+}
+
+// `pack(to, from, chosen)`: how many elements went from the one block to the other.
+positional fn packed_into(c: &Checking.Checking, to: u32, from: u32, chosen: u32, node: u32) -> Checking.Found {
+  let into = seen(&c, to)
+  let source = seen(&c, from)
+  if not c.goes_on() { return Checking.Found() }
+  let is = c.row(source.of).is
+  let count = many_of(&c, source.length)
+  let kind = Picks.kind_for(count)
+  let fits = is.form == .plain and is.kind.is_integer() and is.kind.bytes() <= 8 and is.lanes == 1 and is.low == 0
+  if kind == .none or not fits or many_of(&c, into.length) != count {
+    return TellCalls.blocks_of_one_size(&c, node)
+  }
+  if into.of != source.of { return TellCalls.blocks_of_one_size(&c, node) }
+  if not into.at.writes {
+    TellNames.pack_needs_writable(&c, node)
+    return Checking.Found()
+  }
+  let bits = fitted(&c, chosen, Records.said(&c, c.plain(kind)))
+  if not c.goes_on() { return bits }
+  c.outside("`pack`")
+  return Picks.pack(&c, into.at, source.at, Operators.turn(&c, bits, .u64), clamp(count, 0, 64), is.kind.bytes())
+}
+
 // What a place for an address takes.
 positional fn an_address(c: &Checking.Checking) -> Checking.Said {
   return Checking.Said(type = c.plain(.ptr), kind = .ptr, limits = Bounds.any)
@@ -4479,7 +4529,8 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   }
   if value == nowhere and q.way == .all { return never(&c, .block_of_one_value, block) }
   let is_first = q.way == .first or q.way == .position
-  if is_first and picks == nowhere {
+  if q.way == .positions and value != nowhere { return TellCalls.positions_block(&c, block) }
+  if (is_first or q.way == .positions) and picks == nowhere {
     return TellCalls.first_without_where(
       &c,
       if value == nowhere then q.node else block,
@@ -4492,6 +4543,8 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   q.from = c.draft.here()
   spans(&c, &q, last)
   if not c.goes_on() { return Checking.Found() }
+  let bits = if q.is_indexed and q.people.at.type == 0 then Picks.kind_for(q.turns) else .none
+  if q.way == .positions and bits == .none { return TellCalls.positions_count(&c, q.node) }
   if Places.may_write(&c, q.node) { Insides.forget_in(&c, q.node) }
   Peopled.end_in(&c, q.node)
   c.learned.outer = c.draft.code.values.count
@@ -4511,10 +4564,12 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   }
   let is_bool = q.way == .any or q.way == .all
   if q.way == .count or is_bool { Queries.begin(&c, &q, if is_bool then .bool else .u32) }
+  // A processor gathers the bits in a word.
+  if q.way == .positions { Queries.begin(&c, &q, if bits == .u64 then .u64 else .u32) }
   var one = Checking.Found()
   if value != nowhere {
     one = if is_bool then behind(&c, q.into, value, q.way == .all) else settling(&c, value)
-  } else if q.way != .count and q.way != .any {
+  } else if q.way != .count and q.way != .any and q.way != .positions {
     one = q.one
   }
   if not c.goes_on() { return Checking.Found() }
@@ -4525,7 +4580,8 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
     Queries.begin(&c, &q, one.kind)
   }
   let each = c.range(one)
-  return Queries.close(&c, &q, Queries.add(&c, &q, one), each)
+  let found = Queries.close(&c, &q, Queries.add(&c, &q, one), each)
+  return if q.way == .positions and c.goes_on() then Operators.turn(&c, found, bits) else found
 }
 
 // What a `first` comes to in the turn that it picks: what [node] gives, or what the loop goes over without that. It goes
@@ -4638,9 +4694,12 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   }
   let from = c.draft.here()
   let table = flat_table(&c, over)
-  let all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)
+  var all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)
   reads_each(&c, q.node, over)
   if not c.goes_on() { return }
+  // A part such as `text[at..][0..32]` has as many wherever it lies.
+  let many = many_of(&c, all.length)
+  if all.length.gives == .value and many > 0 { all.length = c.number(.u64, many, c.draft.here()) }
   let trips = c.range(all.length).high.near()
   if trips > Queries.most_turns or c.row(all.of).traits & .in_place != .none {
     c.stop(.loops_over_what_stays_in_memory, q.node)
