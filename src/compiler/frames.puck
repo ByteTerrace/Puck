@@ -1,0 +1,211 @@
+/// Finds the part of a function that needs its frame, so that the ways around it pay for none (shrink wrapping: Chow,
+/// Minimizing Register Usage Penalty at Procedure Calls, 1988).
+///
+///     frames.open(count, &supply)
+///     ... goes, falls, needs, begins and the rest, by operation
+///     if frames.find() { ... frames.first, frames.is_inside(i) ... }
+///
+/// The part begins at the last operation that every way to one with a need passes, and in no turn of a loop that began
+/// before it. So the frame is made once at most. All that is reached through that operation alone belongs to the part.
+/// The frame is given back at a return in it, where the last need is behind on the way to what others reach too, or on
+/// a jump there.
+module Frames
+import Arenas
+import Supplies
+
+/// In place of the number of an operation: there is none.
+export const nowhere: u32 = greatest(u32)
+
+/// An operation, as far as the ways through a function go.
+export struct Operation {
+  goes: u32 = nowhere  /// The one that it can jump to, or [nowhere],
+  falls: bool = false  /// whether the next one can come behind it,
+  needs: bool = false  /// whether it needs the frame,
+  begins: bool = false  /// whether the frame may be made in front of it,
+  is_label: bool = false  /// whether others may jump to it,
+  returns: bool = false  /// and whether it returns.
+}
+
+/// The operations of a function in the order of its code, and what [find] says of them.
+export struct Ways {
+  all: &[Operation]
+  reached: &[bool]     /// By operation whether it can run.
+  ahead: &[bool]       // Whether it needs the frame, or one that may come behind it.
+  around: &[bool]      /// Whether a way comes to it that has no frame,
+  done: &[bool]        /// or the frame is given back before it, though each way came through the part.
+  first: u32           /// Where the part begins, if there is one.
+}
+
+/// Begins with [count] operations of which nothing is known. Returns `false` if [supply] is short.
+export positional fn open(w: &Ways, count: u32, supply: &Supplies.Supply) -> bool {
+  w.all = supply.zeros(count)
+  w.reached = supply.zeros(count)
+  w.ahead = supply.zeros(count)
+  w.around = supply.zeros(count)
+  w.done = supply.zeros(count)
+  w.first = nowhere
+  return not supply.short
+}
+
+/// Operation [i], or one that does nothing.
+export positional fn at(w: &Ways, i: u32) -> Operation { return w.all[i] else Operation() }
+
+/// Puts into [to] all that may come behind what is in it, but for the operation [except] and what only that leads to.
+export positional fn spread(w: &Ways, to: &[bool], except: u32) {
+  let count = length(to)
+  var again = true
+  while again bound nowhere {
+    again = false
+    for i: u32 in 0..count {
+      if not to[i] { continue }
+      let own = w.at(i)
+      let next = u64(i) + 1
+      if own.falls and next < count and next != except { to[next] = true }
+      if own.goes >= count or own.goes == except or to[own.goes] { continue }
+      to[own.goes] = true
+      if own.goes <= i { again = true }
+    }
+  }
+}
+
+/// Whether the operation [i] runs with the frame, once [find] found the part.
+export positional fn is_inside(w: &Ways, i: u32) -> bool {
+  return (w.reached[i] else false) and not (w.around[i] else true) and not (w.done[i] else true)
+}
+
+// Marks what still leads to a need.
+positional fn look_ahead(w: &Ways) {
+  let ahead = w.ahead
+  let count = length(ahead)
+  var again = true
+  while again bound nowhere {
+    again = false
+    for k in 0..count {
+      let i = count - 1 - k
+      if ahead[i] or not (w.reached[i] else false) { continue }
+      let own = w.at(wrap(i))
+      if not own.needs and not (own.falls and (ahead[i + 1] else false)) and not (ahead[own.goes] else false) {
+        continue
+      }
+      ahead[i] = true
+      // Who jumps back to it was asked before it.
+      if own.is_label { again = true }
+    }
+  }
+}
+
+// The last operation that all ways to a need pass, or [nowhere]: no jump on such a way goes over it, forward or back.
+positional fn place(w: &Ways, supply: &Supplies.Supply) -> u32 {
+  let count = length(w.all)
+  // By operation how many more jumps begin to go over it than go over the one before for the last time.
+  let begun: &[u32] = supply.zeros(count + 1)
+  let ended: &[u32] = supply.zeros(count + 1)
+  if supply.short { return nowhere }
+  for i in 0..count {
+    let own = w.at(wrap(i))
+    if not (w.ahead[i] else false) or not (w.ahead[own.goes] else false) { continue }
+    // One that is jumped back to is not gone over: the frame stands before its label.
+    let from = u64(min(i, own.goes)) + 1
+    let to = if own.goes <= i then i + 1 else u64(own.goes)
+    let one = begun[from] else { continue }
+    begun[from] = sat(one + 1)
+    let other = ended[to] else { continue }
+    ended[to] = sat(other + 1)
+  }
+  var over: i64 = 0
+  var found = nowhere
+  for i: u32 in 0..count {
+    let own = w.at(i)
+    sat(over += (begun[i] else 0))
+    sat(over -= (ended[i] else 0))
+    if over == 0 and own.begins and (w.ahead[i] else false) { found = i }
+    if own.needs and (w.reached[i] else false) { break }
+  }
+  return found
+}
+
+/// Finds the part. Returns `false` if there is no way around it to a return, so that the frame can as well stand where
+/// the function begins, and if [supply] is short.
+export positional fn find(w: &Ways, supply: &Supplies.Supply) -> bool {
+  let count = length(w.all)
+  w.look_ahead()
+  w.first = w.place(&supply)
+  if w.first == nowhere or w.first == 0 { return false }
+  let around = w.around
+  around[0] = true else { return false }
+  w.spread(around, w.first)
+  if not any(for i: u32 in 0..count { (around[i] else false) and w.at(i).returns }) { return false }
+  let done = w.done
+  for k in 0..count {
+    let i = count - 1 - k
+    let own = w.at(wrap(i))
+    let is_there = (w.reached[i] else false) and not (around[i] else true) and not (w.ahead[i] else true)
+    if not is_there or own.is_label or (not own.falls and own.goes == nowhere) { continue }
+    if own.falls and not (around[i + 1] else false) and not (done[i + 1] else false) { continue }
+    if own.goes != nowhere and not (around[own.goes] else false) { continue }
+    done[i] = true else { continue }
+  }
+  return true
+}
+
+// A function of [text], a letter for each operation: `n` needs the frame, `r` returns, `f` faults and `l` is a label. The
+// digit k jumps to the label with k before it if something holds, and the capital letter with k before it always does.
+positional fn read(w: &Ways, text: [u8], supply: &Supplies.Supply) -> bool {
+  if not w.open(u32(length(text)), &supply) { return false }
+  for i in 0..length(text) {
+    let c = text[i]
+    let always = c >= 'A' and c <= 'Z'
+    var own = Operation(
+      falls = c != 'r' and c != 'f' and not always,
+      needs = c == 'n',
+      begins = true,
+      is_label = c == 'l',
+      returns = c == 'r',
+    )
+    if always or (c >= '0' and c <= '9') {
+      let nth: u8 = if always then c - 'A' else sat(c - '0')
+      var met: u8 = 0
+      for j: u32 in 0..length(text) {
+        if text[j] != 'l' { continue }
+        if met == nth and own.goes == nowhere { own.goes = j }
+        sat(met += 1)
+      }
+    }
+    w.all[i] = own else { return false }
+  }
+  w.reached[0] = true else { return false }
+  w.spread(w.reached, nowhere)
+  return true
+}
+
+// Whether [says] has a `(` for each operation that runs with the frame, a `)` for one of the part behind that, and a `.`
+// for one without. It is empty if the whole function is the part.
+fn is_part(text: [u8], says: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&arena.source)
+  let w = stack(Ways)
+  if not read(&w, text, &supply) { return false }
+  if not w.find(&supply) { return says == "" and not supply.short }
+  if length(says) != length(text) { return false }
+  for i: u32 in 0..length(says) {
+    let own: u8 = if w.is_inside(i) then '(' else if (w.done[i] else false) then ')' else '.'
+    if own != says[i] { return false }
+  }
+  return true
+}
+
+example {
+  // A return in front of the need, and one in front of the loop that has it.
+  is_part(text = ".0rl.nr", says = ".....((")
+  is_part(text = ".0rl.lnn1r", says = ".....(((((")
+  // Two ways meet in front of both.
+  is_part(text = ".0.l1rl.nr", says = "........((")
+  // The part ends before the last operations that only it leads to, or on a jump, where others come too.
+  is_part(text = ".0n.lr", says = "..()..")
+  is_part(text = ".0n0nlr", says = "..(((..")
+  // Every way has the need, or no way returns without it.
+  is_part(text = "n0lr", says = "")
+  is_part(text = ".0nrlf", says = "")
+}

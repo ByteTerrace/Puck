@@ -207,12 +207,7 @@ export positional fn hex(of: &Supply, bytes: [u8]) -> [u8] {
 /// as `Texts.line_of` gives it, is `Views.partition_point(items = starts, before = (it) { it <= at })`.
 export positional fn line_starts(of: &Supply, text: [u8]) -> [u32] {
   let starts: &[u32] = of.zeros(Texts.line_of(text, length(text)))
-  var line: u64 = 1
-  for k in 0..length(text) {
-    if text[k] != '\n' { continue }
-    starts[line] = wrap(u32(k + 1)) else { break }
-    line += 1
-  }
+  Texts.line_starts(text, &starts)
   return starts
 }
 
