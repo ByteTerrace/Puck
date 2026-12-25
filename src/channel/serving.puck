@@ -34,29 +34,17 @@ cell server
 
 /// Opens the door of the store, which is entered already, at [ipv4] and [port] with [root]. Returns the port that it
 /// got, or `none` if it cannot listen there. [serve] then answers.
-export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=65535) -> u16? {
+export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=65535) -> u32? {
   let own = &Server(address(server))
   own.start = start
   own.root = root
-  let at = stack(16)
-  Connections.write_place(at, ipv4, port)
-  own.door = Os.listen(at = at)
-  if own.door == 0 { return none }
-  return bswap(load(u16, at + 2))
+  let door = Connections.listen(ipv4, port) else { return none }
+  own.door = door.socket
+  return door.port
 }
 
 /// Answers all who come to the door that [open] made. It does not return.
-export fn serve() {
-  let socket = (&Server(address(server))).door
-  while true unbounded {
-    let _ = Os.poll(s = socket, sends = false, milliseconds = 1000)
-    while true unbounded {
-      let one = Os.accept(s = socket)
-      if one == 0 { break }
-      if not Os.thread(start = address(converse), given = ptr(one), stack = 1 << 21) { Os.close_socket(s = one) }
-    }
-  }
-}
+export fn serve() { Connections.answer_all((&Server(address(server))).door, address(converse), 1 << 21) }
 
 fn lock() {
   let at = address(server)
@@ -99,27 +87,6 @@ const octets: [u8] = "Content-Type: application/octet-stream\r\n"
 const lasting: [u8] = "Cache-Control: public, max-age=31536000, immutable\r\n"
 const closing: [u8] = "Connection: close\r\n"
 
-positional fn reason(status: u32) -> [u8] {
-  return if status == 200 then "OK"
-      else if status == 201 then "Created"
-      else if status == 204 then "No Content"
-      else if status == 206 then "Partial Content"
-      else if status == 304 then "Not Modified"
-      else if status == 400 then "Bad Request"
-      else if status == 404 then "Not Found"
-      else if status == 405 then "Method Not Allowed"
-      else if status == 409 then "Conflict"
-      else if status == 411 then "Length Required"
-      else if status == 412 then "Precondition Failed"
-      else if status == 413 then "Content Too Large"
-      else if status == 416 then "Range Not Satisfiable"
-      else if status == 422 then "Unprocessable Content"
-      else if status == 428 then "Precondition Required"
-      else if status == 431 then "Request Header Fields Too Large"
-      else if status == 501 then "Not Implemented"
-      else "Internal Server Error"
-}
-
 // What answers one request: its connection and the memory for it. The lines of the headers wait in headers.
 struct Work { c: ptr m: ptr headers: Lists.List(u8) }
 
@@ -144,22 +111,8 @@ positional fn quoted(m: &Shell.Shell, name: [u8; 32]) -> [u8] {
 
 // Sends the first line, the headers that wait, and the length of the body unless that is none.
 positional fn send_head(w: &Work, status: u32, bytes: u64?) -> bool {
-  let to = stack(Lists.List(u8))
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
-  m.room.push_all(&to, "HTTP/1.1 ")
-  m.room.push_number(&to, status)
-  m.room.push_all(&to, " ")
-  m.room.push_all(&to, reason(status))
-  m.room.push_all(&to, "\r\n")
-  m.room.push_all(&to, w.headers.used())
-  if let n = bytes {
-    m.room.push_all(&to, "Content-Length: ")
-    m.room.push_number(&to, n)
-    m.room.push_all(&to, "\r\n")
-  }
-  m.room.push_all(&to, "\r\n")
   let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
-  return c.send(to.used())
+  return c.send_head(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], status, w.headers.used(), bytes)
 }
 
 positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {

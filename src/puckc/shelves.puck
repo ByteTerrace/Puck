@@ -31,6 +31,7 @@ import Questions
 import Sessions
 import Shell
 import Supplies
+import Texts
 import Workspace
 
 // How many files a module with one text has at most where checkouts share them. Each of them follows from other
@@ -64,7 +65,7 @@ export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bo
 positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
   let kept = &Commands.kept_of(&m)[0]
   let folder = m.kept_in(out)
-  if folder == "" { return s.check() }
+  if folder == "" { return check_all(&m, &s) }
   s.own = Commands.own_digest(&m)
   let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
   let reads = Folders.Folder(call = u64(address(write_one)), given = u64(address(asked)))
@@ -99,10 +100,67 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   if m.shared != "" and s.before == 0 {
     s.shelf = Sessions.Shelf(call = u64(address(offer_more)), given = u64(address(more)))
   }
-  let is_checked = s.check()
+  let is_checked = check_all(&m, &s)
   s.shelf = Sessions.Shelf()
   s.lines.folder = Folders.Folder()
   return is_checked
+}
+
+// How many modules [check_all] names.
+const most_dear: u32 = 5
+
+// What the check of the module or interface at [part] took in nanoseconds.
+struct Dear { part: u32 = 0 took: u64 = 0 }
+
+// When the check that runs began, less what does not count, when its lines with `=>` did, and the checks that took
+// longest, from the longest on.
+struct Clock { begun: u64 = 0 lines: u64 = 0 longest: [Dear; most_dear] }
+
+// Checks [s], and says which modules took longest if `PUCK_KEPT` asks for that. What their lines with `=>` took does
+// not count: it hangs on which of them are known, and not on the module.
+positional fn check_all(m: &Shell.Shell, s: &Sessions.Session) -> bool {
+  if not m.tells_kept { return s.check() }
+  let clock = stack(Clock)
+  s.watch = Sessions.Watch(call = u64(address(note)), given = u64(address(clock)))
+  let is_checked = s.check()
+  s.watch = Sessions.Watch()
+  let said = stack(Lists.List(u8))
+  for one in clock.longest {
+    if one.took == 0 { break }
+    m.room.push_all(&said, if said.count == 0 then "dearest to check: " else ", ")
+    m.room.push_all(&said, (s.parts.get(one.part) else Sessions.Part()).name)
+    m.room.push(&said, ' ')
+    m.room.push_all(&said, Texts.decimal_steps(one.took / 100000, 1, stack([u8; Texts.longest_number])))
+    m.room.push_all(&said, " ms")
+  }
+  if said.count != 0 {
+    m.room.push(&said, '\n')
+    Shell.warn(said.used())
+  }
+  return is_checked
+}
+
+// Takes down for the [Clock] at [given] that the check of [part] is at [moment].
+fn note(given: ptr, part: u32, moment: u32) -> u32 {
+  let c = &view_from_pointer(&[Clock], given, 1)[0]
+  let time = Shell.now()
+  let stands = Sessions.Moment(moment) else { return 0 }
+  match stands {
+    begins { c.begun = time }
+    lines { c.lines = time }
+    settled { c.begun = sat(c.begun + sat(time - c.lines)) }
+    ends {
+      var one = Dear(part = part, took = sat(time - c.begun))
+      for k in 0..most_dear {
+        if one.took > c.longest[k].took {
+          let less = c.longest[k]
+          c.longest[k] = one
+          one = less
+        }
+      }
+    }
+  }
+  return 0
 }
 
 // Where what was asked about the lines with `=>` goes, for somebody who reads it.
@@ -303,7 +361,8 @@ export positional fn hold(m: &Shell.Shell, s: &Sessions.Session) {
   if not take_blocks(&m, &kept.wholes, folder, "wholes", s.proves) { return }
   s.trials = u64(address(kept.trials))
   s.wholes = u64(address(kept.wholes))
-  s.front = KeptTrials.front_of(s.own, m.system.secret, &s.room)
+  s.front = KeptTrials.front_of(.native, s.own, m.system.secret, &s.room)
+  s.web_front = KeptTrials.front_of(.web, s.own, m.system.secret, &s.room)
 }
 
 // Has [to] know what the file [name] in [folder] says of the blocks of modules. Returns `false` without memory.

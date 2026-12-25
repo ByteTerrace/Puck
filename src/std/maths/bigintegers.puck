@@ -248,6 +248,14 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   let an = length(a)
   let bn = length(b)
   if an > most_words or bn > most_words or n > most_words { return false }
+  // Two of three calls have one word each ([sums]).
+  if an == 1 and bn == 1 and n > 1 {
+    let s = add_carry(a = a[0], b = b[0], carry = false)
+    out[0] = s.sum
+    out[1] = if s.carry then 1 else 0
+    for i in 2..n { out[i] = 0 }
+    return true
+  }
   // The words that all three views have.
   let both = min(an, bn, n)
   let whole = both / block * block
@@ -311,6 +319,12 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   let an = length(a)
   let bn = length(b)
   if an > most_words or bn > most_words or n > most_words { return false }
+  if an == 1 and bn == 1 and n > 0 {
+    let s = sub_borrow(a = a[0], b = b[0], borrow = false)
+    out[0] = s.difference
+    for i in 1..n { out[i] = if s.borrow then greatest(u64) else 0 }
+    return not s.borrow
+  }
   let both = min(an, bn, n)
   let whole = both / block * block
   var borrow = whole > 0 and subtract_blocks(&out[0..whole], a[0..whole], b[0..whole])
@@ -553,6 +567,73 @@ positional fn put(to: &[u64; 4], w: Window) {
   to[3] = w.w3
 }
 
+// The rows that [strip_six] does at once.
+const wide_block: u64 = 6
+
+// What [Window] is for [wide_block] rows.
+positional struct WideWindow { done: u64 w0: u64 w1: u64 w2: u64 w3: u64 w4: u64 w5: u64 }
+
+// Does what [moved] does with six rows. Each half of a product goes in right behind the instruction that makes it, with
+// the carry of the low ones in one flag of the processor and that of the high ones in another. So the twelve halves need
+// two registers.
+positional fn moved_six(w: WideWindow, x: [u64; 6], by: u64, plus: u64) -> WideWindow {
+  let p0 = mul_wide(by, x[0])
+  let a0 = add_carry(a = w.w0, b = wrap(p0), carry = false)
+  let p1 = mul_wide(by, x[1])
+  let a1 = add_carry(a = w.w1, b = wrap(p1), carry = a0.carry)
+  let p2 = mul_wide(by, x[2])
+  let a2 = add_carry(a = w.w2, b = wrap(p2), carry = a1.carry)
+  let p3 = mul_wide(by, x[3])
+  let a3 = add_carry(a = w.w3, b = wrap(p3), carry = a2.carry)
+  let p4 = mul_wide(by, x[4])
+  let a4 = add_carry(a = w.w4, b = wrap(p4), carry = a3.carry)
+  let p5 = mul_wide(by, x[5])
+  let a5 = add_carry(a = w.w5, b = wrap(p5), carry = a4.carry)
+  let a6 = add_carry(a = upper(p5), b = 0, carry = a5.carry)
+  let b0 = add_carry(a = a0.sum, b = plus, carry = false)
+  let b1 = add_carry(a = a1.sum, b = upper(p0), carry = b0.carry)
+  let b2 = add_carry(a = a2.sum, b = upper(p1), carry = b1.carry)
+  let b3 = add_carry(a = a3.sum, b = upper(p2), carry = b2.carry)
+  let b4 = add_carry(a = a4.sum, b = upper(p3), carry = b3.carry)
+  let b5 = add_carry(a = a5.sum, b = upper(p4), carry = b4.carry)
+  let b6 = add_carry(a = a6.sum, b = 0, carry = b5.carry)
+  return WideWindow(b0.sum, b1.sum, b2.sum, b3.sum, b4.sum, b5.sum, b6.sum)
+}
+
+// Does what [strip] does with six rows, and writes the six words above them to [over].
+positional fn strip_six(
+  to: &[u64],
+  of: [u64],
+  x: [u64; 6],
+  over: &[u64; 6],
+  kept: fn(word: u64) -> u64,
+) where length(to) == length(of) {
+  let n = length(of)
+  var w = WideWindow(0, 0, 0, 0, 0, 0, 0)
+  for k in 0..n / block {
+    let y = of[k * block..k * block + block]
+    let z = &to[k * block..k * block + block]
+    w = moved_six(w, x, y[0], kept(word = z[0]))
+    z[0] = w.done
+    w = moved_six(w, x, y[1], kept(word = z[1]))
+    z[1] = w.done
+    w = moved_six(w, x, y[2], kept(word = z[2]))
+    z[2] = w.done
+    w = moved_six(w, x, y[3], kept(word = z[3]))
+    z[3] = w.done
+  }
+  for i in n / block * block..n {
+    w = moved_six(w, x, of[i], kept(word = to[i]))
+    to[i] = w.done
+  }
+  over[0] = w.w0
+  over[1] = w.w1
+  over[2] = w.w2
+  over[3] = w.w3
+  over[4] = w.w4
+  over[5] = w.w5
+}
+
 // Writes `x * y` to [out], each word of the one times each of the other.
 positional fn multiply_plainly(x: [u64], y: [u64], out: &[u64]) where length(out) == length(x) + length(y) {
   let rows = length(x)
@@ -561,16 +642,30 @@ positional fn multiply_plainly(x: [u64], y: [u64], out: &[u64]) where length(out
     for i in 0..long { out[i] = 0 }
     return
   }
-  var done: u64 = 1
   if rows < block {
     out[long] = multiply_row(&out[0..long], y, x[0], 0)
+    for i in 1..rows { out[i + long] = add_row(&out[i..i + long], y, x[i]) }
+    return
+  }
+  // Six rows at a time, then four, and then one. Eight or nine are twice four, and not six and then one by one.
+  var done: u64 = block
+  if rows >= wide_block and rows / 2 != block {
+    strip_six(&out[0..long], y, x[0..wide_block], &out[long..long + wide_block], (word) { 0 })
+    done = wide_block
   } else {
     put(&out[long..long + block], strip(&out[0..long], y, x[0..block], (word) { 0 }))
-    for k in 1..rows / block {
-      let to = &out[k * block..k * block + long + block]
-      put(&to[long..long + block], strip(&to[0..long], y, x[k * block..k * block + block], (word) { word }))
+  }
+  while done + block <= rows bound most_words {
+    if done + wide_block <= rows and sat(rows - done) / 2 != block {
+      let to = &out[done..done + long + wide_block]
+      let own = x[done..done + wide_block]
+      strip_six(&to[0..long], y, own, &to[long..long + wide_block], (word) { word })
+      done += wide_block
+    } else {
+      let to = &out[done..done + long + block]
+      put(&to[long..long + block], strip(&to[0..long], y, x[done..done + block], (word) { word }))
+      done += block
     }
-    done = rows / block * block
   }
   for i in done..rows { out[i + long] = add_row(&out[i..i + long], y, x[i]) }
 }
@@ -754,6 +849,14 @@ export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
   let n = length(out)
   let an = length(a)
   if an > most_words or n > most_words { return false }
+  // A number of one word in a longer view, as a literal has it while its digits are read.
+  if an > 0 and n > 1 and is_clear(a, 1) {
+    let part = mul_wide(by, a[0]) + plus
+    out[0] = wrap(part)
+    out[1] = upper(part)
+    for i in 2..n { out[i] = 0 }
+    return true
+  }
   let over = multiply_row(&out, a, by, plus)
   if an < n {
     out[an] = over

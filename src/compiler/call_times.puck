@@ -6,6 +6,7 @@
 ///     5.03 + 2.15 a turn     a loop ends by its data, as that of `Integers.gcd`
 ///     640.2 at 100 each      loops without a limit lie in each other, and each has 100 turns
 ///     no limit known
+///     depth not known        the function calls itself, and nobody counted how often
 module CallTimes
 import Arenas
 import Costs
@@ -13,18 +14,30 @@ import Excerpts
 import Texts
 
 /// How a time goes on.
-export enum Sort: u8 { whole = 0 elements = 1 turns = 2 nested = 3 endless = 4 }
+export enum Sort: u8 { whole = 0 elements = 1 turns = 2 nested = 3 endless = 4 deep = 5 }
+
+/// How much is known of a usual time.
+export enum Mark: u8 {
+  counted = 0  /// How often its branches and loops go was counted, or its code says it.
+  /// It has a loop that nobody counted, itself or in what it calls, which got 100 turns, 10 or all that it can have.
+  guess = 1
+  depth = 2    /// It calls itself, or what it calls does so, and nobody counted how often.
+  stale = 3    /// It was counted in other code than this, so that it is as if nobody had.
+}
 
 /// A time in picoseconds: the whole one, or without that of the loop that [each] is for.
 export struct Time { call: u64 = 0 each: u64 = 0 sort: Sort = .whole }
 
 /// What stands for a time where nobody knows one.
 export const unknown: [u8] = "no limit known"
+/// What stands for the time of a function that calls itself as often as nobody knows.
+export const unknown_depth: [u8] = "depth not known"
 const element: [u8] = " each"
 const turn: [u8] = " a turn"
 const several: [u8] = " at 100 each"
 /// The time that nobody knows.
 export const endless: Time = Time(call = greatest(u64), sort = .endless)
+export const deep: Time = Time(call = greatest(u64), sort = .deep)
 
 // Past this time loops in each other say only that they multiply.
 const second: u64 = 1000000000000
@@ -98,8 +111,8 @@ positional fn as_written(picoseconds: u64) -> u64 {
 
 /// Puts the time in words behind [p], with [unit] behind each number.
 export positional fn write(p: &Excerpts.Page, t: Time, unit: [u8]) {
-  if t.sort == .endless {
-    p.write(unknown)
+  if t.sort == .endless or t.sort == .deep {
+    p.write(if t.sort == .deep then unknown_depth else unknown)
     return
   }
   write_number(&p, t.call)
@@ -135,6 +148,7 @@ export positional fn read_number(text: [u8]) -> u64 {
 /// Reads what [write] wrote without a unit.
 export positional fn read(text: [u8]) -> Time {
   if text == unknown { return endless }
+  if text == unknown_depth { return deep }
   if Texts.ends_with(text = text, end = several) {
     return Time(call = read_number(without(text, several)), sort = .nested)
   }
@@ -151,7 +165,7 @@ export positional fn read(text: [u8]) -> Time {
 
 /// The same time as [write] writes it.
 export positional fn rounded(t: Time) -> Time {
-  if t.sort == .endless { return t }
+  if t.sort == .endless or t.sort == .deep { return t }
   var made = t
   made.call = as_written(t.call)
   made.each = as_written(t.each)
@@ -162,7 +176,7 @@ export positional fn rounded(t: Time) -> Time {
 example {
   read("7.7 + 12.4 each") == Time(call = 7700, each = 12400, sort = .elements)
   read("640.2 at 100 each") == Time(call = 640200, sort = .nested)
-  read("no limit known") == endless
+  read("no limit known") == endless and read("depth not known") == deep and rounded(deep) == deep
   read("3.1") == Time(call = 3100)
 }
 

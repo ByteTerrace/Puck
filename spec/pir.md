@@ -69,7 +69,11 @@ to the effect limits in §4.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
-  byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane.
+  byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane,
+  and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together.
+- `lanes.upper` gives the upper half of the product of each two lanes of 16 or 32 bits, by the sign of their type.
+- `lanes.zeros` counts the zero bits from the top of each `u32`, and with 64 bytes of each `u64`.
+- `lanes.roots` gives the square root of each `u32` or `u64`, rounded down.
 - `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the
@@ -217,6 +221,12 @@ Before [Versions](../src/compiler/supplied.puck), [Closed](../src/compiler/close
 See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Split](../src/compiler/shares.puck) for loop eligibility.
 
 ### 3.10 Byte loops
+
+[Keeps](../src/compiler/keeps.puck) first has a loop hold in a value what each turn loads and stores at one address, and
+stores it once behind the loop. The program ends at a `fault` in the loop without that store.
+In `node` code it does so for buffers of the frame alone.
+[Limits](../src/compiler/limits.puck) asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
+[Drains](../src/compiler/drains.puck) splits a loop that takes one of something in each turn where nothing is left.
 
 [Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
 All four support `const load store add.wrap sub.wrap min max and or xor`

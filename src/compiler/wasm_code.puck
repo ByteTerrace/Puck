@@ -2,1127 +2,114 @@
 /// blocks and locals, so each step becomes a few instructions in the order of the text. The browser's own compiler does
 /// the rest: it knows the processor.
 ///
-/// A lane is one or two numbers of WebAssembly: an `i32` for up to 32 bits, with its sign or zeros above, an `i64` for
-/// 64 bits and an address, two of them for 128 bits with the low one first, and an `f32`. A vector is its lanes, but
-/// for one of 32 bytes ([is_packed]): that is two `v128`, for the loops that [Abreast] made of others work on those.
-/// Each number has a [Slot]: a local, or a constant, which has none. A step that only takes numbers apart or names them
-/// anew makes no code, but has the slots of its operands ([shares]).
-///
-/// A local is free again after the last step that reads it, and the next value of its type takes it ([release]).
-///
-/// What a `stack` gives lies in memory, on a stack of its own that every module shares (`WasmBytes.global_stack`).
+/// [WasmDesk] has the places of the values, [WasmNumbers] the arithmetic on them and [WasmVectors] that on vectors of
+/// 32 bytes. Here are memory, calls, regions and the steps that go over several lanes. What a `stack` gives lies in
+/// memory, on a stack of its own that every module shares (`WasmBytes.global_stack`).
 module WasmCode
 import Kinds
 import Lists
 import Pir
 import Selection
 import Spans
-import Supplies
 import Texts
-import Views
 import WasmBytes
+import WasmDesk
 import WasmFolds
-import WasmHelps
+import WasmNumbers
+import WasmRules
+import WasmVectors
 
 const nowhere: u32 = Pir.nowhere
-const least_fixed: i64 = -greatest(i64)
-
-/// The numbers that WebAssembly has.
-export enum Type: u8 { none = 0 i32 = 0x7F i64 = 0x7E f32 = 0x7D v128 = 0x7B }
-
-/// Where a number is: in a local, or known. [high] is the upper half of a `v128`.
-export struct Slot { type: Type = .i32 known: bool = false number: u64 = 0 high: u64 = 0 }
-
-// One lane: one number, or two of 128 bits.
-struct Lane { low: Slot = Slot() high: Slot = Slot() }
-
-/// A branch or a loop whose region is written.
-export struct Open {
-  step: u32
-  turns: u32 = 0                 // The local that counts the turns, and 1, or 0.
-  is_other: bool = false
-}
-
-/// What all functions of a module are written with, and the one that is written now.
-export struct Work {
-  lasting: Supplies.Supply       /// Where what stays from one function to the next lies.
-  names: [Selection.Entry]       /// What each symbol of the module is.
-  helps: [WasmHelps.Help]
-  asked: &[bool]                 /// Which of these the code calls.
-  wide: bool                     /// Whether the code is for browsers that have wide arithmetic.
-  split_at: u32                  /// The number of the function that runs a loop on several threads, or 0.
-  effects: &[WasmFolds.Effect]   /// By its number, how many numbers each function takes and gives.
-  first_function: u32            /// The number of the module's first function, behind those that it takes.
-  first_help: u32                /// The number of the first helper.
-  imports: [u32]                 /// By row of an external, the number of the function that stands for it.
-  tables_at: [u32]               /// By row where a table lies in the constants, and by row the cells.
-  cells_at: [u32]
-  elements: Lists.List(u32)      /// The functions whose address the code takes, by their numbers.
-  types: Lists.List(u8)          // The texts of the signatures, one behind the other,
-  signatures: Lists.List(Spans.Span)  /// and each by its number.
-  refusal: [u8]                  /// What the code cannot do, or nothing.
-  // The function: its rows, and by value where its slots begin, the last step that needs it, and the value that is
-  // given up after the same step.
-  body: Pir.Body
-  at: &[u32]
-  slots: Lists.List(Slot)
-  ends: &[u32]
-  others: &[u32]
-  given_up: &[u32]
-  homes: &[u32]                  // By step the region that it stands in,
-  lasts: &[u32]                  // and the last step of its own regions.
-  owned: &[bool]                 // By value whether its slots are locals of its own.
-  code: Lists.List(u8)
-  locals: Lists.List(u8)         // The types of all locals behind the parameters.
-  // The code names a local by a number of its own for each time that it is taken: which one it is, for these.
-  taken: Lists.List(u32)
-  empty_vector: u32              // The one that stays zero, and 1, or 0 for none yet.
-  doubles: u32                   /// How many of these have 128 bits, which are as long as two.
-  takes: u32
-  free_words: Lists.List(u32)
-  free_longs: Lists.List(u32)
-  free_reals: Lists.List(u32)
-  free_vectors: Lists.List(u32)
-  spare: Lists.List(u32)         // Locals that one step needs for itself.
-  opens: Lists.List(Open)
-  foreign: &[bool]               /// Which externals are functions of the page.
-  /// Where behind the constants the turns are counted that the loops may still take, or [Pir.nowhere] for no count.
-  turns_at: u32
-  has_atomics: bool              // Whether the function has a step on a word that threads share, and
-  waits: u32                     // how many loops are open that have no limit.
-  frame: u64                     // The bytes of its stack in memory, and the local with its lowest address.
-  frame_local: u32
-  written: u64                   // How much of that the steps before took.
-  hints: Lists.List(u32)         /// Where a jump stands that nearly always goes the first way, in the last function.
-}
-
-// ---- types
-
-/// The number that holds a lane of [kind], or the two that do for 128 bits.
-export positional fn type_of(kind: Kinds.Kind) -> Type {
-  return if kind.is_float() then .f32 else if kind.bytes() >= 8 then .i64 else .i32
-}
-
-/// How many numbers a lane of [kind] is.
-export positional fn parts(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.bytes() == 16 then 2 else 1 }
-
-/// Whether a value of [type] is two `v128`, the one with the first lanes first.
-export positional fn is_packed(type: Pir.Type) -> bool {
-  let sort = type.kind.sort()
-  let bytes = type.kind.bytes()
-  let is_lane = (sort == .unsigned and bytes <= 8) or (sort == .signed and bytes < 8)
-  return is_lane and type.lanes * bytes == 32
-}
-
-/// How many numbers a value of [type] is.
-export positional fn count_of(type: Pir.Type) -> u32 {
-  return if is_packed(type) then 2 else type.lanes * parts(type.kind)
-}
-
-// What each of these is.
-positional fn number_of(type: Pir.Type) -> Type { return if is_packed(type) then .v128 else type_of(type.kind) }
-
-// Whether the numbers of [kind] go below zero.
-positional fn has_sign(kind: Kinds.Kind) -> bool { return kind.has_sign() }
-
-/// Puts the numbers of a value of [type] behind [to], each as the byte of its type.
-export positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {
-  for _ in 0..count_of(type) { room.push(&to, u8(number_of(type))) }
-}
-
-/// The number of the signature that [takes] and [gives] make.
-export positional fn signature(w: &Work, takes: [u8], gives: [u8]) -> u32 {
-  for k in 0..w.signatures.count {
-    let own = (w.signatures.get(k) else Spans.Span()).each(w.types.used())
-    if length(own) != length(takes) + length(gives) + 1 { continue }
-    let first = own[0..length(takes)] else { continue }
-    let last = own[length(takes) + 1..] else { continue }
-    if first == takes and own[length(takes)] == 0 and last == gives { return k }
-  }
-  let at = w.types.count
-  w.lasting.push_all(&w.types, takes)
-  w.lasting.push(&w.types, 0)
-  w.lasting.push_all(&w.types, gives)
-  return w.lasting.put(&w.signatures, Spans.since(at = at, end = w.types.count))
-}
-
-// ---- instructions
-
-positional fn refuse(w: &Work, why: [u8]) { if w.refusal == "" { w.refusal = why } }
-
-positional fn op(w: &Work, room: &Supplies.Supply, code: u8) { room.push(&w.code, code) }
-
-positional fn number(w: &Work, room: &Supplies.Supply, n: u64) { WasmBytes.number(&room, &w.code, n) }
-
-positional fn word(w: &Work, room: &Supplies.Supply, n: i32) {
-  w.op(&room, 0x41)
-  WasmBytes.signed(&room, &w.code, n)
-}
-
-positional fn long(w: &Work, room: &Supplies.Supply, n: i64) {
-  w.op(&room, 0x42)
-  WasmBytes.signed(&room, &w.code, n)
-}
-
-positional fn real(w: &Work, room: &Supplies.Supply, bits: u32) {
-  w.op(&room, 0x43)
-  for k in 0..4 { w.op(&room, u8((bits >> (8 * k)) & 255)) }
-}
-
-// An instruction on vectors.
-positional fn on_vectors(w: &Work, room: &Supplies.Supply, code: u8) {
-  w.op(&room, 0xFD)
-  w.number(&room, code)
-}
-
-positional fn get_local(w: &Work, room: &Supplies.Supply, local: u32) {
-  w.op(&room, 0x20)
-  w.number(&room, local)
-}
-
-positional fn set_local(w: &Work, room: &Supplies.Supply, local: u32) {
-  w.op(&room, 0x21)
-  w.number(&room, local)
-}
-
-positional fn get(w: &Work, room: &Supplies.Supply, slot: Slot) {
-  if not slot.known {
-    w.get_local(&room, clamp(slot.number))
-  } else if slot.type == .v128 and slot.number == 0 and slot.high == 0 {
-    // A local that nobody writes, which takes two bytes and not eighteen.
-    if w.empty_vector == 0 { w.empty_vector = sat(w.new_vector(&room) + 1) }
-    w.get_local(&room, sat(w.empty_vector - 1))
-  } else if slot.type == .v128 {
-    w.on_vectors(&room, 0x0C)
-    for half in stack([slot.number, slot.high]) {
-      for k in 0..8 { w.op(&room, u8((half >> (8 * k)) & 255)) }
-    }
-  } else if slot.type == .i32 {
-    w.word(&room, wrap(slot.number))
-  } else if slot.type == .i64 {
-    w.long(&room, wrap(slot.number))
-  } else {
-    w.real(&room, wrap(slot.number))
-  }
-}
-
-positional fn set(w: &Work, room: &Supplies.Supply, slot: Slot) { w.set_local(&room, clamp(slot.number)) }
-
-positional fn help(w: &Work, room: &Supplies.Supply, name: [u8]) {
-  let place = WasmHelps.place(w.helps, name)
-  if place >= length(w.helps) { w.refuse(name) }
-  w.asked[place] = true else { return }
-  if w.wide and WasmHelps.wide_code(name) != 0 {
-    w.op(&room, 0xFC)
-    w.op(&room, WasmHelps.wide_code(name))
-    return
-  }
-  w.op(&room, 0x10)
-  w.number(&room, u64(w.first_help) + place)
-}
-
-// Gets an `i32` as an `i64`, with its sign if [signed].
-positional fn widen(w: &Work, room: &Supplies.Supply, signed: bool) { w.op(&room, if signed then 0xAC else 0xAD) }
-
-// Gets the number of a lane of [kind] with up to 64 bits as an `i64`.
-positional fn get_long(w: &Work, room: &Supplies.Supply, slot: Slot, kind: Kinds.Kind) {
-  if slot.known and slot.type == .i32 {
-    w.long(&room, if has_sign(kind) then i64(wrap(i32(slot.number))) else i64(wrap(u32(slot.number))))
-    return
-  }
-  w.get(&room, slot)
-  if type_of(kind) == .i32 { w.widen(&room, has_sign(kind)) }
-}
-
-// Leaves of the `i32` on the stack what a lane of [kind] holds.
-positional fn trim(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind) {
-  if kind == .bool or kind.bytes() >= 4 { return }
-  if has_sign(kind) {
-    w.op(&room, if kind.bytes() == 1 then 0xC0 else 0xC1)
-  } else {
-    w.word(&room, if kind.bytes() == 1 then 255 else 65535)
-    w.op(&room, 0x71)
-  }
-}
-
-// ---- locals
-
-// Writes [item] at [at], if there is such a place.
-positional fn put_at(of: &[u32], at: u64, item: u32) { of[at] = item else { return } }
-
-positional fn new_local(w: &Work, room: &Supplies.Supply, type: Type) -> u32 {
-  var own = nowhere
-  if type == .i32 {
-    own = w.free_words.pop() else nowhere
-  } else if type == .i64 {
-    own = w.free_longs.pop() else nowhere
-  } else if type == .v128 {
-    own = w.free_vectors.pop() else nowhere
-  } else {
-    own = w.free_reals.pop() else nowhere
-  }
-  if own == nowhere {
-    room.push(&w.locals, u8(type))
-    own = sat(w.takes + sat(w.locals.count - 1))
-  }
-  room.push(&w.taken, own)
-  return sat(w.takes + sat(w.taken.count - 1))
-}
-
-// A local for a vector that nobody had before.
-positional fn new_vector(w: &Work, room: &Supplies.Supply) -> u32 {
-  room.push(&w.locals, u8(Type.v128))
-  room.push(&w.taken, sat(w.takes + sat(w.locals.count - 1)))
-  return sat(w.takes + sat(w.taken.count - 1))
-}
-
-positional fn give_back(w: &Work, room: &Supplies.Supply, local: u32, type: Type) {
-  let own = if local < w.takes then local else w.taken.get(sat(i64(local) - w.takes)) else nowhere
-  if type == .i32 {
-    room.push(&w.free_words, own)
-  } else if type == .i64 {
-    room.push(&w.free_longs, own)
-  } else if type == .v128 {
-    room.push(&w.free_vectors, own)
-  } else {
-    room.push(&w.free_reals, own)
-  }
-}
-
-// A local that is free again after the step.
-positional fn scratch(w: &Work, room: &Supplies.Supply, type: Type) -> Slot {
-  let local = w.new_local(&room, type)
-  room.push(&w.spare, local)
-  room.push(&w.spare, u8(type))
-  return Slot(type = type, number = local)
-}
-
-positional fn type_at(byte: u32) -> Type {
-  return if byte == 0x7F then .i32 else if byte == 0x7E then .i64 else if byte == 0x7B then .v128 else .f32
-}
-
-// Gives back what ended with the step [k].
-positional fn release(w: &Work, room: &Supplies.Supply, k: u32) {
-  var nth: u32 = 0
-  while nth + 1 < w.spare.count bound nowhere {
-    w.give_back(&room, w.spare.get(nth) else 0, type_at(w.spare.get(nth + 1) else 0))
-    nth = sat(nth + 2)
-  }
-  w.spare.clear()
-  var v = w.given_up[k] else 0
-  while v != 0 bound nowhere {
-    let value = v - 1
-    let is_owned = w.owned[value] else false
-    if is_owned {
-      let first = w.at[value] else 0
-      for i in 0..count_of((w.body.values[value] else Pir.Value()).type) {
-        let slot = w.slots.get(u64(first) + i) else { break }
-        w.give_back(&room, clamp(slot.number), slot.type)
-      }
-    }
-    v = w.others[value] else 0
-  }
-}
-
-// Gives the value [v] locals of its own.
-positional fn own(w: &Work, room: &Supplies.Supply, v: u32) {
-  let type = (w.body.values[v] else Pir.Value()).type
-  if type.is_broad() or type.is_mask() { w.refuse("has vectors of 64 bytes, which only code for the upper target has") }
-  let of = number_of(type)
-  put_at(w.at, v, w.slots.count)
-  w.owned[v] = true else { return }
-  for _ in 0..count_of(type) {
-    let local = w.new_local(&room, of)
-    room.push(&w.slots, Slot(type = of, number = local))
-  }
-}
-
-positional fn value_type(w: &Work, v: u32) -> Pir.Type { return (w.body.values[v] else Pir.Value()).type }
-
-positional fn slot_of(w: &Work, v: u32, nth: u32) -> Slot {
-  let first = w.at[v] else { return Slot() }
-  return w.slots.get(u64(first) + nth) else Slot()
-}
-
-// Lane [k] of the value [v], which stands for all lanes where it has one.
-positional fn lane_of(w: &Work, v: u32, k: u32) -> Lane {
-  let type = w.value_type(v)
-  let each = parts(type.kind)
-  let first = if type.lanes == 1 then 0 else sat(k * each)
-  return Lane(low = w.slot_of(v, first), high = w.slot_of(v, sat(first + (each - 1))))
-}
-
-// The same for a value that can be packed: then the lane goes into a local for the step.
-positional fn any_lane(w: &Work, room: &Supplies.Supply, v: u32, k: u32) -> Lane {
-  let type = w.value_type(v)
-  if not is_packed(type) { return w.lane_of(v, k) }
-  let to = w.scratch(&room, type_of(type.kind))
-  w.get_packed_lane(&room, v, k)
-  w.set(&room, to)
-  return Lane(low = to)
-}
-
-positional fn get_packed_lane(w: &Work, room: &Supplies.Supply, v: u32, k: u32) {
-  let kind = w.value_type(v).kind
-  let bytes = max(kind.bytes(), 1)
-  let at: u32 = wrap(k * bytes)
-  w.get(&room, w.slot_of(v, (at >> 4) & 1))
-  w.on_vectors(&room, if bytes == 8 then 0x1D else 0x1B)
-  w.op(&room, u8(((at & 15) / (if bytes == 8 then 8 else 4)) & 3))
-  if bytes >= 4 { return }
-  if at & 3 != 0 {
-    w.word(&room, i32((at & 3) * 8))
-    w.op(&room, 0x76)
-  }
-  w.trim(&room, kind)
-}
-
-positional fn get_lane(w: &Work, room: &Supplies.Supply, lane: Lane, kind: Kinds.Kind) {
-  w.get(&room, lane.low)
-  if parts(kind) == 2 { w.get(&room, lane.high) }
-}
-
-// Sets a lane from the stack, whose last number is the high one.
-positional fn set_lane(w: &Work, room: &Supplies.Supply, lane: Lane, kind: Kinds.Kind) {
-  if parts(kind) == 2 { w.set(&room, lane.high) }
-  w.set(&room, lane.low)
-}
-
-positional fn operand(w: &Work, step: Pir.Step, k: u32) -> u32 { return w.body.reads(step)[k] else nowhere }
-
-// ---- before the code
-
-// Whether the conversion [op] from [from] to [to] leaves the numbers of a lane as they are.
-positional fn is_same(op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind) -> bool {
-  if op != .convert and op != .wrap and op != .raw { return false }
-  if type_of(from) != type_of(to) or parts(from) != parts(to) or from.is_float() { return false }
-  let whole_from = from.is_integer() or from == .bool or from == .ptr
-  let whole_to = to.is_integer() or to == .bool or to == .ptr
-  if op == .raw { return to != .fixed64 }
-  if not whole_from or not whole_to { return false }
-  return op == .convert or to.bytes() >= 4
-}
-
-// Whether [step] gives what its operands have, so that it takes their slots.
-positional fn shares(w: &Work, step: Pir.Step) -> bool {
-  let op = step.op
-  if op == .constant or op == .prove { return true }
-  let to = w.value_type(step.results.at)
-  if op == .vector or op == .insert { return not is_packed(to) }
-  if op == .extract { return not is_packed(w.value_type(w.operand(step, 0))) }
-  if step.results.count != 1 or step.operands.count != 1 { return false }
-  let from = w.value_type(w.operand(step, 0))
-  if is_packed(from) or is_packed(to) {
-    // With a sign or without one the bits are the same.
-    return is_packed(from) and is_packed(to) and from.lanes == to.lanes and op.within(.convert, .raw)
-  }
-  return is_same(op, from.kind, to.kind)
-}
-
-// Has the value [v] last until the step [at], which stands in the region [home]: in the region of [v] itself that is
-// the end of the step that has [at] in it, as a loop reads it again in each turn.
-positional fn lasts_until(w: &Work, v: u32, home: u32, at: u32) {
-  let of = w.body.values[v] else { return }
-  var region = home
-  var last = at
-  while region != of.region bound nowhere {
-    let own = w.body.regions[region] else { return }
-    if own.owner == nowhere { break }
-    last = w.lasts[own.owner] else { return }
-    region = own.parent
-  }
-  w.lengthen(v, last)
-}
-
-// Has the value [v] last until the step [last] at least.
-positional fn lengthen(w: &Work, v: u32, last: u32) {
-  let end = w.ends[v] else { return }
-  if end == nowhere or end < last { put_at(w.ends, v, last) }
-}
-
-// Works out which region each step stands in, and how long each value is read.
-positional fn prepare(w: &Work, room: &Supplies.Supply) {
-  let steps = w.body.steps
-  let values = w.body.values
-  let regions = w.body.regions
-  w.homes = room.zeros(length(steps))
-  w.lasts = room.zeros(length(steps))
-  w.given_up = room.zeros(length(steps))
-  w.at = room.zeros(length(values))
-  w.ends = room.zeros(length(values))
-  w.others = room.zeros(length(values))
-  w.owned = room.zeros(length(values))
-  Views.fill(to = w.ends, value = nowhere)
-  let begins: &[u32] = room.zeros(length(steps))
-  for r in 1..length(regions) { begins[regions[r].first] = wrap(u32(r)) else { continue } }
-  var home: u32 = 0
-  for k in 0..length(steps) {
-    let step = steps[k]
-    if (begins[k] else 0) != 0 {
-      home = begins[k] else 0
-    } else if k > 0 {
-      let before = steps[k - 1].op
-      if before == .yield or before == .next { home = (regions[home] else Pir.Region()).parent }
-    }
-    w.homes[k] = home else { return }
-    if step.region != 0 {
-      let end = (regions[if step.other != 0 then step.other else step.region] else Pir.Region()).end
-      w.lasts[k] = sat(end - 1) else { return }
-    }
-  }
-  for back in 0..length(steps) {
-    let k = wrap(u32(length(steps) - 1 - back))
-    let step = steps[k] else { return }
-    let here = w.homes[k] else 0
-    let last = w.lasts[k] else 0
-    for v in w.body.reads(step) { w.lasts_until(v, here, k) }
-    for j in 0..step.results.count {
-      let v: u32 = wrap(step.results.at + j)
-      w.lengthen(v, if step.region != 0 then last else k)
-    }
-    if step.op == .loop {
-      let params = (regions[step.region] else Pir.Region()).params
-      let skip: u32 = sat(params.count - step.operands.count)
-      for j in 0..params.count {
-        let v: u32 = wrap(params.at + j)
-        w.lengthen(v, last)
-        // The results are what the loop carries, in the same locals.
-        if j >= skip and j - skip < step.results.count {
-          w.lengthen(v, w.ends[wrap(step.results.at + (j - skip))] else last)
-        }
-      }
-    } else if step.results.count == 1 and w.shares(step) {
-      let end = w.ends[step.results.at] else k
-      for v in w.body.reads(step) { w.lasts_until(v, here, end) }
-    }
-  }
-  for v in 0..length(values) {
-    let end = w.ends[v] else { break }
-    if end == nowhere { continue }
-    put_at(w.others, v, w.given_up[end] else 0)
-    put_at(w.given_up, end, wrap(u32(v + 1)))
-  }
-}
-
-// ---- arithmetic on one lane
-
-// The names of the helpers for a step that `saturate` stops at the ends of 64 bits, and of 128.
-positional fn stopping(op: Pir.Op, signed: bool) -> [u8] {
-  if op == .add { return if signed then "add_s" else "add_u" }
-  if op == .subtract { return if signed then "sub_s" else "sub_u" }
-  return if signed then "mul_s" else "mul_u"
-}
-positional fn stopping_double(op: Pir.Op, signed: bool) -> [u8] {
-  if op == .add { return if signed then "add_stop_s128" else "add_stop_u128" }
-  if op == .subtract { return if signed then "sub_stop_s128" else "sub_stop_u128" }
-  return if signed then "mul_stop_s128" else "mul_stop_u128"
-}
-
-// The least and the greatest number of a lane of [kind] with up to 32 bits.
-positional fn least_of(kind: Kinds.Kind) -> i64 {
-  if not has_sign(kind) { return 0 }
-  let least = -(1i64 << (sat(8 * kind.bytes() - 1) & 31))
-  return if kind == .fixed32 then least + 1 else least
-}
-positional fn greatest_of(kind: Kinds.Kind) -> i64 {
-  let bits: u32 = 8 * kind.bytes()
-  let own: u32 = if has_sign(kind) then sat(bits - 1) else bits
-  return (1i64 << min(own, 62)) - 1
-}
-
-// Holds the `i64` on the stack to the numbers of [kind], and makes it one of them.
-positional fn hold(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind) {
-  w.long(&room, least_of(kind))
-  w.long(&room, greatest_of(kind))
-  w.help(&room, "clamp_s")
-  w.op(&room, 0xA7)
-}
-
-// Adds, subtracts or multiplies.
-positional fn sum(
-  w: &Work,
-  room: &Supplies.Supply,
-  step: Pir.Step,
-  kind: Kinds.Kind,
-  other: Kinds.Kind,
-  x: Lane,
-  y: Lane,
-) {
-  let which: u8 = if step.op == .add then 0 else if step.op == .subtract then 1 else 2
-  if kind == .float32 {
-    w.get(&room, x.low)
-    w.get(&room, y.low)
-    w.op(&room, 0x92 + which)
-    return
-  }
-  let fixed = kind.is_fixed()
-  let stops = step.mode == .saturate or (fixed and step.mode == .proved)
-  let own = (w.value_type(w.operand(step, 0))).kind
-  if fixed and step.op == .multiply {
-    let shift = i64(if own != other then 62 else i64(kind.fraction()))
-    let is_known = x.low.known or y.low.known
-    let factor = if x.low.known then x.low.number else y.low.number
-    if is_known and factor != 0 and factor < 1 << 63 and factor & sat(factor - 1) == 0 {
-      // Times a power of two.
-      let more = i64(tzcnt(factor)) - shift
-      w.get_long(&room, if x.low.known then y.low else x.low, if x.low.known then other else own)
-      w.long(&room, abs(more))
-      w.help(&room, if more >= 0 then "raise_s" else "near")
-      if kind == .fixed32 { w.hold(&room, kind) } else { w.above_least(&room, kind) }
-      return
-    }
-    w.get_long(&room, x.low, own)
-    w.get_long(&room, y.low, other)
-    w.long(&room, if own != other then 62 else i64(kind.fraction()))
-    w.help(&room, "mul_round")
-    if kind == .fixed32 { w.hold(&room, kind) } else { w.above_least(&room, kind) }
-    return
-  }
-  if parts(kind) == 2 {
-    w.get_lane(&room, x, kind)
-    w.get_lane(&room, y, kind)
-    if stops {
-      w.help(&room, stopping_double(step.op, has_sign(kind)))
-    } else {
-      w.help(&room, if step.op == .add then "add_128" else if step.op == .subtract then "sub_128" else "mul_128")
-    }
-    return
-  }
-  if type_of(kind) == .i64 {
-    w.get(&room, x.low)
-    w.get(&room, y.low)
-    if stops {
-      w.help(&room, stopping(step.op, has_sign(kind)))
-      w.above_least(&room, kind)
-    } else {
-      w.op(&room, 0x7C + which)
-    }
-    return
-  }
-  if not stops {
-    w.get(&room, x.low)
-    w.get(&room, y.low)
-    w.op(&room, 0x6A + which)
-    if step.mode == .wrap { w.trim(&room, kind) }
-    return
-  }
-  // What 32 bits without a sign give in all can fill 64 bits, so that is held from above only.
-  w.get_long(&room, x.low, kind)
-  w.get_long(&room, y.low, kind)
-  if step.op == .multiply and not has_sign(kind) {
-    w.op(&room, 0x7E)
-    w.long(&room, greatest_of(kind))
-    w.help(&room, "min_u")
-    w.op(&room, 0xA7)
-  } else {
-    w.op(&room, 0x7C + which)
-    w.hold(&room, kind)
-  }
-}
-
-// The least `i64` is no `fixed64`.
-positional fn above_least(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind) {
-  if kind != .fixed64 { return }
-  w.long(&room, least_fixed)
-  w.help(&room, "max_s")
-}
-
-positional fn divide(w: &Work, room: &Supplies.Supply, step: Pir.Step, kind: Kinds.Kind, x: Lane, y: Lane) {
-  let signed = has_sign(kind)
-  let rest = step.op == .remainder
-  if kind == .float32 {
-    w.get(&room, x.low)
-    w.get(&room, y.low)
-    w.op(&room, 0x95)
-  } else if kind.is_fixed() {
-    w.get_long(&room, x.low, kind)
-    w.get_long(&room, y.low, kind)
-    w.long(&room, kind.fraction())
-    w.help(&room, "div_round")
-    if kind == .fixed32 { w.hold(&room, kind) } else { w.above_least(&room, kind) }
-  } else if parts(kind) == 2 {
-    w.get_lane(&room, x, kind)
-    w.get_lane(&room, y, kind)
-    w.help(&room, if signed then "div_s128" else "div_u128")
-    if rest {
-      let high = w.scratch(&room, .i64)
-      let low = w.scratch(&room, .i64)
-      w.set(&room, high)
-      w.set(&room, low)
-      w.op(&room, 0x1A)
-      w.op(&room, 0x1A)
-      w.get(&room, low)
-      w.get(&room, high)
-    } else {
-      w.op(&room, 0x1A)
-      w.op(&room, 0x1A)
-    }
-  } else {
-    w.get(&room, x.low)
-    w.get(&room, y.low)
-    let first: u8 = if type_of(kind) == .i32 then 0x6D else 0x7F
-    w.op(&room, first + (if rest then 2 else 0) + (if signed then 0 else 1))
-  }
-}
-
-// Whether [op], a comparison, holds, as an `i32`.
-positional fn compare(w: &Work, room: &Supplies.Supply, op: Pir.Op, kind: Kinds.Kind, x: Lane, y: Lane) {
-  if parts(kind) == 2 {
-    if op == .equal or op == .unequal {
-      w.get(&room, x.low)
-      w.get(&room, y.low)
-      w.op(&room, 0x85)
-      w.get(&room, x.high)
-      w.get(&room, y.high)
-      w.op(&room, 0x85)
-      w.op(&room, 0x84)
-      w.op(&room, 0x50)
-    } else {
-      let turned = op == .greater or op == .at_most
-      w.get_lane(&room, if turned then y else x, kind)
-      w.get_lane(&room, if turned then x else y, kind)
-      w.help(&room, if has_sign(kind) then "less_s128" else "less_u128")
-    }
-    if op == .unequal or op == .at_most or op == .at_least { w.op(&room, 0x45) }
-    return
-  }
-  w.get(&room, x.low)
-  w.get(&room, y.low)
-  let nth: u8 = if op == .equal then 0
-      else if op == .unequal then 1
-      else if op == .less then 2
-      else if op == .greater then 3
-      else if op == .at_most then 4
-      else 5
-  if kind == .float32 {
-    w.op(&room, 0x5B + nth)
-    return
-  }
-  let first: u8 = if type_of(kind) == .i32 then 0x46 else 0x51
-  // Behind the first two, each stands once with a sign and once without.
-  w.op(&room, if nth < 2 then first + nth else first + 2 + 2 * (nth - 2) + (if has_sign(kind) then 0 else 1))
-}
-
-// The smaller or the greater of two, of floating-point numbers the second where one is no number.
-positional fn choose(w: &Work, room: &Supplies.Supply, op: Pir.Op, kind: Kinds.Kind, x: Lane, y: Lane) {
-  let test: Pir.Op = if op == .least then .less else .greater
-  if parts(kind) == 1 {
-    w.get(&room, x.low)
-    w.get(&room, y.low)
-    w.compare(&room, test, kind, x, y)
-    w.op(&room, 0x1B)
-    return
-  }
-  let holds = w.scratch(&room, .i32)
-  w.compare(&room, test, kind, x, y)
-  w.set(&room, holds)
-  w.pick(&room, kind, x, y, holds)
-}
-
-// [x] if [holds], else [y].
-positional fn pick(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind, x: Lane, y: Lane, holds: Slot) {
-  w.get(&room, x.low)
-  w.get(&room, y.low)
-  w.get(&room, holds)
-  w.op(&room, 0x1B)
-  if parts(kind) == 1 { return }
-  w.get(&room, x.high)
-  w.get(&room, y.high)
-  w.get(&room, holds)
-  w.op(&room, 0x1B)
-}
-
-// The instruction for bits: 0 for `and`, 1 for `or`, 2 for `xor`.
-positional fn combine(w: &Work, room: &Supplies.Supply, nth: u8 in 0..3, kind: Kinds.Kind, x: Lane, y: Lane) {
-  let code: u8 = (if type_of(kind) == .i32 then 0x71 else 0x83) + nth
-  w.get(&room, x.low)
-  w.get(&room, y.low)
-  w.op(&room, code)
-  if parts(kind) == 1 { return }
-  w.get(&room, x.high)
-  w.get(&room, y.high)
-  w.op(&room, code)
-}
-
-positional fn shift(w: &Work, room: &Supplies.Supply, step: Pir.Step, kind: Kinds.Kind, x: Lane, y: Lane) {
-  let left = step.op == .shift_left
-  if parts(kind) == 2 {
-    // A product is mostly asked for its high word.
-    if y.low.known and y.low.number == 64 {
-      if left {
-        w.long(&room, 0)
-        w.get(&room, x.low)
-        return
-      }
-      w.get(&room, x.high)
-      if has_sign(kind) {
-        w.get(&room, x.high)
-        w.long(&room, 63)
-        w.op(&room, 0x87)
-      } else {
-        w.long(&room, 0)
-      }
-      return
-    }
-    w.get_lane(&room, x, kind)
-    w.get(&room, y.low)
-    w.help(&room, if left then "shl_128" else if has_sign(kind) then "shr_s128" else "shr_u128")
-    return
-  }
-  w.get(&room, x.low)
-  w.get(&room, y.low)
-  let first: u8 = if type_of(kind) == .i32 then 0x74 else 0x86
-  let turns: u8 = if step.op == .rotate_left then 3 else if step.op == .rotate_right then 4 else 0
-  w.op(&room, first + (if turns != 0 then turns else if left then 0 else if has_sign(kind) then 1 else 2))
-  if left and type_of(kind) == .i32 { w.trim(&room, kind) }
-}
-
-// A step on one number.
-positional fn alone(w: &Work, room: &Supplies.Supply, step: Pir.Step, kind: Kinds.Kind, x: Lane) {
-  let op = step.op
-  let is_word = type_of(kind) == .i32
-  if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
-    w.get(&room, x.low)
-    let nth: u8 = if op == .leading_zeros then 0 else if op == .trailing_zeros then 1 else 2
-    w.op(&room, (if is_word then 0x67 else 0x79) + nth)
-  } else if op == .complement {
-    if kind == .bool {
-      w.get(&room, x.low)
-      w.op(&room, 0x45)
-    } else if is_word {
-      w.get(&room, x.low)
-      w.word(&room, -1)
-      w.op(&room, 0x73)
-      w.trim(&room, kind)
-    } else {
-      let ones = Slot(type = .i64, known = true, number = greatest(u64))
-      w.combine(&room, 2, kind, x, Lane(low = ones, high = ones))
-    }
-  } else if op == .negate or op == .absolute {
-    w.negate(&room, op == .absolute, kind, x)
-  } else if op == .root {
-    if kind == .float32 {
-      w.get(&room, x.low)
-      w.op(&room, 0x91)
-      return
-    }
-    if parts(kind) == 2 {
-      w.get_lane(&room, x, kind)
-    } else {
-      let more = i64(kind.fraction())
-      w.get_long(&room, x.low, kind)
-      w.long(&room, more)
-      w.op(&room, 0x86)
-      w.get_long(&room, x.low, kind)
-      w.long(&room, 64 - more)
-      w.op(&room, 0x88)
-    }
-    w.help(&room, "near_root")
-    if is_word { w.op(&room, 0xA7) }
-  } else if op == .whole_root {
-    w.get(&room, x.low)
-    w.long(&room, 0)
-    w.help(&room, "isqrt")
-  } else {
-    // The bytes the other way round.
-    if kind == .u64 {
-      w.get(&room, x.low)
-      w.help(&room, "turn_bytes")
-      return
-    }
-    w.get_long(&room, x.low, kind)
-    w.help(&room, "turn_bytes")
-    w.long(&room, if kind == .u16 then 48 else 32)
-    w.op(&room, 0x88)
-    w.op(&room, 0xA7)
-  }
-}
-
-positional fn negate(w: &Work, room: &Supplies.Supply, is_size: bool, kind: Kinds.Kind, x: Lane) {
-  if kind == .float32 {
-    w.get(&room, x.low)
-    w.op(&room, if is_size then 0x8B else 0x8C)
-  } else if parts(kind) == 2 {
-    w.get_lane(&room, x, kind)
-    w.help(&room, if is_size then "abs_128" else "neg_128")
-  } else if type_of(kind) == .i64 {
-    // The least `unit64` becomes the greatest.
-    if kind == .unit64 {
-      let held = w.scratch(&room, .i64)
-      w.get(&room, x.low)
-      w.long(&room, least_fixed)
-      w.help(&room, "max_s")
-      w.set(&room, held)
-      w.minus(&room, is_size, held, Slot(type = .i64, known = true, number = 0), 0x7D, 0x53)
-    } else {
-      w.minus(&room, is_size, x.low, Slot(type = .i64, known = true, number = 0), 0x7D, 0x53)
-    }
-  } else {
-    w.minus(&room, is_size, x.low, Slot(known = true, number = 0), 0x6B, 0x48)
-  }
-}
-
-// 0 - [x], or for its size that only below zero.
-positional fn minus(w: &Work, room: &Supplies.Supply, is_size: bool, x: Slot, zero: Slot, subtract: u8, less: u8) {
-  w.get(&room, zero)
-  w.get(&room, x)
-  w.op(&room, subtract)
-  if not is_size { return }
-  w.get(&room, x)
-  w.get(&room, x)
-  w.get(&room, zero)
-  w.op(&room, less)
-  w.op(&room, 0x1B)
-}
-
-// ---- conversions
-
-// Gets the lane [x] of [from], a whole number, as an `i64`, held to 64 bits with a sign if [signed], or else without.
-positional fn get_held(w: &Work, room: &Supplies.Supply, from: Kinds.Kind, x: Lane, signed: bool) {
-  if parts(from) == 2 {
-    w.get_lane(&room, x, from)
-    let had = has_sign(from)
-    w.help(&room, if had then (if signed then "fit_ss" else "fit_su") else if signed then "fit_us" else "fit_uu")
-    return
-  }
-  w.get_long(&room, x.low, from)
-  if has_sign(from) and not signed {
-    w.long(&room, 0)
-    w.help(&room, "max_s")
-  } else if not has_sign(from) and from.bytes() == 8 and signed {
-    w.long(&room, greatest(i64))
-    w.help(&room, "min_u")
-  }
-}
-
-// Leaves [kind] of the number with a sign that is an `i64` on the stack, and fits.
-positional fn finish(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind) {
-  if type_of(kind) == .i32 { w.op(&room, 0xA7) }
-  if parts(kind) == 1 { return }
-  let low = w.scratch(&room, .i64)
-  w.set(&room, low)
-  w.get(&room, low)
-  w.get(&room, low)
-  w.long(&room, 63)
-  w.op(&room, 0x87)
-}
-
-positional fn convert(w: &Work, room: &Supplies.Supply, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, x: Lane) {
-  if op == .round or op == .floor {
-    w.get_long(&room, x.low, from)
-    w.long(&room, from.fraction())
-    if op == .round { w.help(&room, "near") } else { w.op(&room, 0x87) }
-    w.finish(&room, to)
-    return
-  }
-  if op == .raw {
-    w.get(&room, x.low)
-    if from == .float32 { w.op(&room, 0xBC) } else { w.above_least(&room, to) }
-    return
-  }
-  if to == .float32 {
-    w.to_real(&room, from, x)
-    return
-  }
-  let is_whole = from.is_integer() or from == .bool or from == .ptr
-  if to.is_fixed() and is_whole {
-    let signed = has_sign(from)
-    w.get_held(&room, from, x, signed)
-    w.long(&room, to.fraction())
-    if from.bytes() < 8 and to != .unit64 {
-      w.op(&room, 0x86)
-    } else {
-      w.help(&room, if signed then "raise_s" else "raise_u")
-    }
-    if to == .fixed32 { w.hold(&room, to) } else { w.above_least(&room, to) }
-    return
-  }
-  if to.is_fixed() {
-    w.get_long(&room, x.low, from)
-    if from == .snorm16 {
-      w.help(&room, "unfold")
-    } else if from == .unit64 {
-      w.long(&room, 46)
-      w.help(&room, "near")
-    } else if to == .unit64 {
-      w.long(&room, 46)
-      w.help(&room, "raise_s")
-    }
-    if to == .fixed32 { w.hold(&room, to) }
-    return
-  }
-  if op != .narrow {
-    // The low bits, and before them those of the sign.
-    if parts(to) == 2 {
-      w.get_long(&room, x.low, from)
-      if parts(from) == 2 {
-        w.get(&room, x.high)
-      } else if has_sign(from) {
-        w.get_long(&room, x.low, from)
-        w.long(&room, 63)
-        w.op(&room, 0x87)
-      } else {
-        w.long(&room, 0)
-      }
-    } else if type_of(to) == .i64 {
-      w.get_long(&room, x.low, from)
-    } else {
-      w.get(&room, x.low)
-      if type_of(from) == .i64 { w.op(&room, 0xA7) }
-      w.trim(&room, to)
-    }
-    return
-  }
-  if parts(to) == 2 {
-    if parts(from) == 2 {
-      w.get_lane(&room, x, from)
-      w.help(&room, if has_sign(to) then "stop_us128" else "stop_su128")
-    } else {
-      w.get_held(&room, from, x, has_sign(to))
-      if has_sign(to) { w.finish(&room, to) } else { w.long(&room, 0) }
-    }
-    return
-  }
-  let signed = has_sign(to)
-  w.get_held(&room, from, x, signed)
-  if type_of(to) == .i64 { return }
-  if signed {
-    w.hold(&room, to)
-  } else {
-    w.long(&room, greatest_of(to))
-    w.help(&room, "min_u")
-    w.op(&room, 0xA7)
-  }
-}
-
-positional fn to_real(w: &Work, room: &Supplies.Supply, from: Kinds.Kind, x: Lane) {
-  if parts(from) == 2 {
-    w.get_lane(&room, x, from)
-    w.help(&room, if has_sign(from) then "float_s128" else "float_u128")
-    return
-  }
-  w.get(&room, x.low)
-  let first: u8 = if type_of(from) == .i32 then 0xB2 else 0xB4
-  w.op(&room, first + (if has_sign(from) then 0 else 1))
-  if from.is_fixed() {
-    w.real(&room, sat(127 - from.fraction()) << 23)
-    w.op(&room, 0x94)
-  } else if from == .snorm16 {
-    w.real(&room, 0x46FFFE00)
-    w.op(&room, 0x95)
-    // Not below -1.
-    let made = w.scratch(&room, .f32)
-    let end = Slot(type = .f32, known = true, number = 0xBF800000)
-    w.set(&room, made)
-    w.get(&room, made)
-    w.get(&room, end)
-    w.get(&room, made)
-    w.get(&room, end)
-    w.op(&room, 0x5E)
-    w.op(&room, 0x1B)
-  }
-}
 
 // ---- memory
 
 // Gets the address of [slot] and [more] bytes, and returns the rest of these for the instruction to add.
-positional fn get_place(w: &Work, room: &Supplies.Supply, slot: Slot, more: i64) -> u64 {
-  w.get(&room, slot)
+positional fn get_place(w: &WasmDesk.Work, slot: WasmDesk.Slot, more: i64) -> u64 {
+  w.get(slot)
   if more >= 0 { return more }
-  w.long(&room, more)
-  w.op(&room, 0x7C)
+  w.long(more)
+  w.op(.i64_add)
   return 0
 }
 
-positional fn reach(w: &Work, room: &Supplies.Supply, code: u8, more: u64) {
-  w.op(&room, code)
-  w.op(&room, 0)
-  w.number(&room, more)
+positional fn load_code(kind: Kinds.Kind) -> WasmRules.Op {
+  if kind == .float32 { return .f32_load }
+  let bytes = kind.bytes()
+  if bytes >= 4 { return if bytes == 4 then .i32_load else .i64_load }
+  if bytes == 1 { return if kind.has_sign() then .i32_load8_s else .i32_load8_u }
+  return if kind.has_sign() then .i32_load16_s else .i32_load16_u
 }
 
-positional fn load_code(kind: Kinds.Kind) -> u8 {
+positional fn store_code(kind: Kinds.Kind) -> WasmRules.Op {
+  if kind == .float32 { return .f32_store }
   let bytes = kind.bytes()
-  if kind == .float32 { return 0x2A }
-  if bytes >= 8 { return 0x29 }
-  if bytes == 4 { return 0x28 }
-  return (if bytes == 1 then 0x2C else 0x2E) + (if has_sign(kind) then 0 else 1)
-}
-
-positional fn store_code(kind: Kinds.Kind) -> u8 {
-  let bytes = kind.bytes()
-  return if kind == .float32 then 0x38
-      else if bytes >= 8 then 0x37
-      else if bytes == 4 then 0x36
-      else if bytes == 1 then 0x3A
-      else 0x3B
+  return if bytes >= 8 then .i64_store
+      else if bytes == 4 then .i32_store
+      else if bytes == 1 then .i32_store8
+      else .i32_store16
 }
 
 // Has `check` see whether [bytes] bytes there are free to use, if it asks for that.
-positional fn guard(w: &Work, room: &Supplies.Supply, place: Slot, more: i64, bytes: u32) {
+positional fn guard(w: &WasmDesk.Work, place: WasmDesk.Slot, more: i64, bytes: u32) {
   if w.turns_at == nowhere { return }
-  w.get(&room, place)
-  w.long(&room, more)
-  w.op(&room, 0x7C)
-  w.long(&room, bytes)
-  w.get_constant(&room, w.turns_at)
-  w.help(&room, "guard")
+  w.get(place)
+  w.long(more)
+  w.op(.i64_add)
+  w.long(bytes)
+  get_constant(&w, w.turns_at)
+  w.help("guard")
 }
 
 // Reads the slots of the value [v] at the address [place] and [more] bytes.
-positional fn load(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: i64) {
+positional fn load_value(w: &WasmDesk.Work, v: u32, place: WasmDesk.Slot, more: i64) {
   let type = w.value_type(v)
-  let step: i64 = type.kind.bytes() / parts(type.kind)
-  w.guard(&room, place, more, type.kind.bytes() * type.lanes)
+  let step: i64 = type.kind.bytes() / WasmDesk.parts(type.kind)
+  guard(&w, place, more, type.kind.bytes() * type.lanes)
   if type.kind == .float16 { w.refuse("reads a `float16`, which only shaders have") }
-  if is_packed(type) {
+  if WasmDesk.is_packed(type) {
     for k in 0..2 {
-      let rest = w.get_place(&room, place, wrap(more + k * 16))
-      w.on_vectors(&room, 0x00)
-      w.op(&room, 0)
-      w.number(&room, rest)
-      w.set(&room, w.slot_of(v, k))
+      let rest = get_place(&w, place, wrap(more + k * 16))
+      w.op_at(.v128_load, rest)
+      w.set(w.slot_of(v, k))
     }
     return
   }
-  for k in 0..count_of(type) {
-    let rest = w.get_place(&room, place, wrap(more + k * step))
-    w.reach(&room, load_code(type.kind), rest)
-    w.set(&room, w.slot_of(v, k))
+  for k in 0..WasmDesk.count_of(type) {
+    let rest = get_place(&w, place, wrap(more + k * step))
+    w.op_at(load_code(type.kind), rest)
+    w.set(w.slot_of(v, k))
   }
 }
 
-positional fn store(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: i64) {
+positional fn store_value(w: &WasmDesk.Work, v: u32, place: WasmDesk.Slot, more: i64) {
   let type = w.value_type(v)
-  let step: i64 = type.kind.bytes() / parts(type.kind)
-  w.guard(&room, place, more, type.kind.bytes() * type.lanes)
+  let step: i64 = type.kind.bytes() / WasmDesk.parts(type.kind)
+  guard(&w, place, more, type.kind.bytes() * type.lanes)
   if type.kind == .float16 { w.refuse("writes a `float16`, which only shaders have") }
-  if is_packed(type) {
+  if WasmDesk.is_packed(type) {
     for k in 0..2 {
-      let rest = w.get_place(&room, place, wrap(more + k * 16))
-      w.get(&room, w.slot_of(v, k))
-      w.on_vectors(&room, 0x0B)
-      w.op(&room, 0)
-      w.number(&room, rest)
+      let rest = get_place(&w, place, wrap(more + k * 16))
+      w.get(w.slot_of(v, k))
+      w.op_at(.v128_store, rest)
     }
     return
   }
-  for k in 0..count_of(type) {
-    let rest = w.get_place(&room, place, wrap(more + k * step))
-    w.get(&room, w.slot_of(v, k))
-    w.reach(&room, store_code(type.kind), rest)
+  for k in 0..WasmDesk.count_of(type) {
+    let rest = get_place(&w, place, wrap(more + k * step))
+    w.get(w.slot_of(v, k))
+    w.op_at(store_code(type.kind), rest)
   }
 }
 
 // Gets the address of what lies [at] bytes behind the start of the constants.
-positional fn get_constant(w: &Work, room: &Supplies.Supply, at: u32) {
-  w.op(&room, 0x23)
-  w.number(&room, WasmBytes.global_base)
-  w.long(&room, at)
-  w.op(&room, 0x7C)
+positional fn get_constant(w: &WasmDesk.Work, at: u32) {
+  w.op_to(.global_get, WasmBytes.global_base)
+  w.long(at)
+  w.op(.i64_add)
 }
 
 // The number of the function that [symbol] names.
-positional fn function_of(w: &Work, symbol: u32) -> u32 {
+positional fn function_of(w: &WasmDesk.Work, symbol: u32) -> u32 {
   let what = w.names[symbol] else Selection.Entry()
   if what.what == .function { return wrap(w.first_function + what.row) }
   if what.what == .external { return w.imports[what.row] else 0 }
@@ -1130,180 +117,171 @@ positional fn function_of(w: &Work, symbol: u32) -> u32 {
   return 0
 }
 
-positional fn address(w: &Work, room: &Supplies.Supply, symbol: u32) {
+positional fn get_address(w: &WasmDesk.Work, symbol: u32) {
   let what = w.names[symbol] else Selection.Entry()
   if what.what == .table {
-    w.get_constant(&room, w.tables_at[what.row] else 0)
+    get_constant(&w, w.tables_at[what.row] else 0)
     return
   }
   if what.what == .cell {
-    w.get_constant(&room, w.cells_at[what.row] else 0)
+    get_constant(&w, w.cells_at[what.row] else 0)
     return
   }
-  let function = w.function_of(symbol)
+  let function = function_of(&w, symbol)
   let there = first_position(for it in w.elements.used() where it == function) else nowhere
   let place = if there != nowhere then there else w.lasting.put(&w.elements, function)
-  w.op(&room, 0x23)
-  w.number(&room, WasmBytes.global_first)
-  w.long(&room, place)
-  w.op(&room, 0x7C)
+  w.op_to(.global_get, WasmBytes.global_first)
+  w.long(place)
+  w.op(.i64_add)
 }
 
 // Takes [step] of the stack in memory, and clears what is in use.
-positional fn stack_room(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
-  let base = Slot(type = .i64, number = w.frame_local)
+positional fn stack_room(w: &WasmDesk.Work, step: Pir.Step) {
+  let base = WasmDesk.Slot(type = .i64, number = w.frame_local)
   let own = w.slot_of(step.results.at, 0)
   let bytes: u64 = clamp(step.number)
-  w.get(&room, base)
+  w.get(base)
   if w.written != 0 {
-    w.long(&room, wrap(w.written))
-    w.op(&room, 0x7C)
+    w.long(wrap(w.written))
+    w.op(.i64_add)
   }
-  w.set(&room, own)
+  w.set(own)
   w.written = wrap(w.written + (bytes + 15) / 16 * 16)
-  let some = if step.operands.count == 0 then Slot(type = .i64, known = true, number = bytes)
+  let some = if step.operands.count == 0 then WasmDesk.Slot(type = .i64, known = true, number = bytes)
       else w.lane_of(w.operand(step, 0), 0).low
   if some.known and some.number <= 64 {
     for k in 0..(some.number + 7) / 8 {
-      w.get(&room, own)
-      w.long(&room, 0)
-      w.reach(&room, 0x37, 8 * k)
+      w.get(own)
+      w.long(0)
+      w.op_at(.i64_store, 8 * k)
     }
     return
   }
-  w.get(&room, own)
-  w.word(&room, 0)
-  w.get(&room, some)
-  w.op(&room, 0xFC)
-  w.op(&room, 0x0B)
-  w.op(&room, 0)
+  w.get(own)
+  w.word(0)
+  w.get(some)
+  // Of the memory 0.
+  w.op_to(.memory_fill, 0)
 }
 
 // ---- calls
 
-positional fn get_all(w: &Work, room: &Supplies.Supply, v: u32) {
-  for k in 0..count_of(w.value_type(v)) { w.get(&room, w.slot_of(v, k)) }
+positional fn get_all(w: &WasmDesk.Work, v: u32) {
+  for k in 0..WasmDesk.count_of(w.value_type(v)) { w.get(w.slot_of(v, k)) }
 }
 
-positional fn set_all(w: &Work, room: &Supplies.Supply, v: u32) {
-  let n = count_of(w.value_type(v))
-  for k in 0..n { w.set(&room, w.slot_of(v, wrap(n - 1 - k))) }
+positional fn set_all(w: &WasmDesk.Work, v: u32) {
+  let n = WasmDesk.count_of(w.value_type(v))
+  for k in 0..n { w.set(w.slot_of(v, wrap(n - 1 - k))) }
 }
 
-positional fn set_results(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn set_results(w: &WasmDesk.Work, step: Pir.Step) {
   let n = step.results.count
-  for j in 0..n { w.set_all(&room, wrap(step.results.at + (n - 1 - j))) }
+  for j in 0..n { set_all(&w, wrap(step.results.at + (n - 1 - j))) }
 }
 
-positional fn call(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
-  for v in w.body.reads(step) { w.get_all(&room, v) }
-  let function = w.function_of(step.symbol)
-  w.op(&room, 0x10)
-  w.number(&room, function)
-  if w.is_foreign(step.symbol) {
+positional fn call(w: &WasmDesk.Work, step: Pir.Step) {
+  for v in w.body.reads(step) { get_all(&w, v) }
+  let function = function_of(&w, step.symbol)
+  w.op_to(.call, function)
+  if is_foreign(&w, step.symbol) {
     // While the page has the way, another thread can move the end of the stack in memory.
-    w.get_local(&room, w.frame_local)
-    w.op(&room, 0x24)
-    w.number(&room, WasmBytes.global_stack)
+    w.get_local(w.frame_local)
+    w.op_to(.global_set, WasmBytes.global_stack)
   }
-  w.set_results(&room, step)
+  set_results(&w, step)
 }
 
 // Whether [symbol] is a function of the page.
-positional fn is_foreign(w: &Work, symbol: u32) -> bool {
+positional fn is_foreign(w: &WasmDesk.Work, symbol: u32) -> bool {
   let what = w.names[symbol] else Selection.Entry()
   return what.what == .external and (w.foreign[what.row] else false)
 }
 
-positional fn call_pointer(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn call_pointer(w: &WasmDesk.Work, step: Pir.Step) {
   let takes = stack(Lists.List(u8))
   let gives = stack(Lists.List(u8))
   let all = w.body.reads(step)
   let others = all[1..] else []
   for v in others {
-    w.get_all(&room, v)
-    put_types(&room, &takes, w.value_type(v))
+    get_all(&w, v)
+    WasmDesk.put_types(&w.room, &takes, w.value_type(v))
   }
-  for j in 0..step.results.count { put_types(&room, &gives, w.value_type(wrap(step.results.at + j))) }
-  w.get(&room, w.lane_of(w.operand(step, 0), 0).low)
+  for j in 0..step.results.count { WasmDesk.put_types(&w.room, &gives, w.value_type(wrap(step.results.at + j))) }
+  w.get(w.lane_of(w.operand(step, 0), 0).low)
   let type = w.signature(takes.used(), gives.used())
-  w.op(&room, 0x11)
-  w.number(&room, type)
-  w.op(&room, 0)
-  w.set_results(&room, step)
+  w.op_to(.call_indirect, type)
+  w.number(0)
+  set_results(&w, step)
 }
 
 // The page's own [split] hands ranges to every thread that helps.
-positional fn split(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn split(w: &WasmDesk.Work, step: Pir.Step) {
   let count = w.lane_of(w.operand(step, 1), 0).low
   let own = w.slot_of(step.results.at, 0)
-  w.word(&room, 0)
-  w.set(&room, own)
-  w.get(&room, count)
-  w.op(&room, 0x04)
-  w.op(&room, 0x40)
-  w.get(&room, w.lane_of(w.operand(step, 0), 0).low)
-  w.word(&room, 0)
-  w.get(&room, count)
-  w.word(&room, wrap(u32(step.number)))
-  w.address(&room, step.symbol)
-  w.op(&room, 0x10)
-  w.number(&room, w.split_at)
-  w.set(&room, own)
-  w.op(&room, 0x0B)
+  w.word(0)
+  w.set(own)
+  w.get(count)
+  w.begin(.branch)
+  w.get(w.lane_of(w.operand(step, 0), 0).low)
+  w.word(0)
+  w.get(count)
+  w.word(wrap(u32(step.number)))
+  get_address(&w, step.symbol)
+  w.op_to(.call, w.split_at)
+  w.set(own)
+  w.op(.end)
 }
 
 // ---- regions
 
-positional fn open_loop(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
+positional fn open_loop(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
   let params = (w.body.regions[step.region] else Pir.Region()).params
   let is_indexed = step.traits & .indexed == .indexed
   let skip: u32 = if is_indexed then 1 else 0
-  for j in 0..params.count { w.own(&room, wrap(params.at + j)) }
-  for j in 0..step.operands.count { w.get_all(&room, w.operand(step, j)) }
-  for j in 0..step.operands.count { w.set_all(&room, wrap(params.at + skip + (step.operands.count - 1 - j))) }
+  for j in 0..params.count { w.own(wrap(params.at + j)) }
+  for j in 0..step.operands.count { get_all(&w, w.operand(step, j)) }
+  for j in 0..step.operands.count { set_all(&w, wrap(params.at + skip + (step.operands.count - 1 - j))) }
   // What the loop gives is what it carried last.
   for j in 0..step.results.count {
-    put_at(w.at, wrap(step.results.at + j), w.at[wrap(params.at + skip + j)] else 0)
+    WasmDesk.put_at(w.at, wrap(step.results.at + j), w.at[wrap(params.at + skip + j)] else 0)
   }
   let is_counted = step.number != 0 and step.traits & .ends != .ends
   var turns: u32 = 0
   if is_indexed {
     turns = clamp(w.slot_of(params.at, 0).number + 1)
   } else if is_counted {
-    turns = sat(w.new_local(&room, .i32) + 1)
+    turns = sat(w.new_local(.i32) + 1)
   }
   if turns != 0 {
-    w.word(&room, 0)
-    w.set_local(&room, turns - 1)
+    w.word(0)
+    w.set_local(turns - 1)
   }
-  room.push(&w.opens, Open(step = k, turns = turns))
+  w.room.push(&w.opens, WasmDesk.Open(step = k, turns = turns))
   if step.number == 0 { sat(w.waits += 1) }
-  w.op(&room, 0x03)
-  w.op(&room, 0x40)
+  w.begin(.loop)
   if w.turns_at == nowhere { return }
-  let place = w.scratch(&room, .i64)
-  let left = w.scratch(&room, .i64)
-  w.get_constant(&room, w.turns_at)
-  w.set(&room, place)
-  w.get(&room, place)
-  w.reach(&room, 0x29, 0)
-  w.long(&room, 1)
-  w.op(&room, 0x7D)
-  w.set(&room, left)
-  w.get(&room, place)
-  w.get(&room, left)
-  w.reach(&room, 0x37, 0)
-  w.get(&room, left)
-  w.long(&room, 0)
-  w.op(&room, 0x53)
-  w.op(&room, 0x04)
-  w.op(&room, 0x40)
-  w.op(&room, 0x00)
-  w.op(&room, 0x0B)
+  let place = w.scratch(.i64)
+  let left = w.scratch(.i64)
+  get_constant(&w, w.turns_at)
+  w.set(place)
+  w.get(place)
+  w.op_at(.i64_load, 0)
+  w.long(1)
+  w.op(.i64_sub)
+  w.set(left)
+  w.get(place)
+  w.get(left)
+  w.op_at(.i64_store, 0)
+  w.get(left)
+  w.long(0)
+  w.op(.i64_lt_s)
+  w.begin(.branch)
+  w.op(.unreachable)
+  w.op(.end)
 }
 
-positional fn close_loop(w: &Work, room: &Supplies.Supply, next: Pir.Step) {
+positional fn close_loop(w: &WasmDesk.Work, next: Pir.Step) {
   let open = w.opens.pop() else { return }
   let step = w.body.steps[open.step] else { return }
   if step.number == 0 { sat(w.waits -= 1) }
@@ -1313,74 +291,72 @@ positional fn close_loop(w: &Work, room: &Supplies.Supply, next: Pir.Step) {
   let has_condition = next.traits & .optional == .optional and next.operands.count > 0
   let count = sat(next.operands.count - (if has_condition then 1 else 0))
   // All is read before any of it is written.
-  if has_condition { w.get(&room, w.lane_of(w.operand(next, count), 0).low) }
-  for j in 0..count { w.get_all(&room, w.operand(next, j)) }
-  for j in 0..count { w.set_all(&room, wrap(params.at + skip + (count - 1 - j))) }
+  if has_condition { w.get(w.lane_of(w.operand(next, count), 0).low) }
+  for j in 0..count { get_all(&w, w.operand(next, j)) }
+  for j in 0..count { set_all(&w, wrap(params.at + skip + (count - 1 - j))) }
   let is_counted = step.number != 0 and step.traits & .ends != .ends
   let turns: u32 = sat(open.turns - 1)
   if open.turns != 0 {
-    w.get_local(&room, turns)
-    w.word(&room, 1)
-    w.op(&room, 0x6A)
-    w.set_local(&room, turns)
+    w.get_local(turns)
+    w.word(1)
+    w.op(.i32_add)
+    w.set_local(turns)
   }
   if is_counted {
     // After 2^32 turns the count is 0 again, and so are the low bits of that bound.
-    w.get_local(&room, turns)
-    w.word(&room, wrap(step.number))
-    w.op(&room, 0x47)
-    if has_condition { w.op(&room, 0x71) }
+    w.get_local(turns)
+    w.word(wrap(step.number))
+    w.op(.i32_ne)
+    if has_condition { w.op(.i32_and) }
   }
-  w.op(&room, if has_condition or is_counted then 0x0D else 0x0C)
-  w.op(&room, 0)
-  w.op(&room, 0x0B)
-  if open.turns != 0 and not is_indexed { w.give_back(&room, turns, .i32) }
+  w.op_to(if has_condition or is_counted then .br_if else .br, 0)
+  w.op(.end)
+  if open.turns != 0 and not is_indexed { w.give_back(turns, .i32) }
 }
 
-positional fn open_branch(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
-  for j in 0..step.results.count { w.own(&room, wrap(step.results.at + j)) }
-  w.get(&room, w.lane_of(w.operand(step, 0), 0).low)
+positional fn open_branch(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
+  for j in 0..step.results.count { w.own(wrap(step.results.at + j)) }
+  w.get(w.lane_of(w.operand(step, 0), 0).low)
   if step.answers == .mostly { w.lasting.push(&w.hints, w.code.count) }
-  w.op(&room, 0x04)
-  w.op(&room, 0x40)
-  room.push(&w.opens, Open(step = k))
+  w.begin(.branch)
+  w.room.push(&w.opens, WasmDesk.Open(step = k))
 }
 
-positional fn close_region(w: &Work, room: &Supplies.Supply, yielded: Pir.Step) {
+positional fn close_region(w: &WasmDesk.Work, yielded: Pir.Step) {
   let place: u32 = sat(w.opens.count - 1)
   var open = w.opens.get(place) else { return }
   let step = w.body.steps[open.step] else { return }
   for j in 0..yielded.operands.count {
     let to: u32 = wrap(step.results.at + j)
     let from = w.operand(yielded, j)
-    for i in 0..count_of(w.value_type(from)) {
-      w.get(&room, w.slot_of(from, i))
-      w.set(&room, w.slot_of(to, i))
+    for i in 0..WasmDesk.count_of(w.value_type(from)) {
+      w.get(w.slot_of(from, i))
+      w.set(w.slot_of(to, i))
     }
   }
   if step.other != 0 and not open.is_other {
     open.is_other = true
     let _ = w.opens.set(index = place, item = open)
-    w.op(&room, 0x05)
+    w.op(.otherwise)
     return
   }
-  w.op(&room, 0x0B)
+  w.op(.end)
   w.opens.truncate(place)
 }
 
 // ---- steps
 
-// Gives the result of [step], which [shares], the slots of its operands.
-positional fn share(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+// Gives the result of [step], which [WasmDesk.shares], the slots of its operands.
+positional fn share(w: &WasmDesk.Work, step: Pir.Step) {
   let v = step.results.at
   let type = w.value_type(v)
-  let each = parts(type.kind)
+  let each = WasmDesk.parts(type.kind)
   let first = w.operand(step, 0)
   let at = w.slots.count
   if step.op == .constant {
-    let of = type_of(type.kind)
+    let of = WasmDesk.type_of(type.kind)
     let numbers = step.extra.each(w.body.numbers)
-    if is_packed(type) {
+    if WasmDesk.is_packed(type) {
       let halves = stack([u128; 2])
       let bits: u32 = 8 * type.kind.bytes()
       for k in 0..type.lanes {
@@ -1390,876 +366,502 @@ positional fn share(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
         halves[half] = halves[half] | wrap((own & (greatest(u128) >> (128 - clamp(bits, 1, 64)))) << (place & 127))
       }
       for one in halves {
-        room.push(&w.slots, Slot(type = .v128, known = true, number = wrap(one), high = wrap(one >> 64)))
+        w.room.push(&w.slots, WasmDesk.Slot(type = .v128, known = true, number = wrap(one), high = wrap(one >> 64)))
       }
-      put_at(w.at, v, at)
+      WasmDesk.put_at(w.at, v, at)
       return
     }
     for k in 0..type.lanes {
       let bits = numbers[k] else 0
       var low: u64 = wrap(bits)
       // In 32 bits a number below zero has its sign.
-      if of == .i32 and has_sign(type.kind) {
+      if of == .i32 and type.kind.has_sign() {
         let up = 32 - 8 * clamp(type.kind.bytes(), 1, 4)
         low = wrap(u64(wrap(i32(low) << up) >> up))
       }
-      room.push(&w.slots, Slot(type = of, known = true, number = low))
-      if each == 2 { room.push(&w.slots, Slot(type = of, known = true, number = wrap(bits >> 64))) }
+      w.room.push(&w.slots, WasmDesk.Slot(type = of, known = true, number = low))
+      if each == 2 { w.room.push(&w.slots, WasmDesk.Slot(type = of, known = true, number = wrap(bits >> 64))) }
     }
   } else if step.op == .vector {
     for k in 0..type.lanes {
       let from = w.operand(step, k)
-      for i in 0..each { room.push(&w.slots, w.slot_of(from, i)) }
+      for i in 0..each { w.room.push(&w.slots, w.slot_of(from, i)) }
     }
   } else if step.op == .insert {
     let place = u64(clamp(step.number, 0, 255)) * each
-    for k in 0..count_of(type) {
+    for k in 0..WasmDesk.count_of(type) {
       let is_new = k >= place and k < place + each
-      room.push(&w.slots, if is_new then w.slot_of(w.operand(step, 1), sat(k - place)) else w.slot_of(first, k))
+      w.room.push(&w.slots, if is_new then w.slot_of(w.operand(step, 1), sat(k - place)) else w.slot_of(first, k))
     }
   } else {
     let place: u32 = if step.op == .extract then u32(clamp(step.number, 0, 255)) * each else 0
-    for k in 0..count_of(type) { room.push(&w.slots, w.slot_of(first, sat(place + k))) }
+    for k in 0..WasmDesk.count_of(type) { w.room.push(&w.slots, w.slot_of(first, sat(place + k))) }
   }
-  put_at(w.at, v, at)
+  WasmDesk.put_at(w.at, v, at)
 }
 
 // A step that works on each lane by itself.
-positional fn each_lane(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn each_lane(w: &WasmDesk.Work, step: Pir.Step) {
   let op = step.op
   let v = step.results.at
   let type = w.value_type(v)
   let (a, b, c) = (w.operand(step, 0), w.operand(step, 1), w.operand(step, 2))
-  if is_packed(type) and w.on_halves(&room, step) { return }
+  if WasmDesk.is_packed(type) and WasmVectors.on_halves(&w, step) { return }
   let from = w.value_type(a).kind
   let other = w.value_type(b).kind
-  let made: &[Slot] = room.zeros(if is_packed(type) then type.lanes else 0)
-  for k in 0..length(made) { made[k] = w.scratch(&room, type_of(type.kind)) }
+  let made: &[WasmDesk.Slot] = w.room.zeros(if WasmDesk.is_packed(type) then type.lanes else 0)
+  for k in 0..length(made) { made[k] = w.scratch(WasmDesk.type_of(type.kind)) }
   for k in 0..type.lanes {
-    let x = w.any_lane(&room, a, k)
-    let y = w.any_lane(&room, b, k)
-    let z = w.any_lane(&room, c, k)
-    let to = if is_packed(type) then Lane(low = made[k] else Slot()) else w.lane_of(v, k)
+    let x = w.any_lane(a, k)
+    let y = w.any_lane(b, k)
+    let z = w.any_lane(c, k)
+    let to = if WasmDesk.is_packed(type) then WasmDesk.Lane(low = made[k] else WasmDesk.Slot()) else w.lane_of(v, k)
     if op.within(.add, .multiply) {
-      w.sum(&room, step, type.kind, other, x, y)
+      WasmNumbers.sum(&w, step, type.kind, other, x, y)
     } else if op.within(.divide, .remainder) {
-      w.divide(&room, step, type.kind, x, y)
+      WasmNumbers.divide(&w, step, type.kind, x, y)
     } else if op.within(.least, .greatest) {
-      w.choose(&room, op, type.kind, x, y)
+      WasmNumbers.choose(&w, op, type.kind, x, y)
     } else if op.within(.bits_and, .bits_xor) {
-      let nth: u8 in 0..3 = if op == .bits_and then 0 else if op == .bits_or then 1 else 2
-      w.combine(&room, nth, type.kind, x, y)
+      WasmNumbers.combine(&w, op, type.kind, x, y)
     } else if op.within(.shift_left, .rotate_right) {
-      w.shift(&room, step, type.kind, x, y)
+      WasmNumbers.shift(&w, step, type.kind, x, y)
     } else if op.is_comparison() {
-      w.compare(&room, op, from, x, y)
+      WasmNumbers.compare(&w, op, from, x, y)
     } else if op == .select {
-      w.pick(&room, type.kind, y, z, w.lane_of(a, 0).low)
+      WasmNumbers.pick(&w, type.kind, y, z, w.lane_of(a, 0).low)
     } else if op == .clamp {
-      w.choose(&room, .greatest, type.kind, x, y)
-      let held = Lane(low = w.scratch(&room, type_of(type.kind)), high = w.scratch(&room, type_of(type.kind)))
-      w.set_lane(&room, held, type.kind)
-      w.choose(&room, .least, type.kind, held, z)
+      WasmNumbers.choose(&w, .greatest, type.kind, x, y)
+      let held = WasmDesk.Lane(
+        low = w.scratch(WasmDesk.type_of(type.kind)),
+        high = w.scratch(WasmDesk.type_of(type.kind)),
+      )
+      w.set_lane(held, type.kind)
+      WasmNumbers.choose(&w, .least, type.kind, held, z)
     } else if op.within(.convert, .raw) {
-      w.convert(&room, op, from, type.kind, x)
+      WasmNumbers.convert(&w, op, from, type.kind, x)
     } else {
-      w.alone(&room, step, type.kind, x)
-      // A root of 128 bits has 64.
+      WasmNumbers.alone(&w, step, type.kind, x)
     }
-    w.set_lane(&room, to, type.kind)
+    w.set_lane(to, type.kind)
   }
-  if is_packed(type) { w.pack(&room, v, made) }
-}
-
-// ---- vectors of 32 bytes
-
-// Puts together the vector [v] of its lanes.
-positional fn pack(w: &Work, room: &Supplies.Supply, v: u32, lanes: [Slot]) {
-  let kind = w.value_type(v).kind
-  let is_short = kind.bytes() < 4
-  let each: u32 = max(8 / max(kind.bytes(), 1), 1)
-  for half in 0..2 {
-    for word in 0..2 {
-      let first = (half * 2 + word) * each
-      if word == 1 { w.get(&room, w.slot_of(v, half)) }
-      for i in 0..each {
-        // Without its sign, which would lie over the lanes behind it.
-        w.get(&room, lanes[u64(first) + i] else Slot())
-        if is_short {
-          w.word(&room, if kind.bytes() == 1 then 255 else 65535)
-          w.op(&room, 0x71)
-        }
-        if type_of(kind) == .i32 { w.widen(&room, false) }
-        if i > 0 {
-          w.long(&room, i64(i * kind.bytes() * 8))
-          w.op(&room, 0x86)
-          w.op(&room, 0x84)
-        }
-      }
-      w.on_vectors(&room, if word == 0 then 0x12 else 0x1E)
-      if word == 1 { w.op(&room, 1) }
-      w.set(&room, w.slot_of(v, half))
-    }
-  }
-}
-
-// Gets one half of a vector of the packed value [v], or of one that has a single number in all lanes.
-positional fn get_half(w: &Work, room: &Supplies.Supply, v: u32, half: u32) {
-  let type = w.value_type(v)
-  w.get(&room, w.slot_of(v, if is_packed(type) then half else 0))
-  if not is_packed(type) { w.spread(&room, type.kind) }
-}
-
-// Has each lane be the number on the stack.
-positional fn spread(w: &Work, room: &Supplies.Supply, kind: Kinds.Kind) {
-  w.on_vectors(&room, 0x0F + nth_size(kind))
-}
-
-// 0 for lanes of one byte, 1 for two, 2 for four and 3 for eight.
-positional fn nth_size(kind: Kinds.Kind) -> u8 in 0..=3 {
-  let bytes = kind.bytes()
-  return if bytes == 1 then 0 else if bytes == 2 then 1 else if bytes == 4 then 2 else 3
-}
-
-const no_code: u8 = 255
-// By the size of a lane, the instructions that give each lane by itself, and those for lanes with a sign where they are
-// others.
-struct Sizes { op: Pir.Op stops: bool = false codes: [u8] signed: [u8] = "" }
-const by_size: [Sizes] = [
-  Sizes(op = .add, codes = [0x6E, 0x8E, 0xAE, 0xCE]),
-  Sizes(op = .add, stops = true, codes = [0x70, 0x90, no_code, no_code], signed = [0x6F, 0x8F, no_code, no_code]),
-  Sizes(op = .subtract, codes = [0x71, 0x91, 0xB1, 0xD1]),
-  Sizes(op = .subtract, stops = true, codes = [0x73, 0x93, no_code, no_code], signed = [0x72, 0x92, no_code, no_code]),
-  Sizes(op = .multiply, codes = [no_code, 0x95, 0xB5, 0xD5]),
-  Sizes(op = .least, codes = [0x77, 0x97, 0xB7, no_code], signed = [0x76, 0x96, 0xB6, no_code]),
-  Sizes(op = .greatest, codes = [0x79, 0x99, 0xB9, no_code], signed = [0x78, 0x98, 0xB8, no_code]),
-  Sizes(op = .bits_and, codes = [0x4E, 0x4E, 0x4E, 0x4E]),
-  Sizes(op = .bits_or, codes = [0x50, 0x50, 0x50, 0x50]),
-  Sizes(op = .bits_xor, codes = [0x51, 0x51, 0x51, 0x51]),
-  Sizes(op = .shift_left, codes = [0x6B, 0x8B, 0xAB, 0xCB]),
-  Sizes(op = .shift_right, codes = [0x6D, 0x8D, 0xAD, 0xCD], signed = [0x6C, 0x8C, 0xAC, no_code]),
-  Sizes(op = .lanes_marks, codes = [0x64, 0x84, 0xA4, 0xC4]),
-  Sizes(op = .lanes_equal, codes = [0x23, 0x2D, 0x37, 0xD6]),
-  Sizes(op = .lanes_above, codes = [0x27, 0x31, 0x3B, 0xD9])
-]
-
-// The instruction for [op] on lanes of [kind], or [no_code].
-positional fn code_for(op: Pir.Op, stops: bool, kind: Kinds.Kind) -> u8 {
-  let row = first_position(for it in by_size where it.op == op and it.stops == stops) else { return no_code }
-  let one = by_size[row]
-  let codes = if has_sign(kind) and one.signed != "" then one.signed else one.codes
-  return codes[nth_size(kind)] else no_code
-}
-
-// The number that all lanes of [v] have, if that is known.
-positional fn known_all(w: &Work, v: u32) -> u64? {
-  let type = w.value_type(v)
-  let first = w.slot_of(v, 0)
-  if not first.known { return none }
-  if type.lanes == 1 { return first.number }
-  if not is_packed(type) { return none }
-  let bits: u32 = clamp(8 * type.kind.bytes(), 8, 64)
-  let one = first.number & (greatest(u64) >> (64 - bits))
-  var all: u64 = 0
-  for k in 0..64 / bits { all = all | wrap(one << ((k * bits) & 63)) }
-  let other = w.slot_of(v, 1)
-  let is_one = first.number == all and first.high == all and other.known and other.number == all and other.high == all
-  return if is_one then one else none
-}
-
-// Works out a packed vector by instructions on its halves, if there are any for the step.
-positional fn on_halves(w: &Work, room: &Supplies.Supply, step: Pir.Step) -> bool {
-  let op = step.op
-  let v = step.results.at
-  let kind = w.value_type(v).kind
-  let size = nth_size(kind)
-  let (a, b, c) = (w.operand(step, 0), w.operand(step, 1), w.operand(step, 2))
-  let is_picked = op == .select and w.value_type(a).lanes == 1
-  if op == .complement or is_picked {
-    let holds = if is_picked then w.lane_of(a, 0).low else Slot()
-    for half in 0..2 {
-      w.get_half(&room, if is_picked then b else a, half)
-      if is_picked {
-        w.get_half(&room, c, half)
-        w.get(&room, holds)
-        w.op(&room, 0x1B)
-      } else {
-        w.on_vectors(&room, 0x4D)
-      }
-      w.set(&room, w.slot_of(v, half))
-    }
-    return true
-  }
-  if op == .clamp {
-    if size == 3 { return false }
-    for half in 0..2 {
-      w.get_half(&room, a, half)
-      w.get_half(&room, b, half)
-      w.on_vectors(&room, code_for(.greatest, false, kind))
-      w.get_half(&room, c, half)
-      w.on_vectors(&room, code_for(.least, false, kind))
-      w.set(&room, w.slot_of(v, half))
-    }
-    return true
-  }
-  if op == .shift_left or op == .shift_right {
-    let by = w.known_all(b) else { return false }
-    for half in 0..2 {
-      w.get_half(&room, a, half)
-      w.word(&room, i32(by & 63))
-      w.on_vectors(&room, code_for(op, false, kind))
-      w.set(&room, w.slot_of(v, half))
-    }
-    return true
-  }
-  let stops = op.within(.add, .multiply) and step.mode == .saturate
-  let code = code_for(op, stops, kind)
-  if code == no_code {
-    // Only the sum and the difference of 32 bits that stop at the ends are made of two steps.
-    if size != 2 or has_sign(kind) or not stops or op == .multiply { return false }
-    for half in 0..2 {
-      w.get_half(&room, a, half)
-      if op == .add {
-        w.get_half(&room, a, half)
-        w.on_vectors(&room, 0x4D)
-        w.get_half(&room, b, half)
-        w.on_vectors(&room, 0xB7)
-        w.on_vectors(&room, 0xAE)
-      } else {
-        w.get_half(&room, b, half)
-        w.on_vectors(&room, 0xB9)
-        w.get_half(&room, b, half)
-        w.on_vectors(&room, 0xB1)
-      }
-      w.set(&room, w.slot_of(v, half))
-    }
-    return true
-  }
-  for half in 0..2 {
-    w.get_half(&room, a, half)
-    w.get_half(&room, b, half)
-    w.on_vectors(&room, code)
-    w.set(&room, w.slot_of(v, half))
-  }
-  return true
-}
-
-// Makes a packed vector of single numbers, or puts one into it.
-positional fn assemble(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
-  let v = step.results.at
-  let type = w.value_type(v)
-  let first = w.operand(step, 0)
-  if step.op == .vector and all(for one in w.body.reads(step) { one == first }) {
-    for half in 0..2 {
-      w.get(&room, w.slot_of(first, 0))
-      w.spread(&room, type.kind)
-      w.set(&room, w.slot_of(v, half))
-    }
-    return
-  }
-  let lanes: &[Slot] = room.zeros(type.lanes)
-  for k in 0..length(lanes) {
-    lanes[k] = if step.op == .vector then w.slot_of(w.operand(step, k), 0)
-        else if step.number == k then w.slot_of(w.operand(step, 1), 0)
-        else w.any_lane(&room, first, k).low
-  }
-  w.pack(&room, v, lanes)
-}
-
-// What the steps on 32 bytes give where these are packed.
-positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
-  let op = step.op
-  let a = w.operand(step, 0)
-  let kind = w.value_type(a).kind
-  let size = nth_size(kind)
-  let v = step.results.at
-  if op == .lanes_equal or op == .lanes_above {
-    let _ = w.on_halves(&room, step)
-  } else if op == .lanes_blend {
-    for half in 0..2 {
-      w.get_half(&room, w.operand(step, 1), half)
-      w.get_half(&room, w.operand(step, 2), half)
-      w.get_half(&room, a, half)
-      w.on_vectors(&room, 0x52)
-      w.set(&room, w.slot_of(v, half))
-    }
-  } else if op == .lanes_lookup {
-    for half in 0..2 {
-      w.get(&room, w.slot_of(a, half))
-      w.get(&room, w.slot_of(w.operand(step, 1), half))
-      w.on_vectors(&room, 0x0E)
-      w.set(&room, w.slot_of(v, half))
-    }
-  } else if op == .lanes_squeeze {
-    // [Packs] has made other steps of it.
-    w.refuse("takes a step on lanes that no pass has lowered")
-  } else if op == .lanes_bits or op == .lanes_marks {
-    for half in 0..2 {
-      w.get(&room, w.slot_of(a, half))
-      w.on_vectors(&room, if op == .lanes_bits then 0x64 else code_for(op, false, kind))
-    }
-    w.word(&room, if op == .lanes_bits then 16 else 16 / max(kind.bytes(), 1))
-    w.op(&room, 0x74)
-    w.op(&room, 0x72)
-    w.set(&room, w.slot_of(v, 0))
-  } else if op == .lanes_least {
-    if size == 3 {
-      let least = w.scratch(&room, .i64)
-      let first = w.any_lane(&room, a, 0)
-      w.get(&room, first.low)
-      w.set(&room, least)
-      for k in 1..4 {
-        let next = w.any_lane(&room, a, k)
-        w.choose(&room, .least, kind, Lane(low = least), next)
-        w.set(&room, least)
-      }
-      w.get(&room, least)
-      w.set(&room, w.slot_of(v, 0))
-      return
-    }
-    // The least of both halves, and then of its own halves, until one lane is left.
-    let held = w.scratch(&room, .v128)
-    let code = code_for(.least, false, kind)
-    w.get(&room, w.slot_of(a, 0))
-    w.get(&room, w.slot_of(a, 1))
-    w.on_vectors(&room, code)
-    w.set(&room, held)
-    var by: u32 = 8
-    while by >= kind.bytes() and by > 0 bound 4 {
-      w.get(&room, held)
-      w.get(&room, held)
-      w.get(&room, held)
-      w.on_vectors(&room, 0x0D)
-      for k in 0..16 { w.op(&room, u8(wrap(k + by) & 15)) }
-      w.on_vectors(&room, code)
-      w.set(&room, held)
-      by /= 2
-    }
-    w.get(&room, held)
-    w.on_vectors(&room, 0x1B)
-    w.op(&room, 0)
-    w.trim(&room, kind)
-    w.set(&room, w.slot_of(v, 0))
-  } else if op == .lanes_pairs {
-    let b = w.operand(step, 1)
-    let first: u8 = if has_sign(kind) then 0xDC else 0xDE
-    for half in 0..2 {
-      if size == 0 {
-        // Of bytes the products in 16 bits, the sums in 32, and those in 16 again.
-        for k in 0..2 {
-          w.get_half(&room, a, half)
-          w.get_half(&room, b, half)
-          w.on_vectors(&room, 0x9E + u8(k))
-          w.on_vectors(&room, 0x7F)
-        }
-        w.on_vectors(&room, 0x86)
-        w.set(&room, w.slot_of(v, half))
-        continue
-      }
-      if size == 1 {
-        w.get_half(&room, a, half)
-        w.get_half(&room, b, half)
-        w.on_vectors(&room, 0xBA)
-        w.set(&room, w.slot_of(v, half))
-        continue
-      }
-      // The products of the first two lanes and of the last two, and then of each two the sum.
-      let low = w.scratch(&room, .v128)
-      let high = w.scratch(&room, .v128)
-      for k in 0..2 {
-        w.get_half(&room, a, half)
-        w.get_half(&room, b, half)
-        w.on_vectors(&room, first + u8(k))
-        w.set(&room, if k == 0 then low else high)
-      }
-      for k in 0..2 {
-        w.get(&room, low)
-        w.get(&room, high)
-        w.on_vectors(&room, 0x0D)
-        for i in 0..16 { w.op(&room, u8(8 * k + i + (if i >= 8 then 8 else 0))) }
-      }
-      w.on_vectors(&room, 0xCE)
-      w.set(&room, w.slot_of(v, half))
-    }
-  } else {
-    // The sums of ever longer lanes, up to eight bytes.
-    let counts = op == .lanes_ones
-    let held = w.scratch(&room, .v128)
-    for half in 0..2 {
-      w.get(&room, w.slot_of(a, half))
-      if counts { w.on_vectors(&room, 0x62) }
-      let from: u8 = if counts then 0 else size
-      if from == 0 { w.on_vectors(&room, 0x7D) }
-      if from <= 1 { w.on_vectors(&room, 0x7F) }
-      if from <= 2 {
-        w.set(&room, held)
-        w.get(&room, held)
-        w.get(&room, Slot(type = .v128, known = true, number = 0xFFFFFFFF, high = 0xFFFFFFFF))
-        w.on_vectors(&room, 0x4E)
-        w.get(&room, held)
-        w.word(&room, 32)
-        w.on_vectors(&room, 0xCD)
-        w.on_vectors(&room, 0xCE)
-      }
-      w.set(&room, w.slot_of(v, half))
-    }
-  }
+  if WasmDesk.is_packed(type) { WasmVectors.pack(&w, v, made) }
 }
 
 // Adds with a carry, and the like: the word, and whether it is past an end.
-positional fn carry(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn carry(w: &WasmDesk.Work, step: Pir.Step) {
   let kind = w.value_type(w.operand(step, 0)).kind
-  let signed = has_sign(kind)
+  let signed = kind.has_sign()
   let x = w.lane_of(w.operand(step, 0), 0)
   let y = w.lane_of(w.operand(step, 1), 0)
   let brought = w.lane_of(w.operand(step, 2), 0).low
   let word = w.slot_of(step.results.at, 0)
   let past = w.slot_of(wrap(step.results.at + 1), 0)
-  if type_of(kind) == .i64 {
-    w.get(&room, x.low)
-    w.get(&room, y.low)
-    if step.op != .multiply_carry { w.get(&room, brought) }
+  if WasmDesk.type_of(kind) == .i64 {
+    w.get(x.low)
+    w.get(y.low)
+    if step.op != .multiply_carry { w.get(brought) }
     w.help(
-      &room,
       if step.op == .add_carry then (if signed then "add_carry_s" else "add_carry_u")
           else if step.op == .subtract_borrow then (if signed then "sub_borrow_s" else "sub_borrow_u")
           else if signed then "mul_carry_s"
           else "mul_carry_u",
     )
-    w.set(&room, past)
-    w.set(&room, word)
+    w.set(past)
+    w.set(word)
     return
   }
-  let whole = w.scratch(&room, .i64)
-  w.get_long(&room, x.low, kind)
-  w.get_long(&room, y.low, kind)
-  w.op(&room, if step.op == .add_carry then 0x7C else if step.op == .subtract_borrow then 0x7D else 0x7E)
+  let whole = w.scratch(.i64)
+  w.get_long(x.low, kind)
+  w.get_long(y.low, kind)
+  w.op(if step.op == .add_carry then .i64_add else if step.op == .subtract_borrow then .i64_sub else .i64_mul)
   if step.op != .multiply_carry {
-    w.get(&room, brought)
-    w.widen(&room, false)
-    w.op(&room, if step.op == .add_carry then 0x7C else 0x7D)
+    w.get(brought)
+    w.widen(false)
+    w.op(if step.op == .add_carry then .i64_add else .i64_sub)
   }
-  w.set(&room, whole)
-  w.get(&room, whole)
-  w.op(&room, 0xA7)
-  w.set(&room, word)
-  w.get(&room, whole)
-  w.get_long(&room, word, kind)
-  w.op(&room, 0x52)
-  w.set(&room, past)
+  w.set(whole)
+  w.get(whole)
+  w.op(.i32_wrap_i64)
+  w.set(word)
+  w.get(whole)
+  w.get_long(word, kind)
+  w.op(.i64_ne)
+  w.set(past)
 }
 
 // A step on words that gives one or two, by a helper.
-positional fn by_help(w: &Work, room: &Supplies.Supply, step: Pir.Step, name: [u8]) {
+positional fn by_help(w: &WasmDesk.Work, step: Pir.Step, name: [u8]) {
   let v = step.results.at
   let kind = w.value_type(v).kind
   for k in 0..step.operands.count {
     let a = w.operand(step, k)
     if step.op == .checksum {
-      w.get(&room, w.slot_of(a, 0))
+      w.get(w.slot_of(a, 0))
     } else {
-      w.get_long(&room, w.slot_of(a, 0), w.value_type(a).kind)
+      w.get_long(w.slot_of(a, 0), w.value_type(a).kind)
     }
   }
-  w.help(&room, name)
-  if type_of(kind) == .i32 and step.op != .checksum { w.op(&room, 0xA7) }
-  w.set_all(&room, v)
-}
-
-// Spreads the low bits of a word over the bits of the known [mask], or gathers them from there, by six steps at most
-// that each move some bits by a power of two (Warren, Hacker's Delight, 7-4 and 7-5).
-positional fn by_mask(w: &Work, room: &Supplies.Supply, step: Pir.Step, mask: u64) {
-  let moved = stack([u64; 6])
-  var rest = mask
-  var before: u64 = wrap(~mask << 1)
-  for i in 0..6 {
-    var odd = before
-    for k in 0..6 { odd = odd ^ wrap(odd << (1u32 << k)) }
-    let some = odd & rest
-    moved[i] = some
-    rest = (rest ^ some) | (some >> (1u32 << i))
-    before = before & ~odd
-  }
-  let a = w.operand(step, 0)
-  let v = step.results.at
-  let held = w.scratch(&room, .i64)
-  w.get_long(&room, w.slot_of(a, 0), w.value_type(a).kind)
-  if step.op == .gather {
-    w.long(&room, wrap(mask))
-    w.op(&room, 0x83)
-  }
-  w.set(&room, held)
-  for turn in 0..6 {
-    let i = if step.op == .gather then turn else 5 - turn
-    let some = moved[i]
-    if some == 0 { continue }
-    // What stays, and what moves.
-    w.get(&room, held)
-    w.long(&room, wrap(~some))
-    w.op(&room, 0x83)
-    w.get(&room, held)
-    if step.op == .gather {
-      w.long(&room, wrap(some))
-      w.op(&room, 0x83)
-      w.long(&room, 1i64 << i)
-      w.op(&room, 0x88)
-    } else {
-      w.long(&room, 1i64 << i)
-      w.op(&room, 0x86)
-      w.long(&room, wrap(some))
-      w.op(&room, 0x83)
-    }
-    w.op(&room, 0x84)
-    w.set(&room, held)
-  }
-  w.get(&room, held)
-  if step.op == .deposit {
-    w.long(&room, wrap(mask))
-    w.op(&room, 0x83)
-  }
-  if type_of(w.value_type(v).kind) == .i32 { w.op(&room, 0xA7) }
-  w.set_all(&room, v)
+  w.help(name)
+  if WasmDesk.type_of(kind) == .i32 and step.op != .checksum { w.op(.i32_wrap_i64) }
+  set_all(&w, v)
 }
 
 // Each lane as it points, by the sum of the squares of all.
-positional fn direct(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn direct(w: &WasmDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
   let type = w.value_type(a)
-  let low = w.scratch(&room, .i64)
-  let high = w.scratch(&room, .i64)
+  let low = w.scratch(.i64)
+  let high = w.scratch(.i64)
   for k in 0..type.lanes {
     if k > 0 {
-      w.get(&room, low)
-      w.get(&room, high)
+      w.get(low)
+      w.get(high)
     }
     let x = w.lane_of(a, k).low
-    w.get_long(&room, x, type.kind)
-    w.get_long(&room, x, type.kind)
-    w.help(&room, "mul_wide_s")
-    if k > 0 { w.help(&room, "add_128") }
-    w.set(&room, high)
-    w.set(&room, low)
+    w.get_long(x, type.kind)
+    w.get_long(x, type.kind)
+    w.help("mul_wide_s")
+    if k > 0 { w.help("add_128") }
+    w.set(high)
+    w.set(low)
   }
   for k in 0..type.lanes {
-    w.get_long(&room, w.lane_of(a, k).low, type.kind)
-    w.get(&room, low)
-    w.get(&room, high)
-    w.help(&room, "way")
-    w.set(&room, w.slot_of(step.results.at, k))
+    w.get_long(w.lane_of(a, k).low, type.kind)
+    w.get(low)
+    w.get(high)
+    w.help("way")
+    w.set(w.slot_of(step.results.at, k))
   }
 }
 
 // What the other steps on lanes give, lane by lane.
-positional fn across(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn across(w: &WasmDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
-  if is_packed(w.value_type(a)) {
-    w.across_packed(&room, step)
+  if WasmDesk.is_packed(w.value_type(a)) {
+    WasmVectors.across_packed(&w, step)
     return
   }
-  if step.op.within(.lanes_above, .lanes_squeeze) {
+  if step.op.within(.lanes_above, .lanes_squeeze) or step.op.within(.lanes_and, .lanes_roots) {
     w.refuse("takes a step on lanes for other vectors than those of 32 bytes")
     return
   }
   let from = w.value_type(a)
   let kind = from.kind
   let v = step.results.at
-  let is_word = type_of(kind) == .i32
-  let all = if is_word then wrap(u64(greatest_of(kind))) else greatest(u64)
-  let ones = Slot(type = type_of(kind), known = true, number = all)
-  let zero = Slot(type = type_of(kind), known = true, number = 0)
+  let is_word = WasmDesk.type_of(kind) == .i32
+  let all = if is_word then wrap(u64(WasmNumbers.greatest_of(kind))) else greatest(u64)
+  let ones = WasmDesk.Slot(type = WasmDesk.type_of(kind), known = true, number = all)
+  let zero = WasmDesk.Slot(type = WasmDesk.type_of(kind), known = true, number = 0)
   if step.op == .lanes_equal or step.op == .lanes_blend {
     for k in 0..from.lanes {
       let x = w.lane_of(a, k)
       let y = w.lane_of(w.operand(step, 1), k)
       let z = w.lane_of(w.operand(step, 2), k)
-      w.get(&room, if step.op == .lanes_equal then ones else y.low)
-      w.get(&room, if step.op == .lanes_equal then zero else z.low)
-      w.compare(
-        &room,
+      w.get(if step.op == .lanes_equal then ones else y.low)
+      w.get(if step.op == .lanes_equal then zero else z.low)
+      WasmNumbers.compare(
+        &w,
         if step.op == .lanes_equal then .equal else .unequal,
         kind,
         x,
-        if step.op == .lanes_equal then y else Lane(low = zero),
+        if step.op == .lanes_equal then y else WasmDesk.Lane(low = zero),
       )
-      w.op(&room, 0x1B)
-      w.set(&room, w.slot_of(v, k))
+      w.op(.select)
+      w.set(w.slot_of(v, k))
     }
     return
   }
   if step.op == .lanes_least {
-    let least = w.scratch(&room, type_of(kind))
-    w.get(&room, w.slot_of(a, 0))
-    w.set(&room, least)
+    let least = w.scratch(WasmDesk.type_of(kind))
+    w.get(w.slot_of(a, 0))
+    w.set(least)
     for k in 1..from.lanes {
-      w.choose(&room, .least, kind, Lane(low = least), w.lane_of(a, k))
-      w.set(&room, least)
+      WasmNumbers.choose(&w, .least, kind, WasmDesk.Lane(low = least), w.lane_of(a, k))
+      w.set(least)
     }
-    w.get(&room, least)
-    w.set(&room, w.slot_of(v, 0))
+    w.get(least)
+    w.set(w.slot_of(v, 0))
     return
   }
   let bytes = max(kind.bytes(), 1)
   if step.op == .lanes_bits {
-    w.word(&room, 0)
+    w.word(0)
     for k in 0..from.lanes {
       for byte in 0..bytes {
-        w.get_long(&room, w.slot_of(a, k), kind)
-        w.long(&room, 8 * byte + 7)
-        w.op(&room, 0x88)
-        w.op(&room, 0xA7)
-        w.word(&room, 1)
-        w.op(&room, 0x71)
-        w.word(&room, i32(k * bytes + byte))
-        w.op(&room, 0x74)
-        w.op(&room, 0x72)
+        w.get_long(w.slot_of(a, k), kind)
+        w.long(8 * byte + 7)
+        w.op(.i64_shr_u)
+        w.op(.i32_wrap_i64)
+        w.word(1)
+        w.op(.i32_and)
+        w.word(i32(k * bytes + byte))
+        w.op(.i32_shl)
+        w.op(.i32_or)
       }
     }
-    w.set(&room, w.slot_of(v, 0))
+    w.set(w.slot_of(v, 0))
     return
   }
   let each = max(8 / bytes, 1)
   for k in 0..4 {
-    w.long(&room, 0)
+    w.long(0)
     for i in 0..each {
-      w.get_long(&room, w.slot_of(a, k * each + i), kind)
-      if step.op == .lanes_ones { w.op(&room, 0x7B) }
-      w.op(&room, 0x7C)
+      w.get_long(w.slot_of(a, k * each + i), kind)
+      if step.op == .lanes_ones { w.op(.i64_popcnt) }
+      w.op(.i64_add)
     }
-    w.set(&room, w.slot_of(v, k))
+    w.set(w.slot_of(v, k))
   }
 }
 
 // Reads and writes a word in one step. Its address is a multiple of its size, or the page stops.
-positional fn exchange(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn exchange(w: &WasmDesk.Work, step: Pir.Step) {
   let v = step.results.at
-  let is_word = type_of(w.value_type(v).kind) == .i32
-  let rest = w.get_place(&room, w.lane_of(w.operand(step, 0), 0).low, step.number)
-  w.get(&room, w.lane_of(w.operand(step, 1), 0).low)
-  if step.op == .exchange_if { w.get(&room, w.lane_of(w.operand(step, 2), 0).low) }
-  let code: u8 = if step.op == .exchange_add then 0x1E else if step.op == .exchange then 0x41 else 0x48
-  w.shared(&room, code + (if is_word then 0 else 1), is_word, rest)
-  w.set(&room, w.slot_of(v, 0))
+  let is_word = WasmDesk.type_of(w.value_type(v).kind) == .i32
+  let rest = get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
+  w.get(w.lane_of(w.operand(step, 1), 0).low)
+  if step.op == .exchange_if { w.get(w.lane_of(w.operand(step, 2), 0).low) }
+  shared(
+    &w,
+    if step.op == .exchange_add then (if is_word then .i32_atomic_rmw_add else .i64_atomic_rmw_add)
+        else if step.op == .exchange then (if is_word then .i32_atomic_rmw_xchg else .i64_atomic_rmw_xchg)
+        else if is_word then .i32_atomic_rmw_cmpxchg
+        else .i64_atomic_rmw_cmpxchg,
+    is_word,
+    rest,
+  )
+  w.set(w.slot_of(v, 0))
 }
 
-// An instruction on a word that threads share.
-positional fn shared(w: &Work, room: &Supplies.Supply, code: u8, is_word: bool, more: u64) {
-  w.op(&room, 0xFE)
-  w.op(&room, code)
-  w.op(&room, if is_word then 2 else 3)
-  w.number(&room, more)
+// An instruction on a word that threads share. It says the alignment as a power of two, which has to be the size.
+positional fn shared(w: &WasmDesk.Work, op: WasmRules.Op, is_word: bool, more: u64) {
+  w.op_to(op, if is_word then 2 else 3)
+  w.number(more)
 }
 
 // Reads the word [v] in a loop that goes on until another thread has written it. A browser may read such a word once
 // for all turns, but for an atomic instruction. That one stops at an address that is no multiple of the size, where a
 // plain one reads.
-positional fn load_again(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: i64) {
-  let is_word = type_of(w.value_type(v).kind) == .i32
-  let at = w.scratch(&room, .i64)
-  w.get(&room, place)
-  w.long(&room, more)
-  w.op(&room, 0x7C)
-  w.set(&room, at)
-  w.get(&room, at)
-  w.long(&room, if is_word then 3 else 7)
-  w.op(&room, 0x83)
-  w.op(&room, 0x50)
-  w.op(&room, 0x04)
-  w.op(&room, 0x40)
-  w.get(&room, at)
-  w.shared(&room, if is_word then 0x10 else 0x11, is_word, 0)
-  w.set(&room, w.slot_of(v, 0))
-  w.op(&room, 0x05)
-  w.load(&room, v, at, 0)
-  w.op(&room, 0x0B)
+positional fn load_again(w: &WasmDesk.Work, v: u32, place: WasmDesk.Slot, more: i64) {
+  let is_word = WasmDesk.type_of(w.value_type(v).kind) == .i32
+  let at = w.scratch(.i64)
+  w.get(place)
+  w.long(more)
+  w.op(.i64_add)
+  w.set(at)
+  w.get(at)
+  w.long(if is_word then 3 else 7)
+  w.op(.i64_and)
+  w.op(.i64_eqz)
+  w.begin(.branch)
+  w.get(at)
+  shared(&w, if is_word then .i32_atomic_load else .i64_atomic_load, is_word, 0)
+  w.set(w.slot_of(v, 0))
+  w.op(.otherwise)
+  load_value(&w, v, at, 0)
+  w.op(.end)
 }
 
-positional fn is_apart(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
+positional fn is_apart(w: &WasmDesk.Work, step: Pir.Step) {
   for k in 0..2 {
-    w.get(&room, w.lane_of(w.operand(step, 2 * k), 0).low)
-    w.get(&room, w.lane_of(w.operand(step, 2 * k + 1), 0).low)
-    w.op(&room, 0x7C)
-    w.get(&room, w.lane_of(w.operand(step, 2 - 2 * k), 0).low)
-    w.op(&room, 0x58)
+    w.get(w.lane_of(w.operand(step, 2 * k), 0).low)
+    w.get(w.lane_of(w.operand(step, 2 * k + 1), 0).low)
+    w.op(.i64_add)
+    w.get(w.lane_of(w.operand(step, 2 - 2 * k), 0).low)
+    w.op(.i64_le_u)
   }
-  w.op(&room, 0x72)
-  w.set(&room, w.slot_of(step.results.at, 0))
+  w.op(.i32_or)
+  w.set(w.slot_of(step.results.at, 0))
 }
 
-positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
+// Writes the step [k].
+positional fn take(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
+  match step.op {
+    loop { open_loop(&w, step, k) }
+    branch { open_branch(&w, step, k) }
+    yield { close_region(&w, step) }
+    next { close_loop(&w, step) }
+    leave { leave(&w, step) }
+    else {
+      if step.results.count == 1 and w.shares(step) {
+        share(&w, step)
+        return
+      }
+      for j in 0..step.results.count { w.own(wrap(step.results.at + j)) }
+      work_out(&w, step)
+    }
+  }
+}
+
+positional fn leave(w: &WasmDesk.Work, step: Pir.Step) {
+  if w.frame != 0 {
+    w.get_local(w.frame_local)
+    w.long(wrap(w.frame))
+    w.op(.i64_add)
+    w.op_to(.global_set, WasmBytes.global_stack)
+  }
+  for v in w.body.reads(step) { get_all(&w, v) }
+}
+
+const not_lowered: [u8] = "takes a step that a pass should have made others of"
+
+// Writes a step that gives something of its own, in locals that it has already.
+positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
   let op = step.op
-  if op == .loop {
-    w.open_loop(&room, step, k)
-    return
-  }
-  if op == .branch {
-    w.open_branch(&room, step, k)
-    return
-  }
-  if op == .yield {
-    w.close_region(&room, step)
-    return
-  }
-  if op == .next {
-    w.close_loop(&room, step)
-    return
-  }
-  if op == .leave {
-    if w.frame != 0 {
-      w.get_local(&room, w.frame_local)
-      w.long(&room, wrap(w.frame))
-      w.op(&room, 0x7C)
-      w.op(&room, 0x24)
-      w.number(&room, WasmBytes.global_stack)
+  match op {
+    load { read(&w, step) }
+    store { store_value(&w, w.operand(step, 0), w.lane_of(w.operand(step, 1), 0).low, step.number) }
+    call { call(&w, step) }
+    call_pointer { call_pointer(&w, step) }
+    split { split(&w, step) }
+    stack { stack_room(&w, step) }
+    address {
+      get_address(&w, step.symbol)
+      w.set(w.slot_of(step.results.at, 0))
     }
-    for v in w.body.reads(step) { w.get_all(&room, v) }
-    return
-  }
-  if step.results.count == 1 and w.shares(step) {
-    w.share(&room, step)
-    return
-  }
-  for j in 0..step.results.count { w.own(&room, wrap(step.results.at + j)) }
-  let v = step.results.at
-  if op == .load {
-    let place = w.lane_of(w.operand(step, 0), 0).low
-    let type = w.value_type(v)
-    let is_word = type.lanes == 1 and (type.kind == .u32 or type.kind == .u64)
-    if is_word and w.has_atomics and w.waits != 0 and step.traits & .loose != .loose {
-      w.load_again(&room, v, place, step.number)
-    } else {
-      w.load(&room, v, place, step.number)
+    offset {
+      w.get(w.lane_of(w.operand(step, 0), 0).low)
+      w.long(step.number)
+      w.op(.i64_add)
+      w.set(w.slot_of(step.results.at, 0))
     }
-  } else if op == .store {
-    w.store(&room, w.operand(step, 0), w.lane_of(w.operand(step, 1), 0).low, step.number)
-  } else if op == .call {
-    w.call(&room, step)
-  } else if op == .call_pointer {
-    w.call_pointer(&room, step)
-  } else if op == .split {
-    w.split(&room, step)
-  } else if op == .stack {
-    w.stack_room(&room, step)
-  } else if op == .address {
-    w.address(&room, step.symbol)
-    w.set(&room, w.slot_of(v, 0))
-  } else if op == .offset {
-    w.get(&room, w.lane_of(w.operand(step, 0), 0).low)
-    w.long(&room, step.number)
-    w.op(&room, 0x7C)
-    w.set(&room, w.slot_of(v, 0))
-  } else if op == .index or op == .lookup {
-    let of = w.operand(step, if op == .index then 1 else 0)
-    let each = if op == .index then step.number else i64(w.value_type(v).kind.bytes())
-    let place = if op == .index then w.slot_of(v, 0) else w.scratch(&room, .i64)
-    if op == .index {
-      w.get(&room, w.lane_of(w.operand(step, 0), 0).low)
-    } else {
-      w.address(&room, step.symbol)
+    index {
+      let to = w.slot_of(step.results.at, 0)
+      w.get(w.lane_of(w.operand(step, 0), 0).low)
+      go_to_element(&w, w.operand(step, 1), step.number, to)
     }
-    w.get_long(&room, w.slot_of(of, 0), w.value_type(of).kind)
-    if each != 1 {
-      w.long(&room, each)
-      w.op(&room, 0x7E)
+    lookup {
+      let place = w.scratch(.i64)
+      get_address(&w, step.symbol)
+      go_to_element(&w, w.operand(step, 0), w.value_type(step.results.at).kind.bytes(), place)
+      load_value(&w, step.results.at, place, 0)
     }
-    w.op(&room, 0x7C)
-    w.set(&room, place)
-    if op == .lookup { w.load(&room, v, place, 0) }
-  } else if op == .fault {
-    w.get(&room, w.lane_of(w.operand(step, 0), 0).low)
-    w.op(&room, 0x10)
-    w.number(&room, 0)
-    w.op(&room, 0x00)
-  } else if op.within(.exchange, .exchange_add) or op == .exchange_if {
-    w.exchange(&room, step)
-  } else if op == .stamp {
-    let place = w.get_place(&room, w.lane_of(w.operand(step, 0), 0).low, step.number)
-    w.long(&room, 0)
-    w.reach(&room, 0x37, place)
-    w.long(&room, 0)
-    w.set(&room, w.slot_of(v, 0))
-  } else if op.has_carry() {
-    w.carry(&room, step)
-  } else if op == .multiply_wide {
-    w.by_help(&room, step, if has_sign(w.value_type(w.operand(step, 0)).kind) then "mul_wide_s" else "mul_wide")
-  } else if op == .multiply_carryless {
-    w.by_help(&room, step, "clmul")
-  } else if (op == .deposit or op == .gather) and w.slot_of(w.operand(step, 1), 0).known {
-    let of = w.operand(step, 1)
-    let mask = w.slot_of(of, 0).number
-    w.by_mask(&room, step, if type_of(w.value_type(of).kind) == .i32 then mask & 0xFFFFFFFF else mask)
-  } else if op == .deposit {
-    w.by_help(&room, step, "deposit")
-  } else if op == .gather {
-    w.by_help(&room, step, "gather")
-  } else if op == .bytes_pack {
-    w.by_help(&room, step, "pack_bytes")
-  } else if op == .checksum {
-    w.by_help(&room, step, "crc32")
-  } else if op == .disjoint {
-    w.is_apart(&room, step)
-  } else if op == .direction {
-    w.direct(&room, step)
-  } else if op.within(.lanes_equal, .lanes_least) or op.within(.lanes_above, .lanes_squeeze) {
-    w.across(&room, step)
-  } else if op == .vector or op == .insert {
-    w.assemble(&room, step)
-  } else if op == .extract {
-    w.get_packed_lane(&room, w.operand(step, 0), clamp(step.number))
-    w.set(&room, w.slot_of(v, 0))
-  } else if op == .root and parts(w.value_type(w.operand(step, 0)).kind) == 2 {
-    let from = w.operand(step, 0)
-    w.get_all(&room, from)
-    w.help(&room, "near_root")
-    w.set(&room, w.slot_of(v, 0))
-  } else if op == .processor or op == .enabled_state {
+    fault {
+      w.get(w.lane_of(w.operand(step, 0), 0).low)
+      w.op_to(.call, WasmBytes.fault_function)
+      w.op(.unreachable)
+    }
+    exchange, exchange_add, exchange_if { exchange(&w, step) }
+    stamp {
+      // No clock of the processor.
+      let place = get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
+      w.long(0)
+      w.op_at(.i64_store, place)
+      set_nothing(&w, step)
+    }
+    add_carry, subtract_borrow, multiply_carry { carry(&w, step) }
+    multiply_wide {
+      by_help(&w, step, if w.value_type(w.operand(step, 0)).kind.has_sign() then "mul_wide_s" else "mul_wide")
+    }
+    multiply_carryless { by_help(&w, step, "clmul") }
+    bytes_pack { by_help(&w, step, "pack_bytes") }
+    checksum { by_help(&w, step, "crc32") }
+    disjoint { is_apart(&w, step) }
+    direction { direct(&w, step) }
+    vector, insert { WasmVectors.assemble(&w, step) }
+    extract {
+      w.get_packed_lane(w.operand(step, 0), clamp(step.number))
+      w.set(w.slot_of(step.results.at, 0))
+    }
     // There is no processor to ask: code that does takes the way without its instructions.
-    for i in 0..count_of(w.value_type(v)) {
-      w.get(&room, Slot(type = type_of(w.value_type(v).kind), known = true))
-      w.set(&room, w.slot_of(v, i))
-    }
-  } else if op.within(.sha_rounds, .sha_second) {
+    processor, enabled_state { set_nothing(&w, step) }
     // The processor says that it does not have them, so only a test asks for these.
-    for nth in 0..step.operands.count { w.get_all(&room, w.operand(step, nth)) }
-    w.help(&room, if op == .sha_rounds then "sha_rounds" else if op == .sha_first then "sha_first" else "sha_second")
-    w.set_all(&room, v)
-  } else if op.within(.add, .rotate_right)
-      or op.within(.negate, .trailing_zeros)
-      or op.is_comparison()
-      or op.within(.select, .clamp)
-      or op.within(.convert, .raw) {
-    w.each_lane(&room, step)
-  } else {
-    w.refuse(if op.within(.shade_root, .shade_nearest) then "takes a step of shaders"
-        else "takes a step that WebAssembly code does not have")
+    sha_rounds { by_whole(&w, step, "sha_rounds") }
+    sha_first { by_whole(&w, step, "sha_first") }
+    sha_second { by_whole(&w, step, "sha_second") }
+    // [Deposits] and [Packs] have made other steps of these.
+    deposit, gather, lanes_squeeze { w.refuse(not_lowered) }
+    root {
+      // That of 128 bits has 64.
+      if w.value_type(w.operand(step, 0)).kind.bytes() == 16 {
+        by_whole(&w, step, "near_root")
+      } else {
+        each_lane(&w, step)
+      }
+    }
+    else {
+      if op.within(.lanes_equal, .lanes_least)
+          or op.within(.lanes_above, .lanes_squeeze)
+          or op.within(.lanes_and, .lanes_roots) {
+        across(&w, step)
+      } else if op.within(.add, .rotate_right)
+          or op.within(.negate, .trailing_zeros)
+          or op.is_comparison()
+          or op.within(.select, .clamp)
+          or op.within(.convert, .raw) {
+        each_lane(&w, step)
+      } else {
+        w.refuse(if op.within(.shade_root, .shade_nearest) then "takes a step of shaders"
+            else "takes a step that WebAssembly code does not have")
+      }
+    }
   }
 }
 
-/// Writes the code of [f], whose steps [body] shows, behind [to], with its size before it. [room] is for the work.
-/// Where it cannot, [Work.refusal] says why.
-export positional fn write(w: &Work, room: &Supplies.Supply, f: Pir.Function, body: &Pir.Body, to: &Lists.List(u8)) {
+positional fn read(w: &WasmDesk.Work, step: Pir.Step) {
+  let v = step.results.at
+  let place = w.lane_of(w.operand(step, 0), 0).low
+  let type = w.value_type(v)
+  let is_word = type.lanes == 1 and (type.kind == .u32 or type.kind == .u64)
+  if is_word and w.has_atomics and w.waits != 0 and step.traits & .loose != .loose {
+    load_again(&w, v, place, step.number)
+  } else {
+    load_value(&w, v, place, step.number)
+  }
+}
+
+// Sets [to] to the address on the stack and [each] times the number [of] bytes.
+positional fn go_to_element(w: &WasmDesk.Work, of: u32, each: i64, to: WasmDesk.Slot) {
+  w.get_long(w.slot_of(of, 0), w.value_type(of).kind)
+  if each != 1 {
+    w.long(each)
+    w.op(.i64_mul)
+  }
+  w.op(.i64_add)
+  w.set(to)
+}
+
+// Sets the result of [step] to zero.
+positional fn set_nothing(w: &WasmDesk.Work, step: Pir.Step) {
+  let v = step.results.at
+  for i in 0..WasmDesk.count_of(w.value_type(v)) {
+    let to = w.slot_of(v, i)
+    w.get(WasmDesk.Slot(type = to.type, known = true))
+    w.set(to)
+  }
+}
+
+// Has the helper [name] take all numbers of the operands and give the result.
+positional fn by_whole(w: &WasmDesk.Work, step: Pir.Step, name: [u8]) {
+  for v in w.body.reads(step) { get_all(&w, v) }
+  w.help(name)
+  set_all(&w, step.results.at)
+}
+
+/// Writes the code of [f], whose steps [body] shows, behind [to], with its size before it. Where it cannot,
+/// [WasmDesk.Work.refusal] says why.
+export positional fn write(w: &WasmDesk.Work, f: Pir.Function, body: &Pir.Body, to: &Lists.List(u8)) {
   w.body = body
   w.slots = Lists.List(memory = [])
   w.code = Lists.List(memory = [])
   w.locals = Lists.List(memory = [])
   w.taken = Lists.List(memory = [])
   w.empty_vector = 0
-  w.free_words = Lists.List(memory = [])
-  w.free_longs = Lists.List(memory = [])
-  w.free_reals = Lists.List(memory = [])
-  w.free_vectors = Lists.List(memory = [])
+  w.free = Lists.List(memory = [])
   w.spare = Lists.List(memory = [])
   w.opens = Lists.List(memory = [])
   w.hints.clear()
   w.written = 0
-  w.prepare(&room)
+  w.prepare()
   w.takes = 0
   for v in 0..f.params.count {
     let type = w.value_type(v)
-    let of = number_of(type)
-    put_at(w.at, v, w.slots.count)
+    let of = WasmDesk.number_of(type)
+    WasmDesk.put_at(w.at, v, w.slots.count)
     w.owned[v] = true else { break }
-    for _ in 0..count_of(type) {
-      room.push(&w.slots, Slot(type = of, number = w.takes))
+    for _ in 0..WasmDesk.count_of(type) {
+      w.room.push(&w.slots, WasmDesk.Slot(type = of, number = w.takes))
       w.takes = sat(w.takes + 1)
     }
   }
@@ -2270,41 +872,34 @@ export positional fn write(w: &Work, room: &Supplies.Supply, f: Pir.Function, bo
   for step in w.body.steps {
     if step.op == .stack { w.frame = wrap(w.frame + (clamp(step.number, 0, 1 << 40) + 15) / 16 * 16) }
     if step.op.within(.exchange, .exchange_add) or step.op == .exchange_if { w.has_atomics = true }
-    asks = asks or (step.op == .call and w.is_foreign(step.symbol))
+    asks = asks or (step.op == .call and is_foreign(&w, step.symbol))
   }
-  if asks and w.frame == 0 {
-    w.frame_local = w.new_local(&room, .i64)
-    w.op(&room, 0x23)
-    w.number(&room, WasmBytes.global_stack)
-    w.set_local(&room, w.frame_local)
-  }
-  if w.frame != 0 {
-    w.frame_local = w.new_local(&room, .i64)
-    w.op(&room, 0x23)
-    w.number(&room, WasmBytes.global_stack)
-    w.long(&room, wrap(w.frame))
-    w.op(&room, 0x7D)
-    w.set_local(&room, w.frame_local)
-    w.get_local(&room, w.frame_local)
-    w.op(&room, 0x24)
-    w.number(&room, WasmBytes.global_stack)
+  if asks or w.frame != 0 {
+    w.frame_local = w.new_local(.i64)
+    w.op_to(.global_get, WasmBytes.global_stack)
+    if w.frame != 0 {
+      w.long(wrap(w.frame))
+      w.op(.i64_sub)
+    }
+    w.set_local(w.frame_local)
+    if w.frame != 0 {
+      w.get_local(w.frame_local)
+      w.op_to(.global_set, WasmBytes.global_stack)
+    }
   }
   for k in 0..length(w.body.steps) {
-    w.take(&room, w.body.steps[k] else Pir.Step(), wrap(u32(k)))
+    take(&w, w.body.steps[k] else Pir.Step(), wrap(u32(k)))
     if w.refusal != "" { return }
-    w.release(&room, wrap(u32(k)))
+    w.release(wrap(u32(k)))
   }
-  w.op(&room, 0x0B)
-  w.doubles = count(for one in w.locals.used() where one == u8(Type.v128))
-  let shapes: &[WasmFolds.Effect] = room.zeros(w.signatures.count)
+  w.op(.end)
+  let shapes: &[WasmFolds.Effect] = w.room.zeros(w.signatures.count)
   for k in 0..length(shapes) {
-    let own = (w.signatures.get(k) else Spans.Span()).each(w.types.used())
-    let middle = first_position(for c in own where c == 0) else 0
-    shapes[k] = WasmFolds.Effect(takes = middle, gives = clamp(length(own) - min(length(own), u64(middle) + 1)))
+    let nth: u32 = wrap(k)
+    shapes[k] = WasmFolds.Effect(takes = clamp(length(w.takes_of(nth))), gives = clamp(length(w.gives_of(nth))))
   }
   let all = stack(Lists.List(u8))
   let hints = &w.hints.used()
-  WasmFolds.fold(&room, w.code.used(), w.takes, w.locals.used(), w.taken.used(), w.effects, shapes, hints, &all)
-  WasmBytes.number(&w.lasting, &to, all.count)
-  w.lasting.push_all(&to, all.used())
+  WasmFolds.fold(&w.room, w.code.used(), w.takes, w.locals.used(), w.taken.used(), w.effects, shapes, hints, &all)
+  WasmBytes.text(&w.lasting, &to, all.used())
 }

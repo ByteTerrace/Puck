@@ -6,14 +6,18 @@
 /// is the same code at both ([Bench.differs]).
 module Backend
 import Abreast
+import Ahead
 import Apart
 import Arenas
 import Contents
 import Counters
 import Deposits
+import Drains
 import Edited
 import Emitter
 import Guards
+import Keeps
+import Limits
 import Lists
 import Loops
 import Packed
@@ -27,9 +31,11 @@ import Searches
 import Selection
 import Spans
 import StructCopies
+import TwoCarries
 import Unused
 import Values
 import Views
+import Reeled
 
 // The addresses that each arena of a bench begins with.
 const first_worked: u64 = 1 << 26
@@ -107,11 +113,47 @@ export positional fn number_of(m: &Pir.Module, table: Pir.Table, nth: u32) -> u1
   return Views.read_number(own, 0, bytes, 0u128)
 }
 
+/// Takes out of the loops of [c], whose values are numbered with [l], what keeps [Abreast] from them: places in memory
+/// that hold a number from turn to turn, and limits. [ahead] gets the branches in front of their copies.
+export positional fn free_loops(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  given: &Values.Given,
+  params: [Pir.Param],
+  is_shared: bool,
+  ahead: &Lists.List(u32),
+) {
+  if Keeps.run(&c, &l, params, is_shared, &ahead) {
+    // What was asked of a place in front of the loop holds for the number that is read there now, and so in all turns.
+    let _ = Contents.run(&c, params, is_shared)
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
+  if Drains.run(&c, &ahead) {
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
+  if Limits.run(&c, &l, &ahead) {
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
+  if Reeled.run(&c, &l, &ahead) {
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
+}
+
 // Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its
 // answer is known, drops the checks that hold anyway and hoists what each turn would work out again.
-positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], upper: bool) {
+positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], upper: bool, is_shared: bool) {
   let c = &b.code
-  if not Abreast.may_run(&c) { return }
+  if not Abreast.may_run(&c)
+      and not Keeps.may_run(&c)
+      and not Limits.may_run(&c)
+      and not Reeled.may_run(&c)
+      and not Drains.may_run(&c) {
+    return
+  }
   let l = &b.loop
   l.forget()
   let copies = c.copies
@@ -124,10 +166,14 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], u
   given.told = true
   Values.number(&c, &given, &l.counting, &l.facts)
   Unused.remove(&c)
+  let ahead = stack(Lists.List(u32))
+  free_loops(&c, &l, &given, params, is_shared, &ahead)
   // The upper target has longer vectors, and masks for loops that the other one leaves as they are.
   b.differs = true
   // Sums that lie in lanes and never meet go to registers of their own.
-  if Abreast.run(&c, &l, params, b.tables.used(), upper) { Regions.carry(&c) }
+  let has_lanes = Abreast.run(&c, &l, params, b.tables.used(), upper)
+  Ahead.settle(&c, ahead.used())
+  if has_lanes { Regions.carry(&c) }
   c.copies = copies
 }
 
@@ -157,7 +203,8 @@ positional fn pass(
   Loops.share(&c)
   Loops.unroll(&c, false)
   Loops.leave(&c)
-  b.turn_loops(terms, body.params, upper)
+  let _ = Guards.split(&c)
+  b.turn_loops(terms, body.params, upper, is_shared)
   Loops.unroll(&c, true)
   Counters.join(&c)
   Regions.thread(&c)
@@ -253,6 +300,8 @@ export positional fn make(
   if s.fault != .none { return }
   s.show(ordered = f.effect == .node, to = &made.function)
   made.function.outside = f.inbound != .puck
+  made.function.upper = target.upper
+  if TwoCarries.may_run(made.function.operations) { b.differs = true }
   Emitter.emit(&made, &b.emitting.source)
 }
 

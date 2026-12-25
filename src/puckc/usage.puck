@@ -8,7 +8,7 @@ positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
   ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
-  ("run", false, "                                          [--end low] [--end web]"),
+  ("run", false, "                                          [--end low|web|wide]"),
   (
     "run",
     false,
@@ -57,6 +57,7 @@ const lines: [Line] = [
     false,
     "                                          --end web runs what a page would: the images go through WebAssembly and back,"
   ),
+  ("run", false, "                                          and --end wide what one with wide arithmetic would."),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
@@ -83,7 +84,7 @@ const lines: [Line] = [
     "                                          Without a field, tell why the world stopped: the tick that failed,"
   ),
   ("why", false, "                                          its line and the values there."),
-  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say] [--reference <dir>]"),
+  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--web] [--say] [--reference <dir>]"),
   (
     "check",
     false,
@@ -116,6 +117,11 @@ const lines: [Line] = [
     "                                          own (--cores, else 4): a file on which puckc itself stops fails, and the"
   ),
   ("check", false, "                                          others are checked all the same."),
+  (
+    "check",
+    false,
+    "                                          --web tries the blocks as WebAssembly too, as before a merge."
+  ),
   ("check", false, "                                          --say writes into each file what the check says of it."),
   (
     "explain",
@@ -248,7 +254,7 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "                                          Then save into worlds that `run` plays: two edits, a mistake and its mend."
+    "                                          Then the same as both forms of WebAssembly, and saves into worlds that `run` plays."
   ),
   (
     "times",
@@ -546,8 +552,14 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "                                          of spec/prices.txt, the most first, with how many they are."
+    "                                          of spec/prices.txt, the most first, with how many they are. A line whose usual"
   ),
+  (
+    "prices",
+    true,
+    "                                          time nobody counted has a mark behind its times (guess, depth or stale), and"
+  ),
+  ("prices", true, "                                          those come behind the others."),
   ("prices", true, "                                          --keep updates spec/prices.txt."),
   ("prices", true, "puckc prices --between <board> <board> [--by <percent>]"),
   (

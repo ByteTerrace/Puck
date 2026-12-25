@@ -353,3 +353,71 @@ property(seed: u64) {
   }
   sum == all and high == top
 }
+
+// ---- A row changed where it stands, whose first blocks overlap
+
+fn raise_even(to: &[u32], x: u32) { for i in 0..length(to) { if to[i] % 2 == 0 { to[i] = wrap(to[i] + x) } } }
+
+// Each number is raised once, from any place in a line on.
+property(n: u32 in 0..=1100, at: u32 in 0..=33, by: u32, even: bool) {
+  let a = stack([u32; 1200])
+  for i: u32 in 0..1200 { a[i] = i }
+  if even { raise_even(to = &a[at..at + n], x = by) } else { raise(to = &a[at..at + n], x = by) }
+  all(for i: u32 in 0..1200 {
+    a[i] == (if i >= at and i < at + n and not (even and i % 2 != 0) then wrap(i + by) else i)
+  })
+}
+
+fn raise_into(a: [u32], b: &[u32]) { for i in 0..min(length(a), length(b)) { b[i] = wrap(a[i] + 1) } }
+
+// What a turn wrote is read by the one that comes [back] turns later.
+property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32, turned: bool) {
+  let a = stack([u32; 1400])
+  for i: u32 in 0..1400 { a[i] = wrap(seed * (i + 1)) }
+  let p = address(a[0])
+  // Each from a drawn place of a table, so that nobody sees that both lie in one buffer.
+  let places = stack([p, p + back * 4, p, p + back * 4])
+  let which: u32 = if turned then 2 else 0
+  raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n))
+  all(for i: u32 in 0..n { a[i + back] == wrap(wrap(seed * (i % back + 1)) + i / back + 1) })
+}
+
+// ---- Few numbers copied within one buffer
+
+// A copy from the first number on, and one from the last, do what one store after the other does, also where nobody sees
+// that both views lie in one buffer.
+fn copies_within(
+  n: u32 in 0..=40,
+  past: u32 in 0..=12,
+  up: bool,
+  down: bool,
+  turned: bool,
+  like: T,
+) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; 60])
+  let want = stack([T; 60])
+  for i: u32 in 0..60 {
+    a[i] = wrap(T(i * 77 + 1)) ^ like
+    want[i] = a[i]
+  }
+  let to = if up != turned then past else 0
+  let from = if up != turned then 0 else past
+  for k in 0..n {
+    let i = if down then n - 1 - k else k
+    want[to + i] = want[from + i]
+  }
+  let first = address(a[0]) + (if up then past else 0) * size(T)
+  let second = address(a[0]) + (if up then 0 else past) * size(T)
+  let places = stack([first, second, first])
+  let which: u32 = if turned then 1 else 0
+  let x = view_from_pointer(&[T], places[which], n)
+  let y = view_from_pointer([T], places[which + 1], n)
+  if down { for k in 0..n { x[n - 1 - k] = y[n - 1 - k] } } else { Views.copy_items(to = x, from = y) }
+  return all(for i in 0..60 { a[i] == want[i] })
+}
+property(n: u32 in 0..=40, past: u32 in 0..=12, up: bool, down: bool, turned: bool) {
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u8)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u16)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u32)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u64)
+}
