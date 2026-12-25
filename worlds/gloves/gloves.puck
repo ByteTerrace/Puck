@@ -72,6 +72,7 @@ const leave_after: u32 = 60
 
 tick {
   over = false
+  var ends = false
   for k in 0..4 {
     if let desk = desks[k] {
       seen[k].take(desk = desk)
@@ -92,15 +93,12 @@ tick {
         writing.y = 60000
         writing.height = 2000
       }
-      // Both small buttons for a second end it too.
-      if Gamepads.is_down(pad = desk.pad, some = .back) and Gamepads.is_down(pad = desk.pad, some = .start) {
-        leaving = min(leaving + 1, leave_after)
-        if leaving == leave_after { over = true }
-      } else if k == 0 {
-        leaving = 0
-      }
+      ends = ends or (Gamepads.is_down(pad = desk.pad, some = .back) and Gamepads.is_down(pad = desk.pad, some = .start))
     }
   }
+  // Both small buttons of a pad for a second end it too.
+  leaving = if ends then min(leaving + 1, leave_after) else 0
+  if leaving == leave_after { over = true }
   for c in Typings.typed(words = words) {
     if typed_count < 64 {
       typed[typed_count] = c

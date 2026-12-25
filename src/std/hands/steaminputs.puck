@@ -274,9 +274,7 @@ export fn choose(nodes: &[Node], s: &Said) {
     let family = PadFamilies.of(vendor = n.vendor, product = n.product)
     let held = is_behind(nodes = nodes, s = &s, vendor = n.vendor, product = n.product)
     if (has_pads and held) or s.withholds(vendor = n.vendor, product = n.product) {
-      if n.is_hid and family == .deck and has_deck_pad and n.can_read {
-        nodes[i].use = if n.can_write then .motion else .silent
-      }
+      if n.is_hid and family == .deck and has_deck_pad and n.can_read { nodes[i].use = .motion }
       continue
     }
     if n.is_hid {
