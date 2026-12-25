@@ -213,6 +213,7 @@ struct Work {
   numbers: [u64; Probes.most_events]
   hertz: u64           // What the time-stamp counter counts in a second.
   drawn: u64
+  seen: u64            // What [warmed] gave, so that it is worked out.
   tried: u64           // The samples,
   dropped: [u64; 6]    // and those thrown away, by [Why].
   // The address of a loop of calls that do nothing, and the fewest cycles that it took: in this row, and in all.
@@ -986,6 +987,14 @@ positional fn more_of(w: &Work, one: Run, two: Run, n: u64, k: u32 in 0..Probes.
   return wrap(i64(clamp(i128(event(two.events, k)) - event(one.events, k), -(1 << 48), 1 << 48) * 1000 / max(n, 1)))
 }
 
+// Reads each line of [room] once, so that the first cache has it. To write the records takes as many bytes again from
+// where they are kept, and some of the first ones have to go for these.
+positional fn warmed(room: [u8]) -> u64 {
+  var all: u64 = 0
+  for k in 0..length(room) / 64 { all = wrap(all + load(u64, room[64 * k..])) }
+  return all
+}
+
 // Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room].
 positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: &[u8], n: u64) -> Call {
   let stride = u64(b.stride)
@@ -993,8 +1002,10 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
   let large = &room[sat(n * stride)..sat(sat(3 * n) * stride)] else { return Call() }
   let before = w.watched()
   b.fill(order[0..n] else [], &small)
+  w.seen = wrap(w.seen + warmed(small))
   let one = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts)
   b.fill(order[n..sat(3 * n)] else [], &large)
+  w.seen = wrap(w.seen + warmed(large))
   let two = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts)
   let after = w.watched()
   var why = judged(one)
