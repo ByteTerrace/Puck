@@ -183,6 +183,10 @@ protocol of its own on the other side. So a page that is opened with `?network` 
 has a UDP socket for it: `/mail?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
 [letter](input.md#9-letters-between-machines): four bytes of the address and two of the port, the highest first, and
 then its bytes. The other side cannot tell such a player from one with a native node.
+The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
+answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a
+letter, 1008 for one shorter than an address and 1003 for text. A datagram that is longer than a letter is dropped where
+it arrives, here and in a native node.
 [`LetterServing`](../src/puckc/letterserving.puck) does this for `puckc page --serve --network`, and only for pages of
 its own that a browser on this machine shows.
 

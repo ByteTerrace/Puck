@@ -1197,12 +1197,13 @@ export fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool {
   for i in 0..Mails.letters_most {
     let place = stack(Place)
     let length = stack([16u32])
-    let room = stack([u8; Mails.bytes_most])
+    // One byte more than a letter has: what fills it is none, and [Mails.add] refuses it.
+    let room = stack([u8; Mails.bytes_most + 1])
     let got = libc_recvfrom(
       at = from,
       s = b.socket,
       bytes = address(room),
-      count = Mails.bytes_most,
+      count = Mails.bytes_most + 1,
       flags = 0,
       place = address(place),
       length = address(length),

@@ -97,24 +97,28 @@ example {
 }
 
 /// Answers [head], which asks for a WebSocket at [target], and carries letters until the page goes. A page of another
-/// place cannot use it: its browser says in `Origin` where it comes from.
-export positional fn serve(socket: u64, head: [u8], target: [u8]) -> bool {
+/// place cannot use it: its browser says in `Origin` where it comes from. Returns nothing, or the status with which to
+/// refuse it (§4.2.2).
+export positional fn serve(socket: u64, head: [u8], target: [u8]) -> [u8] {
+  if header(head, "sec-websocket-version") != "13" { return "426 Upgrade Required\r\nSec-WebSocket-Version: 13" }
+  // 16 bytes in base 64.
+  if length(header(head, "sec-websocket-key")) != 24 { return "400 Bad Request" }
+  let forbidden = "403 Forbidden"
   let origin = header(head, "origin")
   let here = stack(Texts.Writer(to = stack([u8; 256])))
   here.write("http://")
   here.write(header(head, "host"))
-  if origin == "" or origin != here.shortened() { return false }
-  if not is_near(header(head, "host")) { return false }
+  if origin == "" or origin != here.shortened() or not is_near(header(head, "host")) { return forbidden }
   let query = Texts.nth_part(target, '?', 1)
   let near = Texts.ends_with(text = query, end = "&near")
   let port = Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(query, '=', 1), '&', 0)) else 0
-  if port == 0 or port > 65535 { return false }
+  if port == 0 or port > 65535 { return "400 Bad Request" }
   let place = stack(16)
   store(u16, place, 2)
   store(u16, place + 2, bswap(u16(port)))
   store(u32, place + 4, if near then bswap(0x7F000001u32) else 0)
   let letters = Os.open_letters(at = place)
-  if letters == 0 { return false }
+  if letters == 0 { return "503 Service Unavailable" }
   let answer = stack([u8; 28])
   accepted(header(head, "sec-websocket-key"), answer)
   let w = stack(Texts.Writer(to = stack([u8; 256])))
@@ -123,7 +127,7 @@ export positional fn serve(socket: u64, head: [u8], target: [u8]) -> bool {
   w.write("\r\n\r\n")
   if Sending.send(socket, w.shortened()) { carry(socket, letters) }
   Os.close_socket(s = letters)
-  return true
+  return ""
 }
 
 // The host of a browser on this machine. A name that somebody else gives to 127.0.0.1 is none.
@@ -132,55 +136,247 @@ positional fn is_near(host: [u8]) -> bool {
   return name == "127.0.0.1" or name == "localhost"
 }
 
+// ---- Frames (§5)
+
+const text_frame: u8 = 1
+const letter_frame: u8 = 2
+const close_frame: u8 = 8
+const ping_frame: u8 = 9
+const pong_frame: u8 = 10
+
+// Why a connection ends (§7.4.1).
+const goes_away: u32 = 1001
+const breaks_rules: u32 = 1002
+const wrong_type: u32 = 1003
+const no_letter: u32 = 1008
+const too_long: u32 = 1009
+
+// How far the front of a frame has come: some of it is missing, it is all there, or no page may send this.
+enum Reading: u8 { waits = 0 read = 1 wrong = 2 }
+
+// What stands before the bytes of a frame from a page. [front] counts it with the mask, which are its last four bytes.
+struct Front {
+  reading: Reading = .waits
+  ends: bool = false           // whether this is the last frame of a message
+  kind: u8 in 0..16 = 0        // 0 goes on with a message
+  front: u64 in 0..=14 = 0
+  long: u64 = 0
+}
+
+// Reads the front of the frame that [bytes] begins with. The length is told before the mask has come, so a frame that is
+// too long is refused at once.
+positional fn read_front(bytes: [u8]) -> Front {
+  let wrong = Front(reading = .wrong)
+  if length(bytes) < 2 { return Front() }
+  let ends = bytes[0] & 0x80 != 0
+  let kind = bytes[0] & 15
+  // No extension was agreed on, so these bits mean nothing. A page has to mask what it sends.
+  if bytes[0] & 0x70 != 0 or bytes[1] & 0x80 == 0 { return wrong }
+  if (kind > letter_frame and kind < close_frame) or kind > pong_frame { return wrong }
+  let short = u64(bytes[1] & 127)
+  if kind >= close_frame and (not ends or short > 125) { return wrong }
+  // A length has the fewest bytes that hold it, the highest first.
+  if short < 126 { return Front(reading = .read, ends = ends, kind = kind, front = 6, long = short) }
+  if short == 126 {
+    if length(bytes) < 4 { return Front() }
+    let long = u64(bswap(load(u16, bytes[2..4])))
+    return if long < 126 then wrong else Front(reading = .read, ends = ends, kind = kind, front = 8, long = long)
+  }
+  if length(bytes) < 10 { return Front() }
+  let long = bswap(load(u64, bytes[2..10]))
+  if long < 65536 or long >> 63 != 0 { return wrong }
+  return Front(reading = .read, ends = ends, kind = kind, front = 14, long = long)
+}
+
+// Writes the front of a whole message for a page, which has no mask. Returns how many bytes that are.
+positional fn write_front(out: &[u8; 10], kind: u8, long: u64) -> u64 in 2..=10 {
+  out[0] = 0x80 | kind
+  if long < 126 {
+    out[1] = wrap(long)
+    return 2
+  }
+  if long < 65536 {
+    out[1] = 126
+    store(u16, out[2..4], bswap(u16(wrap(long))))
+    return 4
+  }
+  out[1] = 127
+  store(u64, out[2..10], bswap(long))
+  return 10
+}
+
+// The front that [digits] spell. Digits that cannot be read give one that no example expects.
+positional fn front_of(digits: [u8]) -> Front {
+  let bytes = stack([u8; 16])
+  let own = &bytes[0..length(digits) / 2] else { return Front(reading = .read) }
+  return if Texts.read_hex(text = digits, to = own) then read_front(own) else Front(reading = .read)
+}
+positional fn front_is(digits: [u8], long: u64) -> bool {
+  let f = front_of(digits)
+  return f.reading == .read and f.ends and f.kind == letter_frame and f.long == long
+}
+
+// Each class of lengths at its edges, from a page.
+example {
+  front_is("8280", 0) and front_is("82fd", 125)
+  front_is("82fe007e", 126) and front_is("82feffff", 65535)
+  front_is("82ff0000000000010000", 65536)
+  front_of("82fe007e").front == 8 and front_of("82ff0000000000010000").front == 14
+}
+
+// What is not there yet, and what no page may send: a longer length than needed or with its highest bit, no mask, a bit
+// of an extension, an unknown kind, and a close or a ping in parts or with more than 125 bytes.
+example {
+  let waits = Reading.waits
+  let wrong = Reading.wrong
+  front_of("").reading == waits and front_of("82").reading == waits
+  front_of("82fe00").reading == waits and front_of("82ff00000000000100").reading == waits
+  front_of("82fe007d").reading == wrong
+  front_of("82ff000000000000ffff").reading == wrong
+  front_of("82ff8000000000010000").reading == wrong
+  front_of("8205").reading == wrong and front_of("c285").reading == wrong
+  front_of("8385").reading == wrong and front_of("8b85").reading == wrong
+  front_of("0985").reading == wrong and front_of("88fe007e").reading == wrong
+}
+
+positional fn writes(long: u64, digits: [u8]) -> bool {
+  let out = stack([u8; 10])
+  let bytes = stack([u8; 10])
+  let count = write_front(out, letter_frame, long)
+  return length(digits) == count * 2
+      and Texts.read_hex(text = digits, to = &bytes[0..count])
+      and out[0..count] == bytes[0..count]
+}
+
+// The same edges, to a page.
+example {
+  writes(125, "827d")
+  writes(126, "827e007e")
+  writes(65535, "827effff")
+  writes(65536, "827f0000000000010000")
+}
+
+// Whether a page may give this as the reason for its end (§7.4).
+positional fn is_reason(code: u32) -> bool {
+  return (code >= 1000 and code <= 1003) or (code >= 1007 and code <= 1011) or (code >= 3000 and code <= 4999)
+}
+
+// ---- Letters
+
+// A message: an address, a port and a letter.
+const most_message: u64 = Mails.bytes_most + 6
 const most: u64 = 4096
+
+// What has come of a message whose frames are not all there.
+struct Message { goes_on: bool = false count: u64 in 0..=most_message = 0 bytes: [u8; most_message] }
+
+positional fn send_control(socket: u64, kind: u8, bytes: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 135])))
+  let front = stack([u8; 10])
+  w.write(front[0..write_front(front, kind, min(length(bytes), 125))])
+  w.write(bytes[0..125] else bytes)
+  return Sending.send(socket, w.shortened())
+}
+
+// Says why this end closes. The caller then ends the connection, and reads nothing more from it.
+positional fn end(socket: u64, code: u32 in 1000..5000) {
+  let bytes = stack([u8; 2])
+  store(u16, bytes, bswap(u16(code)))
+  let _ = send_control(socket, close_frame, bytes)
+}
+
+// Takes one whole frame, already without its mask. Returns the reason to end the connection, from 1000 on, or 0.
+positional fn take(socket: u64, letters: u64, m: &Message, f: Front, bytes: [u8]) -> u32 in 0..5000 {
+  if f.kind == ping_frame { return if send_control(socket, pong_frame, bytes) then 0 else goes_away }
+  if f.kind == pong_frame { return 0 }
+  if f.kind == text_frame { return wrong_type }
+  // A message in parts begins with its kind, and all parts behind it have none.
+  if (f.kind == 0) != m.goes_on { return breaks_rules }
+  if not m.goes_on { m.count = 0 }
+  let at = m.count
+  if length(bytes) > most_message - at { return too_long }
+  for i in 0..length(bytes) { if at + i < most_message { m.bytes[at + i] = bytes[i] } }
+  m.count = min(at + length(bytes), most_message)
+  m.goes_on = not f.ends
+  if m.goes_on { return 0 }
+  if m.count < 6 { return no_letter }
+  let to = stack(16)
+  store(u16, to, 2)
+  store(u16, to + 2, load(u16, m.bytes[4..6]))
+  store(u32, to + 4, load(u32, m.bytes[0..4]))
+  store(u64, to + 8, 0)
+  Os.send_letter(s = letters, to = to, bytes = m.bytes[6..m.count] else "")
+  return 0
+}
 
 positional fn carry(socket: u64, letters: u64) {
   let room = stack([u8; most])
   var count: u64 in 0..=most = 0
-  let to = stack(16)
-  let out = stack([u8; 160])
+  let from = stack(16)
+  // A front, the address and the port, and the letter. One byte more than a letter has shows that this is none.
+  let out = stack([u8; 10 + most_message + 1])
+  let front = stack([u8; 10])
+  let m = stack(Message)
   while Os.times_asked() == 0 unbounded {
-    // Letters for the page, as binary frames without a mask.
     for turn in 0..64 {
-      let got = Os.receive_letter(s = letters, from = to, to = &out[8..8 + Mails.bytes_most])
+      let got = Os.receive_letter(s = letters, from = from, to = &out[16..])
       if got < 0 {
         if Os.unfinished() { break }
         continue
       }
-      let long = min(u64(got), Mails.bytes_most) + 6
-      out[0] = 0x82
-      out[1] = u8(long)
-      store(u32, out[2..6], load(u32, to + 4))
-      store(u16, out[6..8], load(u16, to + 2))
-      if not Sending.send(socket, out[0..long + 2]) { return }
+      if got > Mails.bytes_most { continue }
+      let long = u64(got) + 6
+      store(u32, out[10..14], load(u32, from + 4))
+      store(u16, out[14..16], load(u16, from + 2))
+      let some = write_front(front, letter_frame, long)
+      for i in 0..some { out[10 - some + i] = front[i] }
+      if not Sending.send(socket, out[10 - some..10 + long]) { return }
     }
     let is_there = Os.poll(s = socket, sends = false, milliseconds = 2) else { return }
     if not is_there { continue }
     let got = Os.receive(s = socket, to = &room[count..])
     if got == 0 or (got < 0 and not Os.unfinished()) { return }
     if got > 0 { count = min(sat(count + u64(got)), most) }
-    // Whole frames of the page, which have a mask.
     var at: u64 = 0
     while true bound most {
-      let head = room[at..count] else { break }
-      if length(head) < 6 { break }
-      let long = u64(head[1] & 127)
-      if head[1] & 128 == 0 or long > 125 or head[0] & 0x80 == 0 { return }
-      if length(head) < 6 + long { break }
-      let kind = head[0] & 15
-      if kind == 8 { return }
-      let text = &room[at + 6..at + 6 + long] else { return }
-      for i in 0..length(text) { text[i] = text[i] ^ room[at + 2 + (i & 3)] }
-      if kind == 2 and long >= 6 and long <= Mails.bytes_most + 6 {
-        store(u16, to, 2)
-        store(u32, to + 4, load(u32, text))
-        store(u16, to + 2, load(u16, text[4..]))
-        Os.send_letter(s = letters, to = to, bytes = text[6..])
+      let rest = room[at..count] else { break }
+      let f = read_front(rest)
+      if f.reading == .waits { break }
+      if f.reading == .wrong {
+        end(socket, breaks_rules)
+        return
       }
-      at = at + 6 + long
+      // Nothing that is longer than this can be a letter, so it is not waited for.
+      if f.long > most_message {
+        end(socket, too_long)
+        return
+      }
+      let next = at + f.front + f.long
+      if next > count { break }
+      let bytes = &room[at + f.front..next] else { return }
+      let mask = stack([u8; 4])
+      for i in 0..4 { mask[i] = room[at + f.front - 4 + i] else 0 }
+      for i in 0..length(bytes) { bytes[i] = bytes[i] ^ mask[i & 3] }
+      if f.kind == close_frame {
+        // The answer has the same reason, or none if there was none.
+        let code = if length(bytes) >= 2 then u32(bswap(load(u16, bytes[0..2]))) else 0
+        if length(bytes) == 0 {
+          let _ = send_control(socket, close_frame, "")
+        } else {
+          end(socket, if is_reason(code) then clamp(code, 1000, 4999) else breaks_rules)
+        }
+        return
+      }
+      let reason = take(socket, letters, &m, f, bytes)
+      if reason != 0 {
+        end(socket, max(reason, 1000))
+        return
+      }
+      at = next
     }
     let rest = room[min(at, count)..count]
     for i in 0..length(rest) { room[i] = rest[i] }
     count = length(rest)
   }
+  end(socket, goes_away)
 }

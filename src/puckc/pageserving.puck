@@ -110,9 +110,8 @@ positional fn reply(socket: u64, head: [u8]) {
   var target = Texts.nth_part(asked, '?', 0)
   if target == "/mail" and LetterServing.is_asked(head) {
     let is_open = Server(address(server)).letters
-    if not is_open or not LetterServing.serve(socket, head, asked) {
-      refuse(socket, "403 Forbidden")
-    }
+    let refusal = if is_open then LetterServing.serve(socket, head, asked) else "403 Forbidden"
+    if refusal != "" { refuse(socket, refusal) }
     return
   }
   if target == "/" { target = "/index.html" }
