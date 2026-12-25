@@ -63,7 +63,9 @@ export struct State {
   now: i64 = 0
   retired: i64 = 0
   judged: i64 = 0
-  taken: i64 = 0
+  arrives: i64 = 0  // When the code arrived in which it is, ahead of [now] by what can wait,
+  lines: u32 = 0    // the lines of code before this one since a jump was taken,
+  pieces: u32 = 0   // and how many instructions of this one it took.
   counted: i64 = 0
   weighed: u64 = 0  // What [weighed] says up to the last jump that can be guessed wrong,
   begun: u64 = 0    // the cycles there,
@@ -87,6 +89,8 @@ export struct State {
   wrote_to: [i64; 16] = 0
   busy: [i64; 512] = 0  // The cycle above the units that are taken in it.
   kept: [Place; 64]
+  jumps: u32 = 0             // How many there are
+  jumped: [u32; 256] = 0     // of the places of taken jumps, each once, the last one first. 0 is one that nobody knows.
   words: [Word; 128]  // By the low bits of their place.
   limits: [Limit; 32]
 }
@@ -100,7 +104,7 @@ export struct Machine { core: Cores.Core = Cores.low names: i64 = first_name }
 /// Sets [s] to where code begins that finds nothing in the processor.
 export positional fn begin(s: &State, slot: u32, fooled: bool) {
   s = State()
-  s.taken = -1
+  s.arrives = -1
   s.counted = -1
   s.slot = slot
   s.started = slot
@@ -571,6 +575,8 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   }
   wrap(s.started += min(counts, 1))
   wrap(s.filled += min(counts, core.operations))
+  if s.pieces >= core.pieces { line(&s) }
+  wrap(s.pieces += 1)
   held(&s, s.ended[s.order % core.reorder], counts)
   // It waits in a queue. A load or a store does so where the queues serve those units too.
   var places = f.places
@@ -676,7 +682,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
     s.wrote[s.writes % core.renames] = s.retired
     wrap(s.writes += 1)
   }
-  if calls or returns or (i.is_jump() and not asks) { goes(&s) }
+  if calls or returns or (i.is_jump() and not asks) { goes(&m, &s, i.at) }
 }
 
 positional fn out(s: &State, r: u32 in 0..32, ready: i64) {
@@ -684,14 +690,83 @@ positional fn out(s: &State, r: u32 in 0..32, ready: i64) {
   if r < 16 { s.wrote_to[r] = s.order }
 }
 
-/// A jump was taken: of two in a cycle the second one waits for the next.
-export positional fn goes(s: &State) {
-  if s.now == s.taken { next(&s, wrap(s.now + 1), 0) }
-  s.taken = s.now
+/// Another line of code begins, which takes a cycle more to arrive.
+export positional fn line(s: &State) {
+  if s.pieces != 0 { wrap(s.lines += 1) }
+  s.pieces = 0
+}
+
+/// The jump at the place [at] of the code was taken. The code behind it arrives a cycle after what stands before it,
+/// and later where so many other jumps were taken since this one that the processor finds its aim in a slower table.
+/// What waits in front of the units hides that until it is used up.
+export positional fn goes(m: &Machine, s: &State, at: u32) {
+  let core = &m.core
+  if s.pieces != 0 { line(&s) }
+  s.arrives = max(wrap(s.arrives + max(s.lines, 1)), wrap(s.now - core.ahead))
+  s.lines = 0
+  held(&s, s.arrives, 0)
+  s.arrives = wrap(s.arrives + Cores.jump_after(&core, since(&s, wrap(at + 1))))
+  held(&s, s.arrives, 0)
+}
+
+// How many other jumps were taken since the one with the number [jump], or how many at least where it was not taken yet.
+// It is the last one now.
+positional fn since(s: &State, jump: u32) -> u32 {
+  let count = min(s.jumps, length(s.jumped))
+  var there = count
+  for k in 0..count {
+    if s.jumped[k] == jump {
+      there = k
+      break
+    }
+  }
+  if there == count { s.jumps = min(count + 1, length(s.jumped)) }
+  var k = min(there, length(s.jumped) - 1)
+  while k > 0 bound 256 {
+    s.jumped[k] = s.jumped[k - 1]
+    k -= 1
+  }
+  s.jumped[0] = jump
+  return there
+}
+
+/// How many jumps were taken since [goes] or [passes] was told of [mark], which is no place in the code.
+export positional fn jumps_since(s: &State, mark: u32) -> u32 in 0..=256 {
+  for k in 0..min(s.jumps, length(s.jumped)) { if s.jumped[k] == mark { return k } }
+  return length(s.jumped)
+}
+
+/// Puts [mark] where a jump would stand that was taken now.
+export positional fn marks(s: &State, mark: u32) { let _ = since(&s, mark) }
+
+/// Counts [count] jumps as taken that nobody knows, as those of a call that is not run, in place of all since [mark] if
+/// that is not 0.
+export positional fn passes(s: &State, count: u32, mark: u32) {
+  let had = min(s.jumps, length(s.jumped))
+  let gone = if mark == 0 then 0 else min(jumps_since(&s, mark) + 1, had)
+  let before = stack([u32; 256])
+  before = s.jumped
+  let new = min(count, length(s.jumped))
+  s.jumps = 0
+  for k in 0..length(s.jumped) {
+    if k < new {
+      s.jumped[k] = 0
+      s.jumps = k + 1
+    } else if k - new + gone < had {
+      s.jumped[k] = before[k - new + gone]
+      s.jumps = k + 1
+    }
+  }
 }
 
 /// The last jump was guessed wrong.
-export positional fn missed(m: &Machine, s: &State) { held(&s, wrap(s.judged + m.core.again), 0) }
+export positional fn missed(m: &Machine, s: &State) {
+  held(&s, wrap(s.judged + m.core.again), 0)
+  // Nothing waits then.
+  s.arrives = wrap(s.now - 1)
+  s.lines = 0
+  s.pieces = 0
+}
 
 /// A jump was met that is guessed wrong in [share] of 2^31 runs, and here if [State.fooled]. What comes behind it
 /// counts for [weighed] by that share.
@@ -796,4 +871,39 @@ example {
     ],
     231,
   )
+}
+
+// The cycles, in tenths, that each of [count] pieces of code takes that jump from one to the next, around and around.
+// Each begins [into] a line and has so many instructions of 4 bytes before its jump.
+positional fn each_piece(count: u32 in 1..=1024, instructions: u32 in 0..=16, into: u32 in 0..64) -> i64 {
+  let m = stack(Machine)
+  let s = stack(State)
+  begin(&s, 0, false)
+  let step = stack(Instructions.Step)
+  // `nop dword ptr [rax]`, and `jmp`.
+  let code: [u8] = [0x0F, 0x1F, 0x40, 0x00, 0xEB, 0x00]
+  var half: u64 = 0
+  for turn in 0..16 {
+    if turn == 8 { half = cycles(&s) }
+    for piece in 0..count {
+      for k in 0..=instructions {
+        step = Instructions.read(code, if k < instructions then 0 else 4) else { return -1 }
+        step.at = 256 * piece + into + 4 * k
+        if k > 0 and (into + 4 * k) % 64 < 4 { line(&s) }
+        let price = Cores.timing(&m.core, &step) else { return -1 }
+        run(&m, &s, &step, price)
+      }
+    }
+  }
+  return i64(min(sat(cycles(&s) - half), 1 << 40) * 10 / (8 * u64(count)))
+}
+
+// Taken jumps, timed on a Steam Deck on 2026-12-24: 8 pieces by what they hold and where they begin, and then by number.
+example {
+  each_piece(8, 3, 0) == 10 and each_piece(8, 3, 56) == 20
+  each_piece(8, 8, 0) == 20 and each_piece(8, 12, 0) >= 25
+  each_piece(8, 0, 0) == 10
+      and each_piece(64, 0, 0) == 20
+      and each_piece(200, 0, 0) == 30
+      and each_piece(512, 0, 0) == 40
 }

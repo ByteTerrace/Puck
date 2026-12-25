@@ -73,6 +73,7 @@ export struct Row {
   longest: Cores.Timing
   usual: Cores.Timing
   line: u32 = 0
+  begins: bool = false     // Whether it is the first of a line of code ([Cores.Core.line]).
 }
 
 /// Instructions that run one after another. Blocks are told by their place in [Cost.blocks].
@@ -147,6 +148,7 @@ export struct Call {
   weighed: u64
   function: u32
   flip: u32
+  jumps: u32               // How many different jumps it takes.
   met: u32                 // In [Cost.sets], from 1, or 0 where nobody asked.
   next: u32
   of: u32                  // Three bits for each argument and two for the way it is taken.
@@ -580,9 +582,15 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   }
   // Prices. A comparison takes the jump behind it with it.
   var line: u32 = 0
+  var in_line: u32 = 0
   for k in 0..count {
     let row = &c.rows.used()[first_row + k] else { break }
     let here: u32 = sat(row.step.at - offset)
+    let bytes = c.machine.core.line
+    // Counted from where the function begins, so that its time does not hang on what stands before it.
+    let its_line = if bytes == 0 then 0 else here / bytes
+    row.begins = its_line != in_line
+    in_line = its_line
     let said = lines[here] else 0
     if said != 0 { line = said }
     row.line = line
@@ -946,7 +954,8 @@ positional fn walk(
     if jumps {
       let own = &c.state(here)[0] else { break }
       Pipelines.learn(&own, b.opcode, true)
-      Pipelines.goes(&own)
+      let last = c.rows.get(wrap(b.first + b.count - 1)) else { break }
+      Pipelines.goes(&c.machine, &own, last.step.at)
       c.go(&made, within, loop, b.jumps, here)
     }
   }
@@ -989,6 +998,7 @@ positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound m
     let s = &c.state(here)[0] else { break }
     let before = if c.logs then Pipelines.cycles(&s) else 0
     let weighed = if c.logs then Pipelines.weighed(&s) else 0
+    if row.begins { Pipelines.line(&s) }
     Pipelines.run(&c.machine, &s, &row.step, if c.longest then row.longest else row.usual)
     if row.step.is_call() { here = c.call(row.step, here) }
     if c.logs {
@@ -1059,6 +1069,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     weighed = 0,
     function = place,
     flip = if c.is_shared then 0 else c.flip,
+    jumps = 0,
     met = 0,
     next = 0,
     of = 0,
@@ -1083,6 +1094,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
       }
       if c.is_shared and one.time <= long { break }
       c.waits(way, one.time, one.weighed)
+      Pipelines.passes(&s, one.jumps, 0)
       c.add_all(c.met, one.met)
       return way
     }
@@ -1101,11 +1113,13 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     key.time = c.cycles_of(after)
     key.weighed = c.weighed_of(after)
     key.is_unknown = c.here_unknown
+    if let own_state = &c.state(after)[0] { key.jumps = own_state.jumps }
     c.drop(after)
     c.here_unknown = was_unknown or key.is_unknown
     c.remember(key, bucket)
     if key.time > long {
       c.waits(way, key.time, key.weighed)
+      Pipelines.passes(&s, key.jumps, 0)
       return way
     }
   }
@@ -1116,6 +1130,9 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   let met = c.met
   c.logs = false
   if met != 0 { c.met = c.new_set() }
+  // Calls within each other have their own.
+  let mark: u32 = wrap(greatest(u32) - c.open_calls)
+  Pipelines.marks(&s, mark)
   let after = c.whole(place, way)
   c.logs = logs
   c.set_spent(after, spent)
@@ -1125,6 +1142,10 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     key.time = took
     key.weighed = sat(c.weighed_of(after) - weighed)
     key.met = c.met
+    if let to = &c.state(after)[0] {
+      key.jumps = Pipelines.jumps_since(&to, mark)
+      Pipelines.passes(&to, key.jumps, mark)
+    }
     c.remember(key, bucket)
   }
   if met != 0 { c.add_all(met, c.met) }
@@ -1159,6 +1180,7 @@ positional fn forget_calls(c: &Cost, count: u32) {
     key.time = 0
     key.weighed = 0
     key.met = 0
+    key.jumps = 0
     key.next = 0
     key.is_unknown = false
     c.memo_at[u32(hash(key) >> 54)] = one.next

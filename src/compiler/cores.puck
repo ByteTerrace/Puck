@@ -108,6 +108,12 @@ export struct Core {
   high_holds: u32      /// and how long.
   again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump.
   wrong: u32           /// How many of 100 jumps that data decides are guessed wrong.
+  pieces: u32 in 1..=1024       /// So many instructions of code arrive in a cycle, none from behind a taken jump
+  line: u32            /// or behind the next multiple of so many bytes, or 0 where that does not matter,
+  ahead: u32           /// and so many cycles ahead of where they are used.
+  one_after: u32       /// Behind a jump code arrives a cycle later where so many others were taken since,
+  two_after: u32       /// two cycles where so many,
+  three_after: u32     /// and three.
   upper: bool          /// Which of the two it is.
 }
 
@@ -131,8 +137,9 @@ export const units: u32 = 24
 
 /// The Steam Deck. A load that meets a store with the same registers up to 6 stores back takes nothing there, a jump
 /// that data decides was guessed wrong in 8.7 of 29 cases, and that cost 19.7 cycles in all. A load that a store covers
-/// in part took 14 cycles behind one store and 20 to 21 behind two to eight, one such load after the other
-/// (2026-12-24).
+/// in part took 14 cycles behind one store and 20 to 21 behind two to eight, one such load after the other. The code
+/// behind a taken jump came a cycle after it where fewer than some 24 others were taken since that one was, 2 cycles
+/// where fewer than 160 were, and 3 or 4 from there on (2026-12-24).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -168,6 +175,12 @@ export const low: Core = Core(
   high_holds = 1,
   again = 17,
   wrong = 30,
+  pieces = 8,
+  line = 64,
+  ahead = 12,
+  one_after = 24,
+  two_after = 160,
+  three_after = 256,
   upper = false,
 )
 
@@ -209,8 +222,20 @@ export const high: Core = Core(
   high_holds = 2,
   again = 18,
   wrong = 30,
+  pieces = 1024,
+  line = 0,
+  ahead = 0,
+  one_after = greatest(u32),
+  two_after = greatest(u32),
+  three_after = greatest(u32),
   upper = true,
 )
+
+/// How many cycles later than behind others code arrives behind a jump, where [since] other jumps were taken since it
+/// was.
+export positional fn jump_after(on: &Core, since: u32) -> i64 in 0..=3 {
+  return if since < on.one_after then 0 else if since < on.two_after then 1 else if since < on.three_after then 2 else 3
+}
 
 /// What an instruction costs: the cycles until its result is there, the units that can run it, how long it holds one,
 /// and its operations, or 0 for a jump that goes with the comparison before it.
