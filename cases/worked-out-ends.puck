@@ -202,7 +202,7 @@ fn is_quotient_known(
 
 property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) { is_quotient_known(like = like, i = i, j = j) }
 
-// The number of 64 bits that stands among the five of those where [y] does among the five of 256.
+// A word for each of the five numbers of 256 bits: the same five of 64 bits.
 fn word_of(y: u256) -> u64 {
   let high: u64 = 1 << 63
   let top: u256 = 1 << 255
