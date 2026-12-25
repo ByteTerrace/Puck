@@ -166,7 +166,7 @@ struct MonitorsReply {
 }
 
 // Predefined X11 atoms (Xatom.h) and window creation masks.
-enum Atom: u32 { atom = 4 cardinal = 6 string = 31 wm_name = 39 }
+enum Atom: u32 { atom = 4 cardinal = 6 string = 31 wm_name = 39 wm_class = 67 }
 const mask_back_pixel: u32 = 0x2
 const mask_events: u32 = 0x800
 const hears_structure: u32 = 0x20000
@@ -377,7 +377,7 @@ fn make_window(host: Host, w: &Block) {
   )
 }
 
-// Sets window title, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
+// Sets window title, WM_CLASS, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
 fn describe_window(host: Host, w: &Block, title: [u8]) {
   xcb_change_property(
     at = xcb(host, "xcb_change_property"),
@@ -389,6 +389,20 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
     format = 8,
     length = wrap(length(title)),
     data = address(title),
+  )
+  // By this a desktop knows which windows belong together, and another program that shows worlds which ones are worlds.
+  // Two names, each with its end (ICCCM 4.1.2.5).
+  let class = "puck\0Puck\0"
+  xcb_change_property(
+    at = xcb(host, "xcb_change_property"),
+    c = w.conn,
+    mode = 0,
+    window = w.window,
+    property = u32(Atom.wm_class),
+    type = u32(Atom.string),
+    format = 8,
+    length = wrap(length(class)),
+    data = address(class),
   )
   w.delete_atom = atom(host, &w, "WM_DELETE_WINDOW")
   set_number(host, &w, "WM_PROTOCOLS", .atom, w.delete_atom)
