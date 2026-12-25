@@ -64,6 +64,7 @@ import Types
 import Unused
 import Verifier
 import Views
+import Watches
 import Words
 import Worlds
 
@@ -179,11 +180,15 @@ export struct Session {
   // The arenas that one check after another takes: what it works out ([Checker.Checked]), by its address or 0, the
   // draft, and scratch room. To clear them costs less than to give them back and take new ones.
   spare: u64
+  walks: Grammar.Span                   // The bytes of the only items whose blocks are walked ([look_at]).
   draft: Arenas.Arena
   scratch: Arenas.Arena
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   shelf: Shelf                          /// Who has more for [offer] while it checks.
+  watch: Watches.Watch                  /// Whom to ask whether the check goes on.
+  first: [u8]                           /// The module that somebody waits for: it is checked as soon as it can be.
+  tries: Grammar.Span                   /// The bytes of the only blocks that [test] tries, or an empty span for all.
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
   lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
@@ -815,6 +820,12 @@ positional fn put_in_order(s: &Session) {
     let mark = marks[first] else 1
     if mark == 0 { visit(&s, first, &marks) }
   }
+  if s.first != "" {
+    if let k = find(&s, s.first) {
+      let is_new = (marks[k] else 1) == 0 and (s.parts.get(k) else Part()).sort == .module
+      if is_new { visit(&s, k, &marks) }
+    }
+  }
   for k in all {
     let is_new = (marks[k] else 1) == 0 and (s.parts.get(k) else Part()).sort == .module
     if is_new { visit(&s, k, &marks) }
@@ -1003,6 +1014,8 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       s.draft.move(&c.draft.code.arena)
       s.scratch.move(&c.scratch)
     }
+    c.watch = s.watch
+    c.only = s.walks
     let is_done = Checker.check(
       of = &made,
       tree = &tree,
@@ -1024,7 +1037,8 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       s.draft.lacks = false
       s.scratch.lacks = false
     }
-    if not is_done {
+    s.watch.is_over = c.watch.is_over
+    if not is_done or s.watch.is_over {
       close_at(place)
       return 0
     }
@@ -1702,6 +1716,9 @@ positional fn asked_of(s: &Session, sort: Sort) -> Checker.Asked {
   return if sort == .module then s.asked | .passes else .none
 }
 
+// Does [check_one] if whoever waits for it still does.
+positional fn check_next(s: &Session, at: u32) -> bool { return Watches.goes_on(&s.watch) and s.check_one(at) }
+
 // Checks the module or interface at [at], whose imports are checked.
 positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
@@ -1747,16 +1764,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   }
   one.made = place
   let made = &KeptModules.made_at(place)[0]
-  let from = s.sources.get(one.source) else Source()
-  let mistakes = made.mistakes
-  for x in mistakes {
-    // What is wrong beside a mistake of the grammar often only follows from that.
-    // What the checker cannot work out and an owner of an input that is missing are told only where nothing else is.
-    if one.is_broken and (x.code == .N004 or x.code == .R013) { continue }
-    if one.is_broken and is_unread(&file_at(from.file)[0], x.start) { continue }
-    if one.is_broken and may_declare(&file_at(from.file)[0], from.text[x.start..x.end] else "") { continue }
-    tell(&s, one.source, stack([x]), made.edits, made.words)
-  }
+  s.tell_found(at, made.mistakes, made.edits, made.words)
   if not is_done { return true }
   one.shown = made.interface
   if let there = &s.entered[at] {
@@ -1784,6 +1792,20 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     }
   }
   return true
+}
+
+// Tells the [mistakes] that the checker found in the module or interface at [at].
+positional fn tell_found(s: &Session, at: u32, mistakes: [Said.Mistake], edits: [Said.Edit], words: [u8]) {
+  let one = s.parts.get(at) else { return }
+  let from = s.sources.get(one.source) else { return }
+  for x in mistakes {
+    // What is wrong beside a mistake of the grammar often only follows from that.
+    // What the checker cannot work out and an owner of an input that is missing are told only where nothing else is.
+    if one.is_broken and (x.code == .N004 or x.code == .R013) { continue }
+    if one.is_broken and is_unread(&file_at(from.file)[0], x.start) { continue }
+    if one.is_broken and may_declare(&file_at(from.file)[0], from.text[x.start..x.end] else "") { continue }
+    tell(&s, one.source, stack([x]), edits, words)
+  }
 }
 
 // Whether the code [m] that the checker made of the module at [at] is right: the passes behind it trust that. If it is
@@ -2322,17 +2344,18 @@ positional fn number(
 /// so that [accept] can say what they run before their modules are checked.
 export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() } }
 
-/// Reads what the sources hold and checks it. Returns `false` if the system gives no memory.
+/// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.watch] ended
+/// it. Then only what was checked by then is there, for [lasting].
 export fn check(s: &Session) -> bool {
   s.list()
   if let was = &earlier(&s)[0] { if s.held == 0 { s.held = was.held } }
   for k in 0..s.parts.count { s.find_before(k) }
   for k in 0..s.parts.count {
     let sort = (s.parts.get(k) else Part()).sort
-    if (sort == .interface or sort == .platform) and not s.check_one(k) { return false }
+    if (sort == .interface or sort == .platform) and not s.check_next(k) { return false }
   }
   s.put_in_order()
-  for at in s.order.used() { if not s.check_one(at) { return false } }
+  for at in s.order.used() { if not s.check_next(at) { return false } }
   s.take_versions()
   s.before = 0
   for k in 0..s.parts.count {
@@ -2772,6 +2795,73 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   if not holds { return .failed }
   KeptTrials.put(&kept, key.digest, told)
   return if right == .passed and key.why != .none and key.why != .unkept then .keyless else right
+}
+
+/// A module that was checked in a file with another text, by [look_at]: which one of [Session.parts] it is there, and the
+/// address of its [Checker.Checked].
+export struct Look { part: u32 made: u64 = 0 own: u64 = 0 }
+
+/// Checks the modules and interfaces of the source [source] of [s], which is checked, as they stand in the
+/// [Files.File] at [file], and puts what the checker found behind [to]. The other sources stay what they are, so this
+/// takes as long as these modules alone, and shows nothing of what others make of a change. What is wrong stands in
+/// [Session.messages] then. One that [s] does not have is passed over.
+///
+/// With [only] just the blocks of the items in these bytes are walked. Returns `false` if the system gives no memory or
+/// [Session.watch] ended it. In any case the caller gives [to] to [forget], which also takes the messages back.
+export positional fn look_at(
+  s: &Session,
+  source: u32,
+  file: u64,
+  asked: Checker.Asked,
+  only: Grammar.Span,
+  to: &Lists.List(Look),
+) -> bool {
+  let from = s.sources.get(source) else { return true }
+  let tree = &file_at(file)[0].tree
+  if let one = &s.sources.used()[source] {
+    one.text = tree.tokens.source
+    one.file = file
+    one.before = nowhere
+  }
+  s.walks = only
+  var is_whole = true
+  for k in 0..s.parts.count {
+    let was = s.parts.get(k) else { break }
+    if was.source != source or u8(was.sort) > u8(Sort.platform) { continue }
+    let node = first(for at in 1..tree.node(0).next
+        where sort_of(&tree, at) == was.sort and tree.own_name(at, 1) == was.name { at }) else { continue }
+    let links = s.links.count
+    var now = was
+    now.node = node
+    now.file = s.only(source, node)
+    now.is_broken = length(file_at(file)[0].mistakes) > 0
+    now.imports = s.read_links(&tree, node)
+    let _ = s.parts.set(index = k, item = now)
+    var one = Look(part = k)
+    if now.file != file { one.own = now.file }
+    one.made = s.ask(k, asked)
+    is_whole = one.made != 0
+    s.room.push(&to, one)
+    if is_whole {
+      let book = &checked_at(one.made)[0].checking.told.book
+      s.tell_found(k, book.mistakes.used(), book.edits.used(), book.words.used())
+    }
+    let _ = s.parts.set(index = k, item = was)
+    s.links.truncate(links)
+    if not is_whole { break }
+  }
+  let nothing = stack(Grammar.Span(0, 0))
+  s.walks = nothing
+  let _ = s.sources.set(index = source, item = from)
+  return is_whole
+}
+
+/// Gives back what [look_at] found.
+export positional fn forget(s: &Session, all: [Look]) {
+  for one in all {
+    if one.made != 0 { hand_back(&s, one.made) }
+    close_at(one.own)
+  }
 }
 
 /// A module that was checked with another text, by [checked_as]. [made] is the address of its [Checker.Checked].

@@ -1,0 +1,204 @@
+/// How `puckc language` hears an editor and answers it: messages of the Language Server Protocol, which stand behind a
+/// head with their length on standard input and output. A thread reads them and puts them into a [Box], so whoever does
+/// long work can look meanwhile whether something came. The module is raw because threads share the box by its address.
+raw module Letters
+import Arenas
+import Os
+import Pages
+import Shell
+import Texts
+import Views
+
+/// What a letter is about.
+export enum Sort: u8 { message = 0 closed = 1 tried = 2 }
+
+/// A message, or what another thread has to say. It lies at the start of an arena of its own, which whoever [take]s it
+/// closes.
+export struct Letter { arena: Arenas.Arena body: &[u8] next: u64 sort: Sort }
+
+/// The letters that nobody took yet, in the order in which they came. It stays where it is as long as threads know it.
+export struct Box {
+  by: ptr      // The [Pages.System] that letters come from.
+  lock: u32
+  first: u64
+  last: u64
+  bell: u32    // Counts what was put into it.
+}
+
+// The longest message that is read.
+const most_body: u64 = 1 << 28
+const most_head: u64 = 4096
+
+/// Opens [box], which is empty, with memory from [by].
+export positional fn open(box: &Box, by: &Pages.System) { box.by = address(by) }
+
+positional fn lock(box: &Box) {
+  while atomic_exchange(u32, address(box.lock), 1) != 0 unbounded { Os.sleep_ms(milliseconds = 0) }
+}
+positional fn unlock(box: &Box) { let _ = atomic_exchange(u32, address(box.lock), 0) }
+
+positional fn letter_at(at: u64) -> &[Letter] where length(result) == 1 {
+  return view_from_pointer(&[Letter], ptr(at), 1)
+}
+
+// A letter with room for [bytes], or 0 if the system gives no memory.
+positional fn blank(box: &Box, sort: Sort, bytes: u64) -> u64 {
+  let at = u64(Arenas.root(by = &Pages.System(box.by), first = bytes + 65536 else bytes, bytes = size(Letter)))
+  if at == 0 { return 0 }
+  let one = &letter_at(at)[0]
+  one.sort = sort
+  let room = room([u8; bytes], &one.arena.source) else {
+    one.arena.close()
+    return 0
+  }
+  one.body = room
+  return at
+}
+
+positional fn put(box: &Box, at: u64) {
+  if at == 0 { return }
+  lock(&box)
+  if box.last == 0 { box.first = at } else { letter_at(box.last)[0].next = at }
+  box.last = at
+  unlock(&box)
+  let _ = atomic_add(u32, address(box.bell), 1)
+  Os.wake(at = address(box.bell), count = 1)
+}
+
+/// Puts [text] into [box] as a letter of the sort [sort]. Any thread may do this.
+export positional fn post(box: &Box, sort: Sort, text: [u8]) {
+  let at = blank(&box, sort, length(text))
+  if at == 0 { return }
+  Views.copy(to = &letter_at(at)[0].body, from = text) else { return }
+  put(&box, at)
+}
+
+/// The next letter, which stays where it is, or nothing.
+export positional fn next(box: &Box) -> [Letter] where length(result) <= 1 {
+  lock(&box)
+  let at = box.first
+  unlock(&box)
+  return view_from_pointer([Letter], ptr(at), if at == 0 then 0 else 1)
+}
+
+/// Takes the next letter out of [box] and returns its address for [read] and [drop], or 0.
+export positional fn take(box: &Box) -> u64 {
+  lock(&box)
+  let at = box.first
+  if at != 0 {
+    box.first = letter_at(at)[0].next
+    if box.first == 0 { box.last = 0 }
+  }
+  unlock(&box)
+  return at
+}
+
+/// The letter that [take] gave.
+export positional fn read(at: u64) -> &[Letter] where length(result) == 1 { return letter_at(at) }
+
+/// Gives back what [take] gave.
+export positional fn drop(at: u64) { letter_at(at)[0].arena.close() }
+
+/// Waits until there is a letter, for at most [timeout] ns.
+export positional fn wait(box: &Box, timeout: u64) {
+  let heard = atomic_add(u32, address(box.bell), 0)
+  if length(next(&box)) != 0 { return }
+  let _ = Os.wait_u32(at = address(box.bell), expected = heard, timeout = timeout)
+}
+
+// ---- Reading
+
+struct Source { file: u64 at: u64 count: u64 bytes: &[u8] }
+
+// The next byte, or `none` at the end.
+positional fn byte(s: &Source) -> u8? {
+  if s.at >= s.count {
+    s.count = Os.read(file = s.file, to = &s.bytes) else 0
+    s.at = 0
+    if s.count == 0 { return none }
+  }
+  let c = s.bytes[s.at] else { return none }
+  sat(s.at += 1)
+  return c
+}
+
+// The length that the head of a message says, or `none` at the end.
+positional fn head(s: &Source) -> u64? {
+  let line = stack([u8; most_head])
+  var count: u32 in 0..=most_head = 0
+  var length: u64 = 0
+  while true unbounded {
+    let c = byte(&s) else { return none }
+    if c == '\r' { continue }
+    if c != '\n' {
+      if count < most_head {
+        line[count] = c
+        count += 1
+      }
+      continue
+    }
+    if count == 0 { return length }
+    let own = line[0..count]
+    let colon = first_position(for it in own where it == ':') else wrap(u32(length(own)))
+    if Texts.is_same_word(a = own[0..colon] else "", b = "Content-Length") {
+      length = Texts.parse_u64(text = Texts.trimmed(own[sat(colon + 1)..] else "")) else 0
+    }
+    count = 0
+  }
+  return none
+}
+
+fn listen(given: ptr) -> u32 {
+  let box = &Box(given)
+  let s = stack(Source(file = Os.input(), at = 0, count = 0, bytes = stack([u8; 65536])))
+  while true unbounded {
+    let bytes = head(&s) else { break }
+    if bytes > most_body { break }
+    let at = blank(&box, .message, bytes)
+    if at == 0 { break }
+    let to = letter_at(at)[0].body
+    var is_whole = true
+    var done: u64 = 0
+    while done < length(to) unbounded {
+      // What came with the head, and then right to where it stays.
+      if s.at < s.count or length(to) - done < 4096 {
+        let c = byte(&s) else {
+          is_whole = false
+          break
+        }
+        to[done] = c
+        done += 1
+        continue
+      }
+      let got = Os.read(file = s.file, to = &to[done..]) else 0
+      if got == 0 {
+        is_whole = false
+        break
+      }
+      done = min(sat(done + got), length(to))
+    }
+    if not is_whole {
+      drop(at)
+      break
+    }
+    put(&box, at)
+  }
+  post(&box, .closed, "")
+  return 0
+}
+
+/// Starts the thread that puts what comes on standard input into [box], and [Sort.closed] at its end. Returns `false`
+/// if the system gives none.
+export positional fn begin(box: &Box) -> bool {
+  return Os.thread(start = address(listen), given = address(box), stack = 1 << 20)
+}
+
+/// Writes the message [body] to standard output.
+export positional fn send(body: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  w.write("Content-Length: ")
+  w.write_number(length(body))
+  w.write("\r\n\r\n")
+  let _ = Os.out(text = w.shortened())
+  let _ = Os.out(text = body)
+}

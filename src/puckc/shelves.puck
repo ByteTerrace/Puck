@@ -295,9 +295,14 @@ export positional fn write_lines(m: &Shell.Shell, path: [u8]) -> bool {
 /// Has [s] take what is kept of the blocks of its modules, of which nothing is wrong so far. The folder is that of
 /// [check_here].
 export positional fn hold(m: &Shell.Shell, s: &Sessions.Session) {
-  let kept = &Commands.kept_of(&m)[0]
   let home = Workspace.home(&m)
-  let folder = m.kept_in(if home == "" then "" else m.room.joined([home, "/out"]))
+  hold_in(&m, &s, if home == "" then "" else m.room.joined([home, "/out"]))
+}
+
+/// Does [hold] with what a command that writes to the folder [out] keeps.
+export positional fn hold_in(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) {
+  let kept = &Commands.kept_of(&m)[0]
+  let folder = m.kept_in(out)
   if folder == "" or s.own == "" { return }
   if not take_blocks(&m, &kept.trials, folder, "trials", s.proves) { return }
   if not take_blocks(&m, &kept.wholes, folder, "wholes", s.proves) { return }

@@ -16,6 +16,12 @@ positional fn text(c: &Checking.Checking, kind: Kinds.Kind, n: Edges.End) -> [u8
   return c.kept.joined([Literals.text(bits = Bounds.bits(kind, n.at), kind = kind, to = digits)])
 }
 
+/// The numbers of [r] as a type says them, such as `0..=7`, or the one that it is.
+export positional fn bare(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Range) -> [u8] {
+  let low = text(&c, kind, r.low)
+  return if r.is_one() then low else c.kept.joined([low, if r.high.is_far() then ".." else "..=", text(&c, kind, r.high)])
+}
+
 export positional fn show(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Range) -> [u8] {
   let full = Bounds.full(kind)
   if r.low == full.low and r.high == full.high { return c.kept.joined(["any `", kind.name(), "`"]) }

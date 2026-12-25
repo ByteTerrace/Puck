@@ -124,6 +124,9 @@ export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = tex
 /// Writes [text] to standard error.
 export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }
 
+/// Returns the file that this process reads as its standard input.
+export fn input() -> u64 { return handle(descriptor = 0) }
+
 /// Writes [text] to standard output, falling back to standard error if stdout fails.
 export fn report(text: [u8]) {
   if not out(text = text) { let _ = write_all(descriptor = 2, bytes = text) }

@@ -91,6 +91,7 @@ import Versions
 import Views
 import Words
 import Wordwise
+import Worths
 import Stated
 
 const nowhere: u32 = Pir.nowhere
@@ -100,6 +101,7 @@ const nowhere: u32 = Pir.nowhere
 /// What the expression [node] gives, whose code is put behind all that is there.
 export positional fn expression(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let found = heir(&c, found_at(&c, node, want), want.type)
+  Worths.note(&c, node, found)
   if c.telling and found.gives == .value and found.kind.is_integer() {
     let kind = c.kind(node)
     let cut = kind == .Invoke and (c.built_in(node).does == .wrap or c.built_in(node).does == .sat)
@@ -6704,6 +6706,7 @@ positional fn located_for(c: &Checking.Checking, node: u32, want: Checking.Want)
   c.cuts = false
   let found = nested_located(&c, node, want) else never(&c, .deep_expressions, node)
   c.cuts = outer
+  Worths.note(&c, node, found)
   return found
 }
 

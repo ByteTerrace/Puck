@@ -448,8 +448,26 @@ export positional fn own_path(m: &Shell) -> [u8] {
   return m.whole(there)
 }
 
+// Where [say] puts what it is given, for a command that has standard output for something else.
+struct Aside { to: ptr }
+cell told_aside
+
+/// Has [say] put all texts behind [to], which stays where it is, instead of writing them. With `null` it writes again.
+export positional fn say_into(to: ptr) { Aside(address(told_aside)).to = to }
+
+/// Texts that [say_into] has [say] keep.
+export struct Heard { room: Supplies.Supply text: Lists.List(u8) }
+
 /// Writes [text] to where the command says things.
-export positional fn say(text: [u8]) { let _ = Os.out(text = text) }
+export positional fn say(text: [u8]) {
+  let to = Aside(address(told_aside)).to
+  if to == null {
+    let _ = Os.out(text = text)
+    return
+  }
+  let heard = view_from_pointer(&[Heard], to, 1)
+  heard[0].room.push_all(&heard[0].text, text)
+}
 
 /// Says [number] in digits.
 export positional fn say_number(number: u64) { say(Texts.decimal(number, stack([u8; Texts.longest_number]))) }

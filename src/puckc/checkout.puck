@@ -49,6 +49,34 @@ positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List
   }
 }
 
+/// Puts the paths of the program of the checkout at [root] that [path] belongs to behind [to]: of a world its folder,
+/// of the library that alone, and else the first of the programs that have it. Returns `false` if it is in none of
+/// them.
+export positional fn put_program_of(m: &Shell.Shell, root: [u8], path: [u8], to: &Lists.List(Shell.Path)) -> bool {
+  let rest = path[length(root)..] else ""
+  if root == "" or not Texts.starts_with(text = path, front = root) or (rest[0] else 0) != '/' { return false }
+  if Texts.starts_with(text = rest, front = "/worlds/") {
+    let name = Texts.nth_part(rest, '/', 2)
+    m.room.push(&to, Shell.Path(text = m.room.joined([root, "/worlds/", name])))
+    return true
+  }
+  if Texts.starts_with(text = rest, front = "/src/std/") {
+    m.room.push(&to, Shell.Path(text = m.room.joined([root, "/src/std"])))
+    return true
+  }
+  for k in 0..length(ours) {
+    let paths = stack(Lists.List(Shell.Path))
+    put_paths(&m, root, ours[k], &paths)
+    let is_its = any(for one in paths.used() {
+      one.text == path or (Texts.starts_with(text = path, front = one.text) and (path[length(one.text)] else 0) == '/')
+    })
+    if not is_its { continue }
+    m.room.push_all(&to, paths.used())
+    return true
+  }
+  return false
+}
+
 /// The files of a program.
 export struct Listed { files: [Shell.Path] = [] }
 

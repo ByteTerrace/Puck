@@ -130,6 +130,9 @@ export fn marked(path: ptr) -> u64? { return none }
 /// Notes that a file is taken.
 export fn mark(path: ptr) { }
 
+/// Nothing: a page has no standard input.
+export fn input() -> u64 { return 0 }
+
 /// Reads into [to]. Returns how many bytes came.
 export fn read(file: u64, to: &[u8]) -> u64? {
   return file_read(file = clamp(file), to = address(to), count = length(to)) else none

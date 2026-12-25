@@ -187,6 +187,9 @@ const standard_error: u32 = 0xFFFFFFF4
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_output), bytes = text) }
 
+/// Returns the file that this process reads as its standard input, or `0` if it has none.
+export fn input() -> u64 { return u64(GetStdHandle(which = 0xFFFFFFF6)) }
+
 foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) }
 
 fn user32(name: ptr) -> ptr { return symbol(library = "user32.dll", name = name) }

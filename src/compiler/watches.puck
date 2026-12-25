@@ -1,0 +1,38 @@
+/// Somebody who waits for long work and may want it no more: an editor whose author goes on typing needs nothing of the
+/// text that was there before. The work asks a [Watch] between its parts, and whoever is asked can do something short
+/// of its own meanwhile. Work that was ended this way gives nothing, so nobody has to tell half of it from the whole.
+///
+/// The module is raw because the one who is asked is known by an address.
+raw module Watches
+
+foreign puck { fn ask(given: ptr) -> u32 }
+
+/// Whom to ask: the address of a `fn(given: ptr) -> u32` that gives 0 to end the work, or 0 for nobody, and what it
+/// gets as `given`.
+export struct Watch {
+  call: u64 = 0
+  given: u64 = 0
+  is_over: bool = false  /// Whether the work was ended.
+}
+
+/// Whether the work goes on. Once it does not, nobody is asked any more.
+export positional fn goes_on(w: &Watch) -> bool {
+  if w.is_over { return false }
+  if w.call != 0 and ask(at = ptr(w.call), given = ptr(w.given)) == 0 { w.is_over = true }
+  return not w.is_over
+}
+
+fn count_down(given: ptr) -> u32 {
+  let left = view_from_pointer(&[u32], given, 1)
+  sat(left[0] -= 1)
+  return left[0]
+}
+
+example {
+  let left = stack([u32(3); 1])
+  let w = stack(Watch(call = u64(address(count_down)), given = u64(address(left))))
+  goes_on(&w) and goes_on(&w) and not goes_on(&w)
+  w.is_over and not goes_on(&w) and left[0] == 0
+  let nobody = stack(Watch)
+  goes_on(&nobody)
+}

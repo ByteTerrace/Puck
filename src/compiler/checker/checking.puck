@@ -26,6 +26,7 @@ import Supplies
 import Telling
 import Types
 import Views
+import Watches
 
 /// In place of any number: there is none.
 export const nowhere: u32 = Pir.nowhere
@@ -71,6 +72,14 @@ export struct Note {
   home: u32 = 0
   name: u32 = 0
   member: u32 = 0
+}
+
+/// What an expression was found to be ([Worths]).
+export struct Worth {
+  is_there: bool = false
+  kind: Kinds.Kind = .none
+  type: u32 = 0
+  range: Bounds.Range = Bounds.Range()
 }
 
 /// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
@@ -1062,6 +1071,11 @@ export struct Checking {
   faces: &[Entered]              /// What is known of that already, or nothing where each module finds it out by itself.
   faces_room: Supplies.Supply    /// Where that lies.
   notes: &[Note]                 /// One for each token, or none at all where nobody asks what names stand for.
+  worths: &[Worth]               /// One for each node, or none at all where nobody asks what expressions are.
+  watch: Watches.Watch           /// Whom to ask before each function whether to go on.
+  /// The bytes of the only items whose blocks are walked, or an empty span for all. Of the others only what they
+  /// declare is known then, for somebody who asks of one place.
+  only: Grammar.Span
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool
   implements: u32                /// The name in [shown] of the interface that the module implements, or 0,

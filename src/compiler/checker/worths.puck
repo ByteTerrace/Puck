@@ -1,0 +1,63 @@
+/// What each expression of a module was found to be, for an editor that shows it where the author points:
+///
+///     fn half(n: u32 in 1..=100) -> u32 { return n / 2 }
+///     //                                         n is `u32` in 1..=100, and `n / 2` is `u32` in 0..=50
+///
+/// The checker comes to a node more than once. What the last walk found stays, which knows all that holds there. Nobody
+/// pays for this but who asks ([Checker.Asked.worths]).
+module Worths
+import Bounds
+import Checking
+import Kinds
+import Lists
+import Pir
+import TellRanges
+import TellTypes
+
+const nowhere: u32 = Pir.nowhere
+
+/// Has [c] note them from here on. It knows its tree by now.
+export positional fn begin(c: &Checking.Checking) { c.worths = c.kept.zeros(length(c.tree.nodes)) }
+
+/// Notes that [node] gives [found].
+export positional fn note(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  if length(c.worths) == 0 or found.gives == .nothing or not c.goes_on() { return }
+  let to = &c.worths[node] else { return }
+  // Where nothing gets, all is said of a value and nothing is meant.
+  if to.is_there and c.dead { return }
+  to = Checking.Worth(
+    is_there = true,
+    kind = found.kind,
+    type = found.type,
+    range = if found.kind.is_integer() or found.kind.is_fixed() then c.noted(found) else Bounds.Range(),
+  )
+}
+
+// The limits of [one], where they say more than its type.
+positional fn put_range(c: &Checking.Checking, to: &Lists.List(u8), one: Checking.Worth) {
+  if not one.kind.is_integer() and not one.kind.is_fixed() { return }
+  let full = Bounds.full(one.kind)
+  if one.range.low == full.low and one.range.high == full.high { return }
+  c.kept.push_all(&to, TellRanges.bare(&c, one.kind, one.range))
+}
+
+/// A line for each expression that something was found of: the bytes from and to, its type, and between which numbers
+/// it lies if that is known, with a tab between.
+export positional fn write(c: &Checking.Checking) -> [u8] {
+  let w = stack(Lists.List(u8))
+  for node in 0..sat(u32(length(c.worths))) {
+    let one = c.worths[node] else { break }
+    let kind = c.kind(node)
+    if not one.is_there or kind == .Number or kind == .Group { continue }
+    let span = c.tree.span(node)
+    c.kept.push_number(&w, span.start)
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, span.end)
+    c.kept.push(&w, '\t')
+    c.kept.push_all(&w, if one.type == 0 and one.kind != .none then one.kind.name() else TellTypes.name(&c, one.type))
+    c.kept.push(&w, '\t')
+    put_range(&c, &w, one)
+    c.kept.push(&w, '\n')
+  }
+  return w.used()
+}

@@ -113,9 +113,11 @@ import TellNames
 import TellTypes
 import Versions
 import Types
+import Watches
 import Wides
 import Witnesses
 import Workings
+import Worths
 import Stated
 
 const nowhere: u32 = Pir.nowhere
@@ -163,6 +165,7 @@ export flags Asked: u32 {
   witness = 128
   settled = 256        /// There is nothing to migrate: the block for that is passed over.
   unfolded = 512
+  worths = 1024        /// What each expression is ([Worths]).
 }
 
 /// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
@@ -196,6 +199,7 @@ export fn check(
   c.kept.open(&c.kept_arena.source)
   c.tree = tree
   if asked & .names != .none { References.begin(&c) }
+  if asked & .worths != .none { Worths.begin(&c) }
   c.looked = c.kept.zeros(c.tree.node(0).next)
   c.token_names = c.kept.zeros(length(c.tree.tokens.kinds))
   c.types = &types
@@ -501,6 +505,10 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
     }
   }
   others(&c, functions, &to)
+  if c.watch.is_over {
+    c.kept.push(&c.stops, Checking.Stop(why = .nothing_known))
+    return ""
+  }
   Opens.agree(&c)
   let _ = c.is_done(0, false)
   // What holds for all functions together is only known where all are.
@@ -678,9 +686,20 @@ positional fn uncovered(c: &Checking.Checking, node: u32) {
   TellEarlier.uncovered(&c, node, names[0..count] else [], " ")
 }
 
+// Whether nobody wants to know what the block of the item [node] does: what is asked for lies elsewhere, or the check is
+// to end.
+positional fn is_passed_over(c: &Checking.Checking, node: u32) -> bool {
+  if c.only.end != 0 {
+    let own = c.tree.span(node)
+    if own.end <= c.only.start or own.start >= c.only.end { return true }
+  }
+  return not Watches.goes_on(&c.watch)
+}
+
 // Checks what the function [at] does, or notes what stopped that.
 positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let one = c.functions.get(at) else { return }
+  if is_passed_over(&c, one.node) { return }
   if c.kind(one.node) == .Migrate and c.before == "" {
     draft(&c, at, &to)
     return
@@ -1550,7 +1569,7 @@ positional fn examine(c: &Checking.Checking, only_used: bool) {
     let test = c.tests.get(next) else { break }
     wrap(next += 1)
     // The program is checked without a test that could not be read.
-    if is_lost(&c, test.node) { continue }
+    if is_lost(&c, test.node) or is_passed_over(&c, test.node) { continue }
     let meanings = c.meanings.count
     let count = c.module.functions.count
     let calls = c.calls.count

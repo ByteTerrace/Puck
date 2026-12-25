@@ -1,0 +1,254 @@
+/// `puckc language`: tells an editor what puckc knows of the sources that are open there, by the Language Server
+/// Protocol on standard input and output. [Desks] checks the texts, and each sort of question has a module of its own.
+///
+/// One thread does all of it, in the order in which the letters came. What needs only what is known already is answered
+/// while a check runs, and all else ends the check first ([ask]).
+raw module Language
+import Desks
+import Jsons
+import Letters
+import Lists
+import Outlines
+import Os
+import Shell
+import Supplies
+import Texts
+import Usage
+import Workspace
+
+const nowhere: u32 = greatest(u32)
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn language(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let d = stack(Desks.Desk)
+  if not d.open(&m) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  var is_out = false
+  for one in words {
+    if is_out {
+      d.out = m.whole(one.text)
+      is_out = false
+    } else if one.text == "--out" {
+      is_out = true
+    } else if one.text != "--stdio" {
+      return Usage.unknown(command = "language", option = one.text)
+    }
+  }
+  // Nobody else may write between the messages.
+  let heard = stack(Shell.Heard)
+  heard.room.open(&d.arena.source)
+  Shell.say_into(address(heard))
+  if not Letters.begin(&d.box) { return 1 }
+  d.ask = u64(address(ask))
+  return serve(&d)
+}
+
+positional fn serve(d: &Desks.Desk) -> u32 {
+  let m = &d.shell()[0]
+  while true unbounded {
+    let at = Letters.take(&d.box)
+    if at == 0 {
+      let wait = d.go_on()
+      if wait != 0 { Letters.wait(&d.box, wait) }
+      continue
+    }
+    let mark = m.arena.mark()
+    d.doing = .answering
+    let code = answer(&d, Letters.read(at)[0].sort, Letters.read(at)[0].body)
+    d.doing = .nothing
+    m.arena.reset(mark)
+    Letters.drop(at)
+    if code != nowhere { return code }
+  }
+  return 0
+}
+
+// What a message asks for: what is known already, a new text, or something for which the check has to end.
+enum Needs: u8 { known = 0 text = 1 work = 2 }
+
+positional fn needs_of(method: [u8]) -> Needs {
+  if Texts.starts_with(text = method, front = "textDocument/did") or method == "workspace/didChangeWatchedFiles" {
+    return .text
+  }
+  if method == "textDocument/documentSymbol"
+      or method == "textDocument/foldingRange"
+      or method == "textDocument/hover"
+      or method == "textDocument/definition"
+      or method == "textDocument/documentHighlight"
+      or method == "textDocument/semanticTokens/full"
+      or method == "textDocument/codeLens"
+      or method == "textDocument/signatureHelp"
+      or method == "textDocument/formatting"
+      or method == "puck/blocks"
+      or method == "$/cancelRequest"
+      or method == "$/setTrace"
+      or method == "initialized" {
+    return .known
+  }
+  return .work
+}
+
+// Whether the check that runs goes on: letters that need no more than what is known are answered here.
+fn ask(given: ptr) -> u32 {
+  let d = &Desks.desk_at(given)[0]
+  let m = &d.shell()[0]
+  while true unbounded {
+    let next = Letters.next(&d.box)
+    if length(next) == 0 { return 1 }
+    if next[0].sort != .message { return if next[0].sort == .closed then 0 else 1 }
+    let mark = m.arena.mark()
+    let j = stack(Jsons.Document)
+    let is_read = Jsons.read(&j, next[0].body, &m.room)
+    let needs = needs_of(j.text_of(j.member(0, "method"), &m.room))
+    // As long as a program was never checked there is nothing to go back to, and its check goes on with the old text.
+    let is_first = d.doing == .holding and length(d.held(d.busy)) == 0
+    let is_now = not is_read or needs == .known or (is_first and needs == .text)
+    m.arena.reset(mark)
+    if not is_now { return 0 }
+    let at = Letters.take(&d.box)
+    let again = m.arena.mark()
+    let _ = answer(&d, .message, Letters.read(at)[0].body)
+    m.arena.reset(again)
+    Letters.drop(at)
+  }
+  return 1
+}
+
+// Does what the letter [body] asks for. Returns the exit code, or [nowhere] if the command goes on.
+positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
+  if sort == .closed { return 0 }
+  let m = &d.shell()[0]
+  let j = stack(Jsons.Document)
+  if not Jsons.read(&j, body, &m.room) { return nowhere }
+  let method = j.text_of(j.member(0, "method"), &m.room)
+  let id = j.member(0, "id")
+  let given = j.member(0, "params")
+  if method == "exit" { return if d.is_done then 0 else 1 }
+  // An answer to something that this side asked.
+  if method == "" { return nowhere }
+  if id == nowhere {
+    notice(&d, &j, method, given)
+    return nowhere
+  }
+  d.begin()
+  d.write("\"id\":")
+  d.write(j.written(id))
+  if method == "initialize" {
+    initialize(&d, &j, given)
+  } else if method == "shutdown" {
+    d.is_done = true
+    d.write(",\"result\":null")
+  } else if not request(&d, &j, method, given) {
+    d.write(",\"error\":{\"code\":-32601,\"message\":\"puckc has no such request\"}")
+  }
+  d.send()
+  return nowhere
+}
+
+// The document that [given] is about, or [nowhere].
+positional fn document_of(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> u32 {
+  return d.find(j.text_of(j.at(given, ["textDocument", "uri"]), &d.shell()[0].room))
+}
+
+positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u32) -> bool {
+  let at = document_of(&d, &j, given)
+  if method == "textDocument/documentSymbol" { return Outlines.symbols(&d, at) }
+  if method == "textDocument/foldingRange" { return Outlines.folds(&d, at) }
+  if method == "textDocument/formatting" { return Outlines.format(&d, at) }
+  return false
+}
+
+positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
+  let m = &d.shell()[0]
+  let r = &d.room
+  let folders = j.member(given, "workspaceFolders")
+  var root = d.path_of(j.text_of(j.member(given, "rootUri"), &m.room))
+  if j.first_in(folders) != nowhere {
+    root = d.path_of(j.text_of(j.member(j.first_in(folders), "uri"), &m.room))
+  }
+  if root != "" { m.here = r.copy(root) }
+  d.home = r.copy(Workspace.home(&m))
+  if d.out == "" {
+    d.out = r.joined([if d.home != "" then d.home else m.here, "/out/editor"])
+  }
+  let options = j.member(given, "initializationOptions")
+  let programs = j.member(options, "programs")
+  var one = j.first_in(programs)
+  while one != nowhere bound greatest(u32) {
+    add_program(&d, j.text_of(one, &m.room))
+    one = j.behind(programs, one)
+  }
+  d.shows_progress = j.is_true(j.at(given, ["capabilities", "window", "workDoneProgress"]))
+  d.write(",\"result\":{\"serverInfo\":{\"name\":\"puckc\"},\"capabilities\":{")
+  d.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
+  d.write("\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true")
+  d.write("}}")
+}
+
+// Has the paths in [line], with a blank between them, be a program.
+positional fn add_program(d: &Desks.Desk, line: [u8]) {
+  let m = &d.shell()[0]
+  let words = stack(Lists.List(Shell.Path))
+  let rest = stack(Texts.Cursor(rest = line))
+  while rest.rest != "" bound greatest(u32) {
+    let word = Texts.trimmed(rest.read_part(' '))
+    if word != "" { m.room.push(&words, Shell.Path(text = m.whole(word))) }
+  }
+  if words.count > 0 { let _ = d.add_program(words.used()) }
+}
+
+positional fn notice(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u32) {
+  let m = &d.shell()[0]
+  let r = &m.room
+  let uri = j.text_of(j.at(given, ["textDocument", "uri"]), &r)
+  let version = j.written(j.at(given, ["textDocument", "version"]))
+  if method == "textDocument/didOpen" {
+    var path = d.path_of(uri)
+    // A text that no file has yet is a program by itself.
+    if path == "" { path = r.joined([m.here, "/", "untitled.puck"]) }
+    let _ = d.open_document(uri, path, version, j.text_of(j.at(given, ["textDocument", "text"]), &r))
+  } else if method == "textDocument/didChange" {
+    changed(&d, &j, d.find(uri), version, j.member(given, "contentChanges"))
+  } else if method == "textDocument/didClose" {
+    d.close_document(d.find(uri))
+  } else if method == "workspace/didChangeWatchedFiles" {
+    let all = j.member(given, "changes")
+    var one = j.first_in(all)
+    while one != nowhere bound greatest(u32) {
+      let path = d.path_of(j.text_of(j.member(one, "uri"), &r))
+      // What an editor has open counts, whatever the disk says.
+      if path != "" and d.find_path(path) == nowhere {
+        d.forget_text(path)
+        d.stale(path)
+      }
+      one = j.behind(all, one)
+    }
+  }
+}
+
+// Applies the changes [all] to the document [at], each to what the one before left.
+positional fn changed(d: &Desks.Desk, j: &Jsons.Document, at: u32, version: [u8], all: u32) {
+  let own = &d.document(at)[0] else { return }
+  let r = &d.shell()[0].room
+  var text = Desks.text_at(own.file)
+  var one = j.first_in(all)
+  while one != nowhere bound greatest(u32) {
+    let now = j.text_of(j.member(one, "text"), &r)
+    let range = j.member(one, "range")
+    if range == nowhere {
+      text = now
+    } else {
+      let start = place(&j, text, j.member(range, "start"))
+      let end = max(start, place(&j, text, j.member(range, "end")))
+      let front = text[0..start] else ""
+      let behind = text[end..] else ""
+      text = r.joined([front, now, behind])
+    }
+    one = j.behind(all, one)
+  }
+  if not d.change(at, version, text) { Shell.warn("puckc: the system gives no memory for this text\n") }
+}
+
+// The byte of [text] at the place [at].
+positional fn place(j: &Jsons.Document, text: [u8], at: u32) -> u32 {
+  return Desks.byte_at(text, j.number(j.member(at, "line")), j.number(j.member(at, "character")))
+}
