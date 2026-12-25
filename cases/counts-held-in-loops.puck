@@ -86,3 +86,33 @@ property(size: u32 in 0..=200, most: u32 in 0..=300) {
   take_all(from = &list) == u64(left) * (left + 1) / 2
   list.count == 0
 }
+
+// A `while` whose turns are few enough goes without the question for its `bound` in each: the last turn that it allows is
+// one of them.
+fn sum_up_to(v: [u32], to: u32) -> u64 {
+  let end = min(to, u32(min(length(v), 1 << 30)))
+  var sum: u64 = 0
+  var i: u32 = 0
+  while i < end bound 200 {
+    sum = wrap(sum + v[i])
+    i += 1
+  }
+  return sum
+}
+
+fn sum_down_from(v: [u32], from: u32) -> u64 {
+  var sum: u64 = 0
+  var i = min(from, u32(min(length(v), 1 << 30)))
+  while i > 0 bound 200 {
+    i -= 1
+    sum = wrap(sum + v[i])
+  }
+  return sum
+}
+
+property(size: u32 in 0..=200) {
+  let row = stack([u32; 200])
+  for k in 0..200 { row[k] = k + 1 }
+  sum_up_to(v = row, to = size) == u64(size) * (size + 1) / 2
+  sum_down_from(v = row, from = size) == u64(size) * (size + 1) / 2
+}

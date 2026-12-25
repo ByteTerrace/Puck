@@ -9,8 +9,8 @@
 /// Nothing else in the loop may read or write these bytes: no call, and no address of which it is not known. Where one
 /// of those is an address that goes on by the turns, it is asked in front of the loop whether all that they touch lies
 /// apart. If so a copy of the loop runs that holds the place, and else the loop as it was. [Abreast] finds a sum that
-/// goes from turn to turn in that, and no memory. If it cannot do that in lanes either, there is no copy ([settle]).
-/// `KeepsTrials` tries all this.
+/// goes from turn to turn in that, and no memory. If it cannot do that in lanes either, there is no copy
+/// ([Ahead.settle]). `KeepsTrials` tries all this.
 module Keeps
 import Ahead
 import Apart
@@ -24,8 +24,6 @@ const nowhere: u32 = Pir.nowhere
 // The most places that one loop holds, and the most addresses beside them that are asked for.
 const most_cells: u32 = 4
 const most_others: u32 = 6
-// The most that a turn may cost whose loop gets a copy.
-const most_copied: u32 = 48
 const most_deep: u32 = 30
 // More turns than any loop takes, and more bytes than any row has; and the most bytes that a turn goes on. Together they
 // never pass 64 bits.
@@ -58,7 +56,7 @@ export positional fn may_run(c: &Edited.Code) -> bool {
 /// Does all loops in [c], whose values are numbered, of a function that takes [params]. In code of a node, which is
 /// [ordered], other threads may see each write, so only a buffer of the frame is held. Returns whether there was one.
 ///
-/// [copies] gets the branches in front of the loops that have a copy, for [settle].
+/// [copies] gets the branches in front of the loops that have a copy, for [Ahead.settle].
 export positional fn run(
   c: &Edited.Code,
   l: &Apart.Loop,
@@ -161,7 +159,7 @@ positional fn look(
   own.meets = any(for n in 0..own.count {
     any(for m in 0..n { not lie_apart(&c, &buffers, own.cells[n], own.cells[m], own.cells[m].base) })
   })
-  return (own.others.count == 0 and not own.meets) or (own.others.count <= most_others and cost <= most_copied)
+  return (own.others.count == 0 and not own.meets) or (own.others.count <= most_others and cost <= Ahead.most_copied)
 }
 
 // Whether the step [at] lies in too many branches of the loop with the body [body].
@@ -224,51 +222,19 @@ positional fn keep(
   ordered: bool,
 ) -> u32 {
   let at = own.at
-  wrap(c.copies += 1)
-  let number = c.copies
   if own.others.count == 0 and not own.meets {
     hold(&c, &own, at, at)
     bring(&c, &own, &buffers, params, ordered, at, at)
     return nowhere
   }
-  let was = stack(Lists.List(u32))
-  c.room.push_all(&was, c.gives(at))
-  let yes = c.region(nowhere)
-  let no = c.region(nowhere)
-  c.begin()
-  c.copy_step(at, yes, "^k", number)
-  let copy = c.ends(yes).last
-  let gives = stack(Lists.List(u32))
-  for v in was.used() { c.room.push(&gives, c.now(v)) }
+  let yes = Ahead.copied(&c, at)
+  let copy = c.ends(yes).first
   hold(&c, &own, copy, at)
   bring(&c, &own, &buffers, params, ordered, copy, at)
   for one in c.order(yes) { c.settle(one) }
-  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), yes)
   // How far the turns go is asked of the loop that holds the places: before, the count itself lay in memory.
   Ahead.meet(&c, &l)
-  let is_apart = all_apart(&c, &l, &own, &buffers, copy, at)
-  let row = Pir.Step(op = .branch, answers = .mostly, region = yes, other = no, mark = c.step(at).mark)
-  let around = c.add(row, [is_apart], was.used(), at)
-  for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
-  c.remove(at)
-  c.put_last(at, no)
-  let others = stack(Lists.List(u32))
-  for v in was.used() { c.room.push(&others, c.fresh(c.type(v), v, "^o", number)) }
-  c.set_gives(at, others.used())
-  let _ = c.append(Pir.Step(op = .yield), others.used(), c.no_values(), no)
-  return around
-}
-
-/// Has the loops run as they were whose copy does not work in lanes, behind [Abreast]: a processor writes a place in
-/// each turn as fast as it counts, so that alone is not worth the code and the question.
-export positional fn settle(c: &Edited.Code, copies: [u32]) {
-  for at in copies {
-    let yes = c.step(at).region
-    if any(for one in c.order(yes) { any(for v in c.gives(one) { c.type(v).lanes > 1 }) }) { continue }
-    let truth = Pir.single(kind = .bool)
-    let no = Ahead.put(&c, Pir.Step(op = .constant, extra = c.lanes_of(0, truth)), c.no_values(), truth, at)
-    c.set_reads(at, [no])
-  }
+  return Ahead.choose(&c, at, yes, all_apart(&c, &l, &own, &buffers, copy, at))
 }
 
 // Has the loop [at] hold the places of [own], which are read in front of the step [to].
@@ -503,19 +469,13 @@ positional fn most_of(
     return most_of(&c, loop_, one, from, left - 1) else none
   }
   if step.op == .subtract and step.mode == .proved {
-    let by = small_of(&c, c.read_at(maker, 1)) else { return none }
+    let by = Ahead.small_of(&c, c.read_at(maker, 1)) else { return none }
     let whole = most_of(&c, loop_, one, from, left - 1) else { return none }
     return Most(of = whole.of, more = sat(whole.more - by))
   }
   let nth = Edited.place_in(c.carried(loop_), value)
   if nth == nowhere or not falls(&c, c.stand(c.end_read(body, nth)), value, 12) { return none }
   return Most(of = c.stand(c.read_at(loop_, nth)), more = 0)
-}
-
-positional fn small_of(c: &Edited.Code, value: u32) -> i64 in 0..=1 << 30? {
-  let number = c.known(c.stand(value))[0] else { return none }
-  if c.step(c.maker(c.stand(value))).op != .constant or number > 1 << 30 { return none }
-  return i64(number)
 }
 
 // Whether [next], what the next turn gets for [param], is that or less on each way.

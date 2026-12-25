@@ -23,8 +23,9 @@ export const seconds: [u32 in 0..=most; 3] = [0, 4, 64]
 const answers_at: u32 = 128
 const frame_at: u32 = 384
 const most: u32 = 512
-// The address of its first byte.
+// The addresses of its first byte and of the first one of the buffer, which no number of 32 bits leads to from there.
 const lowest: u32 = 1 << 16
+const far: u64 = 1 << 40
 
 /// The function that the drawn code calls: it changes sixteen bytes at the address that it gets.
 export const front: [u8] = """
@@ -40,21 +41,28 @@ fn @main(%p0: ptr 64, %p1: ptr 64, %to: ptr 256, %v0: u32, %v1: u32) -> () effec
 // ---- Playing
 
 // Of a mask [held] has a bit for each lane. The vectors of 64 bytes lie in [broad].
-struct Played { memory: &[u8] held: &[u64] broad: &[u8] frame: u32 }
+struct Played { memory: &[u8] held: &[u64] broad: &[u8] ended: [u8] = "" }
+
+// Which byte of the memory the address [at] leads to, or none that it has.
+positional fn spot(at: u64) -> u64 {
+  if at >= far { return wrap(at - far + frame_at) }
+  return if wrap(at - lowest) < frame_at then wrap(at - lowest) else most
+}
 
 positional fn word(memory: [u8], at: u64, bytes: u32) -> u64 {
   var made: u64 = 0
-  for k in 0..min(bytes, 8) { made = made | (u64(memory[wrap(at - lowest + k)] else 0) << (8 * k)) }
+  for k in 0..min(bytes, 8) { made = made | (u64(memory[spot(wrap(at + k))] else 0) << (8 * k)) }
   return made
 }
 
 positional fn put(memory: &[u8], at: u64, bytes: u32, value: u64) {
-  for k in 0..min(bytes, 8) { memory[wrap(at - lowest + k)] = wrap(u8(value >> (8 * k))) else { return } }
+  for k in 0..min(bytes, 8) { memory[spot(wrap(at + k))] = wrap(u8(value >> (8 * k))) else { return } }
 }
 
 // Runs the steps of [region].
 positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7) depth 8 bound 1 << 20 {
   for at in c.own(region) {
+    if length(p.ended) != 0 { return }
     let step = c.step(at)
     let one = p.held[c.read_at(at, 0)] else 0
     let two = p.held[c.read_at(at, 1)] else 0
@@ -66,7 +74,9 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
       multiply { made = wrap(one * two) }
       convert, wrap { made = one }
       bits_and { made = one & two }
-      less { made = if one < two then 1 else 0 }
+      shift_left { made = if two < 64 then one << two else 0 }
+      equal, unequal, less, greater, at_most, at_least { made = if step.op.holds(one, two) then 1 else 0 }
+      select { made = if one != 0 then two else (p.held[c.read_at(at, 2)] else 0) }
       disjoint {
         let other = p.held[c.read_at(at, 2)] else 0
         let long = p.held[c.read_at(at, 3)] else 0
@@ -77,27 +87,28 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
       offset { made = wrap(one + wrap(u64(step.number))) }
       index { made = wrap(one + wrap(two * wrap(u64(step.number)))) }
       stack {
-        made = lowest + p.frame
-        for k in 0..64 { p.memory[p.frame + k] = 0 else { break } }
+        made = far
+        for k in 0..64 { p.memory[frame_at + k] = 0 else { break } }
       }
       lanes_first { set(&p, c.result(at), greatest(u64) >> clamp(64 - i64(min(one, 63)), 1, 63)) }
       load_lanes, store_lanes {
         let reads = step.op == .load_lanes
-        let from = wrap((if reads then one else two) + wrap(u64(step.number)) - lowest)
+        let from = wrap((if reads then one else two) + wrap(u64(step.number)))
         let mask = p.held[c.read_at(at, if reads then 1 else 2)] else 0
         let lanes = &p.broad[64 * u64(if reads then c.result(at) else c.read_at(at, 0))..][0..64] else { break }
         for k in 0..64 {
           let is_in = (mask >> (k / 4)) & 1 != 0
           if reads {
-            lanes[k] = if is_in then (p.memory[wrap(from + k)] else 0) else 0
+            lanes[k] = if is_in then (p.memory[spot(wrap(from + k))] else 0) else 0
           } else if is_in {
-            p.memory[wrap(from + k)] = lanes[k] else { break }
+            p.memory[spot(wrap(from + k))] = lanes[k] else { break }
           }
         }
       }
       call {
         for k in 0..4 { put(p.memory, wrap(one + 4 * k), 4, wrap(word(p.memory, wrap(one + 4 * k), 4) * 31 + k)) }
       }
+      fault { p.ended = "stopped" }
       branch {
         let side = if one != 0 then step.region else step.other
         if side == 0 or left == 0 { continue }
@@ -114,6 +125,7 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
         for turn in 0..min(step.number, 8) {
           if step.traits & .indexed != .none { give(&c, &p, c.params(step.region)[0] else 0, turn) }
           play(&c, &p, step.region, left - 1)
+          if length(p.ended) != 0 { break }
           // All at once: one can be what another one was.
           let nexts: &[u64] = c.room.zeros(length(all))
           for k in 0..length(all) { nexts[k] = p.held[all[k].next] else 0 else { break } }
@@ -127,7 +139,7 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
           }
         }
       }
-      else { }
+      else { p.ended = "a step that nobody plays" }
     }
     let is_given = step.op == .branch or step.op == .loop or step.op == .lanes_first or step.op == .load_lanes
     if not is_given and c.give_count(at) == 1 { give(&c, &p, c.result(at), made) }
@@ -141,16 +153,18 @@ positional fn give(c: &Edited.Code, p: &Played, value: u32, number: u64) {
   p.held[value] = number & (greatest(u64) >> (64 - 8 * clamp(bytes, 1, 8))) else { return }
 }
 
-/// The memory behind the code [c], where the second address leads to [second].
+/// The memory behind the code [c], or "stopped" where a fault ended it: nobody looks at the memory then. Here the
+/// second address leads to [second].
 export positional fn played(c: &Edited.Code, second: u32 in 0..=most, x: u32, y: u32) -> [u8] {
   let memory: &[u8] = c.room.zeros(most)
   for k in 0..length(memory) { memory[k] = wrap(u8(k * 167 + k / 256 * 29)) }
   let count = u64(c.values.count)
-  let p = stack(Played(memory = memory, held = c.room.zeros(count), broad = c.room.zeros(64 * count), frame = frame_at))
+  let p = stack(Played(memory = memory, held = c.room.zeros(count), broad = c.room.zeros(64 * count)))
   let numbers = stack([lowest, lowest + second, lowest + answers_at, x, y])
   let given = c.params(0)
   for k in 0..5 { if let value = given[k] { give(&c, &p, value, numbers[k]) } }
   play(&c, &p, 0, 7)
+  if length(p.ended) != 0 { return p.ended }
   // What lies in the frame is gone with it.
   return memory[0..frame_at] else memory
 }

@@ -1,0 +1,86 @@
+/// Asks in front of a loop whether its turns are few enough, where each turn asks that.
+///
+/// A `while` ends the program in the turn that is one more than its `bound`:
+///
+///     while i < n bound 1000 { sum = wrap(sum + v[i]) i += 1 }
+///
+/// No lanes can do that in the middle of a block. Where it is known in front of the loop how many turns there are at
+/// most, a copy of it without that question runs if they are no more than the bound, and else the loop as it was. The
+/// copy stays only if [Abreast] puts it in lanes ([Ahead.settle]). `KeepsTrials` tries it.
+module Limits
+import Ahead
+import Apart
+import Edited
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The branch [at] ends the program in the turn [turn], counted from 0.
+struct Limit { at: u32 turn: i64 in 0..=1 << 32 }
+
+/// Whether [c] has a loop with a limit.
+export positional fn may_run(c: &Edited.Code) -> bool {
+  return any(for at in c.order(0) { c.step(at).op == .loop and has_limit(&c, at) })
+}
+
+/// Does all loops in [c], whose values are numbered with [l]. [copies] has the branches in front of the loops that have
+/// a copy already, and gets those of the new ones. Returns whether there was one.
+export positional fn run(c: &Edited.Code, l: &Apart.Loop, copies: &Lists.List(u32)) -> bool {
+  let before = copies.count
+  for at in c.order(0) {
+    if c.step(at).op != .loop or Ahead.is_left(&c, copies.used(), at) or not has_limit(&c, at) { continue }
+    Ahead.meet(&c, &l)
+    l.count_turns(&c, at)
+    let last = l.last
+    if not Ahead.is_plain(&c, &l, last, c.step(at).region) { continue }
+    let yes = Ahead.copied(&c, at)
+    let limit = limit_of(&c, c.ends(yes).first) else { continue }
+    c.remove(limit.at)
+    let turns = Ahead.worked_out(&c, &l, last, last.plus, at)
+    let few = Ahead.number(&c, limit.turn, at)
+    let asks = Ahead.put(&c, Pir.Step(op = .less), [turns, few], Pir.single(kind = .bool), at)
+    c.room.push(&copies, Ahead.choose(&c, at, yes, asks))
+  }
+  if copies.count == before { return false }
+  for at in c.order(0) { c.settle(at) }
+  return true
+}
+
+// Whether the loop [at] has a limit, reads or writes memory, does little in a turn, and ends the program nowhere else.
+positional fn has_limit(c: &Edited.Code, at: u32) -> bool {
+  var cost: u32 = 0
+  var faults: u32 = 0
+  var reaches = false
+  for one in c.order(c.step(at).region) {
+    let op = c.step(one).op
+    if op == .fault { wrap(faults += 1) }
+    if op == .load or op == .store { reaches = true }
+    let is_known = op == .load or op == .store or op == .branch or op.within(.fault, .next)
+    if not is_known and not Edited.is_expression(op) { return false }
+    wrap(cost += c.cost(one))
+  }
+  return reaches and faults == 1 and cost <= Ahead.most_copied and limit_of(&c, at) != none
+}
+
+// The branch by which the loop [at] ends the program where it takes too many turns, if it has one.
+positional fn limit_of(c: &Edited.Code, at: u32) -> Limit? {
+  let body = c.step(at).region
+  for one in c.own(body) {
+    let step = c.step(one)
+    let asks = c.maker(c.stand(c.read_at(one, 0)))
+    if step.op != .branch or step.other != 0 or c.step(asks).op != .equal { continue }
+    if not any(for it in c.own(step.region) { c.step(it).op == .fault }) { continue }
+    let count = c.stand(c.read_at(asks, 0))
+    let nth = Edited.place_in(c.carried(at), count)
+    if nth == nowhere { continue }
+    let last = Ahead.small_of(&c, c.read_at(asks, 1)) else { continue }
+    let first = Ahead.small_of(&c, c.read_at(at, nth)) else { continue }
+    let next = c.maker(c.stand(c.end_read(body, nth)))
+    let is_count = c.step(next).op == .add
+        and c.stand(c.read_at(next, 0)) == count
+        and (Ahead.small_of(&c, c.read_at(next, 1)) else 0) == 1
+    if is_count and last >= first { return Limit(at = one, turn = last - first) }
+  }
+  return none
+}
