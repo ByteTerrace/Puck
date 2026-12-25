@@ -382,7 +382,7 @@ export positional fn reach(c: &Checking.Checking, loop_: &Loop, turns: i256) {
 // What a turn of [loop_] adds to the variable at [nth], if that is known.
 positional fn gain(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Gains.Gain? {
   let end = c.ended.get(loop_.gains + nth) else { return none }
-  return if loop_.gains != nowhere and end.steady then end.gain else none
+  return if loop_.gains != nowhere and loop_.is_limited() and end.steady then end.gain else none
 }
 
 /// Learns the pairs of [loop_] that stand, and what that leaves of the range of each variable: what is proved by a pair
