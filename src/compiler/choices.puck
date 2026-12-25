@@ -1351,6 +1351,10 @@ positional fn packed(w: &Writer.Work) {
         else .word_pack)
     return
   }
+  if vector == .to_floats {
+    w.run(.whole_floats)
+    return
+  }
   if vector == .odd_lanes {
     w.run(.whole_odd)
     return
@@ -1438,6 +1442,10 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
     rotate_each {
       w.lane = sat(lanes - 2)
       w.run(.broad_rotate_each)
+    }
+    zeros {
+      w.lane = sat(lanes - 2)
+      w.run(.broad_zeros_above)
     }
     complement { w.run(.broad_complement) }
     sums { w.run(.broad_sums_bytes) }

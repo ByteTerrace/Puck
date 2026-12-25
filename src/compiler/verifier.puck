@@ -54,6 +54,7 @@ const sorts: [Sort] = [
   (.bytes_pack, "pack", .nothing, false),
   (.lanes_xor, "gatherlanes", .nothing, false),
   (.lanes_upper, "matchlanes", .nothing, false),
+  (.lanes_zeros, "matchlanes", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -184,6 +185,12 @@ const refusals: [Refusal] = [
     .lanes_upper,
     "abn",
     "expects two vectors of 32 or 64 bytes with lanes of 2 or 4 and gives one, found `({a}, {b}) -> {r}`"
+  ),
+  (
+    .lanes_zeros,
+    .lanes_zeros,
+    "an",
+    "expects a vector of `u32` with 32 or 64 bytes, or of `u64` with 64, and gives one, found `({a}) -> {r}`"
   ),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
@@ -627,6 +634,10 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
   }
   if op == .deposit or op == .gather { return c.effect != .gpu }
   if op == .lanes_lookup { return c.operand(0).kind == .u8 }
+  if op == .lanes_zeros {
+    let type = c.operand(0)
+    return type.kind == .u32 or (type.kind == .u64 and type.lanes == 8)
+  }
   if op == .lanes_upper { return c.operand(0).kind.bytes() == 2 or c.operand(0).kind.bytes() == 4 }
   if op == .hash_values { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
   if is_conversion(op) { return converts(op, c.operand(0), c.result()) }

@@ -153,6 +153,8 @@ export enum Vector: u8 {
   multiply_upper_signed = 75   /// and of those with a sign.
   /// The lower half of each word from the first vector of 32 bytes, and the upper one from the second.
   odd_lanes = 76
+  zeros = 77           /// The zero bits from the top of each lane, for 64 bytes alone.
+  to_floats = 78       /// The `f32` next to each lane, which is read with a sign.
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.

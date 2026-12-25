@@ -1216,3 +1216,44 @@ property(which: u32 in 0..11, n: u32 in 0..=most) {
   draw(to = a[0..n], seed = n * 100 + which)
   divides_i32(which = which, a = a[0..n])
 }
+
+// ---- The highest bit
+
+fn zeros_above(to: &[T], a: [T]) where T in u32, u64 { for i in 0..min(length(to), length(a)) { to[i] = lzcnt(a[i]) } }
+fn next_powers(to: &[T], a: [T]) where T in u32, u64 {
+  for i in 0..min(length(to), length(a)) { to[i] = Bits.ceil_power_of_two(x = a[i]) }
+}
+
+// Whether the highest bit is where `top` says, and what is as great as a power of two or greater goes up to the next.
+fn has_tops(n: u32 in 0..=most, seed: u64, x: T) -> bool where T in u32, u64 {
+  let a = stack([T; most])
+  let to = stack([T; most])
+  let up = stack([T; most])
+  draw(to = a, seed = seed)
+  // Numbers of every length, all of whose bits are set in one of four, and one bit in another.
+  for i: u32 in 0..most {
+    let top = i % bits(T)
+    a[i] = if i / bits(T) % 4 == 0 then (T(1) << top) - 1 else if i / bits(T) % 4 == 1 then T(1) << top else a[i] >> top
+  }
+  a[3] = x
+  zeros_above(to = to[0..n], a = a[0..n])
+  next_powers(to = up[0..n], a = a[0..n])
+  for i in 0..n {
+    var top: u32 = 0
+    while top < bits(T) and a[i] >> top != 0 bound 65 { top += 1 }
+    if to[i] != bits(T) - top { return false }
+    let is_power = top != 0 and popcount(a[i]) == 1
+    if a[i] == 0 {
+      if up[i] != 0 { return false }
+    } else if is_power {
+      if up[i] != a[i] { return false }
+    } else if up[i] != (if top < bits(T) then T(1) << top else 0) {
+      return false
+    }
+  }
+  for i in n..most { if to[i] != 0 or up[i] != 0 { return false } }
+  return true
+}
+
+property(n: u32 in 0..=most, seed: u64, x: u32) { has_tops(n = n, seed = seed, x = x) }
+property(n: u32 in 0..=most, seed: u64, x: u64) { has_tops(n = n, seed = seed, x = x) }

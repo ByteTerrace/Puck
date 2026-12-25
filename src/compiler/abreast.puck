@@ -823,6 +823,9 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
   }
   if whole and op == .complement { return low(&c, &l, &b, value) }
   if whole and (op == .divide or op == .remainder) { return low(&c, &l, &b, value) }
+  if op == .leading_zeros and c.type(x).kind.bytes() == b.bytes and (b.bytes == 4 or (b.bytes == 8 and b.masks)) {
+    return put(&c, &b, Pir.Step(op = .lanes_zeros), [low(&c, &l, &b, x)], b.all)
+  }
   if whole and op == .swap_bytes { return bytes_turned(&c, &b, exact(&c, &l, &b, x)) }
   if not whole and op.within(.add, .multiply) and step.mode != .saturate {
     // Of a number that a lane holds the low bits are all.
@@ -2643,6 +2646,7 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   // One unit chooses, and the same one alone tells which of two words is greater.
   if op == .select or (op.within(.less, .at_least) and c.type(c.read_at(at, 0)).kind.bytes() == 8) { return 3 }
   if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
+  if op == .lanes_zeros { return 7 }
   return if op == .lanes_pairs or op == .lanes_sum then 3 else 1
 }
 

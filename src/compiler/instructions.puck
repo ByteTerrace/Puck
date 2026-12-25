@@ -191,6 +191,8 @@ const lines = [
   "cvtss2si r8,ms F3.0F2D lxW",
   "cvtsd2si r8,md F2.0F2D lxW",
   "ucomiss rs,ms 0F2E lx >!",
+  // It has an opcode in the middle of the families below, and [next_rows] only finds what shares their first one.
+  "cvtdq2ps rx,mx 0F5B lxyeb",
   "$fss rs,vs,ms F3.0F58+1 lx",
   "$fsd rd,vd,md F2.0F58+1 lx",
   "sqrtss rs,vs,ms F3.0F51 lx",

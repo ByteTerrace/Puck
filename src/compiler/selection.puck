@@ -2119,6 +2119,9 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op == .lanes_total { s.give_broad(value, .u64, .total, 0, [s.one(a)]) }
   if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
   if op == .lanes_upper { s.upper_halves(step) }
+  if op == .lanes_zeros {
+    s.give_broad(result(step), held(s.type_of(a)), .zeros, 0, [s.broad(a, s.type_of(a))])
+  }
   if op == .lanes_first { s.give_broad(value, kind, .first_lanes, 0, [s.one(a)]) }
   if op == .lanes_which { s.give_broad(value, kind, .which, 0, [s.one(a)]) }
   if op == .lanes_pack { s.give_broad(value, kind, .pack, 0, [s.one(b), s.one(a)]) }
@@ -2141,7 +2144,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
-      or op.within(.lanes_and, .lanes_upper)
+      or op.within(.lanes_and, .lanes_zeros)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2270,6 +2273,10 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .lanes_upper {
     s.upper_halves(step)
+    return true
+  }
+  if op == .lanes_zeros {
+    s.zeros_above(step)
     return true
   }
   if op == .bytes_pack {
@@ -2435,6 +2442,26 @@ positional fn upper_halves(s: &Work, step: Pir.Step) {
   last.vector = .bits_and
   s.add(last, [made[5]], [made[3], s.broad_constant(.u64, ups)])
   s.give_broad(value, .u64, .bits_or, 0, [made[4], made[5]])
+}
+
+// The zero bits from the top of each `u32`. The exponent of a float says where its highest bit is. Without the bit below
+// that one no lane is rounded up to the next power of two. What is read as a number below zero has the bit of the sign
+// above its exponent, and gives 0 where the difference of 16 bits stops.
+positional fn zeros_above(s: &Work, step: Pir.Step) {
+  let kind = held(s.type_of(result(step)))
+  let x = s.whole(s.read_at(step, 0), kind, 8)
+  let half = s.pack(kind, .bits_and, 0, [x, s.pack(kind, .shift_right, 1, [x])])
+  let near = s.pack(kind, .to_floats, 0, [s.pack(kind, .bits_xor, 0, [x, half])])
+  let exponent = s.pack(kind, .shift_right, 23, [near])
+  let tops = stack([u64; 8])
+  let all = stack([u64; 8])
+  for k in 0..8 {
+    tops[k] = 158
+    all[k] = 32
+  }
+  let top = s.vector_constant(kind, tops)
+  let most = s.vector_constant(kind, all)
+  s.set(result(step), [s.pack(kind, .least, 0, [s.pack(.u16, .subtract_held, 0, [top, exponent]), most])])
 }
 
 // What all lanes of a vector give together by [Pir.Op.lanes_and] and the two behind it: first its words, and then the

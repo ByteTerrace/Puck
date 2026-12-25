@@ -147,6 +147,10 @@ export fn evaluate(
       out[k] = bits(type.kind, x)
       continue
     }
+    if op == .lanes_zeros {
+      out[k] = bits(type.kind, i256(lzcnt(a.bits_at(k))) - 128 + width(type.kind))
+      continue
+    }
     if op == .lanes_upper {
       let product: i256 = x * y else { return 0 }
       out[k] = bits(type.kind, product >> (width(type.kind) & 127))
