@@ -441,7 +441,7 @@ positional fn write_all(w: &Writer, g: &ShaderCode.Graph, outside: &Outside, out
   if is_fragment {
     w.say(&out, .execution_mode, [entry, 7])   // OriginUpperLeft
     for p in outside.outputs.used() {
-      if p.built_in == 22 {
+      if p.built_in == u32(Spirv.BuiltIn.frag_depth) {
         w.say(&out, .execution_mode, [entry, 12])            // DepthReplacing
         // DepthLess: the shader gives no depth beyond that of the surface.
         w.say(&out, .execution_mode, [entry, 15])
