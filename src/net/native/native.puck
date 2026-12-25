@@ -30,6 +30,9 @@ struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
 
 cell table
 
+/// The socket of a [link] or a box that this gave, for a program that waits for many at once by [Doors.wait].
+export positional fn socket_of(link: u64) -> u64 { return if link == 0 then 0 else Link(ptr(link)).socket }
+
 /// Hands the functions of this system to [Surroundings].
 export fn begin() {
   // It stays as long as the program.

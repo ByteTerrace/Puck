@@ -100,19 +100,22 @@ export positional fn cancel(
   // Nothing was learned yet: then it goes by how loud both are.
   let first = clamp(0.25 * power_of(e, now) / left, 0.0, 0.25)
   if not e.knows {
-    e.learned = e.learned + first
+    e.learned = min(e.learned + first, 1000.0)
     e.knows = e.learned > float32(i32(parts)) and strong > 0.03 * left
   }
+  // After about a second of sound without an echo there is none, as with headphones. Then it only goes on looking.
+  let has_looked = e.knows or e.learned > float32(i32(parts))
+  let search = if has_looked then 0.1 * first else first
 
   let gain = stack([float32; places])
   for i in 0..places {
     let echo_power = guess.re[i] * guess.re[i] + guess.im[i] * guess.im[i]
     let error_power = error.re[i] * error.re[i] + error.im[i] * error.im[i]
     let slow = min(e.leak * echo_power, 0.5 * error_power) / (error_power + 0.00001)
-    let rate = if e.knows then slow else first
+    let rate = if e.knows then slow else search
     gain[i] = rate / (e.power[i] * float32(i32(parts)) + 0.01)
     // Before it knows the way all of it can be echo.
-    e.left[i] = if e.knows then e.leak * echo_power else min(error_power, 0.25 * e.power[i])
+    e.left[i] = if has_looked then e.leak * echo_power else min(error_power, 0.25 * e.power[i])
   }
   for p in 0..parts {
     let x = (now + p) % parts

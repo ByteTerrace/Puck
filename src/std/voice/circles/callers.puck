@@ -1,7 +1,6 @@
 /// The connection of a device to its host: one that stands, which carries all that has to arrive, and datagrams beside
-/// it for sound where the way lets them through. It comes back by itself after a loss.
-///
-/// [step] does all that can be done now and never waits longer than it was told, but for a new connection.
+/// it for sound where the way lets them through. After a loss it is looked for again, with [dial] and [meet], and in
+/// between [wait] and [pump] go by turns. Only [dial] and [wait] take time, and neither touches the circle.
 module Callers
 import CircleWire
 import Circles
@@ -57,52 +56,58 @@ positional fn drop(c: &Circles.Circle, k: &Caller, now: u64) {
   wrap(c.changes += 1)
 }
 
-positional fn dial(c: &Circles.Circle, k: &Caller, now: u64) {
+/// Ends the connection for good.
+export positional fn close(c: &Circles.Circle, k: &Caller) { if k.link != 0 { drop(&c, &k, Surroundings.now()) } }
+
+/// Whether it is time to look for the host again. Somebody who looks at the program does not wait longer than a second.
+export positional fn is_time(k: Caller, now: u64, is_awake: bool) -> bool {
+  return now >= k.next_try or (is_awake and now + second > k.next_try)
+}
+
+/// Looks for the host, which can take some seconds. It touches nothing of the circle, so nobody has to wait.
+export positional fn dial(k: &Caller) -> u64 {
   let why = stack([Surroundings.Met.there])
-  k.link = Surroundings.connect(k.host[0..k.host_count], k.port, sat(now + 6 * second), why)
+  let link = Surroundings.connect(k.host[0..k.host_count], k.port, sat(Surroundings.now() + 6 * second), why)
   k.why = why[0]
-  let met = Surroundings.now()
-  if k.link == 0 {
-    drop(&c, &k, met)
+  return link
+}
+
+/// Begins to talk over the [link] that [dial] found, or notes that there is none.
+export positional fn meet(c: &Circles.Circle, k: &Caller, link: u64) {
+  let now = Surroundings.now()
+  k.link = link
+  if link == 0 {
+    drop(&c, &k, now)
     return
   }
-  k.heard = met
-  k.asked = met
+  k.heard = now
+  k.asked = now
   k.answered = 0
   k.knocked = 0
   k.sent = 0
   k.seen = SFrames.Seen()
   if not Circles.call(&c) {
-    drop(&c, &k, met)
+    drop(&c, &k, now)
     return
   }
   let got = stack([u32; 1])
   if not Surroundings.is_page() and Surroundings.address_of(k.link, &k.place) {
     k.box = Surroundings.open_door(true, 0, false, got)
   }
+  flush(&c, &k, now)
 }
 
-/// Does what there is to do with [c] by the connection [k], waiting for something to come until [until] at most.
-/// [is_awake] says whether somebody is there who wants to be connected at once.
-export positional fn step(c: &Circles.Circle, k: &Caller, until: u64, is_awake: bool) {
-  var now = Surroundings.now()
-  if k.link == 0 {
-    if c.way == .refused { return }
-    if now < k.next_try and not (is_awake and now + second > k.next_try) {
-      if until > now { Surroundings.sleep(u32(min((min(until, k.next_try) - now) / 1000000 else 0, 1000))) }
-      return
-    }
-    dial(&c, &k, now)
-    return
-  }
-  flush(&c, &k, now)
-  if until > now and k.link != 0 {
-    let all = stack([u64; 2])
-    all[0] = k.link
-    all[1] = k.box
-    Surroundings.wait_links(all[0..if k.box == 0 then 1 else 2], until)
-    now = Surroundings.now()
-  }
+/// Waits until something has come from the host, or until [until].
+export positional fn wait(k: Caller, until: u64) {
+  let all = stack([u64; 2])
+  all[0] = k.link
+  all[1] = k.box
+  Surroundings.wait_links(all[0..if k.box == 0 then 1 else 2], until)
+}
+
+/// Takes what has come and sends what waits, without waiting for either.
+export positional fn pump(c: &Circles.Circle, k: &Caller) {
+  let now = Surroundings.now()
   take_datagrams(&c, &k, now)
   take_stream(&c, &k, now)
   if k.link == 0 { return }
@@ -131,7 +136,8 @@ export positional fn step(c: &Circles.Circle, k: &Caller, until: u64, is_awake: 
   flush(&c, &k, now)
 }
 
-positional fn flush(c: &Circles.Circle, k: &Caller, now: u64) {
+/// Sends what waits.
+export positional fn flush(c: &Circles.Circle, k: &Caller, now: u64) {
   while k.link != 0 bound 1024 else { return } {
     let out = Circles.waiting(c)
     if length(out) == 0 { return }

@@ -1,0 +1,133 @@
+/// What a device keeps on its disk, sealed: with AES-GCM under a key that the system holds for this user alone (DPAPI,
+/// the keyring, or in a page a key that cannot leave the browser). Where the system has no such place the key lies in a
+/// file for this user alone, and `is_weak` says so.
+///
+/// The module is raw because it writes structures as they lie in memory.
+raw module Vaults
+import MlsWires
+import Surroundings
+import Texts
+
+export struct Vault { key: [u8; 32] folder: [u8; 300] folder_count: u32 in 0..=300 = 0 is_weak: bool = false }
+
+positional fn path_in(v: Vault, name: [u8], to: &[u8; 512]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(v.folder[0..v.folder_count])
+  w.write("/")
+  w.write(name)
+  w.write("\0")
+  return w.written() else ""
+}
+
+/// Opens what is kept in [folder], or begins it.
+export positional fn open(v: &Vault, folder: [u8]) -> bool {
+  v = Vault()
+  if length(folder) > 300 { return false }
+  for i in 0..length(folder) { v.folder[i] = folder[i] }
+  v.folder_count = u32(length(folder))
+  let place = stack([u8; 512])
+  let path = path_in(v, "key", &place)
+  let room = stack([u8; 2048])
+  let file = Surroundings.open_file(path, .reads)
+  if file != 0 {
+    let count = Surroundings.read_file(file, 0, &room) else 0
+    Surroundings.close_file(file)
+    let plain = stack([u8; 64])
+    let bytes = room[1..count] else { return false }
+    if room[0] == 1 {
+      if Surroundings.protect(true, bytes, &plain) != 32 { return false }
+    } else {
+      v.is_weak = true
+      if length(bytes) != 32 { return false }
+      for i in 0..32 { plain[i] = bytes[i] }
+    }
+    for i in 0..32 { v.key[i] = plain[i] }
+    return true
+  }
+  if not Surroundings.random(&v.key) { return false }
+  room[0] = 1
+  var count: u64 = 0
+  if let sealed = Surroundings.protect(false, v.key, &room[1..]) {
+    count = sealed
+  } else {
+    v.is_weak = true
+    room[0] = 0
+    for i in 0..32 { room[1 + i] = v.key[i] }
+    count = 32
+  }
+  return Surroundings.keep_file(path, room[0..count + 1] else "")
+}
+
+/// Keeps [bytes] under [name] in the place of what was there, in one step. [room] has to have 28 bytes more.
+export positional fn keep(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> bool {
+  let nonce = stack([u8; 12])
+  if length(room) < 12 or not Surroundings.random(&nonce) { return false }
+  for i in 0..12 { room[i] = nonce[i] }
+  let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[12..]) else { return false }
+  let place = stack([u8; 512])
+  return Surroundings.keep_file(path_in(v, name, &place), room[0..made + 12] else "")
+}
+
+/// Reads what was kept under [name] into [to], by way of [room], and returns how many bytes it is.
+export positional fn load(v: Vault, name: [u8], to: &[u8], room: &[u8]) -> u64? {
+  let place = stack([u8; 512])
+  let file = Surroundings.open_file(path_in(v, name, &place), .reads)
+  if file == 0 { return none }
+  let count = Surroundings.read_file(file, 0, &room) else 0
+  Surroundings.close_file(file)
+  return unseal(v, name, room[0..count] else "", &to)
+}
+
+positional fn unseal(v: Vault, name: [u8], bytes: [u8], to: &[u8]) -> u64? {
+  let nonce = stack([u8; 12])
+  let body = bytes[12..] else { return none }
+  for i in 0..12 { nonce[i] = bytes[i] }
+  return Surroundings.seal(true, v.key, nonce, name, body, &to)
+}
+
+/// Puts [bytes] behind what the file [name] has, which is [at] bytes long. Returns how long it is then.
+export positional fn add(v: Vault, name: [u8], at: u64, bytes: [u8], room: &[u8]) -> u64? {
+  let nonce = stack([u8; 12])
+  if length(room) < length(bytes) + 32 or length(bytes) > 1 << 28 or not Surroundings.random(&nonce) { return none }
+  let w = stack(MlsWires.Writer(to = &room[0..4]))
+  w.put32(u32(length(bytes) + 28))
+  for i in 0..12 { room[4 + i] = nonce[i] }
+  let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[16..]) else { return none }
+  let place = stack([u8; 512])
+  let path = path_in(v, name, &place)
+  if at == 0 {
+    if not Surroundings.keep_file(path, room[0..made + 16] else "") { return none }
+    return sat(made + 16)
+  }
+  let file = Surroundings.open_file(path, .goes_on)
+  if file == 0 { return none }
+  let is_written = Surroundings.write_file(file, at, room[0..made + 16] else "")
+  Surroundings.close_file(file)
+  return if is_written then sat(at + sat(made + 16)) else none
+}
+
+/// Reads the part of the file [name] that begins at [at] into [to]. Returns how long it is, and writes where the next
+/// one begins to [next]. There is none at the end, or behind a part that was not written to its end.
+export positional fn read(v: Vault, name: [u8], at: u64, to: &[u8], room: &[u8], next: &[u64; 1]) -> u64? {
+  let place = stack([u8; 512])
+  let file = Surroundings.open_file(path_in(v, name, &place), .reads)
+  if file == 0 { return none }
+  let front = stack([u8; 4])
+  var count: u64 = 0
+  if Surroundings.read_file(file, at, &front) == 4 {
+    let r = stack(MlsWires.Reader(rest = front))
+    count = r.take32()
+    if count > length(room) or Surroundings.read_file(file, sat(at + 4), &room[0..min(count, length(room))]) != count {
+      count = 0
+    }
+  }
+  Surroundings.close_file(file)
+  if count == 0 { return none }
+  next[0] = sat(at + sat(count + 4))
+  return unseal(v, name, room[0..count], &to)
+}
+
+/// The bytes at [place], which has [count] of them, as they lie there.
+export positional fn bytes_at(place: ptr, count: u64) -> &[u8] {
+  return view_from_pointer(&[u8], place, min(count, greatest(u32)))
+}

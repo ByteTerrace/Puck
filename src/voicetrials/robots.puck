@@ -1,0 +1,276 @@
+/// A device of a circle without a face, for trials with several programs: it does what the words say, one behind the
+/// other, and tells what it sees. It opens neither microphone nor loudspeaker.
+///
+///     voicerobot <folder> <what to do>...
+///
+///     first=<link>        comes in as the first one of a new host
+///     join=<link>         comes in by an invitation
+///     name=<name>         its name, before one of the two above
+///     invite=<file>       makes an invitation and writes its link there
+///     inviteself=<file>   the same for another device of the same person
+///     say=<words>         writes something in the first room
+///     await=<words>       waits until somebody has written this, 60 seconds at most
+///     people=<number>     waits until so many devices are in the circle
+///     speak=<file>        speaks this from the next `talk` on: samples of 16 bits at 48 kHz
+///     hear=<file>         writes what is heard there, for the left and the right ear
+///     talk=<seconds>      goes into the first room and talks
+///     out=<name>          takes somebody out
+///     wait=<seconds>
+///     show=               writes all lines of the first room
+raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, SoundWays, Surroundings, Tls, Vaults
+import Arenas
+import Circles
+import CircleWire
+import Engines
+import Invitations
+import Native
+import Os
+import Pages
+import Surroundings
+import Texts
+
+const words_most: u32 = 32
+const sound_most: u64 = 48000 * 2 * 2 * 3900
+
+struct Room { engine: Engines.Engine name: [u8; 64] name_count: u32 in 0..=64 hears: [u8; 1024] }
+
+positional fn say(text: [u8]) { let _ = Os.out(text = text) }
+
+positional fn told(text: [u8], count: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 300])))
+  w.write(text)
+  w.write_number(count)
+  w.write("\n")
+  say(w.shortened())
+}
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let word = stack([u8; 1024])
+  let folder = Os.argument(start = start, index = 1, to = &word) else { return 2 }
+  let e = &own.engine
+  if not Engines.open(&e, folder) {
+    say("nothing can be kept there\n")
+    return 1
+  }
+  e.stand.is_on = true
+  if not Engines.start(&e) { return 1 }
+  var code: u32 = 0
+  for i in 2..words_most {
+    let given = Os.argument(start = start, index = i, to = &word) else { break }
+    let cut = Texts.find(text = given, part = "=") else { continue }
+    if not act(&own, given[0..cut], given[cut + 1..]) {
+      say("FAILED ")
+      say(given)
+      say("\n")
+      code = 1
+      break
+    }
+  }
+  Engines.stop(&e)
+  return code
+}
+
+positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
+  let e = &own.engine
+  let c = &e.circle
+  if what == "name" {
+    own.name_count = u32(min(length(with), 64))
+    for i in 0..own.name_count { own.name[i] = with[i] else 0 }
+    return true
+  }
+  if what == "first" or what == "join" {
+    let i = stack(Invitations.Invitation)
+    if not Invitations.read_all(with, &i) { return false }
+    Engines.take(&e.lock)
+    // Another device of somebody says who that is behind the words.
+    let is_made = Engines.join(&e, own.name[0..own.name_count], u8(own.name_count & 255), &i, "", what == "first")
+    Engines.let_go(&e.lock)
+    if not is_made { return false }
+    return await(&own, 60, (o) { o.engine.circle.way == .inside and rooms_of(o.engine.circle) >= 1 })
+  }
+  if what == "invite" or what == "inviteself" {
+    let secret = stack([u8; Invitations.secret_bytes])
+    Engines.take(&e.lock)
+    let is_made = Circles.invite(&c, what == "inviteself", 24, &secret)
+    Engines.push(&e)
+    Engines.let_go(&e.lock)
+    let w = stack(Texts.Writer(to = stack([u8; 400])))
+    let place = stack(Texts.Writer(to = stack([u8; 300])))
+    place.write(e.caller.host[0..e.caller.host_count])
+    place.write(":")
+    place.write_number(e.caller.port)
+    Invitations.write_link(&w, place.shortened(), secret)
+    if not is_made or not await(&own, 20, (o) { is_quiet(o.engine.circle) }) { return false }
+    return write_file(with, w.shortened())
+  }
+  if what == "say" {
+    Engines.take(&e.lock)
+    let is_made = Circles.write(&c, 0, first_room(c), 0, with, "")
+    Engines.push(&e)
+    Engines.let_go(&e.lock)
+    return is_made and await(&own, 60, (o) { is_quiet(o.engine.circle) })
+  }
+  if what == "await" {
+    for _ in 0..6000 {
+      Engines.take(&e.lock)
+      let is_there = any(for i in 0..c.lines_count { Circles.words_of(c, c.lines[i]) == with })
+      Engines.let_go(&e.lock)
+      if is_there { return true }
+      Os.sleep_ms(milliseconds = 10)
+    }
+    return false
+  }
+  if what == "people" {
+    let number = Texts.parse_u64(text = with) else { return false }
+    for _ in 0..6000 {
+      Engines.take(&e.lock)
+      let count = count(for i in 0..Circles.people_most where c.people[i].is_there)
+      Engines.let_go(&e.lock)
+      if count == number { return true }
+      Os.sleep_ms(milliseconds = 10)
+    }
+    return false
+  }
+  if what == "speak" { return speak(&own, with) }
+  if what == "hear" {
+    for i in 0..1024 { own.hears[i] = with[i] else 0 }
+    e.stand.heard = Os.reserve(bytes = sound_most)
+    e.stand.heard_most = sound_most / 2
+    e.stand.heard_count = 0
+    return e.stand.heard != null
+  }
+  if what == "talk" {
+    let seconds = Texts.parse_u64(text = with) else { return false }
+    Engines.take(&e.lock)
+    Engines.talk(&e, 0, first_room(c))
+    Engines.let_go(&e.lock)
+    Os.sleep_ms(milliseconds = u32(min(seconds, 4000)) * 1000)
+    Engines.take(&e.lock)
+    let has_datagrams = e.caller.answered != 0
+    Engines.let_go(&e.lock)
+    // The clock at the first sample, so that two recordings can be laid beside each other.
+    told("begun ", e.stand.begun)
+    told("datagrams ", if has_datagrams then 1 else 0)
+    told("round in microseconds ", e.caller.round / 1000)
+    for i in 0..32 {
+      let v = &e.talk.voices[i]
+      if not v.is_there { continue }
+      told("voice of ", v.who)
+      told("  played ", v.tally.played)
+      told("  mended ", v.tally.repaired)
+      told("  made up ", v.tally.concealed)
+      told("  late ", v.tally.late)
+      told("  waits ms ", v.wants / 48)
+    }
+    Engines.take(&e.lock)
+    Engines.talk(&e, 0, CircleWire.nowhere)
+    Engines.let_go(&e.lock)
+    if e.stand.heard != null {
+      let file = stack([u8; 1024])
+      file = own.hears
+      let _ = Os.remove(path = address(file))
+      let to = Os.open_over(path = address(file))
+      let _ = Os.write(
+        file = to,
+        bytes = view_from_pointer([u8], e.stand.heard, min(e.stand.heard_count * 2, greatest(u32))),
+      )
+      Os.close(file = to)
+    }
+    return true
+  }
+  if what == "out" {
+    Engines.take(&e.lock)
+    let who = stack([u8; 16])
+    var is_there = false
+    for i in 0..Circles.people_most {
+      if c.people[i].is_there and Circles.text_of(c.people[i].name) == with {
+        who = c.people[i].who
+        is_there = true
+      }
+    }
+    if is_there { Circles.take_out(&c, who) }
+    Engines.push(&e)
+    Engines.let_go(&e.lock)
+    return is_there and await(&own, 20, (o) { is_quiet(o.engine.circle) })
+  }
+  if what == "wait" {
+    let seconds = Texts.parse_u64(text = with) else { return false }
+    Os.sleep_ms(milliseconds = u32(min(seconds, 4000)) * 1000)
+    return true
+  }
+  if what == "show" {
+    Engines.take(&e.lock)
+    for i in 0..c.lines_count {
+      if c.lines[i].sort != .text { continue }
+      say(Circles.words_of(c, c.lines[i]))
+      say("\n")
+    }
+    Engines.let_go(&e.lock)
+    return true
+  }
+  return false
+}
+
+positional fn first_room(c: Circles.Circle) -> u16 {
+  for i in 0..Circles.rooms_most { if c.rooms[i].is_there and c.rooms[i].group == 0 { return c.rooms[i].id } }
+  return 1
+}
+positional fn rooms_of(c: Circles.Circle) -> u32 {
+  return count(for i in 0..Circles.rooms_most where c.rooms[i].is_there)
+}
+// Whether everything that was said has got to the host.
+positional fn is_quiet(c: Circles.Circle) -> bool {
+  return c.way == .inside
+      and c.pending == .nothing
+      and not c.wants_out
+      and all(for i in 0..Circles.outbox_most { not c.outbox[i].is_there })
+}
+
+positional fn await(own: &Room, seconds: u32, is_so: fn(o: Room) -> bool) -> bool {
+  for _ in 0..min(seconds, 1000) * 100 {
+    Engines.take(&own.engine.lock)
+    let is_there = is_so(o = own)
+    Engines.let_go(&own.engine.lock)
+    if is_there { return true }
+    Os.sleep_ms(milliseconds = 10)
+  }
+  return false
+}
+
+positional fn speak(own: &Room, path: [u8]) -> bool {
+  let e = &own.engine
+  let name = stack([u8; 1024])
+  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  let file = Os.open_read(path = address(name))
+  if file == 0 { return false }
+  let at = Os.reserve(bytes = 1 << 28)
+  if at == null { return false }
+  let to = view_from_pointer(&[u8], at, 1 << 28)
+  var count: u64 in 0..=1 << 28 = 0
+  while count < 1 << 28 bound 1 << 28 else { return false } {
+    let got = Os.read(file = file, to = &to[count..]) else 0
+    if got == 0 { break }
+    count = min(sat(count + got), 1 << 28)
+  }
+  Os.close(file = file)
+  e.stand.spoken = at
+  e.stand.spoken_count = count / 2
+  e.stand.at = 0
+  return true
+}
+
+positional fn write_file(path: [u8], text: [u8]) -> bool {
+  let name = stack([u8; 1024])
+  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  let _ = Os.remove(path = address(name))
+  let file = Os.open_over(path = address(name))
+  let is_written = file != 0 and Os.write(file = file, bytes = text)
+  Os.close(file = file)
+  return is_written
+}

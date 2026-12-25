@@ -68,8 +68,10 @@ export positional fn clean(
       c.least[i] = c.next[i]
       c.next[i] = c.smooth[i]
     }
-    // Where it is much louder than the quietest, somebody speaks, and the noise stays as it was.
-    let rate: float32 = if c.count < 20 then 0.3 else if c.smooth[i] > 5.0 * c.least[i] + 0.0000001 then 0.0 else 0.05
+    // At first the noise is the quietest that there was, since somebody can speak from the first moment on. Later it follows
+    // slowly, and where it is much louder than the quietest somebody speaks and the noise stays as it was.
+    if c.count < 100 { c.noise[i] = 1.5 * c.least[i] }
+    let rate: float32 = if c.count < 100 or c.smooth[i] > 5.0 * c.least[i] + 0.0000001 then 0.0 else 0.05
     c.noise[i] = c.noise[i] + rate * (power - c.noise[i])
   }
 

@@ -84,7 +84,7 @@ export struct Relay {
   invited: [Invited; CircleWire.invitations_most]
   strangers: [Stranger; strangers_most]
   sessions: [Session; CircleWire.sessions_most]
-  box: u64 = 0                                 /// Where datagrams go out, or 0.
+  box: u64 = 0                                 /// Where datagrams go out, a box of [Surroundings.open_door], or 0.
   salt: u32 = 0
   passed: u64 = 0                              /// Frames that went on to somebody, and those that had to be left out.
   dropped: u64 = 0

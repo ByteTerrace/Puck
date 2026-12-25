@@ -1,0 +1,211 @@
+/// The microphone and the loudspeaker of Linux for a talk, by ALSA (pcm.h), which PipeWire and PulseAudio take the
+/// place of where they run, in blocks of 10 ms at 48 kHz. The calls are those of the module for Windows.
+///
+/// The module is raw because the library takes addresses.
+raw module SoundWays
+import Bytes
+import Os
+
+export const block: u32 = 480
+export const names_most: u32 = 16
+export const name_most: u32 = 96
+
+foreign c {
+  fn snd_open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32
+  fn snd_set(pcm: ptr, format: i32, access: i32, channels: u32, rate: u32, resample: i32, long: u32) -> i32
+  fn snd_room(pcm: ptr) -> i64
+  fn snd_move(pcm: ptr, samples: ptr, count: u64) -> i64
+  fn snd_recover(pcm: ptr, why: i32, silent: i32) -> i32
+  fn snd_do(pcm: ptr) -> i32
+  fn snd_delay(pcm: ptr, out: ptr) -> i32
+  fn snd_hints(card: i32, kind: ptr, out: ptr) -> i32
+  fn snd_hint(hint: ptr, id: ptr) -> ptr
+  fn snd_free(hints: ptr) -> i32
+  fn free(at_place: ptr)
+}
+
+export struct Name { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
+
+export struct Side { pcm: ptr = null tried: u64 = 0 wanted: Name }
+
+export struct Ways {
+  mic: Side
+  speaker: Side
+  heard: [float32; 4800]
+  heard_count: u32 in 0..=4800 = 0
+  is_silent: bool = false
+}
+
+positional fn alsa(name: ptr) -> ptr { return Os.symbol(library = "libasound.so.2", name = name) }
+
+/// Writes the name of the [nth] microphone or loudspeaker that is there to [to]. Returns `false` behind the last one.
+export positional fn list(w: &Ways, is_mic: bool, nth: u32, to: &Name) -> bool {
+  let all = stack([u64; 1])
+  let hints = alsa("snd_device_name_hint")
+  let asks = alsa("snd_device_name_get_hint")
+  if hints == null or asks == null or snd_hints(at = hints, card = -1, kind = "pcm", out = address(all)) < 0 {
+    return false
+  }
+  var number: u32 = 0
+  var is_found = false
+  for i in 0..512 {
+    let hint = load(ptr, ptr(all[0]) + 8 * u64(i))
+    if hint == null or is_found { break }
+    let name = snd_hint(at = asks, hint = hint, id = "NAME")
+    let way = snd_hint(at = asks, hint = hint, id = "IOID")
+    if name != null {
+      // Without a word it goes in both directions.
+      let sort: [u8] = if way == null then "" else Bytes.borrow_c_string(p = way)
+      let own = Bytes.borrow_c_string(p = name)
+      if (sort == "" or sort == (if is_mic then "Input" else "Output")) and own != "null" and length(own) < name_most {
+        if number == nth {
+          for k in 0..length(own) { to.bytes[k] = own[k] }
+          to.count = u32(length(own))
+          is_found = true
+        }
+        number = sat(number + 1)
+      }
+      free(at = Os.symbol(library = "libc.so.6", name = "free"), at_place = name)
+    }
+    if way != null { free(at = Os.symbol(library = "libc.so.6", name = "free"), at_place = way) }
+  }
+  let _ = snd_free(at = alsa("snd_device_name_free_hint"), hints = ptr(all[0]))
+  return is_found
+}
+
+positional fn open_side(s: &Side, is_mic: bool) -> bool {
+  let opens = alsa("snd_pcm_open")
+  let sets = alsa("snd_pcm_set_params")
+  if opens == null or sets == null { return false }
+  let place = stack([u64; 1])
+  let name = stack([u8; name_most + 1])
+  for i in 0..s.wanted.count { name[i] = s.wanted.bytes[i] }
+  // SND_PCM_STREAM_CAPTURE is 1, and SND_PCM_NONBLOCK is 1.
+  let stream: i32 = if is_mic then 1 else 0
+  if snd_open(
+    at = opens,
+    out = address(place),
+    name = if s.wanted.count == 0 then "default" else address(name),
+    stream = stream,
+    mode = 1,
+  ) < 0 {
+    return false
+  }
+  s.pcm = ptr(place[0])
+  // SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED and 40 ms.
+  if snd_set(
+    at = sets,
+    pcm = s.pcm,
+    format = 14,
+    access = 3,
+    channels = if is_mic then 1 else 2,
+    rate = 48000,
+    resample = 1,
+    long = 40000,
+  ) < 0 {
+    close_side(&s)
+    return false
+  }
+  if is_mic { let _ = snd_do(at = alsa("snd_pcm_start"), pcm = s.pcm) }
+  return true
+}
+
+positional fn close_side(s: &Side) {
+  if s.pcm != null { let _ = snd_do(at = alsa("snd_pcm_close"), pcm = s.pcm) }
+  s.pcm = null
+}
+
+/// Chooses devices by their names, or the usual ones with empty names. The next [wait] opens them.
+export positional fn choose(w: &Ways, mic: Name, speaker: Name) {
+  close(&w)
+  w.mic.wanted = mic
+  w.speaker.wanted = speaker
+  w.mic.tried = 0
+  w.speaker.tried = 0
+}
+
+/// Lets go of both devices.
+export positional fn close(w: &Ways) {
+  close_side(&w.mic)
+  close_side(&w.speaker)
+  w.heard_count = 0
+}
+
+/// Waits a little, and brings back what went away.
+export positional fn wait(w: &Ways) {
+  let now = Os.now_ns()
+  for k in 0..2 {
+    let s = if k == 0 then &w.mic else &w.speaker
+    if s.pcm != null or w.is_silent or (s.tried != 0 and now < sat(s.tried + 1000000000)) { continue }
+    s.tried = now
+    let _ = open_side(&s, k == 0)
+  }
+  // Two devices have no event in common here, so this looks every 3 ms.
+  Os.sleep_ms(milliseconds = if w.mic.pcm == null and w.speaker.pcm == null then 10 else 3)
+  if w.mic.pcm == null { return }
+  let room = stack([float32; block])
+  for _ in 0..8 {
+    let got = snd_move(at = alsa("snd_pcm_readi"), pcm = w.mic.pcm, samples = address(room), count = block)
+    // EAGAIN is 11.
+    if got == -11 or got == 0 { return }
+    if got < 0 {
+      let why = i32(clamp(got, -1000, 0))
+      if snd_recover(at = alsa("snd_pcm_recover"), pcm = w.mic.pcm, why = why, silent = 1) < 0 {
+        close_side(&w.mic)
+      } else {
+        let _ = snd_do(at = alsa("snd_pcm_start"), pcm = w.mic.pcm)
+      }
+      return
+    }
+    for i in 0..min(u64(got), block) {
+      let at = w.heard_count
+      if at >= 4800 { break }
+      w.heard[at] = room[i]
+      w.heard_count = at + 1
+    }
+  }
+}
+
+/// Takes the next 10 ms of the microphone into [to], or returns `false` if they are not there yet.
+export positional fn take(w: &Ways, to: &[float32; block]) -> bool {
+  if w.heard_count < block { return false }
+  for i in 0..block { to[i] = w.heard[i] }
+  let left = sat(w.heard_count - block)
+  for i in 0..left { w.heard[i] = w.heard[i + block] else { break } }
+  w.heard_count = min(left, 4800)
+  return true
+}
+
+/// Whether the loudspeaker is to get another 10 ms now.
+export positional fn wants(w: &Ways) -> bool {
+  let s = &w.speaker
+  if s.pcm == null { return false }
+  let room = snd_room(at = alsa("snd_pcm_avail_update"), pcm = s.pcm)
+  if room < 0 {
+    if snd_recover(at = alsa("snd_pcm_recover"), pcm = s.pcm, why = i32(clamp(room, -1000, 0)), silent = 1) < 0 {
+      close_side(&s)
+    }
+    return true
+  }
+  // The buffer has 40 ms, of which 20 are kept full.
+  return room >= 1920 - 960
+}
+
+/// Plays 10 ms.
+export positional fn play(w: &Ways, left: [float32; block], right: [float32; block]) {
+  let s = &w.speaker
+  if s.pcm == null { return }
+  let sound = stack([float32; 2 * block])
+  for i in 0..block {
+    sound[2 * i] = left[i]
+    sound[2 * i + 1] = right[i]
+  }
+  let done = snd_move(at = alsa("snd_pcm_writei"), pcm = s.pcm, samples = address(sound), count = block)
+  if done < 0 {
+    if snd_recover(at = alsa("snd_pcm_recover"), pcm = s.pcm, why = i32(clamp(done, -1000, 0)), silent = 1) < 0 {
+      close_side(&s)
+    }
+    return
+  }
+  let _ = snd_do(at = alsa("snd_pcm_start"), pcm = s.pcm)
+}

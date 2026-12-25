@@ -167,7 +167,9 @@ export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
 export const waits_most: u32 = 64
 
 /// A socket that [wait] waits for: until something can be read, and if it [sends] until more can go out as well.
-export struct Watched { socket: u64 = 0 sends: bool = false reads: bool = false can_send: bool = false is_over: bool = false }
+export struct Watched {
+  socket: u64 = 0 sends: bool = false reads: bool = false can_send: bool = false is_over: bool = false
+}
 
 /// Waits until one of [all] is ready, [milliseconds] at most, and writes down which are.
 export positional fn wait(all: &[Watched], milliseconds: u32) {

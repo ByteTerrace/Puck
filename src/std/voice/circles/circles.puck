@@ -29,7 +29,7 @@ export const name_most: u32 = 32
 export const text_most: u32 = 8000
 const words_most: u32 = 8 << 20
 const out_most: u32 = 262144
-const outbox_most: u32 = 32
+export const outbox_most: u32 = 32
 const packages_most: u32 = 4
 const doors_most: u32 = 4
 
@@ -186,6 +186,7 @@ export struct Circle {
   lines_count: u32 in 0..=lines_most = 0
   words: [u8; words_most]
   words_count: u32 in 0..=words_most = 0
+  lines_dirty: bool = false          /// Whether a line changed that was there before.
   outbox: [Waiting; outbox_most]
   number: u32 = 0
   talk_group: u32 in 0..groups_most = 0
@@ -206,6 +207,13 @@ export struct Circle {
 }
 
 // ---- The one here
+
+/// Brings a circle into order whose memory came as zeros, before anything is read into it.
+export positional fn prepare(c: &Circle) {
+  c.way = .apart
+  c.talk_room = CircleWire.nowhere
+  for i in 0..people_most { c.people[i].room = CircleWire.nowhere }
+}
 
 /// Makes this device one of a new person, or with [with] another one of the person who has that number.
 export positional fn begin(c: &Circle, name: [u8], hue: u8, with: [u8]) -> bool {
@@ -809,6 +817,7 @@ positional fn do_say(
       let i = line_of(c, g, entry) else { return }
       let line = &c.lines[i]
       if q.is_bad or line.who != who or line.sort != .text { return }
+      c.lines_dirty = true
       if what == .unsay {
         line.is_gone = true
         for k in 0..line.count { c.words[line.at + k] = 0 else { break } }
@@ -952,6 +961,7 @@ positional fn drop_old(c: &Circle) {
   let rest = sat(c.words_count - from)
   for i in 0..rest { c.words[i] = c.words[from + i] else { break } }
   c.words_count = min(rest, words_most)
+  c.lines_dirty = true
 }
 
 positional fn add_line(
@@ -993,6 +1003,23 @@ positional fn add_line(
     r.last = number
     if who == c.who { r.read = number } else if names(c, words) { r.mentions = sat(r.mentions + 1) }
   }
+}
+
+/// Puts back a [line] that was kept.
+export positional fn put_line(c: &Circle, line: Line, words: [u8], files: [u8]) {
+  let at = add_words(&c, words)
+  let more_at = add_words(&c, files)
+  let place = c.lines_count
+  if place >= lines_most { return }
+  c.lines[place] = line
+  c.lines[place].at = at
+  c.lines[place].more_at = more_at
+  c.lines_count = place + 1
+}
+
+/// The row of files of [line].
+export positional fn files_of(c: Circle, line: Line) -> [u8] {
+  return (c.words[line.more_at..] else "")[0..line.more_count] else ""
 }
 
 /// Whether [words] name the one here, by an `@` and the name.

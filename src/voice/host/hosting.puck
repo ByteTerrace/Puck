@@ -178,12 +178,12 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
   }
   let port = stack([u32; 1])
   let door = Doors.open(false, wishes.port, wishes.near, port)
-  let box = Doors.open(true, wishes.port, wishes.near, port)
+  own.relay.box = Surroundings.open_door(true, wishes.port, wishes.near, port)
+  let box = Native.socket_of(own.relay.box)
   if door == 0 or box == 0 {
     say("The port is taken by another program.\n")
     return 1
   }
-  own.relay.box = box
   let w = stack(Texts.Writer(to = stack([u8; 200])))
   w.write("The host is at port ")
   w.write_number(port[0])

@@ -1,0 +1,457 @@
+/// The running part of the voice program without its picture: a circle with its connection in one thread, the sound of
+/// the room in another, and both kept on the disk. Whoever shows it holds [Engine.lock] while looking at the circle.
+///
+/// The devices are those of [SoundWays], or stand-ins: a file that is spoken, and one that gets what is heard. Then
+/// nothing opens a microphone and nothing is to be heard.
+///
+/// The module is raw because threads share an engine by its address.
+raw module Engines
+import Callers
+import CircleWire
+import Circles
+import Invitations
+import MlsWires
+import SFrames
+import SoundWays
+import Spectra
+import Surroundings
+import Talks
+import Vaults
+
+const block: u32 = Talks.block
+const frames_most: u32 = 128
+const file_room: u32 = 16 << 20
+
+/// A lock that a thread takes for a short time. 0 is free, 1 is taken, and 2 says that somebody waits.
+export struct Lock { word: u32 = 0 }
+
+export positional fn take(l: &Lock) {
+  if atomic_compare_exchange(u32, at = address(l.word), expected = 0, value = 1) == 0 { return }
+  while atomic_exchange(u32, address(l.word), 2) != 0 unbounded { Surroundings.wait(address(l.word), 2, 1000000000) }
+}
+
+export positional fn let_go(l: &Lock) {
+  if atomic_exchange(u32, address(l.word), 0) == 2 { Surroundings.wake(address(l.word)) }
+}
+
+export struct Frame { count: u32 in 0..=CircleWire.frame_most = 0 bytes: [u8; CircleWire.frame_most] }
+
+/// What stands in for the devices. Both have samples of 16 bits, 48,000 a second.
+export struct Stand {
+  is_on: bool = false
+  spoken: ptr = null
+  spoken_count: u64 in 0..=1 << 40 = 0
+  heard: ptr = null
+  heard_most: u64 = 0
+  heard_count: u64 in 0..=1 << 40 = 0
+  at: u64 = 0
+  next: u64 = 0
+  begun: u64 = 0                    /// The clock when the first sample was spoken.
+  plays: u64 = 0                    /// When the next 10 ms are to be played.
+}
+
+export struct Engine {
+  lock: Lock                         /// For the circle and its connection.
+  sound_lock: Lock                   /// For the talk.
+  circle: Circles.Circle
+  caller: Callers.Caller
+  talk: Talks.Talk
+  ways: SoundWays.Ways
+  stand: Stand
+  vault: Vaults.Vault
+  came: [Frame; frames_most]           /// Frames on their way from the network to the ear.
+  came_put: u32 = 0
+  came_taken: u32 = 0
+  played: [[float32; block]; 8]      /// What the loudspeaker got last, which the microphone will hear.
+  played_put: u32 = 0
+  played_taken: u32 = 0
+  bell: u32 = 0                      /// Rises when something was said that has to go out.
+  ends: u32 = 0
+  running: u32 = 0
+  saw: u32 = 0                       /// What of the circle is on the disk.
+  saved_at: u64 = 0
+  lines_saved: u32 = 0
+  lines_file: u64 = 0
+  keys_seen: u32 = 0
+  is_awake: bool = true              /// Whether somebody looks at the program.
+  hearing: [Talks.Hearing; Circles.people_most]        /// How each device is heard, by its place.
+  loud: [float32; Circles.people_most]                 /// And how loud the one here wants it.
+  file: [u8; file_room]
+  room: [u8; file_room]
+}
+
+// ---- On the disk
+
+const magic: [u8] = "puck device 1\n"
+
+positional fn put_raw(w: &MlsWires.Writer, place: ptr, count: u64) { w.put(Vaults.bytes_at(place, count)) }
+
+positional fn take_raw(r: &MlsWires.Reader, place: ptr, count: u64) {
+  let own = r.take(count)
+  let to = &Vaults.bytes_at(place, count)
+  if length(own) == count { for i in 0..count { to[i] = own[i] else { return } } }
+}
+
+/// Keeps who this is, the keys and what is known of the circle. The words go to a file of their own.
+export positional fn save(e: &Engine) -> bool {
+  let c = &e.circle
+  let w = stack(MlsWires.Writer(to = e.file))
+  w.put(magic)
+  w.put16(u16(Circles.groups_most))
+  put_raw(&w, address(c.signer), size(c.signer))
+  w.put(c.who)
+  put_raw(&w, address(c.name), size(c.name))
+  w.put8(c.hue)
+  w.put8(if c.has_invitation then 1 else 0)
+  w.put8(if c.is_founder then 1 else 0)
+  w.put(c.secret)
+  put_raw(&w, address(c.package), size(c.package))
+  w.put_row(e.caller.host[0..e.caller.host_count])
+  w.put32(e.caller.port)
+  for g in 0..Circles.groups_most {
+    w.put8(if c.groups[g].is_there then 1 else 0)
+    if c.groups[g].is_there { put_raw(&w, address(c.groups[g]), size(c.groups[g])) }
+  }
+  put_raw(&w, address(c.people), size(c.people))
+  put_raw(&w, address(c.rooms), size(c.rooms))
+  put_raw(&w, address(c.invited), size(c.invited))
+  put_raw(&w, address(c.left), size(c.left))
+  put_raw(&w, address(c.outbox), size(c.outbox))
+  put_raw(&w, address(e.loud), size(e.loud))
+  if w.is_full { return false }
+  return Vaults.keep(e.vault, "device", w.written(), &e.room) and save_lines(&e)
+}
+
+// Lines go behind the ones that are there. Where one of those changed, all are written anew, so that what was taken back is
+// not on the disk any more.
+positional fn save_lines(e: &Engine) -> bool {
+  let c = &e.circle
+  if c.lines_dirty or c.lines_count < e.lines_saved {
+    c.lines_dirty = false
+    e.lines_saved = 0
+    e.lines_file = 0
+  }
+  while e.lines_saved < c.lines_count bound Circles.lines_most else { return false } {
+    let w = stack(MlsWires.Writer(to = e.file))
+    var i = e.lines_saved
+    while i < c.lines_count and w.at < 1 << 20 bound Circles.lines_most else { return false } {
+      put_raw(&w, address(c.lines[i]), size(c.lines[i]))
+      w.put_row(Circles.words_of(c, c.lines[i]))
+      w.put_row(Circles.files_of(c, c.lines[i]))
+      i = i + 1
+    }
+    e.lines_file = Vaults.add(e.vault, "words", e.lines_file, w.written(), &e.room) else { return false }
+    e.lines_saved = i
+  }
+  return true
+}
+
+/// Reads what [save] kept. Returns `false` if this device is new here.
+export positional fn read_kept(e: &Engine) -> bool {
+  let c = &e.circle
+  let count = Vaults.load(e.vault, "device", &e.file, &e.room) else { return false }
+  let r = stack(MlsWires.Reader(rest = e.file[0..count] else ""))
+  if r.take(length(magic)) != magic or r.take16() != Circles.groups_most { return false }
+  take_raw(&r, address(c.signer), size(c.signer))
+  take_raw(&r, address(c.who), size(c.who))
+  take_raw(&r, address(c.name), size(c.name))
+  c.hue = r.take8()
+  c.has_invitation = r.take8() == 1
+  c.is_founder = r.take8() == 1
+  take_raw(&r, address(c.secret), size(c.secret))
+  take_raw(&r, address(c.package), size(c.package))
+  let host = r.take_row()
+  Callers.open(&e.caller, host, r.take32())
+  for g in 0..Circles.groups_most { if r.take8() == 1 { take_raw(&r, address(c.groups[g]), size(c.groups[g])) } }
+  take_raw(&r, address(c.people), size(c.people))
+  take_raw(&r, address(c.rooms), size(c.rooms))
+  take_raw(&r, address(c.invited), size(c.invited))
+  take_raw(&r, address(c.left), size(c.left))
+  take_raw(&r, address(c.outbox), size(c.outbox))
+  take_raw(&r, address(e.loud), size(e.loud))
+  if r.is_bad { return false }
+  var at: u64 = 0
+  let next = stack([u64; 1])
+  while true bound 1 << 20 else { return true } {
+    let some = Vaults.read(e.vault, "words", at, &e.file, &e.room, next) else { break }
+    let q = stack(MlsWires.Reader(rest = e.file[0..some] else ""))
+    while length(q.rest) > 0 and not q.is_bad bound Circles.lines_most + 1 else { break } {
+      let line = stack(Circles.Line)
+      take_raw(&q, address(line), size(line))
+      let words = q.take_row()
+      let files = q.take_row()
+      if not q.is_bad { Circles.put_line(&c, line, words, files) }
+    }
+    at = next[0]
+  }
+  e.lines_file = at
+  e.lines_saved = c.lines_count
+  c.lines_dirty = false
+  return true
+}
+
+// ---- Beginning
+
+/// Opens the device that is kept in [folder]. Returns `false` if nothing can be kept there. A new device has no name
+/// yet, and then [join] makes it one of a circle.
+export positional fn open(e: &Engine, folder: [u8]) -> bool {
+  if not Vaults.open(&e.vault, folder) { return false }
+  Circles.prepare(&e.circle)
+  e.is_awake = true
+  for i in 0..Circles.people_most {
+    e.loud[i] = 1.0
+    e.hearing[i] = Talks.Hearing()
+  }
+  let _ = read_kept(&e)
+  let chance = stack([u8; 4])
+  if not Surroundings.random(&chance) { return false }
+  return Talks.begin(&e.talk, load(u32, chance))
+}
+
+/// Whether this device is one of a circle, or on its way into one.
+export positional fn is_known(e: &Engine) -> bool { return e.circle.name.count != 0 }
+
+/// Makes this device one of the circle that [invitation] is for. The first one of all is the [founder].
+export positional fn join(
+  e: &Engine,
+  name: [u8],
+  hue: u8,
+  invitation: &Invitations.Invitation,
+  who: [u8],
+  founder: bool,
+) -> bool {
+  let c = &e.circle
+  if not Circles.begin(&c, name, hue, who) { return false }
+  c.secret = invitation.secret
+  c.has_invitation = true
+  c.is_founder = founder
+  Callers.open(&e.caller, invitation.host, invitation.port)
+  return save(&e)
+}
+
+/// Starts the threads.
+export positional fn start(e: &Engine) -> bool {
+  let _ = atomic_add(u32, address(e.running), 2)
+  return Surroundings.thread(address(run_net), address(e), 4 << 20)
+      and Surroundings.thread(address(run_sound), address(e), 2 << 20)
+}
+
+/// Ends the threads and keeps everything.
+export positional fn stop(e: &Engine) {
+  let _ = atomic_exchange(u32, address(e.ends), 1)
+  ring(&e)
+  while atomic_add(u32, address(e.running), 0) != 0 bound 1000 else { return } { Surroundings.sleep(5) }
+  let _ = save(&e)
+}
+
+positional fn ring(e: &Engine) {
+  let _ = atomic_add(u32, address(e.bell), 1)
+  Surroundings.wake(address(e.bell))
+}
+
+/// Sends what was just said. The caller holds the lock.
+export positional fn push(e: &Engine) {
+  Callers.flush(&e.circle, &e.caller, Surroundings.now())
+  ring(&e)
+}
+
+// ---- The network
+
+fn run_net(given: ptr) -> u32 {
+  let e = &Engine(given)
+  while atomic_add(u32, address(e.ends), 0) == 0 unbounded {
+    if e.circle.name.count == 0 {
+      Surroundings.wait(address(e.bell), atomic_add(u32, address(e.bell), 0), 200000000)
+      continue
+    }
+    net_step(&e)
+  }
+  take(&e.lock)
+  Callers.close(&e.circle, &e.caller)
+  let_go(&e.lock)
+  let _ = atomic_add(u32, address(e.running), greatest(u32))
+  return 0
+}
+
+/// One turn of the network.
+export positional fn net_step(e: &Engine) {
+  let now = Surroundings.now()
+  if e.caller.link == 0 {
+    if e.circle.way == .refused or not Callers.is_time(e.caller, now, e.is_awake) {
+      Surroundings.wait(address(e.bell), atomic_add(u32, address(e.bell), 0), 200000000)
+      return
+    }
+    // Finding the host can take seconds, and nobody waits for it.
+    let link = Callers.dial(&e.caller)
+    take(&e.lock)
+    Callers.meet(&e.circle, &e.caller, link)
+    let_go(&e.lock)
+    return
+  }
+  // The connection wakes this at once, and sound and words go out by whoever has them.
+  Callers.wait(e.caller, sat(now + 20000000))
+  take(&e.lock)
+  Callers.pump(&e.circle, &e.caller)
+  let frame = stack([u8; CircleWire.frame_most])
+  for _ in 0..64 {
+    let count = Circles.take_frame(&e.circle, &frame)
+    if count == 0 { break }
+    let put = e.came_put
+    if wrap(put - atomic_add(u32, address(e.came_taken), 0)) >= frames_most { continue }
+    e.came[put % frames_most].count = count
+    e.came[put % frames_most].bytes = frame
+    let _ = atomic_exchange(u32, address(e.came_put), wrap(put + 1))
+  }
+  use_keys(&e)
+  let has_news = e.circle.changes != e.saw and sat(now - e.saved_at) > 400000000
+  if has_news {
+    e.saw = e.circle.changes
+    e.saved_at = now
+    let _ = save(&e)
+  }
+  let_go(&e.lock)
+}
+
+// The keys for sound go by those of the group in which the one here talks.
+positional fn use_keys(e: &Engine) {
+  let c = &e.circle
+  if c.talk_room == CircleWire.nowhere or not c.groups[c.talk_group].is_there { return }
+  let g = c.talk_group
+  let base = stack([u8; 16])
+  if e.talk.has_base[0]
+      and e.talk.epoch[0] == c.groups[g].group.number
+      and e.talk.own == c.groups[g].group.own
+      and e.keys_seen == u32(g) + 1 {
+    return
+  }
+  if not SFrames.base_of(c.groups[g].group, &base) { return }
+  take(&e.sound_lock)
+  let _ = Talks.use_keys(&e.talk, base, c.groups[g].group.number, c.groups[g].group.own)
+  let_go(&e.sound_lock)
+  e.keys_seen = u32(g) + 1
+}
+
+// ---- The sound
+
+fn run_sound(given: ptr) -> u32 {
+  let e = &Engine(given)
+  while atomic_add(u32, address(e.ends), 0) == 0 unbounded { sound_step(&e) }
+  SoundWays.close(&e.ways)
+  let _ = atomic_add(u32, address(e.running), greatest(u32))
+  return 0
+}
+
+/// Goes into a room to talk, or out of all. The caller holds the lock.
+export positional fn talk(e: &Engine, g: u32 in 0..Circles.groups_most, room: u16) {
+  Circles.talk(&e.circle, g, room)
+  take(&e.sound_lock)
+  Talks.leave(&e.talk)
+  let_go(&e.sound_lock)
+  use_keys(&e)
+  push(&e)
+}
+
+/// One turn of the sound: what came is taken in, the loudspeaker gets what it wants, and what the microphone has goes
+/// out.
+export positional fn sound_step(e: &Engine) {
+  if e.circle.talk_room == CircleWire.nowhere {
+    // Nobody talks: no device is open, and nothing happens here.
+    SoundWays.close(&e.ways)
+    e.stand.next = 0
+    Surroundings.sleep(20)
+    return
+  }
+  if e.stand.is_on { stand_wait(&e) } else { SoundWays.wait(&e.ways) }
+  take_in(&e)
+  for _ in 0..8 {
+    if not (if e.stand.is_on then stand_wants(&e) else SoundWays.wants(&e.ways)) { break }
+    let left = stack([float32; block])
+    let right = stack([float32; block])
+    take(&e.sound_lock)
+    Talks.hear(&e.talk, &left, &right)
+    let_go(&e.sound_lock)
+    let own = &e.played[e.played_put % 8]
+    for i in 0..block { own[i] = 0.5 * (left[i] + right[i]) }
+    e.played_put = wrap(e.played_put + 1)
+    if wrap(e.played_put - e.played_taken) > 6 { e.played_taken = wrap(e.played_put - 3) }
+    if e.stand.is_on { stand_play(&e, left, right) } else { SoundWays.play(&e.ways, left, right) }
+  }
+  for _ in 0..8 {
+    let heard = stack([float32; block])
+    if not (if e.stand.is_on then stand_take(&e, &heard) else SoundWays.take(&e.ways, &heard)) { break }
+    let played = stack([float32; block])
+    if e.played_taken != e.played_put {
+      played = e.played[e.played_taken % 8]
+      e.played_taken = wrap(e.played_taken + 1)
+    }
+    let frame = stack([u8; Talks.frame_bytes])
+    take(&e.sound_lock)
+    let count = Talks.speak(&e.talk, heard, played, &frame)
+    let_go(&e.sound_lock)
+    if count == 0 { continue }
+    take(&e.lock)
+    Callers.send_frame(&e.circle, &e.caller, frame[0..count] else "")
+    let_go(&e.lock)
+  }
+}
+
+positional fn take_in(e: &Engine) {
+  take(&e.sound_lock)
+  while e.came_taken != atomic_add(u32, address(e.came_put), 0) bound frames_most + 1 else {
+    let_go(&e.sound_lock)
+    return
+  } {
+    let one = &e.came[e.came_taken % frames_most]
+    Talks.take(&e.talk, one.bytes[0..one.count])
+    let _ = atomic_exchange(u32, address(e.came_taken), wrap(e.came_taken + 1))
+  }
+  for i in 0..Talks.voices_most {
+    let v = &e.talk.voices[i]
+    if not v.is_there { continue }
+    v.hearing = e.hearing[v.who]
+    v.hearing.loud = v.hearing.loud * e.loud[v.who]
+  }
+  let_go(&e.sound_lock)
+}
+
+// ---- Stand-ins
+
+positional fn stand_wait(e: &Engine) {
+  let s = &e.stand
+  let now = Surroundings.now()
+  if s.next == 0 {
+    s.next = now
+    s.begun = now
+    s.plays = now
+  }
+  if s.next > now { Surroundings.sleep(u32(min(sat(sat(s.next - now) + 999999) / 1000000, 100))) }
+}
+
+positional fn stand_wants(e: &Engine) -> bool {
+  if e.stand.plays > Surroundings.now() { return false }
+  e.stand.plays = sat(e.stand.plays + 10000000)
+  return true
+}
+
+positional fn stand_take(e: &Engine, to: &[float32; block]) -> bool {
+  let s = &e.stand
+  if s.next > Surroundings.now() { return false }
+  s.next = sat(s.next + 10000000)
+  for i in 0..block {
+    let at = s.at + i else 0
+    to[i] = if at < s.spoken_count then float32(load(i16, s.spoken + 2 * at)) * 0.0000305 else 0.0
+  }
+  s.at = sat(s.at + block)
+  return true
+}
+
+positional fn stand_play(e: &Engine, left: [float32; block], right: [float32; block]) {
+  let s = &e.stand
+  if s.heard == null { return }
+  for i in 0..block {
+    if s.heard_count + 2 > s.heard_most { return }
+    store(i16, s.heard + 2 * s.heard_count, i16(clamp(Spectra.nearest(left[i] * 32767.0), -32768, 32767)))
+    store(i16, s.heard + 2 * s.heard_count + 2, i16(clamp(Spectra.nearest(right[i] * 32767.0), -32768, 32767)))
+    s.heard_count = min(s.heard_count + 2, 1 << 40)
+  }
+}
