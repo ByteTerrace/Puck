@@ -9,8 +9,8 @@ import Blueprints
 import KeptModules
 import Lists
 import Pens
+import PlanDigests
 import Sessions
-import Sha256
 import Shell
 import Texts
 
@@ -20,23 +20,14 @@ export struct Known { schema: [u8] names: [Shell.Path] budget: [u8] }
 // The times of a pass in one report, in hundredths of a microsecond.
 struct Time { report: u32 of: [u8] middle: u64 mean: u64 longest: u64 }
 
-// Where the first section of a plan begins, behind its sizes.
-const sections: u64 = 32
-
 /// Adds the plan [bytes], which [Builds.compose] made of the world at [at] of [s], to those that [say] knows.
 export positional fn know(m: &Shell.Shell, s: &Sessions.Session, at: u32, bytes: [u8], to: &Lists.List(Known)) {
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
   p.read(bytes, &m.room.from)
-  let sizes = bytes[16..24] else { return }
   if not Blueprints.pass(&p, &plan) { return }
-  let begin = sat(sections + u64(load(u32, sizes)))
-  let drawn = bytes[begin..sat(begin + u64(load(u32, sizes[4..])))] else { return }
-  let h = stack(Sha256.Hasher)
   let digest = stack([u8; 32])
-  h.update("puck.present.v1\0")
-  h.update(drawn)
-  h.finish(digest)
+  PlanDigests.presentation(plan = bytes, out = digest)
   let names = stack(Lists.List(Shell.Path))
   let blocks = plan.blocks
   for k in 1..length(blocks) {

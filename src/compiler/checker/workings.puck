@@ -166,14 +166,31 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     let compares = sign == "==" or sign == "!="
     if not compares and c.tree.tokens.token(token).kind != .Name { continue }
     let what = if compares then Alike.equality(&c) else meaning(&c, token, own.end)
-    if what.means == .function {
-      // Which instance it is depends on the types there, so all of them are met.
-      let all = c.versions_of(what.at)
-      for k in 0..all.count { meet(&c, &w, Next(task = .write, at = wrap(all.at + k))) }
+    let by_type = not compares and is_of_type(&c, token, own.end)
+    if what.means == .function { meet_all(&c, &w, what.at) }
+    if by_type {
+      for home in c.modules.used() {
+        let one = c.meaning(Imports.under(&c, c.names.text(home), sign))
+        if one.means == .function { meet_all(&c, &w, one.at) }
+      }
     }
     if what.means == .constant { meet(&c, &w, Next(task = .constant, at = what.at)) }
   }
   return Next()
+}
+
+// Meets the function [at]. Which instance it is depends on the types there, so all of them are met.
+positional fn meet_all(c: &Checking.Checking, w: &Work, at: u32) {
+  let all = c.versions_of(at)
+  for k in 0..all.count { meet(&c, &w, Next(task = .write, at = wrap(all.at + k))) }
+}
+
+// Whether the name [token] is that of a call such as `text.write(...)`. The module that declares the type of `text` has
+// that function, and which one that is no name says, so all that show one of the name are asked.
+positional fn is_of_type(c: &Checking.Checking, token: u32, end: u32) -> bool {
+  let all = &c.tree.tokens
+  if token < 2 or wrap(token + 1) >= end or all.text(wrap(token + 1)) != "(" { return false }
+  return all.text(token - 1) == "." and c.meaning(c.name(all.text(token - 2))).means != .module
 }
 
 // What the name that begins with [token] stands for: `next`, or `Primes.next` of another module.

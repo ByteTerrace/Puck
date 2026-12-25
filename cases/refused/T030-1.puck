@@ -6,7 +6,7 @@ struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from wid
 state { row: Row = Row(phase = .idle, shape = Kinds.Shape(side = 1), uses = .read, size2 = 0) count: u32 = 0 }
 export fn run(m: &State, p: &Kinds.Shape) -> u32 {
   // says T030 placeholder
-  match m.count { idle { } }
+  match m.count > 3 { idle { } }
   return Kinds.grow(s = &p) & Kinds.sizes[1]
 }
 raw module Kinds

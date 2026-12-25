@@ -370,7 +370,18 @@ positional fn plain(fm: &Formatter, id: u32) {
     } else {
       fm.part(one)
     }
-    let next = fm.next_part(id, one) else { return }
+    var next = fm.next_part(id, one) else { return }
+    if own == .Arm and one.kind == .Missing and fm.sign(one.first) == .Comma {
+      // What an arm takes goes on in the next line, further in than its statements, where it does not fit on one.
+      let group = fm.begin_group()
+      fm.shift(4)
+      fm.mark(.Break, true)
+      fm.part(next)
+      fm.shift(-4)
+      fm.finish(group, .Group, false)
+      one = next
+      next = fm.next_part(id, one) else { return }
+    }
     if next.first < items and fm.spaced(own, one, next) { fm.space() }
     one = next
   }

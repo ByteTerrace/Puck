@@ -10,6 +10,7 @@
 /// that the ways give.
 module Elses
 import Bounds
+import Carries
 import Checking
 import Counts
 import Learned
@@ -30,7 +31,12 @@ export positional fn require(c: &Checking.Checking, ask: Checking.Found) {
 
 /// Goes on only where the comparison [op] of [a] and [b] holds, which are of one type.
 export positional fn compare(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) {
-  if not c.goes_on() { return }
+  let _ = asked(&c, op, a, b)
+}
+
+// The same. Returns the value of the condition.
+positional fn asked(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> u32 {
+  if not c.goes_on() { return nowhere }
   let x = Operators.held(&c, a)
   var other = b
   if b.gives == .number { other.after = c.draft.here() }
@@ -39,6 +45,7 @@ export positional fn compare(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
   let ask = Operators.put(&c, what, [x.value, y.value], x, y)
   c.learned.ask(&c.draft, ask.value, op, x.value, y.value)
   require(&c, ask)
+  return ask.value
 }
 
 /// [a], and where an `else` is around that is taken if [a] does not lie in [ends].
@@ -48,8 +55,15 @@ export positional fn within(c: &Checking.Checking, a: Checking.Found, ends: Boun
   if range.within(ends) { return a }
   var own = a
   own.fresh = false
-  if range.low.is_below(ends.low) { compare(&c, .at_least, own, c.number_of(a.kind, ends.low, c.draft.here())) }
-  if ends.high.is_below(range.high) { compare(&c, .at_most, own, c.number_of(a.kind, ends.high, c.draft.here())) }
+  var low = nowhere
+  var high = nowhere
+  if range.low.is_below(ends.low) {
+    low = asked(&c, .at_least, own, c.number_of(a.kind, ends.low, c.draft.here()))
+  }
+  if ends.high.is_below(range.high) {
+    high = asked(&c, .at_most, own, c.number_of(a.kind, ends.high, c.draft.here()))
+  }
+  Carries.note(&c, a.value, ends, low, high)
   own.after = c.draft.here()
   return own
 }

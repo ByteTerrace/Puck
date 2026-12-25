@@ -15,6 +15,7 @@ import Located
 import Messages
 import Os
 import Pens
+import PlanDigests
 import Replays
 import Root
 import Running
@@ -181,38 +182,6 @@ positional fn store_of(m: &Shell.Shell, p: &Program, out: [u8]) -> [u8] {
   return Running.store_of(&m.room, out, families(&m, &p.plain))
 }
 
-positional fn hash_word(h: &Sha256.Hasher, bytes: u32, number: u32) {
-  let four = stack([u8; 4])
-  store(u32, four, number)
-  h.update(four[0..min(bytes, 4)])
-}
-
-// What says that two plans have one arena.
-positional fn arena_digest(plan: &Blueprints.Plan, to: &[u8; 32]) {
-  let h = stack(Sha256.Hasher)
-  let blocks = plan.blocks
-  h.update("puck.arena.v1\0")
-  hash_word(&h, 4, plan.arena)
-  hash_word(&h, 4, clamp(length(blocks)))
-  for one in blocks {
-    hash_word(&h, 2, clamp(length(one.key)))
-    h.update(one.key)
-    h.update(one.layout)
-    hash_word(&h, 4, one.offset)
-    hash_word(&h, 4, one.bytes)
-  }
-  h.finish(to)
-}
-
-// The digest of the part of the plan [text] that says what a tick does.
-positional fn simulation_digest(text: [u8], to: &[u8; 32]) {
-  let h = stack(Sha256.Hasher)
-  h.update("puck.simplan.v1\0")
-  h.update(text[8..16] else "")
-  if let four = text[16..20] { h.update(text[32..32 + u64(load(u32, four))] else "") }
-  h.finish(to)
-}
-
 // Has [h] begin with the save [last]. One of the plan before comes to this one as the node brings it there.
 positional fn restore(
   m: &Shell.Shell,
@@ -231,7 +200,7 @@ positional fn restore(
     let simulation = stack([u8; 32])
     let state = stack([u8; 16])
     last.identity.world_id(id)
-    simulation_digest(p.world.plan, simulation)
+    PlanDigests.simulation(plan = p.world.plan, out = simulation)
     Fingerprints.of_state(world = id, t = last.tick, simulation = simulation, arena = arena, out = state)
     if state == last.state { return true }
     h.trouble = "The saved state does not match its checkpoint. Restore the save or use --seed."
@@ -245,8 +214,8 @@ positional fn restore(
   }
   let was = stack([u8; 32])
   let now = stack([u8; 32])
-  arena_digest(&before, was)
-  arena_digest(&p.plan, now)
+  Blueprints.arena_digest(it = &before, out = was)
+  Blueprints.arena_digest(it = &p.plan, out = now)
   if was == now { return h.restore(arena, last.tick, "") }
   let programs = p.plan.migrations
   for one in programs { if one.from == was { return h.restore(arena, last.tick, one.program) } }

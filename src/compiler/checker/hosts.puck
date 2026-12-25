@@ -4,13 +4,13 @@
 ///     let now = host.now_ns()    // %now_ns = load ptr, %host + 64
 ///                                // %r = callptr puck %now_ns() -> (u64)
 ///
-/// `Bootstrap.Formats.HostTable` has the same rows.
+/// [HostTables] says what stands there.
 module Hosts
 import Addresses
 import Bounds
 import Checking
+import HostTables
 import Kinds
-import Lists
 import Pir
 import Places
 import Records
@@ -18,49 +18,6 @@ import Sha256
 import Tables
 import Texts
 import Types
-
-// What [takes] and [gives] say: `p` is an address, `4` a `u32` and `8` a `u64`. [names] are those of the parameters.
-positional struct Entry { name: [u8] takes: [u8] gives: [u8] names: [u8] }
-
-// The bytes before the first entry, and those of each.
-const header: u32 = 56
-const stride: u32 = 8
-
-const entries: [Entry] = [
-  Entry("log", "p8", "", "text length"),
-  Entry("now_ns", "", "8", ""),
-  Entry("sym", "pp", "p", "library symbol"),
-  Entry("object", "pp", "p", "digest length"),
-  Entry("fetch", "p", "4", "digest"),
-  Entry("store", "p8p", "4", "bytes length digest"),
-  Entry("release", "p", "", "object"),
-  Entry("map", "pp", "4", "plan handle"),
-  Entry("unmap", "8", "", "handle"),
-  Entry("export", "844", "p", "handle block ordinal"),
-  Entry("reserve", "48", "p", "pool bytes"),
-  Entry("seal", "", "", ""),
-  Entry("commit", "p8", "4", "pages bytes"),
-  Entry("decommit", "p8", "", "pages bytes"),
-  Entry("thread", "488", "4", "ordinal argument stack"),
-  Entry("wait", "p48", "4", "word expected timeout"),
-  Entry("wake", "p4", "", "word count"),
-  Entry("quiescent", "", "", ""),
-  Entry("gate", "44p8", "p", "index class target closed"),
-  Entry("next", "p", "", "plan"),
-  Entry("stage_stub", "p", "4", "stub"),
-  Entry("spawn", "pp8", "4", "product arguments length"),
-  Entry("install", "p8", "4", "manifest sequence"),
-  Entry("cpu", "", "8", ""),
-  Entry("ready", "", "", ""),
-  Entry("quit", "", "p", ""),
-  Entry("save", "p4p", "", "worlds count wanted"),
-  Entry("saved", "ppp", "4", "digest view length"),
-  Entry("edit", "pp", "4", "view length"),
-  Entry("team", "48", "4", "helpers stack"),
-  Entry("attempt", "8ppp", "4", "plan target context text"),
-  Entry("each", "4ppp", "", "count target host own"),
-  Entry("recall", "p4p", "4", "identity place saves")
-]
 
 // ---- The type
 
@@ -88,24 +45,8 @@ export const digest_name: [u8] = "host_interface_hash"
 
 /// The address of the digest of the table, which goes into the module.
 export positional fn digest(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let line = stack(Lists.List(u8))
-  c.kept.push_all(&line, "puck.host.v1\0")
-  for k in 0..length(entries) {
-    let own = entries[k]
-    c.kept.push_number(&line, k)
-    c.kept.push(&line, ' ')
-    c.kept.push_all(&line, own.name)
-    c.kept.push_all(&line, " fn(")
-    for nth in 0..length(own.takes) {
-      if nth != 0 { c.kept.push(&line, ',') }
-      c.kept.push_all(&line, kind(own.takes[nth]).name())
-    }
-    c.kept.push_all(&line, ")->")
-    c.kept.push_all(&line, if own.gives == "" then "()" else kind(own.gives[0] else 0).name())
-    c.kept.push(&line, '\n')
-  }
   let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash_software(data = line.used(), out = digest)
+  HostTables.digest(out = digest)
   let name = c.name(digest_name)
   let _ = Tables.add_bytes(&c, name, digest)
   return Addresses.of_symbol(&c, name, node)
@@ -115,40 +56,43 @@ export positional fn digest(c: &Checking.Checking, node: u32) -> Checking.Found 
 
 /// Which entry has the name [text].
 export positional fn entry(text: [u8]) -> u32? {
-  return first_position(for it in entries where it.name == text)
+  return first_position(for it in HostTables.entries where it.name == text)
 }
 
 /// Whether only a module for one system may call the entry [at], which looks for a symbol in a library.
-export positional fn is_fixed(at: u32) -> bool { return at < length(entries) and entries[at].name == "sym" }
+export positional fn is_fixed(at: u32) -> bool { return at < HostTables.count and HostTables.entries[at].name == "sym" }
 
 /// How many arguments the entry [at] takes.
 export positional fn count(at: u32) -> u32 {
-  return if at < length(entries) then wrap(u32(length(entries[at].takes))) else 0
+  return if at < HostTables.count then wrap(u32(length(HostTables.entries[at].takes))) else 0
 }
 
 /// The name of the parameter [nth] of the entry [at].
 export positional fn param(at: u32, nth: u32) -> [u8] {
-  return if at < length(entries) then Texts.nth_part(entries[at].names, ' ', nth) else ""
+  return if at < HostTables.count then Texts.nth_part(HostTables.entries[at].names, ' ', nth) else ""
 }
 
 /// What the parameter [nth] of the entry [at] is.
 export positional fn takes(at: u32, nth: u32) -> Kinds.Kind {
-  return if at < length(entries) then kind(entries[at].takes[nth] else 0) else .none
+  return if at < HostTables.count then kind(HostTables.entries[at].takes[nth] else 0) else .none
 }
 
+// What a letter of [HostTables.Entry.takes] stands for.
 positional fn kind(sign: u8) -> Kinds.Kind {
   if sign == 'p' { return .ptr }
   if sign == '4' { return .u32 }
   return if sign == '8' then .u64 else .none
 }
 
+example { all(for sign in "p48" { kind(sign).name() == HostTables.type_name(sign = sign) }) }
+
 /// What the entry [at] gives. The table and the arguments are the [Checking.Checking.args] from [from] on.
 export positional fn call(c: &Checking.Checking, at: u32, from: u32) -> Checking.Found {
-  if at >= length(entries) { return Checking.Found() }
+  if at >= HostTables.count { return Checking.Found() }
   c.leaves_simulation()
   c.leaves_tests()
-  let own = entries[at]
-  let load = Pir.Step(op = .load, number = i64(header + stride * at))
+  let own = HostTables.entries[at]
+  let load = Pir.Step(op = .load, number = i64(size(HostTables.Head)) + HostTables.entry_bytes * at)
   let table = c.args.get(from) else 0
   let entry = c.draft.put(load, [table], Pir.single(kind = .ptr), Bounds.any, c.name(own.name))
   let _ = c.args.set(index = from, item = entry)

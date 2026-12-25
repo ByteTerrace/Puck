@@ -21,6 +21,7 @@ import Lists
 import Messages
 import Os
 import Pens
+import PlanDigests
 import Resources
 import Root
 import Sessions
@@ -1058,7 +1059,7 @@ positional fn say_all(
     Shell.say(told.used()[from..] else "")
     m.room.push(&told, '\n')
     let simulation = stack([u8; 32])
-    Holdings.computes(running.text, simulation)
+    PlanDigests.simulation(plan = running.text, out = simulation)
     let is_true = Holdings.fingerprint(&m, id, c.tick, simulation, arena) == c.state
     Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
     if not is_true { is_good = false }
