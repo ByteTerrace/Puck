@@ -94,6 +94,7 @@ export struct Core {
   shared: u32          /// Those queues in which loads and stores wait too.
   loads: u32           /// The units that load,
   stores: u32          /// that store,
+  indexed: u32         /// those of which a store with an index takes one for its address,
   data: u32            /// those of which a store takes one more,
   jumps: u32           /// and those that run a comparison with its jump.
   kept: u32 in 1..=64            /// How many stores a load is compared with.
@@ -139,7 +140,8 @@ export const units: u32 = 24
 /// that data decides was guessed wrong in 8.7 of 29 cases, and that cost 19.7 cycles in all. A load that a store covers
 /// in part took 14 cycles behind one store and 20 to 21 behind two to eight, one such load after the other. The code
 /// behind a taken jump came a cycle after it where fewer than some 24 others were taken since that one was, 2 cycles
-/// where fewer than 160 were, and 3 or 4 from there on (2026-12-24).
+/// where fewer than 160 were, and 3 or 4 from there on (2026-12-24). 16 loads and 8 stores took 8 cycles, and 11.8
+/// where the stores had an index (2026-12-25).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -152,6 +154,7 @@ export const low: Core = Core(
   shared = 0,
   loads = 0x30,
   stores = 0x80,
+  indexed = 0x30,
   data = 0xF,
   jumps = 9,
   kept = 48,
@@ -199,6 +202,7 @@ export const high: Core = Core(
   shared = 7,
   loads = 0x70,
   stores = 0x180,
+  indexed = 0,
   data = 0,
   jumps = 0x600,
   kept = 64,
