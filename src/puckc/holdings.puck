@@ -7,7 +7,6 @@ import Layouts
 import Lists
 import Readers
 import Sessions
-import Sha256
 import Shell
 import Supplies
 import Texts
@@ -255,17 +254,6 @@ positional fn i32_of(bits: u64) -> i32 { return wrap(bits) }
 
 positional fn fixed64_of(bits: u64) -> fixed64 {
   return from_raw(i64_of(bits))
-}
-
-/// The digest of the simulation of the plan with the text [plan], as a node takes it (`spec/plan.md` §3).
-export positional fn computes(plan: [u8], to: &[u8; 32]) {
-  let sizes = plan[8..20] else { return }
-  let end = 32 + u64(load(u32, sizes[8..12]))
-  let h = stack(Sha256.Hasher)
-  h.update("puck.simplan.v1\0")
-  h.update(sizes[0..8])
-  h.update(plan[32..end] else "")
-  h.finish(to)
 }
 
 /// The fingerprint of [arena] in the world [id] at [tick], with the digest [simulation] of what computes it.
