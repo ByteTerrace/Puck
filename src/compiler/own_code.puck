@@ -13,9 +13,15 @@
 ///
 /// A program that was linked by a compiler without this, or without that function, still has the mark. Then the digest
 /// of the whole program stands for the code ([digest_of]).
+///
+/// That one has a place of its own ([program]), which gets the digest of the whole file as it is with the mark there.
+/// So a compiler knows which one it is without a look at any file: another one can lie at its path by the time that it
+/// looks, and what it keeps would then count as made by that one. It is the digest of what was linked. Whoever changes
+/// a byte of the file afterwards has a program that takes itself for the one that it was made of.
 module OwnCode
 import Arenas
 import KeptCode
+import KeptDigests
 import KeptSteps
 import Lists
 import Pages
@@ -39,6 +45,11 @@ export const price: [u8] = "puckc puts a digest here, for > Settled.weigh"
 export const trial: [u8] = "puckc puts a digest here, for > Tried.run"
 /// What runs that machine code.
 export const host: [u8] = "puckc puts a digest here, for > Runs.host"
+/// The whole program. No function has such a name, so [fill] leaves this alone, and [fill_program] fills it.
+export const program: [u8] = "puckc puts a digest here, for > the program"
+
+// What stands behind the mark of [program], which is filled itself in a compiler that links.
+const whole_program: [u8] = "the program"
 
 /// The digest that [fill] put into [of], which is one of these, or else [whole], the digest of the program.
 export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
@@ -48,7 +59,9 @@ export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
 
 example {
   length(mark) == Pens.digest_bytes
-  for one in stack([proof, price, trial, host]) { digest_of(one, "whole") == "whole" and length(one) > length(mark) }
+  for one in stack([proof, price, trial, host, program]) {
+    digest_of(one, "whole") == "whole" and length(one) > length(mark)
+  }
   digest_of("a digest of thirty-two bytes, or.Settled.decide", "whole") == "a digest of thirty-two bytes, or"
 }
 
@@ -60,6 +73,27 @@ positional fn reached(k: &KeptSteps.Keys, m: &Pir.Module, what: [Selection.Entry
   k.begin(.maker)
   if not KeptCode.put_reached(&k, &m, what, symbol) { return "" }
   return k.done()
+}
+
+/// Whether [m] has a place for the digest of the whole program.
+export positional fn waits(m: &Pir.Module) -> bool {
+  return any(for one in m.tables.used() { root_of(&m, one) == whole_program })
+}
+
+/// Puts the digest of [file], the program [m] as it is without that, into each place for it in its [constants]. There
+/// the table with the symbol `k` begins at the byte `at[k]`, counted from 1. Returns `false` if one has no such place.
+export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], file: [u8]) -> bool {
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(file, digest)
+  for one in m.tables.used() {
+    if root_of(&m, one) != whole_program { continue }
+    let start = at[one.name] else 0
+    if start == 0 { return false }
+    let from = u64(start) - 1
+    let to = &constants[from..from + length(digest)] else { return false }
+    for k in 0..length(to) { to[k] = digest[k] else { break } }
+  }
+  return true
 }
 
 struct Filled { table: u32 = 0 digest: [u8] = "" }
@@ -170,29 +204,33 @@ fn @aside(%n: u32) -> (u32) effect pure {
 
 """
 
-// What the program [sample] has in the place of the digest, with [now] for each [was].
+// The table of the program [sample] after [fill_in], with [now] for each [was].
 positional fn filled_with(room: &Supplies.Supply, was: [u8], now: [u8]) -> [u8] {
+  let m = stack(Pir.Module)
+  if not read_sample(&m, &room, proof, was, now) or not fill_in(&m, &room, &room, stack(Lists.List(u8))) { return "" }
+  let one = m.tables.get(0) else { return "" }
+  return Spans.Span(at = one.at, count = one.count).each(m.data.used())
+}
+
+// Reads the program [sample] into [m], where [table] is its table and [now] stands for each [was].
+positional fn read_sample(m: &Pir.Module, room: &Supplies.Supply, table: [u8], was: [u8], now: [u8]) -> bool {
   let source = stack(Lists.List(u8))
   var rest = sample
   while length(rest) > 0 bound greatest(u32) {
     let is_there = was != "" and Texts.starts_with(text = rest, front = was)
     let waits = Texts.starts_with(text = rest, front = "WAITS")
     if waits {
-      for k in 0..length(proof) {
+      for k in 0..length(table) {
         if k > 0 { room.push_all(&source, ", ") }
-        room.push_number(&source, proof[k])
+        room.push_number(&source, table[k])
       }
     } else {
       room.push_all(&source, if is_there then now else rest[0..1])
     }
     rest = rest[if waits then 5 else if is_there then length(was) else 1..] else ""
   }
-  let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "" }
-  if not fill_in(&m, &room, &room, stack(Lists.List(u8))) { return "" }
-  let one = m.tables.get(0) else { return "" }
-  return Spans.Span(at = one.at, count = one.count).each(m.data.used())
+  return PirText.read(source = source.used(), to = &m, told = &told, from = &room.from)
 }
 
 example {
@@ -211,4 +249,29 @@ example {
   digest_of(filled_with(&room, "add.wrap", "mul.wrap"), "") != digest
   // Without the function the text stays as it is.
   filled_with(&room, "@Settled.decide", "@Settled.other") == proof
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let other = stack(Pir.Module)
+  read_sample(&m, &room, program, "", "") and read_sample(&other, &room, proof, "", "")
+  waits(&m) and not waits(&other)
+  // No function is called that, so the first step leaves the place as it is.
+  fill_in(&m, &room, &room, stack(Lists.List(u8))) and waits(&m)
+  let one = m.tables.get(0) else { return false }
+  let at: &[u32] = room.zeros(m.symbols.count)
+  let constants = stack([u8; 64])
+  not fill_program(&m, at, &constants, "a file")
+  at[one.name] = 9 else { return false }
+  not fill_program(&m, at, &constants[0..39], "a file")
+  fill_program(&m, at, &constants, "a file")
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash("a file", digest)
+  constants[8..40] == digest and all(for k in 0..64 { (k >= 8 and k < 40) or constants[k] == 0 })
+  // Another file has another digest.
+  fill_program(&m, at, &constants, "a File") and constants[8..40] != digest
 }

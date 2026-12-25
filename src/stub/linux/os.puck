@@ -140,8 +140,17 @@ export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(pa
 /// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`, mode 0644). Returns `0` on failure.
 export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
 
-/// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails.
+/// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails and for a directory, which
+/// [last_error] then says. Linux opens a directory for reading and gives it a size, which can be more than any memory
+/// has.
 export fn file_size(file: u64) -> u64? {
+  let told = stack(256)
+  // statx of the open file itself (AT_EMPTY_PATH), with STATX_TYPE. The mode lies at 28, and S_IFDIR in it is 0x4000.
+  let nothing: ptr = ""
+  if sys_syscall(332, fd(of = file), nothing, 0x1000, 1, told) == 0 and load(u16, told + 28) & 0xF000 == 0x4000 {
+    store(i32, sys_errno(), 21)      // EISDIR
+    return none
+  }
   let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
   return if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = 0) == 0 then u64(end) else none
 }
@@ -599,13 +608,16 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
   return if opened == null then null else sys_dlsym(library = opened, name = name)
 }
 
+/// The bytes that hold any argument with its NUL (`MAX_ARG_STRLEN`).
+export const argument_bytes: u32 = 131072
+
 /// Copies command-line argument [index] (0-based, NUL-terminated in [to]) and returns its slice without the NUL, or
-/// `none` if absent. Returns the full 1,024-byte slice without a NUL terminator if it does not fit.
-export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
+/// `none` if absent. Returns all of [to] without a NUL if that is too short.
+export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
   if index >= load(u64, start) { return none }
   let text = load(ptr, start + 8 + u64(index) * 8)
-  let n = Bytes.c_string_length(text = text, limit = 1024)
-  Bytes.copy(to = address(to), from = text, count = min(n + 1, 1024))
+  let n = Bytes.c_string_length(text = text, limit = length(to))
+  Bytes.copy(to = address(to), from = text, count = min(n + 1, length(to)))
   return to[0..n]
 }
 

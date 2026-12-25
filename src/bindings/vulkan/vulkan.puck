@@ -35,7 +35,7 @@ fn command(start: ptr) -> u32 {
   var wanted: [u8] = ""
   for one in items.used() { if one.kind == "registry" { wanted = one.name } }
   let paths = stack(Lists.List(Shell.Path))
-  let words = m.arguments()
+  let words = m.arguments() else { return 2 }
   if length(words) > 0 {
     m.room.push(&paths, words[0])
   } else {

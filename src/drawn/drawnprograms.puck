@@ -84,7 +84,7 @@ fn command(start: ptr) -> u32 {
 
 // Reads the arguments. Returns `false` if one says nothing that this program knows.
 positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
-  let all = m.arguments()
+  let all = m.arguments() else { return false }
   let kind = (all[0] else Shell.Path()).text
   wish.kind = first(for it in kinds where it.name == kind) else { return false }
   wish.seed = 1

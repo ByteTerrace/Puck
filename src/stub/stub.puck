@@ -107,7 +107,7 @@ fn first_install() -> u32 {
   return u32(if good then Exit.good else Exit.refused)
 }
 
-// Parses arguments after <store>. Max 16 families * 16 switches fits well under Os.argument's 1,024-argument bound.
+// Parses arguments after <store>. Max 16 families * 16 switches fits well under the bound of the loop.
 fn read_asked(to: &Asked) -> bool {
   let words = stack([u8; 1024])
   let values = stack([u8; 1024])
