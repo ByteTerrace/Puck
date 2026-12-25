@@ -220,7 +220,10 @@ With `PUCK_PROOFS=<folder>`, `check` settles all lines again and writes there wh
 proof: [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so
 that a checker that others wrote can judge both. The head of a file says how to read it, and the file names all
 that it takes as known. The `.txt` of a line says which file asks whether its sides can differ, or that no file
-shows that the line holds.
+shows that the line holds. The files of a line are written when it is settled, and what that took goes back before
+the next one, so the command takes no more memory than the longest proof of one line. Every program has the modules
+that the language calls by itself and what these import, such as `Bits` and `Integers`, so the files of their lines
+come with each program.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each

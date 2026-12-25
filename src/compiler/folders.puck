@@ -1,0 +1,18 @@
+/// Files for whoever reads what the compiler asked itself. The compiler writes none of its own: a command that wants
+/// them lends it a folder. A file goes there as soon as it is made, so nobody holds all of them at once.
+raw module Folders
+import Questions
+
+/// The address of a `fn(given: ptr, file: ptr) -> u32` that writes the [Questions.File] at `file` and gives a number
+/// that nobody reads, or 0 for nobody who reads, and what it gets as `given`.
+export struct Folder { call: u64 = 0 given: u64 = 0 }
+
+foreign puck { fn write(given: ptr, file: ptr) -> u32 }
+
+/// Whether somebody reads what goes into [f].
+export positional fn is_there(f: Folder) -> bool { return f.call != 0 }
+
+/// Puts [one] into [f]. It is written when this returns, and its memory can go.
+export positional fn put(f: Folder, one: &Questions.File) {
+  if f.call != 0 { let _ = write(at = ptr(f.call), given = ptr(f.given), file = address(one)) }
+}
