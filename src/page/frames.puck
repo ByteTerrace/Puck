@@ -10,7 +10,7 @@ import Devices
 import FramePrograms
 import Hands
 import Wishes
-import Words
+import Typings
 import Integers
 import Os
 import PresentSlots
@@ -46,7 +46,9 @@ foreign c {
   // adds one to [bell] and wakes it as soon as there are more.
   fn take_events(to: ptr, most: u32, bell: ptr) -> u32
 }
-struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr use_keys: ptr write_at: ptr feel: ptr }
+struct Page {
+  program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr use_keys: ptr write_at: ptr feel: ptr
+}
 
 const report_every: u64 = 300
 // The most that is taken of what the player did at once.
@@ -83,7 +85,7 @@ struct Area {
   page: Page
   hands: Hands.Hands
   wishes: u32          // What the world in front wanted last, and where somebody wrote then.
-  writing: Words.Writing
+  writing: Typings.Writing
   scene: Scenes.Scene
   asks: u32            // Wakes the swapchain thread.
   programs: [Prepared; 2]
@@ -234,8 +236,8 @@ positional fn tell_keys(a: &Area, wishes: u32) {
   use_keys(at = a.page.use_keys, names = address(names.to), count = names.used, wishes = wishes)
 }
 
-/// Puts what the player did into the ring at [ring], and waits for more. The [Wishes.Wishes] at [wishes] are those of the
-/// world in front. Returns `true` if there was something.
+/// Puts what the player did into the ring at [ring], and waits for more. The [Wishes.Wishes] at [wishes] are those of
+/// the world in front. Returns `true` if there was something.
 export fn platform(host: Host, a: &Area, ring: ptr, wishes: ptr) -> bool {
   let rung = atomic_add(u32, address(a.bell), 0)
   let to = &Devices.Ring(ring)

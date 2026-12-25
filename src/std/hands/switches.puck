@@ -5,7 +5,7 @@
 module Switches
 import Controls
 import Devices
-import Families
+import PadFamilies
 import Feels
 import Gamepads
 import Pads

@@ -2,7 +2,7 @@
 /// and the fingers on the screen together, so that a world does not ask which of them somebody plays with.
 module Desks
 import Controls
-import Families
+import PadFamilies
 import Gamepads
 
 /// The devices at the start of a tick, and what they did since the last one. All zeros say that nothing is touched.
@@ -25,8 +25,8 @@ export struct Desk {
   presses: u32x4 = u32x4(0)        /// What went down since the last tick and when. Read it with [press].
   presses_more: u32x4 = u32x4(0)
   letter: u32 = 0                  /// A letter of the layout of the keyboard, for [Glyphs.Letters].
-  took: Families.Family = .none    /// What the player took up since the last tick, if it is something else.
-  power: Families.Power = .unknown
+  took: PadFamilies.Family = .none    /// What the player took up since the last tick, if it is something else.
+  power: PadFamilies.Power = .unknown
   charge: u8 in 0..=100 = 0        /// What the battery of the pad has, in percent, if its [Desk.power] is known.
 }
 

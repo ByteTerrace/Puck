@@ -1,5 +1,5 @@
 /// The kinds of devices that people hold, and which of them a pair of numbers of USB or Bluetooth names.
-module Families
+module PadFamilies
 
 /// What a player has in the hands. It says which pictures and words stand on the controls (`Glyphs`).
 export enum Family: u8 {

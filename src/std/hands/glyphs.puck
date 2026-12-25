@@ -4,11 +4,11 @@
 ///     let word = Glyphs.word(control = Controls.button(.south), family = held)       // "Cross"
 ///     look = Glyphs.look(control = Controls.button(.south), family = held)           // for a pass, which calls [ink]
 ///
-/// A world keeps in its state which device that is ([Desks.Desk.took], `Commands.Given.took`), as everything it draws.
+/// A world keeps in its state which device that is ([Desks.Desk.took], `Bindings.Given.took`), as everything it draws.
 module Glyphs
 import Controls
 import Desks
-import Families
+import PadFamilies
 import Utf8
 
 // ---- Words
@@ -187,7 +187,7 @@ const of_steam: [[u8]; 32] = [
 
 /// The word that the maker of [family] has for a control. A key and a part of the mouse have the same word everywhere,
 /// and what a key writes is told by [key_word].
-export fn word(control: u32, family: Families.Family) -> [u8] {
+export fn word(control: u32, family: PadFamilies.Family) -> [u8] {
   if control >= Controls.first_button and control < Controls.first_button + 32 {
     let nth = control - Controls.first_button
     return match family {
@@ -206,7 +206,7 @@ export fn word(control: u32, family: Families.Family) -> [u8] {
   return first(for it in others where it.number == control { it.word }) else Controls.name(control)
 }
 
-fn word_of_trigger(right: bool, family: Families.Family) -> [u8] {
+fn word_of_trigger(right: bool, family: PadFamilies.Family) -> [u8] {
   let nth: u32 = if right then 9 else 8
   return match family {
     dualsense { of_dualsense[nth] }
@@ -318,7 +318,7 @@ positional fn letters_of(text: [u8]) -> u32 {
 
 /// The picture for a control. A key shows the letter of its place in the United States, or what stands on it: a program
 /// with [Letters] writes the letter itself.
-export fn look(control: u32, family: Families.Family) -> Look {
+export fn look(control: u32, family: PadFamilies.Family) -> Look {
   return with_points(look = signs_of(control = control, family = family))
 }
 
@@ -339,7 +339,7 @@ fn with_points(look: Look) -> Look {
   return of
 }
 
-fn signs_of(control: u32, family: Families.Family) -> Look {
+fn signs_of(control: u32, family: PadFamilies.Family) -> Look {
   let nth = control - Controls.first_button else { return look_of_key(control = control) }
   if nth < 32 { return look_of_button(nth = nth, family = family) }
   return match control {
@@ -392,7 +392,7 @@ fn look_of_key(control: u32) -> Look {
   return Look(shape = .key, sign = sign, color = plain)
 }
 
-fn look_of_button(nth: u32 in 0..32, family: Families.Family) -> Look {
+fn look_of_button(nth: u32 in 0..32, family: PadFamilies.Family) -> Look {
   let text = letters_of(word(control = Controls.first_button + nth, family = family))
   match nth {
     0, 1, 3, 4 {
@@ -437,7 +437,7 @@ example {
 }
 
 // Every control that has a name has a picture, on every device that has it.
-property(control: u32 in 1..Controls.most, family: Families.Family) {
+property(control: u32 in 1..Controls.most, family: PadFamilies.Family) {
   if Controls.name(control) == "" { return true }
   look(control = control, family = family).shape != .none
 }

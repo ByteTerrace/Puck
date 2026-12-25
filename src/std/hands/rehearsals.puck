@@ -19,7 +19,7 @@ import Crcs
 import Desks
 import Devices
 import Drivers
-import Families
+import PadFamilies
 import Gamepads
 import Pads
 import Texts
@@ -259,8 +259,9 @@ positional fn next_is(words: &Texts.Cursor, word: [u8]) -> bool {
 
 positional struct Named { word: [u8] vendor: u16 product: u16 }
 const families: [Named] = [
-  ("dualsense", Families.sony, 0x0CE6), ("edge", Families.sony, Families.edge), ("switch", Families.nintendo, 0x2009),
-  ("steam", Families.valve, 0x1102), ("triton", Families.valve, 0x1302), ("deck", Families.valve, 0x1205)
+  ("dualsense", PadFamilies.sony, 0x0CE6), ("edge", PadFamilies.sony, PadFamilies.edge),
+  ("switch", PadFamilies.nintendo, 0x2009), ("steam", PadFamilies.valve, 0x1102), ("triton", PadFamilies.valve, 0x1302),
+  ("deck", PadFamilies.valve, 0x1205)
 ]
 struct Ids { vendor: u16 = 0 product: u16 = 0 }
 fn named(word: [u8]) -> Ids? {
@@ -635,14 +636,14 @@ fn drawn(seed: u64) -> Pads.Report {
 
 property(seed: u64, air: bool, edge: bool) {
   let t = stack(Trial)
-  t.begins(vendor = Families.sony, product = if edge then Families.edge else 0x0CE6, is_bluetooth = air)
+  t.begins(vendor = PadFamilies.sony, product = if edge then PadFamilies.edge else 0x0CE6, is_bluetooth = air)
   t.holds(wanted = drawn(seed = seed), some = if edge then for_edge else for_dualsense, by = 260)
   is_near(a = t.state.entries[0].sticks[1], b = drawn(seed = seed).right, by = 260)
   t.state.entries[0].charge == 75 and t.state.entries[0].power == .battery and t.state.entries[0].holds != .keys
 }
 property(seed: u64, air: bool) {
   let t = stack(Trial)
-  t.begins(vendor = Families.nintendo, product = 0x2009, is_bluetooth = air)
+  t.begins(vendor = PadFamilies.nintendo, product = 0x2009, is_bluetooth = air)
   var wanted = drawn(seed = seed)
   // Its triggers are buttons.
   wanted.left_trigger = if wanted.left_trigger & 1 != 0 then 32767 else 0
@@ -653,7 +654,7 @@ property(seed: u64, air: bool) {
 property(seed: u64, second: bool, deck: bool) {
   let t = stack(Trial)
   let product: u16 = if deck then 0x1205 else if second then 0x1302 else 0x1102
-  t.begins(vendor = Families.valve, product = product, is_bluetooth = false)
+  t.begins(vendor = PadFamilies.valve, product = product, is_bluetooth = false)
   let by: i32 in 0..=1000 = if deck or second then 2 else 200
   t.holds(
     wanted = drawn(seed = seed),
@@ -667,7 +668,7 @@ property(seed: u64, second: bool, deck: bool) {
 example {
   let t = stack(Trial)
   let products = stack([0x0CE6u16, 0x2009, 0x1102, 0x1302, 0x1205])
-  let vendors = stack([Families.sony, Families.nintendo, Families.valve, Families.valve, Families.valve])
+  let vendors = stack([PadFamilies.sony, PadFamilies.nintendo, PadFamilies.valve, PadFamilies.valve, PadFamilies.valve])
   for k in 0..5 {
     t = Trial()
     t.begins(vendor = vendors[k], product = products[k], is_bluetooth = false)

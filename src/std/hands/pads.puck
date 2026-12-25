@@ -8,7 +8,7 @@ module Pads
 import Controls
 import Desks
 import Devices
-import Families
+import PadFamilies
 import Feels
 import Fusions
 import Gamepads
@@ -26,7 +26,7 @@ export struct Report {
   right: i32 = 0
   left_trigger: u16 in 0..=32767 = 0
   right_trigger: u16 in 0..=32767 = 0
-  power: Families.Power = .unknown
+  power: PadFamilies.Power = .unknown
   charge: u8 in 0..=100 = 0
   touch: Touch = Touch()
   touch_too: Touch = Touch()
@@ -34,7 +34,9 @@ export struct Report {
 }
 
 /// What somebody was told of a pad.
-export struct Teller { device: u32 = 0 is_here: bool = false family: Families.Family = .none told: Report = Report() }
+export struct Teller {
+  device: u32 = 0 is_here: bool = false family: PadFamilies.Family = .none told: Report = Report()
+}
 
 // The buttons that a trigger is, of which the stream makes something by itself.
 const by_travel: Gamepads.Buttons = .left_trigger | .right_trigger
@@ -177,7 +179,7 @@ export enum Want { nothing write(u32 in 0..=128) set(u32 in 0..=128) ask(u32 in 
 
 /// A device that is open. Zeros and `Drivers.begin` begin with it.
 export struct Device {
-  family: Families.Family = .none
+  family: PadFamilies.Family = .none
   is_edge: bool = false
   is_bluetooth: bool = false
   scope: Scope = .all

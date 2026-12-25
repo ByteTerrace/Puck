@@ -8,7 +8,7 @@
 module Drivers
 import Devices
 import Dualsenses
-import Families
+import PadFamilies
 import Feels
 import Pads
 import Steams
@@ -25,8 +25,8 @@ export positional fn begin(
   number: u32,
 ) {
   d = Pads.Device()
-  d.family = Families.of(vendor = vendor, product = product)
-  d.is_edge = product == Families.edge
+  d.family = PadFamilies.of(vendor = vendor, product = product)
+  d.is_edge = product == PadFamilies.edge
   d.is_bluetooth = is_bluetooth
   d.scope = scope
   d.teller.device = number
@@ -166,7 +166,7 @@ positional fn next(t: &Trial, count: u64 in 0..=32, room: &[u8; 72]) -> [u8] {
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.sony, product = 0x0CE6, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.sony, product = 0x0CE6, is_bluetooth = false, scope = .all)
   let report = stack([u8; 64])
   report[0] = 1
   for k in 1..5 { report[k] = 128 }
@@ -221,7 +221,7 @@ example {
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.sony, product = 0x0CE6, is_bluetooth = true, scope = .all)
+  t.begins(vendor = PadFamilies.sony, product = 0x0CE6, is_bluetooth = true, scope = .all)
   t.told([0x01, 0x80, 0x80, 0x80, 0x80, 0x88, 0x00, 0x00, 0xFF, 0x00])
   let slot = &t.state.entries[0]
   slot.buttons == .north | .left_trigger and slot.triggers[0] == 32767 and slot.power == .unknown
@@ -244,7 +244,7 @@ example {
 // degrees in a second.
 example {
   let t = stack(Trial)
-  t.begins(vendor = Families.sony, product = 0x0CE6, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.sony, product = 0x0CE6, is_bluetooth = false, scope = .all)
   let own = stack([u8; 41])
   own[0] = 0x05
   store(i16, &own[1..3], 100)
@@ -284,7 +284,7 @@ example {
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.nintendo, product = 0x2009, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.nintendo, product = 0x2009, is_bluetooth = false, scope = .all)
   for code in 1u8..=3 {
     t.next(2, &room) != ""
     t.out[0] == 0x80 and t.out[1] == code
@@ -350,7 +350,7 @@ const own_stick: [u8] = [0xB2, 0xA1, 0xE8, 0x83, 0x3E, 0xD0, 0x07, 0x7D, 0xE8, 0
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.nintendo, product = 0x2009, is_bluetooth = true, scope = .all)
+  t.begins(vendor = PadFamilies.nintendo, product = 0x2009, is_bluetooth = true, scope = .all)
   t.next(11, &room) == "w 0100000140400001404002"
   t.waits(59)
   t.next(1, &room) == ""
@@ -366,7 +366,7 @@ example {
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.valve, product = 0x1102, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.valve, product = 0x1102, is_bluetooth = false, scope = .all)
   let report = stack([u8; 64])
   report[0] = 1
   report[2] = 1
@@ -410,12 +410,12 @@ example {
 // A receiver says who comes and goes, and is nobody until somebody does.
 example {
   let t = stack(Trial)
-  t.begins(vendor = Families.valve, product = 0x1142, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.valve, product = 0x1142, is_bluetooth = false, scope = .all)
   t.told([0x01, 0x00, 0x03, 0x01, 0x02])
   not t.state.entries[0].is_here and not t.d.has_left
   t.told([0x01, 0x00, 0x03, 0x01, 0x01])
   t.d.has_left
-  t.begins(vendor = Families.valve, product = 0x1304, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.valve, product = 0x1304, is_bluetooth = false, scope = .all)
   t.told([0x46, 0x02])
   not t.d.has_left
   // What the puck of the receiver tells twice in a second says nothing that is known.
@@ -430,7 +430,7 @@ example {
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.valve, product = 0x1302, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.valve, product = 0x1302, is_bluetooth = false, scope = .all)
   let report = stack([u8; 64])
   report[0] = 0x42
   report[4] = 0x20                       // The right touchpad is touched.
@@ -479,7 +479,7 @@ example {
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.valve, product = 0x1205, is_bluetooth = false, scope = .all)
+  t.begins(vendor = PadFamilies.valve, product = 0x1205, is_bluetooth = false, scope = .all)
   t.next(3, &room) == "s 008100"
   t.next(21, &room) == "s 00871218000007070008070034ffff35ffff301800"
   t.next(1, &room) == ""
@@ -508,7 +508,7 @@ example {
 example {
   let t = stack(Trial)
   let room = stack([u8; 72])
-  t.begins(vendor = Families.valve, product = 0x1205, is_bluetooth = false, scope = .shared)
+  t.begins(vendor = PadFamilies.valve, product = 0x1205, is_bluetooth = false, scope = .shared)
   t.d.is_beside = true
   let report = stack([u8; 64])
   report[0] = 1
@@ -535,7 +535,7 @@ example {
 property(bytes: [u8], which: u32 in 0..5, id: u8, air: bool) {
   let t = stack(Trial)
   let products = stack([0x0CE6u16, 0x2009, 0x1102, 0x1302, 0x1205])
-  let vendors = stack([Families.sony, Families.nintendo, Families.valve, Families.valve, Families.valve])
+  let vendors = stack([PadFamilies.sony, PadFamilies.nintendo, PadFamilies.valve, PadFamilies.valve, PadFamilies.valve])
   t.begins(vendor = vendors[which], product = products[which], is_bluetooth = air, scope = .all)
   let own = stack([u8; 80])
   for i in 0..80 { own[i] = if length(bytes) == 0 then 0 else bytes[i % length(bytes)] }

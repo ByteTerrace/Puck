@@ -1,24 +1,24 @@
 /// From what the hands do to what the player means: controls are bound to commands, and a world gets the commands of
 /// each tick, whatever the player holds.
 ///
-/// A world numbers its commands, exports a table of [Bind] as `commands`, and takes `input told: Commands.Given` on a
+/// A world numbers its commands, exports a table of [Bind] as `commands`, and takes `input told: Bindings.Given` on a
 /// `seat`. The node binds outside of the tick, from every report of a device and with its time, so the recorded input
 /// is what the player meant, and no key that somebody typed. The table is a part of the state: a world that changes a
 /// row binds a control anew, and [read] takes rows from a text of the player.
 ///
 ///     const jump: u32 = 4
-///     const usual: [Commands.Bind] = [
-///       Commands.Bind(control = Controls.left_stick, command = 0, dead = 0.12),
-///       Commands.Bind(control = 30, command = 0, toward = .left),                       // the key A
-///       Commands.Bind(control = 256, command = jump),                                   // the lowest button of a pad
-///       Commands.Bind(control = 57, command = jump)                                     // and the space bar
+///     const usual: [Bindings.Bind] = [
+///       Bindings.Bind(control = Controls.left_stick, command = 0, dead = 0.12),
+///       Bindings.Bind(control = 30, command = 0, toward = .left),                       // the key A
+///       Bindings.Bind(control = 256, command = jump),                                   // the lowest button of a pad
+///       Bindings.Bind(control = 57, command = jump)                                     // and the space bar
 ///     ]
 ///
 /// A program that is no world reads the same: [hear] takes each change of the stream, and [take] tells what came of
 /// them.
-module Commands
+module Bindings
 import Controls
-import Families
+import PadFamilies
 import Texts
 import Vectors
 import Views
@@ -70,7 +70,7 @@ export struct Given {
   way_last: fixed64x2 in -256..=256 = fixed64x2(0)       /// and command 3.
   times: u64x4 = u64x4(0)          /// When each began. Read them with [began_at].
   touched: u16 = 0                 /// The control that went down last since the last tick, for who binds anew.
-  took: Families.Family = .none    /// What the player took up since the last tick, if it is something else.
+  took: PadFamilies.Family = .none    /// What the player took up since the last tick, if it is something else.
   letter: u32 = 0                  /// A letter of the layout of the keyboard, for `Glyphs.Letters`.
 }
 

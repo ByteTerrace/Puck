@@ -84,7 +84,8 @@ foreign c {
 
 // Win32 window message IDs and structs (winuser.h).
 enum Message: u32 {
-  size = 0x5 layout_changed = 0x51 devices_changed = 0x219 focus_got = 0x7 focus_lost = 0x8 close = 0x10 display_changed = 0x7E creating = 0x81 raw_input = 0xFF
+  size = 0x5 layout_changed = 0x51 devices_changed = 0x219 focus_got = 0x7 focus_lost = 0x8 close = 0x10
+  display_changed = 0x7E creating = 0x81 raw_input = 0xFF
   key_down = 0x100 key_up = 0x101 character = 0x102 system_key_down = 0x104 system_key_up = 0x105
   compose_begins = 0x10D compose_ends = 0x10E composes = 0x10F context_shown = 0x281
   pointer_moved = 0x245 pointer_down = 0x246 pointer_up = 0x247 pointer_lost = 0x24C
@@ -340,7 +341,9 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
       s.size_untold = true
       s.letters_untold = true
       // Until somebody writes, no input method takes a key.
-      if s.fn_bind_context != null { let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = 0) }
+      if s.fn_bind_context != null {
+        let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = 0)
+      }
       let pads = &WinPads.State(address(os) + pads_at)
       if WinPads.room() > 65536 - pads_at { return false }
       pads.entries = entries_of(host)
@@ -755,7 +758,9 @@ fn is_touch(s: &Block) -> bool { return extra_info(at = s.fn_extra) & 0xFFFFFF00
 positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> bool {
   let id = u32(wide & 0xFFFF)
   let type = stack([u32; 1])
-  if s.fn_pointer_type == null or pointer_type(at = s.fn_pointer_type, id = id, out = address(type)) == 0 { return false }
+  if s.fn_pointer_type == null or pointer_type(at = s.fn_pointer_type, id = id, out = address(type)) == 0 {
+    return false
+  }
   let is_pen = type[0] == 3
   if type[0] != 2 and not is_pen { return false }
   // POINTER_TOUCH_INFO and POINTER_PEN_INFO begin with 96 bytes that both have.
@@ -786,7 +791,9 @@ positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long:
 fn tell_letters(s: &Block) {
   s.letters_untold = false
   for place in 2u32..=86 {
-    if place == 14 or place == 15 or place == 28 or place == 29 or place == 42 or (place >= 54 and place != 86) { continue }
+    if place == 14 or place == 15 or place == 28 or place == 29 or place == 42 or (place >= 54 and place != 86) {
+      continue
+    }
     let code = map_key(at = s.fn_map_key, code = place, how = 1)         // MAPVK_VSC_TO_VK
     let sign = map_key(at = s.fn_map_key, code = code, how = 2) & 0xFFFF      // MAPVK_VK_TO_CHAR; bit 31 is for a dead key
     let small = if sign >= 'A' and sign <= 'Z' then sign + 32 else sign

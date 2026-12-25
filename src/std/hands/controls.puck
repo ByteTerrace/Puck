@@ -1,5 +1,5 @@
 /// One vocabulary for all that a player can touch: each key, button, half of a stick, turn of a wheel and finger has a
-/// number and a name, whatever device it lies on. Bindings (`Commands`) and pictures ([Glyphs]) name them by it.
+/// number and a name, whatever device it lies on. Bindings (`Bindings`) and pictures ([Glyphs]) name them by it.
 module Controls
 import Gamepads
 

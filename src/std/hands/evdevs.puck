@@ -5,7 +5,7 @@
 /// paddle.
 module Evdevs
 import Controls
-import Families
+import PadFamilies
 import Gamepads
 import Pads
 
@@ -82,9 +82,9 @@ export fn open(p: &Pad, held: [u64; 12], can: u64, ranges: [Range; 64], vendor: 
     p.axes[8].is_there = false
     p.axes[9].is_there = false
   }
-  p.is_valve = vendor == Families.valve and not is_steam
-  p.is_microsoft = vendor == Families.microsoft
-  p.by_place = vendor == Families.sony or vendor == Families.nintendo
+  p.is_valve = vendor == PadFamilies.valve and not is_steam
+  p.is_microsoft = vendor == PadFamilies.microsoft
+  p.by_place = vendor == PadFamilies.sony or vendor == PadFamilies.nintendo
   p.by_label = by_label
   p.has_left_pull = not p.axes[4].is_there and has(held, 0x138)
   p.has_right_pull = not p.axes[5].is_there and has(held, 0x139)
@@ -207,7 +207,7 @@ positional fn far(p: &Pad, k: u32 in 0..roles) -> u16 in 0..=32767 {
 }
 
 /// What the pad does now, with [power] and [charge] of its battery.
-export fn report_of(p: &Pad, power: Families.Power, charge: u8 in 0..=100) -> Pads.Report {
+export fn report_of(p: &Pad, power: PadFamilies.Power, charge: u8 in 0..=100) -> Pads.Report {
   var all = p.buttons
   // Half of the way presses a shoulder that has no button.
   if p.far(6) >= 16384 { all = all | .left_shoulder }

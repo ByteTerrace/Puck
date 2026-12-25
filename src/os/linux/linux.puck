@@ -1,6 +1,6 @@
-/// Linux implementation of Os: windows via libxcb, text via libxkbcommon, touch via XInput 2, and display refresh timing
-/// via kernel DRM. The gamepads are in [LinuxPads].
-/// Libraries are loaded dynamically by name; missing libraries prevent window creation without stopping execution.
+/// Linux implementation of Os: windows via libxcb, text via libxkbcommon, touch via XInput 2, and display refresh
+/// timing via kernel DRM. The gamepads are in [LinuxPads]. Libraries are loaded dynamically by name; missing libraries
+/// prevent window creation without stopping execution.
 // Raw: calls external C libraries and reads or writes their structs directly.
 raw module Linux implements Os
 import Controls
@@ -50,7 +50,15 @@ foreign sysv {
   fn xkb_state_new(keymap: ptr) -> ptr
   fn xkb_unref(of: ptr)
   fn xkb_state_update_key(state: ptr, key: u32, way: i32) -> i32
-  fn xkb_state_update_mask(state: ptr, down: u32, latched: u32, locked: u32, group_down: u32, group_latched: u32, group: u32) -> i32
+  fn xkb_state_update_mask(
+    state: ptr,
+    down: u32,
+    latched: u32,
+    locked: u32,
+    group_down: u32,
+    group_latched: u32,
+    group: u32,
+  ) -> i32
   fn xkb_state_key_get_one_sym(state: ptr, key: u32) -> u32
   fn xkb_keymap_key_get_syms_by_level(keymap: ptr, key: u32, layout: u32, level: u32, out: ptr) -> i32
   fn xkb_keysym_to_utf32(sym: u32) -> u32
@@ -64,7 +72,16 @@ foreign sysv {
   fn xkb_x11_get_core_keyboard_device_id(c: ptr) -> i32
   fn xkb_x11_keymap_new_from_device(context: ptr, c: ptr, device: i32, flags: i32) -> ptr
   fn xkb_x11_state_new_from_device(keymap: ptr, c: ptr, device: i32) -> ptr
-  fn xcb_xkb_select_events(c: ptr, device: u16, which: u16, clear: u16, all: u16, map: u16, parts: u16, details: ptr) -> u32
+  fn xcb_xkb_select_events(
+    c: ptr,
+    device: u16,
+    which: u16,
+    clear: u16,
+    all: u16,
+    map: u16,
+    parts: u16,
+    details: ptr,
+  ) -> u32
   fn xcb_input_xi_query_version(c: ptr, major: u16, minor: u16) -> u32
   fn xcb_input_xi_select_events(c: ptr, window: u32, count: u16, masks: ptr) -> u32
   fn libc_close(fd: i32)
@@ -732,13 +749,36 @@ fn open_text(host: Host, w: &Block) {
   let setup = xkb_x11(host, "xkb_x11_setup_xkb_extension")
   if setup != null {
     let first = stack([u8; 8])
-    if xkb_x11_setup(at = setup, c = w.conn, major = 1, minor = 0, flags = 0, a = null, b = null, event = address(first), error = null) != 0 {
+    if xkb_x11_setup(
+      at = setup,
+      c = w.conn,
+      major = 1,
+      minor = 0,
+      flags = 0,
+      a = null,
+      b = null,
+      event = address(first),
+      error = null,
+    ) != 0 {
       w.xkb_event = first[0]
-      w.xkb_device = xkb_x11_get_core_keyboard_device_id(at = xkb_x11(host, "xkb_x11_get_core_keyboard_device_id"), c = w.conn)
+      w.xkb_device = xkb_x11_get_core_keyboard_device_id(
+        at = xkb_x11(host, "xkb_x11_get_core_keyboard_device_id"),
+        c = w.conn,
+      )
       let select = host.sym(library = "libxcb-xkb.so.1", symbol = "xcb_xkb_select_events")
       // A new keyboard, a new layout, and what is held or locked: 1 | 2 | 4, all parts of them.
       if select != null {
-        let _ = xcb_xkb_select_events(at = select, c = w.conn, device = wrap(u16(w.xkb_device)), which = 7, clear = 0, all = 7, map = 0xFF, parts = 0xFF, details = null)
+        let _ = xcb_xkb_select_events(
+          at = select,
+          c = w.conn,
+          device = wrap(u16(w.xkb_device)),
+          which = 7,
+          clear = 0,
+          all = 7,
+          map = 0xFF,
+          parts = 0xFF,
+          details = null,
+        )
       }
     }
   }
@@ -827,9 +867,18 @@ fn tell_letters(host: Host, w: &Block) {
   if w.keymap == null { return }
   let get = xkb(host, "xkb_keymap_key_get_syms_by_level")
   for place in 2u32..=86 {
-    if place == 14 or place == 15 or place == 28 or place == 29 or place == 42 or (place >= 54 and place != 86) { continue }
+    if place == 14 or place == 15 or place == 28 or place == 29 or place == 42 or (place >= 54 and place != 86) {
+      continue
+    }
     let syms = stack([null])
-    let count = xkb_keymap_key_get_syms_by_level(at = get, keymap = w.keymap, key = place + 8, layout = 0, level = 0, out = address(syms))
+    let count = xkb_keymap_key_get_syms_by_level(
+      at = get,
+      keymap = w.keymap,
+      key = place + 8,
+      layout = 0,
+      level = 0,
+      out = address(syms),
+    )
     if count < 1 or syms[0] == null { continue }
     let scalar = xkb_keysym_to_utf32(at = w.fn_scalar, sym = load(u32, syms[0]))
     if scalar >= Utf8.scalar_end { continue }

@@ -6,7 +6,7 @@
 /// What Steam asks of a game stands in variables, and which controller is behind each of its pads in a file. Both are
 /// read as SDL does it (`SDL_gamepad.c`, `SDL_steam_virtual_gamepad.c`), whose licence stands in [Steams].
 module SteamInputs
-import Families
+import PadFamilies
 import Texts
 import Views
 
@@ -15,7 +15,7 @@ export const named_most: u32 = 512
 export const slots_most: u32 = 16
 
 /// A controller behind a pad of Steam.
-export struct Behind { vendor: u16 = 0 product: u16 = 0 handle: u64 = 0 type: Families.Family = .none }
+export struct Behind { vendor: u16 = 0 product: u16 = 0 handle: u64 = 0 type: PadFamilies.Family = .none }
 
 /// What Steam says.
 export struct Said {
@@ -92,7 +92,7 @@ positional fn number(text: [u8]) -> u64 {
   return wrap(u64(value))
 }
 // A controller that no list here has is told by what Steam calls it, so that a pad of a PlayStation 4 has its shapes.
-fn type_of(word: [u8]) -> Families.Family {
+fn type_of(word: [u8]) -> PadFamilies.Family {
   if Texts.starts_with(text = word, front = "ps") { return .dualsense }
   if Texts.starts_with(text = word, front = "switch") or Texts.starts_with(text = word, front = "joycon") {
     return .switch_pro
@@ -102,9 +102,9 @@ fn type_of(word: [u8]) -> Families.Family {
 }
 
 /// The family of the controller behind the pad of Steam with the number [slot].
-export fn family_behind(s: &Said, slot: u32) -> Families.Family {
+export fn family_behind(s: &Said, slot: u32) -> PadFamilies.Family {
   let one = s.behind[slot] else { return .xbox }
-  let own = Families.of(vendor = one.vendor, product = one.product)
+  let own = PadFamilies.of(vendor = one.vendor, product = one.product)
   return if own != .none then own else if one.type != .none then one.type else .xbox
 }
 
@@ -220,7 +220,7 @@ export struct Node {
 }
 
 positional fn is_virtual(n: Node) -> bool {
-  return not n.is_hid and n.vendor == Families.valve and n.product == Families.steam_virtual
+  return not n.is_hid and n.vendor == PadFamilies.valve and n.product == PadFamilies.steam_virtual
 }
 
 // Whether a pad of Steam that is there now has this controller behind it. Without a list Steam has its own ones.
@@ -228,14 +228,16 @@ fn is_behind(nodes: [Node], s: &Said, vendor: u16, product: u16) -> bool {
   for n in nodes {
     if not n.is_there or not is_virtual(n) { continue }
     if not s.has_list {
-      if vendor == Families.valve { return true }
+      if vendor == PadFamilies.valve { return true }
       continue
     }
     let one = s.behind[n.slot] else { continue }
     if one.vendor == vendor and one.product == product { return true }
     // The controller of 2026 has a number for each way that it is connected.
-    let own = Families.of(vendor = vendor, product = product)
-    if vendor == Families.valve and own != .none and own == Families.of(vendor = one.vendor, product = one.product) {
+    let own = PadFamilies.of(vendor = vendor, product = product)
+    if vendor == PadFamilies.valve
+        and own != .none
+        and own == PadFamilies.of(vendor = one.vendor, product = one.product) {
       return true
     }
   }
@@ -269,7 +271,7 @@ export fn choose(nodes: &[Node], s: &Said) {
   for i in 0..length(nodes) {
     let n = nodes[i]
     if not n.is_there or is_virtual(n) or not n.is_pad { continue }
-    let family = Families.of(vendor = n.vendor, product = n.product)
+    let family = PadFamilies.of(vendor = n.vendor, product = n.product)
     let held = is_behind(nodes = nodes, s = &s, vendor = n.vendor, product = n.product)
     if (has_pads and held) or s.withholds(vendor = n.vendor, product = n.product) {
       if n.is_hid and family == .deck and has_deck_pad and n.can_read {
@@ -278,7 +280,7 @@ export fn choose(nodes: &[Node], s: &Said) {
       continue
     }
     if n.is_hid {
-      if not n.can_read or not Families.is_read(family = family) { continue }
+      if not n.can_read or not PadFamilies.is_read(family = family) { continue }
       // A pad of Nintendo tells nothing until it was told to.
       let is_mute = (held and not s.is_started) or not n.can_write
       if is_mute and family == .switch_pro { continue }
@@ -299,9 +301,10 @@ export fn choose(nodes: &[Node], s: &Said) {
 fn has_better(nodes: [Node], s: &Said, of: Node) -> bool {
   for n in nodes {
     if not n.is_there or not n.is_hid or not n.is_pad or n.place != of.place or not n.can_read { continue }
-    let family = Families.of(vendor = n.vendor, product = n.product)
+    let family = PadFamilies.of(vendor = n.vendor, product = n.product)
     let held = is_behind(nodes = nodes, s = &s, vendor = n.vendor, product = n.product)
-    if Families.is_read(family = family) and (family != .switch_pro or (n.can_write and (s.is_started or not held))) {
+    if PadFamilies.is_read(family = family)
+        and (family != .switch_pro or (n.can_write and (s.is_started or not held))) {
       return true
     }
   }

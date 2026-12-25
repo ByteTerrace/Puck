@@ -5,7 +5,7 @@ module Dualsenses
 import Controls
 import Crcs
 import Devices
-import Families
+import PadFamilies
 import Feels
 import Gamepads
 import Pads
@@ -122,7 +122,7 @@ positional fn state(d: &Pads.Device, ring: &Devices.Ring, b: [u8; 63], time: u32
   d.now.touch = touch(bytes = b[32..36])
   d.now.touch_too = touch(bytes = b[36..40])
   let charge = u8(min((b[52] & 15) * 10 + 5, 100))
-  let power: Families.Power = match b[52] >> 4 {
+  let power: PadFamilies.Power = match b[52] >> 4 {
     0 { .battery }
     1 { .charging }
     2 { .charged }

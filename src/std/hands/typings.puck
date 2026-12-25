@@ -1,7 +1,7 @@
 /// Text that the first player writes, as text and not as keys: with the accents, capitals and scripts of the layout and
-/// of an input method. A world with a field to write in takes `input words: Words.Words` on a `seat`, and says by its
+/// of an input method. A world with a field to write in takes `input words: Typings.Words` on a `seat`, and says by its
 /// export `writing` when somebody writes, and where (`spec/input.md` §8).
-module Words
+module Typings
 import Utf8
 
 /// How many bytes one tick can bring. What is longer, as what somebody pastes, goes on with the next tick.

@@ -1,10 +1,10 @@
-/// What the program in a window asks of the system for its players: which devices it wants to itself, what the pads are to
-/// do, and where somebody writes. One thread writes it, and the thread that has the window reads it, each time that it
-/// asks the system what happened (`Os.pump`).
+/// What the program in a window asks of the system for its players: which devices it wants to itself, what the pads are
+/// to do, and where somebody writes. One thread writes it, and the thread that has the window reads it, each time that
+/// it asks the system what happened (`Os.pump`).
 // Raw: two threads share the words.
 raw module Wishes
 import Feels
-import Words
+import Typings
 
 /// What is wished. Zeros wish nothing.
 export struct Wishes {
@@ -13,7 +13,7 @@ export struct Wishes {
   devices: [u32; 4]            // The device that each player has, or 0.
   feels: [Feels.Feel; 4]
   felt_at: u64                 // When it was said last, in nanoseconds of the system.
-  writing: Words.Writing       /// Where somebody writes.
+  writing: Typings.Writing       /// Where somebody writes.
 }
 /// Set if the program hears the keyboard, and not only the keys that stand for a pad.
 export const keys: u32 = 1
@@ -68,7 +68,8 @@ example {
   // The world has stopped: nothing rumbles any more, and the light still says whose pad it is.
   feel_of(w = &w, device = 7, now = 1300000000, to = &to) == 2
   to == Feels.at_rest(2)
-  feel_of(w = &w, device = 9, now = 1100000000, to = &to) == none and feel_of(w = &w, device = 0, now = 0, to = &to) == none
+  feel_of(w = &w, device = 9, now = 1100000000, to = &to) == none
+      and feel_of(w = &w, device = 0, now = 0, to = &to) == none
   w.wish(keys | mouse)
   w.wished() == 3
 }

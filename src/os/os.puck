@@ -18,8 +18,8 @@ interface Os platform {
   /// surface creation fails.
   fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64?
   /// Appends pending window and device events to the [Devices.Ring] at [ring], returning true if any event was written.
-  /// The [Wishes.Wishes] at [wishes], or null, say what the program in the window asks of the system, such as to have the
-  /// mouse for itself, and what the pads are to do.
+  /// The [Wishes.Wishes] at [wishes], or null, say what the program in the window asks of the system, such as to have
+  /// the mouse for itself, and what the pads are to do.
   fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool
   /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
   fn size(os: [u8; 65536]) -> u64

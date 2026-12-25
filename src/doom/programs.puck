@@ -7,6 +7,7 @@ import Actors
 import Automaps
 import Bars
 import Desks
+import Gamepads
 import Farewells
 import Finales
 import Fixeds
@@ -110,7 +111,7 @@ export struct Program {
   late: [u8 in 0..128; 32]
   late_count: u32 in 0..=32 = 0
   late_clicked: u16 = 0
-  late_pressed: u16 = 0
+  late_pressed: Gamepads.Buttons = .none
   // What the last picture had, for what the next one draws again.
   ground: [u8; Pictures.frame_bytes]     // what is around the view, and the size of view that it was made for
   ground_for: i32 = -1
@@ -657,14 +658,15 @@ positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.
     }
   }
   if m.pad_wait != 0 { return }
-  let x = d.left_stick.x
-  let y = d.left_stick.y
+  let push = Gamepads.push(pad = d.pad)
+  let x = push.x
+  let y = push.y
   let key = if y > 0.5 then Keys.down
       else if y < -0.5 then Keys.up
       else if x > 0.5 then Keys.right
       else if x < -0.5 then Keys.left
-      else if d.pressed & 1 != 0 then (if m.asks then u8('y') else Keys.enter)
-      else if d.pressed & 2 != 0 then (if m.asks then u8('n') else Keys.backspace)
+      else if Gamepads.is_pressed(pad = d.pad, some = .south) then (if m.asks then u8('y') else Keys.enter)
+      else if Gamepads.is_pressed(pad = d.pad, some = .east) then (if m.asks then u8('n') else Keys.backspace)
       else 0
   if key == 0 { return }
   m.pad_wait = 5
@@ -687,10 +689,11 @@ positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.D
     // A key that is up again already counts for one tic.
     p.at_place[place] = down or Desks.is_struck(desk = d, key = place)
   }
-  if d.pressed & pad_start != 0 {
+  let pressed = u32(d.pad.pressed)
+  if pressed & pad_start != 0 {
     stroke(&p, &g, &of, Keys.Stroke(key = Keys.escape, sign = Keys.escape, goes_down = true))
   }
-  if d.pressed & pad_select != 0 { stroke(&p, &g, &of, Keys.Stroke(key = Keys.tab, sign = Keys.tab, goes_down = true)) }
+  if pressed & pad_select != 0 { stroke(&p, &g, &of, Keys.Stroke(key = Keys.tab, sign = Keys.tab, goes_down = true)) }
   if p.menu.is_on {
     steer_menu(&p, &g, &of, d)
     p.mouse_buttons = 0
@@ -700,7 +703,7 @@ positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.D
     p.turn_x = 0
     return
   }
-  if d.clicked != 0 or d.pressed & 1 != 0 {
+  if d.clicked != 0 or pressed & 1 != 0 {
     if g.action == .nothing and not p.wish.alone and (g.demo_playing or g.stage == .demo_screen) {
       Menus.open(&p.menu)
       return
@@ -714,13 +717,14 @@ positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.D
     p.mouse_y = 0
     p.mouse_buttons = 0
   }
-  p.pad = u32(d.pad) | d.pressed
-  p.stick_x = i32(floor(d.left_stick.x * 65535))
-  p.stick_y = i32(floor(d.left_stick.y * 65535))
-  p.turn_x = i32(floor(d.right_stick.x * 65535))
+  p.pad = u32(d.pad.buttons) | pressed
+  let push = Gamepads.push(pad = d.pad)
+  p.stick_x = i32(floor(push.x * 65535))
+  p.stick_y = i32(floor(push.y * 65535))
+  p.turn_x = i32(floor(d.pad.right_stick.x * 65535))
   if d.wheel != 0 { p.next_weapon = if d.wheel > 0 then -1 else 1 }
-  if d.pressed & 0x40 != 0 { p.next_weapon = -1 }
-  if d.pressed & 0x80 != 0 { p.next_weapon = 1 }
+  if pressed & 0x40 != 0 { p.next_weapon = -1 }
+  if pressed & 0x80 != 0 { p.next_weapon = 1 }
 }
 
 // The weapons in the order in which one goes from one to the next, and the key of each.
@@ -1172,7 +1176,7 @@ export positional fn turn(
   }
   if p.report.shows {
     say_report(p.report, &to, &colors)
-    if d.struck != u64x4(0) or d.clicked != 0 or d.pressed != 0 { g.over = true }
+    if d.struck != u64x4(0) or d.clicked != 0 or d.pad.pressed != .none { g.over = true }
     return
   }
   if p.net.on {
@@ -1340,7 +1344,7 @@ positional fn one_tic(
       p.late_count = min(p.late_count + 1, 32)
     }
     p.late_clicked = p.late_clicked | d.clicked
-    p.late_pressed = p.late_pressed | d.pressed
+    p.late_pressed = p.late_pressed | d.pad.pressed
   } else {
     let shift = Desks.is_down(desk = d, key = 42) or Desks.is_down(desk = d, key = 54)
     for i in 0..p.late_count {
@@ -1354,9 +1358,9 @@ positional fn one_tic(
     p.late_count = 0
     var all = d
     all.clicked = all.clicked | p.late_clicked
-    all.pressed = all.pressed | p.late_pressed
+    all.pad.pressed = all.pad.pressed | p.late_pressed
     p.late_clicked = 0
-    p.late_pressed = 0
+    p.late_pressed = .none
     take_desk(&p, &g, &of, all)
   }
   if p.held['q'] and g.demo_recording { end_record(&p, &g) }

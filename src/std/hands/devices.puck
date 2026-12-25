@@ -6,14 +6,14 @@
 /// calls [open] once, has the system put events into its ring, calls [take] for each picture, reads what it needs of
 /// [Connected], such as [desk_of], [given_of] or [type_from], and ends the turn with [rest].
 module Devices
-import Commands
+import Bindings
 import Controls
 import Desks
-import Families
+import PadFamilies
 import Gamepads
 import Glyphs
 import Utf8
-import Words
+import Typings
 
 /// What an event is.
 export enum Kind: u16 {
@@ -25,11 +25,11 @@ export enum Kind: u16 {
   pointer = 5         /// [Pointer].
   pointer_button = 6  /// 1 the left one, 2 right, 3 middle and so on up to 16.
   window = 7          /// [Told].
-  pad = 8             /// A pad of this [Families.Family] is there (1) or has left (0).
+  pad = 8             /// A pad of this [PadFamilies.Family] is there (1) or has left (0).
   contact = 9         /// [contact_code], with the place: in pixels of the window, or in 1/65,535 of a touchpad.
   force = 10          /// How hard the contact of this code presses, up to 65,535. It comes before the contact.
   motion = 11         /// Two numbers for each code: see [Slot.motion].
-  power = 12          /// [Families.Power], with the charge in percent.
+  power = 12          /// [PadFamilies.Power], with the charge in percent.
   composing = 13      /// As `text`, of what an input method has not decided. 0 begins anew with the caret at that byte.
   letter = 14         /// What the key at this place writes on the layout of now, or 0.
 }
@@ -139,10 +139,10 @@ export struct Contacts { all: [Contact; contacts_most] force: u16 }
 export struct Slot {
   device: u32                  /// The pad, or the one that was here last: it gets its place back when it comes again.
   is_here: bool                /// Whether that pad is there now.
-  family: Families.Family      /// Of the pad.
-  holds: Families.Family       /// What the player used last.
-  took: Families.Family        /// The same, if it changed since the last [rest].
-  power: Families.Power
+  family: PadFamilies.Family      /// Of the pad.
+  holds: PadFamilies.Family       /// What the player used last.
+  took: PadFamilies.Family        /// The same, if it changed since the last [rest].
+  power: PadFamilies.Power
   charge: u8
   sticks: [i32; 2]             /// Each as [Controls.pair].
   triggers: [i32; 2]
@@ -298,7 +298,7 @@ positional fn sides(value: i32) -> u32 {
   return one | (two << 2)
 }
 
-positional fn uses(s: &Slot, what: Families.Family) {
+positional fn uses(s: &Slot, what: PadFamilies.Family) {
   if s.holds == what { return }
   s.holds = what
   s.took = what
@@ -323,7 +323,7 @@ positional fn changed(s: &Slot, event: &Event) {
         s.leave(time)
         return
       }
-      s.family = Families.Family(event.code) else .pad
+      s.family = PadFamilies.Family(event.code) else .pad
     }
     axis {
       // Clamp out -32768 so axis magnitudes stay symmetric (`spec/arithmetic.md` §2).
@@ -361,7 +361,7 @@ positional fn changed(s: &Slot, event: &Event) {
     }
     force { s.contacts.force = u16(clamp(event.value, 0, 65535)) }
     power {
-      s.power = Families.Power(event.code) else .unknown
+      s.power = PadFamilies.Power(event.code) else .unknown
       s.charge = u8(clamp(event.value, 0, 100))
     }
     else { }
@@ -852,16 +852,16 @@ fn next_letter(k: &Keys) -> u32 {
   return 0
 }
 
-/// What [player] wants by the table [binds], which is the same as at the last call or was [Commands.change_table]d.
+/// What [player] wants by the table [binds], which is the same as at the last call or was [Bindings.change_table]d.
 export fn given_of(
   state: &Connected,
-  reader: &Commands.Reader,
-  binds: [Commands.Bind],
+  reader: &Bindings.Reader,
+  binds: [Bindings.Bind],
   player: u32 in 0..4,
   now: u32,
-) -> Commands.Given {
+) -> Bindings.Given {
   let slot = &state.entries[player]
-  let given = stack(Commands.Given)
+  let given = stack(Bindings.Given)
   for i in 0..slot.count { reader.hear(binds = binds, change = slot.changes[i]) }
   // A finger stands for a pad, unless the table says itself what fingers do.
   let has_fingers = any(for it in binds where it.control >= Controls.first_finger and it.control <= Controls.pen)
@@ -895,14 +895,14 @@ export fn given_of(
 }
 
 /// Puts what was typed into [words], as much as there is room for.
-export fn words_of(state: &Connected, words: &Words.Words) {
+export fn words_of(state: &Connected, words: &Typings.Words) {
   let k = &state.keys
   while k.typed != 0 bound 64 else { return } {
     let scalar = k.waiting[k.first % waiting_most]
     if scalar < Utf8.scalar_end and not words.type(scalar) { break }
     let _ = k.type_from()
   }
-  var count = min(k.composed_count, Words.composed_most)
+  var count = min(k.composed_count, Typings.composed_most)
   // What does not fit ends in front of a character.
   for turn in 0..3 {
     if count > 0 and count < k.composed_count and count < composed_most and k.composed[count] & 0xC0 == 0x80 {
@@ -995,9 +995,9 @@ example {
   not t.takes()
   t.state.desk_of(player = 0, now = 32000, moves = false) == Desks.Desk()
   // The commands hear of it too.
-  let reader = stack(Commands.Reader)
-  let binds = stack([Commands.Bind(control = 262, command = 4)])
-  t.state.given_of(reader = &reader, binds = binds, player = 0, now = 32000) == Commands.Given()
+  let reader = stack(Bindings.Reader)
+  let binds = stack([Bindings.Bind(control = 262, command = 4)])
+  t.state.given_of(reader = &reader, binds = binds, player = 0, now = 32000) == Bindings.Given()
 }
 
 // The keyboard, the mouse and a finger stand for a pad where a world has a seat for nothing else.
@@ -1074,10 +1074,10 @@ example {
   t.says(.letter, 16, 0, 'a', 0)
   t.says(.letter, 85, 0, 0xE4, 0)
   not t.takes()
-  let words = stack(Words.Words)
+  let words = stack(Typings.Words)
   t.state.words_of(words = &words)
-  Words.typed(words = &words) == "a\u{3042}"
-      and Words.composed(words = &words) == "\u{306B}\u{307B}"
+  Typings.typed(words = &words) == "a\u{3042}"
+      and Typings.composed(words = &words) == "\u{306B}\u{307B}"
       and words.caret == 3
   t.state.keys.typed == 0
   t.state.desk_of(player = 0, now = 0, moves = false).letter == Glyphs.told(place = 16, scalar = 'a')

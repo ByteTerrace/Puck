@@ -5,7 +5,7 @@ raw module WinPads
 import Controls
 import Devices
 import Drivers
-import Families
+import PadFamilies
 import Feels
 import Gamepads
 import Pads
@@ -64,7 +64,8 @@ struct XPad { buttons: u16 = 0 triggers: [u8; 2] axes: [i16; 4] }
 struct XState { packet: u32 pad: XPad rest: u32 }
 struct Motors { low: float32 high: float32 left: float32 right: float32 }
 
-/// The functions of Windows that are needed here, which its implementation of `Os` finds. One that is not there is null.
+/// The functions of Windows that are needed here, which its implementation of `Os` finds. One that is not there is
+/// null.
 export struct Entries {
   list_size: ptr
   list: ptr
@@ -119,7 +120,7 @@ export struct Slot {
   next_look: u64
   next_battery: u64
   teller: Pads.Teller
-  power: Families.Power
+  power: PadFamilies.Power
   charge: u8 in 0..=100
   feel: Feels.Feel
   shakes: bool
@@ -150,9 +151,8 @@ export struct State {
 /// The bytes of [State].
 export fn room() -> u64 { return size(State) }
 
-
-/// Begins, once [State.entries] are there. `PUCK_HANDS` names a file that plays all devices ([Rehearsals]), or `none` for a
-/// window that nobody at this machine plays in.
+/// Begins, once [State.entries] are there. `PUCK_HANDS` names a file that plays all devices ([Rehearsals]), or `none`
+/// for a window that nobody at this machine plays in.
 export fn open(s: &State, now: u64) {
   let path = stack([u16; 512])
   let count = variable(at = s.entries.variable, name = "PUCK_HANDS", to = address(path), count = 1024)
@@ -163,7 +163,9 @@ export fn open(s: &State, now: u64) {
     return
   }
   let made = stack([null])
-  if s.entries.make_input != null and make_input(at = s.entries.make_input, out = address(made)) >= 0 { s.input = made[0] }
+  if s.entries.make_input != null and make_input(at = s.entries.make_input, out = address(made)) >= 0 {
+    s.input = made[0]
+  }
   let text = stack([u8; 8192])
   let named = variable(
     at = s.entries.variable,
@@ -222,7 +224,9 @@ export fn pump(s: &State, ring: ptr, wishes: ptr, now: u64) {
     scan(s = &s)
   }
   let time = to.time_at(now)
-  for k in 0..most { if s.hids[k].path != 0 and s.hids[k].handle != null { pump_hid(&s, &s.hids[k], &to, wishes, now, time) } }
+  for k in 0..most {
+    if s.hids[k].path != 0 and s.hids[k].handle != null { pump_hid(&s, &s.hids[k], &to, wishes, now, time) }
+  }
   pump_slots(s = &s, ring = &to, wishes = wishes, now = now, time = time)
 }
 
@@ -258,7 +262,9 @@ fn number_behind(path: [u16], token: [u8]) -> u32? {
     let behind = path[at + length(token)..] else { return none }
     for c in behind {
       let low: u32 = Texts.lowercase(c = u8(c & 0x7F))
-      let digit: u32 = if low >= '0' and low <= '9' then low - '0' else if low >= 'a' and low <= 'f' then low - 'a' + 10 else 16
+      let digit: u32 = if low >= '0' and low <= '9' then low - '0'
+          else if low >= 'a' and low <= 'f' then low - 'a' + 10
+          else 16
       if digit > 15 or digits >= 8 { break }
       value = ((value << 4) | digit) & 0xFFFF
       digits = sat(digits + 1)
@@ -273,16 +279,25 @@ fn number_behind(path: [u16], token: [u8]) -> u32? {
 fn scan(s: &State) {
   if s.entries.list == null or s.entries.list_size == null { return }
   let count = stack([u32; 1])
-  if list_size(at = s.entries.list_size, count = address(count), class = address(hid_class), device = null, flags = 0) != 0 { return }
-  let all = stack([u16; 65536])
-  if count[0] > 65536 or list(
-    at = s.entries.list,
+  if list_size(
+    at = s.entries.list_size,
+    count = address(count),
     class = address(hid_class),
     device = null,
-    to = address(all),
-    count = 65536,
     flags = 0,
   ) != 0 {
+    return
+  }
+  let all = stack([u16; 65536])
+  if count[0] > 65536
+      or list(
+        at = s.entries.list,
+        class = address(hid_class),
+        device = null,
+        to = address(all),
+        count = 65536,
+        flags = 0,
+      ) != 0 {
     return
   }
   for k in 0..most { s.hids[k].seen = false }
@@ -306,10 +321,12 @@ positional fn hash_of(path: [u16]) -> u64 {
 positional fn find(s: &State, path: [u16]) {
   let is_cable = number_behind(path = path, token = "vid_") else 0
   let vendor = u16(if is_cable != 0 then is_cable else (number_behind(path = path, token = "vid&") else 0)) else 0
-  let product = u16(if is_cable != 0 then (number_behind(path = path, token = "pid_") else 0) else (number_behind(path = path, token = "pid&") else 0)) else 0
-  let family = Families.of(vendor = vendor, product = product)
+  let product = u16(if is_cable != 0 then (number_behind(path = path, token = "pid_") else 0)
+      else (number_behind(path = path, token = "pid&") else 0))
+      else 0
+  let family = PadFamilies.of(vendor = vendor, product = product)
   // The controls of a Steam Deck are Steam's on Windows too, which has no word for who may have them.
-  if not Families.is_read(family = family) or family == .deck { return }
+  if not PadFamilies.is_read(family = family) or family == .deck { return }
   // If Steam reads it for this game, it is there as an Xbox pad.
   let has_pad = any(for i in 0..4 where s.slots[i].is_there)
   if s.said.withholds(vendor = vendor, product = product) and has_pad { return }
@@ -342,14 +359,26 @@ positional fn find(s: &State, path: [u16]) {
   } else {
     is_good = false
   }
-  if not is_good or not Families.is_told_in(family = family, page = sizes.page, usage = sizes.usage) or sizes.input > 600
+  if not is_good
+      or not PadFamilies.is_told_in(family = family, page = sizes.page, usage = sizes.usage)
+      or sizes.input > 600
       or sizes.output > 600 {
     let _ = close_handle(at = s.entries.close, handle = handle)
     return
   }
   let make = s.entries.event
-  one.reader = Overlapped(inside = 0, inside_high = 0, at = 0, event = create_event(at = make, security = null, manual = 1, state = 0, name = null))
-  one.writer = Overlapped(inside = 0, inside_high = 0, at = 0, event = create_event(at = make, security = null, manual = 1, state = 0, name = null))
+  one.reader = Overlapped(
+    inside = 0,
+    inside_high = 0,
+    at = 0,
+    event = create_event(at = make, security = null, manual = 1, state = 0, name = null),
+  )
+  one.writer = Overlapped(
+    inside = 0,
+    inside_high = 0,
+    at = 0,
+    event = create_event(at = make, security = null, manual = 1, state = 0, name = null),
+  )
   let _ = hid_buffers(at = s.entries.buffers, handle = handle, count = 64)
   one.handle = handle
   one.path = own
@@ -371,7 +400,7 @@ positional fn find(s: &State, path: [u16]) {
     letters += 1
   }
   if letters < 4 { letters = 0 }
-  let number = if letters != 0 and not Families.is_receiver(vendor = vendor, product = product)
+  let number = if letters != 0 and not PadFamilies.is_receiver(vendor = vendor, product = product)
       then Pads.number_of(vendor, product, name[0..letters])
       else max(u32(own & 0xFFFFFFFF), 1)
   let scope: Pads.Scope = if one.can_write then .all else .nothing
@@ -392,10 +421,10 @@ positional fn open_path(s: &State, path: ptr, access: u32) -> ptr {
   )
 }
 
-positional fn say(s: &State, family: Families.Family, how: [u8], what: [u8]) {
+positional fn say(s: &State, family: PadFamilies.Family, how: [u8], what: [u8]) {
   let line = stack(Texts.Writer(to = &s.says[s.said_count..]))
   line.write("a ")
-  line.write(Families.name(family = family))
+  line.write(PadFamilies.name(family = family))
   line.write(how)
   line.write(what)
   line.write("\n")
@@ -483,9 +512,12 @@ positional fn written(s: &State, one: &Opened) -> bool {
 positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, wishes: ptr, now: u64, time: u32) {
   let d = &one.device
   // The same pad on a cable and by Bluetooth is the one on the cable.
-  let is_twin = d.is_bluetooth and load(u32, d.name[0..4]) != 0
-      and any(for k in 0..most where s.hids[k].handle != null and not s.hids[k].device.is_bluetooth
-          and s.hids[k].device.has_state and s.hids[k].device.name == d.name)
+  let is_twin = d.is_bluetooth
+      and load(u32, d.name[0..4]) != 0
+      and any(for k in 0..most where s.hids[k].handle != null
+          and not s.hids[k].device.is_bluetooth
+          and s.hids[k].device.has_state
+          and s.hids[k].device.name == d.name)
   if is_twin != one.is_quiet {
     if is_twin and not Drivers.leave(&d, &ring, time) { return }
     one.is_quiet = is_twin
@@ -557,7 +589,7 @@ const buttons_of_x: [Gamepads.Buttons; 16] = [
   .south, .east, .west, .north
 ]
 
-positional fn report_of(pad: &XPad, power: Families.Power, charge: u8 in 0..=100) -> Pads.Report {
+positional fn report_of(pad: &XPad, power: PadFamilies.Power, charge: u8 in 0..=100) -> Pads.Report {
   var all: Gamepads.Buttons = .none
   for b in 0..16 { if (pad.buttons >> b) & 1 != 0 { all = all | buttons_of_x[b] } }
   let left = Controls.pair(max(pad.axes[0], -32767), -max(i32(pad.axes[1]), -32767))
@@ -578,7 +610,10 @@ example {
   pad.axes[1] = 32767
   pad.triggers[1] = 255
   let r = report_of(&pad, .battery, 50)
-  r.buttons == .south | .up | .right and r.left == Controls.pair(0, -32767) and r.right_trigger == 32767 and r.charge == 50
+  r.buttons == .south | .up | .right
+      and r.left == Controls.pair(0, -32767)
+      and r.right_trigger == 32767
+      and r.charge == 50
 }
 
 fn pump_slots(s: &State, ring: &Devices.Ring, wishes: ptr, now: u64, time: u32) {
@@ -666,7 +701,7 @@ fn match_motors(s: &State) {
   let _ = release(at = method(one, 2), of = one)
   if device[0] == null { return }
   let info = info_of(at = method(device[0], 3), of = device[0])
-  let is_xbox = info != null and load(u16, info + 4) == Families.microsoft
+  let is_xbox = info != null and load(u16, info + 4) == PadFamilies.microsoft
   let all = count(for k in 0..4 where s.slots[k].is_there)
   var found: u32 in 0..=4 = 4
   var hits: u32 = 0

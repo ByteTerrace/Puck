@@ -6,7 +6,7 @@ import Descriptors
 import Devices
 import Drivers
 import Evdevs
-import Families
+import PadFamilies
 import Feels
 import Pads
 import Rehearsals
@@ -68,7 +68,8 @@ const use_clock: u64 = 0x400445A0       // EVIOCSCLOCKID
 const add_effect: u64 = 0x40304580      // EVIOCSFF
 struct InputEvent { seconds: i64 micros: i64 type: u16 code: u16 value: i32 }
 struct Effect {
-  type: u16 id: i16 direction: u16 trigger: [u16; 2] length: u16 delay: u16 rest: u16 strong: u16 weak: u16 more: [u8; 28]
+  type: u16 id: i16 direction: u16 trigger: [u16; 2] length: u16 delay: u16 rest: u16 strong: u16 weak: u16
+  more: [u8; 28]
 }
 
 // Up to how many nodes are looked at, half of them raw reports.
@@ -89,7 +90,7 @@ export struct Opened {
   device: Pads.Device        // Of a HID device,
   pad: Evdevs.Pad            // or of one that the kernel reads, and what was told of that.
   teller: Pads.Teller
-  power: Families.Power
+  power: PadFamilies.Power
   charge: u8 in 0..=100
   next_battery: u64
   effect: i16
@@ -134,11 +135,13 @@ positional fn text_at(p: ptr, most_bytes: u64) -> [u8] {
   while count < most_bytes and load(u8, p + count) != 0 bound 1048576 else { return "" } { count += 1 }
   return view_from_pointer([u8], p, count)
 }
-positional fn wish_of(s: &State, name: ptr) -> [u8] { return text_at(variable(at = s.entries.getenv, name = name), 65536) }
+positional fn wish_of(s: &State, name: ptr) -> [u8] {
+  return text_at(variable(at = s.entries.getenv, name = name), 65536)
+}
 
-/// Begins, once [State.entries] are there. `PUCK_HANDS` names a file that plays all devices ([Rehearsals]), or `none` for a
-/// window that nobody at this machine plays in. `PUCK_DEVICES` names a folder that stands for `/` where devices are looked
-/// for, with files and pipes in the place of `/sys/class` and `/dev`.
+/// Begins, once [State.entries] are there. `PUCK_HANDS` names a file that plays all devices ([Rehearsals]), or `none`
+/// for a window that nobody at this machine plays in. `PUCK_DEVICES` names a folder that stands for `/` where devices
+/// are looked for, with files and pipes in the place of `/sys/class` and `/dev`.
 export fn open(s: &State, now: u64) {
   s.watch = none
   for k in 0..most { s.opened[k].file = none }
@@ -160,7 +163,12 @@ export fn open(s: &State, now: u64) {
   // IN_CREATE | IN_ATTRIB | IN_DELETE: a node gets its rights a moment after it came.
   for name in stack(["/dev", "/dev/input"]) {
     if s.watch >= 0 {
-      let _ = add_watch(at = s.entries.inotify_add_watch, watch = s.watch, path = s.path_of(path, name, 0, ""), mask = 0x304)
+      let _ = add_watch(
+        at = s.entries.inotify_add_watch,
+        watch = s.watch,
+        path = s.path_of(path, name, 0, ""),
+        mask = 0x304,
+      )
     }
   }
   s.looks = true
@@ -193,7 +201,9 @@ fn read_wishes(s: &State) {
   // The number of a game that the player has added himself stands in the upper half of a longer one.
   let digits = stack([u8; Texts.longest_number])
   let long = Texts.parse_u64(text = game) else 0
-  let own = if length(app) != 0 and app != "0" then app else if long > 0xFFFFFFFF then Texts.decimal(long >> 32, digits) else game
+  let own = if length(app) != 0 and app != "0" then app
+      else if long > 0xFFFFFFFF then Texts.decimal(long >> 32, digits)
+      else game
   if length(own) <= 24 {
     Views.copy(to = &s.app, from = own)
     s.app_count = u32(length(own))
@@ -205,7 +215,9 @@ fn read_wishes(s: &State) {
 fn find_settings(s: &State, list: [u8]) {
   var steam = list
   for up in 0..2 {
-    while length(steam) > 0 and steam[length(steam) - 1] != '/' bound 65536 else { return } { steam = steam[0..length(steam) - 1] }
+    while length(steam) > 0 and steam[length(steam) - 1] != '/' bound 65536 else { return } {
+      steam = steam[0..length(steam) - 1]
+    }
     if length(steam) > 0 { steam = steam[0..length(steam) - 1] }
   }
   let path = stack(Texts.Writer(to = stack([u8; 256])))
@@ -325,7 +337,9 @@ example {
 
 // ---- What is there
 
-positional fn may_open(s: &State, path: ptr, how: i32) -> bool { return may(at = s.entries.access, path = path, how = how) == 0 }
+positional fn may_open(s: &State, path: ptr, how: i32) -> bool {
+  return may(at = s.entries.access, path = path, how = how) == 0
+}
 
 // Looks at one node of raw reports. Returns false if there is none.
 positional fn see_hid(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
@@ -346,13 +360,17 @@ positional fn see_hid(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
     }
     if key == "HID_UNIQ" { to.own = hash_of(words.rest) }
   }
-  let family = Families.of(vendor = to.vendor, product = to.product)
-  if not Families.is_read(family = family) { return true }
+  let family = PadFamilies.of(vendor = to.vendor, product = to.product)
+  if not PadFamilies.is_read(family = family) { return true }
   let bytes = stack([u8; 4096])
   let path = stack([u8; 256])
   let said = stack(Descriptors.Descriptor)
   said.read(s.read_whole(s.path_of(path, front, n, "#/device/report_descriptor"), bytes))
-  to.is_pad = any(for it in said.collections[0..said.count] where Families.is_told_in(family = family, page = it.page, usage = it.usage))
+  to.is_pad = any(for it in said.collections[0..said.count] where PadFamilies.is_told_in(
+    family = family,
+    page = it.page,
+    usage = it.usage,
+  ))
   to.place = s.hangs(front, n)
   let node = s.path_of(path, "/dev/hidraw", n, "#")
   to.can_read = s.may_open(node, 4)
@@ -433,8 +451,10 @@ fn look(s: &State, now: u64) {
   for k in 0..most {
     let one = &s.opened[k]
     if not one.is_used { continue }
-    let still: u32 in 0..nodes_most? = first(for i in 0..count where s.nodes[i].is_hid == (one.use != .kernel and one.use != .steam)
-        and s.numbers[i] == one.number and s.nodes[i].use == one.use)
+    let still: u32 in 0..nodes_most? = first(for i in 0..count where s.nodes[i].is_hid == (one.use != .kernel
+            and one.use != .steam)
+        and s.numbers[i] == one.number
+        and s.nodes[i].use == one.use)
     if let i = still { one.node = i } else { one.is_gone = true }
   }
   for i in 0..count {
@@ -449,7 +469,9 @@ fn look(s: &State, now: u64) {
     if not one.is_used or not one.device.is_beside { continue }
     for j in 0..most {
       let pad = &s.opened[j]
-      if pad.is_used and pad.use == .steam and pad.teller.family == .deck { one.device.teller.device = pad.teller.device }
+      if pad.is_used and pad.use == .steam and pad.teller.family == .deck {
+        one.device.teller.device = pad.teller.device
+      }
     }
   }
 }
@@ -483,10 +505,10 @@ fn read_list(s: &State) {
   let _ = close_file(at = s.entries.close, file = file)
 }
 
-positional fn say(s: &State, family: Families.Family, what: [u8], front: [u8], n: u32) {
+positional fn say(s: &State, family: PadFamilies.Family, what: [u8], front: [u8], n: u32) {
   let line = stack(Texts.Writer(to = &s.says[s.said_count..]))
   line.write("a ")
-  line.write(Families.name(family = family))
+  line.write(PadFamilies.name(family = family))
   line.write(what)
   line.write(front)
   line.write_number(n)
@@ -503,7 +525,11 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   let front: [u8] = if n.is_hid then "/dev/hidraw" else "/dev/input/event"
   let node = s.path_of(path, front, s.numbers[i], "#")
   let wants = n.can_write and n.use != .silent
-  var file = open_file(at = s.entries.open, path = node, flags = waits_never | (if wants then both_ways else only_reads))
+  var file = open_file(
+    at = s.entries.open,
+    path = node,
+    flags = waits_never | (if wants then both_ways else only_reads),
+  )
   one.can_write = wants and file >= 0
   if file < 0 and wants { file = open_file(at = s.entries.open, path = node, flags = waits_never) }
   if file < 0 { return }
@@ -523,7 +549,7 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   let own = if n.use == .steam and behind.handle != 0 then behind.handle else if n.own != 0 then n.own else n.place
   let bytes = stack([u8; 8])
   store(u64, bytes, own)
-  let is_receiver = Families.is_receiver(vendor = n.vendor, product = n.product)
+  let is_receiver = PadFamilies.is_receiver(vendor = n.vendor, product = n.product)
   if is_receiver { store(u64, bytes, n.place) }
   let number = Pads.number_of(n.vendor, n.product, bytes)
   if n.is_hid {
@@ -537,7 +563,8 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
     s.say(one.device.family, if n.use == .motion then " gives its motion by " else " is read by ", front, one.number)
     return
   }
-  let family = if n.use == .steam then s.said.family_behind(slot = n.slot) else Families.of(vendor = n.vendor, product = n.product)
+  let family = if n.use == .steam then s.said.family_behind(slot = n.slot)
+      else PadFamilies.of(vendor = n.vendor, product = n.product)
   one.teller = Pads.Teller(device = number, family = if family == .none then .pad else family)
   // The time of its events is that of the clock of the host.
   let clock = stack([1i32])
@@ -552,7 +579,14 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   for k in 0..10 { one.pad.axes[k] = Evdevs.Heard() }
   one.pad.lost = false
   let by_label = n.use == .steam and family == .switch_pro
-  one.pad.open(held = keys, can = axes[0], ranges = ranges, vendor = n.vendor, is_steam = n.use == .steam, by_label = by_label)
+  one.pad.open(
+    held = keys,
+    can = axes[0],
+    ranges = ranges,
+    vendor = n.vendor,
+    is_steam = n.use == .steam,
+    by_label = by_label,
+  )
   s.ask_all(&one)
   let motors = s.attribute("/sys/class/input/event", one.number, "#/device/capabilities/ff", text)
   read_bits(to = &keys, text = motors)
@@ -611,7 +645,11 @@ export fn pump(s: &State, ring: ptr, wishes: ptr, now: u64) {
       s.drop(&one, &to, time, false)
       continue
     }
-    if one.use == .kernel or one.use == .steam { s.pump_events(&one, &to, wishes, now) } else { s.pump_reports(&one, &to, wishes, now, time) }
+    if one.use == .kernel or one.use == .steam {
+      s.pump_events(&one, &to, wishes, now)
+    } else {
+      s.pump_reports(&one, &to, wishes, now, time)
+    }
   }
 }
 
@@ -665,10 +703,22 @@ positional fn send(s: &State, one: &Opened, want: Pads.Want, out: [u8; 128], now
   match want {
     nothing { }
     ask(n) {
-      let got = control(at = s.entries.ioctl, file = one.file, request = 0xC0004807 | (u64(n) << 16), more = address(bytes))
+      let got = control(
+        at = s.entries.ioctl,
+        file = one.file,
+        request = 0xC0004807 | (u64(n) << 16),
+        more = address(bytes),
+      )
       Drivers.answer(&one.device, bytes[0..if got > 0 then n else 0], now)
     }
-    set(n) { let _ = control(at = s.entries.ioctl, file = one.file, request = 0xC0004806 | (u64(n) << 16), more = address(bytes)) }
+    set(n) {
+      let _ = control(
+        at = s.entries.ioctl,
+        file = one.file,
+        request = 0xC0004806 | (u64(n) << 16),
+        more = address(bytes),
+      )
+    }
     write(n) { let _ = write_file(at = s.entries.write, file = one.file, from = address(bytes), count = n) }
   }
 }
@@ -687,8 +737,7 @@ positional fn pump_reports(s: &State, one: &Opened, ring: &Devices.Ring, wishes:
     Drivers.hear(&d, &ring, bytes[0..count], time, now)
   }
   if d.has_left or d.is_lost or (Drivers.is_silent(&d, now) and s.root_count == 0) or is_over {
-    if d.is_beside { d.has_state = false }
-    else if not Drivers.leave(&d, &ring, time) { return }
+    if d.is_beside { d.has_state = false } else if not Drivers.leave(&d, &ring, time) { return }
     if is_over { one.is_gone = true }
     if d.is_beside { return }
   }
@@ -712,7 +761,9 @@ positional fn pump_events(s: &State, one: &Opened, ring: &Devices.Ring, wishes: 
     s.ask_battery(&one)
   }
   // The first one says what the pad holds already.
-  if not one.teller.is_here { one.teller.tell(&ring, one.pad.report_of(power = one.power, charge = one.charge), ring.time_at(now)) }
+  if not one.teller.is_here {
+    one.teller.tell(&ring, one.pad.report_of(power = one.power, charge = one.charge), ring.time_at(now))
+  }
   for turn in 0..16 {
     let events = stack([InputEvent; 32])
     let got = read_file(at = s.entries.read, file = one.file, to = address(events), count = 768)
@@ -778,9 +829,15 @@ positional fn ask_battery(s: &State, one: &Opened) {
     status.write("/status")
     level.write("/capacity")
     let said = s.attribute("/sys/class/input/event", one.number, status.written() else "", text)
-    one.power = if said == "Charging" then .charging else if said == "Discharging" then .battery else if said == "Full" then .charged
-        else if said == "Not charging" then .waiting else .unknown
-    let charge = Texts.parse_u64(text = s.attribute("/sys/class/input/event", one.number, level.written() else "", text)) else 255
+    one.power = if said == "Charging" then .charging
+        else if said == "Discharging" then .battery
+        else if said == "Full" then .charged
+        else if said == "Not charging" then .waiting
+        else .unknown
+    let charge = Texts.parse_u64(
+      text = s.attribute("/sys/class/input/event", one.number, level.written() else "", text),
+    )
+        else 255
     if charge > 100 { one.power = .unknown }
     one.charge = if one.power == .unknown then 0 else u8(min(charge, 100))
   }
