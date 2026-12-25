@@ -76,8 +76,9 @@ const most_places: u32 = 11
 
 struct Lanes { row: u32 value: u32 }
 
-// A store of the lanes [value] at the address [to] that waits for the end of the loop.
-struct Held { value: u32 to: u32 mark: u32 }
+// A store of the lanes [value] at the address [to], or of those in the mask [by], that waits for the end of the loop or
+// for a load.
+struct Held { value: u32 to: u32 by: u32 mark: u32 }
 
 // A store that waits for the other side of a branch.
 struct Waiting { row: u32 value: u32 at: u32 hidden: bool }
@@ -1491,17 +1492,27 @@ positional fn take_lanes(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   let _ = note(&c, &b, c.result(at), known_by(&b, c.type(c.result(at))), made)
 }
 
+positional fn stores(c: &Edited.Code, b: &Block, one: Held) {
+  if one.by == nowhere {
+    let _ = c.append(Pir.Step(op = .store, mark = one.mark), [one.value, one.to], c.no_values(), b.to)
+  } else {
+    let _ = c.append(Pir.Step(op = .store_lanes, mark = one.mark), [one.value, one.to, one.by], c.no_values(), b.to)
+  }
+}
+
+// Stores all that waits.
+positional fn store_held(c: &Edited.Code, b: &Block) {
+  for one in b.held.used() { stores(&c, &b, one) }
+  b.held.count = 0
+}
+
 // Stores what the lanes have that get here.
 positional fn give_lanes(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Access, value: u32) {
   let what = low(&c, &l, &b, value)
   let by = here(&c, &b)
   let to = block_at(&c, &l, &b, a)
-  let mark = c.step(a.at).mark
-  if by == nowhere {
-    let _ = c.append(Pir.Step(op = .store, mark = mark), [what, to], c.no_values(), b.to)
-  } else {
-    let _ = c.append(Pir.Step(op = .store_lanes, mark = mark), [what, to, by], c.no_values(), b.to)
-  }
+  let one = Held(value = what, to = to, by = by, mark = c.step(a.at).mark)
+  if b.holds { c.room.push(&b.held, one) } else { stores(&c, &b, one) }
   b.since = b.loaded.count
 }
 
@@ -1630,11 +1641,8 @@ positional fn give(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Access, 
   }
   let what = low(&c, &l, &b, value)
   let mark = c.step(a.at).mark
-  if b.holds {
-    c.room.push(&b.held, Held(value = what, to = to, mark = mark))
-  } else {
-    let _ = c.append(Pir.Step(op = .store, mark = mark), [what, to], c.no_values(), b.to)
-  }
+  let one = Held(value = what, to = to, by = nowhere, mark = mark)
+  if b.holds { c.room.push(&b.held, one) } else { stores(&c, &b, one) }
   b.since = b.loaded.count
 }
 
@@ -3651,10 +3659,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
         past = to_line(&c, &l, &b, 32)
       }
       past = several(&c, &l, &b, row, many, past, stop, starts.used())
-      for one in b.held.used() {
-        let _ = c.append(Pir.Step(op = .store, mark = one.mark), [one.value, one.to], c.no_values(), b.to)
-      }
-      b.held.count = 0
+      store_held(&c, &b)
       let long = stack(Lists.List(u32))
       hands_over(&c, &l, &b, past, &long)
       c.room.push(&long, two(&c, &b, .at_most, past, end))
@@ -4169,8 +4174,9 @@ positional fn is_close(c: &Edited.Code, l: &Apart.Loop, to: Apart.Access, at: u3
 // place of 2 where it begins anywhere else, and a long row 183 in place of 146 (a Steam Machine, 2026-12-25).
 //
 // What reads nothing that it writes does one whole block ahead, which the next one overlaps. By the model that takes 2 to
-// 6 cycles, and it pays from 1 KiB on. Any other loop has the turns up to there in a block through a mask. The next one waits for this if
-// it reads what is stored there, so that loop does it from 4 KiB on.
+// 6 cycles, and it pays from 1 KiB on. Any other loop has both of these worked out before it stores one, so the turns
+// that they share are done from what stood there. The Steam Machine raised 950 to 1,003 `u32` where they stand in 193
+// cycles by 64 bytes from any place on, and in 164 by 32 bytes that begin at such a place.
 positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32, first: u32) -> u32 {
   let stores = any(for one in l.accesses.used() { one.writes })
   if not stores or l.leaves or l.pack != nowhere or any(for one in l.carries.used() { one.way == .gathers }) {
@@ -4178,7 +4184,9 @@ positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u3
   }
   let around = b.to
   let is_whole = repeats(&l)
-  let line = (if is_whole then 1024 else 4096) / clamp(b.bytes, 1, 8)
+  let does = work_of(&c, &l, &b, false)
+  if not is_whole and (does.late or does.other) { return first }
+  let line = 1024 / clamp(b.bytes, 1, 8)
   let mark = c.step(l.at).mark
   let mean = c.step(l.at).mean
   let is_long = two(&c, &b, .at_least, last, count(&c, &b, line))
@@ -4189,13 +4197,16 @@ positional fn begin_aligned(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u3
     Pir.Step(mark = mark, mean = if mean == 0 then 0 else if mean - 1 > line then 2 else 1),
   )
   b.to = c.step(asks).region
-  let from = to_line(&c, &l, &b, if is_whole then 64 else 32)
+  var from = to_line(&c, &l, &b, if is_whole then 64 else 32)
   if is_whole {
     block(&c, &l, &b, first)
   } else {
-    b.tail = put(&c, &b, Pir.Step(op = .lanes_first), [from], b.all.mask_of())
-    block(&c, &l, &b, if b.back then two(&c, &b, .subtract, from, count(&c, &b, 1)) else first)
-    b.tail = nowhere
+    b.holds = true
+    block(&c, &l, &b, first)
+    block(&c, &l, &b, from)
+    b.holds = false
+    store_held(&c, &b)
+    from = two(&c, &b, .add, from, count(&c, &b, b.width))
   }
   yields(&c, &b, [from])
   b.to = c.step(asks).other

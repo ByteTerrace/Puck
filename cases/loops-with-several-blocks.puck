@@ -353,3 +353,28 @@ property(seed: u64) {
   }
   sum == all and high == top
 }
+
+// ---- A row changed where it stands, whose first blocks overlap
+
+fn raise_even(to: &[u32], x: u32) { for i in 0..length(to) { if to[i] % 2 == 0 { to[i] = wrap(to[i] + x) } } }
+
+// Each number is raised once, from any place in a line on.
+property(n: u32 in 0..=1100, at: u32 in 0..=33, by: u32, even: bool) {
+  let a = stack([u32; 1200])
+  for i: u32 in 0..1200 { a[i] = i }
+  if even { raise_even(to = &a[at..at + n], x = by) } else { raise(to = &a[at..at + n], x = by) }
+  all(for i: u32 in 0..1200 {
+    a[i] == (if i >= at and i < at + n and not (even and i % 2 != 0) then wrap(i + by) else i)
+  })
+}
+
+fn raise_into(a: [u32], b: &[u32]) { for i in 0..min(length(a), length(b)) { b[i] = wrap(a[i] + 1) } }
+
+// What a turn wrote is read by the one that comes [back] turns later.
+property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32) {
+  let a = stack([u32; 1400])
+  for i: u32 in 0..1400 { a[i] = wrap(seed * (i + 1)) }
+  let p = address(a[0])
+  raise_into(a = view_from_pointer([u32], p, n), b = view_from_pointer(&[u32], p + back * 4, n))
+  all(for i: u32 in 0..n { a[i + back] == wrap(wrap(seed * (i % back + 1)) + i / back + 1) })
+}
