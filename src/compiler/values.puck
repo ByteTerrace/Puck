@@ -945,7 +945,7 @@ export positional fn say_endless(of: &Edited.Endless, text: [u8], told: &Texts.W
     let nth = rules[k]
     if any(for one in rules[0..k] { one == nth }) { continue }
     told.write(sign)
-    told.write(Rules.line_of(text, nth))
+    told.write(Texts.nth_part(text, '\n', nth))
     told.write("`")
     sign = " and `"
   }

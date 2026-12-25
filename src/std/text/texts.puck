@@ -87,6 +87,20 @@ property(n: u32 in 0..=70, at: u32 in 0..=70) {
   length(r.rest) == sat(n - min(at, n) - 1)
 }
 
+/// Returns the part number [nth] of [text], from 0, between one [delimiter] and the next, or an empty text if there are
+/// not so many parts. For a few words or fields that stand in one text, as in "let var".
+export positional fn nth_part(text: [u8], delimiter: u8, nth: u32) -> [u8] {
+  var rest = text
+  for _ in 0..nth { rest = rest[end_of_part(rest, delimiter) + 1..] else { return "" } }
+  return rest[0..end_of_part(rest, delimiter)]
+}
+
+example {
+  nth_part("a bc d", ' ', 0) == "a" and nth_part("a bc d", ' ', 1) == "bc" and nth_part("a bc d", ' ', 2) == "d"
+  nth_part("a bc d", ' ', 3) == "" and nth_part("a;;b", ';', 1) == "" and nth_part("a;;b", ';', 2) == "b"
+  nth_part("", ' ', 0) == "" and nth_part("", ' ', 1) == ""
+}
+
 /// Moves [r] past [prefix] and returns `true` if the text goes on with it, or returns `false` and leaves [r] where it
 /// is.
 export fn consume_prefix(r: &Cursor, prefix: [u8]) -> bool {
