@@ -147,6 +147,12 @@ test('a new name goes everywhere, and one that is taken nowhere', async () => {
   await assert.rejects(counts.ask('textDocument/rename', { position: counts.at('next(n)'), newName: 'both' }), /already declared/);
   const local = await counts.ask('textDocument/rename', { position: counts.at('more'), newName: 'most' });
   assert.equal(local.changes[counts.uri].length, 2);
+  // What a module keeps to itself: its uses, its declaration and the link in a comment.
+  counts.put('example {', '// How many there are.\nconst many: u32 = 3\n\n/// Gives [many].\nexport fn all() -> u32 { return many }\n\nexample {');
+  await counts.right();
+  await counts.ask('textDocument/semanticTokens/full');
+  const own = await counts.ask('textDocument/rename', { position: counts.at('many:'), newName: 'most' });
+  assert.equal(own.changes[counts.uri].length, 3);
 });
 
 test('the layout is that of `puckc format`', async () => {

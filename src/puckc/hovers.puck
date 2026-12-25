@@ -316,23 +316,36 @@ export positional fn prepare(d: &Desks.Desk, of: u32, at: u32) -> bool {
   return true
 }
 
-/// Whether the variable [goal] can get the name [now] by its uses alone: nobody else calls it by a name, and nothing in
-/// its function has that name.
+/// Whether [goal] can get the name [now] by its uses in its own text alone: a variable that nobody calls by a name, or
+/// what a module keeps to itself. In both cases nothing around it may have that name.
 export positional fn is_quick(d: &Desks.Desk, goal: &Goals.Goal, now: [u8]) -> bool {
-  if not goal.is_local or now == "" or not Texts.is_name_start(c = now[0] else ' ') { return false }
+  if now == "" or not Texts.is_name_start(c = now[0] else ' ') { return false }
   for c in now { if not Texts.is_name_byte(c = c) { return false } }
   if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == now }) { return false }
+  let own = &d.document(d.find_path(goal.path))[0] else { return false }
+  if own.file != goal.file or not own.facts.is_right { return false }
   let tree = &Desks.file_at(goal.file)[0].tree
-  let token = Goals.token_at(&tree, goal.start)
-  let whole = tree.node(Goals.top_at(&tree, goal.start))
-  for node in 0..sat(u32(length(tree.nodes))) {
-    if tree.kind(node) == .Parameter and tree.node(node).first == token { return false }
+  let top = Goals.top_at(&tree, goal.start)
+  if tree.kind(top) != .Module { return false }
+  if goal.is_local {
+    let token = Goals.token_at(&tree, goal.start)
+    for node in 0..sat(u32(length(tree.nodes))) {
+      if tree.kind(node) == .Parameter and tree.node(node).first == token { return false }
+    }
+  } else {
+    let item = Goals.item_at(&tree, goal.start)
+    let kind = tree.kind(item)
+    let is_kept = kind == .Function or kind == .Constant or kind == .Struct or kind == .Enum or kind == .Cell
+    // What implements an interface has the names of that.
+    if not is_kept or tree.is_exported(item) or tree.own_name(top, 2) == "implements" { return false }
   }
+  let whole = tree.node(top)
   for k in whole.first..max(whole.first, whole.end) { if tree.tokens.text(k) == now { return false } }
   return true
 }
 
-/// Answers with the edits that give the variable at the byte [at] of the document [of] the name [now].
+/// Answers with the edits that give what the byte [at] of the document [of] names the name [now], if that is
+/// [is_quick].
 export positional fn rename(d: &Desks.Desk, of: u32, at: u32, now: [u8]) -> bool {
   let goal = stack(Goals.Goal)
   Goals.find(&d, of, at, &goal)
@@ -341,8 +354,15 @@ export positional fn rename(d: &Desks.Desk, of: u32, at: u32, now: [u8]) -> bool
   let r = &d.shell()[0].room
   let all = stack(Lists.List(Goals.Use))
   Goals.uses_in(&d, of, &goal, &r, &all)
+  if not goal.is_local {
+    r.push(&all, Goals.Use(start = goal.start, end = goal.end))
+    Goals.links_to(&d, of, &goal, &r, &all)
+  }
   let edits = stack(Lists.List(Desks.Edit))
-  for one in all.used() { r.push(&edits, Desks.Edit(start = one.start, end = one.end, text = now)) }
+  for one in all.used() {
+    if any(for had in edits.used() { had.start == one.start }) { continue }
+    r.push(&edits, Desks.Edit(start = one.start, end = one.end, text = now))
+  }
   d.write(",\"result\":{\"changes\":{")
   d.write_text(own.uri)
   d.write(":[")

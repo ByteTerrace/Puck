@@ -423,3 +423,14 @@ export positional fn uses_in(d: &Desks.Desk, of: u32, goal: &Goal, room: &Suppli
     room.push(&to, made)
   }
 }
+
+/// Puts the names in the links of comments of the document [of] that lead to [goal] behind [to].
+export positional fn links_to(d: &Desks.Desk, of: u32, goal: &Goal, room: &Supplies.Supply, to: &Lists.List(Use)) {
+  let own = &d.document(of)[0] else { return }
+  let from = &d.held(own.program)[0] else { return }
+  let tops = Desks.tops_of(&room, &from.session, from.source_in(own.path), own.file)
+  for one in Comments.links(room = &room, file = own.file, tops = tops) {
+    if one.file != goal.file or one.item != goal.node { continue }
+    room.push(&to, Use(path = own.path, file = own.file, start = one.start, end = one.end))
+  }
+}
