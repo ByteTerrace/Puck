@@ -95,9 +95,10 @@ export fn evaluate(
   let first_other = b.lanes[0] else 0
   let out = to[0..count] else { return 0 }
   if op == .direction { return if a.direction(count, &to) then count else 0 }
-  if op.within(.lanes_sum, .lanes_total) { return if a.across(op, &out) then count else 0 }
+  if op.within(.lanes_sum, .lanes_total) or op == .lanes_marks { return if a.across(op, &out) then count else 0 }
   if op == .lanes_pairs { return if a.paired(&b, type.kind, &out) then count else 0 }
   if op.within(.lanes_first, .lanes_pack) { return if masked(op, &a, &b, &out) then count else 0 }
+  if op.within(.lanes_lookup, .bytes_pack) { return if a.moved(&b, op, type.kind, &out) then count else 0 }
   if op == .sha_rounds or op == .sha_first or op == .sha_second {
     return if hashed(op, a.lanes, b.lanes, c.lanes, &out) then count else 0
   }
@@ -221,10 +222,47 @@ positional fn across(of: &Known, op: Pir.Op, out: &[u128]) -> bool {
       wrap(all += if op == .lanes_sum then one else popcount(one))
       out[k * bytes / 8] = all else { return false }
     } else {
-      for byte in 0..bytes { all = all | (((one >> (8 * byte + 7)) & 1) << ((k * bytes + byte) & 31)) }
+      let whole = op == .lanes_marks
+      for byte in 0..bytes {
+        if whole and byte != bytes - 1 { continue }
+        all = all | (((one >> (8 * byte + 7)) & 1) << ((if whole then k else k * bytes + byte) & 31))
+      }
     }
   }
   if op != .lanes_sum and op != .lanes_ones { out[0] = all }
+  return true
+}
+
+// What a step makes of the lanes of [of] by those of [by]: a look-up by nibble, and lanes packed together.
+positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &[u128]) -> bool {
+  if op == .bytes_pack {
+    let word = of.bits_at(0)
+    let which = by.bits_at(0)
+    var made: u128 = 0
+    var place: u32 in 0..=8 = 0
+    for k in 0..8 {
+      if (which >> k) & 1 == 0 { continue }
+      made = made | (((word >> (8 * k)) & 255) << (8 * place))
+      place = min(place + 1, 8)
+    }
+    out[0] = made else { return false }
+    return true
+  }
+  if op == .lanes_squeeze {
+    var place: u32 = 0
+    for k in 0..length(out) { out[k] = 0 }
+    for k in 0..min(length(out), 32) {
+      if (by.bits_at(0) >> k) & 1 == 0 { continue }
+      out[place] = of.lanes[k] else { return false }
+      wrap(place += 1)
+    }
+    return true
+  }
+  for k in 0..length(out) {
+    let which = by.lanes[k] else { return false }
+    if which > 15 { return false }
+    out[k] = of.lanes[(k & 48) + which] else { return false }
+  }
   return true
 }
 

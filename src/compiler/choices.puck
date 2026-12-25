@@ -1335,6 +1335,20 @@ positional fn packed(w: &Writer.Work) {
     w.run(if size == 8 then .whole_same else .whole_sums_bytes)
     return
   }
+  if vector == .marks {
+    w.run(if size == 8 then .whole_marks
+        else if size == 4 then .whole_marks_four
+        else if size == 2 then .whole_marks_two
+        else .whole_marks_bytes)
+    return
+  }
+  if vector == .lookup or vector == .pairs_bytes or vector == .squeeze or vector == .pack_word {
+    w.run(if vector == .lookup then .whole_lookup
+        else if vector == .pairs_bytes then .whole_pairs_bytes
+        else if vector == .squeeze then .whole_squeeze
+        else .word_pack)
+    return
+  }
   if vector == .multiply or vector == .shift_left or vector == .shift_right or vector == .shift_right_signed {
     w.lane = sat(lanes - 1)
   }
@@ -1434,6 +1448,8 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
       w.run(.broad_keep)
     }
     pack { w.run(.broad_pack) }
+    lookup { w.run(.broad_lookup) }
+    pairs_bytes { w.run(.broad_pairs_bytes) }
     load_lanes {
       w.lane = pairs
       w.run(.load_lanes)

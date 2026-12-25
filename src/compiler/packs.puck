@@ -1,0 +1,140 @@
+/// Does [Pir.Op.lanes_squeeze] with four words, for a processor that has no instruction for it. The chosen bytes of a
+/// word go side by side by a shuffle that eight bits of the mask choose from a table ([Pir.Op.bytes_pack]), and each
+/// word is written where the bytes before it end. The last bytes of 32 hold nothing that is chosen, so no write goes
+/// past them:
+///
+///     store zeros, %to            %n1 = popcount %m0
+///     store %w0', %to             %p1 = index %to, %n1, 1          store %w1', %p1
+module Packs
+import Edited
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+const words: u32 = 4
+
+// What is put in front of the step [at], which stands on the line [mark].
+struct Made { at: u32 mark: u32 }
+
+positional fn put(c: &Edited.Code, m: Made, row: Pir.Step, reads: [u32], type: Pir.Type) -> u32 {
+  var own = row
+  own.mark = m.mark
+  wrap(c.copies += 1)
+  let made = c.fresh(type, nowhere, "^pack", c.copies)
+  let _ = c.add(own, reads, [made], m.at)
+  return made
+}
+
+positional fn number(c: &Edited.Code, m: Made, value: u32) -> u32 {
+  let type = Pir.single(kind = .u32)
+  return put(&c, m, Pir.Step(op = .constant, extra = c.lanes_of(value, type)), c.no_values(), type)
+}
+
+positional fn half(c: &Edited.Code, m: Made, op: Pir.Op, x: u32, y: u32) -> u32 {
+  return put(&c, m, Pir.Step(op = op), [x, y], Pir.single(kind = .u32))
+}
+
+// [value] by [by] bits up or down.
+positional fn moved(c: &Edited.Code, m: Made, op: Pir.Op, value: u32, by: u32) -> u32 {
+  return if by == 0 then value else half(&c, m, op, value, number(&c, m, by))
+}
+
+// The bytes of word [nth] that [which] chooses, a bit for each. It has one for each lane of [bytes] bytes.
+positional fn chosen(c: &Edited.Code, m: Made, which: u32, nth: u32, bytes: u32) -> u32 {
+  let lanes = 8 / clamp(bytes, 1, 8)
+  let own = half(
+    &c,
+    m,
+    .bits_and,
+    moved(&c, m, .shift_right, which, nth * lanes else 0),
+    number(&c, m, (1u32 << lanes) - 1),
+  )
+  if bytes == 1 { return own }
+  if bytes == 8 { return half(&c, m, .multiply, own, number(&c, m, 255)) }
+  // A bit for each lane goes to the lowest one of its bytes, and from there to all.
+  let far: u32 = if bytes == 2 then 2 else 3
+  let mask: u32 = if bytes == 2 then 0x33 else 0x11
+  var set = half(&c, m, .bits_and, half(&c, m, .bits_or, own, moved(&c, m, .shift_left, own, far)), number(&c, m, mask))
+  if bytes == 2 {
+    set = half(&c, m, .bits_and, half(&c, m, .bits_or, set, moved(&c, m, .shift_left, set, 1)), number(&c, m, 0x55))
+  }
+  return half(&c, m, .multiply, set, number(&c, m, if bytes == 2 then 3 else 15))
+}
+
+// Writes the four [parts] to [to] and [past] bytes. [lengths] says how many bytes of each count.
+positional fn write(c: &Edited.Code, m: Made, parts: [u32; 4], lengths: [u32; 4], type: Pir.Type, to: u32, past: i64) {
+  let zero = put(&c, m, Pir.Step(op = .constant, extra = c.lanes_of(0, type)), c.no_values(), type)
+  let _ = c.add(Pir.Step(op = .store, mark = m.mark, number = past), [zero, to], c.no_values(), m.at)
+  var far = nowhere
+  for k in 0..words {
+    let there = if k == 0 then to else put(&c, m, Pir.Step(op = .index, number = 1), [to, far], Pir.single(kind = .ptr))
+    let _ = c.add(Pir.Step(op = .store, mark = m.mark, number = past), [parts[k], there], c.no_values(), m.at)
+    if k + 1 < words { far = if k == 0 then lengths[0] else half(&c, m, .add, far, lengths[k]) }
+  }
+}
+
+/// Puts words in the place of each such step of [c]. Returns whether there was one.
+export positional fn lower(c: &Edited.Code) -> bool {
+  let order = c.order(0)
+  if not any(for at in order { c.step(at).op == .lanes_squeeze }) { return false }
+  c.copies = 0
+  for at in order { if c.step(at).op == .lanes_squeeze { place(&c, order, at) } }
+  return true
+}
+
+positional fn place(c: &Edited.Code, order: [u32], at: u32) {
+  let here = Made(at = at, mark = c.step(at).mark)
+  let vector = c.read_at(at, 0)
+  let result = c.result(at)
+  let type = c.type(vector)
+  let word = Pir.single(kind = .u64)
+  let address = Pir.single(kind = .ptr)
+  let maker = c.maker(vector)
+  let from = c.step(maker)
+  // The words of a vector that is read are read by themselves, at the same place.
+  let is_read = from.op == .load and from.extra.count == 0
+  let source = if is_read then Made(at = maker, mark = from.mark) else here
+  var base = c.read_at(maker, 0)
+  if not is_read {
+    base = put(&c, here, Pir.Step(op = .stack, number = 32), c.no_values(), address)
+    let _ = c.add(Pir.Step(op = .store, mark = here.mark), [vector, base], c.no_values(), at)
+  }
+  let parts = stack([u32; words])
+  let lengths = stack([u32; words])
+  for k in 0..words {
+    var row = Pir.Step(op = .load, number = 8 * i64(k))
+    if is_read {
+      row.number = sat(from.number + 8 * i64(k))
+      row.traits = from.traits
+      row.buffer = from.buffer
+    }
+    parts[k] = put(&c, source, row, [base], word)
+  }
+  for k in 0..words {
+    let which = chosen(&c, here, c.read_at(at, 1), k, type.kind.bytes())
+    parts[k] = put(&c, here, Pir.Step(op = .bytes_pack), [parts[k], which], word)
+    lengths[k] = put(&c, here, Pir.Step(op = .count_ones), [which], Pir.single(kind = .u32))
+  }
+  let stores = stack(Lists.List(u32))
+  var others = false
+  for one in order {
+    if not any(for v in c.reads(one) { v == result }) { continue }
+    let row = c.step(one)
+    if row.op == .store and row.extra.count == 0 and c.read_at(one, 0) == result {
+      c.room.push(&stores, one)
+    } else {
+      others = true
+    }
+  }
+  for one in stores.used() {
+    let row = c.step(one)
+    write(&c, Made(at = one, mark = row.mark), parts, lengths, type, c.read_at(one, 1), row.number)
+    c.remove(one)
+  }
+  if others {
+    let room = put(&c, here, Pir.Step(op = .stack, number = 32), c.no_values(), address)
+    write(&c, here, parts, lengths, type, room, 0)
+    let _ = c.add(Pir.Step(op = .load, mark = here.mark), [room], [result], at)
+  }
+  c.remove(at)
+}
