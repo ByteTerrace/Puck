@@ -560,7 +560,8 @@ positional fn try_one(
   return image
 }
 
-/// Tries the block [test] with the function [f]. Machine code runs too where [t] has a number for it.
+/// Tries the block [test] with the function [f]. Machine code runs too where [t] has a number for it. Each block begins
+/// with cells that are zeros: what it does follows from its code and its inputs, whichever blocks were tried before.
 export positional fn try_block(
   c: &Checking.Checking,
   m: &Pir.Module,
@@ -577,6 +578,8 @@ export positional fn try_block(
   t.run.memory = &frame
   t.spent = 0
   if t.nth != 0 { code.take_frame(i.bytes) }
+  t.run.clear_cells()
+  code.clear_cells()
   let now = stack(Drawn.Input)
   if i.items.count == 0 {
     sat(told.examples += 1)
