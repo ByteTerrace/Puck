@@ -36,6 +36,9 @@ export struct Place {
   retired: i64 = 0  /// Of a store when it retired,
   left: i64 = 0     /// and when it left at the earliest: one goes in a cycle, in order.
   size: u8 = 0
+  /// Whether a store wrote only the lanes of a mask there. A load behind it is taken to wait as for one that covers it in
+  /// part: nobody measured that yet (`veiled` of spec/shapes.puck).
+  veiled: bool = false
 }
 
 /// What the six registers for arguments hold, as far as a time depends on it: for each a number (0), a limit (-2), or
@@ -542,7 +545,7 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
     if own.where_.of != p.where_.of or own.where_.index != p.where_.index { continue }
     let begins: i64 = wrap(own.where_.at - p.where_.at)
     if begins >= p.size or wrap(begins + own.size) <= 0 { continue }
-    if begins > 0 or wrap(begins + own.size) < p.size {
+    if begins > 0 or wrap(begins + own.size) < p.size or own.veiled {
       // It waits until that store has left. A store behind this load leaves after it, so such loads go one by one.
       let more: i64 = if own.left > own.retired then f.split_more else 0
       return max(at, wrap(own.retired + f.split + more))
@@ -651,6 +654,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
       index = if i.index == Instructions.no_register then 0 else s.wrote_to[i.index & 15],
       disp = i.disp,
       size = i.size,
+      veiled = i.veil & Instructions.masked != 0,
     )
   }
   if not works and shared != 0 { s.queue[spot.at] = max(start, address_at) }
