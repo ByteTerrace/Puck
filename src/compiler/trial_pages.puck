@@ -1,0 +1,120 @@
+/// The trials of a page: the browser runs the WebAssembly of the blocks beside the compiler. It can neither end a loop
+/// from outside nor keep a page of memory from being read, so that code counts its turns and looks at each address
+/// itself ([Wasm.Made.turns_at]). The module is raw because the browser takes addresses.
+raw module TrialPages
+import ModuleHeads
+import Texts
+import TrialDesks
+import Wasm
+
+const page: u32 = 4096
+// How many turns the loops of a call may take together, some seconds of them.
+const most_turns: i64 = 1 << 31
+
+/// What the browser does for it.
+export struct Browser {
+  /// `fn(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64`: runs a module of WebAssembly with its
+  /// constants at `base`, and writes the addresses of its functions to `to`. Returns a number, or 0. Elsewhere than in
+  /// a page it is null.
+  module: ptr
+  drop: ptr            /// `fn(module: u64)`: takes that away.
+}
+
+foreign puck {
+  fn module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
+  fn drop(module: u64)
+}
+
+/// A module that the browser has.
+export struct Placed {
+  number: u64
+  turns: ptr           // Where the turns of its loops are counted.
+  offsets: [u32]       /// By block, its address and 1, or 0 for one that the browser has no stack for.
+  cells: &[u8]
+}
+
+/// Has the browser run the module [made] of [d], with its constants in memory of the code. Returns `false`, and tells
+/// why, if it does not.
+export positional fn place(
+  p: &Placed,
+  browser: Browser,
+  d: &TrialDesks.Desk,
+  made: &Wasm.Made,
+  told: &Texts.Writer,
+) -> bool {
+  let room = &d.merge.room
+  let bytes: &[u8] = room.zeros(u64(made.head.bytes) + ModuleHeads.align)
+  let skip = wrap(0 - u64(address(bytes))) % ModuleHeads.align
+  let count = d.blocks.count
+  let to: &[u64] = room.zeros(count)
+  let offsets: &[u32] = room.zeros(count)
+  if room.short {
+    told.write("the system gives no memory for the code")
+    return false
+  }
+  let base = address(bytes) + skip
+  p.number = module(
+    at = browser.module,
+    bytes = address(made.bytes),
+    count = length(made.bytes),
+    base = base,
+    to = address(to),
+    exports = count,
+  )
+  if p.number == 0 {
+    told.write("WEB03 The browser refuses the WebAssembly. This is a fault of puckc")
+    return false
+  }
+  p.turns = base + made.turns_at
+  let m = &d.merge.to
+  for k in 0..count {
+    let name = d.blocks.get(k) else { break }
+    let row = first_position(for f in m.functions.used() where f.name == name) else { continue }
+    // What lies behind an address is not known, and mostly little.
+    let kept = (made.needs[row] else Wasm.Need()).kept
+    let known = if kept >= Wasm.behind_pointer then kept - Wasm.behind_pointer else kept
+    if known <= Wasm.browser_stack { offsets[k] = wrap(u32(to[k] else 0) + 1) else { break } }
+  }
+  p.offsets = offsets
+  p.cells = view_from_pointer(&[u8], base + made.cells_at, sat(made.turns_at - made.cells_at))
+  return true
+}
+
+/// Takes the module away, if the browser has one.
+export positional fn take_away(p: &Placed, browser: Browser) {
+  if p.number != 0 { drop(at = browser.drop, module = p.number) }
+  p.number = 0
+}
+
+/// Pages that can be used, and how many such pieces a call may have beside each other.
+export struct Span { at: u64 bytes: u64 }
+export const most_spans: u32 = Wasm.most_ranges / 2
+
+/// Lets a call take its turns, and has nothing read or written beside the pages [spans].
+export positional fn begin_call(p: &Placed, spans: [Span]) where length(spans) <= most_spans {
+  store(i64, p.turns, most_turns)
+  let to = p.turns + 8
+  var least = greatest(u64)
+  var most: u64 = 0
+  var count: u32 = 0
+  for one in spans {
+    let end = sat(one.at + one.bytes)
+    for from in stack([sat(one.at - page), end]) {
+      store(u64, to + 32 + 16 * u64(count), from)
+      store(u64, to + 40 + 16 * u64(count), sat(from + page))
+      least = min(least, from)
+      most = max(most, sat(from + page))
+      wrap(count += 1)
+    }
+  }
+  store(u64, to, 0)
+  store(u64, to + 8, least)
+  store(u64, to + 16, most)
+  store(u64, to + 24, count)
+}
+
+/// Whether the call took more turns than it may.
+export positional fn is_endless(p: &Placed) -> bool { return load(i64, p.turns) < 0 }
+
+/// The address beside those pages at which the call stopped, or 0.
+export positional fn past(p: &Placed) -> u64 { return load(u64, p.turns + 8) }

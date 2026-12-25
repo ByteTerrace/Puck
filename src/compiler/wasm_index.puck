@@ -1,0 +1,86 @@
+/// The instructions of [WasmRules] as the specification has them. The lines are made of its text and not of that table:
+/// of the index in the appendix of WebAssembly 3.0, and of the overviews of the proposals for threads and for wide
+/// arithmetic. A mistake in the table is one that [WasmCode] and [WasmReader] make together, so no trial finds it but
+/// this one. Whoever puts an instruction into the table takes its line from there too.
+module WasmIndex
+import Texts
+import WasmRules
+
+// Each has a name, its bytes, and the letters of what it takes and gives: `_` for none, and `*` where that hangs on
+// more than the instruction.
+const lines: [u8] = """
+unreachable 00 * _; block 02 * _; loop 03 * _; if 04 * _; else 05 * _; end 0B * _; br 0C * _; br_if 0D * _;
+return 0F * _; call 10 * _; call_indirect 11 * _; drop 1A * _; select 1B * _;
+local.get 20 * _; local.set 21 * _; local.tee 22 * _; global.get 23 * _; global.set 24 * _;
+i32.load 28 l i; i64.load 29 l l; f32.load 2A l f; i32.load8_s 2C l i; i32.load8_u 2D l i; i32.load16_s 2E l i;
+i32.load16_u 2F l i;
+i32.store 36 li _; i64.store 37 ll _; f32.store 38 lf _; i32.store8 3A li _; i32.store16 3B li _;
+i32.const 41 _ i; i64.const 42 _ l; f32.const 43 _ f;
+i32.eqz 45 i i; i32.eq 46 ii i; i32.ne 47 ii i; i32.lt_s 48 ii i; i32.lt_u 49 ii i; i32.gt_s 4A ii i;
+i32.gt_u 4B ii i; i32.le_s 4C ii i; i32.le_u 4D ii i; i32.ge_s 4E ii i; i32.ge_u 4F ii i;
+i64.eqz 50 l i; i64.eq 51 ll i; i64.ne 52 ll i; i64.lt_s 53 ll i; i64.lt_u 54 ll i; i64.gt_s 55 ll i;
+i64.gt_u 56 ll i; i64.le_s 57 ll i; i64.le_u 58 ll i; i64.ge_s 59 ll i; i64.ge_u 5A ll i;
+f32.eq 5B ff i; f32.ne 5C ff i; f32.lt 5D ff i; f32.gt 5E ff i; f32.le 5F ff i; f32.ge 60 ff i;
+i32.clz 67 i i; i32.ctz 68 i i; i32.popcnt 69 i i; i32.add 6A ii i; i32.sub 6B ii i; i32.mul 6C ii i;
+i32.div_s 6D ii i; i32.div_u 6E ii i; i32.rem_s 6F ii i; i32.rem_u 70 ii i; i32.and 71 ii i; i32.or 72 ii i;
+i32.xor 73 ii i; i32.shl 74 ii i; i32.shr_s 75 ii i; i32.shr_u 76 ii i; i32.rotl 77 ii i; i32.rotr 78 ii i;
+i64.clz 79 l l; i64.ctz 7A l l; i64.popcnt 7B l l; i64.add 7C ll l; i64.sub 7D ll l; i64.mul 7E ll l;
+i64.div_s 7F ll l; i64.div_u 80 ll l; i64.rem_s 81 ll l; i64.rem_u 82 ll l; i64.and 83 ll l; i64.or 84 ll l;
+i64.xor 85 ll l; i64.shl 86 ll l; i64.shr_s 87 ll l; i64.shr_u 88 ll l; i64.rotl 89 ll l; i64.rotr 8A ll l;
+f32.abs 8B f f; f32.neg 8C f f; f32.sqrt 91 f f; f32.add 92 ff f; f32.sub 93 ff f; f32.mul 94 ff f; f32.div 95 ff f;
+f64.sqrt 9F d d;
+i32.wrap_i64 A7 l i; i64.extend_i32_s AC i l; i64.extend_i32_u AD i l; f32.convert_i32_s B2 i f;
+f32.convert_i32_u B3 i f; f32.convert_i64_s B4 l f; f32.convert_i64_u B5 l f; f64.convert_i64_u BA l d;
+i32.reinterpret_f32 BC f i; i32.extend8_s C0 i i; i32.extend16_s C1 i i;
+i64.trunc_sat_f64_u FC 07 d l; memory.fill FC 0B lil _; i64.add128 FC 13 llll ll; i64.sub128 FC 14 llll ll;
+i64.mul_wide_s FC 15 ll ll; i64.mul_wide_u FC 16 ll ll;
+v128.load FD 00 l v; v128.store FD 0B lv _; v128.const FD 0C _ v; i8x16.shuffle FD 0D vv v; i8x16.swizzle FD 0E vv v;
+i8x16.splat FD 0F i v; i16x8.splat FD 10 i v; i32x4.splat FD 11 i v; i64x2.splat FD 12 l v;
+i32x4.extract_lane FD 1B v i; i64x2.extract_lane FD 1D v l;
+i64x2.replace_lane FD 1E vl v;
+i8x16.eq FD 23 vv v; i8x16.gt_s FD 27 vv v; i16x8.eq FD 2D vv v; i16x8.gt_s FD 31 vv v; i32x4.eq FD 37 vv v;
+i32x4.gt_s FD 3B vv v;
+v128.not FD 4D v v; v128.and FD 4E vv v; v128.or FD 50 vv v; v128.xor FD 51 vv v;
+v128.bitselect FD 52 vvv v;
+i8x16.popcnt FD 62 v v; i8x16.bitmask FD 64 v i; i8x16.shl FD 6B vi v; i8x16.shr_s FD 6C vi v;
+i8x16.shr_u FD 6D vi v; i8x16.add FD 6E vv v; i8x16.add_sat_s FD 6F vv v; i8x16.add_sat_u FD 70 vv v;
+i8x16.sub FD 71 vv v; i8x16.sub_sat_s FD 72 vv v; i8x16.sub_sat_u FD 73 vv v; i8x16.min_s FD 76 vv v;
+i8x16.min_u FD 77 vv v; i8x16.max_s FD 78 vv v; i8x16.max_u FD 79 vv v; i16x8.extadd_pairwise_i8x16_u FD 7D v v;
+i32x4.extadd_pairwise_i16x8_u FD 7F v v;
+i16x8.bitmask FD 84 v i; i16x8.narrow_i32x4_u FD 86 vv v; i16x8.shl FD 8B vi v; i16x8.shr_s FD 8C vi v;
+i16x8.shr_u FD 8D vi v; i16x8.add FD 8E vv v; i16x8.add_sat_s FD 8F vv v; i16x8.add_sat_u FD 90 vv v;
+i16x8.sub FD 91 vv v; i16x8.sub_sat_s FD 92 vv v; i16x8.sub_sat_u FD 93 vv v; i16x8.mul FD 95 vv v;
+i16x8.min_s FD 96 vv v; i16x8.min_u FD 97 vv v; i16x8.max_s FD 98 vv v; i16x8.max_u FD 99 vv v;
+i16x8.extmul_low_i8x16_u FD 9E vv v; i16x8.extmul_high_i8x16_u FD 9F vv v;
+i32x4.bitmask FD A4 v i; i32x4.shl FD AB vi v; i32x4.shr_s FD AC vi v; i32x4.shr_u FD AD vi v; i32x4.add FD AE vv v;
+i32x4.sub FD B1 vv v; i32x4.mul FD B5 vv v; i32x4.min_s FD B6 vv v; i32x4.min_u FD B7 vv v; i32x4.max_s FD B8 vv v;
+i32x4.max_u FD B9 vv v; i32x4.dot_i16x8_s FD BA vv v;
+i64x2.bitmask FD C4 v i; i64x2.shl FD CB vi v; i64x2.shr_u FD CD vi v; i64x2.add FD CE vv v;
+i64x2.sub FD D1 vv v; i64x2.mul FD D5 vv v; i64x2.eq FD D6 vv v; i64x2.gt_s FD D9 vv v;
+i64x2.extmul_low_i32x4_s FD DC vv v; i64x2.extmul_high_i32x4_s FD DD vv v; i64x2.extmul_low_i32x4_u FD DE vv v;
+i64x2.extmul_high_i32x4_u FD DF vv v;
+i32.atomic.load FE 10 l i; i64.atomic.load FE 11 l l; i32.atomic.rmw.add FE 1E li i; i64.atomic.rmw.add FE 1F ll l;
+i32.atomic.rmw.xchg FE 41 li i; i64.atomic.rmw.xchg FE 42 ll l; i32.atomic.rmw.cmpxchg FE 48 lii i;
+i64.atomic.rmw.cmpxchg FE 49 lll l;
+"""
+
+// Whether [rule] says what [line] does. The bytes are one, or a prefix and a number below 256.
+positional fn is_same(rule: WasmRules.Rule, line: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = Texts.trimmed(line)))
+  if r.read_part(' ') != rule.name { return false }
+  var code = byte_of(r.read_part(' '))
+  if code >= 0xFC { code = (code << 8) | byte_of(r.read_part(' ')) }
+  return code == u16(rule.op) and r.read_part(' ') == plain(rule.takes) and r.rest == plain(rule.gives)
+}
+
+positional fn byte_of(digits: [u8]) -> u32 in 0..=255 {
+  return clamp(Texts.parse_hexadecimal(text = digits) else 0, 0, 255)
+}
+
+positional fn plain(letters: [u8]) -> [u8] { return if letters == "" then "_" else letters }
+
+example {
+  let r = stack(Texts.Cursor(rest = lines))
+  all(for rule in WasmRules.all { is_same(rule, r.read_part(';')) })
+  Texts.trimmed(r.rest) == ""
+}

@@ -1,0 +1,491 @@
+/// What the code of a function of WebAssembly is written with ([WasmCode]): where each value is, and the instructions.
+///
+/// A lane is one or two numbers of WebAssembly: an `i32` for up to 32 bits, with its sign or zeros above, an `i64` for
+/// 64 bits and an address, two of them for 128 bits with the low one first, and an `f32`. A vector is its lanes, but
+/// for one of 32 bytes ([is_packed]): that is two `v128`, for the loops that [Abreast] made of others work on those.
+/// Each number has a [Slot]: a local, or a constant, which has none. A step that only takes numbers apart or names them
+/// anew makes no code, but has the slots of its operands ([shares]).
+///
+/// A local is free again after the last step that reads it, and the next value of its type takes it ([release]).
+module WasmDesk
+import Kinds
+import Lists
+import Pir
+import Selection
+import Spans
+import Supplies
+import Views
+import WasmBytes
+import WasmFolds
+import WasmHelps
+import WasmRules
+
+const nowhere: u32 = Pir.nowhere
+
+/// Where a number is: in a local, or known. [high] is the upper half of a `v128`.
+export struct Slot { type: WasmBytes.Type = .i32 known: bool = false number: u64 = 0 high: u64 = 0 }
+
+/// One lane: one number, or two of 128 bits.
+export struct Lane { low: Slot = Slot() high: Slot = Slot() }
+
+/// A branch or a loop whose region is written.
+export struct Open {
+  step: u32
+  turns: u32 = 0                 // The local that counts the turns, and 1, or 0.
+  is_other: bool = false
+}
+
+/// Where the types that a function takes and gives lie among all.
+export struct Signature { takes: Spans.Span = Spans.Span() gives: Spans.Span = Spans.Span() }
+
+/// What all functions of a module are written with, and the one that is written now.
+export struct Work {
+  lasting: Supplies.Supply       /// Where what stays from one function to the next lies,
+  room: Supplies.Supply          /// and what the work on one takes.
+  names: [Selection.Entry]       /// What each symbol of the module is.
+  helps: [WasmHelps.Help]
+  asked: &[bool]                 /// Which of these the code calls.
+  wide: bool                     /// Whether the code is for browsers that have wide arithmetic.
+  split_at: u32                  /// The number of the function that runs a loop on several threads, or 0.
+  effects: &[WasmFolds.Effect]   /// By its number, how many numbers each function takes and gives.
+  first_function: u32            /// The number of the module's first function, behind those that it takes.
+  first_help: u32                /// The number of the first helper.
+  imports: [u32]                 /// By row of an external, the number of the function that stands for it.
+  tables_at: [u32]               /// By row where a table lies in the constants, and by row the cells.
+  cells_at: [u32]
+  elements: Lists.List(u32)      /// The functions whose address the code takes, by their numbers.
+  types: Lists.List(u8)          // The types of all signatures, one behind the other,
+  signatures: Lists.List(Signature)  /// and each by its number ([takes_of]).
+  refusal: [u8]                  /// What the code cannot do, or nothing.
+  // The function: its rows, and by value where its slots begin, the last step that needs it, and the value that is
+  // given up after the same step.
+  body: Pir.Body
+  at: &[u32]
+  slots: Lists.List(Slot)
+  ends: &[u32]
+  others: &[u32]
+  given_up: &[u32]
+  homes: &[u32]                  // By step the region that it stands in,
+  lasts: &[u32]                  // and the last step of its own regions.
+  owned: &[bool]                 // By value whether its slots are locals of its own.
+  code: Lists.List(u8)
+  locals: Lists.List(u8)         // The types of all locals behind the parameters.
+  // The code names a local by a number of its own for each time that it is taken: which one it is, for these.
+  taken: Lists.List(u32)
+  empty_vector: u32              // The one that stays zero, and 1, or 0 for none yet.
+  takes: u32
+  free: Lists.List(Slot)         // The locals that nothing is in.
+  spare: Lists.List(Slot)        // Locals that one step needs for itself.
+  opens: Lists.List(Open)
+  foreign: &[bool]               /// Which externals are functions of the page.
+  /// Where behind the constants the turns are counted that the loops may still take, or [Pir.nowhere] for no count.
+  turns_at: u32
+  has_atomics: bool              // Whether the function has a step on a word that threads share, and
+  waits: u32                     // how many loops are open that have no limit.
+  frame: u64                     // The bytes of its stack in memory, and the local with its lowest address.
+  frame_local: u32
+  written: u64                   // How much of that the steps before took.
+  hints: Lists.List(u32)         /// Where a jump stands that nearly always goes the first way, in the last function.
+}
+
+// ---- types
+
+/// The number that holds a lane of [kind], or the two that do for 128 bits.
+export positional fn type_of(kind: Kinds.Kind) -> WasmBytes.Type {
+  return if kind.is_float() then .f32 else if kind.bytes() >= 8 then .i64 else .i32
+}
+
+/// How many numbers a lane of [kind] is.
+export positional fn parts(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.bytes() == 16 then 2 else 1 }
+
+/// Whether a value of [type] is two `v128`, the one with the first lanes first.
+export positional fn is_packed(type: Pir.Type) -> bool {
+  let sort = type.kind.sort()
+  let bytes = type.kind.bytes()
+  let is_lane = (sort == .unsigned and bytes <= 8) or (sort == .signed and bytes < 8)
+  return is_lane and type.lanes * bytes == 32
+}
+
+/// How many numbers a value of [type] is.
+export positional fn count_of(type: Pir.Type) -> u32 {
+  return if is_packed(type) then 2 else type.lanes * parts(type.kind)
+}
+
+/// What each of these is.
+export positional fn number_of(type: Pir.Type) -> WasmBytes.Type {
+  return if is_packed(type) then .v128 else type_of(type.kind)
+}
+
+/// Puts the numbers of a value of [type] behind [to], each as the byte of its type.
+export positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {
+  for _ in 0..count_of(type) { room.push(&to, u8(number_of(type))) }
+}
+
+/// The number of the signature that [takes] and [gives] make, each with a byte for a number.
+export positional fn signature(w: &Work, takes: [u8], gives: [u8]) -> u32 {
+  for k in 0..w.signatures.count {
+    if w.takes_of(k) == takes and w.gives_of(k) == gives { return k }
+  }
+  let first = w.lasting.put_all(&w.types, takes)
+  return w.lasting.put(&w.signatures, Signature(takes = first, gives = w.lasting.put_all(&w.types, gives)))
+}
+
+/// What the signature number [k] takes, and what it gives.
+export positional fn takes_of(w: &Work, k: u32) -> [u8] {
+  return (w.signatures.get(k) else Signature()).takes.each(w.types.used())
+}
+export positional fn gives_of(w: &Work, k: u32) -> [u8] {
+  return (w.signatures.get(k) else Signature()).gives.each(w.types.used())
+}
+
+// ---- instructions
+
+export positional fn refuse(w: &Work, why: [u8]) { if w.refusal == "" { w.refusal = why } }
+
+/// Writes the instruction [op], of which [what stands behind it](WasmRules.Form) is still to come, if anything does.
+export positional fn op(w: &Work, op: WasmRules.Op) { WasmRules.put(&w.room, &w.code, op) }
+
+export positional fn byte(w: &Work, n: u8) { w.room.push(&w.code, n) }
+
+export positional fn number(w: &Work, n: u64) { WasmBytes.number(&w.room, &w.code, n) }
+
+/// An instruction with a number behind it: a local, a global, a label or a function.
+export positional fn op_to(w: &Work, op: WasmRules.Op, n: u64) {
+  w.op(op)
+  w.number(n)
+}
+
+/// Begins a block, a loop or a branch.
+export positional fn begin(w: &Work, op: WasmRules.Op) {
+  w.op(op)
+  w.byte(WasmRules.no_results)
+}
+
+/// An instruction on memory, [more] bytes behind the address, of which nothing is known but that.
+export positional fn op_at(w: &Work, op: WasmRules.Op, more: u64) {
+  w.op_to(op, 0)
+  w.number(more)
+}
+
+export positional fn word(w: &Work, n: i32) {
+  w.op(.i32_const)
+  WasmBytes.signed(&w.room, &w.code, n)
+}
+
+export positional fn long(w: &Work, n: i64) {
+  w.op(.i64_const)
+  WasmBytes.signed(&w.room, &w.code, n)
+}
+
+export positional fn real(w: &Work, bits: u32) {
+  w.op(.f32_const)
+  WasmBytes.fixed(&w.room, &w.code, bits)
+}
+
+export positional fn get_local(w: &Work, local: u32) {
+  w.op_to(.local_get, local)
+}
+
+export positional fn set_local(w: &Work, local: u32) {
+  w.op_to(.local_set, local)
+}
+
+export positional fn get(w: &Work, slot: Slot) {
+  if not slot.known {
+    w.get_local(clamp(slot.number))
+  } else if slot.type == .v128 and slot.number == 0 and slot.high == 0 {
+    // A local that nobody writes, which takes two bytes and not eighteen.
+    if w.empty_vector == 0 { w.empty_vector = sat(w.new_vector() + 1) }
+    w.get_local(sat(w.empty_vector - 1))
+  } else if slot.type == .v128 {
+    w.op(.v128_const)
+    for half in stack([slot.number, slot.high]) { WasmBytes.fixed(&w.room, &w.code, half) }
+  } else if slot.type == .i32 {
+    w.word(wrap(slot.number))
+  } else if slot.type == .i64 {
+    w.long(wrap(slot.number))
+  } else {
+    w.real(wrap(slot.number))
+  }
+}
+
+export positional fn set(w: &Work, slot: Slot) { w.set_local(clamp(slot.number)) }
+
+export positional fn help(w: &Work, name: [u8]) {
+  let place = WasmHelps.place(w.helps, name)
+  if place >= length(w.helps) { w.refuse(name) }
+  w.asked[place] = true else { return }
+  if w.wide {
+    if let one = WasmHelps.wide_code(name) {
+      w.op(one)
+      return
+    }
+  }
+  w.op_to(.call, u64(w.first_help) + place)
+}
+
+/// Gets an `i32` as an `i64`, with its sign if [signed].
+export positional fn widen(w: &Work, signed: bool) { w.op(if signed then .i64_extend_i32_s else .i64_extend_i32_u) }
+
+/// Gets the number of a lane of [kind] with up to 64 bits as an `i64`.
+export positional fn get_long(w: &Work, slot: Slot, kind: Kinds.Kind) {
+  if slot.known and slot.type == .i32 {
+    w.long(if kind.has_sign() then i64(wrap(i32(slot.number))) else i64(wrap(u32(slot.number))))
+    return
+  }
+  w.get(slot)
+  if type_of(kind) == .i32 { w.widen(kind.has_sign()) }
+}
+
+/// Leaves of the `i32` on the stack what a lane of [kind] holds.
+export positional fn trim(w: &Work, kind: Kinds.Kind) {
+  if kind == .bool or kind.bytes() >= 4 { return }
+  if kind.has_sign() {
+    w.op(if kind.bytes() == 1 then .i32_extend8_s else .i32_extend16_s)
+  } else {
+    w.word(if kind.bytes() == 1 then 255 else 65535)
+    w.op(.i32_and)
+  }
+}
+
+// ---- locals
+
+/// Writes [item] at [at], if there is such a place.
+export positional fn put_at(of: &[u32], at: u64, item: u32) { of[at] = item else { return } }
+
+/// A local of [type]: the one of those that are free which was given back last, or a new one.
+export positional fn new_local(w: &Work, type: WasmBytes.Type) -> u32 {
+  var own = nowhere
+  let all = w.free.used()
+  for back in 0..length(all) {
+    let k = length(all) - 1 - back
+    if all[k].type != type { continue }
+    own = clamp(all[k].number)
+    let _ = w.free.remove(k)
+    break
+  }
+  if own == nowhere {
+    w.room.push(&w.locals, u8(type))
+    own = sat(w.takes + sat(w.locals.count - 1))
+  }
+  w.room.push(&w.taken, own)
+  return sat(w.takes + sat(w.taken.count - 1))
+}
+
+// A local for a vector that nobody had before.
+positional fn new_vector(w: &Work) -> u32 {
+  w.room.push(&w.locals, u8(WasmBytes.Type.v128))
+  w.room.push(&w.taken, sat(w.takes + sat(w.locals.count - 1)))
+  return sat(w.takes + sat(w.taken.count - 1))
+}
+
+export positional fn give_back(w: &Work, local: u32, type: WasmBytes.Type) {
+  let own = if local < w.takes then local else w.taken.get(sat(i64(local) - w.takes)) else nowhere
+  w.room.push(&w.free, Slot(type = type, number = own))
+}
+
+/// A local that is free again after the step.
+export positional fn scratch(w: &Work, type: WasmBytes.Type) -> Slot {
+  let made = Slot(type = type, number = w.new_local(type))
+  w.room.push(&w.spare, made)
+  return made
+}
+
+/// Gives back what ended with the step [k].
+export positional fn release(w: &Work, k: u32) {
+  for one in w.spare.used() { w.give_back(clamp(one.number), one.type) }
+  w.spare.clear()
+  var v = w.given_up[k] else 0
+  while v != 0 bound nowhere {
+    let value = v - 1
+    let is_owned = w.owned[value] else false
+    if is_owned {
+      let first = w.at[value] else 0
+      for i in 0..count_of((w.body.values[value] else Pir.Value()).type) {
+        let slot = w.slots.get(u64(first) + i) else { break }
+        w.give_back(clamp(slot.number), slot.type)
+      }
+    }
+    v = w.others[value] else 0
+  }
+}
+
+/// Gives the value [v] locals of its own.
+export positional fn own(w: &Work, v: u32) {
+  let type = (w.body.values[v] else Pir.Value()).type
+  if type.is_broad() or type.is_mask() { w.refuse("has vectors of 64 bytes, which only code for the upper target has") }
+  let of = number_of(type)
+  put_at(w.at, v, w.slots.count)
+  w.owned[v] = true else { return }
+  for _ in 0..count_of(type) {
+    let local = w.new_local(of)
+    w.room.push(&w.slots, Slot(type = of, number = local))
+  }
+}
+
+export positional fn value_type(w: &Work, v: u32) -> Pir.Type { return (w.body.values[v] else Pir.Value()).type }
+
+export positional fn slot_of(w: &Work, v: u32, nth: u32) -> Slot {
+  let first = w.at[v] else { return Slot() }
+  return w.slots.get(u64(first) + nth) else Slot()
+}
+
+/// Lane [k] of the value [v], which stands for all lanes where it has one.
+export positional fn lane_of(w: &Work, v: u32, k: u32) -> Lane {
+  let type = w.value_type(v)
+  let each = parts(type.kind)
+  let first = if type.lanes == 1 then 0 else sat(k * each)
+  return Lane(low = w.slot_of(v, first), high = w.slot_of(v, sat(first + (each - 1))))
+}
+
+/// The same for a value that can be packed: then the lane goes into a local for the step.
+export positional fn any_lane(w: &Work, v: u32, k: u32) -> Lane {
+  let type = w.value_type(v)
+  if not is_packed(type) { return w.lane_of(v, k) }
+  let to = w.scratch(type_of(type.kind))
+  w.get_packed_lane(v, k)
+  w.set(to)
+  return Lane(low = to)
+}
+
+export positional fn get_packed_lane(w: &Work, v: u32, k: u32) {
+  let kind = w.value_type(v).kind
+  let bytes = max(kind.bytes(), 1)
+  let at: u32 = wrap(k * bytes)
+  w.get(w.slot_of(v, (at >> 4) & 1))
+  w.op(if bytes == 8 then .i64x2_extract_lane else .i32x4_extract_lane)
+  w.byte(u8(((at & 15) / (if bytes == 8 then 8 else 4)) & 3))
+  if bytes >= 4 { return }
+  if at & 3 != 0 {
+    w.word(i32((at & 3) * 8))
+    w.op(.i32_shr_u)
+  }
+  w.trim(kind)
+}
+
+export positional fn get_lane(w: &Work, lane: Lane, kind: Kinds.Kind) {
+  w.get(lane.low)
+  if parts(kind) == 2 { w.get(lane.high) }
+}
+
+/// Sets a lane from the stack, whose last number is the high one.
+export positional fn set_lane(w: &Work, lane: Lane, kind: Kinds.Kind) {
+  if parts(kind) == 2 { w.set(lane.high) }
+  w.set(lane.low)
+}
+
+export positional fn operand(w: &Work, step: Pir.Step, k: u32) -> u32 { return w.body.reads(step)[k] else nowhere }
+
+// ---- before the code
+
+// Whether the conversion [op] from [from] to [to] leaves the numbers of a lane as they are.
+positional fn is_same(op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind) -> bool {
+  if op != .convert and op != .wrap and op != .raw { return false }
+  if type_of(from) != type_of(to) or parts(from) != parts(to) or from.is_float() { return false }
+  let whole_from = from.is_integer() or from == .bool or from == .ptr
+  let whole_to = to.is_integer() or to == .bool or to == .ptr
+  if op == .raw { return to != .fixed64 }
+  if not whole_from or not whole_to { return false }
+  return op == .convert or to.bytes() >= 4
+}
+
+/// Whether [step] gives what its operands have, so that it takes their slots.
+export positional fn shares(w: &Work, step: Pir.Step) -> bool {
+  let op = step.op
+  if op == .constant or op == .prove { return true }
+  let to = w.value_type(step.results.at)
+  if op == .vector or op == .insert { return not is_packed(to) }
+  if op == .extract { return not is_packed(w.value_type(w.operand(step, 0))) }
+  if step.results.count != 1 or step.operands.count != 1 { return false }
+  let from = w.value_type(w.operand(step, 0))
+  if is_packed(from) or is_packed(to) {
+    // With a sign or without one the bits are the same.
+    return is_packed(from) and is_packed(to) and from.lanes == to.lanes and op.within(.convert, .raw)
+  }
+  return is_same(op, from.kind, to.kind)
+}
+
+// Has the value [v] last until the step [at], which stands in the region [home]: in the region of [v] itself that is
+// the end of the step that has [at] in it, as a loop reads it again in each turn.
+positional fn lasts_until(w: &Work, v: u32, home: u32, at: u32) {
+  let of = w.body.values[v] else { return }
+  var region = home
+  var last = at
+  while region != of.region bound nowhere {
+    let own = w.body.regions[region] else { return }
+    if own.owner == nowhere { break }
+    last = w.lasts[own.owner] else { return }
+    region = own.parent
+  }
+  w.lengthen(v, last)
+}
+
+// Has the value [v] last until the step [last] at least.
+positional fn lengthen(w: &Work, v: u32, last: u32) {
+  let end = w.ends[v] else { return }
+  if end == nowhere or end < last { put_at(w.ends, v, last) }
+}
+
+/// Works out which region each step stands in, and how long each value is read.
+export positional fn prepare(w: &Work) {
+  let steps = w.body.steps
+  let values = w.body.values
+  let regions = w.body.regions
+  w.homes = w.room.zeros(length(steps))
+  w.lasts = w.room.zeros(length(steps))
+  w.given_up = w.room.zeros(length(steps))
+  w.at = w.room.zeros(length(values))
+  w.ends = w.room.zeros(length(values))
+  w.others = w.room.zeros(length(values))
+  w.owned = w.room.zeros(length(values))
+  Views.fill(to = w.ends, value = nowhere)
+  let begins: &[u32] = w.room.zeros(length(steps))
+  for r in 1..length(regions) { begins[regions[r].first] = wrap(u32(r)) else { continue } }
+  var home: u32 = 0
+  for k in 0..length(steps) {
+    let step = steps[k]
+    if (begins[k] else 0) != 0 {
+      home = begins[k] else 0
+    } else if k > 0 {
+      let before = steps[k - 1].op
+      if before == .yield or before == .next { home = (regions[home] else Pir.Region()).parent }
+    }
+    w.homes[k] = home else { return }
+    if step.region != 0 {
+      let end = (regions[if step.other != 0 then step.other else step.region] else Pir.Region()).end
+      w.lasts[k] = sat(end - 1) else { return }
+    }
+  }
+  for back in 0..length(steps) {
+    let k = wrap(u32(length(steps) - 1 - back))
+    let step = steps[k] else { return }
+    let here = w.homes[k] else 0
+    let last = w.lasts[k] else 0
+    for v in w.body.reads(step) { w.lasts_until(v, here, k) }
+    for j in 0..step.results.count {
+      let v: u32 = wrap(step.results.at + j)
+      w.lengthen(v, if step.region != 0 then last else k)
+    }
+    if step.op == .loop {
+      let params = (regions[step.region] else Pir.Region()).params
+      let skip: u32 = sat(params.count - step.operands.count)
+      for j in 0..params.count {
+        let v: u32 = wrap(params.at + j)
+        w.lengthen(v, last)
+        // The results are what the loop carries, in the same locals.
+        if j >= skip and j - skip < step.results.count {
+          w.lengthen(v, w.ends[wrap(step.results.at + (j - skip))] else last)
+        }
+      }
+    } else if step.results.count == 1 and w.shares(step) {
+      let end = w.ends[step.results.at] else k
+      for v in w.body.reads(step) { w.lasts_until(v, here, end) }
+    }
+  }
+  for v in 0..length(values) {
+    let end = w.ends[v] else { break }
+    if end == nowhere { continue }
+    put_at(w.others, v, w.given_up[end] else 0)
+    put_at(w.given_up, end, wrap(u32(v + 1)))
+  }
+}

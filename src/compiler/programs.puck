@@ -433,18 +433,10 @@ positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Wri
   roots[0] = main
   if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(Stores.Store), &told, w.watch) { return none }
   tell(w.watch, .verified)
-  let work = stack(Arenas.Arena)
-  if not work.open(by = &by, first = 1 << 26) {
-    told.write("the system gives no memory for the code")
-    return none
-  }
-  let exports = stack([Wasm.Export; 1])
-  exports[0] = Wasm.Export(name = "entry", symbol = main)
+  let exports = stack([Wasm.Export(name = "entry", symbol = main)])
   let made = stack(Wasm.Made)
-  made.is_wide = w.linker.target.upper
-  let is_made = Wasm.write(&w.linker.room, &work, &w.linker, &m, exports, &told, &made)
-  work.close()
-  if not is_made { return none }
+  let order = Wasm.Order(is_wide = w.linker.target.upper)
+  if not Wasm.write(&w.linker.room, &by, &w.linker, &m, exports, order, &told, &made) { return none }
   tell(w.watch, .linked)
   let file = made.bytes
   if OwnCode.waits(&m) {
