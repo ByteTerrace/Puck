@@ -3,10 +3,12 @@
 /// A `random` source is the first choice of a world: it needs no state, draws of different places never hang on each
 /// other, and [Philox] behind it makes four words in the time in which this makes five. Take a [Stream] where something
 /// has its own luck, whoever asks and however often: a deck, a creature that goes from one world to another, or a level
-/// that has to come out the same from its seed alone. Begin it with words of a source:
+/// that has to come out the same from its seed alone. A state has its streams in an array, since a call can change only
+/// what lies in one, and begins them with words of a source:
 ///
-///     begin { deck = Pcg32.stream(seed = random_at(luck, 0), id = 7) }
-///     tick { if is_dealt { card = deck.next_below(52) } }
+///     state { luck: [Pcg32.Stream; 2] }
+///     begin { for i in 0..2 { luck[i] = Pcg32.stream(seed = random_at(land, i), id = 0) } }
+///     tick { if is_dealt { card = luck[1].next_below(52) } }
 ///
 /// Two streams with the same seed and other [Stream.id]s are other parts of one family and nobody has proved more of
 /// them. Small ids next to each other are fine. Two whose ids are 2^62 apart agree in half of their numbers.

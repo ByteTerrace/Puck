@@ -67,8 +67,19 @@ Which of two neighbours to take:
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
-  [Lattices](procedural/lattices.puck) gives a number for a place. For a test, `SplitMix64.at` gives the numbers of
-  its cases, a `SplitMix64.Stream` one after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
+  For a test, [`SplitMix64.at`](procedural/splitmix64.puck) gives the numbers of its cases, a `SplitMix64.Stream` one
+  after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
+- For what chance decides in a world, [Random](procedural/random.puck) makes numbers, fractions, bell curves and a dealt
+  hand of the words of its `random` sources. Something that carries luck of its own keeps a
+  [Pcg32.Stream](procedural/pcg32.puck). [Weights](procedural/weights.puck) choose what is to come more often,
+  [Permutations](procedural/permutations.puck) deal without a deck, and [Sequences](procedural/sequences.puck) take the
+  place of draws where these should lie evenly. [Philox](procedural/philox.puck) is the function behind the sources.
+- For what a place decides, [Lattices](procedural/lattices.puck) has a number for each cell of a grid.
+  [Noise](procedural/noise.puck) says which of the smooth fields to take, and [Octaves](procedural/octaves.puck) and
+  [Flows](procedural/flows.puck) what to make of them. All of these are the same in a tick and in a shader.
+  [BlueNoise](procedural/bluenoise.puck) strews things over a plane without an end by a density,
+  [Scatters](procedural/scatters.puck) fills a rectangle so that nothing touches, and
+  [Directions](procedural/directions.puck) are for round things. [Wilds](../../worlds/wilds/wilds.puck) shows most of them.
 - [Uuids](maths/uuids.puck) for names that nobody hands out: UUIDs of version 4 from the random bytes that you give it,
   one or a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and

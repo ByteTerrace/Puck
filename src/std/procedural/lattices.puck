@@ -36,6 +36,28 @@ export fn along(row: u32xN, x: i32xN) -> u32xN where N in 1..=4 {
   return h ^ (h >> last_shift)
 }
 
+/// Writes the numbers of a [row] from [x] on into [to], in lanes: eight or sixteen of them at once.
+export fn along_all(to: &[u32], row: u32, x: i32) {
+  // Lanes take what lies in memory, and no counter of a loop. So the coordinates go there first.
+  var at: u32 = wrap(u32(x))
+  for i in 0..length(to) {
+    to[i] = at
+    wrap(at += 1)
+  }
+  for i in 0..length(to) { to[i] = along(row = row, x = wrap(i32(to[i]))) }
+}
+
+property(row: u32, x: i32, count: u64 in 0..=40) {
+  let all = stack([u32; 40])
+  along_all(to = &all[0..count], row = row, x = x)
+  all(for i in 0..count { all[i] == along(row = row, x = wrap(x + i32(i))) })
+}
+
+workload(row: u32, x: i32) {
+  let all = stack([u32; 256])
+  along_all(to = &all, row = row, x = x)
+}
+
 /// The number at ([x], [y]) for [seed], for up to four places at once. For a seed that differs by world, take one
 /// `random_at` from a timeless source.
 export fn hash2(seed: u32, x: i32xN, y: i32xN) -> u32xN where N in 1..=4 {
