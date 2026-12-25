@@ -135,6 +135,16 @@ export positional fn without(t: &Table, a: u64, b: u64) -> u64 {
   return if a == 0 or b == 0 then a else merge(&t, a, b, .without)
 }
 
+/// The places of [set] but for the greatest number that there is.
+export positional fn without_last(t: &Table, set: u64) -> u64 {
+  if set < above { return set }
+  let last = one(greatest(u32))
+  if set >= single { return if set == last then 0 else set }
+  let own = part(&t, set)
+  if own.bit != 0 and own.high == last { return own.low }
+  return if own.at | own.bit < most_blocks / 2 then set else without(&t, set, last)
+}
+
 // Each step down comes to a lesser bit in one of the two sets at least.
 const most_deep: u32 = 64
 const most_steps: u32 = greatest(u32)
@@ -301,6 +311,8 @@ example {
   some == t.both(one(3), t.both(one(70), t.both(one(4096), one(last))))
   t.has(some, last) and t.has(some, 4096) and t.has(some, 70) and t.has(some, 3) and not t.has(some, last - 1)
   t.without(some, one(last)) == t.both(one(3), t.both(one(4096), one(70)))
+  t.without_last(some) == t.without(some, one(last)) and t.without_last(one(last)) == 0
+  t.without_last(t.both(some, one(last - 1))) == t.both(t.without_last(some), one(last - 1))
   t.common(some, t.both(one(4096), one(4097))) == one(4096) and t.is_in(one(70), some) and not t.is_in(some, one(70))
   let each = stack(Walk)
   each = walk(some)

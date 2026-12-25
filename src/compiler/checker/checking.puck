@@ -922,13 +922,18 @@ export struct Fact {
   like: u32 = 0
 }
 
+/// One more than the first and the last of [Checking.facts] that are about a type, or 0.
+export struct About { first: u32 = 0 last: u32 = 0 }
+
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
 /// rows [facts] of [Checking.laid_facts].
 ///
 /// Of [splits], a part of [Checking.splits], each is a place that can have its memory from more than one other, by the
-/// first [looked] facts.
+/// first [looked] facts. [inner] are the structs that lie in it and itself, a part of [Checking.laid_types]: a fact
+/// about others says nothing of it.
 export struct Laid {
   type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
+  inner: Spans.Span = Spans.Span()
 }
 
 /// The room that `stack` gave as [value], which is a struct of [type], or a row of structs, or what `room` gave, which
@@ -1175,6 +1180,10 @@ export struct Checking {
   splits: Lists.List(u32)
   laid: Lists.List(Laid)         /// What is known of the members of each struct that was asked for,
   laid_facts: Lists.List(Fact)   /// with the distances from its start.
+  laid_types: Lists.List(u32)
+  facts_of: Lists.List(About)    /// Which of [facts] are about each type,
+  facts_next: Lists.List(u32)    /// and for each fact one more than the next one about the same type, or 0.
+  facts_open: Lists.List(u32)    /// Those about a struct that leaves a type open.
   agreed: Maps.Map(Signature, Spans.Span)
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)
