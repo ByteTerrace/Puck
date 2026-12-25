@@ -650,9 +650,12 @@ property(seed: u64) {
   for k in 0..length(broad_ops) {
     let op = broad_ops[k]
     let draw = Chance.splitmix64(seed = seed, index = k)
-    // The first seven are for words, and the last two kinds are only compared or have their bits put together.
+    // The first seven are for words, and the first three for half ones too. The last two kinds are only compared or have
+    // their bits put together.
     let takes_all = op.within(.bits_and, .bits_xor) or op.is_comparison() or op == .prove
-    let kind = if k < 7 then Kinds.Kind.u64 else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
+    let kind = if op.has_carry() and (draw >> 40) & 1 == 1 then Kinds.Kind.u32
+        else if k < 7 then .u64
+        else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
     let from = if op == .convert or op == .wrap then broad_kinds[(draw >> 16) % 5] else kind
     let step = Pir.Step(
       op = op,

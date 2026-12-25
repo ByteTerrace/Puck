@@ -605,7 +605,7 @@ const texts: [Named] = [
   (.stamp, "lfence.4; rdtsc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
   (.stamp_counter, "mov.4 rcx n; lfence.4; rdpru.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
   (.stamp_event, "mov.4 rcx n; lfence.4; rdpmc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
-  (.product_word, "mov rdx a; mulx t d b; test t t")
+  (.product_word, "mov rdx a; mulx.s t d b; test.s t t")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

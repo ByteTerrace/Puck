@@ -686,7 +686,9 @@ positional fn with_long(d: &Draft, kind: Kinds.Kind) {
 // Sums and differences of two numbers of up to four words, with what one word carries into the next, or the product of
 // two words and whether it is past an end of their type.
 positional fn carry(d: &Draft) {
-  let kind: Kinds.Kind = if d.below(3) == 0 then .i64 else .u64
+  let is_long = d.below(3) != 0
+  let has_sign = d.below(3) == 0
+  let kind: Kinds.Kind = if is_long then (if has_sign then .i64 else .u64) else if has_sign then .i32 else .u32
   if d.below(4) == 0 {
     let own = d.next
     wrap(d.next += 2)

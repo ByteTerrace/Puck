@@ -230,7 +230,7 @@ positional fn carry(w: &Work, step: Pir.Step) {
   let op: Pir.Op = if step.op == .add_carry then .add else .subtract
   let (a, b) = (w.read(step, 0), w.read(step, 1))
   let first = g.by(op, a, b)
-  let word = ShaderCode.u64_type
+  let word = w.operand_type(step, 0)
   let more = g.pick(w.read(step, 2), g.every(word, 1), g.every(word, 0))
   let last = g.by(op, first, more)
   // A sum that is less than what it was added to went past the end, and so did what had less than was taken from it.
@@ -246,6 +246,14 @@ positional fn carry_signed(w: &Work, step: Pir.Step) {
   let (a, b) = (w.read(step, 0), w.read(step, 1))
   let word = w.operand_type(step, 0)
   let none_such = g.every(word, 0)
+  if step.op == .multiply_carry and ShaderCode.width(word) < 64 {
+    let long = if ShaderCode.signed(word) then ShaderCode.i64_type else ShaderCode.u64_type
+    let all = g.by(.multiply, g.resized(a, long), g.resized(b, long))
+    let low = g.resized(all, word)
+    w.bind(step.results.at, low)
+    w.bind(wrap(step.results.at + 1), g.test(.unequal, all, g.resized(low, long)))
+    return
+  }
   if step.op == .multiply_carry {
     let all = g.product(a, b)
     let low = g.part(all, 0, word)

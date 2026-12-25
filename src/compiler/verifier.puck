@@ -124,9 +124,14 @@ const refusals: [Refusal] = [
     .add_carry,
     .subtract_borrow,
     "abc",
-    "expects two `u64` or two `i64` and a `bool`. Input types are `{a}`, `{b}` and `{c}`."
+    "expects two `u32`, `i32`, `u64` or `i64` of one type and a `bool`. Input types are `{a}`, `{b}` and `{c}`."
   ),
-  (.multiply_carry, .multiply_carry, "ab", "expects two `u64` or two `i64`. Input types are `{a}` and `{b}`."),
+  (
+    .multiply_carry,
+    .multiply_carry,
+    "ab",
+    "expects two `u32`, `i32`, `u64` or `i64` of one type. Input types are `{a}` and `{b}`."
+  ),
   (.deposit, .gather, "ab", "expects one `u32` or `u64` type for bits, mask and result, found `({a}, {b}) -> {r}`"),
   (.deposit, .gather, "n", "cannot deposit or extract bits in `gpu` code"),
   (.lanes_equal, .lanes_equal, "ab", "expects two vectors of 32 bytes and gives one, found `({a}, {b}) -> {r}`"),
@@ -472,6 +477,7 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     integer { one and kind.is_integer() }
     bits { one and (kind == .u32 or kind == .u64) }
     double { one and (kind == .u64 or kind == .i64) }
+    carrying { one and kind.is_integer() and (kind.bytes() == 4 or kind.bytes() == 8) }
     vector { t.lanes > 1 }
     full { kind.sort() == .unsigned and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32 }
     integers { kind.is_integer() }

@@ -22,8 +22,9 @@ import Pir
 
 const nowhere: u32 = Pir.nowhere
 
-// The types that this is done for: words, and numbers of two.
-const kinds: [Kinds.Kind] = [.u64, .i64, .u128, .i128]
+// The types that this is done for: words, half ones, and numbers of two. One of 8 or 16 bits has its sum in the same
+// register, and a comparison with a number that an instruction holds says whether that fits.
+const kinds: [Kinds.Kind] = [.u32, .i32, .u64, .i64, .u128, .i128]
 
 // How many proofs and conversions around an operand are looked through.
 const most_around: u32 = 4
@@ -36,6 +37,11 @@ export positional fn note(c: &Checking.Checking, value: u32, ends: Bounds.Range,
   let kind = first(for one in kinds where Bounds.full(one) == ends) else { return }
   if step.mode != .proved or not is_one(step.op) or code.type(value).kind.bytes() <= kind.bytes() { return }
   if step.op == .multiply and kind.bytes() > 8 { return }
+  if kind.bytes() == 4 {
+    // A register holds the wide number of these as well. The flag serves where that takes two comparisons, or a register
+    // for the greatest `u32`, which no instruction holds. A product without a sign would need its upper half looked at.
+    if (if kind.is_signed() then low == nowhere or high == nowhere else step.op != .add) { return }
+  }
   code.room.push(&c.draft.overs, Draft.Over(value = value, kind = kind, low = low, high = high))
 }
 
@@ -118,7 +124,7 @@ positional fn part(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> u32 {
 // The words of [value], the low one first, and the top one with the sign that [value] has.
 positional fn words(c: &Checking.Checking, value: u32) -> u32x2 {
   let own = Numerals.kind(&c, value)
-  if own.bytes() == 8 { return (value, nowhere) }
+  if own.bytes() <= 8 { return (value, nowhere) }
   let high = Numerals.with(&c, .shift_right, value, 64)
   return (Numerals.cast(&c, value, .u64), Numerals.cast(&c, high, if own.is_signed() then .i64 else .u64))
 }

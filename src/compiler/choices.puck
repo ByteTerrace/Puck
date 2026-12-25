@@ -1124,6 +1124,7 @@ positional fn deposit(w: &Writer.Work) {
 positional fn carry(w: &Writer.Work) {
   let o = w.o
   w.left = if spread(o.kind) then .overflow else if o.op == .multiply then .unequal else .below
+  w.size = if bytes(o.kind) == 4 then 4 else 8
   if o.op == .multiply {
     product_or_past(&w)
     give_past(&w)
@@ -1135,7 +1136,6 @@ positional fn carry(w: &Writer.Work) {
     w.run(if is_number(&w, 2) then .carry_set else .carry_in)
     carried = true
   }
-  w.size = 8
   w.how = if adds then (if carried then with_carry else add_member)
       else if carried then with_borrow
       else subtract_member
@@ -1144,13 +1144,14 @@ positional fn carry(w: &Writer.Work) {
 }
 
 positional fn give_past(w: &Writer.Work) {
+  // An `i32` has its sign in the upper half of the register too. This leaves the flags alone.
+  if w.o.kind == .i32 { w.run(.widen_half) }
   w.how = u8(w.left)
   if w.o.defines > 1 { w.run(.past_end) }
 }
 
 // Has the flags say whether the product of two words is past an end of their type.
 positional fn product_or_past(w: &Writer.Work) {
-  w.size = 8
   // One operand goes into rdx in any case: a number, which would need a register of its own as the other.
   if is_number(&w, if spread(w.o.kind) then 0 else 1) { w.swap(0, 1) }
   if not spread(w.o.kind) {

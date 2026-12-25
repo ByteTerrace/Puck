@@ -78,6 +78,7 @@ export enum Class: u8 {
   integer = 'I'        /// One whole number.
   bits = 'W'           /// One u32 or u64.
   double = 'D'         /// One u64 or i64.
+  carrying = 'Z'       /// One u32, i32, u64 or i64.
   vector = 'V'
   full = 'F'           /// A vector of 32 bytes.
   integers = 'J'       /// Whole numbers in each lane.
@@ -119,9 +120,9 @@ export const all: [Row] = [
   ("rotr", .rotate_right, " v, v", .both, "W="),
   ("mul.wide", .multiply_wide, " v, v", .wide, "D="),
   ("clmul", .multiply_carryless, " v, v", .double, "ww"),
-  ("add.carry", .add_carry, " v, v, v", .carried, "D=b"),
-  ("sub.borrow", .subtract_borrow, " v, v, v", .carried, "D=b"),
-  ("mul.carry", .multiply_carry, " v, v", .carried, "D="),
+  ("add.carry", .add_carry, " v, v, v", .carried, "Z=b"),
+  ("sub.borrow", .subtract_borrow, " v, v, v", .carried, "Z=b"),
+  ("mul.carry", .multiply_carry, " v, v", .carried, "Z="),
   ("bits.deposit", .deposit, " v, v", .first, "W="),
   ("bits.extract", .gather, " v, v", .first, "W="),
   ("bits.table", .table, " t, b, v, v, v", .said, ".~"),
