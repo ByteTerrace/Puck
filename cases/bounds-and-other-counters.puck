@@ -64,7 +64,7 @@ fn both(n: u32) -> u64 {
     if one > 20 { return 77 }
     two = wrap(two + 1)
   }
-  return one * 1000 + two else 0
+  return one * 1000 + two
 }
 
 property(n: u32 in 0..30) {

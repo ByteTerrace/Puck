@@ -8,9 +8,8 @@
 module Mentions
 import Arenas
 import Grammar
-import Growable
-import Indexes
 import Lists
+import Names
 import Supplies
 import Words
 
@@ -29,40 +28,27 @@ export positional fn next(of: &Words.Tokens, at: u32, end: u32) -> u32 {
   return nowhere
 }
 
-/// The modules and interfaces that code can name, each by its place in [names].
+/// The modules and interfaces that code can name, each by its number in [names].
 export struct Known {
-  names: Lists.List([u8])
-  index: Indexes.Index
+  names: Names.Names
   begins: u256  // The bits of the bytes that one of them begins with.
 }
 
 /// Puts the module [name] into [to], in memory of [room]. The name is copied there, so that [to] shows nothing of
 /// whoever gave it: a session outlives the texts that its commands read.
 export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
-  let names = to.names.used()
-  let at = Growable.find_or_insert_text(
-    into = &to.index,
-    text = name,
-    number = min(to.names.count, Indexes.most),
-    same = (n) { (names[n] else "") == name },
-    from = &room.from,
-  ) else {
-    room.mark_short()
-    return
-  }
-  if at != to.names.count { return }
-  room.push(&to.names, room.copy(name))
+  if to.names.find(name) != none { return }
+  if to.names.number(room.copy(name), &room.from) == Names.nowhere { room.mark_short() }
   to.begins = to.begins | first_bit(name)
 }
 
 positional fn first_bit(name: [u8]) -> u256 { return 1u256 << (name[0] else 0) }
 
-/// The place of the module [name] in [Known.names], or `none`.
+/// The number of the module [name] in [Known.names], or `none`.
 export positional fn find(of: &Known, name: [u8]) -> u32? {
   // Nearly all names in front of a dot are variables, which go no further than this.
   if of.begins & first_bit(name) == 0 { return none }
-  let names = of.names.used()
-  return of.index.find_text(text = name, same = (n) { (names[n] else "") == name })
+  return of.names.find(name)
 }
 
 // The name at [token], which the node [by] gives to something, or that something of the whole module [by] has.
@@ -72,7 +58,7 @@ positional struct Own { token: u32 by: u32 }
 /// the order of the text.
 export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Lists.List(u32), room: &Supplies.Supply) {
   if of.kind(module) != .Module { return }
-  let marks: &[bool] = room.zeros(known.names.count)
+  let marks: &[bool] = room.zeros(known.names.texts.count)
   let whole = of.node(module)
   var item = wrap(module + 1)
   while item < whole.next bound nowhere {

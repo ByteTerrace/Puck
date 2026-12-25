@@ -15,8 +15,8 @@ module Readers
 
 /// A place in the bytes of a layout.
 export struct Reader {
-  rest: [u8]           /// What has not been read yet, empty once [cut] is set.
-  cut: bool            /// Whether more was asked for than there was.
+  rest: [u8] = ""         /// What has not been read yet, empty once [cut] is set.
+  cut: bool = false       /// Whether more was asked for than there was.
 }
 
 const shown_bytes: [u8] = [2, 0, 'a', 'b', 99]
@@ -32,12 +32,17 @@ export fn open(r: &Reader, from: [u8]) {
 export fn take(r: &Reader, count: u64) -> [u8] {
   let rest = r.rest
   if count > length(rest) {
-    r.rest = ""
-    r.cut = true
+    r.refuse()
     return ""
   }
   r.rest = rest[count..]
   return rest[0..count]
+}
+
+/// Sets [r.cut], for a caller to whom what it read says that nothing behind it can be right.
+export fn refuse(r: &Reader) {
+  r.rest = ""
+  r.cut = true
 }
 
 /// Passes over [count] bytes, and sets [r.cut] if fewer are left.
@@ -55,6 +60,56 @@ export fn word(r: &Reader) -> u32 {
 }
 export fn long(r: &Reader) -> u64 {
   return load(u64, r.take(size(u64))) else 0
+}
+
+/// Reads a number without a sign in groups of 7 bits, the lowest first, of which each but the last one has its highest
+/// bit set (LEB128, as DWARF and WebAssembly have it). One that does not fit [bits] bits sets [r.cut] and is 0, and so
+/// does one that goes on behind the groups that so many bits take.
+export positional fn leb(r: &Reader, bits: u32 in 1..=64) -> u64 {
+  let bytes = r.rest
+  // Most numbers are of one group.
+  if let one = bytes[0] {
+    if one < 128 and bits >= 7 {
+      r.rest = bytes[1..]
+      return one
+    }
+  }
+  var made: u64 = 0
+  var at: u32 in 0..=70 = 0
+  for k in 0..10 {
+    if at >= bits { break }
+    let one = bytes[k] else { break }
+    let own = u64(one & 127)
+    if at + 7 > bits and own >> (bits - at) != 0 { break }
+    made = made | wrap(own << min(at, 63))
+    if one < 128 {
+      r.rest = bytes[k + 1..]
+      return made
+    }
+    at = min(at + 7, 70)
+  }
+  r.refuse()
+  return 0
+}
+
+/// Reads a number with a sign, whose highest bit is that of its last group and goes on above it, as [leb] does.
+export positional fn signed_leb(r: &Reader, bits: u32 in 1..=64) -> i64 {
+  var made: i64 = 0
+  for at: u32 in 0..10 {
+    if 7 * at >= bits { break }
+    let one = r.byte()
+    // The last group of 64 bits has one bit of them, and the others say the same.
+    if at == 9 and one != 0 and one != 127 { break }
+    made = made | wrap(i64(one & 127) << (7 * at))
+    if one >= 128 { continue }
+    let up = 64 - min(7 * at + 7, 64)
+    let all = wrap(made << up) >> up
+    let above = all >> (bits - 1)
+    if above != 0 and above != -1 { break }
+    return all
+  }
+  r.refuse()
+  return 0
 }
 
 /// Reads a text with its length in 16 bits.
@@ -79,8 +134,7 @@ export fn long_text(r: &Reader) -> [u8] { return r.take(r.word()) }
 export fn entries(r: &Reader) -> u32 {
   let n = r.word()
   if n <= length(r.rest) { return n }
-  r.rest = ""
-  r.cut = true
+  r.refuse()
   return 0
 }
 
@@ -132,4 +186,18 @@ property(bytes: [u8; 20], from: u32 in 0..=20) {
   r.word() == (if n < 4 then 0 else u32(sum & 0xFFFFFFFF)) and r.cut == (n < 4) and length(r.rest) == sat(n - 4)
   r.open(rest)
   r.long() == (if n < 8 then 0 else sum) and r.cut == (n < 8) and length(r.rest) == sat(n - 8)
+}
+
+example {
+  let r = stack(Reader)
+  r.open(stack([0xE5u8, 0x8E, 0x26, 0x7F, 0x80, 0x7F, 0x8B, 0, 0]))
+  r.leb(32) == 624485 and r.signed_leb(32) == -1 and r.signed_leb(64) == -128
+  // A number can be longer than it has to be.
+  r.leb(32) == 11 and length(r.rest) == 1
+  for wrong in stack([2u32, 3, 6]) {
+    // 33 bits, 34 bits with a sign, and no end.
+    let bytes = stack([0x80u8, 0x80, 0x80, 0x80, if wrong == 2 then 0x10 else if wrong == 3 then 0x08 else 0x80, 0])
+    r.open(bytes)
+    if wrong == 3 { r.signed_leb(32) == 0 and r.cut } else { r.leb(32) == 0 and r.cut and r.rest == "" }
+  }
 }

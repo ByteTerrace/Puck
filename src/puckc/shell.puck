@@ -105,7 +105,7 @@ export positional fn arguments(m: &Shell) -> [Path]? {
 /// The largest number that [hold] takes.
 export const most_cores: u32 = 64
 
-/// Has the command work on as many threads as [number] says in digits, if the processor has them ([Commands.cores]).
+/// Has the command work on as many threads as [number] says in digits, if the processor has them (`Commands.cores`).
 /// Returns `false` if that is no number from 1 to [most_cores]. What a command makes never hangs on it.
 export positional fn hold(m: &Shell, number: [u8]) -> bool {
   let most = Texts.parse_u64(text = number) else 0

@@ -44,7 +44,10 @@ export flags Buttons: u32 {
 /// The controls at the start of a tick, and what went down since the last one. All zeros say that nothing is touched.
 /// Of an array of `Gamepad?` only the places without a player are `none`.
 export struct Gamepad {
-  left_stick: fixed64x2 in -1..=1 = fixed64x2(0)     /// (+x right, +y down)
+  /// Where the player pushes: the left stick, and the cross as if it was one (+x right, +y down). Whoever makes the pad
+  /// adds them up, so that a world only reads it.
+  push: fixed64x2 in -1..=1 = fixed64x2(0)
+  left_stick: fixed64x2 in -1..=1 = fixed64x2(0)     /// The stick alone.
   right_stick: fixed64x2 in -1..=1 = fixed64x2(0)
   left_trigger: fixed64 in 0..=1 = 0
   right_trigger: fixed64 in 0..=1 = 0
@@ -59,17 +62,15 @@ export fn is_down(pad: Gamepad, some: Buttons) -> bool { return pad.buttons & so
 /// Whether one of [some] went down since the last tick.
 export fn is_pressed(pad: Gamepad, some: Buttons) -> bool { return pad.pressed & some != .none }
 
-/// Where the player pushes: the left stick, and the cross as if it was one.
-export fn push(pad: Gamepad) -> fixed64x2 in -1..=1 {
-  let x: fixed64 = (if is_down(pad = pad, some = .right) then 1 else 0)
-      - (if is_down(pad = pad, some = .left) then 1 else 0)
-  let y: fixed64 = (if is_down(pad = pad, some = .down) then 1 else 0)
-      - (if is_down(pad = pad, some = .up) then 1 else 0)
-  return clamp(pad.left_stick + (x, y), -1, 1)
+/// [Gamepad.push] of a pad whose left stick and [buttons] these are.
+export fn pushed(left_stick: fixed64x2 in -1..=1, buttons: Buttons) -> fixed64x2 in -1..=1 {
+  let x: fixed64 = (if buttons & .right != .none then 1 else 0) - (if buttons & .left != .none then 1 else 0)
+  let y: fixed64 = (if buttons & .down != .none then 1 else 0) - (if buttons & .up != .none then 1 else 0)
+  return clamp(left_stick + (x, y), -1, 1)
 }
 
 example {
-  let pad = Gamepad(left_stick = (0.5, 0), buttons = .right | .up | .south, pressed = .south)
-  push(pad = pad) == (1, -1)
+  let pad = Gamepad(buttons = .right | .up | .south, pressed = .south)
+  pushed(left_stick = (0.5, 0), buttons = pad.buttons) == (1, -1)
   is_pressed(pad = pad, some = .south | .east) and not is_pressed(pad = pad, some = .up)
 }

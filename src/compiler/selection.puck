@@ -15,6 +15,7 @@ import Bounds
 import Conventions
 import Edited
 import Evaluator
+import Integers
 import Kinds
 import Lists
 import Machine
@@ -1488,9 +1489,7 @@ positional fn inverse(bits: u32 in 128..=256, c: u256) -> u256 {
   return wrap((greatest(u256) >> min(256 - bits, 255)) / max(c, 1) + 1)
 }
 
-// `x`, which is at most `most`, divided by [divisor], rounded down. With `m` as `2^(128 + n) / c` rounded up, the high
-// part of `x * m` is that if `(m * c - 2^(128 + n)) * most < 2^(128 + n)` (Granlund and Montgomery, Division by
-// Invariant Integers using Multiplication, 1994).
+// `x`, which is at most `most`, divided by [divisor], rounded down.
 positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256) -> Pair {
   var x = given
   var most: u256 = max(given_most, 0)
@@ -1499,13 +1498,8 @@ positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256
     if c > most { return Pair() }
     if Bits.is_power_of_two(x = c) { return s.right(x, sat(Bits.bit_length(x = c) - 1)) }
     if most <= greatest(u64) { return Pair(low = s.word(.divide, .u64, x.low, number(wrap(u64(c))))) }
-    for n in 0..128 {
-      let m = inverse(128 + n, c)
-      if m >> 128 != 0 { break }
-      let scale = 1u256 << (128 + n)
-      // What the multiplier is too much, times c: less than c, and so is its product with `most` below 2^256.
-      let over = wrap(wrap(m * c) - scale)
-      if over < 1u256 << 128 and wrap(over * most) < scale { return s.right(s.high_part(x, wrap(u128(m))), n) }
+    if let m = Integers.inverse_of(clamp(c, 2, greatest(u128)), min(most, greatest(u128)), 128) {
+      return s.right(s.high_part(x, m.factor), m.shift)
     }
     if c & 1 == 1 { break }
     x = s.right(x, 1)

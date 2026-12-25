@@ -128,6 +128,8 @@ Arrays, views, structs and enums stand in each other up to 64 deep, a number amo
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
 - Untyped integers default to `i32`. Decimals and vectors require a type, also as [each way of a choice](../cases/refused/T039-arm.puck), except decimals in shaders default to `float32`.
+- What operators make of numbers without a type is exact, and is rounded once by the place that takes it: `10 * 0.21`
+  goes to a `float32` [as the one nearest to 2.1](../cases/sums-without-a-type-as-floats.puck).
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
@@ -228,6 +230,9 @@ at most (N − 1)s at body entry and Ns at exit. Nested counts multiply.
 Fixed-point accumulators saturate at each step, so a bound must also
 cover a partial sum starting at the last saturation. An integer gaining at most
 one per step keeps its bound relative to the counter, including for a final slice.
+A number that turns set otherwise lies [where it began or where a turn puts
+it](../cases/limits-set-in-loops.puck), which counts what is known in every turn.
+Behind `var at: u32 = 0`, `at = (at + 1) % 8` keeps it below 8.
 
 **Polynomials.** For repeated fixed-point names the checker intersects
 intervals with Bernstein bounds. The [limits](../src/compiler/checker/formulas.puck) are 16 names, degree 15 per
@@ -892,6 +897,9 @@ const largest: u32 = {
   list. One without names is refused (`T033`). `puckc check --fix` names what stands there in the order of the numbers.
   A value of the enum reads the table, `prices[item]`, and always finds an element. No number does (`T001`). The enum
   holds no payloads, and its numbers go from 0 on without a gap.
+- A table of numbers or payload-free enums can be shown as a view. [One of structs](../cases/refused/T011-table-of-structs.puck)
+  cannot (`T011`): the numbers of each member lie together, so that a read takes only the member that it names, and
+  no element lies anywhere as a whole. Go over it with `for`, read `rails[i]`, or hand a function a block that does.
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
@@ -900,7 +908,8 @@ const largest: u32 = {
   `Views.equal` from std even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
-  can differ in length across rows.
+  can differ in length across rows. Such a list can be [another
+  constant](../cases/rows-of-each-number.puck), as in `const all: [[i8]; 2] = [a, b]`.
 - Constants can call local simulation functions and imports with
   [traveling bodies](plan.md#1-products-and-their-keys), passing tables as
   views or blocks. The [limit](../src/compiler/checker/workings.puck) is 4,194,304 steps per call.
@@ -1006,7 +1015,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 
 ## 7. Nodes
 
-A node (one for each system: [Windows](../src/os/win/node.puck), [Linux](../src/os/linux/node.puck), [web](../src/page/node.puck)) declares `os` (`windows`/`linux`/`web`), an `entry` instance exporting [`run`](abi.md#entry-points) (its second parameter can be `&State`), and module instances without inputs, ticks, or passes.
+A node (one for each system: [Windows](../src/os/win/node.puck), [Linux](../src/os/linux/node.puck), [web](../src/os/web/node.puck)) declares `os` (`windows`/`linux`/`web`), an `entry` instance exporting [`run`](abi.md#entry-points) (its second parameter can be `&State`), and module instances without inputs, ticks, or passes.
 `worlds` caps concurrent worlds. `retiring` limits admission during reclamation.
 The [required pools](../src/compiler/worlds.puck) are `code`, `gpu`, `scratch`,
 `staging` and `worlds`. See [pool lifetimes](budget.md#5-node-pools-and-admission)
@@ -1211,6 +1220,8 @@ export fn doubled(items: [u32], from: &Memory.Source) -> &[u64]? {
 An allocation fails if the source lacks space or the byte count exceeds
 2³² − 1. See [failure](#failure) for handling `none` (`T032`). Zero bytes must
 represent a valid `T` (`A003`), so a view starts empty even inside a struct.
+`room` takes no initial values: for a struct without such a zero ask for
+[`T?`](../cases/room-for-what-may-be-missing.puck), whose elements begin as `none`.
 
 Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lifetimes)
 for how calls retain them.

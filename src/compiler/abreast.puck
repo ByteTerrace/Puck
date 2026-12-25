@@ -43,6 +43,7 @@ import Bounds
 import Edited
 import Evaluator
 import Facts
+import Integers
 import Kinds
 import Lists
 import Loops
@@ -633,40 +634,6 @@ positional fn bits_turned(c: &Edited.Code, b: &Block, value: u32) -> u32 {
 
 // ---- By a constant
 
-// A number and a shift that divide: the upper half of the product with [by], shifted down by [down].
-struct Inverse { by: i256 = 0 down: u32 = 0 found: bool = false }
-
-// The factor for numbers without a sign of [bits] bits, of which the upper [free] are zeros, if it has no more bits
-// itself (Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994).
-positional fn inverse(bits: u32 in 8..=64, by: i256 in 1..=1 << 64, free: u32 in 0..=64) -> Inverse {
-  for down in 0..=bits {
-    let size = 1i256 << (bits + down)
-    let more = (size + by - 1) / by
-    if more < 1i256 << bits and more * by - size <= 1i256 << (down + free) {
-      return Inverse(by = more, down = down, found = true)
-    }
-  }
-  return Inverse()
-}
-
-// The same for numbers with a sign (Warren, Hacker's Delight, 10-1). The factor may be past the end of a lane, which
-// takes it for less than zero.
-positional fn inverse_signed(bits: u32 in 8..=64, by: i256 in -(1 << 63)..=1 << 63) -> Inverse {
-  let size = max(abs(by), 1)
-  let limit = (1i256 << (bits - 1)) + (if by < 0 then 1 else 0)
-  // The greatest size of a number that leaves the most.
-  let most = limit - 1 - limit % size
-  for down in 0..=bits {
-    let all = 1i256 << (bits + down)
-    let rest = size - all % size
-    if all > most * rest {
-      let factor = (all + rest) / size
-      return Inverse(by = if by < 0 then -factor else factor, down = down, found = true)
-    }
-  }
-  return Inverse()
-}
-
 // The quotient of the number [x] in lanes of 16 or 32 bits and the constant [y], or what is left, as [op] says.
 positional fn divided(c: &Edited.Code, l: &Apart.Loop, b: &Block, op: Pir.Op, x: u32, y: u32) -> u32 {
   let by = Facts.constant(&c, y) else { return refuse(&b) }
@@ -680,29 +647,40 @@ positional fn divided(c: &Edited.Code, l: &Apart.Loop, b: &Block, op: Pir.Op, x:
   if divisor > b.top or divisor < -(1i256 << 31) { return refuse(&b) }
   var quotient = nowhere
   if signed {
-    let how = inverse_signed(bits, clamp(divisor, -(1 << 63), 1 << 63))
     let half = 1i256 << (bits - 1)
-    let factor = all(&c, &b, Evaluator.bits(b.lane.kind, how.by))
+    // A quotient by a number below zero turns its sign, and then the least number of a lane counts like a greatest one.
+    let most = half - (if divisor < 0 then 0 else 1)
+    let how = Integers.inverse_of(clamp(u128(abs(divisor)), 2, 1 << 32), u128(most), bits) else { return refuse(&b) }
+    let part = if divisor < 0 then -i256(how.factor) else i256(how.factor)
+    let factor = all(&c, &b, Evaluator.bits(b.lane.kind, part))
     quotient = two_signed(&c, &b, Pir.Step(op = .lanes_upper), from, factor)
-    if how.by >= half { quotient = two(&c, &b, .add, quotient, from) }
-    if how.by < -half { quotient = two(&c, &b, .subtract, quotient, from) }
-    if how.down != 0 { quotient = shifted_signed(&c, &b, quotient, how.down) }
+    if part >= half { quotient = two(&c, &b, .add, quotient, from) }
+    if part < -half { quotient = two(&c, &b, .subtract, quotient, from) }
+    if how.shift != 0 { quotient = shifted_signed(&c, &b, quotient, how.shift) }
     // It is rounded down, and below zero that is one too few.
     let sign = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, bits - 1))
     quotient = two(&c, &b, .add, quotient, sign)
   } else {
-    let own = clamp(divisor, 1, 1 << 64)
-    let how = inverse(bits, own, 0)
-    let even: u32 in 0..=64 = tzcnt(wrap(u64(own)))
-    let less = if how.found then how else inverse(bits, clamp(own >> even, 1, 1 << 64), even)
-    if less.found {
-      let first = if how.found or even == 0 then from else two(&c, &b, .shift_right, from, number(&c, &b, b.lane, even))
-      let factor = all(&c, &b, Evaluator.bits(b.lane.kind, less.by))
+    let own: u128 in 2..=1 << 32 = clamp(divisor, 2, 1 << 32)
+    let even: u32 in 0..=32 = tzcnt(own)
+    let all_of: u128 = (1 << bits) - 1
+    var before: u32 in 0..=32 = 0
+    var how = Integers.inverse_of(own, all_of, bits) else Integers.Inverse(factor = 0, shift = 0)
+    if how.factor == 0 and even != 0 and own >> even != 1 {
+      // Where a number has none, half of it can have one.
+      before = even
+      how = Integers.inverse_of(clamp(own >> even, 2, 1 << 32), all_of >> even, bits) else how
+    }
+    if own >> even == 1 {
+      quotient = two(&c, &b, .shift_right, from, number(&c, &b, b.lane, even))
+    } else if how.factor != 0 {
+      let first = if before == 0 then from else two(&c, &b, .shift_right, from, number(&c, &b, b.lane, before))
+      let factor = all(&c, &b, Evaluator.bits(b.lane.kind, how.factor))
       quotient = put(&c, &b, Pir.Step(op = .lanes_upper), [first, factor], b.all)
-      if less.down != 0 { quotient = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, less.down)) }
+      if how.shift != 0 { quotient = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, how.shift)) }
     } else {
       // The factor has one more bit, which stands for the number itself.
-      let down = clamp(128 - lzcnt(wrap(u128(own - 1))), 1, 64)
+      let down = clamp(128 - lzcnt(own - 1), 1, 64)
       let factor = ((1i256 << (bits + down)) + own - 1) / own - (1i256 << bits)
       let part = put(
         &c,

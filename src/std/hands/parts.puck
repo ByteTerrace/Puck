@@ -11,6 +11,7 @@
 /// trade.
 module Parts
 import Bindings
+import Chance
 import Controls
 import Mappings
 
@@ -529,9 +530,8 @@ example {
 property(seed: u64) {
   let p = stack(Parts)
   begin(p = &p)
-  var drawn = seed
   for i in 0..16 {
-    drawn = wrap(drawn * 6364136223846793005 + 1442695040888963407)
+    let drawn = Chance.splitmix64(seed = seed, index = i)
     let player: u32 in 0..4 = u32((drawn >> 40) & 3)
     let before = p.turn_of(player)
     let had = p.holder(player).id

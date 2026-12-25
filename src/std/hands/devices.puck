@@ -12,6 +12,7 @@
 /// to where it rests.
 module Devices
 import Bindings
+import Chance
 import Controls
 import Desks
 import PadFamilies
@@ -888,8 +889,10 @@ export fn pad_of(state: &Connected, player: u32 in 0..4, now: u32, all: bool) ->
       }
     }
   }
+  let left: fixed64x2 in -1..=1 = (part(x), part(y))
   return Gamepads.Gamepad(
-    left_stick = (part(x), part(y)),
+    push = Gamepads.pushed(left_stick = left, buttons = buttons),
+    left_stick = left,
     right_stick = (part(Controls.lower(slot.sticks[1])), part(Controls.upper(slot.sticks[1]))),
     left_trigger = if buttons & .left_trigger != .none and slot.triggers[0] == 0 then 1
         else clamp(fixed64(clamp(slot.triggers[0], 0, 32767)) / 32767, 0, 1),
@@ -1153,6 +1156,13 @@ example {
   not t.takes()
   let first_desk = t.state.desk_of(player = 0, now = 16000, moves = false)
   first_desk.pad.buttons == .left_shoulder and first_desk.pad.pressed == .south | .left_shoulder
+  // The cross pushes as the stick does, and is no stick.
+  t.says(.button, 17, 1, 1, 9)
+  not t.takes()
+  let with_cross = t.state.pad_of(player = 0, now = 16000, all = false)
+  with_cross.push == (0, 1) and with_cross.left_stick == 0
+  t.says(.button, 17, 1, 0, 9)
+  not t.takes()
   first_desk.took == .deck
   Desks.press(desk = first_desk, nth = 0) == Desks.Press(control = 256, at = 0.25)
   Desks.press(desk = first_desk, nth = 1) == Desks.Press(control = 262, at = 0.5)
@@ -1179,6 +1189,7 @@ example {
   not t.takes()
   let as_pad = t.state.pad_of(player = 0, now = 3000, all = true)
   as_pad.left_stick == (-1, 0) and as_pad.buttons == .none and as_pad.pressed == .south
+  as_pad.push == (-1, 0)
   t.state.pad_of(player = 0, now = 3000, all = false) == Gamepads.Gamepad()
   t.state.pad_of(player = 1, now = 3000, all = true) == Gamepads.Gamepad()
   let desk = t.state.desk_of(player = 0, now = 3000, moves = false)
@@ -1261,10 +1272,9 @@ example {
 property(seed: u64) {
   let t = stack(Trial)
   t.begins()
-  var drawn = seed
   t.says(.pad, 4, 3, 1, 0)
   for i in 0..100 {
-    drawn = wrap(drawn * 6364136223846793005 + 1442695040888963407)
+    let drawn = Chance.splitmix64(seed = seed, index = i)
     let nth = u32((drawn >> 40) & 31)
     let value = i32((drawn >> 50) & 1)
     if (drawn >> 60) & 1 == 0 {

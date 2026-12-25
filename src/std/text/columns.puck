@@ -1,4 +1,4 @@
-/// Numbers and texts as the tables of `uses` and `find` have them.
+/// Numbers and texts in the columns of a table that people read.
 module Columns
 import Arenas
 import Lists

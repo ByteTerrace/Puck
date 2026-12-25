@@ -13,7 +13,7 @@ import Pir
 import Programs
 import Selection
 import Spans
-import Stores
+import KeptStores
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -138,12 +138,12 @@ export positional fn keep(d: &Desk, symbols: [u32]) { d.merge.room.push_all(&d.b
 /// Returns `false`, and tells why, where the code is wrong then.
 export positional fn weave(d: &Desk, apart: [u32], told: &Texts.Writer) -> bool {
   let m = &d.merge.to
-  return Programs.weave_apart(&d.code, &d.made, &m, d.blocks.used(), apart, &d.linker, stack(Stores.Store), &told)
+  return Programs.weave_apart(&d.code, &d.made, &m, d.blocks.used(), apart, &d.linker, stack(KeptStores.Store), &told)
 }
 
 /// Makes the machine code of all blocks to [to]. Returns `false`, and tells why, if there is none.
 export positional fn link(d: &Desk, to: &Linker.Linked, told: &Texts.Writer) -> bool {
-  return Linker.link(&d.linker, &d.merge.to, d.blocks.used(), &to, stack(Stores.Store), &told)
+  return Linker.link(&d.linker, &d.merge.to, d.blocks.used(), &to, stack(KeptStores.Store), &told)
 }
 
 /// Finds what the symbols of the module are, which [link] asks for.

@@ -146,6 +146,9 @@ positional fn pod_token(r: &TrialRuns.Run, who: [u8]) -> [u8] {
   )
 }
 
+// Says that the system has no random numbers.
+fn gives_none(to: ptr, count: u64) -> u32 { return 0 }
+
 // Makes a key and a certificate with `openssl`, for want of which these trials are left out.
 positional fn certificates(r: &TrialRuns.Run, j: &Jobs.Job) {
   let made: &[u8] = j.room.zeros(65536)
@@ -191,6 +194,10 @@ positional fn certificates(r: &TrialRuns.Run, j: &Jobs.Job) {
   let is_pem = Entra.application(&j, &who, &app, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "client certificate in PEM, signed by the system (PS256)", is_pem)
   Credentials.forget_all(&j)
+  let before = Surroundings.swap(.random, address(gives_none))
+  let is_signed = Entra.application(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let _ = Surroundings.swap(.random, before)
+  TrialRuns.fails(&r, &j, "the same without random numbers", is_signed, .unsupported, "random numbers")
   Entra.app_with_certificate(
     &j,
     &app,

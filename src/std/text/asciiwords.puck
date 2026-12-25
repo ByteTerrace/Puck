@@ -1,0 +1,208 @@
+/// Digits and letters in a word of eight bytes (ByteWords): eight decimal or hexadecimal digits as the number that they
+/// are and back, and letters without regard to capitals. The first character is the lowest byte.
+///
+///     let word = ByteWords.first_word(text)
+///     let year = AsciiWords.eight_digits(AsciiWords.behind_zeros(word, 4)) else { return none }     // 2026 for "2026"
+///
+/// A number of fewer than eight digits goes [behind_zeros], and one of more takes several words. Of a text of any
+/// length, ask Texts.
+module AsciiWords
+import ByteWords
+
+// The bits of half a byte, and all of them.
+const nibble_bits: u32 = ByteWords.byte_bits / 2
+const nibble_mask: u64 = (1 << nibble_bits) - 1
+
+// A 1 in each byte and in each quarter of a word of half the size.
+const short_ones: u32 = greatest(u32) / greatest(u8)
+const short_quarter_ones: u32 = greatest(u32) / greatest(u16)
+
+// The lowest byte of each half of a word.
+const bytes_of_halves: u64 = ByteWords.half_ones * ByteWords.byte_mask
+
+// The bit that a small letter has and its capital has not, and its place in a byte.
+const small_bit: u8 = 'a' - 'A'
+const small_place: u32 = 5
+
+example { 1 << small_place == small_bit }
+
+// How far a mark stands above the bit of a small letter.
+const mark_over_small: u32 = ByteWords.byte_bits - 1 - small_place
+
+// What numbers are written in, and its powers: the numbers of two, four, six and eight digits end below them.
+const ten: u32 = 10
+const hundred: u32 = ten * ten
+const ten_thousand: u32 = hundred * hundred
+const million: u32 = ten_thousand * hundred
+const most_of_eight: u32 = ten_thousand * ten_thousand - 1
+const most_of_four: u32 = ten_thousand - 1
+
+// The base of the digits `0` to `f`, and what the letters among them begin with.
+const sixteen: u32 = 1 << nibble_bits
+const first_letter: u8 = 'a'
+
+// How much further than a digit a letter stands: `a` follows `9` as a number, and not as a character.
+const letter_over_digit: u64 = first_letter - '0' - ten
+
+// What the lower half of a letter lacks to its number: `a` is 10 and its lower half is 1.
+const letter_adds: u64 = ten - (first_letter & nibble_mask)
+
+// A quotient by 100 and one by 10, each as a product and a shift, which is exact for the few digits that are divided
+// here: numbers below 10,000 by 100 in a word, the same in a word of half the size, and numbers below 100 by 10.
+const hundredth_shift: u32 = 20
+const hundredth: u64 = (1 << hundredth_shift) / hundred + 1
+const short_hundredth_shift: u32 = 19
+const short_hundredth: u32 = (1 << short_hundredth_shift) / hundred + 1
+const tenth_shift: u32 = 10
+const tenth: u64 = (1 << tenth_shift) / ten + 1
+const short_tenth: u32 = (1 << tenth_shift) / ten + 1
+
+// A quotient by 100 of a number below 10,000 has seven bits, and one by 10 of a number below 100 has four.
+const hundreds_mask: u64 = ByteWords.half_ones * (ByteWords.top - 1)
+const tens_mask: u64 = ByteWords.quarter_ones * nibble_mask
+const short_tens_mask: u32 = short_quarter_ones * (sixteen - 1)
+
+// The least number that brings a byte to its highest bit from [from] on.
+fn reaches(from: u8 in 1..ByteWords.top) -> u64 { return ByteWords.ones * (ByteWords.top - from) }
+
+// A mark for each byte of [word] from [low] to [high].
+fn between(word: u64, low: u8 in 1..ByteWords.top, high: u8 in 1..ByteWords.top - 1) -> u64 {
+  let seven = word & ByteWords.others
+  return wrap(seven + reaches(from = low)) & ~wrap(seven + reaches(from = high + 1)) & ~word & ByteWords.tops
+}
+
+/// Returns a mark for each byte of [word] that is one of `0` to `9`.
+export positional fn marks_of_digits(word: u64) -> u64 { return between(word = word, low = '0', high = '9') }
+
+/// Returns the number that the eight decimal digits of [word] are, the first one most, or `none` if one is no digit.
+export positional fn eight_digits(word: u64) -> u32 in 0..=most_of_eight? {
+  let one = word ^ (ByteWords.ones * '0')
+  // A byte of 10 or more gets its high bit from the sum, or has it.
+  if (wrap(one + reaches(from = ten)) | one) & ByteWords.tops != 0 { return none }
+  // Neighbours go together, with the first one 10 times. The four numbers of two digits then have their weights from two
+  // products at once: 1,000,000 and 100 in the one, 10,000 and 1 in the other.
+  let two: u64 = wrap(one * ten + (one >> ByteWords.byte_bits))
+  let odd = wrap((two & bytes_of_halves) * ((u64(million) << ByteWords.half_bits) | hundred))
+  let even = wrap(((two >> ByteWords.quarter_bits) & bytes_of_halves)
+      * ((u64(ten_thousand) << ByteWords.half_bits) | 1))
+  return min(wrap(u32(wrap(odd + even) >> ByteWords.half_bits)), most_of_eight)
+}
+
+/// Returns the eight decimal digits of [number], the first one lowest, with zeros in front.
+export positional fn digits_of(number: u32 in 0..=most_of_eight) -> u64 {
+  // Four digits in each half, then two in each quarter, then one in each byte. The products with a shift are quotients by
+  // 100 and by 10, which are exact for so few digits.
+  let four = u64(number / ten_thousand) | (u64(number % ten_thousand) << ByteWords.half_bits)
+  let hundreds = (wrap(four * hundredth) >> hundredth_shift) & hundreds_mask
+  let two = hundreds | (wrap(four - hundreds * hundred) << ByteWords.quarter_bits)
+  let above = (wrap(two * tenth) >> tenth_shift) & tens_mask
+  return (above | (wrap(two - above * ten) << ByteWords.byte_bits)) | (ByteWords.ones * '0')
+}
+
+/// Does the same for four digits, of which each step takes a word of half the size.
+export positional fn four_digits_of(number: u32 in 0..=most_of_four) -> u32 {
+  let hundreds = (number * short_hundredth) >> short_hundredth_shift
+  let two = hundreds | (wrap(number - hundreds * hundred) << ByteWords.quarter_bits)
+  let above = (wrap(two * short_tenth) >> tenth_shift) & short_tens_mask
+  return (above | (wrap(two - above * ten) << ByteWords.byte_bits)) | (short_ones * '0')
+}
+
+property(number: u32 in 0..=most_of_four) { four_digits_of(number) == u32(digits_of(number) >> ByteWords.half_bits) }
+
+/// Returns the first [count] bytes of [word] behind zeros as digits, so that [eight_digits] takes fewer than eight.
+export positional fn behind_zeros(word: u64, count: u32 in 1..=ByteWords.size_of_word) -> u64 {
+  return (word << (ByteWords.byte_bits * (ByteWords.size_of_word - count)))
+      | (((ByteWords.ones * '0') >> ByteWords.byte_bits) >> (ByteWords.byte_bits * (count - 1)))
+}
+
+/// Returns the numbers that the eight hexadecimal digits of [word] are, one in each byte, or `none` if one is no such
+/// digit. Letters are small ones: for either case give [lowered] of a word.
+export positional fn eight_nibbles(word: u64) -> u64? {
+  let letters = between(word = word, low = first_letter, high = 'f')
+  if (letters | marks_of_digits(word)) != ByteWords.tops { return none }
+  return wrap((word & (ByteWords.ones * nibble_mask)) + (letters >> (ByteWords.byte_bits - 1)) * letter_adds)
+}
+
+/// Returns the four bytes that the eight [nibbles] are, two for each with the upper one first, as a number whose lowest
+/// byte is the first.
+export positional fn four_bytes(nibbles: u64) -> u32 {
+  let two = ((nibbles << nibble_bits) | (nibbles >> ByteWords.byte_bits)) & ByteWords.bytes_of_quarters
+  let four = (two | (two >> ByteWords.byte_bits)) & ByteWords.quarters_of_halves
+  return wrap(u32(four | (four >> ByteWords.quarter_bits)))
+}
+
+/// Returns the eight lowercase digits that write the four bytes of [bytes] in hexadecimal, the lowest byte first.
+export positional fn eight_hex(bytes: u32) -> u64 {
+  let apart = ByteWords.spread(bytes)
+  let nibbles = ((apart >> nibble_bits) & (ByteWords.ones * nibble_mask))
+      | ((apart & (ByteWords.ones * nibble_mask)) << ByteWords.byte_bits)
+  // From 10 on a letter follows, further than a digit would: such a number reaches 16 with what 10 lacks to it.
+  let letters = (wrap(nibbles + ByteWords.ones * (sixteen - ten)) >> nibble_bits) & ByteWords.ones
+  return wrap(nibbles + ByteWords.ones * '0' + letters * letter_over_digit)
+}
+
+property(
+  a: u64,
+  digits: u32 in 0..=most_of_eight,
+  count: u32 in 1..=ByteWords.size_of_word,
+  at: u32 in 0..ByteWords.size_of_word,
+  c: u8,
+) {
+  var word: u64 = 0
+  var rest = digits
+  for i in 0..ByteWords.size_of_word {
+    word = (word << ByteWords.byte_bits) | ('0' + rest % ten)
+    rest /= ten
+  }
+  let whole = eight_digits(word) == digits and digits_of(digits) == word
+  // One byte that may be no digit.
+  let other = (word & ~(ByteWords.byte_mask << (ByteWords.byte_bits * at))) | (u64(c) << (ByteWords.byte_bits * at))
+  let is_digit = c >= '0' and c <= '9'
+  var weight: u32 in 0..=most_of_eight = 0
+  for i in 0..count { weight = clamp(weight * ten + ((word >> (ByteWords.byte_bits * i)) & nibble_mask)) }
+  whole and (eight_digits(other) != none) == is_digit
+  eight_digits(behind_zeros(word, count)) == weight
+}
+
+property(bytes: u32, at: u32 in 0..ByteWords.size_of_word, c: u8) {
+  let word = eight_hex(bytes)
+  for i in 0..ByteWords.size_of_half {
+    let b: u32 = (bytes >> (ByteWords.byte_bits * i)) & ByteWords.byte_mask
+    let digits = "0123456789abcdef"
+    let first = (word >> (ByteWords.quarter_bits * i)) & ByteWords.byte_mask
+    let second = (word >> (ByteWords.quarter_bits * i + ByteWords.byte_bits)) & ByteWords.byte_mask
+    first == digits[b >> nibble_bits] and second == digits[b & nibble_mask]
+  }
+  let nibbles = eight_nibbles(word) else { return false }
+  let other = (word & ~(ByteWords.byte_mask << (ByteWords.byte_bits * at))) | (u64(c) << (ByteWords.byte_bits * at))
+  let is_digit = (c >= '0' and c <= '9') or (c >= first_letter and c <= 'f')
+  four_bytes(nibbles) == bytes and (eight_nibbles(other) != none) == is_digit
+}
+
+/// Returns [word] with the letters `A` to `Z` as `a` to `z`.
+export positional fn lowered(word: u64) -> u64 {
+  return word | (between(word = word, low = 'A', high = 'Z') >> mark_over_small)
+}
+
+/// Returns whether the bytes of [a] and [b] are the same but for capitals.
+export positional fn are_same_letters(a: u64, b: u64) -> bool {
+  let differ = a ^ b
+  if differ == 0 { return true }
+  if differ & ~(ByteWords.ones * small_bit) != 0 { return false }
+  // Where that bit differs a letter has to stand.
+  let letters = between(word = a | (ByteWords.ones * small_bit), low = first_letter, high = 'z')
+  return (differ << mark_over_small) & ~letters == 0
+}
+
+property(a: u64, b: u64, seen: u32 in 0..3) {
+  let digits = marks_of_digits(a)
+  let small = lowered(a)
+  for i in 0..ByteWords.size_of_word {
+    let c: u8 = wrap(a >> (ByteWords.byte_bits * i))
+    (digits >> (ByteWords.byte_bits * i)) & ByteWords.byte_mask == (if c >= '0' and c <= '9' then ByteWords.top else 0)
+    (small >> (ByteWords.byte_bits * i)) & ByteWords.byte_mask == (if c >= 'A' and c <= 'Z' then c + small_bit else c)
+  }
+  // Words that differ in that bit alone, or in the lowest one too.
+  let other = a ^ (b & (if seen == 2 then ByteWords.ones * (small_bit | 1) else ByteWords.ones * small_bit))
+  are_same_letters(a, other) == (lowered(a) == lowered(other))
+}

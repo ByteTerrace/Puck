@@ -1,6 +1,6 @@
-/// Which scene the frame thread draws, and which frame program the swapchain thread makes for the next one. A window
-/// and a page of the web go by it alike. Data is written before the word that hands it over (`spec/pir.md` §3.4). In a
-/// page the threads take turns, and there it is as good. The module is raw because of the region and those words.
+/// Which scene the frame thread draws, and which frame program the swapchain thread makes for the next one. Data is
+/// written before the word that hands it over (`spec/pir.md` §3.4). In a page the threads take turns, and there it is
+/// as good. The module is raw because of the region and those words.
 raw module Scenes
 
 /// What stands in [Scene.drawing] before the first program.
@@ -21,6 +21,7 @@ export struct Scene {
   ready: u64
   ready_slot: u32
   refused: u64         /// The last scene whose program was refused.
+  schemas: [[u8; 32]; 2]      // What the world shows for which each place has a program.
   spare_free: u32      // 1 while nothing of the spare place is in use.
   // Of the frame thread. The other one reads [drawing].
   drawing: u32         /// The place that is drawn, or [none].
@@ -56,6 +57,7 @@ export fn take_spare(s: &Scene) -> u32 in 0..2 {
 
 /// Says that the program of the scene [want] lies in the place [into].
 export fn give(s: &Scene, want: u64, into: u32) {
+  s.schemas[into & 1] = s.schema
   atomic_exchange(u32, address(s.ready_slot), into)
   atomic_exchange(u64, address(s.ready), want)
 }
@@ -77,19 +79,11 @@ export flags Did: u32 {
 
 /// Goes on to the scene [number], which shows [present] bytes as [schema] says in [region] and is drawn by [program].
 /// If its fields are those of the program that is drawn, that one draws it at once. Else it asks for the new one, and
-/// the scene before stays until that is there. [drawn] is the schema of the program in the place [Scene.drawing].
-export fn follow(
-  s: &Scene,
-  number: u64,
-  region: ptr,
-  schema: [u8; 32],
-  program: [u8; 32],
-  present: u32,
-  drawn: [u8; 32],
-) -> Did {
+/// the scene before stays until that is there.
+export fn follow(s: &Scene, number: u64, region: ptr, schema: [u8; 32], program: [u8; 32], present: u32) -> Did {
   var did: Did = .none
   let prepared = s.ready
-  let same = s.drawing != none and drawn == schema
+  let same = s.drawing != none and s.schemas[s.drawing & 1] == schema
   if number != s.asked and not same and (s.asked == prepared or s.asked == s.refused) {
     // A scene can come before any frame showed the program of the last one.
     if s.asked == prepared and prepared != s.made_for { atomic_exchange(u32, address(s.spare_free), 1) }
@@ -153,18 +147,18 @@ example {
   one[0] = 1
   two[0] = 2
   wanted(s = &s) == 0
-  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16, drawn = one) == .asked
+  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16) == .asked
   wanted(s = &s) == 1 and s.drawing == none and not is_empty(s = &s)
   let first = take_spare(s = &s)
   give(s = &s, want = 1, into = first)
   wanted(s = &s) == 0
-  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16, drawn = one) == .switched
+  follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16) == .switched
   s.drawing == first and s.number == 1 and s.held == 0
   not hold(s = &s) and not hold(s = &s) and hold(s = &s) and s.held == 1
-  follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16, drawn = one) == .asked
+  follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16) == .asked
   let second = take_spare(s = &s)
   second != first and s.number == 1
   refuse(s = &s, want = 2)
-  follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16, drawn = one) == .none
+  follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16) == .none
   s.number == 0 and s.region == null and s.drawing == first
 }

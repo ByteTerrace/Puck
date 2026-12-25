@@ -6,6 +6,7 @@
 module Choices
 import Bits
 import Forms
+import Integers
 import Kinds
 import Notes
 import Operations
@@ -315,27 +316,16 @@ positional fn rotate(w: &Writer.Work) {
   }
 }
 
-struct Multiplier { by: u64 shift: u32 in 0..=64 }
-
-// The first number for which the top of a product of so many bits is a quotient by `d` (Warren, Hacker's Delight,
-// §§10-1, 10-9). There is none if it is 0.
-positional fn multiplier(bits: u32 in 32..=64, d: u64 in 1..=greatest(u64), signed: bool) -> Multiplier {
-  for shift: u32 in 0..64 {
-    if shift >= bits { break }
-    let scale = 1u128 << (bits + shift)
-    let m = scale / d + 1
-    if m >> bits != 0 { break }
-    if wrap(m * d - scale) <= 1u128 << (if signed then shift + 1 else shift) {
-      return Multiplier(by = wrap(u64(m & greatest(u64))), shift = shift)
-    }
-  }
-  return Multiplier(by = 0, shift = 0)
-}
-
 positional fn shift_part(w: &Writer.Work, by: u32, signed: bool) {
   w.n = by
   w.how = if signed then down_signed else down
   if by > 0 { w.run(.part_shift) }
+}
+
+// What divides numbers of so many bits by [d], if their products have twice as many.
+positional fn inverse_of(d: u64, bits: u32 in 32..=64, signed: bool) -> Integers.Inverse? {
+  let most = greatest(u64) >> (64 - bits + (if signed then 1 else 0))
+  return Integers.inverse_of(max(u128(d), 2), u128(most), bits)
 }
 
 // A quotient by a number, by shifts or by the top of a product (Granlund and Montgomery, Division by Invariant
@@ -348,7 +338,6 @@ positional fn divide_by_number(w: &Writer.Work, by: u64, signed: bool) {
   }
   let log = 63 - lzcnt(d)
   let short = bytes(w.o.kind) <= 4
-  let m = multiplier(if short then 32 else 64, d, signed)
   if Bits.is_power_of_two(x = d) {
     if not signed or d == 1 {
       w.run(.part)
@@ -361,21 +350,22 @@ positional fn divide_by_number(w: &Writer.Work, by: u64, signed: bool) {
       w.run(.part_far)
     }
     shift_part(&w, log, signed)
-  } else if short and not signed and m.by == 0 {
-    // With 32 bits to spare, m = ceil(2^64 / d) does: (m d - 2^64) x < d x < 2^64, so that the top is right.
-    w.n = wrap(greatest(u64) / d + 1)
-    w.run(.part_word)
-  } else if m.by != 0 {
-    w.n = wrap(m.by)
+  } else if let m = inverse_of(d, if short then 32 else 64, signed) {
+    let factor: u64 = wrap(m.factor)
+    w.n = wrap(factor)
     if short {
-      w.run(if Notes.is_small(m.by) then .part_product else .part_long)
+      w.run(if Notes.is_small(factor) then .part_product else .part_long)
     } else {
       w.run(if signed then .part_signed else .part_word)
       // As a number with a sign, m was m - 2^64.
-      if signed and m.by > ends_signed { w.run(.part_more) }
+      if signed and factor > ends_signed { w.run(.part_more) }
     }
     shift_part(&w, if short then 32 + m.shift else m.shift, signed)
     if signed { w.run(.part_up) }
+  } else if short {
+    // With 32 bits to spare, m = ceil(2^64 / d) does: (m d - 2^64) x < d x < 2^64, so that the top is right.
+    w.n = wrap(greatest(u64) / d + 1)
+    w.run(.part_word)
   } else {
     // A multiplier of 65 bits, whose top one adds the number itself: the mean of the two is taken without a carry.
     let top = (1u128 << (64 + log)) / d
@@ -931,6 +921,8 @@ positional fn compare_floats(w: &Writer.Work) {
   // An inequality asks for above, which does not hold beside a value that is no number.
   if w.o.op == .less or w.o.op == .at_most { w.swap(0, 1) }
   w.run(.compare_float)
+  // The flags tell of these two, and no longer of what was compared before them.
+  if not w.asking { w.stands = 0 }
 }
 
 positional fn set(w: &Writer.Work) {

@@ -188,3 +188,22 @@ example {
   splitmix64(seed = 0, index = 0) == 0xE220A8397B1DCDAF
   splitmix64(seed = 0, index = 1) == 0x6E789E6AA1B965F4
 }
+
+/// The numbers of [splitmix64] from [seed], one after the other, for a test that finds out as it goes how many it
+/// takes.
+export struct Stream { seed: u64 = 0 index: u64 = 0 }
+
+/// Takes the next number.
+export fn next(from: &Stream) -> u64 {
+  let made = splitmix64(seed = from.seed, index = from.index)
+  wrap(from.index += 1)
+  return made
+}
+
+/// Takes the next number as one below [n].
+export positional fn next_below(from: &Stream, n: u32 in 1..) -> u32 in 0..n { return wrap(u32(from.next() >> 32)) % n }
+
+example {
+  let stream = stack(Stream)
+  stream.next() == 0xE220A8397B1DCDAF and stream.next_below(1000) == 0x6E789E6A % 1000 and stream.index == 2
+}

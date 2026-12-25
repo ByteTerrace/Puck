@@ -444,6 +444,11 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
   return Devices.Ring(ring).written != before
 }
 
+// The window and its pads are asked, and a pad has room for so many of its reports.
+export fn rest(host: Host, os: &[u8; 65536]) {
+  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+}
+
 export fn size(os: [u8; 65536]) -> u64 {
   let s = &Block(address(os))
   return (u64(s.width) << 32) | s.height

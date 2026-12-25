@@ -34,7 +34,6 @@ export struct View {
   depth_view: u64
   width: u32
   height: u32
-  shown: u64                         // Sampled world time in 1/65,536-tick units, or 0 without a slot.
 }
 
 /// Cached graphics pipeline keyed by shader digests, blend/depth flags, and depth-attachment presence.
@@ -60,7 +59,7 @@ export struct Prepared {
 export struct Buffer { handle: u64 memory: u64 }
 
 /// Shared descriptor state and double-buffered frame program slots. The swapchain worker writes layouts, descriptor
-/// sets, [made], and the inactive slot; [Frames] publishes the slot index last. The frame thread reads active state and
+/// sets, [made], and the inactive slot; `Frames` publishes the slot index last. The frame thread reads active state and
 /// updates [mismatched].
 export struct Block {
   shows: u64                         // Descriptor set layout for presented fields and computed elements.
@@ -547,21 +546,13 @@ fn prepare_into(
 
 // Command buffer recording.
 
-/// Result of recording a frame program into a command buffer.
-export enum Drawn {
-  whole
-  no_commands                    // View has no active command buffer.
-  mismatched                     // FRM09: drawn without passes that read present fields.
-  no_program
-}
-
 /// Records frame program slot [which] into [v], clearing the color image and sampling [region] at world time [at]
-/// (1/65,536-tick units). Skips passes that read present fields until a matching tick slot is published. Returns
-/// [Drawn.mismatched] on schema mismatch (FRM09) or [Drawn.no_program] if the slot is empty or lacks depth.
-export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> Drawn {
-  if v.commands == null { return .no_commands }
+/// (1/65,536-tick units). Skips passes that read present fields until a matching tick slot is published, and says so if
+/// the slot has another schema (FRM09). Returns the world time that is shown, or `0` without a matching slot.
+export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32, region: ptr, at: u64) -> u64 {
+  if v.commands == null { return 0 }
   let s = &w.programs[which & 1]
-  if s.program == null { return .no_program }
+  if s.program == null { return 0 }
   let copy = stack(PresentSlots.Copied)
   let room = wrap(shown_room(fields = s.fields) * (v.frame & 1))
   PresentSlots.copy_covering(
@@ -575,7 +566,7 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
   let from = wrap(copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
-  v.shown = if copy.read == .whole then wrap(from + alpha) else 0
+  let world = if copy.read == .whole then wrap(from + alpha) else 0
   if copy.read == .mismatched {
     if w.mismatched == 0 {
       say(
@@ -590,7 +581,7 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .start)
   if s.depth {
     // Require the swapchain to have a depth image before running a depth-testing program.
-    if v.depth == 0 { return .no_program }
+    if v.depth == 0 { return world }
     transition(d = &d, commands = v.commands, image = v.depth, before = .depth_before, after = .depth_test)
   }
   let first = wrap(s.words * (v.frame & 1))
@@ -651,7 +642,7 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   }
   d.vk.cmdEndRendering(v.commands)
   t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .end)
-  return if copy.read == .mismatched then .mismatched else .whole
+  return world
 }
 
 // What the passes of a frame share: their push constants, and the byte offsets that those of one with present fields

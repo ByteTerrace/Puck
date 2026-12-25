@@ -20,10 +20,10 @@ export positional fn start(c: &Checking.Checking, node: u32) -> bool {
 }
 
 /// Tells `R013` where the checker stops in the function [node] for a reason that nothing has told. One such message is
-/// enough: who calls the function stops for the same reason.
+/// enough: who calls the function stops for the same reason. Where an import shows nothing, that is why, or may be.
 export positional fn beyond(c: &Checking.Checking, node: u32) {
   if c.why == .none or c.why == .fault or c.why == .earlier_state or c.why == .no_room or c.tries { return }
-  if any(for one in c.told.book.mistakes.used() { one.code != .X005 }) { return }
+  if c.is_cut() or any(for one in c.told.book.mistakes.used() { one.code != .X005 }) { return }
   let where = if c.where == 0 then node else c.where
   let at = c.tree.span(where)
   let words = Reasons.words(c.why)
@@ -286,6 +286,8 @@ positional fn open_parameter(c: &Checking.Checking, at: u32, arg: u32) -> [u8] {
   return ""
 }
 
+positional fn is_number(kind: Kinds.Kind) -> bool { return kind.is_integer() or kind.is_fixed() }
+
 /// A vector operation or a choice must agree on the types of both sides.
 export positional fn together(
   c: &Checking.Checking,
@@ -308,9 +310,16 @@ export positional fn together(
     actual(&c, a),
     actual(&c, b),
   )
-  let first = if c.kind(node) == .Conditional then c.part(node, 1) else c.first(node)
+  if is_number(a.kind) and is_number(b.kind) {
+    book.more(0, 0, "\nhelp: Convert one side to the type of the other.")
+  }
+  let kind = c.kind(node)
+  let first = if kind == .Conditional then c.part(node, 1)
+      else if kind == .Invoke then c.first(c.part(node, 1))
+      else c.first(node)
   let left = c.tree.span(first)
   book.c = book.source[left.start..left.end] else ""
+  if kind == .Match { book.c = "0" }
   book.more(at.start, at.end, "\nplaceholder: {c}")
   return Checking.Found()
 }
