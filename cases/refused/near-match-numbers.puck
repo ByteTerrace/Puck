@@ -1,0 +1,78 @@
+// What a `match` over a whole number refuses, and an `else`.
+module Overlaps1
+fn f(n: u8) -> u32 {
+  match n {
+    0x40..=0x7F { return 1 }
+    // says A014 "`0x76` has numbers that `0x40..=0x7F` takes too"
+    0x76 { return 2 }
+    else { return 3 }
+  }
+}
+module Overlaps2
+fn f(n: u8) -> u32 {
+  match n {
+    3 { return 1 }
+    // says A014
+    1, 0..4 { return 2 }
+    else { return 3 }
+  }
+}
+module Overlaps3
+const halt: u8 = 7
+fn f(n: u8) -> u32 { return match n { 7 { 1 } halt { 2 } else { 3 } } }  // says A014 "`halt` has"
+module Unreached1
+fn f(n: u8) -> u32 { return match n >> 6 { 0, 1 { 1 } 2, 3 { 2 } 4 { 3 } } }  // says A015 "`0..=3`"
+module Unreached2
+fn f(n: i32 in -4..=4) -> u32 { return match n { -9..=-5 { 1 } else { 2 } } }  // says A015
+module Unreached3
+fn f(n: u32) -> u32 {
+  if n < 8 {
+    // says A015
+    match n { 8 { return 1 } else { return 2 } }
+  }
+  return 0
+}
+module Uncovered1
+fn f(n: u8) -> u32 { return match n { 0..=99 { 1 } 101.. { 2 } } }  // says A010 "no arm for `100`"
+module Uncovered2
+fn f(n: u32 in 0..=9) -> u32 { return match n { 0..=4 { 1 } } }  // says A010 "no arm for `5..=9`"
+module Uncovered3
+fn f(n: i8) -> u32 { return match n { 0.. { 1 } } }  // says A010 "no arm for `-128..=-1`"
+module Uncovered4
+fn f(n: u8) { match n { } }  // says A010 "no arm for any `u8`"
+module Idle1
+fn f(n: u8) -> u32 { return match n & 3 { 0, 1 { 1 } 2, 3 { 2 } else { 3 } } }  // says A012 fix "takes nothing"
+module Idle2
+fn f(n: u8) -> u32 { return match n { 0..=255 { 1 } else { 3 } } }  // says A012 fix
+module Few
+enum Op { load store add subtract halt }
+fn f(op: Op) -> u32 { return match op { halt { 1 } else { 2 } } }  // says A012 fix "`load, store, add, subtract`"
+module Last1
+fn f(n: u8) -> u32 { return match n { else { 1 } 3 { 2 } } }  // says A012 "behind the `else`"
+module Last2
+fn f(n: u8) -> u32 { return match n { 3 { 2 } else { 1 } else { 0 } } }  // says A012 "behind the `else`"
+module Varies
+fn f(n: u8, m: u8) -> u32 { return match n { m { 1 } else { 2 } } }  // says T030 "`m` is no whole number"
+module Text
+fn f(s: [u8]) -> u32 { return match s { "tick" { 1 } else { 2 } } }  // says T030 "needs an enum or a whole number"
+module TextInNumbers
+fn f(n: u8) -> u32 { return match n { "a" { 1 } else { 2 } } }  // says T001
+module Truth
+fn f(b: bool) -> u32 { return match b { else { 2 } } }  // says T030
+module Steps
+fn f(x: fixed64) -> u32 { return match x { 0 { 1 } else { 2 } } }  // says T030
+module Binds
+fn f(n: u8) -> u32 { return match n { 3(x) { 1 } else { 2 } } }  // says T039 fix
+module BindsAll
+const three: u8 = 3
+fn f(n: u8) -> u32 { return match n { three(x) { 1 } else { 2 } } }  // says T039 fix "`three` holds no value"
+module Wide
+fn f(n: u8) -> u32 { return match n { 256 { 1 } else { 2 } } }  // says T002
+module Turned
+fn f(n: u8) -> u32 { return match n { 9..=3 { 1 } else { 2 } } }  // says R015
+module Qualified
+enum Op { load store }
+fn f(op: Op) -> u32 { return match op { Op.load { 1 } store { 2 } } }  // says T030 fix "no name of a variant alone"
+module NumberedArm
+enum Op { load store }
+fn f(op: Op) -> u32 { return match op { 0 { 1 } store { 2 } } }  // says T030

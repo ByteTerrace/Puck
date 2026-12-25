@@ -1,8 +1,11 @@
-/// What a `match` says: which variants lead to which of its arms, and that each variant leads to one. How the arms are
-/// walked stands in [Statements].
+/// What a `match` says: which variants or numbers lead to which of its arms, and that each of them leads to one. How
+/// the arms are walked stands in [Statements].
 module Matches
+import Bounds
 import Checking
+import Edges
 import Enums
+import Kinds
 import Locals
 import Numbers
 import Pir
@@ -19,31 +22,46 @@ const nowhere: u32 = Pir.nowhere
 /// The most variants that are tried one after the other. Among more it is searched.
 export const most_tried: u32 = 16
 
-/// Stops the checker if [found] cannot be asked by the `match` [node], or if its arms do not name each variant once.
+// The most variants that an `else` leaves without a name. So few can be written, and then a variant that is added later
+// is missed there.
+const most_named: u64 = 4
+
+/// Whether [found] is one whole number, for which arms name numbers and ranges.
+export positional fn is_number(c: &Checking.Checking, found: Checking.Found) -> bool {
+  let is = c.row(found.type).is
+  return (found.gives == .number or found.gives == .value)
+      and found.kind.is_integer()
+      and is.form == .plain
+      and is.lanes <= 1
+}
+
+/// Stops the checker if [found] cannot be asked by the `match` [node], if an arm stands behind its `else`, or if the
+/// arms over an enum do not name each variant once. What they say of numbers is for [of_numbers].
 export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Found) {
   if not c.goes_on() { return }
   let is = c.row(found.type).is
-  if (found.gives != .parts and found.gives != .place and found.gives != .sampled)
-      or is.form != .choice
-      or is.marks & (.set | .optional) != .none {
+  let is_enum = (found.gives == .parts or found.gives == .place or found.gives == .sampled)
+      and is.form == .choice
+      and is.marks & (.set | .optional) == .none
+  if not is_enum and not is_number(&c, found) {
     TellTypes.matched(&c, node, found)
-    // An else arm is invalid independently of what the match is over.
-    if c.telling and found.type != 0 {
-      var arm = c.after(node, c.first(node))
-      while arm != nowhere bound nowhere {
-        if c.kind(arm) == .Otherwise { TellResults.extra(&c, arm) }
-        arm = c.after(node, arm)
-      }
-    }
     return
   }
+  let rest = c.child(node, .Otherwise)
+  if rest != nowhere and c.after(node, rest) != nowhere { TellResults.behind_else(&c, c.after(node, rest)) }
+  if not is_enum { return }
   var named: u32 = 0
   var part = c.after(node, c.first(node))
-  while part != nowhere and c.goes_on() bound nowhere {
-    if c.kind(part) != .Arm { TellResults.extra(&c, part) }
+  while part != nowhere and part != rest and c.goes_on() bound nowhere {
     let from = named
     var one = c.first(part)
-    while c.kind(one) == .Name and c.goes_on() bound nowhere {
+    while c.kind(one) != .Block and c.goes_on() bound nowhere {
+      if c.kind(one) != .Name {
+        let last = c.tree.tokens.text(References.last(&c, one))
+        let is_variant = c.kind(one) == .Select and Enums.find(&c, found.type, last) != none
+        TellResults.no_variant(&c, one, if is_variant then last else "")
+        break
+      }
       let name = c.word(one, 0)
       let own = Enums.find(&c, found.type, name) else Types.Part()
       References.member(&c, References.last(&c, one), found.type, name)
@@ -52,13 +70,23 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
       }
       wrap(named += 1)
       one = c.after(part, one)
-      if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {
-        TellNames.no_payload(&c, one, if own.type == 0 then name else "")
+      if c.kind(one) == .Bindings {
+        if own.type == 0 or wrap(from + 1) != named {
+          TellNames.no_payload(&c, one, if own.type == 0 then name else "")
+        }
+        one = c.after(part, one)
       }
     }
     part = c.after(node, part)
   }
-  if named != length(c.variants(found.type)) { missing(&c, node, found.type) }
+  let count = length(c.variants(found.type))
+  if rest == nowhere {
+    if named != count { missing(&c, node, found.type) }
+  } else if named == count {
+    TellResults.idle_else(&c, rest)
+  } else if sat(count - named) <= most_named and c.goes_on() {
+    TellResults.short_else(&c, rest, unnamed(&c, node, found.type))
+  }
 }
 
 // Look for a missing name only on the second walk.
@@ -66,11 +94,27 @@ positional fn missing(c: &Checking.Checking, node: u32, type: u32) {
   if not c.fault(node) { return }
   for variant in c.variants(type) {
     let text = c.text(variant.name)
-    if not any(for at in node..max(node, c.tree.node(node).next) { arm_of(&c, node, at) and c.word(at, 0) == text }) {
+    if not is_taken(&c, node, text) {
       TellResults.missing(&c, node, text)
       return
     }
   }
+}
+
+// The variants of [type] that no arm of [node] names, with commas between.
+positional fn unnamed(c: &Checking.Checking, node: u32, type: u32) -> [u8] {
+  var all: [u8] = ""
+  for variant in c.variants(type) {
+    let text = c.text(variant.name)
+    if is_taken(&c, node, text) { continue }
+    all = if all == "" then text else c.kept.joined([all, ", ", text])
+  }
+  return all
+}
+
+// Whether an arm of [node] names the variant [text].
+positional fn is_taken(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) { arm_of(&c, node, at) and c.word(at, 0) == text })
 }
 
 // Whether the variant [name] is named by an arm of [node] before it.
@@ -118,34 +162,152 @@ export positional fn is_one(c: &Checking.Checking, one: Checking.Found, number: 
   return Records.compared(&c, .equal, one, c.number(one.kind, number, c.draft.here()))
 }
 
-/// Which arm of a `match`, counted from 0, the variant with the number [number] leads to.
-export struct Goal { number: i256 arm: u32 }
+// ---- What is searched
 
-/// The goals of all variants that the arms of [node] name, in the order of their numbers.
-export positional fn goals(c: &Checking.Checking, node: u32, type: u32) -> [Goal] {
-  let all: &[Goal] = c.kept.zeros(length(c.variants(type)))
+/// That the numbers in [range] lead to the arm [arm] of a `match`, counted from 0. Of an enum they are those of its
+/// variants, and what lies between two of these never comes. The node [node] says so, or it is [nowhere] for an `else`.
+export struct Stretch { range: Bounds.Range arm: u32 node: u32 }
+
+/// What leads to each arm of the `match` [node] over the enum [type], in the order of the numbers.
+export positional fn of_variants(c: &Checking.Checking, node: u32, type: u32) -> [Stretch] {
+  let last = sat(c.count(node) - 2)
+  let all: &[Stretch] = c.kept.zeros(length(c.variants(type)))
   var count: u32 = 0
+  for variant in c.variants(type) {
+    let own = Stretch(range = Bounds.exactly(c.limit_of(variant.number)), arm = last, node = nowhere)
+    put(all, count, own)
+    wrap(count += 1)
+  }
   var arm: u32 = 0
   var part = c.after(node, c.first(node))
   while part != nowhere bound nowhere {
     var name = c.first(part)
     while c.kind(name) == .Name bound nowhere {
-      let own = Goal(number = number(&c, type, name), arm = arm)
-      var at = count
-      while at > 0 bound nowhere {
-        let before = all[at - 1] else { break }
-        if before.number < own.number { break }
-        all[at] = before else { break }
-        at -= 1
+      let own = Edges.of(number(&c, type, name))
+      for k in 0..length(all) {
+        if all[k].range.low == own {
+          all[k].arm = arm
+          break
+        }
       }
-      all[at] = own else { break }
-      wrap(count += 1)
       name = c.after(part, name)
     }
     wrap(arm += 1)
     part = c.after(node, part)
   }
-  return all
+  return joined(all, count)
+}
+
+// Puts [own] into [all], where [count] stand by now in the order of their first numbers.
+positional fn put(all: &[Stretch], count: u32, own: Stretch) {
+  var at = count
+  while at > 0 bound nowhere {
+    let before = all[at - 1] else { return }
+    if not own.range.low.is_below(before.range.low) { break }
+    all[at] = before else { return }
+    at -= 1
+  }
+  all[at] = own else { return }
+}
+
+// The first [count] of [all], of which those beside each other that lead to one arm are one.
+positional fn joined(all: &[Stretch], count: u32) -> [Stretch] {
+  var to: u32 = 0
+  for k in 0..count {
+    let own = all[k] else { break }
+    if to > 0 {
+      if let before = &all[to - 1] {
+        if before.arm == own.arm {
+          before.range.high = own.range.high
+          continue
+        }
+      }
+    }
+    all[to] = own else { break }
+    wrap(to += 1)
+  }
+  return all[0..to] else []
+}
+
+/// The same for the `match` [node] over a number of [kind] that lies in [range]. What the arms name is in [said], in
+/// the order of the source, and an `else` takes what is left of [range]. The checker stops if two arms take a number,
+/// if none does that can come, or if nothing leads to an arm.
+export positional fn of_numbers(
+  c: &Checking.Checking,
+  node: u32,
+  kind: Kinds.Kind,
+  range: Bounds.Range,
+  said: [Stretch],
+) -> [Stretch] {
+  let own = c.functions.get(c.function) else { return [] }
+  let rest = c.child(node, .Otherwise)
+  let last = sat(c.count(node) - 2)
+  // One version of a function knows more of a number than the source says for all, and in a turn on trial less is known.
+  let is_sure = own.whole == nowhere and own.versions.count == 0 and not c.tries and not range.is_empty()
+  let sorted: &[Stretch] = c.kept.zeros(length(said))
+  for k in 0..length(said) { put(sorted, sat(u32(k)), said[k]) }
+  let all: &[Stretch] = c.kept.zeros(2 * length(said) + 1)
+  var count: u32 = 0
+  var next = range.low
+  var before = Stretch(range = Bounds.nothing, arm = 0, node = nowhere)
+  for k in 0..=length(sorted) {
+    let one = sorted[k] else Stretch(range = Bounds.from(Edges.most), arm = last, node = nowhere)
+    if one.node != nowhere {
+      if before.node != nowhere and one.range.low.is_within(before.range.high) {
+        TellResults.overlapping(&c, max(one.node, before.node), min(one.node, before.node))
+      }
+      if is_sure and one.range.meet(range).is_empty() { TellResults.unreached(&c, one.node, kind, range) }
+      before = one
+    }
+    let gap = Bounds.Range(low = next, high = one.range.low.more(-1).lesser(range.high))
+    if not gap.is_empty() and not (range.nonzero and gap == Bounds.between(0, 0)) {
+      if rest == nowhere and not c.tries {
+        TellResults.missing_numbers(&c, node, kind, gap)
+        return []
+      }
+      all[count] = Stretch(range = gap, arm = last, node = nowhere) else { return [] }
+      wrap(count += 1)
+    }
+    next = next.greater(one.range.high.more(1))
+    // No comparison takes a number that the type does not have.
+    let held = one.range.meet(Bounds.full(kind))
+    if one.node == nowhere or held.is_empty() { continue }
+    all[count] = Stretch(range = held, arm = one.arm, node = one.node) else { return [] }
+    wrap(count += 1)
+  }
+  if is_sure and rest != nowhere and not any(for one in all where one.node == nowhere { one.arm == last }) {
+    TellResults.idle_else(&c, rest)
+  }
+  if count == 0 {
+    all[0] = Stretch(range = Bounds.full(kind), arm = last, node = nowhere) else { return [] }
+    count = 1
+  }
+  return joined(all, count)
+}
+
+/// Whether one stretch of [all] leads to each of [arms] arms, in the order of the source. Then the search for the
+/// stretch comes to the arm itself.
+export positional fn is_ordered(all: [Stretch], arms: u32) -> bool {
+  return length(all) == arms and not any(for k in 0..length(all) { all[k].arm != k })
+}
+
+/// The condition that [one] lies in front of the stretch of [all] at [nth].
+export positional fn is_before(c: &Checking.Checking, all: [Stretch], nth: u32, one: Checking.Found) -> Checking.Found {
+  let own = all[nth] else { return Checking.Found() }
+  return Numbers.compared(&c, .less, one, c.number_of(one.kind, own.range.low, c.draft.here()), 0)
+}
+
+/// Has it known between which numbers [one] lies where the arm [arm] runs, by what leads there.
+export positional fn narrow(c: &Checking.Checking, all: [Stretch], arm: u32, one: Checking.Found) {
+  if one.gives != .value or not c.goes_on() { return }
+  var range = Bounds.nothing
+  var is_there = false
+  for own in all {
+    if own.arm != arm { continue }
+    range = if is_there then range.join(own.range) else own.range
+    is_there = true
+  }
+  if is_there { c.learned.refine(&c.draft, one.value, range) }
 }
 
 // ---- A `match` that is a value
