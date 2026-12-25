@@ -3,18 +3,12 @@
 raw module Terminal
 import Bytes
 import Cas
-import Cpu
 import Os
 import Texts
 
-/// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`. A page of the
-/// web has no processor to ask, and its browser took the code already.
+/// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
 export fn lacks() -> bool {
-  if Os.system == "web" {
-    Cpu.take_isa(level = Os.isa_level())
-    return false
-  }
-  let lacking = Cpu.missing_baseline_feature()
+  let lacking = Os.lacking()
   if length(lacking) == 0 { return false }
   // Copy byte by byte because Views.copy may use instructions absent on the failing CPU.
   let to = stack([u8; 256])

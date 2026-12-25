@@ -50,6 +50,7 @@ import Reached
 import Supplies
 import Texts
 import TrialCode
+import TrialPages
 import Tried
 
 /// Why the blocks of a module have no key.
@@ -374,8 +375,7 @@ example {
     place = null,
     release = null,
     call = ptr(8),
-    module = null,
-    drop = null,
+    browser = TrialPages.Browser(module = null, drop = null),
     stack = 1 << 28,
     sha = true,
     upper = true,

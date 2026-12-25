@@ -45,6 +45,7 @@ import Shell
 import Shelves
 import Stores
 import Supplies
+import Systems
 import Texts
 import Verifier
 import Views
@@ -139,7 +140,7 @@ export struct Build {
   doubts: bool         /// Whether to read each file in [folder] before it counts: a power cut can have left it damaged.
   program: [u8]        // The file of the pack of the program that is made, or nothing.
   system: Programs.System  /// Whom the images and the shaders are for: this system, if nobody says another.
-  is_through: bool     /// Whether the code of the images goes through WebAssembly first ([Images.Work.is_through]).
+  through: Images.Through  /// Whether the code of the images goes through WebAssembly first.
 }
 
 positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
@@ -150,7 +151,7 @@ positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
 /// that is nowhere, nothing is kept. Returns `false` if the system gives no memory.
 export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -> bool {
   b.shell = address(m)
-  b.system = if Shell.system == "win" then .windows else if Shell.system == "web" then .web else .linux
+  b.system = Systems.own
   b.kept = m.kept_in(out)
   b.is_shared = m.shared != ""
   b.folder = folder
@@ -173,14 +174,14 @@ export positional fn close(b: &Build) {
   b.arena.close()
 }
 
-// The name of [system] in the keys.
-positional fn system_name(system: Programs.System) -> [u8] {
-  return if system == .windows then "win" else if system == .web then "web" else "linux"
-}
-
 // Whom something is made for, in the keys.
 positional fn whom(b: &Build) -> [u8] {
-  return if b.is_through then b.room.joined([system_name(b.system), " through web"]) else system_name(b.system)
+  let name = Systems.name_of(b.system)
+  return match b.through {
+    nothing { name }
+    web { b.room.joined([name, " through web"]) }
+    wide { b.room.joined([name, " through wide web"]) }
+  }
 }
 
 positional fn path_in(b: &Build, folder: [u8], digest: [u8]) -> [u8] {
@@ -851,7 +852,7 @@ positional fn join_image(
   o.system = address(system)
   o.session = address(s)
   let is_open = w.open(by = &system, system = b.system) and (b.is_lean or o.store.open(by = &system))
-  w.is_through = b.is_through
+  w.through = b.through
   if not is_open {
     b.close_open(&o)
     b.say("the system gives no memory for the code", "", "")

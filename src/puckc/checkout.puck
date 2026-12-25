@@ -9,45 +9,11 @@ import Sessions
 import Shell
 import Shelves
 import Symbols
-import Texts
+import Systems
 import Workspace
 
-// Each line is a program, and the last one the compiler. `*` stands for all files right in a folder, and `!` takes one
-// of them out, in whose place a page has its own. Each folder of `worlds` is a program too.
-const ours: [[u8]] = [
-  "src/node src/std src/os src/gpu",
-  "src/node/* !src/node/frames.puck src/page src/os/os.puck src/std",
-  "src/stub/* src/stub/win src/stub/test-root src/std",
-  "src/stub/* src/stub/linux src/stub/test-root src/std",
-  "src/stub/* !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root src/std",
-  "src/selector src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win",
-  "src/puckc src/compiler src/std src/stub/win src/stub/test-root src/stub/faults.puck src/stub/gates.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck",
-]
-
-// Puts the paths in [line], with a blank between them, behind [to], each below [root].
-positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
-  var from: u64 = 0
-  for k in 0..wrap(u32(length(line)) + 1) {
-    if (line[k] else ' ') != ' ' { continue }
-    let word = line[from..k] else ""
-    from = k + 1
-    if word == "" { continue }
-    if (word[0] else 0) == '!' {
-      let name = word[1..] else ""
-      let gone = m.room.joined([root, "/", name])
-      if let at = first_position(for it in to.used() where it.text == gone) { let _ = to.remove(at) }
-      continue
-    }
-    let path = m.room.joined([if root == "/" then "" else root, "/", word])
-    if not Texts.ends_with(text = path, end = "/*") {
-      m.room.push(&to, Shell.Path(text = path))
-      continue
-    }
-    let all = stack(Lists.List(Shell.Path))
-    m.list(path[0..length(path) - 2] else "", false, &all)
-    for one in all.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
-  }
-}
+// The selector, by its files.
+const selector: [u8] = "src/selector src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win"
 
 /// The files of a program.
 export struct Listed { files: [Shell.Path] = [] }
@@ -118,13 +84,23 @@ export positional fn list(
     let _ = Workspace.refuse(first = "outside of a checkout this needs a path", second = "", third = "")
     return false
   }
-  // A page has the library and the worlds.
-  let is_page = Shell.system == "web"
-  for k in 0..(if is_page then 1 else length(ours)) {
-    let line = if is_page then "src/std" else ours[k]
-    let paths = stack(Lists.List(Shell.Path))
-    put_paths(&m, root, line, &paths)
-    if not add(&m, &l, paths.used(), &to) { return false }
+  let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
+  if Shell.is_folder(m.room.joined([root, "/src/node"])) {
+    // The nodes of Windows and Linux lie together. The last one is the compiler.
+    for nth in 0..7 {
+      let paths = stack(Lists.List(Shell.Path))
+      if nth == 0 { Systems.node(&m, root, .windows, &paths) }
+      if nth == 1 { Systems.node(&m, root, .web, &paths) }
+      if nth == 2 { Systems.launcher(&m, root, .windows, &paths) }
+      if nth == 3 { Systems.launcher(&m, root, .linux, &paths) }
+      if nth == 4 { Systems.launcher(&m, root, .web, &paths) }
+      if nth == 5 { Systems.paths(&m, root, selector, &paths) }
+      if nth == 6 { Systems.compiler(&m, root, .windows, &paths) } else { m.room.push(&paths, library) }
+      if not add(&m, &l, paths.used(), &to) { return false }
+    }
+  } else if not add(&m, &l, stack([library]), &to) {
+    // A page has the library and the worlds alone.
+    return false
   }
   let worlds = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([root, "/worlds"]), true, &worlds)

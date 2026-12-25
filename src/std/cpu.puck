@@ -168,6 +168,9 @@ export fn features() -> Features { return Features(answers() >> features_at) }
 /// returned an empty text.
 export fn isa_level() -> u32 in 1..=2 { return if answers() & upper != 0 then 2 else 1 }
 
+/// Whether there is a processor to ask. A page of the web has none, and gets zeros for each answer.
+export fn is_there() -> bool { return cpuid(leaf = 0, subleaf = 0).x != 0 }
+
 /// Has [isa_level] answer [level] from now on, where there is no processor to ask: a page of the web asks its browser.
 export fn take_isa(level: u32) {
   store(u64, address(known), (answers() & ~upper) | (if level == 2 then upper else 0))

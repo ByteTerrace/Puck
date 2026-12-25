@@ -9,7 +9,9 @@
 /// can. The module is raw since the page takes addresses.
 raw module Os
 import Bytes
+import Cpu
 import Faults
+import Pages
 import Texts
 import Views
 
@@ -410,10 +412,10 @@ foreign sysv {
   }
 }
 
-/// The functions that give and take memory, in the order in which `Pages.windows` takes them.
-export fn memory_functions(to: &[ptr; 4]) {
-  to[0] = address(allocate)
-  to[1] = address(free)
+/// Has [to] take memory from this system.
+export fn open_memory(to: &Pages.System) {
+  to.windows(virtual_alloc = address(allocate), virtual_free = address(free))
+  to.flat = true
 }
 
 /// Nobody can keep a program from what lies in its memory, and nothing there runs.
@@ -579,18 +581,28 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was placed since it last worked.
 export fn catch_up() { take_code() }
 
-/// Which form of the code this browser runs: 2 for the upper one, or 1.
-export fn isa_level() -> u32 { return level() }
-
-/// Has the browser run the module of WebAssembly at [bytes] beside this program, with its constants and cells at
-/// [base]. Writes the addresses of its first [exports] functions to [to], and returns a number for [drop_module], or
-/// `0` if the browser refuses it.
-export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
-  return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
+/// Writes to [to] the functions with which the browser runs modules of WebAssembly beside this program: `place_trial` and
+/// `drop_trial`, as they stand above.
+export fn browser(to: &[ptr; 2]) -> bool {
+  to[0] = address(to_place)
+  to[1] = address(to_drop)
+  return true
 }
 
-/// Takes such a module away.
-export fn drop_module(module: u64) { drop_trial(module = module) }
+// An address leads to a function of this module, and to none of the page.
+foreign puck {
+  fn to_place(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
+    return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
+  }
+  fn to_drop(module: u64) { drop_trial(module = module) }
+}
+
+/// What this machine lacks to run programs of the engine: nothing, as its browser took the code. That one says which form
+/// of the code it runs too, for there is no processor to ask.
+export fn lacking() -> [u8] {
+  Cpu.take_isa(level = level())
+  return ""
+}
 
 /// Waits need no better clock.
 export fn steady_waits() { }

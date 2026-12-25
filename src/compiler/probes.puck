@@ -174,7 +174,7 @@ positional fn folded(r: &Supplies.Supply, t: &Lists.List(u8), type: Pir.Type, va
 // Puts a function behind [t] that takes what the sides take: one that does nothing, or with [gives] one that gives its
 // first argument back as a number.
 positional fn put_empty(b: &Bench, t: &Lists.List(u8), name: [u8], gives: bool) {
-  let r = &b.code.merge.room
+  let r = &b.code.desk.merge.room
   put(&r, &t, ["\nfn @", name, "("])
   for j in 0..b.takes.count {
     let type = b.takes.get(j) else { break }
@@ -202,7 +202,7 @@ positional fn put_loop(
   counts: bool,
   bare: bool,
 ) {
-  let r = &b.code.merge.room
+  let r = &b.code.desk.merge.room
   let takes = if bare then 0 else b.takes.count
   put(&r, &t, ["\nfn @", name, "(%frame: ptr) -> (u32) effect node {\n"])
   put(&r, &t, ["  %cases = load ptr, %frame + ", r.decimal(cases_at), "\n"])
@@ -356,9 +356,9 @@ positional fn row_of(m: &Pir.Module, symbol: u32) -> u32? {
 
 // The symbol of the function [name] of the module of the loops, and the number of its block from 1.
 positional fn block(b: &Bench, name: [u8]) -> u32 {
-  let room = &b.code.merge.room
-  let symbol = Merged.symbol_in(&room, &b.code.merge.to, room.joined([home, ".", name]))
-  return sat(room.put(&b.code.blocks, symbol) + 1)
+  let room = &b.code.desk.merge.room
+  let symbol = Merged.symbol_in(&room, &b.code.desk.merge.to, room.joined([home, ".", name]))
+  return sat(room.put(&b.code.desk.blocks, symbol) + 1)
 }
 
 /// Begins with the module [m], which has the functions [names] and all that they call, and puts the loops around them.
@@ -374,9 +374,9 @@ export positional fn begin(
   told: &Texts.Writer,
 ) -> bool {
   let c = &b.code
-  let room = &c.merge.room
+  let room = &c.desk.merge.room
   c.begin(&m)
-  let to = &c.merge.to
+  let to = &c.desk.merge.to
   if not c.is_whole() {
     told.write("it calls a function whose code only another program has")
     return false
@@ -475,7 +475,7 @@ export positional fn begin(
     told.write(" This is a fault of puckc, in the loops of `measure`.")
     return false
   }
-  Merged.add(&c.merge, &probe, false, 1, [])
+  Merged.add(&c.desk.merge, &probe, false, 1, [])
   if not c.is_whole() {
     told.write("the loops of `measure` do not find the functions that they call, which is a fault of puckc")
     return false
@@ -504,8 +504,8 @@ export positional fn begin(
   b.witness = b.block("witness")
   b.none = Merged.symbol_in(&room, &to, room.joined([home, ".none"]))
   // Each side is called from outside too, so that it is the code that a program has for it.
-  for one in b.sides.used() { room.push(&c.blocks, one.name) }
-  room.push(&c.blocks, b.none)
+  for one in b.sides.used() { room.push(&c.desk.blocks, one.name) }
+  room.push(&c.desk.blocks, b.none)
   return not room.short
 }
 
@@ -529,8 +529,8 @@ export positional fn make(
   told: &Texts.Writer,
 ) -> bool {
   let c = &b.code
-  let room = &c.merge.room
-  let m = &c.merge.to
+  let room = &c.desk.merge.room
+  let m = &c.desk.merge.to
   let apart = stack(Lists.List(u32))
   for one in b.sides.used() { room.push(&apart, one.name) }
   room.push(&apart, b.none)
@@ -557,7 +557,7 @@ export positional fn make(
   if c.isa(b.image) == 2 {
     b.has_cost = b.cost.open(linked = &c.upper, m = &m, core = b.core, by = &by)
   } else {
-    b.has_cost = b.cost.open(linked = &c.low, m = &m, core = b.core, by = &by)
+    b.has_cost = b.cost.open(linked = &c.desk.linked, m = &m, core = b.core, by = &by)
   }
   if not b.has_cost {
     told.write("the system gives no memory for the price model")
@@ -608,7 +608,7 @@ positional fn moved(b: &Bench, at: u64, deep: u64) -> Moved? {
 /// open, and the addresses that lead into those or into a table moved along. Returns `false`, and tells why, where an
 /// argument is an address that leads elsewhere.
 export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Writer) -> bool {
-  let room = &b.code.merge.room
+  let room = &b.code.desk.merge.room
   let count = cases.stacks.count
   let stride = u64(b.stride)
   b.cases = count

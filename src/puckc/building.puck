@@ -13,6 +13,7 @@ import Sessions
 import Shell
 import Shelves
 import Supplies
+import Systems
 import Texts
 import Workspace
 
@@ -144,7 +145,7 @@ positional fn work(
 ) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   var out: [u8] = "out"
-  var platform: [u8] = ""
+  var system = Systems.own
   var at: u64 = 0
   while at < length(words) bound 4096 {
     let word = words[at].text
@@ -153,16 +154,11 @@ positional fn work(
       out = (words[at] else Shell.Path()).text
       at += 1
     } else if word == "--platform" {
-      platform = (words[at] else Shell.Path()).text
-      at += 1
-      if platform != "web" {
-        let _ = Workspace.refuse(
-          first = "`--platform` takes `web`, or nothing for the system that puckc runs on",
-          second = "",
-          third = "",
-        )
+      system = Systems.named((words[at] else Shell.Path()).text) else {
+        let _ = Workspace.refuse(first = "`--platform` takes `windows`, `linux` or `web`", second = "", third = "")
         return 2
       }
+      at += 1
     } else if (word[0..2] else "") == "--" {
       let _ = Workspace.refuse(first = "unknown option `", second = word, third = "`")
       return 2
@@ -181,7 +177,7 @@ positional fn work(
   if not s.open(by = &m.system) or not b.open(&m, out, folder) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if platform == "web" { b.system = .web }
+  b.system = system
   s.follow(&before)
   Workspace.follow_library(&m, &library, &known)
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
