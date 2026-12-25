@@ -84,6 +84,7 @@ foreign sysv "libc.so.6" {
   fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
+  fn sys_sigaltstack(now: ptr, before: ptr) -> i32 as "sigaltstack" version "GLIBC_2.2.5"
 }
 
 /// The number of this system in plans and in the table for the host (`spec/abi.md` §5).
@@ -860,7 +861,10 @@ foreign sysv {
     fault.cause = if signal == illegal_instruction then .instruction
         else if signal == arithmetic_exception then .division
         else .memory
-    if fault.cause == .memory { fault.address = load(ptr, information + 16) }      // siginfo_t.si_addr
+    if fault.cause == .memory {
+      fault.address = load(ptr, information + 16)      // siginfo_t.si_addr
+      fault.writes = load(u64, context + error_at) & 2 != 0
+    }
     if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
       return
     }
@@ -885,9 +889,11 @@ foreign sysv {
 
 foreign sysv { fn earlier_action(signal: i32, information: ptr, context: ptr) }
 
-// Offsets in ucontext_t of rsp and rip (glibc, x86-64).
+// Offsets in ucontext_t of rsp, rip and the error code of a page fault, whose bit 1 says that it was a write (glibc,
+// x86-64).
 const stack_pointer_at: u64 = 160
 const instruction_pointer_at: u64 = 168
+const error_at: u64 = 192
 struct Action {
   handler: ptr
   waiting: [u64; 16]   // the signals that wait while the handler runs
@@ -896,6 +902,7 @@ struct Action {
 }
 const with_information: u32 = 4             // SA_SIGINFO
 const restart_calls: u32 = 0x10000000       // SA_RESTART
+const on_own_stack: u32 = 0x08000000        // SA_ONSTACK, for a thread that has one ([hear_on])
 // Signals (signal(7)).
 const stop_request: i32 = 10                // SIGUSR1, for [stop]
 const illegal_instruction: i32 = 4
@@ -946,13 +953,31 @@ export fn listen_quit() -> [u8] {
   return if not faults then "faults" else if not quit then "the signals that ask for the end" else ""
 }
 
+/// How many bytes below a stack of our own have to be usable for a fault on it to be heard: none, as the handler has a
+/// stack ([hear_on]).
+export const heard_below: u64 = 0
+
+/// Nothing to do: the pages below such a stack are none that can be used.
+export fn guard_page(at: ptr) -> bool { return true }
+
+/// Has the handlers of this thread run on the [bytes] bytes at [at]: a stack that ran out has no room for them, and
+/// what runs on the stack of the fault would change it. Without this they run there. It ends with the thread. Returns
+/// `false` if Linux does not take it.
+export fn hear_on(at: ptr, bytes: u64) -> bool {
+  // stack_t: ss_sp, ss_flags and ss_size.
+  let own = stack([u64; 3])
+  own[0] = u64(at)
+  own[2] = bytes
+  return sys_sigaltstack(now = address(own), before = null) == 0
+}
+
 /// Installs the handler that hears faults, and that of [stop] (once per process). Returns `false` if Linux does not
 /// take one of them.
 export fn hear_faults() -> bool {
   let action = stack(Action)
   action.handler = address(fault_signal)
   action.waiting[0] = 1 << (stop_request - 1)      // Or it would end this handler.
-  action.flags = with_information
+  action.flags = with_information | on_own_stack
   let before = stack(Action)
   var taken = true
   for signal in faulting {
@@ -961,7 +986,7 @@ export fn hear_faults() -> bool {
   }
   action.handler = address(stop_signal)
   action.waiting[0] = 0
-  action.flags = with_information | restart_calls
+  action.flags = with_information | restart_calls | on_own_stack
   return sys_sigaction(signal = stop_request, action = address(action), before = null) == 0 and taken
 }
 
