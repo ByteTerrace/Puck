@@ -1443,7 +1443,11 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
     }
     multiply_wide { return second | first }
     checksum { return second }
-    carry { return if o.op == .add then second | first | swapped else second }
+    carry {
+      // A product without a sign takes one of them into a register anyway.
+      let is_product = o.op == .multiply and not Revisions.is_signed(o.kind)
+      return if o.op == .add then second | first | swapped else if is_product then second | first else second
+    }
     convert { return if o.from == .float32 or Revisions.is_pair(o.from) then 0 else first }
     compare, jump_unless, select {
       if kind == .float32 or Revisions.is_pair(kind) or size == 2 or o.traits & .bit != .none { return 0 }

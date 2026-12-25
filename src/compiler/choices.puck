@@ -1151,7 +1151,8 @@ positional fn give_past(w: &Writer.Work) {
 // Has the flags say whether the product of two words is past an end of their type.
 positional fn product_or_past(w: &Writer.Work) {
   w.size = 8
-  if is_number(&w, 0) { w.swap(0, 1) }
+  // One operand goes into rdx in any case: a number, which would need a register of its own as the other.
+  if is_number(&w, if spread(w.o.kind) then 0 else 1) { w.swap(0, 1) }
   if not spread(w.o.kind) {
     w.run(.product_word)
   } else if is_number(&w, 1) and Notes.is_small(number(&w, 1)) {
