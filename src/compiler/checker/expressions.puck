@@ -7768,9 +7768,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let count = count_of(&c, c.part(first, 1), (1 << 20) / max(size, 1))
     if not c.goes_on() { return Checking.Found() }
     if not starts(&c, of.type, node) { return Checking.Found() }
-    // Neither addresses nor floating-point numbers lie in the memory of a simulation.
-    let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
-    let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size), c.draft.code.no_values())
+    let at = frame(&c, room_effect(&c, of.type), sat(i64(count) * size), c.draft.code.no_values())
     // The memory check knows a row of structs by its type, as it knows one struct.
     if c.row(of.type).is.form == .record {
       let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
@@ -7808,7 +7806,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   if is_type and type == c.state { c.stop(.states_of_other_modules_in_tests, node) }
   if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
-  let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
+  let at = frame(&c, room_effect(&c, type), c.row(type).bytes, c.draft.code.no_values())
   c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = type))
   if is_type { Begins.elements(&c, at, type, 1) }
   if constructed != 0 {
@@ -7823,6 +7821,13 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
   return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// What code does that has values of [type] in its frame. Neither addresses nor floating-point numbers lie in the memory of
+// a simulation, since they differ between machines. A view may lie there: only a raw module can tell where it leads,
+// and no world runs one.
+positional fn room_effect(c: &Checking.Checking, type: u32) -> Pir.Effect {
+  return if c.row(type).traits & (.holds_address | .floating) == .none then .sim else .node
 }
 
 // `stack(State)` in a test: room for the state of the module, which a function has begin as it is declared.
