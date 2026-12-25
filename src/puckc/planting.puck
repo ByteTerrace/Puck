@@ -189,13 +189,13 @@ positional fn say(
     let one = of.cases.get(k) else { break }
     let name = tree.declared(one.mistake.item)
     if one.mistake.item != item {
-      write_rest(&p, &tree, item, more)
+      write_rest(&p, &tree, item, rest_of(all, more))
       item = one.mistake.item
       more = 0
     }
     sat(more += 1)
     sat(found += 1)
-    if not all and more > most_told { continue }
+    if rest_of(all, more) != 0 { continue }
     write_place(&p, from, one.mistake.start)
     p.write("nobody notices ")
     p.write(one.mistake.said)
@@ -207,7 +207,7 @@ positional fn say(
     p.write(one.shown)
     p.write("\n")
   }
-  if not all { write_rest(&p, &tree, item, more) }
+  write_rest(&p, &tree, item, rest_of(all, more))
   if all {
     for one in cases {
       if one.how != .undecided and one.how != .passed { continue }
@@ -272,10 +272,15 @@ positional fn count_of(all: [Planted.Case], how: Planted.End) -> u64 {
   return count(for one in all where one.how == how)
 }
 
-positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, more: u32) {
-  if item == 0 or more <= most_told { return }
+// How many of the [more] places of one function are not told one by one: none where all are told.
+positional fn rest_of(all: bool, more: u32) -> u32 { return if all or more <= most_told then 0 else more - most_told }
+
+example { rest_of(false, 5) == 2 and rest_of(false, 3) == 0 and rest_of(true, 5) == 0 }
+
+positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, rest: u32) {
+  if item == 0 or rest == 0 { return }
   p.write("  and ")
-  p.write_number(more - most_told)
+  p.write_number(rest)
   p.write(" more places in `")
   p.write(tree.declared(item))
   p.write("`, which --all tells\n")

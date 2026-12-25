@@ -329,8 +329,7 @@ example {
 }
 
 // Gallery model, not recorded: a moving body sweeps a tick's move, 5 to 15 m/s at 30 Hz, against the box colliders near
-// it (docs/reference/physics.md:484). The capsule is 0.35 m round and 2.06 m tall, a core of 1.36 m
-// (worlds/gallery/building/layout.puck:644).
+// it. The capsule is 0.35 m round and 2.06 m tall, a core of 1.36 m.
 workload(half: fixed64x3 in 0.25..=4, at: fixed64x3 in -6..=6, by: fixed64x3 in -0.5..=0.5) {
   sweep(solid = .box(half), at = at, core = (0, 1.36, 0), radius = 0.35, by = by)
 }
@@ -779,7 +778,7 @@ example {
 }
 
 // Gallery model, not recorded: a lift's platform goes 1/16 m a tick, turned with its car, under a body that walks at up to
-// 15 m/s at 30 Hz (worlds/gallery/building/lifts.puck:67, 319; the capsule as above).
+// 15 m/s at 30 Hz (the capsule as above).
 workload lift(turns: unit64 in -1..=1, down: bool, at: fixed64x3 in -2..=2, by: fixed64x3 in -0.5..=0.5) {
   let turn = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
   let from = Transforms.Transform(position = (0, 0, 0), rotation = turn)

@@ -9,6 +9,12 @@ If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).
 
+`check --each` gives its files to [processes of puckc itself](each.puck), four at a time
+or as many as `--cores` says. A fault that ends puckc on one file so ends one of these:
+that file fails with the code of the process and the line of the fault, the others are
+checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
+what that looks like.
+
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
 
@@ -73,7 +79,9 @@ the folder at once. Only what `reference` keeps is of one tree, and `seed`, `has
 
 Linking the compiler takes about 330 MB and checking it 550 MB, however much there is. Leave that much for each command
 that runs at once. A build uses one core for most of its time and never more than four, so it needs no limit while there
-are at least as many cores as builds. With more, give each agent `PUCK_CORES=1`, or `--cores 1` for one command. The
+are at least as many cores as builds. With more, give each agent `PUCK_CORES=1`, or `--cores 1` for one command.
+`check --each` keeps all its cores at work all the time: it has a process for each, four unless a number is said, and
+over the cases of this checkout one of them held 120 MB at most. The
 ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share of the
 cores, rounded down. What comes out is the same with any number.
 
@@ -212,7 +220,10 @@ With `PUCK_PROOFS=<folder>`, `check` settles all lines again and writes there wh
 proof: [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so
 that a checker that others wrote can judge both. The head of a file says how to read it, and the file names all
 that it takes as known. The `.txt` of a line says which file asks whether its sides can differ, or that no file
-shows that the line holds.
+shows that the line holds. The files of a line are written when it is settled, and what that took goes back before
+the next one, so the command takes no more memory than the longest proof of one line. Every program has the modules
+that the language calls by itself and what these import, such as `Bits` and `Integers`, so the files of their lines
+come with each program.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
@@ -241,7 +252,9 @@ Whatever a check or a pass begins to read has to become part of what is compared
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
 how many lines with `=>` were settled and how, each version of a function for itself, and how long the parts
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
-it says how long each phase took. Images of several modules are made at the same
+it says how long each phase took. With `check --each` it says how many files of each kind there are and how many
+seconds their processes took for them, how many processes it started and how many files one ended, and how many
+marks and bytes of records there were. Images of several modules are made at the same
 time, each on a thread of its own, so their parts together can take longer than the edit. Each has only its own
 functions from the last build, and none that another image makes just then. The machine code of the functions that
 an image or a program has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never

@@ -12,6 +12,33 @@ With `--json`, `check --each` prints the same JSON Lines as `check` and no
 summary. Differences from a case, including missing messages and unreadable
 page fragments, have code `CASE` and a path without a byte range.
 
+## How they run
+
+`check --each` gives the files to processes of `puckc` itself, four at a
+time or as many as `--cores` says, and says what they found in the order of
+the files. The number changes the time and nothing else.
+
+If `puckc` itself stops on a file, that file fails and the others are still
+checked:
+
+```
+cases/deep.puck:
+  `puckc` stopped while it checked this, with the code 0xC000001D:
+  fault: Sessions.session_did_not_keep_this loop 1 reached its iteration limit
+```
+
+This is a fault of `puckc` and says nothing against the program. The code is
+what the system gave for the process: Windows has `0xC000001D` for a loop of
+`puckc` past its bound, and Linux `0xFFFFFFFF` for whatever ends a process by
+a signal. A process that somebody ended from outside leaves the file that it
+was checking in the same way, without the line of a fault.
+`puckc check cases/deep.puck` stops in the same place with no process around
+it.
+
+A run has a folder of its own under `out/each`, so two runs in one checkout
+do not meet. It goes with the run. It stays if `puckc` stopped on a file or
+a message names a file in it, and then the run says where it is.
+
 ## What a case says
 
 ```puck
@@ -40,7 +67,7 @@ which the two states find each other.
 ## An edit
 
 A line such as `// puckc rename Near.closer is_closer` makes that edit in a
-copy of `NAME.puck` under `out/edited`, without these lines. After all of
+copy of `NAME.puck` in the folder of the run, without these lines. After all of
 them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
 `change` work. Without that file any command that takes a path last does,
 such as `// puckc find "y << n"`: it has to end without an error and leave

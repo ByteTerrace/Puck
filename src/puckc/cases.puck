@@ -5,10 +5,12 @@
 /// edits of the messages, put in round after round, leave a program that checks. `// puckc rename Small.far near` asks
 /// that this edit makes of the program what stands in the file `NAME.after.puck` beside it. Without that file the
 /// command has to end well and leave the program as it is.
+///
+/// This module judges one file. [Each] has the files of `puckc check --each` judged, each in a process that may end on
+/// it.
 raw module Cases
 import Building
 import Builds
-import Coverage
 import Lists
 import Excerpts
 import Files
@@ -27,9 +29,6 @@ const says: [u8] = "// says "
 const mends: [u8] = "// edits mend it"
 const most_rounds: u32 = 12
 const command: [u8] = "// puckc "
-
-// Where the copies lie in which a case makes its edits.
-const edited: [u8] = "out/edited/"
 
 // What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
 struct Expected { source: u32 = 0 line: u32 = 0 code: [u8] = "" trust: [u8] = "" texts: [u8] = "" met: bool = false }
@@ -222,16 +221,33 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
 }
 
 /// Has [s] take over the state of the program `NAME.before.puck` beside [path], if there is one: its worlds count as
-/// those that run.
-export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, path: [u8]) -> bool {
-  if not Texts.ends_with(text = path, end = ".puck") { return true }
+/// those that run. What composing them makes goes into the folder [out].
+export positional fn recall(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  s: &Sessions.Session,
+  path: [u8],
+  out: [u8],
+) -> bool {
+  let from = before_of(&m, path)
+  return from == "" or follow(&m, &l, &s, from, out)
+}
+
+// The path of the program `NAME.before.puck` beside [path], or nothing if there is none.
+positional fn before_of(m: &Shell.Shell, path: [u8]) -> [u8] {
+  if not Texts.ends_with(text = path, end = ".puck") { return "" }
+  let from = m.room.joined([path[0..sat(length(path) - 5)], ".before.puck"])
+  return if Shell.is_file(from) then from else ""
+}
+
+// Does [recall] with the program at [from].
+positional fn follow(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, from: [u8], out: [u8]) -> bool {
   let paths = stack([Shell.Path; 1])
-  paths[0] = Shell.Path(text = m.room.joined([path[0..sat(length(path) - 5)], ".before.puck"]))
-  if not Shell.is_file(paths[0].text) { return true }
+  paths[0] = Shell.Path(text = from)
   let before = stack(Sessions.Session)
   let b = stack(Builds.Build)
-  let folder = "out/before/o"
-  if not before.open(by = &m.system) or not b.open(&m, "out/before", folder) { return false }
+  let folder = m.room.joined([out, "/o"])
+  if not before.open(by = &m.system) or not b.open(&m, out, folder) { return false }
   // Its worlds are composed, and only a session that makes code keeps what that needs of a module.
   before.makes = true
   if not Workspace.give(&m, &l, &before, paths) or not Shelves.check_here(&m, &before, true) { return false }
@@ -249,30 +265,80 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
   return true
 }
 
-// In JSON the diagnostics go out while the session is open. Differences from a case stay here until the file ends.
-struct Report { text: Lists.List(u8) json: bool wrong: bool let_go: Lists.List(u8) }
+/// What a file is to `puckc check --each`, for whoever tells where the time of a run went. A file is of the last kind
+/// here that fits it.
+export enum Kind: u8 {
+  program = 0   /// A program that says nothing of itself: it and its tests have to pass.
+  case = 1      /// One with `// says`.
+  mended = 2    /// One whose edits are put in, round after round.
+  recalled = 3  /// One with a state from before beside it.
+  edited = 4    /// One that `puckc` edits in processes of their own.
+  page = 5      /// A page with code.
+}
 
-positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report, told: &Tried.Told) {
+/// What the check of one file came to ([judge_file]).
+export struct Report {
+  folder: [u8] = ""        /// Where the file may write: the copy for its edits, and what a state from before needs.
+  json: bool               /// Whether the diagnostics of a program that is no case go into [lines].
+  text: Lists.List(u8)     /// What is wrong with the file: the differences from a case, or the messages of a program.
+  lines: Lists.List(u8)    /// With [json], the diagnostics of a program that is no case, as JSON Lines,
+  wrong: bool              /// and whether one of them is a mistake.
+  let_go: Lists.List(u8)   /// The functions that the memory check let go ([Sessions.put_let_go]).
+  told: Tried.Told         /// What came of its blocks.
+  kind: Kind
+}
+
+/// Checks the file at [path] as a program of its own, or the code of a page, and fills [report] with what came of it.
+export positional fn judge_file(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report) {
+  if not Texts.ends_with(text = path, end = ".md") {
+    judge(&m, &l, path, &report)
+    return
+  }
+  judge_page(&m, &l, path, &report)
+  report.kind = .page
+}
+
+positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report) {
   let to = &report.text
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
   let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths)
-  if is_open and not recall(&m, &l, &s, path) {
+  let out = m.room.joined([report.folder, "/before"])
+  let from = before_of(&m, path)
+  if from != "" { report.kind = .recalled }
+  if is_open and from != "" and not follow(&m, &l, &s, from, out) {
     put(&m, &to, "the program before this one, in the `.before.puck` beside it, gives no plan to go on from\n")
     return
   }
-  if not is_open or not try_all(&m, &s, true, &told) {
+  if not is_open or not try_all(&m, &s, true, &report.told) {
     put(&m, &to, "the system gives no memory to check this\n")
     s.close()
     return
   }
   let own = named_source(&s)
   let text = (s.sources.get(own) else Sessions.Source()).text
-  if speaks(text) {
+  let is_mended = Texts.find(text = text, part = mends) != none
+  let is_edited = Texts.find(text = text, part = command) != none
+  let is_case = speaks(text)
+  if is_edited {
+    report.kind = .edited
+  } else if from == "" and (is_mended or is_case) {
+    report.kind = if is_mended then .mended else .case
+  }
+  if is_case {
     differences(&m, &s, &to)
   } else if report.json {
-    if Messages.say_lines(&m, &s) { report.wrong = true }
+    // The diagnostics wait with the differences from a case until the run says what it found of the file.
+    let p = stack(Excerpts.Page)
+    if p.open(&m.system) {
+      if Messages.write_lines(&m, &s, &p) { report.wrong = true }
+      put(&m, &report.lines, p.text.used())
+      p.arena.close()
+      Messages.warn_stops(&s)
+    } else {
+      report.wrong = true
+    }
   } else {
     for k in Messages.sorted(&m, &s) {
       let one = s.messages.get(k) else { break }
@@ -280,19 +346,19 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
     }
     put(&m, &to, s.stops.used())
   }
-  if (Texts.find(text = text, part = mends) != none) and s.stops.count == 0 { mend(&m, &l, &s, path, &to) }
-  if Texts.find(text = text, part = command) != none { edit(&m, path, text, &to) }
+  if is_mended and s.stops.count == 0 { mend(&m, &l, &s, path, out, &to) }
+  if is_edited { edit(&m, report.folder, path, text, &to) }
   s.put_let_go(&m.room, &report.let_go)
   s.close()
 }
 
 // Makes the edits that the lines behind [command] say in a copy of the program at [path], one after the other, and says
 // where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
-// that a fault in it is told of this case.
-positional fn edit(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(u8)) {
+// that a fault in it is told of this case. The copy lies under [folder].
+positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &Lists.List(u8)) {
   var name = path
   for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { name = path[k + 1..] } }
-  let copy = m.room.joined([edited, name])
+  let copy = m.room.joined([folder, "/edited/", name])
   let log = m.room.joined([copy, ".txt"])
   let asked = stack(Lists.List([u8]))
   let rest = stack(Lists.List(u8))
@@ -370,8 +436,15 @@ positional fn errors(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
   return made.used()
 }
 
-// Puts the edits into the program at [path], round after round.
-positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Session, path: [u8], to: &Lists.List(u8)) {
+// Puts the edits into the program at [path], round after round. A state from before is composed in [out] ([recall]).
+positional fn mend(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  first: &Sessions.Session,
+  path: [u8],
+  out: [u8],
+  to: &Lists.List(u8),
+) {
   let was = (first.sources.get(named_source(&first)) else Sessions.Source()).text
   var now = m.room.copy(Messages.applied(&m, &first, named_source(&first), true))
   let paths = stack([Shell.Path; 1])
@@ -379,7 +452,7 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
   for round in 0..most_rounds {
     Workspace.replace(&l, path, now)
     let s = stack(Sessions.Session)
-    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
+    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path, out)
     if not is_open or not Shelves.check_here(&m, &s, true) or not s.check_comments() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
       s.close()
@@ -412,6 +485,16 @@ positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.P
   if missing == "" { return true }
   let _ = Workspace.refuse(first = "path not found: `", second = missing, third = "`")
   return false
+}
+
+/// Puts behind [to] what `puckc check --each` checks for [paths]: the files under them, each a program of its own, and
+/// behind these the pages of the folders among them. Returns `false` once it said which path names nothing.
+export positional fn files(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> bool {
+  if not list(&m, paths, &to) { return false }
+  let pages = stack(Lists.List(Shell.Path))
+  for one in paths { if Shell.is_folder(m.whole(one.text)) { m.list_all(m.whole(one.text), ".md", &pages) } }
+  m.room.push_all(&to, pages.used())
+  return true
 }
 
 // Whether [block], a piece of code in a page, is a whole program: its first line behind comments begins a module.
@@ -474,7 +557,6 @@ positional fn judge_block(
   before: u32,
   block: [u8],
   report: &Report,
-  totals: &Tried.Told,
 ) {
   if is_program(block) {
     // Blank lines stand before the code, so that a message gives the line of the page.
@@ -482,7 +564,7 @@ positional fn judge_block(
     for _ in 0..before { put(&m, &text, "\n") }
     put(&m, &text, block)
     Workspace.replace(&l, path, text.used())
-    judge(&m, &l, path, &report, &totals)
+    judge(&m, &l, path, &report)
     return
   }
   var rest = block
@@ -511,7 +593,7 @@ positional fn judge_block(
 
 // Checks the code of the page at [path]: a block that begins a module as a case, and each paragraph of another as a part
 // of a program.
-positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report, totals: &Tried.Told) {
+positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report) {
   let text = Workspace.text_at(&m, &l, path) else {
     put(&m, &report.text, "the page cannot be read\n")
     return
@@ -534,64 +616,9 @@ positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], rep
       put(&m, &code, own)
       put(&m, &code, "\n")
     }
-    judge_block(&m, &l, path, before, code.used(), &report, &totals)
+    judge_block(&m, &l, path, before, code.used(), &report)
   }
   Workspace.replace(&l, path, text)
-}
-
-/// Checks each file under [paths] as a program of its own, and the code of each page, and says which do not say or do
-/// what they should. Returns the exit code.
-export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], json: bool) -> u32 {
-  let files = stack(Lists.List(Shell.Path))
-  if not list(&m, paths, &files) { return 2 }
-  let pages = stack(Lists.List(Shell.Path))
-  for one in paths { if Shell.is_folder(m.whole(one.text)) { m.list_all(m.whole(one.text), ".md", &pages) } }
-  m.room.push_all(&files, pages.used())
-  var wrong: u32 = 0
-  let totals = stack(Tried.Told)
-  let let_go = stack(Lists.List(u8))
-  for one in files.used() {
-    let report = stack(Report)
-    report.json = json
-    report.let_go = let_go
-    if Texts.ends_with(text = one.text, end = ".md") {
-      judge_page(&m, &l, one.text, &report, &totals)
-    } else {
-      judge(&m, &l, one.text, &report, &totals)
-    }
-    let_go = report.let_go
-    let told = &report.text
-    if told.count == 0 and not report.wrong { continue }
-    wrong = sat(wrong + 1)
-    if json {
-      if told.count > 0 { Messages.say_case(&m, m.shown(one.text), told.used()) }
-      continue
-    }
-    Shell.say(m.shown(one.text))
-    Shell.say(":\n")
-    var rest: [u8] = told.used()
-    while length(rest) > 0 bound greatest(u32) {
-      let end = line_end(rest)
-      Shell.say("  ")
-      Shell.say(rest[0..end] else "")
-      Shell.say("\n")
-      rest = rest[end + 1..] else ""
-    }
-  }
-  Coverage.tests(totals, json)
-  Coverage.let_go(let_go.used(), json)
-  if json { return if wrong == 0 then 0 else 1 }
-  if wrong == 0 {
-    Shell.say("All ")
-    Shell.say_number(files.count)
-    Shell.say(" programs say and do what they should.\n")
-    return 0
-  }
-  Shell.say_number(wrong)
-  Shell.say(" of ")
-  Shell.say_number(files.count)
-  Shell.say(" programs say or do otherwise.\n")
-  return 1
 }
 
 /// Writes into each file under [paths] what the check says of it as a program of its own. Returns the exit code.

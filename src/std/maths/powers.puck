@@ -190,8 +190,8 @@ identity(p: fixed64 in 0..=most_power) {
   pow(x = 0, p = p) => 0 when p != 0
 }
 
-// Gallery model, not recorded: the supports of the gallery's superellipsoids, of exponents 2, 3, 4 and 8
-// (worlds/gallery/shapes.md:308), take each lane's weight to the power `1 / (e - 1)`.
+// Gallery model, not recorded: the supports of the gallery's superellipsoids, of exponents 2, 3, 4 and 8, take each
+// lane's weight to the power `1 / (e - 1)`.
 workload(x: unit64 in 0..=1, e: u32 in 0..=3) {
   let exponent = fixed64(if e == 3 then 8 else e + 2)
   pow(x = x, p = 1 / (exponent - 1))

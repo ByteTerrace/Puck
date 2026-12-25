@@ -263,8 +263,8 @@ example {
   raw(normalize_or_zero(v = (70368744193502, 2684354563, 0.1883697509765625))) == (one_raw, 3, 0)
 }
 
-// Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, which normalizes the
-// ground normal and nearby neighbor offsets within a few meters.
+// Gallery model, not recorded: matches the flock of the C# engine's server, which normalizes the ground normal and
+// nearby neighbor offsets within a few meters.
 workload(v: fixed64x3 in -4..=4) { normalize_or_zero(v = v) }
 
 // Subtracts the projection of [v] onto unit [axis], rounding both the dot product and scaled axis.
@@ -316,8 +316,8 @@ example {
   project_direction(v = (1, 1, 1), normal = up) == 0 and project_direction(v = (-2, -2, -2), normal = up) == 0
 }
 
-// Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, projecting nearby
-// neighbor offsets onto the ground tangent plane.
+// Gallery model, not recorded: matches the flock of the C# engine's server, projecting nearby neighbor offsets onto
+// the ground tangent plane.
 workload(v: fixed64x3 in -4..=4) { project_direction(v = v, normal = (0, 1, 0)) }
 
 // The coordinate axis of the unordered pair of slots [a] and [b]. Matches FixedFlockSteering.IndexPhase truncated to u32 with
@@ -358,8 +358,8 @@ example {
   coincident_separation(own = 3, other = 2, normal = (0, 1, 0)) == (0, 0, 1)
 }
 
-// Gallery model, not recorded: matches the coincident crowd layout in
-// `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58`, on the ground or in 3D space.
+// Gallery model, not recorded: matches the coincident crowd layout in the C# engine's FixedFlockPipelineStressTests,
+// on the ground or in 3D space.
 workload(own: u32 in 0..4096, other: u32 in 0..4096, grounded: bool) {
   let normal: fixed64x3 = if grounded then (0, 1, 0) else (0, 0, 0)
   coincident_separation(own = own, other = other, normal = normal)
@@ -385,8 +385,8 @@ fn add(m: Mean, v: fixed64x3, weight: fixed64 in 0..=1) -> Mean {
   return Mean(total = wrap(m.total + (raw(v.x) * w, raw(v.y) * w, raw(v.z) * w)), weight = wrap(m.weight + w))
 }
 
-// Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:272`, accumulating neighbor
-// offsets, velocities, and repulsions within a 20 m query at weight 1.
+// Gallery model, not recorded: matches the flock of the C# engine's server, accumulating neighbor offsets, velocities,
+// and repulsions within a 20 m query at weight 1.
 workload(
   x: i64 in -tried_width * one_raw..=tried_width * one_raw,
   y: i64 in -tried_width * one_raw..=tried_width * one_raw,
@@ -425,8 +425,8 @@ identity(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1)
       ).mean()
 }
 
-// Gallery model, not recorded: matches the three means in `src/Puck.World.Server/WorldPopulation.Flock.cs:272` over 16
-// neighbors within 20 m (as in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102`).
+// Gallery model, not recorded: matches the three means in the flock of the C# engine's server over 16 neighbors within
+// 20 m (as in its FixedFlockPipelineStressTests).
 workload(
   x: i64 in -tried_width * one_raw..=tried_width * one_raw,
   y: i64 in -tried_width * one_raw..=tried_width * one_raw,
@@ -469,8 +469,8 @@ example {
   clamp_length(v = (0.75, 0, -0.5)) == (0.75, 0, -0.5)
 }
 
-// Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:365`, which sums three terms of
-// length at most 1 before capping.
+// Gallery model, not recorded: matches the flock of the C# engine's server, which sums three terms of length at most
+// 1 before capping.
 workload(v: fixed64x3 in -2..=2) { clamp_length(v = v) }
 
 /// Blends neighbor [preference] with the unit directions of [goal] (scaled by [goal_weight]) and [velocity] (scaled by
@@ -550,8 +550,8 @@ example {
   raw(c) == (-23169, 23170, 0)
 }
 
-// Gallery model, not recorded: matches `src/Puck.World.Server/WorldPopulation.Flock.cs:365` on the ground plane with
-// goal and inertia weights of 1.
+// Gallery model, not recorded: matches the flock of the C# engine's server on the ground plane with goal and inertia
+// weights of 1.
 workload(preference: fixed64x3 in -1..=1, velocity: fixed64x3 in -1..=1, goal: fixed64x3 in -1..=1) {
   blend(preference = preference, velocity = velocity, goal = goal, plane = (0, 1, 0), goal_weight = 1, inertia = 1)
 }
@@ -696,9 +696,9 @@ example {
   d.trials(seed = 6, case = (h) { evaluated(h, &d) }) == 0xCB8803EE2EFC4FC1
 }
 
-// Gallery model, not recorded: matches `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:102` and
-// `src/Puck.World.Server/WorldPopulation.Flock.cs:272` (16 neighbors within 20 m, all weights 1, separation radius 1).
-// Grid offsets jitter each neighbor by up to 0.5 m so some enter the radius; speeds are capped at 1 m/s.
+// Gallery model, not recorded: matches the C# engine's FixedFlockPipelineStressTests and the flock of its server (16
+// neighbors within 20 m, all weights 1, separation radius 1). Grid offsets jitter each neighbor by up to 0.5 m so some
+// enter the radius; speeds are capped at 1 m/s.
 workload crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
   d.seed = seed
@@ -722,8 +722,8 @@ workload crowd(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   evaluate(own = 0, velocity = heading, goal = (0, 0, 1), plane = plane, neighbors = scene, weights = w)
 }
 
-// Gallery model, not recorded: matches the coincident crowd layout in
-// `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:58`, with all 16 neighbors at offset zero.
+// Gallery model, not recorded: matches the coincident crowd layout in the C# engine's FixedFlockPipelineStressTests,
+// with all 16 neighbors at offset zero.
 workload huddle(seed: u64, grounded: bool, heading: fixed64x3 in -1..=1) {
   let d = stack(Draws)
   d.seed = seed
@@ -813,9 +813,9 @@ fn agent(
   )
 }
 
-// Gallery model, not recorded: matches the per-agent step shape in
-// `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77` (budget 32, 16 nearest within 20 m, all weights 1)
-// over [SpatialGrid.stress] (256 agents in one cell), with neighbor velocities within 0.5 m/s per lane.
+// Gallery model, not recorded: matches the per-agent step shape in the C# engine's FixedFlockPipelineStressTests
+// (budget 32, 16 nearest within 20 m, all weights 1) over [SpatialGrid.stress] (256 agents in one cell), with neighbor
+// velocities within 0.5 m/s per lane.
 workload(i: u64 in 0..tried_agents, tick: u64 in 0..1024, grounded: bool) {
   let agents = stack([SpatialGrid.Point; tried_agents])
   let placed = stack([SpatialGrid.CellEntry; tried_agents])
@@ -896,7 +896,7 @@ example {
   stress(count = 64, steps = 4, together = true, grounded = true) == 0xF3B03AACB8E29568
 }
 
-// The flight of `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs`.
+// The flight of the C# engine's FixedFlockPipelineStressTests.
 fn stressed(grounded: bool) -> Flight {
   return Flight(
     plane = if grounded then (0, 1, 0) else (0, 0, 0),
