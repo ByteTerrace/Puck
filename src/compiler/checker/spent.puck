@@ -2957,8 +2957,9 @@ positional fn since_of(c: &Checking.Checking, w: &Work, when: u32, holders: u64)
   return Since()
 }
 
-// What a call puts at [into], [by] into the whole value there.
-struct Put { into: Checking.Spot by: u32 seen: Seen }
+// What a call puts at [into], [by] into the whole value there: in each thing that it may be handed, or in the thing
+// [only] of them if that is not [nowhere].
+struct Put { into: Checking.Spot by: u32 seen: Seen only: u32 = nowhere }
 
 // The things that the block with the number [name] is of the call at hand.
 struct Block { name: u32 set: u64 }
@@ -3241,7 +3242,11 @@ positional fn spoil(c: &Checking.Checking, w: &Work, tells: [Checking.Told], is:
     let row = stack(Row(one = one, left = one.mask))
     while next_place(&row) bound 256 {
       // Of a place that lies nobody knows where in what the call is handed, this alone is known: it was let go.
-      if is_lost(&c, &w, row.one.into) { w.gap = .place } else { put_at(&c, &w, row.one.into, 0, Seen(over = w.at)) }
+      if is_lost(&c, &w, row.one.into) {
+        w.gap = .place
+      } else {
+        put_at(&c, &w, row.one.into, 0, Seen(over = w.at), nowhere)
+      }
     }
   }
 }
@@ -3439,6 +3444,23 @@ positional fn find(c: &Checking.Checking, w: &Work, puts: &Lists.List(Put), one:
     }
     return
   }
+  // A view that shows what another one of the same struct showed: where the call may be handed one of several structs,
+  // each has what was its own.
+  if one.does == .shows and one.from.key == one.into.key and one.from.deep == 1 and not one.anew {
+    let given = w.leads[argument(&w, one.from.key).from] else Lead()
+    var left = known(&w, given.set)
+    if left != 0 and not w.sets.alone(left) {
+      let at = place_in(&c, &w, one.from, 0)
+      while left != 0 bound nowhere {
+        let k = PlaceSets.head(left)
+        left = w.sets.tail(left)
+        let from = place_at(&w, k, at)
+        let seen = only_if(&c, &w, content(&c, &w, from.of, from.at), condition(&w, k))
+        put(&c, &puts, Put(into = one.into, by = 0, seen = seen, only = k))
+      }
+      return
+    }
+  }
   if one.does == .takes and one.mask != 0 {
     let row = stack(Row(one = one, left = one.mask))
     let seen = shown_by(&c, &w, one, 0)
@@ -3552,15 +3574,20 @@ positional fn empty(w: &Work, of: u32) {
 // Puts what a call shows where it does, first what lies nearer.
 positional fn put_all(c: &Checking.Checking, w: &Work, all: [Put]) {
   for one in all {
-    if one.into.deep == 1 and one.into.key < Checking.result_key { put_at(&c, &w, one.into, one.by, one.seen) }
+    if one.into.deep == 1 and one.into.key < Checking.result_key {
+      put_at(&c, &w, one.into, one.by, one.seen, one.only)
+    }
   }
   for one in all {
-    if one.into.deep > 1 or one.into.key == Checking.block_key { put_at(&c, &w, one.into, one.by, one.seen) }
+    if one.into.deep > 1 or one.into.key == Checking.block_key {
+      put_at(&c, &w, one.into, one.by, one.seen, one.only)
+    }
   }
 }
 
-// Has the place [into] of a call, or [by] into the whole value there, maybe hold [seen] too.
-positional fn put_at(c: &Checking.Checking, w: &Work, into: Checking.Spot, by: u32, seen: Seen) {
+// Has the place [into] of a call, or [by] into the whole value there, maybe hold [seen] too: in each thing that the
+// call is handed there, or in the thing [only] of them if that is not [nowhere].
+positional fn put_at(c: &Checking.Checking, w: &Work, into: Checking.Spot, by: u32, seen: Seen, only: u32) {
   if into.key == Checking.block_key {
     for k in 0..w.took.count {
       let one = w.took.get(k) else { break }
@@ -3569,7 +3596,12 @@ positional fn put_at(c: &Checking.Checking, w: &Work, into: Checking.Spot, by: u
     return
   }
   let at = if into.deep == 1 then place_in(&c, &w, into, by) else plus(into.within, by)
-  put_in(&c, &w, holders(&c, &w, into), at, seen)
+  if only == nowhere {
+    put_in(&c, &w, holders(&c, &w, into), at, seen)
+    return
+  }
+  let set = if into.deep < 2 then bit(only) else seen_in(&c, &w, bit(only), place_in(&c, &w, into, 0)).set
+  put_in(&c, &w, set, at, seen)
 }
 
 positional fn put_in(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen: Seen) {
@@ -3942,10 +3974,12 @@ positional fn note(c: &Checking.Checking, w: &Work, one: Checking.Told) {
   if (one.does == .shows or one.does == .takes) and one.from.key == one.into.key {
     let own = w.thing(seek(&w, Thing(sort = .param, of = one.into.key)))
     if own.type != 0 and own.stride == 0 {
-      // Where that can be one of several, those who call this function hear which one it is.
+      // Where that can be one of several, those who call this function hear which one it is. They also hear of a view
+      // that shows what another one of the struct showed as the function began: that may be over where it is called.
       w.fills = true
       if one.from.deep != 1 { return }
-      if one.into.deep == 1 and is_split(&c, own, one.into.at) { tell(&c, &w, one) }
+      let is_copy = one.does == .shows and not one.anew
+      if is_copy or (one.into.deep == 1 and is_split(&c, own, one.into.at)) { tell(&c, &w, one) }
       if one.during { return }
       let fact = Checking.Fact(
         type = own.type,
