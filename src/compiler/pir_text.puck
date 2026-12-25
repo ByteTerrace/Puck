@@ -772,7 +772,7 @@ positional fn give_types(s: &Scribe, step: Pir.Step, gives: Steps.Gives, first: 
   if count != wanted { s.miss(.results) }
   if gives == .nothing or gives == .listed or gives == .said { return }
   if gives == .carried {
-    s.set_type(at, Pir.single(kind = .u64))
+    s.set_type(at, s.operand_type(first))
     s.set_type(wrap(at + 1), Pir.single(kind = .bool))
   } else {
     s.set_type(at, gives.given(s.operand_type(first), s.operand_type(wrap(first + 1))))

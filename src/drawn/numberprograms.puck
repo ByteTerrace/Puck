@@ -13,6 +13,7 @@ export enum Kind: u8 {
   bits = 0      /// Single bits, masks and fields, and conditions on them.
   pressed = 1   /// Many shifts of wide numbers in loops, so that registers are short.
   compared = 2  /// Comparisons with each other and with constants.
+  checked = 3   /// Sums, differences and products that may not fit their type.
 }
 
 // What a value is. `Q` is a question, `A` and `B` are values, `C` is a count, `K` and `L` are numbers, and `T` is the type.
@@ -41,23 +42,33 @@ export enum Makes: u8 {
   least = 21
   most = 22
   chosen = 23
+  lone = 24
+  sum_or = 25         // The other one where it does not fit the type.
+  difference_or = 26
+  product_or = 27
   // Questions.
-  less = 24
-  same = 25
-  other = 26
-  more = 27
-  at_most = 28
-  at_least = 29
-  is_set = 30
-  is_clear = 31
-  is_single = 32
-  is_turn = 33
-  all = 34
-  any = 35
-  // The opposite of the answer `A`, asked of the answer itself.
-  is_not = 36
-  is_no = 37
-  denied = 38
+  less = 28
+  same = 29
+  other = 30
+  more = 31
+  at_most = 32
+  at_least = 33
+  is_set = 34
+  is_clear = 35
+  is_single = 36
+  is_turn = 37
+  all = 38
+  any = 39
+  meets = 40
+  misses = 41
+  handed = 42     // By a function.
+  // Questions about the answers `A` and `B`.
+  is_not = 43
+  is_no = 44
+  denied = 45
+  is_yes = 46
+  agrees = 47
+  differs = 48
 }
 
 // Whether it is a question.
@@ -87,6 +98,10 @@ const spellings: [Spelling] = [
   Spelling(makes = .least, text = "min(A, B)"),
   Spelling(makes = .most, text = "max(A, B)"),
   Spelling(makes = .chosen, text = "(if Q then A else B)"),
+  Spelling(makes = .lone, text = "(1T << C)"),
+  Spelling(makes = .sum_or, text = "(own#(x = A) + own#(x = B) else B)"),
+  Spelling(makes = .difference_or, text = "(own#(x = A) - own#(x = B) else A)"),
+  Spelling(makes = .product_or, text = "(own#(x = A) * own#(x = B) else K)"),
   Spelling(makes = .less, text = "A < B"),
   Spelling(makes = .same, text = "A == B"),
   Spelling(makes = .other, text = "A != B"),
@@ -99,15 +114,22 @@ const spellings: [Spelling] = [
   Spelling(makes = .is_turn, text = "i != K"),
   Spelling(makes = .all, text = "(A and B)"),
   Spelling(makes = .any, text = "(A or B)"),
+  Spelling(makes = .meets, text = "A & B != 0"),
+  Spelling(makes = .misses, text = "A & B == 0"),
+  Spelling(makes = .handed, text = "has#(x = A, bit = B)"),
   Spelling(makes = .is_not, text = "((A) == false)"),
   Spelling(makes = .is_no, text = "((A) != true)"),
-  Spelling(makes = .denied, text = "(not (A))")
+  Spelling(makes = .denied, text = "(not (A))"),
+  Spelling(makes = .is_yes, text = "((A) == true)"),
+  Spelling(makes = .agrees, text = "((A) == (B))"),
+  Spelling(makes = .differs, text = "((A) != (B))")
 ]
 
 // What each kind draws from. What stands more than once comes more often.
 const of_bits: [Makes] = [
   .both, .either, .one_of, .not_second, .down, .down, .up_down, .below, .below, .below_too, .set, .set, .clear, .clear,
-  .flip, .flip, .without_lowest, .lowest, .up_to_lowest, .sum, .difference, .turned, .least, .chosen
+  .flip, .flip, .lone, .lone, .lone, .lone, .without_lowest, .lowest, .up_to_lowest, .sum, .difference, .turned, .least,
+  .chosen
 ]
 const of_pressed: [Makes] = [
   .both, .either, .one_of, .one_of, .down, .down, .up, .up, .up_down, .below, .below, .below_too, .below_too, .clear,
@@ -116,9 +138,17 @@ const of_pressed: [Makes] = [
 const of_compared: [Makes] = [
   .both, .sum, .sum, .difference, .down, .one_of, .least, .most, .chosen, .chosen, .chosen, .product
 ]
-const asked_of_bits: [Makes] = [
-  .is_set, .is_set, .is_clear, .is_clear, .is_single, .less, .same, .same, .other, .other, .more, .at_most, .at_least
+const of_checked: [Makes] = [
+  .sum_or, .sum_or, .sum_or, .difference_or, .difference_or, .difference_or, .product_or, .product_or, .sum,
+  .difference, .product, .down, .one_of, .both, .least, .most, .chosen
 ]
+const asked_of_bits: [Makes] = [
+  .is_set, .is_set, .is_clear, .is_clear, .meets, .meets, .misses, .handed, .handed, .is_single, .less, .same, .same,
+  .other, .other, .more, .at_most, .at_least
+]
+// What reads a bit that is shared.
+const of_shared: [Makes] = [.either, .not_second, .one_of, .both, .chosen, .chosen]
+const asked_of_shared: [Makes] = [.meets, .misses, .handed]
 const asked_of_compared: [Makes] = [.same, .less, .other, .more, .at_most, .at_least]
 
 // How far something is shifted, or which bit is meant.
@@ -163,11 +193,15 @@ export struct Program {
   numbers: Lists.List(u32)          // The words of the constants, as many for each value.
   steps: Lists.List(Step)
   fresh: u32                        // What was made before this and has no name is of an earlier z.
+  bit: u32                          // A lone bit that what is drawn now shall read, or 0.
   turns: u32                        // How often the loop around the step that is drawn runs, or 0.
   result: Result
   state: &[u32]
   has_left: bool
   h: u32
+  number: u32                       // Of the function that is drawn, and whether it calls the one beside it.
+  is_handed: bool
+  is_far: bool                      // Whether the examples call it through one that calls itself.
   desk: WideNumbers.Desk
   body: Sheets.Sheet
   asks: Sheets.Sheet                // The examples.
@@ -229,13 +263,18 @@ export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
 
 positional fn draw_function(p: &Program, number: u32) {
   p.type = if p.kind == .bits then any_type[p.drawn.below(clamp(length(any_type)))]
+      else if p.kind == .checked then any_type[p.drawn.below(10)]
       else wide_type[p.drawn.below(clamp(length(wide_type)))]
   p.values = Lists.List(memory = [])
   p.numbers = Lists.List(memory = [])
   p.steps = Lists.List(memory = [])
   p.body.begin(p.room)
   p.fresh = 0
+  p.bit = 0
   p.turns = 0
+  p.number = number
+  p.is_handed = false
+  p.is_far = not p.drawn.is_so(25)
   for name in stack(["x", "y", "z"]) {
     let _ = put_value(&p, Value(text = name, is_named = true))
   }
@@ -244,10 +283,25 @@ positional fn draw_function(p: &Program, number: u32) {
   p.result = if result < 3 then .z else if result == 3 then .h else .are_same
   if p.kind == .pressed or p.drawn.is_so(30) { draw_loop(&p) } else { draw_block(&p, 1 + p.drawn.below(5), 0) }
   if p.drawn.is_so(20) { draw_statement(&p, 0) }
-  write_head(&p, number)
+  if p.kind == .checked {
+    // The compiler refuses an `else` where it knows that the sum fits. It knows nothing of what a function gives.
+    p.sheet.count("fn own", number)
+    WideNumbers.write_name(&p.sheet, "(x: ", p.type)
+    WideNumbers.write_name(&p.sheet, ") -> ", p.type)
+    p.sheet.put(" { return x }\n")
+  }
+  if p.is_handed {
+    p.sheet.count("fn has", number)
+    WideNumbers.write_name(&p.sheet, "(x: ", p.type)
+    WideNumbers.write_name(&p.sheet, ", bit: ", p.type)
+    p.sheet.put(") -> bool { return x & bit != 0 }\n")
+  }
+  write_head(&p, "fn f", number, false)
+  p.sheet.put(" {\n  var z = x\n  var h: u32 = 0\n")
   p.sheet.put(p.body.text.used())
   write_result(&p, "  return ", &p.sheet.text)
   p.sheet.put("\n}\n")
+  if p.is_far { write_far(&p, number) }
   p.state = p.room.zeros(sat(p.values.count * words))
   for i in 0..8 {
     let group = p.drawn.open()
@@ -355,19 +409,19 @@ positional fn place(p: &Program, one: Value, named: bool, level: u32) -> u32 {
   text.begin(p.room)
   spell(&p, one, &text)
   let whole = text.text.used()
-  let is_named = not is_asked(one.makes) and (named or length(whole) > longest)
+  let is_named = named or length(whole) > longest
   let done = stack(one)
   done.text = whole
   done.is_named = is_named
   if is_named {
     let name = stack(Sheets.Sheet)
     name.begin(p.room)
-    name.count("t", own)
+    name.count(if is_asked(one.makes) then "q" else "t", own)
     done.text = name.text.used()
     indent(&p, level)
     p.body.put("let ")
     p.body.put(done.text)
-    WideNumbers.write_name(&p.body, ": ", p.type)
+    if is_asked(one.makes) { p.body.put(": bool") } else { WideNumbers.write_name(&p.body, ": ", p.type) }
     p.body.put(" = ")
     p.body.put(whole)
     p.body.put("\n")
@@ -388,6 +442,8 @@ positional fn spell(p: &Program, one: Value, to: &Sheets.Sheet) {
       to.put(text_of(&p, one.b))
     } else if c == 'Q' {
       to.put(text_of(&p, one.asked))
+    } else if c == '#' {
+      to.count("", p.number)
     } else if c == 'K' {
       to.count("", one.k)
     } else if c == 'L' {
@@ -413,13 +469,35 @@ positional fn spell(p: &Program, one: Value, to: &Sheets.Sheet) {
 }
 
 positional fn draw_question(p: &Program, level: u32) -> u32 {
-  let own = draw_asked(&p, level)
-  if not p.drawn.is_so(30) { return own }
-  let other = draw_asked(&p, level)
-  return place(&p, Value(makes = if p.drawn.is_so(50) then .any else .all, a = own, b = other), false, level)
+  var own = draw_asked(&p, level)
+  if p.drawn.is_so(30) {
+    let other = draw_asked(&p, level)
+    own = place(&p, Value(makes = if p.drawn.is_so(50) then .any else .all, a = own, b = other), false, level)
+  }
+  if p.drawn.is_so(25) {
+    let how = p.drawn.below(4)
+    let other = if how < 2 then own else draw_asked(&p, level)
+    let makes: Makes = if how == 0 then .is_no else if how == 1 then .is_yes else if how == 2 then .agrees else .differs
+    own = place(&p, Value(makes = makes, a = own, b = other), p.drawn.is_so(30), level)
+  }
+  return own
+}
+
+// The last answer with a name that still means something, or 0.
+positional fn named_answer(p: &Program) -> u32 {
+  var last: u32 = 0
+  for k in 0..p.values.count {
+    let one = p.values.get(k) else { break }
+    if is_asked(one.makes) and one.is_named and not one.is_gone { last = k }
+  }
+  return last
 }
 
 positional fn draw_asked(p: &Program, level: u32) -> u32 {
+  if p.drawn.is_so(15) {
+    let last = named_answer(&p)
+    if last != 0 { return last }
+  }
   let one = stack(Value)
   let from = if p.kind == .compared then asked_of_compared else asked_of_bits
   one.makes = from[p.drawn.below(clamp(length(from), 1, 64))]
@@ -430,15 +508,20 @@ positional fn draw_asked(p: &Program, level: u32) -> u32 {
   }
   one.a = pick(&p, false)
   one.b = pick(&p, true)
+  if p.bit != 0 and p.drawn.is_so(70) {
+    one.makes = asked_of_shared[p.drawn.below(clamp(length(asked_of_shared), 1, 64))]
+    one.b = p.bit
+  }
   if one.makes == .is_set or one.makes == .is_clear { draw_counts(&p, &one) }
-  return asked_again(&p, place(&p, one, false, level), level)
+  if one.makes == .handed { p.is_handed = true }
+  return asked_again(&p, place(&p, one, p.drawn.is_so(20), level), level)
 }
 
 // Now and then asks about the answer `own` itself, in one of the ways that say its opposite. A question's answer that is
 // compared once more is a value of its own, and what then asks about that value takes the question into itself: a test
 // of one bit became a comparison with the bit's number there once.
 positional fn asked_again(p: &Program, own: u32, level: u32) -> u32 {
-  if not p.drawn.is_so(25) { return own }
+  if not p.drawn.is_so(if p.bit != 0 then 60 else 25) { return own }
   let way = p.drawn.below(3)
   let makes: Makes = if way == 0 then .is_not else if way == 1 then .is_no else .denied
   return place(&p, Value(makes = makes, a = own), false, level)
@@ -446,12 +529,22 @@ positional fn asked_again(p: &Program, own: u32, level: u32) -> u32 {
 
 positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
   let one = stack(Value)
-  let from = if p.kind == .bits then of_bits else if p.kind == .pressed then of_pressed else of_compared
+  let from = if p.kind == .bits then of_bits
+      else if p.kind == .pressed then of_pressed
+      else if p.kind == .checked then of_checked
+      else of_compared
   one.makes = from[p.drawn.below(clamp(length(from), 1, 64))]
-  if one.makes == .chosen { one.asked = draw_question(&p, level) }
   one.a = pick(&p, false)
   one.b = pick(&p, one.makes != .not_second)
+  if p.bit != 0 and p.drawn.is_so(70) {
+    one.makes = of_shared[p.drawn.below(clamp(length(of_shared), 1, 64))]
+    one.b = p.bit
+  }
   draw_counts(&p, &one)
+  if one.makes == .chosen {
+    one.asked = draw_question(&p, level)
+    one.b = pick(&p, true)
+  }
   if one.makes == .below_too and one.counts == .fixed { one.counts = .n }
   if one.makes == .turned { one.k = max(one.k, 1) }
   return place(&p, one, named, level)
@@ -461,11 +554,19 @@ positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
 positional fn draw_values(p: &Program, level: u32) -> u32 {
   let count = p.drawn.below(5)
   var last = pick(&p, false)
+  // One bit for several readers, which can take its number instead.
+  let is_shared = p.kind == .bits and p.drawn.is_so(60)
+  if is_shared {
+    let one = stack(Value(makes = .lone))
+    draw_counts(&p, &one)
+    p.bit = place(&p, one, true, level)
+  }
   for _ in 0..count {
     let group = p.drawn.open()
     last = draw_value(&p, level, p.drawn.is_so(30))
     p.drawn.close(group)
   }
+  if is_shared { p.bit = 0 }
   return last
 }
 
@@ -579,23 +680,39 @@ positional fn write_result(p: &Program, before: [u8], to: &Lists.List(u8)) {
   p.room.push_all(&to, if p.result == .z then "z" else if p.result == .h then "h" else "z == is_z and h == is_h")
 }
 
-positional fn write_head(p: &Program, number: u32) {
-  p.sheet.count("fn f", number)
+// Writes the parameters of a function and what it returns. One that calls itself takes also how deep it is.
+positional fn write_head(p: &Program, before: [u8], number: u32, far: bool) {
+  p.sheet.count(before, number)
   WideNumbers.write_name(&p.sheet, "(x: ", p.type)
   WideNumbers.write_name(&p.sheet, ", y: ", p.type)
   p.sheet.count(", n: u32 in 0..", p.type.bits)
   p.sheet.count(", m: u32 in 0..", p.type.bits)
   if p.result == .are_same {
     WideNumbers.write_name(&p.sheet, ", is_z: ", p.type)
-    p.sheet.put(", is_h: u32) -> bool {\n")
+    p.sheet.put(", is_h: u32")
+  }
+  if far { p.sheet.put(", deep: u32 in 0..2") }
+  if p.result == .are_same {
+    p.sheet.put(") -> bool")
   } else if p.result == .h {
-    p.sheet.put(") -> u32 {\n")
+    p.sheet.put(") -> u32")
   } else {
     WideNumbers.write_name(&p.sheet, ") -> ", p.type)
-    p.sheet.put(" {\n")
   }
-  p.sheet.put("  var z = x\n")
-  p.sheet.put("  var h: u32 = 0\n")
+}
+
+// Writes a function that calls itself once and then the function [number]. The compiler does not take such a one into
+// the example, where it would work out the answer from the literals and leave no code to try.
+positional fn write_far(p: &Program, number: u32) {
+  let names = if p.result == .are_same then "(x = x, y = y, n = n, m = m, is_z = is_z, is_h = is_h"
+      else "(x = x, y = y, n = n, m = m"
+  write_head(&p, "fn far", number, true)
+  p.sheet.put(" depth deep + 1 {\n  if deep > 0 { return ")
+  p.sheet.count("far", number)
+  p.sheet.put(names)
+  p.sheet.count(", deep = deep - 1) }\n  return f", number)
+  p.sheet.put(names)
+  p.sheet.put(")\n}\n")
 }
 
 positional fn put_state(p: &Program, value: u32, i: u32, word: u32) {
@@ -630,7 +747,7 @@ positional fn draw_call(p: &Program, number: u32) {
   let n = draw_count(&p)
   let m = draw_count(&p)
   let ask = &p.asks
-  ask.count("  f", number)
+  ask.count(if p.is_far then "  far" else "  f", number)
   ask.put("(x = ")
   write_state(&p, given_x)
   p.asks.put(", y = ")
@@ -642,12 +759,12 @@ positional fn draw_call(p: &Program, number: u32) {
     p.asks.put(", is_z = ")
     write_state(&p, given_z)
     p.asks.count(", is_h = ", p.h)
-    p.asks.put(")\n")
+    p.asks.put(if p.is_far then ", deep = 1)\n" else ")\n")
   } else if p.result == .h {
-    p.asks.count(") == ", p.h)
+    p.asks.count(if p.is_far then ", deep = 1) == " else ") == ", p.h)
     p.asks.put("\n")
   } else {
-    p.asks.put(") == ")
+    p.asks.put(if p.is_far then ", deep = 1) == " else ") == ")
     write_state(&p, given_z)
     p.asks.put("\n")
   }
@@ -794,9 +911,29 @@ positional fn work(p: &Program, own: u32, n: u32, m: u32, turn: u32) {
       if state_word(&p, one.asked, 0) == 0 { load(&p, b, b) }
       p.desk.work(.first, p.type)
     }
-    given, known, less, same, other, more, at_most, at_least, is_set, is_clear, is_single, is_turn, all, any, is_not, is_no, denied {
-      return
+    sum_or, difference_or, product_or {
+      // Whether it fits shows in twice the bits.
+      let wide = WideNumbers.Type(bits = 256, is_signed = p.type.is_signed)
+      p.desk.work(
+        if one.makes == .sum_or then .sum else if one.makes == .difference_or then .difference else .product,
+        wide,
+      )
+      go_on(&p)
+      p.desk.work(.first, p.type)
+      if any(for i in 0..words { p.desk.a[i] != p.desk.to[i] }) {
+        let other = if one.makes == .sum_or then b else a
+        load(&p, other, other)
+        if one.makes == .product_or { for i in 0..words { p.desk.a[i] = if i == 0 then one.k else 0 } }
+        p.desk.work(.first, p.type)
+      }
     }
+    lone {
+      put_bit(&p, by)
+      for i in 0..words { p.desk.a[i] = 0 }
+      p.desk.work(.either, p.type)
+    }
+    given, known, less, same, other, more, at_most, at_least, is_set, is_clear, is_single, is_turn, all, any { return }
+    meets, misses, handed, is_no, is_yes, agrees, differs, is_not, denied { return }
   }
   keep(&p, own)
 }
@@ -826,6 +963,13 @@ positional fn is_so(p: &Program, one: Value, by: u32, turn: u32) -> bool {
   let second = state_word(&p, one.b, 0) != 0
   if one.makes == .all { return first and second }
   if one.makes == .any { return first or second }
+  if one.makes == .is_yes { return first }
+  if one.makes == .agrees { return first == second }
+  if one.makes == .differs { return first != second }
+  if one.makes == .meets or one.makes == .misses or one.makes == .handed {
+    let meets = any(for i in 0..words { state_word(&p, one.a, i) & state_word(&p, one.b, i) != 0 })
+    return meets == (one.makes != .misses)
+  }
   if one.makes == .is_set or one.makes == .is_clear {
     let is_set = (state_word(&p, one.a, by / 32) >> (by % 32)) & 1 == 1
     return is_set == (one.makes == .is_set)

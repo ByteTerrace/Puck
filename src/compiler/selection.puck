@@ -1464,8 +1464,6 @@ positional fn turned(s: &Work, x: Pair, sign: Operations.Operand, most: i256, si
   return if sizes then made else s.turned_pair(made, x)
 }
 
-positional fn width_of(c: u256) -> u32 in 0..=256 { return 256 - lzcnt(c) }
-
 // `2^bits / c`, rounded up, for a [c] that is no power of two.
 positional fn inverse(bits: u32 in 128..=256, c: u256) -> u256 {
   return wrap((greatest(u256) >> min(256 - bits, 255)) / max(c, 1) + 1)
@@ -1480,7 +1478,7 @@ positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256
   var c: u256 = max(divisor, 1)
   for _ in 0..256 {
     if c > most { return Pair() }
-    if Bits.is_power_of_two(x = c) { return s.right(x, sat(width_of(c) - 1)) }
+    if Bits.is_power_of_two(x = c) { return s.right(x, sat(Bits.bit_length(x = c) - 1)) }
     if most <= greatest(u64) { return Pair(low = s.word(.divide, .u64, x.low, number(wrap(u64(c))))) }
     for n in 0..128 {
       let m = inverse(128 + n, c)
@@ -1496,7 +1494,7 @@ positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256
     c = c >> 1
   }
   // The multiplier has 129 bits. Its top one stands for `x`, and the mean `(x - p) / 2 + p` has no carry to lose.
-  let bits = min(width_of(c), 128)
+  let bits = min(Bits.bit_length(x = c), 128)
   let p = s.high_part(x, wrap(u128(wrap(inverse(128 + bits, c) - (1u256 << 128)))))
   let half = s.right(s.arithmetic(.subtract, .wrap, .u128, x, p), 1)
   return s.right(s.arithmetic(.add, .wrap, .u128, half, p), sat(bits - 1))
@@ -2849,7 +2847,7 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
     let first = s.one(s.read_at(step, 1))
     if op == .stamp {
       // Which counter it is goes with the operation, which reads no register for it.
-      let which: i32 = if is_number(first) then wrap(i32(first.number & 0xFF)) else 0
+      let which: i32 = if is_number(first) then wrap(i32(first.number)) else 0
       s.memory(
         Operations.Operation(number = which, code = .atomic, kind = .u64, op = op),
         [s.one(value)],
@@ -3078,12 +3076,14 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     )
     return
   }
-  if op == .add_carry or op == .subtract_borrow {
+  if op.has_carry() {
     let out = wrap(value + 1)
     s.define(value)
     s.define(out)
-    let row = Operations.Operation(code = .carry, kind = .u64, op = if op == .add_carry then .add else .subtract)
-    s.add(row, [s.one(value), s.one(out)], [s.one(a), s.one(b), s.one(s.read_at(step, 2))])
+    let does: Pir.Op = if op == .add_carry then .add else if op == .subtract_borrow then .subtract else .multiply
+    let row = Operations.Operation(code = .carry, kind = type.kind, op = does)
+    let with = if op == .multiply_carry then no_operand else s.one(s.read_at(step, 2))
+    s.add(row, [s.one(value), s.one(out)], [s.one(a), s.one(b), with])
     return
   }
   if op == .deposit or op == .gather {

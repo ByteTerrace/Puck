@@ -1583,9 +1583,15 @@ export positional fn unasked(c: &Checking.Checking, node: u32, other: u32, found
 export positional fn unused(c: &Checking.Checking, node: u32, found: Checking.Found) {
   // Recovery may lose the destination of a match after an earlier arm failed. Its other arms still give values.
   if c.telling and c.kind(node) == .Value {
-    let arm = c.tree.parent(c.tree.parent(node))
+    var arm = c.tree.parent(c.tree.parent(node))
     if c.kind(arm) == .Arm or c.kind(arm) == .Otherwise {
-      let choice = c.tree.parent(arm)
+      var choice = c.tree.parent(arm)
+      // An arm of another `match` can end with this one.
+      while c.kind(c.tree.parent(choice)) == .Block bound Pir.nowhere {
+        arm = c.tree.parent(c.tree.parent(choice))
+        if c.kind(arm) != .Arm and c.kind(arm) != .Otherwise { break }
+        choice = c.tree.parent(arm)
+      }
       let parent = c.kind(c.tree.parent(choice))
       if (parent == .Let or parent == .Var or parent == .Assign or parent == .Return) and has_error(&c, choice) {
         let _ = c.fault(node)
@@ -2213,13 +2219,13 @@ export positional fn hide(c: &Checking.Checking, node: u32) {
   )
 }
 
-/// Tells that the `match` [node] is over [found], which is no enum.
+/// Tells that the `match` [node] is over [found], which is no enum and no whole number.
 export positional fn matched(c: &Checking.Checking, node: u32, found: Checking.Found) {
   let what = c.first(node)
   if c.row(found.type).is.form == .maybe or c.row(found.type).is.marks & .optional != .none {
     if not start(&c, what) { return }
     let of = c.tree.span(what)
-    let say = "This value may be `none`, and `match` needs an enum\nhelp: Open it first, as in `if let one = {}`."
+    let say = "This value may be `none`, and `match` needs an enum or a whole number\nhelp: Open it first, as in `if let one = {}`."
     c.told.book.tell(.T032, of.start, of.end, say, "", "")
     return
   }
@@ -2229,7 +2235,7 @@ export positional fn matched(c: &Checking.Checking, node: u32, found: Checking.F
     .T030,
     at.start,
     at.end,
-    "`match` needs an enum, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
+    "`match` needs an enum or a whole number, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
     actual(&c, found),
     "",
   )

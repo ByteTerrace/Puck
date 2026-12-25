@@ -1,0 +1,29 @@
+/// An `else` takes the variants that no arm names, one or many. `puckc ask` of the enum or of a variant tells where.
+// puckc ask Gear
+// puckc ask Gear.back
+module Shift
+export enum Gear { back idle first second(u8) }
+
+fn moves(gear: Gear) -> bool {
+  match gear {
+    idle { return false }
+    else { return true }
+  }
+}
+
+fn ahead(gear: Gear) -> u32 {
+  return match gear {
+    first { 1 }
+    second(more) { 2 + (more & 1) }
+    idle { 0 }
+    else { 9 }
+  }
+}
+
+example {
+  moves(gear = .idle) == false
+  moves(gear = .back) == true
+  moves(gear = .second(1)) == true
+  ahead(gear = .second(1)) == 3
+  ahead(gear = .back) == 9
+}

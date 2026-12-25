@@ -5,6 +5,7 @@ module Reals
 import Bounds
 import Checking
 import Fixed
+import Integers
 import Kinds
 import Literals
 import Operators
@@ -18,12 +19,9 @@ const infinity: u32 = 0x7F800000
 positional fn near(size: u128 in 0..=greatest(i128)) -> u32 {
   let top = 127 - min(lzcnt(size), 127)
   let past = sat(top - 23)
-  let digits = u32((size >> past) & 0xFFFFFF)
-  let rest = size - ((size >> past) << past) else 0
-  let half = if past == 0 then 1 else 1u128 << sat(past - 1)
-  let is_up = rest > half or (rest == half and digits & 1 == 1)
-  // Where all digits are full the next number begins with the next exponent.
-  return wrap((digits & 0x7FFFFF) + ((top + 127) << 23) + (if is_up then 1 else 0))
+  let digits = Integers.nearest_shift(a = size, b = 1u128 << past)
+  // The first digit adds one to the exponent. Where all are full the next number begins with the one behind that.
+  return wrap(u32(digits + ((top + 126) << 23)))
 }
 
 /// The number without a type [found] as a [kind], which is the nearest one.

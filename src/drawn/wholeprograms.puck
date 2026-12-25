@@ -42,6 +42,15 @@ export enum Does: u32 {
   exchanged = 25    // or two that trade places, within one struct too.
   ended = 26        // Leaves the loop around it, or this turn of it.
   passed = 27       // Goes from hand to hand in a function with a loop, which stays a call.
+  parted = 28       // Handed on by one side of a branch, and read for the last time by the other, behind a write.
+  shifted = 29      // Member by member, each from the one beside it where that has its type.
+}
+
+/// What the programs are of.
+export enum Kind: u8 {
+  closed = 0   /// Structs of many shapes, in functions that know their type.
+  open = 1     /// Large structs through functions that leave the type open.
+  turning = 2  /// Large structs that a loop carries from turn to turn.
 }
 
 export struct Step {
@@ -95,8 +104,10 @@ export struct Program {
   room: Supplies.Supply
   drawn: Decisions.Decisions
   types: WholeTypes.Types
+  is_turning: bool                  // Whether most of it is loops that carry structs.
   is_open: bool                     // Whether it calls functions with an open type,
   is_apart: bool                    // and whether these are in another module.
+  is_far: bool                      // Whether the example calls `all` through a function that calls itself.
   variables: Lists.List(Variable)
   places: Lists.List(Place)
   changes: Lists.List(Change)
@@ -115,11 +126,12 @@ export struct Program {
 const most_held: u32 = 256
 const no_loop: u32 = 2
 
-/// Draws a program from the decisions in [Program.drawn], which has begun, and writes it to [Program.sheet]. With
-/// [open] its functions leave the type open.
-export positional fn draw(p: &Program, room: Supplies.Supply, open: bool) {
+/// Draws a program of [kind] from the decisions in [Program.drawn], which has begun, and writes it to [Program.sheet].
+export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
+  let open = kind == .open
   p.room = room
   p.is_open = open
+  p.is_turning = kind == .turning
   p.variables = Lists.List(memory = [])
   p.places = Lists.List(memory = [])
   p.changes = Lists.List(memory = [])
@@ -129,7 +141,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply, open: bool) {
   p.cells = 0
   p.sheet.begin(room)
   p.is_apart = open and p.drawn.is_so(60)
-  p.types.draw(room, &p.drawn, open or p.drawn.is_so(40))
+  p.is_far = not p.drawn.is_so(25)
+  let is_even = p.is_turning and p.drawn.is_so(60)
+  p.types.draw(room, &p.drawn, open or p.is_turning or p.drawn.is_so(40), is_even)
   for k in 0..p.types.shapes.count { draw_change(&p, k) }
   draw_variables(&p)
   for v in 0..p.variables.count {
@@ -139,7 +153,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply, open: bool) {
     }
   }
   p.around = no_loop
-  draw_steps(&p, 2 + p.drawn.below(3), 9, 0)
+  if p.is_turning { draw_steps(&p, 1, 3, 0) } else { draw_steps(&p, 2 + p.drawn.below(3), 9, 0) }
   p.state = p.room.zeros(p.cells)
   p.held = p.room.zeros(3 * most_held)
   for i in 0..5 {
@@ -182,6 +196,12 @@ positional fn draw_variables(p: &Program) {
     add_variable(&p, second, 0, false)
     add_variable(&p, first, rows, false)
     add_variable(&p, second, rows, false)
+    return
+  }
+  if p.is_turning {
+    let last = count - 1
+    for _ in 0..3 + p.drawn.below(2) { add_variable(&p, last, 0, false) }
+    if p.drawn.is_so(50) { add_variable(&p, last, 1 + p.drawn.below(2), true) }
     return
   }
   let first = p.drawn.below(count)
@@ -254,15 +274,25 @@ positional fn variable_at(p: &Program, at: u32) -> u32 {
   return 0
 }
 
+positional fn is_lent_at(p: &Program, at: u32) -> bool {
+  return (p.variables.get(variable_at(&p, at)) else Variable()).is_lent
+}
+
 const closed_steps: [Does] = [
   .copied, .copied, .copied, .put, .put, .changed, .changed, .changed_in, .changed_in, .picked, .picked, .chosen,
   .swapped, .swapped, .maybe, .wrapped, .members, .members, .repeated, .repeated, .divided, .divided, .moved, .moved,
-  .exchanged, .exchanged, .ended, .ended, .passed, .passed, .passed
+  .exchanged, .exchanged, .ended, .ended, .passed, .passed, .passed, .parted, .parted
 ]
 const open_steps: [Does] = [
   .copied, .put, .changed, .handed, .handed, .picked_open, .turned, .traded, .twice, .often, .deep, .found, .boxed,
   .both, .filled, .swapped_rows, .repeated, .repeated, .divided, .moved, .exchanged, .ended, .passed, .passed, .members,
-  .members, .chosen, .swapped, .picked
+  .members, .chosen, .swapped, .picked, .parted, .parted
+]
+
+// In a loop that carries structs. The simplest first.
+const turning_steps: [Does] = [
+  .copied, .copied, .exchanged, .exchanged, .exchanged, .members, .members, .shifted, .shifted, .chosen, .passed,
+  .passed, .divided, .divided, .divided, .divided, .divided, .changed, .ended, .repeated
 ]
 
 // Draws at least [least] steps and at most [most], within [level] others.
@@ -276,8 +306,9 @@ positional fn draw_steps(p: &Program, least: u32, most: u32, level: u32 in 0..=2
 }
 
 positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - level bound 65536 {
-  let all = if p.is_open then open_steps else closed_steps
+  let all = if p.is_turning then turning_steps else if p.is_open then open_steps else closed_steps
   var does = all[p.drawn.below(clamp(max(length(all), 1)))]
+  if p.is_turning and level == 0 and p.drawn.below(4) != 3 { does = .repeated }
   if level == 2 and (does == .repeated or does == .divided) { does = .copied }
   if p.around == no_loop and does == .ended { does = .moved }
   let at = p.steps.count
@@ -291,6 +322,9 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     one.type = member.type
     one.value = p.values.count
     p.types.draw_value(&p.drawn, member.type, &p.values)
+  } else if p.is_turning and (does == .exchanged or does == .moved) {
+    one.a = place(&p, whole)
+    for _ in 0..3 { if one.b == one.a or one.b == 0 { one.b = place(&p, whole) } }
   } else if does == .moved or does == .exchanged {
     let member = p.places.get(p.drawn.below(max(p.places.count, 1))) else Place()
     one.a = member.at
@@ -308,6 +342,10 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     one.k = p.drawn.below(max(variable.rows, 1))
     one.l = p.drawn.below(max(variable.rows, 1))
   }
+  if does == .parted {
+    // The last read of the old one goes to memory where that place is lent.
+    for _ in 0..3 { if not is_lent_at(&p, one.c) { one.c = place(&p, whole) } }
+  }
   one.times = p.drawn.below(by_argument + 1)
   one.asks = if p.drawn.below(2) == 1 then .d else .c
   if p.around != no_loop and p.drawn.is_so(60) {
@@ -315,6 +353,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     one.loop = p.around
     one.when = p.drawn.below(3)
   }
+  if does == .shifted { one.l = p.drawn.below(2) }
   if does == .members { one.k = p.drawn.below(1 << WholeTypes.most_members) }
   if does == .wrapped { one.k = p.drawn.below(by_argument + 1) }
   if does == .found and p.drawn.is_so(40) { one.k = variable.rows }
@@ -331,7 +370,7 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     if one.does == .repeated {
       let around = p.around
       p.around = level
-      draw_steps(&p, 1, 4, level + 1)
+      if p.is_turning { draw_steps(&p, 2, 6, level + 1) } else { draw_steps(&p, 1, 4, level + 1) }
       p.around = around
     }
     if one.does == .divided {
@@ -476,11 +515,34 @@ positional fn take(p: &Program, one: Step, call: Call) {
         at = sat(at + cells)
       }
     }
+    shifted {
+      read(&p, 0, one.b, count)
+      var at: u32 = 0
+      let types = p.types.members_of(one.of)
+      for i in 0..length(types) {
+        let cells = p.types.cells_of(types[i])
+        let from = beside(&p, one, wrap(u32(i)))
+        var start: u32 = 0
+        for j in 0..length(types) { if j < from { start = sat(start + p.types.cells_of(types[j])) } }
+        for j in 0..cells { p.state[one.a + at + j] = p.held[start + j] else 0 else { break } }
+        at = sat(at + cells)
+      }
+    }
     repeated { }
     divided { }
     ended { }
     passed { copy(&p, one.a, if times % 2 == 0 then one.b else one.c, count) }
     moved { copy(&p, one.a, one.b, p.types.cells_of(one.type)) }
+    parted {
+      let is_first = times % 2 == 0
+      read(&p, 1, if is_first then one.b else one.c, count)
+      if is_so {
+        store(&p, one.a, 1, count)
+      } else {
+        copy(&p, one.a, if is_first then one.c else one.b, count)
+        store(&p, one.c, 1, count)
+      }
+    }
     exchanged {
       let few = p.types.cells_of(one.type)
       read(&p, 0, one.a, few)
@@ -540,6 +602,15 @@ positional fn take(p: &Program, one: Step, call: Call) {
       store(&p, other, 0, count)
     }
   }
+}
+
+// From which member of its struct the step [one] gives the member [i]: the one beside it, if that has its type.
+positional fn beside(p: &Program, one: Step, i: u32) -> u32 {
+  let types = p.types.members_of(one.of)
+  let other: u32 = if one.l == 0 then (if i == 0 then 0 else i - 1) else sat(i + 1)
+  let own = types[i] else { return i }
+  let there = types[other] else { return i }
+  return if own == there then other else i
 }
 
 // Whether a step does [does], to the struct [of] if that is one.
@@ -660,7 +731,10 @@ positional fn write_closed(p: &Program, of: u32) {
     write_cells(&p, one.type, one.value)
     p.sheet.put(" }\n")
   }
-  for each in closed { if is_done(&p, each.does, of) { write_numbered(&p.sheet, each.text, of) } }
+  let is_parted = is_done(&p, .parted, of)
+  for each in closed {
+    if is_done(&p, each.does, of) or (is_parted and each.does == .passed) { write_numbered(&p.sheet, each.text, of) }
+  }
 }
 
 // Writes the value of [type] whose cells begin at [value].
@@ -753,6 +827,10 @@ const spellings: [Spelling] = [
   Spelling(does = .exchanged, text = "let t~ = A A = B B = t~"),
   Spelling(does = .ended, text = "if Q { E }"),
   Spelling(does = .passed, text = "A = pass#(a = B, b = C, times = T)"),
+  Spelling(
+    does = .parted,
+    text = "let t~ = pass#(a = B, b = C, times = T) if Q { A = t~ } else { A = pass#(a = C, b = B, times = T) C = t~ }",
+  ),
   Spelling(does = .changed, text = "A = change#(one = B)"),
   Spelling(does = .changed_in, text = "change_in#(one = &A)"),
   Spelling(does = .picked, text = "A = pick#(a = B, b = C, c = Q)"),
@@ -785,15 +863,17 @@ positional fn write_step(p: &Program, one: Step) {
     write_cells(&p, one.type, one.value)
     return
   }
-  if one.does == .members {
+  if one.does == .members or one.does == .shifted {
     write_place(&p, one.a, whole)
     p.sheet.count(" = S", one.of)
     p.sheet.put("(")
     for i in 0..length(p.types.members_of(one.of)) {
       p.sheet.count(if i == 0 then "m" else ", m", wrap(u32(i)))
       p.sheet.put(" = ")
-      write_place(&p, if i < 32 and (one.k >> i) & 1 == 1 then one.c else one.b, whole)
-      p.sheet.count(".m", wrap(u32(i)))
+      let own: u32 = wrap(u32(i))
+      let is_other = one.does == .members and i < 32 and (one.k >> i) & 1 == 1
+      write_place(&p, if is_other then one.c else one.b, whole)
+      p.sheet.count(".m", if one.does == .shifted then beside(&p, one, own) else own)
     }
     p.sheet.put(")")
     return
@@ -828,8 +908,8 @@ positional fn write_step(p: &Program, one: Step) {
   }
 }
 
-// What the parameters of `all` are for, and the arguments for them.
-enum Side: u8 { parameters = 0 arguments = 1 }
+// What the parameters of `all` are for, the arguments for them, and those that hand on parameters of the same names.
+enum Side: u8 { parameters = 0 arguments = 1 names = 2 }
 
 // Writes the parameters of `all` or the arguments of [call]: what each variable holds at the start, or with [after] at
 // the end.
@@ -845,7 +925,11 @@ positional fn write_side(p: &Program, side: Side, call: Call, number: u32, after
       p.sheet.put(if side == .parameters then ": " else " = ")
       let is_lent = one.comes_lent and not after
       if is_lent { p.sheet.put("&") }
-      if side == .parameters {
+      if side == .names {
+        p.sheet.count(if after then "is" else "v", v)
+        if one.rows != 0 { p.sheet.count("_", row) }
+        p.sheet.put(if after then "" else "_in")
+      } else if side == .parameters {
         p.types.write_name(&p.sheet, type)
       } else if is_lent {
         p.sheet.count("at", number)
@@ -855,6 +939,10 @@ positional fn write_side(p: &Program, side: Side, call: Call, number: u32, after
       }
     }
     if v + 1 == p.variables.count and not after {
+      if side == .names {
+        p.sheet.put(", c = c, d = d, k = k")
+        continue
+      }
       p.sheet.put(if side == .parameters then ", c: bool, d: bool, k: u32 in 0..4" else ", c = ")
       if side == .arguments {
         p.sheet.put(if call.c then "true, d = " else "false, d = ")
@@ -888,6 +976,21 @@ positional fn write_checks(p: &Program, v: u32, row: u32, at: u32, type: WholeTy
   write_path(&p, whole, at, type)
   p.sheet.count(" { bad = bad | ", 1u32 << min(v, 15))
   p.sheet.put(" }\n")
+}
+
+// Writes a function that calls itself once and then `all`. The compiler does not take such a one into the example, where
+// it would work out a part of the answer from the literals and leave no code to try.
+positional fn write_far(p: &Program) {
+  p.sheet.put("fn far(")
+  write_side(&p, .parameters, Call(), 0, false)
+  write_side(&p, .parameters, Call(), 0, true)
+  p.sheet.put(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 { return far(")
+  write_side(&p, .names, Call(), 0, false)
+  write_side(&p, .names, Call(), 0, true)
+  p.sheet.put(", deep = deep - 1) }\n  return all(")
+  write_side(&p, .names, Call(), 0, false)
+  write_side(&p, .names, Call(), 0, true)
+  p.sheet.put(")\n}\n")
 }
 
 positional fn write(p: &Program) {
@@ -940,7 +1043,9 @@ positional fn write(p: &Program) {
     if one.is_left { continue }
     for row in 0..max(one.rows, 1) { write_checks(&p, v, row, 0, WholeTypes.Type(sort = .whole, of = one.of)) }
   }
-  p.sheet.put("  return wrap(bad * 256 + u)\n}\n\nexample {\n")
+  p.sheet.put("  return wrap(bad * 256 + u)\n}\n")
+  if p.is_far { write_far(&p) }
+  p.sheet.put("\nexample {\n")
   for number in 0..p.calls.count {
     let call = p.calls.get(number) else Call()
     for v in 0..p.variables.count {
@@ -959,10 +1064,10 @@ positional fn write(p: &Program) {
         }
       }
     }
-    p.sheet.put("  all(")
+    p.sheet.put(if p.is_far then "  far(" else "  all(")
     write_side(&p, .arguments, call, number, false)
     write_side(&p, .arguments, call, number, true)
-    p.sheet.count(") == ", call.sum)
+    p.sheet.count(if p.is_far then ", deep = 1) == " else ") == ", call.sum)
     p.sheet.put("\n")
   }
   p.sheet.put("}\n")

@@ -30,6 +30,7 @@ struct Work {
   lent_vector: u8
   now: Move            // The one that is being made, if any is.
   making: bool
+  lacks: bool          // Whether a move took room in the frame though there is none.
 }
 
 const none_such: u8 = 255
@@ -48,7 +49,10 @@ positional fn mentions(m: Move) -> u32 { return bit(m.to) | bit(m.from) }
 
 positional fn lowest(set: u32) -> u8 { return if set == 0 then none_such else u8(tzcnt(set)) }
 
+// A place in the room of the frame. Where there is none, what goes there lands on the saved rbp and the return address,
+// and [make_all] says that the moves are not made.
 positional fn room_at(w: &Work, past: i32, words: u8) -> Notes.Spot {
+  if not w.spare.parked { w.lacks = true }
   return Notes.slot(5, sat(w.spare.disp + past), words)
 }
 
@@ -124,8 +128,10 @@ positional fn drop(w: &Work, k: u32) {
   sat(w.count -= 1)
 }
 
-/// Makes the moves in `moves`, whose order it changes. A zero can take the flags if they are `dead`.
-export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dead: bool) {
+/// Makes the moves in `moves`, whose order it changes. A zero can take the flags if they are `dead`. Returns `false` if
+/// they need the room in the frame and `spare` has none: what was written for them is wrong then, and whoever asked has
+/// to say so.
+export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dead: bool) -> bool {
   let w = stack(Work)
   w.moves = &moves
   w.spare = spare
@@ -180,6 +186,7 @@ export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dea
   }
   w.give_back(&n, w.borrowed)
   w.give_back(&n, w.borrowed_vector)
+  return not w.lacks
 }
 
 // Where a property has the place `k`: four registers and four slots.
@@ -206,9 +213,12 @@ positional fn arrives(drawn: u32, free: u32, parked: bool) -> bool {
       count += 1
     }
   }
+  var made_all = false
   let fits = n.supply.run(from = &arena.source, work = () {
-    make_all(&n, &moves[0..count], Spare(free = free, parked = parked, disp = if parked then -200 else 0), false)
+    let spare = Spare(free = free, parked = parked, disp = if parked then -200 else 0)
+    made_all = make_all(&n, &moves[0..count], spare, false)
   })
+  if not made_all { return false }
 
   // What each register and each slot holds, told by the number of the one that had it first.
   let holds = stack([u32; 48])
@@ -245,6 +255,10 @@ example { arrives(0xCD << 16, 1 << 8, true) }
 // Two rings of a register and a slot each, one free register and no room in the frame: the register that the first
 // ring's value waited in serves the second one. It stayed taken once, and the second value went to the return address.
 example { arrives(0x9800DC, 1 << 8, false) }
+
+// With no free register the same moves need the room in the frame, and where there is none they are not made: the
+// emitter then says that it is a fault of the compiler, where it once wrote over the frame of the caller.
+example { arrives(0x9800DC, 0, true) and not arrives(0x9800DC, 0, false) }
 
 // A ring of four registers, then two slots that change places, with room in the frame and one free register, which is
 // the lowest that no move names. The first slot's value waits in it while the other one goes from slot to slot, and
@@ -284,9 +298,12 @@ positional fn wide_arrives(drawn: u32, free: u32, parked: bool) -> bool {
       count += 1
     }
   }
+  var made_all = false
   let fits = n.supply.run(from = &arena.source, work = () {
-    make_all(&n, &moves[0..count], Spare(free = free, parked = parked, disp = if parked then -400 else 0), false)
+    let spare = Spare(free = free, parked = parked, disp = if parked then -400 else 0)
+    made_all = make_all(&n, &moves[0..count], spare, false)
   })
+  if not made_all { return false }
 
   // What each word holds, told by the number of the one that had it first.
   let holds = stack([u32; 144])

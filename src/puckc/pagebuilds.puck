@@ -14,6 +14,7 @@ import Arenas
 import Builds
 import Checkout
 import Codes
+import Commands
 import Crews
 import Growable
 import Indexes
@@ -294,7 +295,7 @@ positional fn look(r: &Run, files: [File]) -> [bool] {
     one.by = u64(address(m.system))
     m.room.push(&given, u64(address(one)))
   }
-  Crews.run(m.crew(), address(look_at), given.used())
+  Crews.run(Commands.crew(&m), address(look_at), given.used())
   for k in 0..length(all) { made[k] = all[k].is_right else { break } }
   return made
 }
@@ -349,7 +350,7 @@ export positional fn write(r: &Run) -> bool {
     room.push(&missing, Referring.Made(page = one.made.page))
     room.push(&places, k)
   }
-  Referring.make_pages(&a, &j, m.crew(), &missing.used())
+  Referring.make_pages(&a, &j, Commands.crew(&m), &missing.used())
   for n in 0..missing.count {
     let made = missing.get(n) else { break }
     let place = places.get(n) else 0

@@ -39,10 +39,7 @@ export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
   let r = stack(Texts.Cursor(rest = text))
   var has_title = false
   while length(r.rest) > 0 bound 65536 {
-    var line = r.rest
-    let end = first_position(for c in line where c == '\n') else wrap(u32(length(line)))
-    line = line[0..end] else ""
-    let _ = r.read_bytes(min(length(r.rest), u64(end) + 1))
+    var line = r.read_part('\n')
     if (line[sat(length(line) - 1)] else 0) == '\r' { line = line[0..sat(length(line) - 1)] }
     if line == "" or (line[0] else 0) == '#' { continue }
     if not has_title {

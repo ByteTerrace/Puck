@@ -444,7 +444,7 @@ export positional fn stands_for(c: &Checking.Checking, type: u32, to: u32) -> bo
 export positional fn reach(c: &Checking.Checking, found: Checking.Found) {
   if found.gives != .parts { return }
   for nth in 0..found.parts.count {
-    if let one = &c.parts.used()[found.parts.at + nth] { one.range = c.range(one) }
+    if let one = &c.parts.used()[found.parts.at + nth] { one.range = c.noted(one) }
   }
 }
 

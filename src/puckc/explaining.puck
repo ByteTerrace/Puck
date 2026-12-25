@@ -5,6 +5,7 @@ raw module Explaining
 import Builds
 import Building
 import Cases
+import Columns
 import Excerpts
 import Lists
 import Messages
@@ -125,8 +126,7 @@ positional fn say_program(p: &Excerpts.Page, text: [u8]) {
   while length(r.rest) > 0 bound greatest(u32) {
     let line = r.read_part('\n')
     sat(row += 1)
-    for k in 0..4 { if row < stack([10u64, 100, 1000, 10000])[k] { p.write(" ") } }
-    p.write_number(row)
+    Columns.put_right(&p.room, &p.text, p.room.decimal(row), 5)
     p.write(" | ")
     if length(line) > longest {
       p.write(line[0..80])

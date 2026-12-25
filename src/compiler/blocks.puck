@@ -1478,8 +1478,10 @@ positional fn leads_to(c: &Edited.Code, w: &Work, number: u32, to: u32) -> bool 
 }
 
 // Whether [number] can lie in [into], which a turn writes anew before the step [at], from its first write on: nothing
-// reads there any more what the turn found, and nothing needs [number] later. Where the sides of a branch write
-// [number], each of them has a first write, behind which nothing on that side may read what the turn found.
+// that can run behind that write reads what lay in [into] until then, and nothing needs [number] later. The write can
+// stand before a branch, and [at] on one side of it. So the other side counts as well, which the pass has not come to
+// yet, and it is not enough that no way through [at] reads there. Where the sides of a branch write [number], each of
+// them has a first write.
 positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32) -> bool {
   let root = whole(&w, number).block
   let to = whole(&w, into).block
@@ -1500,6 +1502,7 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
     let side = c.place(first).region
     if any(for had in sides.used() { had == side }) { continue }
     c.room.push(&sides, side)
+    if not is_over(&c, &w, to, first) { return false }
     // The loop within the turn that this write stands in, the outermost of them.
     var around = nowhere
     here = first

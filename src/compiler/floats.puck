@@ -3,6 +3,7 @@
 /// the rest stands in `Evaluator`.
 raw module Floats
 import Evaluator
+import Integers
 import Kinds
 import Pir
 
@@ -26,11 +27,9 @@ positional fn power(n: u32 in 0..=127) -> float32 { return real((n + 127) << 23)
 positional fn nearest(n: i256 in Evaluator.least..=Evaluator.most) -> float32 {
   let whole: u128 = wrap(u128(abs(n)))
   let shift = 104 - min(lzcnt(whole), 104)
-  let low = whole >> shift
-  let rest = wrap(whole - (low << shift))
-  let half = if shift == 0 then 1u128 else 1u128 << (wrap(shift - 1) & 127)
-  let up = rest > half or (rest == half and low & 1 == 1)
-  let near = float32(wrap(i64(low)) & 0x1FFFFFF) * power(shift) + (if up then power(shift) else 0)
+  // No more than 2 to the 24, up to which a `float32` has each number.
+  let digits = Integers.nearest_shift(a = whole, b = 1u128 << shift)
+  let near = float32(wrap(i64(digits)) & 0x1FFFFFF) * power(shift)
   return if n < 0 then -near else near
 }
 

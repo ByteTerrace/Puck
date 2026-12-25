@@ -252,6 +252,8 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
   }
   let made = fold(&c, at)
   if made != nowhere { return made }
+  let simpler = without_carry(&c, &w, at)
+  if simpler != nowhere { return simpler }
   let instead = rewritten(&c, &w, at, &found)
   if instead != nowhere { return if instead == at then after else instead }
   if op.is_comparison() and Facts.is_word(c.type(first)) and c.step(at).op == op {
@@ -311,6 +313,79 @@ positional fn fold(c: &Edited.Code, at: u32) -> u32 {
   }
   c.remove(at)
   return first
+}
+
+// Puts simpler steps in the place of the step [at] that gives a word and whether the number it stands for is past an end
+// of its type: one step without that question where the operands answer it, a shift for a product with a power of two,
+// and a sum for twice a number. Returns the first of them, or [Pir.nowhere] where all stays.
+positional fn without_carry(c: &Edited.Code, w: &Work, at: u32) -> u32 {
+  let step = c.step(at)
+  if not step.op.has_carry() { return nowhere }
+  let is_product = step.op == .multiply_carry
+  if not is_product and (Facts.constant(&c, c.read_at(at, 2)) else 1) != 0 { return nowhere }
+  let op: Pir.Op = if is_product then .multiply else if step.op == .add_carry then .add else .subtract
+  var a = c.read_at(at, 0)
+  var b = c.read_at(at, 1)
+  if op != .subtract and Facts.constant(&c, a) != none {
+    let other = a
+    a = b
+    b = other
+  }
+  let word = c.give_at(at, 0)
+  let past = c.give_at(at, 1)
+  let type = c.type(word)
+  let truth = Pir.single(kind = .bool)
+  let full = Bounds.whole(type) else { return nowhere }
+  let exact = Bounds.result(op, w.facts.range(&c, a), w.facts.range(&c, b))
+  var fits: bool? = none
+  if exact.is_empty() { return nowhere }
+  if exact.within(full) { fits = true }
+  if exact.meet(full).is_empty() { fits = false }
+  if fits == none and op == .subtract {
+    let x = w.facts.term(&c, a)
+    let y = w.facts.term(&c, b)
+    if not type.kind.is_signed() {
+      fits = w.facts.decided(.at_least, x, y, true)
+    } else if (w.facts.decided(.equal, x, y, false) else false) {
+      fits = true
+    }
+  }
+  if let known = fits {
+    let row = Pir.Step(op = op, mode = if known then .proved else .wrap, mark = step.mark)
+    let made = c.add(row, [a, b], [word], at)
+    let is_past = c.lanes_of(if known then 0 else 1, truth)
+    let _ = c.add(Pir.Step(op = .constant, extra = is_past, mark = step.mark), c.no_values(), [past], at)
+    c.remove(at)
+    return made
+  }
+  let number = Facts.constant(&c, b) else { return nowhere }
+  if not is_product or number < 2 or popcount(u128(number)) != 1 { return nowhere }
+  if number == 2 {
+    let no = c.lanes_of(0, truth)
+    let none_such = fresh(&c, &w, truth)
+    let made = c.add(Pir.Step(op = .constant, extra = no, mark = step.mark), c.no_values(), [none_such], at)
+    c.become(at, Pir.Step(op = .add_carry), [a, a, none_such])
+    return made
+  }
+  // With a sign the product with the number asks one flag, and two shifts would have to be compared.
+  if type.kind.is_signed() { return nowhere }
+  let by: i128 = tzcnt(u128(number))
+  let up = fresh(&c, &w, type)
+  let down = fresh(&c, &w, type)
+  let above = fresh(&c, &w, type)
+  let zero = fresh(&c, &w, type)
+  let made = c.add(constant_of(&c, type, by, step.mark), c.no_values(), [up], at)
+  let _ = c.add(Pir.Step(op = .shift_left, mode = .wrap, mark = step.mark), [a, up], [word], at)
+  let _ = c.add(constant_of(&c, type, wrap(i128(type.kind.width()) - by), step.mark), c.no_values(), [down], at)
+  let _ = c.add(Pir.Step(op = .shift_right, mark = step.mark), [a, down], [above], at)
+  let _ = c.add(constant_of(&c, type, 0, step.mark), c.no_values(), [zero], at)
+  let _ = c.add(Pir.Step(op = .unequal, mark = step.mark), [above, zero], [past], at)
+  c.remove(at)
+  return made
+}
+
+positional fn constant_of(c: &Edited.Code, type: Pir.Type, number: i128, mark: u32) -> Pir.Step {
+  return Pir.Step(op = .constant, extra = c.lanes_of(Evaluator.bits(type.kind, number), type), mark = mark)
 }
 
 // A new value of [type] that no other name is like.
@@ -945,7 +1020,7 @@ export positional fn say_endless(of: &Edited.Endless, text: [u8], told: &Texts.W
     let nth = rules[k]
     if any(for one in rules[0..k] { one == nth }) { continue }
     told.write(sign)
-    told.write(Rules.line_of(text, nth))
+    told.write(Texts.nth_part(text, '\n', nth))
     told.write("`")
     sign = " and `"
   }

@@ -10,8 +10,11 @@ It starts `puckc` through the [stub](../stub/README.md).
 |---|---|
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
+| `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
+| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
+| `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type |
 | `widecmp` | Compare wide numbers with each other and with constants |
 
 ## A model that shares a fault with the compiler
@@ -23,7 +26,8 @@ pass. No reader can see that from the code. Three things stand against it:
 1. Build `drawn` with the seed of `vnext`, and try another head with it.
 2. No model does wide arithmetic. That of whole structs [moves cells](wholeprograms.puck),
    and each cell holds the number of a drawn literal. That of [numbers](numberprograms.puck)
-   works on [32-bit words](widenumbers.puck) in plain steps.
+   works on [32-bit words](widenumbers.puck) in plain steps. That of [machines](machineprograms.puck)
+   adds and shifts one bit after the other, and works no flag out in a way that the programs have.
 3. Answers of Python stay as examples of those steps.
 
 ## Decisions
@@ -39,12 +43,24 @@ change places while it works, so try the small program on the compiler that you 
 A change to a kind gives other programs for the same seed. Keep a program that found
 a fault as a file in [cases](../../cases), not as a seed and a number.
 
+## Code that runs
+
+The example calls a function with literals, and the compiler can work out the answer
+from these and leave no code to try. So three in four programs call it through a
+function that calls itself, which stays a call. Before that, a wrong instruction in a
+small function never ran.
+
+`right alone, but not among the others` is no wrong answer: the compiler stopped on that
+file. Look first whether the system ended it for want of memory. Each run has four
+workers, and at the first use of a compiler in a folder each one settles the lines of
+the library with `=>`.
+
 ## Build it
 
-    bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/compiler/crews.puck src/compiler/kept_digests.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
+    bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
 
 For Windows take `src/stub/win`, `--platform windows` and `out/drawn/drawn.exe`.
-To check it, give `check` the same paths and `src/compiler` and `src/puckc`.
+To check it, give `check` the same paths.
 
 ## Try the kinds themselves
 
@@ -61,8 +77,16 @@ for structs reach:
 | Planted | Found |
 |---|---|
 | A part of a block is taken for another one, or the block is kept or shared too long | Yes |
-| `is_there` does not ask whether the other side of a branch still reads the block | Not yet: the compiler that it builds is wrong, so the draw has to be wider |
+| `is_there` does not ask whether the other side of a branch still reads the block | Seldom, by `blocks`: 2 of 1,500 programs |
+| The end of a turn writes a block while an address that a branch chose may still lead to it | By `turns`: 188 of 3,000 |
+| It writes a block while a struct moved by one member is still read from it | By `turns`: 5 of 3,000 |
+| It looks for the first write on one side of a branch only | By `turns`: 10 of 3,000 |
+| It does not ask what the other side of a later branch reads (`is_over` in `is_late`) | Seldom, by `turns`: 1 of 3,000 |
 | `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
+
+In [the common ends of blocks](../compiler/tails.puck) `common` joins them though a jump
+in them still asks for flags: `machines` finds it, in 2 of 1,500 programs, and `bitops`
+and `turns` do not.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a

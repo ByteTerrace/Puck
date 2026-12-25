@@ -1,8 +1,0 @@
-module Count
-fn f(n: u32) -> u32 {
-  var m: u32 = 0
-  match n {
-    idle { m = 1 }
-  }
-  return m
-}

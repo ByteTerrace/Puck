@@ -97,7 +97,7 @@ export positional fn run(n: &Notes.Notes, first: u32, words: Words) {
     }
   }
   for i in u64(first)..count { if notes[i].what == .load and notes[i].number == 0 { lift(&notes, i, first, &ahead) } }
-  n.rearrange(gone, ahead, [])
+  n.rearrange(gone, ahead, [], [])
 }
 
 /// The register that holds the word [disp] bytes from rbp behind all notes of [n] so far, or
