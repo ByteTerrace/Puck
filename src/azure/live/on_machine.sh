@@ -32,12 +32,31 @@ az account get-access-token --resource "$AUDIENCE" --query accessToken -o tsv | 
 blob upload --name "$place/program" --file "$PROGRAM" --no-progress -o none
 blob upload --name "$place/caller" --file "$work/caller" --no-progress -o none
 until=$(date -u -d '+15 minutes' +%Y-%m-%dT%H:%M:%SZ)
-link() { blob generate-sas --name "$place/$1" --as-user --permissions r --expiry "$until" --https-only --full-uri -o tsv | tr -d '\r'; }
+# `--full-uri` encodes the slash behind the container as well, and the service answers 400 to that.
+link() {
+  signature=$(blob generate-sas --name "$place/$1" --as-user --permissions r --expiry "$until" --https-only -o tsv | tr -d '\r')
+  echo "https://$ACCOUNT.blob.core.windows.net/$CONTAINER/$place/$1?$signature"
+}
+# Its key begins with this second by the clock here, which can be ahead of that of the service. So nothing goes to the
+# machine before the service takes both links.
+ready() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    answer=$(curl -sS -I -o "$work/head" -w '%{http_code}' "$1" || true)
+    if [ "$answer" = 200 ]; then return 0; fi
+    sleep 3
+  done
+  echo "the service does not take a link: $answer"
+  return 1
+}
+program=$(link program)
+caller=$(link caller)
+ready "$program"
+ready "$caller"
 cat > "$work/script" <<END
 umask 077
 mkdir /tmp/trials-$run && cd /tmp/trials-$run || exit 1
 trap 'rm -rf /tmp/trials-$run' EXIT
-curl -fsS -o nettrials '$(link program)' && PUCK_LIVE_CALLER="\$(curl -fsS '$(link caller)')" || exit 1
+curl -fsS -o nettrials '$program' && PUCK_LIVE_CALLER="\$(curl -fsS '$caller')" || exit 1
 chmod 700 nettrials
 export PUCK_LIVE_CALLER HOME=/tmp/trials-$run PUCK_LIVE_MACHINE=$IDENTITY PUCK_LIVE_IDENTITY=$IDENTITY
 export PUCK_LIVE_TENANT=$TENANT PUCK_LIVE_CLIENT=$CLIENT PUCK_LIVE_SCOPE=https://storage.azure.com/.default

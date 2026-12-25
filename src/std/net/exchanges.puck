@@ -65,6 +65,7 @@ export positional fn once(j: &Jobs.Job, ask: &Ask, reply: &Reply) -> bool {
     j.room.push(&all, Wires.Header(name = "User-Agent", value = j.base_of()[0].agent))
     request.headers = all.used()
   }
+  if request.proxy == "" and request.pin == "" and not Surroundings.is_page() { request.proxy = proxy_for(&j, host) }
   let is_head = request.method == "HEAD"
   if not j.wire.begin(&request, &j.room) or not j.wire.answer(is_head, &j.room) {
     let _ = j.fail_wire(host)
@@ -100,6 +101,38 @@ export positional fn once(j: &Jobs.Job, ask: &Ask, reply: &Reply) -> bool {
   }
   j.wire.finish()
   return true
+}
+
+// The proxy that the variables of the system name for [host], as other programs take it from them.
+positional fn proxy_for(j: &Jobs.Job, host: [u8]) -> [u8] {
+  let small = j.variable("https_proxy")
+  let proxy = if small != "" then small else j.variable("HTTPS_PROXY")
+  if proxy == "" { return "" }
+  let without = j.variable("no_proxy")
+  return if is_without(if without != "" then without else j.variable("NO_PROXY"), host) then "" else proxy
+}
+
+// Whether the list [names] has [host], a domain that it lies in, or `*`.
+positional fn is_without(names: [u8], host: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = names))
+  while r.rest != "" bound greatest(u32) {
+    var name = Texts.trimmed(r.read_part(','))
+    if name == "*" { return true }
+    if Texts.starts_with(text = name, front = ".") { name = name[1..] else "" }
+    if name == "" or length(name) > length(host) { continue }
+    let at = length(host) - length(name)
+    let is_end = Texts.is_same_word(a = host[at..], b = name)
+    if is_end and (at == 0 or host[at - 1] == '.') { return true }
+  }
+  return false
+}
+
+example {
+  is_without("localhost, .example.com", "a.example.com")
+  is_without("Example.com", "example.com")
+  not is_without("example.com", "notexample.com")
+  not is_without("", "example.com") and not is_without(",", "example.com")
+  is_without("a, *", "example.com")
 }
 
 // Half an answer is none.
