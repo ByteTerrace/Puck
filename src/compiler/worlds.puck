@@ -808,14 +808,23 @@ positional fn export_(w: &Work, id: u32) {
 
 // Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
 positional fn check_wish(w: &Work, id: u32, named: [u8], of: Shared) {
-  if named != "sound" and named != "mouse" and named != "over" and named != "mail" { return }
+  if named != "sound" and named != "mouse" and named != "over" and named != "mail" and named != "parting" { return }
   let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
   let is_sound = named == "sound"
-  let wants: [u8] = if is_sound then "[i16x2; " else if named == "mail" then "Mails.Box" else "bool"
+  let is_text = named == "parting"
+  let wants: [u8] = if is_sound then "[i16x2; "
+      else if is_text then "[u8; "
+      else if named == "mail" then "Mails.Box"
+      else "bool"
   let front = type[0..length(wants)] else ""
-  if of.is == .state and front == wants and (is_sound or type == wants) { return }
-  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, and the `mail` that it sends.\nhelp: Export a field of that type, or choose another name."
-  w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, if is_sound then "[i16x2; N]" else wants, type])
+  if of.is == .state and front == wants and (is_sound or is_text or type == wants) { return }
+  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `mail` that it sends, and its `parting` words.\nhelp: Export a field of that type, or choose another name."
+  w.tell(
+    .W018,
+    own_span(&w.tree, id, .Name, 1),
+    say,
+    [named, if is_sound then "[i16x2; N]" else if is_text then "[u8; N]" else wants, type],
+  )
 }
 
 // Checks that an exported function takes the key of this world, with the type that it has in the others.

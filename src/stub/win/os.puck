@@ -12,6 +12,9 @@ import Utf16
 
 foreign win64 "kernel32.dll" {
   fn GetStdHandle(which: u32) -> ptr
+  fn GetConsoleMode(console: ptr, mode: ptr) -> i32
+  fn SetConsoleMode(console: ptr, mode: u32) -> i32
+  fn WriteConsoleW(console: ptr, units: ptr, count: u32, written: ptr, reserved: ptr) -> i32
   fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
   fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
   fn CreateFileW(path: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: ptr) -> ptr
@@ -190,6 +193,34 @@ const standard_error: u32 = 0xFFFFFFF4
 
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_output), bytes = text) }
+
+/// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
+/// Returns `false` if that is no terminal or takes no such signs, and nothing was written.
+export fn show(text: [u8]) -> bool {
+  let console = GetStdHandle(which = standard_output)
+  let was = stack([0u32])
+  if GetConsoleMode(console = console, mode = address(was)) == 0 { return false }
+  // ENABLE_PROCESSED_OUTPUT and ENABLE_VIRTUAL_TERMINAL_PROCESSING.
+  if SetConsoleMode(console = console, mode = was[0] | 5) == 0 { return false }
+  let units = stack([u16; 1024])
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    // A part ends where a character does. Bytes that are no UTF-8 end the text.
+    var count = min(length(rest), 1000)
+    while count > 1 and count < length(rest) bound 4 { if rest[count] & 0xC0 != 0x80 { break } count -= 1 }
+    let part = Utf16.from_utf8(text = rest[0..count], to = &units) else { break }
+    let _ = WriteConsoleW(
+      console = console,
+      units = address(units),
+      count = length(part),
+      written = stack(4),
+      reserved = null,
+    )
+    rest = rest[count..]
+  }
+  let _ = SetConsoleMode(console = console, mode = was[0])
+  return true
+}
 
 foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) }
 

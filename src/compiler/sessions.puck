@@ -418,7 +418,13 @@ export positional fn file_of(s: &Session, at: u32) -> &[Files.File] where length
 }
 
 /// The names of the data that the worlds of the program ask for, each once.
-export positional fn data_of(s: &Session) -> [[u8]] {
+export positional fn data_of(s: &Session) -> [[u8]] { return named_in(&s, .Data) }
+
+/// And the names under which they export something.
+export positional fn exports_of(s: &Session) -> [[u8]] { return named_in(&s, .Export) }
+
+// The names behind the first word of all items of this kind in the worlds.
+positional fn named_in(s: &Session, kind: Grammar.SyntaxKind) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   for own in s.parts.used() {
     if own.sort != .world { continue }
@@ -427,7 +433,7 @@ export positional fn data_of(s: &Session) -> [[u8]] {
     var at = sat(own.node + 1)
     while at < end bound nowhere {
       let one = tree.node(at)
-      if tree.kind(at) == .Data {
+      if tree.kind(at) == kind {
         let name = tree.tokens.text(sat(one.first + 1))
         if not any(for had in all.used() { had == name }) { s.room.push(&all, name) }
       }

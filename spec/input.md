@@ -380,6 +380,7 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 | `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`Desks.Desk`](../src/std/desks.puck), and the focus. |
 | `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
 | `mail` | [`Mails.Box`](../src/std/mails.puck) | the letters that go out after this tick, and where the world wants to be reached (§9) |
+| `parting` | `[u8; N]` | what the world says last, as UTF-8 up to the first zero, with colors by `ESC [ ... m` if it wants. Not the node reads it but `puckc run`, which writes it to its terminal once the node has ended. |
 
 The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
 them. Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or

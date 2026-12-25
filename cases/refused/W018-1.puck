@@ -9,6 +9,7 @@ world bay {
   export sound = Bell.wave  // says W018
   export mouse = Bell.ring  // says W018
   export over = Bell.rings
+  export parting = Bell.rings  // says W018
   budget { cpu 8 KiB, gpu 1 MiB }
 }
 world cove {

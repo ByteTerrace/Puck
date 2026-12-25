@@ -955,6 +955,7 @@ positional fn play_in(
   let code = make_store(&m, &o, paths.used(), Systems.own, &l, &s, &b, &p, &worlds)
   if code != 0 { return code }
   let names = families(&m, &s)
+  let parts = any(for name in Sessions.exports_of(&s) { name == "parting" })
   let text = p.seed
   var digits = length(text)
   while digits > 1 bound 32 {
@@ -1063,7 +1064,7 @@ positional fn play_in(
   other.close()
   watch.arena.close()
   if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
-  if o.kept.count != 0 { keep_exports(&m, &p, names, o.kept.used()) }
+  if o.kept.count != 0 or parts { keep_exports(&m, &p, names, o.kept.used()) }
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 {
@@ -1163,8 +1164,28 @@ positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Builds.World], fami
   return false
 }
 
+positional fn until_zero(text: [u8]) -> [u8] {
+  let end = first_position(for c in text where c == 0) else { return text }
+  return text[0..end]
+}
+
+// Says the last words of a world: in color on a terminal, and elsewhere without the signs for that (`ESC [ ... m`).
+positional fn say_parting(text: [u8]) {
+  if text == "" or Os.show(text = text) { return }
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    let sign = first_position(for c in rest where c == 27) else {
+      Shell.say(rest)
+      return
+    }
+    Shell.say(rest[0..sign])
+    let end = first_position(for c in rest[sign..] where c == 'm') else { return }
+    rest = rest[sign..][end + 1..]
+  }
+}
+
 // Writes what a world exports under a name of [kept] into the file that it says, as the last save has it, without the
-// zeros at its end.
+// zeros at its end. What it exports as `parting` is said, up to its first zero.
 positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) {
   for name in names {
     let entry = stack(Installs.World)
@@ -1177,8 +1198,9 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
         and Images.digest(&m.room, bytes) == c.snapshot {
       if let running = &s.running.used()[0] {
         for one in running.plan.exports {
-          let file = first(for k in kept where k.name == one.key { k.text }) else { continue }
           let all = Holdings.arena_of(bytes)[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
+          if one.key == "parting" { say_parting(until_zero(all)) }
+          let file = first(for k in kept where k.name == one.key { k.text }) else { continue }
           var end = length(all)
           while end > 0 bound greatest(u32) {
             if all[end - 1] != 0 { break }

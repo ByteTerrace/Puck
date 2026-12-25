@@ -13,6 +13,7 @@ import Texts
 foreign sysv "libc.so.6" {
   fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
   fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn sys_isatty(fd: i32) -> i32 as "isatty" version "GLIBC_2.2.5"
   fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
   fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
   fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
@@ -138,6 +139,10 @@ fn write_all(descriptor: i32, bytes: [u8]) -> bool {
 
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = text) }
+
+/// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
+/// Returns `false` if that is no terminal, and nothing was written.
+export fn show(text: [u8]) -> bool { return sys_isatty(fd = 1) != 0 and out(text = text) }
 
 /// Writes [text] to standard error.
 export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }

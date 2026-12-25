@@ -95,6 +95,9 @@ export fn out(text: [u8]) -> bool {
   return true
 }
 
+/// A page has no terminal.
+export fn show(text: [u8]) -> bool { return false }
+
 /// Writes [text] to standard error.
 export fn warn(text: [u8]) -> bool {
   say(kind = 2, text = address(text), count = length(text))
