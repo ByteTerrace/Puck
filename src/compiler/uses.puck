@@ -276,10 +276,10 @@ export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
   to.rows = rows.used()
   to.ways = ways.used()
   let items = &rows.used()
-  let scratch = room([u32; 2 * length(items)], &from) else { return false }
-  Sorts.sort_with_scratch(
+  let other = room([Row; length(items)], &from) else { return false }
+  Sorts.sort(
     items = items,
-    scratch = scratch,
+    room = other,
     less = (a, b) { a.sum.runs > b.sum.runs or (a.sum.runs == b.sum.runs and a.sum.count > b.sum.count) },
   )
   return true
