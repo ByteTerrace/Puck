@@ -2154,7 +2154,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     let steady = s.type_of(b).lanes == 1 and is_number(s.one(b))
     if s.is_halves(step) {
       let left = s.whole(s.low_half(a), .u64, 4)
-      s.set(value, [s.pack(.u64, .multiply, 0, [left, s.whole(s.low_half(b), .u64, 4)])])
+      s.set(value, [s.pack(.u64, .multiply_halves, 0, [left, s.whole(s.low_half(b), .u64, 4)])])
       return true
     }
     if has_lane_signs(type) and s.select_signed(step) { return true }
@@ -2511,14 +2511,12 @@ positional fn pair_broad(s: &Work, step: Pir.Step) {
     s.give_broad(value, if is_bytes then .u8 else .i32, if is_bytes then .pairs_bytes else .pairs, 0, [x, y])
     return
   }
-  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply
-  // Of `u32` the kind of this says that lanes of twice the width take their lower halves.
-  let kind: Kinds.Kind = if from.kind.is_signed() then .u64 else .i32
+  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply_halves
   let word = Pir.vector(kind = .u64, lanes = 8)
   let low = s.new_broad(word)
   let high = s.new_broad(word)
   let ups = stack([s.new_broad(word), s.new_broad(word)])
-  let row = Operations.Operation(traits = .broad, code = .packed, kind = kind, vector = how)
+  let row = Operations.Operation(traits = .broad, code = .packed, kind = .u64, vector = how)
   let shift = Operations.Operation(number = 32, traits = .broad, code = .packed, kind = .u64, vector = .shift_right)
   s.add(row, [low], [x, y])
   s.add(shift, [ups[0]], [x])
@@ -2539,7 +2537,7 @@ positional fn select_pairs(s: &Work, step: Pir.Step) {
     s.set(result(step), [s.pack(if is_bytes then .u8 else .i32, how, 0, [x, y])])
     return
   }
-  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply
+  let how: Operations.Vector = if from.kind.is_signed() then .multiply_signed else .multiply_halves
   let low = s.pack(.u64, how, 0, [x, y])
   let up = s.pack(.u64, .shift_right, 32, [x])
   let high = s.pack(.u64, how, 0, [up, if x == y then up else s.pack(.u64, .shift_right, 32, [y])])

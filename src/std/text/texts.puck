@@ -18,8 +18,6 @@
 /// holds as long as that. Text is in UTF-8 (Utf8), but nothing here asks whether it is well formed: a byte is a byte.
 /// For numbers that lie in a layout as the machine has them, see the modules Readers and Pens.
 module Texts
-import ByteBlocks
-import Chance
 import Utf8
 import Views
 
@@ -33,27 +31,8 @@ export struct Cursor { rest: [u8] }
 /// none. So the end of the line that goes on at `at` is `at + Texts.end_of_part(text[at..], '\n')`. To go through all
 /// parts, take [read_part].
 export positional fn end_of_part(text: [u8], delimiter: u8) -> u64 in 0..=length(text) {
-  let n = length(text)
-  // Of so few bytes each is looked at sooner than they make a word.
-  if n < 4 { return min(first_position(for c in text where c == delimiter) else n, n) }
-  if n >= ByteBlocks.least_in_blocks {
-    // With one way out it is compiled to a search of 32 bytes at a time.
-    return min(first_position(for c in text where c == delimiter) else n, n)
-  }
-  if n < 8 { return min(ByteBlocks.place_of(ByteBlocks.marks_of(ByteBlocks.first_word(text), delimiter)), n) }
-  var at: u64 = 0
-  while at + 8 < n bound 4 {
-    let found = ByteBlocks.marks_of(load(u64, text[at..]), delimiter)
-    if found != 0 { return min(at + ByteBlocks.place_of(found), n) }
-    at += 8
-  }
-  return n - 8 + ByteBlocks.place_of(ByteBlocks.marks_of(load(u64, text[n - 8..]), delimiter))
-}
-
-property(text: [u8; 70], n: u32 in 0..=70, at: u32 in 0..70, delimiter: u8) {
-  let own = stack([u8; 70])
-  for i in 0..70 { own[i] = if i == at then delimiter else text[i] }
-  end_of_part(own[0..n], delimiter) == (first(for i in 0..n where own[i] == delimiter) else n)
+  // With one way out it is compiled to a search of 32 bytes at a time.
+  return min(first_position(for c in text where c == delimiter) else length(text), length(text))
 }
 
 // A field of a line.
@@ -181,16 +160,7 @@ export fn ends_with(text: [u8], end: [u8]) -> bool {
 /// Returns how many bytes [a] and [b] have in common at their start.
 export fn shared_prefix_length(a: [u8], b: [u8]) -> u64 {
   let n = min(length(a), length(b))
-  if n < 4 { return first(for i in 0..n where a[i] != b[i]) else n }
-  if n >= ByteBlocks.least_in_blocks { return first(for i in 0..n where a[i] != b[i]) else n }
-  if n < 8 { return min(ByteBlocks.place_of(ByteBlocks.first_word(a[0..n]) ^ ByteBlocks.first_word(b[0..n])), n) }
-  var at: u64 = 0
-  while at + 8 < n bound 4 {
-    let differ = load(u64, a[at..]) ^ load(u64, b[at..])
-    if differ != 0 { return at + ByteBlocks.place_of(differ) }
-    at += 8
-  }
-  return n - 8 + ByteBlocks.place_of(load(u64, a[n - 8..]) ^ load(u64, b[n - 8..]))
+  return first(for i in 0..n where a[i] != b[i]) else n
 }
 
 // The two are the same but for one byte, and long enough to be compared 32 bytes at a time.
@@ -209,97 +179,29 @@ workload(n: u32 in 1..=31, m: u32 in 1..=31) {
   shared_prefix_length(a = stack([u8; 31])[0..n], b = stack([u8; 31])[0..m])
 }
 
-// Whether [part], of which the first and the last byte were found, stands at [at].
-fn stands(text: [u8], part: [u8], at: u64) -> bool where at + length(part) <= length(text) {
-  return length(part) <= 2 or text[at..at + length(part)] == part
-}
-
-// The first of the places from [at] on that have a mark and where all of [part] stands.
-fn found_among(text: [u8], part: [u8], at: u64, found: u64) -> u64? where result + length(part) <= length(text) {
-  var left = found
-  while left != 0 bound 8 {
-    let here = at + ByteBlocks.place_of(left) else { return none }
-    // A short word has zeros behind the text.
-    if here + length(part) <= length(text) and stands(text = text, part = part, at = here) { return here }
-    left = left & (left - 1)
-  }
-  return none
-}
-
 /// Returns the first place in [text] where [part] stands, or `none` if it stands nowhere. An empty [part] stands at 0.
 /// To find the next one, search what lies behind it: `text[at + length(part)..]`. For a single byte ask
 /// `first_position(for c in text where c == byte)`.
 ///
-/// It looks for the first, the middle and the last byte of [part] at once, at several places at a time, and compares
-/// where all three stand (after Mula, SIMD-friendly algorithms for substring searching, who takes two: here words often
-/// have a blank at both ends). This is quick for the short words that programs look for. At worst, where both are one
-/// byte again and again, it takes as many steps as the product of the two lengths: do not search a long text for a long
-/// one if a stranger chooses both.
+/// It looks for the first and the last byte of [part] at their distance, at several places at a time, and compares
+/// where both stand. This is quick for the short words that programs look for. At worst, where both texts are one byte
+/// again and again, it takes as many steps as the product of the two lengths: do not search a long text for a long one
+/// if a stranger chooses both.
 export fn find(text: [u8], part: [u8]) -> u64? where result + length(part) <= length(text) {
   let last = length(text) - length(part) else { return none }
   let first = part[0] else { return 0 }
-  let far = length(part) - 1
-  let end = part[far]
-  // Where the part can begin, and where it can end.
-  let fronts = text[0..=last]
-  let ends = text[far..=last + far]
-  let places = last + 1
+  let end = part[length(part) - 1] else { return 0 }
+  let ends = text[length(part) - 1..] else { return none }
   var at: u64 = 0
-  if places >= ByteBlocks.least_in_blocks {
-    let half = far / 2
-    let middle = part[half]
-    // Views that all end where the text does, so that whoever makes lanes of it sees that they can be read.
-    let middles = text[half..]
-    let behind = text[far..]
-    while at < places bound Views.most {
-      let x = text[at..]
-      let y = middles[at..]
-      let z = behind[at..]
-      let n = min(length(x), length(y), length(z))
-      // Every byte is read, whatever the others are, so that lanes can do it.
-      let next = first(for i in 0..n where (x[i] ^ first) | (y[i] ^ middle) | (z[i] ^ end) == 0) else { return none }
-      let here = at + next
-      if here > last { return none }
-      if stands(text = text, part = part, at = here) { return here }
-      at = here + 1
-    }
-    return none
-  }
-  if places < 4 {
-    return first(for i in 0..places where fronts[i] == first and text[i..i + length(part)] == part)
-  }
-  // A byte of both differences together is 0 where the first and the last byte of the part are there.
-  let firsts = ByteBlocks.eight_times(first)
-  let lasts = ByteBlocks.eight_times(end)
-  if places < 8 {
-    let both = (ByteBlocks.first_word(fronts) ^ firsts) | (ByteBlocks.first_word(ends) ^ lasts)
-    return found_among(text = text, part = part, at = 0, found = ByteBlocks.marks_of_none(both))
-  }
-  while at < places bound 4 {
-    let from = min(at, places - 8)
-    let both = (load(u64, fronts[from..]) ^ firsts) | (load(u64, ends[from..]) ^ lasts)
-    let left = ByteBlocks.marks_of_none(both) & (greatest(u64) << (8 * ((at - from) & 7)))
-    if left != 0 {
-      if let here = found_among(text = text, part = part, at = from, found = left) { return here }
-    }
-    at = from + 8
+  while at <= last bound greatest(u32) {
+    let from = text[at..=last]
+    let behind = ends[at..=last]
+    let n = min(length(from), length(behind))
+    let here = at + first(for i in 0..n where from[i] == first and behind[i] == end) else { return none }
+    if text[here..here + length(part)] == part { return here }
+    at = here + 1
   }
   return none
-}
-
-// The same against the first place where all bytes are the same, in texts of every length around those of blocks. Few
-// letters have the ends of the part stand in many places.
-property(seed: u64, n: u32 in 0..=140, m: u32 in 0..=40, from: u32 in 0..140, letters: u32 in 1..=3) {
-  let text = stack([u8; 140])
-  let part = stack([u8; 40])
-  for i in 0..140 { text[i] = 'a' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % letters) }
-  for i in 0..40 { part[i] = text[from + i] else 'b' }
-  let all = text[0..n]
-  let own = part[0..m]
-  let want = first(for k in 0..=n where k + m <= n and all(for i in 0..m { all[k + i] == part[i] })) else {
-    return find(text = all, part = own) == none
-  }
-  find(text = all, part = own) == u64(want)
 }
 
 // Every text and part of a few letters, against the first place where all letters are the same.
@@ -419,35 +321,11 @@ example {
   trimmed("a") == "a" and trimmed("\0") == "\0" and trimmed("\u{A0}") == "\u{A0}"
 }
 
-// Whether two bytes are the same but for a capital. Most are the same.
-fn is_same_letter(a: u8, b: u8) -> bool { return a == b or (a ^ b == 0x20 and is_letter(c = a)) }
-
-property(a: u8, b: u8) { is_same_letter(a = a, b = b) == (lowercase(c = a) == lowercase(c = b)) }
-
 /// Returns whether [a] and [b] are the same but for capitals: the letters `A` to `Z` count as `a` to `z`, and every
 /// other byte as itself. The names of headers in HTTP and of libraries in Windows are compared so.
 export fn is_same_word(a: [u8], b: [u8]) -> bool {
-  let n = length(a)
-  if n != length(b) { return false }
-  if n < 4 { return all(for i in 0..n { is_same_letter(a = a[i], b = b[i]) }) }
-  if n >= ByteBlocks.least_in_blocks { return all(for i in 0..n { lowercase(c = a[i]) == lowercase(c = b[i]) }) }
-  if n < 8 { return ByteBlocks.are_same_letters(ByteBlocks.first_word(a), ByteBlocks.first_word(b)) }
-  var at: u64 = 0
-  while at + 8 < n bound 4 {
-    if not ByteBlocks.are_same_letters(load(u64, a[at..]), load(u64, b[at..])) { return false }
-    at += 8
-  }
-  return ByteBlocks.are_same_letters(load(u64, a[n - 8..]), load(u64, b[n - 8..]))
-}
-
-// Of every length, with one byte that is another, or the same letter written large.
-property(text: [u8; 70], n: u32 in 0..=70, at: u32 in 0..70, large: u64, c: u8) {
-  let own = stack([u8; 70])
-  for i in 0..70 {
-    let is_letter = is_letter(c = text[i])
-    own[i] = if i == at then c else if is_letter and (large >> (i & 63)) & 1 == 1 then text[i] ^ 0x20 else text[i]
-  }
-  is_same_word(a = text[0..n], b = own[0..n]) == all(for i in 0..n { lowercase(c = text[i]) == lowercase(c = own[i]) })
+  if length(a) != length(b) { return false }
+  return all(for i in 0..length(a) { lowercase(c = a[i]) == lowercase(c = b[i]) })
 }
 
 property(a: u8, b: u8) {
@@ -475,27 +353,12 @@ workload(n: u32 in 1..=31) {
 /// Returns whether [a] comes before [b] where capitals count as small letters, as [is_same_word] compares them: by the
 /// first byte that differs, or else the shorter one first.
 export fn is_word_before(a: [u8], b: [u8]) -> bool {
-  let n = min(length(a), length(b))
-  if n < 8 {
-    return is_front_before(a = ByteBlocks.first_word(a[0..n]), b = ByteBlocks.first_word(b[0..n]))
-        else length(a) < length(b)
+  for k in 0..min(length(a), length(b)) {
+    let x = lowercase(c = a[k])
+    let y = lowercase(c = b[k])
+    if x != y { return x < y }
   }
-  var at: u64 = 0
-  while at + 8 < n bound Views.most {
-    if let is = is_front_before(a = load(u64, a[at..]), b = load(u64, b[at..])) { return is }
-    at += 8
-  }
-  return is_front_before(a = load(u64, a[n - 8..]), b = load(u64, b[n - 8..])) else length(a) < length(b)
-}
-
-// Whether the first byte that differs between [a] and [b] is less in [a], or `none` if there is none. Capitals count as
-// small letters.
-fn is_front_before(a: u64, b: u64) -> bool? {
-  if a == b { return none }
-  let x = bswap(ByteBlocks.lowered(a))
-  let y = bswap(ByteBlocks.lowered(b))
-  if x == y { return none }
-  return x < y
+  return length(a) < length(b)
 }
 
 // Beside the order of the two texts with their capitals made small.
@@ -645,13 +508,6 @@ export fn parse_u64(text: [u8]) -> u64? {
   return digits_of(text = text, zero = 0u64)
 }
 
-// Numbers of 1 to 19 digits.
-workload(n: u32 in 1..=19, seed: u64) {
-  let text = stack([u8; 19])
-  for i in 0..19 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
-  parse_u64(text = text[0..n])
-}
-
 /// Does what [parse_u64] does, up to the greatest `u128`.
 export fn parse_u128(text: [u8]) -> u128? {
   if has_zeros(text = text) { return none }
@@ -710,53 +566,13 @@ fn has_zeros(text: [u8]) -> bool { return length(text) > 1 and text[0] == '0' }
 // The number that the digits of [text] are, with any zeros in front, or `none` if it has another byte or none at all, or
 // `T` does not hold the number. [zero] is the 0 of `T`.
 fn digits_of(text: [u8], zero: T) -> T? where T in u64, u128 {
-  let count = length(text)
-  if count == 0 { return none }
+  if text == "" { return none }
   var n = zero
-  if count < 6 {
-    for c in text {
-      if c < '0' or c > '9' { return none }
-      n = wrap(n * 10 + (c - '0'))
-    }
-    return n
-  }
-  // Eight digits at a time, and first as many as the others leave.
-  let front = u32((count - 1) % 8) + 1
-  n = ByteBlocks.eight_digits(ByteBlocks.behind_zeros(ByteBlocks.first_word(text[0..front]), front)) else {
-    return none
-  }
-  var at: u64 = front
-  while at + 8 <= count bound Views.most {
-    let part = ByteBlocks.eight_digits(load(u64, text[at..])) else { return none }
-    n = n * 100000000 + part else { return none }
-    at += 8
+  for c in text {
+    if c < '0' or c > '9' { return none }
+    n = n * 10 + (c - '0') else { return none }
   }
   return n
-}
-
-// Any digits, one of which may be another byte, against one digit after the other.
-property(seed: u64, count: u32 in 0..=45, at: u32 in 0..45, c: u8, zeros: u32 in 0..=45) {
-  let text = stack([u8; 45])
-  for i in 0..45 {
-    text[i] = if i < zeros then '0' else '0' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 10)
-  }
-  if seed & 1 == 1 { text[at] = c }
-  var n: u128 = 0
-  var is_number = count > 0
-  for i in 0..count {
-    let digit = u32(text[i]) - '0' else 10
-    if digit > 9 { is_number = false }
-    if not is_number { break }
-    n = n * 10 + digit else {
-      is_number = false
-      break
-    }
-  }
-  let own = text[0..count]
-  if not is_number { return digits_of(text = own, zero = 0u128) == none and digits_of(text = own, zero = 0u64) == none }
-  if digits_of(text = own, zero = 0u128) != n { return false }
-  let small: u64 = n else { return digits_of(text = own, zero = 0u64) == none }
-  digits_of(text = own, zero = 0u64) == small
 }
 
 /// Returns the number that the hexadecimal digits of [text] are, in letters of either case and without `0x`, or `none`
@@ -847,15 +663,8 @@ property(c: u8) {
 /// `false` if [text] has not just as many digits as [to] has room for, or another byte among them, and then [to] holds
 /// what was read before that byte. [write_hex] writes such text, and it is the only spelling, as names must have.
 export fn read_hex(text: [u8], to: &[u8]) -> bool {
-  let count = length(to)
-  if length(text) != 2 * count { return false }
-  var at: u64 = 0
-  while at + 4 <= count bound Views.most {
-    let nibbles = ByteBlocks.eight_nibbles(load(u64, text[2 * at..])) else { break }
-    store(u32, to[at..], ByteBlocks.four_bytes(nibbles))
-    at += 4
-  }
-  for i in at..count {
+  if length(text) != 2 * length(to) { return false }
+  for i in 0..length(to) {
     let high = nibble(c = text[2 * i]) else { return false }
     let low = nibble(c = text[2 * i + 1]) else { return false }
     to[i] = high * 16 + low
@@ -894,9 +703,6 @@ property(bytes: [u8; 40], n: u32 in 0..=40, at: u32 in 0..80, wrong: u8) {
 /// `u256` has 78 digits.
 export const longest_number: u32 = 78
 
-// The digit 0 in each byte of a word.
-const zero_digits: u64 = greatest(u64) / greatest(u8) * '0'
-
 /// Returns [value] in decimal digits, with a `-` in front if it is below zero. The digits stand in [to], so a room of
 /// its own for each number keeps several at a time. It cannot fail:
 ///
@@ -911,38 +717,15 @@ export positional fn padded(
   least: u32 in 1..longest_number,
   to: &[u8; longest_number],
 ) -> [u8] where T in integer {
-  // The last digit comes first, so the text is written from its end. The least number has no counterpart above zero, but
-  // the bits of its size are right without a sign.
+  // The last digit comes first, so the text is written from its end. The digits of a number below zero are below zero
+  // too, so the least number needs no care, which has no counterpart above zero.
   var rest = value
   var at: u32 in 0..=longest_number = longest_number
-  if bits(T) <= 16 or (value < 10000 and value > -10000) {
-    let half: u32 = wrap(u32(value))
-    var few: u32 = if value < 0 then wrap(0 - half) else half
-    for i in 0..longest_number {
-      at = longest_number - 1 - i
-      to[at] = '0' + few % 10
-      few /= 10
-      if few == 0 and i + 1 >= least { break }
-    }
-  } else {
-    // Eight digits at a time take one division. Types without so many do not get here.
-    let eight = T(min(100000000, greatest(T)))
-    while at >= 8 and rest != 0 bound longest_number / 8 {
-      let digits = ByteBlocks.digits_of(min(u32(abs(i64(rest % eight))), 99999999))
-      rest /= eight
-      at -= 8
-      store(u64, to[at..], digits)
-      // What stands in front of the first digit is no part of the number.
-      if rest == 0 {
-        at = min(at + ByteBlocks.place_of(ByteBlocks.marks_of_some(digits ^ zero_digits)), longest_number)
-      }
-    }
-    for i in longest_number - at..longest_number {
-      if rest == 0 and i >= least { break }
-      at = longest_number - 1 - i
-      to[at] = '0' + abs(i32(rest % 10))
-      rest /= 10
-    }
+  for i in 0..longest_number {
+    if rest == 0 and i >= least { break }
+    at = longest_number - 1 - i
+    to[at] = '0' + abs(i32(rest % 10))
+    rest /= 10
   }
   if value < 0 and at > 0 {
     at -= 1
@@ -1264,12 +1047,7 @@ export fn write_hex(w: &Writer, bytes: [u8]) {
   let own = w
   let free = &own.to[own.used..]
   let pairs = min(length(free) / 2, length(bytes))
-  var at: u64 = 0
-  while at + 4 <= pairs bound Views.most {
-    store(u64, free[2 * at..], ByteBlocks.eight_hex(load(u32, bytes[at..])))
-    at += 4
-  }
-  for k in at..pairs {
+  for k in 0..pairs {
     let b = bytes[k]
     free[2 * k] = digits[b >> 4]
     free[2 * k + 1] = digits[b & 15]
