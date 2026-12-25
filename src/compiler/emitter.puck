@@ -105,7 +105,10 @@ const with_compare: u8 = 7
 const rsp: u8 = 4
 const rbp: u8 = 5
 const r11: u8 = 11
-const page: u32 = 4096
+// How far apart a large frame is touched: less than a page, so that no touch skips the page that guards the stack, and
+// not a whole one, so that the touches do not all fall into one set of the first cache, which holds 8 lines: from 9
+// pages on they pushed each other out (24 pages took 187 cycles on Zen 2, and 28 with this step).
+const stride: u32 = 4032
 // How often equal ends are looked for. None of the compiler's own functions takes more than seven times, the last of
 // which finds nothing.
 const rounds: u32 = 16
@@ -380,7 +383,8 @@ export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
   k.prologue = n.here()
 }
 
-// Begins the function. Each page of a frame is touched in its order, so that none skips the one that guards the stack.
+// Begins the function. A frame is touched every [stride] bytes in order, so that no touch skips the page that guards the
+// stack.
 positional fn enter(k: &Walk) {
   let n = &k.w.notes
   if not k.framed { return }
@@ -394,13 +398,13 @@ positional fn enter(k: &Walk) {
   }
   let bytes = u32(max(k.w.frame, 0))
   if bytes > 0 {
-    let pages = bytes / page
-    if pages <= 8 {
-      for p in 0..pages { k.touch(rsp, sat(i32(-(i64(p) + 1) * page))) }
+    let steps = bytes / stride
+    if steps <= 8 {
+      for p in 0..steps { k.touch(rsp, sat(i32(-(i64(p) + 1) * stride))) }
     } else {
       let again = n.new_label()
       n.add(Assembler.Note(
-        disp = sat(i32(-i64(pages) * page)),
+        disp = sat(i32(-i64(steps) * stride)),
         row = lea,
         size = 8,
         a = r11,
@@ -409,8 +413,8 @@ positional fn enter(k: &Walk) {
         base = rsp,
       ))
       n.put(Notes.mov, 8, 2, 0, rsp)
-      n.bind(again, pages)
-      n.add(with_number(with_subtract, 0, page))
+      n.bind(again, steps)
+      n.add(with_number(with_subtract, 0, stride))
       k.touch(0, 0)
       n.add(Assembler.Note(row = add, member = with_compare, size = 8, a = 0, b = r11, count = 2))
       n.jump_if_so(.unequal, again)
