@@ -1,0 +1,28 @@
+/// A choice between two types of numbers has no type of its own, also where a conversion stands around it: each way is
+/// converted by itself.
+module TwoFixedPoints
+
+fn choice(x: unit64, y: fixed64, c: bool) -> fixed64 {
+  return fixed64(if c then x else y)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+}
+
+fn arms(x: unit64, y: fixed64, n: u32) -> fixed64 {
+  return fixed64(match n {  // says T001 placeholder "`unit64` and `fixed64`"
+    0 { x }
+    else { y }
+  })
+}
+
+fn lesser(x: unit64, y: fixed64) -> fixed64 {
+  return min(x, y)  // says T001 placeholder "`unit64` and `fixed64`"
+}
+
+fn added(x: unit64, y: fixed64) -> fixed64 {
+  return x + y  // says T001 placeholder "`unit64` and `fixed64`"
+}
+
+fn whole(i: i32, u: u32) -> fixed64 {
+  return fixed64(min(i, u))  // says T001 placeholder "`i32` and `u32`"
+}
+
+fn converted(x: unit64, y: fixed64, c: bool) -> fixed64 { return if c then fixed64(x) else y }

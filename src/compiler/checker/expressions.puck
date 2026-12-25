@@ -3274,7 +3274,7 @@ positional fn choice_between(
   a = Operators.held(&c, paired.a)
   b = Operators.held(&c, paired.b)
   if not c.goes_on() { return Checking.Found() }
-  if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
+  if a.kind != b.kind { return TellTypes.together(&c, node, a, b) }
   // A bound learned in one way holds only when that way is taken.
   if Records.may_both_run(&c, a, b, yes, no) {
     c.draft.hoist(yes)
