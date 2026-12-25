@@ -193,6 +193,16 @@ export positional fn say_case(m: &Shell.Shell, path: [u8], problem: [u8]) {
 export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return true }
+  let is_wrong = write_lines(&m, &s, &p)
+  Shell.say(p.text.used())
+  p.arena.close()
+  warn_stops(&s)
+  return is_wrong
+}
+
+/// Writes behind [p] the lines that [say_lines] says, and returns the same. Whoever says them elsewhere has
+/// [warn_stops] follow.
+export positional fn write_lines(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page) -> bool {
   var is_wrong = false
   for k in sorted(&m, &s) {
     let one = s.messages.get(k) else { break }
@@ -219,14 +229,17 @@ export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
     }
     p.write("]}\n")
   }
-  Shell.say(p.text.used())
-  p.arena.close()
+  return is_wrong or s.stops.count > 0
+}
+
+/// Says that the checker of [s] stopped, where a command says what went wrong, so that the lines of JSON stay by
+/// themselves.
+export positional fn warn_stops(s: &Sessions.Session) {
   // What stops behind a mistake of the program may follow from it.
   if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
     Shell.warn("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     Shell.warn(s.stops.used())
   }
-  return is_wrong or s.stops.count > 0
 }
 
 /// Says all messages of [s] and where the checker stopped. Returns whether something is wrong.
