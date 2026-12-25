@@ -159,7 +159,12 @@ const refusals: [Refusal] = [
   (.direction, .direction, "a", "requires a `unit64` vector for `direction`, found `{a}`"),
   (.sha_rounds, .sha_second, "abc", "requires `{x}` operands and one result, all `u32x4`"),
   (.processor, .processor, "ab", "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result"),
-  (.equal, .at_least, "ab", "cannot compare `{a}` with `{b}`. Use matching non-pointer scalars, or vectors of 64 bytes."),
+  (
+    .equal,
+    .at_least,
+    "ab",
+    "cannot compare `{a}` with `{b}`. Use matching non-pointer scalars, or vectors of 64 bytes."
+  ),
   (
     .hash_values,
     .hash_values,
@@ -198,8 +203,18 @@ const refusals: [Refusal] = [
   (.exchange, .exchange_if, "r", "requires a scalar `u32` or `u64` result, found `{r}`"),
   (.load, .load, "an", needs_place),
   (.store, .store, "bn", needs_place),
-  (.load_lanes, .load_lanes, "abnr", "requires a `ptr`, a nonnegative byte offset and a mask over the lanes of 64 bytes, found `({a}, {b}) -> {r}`"),
-  (.store_lanes, .store_lanes, "abcn", "requires 64 bytes, a `ptr`, a nonnegative byte offset and a mask over the lanes, found `{a}`, `{b}` and `{c}`"),
+  (
+    .load_lanes,
+    .load_lanes,
+    "abnr",
+    "requires a `ptr`, a nonnegative byte offset and a mask over the lanes of 64 bytes, found `({a}, {b}) -> {r}`"
+  ),
+  (
+    .store_lanes,
+    .store_lanes,
+    "abcn",
+    "requires 64 bytes, a `ptr`, a nonnegative byte offset and a mask over the lanes, found `{a}`, `{b}` and `{c}`"
+  ),
   (.exchange, .exchange_if, "an", needs_place),
   (.exchange, .exchange_if, "bc", "requires operands matching its result type `{r}`"),
   (.offset, .offset, "a", "requires a `ptr` address"),
@@ -502,7 +517,9 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     mask { t.is_mask() }
     own_mask { t == c.operand(0).mask_of() }
     given_mask { t == c.result().mask_of() }
-    chooses { t == Pir.single(kind = .bool) or (t.is_mask() and c.operand(1).is_broad() and t == c.operand(1).mask_of()) }
+    chooses {
+      t == Pir.single(kind = .bool) or (t.is_mask() and c.operand(1).is_broad() and t == c.operand(1).mask_of())
+    }
     integers { kind.is_integer() }
     logic { kind.is_integer() or kind == .bool }
     numbers { is_number(t) }

@@ -1400,10 +1400,14 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
       w.run(.broad_spread)
     }
     compare {
-      if o.uses == 1 {
-        w.run(if o.number == u8(Operations.Broad.is_zero) then .broad_is_zero else .broad_is_some)
+      let is_among = o.number & Operations.among != 0
+      w.n = o.number & 255
+      if w.n == u8(Operations.Broad.is_zero) {
+        w.run(if is_among then .broad_is_zero_among else .broad_is_zero)
+      } else if w.n == u8(Operations.Broad.is_some) {
+        w.run(if is_among then .broad_is_some_among else .broad_is_some)
       } else {
-        w.run(.broad_compare)
+        w.run(if is_among then .broad_compare_among else .broad_compare)
       }
     }
     choose { w.run(.broad_choose) }
@@ -1420,7 +1424,7 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
       w.lane = pairs
       w.run(.store_lanes)
     }
-    first_lanes { w.run(.first_lanes) }
+    first_lanes { w.run(if lanes == 0 then .first_lanes else .first_lanes_few) }
     which { w.run(.move) }
     mask_constant {
       w.lane = masks

@@ -135,7 +135,8 @@ export enum Op: u8 {
   lanes_bits = 28        /// Gives the top bit of each byte.
   lanes_least = 29       /// Gives the least lane.
   lanes_total = 30       /// Gives the sum of all lanes, which are words.
-  lanes_first = 31       /// Gives the mask that holds in as many of the first lanes as the number says, and in no other.
+  /// Gives the mask that holds in as many of the first lanes as the number says, and in no other.
+  lanes_first = 31
   lanes_which = 32       /// Gives a mask as a word that has a bit for each lane, the first one lowest.
   lanes_pack = 33        /// Moves the lanes in which a mask holds together, in their order, with zeros behind them.
   /// Says whether bytes at an address and bytes at another have none in common: address, count, address, count.
@@ -186,13 +187,13 @@ export enum Op: u8 {
   extract = 78           /// Gives lane [Step.number].
   insert = 79            /// Gives the first with the second in lane [Step.number].
   load = 80              /// Reads at an address and [Step.number] bytes, and [Step.extra] in [Body.distances].
-  /// Reads the lanes in which the mask, its second operand, holds, at an address and [Step.number] bytes. The others are
-  /// zero, and their places need not be there.
+  /// Reads the lanes in which the mask, its second operand, holds, at an address and [Step.number] bytes. The others
+  /// are zero, and their places need not be there.
   load_lanes = 81
   /// Writes the first at the second and [Step.number] bytes, and [Step.extra] in [Body.distances].
   store = 82
-  /// Writes the lanes of the first in which the mask, its third operand, holds, at the second and [Step.number] bytes. It
-  /// does not touch the places of the others.
+  /// Writes the lanes of the first in which the mask, its third operand, holds, at the second and [Step.number] bytes.
+  /// It does not touch the places of the others.
   store_lanes = 83
   /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
   exchange = 84

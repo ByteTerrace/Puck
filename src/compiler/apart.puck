@@ -47,7 +47,10 @@ export struct Carry {
   step: i64        /// How much a count goes on by. Behind the last turn it may have wrapped.
   op: Pir.Op       /// What gathers: a sum, the least or greatest, or bits. A subtraction counts as a sum.
   chooses: bool    /// Whether not each turn takes part in the same way.
-  lanes: u32       /// For [Abreast]: what the lanes gathered so far.
+  lanes: u32       /// For [Abreast]: what the lanes gathered so far,
+  bits: u32 = 0    /// and what was counted beside them, by the bits of masks.
+  adds: bool = false     /// Whether some block added to [lanes],
+  counts: bool = false   /// and whether one did to [bits].
 }
 
 /// A load or store of the loop.

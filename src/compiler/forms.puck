@@ -333,10 +333,14 @@ export enum Form: u16 {
   mask_xor = 281
   mask_not = 282
   mask_test = 283
+  first_lanes_few = 284
+  broad_compare_among = 285
+  broad_is_some_among = 286
+  broad_is_zero_among = 287
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 284
+export const named: u32 = 288
 
 positional struct Named { form: Form text: [u8] }
 
@@ -706,7 +710,12 @@ const texts: [Named] = [
   (.mask_xor, "kxorq d a b"),
   (.mask_not, "knotb+ d a"),
   // Zeros lie above its lanes, so that all its bits may be asked.
-  (.mask_test, "kortestq a a")
+  (.mask_test, "kortestq a a"),
+  // For at most 32 lanes.
+  (.first_lanes_few, "mov t 0xFFFFFFFF; bzhi.4 t t !a; mov d t"),
+  (.broad_compare_among, "pcmpub+.64 d a b n {c}"),
+  (.broad_is_some_among, "ptestmb+.64 d a a {b}"),
+  (.broad_is_zero_among, "ptestnmb+.64 d a a {b}")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

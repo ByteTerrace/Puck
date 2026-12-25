@@ -119,7 +119,8 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], u
   given.told = true
   Values.number(&c, &given, &l.counting, &l.facts)
   Unused.remove(&c)
-  if any(for at in c.order(0) { c.step(at).op == .count_ones }) { b.differs = true }
+  // The upper target has longer vectors, and masks for loops that the other one leaves as they are.
+  b.differs = true
   // Sums that lie in lanes and never meet go to registers of their own.
   if Abreast.run(&c, &l, params, upper) { Regions.carry(&c) }
   c.copies = copies

@@ -1,0 +1,226 @@
+/// Loops that do several turns at once, each held against the same work done one element after the other by a function
+/// that calls itself, of which no pass makes lanes. Every length up to 200 comes, at each of eight places in a buffer:
+/// what lies on both sides of a view neither counts nor changes. Where a processor has masks the last turns are one
+/// block through a mask, so a mask of one lane too many or too few shows at once.
+module LoopsWithMasks
+
+const most: u32 = 200
+const room: u32 = most + 80
+
+// Numbers that no pass knows, which are often the same and often small.
+fn draw(to: &[T], seed: u64) where T in unsigned {
+  for i in 0..length(to) {
+    let one: u64 = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15)
+    to[i] = wrap(T(if one >> 61 == 0 then one >> 20 else (one >> 40) & 7))
+  }
+}
+
+// ---- What the lanes gather
+
+struct Gathered { sum: u64 = 0 some: u64 = 0 few: u32 = 0 low: u64 = 0 high: u64 = 0 ones: u64 = 0 by_two: u64 = 0 }
+
+fn sum_of(v: [T]) -> u64 where T in unsigned {
+  var all: u64 = 0
+  for x in v { all = wrap(all + wrap(u64(x))) }
+  return all
+}
+fn some_of(v: [T], end: T) -> u64 where T in unsigned { return count(for x in v where x < end) }
+fn few_of(v: [T], w: [T]) -> u32 where T in unsigned {
+  var few: u32 = 0
+  for i in 0..min(length(v), length(w)) { few = wrap(few + (if v[i] == w[i] then 3 else if v[i] < w[i] then 1 else 0)) }
+  return few
+}
+fn low_of(v: [T]) -> T where T in unsigned {
+  var low = greatest(T)
+  for x in v { low = min(low, x) }
+  return low
+}
+fn high_of(v: [T]) -> T where T in unsigned {
+  var high: T = 0
+  for x in v { high = max(high, x) }
+  return high
+}
+fn ones_of(v: [T]) -> u64 where T in unsigned {
+  var ones: u64 = 0
+  for x in v { ones = wrap(ones + popcount(wrap(u64(x)))) }
+  return ones
+}
+fn by_two(v: [T], w: [T]) -> u64 where T in unsigned {
+  var all: u64 = 0
+  for i in 0..min(length(v), length(w)) { if v[i] != w[i] { all = wrap(all + wrap(u64(v[i]))) } }
+  return all
+}
+
+fn gathered(v: [T], w: [T], end: T) -> Gathered depth most + 1 where T in unsigned {
+  let x = v[0] else { return Gathered(low = wrap(u64(greatest(T)))) }
+  let y = w[0] else { return Gathered(low = wrap(u64(greatest(T)))) }
+  let rest = gathered(v = v[1..], w = w[1..] else [], end = end)
+  return Gathered(
+    sum = wrap(rest.sum + wrap(u64(x))),
+    some = wrap(rest.some + (if x < end then 1 else 0)),
+    few = wrap(rest.few + (if x == y then 3 else if x < y then 1 else 0)),
+    low = min(rest.low, wrap(u64(x))),
+    high = max(rest.high, wrap(u64(x))),
+    ones = wrap(rest.ones + popcount(wrap(u64(x)))),
+    by_two = if x != y then wrap(rest.by_two + wrap(u64(x))) else rest.by_two,
+  )
+}
+
+fn gathers(n: u32 in 0..=most, at: u32 in 0..8, end: T) -> bool where T in unsigned {
+  let a = stack([T; room])
+  let b = stack([T; room])
+  draw(to = a, seed = wrap(u64(n) * 8 + at))
+  draw(to = b, seed = wrap(~u64(n) * 8 + at))
+  let v = a[at..at + n]
+  let w = b[at..at + n]
+  let all = gathered(v = v, w = w, end = end)
+  return sum_of(v = v) == all.sum
+      and some_of(v = v, end = end) == all.some
+      and few_of(v = v, w = w) == all.few
+      and low_of(v = v) == all.low
+      and high_of(v = v) == all.high
+      and ones_of(v = v) == all.ones
+      and by_two(v = v, w = w) == all.by_two
+}
+
+property(n: u32 in 0..=most, at: u32 in 0..8) {
+  gathers(n = n, at = at, end = 3u8) and gathers(n = n, at = at, end = 3u16)
+  gathers(n = n, at = at, end = 3u32) and gathers(n = n, at = at, end = 3u64)
+}
+
+// ---- What a turn may leave
+
+fn is_all(v: [T], x: T) -> bool where T in unsigned { return all(for y in v { y == x }) }
+fn has(v: [T], x: T) -> bool where T in unsigned { return any(for y in v { y == x }) }
+fn place_of(v: [T], x: T) -> u64? where T in unsigned { return first_position(for y in v where y == x) }
+fn first_over(v: [T], x: T) -> T? where T in unsigned { return first(for y in v where y > x) }
+fn differs(v: [T], w: [T]) -> u64 where T in unsigned {
+  for i in 0..min(length(v), length(w)) { if v[i] != w[i] { return i } }
+  return min(length(v), length(w))
+}
+
+// One element is another one, or two, the later of which nobody may see.
+fn leaves(n: u32 in 0..=most, at: u32 in 0..8, place: u32 in 0..room, x: T) -> bool where T in unsigned {
+  let a = stack([T; room])
+  let b = stack([T; room])
+  for i in 0..room {
+    a[i] = 7
+    b[i] = 7
+  }
+  a[place] = x
+  a[min(place + 5, room - 1)] = x
+  let v = a[at..at + n]
+  let w = b[at..at + n]
+  let is_there = place >= at and place < at + n
+  let is_late = place < at and place + 5 >= at and place + 5 < at + n
+  let first = if is_there then place - at else if is_late then place + 5 - at else n
+  let found = place_of(v = v, x = x) else n
+  return is_all(v = v, x = 7) == (first == n)
+      and has(v = v, x = x) == (first < n)
+      and found == first
+      and (first_over(v = v, x = 7) else 0) == (if first < n then x else 0)
+      and differs(v = v, w = w) == first
+}
+
+property(n: u32 in 0..=most, at: u32 in 0..8, place: u32 in 0..room) {
+  leaves(n = n, at = at, place = place, x = 9u8) and leaves(n = n, at = at, place = place, x = 9u16)
+  leaves(n = n, at = at, place = place, x = 9u32) and leaves(n = n, at = at, place = place, x = 9u64)
+}
+
+// The place behind the last element, where the answer would change if a lane too many counted.
+property(n: u32 in 0..=most, at: u32 in 0..8, past: u32 in 0..3) {
+  leaves(n = n, at = at, place = sat(at + n - 1) + past, x = 9u8)
+  leaves(n = n, at = at, place = sat(at + n - 1) + past, x = 9u16)
+  leaves(n = n, at = at, place = sat(at + n - 1) + past, x = 9u32)
+  leaves(n = n, at = at, place = sat(at + n - 1) + past, x = 9u64)
+}
+
+// ---- What the lanes store
+
+fn copied(to: &[T], from: [T]) where T in unsigned { for i in 0..min(length(to), length(from)) { to[i] = from[i] } }
+fn filled(to: &[T], with: T) where T in unsigned { for i in 0..length(to) { to[i] = with } }
+fn worked(to: &[T], a: [T], b: [T]) where T in unsigned {
+  for i in 0..min(length(to), length(a), length(b)) { to[i] = wrap(a[i] * 5 + (b[i] ^ a[i])) }
+}
+// Only some elements change, and those of which one side tells read what the other leaves alone.
+fn some_changed(to: &[T], a: [T]) where T in unsigned {
+  for i in 0..min(length(to), length(a)) { if a[i] < 4 { to[i] = a[i] } }
+}
+fn both_changed(to: &[T], a: [T]) where T in unsigned {
+  for i in 0..min(length(to), length(a)) {
+    if a[i] < 2 {
+      to[i] = wrap(to[i] + 1)
+    } else if a[i] < 5 {
+      to[i] = a[i]
+    }
+  }
+}
+// The second view may end before the first one, and only turns that ask first look into it.
+fn from_shorter(to: &[T], b: [T]) where T in unsigned {
+  for i in 0..length(to) { to[i] = wrap(to[i] + (b[i] else 1)) }
+}
+fn up(of: &[T], n: u32, by: u32) where T in unsigned {
+  if n + u64(by) > length(of) { return }
+  for k in 0..n { of[i64(n) - 1 - k + by] = of[n - 1 - k] }
+}
+fn down(of: &[T], n: u32, by: u32) where T in unsigned {
+  if n + u64(by) > length(of) { return }
+  for i in 0..n { of[i] = of[u64(i) + by] }
+}
+
+enum Does: u32 { copy = 0 fill = 1 work = 2 some = 3 both = 4 shorter = 5 up = 6 down = 7 }
+
+// What element [i] of the buffer has to be, where the view begins at [at] and has [n].
+fn wanted(does: Does, was: [T], a: [T], b: [T], i: u32, at: u32, n: u32, more: u32) -> T where T in unsigned {
+  let own = was[i] else 0
+  let x = a[i] else 0
+  let y = b[i] else 0
+  let inside = i >= at and i < u64(at) + n
+  return match does {
+    copy { if inside then x else own }
+    fill { if inside then 77 else own }
+    work { if inside then wrap(x * 5 + (y ^ x)) else own }
+    some { if inside and x < 4 then x else own }
+    both { if inside and x < 2 then wrap(own + 1) else if inside and x < 5 then x else own }
+    shorter { if inside then wrap(own + (if i < u64(at) + n / 2 then y else 1)) else own }
+    up { if i >= u64(at) + more and i < u64(at) + more + n then (was[i - more] else 0) else own }
+    down { if inside then (was[u64(i) + more] else 0) else own }
+  }
+}
+
+fn stores(n: u32 in 0..=most, at: u32 in 0..8, with: T) -> bool where T in unsigned {
+  let was = stack([T; room])
+  let a = stack([T; room])
+  let b = stack([T; room])
+  let to = stack([T; room])
+  draw(to = was, seed = wrap(u64(n) * 24 + at))
+  draw(to = a, seed = wrap(u64(n) * 24 + at + 8))
+  draw(to = b, seed = wrap(u64(n) * 24 + at + 16))
+  let more = 1 + n % 11
+  for does in stack([Does.copy, .fill, .work, .some, .both, .shorter, .up, .down]) {
+    for i in 0..room { to[i] = was[i] }
+    let own = &to[at..at + n]
+    match does {
+      copy { copied(to = own, from = a[at..at + n]) }
+      fill { filled(to = own, with = with) }
+      work { worked(to = own, a = a[at..at + n], b = b[at..at + n]) }
+      some { some_changed(to = own, a = a[at..at + n]) }
+      both { both_changed(to = own, a = a[at..at + n]) }
+      shorter { from_shorter(to = own, b = b[at..at + n / 2]) }
+      up { up(of = &to[at..], n = n, by = more) }
+      down { down(of = &to[at..], n = n, by = more) }
+    }
+    for i in 0..room {
+      let is = wanted(does = does, was = was, a = a, b = b, i = i, at = at, n = n, more = more)
+      if to[i] != is { return false }
+    }
+  }
+  return true
+}
+
+property(n: u32 in 0..=most, at: u32 in 0..8) {
+  stores(n = n, at = at, with = 77u8)
+  stores(n = n, at = at, with = 77u16)
+  stores(n = n, at = at, with = 77u32)
+  stores(n = n, at = at, with = 77u64)
+}

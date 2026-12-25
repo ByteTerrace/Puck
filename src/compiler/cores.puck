@@ -123,6 +123,9 @@ export struct Core {
   two_after: u32       /// two cycles where so many,
   three_after: u32     /// and three.
   upper: bool          /// Which of the two it is.
+  /// Whether an operation that several units can run goes to the one of them that worked the least, so that those that
+  /// only few can run find theirs. The times of the Steam Deck came out without it, and nobody asked it there.
+  levels: bool
 }
 
 // The units, the lowest four of which have queues.
@@ -194,6 +197,7 @@ export const low: Core = Core(
   two_after = 160,
   three_after = 256,
   upper = false,
+  levels = false,
 )
 
 /// The Steam Machine. A load that two stores cover took 18.5 cycles there, and sixteen that each wait for the one
@@ -245,6 +249,7 @@ export const high: Core = Core(
   two_after = greatest(u32),
   three_after = greatest(u32),
   upper = true,
+  levels = true,
 )
 
 /// How many cycles later than behind others code arrives behind a jump, where [since] other jumps were taken since it

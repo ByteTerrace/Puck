@@ -1493,9 +1493,17 @@ positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
   let how = o.vector
   // Those on 64 bytes all have one, also a comparison, which is another one the other way round.
   if o.traits & .broad != .none {
-    let turns = how == .add or how == .multiply or how == .bits_and or how == .bits_or or how == .bits_xor or how == .least or how == .greatest
+    let turns = how == .add
+        or how == .multiply
+        or how == .bits_and
+        or how == .bits_or
+        or how == .bits_xor
+        or how == .least
+        or how == .greatest
     if how == .ones { return first }
-    if how == .subtract or how == .subtract_held or (how == .compare and o.uses > 1) or how == .choose { return second }
+    if how == .subtract or how == .subtract_held or (how == .compare and o.number & 16 == 0) or how == .choose {
+      return second
+    }
     return if turns or how == .add_held then second | first | swapped else 0
   }
   if o.kind == .u32 or (o.kind == .u64 and (how == .least or how == .greatest)) { return 0 }

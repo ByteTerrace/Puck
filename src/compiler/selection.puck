@@ -625,7 +625,7 @@ positional fn find_conditions(s: &Work) {
       }
     } else if op == .branch {
       s.room.push(&jumps, a)
-    } else if op == .select and not is_packed(type) and not s.is_bit(step) {
+    } else if op == .select and not is_packed(type) and not s.type_of(a).is_mask() and not s.is_bit(step) {
       let asked = s.maker(a)
       let compares = s.kind_of(s.read_at(asked, 0))
       if asked.op.is_comparison() and compares != .float32 {
@@ -975,6 +975,7 @@ positional fn find_twins(s: &Work) {
 positional fn find_shuffles(s: &Work) {
   let b = s.b
   s.find_loose()
+  if s.upper { s.find_asked() }
   for step in b.steps {
     let value = result(step)
     if step.op != .vector or not is_packed(s.type_of(value)) or s.note(value).loose { continue }
@@ -1920,6 +1921,35 @@ positional fn is_zeros(s: &Work, value: u32) -> bool {
   return step.op == .constant and all(for one in lanes { one == 0 })
 }
 
+// Gives [value] the lanes that compare as [step] says, only those of the mask [among] if that is not [nowhere].
+positional fn compare_lanes(s: &Work, value: u32, step: Pir.Step, among: u32) {
+  let op = step.op
+  let a = s.read_at(step, 0)
+  let b = s.read_at(step, 1)
+  let own = if s.type_of(a).is_broad() then s.type_of(a) else s.type_of(b)
+  let is_zero = s.is_zeros(b) and (op == .equal or op == .unequal)
+  let how: Operations.Broad = if not is_zero then compares_as(op) else if op == .equal then .is_zero else .is_some
+  let uses = stack(Lists.List(Operations.Operand))
+  s.room.push(&uses, s.broad(a, own))
+  if not is_zero { s.room.push(&uses, s.broad(b, own)) }
+  if among != nowhere { s.room.push(&uses, s.one(among)) }
+  let more = if among == nowhere then 0 else Operations.among
+  s.give_broad(value, held(own), .compare, i32(u8(how)) | more, uses.used())
+}
+
+// Has the comparison that a mask is joined with go into that step, where nothing else reads it.
+positional fn find_asked(s: &Work) {
+  for step in s.b.steps {
+    if step.op != .bits_and or not s.type_of(result(step)).is_mask() { continue }
+    for k in 0..2 {
+      let asked = s.read_at(step, 1 - k)
+      if not s.maker(asked).op.is_comparison() or s.note(asked).uses != 1 { continue }
+      if let note = &s.notes[asked] { note.unmade = true }
+      break
+    }
+  }
+}
+
 // Chooses for a step that works on 64 bytes or on masks. Returns `false` for any other.
 positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   let op = step.op
@@ -1933,14 +1963,27 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if not gives and not from.is_broad() and not from.is_mask() { return false }
   if s.note(value).unmade { return true }
   // The lanes that it works on.
-  let own = if gives and type.is_broad() then type else if from.is_broad() then from else Pir.vector(
-    kind = if max(type.lanes, from.lanes) == 64 then .u8
-        else if max(type.lanes, from.lanes) == 32 then .u16
-        else if max(type.lanes, from.lanes) == 16 then .u32
-        else .u64,
-    lanes = max(type.lanes, from.lanes),
-  )
+  let gathers = op.within(.lanes_sum, .lanes_total)
+  let own = if gives and type.is_broad() and not gathers then type
+      else if from.is_broad() then from
+      else Pir.vector(
+        kind = if max(type.lanes, from.lanes) == 64 then .u8
+            else if max(type.lanes, from.lanes) == 32 then .u16
+            else if max(type.lanes, from.lanes) == 16 then .u32
+            else .u64,
+        lanes = max(type.lanes, from.lanes),
+      )
   let kind = held(own)
+  if type.is_mask() and op == .bits_and {
+    // A comparison that only this reads asks the lanes of the other mask alone.
+    for k in 0..2 {
+      let asked = s.read_at(step, k)
+      if s.note(asked).unmade {
+        s.compare_lanes(value, s.maker(asked), s.read_at(step, 1 - k))
+        return true
+      }
+    }
+  }
   if type.is_mask() and (op.within(.bits_and, .bits_xor) or op == .complement) {
     let how: Operations.Vector = if op == .bits_and then .mask_and
         else if op == .bits_or then .mask_or
@@ -1962,19 +2005,17 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       return true
     }
     if step.mode == .saturate and own.kind.bytes() > 2 { s.fault = .kind }
+    // The one number of a loop is spread over the lanes so.
+    if op == .bits_or and s.is_zeros(a) {
+      s.set(value, [s.broad(b, own)])
+      return true
+    }
     let left = s.broad(a, own)
     s.give_broad(value, kind, how, 0, [left, s.broad(b, own)])
     return true
   }
   if op.is_comparison() {
-    let zero = s.is_zeros(b)
-    if zero and (op == .equal or op == .unequal) {
-      let how: Operations.Broad = if op == .equal then .is_zero else .is_some
-      s.give_broad(value, kind, .compare, u8(how), [s.one(a)])
-      return true
-    }
-    let left = s.broad(a, own)
-    s.give_broad(value, kind, .compare, u8(compares_as(op)), [left, s.broad(b, own)])
+    s.compare_lanes(value, step, nowhere)
     return true
   }
   if op == .constant {
