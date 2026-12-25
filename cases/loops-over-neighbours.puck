@@ -145,3 +145,31 @@ property(n: u32 in 0..=most, seed: u64) {
   threes(to = view_from_pointer(&[Three], address(to[0]), n), a = view_from_pointer([Three], address(a[0]), most))
   all(for i in 0..3 * most { to[i] == (if i < 3 * n then wrap(was[i] - a[i]) else was[i]) })
 }
+
+// ---- Tables and vectors
+
+const digits: [u32; 8] = [3, 1, 4, 1, 5, 9, 2, 6]
+const others: [u32; 8] = [2, 7, 1, 8, 2, 8, 1, 8]
+struct Pair { x: u32 y: u32 }
+
+// Each field has a table of its own, or a lane.
+fn by_table(to: &[Pair], a: [Pair]) {
+  for i in 0..min(length(to), length(a)) { to[i] = Pair(x = digits[a[i].x % 8], y = others[a[i].y % 8]) }
+}
+fn by_lanes(to: &[Pair], a: [Pair], k: u32x4) {
+  for i in 0..min(length(to), length(a)) {
+    let one: u32x4 = (a[i].x, a[i].y, a[i].x, a[i].y)
+    let it = one ^ k
+    to[i] = Pair(x = it.x, y = it.y)
+  }
+}
+
+property(n: u32 in 0..=most, seed: u32, k: u32x4) {
+  let a = stack([Pair; most])
+  let to = stack([Pair; most])
+  for i: u32 in 0..most { a[i] = Pair(x = wrap(seed * (i + 1)), y = wrap(seed * (i + 7))) }
+  by_table(to = to[0..n], a = a)
+  if not all(for i in 0..n { to[i].x == digits[a[i].x % 8] and to[i].y == others[a[i].y % 8] }) { return false }
+  by_lanes(to = to[0..n], a = a, k = k)
+  all(for i in 0..n { to[i].x == a[i].x ^ k.x and to[i].y == a[i].y ^ k.y })
+}
