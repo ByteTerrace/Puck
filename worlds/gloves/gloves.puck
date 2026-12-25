@@ -1,5 +1,13 @@
 /// Shows everything that the players of a machine have in their hands, lets it be felt, and says at the end what it has
-/// seen: for whoever has a device that nobody has tried yet. See the [README](README.md).
+/// seen: for whoever has a device that nobody has tried yet.
+///
+///     puckc run worlds/gloves --fresh
+///
+/// Press each button once, push each stick all around, pull each trigger, and draw along the edges of each touchpad. Lay
+/// the pad flat on a table, turn it a quarter to the left, and lift its far edge: around y that is +90 degrees, and around x
+/// it is positive. While they are held the button A lets the large motor go, B the small one, X and Y those of the triggers,
+/// L1 stiffens L2, R1 makes a gun of R2, and a press of a touchpad clicks in it. The sticks change the light. Tab begins and
+/// ends writing. View and Menu together for a second end it, or Escape, and then the terminal has all of it in words.
 module Gloves
 import Controls
 import Desks
