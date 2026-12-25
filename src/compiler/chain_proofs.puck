@@ -176,7 +176,7 @@ positional fn plan(c: &Solver.Clauses, w: &Walk, order: [u32]) {
     if next == 0 { break }
     if turn < most_guessed { mark(is_guessed, next) }
   }
-  c.room.sort(items = keys.used(), less = (a, b) { a < b })
+  c.room.sort_numbers(&keys.used())
   let open = stack(Cut)
   for key in keys.used() {
     let at = order[u32(key & 0xFFFFFFFF)] else 0

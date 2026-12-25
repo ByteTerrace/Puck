@@ -440,11 +440,14 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
     let op = code.step(at).op
     if own == nowhere or code.place(at).region == nowhere or is_kept(&d, at) { continue }
     if op == .constant or op == .stack or not is_for(&d, at, own, value, all[0..count]) { continue }
-    if not is_there or code.place(at).region != d.region or is_behind(&d, last, at) {
+    let moves = not is_there or code.place(at).region != d.region or is_behind(&d, last, at)
+    if moves {
       code.remove(at)
       if to == nowhere { code.put_last(at, d.region) } else { code.move(at, to) }
     }
-    to = at
+    // One that stays can stand in front of others that were put there before it, as what turns an operand into the wider
+    // type of the other one does.
+    if moves or to == nowhere or is_behind(&d, to, at) { to = at }
     all[count] = at
     count += 1
   }

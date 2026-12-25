@@ -160,18 +160,24 @@ positional fn certificates(r: &TrialRuns.Run, j: &Jobs.Job) {
     "p256.pem\" && ", "openssl ecparam -name secp384r1 -genkey -noout -out ", at, "p384.pem\" && ", "openssl x509 -in ",
     at, "cert.pem\" -noout -modulus\0"
   ])
-  // It wants a place for its settings, which it does not have everywhere.
+  // The shell says 127 or 9009 where it knows no such program, as Windows and Linux do.
+  let asked_for = Surroundings.run("openssl version\0", &made, 20000, code) else 0
+  if asked_for == 0 or code[0] != 0 {
+    TrialRuns.leave_out(&r, "every trial with a certificate or a private key", "`openssl` is not on the path")
+    return
+  }
   let count = Surroundings.run(line, &made, 60000, code) else 0
   let said: [u8] = made[0..count] else ""
   let modulus = Texts.trimmed(Texts.nth_part(said, '=', 1))
   let der = j.file(j.room.joined([r.folder, "/cert.der"]), 65536) else ""
   if code[0] != 0 or modulus == "" or der == "" {
-    TrialRuns.hold(&r, "a certificate made with `openssl`, which has to be installed for this trial", false, "")
+    TrialRuns.hold(&r, "a certificate made with `openssl`", false, "it is there and did not make one")
     return
   }
   let digest = stack([u8; 32])
   Sha256.hash(data = der, out = digest)
   let text: &[u8] = j.room.zeros(43)
+  r.has_key = true
   TrialRuns.teach(&r, "thumbprint", Base64.encode(bytes = digest, to = &text, form = .url) else "")
   let small = j.room.copy(modulus)
   for i in 0..length(small) { small[i] = Texts.lowercase(c = small[i]) }
@@ -212,7 +218,7 @@ positional fn certificates(r: &TrialRuns.Run, j: &Jobs.Job) {
 // ---- Signatures of the system, checked with other code
 
 positional fn signatures(r: &TrialRuns.Run) {
-  if r.folder == "" { return }
+  if not r.has_key { return }
   TrialRuns.begin(&r, "signatures of the system (RFC 7518)")
   let j = &TrialRuns.new_job(&r)[0] else { return }
   let message = "a message that nobody needs"
@@ -513,7 +519,7 @@ positional fn on_behalf(r: &TrialRuns.Run) {
       and Entra.on_behalf_of(&j, &first, &app, caller(&r, "third"), &options)
       and gets_in(&r, &j, &first)
   TrialRuns.works(&r, &j, "with the identity of the machine and no secret at all", is_app)
-  if r.folder != "" {
+  if r.has_key {
     Entra.app_with_certificate(&j, &app, EntraStand.tenant, EntraStand.app, j.room.joined([r.folder, "/both.pem"]), "")
     let is_signed = Entra.on_behalf_of(&j, &first, &app, caller(&r, "fourth"), &options) and gets_in(&r, &j, &first)
     TrialRuns.works(&r, &j, "with a certificate", is_signed)

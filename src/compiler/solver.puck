@@ -411,7 +411,7 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
     order[j] = (u64(s.stamp[k] else 0) << 32) | k
     mark(&s.met, k, false)
   }
-  c.room.sort(items = order, less = (a, b) { a < b })
+  c.room.sort_numbers(order)
   back(&s, to)
   for one in order { move_last(&s, wrap(u32(one))) }
   s.next = s.last
@@ -456,7 +456,7 @@ positional fn shorten(c: &Clauses, s: &Search, touched: &Lists.List(u32)) {
 // Puts [bits] and the clauses they follow from into [proof], in the order in which their bits were set.
 positional fn prove(c: &Clauses, s: &Search, bits: [u32], proof: &Lists.List(u32)) {
   let used = s.used.used()
-  c.room.sort(items = used, less = (a, b) { a < b })
+  c.room.sort_numbers(used)
   c.room.push(&proof, wrap(u32(length(bits))))
   c.room.push_all(&proof, bits)
   c.room.push(&proof, wrap(u32(length(used))))

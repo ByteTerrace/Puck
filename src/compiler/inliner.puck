@@ -930,6 +930,7 @@ export positional fn put(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, at: u
   let call = m.marks.get(c.step(at).mark) else Pir.Mark()
   for k in first..c.steps.count {
     let step = &c.steps.used()[k] else { break }
+    if step.op == .loop and f.effect != .node { step.traits = step.traits | .quiet }
     let mark = m.marks.get(step.mark) else Pir.Mark()
     if mark.step != 0 {
       step.mark = c.rows.put(
