@@ -145,16 +145,14 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   return []
 }
 
-/// Sorts [items] by [less] as [Sorts.sort] does. If there is no memory for as many elements again, marks [of] short and
-/// leaves [items] as they were.
-export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool) where T in zeroed {
-  Sorts.sort(items = items, room = of.zeros(length(items)), less = less) else { of.mark_short() }
-}
-
-/// Puts whole numbers in ascending order as [Sorts.sort_numbers] does. If there is no memory for as many of them again,
-/// marks [of] short and leaves [items] as they were.
-export positional fn sort_numbers(of: &Supply, items: &[T]) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
-  Sorts.sort_numbers(items = items, room = of.zeros(length(items))) else { of.mark_short() }
+/// Sorts [items] as [Sorts.sort] does, by [less] or else in the order that their type has of its own. If there is no
+/// memory for as many elements again, marks [of] short and leaves [items] as they were.
+export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool = none) where T in zeroed {
+  if let rule = less {
+    Sorts.sort(items = items, room = of.zeros(length(items)), less = rule) else { of.mark_short() }
+  } else {
+    Sorts.sort(items = items, room = of.zeros(length(items))) else { of.mark_short() }
+  }
 }
 
 example {
@@ -171,7 +169,7 @@ example {
   arena.reset(0)
   r.open(&arena.source)
   values[3] = 9
-  r.sort_numbers(&values)
+  r.sort(items = values)
   not r.short and values[0] == 0 and values[7] == 9
 }
 
