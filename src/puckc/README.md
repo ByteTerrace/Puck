@@ -79,8 +79,9 @@ the folder at once. Only what `reference` keeps is of one tree, and `seed`, `has
 
 Linking the compiler takes about 330 MB and checking it 550 MB, however much there is. Leave that much for each command
 that runs at once. A build uses one core for most of its time and never more than four, so it needs no limit while there
-are at least as many cores as builds. `check --each` keeps a core at work for each of its processes all the time, which
-are four unless a number is said. With more, give each agent `PUCK_CORES=1`, or `--cores 1` for one command. The
+are at least as many cores as builds. With more, give each agent `PUCK_CORES=1`, or `--cores 1` for one command.
+`check --each` keeps all its cores at work all the time: it has a process for each, four unless a number is said, and
+over the cases of this checkout one of them held 120 MB at most. The
 ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share of the
 cores, rounded down. What comes out is the same with any number.
 
