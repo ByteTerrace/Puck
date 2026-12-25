@@ -56,6 +56,8 @@ export enum Op: u16 {
   i32x4_bitmask = 0xFDA4 i32x4_shl = 0xFDAB i32x4_shr_s = 0xFDAC i32x4_shr_u = 0xFDAD i32x4_add = 0xFDAE
   i32x4_sub = 0xFDB1 i32x4_mul = 0xFDB5 i32x4_min_s = 0xFDB6 i32x4_min_u = 0xFDB7 i32x4_max_s = 0xFDB8
   i32x4_max_u = 0xFDB9 i32x4_dot_i16x8_s = 0xFDBA
+  i32x4_extmul_low_i16x8_s = 0xFDBC i32x4_extmul_high_i16x8_s = 0xFDBD i32x4_extmul_low_i16x8_u = 0xFDBE
+  i32x4_extmul_high_i16x8_u = 0xFDBF
   i64x2_bitmask = 0xFDC4 i64x2_shl = 0xFDCB i64x2_shr_u = 0xFDCD i64x2_add = 0xFDCE
   i64x2_sub = 0xFDD1 i64x2_mul = 0xFDD5 i64x2_eq = 0xFDD6 i64x2_gt_s = 0xFDD9
   i64x2_extmul_low_i32x4_s = 0xFDDC i64x2_extmul_high_i32x4_s = 0xFDDD i64x2_extmul_low_i32x4_u = 0xFDDE
@@ -190,6 +192,10 @@ export const all: [Rule] = [
   (.i32x4_mul, "i32x4.mul", .plain, "vv", "v"), (.i32x4_min_s, "i32x4.min_s", .plain, "vv", "v"),
   (.i32x4_min_u, "i32x4.min_u", .plain, "vv", "v"), (.i32x4_max_s, "i32x4.max_s", .plain, "vv", "v"),
   (.i32x4_max_u, "i32x4.max_u", .plain, "vv", "v"), (.i32x4_dot_i16x8_s, "i32x4.dot_i16x8_s", .plain, "vv", "v"),
+  (.i32x4_extmul_low_i16x8_s, "i32x4.extmul_low_i16x8_s", .plain, "vv", "v"),
+  (.i32x4_extmul_high_i16x8_s, "i32x4.extmul_high_i16x8_s", .plain, "vv", "v"),
+  (.i32x4_extmul_low_i16x8_u, "i32x4.extmul_low_i16x8_u", .plain, "vv", "v"),
+  (.i32x4_extmul_high_i16x8_u, "i32x4.extmul_high_i16x8_u", .plain, "vv", "v"),
   (.i64x2_bitmask, "i64x2.bitmask", .plain, "v", "i"), (.i64x2_shl, "i64x2.shl", .plain, "vi", "v"),
   (.i64x2_shr_u, "i64x2.shr_u", .plain, "vi", "v"), (.i64x2_add, "i64x2.add", .plain, "vv", "v"),
   (.i64x2_sub, "i64x2.sub", .plain, "vv", "v"), (.i64x2_mul, "i64x2.mul", .plain, "vv", "v"),

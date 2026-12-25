@@ -51,18 +51,15 @@ export enum Task: u32 {
   file_move = 35
   say = 36
   prompt = 37
+  memory = 38          /// Has a `Pages.System` take memory from the system, as `Os.open_memory` does.
 }
 
-const tasks: u32 = 38
+const tasks: u32 = 39
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
 export struct Table {
   is_page: bool                /// Whether it is a page of the web, where a request is a `fetch` and nothing connects.
-  /// Where memory comes from: [Pages.System.kind], [Pages.System.flat] and the four functions of that.
-  memory_kind: u32
-  memory_is_flat: bool
-  memory: [ptr; 4]
   functions: [ptr; tasks]
 }
 
@@ -109,6 +106,7 @@ export enum Visit: u32 {
 
 foreign puck {
   fn tells() -> u64
+  fn hands(system: ptr)
   fn passes(milliseconds: u32)
   fn fills(to: ptr, count: u64) -> u32
   fn finds(name: ptr, to: ptr, room: u64) -> i64
@@ -175,27 +173,13 @@ export fn is_page() -> bool {
   return length(all) > 0 and all[0].is_page
 }
 
-/// Has [table] know where [system] takes memory.
-export positional fn take_memory(table: &Table, system: &Pages.System) {
-  table.memory_kind = system.kind
-  table.memory_is_flat = system.flat
-  table.memory[0] = system.first
-  table.memory[1] = system.second
-  table.memory[2] = system.third
-  table.memory[3] = system.fourth
-}
-
 /// Has [to] take memory from the system. Returns `false` without a table.
 export positional fn give_memory(to: &Pages.System) -> bool {
   let all = &table()
   if length(all) == 0 { return false }
-  let from = &all[0]
-  to.kind = from.memory_kind
-  to.flat = from.memory_is_flat
-  to.first = from.memory[0]
-  to.second = from.memory[1]
-  to.third = from.memory[2]
-  to.fourth = from.memory[3]
+  let f = all[0].functions[u32(Task.memory)]
+  if f == null { return false }
+  hands(at = f, system = address(to))
   let secret = stack([u8; 8])
   if not random(secret) { return false }
   to.secret = load(u64, secret)

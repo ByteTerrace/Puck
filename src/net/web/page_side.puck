@@ -23,15 +23,15 @@ foreign sysv "net" {
 
 foreign sysv "page" { fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32 }
 
+fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
+
 /// Hands the functions of the page to [Surroundings].
 export fn begin() {
   let at = Os.reserve(bytes = size(Surroundings.Table))
   if at == null { return }
   let t = &Surroundings.Table(at)
   t.is_page = true
-  let system = stack(Pages.System)
-  Os.open_memory(to = &system)
-  Surroundings.take_memory(&t, &system)
+  Surroundings.put(&t, .memory, address(memory))
   Surroundings.put(&t, .now, address(now))
   Surroundings.put(&t, .seconds, address(seconds))
   Surroundings.put(&t, .sleep, address(sleep))

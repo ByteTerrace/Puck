@@ -55,6 +55,8 @@ i16x8.extmul_low_i8x16_u FD 9E vv v; i16x8.extmul_high_i8x16_u FD 9F vv v;
 i32x4.bitmask FD A4 v i; i32x4.shl FD AB vi v; i32x4.shr_s FD AC vi v; i32x4.shr_u FD AD vi v; i32x4.add FD AE vv v;
 i32x4.sub FD B1 vv v; i32x4.mul FD B5 vv v; i32x4.min_s FD B6 vv v; i32x4.min_u FD B7 vv v; i32x4.max_s FD B8 vv v;
 i32x4.max_u FD B9 vv v; i32x4.dot_i16x8_s FD BA vv v;
+i32x4.extmul_low_i16x8_s FD BC vv v; i32x4.extmul_high_i16x8_s FD BD vv v;
+i32x4.extmul_low_i16x8_u FD BE vv v; i32x4.extmul_high_i16x8_u FD BF vv v;
 i64x2.bitmask FD C4 v i; i64x2.shl FD CB vi v; i64x2.shr_u FD CD vi v; i64x2.add FD CE vv v;
 i64x2.sub FD D1 vv v; i64x2.mul FD D5 vv v; i64x2.eq FD D6 vv v; i64x2.gt_s FD D9 vv v;
 i64x2.extmul_low_i32x4_s FD DC vv v; i64x2.extmul_high_i32x4_s FD DD vv v; i64x2.extmul_low_i32x4_u FD DE vv v;

@@ -30,7 +30,9 @@ const api: [u8] = "api-version=7.4"
 /// What is known of a secret, without its value.
 export struct Known { name: [u8] = "" id: [u8] = "" kind: [u8] = "" updated: u64 = 0 is_enabled: bool = true }
 
+// What a vault takes for a secret.
 struct Written { value: [u8] content_type: [u8] = "" as "contentType" }
+
 struct Reach { scope: [u8] tenant: [u8] }
 
 positional fn is_name(name: [u8]) -> bool {

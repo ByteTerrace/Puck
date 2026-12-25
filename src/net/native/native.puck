@@ -27,9 +27,7 @@ export fn begin() {
   let at = Os.reserve(bytes = size(Surroundings.Table))
   if at == null { return }
   let t = &Surroundings.Table(at)
-  let system = stack(Pages.System)
-  Os.open_memory(to = &system)
-  Surroundings.take_memory(&t, &system)
+  Surroundings.put(&t, .memory, address(memory))
   Surroundings.put(&t, .now, address(now))
   Surroundings.put(&t, .seconds, address(seconds))
   Surroundings.put(&t, .sleep, address(sleep))
@@ -75,6 +73,7 @@ positional fn space_at(at: ptr, count: u64) -> &[u8] {
 
 positional fn told(count: u64) -> i64 { return i64(min(count, 0x7FFFFFFFFFFFFFFF)) }
 
+fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
 fn now() -> u64 { return Os.now_ns() }
 fn seconds() -> u64 { return Os.unix_seconds() }
 fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }

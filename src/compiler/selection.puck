@@ -1976,7 +1976,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if (not gives and not from.is_broad() and not from.is_mask()) or op.within(.call, .leave) { return false }
   if s.note(value).unmade { return true }
   // The lanes that it works on.
-  let gathers = op.within(.lanes_sum, .lanes_total)
+  let gathers = op.within(.lanes_sum, .lanes_total) or op.within(.lanes_and, .lanes_xor)
   let own = if gives and type.is_broad() and not gathers then type
       else if from.is_broad() then from
       else Pir.vector(
@@ -2117,6 +2117,12 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op == .lanes_ones { s.give_broad(value, .u64, .ones, 0, [s.one(a)]) }
   if op == .lanes_least { s.give_broad(value, kind, .least_lane, 0, [s.one(a)]) }
   if op == .lanes_total { s.give_broad(value, .u64, .total, 0, [s.one(a)]) }
+  if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
+  if op == .lanes_upper { s.upper_halves(step) }
+  if op == .lanes_roots { s.roots_of(step) }
+  if op == .lanes_zeros {
+    s.give_broad(result(step), held(s.type_of(a)), .zeros, 0, [s.broad(a, s.type_of(a))])
+  }
   if op == .lanes_first { s.give_broad(value, kind, .first_lanes, 0, [s.one(a)]) }
   if op == .lanes_which { s.give_broad(value, kind, .which, 0, [s.one(a)]) }
   if op == .lanes_pack { s.give_broad(value, kind, .pack, 0, [s.one(b), s.one(a)]) }
@@ -2139,6 +2145,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
+      or op.within(.lanes_and, .lanes_roots)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2261,6 +2268,22 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     s.set(value, [s.pack(held(from), .lookup, 0, [s.one(a), s.one(b)])])
     return true
   }
+  if op.within(.lanes_and, .lanes_xor) {
+    s.join_lanes(step)
+    return true
+  }
+  if op == .lanes_upper {
+    s.upper_halves(step)
+    return true
+  }
+  if op == .lanes_zeros {
+    s.zeros_above(step)
+    return true
+  }
+  if op == .lanes_roots {
+    s.roots_of(step)
+    return true
+  }
   if op == .bytes_pack {
     s.pack_bytes(value, a, b)
     return true
@@ -2380,6 +2403,133 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     return true
   }
   return false
+}
+
+// The upper halves of the products of lanes. For those of 32 bits there are only whole products, of every second lane.
+positional fn upper_halves(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let (a, b) = (s.read_at(step, 0), s.read_at(step, 1))
+  let from = s.type_of(a)
+  let signed = from.kind.is_signed()
+  let broad = from.is_broad()
+  let kind = held(from)
+  let x = if broad then s.broad(a, from) else s.whole(a, kind, from.lanes)
+  let y = if broad then s.broad(b, from) else s.whole(b, kind, from.lanes)
+  if from.kind.bytes() == 2 {
+    let how: Operations.Vector = if signed then .multiply_upper_signed else .multiply_upper
+    if broad { s.give_broad(value, kind, how, 0, [x, y]) } else { s.set(value, [s.pack(kind, how, 0, [x, y])]) }
+    return
+  }
+  let word = Pir.vector(kind = .u64, lanes = if broad then 8 else 4)
+  let traits: Operations.Trait = if broad then .broad else .none
+  let whole: Operations.Vector = if signed then .multiply_signed else .multiply_halves
+  let product = Operations.Operation(traits = traits, code = .packed, kind = .u64, vector = whole)
+  let down = Operations.Operation(number = 32, traits = traits, code = .packed, kind = .u64, vector = .shift_right)
+  let row = Operations.Operation(traits = traits, code = .packed, kind = .u64)
+  let made = stack([Operations.Operand; 6])
+  for k in 0..6 { made[k] = s.new_like(word) }
+  // A factor that all lanes have needs no moving.
+  let by = s.maker(b)
+  let numbers = by.extra.of(s.b.numbers) else []
+  let is_one = by.op == .constant and length(numbers) != 0 and all(for one in numbers { one == numbers[0] })
+  s.add(product, [made[0]], [x, y])
+  s.add(down, [made[1]], [x])
+  if not is_one { s.add(down, [made[2]], [y]) }
+  s.add(product, [made[3]], [made[1], if is_one then y else made[2]])
+  s.add(down, [made[4]], [made[0]])
+  if not broad {
+    s.set(value, [s.pack(.u64, .odd_lanes, 0, [made[4], made[3]])])
+    return
+  }
+  let ups = stack([u64; 8])
+  for k in 0..8 { ups[k] = 0xFFFFFFFF00000000 }
+  var last = row
+  last.vector = .bits_and
+  s.add(last, [made[5]], [made[3], s.broad_constant(.u64, ups)])
+  s.give_broad(value, .u64, .bits_or, 0, [made[4], made[5]])
+}
+
+// The zero bits from the top of each `u32`. The exponent of a float says where its highest bit is. Without the bit below
+// that one no lane is rounded up to the next power of two. What is read as a number below zero has the bit of the sign
+// above its exponent, and gives 0 where the difference of 16 bits stops.
+positional fn zeros_above(s: &Work, step: Pir.Step) {
+  let kind = held(s.type_of(result(step)))
+  let x = s.whole(s.read_at(step, 0), kind, 8)
+  let half = s.pack(kind, .bits_and, 0, [x, s.pack(kind, .shift_right, 1, [x])])
+  let near = s.pack(kind, .to_floats, 0, [s.pack(kind, .bits_xor, 0, [x, half])])
+  let exponent = s.pack(kind, .shift_right, 23, [near])
+  let tops = stack([u64; 8])
+  let all = stack([u64; 8])
+  for k in 0..8 {
+    tops[k] = 158
+    all[k] = 32
+  }
+  let top = s.vector_constant(kind, tops)
+  let most = s.vector_constant(kind, all)
+  s.set(result(step), [s.pack(kind, .least, 0, [s.pack(.u16, .subtract_held, 0, [top, exponent]), most])])
+}
+
+// The same number in each lane.
+positional fn one_for_all(s: &Work, kind: Kinds.Kind, type: Pir.Type, number: u64) -> Operations.Operand {
+  let all = stack([u64; 16])
+  for k in 0..16 { all[k] = number }
+  let numbers = all[0..type.lanes] else all
+  return if type.is_broad() then s.broad_constant(kind, numbers) else s.vector_constant(kind, numbers)
+}
+
+positional fn roots_of(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let a = s.read_at(step, 0)
+  let from = s.type_of(a)
+  let broad = from.is_broad()
+  let kind = held(from)
+  let x = if broad then s.broad(a, from) else s.whole(a, kind, from.lanes)
+  if from.kind.bytes() == 4 {
+    let low = s.one_for_all(kind, from, 0xFFFF)
+    if broad {
+      s.give_broad(value, kind, .roots, 0, [x, low])
+    } else {
+      s.set(value, [s.pack(kind, .roots, 0, [x, low, s.one_for_all(kind, from, 0x47800000)])])
+    }
+    return
+  }
+  // 2^32 - 1 as an `f64`: no root of a word is greater.
+  let most = s.one_for_all(kind, from, 0x41EFFFFFFFE00000)
+  if broad {
+    let near = s.new_like(from)
+    s.add(
+      Operations.Operation(traits = .broad, code = .packed, kind = kind, vector = .roots_of_words),
+      [near],
+      [x, most],
+    )
+    s.give_broad(value, kind, .less_if_over, 0, [x, near])
+    return
+  }
+  let one = s.one_for_all(kind, from, 0x4330000000000000)
+  let doubles = s.pack(kind, .to_doubles, 0, [x, one, s.one_for_all(kind, from, 0x4530000000000000)])
+  s.set(value, [s.pack(kind, .less_if_over, 0, [x, s.pack(kind, .roots_of_words, 0, [doubles, most, one])])])
+}
+
+// What all lanes of a vector give together by [Pir.Op.lanes_and] and the two behind it: first its words, and then the
+// lanes in the last one.
+positional fn join_lanes(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let a = s.read_at(step, 0)
+  let from = s.type_of(a)
+  let op: Pir.Op = if step.op == .lanes_and then .bits_and else if step.op == .lanes_or then .bits_or else .bits_xor
+  let how: Operations.Vector = if step.op == .lanes_and then .words_and
+      else if step.op == .lanes_or then .words_or
+      else .words_xor
+  let word = s.new(.u64)
+  let traits: Operations.Trait = if from.is_broad() then .broad else .none
+  s.add(Operations.Operation(traits = traits, code = .packed, kind = .u64, vector = how), [word], [s.one(a)])
+  var all = word
+  for by in stack([32u32, 16, 8]) {
+    if by < 8 * u32(from.kind.bytes()) { continue }
+    all = s.word(op, .u64, all, s.word(.shift_right, .u64, all, number(by)))
+  }
+  if from.kind.bytes() < 8 { all = s.converted(.wrap, .u64, from.kind, all) }
+  s.set(value, [all])
 }
 
 // The sum of the lanes in each word of [x], a vector of [type] with lanes of 2 or 4 bytes: that of two neighbours in twice

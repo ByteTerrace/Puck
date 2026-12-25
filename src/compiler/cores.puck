@@ -313,7 +313,8 @@ enum When: u8 {
   lowers = 12
   changes = 13
   masks = 14           // Of masks alone.
-  plain = 15           // Without a prefix.
+  plain = 15           // Without a prefix,
+  doubles = 16         // or with 66.
 }
 
 positional struct Row { map: u8 first: u8 last: u8 when: When uses: Uses low: Price high: Price }
@@ -447,6 +448,8 @@ const rows: [Row] = [
   (1, 0x2C, 0x2D, .always, into | rm_vector, (6, f3, 1, 2), (6, f3, 1, 2)),
   (1, 0x2E, 0x2E, .always, reg_in | rm_in | vectors | sets, (5, f0 | f1, 1, 2), (5, f0 | f1, 1, 2)),
   (1, 0x51, 0x51, .double, packs, (20, roots, 9), (21, roots, 9)),
+  (1, 0x51, 0x51, .doubles, into | vectors, (20, roots, 9), (21, roots, 8)),
+  (1, 0x51, 0x51, .plain, into | vectors, (14, roots, 6), (15, roots, 5)),
   (1, 0x51, 0x51, .always, packs, (14, roots, 6), (15, roots, 5)),
   (1, 0x57, 0x57, .zero, reg_out | reg_vector, (0, 0), (0, 0)),
   (1, 0xEF, 0xEF, .zero, reg_out | reg_vector, (0, 0), (0, 0)),
@@ -481,6 +484,10 @@ const rows: [Row] = [
   (1, 0xD5, 0xD5, .always, packs, (3, f0), (3, f0 | f1)),
   (1, 0xF6, 0xF6, .always, packs, (3, f0), (3, f0 | f1)),
   (1, 0xF4, 0xF4, .always, packs, (3, f0), (3, f0 | f1)),
+  (1, 0xE4, 0xE5, .always, packs, (3, f0), (3, f0 | f1)),
+  (1, 0x5B, 0x5B, .always, into | vectors, (3, f3), (3, f2 | f3)),
+  (1, 0x78, 0x7A, .doubles, into | vectors, (3, f3), (3, f2 | f3)),
+  (1, 0x7A, 0x7A, .always, into | vectors, (3, f3), (3, f2 | f3)),
   (3, 0x02, 0x02, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (3, 0x0E, 0x0E, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (1, 0x50, 0x50, .always, into | rm_vector, (5, f2), (5, f1 | f2)),
@@ -519,7 +526,7 @@ const rows: [Row] = [
   (2, 0x45, 0x47, .always, packs, (3, f0 | f1, 4), (1, f2 | f3)),
   (2, 0x38, 0x3F, .always, packs, (1, f0 | f1 | f3), (1, floats)),
   (2, 0x29, 0x29, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
-  (2, 0x37, 0x37, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
+  (2, 0x37, 0x37, .always, packs, (1, f0), (2, f0 | f1)),
   // `vpopcntq`, which only the upper target has.
   (2, 0x55, 0x55, .always, into | vectors, (2, f0 | f1), (2, f0 | f1)),
   (2, 0x44, 0x44, .always, into | vectors, (2, f0 | f1), (2, f0 | f1)),
@@ -582,6 +589,7 @@ positional fn fits(i: &Instructions.Step, when: When) -> bool {
     multiplies { e == 4 or e == 5 }
     lowers { e == 1 }
     changes { e > 4 }
+    doubles { i.prefix == 0x66 }
     masks { (Instructions.rows[i.row] else Instructions.rows[0]).forms & .masks != .none }
     plain { i.prefix == 0 }
   }
@@ -648,7 +656,9 @@ export positional fn timing(on: &Core, i: &Instructions.Step) -> Timing? {
     // An operation on 64 bytes runs twice on one unit of 32 bytes, the lower half first, and is one operation until then.
     // A store of so many is two, with a mask or without. A load through a mask goes through a unit too, for a cycle.
     let is_full = i.vector == 64
-    let halves: u16 = if is_full and price.places & floats != 0 then 2 else 1
+    // The unit for roots and quotients has as many bits as the others: `vsqrtps` takes it 5 cycles, and 10 with 64 bytes.
+    let is_root = price.places == roots and price.holds > 1
+    let halves: u16 = if is_full and (is_root or price.places & floats != 0) then 2 else 1
     if i.veil & Instructions.masked != 0 and i.memory and not i.stores and price.places == 0 {
       return Timing(uses = uses, places = floats, latency = 1, holds = if is_full then 2 else 1)
     }

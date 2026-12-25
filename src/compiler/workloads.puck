@@ -6,6 +6,7 @@ raw module Workloads
 import Arenas
 import CallTimes
 import Checking
+import Costs
 import Drawn
 import Edited
 import Interpreter
@@ -35,6 +36,7 @@ export struct Block {
   name: [u8] = ""
   usual: CallTimes.Time = CallTimes.Time()
   longest: CallTimes.Time = CallTimes.Time()
+  mark: CallTimes.Mark = .counted
   /// The usual time where each call waits for the answer of the one before, if somebody asks for that.
   chained: u64 = 0
   shares: [u8] = ""
@@ -341,6 +343,29 @@ export positional fn measure(
   return true
 }
 
+/// How often the functions of [m] called each other, as [seen] counted it, for [Costs.tell]. Those of the symbols
+/// [roots] were called [times] times each from outside.
+export positional fn passes(
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  seen: [Interpreter.Seen],
+  roots: [u32],
+  times: u64,
+) -> [Costs.Passes] {
+  let all = stack(Lists.List(Costs.Passes))
+  for name in roots { r.push(&all, Costs.Passes(from = 0, to = name, times = times)) }
+  for own in m.functions.used() {
+    for k in 0..own.steps.count {
+      let at: u32 = wrap(own.steps.at + k)
+      let step = m.steps.get(at) else { break }
+      let did = seen[at] else { break }
+      if (step.op != .call and step.op != .split) or did.whole == 0 { continue }
+      r.push(&all, Costs.Passes(from = own.name, to = step.symbol, times = did.whole))
+    }
+  }
+  return all.used()
+}
+
 /// Makes [to] a copy of [from] whose steps say what they did, as [Interpreter.note] puts it. What makes code of a
 /// module changes it where it lies.
 export positional fn put_noted(r: &Supplies.Supply, from: &Pir.Module, seen: [Interpreter.Seen], to: &Pir.Module) {
@@ -467,12 +492,15 @@ positional fn price(
       let kept = stack(Lists.List(u8))
       s.room.push_all(&kept, shares(&m, &r, &did, &from, place))
       block.shares = kept.used()
+      let passed = passes(&m, &r, did.seen, roots, from.stacks.count)
       is_done = b.link(&by, &m, roots, stack(Stores.Store))
+      if is_done { b.cost.tell(passed) }
     }
   }
   if is_done {
     let usual = b.counted(symbol, false, 0)
-    block.usual = CallTimes.whole(usual)
+    block.mark = b.mark()
+    block.usual = if block.mark == .depth then CallTimes.deep else CallTimes.whole(usual)
     block.longest = CallTimes.whole(max(usual, b.counted(symbol, true, 0)))
     if only != "" {
       block.chained = b.chained(&m, m.functions.get(row_of(&m, text.used()) else nowhere) else Pir.Function())

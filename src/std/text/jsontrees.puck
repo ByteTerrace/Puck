@@ -432,13 +432,6 @@ export positional fn write(t: &Tree, at: u32, w: &Json.Writer, more: &Supplies.S
   return w.fault == .none and not more.short
 }
 
-workload(n: u32 in 0..=20, seed: u64) {
-  let own = stack(Tried)
-  let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
-  let w = stack(Json.Writer(to = stack([u8; 200])))
-  write(&own.tree, 0, &w, &own.more)
-}
-
 positional fn put(
   t: &Tree,
   at: u32,

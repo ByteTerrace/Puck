@@ -860,3 +860,449 @@ property(n: u32 in 0..=most) {
     if to[at] != made { return false }
   }
 }
+
+// ---- What the bits of all numbers give together
+
+fn common_bits(v: [T]) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = ~T(0)
+  for it in v { all = all & it }
+  return all
+}
+fn any_bits(v: [T], but: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = 0
+  for it in v { all = all | (it & ~but) }
+  return all
+}
+fn odd_bits(v: [T], but: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = but
+  for it in v { if it != but { all = all ^ it } }
+  return all
+}
+
+fn gives_bits(n: u32 in 0..=1100, like: T) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let a = stack([T; 1100])
+  let sparse = stack([T; 1100])
+  draw(to = a[0..n], seed = n)
+  // Most bits stand in all numbers, and in few of the numbers one is missing.
+  for i in 0..n { sparse[i] = if i % 37 == n % 37 then ~wrap(T(1u64 << ((i + n) % bits(T)))) else ~T(0) }
+  let but = a[n / 2] else 0
+  var common: u64 = greatest(u64)
+  var any: u64 = 0
+  var odd: u64 = wrap(u64(but))
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    common = common & wrap(u64(sparse[at]))
+    any = any | (wrap(u64(a[at])) & ~wrap(u64(but)))
+    if a[at] != but { odd = odd ^ wrap(u64(a[at])) }
+  }
+  return common_bits(v = sparse[0..n]) == cut(x = wrap(i128(common)), like = like)
+      and any_bits(v = a[0..n], but = but) == cut(x = wrap(i128(any)), like = like)
+      and odd_bits(v = a[0..n], but = but) == cut(x = wrap(i128(odd)), like = like)
+}
+
+property(n: u32 in 0..=1100) { gives_bits(n = n, like = 0u8) and gives_bits(n = n, like = 0i8) }
+property(n: u32 in 0..=1100) { gives_bits(n = n, like = 0u16) and gives_bits(n = n, like = 0i16) }
+property(n: u32 in 0..=700) { gives_bits(n = n, like = 0u32) and gives_bits(n = n, like = 0i32) }
+property(n: u32 in 0..=700) { gives_bits(n = n, like = 0u64) and gives_bits(n = n, like = 0i64) }
+
+// ---- Division by a constant
+
+fn divide_u16(which: u32 in 0..11, to: &[u16], rest: &[u16], a: [u16]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / 11 }
+      for i in 0..m { rest[i] = a[i] % 11 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 28 }
+      for i in 0..m { rest[i] = a[i] % 28 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / 641 }
+      for i in 0..m { rest[i] = a[i] % 641 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / 14 }
+      for i in 0..m { rest[i] = a[i] % 14 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / 60000 }
+      for i in 0..m { rest[i] = a[i] % 60000 }
+    }
+    10 {
+      for i in 0..n { to[i] = a[i] / 65535 }
+      for i in 0..m { rest[i] = a[i] % 65535 }
+    }
+  }
+}
+const by_u16: [i64] = [3, 5, 7, 10, 11, 28, 641, 1000, 14, 60000, 65535]
+
+fn divide_i16(which: u32 in 0..10, to: &[i16], rest: &[i16], a: [i16]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / -3 }
+      for i in 0..m { rest[i] = a[i] % -3 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / -7 }
+      for i in 0..m { rest[i] = a[i] % -7 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / -125 }
+      for i in 0..m { rest[i] = a[i] % -125 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / -32768 }
+      for i in 0..m { rest[i] = a[i] % -32768 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / 32767 }
+      for i in 0..m { rest[i] = a[i] % 32767 }
+    }
+  }
+}
+const by_i16: [i64] = [3, -3, 5, 7, -7, 10, -125, 1000, -32768, 32767]
+
+fn divide_u32(which: u32 in 0..12, to: &[u32], rest: &[u32], a: [u32]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / 11 }
+      for i in 0..m { rest[i] = a[i] % 11 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 28 }
+      for i in 0..m { rest[i] = a[i] % 28 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / 641 }
+      for i in 0..m { rest[i] = a[i] % 641 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / 14 }
+      for i in 0..m { rest[i] = a[i] % 14 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / 1000003 }
+      for i in 0..m { rest[i] = a[i] % 1000003 }
+    }
+    10 {
+      for i in 0..n { to[i] = a[i] / 4294967295 }
+      for i in 0..m { rest[i] = a[i] % 4294967295 }
+    }
+    11 {
+      for i in 0..n { to[i] = a[i] / 3000000000 }
+      for i in 0..m { rest[i] = a[i] % 3000000000 }
+    }
+  }
+}
+const by_u32: [i64] = [3, 5, 7, 10, 11, 28, 641, 1000, 14, 1000003, 4294967295, 3000000000]
+
+fn divide_i32(which: u32 in 0..11, to: &[i32], rest: &[i32], a: [i32]) {
+  let n = min(length(to), length(a))
+  let m = min(length(rest), length(a))
+  match which {
+    0 {
+      for i in 0..n { to[i] = a[i] / 3 }
+      for i in 0..m { rest[i] = a[i] % 3 }
+    }
+    1 {
+      for i in 0..n { to[i] = a[i] / -3 }
+      for i in 0..m { rest[i] = a[i] % -3 }
+    }
+    2 {
+      for i in 0..n { to[i] = a[i] / 5 }
+      for i in 0..m { rest[i] = a[i] % 5 }
+    }
+    3 {
+      for i in 0..n { to[i] = a[i] / 7 }
+      for i in 0..m { rest[i] = a[i] % 7 }
+    }
+    4 {
+      for i in 0..n { to[i] = a[i] / -7 }
+      for i in 0..m { rest[i] = a[i] % -7 }
+    }
+    5 {
+      for i in 0..n { to[i] = a[i] / 10 }
+      for i in 0..m { rest[i] = a[i] % 10 }
+    }
+    6 {
+      for i in 0..n { to[i] = a[i] / -125 }
+      for i in 0..m { rest[i] = a[i] % -125 }
+    }
+    7 {
+      for i in 0..n { to[i] = a[i] / 1000 }
+      for i in 0..m { rest[i] = a[i] % 1000 }
+    }
+    8 {
+      for i in 0..n { to[i] = a[i] / 1000003 }
+      for i in 0..m { rest[i] = a[i] % 1000003 }
+    }
+    9 {
+      for i in 0..n { to[i] = a[i] / -2147483648 }
+      for i in 0..m { rest[i] = a[i] % -2147483648 }
+    }
+    10 {
+      for i in 0..n { to[i] = a[i] / 2147483647 }
+      for i in 0..m { rest[i] = a[i] % 2147483647 }
+    }
+  }
+}
+const by_i32: [i64] = [3, -3, 5, 7, -7, 10, -125, 1000, 1000003, -2147483648, 2147483647]
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_u16(which: u32 in 0..11, a: [u16]) -> bool where length(a) <= 4096 {
+  let to = stack([u16; 4096])
+  let rest = stack([u16; 4096])
+  let n = length(a)
+  divide_u16(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_u16[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_i16(which: u32 in 0..10, a: [i16]) -> bool where length(a) <= 4096 {
+  let to = stack([i16; 4096])
+  let rest = stack([i16; 4096])
+  let n = length(a)
+  divide_i16(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_i16[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_u32(which: u32 in 0..12, a: [u32]) -> bool where length(a) <= 4096 {
+  let to = stack([u32; 4096])
+  let rest = stack([u32; 4096])
+  let n = length(a)
+  divide_u32(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_u32[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Whether quotient and rest of each number make it up again, and the rest is less than the divisor and has the sign of
+// the number.
+fn divides_i32(which: u32 in 0..11, a: [i32]) -> bool where length(a) <= 4096 {
+  let to = stack([i32; 4096])
+  let rest = stack([i32; 4096])
+  let n = length(a)
+  divide_i32(which = which, to = to[0..n], rest = rest[0..n], a = a)
+  let by: i128 = by_i32[which]
+  for i in 0..n {
+    let it: i128 = a[i]
+    let left: i128 = rest[i]
+    if to[i] * by + left != it or abs(left) >= abs(by) or (left != 0 and (left < 0) != (it < 0)) { return false }
+  }
+  return true
+}
+
+// Every number of 16 bits.
+property(which: u32 in 0..11, part: u32 in 0..16) {
+  let a = stack([u16; 4096])
+  for i in 0..4096 { a[i] = wrap(u16(part * 4096 + i)) }
+  divides_u16(which = which, a = a)
+}
+
+// Every number of 16 bits.
+property(which: u32 in 0..10, part: u32 in 0..16) {
+  let a = stack([i16; 4096])
+  for i in 0..4096 { a[i] = wrap(i16(part * 4096 + i)) }
+  divides_i16(which = which, a = a)
+}
+
+property(which: u32 in 0..11, n: u32 in 0..=most) {
+  let a = stack([u16; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_u16(which = which, a = a[0..n])
+}
+
+property(which: u32 in 0..10, n: u32 in 0..=most) {
+  let a = stack([i16; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_i16(which = which, a = a[0..n])
+}
+
+property(which: u32 in 0..12, n: u32 in 0..=most) {
+  let a = stack([u32; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_u32(which = which, a = a[0..n])
+}
+
+property(which: u32 in 0..11, n: u32 in 0..=most) {
+  let a = stack([i32; most])
+  draw(to = a[0..n], seed = n * 100 + which)
+  divides_i32(which = which, a = a[0..n])
+}
+
+// ---- The highest bit
+
+fn zeros_above(to: &[T], a: [T]) where T in u32, u64 { for i in 0..min(length(to), length(a)) { to[i] = lzcnt(a[i]) } }
+fn next_powers(to: &[T], a: [T]) where T in u32, u64 {
+  for i in 0..min(length(to), length(a)) { to[i] = Bits.ceil_power_of_two(x = a[i]) }
+}
+
+// Whether the highest bit is where `top` says, and what is as great as a power of two or greater goes up to the next.
+fn has_tops(n: u32 in 0..=most, seed: u64, x: T) -> bool where T in u32, u64 {
+  let a = stack([T; most])
+  let to = stack([T; most])
+  let up = stack([T; most])
+  draw(to = a, seed = seed)
+  // Numbers of every length, all of whose bits are set in one of four, and one bit in another.
+  for i: u32 in 0..most {
+    let top = i % bits(T)
+    a[i] = if i / bits(T) % 4 == 0 then (T(1) << top) - 1 else if i / bits(T) % 4 == 1 then T(1) << top else a[i] >> top
+  }
+  a[3] = x
+  zeros_above(to = to[0..n], a = a[0..n])
+  next_powers(to = up[0..n], a = a[0..n])
+  for i in 0..n {
+    var top: u32 = 0
+    while top < bits(T) and a[i] >> top != 0 bound 65 { top += 1 }
+    if to[i] != bits(T) - top { return false }
+    let is_power = top != 0 and popcount(a[i]) == 1
+    if a[i] == 0 {
+      if up[i] != 0 { return false }
+    } else if is_power {
+      if up[i] != a[i] { return false }
+    } else if up[i] != (if top < bits(T) then T(1) << top else 0) {
+      return false
+    }
+  }
+  for i in n..most { if to[i] != 0 or up[i] != 0 { return false } }
+  return true
+}
+
+property(n: u32 in 0..=most, seed: u64, x: u32) { has_tops(n = n, seed = seed, x = x) }
+property(n: u32 in 0..=most, seed: u64, x: u64) { has_tops(n = n, seed = seed, x = x) }
+
+// ---- Square roots
+
+fn roots(to: &[T], a: [T]) where T in u32, u64 {
+  for i in 0..min(length(to), length(a)) { to[i] = wrap(T(isqrt(u64(a[i])))) }
+}
+
+// Whether each root is right: beside squares and beside the ends of the type, and of drawn numbers.
+fn has_roots(n: u32 in 0..=most, seed: u64, x: T) -> bool where T in u32, u64 {
+  let a = stack([T; most])
+  let to = stack([T; most])
+  draw(to = a, seed = seed)
+  let half = bits(T) / 2
+  for i: u32 in 0..most {
+    let root = wrap(a[i] * 3) >> half
+    let square = wrap(root * root)
+    if i % 5 == 0 { a[i] = square }
+    if i % 5 == 1 { a[i] = wrap(square - 1) }
+    if i % 5 == 2 { a[i] = wrap(square + 2 * root) }
+    if i % 5 == 3 { a[i] = a[i] >> (i % bits(T)) }
+  }
+  a[4] = x
+  roots(to = to[0..n], a = a[0..n])
+  for i in 0..n {
+    let root: u128 = to[i]
+    if root >= 1u128 << half or root * root > a[i] or (root + 1) * (root + 1) <= a[i] { return false }
+  }
+  return true
+}
+
+property(n: u32 in 0..=most, seed: u64, x: u32) { has_roots(n = n, seed = seed, x = x) }
+property(n: u32 in 0..=most, seed: u64, x: u64) { has_roots(n = n, seed = seed, x = x) }
+
+// The squares of all numbers of 16 bits, and what is one less.
+property(part: u32 in 0..512) {
+  let a = stack([u32; 256])
+  let to = stack([u32; 256])
+  for i: u32 in 0..128 {
+    let root = part * 128 + i
+    a[2 * i] = wrap(root * root)
+    a[2 * i + 1] = wrap(root * root - 1)
+  }
+  roots(to = to, a = a)
+  for i: u32 in 0..128 {
+    let root = part * 128 + i
+    if to[2 * i] != root or to[2 * i + 1] != (if root == 0 then 65535 else root - 1) { return false }
+  }
+  return true
+}

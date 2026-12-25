@@ -251,7 +251,8 @@ positional fn ask_worlds(
   let own_code = stack(Pir.Module)
   own_code = s.merge.to
   if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &own_code, roots, false) {
-    to.time = b.counted(symbol, false, 0)
+    let time = b.counted(symbol, false, 0)
+    to.time = if b.mark() == .depth then greatest(u64) else time
   }
   b.close()
 }
