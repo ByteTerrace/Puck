@@ -120,7 +120,8 @@ export positional fn write(p: &Excerpts.Page, s: &Sessions.Session, at: u32, als
   Excerpts.show(&p, &shown, others.used())
 }
 
-positional fn write_text(p: &Excerpts.Page, text: [u8]) {
+/// Writes [text] behind [p] as a string of JSON, in its quotes.
+export positional fn write_text(p: &Excerpts.Page, text: [u8]) {
   p.write("\"")
   for c in text {
     if c == '"' or c == '\\' {
