@@ -1,0 +1,187 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The bar below the view: ammunition, health, weapons, keys, and the face, which shows how the player does.
+module Bars
+import Fixeds
+import Games
+import Letters
+import Pictures
+import Wads
+
+const straight: i32 = 17
+const turn_for: i32 = 35
+const grin_for: i32 = 70
+const pain_faces: i32 = 8
+const turned: i32 = 3
+const ouch: i32 = 5
+const grin: i32 = 6
+const rampage: i32 = 7
+const god_face: i32 = 40
+const dead_face: i32 = 41
+
+export struct Bar {
+  face: i32 in 0..=41 = 0
+  face_for: i32 = 0
+  priority: i32 = 0
+  attack_for: i32 = -1
+  old_health: i32 = -1
+  owned: [bool; 9]
+}
+
+/// Begins for a level, or when the player comes back.
+export positional fn begin(g: &Games.Game, b: &Bar) {
+  b.face = 0
+  b.old_health = -1
+  for i in 0..9 { b.owned[i] = g.players[g.console].owned[i] }
+}
+
+positional fn pain_of(health: i32) -> i32 in 0..=32 {
+  return pain_faces * ((100 - clamp(health, 0, 100)) * 5 / 101)
+}
+
+positional fn show(b: &Bar, priority: i32, face: i32 in 0..=41, long: i32) {
+  b.priority = priority
+  b.face = face
+  b.face_for = long
+}
+
+// Which way the player looks who was hurt from there.
+positional fn face_to(g: &Games.Game, own: &Games.Player) -> i32 in 0..=7 {
+  let mo = &g.things[own.thing]
+  let by = &g.things[own.attacker]
+  let to = Fixeds.angle_to(mo.x, mo.y, by.x, by.y)
+  let left = to > mo.angle
+  let off: u32 = if left then to - mo.angle else mo.angle - to
+  if off < Fixeds.ang45 { return rampage }
+  let right = if left then off > Fixeds.ang180 else off <= Fixeds.ang180
+  return if right then turned else turned + 1
+}
+
+/// Gives the bar its tic.
+export positional fn turn(g: &Games.Game, b: &Bar) {
+  let chance = Fixeds.draw(&g.other_dice)
+  let own = &g.players[g.console]
+  let pain = pain_of(own.health)
+  if b.priority < 10 and own.health == 0 { show(&b, 9, dead_face, 1) }
+  if b.priority < 9 and own.bonus_count != 0 {
+    var new = false
+    for i in 0..9 {
+      if b.owned[i] != own.owned[i] {
+        new = true
+        b.owned[i] = own.owned[i]
+      }
+    }
+    if new { show(&b, 8, pain + grin, grin_for) }
+  }
+  // The source has this the wrong way round, so that the face for much pain is seen only by who gets healthier.
+  let much = wrap(own.health - b.old_health) > 20
+  if b.priority < 8 and own.damage_count != 0 and own.attacker != 0 and own.attacker != own.thing {
+    show(&b, 7, pain + (if much then ouch else face_to(&g, &own)), turn_for)
+  }
+  if b.priority < 7 and own.damage_count != 0 {
+    if much { show(&b, 7, pain + ouch, turn_for) } else { show(&b, 6, pain + rampage, turn_for) }
+  }
+  if b.priority < 6 {
+    if not own.attack_down {
+      b.attack_for = -1
+    } else if b.attack_for == -1 {
+      b.attack_for = 70
+    } else {
+      wrap(b.attack_for -= 1)
+      if b.attack_for == 0 {
+        show(&b, 5, pain + rampage, 1)
+        b.attack_for = 1
+      }
+    }
+  }
+  if b.priority < 5 and (own.cheats & Games.CHEAT_GOD != 0 or own.powers[Games.PW_INVULNERABILITY] != 0) {
+    show(&b, 4, god_face, 1)
+  }
+  if b.face_for == 0 { show(&b, 0, pain + chance % 3, straight) }
+  wrap(b.face_for -= 1)
+  b.old_health = own.health
+}
+
+/// The palette for how the player feels: red for pain, golden for what was found, green in a suit.
+export positional fn palette(g: &Games.Game) -> u32 in 0..14 {
+  let own = &g.players[g.console]
+  let strength = own.powers[Games.PW_STRENGTH]
+  let red = max(own.damage_count, if strength != 0 then 12 - (strength >> 6) else 0)
+  if red != 0 { return u32(clamp(wrap(red + 7) >> 3, 0, 7)) + 1 }
+  if own.bonus_count != 0 { return u32(clamp(wrap(own.bonus_count + 7) >> 3, 0, 3)) + 9 }
+  let suit = own.powers[Games.PW_IRONFEET]
+  return if suit > 128 or suit & 8 != 0 then 13 else 0
+}
+
+// Draws the number [n] with its end at [x], in at most [digits] digits.
+positional fn number(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, font: [u8], x: i32, y: i32, digits: u32 in 1..=3, n: i32) {
+  let wide = Pictures.width_of(Letters.numbered(&of, font, 0, 1))
+  let least: i32 = if digits == 2 then -9 else -99
+  var left = u32(if n < 0 then -max(n, least) else n)
+  var at = x
+  for i in 0..digits {
+    if left == 0 and i != 0 { break }
+    at = wrap(at - wide)
+    Pictures.draw(&to, at, y, Letters.numbered(&of, font, left % 10, 1))
+    left = left / 10
+  }
+  if n < 0 { Pictures.draw(&to, wrap(at - 8), y, Wads.lump_named(&of, "STTMINUS")) }
+}
+
+const ammo_of: [u8; 9] = [
+  Games.AM_NOAMMO, Games.AM_CLIP, Games.AM_SHELL, Games.AM_CLIP, Games.AM_MISL, Games.AM_CELL, Games.AM_CELL,
+  Games.AM_NOAMMO, Games.AM_SHELL
+]
+const ammo_rows: [i32; 4] = [173, 179, 191, 185]
+
+positional fn face(of: &Wads.Files, nth: i32 in 0..=41) -> [u8] {
+  if nth == god_face { return Wads.lump_named(&of, "STFGOD0") }
+  if nth == dead_face { return Wads.lump_named(&of, "STFDEAD0") }
+  let pain: u32 = nth / 8
+  let kind = nth % 8
+  match kind {
+    0..=2 { return Letters.numbered(&of, "STFST", pain * 10 + kind, 2) }
+    3 { return Letters.numbered(&of, "STFTR", pain * 10, 2) }
+    4 { return Letters.numbered(&of, "STFTL", pain * 10, 2) }
+    5 { return Letters.numbered(&of, "STFOUCH", pain, 1) }
+    6 { return Letters.numbered(&of, "STFEVL", pain, 1) }
+    7 { return Letters.numbered(&of, "STFKILL", pain, 1) }
+  }
+}
+
+/// Draws the bar.
+export positional fn draw(g: &Games.Game, b: &Bar, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  let own = &g.players[g.console]
+  Pictures.draw_named(&to, &of, 0, 168, "STBAR")
+  if g.net_game { Pictures.draw(&to, 143, 168, Letters.numbered(&of, "STFB", g.console, 1)) }
+  let ammo = ammo_of[own.ready]
+  if ammo < 4 { number(&to, &of, "STTNUM", 44, 171, 3, own.ammo[ammo]) }
+  for i in 0..4 {
+    number(&to, &of, "STYSNUM", 288, ammo_rows[i], 3, own.ammo[i])
+    number(&to, &of, "STYSNUM", 314, ammo_rows[i], 3, own.ammo_most[i])
+  }
+  Pictures.draw_named(&to, &of, 90, 171, "STTPRCNT")
+  number(&to, &of, "STTNUM", 90, 171, 3, own.health)
+  Pictures.draw_named(&to, &of, 221, 171, "STTPRCNT")
+  number(&to, &of, "STTNUM", 221, 171, 3, own.armor)
+  if g.deathmatch == 0 {
+    Pictures.draw_named(&to, &of, 104, 168, "STARMS")
+    for i in 0..6 {
+      let patch = Letters.numbered(&of, if own.owned[i + 1] then "STYSNUM" else "STGNUM", i + 2, 1)
+      Pictures.draw(&to, 111 + i32(i % 3) * 12, 172 + i32(i / 3) * 10, patch)
+    }
+  } else {
+    var frags: i32 = 0
+    for i in 0..4 { frags = if i == g.console then wrap(frags - own.frags[i]) else wrap(frags + own.frags[i]) }
+    number(&to, &of, "STTNUM", 138, 171, 2, frags)
+  }
+  Pictures.draw(&to, 143, 168, face(&of, b.face))
+  for i in 0..3 {
+    let row: i32 = 171 + i32(i) * 10
+    if own.cards[i + 3] {
+      Pictures.draw(&to, 239, row, Letters.numbered(&of, "STKEYS", i + 3, 1))
+    } else if own.cards[i] {
+      Pictures.draw(&to, 239, row, Letters.numbered(&of, "STKEYS", i, 1))
+    }
+  }
+}

@@ -1,0 +1,439 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The map that the player can look at: the lines that he saw, himself, and marks that he sets.
+module Automaps
+import Fixeds
+import Games
+import Heads
+import Keys
+import Letters
+import Pictures
+import Sayings
+import Wads
+
+const unit: i32 = Fixeds.unit
+const wide: i32 = 320
+const tall: i32 = 168
+const body: i32 = 32 * unit
+const closer: i32 = 66846        // 1.02
+const farther: i32 = 64250       // 1 / 1.02
+const whole_block: i32 = 128 * unit
+const nowhere: i32 = greatest(i32)
+
+const reds: u8 = 176
+const greens: u8 = 112
+const grays: u8 = 96
+const browns: u8 = 64
+const yellows: u8 = 231
+const white: u8 = 209
+
+export struct Point { x: i32 = 0 y: i32 = 0 }
+export struct Automap {
+  cheat: u32 in 0..3 = 0       /// 1 to see all lines, 2 with all things
+  grid: bool = false
+  follows: bool = true
+  big: bool = false
+  // The part of the map that is seen, and how large: points of the screen for one of the map, and the other way.
+  x: i32 = 0
+  y: i32 = 0
+  w: i32 = 0
+  h: i32 = 0
+  scale: i32 = 13107
+  back: i32 = 0
+  zoom: i32 = 65536
+  pan_x: i32 = 0
+  pan_y: i32 = 0
+  least_x: i32 = 0
+  least_y: i32 = 0
+  most_x: i32 = 0
+  most_y: i32 = 0
+  least_scale: i32 = 0
+  most_scale: i32 = 0
+  old_x: i32 = 0
+  old_y: i32 = 0
+  old_w: i32 = 0
+  old_h: i32 = 0
+  seen_x: i32 = nowhere
+  seen_y: i32 = 0
+  marks: [Point; 10]
+  mark: u32 in 0..10 = 0
+  last_map: i32 = -1
+  last_episode: i32 = -1
+}
+
+positional fn to_map(m: &Automap, n: i32) -> i32 { return Fixeds.mul(wrap(n * unit), m.back) }
+positional fn to_screen(m: &Automap, n: i32) -> i32 { return Fixeds.mul(n, m.scale) >> 16 }
+
+positional fn rescale(m: &Automap) {
+  wrap(m.x += m.w / 2)
+  wrap(m.y += m.h / 2)
+  m.w = Fixeds.mul(wide * unit, m.back)
+  m.h = Fixeds.mul(tall * unit, m.back)
+  wrap(m.x -= m.w / 2)
+  wrap(m.y -= m.h / 2)
+}
+positional fn set_scale(m: &Automap, scale: i32) {
+  m.scale = scale
+  m.back = Fixeds.div(unit, scale)
+}
+
+positional fn begin_level(g: &Games.Game, m: &Automap) {
+  for i in 0..10 { m.marks[i].x = -1 }
+  m.mark = 0
+  m.least_x = greatest(i32)
+  m.least_y = greatest(i32)
+  m.most_x = -greatest(i32)
+  m.most_y = -greatest(i32)
+  for i in 0..g.line_count {
+    let line = &g.lines[i]
+    m.least_x = min(m.least_x, line.box[Games.left])
+    m.most_x = max(m.most_x, line.box[Games.right])
+    m.least_y = min(m.least_y, line.box[Games.bottom])
+    m.most_y = max(m.most_y, line.box[Games.top])
+  }
+  let a = Fixeds.div(wide * unit, wrap(m.most_x - m.least_x))
+  let b = Fixeds.div(tall * unit, wrap(m.most_y - m.least_y))
+  m.least_scale = min(a, b)
+  m.most_scale = Fixeds.div(tall * unit, body)
+  let scale = Fixeds.div(m.least_scale, 45875)
+  set_scale(&m, if scale > m.most_scale then m.least_scale else scale)
+}
+
+/// Opens the map.
+export positional fn open(g: &Games.Game, m: &Automap) {
+  if m.last_map != g.map or m.last_episode != g.episode {
+    begin_level(&g, &m)
+    m.last_map = g.map
+    m.last_episode = g.episode
+  }
+  g.automap = true
+  m.big = false
+  m.seen_x = nowhere
+  m.pan_x = 0
+  m.pan_y = 0
+  m.zoom = unit
+  m.w = Fixeds.mul(wide * unit, m.back)
+  m.h = Fixeds.mul(tall * unit, m.back)
+  let mo = &g.things[g.players[g.console].thing]
+  m.x = wrap(mo.x - m.w / 2)
+  m.y = wrap(mo.y - m.h / 2)
+  pan(&m)
+  keep(&m)
+}
+positional fn keep(m: &Automap) {
+  m.old_x = m.x
+  m.old_y = m.y
+  m.old_w = m.w
+  m.old_h = m.h
+}
+
+positional fn pan(m: &Automap) {
+  if m.pan_x != 0 or m.pan_y != 0 {
+    m.follows = false
+    m.seen_x = nowhere
+  }
+  let half_w = m.w / 2
+  let half_h = m.h / 2
+  let x: i32 = wrap(m.x + m.pan_x + half_w)
+  let y: i32 = wrap(m.y + m.pan_y + half_h)
+  m.x = wrap(max(min(x, m.most_x), min(m.least_x, m.most_x)) - half_w)
+  m.y = wrap(max(min(y, m.most_y), min(m.least_y, m.most_y)) - half_h)
+}
+
+/// Takes a key, and returns whether it was for the map.
+export positional fn respond(g: &Games.Game, m: &Automap, h: &Heads.Head, s: Keys.Stroke) -> bool {
+  if not g.automap {
+    if not s.goes_down or s.key != Keys.tab { return false }
+    open(&g, &m)
+    return true
+  }
+  let step = to_map(&m, 4)
+  let own = &g.players[g.console]
+  if not s.goes_down {
+    match s.key {
+      Keys.left, Keys.right { if not m.follows { m.pan_x = 0 } }
+      Keys.up, Keys.down { if not m.follows { m.pan_y = 0 } }
+      Keys.equals, Keys.minus { m.zoom = unit }
+      else { }
+    }
+    return false
+  }
+  match s.key {
+    Keys.right, Keys.left {
+      if m.follows { return false }
+      m.pan_x = if s.key == Keys.right then step else wrap(-step)
+    }
+    Keys.up, Keys.down {
+      if m.follows { return false }
+      m.pan_y = if s.key == Keys.up then step else wrap(-step)
+    }
+    Keys.minus { m.zoom = farther }
+    Keys.equals { m.zoom = closer }
+    Keys.tab { g.automap = false }
+    '0' {
+      m.big = not m.big
+      if m.big {
+        keep(&m)
+        set_scale(&m, m.least_scale)
+        rescale(&m)
+      } else {
+        m.w = m.old_w
+        m.h = m.old_h
+        let mo = &g.things[own.thing]
+        m.x = if m.follows then wrap(mo.x - m.w / 2) else m.old_x
+        m.y = if m.follows then wrap(mo.y - m.h / 2) else m.old_y
+        set_scale(&m, Fixeds.div(wide * unit, m.w))
+      }
+    }
+    'f' {
+      m.follows = not m.follows
+      m.seen_x = nowhere
+      own.message = if m.follows then Sayings.AMSTR_FOLLOWON else Sayings.AMSTR_FOLLOWOFF
+    }
+    'g' {
+      m.grid = not m.grid
+      own.message = if m.grid then Sayings.AMSTR_GRIDON else Sayings.AMSTR_GRIDOFF
+    }
+    'm' {
+      let text = stack([u8; 40])
+      let n = Letters.append(&text, Letters.append(&text, 0, Sayings.texts[Sayings.AMSTR_MARKEDSPOT]), " ")
+      let _ = Letters.append_number(&text, n, m.mark)
+      Heads.say(&g, &h, g.console, Letters.until_zero(text))
+      m.marks[m.mark] = Point(x = wrap(m.x + m.w / 2), y = wrap(m.y + m.h / 2))
+      m.mark = (m.mark + 1) % 10
+    }
+    'c' {
+      for i in 0..10 { m.marks[i].x = -1 }
+      m.mark = 0
+      own.message = Sayings.AMSTR_MARKSCLEARED
+    }
+    else { return false }
+  }
+  return true
+}
+
+/// Gives the map its tic.
+export positional fn turn(g: &Games.Game, m: &Automap) {
+  if not g.automap { return }
+  let mo = &g.things[g.players[g.console].thing]
+  if m.follows and (m.seen_x != mo.x or m.seen_y != mo.y) {
+    m.x = wrap(to_map(&m, clamp(to_screen(&m, mo.x), -32768, 32767)) - m.w / 2)
+    m.y = wrap(to_map(&m, clamp(to_screen(&m, mo.y), -32768, 32767)) - m.h / 2)
+    m.seen_x = mo.x
+    m.seen_y = mo.y
+  }
+  if m.zoom != unit {
+    set_scale(&m, clamp(Fixeds.mul(m.scale, m.zoom), min(m.least_scale, m.most_scale), max(m.least_scale, m.most_scale)))
+    rescale(&m)
+  }
+  if m.pan_x != 0 or m.pan_y != 0 { pan(&m) }
+}
+
+// ---- Drawing
+
+// On which sides of the screen a point lies outside: 1 left, 2 right, 4 below, 8 above.
+positional fn outside(x: i32, y: i32) -> u32 in 0..16 {
+  return (if y < 0 then 8 else if y >= tall then 4 else 0) | (if x < 0 then 1 else if x >= wide then 2 else 0)
+}
+
+// Draws the line of the map from one point to the other, as much of it as is on the screen.
+positional fn line(m: &Automap, to: &[u8; Pictures.frame_bytes], ax: i32, ay: i32, bx: i32, by: i32, color: u8) {
+  let right: i32 = wrap(m.x + m.w)
+  let top: i32 = wrap(m.y + m.h)
+  if (ay > top and by > top) or (ay < m.y and by < m.y) or (ax < m.x and bx < m.x) or (ax > right and bx > right) { return }
+  var x0 = to_screen(&m, wrap(ax - m.x))
+  var y0: i32 = wrap(tall - to_screen(&m, wrap(ay - m.y)))
+  var x1 = to_screen(&m, wrap(bx - m.x))
+  var y1: i32 = wrap(tall - to_screen(&m, wrap(by - m.y)))
+  var a = outside(x0, y0)
+  var b = outside(x1, y1)
+  for turn in 0..16 {
+    if a & b != 0 { return }
+    if a | b == 0 { break }
+    let side = if a != 0 then a else b
+    let dx: i64 = i64(x1) - x0
+    let dy: i64 = i64(y1) - y0
+    var x: i32 = 0
+    var y: i32 = 0
+    if side & 8 != 0 {
+      x = wrap(x0 + (dx * -i64(y0) / dy else 0))
+    } else if side & 4 != 0 {
+      x = wrap(x0 + (dx * (tall - i64(y0)) / dy else 0))
+      y = tall - 1
+    } else if side & 2 != 0 {
+      y = wrap(y0 + (dy * (wide - 1 - i64(x0)) / dx else 0))
+      x = wide - 1
+    } else {
+      y = wrap(y0 + (dy * -i64(x0) / dx else 0))
+    }
+    if a != 0 {
+      x0 = x
+      y0 = y
+      a = outside(x0, y0)
+    } else {
+      x1 = x
+      y1 = y
+      b = outside(x1, y1)
+    }
+  }
+  if a | b != 0 { return }
+  walk(&to, x0, y0, x1, y1, color)
+}
+
+positional fn walk(to: &[u8; Pictures.frame_bytes], x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
+  if outside(x0, y0) != 0 or outside(x1, y1) != 0 { return }
+  let ax: i32 = wrap(2 * Fixeds.magnitude(wrap(x1 - x0)))
+  let ay: i32 = wrap(2 * Fixeds.magnitude(wrap(y1 - y0)))
+  let sx: i32 = if x1 < x0 then -1 else 1
+  let sy: i32 = if y1 < y0 then -1 else 1
+  let flat = ax > ay
+  var x: i32 = x0
+  var y: i32 = y0
+  var d: i32 = if flat then wrap(ay - ax / 2) else wrap(ax - ay / 2)
+  for turn in 0..=320 {
+    to[wrap(u32(wrap(y * wide + x))) & 65535] = color
+    if flat {
+      if x == x1 { return }
+      if d >= 0 {
+        wrap(y += sy)
+        wrap(d -= ax)
+      }
+      wrap(x += sx)
+      wrap(d += ay)
+    } else {
+      if y == y1 { return }
+      if d >= 0 {
+        wrap(x += sx)
+        wrap(d -= ay)
+      }
+      wrap(y += sy)
+      wrap(d += ax)
+    }
+  }
+}
+
+// Lines, each from one point to another: four numbers.
+const r: i32 = 8 * 16 * 65536 / 7
+const arrow: [i32] = [
+  -r + r / 8, 0, r, 0,
+  r, 0, r - r / 2, r / 4,
+  r, 0, r - r / 2, -r / 4,
+  -r + r / 8, 0, -r - r / 8, r / 4,
+  -r + r / 8, 0, -r - r / 8, -r / 4,
+  -r + 3 * r / 8, 0, -r + r / 8, r / 4,
+  -r + 3 * r / 8, 0, -r + r / 8, -r / 4
+]
+const cheat_arrow: [i32] = [
+  -r + r / 8, 0, r, 0,
+  r, 0, r - r / 2, r / 6,
+  r, 0, r - r / 2, -r / 6,
+  -r + r / 8, 0, -r - r / 8, r / 6,
+  -r + r / 8, 0, -r - r / 8, -r / 6,
+  -r + 3 * r / 8, 0, -r + r / 8, r / 6,
+  -r + 3 * r / 8, 0, -r + r / 8, -r / 6,
+  -r / 2, 0, -r / 2, -r / 6,
+  -r / 2, -r / 6, -r / 2 + r / 6, -r / 6,
+  -r / 2 + r / 6, -r / 6, -r / 2 + r / 6, r / 4,
+  -r / 6, 0, -r / 6, -r / 6,
+  -r / 6, -r / 6, 0, -r / 6,
+  0, -r / 6, 0, r / 4,
+  r / 6, r / 4, r / 6, -r / 7,
+  r / 6, -r / 7, r / 6 + r / 32, -r / 7 - r / 32,
+  r / 6 + r / 32, -r / 7 - r / 32, r / 6 + r / 10, -r / 7
+]
+// Sixteen times as large as in the source, where it is made so when it is drawn.
+const triangle: [i32] = [
+  -524288, -734000, 1048576, 0,
+  1048576, 0, -524288, 734000,
+  -524288, 734000, -524288, -734000
+]
+
+positional fn figure(m: &Automap, to: &[u8; Pictures.frame_bytes], sticks: [i32], mo: &Games.Thing, color: u8) {
+  let c = Fixeds.cosine(mo.angle)
+  let s = Fixeds.sine(mo.angle)
+  let turns = mo.angle != 0
+  for i in 0..length(sticks) / 4 {
+    let k = sticks[i * 4..][0..4]
+    let ax: i32 = if turns then wrap(Fixeds.mul(k[0], c) - Fixeds.mul(k[1], s)) else k[0]
+    let ay: i32 = if turns then wrap(Fixeds.mul(k[0], s) + Fixeds.mul(k[1], c)) else k[1]
+    let bx: i32 = if turns then wrap(Fixeds.mul(k[2], c) - Fixeds.mul(k[3], s)) else k[2]
+    let by: i32 = if turns then wrap(Fixeds.mul(k[2], s) + Fixeds.mul(k[3], c)) else k[3]
+    line(&m, &to, wrap(ax + mo.x), wrap(ay + mo.y), wrap(bx + mo.x), wrap(by + mo.y), color)
+  }
+}
+
+// The color of a line, or 0 for one that is not drawn.
+positional fn color_of(g: &Games.Game, m: &Automap, at: u32 in 0..Games.lines_most) -> u8 {
+  let l = &g.lines[at]
+  let hidden = l.flags & Games.LINE_NOT_DRAWN != 0
+  if m.cheat == 0 and l.flags & Games.LINE_MAPPED == 0 {
+    return if g.players[g.console].powers[Games.PW_ALLMAP] != 0 and not hidden then grays + 3 else 0
+  }
+  if hidden and m.cheat == 0 { return 0 }
+  let back = &g.sectors[l.back] else { return reds }
+  if l.special == 39 { return reds + 8 }
+  if l.flags & Games.LINE_SECRET != 0 { return reds }
+  let front = &g.sectors[l.front]
+  if back.floor != front.floor { return browns }
+  if back.ceiling != front.ceiling { return yellows }
+  return if m.cheat != 0 then grays else 0
+}
+
+// The first line of the grid behind [from].
+positional fn grid_begin(from: i32, origin: i32) -> i32 {
+  let past = wrap(from - origin) % whole_block
+  return if past != 0 then wrap(from + (whole_block - past)) else from
+}
+
+const their_colors: [u8; 4] = [greens, grays, browns, reds]
+
+/// Draws the map.
+export positional fn draw(g: &Games.Game, m: &Automap, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  for i in 0..wide * tall { to[i] = 0 }
+  let right: i32 = wrap(m.x + m.w)
+  let top: i32 = wrap(m.y + m.h)
+  if m.grid {
+    var x = grid_begin(m.x, g.map_x)
+    while x < right bound 1024 else { return } {
+      line(&m, &to, x, m.y, x, top, grays + 8)
+      wrap(x += whole_block)
+    }
+    var y = grid_begin(m.y, g.map_y)
+    while y < top bound 1024 else { return } {
+      line(&m, &to, m.x, y, right, y, grays + 8)
+      wrap(y += whole_block)
+    }
+  }
+  for i in 0..g.line_count {
+    let color = color_of(&g, &m, i)
+    let l = &g.lines[i]
+    if color != 0 { line(&m, &to, l.x, l.y, l.to_x, l.to_y, color) }
+  }
+  if not g.net_game {
+    figure(&m, &to, if m.cheat != 0 then cheat_arrow else arrow, &g.things[g.players[g.console].thing], white)
+  } else {
+    for p in 0..4 {
+      if not g.playing[p] or (g.deathmatch != 0 and p != g.console) { continue }
+      let hidden = g.players[p].powers[Games.PW_INVISIBILITY] != 0
+      figure(&m, &to, arrow, &g.things[g.players[p].thing], if hidden then 246 else their_colors[p])
+    }
+  }
+  if m.cheat == 2 {
+    for i in 0..g.sector_count {
+      var t: u32 in 0..Games.things_most = g.sectors[i].things
+      while t != 0 bound Games.things_most else { break } {
+        figure(&m, &to, triangle, &g.things[t], greens)
+        t = g.things[t].sector_next
+      }
+    }
+  }
+  to[wide * (tall + 1) / 2] = grays
+  for i in 0..10 {
+    if m.marks[i].x == -1 { continue }
+    let x = to_screen(&m, wrap(m.marks[i].x - m.x))
+    let y: i32 = wrap(tall - to_screen(&m, wrap(m.marks[i].y - m.y)))
+    if x >= 0 and x <= wide - 5 and y >= 0 and y <= tall - 6 {
+      Pictures.draw(&to, x, y, Letters.numbered(&of, "AMMNUM", i, 1))
+    }
+  }
+}

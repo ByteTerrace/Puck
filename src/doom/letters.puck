@@ -1,0 +1,118 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Writes with the small letters of the data files, which has a patch for each sign from `!` to `_`.
+module Letters
+import Pictures
+import Wads
+
+/// The patch called [name] with the number [n] behind it in [digits] digits.
+export positional fn numbered(of: &Wads.Files, name: [u8], n: u32, digits: u32 in 0..=3) -> [u8] {
+  let own = stack([u8; 8])
+  let long = min(length(name), 8)
+  for i in 0..long { own[i] = name[i] }
+  var left = n
+  for i in 0..digits {
+    let at = long + (digits - 1 - i)
+    if at < 8 { own[at] = u8('0' + left % 10) }
+    left = left / 10
+  }
+  return Wads.lump_named(&of, own)
+}
+example {
+  let of = stack(Wads.Files(all = []))
+  numbered(&of, "STCFN", 33, 3) == ""
+}
+
+positional fn capital(c: u8) -> u8 { return if c >= 'a' and c <= 'z' then c - 32 else c }
+
+/// The patch of the letter [c], or nothing for one that has none, such as a blank.
+export positional fn letter(of: &Wads.Files, c: u8) -> [u8] {
+  let own = capital(c)
+  if own < '!' or own > '_' { return "" }
+  return numbered(&of, "STCFN", own, 3)
+}
+
+/// How wide the letter [c] is.
+export positional fn width_of(of: &Wads.Files, c: u8) -> i32 in 0..=32767 {
+  let patch = letter(&of, c)
+  return if patch == "" then 4 else max(Pictures.width_of(patch), 0)
+}
+/// How wide [text] is.
+export positional fn width(of: &Wads.Files, text: [u8]) -> i32 {
+  var all: i32 = 0
+  for c in text { all = wrap(all + width_of(&of, c)) }
+  return all
+}
+
+/// How high the letters are.
+export positional fn height(of: &Wads.Files) -> i32 { return Pictures.height_of(letter(&of, '!')) }
+
+/// Writes [text] from `(x, y)` on, with [step] rows from line to line, and returns where the next letter would stand.
+export positional fn write(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, x: i32, y: i32, step: i32 in 0..=64, text: [u8]) -> i32 {
+  var at = x
+  var row = y
+  for c in text {
+    if c == '\n' {
+      at = x
+      row = wrap(row + step)
+      continue
+    }
+    let patch = letter(&of, c)
+    if patch == "" {
+      at = wrap(at + 4)
+      continue
+    }
+    let wide = Pictures.width_of(patch)
+    if i64(at) + wide > Pictures.wide { return at }
+    Pictures.draw(&to, at, row, patch)
+    at = wrap(at + wide)
+  }
+  return at
+}
+
+/// What stands before the first zero of [text].
+export positional fn until_zero(text: [u8]) -> [u8] {
+  let end = first_position(for c in text where c == 0) else { return text }
+  return text[0..end]
+}
+
+/// Writes [text] behind the first [at] bytes of [to], as much as fits, and returns how many there are now.
+export positional fn append(to: &[u8], at: u32, text: [u8]) -> u32 {
+  var next = at
+  for c in text {
+    to[next] = c else { return next }
+    wrap(next += 1)
+  }
+  return next
+}
+/// The same with the number [n] in decimals.
+export positional fn append_number(to: &[u8], at: u32, n: u32) -> u32 {
+  let digits = stack([u8; 10])
+  var left = n
+  var from: u32 in 0..=10 = 10
+  for i in 0..10 {
+    from = 9 - i
+    digits[from] = u8('0' + left % 10)
+    left = left / 10
+    if left == 0 { break }
+  }
+  return append(&to, at, digits[from..])
+}
+/// The same in hexadecimals.
+export positional fn append_hex(to: &[u8], at: u32, n: u32) -> u32 {
+  let signs: [u8] = "0123456789abcdef"
+  var next = at
+  var begun = false
+  for i in 0..8 {
+    let d = (n >> (28 - i * 4)) & 15
+    begun = begun or d != 0 or i == 7
+    if begun { next = append(&to, next, signs[d..=d]) }
+  }
+  return next
+}
+example {
+  let to = stack([u8; 16])
+  append_number(&to, append(&to, 0, "n "), 1207) == 6 and to[0..6] == "n 1207"
+  append_hex(&to, 0, 0xA05) == 3 and to[0..3] == "a05"
+  until_zero("ab\0c") == "ab"
+}

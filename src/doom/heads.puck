@@ -1,0 +1,232 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// What is told to the player at the top of the view, the name of the level on the map, and the talk between players.
+module Heads
+import Fixeds
+import Games
+import Letters
+import Noises
+import Pictures
+import Sayings
+import Sounds
+import Wads
+
+const shown_for: i32 = 4 * 35
+/// In the place of the number of a message: it is the one that [say] was given.
+export const own_text: u16 = 65535
+
+/// A line of up to 80 signs.
+export struct Line { text: [u8; 82] count: u32 in 0..=80 = 0 }
+export struct Head {
+  message: Line
+  is_on: bool = false
+  counter: i32 = 0
+  insists: bool = false        /// whether the next message is shown even if none are wanted
+  stays: bool = false          // whether no other one takes its place
+  next: Line                   // what [own_text] stands for
+  talks: bool = false          /// whether the player writes to others
+  talk: Line
+  last: Line
+  others: [Line; 4]
+  for_whom: [u8; 4]
+  queue: [u8; 128]
+  queue_from: u32 = 0
+  queue_to: u32 = 0
+  alone: u32 = 0
+}
+/// To all others, as the first byte of what is said. A player has his number and one more.
+export const to_all: u8 = 5
+
+positional fn set_line(to: &Line, text: [u8]) { to.count = min(Letters.append(&to.text, 0, text), 80) }
+positional fn text_of(line: &Line) -> [u8] { return line.text[0..line.count] }
+
+/// Begins with an empty head, for a level that begins.
+export positional fn begin(h: &Head) {
+  h.is_on = false
+  h.insists = false
+  h.stays = false
+  h.talks = false
+  h.talk.count = 0
+  for i in 0..4 { h.others[i].count = 0 }
+}
+
+/// Tells the player [p] the text [text].
+export positional fn say(g: &Games.Game, h: &Head, p: u32 in 0..4, text: [u8]) {
+  set_line(&h.next, text)
+  g.players[p].message = own_text
+}
+
+/// Has the last message shown again.
+export positional fn again(h: &Head) {
+  h.is_on = true
+  h.counter = shown_for
+}
+
+const names: [u16; 4] = [Sayings.HUSTR_PLRGREEN, Sayings.HUSTR_PLRINDIGO, Sayings.HUSTR_PLRBROWN, Sayings.HUSTR_PLRRED]
+
+// Adds the sign [c] to a line that somebody writes, or takes the last one away. Returns `false` for what is no letter.
+positional fn key_into(line: &Line, c: u8) -> bool {
+  let own = if c >= 'a' and c <= 'z' then c - 32 else c
+  if own >= ' ' and own <= '_' {
+    let n = line.count
+    if n < 80 {
+      line.text[n] = own
+      line.count = n + 1
+    }
+    return true
+  }
+  if own == 127 {
+    if line.count > 0 { line.count = line.count - 1 }
+    return true
+  }
+  return own == 13
+}
+
+/// Gives the head its tic. [wanted] says whether the player wants to read messages.
+export positional fn turn(g: &Games.Game, h: &Head, wanted: bool) {
+  if h.counter != 0 {
+    wrap(h.counter -= 1)
+    if h.counter == 0 {
+      h.is_on = false
+      h.stays = false
+    }
+  }
+  let own = &g.players[g.console]
+  if (wanted or h.insists) and own.message != 0 and (not h.stays or h.insists) {
+    if own.message == own_text {
+      set_line(&h.message, text_of(&h.next))
+    } else {
+      set_line(&h.message, Sayings.texts[own.message] else "")
+    }
+    own.message = 0
+    h.is_on = true
+    h.counter = shown_for
+    h.stays = h.insists
+    h.insists = false
+  }
+  if not g.net_game { return }
+  for p in 0..4 {
+    let c = g.players[p].cmd.chat
+    if not g.playing[p] or p == g.console or c == 0 { continue }
+    g.players[p].cmd.chat = 0
+    if c <= to_all {
+      h.for_whom[p] = c
+      continue
+    }
+    if not key_into(&h.others[p], c) or c != 13 { continue }
+    if h.others[p].count != 0 and (h.for_whom[p] == g.console + 1 or h.for_whom[p] == to_all) {
+      let n = Letters.append(&h.message.text, 0, Sayings.texts[names[p]])
+      h.message.count = min(Letters.append(&h.message.text, n, text_of(&h.others[p])), 80)
+      h.stays = true
+      h.is_on = true
+      h.counter = shown_for
+      Sounds.start(&g, 0, if g.mode == .commercial then Noises.sfx_radio else Noises.sfx_tink)
+    }
+    h.others[p].count = 0
+  }
+}
+
+/// Has [c] sent to the others with one of the next tics.
+export positional fn send(g: &Games.Game, h: &Head, c: u8) {
+  if (h.queue_to + 1) % 128 == h.queue_from {
+    g.players[g.console].message = Sayings.HUSTR_MSGU
+    return
+  }
+  h.queue[h.queue_to % 128] = c
+  h.queue_to = (h.queue_to + 1) % 128
+}
+/// The next sign that goes to the others, or 0.
+export positional fn next_sent(h: &Head) -> u8 {
+  if h.queue_from == h.queue_to { return 0 }
+  let c = h.queue[h.queue_from % 128]
+  h.queue_from = (h.queue_from + 1) % 128
+  return c
+}
+
+positional fn begin_talk(g: &Games.Game, h: &Head, whom: u8) {
+  h.talks = true
+  h.talk.count = 0
+  send(&g, &h, whom)
+}
+
+const alone: [u16; 5] = [
+  Sayings.HUSTR_TALKTOSELF1, Sayings.HUSTR_TALKTOSELF2, Sayings.HUSTR_TALKTOSELF3, Sayings.HUSTR_TALKTOSELF4,
+  Sayings.HUSTR_TALKTOSELF5
+]
+const macros: [u16; 10] = [
+  Sayings.HUSTR_CHATMACRO0, Sayings.HUSTR_CHATMACRO1, Sayings.HUSTR_CHATMACRO2, Sayings.HUSTR_CHATMACRO3,
+  Sayings.HUSTR_CHATMACRO4, Sayings.HUSTR_CHATMACRO5, Sayings.HUSTR_CHATMACRO6, Sayings.HUSTR_CHATMACRO7,
+  Sayings.HUSTR_CHATMACRO8, Sayings.HUSTR_CHATMACRO9
+]
+
+/// Takes a key with the sign [c], where Alt is held if [alt]. Returns whether it was for the head.
+export positional fn respond(g: &Games.Game, h: &Head, c: u8, alt: bool) -> bool {
+  let own = &g.players[g.console]
+  if h.talks {
+    if alt {
+      let nth = c - '0' else { return false }
+      let own_macro = macros[nth] else { return false }
+      let text = Sayings.texts[own_macro]
+      send(&g, &h, 13)
+      for sign in text { send(&g, &h, sign) }
+      send(&g, &h, 13)
+      h.talks = false
+      set_line(&h.last, text)
+      say(&g, &h, g.console, text)
+      return true
+    }
+    let taken = key_into(&h.talk, c)
+    if taken { send(&g, &h, c) }
+    if c == 13 {
+      h.talks = false
+      if h.talk.count != 0 { say(&g, &h, g.console, text_of(&h.talk)) }
+    } else if c == 27 {
+      h.talks = false
+    }
+    return taken
+  }
+  if c == 13 {
+    again(&h)
+    return true
+  }
+  if not g.net_game { return false }
+  if c == 't' {
+    begin_talk(&g, &h, to_all)
+    return true
+  }
+  if count(for i in 0..4 where g.playing[i]) <= 2 { return false }
+  let keys: [u8] = "gibr"
+  let whom = first_position(for k in keys where k == c) else { return false }
+  if whom >= 4 { return false }
+  if whom != g.console {
+    if not g.playing[whom] { return false }
+    begin_talk(&g, &h, u8(whom + 1))
+    return true
+  }
+  wrap(h.alone += 1)
+  own.message = alone[if h.alone < 3 then 0 else if h.alone < 6 then 1 else if h.alone < 9 then 2 else if h.alone < 32 then 3 else 4]
+  return false
+}
+
+/// The number of the name of the level.
+export positional fn name_of_level(g: &Games.Game, plutonia: bool) -> u16 {
+  let map = u32(clamp(g.map, 1, 32) - 1)
+  if g.mode == .commercial {
+    let first = if not g.final then Sayings.HUSTR_1 else if plutonia then Sayings.PHUSTR_1 else Sayings.THUSTR_1
+    return first + map
+  }
+  return Sayings.HUSTR_E1M1 + u32(clamp(g.episode, 1, 4) - 1) * 9 + min(map, 8)
+}
+
+/// Draws the message, what the player writes, and on the map the name of the level.
+export positional fn draw(g: &Games.Game, h: &Head, of: &Wads.Files, to: &[u8; Pictures.frame_bytes], plutonia: bool) {
+  if h.is_on { let _ = Letters.write(&to, &of, 0, 0, 0, text_of(&h.message)) }
+  if h.talks {
+    let at = Letters.write(&to, &of, 0, wrap(Letters.height(&of) + 1), 0, text_of(&h.talk))
+    let _ = Letters.write(&to, &of, at, wrap(Letters.height(&of) + 1), 0, "_")
+  }
+  if g.automap {
+    let name = Sayings.texts[name_of_level(&g, plutonia)] else ""
+    let _ = Letters.write(&to, &of, 0, wrap(167 - Letters.height(&of)), 0, name)
+  }
+}
