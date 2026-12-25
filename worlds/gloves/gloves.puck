@@ -75,7 +75,9 @@ tick {
   for k in 0..4 {
     if let desk = desks[k] {
       seen[k].take(desk = desk)
-      if seen[k].shows != desk.took and desk.took != .none {
+      // A key or a finger has no buttons of its own to show.
+      let is_pad = desk.took != .keys and desk.took != .touch
+      if desk.took != .none and seen[k].shows != desk.took and (is_pad or seen[k].shows == .none) {
         seen[k].shows = desk.took
         for nth in 0..32 {
           looks[k * 32 + nth] = Glyphs.look(control = Controls.first_button + nth, family = desk.took)

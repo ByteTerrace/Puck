@@ -143,6 +143,8 @@ export struct State {
   next_match: u64
   entries: Entries
   text: [u8; 16384]
+  stand: [u16; 128]          // The name of a pipe that stands for a device, instead of all others.
+  stand_count: u32 in 0..=127
   /// What is to be said in the log, one line behind the other.
   said_count: u32 in 0..=512
   says: [u8; 512]
@@ -161,6 +163,12 @@ export fn open(s: &State, now: u64) {
     read_text(s = &s, path = address(path))
     s.rehearsal.begin(now)
     return
+  }
+  let pipe = variable(at = s.entries.variable, name = "PUCK_DEVICES", to = address(path), count = 127)
+  if pipe != 0 and pipe < 127 {
+    let name = view_from_pointer([u8], address(path), pipe)
+    for i in 0..pipe { s.stand[i] = name[i] }
+    s.stand_count = pipe
   }
   let made = stack([null])
   if s.entries.make_input != null and make_input(at = s.entries.make_input, out = address(made)) >= 0 {
@@ -277,6 +285,11 @@ fn number_behind(path: [u16], token: [u8]) -> u32? {
 // Goes over all HID devices that the system has. Only those of a family that is read here are opened: Windows may have
 // each keyboard and mouse for itself.
 fn scan(s: &State) {
+  if s.stand_count != 0 {
+    for k in 0..most { s.hids[k].seen = true }
+    find(&s, s.stand[0..min(s.stand_count + 1, 128)])
+    return
+  }
   if s.entries.list == null or s.entries.list_size == null { return }
   let count = stack([u32; 1])
   if list_size(
@@ -358,6 +371,15 @@ positional fn find(s: &State, path: [u16]) {
     let _ = hid_free(at = s.entries.free, data = data[0])
   } else {
     is_good = false
+  }
+  // A pipe tells nothing of itself, and its name says enough.
+  if s.stand_count != 0 {
+    is_good = true
+    sizes.page = if family == .steam or family == .triton then 0xFF00 else 1
+    sizes.usage = if family == .steam or family == .triton then 1 else 5
+    sizes.input = 64
+    sizes.output = 64
+    sizes.feature = 65
   }
   if not is_good
       or not PadFamilies.is_told_in(family = family, page = sizes.page, usage = sizes.usage)
@@ -560,7 +582,7 @@ positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, wishes: ptr
     // A receiver stays open for the next one. Whatever else was quiet or is gone is looked for anew.
     if fails or not one.seen or d.family == .dualsense or d.family == .switch_pro {
       drop(&s, &one, false)
-      s.next_scan = min(s.next_scan, wrap(now + 1000000000))
+      s.next_scan = min(s.next_scan, wrap(now + 500000000))
       return
     }
   }
