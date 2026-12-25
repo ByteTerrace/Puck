@@ -1375,8 +1375,16 @@ positional fn quotient(
   let y = if not is_number(divisor) and by.low.near() == by.high.near() then signed_number(by.low.near()) else divisor
   // A constant zero is only divided by where nothing goes, and the processor stops there.
   if is_number(y) and y.number != 0 {
-    let q = s.new(kind)
-    s.add(Operations.Operation(code = .arithmetic, kind = kind, op = .divide), [q], [x, y])
+    var q = no_operand
+    // [Choices] knows as much of a number that can be any of 32 bits, and has a multiplier for all of these.
+    let is_known = kind.bytes() == 8 or of.high.near() < range_of_type(Pir.single(kind = kind)).high.near()
+    if of.low.near() >= 0 and by.low.near() > 0 and is_known {
+      q = s.by_number(x, sat(u64(of.high.near())), y.number)
+    }
+    if q == no_operand {
+      q = s.new(kind)
+      s.add(Operations.Operation(code = .arithmetic, kind = kind, op = .divide), [q], [x, y])
+    }
     let rest = s.word(.subtract, kind, x, s.word(.multiply, kind, q, y))
     return Quotient(quotient = Pair(low = q), rest = Pair(low = rest))
   }
@@ -1390,6 +1398,38 @@ positional fn quotient(
     s.add(Operations.Operation(bits = s.quotient_bits, code = .divide, kind = kind), [q, rest], [x, y])
   }
   return Quotient(quotient = Pair(low = q), rest = Pair(low = rest))
+}
+
+// The word [given], which is at most [given_most], divided by [divisor], rounded down, by one product; or no operand for a
+// power of two and where that takes 65 bits.
+//
+// With `m = floor(2^n / c) + 1` the product `x * m` is `x * 2^n / c` and `x * (m * c - 2^n) / c` more. So its bits from `n`
+// on are the quotient if `most * (m * c - 2^n) < 2^n` (Granlund and Montgomery, Division by Invariant Integers using
+// Multiplication, 1994). What is known of `x` makes `m` smaller than its type does: `x / 7` below 2^40 needs no 65th bit.
+positional fn by_number(s: &Work, given: Operations.Operand, given_most: u64, divisor: u64) -> Operations.Operand {
+  var x = given
+  var most = given_most
+  var c = divisor
+  if c == 0 or Bits.is_power_of_two(x = c) { return no_operand }
+  for _ in 0..64 {
+    if c > most { return number(0) }
+    for n in 1..128 {
+      let scale = 1u128 << n
+      let m = scale / max(c, 1) + 1
+      if m > word_most { break }
+      if wrap(wrap(m * c) - scale) * most >= scale { continue }
+      // The whole product is a word, or its upper half is asked for.
+      if m * most <= word_most { return s.word(.shift_right, .u64, s.word(.multiply, .u64, x, number(m)), number(n)) }
+      if n < 64 { continue }
+      return s.word(.shift_right, .u64, s.product(.u64, x, number(m)).high, number(n - 64))
+    }
+    if c & 1 == 1 { break }
+    // An even one takes the lowest bit away from both.
+    x = s.word(.shift_right, .u64, x, number(1))
+    most = most >> 1
+    c = c >> 1
+  }
+  return no_operand
 }
 
 positional fn wide_quotient(
