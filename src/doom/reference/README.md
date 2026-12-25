@@ -11,8 +11,10 @@ lines ([traces.puck](../traces.puck)), so the first line that differs names the 
 The first line needs Emscripten and fetches the source and the data files, each checked by its digest. The second one
 needs neither. `-gameversion 1.10` has the port play like the released source: without it the port plays the shareware
 as 1.9 did, which is another game from tic 1266 of its first demo on. A tick of a timed demo plays 16 tics, so 520 ticks
-are enough for each of the eleven, the longest of which has 7,117 tics. With a tic behind it (`node reference.cjs doom1.wad DEMO1 1266`, `-states 1266`) both write each word
-that is folded, with its name.
+are enough for each of the eleven, the longest of which has 7,117 tics.
+
+With a tic behind it (`node reference.cjs doom1.wad DEMO1 1266`, `-states 1266`) both write each word that is folded,
+with its name.
 
 | File | Content |
 |---|---|
