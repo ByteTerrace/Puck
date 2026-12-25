@@ -230,16 +230,13 @@ const most_chosen: u32 = 5
 /// Only where the data of the program decides: a processor foresees the other branches, and they cost it nothing. Both
 /// sides then always run, so what is proved in one is dropped, and a sum that was proved to fit there wraps.
 ///
-/// A branch between two numbers stays if all that they do is to decide later branches, as the number of an arm does
-/// that a search came to: [Shortcuts] sends each side to where these lead, and a choice would be guessed once more.
+/// A branch between two numbers stays where the tests right behind it ask for them, as they ask for the number of an
+/// arm that a search came to: [Shortcuts] sends each side to where these lead, and a choice would be guessed once more.
 export positional fn choose(c: &Edited.Code) {
-  let order = c.order(0)
-  let does: &[Reads] = c.room.zeros(c.values.count)
-  for back in 1..=length(order) { note_reads(&c, does, order[length(order) - back]) }
-  for at in order {
+  for at in c.order(0) {
     let step = c.step(at)
     if step.op != .branch or step.answers != .guessed or step.other == 0 { continue }
-    if only_decides(&c, does, at) or not chosen(&c, at) { continue }
+    if parts(&c, at) or not chosen(&c, at) { continue }
     always(&c, at, step.region)
     always(&c, at, step.other)
     for k in 0..c.give_count(at) {
@@ -251,46 +248,71 @@ export positional fn choose(c: &Edited.Code) {
   }
 }
 
-// What reads a value: nothing, only tests of branches, or more than these.
-enum Reads: u8 { nothing = 0 tests = 1 more = 2 }
+// How far the way behind a branch is followed, and past how many tests: [Shortcuts] goes about as far.
+const reach: u32 = 48
+const most_tests: u32 = 16
 
-positional fn read_by(does: &[Reads], value: u32, by: Reads) {
-  let own = does[value] else { return }
-  if own == .nothing or by == .more { does[value] = by }
+// Where a way goes at the branch [at]: into the side for a test that [holds], or into the other one.
+struct Fork { at: u32 = nowhere holds: bool = false }
+
+// Whether each side of the branch [at] gives a number, and the tests right behind it send the two different ways. If
+// the first of these tests does so and is to become a choice itself, nothing has to be guessed, and there is no need of
+// a branch.
+positional fn parts(c: &Edited.Code, at: u32) -> bool {
+  let step = c.step(at)
+  if c.give_count(at) != 1
+      or c.step(c.maker(c.end_read(step.region, 0))).op != .constant
+      or c.step(c.maker(c.end_read(step.other, 0))).op != .constant {
+    return false
+  }
+  let one = stack([Fork; most_tests])
+  let other = stack([Fork; most_tests])
+  follow(&c, at, step.region, one)
+  follow(&c, at, step.other, other)
+  for k in 0..most_tests {
+    if one[k].at == nowhere or other[k].at == nowhere { return false }
+    if one[k] == other[k] { continue }
+    let first = c.step(one[k].at)
+    return k > 0 or first.answers != .guessed or first.other == 0 or not chosen(&c, one[k].at)
+  }
+  return false
 }
 
-// Notes what the step [at] reads. All steps behind it were noted by now.
-positional fn note_reads(c: &Edited.Code, does: &[Reads], at: u32) {
-  let step = c.step(at)
-  // What ends a region is noted with the step that has it.
-  if step.op == .yield { return }
-  let is_branch = step.op == .branch
-  if step.region != 0 {
-    for second in 0..2 {
-      let side = if second == 0 then step.region else step.other
-      let last = c.ends(side).last
-      if side == 0 or c.step(last).op != .yield { continue }
-      for k: u32 in 0..c.step(last).operands.count {
-        let on = does[c.give_at(at, k)] else .more
-        read_by(does, c.read_at(last, k), if is_branch then on else .more)
-      }
+// Puts into [to] where the way behind the branch [at] goes if that gives what its side [side] does. The way ends before
+// the first step that [Shortcuts] cannot pass: anything but a test that is answered there.
+positional fn follow(c: &Edited.Code, at: u32, side: u32, to: &[Fork; most_tests]) {
+  for k in 0..most_tests { to[k] = Fork() }
+  c.begin()
+  c.set_known(c.result(at), c.end_read(side, 0))
+  var count: u32 = 0
+  var here = c.place(at).after
+  for _ in 0..reach {
+    let step = c.step(here)
+    let place = c.place(here)
+    if step.op == .prove {
+      c.set_known(c.result(here), c.read_at(here, 0))
+      here = place.after
+    } else if step.op == .constant {
+      here = place.after
+    } else if step.op.is_comparison() or step.op == .complement {
+      c.work_out(here)
+      if c.type(c.result(here)).kind != .bool or length(c.known(c.result(here))) != 1 { return }
+      here = place.after
+    } else if step.op == .branch {
+      let truth = c.known(c.read_at(here, 0))[0] else { return }
+      to[count] = Fork(at = here, holds = truth != 0) else { return }
+      wrap(count += 1)
+      let taken = if truth != 0 then step.region else step.other
+      here = if taken == 0 then place.after else c.ends(taken).first
+    } else if step.op == .yield {
+      let owner = (c.regions.get(place.region) else Pir.Region()).owner
+      if c.step(owner).op != .branch { return }
+      for k in 0..c.give_count(owner) { c.set_known(c.give_at(owner, k), c.read_at(here, k)) }
+      here = c.place(owner).after
+    } else {
+      return
     }
   }
-  let is_test = step.op.is_comparison()
-      and (does[c.result(at)] else .more) == .tests
-      and c.step(c.maker(c.read_at(at, 1))).op == .constant
-  for k: u32 in 0..step.operands.count {
-    read_by(does, c.read_at(at, k), if k == 0 and (is_branch or is_test) then .tests else .more)
-  }
-}
-
-// Whether each side of the branch [at] gives one number, which only decides later branches.
-positional fn only_decides(c: &Edited.Code, does: &[Reads], at: u32) -> bool {
-  let step = c.step(at)
-  return c.give_count(at) == 1
-      and (does[c.result(at)] else .more) == .tests
-      and c.step(c.maker(c.end_read(step.region, 0))).op == .constant
-      and c.step(c.maker(c.end_read(step.other, 0))).op == .constant
 }
 
 // Whether the sides of the branch [at] can always run, and cost less than a wrong guess. Has each proved value of them
