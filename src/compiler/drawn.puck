@@ -4,8 +4,7 @@
 /// Where there are few inputs, [nth] makes each of them. Else [input] draws them: any number that the type has, and
 /// more often those near the ends and near what the code names. Behind these come others that chance seldom makes. In
 /// [corner] all numbers lie at their ends or in the middle, and the views are empty, full or between, each beside the
-/// others. In [named] one parameter is what the code names, beside the ends of the others. Then drawn ones follow in
-/// which each number is often one that the code names.
+/// others. Then drawn ones follow in which each number is often one that the code names.
 ///
 /// Each input is one that the types allow: what a struct says of its members beside each other ([Fact]) holds in it,
 /// however it was made. A block could not ask that itself, since the checker takes it as given there.
@@ -1072,20 +1071,12 @@ export positional fn make(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Inpu
   let met = corners(&i)
   if left < met { return corner(&i, &r, left, &to) }
   left -= met
-  let beside = ends(&i)
-  if left < beside { return at_ends(&i, &r, left, &to) }
-  left -= beside
-  let rows = named_of(&i).rows
-  if left < rows { return named(&i, &r, left, &to) }
-  left -= rows
   let told: u64 = if is_told(&i) then cases else 0
   if left < told { return drawn(&i, &r, left, true, &to) }
   return input(&i, &r, sat(first + sat(left - told)), &to)
 }
 
-positional fn others(i: &Inputs) -> u64 {
-  return sat(sat(corners(&i) + ends(&i)) + sat(u64(named_of(&i).rows) + (if is_told(&i) then cases else 0)))
-}
+positional fn others(i: &Inputs) -> u64 { return sat(corners(&i) + (if is_told(&i) then cases else 0)) }
 
 // Whether [draw] seldom makes what the code names: the elements of a view lie between two of its numbers, and of a
 // number that has few values each comes as often as the others.
@@ -1223,95 +1214,12 @@ positional fn corner(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) ->
   return settles(&i, &r, place, &to)
 }
 
-// How many inputs [at_ends] makes: each end of each of the first numbers with each end of the others, beside views that
-// are drawn. Where the corners have all of these, there are none.
-positional fn ends(i: &Inputs) -> u64 {
-  let count = u32(count(for one in i.items.used() where not one.many))
-  let has_view = count != i.items.count
-  if i.items.count < 2 or count == 0 or (not has_view and corners_of(&i).product != 0) { return 0 }
-  return 1u64 << min(count, most_owners)
-}
-
-positional fn at_ends(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) -> bool {
-  if not input(&i, &r, nth, &to) { return false }
-  var bit: u32 in 0..=64 = 0
-  for k in 0..i.items.count {
-    let one = i.items.get(k) else { break }
-    let run = to.runs.get(k) else { break }
-    if one.many { continue }
-    let _ = to.numbers.set(index = run.at, item = at_level(&i, one, wrap(u32(nth >> min(bit, 63))) & 1, 0))
-    bit = min(bit + 1, 64)
-  }
-  return settles(&i, &r, nth, &to)
-}
-
 // Has the facts hold for [to], which is no drawn input: what they name is the nearest to that which they allow.
 positional fn settles(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) -> bool {
   if i.facts.count == 0 { return true }
   let d = stack(Dice)
   d.seed = nth
   return meet(&i, &r, &d, &to, true) or input(&i, &r, nth, &to)
-}
-
-// ---- What the code names
-
-// How many parameters are what the code names, one after the other.
-const most_named: u32 = 4
-
-// For each of [names] numbers of the code and each of [owners] parameters there are [each] inputs: the numbers of that
-// parameter are the one of the code, and all others are at one level.
-struct Named {
-  names: u32 in 0..=most_names = 0
-  owners: u32 in 0..=most_named = 0
-  each: u32 in 0..=4 = 0
-  rows: u32 = 0
-}
-
-positional fn named_of(i: &Inputs) -> Named {
-  if i.items.count < 2 and not any(for one in i.items.used() { one.many }) { return Named() }
-  var all = Named()
-  for one in i.items.used() { all.names = max(all.names, min(one.names.count, most_names)) }
-  for one in i.inner.used() { all.names = max(all.names, min(one.names.count, most_names)) }
-  all.owners = min(sat((i.items.last() else Item()).owner + 1), most_named)
-  all.each = if any(for one in i.items.used() { one.many }) then 4 else if all.owners > 1 then 3 else 1
-  all.rows = all.names * all.owners * all.each
-  return all
-}
-
-// Makes the input [place] of these. Its views have one element, are full, have two, or as many as the code names.
-positional fn named(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
-  let all = named_of(&i)
-  let nth: u32 = wrap(u32(place))
-  let how = nth % max(all.each, 1)
-  let owner = nth / max(all.each, 1) % max(all.owners, 1)
-  let which = nth / max(all.each * all.owners, 1)
-  let level: u32 = if how == 0 then 3 else if how == 1 then 1 else if how == 2 then 0 else 2
-  for one in i.items.used() {
-    let from = to.numbers.count
-    let is_it = one.owner % most_named == owner
-    if one.many {
-      let length = if how == 0 then length_at(one, 2)
-          else if how == 1 then length_at(one, 1)
-          else if how == 2 or which >= one.names.count then length_at(one, if is_it then 3 else 0)
-          else wrap(u32(name(&i, one, which)))
-      for n in 0..length {
-        for k in 0..one.element.count {
-          let part = i.inner.get(wrap(one.element.at + k)) else { break }
-          let is_name = is_it and which < part.names.count
-          r.push(&to.numbers, if is_name then name(&i, part, which) else at_level(&i, part, level, n))
-        }
-      }
-    } else {
-      r.push(
-        &to.numbers,
-        if is_it and which < one.names.count then name(&i, one, which) else at_level(&i, one, level, 0),
-      )
-    }
-    r.push(&to.runs, Spans.since(at = from, end = to.numbers.count))
-  }
-  return settles(&i, &r, place, &to)
 }
 
 // ---- All that there are

@@ -1125,8 +1125,6 @@ makes the same inputs on every machine:
   of one beside those of the others. A lane, a member and the elements of a view count as numbers.
   A view is empty, full (40 elements) and between, and so is a population, which is full with all
   its places, up to 4096.
-- Each of the first 12 numbers that the code names is all of one parameter, beside the ends of the
-  others, in a view of one element, of two and in a full one.
 - For views and numbers with few values, such as bytes, 400 more are drawn, of which a third is
   what the code names. An element of a view can be any number of its type.
 
