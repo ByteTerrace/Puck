@@ -100,6 +100,12 @@ positional fn number(c: &Checking.Checking, w: &Work, value: u32, node: u32) {
   } else if kind == .fixed32 {
     let all = steps(&c, turned(&c, .convert, value, .fixed64))
     take(&c, &w, work(&c, .bits_and, all, constant(&c, .u64, greatest(u32))), 4)
+  } else if kind == .float32 {
+    // `-0.0 == 0.0`, so both are read as zero.
+    let zero = constant(&c, .float32, 0)
+    let is_zero = put(&c, .equal, [value, zero], Pir.single(kind = .bool))
+    let one = put(&c, .select, [is_zero, zero, value], Pir.single(kind = .float32))
+    take(&c, &w, turned(&c, .convert, turned(&c, .raw, one, .u32), .u64), 4)
   } else if kind.is_integer() and kind.bytes() <= 8 {
     let bytes = kind.bytes()
     let same: Kinds.Kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64

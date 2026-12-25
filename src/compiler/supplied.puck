@@ -241,12 +241,13 @@ positional fn beside(
 
 // ---- One version
 
-// New values like those of [types], as a list.
+// New values like those of [types], as a list. No name of the checker begins with a quote: `with.2` is its second value
+// `with`.
 positional fn fresh(c: &Edited.Code, s: &Supplier, types: Spans.Span) -> Spans.Span {
   let at = c.operands.count
   for k in 0..types.count {
     wrap(s.made += 1)
-    let one = c.fresh(types.each(s.types.used())[k] else Pir.Type(), nowhere, "with.", s.made)
+    let one = c.fresh(types.each(s.types.used())[k] else Pir.Type(), nowhere, "'with.", s.made)
     c.room.push(&c.operands, one)
   }
   return Spans.since(at = at, end = c.operands.count)

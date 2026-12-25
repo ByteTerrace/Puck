@@ -1,0 +1,96 @@
+// Each value of a version has a name of its own, or the checker could not read the version back for a constant of
+// another module. The lanes of a vector that was compared twice once had the same names both times, and the third part
+// of what a call gave had that of what the second call gave. The values that a version carries for a block were called
+// what the checker calls the second value `with`.
+module Versions
+
+struct Point { x: u32 y: u32 z: u32 }
+
+fn is_one(a: T, b: T, c: T) -> bool where T in any { return a == b or a == c }
+
+fn pick(all: [T], other: T, at: u32) -> T where T in any { return all[at] else other }
+
+fn half(n: u32) -> u32 { return n / 2 }
+
+// The element of [all] at half of [times], or [other] where there is none or [times] is odd.
+fn found(all: [T], other: T, times: u32) -> T where T in any {
+  let own = pick(all = all, other = other, at = times / 2)
+  let same = half(n = times)
+  return if same * 2 == times then own else other
+}
+
+/// Whether four copies of [n] are among others.
+export fn is_among(n: u32) -> bool { return is_one(a = u32x4(n), b = u32x4(4), c = u32x4(5)) }
+
+/// The sum of the members of a point.
+export fn sum(n: u32, times: u32) -> u32 {
+  let all = stack([Point; 2])
+  all[1] = Point(x = n, y = 2, z = 3)
+  let one = found(all = all, other = Point(x = 1, y = 1, z = 1), times = times)
+  return wrap(one.x + one.y + one.z)
+}
+
+fn turns(from: u32, times: u32, visit: fn(n: u32)) -> u32 {
+  var with = from
+  for n in 0..times {
+    visit(n = wrap(with + n))
+    with = wrap(with * 3 + 1)
+  }
+  return with
+}
+
+/// What a block that changes two variables leaves in them, where the function around it has a variable `with`.
+export fn visited(n: u32) -> u32 {
+  var sum = n
+  var most: u32 = 0
+  let last = turns(from = n, times = 4, visit = (k) {
+    sum = wrap(sum + k)
+    most = max(most, k)
+  })
+  return wrap(sum + most + last)
+}
+
+struct Two { a: u32 b: u64 }
+
+fn repeated(item: Two, times: u32, visit: fn(item: Two, by: u32) -> Two) -> Two {
+  var own = item
+  for n in 0..times { own = visit(item = own, by = n) }
+  return own
+}
+
+fn summed(item: Two, times: u32, change: fn(item: Two, by: u32) -> Two) -> u64 {
+  var all: u64 = 0
+  let made = repeated(item = item, times = times, visit = (with, by) {
+    all = wrap(all * 31 + with.a)
+    change(item = with, by = by)
+  })
+  return wrap(all + made.a + made.b)
+}
+
+/// The same for a block that has a struct of two numbers for its parameter `with`.
+export fn changed(n: u32) -> u64 {
+  var sum: u64 = 0
+  var most: u64 = 0
+  let all = summed(item = Two(a = n, b = 1), times = n, change = (item, by) {
+    sum = wrap(sum + item.b)
+    most = max(most, item.b)
+    Two(a = wrap(item.a + by), b = wrap(item.b * 3 + n))
+  })
+  return wrap(all + sum + most)
+}
+
+module NamesInVersions
+import Versions
+
+const among: bool = Versions.is_among(n = 5)
+const ten: u32 = Versions.sum(n = 5, times = 2)
+const three: u32 = Versions.sum(n = 5, times = 3)
+const seen: u32 = Versions.visited(n = 3)
+const made: u64 = Versions.changed(n = 3)
+
+example {
+  among and not Versions.is_among(n = 6)
+  ten == 10 and three == 3
+  seen == 527 and seen == Versions.visited(n = 3)
+  made == 3101 and made == Versions.changed(n = 3)
+}

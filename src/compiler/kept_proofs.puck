@@ -166,7 +166,8 @@ positional fn put_long(room: &Supplies.Supply, to: &Lists.List(u32), number: u64
 
 // Puts what is known of [one] behind [to], in [fact_words].
 positional fn put_costs(room: &Supplies.Supply, to: &Lists.List(u32), one: &Fact) {
-  room.push(&to, (if one.is_proved then 1 else 0) | (if one.both.is_known then 2 else 0))
+  let price: u32 = if one.both.is_known then 2 else if one.both.is_unmet then 4 else 0
+  room.push(&to, (if one.is_proved then 1 else 0) | price)
   room.push(&to, one.both.cases)
   for side in stack([one.both.left, one.both.right]) {
     put_long(&room, &to, side.usual)
@@ -187,6 +188,7 @@ positional fn read_costs(words: [u32], to: &Fact) {
   let flags = words[0] else 0
   to.is_proved = flags & 1 != 0
   to.both.is_known = flags & 2 != 0
+  to.both.is_unmet = flags & 4 != 0
   to.both.cases = words[1] else 0
   to.both.left = side_at(words, 2)
   to.both.right = side_at(words, 7)
