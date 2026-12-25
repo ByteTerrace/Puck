@@ -1,5 +1,6 @@
 /// The sources that a command works on: the files of its paths, and those of the standard library that these ask for.
 raw module Workspace
+import Arenas
 import Commands
 import Comments
 import Files
@@ -11,6 +12,7 @@ import Shell
 import Sessions
 import Supplies
 import Texts
+import Words
 
 /// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
 /// command runs in, or above the program.
@@ -180,20 +182,39 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
   for file in files.used() { list_modules(&m, file.text, text_at(&m, &l, file.text) else "", &own) }
   // What code uses without an import.
   for name in Sessions.uncalled { ask_for(&m, &l, own.used(), &files, name) }
+  // Whoever gives the whole library asks for none of it.
+  let is_whole = all(for one in l.volumes.used() { any(for other in own.used() { other.name == one.name }) })
+  let work = stack(Arenas.Arena)
+  if not is_whole and not work.open(by = &m.system, first = 1 << 26) {
+    let _ = refuse(first = "the system gives no memory to read the program", second = "", third = "")
+    return none
+  }
   var next: u32 = 0
   while next < files.count bound greatest(u32) {
     let path = (files.used()[next] else Shell.Path()).text
     next += 1
-    let lines = stack(Texts.Cursor)
-    lines.rest = text_at(&m, &l, path) else {
+    let text = text_at(&m, &l, path) else {
       let _ = cannot(&m, "read", m.shown(path))
+      work.close()
       return none
     }
-    while lines.rest != "" bound greatest(u32) {
-      let one = Texts.trimmed(lines.read_part('\n'))
-      ask_for(&m, &l, own.used(), &files, word_after(one, "import "))
+    if is_whole { continue }
+    work.reset(0)
+    let read = stack(Words.Scanned)
+    if not Words.scan(source = text, to = &read, from = &work.source) {
+      let _ = refuse(first = "the system gives no memory to read `", second = m.shown(path), third = "`")
+      work.close()
+      return none
+    }
+    let tokens = &read.tokens
+    for k in 0..u32(length(tokens.kinds)) {
+      if tokens.text(k) != "import" or not tokens.begins_line(k) or (tokens.kinds[k + 1] else .End) != .Name {
+        continue
+      }
+      ask_for(&m, &l, own.used(), &files, tokens.text(wrap(k + 1)))
     }
   }
+  work.close()
   return count
 }
 
