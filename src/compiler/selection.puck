@@ -3078,12 +3078,14 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     )
     return
   }
-  if op == .add_carry or op == .subtract_borrow {
+  if op.has_carry() {
     let out = wrap(value + 1)
     s.define(value)
     s.define(out)
-    let row = Operations.Operation(code = .carry, kind = .u64, op = if op == .add_carry then .add else .subtract)
-    s.add(row, [s.one(value), s.one(out)], [s.one(a), s.one(b), s.one(s.read_at(step, 2))])
+    let does: Pir.Op = if op == .add_carry then .add else if op == .subtract_borrow then .subtract else .multiply
+    let row = Operations.Operation(code = .carry, kind = type.kind, op = does)
+    let with = if op == .multiply_carry then no_operand else s.one(s.read_at(step, 2))
+    s.add(row, [s.one(value), s.one(out)], [s.one(a), s.one(b), with])
     return
   }
   if op == .deposit or op == .gather {

@@ -504,6 +504,42 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   share one version, including in shaders.
 - Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
 
+### Match
+
+`match` runs one of its arms. Over an enum an arm names one or more variants
+([section 10](#10-exports-enums-and-flag-sets)). Over a whole number it names
+numbers, constants and ranges, written as in a loop or a type:
+
+```puck
+fn length_of(op: u8) -> u32 {
+  match op {
+    0x00, 0x76 { return 1 }
+    0x40..=0x7F { return 1 }
+    0xC0.. { return 3 }
+    else { return 2 }
+  }
+}
+```
+
+- Each number that can come has an arm (`A010`), and no number has two (`A014`).
+  What can come is the [range](#how-the-checker-infers-ranges) of the value there: `op >> 6` of a `u8` needs arms
+  for `0` to `3`.
+- An arm that no such number leads to is refused (`A015`).
+- A number can be worked out by a call, as in `least(i32)..=-1` and `greatest(u8)`.
+  An arm of a name with one other name in brackets is read as a variant and its
+  value, so `(greatest(T))` needs brackets around it (`T039`).
+- `else` takes the rest. It stands last, and takes at least one number (`A012`).
+- Over an enum an `else` takes at least five variants (`A012`). Fewer are named,
+  so that the checker tells of a variant that is added later. Leave the `else`
+  out wherever each variant matters.
+- In an arm the value lies between the least and the greatest number that leads
+  there: in the second one above `op - 0x40` needs no check.
+- The order of the other arms changes nothing. The arm is searched with about as
+  many comparisons as the binary logarithm of the stretches of numbers. Up to 16
+  variants of an enum are tried in the order of the arms.
+
+Text, `bool` and fixed-point numbers have no arms (`T030`).
+
 ### A match as a value
 
 `match` yields the chosen arm's last expression. It can stand wherever
@@ -925,7 +961,7 @@ Use `At.shelf` without a type context and `.shelf` with one (`T037`).
 Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
 Variants have no order. A payload holds whole or fixed-point numbers, their vectors, booleans, enums
-or structs of these. A `match` covers all variants without `else` and
+or structs of these. A [`match`](#match) names all variants, or has an `else` for many, and
 can bind a payload with `deck(d)`.
 
 During [migration](layout.md#7-zeroing-and-what-migrations-derive),

@@ -218,7 +218,8 @@ fn write(t: &Trial, left: [Rules.Term], main: Kinds.Kind) -> bool {
         let modes: u64 = if term.op.within(.add, .multiply) then 3 else if term.op == .shift_left then 2 else 1
         node.mode = Pir.Mode(t.draw() % modes)
       }
-      rule, once, fits, wrap, word, low, high, nonzero, bits, top, unsigned, exact, any, one, odd, power, log, fill, inverse {
+      rule, once, fits, wrap, word, low, high, nonzero, bits, top, unsigned, exact, any, one, odd, power, log, fill,
+          inverse {
         return false
       }
     }

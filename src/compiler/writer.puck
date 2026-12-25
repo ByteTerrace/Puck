@@ -70,6 +70,7 @@ export struct Work {
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
   tells: Tells
+  left: Notes.Condition  /// The condition that holds where the last operation with [Operations.Trait.asked] gives 1.
   short: u32           /// The operation, and 1, that takes more registers for itself than it asked for.
   locals: [Local; 4]   // The labels of the texts.
   temps: u8            // How many registers the texts named, and how many more a line took, of each kind.

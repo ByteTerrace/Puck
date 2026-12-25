@@ -1,0 +1,4 @@
+module Light
+fn level(on: bool) -> u32 {
+  return if on then 1 else 0
+}

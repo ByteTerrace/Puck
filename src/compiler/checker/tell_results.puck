@@ -1,6 +1,8 @@
 /// Result obligations, sizes and initial values, including those checked once when a declaration is read.
 module TellResults
+import Bounds
 import Checking
+import Kinds
 import Pir
 import TellRanges
 
@@ -328,17 +330,122 @@ export positional fn otherwise(c: &Checking.Checking, node: u32) {
   b.more(end, end, "\nplaceholder:  return 0 ")
 }
 
-export positional fn extra(c: &Checking.Checking, node: u32) {
-  if not c.fault(node) and not (c.telling and c.why == .fault) { return }
+/// Tells `A012` for the `else` [node] of a `match`, where every variant or number that can come has an arm.
+export positional fn idle_else(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
   let at = c.tree.span(node)
   c.told.book.tell(
     .A012,
     at.start,
     at.end,
-    "A `match` arm must name a variant\nhelp: Remove the `else` arm and cover the remaining variants by name.\nplaceholder: ",
+    "This `else` takes nothing, as the arms name all that can come here\nhelp: Remove it.\nfix: ",
     "",
     "",
   )
+}
+
+/// Tells `A012` for the `else` [node] of a `match` over an enum that takes only the few variants [names].
+export positional fn short_else(c: &Checking.Checking, node: u32, names: [u8]) {
+  if not c.fault(node) { return }
+  let start = c.start(node)
+  c.told.book.tell(
+    .A012,
+    start,
+    wrap(start + 4),
+    "This `else` takes only `{a}`\nhelp: Name them, so that the checker tells of a variant that is added later.\nfix: {a}",
+    names,
+    "",
+  )
+}
+
+/// Tells `A012` for an arm [node] behind the `else` of its `match`.
+export positional fn behind_else(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .A012,
+    at.start,
+    at.end,
+    "An arm stands behind the `else`\nhelp: Put the `else` last, as it takes what no arm names.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+/// Tells `A010` for the `match` [node] over numbers of [kind] without an arm for those in [range].
+export positional fn missing_numbers(c: &Checking.Checking, node: u32, kind: Kinds.Kind, range: Bounds.Range) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .A010,
+    at.start,
+    at.end,
+    "This `match` has no arm for {a}\nhelp: Add an arm for each number that can come, or an `else` for the rest.",
+    TellRanges.show(&c, kind, range),
+    "",
+  )
+  let end = sat(at.end - 1)
+  b.more(end, end, "\nplaceholder:  else { } ")
+}
+
+/// Tells `A014` for the numbers [node] of an arm, some of which [other] takes too.
+export positional fn overlapping(c: &Checking.Checking, node: u32, other: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .A014,
+    at.start,
+    at.end,
+    "`{}` has numbers that `{a}` takes too\nhelp: Give each number one arm.",
+    c.tree.text_of(other),
+    "",
+  )
+}
+
+/// Tells `A015` for the numbers [node] of an arm, none of which can come: the value of the `match` lies in [range].
+export positional fn unreached(c: &Checking.Checking, node: u32, kind: Kinds.Kind, range: Bounds.Range) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .A015,
+    at.start,
+    at.end,
+    "This arm never runs for `{}`, as the value of the `match` is {a}\nhelp: Remove it, or correct the number or the value.",
+    TellRanges.show(&c, kind, range),
+    "",
+  )
+}
+
+/// Tells `T030` for the part [node] of an arm of a `match` over an enum, which is no name of a variant alone. It ends
+/// with the variant [name], if that is something.
+export positional fn no_variant(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let say = "`{}` is no name of a variant alone, as an arm of a `match` over an enum has it"
+  c.told.book.tell(.T030, at.start, at.end, say, name, "")
+  let help = if name != "" then "\nfix: {a}"
+      else if c.kind(node) == .Invoke then "\nhelp: An arm for one variant gives its value a name, as in `deck(d)`."
+      else "\nhelp: Name the variants that the arm takes."
+  c.told.book.more(at.start, at.end, help)
+}
+
+/// Tells `T030` for the part [node] of an arm of a `match` over numbers, which no constant gives.
+export positional fn no_number(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let say = "`{}` is no whole number that is known here\nhelp: An arm takes numbers, constants and ranges of these. Ask for anything else with `if`."
+  c.told.book.tell(.T030, at.start, at.end, say, "", "")
+}
+
+/// Tells `T039` for an arm of a `match` over numbers that begins with the name [node] and a name in brackets [behind]
+/// it, which are read as a variant and its value: a call such as `greatest(T)` was meant.
+export positional fn call_in_arm(c: &Checking.Checking, node: u32, behind: u32) {
+  if not c.fault(node) { return }
+  let start = c.start(node)
+  let end = c.tree.span(behind).end
+  let say = "`{}` stands here for a variant and a name for its value, and a number has neither\nhelp: Write a call that gives a number in brackets.\nsuggestion: ({})"
+  c.told.book.tell(.T039, start, end, say, "", "")
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32, name: [u8]) {

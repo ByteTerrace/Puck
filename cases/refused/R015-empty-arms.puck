@@ -1,0 +1,12 @@
+// edits mend it
+// The `=` that a range lacks goes behind its `..`, in an arm of a `match` and in a type.
+module Module
+fn f(n: u8) -> u32 {
+  match n {
+    3..3 { return 1 }  // says R015 suggestion "Use `..=`"
+    else { return 2 }
+  }
+}
+fn g(n: u8) -> u32 { return match n { 9 { 1 } ..0 { 2 } else { 3 } } }  // says R015 suggestion "Use `..=`"
+fn h(n: u8 in 3..3) -> u8 { return n }  // says R015 suggestion "Use `..=`"
+fn k(n: u8 in ..0) -> u8 { return n }  // says R015 suggestion "Use `..=`"

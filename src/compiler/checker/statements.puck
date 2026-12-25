@@ -1820,15 +1820,14 @@ positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nest
   hand_over(&c)
   Matches.verify(&c, node, found)
   let own = Expressions.variant(&c, node, found)
-  if c.goes_on() { chosen(&c, node, own.of, own.one) }
-}
-
-// The arms of [node] for the value [of], whose variant has the number [one].
-positional fn chosen(c: &Checking.Checking, node: u32, of: Checking.Found, one: Checking.Found) {
-  if length(c.variants(of.type)) <= Matches.most_tried {
-    tried(&c, node, c.after(node, c.first(node)), of, one)
+  let all = Expressions.stretches(&c, node, own)
+  if not c.goes_on() { return }
+  // Without stretches each variant is asked for in turn, and one arm needs no question.
+  if length(all) > 0 and c.count(node) > 2 {
+    searched(&c, node, own.of, own.one, all)
   } else {
-    searched(&c, node, of, one)
+    Matches.narrow(&c, all, 0, own.one)
+    tried(&c, node, c.after(node, c.first(node)), own.of, own.one)
   }
 }
 
@@ -1877,75 +1876,90 @@ positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Foun
   }
 }
 
-// Among many variants, the one that [one] is is searched by its number, which says the arm. Then that is searched.
-positional fn searched(c: &Checking.Checking, node: u32, of: Checking.Found, one: Checking.Found) {
-  let goals = Matches.goals(&c, node, of.type)
+// What takes the stretches that lead to the arms: where they are [ordered] as these, [one] is compared with where they
+// begin, and else the number [to] of the arm with those of the others.
+struct Search { of: Checking.Found one: Checking.Found all: [Matches.Stretch] ordered: bool to: u32 }
+
+// Searches the arm of [node] to which the stretch of [all] leads in which [one] lies. If several lead to one arm, or the
+// arms stand in another order, a first search says the number of the arm, and that is searched. [Shortcuts] makes one
+// way of the two.
+positional fn searched(
+  c: &Checking.Checking,
+  node: u32,
+  of: Checking.Found,
+  one: Checking.Found,
+  all: [Matches.Stretch],
+) {
   let arms = sat(c.count(node) - 1)
-  let type = Checking.Said(type = c.plain(.u32), kind = .u32)
-  let to = Locals.hide(&c, c.name("arm"), type, c.draft.constant(.u32, sat(i256(arms) - 1), c.labels.c))
-  let _ = c.draft.constant(.u32, 0, c.labels.c)
-  find(&c, goals, 0, u32(min(length(goals), greatest(u32))), one, to)
-  take(&c, node, 0, arms, of, to)
+  let s = stack(Search(of = of, one = one, all = all, ordered = Matches.is_ordered(all, arms), to = nowhere))
+  if not s.ordered {
+    let type = Checking.Said(type = c.plain(.u32), kind = .u32)
+    s.to = Locals.hide(&c, c.name("arm"), type, c.draft.constant(.u32, sat(i256(arms) - 1), c.labels.c))
+    let _ = c.draft.constant(.u32, 0, c.labels.c)
+    find(&c, &s, 0, u32(min(length(all), greatest(u32))))
+  }
+  take(&c, node, &s, 0, arms)
 }
 
-// Has the local [to] be the arm that the goal of [one] leads to, which is among those from [from] to before [end].
-positional fn find(c: &Checking.Checking, goals: [Matches.Goal], from: u32, end: u32, one: Checking.Found, to: u32) {
-  nested_find(&c, goals, from, end, one, to) else { return }
+// Has the local [Search.to] be the arm to which one of the stretches from [from] to before [end] leads.
+positional fn find(c: &Checking.Checking, s: &Search, from: u32, end: u32) {
+  nested_find(&c, &s, from, end) else { return }
 }
 
 positional fn nested_find(
   c: &Checking.Checking,
-  goals: [Matches.Goal],
+  s: &Search,
   from: u32,
   end: u32,
-  one: Checking.Found,
-  to: u32,
 ) depth Checking.most_nested bound Views.most {
   let half: u32 = wrap(from + sat(end - from) / 2)
-  let own = goals[half] else { return }
-  let is_last = sat(end - from) <= 1
-  let ask = if is_last then Matches.is_one(&c, one, own.number)
-      else Numbers.compared(&c, .less, one, c.number(one.kind, own.number, c.draft.here()), 0)
+  if sat(end - from) <= 1 {
+    let own = s.all[half] else { return }
+    set(&c, s.to, c.draft.constant(.u32, own.arm, c.labels.c))
+    return
+  }
+  let ask = Matches.is_before(&c, s.all, half, s.one)
   let merged = Spans.Span(at = c.merged.count, count = 1)
-  c.kept.push(&c.merged, to)
+  c.kept.push(&c.merged, s.to)
   let first = begin(&c)
-  if is_last { set(&c, to, c.draft.constant(.u32, own.arm, c.labels.c)) } else { find(&c, goals, from, half, one, to) }
+  find(&c, &s, from, half)
   let yes = finish(&c, first, merged)
   let second = begin(&c)
-  if not is_last { find(&c, goals, half, end, one, to) }
+  find(&c, &s, half, end)
   let no = finish(&c, second, merged)
-  gather(&c, ask.value, merged, yes, no, if is_last then .learnt else .guessed)
+  gather(&c, ask.value, merged, yes, no, .guessed)
   c.merged.truncate(merged.at)
 }
 
-// The arm among those from [from] to before [end] whose number the local [to] is.
-positional fn take(c: &Checking.Checking, node: u32, from: u32, end: u32, of: Checking.Found, to: u32) {
-  nested_take(&c, node, from, end, of, to) else { return }
+// The arm that runs, among those from [from] to before [end].
+positional fn take(c: &Checking.Checking, node: u32, s: &Search, from: u32, end: u32) {
+  nested_take(&c, node, &s, from, end) else { return }
 }
 
 positional fn nested_take(
   c: &Checking.Checking,
   node: u32,
+  s: &Search,
   from: u32,
   end: u32,
-  of: Checking.Found,
-  to: u32,
 ) depth Checking.most_nested bound Views.most {
   let part = c.part(node, wrap(from + 1))
   if sat(end - from) <= 1 {
-    arm(&c, node, part, of)
+    Matches.narrow(&c, s.all, from, s.one)
+    arm(&c, node, part, s.of)
     return
   }
   let half: u32 = wrap(from + sat(end - from) / 2)
-  let value = (c.locals.get(to) else Checking.Local()).value
-  let ask = test(&c, .less, value, c.draft.constant(.u32, half, c.labels.c), c.labels.t)
+  let value = (c.locals.get(s.to) else Checking.Local()).value
+  let ask = if s.ordered then Matches.is_before(&c, s.all, half, s.one).value
+      else test(&c, .less, value, c.draft.constant(.u32, half, c.labels.c), c.labels.t)
   let last = c.part(node, end)
   let merged = written(&c, part, c.tree.node(last).next, nowhere)
   let first = begin(&c)
-  take(&c, node, from, half, of, to)
+  take(&c, node, &s, from, half)
   let yes = finish(&c, first, merged)
   let second = begin(&c)
-  take(&c, node, half, end, of, to)
+  take(&c, node, &s, half, end)
   let no = finish(&c, second, merged)
   meet(&c, ask, merged, yes, no, .guessed)
   c.merged.truncate(merged.at)
@@ -2224,6 +2238,10 @@ positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   let found = Expressions.subject(&c, node)
   Matches.verify(&c, node, found)
   let own = Expressions.variant(&c, node, found)
+  let all = Expressions.stretches(&c, node, own)
+  var nth: u32 = 0
+  while c.part(node, wrap(nth + 1)) != part and nth < c.count(node) bound nowhere { nth += 1 }
+  Matches.narrow(&c, all, nth, own.one)
   if c.goes_on() { arm(&c, node, part, own.of) }
   let type = given_up(&c, trial).type
   if c.goes_on() and type.type != 0 { c.kept.push(&c.typed, Checking.Typed(node = node, type = type)) }

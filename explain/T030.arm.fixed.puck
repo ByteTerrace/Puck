@@ -1,0 +1,8 @@
+module Light
+const most: u8 = 9
+fn level(p: u8) -> u32 {
+  match p {
+    most { return 1 }
+    else { return 0 }
+  }
+}
