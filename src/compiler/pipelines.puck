@@ -27,7 +27,16 @@ export struct Limit { of: i64 = 0 most: i64 = 0 }
 export struct Where { of: i64 = 0 index: i64 = 0 at: i64 = 0 }
 
 /// A place in memory, with the writes that its registers have their values from.
-export struct Place { where_: Where = Where() base: i64 = 0 index: i64 = 0 disp: i64 = 0 ready: i64 = 0 size: u8 = 0 }
+export struct Place {
+  where_: Where = Where()
+  base: i64 = 0
+  index: i64 = 0
+  disp: i64 = 0
+  ready: i64 = 0
+  retired: i64 = 0  /// Of a store when it retired,
+  left: i64 = 0     /// and when it left at the earliest: one goes in a cycle, in order.
+  size: u8 = 0
+}
 
 /// What the six registers for arguments hold, as far as a time depends on it: for each a number (0), a limit (-2), or
 /// nothing that is known (-1).
@@ -513,7 +522,11 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
     if own.where_.of != p.where_.of or own.where_.index != p.where_.index { continue }
     let begins: i64 = wrap(own.where_.at - p.where_.at)
     if begins >= p.size or wrap(begins + own.size) <= 0 { continue }
-    if begins > 0 or wrap(begins + own.size) < p.size { return wrap(max(at, own.ready) + f.split) }
+    if begins > 0 or wrap(begins + own.size) < p.size {
+      // It waits until that store has left. A store behind this load leaves after it, so such loads go one by one.
+      let more: i64 = if own.left > own.retired then f.split_more else 0
+      return max(at, wrap(own.retired + f.split + more))
+    }
     if vector or own.base != p.base or own.index != p.index or own.disp != p.disp {
       return max(at, wrap(own.ready + (if vector then f.vector else f.plain)))
     }
@@ -651,6 +664,12 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   let asks = i.is_conditional()
   if asks { s.judged = done }
   s.retired = max(s.retired, whole)
+  if stores {
+    let last = u32(wrap(s.stored - 1)) % core.kept
+    let before = u32(wrap(s.stored - 2)) % core.kept
+    s.kept[last].retired = s.retired
+    s.kept[last].left = max(s.retired, wrap(s.kept[before].left + 1))
+  }
   s.ended[s.order % core.reorder] = s.retired
   wrap(s.order += 1)
   if writes {
@@ -734,4 +753,47 @@ export positional fn join(m: &Machine, a: &State, b: &State) {
     for k in 0..34 { a.ready[k] = max(a.ready[k], 0) }
   }
   meet(&m, &a, &b)
+}
+
+// ---- What a Steam Deck took
+
+// The cycles, in tenths, that each of many copies of [code] takes on it in a row.
+positional fn each_of(code: [u8]) -> i64 {
+  let m = stack(Machine)
+  let s = stack(State)
+  begin(&s, 0, false)
+  var half: u64 = 0
+  for turn in 0..40 {
+    if turn == 20 { half = cycles(&s) }
+    var at: u32 = 0
+    while at < length(code) bound 64 {
+      let step = stack(Instructions.Step)
+      step = Instructions.read(code, at) else { return -1 }
+      let price = Cores.timing(&m.core, &step) else { return -1 }
+      run(&m, &s, &step, price)
+      at = step.next
+    }
+  }
+  return i64(sat(cycles(&s) - half) / 2)
+}
+
+// Whether that is as many as were measured, up to a part of ten.
+positional fn took_about(code: [u8], tenths: i64) -> bool { return abs(each_of(code) - tenths) <= tenths / 10 }
+
+// Loads that stores before them cover in part, timed on a Steam Deck on 2026-12-24 as copies in a row.
+example {
+  // mov [rsp-16], ecx; mov rdx, [rsp-16]
+  took_about([0x89, 0x4C, 0x24, 0xF0, 0x48, 0x8B, 0x54, 0x24, 0xF0], 141)
+  // mov [rsp-16], ecx; mov [rsp-12], ecx; mov rdx, [rsp-16]
+  took_about([0x89, 0x4C, 0x24, 0xF0, 0x89, 0x4C, 0x24, 0xF4, 0x48, 0x8B, 0x54, 0x24, 0xF0], 211)
+  // mov [rsp-16], ecx; mov [rsp-8], rcx; movups xmm0, [rsp-16]
+  took_about([0x89, 0x4C, 0x24, 0xF0, 0x48, 0x89, 0x4C, 0x24, 0xF8, 0x0F, 0x10, 0x44, 0x24, 0xF0], 211)
+  // Two such pairs and then both loads, which wait together.
+  took_about(
+    [
+      0x89, 0x4C, 0x24, 0xF0, 0x89, 0x4C, 0x24, 0xF4, 0x89, 0x4C, 0x24, 0xE0, 0x89, 0x4C, 0x24, 0xE4, 0x48, 0x8B, 0x54,
+      0x24, 0xF0, 0x48, 0x8B, 0x54, 0x24, 0xE0
+    ],
+    231,
+  )
 }

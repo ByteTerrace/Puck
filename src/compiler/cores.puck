@@ -66,11 +66,13 @@ const both: Uses = .rm_in | .reg_out | .reg_in
 const vectors: Uses = .reg_vector | .rm_vector
 const packs: Uses = .rm_in | .reg_out | .reg_in | .reg_vector | .rm_vector
 
-/// What a load costs that meets a store on its way: `split` for one that covers it in part, both ready; `plain` and
-/// `vector` behind the data; and where both have the same registers, nothing up to so many stores back (`reach`), and
-/// `after` cycles from further back. `folded` is for a load within another instruction.
+/// What a load costs that meets a store on its way: `split` for one that covers it in part, from when that retired, and
+/// `split_more` where others were still to leave before it; `plain` and `vector` behind the data; and where both have
+/// the same registers, nothing up to so many stores back (`reach`), and `after` cycles from further back. `folded` is
+/// for a load within another instruction.
 export struct Forward {
   split: u8
+  split_more: u8
   move_reach: u8
   move_after: u8
   folded_reach: u8
@@ -128,7 +130,9 @@ const quotients: u32 = 0x10000
 export const units: u32 = 24
 
 /// The Steam Deck. A load that meets a store with the same registers up to 6 stores back takes nothing there, a jump
-/// that data decides was guessed wrong in 8.7 of 29 cases, and that cost 19.7 cycles in all (2026-12-24).
+/// that data decides was guessed wrong in 8.7 of 29 cases, and that cost 19.7 cycles in all. A load that a store covers
+/// in part took 14 cycles behind one store and 20 to 21 behind two to eight, one such load after the other
+/// (2026-12-24).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -148,7 +152,8 @@ export const low: Core = Core(
   scaled = 5,
   vector = 7,
   forward = Forward(
-    split = 20,
+    split = 14,
+    split_more = 7,
     move_reach = 7,
     move_after = 7,
     folded_reach = 7,
@@ -166,7 +171,9 @@ export const low: Core = Core(
   upper = false,
 )
 
-/// The Steam Machine. Only a load by itself takes nothing behind a store there, not one within another instruction.
+/// The Steam Machine. Its `split` is of one such load alone: whether several go one by one, as they do on the Steam
+/// Deck, and what more stores add was not measured. `puckc measure Shapes.chained spec/shapes.puck` does that. Only a
+/// load by itself takes nothing behind a store there, not one within another instruction.
 export const high: Core = Core(
   picoseconds = 625,
   cycles = 3,
@@ -187,6 +194,7 @@ export const high: Core = Core(
   vector = 6,
   forward = Forward(
     split = 19,
+    split_more = 0,
     move_reach = 13,
     move_after = 9,
     folded_reach = 0,

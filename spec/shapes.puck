@@ -1,0 +1,61 @@
+/// Shapes of code whose cost depends on what the processor does between instructions, to hold the price model
+/// (`Pipelines` in src/compiler) against a machine: `puckc measure Shapes spec/shapes.puck` on the Steam Deck, and with
+/// the upper target on the Steam Machine. What they compute is of no use.
+module Shapes
+
+// ---- Structs that are written by their members and read whole. A load of more than one store wrote waits until these
+// have left, and in a loop each such load waits for the one before.
+
+/// A number and one of twice its size, as such a struct often is.
+export struct Pair {
+  index: u32
+  far: u64
+}
+
+/// The same place, as the code can see.
+export fn same(kept: &[Pair], i: u32 in 0..16, c: Pair) where length(kept) >= 40 {
+  kept[i] = c
+  kept[i + 20] = kept[i]
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  same(kept = kept, i = i, c = Pair(index = i, far = far))
+}
+
+/// The place that [i] and [j] both name, which the code cannot see.
+export fn hidden(kept: &[Pair], i: u32 in 0..16, j: u32 in 0..16, c: Pair) where length(kept) >= 40 {
+  kept[i] = c
+  kept[j + 20] = kept[j]
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  hidden(kept = kept, i = i, j = i, c = Pair(index = i, far = far))
+}
+
+/// The same code at two places.
+export fn apart(kept: &[Pair], i: u32 in 0..16, j: u32 in 0..16, c: Pair) where length(kept) >= 40 {
+  kept[i] = c
+  kept[j + 20] = kept[j]
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  apart(kept = kept, i = i, j = (i + 7) % 16, c = Pair(index = i, far = far))
+}
+
+/// Sixteen such loads, each of what the turn itself stored.
+export fn chained(kept: &[Pair], c: Pair) where length(kept) >= 40 {
+  kept[0] = c
+  for k in 0..16 {
+    let p = kept[k]
+    kept[k + 1] = Pair(index = wrap(p.index + 1), far = p.far)
+    kept[k + 20] = kept[k + 1]
+  }
+}
+
+workload(i: u32 in 0..16, far: u64) {
+  let kept = stack([Pair; 40])
+  chained(kept = kept, c = Pair(index = i, far = far))
+}
