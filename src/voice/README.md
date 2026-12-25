@@ -55,6 +55,27 @@ Start-Process out/voice/voicehost 'out/voice/try-host --near'; out/voice/voice o
 Come in with what the first window shows, open *Settings* and press *Hear yourself*. For three seconds it listens to the
 microphone, and then it plays that back as your friends would get it: without the noise of the room, and at an even level.
 
+## If it does not open
+
+"What is kept here cannot be opened" means that everything is still there and that nothing was changed. The line below it
+says why, and *Try again* looks once more.
+
+| It says | Then |
+|---|---|
+| no permission | give your user the right to read that file again |
+| another program has it open, or works with the folder already | close that one: another window of this program, a backup, a sync |
+| the system does not open the key | sign in as the user and on the machine where you began, and open the keyring |
+| it is missing, or not whole | put back the last copy of the **whole folder**; one file alone does not fit the others |
+| nothing can be written there | make room, or give your user the right to write |
+
+Never delete `key`: without it nothing in that folder opens again. If there is no copy, move the folder away, begin anew, and
+let a friend invite you as a new device. What was said from then on you see again, and the friends still have the rest.
+
+The folder is `%LOCALAPPDATA%\PuckVoice` on Windows and `~/.local/share/puckvoice` on Linux if you name none. Copy it while
+the program is closed. The host has all in the folder that you gave it, and says the same things in its terminal. A new key
+for it would make a stranger of it to everybody, so it never makes one there. `voicehost <folder> --once` only looks whether
+all opens.
+
 ## Keys
 
 | | Keys | Pad |

@@ -4,8 +4,9 @@
 ///     circle_trials <a folder that is not there yet> [rounds] [seed]
 ///
 /// It ends with 0 if all held.
-raw module CircleTrials takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
+raw module CircleTrials takes Arenas, Blocks, Bytes, Ciphers, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Processes, Sockets, Surroundings, Tls
 import Arenas
+import Blocks
 import CircleWire
 import Circles
 import Hpke
@@ -15,8 +16,10 @@ import NoiseLinks
 import Os
 import Pages
 import Relays
+import Sha256
 import Surroundings
 import Texts
+import WholeFiles
 
 const devices: u32 = 6
 const seen_most: u32 = 32 << 20
@@ -28,6 +31,7 @@ struct Room {
   is_met: [bool; devices]
   seen: [u8; seen_most]              // All bytes that the host opened, and all that it was sent.
   seen_count: u64
+  file: [u8; 4 << 20]
 }
 
 cell failures
@@ -190,6 +194,9 @@ entry(start: ptr) -> u32 {
   // begin where the last one ended, and the host says no once it has as much as it may keep.
   files(&own)
 
+  // The host cannot read or write its files for a while.
+  stores(&own, folder)
+
   // A host that means harm says what it likes to a device, and a device to the host. Neither may stop or believe it.
   harm(&own)
 
@@ -319,6 +326,118 @@ positional fn is_same_story(a: Circles.Circle, b: Circles.Circle) -> bool {
     k = min(k + 1, Circles.lines_most)
   }
   return true
+}
+
+// ---- A host whose disk does not do what it should
+
+positional fn say_name(w: &Texts.Writer, folder: [u8], kind: [u8], id: [u8; 16], number: u64) {
+  w.write(folder)
+  w.write("/")
+  w.write(kind)
+  w.write("/")
+  w.write_hex(id)
+  if number != 0 {
+    w.write("-")
+    w.write_number(number)
+  }
+  w.write("\0")
+}
+
+struct Mark { found: bool = false count: u64 = 0 one: u64 = 0 }
+positional fn mark_of(own: &Room, path: [u8]) -> Mark {
+  let got = WholeFiles.read(path, &own.file)
+  if got.found != .there { return Mark() }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = own.file[0..got.count] else "", out = digest)
+  return Mark(found = true, count = got.count, one = load(u64, address(digest)))
+}
+
+positional fn stores(own: &Room, folder: [u8]) {
+  let c = &own.all[0]
+  let place = stack(Texts.Writer(to = stack([u8; 1200])))
+  let id = stack([u8; 16])
+  for i in 0..16 { id[i] = c.groups[0].id[i] }
+  say_name(&place, folder, "groups", id, 0)
+  let path = place.shortened()
+  let plain = path[0..length(path) - 1] else ""
+  // The words of a group cannot be read: nothing goes behind them, and what is said waits with who said it.
+  let before = mark_of(&own, path)
+  Blocks.shut(plain, true)
+  holds(before.found and Blocks.is_shut(path), "the words of a group could not be shut ")
+  let _ = Circles.write(&c, 0, 1, 0, "said to a host that is full", "")
+  run(&own)
+  holds(c.host_is_full and Circles.waits(c) == 1, "what the host did not take does not wait ")
+  holds(count_of(own.all[1], "said to a host that is full") == 0, "somebody heard what the host did not keep ")
+  // Who comes back meanwhile is not told that it has everything.
+  lose(&own, 1)
+  meet(&own, 1)
+  run(&own)
+  Blocks.shut(plain, false)
+  let after = mark_of(&own, path)
+  holds(after.count == before.count and after.one == before.one, "the words of a group changed while they were shut ")
+  Circles.try_again(&c)
+  for i in 0..devices { if i != 3 and (not own.is_met[i] or own.all[i].way == .apart) { lose(&own, i) meet(&own, i) } }
+  run(&own)
+  holds(Circles.waits(c) == 0, "what waited was not sent later ")
+  for i in 0..devices {
+    if i != 3 {
+      holds(count_of(own.all[i], "said to a host that is full") == 1, "what waited did not come once to everybody ")
+    }
+  }
+  // A file that somebody else sent cannot be read: nobody writes over it.
+  let name = stack([u8; 16])
+  for i in 0..16 { name[i] = u8(200 + i) }
+  own.relay.files_most = 1 << 30
+  Circles.store_part(&c, name, 0, 9, "the first")
+  run(&own)
+  let there = stack(Texts.Writer(to = stack([u8; 1200])))
+  say_name(&there, folder, "files", name, 0)
+  let file = there.shortened()
+  let was = mark_of(&own, file)
+  Blocks.shut(file[0..length(file) - 1] else "", true)
+  Circles.store_part(&own.all[1], name, 0, 5, "other")
+  run(&own)
+  Blocks.shut(file[0..length(file) - 1] else "", false)
+  let is = mark_of(&own, file)
+  holds(was.found and is.count == was.count and is.one == was.one, "a file that could not be read was written over ")
+
+  // Two pieces of mail wait for somebody who is away, and the first cannot be read when it comes back. Neither may go.
+  let edda = &own.all[4]
+  let whom = stack([u8; 16])
+  whom = edda.who
+  lose(&own, 4)
+  let _ = Circles.begin_direct(&c, whom)
+  run(&own)
+  let _ = Circles.begin_direct(&own.all[1], whom)
+  run(&own)
+  let k = first(for i in 0..64u32 where own.relay.known[i].is_there and own.relay.known[i].key == edda.signer.public)
+      else 0
+  let number = own.relay.known[k].mail_first
+  holds(own.relay.known[k].mail_next == sat(number + 2), "there are not two pieces of mail ")
+  let mail = stack(Texts.Writer(to = stack([u8; 1200])))
+  say_name(&mail, folder, "mail", own.relay.known[k].name, number)
+  let letter = mail.shortened()
+  let mail_was = mark_of(&own, letter)
+  Blocks.shut(letter[0..length(letter) - 1] else "", true)
+  meet(&own, 4)
+  run(&own)
+  Blocks.shut(letter[0..length(letter) - 1] else "", false)
+  let mail_is = mark_of(&own, letter)
+  holds(
+    mail_was.found and mail_is.count == mail_was.count and mail_is.one == mail_was.one,
+    "mail went that nobody had got ",
+  )
+  lose(&own, 4)
+  meet(&own, 4)
+  run(&own)
+  let ada = stack([u8; 16])
+  ada = c.who
+  let bela = stack([u8; 16])
+  bela = own.all[1].who
+  holds(
+    Circles.direct_with(edda, ada) != none and Circles.direct_with(edda, bela) != none,
+    "mail that waited did not come ",
+  )
 }
 
 // ---- Whoever means harm

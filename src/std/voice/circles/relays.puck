@@ -12,6 +12,7 @@ import NoiseLinks
 import SFrames
 import Sha256
 import Surroundings
+import WholeFiles
 import Texts
 
 const packages_most: u32 = 4
@@ -67,6 +68,7 @@ export struct Session {
   up: [u8; 16]                                 /// The keys for datagrams from the device and to it.
   down: [u8; 16]
   sent: u64 = 0
+  mailed: u64 = 0                              /// The number of the mail that it gets next.
   seen: SFrames.Seen
   has_place: bool = false
   place: [u8; 18]
@@ -88,6 +90,9 @@ export struct Relay {
   salt: u32 = 0
   files: u64 = 0                               /// The bytes of all files, and how many they can be.
   files_most: u64 = files_usual
+  /// Why what is kept here cannot be opened, or why something new is not kept.
+  trouble: WholeFiles.Trouble
+  cannot_keep: bool = false
   passed: u64 = 0                              /// Frames that went on to somebody, and those that had to be left out.
   dropped: u64 = 0
   room: [u8; 65536]                            /// For what is being written or read.
@@ -154,16 +159,28 @@ positional fn save(r: &Relay) -> bool {
   w.put8(4)
   w.put64(r.files)
   let path = stack([u8; 512])
-  return not w.is_full and Surroundings.keep_file(path_of(r, "state", "", 0, &path), w.written())
+  let is_kept = not w.is_full and Surroundings.keep_file(path_of(r, "state", "", 0, &path), w.written())
+  if not is_kept { WholeFiles.say(&r.trouble, .full, Surroundings.why_not(), "state") }
+  r.cannot_keep = not is_kept
+  return is_kept
 }
 
-positional fn load(r: &Relay) -> bool {
+positional fn load(r: &Relay) -> WholeFiles.Found {
   let path = stack([u8; 512])
-  let file = Surroundings.open_file(path_of(r, "state", "", 0, &path), .reads)
-  if file == 0 { return false }
-  let count = Surroundings.read_file(file, 0, &r.state) else 0
-  Surroundings.close_file(file)
-  let all = stack(MlsWires.Reader(rest = r.state[0..count] else ""))
+  let got = WholeFiles.read(path_of(r, "state", "", 0, &path), &r.state)
+  if got.found != .there {
+    if got.found != .none {
+      WholeFiles.say(&r.trouble, if got.found == .closed then .closed else .strange, got.code, "state")
+    }
+    return got.found
+  }
+  if read_state(&r, r.state[0..got.count] else "") { return .there }
+  WholeFiles.say(&r.trouble, .strange, 0, "state")
+  return .strange
+}
+
+positional fn read_state(r: &Relay, bytes: [u8]) -> bool {
+  let all = stack(MlsWires.Reader(rest = bytes))
   if all.take(length(magic)) != magic { return false }
   r.has_founder = all.take8() == 1
   copy(&r.founding, all.take(16))
@@ -234,7 +251,10 @@ export positional fn open(r: &Relay, folder: [u8], own: Hpke.Pair, founding: [u8
   for i in 0..length(folder) { r.folder[i] = folder[i] }
   r.folder_count = u32(length(folder))
   r.own = own
-  let is_there = load(&r)
+  // Only where there is no state at all one is begun. One that cannot be read says who the friends are, and is still there.
+  let found = load(&r)
+  if found != .there and found != .none { return false }
+  let is_there = found == .there
   if not r.has_founder { r.founding = founding }
   let salt = stack([u8; 4])
   if not Surroundings.random(&salt) { return false }
@@ -444,7 +464,7 @@ positional fn take(r: &Relay, s: u32 in 0..CircleWire.sessions_most, count: u32,
     took {
       let number = q.take64()
       let k = &r.known[own.who]
-      while k.mail_first <= number and k.mail_first < k.mail_next bound 4096 else { return } {
+      while k.mail_first <= number and k.mail_first < min(k.mail_next, own.mailed) bound 4096 else { return } {
         let path = stack([u8; 512])
         let _ = Surroundings.remove_file(path_of(r, "mail", k.name, k.mail_first, &path))
         k.mail_first = sat(k.mail_first + 1)
@@ -549,26 +569,36 @@ positional fn tell_here(r: &Relay, s: u32 in 0..CircleWire.sessions_most, second
 // Tells a device that has just come in what waited for it: mail, who is there, and strangers at the door.
 positional fn settle(r: &Relay, s: u32 in 0..CircleWire.sessions_most) {
   let who = r.sessions[s].who
-  var number = r.known[who].mail_first
-  while number < r.known[who].mail_next bound 64 else { return } {
-    send_mail(&r, s, number)
-    number = sat(number + 1)
-  }
+  r.sessions[s].mailed = r.known[who].mail_first
+  send_mails(&r, s)
   for g in 0..CircleWire.groups_most { if is_in(r, g, who) { tell_present(&r, g) } }
   for i in 0..strangers_most { if r.strangers[i].is_there { show_stranger(&r, s, i) } }
 }
 
-positional fn send_mail(r: &Relay, s: u32 in 0..CircleWire.sessions_most, number: u64) {
+// Sends the mail that this session has not got yet, in its order. One that cannot be read now holds up the ones behind it,
+// for the device says of a later one that all before it are done with, and then they go.
+positional fn send_mails(r: &Relay, s: u32 in 0..CircleWire.sessions_most) {
+  let who = r.sessions[s].who
+  for _ in 0..64 {
+    if r.sessions[s].mailed >= r.known[who].mail_next or not send_mail(&r, s, r.sessions[s].mailed) { return }
+    r.sessions[s].mailed = sat(r.sessions[s].mailed + 1)
+  }
+}
+
+positional fn send_mail(r: &Relay, s: u32 in 0..CircleWire.sessions_most, number: u64) -> bool {
   let path = stack([u8; 512])
-  let file = Surroundings.open_file(path_of(r, "mail", r.known[r.sessions[s].who].name, number, &path), .reads)
-  if file == 0 { return }
-  let count = Surroundings.read_file(file, 0, &r.text[0..CircleWire.saying_most]) else 0
-  Surroundings.close_file(file)
+  let own = path_of(r, "mail", r.known[r.sessions[s].who].name, number, &path)
+  let got = WholeFiles.read(own, &r.text[0..CircleWire.saying_most])
+  // One that is gone is done with.
+  if got.found == .none { return true }
+  if got.found != .there { return false }
+  let count = got.count
   let w = stack(MlsWires.Writer(to = r.room))
   w.put8(u8(CircleWire.Tell.mail))
   w.put64(number)
   w.put_row(r.text[0..count] else "")
   say(&r, s, w)
+  return true
 }
 
 // ---- Coming in
@@ -728,11 +758,14 @@ positional fn begin(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
     copy(&one.id, id)
     // Its file, with the folder that it lies in.
     let path = stack([u8; 512])
-    if not Surroundings.keep_file(path_of(r, "groups", one.id, 0, &path), "") {
+    let own = path_of(r, "groups", one.id, 0, &path)
+    let code = stack([u32; 1])
+    // One of that name that is not empty has the words of others.
+    let made = Surroundings.make_file(own, "", code)
+    if made == .failed or (made == .already and size_at(own) != 0) or not save(&r) {
       one.is_there = false
       break
     }
-    let _ = save(&r)
     tell_present(&r, i)
     return
   }
@@ -808,6 +841,8 @@ positional fn post(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWire
       return
     }
   }
+  let last = own.last
+  let size_before = own.size
   if not append(&r, g, message, seconds) {
     tell_posted(&r, s, number, .full, 0, seconds)
     return
@@ -816,7 +851,15 @@ positional fn post(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWire
     own.members = members
     own.epoch = sat(own.epoch + 1)
   }
-  let _ = save(&r)
+  // Nobody hears of an entry that would be gone after the next start: another one would get its number and its place.
+  if not save(&r) {
+    own.last = last
+    own.size = size_before
+    own.members = before
+    if changes == 1 { own.epoch = sat(own.epoch - 1) }
+    tell_posted(&r, s, number, .full, 0, seconds)
+    return
+  }
   // Whoever goes still gets the change that takes it out.
   for i in 0..CircleWire.sessions_most {
     if i == s or r.sessions[i].step != .known or (((before | members) >> r.sessions[i].who) & 1) == 0 { continue }
@@ -890,6 +933,16 @@ const entry_front: u32 = 20
 // The most bytes that the host keeps of one group. Then nothing more goes in, and a device says so.
 const group_most: u64 = 1 << 30
 
+// How long the file at [path] is, or none if it cannot be opened.
+positional fn size_at(path: [u8]) -> u64? {
+  let file = stack([u64; 1])
+  let code = stack([u32; 1])
+  if Surroundings.look(path, file, code) != .there { return none }
+  let size = Surroundings.size_of(file[0]) else greatest(u64)
+  Surroundings.close_file(file[0])
+  return if size == greatest(u64) then none else size
+}
+
 positional fn append(r: &Relay, g: u32 in 0..64, message: [u8], seconds: u64) -> bool {
   let own = &r.groups[g]
   if own.size > group_most - CircleWire.saying_most or length(message) > CircleWire.entry_most { return false }
@@ -899,8 +952,12 @@ positional fn append(r: &Relay, g: u32 in 0..64, message: [u8], seconds: u64) ->
   w.put64(seconds)
   w.put(message)
   let path = stack([u8; 512])
-  let file = Surroundings.open_file(path_of(r, "groups", own.id, 0, &path), .goes_on)
-  if file == 0 or w.is_full { return false }
+  let place = path_of(r, "groups", own.id, 0, &path)
+  // A file that is gone or shorter than it was is not gone on with, for that would hide what is missing.
+  let there = size_at(place) else 0
+  if w.is_full or there < own.size { return false }
+  let file = Surroundings.open_file(place, .goes_on)
+  if file == 0 { return false }
   let is_written = Surroundings.write_file(file, own.size, w.written())
   Surroundings.close_file(file)
   if not is_written { return false }
@@ -936,6 +993,11 @@ positional fn fetch(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
     at = sat(at + sat(u64(count) + entry_front))
   }
   Surroundings.close_file(file)
+  if sent == after and after < r.groups[g].last and held(r.sessions[s]) < out_most / 3 {
+    // The entries are there and cannot be read now. The device calls again after a while, and nobody says that it has all.
+    r.sessions[s].step = .free
+    return
+  }
   let w = stack(MlsWires.Writer(to = r.room))
   w.put8(u8(CircleWire.Tell.fetched))
   w.put(r.groups[g].id)
@@ -988,9 +1050,12 @@ positional fn hand(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWire
   let number = to.mail_next
   if not Surroundings.keep_file(path_of(r, "mail", to.name, number, &path), bytes) { return }
   to.mail_next = sat(number + 1)
-  let _ = save(&r)
+  if not save(&r) {
+    to.mail_next = number
+    return
+  }
   for i in 0..CircleWire.sessions_most {
-    if r.sessions[i].step == .known and r.sessions[i].who == who { send_mail(&r, i, number) }
+    if r.sessions[i].step == .known and r.sessions[i].who == who { send_mails(&r, i) }
   }
 }
 
@@ -1138,19 +1203,18 @@ positional fn store_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &M
   let own = path_of(r, "files", name, 0, &path)
   // The first part makes the file, and nobody writes over one that is there.
   if at == 0 {
-    let there = Surroundings.open_file(own, .reads)
-    if there != 0 {
-      Surroundings.close_file(there)
+    let code = stack([u32; 1])
+    if Surroundings.make_file(own, bytes, code) != .made {
       tell_stored(&r, s, name, greatest(u64))
       return
     }
-    if not Surroundings.keep_file(own, bytes) { return }
     r.files = sat(r.files + length(bytes))
     if end == total { let _ = save(&r) }
     tell_stored(&r, s, name, end)
     return
   }
-  let file = Surroundings.open_file(own, .goes_on)
+  let there = size_at(own) else greatest(u64)
+  let file = if there == at then Surroundings.open_file(own, .goes_on) else 0
   if file == 0 or Surroundings.size_of(file) != at {
     Surroundings.close_file(file)
     tell_stored(&r, s, name, greatest(u64))

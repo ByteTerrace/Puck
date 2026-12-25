@@ -9,6 +9,8 @@
   canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; }
   textarea { position: fixed; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; font-size: 16px; }
   p { color: #f1ede4; font: 16px system-ui; padding: 2em; }
+  #unkept { position: fixed; inset: 0 0 auto; padding: .7em 1em; margin: 0; background: #6a2626; font-size: 14px; }
+  #unkept[hidden] { display: none; }
 </style>
 <canvas id="face" aria-label="Puck voice"></canvas>
 <textarea id="words" autocapitalize="sentences" autocomplete="off" spellcheck="false" aria-label="What you write"></textarea>
@@ -23,7 +25,14 @@
     files.put('/script', new Uint8Array(await (await fetch(asked.get('script'))).arrayBuffer()));
     for (const one of asked.getAll('file')) files.put(`/${one}`, new Uint8Array(await (await fetch(one)).arrayBuffer()));
     args.push('--script', '/script');
-  } else await keep(files, '/voice');
+  }
+  if (!asked.has('script') || asked.has('kept')) {
+    const note = document.createElement('p'); note.id = 'unkept'; note.hidden = true; note.setAttribute('role', 'alert'); document.body.append(note);
+    try { await keep(files, '/voice', text => { note.textContent = text; note.hidden = !text; }); } catch (error) {
+      const why = document.createElement('p'); why.textContent = `What is kept in this browser cannot be opened: ${error?.message ?? error}. Nothing was changed. Load this page again to try once more.`;
+      document.body.replaceChildren(why); throw error;
+    }
+  }
   const say = (kind, text) => { console.log(text); if (asked.has('script')) fetch('/said', { method: 'POST', body: text }).catch(() => {}); };
   const program = new Program(files, args, { variables: {}, say, imports: { net: net(() => program), voice: voice(() => program, document.getElementById('face'), document.getElementById('words'), files) } });
   globalThis.puck_files = files;

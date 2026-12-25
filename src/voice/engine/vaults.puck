@@ -2,13 +2,29 @@
 /// the keyring, or in a page a key that cannot leave the browser). Where the system has no such place the key lies in a
 /// file for this user alone, and `is_weak` says so.
 ///
+/// The key is made once, and only where there is nothing at all yet. In every other case in which it cannot be read
+/// [open] says what is wrong and writes nothing, for with another key nothing of the old would ever open again. The
+/// same holds for each file: what could not be read is never written over (`spec/voice.md` §5).
+///
 /// The module is raw because it writes structures as they lie in memory.
 raw module Vaults
 import MlsWires
+import Os
 import Surroundings
 import Texts
+import WholeFiles
 
-export struct Vault { key: [u8; 32] folder: [u8; 300] folder_count: u32 in 0..=300 = 0 is_weak: bool = false }
+export struct Vault {
+  key: [u8; 32]
+  folder: [u8; 300]
+  folder_count: u32 in 0..=300 = 0
+  is_weak: bool = false
+  lock: u64 = 0                      /// The file that says that somebody works here, while this one does.
+  trouble: WholeFiles.Trouble        /// What stood in the way.
+}
+
+// All that a key seals. If one of them is there and the key is not, no new key may be made.
+const sealed: [[u8]] = ["device", "words", "picture", "words.old-1", "picture.old-1"]
 
 positional fn path_in(v: Vault, name: [u8], to: &[u8; 512]) -> [u8] {
   let w = stack(Texts.Writer(to = to))
@@ -19,46 +35,142 @@ positional fn path_in(v: Vault, name: [u8], to: &[u8; 512]) -> [u8] {
   return w.written() else ""
 }
 
-/// Opens what is kept in [folder], or begins it.
+/// Opens what is kept in [folder], or begins it if there is nothing. `false` says that neither could be, and `trouble`
+/// why. Then nothing was written.
 export positional fn open(v: &Vault, folder: [u8]) -> bool {
   v = Vault()
-  if length(folder) > 300 { return false }
+  if length(folder) == 0 or length(folder) > 300 {
+    WholeFiles.say(&v.trouble, .nowhere, 0, "")
+    return false
+  }
   for i in 0..length(folder) { v.folder[i] = folder[i] }
   v.folder_count = u32(length(folder))
-  let place = stack([u8; 512])
-  let path = path_in(v, "key", &place)
-  let room = stack([u8; 2048])
-  let file = Surroundings.open_file(path, .reads)
-  if file != 0 {
-    let count = Surroundings.read_file(file, 0, &room) else 0
-    Surroundings.close_file(file)
-    let plain = stack([u8; 64])
-    let bytes = room[1..count] else { return false }
-    if room[0] == 1 {
-      if Surroundings.protect(true, bytes, &plain) != 32 { return false }
-    } else {
-      v.is_weak = true
-      if length(bytes) != 32 { return false }
-      for i in 0..32 { plain[i] = bytes[i] }
+  // If another program makes the key at the same moment, the second turn reads that one.
+  for turn in 0..2 {
+    let room = stack([u8; 2048])
+    let place = stack([u8; 512])
+    let got = WholeFiles.read(path_in(v, "key", &place), &room)
+    match got.found {
+      there { return take_key(&v, room[0..got.count] else "") }
+      closed {
+        WholeFiles.say(&v.trouble, .closed, got.code, "key")
+        return false
+      }
+      strange {
+        WholeFiles.say(&v.trouble, .strange, 0, "key")
+        return false
+      }
+      none { }
     }
-    for i in 0..32 { v.key[i] = plain[i] }
-    return true
+    if not is_empty(&v) { return false }
+    match make_key(&v) {
+      made { return true }
+      already { }
+      failed { return false }
+    }
   }
-  if not Surroundings.random(&v.key) { return false }
+  WholeFiles.say(&v.trouble, .closed, Surroundings.why_not(), "key")
+  return false
+}
+
+// A key as it lies in its file: 1 and what the system sealed, or 0 and the 32 bytes.
+positional fn take_key(v: &Vault, bytes: [u8]) -> bool {
+  let plain = stack([u8; 64])
+  let front = bytes[0] else 2
+  let rest = bytes[1..] else ""
+  if front == 1 and length(rest) > 0 {
+    let count = Surroundings.protect(true, rest, &plain) else 0
+    if count != 32 {
+      WholeFiles.say(&v.trouble, .sealed, 0, "key")
+      return false
+    }
+  } else if front == 0 and length(rest) == 32 {
+    v.is_weak = true
+    for i in 0..32 { plain[i] = rest[i] }
+  } else {
+    WholeFiles.say(&v.trouble, .strange, 0, "key")
+    return false
+  }
+  for i in 0..32 { v.key[i] = plain[i] }
+  return true
+}
+
+// Whether nothing lies here that a key was made for.
+positional fn is_empty(v: &Vault) -> bool {
+  for name in sealed {
+    let place = stack([u8; 512])
+    match WholeFiles.is_there(path_in(v, name, &place)) {
+      none { }
+      closed {
+        WholeFiles.say(&v.trouble, .closed, Surroundings.why_not(), name)
+        return false
+      }
+      else {
+        WholeFiles.say(&v.trouble, .orphan, 0, "key")
+        return false
+      }
+    }
+  }
+  return true
+}
+
+positional fn make_key(v: &Vault) -> Surroundings.Made {
+  let room = stack([u8; 2048])
+  if not Surroundings.random(&v.key) {
+    WholeFiles.say(&v.trouble, .full, 0, "")
+    return .failed
+  }
   room[0] = 1
   var count: u64 = 0
-  if let sealed = Surroundings.protect(false, v.key, &room[1..]) {
-    count = sealed
+  if let made = Surroundings.protect(false, v.key, &room[1..]) {
+    count = made
   } else {
     v.is_weak = true
     room[0] = 0
     for i in 0..32 { room[1 + i] = v.key[i] }
     count = 32
   }
-  return Surroundings.keep_file(path, room[0..count + 1] else "")
+  let place = stack([u8; 512])
+  let code = stack([u32; 1])
+  let made = Surroundings.make_file(path_in(v, "key", &place), room[0..count + 1] else "", code)
+  if made != .made {
+    v.key = 0
+    v.is_weak = false
+  }
+  if made == .failed { WholeFiles.say(&v.trouble, .full, code[0], "") }
+  return made
 }
 
-/// Keeps [bytes] under [name] in the place of what was there, in one step. [room] has to have 28 bytes more.
+/// Keeps every other program away from the folder until this one ends, and makes sure that something can be written
+/// there. Two programs that both write would each take the last from the other.
+export positional fn hold(v: &Vault) -> bool {
+  let place = stack([u8; 512])
+  let chance = stack([u8; 8])
+  let _ = Surroundings.random(&chance)
+  let name = stack(Texts.Writer(to = stack([u8; 24])))
+  name.write("try.")
+  name.write_hex(chance)
+  let code = stack([u32; 1])
+  if Surroundings.make_file(path_in(v, name.shortened(), &place), "", code) != .made {
+    WholeFiles.say(&v.trouble, .full, code[0], "")
+    return false
+  }
+  let _ = Surroundings.remove_file(path_in(v, name.shortened(), &place))
+  let path = path_in(v, "open", &place)
+  v.lock = Os.lock_file(path = address(path))
+  if v.lock != 0 { return true }
+  let is_taken = Os.in_use()
+  WholeFiles.say(&v.trouble, if is_taken then .taken else .full, Os.last_error(), "")
+  return false
+}
+
+export positional fn let_go(v: &Vault) {
+  if v.lock != 0 { Os.close(file = v.lock) }
+  v.lock = 0
+}
+
+/// Keeps [bytes] under [name] in the place of what was there, in one step. Only for a file that was read or written by
+/// this program, or that [is_free] says is not there. [room] has to have 28 bytes more.
 export positional fn keep(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> bool {
   let nonce = stack([u8; 12])
   if length(room) < 12 or not Surroundings.random(&nonce) { return false }
@@ -68,14 +180,42 @@ export positional fn keep(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> boo
   return Surroundings.keep_file(path_in(v, name, &place), room[0..made + 12] else "")
 }
 
-/// Reads what was kept under [name] into [to], by way of [room], and returns how many bytes it is.
-export positional fn load(v: Vault, name: [u8], to: &[u8], room: &[u8]) -> u64? {
+/// Whether there is no file [name], as the system itself says.
+export positional fn is_free(v: Vault, name: [u8]) -> bool {
   let place = stack([u8; 512])
-  let file = Surroundings.open_file(path_in(v, name, &place), .reads)
-  if file == 0 { return none }
-  let count = Surroundings.read_file(file, 0, &room) else 0
-  Surroundings.close_file(file)
-  return unseal(v, name, room[0..count] else "", &to)
+  return WholeFiles.is_there(path_in(v, name, &place)) == .none
+}
+
+/// Reads what was kept under [name] into [to], by way of [room].
+export positional fn load(v: Vault, name: [u8], to: &[u8], room: &[u8]) -> WholeFiles.Read {
+  let place = stack([u8; 512])
+  var got = WholeFiles.read(path_in(v, name, &place), &room)
+  if got.found != .there { return got }
+  let count = unseal(v, name, room[0..got.count] else "", &to) else { return WholeFiles.Read(found = .strange) }
+  got.count = count
+  return got
+}
+
+/// Puts a copy of the file [name] beside it, as `name.old-1` or the next number that is free, so that it can be begun
+/// anew and nothing is lost. Returns `false` if that could not be.
+export positional fn set_aside(v: Vault, name: [u8], room: &[u8]) -> bool {
+  let place = stack([u8; 512])
+  let got = WholeFiles.read(path_in(v, name, &place), &room)
+  if got.found != .there { return false }
+  for n in 1..1000u32 {
+    let w = stack(Texts.Writer(to = stack([u8; 40])))
+    w.write(name)
+    w.write(".old-")
+    w.write_number(n)
+    let code = stack([u32; 1])
+    let to = stack([u8; 512])
+    match Surroundings.make_file(path_in(v, w.shortened(), &to), room[0..got.count] else "", code) {
+      made { return true }
+      already { }
+      failed { return false }
+    }
+  }
+  return false
 }
 
 positional fn unseal(v: Vault, name: [u8], bytes: [u8], to: &[u8]) -> u64? {
@@ -85,46 +225,138 @@ positional fn unseal(v: Vault, name: [u8], bytes: [u8], to: &[u8]) -> u64? {
   return Surroundings.seal(true, v.key, nonce, name, body, &to)
 }
 
-/// Puts [bytes] behind what the file [name] has, which is [at] bytes long. Returns how long it is then.
-export positional fn add(v: Vault, name: [u8], at: u64, bytes: [u8], room: &[u8]) -> u64? {
+// ---- A file that grows
+
+positional fn pack_part(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> u64? {
   let nonce = stack([u8; 12])
   if length(room) < length(bytes) + 32 or length(bytes) > 1 << 28 or not Surroundings.random(&nonce) { return none }
   let w = stack(MlsWires.Writer(to = &room[0..4]))
   w.put32(u32(length(bytes) + 28))
   for i in 0..12 { room[4 + i] = nonce[i] }
   let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[16..]) else { return none }
+  return sat(made + 16)
+}
+
+/// Puts [bytes] behind what the file [name] has, which has to be [at] bytes: a file that is not there any more, or is
+/// another one now, is left alone. Returns how long it is then.
+export positional fn add(v: Vault, name: [u8], at: u64, bytes: [u8], room: &[u8]) -> u64? {
+  let made = pack_part(v, name, bytes, &room) else { return none }
+  let part: [u8] = room[0..made] else { return none }
   let place = stack([u8; 512])
   let path = path_in(v, name, &place)
   if at == 0 {
-    if not Surroundings.keep_file(path, room[0..made + 16] else "") { return none }
-    return sat(made + 16)
+    let code = stack([u32; 1])
+    return if Surroundings.make_file(path, part, code) == .made then made else none
   }
+  if WholeFiles.is_there(path) != .there { return none }
   let file = Surroundings.open_file(path, .goes_on)
   if file == 0 { return none }
-  let is_written = Surroundings.write_file(file, at, room[0..made + 16] else "")
+  let size = Surroundings.size_of(file) else 0
+  let is_written = size == at and Surroundings.write_file(file, at, part) and Os.sync(file = file)
   Surroundings.close_file(file)
-  return if is_written then sat(at + sat(made + 16)) else none
+  return if is_written then sat(at + made) else none
 }
 
-/// Reads the part of the file [name] that begins at [at] into [to]. Returns how long it is, and writes where the next
-/// one begins to [next]. There is none at the end, or behind a part that was not written to its end.
-export positional fn read(v: Vault, name: [u8], at: u64, to: &[u8], room: &[u8], next: &[u64; 1]) -> u64? {
+/// A file that is written anew, beside the old one until all of it is there.
+export struct Anew { name: [u8; 40] count: u32 in 0..=40 = 0 at: u64 = 0 }
+
+/// Begins to write [name] anew.
+export positional fn begin_anew(v: Vault, name: [u8], a: &Anew) -> bool {
+  let chance = stack([u8; 8])
+  if not Surroundings.random(&chance) { return false }
+  let w = stack(Texts.Writer(to = stack([u8; 40])))
+  w.write(name)
+  w.write(".")
+  w.write_hex(chance)
+  let made = w.shortened()
+  a = Anew(count = u32(min(length(made), 40)))
+  for i in 0..a.count { a.name[i] = made[i] else 0 }
+  return true
+}
+
+/// Writes the next part of it.
+export positional fn go_on(v: Vault, name: [u8], a: &Anew, bytes: [u8], room: &[u8]) -> bool {
+  let made = pack_part(v, name, bytes, &room) else { return false }
+  let part: [u8] = room[0..made] else { return false }
   let place = stack([u8; 512])
-  let file = Surroundings.open_file(path_in(v, name, &place), .reads)
-  if file == 0 { return none }
-  let front = stack([u8; 4])
-  var count: u64 = 0
-  if Surroundings.read_file(file, at, &front) == 4 {
-    let r = stack(MlsWires.Reader(rest = front))
-    count = r.take32()
-    if count > length(room) or Surroundings.read_file(file, sat(at + 4), &room[0..min(count, length(room))]) != count {
-      count = 0
-    }
+  let path = path_in(v, a.name[0..a.count], &place)
+  if a.at == 0 {
+    let code = stack([u32; 1])
+    if Surroundings.make_file(path, part, code) != .made { return false }
+  } else {
+    let file = Surroundings.open_file(path, .goes_on)
+    if file == 0 { return false }
+    let is_written = Surroundings.write_file(file, a.at, part) and Os.sync(file = file)
+    Surroundings.close_file(file)
+    if not is_written { return false }
   }
-  Surroundings.close_file(file)
-  if count == 0 { return none }
-  next[0] = sat(at + sat(count + 4))
-  return unseal(v, name, room[0..count], &to)
+  a.at = sat(a.at + made)
+  return true
+}
+
+/// Has it take the place of the old one, or takes it away again if not [is_good].
+export positional fn end_anew(v: Vault, name: [u8], a: &Anew, is_good: bool) -> bool {
+  let one = stack([u8; 512])
+  let two = stack([u8; 512])
+  let from = path_in(v, a.name[0..a.count], &one)
+  if is_good and a.at > 0 and Surroundings.move_file(from, path_in(v, name, &two)) { return true }
+  let _ = Surroundings.remove_file(from)
+  return false
+}
+
+/// What stands at a place of a file that grows: a part, its end, a part that was not written to its end, or nothing
+/// that can be read.
+export enum Next { part end torn closed strange }
+
+/// Reads the part of the file [name] that begins at [at] into [to]. [count] gets how long it is, and [next] where the
+/// next one begins.
+export positional fn read(
+  v: Vault,
+  name: [u8],
+  at: u64,
+  to: &[u8],
+  room: &[u8],
+  count: &[u64; 1],
+  next: &[u64; 1],
+) -> Next {
+  let place = stack([u8; 512])
+  let file = stack([u64; 1])
+  let code = stack([u32; 1])
+  match Surroundings.look(path_in(v, name, &place), file, code) {
+    none { return .end }
+    closed { return .closed }
+    there { }
+  }
+  let found = read_part(v, name, file[0], at, &to, &room, count, next)
+  Surroundings.close_file(file[0])
+  return found
+}
+
+positional fn read_part(
+  v: Vault,
+  name: [u8],
+  file: u64,
+  at: u64,
+  to: &[u8],
+  room: &[u8],
+  count: &[u64; 1],
+  next: &[u64; 1],
+) -> Next {
+  let size = Surroundings.size_of(file) else { return .closed }
+  // One without a byte was cut off: what is kept has a front.
+  if at >= size { return if at == size and size > 0 then .end else .strange }
+  if size - at < 4 { return .torn }
+  let front = stack([u8; 4])
+  if Surroundings.read_file(file, at, &front) != 4 { return .closed }
+  let r = stack(MlsWires.Reader(rest = front))
+  let long = u64(r.take32())
+  if long > sat(size - at) - 4 { return .torn }
+  if long < 28 or long > length(room) { return .strange }
+  if Surroundings.read_file(file, sat(at + 4), &room[0..long]) != long { return .closed }
+  let own = unseal(v, name, room[0..long], &to) else { return .strange }
+  count[0] = own
+  next[0] = sat(at + long + 4)
+  return .part
 }
 
 /// The bytes at [place], which has [count] of them, as they lie there.

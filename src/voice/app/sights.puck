@@ -14,6 +14,7 @@ import Faces
 import Guests
 import Invitations
 import MlsWires
+import Os
 import Painters
 import Parcels
 import Pictures
@@ -21,9 +22,11 @@ import Previews
 import Recorders
 import Shares
 import SoundWays
+import SystemErrors
 import Talks
 import Texts
 import Utf8
+import WholeFiles
 
 // The parts of the window.
 export const rooms_part: u8 = 1
@@ -100,6 +103,8 @@ export enum Act: u8 {
   try_voice = 50
   share = 51                 /// Shows a screen (1) or a camera (2), ends that, or asks which one it is to be (0).
   watch = 52                 /// Watches what a friend shows, or not any more.
+  again = 53                 /// Tries once more to open what is kept.
+  quit = 54
   record = 49                /// Begins a recording of the room, or ends it.
   let_place = 48             /// Whether the world that knocks may place the voices: `a` is 1 for yes.
   let_out = 43               /// Gives the world back to the desktop.
@@ -123,7 +128,7 @@ export struct Run { hash: u64 = 0 at: u32 = 0 w: u16 = 0 h: u16 = 0 step: u16 = 
 const runs_most: u32 = 4096
 const masks_most: u32 = 16 << 20
 
-export enum Page { talk welcome settings }
+export enum Page { talk welcome settings trouble }
 /// By what the user did something last.
 export enum By { mouse keys pad finger }
 
@@ -1148,6 +1153,26 @@ positional fn draw_jobs(
   low: i32 in -reach..=reach,
 ) -> i32 in -reach..=reach {
   var y: i32 in -reach..=reach = low
+  let waits = Circles.waits(e.circle)
+  if waits > 0 and (e.circle.way != .inside or e.circle.host_is_full) {
+    // What was said and is not with the others yet. It is kept here meanwhile.
+    let bar = at(box.x, y - u(v, 26), box.w, u(v, 24))
+    let w = stack(Texts.Writer(to = stack([u8; 120])))
+    w.write_number(waits)
+    w.write(if waits == 1 then " thing waits" else " things wait")
+    w.write(if e.circle.host_is_full then ": the host cannot keep anything new now." else " until the host is there.")
+    let _ = write(
+      &v,
+      &f,
+      at(bar.x + u(v, 10), bar.y, bar.w - u(v, 20), bar.h),
+      w.shortened(),
+      u(v, 12),
+      true,
+      ember,
+      .left,
+    )
+    y = go(y, -(u(v, 28)))
+  }
   for i in 0..Parcels.jobs_most {
     let j = &e.parcels.jobs[i]
     if j.way != .up and not (j.way == .failed and j.is_mine) { continue }
@@ -1728,6 +1753,92 @@ positional fn draw_arrange(v: &Ui, f: &Faces.Face, a: Painters.Area) {
 
 // ---- Pages
 
+// What is kept cannot be opened. All that this can do is to say why and to try again.
+positional fn draw_trouble(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let w = min(a.w - u(v, 40), u(v, 640))
+  let x = a.x + (a.w - w) / 2
+  var y: i32 in -reach..=reach = a.y + max((a.h - u(v, 340)) / 2, u(v, 16))
+  let _ = write(&v, &f, at(x, y, w, u(v, 34)), "What is kept here cannot be opened", u(v, 22), true, ink, .left)
+  y = go(y, u(v, 46))
+  let t = &e.vault.trouble
+  let why = stack(Texts.Writer(to = stack([u8; 300])))
+  WholeFiles.write(&why, t, Os.system == "win")
+  y = go(y, paragraph(&v, &f, x, y, w, why.shortened(), ember))
+  y = go(y, paragraph(&v, &f, x, y, w, e.vault.folder[0..e.vault.folder_count], dim) + u(v, 10))
+  y = go(y, paragraph(&v, &f, x, y, w, "Nothing was changed there, and nothing will be.", ink))
+  let what: [u8] = match t.why {
+    closed {
+      "Give this user the right to read it, or end the program that holds it, or connect the disk that it is on. Then try again."
+    }
+    strange { "Put the last good copy of the whole folder in its place if you have one. Keep this folder in any case." }
+    orphan {
+      "Put the file back from a copy of the folder. If you want to begin anew, move this folder somewhere else first."
+    }
+    sealed {
+      "It opens only for the user and on the machine that made it. Sign in as that user, and open the keyring if there is one. Then try again."
+    }
+    full { "Give this user the right to write there, or make room on the disk. Then try again." }
+    taken { "Close the other window first. Then try again." }
+    nowhere { "Start the program with a folder of yours behind its name." }
+    else { "" }
+  }
+  y = go(y, paragraph(&v, &f, x, y, w, what, ink) + u(v, 20))
+  button(&v, &f, at(x, y, u(v, 160), u(v, 42)), "Try again", .again, 0, 0, ember_dark, ember)
+  button(&v, &f, at(x + u(v, 172), y, u(v, 120), u(v, 42)), "Close", .quit, 0, 0, raised, ink)
+}
+
+// Writes [text] in as many lines as it needs and returns how high that is.
+positional fn paragraph(
+  v: &Ui,
+  f: &Faces.Face,
+  x: i32 in -reach..=reach,
+  y: i32 in -reach..=reach,
+  w: i32 in -reach..=reach,
+  text: [u8],
+  color: u32,
+) -> i32 in 0..=2000 {
+  let b = stack(Broken)
+  let step = u(v, 22)
+  break_lines(&v, &f, text, u(v, 15), w, &b)
+  let count = min(b.count, 12)
+  for n in 0..count {
+    let _ = write(&v, &f, at(x, go(y, i32(n) * step), w, step), line_in(text, b, n), u(v, 15), false, color, .left)
+  }
+  return clamp(i32(count) * step + u(v, 6), 0, 2000)
+}
+
+// Something new is not on the disk. This stays until it is.
+positional fn draw_unkept(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
+  let wide = min(u(v, 720), a.w - u(v, 24))
+  let box = at(a.x + (a.w - wide) / 2, a.y + u(v, 14), wide, u(v, 58))
+  Painters.fill(&v.painter, box, u(v, 14), 0xF06A2626)
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  let room = stack([u8; SystemErrors.longest])
+  w.write("What is new is not kept: ")
+  w.write(SystemErrors.why(e.why_kept_not, Os.system == "win", room))
+  let words = wide - u(v, 36)
+  let _ = write(
+    &v,
+    &f,
+    at(box.x + u(v, 18), box.y + u(v, 7), words, u(v, 24)),
+    w.shortened(),
+    u(v, 14),
+    true,
+    ink,
+    .left,
+  )
+  let _ = write(
+    &v,
+    &f,
+    at(box.x + u(v, 18), box.y + u(v, 30), words, u(v, 20)),
+    "What was kept before is as it was. It is tried again every few seconds: do not close this until it works.",
+    u(v, 12),
+    false,
+    ink,
+    .left,
+  )
+}
+
 positional fn draw_welcome(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
   let w = min(a.w - u(v, 40), u(v, 460))
   let x = a.x + (a.w - w) / 2
@@ -2127,11 +2238,18 @@ export positional fn draw(
   let all = at(0, 0, wide, high)
   Painters.fill(&v.painter, all, 0, night)
   v.world = Painters.Area()
-  if not Engines.is_known(&e) { v.page = .welcome } else if v.page == .welcome { v.page = .talk }
+  if not e.is_open {
+    v.page = .trouble
+  } else if not Engines.is_known(&e) {
+    v.page = .welcome
+  } else if v.page == .welcome or v.page == .trouble {
+    v.page = .talk
+  }
   let needs_letters = (v.by == .pad or v.by == .finger) and v.field != 0
   let main = if needs_letters then at(0, 0, wide, high - high * 2 / 5) else all
   match v.page {
     welcome { draw_welcome(&v, &e, &f, main) }
+    trouble { draw_trouble(&v, &e, &f, main) }
     settings { draw_settings(&v, &e, &f, main) }
     talk {
       choose_dock(&v, wide)
@@ -2164,6 +2282,7 @@ export positional fn draw(
     }
   }
   if e.near.asks { draw_knock(&v, &e, &f, all) }
+  if e.cannot_keep { draw_unkept(&v, &e, &f, all) }
   if needs_letters { draw_letters(&v, &f, at(0, main.h, wide, high - main.h)) }
   if v.told_until > now and v.told_count > 0 {
     let w = wide_of(&v, &f, v.told[0..v.told_count], u(v, 14), true) + u(v, 40)

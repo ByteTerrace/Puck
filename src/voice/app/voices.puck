@@ -34,6 +34,7 @@ import SoundWays
 import Surroundings
 import Texts
 import Utf8
+import WholeFiles
 
 struct Room {
   engine: Engines.Engine
@@ -77,6 +78,8 @@ struct Room {
   views_at: u64
   knocks: bool
   recorded: bool
+  leaves_settings: bool                      // They could not be read, so they are not written.
+  cannot_keep: bool
   tried: u32
   bytes: [u8; 65536]
 }
@@ -99,10 +102,9 @@ entry(start: ptr) -> u32 {
   let e = &own.engine
   let f = &own.face
   let v = &own.ui
-  if not Engines.open(&e, folder) {
-    let _ = Os.warn(text = "The folder cannot be used.\n")
-    return 1
-  }
+  // If what is kept there cannot be opened, the window says why, and nothing is written until it can be.
+  let is_open = Engines.open(&e, folder)
+  if not is_open { warn_of(&own) }
   let second = Os.argument(start = start, index = 2, to = &words[1]) else ""
   if second == "--script" {
     let path = Os.argument(start = start, index = 3, to = &words[2]) else ""
@@ -128,14 +130,12 @@ entry(start: ptr) -> u32 {
   let pixels = view_from_pointer(&[u32], memory, pixels_most)
   let strip_pixels = view_from_pointer(&[u32], low, 3840 * 80)
   begin_views(&own)
-  // A second program on this machine, as in a trial, gets another port.
-  Neighbors.open(&e.near, if own.script.is_on then own.script.letters else Neighbors.usual_port)
   own.pixels = memory
   own.preview = Os.reserve(bytes = u64(Previews.pixels_most) * 4)
   f.again = address(go_on)
   f.given = address(own)
   Faces.reveal(&f, not own.script.is_on or own.script.shows)
-  if not Engines.start(&e) { return 1 }
+  if is_open and not settle_in(&own) { return 1 }
   while not f.is_closed and not v.wishes_close unbounded { turn(&own, &pixels, &strip_pixels) }
   Guests.let_out(&own.guests, f)
   keep_views(&own)
@@ -148,10 +148,12 @@ positional fn usual_folder(to: &[u8; 1024]) -> [u8] {
   let w = stack(Texts.Writer(to = to))
   let own = stack([u8; 800])
   let name: [u8] = if Os.system == "win" then "LOCALAPPDATA\0" else "HOME\0"
+  // Without an answer there is no folder: another one would look like a device that nobody has begun yet.
   let count = Surroundings.variable(name, &own) else 0
-  w.write(own[0..count] else ".")
+  if count == 0 { return "" }
+  w.write(own[0..count] else "")
   w.write(if Os.system == "win" then "/PuckVoice" else "/.local/share/puckvoice")
-  return w.written() else "."
+  return w.written() else ""
 }
 
 // ---- What is kept of the picture
@@ -177,7 +179,67 @@ positional fn begin_views(own: &Room) {
         | Parts.bit(.arrange)
         | Parts.bit(.back),
   )
-  if not Keeps.recall(own.engine.vault, &own.keys) { return }
+}
+
+// What is kept has been opened: the settings are taken, and the threads begin.
+positional fn settle_in(own: &Room) -> bool {
+  let v = &own.ui
+  let e = &own.engine
+  v.now = Os.now_ns()
+  match Keeps.recall(e.vault, &own.keys) {
+    nothing { }
+    all { take_settings(&own) }
+    set_aside {
+      tell_long(&own, "The settings were of another form. They lie beside the new ones as `picture.old-1` or later.")
+    }
+    closed {
+      own.leaves_settings = true
+      tell_long(
+        &own,
+        "The settings cannot be read now, so they stay as they are and changes last until you close this.",
+      )
+    }
+  }
+  if e.was_torn {
+    tell_long(
+      &own,
+      "The last words were not kept to their end. The old file lies beside the new one as `words.old-1` or later.",
+    )
+  }
+  // A second program on this machine, as in a trial, gets another port.
+  Neighbors.open(&e.near, if own.script.is_on then own.script.letters else Neighbors.usual_port)
+  return Engines.start(&e)
+}
+
+positional fn tell_long(own: &Room, text: [u8]) {
+  Sights.tell(&own.ui, text)
+  own.ui.told_until = sat(own.ui.now + 15000000000)
+}
+
+positional fn warn_of(own: &Room) {
+  let w = stack(Texts.Writer(to = stack([u8; 700])))
+  w.write("What is kept in ")
+  w.write(own.engine.vault.folder[0..own.engine.vault.folder_count])
+  w.write(" cannot be opened: ")
+  WholeFiles.write(&w, own.engine.vault.trouble, Os.system == "win")
+  w.write(". Nothing was changed there.\n")
+  let _ = Os.warn(text = w.shortened())
+}
+
+positional fn open_again(own: &Room) {
+  let folder = stack([u8; 300])
+  let count = own.engine.vault.folder_count
+  for i in 0..count { folder[i] = own.engine.vault.folder[i] }
+  if Engines.open(&own.engine, folder[0..count]) {
+    let _ = settle_in(&own)
+  } else {
+    warn_of(&own)
+  }
+  own.ui.is_new = true
+}
+
+positional fn take_settings(own: &Room) {
+  let v = &own.ui
   let k = stack(Keeps.Keep)
   k = own.keys
   v.docks = k.docks
@@ -196,6 +258,7 @@ positional fn begin_views(own: &Room) {
 positional fn keep_views(own: &Room) {
   let v = &own.ui
   let k = &own.keys
+  if not own.engine.is_open or own.leaves_settings { return }
   v.docks[v.sort] = v.dock
   k.docks = v.docks
   k.zoom = v.zoom
@@ -208,7 +271,7 @@ positional fn keep_views(own: &Room) {
   k.keeps_echo = not own.engine.talk.wishes.cancels
   k.mic = own.engine.ways.mic.wanted
   k.speaker = own.engine.ways.speaker.wanted
-  Keeps.remember(own.engine.vault, k)
+  let _ = Keeps.remember(own.engine.vault, k)
 }
 
 // ---- One turn
@@ -245,6 +308,10 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   let needs = v.is_new or not f.is_painted or Sights.is_moving(v) or blinks or (is_talking and not is_small)
   if needs and not is_small { paint(&own, &pixels) }
   open_first(&own)
+  if e.cannot_keep != own.cannot_keep {
+    own.cannot_keep = e.cannot_keep
+    v.is_new = true
+  }
   if e.try_step != own.tried {
     own.tried = e.try_step
     v.is_new = true
@@ -1491,6 +1558,8 @@ positional fn press(own: &Room, t: Sights.Target) {
     }
     open_world { v.wishes_world = min(t.a, 15) + 1 }
     record { record(&own) }
+    again { open_again(&own) }
+    quit { v.wishes_close = true }
     share {
       if t.a == 0 and e.shares.wants == .none {
         v.is_choosing = not v.is_choosing
@@ -1592,6 +1661,11 @@ positional fn send(own: &Room) {
   if x.count == 0 or not v.has_room { return }
   let g = e.circle.rooms[v.room].group
   let id = e.circle.rooms[v.room].id
+  if Circles.is_waiting_full(e.circle) {
+    // It stays in the field, for the next one would have no place to wait.
+    Sights.tell(&v, "Too much waits to be sent already. This stays here until the host takes it.")
+    return
+  }
   Engines.take(&e.lock)
   if v.editing != 0 {
     Circles.edit(&e.circle, g, v.editing, x.bytes[0..x.count])

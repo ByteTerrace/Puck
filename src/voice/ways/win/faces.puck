@@ -11,6 +11,7 @@ import Devices
 import Gamepads
 import Os
 import Previews
+import Texts
 import Utf16
 import Utf8
 
@@ -1045,8 +1046,13 @@ positional fn keep_picture(f: &Face, info: ptr) {
   let units = stack([u16; 1024])
   let path = stack([u16; 32])
   let count = min(temp(at = kernel("GetTempPathW"), room = 900, to = address(units)), 900)
-  let _ = wide_text("Picture.png\0", &path)
-  for i in 0..12 { units[count + i] = path[i] }
+  // Each has a name of its own, for the one before can still be on its way out.
+  let name = stack(Texts.Writer(to = stack([u8; 32])))
+  name.write("Picture ")
+  name.write_number(Os.now_ns() / 1000000 % 1000000000)
+  name.write(".png\0")
+  let long = wide_text(name.shortened(), &path)
+  for i in 0..min(long, 32) { units[count + i] = path[i] }
   // The encoder for PNG, 557CF406-1A04-11D3-9A73-0000F81EF32E.
   let encoder = stack([0x11D31A04557CF406u64, 0x2EF31EF80000739Au64])
   let is_kept = gdip_save(
@@ -1057,7 +1063,7 @@ positional fn keep_picture(f: &Face, info: ptr) {
     more = null,
   ) == 0
   let _ = u1(at = gdip("GdipDisposeImage"), a = ptr(image[0]))
-  if is_kept { add_path(&f, units[0..count + 11]) }
+  if is_kept { add_path(&f, units[0..count + min(long, 32) - 1] else []) }
 }
 
 cell pictures

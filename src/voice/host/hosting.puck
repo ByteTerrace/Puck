@@ -1,11 +1,12 @@
 /// The host of a circle of friends, a small program for a machine that is always on. It brings what the devices say to
 /// each other and can read none of it (`spec/voice.md`).
 ///
-///     voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>]
+///     voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>] [--once]
 ///
 /// The folder has all that it keeps. With `--near` only this machine reaches it, for trials. `--name` is the address by
 /// which others find it, for the invitation that it shows until the first one has come in. `--files` is how much of the
-/// disk the files of the circle can take, 8 if nobody says. Ctrl+C ends it at any moment.
+/// disk the files of the circle can take, 8 if nobody says. `--once` opens the folder and the port, says what is wrong
+/// if they do not open, and ends. Ctrl+C ends it at any moment.
 ///
 /// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks. The
 /// program is raw because sockets are.
@@ -22,6 +23,7 @@ import Relays
 import Surroundings
 import Texts
 import WebSockets
+import WholeFiles
 
 const connections_most: u32 = CircleWire.sessions_most
 // How many connections one address can have, so that one machine cannot take all.
@@ -52,6 +54,7 @@ struct Connection {
 
 struct Room {
   relay: Relays.Relay
+  told: bool                                    // Whether it was said that nothing can be kept.
   all: [Connection; connections_most]
   room: [u8; 65536]
   watched: [Doors.Watched; connections_most + 2]
@@ -59,7 +62,7 @@ struct Room {
 
 struct Wishes {
   folder: [u8] = "" port: u32 = Invitations.usual_port near: bool = false name: [u8] = ""
-  files: u64 = Relays.files_usual
+  files: u64 = Relays.files_usual once: bool = false
 }
 
 positional fn say(parts: [u8]) { let _ = Os.out(text = parts) }
@@ -73,6 +76,8 @@ entry(start: ptr) -> u32 {
     let before: [u8] = if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else ""
     if word == "--near" {
       wishes.near = true
+    } else if word == "--once" {
+      wishes.once = true
     } else if before == "--port" {
       wishes.port = u32(clamp(Texts.parse_u64(text = word) else 0, 1, 65535))
     } else if before == "--name" {
@@ -84,7 +89,7 @@ entry(start: ptr) -> u32 {
     }
   }
   if wishes.folder == "" {
-    say("voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>]\n")
+    say("voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>] [--once]\n")
     return 2
   }
   let system = stack(Pages.System)
@@ -107,51 +112,205 @@ positional fn path_in(folder: [u8], name: [u8], to: &[u8; 1024]) -> [u8] {
   return w.written() else ""
 }
 
-positional fn read_small(path: [u8], to: &[u8]) -> u64 {
-  let file = Surroundings.open_file(path, .reads)
-  if file == 0 { return 0 }
-  let count = Surroundings.read_file(file, 0, &to) else 0
-  Surroundings.close_file(file)
-  return count
+positional fn tell_keeping(r: Relays.Relay) {
+  if not r.cannot_keep {
+    say("The host can keep what is new again.\n")
+    return
+  }
+  let w = stack(Texts.Writer(to = stack([u8; 300])))
+  w.write("The host takes no new words, for ")
+  WholeFiles.write(&w, r.trouble, Os.system == "win")
+  w.write(".\n")
+  let _ = Os.warn(text = w.shortened())
 }
 
-// The key of the host. Where the system can seal it for this user alone, it does. Else the file is for this user alone.
-positional fn read_key(folder: [u8], to: &Hpke.Pair) -> bool {
+// Says why the host does not start. What it keeps is then as it was.
+positional fn refuse(folder: [u8], t: WholeFiles.Trouble) -> u32 {
+  let w = stack(Texts.Writer(to = stack([u8; 700])))
+  w.write("The host does not start. In ")
+  w.write(folder)
+  w.write(" ")
+  WholeFiles.write(&w, t, Os.system == "win")
+  w.write(".\nNothing was changed there. ")
+  w.write(match t.why {
+    closed { "Give this user the right to read it, or end what holds it, and start again.\n" }
+    strange { "Put the last good copy of the folder there, and keep this one.\n" }
+    orphan { "Put it back from a copy of the folder. To begin a new circle take another folder.\n" }
+    sealed { "Only the user and the machine that made it can open it.\n" }
+    full { "Give this user the right to write there, or make room.\n" }
+    else { "\n" }
+  })
+  let _ = Os.warn(text = w.shortened())
+  return 1
+}
+
+positional fn is_there(folder: [u8], name: [u8]) -> WholeFiles.Found {
+  let place = stack([u8; 1024])
+  return WholeFiles.is_there(path_in(folder, name, &place))
+}
+
+cell found_one
+const beside_a_key: [[u8]] = ["state", "first"]
+const folders: [[u8]] = ["groups", "files"]
+fn note_one(given: ptr, path: ptr) { store(u64, address(found_one), 1) }
+
+// Whether nothing of a circle lies in [folder] beside the file [name], which is missing. The friends know a host by its
+// key, and the state says who they are, so either is only made where nobody was before. The key comes first, then the
+// invitation and then the state, so a state may be missing beside those two: that start ended in between.
+positional fn is_new(folder: [u8], name: [u8], t: &WholeFiles.Trouble) -> bool {
+  for other in beside_a_key {
+    if name != "key" { continue }
+    match is_there(folder, other) {
+      none { }
+      closed {
+        WholeFiles.say(&t, .closed, Surroundings.why_not(), other)
+        return false
+      }
+      else {
+        WholeFiles.say(&t, .orphan, 0, name)
+        return false
+      }
+    }
+  }
+  for kind in folders {
+    let place = stack([u8; 1024])
+    let own = path_in(folder, kind, &place)
+    if not Os.each_file(path = address(own), given = null, visit = address(note_one)) {
+      WholeFiles.say(&t, .closed, Os.last_error(), kind)
+      return false
+    }
+    if load(u64, address(found_one)) != 0 {
+      WholeFiles.say(&t, .orphan, 0, name)
+      return false
+    }
+  }
+  return true
+}
+
+// The key of the host. Where the system can seal it for this user alone, it does. Else the file is for this user alone. It
+// is made once, where nothing is yet, and never again: whoever cannot read it does not start.
+positional fn read_key(folder: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> bool {
   let place = stack([u8; 1024])
   let path = path_in(folder, "key", &place)
-  let kept = stack([u8; 1024])
-  let count = read_small(path, &kept)
-  let plain = stack([u8; 64])
-  if count > 1 {
-    let bytes = kept[1..count] else { return false }
-    var size = length(bytes)
-    if kept[0] == 1 {
-      size = Surroundings.protect(true, bytes, &plain) else { return false }
-    } else if size <= 64 {
-      for i in 0..size { plain[i] = bytes[i] }
+  // If another program makes it at the same moment, the second turn reads that one.
+  for turn in 0..2 {
+    let kept = stack([u8; 1024])
+    let got = WholeFiles.read(path, &kept)
+    match got.found {
+      there { return take_key(kept[0..got.count] else "", &to, &t) }
+      closed {
+        WholeFiles.say(&t, .closed, got.code, "key")
+        return false
+      }
+      strange {
+        WholeFiles.say(&t, .strange, 0, "key")
+        return false
+      }
+      none { }
     }
-    if size != 32 { return false }
-    for i in 0..32 { to.private[i] = plain[i] }
-    return Surroundings.public_of(to.private, &to.public)
+    if not is_new(folder, "key", &t) { return false }
+    if not Hpke.make(&to) { return false }
+    var size: u64 = 32
+    kept[0] = 1
+    var is_weak = false
+    if let sealed = Surroundings.protect(false, to.private, &kept[1..]) {
+      size = sealed
+    } else {
+      is_weak = true
+      kept[0] = 0
+      for i in 0..32 { kept[1 + i] = to.private[i] }
+    }
+    let code = stack([u32; 1])
+    match Surroundings.make_file(path, kept[0..size + 1] else "", code) {
+      made {
+        if is_weak {
+          say("This system has no place for secrets, so the key of the host lies in a file for this user alone.\n")
+        }
+        return true
+      }
+      already { }
+      failed {
+        WholeFiles.say(&t, .full, code[0], "key")
+        return false
+      }
+    }
   }
-  if not Hpke.make(&to) { return false }
-  var size: u64 = 32
-  kept[0] = 1
-  if let sealed = Surroundings.protect(false, to.private, &kept[1..]) {
-    size = sealed
-  } else {
-    kept[0] = 0
-    for i in 0..32 { kept[1 + i] = to.private[i] }
-    say("This system has no place for secrets, so the key of the host lies in a file for this user alone.\n")
-  }
-  return Surroundings.keep_file(path, kept[0..size + 1] else "")
+  WholeFiles.say(&t, .closed, Surroundings.why_not(), "key")
+  return false
 }
 
-positional fn read_secret(folder: [u8], to: &[u8; Invitations.secret_bytes]) -> bool {
+positional fn take_key(bytes: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> bool {
+  let plain = stack([u8; 64])
+  let front = bytes[0] else 2
+  let rest = bytes[1..] else ""
+  if front == 1 and length(rest) > 0 {
+    let count = Surroundings.protect(true, rest, &plain) else 0
+    if count != 32 {
+      WholeFiles.say(&t, .sealed, 0, "key")
+      return false
+    }
+  } else if front == 0 and length(rest) == 32 {
+    for i in 0..32 { plain[i] = rest[i] }
+  } else {
+    WholeFiles.say(&t, .strange, 0, "key")
+    return false
+  }
+  for i in 0..32 { to.private[i] = plain[i] }
+  if Surroundings.public_of(to.private, &to.public) { return true }
+  WholeFiles.say(&t, .strange, 0, "key")
+  return false
+}
+
+// The invitation for the first one, which is made once as well.
+positional fn read_secret(folder: [u8], to: &[u8; Invitations.secret_bytes], t: &WholeFiles.Trouble) -> bool {
   let place = stack([u8; 1024])
   let path = path_in(folder, "first", &place)
-  if read_small(path, &to) == Invitations.secret_bytes { return true }
-  return Surroundings.random(&to) and Surroundings.keep_file(path, to)
+  for turn in 0..2 {
+    let kept = stack([u8; 64])
+    let got = WholeFiles.read(path, &kept)
+    if got.found == .there and got.count == Invitations.secret_bytes {
+      for i in 0..Invitations.secret_bytes { to[i] = kept[i] }
+      return true
+    }
+    if got.found != .none {
+      WholeFiles.say(&t, if got.found == .closed then .closed else .strange, got.code, "first")
+      return false
+    }
+    let code = stack([u32; 1])
+    if not Surroundings.random(&to) { return false }
+    match Surroundings.make_file(path, to, code) {
+      made { return true }
+      already { }
+      failed {
+        WholeFiles.say(&t, .full, code[0], "first")
+        return false
+      }
+    }
+  }
+  WholeFiles.say(&t, .closed, Surroundings.why_not(), "first")
+  return false
+}
+
+// Keeps a second host out of the folder, for both would write the same state, and makes sure that something can be written
+// there: a host that keeps nothing would take words and lose them.
+positional fn hold(folder: [u8], t: &WholeFiles.Trouble) -> bool {
+  let place = stack([u8; 1024])
+  let chance = stack([u8; 8])
+  let _ = Surroundings.random(&chance)
+  let name = stack(Texts.Writer(to = stack([u8; 24])))
+  name.write("try.")
+  name.write_hex(chance)
+  let code = stack([u32; 1])
+  if Surroundings.make_file(path_in(folder, name.shortened(), &place), "", code) != .made {
+    WholeFiles.say(&t, .full, code[0], "")
+    return false
+  }
+  let _ = Surroundings.remove_file(path_in(folder, name.shortened(), &place))
+  let path = path_in(folder, "open", &place)
+  if Os.lock_file(path = address(path)) != 0 { return true }
+  let is_taken = Os.in_use()
+  WholeFiles.say(&t, if is_taken then .taken else .full, Os.last_error(), "")
+  return false
 }
 
 positional fn show_way_in(wishes: Wishes, port: u32, secret: [u8; Invitations.secret_bytes]) {
@@ -174,13 +333,18 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
   let key = stack(Hpke.Pair)
   let secret = stack([u8; Invitations.secret_bytes])
   let name = stack([u8; 16])
-  if not read_key(wishes.folder, &key)
-      or not read_secret(wishes.folder, &secret)
-      or not Invitations.name_of(secret, &name)
-      or not Relays.open(&own.relay, wishes.folder, key, name) {
-    say("The folder cannot be used.\n")
-    return 1
+  let t = stack(WholeFiles.Trouble)
+  if not read_key(wishes.folder, &key, &t)
+      or not hold(wishes.folder, &t)
+      or not read_secret(wishes.folder, &secret, &t) {
+    return refuse(wishes.folder, t)
   }
+  // Groups without the state that says whose they are.
+  if is_there(wishes.folder, "state") == .none and not is_new(wishes.folder, "state", &t) {
+    return refuse(wishes.folder, t)
+  }
+  if not Invitations.name_of(secret, &name) { return 1 }
+  if not Relays.open(&own.relay, wishes.folder, key, name) { return refuse(wishes.folder, own.relay.trouble) }
   own.relay.files_most = wishes.files
   let port = stack([u32; 1])
   let door = Doors.open(false, wishes.port, wishes.near, port)
@@ -196,6 +360,7 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
   w.write(", TCP and UDP.\n")
   say(w.shortened())
   if not own.relay.has_founder { show_way_in(wishes, port[0], secret) }
+  if wishes.once { return 0 }
 
   var tidied: u64 = 0
   while Os.times_asked() == 0 unbounded {
@@ -213,6 +378,10 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
     Doors.wait(&own.watched[0..count], 1000)
     let now = Os.now_ns()
     let seconds = Os.unix_seconds()
+    if own.relay.cannot_keep != own.told {
+      own.told = own.relay.cannot_keep
+      tell_keeping(own.relay)
+    }
     if own.watched[1].reads { take_datagrams(&own, box, now) }
     for k in 2..count {
       let i = which[k] & 31

@@ -10,6 +10,7 @@ import Callers
 import CircleWire
 import Circles
 import Invitations
+import MlsGroups
 import MlsWires
 import Neighbors
 import Os
@@ -23,6 +24,7 @@ import Spectra
 import Surroundings
 import Talks
 import Vaults
+import WholeFiles
 
 const block: u32 = Talks.block
 const frames_most: u32 = 128
@@ -79,8 +81,14 @@ export struct Engine {
   running: u32 = 0
   saw: u32 = 0                       /// What of the circle is on the disk.
   saved_at: u64 = 0
-  lines_saved: u32 = 0
+  lines_saved: u32 in 0..=Circles.lines_most = 0       // How many lines lie on the disk, and in how many bytes.
   lines_file: u64 = 0
+  words_turn: u64 = 0                // How often the words were written anew: the number at the front of their file.
+  is_open: bool = false              /// Whether what was kept could be read. Without that nothing is written.
+  has_device: bool = false
+  was_torn: bool = false             /// The words were cut off at their end, and the old file was set aside.
+  cannot_keep: bool = false          /// What is new is not on the disk, for this reason.
+  why_kept_not: u32 = 0
   keys_seen: u32 = 0
   sound_gap: u64 = 0                 /// The longest time between two turns of the sound, and of the network, in ns.
   net_gap: u64 = 0
@@ -103,7 +111,23 @@ export struct Engine {
 
 // ---- On the disk
 
-const magic: [u8] = "puck device 1\n"
+const magic: [u8] = "puck device 2\n"
+
+// The structures go to the disk as they lie in memory, so a program with other ones must not take these for its own.
+positional fn mark_of_form() -> u64 {
+  let sizes = stack([
+    size(Circles.Circle),
+    size(Circles.Person),
+    size(Circles.Room),
+    size(Circles.Line),
+    size(MlsGroups.Group),
+    size(MlsGroups.Package),
+    size(Circles.Name)
+  ])
+  var h: u64 = 0xCBF29CE484222325
+  for s in sizes { h = wrap((h ^ s) * 0x100000001B3) }
+  return h
+}
 
 positional fn put_raw(w: &MlsWires.Writer, place: ptr, count: u64) { w.put(Vaults.bytes_at(place, count)) }
 
@@ -115,21 +139,44 @@ positional fn take_raw(r: &MlsWires.Reader, place: ptr, count: u64) {
 
 /// Keeps who this is, the keys and what is known of the circle. The words go to a file of their own. One thread at a
 /// time does this. It holds the lock only while it looks, and not while the disk works, since a disk can take its time.
+///
+/// The words are there first, and only then what says how far this device has read: if the program ends in between, it
+/// reads the last ones once more and not one too few. Returns `false` if something could not be kept. Then the old is
+/// as it was, `cannot_keep` says so on the screen, and it is tried again.
 export positional fn save(e: &Engine) -> bool {
+  if not e.is_open { return false }
   take(&e.save_lock)
-  take(&e.lock)
-  let count = pack(&e)
-  let_go(&e.lock)
-  let is_kept = count != 0 and Vaults.keep(e.vault, "device", e.file[0..count] else "", &e.room) and save_lines(&e)
+  let is_kept = save_all(&e)
+  if not is_kept { e.why_kept_not = Surroundings.why_not() }
+  e.cannot_keep = not is_kept
   let_go(&e.save_lock)
   return is_kept
+}
+
+positional fn save_all(e: &Engine) -> bool {
+  for _ in 0..1000 {
+    if not save_lines(&e) { return false }
+    take(&e.lock)
+    // What has come since then goes first as well.
+    let has_more = e.circle.lines_dirty or e.lines_saved != e.circle.lines_count
+    let count = if has_more then 0 else pack(&e)
+    let_go(&e.lock)
+    if has_more { continue }
+    if count == 0 { return false }
+    // The first time there must be none, for one that is there would be somebody else's.
+    if not e.has_device and not Vaults.is_free(e.vault, "device") { return false }
+    if not Vaults.keep(e.vault, "device", e.file[0..count] else "", &e.room) { return false }
+    e.has_device = true
+    return true
+  }
+  return false
 }
 
 positional fn pack(e: &Engine) -> u64 {
   let c = &e.circle
   let w = stack(MlsWires.Writer(to = e.file))
   w.put(magic)
-  w.put16(u16(Circles.groups_most))
+  w.put64(mark_of_form())
   put_raw(&w, address(c.signer), size(c.signer))
   w.put(c.who)
   put_raw(&w, address(c.name), size(c.name))
@@ -150,50 +197,208 @@ positional fn pack(e: &Engine) -> u64 {
   put_raw(&w, address(c.outbox), size(c.outbox))
   put_raw(&w, address(e.loud), size(e.loud))
   w.put_row(c.views[0..c.views_count])
+  // Which file of words belongs to this, and how much of it there was at least.
+  w.put64(e.words_turn)
+  w.put64(e.lines_file)
   return if w.is_full then 0 else w.at
 }
 
-// Lines go behind the ones that are there. Where one of those changed, all are written anew, so that what was taken back is
-// not on the disk any more.
+// Lines go behind the ones that are there. Where one of those changed, all are written anew beside the old file, so that what
+// was taken back is not on the disk any more, and nothing is lost if that breaks off.
 positional fn save_lines(e: &Engine) -> bool {
+  take(&e.lock)
+  let is_anew = e.circle.lines_dirty or e.circle.lines_count < e.lines_saved
+  let has_none = e.circle.lines_count == e.lines_saved
+  let_go(&e.lock)
+  if is_anew { return write_anew(&e) }
+  // The first words come after the device, so there are never any that belong to none.
+  if has_none { return true }
+  if e.lines_file == 0 {
+    let front = stack([u8; front_bytes])
+    write_front(sat(e.words_turn + 1), &front)
+    e.lines_file = Vaults.add(e.vault, "words", 0, front, &e.room) else { return false }
+    e.words_turn = sat(e.words_turn + 1)
+  }
   while true bound Circles.lines_most else { return false } {
     take(&e.lock)
-    let first = e.lines_file
-    let count = pack_lines(&e)
-    let at = if e.lines_file < first then 0 else first
+    let next = stack([u32(e.lines_saved)])
+    let count = if e.circle.lines_dirty then 0 else pack_lines(&e, next)
     let_go(&e.lock)
     if count == 0 { return true }
-    e.lines_file = Vaults.add(e.vault, "words", at, e.file[0..count] else "", &e.room) else { return false }
+    // Only what lies on the disk counts as kept.
+    e.lines_file = Vaults.add(e.vault, "words", e.lines_file, e.file[0..count] else "", &e.room) else { return false }
+    e.lines_saved = min(next[0], Circles.lines_most)
   }
   return true
 }
 
-positional fn pack_lines(e: &Engine) -> u64 {
-  let c = &e.circle
-  if c.lines_dirty or c.lines_count < e.lines_saved {
-    c.lines_dirty = false
-    e.lines_saved = 0
-    e.lines_file = 0
+// The first part of the file of words. With it a file that is empty is never one that has no words yet.
+const words_magic: [u8] = "puck words 1\n"
+const front_bytes: u32 = 21
+positional fn write_front(turn: u64, to: &[u8; front_bytes]) {
+  let w = stack(MlsWires.Writer(to = to))
+  w.put(words_magic)
+  w.put64(turn)
+}
+positional fn read_front(bytes: [u8]) -> u64? {
+  let r = stack(MlsWires.Reader(rest = bytes))
+  if r.take(length(words_magic)) != words_magic { return none }
+  let turn = r.take64()
+  return if r.is_bad or length(r.rest) != 0 then none else turn
+}
+
+positional fn write_anew(e: &Engine) -> bool {
+  let a = stack(Vaults.Anew)
+  if not Vaults.begin_anew(e.vault, "words", &a) { return false }
+  take(&e.lock)
+  e.circle.lines_dirty = false
+  let_go(&e.lock)
+  let saved = stack([0u32])
+  let front = stack([u8; front_bytes])
+  write_front(sat(e.words_turn + 1), &front)
+  var is_good = Vaults.go_on(e.vault, "words", &a, front, &e.room)
+  while true bound Circles.lines_most else { return false } {
+    take(&e.lock)
+    // Somebody took back another one meanwhile: the next turn writes that.
+    if e.circle.lines_dirty or e.circle.lines_count < saved[0] { is_good = false }
+    let count = if is_good then pack_lines(&e, saved) else 0
+    let_go(&e.lock)
+    if count == 0 { break }
+    if not Vaults.go_on(e.vault, "words", &a, e.file[0..count] else "", &e.room) {
+      is_good = false
+      break
+    }
   }
-  if e.lines_saved >= c.lines_count { return 0 }
+  if not Vaults.end_anew(e.vault, "words", &a, is_good) {
+    take(&e.lock)
+    e.circle.lines_dirty = true
+    let_go(&e.lock)
+    return false
+  }
+  e.words_turn = sat(e.words_turn + 1)
+  e.lines_file = a.at
+  e.lines_saved = min(saved[0], Circles.lines_most)
+  return true
+}
+
+// Packs the lines from [next] on, as many as go together, and says where the ones behind them begin.
+positional fn pack_lines(e: &Engine, next: &[u32; 1]) -> u64 {
+  let c = &e.circle
+  if next[0] >= c.lines_count { return 0 }
   let w = stack(MlsWires.Writer(to = e.file))
-  var i = e.lines_saved
+  var i: u32 in 0..=Circles.lines_most = min(next[0], Circles.lines_most)
   while i < c.lines_count and w.at < 1 << 20 bound Circles.lines_most else { return 0 } {
     put_raw(&w, address(c.lines[i]), size(c.lines[i]))
     w.put_row(Circles.words_of(c, c.lines[i]))
     w.put_row(Circles.files_of(c, c.lines[i]))
     i = i + 1
   }
-  e.lines_saved = i
-  return if w.is_full then 0 else w.at
+  if w.is_full { return 0 }
+  next[0] = i
+  return w.at
 }
 
-/// Reads what [save] kept. Returns `false` if this device is new here.
-export positional fn read_kept(e: &Engine) -> bool {
+/// What [read_kept] found: that this device is new here, what was kept, or that it cannot be read.
+export enum Kept { nothing all refused }
+
+/// Reads what [save] kept. If it is `refused`, `vault.trouble` says why, and nothing may be written there.
+export positional fn read_kept(e: &Engine) -> Kept {
   let c = &e.circle
-  let count = Vaults.load(e.vault, "device", &e.file, &e.room) else { return false }
-  let r = stack(MlsWires.Reader(rest = e.file[0..count] else ""))
-  if r.take(length(magic)) != magic or r.take16() != Circles.groups_most { return false }
+  let got = Vaults.load(e.vault, "device", &e.file, &e.room)
+  e.words_turn = 0
+  if got.found == .none {
+    // Words without the device that they belong to: whoever came in here anew would write over them.
+    if Vaults.is_free(e.vault, "words") { return .nothing }
+    WholeFiles.say(&e.vault.trouble, .orphan, 0, "device")
+    return .refused
+  }
+  if got.found != .there {
+    WholeFiles.say(&e.vault.trouble, if got.found == .closed then .closed else .strange, got.code, "device")
+    return .refused
+  }
+  if not read_device(&e, e.file[0..got.count] else "") {
+    WholeFiles.say(&e.vault.trouble, .strange, 0, "device")
+    return .refused
+  }
+  e.has_device = true
+  var at: u64 = 0
+  let next = stack([u64; 1])
+  let count = stack([u64; 1])
+  let known_turn = e.words_turn
+  let known_size = e.lines_file
+  while true bound 1 << 20 else { return .refused } {
+    match Vaults.read(e.vault, "words", at, &e.file, &e.room, count, next) {
+      part { }
+      end {
+        if not reaches(&e, at, known_turn, known_size) { return .refused }
+        break
+      }
+      torn {
+        if not reaches(&e, at, known_turn, known_size) { return .refused }
+        // The program ended while it wrote the last part. That part is lost, the ones before it are here, and the file is
+        // kept as it is before all of them are written anew.
+        if not Vaults.set_aside(e.vault, "words", &e.room) {
+          WholeFiles.say(&e.vault.trouble, .full, Surroundings.why_not(), "")
+          return .refused
+        }
+        e.was_torn = true
+        break
+      }
+      closed {
+        WholeFiles.say(&e.vault.trouble, .closed, Surroundings.why_not(), "words")
+        return .refused
+      }
+      strange {
+        WholeFiles.say(&e.vault.trouble, .strange, 0, "words")
+        return .refused
+      }
+    }
+    if at == 0 {
+      let turn = read_front(e.file[0..count[0]] else "") else {
+        WholeFiles.say(&e.vault.trouble, .strange, 0, "words")
+        return .refused
+      }
+      // An older one than the device had is a copy from before, and what came since would be missing.
+      if turn < known_turn {
+        WholeFiles.say(&e.vault.trouble, .strange, 0, "words")
+        return .refused
+      }
+      e.words_turn = turn
+      at = next[0]
+      continue
+    }
+    let q = stack(MlsWires.Reader(rest = e.file[0..count[0]] else ""))
+    while length(q.rest) > 0 and not q.is_bad bound Circles.lines_most + 1 else { break } {
+      let line = stack(Circles.Line)
+      take_raw(&q, address(line), size(line))
+      let words = q.take_row()
+      let files = q.take_row()
+      if not q.is_bad { Circles.put_line(&c, line, words, files) }
+    }
+    if q.is_bad {
+      WholeFiles.say(&e.vault.trouble, .strange, 0, "words")
+      return .refused
+    }
+    at = next[0]
+  }
+  e.lines_file = at
+  e.lines_saved = c.lines_count
+  c.lines_dirty = e.was_torn
+  return .all
+}
+
+// Whether the file of words goes at least as far as it did when the device was kept. If it was written anew since then its
+// length says nothing, and only its front does.
+positional fn reaches(e: &Engine, at: u64, turn: u64, size_then: u64) -> bool {
+  if e.words_turn > turn or at >= size_then { return true }
+  WholeFiles.say(&e.vault.trouble, if at == 0 then .orphan else .strange, 0, "words")
+  return false
+}
+
+positional fn read_device(e: &Engine, bytes: [u8]) -> bool {
+  let c = &e.circle
+  let r = stack(MlsWires.Reader(rest = bytes))
+  if r.take(length(magic)) != magic or r.take64() != mark_of_form() { return false }
   take_raw(&r, address(c.signer), size(c.signer))
   take_raw(&r, address(c.who), size(c.who))
   take_raw(&r, address(c.name), size(c.name))
@@ -213,45 +418,46 @@ export positional fn read_kept(e: &Engine) -> bool {
   let views = r.take_row()
   for i in 0..min(length(views), Circles.views_most) { c.views[i] = views[i] }
   c.views_count = u32(min(length(views), Circles.views_most))
-  if r.is_bad { return false }
-  var at: u64 = 0
-  let next = stack([u64; 1])
-  while true bound 1 << 20 else { return true } {
-    let some = Vaults.read(e.vault, "words", at, &e.file, &e.room, next) else { break }
-    let q = stack(MlsWires.Reader(rest = e.file[0..some] else ""))
-    while length(q.rest) > 0 and not q.is_bad bound Circles.lines_most + 1 else { break } {
-      let line = stack(Circles.Line)
-      take_raw(&q, address(line), size(line))
-      let words = q.take_row()
-      let files = q.take_row()
-      if not q.is_bad { Circles.put_line(&c, line, words, files) }
-    }
-    at = next[0]
-  }
-  e.lines_file = at
-  e.lines_saved = c.lines_count
-  c.lines_dirty = false
-  return true
+  e.words_turn = r.take64()
+  e.lines_file = r.take64()
+  return not r.is_bad and length(r.rest) == 0
 }
 
 // ---- Beginning
 
-/// Opens the device that is kept in [folder]. Returns `false` if nothing can be kept there. A new device has no name
-/// yet, and then [join] makes it one of a circle.
+/// Opens the device that is kept in [folder]. A new device has no name yet, and then [join] makes it one of a circle.
+/// `false` says that what is kept there cannot be read or nothing can be written, and `vault.trouble` why. Then nothing
+/// was written, and nothing will be: a later call can try again.
 export positional fn open(e: &Engine, folder: [u8]) -> bool {
-  if not Vaults.open(&e.vault, folder) { return false }
+  e.is_open = false
+  e.was_torn = false
+  e.has_device = false
+  e.lines_file = 0
+  e.lines_saved = 0
+  // Of an earlier try nothing stays, for half of a device is none.
+  let all = &Vaults.bytes_at(address(e.circle), size(e.circle))
+  for i in 0..length(all) { all[i] = 0 }
   Circles.prepare(&e.circle)
   e.is_awake = true
   for i in 0..Circles.people_most {
     e.loud[i] = 1.0
     e.hearing[i] = Talks.Hearing()
   }
-  if not Parcels.begin(&e.parcels) { return false }
-  e.shares.pixels = Parcels.watched_pixels(e.parcels)
-  let _ = read_kept(&e)
+  if not Vaults.open(&e.vault, folder) or not Vaults.hold(&e.vault) { return false }
+  if read_kept(&e) == .refused {
+    for i in 0..length(all) { all[i] = 0 }
+    Vaults.let_go(&e.vault)
+    return false
+  }
   let chance = stack([u8; 4])
-  if not Surroundings.random(&chance) { return false }
-  return Talks.begin(&e.talk, load(u32, chance))
+  let is_ready = Parcels.begin(&e.parcels) and Surroundings.random(&chance) and Talks.begin(&e.talk, load(u32, chance))
+  e.shares.pixels = Parcels.watched_pixels(e.parcels)
+  e.is_open = is_ready
+  if not is_ready {
+    WholeFiles.say(&e.vault.trouble, .full, 0, "")
+    Vaults.let_go(&e.vault)
+  }
+  return is_ready
 }
 
 /// Whether this device is one of a circle, or on its way into one.
@@ -283,6 +489,7 @@ export positional fn stop(e: &Engine) {
   ring(&e)
   while atomic_add(u32, address(e.running), 0) != 0 bound 1000 else { return } { Surroundings.sleep(5) }
   let _ = save(&e)
+  Vaults.let_go(&e.vault)
 }
 
 positional fn ring(e: &Engine) {
@@ -355,7 +562,9 @@ export positional fn net_step(e: &Engine) {
   Neighbors.step(&e.near, &e.circle, &e.talk, Surroundings.now())
   let_go(&e.sound_lock)
   if Parcels.step(&e.parcels, &e.circle, Surroundings.now()) { push(&e) }
-  let has_news = e.circle.changes != e.saw and sat(now - e.saved_at) > 400000000
+  // What could not be kept is tried again every three seconds.
+  let has_news = (e.circle.changes != e.saw and sat(now - e.saved_at) > 400000000)
+      or (e.cannot_keep and sat(now - e.saved_at) > 3000000000)
   if has_news {
     e.saw = e.circle.changes
     e.saved_at = now

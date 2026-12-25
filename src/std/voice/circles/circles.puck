@@ -189,6 +189,7 @@ export struct Circle {
   lines_count: u32 in 0..=lines_most = 0
   words: [u8; words_most]
   words_count: u32 in 0..=words_most = 0
+  host_is_full: bool = false         /// The host cannot keep anything new, so what is said waits here.
   lines_dirty: bool = false          /// Whether a line changed that was there before.
   outbox: [Waiting; outbox_most]
   number: u32 = 0
@@ -617,7 +618,9 @@ positional fn send(c: &Circle, g: u32 in 0..groups_most, bytes: [u8]) {
     one.changes = false
     for k in 0..length(bytes) { one.bytes[k] = bytes[k] }
     one.count = u32(length(bytes))
-    if c.way == .inside and not c.groups[g].fetches and c.pending == .nothing { post(&c, i) }
+    // It is kept on the disk until the host has it.
+    see(&c)
+    if c.way == .inside and not c.host_is_full and not c.groups[g].fetches and c.pending == .nothing { post(&c, i) }
     return
   }
 }
@@ -653,8 +656,21 @@ positional fn post(c: &Circle, i: u32 in 0..outbox_most) {
 }
 
 // Goes on with what is wanted and could not be done before, one change of a group at a time, and then with what is said.
+/// Asks a host that could keep nothing whether it can again.
+export positional fn try_again(c: &Circle) {
+  if not c.host_is_full { return }
+  c.host_is_full = false
+  go_on(&c)
+}
+
+/// How many things that somebody said are not with the host yet.
+export positional fn waits(c: Circle) -> u32 { return count(for i in 0..outbox_most where c.outbox[i].is_there) }
+
+/// Whether nothing more can wait.
+export positional fn is_waiting_full(c: Circle) -> bool { return waits(c) == outbox_most }
+
 positional fn go_on(c: &Circle) {
-  if c.way != .inside or c.pending != .nothing or c.groups[0].fetches { return }
+  if c.host_is_full or c.way != .inside or c.pending != .nothing or c.groups[0].fetches { return }
   if c.wants_out { take_them_out(&c) }
   for i in 0..doors_most { if c.pending == .nothing and c.doors[i].is_there { let_in(&c, i) } }
   if c.pending == .nothing and c.wants_direct { finish_direct(&c) }
@@ -674,9 +690,16 @@ positional fn posted(c: &Circle, q: &MlsWires.Reader) {
   let entry = q.take64()
   let seconds = q.take64()
   if q.is_bad { return }
+  c.host_is_full = verdict == .full
+  see(&c)
   if c.pending != .nothing and number == c.pending_number {
     let g = c.pending_group
     let own = &c.groups[g]
+    if verdict == .full {
+      // It is still needed, and is asked again with [try_again].
+      c.pending = .nothing
+      return
+    }
     if verdict == .done and entry == sat(own.after + 1) {
       finish_change(&c, entry)
     } else {
@@ -694,6 +717,11 @@ positional fn posted(c: &Circle, q: &MlsWires.Reader) {
     if verdict == .late {
       one.number = 0
       fetch(&c, one.group)
+      return
+    }
+    if verdict == .full {
+      // What somebody wrote is never given up for that.
+      one.number = 0
       return
     }
     if verdict != .done {
@@ -1008,6 +1036,13 @@ positional fn add_line(
   words: [u8],
   files: [u8],
 ) {
+  // An entry can be read once more if the program ended before it had kept how far it was. Its line is here then.
+  for k in 0..c.lines_count {
+    let one = &c.lines[c.lines_count - 1 - k]
+    if one.group != g { continue }
+    if one.number < number { break }
+    if one.number == number and one.sort == sort and one.who == who { return }
+  }
   if c.lines_count == lines_most { drop_old(&c) }
   let at = add_words(&c, words)
   let more_at = add_words(&c, files)
@@ -1441,7 +1476,7 @@ export positional fn write(
   words: [u8],
   files: [u8],
 ) -> bool {
-  if length(words) > text_most or length(files) > 900 { return false }
+  if length(words) > text_most or length(files) > 900 or is_waiting_full(c) { return false }
   let w = stack(MlsWires.Writer(to = stack([u8; text_most + 1024])))
   w.put8(u8(Say.text))
   w.put16(room)

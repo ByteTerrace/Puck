@@ -106,6 +106,40 @@ A device keeps its keys and the words in files that are sealed with AES-GCM. The
 this user (DPAPI, the keyring), or by the browser in a form that cannot leave it. Where there is no such place it lies in
 a file of the user, and the settings say so.
 
+### What is kept, and when it cannot be read
+
+"There is none" and "it cannot be read" are two answers, and only the system's own word for the first one lets anything
+begin. No permission, a share that is away, a file that another program holds, one that is cut short, damaged or of
+another version: with any of these the program or the host **does not open the folder, says why, and writes nothing**.
+What cannot be read today can often be read tomorrow, and with a new key nothing of the old would ever open again.
+
+| File of a device | Made or written | If it cannot be read, or is missing beside others |
+|---|---|---|
+| `key` | once, where none of the others is, under a name that nobody has yet | refused |
+| `device`: own keys, friends and their keys, groups, rooms, how far it has read, what waits to go out, the arrangement | as a whole | refused, also if only `words` is there |
+| `words`: the history | behind what is there; as a whole if something was taken back | refused if it is shorter than it was when `device` was written |
+| `picture`: settings | as a whole at the end | left alone until the next start, and the user is told; one of another form is copied to `picture.old-1` first |
+
+| File of a host | Made or written | If it cannot be read, or is missing beside others |
+|---|---|---|
+| `key`, `first` | once | the host does not start |
+| `state`: devices, who is in which group, mail that waits, invitations | as a whole | the host does not start, also if only `groups` has something |
+| `groups/*`: the entries | behind what is there | nothing new goes in, and no device is told that it has everything |
+| `mail/*` | one for each piece | it stays, and the later ones wait behind it |
+| `files/*` | once for each name, then behind what is there | a part for it is refused |
+
+- What is written as a whole goes into a new file beside the old one, is brought to the disk, and takes its place in one
+  step. If the program or the machine stops in between, the old one is there.
+- `words` is written before `device`, so after such a stop a device reads the last entries once more and never one too few.
+  A last part that is not whole is set aside with the file as `words.old-1`, and all before it is there.
+- An entry that the host could not bring to its disk nobody hears of. The host says that it is full, and what somebody
+  wrote waits with who wrote it and is offered again every 5 seconds.
+- While something new cannot be kept, a red bar says so and why, and it is tried again every few seconds.
+- One program works with a folder at a time. A second one says that and ends, as does a second tab of a page.
+
+A page keeps the same files in IndexedDB. If the browser has lost the key that seals them, they are refused like any other.
+`tests/voicetrials/keeping_trials.puck` and `circle_trials.puck` hold all of this.
+
 ## 6. Files and pictures
 
 A file is sealed in pieces of 32,752 bytes with AES-256-GCM under a key drawn for it. The nonce is the number of the

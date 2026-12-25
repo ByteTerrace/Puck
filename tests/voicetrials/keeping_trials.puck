@@ -1,0 +1,571 @@
+/// Trials of what a program does when it cannot read what it kept. Nothing of the old may be lost: each trial takes the
+/// bytes of all files before and after, and at the end what was kept has to be there again.
+///
+///     keeping_trials <a folder that is not there yet> <the path of voicehost>
+///
+/// It takes the right to read and to write away, holds files open, cuts them short, takes them away, and starts two
+/// programs at once. It ends with 0 if all held. Not for the root of a Linux, which may read everything.
+raw module KeepingTrials takes Arenas, Blocks, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Keeps, Memory, Native, Os, Pages, Parcels, Pictures, Processes, Recorders, Shares, Sockets, SoundWays, Surroundings, Tls, Vaults
+import Arenas
+import Blocks
+import Circles
+import Engines
+import Hpke
+import Keeps
+import Native
+import Os
+import Pages
+import Sha256
+import Surroundings
+import Texts
+import Vaults
+import WholeFiles
+
+const files_most: u32 = 8
+// What stands for the bytes of a file: how many there are, and the first half of their digest.
+struct Print { is_there: bool = false count: u64 = 0 one: u64 = 0 two: u64 = 0 }
+
+struct Room {
+  engine: Engines.Engine
+  other: Engines.Engine
+  bytes: [u8; 4 << 20]
+  kept: [u8; 4 << 20]
+  folder: [u8; 600]
+  folder_count: u32 in 0..=600
+  host: [u8; 600]
+  host_count: u32 in 0..=600
+  own: [u8; 600]
+  own_count: u32 in 0..=600
+}
+
+cell failures
+cell trials
+
+positional fn say(a: [u8], b: [u8], c: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 900])))
+  w.write(a)
+  w.write(b)
+  w.write(c)
+  w.write("\n")
+  let _ = Os.out(text = w.shortened())
+}
+
+positional fn holds(is_so: bool, what: [u8], where_: [u8]) {
+  store(u64, address(trials), sat(load(u64, address(trials)) + 1))
+  if is_so { return }
+  store(u64, address(failures), sat(load(u64, address(failures)) + 1))
+  say("DID NOT HOLD: ", what, where_)
+}
+
+// `<folder>/<part>/<name>` with a NUL behind it.
+positional fn path_of(own: Room, part: [u8], name: [u8], to: &[u8; 1200]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(own.folder[0..own.folder_count])
+  if part != "" {
+    w.write("/")
+    w.write(part)
+  }
+  if name != "" {
+    w.write("/")
+    w.write(name)
+  }
+  w.write("\0")
+  return w.written() else ""
+}
+positional fn plain(path: [u8]) -> [u8] { return path[0..length(path) - 1] else "" }
+
+const of_device: [[u8]] = ["key", "device", "words", "picture"]
+const of_host: [[u8]] = ["key", "first", "state"]
+
+positional fn print_of(own: &Room, part: [u8], name: [u8]) -> Print {
+  let place = stack([u8; 1200])
+  let got = WholeFiles.read(path_of(own, part, name, &place), &own.bytes)
+  if got.found != .there { return Print() }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = own.bytes[0..got.count] else "", out = digest)
+  let at = address(digest)
+  return Print(is_there = true, count = got.count, one = load(u64, at), two = load(u64, at + 8))
+}
+
+positional fn is_same(a: Print, b: Print) -> bool {
+  return a.is_there == b.is_there and a.count == b.count and a.one == b.one and a.two == b.two
+}
+
+positional fn copy_in(own: &Room, part: [u8], name: [u8]) -> u64 {
+  let place = stack([u8; 1200])
+  let got = WholeFiles.read(path_of(own, part, name, &place), &own.kept)
+  return if got.found == .there then got.count else 0
+}
+positional fn put_back(own: &Room, part: [u8], name: [u8], count: u64) {
+  let place = stack([u8; 1200])
+  let _ = Surroundings.keep_file(path_of(own, part, name, &place), own.kept[0..count] else "")
+}
+
+// ---- A device with words
+
+positional fn open(own: &Room, e: &Engines.Engine, part: [u8]) -> bool {
+  let place = stack([u8; 1200])
+  return Engines.open(&e, plain(path_of(own, part, "", &place)))
+}
+positional fn close(e: &Engines.Engine) { Vaults.let_go(&e.vault) }
+
+positional fn write_line(e: &Engines.Engine, number: u64, words: [u8]) {
+  let c = &e.circle
+  let line = stack(Circles.Line(number = number, seconds = sat(1000 + number), count = u32(min(length(words), 8000))))
+  line.who = c.who
+  Circles.put_line(&c, line, words, "")
+}
+
+const said: [[u8]] = ["the first word", "a second one, a little longer", "and the last"]
+
+positional fn begin_device(own: &Room, part: [u8]) {
+  let e = &own.engine
+  holds(open(&own, &e, part), "a new device begins in ", part)
+  holds(Circles.begin(&e.circle, "Ada", 10, ""), "a device has a name in ", part)
+  holds(Engines.save(&e), "a device is kept in ", part)
+  for i in 0..3 {
+    write_line(&e, u64(i) + 1, said[i])
+    holds(Engines.save(&e), "words are kept in ", part)
+  }
+  let k = stack(Keeps.Keep)
+  k.zoom = 130
+  holds(Keeps.remember(e.vault, k), "settings are kept in ", part)
+  close(&e)
+}
+
+// Whether all of it is there again.
+positional fn reads_all(own: &Room, part: [u8], lines: u32) -> bool {
+  let e = &own.engine
+  if not open(&own, &e, part) { return false }
+  var is_good = Circles.text_of(e.circle.name) == "Ada" and e.circle.lines_count == lines
+  for i in 0..min(lines, 3) { if Circles.words_of(e.circle, e.circle.lines[i]) != said[i] { is_good = false } }
+  close(&e)
+  return is_good
+}
+
+enum Harm { shut held empty cut gone }
+const harms: [Harm] = [.shut, .held, .empty, .cut, .gone]
+positional fn name_of(h: Harm) -> [u8] {
+  return match h {
+    shut { " without the right to read it" }
+    held { " while another program holds it" }
+    empty { " of 0 bytes" }
+    cut { " cut short" }
+    gone { " taken away" }
+  }
+}
+
+// Does it, and returns whether it is so now. [lock] gets what holds the file.
+positional fn harm(own: &Room, part: [u8], name: [u8], how: Harm, count: u64, lock: &[u64; 1]) -> bool {
+  let place = stack([u8; 1200])
+  let path = path_of(own, part, name, &place)
+  match how {
+    shut {
+      Blocks.shut(plain(path), true)
+      return Blocks.is_shut(path)
+    }
+    held {
+      lock[0] = Os.lock_file(path = address(path))
+      // On Linux a lock keeps nobody from reading.
+      return lock[0] != 0 and (Blocks.is_shut(path) or Os.system != "win")
+    }
+    empty { return Surroundings.keep_file(path, "") }
+    cut { return Surroundings.keep_file(path, own.kept[0..count / 2] else "") }
+    gone { return Surroundings.remove_file(path) }
+  }
+}
+positional fn mend(own: &Room, part: [u8], name: [u8], how: Harm, count: u64, lock: [u64; 1]) {
+  let place = stack([u8; 1200])
+  let path = path_of(own, part, name, &place)
+  match how {
+    shut { Blocks.shut(plain(path), false) }
+    held { Os.close(file = lock[0]) }
+    else { put_back(&own, part, name, count) }
+  }
+}
+
+positional fn device(own: &Room) {
+  let part: [u8] = "device"
+  begin_device(&own, part)
+  holds(reads_all(&own, part, 3), "all is read again in ", part)
+  for name in of_device {
+    for how in harms {
+      let what = stack(Texts.Writer(to = stack([u8; 80])))
+      what.write(name)
+      what.write(name_of(how))
+      let count = copy_in(&own, part, name)
+      let whole = print_of(&own, part, name)
+      let lock = stack([u64; 1])
+      if not harm(&own, part, name, how, count, lock) {
+        holds(false, "the harm could not be done: ", what.shortened())
+        mend(&own, part, name, how, count, lock)
+        continue
+      }
+      let before = stack([Print; 4])
+      for i in 0..4 { before[i] = print_of(&own, part, of_device[i]) }
+      let e = &own.engine
+      let is_open = open(&own, &e, part)
+      // Only what holds a file on Linux is no harm. The settings alone are no reason to keep somebody out.
+      let is_no_harm = how == .held and Os.system != "win"
+      let expects = is_no_harm or name == "picture"
+      holds(is_open == expects, "it is opened or not as it should be: ", what.shortened())
+      if is_open {
+        let k = stack(Keeps.Keep)
+        let came = Keeps.recall(e.vault, &k)
+        if name == "picture" and not is_no_harm {
+          let wanted: Keeps.Recalled = match how {
+            shut, held { .closed }
+            gone { .nothing }
+            else { .set_aside }
+          }
+          holds(came == wanted, "the settings are said to be what they are: ", what.shortened())
+          if how == .empty or how == .cut {
+            let aside = print_of(&own, part, if how == .empty then "picture.old-1" else "picture.old-2")
+            holds(is_same(aside, before[3]), "the old settings lie beside: ", what.shortened())
+          }
+        }
+        close(&e)
+      } else {
+        let why = e.vault.trouble.why
+        let wanted: WholeFiles.Why = match how {
+          shut, held { .closed }
+          gone { .orphan }
+          else { .strange }
+        }
+        // What the system sealed does not say that it was cut, it only does not open.
+        holds(
+          why == wanted or (how == .cut and name == "key" and why == .sealed),
+          "the reason is right: ",
+          what.shortened(),
+        )
+        // Whatever the program does until it ends, it writes nothing.
+        holds(not Engines.save(&e), "nothing is kept over it: ", what.shortened())
+        Engines.stop(&e)
+      }
+      for i in 0..4 {
+        holds(is_same(before[i], print_of(&own, part, of_device[i])), "the files are as they were: ", what.shortened())
+      }
+      mend(&own, part, name, how, count, lock)
+      holds(is_same(whole, print_of(&own, part, name)), "its bytes are the ones from before: ", what.shortened())
+      holds(reads_all(&own, part, 3), "all is read again after: ", what.shortened())
+    }
+  }
+}
+
+// ---- Words that a program did not write to their end
+
+positional fn torn(own: &Room) {
+  let part: [u8] = "torn"
+  begin_device(&own, part)
+  let count = copy_in(&own, part, "words")
+  // Half of another part behind it, as when the program ends in the middle.
+  for i in 0..60 { own.kept[count + i] = if i == 2 then 1 else 7 else { return } }
+  put_back(&own, part, "words", sat(count + 60))
+  let before = print_of(&own, part, "words")
+  let e = &own.engine
+  holds(
+    open(&own, &e, part) and e.was_torn and e.circle.lines_count == 3,
+    "the words before the torn part are there",
+    "",
+  )
+  holds(is_same(before, print_of(&own, part, "words.old-1")), "the torn file lies beside", "")
+  write_line(&e, 4, "after it")
+  holds(Engines.save(&e), "and it goes on", "")
+  close(&e)
+  holds(reads_all(&own, part, 4), "with all of it", "")
+}
+
+// ---- Folders that may not be written to
+
+positional fn folders(own: &Room) {
+  let part: [u8] = "folder"
+  let place = stack([u8; 1200])
+  let path = path_of(own, part, "", &place)
+  begin_device(&own, part)
+  let before = stack([Print; 4])
+  for i in 0..4 { before[i] = print_of(&own, part, of_device[i]) }
+  Blocks.shut_folder(plain(path), true)
+  let e = &own.engine
+  holds(not open(&own, &e, part), "nobody works where nothing can be kept", "")
+  holds(e.vault.trouble.why == .full, "and the reason is right", "")
+  Blocks.shut_folder(plain(path), false)
+  for i in 0..4 {
+    holds(is_same(before[i], print_of(&own, part, of_device[i])), "its files are as they were: ", of_device[i])
+  }
+  holds(reads_all(&own, part, 3), "all is read again after a folder without the right to write", "")
+  // While it runs the right goes away and comes back.
+  holds(open(&own, &e, part), "it opens again", "")
+  write_line(&e, 4, "said meanwhile")
+  Blocks.shut_folder(plain(path), true)
+  holds(not Engines.save(&e) and e.cannot_keep, "it says that it cannot keep what is new", "")
+  holds(is_same(before[1], print_of(&own, part, "device")), "the device is as it was", "")
+  Blocks.shut_folder(plain(path), false)
+  write_line(&e, 5, "and after it")
+  holds(Engines.save(&e) and not e.cannot_keep, "it keeps all of it once it can", "")
+  close(&e)
+  holds(reads_all(&own, part, 5), "nothing of that is missing", "")
+  // One without anything in it.
+  let empty = path_of(own, "empty", "", &place)
+  let _ = Os.make_dir(path = address(empty))
+  Blocks.shut_folder(plain(empty), true)
+  holds(not open(&own, &e, "empty"), "nothing begins where nothing can be kept", "")
+  Blocks.shut_folder(plain(empty), false)
+  holds(not print_of(&own, "empty", "key").is_there, "and no key was made there", "")
+}
+
+// ---- Two at once
+
+struct Twin { line: [u8; 1600] count: u32 in 0..=1600 out: [u8; 200] out_count: i64 done: u32 }
+fn run_twin(given: ptr) -> u32 {
+  let t = &Twin(given)
+  let code = stack([u32; 1])
+  let got = Surroundings.run(t.line[0..t.count], &t.out, 20000, code) else 0
+  t.out_count = i64(min(got, 200))
+  let _ = atomic_exchange(u32, address(t.done), 1)
+  return 0
+}
+
+positional fn twins(own: &Room) {
+  for turn in 0..12u32 {
+    let name = stack(Texts.Writer(to = stack([u8; 20])))
+    name.write("twin")
+    name.write_number(turn)
+    let place = stack([u8; 1200])
+    let path = plain(path_of(own, name.shortened(), "", &place))
+    let two = stack([Twin; 2])
+    for i in 0..2 {
+      let w = stack(Texts.Writer(to = two[i].line))
+      Blocks.write_path(&w, own.own[0..own.own_count])
+      w.write(" key ")
+      Blocks.write_path(&w, path)
+      w.write("\0")
+      two[i].count = u32(min(length(w.shortened()), 1600))
+    }
+    for i in 0..2 { let _ = Surroundings.thread(address(run_twin), address(two[i]), 1 << 20) }
+    for _ in 0..4000 {
+      if atomic_add(u32, address(two[0].done), 0) == 1 and atomic_add(u32, address(two[1].done), 0) == 1 { break }
+      Os.sleep_ms(milliseconds = 5)
+    }
+    let a = two[0].out[0..u32(clamp(two[0].out_count, 0, 200))]
+    let b = two[1].out[0..u32(clamp(two[1].out_count, 0, 200))]
+    holds(length(a) >= 64 and a == b, "two that start at once have one key in ", name.shortened())
+  }
+  // Only one of them works there, for both would write over each other.
+  let part: [u8] = "alone"
+  begin_device(&own, part)
+  let before = stack([Print; 4])
+  for i in 0..4 { before[i] = print_of(&own, part, of_device[i]) }
+  holds(open(&own, &own.other, part), "the first one opens it", "")
+  holds(
+    not open(&own, &own.engine, part) and own.engine.vault.trouble.why == .taken,
+    "the second one is told of the first",
+    "",
+  )
+  for i in 0..4 { holds(is_same(before[i], print_of(&own, part, of_device[i])), "and changes nothing: ", of_device[i]) }
+  close(&own.other)
+  holds(reads_all(&own, part, 3), "after the first one it opens", "")
+}
+
+// ---- A program that is killed while it writes
+
+struct Busy { engine: Engines.Engine }
+cell dies_after
+
+fn run_death(given: ptr) -> u32 {
+  Os.sleep_ms(milliseconds = u32(load(u64, address(dies_after)) & 0xFFFF))
+  Blocks.die()
+  return 0
+}
+
+// Writes words and keeps them, one after the other, takes some back, and is killed in the middle. It says each number once
+// that is on the disk.
+positional fn be_busy(folder: [u8], after: u64) -> u32 {
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Busy; 1], &arena.source)[0] else { return 1 }
+  let e = &own.engine
+  if not Engines.open(&e, folder) { return 3 }
+  if e.circle.name.count == 0 and (not Circles.begin(&e.circle, "Ada", 10, "") or not Engines.save(&e)) { return 4 }
+  store(u64, address(dies_after), after)
+  let _ = Surroundings.thread(address(run_death), null, 1 << 20)
+  var n: u64 = e.circle.lines_count
+  while true bound 1 << 20 else { return 5 } {
+    n = sat(n + 1)
+    let w = stack(Texts.Writer(to = stack([u8; 600])))
+    w.write_number(n)
+    for i in 0..n % 90 { w.write(" word") }
+    write_line(&e, n, w.shortened())
+    // As if somebody had said it better, so that all of them are written anew.
+    if n % 5 == 0 { e.circle.lines_dirty = true }
+    if not Engines.save(&e) { return 6 }
+    let told = stack(Texts.Writer(to = stack([u8; 24])))
+    told.write_number(n)
+    told.write("\n")
+    let _ = Os.out(text = told.shortened())
+  }
+  return 0
+}
+
+positional fn killed(own: &Room) {
+  let part: [u8] = "killed"
+  let place = stack([u8; 1200])
+  let path = plain(path_of(own, part, "", &place))
+  var last: u64 = 0
+  var torn_: u64 = 0
+  for turn in 0..60u32 {
+    let w = stack(Texts.Writer(to = stack([u8; 1600])))
+    Blocks.write_path(&w, own.own[0..own.own_count])
+    w.write(" busy ")
+    Blocks.write_path(&w, path)
+    w.write(" ")
+    w.write_number(30 + turn * 37 % 170)
+    w.write("\0")
+    let out = &own.kept[0..1 << 20]
+    let code = stack([u32; 1])
+    let count = Surroundings.run(w.shortened(), &out, 20000, code) else 0
+    // The last whole line that it said.
+    var end: u64 = min(count, 1 << 20)
+    while end > 0 and out[end - 1] != '\n' bound 1 << 20 { end = sat(end - 1) }
+    var from: u64 = sat(max(end, 1) - 1)
+    while from > 0 and out[from - 1] != '\n' bound 1 << 20 { from = sat(from - 1) }
+    if end > from { last = max(last, Texts.parse_u64(text = out[from..end - 1]) else 0) }
+    let e = &own.engine
+    holds(open(&own, &e, part), "it opens after it was killed", "")
+    if e.was_torn { torn_ = sat(torn_ + 1) }
+    holds(e.circle.lines_count >= last, "what was on the disk is there after it was killed", "")
+    var is_good = true
+    for i in 0..e.circle.lines_count {
+      let line = Circles.words_of(e.circle, e.circle.lines[i])
+      let blank = Texts.find(text = line, part = " ") else length(line)
+      let number = Texts.parse_u64(text = line[0..blank] else "") else 0
+      if number != u64(i) + 1 { is_good = false }
+    }
+    holds(is_good, "and all of it in its order", "")
+    last = e.circle.lines_count
+    close(&e)
+    if e.vault.trouble.why != .none { break }
+  }
+  let w = stack(Texts.Writer(to = stack([u8; 100])))
+  w.write("killed 60 times, lines kept ")
+  w.write_number(last)
+  w.write(", ends that were torn ")
+  w.write_number(torn_)
+  say(w.shortened(), "", "")
+}
+
+// ---- The host
+
+// Starts the host, which ends once it has opened all. Returns whether it could.
+positional fn host_runs(own: &Room, part: [u8]) -> bool {
+  let place = stack([u8; 1200])
+  let w = stack(Texts.Writer(to = stack([u8; 1900])))
+  Blocks.write_path(&w, own.host[0..own.host_count])
+  w.write(" ")
+  Blocks.write_path(&w, plain(path_of(own, part, "", &place)))
+  w.write(" --near --port 18991 --once\0")
+  let out = stack([u8; 2000])
+  let code = stack([u32; 1])
+  let _ = Surroundings.run(w.shortened(), &out, 20000, code)
+  return code[0] == 0
+}
+
+positional fn hosts(own: &Room) {
+  let part: [u8] = "host"
+  holds(host_runs(&own, part), "a new host starts", "")
+  for name in of_host { holds(print_of(&own, part, name).is_there, "it has made ", name) }
+  holds(host_runs(&own, part), "it starts again", "")
+  for name in of_host {
+    for how in harms {
+      let what = stack(Texts.Writer(to = stack([u8; 80])))
+      what.write("the host's ")
+      what.write(name)
+      what.write(name_of(how))
+      // An invitation that is gone is made anew: the start ended before it was there.
+      if how == .gone and name != "key" { continue }
+      let count = copy_in(&own, part, name)
+      let whole = print_of(&own, part, name)
+      let lock = stack([u64; 1])
+      if not harm(&own, part, name, how, count, lock) {
+        holds(false, "the harm could not be done: ", what.shortened())
+        mend(&own, part, name, how, count, lock)
+        continue
+      }
+      let before = stack([Print; 3])
+      for i in 0..3 { before[i] = print_of(&own, part, of_host[i]) }
+      let is_no_harm = how == .held and Os.system != "win"
+      holds(host_runs(&own, part) == is_no_harm, "the host starts or not as it should: ", what.shortened())
+      for i in 0..3 {
+        holds(is_same(before[i], print_of(&own, part, of_host[i])), "its files are as they were: ", what.shortened())
+      }
+      mend(&own, part, name, how, count, lock)
+      holds(is_same(whole, print_of(&own, part, name)), "its bytes are the ones from before: ", what.shortened())
+      holds(host_runs(&own, part), "it starts again after: ", what.shortened())
+    }
+  }
+  // Groups without the state that says whose they are.
+  let place = stack([u8; 1200])
+  let count = copy_in(&own, part, "state")
+  let _ = Surroundings.keep_file(path_of(own, part, "groups/0011", &place), "words of friends")
+  let _ = Surroundings.remove_file(path_of(own, part, "state", &place))
+  holds(not host_runs(&own, part), "a host with groups and no state does not start", "")
+  holds(not print_of(&own, part, "state").is_there, "and makes none", "")
+  put_back(&own, part, "state", count)
+  // A folder that it may not write to.
+  let path = path_of(own, part, "", &place)
+  let before = print_of(&own, part, "state")
+  Blocks.shut_folder(plain(path), true)
+  holds(not host_runs(&own, part), "a host that can keep nothing does not start", "")
+  Blocks.shut_folder(plain(path), false)
+  holds(is_same(before, print_of(&own, part, "state")), "its state is as it was", "")
+}
+
+// Says the digest of the key of a folder: for two that start at once.
+positional fn say_key(folder: [u8]) -> u32 {
+  let v = stack(Vaults.Vault)
+  if not Vaults.open(&v, folder) { return 1 }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = v.key, out = digest)
+  let w = stack(Texts.Writer(to = stack([u8; 100])))
+  w.write_hex(digest)
+  w.write("\n")
+  let _ = Os.out(text = w.shortened())
+  return 0
+}
+
+entry(start: ptr) -> u32 {
+  Native.begin()
+  let words = stack([[u8; 1024]; 3])
+  let first = Os.argument(start = start, index = 1, to = &words[1]) else { return 2 }
+  let second = Os.argument(start = start, index = 2, to = &words[2]) else { return 2 }
+  if first == "key" { return say_key(second) }
+  if first == "busy" {
+    let third = stack([u8; 1024])
+    return be_busy(second, Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &third) else "") else 50)
+  }
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let mine = Os.own_path(to = &words[0]) else { return 1 }
+  own.folder_count = u32(min(length(first), 600))
+  for i in 0..own.folder_count { own.folder[i] = first[i] else 0 }
+  own.host_count = u32(min(length(second), 600))
+  for i in 0..own.host_count { own.host[i] = second[i] else 0 }
+  own.own_count = u32(min(length(mine), 600))
+  for i in 0..own.own_count { own.own[i] = mine[i] else 0 }
+  device(&own)
+  torn(&own)
+  folders(&own)
+  twins(&own)
+  killed(&own)
+  hosts(&own)
+  let w = stack(Texts.Writer(to = stack([u8; 100])))
+  w.write_number(load(u64, address(trials)))
+  w.write(" things tried, of which did not hold: ")
+  w.write_number(load(u64, address(failures)))
+  say(w.shortened(), "", "")
+  return if load(u64, address(failures)) == 0 then 0 else 1
+}

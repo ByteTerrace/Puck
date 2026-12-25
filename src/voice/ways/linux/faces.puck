@@ -9,6 +9,7 @@ import Devices
 import LinuxPads
 import Os
 import Previews
+import Surroundings
 import Texts
 import Utf8
 import Wishes
@@ -1036,17 +1037,13 @@ export positional fn start_with_system(line: [u8], on: bool) -> bool {
   path.write("/puck-voice.desktop\0")
   let whole_path = path.shortened()
   if length(whole_path) >= 1024 { return false }
-  let _ = Os.remove(path = address(whole_path))
-  if not on { return true }
-  let file = Os.open_new(path = address(whole_path))
-  if file == 0 { return false }
+  if not on { return Os.remove(path = address(whole_path)) or Os.absent() }
   let text = stack(Texts.Writer(to = stack([u8; 2048])))
   text.write("[Desktop Entry]\nType=Application\nName=Puck voice\nExec=")
   text.write(line)
   text.write("\n")
-  let is_kept = Os.write(file = file, bytes = text.shortened())
-  Os.close(file = file)
-  return is_kept
+  // Whole or not at all, and the old one stays if this cannot be written.
+  return Surroundings.keep_file(whole_path, text.shortened())
 }
 
 /// The hour and minute of a time in seconds since 1970 where this machine is, and how many days ago it was.

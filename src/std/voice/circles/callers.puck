@@ -22,6 +22,7 @@ export struct Caller {
   pause: u64 = second
   asked: u64 = 0                   /// When the host was asked last whether it is there, and heard of last.
   heard: u64 = 0
+  tried: u64 = 0                   /// When a host that is full was asked again.
   knocked: u64 = 0                 /// The same for datagrams.
   answered: u64 = 0
   sent: u64 = 0
@@ -132,6 +133,10 @@ export positional fn pump(c: &Circles.Circle, k: &Caller) {
   if sat(now - k.heard) > 40 * second {
     drop(&c, &k, now)
     return
+  }
+  if c.host_is_full and sat(now - k.tried) > 5 * second {
+    k.tried = now
+    Circles.try_again(&c)
   }
   // Keeps the way for datagrams open, and finds out whether there is one: often at first and then every 5 seconds.
   let pause = if k.answered == 0 and k.sent < 10 then second / 4 else 5 * second

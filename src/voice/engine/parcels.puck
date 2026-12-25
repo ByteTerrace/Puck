@@ -541,6 +541,8 @@ positional fn step_down(p: &Parcels, c: &Circles.Circle, j: &Job, now: u64) -> b
 // Closes what is over, and says a file that went out in its room.
 positional fn end_job(p: &Parcels, c: &Circles.Circle, j: &Job) -> bool {
   if not j.is_over and not j.has_failed { return false }
+  // The message about a file waits until there is a place for it.
+  if j.is_over and j.way == .up and Circles.is_waiting_full(c) { return true }
   if j.file != 0 { Os.close(file = j.file) }
   j.file = 0
   if j.has_failed {

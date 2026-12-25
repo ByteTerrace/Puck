@@ -333,18 +333,39 @@ export function voice(program, canvas, field, files) {
   };
 }
 
-// Keeps the files of the program in this browser: what changed in one turn goes in one transaction.
-export async function keep(files, folder) {
+// Keeps the files of the program in this browser. What changed in one turn goes in one transaction, so all of it is there or
+// none. If the browser takes it not, it is tried again every three seconds with what has changed since, and [tell] hears why.
+// What cannot be read stops the page: with nothing in its memory the program would begin anew over it.
+export async function keep(files, folder, tell) {
+  // Two pages would write over each other's files.
+  const is_alone = !navigator.locks || await new Promise(done => {
+    navigator.locks.request('puck.voice', { ifAvailable: true }, lock => { done(lock !== null); return lock && new Promise(() => {}); }).catch(() => done(true));
+  });
+  if (!is_alone) throw new Error('it is open in another window or tab. Close that one first');
   const asks = request => new Promise((done, fails) => { request.onsuccess = () => done(request.result); request.onerror = () => fails(request.error); });
   const opens = indexedDB.open('puck.voice', 1);
   opens.onupgradeneeded = () => opens.result.createObjectStore('files');
   const base = await asks(opens), all = base.transaction('files').objectStore('files');
-  const [keys, values] = [await asks(all.getAllKeys()), await asks(all.getAll())];
+  const [keys, values] = await Promise.all([asks(all.getAllKeys()), asks(all.getAll())]);
+  if (keys.length !== values.length) throw new Error('the browser gave only a part of it');
   keys.forEach((key, i) => files.put(key, values[i]));
+  navigator.storage?.persist?.().catch(() => {});
+  const waiting = new Map();
+  let timer = 0;
+  const write = () => {
+    clearTimeout(timer); timer = 0;
+    const now = [...waiting], fails = why => { tell(`What is new is not kept: ${why?.message ?? 'the browser does not say why'}. Do not close this until it works.`); timer ||= setTimeout(write, 3000); };
+    try {
+      const change = base.transaction('files', 'readwrite', { durability: 'strict' }), to = change.objectStore('files');
+      for (const [path, bytes] of now) if (bytes) to.put(bytes, path); else to.delete(path);
+      change.oncomplete = () => { for (const [path, bytes] of now) if (waiting.get(path) === bytes) waiting.delete(path); if (!waiting.size) tell(''); };
+      change.onabort = () => fails(change.error);
+    } catch (error) { fails(error); }
+  };
   files.listeners.push(changed => {
     const own = changed.filter(([path]) => path.startsWith(folder) && !/\.[0-9a-f]{16}$/.test(path));
     if (!own.length) return;
-    const to = base.transaction('files', 'readwrite').objectStore('files');
-    for (const [path, bytes] of own) if (bytes) to.put(bytes, path); else to.delete(path);
+    for (const [path, bytes] of own) waiting.set(path, bytes);
+    write();
   });
 }
