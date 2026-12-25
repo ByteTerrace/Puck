@@ -44,10 +44,13 @@ export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
     if own.room == null or own.play == null { return false }
   }
   let rung = s.bell
-  let count = if s.rate == 0 then 0 else min(sound_room(at = own.room, rate = s.rate), 960)
+  let hungry = if s.rate == 0 then 0 else sound_room(at = own.room, rate = s.rate)
+  let count = min(hungry, 960)
   if count != 0 {
-    s.take(way = &own.way, to = &own.samples[0..count])
-    play(at = own.play, from = address(own.samples), count = count, rate = s.rate)
+    // The page is to have 80 ms ([page.js](../stub/web/page.js)).
+    let waits = sat(u64(s.rate) * 8 / 100 - hungry)
+    let some = s.take(way = &own.way, to = &own.samples[0..count], hungry = hungry, ahead = waits)
+    if some != 0 { play(at = own.play, from = address(own.samples), count = u32(some), rate = s.rate) }
   }
   let _ = host.wait(word = address(s.bell), expected = rung, timeout = if s.rate == 0 then 1000000000 else 10000000)
   return true

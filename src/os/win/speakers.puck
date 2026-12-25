@@ -73,8 +73,8 @@ export fn sound(host: Host, entries: Entries, out: &[u8; 4096], stage: ptr) -> b
       return true
     }
     let samples = view_from_pointer(&[i16x2], ptr(to[0]), count)
-    s.take(way = &b.way, to = &samples)
-    let _ = release_buffer(at = method(b.render, 4), of = b.render, frames = count, flags = 0)
+    let some = s.take(way = &b.way, to = &samples, hungry = count, ahead = waits[0])
+    let _ = release_buffer(at = method(b.render, 4), of = b.render, frames = u32(some), flags = 0)
   }
   let _ = host.wait(word = address(s.bell), expected = atomic_add(u32, address(s.bell), 0), timeout = 5000000)
   return true
@@ -142,7 +142,7 @@ fn open(entries: Entries, b: &Block, rate: u32) -> bool {
   b.frames = frames[0]
   if start_or_stop(at = method(b.client, 10), of = b.client) < 0 { return false }
   b.rate = rate
-  b.way = Stages.Way(part = 0, begun = false, least = 0, left = 0)
+  b.way = Stages.Way()
   return true
 }
 

@@ -300,7 +300,7 @@ const shake = (index, low, high, left, right) => {
 
 // The samples of the world, one piece behind the other. A browser plays nothing before the player has touched the page.
 const speaker = {
-  ahead: 0.08,
+  ahead: 0.08,         // Known to src/page/web.puck too.
   end: 0,
   wake() { if (this.context?.state === 'suspended') this.context.resume().catch(() => {}); },
   open(rate) {
