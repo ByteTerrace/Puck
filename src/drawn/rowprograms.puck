@@ -522,6 +522,73 @@ positional fn put_hit(p: &Program, name: [u8], place: [u8]) {
   put_number(&p, &p.sheet, p.hit)
 }
 
+// Calls each function in a line behind [before], and puts what it says into `h`. Returns whether one of them writes.
+positional fn put_calls(p: &Program, uses: [Uses], before: [u8]) -> bool {
+  let to = &p.sheet
+  var writes = false
+  for k: u32 in 0..length(uses) {
+    let own = uses[k]
+    let row = p.rows.get(k) else { break }
+    writes = writes or is_writer(row.does)
+    to.put(before)
+    to.count("h = wrap(h * 31 + f", k)
+    to.put("(a = a")
+    if own.b { to.put(", b = b") }
+    if own.k { to.put(", k = k") }
+    if own.d { to.put(", d = d") }
+    to.put("))\n")
+  }
+  return writes
+}
+
+// Takes each element into `h`, behind the head of a loop in [before].
+positional fn put_sum(p: &Program, before: [u8]) {
+  p.sheet.put(before)
+  p.sheet.put(if p.bits == 64 then " { h = wrap((h * 31 + wrap(u32(z))) * 31 + wrap(u32(z >> 32))) }\n"
+      else " { h = wrap(h * 31 + wrap(u32(z))) }\n")
+}
+
+// A `property` that has the functions say the same of views that begin or end where memory does, with pages that are not
+// there beside them, and of copies in the middle of buffers.
+positional fn write_property(p: &Program, uses: [Uses]) {
+  let to = &p.sheet
+  to.put("fn each(a: &[")
+  put_type(&p, &p.sheet)
+  to.put("], b: [")
+  put_type(&p, &p.sheet)
+  to.put("], k: ")
+  put_type(&p, &p.sheet)
+  to.put(", d: u32) -> u32 {\n  var h: u32 = 0\n")
+  let _ = put_calls(&p, uses, "  ")
+  put_sum(&p, "  for z in a")
+  to.put("  return h\n}\nproperty(")
+  for k in 0..2 {
+    to.put(if k == 0 then "a: [" else "b: [")
+    put_type(&p, &p.sheet)
+    to.count("; ", p.longest)
+    to.count(if k == 0 then "], n: u32 in 0..=" else "], m: u32 in 0..=", p.longest)
+    to.put(", ")
+  }
+  to.put("ends: bool, k: ")
+  put_type(&p, &p.sheet)
+  to.put(", d: u32 in 0..=40) {\n")
+  for k in 0..2 {
+    to.put(if k == 0 then "  let x = view_from_pointer(&[" else "  let y = view_from_pointer([")
+    put_type(&p, &p.sheet)
+    to.put(if k == 0 then "], address(a) + (if ends then " else "], address(b) + (if ends then ")
+    to.count("", p.longest)
+    to.put(if k == 0 then " - n else 0) * size(" else " - m else 0) * size(")
+    put_type(&p, &p.sheet)
+    to.put(if k == 0 then "), n)\n" else "), m)\n")
+    to.put(if k == 0 then "  let one = stack([" else "  let two = stack([")
+    put_type(&p, &p.sheet)
+    to.count("; ", wrap(p.longest + 16))
+    to.put(if k == 0 then "])\n  let u = &one[3..3 + n]\n  for i in 0..n { u[i] = x[i] }\n"
+        else "])\n  let v = &two[5..5 + m]\n  for i in 0..m { v[i] = y[i] }\n")
+  }
+  to.put("  each(a = u, b = v, k = k, d = d) == each(a = x, b = y, k = k, d = d)\n}\n")
+}
+
 positional fn write_all(p: &Program, uses: [Uses]) {
   let to = &p.sheet
   let any_b = any(for one in uses { one.b })
@@ -599,22 +666,8 @@ positional fn write_all(p: &Program, uses: [Uses]) {
   }
   to.put("    let a = &one[s..s + n]\n")
   if any_b { to.put(if p.is_shared then "    let b = one[e..e + m]\n" else "    let b = two[e..e + m]\n") }
-  var writes = false
-  for k: u32 in 0..length(uses) {
-    let own = uses[k]
-    let row = p.rows.get(k) else { break }
-    writes = writes or is_writer(row.does)
-    to.count("    h = wrap(h * 31 + f", k)
-    to.put("(a = a")
-    if own.b { to.put(", b = b") }
-    if own.k { to.put(", k = k") }
-    if own.d { to.put(", d = d") }
-    to.put("))\n")
-  }
-  if writes {
-    to.put(if p.bits == 64 then "    for z in one { h = wrap((h * 31 + wrap(u32(z))) * 31 + wrap(u32(z >> 32))) }\n"
-        else "    for z in one { h = wrap(h * 31 + wrap(u32(z))) }\n")
-  }
+  let writes = put_calls(&p, uses, "    ")
+  if writes { put_sum(&p, "    for z in one") }
   to.put("  }\n  return h\n}\n")
 }
 
@@ -924,7 +977,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let written = p.sheet.text.used()
   p.sheet = whole
   p.sheet.begin(room)
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  p.sheet.put("/// Drawn by src/drawn.\nraw module Made\n")
   if p.uses_sets { p.sheet.put("import BitSets\n") }
   if p.uses_lists { p.sheet.put("import Lists\n") }
   if p.uses_queues { p.sheet.put("import Queues\n") }
@@ -944,5 +997,6 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.sheet.count(", deep = 1) == ", run(&p, q))
     p.sheet.put("\n")
   }
-  p.sheet.put("}\n")
+  p.sheet.put("}\n\n")
+  write_property(&p, uses[0..count])
 }
