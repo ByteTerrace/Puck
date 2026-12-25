@@ -140,7 +140,12 @@ const lines: [Line] = [
   (
     "compose",
     false,
-    "puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans"
+    "puckc compose <path>... [--out <dir>] [--platform web]"
+  ),
+  (
+    "compose",
+    false,
+    "                                          Build and store plans under <dir>/o. Derive migrations from prior plans"
   ),
   (
     "compose",
@@ -152,7 +157,9 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
-  ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
+  ("page", false, "puckc page [--out <dir>]                  Write a page for a server of files under <dir>, else out/page: the"),
+  ("page", false, "                                          compiler as WebAssembly, which compiles and plays the worlds there."),
+  ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
   ("link", false, "           [--reference <dir>]"),
   (
     "link",

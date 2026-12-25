@@ -1,0 +1,95 @@
+/// `puckc page`: a folder for a server of files, whose page has the compiler in it, compiles the worlds of the checkout
+/// there and plays them.
+raw module WebPages
+import Builds
+import Linking
+import Lists
+import Messages
+import Resources
+import Sessions
+import Shell
+import Supplies
+import Texts
+import Workspace
+
+// The parts of the two programs, with a space between them.
+const compiler: [u8] = "/src/puckc /src/compiler /src/std /src/stub/gates.puck /src/stub/faults.puck /src/stub/cas.puck /src/stub/installs.puck /src/stub/terminal.puck /src/stub/test-root/root.puck /src/stub/web"
+const player: [u8] = "/src/player /src/node/plans.puck /src/node/inputs.puck /src/node/refusals.puck /src/stub/test-root/root.puck /src/stub/web"
+
+/// Does the command with these arguments and returns its exit code.
+export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let home = Workspace.home(&m)
+  if home == "" {
+    return Workspace.refuse(first = "page needs the checkout, whose sources the page has", second = "", third = "")
+  }
+  var out = m.room.joined([home, "/out/page"])
+  if length(words) == 2 and (words[0]).text == "--out" {
+    out = (words[1]).text
+  } else if length(words) > 0 {
+    return Workspace.refuse(first = "page takes `--out` with a folder, or nothing", second = "", third = "")
+  }
+  let code = link(&m, home, compiler, m.room.joined([out, "/puckc.wasm"]))
+  if code != 0 { return code }
+  let other = link(&m, home, player, m.room.joined([out, "/player.wasm"]))
+  if other != 0 { return other }
+  for name in stack(["/index.html", "/page.js"]) {
+    let from = m.room.joined([home, "/src/stub/web", name])
+    let text = m.read(from) else { return Workspace.cannot(&m, "read", from) }
+    if not put(&m, m.room.joined([out, name]), text) { return 1 }
+  }
+  let all = stack(Lists.List(u8))
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(m.room.joined([home, "/src/std"]), ".puck", &files)
+  m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
+  // What is known of the lines with `=>` in the library: to find it out again takes ten seconds.
+  m.room.push(&files, Shell.Path(text = m.room.joined([home, "/bootstrap/seed/lines"])))
+  for one in files.used() {
+    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+    add(&m.room, &all, one.text[length(home)..] else one.text, text)
+  }
+  return if put(&m, m.room.joined([out, "/sources"]), all.used()) then 0 else 1
+}
+
+// Puts a line with the path and the bytes of [text] behind [to], and then the text.
+positional fn add(room: &Supplies.Supply, to: &Lists.List(u8), path: [u8], text: [u8]) {
+  room.push_all(&to, path)
+  room.push(&to, ' ')
+  room.push_number(&to, length(text))
+  room.push(&to, '\n')
+  room.push_all(&to, text)
+}
+
+positional fn put(m: &Shell.Shell, path: [u8], bytes: [u8]) -> bool {
+  if not m.write(path, bytes, false) {
+    let _ = Workspace.cannot(&m, "write", path)
+    return false
+  }
+  Shell.say(path)
+  Shell.say("\n")
+  return true
+}
+
+// Links the program of the paths [parts] of the checkout.
+positional fn link(m: &Shell.Shell, home: [u8], parts: [u8], to: [u8]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  let rest = stack(Texts.Cursor(rest = parts))
+  while length(rest.rest) > 0 bound 64 {
+    m.room.push(&paths, Shell.Path(text = m.room.joined([home, rest.read_part(' ')])))
+  }
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
+  if not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  if Messages.say(&m, &s) { return 1 }
+  let who = stack(Resources.Identity)
+  let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), .web, false, &who)
+  s.close()
+  if file == "" { return 1 }
+  return if put(&m, to, file) then 0 else 1
+}
