@@ -1,0 +1,30 @@
+/// Where a name gets a value that nobody knows, only that mistake is told. Nobody knows either if the name would lead
+/// to a place that can be written.
+module AndNothingMore
+import Memory
+
+struct Item { count: u32 in 1..=4 = 1 next: u32 }
+
+fn leads() -> u32 {
+  let all = nothing()  // says N001
+  let one = &all[0]
+  one = Item(next = 3)
+  one.next = 4
+  let next = &one.next
+  next = 5
+  return next
+}
+
+fn counts() -> u32 {
+  let x = nothing()  // says N001
+  x += 1
+  wrap(x -= 1)
+  return x
+}
+
+fn room_for(source: &Memory.Source) -> bool {
+  let all = room([Item; 4], &source) else { return false }  // says A003
+  let one = &all[0]
+  one = Item(next = 3)
+  return true
+}

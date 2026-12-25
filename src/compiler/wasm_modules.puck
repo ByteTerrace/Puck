@@ -6,10 +6,12 @@
 /// functions. What a browser would refuse is refused here, and so is what this compiler never writes.
 module WasmModules
 import Edited
+import Graphs
 import Lists
 import Merged
 import ModuleHeads
 import Pir
+import Readers
 import Spans
 import Supplies
 import Texts
@@ -22,19 +24,19 @@ import WasmRules
 const nowhere: u32 = Pir.nowhere
 
 // What a function takes and gives, by letters.
-positional fn read_shape(room: &Supplies.Supply, b: &WasmBytes.Reader) -> WasmReader.Shape {
+positional fn read_shape(room: &Supplies.Supply, b: &Readers.Reader) -> WasmReader.Shape {
   let types = stack(Lists.List(u8))
-  let first = b.number_of(32)
+  let first = b.leb(32)
   for _ in 0..first bound greatest(u32) {
     if b.cut { break }
     room.push(&types, WasmBytes.letter_of(b.byte()))
   }
   let middle = types.count
-  for _ in 0..b.number_of(32) bound greatest(u32) {
+  for _ in 0..b.leb(32) bound greatest(u32) {
     if b.cut { break }
     room.push(&types, WasmBytes.letter_of(b.byte()))
   }
-  if any(for one in types.used() { one == 0 }) { b.cut = true }
+  if any(for one in types.used() { one == 0 }) { b.refuse() }
   return WasmReader.Shape(takes = types.used()[0..middle] else "", gives = types.used()[middle..] else "")
 }
 
@@ -48,18 +50,18 @@ positional fn put_types(room: &Supplies.Supply, m: &Pir.Module, letters: [u8]) -
 positional fn read_imports(
   w: &WasmReader.Work,
   room: &Supplies.Supply,
-  b: &WasmBytes.Reader,
+  b: &Readers.Reader,
   of: &Pir.Module,
   m: &Pir.Module,
 ) {
   var slot: u32 = 0
-  for _ in 0..b.number_of(32) bound greatest(u32) {
+  for _ in 0..b.leb(32) bound greatest(u32) {
     if b.cut { return }
-    let library = b.text_of()
-    let name = b.text_of()
+    let library = WasmBytes.text_of(&b)
+    let name = WasmBytes.text_of(&b)
     let sort = b.byte()
     if sort == u8(WasmBytes.Sort.function) {
-      let shape = w.shapes.get(clamp(b.number_of(32))) else WasmReader.Shape()
+      let shape = w.shapes.get(clamp(b.leb(32))) else WasmReader.Shape()
       if w.functions.count == 0 {
         w.must(library == "env" and name == "fault" and shape.takes == "l" and shape.gives == "", "it takes no `fault`")
         room.push(&w.functions, WasmReader.Function(shape = shape))
@@ -94,12 +96,12 @@ positional fn read_imports(
     } else if sort == u8(WasmBytes.Sort.table) {
       let is_plain = b.byte() == WasmBytes.any_function and b.byte() == WasmBytes.has_long_addresses
       w.must(library == "env" and name == "table" and is_plain, "it has another table")
-      let _ = b.number_of(64)
+      let _ = b.leb(64)
       w.has_table = true
     } else if sort == u8(WasmBytes.Sort.memory) {
       w.must(library == "env" and name == "memory" and b.byte() == memory_flags, "it has another memory")
-      let least = b.number_of(64)
-      w.must(least == 0 and b.number_of(64) <= 1 << 48, "its memory has other limits")
+      let least = b.leb(64)
+      w.must(least == 0 and b.leb(64) <= 1 << 48, "its memory has other limits")
     } else {
       let own = WasmBytes.globals[w.globals] else ""
       let is_stack: u8 = if w.globals == WasmBytes.global_stack then 1 else 0
@@ -113,7 +115,7 @@ positional fn read_imports(
 }
 
 // Whether [b] goes on with the global [which] alone, as the place of something.
-positional fn is_at(b: &WasmBytes.Reader, which: u8) -> bool {
+positional fn is_at(b: &Readers.Reader, which: u8) -> bool {
   let n = stack(WasmRules.Next)
   WasmRules.next(&b, &n)
   if n.op != .global_get or n.number != which { return false }
@@ -132,7 +134,7 @@ positional fn read_section(
   w: &WasmReader.Work,
   room: &Supplies.Supply,
   section: WasmBytes.Section,
-  s: &WasmBytes.Reader,
+  s: &Readers.Reader,
   of: &Pir.Module,
   m: &Pir.Module,
   parts: &Parts,
@@ -140,7 +142,7 @@ positional fn read_section(
   match section {
     named { }
     types {
-      for _ in 0..s.number_of(32) bound greatest(u32) {
+      for _ in 0..s.leb(32) bound greatest(u32) {
         w.must(s.byte() == WasmBytes.function_type and not s.cut, "a type is none of a function")
         if w.refusal != "" { break }
         room.push(&w.shapes, read_shape(&room, &s))
@@ -148,9 +150,9 @@ positional fn read_section(
     }
     imports { read_imports(&w, &room, &s, &of, &m) }
     functions {
-      for _ in 0..s.number_of(32) bound greatest(u32) {
+      for _ in 0..s.leb(32) bound greatest(u32) {
         if s.cut { break }
-        let shape = w.shapes.get(clamp(s.number_of(32))) else {
+        let shape = w.shapes.get(clamp(s.leb(32))) else {
           w.refuse("a function has a type that is not there")
           break
         }
@@ -160,36 +162,36 @@ positional fn read_section(
       }
     }
     exports {
-      for _ in 0..s.number_of(32) bound greatest(u32) {
+      for _ in 0..s.leb(32) bound greatest(u32) {
         if s.cut { break }
-        let _ = s.text_of()
+        let _ = WasmBytes.text_of(&s)
         w.must(s.byte() == u8(WasmBytes.Sort.function), "it shows something else than a function")
-        room.push(&parts.exports, clamp(s.number_of(32)))
+        room.push(&parts.exports, clamp(s.leb(32)))
       }
     }
     elements {
-      let is_own = s.number_of(32) == 1 and s.number_of(32) == 0 and is_at(&s, WasmBytes.global_first)
+      let is_own = s.leb(32) == 1 and s.leb(32) == 0 and is_at(&s, WasmBytes.global_first)
       w.must(is_own, "its table begins elsewhere")
-      for _ in 0..s.number_of(32) bound greatest(u32) {
+      for _ in 0..s.leb(32) bound greatest(u32) {
         if s.cut { break }
-        let at: u32 = clamp(s.number_of(32))
+        let at: u32 = clamp(s.leb(32))
         w.must(at >= w.others and at < w.functions.count, "its table has a function of others, or none")
         room.push(&w.elements, at)
       }
     }
     codes {
-      let count = s.number_of(32)
+      let count = s.leb(32)
       let is_right = count == w.functions.count - min(w.others, w.functions.count)
       w.must(is_right, "it has more functions or less than it said")
       for k in 0..clamp(count, 0, w.functions.count) {
         let own = &w.functions.used()[sat(w.others + k)] else { break }
-        own.code = s.text_of()
+        own.code = WasmBytes.text_of(&s)
       }
     }
     constants {
-      let is_own = s.number_of(32) == 1 and s.number_of(32) == 0 and is_at(&s, WasmBytes.global_base)
+      let is_own = s.leb(32) == 1 and s.leb(32) == 0 and is_at(&s, WasmBytes.global_base)
       w.must(is_own, "its constants lie elsewhere")
-      parts.constants = s.text_of()
+      parts.constants = WasmBytes.text_of(&s)
       w.must(length(parts.constants) <= w.need, "it has more constants than it said")
     }
   }
@@ -211,7 +213,7 @@ export positional fn read(
 ) -> bool {
   let w = stack(WasmReader.Work)
   m.name = Merged.symbol_in(&room, &m, Pir.text(of = &of, symbol = of.name))
-  let b = stack(WasmBytes.Reader(all = bytes))
+  let b = stack(Readers.Reader(rest = bytes))
   w.must(b.take(length(WasmBytes.first_bytes)) == WasmBytes.first_bytes, "it does not begin as a module")
   let head = ModuleHeads.read(file = bytes) else ModuleHeads.Head()
   w.must(head.exports == length(names), "it shows another number of functions than it says")
@@ -220,22 +222,22 @@ export positional fn read(
   w.stack = head.stack
   let parts = stack(Parts)
   var before: u8 = 0
-  while not b.is_done() and w.refusal == "" bound greatest(u32) {
+  while b.rest != "" and w.refusal == "" bound greatest(u32) {
     let id = b.byte()
-    let s = stack(WasmBytes.Reader(all = b.text_of()))
+    let s = stack(Readers.Reader(rest = WasmBytes.text_of(&b)))
     let section = WasmBytes.Section(id) else {
       w.refuse("it has a section that nobody writes")
       break
     }
     if section == .named {
-      if s.text_of() == ModuleHeads.name { parts.deep = s.all[sat(s.at + size(ModuleHeads.Head))..] else "" }
+      if WasmBytes.text_of(&s) == ModuleHeads.name { parts.deep = s.rest[size(ModuleHeads.Head)..] else "" }
       continue
     }
     // They have an order, in which that of the elements comes before the code.
     w.must(id > before, "a section stands behind one that comes later")
     before = id
     read_section(&w, &room, section, &s, &of, &m, &parts)
-    w.must(s.is_whole(), "a section is longer or shorter than what it has")
+    w.must(WasmBytes.is_whole(&s), "a section is longer or shorter than what it has")
   }
   w.must(not b.cut and w.functions.count > 0 and w.globals == length(WasmBytes.globals), "it is not whole")
   w.must(parts.exports.count == length(names), "it shows other functions than it should")
@@ -285,10 +287,12 @@ positional fn read_code(
     let why = WasmReader.why_stops[WasmReader.Stop(u8(k))]
     w.stops[k] = put_bytes(&room, &m, room.joined(["why ", room.decimal(k)]), why, u32(length(why)))
   }
-  let d = stack(WasmBytes.Reader(all = parts.deep))
+  let d = stack(Readers.Reader(rest = parts.deep))
   for _ in 0..d.word() bound greatest(u32) {
     let own = &w.functions.used()[d.word()] else { break }
-    own.depth = d.word()
+    let depth = d.word()
+    own.depth = depth & ~ModuleHeads.counted
+    own.counted = depth & ModuleHeads.counted != 0
     own.calls = d.word() | (u64(d.word()) << 32)
   }
   // The twins come behind the functions of the module.
@@ -312,18 +316,13 @@ positional fn read_code(
     own.stacks = true
   }
   // Whoever calls one that uses the stack hands its end on.
-  var again = true
-  while again bound greatest(u32) {
-    again = false
-    for one in w.edges.used() {
-      let is_on = (w.functions.get(one.to) else WasmReader.Function()).stacks
-      let from = &w.functions.used()[one.from] else { break }
-      if is_on and not from.stacks {
-        from.stacks = true
-        again = true
-      }
-    }
-  }
+  let callers = stack(Graphs.Graph)
+  let stacks: &[bool] = room.zeros(w.functions.count)
+  for k in 0..length(stacks) { stacks[k] = (w.functions.get(k) else WasmReader.Function()).stacks }
+  let is_told = callers.join(edges = w.edges.used(), count = w.functions.count, from = &room.from)
+      and callers.spread(marks = &stacks, from = &room.from)
+  if not is_told { room.mark_short() }
+  for k in 0..length(stacks) { if let own = &w.functions.used()[k] { own.stacks = stacks[k] } }
   if w.refusal != "" { return }
   for k in w.others..w.first_twin {
     w.read_function(&room, &c, &to, &m, k)
@@ -331,7 +330,7 @@ positional fn read_code(
   }
   // A twin can ask for one that stands before it.
   let made: &[bool] = room.zeros(w.functions.count)
-  again = true
+  var again = true
   while again bound greatest(u32) {
     again = false
     for k in w.first_twin..w.functions.count {
@@ -351,9 +350,9 @@ positional fn read_code(
 positional fn write_twin(w: &WasmReader.Work, room: &Supplies.Supply, at: u32) {
   let code = stack(Lists.List(u8))
   WasmHelps.write(&room, &code, w.twins, sat(at - w.first_twin), w.first_twin, false)
-  let body = stack(WasmBytes.Reader(all = code.used()))
+  let body = stack(Readers.Reader(rest = code.used()))
   let own = &w.functions.used()[at] else { return }
-  own.code = body.text_of()
+  own.code = WasmBytes.text_of(&body)
 }
 
 // Puts the function [name] behind the others, which brings a stack and calls the function [at].

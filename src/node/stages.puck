@@ -1,0 +1,229 @@
+/// What the world in the window asks of the machine besides its picture (`spec/input.md` §8): sound, the mouse for
+/// itself, letters, and an end. The tick thread writes it after each tick of that world, the sound thread takes the
+/// sound, and the platform thread asks what to do with the mouse.
+///
+/// Ticks come by the clock of the system, and the sound card has one of its own. So [take] goes a little faster or
+/// slower than the samples say, by as much as keeps the same number of them waiting, and by never more than one in 200.
+module Stages
+import Mails
+import Wishes
+
+/// One sample for the left and the right loudspeaker.
+export const sample_bytes: u32 = 4
+/// How many samples can wait.
+export const samples_most: u32 = 16384
+// Samples per second that a world can give.
+const rate_least: u64 = 8000
+const rate_most: u64 = 192000
+
+/// What the threads share. Whoever writes a word says so by the last one that it writes.
+export struct Stage {
+  bell: u32            /// wakes the sound thread
+  rate: u32            /// samples per second, or 0 while there was no sound
+  tick: u32            /// samples in a tick
+  written: u64         /// how many samples ever came,
+  read: u64            /// and how many were taken
+  samples: [i16x2; samples_most]
+  /// What the platform keeps of its socket, and room for the letters that came. Only the tick thread has both.
+  socket: [u8; 64]
+  box: Mails.Box
+  /// What it asks of the devices of the players.
+  wishes: Wishes.Wishes
+}
+/// Where the way through the samples stands, in 1/65,536 of one, for the thread that takes them.
+export struct Way {
+  part: u32 in 0..65536 = 0
+  begun: bool = false
+  step: u32 = 0
+  least: i64 = 0        // the fewest that were left behind a take since [left] was set anew,
+  left: u32 = 0         // and how many samples until that is done again
+  level: u64 = 0        // how many the device had when the last take was done,
+  fetch: u64 = 0        // and the most that it took at once since [left] was set anew, and before that
+  fetched: u64 = 0
+}
+
+/// Appends the samples of one tick, which are lost if nobody took those before.
+export fn give(s: &Stage, samples: [u8], rate: u32) {
+  let count = length(samples) / sample_bytes
+  let per_second = count * rate
+  if count == 0 or count > samples_most / 4 or per_second < rate_least or per_second > rate_most { return }
+  if wrap(s.written - s.read) + count > samples_most { return }
+  for i in 0..count {
+    let at = wrap(s.written + i) % samples_most
+    let one = samples[i * 4..][0..4] else { return }
+    s.samples[at] = (load(i16, one), load(i16, one[2..]))
+  }
+  s.tick = u32(count)
+  s.rate = u32(per_second)
+  wrap(s.written += count)
+}
+
+// How fast the way goes through the samples, in 1/65,536 of one for each that is played.
+const even: u32 = 65536
+const faster: u32 = 65536 + 327
+const slower: u32 = 65536 - 327
+
+// Whether the way goes on with [count] samples for a device that has room for [hungry], and how fast, or 0 for silence.
+//
+// A device takes much at once or little, and what it takes is no reserve. So what counts is how many are left once it
+// has all that it has room for. The fewest of these since a while say whether the next tick may come late: they are to
+// be `aim` to twice that, and by them the two clocks are brought together.
+fn pace(s: &Stage, way: &Way, count: u64, hungry: u64) -> u32 {
+  let tick = u64(clamp(s.tick, 1, samples_most / 4))
+  let aim = u64(min(s.rate, 192000) / 128)
+  let asked = i64(min(max(hungry, count), samples_most / 2))
+  var rest = i64(min(wrap(s.written - s.read), samples_most)) - asked
+  // Just behind a tick a whole one more is left than just before the next.
+  let begins = tick + aim
+  if not way.begun and rest < i64(begins) { return 0 }
+  // Far too many wait after a time in which nobody took any, and any too many before the first one is heard.
+  if rest > i64(if way.begun then tick * 2 + aim * 4 else begins + aim) {
+    let over = u64(max(rest - i64(begins + aim / 2), 0))
+    wrap(s.read += over)
+    rest = clamp(rest - i64(over), 0, i64(samples_most))
+  }
+  let long = u32(max(u64(s.rate / 4), tick * 2))
+  if not way.begun {
+    way.part = 0
+    way.begun = true
+    way.step = even
+    way.least = rest
+    way.left = long
+  }
+  way.least = min(way.least, rest)
+  way.left = sat(way.left - u32(min(count, greatest(u32))))
+  if way.left == 0 {
+    way.step = if way.least > i64(aim * 2) then faster else if way.least < i64(aim) then slower else even
+    way.least = greatest(i64)
+    way.left = long
+    way.fetched = way.fetch
+    way.fetch = 0
+  }
+  return way.step
+}
+
+/// Writes the next samples to [to] and returns how many, for a device that still has [ahead] to play and has room for
+/// [hungry] now, which can be more than [to] holds. If too few wait, it gives those that there are as long as the
+/// device does not run dry by that, since a late tick can still come. Else, and before the first tick, it writes
+/// silence.
+export fn take(s: &Stage, way: &Way, to: &[i16x2], hungry: u64, ahead: u64) -> u64 in 0..=length(to) {
+  way.fetch = max(way.fetch, sat(way.level - ahead))
+  let step = s.pace(way = &way, count = length(to), hungry = hungry)
+  var count: u64 = 0
+  if step != 0 {
+    var waiting: u64 = min(wrap(s.written - s.read), samples_most)
+    for i in 0..length(to) {
+      if waiting < 2 { break }
+      let a = s.samples[s.read % samples_most]
+      let b = s.samples[wrap(s.read + 1) % samples_most]
+      to[i] = (between(a = a[0], b = b[0], part = way.part), between(a = a[1], b = b[1], part = way.part))
+      let next = way.part + step
+      let gone = next >> 16
+      way.part = next & 65535
+      wrap(s.read += gone)
+      waiting = sat(waiting - gone)
+      count = i + 1
+    }
+    // The sound thread looks every 5 ms.
+    let needs = sat(max(way.fetch, way.fetched) + s.rate / 200)
+    if count < length(to) and sat(ahead + count) < needs { way.begun = false }
+  }
+  if not way.begun {
+    for i in count..length(to) { to[i] = (0, 0) }
+    count = length(to)
+  }
+  way.level = sat(ahead + count)
+  return min(count, length(to))
+}
+
+fn between(a: i16, b: i16, part: u32 in 0..65536) -> i16 {
+  return clamp(a + (((i32(b) - a) * i32(part >> 2)) >> 14), -32768, 32767)
+}
+
+property(a: i16, b: i16, part: u32 in 0..65536) {
+  let c = between(a = a, b = b, part = part)
+  c >= min(a, b) and c <= max(a, b)
+  between(a = a, b = b, part = 0) == a
+}
+
+example {
+  let s = stack(Stage)
+  let way = stack(Way)
+  let tick = stack([u8; 1280])
+  for i in 0..320 { store(i16, tick[i * 4..][0..2], 100) }
+  let out = stack([i16x2; 200])
+  s.take(way = &way, to = &out, hungry = 200, ahead = 0) == 200 and out[0] == (0, 0)
+  s.give(samples = tick, rate = 60)
+  s.rate == 19200 and s.written == 320
+  s.take(way = &way, to = &out, hungry = 200, ahead = 0) == 200
+  // One tick is too little to begin with.
+  s.read == 0
+  s.give(samples = tick, rate = 60)
+  // Two are enough for 200, but not if the device has room for 400.
+  s.take(way = &way, to = &out, hungry = 400, ahead = 0) == 200
+  s.read == 0 and out[0] == (0, 0)
+  s.give(samples = tick, rate = 60)
+  s.take(way = &way, to = &out, hungry = 200, ahead = 0) == 200
+  out[0] == (100, 0) and out[199] == (100, 0) and s.read >= 199
+  for i in 0..2 { let _ = s.take(way = &way, to = &out, hungry = 200, ahead = 0) }
+  // Fewer than 200 wait now. A device that still has enough gets those, and one that has nothing gets silence behind.
+  let some = s.take(way = &way, to = &out, hungry = 200, ahead = 600)
+  some > 100 and some < 200 and way.begun
+  s.take(way = &way, to = &out, hungry = 200, ahead = 600) == 0
+  s.take(way = &way, to = &out, hungry = 200, ahead = 0) == 200
+  out[199] == (0, 0) and not way.begun
+}
+
+// How often a hole is heard in [seconds] from a device that takes [asks] samples at once and is kept [ahead] full. The
+// clock of the ticks goes slower than its own by [drift] in a million, and one tick in 97 comes [late].
+fn holes(
+  rate: u32 in 8000..=48000,
+  tick: u32 in 1..=2048,
+  asks: u32 in 1..=2048,
+  ahead: u32 in 1..=4096,
+  drift: i64 in -1000..=1000,
+  late: u32 in 0..=2048,
+  seconds: u32 in 1..=60,
+) -> u32 {
+  let s = stack(Stage)
+  let way = stack(Way)
+  let samples = stack([u8; 8192])
+  let out = stack([i16x2; 960])
+  var ticks: i64 in 0..=1000000 = 0
+  var has: u64 = 0       // what the device ever got
+  var all: u32 = 0
+  // The sound thread looks every 5 ms.
+  for i in 0i64..i64(seconds * 200) {
+    let now = i * i64(rate / 200)
+    for turn in 0..64 {
+      let own_late = if ticks % 97 == 96 then late else 0
+      if ticks * i64(tick) * (1000000 + drift) / 1000000 + own_late > now { break }
+      s.give(samples = samples[0..tick * 4], rate = rate / tick)
+      ticks = min(ticks + 1, 1000000)
+    }
+    let played = u64(now) / asks * asks
+    let was = way.begun
+    if has < played {
+      if was { all = sat(all + 1) }
+      has = played
+    }
+    let waits = sat(has - played)
+    let hungry = sat(ahead - waits)
+    let count = min(hungry, 960)
+    if count == 0 { continue }
+    has = sat(has + s.take(way = &way, to = &out[0..count], hungry = hungry, ahead = waits))
+    if was and not way.begun { all = sat(all + 1) }
+  }
+  return if way.begun then all else greatest(u32)
+}
+
+// PipeWire takes 661 at once. As long as those counted as a reserve, it was heard every six seconds. A tick can be 15 ms
+// late.
+example { holes(rate = 44100, tick = 735, asks = 661, ahead = 1323, drift = 0, late = 661, seconds = 60) == 0 }
+// So it is on Windows and in a page, for ticks that are long, and for clocks that go apart.
+example {
+  holes(rate = 44100, tick = 1260, asks = 661, ahead = 1323, drift = 300, late = 529, seconds = 20) == 0
+  holes(rate = 44100, tick = 735, asks = 441, ahead = 1102, drift = -300, late = 661, seconds = 20) == 0
+  holes(rate = 48000, tick = 800, asks = 1024, ahead = 1440, drift = 300, late = 384, seconds = 20) == 0
+  holes(rate = 48000, tick = 400, asks = 128, ahead = 3840, drift = -300, late = 1200, seconds = 20) == 0
+}

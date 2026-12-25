@@ -1,0 +1,10 @@
+module LeftOutBlock
+fn use(a: u32, by: fn(a: u32) -> u32 = none) -> u32 {
+  // says N001 placeholder "Open it with `if let`"
+  return by(a = a)
+}
+fn both(a: u32, by: fn(a: u32) -> u32 = none) -> u32 {
+  if let given = by { return given(a = a) }
+  // says N001 placeholder "Open it with `if let`"
+  return use(a = a, by = by)
+}

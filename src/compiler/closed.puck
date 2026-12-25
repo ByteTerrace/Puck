@@ -339,6 +339,10 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     hash(&c, &m, &s, at)
     return
   }
+  if row.op == .rank {
+    rank(&c, &s, at)
+    return
+  }
   if Pir.is_comparison(row.op) and c.type(c.read_at(at, 0)).kind == .open {
     compare(&c, &s, at)
     return
@@ -472,8 +476,7 @@ positional fn pieces(c: &Edited.Code, h: &Hash, value: u32) {
     }
     let bytes = kind.bytes()
     if kind.is_signed() {
-      let plain: Kinds.Kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
-      v = put(&c, &h, Pir.Step(op = .wrap), [v], Pir.single(kind = plain))
+      v = put(&c, &h, Pir.Step(op = .wrap), [v], Pir.single(kind = kind.unsigned_of()))
     }
     if short {
       let low = number(&c, &h, 0xFFFFFFFF, word)
@@ -509,6 +512,42 @@ positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
   // The last call gives what the step gave.
   let last = c.maker(h.now)
   c.set_gives(last, [c.result(at)])
+  c.remove(at)
+}
+
+// Gives in place of the step [at] a word with the order of its one value (`Ranks.of` in the checker does the same).
+positional fn rank(c: &Edited.Code, s: &Closer, at: u32) {
+  let own = listed(&c, &s, c.step(at).operands, false, false)
+  let h = stack(Hash)
+  h.at = at
+  h.mark = c.step(at).mark
+  h.name = c.result(at)
+  var v = c.listed(own)[0] else { return }
+  var kind = c.type(v).kind
+  if kind == .bool {
+    let yes = number(&c, &h, 1, word)
+    v = put(&c, &h, Pir.Step(op = .select), [v, yes, number(&c, &h, 0, word)], word)
+  } else {
+    if kind == .fixed32 {
+      v = put(&c, &h, Pir.Step(op = .convert), [v], Pir.single(kind = .fixed64))
+      kind = .fixed64
+    }
+    if kind == .fixed64 or kind == .unit64 {
+      v = put(&c, &h, Pir.Step(op = .raw), [v], Pir.single(kind = .i64))
+      kind = .i64
+    }
+    let plain = Pir.single(kind = kind.unsigned_of())
+    if plain.kind != kind { v = put(&c, &h, Pir.Step(op = .wrap), [v], plain) }
+    // The least number with a sign has the least word.
+    let has_sign = kind.is_signed()
+    if has_sign or plain == word {
+      let top = if has_sign then u64(1) << (wrap(8 * plain.kind.bytes() - 1) & 63) else 0
+      v = put(&c, &h, Pir.Step(op = .bits_xor), [v, number(&c, &h, top, plain)], plain)
+    }
+    if plain != word { v = put(&c, &h, Pir.Step(op = .convert), [v], word) }
+  }
+  // The last step gives what this one gave.
+  c.set_gives(c.maker(v), [c.result(at)])
   c.remove(at)
 }
 

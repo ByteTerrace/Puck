@@ -1,21 +1,23 @@
 /// `puckc language`: tells an editor what puckc knows of the sources that are open there, by the Language Server
-/// Protocol on standard input and output. [Desks] checks the texts, and each sort of question has a module of its own.
+/// Protocol on standard input and output. [OpenTexts] checks the texts, and each sort of question has a module of its
+/// own.
 ///
 /// One thread does all of it, in the order in which the letters came. What needs only what is known already is answered
 /// while a check runs, and all else ends the check first ([ask]).
 raw module Language
 import Completions
-import Desks
 import Errands
 import Fixes
 import Goals
 import Grammar
 import Hovers
-import Jsons
+import Json
+import JsonTrees
 import Letters
 import Lists
-import Outlines
+import OpenTexts
 import Os
+import Outlines
 import Shell
 import Supplies
 import Texts
@@ -27,7 +29,7 @@ const nowhere: u32 = greatest(u32)
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn language(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let d = stack(Desks.Desk)
+  let d = stack(OpenTexts.Desk)
   if not d.open(&m) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
   var is_out = false
   for one in words {
@@ -54,7 +56,7 @@ export positional fn language(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   return code
 }
 
-positional fn serve(d: &Desks.Desk) -> u32 {
+positional fn serve(d: &OpenTexts.Desk) -> u32 {
   let m = &d.shell()[0]
   while true unbounded {
     var at = Letters.take(&d.box)
@@ -107,7 +109,7 @@ positional fn needs_of(method: [u8]) -> Needs {
 // Whether the work that runs goes on. What comes meanwhile is answered here: beside the check of a program all letters
 // but the last, and beside a look at a text those that need no more than what is known.
 fn ask(given: ptr) -> u32 {
-  let d = &Desks.desk_at(given)[0]
+  let d = &OpenTexts.desk_at(given)[0]
   let m = &d.shell()[0]
   while true unbounded {
     let next = Letters.next(&d.box)
@@ -120,9 +122,9 @@ fn ask(given: ptr) -> u32 {
       continue
     }
     let mark = m.arena.mark()
-    let j = stack(Jsons.Document)
-    let is_read = Jsons.read(&j, next[0].body, &m.room)
-    let needs = needs_of(j.text_of(j.member(0, "method"), &m.room))
+    let j = stack(JsonTrees.Tree)
+    let is_read = read(&j, next[0].body, &m.room)
+    let needs = needs_of(j.text(j.member(0, "method")))
     m.arena.reset(mark)
     if is_read and (needs == .end or (needs == .work and d.is_looking)) { return 0 }
     let at = Letters.take(&d.box)
@@ -135,16 +137,16 @@ fn ask(given: ptr) -> u32 {
 }
 
 // Does what the letter [body] asks for. Returns the exit code, or [nowhere] if the command goes on.
-positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
+positional fn answer(d: &OpenTexts.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
   if sort == .closed { return 0 }
   if sort == .tried {
     Errands.take(&d, body)
     return nowhere
   }
   let m = &d.shell()[0]
-  let j = stack(Jsons.Document)
-  if not Jsons.read(&j, body, &m.room) { return nowhere }
-  let method = j.text_of(j.member(0, "method"), &m.room)
+  let j = stack(JsonTrees.Tree)
+  if not read(&j, body, &m.room) { return nowhere }
+  let method = j.text(j.member(0, "method"))
   let id = j.member(0, "id")
   let given = j.member(0, "params")
   if method == "exit" { return if d.is_done then 0 else 1 }
@@ -175,7 +177,7 @@ positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
 }
 
 // Whether the uses that [given] asks for can lie in a text that nobody has looked at yet.
-positional fn is_early(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> bool {
+positional fn is_early(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) -> bool {
   let at = document_of(&d, &j, given)
   let own = &d.document(at)[0] else { return false }
   if not own.is_open or not d.is_unknown(own.program) { return false }
@@ -186,7 +188,7 @@ positional fn is_early(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> bool {
 
 // Has another thread answer the request [method], if it is one that takes long. Returns `false` for all others, and
 // where that thread is not needed.
-positional fn later(d: &Desks.Desk, j: &Jsons.Document, method: [u8], id: [u8], given: u32) -> bool {
+positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u8], given: u32) -> bool {
   let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
   let r = &d.shell()[0].room
   if method == "puck/try" {
@@ -194,25 +196,25 @@ positional fn later(d: &Desks.Desk, j: &Jsons.Document, method: [u8], id: [u8], 
     let line = j.member(given, "line")
     return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, line, &j), "", "", false)
   }
-  if method == "workspace/executeCommand" and j.text_of(j.member(given, "command"), &r) == "puck.try" {
+  if method == "workspace/executeCommand" and j.text(j.member(given, "command")) == "puck.try" {
     let all = j.member(given, "arguments")
-    let first = j.first_in(all)
+    let first = j.first_of(all)
     if first == nowhere { return false }
-    let at = d.find(j.text_of(first, &r))
-    return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, j.behind(all, first), &j), "", "", false)
+    let at = d.find(j.text(first))
+    return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, j.next(all, first), &j), "", "", false)
   }
   if method != "textDocument/rename" { return false }
   let at = document_of(&d, &j, given)
   let own = &d.document(at)[0] else { return false }
   let byte = byte_of(&d, &j, at, given)
-  let name = j.text_of(j.member(given, "newName"), &r)
+  let name = j.text(j.member(given, "newName"))
   d.look_first(at)
   let goal = stack(Goals.Goal)
   Goals.find(&d, at, byte, &goal)
   if not goal.is_there or Hovers.is_part(&goal) or Hovers.is_quick(&d, &goal, name) { return false }
-  let place = Texts.position(Desks.text_at(own.file), Goals.name_start(&d, at, byte))
+  let place = Texts.position(OpenTexts.text_at(own.file), Goals.name_start(&d, at, byte))
   let asked = r.joined([":", r.decimal(place.line), ":", r.decimal(place.column)])
-  let is_seen = not goal.is_local and Desks.file_at(goal.file)[0].tree.is_exported(goal.node)
+  let is_seen = not goal.is_local and OpenTexts.file_at(goal.file)[0].tree.is_exported(goal.node)
   let is_wide = d.home != ""
       and (is_seen or goal.member != "" or goal.name == "")
       and Texts.starts_with(text = own.path, front = r.joined([d.home, "/src/"]))
@@ -220,27 +222,37 @@ positional fn later(d: &Desks.Desk, j: &Jsons.Document, method: [u8], id: [u8], 
 }
 
 // Where the block stands that begins at the line that [line] says, or an empty place if it says none.
-positional fn blocks_at(d: &Desks.Desk, at: u32, line: u32, j: &Jsons.Document) -> Grammar.Span {
+positional fn blocks_at(d: &OpenTexts.Desk, at: u32, line: u32, j: &JsonTrees.Tree) -> Grammar.Span {
   let own = &d.document(at)[0] else { return Grammar.Span(0, 0) }
   if line == nowhere { return Grammar.Span(0, 0) }
-  let tree = &Desks.file_at(own.file)[0].tree
-  let byte = Desks.byte_at(tree.tokens.source, j.number(line), 0)
+  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let byte = OpenTexts.byte_at(tree.tokens.source, number(&j, line), 0)
   let item = Goals.item_at(&tree, byte)
   return if item == 0 then Grammar.Span(0, 0) else tree.span(item)
 }
 
-// The document that [given] is about, or [nowhere].
-positional fn document_of(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> u32 {
-  return d.find(j.text_of(j.at(given, ["textDocument", "uri"]), &d.shell()[0].room))
+// Reads the letter [body] into [j]. An editor sends half a character when somebody cut a text there.
+positional fn read(j: &JsonTrees.Tree, body: [u8], room: &Supplies.Supply) -> bool {
+  return j.read(&stack(Json.Reader(text = body, allows = .halves)), &room)
 }
 
-positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u32) -> bool {
+// The whole number [at], or 0 for what is none or lies below 0.
+positional fn number(j: &JsonTrees.Tree, at: u32) -> u32 { return u32(clamp(j.whole(at) else 0, 0, greatest(u32))) }
+
+positional fn is_true(j: &JsonTrees.Tree, at: u32) -> bool { return j.truth(at) else false }
+
+// The document that [given] is about, or [nowhere].
+positional fn document_of(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) -> u32 {
+  return d.find(j.text(j.at(given, ["textDocument", "uri"])))
+}
+
+positional fn request(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given: u32) -> bool {
   let at = document_of(&d, &j, given)
   // What names mean is best asked of the newest text.
   if not d.is_looking { d.look_first(at) }
   if method == "textDocument/documentSymbol" { return Outlines.symbols(&d, at) }
   if method == "workspace/symbol" {
-    return Outlines.find_symbols(&d, j.text_of(j.member(given, "query"), &d.shell()[0].room))
+    return Outlines.find_symbols(&d, j.text(j.member(given, "query")))
   }
   if method == "textDocument/foldingRange" { return Outlines.folds(&d, at) }
   if method == "textDocument/formatting" { return Outlines.format(&d, at) }
@@ -248,9 +260,9 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
   if method == "textDocument/codeAction" {
     let range = j.member(given, "range")
     let own = &d.document(at)[0] else { return Hovers.nothing(&d) }
-    let text = Desks.text_at(own.file)
-    let only = j.first_in(j.at(given, ["context", "only"]))
-    let kind = if only == nowhere then "" else j.text_of(only, &d.shell()[0].room)
+    let text = OpenTexts.text_at(own.file)
+    let only = j.first_of(j.at(given, ["context", "only"]))
+    let kind = if only == nowhere then "" else j.text(only)
     return Fixes.actions(
       &d,
       at,
@@ -266,7 +278,7 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
   if method == "textDocument/signatureHelp" { return Completions.signature(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/prepareRename" { return Hovers.prepare(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/rename" {
-    return Hovers.rename(&d, at, byte_of(&d, &j, at, given), j.text_of(j.member(given, "newName"), &d.shell()[0].room))
+    return Hovers.rename(&d, at, byte_of(&d, &j, at, given), j.text(j.member(given, "newName")))
   }
   if method == "puck/blocks" { return Outlines.blocks(&d, at) }
   if method == "textDocument/codeLens" { return Outlines.lenses(&d, at) }
@@ -274,7 +286,7 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
   if method == "textDocument/definition" { return Hovers.definition(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/documentHighlight" { return Hovers.highlight(&d, at, byte_of(&d, &j, at, given)) }
   if method == "textDocument/references" {
-    let with_own = j.is_true(j.at(given, ["context", "includeDeclaration"]))
+    let with_own = is_true(&j, j.at(given, ["context", "includeDeclaration"]))
     return Hovers.references(&d, at, byte_of(&d, &j, at, given), with_own)
   }
   return false
@@ -283,17 +295,17 @@ positional fn request(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u
 fn traces(value: [u8]) -> bool { return value == "messages" or value == "verbose" }
 
 // The byte of the document [at] where the author asks.
-positional fn byte_of(d: &Desks.Desk, j: &Jsons.Document, at: u32, given: u32) -> u32 {
+positional fn byte_of(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, given: u32) -> u32 {
   let own = &d.document(at)[0] else { return 0 }
-  return place(&j, Desks.text_at(own.file), j.member(given, "position"))
+  return place(&j, OpenTexts.text_at(own.file), j.member(given, "position"))
 }
 
-positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
+positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) {
   let m = &d.shell()[0]
   let r = &d.room
   let folders = j.member(given, "workspaceFolders")
-  var uri = j.text_of(j.member(given, "rootUri"), &m.room)
-  if j.first_in(folders) != nowhere { uri = j.text_of(j.member(j.first_in(folders), "uri"), &m.room) }
+  var uri = j.text(j.member(given, "rootUri"))
+  if j.first_of(folders) != nowhere { uri = j.text(j.member(j.first_of(folders), "uri")) }
   let root = d.path_of(uri)
   d.learn_disk(uri)
   if root != "" { m.here = r.copy(root) }
@@ -303,18 +315,18 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
   }
   let options = j.member(given, "initializationOptions")
   let programs = j.member(options, "programs")
-  var one = j.first_in(programs)
+  var one = j.first_of(programs)
   while one != nowhere bound greatest(u32) {
-    add_program(&d, j.text_of(one, &m.room))
-    one = j.behind(programs, one)
+    add_program(&d, j.text(one))
+    one = j.next(programs, one)
   }
-  d.tries_saved = j.is_true(j.member(options, "triesOnSave"))
-  let has_lenses = j.is_true(j.member(options, "lenses"))
-  d.can_refresh = j.is_true(j.at(given, ["capabilities", "workspace", "semanticTokens", "refreshSupport"]))
+  d.tries_saved = is_true(&j, j.member(options, "triesOnSave"))
+  let has_lenses = is_true(&j, j.member(options, "lenses"))
+  d.can_refresh = is_true(&j, j.at(given, ["capabilities", "workspace", "semanticTokens", "refreshSupport"]))
   let item = j.at(given, ["capabilities", "textDocument", "completion", "completionItem"])
-  d.takes_snippets = j.is_true(j.member(item, "snippetSupport"))
-  d.traces = traces(value = j.text_of(j.member(given, "trace"), &m.room))
-  d.shows_progress = j.is_true(j.at(given, ["capabilities", "window", "workDoneProgress"]))
+  d.takes_snippets = is_true(&j, j.member(item, "snippetSupport"))
+  d.traces = traces(value = j.text(j.member(given, "trace")))
+  d.shows_progress = is_true(&j, j.at(given, ["capabilities", "window", "workDoneProgress"]))
   d.write(",\"result\":{\"serverInfo\":{\"name\":\"puckc\"},\"capabilities\":{")
   d.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
   d.write("\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true,")
@@ -335,7 +347,7 @@ positional fn initialize(d: &Desks.Desk, j: &Jsons.Document, given: u32) {
 }
 
 // Has the paths in [line], with a blank between them, be a program.
-positional fn add_program(d: &Desks.Desk, line: [u8]) {
+positional fn add_program(d: &OpenTexts.Desk, line: [u8]) {
   let m = &d.shell()[0]
   let words = stack(Lists.List(Shell.Path))
   let rest = stack(Texts.Cursor(rest = line))
@@ -347,13 +359,13 @@ positional fn add_program(d: &Desks.Desk, line: [u8]) {
 }
 
 // Tells whoever waits for an answer that its text is another one now.
-positional fn refuse_parked(d: &Desks.Desk) {
+positional fn refuse_parked(d: &OpenTexts.Desk) {
   let r = &d.shell()[0].room
   while true unbounded {
     let at = Letters.take(&d.parked)
     if at == 0 { break }
-    let j = stack(Jsons.Document)
-    if Jsons.read(&j, Letters.read(at)[0].body, &r) {
+    let j = stack(JsonTrees.Tree)
+    if read(&j, Letters.read(at)[0].body, &r) {
       d.begin()
       d.write("\"id\":")
       d.write(j.written(j.member(0, "id")))
@@ -364,17 +376,17 @@ positional fn refuse_parked(d: &Desks.Desk) {
   }
 }
 
-positional fn notice(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u32) {
+positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given: u32) {
   let m = &d.shell()[0]
   let r = &m.room
-  let uri = j.text_of(j.at(given, ["textDocument", "uri"]), &r)
+  let uri = j.text(j.at(given, ["textDocument", "uri"]))
   let version = j.written(j.at(given, ["textDocument", "version"]))
   if method == "textDocument/didChange" or method == "textDocument/didClose" { refuse_parked(&d) }
   if method == "textDocument/didOpen" {
     var path = d.path_of(uri)
     // A text that no file has yet is a program by itself.
     if path == "" { path = r.joined([m.here, "/", "untitled.puck"]) }
-    let _ = d.open_document(uri, path, version, j.text_of(j.at(given, ["textDocument", "text"]), &r))
+    let _ = d.open_document(uri, path, version, j.text(j.at(given, ["textDocument", "text"])))
   } else if method == "textDocument/didChange" {
     changed(&d, &j, d.find(uri), version, j.member(given, "contentChanges"))
   } else if method == "textDocument/didSave" {
@@ -383,33 +395,33 @@ positional fn notice(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u3
       let _ = Errands.send(&office, &d, d.find(uri), .tries, "", Grammar.Span(0, 0), "", "", false)
     }
   } else if method == "$/setTrace" {
-    d.traces = traces(value = j.text_of(j.member(given, "value"), &r))
+    d.traces = traces(value = j.text(j.member(given, "value")))
   } else if method == "textDocument/didClose" {
     d.close_document(d.find(uri))
   } else if method == "workspace/didChangeWatchedFiles" {
     let all = j.member(given, "changes")
-    var one = j.first_in(all)
+    var one = j.first_of(all)
     while one != nowhere bound greatest(u32) {
-      let path = d.path_of(j.text_of(j.member(one, "uri"), &r))
+      let path = d.path_of(j.text(j.member(one, "uri")))
       // What an editor has open counts, whatever the disk says.
-      let is_known = d.newest(path) != 0 and Desks.text_at(d.newest(path)) == (m.read(path) else "")
+      let is_known = d.newest(path) != 0 and OpenTexts.text_at(d.newest(path)) == (m.read(path) else "")
       if path != "" and d.find_path(path) == nowhere and not is_known {
         d.forget_text(path)
         d.stale(path)
       }
-      one = j.behind(all, one)
+      one = j.next(all, one)
     }
   }
 }
 
 // Applies the changes [all] to the document [at], each to what the one before left.
-positional fn changed(d: &Desks.Desk, j: &Jsons.Document, at: u32, version: [u8], all: u32) {
+positional fn changed(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, version: [u8], all: u32) {
   let own = &d.document(at)[0] else { return }
   let r = &d.shell()[0].room
-  var text = Desks.text_at(own.file)
-  var one = j.first_in(all)
+  var text = OpenTexts.text_at(own.file)
+  var one = j.first_of(all)
   while one != nowhere bound greatest(u32) {
-    let now = j.text_of(j.member(one, "text"), &r)
+    let now = j.text(j.member(one, "text"))
     let range = j.member(one, "range")
     if range == nowhere {
       text = now
@@ -420,12 +432,12 @@ positional fn changed(d: &Desks.Desk, j: &Jsons.Document, at: u32, version: [u8]
       let behind = text[end..] else ""
       text = r.joined([front, now, behind])
     }
-    one = j.behind(all, one)
+    one = j.next(all, one)
   }
   if not d.change(at, version, text) { Shell.warn("puckc: the system gives no memory for this text\n") }
 }
 
 // The byte of [text] at the place [at].
-positional fn place(j: &Jsons.Document, text: [u8], at: u32) -> u32 {
-  return Desks.byte_at(text, j.number(j.member(at, "line")), j.number(j.member(at, "character")))
+positional fn place(j: &JsonTrees.Tree, text: [u8], at: u32) -> u32 {
+  return OpenTexts.byte_at(text, number(&j, j.member(at, "line")), number(&j, j.member(at, "character")))
 }

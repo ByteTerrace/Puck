@@ -100,7 +100,7 @@ off    size  field
 the node, and the [arena digest](#3-arena-blocks-and-what-an-instance-sees).
 
 Kind, OS, entry block and run ordinal must agree (`PLN03`). The composer
-emits no seats, ports, exports, asks or answers for a node and writes three
+emits no seats, ports, exports, asks, answers or data for a node and writes three
 zero words for its present section. `Plan.Validate` does not enforce all those zeros.
 
 ### The sim section, in order
@@ -134,6 +134,7 @@ u32 n   asks                {str key, D question layout, D answer layout, u32 of
 u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
+u32 n   data                {str key, u32 offset in '_world' of the 32 bytes of its digest}, sorted by key
 u32     rest                quiet seconds before a keyed world can sleep (spec/input.md §5),
                              or 0 without a key
 D       before              the plan that this one was composed against, or zero (§6)
@@ -172,6 +173,9 @@ fit `_world`. Seat lengths fit `u16`. Exports fit the arena.
 Ports and exports use layout `T`. Questions and answers use optional layouts.
 A wrapper for a non-struct uses the field `value`, or `places` for arrays.
 `source` names `World.export`.
+
+An input of [data](lang.md#data) points behind the surroundings of all instances, where the node keeps the address and
+the length of the bytes with that digest, or two zeros without any.
 
 Answer entries follow module exports. An `asker` function takes
 `(ptr state, ptr question, ptr answer, u32 row)`. A script takes the same

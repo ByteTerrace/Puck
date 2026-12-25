@@ -31,7 +31,7 @@ import Pir
 import Programs
 import Selection
 import Sha256
-import Stores
+import KeptStores
 import Supplied
 import Supplies
 import Swaps
@@ -149,7 +149,7 @@ export positional fn gather(w: &Work, names: [[u8]]) {
 
 /// Makes the code of what [gather] left, but for functions whose code is in [store]. Returns `false`, and tells why, if
 /// there is none. [by] gives the memory for what times the loops that several cores share.
-export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, by: &Pages.System) -> bool {
+export positional fn make(w: &Work, store: &KeptStores.Store, told: &Texts.Writer, by: &Pages.System) -> bool {
   let m = &w.merge.to
   let _ = lap(&w)
   Supplied.run(&w.code, &w.made, &m)
@@ -182,7 +182,7 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
 // Puts the functions into those that call them, for WebAssembly. What a store has is code for another processor, so it
 // takes none.
 positional fn weave_web(w: &Work, told: &Texts.Writer) -> bool {
-  return Programs.weave(&w.code, &w.made, &w.merge.to, w.roots.used(), &w.linker, stack(Stores.Store), &told)
+  return Programs.weave(&w.code, &w.made, &w.merge.to, w.roots.used(), &w.linker, stack(KeptStores.Store), &told)
 }
 
 // Makes the module of WebAssembly, with one for wide arithmetic beside it if that is another.

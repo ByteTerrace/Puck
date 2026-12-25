@@ -1,0 +1,412 @@
+/// Loops whose turns do several things one after the other, to up to three rows of numbers or of structs whose fields
+/// have one type. Each statement stores a whole element, one field, or each field by itself, some of them only where a
+/// number is odd, and what it stores is made of what the rows hold at that moment. So a turn often reads what it has
+/// just stored, by the same row or by another one that lies over it. A compiler that loads everything first, or that
+/// holds stores back, gives such a load the old number. The model has one number after the other in the order that is
+/// written.
+module OrderPrograms
+import Decisions
+import Sheets
+import Supplies
+import Texts
+
+const most_elements: u32 = 300
+const most_fields: u32 = 4
+const cells: u32 = 2400           // Two buffers of that many elements.
+const most_loops: u32 = 3
+const most_statements: u32 = 5
+const names: [[u8]; 3] = ["p", "q", "r"]
+
+export enum Op: u8 { adds = 0 takes = 1 crosses = 2 shares = 3 joins = 4 least = 5 most = 6 times = 7 }
+export enum Way: u8 { whole = 0 each = 1 one = 2 }
+
+/// A number of a row, of the caller, or one that is written.
+export struct Leaf { row: u32 in 0..=4 = 0 shift: u32 in 0..4 = 0 n: u64 = 0 }
+
+/// Stores `(x one y) two z` into the row [row]: in every field, each from its own neighbours, or in [field] alone. The
+/// field [odd] has [other] in the place of `y`. If it [asks], only where the first field of the row [asked] is odd.
+export struct Statement {
+  row: u32 in 0..3 = 0
+  way: Way = .whole
+  field: u32 in 0..4 = 0
+  one: Op = .adds
+  two: Op = .adds
+  leaves: [Leaf; 3]
+  odd: u32 = 4
+  other: Leaf = Leaf()
+  asks: bool = false
+  asked: u32 in 0..3 = 0
+}
+
+/// Of the rows [backs] says, each turn has the element as far from the end as the others have theirs from the start.
+export struct Loop { all: [Statement; 5] count: u32 in 0..=5 = 0 backs: [bool; 3] }
+
+struct View { first: u32 = 0 count: u32 = 0 }
+
+/// A drawn program.
+export struct Program {
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  loops: [Loop; 3]
+  count: u32 in 0..=3
+  fields: u32 in 0..=4
+  bits: u32 in 0..=64
+  start: u32
+  backs: [bool; 3]          // Those of the loop that is written or run.
+  cell: [u64; cells]
+  sheet: Sheets.Sheet
+}
+
+positional fn cut(p: &Program, x: u64) -> u64 { return if p.bits >= 64 then x else x & ((1u64 << min(p.bits, 63)) - 1) }
+
+// ---- Drawing
+
+positional fn draw_number(p: &Program) -> u64 {
+  let q = p.drawn.below(6)
+  if q < 3 { return u64(1 + p.drawn.below(9)) }
+  if q == 3 { return cut(&p, greatest(u64)) }
+  let high = p.drawn.word()
+  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+}
+
+positional fn draw_leaf(p: &Program, near: u32 in 0..3) -> Leaf {
+  let q = p.drawn.below(10)
+  let row: u32 in 0..=4 = if q < 4 then near else if q < 8 then p.drawn.below(3) else if q == 8 then 3 else 4
+  let shift = if p.drawn.is_so(8) then p.drawn.below(4) % max(p.fields, 1) else 0
+  return Leaf(row = row, shift = shift, n = draw_number(&p))
+}
+
+positional fn draw_op(p: &Program) -> Op {
+  return match p.drawn.below(10) {
+    0, 1 { .adds }
+    2 { .takes }
+    3, 4 { .crosses }
+    5 { .shares }
+    6 { .joins }
+    7 { .least }
+    8 { .most }
+    9 { .times }
+  }
+}
+
+// What stands behind a statement mostly reads the row that the one before has stored.
+positional fn draw_loop(p: &Program, l: &Loop) {
+  l.count = 1 + p.drawn.below(most_statements)
+  // Mostly all rows go on, and else one of them goes back, or all.
+  let how = p.drawn.below(10)
+  let which = p.drawn.below(3)
+  for r: u32 in 0..3 { l.backs[r] = how == 9 or (how >= 6 and r == which) }
+  var last: u32 in 0..3 = 0
+  for k in 0..l.count {
+    let group = p.drawn.open()
+    let s = &l.all[k]
+    s.row = p.drawn.below(3)
+    let q = p.drawn.below(10)
+    s.way = if q < 5 then .whole else if q < 8 then .each else .one
+    s.field = p.drawn.below(4) % max(p.fields, 1)
+    s.one = draw_op(&p)
+    s.two = draw_op(&p)
+    for j in 0..3 { s.leaves[j] = draw_leaf(&p, last) }
+    s.odd = 4
+    if p.drawn.is_so(12) {
+      s.odd = p.drawn.below(4) % max(p.fields, 1)
+      s.other = draw_leaf(&p, last)
+    }
+    s.asks = p.drawn.is_so(if p.fields == 1 then 40 else 15)
+    s.asked = p.drawn.below(3)
+    last = s.row
+    p.drawn.close(group)
+  }
+}
+
+// ---- Writing
+
+positional fn put_type(p: &Program) { p.sheet.count("u", p.bits) }
+
+positional fn put_element(p: &Program) { if p.fields == 1 { put_type(&p) } else { p.sheet.put("Element") } }
+
+positional fn put_number(p: &Program, x: u64) { p.sheet.put(Texts.decimal(x, stack([u8; Texts.longest_number]))) }
+
+positional fn put_place(p: &Program, row: u32, field: u32) {
+  put_element_of(&p, row)
+  if p.fields > 1 { p.sheet.count(".f", field) }
+}
+
+positional fn put_element_of(p: &Program, row: u32) {
+  p.sheet.put(names[row] else "p")
+  let goes_back = p.backs[row] else false
+  p.sheet.put(if goes_back then "[n - 1 - i]" else "[i]")
+}
+
+positional fn put_leaf(p: &Program, one: Leaf, field: u32) {
+  if one.row < 3 {
+    put_place(&p, one.row, (field + one.shift) % max(p.fields, 1))
+  } else if one.row == 3 {
+    p.sheet.put("k")
+  } else {
+    put_type(&p)
+    p.sheet.put("(")
+    put_number(&p, one.n)
+    p.sheet.put(")")
+  }
+}
+
+positional fn front(op: Op) -> [u8] {
+  return match op {
+    adds, takes, times { "wrap(" }
+    least { "min(" }
+    most { "max(" }
+    else { "(" }
+  }
+}
+
+positional fn between(op: Op) -> [u8] {
+  return match op {
+    adds { " + " }
+    takes { " - " }
+    times { " * " }
+    crosses { " ^ " }
+    shares { " & " }
+    joins { " | " }
+    else { ", " }
+  }
+}
+
+positional fn put_made(p: &Program, s: Statement, field: u32) {
+  let to = &p.sheet
+  to.put(front(s.two))
+  to.put(front(s.one))
+  put_leaf(&p, s.leaves[0], field)
+  to.put(between(s.one))
+  put_leaf(&p, if s.odd == field then s.other else s.leaves[1], field)
+  to.put(")")
+  to.put(between(s.two))
+  put_leaf(&p, s.leaves[2], field)
+  to.put(")")
+}
+
+positional fn write_statement(p: &Program, s: Statement) {
+  let to = &p.sheet
+  if s.asks {
+    to.put("    if ")
+    put_place(&p, s.asked, 0)
+    to.put(" % 2 == 1 {\n")
+  }
+  if s.way == .whole or p.fields == 1 {
+    to.put("    ")
+    put_element_of(&p, s.row)
+    to.put(" = ")
+    if p.fields == 1 {
+      put_made(&p, s, 0)
+    } else {
+      to.put("Element(")
+      for f in 0..p.fields {
+        to.count(if f == 0 then "f" else ", f", f)
+        to.put(" = ")
+        put_made(&p, s, f)
+      }
+      to.put(")")
+    }
+    to.put("\n")
+  } else {
+    for f in 0..p.fields {
+      if s.way == .one and f != s.field { continue }
+      to.put("    ")
+      put_place(&p, s.row, f)
+      to.put(" = ")
+      put_made(&p, s, f)
+      to.put("\n")
+    }
+  }
+  if s.asks { to.put("    }\n") }
+}
+
+positional fn write_loop(p: &Program, number: u32, l: &Loop) {
+  let to = &p.sheet
+  to.count("fn run", number)
+  for text in stack(["(p: &[", "], q: &[", "], r: &["]) {
+    to.put(text)
+    put_element(&p)
+  }
+  to.put("], k: ")
+  put_type(&p)
+  to.put(", deep: u32 in 0..2) depth deep + 1 {\n  if deep > 0 {\n")
+  to.count("    run", number)
+  to.put("(p = &p, q = &q, r = &r, k = k, deep = deep - 1)\n    return\n  }\n")
+  to.put("  let n = min(length(p), length(q), length(r))\n  for i in 0..n {\n")
+  p.backs = l.backs
+  for k in 0..l.count { write_statement(&p, l.all[k]) }
+  to.put("  }\n}\n")
+}
+
+positional fn write_world(p: &Program) {
+  let to = &p.sheet
+  if p.fields > 1 {
+    to.put("struct Element {\n")
+    for f in 0..p.fields {
+      to.count("  f", f)
+      to.put(": ")
+      put_type(&p)
+      to.put("\n")
+    }
+    to.put("}\n")
+  }
+  to.put("fn first(at: u64 in 0..4000) -> u64 { return wrap((at + ")
+  put_number(&p, p.start)
+  to.put(") * 11400714819323198485) >> 7 }\nfn fill(row: &[")
+  put_element(&p)
+  to.put("; 300], from: u64 in 0..2000) {\n  for i: u64 in 0..300 {\n    let at = from + i * 4\n")
+  for f in 0..p.fields {
+    to.put("    row[i]")
+    if p.fields > 1 { to.count(".f", f) }
+    to.put(" = wrap(")
+    put_type(&p)
+    to.count("(first(at = at + ", f)
+    to.put(")))\n")
+  }
+  to.put("  }\n}\nfn seen(h: u32, row: &[")
+  put_element(&p)
+  to.put("; 300]) -> u32 {\n  var all = h\n  for i in 0..300 {\n")
+  for f in 0..p.fields {
+    to.put("    all = with(h = all, x = row[i]")
+    if p.fields > 1 { to.count(".f", f) }
+    to.put(")\n")
+  }
+  to.put("  }\n  return all\n}\nfn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n")
+}
+
+/// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
+export positional fn draw(p: &Program, room: Supplies.Supply) {
+  p.room = room
+  p.sheet.begin(room)
+  let size = p.drawn.below(10)
+  p.bits = if size < 3 then 64 else if size < 7 then 32 else if size < 9 then 16 else 8
+  let many = p.drawn.below(10)
+  p.fields = if many < 4 then 2 else if many < 7 then 1 else if many < 9 then 4 else 3
+  p.start = p.drawn.below(50)
+  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  write_world(&p)
+  p.count = 1 + p.drawn.below(most_loops)
+  for k in 0..p.count {
+    let group = p.drawn.open()
+    draw_loop(&p, &p.loops[k])
+    write_loop(&p, k, &p.loops[k])
+    p.drawn.close(group)
+  }
+  for i in 0..cells { p.cell[i] = cut(&p, wrap((u64(i) + p.start) * 0x9E3779B97F4A7C15) >> 7) }
+  let to = &p.sheet
+  to.put("fn all(o: u32) -> u32 {\n  let one = stack([")
+  put_element(&p)
+  to.put("; 300])\n  let two = stack([")
+  put_element(&p)
+  to.put("; 300])\n  fill(row = &one, from = 0)\n  fill(row = &two, from = 1200)\n")
+  for number: u32 in 1..=6 {
+    let group = p.drawn.open()
+    let is_last = not p.drawn.is_so(80)
+    if not is_last or number == 1 { draw_call(&p, number) }
+    p.drawn.close(group)
+    if is_last { break }
+  }
+  to.put("  return o\n}\nfn far(o: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
+  to.put("  if deep > 0 { return far(o = o, deep = deep - 1) }\n  return all(o = o)\n}\nexample { far(o = 0, deep = 1) == 0 }\n")
+}
+
+// Draws a view and puts it into the call. One in three lies near the first one, up to four elements away or right over it.
+positional fn draw_view(p: &Program, count: u32 in 0..=300, near: View) -> View {
+  let is_near = near.count != 0 and p.drawn.is_so(35)
+  let room = sat(most_elements - count)
+  let own = near.first % most_elements
+  let from = if is_near then min(sat(own + p.drawn.below(9) - 4), room) else p.drawn.below(room % most_elements + 1)
+  let buffer = if is_near then min(near.first / most_elements, 1) else p.drawn.below(2)
+  p.sheet.count(if buffer == 0 then "&one[" else "&two[", from)
+  p.sheet.count("..", from + count)
+  p.sheet.put("]")
+  return View(first = buffer * most_elements + from, count = count)
+}
+
+positional fn draw_call(p: &Program, number: u32) {
+  let to = &p.sheet
+  let which = p.drawn.below(3) % max(p.count, 1)
+  // Rows of 1 KiB and more go another way on Zen 4: 129 numbers of 64 bits, or 257 of 32.
+  let size = p.drawn.below(6)
+  let count = if size < 2 then p.drawn.below(9)
+      else if size < 4 then p.drawn.below(60)
+      else if size < 5 then p.drawn.below(301)
+      else 257 + p.drawn.below(44)
+  to.count("  run", which)
+  to.put("(p = ")
+  let first = draw_view(&p, count, View())
+  to.put(", q = ")
+  let second = draw_view(&p, count, first)
+  to.put(", r = ")
+  let third = draw_view(&p, count, first)
+  to.put(", k = ")
+  let k = draw_number(&p)
+  put_number(&p, k)
+  to.put(", deep = 1)\n")
+  run(&p, &p.loops[which], stack([first, second, third]), k)
+  var h: u32 = 0
+  for r: u32 in 0..2 * most_elements {
+    for f in 0..p.fields {
+      let x = p.cell[r * most_fields + f]
+      h = wrap(h * 31 + wrap(u32(x ^ (x >> 32))))
+    }
+  }
+  to.count("  if seen(h = seen(h = 0, row = &one), row = &two) != ", h)
+  to.count(" { return ", number)
+  to.put(" }\n")
+}
+
+// ---- The model
+
+// The element that a turn has of the row [row].
+positional fn place_of(p: &Program, rows: [View; 3], i: u32, row: u32 in 0..3) -> u64 {
+  let own = rows[row]
+  return u64(own.first) + (if p.backs[row] then u64(sat(sat(own.count - 1) - i)) else i)
+}
+
+positional fn read(p: &Program, rows: [View; 3], i: u32, one: Leaf, field: u32, k: u64) -> u64 {
+  if one.row >= 3 { return if one.row == 3 then k else one.n }
+  return p.cell[place_of(&p, rows, i, one.row) * most_fields + (field + one.shift) % max(p.fields, 1)] else 0
+}
+
+positional fn joined(p: &Program, op: Op, x: u64, y: u64) -> u64 {
+  return match op {
+    adds { cut(&p, wrap(x + y)) }
+    takes { cut(&p, wrap(x - y)) }
+    times { cut(&p, wrap(x * y)) }
+    crosses { x ^ y }
+    shares { x & y }
+    joins { x | y }
+    least { min(x, y) }
+    most { max(x, y) }
+  }
+}
+
+positional fn work(p: &Program, rows: [View; 3], i: u32, s: Statement, field: u32, k: u64) -> u64 {
+  let x = read(&p, rows, i, s.leaves[0], field, k)
+  let y = read(&p, rows, i, if s.odd == field then s.other else s.leaves[1], field, k)
+  return joined(&p, s.two, joined(&p, s.one, x, y), read(&p, rows, i, s.leaves[2], field, k))
+}
+
+positional fn run(p: &Program, l: &Loop, rows: [View; 3], k: u64) {
+  p.backs = l.backs
+  for i in 0..rows[0].count {
+    for nth in 0..l.count {
+      let s = &l.all[nth]
+      if s.asks and read(&p, rows, i, Leaf(row = s.asked), 0, k) % 2 == 0 { continue }
+      let made = stack([u64; 4])
+      let is_whole = s.way == .whole or p.fields == 1
+      for f in 0..p.fields {
+        if s.way == .one and not is_whole and f != s.field { continue }
+        made[f] = work(&p, rows, i, s, f, k)
+        if not is_whole { set(&p, place_of(&p, rows, i, s.row), f, made[f]) }
+      }
+      if is_whole { for f in 0..p.fields { set(&p, place_of(&p, rows, i, s.row), f, made[f]) } }
+    }
+  }
+}
+
+positional fn set(p: &Program, element: u64, field: u32, x: u64) {
+  p.cell[element * most_fields + field] = x else { return }
+}

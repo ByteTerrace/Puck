@@ -188,6 +188,29 @@ export positional fn stack_type(c: &Checking.Checking, node: u32) {
   b.more(named.start, named.end, "\nplaceholder: u8")
 }
 
+/// Tells `A003` for the `room` in [node], whose elements may be missing if a struct or an enum can be [kept] so.
+export positional fn room_type(c: &Checking.Checking, node: u32, kept: bool) {
+  let at = c.tree.span(node)
+  let named = c.tree.span(c.first(c.first(c.first(c.part(node, 1)))))
+  let b = &c.told.book
+  b.c = b.source[named.start..named.end] else ""
+  b.tell(
+    .A003,
+    at.start,
+    at.end,
+    if kept
+        then "Cannot initialize room for {a}\nnote: Room begins with zeros, and here zero is no value of this type.\nhelp: Let zero be a value of each member, or ask for `{c}?`, whose elements begin as `none`."
+        else "Cannot initialize room for {a}\nnote: Room begins with zeros, and here zero is no value of this type.\nhelp: Let zero be a value of each member.",
+    TellRanges.quote(&c, named, "this type"),
+    "",
+  )
+  if kept {
+    b.more(named.end, named.end, "\nplaceholder: ?")
+  } else {
+    b.more(named.start, named.end, "\nplaceholder: u8")
+  }
+}
+
 export positional fn constant(c: &Checking.Checking, node: u32, computed: bool) -> Checking.Found {
   if not (if computed then c.final_fault(node) else start(&c, node)) { return Checking.Found() }
   let at = c.tree.span(node)

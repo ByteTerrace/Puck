@@ -5,6 +5,8 @@ node Linux {
   worlds 4096
   retiring 2
   Linux()
+  LinuxPosts()
+  VulkanCard()
   entry Scheduler()
   budget { code 16 MiB, gpu 256 MiB, scratch 64 MiB, saves 64 MiB, staging 32 MiB, worlds 256 MiB }
 }

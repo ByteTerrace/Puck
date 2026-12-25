@@ -5,11 +5,14 @@ import Identities
 import Views
 
 /// Expected boot record version; nodes reject any other.
-export const version: u32 = 5
+export const version: u32 = 6
 /// Boot flag that enables recording of device seats.
 export const recording: u32 = 1
 /// Boot flag that lets each world adopt composer plans.
 export const following: u32 = 2
+export const networked: u32 = 4
+/// Boot flag that shows each world which runs by itself as a part of the window ([Boot.flags]).
+export const beside: u32 = 8
 /// How many worlds a boot record can hold, which is how many places a node has.
 export const worlds_most: u32 = Identities.worlds_most
 // The last of the reasons.
@@ -21,7 +24,11 @@ export struct Boot {
   ordinal: u32         /// ordinal of the node's run export
   sequence: u64 manifest: [u8; 32] plan: [u8; 32]
   worlds: u32
-  /// [recording]: record device seats; [following]: each world adopts composer plans; other bits must be zero
+  given: u32           /// how many [Given] follow the switches
+  zero: u32
+  /// [recording]: record device seats; [following]: each world adopts composer plans; [networked]: the world in the
+  /// window may send and get letters; [beside]: the first four worlds that run by themselves are parts of the window,
+  /// with places that the players can trade; other bits must be zero
   flags: u32
   ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
   /// frames that the window draws without waiting for the display before the node ends, or 0 until quit
@@ -40,6 +47,11 @@ export struct Entry {
 /// Scheduled switch at tick [at] to plan content digest [plan].
 export struct Scheduled { at: u64 plan: [u8; 32] }
 
+/// Data that worlds get as an input ([data]): how they call it, and the digest of the object that has its bytes.
+export struct Given { name: [u8; 64] digest: [u8; 32] }
+/// The most of them.
+export const given_most: u32 = 16
+
 /// Returns the world entries, capped so their byte size fits in [Views.most]. Only the stub may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
   return view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
@@ -48,7 +60,14 @@ export fn entries(boot: &Boot) -> &[Entry] {
 /// Returns the complete [Scheduled] records after the entries. Only the stub may write during setup.
 export fn switches(boot: &Boot) -> &[Scheduled] {
   let at = size(Boot) + boot.worlds * size(Entry)
-  return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
+  let behind = size(Given) * min(boot.given, given_most)
+  return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - (at + behind)) / size(Scheduled))
+}
+
+/// Returns what data is given, behind the switches. Only the stub may write during setup.
+export fn data(boot: &Boot) -> &[Given] {
+  let count = min(boot.given, given_most)
+  return view_from_pointer(&[Given], address(boot) + sat(boot.bytes - size(Given) * count), count)
 }
 
 /// Returns the slice of [Scheduled] switches for [entry] in [boot], or empty if out of bounds.
@@ -63,11 +82,13 @@ export fn is_valid(boot: &Boot) -> bool {
   if boot.version != version
       or boot.reason < 1
       or boot.reason > in_place
-      or boot.flags & ~(recording | following) != 0 {
+      or boot.given > given_most
+      or boot.flags & ~(recording | following | networked | beside) != 0 {
     return false
   }
   let all = boot.switches()
-  if size(Boot) + boot.worlds * size(Entry) + length(all) * size(Scheduled) != boot.bytes { return false }
+  let behind = boot.given * size(Given)
+  if size(Boot) + boot.worlds * size(Entry) + length(all) * size(Scheduled) + behind != boot.bytes { return false }
   let worlds = boot.entries()
   var total: u64 = 0
   for i in 0..length(worlds) {
@@ -86,13 +107,14 @@ export fn is_valid(boot: &Boot) -> bool {
   return total == length(all)
 }
 
-// Two worlds, `a` with two switches and `b` with one.
-const tried_bytes: u64 = size(Boot) + 2 * size(Entry) + 3 * size(Scheduled)
+// Two worlds, `a` with two switches and `b` with one, and data.
+const tried_bytes: u64 = size(Boot) + 2 * size(Entry) + 3 * size(Scheduled) + size(Given)
 fn try(room: &[u64; tried_bytes / size(u64)]) {
   let boot = &Boot(address(room))
   boot.version = version
   boot.reason = 1
   boot.worlds = 2
+  boot.given = 1
   boot.bytes = tried_bytes
   let worlds = boot.entries()
   for i in 0..min(length(worlds), 2) {
@@ -120,12 +142,13 @@ example {
   let b = &worlds[1] else { return false }
   length(boot.switches_of(&a)) == 2 and length(boot.switches_of(&b)) == 1
   address(boot.switches_of(&b)) == address(all[2..])
+  length(boot.data()) == 1 and address(boot.data()) == address(all) + 3 * size(Scheduled)
   boot.flags = recording | following
   boot.is_valid() and boot.record() and boot.follow()
 }
 
 // Each of these alone makes the record invalid.
-property(kind: u32 in 0..=14) {
+property(kind: u32 in 0..=16) {
   let room = stack([u64; tried_bytes / size(u64)])
   try(room = room)
   let boot = &Boot(address(room))
@@ -136,7 +159,7 @@ property(kind: u32 in 0..=14) {
   if kind == 0 { boot.version = version - 1 }
   if kind == 1 { boot.reason = 0 }
   if kind == 2 { boot.reason = in_place + 1 }
-  if kind == 3 { boot.flags = 4 }
+  if kind == 3 { boot.flags = 16 }
   if kind == 4 { boot.bytes = wrap(u32(tried_bytes - 1)) }
   if kind == 5 { boot.worlds = 1 }
   if kind == 6 { a.plan[0] = 0 }
@@ -149,6 +172,8 @@ property(kind: u32 in 0..=14) {
   if kind == 12 { b.switches = 0 }
   if kind == 13 { first.at = second.at }
   if kind == 14 { second.plan[0] = 0 }
+  if kind == 15 { boot.given = 2 }
+  if kind == 16 { boot.given = given_most + 1 }
   not boot.is_valid()
 }
 

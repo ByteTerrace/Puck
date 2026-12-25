@@ -10,6 +10,7 @@
 | Composer and node | [Plans, keys and migrations](plan.md) · [Budgets and pools](budget.md) |
 | Simulation and display | [State layout, hashes and snapshots](layout.md) · [Input and replay](input.md) · [Frames](frame.md) |
 | A page of the web | [What it has and gives a program](web.md) |
+| Text that others read and write | [JSON](json.md) |
 | Services of a cloud | [Credentials and storage](identity.md) |
 | Distribution | [Signed releases and installation](release.md) · [HTTP channel](channel.md) |
 

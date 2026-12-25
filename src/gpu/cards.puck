@@ -1,0 +1,53 @@
+/// What a node needs of a graphics card to draw a [frame program](../../spec/frame.md) in its window, implemented by
+/// Vulkan under src/gpu/vulkan and by the WebGPU of a page under src/gpu/web.
+///
+/// Each call takes the same [room] bytes at `card`, all zeros before [open]. A card keeps two programs, 0 and 1, so
+/// that one is made while the other is drawn. Three threads call it: the one that has the window [open], [resized],
+/// [stop] and [close], the swapchain thread [work] and [make], and the frame thread all others. [lost] is for each of
+/// them.
+///
+/// A frame is [next], [begin], [draw] for each program that it has, and [show]. A node draws one program in it today,
+/// and the cards know no more: a [draw] clears the picture first.
+interface Cards platform {
+  /// What its frame programs are for, a `FramePrograms.Target`.
+  fn target() -> u32
+  /// How many bytes it keeps there, all told.
+  fn room() -> u32 in 0..=1 << 30
+  /// Has the card draw to the window [os] of [Os]. With [free], no frame waits for the display if the system lets it.
+  /// Returns 0, or as a `Refusals.Why` what the machine lacks, and then nothing is left open.
+  fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32
+  /// Whether anybody is to see the frames. A page can play without a picture, and then no frame is asked for.
+  fn draws(card: ptr) -> bool
+  /// Whether the card is lost. Nothing brings it back but a new [open] by another run.
+  fn lost(card: ptr) -> bool
+  /// Says that the window has another size.
+  fn resized(card: ptr)
+  /// Has a frame thread that is to end come back from [next], also if the display wants no frame for long.
+  fn stop(card: ptr)
+  /// The longest that a frame or a turn of [work] takes on a machine that still answers, in nanoseconds.
+  fn longest() -> u64
+  /// Ends what the card does and frees all of it. The other two threads have ended. Returns `false` if the card is not
+  /// done yet: then all stays, and it is asked again.
+  fn close(host: Host, card: ptr) -> bool
+
+  /// Does what the frame thread leaves to this one, such as another swapchain. If there is nothing, it waits for that
+  /// or for a word at [asks] other than [seen], but not for long.
+  fn work(host: Host, card: ptr, asks: ptr, seen: u32)
+  /// Makes the program [which] of the [count] bytes at [program], for a world that shows [fields] bytes as [schema]
+  /// says. No frame that has the one before is on its way any more. The bytes stay until the next one is made in its
+  /// place. If it returns `false` it has said why, and needs them no longer.
+  fn make(host: Host, card: ptr, which: u32, program: ptr, count: u64, fields: u32, schema: [u8; 32]) -> bool
+
+  /// Waits until the next frame is to begin, and returns for when it is, on the clock of the host.
+  fn next(host: Host, card: ptr) -> u64
+  /// Begins a frame. Returns `false` if the display has no image for it, and then it is as if there had been none.
+  fn begin(host: Host, card: ptr) -> bool
+  /// Adds the program [which] to the frame, with what the world shows in [region] at the time [at] of
+  /// `Scenes.world_time`. Returns the time that is shown, which the state in the region limits, or 0 without one.
+  fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64
+  /// Hands the frame to the display. Returns `false` if the card has not taken it, and those before it stay on their
+  /// way.
+  fn show(host: Host, card: ptr) -> bool
+  /// Logs what the card knows of the frames since the last time, of which the program [which] drew the last one.
+  fn tell(host: Host, card: ptr, which: u32)
+}

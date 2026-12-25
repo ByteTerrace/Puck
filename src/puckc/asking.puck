@@ -177,7 +177,7 @@ positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
       // The table of contents stands before the first chapter.
       if (own[0..3] else "") == "## " { has_begun = true }
       if own == "" or own == "\r" {
-        let whole = text[begins..at] else ""
+        let whole = text[min(begins, at)..at]
         let head = whole[0] else '|'
         if has_begun and (whole[0..3] else "") != "```" and head != '|' and head != '-' {
           put_sentence(&m, whole, path, first, word, &to)

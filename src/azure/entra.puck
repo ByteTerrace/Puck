@@ -19,7 +19,8 @@ import Base64
 import Credentials
 import Exchanges
 import Jobs
-import JsonTexts
+import JsonRooms
+import JsonTrees
 import Jwts
 import Lists
 import Pkce
@@ -428,35 +429,37 @@ positional fn certificate_assertion(j: &Jobs.Job, s: &Setup, audience: [u8]) -> 
   Sha256.hash(data = own, out = digest)
   let thumbprint = stack(Lists.List(u8))
   Jwts.put_base64(&j, &thumbprint, digest)
-  let head = stack(Lists.List(u8))
-  j.room.push(&head, '{')
-  JsonTexts.put_member(&j.room, &head, "alg", "PS256")
-  JsonTexts.put_member(&j.room, &head, "typ", "JWT")
-  JsonTexts.put_member(&j.room, &head, "x5t#S256", thumbprint.used())
+  let chain = stack(Lists.List([u8]))
   if s.sends_chain {
-    JsonTexts.put_key(&j.room, &head, "x5c")
-    j.room.push(&head, '[')
     var der = own
     while length(der) > 0 bound 64 {
       let to: &[u8] = j.room.zeros(Base64.encoded_length(length(der), .plain))
-      JsonTexts.put_element(&j.room, &head, Base64.encode(bytes = der, to = &to, form = .plain) else "")
+      j.room.push(&chain, Base64.encode(bytes = der, to = &to, form = .plain) else "")
       der = if r.rest == "" then "" else r.long_text()
     }
-    j.room.push(&head, ']')
   }
-  j.room.push(&head, '}')
+  let head: [u8] = JsonRooms.text_of(
+    value = ProofHead(alg = "PS256", typ = "JWT", thumbprint = thumbprint.used(), x5c = chain.used()),
+    indent = 0,
+    more = &j.room,
+  )
+      else ""
   let now = j.now()
-  let claims = stack(Lists.List(u8))
-  j.room.push(&claims, '{')
-  JsonTexts.put_member(&j.room, &claims, "aud", audience)
-  JsonTexts.put_member(&j.room, &claims, "iss", s.app.client)
-  JsonTexts.put_member(&j.room, &claims, "sub", s.app.client)
-  JsonTexts.put_member(&j.room, &claims, "jti", Pkce.new_uuid(&j))
-  JsonTexts.put_number(&j.room, &claims, "nbf", now)
-  JsonTexts.put_number(&j.room, &claims, "iat", now)
-  JsonTexts.put_number(&j.room, &claims, "exp", sat(now + 600))
-  j.room.push(&claims, '}')
-  return Jwts.sign(&j, head.used(), claims.used(), .ps256, &key)
+  let claims: [u8] = JsonRooms.text_of(
+    value = Claims(
+      aud = audience,
+      iss = s.app.client,
+      sub = s.app.client,
+      jti = Pkce.new_uuid(&j),
+      nbf = now,
+      iat = now,
+      exp = sat(now + 600),
+    ),
+    indent = 0,
+    more = &j.room,
+  )
+      else ""
+  return Jwts.sign(&j, head, claims, .ps256, &key)
 }
 
 // Puts what proves the application behind [form].
@@ -500,8 +503,8 @@ positional fn put_proof(
 
 /// Tells why a token endpoint said no in [reply], by its JSON (RFC 6749, section 5.2).
 export positional fn refuse(j: &Jobs.Job, name: [u8], reply: &Exchanges.Reply) -> bool {
-  let d = stack(JsonTexts.Document)
-  if not d.read(reply.body, &j.room) { return Exchanges.refuse(&j, &reply, name, "", "") }
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(reply.body, &j.room) { return Exchanges.refuse(&j, &reply, name, "", "") }
   let code = d.text_of("error")
   let _ = Exchanges.refuse(&j, &reply, name, code, d.text_of("error_description"))
   if code == "interaction_required"
@@ -571,8 +574,8 @@ positional fn read_token(
   reply: &Exchanges.Reply,
   to: &Admissions.Grant,
 ) -> bool {
-  let d = stack(JsonTexts.Document)
-  if not d.read(reply.body, &j.room) or d.text_of("access_token") == "" {
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(reply.body, &j.room) or d.text_of("access_token") == "" {
     return j.fail(.failed, [name, ": the token endpoint answered without a token"])
   }
   if not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
@@ -580,18 +583,18 @@ positional fn read_token(
   }
   let proof = d.text_of("id_token")
   if nonce != "" {
-    let claims = stack(JsonTexts.Document)
+    let claims = stack(JsonTrees.Tree)
     if not Jwts.claims(&j, proof, &claims) or not Secrets.same(claims.text_of("nonce"), nonce) {
       return j.fail(.failed, [name, ": the answer is not that of this sign-in, since its nonce is another one"])
     }
   }
   let now = j.now()
-  let life = min(d.number_of("expires_in") else 0, 1 << 30)
+  let life = min(d.amount_of("expires_in") else 0, 1 << 30)
   if life == 0 { return j.fail(.failed, [name, ": the token endpoint did not say how long the token holds"]) }
   to.value = Secrets.lying(d.text_of("access_token"))
   to.proof = Secrets.lying(proof)
   to.expires = sat(now + life)
-  let early = min(d.number_of("refresh_in") else 0, life)
+  let early = min(d.amount_of("refresh_in") else 0, life)
   if early > 0 { to.refresh_at = sat(now + early) }
   let refresh = d.text_of("refresh_token")
   if refresh != "" {
@@ -616,8 +619,8 @@ export fn hear(job: ptr, own: ptr, want: ptr, reply: ptr) -> u32 {
   if claims != "" and wanted.claims == "" {
     var text = Jwts.bytes_of(&j, claims, .plain) else ""
     if length(text) == 0 { text = Jwts.bytes_of(&j, claims, .url) else "" }
-    let d = stack(JsonTexts.Document)
-    if not d.read(text, &j.room) { return 0 }
+    let d = stack(JsonTrees.Tree)
+    if not d.read_from(text, &j.room) { return 0 }
     wanted.claims = text
     wanted.is_new = true
     return 1
@@ -657,10 +660,10 @@ fn give_on_behalf(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let grant = &Credentials.grant_at(to)[0]
   let s = &setup_at(own)[0]
   let caller = Secrets.reveal(s.user)
-  let claims = stack(JsonTexts.Document)
+  let claims = stack(JsonTrees.Tree)
   // A token that is over is not worth a request, and the caller has to know that it is theirs.
   if Jwts.claims(&j, caller, &claims) {
-    let expires = claims.number_of("exp") else greatest(u64)
+    let expires = claims.amount_of("exp") else greatest(u64)
     if expires <= j.now() {
       let _ = j.fail(.signed_out, ["on behalf of: the token of the caller is over"])
       return 0
@@ -738,15 +741,15 @@ positional fn by_device(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &A
     return false
   }
   if reply.status != 200 { return refuse(&j, "device code", &reply) }
-  let d = stack(JsonTexts.Document)
-  if not d.read(reply.body, &j.room) or d.text_of("device_code") == "" {
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(reply.body, &j.room) or d.text_of("device_code") == "" {
     return j.fail(.failed, ["device code: the service answered without a code"])
   }
   let place = j.room.joined(["Open ", d.text_of("verification_uri"), " and type ", d.text_of("user_code"), "\n"])
   let message = d.text_of("message")
   Surroundings.say(if message != "" then j.room.joined([message, "\n"]) else place)
-  let until = sat(j.now() + min(d.number_of("expires_in") else 900, s.patience))
-  var interval: u32 in 1..=60 = u32(clamp(d.number_of("interval") else 5, 1, 60))
+  let until = sat(j.now() + min(d.amount_of("expires_in") else 900, s.patience))
+  var interval: u32 in 1..=60 = u32(clamp(d.amount_of("interval") else 5, 1, 60))
   let code = d.text_of("device_code")
   while j.now() < until bound 100000 {
     if j.left(greatest(u32)) < interval * 1000 { return j.fail(.late, ["device code: nobody signed in in time"]) }
@@ -769,6 +772,13 @@ positional fn by_device(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &A
 }
 
 // ---- With a browser
+
+// What stays in the page while that is away at the sign-in.
+struct KeptAttempt { state: [u8] nonce: [u8] verifier: [u8] tenant: [u8] }
+
+// The two parts of the token by which an application shows that it has the key of its certificate.
+struct ProofHead { alg: [u8] typ: [u8] thumbprint: [u8] as "x5t#S256" x5c: [[u8]] = [] }
+struct Claims { aud: [u8] iss: [u8] sub: [u8] jti: [u8] nbf: u64 iat: u64 exp: u64 }
 
 struct Attempt { state: [u8] = "" nonce: [u8] = "" verifier: [u8] = "" redirect: [u8] = "" tenant: [u8] = "" }
 
@@ -956,14 +966,13 @@ positional fn by_page(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
   if not new_attempt(&j, &s, &want, s.redirect, &a) { return false }
   let address = sign_in_address(&j, &s, &want, &a, "")
   if s.by_redirect {
-    let kept = stack(Lists.List(u8))
-    j.room.push(&kept, '{')
-    JsonTexts.put_member(&j.room, &kept, "state", a.state)
-    JsonTexts.put_member(&j.room, &kept, "nonce", a.nonce)
-    JsonTexts.put_member(&j.room, &kept, "verifier", a.verifier)
-    JsonTexts.put_member(&j.room, &kept, "tenant", a.tenant)
-    j.room.push(&kept, '}')
-    if not Surroundings.keep_text("sign-in\0", kept.used()) {
+    let kept: [u8] = JsonRooms.text_of(
+      value = KeptAttempt(state = a.state, nonce = a.nonce, verifier = a.verifier, tenant = a.tenant),
+      indent = 0,
+      more = &j.room,
+    )
+        else ""
+    if not Surroundings.keep_text("sign-in\0", kept) {
       return j.fail(.unsupported, ["interactive browser: the page has no place to keep the sign-in while it is away"])
     }
     let _ = Surroundings.visit(.leave, address, s.redirect, &back)
@@ -989,8 +998,8 @@ positional fn arrive(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admi
   if pairs == "" { return none }
   // It is good for one answer.
   let _ = Surroundings.keep_text("sign-in\0", "")
-  let d = stack(JsonTexts.Document)
-  if not d.read(kept[0..size] else "", &j.room) { return none }
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(kept[0..size] else "", &j.room) { return none }
   let a = stack(Attempt)
   a.state = d.text_of("state")
   a.nonce = d.text_of("nonce")

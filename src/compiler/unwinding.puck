@@ -211,16 +211,6 @@ positional fn told_of(steps: [Step], stands: u32) -> Told {
   return made
 }
 
-// Writes a number in groups of 7 bits, the lowest first (ULEB128).
-positional fn put_leb(r: &Supplies.Supply, to: &Lists.List(u8), number: u32) {
-  var left = number
-  while left > 127 bound 5 {
-    r.push(&to, u8(left & 127) | 128)
-    left = left >> 7
-  }
-  r.push(&to, u8(left & 127))
-}
-
 // Moves the place that the next operations speak of on by [by] bytes of code (DW_CFA_advance_loc and its longer forms).
 positional fn advance(r: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
   if by == 0 { return }
@@ -241,12 +231,12 @@ positional fn put_told(r: &Supplies.Supply, to: &Lists.List(u8), was: Told, now:
   let base = numbers[if now.based then rbp else rsp]
   if now.based != was.based and now.bytes != was.bytes {
     r.push_all(&to, [0x0C, base])
-    put_leb(&r, &to, now.bytes)
+    r.push_leb(&to, now.bytes)
   } else if now.based != was.based {
     r.push_all(&to, [0x0D, base])
   } else if now.bytes != was.bytes {
     r.push(&to, 0x0E)
-    put_leb(&r, &to, now.bytes)
+    r.push_leb(&to, now.bytes)
   }
   for k in 0..16 {
     let words = (now.saved >> (4 * k)) & 15

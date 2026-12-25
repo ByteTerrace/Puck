@@ -28,8 +28,7 @@ export fn read(text: [u8], to: &Url) -> bool {
   if any(for c in text { c <= ' ' or c >= 127 or c == '\\' }) { return false }
   let r = stack(Texts.Cursor(rest = text))
   let scheme = r.read_until(':') else { return false }
-  if scheme == ""
-      or not all(for c in scheme {
+  if scheme == "" or not all(for c in scheme {
         Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '+' or c == '-' or c == '.'
       }) {
     return false

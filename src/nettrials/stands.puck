@@ -9,7 +9,8 @@
 raw module Stands
 import Base64
 import Jobs
-import JsonTexts
+import JsonRooms
+import JsonTrees
 import Judges
 import Lists
 import Sha256
@@ -164,16 +165,15 @@ export positional fn answer(t: &Talk, status: u32, kind: [u8], body: [u8]) -> bo
   return false
 }
 
+struct Refusal { error: [u8] error_description: [u8] }
+
 /// Refuses in the words of OAuth, and writes down why, for whoever looks at a trial that fails.
 export positional fn refuse_grant(t: &Talk, status: u32, code: [u8], why: [u8]) -> bool {
   let j = &job_of(&t)[0]
   note(&t, why)
-  let body = stack(Lists.List(u8))
-  j.room.push(&body, '{')
-  JsonTexts.put_member(&j.room, &body, "error", code)
-  JsonTexts.put_member(&j.room, &body, "error_description", why)
-  j.room.push(&body, '}')
-  return answer(&t, status, "application/json", body.used())
+  let body: [u8] = JsonRooms.text_of(value = Refusal(error = code, error_description = why), indent = 0, more = &j.room)
+      else ""
+  return answer(&t, status, "application/json", body)
 }
 
 /// Refuses as the storage services do, in XML.
@@ -250,6 +250,10 @@ export struct Ticket {
   audience: [u8] = "" subject: [u8] = "" kind: [u8] = "" scope: [u8] = "" nonce: [u8] = "" life: u64 = 3600
 }
 
+struct Claims {
+  aud: [u8] sub: [u8] kind: [u8] scp: [u8] = "" nonce: [u8] = "" nbf: u64 exp: u64 serial: u64
+}
+
 positional fn put_base64(t: &Talk, to: &Lists.List(u8), bytes: [u8]) {
   let j = &job_of(&t)[0]
   let space: &[u8] = j.room.zeros(Base64.encoded_length(length(bytes), .url))
@@ -260,22 +264,26 @@ positional fn put_base64(t: &Talk, to: &Lists.List(u8), bytes: [u8]) {
 export positional fn issue(t: &Talk, ticket: &Ticket) -> [u8] {
   let j = &job_of(&t)[0]
   let s = &stand_of(&t)[0]
-  let claims = stack(Lists.List(u8))
   let at = now(&t)
-  j.room.push(&claims, '{')
-  JsonTexts.put_member(&j.room, &claims, "aud", ticket.audience)
-  JsonTexts.put_member(&j.room, &claims, "sub", ticket.subject)
-  JsonTexts.put_member(&j.room, &claims, "kind", ticket.kind)
-  if ticket.scope != "" { JsonTexts.put_member(&j.room, &claims, "scp", ticket.scope) }
-  if ticket.nonce != "" { JsonTexts.put_member(&j.room, &claims, "nonce", ticket.nonce) }
-  JsonTexts.put_number(&j.room, &claims, "nbf", at)
-  JsonTexts.put_number(&j.room, &claims, "exp", sat(at + ticket.life))
-  JsonTexts.put_number(&j.room, &claims, "serial", next(&t))
-  j.room.push(&claims, '}')
+  let claims: [u8] = JsonRooms.text_of(
+    value = Claims(
+      aud = ticket.audience,
+      sub = ticket.subject,
+      kind = ticket.kind,
+      scp = ticket.scope,
+      nonce = ticket.nonce,
+      nbf = at,
+      exp = sat(at + ticket.life),
+      serial = next(&t),
+    ),
+    indent = 0,
+    more = &j.room,
+  )
+      else ""
   let all = stack(Lists.List(u8))
   put_base64(&t, &all, "{\"alg\":\"HS256\",\"typ\":\"JWT\",\"note\":\"made up\"}")
   j.room.push(&all, '.')
-  put_base64(&t, &all, claims.used())
+  put_base64(&t, &all, claims)
   let mac = stack([u8; 32])
   Judges.mac(s.secret, all.used(), &mac)
   j.room.push(&all, '.')
@@ -284,7 +292,7 @@ export positional fn issue(t: &Talk, ticket: &Ticket) -> [u8] {
 }
 
 /// Reads [token] into [d] if this stand signed it and it holds now.
-export positional fn is_ticket(t: &Talk, token: [u8], d: &JsonTexts.Document) -> bool {
+export positional fn is_ticket(t: &Talk, token: [u8], d: &JsonTrees.Tree) -> bool {
   let j = &job_of(&t)[0]
   let s = &stand_of(&t)[0]
   let signature = Texts.nth_part(token, '.', 2)
@@ -297,9 +305,9 @@ export positional fn is_ticket(t: &Talk, token: [u8], d: &JsonTexts.Document) ->
   let body = Texts.nth_part(token, '.', 1)
   let space: &[u8] = j.room.zeros(length(body))
   let text = Base64.decode(text = body, to = &space, form = .url) else ""
-  if not d.read(text, &j.room) { return false }
+  if not d.read_from(text, &j.room) { return false }
   let at = now(&t)
-  return (d.number_of("nbf") else greatest(u64)) <= sat(at + 300) and (d.number_of("exp") else 0) > at
+  return (d.amount_of("nbf") else greatest(u64)) <= sat(at + 300) and (d.amount_of("exp") else 0) > at
 }
 
 /// Returns the token that a request has behind `Bearer`, or an empty text.

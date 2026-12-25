@@ -1,0 +1,76 @@
+/// A gamepad as a world gets it, whatever the player holds. A world with a seat of [Gamepad] can be played with every
+/// controller, and by the first player also with the keyboard alone or by touch: the node lets these stand for a pad
+/// (`spec/input.md` §7).
+module Gamepads
+
+/// The buttons by their places and not by their letters. The first of them lie as Linux numbers them from `BTN_SOUTH`
+/// on.
+export flags Buttons: u32 {
+  none = 0
+  south = 0x1              /// The lowest one of the four: A of an Xbox, the cross of a PlayStation, B of a Switch.
+  east = 0x2
+  capture = 0x4            /// Takes a picture or shares.
+  north = 0x8
+  west = 0x10
+  mute = 0x20
+  left_shoulder = 0x40
+  right_shoulder = 0x80
+  left_trigger = 0x100     /// The trigger is pulled by half or more. How far, [Gamepad.left_trigger] says.
+  right_trigger = 0x200
+  back = 0x400             /// The small one on the left: View, Create, minus.
+  start = 0x800            /// The small one on the right: Menu, Options, plus.
+  guide = 0x1000           /// The one of the maker. A system often keeps it for itself.
+  left_stick = 0x2000      /// The stick is pressed in.
+  right_stick = 0x4000
+  quick = 0x8000           /// The one with three dots of a Steam Deck.
+  up = 0x10000             /// The cross.
+  down = 0x20000
+  left = 0x40000
+  right = 0x80000
+  left_paddle = 0x100000   /// On the back, the upper one, or the only one of its side.
+  right_paddle = 0x200000
+  left_paddle_low = 0x400000
+  right_paddle_low = 0x800000
+  left_function = 0x1000000
+  right_function = 0x2000000
+  touchpad = 0x4000000     /// The touchpad, or the right one of two, is pressed in.
+  touchpad_left = 0x8000000
+  left_stick_touch = 0x10000000    /// A finger lies on the stick.
+  right_stick_touch = 0x20000000
+  left_grip_touch = 0x40000000     /// A hand holds the grip.
+  right_grip_touch = 0x80000000
+}
+
+/// The controls at the start of a tick, and what went down since the last one. All zeros say that nothing is touched.
+/// Of an array of `Gamepad?` only the places without a player are `none`.
+export struct Gamepad {
+  /// Where the player pushes: the left stick, and the cross as if it was one (+x right, +y down). Whoever makes the pad
+  /// adds them up, so that a world only reads it.
+  push: fixed64x2 in -1..=1 = fixed64x2(0)
+  left_stick: fixed64x2 in -1..=1 = fixed64x2(0)     /// The stick alone.
+  right_stick: fixed64x2 in -1..=1 = fixed64x2(0)
+  left_trigger: fixed64 in 0..=1 = 0
+  right_trigger: fixed64 in 0..=1 = 0
+  buttons: Buttons = .none
+  /// Those that went down since the last tick, also if they are up again. So no short press is lost.
+  pressed: Buttons = .none
+}
+
+/// Whether one of [some] is down.
+export fn is_down(pad: Gamepad, some: Buttons) -> bool { return pad.buttons & some != .none }
+
+/// Whether one of [some] went down since the last tick.
+export fn is_pressed(pad: Gamepad, some: Buttons) -> bool { return pad.pressed & some != .none }
+
+/// [Gamepad.push] of a pad whose left stick and [buttons] these are.
+export fn pushed(left_stick: fixed64x2 in -1..=1, buttons: Buttons) -> fixed64x2 in -1..=1 {
+  let x: fixed64 = (if buttons & .right != .none then 1 else 0) - (if buttons & .left != .none then 1 else 0)
+  let y: fixed64 = (if buttons & .down != .none then 1 else 0) - (if buttons & .up != .none then 1 else 0)
+  return clamp(left_stick + (x, y), -1, 1)
+}
+
+example {
+  let pad = Gamepad(buttons = .right | .up | .south, pressed = .south)
+  pushed(left_stick = (0.5, 0), buttons = pad.buttons) == (1, -1)
+  is_pressed(pad = pad, some = .south | .east) and not is_pressed(pad = pad, some = .up)
+}

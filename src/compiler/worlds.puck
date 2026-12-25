@@ -43,6 +43,9 @@ export struct Wanted { module: u32 type: u32 }
 /// What comes from players, of what type, and the exported function that brings them to it, or nothing.
 export struct Seat { name: [u8] at: u32 gives: Wanted from: [u8] }
 
+/// A file that is given at the start: a row of bytes that no tick changes.
+export struct Data { name: [u8] at: u32 }
+
 /// What comes from another world: a part of its state, or the answers of a function that is asked.
 export struct Port {
   name: [u8]
@@ -76,6 +79,7 @@ export struct World {
   plan: Blueprints.Plan
   seats: Lists.List(Seat)
   ports: Lists.List(Port)
+  data: Lists.List(Data)
   exports: Lists.List(Export)
   instances: Lists.List(Instance)      /// the entry of a node first
 }
@@ -198,6 +202,14 @@ positional fn is_named(tree: &Grammar.Tree, id: u32) -> bool {
 export positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
   let named = tree.own_name(id, if is_named(&tree, id) then 1 else 0)
   return first_position(for m in w.known where m.name == named) else Blueprints.none
+}
+
+/// The number of the module that the node says its `entry` is of, or [Blueprints.none]. A module with mistakes is no
+/// instance, and this names it all the same.
+export positional fn entry_of(w: &Work) -> u32 {
+  let entry = w.parts(&w.tree, w.at, .NodeEntry)[0] else { return Blueprints.none }
+  let id = w.parts(&w.tree, entry, .Instance)[0] else { return Blueprints.none }
+  return w.module_of(&w.tree, id)
 }
 
 // The value of the export [id].
@@ -435,7 +447,11 @@ export positional fn is_seat(types: [Interfaces.Type], type: u32) -> bool {
   let one = types[each_record(types, type)] else { return false }
   let holds = Interfaces.is_record(one.form) or one.form == .member
   if of.form == .array { return holds and Interfaces.held_by(types, of.of) != none }
-  return holds and Interfaces.is_kept(types, type) and of.zero and length(of.start) == 0
+  return holds
+      and asking(types, type) == none
+      and Interfaces.is_given(types, type)
+      and of.zero
+      and length(of.start) == 0
 }
 
 positional fn seat(w: &Work, id: u32) {
@@ -453,6 +469,18 @@ positional fn seat(w: &Work, id: u32) {
     gives = Wanted(module = Blueprints.none, type = Blueprints.none)
   }
   w.book.supply.push(&w.world.seats, Seat(name = named, at = id, gives = gives, from = w.tree.own_name(id, 3)))
+}
+
+positional fn data(w: &Work, id: u32) {
+  let named = w.tree.own_name(id, 1)
+  if named == "" or not w.declare(named, "data", own_span(&w.tree, id, .Name, 1)) { return }
+  w.book.supply.push(&w.world.data, Data(name = named, at = id))
+}
+
+// Whether the input type [type] takes data: a view of bytes that is only read.
+positional fn is_data(types: [Interfaces.Type], type: u32) -> bool {
+  let of = types[type] else { return false }
+  return of.form == .view
 }
 
 positional fn given(w: &Work, id: u32, named: [u8]) -> Wanted {
@@ -540,7 +568,9 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
     }
     return nothing
   }
-  if what.form != .array and not Interfaces.is_kept(face.types, type) {
+  // The machine takes the letters of a world as they lie, and no other world reads them.
+  let is_mail = of.tree.own_name(id, 1) == "mail" and w.type_text(shown) == "Mails.Box"
+  if what.form != .array and not is_mail and not Interfaces.is_kept(face.types, type) {
     if report {
       let say = "A world cannot export `{a}`\nnote: The other world reads it as an optional value, and `{a}` cannot be one.\nhelp: Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field."
       w.tell(.T009, at, say, [w.type_text(shown)])
@@ -776,11 +806,37 @@ positional fn export_(w: &Work, id: u32) {
     let say = "Export `{a}` of a state field has no use for an earlier name\nnote: An earlier name keeps the numbers of the askers of a function.\nhelp: Remove `from`. Worlds that read the field read it under its new name.\nsuggestion: "
     w.tell(.F001, w.tree.span(lineage), say, [named])
   }
+  w.check_wish(id, named, of)
   if of.is != .state {
     w.check_key(id, of)
     w.enough(id, of)
   }
   w.book.supply.push(&w.world.exports, Export(name = named, at = id, was = was, of = of))
+}
+
+// What the node reads of a world by its name (`spec/input.md` §8), and the type of each: all of it, or as far as the
+// number of the elements.
+positional struct ForNode { name: [u8] type: [u8] many: bool }
+const said_to_node: [ForNode] = [
+  ("sound", "[i16x2; ", true), ("mouse", "bool", false), ("over", "bool", false), ("mail", "Mails.Box", false),
+  ("parting", "[u8; ", true), ("motion", "bool", false), ("writing", "Typings.Writing", false),
+  ("commands", "[Bindings.Bind; ", true), ("feel", "Feels.Feel", false)
+]
+
+// Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
+positional fn check_wish(w: &Work, id: u32, named: [u8], of: Shared) {
+  let nth = first_position(for it in said_to_node where Views.equal(a = it.name, b = named)) else { return }
+  let one = said_to_node[nth]
+  let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
+  if of.is == .state {
+    if Views.equal(a = type, b = one.type) { return }
+    if one.many and Texts.starts_with(text = type, front = one.type) { return }
+    // A seat with several places can have one for each.
+    if one.name == "feel" and Texts.starts_with(text = type, front = "[Feels.Feel; ") { return }
+  }
+  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `mail` that it sends, its `parting` words, its table of `commands`, what the devices `feel` like, whether it asks for their `motion`, and where somebody is `writing`.\nhelp: Export a field of that type, or choose another name."
+  let wanted = if one.many then w.text([one.type, "N]"]) else one.type
+  w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, wanted, type])
 }
 
 // Checks that an exported function takes the key of this world, with the type that it has in the others.
@@ -1076,16 +1132,25 @@ positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32
     w.more(all, "\nplaceholder: ")
     return false
   }
+  let is_given = any(for d in w.world.data.used() where d.name == said)
+  if is_given and is_data(types, asked.type) { return true }
+  if is_given {
+    let say = "Input `{a}` of `{b}` expects `{c}`, but `{}` is data\nnote: Data is a row of bytes, which an input of the type `[u8]` takes.\nhelp: Declare `input {a}: [u8]` in `{b}`."
+    w.tell(.T009, at, say, [named, module, w.type_text(asked)])
+    w.more(all, "\nplaceholder: ")
+    return false
+  }
   let seat = first(for s in w.world.seats.used() where s.name == said) else {
     let names = stack(Lists.List([u8]))
     for s in w.world.seats.used() { w.book.supply.push(&names, s.name) }
     for p in w.world.ports.used() { w.book.supply.push(&names, p.name) }
+    for d in w.world.data.used() { w.book.supply.push(&names, d.name) }
     var near: [u8] = ""
     for one in names.used() { if Spellings.closer(said, one, near) { near = one } }
     if near == "" and names.count == 1 { near = names.used()[0] else "" }
     let is_name = w.tree.kind(value) == .Name
     w.tell(.W003, at, "Unknown seat or port `{}` in this world", [if is_name then said else "pad"])
-    let help = "\nhelp: Declare a `seat` or `port` with this name before binding it.\nplaceholder: seat {a}\n  "
+    let help = "\nhelp: Declare a `seat`, `port` or `data` with this name before binding it.\nplaceholder: seat {a}\n  "
     w.offer(near, at, (all.start, all.start), help)
     return false
   }
@@ -1522,6 +1587,7 @@ positional fn check_all(w: &Work, own: u32) {
   w.rest()
   for id in w.parts(&w.tree, w.at, .Seat) { w.seat(id) }
   for id in w.parts(&w.tree, w.at, .Port) { w.port(id) }
+  for id in w.parts(&w.tree, w.at, .Data) { w.data(id) }
   for id in w.parts(&w.tree, w.at, .Export) { w.export_(id) }
   for i in 0..w.world.seats.count { w.entered(i) }
   for port in w.world.ports.used() { if port.asks { w.brings(port) } }

@@ -1,0 +1,163 @@
+/// Tries [Closings] on loops that are drawn: two indexes of 16 to 64 bits, which begin anywhere and often a few numbers
+/// from an end of their type, steps and sides of the question by sums that claim to fit, wrap or saturate, and no
+/// question in front of the loop, so that the first turn runs whatever the indexes are. The steps are played before the
+/// pass and behind it ([ContentsTrials]), and both have to leave the same memory. A loop with a claim that does not
+/// hold says nothing.
+module ClosingsTrials
+import Apart
+import Arenas
+import Chance
+import Closings
+import ContentsTrials
+import Edited
+import Lists
+import OperatorRules
+import Pir
+import Supplies
+import Texts
+import Unused
+import Values
+
+struct Drawn { room: Supplies.Supply text: Lists.List(u8) seed: u64 nth: u64 names: u32 }
+
+positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below {
+  wrap(d.nth += 1)
+  return wrap(u32(Chance.splitmix64(seed = d.seed, index = d.nth) >> 32)) % below
+}
+
+// Says [text] with a number for each `#`: those of [numbers], one after another.
+positional fn say(d: &Drawn, text: [u8], numbers: [u64]) {
+  var nth: u32 = 0
+  for letter in text {
+    if letter != '#' {
+      d.room.push(&d.text, letter)
+      continue
+    }
+    d.room.push_all(&d.text, Texts.decimal(numbers[nth] else 0, stack([u8; Texts.longest_number])))
+    wrap(nth += 1)
+  }
+}
+
+// Adds up to two sums to the value [name], which rise in all by one if it [rises] and else fall, or do something else in
+// one of ten. Returns the name of what they make.
+positional fn moved(d: &Drawn, type: [u8], name: u64, by: u32 in 0..=9, rises: bool) -> u64 {
+  if by == 0 { return name }
+  wrap(d.names += 2)
+  let made: u64 = d.names
+  let is_other = draw(&d, 10) == 0
+  let falls = rises == is_other
+  let q = draw(&d, 8)
+  say(&d, "    %v# = const ", [made])
+  say(&d, type, [])
+  say(&d, " #\n    %v# = ", [by, made + 1])
+  say(&d, if falls then "sub" else "add", [])
+  say(&d, if q == 0 then ".wrap" else if q == 1 then ".sat" else "", [])
+  say(&d, " %v#, %v#\n", [name, made])
+  return made + 1
+}
+
+// A loop with the indexes %v10 and %v11.
+positional fn make(d: &Drawn, seed: u64, arena: &Arenas.Arena) {
+  d.room.open(&arena.source)
+  d.seed = seed
+  d.names = 20
+  say(&d, ContentsTrials.front, [])
+  let kind = draw(&d, 9)
+  let type: [u8] = if kind == 0 then "u16" else if kind < 5 then "u32" else "u64"
+  let most: u64 = if kind == 0 then 65535 else if kind < 5 then greatest(u32) else greatest(u64)
+  let near = draw(&d, 7)
+  for k: u64 in 0..2 {
+    if near == 6 {
+      // The one at the one end and the other at the other, so that all numbers of the type lie between them.
+      say(&d, "  %v# = const ", [8 + k])
+      say(&d, type, [])
+      say(&d, " #\n", [if k == 0 then u64(draw(&d, 3)) else most - draw(&d, 3)])
+      continue
+    }
+    // Both near one end, or each where it is.
+    let own = if near < 4 then near else draw(&d, 4)
+    let base: u64 = if own < 2 then 0
+        else if own == 2 then most - draw(&d, 30)
+        else (if kind < 5 then 1000 else (1u64 << 62) - 20)
+    let is_given = kind > 0 and kind < 5
+    if not is_given {
+      say(&d, "  %v# = ", [6 + k])
+      say(&d, if kind == 0 then "wrap " else "convert ", [])
+      say(&d, type, [])
+      say(&d, ", %v#\n", [k])
+    }
+    say(&d, "  %v# = const ", [2 + k])
+    say(&d, type, [])
+    say(&d, " #\n  %v# = add.wrap %v#, %v#\n", [base, 8 + k, if is_given then k else 6 + k, 2 + k])
+  }
+  say(&d, "  %v4 = const u32 31\n  %v14, %v15 = loop bound 16 ends carry(%v10: ", [])
+  say(&d, type, [])
+  say(&d, " = %v8, %v11: ", [])
+  say(&d, type, [])
+  say(&d, " = %v9) -> (", [])
+  say(&d, type, [])
+  say(&d, ", ", [])
+  say(&d, type, [])
+  // What the memory has at last tells each turn and its indexes.
+  say(&d, ") {\n    %v16 = load loose u32, %p0 + 8\n    %v17 = mul.wrap %v16, %v4\n    store loose %v17, %p0 + 8\n", [])
+  say(&d, "    store loose %v10, %to + 8\n    store loose %v11, %to + 16\n", [])
+  let up = moved(&d, type, 10, if draw(&d, 12) == 0 then 2 else 1, true)
+  let down = moved(&d, type, 11, if draw(&d, 12) == 0 then 2 else 1, false)
+  // Mostly the question is about what the next turn has.
+  let x = moved(&d, type, if draw(&d, 4) == 0 then 10 else up, draw(&d, 2) * draw(&d, 10), draw(&d, 2) == 0)
+  let y = moved(&d, type, if draw(&d, 4) == 0 then 11 else down, draw(&d, 2) * draw(&d, 10), draw(&d, 2) == 0)
+  let op = draw(&d, 4)
+  say(&d, "    %more = ", [])
+  say(
+    &d,
+    match op {
+      0 { "lt" }
+      1 { "le" }
+      2 { "gt" }
+      3 { "ge" }
+    },
+    [],
+  )
+  say(&d, " %v#, %v#\n", [if op < 2 then x else y, if op < 2 then y else x])
+  // Seldom each becomes what the other one was.
+  let is_turned = draw(&d, 12) == 0
+  say(&d, "    next %v#, %v# while %more\n  }\n", [if is_turned then down else up, if is_turned then up else down])
+  say(&d, "  store loose %v14, %to + 32\n  store loose %v15, %to + 40\n  return\n}\n", [])
+}
+
+enum Outcome: u8 { wrong = 0 unread = 1 nothing = 2 same = 3 }
+
+// Whether the loop that [seed] says leaves the same memory behind the pass, if that makes a copy.
+positional fn outcome(seed: u64, x: u32, y: u32) -> Outcome {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let d = stack(Drawn)
+  make(&d, seed, &arena)
+  let m = stack(Pir.Module)
+  let body = stack(Pir.Body)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 19]))
+  c.room.open(&c.arena.source)
+  if not ContentsTrials.show(&c, &m, &body, d.text.used(), &arena) { return .unread }
+  let l = stack(Apart.Loop)
+  let given = stack(Values.Given)
+  given.told = true
+  Values.number(&c, &given, &l.counting, &l.facts)
+  Unused.remove(&c)
+  let before = ContentsTrials.played_truly(&c, 64, x, y)
+  if not Closings.run(&c, &l, &stack(Lists.List(u32))) { return .nothing }
+  if before == "false" { return .nothing }
+  let behind = ContentsTrials.played(&c, 64, x, y)
+  return if behind == before and not c.is_short() then .same else .wrong
+}
+
+property(seed: u64, x: u32 in 0..40, y: u32 in 0..40) {
+  for k in 0..16u32 { u8(outcome(Chance.splitmix64(seed = seed, index = k), x, y)) > 1 }
+}
+
+// All of them can be read, and enough have a copy for that to say something.
+example {
+  let made = stack([u32; 4])
+  for k: u32 in 0..400 { wrap(made[u8(outcome(k, 3 + k % 7, k % 37))] += 1) }
+  made[1] == 0 and made[3] > 60
+}

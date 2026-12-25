@@ -31,7 +31,7 @@ f32.abs 8B f f; f32.neg 8C f f; f32.sqrt 91 f f; f32.add 92 ff f; f32.sub 93 ff 
 f64.sqrt 9F d d;
 i32.wrap_i64 A7 l i; i64.extend_i32_s AC i l; i64.extend_i32_u AD i l; f32.convert_i32_s B2 i f;
 f32.convert_i32_u B3 i f; f32.convert_i64_s B4 l f; f32.convert_i64_u B5 l f; f64.convert_i64_u BA l d;
-i32.reinterpret_f32 BC f i; i32.extend8_s C0 i i; i32.extend16_s C1 i i;
+i32.reinterpret_f32 BC f i; f32.reinterpret_i32 BE i f; i32.extend8_s C0 i i; i32.extend16_s C1 i i;
 i64.trunc_sat_f64_u FC 07 d l; memory.fill FC 0B lil _; i64.add128 FC 13 llll ll; i64.sub128 FC 14 llll ll;
 i64.mul_wide_s FC 15 ll ll; i64.mul_wide_u FC 16 ll ll;
 v128.load FD 00 l v; v128.store FD 0B lv _; v128.const FD 0C _ v; i8x16.shuffle FD 0D vv v; i8x16.swizzle FD 0E vv v;

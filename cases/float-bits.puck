@@ -1,0 +1,18 @@
+/// The bits of a `float32` as a `u32` and back: `raw(x)` and `float32_from_raw(n)`.
+module FloatWords
+
+fn bits_of(x: float32) -> u32 { return raw(x) }
+fn of_bits(n: u32) -> float32 { return float32_from_raw(n) }
+fn turned(x: float32) -> float32 { return float32_from_raw(raw(x) ^ (1 << 31)) }
+
+example {
+  bits_of(x = 1.0) == 0x3F800000 and bits_of(x = -0.0) == 1 << 31 and bits_of(x = 0.1) == 0x3DCCCCCD
+  of_bits(n = 0x40490FDB) == 3.1415927 and of_bits(n = 0) == 0.0
+  turned(x = 1.5) == -1.5 and bits_of(x = turned(x = 0.0)) == 1 << 31
+  raw(float32(1)) == 0x3F800000
+}
+
+// Every number comes back, and so does what is none.
+property(n: u32) { bits_of(x = of_bits(n = n)) == n }
+
+property(k: i16) { of_bits(n = bits_of(x = float32(k))) == float32(k) }

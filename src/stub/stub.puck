@@ -4,7 +4,7 @@
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--frames <n>] [--cores <k>]
+///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
 ///       [--end low] [--owner <bond>]
 ///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
@@ -53,8 +53,8 @@ struct Asked {
   played: u32 in 0..=16 plays: [Replays.Play; 16]
 }
 
-// The flag of an Asked that --trial sets, beside Boots.recording and Boots.following.
-const trying: u32 = 4
+// The flag of an Asked that --trial sets, beside those of [Boots].
+const trying: u32 = 0x10000
 
 entry(start: ptr) -> u32 {
   if Terminal.lacks() { return u32(Exit.refused) }
@@ -82,7 +82,7 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--frames <n>] [--cores <k>]
+    puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
       [--end low] [--owner <bond>]
       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
@@ -119,6 +119,8 @@ fn read_asked(to: &Asked) -> bool {
     wrap(i += 1)
     let flag = if word == "--record" then Boots.recording
         else if word == "--follow" then Boots.following
+        else if word == "--network" then Boots.networked
+        else if word == "--beside" then Boots.beside
         else if word == "--trial" then trying
         else 0
     if flag != 0 {
@@ -417,7 +419,9 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
     l.rows[i].first = switches
     switches += min(l.rows[i].switches, 16)
   }
-  let bytes = size(Boots.Boot) + count * size(Boots.Entry) + switches * size(Boots.Scheduled)
+  let given = stack([Boots.Given; Boots.given_most])
+  let data = read_data(to = given)
+  let bytes = size(Boots.Boot) + count * size(Boots.Entry) + switches * size(Boots.Scheduled) + data * size(Boots.Given)
   let record = Os.reserve(bytes = bytes)
   if record == null { return null }
   let b = &Boots.Boot(record)
@@ -429,6 +433,7 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.manifest = l.manifest
   b.plan = l.node
   b.worlds = count
+  b.given = data
   b.flags = l.flags
   b.ticks = l.ticks
   b.frames = l.frames
@@ -443,7 +448,33 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
       for k in 0..min(length(own), 16) { own[k] = plays[p].schedule[k] }
     }
   }
+  let to = b.data()
+  for i in 0..length(to) { if i < Boots.given_most { to[i] = given[i] } }
   return if Os.protect(at = record, bytes = bytes, executable = false) then record else null
+}
+
+// Reads which data the worlds of this store are given (`spec/release.md` §4): the file `data` has a line for each, with
+// its name and the digest of the object with its bytes. Returns how many there are, none without the file.
+fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_most {
+  let path = Cas.path_of(after = "/data", name = "", out = stack([u8; 1024]))
+  let file = stack(Texts.Cursor)
+  if Cas.read_file(path = path, most = 65536, to = &file) != .good { return 0 }
+  var count: u32 in 0..=Boots.given_most = 0
+  var left = file.rest
+  for turn in 0..1024 {
+    if count >= Boots.given_most { break }
+    let end = first_position(for c in left where c == '\n') else { break }
+    let line = left[0..end]
+    left = left[end + 1..]
+    let blank = first_position(for c in line where c == ' ') else { continue }
+    let one = &to[count]
+    one = Boots.Given()
+    if blank == 0 { continue }
+    Views.copy(to = one.name, from = line[0..blank]) else { continue }
+    if Texts.read_hex(text = line[blank + 1..], to = one.digest) { count += 1 }
+  }
+  Cas.drop(file = file.rest)
+  return count
 }
 
 // Runs the node and handles hot swaps: closes gates and parks workers (Host.swap_begin), maps the new plan, switches

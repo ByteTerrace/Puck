@@ -8,7 +8,12 @@ positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
   ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
-  ("run", false, "                                          [--end low|web|wide]"),
+  (
+    "run",
+    false,
+    "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--record] [--beside]"
+  ),
+  ("run", false, "                                          [--keep name=file]"),
   (
     "run",
     false,
@@ -84,7 +89,7 @@ const lines: [Line] = [
     "                                          Without a field, tell why the world stopped: the tick that failed,"
   ),
   ("why", false, "                                          its line and the values there."),
-  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--web] [--say] [--reference <dir>]"),
+  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--say] [--reference <dir>]"),
   (
     "check",
     false,
@@ -117,6 +122,16 @@ const lines: [Line] = [
     "check",
     false,
     "                                          --web tries the blocks as WebAssembly too, as before a merge."
+  ),
+  (
+    "check",
+    false,
+    "                                          --scribble runs the first inputs of each block one instruction at"
+  ),
+  (
+    "check",
+    false,
+    "                                          a time and overwrites the memory below the stack behind each."
   ),
   ("check", false, "                                          --say writes into each file what the check says of it."),
   (
@@ -160,6 +175,21 @@ const lines: [Line] = [
     false,
     "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
   ),
+  (
+    "links",
+    false,
+    "puckc links [<path>...]                   Check that each link of the documents, and of the comments of"
+  ),
+  (
+    "links",
+    false,
+    "                                          sources, leads to a file and a heading that are there. Without a path"
+  ),
+  (
+    "links",
+    false,
+    "                                          it takes the documents of the checkout. It asks nothing of the web."
+  ),
   ("compose", false, "puckc compose <path>... [--out <dir>] [--platform web]"),
   (
     "compose",
@@ -176,7 +206,7 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
-  ("page", false, "puckc page [--out <dir>] [--serve] [--made] [--port <n>]"),
+  ("page", false, "puckc page [<folder>...] [--out <dir>] [--serve] [--made] [--port <n>] [--network]"),
   (
     "page",
     false,
@@ -592,7 +622,7 @@ const lines: [Line] = [
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
-  ("measure", false, "              [--baseline] [--tsc] [--seed n] [--budget s] [--json]"),
+  ("measure", false, "              [--baseline] [--tsc] [--near] [--seed n] [--budget s] [--json]"),
   (
     "measure",
     false,
@@ -631,8 +661,14 @@ const lines: [Line] = [
   (
     "measure",
     false,
-    "                                          counts time and not the core's cycles. --seed n draws other cases"
+    "                                          counts time and not the core's cycles. --near gives each loop so"
   ),
+  (
+    "measure",
+    false,
+    "                                          few calls that what they read stays in the first cache, as the model"
+  ),
+  ("measure", false, "                                          has it, if one call does. --seed n draws other cases"),
   (
     "measure",
     false,
@@ -681,10 +717,11 @@ const lines: [Line] = [
 // What every command takes, of which [Puckc] takes care.
 const always: [u8] = """
 Each command also takes
-  --cores k                               Use at most k cores (1 to 64), here and in the ticks of `run`. Without it a
-                                          command uses all that the machine has, where the threads of one core count
-                                          as one. They change the time and never the result. PUCK_CORES=k holds every
-                                          command to that.
+  --cores k                               Work on k threads (1 to 64), here and in the ticks of `run`. Without it a
+                                          command has one for each core. More than that share the cores, where these
+                                          have two threads each, and more than all of those count as all. The number
+                                          changes the time and never the result. PUCK_CORES=k says so for every
+                                          command.
   --kept-at <dir>                         Keep what the next command can take in <dir> and not in the folder c beside
                                           what is made. Several checkouts and commands can share it at the same time.
                                           PUCK_KEPT_AT=<dir> says so for every command.

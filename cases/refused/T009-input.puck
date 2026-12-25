@@ -23,5 +23,5 @@ tick { }
 
 module View
 // says T009 placeholder
-input text: [u8]
+input text: [u32]
 tick { }

@@ -541,6 +541,7 @@ export positional fn stopped(g: &Graph, op: Pir.Op, first: u32, second: u32) -> 
 
 /// Converts [a] from the type [from] of PIR to [to] by [op], where that needs no function of ShaderMath.
 export positional fn changed(g: &Graph, a: u32, from: Pir.Type, to: Pir.Type, op: Pir.Op) -> u32 {
+  if op == .raw and (floating(from) or floating(to)) { return bits_as(&g, a, to) }
   if floating(from) { refuse(&g, "converts between two types in a way that shaders do not have.") }
   if op == .raw {
     let bits = bits_as(&g, a, to)

@@ -18,19 +18,18 @@ import Workspace
 const selector: [u8] = "src/selector src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win"
 
 // How many programs [put_program] knows.
-const programs: u32 = 7
+const programs: u32 = 6
 
-// Puts the paths of the program [nth] of the checkout at [root] behind [to]. The nodes of Windows and Linux lie
+// Puts the paths of the program [nth] of the checkout at [root] behind [to]. The nodes of all systems lie
 // together. The compiler has a library of its own among its paths.
 positional fn put_program(m: &Shell.Shell, root: [u8], nth: u32, to: &Lists.List(Shell.Path)) {
-  if nth == 0 { Systems.node(&m, root, .windows, &to) }
-  if nth == 1 { Systems.node(&m, root, .web, &to) }
-  if nth == 2 { Systems.launcher(&m, root, .windows, &to) }
-  if nth == 3 { Systems.launcher(&m, root, .linux, &to) }
-  if nth == 4 { Systems.launcher(&m, root, .web, &to) }
-  if nth == 5 { Systems.paths(&m, root, selector, &to) }
-  if nth == 6 { Systems.compiler(&m, root, .windows, &to) }
-  if nth != 6 { m.room.push(&to, library_of(&m, root)) }
+  if nth == 0 { Systems.node(&m, root, &to) }
+  if nth == 1 { Systems.launcher(&m, root, .windows, &to) }
+  if nth == 2 { Systems.launcher(&m, root, .linux, &to) }
+  if nth == 3 { Systems.launcher(&m, root, .web, &to) }
+  if nth == 4 { Systems.paths(&m, root, selector, &to) }
+  if nth == 5 { Systems.compiler(&m, root, .windows, &to) }
+  if nth != 5 { m.room.push(&to, library_of(&m, root)) }
 }
 
 positional fn library_of(m: &Shell.Shell, root: [u8]) -> Shell.Path {

@@ -1,10 +1,10 @@
 /// What an editor asks of a text that its tree alone knows: what it declares, which lines fold, and how it should be
 /// written. So these are there at once, also for a text that is half written.
 raw module Outlines
-import Desks
 import Files
 import Grammar
 import Lists
+import OpenTexts
 import Symbols
 import Texts
 
@@ -42,7 +42,7 @@ positional fn name_of(tree: &Grammar.Tree, node: u32) -> [u8] {
   return tree.own_name(node, 0)
 }
 
-positional fn open_symbol(d: &Desks.Desk, tree: &Grammar.Tree, node: u32, name: [u8], is_first: bool) {
+positional fn open_symbol(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32, name: [u8], is_first: bool) {
   let text = tree.tokens.source
   let span = tree.span(node)
   if not is_first { d.write(",") }
@@ -83,7 +83,7 @@ positional fn first_words(block: [u8]) -> [u8] {
 }
 
 /// [text] with one blank for each run of blanks and breaks.
-export positional fn one_line(d: &Desks.Desk, text: [u8]) -> [u8] {
+export positional fn one_line(d: &OpenTexts.Desk, text: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
   let r = &d.shell()[0].room
   var was = true
@@ -96,13 +96,13 @@ export positional fn one_line(d: &Desks.Desk, text: [u8]) -> [u8] {
 }
 
 /// Answers with what the text of the document [at] declares, each with what lies in it.
-export positional fn symbols(d: &Desks.Desk, at: u32) -> bool {
+export positional fn symbols(d: &OpenTexts.Desk, at: u32) -> bool {
   d.write(",\"result\":[")
   let own = &d.document(at)[0] else {
     d.write("]")
     return true
   }
-  let tree = &Desks.file_at(own.file)[0].tree
+  let tree = &OpenTexts.file_at(own.file)[0].tree
   var is_first = true
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
@@ -147,7 +147,7 @@ const most_found: u32 = 200
 
 /// Answers with what the files of all programs declare whose name has the letters of [asked] in that order, those first
 /// whose name begins with it or has it as it is.
-export positional fn find_symbols(d: &Desks.Desk, asked: [u8]) -> bool {
+export positional fn find_symbols(d: &OpenTexts.Desk, asked: [u8]) -> bool {
   d.write(",\"result\":[")
   let seen = stack(Lists.List(Place))
   let r = &d.shell()[0].room
@@ -164,7 +164,7 @@ export positional fn find_symbols(d: &Desks.Desk, asked: [u8]) -> bool {
   var found: u32 = 0
   for rank in 0..3 {
     for one in seen.used() {
-      let tree = &Desks.file_at(one.file)[0].tree
+      let tree = &OpenTexts.file_at(one.file)[0].tree
       var uri: [u8] = ""
       var top: u32 = 1
       while top < tree.node(0).next and found < most_found bound nowhere {
@@ -216,7 +216,7 @@ positional fn rank_of(name: [u8], asked: [u8]) -> u32 {
   return if Texts.find(text = name, part = asked) != none then 1 else 2
 }
 
-positional fn put_found(d: &Desks.Desk, tree: &Grammar.Tree, node: u32, name: [u8], home: [u8], uri: [u8]) {
+positional fn put_found(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32, name: [u8], home: [u8], uri: [u8]) {
   d.write("{\"name\":")
   d.write_text(name)
   d.write(",\"kind\":")
@@ -245,13 +245,13 @@ positional fn is_folding(kind: Grammar.SyntaxKind) -> bool {
 }
 
 /// Answers with the lines of the document [at] that fold: items, blocks, and comments of several lines.
-export positional fn folds(d: &Desks.Desk, at: u32) -> bool {
+export positional fn folds(d: &OpenTexts.Desk, at: u32) -> bool {
   d.write(",\"result\":[")
   let own = &d.document(at)[0] else {
     d.write("]")
     return true
   }
-  let tree = &Desks.file_at(own.file)[0].tree
+  let tree = &OpenTexts.file_at(own.file)[0].tree
   let starts = d.shell()[0].room.line_starts(tree.tokens.source)
   var is_first = true
   var last = nowhere
@@ -260,8 +260,8 @@ export positional fn folds(d: &Desks.Desk, at: u32) -> bool {
     let folds = kind == .Block or kind == .Match or kind == .List or is_folding(kind)
     if not folds { continue }
     let span = tree.span(node)
-    let first = Desks.line_in(starts, span.start)
-    let end = Desks.line_in(starts, sat(span.end - 1))
+    let first = OpenTexts.line_in(starts, span.start)
+    let end = OpenTexts.line_in(starts, sat(span.end - 1))
     // The line with the closing brace stays.
     if end <= first + 1 or first == last { continue }
     last = first
@@ -290,7 +290,7 @@ export positional fn folds(d: &Desks.Desk, at: u32) -> bool {
   return true
 }
 
-positional fn put_fold(d: &Desks.Desk, first: u32, end: u32, kind: [u8], is_first: bool) {
+positional fn put_fold(d: &OpenTexts.Desk, first: u32, end: u32, kind: [u8], is_first: bool) {
   if not is_first { d.write(",") }
   d.write("{\"startLine\":")
   d.write_number(first)
@@ -306,16 +306,16 @@ positional fn put_fold(d: &Desks.Desk, first: u32, end: u32, kind: [u8], is_firs
 
 /// Answers with the edit that writes the document [at] as `puckc format` does: only what differs, so that marks and
 /// cursors stay. A text with a mistake of the grammar stays as it is.
-export positional fn format(d: &Desks.Desk, at: u32) -> bool {
+export positional fn format(d: &OpenTexts.Desk, at: u32) -> bool {
   d.write(",\"result\":[")
   let own = &d.document(at)[0] else {
     d.write("]")
     return true
   }
-  let text = Desks.text_at(own.file)
+  let text = OpenTexts.text_at(own.file)
   let made = u64(Files.read(source = text, asked = .text, by = &d.shell()[0].system))
   if made != 0 {
-    let file = &Desks.file_at(made)[0]
+    let file = &OpenTexts.file_at(made)[0]
     if length(file.mistakes) == 0 and file.text != text { put_edits(&d, text, file.text) }
     file.arena.close()
   }
@@ -324,8 +324,8 @@ export positional fn format(d: &Desks.Desk, at: u32) -> bool {
 }
 
 // Writes the edits that make [now] of [was], line by line.
-positional fn put_edits(d: &Desks.Desk, was: [u8], now: [u8]) {
-  let by = Desks.change_of(was, now)
+positional fn put_edits(d: &OpenTexts.Desk, was: [u8], now: [u8]) {
+  let by = OpenTexts.change_of(was, now)
   d.write("{\"range\":")
   d.write_range(was, by.start, by.end)
   d.write(",\"newText\":")
@@ -339,18 +339,18 @@ positional fn tried_word(kind: Grammar.SyntaxKind, tree: &Grammar.Tree, item: u3
 }
 
 /// Answers with the blocks of the document [at] that can be tried: their places, their words and how they begin.
-export positional fn blocks(d: &Desks.Desk, at: u32) -> bool { return put_blocks(&d, at, false) }
+export positional fn blocks(d: &OpenTexts.Desk, at: u32) -> bool { return put_blocks(&d, at, false) }
 
 /// Answers with a line above each of these that tries it.
-export positional fn lenses(d: &Desks.Desk, at: u32) -> bool { return put_blocks(&d, at, true) }
+export positional fn lenses(d: &OpenTexts.Desk, at: u32) -> bool { return put_blocks(&d, at, true) }
 
-positional fn put_blocks(d: &Desks.Desk, at: u32, as_lens: bool) -> bool {
+positional fn put_blocks(d: &OpenTexts.Desk, at: u32, as_lens: bool) -> bool {
   d.write(",\"result\":[")
   let own = &d.document(at)[0] else {
     d.write("]")
     return true
   }
-  let tree = &Desks.file_at(own.file)[0].tree
+  let tree = &OpenTexts.file_at(own.file)[0].tree
   let text = tree.tokens.source
   let starts = d.shell()[0].room.line_starts(text)
   var is_first = true
@@ -371,7 +371,7 @@ positional fn put_blocks(d: &Desks.Desk, at: u32, as_lens: bool) -> bool {
           d.write("\",\"command\":\"puck.try\",\"arguments\":[")
           d.write_text(own.uri)
           d.write(",")
-          d.write_number(Desks.line_in(starts, span.start))
+          d.write_number(OpenTexts.line_in(starts, span.start))
           d.write("]}")
         } else {
           let block = tree.child(item, .Block)

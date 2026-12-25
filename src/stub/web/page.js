@@ -81,59 +81,301 @@ class Kept {
 
 // ---- What the player does
 
-// What the page tells of, as `Hands.Heard` has it: what it is, whether it begins (0), goes on (1) or ends (2), its
-// number, the time, the place, the shorter side of the picture, and the buttons of a pad.
-const sorts = { key: 1, finger: 2, pad: 3, leave: 4 }, begins = 0, moves = 1, ends = 2, every_key = 0xffffffff;
-const heard = [], heard_words = 8;
-let bells = [], keys = [];
-const tell = (sort, way, id = 0, x = 0, y = 0, buttons = 0) => {
-  heard.push([sort, way, id, performance.now(), x, y, Math.min(canvas.clientWidth, canvas.clientHeight), buttons]);
+// What the page tells of, as `WebHands.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
+// else there is to say of a pad.
+const sorts = { key: 1, touch: 2, pad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
+const begins = 0, moves = 1, ends = 2, turns = 3, cancels = 4, places = 5, every_key = 0xffffffff;
+const heard = [], heard_words = 10;
+// What the world wants of the player, as `Wishes.Wishes` has it.
+const wants_keys = 1, wants_mouse = 2, wants_text = 8;
+let bells = [], keys = new Map(), wishes = 0;
+const tell = (sort, way, id = 0, x = 0, y = 0, { more = 0, buttons = 0, triggers = 0, device = 0, at = performance.now() } = {}) => {
+  heard.push([sort, way, id, at, x, y, more, buttons, triggers, device]);
   for (const [program, word] of bells.splice(0)) if (!program.dead) program.ring(word);
 };
 const events = (program, to, most, bell) => {
-  const some = heard.splice(0, most);
+  const some = heard.splice(0, most), now = performance.now();
   const out = new Int32Array(program.memory.buffer, Number(to), heard_words * some.length);
-  some.forEach((one, k) => out.set(one, heard_words * k));
+  // The program has a clock of its own, so it hears how many microseconds ago each thing was.
+  some.forEach((one, k) => out.set(one.with(3, Math.max(0, Math.min(1e8, (now - one[3]) * 1000))), heard_words * k));
   bells = [[program, bell]];
   return some.length;
 };
+const tell_size = () => tell(sorts.size, begins, 0, canvas.clientWidth, canvas.clientHeight);
+new ResizeObserver(tell_size).observe(canvas);
+
+// What is written goes through a field that nobody sees, so that a phone shows its keyboard, and an input method shows its
+// choices beside the caret of the world.
+const writer = document.createElement('textarea');
+Object.assign(writer, { tabIndex: -1, autocapitalize: 'sentences', autocomplete: 'off', spellcheck: false });
+writer.setAttribute('aria-label', 'What is written in the world');
+writer.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1em;opacity:0;border:0;padding:0;resize:none;pointer-events:none';
+canvas.after(writer);
+const write_text = text => { for (const one of text) tell(sorts.text, begins, one === '\n' ? 0 : one.codePointAt(0)); };
+const compose = (text, caret = text.length) => {
+  tell(sorts.compose, begins, new TextEncoder().encode(text.slice(0, caret)).length);
+  for (const one of text) tell(sorts.compose, moves, one.codePointAt(0));
+};
+let is_composing = false;
+writer.addEventListener('compositionstart', () => { is_composing = true; });
+writer.addEventListener('compositionupdate', event => compose(event.data ?? ''));
+writer.addEventListener('compositionend', event => {
+  is_composing = false;
+  compose('');
+  write_text(event.data ?? '');
+  writer.value = '';
+});
+writer.addEventListener('input', event => {
+  if (is_composing || event.isComposing) return;
+  if (event.data) write_text(event.data);
+  else if (event.inputType === 'insertFromPaste') write_text(writer.value);
+  writer.value = '';
+});
+const write_at = (x, y, height) => {
+  const box = canvas.getBoundingClientRect();
+  Object.assign(writer.style, {
+    left: `${box.left + x * box.width / 65535}px`, top: `${box.top + y * box.height / 65535}px`,
+    height: `${Math.max(1, height * box.height / 65535)}px`, fontSize: `${Math.max(1, height * box.height / 65535)}px`,
+  });
+};
+const steers = target => target === canvas || target === writer || target === document.body;
+const focus = () => (wishes & wants_text ? writer : canvas).focus({ preventScroll: true });
 
 const press = (event, way) => {
-  const is_typing = /^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(event.target.tagName), key = keys.indexOf(event.code);
-  if (is_typing || event.ctrlKey || event.metaKey || event.altKey || key < 0) return;
-  event.preventDefault();
-  if (!event.repeat) tell(sorts.key, way, key);
+  const key = keys.get(event.code);
+  // With a seat for the keyboard, Ctrl and Alt are keys as the others are.
+  const is_command = event.metaKey || (!(wishes & wants_keys) && (event.ctrlKey || event.altKey));
+  if (!steers(event.target) || is_command || !key) return;
+  // An input method has taken it.
+  if (event.isComposing || event.key === 'Process') return;
+  // What a key writes is left to the field.
+  const writes = wishes & wants_text && !event.ctrlKey && (event.key.length === 1 || event.key === 'Dead');
+  if (!writes) event.preventDefault();
+  if (event.repeat) return;
+  if (way === begins) speaker.wake();
+  // Whoever types steers, so the browser gives the mouse again.
+  if (event.code === 'Escape') escaped = performance.now(); else if (way === begins) take_mouse();
+  tell(sorts.key, way, key, 0, 0, { at: event.timeStamp });
 };
 addEventListener('keydown', event => press(event, begins));
 addEventListener('keyup', event => press(event, ends));
 addEventListener('blur', () => tell(sorts.key, ends, every_key));
 
-const point = way => event => tell(sorts.finger, way, event.pointerId, event.clientX, event.clientY);
+// Which letter each key writes. Chrome and Edge say it, and others do not.
+const tell_letters = async () => {
+  const letters = await navigator.keyboard?.getLayoutMap?.().catch(() => undefined);
+  for (const [code, letter] of letters ?? []) if (keys.has(code)) tell(sorts.letter, begins, keys.get(code), letter.codePointAt(0));
+};
+
+// The mouse of a world that wants it for itself. A browser gives it back at the key Escape and tells the page nothing of
+// that key, so the page says so to the world.
+let escaped = 0, gives_back = false;
+const has_mouse = () => document.pointerLockElement === canvas;
+const take_mouse = () => {
+  if (!(wishes & wants_mouse) || has_mouse()) return;
+  // Not every browser gives the way of the mouse as it is.
+  canvas.requestPointerLock({ unadjustedMovement: true })?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
+};
+document.addEventListener('pointerlockchange', () => {
+  const key = keys.get('Escape'), was_told = performance.now() - escaped < 100;
+  if (!has_mouse() && !gives_back && wishes & wants_mouse && document.hasFocus() && !was_told) {
+    tell(sorts.key, begins, key);
+    setTimeout(() => tell(sorts.key, ends, key), 60);
+  }
+  gives_back = false;
+});
+const use_keys = (names, wants) => {
+  const had = wishes;
+  keys = new Map(Array.from({ length: names.length >> 1 }, (_, k) => [names[2 * k], Number(names[2 * k + 1])]));
+  wishes = wants;
+  tell_size();
+  if (wants & wants_keys && !(had & wants_keys)) tell_letters();
+  if ((had ^ wants) & wants_text && steers(document.activeElement)) {
+    if (is_composing) compose('');
+    is_composing = false;
+    focus();
+  }
+  if (!(wants & wants_mouse) && has_mouse()) {
+    gives_back = true;
+    document.exitPointerLock();
+  }
+};
+const place_of = event => {
+  const box = canvas.getBoundingClientRect();
+  return [Math.round(event.clientX - box.left), Math.round(event.clientY - box.top)];
+};
+canvas.addEventListener('mousemove', event => {
+  if (has_mouse()) tell(sorts.mouse, moves, 0, event.movementX, event.movementY, { at: event.timeStamp });
+  else tell(sorts.mouse, places, 0, ...place_of(event), { at: event.timeStamp });
+});
+// A wheel that tells lines or pages has three lines, or one page, to a step, and one that tells pixels has 100.
+let wheel_x = 0, wheel_y = 0;
+canvas.addEventListener('wheel', event => {
+  if (!(wishes & wants_keys)) return;
+  event.preventDefault();
+  const step = [100, 3, 1][event.deltaMode] ?? 100;
+  wheel_x += event.deltaX / step * 120;
+  wheel_y -= event.deltaY / step * 120;
+  const x = Math.trunc(wheel_x), y = Math.trunc(wheel_y);
+  wheel_x -= x;
+  wheel_y -= y;
+  if (x || y) tell(sorts.mouse, turns, 0, x, y, { at: event.timeStamp });
+}, { passive: false });
+const click = way => event => {
+  event.preventDefault();
+  focus();
+  if (wishes & wants_mouse && !has_mouse()) {
+    if (way === begins) take_mouse();
+    return;
+  }
+  tell(sorts.mouse, places, 0, ...place_of(event), { at: event.timeStamp });
+  tell(sorts.mouse, way, event.button, 0, 0, { at: event.timeStamp });
+};
+canvas.addEventListener('mousedown', click(begins));
+addEventListener('mouseup', event => { if (event.target === canvas || event.buttons === 0) click(ends)(event); });
+canvas.addEventListener('contextmenu', event => event.preventDefault());
+
+// Fingers and pens. The mouse is told above. A device that does not say how hard it is touched says 0 or a half.
+const point = way => event => {
+  if (event.pointerType === 'mouse') return;
+  const force = event.pressure === 0 || event.pressure === 0.5 ? 65535 : Math.round(event.pressure * 65534);
+  const more = { more: force, buttons: event.pointerType === 'pen' ? 3 : 2, at: event.timeStamp };
+  tell(sorts.touch, way, event.pointerId, ...place_of(event), more);
+};
 canvas.addEventListener('pointerdown', event => {
-  canvas.focus();
+  if (event.pointerType !== 'mouse') {
+    // Without this a browser makes a mouse of the finger behind it.
+    event.preventDefault();
+    focus();
+  }
   canvas.setPointerCapture(event.pointerId);
   point(begins)(event);
 });
 canvas.addEventListener('pointermove', event => { if (event.buttons) point(moves)(event); });
 canvas.addEventListener('pointerup', point(ends));
-canvas.addEventListener('pointercancel', point(ends));
+canvas.addEventListener('pointercancel', point(cancels));
+for (const sort of ['touchstart', 'touchend']) canvas.addEventListener(sort, event => event.preventDefault(), { passive: false });
 
-// A browser says nothing when a pad changes, so it is asked for each picture.
+// A browser says nothing when a pad changes, so it is asked often while there is one. It says neither how a pad is held
+// nor what its battery has, and shows a pad only once one of its buttons was pressed.
 const pads = new Map();
+const device_of = id => {
+  const [, vendor, product] = /vendor:\s*([0-9a-f]{4})\s*product:\s*([0-9a-f]{4})/i.exec(id) ?? /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(id) ?? [];
+  return vendor ? (parseInt(vendor, 16) << 16) | parseInt(product, 16) : 0;
+};
 const poll = () => {
   for (const pad of navigator.getGamepads?.() ?? []) {
     if (!pad?.connected) continue;
-    const [x, y] = [pad.axes[0] ?? 0, pad.axes[1] ?? 0].map(one => Math.round(one * 32767));
-    const buttons = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
-    const now = `${x} ${y} ${buttons}`;
-    if (pads.get(pad.index) !== now) tell(sorts.pad, begins, pad.index, x, y, buttons);
+    const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((pad.axes[k] ?? 0) * 32767));
+    const pressed = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
+    const [left, right] = [6, 7].map(k => Math.round((pad.buttons[k]?.value ?? 0) * 32767));
+    const more = (u & 0xffff) | v << 16, now = `${x} ${y} ${more} ${pressed} ${left} ${right}`;
+    if (pads.get(pad.index) !== now) {
+      const at = Math.min(performance.now(), pad.timestamp || Infinity);
+      tell(sorts.pad, begins, pad.index, x, y, { more, buttons: pressed, triggers: left | right << 16, device: device_of(pad.id), at });
+    }
     pads.set(pad.index, now);
   }
-  requestAnimationFrame(poll);
+  if (pads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
 };
 addEventListener('gamepaddisconnected', ({ gamepad }) => {
   if (pads.delete(gamepad.index)) tell(sorts.pad, ends, gamepad.index);
 });
+// The motors stop by themselves after 5 seconds, so whoever goes on is told again before that.
+const shaking = new Map();
+const shake = (index, low, high, left, right) => {
+  clearTimeout(shaking.get(index));
+  if (low || high || left || right) shaking.set(index, setTimeout(shake, 4000, index, low, high, left, right));
+  const motors = navigator.getGamepads?.()[index]?.vibrationActuator;
+  if (!motors) return;
+  const how = {
+    duration: low || high || left || right ? 5000 : 0, startDelay: 0, strongMagnitude: low / 255, weakMagnitude: high / 255,
+    leftTrigger: left / 255, rightTrigger: right / 255,
+  };
+  const has_triggers = motors.effects?.includes?.('trigger-rumble') && (left || right);
+  motors.playEffect?.(has_triggers ? 'trigger-rumble' : 'dual-rumble', how)?.catch?.(() => {});
+};
+
+// ---- What the player hears
+
+// The samples of the world, one piece behind the other. A browser plays nothing before the player has touched the page.
+const speaker = {
+  ahead: 0.08,         // Known to src/os/web/web.puck too.
+  end: 0,
+  wake() { if (this.context?.state === 'suspended') this.context.resume().catch(() => {}); },
+  open(rate) {
+    if (this.context?.sampleRate === rate) return;
+    this.context?.close();
+    this.context = new AudioContext({ sampleRate: rate, latencyHint: 'interactive' });
+    this.end = 0;
+  },
+  // How many samples are to come, so that so much of a second waits.
+  room(rate) {
+    try { this.open(rate); } catch { return 0; }
+    if (this.context.state !== 'running') return 0;
+    const waits = Math.max(0, this.end - this.context.currentTime);
+    return Math.max(0, Math.round((this.ahead - waits) * rate));
+  },
+  play(samples, rate) {
+    const count = samples.length / 2, { context } = this, buffer = context.createBuffer(2, count, rate);
+    for (let side = 0; side < 2; side++) {
+      const to = buffer.getChannelData(side);
+      for (let k = 0; k < count; k++) to[k] = samples[2 * k + side] / 32768;
+    }
+    if (this.end < context.currentTime) this.end = context.currentTime + 0.02;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.start(this.end);
+    this.end += count / rate;
+  },
+};
+addEventListener('pointerdown', () => speaker.wake());
+
+// ---- Letters
+
+// What a world sends and gets (`Mails.Box`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
+// Only `?network` lets a world do that. A box has 8 bytes and then 16 letters of 128, whose first 8 say whom and how long.
+const letters_most = 16, letter_bytes = 128, bytes_most = 120, again_after = 1000;
+const mail = {
+  came: [], asked: '',
+  post(box) {
+    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), port = view.getUint16(0, true);
+    const asked = port ? `port=${port}${view.getUint8(2) ? '&near' : ''}` : '', now = performance.now();
+    const is_gone = asked && this.socket?.readyState === WebSocket.CLOSED && now - this.since > again_after;
+    if (asked !== this.asked || is_gone) this.open(asked, now);
+    if (this.socket?.readyState !== WebSocket.OPEN) return 0;
+    for (let k = 0; k < Math.min(view.getUint32(4, true), letters_most); k++) {
+      const from = 8 + letter_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
+      const one = new Uint8Array(6 + long), head = new DataView(one.buffer);
+      head.setUint32(0, view.getUint32(from, true));
+      head.setUint16(4, view.getUint16(from + 4, true));
+      one.set(box.subarray(from + 8, from + 8 + long), 6);
+      this.socket.send(one);
+    }
+    return 1;
+  },
+  open(asked, now) {
+    this.socket?.close();
+    Object.assign(this, { asked, since: now, came: [], socket: null });
+    if (!asked) return;
+    this.socket = new WebSocket(`ws://${location.host}/mail?${asked}`);
+    this.socket.binaryType = 'arraybuffer';
+    this.socket.onmessage = ({ data }) => { if (this.came.length < 256) this.came.push(new Uint8Array(data)); };
+  },
+  collect(box) {
+    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), some = this.came.splice(0, letters_most);
+    some.forEach((one, k) => {
+      const to = 8 + letter_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
+      view.setUint32(to, head.getUint32(0), true);
+      view.setUint16(to + 4, head.getUint16(4), true);
+      view.setUint16(to + 6, one.length - 6, true);
+      box.set(one.subarray(6), to + 8);
+    });
+    view.setUint32(4, some.length, true);
+    return some.length;
+  },
+};
 
 // ---- The parts
 
@@ -160,7 +402,7 @@ const author_parts = later(async () => {
 let card, player, kept;
 
 // What draws nothing, for a run without a picture.
-const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0]));
+const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw', 'release'].map(name => [name, () => 0]));
 no_picture.begin = () => 2;
 
 // What of a store says how it runs now, and not where the worlds are.
@@ -181,7 +423,8 @@ class Player {
     const drawn = this.shows ? card : undefined;
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
-      events: this.shows ? events : undefined, keys: names => { keys = names; }, stopping: () => drawn?.release(),
+      events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
+      mail: asks.has('network') ? mail : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
@@ -193,6 +436,7 @@ class Player {
   }
 
   async stop() {
+    this.stopped = true;
     if (!this.program || this.over) return;
     this.program.stop();
     await Promise.race([this.ended, new Promise(done => setTimeout(done, 4000))]);
@@ -201,6 +445,67 @@ class Player {
     this.over = true;
   }
 }
+
+// ---- What the player gives a world (`spec/release.md` §4)
+
+// The names of the data that the world in the store at [root] asks for, each with the digest of what it has.
+const data_of = (files, root) => {
+  const lines = decode(files.get(root + 'data') ?? new Uint8Array()).split('\n').filter(line => line);
+  return new Map(lines.map(line => line.split(' ')));
+};
+const digest_of = async bytes => {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return [...digest].map(one => one.toString(16).padStart(2, '0')).join('');
+};
+async function give(files, root, name, bytes) {
+  const names = data_of(files, root), digest = bytes.length ? await digest_of(bytes) : '';
+  names.set(name, digest);
+  const all = [[root + 'data', encode([...names].map(one => one.join(' ') + '\n').join(''))]];
+  if (digest) all.push([`${root}objects/${digest}`, bytes]);
+  files.take(all);
+  kept.write(all);
+}
+
+// Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name.
+const ask = (text, names, press) => new Promise(done => {
+  const panel = at('panel'), form = document.createElement('form'), button = document.createElement('button');
+  const rows = names.map(name => {
+    const row = document.createElement('label'), file = document.createElement('input');
+    const words = document.createElement('input');
+    Object.assign(file, { type: 'file', name });
+    Object.assign(words, { name: name + '.words', placeholder: 'or words' });
+    row.append(name, file, words);
+    return { name, row, file, words };
+  });
+  button.textContent = press;
+  form.append(text, ...rows.map(one => one.row), button);
+  panel.replaceChildren(form);
+  panel.hidden = false;
+  button.focus();
+  const end = async more => {
+    const chosen = new Map(more);
+    for (const { name, file, words } of rows) {
+      if (file.files[0]) chosen.set(name, new Uint8Array(await file.files[0].arrayBuffer()));
+      else if (words.value) chosen.set(name, encode(words.value));
+    }
+    panel.hidden = true;
+    panel.ondrop = panel.ondragover = null;
+    canvas.focus();
+    done(chosen);
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    speaker.wake();
+    end();
+  };
+  // A file that is dropped is the first one.
+  panel.ondragover = event => event.preventDefault();
+  panel.ondrop = async event => {
+    event.preventDefault();
+    const [file] = event.dataTransfer.files;
+    if (file && names.length) end([[names[0], new Uint8Array(await file.arrayBuffer())]]);
+  };
+});
 
 // ---- Authoring
 
@@ -278,7 +583,7 @@ async function start() {
     made.done.then(() => { if (session === made) session = undefined; });
   };
 
-  const play = async (next, fresh = false) => {
+  const play = async (next, fresh = false, asks_data = false) => {
     const mine = ++turn;
     session?.worker.terminate();
     session = undefined;
@@ -289,12 +594,29 @@ async function start() {
     if (fresh) kept.clear(root);
     const files = unpack(await load(`play/${folder}`)), saved = fresh ? [] : await kept.read(root);
     files.take(saved);
-    player = new Player(name, files, true);
+    const names = [...data_of(files, root).keys()], open = names.filter(one => !asks.has(one));
+    for (const one of names) if (asks.has(one)) await give(files, root, one, encode(asks.get(one)));
+    // A world is asked for once, unless the author wants to give it something else.
+    if (asks_data || (open.length && open.every(one => !data_of(files, root).get(one)))) {
+      const chosen = await ask(`${name} takes these from you. They stay in this browser.`, open, 'Play');
+      for (const [one, bytes] of chosen) await give(files, root, one, bytes);
+    }
+    if (mine !== turn) return;
+    at('data').hidden = !names.length;
+    const own = player = new Player(name, files, true);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`)), seed = asks.get('seed');
     if (seed) await author('--fresh', '--seed', seed);
     else if ((saved.length && is_new) || is_changed) await author();
-    else player.start(['run', `/out/run/${name}`, '--follow']);
+    else {
+      const words = ['run', `/out/run/${name}`, '--follow', ...(asks.has('network') ? ['--network'] : [])];
+      // A world that ends by itself can be played again.
+      player.start(words).then(async () => {
+        if (mine !== turn || own.stopped || session) return;
+        await ask(`${name} has ended.`, [], 'Play again');
+        if (mine === turn) play(next).catch(say_error);
+      });
+    }
     let last = 0, before = performance.now();
     const count = () => {
       if (mine !== turn) return;
@@ -391,6 +713,7 @@ async function start() {
     at('world').onchange = () => { show(); play(at('world').value).catch(say_error); };
     at('file').onchange = read;
     at('fresh').onclick = () => play(at('world').value, true).catch(say_error);
+    at('data').onclick = () => play(at('world').value, false, true).catch(say_error);
     at('fix').onclick = () => command(`check --fix /worlds/${at('world').value}`).catch(say_error);
     at('command').onkeydown = event => {
       const box = at('command');

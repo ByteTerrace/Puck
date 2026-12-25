@@ -12,7 +12,7 @@ import Credentials
 import Dates
 import Exchanges
 import Jobs
-import JsonTexts
+import JsonTrees
 import Lists
 import Secrets
 import Surroundings
@@ -181,14 +181,14 @@ positional fn ask(
 
 // Reads the token of [reply]. The answers of all hosts have the same members.
 positional fn take(j: &Jobs.Job, host: [u8], reply: &Exchanges.Reply, to: &Admissions.Grant) -> bool {
-  let d = stack(JsonTexts.Document)
-  let is_read = d.read(reply.body, &j.room)
+  let d = stack(JsonTrees.Tree)
+  let is_read = d.read_from(reply.body, &j.room)
   if reply.status != 200 {
     var code = d.text_of("error")
     var message = d.text_of("error_description")
     if message == "" { message = d.text_of("message") }
-    if code == "" { code = d.text_at(d.member(d.member(0, "error"), "code")) }
-    if message == "" { message = d.text_at(d.member(d.member(0, "error"), "message")) }
+    if code == "" { code = d.text(d.member(d.member(0, "error"), "code")) }
+    if message == "" { message = d.text(d.member(d.member(0, "error"), "message")) }
     return Exchanges.refuse(&j, &reply, j.room.joined(["managed identity of ", host]), code, message)
   }
   let token = d.text_of("access_token")
@@ -197,9 +197,9 @@ positional fn take(j: &Jobs.Job, host: [u8], reply: &Exchanges.Reply, to: &Admis
   }
   let now = j.now()
   var expires: u64 = 0
-  if let at = d.number_of("expires_on") {
+  if let at = d.amount_of("expires_on") {
     expires = at
-  } else if let life = d.number_of("expires_in") {
+  } else if let life = d.amount_of("expires_in") {
     expires = sat(now + life)
   } else if let at = Dates.read_rfc3339(text = d.text_of("expires_on")) {
     expires = at
@@ -335,8 +335,8 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
   if not take(&j, "Azure Arc", &reply, &to) { return false }
   if s.kind == .system { return true }
   // An agent that knows no user-assigned identities gives the token of the machine, and says so.
-  let d = stack(JsonTexts.Document)
-  let _ = d.read(reply.body, &j.room)
+  let d = stack(JsonTrees.Tree)
+  let _ = d.read_from(reply.body, &j.room)
   var told = match s.kind {
     system { "" }
     client { d.text_of("client_id") }

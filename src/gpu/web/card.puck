@@ -1,0 +1,275 @@
+/// A card by the WebGPU of a page (`spec/web.md` §6). WebAssembly has no way to the objects of a browser, and each call
+/// of the page costs more than what a pass has to say. So a frame is written into memory whole, and [Cards.show] has
+/// the page go over that once.
+///
+/// Of each program the page keeps the pipelines, the buffer of what the world shows and that of what its kernels work
+/// out. The browser has the canvas and what is behind it: nothing here makes swapchains, frees what a frame still uses,
+/// or says when to begin a frame.
+raw module WebCard implements Cards
+import FramePrograms
+import Integers
+import PresentSlots
+import Refusals
+import Texts
+
+// Functions of the page, whose addresses [open] asks for.
+foreign c {
+  fn find(name: ptr) -> ptr
+  // Whether the page has a card to draw with, or 2 where it wants no picture.
+  fn begin_card() -> u32
+  // Begins the program [which], and forgets the one that was there.
+  fn begin_program(which: u32, shown: u64, work: u64)
+  // Has the page make its next pipeline of one or two shaders in WGSL.
+  fn add_pipeline(which: u32, vertex: ptr, vertex_count: u64, fragment: ptr, fragment_count: u64, how: u32)
+  // Waits until all of them are there, or returns 0 if the card refuses one.
+  fn are_made(which: u32) -> u32
+  // Waits until the display wants the next frame, and says when that is and how large: 0 once the card is lost.
+  fn wait_for_display(to: ptr) -> u32
+  fn draw_frame(frame: ptr)
+  // Ends that wait.
+  fn release()
+}
+struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr release: ptr }
+
+// A program that the page has.
+struct Prepared { program: ptr passes: u32 depth: bool fields: u32 schema: [u8; 32] }
+
+// What the display says of the next frame.
+struct Wanted { now: u64 width: u32 height: u32 }
+
+// One pass of a frame: which pipeline, how many groups of a kernel or vertices, and what it reads. The page goes over
+// these and [Frame] by their places ([card.js](../../stub/web/card.js)).
+struct Command { pipeline: u32 count: u32 instances: u32 is_kernel: u32 pushed: FramePrograms.Pushed }
+struct Frame {
+  which: u32
+  is_deep: u32
+  count: u32
+  zero: u32
+  shown: ptr
+  bytes: u64
+  commands: ptr
+  clear: [float32; 4]
+}
+
+struct Block {
+  page: Page
+  blind: bool          // Whether nothing is to be drawn.
+  lost: bool
+  programs: [Prepared; 2]
+  wanted: Wanted
+  frame: Frame         // Of no program until [draw].
+  commands: [Command; FramePrograms.most_passes]
+  // Since the last [tell]: how many frames, and the time that it took to write them.
+  counted: u64
+  busy: u64
+  began: u64
+}
+
+// The most bytes that two states of a world show in a page.
+const most_shown: u64 = 4 << 20
+
+positional fn shown_at(b: &Block) -> ptr { return address(b) + size(Block) }
+
+// The page goes over these by their places.
+example {
+  size(Command) == 40 and size(Frame) == 56
+  let one = stack(Command)
+  let all = stack(Frame)
+  address(one.pushed) == address(one) + 16
+  address(all.shown) == address(all) + 16 and address(all.clear) == address(all) + 40
+}
+
+export fn target() -> u32 { return u32(FramePrograms.Target.web) }
+
+export fn room() -> u32 in 0..=1 << 30 { return size(Block) + most_shown }
+
+export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
+  let b = &Block(card)
+  let all = host.sym(library = "page", symbol = "find")
+  if all == null { return u32(Refusals.Why.no_gpu) }
+  b.page = Page(
+    program = find(at = all, name = "program"),
+    pipeline = find(at = all, name = "pipeline"),
+    made = find(at = all, name = "made"),
+    next = find(at = all, name = "next"),
+    draw = find(at = all, name = "draw"),
+    release = find(at = all, name = "release"),
+  )
+  let has = begin_card(at = find(at = all, name = "begin"))
+  b.blind = has == 2
+  return u32(if has == 0 then Refusals.Why.no_gpu else .none)
+}
+
+export fn draws(card: ptr) -> bool { return not Block(card).blind }
+
+export fn lost(card: ptr) -> bool { return Block(card).lost }
+
+// With each frame the display says how large the picture is.
+export fn resized(card: ptr) { }
+
+export fn stop(card: ptr) { release(at = Block(card).page.release) }
+
+// The pipelines of a large program, which a browser makes one after the other.
+export fn longest() -> u64 { return 20000000000 }
+
+// The page frees what the program had, once it has ended.
+export fn close(host: Host, card: ptr) -> bool { return true }
+
+export fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
+  let _ = host.wait(word = asks, expected = seen, timeout = 1000000000)
+}
+
+positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
+
+export fn make(host: Host, card: ptr, which: u32, program: ptr, count: u64, fields: u32, schema: [u8; 32]) -> bool {
+  let b = &Block(card)
+  let p = &b.programs[which & 1]
+  p.program = null
+  p.fields = fields
+  p.schema = schema
+  if program != null
+      and p.take(host, b.page, which, program, count)
+      and are_made(at = b.page.made, which = which) != 0 {
+    p.program = program
+    return true
+  }
+  say(
+    host,
+    "FRM10: this frame program is not drawn: a shader is missing, or the card makes no pipeline of it; the one before it is drawn on",
+  )
+  return false
+}
+
+// Has the page make the pipelines of the program at [program].
+positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
+  let needs = stack(FramePrograms.Needs)
+  let fault = FramePrograms.check(program = program, length = count, target = .web, fields = p.fields, to = &needs)
+  if fault != .none or p.fields > most_shown / 2 - 64 { return false }
+  p.passes = FramePrograms.Program(program).passes
+  p.depth = needs.depth
+  begin_program(
+    at = page.program,
+    which = which,
+    shown = PresentSlots.half(count = p.fields) + p.fields,
+    work = u64(needs.words) * 4,
+  )
+  for i in 0..p.passes {
+    let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = program, i = i))
+    let first = stack(8)
+    let second = stack(8)
+    let is_kernel = pass.mode == FramePrograms.is_kernel
+    let vertex = host.object(digest = address(pass.vertex), length = first)
+    let fragment = if is_kernel then null else host.object(digest = address(pass.fragment), length = second)
+    let is_there = vertex != null and (is_kernel or fragment != null)
+    // The blend, 4 where a program has depth, 8 for a pass that tests it, and 16 for a kernel.
+    let tests = pass.mode == FramePrograms.tests_depth
+    let how = if is_kernel then 16 else u32(pass.blend) | (if p.depth then 4 else 0) | (if tests then 8 else 0)
+    if is_there {
+      add_pipeline(
+        at = page.pipeline,
+        which = which,
+        vertex = vertex,
+        vertex_count = load(u64, first),
+        fragment = fragment,
+        fragment_count = if is_kernel then 0 else load(u64, second),
+        how = how,
+      )
+    }
+    if vertex != null { host.release(object = vertex) }
+    if fragment != null { host.release(object = fragment) }
+    if not is_there { return false }
+  }
+  return true
+}
+
+export fn next(host: Host, card: ptr) -> u64 {
+  let b = &Block(card)
+  if wait_for_display(at = b.page.next, to = address(b.wanted)) == 0 { b.lost = true }
+  return b.wanted.now
+}
+
+export fn begin(host: Host, card: ptr) -> bool {
+  let b = &Block(card)
+  b.began = host.now_ns()
+  b.frame.commands = null
+  return not b.lost
+}
+
+export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
+  let b = &Block(card)
+  let p = &b.programs[which & 1]
+  if p.program == null { return 0 }
+  let copy = stack(PresentSlots.Copied)
+  PresentSlots.copy_covering(
+    region = region,
+    schema = p.schema,
+    count = p.fields,
+    at = at,
+    into = shown_at(&b),
+    found = &copy,
+  )
+  let is_whole = copy.read == .whole
+  let half = PresentSlots.half(count = p.fields)
+  let from = wrap(copy.tick << 16)
+  let alpha = u32(min(sat(at - from), 65536))
+  var count: u32 in 0..=2 * FramePrograms.most_passes = 0
+  // The kernels first, since every pass can read what they give.
+  for kernels in stack([true, false]) {
+    var work: u32 = 0
+    for i in 0..min(p.passes, FramePrograms.most_passes) {
+      let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = p.program, i = i))
+      let is_kernel = pass.mode == FramePrograms.is_kernel
+      let shows = pass.shown != FramePrograms.nothing
+      let own = work
+      if is_kernel { wrap(work += pass.vertices * pass.instances) }
+      if is_kernel != kernels or (shows and not is_whole) { continue }
+      let to = &b.commands[count] else { break }
+      let now: u32 = if shows then wrap((half + pass.shown) / 4) else 0
+      to.pipeline = i
+      to.count = if is_kernel then Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size)
+          else pass.vertices
+      to.instances = pass.instances
+      to.is_kernel = if is_kernel then 1 else 0
+      to.pushed = FramePrograms.Pushed(
+        now = now,
+        before = if not shows then 0 else if copy.previous then pass.shown / 4 else now,
+        between = float32(alpha) / 65536.0,
+        width = float32(b.wanted.width & 0xFFFFFF),
+        height = float32(b.wanted.height & 0xFFFFFF),
+        work = own,
+      )
+      count += 1
+    }
+  }
+  b.frame = Frame(
+    which = which,
+    is_deep = if p.depth then 1 else 0,
+    count = count,
+    zero = 0,
+    shown = shown_at(&b),
+    bytes = if is_whole then half + p.fields else 0,
+    commands = address(b.commands),
+    clear = FramePrograms.Program(p.program).clear,
+  )
+  return if is_whole then wrap(from + alpha) else 0
+}
+
+export fn show(host: Host, card: ptr) -> bool {
+  let b = &Block(card)
+  if b.frame.commands != null { draw_frame(at = b.page.draw, frame = address(b.frame)) }
+  wrap(b.counted += 1)
+  wrap(b.busy += sat(host.now_ns() - b.began))
+  return true
+}
+
+// How long the card takes for a pass a browser tells only coarsely, if at all.
+export fn tell(host: Host, card: ptr, which: u32) {
+  let b = &Block(card)
+  let line = stack(Texts.Writer(to = stack([u8; 128])))
+  line.write("the page: each frame written in ")
+  line.write_number(b.busy / max(b.counted, 1) / 1000)
+  line.write(" us")
+  say(host, line.shortened())
+  b.counted = 0
+  b.busy = 0
+}

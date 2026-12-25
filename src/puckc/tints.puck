@@ -1,10 +1,10 @@
 /// The colour of each name for an editor, by what it stands for. Words, numbers and texts have theirs from the grammar
 /// of the editor, which knows nothing of names.
 raw module Tints
-import Desks
 import Goals
 import Grammar
 import Lists
+import OpenTexts
 import Symbols
 import Texts
 
@@ -34,14 +34,14 @@ positional struct Tint { sort: u32 marks: u32 }
 struct Seen { home: [u8] = "" name: [u8] = "" kind: Grammar.SyntaxKind = .Error }
 
 /// Answers with the sort of each name of the document [of].
-export positional fn tokens(d: &Desks.Desk, of: u32) -> bool {
+export positional fn tokens(d: &OpenTexts.Desk, of: u32) -> bool {
   d.write(",\"result\":{\"data\":[")
   let own = &d.document(of)[0] else {
     d.write("]}")
     return true
   }
   let r = &d.shell()[0].room
-  let tree = &Desks.file_at(own.file)[0].tree
+  let tree = &OpenTexts.file_at(own.file)[0].tree
   let count = length(tree.tokens.kinds)
   let all: &[Tint] = r.zeros(count)
   for k in 0..length(all) { all[k] = Tint(nothing, 0) }
@@ -55,10 +55,10 @@ export positional fn tokens(d: &Desks.Desk, of: u32) -> bool {
     let one = all[k]
     if one.sort == nothing or (tree.tokens.kinds[k] else .End) != .Name { continue }
     let token = tree.tokens.token(sat(u32(k)))
-    let at = Desks.line_in(starts, token.start)
+    let at = OpenTexts.line_in(starts, token.start)
     let from = starts[at] else 0
     let front = tree.tokens.source[from..token.start] else ""
-    let place = Desks.units(front)
+    let place = OpenTexts.units(front)
     if not is_first { d.write(",") }
     is_first = false
     d.write_number(sat(at - line))
@@ -128,9 +128,9 @@ positional fn declared(tree: &Grammar.Tree, to: &[Tint]) {
 }
 
 // What the last look found out of the names of the document [of].
-positional fn named(d: &Desks.Desk, of: u32, to: &[Tint]) {
+positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
   let own = &d.document(of)[0] else { return }
-  let tree = &Desks.file_at(own.file)[0].tree
+  let tree = &OpenTexts.file_at(own.file)[0].tree
   let since = Goals.since(&d, of)
   let r = &d.shell()[0].room
   let seen = stack(Lists.List(Seen))
@@ -140,7 +140,7 @@ positional fn named(d: &Desks.Desk, of: u32, to: &[Tint]) {
   var token: u32 = 0
   while Goals.next(&rest, &one) bound nowhere {
     if one.start < since.end and one.end > since.start and since.start != nowhere { continue }
-    let start = Desks.moved(since, one.start)
+    let start = OpenTexts.moved(since, one.start)
     if token > 0 and tree.tokens.token(token).start > start { token = 0 }
     while u64(token) < length(to) and tree.tokens.token(token).start < start bound nowhere { token = sat(token + 1) }
     if tree.tokens.token(token).start != start { continue }
@@ -149,7 +149,7 @@ positional fn named(d: &Desks.Desk, of: u32, to: &[Tint]) {
     var made = Tint(nothing, 0)
     if one.home == "local" {
       made = Tint(is_variable, 0)
-      let first = Goals.token_at(&tree, Desks.moved(since, Goals.number(one.name)))
+      let first = Goals.token_at(&tree, OpenTexts.moved(since, Goals.number(one.name)))
       if first != nowhere {
         if first == token {
           made = Tint(if had.sort == is_parameter then is_parameter else is_variable, declares)
@@ -169,7 +169,7 @@ positional fn named(d: &Desks.Desk, of: u32, to: &[Tint]) {
       var kind = known
       if kind == .Error {
         Goals.find_item(&d, own.program, home, one.name, "", &goal)
-        kind = if goal.is_there then Desks.file_at(goal.file)[0].tree.kind(goal.node) else .File
+        kind = if goal.is_there then OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) else .File
         r.push(&seen, Seen(home = home, name = one.name, kind = kind))
       }
       if one.member != "" {

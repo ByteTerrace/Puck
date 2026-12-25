@@ -71,6 +71,7 @@ import Orders
 import Payloads
 import Queries
 import Quotes
+import Ranks
 import Reasons
 import References
 import Rounds
@@ -387,7 +388,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let table = table(&c, node)
     if table != 0 {
       let is_asked = c.row(want.type).is.form == .view
-      let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
+      let is_view = if c.function == nowhere then is_asked and Tables.is_held(&c, table) else is_asked or want.type == 0
       if is_view and not Tables.is_shown(&c, table) { return TellTypes.no_view_of_table(&c, node) }
       return if is_view then Tables.shown(&c, table) else TellTypes.table_value(&c, node)
     }
@@ -865,7 +866,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
       }
       type = Opens.filled(&c, type, given, node)
     }
-    return Checking.Said(type = type)
+    // Only what [Derived] writes names numbers so.
+    return if c.row(type).is.form == .plain then Records.said(&c, type) else Checking.Said(type = type)
   }
   let people = if ranged then Peopled.Told() else Peopled.named(&c, named)
   if people.type != nowhere {
@@ -946,7 +948,9 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   if not c.goes_on() { return Checking.Said() }
   let row = c.row(of.type)
   if is_one {
-    if row.is.form != .record and row.is.form != .population { TellTypes.only_struct(&c, node, inner) }
+    // What the compiler writes the code for is one there.
+    let is_data = row.is.form == .open and row.is.marks & .data != .none
+    if row.is.form != .record and row.is.form != .population and not is_data { TellTypes.only_struct(&c, node, inner) }
     return Checking.Said(type = c.entered(Types.Type(form = .reference, of = of.type)))
   }
   var own = Types.Type(form = .view, of = of.type)
@@ -3272,7 +3276,7 @@ positional fn choice_between(
   a = Operators.held(&c, paired.a)
   b = Operators.held(&c, paired.b)
   if not c.goes_on() { return Checking.Found() }
-  if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
+  if a.kind != b.kind { return TellTypes.together(&c, node, a, b) }
   // A bound learned in one way holds only when that way is taken.
   if Records.may_both_run(&c, a, b, yes, no) {
     c.draft.hoist(yes)
@@ -3919,7 +3923,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if c.kind(callee) == .Select {
     let what = c.meant(c.part(callee, 0))
     let type = (c.structs.get(what.at) else Checking.Struct()).type
-    if what.means == .type and type == want.type {
+    if what.means == .type and type == want.type and node != c.says_type {
       return TellTypes.redundant(&c, node, callee)
     }
     if what.means == .type { return filling(&c, type, Records.selected(&c, callee), node) }
@@ -4265,6 +4269,11 @@ positional fn native(
     draw_at {
       let index = fitted(&c, argument(&c, node, 1), Draws.index_type(&c, first))
       return if c.goes_on() then Draws.drawn(&c, first, index, node) else index
+    }
+    rank {
+      var a = valued(&c, first, strict(&c, first, Checking.Want(several = true)))
+      if Numbers.is_bare(a) { a = Numbers.settled(&c, a, kind_in(&c, first), node) }
+      return if c.goes_on() then Ranks.of(&c, a, node) else a
     }
     hash {
       if c.count(c.part(node, 1)) > 2 { return TellCalls.some(&c, node, "1 or 2") }
@@ -4753,6 +4762,21 @@ positional fn filling(c: &Checking.Checking, type: u32, name: [u8], node: u32) -
 }
 
 positional fn conversion(
+  c: &Checking.Checking,
+  inner: u32,
+  kind: Kinds.Kind,
+  mode: Pir.Mode,
+  node: u32,
+) -> Checking.Found {
+  // A look for the type of what stands around asks as a `wrap` does, and that has nothing to cut in a `float32`.
+  let outer = c.cuts
+  if kind == .float32 and c.weighs { c.cuts = false }
+  let found = converting(&c, inner, kind, mode, node)
+  c.cuts = outer
+  return found
+}
+
+positional fn converting(
   c: &Checking.Checking,
   inner: u32,
   kind: Kinds.Kind,
@@ -5937,13 +5961,14 @@ positional fn kept_as(c: &Checking.Checking, found: Checking.Found, after: u32) 
   return if Enums.is_choice(&c, one.type) then Records.behind(&c, one, after) else Records.held(&c, one)
 }
 
-// A call of what the source names by the function [of], which is given the value [x] first where one stands before the
+// A call of what the source names by the function [said], which is given the value [x] first where one stands before the
 // point.
-positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, node: u32) -> Checking.Found {
+positional fn call(c: &Checking.Checking, said: u32, x: u32, want: Checking.Want, node: u32) -> Checking.Found {
+  let led: u32 = if x == nowhere then 0 else 1
+  let of = Leads.by_count(&c, said, node, led)
   let whole = c.functions.get(of) else { return Checking.Found() }
   let element = c.element
   let all = c.part(node, 1)
-  let led: u32 = if x == nowhere then 0 else 1
   let is_alone = x != nowhere and c.count(all) == 1 and not whole.is_unwritten
   for one in c.answers.used() { if one.node == node { return answered(&c, one) } }
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
@@ -5951,8 +5976,18 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
   if sat(c.count(all) + led) != whole.params.count { return TellCalls.arguments(&c, node, all, whole.params, led) }
   if x == nowhere and Leads.is_owner(&c, Versions.type_at(&c, of, 0)) { return TellTypes.owner(&c, node) }
   let is_measured = node == c.test.call
-  let at = if is_measured and c.test.sort == .copy then of else chosen(&c, of, x, want, node)
+  var at = if is_measured and c.test.sort == .copy then of else chosen(&c, of, x, want, node)
   if not c.goes_on() { return Checking.Found() }
+  at = Derived.stand_in(&c, at, node)
+  if not c.goes_on() { return Checking.Found() }
+  if at == nowhere {
+    // The function comes with the next check, and until then nobody knows what it gives.
+    let mark = c.args.count
+    let results = Records.fresh(&c, whole.gives, c.labels.r, false)
+    let found = Records.given(&c, whole.gives, results.of(c.args.used()) else [], c.draft.here())
+    c.args.truncate(mark)
+    return found
+  }
   let to = c.functions.get(at) else { return Checking.Found() }
   let from = c.args.count
   let outer = c.cuts
@@ -5997,6 +6032,7 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
         return TellCalls.order(&c, all, 0, to.params, led)
       }
       let is_changed = is_first and Records.may_change(&c, type.type)
+      if Opens.is_open(&c, Versions.type_at(&c, of, nth)) { c.says_type = ungrouped(&c, value) }
       let found = if is_first and whole.takes_element then element
           else standing(&c, if is_changed then lent(&c, value, type, true) else passed(&c, value, type))
       if not c.goes_on() { return found }
@@ -6046,6 +6082,7 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
       }
       // The value before the point is handed over as `&x` where that is what the function takes.
       let is_changed = is_first and Records.may_change(&c, type.type)
+      if Opens.is_open(&c, Versions.type_at(&c, of, nth)) { c.says_type = ungrouped(&c, value) }
       let is_drawn = is_measured and nth < 64 and (c.test.drawn >> nth) & 1 != 0
       let found = if is_drawn then local_named(&c, c.meaning(param.name).at, c.draft.here())
           else if is_first and whole.takes_element then element
@@ -6306,7 +6343,7 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   let gives = Records.said(&c, c.row(type).is.of)
   let results = Records.fresh(&c, gives, c.labels.r, false)
   let made = results.of(c.args.used()) else []
-  let row = Pir.Step(op = .call, symbol = Handed.opening(&c, own.name, c.name(c.word(callee, 0))))
+  let row = Pir.Step(op = .call, symbol = Handed.opening(&c, own.name, Leads.given_as(&c, callee)))
   let step = c.draft.code.append(row, reads, made, c.draft.region)
   c.args.truncate(from)
   return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
@@ -6560,7 +6597,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if what.means == .module { return TellNames.missing_module_member(&c, node) }
   if what.means == .type {
     let type = (c.structs.get(what.at) else Checking.Struct()).type
-    if type == want.type { return TellTypes.redundant(&c, node, node) }
+    if type == want.type and node != c.says_type { return TellTypes.redundant(&c, node, node) }
     return Enums.named(&c, type, Records.selected(&c, node), node)
   }
   if Heirs.is_state(&c, base) { return of_before(&c, node, want) }
@@ -7754,9 +7791,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let count = count_of(&c, c.part(first, 1), (1 << 20) / max(size, 1))
     if not c.goes_on() { return Checking.Found() }
     if not starts(&c, of.type, node) { return Checking.Found() }
-    // Neither addresses nor floating-point numbers lie in the memory of a simulation.
-    let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
-    let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size), c.draft.code.no_values())
+    let at = frame(&c, room_effect(&c, of.type), sat(i64(count) * size), c.draft.code.no_values())
     // The memory check knows a row of structs by its type, as it knows one struct.
     if c.row(of.type).is.form == .record {
       let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
@@ -7794,7 +7829,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   if is_type and type == c.state { c.stop(.states_of_other_modules_in_tests, node) }
   if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
-  let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
+  let at = frame(&c, room_effect(&c, type), c.row(type).bytes, c.draft.code.no_values())
   c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = type))
   if is_type { Begins.elements(&c, at, type, 1) }
   if constructed != 0 {
@@ -7809,6 +7844,13 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   let parts = c.parts.count
   c.kept.push(&c.parts, at)
   return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+}
+
+// What code does that has values of [type] in its frame. Neither addresses nor floating-point numbers lie in the memory of
+// a simulation, since they differ between machines. A view may lie there: only a raw module can tell where it leads,
+// and no world runs one.
+positional fn room_effect(c: &Checking.Checking, type: u32) -> Pir.Effect {
+  return if c.row(type).traits & .floating == .none and not Records.is_bare(&c, type) then .sim else .node
 }
 
 // `stack(State)` in a test: room for the state of the module, which a function has begin as it is declared.

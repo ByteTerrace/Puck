@@ -77,7 +77,7 @@ struct Trial {
   letters: [u32; 26]
   count: u32 in 0..=64      // How many nodes the left side has.
   last: i128                // The constant drawn last.
-  seed: u64
+  chance: Chance.Stream
 }
 
 fn read(t: &Trial, text: [u8]) -> bool {
@@ -88,10 +88,7 @@ fn read(t: &Trial, text: [u8]) -> bool {
 
 fn at(t: &Trial, k: u32) -> Rewrites.Node { return t.nodes[k] else Rewrites.Node() }
 
-fn draw(t: &Trial) -> u64 {
-  t.seed = Chance.splitmix64(seed = t.seed, index = 0)
-  return t.seed
-}
+fn draw(t: &Trial) -> u64 { return t.chance.next() }
 
 fn any_kind(t: &Trial) -> Kinds.Kind { return kinds[t.draw() % length(kinds)] }
 
@@ -359,7 +356,7 @@ fn work_out(t: &Trial, k: u32 in 0..64) {
 
 // Tries the rule on one left side, with [main] for the type of its values.
 fn once(t: &Trial, main: Kinds.Kind, seed: u64) -> Outcome {
-  t.seed = Chance.splitmix64(seed = seed, index = 0)
+  t.chance = Chance.Stream(seed = seed)
   let terms = t.terms.used()
   let first = terms[1] else { return .unmatched }
   let left = terms[1..1 + first.size] else { return .unmatched }

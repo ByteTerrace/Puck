@@ -30,9 +30,9 @@
 /// Only a pass is kept, with its counts ([Tried.Told]). A block that fails is told each time, with the input that shows
 /// it. One that takes too long on the clock fails, so a pass never hangs on how busy a machine was.
 ///
-/// Two things are left to luck, as they are where nothing is kept: a fault of the compiler by which machine code reads
-/// bytes of the stack that nobody wrote can stay unseen, and what was lucky once is kept. Trying it again shows it no
-/// sooner than it did before ([KeptResults.Results.proves]).
+/// One thing can stay unseen, as it does where nothing is kept: a fault of the compiler by which machine code reads
+/// bytes of the stack that nobody wrote. These are zeros where a block begins, or what the block left there itself
+/// ([TrialCode]), so it is no matter of luck: trying the block again shows the same.
 ///
 /// The module is raw because a [TrialCode.Host] has addresses.
 raw module KeptTrials
@@ -136,7 +136,7 @@ export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
 }
 
 // The words of a result.
-const told_words: u32 = 12
+const told_words: u32 = 13
 
 /// What the blocks run as.
 export enum Side: u8 { native = 0 web = 1 }
@@ -205,7 +205,7 @@ positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: Trial
   ]) {
     room.push(&to, if is then 1 else 0)
   }
-  room.push_all(&to, [wrap(u32(host.stack)), wrap(u32(host.stack >> 32))])
+  for n in stack([host.stack, host.steps]) { room.push_all(&to, [wrap(u32(n)), wrap(u32(n >> 32))]) }
   host.answers.put(&room, &to)
 }
 
@@ -283,6 +283,8 @@ positional fn read_told(words: [u32], to: &Tried.Told) -> bool {
   to.low = words[11] & 1 != 0
   to.upper = words[11] & 2 != 0
   to.web = words[11] & 4 != 0
+  to.stepped = words[11] & 8 != 0
+  to.long = words[12]
   return true
 }
 
@@ -302,7 +304,11 @@ export positional fn put(held: &KeptResults.Results, key: [u8], told: Tried.Told
       wrap(u32(told.cut_inputs >> 32)),
       told.no_sha,
       told.coded,
-      (if told.low then 1 else 0) | (if told.upper then 2 else 0) | (if told.web then 4 else 0)
+      (if told.low then 1 else 0)
+          | (if told.upper then 2 else 0)
+          | (if told.web then 4 else 0)
+          | (if told.stepped then 8 else 0),
+      told.long
     ],
   )
 }
@@ -413,6 +419,7 @@ example {
     place = null,
     release = null,
     call = ptr(8),
+    enter = null,
     browser = TrialPages.Browser(module = null, drop = null),
     stack = 1 << 28,
     seats = 1,
@@ -420,12 +427,13 @@ example {
     upper = true,
     windows = false,
     native = true,
+    steps = 0,
     web = ptr(8),
     answers = Answered.Answers(first = (1, 2, 3, 4), one = (5, 0, 0, 0), saved = 7),
   )
   let was = stack(Lists.List(u32))
   put_host(&room, &was, host)
-  for k in 0..16 {
+  for k in 0..17 {
     var other = host
     if k == 0 { other.call = null }
     if k == 1 { other.stack = 1 << 27 }
@@ -443,6 +451,7 @@ example {
     if k == 13 { other.web = null }
     if k == 14 { other.native = false }
     if k == 15 { other.browser.module = ptr(8) }
+    if k == 16 { other.steps = 1 }
     let now = stack(Lists.List(u32))
     put_host(&room, &now, other)
     now.used() != was.used()
@@ -485,6 +494,8 @@ example {
     low = true,
     upper = true,
     web = true,
+    stepped = true,
+    long = 10,
   )
   let now = stack(Tried.Told)
   not find(&held, key, &now)

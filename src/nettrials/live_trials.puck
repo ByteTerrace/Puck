@@ -25,7 +25,7 @@ import Entra
 import Exchanges
 import Jobs
 import Jwts
-import JsonTexts
+import JsonTrees
 import KeyVaults
 import Lists
 import ManagedIdentities
@@ -259,7 +259,7 @@ positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
     if is_system then "" else id,
   )
       and Credentials.get(&j, &who, &want, &grant)
-  let claims = stack(JsonTexts.Document)
+  let claims = stack(JsonTrees.Tree)
   let is_own = is_in
       and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
       and (is_system or claims.text_of("appid") == id)
@@ -285,8 +285,8 @@ positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
   )
       and Entra.on_behalf_of(&j, &who, &app, j.variable("PUCK_LIVE_CALLER"), &options)
       and Credentials.get(&j, &who, &want, &grant)
-  let was = stack(JsonTexts.Document)
-  let now = stack(JsonTexts.Document)
+  let was = stack(JsonTrees.Tree)
+  let now = stack(JsonTrees.Tree)
   let is_same = is_in
       and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
       and Jwts.claims(&j, Secrets.reveal(grant.value), &now)

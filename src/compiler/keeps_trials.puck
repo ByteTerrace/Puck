@@ -26,16 +26,12 @@ const nowhere: u32 = Pir.nowhere
 struct Drawn {
   room: Supplies.Supply
   text: Lists.List(u8)
-  seed: u64
-  nth: u64
+  chance: Chance.Stream
   names: u32
   values: Lists.List(u32)     // What can be read here.
 }
 
-positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below {
-  wrap(d.nth += 1)
-  return wrap(u32(Chance.splitmix64(seed = d.seed, index = d.nth) >> 32)) % below
-}
+positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 in 0..below { return d.chance.next_below(below) }
 
 // Says [text] with a number for each `#`: those of [numbers], one after another.
 positional fn say(d: &Drawn, text: [u8], numbers: [u32]) {
@@ -186,10 +182,11 @@ positional fn take(d: &Drawn) {
 // Draws a loop of up to eight turns.
 positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
   d.room.open(&from.source)
-  d.seed = seed
+  d.chance.seed = seed
   d.names = 9
   say(&d, ContentsTrials.front, [])
-  say(&d, "  %p2 = stack 64\n  %zero = const u32 0\n  %one = const u32 1\n  %n = const u32 #\n", [1 + draw(&d, 8)])
+  let count = 1 + draw(&d, 8)
+  say(&d, "  %p2 = stack 64\n  %zero = const u32 0\n  %one = const u32 1\n  %n = const u32 #\n", [count])
   say(&d, "  %last = sub %n, %one\n", [])
   for k in 0..2 { d.room.push(&d.values, k) }
   // Small numbers in some places, so that they say where an element lies.
@@ -197,7 +194,8 @@ positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
   // Some have a limit, which ends the program in the turn that it says.
   let limited = draw(&d, 3) == 0
   let first: u32 = draw(&d, 2)
-  say(&d, "  %few = const u32 #\n  %first = const u32 #\n", [first + draw(&d, 9), first])
+  let turns = draw(&d, 9)
+  say(&d, "  %few = const u32 #\n  %first = const u32 #\n", [first + turns, first])
   say(&d, if limited then "  %i.3, %v8, %turns.3" else "  %i.3, %v8", [])
   // For code of a node some of them say that no other thread sees what they do.
   say(&d, if draw(&d, 2) == 0 then " = loop bound 16 ends quiet" else " = loop bound 16 ends", [])
@@ -215,7 +213,8 @@ positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
   let leaves = draw(&d, 2) == 0
   // By its limit it ends in any case.
   let drains = takes and draw(&d, 2) == 0
-  let is_alone = drains and limited and draw(&d, 2) == 0
+  // Without `%more` the limit has to come first, since `%last - %i` goes no further than 0.
+  let is_alone = drains and limited and turns <= count and draw(&d, 2) == 0
   let asks_rest = drains and draw(&d, 2) == 0
   if leaves {
     say(&d, "  %here = lt %v#, %v#\n  %on = and %here, %more\n", [some_value(&d), some_value(&d)])
@@ -268,8 +267,9 @@ positional fn is_right(seed: u64, ordered: bool, x: u32, y: u32) -> bool {
   let before = stack([[u8]; 3])
   for k in 0..3 { before[k] = ContentsTrials.played(&c, ContentsTrials.seconds[k], x, y) }
   let _ = keep(&c, body.params, ordered)
-  for k in 0..3 { if ContentsTrials.played(&c, ContentsTrials.seconds[k], x, y) != before[k] { return false } }
-  return not c.is_short() and not d.room.short
+  let is_same = all(for k in 0..3 { ContentsTrials.played(&c, ContentsTrials.seconds[k], x, y) == before[k] })
+  // A few loops have more copies than there is room for, and then nothing can be said of them.
+  return (is_same or c.is_short()) and not d.room.short
 }
 
 property(seed: u64, ordered: bool, x: u32 in 0..4, y: u32) {

@@ -239,7 +239,9 @@ positional fn lent(c: &Checking.Checking, one: Checking.Input, node: u32) -> u32
     let view = Types.Type(form = .view, marks = marks, of = is.of, count = is.count)
     return address(&c, node, Records.said(&c, c.entered(view)))
   }
-  if not asks(&c, one) { return nowhere }
+  // What is never copied as a value is handed over by its address too.
+  let stays = is.form == .record and c.row(one.type).traits & .in_place != .none
+  if not asks(&c, one) and not stays { return nowhere }
   return address(&c, node, Records.said(&c, c.entered(Types.Type(form = .reference, of = one.type))))
 }
 

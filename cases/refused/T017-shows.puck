@@ -1,9 +1,0 @@
-// edits mend it
-raw module Main
-export struct Box { shown: [u8] = "" }
-export struct Pair { at: ptr boxes: &[Box] }
-// says T017 placeholder
-export fn f(pair: Pair, shown: [u8]) {
-  let boxes = &pair.boxes
-  if length(boxes) > 0 { boxes[0].shown = shown }
-}

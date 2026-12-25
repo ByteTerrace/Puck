@@ -1,0 +1,3 @@
+module LeftOutTwice
+// says T033 placeholder "`g` is another one"
+fn use(a: u32, f: fn(a: u32) -> u32 = none, g: fn(a: u32) -> u32 = none) -> u32 { return a }

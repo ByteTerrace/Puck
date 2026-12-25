@@ -1,0 +1,27 @@
+module Wrong
+import Json
+struct Held { all: [u32] }
+struct Own { n: u32 = 0 }
+struct Around { own: Own }
+fn read_json(r: &Json.Reader, to: &Own) -> bool { return r.fault == .none and to.n == 0 }
+struct Named { a: u32 as "x" b: u32 as "x" }
+fn held(to: &Held) -> bool {
+  let r = stack(Json.Reader(text = "{}"))
+  // says T011 placeholder "a view of many elements needs memory: read it with `JsonRooms.read_in` and a supply"
+  return r.read(&to)
+}
+fn named(of: Named) -> bool {
+  let w = stack(Json.Writer(to = stack([u8; 10])))
+  // says T011 placeholder "two members are called `x`"
+  return w.write(of)
+}
+fn open(of: T) -> bool where T in any {
+  let w = stack(Json.Writer(to = stack([u8; 10])))
+  // says T011 placeholder "a type that is left open is known only where the function is called"
+  return w.write(of)
+}
+fn around(to: &Around) -> bool {
+  let r = stack(Json.Reader(text = "{}"))
+  // says T011 placeholder "to: &Own, at: u64) -> u64"
+  return r.read(&to)
+}

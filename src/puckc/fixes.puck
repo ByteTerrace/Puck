@@ -1,7 +1,7 @@
 /// The edits that mend what is wrong at a place, for an editor that offers them there.
 raw module Fixes
-import Desks
 import Lists
+import OpenTexts
 import Said
 import Supplies
 import Texts
@@ -10,7 +10,7 @@ const nowhere: u32 = greatest(u32)
 
 /// Answers with the fixes for what is wrong in the bytes from [start] to [end] of the document [of], and with one that
 /// makes all sure ones of the text at once. [kind] is the only sort that is asked for, if that says something.
-export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind: [u8]) -> bool {
+export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, kind: [u8]) -> bool {
   d.write(",\"result\":[")
   let own = &d.document(of)[0] else {
     d.write("]")
@@ -18,7 +18,7 @@ export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind
   }
   let r = &d.shell()[0].room
   let all = d.remarks_of(of, &r)
-  let text = Desks.text_at(own.file)
+  let text = OpenTexts.text_at(own.file)
   var is_first = true
   if kind == "" or Texts.starts_with(text = "quickfix", front = kind) {
     for k in 0..length(all) {
@@ -44,7 +44,7 @@ export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind
     d.write("]")
     return true
   }
-  let sure = stack(Lists.List(Desks.Edit))
+  let sure = stack(Lists.List(OpenTexts.Edit))
   for one in all {
     if one.trust != .fix or length(one.edits) == 0 { continue }
     let is_free = not any(for had in sure.used() { meets(had, one.edits) })
@@ -63,13 +63,13 @@ export positional fn actions(d: &Desks.Desk, of: u32, start: u32, end: u32, kind
 }
 
 // Whether [one] and any of [others] change the same bytes.
-positional fn meets(one: Desks.Edit, others: [Desks.Edit]) -> bool {
+positional fn meets(one: OpenTexts.Edit, others: [OpenTexts.Edit]) -> bool {
   for other in others { if one.start <= other.end and other.start <= one.end { return true } }
   return false
 }
 
 // What the fix of [one] does, in a line.
-positional fn title(r: &Supplies.Supply, text: [u8], one: Desks.Remark) -> [u8] {
+positional fn title(r: &Supplies.Supply, text: [u8], one: OpenTexts.Remark) -> [u8] {
   let made = stack(Lists.List(u8))
   let help = first_line(one.help)
   // An edit that only shows where something is missing leaves the rest to the author.
@@ -78,7 +78,7 @@ positional fn title(r: &Supplies.Supply, text: [u8], one: Desks.Remark) -> [u8] 
     r.push_all(&made, if Texts.ends_with(text = help, end = ".") then help[0..sat(length(help) - 1)] else help)
     return made.used()
   }
-  let edit = one.edits[0] else Desks.Edit()
+  let edit = one.edits[0] else OpenTexts.Edit()
   let was = first_line(text[edit.start..edit.end] else "")
   let now = first_line(Texts.trimmed(edit.text))
   if was == "" {

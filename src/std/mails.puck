@@ -1,0 +1,88 @@
+/// Letters that games on several machines send each other: datagrams, which can get lost, come twice or overtake each
+/// other. A world with `input post: Mails.Box` on a `seat` gets those that came since its last tick, and what it
+/// exports as `mail` goes out after the tick (`spec/input.md` §9). So a recording has them, and a replay needs no
+/// network.
+module Mails
+
+/// The most bytes in a letter, and the most letters in a tick.
+export const bytes_most: u32 = 120
+export const letters_most: u32 = 16
+
+/// A letter, and whom it goes to or comes from: an IPv4 address with its first number highest, and a port.
+export struct Letter {
+  address: u32 = 0
+  port: u16 = 0
+  length: u16 in 0..=bytes_most = 0
+  bytes: [u8; bytes_most]
+}
+
+/// The letters of a tick. [port] is where the world wants to be reached, or 0 while it wants no mail, and [near] says
+/// that nobody but this machine is to reach it there. In the letters that came both say nothing.
+export struct Box {
+  port: u16 = 0
+  near: bool = false
+  count: u32 in 0..=letters_most = 0
+  letters: [Letter; letters_most]
+}
+
+/// Puts a letter behind the others. It is lost if there are too many, or if it is too long.
+export fn add(box: &Box, address: u32, port: u16, bytes: [u8]) {
+  if box.count >= letters_most or length(bytes) > bytes_most { return }
+  let one = &box.letters[box.count]
+  one = Letter(address = address, port = port, length = length(bytes))
+  for i in 0..length(bytes) { one.bytes[i] = bytes[i] }
+  box.count = min(box.count + 1, letters_most)
+}
+
+/// The bytes of [letter].
+export fn text(letter: &Letter) -> [u8] { return letter.bytes[0..letter.length] }
+
+/// Reads `a.b.c.d`, with a port behind a `:` or without one. Returns the address, or 0 for what is none.
+export positional fn address_of(text: [u8]) -> u32 {
+  var all: u32 = 0
+  var part: u32 = 0
+  var digits: u32 = 0
+  var parts: u32 = 0
+  for c in text {
+    if c == ':' { break }
+    if c == '.' {
+      if digits == 0 { return 0 }
+      all = (all << 8) | part
+      part = 0
+      digits = 0
+      parts = sat(parts + 1)
+      continue
+    }
+    if c < '0' or c > '9' or digits == 3 { return 0 }
+    part = min(part, 999) * 10 + (c - '0')
+    digits = min(digits + 1, 3)
+    if part > 255 { return 0 }
+  }
+  return if parts == 3 and digits != 0 then (all << 8) | part else 0
+}
+
+/// Reads the port behind the `:` of [text], or returns [otherwise].
+export positional fn port_of(text: [u8], otherwise: u16) -> u16 {
+  let colon = first_position(for c in text where c == ':') else { return otherwise }
+  var port: u32 = 0
+  for c in text[colon + 1..] {
+    if c < '0' or c > '9' { return otherwise }
+    port = min(port, 65535) * 10 + (c - '0')
+  }
+  return if port == 0 or port > 65535 then otherwise else port
+}
+
+example {
+  address_of("127.0.0.1:5030") == 0x7F000001 and port_of("127.0.0.1:5030", 7) == 5030
+  address_of("10.0.0.256") == 0 and address_of("1.2.3") == 0 and address_of("a.b.c.d") == 0 and address_of("") == 0
+  port_of("10.0.0.2", 5029) == 5029 and port_of("10.0.0.2:99999", 5029) == 5029
+  size(Box) == 2056
+}
+
+example {
+  let box = stack(Box)
+  box.add(address = 1, port = 2, bytes = "hello")
+  box.count == 1 and text(letter = &box.letters[0]) == "hello"
+  for i in 0..20 { box.add(address = 1, port = 2, bytes = "") }
+  box.count == letters_most
+}

@@ -8,6 +8,7 @@
 /// goes through both. One in this table would not, so [WasmIndex] compares it with the text of the specification.
 module WasmRules
 import Lists
+import Readers
 import Supplies
 import WasmBytes
 
@@ -37,7 +38,7 @@ export enum Op: u16 {
   f64_sqrt = 0x9F
   i32_wrap_i64 = 0xA7 i64_extend_i32_s = 0xAC i64_extend_i32_u = 0xAD f32_convert_i32_s = 0xB2
   f32_convert_i32_u = 0xB3 f32_convert_i64_s = 0xB4 f32_convert_i64_u = 0xB5 f64_convert_i64_u = 0xBA
-  i32_reinterpret_f32 = 0xBC i32_extend8_s = 0xC0 i32_extend16_s = 0xC1
+  i32_reinterpret_f32 = 0xBC f32_reinterpret_i32 = 0xBE i32_extend8_s = 0xC0 i32_extend16_s = 0xC1
   i64_trunc_sat_f64_u = 0xFC07 memory_fill = 0xFC0B i64_add128 = 0xFC13 i64_sub128 = 0xFC14 i64_mul_wide_s = 0xFC15
   i64_mul_wide_u = 0xFC16
   v128_load = 0xFD00 v128_store = 0xFD0B v128_const = 0xFD0C i8x16_shuffle = 0xFD0D i8x16_swizzle = 0xFD0E
@@ -147,7 +148,8 @@ export const all: [Rule] = [
   (.f32_convert_i64_s, "f32.convert_i64_s", .plain, "l", "f"),
   (.f32_convert_i64_u, "f32.convert_i64_u", .plain, "l", "f"),
   (.f64_convert_i64_u, "f64.convert_i64_u", .plain, "l", "d"),
-  (.i32_reinterpret_f32, "i32.reinterpret_f32", .plain, "f", "i"), (.i32_extend8_s, "i32.extend8_s", .plain, "i", "i"),
+  (.i32_reinterpret_f32, "i32.reinterpret_f32", .plain, "f", "i"),
+  (.f32_reinterpret_i32, "f32.reinterpret_i32", .plain, "i", "f"), (.i32_extend8_s, "i32.extend8_s", .plain, "i", "i"),
   (.i32_extend16_s, "i32.extend16_s", .plain, "i", "i"),
   (.i64_trunc_sat_f64_u, "i64.trunc_sat_f64_u", .plain, "d", "l"), (.memory_fill, "memory.fill", .number, "lil", ""),
   (.i64_add128, "i64.add128", .plain, "llll", "ll"), (.i64_sub128, "i64.sub128", .plain, "llll", "ll"),
@@ -238,7 +240,7 @@ export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), op: Op) {
     return
   }
   room.push(&to, u8(code >> 8))
-  WasmBytes.number(&room, &to, code & 255)
+  room.push_leb(&to, code & 255)
 }
 
 /// An instruction and what stands behind its bytes.
@@ -253,14 +255,14 @@ export struct Next {
 }
 
 /// Whether the next instruction of [b], which stays there, is [Op.end].
-export positional fn is_end(b: &WasmBytes.Reader) -> bool { return (b.all[b.at] else 0) == u16(Op.end) }
+export positional fn is_end(b: &Readers.Reader) -> bool { return (b.rest[0] else 0) == u16(Op.end) }
 
 /// Reads the next instruction of [b] to [made].
-export positional fn next(b: &WasmBytes.Reader, made: &Next) {
+export positional fn next(b: &Readers.Reader, made: &Next) {
   made = Next()
   var code: u64 = b.byte()
   // The prefixes. A number behind one that has more bits than a row can have is that of no row.
-  if code >= 0xFC and code <= 0xFE { code = sat((code << 8) + b.number_of(32)) }
+  if code >= 0xFC and code <= 0xFE { code = sat((code << 8) + b.leb(32)) }
   if code > greatest(u16) or (code > 0xFF and code < 0xFC00) { return }
   made.op = Op(u16(code)) else { return }
   made.known = true
@@ -269,25 +271,25 @@ export positional fn next(b: &WasmBytes.Reader, made: &Next) {
   made.gives = rule.gives
   match rule.form {
     plain { }
-    number { made.number = b.number_of(32) }
-    word { made.number = wrap(b.signed_of(32)) }
-    long { made.number = wrap(b.signed_of(64)) }
+    number { made.number = b.leb(32) }
+    word { made.number = wrap(b.signed_leb(32)) }
+    long { made.number = wrap(b.signed_leb(64)) }
     real { made.number = b.word() }
     place {
-      made.number = b.number_of(32)
-      made.more = b.number_of(64)
+      made.number = b.leb(32)
+      made.more = b.leb(64)
     }
     block, lane { made.number = b.byte() }
     two {
-      made.number = b.number_of(32)
-      made.more = b.number_of(32)
+      made.number = b.leb(32)
+      made.more = b.leb(32)
     }
     bytes { made.bytes = b.take(16) }
   }
 }
 
 example {
-  let b = stack(WasmBytes.Reader(all = [0x42, 7, 0xFC, 0x8B, 0, 0, 0xFD, 0x80, 2]))
+  let b = stack(Readers.Reader(rest = [0x42, 7, 0xFC, 0x8B, 0, 0, 0xFD, 0x80, 2]))
   let one = stack(Next)
   next(&b, &one)
   one.known and one.op == .i64_const and one.number == 7 and one.gives == "l"
@@ -296,5 +298,5 @@ example {
   one.known and one.op == .memory_fill
   // The relaxed `i8x16.swizzle` ends in the same byte as `v128.load`.
   next(&b, &one)
-  not one.known and b.is_done() and not b.cut
+  not one.known and b.rest == "" and not b.cut
 }

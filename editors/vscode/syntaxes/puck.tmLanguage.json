@@ -151,7 +151,7 @@
         { "name": "constant.language.puck", "match": "\\b(true|false|null|none)\\b" },
         {
           "name": "support.function.builtin.puck",
-          "match": "\\b(wrap|sat|min|max|clamp|abs|least|greatest|bits|unsigned|signed|wide|popcount|lzcnt|tzcnt|raw|from_raw|unit_from_raw|round|floor|length|stack|room|size|load|store|address|view_from_pointer|atomic_exchange|atomic_add|atomic_compare_exchange|cpuid|xcr0|sha256_rnds2|sha256_msg1|sha256_msg2|next_random|random_at|hash|rotl|rotr|bswap|deposit|extract|mul_wide|clmul|crc32|isqrt|sqrt|unit_vector|corner|sin_turns|cos_turns|angle_turns|fract|exp|pow|smoothstep|shown|shown_now|shown_before|latest|add_carry|sub_borrow|count|sum|any|all|first|first_position|positions|look_up|pack|migrated)\\b(?=\\s*\\()"
+          "match": "\\b(wrap|sat|min|max|clamp|abs|least|greatest|bits|unsigned|signed|wide|popcount|lzcnt|tzcnt|raw|from_raw|float32_from_raw|rank|file|unit_from_raw|round|floor|length|stack|room|size|load|store|address|view_from_pointer|atomic_exchange|atomic_add|atomic_compare_exchange|cpuid|xcr0|sha256_rnds2|sha256_msg1|sha256_msg2|next_random|random_at|hash|rotl|rotr|bswap|deposit|extract|mul_wide|clmul|crc32|isqrt|sqrt|unit_vector|corner|sin_turns|cos_turns|angle_turns|fract|exp|pow|smoothstep|shown|shown_now|shown_before|latest|add_carry|sub_borrow|count|sum|any|all|first|first_position|positions|look_up|pack|migrated)\\b(?=\\s*\\()"
         }
       ]
     },
@@ -247,6 +247,13 @@
           "match": "^\\s*(budget)(?=\\s*\\{)",
           "captures": {
             "1": { "name": "keyword.declaration.world.puck" }
+          }
+        },
+        {
+          "match": "^\\s*(data)\\s+([A-Za-z_][A-Za-z_0-9]*)(?=\\s*(?://|$))",
+          "captures": {
+            "1": { "name": "keyword.declaration.world.puck" },
+            "2": { "name": "variable.other.readwrite.puck" }
           }
         },
         {

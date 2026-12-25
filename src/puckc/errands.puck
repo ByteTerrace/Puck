@@ -5,10 +5,10 @@ raw module Errands
 import Arenas
 import Checks
 import Commands
-import Desks
 import Grammar
 import Letters
 import Lists
+import OpenTexts
 import Os
 import Refactors
 import Renaming
@@ -50,7 +50,7 @@ export struct Errand {
   texts: Lists.List(Workspace.Text)  // What the open documents hold.
   heard: Shell.Heard                // What the work said.
   is_right: bool
-  facts: Desks.Facts                // What is wrong,
+  facts: OpenTexts.Facts                // What is wrong,
   changed: Lists.List(Changed)      // and what gets another text.
 }
 
@@ -66,7 +66,7 @@ positional fn errand_at(at: u64) -> &[Errand] where length(result) == 1 {
 /// `false` if the system refuses.
 export positional fn send(
   o: &Office,
-  d: &Desks.Desk,
+  d: &OpenTexts.Desk,
   of: u32,
   sort: Sort,
   id: [u8],
@@ -92,13 +92,13 @@ export positional fn send(
   e.id = r.copy(id)
   e.uri = r.copy(own.uri)
   e.path = r.copy(own.path)
-  e.was = r.copy(Desks.text_at(own.file))
+  e.was = r.copy(OpenTexts.text_at(own.file))
   e.only = only
   e.asked = r.copy(asked)
   e.now = r.copy(now)
   e.here = r.copy(m.here)
   e.out = r.copy(d.out)
-  let program = d.programs.get(own.program) else Desks.Program()
+  let program = d.programs.get(own.program) else OpenTexts.Program()
   let words = stack(Lists.List(Shell.Path))
   if not wide { for one in program.words { r.push(&words, Shell.Path(text = r.copy(one.text))) } }
   e.words = words.used()
@@ -108,7 +108,7 @@ export positional fn send(
     // Of a text with a mistake the program has the last one without.
     let is_own = k == of
     let file = if is_own or one.good == 0 then one.file else one.good
-    r.push(&e.texts, Workspace.Text(path = r.copy(one.path), text = r.copy(Desks.text_at(file))))
+    r.push(&e.texts, Workspace.Text(path = r.copy(one.path), text = r.copy(OpenTexts.text_at(file))))
   }
   if r.short {
     e.arena.close()
@@ -122,7 +122,7 @@ export positional fn send(
 
 fn work(given: ptr) -> u32 {
   let o = &view_from_pointer(&[Office], given, 1)[0]
-  let d = &Desks.desk_at(ptr(o.desk))[0]
+  let d = &OpenTexts.desk_at(ptr(o.desk))[0]
   let m = stack(Shell.Shell)
   if not m.open(start = d.shell()[0].start) { return 1 }
   // The checks of what is typed come first.
@@ -156,7 +156,7 @@ positional fn say(e: &Errand, text: [u8]) { e.heard.room.push_all(&e.heard.text,
 positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   let l = stack(Workspace.Library)
   for one in e.texts.used() { m.room.push(&l.texts, one) }
-  Desks.open_sources(&m, &l, e.words)
+  OpenTexts.open_sources(&m, &l, e.words)
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, e.words) {
     say(&e, "The program cannot be read.")
@@ -197,7 +197,7 @@ positional fn tried(m: &Shell.Shell, e: &Errand, s: &Sessions.Session, told: &Tr
     say(&e, "Another module of the program has a mistake, so this one was not tried.")
   }
   e.facts.room.open(&e.arena.source)
-  Desks.take_messages(&e.facts, .trial, &s, source)
+  OpenTexts.take_messages(&e.facts, .trial, &s, source)
   if is_wrong {
     let is_failed = any(for one in e.facts.remarks.used() { one.code == "X004" })
     say(&e, if is_failed then "A block failed." else "The check finds mistakes in this text.")
@@ -231,7 +231,7 @@ positional fn rename(m: &Shell.Shell, e: &Errand) {
 // ---- What comes back
 
 /// Does what the letter [body] of the thread says is done: tells whoever waits, and shows what failed.
-export positional fn take(d: &Desks.Desk, body: [u8]) {
+export positional fn take(d: &OpenTexts.Desk, body: [u8]) {
   let at = Texts.parse_u64(text = body) else 0
   if at == 0 { return }
   let e = &errand_at(at)[0]
@@ -239,7 +239,7 @@ export positional fn take(d: &Desks.Desk, body: [u8]) {
   e.arena.close()
 }
 
-positional fn give_tried(d: &Desks.Desk, e: &Errand) {
+positional fn give_tried(d: &OpenTexts.Desk, e: &Errand) {
   let of = d.find(e.uri)
   if of != nowhere {
     d.take_trial(of, &e.facts, e.was, e.only)
@@ -263,14 +263,14 @@ positional fn give_tried(d: &Desks.Desk, e: &Errand) {
   d.send()
 }
 
-positional fn give_renamed(d: &Desks.Desk, e: &Errand) {
+positional fn give_renamed(d: &OpenTexts.Desk, e: &Errand) {
   d.begin()
   d.write("\"id\":")
   d.write(e.id)
   // The author may have gone on meanwhile.
   var is_old = false
   for one in e.changed.used() {
-    if Desks.text_at(d.newest(one.path)) != one.was and d.find_path(one.path) != nowhere { is_old = true }
+    if OpenTexts.text_at(d.newest(one.path)) != one.was and d.find_path(one.path) != nowhere { is_old = true }
   }
   if not e.is_right or is_old {
     let said = Texts.trimmed(e.heard.text.used())
@@ -308,11 +308,11 @@ positional fn first_mistake(said: [u8]) -> [u8] {
 
 // Writes what makes [one.now] of [one.was]: an edit for each line if they have as many lines, or else one for all that
 // differs.
-positional fn write_changes(d: &Desks.Desk, one: Changed) {
+positional fn write_changes(d: &OpenTexts.Desk, one: Changed) {
   let r = &d.shell()[0].room
   let was = r.line_starts(one.was)
   let now = r.line_starts(one.now)
-  let edits = stack(Lists.List(Desks.Edit))
+  let edits = stack(Lists.List(OpenTexts.Edit))
   if length(was) == length(now) {
     for k in 0..length(was) {
       let start = was[k]
@@ -320,10 +320,10 @@ positional fn write_changes(d: &Desks.Desk, one: Changed) {
       let old_line = one.was[start..end] else ""
       let new_line = one.now[now[k]..(now[k + 1] else length(one.now))] else ""
       if old_line == new_line { continue }
-      let by = Desks.change_of(old_line, new_line)
+      let by = OpenTexts.change_of(old_line, new_line)
       r.push(
         &edits,
-        Desks.Edit(
+        OpenTexts.Edit(
           start = sat(start + by.start),
           end = sat(start + by.end),
           text = new_line[by.start..by.now_end] else "",
@@ -331,8 +331,8 @@ positional fn write_changes(d: &Desks.Desk, one: Changed) {
       )
     }
   } else {
-    let by = Desks.change_of(one.was, one.now)
-    r.push(&edits, Desks.Edit(start = by.start, end = by.end, text = one.now[by.start..by.now_end] else ""))
+    let by = OpenTexts.change_of(one.was, one.now)
+    r.push(&edits, OpenTexts.Edit(start = by.start, end = by.end, text = one.now[by.start..by.now_end] else ""))
   }
   d.write_edits(one.was, edits.used())
 }

@@ -1,0 +1,24 @@
+/// What operators make of numbers without a type is exact, and a `float32` takes the nearest one to that.
+module SumsWithoutATypeAsFloats
+
+const third = 1.0 / 3
+const tenth = 0.1
+
+fn hue(turns: float32) -> float32 { return turns }
+
+fn beside(x: float32) -> float32 { return 10 * 0.21 * x + (2 - 0.5) / 3 }
+
+fn chosen(yes: bool) -> float32 { return if yes then 3 * tenth else -0.7 * 3 }
+
+example {
+  hue(turns = 10 * 0.21) == 2.1
+  hue(turns = 1 / 0.5) == 2.0
+  hue(turns = third) == 0.33333334
+  hue(turns = 3 * third) == 1.0
+  hue(turns = -(1.0 / 3)) == -0.33333334
+  // Rounded once: 16777216 and half a step and a bit more.
+  hue(turns = 16777217 + 0.001) == 16777218.0
+  beside(x = 1.0) == 2.6
+  chosen(yes = true) == 0.3 and chosen(yes = false) == -2.1
+  hue(turns = min(3, 0.5) + 1) == 1.5
+}

@@ -45,7 +45,7 @@ const fractions: [Kinds.Kind] = [.fixed64, .unit64, .float32]
 export positional fn chooses(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Where { return false }
   let first = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
-  return first != "any" and first != "zeroed"
+  return first != "any" and first != "zeroed" and first != "data"
 }
 
 /// Whether the function [node] has a type that is chosen or a number of lanes.
@@ -174,6 +174,40 @@ export positional fn second(
   c.mean(own.name, .function, at)
   if let one = &c.functions.used()[what.at] { one.twin = at }
   return true
+}
+
+/// Holds each parameter with a `=` to what [without] makes of it.
+export positional fn hold_optional(c: &Checking.Checking) {
+  for at in 0..wrap(u32(length(c.tree.nodes))) {
+    if c.kind(at) != .Parameter or c.count(at) < 2 { continue }
+    let node = c.tree.parent(c.tree.parent(at))
+    let is_block = c.kind(c.part(at, 0)) == .BehaviourType and c.word(c.part(at, 1), 0) == "none"
+    let why: TellCalls.Optional = if c.kind(node) != .Function then .elsewhere
+        else if not is_block then .value
+        else if at != c.optional_block(node) then .second
+        else if is_one(&c, node) or floats(&c, node) then .chosen
+        else .fine
+    if why != .fine { TellCalls.optional(&c, at, why) }
+    let _ = c.is_done(0, false)
+  }
+}
+
+/// Declares the version of the function [at] without the block that a call can leave out, if it has one:
+///
+///     fn sort(items: &[T], less: fn(a: T, b: T) -> bool = none) where T in any {
+///       if let rule = less { ... } else { ... }       // Without `less` only the second block is there.
+///     }
+///
+/// So each version only has the code and asks only for what its calls need. This one is called `sort'without`.
+export positional fn without(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  if c.optional_block(own.node) == nowhere { return }
+  var row = own
+  row.name = Handed.joined(&c, c.names.text(own.name), Checking.without, "")
+  row.is_bare_one = true
+  let made = c.kept.put(&c.functions, row)
+  c.mean(row.name, .function, made)
+  if let one = &c.functions.used()[at] { one.bare = made }
 }
 
 /// Makes the instances of the function [at] for what its `where` lists, if it does, and behind them those of its second
@@ -327,6 +361,12 @@ export positional fn closed(c: &Checking.Checking, of: u32, with: u32, node: u32
       return at
     }
     at = one.last
+  }
+  // What the compiler writes for each type says by itself what it takes.
+  if any(for open in own.opens.each(c.opens.used()) { c.row(open).is.marks & .data != .none }) {
+    let made = c.kept.put(&c.functions, row)
+    if let one = &c.functions.used()[of] { one.last = made }
+    return made
   }
   row.params.at = c.params.count
   for param in c.params_of(own.params) {

@@ -17,7 +17,8 @@ export enum SyntaxKind {
   File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
   Kernel
-  World Rate Seat Port Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction Where
+  World Rate Seat Port Data Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction
+  Where
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
@@ -285,7 +286,7 @@ const places: [Place] = [
   ("`module`, `interface`, `world`, or `node`", tops),
   ("a module item or top-level declaration", ""),
   ("`vertex`, `fragment`, `kernel` or `draw`", "vertex fragment draw kernel"),
-  ("`rate`, `seat`, `port`, `export`, `budget` or an instance", "export rate seat port budget"),
+  ("`rate`, `seat`, `port`, `data`, `export`, `budget` or an instance", "export rate seat port data budget"),
   ("`os`, `rate`, `worlds`, `retiring`, `entry`, `budget` or an instance", "entry rate budget os worlds retiring")
 ]
 const in_file: u32 = 0
@@ -1426,7 +1427,8 @@ positional fn declared_range(p: &Parser) {
   if open or inclusive or (p.starts_expr() and not ends) { p.expression() }
 }
 
-// Parses a name with its type.
+// Parses a name with its type, and what stands for it where a call leaves it out. Only `none` of a block can, which the
+// checker says.
 positional fn parameter(p: &Parser, what: [u8], sample: [u8]) {
   let from = p.mark()
   if p.lacks_name() {
@@ -1440,6 +1442,7 @@ positional fn parameter(p: &Parser, what: [u8], sample: [u8]) {
   p.name(what, sample)
   p.need(.Colon)
   p.type_of(false)
+  if p.accept(.Assign) { p.expression() }
   p.close(from, .Parameter)
 }
 
@@ -2090,6 +2093,13 @@ positional fn lineage(p: &Parser, what: [u8], called: bool) {
   p.close(from, .Lineage)
 }
 
+// Parses the name in quotes that a text of JSON has for what was read, behind `as`.
+positional fn another_name(p: &Parser) {
+  if p.word != "as" or p.next == .Colon { return }
+  p.take()
+  p.need_as(.String, "\"name\"")
+}
+
 // Parses the type of a [what] and its value, or tells that the type is missing.
 positional fn typed(p: &Parser, what: [u8]) {
   let named = p.slice(p.token(wrap(p.at - 1)).start, p.before)
@@ -2145,11 +2155,13 @@ positional fn fields(p: &Parser, from: Mark) {
       p.name("the field", "field")
       p.typed("field")
       p.lineage("the field's earlier name", false)
+      p.another_name()
       p.close(one, .Field)
     } else {
       p.name("the member", "member")
       p.typed("member")
       p.lineage("the member's earlier name", false)
+      p.another_name()
       p.close(one, .Member)
     }
   }
@@ -2165,6 +2177,7 @@ positional fn enumeration(p: &Parser, from: Mark) {
   p.name("the enum", "Kind")
   let typed = if is_set then p.expect(.Colon) else p.accept(.Colon)
   if typed { p.type_of(false) }
+  if not is_set { p.another_name() }
   p.need(.OpenBrace)
   while p.goes_on() and not (p.fresh and p.starts_item() and not p.next_fresh) bound Views.most {
     if p.kind != .Name {
@@ -2182,6 +2195,7 @@ positional fn enumeration(p: &Parser, from: Mark) {
     }
     if p.accept(.Assign) { p.expression() }
     p.lineage("the value's earlier name", true)
+    if not retired { p.another_name() }
     p.close(one, if retired then .Retired else .EnumValue)
   }
   p.need(.CloseBrace)
@@ -2396,6 +2410,10 @@ positional fn plan(p: &Parser) {
         p.name("the exported function that brings players to it", "enter")
       }
       p.close(one, .Seat)
+    } else if word == "data" {
+      p.name("the data", "level")
+      p.untyped("Data")
+      p.close(one, .Data)
     } else if word == "port" {
       p.name("the port", "link")
       p.untyped("A port")

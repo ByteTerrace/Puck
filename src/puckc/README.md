@@ -15,6 +15,10 @@ that file fails with the code of the process and the line of the fault, the othe
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
 what that looks like.
 
+`puckc links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
+or to no heading. Run it after a heading or a file gets another name. Without a path it takes the checkout, but for
+`out` and what is hidden.
+
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
 
@@ -77,7 +81,8 @@ sources, and after an edit checks and makes only what differs. Commands have to 
 since the paths of the sources as they are named from there are part of what is compared. Any number of commands can use
 the folder at once. Only what `reference` keeps is of one tree, and `seed`, `hashes` and `times` take nothing from there.
 
-A command uses all cores of the machine, or as many as `--cores` says. Two threads of one core count as one. It checks
+A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
+processor: with twice as many as there are cores each core has two. It checks
 modules [at the same time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines
 with `=>` side by side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more
 takes memory for the modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four
@@ -180,13 +185,17 @@ with inputs that meet its condition.
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
+[spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
 cases are those of the block, drawn once and taken in a new order in every pass, since a processor learns jumps
-that come again. Their records are written and read once before each loop, no more than the first cache holds, unless
-one alone is large. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and a
-call finds them as the block left them.
+that come again. Their records are written and read once before each loop, and are no more than the first cache holds
+where 64 of them fit into it. A function over long arrays finds these in the second cache, and the price of the model
+has them in the first. `--near` gives each loop as few calls as it takes for their records to stay in the first one, and
+adds up as many loops for a sample; a call that reads more than half of it alone still leaves it. The command says how
+much a loop goes through. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and
+a call finds them as the block left them.
 
 A sample is a loop of n calls and one of 2n. What the longer one takes more is what n calls take, so the reads of the
 counters and the first turns count for nothing. `empty` is the same sample of a function that does nothing, and for
@@ -235,6 +244,26 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+`--data name=file` gives the [data](../../spec/lang.md#data) of that name to every world that asks for it, and
+`--text name=words` gives words. Both stay with the run directory, whose store has them as objects, listed in its file
+`data`. A name without anything behind its `=` takes them back.
+
+`--keep name=file` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
+zeros behind it.
+
+`--network` lets the world in the window, or with `--headless` the one that would be in it, send and get
+[letters](../../spec/input.md#9-letters-between-machines) over UDP. Without it a world can ask for that and gets
+nothing. `puckc page --serve --network` does the same for pages. `--find mate.local` looks this machine up before the
+start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
+`mate.local:5030`. So a world, and a replay of it, knows only addresses.
+
+`--record` writes what the players do into a recording in the folder `saves` of the store, as an installed game does
+with its launcher. It needs the first tick, so begin with `--fresh`.
+
+`--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-hands) of the
+window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a pad with the sign of its maker, trades
+their places.
+
 ## A page of the web
 
     puckc page --serve
@@ -242,7 +271,8 @@ builds, restarts and momentarily empty files.
 writes `out/page` and gives it to browsers of this machine at `http://127.0.0.1:8080/` (`--port` takes another port)
 until Ctrl+C. The page has the worlds of the checkout, the launcher and this compiler as WebAssembly, and the sources
 that an author needs. [Web](../../spec/web.md) says what the files are and what a browser has to have. `--made` writes
-nothing and serves what is there. Any server of files can show the folder, but without the two headers of the
+nothing and serves what is there. Folders of worlds that are not under `worlds` can be named, such as
+`puckc page mine --serve`. Any server of files can show the folder, but without the two headers of the
 [server](pageserving.puck) a browser runs a world on one thread.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
@@ -257,6 +287,11 @@ file that one of them wrote.
 for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
 that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
 what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
+
+`check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
+all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that
+memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
+apart too.
 
 ## What a save does again
 
@@ -324,7 +359,7 @@ and `check --each` does not start. What it links knows itself.
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.
 
-`lines`, `trials` and `wholes` hold [32768 results](../compiler/kept_results.puck) each. With more, those go that no command has
+`lines`, `trials` and `wholes` hold [32768 results](../std/kept/keptresults.puck) each. With more, those go that no command has
 used for the longest time, and none that the command which writes has used or made; `PUCK_KEPT=1` says so. Two commands
 that end together write one after the other and lose nothing of each other. A file that is damaged counts as empty.
 
@@ -437,7 +472,7 @@ outside `.puck` files separately.
 on standard input and output. The [extension for VS Code](../../editors/vscode/README.md) starts it, and any editor that
 speaks the protocol can.
 
-[Desks](desks.puck) keeps the last whole check of each program. While somebody types, only the modules of that text are
+[OpenTexts](opentexts.puck) keeps the last whole check of each program. While somebody types, only the modules of that text are
 checked, against what that check found of the others, and in a large text at first only the item that changed. Once
 nobody has typed for 0.3 seconds and the text is right, the program is checked as a whole, from what `out/editor` keeps.
 So a mistake in the text shows at once, and what it does to other files a moment later.

@@ -1,0 +1,4 @@
+module LeftOutValue
+fn twice(a: u32) -> u32 { return wrap(a * 2) }
+// says T033 placeholder "Only a block can be left out"
+fn use(a: u32, by: fn(a: u32) -> u32 = twice) -> u32 { return a }

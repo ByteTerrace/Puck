@@ -4,6 +4,8 @@
 
 const unit = 65536;
 const never = 0xffffffffffffffffn;
+// The bytes of a `Mails.Box`.
+const box_bytes = 2056;
 
 // ---- Files
 
@@ -173,7 +175,7 @@ const row = { stamp: 0, bytes: 8, count: 16, base: 24, first: 32, places: 40, ex
 const row_bytes = 64;
 
 // A program in memory of its own, of at most `most` pages of 64 KiB, else 4 GiB. [more] can have `say(kind, text)`,
-// `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `stopping()`, `variables`,
+// `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `variables`,
 // `imports`, `low` for the code that every browser takes, and `shared` for one whose helpers work beside it.
 export class Program {
   constructor(files, args, more = {}) {
@@ -339,7 +341,6 @@ export class Program {
     const at = Number(this.quit), words = this.words();
     Atomics.add(words, at / 4 + 4, 1);
     if (Atomics.exchange(words, at / 4, 1) === 0) this.ring(this.data().getBigUint64(at + 8, true));
-    this.more.stopping?.();
   }
 
   // ---- Code
@@ -504,8 +505,16 @@ export class Program {
         if (started) this.data().setUint32(Number(started), 1, true);
         return BigInt(await code);
       }),
-      use_keys: (names, count) => this.more.keys?.(this.decode(names, count).trim().split(' ')),
+      use_keys: (names, count, wishes) => this.more.keys?.(this.decode(names, count).trim().split(' '), wishes),
+      write_at: (place, height) => this.more.write_at?.(place & 0xffff, place >>> 16, height),
+      feel: (pad, motors) => this.more.shake?.(pad, ...[0, 8, 16, 24].map(k => (motors >>> k) & 255)),
       take_events: (to, most, bell) => this.more.events?.(this, to, most, bell) ?? 0,
+      mail_post: box => this.more.mail?.post(this.view(box, box_bytes)) ?? 0,
+      mail_collect: box => this.more.mail?.collect(this.view(box, box_bytes)) ?? 0,
+      sound_room: rate => this.more.sound?.room(rate) ?? 0,
+      sound: (from, count, rate) => {
+        this.more.sound?.play(new Int16Array(this.view(from, 4 * count).slice().buffer), rate);
+      },
 
       folder_make: path => {
         const own = this.path(path);

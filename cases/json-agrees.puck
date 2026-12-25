@@ -1,0 +1,335 @@
+/// Json looks at blocks of 32 bytes and takes short ways. Here a reader that goes byte by byte, as the grammar of RFC
+/// 8259 stands there, says what is right, and both have to agree on texts that are nearly JSON.
+module JsonAgrees
+import Arenas
+import Chance
+import Json
+import JsonTrees
+import Supplies
+import Texts
+import Utf8
+
+// ---- The grammar, byte by byte
+
+enum Wants { value first_element first_name name colon end }
+
+const deepest: u32 = 64
+
+fn is_digit_at(text: [u8], at: u64) -> bool { return Texts.is_digit(c = text[at] else 0) }
+
+fn past_digits(text: [u8], from: u64) -> u64 {
+  var at = from
+  while is_digit_at(text = text, at = at) bound 4096 { at = sat(at + 1) }
+  return at
+}
+
+// The end of a number, or 0.
+fn number(text: [u8], from: u64) -> u64 {
+  var at = from
+  if (text[at] else 0) == '-' { at = sat(at + 1) }
+  if not is_digit_at(text = text, at = at) { return 0 }
+  at = if (text[at] else 0) == '0' then sat(at + 1) else past_digits(text = text, from = at)
+  if (text[at] else 0) == '.' {
+    let part = sat(at + 1)
+    at = past_digits(text = text, from = part)
+    if at == part { return 0 }
+  }
+  let e = text[at] else 0
+  if e == 'e' or e == 'E' {
+    var part = sat(at + 1)
+    let sign = text[part] else 0
+    if sign == '+' or sign == '-' { part = sat(part + 1) }
+    at = past_digits(text = text, from = part)
+    if at == part { return 0 }
+  }
+  return at
+}
+
+fn unit(text: [u8], at: u64) -> u32? {
+  let digits = text[at..][0..6] else { return none }
+  if digits[0] != '\\' or digits[1] != 'u' { return none }
+  let value: u32 = Texts.parse_hexadecimal(text = digits[2..6]) else { return none }
+  return value
+}
+
+// The end of a text whose `"` stands at [from], or 0.
+fn quoted(text: [u8], from: u64) -> u64 {
+  var at = sat(from + 1)
+  while at < length(text) bound 4096 {
+    let c = text[at]
+    if c == '"' { return at + 1 }
+    if c < ' ' { return 0 }
+    if c != '\\' {
+      at += 1
+      continue
+    }
+    let next = text[at + 1] else 0
+    if next != 'u' {
+      if first_position(for b in "\"\\/bfnrt" where b == next) == none { return 0 }
+      at = sat(at + 2)
+      continue
+    }
+    let one = unit(text = text, at = at) else { return 0 }
+    at = sat(at + 6)
+    if one < 0xD800 or one > 0xDFFF { continue }
+    let other = unit(text = text, at = at) else { return 0 }
+    if one > 0xDBFF or other < 0xDC00 or other > 0xDFFF { return 0 }
+    at = sat(at + 6)
+  }
+  return 0
+}
+
+fn is_json(text: [u8], most_deep: u32) -> bool {
+  if not Utf8.valid(bytes = text) { return false }
+  let objects = stack([bool; deepest + 1])
+  var deep: u32 = 0
+  var wants = Wants.value
+  var at: u64 = 0
+  while at < length(text) bound 4096 {
+    let c = text[at]
+    if c == ' ' or c == '\t' or c == '\n' or c == '\r' {
+      at += 1
+      continue
+    }
+    if wants == .end {
+      if deep == 0 { return false }
+      let is_object = objects[min(deep, deepest)]
+      at += 1
+      if c == ',' {
+        wants = if is_object then .name else .value
+      } else {
+        if c != (if is_object then '}' else ']') { return false }
+        deep -= 1
+      }
+      continue
+    }
+    if wants == .colon {
+      if c != ':' { return false }
+      at += 1
+      wants = .value
+      continue
+    }
+    if (wants == .first_name and c == '}') or (wants == .first_element and c == ']') {
+      deep = sat(deep - 1)
+      at += 1
+      wants = .end
+      continue
+    }
+    if wants == .first_name or wants == .name {
+      at = if c == '"' then quoted(text = text, from = at) else 0
+      if at == 0 { return false }
+      wants = .colon
+      continue
+    }
+    if c == '{' or c == '[' {
+      if deep >= min(most_deep, deepest) { return false }
+      deep += 1
+      objects[deep] = c == '{'
+      wants = if c == '{' then .first_name else .first_element
+      at += 1
+      continue
+    }
+    wants = .end
+    let rest = text[at..]
+    if c == '"' {
+      at = quoted(text = text, from = at)
+    } else if (rest[0..4] else "") == "true" or (rest[0..4] else "") == "null" {
+      at = sat(at + 4)
+    } else if (rest[0..5] else "") == "false" {
+      at = sat(at + 5)
+    } else {
+      at = number(text = text, from = at)
+    }
+    if at == 0 { return false }
+  }
+  return wants == .end and deep == 0
+}
+
+// ---- Texts that are nearly JSON
+
+const pieces: [[u8]] = [
+  "{",
+  "}",
+  "[",
+  "]",
+  ",",
+  ":",
+  "0",
+  "-1",
+  "12345678901234567890",
+  "1.5e-3",
+  "01",
+  "1.",
+  "-",
+  "2E+",
+  "true",
+  "false",
+  "null",
+  "nul",
+  "\"\"",
+  "\"a\"",
+  "\"a name that is longer than a block of thirty-two bytes\"",
+  "\"\\n\\\\\\\"\"",
+  "\"\\u00e9\"",
+  "\"\\ud83d\\ude00\"",
+  "\"\\ud83d\"",
+  "\"\\ude00x\"",
+  "\"\\x\"",
+  "\"\u{E9}\u{1F600}\"",
+  "\"\n\"",
+  "\"",
+  "/",
+  "\\",
+]
+
+const values: [[u8]] = [
+  "0",
+  "-12",
+  "3.25",
+  "1e9",
+  "true",
+  "false",
+  "null",
+  "\"\"",
+  "\"abc\"",
+  "\"quite a long text without any escape in it\"",
+  "\"\\\"\\/\\u12aF\"",
+  "\"\u{E9}\"",
+  "17",
+  "\"\\ud83d\\ude00\"",
+  "\"tail\\\\\"",
+  "[]",
+]
+
+struct Dice { seed: u64 count: u32 = 0 }
+
+positional fn below(d: &Dice, n: u32 in 1..=1000) -> u32 where result < n {
+  d.count = sat(d.count + 1)
+  return u32(Chance.splitmix64(seed = d.seed, index = d.count) >> 33) % n
+}
+
+positional fn blanks(d: &Dice, w: &Texts.Writer) {
+  if below(&d, 4) != 0 { return }
+  for _ in 0..below(&d, 40) { w.write(if below(&d, 9) == 0 then "\n" else " ") }
+}
+
+// Writes a value with others in it, and now and then a piece that does not belong there.
+positional fn draw(d: &Dice, w: &Texts.Writer, errs: u32 in 1..=1000) {
+  let objects = stack([bool; 9])
+  let counts = stack([u32; 9])
+  var deep: u32 in 0..=8 = 0
+  blanks(&d, &w)
+  for _ in 0..40 {
+    if below(&d, errs) == 0 { w.write(pieces[below(&d, 32)]) }
+    let is_new = deep < 8 and below(&d, 3) != 0
+    if deep > 0 and below(&d, 4) == 0 {
+      w.write(if objects[deep] then "}" else "]")
+      deep -= 1
+    } else {
+      if deep > 0 {
+        if counts[deep] != 0 { w.write(",") }
+        blanks(&d, &w)
+        if objects[deep] {
+          w.write(values[7 + below(&d, 5)])
+          blanks(&d, &w)
+          w.write(":")
+          blanks(&d, &w)
+        }
+      }
+      counts[deep] = 1
+      if is_new {
+        deep += 1
+        counts[deep] = 0
+        objects[deep] = below(&d, 2) == 0
+        w.write(if objects[deep] then "{" else "[")
+      } else {
+        w.write(values[below(&d, 16)])
+      }
+    }
+    blanks(&d, &w)
+    if deep == 0 { break }
+  }
+  while deep > 0 bound 8 {
+    w.write(if objects[deep] then "}" else "]")
+    deep -= 1
+  }
+}
+
+// What each way of reading says of [text] is what the grammar says.
+positional fn agrees(text: [u8], most_deep: u32 in 0..=64) -> bool {
+  let is_right = is_json(text = text, most_deep = most_deep)
+  let r = stack(Json.Reader(text = text, most_deep = most_deep))
+  if r.check() != is_right { return false }
+  // A fault has a place in the text and words.
+  if not is_right { return r.fault_at <= length(text) and r.message(stack([u8; 200])) != "" }
+  let one = Json.look(text)
+  if Texts.trimmed(text) != one.written_as() { return false }
+  let s = stack(Json.Splitter)
+  let end: u64 = s.past(text) else length(text)
+  return Texts.trimmed(text[0..end] else "") == one.written_as()
+}
+
+example {
+  agrees("[}", 64) and agrees("{]", 64) and agrees("[1}", 64) and agrees("{\"a\":1]", 64) and agrees("", 64)
+  agrees("[[]]", 1)
+      and agrees("[[]]", 2)
+      and agrees("[]", 0)
+      and agrees("1", 0)
+      and agrees("[1,]", 9)
+      and agrees(" ", 9)
+  is_json(text = "[1, {\"a\": \"\\ud83d\\ude00\"}]", most_deep = 2) and not is_json(text = "[1 2]", most_deep = 2)
+}
+
+property(seed: u64, errs: u32 in 1..=60, most_deep: u32 in 2..=9) {
+  let d = stack(Dice(seed = seed))
+  let w = stack(Texts.Writer(to = stack([u8; 2000])))
+  draw(&d, &w, errs)
+  agrees(w.shortened(), most_deep)
+}
+
+// A text that is cut off anywhere is no JSON, and nothing reads past its end.
+property(seed: u64) {
+  let d = stack(Dice(seed = seed))
+  let w = stack(Texts.Writer(to = stack([u8; 2000])))
+  draw(&d, &w, 1000)
+  let all = w.shortened()
+  agrees(all[0..below(&d, 1000)] else all, 64)
+}
+
+// Any bytes within quotes.
+property(text: [u8], from: u32 in 0..=70) {
+  let w = stack(Texts.Writer(to = stack([u8; 300])))
+  for _ in 0..from { w.write(" ") }
+  w.write("\"")
+  w.write(text)
+  w.write("\"")
+  agrees(w.written() else "", 1)
+}
+
+// A tree takes what the check takes, and what it writes is the same for the text that it wrote.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  for seed in 0..50u64 {
+    let more = stack(Supplies.Supply)
+    let mark = arena.mark()
+    more.open(&arena.source)
+    let d = stack(Dice(seed = seed))
+    let w = stack(Texts.Writer(to = stack([u8; 2000])))
+    draw(&d, &w, 200)
+    let r = stack(Json.Reader(text = w.shortened(), allows = .repeated_names))
+    let t = stack(JsonTrees.Tree)
+    if t.read(&r, &more) != is_json(text = w.shortened(), most_deep = 64) { return false }
+    if r.fault != .none { continue }
+    let first = stack(Json.Writer(to = stack([u8; 4000])))
+    t.write(0, &first, &more)
+    let again = stack(Json.Reader(text = first.written() else "", allows = .repeated_names))
+    let u = stack(JsonTrees.Tree)
+    u.read(&again, &more)
+    let second = stack(Json.Writer(to = stack([u8; 4000])))
+    u.write(0, &second, &more)
+    let wrote = first.written() else { return false }
+    wrote == (second.written() else "") and wrote != ""
+    arena.reset(mark)
+  }
+}

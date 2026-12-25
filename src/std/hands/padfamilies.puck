@@ -1,0 +1,97 @@
+/// The kinds of devices that people hold, and which of them a pair of numbers of USB or Bluetooth names.
+module PadFamilies
+
+/// What a player has in the hands. It says which pictures and words stand on the controls (`Glyphs`).
+export enum Family: u8 {
+  none = 0
+  keys = 1        /// Keyboard and mouse.
+  touch = 2       /// A screen that is touched, or a pen.
+  pad = 3         /// A gamepad that nobody knows more of. Its buttons are named as those of an Xbox.
+  xbox = 4
+  dualsense = 5   /// With the DualSense Edge.
+  switch_pro = 6
+  steam = 7       /// The Steam Controller of 2015.
+  triton = 8      /// Its successor of 2026.
+  deck = 9        /// The controls of a Steam Deck.
+}
+
+export const microsoft: u16 = 0x045E
+export const sony: u16 = 0x054C
+export const nintendo: u16 = 0x057E
+export const valve: u16 = 0x28DE
+/// The DualSense Edge, which has four buttons more than a DualSense.
+export const edge: u16 = 0x0DF2
+/// The pad that Steam makes in software for a game, whatever the player holds.
+export const steam_virtual: u16 = 0x11FF
+
+positional struct Known { vendor: u16 product: u16 family: Family receives: bool = false }
+const known: [Known] = [
+  (sony, 0x0CE6, .dualsense),
+  (sony, edge, .dualsense),
+  (nintendo, 0x2009, .switch_pro),
+  (valve, 0x1102, .steam),
+  (valve, 0x1142, .steam, true),
+  (valve, 0x1302, .triton),
+  (valve, 0x1303, .triton),
+  (valve, 0x1304, .triton, true),
+  (valve, 0x1305, .triton, true),
+  (valve, 0x1205, .deck)
+]
+
+/// Returns the family of a device, or [Family.none] for one that no list has.
+export fn of(vendor: u16, product: u16) -> Family {
+  if let one = first(for it in known where it.vendor == vendor and it.product == product { it.family }) { return one }
+  return if vendor == microsoft then .xbox else .none
+}
+
+/// Whether the reports of [family] are read here (`Drivers`). A system reads the others itself.
+export fn is_read(family: Family) -> bool {
+  return match family { dualsense, switch_pro, steam, triton, deck { true } else { false } }
+}
+
+/// Whether the device is a receiver with room for several controllers, each a device of its own that can be empty.
+export fn is_receiver(vendor: u16, product: u16) -> bool {
+  return any(for it in known where it.vendor == vendor and it.product == product and it.receives)
+}
+
+/// Whether the collection [usage] of [page] is the one in which [family] tells what its controls do. A controller can
+/// have others, for its sound or as a keyboard and a mouse.
+export fn is_told_in(family: Family, page: u16, usage: u16) -> bool {
+  return match family {
+    steam, triton { page == 0xFF00 and usage == 1 }
+    deck { page == 0xFFFF and usage == 1 }
+    else { page == 1 and (usage == 4 or usage == 5) }
+  }
+}
+
+/// The name of a family, for people.
+export fn name(family: Family) -> [u8] { return names[u8(family)] }
+const names: [[u8]] = [
+  "nothing",
+  "keyboard and mouse",
+  "touch",
+  "gamepad",
+  "Xbox controller",
+  "DualSense",
+  "Switch Pro Controller",
+  "Steam Controller",
+  "Steam Controller (2026)",
+  "Steam Deck",
+]
+
+example {
+  of(vendor = sony, product = edge) == .dualsense and of(vendor = microsoft, product = 0x0B13) == .xbox
+  of(vendor = valve, product = 0x1205) == .deck and of(vendor = valve, product = steam_virtual) == .none
+  is_receiver(vendor = valve, product = 0x1304) and not is_receiver(vendor = valve, product = 0x1302)
+  is_told_in(family = .deck, page = 0xFFFF, usage = 1) and not is_told_in(family = .deck, page = 1, usage = 2)
+  name(family = .deck) == "Steam Deck"
+}
+
+/// Where a controller has its power from.
+export enum Power: u8 {
+  unknown = 0
+  battery = 1
+  charging = 2
+  charged = 3
+  waiting = 4      /// It is plugged in and does not charge, since the charger says no.
+}

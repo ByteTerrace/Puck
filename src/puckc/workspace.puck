@@ -4,10 +4,9 @@ import Arenas
 import Commands
 import Comments
 import Files
-import Growable
-import Indexes
 import Lists
 import Mentions
+import Names
 import Paths
 import Programs
 import Shell
@@ -265,7 +264,7 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
   }
   let known = stack(Mentions.Known)
   if not is_whole { for one in l.volumes.used() { known.add(one.name, &m.room) } }
-  let asked: &[bool] = m.room.zeros(known.names.count)
+  let asked: &[bool] = m.room.zeros(known.names.texts.count)
   var next: u32 = 0
   while next < files.count or l.undecided.count != 0 bound greatest(u32) {
     if next >= files.count {
@@ -344,6 +343,7 @@ export positional fn give_files(
     let shown = m.shown(path)
     let text = text_at(&m, &l, path) else ""
     s.name_source(path = shown, text = text, standard = is_standard(&l, path), named = k < count)
+    give_beside(&m, &l, &s, path, text)
   }
   if let wrong = s.read_sources(Commands.crew(&m)) {
     let path = (s.sources.get(wrong) else Sessions.Source()).path
@@ -351,6 +351,37 @@ export positional fn give_files(
     return false
   }
   give_others(&m, &l, &s, files, count)
+  return true
+}
+
+// Gives [s] what the files hold that constants name in [text], the source at [path], as `file("levels.json")`. They lie in
+// its folder or below that, so a program that somebody sends reads nothing else.
+positional fn give_beside(m: &Shell.Shell, l: &Library, s: &Sessions.Session, path: [u8], text: [u8]) {
+  let folder = Paths.folder_of(path)
+  let r = stack(Texts.Cursor(rest = text))
+  while true bound greatest(u32) {
+    let at = Texts.find(text = r.rest, part = beside) else { return }
+    r.rest = r.rest[at + length(beside)..] else ""
+    let name = r.read_until('"') else { return }
+    if not is_below(name) { continue }
+    if let there = text_at(&m, &l, m.room.joined([folder, "/", name])) {
+      s.name_file(name = name, text = there, is_there = true)
+    } else {
+      s.name_file(name = name, text = "", is_there = false)
+    }
+  }
+}
+
+const beside: [u8] = "file(\""
+
+// Whether [name] leads from a folder down, and nowhere else.
+positional fn is_below(name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = name))
+  if name == "" or any(for c in name { c < ' ' or c == ':' or c == '\\' }) { return false }
+  while r.rest != "" bound 1024 else { return false } {
+    let part = r.read_part('/')
+    if part == "" or part == "." or part == ".." { return false }
+  }
   return true
 }
 
@@ -362,12 +393,12 @@ export positional fn give_others(m: &Shell.Shell, l: &Library, s: &Sessions.Sess
     let path = files[k].text
     list_modules(&m, path, text_at(&m, &l, path) else "", &own)
   }
-  let index = stack(Indexes.Index)
-  let is_linked = linked(&m, &l, files[0..count] else [], &index)
+  let names = stack(Names.Names)
+  let is_linked = linked(&m, &l, files[0..count] else [], &names)
   for one in l.volumes.used() {
     let is_there = any(for file in files { file.text == one.path })
     if is_there or any(for other in own.used() { other.name == one.name }) { continue }
-    let place = place_of(&l, &index, one.name) else 0
+    let place = names.find(one.name) else 0
     let may_link = is_linked[place] else false
     let top = if may_link then top_of(&m, &l, one) else Comments.Top(name = one.name)
     if top.file != 0 { s.room.push(&s.extra, top.file) }
@@ -375,25 +406,11 @@ export positional fn give_others(m: &Shell.Shell, l: &Library, s: &Sessions.Sess
   }
 }
 
-// The number of the first module [name] in [index], which has those of [Library.volumes].
-positional fn place_of(l: &Library, index: &Indexes.Index, name: [u8]) -> u32? {
-  return index.find_text(text = name, same = (n) { (l.volumes.get(n) else Volume()).name == name })
-}
-
-// By the number of each module in [index], which this fills, whether the texts of [files] may link to it. A doc comment
+// By the number of each module in [names], which this fills, whether the texts of [files] may link to it. A doc comment
 // can name a module before a dot even without brackets. D003 looks up the name to offer a link.
-positional fn linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], index: &Indexes.Index) -> [bool] {
+positional fn linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], names: &Names.Names) -> [bool] {
   let made: &[bool] = m.room.zeros(l.volumes.count)
-  for k in 0..l.volumes.count {
-    let name = (l.volumes.get(k) else Volume()).name
-    let _ = Growable.find_or_insert_text(
-      into = &index,
-      text = name,
-      number = min(k, Indexes.most),
-      same = (n) { (l.volumes.get(n) else Volume()).name == name },
-      from = &m.room.from,
-    )
-  }
+  for one in l.volumes.used() { let _ = names.number(one.name, &m.room.from) }
   for file in files {
     let text = text_at(&m, &l, file.text) else { continue }
     var at: u64 = 0
@@ -403,7 +420,7 @@ positional fn linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], index: &
       if at != first {
         let before = text[first - 1] else ' '
         if before == '[' or (text[at] else ' ') == '.' {
-          if let place = place_of(&l, &index, text[first..at]) { made[place] = true else { continue } }
+          if let place = names.find(text[first..at]) { made[place] = true else { continue } }
         }
       }
       at += 1

@@ -6,16 +6,16 @@
 raw module Completions
 import Answers
 import Builtins
-import Desks
 import Documents
 import Files
 import Goals
 import Grammar
 import HostTables
 import Hovers
-import Jsons
+import JsonTrees
 import Kinds
 import Lists
+import OpenTexts
 import Outlines
 import Sessions
 import Supplies
@@ -56,12 +56,12 @@ struct Place {
   is_called: bool       // Whether a bracket follows already.
 }
 
-positional fn find_place(d: &Desks.Desk, of: u32, at: u32, to: &Place) -> bool {
+positional fn find_place(d: &OpenTexts.Desk, of: u32, at: u32, to: &Place) -> bool {
   let own = &d.document(of)[0] else { return false }
   if own.file == 0 { return false }
   to.of = of
   to.file = own.file
-  to.text = Desks.text_at(own.file)
+  to.text = OpenTexts.text_at(own.file)
   to.at = sat(u32(min(at, length(to.text))))
   to.program = own.program
   to.from = to.at
@@ -70,7 +70,7 @@ positional fn find_place(d: &Desks.Desk, of: u32, at: u32, to: &Place) -> bool {
     sat(to.from -= 1)
   }
   to.before = nowhere
-  let tree = &Desks.file_at(own.file)[0].tree
+  let tree = &OpenTexts.file_at(own.file)[0].tree
   let count = sat(u32(length(tree.tokens.kinds)))
   var low: u32 = 0
   var high = count
@@ -106,7 +106,7 @@ positional fn rest_of(text: [u8], at: u32) -> [u8] {
 
 // The text with a name at the cursor and all closed behind it that the author has not closed yet.
 positional fn patched(r: &Supplies.Supply, p: &Place, start: u32) -> [u8] {
-  let tree = &Desks.file_at(p.file)[0].tree
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let made = stack(Lists.List(u8))
   r.push_all(&made, p.text[0..p.from] else "")
   r.push_all(&made, filler)
@@ -169,13 +169,13 @@ struct Candidate {
   needs: [u8] = ""         // The module that has to be imported.
 }
 
-positional fn write_said(d: &Desks.Desk, says: [u8]) {
+positional fn write_said(d: &OpenTexts.Desk, says: [u8]) {
   d.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
   d.write_text(says)
   d.write("}")
 }
 
-positional fn put(d: &Desks.Desk, p: &Place, one: Candidate) {
+positional fn put(d: &OpenTexts.Desk, p: &Place, one: Candidate) {
   if one.label == "" { return }
   if not p.is_first { d.write(",") }
   p.is_first = false
@@ -215,8 +215,8 @@ positional fn put(d: &Desks.Desk, p: &Place, one: Candidate) {
 }
 
 // The edit that imports the module [name] where the author writes, in its place among the others.
-positional fn put_import(d: &Desks.Desk, p: &Place, name: [u8]) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_import(d: &OpenTexts.Desk, p: &Place, name: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let top = Goals.top_at(&tree, p.at)
   if top == 0 or tree.kind(top) != .Module { return }
   var at = nowhere
@@ -304,7 +304,7 @@ positional fn call(r: &Supplies.Supply, tree: &Grammar.Tree, item: u32, name: [u
 }
 
 // What stands behind the name of the function [item] in its head.
-positional fn shape(d: &Desks.Desk, tree: &Grammar.Tree, item: u32) -> [u8] {
+positional fn shape(d: &OpenTexts.Desk, tree: &Grammar.Tree, item: u32) -> [u8] {
   let head = Answers.head(&tree, item, 8)
   let name = tree.titled(item)
   let at = Texts.find(text = head, part = name) else { return head }
@@ -312,8 +312,8 @@ positional fn shape(d: &Desks.Desk, tree: &Grammar.Tree, item: u32) -> [u8] {
 }
 
 // Puts what the module of [home] declares. Of another module that is what it exports.
-positional fn put_items(d: &Desks.Desk, p: &Place, home: &Goals.Goal, is_own: bool, only_types: bool, order: u8) {
-  let tree = &Desks.file_at(home.file)[0].tree
+positional fn put_items(d: &OpenTexts.Desk, p: &Place, home: &Goals.Goal, is_own: bool, only_types: bool, order: u8) {
+  let tree = &OpenTexts.file_at(home.file)[0].tree
   let r = &d.shell()[0].room
   let is_face = tree.kind(home.top) == .Interface
   var item = Symbols.next_item(&tree, home.top, nowhere)
@@ -352,7 +352,7 @@ positional fn put_items(d: &Desks.Desk, p: &Place, home: &Goals.Goal, is_own: bo
 }
 
 // Has [to] be the struct or the enum that the checker calls [type], for the module [home].
-positional fn find_type(d: &Desks.Desk, p: &Place, home: [u8], type: [u8], to: &Goals.Goal) -> bool {
+positional fn find_type(d: &OpenTexts.Desk, p: &Place, home: [u8], type: [u8], to: &Goals.Goal) -> bool {
   var name = type
   while (name[0] else ' ') == '&' bound nowhere { name = name[1..] else "" }
   name = name[0..Texts.end_of_part(name, '(')]
@@ -375,11 +375,11 @@ struct Declared { type: [u8] = "" home: [u8] = "" }
 
 // The type of the member or the input that the token [name] names, as it is written where that is declared, for an
 // element of it with each [taken].
-positional fn declared_type(d: &Desks.Desk, p: &Place, name: u32, taken: u32) -> Declared {
+positional fn declared_type(d: &OpenTexts.Desk, p: &Place, name: u32, taken: u32) -> Declared {
   let goal = stack(Goals.Goal)
-  Goals.find(&d, p.of, Desks.file_at(p.file)[0].tree.tokens.token(name).start, &goal)
+  Goals.find(&d, p.of, OpenTexts.file_at(p.file)[0].tree.tokens.token(name).start, &goal)
   if not goal.is_there or goal.is_local { return Declared() }
-  let tree = &Desks.file_at(goal.file)[0].tree
+  let tree = &OpenTexts.file_at(goal.file)[0].tree
   if tree.kind(goal.node) != .Input and not Symbols.is_member(&tree, goal.node) { return Declared() }
   let span = tree.span(goal.node)
   let whole = tree.tokens.source[span.start..span.end] else ""
@@ -419,8 +419,8 @@ positional fn named_before(tree: &Grammar.Tree, last: u32) -> Named {
 }
 
 // Puts the members of the type [of], and the functions that take one in front of a dot.
-positional fn put_members(d: &Desks.Desk, p: &Place, of: &Goals.Goal, home: [u8], with_functions: bool) {
-  let tree = &Desks.file_at(of.file)[0].tree
+positional fn put_members(d: &OpenTexts.Desk, p: &Place, of: &Goals.Goal, home: [u8], with_functions: bool) {
+  let tree = &OpenTexts.file_at(of.file)[0].tree
   let r = &d.shell()[0].room
   let is_choice = tree.kind(of.node) == .Enum
   let is_shown = not is_choice or not with_functions
@@ -489,11 +489,11 @@ positional fn takes(tree: &Grammar.Tree, item: u32, of: &Goals.Goal) -> bool {
 // ---- Answers
 
 /// Answers with what can stand at the byte [at] of the document [of]. Returns `false` if somebody ended that.
-export positional fn complete(d: &Desks.Desk, of: u32, at: u32, snippets: bool) -> bool {
+export positional fn complete(d: &OpenTexts.Desk, of: u32, at: u32, snippets: bool) -> bool {
   let p = stack(Place)
   if not find_place(&d, of, at, &p) { return Hovers.nothing(&d) }
   p.snippets = snippets
-  let tree = &Desks.file_at(p.file)[0].tree
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let before = if p.before == nowhere then "" else tree.tokens.text(p.before)
   let top = Goals.top_at(&tree, p.from)
   let r = &d.shell()[0].room
@@ -515,18 +515,18 @@ export positional fn complete(d: &Desks.Desk, of: u32, at: u32, snippets: bool) 
     put_names(&d, &p, file, home, before, item, if is_front then 0 else top)
   }
   d.write("]}")
-  Desks.file_at(file)[0].arena.close()
+  OpenTexts.file_at(file)[0].arena.close()
   return true
 }
 
 // Puts what can stand behind a dot in the world [top]: what another world exports, or a module has.
-positional fn put_of_world(d: &Desks.Desk, p: &Place, top: u32) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_of_world(d: &OpenTexts.Desk, p: &Place, top: u32) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let r = &d.shell()[0].room
   let goal = stack(Goals.Goal)
   Goals.find(&d, p.of, tree.tokens.token(sat(p.before - 1)).start, &goal)
   if not goal.is_there { return }
-  let of = &Desks.file_at(goal.file)[0].tree
+  let of = &OpenTexts.file_at(goal.file)[0].tree
   let kind = of.kind(goal.node)
   if kind == .World {
     var node = wrap(goal.node + 1)
@@ -552,8 +552,8 @@ positional fn put_of_world(d: &Desks.Desk, p: &Place, top: u32) {
 }
 
 // Puts what can stand behind a dot. [file] has the text that the checker gets.
-positional fn put_behind_dot(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_behind_dot(d: &OpenTexts.Desk, p: &Place, file: u64, home: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let dot = tree.tokens.token(p.before)
   let goal = stack(Goals.Goal)
   let last = if p.before == 0 then nowhere else sat(p.before - 1)
@@ -574,7 +574,7 @@ positional fn put_behind_dot(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
       let of = if last >= 2 then tree.tokens.text(last - 2) else ""
       Goals.find_item(&d, p.program, of, word, "", &goal)
     }
-    if goal.is_there and Desks.file_at(goal.file)[0].tree.kind(goal.node) == .Enum {
+    if goal.is_there and OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) == .Enum {
       put_members(&d, &p, &goal, home, false)
       return
     }
@@ -631,11 +631,11 @@ positional fn put_behind_dot(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
     let end = sat(u32(length(front) + length("let zz_a = ") + length(receiver)))
     if find_type(&d, &p, home, type_before(d.tried.worths, end), &goal) { put_members(&d, &p, &goal, home, true) }
   }
-  Desks.file_at(alone)[0].arena.close()
+  OpenTexts.file_at(alone)[0].arena.close()
 }
 
 // Puts what the type [type] has, which the module [from] calls that way, for the module [home].
-positional fn put_of(d: &Desks.Desk, p: &Place, from: [u8], type: [u8], home: [u8]) {
+positional fn put_of(d: &OpenTexts.Desk, p: &Place, from: [u8], type: [u8], home: [u8]) {
   let goal = stack(Goals.Goal)
   if find_type(&d, &p, from, type, &goal) {
     put_members(&d, &p, &goal, home, true)
@@ -648,14 +648,14 @@ positional fn put_of(d: &Desks.Desk, p: &Place, from: [u8], type: [u8], home: [u
 }
 
 // Puts what the language itself gives to what ends with the token [last], a population, a port or a script.
-positional fn put_given(d: &Desks.Desk, p: &Place, last: u32) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_given(d: &OpenTexts.Desk, p: &Place, last: u32) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let name = named_before(&tree, last).token
   if name == nowhere { return }
   let goal = stack(Goals.Goal)
   Goals.find(&d, p.of, tree.tokens.token(name).start, &goal)
   if not goal.is_there or goal.is_local { return }
-  let of = &Desks.file_at(goal.file)[0].tree
+  let of = &OpenTexts.file_at(goal.file)[0].tree
   let kind = of.kind(goal.node)
   let span = of.span(goal.node)
   let whole = of.tokens.source[span.start..span.end] else ""
@@ -667,7 +667,7 @@ positional fn put_given(d: &Desks.Desk, p: &Place, last: u32) {
 }
 
 // Puts the words of the language that mean something in the place [at] and are shown with [front] first.
-positional fn put_words(d: &Desks.Desk, p: &Place, at: Vocabulary.Place, front: [u8], order: u8) {
+positional fn put_words(d: &OpenTexts.Desk, p: &Place, at: Vocabulary.Place, front: [u8], order: u8) {
   for one in Vocabulary.words {
     if one.place != at or one.text == "_" or not Texts.starts_with(text = one.shows, front = front) { continue }
     let is_call = Texts.ends_with(text = one.shows, end = ")")
@@ -677,7 +677,7 @@ positional fn put_words(d: &Desks.Desk, p: &Place, at: Vocabulary.Place, front: 
 }
 
 // Puts the functions that the launcher gives a node.
-positional fn put_host(d: &Desks.Desk, p: &Place) {
+positional fn put_host(d: &OpenTexts.Desk, p: &Place) {
   let r = &d.shell()[0].room
   for one in HostTables.entries {
     let shows = Vocabulary.find_host(&r, one.name)
@@ -700,7 +700,7 @@ positional fn put_host(d: &Desks.Desk, p: &Place) {
 }
 
 // Puts the lanes of a vector of the type [type], such as `fixed64x3`.
-positional fn put_lanes(d: &Desks.Desk, p: &Place, type: [u8]) {
+positional fn put_lanes(d: &OpenTexts.Desk, p: &Place, type: [u8]) {
   if length(type) < 3 { return }
   let at = length(type) - 2
   let count = Texts.parse_u64(text = type[at + 1..]) else { return }
@@ -752,13 +752,13 @@ positional fn chain_start(tree: &Grammar.Tree, last: u32) -> u32 {
 }
 
 // Puts what has a name where the author writes, and the words of the language.
-positional fn put_names(d: &Desks.Desk, p: &Place, file: u64, home: [u8], before: [u8], item: u32, top: u32) {
+positional fn put_names(d: &OpenTexts.Desk, p: &Place, file: u64, home: [u8], before: [u8], item: u32, top: u32) {
   let r = &d.shell()[0].room
   let goal = stack(Goals.Goal)
   let from = &d.held(p.program)[0] else { return }
   let is_import = before == "import"
   let is_type = is_type_place(&p)
-  let own = &Desks.file_at(p.file)[0].tree
+  let own = &OpenTexts.file_at(p.file)[0].tree
   if item != 0 { put_arms(&d, &p, file, home) }
   // The names that a call wants come first.
   if before == "(" or before == "," { put_labels(&d, &p) }
@@ -833,8 +833,8 @@ positional fn put_names(d: &Desks.Desk, p: &Place, file: u64, home: [u8], before
 }
 
 // Puts the values of an enum where an arm of a `match` begins.
-positional fn put_arms(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_arms(d: &OpenTexts.Desk, p: &Place, file: u64, home: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   if p.before == nowhere or Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "") != "" { return }
   var k = sat(p.before + 1)
   var depth: u32 = 0
@@ -853,13 +853,13 @@ positional fn put_arms(d: &Desks.Desk, p: &Place, file: u64, home: [u8]) {
   if not d.try_item(p.of, file, p.from) { return }
   let goal = stack(Goals.Goal)
   if find_type(&d, &p, home, type_before(d.tried.worths, tree.span(wrap(node + 1)).end), &goal) {
-    if Desks.file_at(goal.file)[0].tree.kind(goal.node) == .Enum { put_members(&d, &p, &goal, home, false) }
+    if OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) == .Enum { put_members(&d, &p, &goal, home, false) }
   }
 }
 
 // Whether what stands at the cursor is a type: behind `:` or `->`, also with `&` or `[` between.
 positional fn is_type_place(p: &Place) -> bool {
-  let tree = &Desks.file_at(p.file)[0].tree
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   var k = p.before
   if k == nowhere { return false }
   while k > 0 bound nowhere {
@@ -882,8 +882,8 @@ positional fn is_start(tree: &Grammar.Tree, item: u32, at: u32) -> bool {
 }
 
 // Puts the fields of the state where [item] can name them alone, as `tick` does.
-positional fn put_fields(d: &Desks.Desk, p: &Place, item: u32, top: u32, only_types: bool) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_fields(d: &OpenTexts.Desk, p: &Place, item: u32, top: u32, only_types: bool) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let kind = tree.kind(item)
   let r = &d.shell()[0].room
   let sees = kind == .Begin or kind == .Tick or kind == .Script or kind == .Pass or kind == .Migrate
@@ -906,8 +906,8 @@ positional fn put_fields(d: &Desks.Desk, p: &Place, item: u32, top: u32, only_ty
 }
 
 // Puts what can stand in the world or the node [top]: the words that begin a part, the names of its parts, and modules.
-positional fn put_parts(d: &Desks.Desk, p: &Place, top: u32) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_parts(d: &OpenTexts.Desk, p: &Place, top: u32) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let r = &d.shell()[0].room
   let line = Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "")
   if line == "" { put_words(&d, &p, .world, "", '2') }
@@ -927,6 +927,7 @@ positional fn put_parts(d: &Desks.Desk, p: &Place, top: u32) {
     let nth: u32 = if kind == .Instance then 0 else 1
     let is_name = kind == .Seat
         or kind == .Port
+        or kind == .Data
         or kind == .Instance
         or (kind == .Export and Texts.ends_with(text = line, end = "from"))
     let name = tree.own_name(node, nth)
@@ -985,8 +986,8 @@ struct Label { text: [u8] }
 
 // Puts the variables and parameters that are there at the cursor in the text of [file], or with [only_types] the types
 // alone that the item leaves open.
-positional fn put_locals(d: &Desks.Desk, p: &Place, file: u64, only_types: bool) {
-  let tree = &Desks.file_at(file)[0].tree
+positional fn put_locals(d: &OpenTexts.Desk, p: &Place, file: u64, only_types: bool) {
+  let tree = &OpenTexts.file_at(file)[0].tree
   let item = Goals.item_at(&tree, p.from)
   if item == 0 { return }
   let r = &d.shell()[0].room
@@ -1054,7 +1055,7 @@ positional fn is_reserved(word: [u8]) -> bool {
 struct Call { name: u32 = nowhere nth: u32 = 0 open: u32 = 0 }
 
 positional fn call_around(p: &Place) -> Call {
-  let tree = &Desks.file_at(p.file)[0].tree
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   if p.before == nowhere { return Call() }
   var depth: u32 = 0
   var commas: u32 = 0
@@ -1076,8 +1077,8 @@ positional fn call_around(p: &Place) -> Call {
 }
 
 // Has [to] be what the name at the token [token] stands for.
-positional fn find_called(d: &Desks.Desk, p: &Place, token: u32, to: &Goals.Goal) -> bool {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn find_called(d: &OpenTexts.Desk, p: &Place, token: u32, to: &Goals.Goal) -> bool {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   Goals.find(&d, p.of, tree.tokens.token(token).start, &to)
   if to.is_there and not to.is_local { return true }
   // Nobody has looked at it yet.
@@ -1088,16 +1089,16 @@ positional fn find_called(d: &Desks.Desk, p: &Place, token: u32, to: &Goals.Goal
 }
 
 // How many parameters of the function that [goal] is stand in front of the dot at [token].
-positional fn led(d: &Desks.Desk, p: &Place, token: u32, goal: &Goals.Goal) -> u32 {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn led(d: &OpenTexts.Desk, p: &Place, token: u32, goal: &Goals.Goal) -> u32 {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   if token < 2 or tree.tokens.text(token - 1) != "." { return 0 }
   if (tree.tokens.kinds[token - 2] else .End) != .Name { return 1 }
   return if tree.tokens.text(token - 2) == goal.home then 0 else 1
 }
 
 // Puts the names of what the call around the cursor takes and does not have yet.
-positional fn put_labels(d: &Desks.Desk, p: &Place) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_labels(d: &OpenTexts.Desk, p: &Place) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let call = call_around(&p)
   if call.name == nowhere { return }
   let goal = stack(Goals.Goal)
@@ -1117,7 +1118,7 @@ positional fn put_labels(d: &Desks.Desk, p: &Place) {
     return
   }
   if not find_called(&d, &p, call.name, &goal) { return }
-  let of = &Desks.file_at(goal.file)[0].tree
+  let of = &OpenTexts.file_at(goal.file)[0].tree
   let kind = of.kind(goal.node)
   if of.is_positional(goal.node) { return }
   let all = if kind == .Struct then goal.node else parameters(&of, goal.node)
@@ -1134,8 +1135,8 @@ positional fn put_labels(d: &Desks.Desk, p: &Place) {
 }
 
 // Puts the name [name] of a value of the call [call], if that has none for it yet.
-positional fn put_label(d: &Desks.Desk, p: &Place, call: Call, name: [u8], detail: [u8]) {
-  let tree = &Desks.file_at(p.file)[0].tree
+positional fn put_label(d: &OpenTexts.Desk, p: &Place, call: Call, name: [u8], detail: [u8]) {
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let is_given = any(for k in call.open..sat(p.before + 1) {
     tree.tokens.text(k) == name and tree.tokens.text(sat(k + 1)) == "="
   })
@@ -1145,8 +1146,8 @@ positional fn put_label(d: &Desks.Desk, p: &Place, call: Call, name: [u8], detai
 }
 
 // Puts the names of the inputs of the module [of] for the call [call], and with [with_state] of what its state has.
-positional fn put_inputs(d: &Desks.Desk, p: &Place, of: &Goals.Goal, call: Call, with_state: bool) {
-  let tree = &Desks.file_at(of.file)[0].tree
+positional fn put_inputs(d: &OpenTexts.Desk, p: &Place, of: &Goals.Goal, call: Call, with_state: bool) {
+  let tree = &OpenTexts.file_at(of.file)[0].tree
   var item = Symbols.next_item(&tree, of.top, nowhere)
   while item != nowhere bound nowhere {
     let kind = tree.kind(item)
@@ -1160,21 +1161,21 @@ positional fn put_inputs(d: &Desks.Desk, p: &Place, of: &Goals.Goal, call: Call,
   }
 }
 
-positional fn type_of(d: &Desks.Desk, tree: &Grammar.Tree, node: u32) -> [u8] {
+positional fn type_of(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32) -> [u8] {
   let span = tree.span(node)
   let name = tree.own_name(node, 0)
   return Outlines.one_line(&d, tree.tokens.source[span.start + length(name)..span.end] else "")
 }
 
 /// Answers with what the call around the byte [at] of the document [of] takes.
-export positional fn signature(d: &Desks.Desk, of: u32, at: u32) -> bool {
+export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   let p = stack(Place)
   if not find_place(&d, of, at, &p) { return Hovers.nothing(&d) }
-  let tree = &Desks.file_at(p.file)[0].tree
+  let tree = &OpenTexts.file_at(p.file)[0].tree
   let call = call_around(&p)
   let goal = stack(Goals.Goal)
   if call.name == nowhere or not find_called(&d, &p, call.name, &goal) { return Hovers.nothing(&d) }
-  let own = &Desks.file_at(goal.file)[0].tree
+  let own = &OpenTexts.file_at(goal.file)[0].tree
   let kind = own.kind(goal.node)
   let all = if kind == .Struct then goal.node else parameters(&own, goal.node)
   if all == nowhere { return Hovers.nothing(&d) }
@@ -1198,9 +1199,9 @@ export positional fn signature(d: &Desks.Desk, of: u32, at: u32) -> bool {
     if places.count > 0 { r.push_all(&label, ", ") }
     let span = own.span(node)
     if is_named and own.own_name(node, 0) == named { nth = places.count }
-    let from = Desks.units(label.used())
+    let from = OpenTexts.units(label.used())
     r.push_all(&label, Outlines.one_line(&d, own.tokens.source[span.start..span.end] else ""))
-    r.push(&places, Grammar.Span(from, Desks.units(label.used())))
+    r.push(&places, Grammar.Span(from, OpenTexts.units(label.used())))
   }
   r.push(&label, ')')
   if kind != .Struct {
@@ -1236,11 +1237,11 @@ export positional fn signature(d: &Desks.Desk, of: u32, at: u32) -> bool {
 }
 
 /// Answers with the candidate [given] of [j] and what its comment says.
-export positional fn resolve(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> bool {
+export positional fn resolve(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) -> bool {
   let r = &d.shell()[0].room
   let whole = j.written(given)
   d.write(",\"result\":")
-  let rest = stack(Texts.Cursor(rest = j.text_of(j.member(given, "data"), &r)))
+  let rest = stack(Texts.Cursor(rest = j.text(j.member(given, "data"))))
   let home = rest.read_part('\n')
   let name = rest.read_part('\n')
   let goal = stack(Goals.Goal)

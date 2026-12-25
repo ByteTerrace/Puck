@@ -16,16 +16,15 @@ import Checkout
 import Codes
 import Commands
 import Crews
-import Growable
-import Indexes
 import KeptDigests
 import Lists
+import Names
 import Paths
 import Pens
 import Referring
 import Sessions
 import Shell
-import Stores
+import KeptStores
 import Supplies
 import Symbols
 import Usage
@@ -43,7 +42,7 @@ export struct Run {
   is_open: bool                     // Whether the rest is.
   a: Answers.Answer
   j: Referring.Job
-  store: Stores.Store
+  store: KeptStores.Store
   pack: [u8]
 }
 
@@ -127,26 +126,16 @@ export positional fn begin(
   let _ = p.digest(b.own)
   // What the board says of the worlds stands on the pages too.
   let _ = p.long_text(Codes.board_text(&m))
-  let index = stack(Indexes.Index)
-  let files = stack(Lists.List([u8]))
+  let files = stack(Names.Names)
   let _ = p.word(wrap(u32(length(programs))))
   for one in programs {
     let _ = p.word(wrap(u32(length(one.files))))
     for file in one.files {
-      let next = min(files.count, Indexes.most)
-      let number = Growable.find_or_insert_text(
-        into = &index,
-        text = file.text,
-        number = next,
-        same = (n) { (files.get(n) else "") == file.text },
-        from = &m.room.from,
-      ) else {
-        m.room.mark_short()
-        break
-      }
+      let next = files.texts.count
+      let number = files.number(file.text, &m.room.from)
+      if number == Names.nowhere { m.room.mark_short() }
       let _ = p.word(number)
       if number != next { continue }
-      m.room.push(&files, file.text)
       let _ = p.string(m.shown(file.text))
       let _ = p.flag(Workspace.is_standard(&l, file.text))
       let _ = p.digest(KeptDigests.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))

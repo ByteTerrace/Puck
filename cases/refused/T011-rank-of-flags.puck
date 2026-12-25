@@ -1,0 +1,4 @@
+module RankOfFlags
+flags Some: u8 { none = 0 one = 1 two = 2 }
+// says T011 placeholder "no order of their own"
+fn use(a: Some) -> u64 { return rank(a) }

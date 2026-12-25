@@ -30,7 +30,7 @@ export struct Plan {
   present: u32         /// presentation block size in bytes
   family: [u8]
   codes: &[Code] blocks: &[Block] steps: &[Step] seats: &[Seat] ports: &[Port] exports: &[Export]
-  asks: &[Ask] answers: &[Answer]
+  asks: &[Ask] answers: &[Answer] data: &[Data]
   previous: [u8]       /// copy descriptor list applied before each tick
   shown: [u8]          /// copy descriptor list populating the presentation block
   frame: [u8]          /// 32-byte frame program digest, or empty when no pass exists
@@ -127,6 +127,11 @@ export struct Answer {
   first: u32 open: u32         /// place of the function's first question among those of its world, and their number
   seat: u32            /// index of the seat that takes the players of the askers, or `none`
 }
+/// Data that is given at the start. The world header block ("_world") holds its digest, and the module reads the
+/// address and the length behind its surroundings ([show]).
+export struct Data { key: [u8] offset: u32 }
+// What a module reads of data: a view as it lies in memory.
+struct Shown { at: ptr count: u64 }
 /// Offset of an ask's first record after the id of its world.
 export const record_at: u64 = 32
 /// Offset in an ask's record of the number of the last question that got its answer. The number of the last question
@@ -393,6 +398,14 @@ fn simulation(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
     if answer.seat != none or answer.later or answer.askers != seats[i].count() { return .port }
     answer.seat = wrap(u32(i))
   }
+  let data_count = u64(r.entries())
+  let data_room = p.more(data_count * size(Data)) else { return .room }
+  let data = view_from_pointer(&[Data], data_room, data_count) else { return .room }
+  p.data = data
+  for i in 0..length(data) {
+    data[i].key = r.string()
+    data[i].offset = r.word()
+  }
   var last: [u8] = ""
 
   p.rest = r.word()
@@ -585,6 +598,11 @@ fn placed(p: &Plan) -> Refusals.Why {
   for i in 0..length(ports) {
     if u64(ports[i].offset) + 41 + u64(ports[i].bytes) > u64(world) { return .outside }
     if i > 0 and not Views.is_less(a = ports[i - 1].key, b = ports[i].key) { return .unsorted }
+  }
+  let data = p.data
+  for i in 0..length(data) {
+    if u64(data[i].offset) + 32 > u64(world) { return .outside }
+    if i > 0 and not Views.is_less(a = data[i - 1].key, b = data[i].key) { return .unsorted }
   }
   let exports = p.exports
   for i in 0..length(exports) {
@@ -894,6 +912,7 @@ export fn input_most(p: &Plan) -> u64 {
   let ports = p.ports
   let seats = p.seats
   var most: u64 = 55
+  sat(most += 34 * length(p.data))
   for i in 0..length(ports) { most = most + 48 + u64(ports[i].bytes) }
   for i in 0..length(seats) { sat(most += 4 + 14 * u64(seats[i].count()) + u64(seats[i].layout.bytes)) }
   let asks = p.asks
@@ -945,8 +964,19 @@ export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u
 
 // Tick wiring and execution (`spec/plan.md` §4).
 
-/// Returns the total byte size required for all instance TickEnv records and pointer arrays (`spec/budget.md` §3).
-export fn surroundings(p: &Plan) -> u64 {
+/// Returns the total byte size required for all instance TickEnv records and pointer arrays, and for the views of the
+/// data behind them (`spec/budget.md` §3).
+export fn surroundings(p: &Plan) -> u64 { return sat(p.records() + size(Shown) * length(p.data)) }
+
+/// Has the modules of [p] see [bytes] as the data number [nth]. [envs] is where its surroundings lie.
+export fn show(p: &Plan, envs: ptr, nth: u64, bytes: [u8]) {
+  if nth >= length(p.data) { return }
+  let to = &Shown(envs + p.records() + nth * size(Shown))
+  to.at = address(bytes)
+  to.count = length(bytes)
+}
+
+fn records(p: &Plan) -> u64 {
   let blocks = p.blocks
   var total: u64 = 0
   for i in 1..length(blocks) {
@@ -972,7 +1002,13 @@ export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
     head.inputs = block.input_count
     head.rest = 0
     for k in 0..block.input_count {
-      store(ptr, at + TickEnvs.input_at(nth = k), base + p.word(list = block.inputs, i = k))
+      let offset = p.word(list = block.inputs, i = k)
+      let data = p.data
+      let nth = first_position(for it in data where it.offset == offset) else {
+        store(ptr, at + TickEnvs.input_at(nth = k), base + offset)
+        continue
+      }
+      store(ptr, at + TickEnvs.input_at(nth = k), envs + p.records() + u64(nth) * size(Shown))
     }
     at += TickEnvs.input_at(nth = block.input_count)
   }

@@ -20,7 +20,7 @@ import Resources
 import Sessions
 import Shell
 import Shelves
-import Stores
+import KeptStores
 import Systems
 import Texts
 import Workspace
@@ -201,7 +201,7 @@ positional fn put(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 {
 }
 
 // The digest of all that a link reads: the [files], of which the first [count] are those of its paths, and what its
-// other [words] and [who] say. The compiler goes without saying ([Stores.Store.own]).
+// other [words] and [who] say. The compiler goes without saying ([KeptStores.Store.own]).
 positional fn key_of(
   m: &Shell.Shell,
   l: &Workspace.Library,

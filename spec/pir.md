@@ -56,7 +56,7 @@ to the effect limits in §4.
 | `narrow` | Integer → a smaller width or different signedness, or `fixed64` → `fixed32`. Both saturate. |
 | `wrap` | Any two distinct integer types, modulo the result width |
 | `round`, `floor` | Fixed point → integer |
-| `raw` | `i64` ↔ `fixed64` or `unit64`, `fixed32` → `i32`, and scalar `float32` → `u32` (CPU only) |
+| `raw` | `i64` ↔ `fixed64` or `unit64`, `fixed32` → `i32`, and scalar `float32` ↔ `u32`, its bits |
 
 - `eq ne lt le gt ge` take two scalars of the same type except `ptr`
   and return `bool`.
@@ -64,7 +64,7 @@ to the effect limits in §4.
   `bswap` also accepts `u16` and, on the CPU, `u32x4`.
 - `sqrt` on `u128` rounds to nearest and caps at `i64.MAX`. `isqrt` on
   `u64` rounds down. `direction` takes a `unit64` vector.
-- `hash` requires an open operand (`PIR04`).
+- `hash` and `rank` require an open operand (`PIR04`).
 - `lanes.eq` gives all ones for equal lanes and zero otherwise.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
@@ -72,8 +72,12 @@ to the effect limits in §4.
   byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane,
   and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together.
 - `lanes.upper` gives the upper half of the product of each two lanes of 16 or 32 bits, by the sign of their type.
-- `lanes.zeros` counts the zero bits from the top of each `u32`, and with 64 bytes of each `u64`.
+- `lanes.zeros` counts the zero bits from the top of each `u32` or `u64`.
 - `lanes.roots` gives the square root of each `u32` or `u64`, rounded down.
+- `lanes.reversed` puts the lanes of 32 bytes in the order from the last to the first, and `lanes.bitsturned` the bits of
+  each byte of 64.
+- `lanes.widened` gives each lane of a `u32x4` as a `u64`. `lanes.spread` puts a zero behind each bit of the lower half of
+  each `u64`, over its upper half.
 - `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the
@@ -151,10 +155,11 @@ order of `clamp` bounds (`FIX04` or `FIX06`).
 
 `atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
-`load loose` and `store loose` read and write the members of a struct that is read or written whole. No other thread
+`load loose` and `store loose` read and write the members of a struct that is read or written whole, or the words of a `u256` or `i256`. No other thread
 has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them,
 and [`Contents`](../src/compiler/contents.puck) leaves out those that find or leave what is known to be there.
-Signal between threads by a word of its own, never by a member of a struct that is assigned whole.
+[`FourWords`](../src/compiler/four_words.puck) reads the four words of a `u256` as one vector where a loop compares them.
+Signal between threads by a word of its own, never by a member of a struct that is assigned whole or by a number of 256 bits.
 `gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
 write both say so, and a write may put zeros there.
 Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
@@ -211,7 +216,7 @@ fn @swap(%of: ptr, %n: u64) -> () effect sim takes type @swap'of'T {
 call @swap(%v, %n) with type {u32, u8} carried() shared()
 ```
 
-`open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
+`open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, `rank`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
 Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
 Before [Versions](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
 

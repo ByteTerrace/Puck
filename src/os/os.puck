@@ -1,7 +1,7 @@
-/// Operating-system contract used by the node and GPU, implemented per platform under src/os/linux, src/os/win, and
-/// src/os/headless.
+/// Operating-system contract used by the node and GPU, implemented per platform under src/os/linux, src/os/win and
+/// src/os/web, and by src/os/headless.puck.
 ///
-/// Every call taking an os buffer shares the same caller-owned 4,096-byte buffer, zero-initialized before [open]. Only
+/// Every call taking an os buffer shares the same caller-owned 65,536-byte buffer, zero-initialized before [open]. Only
 /// one thread calls these functions, except [surface] and [last_refresh].
 interface Os platform {
   /// Returns the address of vkGetInstanceProcAddr, or null when Vulkan is unavailable.
@@ -13,18 +13,28 @@ interface Os platform {
   /// Opens a window with a client area of [width] by [height] pixels and a [title] of at most 255 bytes, and
   /// initializes gamepad input. Unless it is to be [shown] it stays hidden, where the platform draws to such a window.
   /// Returns `false` if the platform cannot open the window.
-  fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool
+  fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool
   /// Creates a Vulkan surface for the window using [instance] and [gipa] (vkGetInstanceProcAddr). Returns `none` if
   /// surface creation fails.
-  fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64?
-  /// Appends pending window and device events to the node's Devices.Ring at [ring], returning true if any event was
-  /// written.
-  fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool
+  fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64?
+  /// Appends pending window and device events to the [Devices.Ring] at [ring], returning true if any event was written.
+  /// The [Wishes.Wishes] at [wishes], or null, say what the program in the window asks of the system, such as to have
+  /// the mouse for itself, and what the pads are to do.
+  fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool
+  /// Waits as long as this system may be left alone between two calls of [pump]: until it says that something happened,
+  /// or some milliseconds where it has to be asked.
+  fn rest(host: Host, os: &[u8; 65536])
   /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
-  fn size(os: [u8; 4096]) -> u64
+  fn size(os: [u8; 65536]) -> u64
   /// Closes the window and input devices. Call only after nothing renders to the window anymore.
-  fn close(host: Host, os: &[u8; 4096])
+  fn close(host: Host, os: &[u8; 65536])
   /// Writes the display's last refresh timestamp (ns), refresh cycle (ns), and variable-refresh flag (0 or 1) into
   /// [out] without blocking, for the frame thread to query before each frame. Returns false when unavailable.
-  fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool
+  fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool
+  /// Hands sound from the [Stages.Stage] at [stage] to the loudspeakers, waits until they take more, and returns true
+  /// if it is to be called again. Only the sound thread calls it, always with the same buffer, zeroed before the first
+  /// call.
+  fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool
+  /// Ends what [sound] began.
+  fn silence(host: Host, out: &[u8; 4096])
 }

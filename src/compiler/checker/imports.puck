@@ -182,6 +182,14 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
     if first.means != .function or second.means != .function { continue }
     if let own = &c.functions.used()[first.at] { own.twin = second.at }
   }
+  for it in face.functions {
+    let length = sat(length(it.name) - length(Checking.without))
+    if it.name[length..] != Checking.without { continue }
+    let first = c.meaning(under(&c, home, it.name[0..length]))
+    let second = c.meaning(under(&c, home, it.name))
+    if first.means != .function or second.means != .function { continue }
+    if let own = &c.functions.used()[first.at] { own.bare = second.at }
+  }
   for it in face.scripts { script(&c, under(&c, home, it.name), it, types) }
   for it in face.generics {
     let name = under(&c, home, it.name)
@@ -203,7 +211,10 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
     if let whole = &c.functions.used()[at] { whole.versions = Spans.since(at = first, end = c.functions.count) }
     c.mean(name, .function, at)
   }
-  for it in face.shows { Spent.believe(&c, (types[it.type] else Checking.Known()).type, it) }
+  for shown in face.shows {
+    let it = stack(shown)
+    Spent.believe(&c, (types[it.type] else Checking.Known()).type, &it)
+  }
   for it in face.constants {
     let of = all[it.type] else { break }
     constant(&c, under(&c, home, it.name), it, types[it.type], of)
@@ -284,8 +295,12 @@ positional fn type(
   }
   let is_compared = it.form == .compared or it.form == .zeroed_and_compared
   let is_zeroed = it.form == .zeroed or it.form == .zeroed_and_compared
-  if it.form == .open or is_compared or is_zeroed {
-    let marks: Types.Marks = (if is_compared then .compared else .none) | (if is_zeroed then .zeroed else .none)
+  let is_ranked = it.form == .ranked or it.form == .zeroed_and_ranked
+  if it.form == .open or it.form == .data or is_compared or is_zeroed or is_ranked {
+    let marks: Types.Marks = (if it.form == .data then .data else .none)
+        | (if is_compared then .compared else .none)
+        | (if is_zeroed or it.form == .zeroed_and_ranked then .zeroed else .none)
+        | (if is_ranked then .ranked else .none)
     return Checking.Known(
       type = c.entered(Types.Type(form = .open, count = it.count, name = c.run(it.name), marks = marks)),
     )
@@ -392,6 +407,7 @@ positional fn record(
     if own.why != .none { return own }
     let start = if one.begins == 0 then 0 else run(&c, one.lanes)
     parts[k] = Types.Part(name = c.run(one.name), type = own.type, was = Lineages.listed(&c, one.was), start = start)
+    if one.called != "" { parts[k].called = c.run(one.called) }
   }
   let given: &[u32] = c.kept.zeros(length(it.given))
   for k in 0..min(length(given), length(it.given)) {
@@ -456,6 +472,7 @@ positional fn choice(
       home = c.run(it.home),
       parts = types.enter_parts(parts),
       retired = types.enter_parts(retired),
+      called = if it.called == "" then 0 else c.run(it.called),
     )),
   )
 }
@@ -476,6 +493,7 @@ positional fn variants(
       bare = Lineages.listed(&c, all[k].bare),
       // The interface carries the bits, even for the negative variants of a signed enum.
       number = c.limit(if kind.is_signed() then Bounds.cyclic(kind, Edges.of(all[k].number)).at else all[k].number),
+      called = if all[k].called == "" then 0 else c.run(all[k].called),
     )
     parts[k] = if type == 0 then own else Payloads.begins(&c, own)
   }

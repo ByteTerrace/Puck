@@ -1,0 +1,31 @@
+/// A tick works with structs of its own that lie in its frame, also with some that hold views, and so do the functions
+/// that it calls.
+module StructsInATick
+import Lists
+
+struct Tally { words: [u64; 4] count: u32 = 0 }
+struct Part { text: [u8] = "" at: u64 = 0 }
+
+state { sum: u64 = 0 name: [u8; 4] = 7 }
+
+fn tally(name: [u8]) -> u32 {
+  let own = stack(Tally)
+  let part = stack(Part(text = name))
+  for c in part.text {
+    own.words[own.count % 4] = sat(own.words[own.count % 4] + c)
+    own.count = sat(own.count + 1)
+  }
+  return sat(u32(sum(for i in 0..4 { min(own.words[i], 1000) })) + own.count)
+}
+
+tick {
+  let all = stack(Lists.List(memory = stack([Part; 2])))
+  let _ = all.push(Part(text = name))
+  sum = sat(sum + (u64(tally(name = name)) + all.count))
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.sum == 33
+}

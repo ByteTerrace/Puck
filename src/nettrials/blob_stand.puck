@@ -3,7 +3,8 @@
 raw module BlobStand
 import Dates
 import EntraStand
-import JsonTexts
+import JsonRooms
+import JsonTrees
 import Judges
 import Lists
 import Stands
@@ -224,7 +225,7 @@ positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
       "The MAC signature found in the HTTP request is not the same as any computed signature.",
     )
   }
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   let token = Stands.bearer(&t)
   if token == "" {
     Stands.put_header(
@@ -249,7 +250,7 @@ positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
       "Issuer validation failed, or the audience is another one.",
     )
   }
-  if (d.number_of("serial") else 0) <= s.revoked {
+  if (d.amount_of("serial") else 0) <= s.revoked {
     Stands.tally(&t, "turned down")
     let claims = Stands.base64(&t, "{\"access_token\":{\"nbf\":{\"essential\":true,\"value\":\"1604106651\"}}}")
     Stands.put_header(
@@ -458,13 +459,15 @@ positional fn delegation_key(t: &Stands.Talk) {
   Stands.put(&t, ["</UserDelegationKey>"])
 }
 
+struct Told { value: [u8] id: [u8] }
+
 // ---- The vault
 
 /// Answers what goes to the key vault, which says to whoever comes without a token where tokens are.
 export positional fn vault(t: &Stands.Talk) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   let token = Stands.bearer(&t)
   if token == "" or not Stands.is_ticket(&t, token, &d) or d.text_of("aud") != vault_scope {
     Stands.put_header(
@@ -519,7 +522,7 @@ export positional fn vault(t: &Stands.Talk) {
   }
   let own = &ThingStand.find(&t, "vault", name)
   if t.method == "PUT" {
-    if not d.read(t.body, &j.room) or d.text_of("value") == "" {
+    if not d.read_from(t.body, &j.room) or d.text_of("value") == "" {
       let _ = Stands.answer(
         &t,
         400,
@@ -545,10 +548,14 @@ export positional fn vault(t: &Stands.Talk) {
   }
   let found = &ThingStand.find(&t, "vault", name)
   if length(found) == 0 or length(found[0].pieces) == 0 { return }
-  let body = stack(Lists.List(u8))
-  j.room.push(&body, '{')
-  JsonTexts.put_member(&j.room, &body, "value", found[0].pieces[0] else "")
-  JsonTexts.put_member(&j.room, &body, "id", j.room.joined([Stands.origin_of(&s, .vault), "/secrets/", name, "/1"]))
-  j.room.push(&body, '}')
-  let _ = Stands.answer(&t, 200, "application/json", body.used())
+  let body: [u8] = JsonRooms.text_of(
+    value = Told(
+      value = found[0].pieces[0] else "",
+      id = j.room.joined([Stands.origin_of(&s, .vault), "/secrets/", name, "/1"]),
+    ),
+    indent = 0,
+    more = &j.room,
+  )
+      else ""
+  let _ = Stands.answer(&t, 200, "application/json", body)
 }

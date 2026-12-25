@@ -1,0 +1,72 @@
+/// What a function closes and makes empty holds nothing after it, also where it is one of several structs: whichever
+/// that is, it is empty, and the others are as they were.
+module OneOfSeveral
+import Arenas
+import Lists
+import Supplies
+
+export struct Desk { arena: Arenas.Arena room: Supplies.Supply names: Lists.List([u8]) text: [u8] }
+export struct Two { first: Desk second: Desk third: Desk is_second: bool which: u8 }
+
+positional fn put(d: &Desk, v: [u8]) { d.room.push(&d.names, d.room.copy(v)) d.text = d.room.copy(v) }
+positional fn shut(d: &Desk) ends d { d.arena.close() }
+positional fn close(d: &Desk) ends d {
+  d.arena.close()
+  let empty = stack(Desk)
+  d = empty
+}
+positional fn see(d: &Desk) -> u64 { return length(d.names.get(0) else "") + (d.text[0] else 0) }
+positional fn clear(d: &Desk) {
+  let empty = stack(Desk)
+  d.names = empty.names
+  d.text = ""
+}
+
+// Closed and not made empty.
+// The other one is made empty.
+// Another condition.
+// One of three is closed, and another may be read.
+// It is emptied before it is closed.
+// Closed on both ways, and emptied on one.
+// A copy of what the closed one held.
+// In a loop.
+positional fn turn_right(t: &Two, v: [u8]) {
+  let one = if t.is_second then &t.first else &t.second
+  put(&one, v)
+  close(&one)
+}
+// The caller has a view of its own.
+export positional fn twice(t: &Two, v: [u8]) -> u64 {
+  turn_right(&t, v)
+  let n = max(see(&t.first), see(&t.second))
+  turn_right(&t, v)
+  return max(n, max(see(&t.first), see(&t.second)))
+}
+export positional fn in_branches(t: &Two, v: [u8], c: bool) -> u64 {
+  if c { close(&t.first) } else { close(&t.second) }
+  return max(see(&t.first), see(&t.second))
+}
+export positional fn closed_then_emptied(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else &t.second
+  put(&one, v)
+  shut(&one)
+  clear(&one)
+  return max(see(&one), see(&t.first))
+}
+export positional fn in_turns(t: &Two, v: [u8]) -> u64 {
+  var n: u64 = 0
+  for k in 0..4 {
+    let one = if k % 2 == 0 then &t.first else &t.second
+    n = max(n, see(&one))
+    put(&one, v)
+    close(&one)
+  }
+  return max(n, see(&t.first))
+}
+export positional fn one_of_three(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else if t.is_second then &t.second else &t.third
+  put(&one, v)
+  let n = see(&one)
+  close(&one)
+  return max(n, max(see(&t.first), max(see(&t.second), see(&t.third))))
+}

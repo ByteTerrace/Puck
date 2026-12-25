@@ -15,6 +15,7 @@ import Bounds
 import Conventions
 import Edited
 import Evaluator
+import Integers
 import Kinds
 import Lists
 import Machine
@@ -469,7 +470,7 @@ positional fn bound_of(s: &Work, value: u32, left: u32 in 0..=8) -> Bounds.Range
     let r = s.bound_of(a, less)
     return if op == .narrow then r.saturate(all) else exact(r, all)
   }
-  if op == .raw and not s.kind_of(a).is_float() { return exact(s.bound_of(a, less), all) }
+  if op == .raw and not s.kind_of(a).is_float() and not type.kind.is_float() { return exact(s.bound_of(a, less), all) }
   return all
 }
 
@@ -1488,9 +1489,7 @@ positional fn inverse(bits: u32 in 128..=256, c: u256) -> u256 {
   return wrap((greatest(u256) >> min(256 - bits, 255)) / max(c, 1) + 1)
 }
 
-// `x`, which is at most `most`, divided by [divisor], rounded down. With `m` as `2^(128 + n) / c` rounded up, the high
-// part of `x * m` is that if `(m * c - 2^(128 + n)) * most < 2^(128 + n)` (Granlund and Montgomery, Division by
-// Invariant Integers using Multiplication, 1994).
+// `x`, which is at most `most`, divided by [divisor], rounded down.
 positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256) -> Pair {
   var x = given
   var most: u256 = max(given_most, 0)
@@ -1499,13 +1498,8 @@ positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256
     if c > most { return Pair() }
     if Bits.is_power_of_two(x = c) { return s.right(x, sat(Bits.bit_length(x = c) - 1)) }
     if most <= greatest(u64) { return Pair(low = s.word(.divide, .u64, x.low, number(wrap(u64(c))))) }
-    for n in 0..128 {
-      let m = inverse(128 + n, c)
-      if m >> 128 != 0 { break }
-      let scale = 1u256 << (128 + n)
-      // What the multiplier is too much, times c: less than c, and so is its product with `most` below 2^256.
-      let over = wrap(wrap(m * c) - scale)
-      if over < 1u256 << 128 and wrap(over * most) < scale { return s.right(s.high_part(x, wrap(u128(m))), n) }
+    if let m = Integers.inverse_of(clamp(c, 2, greatest(u128)), min(most, greatest(u128)), 128) {
+      return s.right(s.high_part(x, m.factor), m.shift)
     }
     if c & 1 == 1 { break }
     x = s.right(x, 1)
@@ -2120,6 +2114,16 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
   if op == .lanes_upper { s.upper_halves(step) }
   if op == .lanes_roots { s.roots_of(step) }
+  if op == .lanes_spread { s.spread_bits(step) }
+  if op == .lanes_bits_turned {
+    s.give_broad(
+      value,
+      .u64,
+      .bits_turned,
+      0,
+      [s.broad(a, s.type_of(a)), s.one_for_all(.u64, Pir.vector(kind = .u64, lanes = 8), 0x8040201008040201)],
+    )
+  }
   if op == .lanes_zeros {
     s.give_broad(result(step), held(s.type_of(a)), .zeros, 0, [s.broad(a, s.type_of(a))])
   }
@@ -2145,7 +2149,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
-      or op.within(.lanes_and, .lanes_roots)
+      or op.within(.lanes_and, .lanes_spread)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2282,6 +2286,14 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .lanes_roots {
     s.roots_of(step)
+    return true
+  }
+  if op == .lanes_reversed {
+    s.lanes_turned(step)
+    return true
+  }
+  if op == .lanes_widened or op == .lanes_spread {
+    if op == .lanes_spread { s.spread_bits(step) } else { s.widen(step) }
     return true
   }
   if op == .bytes_pack {
@@ -2449,24 +2461,100 @@ positional fn upper_halves(s: &Work, step: Pir.Step) {
   s.give_broad(value, .u64, .bits_or, 0, [made[4], made[5]])
 }
 
-// The zero bits from the top of each `u32`. The exponent of a float says where its highest bit is. Without the bit below
-// that one no lane is rounded up to the next power of two. What is read as a number below zero has the bit of the sign
-// above its exponent, and gives 0 where the difference of 16 bits stops.
+// The zero bits from the top of each `u32` or `u64`. The exponent of a float says where the highest bit of a `u32` is.
+// Without the bit below that one no lane is rounded up to the next power of two. What is read as a number below zero has
+// the bit of the sign above its exponent, and gives 0 where the difference of 16 bits stops.
 positional fn zeros_above(s: &Work, step: Pir.Step) {
-  let kind = held(s.type_of(result(step)))
-  let x = s.whole(s.read_at(step, 0), kind, 8)
-  let half = s.pack(kind, .bits_and, 0, [x, s.pack(kind, .shift_right, 1, [x])])
-  let near = s.pack(kind, .to_floats, 0, [s.pack(kind, .bits_xor, 0, [x, half])])
+  let from = s.type_of(result(step))
+  let half = Pir.vector(kind = .u32, lanes = 8)
+  let kind = held(half)
+  let x = s.whole(s.read_at(step, 0), held(from), from.lanes)
+  let below = s.pack(kind, .bits_and, 0, [x, s.pack(kind, .shift_right, 1, [x])])
+  let near = s.pack(kind, .to_floats, 0, [s.pack(kind, .bits_xor, 0, [x, below])])
   let exponent = s.pack(kind, .shift_right, 23, [near])
-  let tops = stack([u64; 8])
-  let all = stack([u64; 8])
-  for k in 0..8 {
-    tops[k] = 158
-    all[k] = 32
+  let held_at = s.pack(.u16, .subtract_held, 0, [s.one_for_all(kind, half, 158), exponent])
+  let zeros = s.pack(kind, .least, 0, [held_at, s.one_for_all(kind, half, 32)])
+  if from.kind.bytes() == 4 {
+    s.set(result(step), [zeros])
+    return
   }
-  let top = s.vector_constant(kind, tops)
-  let most = s.vector_constant(kind, all)
-  s.set(result(step), [s.pack(kind, .least, 0, [s.pack(.u16, .subtract_held, 0, [top, exponent]), most])])
+  // Those of the lower half count where the upper one has nothing else.
+  let upper = s.pack(.u64, .shift_right, 32, [zeros])
+  let empty = s.pack(.u64, .matches, 0, [upper, s.one_for_all(.u64, from, 32)])
+  let lower = s.pack(.u64, .bits_and, 0, [zeros, s.pack(.u64, .shift_right, 32, [empty])])
+  s.set(result(step), [s.pack(.u64, .add, 0, [upper, lower])])
+}
+
+// Each `u32` of 16 bytes as a word.
+positional fn widen(s: &Work, step: Pir.Step) {
+  s.set(result(step), [s.pack(.u64, .widened, 0, [s.whole(s.read_at(step, 0), .u32, 4)])])
+}
+
+// A zero behind each bit: the bytes of the lower half of each word go to every second place, the upper half of each to
+// the byte behind it, and a look-up spreads four bits.
+positional fn spread_bits(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let from = s.type_of(value)
+  let broad = from.is_broad()
+  let a = s.read_at(step, 0)
+  let x = if broad then s.broad(a, from) else s.whole(a, .u64, 4)
+  let places = stack([u64; 8])
+  let table = stack([u64; 8])
+  for k in 0..8 {
+    places[k] = if k % 2 == 0 then 0x8003800280018000 else 0x800B800A80098008
+    table[k] = if k % 2 == 0 then 0x1514111005040100 else 0x5554515045444140
+  }
+  let count: u64 = if broad then 8 else 4
+  let order = if broad then s.broad_constant(.u64, places) else s.vector_constant(.u64, places[0..count])
+  let nibbles = if broad then s.broad_constant(.u64, table) else s.vector_constant(.u64, table[0..count])
+  let low = s.one_for_all(.u64, from, 0x0F0F0F0F0F0F0F0F)
+  let traits: Operations.Trait = if broad then .broad else .none
+  let made = stack([Operations.Operand; 4])
+  for k in 0..4 { made[k] = s.new_like(from) }
+  let row = Operations.Operation(traits = traits, code = .packed, kind = .u64)
+  let steps = stack([row, row, row, row])
+  steps[0].vector = .lookup
+  steps[1].vector = .shift_left
+  steps[1].number = 4
+  steps[2].vector = .bits_or
+  steps[3].vector = .bits_and
+  s.add(steps[0], [made[0]], [x, order])
+  s.add(steps[1], [made[1]], [made[0]])
+  s.add(steps[2], [made[2]], [made[0], made[1]])
+  s.add(steps[3], [made[3]], [made[2], low])
+  if broad {
+    s.give_broad(value, .u64, .lookup, 0, [nibbles, made[3]])
+  } else {
+    s.set(value, [s.pack(.u64, .lookup, 0, [nibbles, made[3]])])
+  }
+}
+
+// The lanes from the last to the first: in each half by a look-up of bytes, and then the halves.
+positional fn lanes_turned(s: &Work, step: Pir.Step) {
+  let from = s.type_of(result(step))
+  let x = s.whole(s.read_at(step, 0), held(from), from.lanes)
+  let size: u64 = clamp(from.kind.bytes(), 1, 8)
+  let order = stack([u64; 4])
+  if s.upper {
+    // One instruction takes a lane from anywhere there, and Zen 2 takes two for it.
+    if size == 8 {
+      s.set(result(step), [s.pack(.u64, .words_turned, 0, [x])])
+      return
+    }
+    for at: u64 in 0..32 {
+      if at % size == 0 { order[at / 8] = order[at / 8] | (((31 - at) / size) << (8 * (at % 8))) }
+    }
+    s.set(result(step), [s.pack(held(from), .named_lanes, 0, [s.vector_constant(.u64, order), x])])
+    return
+  }
+  for k: u64 in 0..32 {
+    let at = k % 16
+    // Each lane is a power of two.
+    let byte = at ^ (16 - size)
+    order[k / 8] = order[k / 8] | (byte << (8 * (k % 8)))
+  }
+  let turned = s.pack(.u64, .lookup, 0, [x, s.vector_constant(.u64, order)])
+  s.set(result(step), [s.pack(.u64, .halves_turned, 0, [turned])])
 }
 
 // The same number in each lane.
@@ -3625,7 +3713,8 @@ positional fn select_conversion(s: &Work, step: Pir.Step) {
   }
   // Every whole number is held in 64 bits, so that one which only gets wider is there already.
   let whole = from.is_integer() and to.is_integer()
-  let same = if op == .raw then from != .float32 and (to != .fixed64 or s.limits(a).low.near() > -signed_most - 1)
+  let same = if op == .raw
+      then from != .float32 and to != .float32 and (to != .fixed64 or s.limits(a).low.near() > -signed_most - 1)
       else if op == .convert
       then whole
           or (from == .fixed32 and to == .fixed64)

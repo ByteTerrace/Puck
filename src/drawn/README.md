@@ -22,6 +22,9 @@ It starts `puckc` through the [stub](../stub/README.md). With `--web` that runs 
 | `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants, take roots, count the zeros in front, and fold a view by `&`, `\|` and `^`. In half of them a `property` hands the same functions views at either end of a page |
 | `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch; write one place in each turn of a loop; read rows of the frame through a view that was chosen, joined, or given back by a call |
 | `fields` | Do one thing to all fields of a struct or to the words of a `u256`, or to all fields but one another way, by loops over up to 130 elements of rows that often lie over each other; a turn has up to three such statements, and a later one mostly reads what the one before it stored |
+| `orders` | Do up to five things a turn, one after the other, to three rows of numbers or of structs, over up to 300 elements: store a whole element, one field or each field, some only where a number is odd, made of what the rows hold at that moment. Rows often lie over each other, and in some loops one goes back while the others go on |
+| `closing` | Go up with one count and down with another, of 8 to 64 bits, until they meet, over two rows that often lie over each other. They begin anywhere: at the ends of a row, around each other, at the ends of their type. The question adds something to one of them, and it and the steps go over an end by `wrap`, stay there by `sat`, or are plain |
+| `floats` | Compare floating-point numbers, vectors of them and whole numbers, join that by `and`, `or` and `not`, and choose numbers, lanes and branches by it. Names of truth values are asked again and again, also in questions that stand in each other with nothing between, and some numbers are none. All of them are halves, and nothing is worked out with them |
 
 ## A model that shares a fault with the compiler
 
@@ -38,11 +41,11 @@ pass. No reader can see that from the code. Three things stand against it:
 
 ## Decisions
 
-All that chance settles is one [list of decisions](decisions.puck), and 0 is always the
+All that chance settles is one [list of decisions](../std/trials/decisions.puck), and 0 is always the
 simplest choice. The same seed gives the same bytes on each system. `drawn` prints a
 digest of all programs, so that two machines can compare.
 
-`--shrink` [leaves decisions out](smaller.puck) or lowers them, and draws the program
+`--shrink` [leaves decisions out](../std/trials/smaller.puck) or lowers them, and draws the program
 again. It keeps what fails with the same message. Two faults with one message can
 change places while it works, so try the small program on the compiler that you mean.
 
@@ -229,6 +232,28 @@ had this fault, and none without.
 | Another row counts as the same one | 41 |
 | Another operation counts as the same | 28 |
 | A row ends one number too early, or begins at the last field that is touched | No: here rows lie over each other by whole elements |
+
+`closing` was made after a pass counted the turns of such a loop in front of it and was wrong where `wrap(i + 5)` went
+over the end. It found that the same pass took `sat(j -= 1)` for a step that always goes on: 137 of 12,000 programs were
+wrong, about half of them for the one and half for the other. A place that the checker may not know to be an element is
+asked for by one `if` around its statement, since a loop goes in lanes only where most need no question.
+
+`floats` was made after a comparison of floating-point numbers left standing what was known of the flags in front of it:
+`if a and x == y` and then `z == w and a` jumped by the second comparison in the place of `a`. In 1,500 programs it
+finds that in 15 and 16, at two seeds. Without questions in each other it found none.
+
+`orders` was made after a load behind a store read the old number, in two passes at once, and `fields` had one statement a
+turn then. In 3,000 programs it finds:
+
+| Planted | Found |
+|---|---|
+| A turn made again for one neighbour loads before it stores, whatever stood in front of the load | 45 |
+| A row held back for its first two blocks, and a load behind a store through a mask overlooked | 5 |
+| A field stored twice in a turn counts as a neighbour of another one | 1 |
+| What a row that goes back had is mixed with its lanes the wrong way round | 6 and 12 |
+| Two addresses into one buffer are not asked about, or a row is touched outside of the neighbours that a turn stores | No |
+
+It does not move elements together into a row, and all rows of a loop have the same size.
 
 `choices` was made for two faults that people found: a way that was not taken read an element or
 divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong

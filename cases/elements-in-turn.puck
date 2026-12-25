@@ -1,0 +1,101 @@
+/// Each element of a row is filled, read and its memory given back, by a number that the checker does not know: what is
+/// read is what was put there in the same turn, and not what an element before it held.
+module ElementsInTurn
+import Arenas
+import Lists
+import Supplies
+
+export struct Desk { a: Arenas.Arena text: [u8] other: [u8] }
+
+positional fn fill(d: &Desk, with: u8) {
+  d.text = ""
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = with
+  d.text = new
+}
+positional fn wipe(d: &Desk) { d.a.reset(0) }
+positional fn first(d: &Desk) -> u8 { return d.text[0] else 0 }
+export positional fn filled_again(all: &[Desk], k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  d.a.reset(0)
+  fill(&d, 1)
+  return d.text[0] else 0
+}
+export positional fn by_calls(all: &[Desk]) -> u8 {
+  var n: u8 = 0
+  for k in 0..length(all) {
+    fill(&all[k], 1)
+    for _ in 0..3 { n = max(n, first(&all[k])) }
+    wipe(&all[k])
+  }
+  return n
+}
+export positional fn given_another(all: &[Desk], text: [u8]) -> u8 {
+  var n: u8 = 0
+  for k in 0..length(all) {
+    all[k].text = text
+    n = max(n, first(&all[k]))
+    wipe(&all[k])
+  }
+  return n
+}
+export struct Hall { desks: &[Desk] }
+export positional fn in_a_member(h: &Hall) -> u8 {
+  var n: u8 = 0
+  for k in 0..length(h.desks) {
+    let d = &h.desks[k] else { break }
+    fill(&d, 1)
+    n = max(n, first(&d))
+    d.a.reset(0)
+  }
+  return n
+}
+export positional fn in_turn(all: &[Desk]) -> u32 {
+  var sum: u32 = 0
+  for k in 0..length(all) {
+    fill(&all[k], 2)
+    sum = wrap(sum + (all[k].text[0] else 0))
+    all[k].a.reset(0)
+  }
+  return sum
+}
+export positional fn by_a_name(all: &[Desk]) -> u32 {
+  var sum: u32 = 0
+  for k in 0..length(all) {
+    let one = &all[k]
+    fill(&one, 2)
+    sum = wrap(sum + (one.text[0] else 0))
+    one.a.reset(0)
+  }
+  return sum
+}
+export positional fn of_a_fixed_number(all: &[Desk; 3]) -> u32 {
+  var sum: u32 = 0
+  for k in 0..3 {
+    let one = &all[k]
+    fill(&one, 2)
+    sum = wrap(sum + (one.text[0] else 0))
+    one.a.reset(0)
+  }
+  return sum
+}
+positional fn turn(d: &Desk) -> u32 {
+  fill(&d, 2)
+  let made = d.text[0] else 0
+  d.a.reset(0)
+  return made
+}
+export positional fn in_one_call(all: &[Desk]) -> u32 {
+  var sum: u32 = 0
+  for k in 0..length(all) { sum = wrap(sum + turn(&all[k])) }
+  return sum
+}
+export positional fn reset_first(all: &[Desk]) -> u32 {
+  var sum: u32 = 0
+  for k in 0..length(all) {
+    all[k].a.reset(0)
+    fill(&all[k], 2)
+    sum = wrap(sum + (all[k].text[0] else 0))
+  }
+  return sum
+}

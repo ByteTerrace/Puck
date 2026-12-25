@@ -27,7 +27,7 @@ import Routines
 import Rules
 import Selection
 import Spans
-import Stores
+import KeptStores
 import Supplies
 import Texts
 import Unwinding
@@ -572,7 +572,7 @@ export positional fn prepare(l: &Linker, m: &Pir.Module) {
 
 /// Whether [store] has the code of the function in row [row] of [m], for each target that an image has code for. Then
 /// [link] does not need its steps.
-export positional fn is_kept(l: &Linker, m: &Pir.Module, row: u32, store: &Stores.Store) -> bool {
+export positional fn is_kept(l: &Linker, m: &Pir.Module, row: u32, store: &KeptStores.Store) -> bool {
   let is_upper = l.is_upper((m.functions.get(row) else Pir.Function()).name)
   let low = store.find(l.key_of(&m, row, is_upper))
   if low == "" or l.target.executable or l.target.upper { return low != "" }
@@ -670,7 +670,7 @@ export positional fn note_ahead(l: &Linker, row: u32) {
 }
 
 // Takes the function [name] from [store], or makes it and puts it there.
-positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store, told: &Texts.Writer) -> Piece? {
+positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.Store, told: &Texts.Writer) -> Piece? {
   let what = l.names[name] else Selection.Entry()
   if what.what != .function { return l.make(&m, name, &told) }
   let key = if store.is_open then l.key_of(&m, what.row, l.is_upper(name)) else ""
@@ -705,7 +705,7 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store,
 }
 
 // The piece of [name] for the target, made now if it is not there.
-positional fn piece(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store, told: &Texts.Writer) -> Piece? {
+positional fn piece(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.Store, told: &Texts.Writer) -> Piece? {
   let upper = l.target.upper
   let low = l.low_at.get(name) else 0
   if low != 0 {
@@ -753,7 +753,7 @@ positional fn gather(
   m: &Pir.Module,
   p: &Plan,
   from: u32,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
   told: &Texts.Writer,
 ) -> u32? {
   var next = from
@@ -901,7 +901,7 @@ export positional fn link(
   m: &Pir.Module,
   roots: [u32],
   to: &Linked,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
   told: &Texts.Writer,
 ) -> bool {
   let p = stack(Plan)
