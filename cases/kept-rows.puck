@@ -402,3 +402,22 @@ export positional fn closed_or_not(d: &Depot) {
   close_if_short(&d)
   close(&d)
 }
+
+positional fn turned_over(l: &Ledger, i: u32 in 0..3, text: [u8]) {
+  if let new = room([u8; 4], &l.a.source) { l.row[i] = new }
+  l.a.reset(0)
+  l.row[1] = text
+}
+
+// A function that is called puts memory into the row by a number that it does not know, lets it end and then writes
+// one element again: that one is good for who called it.
+export positional fn again_by_a_call(l: &Ledger, text: [u8]) -> u8 {
+  turned_over(&l, 2, text)
+  return l.row[1][0] else 0
+}
+
+example {
+  let l = stack(Ledger)
+  l.a.over(stack([u8; 64]))
+  again_by_a_call(&l, "abc") == 'a'
+}

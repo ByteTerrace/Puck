@@ -3204,6 +3204,9 @@ positional fn end_all(c: &Checking.Checking, w: &Work, tells: [Checking.Told], i
 positional fn apply(c: &Checking.Checking, w: &Work, kinds: u32, tells: [Checking.Told], puts: [Put], is: u32) {
   w.gone = 0
   if kinds & (kind_bit(.ends) | kind_bit(.drops)) != 0 { end_all(&c, &w, tells, is) }
+  // What is over in a row comes first: an element that the call wrote after that is told as another view, which is
+  // clear of it, and one that it wrote before is told as over itself.
+  if kinds & kind_bit(.spoils) != 0 { spoil(&c, &w, tells, is, true) }
   if kinds & kind_bit(.renews) != 0 {
     for one in tells {
       if one.does != .renews or one.during { continue }
@@ -3221,17 +3224,22 @@ positional fn apply(c: &Checking.Checking, w: &Work, kinds: u32, tells: [Checkin
       while next_place(&row) bound 256 { fill(&c, &w, row.one) }
     }
   }
-  if kinds & kind_bit(.spoils) != 0 {
-    for one in tells {
-      if one.does != .spoils or one.during or not counts(one, is) or not is_there(&w, one.into) { continue }
-      if one.when != 0 and holds_here(&w, one.when ^ 1) == 0 { continue }
-      let row = stack(Row(one = one, left = one.mask))
-      while next_place(&row) bound 256 { put_at(&c, &w, row.one.into, 0, Seen(over = w.at)) }
-    }
-  }
+  if kinds & kind_bit(.spoils) != 0 { spoil(&c, &w, tells, is, false) }
   put_all(&c, &w, puts)
   put_anew(&c, &w, tells, false)
   change(&w, &w.now)
+}
+
+// Has the views be over of which [tells] say that they show memory that was given back, as far as that [counts] if
+// the result of the call is as [is] says: those that are one of a row if [rows] is so, and else all others.
+positional fn spoil(c: &Checking.Checking, w: &Work, tells: [Checking.Told], is: u32, rows: bool) {
+  for one in tells {
+    if one.does != .spoils or one.during or not counts(one, is) or not is_there(&w, one.into) { continue }
+    if (one.into.deep == 1 and is_row(one.into.at)) != rows { continue }
+    if one.when != 0 and holds_here(&w, one.when ^ 1) == 0 { continue }
+    let row = stack(Row(one = one, left = one.mask))
+    while next_place(&row) bound 256 { put_at(&c, &w, row.one.into, 0, Seen(over = w.at)) }
+  }
 }
 
 // Puts what the call shows of the places as they stand now, [during] what it runs or in the end.
@@ -4593,7 +4601,7 @@ positional fn during(c: &Checking.Checking, w: &Work) {
 positional fn note_view(c: &Checking.Checking, w: &Work, into: Checking.Spot, one: Cell, during: bool) {
   note_set(&c, &w, into, one.set, one.far, one.when, one.is_new, during)
   // Of what lay there from the start whoever calls this function finds that itself, as it knows what that is.
-  if one.over != 0 and not one.is_old_over and not during {
+  if ((one.over != 0 and not one.is_old_over) or is_under(&c, &w, one)) and not during {
     note(&c, &w, Checking.Told(does = .spoils, into = into, when = if one.when == 0 then 0 else one.when ^ 1))
   }
   // What comes from the struct itself is only said of its members ([note]).
@@ -4604,6 +4612,17 @@ positional fn note_view(c: &Checking.Checking, w: &Work, into: Checking.Spot, on
   let is_told = is_split and (one.is_told or not has_more(one))
   let from = if is_told then Checking.Spot(deep = 1) else Checking.Spot()
   note(&c, &w, Checking.Told(does = .fills, from = from, into = into, when = one.when, during = during))
+}
+
+// Whether what became over in a row lies at the place [one] of it too, which the function has written for sure:
+// something there became over after that ([Cell.is_clear]). Who calls this function hears of the row first.
+positional fn is_under(c: &Checking.Checking, w: &Work, one: Cell) -> bool {
+  if is_row(one.at) or not one.is_new or one.when != 0 or one.is_clear { return false }
+  if w.now.rows & hint(one.of) == 0 { return false }
+  let held = w.thing(one.of)
+  return any(for x in w.now.cells.used() {
+    x.of == one.of and is_row(x.at) and x.over != 0 and not x.is_old_over and meets(&c, held, x.at, one.at)
+  })
 }
 
 // Whether one of [set] is what a view showed that lay in what the parameter number [key] shows, or was taken from a
