@@ -119,7 +119,7 @@ export struct Job { type: u32 tag: u32 = 0 says: u32 = 0 }
 // How a type looks in JSON.
 export enum Shape {
   nothing whole wide fixed unit float truth vector word flags variant optional text list grown object entries map any
-  crowd own
+  crowd own perhaps
 }
 
 positional fn text_type(c: &Checking.Checking, type: u32) -> bool {
@@ -133,7 +133,8 @@ positional fn is_named(c: &Checking.Checking, type: u32, home: [u8], name: [u8])
   return is.form == .record and c.text(is.name) == name and c.text(is.home) == home
 }
 
-positional fn given(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+/// The type that [type], a struct of the library, was given for the open one at [nth].
+export positional fn given(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
   let types = &c.types[0] else { return 0 }
   return types.types(c.row(type).is.given)[nth] else 0
 }
@@ -182,6 +183,7 @@ export positional fn shape_of(w: &Work, c: &Checking.Checking, type: u32) -> Sha
   if is.form == .population { return .crowd }
   if is.form != .record { return .nothing }
   if is_named(&c, type, "Json", "Value") { return .any }
+  if is_named(&c, type, "Json", "Perhaps") { return .perhaps }
   if is_named(&c, type, "Lists", "List") { return if text_type(&c, given(&c, type, 0)) then .text else .entries }
   if is_named(&c, type, "Maps", "Map") { return .map }
   return .object
@@ -215,14 +217,15 @@ positional fn nested_why(
     whole, wide, fixed, unit, float, truth, vector, word, flags, text, any, own { return "" }
     optional { return nested_why(&w, &c, inner(&c, it)) }
     list, crowd { return nested_why(&w, &c, of) }
-    grown {
+    grown, perhaps {
+      let each = if row.is.form == .view then of else given(&c, it, 0)
       if needs and not takes_room(w.does) {
         return "a view of many elements needs memory: read it with `JsonRooms.read_in` and a supply"
       }
-      if needs and c.row(of).traits & .has_zero == .none {
+      if needs and c.row(each).traits & .has_zero == .none {
         return "its elements begin as zeros, which are no value of their type"
       }
-      return nested_why(&w, &c, of)
+      return nested_why(&w, &c, each)
     }
     entries { return nested_why(&w, &c, given(&c, it, 0)) }
     map {
@@ -356,6 +359,7 @@ export positional fn wanted(w: &Work, c: &Checking.Checking, type: u32) -> [u8] 
     flags { c.kept.joined(["a list of some of ", listed(&c, it, false)]) }
     variant { c.kept.joined(["one of ", listed(&c, it, false)]) }
     optional { c.kept.joined([wanted_one(&w, &c, inner(&c, it)), " or `null`"]) }
+    perhaps { c.kept.joined([wanted_one(&w, &c, given(&c, it, 0)), " or `null`"]) }
     text { "a text" }
     list { c.kept.joined(["a list of ", number(&c, is.count), " elements"]) }
     crowd { c.kept.joined(["a list of at most ", number(&c, is.count), " elements"]) }
@@ -546,6 +550,15 @@ positional fn read_into(
       let v = local(&w, &c, of)
       read_into(&w, &c, v, of, name)
       put(&w, &c, [place, " = ", v, "\n}\n"])
+    }
+    perhaps {
+      let of = given(&c, type, 0)
+      let one = fresh(&w, &c, "one")
+      put(&w, &c, ["if r.is_null(at) {\n", place, ".of = []\nat = sat(at + 4)\n} else {\n"])
+      put(&w, &c, ["let ", one, ": &[", type_name(&w, &c, of), "] = more.zeros(1)\n"])
+      let v = local(&w, &c, of)
+      read_into(&w, &c, v, of, name)
+      put(&w, &c, ["if length(", one, ") == 1 { ", one, "[0] = ", v, " }\n", place, ".of = ", one, "\n}\n"])
     }
     text {
       let v = fresh(&w, &c, "v")
@@ -840,6 +853,14 @@ positional fn read_struct(w: &Work, c: &Checking.Checking, job: Job) {
     put(&w, &c, [") else { return r.stop(.promise, from) }\n"])
   }
   put(&w, &c, ["return r.out_of(at)\n}\n"])
+  if is.marks & .positional != .none { return }
+  put(&w, &c, ["const ", function(&w, &c, job), "_fronts: [[u8]] = [\n"])
+  for one in all {
+    // What nobody wrote never stands there.
+    let front = if is_hidden(&c, one) then "\0" else c.kept.joined([named(&c, called(&c, one)), ":"])
+    put(&w, &c, [quoted(&c, front), ",\n"])
+  }
+  put(&w, &c, ["]\n"])
 }
 
 positional fn read_by_order(w: &Work, c: &Checking.Checking, all: [Types.Part], places: [[u8]]) {
@@ -864,17 +885,22 @@ positional fn read_by_order(w: &Work, c: &Checking.Checking, all: [Types.Part], 
 
 positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Types.Part], places: [[u8]]) {
   let count = u32(min(length(all), greatest(u16)))
-  put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\n"])
+  let many = number(&c, count)
+  put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\nvar guess: u32 in 0..", many, " = 0\n"])
   for k in 0..(count + 63) / 64 { put(&w, &c, ["var seen", number(&c, k), ": u64 = 0\n"]) }
+  // Most texts have the members in the order of the declaration, so one comparison finds the next one.
+  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\nlet before = at\nvar own: [u8] = \"\"\n"])
+  put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = guess\nat = r.past_front(at, "])
+  put(&w, &c, [function(&w, &c, job), "_fronts[guess])\nif at == 0 {\nlet name = r.read_name(before)\n"])
+  put(&w, &c, ["if name.end == 0 { return 0 }\nat = name.end\nown = name.text\nnth = ", many])
+  put(&w, &c, ["\nmatch name.word {\n"])
+  for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
+  if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
   put(
     &w,
     &c,
-    ["while not r.is_end(at) bound 4294967295 {\nlet name = r.read_name(at)\nif name.end == 0 { return 0 }\n"],
+    ["else { }\n}\n}\nif nth < ", many, " { guess = if nth + 1 < ", many, " then nth + 1 else 0 }\nmatch nth {\n"],
   )
-  put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = ", number(&c, count), "\nmatch name.word {\n"])
-  for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
-  if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
-  put(&w, &c, ["else { }\n}\nlet before = at\nat = name.end\nmatch nth {\n"])
   let names = stack(Lists.List(u8))
   for k in 0..count {
     if is_hidden(&c, all[k]) { continue }
@@ -883,12 +909,23 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
     let seen = c.kept.joined(["seen", number(&c, k / 64)])
     let bit = number(&c, 1u64 << (k % 64))
     put(&w, &c, [number(&c, k), " {\nif ", seen, " & ", bit, " != 0 and r.allows & .repeated_names == .none "])
-    put(&w, &c, ["{ return r.again(name.text, before) }\n", seen, " = ", seen, " | ", bit, "\n"])
-    read_into(&w, &c, places[k] else "", all[k].type, called(&c, all[k])) else { c.stop(.deep_types, 0) }
-    put(&w, &c, ["}\n"])
+    put(
+      &w,
+      &c,
+      ["{ return r.again(", quoted(&c, called(&c, all[k])), ", before) }\n", seen, " = ", seen, " | ", bit, "\n"],
+    )
+    // Where a text or a list may be left out, `null` says that there is none.
+    let is_view = c.row(all[k].type).is.form == .view and all[k].start != 0
+    let place = places[k] else ""
+    if is_view {
+      let empty = if text_type(&c, c.row(all[k].type).is.of) then "\"\"" else "[]"
+      put(&w, &c, ["if r.is_null(at) {\n", place, " = ", empty, "\nat = sat(at + 4)\n} else {\n"])
+    }
+    read_into(&w, &c, place, all[k].type, called(&c, all[k])) else { c.stop(.deep_types, 0) }
+    put(&w, &c, [if is_view then "}\n}\n" else "}\n"])
   }
   if job.tag != 0 { put(&w, &c, [number(&c, count + 1), " { at = r.pass(at) }\n"]) }
-  put(&w, &c, ["else { at = r.unknown(name.text, before, at, ", quoted(&c, names.used()), ") }\n}\n"])
+  put(&w, &c, ["else { at = r.unknown(own, before, at, ", quoted(&c, names.used()), ") }\n}\n"])
   put(&w, &c, ["if at == 0 { return 0 }\nat = r.next_member(at)\nif at == 0 { return 0 }\n}\n"])
   for word in 0..(count + 63) / 64 {
     var needs: u64 = 0
@@ -991,6 +1028,12 @@ positional fn write_from(
       let v = fresh(&w, &c, "v")
       put(&w, &c, ["if let ", v, " = ", place, " {\n"])
       write_from(&w, &c, v, inner(&c, it))
+      put(&w, &c, ["} else {\nat = w.put(at, \"null\")\n}\n"])
+    }
+    perhaps {
+      let v = fresh(&w, &c, "v")
+      put(&w, &c, ["if let ", v, " = ", place, ".of[0] {\n"])
+      write_from(&w, &c, v, given(&c, it, 0))
       put(&w, &c, ["} else {\nat = w.put(at, \"null\")\n}\n"])
     }
     variant { write_variant(&w, &c, place, it) }

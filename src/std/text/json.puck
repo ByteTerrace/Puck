@@ -183,10 +183,8 @@ const blanks: [u8; 16] = [' ', 0, 0, 0, 0, 0, 0, 0, 0, '\t', '\n', 0, 0, '\r', 0
 
 /// Returns the place of the first byte from [at] on that is no blank and in no remark, or the length of the text.
 export positional fn past_blanks(r: &Reader, at: u64) -> u64 {
-  let c = r.text[at] else { return length(r.text) }
-  if c > ' ' and c != '/' { return at }
-  let next = r.text[at + 1] else 0
-  if c == ' ' and next > ' ' and next != '/' { return at + 1 }
+  // Mostly there is none.
+  if at < length(r.text) and r.text[at] > ' ' and r.text[at] != '/' { return at }
   return past_many(&r, at)
 }
 
@@ -241,14 +239,25 @@ export positional fn into_object(r: &Reader, at: u64) -> u64 {
 
 /// Goes on behind the value of a member, which ends at [at]. Returns the place of the next name or of the `}`.
 export positional fn next_member(r: &Reader, at: u64) -> u64 {
+  // Without blanks the next name stands right behind the comma. All else is for a function that is called.
+  if let two = r.text[at..][0..2] {
+    if two[0] == ',' and two[1] == '"' { return at + 1 }
+    if two[0] == '}' { return at }
+  }
+  return next_apart(&r, at, '}')
+}
+
+// The same for what stands apart from the value before it, or is wrong, in what [closes] ends.
+positional fn next_apart(r: &Reader, at: u64, closes: u8) -> u64 {
   let end = past_blanks(&r, at)
   let c = byte(&r, end)
-  if c == '}' { return end }
+  if c == closes { return end }
   if c != ',' { return stop(&r, if end >= length(r.text) then .ended else .comma, end) }
   let next = past_blanks(&r, sat(end + 1))
+  if next >= length(r.text) { return stop(&r, .ended, next) }
   let d = byte(&r, next)
-  if d == '"' or (d == '}' and r.allows & .trailing_commas != .none) { return next }
-  return stop(&r, if next >= length(r.text) then .ended else if d == '}' then .trailing else .name, next)
+  if d == closes { return if r.allows & .trailing_commas != .none then next else stop(&r, .trailing, next) }
+  return if d == '"' or closes == ']' then next else stop(&r, .name, next)
 }
 
 /// Goes into the list that begins at [at], which is no blank. Returns the place of the first element or of the `]`.
@@ -262,14 +271,11 @@ export positional fn into_list(r: &Reader, at: u64) -> u64 {
 
 /// Goes on behind an element that ends at [at]. Returns the place of the next one or of the `]`.
 export positional fn next_element(r: &Reader, at: u64) -> u64 {
-  let end = past_blanks(&r, at)
-  let c = byte(&r, end)
-  if c == ']' { return end }
-  if c != ',' { return stop(&r, if end >= length(r.text) then .ended else .comma, end) }
-  let next = past_blanks(&r, sat(end + 1))
-  if next >= length(r.text) { return stop(&r, .ended, next) }
-  if byte(&r, next) == ']' and r.allows & .trailing_commas == .none { return stop(&r, .trailing, next) }
-  return next
+  if let two = r.text[at..][0..2] {
+    if two[0] == ',' and two[1] > ' ' and two[1] != '/' and two[1] != ']' { return at + 1 }
+    if two[0] == ']' { return at }
+  }
+  return next_apart(&r, at, ']')
 }
 
 /// Whether the object or the list that [r] is in ends at [at], as [into_object], [next_member], [into_list] and
@@ -315,18 +321,56 @@ positional fn plain_until(text: [u8], from: u64) -> Plain {
     is_wide = is_wide or wides != 0
     at += 32
   }
-  while at < length(text) bound 32 {
-    let c = text[at]
-    if c == '"' or c == '\\' or c < ' ' { break }
-    if c >= 128 { is_wide = true }
-    at += 1
+  if at >= length(text) { return Plain(end = at, is_wide = is_wide) }
+  return in_last(text, at, is_wide)
+}
+
+// The same where fewer than 32 bytes are left: the last 32 of the text, without those that lie in front of [at].
+positional fn in_last(text: [u8], at: u64, is_wide: bool) -> Plain {
+  if length(text) >= 32 {
+    let first = length(text) - 32
+    let block = text[first..][0..32] else { return Plain(end = at, is_wide = is_wide) }
+    let skips: u32 = clamp(at - first, 0, 31)
+    let stops = positions(for b in block where b == '"' or b == '\\' or b < ' ') >> skips
+    let wides = positions(for b in block where b >= 128) >> skips
+    if stops == 0 { return Plain(end = length(text), is_wide = is_wide or wides != 0) }
+    let before = (stops - 1) & ~stops
+    return Plain(end = first + skips + tzcnt(stops), is_wide = is_wide or wides & before != 0)
   }
-  return Plain(end = at, is_wide = is_wide)
+  var here = at
+  var has_wide = is_wide
+  while here < length(text) bound 32 {
+    let c = text[here]
+    if c == '"' or c == '\\' or c < ' ' { break }
+    if c >= 128 { has_wide = true }
+    here += 1
+  }
+  return Plain(end = here, is_wide = has_wide)
 }
 
 /// Reads the text that begins with the `"` at [at], which is no blank. One without escapes is shown where it lies, and
 /// any other is written into [Reader.room].
 export positional fn read_text(r: &Reader, at: u64) -> Text {
+  let end = short_text(r.text, at)
+  if end != 0 { return Text(text = r.text[at + 1..end] else "", end = end + 1) }
+  return long_text(&r, at)
+}
+
+// Returns the place of the `"` that ends the text which begins with the one at [at], if that is less than 32 bytes further
+// and all in between is plain ASCII, or else 0.
+positional fn short_text(text: [u8], at: u64) -> u64 where result <= length(text) {
+  if length(text) < 32 or at > length(text) - 32 { return 0 }
+  let block = text[at..at + 32]
+  if block[0] != '"' { return 0 }
+  let quotes = positions(for b in block where b == '"')
+  let others = positions(for b in block where b == '\\' or b < ' ' or b >= 128)
+  let next = quotes & (quotes - 1 else 0)
+  // What stands behind the end does not matter.
+  if next == 0 or others & (next - 1) & ~next != 0 { return 0 }
+  return at + min(tzcnt(next), 31)
+}
+
+positional fn long_text(r: &Reader, at: u64) -> Text {
   if byte(&r, at) != '"' { return Text(text = "", end = other_kind(&r, at)) }
   let from = sat(at + 1)
   let plain = plain_until(r.text, from)
@@ -429,6 +473,19 @@ export struct Name { text: [u8] word: u64 = 0 end: u64 = 0 }
 
 /// Reads the name that begins with the `"` at [at], and goes on to the value behind its colon.
 export positional fn read_name(r: &Reader, at: u64) -> Name {
+  // Most names are shorter than eight bytes, plain, and have their colon right behind them.
+  let from = sat(at + 1)
+  if let eight = r.text[from..][0..8] {
+    let word = load(u64, eight)
+    let marks = stops_in(word)
+    let n = ByteBlocks.place_of(marks)
+    if n < 8 and byte(&r, from + n) == '"' and byte(&r, from + n + 1) == ':' and byte(&r, at) == '"' {
+      let value = past_blanks(&r, from + n + 2)
+      if value >= length(r.text) { return Name(text = "", end = stop(&r, .ended, value)) }
+      let own = r.text[from..from + n] else ""
+      return Name(text = own, word = word & ~(greatest(u64) << (8 * n)), end = value)
+    }
+  }
   let own = read_text(&r, at)
   if own.end == 0 { return Name(text = "") }
   var next = own.end
@@ -441,6 +498,25 @@ export positional fn read_name(r: &Reader, at: u64) -> Name {
   let value = past_blanks(&r, sat(next + 1))
   if value >= length(r.text) { return Name(text = "", end = stop(&r, .ended, value)) }
   return Name(text = own.text, word = word_of(own.text), end = value)
+}
+
+// Marks the bytes of [word] that end the plain part of a text or are past ASCII. Above the first one there can be others
+// that are none.
+positional fn stops_in(word: u64) -> u64 {
+  let controls = ByteBlocks.marks_of_none(word & ByteBlocks.eight_times(0xE0))
+  return ByteBlocks.marks_of(word, '"')
+      | ByteBlocks.marks_of(word, '\\')
+      | controls
+      | (word & ByteBlocks.eight_times(128))
+}
+
+/// Goes on to the value behind [front], a name in its quotes with its colon, if that stands at [at] just like this, or
+/// returns 0. So a member that comes where it is expected is found by one comparison.
+export positional fn past_front(r: &Reader, at: u64, front: [u8]) -> u64 {
+  let there = r.text[at..at + length(front)] else { return 0 }
+  if there != front { return 0 }
+  let value = past_blanks(&r, sat(at + length(front)))
+  return if value >= length(r.text) then 0 else value
 }
 
 /// Returns a number for [name], by which code finds a member with a few comparisons. Two names of up to eight bytes
@@ -532,34 +608,21 @@ const open_words: u32 = deepest / 64
 /// Goes past the value that begins at [at], which is no blank, and returns the place behind it. All of it is checked,
 /// so it is JSON as [Reader.allows] has it. Names that an object has twice are not told, since nobody asks for them.
 export positional fn pass(r: &Reader, at: u64) -> u64 {
-  let c = byte(&r, at)
-  if c != '{' and c != '[' { return pass_single(&r, at) }
+  let own = byte(&r, at)
+  if own != '{' and own != '[' { return pass_single(&r, at, own) }
+  let text = r.text
   let objects = stack([u64; open_words])
   let first = r.deep
+  // Whether the innermost of what is open is an object.
+  var is_object = false
   var here = at
-  while here < length(r.text) bound Views.most {
-    // A value begins here, or what is open ends.
-    let own = r.text[here]
-    if own == '{' {
-      here = into_object(&r, here)
+  while here < length(text) bound Views.most {
+    let c = text[here]
+    if c == '{' or c == '[' {
+      is_object = c == '{'
+      here = if is_object then into_object(&r, here) else into_list(&r, here)
       if here == 0 { return 0 }
-      mark(&objects, r.deep, true)
-      if byte(&r, here) == '"' {
-        here = to_value(&r, here)
-        if here == 0 { return 0 }
-        continue
-      }
-    } else if own == '[' {
-      here = into_list(&r, here)
-      if here == 0 { return 0 }
-      mark(&objects, r.deep, false)
-      if byte(&r, here) != ']' { continue }
-    } else {
-      here = pass_single(&r, here)
-      if here == 0 { return 0 }
-      let is_object = is_marked(&objects, r.deep)
-      here = if is_object then next_member(&r, here) else next_element(&r, here)
-      if here == 0 { return 0 }
+      mark(&objects, r.deep, is_object)
       if not is_end(&r, here) {
         if is_object {
           here = to_value(&r, here)
@@ -567,20 +630,25 @@ export positional fn pass(r: &Reader, at: u64) -> u64 {
         }
         continue
       }
-    }
-    // What is open ends, and perhaps what is around it too.
-    while true bound deepest + 1 {
-      here = out_of(&r, here)
-      if r.deep <= first { return here }
-      let is_object = is_marked(&objects, r.deep)
+    } else {
+      let end = if Texts.is_digit(c = c) and c != '0' then past_digits(text, here) else here
+      // Most numbers end with a comma behind their digits.
+      here = if end != here and byte(&r, end) == ',' then end else pass_single(&r, here, c)
+      if here == 0 { return 0 }
       here = if is_object then next_member(&r, here) else next_element(&r, here)
       if here == 0 { return 0 }
-      if is_end(&r, here) { continue }
-      if is_object {
-        here = to_value(&r, here)
-        if here == 0 { return 0 }
-      }
-      break
+    }
+    // What is open may end, and then perhaps what is around it too.
+    while is_end(&r, here) bound deepest + 1 {
+      here = out_of(&r, here)
+      if r.deep <= first { return here }
+      is_object = is_marked(&objects, r.deep)
+      here = if is_object then next_member(&r, here) else next_element(&r, here)
+      if here == 0 { return 0 }
+    }
+    if is_object {
+      here = to_value(&r, here)
+      if here == 0 { return 0 }
     }
   }
   return stop(&r, .ended, length(r.text))
@@ -600,6 +668,7 @@ positional fn is_marked(of: &[u64; open_words], deep: u32) -> bool {
 positional fn to_value(r: &Reader, at: u64) -> u64 {
   let end = pass_text(&r, at)
   if end == 0 { return 0 }
+  if let two = r.text[end..][0..2] { if two[0] == ':' and two[1] > ' ' and two[1] != '/' { return end + 1 } }
   let colon = if byte(&r, end) == ':' then end else past_blanks(&r, end)
   if byte(&r, colon) != ':' { return stop(&r, if colon >= length(r.text) then .ended else .colon, colon) }
   let value = past_blanks(&r, sat(colon + 1))
@@ -608,6 +677,11 @@ positional fn to_value(r: &Reader, at: u64) -> u64 {
 
 // Goes past the text at [at] without a copy of it.
 positional fn pass_text(r: &Reader, at: u64) -> u64 {
+  let end = short_text(r.text, at)
+  return if end != 0 then end + 1 else pass_long(&r, at)
+}
+
+positional fn pass_long(r: &Reader, at: u64) -> u64 {
   let all = r.text
   var part = sat(at + 1)
   while true bound Views.most {
@@ -622,18 +696,48 @@ positional fn pass_text(r: &Reader, at: u64) -> u64 {
   return 0
 }
 
-// Goes past a value at [at] that holds no others.
-positional fn pass_single(r: &Reader, at: u64) -> u64 {
-  let c = byte(&r, at)
+// Goes past a value at [at] that holds no others and begins with [c].
+positional fn pass_single(r: &Reader, at: u64, c: u8) -> u64 {
   if c == '"' { return pass_text(&r, at) }
-  if c == '-' or Texts.is_digit(c = c) { return read_decimal(&r, at).end }
-  if c == 'n' and is_null(&r, at) { return sat(at + 4) }
-  if c == 't' or c == 'f' {
-    let own = read_truth(&r, at)
-    if own.end != 0 { return own.end }
+  if c == '-' or Texts.is_digit(c = c) { return pass_number(&r, at) }
+  // The words but for the first letter of `false` have four.
+  let first = if c == 'f' then sat(at + 1) else at
+  if let four = r.text[first..][0..4] {
+    let word = load(u32, four)
+    let is_word = if c == 'f' then word == alse else word == true_word or word == null_word
+    if is_word { return first + 4 }
   }
-  if r.fault == .kind { r.fault = .no_value }
   return stop(&r, if at >= length(r.text) then .ended else .no_value, at)
+}
+
+const true_word: u32 = 't' | ('r' << 8) | ('u' << 16) | ('e' << 24)
+const null_word: u32 = 'n' | ('u' << 8) | ('l' << 16) | ('l' << 24)
+const alse: u32 = 'a' | ('l' << 8) | ('s' << 16) | ('e' << 24)
+
+// Goes past the number at [at] without a look at what it says.
+positional fn pass_number(r: &Reader, at: u64) -> u64 {
+  let text = r.text
+  let first = sat(at + (if byte(&r, at) == '-' then 1 else 0))
+  var end = past_digits(text, first)
+  if end == first or (end - first > 1 and byte(&r, first) == '0') { return stop(&r, .number, at) }
+  if byte(&r, end) == '.' {
+    let part = sat(end + 1)
+    end = past_digits(text, part)
+    if end == part { return stop(&r, .number, at) }
+  }
+  if byte(&r, end) | 0x20 == 'e' {
+    let sign = byte(&r, sat(end + 1))
+    let part = sat(end + (if sign == '+' or sign == '-' then 2 else 1))
+    end = past_digits(text, part)
+    if end == part { return stop(&r, .number, at) }
+  }
+  return end
+}
+
+positional fn past_digits(text: [u8], from: u64) -> u64 where from <= result {
+  var at = from
+  while at < length(text) and Texts.is_digit(c = text[at]) bound Views.most { at += 1 }
+  return at
 }
 
 // ---- The whole text
@@ -865,10 +969,7 @@ export positional fn clear(w: &Writer) {
 /// compiler writes, and the last place becomes [Writer.used].
 export positional fn put(w: &Writer, at: u64, piece: [u8]) -> u64 {
   let n = length(piece)
-  if at <= length(w.to) and n <= length(w.to) - at {
-    let there = &w.to[at..at + n]
-    for i in 0..n { there[i] = piece[i] }
-  }
+  if at <= length(w.to) and n <= length(w.to) - at { Views.copy(to = &w.to[at..at + n], from = piece) }
   return sat(at + n)
 }
 
@@ -1029,7 +1130,7 @@ example {
 /// What is asked for is found by passing by all in front of it, 64 bytes at a time. Of what is passed by only the texts
 /// and the brackets count, so a text that is no JSON there can go unnoticed: [check] tells. The text has no remarks. A
 /// value that is not there gives none of what it is asked, so the questions can follow each other.
-export struct Value { text: [u8] at: u64 = greatest(u64) }
+export struct Value { text: [u8] = "" at: u64 = greatest(u64) }
 
 /// The kinds of values. [Kind.empty] is `null`.
 export enum Kind: u8 { nothing = 0 empty = 1 truth = 2 number = 3 text = 4 list = 5 object = 6 }
@@ -1484,6 +1585,10 @@ export positional fn key_of(text: [u8]) -> Whole {
 
 /// A value with a name. A list of these is an object whose names nobody knows before.
 export struct Entry { name: [u8] value: T } where T in any
+
+/// A value that may be missing, of a type of which there is no `T?` as it holds views: nothing or one in [of]. In JSON
+/// it is that value or `null`, and a member of this type may be left out.
+export struct Perhaps { of: [T] = [] } where T in any
 
 /// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere
 /// among them. Its [Text.end] is 0 if there is none, and that is noted.

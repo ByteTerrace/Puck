@@ -281,6 +281,16 @@ positional fn value(
       }
       return value(&w, &c, &r, at, Derived.inner(&c, type), name)
     }
+    perhaps {
+      if r.is_null(at) {
+        w.put(&c, [w.type_name(&c, type), "()"])
+        return at + 4 else 0
+      }
+      w.put(&c, [w.type_name(&c, type), "(of = ["])
+      let end = value(&w, &c, &r, at, Derived.given(&c, type, 0), name)
+      w.put(&c, ["])"])
+      return end
+    }
     variant { return variant(&w, &c, &r, at, type, name, wants) }
     grown, list { return some(&w, &c, &r, at, is.of, if is.form == .array then is.count else 0, "[", "]", name, wants) }
     object { return struct_of(&w, &c, &r, at, type, 0, name, wants) }
