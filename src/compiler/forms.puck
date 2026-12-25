@@ -12,6 +12,8 @@
 ///   the one behind a `/`, where it then stays, or one of its own. `!` asks for a register in any case, and what is no
 ///   value goes into the one behind the `/`. `~` says that the way to here does not pass the instruction that wrote
 ///   `d`.
+/// - Behind the operands `{b}` says that only the lanes count that the mask `b` has, and that `d` keeps what it holds
+///   in the others, or with `{b}z` gets zeros there.
 /// - `mov` without a size moves anything anywhere, and leaves the flags alone. `take d a b` is `mov d a`, but it goes
 ///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on. `take t a b` moves nothing
 ///   where `a` lives in a register, the operation is the last to read it, and no other operand is the same value: the
@@ -28,7 +30,7 @@ import Operations
 import Texts
 
 /// The texts, by what they do.
-export enum Form: u8 {
+export enum Form: u16 {
   none = 0
   move = 1
   pair = 2
@@ -287,10 +289,62 @@ export enum Form: u8 {
   stamp_event = 239
   // A product of two words, and whether it needs another one.
   product_word = 240
+  // Vectors of 64 bytes and masks.
+  broad_constant = 241
+  broad_zeros = 242
+  broad_ones = 243
+  broad_word = 244
+  broad_add = 245
+  broad_subtract = 246
+  broad_multiply = 247
+  broad_and = 248
+  broad_or = 249
+  broad_xor = 250
+  broad_least = 251
+  broad_greatest = 252
+  broad_add_held = 253
+  broad_subtract_held = 254
+  broad_shift_left = 255
+  broad_shift_right = 256
+  broad_complement = 257
+  broad_load = 258
+  broad_store = 259
+  broad_spread = 260
+  broad_counts = 261
+  broad_sums_bytes = 262
+  broad_sums_two = 263
+  broad_sums_four = 264
+  broad_total = 265
+  broad_least_halves = 266
+  broad_least_word = 267
+  broad_compare = 268
+  broad_is_some = 269
+  broad_is_zero = 270
+  broad_choose = 271
+  broad_keep = 272
+  broad_pack = 273
+  load_lanes = 274
+  store_lanes = 275
+  first_lanes = 276
+  mask_number = 277
+  mask_all = 278
+  mask_and = 279
+  mask_or = 280
+  mask_xor = 281
+  mask_not = 282
+  mask_test = 283
+  first_lanes_few = 284
+  broad_compare_among = 285
+  broad_is_some_among = 286
+  broad_is_zero_among = 287
+  broad_shares = 288
+  broad_shares_none = 289
+  broad_shares_among = 290
+  broad_shares_none_among = 291
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 241
+export const named: u32 = 292
 
 positional struct Named { form: Form text: [u8] }
 
@@ -609,7 +663,67 @@ const texts: [Named] = [
   (.stamp, "lfence.4; rdtsc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
   (.stamp_counter, "mov.4 rcx n; lfence.4; rdpru.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
   (.stamp_event, "mov.4 rcx n; lfence.4; rdpmc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
-  (.product_word, "mov rdx a; mulx.s t d b; test.s t t")
+  (.product_word, "mov rdx a; mulx.s t d b; test.s t t"),
+  (.broad_constant, "movdqu64.64 d a"),
+  (.broad_zeros, "pxord.64 d d d"),
+  (.broad_ones, "pternlogd.64 d d d 0xFF"),
+  (.broad_word, "pbroadcastq.64 d a"),
+  (.broad_add, "paddb+.64 d a b"),
+  (.broad_subtract, "psubb+.64 d a b"),
+  (.broad_multiply, "pmullw+.64 d a b"),
+  (.broad_and, "pandd.64 d a b"),
+  (.broad_or, "pord.64 d a b"),
+  (.broad_xor, "pxord.64 d a b"),
+  (.broad_least, "pminub+.64 d a b"),
+  (.broad_greatest, "pmaxub+.64 d a b"),
+  (.broad_add_held, "paddusb+.64 d a b"),
+  (.broad_subtract_held, "psubusb+.64 d a b"),
+  (.broad_shift_left, "psllw+.64 d a n"),
+  (.broad_shift_right, "psrlw+.64 d a n"),
+  (.broad_complement, "pternlogd.64 d a a 0x55"),
+  (.broad_load, "movdqu64.64 d a"),
+  (.broad_store, "movdqu64.64 a b"),
+  (.broad_spread, "pbroadcastb+.64 d !a"),
+  (.broad_counts, "popcntq.64 d a"),
+  (.broad_sums_bytes, "pxord.64 x x x; psadbw.64 d a x"),
+  // Each two neighbours are added in twice their width, by shifts that clear the other one.
+  (
+    .broad_sums_two,
+    "psrld.64 x a 16; pslld.64 y a 16; psrld.64 y y 16; paddd.64 y y x; psrlq.64 x y 32; psllq.64 y y 32; psrlq.64 y y 32; paddq.64 d x y"
+  ),
+  (.broad_sums_four, "psrlq.64 x a 32; psllq.64 y a 32; psrlq.64 y y 32; paddq.64 d x y"),
+  (
+    .broad_total,
+    "extracti64x4.64 x a 1; paddq.32 x x a; extracti128.32 y x 1; paddq.16 x x y; pshufd.16 y x 0xEE; paddq.16 x x y; movq d x"
+  ),
+  (.broad_least_halves, "extracti64x4.64 x a 1; pminub+.32 x x a; extracti128.32 y x 1; pminub+.16 x x y"),
+  (.broad_least_word, "pshufd.16 y x 0xEE; pminuq.16 x x y; movq d x"),
+  (.broad_compare, "pcmpub+.64 d a b n"),
+  (.broad_is_some, "ptestmb+.64 d a a"),
+  (.broad_is_zero, "ptestnmb+.64 d a a"),
+  (.broad_choose, "pblendmb+.64 d c b {a}"),
+  (.broad_keep, "movdqu8+.64 d b {a}z"),
+  (.broad_pack, "pcompressb+.64 d b {a}z"),
+  (.load_lanes, "movdqu8+.64 d a {b}z"),
+  (.store_lanes, "movdqu8+.64 a b {c}"),
+  (.first_lanes, "mov t -1; bzhi t t !a; mov d t"),
+  (.mask_number, "mov d a"),
+  (.mask_all, "kxnorb+ d d d"),
+  (.mask_and, "kandq d a b"),
+  (.mask_or, "korq d a b"),
+  (.mask_xor, "kxorq d a b"),
+  (.mask_not, "knotb+ d a"),
+  // Zeros lie above its lanes, so that all its bits may be asked.
+  (.mask_test, "kortestq a a"),
+  // For at most 32 lanes.
+  (.first_lanes_few, "mov t 0xFFFFFFFF; bzhi.4 t t !a; mov d t"),
+  (.broad_compare_among, "pcmpub+.64 d a b n {c}"),
+  (.broad_is_some_among, "ptestmb+.64 d a a {b}"),
+  (.broad_is_zero_among, "ptestnmb+.64 d a a {b}"),
+  (.broad_shares, "ptestmb+.64 d a b"),
+  (.broad_shares_none, "ptestnmb+.64 d a b"),
+  (.broad_shares_among, "ptestmb+.64 d a b {c}"),
+  (.broad_shares_none_among, "ptestnmb+.64 d a b {c}")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
@@ -738,6 +852,7 @@ export flags Trait: u8 {
   row = 8              /// and how many rows behind.
   counted = 16         /// The number says how long it takes.
   reads = 32           /// It writes none of its operands.
+  zeroing = 64         /// The lanes that [Line.veil] leaves out become zero.
 }
 
 /// One instruction of a text.
@@ -749,7 +864,7 @@ export struct Line {
   past: From = .text   /// whose offset,
   times: From = .text  /// and whose scale.
   traits: Trait = .none
-  row: u8 = 0
+  row: u16 = 0
   member: u8 = 0
   size: u8 = 8
   count: u8 = 0        /// How many operands it has, the number aside.
@@ -757,6 +872,7 @@ export struct Line {
   b: u8 = 255
   c: u8 = 255
   f: u8 = 255
+  veil: u8 = 255       /// The mask that says which lanes count.
   other: u8 = 255      /// The register behind the `/`,
   into: u8 = 255       /// and the number of the operand in front of that, if it is no address.
   base: u8 = 255
@@ -869,12 +985,12 @@ positional fn line(text: [u8], k: u32) -> Line {
       l.row = found.row
       l.member = found.member
     } else {
-      l.row = nothing
+      l.row = Instructions.no_row
     }
   }
   let counted = name == "div" or name == "idiv" or name == "pdep" or name == "pext"
   if counted { l.traits = l.traits | .counted }
-  if name == "test" or name == "cmp" or name == "bt" or name == "ucomiss" or name == "ptest" {
+  if name == "test" or name == "cmp" or name == "bt" or name == "ucomiss" or name == "ptest" or name == "kortestq" {
     l.traits = l.traits | .reads
   }
   for i: u32 in 1..rest {
@@ -882,6 +998,11 @@ positional fn line(text: [u8], k: u32) -> Line {
     let c = all[0] else ' '
     if l.what == .jump {
       l.label = wrap(number(all))
+      continue
+    }
+    if c == '{' {
+      l.veil = operand(all[1..2] else "")
+      if (all[3] else 0) == 'z' { l.traits = l.traits | .zeroing }
       continue
     }
     if Texts.is_digit(c = c) or c == '-' or c == '@' or source(all) != .text {
@@ -949,9 +1070,9 @@ export positional fn vector(v: Operations.Vector, whole: bool) -> u32 {
 
 // Each text says something that there is, and stands at the place of its name.
 example {
-  let wrong = count(for l in lines where l.row == nothing)
+  let wrong = count(for l in lines where l.row == Instructions.no_row)
   wrong == 0
-  all(for k in 0..length(texts) { u8(texts[k].form) == k })
+  all(for k in 0..length(texts) { u16(texts[k].form) == k })
   // Each vector operation follows the named forms, with its two widths next to each other.
   vector(.constant, false) == length(texts)
   vector(.add, false) == length(texts) + 2

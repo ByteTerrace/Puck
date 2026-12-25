@@ -25,10 +25,10 @@ import Notes
 // How often all jumps are gone through, and how many jumps one is followed over: jumps in a circle would never end.
 const rounds: u32 = 16
 const hops: u32 = 8
-const ret: u8 = named("ret")
-const pop: u8 = named("pop")
+const ret: u16 = named("ret")
+const pop: u16 = named("pop")
 
-positional fn named(name: [u8]) -> u8 {
+positional fn named(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 

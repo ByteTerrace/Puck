@@ -418,9 +418,10 @@ export positional fn carry(c: &Edited.Code) {
 }
 
 // Whether a vector of [type] can be carried as its lanes: one of whole numbers, but none of 32 bytes in more than four
-// lanes, which no operation makes of as many numbers again.
+// lanes, one of 64 or a mask, which no operation makes of as many numbers again.
 positional fn is_whole(type: Pir.Type) -> bool {
-  return type.lanes > 1 and (type.kind.is_integer() or type.kind == .bool) and not (is_full(type) and type.lanes > 4)
+  let is_one = type.is_broad() or type.is_mask() or (is_full(type) and type.lanes > 4)
+  return type.lanes > 1 and (type.kind.is_integer() or type.kind == .bool) and not is_one
 }
 
 /// Whether a vector of [type] fills 32 bytes with words of a processor.
