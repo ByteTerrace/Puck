@@ -158,6 +158,8 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     told("begun ", e.stand.begun)
     told("datagrams ", if has_datagrams then 1 else 0)
     told("round in microseconds ", e.caller.round / 1000)
+    told("longest gap of the sound in microseconds ", e.sound_gap / 1000)
+    told("longest gap of the network in microseconds ", e.net_gap / 1000)
     for i in 0..32 {
       let v = &e.talk.voices[i]
       if not v.is_there { continue }

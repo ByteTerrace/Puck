@@ -73,6 +73,10 @@ export struct Engine {
   lines_saved: u32 = 0
   lines_file: u64 = 0
   keys_seen: u32 = 0
+  sound_gap: u64 = 0                 /// The longest time between two turns of the sound, and of the network, in ns.
+  net_gap: u64 = 0
+  sound_last: u64 = 0
+  net_last: u64 = 0
   is_awake: bool = true              /// Whether somebody looks at the program.
   hearing: [Talks.Hearing; Circles.people_most]        /// How each device is heard, by its place.
   loud: [float32; Circles.people_most]                 /// And how loud the one here wants it.
@@ -290,6 +294,9 @@ export positional fn net_step(e: &Engine) {
   }
   // The connection wakes this at once, and sound and words go out by whoever has them.
   Callers.wait(e.caller, sat(now + 20000000))
+  let came_at = Surroundings.now()
+  if e.net_last != 0 { e.net_gap = max(e.net_gap, sat(came_at - e.net_last)) }
+  e.net_last = came_at
   take(&e.lock)
   Callers.pump(&e.circle, &e.caller)
   let frame = stack([u8; CircleWire.frame_most])
@@ -358,10 +365,14 @@ export positional fn sound_step(e: &Engine) {
     // Nobody talks: no device is open, and nothing happens here.
     SoundWays.close(&e.ways)
     e.stand.next = 0
+    e.sound_last = 0
     Surroundings.sleep(20)
     return
   }
   if e.stand.is_on { stand_wait(&e) } else { SoundWays.wait(&e.ways) }
+  let now = Surroundings.now()
+  if e.sound_last != 0 { e.sound_gap = max(e.sound_gap, sat(now - e.sound_last)) }
+  e.sound_last = now
   take_in(&e)
   for _ in 0..8 {
     if not (if e.stand.is_on then stand_wants(&e) else SoundWays.wants(&e.ways)) { break }
