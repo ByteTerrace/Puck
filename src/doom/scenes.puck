@@ -220,15 +220,23 @@ positional fn draw_column(v: &View, s: &Scene, p: Paint, source: [u8; 128]) {
   }
 }
 
-positional fn draw_translated(v: &View, s: &Scene, p: Paint, source: [u8; 128], color: u32) {
-  // The green of a player's clothes becomes grey, brown or red.
-  let own = stack([u8; 128])
+// Draws a column of a player, whose green becomes grey, brown or red. Unlike [draw_column] this does not begin again
+// after 128 rows, and so it can read the byte before those of the post at [posts], which is like the first of them.
+positional fn draw_translated(v: &View, s: &Scene, p: Paint, posts: [u8], color: u32) {
+  if p.top < 0 or p.bottom < p.top or p.bottom >= 200 { return }
   let base: u32 = 0x60 - (wrap(color + 3) & 3) * 0x20
-  for i in 0..128 {
-    let c = source[i]
-    own[i] = if c >= 0x70 and c <= 0x7F then wrap(u8((base + (c & 15)) & 255)) else c
+  let colors = shade_of(&s, p.shade)
+  let out = s.screen[0..Pictures.frame_bytes] else { return }
+  var frac: i32 = wrap(p.middle + (p.top - v.center_y) * p.step)
+  var at: u32 = place(&v, p.x, p.top)
+  for y in p.top..=p.bottom {
+    let c = posts[(frac >> 16) + 3] else 0
+    let own: u8 = if c >= 0x70 and c <= 0x7F then wrap(u8((base + (c & 15)) & 255)) else c
+    out[at & 65535] = colors[own]
+    if v.low { out[(at | 1) & 65535] = colors[own] }
+    wrap(at += 320)
+    wrap(frac += p.step)
   }
-  draw_column(&v, &s, p, own)
 }
 
 const fuzz_up: [bool; 50] = [
@@ -1078,7 +1086,7 @@ positional fn add_thing(g: &Games.Game, v: &View, s: &Scene, mo: &Games.Thing, l
   t.shade = if mo.flags & States.MF_SHADOW != 0 then fuzzy
       else if s.fixed != 0 then u8(s.fixed)
       else if mo.frame & States.full_bright != 0 then 0
-      else v.by_scale[light][clamp(scale >> 12, 0, 47)]
+      else v.by_scale[light][clamp(t.scale >> 12, 0, 47)]
 }
 
 // The rows between which a column of things is open: [above] and [below] are the last closed ones.
@@ -1102,7 +1110,7 @@ positional fn draw_posts(v: &View, s: &Scene, p: Paint, posts: [u8], scale: i32,
       } else {
         let source = points(left[3..] else "", &room)
         let color = (flags & States.MF_TRANSLATION) >> States.MF_TRANSSHIFT
-        if color == 0 { draw_column(&v, &s, own, source) } else { draw_translated(&v, &s, own, source, color) }
+        if color == 0 { draw_column(&v, &s, own, source) } else { draw_translated(&v, &s, own, left, color) }
       }
     }
     left = left[u32(count) + 4..] else { return }

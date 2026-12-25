@@ -350,7 +350,8 @@ export struct Game {
   net_demo: bool = false
   demo: u32 = 0                /// the lump of the demo that plays, and where it stands
   demo_at: u32 = 0
-  tic: i32 = 0
+  tic: i32 = 0                 /// since the program began, or since a demo did
+  run: i32 = 0                 /// since the program began
   level_time: i32 = 0
   level_start_tic: i32 = 0
   total_kills: i32 = 0

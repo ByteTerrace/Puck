@@ -114,12 +114,17 @@ positional fn place_of(g: &Games.Game, page: Page) -> Place {
     load, save { Place(x = 80, y = 54) }
   }
 }
+// Whether the program has the second page of help alone. The released source asks the data file for that.
+positional fn skips_first(g: &Games.Game) -> bool {
+  return if g.version == .released then g.mode == .retail else g.ultimate
+}
+
 // The page that one came from.
 positional fn before(g: &Games.Game, page: Page) -> Page? {
   return match page {
     main { none }
     skill { if g.mode == .commercial then .main else .episode }
-    help2 { .help1 }
+    help2 { if skips_first(&g) then none else .help1 }
     sound { .options }
     else { .main }
   }
@@ -200,10 +205,14 @@ positional fn end_game(g: &Games.Game, m: &Menu) {
 }
 
 positional fn ask_quit(g: &Games.Game, m: &Menu) {
-  let nth = u32(max(g.tic, 0)) % 8 + (if g.mode == .commercial then 8 else 0)
+  let nth = u32(max(g.run, 0)) % 8 + (if g.mode == .commercial then 8 else 0)
   ask(&m, Sayings.partings[nth], .quit, true)
   let n = Letters.append(&m.text, u32(length(Letters.until_zero(m.text))), "\n\n")
-  let _ = Letters.append(&m.text, n, Sayings.texts[Sayings.DOSY])
+  let _ = Letters.append(
+    &m.text,
+    n,
+    if g.version == .released then Sayings.texts[Sayings.DOSY] else "(press y to quit to dos.)",
+  )
 }
 
 positional fn toggle_messages(g: &Games.Game, m: &Menu, h: &Heads.Head) {
@@ -266,7 +275,7 @@ positional fn choose(g: &Games.Game, m: &Menu, h: &Heads.Head, more: bool) {
         1 { go_to(&m, .options) }
         2 { load_page(&g, &m) }
         3 { save_page(&g, &m) }
-        4 { go_to(&m, .help1) }
+        4 { go_to(&m, if g.version != .released and g.ultimate and g.mode != .commercial then .help2 else .help1) }
         else { ask_quit(&g, &m) }
       }
     }
@@ -361,7 +370,7 @@ positional fn answer(g: &Games.Game, m: &Menu, yes: bool) {
       end_game { g.to_title = true }
       quit {
         g.over = true
-        let nth = u32(max(g.tic, 0)) / 4 % 8
+        let nth = u32(max(g.run, 0)) / 4 % 8
         if not g.net_game { hear(&g, if g.mode == .commercial then parting2[nth] else parting1[nth]) }
         return
       }
@@ -400,7 +409,7 @@ positional fn function_key(g: &Games.Game, m: &Menu, h: &Heads.Head, key: u8) ->
   match nth {
     0 {
       open(&m)
-      m.page = if g.mode == .retail then .help2 else .help1
+      m.page = if skips_first(&g) then .help2 else .help1
       m.item = 0
     }
     1 {
@@ -567,9 +576,21 @@ export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; P
       slider(&to, &of, 60, 133, 10, m.mouse)
       slider(&to, &of, 60, 101, 9, m.size)
     }
-    help1 { Pictures.draw_named(&to, &of, 0, 0, if g.mode == .commercial then "HELP" else "HELP1") }
+    help1 {
+      Pictures.draw_named(
+        &to,
+        &of,
+        0,
+        0,
+        if g.mode == .commercial then "HELP" else if g.version == .released then "HELP1" else "HELP2",
+      )
+    }
     help2 {
-      Pictures.draw_named(&to, &of, 0, 0, if g.mode == .commercial or g.mode == .retail then "CREDIT" else "HELP2")
+      // The programs have the two pages the other way round than the released source.
+      let name = if g.version != .released then (if g.mode == .commercial then "HELP" else "HELP1")
+          else if g.mode == .commercial or g.mode == .retail then "CREDIT"
+          else "HELP2"
+      Pictures.draw_named(&to, &of, 0, 0, name)
     }
     sound {
       Pictures.draw_named(&to, &of, 60, 38, "M_SVOL")

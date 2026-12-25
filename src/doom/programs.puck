@@ -929,6 +929,7 @@ export positional fn turn_game(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads
     }
   }
   wrap(g.tic += 1)
+  wrap(g.run += 1)
 }
 
 // ---- The frame
