@@ -689,10 +689,11 @@ const lines: [Line] = [
 // What every command takes, of which [Puckc] takes care.
 const always: [u8] = """
 Each command also takes
-  --cores k                               Use at most k cores (1 to 64), here and in the ticks of `run`. Without it a
-                                          command uses all that the machine has, where the threads of one core count
-                                          as one. They change the time and never the result. PUCK_CORES=k holds every
-                                          command to that.
+  --cores k                               Work on k threads (1 to 64), here and in the ticks of `run`. Without it a
+                                          command has one for each core. More than that share the cores, where these
+                                          have two threads each, and more than all of those count as all. The number
+                                          changes the time and never the result. PUCK_CORES=k says so for every
+                                          command.
   --kept-at <dir>                         Keep what the next command can take in <dir> and not in the folder c beside
                                           what is made. Several checkouts and commands can share it at the same time.
                                           PUCK_KEPT_AT=<dir> says so for every command.

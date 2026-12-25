@@ -37,7 +37,7 @@ export struct Shell {
   lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
   last: u64           /// When the last phase ended.
-  most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
+  most: u32           /// The threads that the command may work on, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
   /// Whether the command takes what is kept and keeps nothing itself, as one does that works on a copy which goes.
   only_takes: bool
@@ -104,7 +104,7 @@ export positional fn arguments(m: &Shell) -> [Path]? {
 /// The largest number that [hold] takes.
 export const most_cores: u32 = 64
 
-/// Has the command use at most as many cores as [number] says in digits. Returns `false` if that is no number from 1 to
+/// Has the command work on as many threads as [number] says in digits, if the processor has them ([Commands.cores]). Returns `false` if that is no number from 1 to
 /// [most_cores]. What a command makes never hangs on it.
 export positional fn hold(m: &Shell, number: [u8]) -> bool {
   let most = Texts.parse_u64(text = number) else 0

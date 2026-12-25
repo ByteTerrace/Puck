@@ -1080,6 +1080,13 @@ export fn cores() -> u32 in 1.. {
   return max(count(for i in 0..length(used) where used[i].relation == is_core and used[i].threads & own != 0), 1)
 }
 
+/// Returns the hardware threads that this process may use, at least 1: two for each core of most processors.
+export fn threads() -> u32 in 1.. {
+  let masks = stack(16)
+  let _ = GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8)
+  return max(popcount(load(u64, masks)), 1)
+}
+
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
 

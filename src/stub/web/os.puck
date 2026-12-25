@@ -543,6 +543,9 @@ export fn wake(at: ptr, count: u32) { wake_up(at = at, count = count) }
 /// The cores that helpers can use, with this one.
 export fn cores() -> u32 in 1.. { return max(count_cores(), 1) }
 
+/// The same: a page is told of threads alone.
+export fn threads() -> u32 in 1.. { return cores() }
+
 /// The number of the thread.
 export fn thread_id() -> u64 {
   let here = stack([u64; 1])
