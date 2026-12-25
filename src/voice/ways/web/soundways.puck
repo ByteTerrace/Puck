@@ -1,0 +1,65 @@
+/// The microphone and the loudspeaker of a page for a talk, in blocks of 10 ms at 48 kHz. [voice.js](voice.js) has both
+/// in an audio worklet, which takes and gives blocks as they are needed. The calls are those of the module for Windows.
+// Raw: the page takes addresses.
+raw module SoundWays
+import Surroundings
+
+export const block: u32 = 480
+export const names_most: u32 = 16
+export const name_most: u32 = 96
+
+foreign sysv "voice" {
+  fn sound_open(mic: ptr, mic_count: u64, speaker: ptr, speaker_count: u64)
+  fn sound_close()
+  fn sound_wait(until: u64)
+  fn sound_wants() -> u32
+  fn sound_play(left: ptr, right: ptr)
+  fn sound_take(to: ptr) -> u32
+  fn sound_name(is_mic: u32, nth: u32, to: ptr, room: u64) -> i64
+}
+
+export struct Name { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
+export struct Side { wanted: Name }
+export struct Ways { mic: Side speaker: Side is_open: bool = false is_silent: bool = false }
+
+/// Writes the name of the [nth] microphone or loudspeaker that is there to [to]. A browser tells names only once
+/// somebody has let the page hear.
+export positional fn list(w: &Ways, is_mic: bool, nth: u32, to: &Name) -> bool {
+  let count = sound_name(is_mic = if is_mic then 1 else 0, nth = nth, to = address(to.bytes), room = name_most)
+  if count < 0 { return false }
+  to.count = u32(clamp(count, 0, name_most))
+  return true
+}
+
+export positional fn choose(w: &Ways, mic: Name, speaker: Name) {
+  close(&w)
+  w.mic.wanted = mic
+  w.speaker.wanted = speaker
+}
+
+export positional fn close(w: &Ways) {
+  if w.is_open { sound_close() }
+  w.is_open = false
+}
+
+/// Waits until the worklet wants or has something, 20 ms at most.
+export positional fn wait(w: &Ways) {
+  if not w.is_open and not w.is_silent {
+    w.is_open = true
+    sound_open(
+      mic = address(w.mic.wanted.bytes),
+      mic_count = w.mic.wanted.count,
+      speaker = address(w.speaker.wanted.bytes),
+      speaker_count = w.speaker.wanted.count,
+    )
+  }
+  sound_wait(until = sat(Surroundings.now() + 20000000))
+}
+
+export positional fn take(w: &Ways, to: &[float32; block]) -> bool {
+  return w.is_open and sound_take(to = address(to)) == 1
+}
+export positional fn wants(w: &Ways) -> bool { return w.is_open and sound_wants() > 0 }
+export positional fn play(w: &Ways, left: [float32; block], right: [float32; block]) {
+  sound_play(left = address(left), right = address(right))
+}

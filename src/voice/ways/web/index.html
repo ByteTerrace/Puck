@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Puck voice</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #10151c; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; outline: none; }
+  textarea { position: fixed; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; font-size: 16px; }
+  p { color: #f1ede4; font: 16px system-ui; padding: 2em; }
+</style>
+<canvas id="face" aria-label="Puck voice"></canvas>
+<textarea id="words" autocapitalize="sentences" autocomplete="off" spellcheck="false" aria-label="What you write"></textarea>
+<script type="module">
+  import { Files, Program } from './system.js';
+  import { net } from './net.js';
+  import { voice, keep } from './voice.js';
+  const files = new Files(), asked = new URLSearchParams(location.search);
+  const args = ['voice', '/voice'];
+  if (asked.has('script')) {
+    // A trial: the lines and the sounds that it names come from the server of this page.
+    files.put('/script', new Uint8Array(await (await fetch(asked.get('script'))).arrayBuffer()));
+    for (const one of asked.getAll('file')) files.put(`/${one}`, new Uint8Array(await (await fetch(one)).arrayBuffer()));
+    args.push('--script', '/script');
+  } else await keep(files, '/voice');
+  const say = (kind, text) => { console.log(text); if (asked.has('script')) fetch('/said', { method: 'POST', body: text }).catch(() => {}); };
+  const program = new Program(files, args, { variables: {}, say, imports: { net: net(() => program), voice: voice(() => program, document.getElementById('face'), document.getElementById('words')) } });
+  globalThis.puck_files = files;
+  try { await program.run(new Uint8Array(await (await fetch('voice.wasm')).arrayBuffer())); 
+    if (asked.has('script')) for (const [path, bytes] of files.list()) if (path.startsWith('/shots/')) await fetch(`/file${path}`, { method: 'POST', body: bytes });
+    say(0, 'ended\n');
+  }
+  catch (error) { say(1, `stopped: ${error?.stack ?? error}\n`); document.body.innerHTML = '<p>This browser cannot run the program, or something went wrong. Chrome and Edge from version 137 and Firefox from 153 can.</p>'; }
+</script>

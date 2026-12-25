@@ -1,0 +1,197 @@
+// What a page gives the voice program: a canvas that it paints into, words by the browser, the microphone and the
+// loudspeaker by an audio worklet, and what somebody does with keys, mouse, fingers and pads. `spec/voice.md` §8.
+
+const kinds = { axis: 1, button: 2, key: 3, text: 4, pointer: 5, press: 6, window: 7, pad: 8, contact: 9 };
+// The places of keys as evdev numbers them, by the name that a browser has for the place (UI Events KeyboardEvent code).
+const rows = 'Escape Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace Tab KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter ControlLeft KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backquote ShiftLeft Backslash KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight NumpadMultiply AltLeft Space CapsLock F1 F2 F3 F4 F5 F6 F7 F8 F9 F10'.split(' ');
+const places = Object.fromEntries(rows.map((name, i) => [name, i + 1]));
+Object.assign(places, { NumpadSubtract: 74, NumpadAdd: 78, NumpadEnter: 96, ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105, ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111 });
+// The buttons of a pad with the usual layout, as bits of `Gamepads.Buttons`.
+const pad_bits = [0, 1, 4, 3, 6, 7, 8, 9, 10, 11, 13, 14, 16, 17, 18, 19, 12];
+
+export function voice(program, canvas, field) {
+  const waits = work => new WebAssembly.Suspending(work);
+  const text = (at, count) => new TextDecoder().decode(program().view(at, count).slice());
+  const paper = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  const ink = new OffscreenCanvas(4096, 256).getContext('2d', { willReadFrequently: true });
+  let told = [], waiting = [], scale = 96, buttons = [], axes = [], held = new Set();
+  const wake = () => { const all = waiting; waiting = []; for (const go of all) go(); };
+  const tell = (kind, code, value) => { told.push([kind, code, value | 0]); wake(); };
+  const until_ms = until => Math.max(0, Number(until) / 1e6 - performance.now());
+  // Waits for something, or until the time. The next frame of the browser ends it as well while something is to move.
+  const news = until => new Promise(done => { const timer = setTimeout(done, Math.min(until_ms(until), 2 ** 31 - 1)); waiting.push(() => { clearTimeout(timer); done(); }); });
+
+  // ---- The picture
+
+  const fit = () => {
+    const more = devicePixelRatio || 1, wide = Math.min(Math.round(canvas.clientWidth * more), 3840), high = Math.min(Math.round(canvas.clientHeight * more), 2160);
+    if (canvas.width !== wide || canvas.height !== high) { canvas.width = wide; canvas.height = high; }
+    scale = Math.round(96 * more);
+    tell(kinds.window, 1, wide * 65536 + high);
+  };
+  new ResizeObserver(fit).observe(canvas);
+
+  // ---- What somebody does
+
+  const at = event => { const more = devicePixelRatio || 1; return Math.round(event.offsetX * more) & 0xffff | (Math.round(event.offsetY * more) & 0xffff) << 16; };
+  addEventListener('keydown', event => {
+    const n = places[event.code];
+    if (!n || event.isComposing) return;
+    held.add(n);
+    // What the program uses itself does not go to the browser: Tab, the arrows, and Ctrl with a letter that it knows.
+    if ([15, 103, 105, 106, 108, 1, 28].includes(n) || (event.ctrlKey && [37, 38, 74, 78, 12, 13].includes(n)) || (event.ctrlKey && n >= 2 && n <= 10)) event.preventDefault();
+    tell(kinds.key, n, event.repeat ? 2 : 1);
+  });
+  addEventListener('keyup', event => { const n = places[event.code]; if (n) { held.delete(n); tell(kinds.key, n, 0); } });
+  addEventListener('blur', () => { held.clear(); tell(kinds.window, 4, 0); });
+  document.addEventListener('visibilitychange', wake);
+  // A field that nobody sees takes the letters, so that input methods and the keyboards of phones work.
+  field.addEventListener('input', event => {
+    if (event.isComposing) return;
+    for (const one of field.value) tell(kinds.text, 0, one.codePointAt(0));
+    field.value = '';
+  });
+  field.addEventListener('compositionend', () => { for (const one of field.value) tell(kinds.text, 0, one.codePointAt(0)); field.value = ''; });
+  canvas.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch') tell(kinds.contact, event.pointerId & 63 | 2 << 6 | 1 << 10, at(event));
+    else tell(kinds.pointer, 0, at(event));
+  });
+  canvas.addEventListener('pointerdown', event => {
+    canvas.setPointerCapture(event.pointerId);
+    if (event.pointerType === 'touch') { tell(kinds.contact, event.pointerId & 63 | 2 << 6, at(event)); return; }
+    tell(kinds.pointer, 0, at(event)); tell(kinds.press, [1, 3, 2, 4, 5][event.button] ?? 1, 1);
+    event.preventDefault(); field.focus({ preventScroll: true });
+  });
+  canvas.addEventListener('pointerup', event => {
+    if (event.pointerType === 'touch') { tell(kinds.contact, event.pointerId & 63 | 2 << 6 | 2 << 10, at(event)); field.focus({ preventScroll: true }); return; }
+    tell(kinds.pointer, 0, at(event)); tell(kinds.press, [1, 3, 2, 4, 5][event.button] ?? 1, 0);
+  });
+  canvas.addEventListener('wheel', event => { event.preventDefault(); tell(kinds.pointer, 1, Math.round(-event.deltaY * (event.deltaMode === 1 ? 40 : 1.2))); }, { passive: false });
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
+
+  const read_pads = () => {
+    const pad = [...navigator.getGamepads?.() ?? []].find(one => one?.mapping === 'standard');
+    if (!pad) return;
+    pad.buttons.forEach((one, i) => { if (one.pressed !== (buttons[i] ?? false) && pad_bits[i] !== undefined) { buttons[i] = one.pressed; tell(kinds.button, pad_bits[i], one.pressed ? 1 : 0); } });
+    pad.axes.slice(0, 4).forEach((value, i) => { const now = Math.round(value * 32767); if (now !== (axes[i] ?? 0)) { axes[i] = now; tell(kinds.axis, [0, 1, 3, 4][i], now); } });
+  };
+
+  // ---- Words
+
+  const face = (size, bold) => { ink.font = `${bold ? 600 : 400} ${size}px "Segoe UI", system-ui, "Noto Sans", sans-serif`; ink.textBaseline = 'alphabetic'; ink.fillStyle = '#fff'; };
+  const bytes_to = (all, count) => new TextDecoder().decode(new TextEncoder().encode(all).subarray(0, Number(count)));
+
+  // ---- Sound
+
+  let sound, came = [], gone = 0, names = { mic: [], speaker: [] };
+  const list_names = async () => {
+    const all = await navigator.mediaDevices?.enumerateDevices?.() ?? [];
+    const of = kind => all.filter(one => one.kind === kind && one.label && one.deviceId !== 'default' && one.deviceId !== 'communications');
+    names = { mic: of('audioinput'), speaker: of('audiooutput') };
+  };
+  list_names(); navigator.mediaDevices?.addEventListener?.('devicechange', list_names);
+  // The worklet keeps 20 ms for the loudspeaker and hands over the microphone every 10 ms. It lies in this file as text,
+  // for it is another world with functions of its own.
+  const worklet = `registerProcessor('voice', class extends AudioWorkletProcessor {
+    constructor() { super(); this.out = []; this.at = 0; this.mic = new Float32Array(480); this.count = 0; this.asked = 0; this.port.onmessage = ({ data }) => { this.out.push(data); this.asked--; if (this.out.length > 6) this.out.shift(); }; }
+    process([from], [to]) {
+      const heard = from[0], long = to[0].length;
+      if (heard) for (let i = 0; i < heard.length; i++) { this.mic[this.count++] = heard[i]; if (this.count === 480) { this.port.postMessage({ heard: this.mic }); this.mic = new Float32Array(480); this.count = 0; } }
+      for (let i = 0; i < long; i++) {
+        const one = this.out[0];
+        for (let c = 0; c < to.length; c++) to[c][i] = one ? one[c & 1][this.at] : 0;
+        if (one && ++this.at === 480) { this.out.shift(); this.at = 0; }
+      }
+      while (this.out.length + this.asked < 2) { this.asked++; this.port.postMessage({ wants: 1 }); }
+      return true;
+    } })`;
+  const open_sound = async (mic, speaker) => {
+    const own = sound = { context: new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }), wants: 0 };
+    came = [];
+    const url = URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' }));
+    await own.context.audioWorklet.addModule(url); URL.revokeObjectURL(url);
+    if (sound !== own) { own.context.close(); return; }
+    own.node = new AudioWorkletNode(own.context, 'voice', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+    own.node.port.onmessage = ({ data }) => { if (data.heard) { came.push(data.heard); if (came.length > 20) came.shift(); } else own.wants++; wake_sound(); };
+    own.node.connect(own.context.destination);
+    const out = names.speaker.find(one => one.label === speaker);
+    if (out) await own.context.setSinkId?.(out.deviceId).catch(() => {});
+    // The program takes echo and noise away itself, alike on every system.
+    const wish = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }, one = names.mic.find(it => it.label === mic);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: one ? { ...wish, deviceId: { exact: one.deviceId } } : wish });
+      if (sound !== own) { stream.getTracks().forEach(track => track.stop()); return; }
+      own.stream = stream; own.context.createMediaStreamSource(stream).connect(own.node); list_names();
+    } catch { /* Whoever does not let the page hear still hears the others. */ }
+  };
+  let sleepers = [];
+  const wake_sound = () => { const all = sleepers; sleepers = []; for (const go of all) go(); };
+
+  return {
+    face_open: () => { fit(); field.focus({ preventScroll: true }); },
+    face_size: () => BigInt(canvas.width) << 32n | BigInt(canvas.height),
+    face_scale: () => scale,
+    face_shown: () => document.visibilityState === 'visible' ? 1 : 0,
+    face_wait: waits(async until => {
+      read_pads();
+      if (told.length || until_ms(until) <= 0) { await new Promise(done => document.visibilityState === 'visible' ? requestAnimationFrame(done) : setTimeout(done)); return; }
+      await news(until);
+    }),
+    face_take: (to, room) => {
+      const some = told.splice(0, room), bytes = new DataView(new ArrayBuffer(8 * some.length));
+      some.forEach(([kind, code, value], i) => { bytes.setUint16(8 * i, kind, true); bytes.setUint16(8 * i + 2, code, true); bytes.setInt32(8 * i + 4, value, true); });
+      program().view(to, 8 * some.length).set(new Uint8Array(bytes.buffer));
+      return some.length;
+    },
+    face_key: place => held.has(place) ? 1 : 0,
+    face_show: (pixels, step, x, y, w, h) => {
+      const from = program().view(BigInt(pixels) + BigInt(4 * step * y), 4 * step * h), to = paper.createImageData(w, h), out = new Uint32Array(to.data.buffer), all = new Uint32Array(from.buffer, from.byteOffset, step * h);
+      for (let r = 0; r < h; r++) for (let c = 0, a = r * step + x, b = r * w; c < w; c++) { const v = all[a + c]; out[b + c] = 0xff000000 | (v & 0xff) << 16 | v & 0xff00 | v >>> 16 & 0xff; }
+      paper.putImageData(to, x, y);
+    },
+    text_measure: (from, count, size, bold) => { face(size, bold); return BigInt(Math.min(Math.ceil(ink.measureText(text(from, count)).width) + 1, 4000)) << 32n | BigInt(Math.min(Math.ceil(size * 1.4), 250)); },
+    text_draw: (from, count, size, bold, to, w, h) => {
+      if (!w || !h) return 0;
+      ink.clearRect(0, 0, w, h); face(size, bold); ink.fillText(text(from, count), 0, Math.round(size * 1.08));
+      const all = ink.getImageData(0, 0, w, h).data, out = program().view(to, w * h);
+      for (let i = 0; i < out.length; i++) out[i] = all[4 * i + 3];
+      return 1;
+    },
+    text_caret: (from, count, at_byte, size, bold) => { face(size, bold); return Math.round(ink.measureText(bytes_to(text(from, count), at_byte)).width); },
+    text_byte: (from, count, x, size, bold) => {
+      face(size, bold);
+      let front = '', best = 0, far = Math.abs(x);
+      for (const one of text(from, count)) { front += one; const now = Math.abs(ink.measureText(front).width - x); if (now < far) { far = now; best = front.length; } }
+      return BigInt(new TextEncoder().encode(text(from, count).slice(0, best)).length);
+    },
+    caret_put: (x, y) => { const more = devicePixelRatio || 1; field.style.left = `${x / more}px`; field.style.top = `${y / more}px`; },
+    link_show: (from, count) => window.open(text(from, count), '_blank', 'noopener,noreferrer') === undefined ? 0 : 1,
+    clip_put: (from, count) => { navigator.clipboard?.writeText(text(from, count)).catch(() => {}); },
+    clip_get: waits(async (to, room) => { try { return program().put(to, room, await navigator.clipboard.readText()); } catch { return -1n; } }),
+    zone: () => new Date().getTimezoneOffset(),
+
+    sound_open: (mic, mic_count, speaker, speaker_count) => { open_sound(text(mic, mic_count), text(speaker, speaker_count)).catch(() => {}); },
+    sound_close: () => { const own = sound; sound = undefined; came = []; own?.stream?.getTracks().forEach(track => track.stop()); own?.context.close(); },
+    sound_wait: waits(async until => { if (came.length || sound?.wants) { await new Promise(done => setTimeout(done)); return; } await new Promise(done => { const timer = setTimeout(done, until_ms(until)); sleepers.push(() => { clearTimeout(timer); done(); }); }); }),
+    sound_wants: () => sound?.wants ?? 0,
+    sound_play: (left, right) => { if (!sound?.node) return; sound.wants--; const own = from => new Float32Array(program().view(from, 1920).slice().buffer); sound.node.port.postMessage([own(left), own(right)]); },
+    sound_take: to => { const one = came.shift(); if (!one) return 0; program().view(to, 1920).set(new Uint8Array(one.buffer)); return 1; },
+    sound_name: (is_mic, nth, to, room) => { const one = names[is_mic ? 'mic' : 'speaker'][nth]; return one ? program().put(to, room, one.label.slice(0, 60)) : -1n; },
+  };
+}
+
+// Keeps the files of the program in this browser: what changed in one turn goes in one transaction.
+export async function keep(files, folder) {
+  const asks = request => new Promise((done, fails) => { request.onsuccess = () => done(request.result); request.onerror = () => fails(request.error); });
+  const opens = indexedDB.open('puck.voice', 1);
+  opens.onupgradeneeded = () => opens.result.createObjectStore('files');
+  const base = await asks(opens), all = base.transaction('files').objectStore('files');
+  const [keys, values] = [await asks(all.getAllKeys()), await asks(all.getAll())];
+  keys.forEach((key, i) => files.put(key, values[i]));
+  files.listeners.push(changed => {
+    const own = changed.filter(([path]) => path.startsWith(folder) && !/\.[0-9a-f]{16}$/.test(path));
+    if (!own.length) return;
+    const to = base.transaction('files', 'readwrite').objectStore('files');
+    for (const [path, bytes] of own) if (bytes) to.put(bytes, path); else to.delete(path);
+  });
+}

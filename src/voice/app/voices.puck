@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Keeps, Memory, Native, Os, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults
+raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Keeps, Memory, Native, Os, PageSide, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults
 import Arenas
 import Bindings
 import Circles
@@ -40,6 +40,8 @@ struct Room {
   stick_x: i32
   stick_y: i32
   stick_next: u64
+  finger_y: i32 in -40000..=40000
+  finger_moved: bool
   back_down: u64                             // When the small button on the left went down.
   shift: bool
   ctrl: bool
@@ -304,6 +306,7 @@ positional fn hear(own: &Room) {
           scroll(&own, event.value)
         }
       }
+      contact { finger(&own, event.code, event.value) }
       pointer_button { click(&own, event.code, event.value != 0) }
       button { pad(&own, event.code, event.value != 0, event.time) }
       axis {
@@ -381,6 +384,44 @@ positional fn click(own: &Room, button: u16, down: bool) {
     v.focus = t
     press(&own, t)
   }
+}
+
+// A finger presses what it is lifted from, or moves what lies under it.
+positional fn finger(own: &Room, code: u16, value: i32) {
+  let v = &own.ui
+  let x = i32(wrap(i16(u16(wrap(u32(value)) & 0xFFFF))))
+  let y = i32(wrap(i16(u16(wrap(u32(value)) >> 16))))
+  let phase = (code >> 10) & 3
+  v.mouse_x = x
+  match phase {
+    0 {
+      v.mouse_y = y
+      own.finger_y = y
+      own.finger_moved = false
+      click(&own, 1, true)
+    }
+    1 {
+      let step = y - own.finger_y
+      if v.dragged != 0 {
+        v.mouse_y = y
+        drag(&own)
+      } else if own.finger_moved or abs(step) > 12 {
+        own.finger_moved = true
+        own.finger_y = y
+        scroll(&own, clamp(step, -2000, 2000) * 2)
+      }
+      v.mouse_y = y
+    }
+    else {
+      v.mouse_y = y
+      if own.finger_moved { v.down = Sights.Target() }
+      click(&own, 1, false)
+      v.mouse_x = -1
+      v.mouse_y = -1
+    }
+  }
+  v.by = .finger
+  v.is_new = true
 }
 
 positional fn note_press(own: &Room) { if own.pressed_at == 0 { own.pressed_at = Os.now_ns() } }

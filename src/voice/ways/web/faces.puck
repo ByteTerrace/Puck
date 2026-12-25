@@ -1,0 +1,163 @@
+/// The canvas of a page for a program that paints itself, the words in it, and what else the voice program needs of a
+/// browser. The calls are those of the module for Windows, and [voice.js](voice.js) has what is behind them. Words come
+/// from the browser, which has every script.
+// Raw: the page takes addresses.
+raw module Faces
+import Devices
+import Os
+import Utf8
+
+foreign sysv "voice" {
+  fn face_open()
+  fn face_size() -> u64
+  fn face_scale() -> u32
+  fn face_wait(until: u64)
+  fn face_take(to: ptr, room: u32) -> u32
+  fn face_shown() -> u32
+  fn face_show(pixels: ptr, step: u32, x: u32, y: u32, w: u32, h: u32)
+  fn text_measure(text: ptr, count: u64, size: u32, bold: u32) -> u64
+  fn text_draw(text: ptr, count: u64, size: u32, bold: u32, to: ptr, w: u32, h: u32) -> u32
+  fn text_caret(text: ptr, count: u64, at_byte: u64, size: u32, bold: u32) -> i32
+  fn text_byte(text: ptr, count: u64, x: i32, size: u32, bold: u32) -> u64
+  fn caret_put(x: i32, y: i32)
+  fn link_show(url: ptr, count: u64) -> u32
+  fn clip_put(text: ptr, count: u64)
+  fn clip_get(to: ptr, room: u64) -> i64
+  fn zone() -> i32
+}
+
+export struct Two { x: i32 = 0 y: i32 = 0 }
+
+export struct Face {
+  window: ptr = null
+  wide: i32 = 0
+  high: i32 = 0
+  scale: u32 = 96
+  is_painted: bool = true
+  strip_painted: bool = true
+  strip_clicked: bool = false
+  focused: bool = true
+  is_closed: bool = false
+}
+
+export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
+  face_open()
+  f.window = address(f)
+  read_size(&f)
+  return true
+}
+
+positional fn read_size(f: &Face) {
+  let size = face_size()
+  let wide = i32((size >> 32) & 0xFFFF)
+  let high = i32(size & 0xFFFF)
+  if wide != f.wide or high != f.high { f.is_painted = false }
+  f.wide = wide
+  f.high = high
+  f.scale = clamp(face_scale(), 72, 960)
+}
+
+export positional fn reveal(f: &Face, shown: bool) { }
+export positional fn is_small(f: Face) -> bool { return face_shown() == 0 }
+export positional fn close(f: &Face) { }
+
+struct Told { kind: u16 code: u16 value: i32 }
+
+/// Takes what has happened into [ring], waiting for something until [until].
+export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
+  face_wait(until = until)
+  read_size(&f)
+  let all = stack([Told; 256])
+  let count = face_take(to = address(all), room = 256)
+  let time = ring.time_at(Os.now_ns())
+  for i in 0..min(count, 256) {
+    let kind = Devices.Kind(all[i].kind) else { continue }
+    if kind == .text {
+      let scalar = u32(max(all[i].value, 0))
+      if scalar < Utf8.scalar_end { let _ = ring.put_scalar(kind = .text, scalar = scalar, time = time) }
+      continue
+    }
+    let _ = ring.put(
+      kind = kind,
+      code = all[i].code,
+      device = if kind == .button or kind == .axis then 1 else 0,
+      value = all[i].value,
+      time = time,
+    )
+  }
+}
+
+/// A page hears no key while another window has the keyboard, so nobody can talk by one behind another program.
+export positional fn is_held(n: u32) -> bool { return face_key(place = n) == 1 }
+foreign sysv "voice" { fn face_key(place: u32) -> u32 }
+
+export positional fn present(f: &Face, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
+  if x < 0 or y < 0 or w <= 0 or h <= 0 or step <= 0 { return }
+  face_show(pixels = address(pixels), step = u32(step), x = u32(x), y = u32(y), w = u32(w), h = u32(h))
+  f.is_painted = true
+}
+
+/// A page has no window above others.
+export positional fn present_strip(f: &Face, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) { }
+export positional fn hide_strip(f: &Face) { }
+export positional fn screen_size() -> Two { return Two() }
+
+export positional fn measure(f: &Face, text: [u8], size: u32, bold: bool) -> Two {
+  let s = text_measure(text = address(text), count = length(text), size = size, bold = if bold then 1 else 0)
+  return Two(x = i32((s >> 32) & 0xFFFF), y = i32(s & 0xFFFF))
+}
+
+export positional fn draw(f: &Face, text: [u8], size: u32, bold: bool, to: &[u8], wide: u32, high: u32) -> bool {
+  if u64(wide) * high > length(to) { return false }
+  return text_draw(
+    text = address(text),
+    count = length(text),
+    size = size,
+    bold = if bold then 1 else 0,
+    to = address(to),
+    w = wide,
+    h = high,
+  ) == 1
+}
+
+export positional fn caret(f: &Face, text: [u8], at_byte: u64, size: u32, bold: bool) -> i32 {
+  return text_caret(
+    text = address(text),
+    count = length(text),
+    at_byte = at_byte,
+    size = size,
+    bold = if bold then 1 else 0,
+  )
+}
+
+export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool) -> u64 {
+  return min(
+    text_byte(text = address(text), count = length(text), x = x, size = size, bold = if bold then 1 else 0),
+    length(text),
+  )
+}
+
+export positional fn put_caret(f: &Face, x: i32, y: i32) { caret_put(x = x, y = y) }
+export positional fn open_link(url: [u8]) -> bool {
+  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
+  return is_web and link_show(url = address(url), count = length(url)) == 1
+}
+export positional fn copy(f: &Face, text: [u8]) { clip_put(text = address(text), count = length(text)) }
+export positional fn paste(f: &Face, to: &[u8]) -> u64 {
+  let count = clip_get(to = address(to), room = length(to))
+  return if count < 0 then 0 else min(u64(count), length(to))
+}
+export positional fn start_with_system(line: [u8], on: bool) -> bool { return false }
+export positional fn program_path(to: &[u8]) -> [u8] { return "" }
+
+export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }
+export positional fn day_of(seconds: u64) -> Day {
+  let shift = i64(zone()) * 60
+  let own = clamp(i64(min(seconds, 1 << 40)) - shift, 0, 1 << 41)
+  let today = i64(min(Os.unix_seconds(), 1 << 40)) - shift
+  return Day(
+    hour = u32(own / 3600 % 24),
+    minute = u32(own / 60 % 60),
+    days = u32(clamp(today / 86400 - own / 86400, 0, 100000)),
+  )
+}
