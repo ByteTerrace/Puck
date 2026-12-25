@@ -12,7 +12,8 @@ export enum What: u8 {
   instruction = 0
   jump = 1             /// An instruction that leads to [Note.label], in its shorter or its longer form.
   bind = 2             /// The label [Note.label] is here. A [Note.number] other than 0 says that a loop begins.
-  align = 3            /// A loop follows: at 16 bytes, and in one line of 64 if it is at most 40 bytes long.
+  /// A loop follows: at that one of the next four multiples of 16 where the processor has least to do.
+  align = 3
   load = 4             /// [Note.a] is to hold [Note.number]. Nothing, if it does already.
   /// The flags are to tell the sign of [Note.a], or only whether it is zero if [Note.member] is 1. Nothing, if they do
   /// already.
@@ -71,7 +72,7 @@ export struct Placed {
 /// The code of a function.
 export struct Finished {
   length: u32
-  line: u32            /// What its first byte has to lie on a multiple of: 16, or 64 for a short loop.
+  line: u32            /// What its first byte has to lie on a multiple of: 16, or 64 if a loop asks for it.
   wrong: u32           /// If not 0, the note before this one fits no row or leads nowhere, and there is no code.
 }
 
@@ -81,6 +82,7 @@ const movabs: u16 = first_of("movabs")
 const ret: u16 = first_of("ret")
 const jmp: u16 = first_of("jmp")
 const test: u16 = first_of("test")
+const cmp: u16 = first_of("cmp")
 /// The number of `xor` in the family of add, which is the first of the rows.
 export const with_xor: u8 = 6
 
@@ -427,30 +429,74 @@ positional fn put_load(t: &Tape, left: &Left, to: u8, number: i64, unread: bool)
 // The opcodes of `nop` for 1 to 8 bytes, the first one in the low byte (Intel SDM Vol. 2, "NOP").
 const idle: [i64] = [0x90, 0x9066, 0x1F0F, 0x401F0F, 0x441F0F, 0x441F0F66, 0x801F0F, 0x841F0F]
 
-// The longest loop that is kept in one line, and the bytes of that. On the Zen 2 of a Steam Deck a loop of up to 37
-// bytes that crosses into another line took up to 0.75 cycles more each time around.
+// The longest loop whose place is chosen, and what Zen 2 keeps of decoded code: entries of up to 8 operations (7-cpu.com)
+// from one line of 64 bytes, where an instruction counts for the line that it ends in. A Steam Deck went through one
+// entry in a cycle: a loop of 10 operations in 51 bytes took 2.1 to 2.3 cycles each time around where that makes two
+// entries and 3.1 where it makes three, at each of the 64 places in a line, and one of 6 operations took 2.0 in one entry
+// and 2.2 to 2.5 in two (2026-12-25).
+const longest_placed: u32 = 128
+// A loop of up to so many bytes stays in one line also where that saves no entry: the gap in front is paid once, and the
+// longer runs of `LongLoops.pop_some` took 7 to 11 % more without it. For longer loops the gap costs more than it gives.
 const short_loop: u32 = 40
 const line: u32 = 64
+const entry: u32 = 8
 
-// How long the loop is that follows the alignment at [i], up to its last jump back, or 0 if it is longer than
-// [short_loop] or none.
-positional fn loop_length(notes: [Note], placed: &[Placed], i: u32) -> u32 {
+// Where the loop ends that follows the alignment at [i]: the note of its last jump back, or 0 if there is none, if
+// another loop lies inside or if it has more than [longest_placed] bytes.
+positional fn loop_end(notes: [Note], placed: &[Placed], i: u32) -> u32 {
   var last: u32 = 0
   var all: u32 = 0
   for k in u64(i) + 1..min(length(notes), length(placed)) {
     let n = notes[k]
+    if n.what == .align { return 0 }
     if last == 0 {
-      if n.what == .jump or n.what == .align { return 0 }
+      if n.what == .jump { return 0 }
       if n.what == .bind and n.number != 0 {
         last = placed[k].field
         if last == 0 { return 0 }
       }
     }
     sat(all += placed[k].size)
-    if all > short_loop { return 0 }
-    if k == last { return all }
+    if all > longest_placed { return 0 }
+    if k == last { return last }
   }
   return 0
+}
+
+positional fn entries(operations: u32) -> u32 { return operations / entry + (if operations % entry == 0 then 0 else 1) }
+
+// What the notes behind [first] up to [last] take where they begin at the byte [from]: eight times the entries, and of a
+// short loop the lines. A comparison and the jump behind it are one operation.
+positional fn weight(notes: [Note], placed: &[Placed], first: u32, last: u32, from: u32) -> u32 {
+  var at = from
+  var now = from / line
+  var count: u32 = 0
+  var all: u32 = 0
+  var lines: u32 = 0
+  for k in u64(first) + 1..min(u64(last) + 1, length(notes), length(placed)) {
+    let n = notes[k]
+    let size = placed[k].size
+    if size == 0 { continue }
+    sat(at += size)
+    let compares = n.what == .sign or (n.what == .instruction and (n.row == cmp or n.row == test))
+    let next = notes[k + 1] else Note()
+    if compares and k < last and next.what == .jump and next.row != jmp { continue }
+    let ends = sat(at - 1) / line
+    if ends != now {
+      if count > 0 {
+        sat(all += entries(count))
+        sat(lines += 1)
+      }
+      now = ends
+      count = 0
+    }
+    sat(count += 1)
+  }
+  if count > 0 {
+    sat(all += entries(count))
+    sat(lines += 1)
+  }
+  return sat(sat(all * 8) + (if sat(at - from) <= short_loop then lines else 0))
 }
 
 /// Writes the code of [notes] to [to], and to [placed] where that of each lies. A [vexed] function has VEX wherever
@@ -497,10 +543,20 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       placed[i].at = at
       if notes[i].what == .align {
         let gap = (16 - (at & 15)) & 15
-        let loop = loop_length(notes, placed, i)
-        let rest = line - ((at + gap) % line)
-        placed[i].size = if loop > rest then gap + rest else gap
-        if loop > 0 { made.line = line }
+        placed[i].size = gap
+        // The first of the four places where the loop takes the least.
+        let last = loop_end(notes, placed, i)
+        let first = weight(notes, placed, i, last, sat(at + gap))
+        var least = first
+        for k: u32 in 1..4 {
+          if last == 0 { break }
+          let more = gap + 16 * k
+          let there = weight(notes, placed, i, last, sat(at + more))
+          if there != first { made.line = line }
+          if there >= least { continue }
+          least = there
+          placed[i].size = more
+        }
       }
       sat(at += placed[i].size)
     }
@@ -570,6 +626,23 @@ example {
   made.wrong == 0 and made.length == 11 and placed[2].at == 4
   load(u64, to) == 0x75FFC18329040348
   to[8] == 0xFB and to[9] == 0xEB and to[10] == 0xF9
+}
+
+// A loop of ten additions and a jump, in 50 bytes. At the byte 16 the jump would lie in the next line, with an entry of its
+// own behind two others, so the loop begins at 32. With three additions less all of it is one entry at 16.
+property(is_shorter: bool) {
+  let last: u32 = if is_shorter then 10 else 13
+  let notes = stack([Note; 14])
+  notes[0] = Note(number = 1000, a = 1, count = 1, numbered = true)
+  notes[1] = Note(what = .align)
+  notes[2] = Note(number = 1, what = .bind)
+  for i: u32 in 3..last { notes[i] = Note(number = if i < 9 then 1000 else -1, a = 1, count = 1, numbered = true) }
+  notes[last] = Note(what = .jump, row = first_of("j$c"), member = 5)
+  let placed = stack([Placed; 14])
+  let to = stack([u8; 128])
+  let made = assemble(notes = notes[0..last + 1], vexed = false, to = to, placed = placed, labels = stack([u32; 1]))
+  made.wrong == 0 and made.line == 64
+  placed[0].size == 6 and placed[2].at == (if is_shorter then 16 else 32)
 }
 
 // xor ecx, ecx in front of the label that a loop goes back to: add ecx, -1; jne.
