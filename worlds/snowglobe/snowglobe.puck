@@ -15,12 +15,23 @@ const turning: u32 = 150         // ticks of a turn: over in 45, held for 60, ba
 const glass: fixed64 = 0.9       // radius of the glass
 const floor_at: fixed64 = -0.62  // where snow comes to rest
 const layer: fixed64 = 0.006     // how much a flake raises its heap
+const beach: fixed64 = 0.54      // how far from the middle the penguin goes before it turns round
 // Sine and cosine of the four degrees that the globe turns in a tick: 45 ticks are half a turn.
 const step_sin: fixed64 = 0.0697564737
 const step_cos: fixed64 = 0.9975640503
 
 // A flake never leaves the glass: its type says so, and the checker holds every assignment to it.
 struct Flake { pos: fixed64x2 in -0.9..=0.9 way: fixed64x2 in -0.05..=0.05 rests: bool }
+
+// The penguin walks to and fro among the firs, on top of the snow. `faces` is 1 where it looks to the right, and goes
+// through 0 while it turns round.
+struct Penguin {
+  at: fixed64 in -0.54..=0.54
+  up: fixed64 in 0..=1
+  faces: fixed64 in -1..=1
+  left: bool
+  steps: u32 in 0..48
+}
 
 input shake: Gamepads.Gamepad
 random sky
@@ -29,6 +40,7 @@ state {
   heap: [u8; columns]
   glow: [u8; lamps]
   want: [u8; lamps]
+  penguin: Penguin = Penguin(at = -0.3, up = 0, faces = 1, left = false, steps = 0)
   // Sine and cosine of the angle at which the globe stands: (0, 1) is upright.
   lean: fixed64x2 in -1..=1 = (0, 1)
   spin: u32 in 0..=turning = 0
@@ -75,7 +87,31 @@ tick {
       if flakes[i].rests { sat(heap[column(x = flakes[i].pos.x)] += 1) }
     }
   }
+  // The penguin goes six seconds and looks at the snow for two. While the globe turns it holds on to the floor.
+  let goes = upright and age % 480 < 360
+  let heel = heap[column(x = penguin.at)]
+  penguin.up = clamp(penguin.up + clamp(fixed64(heel) * layer - penguin.up, -0.002, 0.002), 0, 1)
+  penguin.faces = clamp(penguin.faces + (if penguin.left then -0.08 else 0.08), -1, 1)
+  if goes {
+    penguin.steps = (penguin.steps + 1) % 48
+    penguin.at = clamp(penguin.at + penguin.faces * 0.0014, -beach, beach)
+    if penguin.at == beach { penguin.left = true }
+    if penguin.at == -beach { penguin.left = false }
+  } else {
+    penguin.steps = 0
+  }
+  // Each step kicks up the flake that lies on top where the foot comes down.
+  var kicks = goes and penguin.steps % 12 == 0
   for i in 0..count {
+    if kicks and flakes[i].rests {
+      let c = column(x = flakes[i].pos.x)
+      let is_top = flakes[i].pos.y + layer / 2 >= floor_at + fixed64(heap[c]) * layer - layer
+      if is_top and abs(flakes[i].pos.x - penguin.at) < 0.03 {
+        flakes[i].rests = false
+        flakes[i].way = (penguin.faces * 0.005, 0.009)
+        kicks = false
+      }
+    }
     if flakes[i].rests and upright { continue }
     var way = flakes[i].way
     if starts {
@@ -265,6 +301,53 @@ pass star: graphics(screen, blend = add) {
     let ray = arms(p = turned(p = place, turns = 0.25))
     let shine = (1 - far) * (0.25 + 0.75 * (1 - smoothstep(0, 0.16, ray)))
     return ((1, 0.74, 0.2) * shine * (0.75 + 0.25 * cos_turns(beats)), 0)
+  }
+  draw 3
+}
+
+// Whether `p` lies in the ellipse about `middle` that is `wide` to a side and `high` upward.
+fn is_in(p: float32x2, middle: float32x2, wide: float32, high: float32) -> bool {
+  let x = (p.x - middle.x) / wide
+  let y = (p.y - middle.y) / high
+  return x * x + y * y < 1
+}
+
+// The penguin, for the machine that runs Linux. Its scarf has the colour and the brightness of that machine's bulb, the
+// second one on the tall fir. It waddles as it goes, and throws up its flippers while the globe stands on its head.
+pass bird: graphics(screen) {
+  vertex(i: vertex_index) -> (position, place: float32x2, ink: float32x3, flaps: float32) {
+    let q = square(at = corner(i))
+    let stride = float32(shown(penguin.steps)) / 48
+    let leans = turned(p = (q.x, q.y + 1), turns = sin_turns(stride) * 0.018)
+    let from_foot = (leans.x * 0.11 * shown(penguin.faces), leans.y * 0.11 + abs(sin_turns(stride)) * 0.005)
+    let p = from_foot + (shown(penguin.at), shown(penguin.up) - 0.628)
+    let ink = hue(turns = 2.1) * (0.7 + 0.3 * float32(shown(glow[10])) / 255)
+    let flaps: float32 = if shown(spin) > 0 then 1 else 0
+    return ((seen(p = p, lean = shown(lean), size = screen_size), 0, 1), q, ink, flaps)
+  }
+  fragment(place: float32x2, ink: float32x3, flaps: float32) -> color0 {
+    let p = place
+    // From the front to the back: the beak, the eye, the scarf, the belly, the feet, the coat.
+    if is_in(p = p, middle = (0.36, 0.52), wide = 0.2, high = 0.075) { return (1, 0.42, 0.03, 1) }
+    if is_in(p = p, middle = (0.16, 0.62), wide = 0.05, high = 0.06) { return (0.01, 0.01, 0.02, 1) }
+    if is_in(p = p, middle = (0.15, 0.6), wide = 0.12, high = 0.14) { return (0.9, 0.92, 0.96, 1) }
+    if is_in(p = p, middle = (0.02, 0.3), wide = 0.36, high = 0.085) { return (ink, 1) }
+    if is_in(p = p, middle = (-0.24, 0.1), wide = 0.075, high = 0.2) { return (ink * 0.8, 1) }
+    if is_in(p = p, middle = (0.13, -0.28), wide = 0.32, high = 0.52) { return (0.86, 0.89, 0.95, 1) }
+    let foot = is_in(p = p, middle = (0.24, -0.88), wide = 0.23, high = 0.09)
+        or is_in(p = p, middle = (-0.14, -0.88), wide = 0.23, high = 0.09)
+    if foot { return (1, 0.42, 0.03, 1) }
+    let high = -0.2 + flaps * 0.42
+    let flipper = is_in(
+      p = turned(p = (abs(p.x) - 0.5, p.y - high), turns = 0.06 + flaps * 0.3),
+      middle = (0, 0),
+      wide = 0.09,
+      high = 0.36,
+    )
+    let coat = is_in(p = p, middle = (0, -0.3), wide = 0.48, high = 0.62)
+        or is_in(p = p, middle = (0.04, 0.52), wide = 0.3, high = 0.34)
+    if not coat and not flipper { discard }
+    return (0.035, 0.05, 0.12, 1)
   }
   draw 3
 }

@@ -12,13 +12,17 @@ puckc run worlds/snowglobe
 Every 20 seconds the globe turns head over heels, as a hand would turn it: the water goes round with the glass and
 takes the snow along, and then it snows again. Any button of a gamepad turns it at once. The left stick is a draught.
 
+A penguin lives there, for the machine that runs Linux. It goes to and fro on top of the snow, stops now and then to
+look at it, and kicks up a flake where its foot comes down. When the globe stands on its head it holds on to the floor
+and throws up its flippers. Its scarf has the colour of the Steam Machine's bulb.
+
 What is simulation and what is not:
 
 - The snow is simulation. A flake's type says that it never leaves the glass, and the checker holds every assignment
-  to that. The heaps on the floor, the turn of the globe and the brightness of each bulb are simulation too, so after
+  to that. The heaps on the floor, the turn of the globe, the way of the penguin and the brightness of each bulb are simulation too, so after
   any number of ticks the same flakes lie in the same places on every machine: `puckc states` plays ten minutes of it
   and compares what it holds with [spec/states.txt](../../spec/states.txt).
-- The six arms of a flake, the colours that run along the fibres, the beat of the star and the light of a window on
+- The waddle of the penguin, the six arms of a flake, the colours that run along the fibres, the beat of the star and the light of a window on
   the glass are presentation.
 
 The four largest bulbs hang lowest on the tall fir: one for the Deck, one for the Steam Machine, one for the 2060 and
