@@ -375,7 +375,8 @@ outside `.puck` files separately.
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
   the program does not. Only `lookup` proves a read stays in an
   immutable table.
-- **Allocation.** A result can reuse a dying operand’s register. Check
+- **Allocation.** A result can reuse a dying operand’s register, and so can
+  a register that a [form](../compiler/forms.puck) takes for itself. Check
   every operand and address still to be read before overwriting it.
   Include implicit writes to `rdx`. Check displacements after adding the
   frame offset and for each word of a multiword operand.

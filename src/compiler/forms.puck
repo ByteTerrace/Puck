@@ -13,8 +13,12 @@
 ///   value goes into the one behind the `/`. `~` says that the way to here does not pass the instruction that wrote
 ///   `d`.
 /// - `mov` without a size moves anything anywhere, and leaves the flags alone. `take d a b` is `mov d a`, but it goes
-///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on. With `?` it does so only
-///   where the operation adds.
+///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on. `take t a b` moves nothing
+///   where `a` lives in a register, the operation is the last to read it, and no other operand is the same value: the
+///   register of `a` is `t` from there on. If that holds of `b` alone, it is the one of `b`, and the two have changed
+///   places. What follows reads `b` once, and neither after that. A text that has `t` so each time has no register of
+///   its own for it, so none is `t` before the first `take`: one that was named by then stays the text's own. With `?`
+///   they change places only where the operation adds.
 /// - `sign` has the flags tell the sign of a register, or with `?` only whether it is zero if the operation says 1, and
 ///   nothing where they do. A digit with a `:` is a label, `loop` puts one that so many turns come back to, and what
 ///   follows `--` stands behind the function.
@@ -468,7 +472,7 @@ const texts: [Named] = [
   (.test, "test.s a b"),
   (.sign, "sign?.s a"),
   (.test_vector, "ptest.s a a"),
-  (.same_pair, "mov t a; xor t c; mov u b; xor u f; or t u"),
+  (.same_pair, "take t a c; xor t c; take u b f; xor u f; or t u"),
   (.less_pair, "cmp a/t c; mov t b; sbb t f"),
   (.compare_float, "ucomiss.4 a b"),
   (.zero, "xor.4 d d"),
@@ -525,8 +529,8 @@ const texts: [Named] = [
   (.pair_signed, "jo 1; 2:; --; 1:; sar e 63; mov d e; btc e 63; jmp 2"),
   (.pair_unsigned, "jb 1; 2:; --; 1:; mov d n; mov e d; jmp 2"),
   (.pair_product, "mov rdx a; mulx t v c"),
-  (.pair_across, "mov u b; imul u c; add t u"),
-  (.pair_across_too, "mov u f; imul u a; add t u"),
+  (.pair_across, "take u b c; imul u c; add t u"),
+  (.pair_across_too, "take u f a; imul u a; add t u"),
   (.pair_give, "mov d v; mov e t"),
   (.pair_least, "mov d a; mov e b; cmp d c; mov t e; sbb t f; cmovo? d c; cmovo? e f"),
   (.pair_up, "mov d a; mov e b; shld e d n; shl d n"),
@@ -599,8 +603,8 @@ const texts: [Named] = [
   // Of a bit in memory `bt` with a register would read any word there.
   (.test_bit, "bt.s !a b"),
   (.test_zero, "test.s a a"),
-  (.zero_pair, "mov t a; or t b"),
-  (.same_low, "mov t a; xor t c; or t b"),
+  (.zero_pair, "take t a b; or t b"),
+  (.same_low, "take t a c; xor t c; or t b"),
   // Nothing before the read is still under way when it is made, and nothing behind it has begun.
   (.stamp, "lfence.4; rdtsc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
   (.stamp_counter, "mov.4 rcx n; lfence.4; rdpru.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),

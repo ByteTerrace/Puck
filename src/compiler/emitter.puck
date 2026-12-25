@@ -48,7 +48,7 @@ export enum Fault: u32 {
   places = 2           /// [Registers.Choice.fault] says it.
   frame = 3            /// The frame of [Code.frame] bytes is too large for the processor.
   instruction = 4      /// [Code.wrong] is a note for which there is no instruction.
-  temps = 5            /// Operation [Code.step] takes more registers for itself than it asked for.
+  temps = 5            /// Operation [Code.step] needs more than it asked for ([Writer.lacks]).
   moves = 6            /// The moves of operation [Code.step] need room in the frame that [Registers] did not keep.
 }
 
@@ -139,19 +139,22 @@ positional fn moves(o: Operations.Operation) -> bool {
           or c == .packed)
 }
 
-// Whether two selects stand behind each other that compare the same, so that the flags serve both.
+// How many of its operands a select compares: two, or the four words of two pairs.
+positional fn compared(o: Operations.Operation) -> u32 { return if o.from == .i128 or o.from == .u128 then 4 else 2 }
+
+// Whether two selects stand behind each other that compare the same, so that the flags of the first serve both where
+// they still tell of it behind it.
 positional fn together(f: &Operations.Function, a: Operations.Operation, b: Operations.Operation) -> bool {
   if a.code != .select or b.code != .select or a.op != b.op or a.from != b.from { return false }
   if (a.traits ^ b.traits) & (.tests | .bit) != .none { return false }
-  let count: u32 = if a.from == .i128 or a.from == .u128 then 4 else 2
   let first = Operations.used(a, &f)
   let second = Operations.used(b, &f)
-  for k in 0..count {
+  for k in 0..compared(a) {
     let x = first[k] else { return false }
     let y = second[k] else { return false }
     if x.value != y.value or x.number != y.number { return false }
   }
-  return true
+  return Choices.leaves_flags(&f, a)
 }
 
 positional fn places_of(f: &Operations.Function, span: Spans.Span) -> [Operations.Place] {
@@ -199,7 +202,16 @@ positional fn ask(w: &Writer.Work, i: u32) {
   if moves(o) { step.traits = step.traits | .moves }
   if i > 0 {
     let before = w.f.operations[i - 1] else o
-    if together(&w.f, before, o) { step.traits = step.traits | .beside }
+    if together(&w.f, before, o) {
+      step.traits = step.traits | .beside
+      // It reads nothing of what the one before it compared. The words of two pairs are no uses of it, then: that one
+      // takes the register of a word for its own where it is the last to read the word. Two words stay uses of both:
+      // `cmp` writes neither, and where they ended a step sooner, the second choice no longer found its number in the
+      // register that the first one had loaded it into, which made 343 more moves in the compiler's own program.
+      if compared(o) == 4 {
+        for k in 0..4 { if let own = &w.asked[u64(o.first) + o.defines + k] { own.value = Machine.nothing } }
+      }
+    }
   }
   if w.f.ordered and (o.code == .load or any(for u in w.uses { Operations.is_memory(u) })) {
     step.traits = step.traits | .reads

@@ -12,7 +12,12 @@
 ///
 /// A step takes a value from its slot if it can. Where it asks for a register, [Reload] names one that is free there.
 /// If none is, the scan runs again and keeps one free at that step.
+///
+/// A step that would have the register of an operand be one of its own ([Machine.Take]) learns where it is the last to
+/// read that value ([Given.lent]). Where it always is, it has no register of its own, and the function saves none for
+/// it.
 module Registers
+import Arenas
 import Lists
 import Lives
 import Machine
@@ -30,11 +35,16 @@ export positional struct Reload { value: u32 register: u32 before: bool after: b
 
 /// What a step gets.
 export struct Given {
-  temps: u32           /// Its registers for itself stand from here on in `Choice.temps`, the general ones first.
+  /// Its registers for itself stand from here on in `Choice.temps`, the general ones first. `Machine.nothing` stands
+  /// for one that it has from an operand each time, and so not at all.
+  temps: u32
   reloads: u32         /// Its reloads stand from here on in `Choice.reloads`,
   count: u32           /// as many as this.
   /// The registers that a copy, a call, a return or the start may use between: they hold no value there.
   free: u32
+  /// The registers of operands that it has for its own once it has read them, one for each [Machine.Take] that finds
+  /// one: nothing needs the value behind it.
+  lent: u32 = 0
 }
 
 /// Why there is no choice.
@@ -285,9 +295,7 @@ positional fn put(w: &Work, v: u32, own: u32) {
   )
   if own != 0 {
     w.supply.push(&w.placed, v)
-  } else if v >= w.temps {
-    w.fail(.temp, w.life(v).start / 2)
-  } else {
+  } else if v < w.temps {
     // [settle] says where, when all registers are given.
     w.made.slots = sat(w.made.slots + value.shape.slots)
   }
@@ -368,6 +376,7 @@ positional fn place(w: &Work, v: u32) {
     for one in w.placed.used() { if w.value(one).own == best and w.lives.meet(own, w.life(one)) { w.put(one, 0) } }
   }
   w.put(v, best)
+  if best == 0 and v >= w.temps { w.fail(.temp, own.start / 2) }
 }
 
 // Gives every value and every register that a step needs for itself its place, the general ones first.
@@ -399,8 +408,9 @@ positional fn scan(w: &Work) {
   for v in 0..length(values) {
     let one = w.value(values[v].one)
     values[v].own = one.own
-    w.made.saved = w.made.saved | one.own
+    if v < w.temps { w.made.saved = w.made.saved | one.own }
   }
+  w.lend()
 }
 
 // ---- the slots
@@ -570,6 +580,24 @@ positional fn longest(w: &Work, open: u32, n: u32) -> u32 {
   return pick(left, false)
 }
 
+// How many of the steps behind the step `n` find the value `v`, which that writes, still in the register `own` when
+// they read it: those before something else takes `own`, before a step that leaves nothing in a register or writes
+// `v` anew, and as far as [longest] looks.
+positional fn served(w: &Work, own: u32, v: u32, n: u64) -> u32 {
+  let steps = w.f.steps
+  var count: u32 = 0
+  for j in n..length(steps) {
+    let s = steps[j]
+    if j == n { continue }
+    if 2 * (j - n) > far or s.what.takes_slots() or s.what == .jump { break }
+    if s.what == .label and (w.targets[s.label] else true) { break }
+    if (w.taken[2 * j] else 0) & own != 0 { break }
+    if any(for u in s.used(&w.f) where u.value == v) { sat(count += 1) }
+    if (w.taken[2 * j + 1] else 0) & own != 0 or any(for d in s.defined(&w.f) where d.value == v) { break }
+  }
+  return count
+}
+
 // Names a register for each value in the frame that a step takes only in one. Where none is free, it keeps one free
 // there for the next round. Returns whether all have one. Up to the next copy, call, jump or label that something goes
 // to, a value is not read again from its slot as long as nothing takes the register that it had.
@@ -592,7 +620,7 @@ positional fn reload(w: &Work) -> bool {
     for _ in 0..u32(s.temps) + s.vector_temps {
       let temp = w.value(sat(w.temps + made.temps.count)).own
       held = held | temp
-      w.supply.push(&made.temps, wrap(tzcnt(temp)))
+      w.supply.push(&made.temps, if temp != 0 then wrap(tzcnt(temp)) else Machine.nothing)
     }
     if made.slots == 0 or (s.what == .label and not (w.targets[s.label] else true)) { continue }
     if s.what.takes_slots() or s.what == .label or s.what == .jump {
@@ -622,11 +650,24 @@ positional fn reload(w: &Work) -> bool {
           if u.value == r.value { open = open & ~w.during(first, d) }
         }
       }
-      // The one that it still is in. What is only written may take the one that the first input was read into.
+      // The one that it still is in. What is only written may take the register of an input that the step would like
+      // it to share, one that ends here or that was read into one: the step is shorter then. It does so unless fewer of
+      // the steps that read it find it there than in the register where it stays the longest. Or it takes the one that
+      // the first input was read into.
       var near = w.still(r.value)
       if not r.before {
         near = 0
-        if let u = used[0] { if w.in_slot(u.value) { near = w.during(first, u.value) } }
+        var most = Machine.nothing
+        for i in 0..min(length(defined), 2) {
+          if defined[i].value != r.value { continue }
+          for u in used {
+            let own = open & w.during(first, u.value)
+            if near != 0 or own == 0 or u.asks & (if i == 0 then .like_first else .like_second) == .none { continue }
+            if most == Machine.nothing { most = w.served(w.longest(open, wrap(n)), r.value, n) }
+            if w.served(own, r.value, n) >= most { near = own }
+          }
+        }
+        if near == 0 { if let u = used[0] { if w.in_slot(u.value) { near = w.during(first, u.value) } } }
       }
       let mine = if open & near != 0 then open & near else w.longest(open, wrap(n))
       if mine == 0 {
@@ -713,6 +754,66 @@ positional fn circles(w: &Work, s: Machine.Step) -> bool {
 positional fn slot_of(w: &Work, v: u32) -> u32 { return if w.in_slot(v) then w.value(v).slot else Machine.nothing }
 
 positional fn in_slot(w: &Work, v: u32) -> bool { return v < w.temps and w.value(v).own == 0 }
+
+// Whether something needs the value `v` at the point `at`.
+positional fn is_needed(w: &Work, v: u32, at: u32) -> bool {
+  var found = false
+  each_range(w = &w, v = w.value(v).one, do = (from, to) { if from <= at and at < to { found = true } })
+  return found
+}
+
+// The register of the use `k` of the step `n` if its `take` may have it for its own, or 0. The value lives there, and no
+// other operand is that value but the two of the `take`, which are read no later than the register is written. Nothing
+// needs it while the step writes, or only one of the first two values that the step defines, made one with it: a
+// number that a loop works on in place. The step writes that behind all that it reads here too, since a text that
+// names its register after it wrote a result says so of the two ([Machine.Ask.after_first]), and `join` keeps such
+// values apart. It has nothing from an operand that it writes anew itself, of which no step says when it reads it.
+positional fn lender(w: &Work, n: u64, take: Machine.Take, k: u8) -> u32 {
+  let s = w.f.steps[n] else { return 0 }
+  let used = s.used(&w.f)
+  let defined = s.defined(&w.f)
+  let o = used[k] else { return 0 }
+  if o.value == Machine.nothing { return 0 }
+  let own = w.value(o.value)
+  if own.own & 0xFFFF == 0 { return 0 }
+  for j in 0..length(used) { if j != take.first and j != take.second and used[j].value == o.value { return 0 } }
+  let begins = any(for i in 0..min(length(defined), 2) where defined[i].value != o.value
+      and w.value(defined[i].value).one == own.one)
+  return if begins or not w.is_needed(o.value, wrap(2 * n + 1)) then own.own else 0
+}
+
+// Says for each step which operands its `take`s have their registers from, when every value has its place. A register
+// of its own that each `take` of it has from an operand is given back: the step names it nowhere. The others are
+// among those that the function saves.
+positional fn lend(w: &Work) {
+  let steps = w.f.steps
+  var first = w.temps
+  for n in 0..length(steps) {
+    let s = steps[n]
+    var lent: u32 = 0
+    var taken: u32 = 0         // The registers of its own that a `take` names, a bit each,
+    var moved: u32 = 0         // and those that one of them gets by `mov`.
+    for turn in 0..2 {
+      let take = if turn == 0 then s.take else s.next_take
+      if take.temp == Machine.nowhere { continue }
+      var from = w.lender(n, take, take.first)
+      if from == 0 { from = w.lender(n, take, take.second) }
+      lent = lent | from
+      taken = taken | (1u32 << (take.temp & 3))
+      if from == 0 { moved = moved | (1u32 << (take.temp & 3)) }
+    }
+    if let given = &w.made.given[n] { given.lent = lent }
+    for k in 0..u32(s.temps) + s.vector_temps {
+      let v = sat(first + k)
+      if k < min(s.temps, 4) and ((taken & ~moved) >> k) & 1 != 0 {
+        w.put(v, 0)
+      } else {
+        w.made.saved = w.made.saved | w.value(v).own
+      }
+    }
+    first = sat(first + (u32(s.temps) + s.vector_temps))
+  }
+}
 
 // ---- all of it
 
@@ -836,4 +937,98 @@ export positional fn choose(f: &Machine.Function, to: &Choice, from: &Memory.Sou
   if second.fault != .none or second.spilled > to.spilled / 2 { return }
   to = second
   to.order = order
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  // The start defines the values 0 to 7. Step 1 makes the value 8 of 7 and 6, and would have it share the register of
+  // either, as it would a register of its own. Step 2 reads 7 and the first five, which the return needs behind a
+  // call, as it does 8.
+  let operands = stack([Machine.Operand; 23])
+  for v: u32 in 0..8 { operands[v] = Machine.Operand(v) }
+  operands[8] = Machine.Operand(8, Machine.nowhere, .register)
+  operands[9] = Machine.Operand(7, Machine.nowhere, .like_first)
+  operands[10] = Machine.Operand(6, Machine.nowhere, .like_first)
+  operands[11] = Machine.Operand(7)
+  operands[17] = Machine.Operand(8)
+  for v: u32 in 0..5 {
+    operands[12 + v] = Machine.Operand(v)
+    operands[18 + v] = Machine.Operand(v)
+  }
+  let shapes = stack([Machine.Shape; 9])
+  for v in 0..9 { shapes[v] = Machine.Shape() }
+  let steps = stack([Machine.Step; 5])
+  steps[0] = Machine.Step(first = 0, defines = 8, uses = 0, what = .enter)
+  steps[1] = Machine.Step(
+    first = 8,
+    defines = 1,
+    uses = 2,
+    temps = 1,
+    take = Machine.Take(temp = 0, first = 0, second = 1),
+  )
+  steps[2] = Machine.Step(first = 11, defines = 0, uses = 6)
+  steps[3] = Machine.Step(first = 17, defines = 0, uses = 0, what = .call)
+  steps[4] = Machine.Step(first = 17, defines = 0, uses = 6, what = .leave)
+  let f = stack(Machine.Function)
+  f = Machine.Function(steps = steps, operands = operands, shapes = shapes, labels = 0)
+  let made = stack(Choice)
+  solve(&f, &made, &arena.source)
+  let given = made.given[1] else Given(temps = 0, reloads = 0, count = 0, free = 0)
+  let reload = made.reloads.used()[given.reloads] else Reload(0, Machine.nothing, false, false)
+  let to = made.homes[8] else Home()
+  let on = made.homes[7] else Home()
+  let ends = made.homes[6] else Home()
+  // The value 8 lives in the frame. Of the two only 6 ends at step 1: the step has its register for its own, and none
+  // beside it, and has 8 there though another one is free that comes before it.
+  made.fault == .none and not to.in_register and on.in_register and ends.in_register
+  given.lent == 1u32 << (ends.number & 31) and (made.temps.used()[given.temps] else 0) == Machine.nothing
+  given.count == 1 and reload.value == 8 and reload.register == ends.number
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  // A loop. The start defines the values 0 to 8, which take every register that a call may change. In each turn step
+  // 2 makes the value 9 of 8 and 7 and would have the register of either for its own, the copy behind it gives 8 what
+  // 9 is, and the branch goes back. The return reads all nine.
+  let operands = stack([Machine.Operand; 23])
+  for v: u32 in 0..9 {
+    operands[v] = Machine.Operand(v)
+    operands[14 + v] = Machine.Operand(v)
+  }
+  operands[9] = Machine.Operand(9)
+  operands[10] = Machine.Operand(8)
+  operands[11] = Machine.Operand(7)
+  operands[12] = Machine.Operand(8)
+  operands[13] = Machine.Operand(9)
+  let shapes = stack([Machine.Shape; 10])
+  for v in 0..10 { shapes[v] = Machine.Shape() }
+  let steps = stack([Machine.Step; 6])
+  steps[0] = Machine.Step(first = 0, defines = 9, uses = 0, what = .enter)
+  steps[1] = Machine.Step(first = 0, defines = 0, uses = 0, what = .label)
+  steps[2] = Machine.Step(
+    first = 9,
+    defines = 1,
+    uses = 2,
+    temps = 1,
+    take = Machine.Take(temp = 0, first = 0, second = 1),
+  )
+  steps[3] = Machine.Step(first = 12, defines = 1, uses = 1, what = .copy)
+  steps[4] = Machine.Step(first = 0, defines = 0, uses = 0, what = .branch)
+  steps[5] = Machine.Step(first = 14, defines = 0, uses = 9, what = .leave)
+  let f = stack(Machine.Function)
+  f = Machine.Function(steps = steps, operands = operands, shapes = shapes, labels = 1)
+  let made = stack(Choice)
+  solve(&f, &made, &arena.source)
+  let given = made.given[2] else Given(temps = 0, reloads = 0, count = 0, free = 0)
+  let turned = made.homes[8] else Home()
+  let next = made.homes[9] else Home()
+  let on = made.homes[7] else Home()
+  // The values 8 and 9 are one, in one register. Step 2 has that for its own once it has read it, though the value
+  // that it defines needs it then, and not the one of 7, which the next turn reads. So it has none beside it, and the
+  // function saves none.
+  made.fault == .none and turned.in_register and on.in_register and next == turned
+  given.lent == 1u32 << (turned.number & 31) and (made.temps.used()[given.temps] else 0) == Machine.nothing
+  made.saved == 0
 }
