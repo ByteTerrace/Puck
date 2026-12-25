@@ -3,22 +3,57 @@
 ///
 ///     opus_trials decode <packets> <samples> <rate> <channels>
 ///
-/// It writes the samples, tells how many packets ended in another state than the file says, and ends with 1 if one did.
+///     opus_trials encode <samples> <packets> <rate> <channels> <use> <samples in a packet> <bits> <how> <effort> <loss>
+///
+///     opus_trials lose <packets> <samples> <rate> <channels> <losses> <repairs>
+///
+/// The first writes the samples, tells how many packets ended in another state than the file says, and ends with 1 if
+/// one did. The second does the opposite. The use is 0 for talk, 1 for sound and 2 for quick, and `how` adds up 1 for
+/// packets of one length, 2 for bounded ones, 4 for repairs and 8 for pauses. The third decodes without the packets for
+/// which the file of losses has a `1`, one letter for each packet, and uses what the packet behind a missing one says
+/// of it if the last word is 1.
 raw module OpusTrials takes Arenas, Bytes, Cpu, Faults, Gates, Memory, Os, Pages
 import Arenas
 import OpusDecoder
+import OpusEncoder
+import OpusPackets
 import Os
 import Pages
 import Texts
 
-struct Room { decoder: OpusDecoder.Decoder packet: [u8; 65536] samples: [i16; 11520] }
+struct Room {
+  decoder: OpusDecoder.Decoder
+  encoder: OpusEncoder.Encoder
+  packet: [u8; 65536] samples: [i16; 11520]
+}
 
 entry(start: ptr) -> u32 {
-  let words = stack([[u8]; 6])
-  let kept = stack([[u8; 1024]; 6])
-  for i in 0..6 { words[i] = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" }
+  let words = stack([[u8]; 11])
+  let kept = stack([[u8; 1024]; 11])
+  for i in 0..11 { words[i] = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" }
   if words[0] == "decode" { return decode(&kept[1], &kept[2], number(words[3]), number(words[4])) }
-  let _ = Os.warn(text = "opus_trials decode <packets> <samples> <rate> <channels>\n")
+  if words[0] == "encode" {
+    let ask = stack(Ask)
+    ask.rate = number(words[3])
+    ask.channels = number(words[4])
+    ask.use = if words[5] == "0" then .talk else if words[5] == "1" then .sound else .quick
+    ask.count = number(words[6])
+    let how = number(words[8])
+    ask.how = OpusEncoder.Settings(
+      bits = clamp(number(words[7]), 500, 510000),
+      is_even = how & 1 != 0,
+      is_bounded = how & 2 != 0,
+      effort = clamp(number(words[9]), 0, 10),
+      repairs = how & 4 != 0,
+      loss = clamp(number(words[10]), 0, 100),
+      pauses = how & 8 != 0,
+    )
+    return encode(&kept[1], &kept[2], ask)
+  }
+  if words[0] == "lose" {
+    return lose(&kept[1], &kept[2], number(words[3]), number(words[4]), &kept[5], words[6] == "1")
+  }
+  let _ = Os.warn(text = "opus_trials decode|lose <packets> <samples> <rate> <channels> ...\n")
   return 2
 }
 
@@ -86,4 +121,101 @@ positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32)
   told("with another state behind them ", other)
   told("ns a packet ", time / max(count, 1))
   return if other == 0 and refused == 0 then 0 else 1
+}
+
+positional fn lose(
+  from: [u8; 1024],
+  to: [u8; 1024],
+  rate: u32,
+  channels: u32,
+  losses: [u8; 1024],
+  repairs: bool,
+) -> u32 {
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 20) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  if not own.decoder.open(rate = rate, channels = channels) { return 2 }
+  let packets = Os.open_read(path = address(from))
+  let missing = Os.open_read(path = address(losses))
+  let _ = Os.remove(path = address(to))
+  let samples = Os.open_over(path = address(to))
+  if packets == 0 or missing == 0 or samples == 0 { return 1 }
+  var lost: u32 in 0..=1000 = 0
+  var last: u32 in 0..=OpusDecoder.samples_most = 0
+  let head = stack([u8; 8])
+  while read_all(packets, &head) unbounded {
+    let bytes = highest_first(head[0..4])
+    let packet = &own.packet[0..bytes] else { return 1 }
+    if not read_all(packets, &packet) { return 1 }
+    let mark = stack([u8; 1])
+    if bytes == 0 or (read_all(missing, &mark) and mark[0] == "1"[0]) {
+      lost = min(lost + 1, 1000)
+      continue
+    }
+    for i in 0..=lost {
+      let is_last = i == lost
+      let mends = repairs and i + 1 == lost and OpusPackets.has_repair(packet)
+      var given: [u8] = ""
+      if is_last or mends { given = own.packet[0..bytes] }
+      let made = own.decoder.decode(
+        packet = given,
+        pcm = &own.samples,
+        most = if is_last then OpusDecoder.samples_most else last,
+        is_repair = mends,
+      )
+          else 0
+      let done = own.samples[0..u64(made) * channels] else { return 1 }
+      let _ = Os.write(file = samples, bytes = view_from_pointer([u8], address(done), size(done)))
+      last = min(made, OpusDecoder.samples_most)
+    }
+    lost = 0
+  }
+  Os.close(file = samples)
+  return 0
+}
+
+struct Ask {
+  rate: u32 = 48000
+  channels: u32 = 1
+  use: OpusEncoder.Use = .talk
+  count: u32 = 960
+  how: OpusEncoder.Settings = OpusEncoder.Settings()
+}
+
+positional fn encode(from: [u8; 1024], to: [u8; 1024], ask: Ask) -> u32 {
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 20) { return 1 }
+  let own = &room([Room; 1], &arena.source)[0] else { return 1 }
+  let e = &own.encoder
+  if not e.open(rate = ask.rate, channels = ask.channels, use = ask.use) { return 2 }
+  e.set(how = ask.how)
+  let samples = Os.open_read(path = address(from))
+  let _ = Os.remove(path = address(to))
+  let packets = Os.open_over(path = address(to))
+  if samples == 0 or packets == 0 { return 1 }
+  let pcm = &own.samples[0..u64(ask.count) * ask.channels] else { return 2 }
+  var count: u64 = 0
+  var bytes: u64 = 0
+  var time: u64 = 0
+  while read_all(samples, &view_from_pointer(&[u8], address(pcm), size(pcm))) unbounded {
+    let begun = Os.now_ns()
+    let made = e.encode(pcm = pcm, to = &own.packet[0..1500]) else { return 1 }
+    wrap(time += Os.now_ns() - begun)
+    let head = stack([u8; 8])
+    store(u32, head[0..4], bswap(made))
+    store(u32, head[4..8], bswap(e.range_final))
+    let _ = Os.write(file = packets, bytes = head)
+    let _ = Os.write(file = packets, bytes = own.packet[0..made] else "")
+    wrap(count += 1)
+    wrap(bytes += made)
+  }
+  Os.close(file = packets)
+  told("packets ", count)
+  told("bytes ", bytes)
+  told("ns a packet ", time / max(count, 1))
+  return 0
 }

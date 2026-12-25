@@ -1,4 +1,5 @@
-/// See the reference.
+/// Turns speech into pulses, with the noise that this makes put where the voice covers it (§5.2.3.8 of RFC 6716). See
+/// `NOTICE.md`.
 module SilkNsq
 
 /// See `NSQ_del_dec_struct` of the reference.
@@ -590,31 +591,31 @@ export positional fn nsq_del_dec(
       ps_indices.signal_type,
       decision_delay,
     )
-    let pulses_6 = &pulses[pulses_at..] else { return }
-    let xq_7 = &nsq.xq[pxq_at..] else { return }
-    let pred_coef_q12_8 = pred_coef_q12[a_q12_at..] else { return }
-    let ltpcoef_q14_9 = ltpcoef_q14[b_q14_at..] else { return }
-    let ar_q13_10 = ar_q13[ar_shp_q13_at..] else { return }
-    let tilt_q14_11: i32 = tilt_q14[k] else 0
-    let lf_shp_q14_12: i32 = lf_shp_q14[k] else 0
-    let gain_q16_13: i32 = gains_q16[k] else 0
+    let pred_coef_q12_6 = pred_coef_q12[a_q12_at..] else { return }
+    let ltpcoef_q14_7 = ltpcoef_q14[b_q14_at..] else { return }
+    let ar_q13_8 = ar_q13[ar_shp_q13_at..] else { return }
+    let tilt_q14_9: i32 = tilt_q14[k] else 0
+    let lf_shp_q14_10: i32 = lf_shp_q14[k] else 0
+    let gain_q16_11: i32 = gains_q16[k] else 0
     noise_shape_quantizer_del_dec(
       &nsq,
       &ps_del_dec,
       ps_indices.signal_type,
       x_sc_q10,
-      &pulses_6,
-      &xq_7,
+      &pulses,
+      pulses_at,
+      &nsq.xq,
+      pxq_at,
       &s_ltp_q15,
       &delayed_gain_q10,
-      pred_coef_q12_8,
-      ltpcoef_q14_9,
-      ar_q13_10,
+      pred_coef_q12_6,
+      ltpcoef_q14_7,
+      ar_q13_8,
       lag,
       harm_shape_firpacked_q14,
-      tilt_q14_11,
-      lf_shp_q14_12,
-      gain_q16_13,
+      tilt_q14_9,
+      lf_shp_q14_10,
+      gain_q16_11,
       lambda_q10,
       offset_q10,
       ps_enc_c.subfr_length,
@@ -635,8 +636,8 @@ export positional fn nsq_del_dec(
   rdmin_q10 = ps_del_dec[0].rd_q10
   winner_ind = 0
   for k in 1..ps_enc_c.n_states_delayed_decision {
-    let is_14 = (ps_del_dec[k].rd_q10 < rdmin_q10) else false
-    if is_14 {
+    let is_12 = (ps_del_dec[k].rd_q10 < rdmin_q10) else false
+    if is_12 {
       rdmin_q10 = ps_del_dec[k].rd_q10 else 0
       winner_ind = k
     }
@@ -660,8 +661,8 @@ export positional fn nsq_del_dec(
     )) else { return }
     nsq.s_ltp_shp_q14[nsq.s_ltp_shp_buf_idx - decision_delay + i] = ps_dd_3.shape_q14[last_smple_idx] else { return }
   }
-  let from_15 = ps_dd_3.s_lpc_q14[ps_enc_c.subfr_length..] else { return }
-  OpusMaths.copy(&nsq.s_lpc_q14, from_15, OpusSizes.nsq_lpc_buf_length)
+  let from_13 = ps_dd_3.s_lpc_q14[ps_enc_c.subfr_length..] else { return }
+  OpusMaths.copy(&nsq.s_lpc_q14, from_13, OpusSizes.nsq_lpc_buf_length)
   nsq.s_ar2_q14 = ps_dd_3.s_ar2_q14
   // Update states
   nsq.s_lf_ar_shp_q14 = ps_dd_3.lf_ar_q14
@@ -679,7 +680,9 @@ positional fn noise_shape_quantizer_del_dec(
   signal_type: i32,
   x_q10: [i32],
   pulses: &[i8],
+  pulses_at: i32,
   xq: &[i16],
+  xq_at: i32,
   s_ltp_q15: &[i32],
   delayed_gain_q10: &[i32],
   a_q12: [i16],
@@ -964,8 +967,10 @@ positional fn noise_shape_quantizer_del_dec(
     // Write samples from winner to output and long-term filter states
     let ps_dd_2 = &ps_del_dec[winner_ind] else { return }
     if subfr > 0 or i >= decision_delay {
-      pulses[i - decision_delay] = wrap(OpusMaths.rshift_round(ps_dd_2.q_q10[last_smple_idx], 10)) else { return }
-      xq[i - decision_delay] = OpusMaths.sat16(OpusMaths.rshift_round(
+      pulses[pulses_at + (i - decision_delay)] = wrap(OpusMaths.rshift_round(ps_dd_2.q_q10[last_smple_idx], 10)) else {
+        return
+      }
+      xq[xq_at + (i - decision_delay)] = OpusMaths.sat16(OpusMaths.rshift_round(
         OpusMaths.smulww(ps_dd_2.xq_q14[last_smple_idx], delayed_gain_q10[last_smple_idx]),
         8,
       )) else { return }

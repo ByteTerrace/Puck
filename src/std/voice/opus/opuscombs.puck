@@ -1,4 +1,4 @@
-/// See the reference.
+/// The comb filter around the pitch of music, before and behind the coder (§4.3.7.1 of RFC 6716). See `NOTICE.md`.
 module OpusCombs
 
 positional fn resampling_factor(rate: i32) -> i32 {
@@ -79,11 +79,9 @@ export positional fn comb_filter(
   // printf ("%d %d %f %f\n", T0, T1, g0, g1);
   if g0 == 0 and g1 == 0 {
     // OPT: Happens to work without the OPUS_MOVE(), but only because the current encoder already copies x to y
-    if x != y {
-      let to_1 = &y[y_at..] else { return }
-      let from_2 = x[x_at..] else { return }
-      OpusMaths.copy(&to_1, from_2, n)
-    }
+    let to_1 = &y[y_at..] else { return }
+    let from_2 = x[x_at..] else { return }
+    OpusMaths.copy(&to_1, from_2, n)
     return
   }
   // When the gain is zero, T0 and/or T1 is set to zero. We need
@@ -131,11 +129,9 @@ export positional fn comb_filter(
   }
   if g1 == 0 {
     // OPT: Happens to work without the OPUS_MOVE(), but only because the current encoder already copies x to y
-    if x != y {
-      let to_3 = &y[y_at + overlap..] else { return }
-      let from_4 = x[x_at + overlap..] else { return }
-      OpusMaths.copy(&to_3, from_4, wrap(n - overlap))
-    }
+    let to_3 = &y[y_at + overlap..] else { return }
+    let from_4 = x[x_at + overlap..] else { return }
+    OpusMaths.copy(&to_3, from_4, wrap(n - overlap))
     return
   }
   // Compute the part with the constant filter.

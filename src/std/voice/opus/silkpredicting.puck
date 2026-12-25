@@ -1,4 +1,4 @@
-/// See the reference.
+/// The predictors of a frame of speech, short and long (§5.2.3.4 and §5.2.3.6 of RFC 6716). See `NOTICE.md`.
 module SilkPredicting
 
 // Finds LPC vector from correlations, and converts to NLSF
@@ -123,11 +123,12 @@ positional fn find_ltp(
   xxltp_q17: &[i32],
   x_xltp_q17: &[i32],
   r_ptr: [i16],
+  given_r_ptr_at: i32,
   lag: [i32],
   subfr_length: i32,
   nb_subfr: i32,
 ) {
-  var r_ptr_at: i32 = 0
+  var r_ptr_at = given_r_ptr_at
   var x_xltp_q17_ptr_at: i32 = 0
   var xxltp_q17_ptr_at: i32 = 0
   for k in 0..nb_subfr {
@@ -400,7 +401,9 @@ export positional fn find_pred_coefs(
   ps_enc: &SilkStates.EncoderChannel,
   ps_enc_ctrl: &SilkStates.EncoderControl,
   res_pitch: [i16],
+  res_pitch_at: i32,
   x: [i16],
+  x_at: i32,
   cond_coding: i32,
 ) {
   let inv_gains_q16 = stack([i32; OpusSizes.max_nb_subfr])
@@ -428,7 +431,15 @@ export positional fn find_pred_coefs(
     let x_xltp_q17 = stack([i32; 20])
     let xxltp_q17 = stack([i32; 100])
     // LTP analysis
-    find_ltp(&xxltp_q17, &x_xltp_q17, res_pitch, ps_enc_ctrl.pitch_l, ps_enc.s_cmn.subfr_length, ps_enc.s_cmn.nb_subfr)
+    find_ltp(
+      &xxltp_q17,
+      &x_xltp_q17,
+      res_pitch,
+      res_pitch_at,
+      ps_enc_ctrl.pitch_l,
+      ps_enc.s_cmn.subfr_length,
+      ps_enc.s_cmn.nb_subfr,
+    )
     // Quantize LTP gain parameters
     let own_1 = stack([ps_enc.s_cmn.indices.perindex])
     let own_2 = stack([ps_enc.s_cmn.sum_log_gain_q7])
@@ -450,10 +461,10 @@ export positional fn find_pred_coefs(
     // Control LTP scaling
     ltp_scale_ctrl(&ps_enc, &ps_enc_ctrl, cond_coding)
     // Create LTP residual
-    let x_4 = x[-ps_enc.s_cmn.predict_lpcorder..] else { return }
     SilkAnalysis.ltp_analysis_filter(
       &lpc_in_pre,
-      x_4,
+      x,
+      wrap(x_at - ps_enc.s_cmn.predict_lpcorder),
       ps_enc_ctrl.ltpcoef_q14,
       ps_enc_ctrl.pitch_l,
       inv_gains_q16,
@@ -464,14 +475,14 @@ export positional fn find_pred_coefs(
   } else {
     // UNVOICED
     // Create signal with prepended subframes, scaled by inverse gains
-    var x_ptr_at: i32 = wrap(-ps_enc.s_cmn.predict_lpcorder)
+    var x_ptr_at: i32 = wrap(x_at - ps_enc.s_cmn.predict_lpcorder)
     var x_pre_ptr_at: i32 = 0
     for i in 0..ps_enc.s_cmn.nb_subfr {
-      let lpc_in_pre_5 = &lpc_in_pre[x_pre_ptr_at..] else { return }
-      let x_6 = x[x_ptr_at..] else { return }
+      let lpc_in_pre_4 = &lpc_in_pre[x_pre_ptr_at..] else { return }
+      let x_5 = x[x_ptr_at..] else { return }
       SilkMaths.scale_copy_vector16(
-        &lpc_in_pre_5,
-        x_6,
+        &lpc_in_pre_4,
+        x_5,
         inv_gains_q16[i],
         wrap(ps_enc.s_cmn.subfr_length + ps_enc.s_cmn.predict_lpcorder),
       ) else { return }

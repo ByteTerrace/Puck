@@ -1,4 +1,5 @@
-/// See the reference.
+/// Turns line frequencies into predictors that stay stable, and filters with them (§4.2.7.5 of RFC 6716). See
+/// `NOTICE.md`.
 module SilkPredictors
 
 /// OPT: Using `celt_fir`() for this function should be faster, but it may cause integer overflows in intermediate

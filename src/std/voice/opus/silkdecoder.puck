@@ -1,4 +1,4 @@
-/// See the reference.
+/// Decodes the speech of the codec of RFC 6716 (§4.2). See `NOTICE.md`.
 module SilkDecoder
 
 // Set decoder sampling rate

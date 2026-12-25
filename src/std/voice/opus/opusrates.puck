@@ -1,4 +1,4 @@
-/// See the reference.
+/// How the bits of a frame of music are shared out among its bands (§4.3.3 of RFC 6716). See `NOTICE.md`.
 module OpusRates
 
 /// See `get_pulses` of the reference.

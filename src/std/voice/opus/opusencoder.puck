@@ -1,0 +1,1655 @@
+/// The encoder of the codec of RFC 6716, ported from the reference's fixed-point build: the same samples and the same
+/// settings give the same bytes. See `NOTICE.md`.
+///
+///     let e = &space.of[0]            // an [Encoder] in memory of its own, for its size
+///     if not e.open(rate = 48000, channels = 1, use = .talk) { return }
+///     e.set(how = OpusEncoder.Settings(bits = 32000, repairs = true, loss = 10))
+///     let count = e.encode(pcm = samples, to = &packet) else { ... }
+module OpusEncoder
+
+/// See `StereoWidthState` of the reference.
+export struct StereoWidth {
+  xx: i32 = 0
+  xy: i32 = 0
+  yy: i32 = 0
+  smoothed_width: i16 = 0
+  max_follower: i16 = 0
+}
+
+/// See `OpusEncoder` of the reference.
+export struct Encoder {
+  celt_enc: CeltEncoder.State
+  silk_enc: SilkStates.Encoder
+  silk_mode: SilkStates.EncodeWish
+  application: i32 = 0
+  channels: i32 = 0
+  delay_compensation: i32 = 0
+  force_channels: i32 = 0
+  signal_type: i32 = 0
+  user_bandwidth: i32 = 0
+  max_bandwidth: i32 = 0
+  user_forced_mode: i32 = 0
+  voice_ratio: i32 = 0
+  fs: i32 = 0
+  use_vbr: i32 = 0
+  vbr_constraint: i32 = 0
+  variable_duration: i32 = 0
+  bitrate_bps: i32 = 0
+  user_bitrate_bps: i32 = 0
+  lsb_depth: i32 = 0
+  encoder_buffer: i32 = 0
+  lfe: i32 = 0
+  use_dtx: i32 = 0
+  fec_config: i32 = 0
+  stream_channels: i32 = 0
+  hybrid_stereo_width_q14: i16 = 0
+  variable_hp_smth2_q15: i32 = 0
+  prev_hb_gain: i16 = 0
+  hp_mem: [i32; 4]
+  mode: i32 = 0
+  prev_mode: i32 = 0
+  prev_channels: i32 = 0
+  prev_framesize: i32 = 0
+  bandwidth: i32 = 0
+  auto_bandwidth: i32 = 0
+  silk_bw_switch: i32 = 0
+  first_: i32 = 0
+  width_mem: StereoWidth
+  delay_buffer: [i16; 960]
+  nonfinal_frame: i32 = 0
+  range_final: u32 = 0
+}
+
+const mono_voice_bandwidth_thresholds: [i32] = [9000, 700, 9000, 700, 13500, 1000, 14000, 2000]
+
+const mono_music_bandwidth_thresholds: [i32] = [9000, 700, 9000, 700, 11000, 1000, 12000, 2000]
+
+const stereo_voice_bandwidth_thresholds: [i32] = [9000, 700, 9000, 700, 13500, 1000, 14000, 2000]
+
+const stereo_music_bandwidth_thresholds: [i32] = [9000, 700, 9000, 700, 11000, 1000, 12000, 2000]
+
+const stereo_voice_threshold: i32 = 19000
+
+const stereo_music_threshold: i32 = 17000
+
+const mode_thresholds: [[i32; 2]; 2] = [[64000, 10000], [44000, 10000]]
+
+const fec_thresholds: [i32] = [12000, 1000, 14000, 1000, 16000, 1000, 20000, 1000, 22000, 1000]
+
+positional fn encode_alone(
+  st: &CeltEncoder.State,
+  pcm: [i16],
+  frame_size: i32,
+  compressed: &[u8],
+  nb_compressed_bytes: i32,
+) -> i32 {
+  let e = stack(OpusCoder.Coder)
+  OpusCoder.enc_init(&e, &compressed, wrap(nb_compressed_bytes))
+  return CeltEncoder.encode_with_ec(&st, pcm, frame_size, &compressed, nb_compressed_bytes, &e)
+}
+
+positional fn gen_toc(mode: i32, given_framerate: i32, bandwidth: i32, channels: i32) -> u8 {
+  var framerate = given_framerate
+  var period: i32 = 0
+  while framerate < 400 bound 65536 else { return 0 } {
+    framerate = wrap(framerate << 1)
+    wrap(period += 1)
+  }
+  var toc: u8
+  if mode == OpusSizes.mode_silk_only {
+    toc = wrap(wrap(bandwidth - 1101) << 5)
+    toc = wrap(i32(toc) | wrap(wrap(period - 2) << 3))
+  } else {
+    if mode == OpusSizes.mode_celt_only {
+      var tmp: i32 = wrap(bandwidth - 1102)
+      if tmp < 0 {
+        tmp = 0
+      }
+      toc = 128
+      toc = wrap(i32(toc) | wrap(tmp << 5))
+      toc = wrap(i32(toc) | wrap(period << 3))
+    } else {
+      // Hybrid
+      toc = 96
+      toc = wrap(i32(toc) | wrap(wrap(bandwidth - 1104) << 4))
+      toc = wrap(i32(toc) | wrap(wrap(period - 2) << 3))
+    }
+  }
+  toc = wrap(i32(toc) | wrap((if channels == 2 then i32(1) else 0) << 2))
+  return toc
+}
+
+positional fn hp_cutoff(in_: [i16], cutoff_hz: i32, out: &[i16], hp_mem: &[i32], len: i32, channels: i32, fs: i32) {
+  let b_q28 = stack([i32; 3])
+  let a_q28 = stack([i32; 2])
+  let fc_q19: i32 = OpusMaths.smulbb(2471, cutoff_hz) / (fs / 1000) else 0        // 2471 is 0.00471238 in Q19
+  let r_q28: i32 = wrap(268435456 - 471 * fc_q19)        // 268435456 is 1 in Q28, 471 is 0.92 in Q9
+  // b = r * ( 1; -2; 1 );
+  // a = ( 1; -2 * r * ( 1 - 0.5 * Fc^2 ); r^2 );
+  b_q28[0] = r_q28
+  b_q28[1] = wrap(wrap(-r_q28) << 1)
+  b_q28[2] = r_q28
+  // -r * ( 2 - Fc * Fc );
+  let r_q22: i32 = r_q28 >> 6
+  a_q28[0] = OpusMaths.smulww(r_q22, wrap(OpusMaths.smulww(fc_q19, fc_q19) - 8388608))        // 8388608 is 2 in Q22
+  a_q28[1] = OpusMaths.smulww(r_q22, r_q22)
+  if channels == 1 {
+    SilkMaths.biquad_alt_stride1(in_, b_q28, a_q28, &hp_mem, &out, len)
+  } else {
+    SilkMaths.biquad_alt_stride2(in_, b_q28, a_q28, &hp_mem, &out, len)
+  }
+}
+
+positional fn dc_reject(in_: [i16], cutoff_hz: i32, out: &[i16], hp_mem: &[i32], len: i32, channels: i32, fs: i32) {
+  // Approximates -round(log2(6.3*cutoff_Hz/Fs))
+  let shift: i32 = OpusMaths.ilog2(fs / wrap(cutoff_hz * 4)) else 0
+  for c in 0..channels {
+    for i in 0..len {
+      let x: i32 = wrap(i32(in_[channels * i + c]) << 14) else 0
+      let y: i32 = wrap(x - hp_mem[2 * c]) else 0
+      hp_mem[2 * c] = wrap(hp_mem[2 * c] + OpusMaths.pshr32(wrap(x - hp_mem[2 * c]), shift)) else { return }
+      out[channels * i + c] = wrap(OpusMaths.saturate(OpusMaths.pshr32(y, 14), 32767)) else { return }
+    }
+  }
+}
+
+positional fn stereo_fade(
+  in_: [i16],
+  out: &[i16],
+  given_g1: i16,
+  given_g2: i16,
+  overlap48: i32,
+  frame_size: i32,
+  channels: i32,
+  window: [i16],
+  fs: i32,
+) {
+  var g1 = given_g1
+  var g2 = given_g2
+  let inc: i32 = i32(48000) / fs else 0
+  let overlap: i32 = overlap48 / inc else 0
+  g1 = wrap(32767 - i32(g1))
+  g2 = wrap(32767 - i32(g2))
+  var i: i32
+  var diff: i32
+  i = 0
+  while i < overlap bound 65536 else { return } {
+    let w: i16 = wrap(OpusMaths.mult16_16_q15(window[i * inc], window[i * inc])) else 0
+    let g: i16 = wrap(OpusMaths.mac16_16(OpusMaths.mult16_16(w, g2), wrap(32767 - i32(w)), g1) >> 15)
+    diff = wrap(i16(wrap(i32(in_[i * channels]) - i32(in_[i * channels + 1])) >> 1)) else 0
+    diff = OpusMaths.mult16_16_q15(g, wrap(diff))
+    out[i * channels] = wrap(out[i * channels] - diff) else { return }
+    out[i * channels + 1] = wrap(out[i * channels + 1] + diff) else { return }
+    wrap(i += 1)
+  }
+  while i < frame_size bound 65536 else { return } {
+    diff = wrap(i16(wrap(i32(in_[i * channels]) - i32(in_[i * channels + 1])) >> 1)) else 0
+    diff = OpusMaths.mult16_16_q15(g2, wrap(diff))
+    out[i * channels] = wrap(out[i * channels] - diff) else { return }
+    out[i * channels + 1] = wrap(out[i * channels + 1] + diff) else { return }
+    wrap(i += 1)
+  }
+}
+
+positional fn gain_fade(
+  in_: [i16],
+  out: &[i16],
+  g1: i16,
+  g2: i16,
+  overlap48: i32,
+  frame_size: i32,
+  channels: i32,
+  window: [i16],
+  fs: i32,
+) {
+  let inc: i32 = i32(48000) / fs else 0
+  let overlap: i32 = overlap48 / inc else 0
+  var g: i16
+  var w: i16
+  if channels == 1 {
+    for i in 0..overlap {
+      w = wrap(OpusMaths.mult16_16_q15(window[i * inc], window[i * inc])) else 0
+      g = wrap(OpusMaths.mac16_16(OpusMaths.mult16_16(w, g2), wrap(32767 - i32(w)), g1) >> 15)
+      out[i] = wrap(OpusMaths.mult16_16_q15(g, in_[i])) else { return }
+    }
+  } else {
+    for i in 0..overlap {
+      w = wrap(OpusMaths.mult16_16_q15(window[i * inc], window[i * inc])) else 0
+      g = wrap(OpusMaths.mac16_16(OpusMaths.mult16_16(w, g2), wrap(32767 - i32(w)), g1) >> 15)
+      out[i * 2] = wrap(OpusMaths.mult16_16_q15(g, in_[i * 2])) else { return }
+      out[i * 2 + 1] = wrap(OpusMaths.mult16_16_q15(g, in_[i * 2 + 1])) else { return }
+    }
+  }
+  var c: i32 = 0
+  while true bound 65536 else { return } {
+    for i in overlap..frame_size {
+      out[i * channels + c] = wrap(OpusMaths.mult16_16_q15(g2, in_[i * channels + c])) else { return }
+    }
+    wrap(c += 1)
+    if c >= channels { break }
+  }
+}
+
+positional fn user_bitrate_to_bitrate(st: &Encoder, given_frame_size: i32, max_data_bytes: i32) -> i32 {
+  var frame_size = given_frame_size
+  if frame_size == 0 {
+    frame_size = st.fs / 400
+  }
+  if st.user_bitrate_bps == -1000 {
+    return wrap(wrap(60 * st.fs) / frame_size + st.fs * st.channels) else 0
+  } else {
+    if st.user_bitrate_bps == -1 {
+      return wrap(max_data_bytes * 8 * st.fs) / frame_size else 0
+    } else {
+      return st.user_bitrate_bps
+    }
+  }
+}
+
+positional fn compute_stereo_width(pcm: [i16], frame_size: i32, fs: i32, mem: &StereoWidth) -> i16 {
+  let frame_rate: i32 = fs / frame_size else 0
+  let short_alpha: i16 = wrap(32767 - OpusMaths.mult16_16(25, 32767) / max(50, frame_rate))
+  var xx: i32
+  var xy: i32
+  var yy: i32
+  yy = 0
+  xy = yy
+  xx = xy
+  var i: i32
+  // Unroll by 4. The frame size is always a multiple of 4 *except* for
+  // 2.5 ms frames at 12 kHz. Since this setting is very rare (and very
+  // stupid), we just discard the last two samples.
+  i = 0
+  while i < frame_size - 3 bound 65536 else { return 0 } {
+    var pxx: i32 = 0
+    var pxy: i32 = 0
+    var pyy: i32 = 0
+    var x: i16 = pcm[2 * i] else 0
+    var y: i16 = pcm[2 * i + 1] else 0
+    pxx = OpusMaths.mult16_16(x, x) >> 2
+    pxy = OpusMaths.mult16_16(x, y) >> 2
+    pyy = OpusMaths.mult16_16(y, y) >> 2
+    x = pcm[2 * i + 2] else 0
+    y = pcm[2 * i + 3] else 0
+    pxx = wrap(pxx + (OpusMaths.mult16_16(x, x) >> 2))
+    pxy = wrap(pxy + (OpusMaths.mult16_16(x, y) >> 2))
+    pyy = wrap(pyy + (OpusMaths.mult16_16(y, y) >> 2))
+    x = pcm[2 * i + 4] else 0
+    y = pcm[2 * i + 5] else 0
+    pxx = wrap(pxx + (OpusMaths.mult16_16(x, x) >> 2))
+    pxy = wrap(pxy + (OpusMaths.mult16_16(x, y) >> 2))
+    pyy = wrap(pyy + (OpusMaths.mult16_16(y, y) >> 2))
+    x = pcm[2 * i + 6] else 0
+    y = pcm[2 * i + 7] else 0
+    pxx = wrap(pxx + (OpusMaths.mult16_16(x, x) >> 2))
+    pxy = wrap(pxy + (OpusMaths.mult16_16(x, y) >> 2))
+    pyy = wrap(pyy + (OpusMaths.mult16_16(y, y) >> 2))
+    xx = wrap(xx + (pxx >> 10))
+    xy = wrap(xy + (pxy >> 10))
+    yy = wrap(yy + (pyy >> 10))
+    i = wrap(i + 4)
+  }
+  mem.xx = wrap(mem.xx + OpusMaths.mult16_32_q15(short_alpha, wrap(xx - mem.xx)))
+  mem.xy = wrap(mem.xy + OpusMaths.mult16_32_q15(short_alpha, wrap(xy - mem.xy)))
+  mem.yy = wrap(mem.yy + OpusMaths.mult16_32_q15(short_alpha, wrap(yy - mem.yy)))
+  mem.xx = max(0, mem.xx)
+  mem.xy = max(0, mem.xy)
+  mem.yy = max(0, mem.yy)
+  // 210 is 0.0008 in Q18
+  if max(mem.xx, mem.yy) > 210 {
+    let sqrt_xx: i16 = wrap(OpusRoots.sqrt(mem.xx))
+    let sqrt_yy: i16 = wrap(OpusRoots.sqrt(mem.yy))
+    let qrrt_xx: i16 = wrap(OpusRoots.sqrt(sqrt_xx))
+    let qrrt_yy: i16 = wrap(OpusRoots.sqrt(sqrt_yy))
+    // Inter-channel correlation
+    mem.xy = min(mem.xy, wrap(i32(sqrt_xx) * sqrt_yy))
+    let corr: i16 = wrap(OpusRoots.frac_div32(mem.xy, wrap(1 + OpusMaths.mult16_16(sqrt_xx, sqrt_yy))) >> 16)
+    // Approximate loudness difference
+    let ldiff: i16 = wrap(OpusMaths.mult16_16(32767, wrap(abs(i32(qrrt_xx) - qrrt_yy)))
+        / wrap(1 + i32(qrrt_xx) + qrrt_yy))
+        else 0
+    let width: i16 = wrap(OpusMaths.mult16_16_q15(
+      wrap(OpusRoots.sqrt(wrap(1073741824 - OpusMaths.mult16_16(corr, corr)))),
+      ldiff,
+    ))        // 1073741824 is 1 in Q30
+    // Smoothing over one second
+    mem.smoothed_width = wrap(mem.smoothed_width + wrap(i32(width) - mem.smoothed_width) / frame_rate) else 0
+    // Peak follower
+    mem.max_follower = wrap(max(wrap(mem.max_follower - i32(655) / frame_rate), i32(mem.smoothed_width))) else 0        // 655 is 0.02 in Q15
+  }
+  // printf("%f %f %f %f %f ", corr/(float)Q15ONE, ldiff/(float)Q15ONE, width/(float)Q15ONE, mem->smoothed_width/(float)Q15ONE, mem->max_follower/(float)Q15ONE);
+  return wrap(min(32767, OpusMaths.mult16_16(20, mem.max_follower)))
+}
+
+positional fn decide_fec(
+  use_in_band_fec: i32,
+  packet_loss_perc: i32,
+  last_fec: i32,
+  mode: i32,
+  bandwidth: &[i32],
+  rate: i32,
+) -> i32 {
+  if use_in_band_fec == 0 or packet_loss_perc == 0 or mode == OpusSizes.mode_celt_only {
+    return 0
+  }
+  let orig_bandwidth: i32 = bandwidth[0] else 0
+  while true bound 65536 else { return 0 } {
+    // Compute threshold for using FEC at the current bandwidth setting
+    var lbrr_rate_thres_bps: i32 = fec_thresholds[2 * (bandwidth[0] - 1101)] else 0
+    let hysteresis: i32 = fec_thresholds[2 * (bandwidth[0] - 1101) + 1] else 0
+    if last_fec == 1 {
+      lbrr_rate_thres_bps = wrap(lbrr_rate_thres_bps - hysteresis)
+    }
+    if last_fec == 0 {
+      lbrr_rate_thres_bps = wrap(lbrr_rate_thres_bps + hysteresis)
+    }
+    lbrr_rate_thres_bps = OpusMaths.smulwb(wrap(lbrr_rate_thres_bps * (125 - min(packet_loss_perc, 25))), 655)        // 655 is 0.01 in Q16
+    // If loss <= 5%, we look at whether we have enough rate to enable FEC.
+    // If loss > 5%, we decrease the bandwidth until we can enable FEC.
+    if rate > lbrr_rate_thres_bps {
+      return 1
+    } else {
+      if packet_loss_perc <= 5 {
+        return 0
+      } else {
+        let is_1 = (bandwidth[0] > 1101) else false
+        if is_1 {
+          wrap(bandwidth[0] -= 1) else { return 0 }
+        } else {
+          break
+        }
+      }
+    }
+  }
+  // Couldn't find any bandwidth to enable FEC, keep original bandwidth.
+  bandwidth[0] = orig_bandwidth else { return 0 }
+  return 0
+}
+
+const rate_table: [[i32; 5]; 7] = [
+  [0, 0, 0, 0, 0],
+  [12000, 10000, 10000, 11000, 11000],
+  [16000, 13500, 13500, 15000, 15000],
+  [20000, 16000, 16000, 18000, 18000],
+  [24000, 18000, 18000, 21000, 21000],
+  [32000, 22000, 22000, 28000, 28000],
+  [64000, 38000, 38000, 50000, 50000],
+]
+
+positional fn compute_silk_rate_for_hybrid(
+  given_rate: i32,
+  bandwidth: i32,
+  frame20ms: i32,
+  vbr: i32,
+  fec: i32,
+  channels: i32,
+) -> i32 {
+  var rate = given_rate
+  // |total| |-------- SILK------------|
+  // |-- No FEC -| |--- FEC ---|
+  // 10ms   20ms   10ms   20ms
+  // Do the allocation per-channel.
+  rate = rate / channels else 0
+  let entry_: i32 = wrap(1 + frame20ms + 2 * fec)
+  let n: i32 = 7
+  var i: i32
+  i = 1
+  while i < n bound 65536 else { return 0 } {
+    if rate_table[i][0] > rate {
+      break
+    }
+    wrap(i += 1)
+  }
+  var silk_rate: i32
+  if i == n {
+    silk_rate = rate_table[i - 1][entry_] else 0
+    // For now, just give 50% of the extra bits to SILK.
+    silk_rate = wrap(silk_rate + wrap(rate - rate_table[i - 1][0]) / 2)
+  } else {
+    let lo: i32 = rate_table[i - 1][entry_] else 0
+    let hi: i32 = rate_table[i][entry_] else 0
+    let x0: i32 = rate_table[i - 1][0]
+    let x1: i32 = rate_table[i][0]
+    silk_rate = wrap(lo * (x1 - rate) + hi * (rate - x0)) / wrap(x1 - x0) else 0
+  }
+  if vbr == 0 {
+    // Tiny boost to SILK for CBR. We should probably tune this better.
+    silk_rate = wrap(silk_rate + 100)
+  }
+  if bandwidth == 1104 {
+    silk_rate = wrap(silk_rate + 300)
+  }
+  silk_rate = wrap(silk_rate * channels)
+  // Small adjustment for stereo (calibrated for 32 kb/s, haven't tried other bitrates).
+  if channels == 2 and rate >= 12000 {
+    silk_rate = wrap(silk_rate - 1000)
+  }
+  return silk_rate
+}
+
+// Returns the equivalent bitrate corresponding to 20 ms frames,
+// complexity 10 VBR operation.
+positional fn compute_equiv_rate(
+  bitrate: i32,
+  channels: i32,
+  frame_rate: i32,
+  vbr: i32,
+  mode: i32,
+  complexity: i32,
+  loss: i32,
+) -> i32 {
+  var equiv: i32 = bitrate
+  // Take into account overhead from smaller frames.
+  if frame_rate > 50 {
+    equiv = wrap(equiv - (40 * channels + 20) * (frame_rate - 50))
+  }
+  // CBR is about a 8% penalty for both SILK and CELT.
+  if vbr == 0 {
+    equiv = wrap(equiv - equiv / 12)
+  }
+  // Complexity makes about 10% difference (from 0 to 10) in general.
+  equiv = wrap(equiv * (90 + complexity)) / 100
+  if mode == OpusSizes.mode_silk_only or mode == OpusSizes.mode_hybrid {
+    // SILK complexity 0-1 uses the non-delayed-decision NSQ, which
+    // costs about 20%.
+    if complexity < 2 {
+      equiv = wrap(equiv * 4) / 5
+    }
+    equiv = wrap(equiv - wrap(equiv * loss) / wrap(6 * loss + 10)) else 0
+  } else {
+    if mode == OpusSizes.mode_celt_only {
+      // CELT complexity 0-4 doesn't have the pitch filter, which costs
+      // about 10%.
+      if complexity < 5 {
+        equiv = wrap(equiv * 9) / 10
+      }
+    } else {
+      // Mode not known yet
+      // Half the SILK loss
+      equiv = wrap(equiv - wrap(equiv * loss) / wrap(12 * loss + 20)) else 0
+    }
+  }
+  return equiv
+}
+
+positional fn compute_redundancy_bytes(max_data_bytes: i32, bitrate_bps: i32, frame_rate: i32, channels: i32) -> i32 {
+  let base_bits: i32 = wrap(40 * channels + 20)
+  // Equivalent rate for 5 ms frames.
+  var redundancy_rate: i32 = wrap(bitrate_bps + base_bits * (200 - frame_rate))
+  // For VBR, further increase the bitrate if we can afford it. It's pretty short
+  // and we'll avoid artefacts.
+  redundancy_rate = wrap(3 * redundancy_rate) / 2
+  var redundancy_bytes: i32 = redundancy_rate / 1600
+  // Compute the max rate we can use given CBR or VBR with cap.
+  let available_bits: i32 = wrap(max_data_bytes * 8 - 2 * base_bits)
+  let redundancy_bytes_cap: i32 = wrap(wrap(available_bits * 240) / wrap(240 + i32(48000) / frame_rate) + base_bits) / 8
+      else 0
+  redundancy_bytes = min(redundancy_bytes, redundancy_bytes_cap)
+  // It we can't get enough bits for redundancy to be worth it, rely on the decoder PLC.
+  if redundancy_bytes > 4 + 8 * channels {
+    redundancy_bytes = min(257, redundancy_bytes)
+  } else {
+    redundancy_bytes = 0
+  }
+  return redundancy_bytes
+}
+
+/// See `opus_encode_native` of the reference.
+export positional fn encode_native(
+  st: &Encoder,
+  pcm: [i16],
+  frame_size: i32,
+  data: &[u8],
+  out_data_bytes: i32,
+  given_lsb_depth: i32,
+) -> i32 {
+  var lsb_depth = given_lsb_depth
+  var ret: i32 = 0
+  var prefill: i32 = 0
+  var redundancy: i32 = 0
+  var celt_to_silk: i32 = 0
+  var to_celt: i32 = 0
+  // Probability of voice in Q7
+  // Max bitrate we're allowed to use
+  // Max number of bytes we're allowed to use
+  var cbr_bytes: i32 = -1
+  var max_data_bytes: i32 = min(1276, out_data_bytes)
+  st.range_final = 0
+  if frame_size <= 0 or max_data_bytes <= 0 {
+    return -1
+  }
+  // Cannot encode 100 ms in 1 byte
+  if max_data_bytes == 1 and st.fs == frame_size * 10 {
+    return -2
+  }
+  let silk_enc = &st.silk_enc
+  let celt_enc = &st.celt_enc
+  lsb_depth = min(lsb_depth, st.lsb_depth)
+  // Track the peak signal energy
+  // Reset voice_ratio if this frame is not silent or if analysis is disabled.
+  // Otherwise, preserve voice_ratio from the last non-silent frame
+  st.voice_ratio = -1
+  var stereo_width: i16
+  if st.channels == 2 and st.force_channels != 1 {
+    stereo_width = compute_stereo_width(pcm, frame_size, st.fs, &st.width_mem)
+  } else {
+    stereo_width = 0
+  }
+  st.bitrate_bps = user_bitrate_to_bitrate(&st, frame_size, max_data_bytes)
+  var frame_rate: i32 = st.fs / frame_size
+  if st.use_vbr == 0 {
+    // Multiply by 12 to make sure the division is exact.
+    let frame_rate12: i32 = wrap(12 * st.fs) / frame_size
+    // We need to make sure that "int" values always fit in 16 bits.
+    cbr_bytes = min(wrap(wrap(12 * st.bitrate_bps) / 8 + frame_rate12 / 2) / frame_rate12, max_data_bytes) else 0
+    st.bitrate_bps = wrap(cbr_bytes * frame_rate12 * 8) / 12
+    // Make sure we provide at least one byte to avoid failing.
+    max_data_bytes = max(1, cbr_bytes)
+  }
+  var bandwidth: i32
+  // Allocate some of the bits to DRED if needed.
+  if max_data_bytes < 3
+      or st.bitrate_bps < 3 * frame_rate * 8
+      or (frame_rate < 50 and (max_data_bytes * frame_rate < 300 or st.bitrate_bps < 2400)) {
+    // If the space is too low to do something useful, emit 'PLC' frames.
+    var tocmode: i32 = st.mode
+    var bw: i32 = if st.bandwidth == 0 then 1101 else st.bandwidth
+    var packet_code: i32 = 0
+    var num_multiframes: i32 = 0
+    if tocmode == 0 {
+      tocmode = OpusSizes.mode_silk_only
+    }
+    if frame_rate > 100 {
+      tocmode = OpusSizes.mode_celt_only
+    }
+    // 40 ms -> 2 x 20 ms if in CELT_ONLY or HYBRID mode
+    if frame_rate == 25 and tocmode != OpusSizes.mode_silk_only {
+      frame_rate = 50
+      packet_code = 1
+    }
+    // >= 60 ms frames
+    if frame_rate <= 16 {
+      // 1 x 60 ms, 2 x 40 ms, 2 x 60 ms
+      if out_data_bytes == 1 or (tocmode == OpusSizes.mode_silk_only and frame_rate != 10) {
+        tocmode = OpusSizes.mode_silk_only
+        packet_code = if frame_rate <= 12 then 1 else 0
+        frame_rate = if frame_rate == 12 then 25 else 16
+      } else {
+        num_multiframes = i32(50) / frame_rate else 0
+        frame_rate = 50
+        packet_code = 3
+      }
+    }
+    if tocmode == OpusSizes.mode_silk_only and bw > 1103 {
+      bw = 1103
+    } else {
+      if tocmode == OpusSizes.mode_celt_only and bw == 1102 {
+        bw = 1101
+      } else {
+        if tocmode == OpusSizes.mode_hybrid and bw <= 1104 {
+          bw = 1104
+        }
+      }
+    }
+    data[0] = gen_toc(tocmode, frame_rate, bw, st.stream_channels) else { return 0 }
+    data[0] = wrap(i32(data[0]) | packet_code) else { return 0 }
+    ret = if packet_code <= 1 then 1 else 2
+    max_data_bytes = max(max_data_bytes, ret)
+    if packet_code == 3 {
+      data[1] = wrap(num_multiframes) else { return 0 }
+    }
+    if st.use_vbr == 0 {
+      ret = packet_pad(&data, ret, max_data_bytes)
+      if ret == 0 {
+        ret = max_data_bytes
+      } else {
+        ret = -3
+      }
+    }
+    return ret
+  }
+  let max_rate: i32 = wrap(frame_rate * max_data_bytes * 8)
+  // Equivalent 20-ms rate for mode/channel/bandwidth decisions
+  var equiv_rate: i32 = compute_equiv_rate(
+    st.bitrate_bps,
+    st.channels,
+    st.fs / frame_size,
+    st.use_vbr,
+    0,
+    st.silk_mode.complexity,
+    st.silk_mode.packet_loss_percentage,
+  )
+  var voice_est: i32
+  if st.signal_type == 3001 {
+    voice_est = 127
+  } else {
+    if st.signal_type == 3002 {
+      voice_est = 0
+    } else {
+      if st.voice_ratio >= 0 {
+        voice_est = wrap(st.voice_ratio * 327) >> 8
+        // For AUDIO, never be more than 90% confident of having speech
+        if st.application == 2049 {
+          voice_est = min(voice_est, 115)
+        }
+      } else {
+        if st.application == 2048 {
+          voice_est = 115
+        } else {
+          voice_est = 48
+        }
+      }
+    }
+  }
+  if st.force_channels != -1000 and st.channels == 2 {
+    st.stream_channels = st.force_channels
+  } else {
+    // Random mono/stereo decision
+    // Rate-dependent mono-stereo decision
+    if st.channels == 2 {
+      var stereo_threshold: i32 = wrap(stereo_music_threshold
+          + (wrap(voice_est * voice_est * (stereo_voice_threshold - stereo_music_threshold)) >> 14))
+      if st.stream_channels == 2 {
+        stereo_threshold = wrap(stereo_threshold - 1000)
+      } else {
+        stereo_threshold = wrap(stereo_threshold + 1000)
+      }
+      st.stream_channels = if equiv_rate > stereo_threshold then 2 else 1
+    } else {
+      st.stream_channels = st.channels
+    }
+  }
+  // Update equivalent rate for channels decision.
+  equiv_rate = compute_equiv_rate(
+    st.bitrate_bps,
+    st.stream_channels,
+    st.fs / frame_size,
+    st.use_vbr,
+    0,
+    st.silk_mode.complexity,
+    st.silk_mode.packet_loss_percentage,
+  )
+  // Allow SILK DTX if DTX is enabled but the generalized DTX cannot be used,
+  // e.g. because of the complexity setting or sample rate.
+  st.silk_mode.use_dtx = st.use_dtx
+  var threshold: i32
+  // Mode selection depending on application and signal type
+  if st.application == 2051 {
+    st.mode = OpusSizes.mode_celt_only
+  } else {
+    if st.user_forced_mode == -1000 {
+      // Random mode switching
+      // Interpolate based on stereo width
+      let mode_voice: i32 = wrap(OpusMaths.mult16_32_q15(wrap(32767 - i32(stereo_width)), mode_thresholds[0][0])
+          + OpusMaths.mult16_32_q15(stereo_width, mode_thresholds[1][0]))
+      let mode_music: i32 = wrap(OpusMaths.mult16_32_q15(wrap(32767 - i32(stereo_width)), mode_thresholds[1][1])
+          + OpusMaths.mult16_32_q15(stereo_width, mode_thresholds[1][1]))
+      // Interpolate based on speech/music probability
+      threshold = wrap(mode_music + (wrap(voice_est * voice_est * (mode_voice - mode_music)) >> 14))
+      // Bias towards SILK for VoIP because of some useful features
+      if st.application == 2048 {
+        threshold = wrap(threshold + 8000)
+      }
+      // printf("%f %d\n", stereo_width/(float)Q15ONE, threshold);
+      // Hysteresis
+      if st.prev_mode == OpusSizes.mode_celt_only {
+        threshold = wrap(threshold - 4000)
+      } else {
+        if st.prev_mode > 0 {
+          threshold = wrap(threshold + 4000)
+        }
+      }
+      st.mode = if equiv_rate >= threshold then OpusSizes.mode_celt_only else OpusSizes.mode_silk_only
+      // When FEC is enabled and there's enough packet loss, use SILK.
+      // Unless the FEC is set to 2, in which case we don't switch to SILK if we're confident we have music.
+      if st.silk_mode.use_in_band_fec != 0
+          and st.silk_mode.packet_loss_percentage > wrap(128 - voice_est) >> 4
+          and (st.fec_config != 2 or voice_est > 25) {
+        st.mode = OpusSizes.mode_silk_only
+      }
+      // When encoding voice and DTX is enabled but the generalized DTX cannot be used,
+      // use SILK in order to make use of its DTX.
+      if st.silk_mode.use_dtx != 0 and voice_est > 100 {
+        st.mode = OpusSizes.mode_silk_only
+      }
+      // If max_data_bytes represents less than 6 kb/s, switch to CELT-only mode
+      let is_1 = (max_data_bytes < wrap((if frame_rate > 50 then 9000 else 6000) * frame_size) / wrap(st.fs * 8))
+          else false
+      if is_1 {
+        st.mode = OpusSizes.mode_celt_only
+      }
+    } else {
+      st.mode = st.user_forced_mode
+    }
+  }
+  // Override the chosen mode to make sure we meet the requested frame size
+  if st.mode != OpusSizes.mode_celt_only and frame_size < st.fs / 100 {
+    st.mode = OpusSizes.mode_celt_only
+  }
+  if st.lfe != 0 {
+    st.mode = OpusSizes.mode_celt_only
+  }
+  if st.prev_mode > 0
+      and ((st.mode != OpusSizes.mode_celt_only and st.prev_mode == OpusSizes.mode_celt_only)
+          or (st.mode == OpusSizes.mode_celt_only and st.prev_mode != OpusSizes.mode_celt_only)) {
+    redundancy = 1
+    celt_to_silk = if st.mode != OpusSizes.mode_celt_only then 1 else 0
+    if celt_to_silk == 0 {
+      // Switch to SILK/hybrid if frame size is 10 ms or more
+      if frame_size >= st.fs / 100 {
+        st.mode = st.prev_mode
+        to_celt = 1
+      } else {
+        redundancy = 0
+      }
+    }
+  }
+  // When encoding multiframes, we can ask for a switch to CELT only in the last frame. This switch
+  // is processed above as the requested mode shouldn't interrupt stereo->mono transition.
+  if st.stream_channels == 1
+      and st.prev_channels == 2
+      and st.silk_mode.to_mono == 0
+      and st.mode != OpusSizes.mode_celt_only
+      and st.prev_mode != OpusSizes.mode_celt_only {
+    // Delay stereo->mono transition by two frames so that SILK can do a smooth downmix
+    st.silk_mode.to_mono = 1
+    st.stream_channels = 2
+  } else {
+    st.silk_mode.to_mono = 0
+  }
+  // Update equivalent rate with mode decision.
+  equiv_rate = compute_equiv_rate(
+    st.bitrate_bps,
+    st.stream_channels,
+    st.fs / frame_size,
+    st.use_vbr,
+    st.mode,
+    st.silk_mode.complexity,
+    st.silk_mode.packet_loss_percentage,
+  )
+  if st.mode != OpusSizes.mode_celt_only and st.prev_mode == OpusSizes.mode_celt_only {
+    let dummy = stack(SilkStates.EncodeWish)
+    let _ = SilkEncoder.init_encoder(&silk_enc, &dummy)
+    prefill = 1
+  }
+  // Automatic (rate-dependent) bandwidth selection
+  if st.mode == OpusSizes.mode_celt_only or st.first_ != 0 or st.silk_mode.allow_bandwidth_switch != 0 {
+    let bandwidth_thresholds = stack([i32; 8])
+    bandwidth = 1105
+    var voice_bandwidth_thresholds: [i32]
+    var music_bandwidth_thresholds: [i32]
+    if st.channels == 2 and st.force_channels != 1 {
+      voice_bandwidth_thresholds = stereo_voice_bandwidth_thresholds
+      music_bandwidth_thresholds = stereo_music_bandwidth_thresholds
+    } else {
+      voice_bandwidth_thresholds = mono_voice_bandwidth_thresholds
+      music_bandwidth_thresholds = mono_music_bandwidth_thresholds
+    }
+    // Interpolate bandwidth thresholds depending on voice estimation
+    for i in 0..8 {
+      bandwidth_thresholds[i] = wrap(music_bandwidth_thresholds[i]
+          + (wrap(voice_est * voice_est * (voice_bandwidth_thresholds[i] - music_bandwidth_thresholds[i])) >> 14))
+    }
+    while true bound 65536 else { return 0 } {
+      threshold = bandwidth_thresholds[2 * (bandwidth - 1102)] else 0
+      let hysteresis: i32 = bandwidth_thresholds[2 * (bandwidth - 1102) + 1] else 0
+      if st.first_ == 0 {
+        if st.auto_bandwidth >= bandwidth {
+          threshold = wrap(threshold - hysteresis)
+        } else {
+          threshold = wrap(threshold + hysteresis)
+        }
+      }
+      if equiv_rate >= threshold {
+        break
+      }
+      wrap(bandwidth -= 1)
+      if bandwidth <= 1101 { break }
+    }
+    // We don't use mediumband anymore, except when explicitly requested or during
+    // mode transitions.
+    if bandwidth == 1102 {
+      bandwidth = 1103
+    }
+    st.auto_bandwidth = bandwidth
+    st.bandwidth = st.auto_bandwidth
+    // Prevents any transition to SWB/FB until the SILK layer has fully
+    // switched to WB mode and turned the variable LP filter off
+    if st.first_ == 0
+        and st.mode != OpusSizes.mode_celt_only
+        and st.silk_mode.in_wbmode_without_variable_lp == 0
+        and st.bandwidth > 1103 {
+      st.bandwidth = 1103
+    }
+  }
+  if st.bandwidth > st.max_bandwidth {
+    st.bandwidth = st.max_bandwidth
+  }
+  if st.user_bandwidth != -1000 {
+    st.bandwidth = st.user_bandwidth
+  }
+  // This prevents us from using hybrid at unsafe CBR/max rates
+  if st.mode != OpusSizes.mode_celt_only and max_rate < 15000 {
+    st.bandwidth = min(st.bandwidth, 1103)
+  }
+  // Prevents Opus from wasting bits on frequencies that are above
+  // the Nyquist rate of the input signal
+  if st.fs <= 24000 and st.bandwidth > 1104 {
+    st.bandwidth = 1104
+  }
+  if st.fs <= 16000 and st.bandwidth > 1103 {
+    st.bandwidth = 1103
+  }
+  if st.fs <= 12000 and st.bandwidth > 1102 {
+    st.bandwidth = 1102
+  }
+  if st.fs <= 8000 and st.bandwidth > 1101 {
+    st.bandwidth = 1101
+  }
+  // Use detected bandwidth to reduce the encoded bandwidth.
+  // Makes bandwidth detection more conservative just in case the detector
+  // gets it wrong when we could have coded a high bandwidth transparently.
+  // When operating in SILK/hybrid mode, we don't go below wideband to avoid
+  // more complicated switches that require redundancy.
+  let own_2 = stack([st.bandwidth])
+  st.silk_mode.lbrr_coded = decide_fec(
+    st.silk_mode.use_in_band_fec,
+    st.silk_mode.packet_loss_percentage,
+    st.silk_mode.lbrr_coded,
+    st.mode,
+    &own_2,
+    equiv_rate,
+  )
+  st.bandwidth = own_2[0]
+  celt_enc.lsb_depth = lsb_depth
+  // CELT mode doesn't support mediumband, use wideband instead
+  if st.mode == OpusSizes.mode_celt_only and st.bandwidth == 1102 {
+    st.bandwidth = 1103
+  }
+  if st.lfe != 0 {
+    st.bandwidth = 1101
+  }
+  let curr_bandwidth: i32 = st.bandwidth
+  // Chooses the appropriate mode for speech
+  // NEVER* switch to/from CELT-only mode here as this will invalidate some assumptions
+  if st.mode == OpusSizes.mode_silk_only and curr_bandwidth > 1103 {
+    st.mode = OpusSizes.mode_hybrid
+  }
+  if st.mode == OpusSizes.mode_hybrid and curr_bandwidth <= 1103 {
+    st.mode = OpusSizes.mode_silk_only
+  }
+  // Can't support higher than >60 ms frames, and >20 ms when in Hybrid or CELT-only modes
+  // 80 ms -> 2x 40 ms
+  // 120 ms -> 2x 60 ms
+  // 100 ms -> 5x 20 ms
+  // Reset analysis position to the beginning of the first frame so we
+  // can use it one frame at a time.
+  // Worst cases:
+  // 2 frames: Code 2 with different compressed sizes
+  // >2 frames: Code 3 VBR
+  // Attempt DRED encoding until we have a non-DTX frame. In case of DTX refresh,
+  // that allows for DRED not to be in the first frame.
+  // When switching from SILK/Hybrid to CELT, only ask for a switch at the last frame
+  // Get analysis for current frame.
+  ret = encode_frame_native(
+    &st,
+    pcm,
+    frame_size,
+    &data,
+    max_data_bytes,
+    redundancy,
+    celt_to_silk,
+    prefill,
+    equiv_rate,
+    to_celt,
+  )
+  return ret
+}
+
+positional fn encode_frame_native(
+  st: &Encoder,
+  pcm: [i16],
+  frame_size: i32,
+  data: &[u8],
+  max_data_bytes: i32,
+  given_redundancy: i32,
+  given_celt_to_silk: i32,
+  given_prefill: i32,
+  equiv_rate: i32,
+  to_celt: i32,
+) -> i32 {
+  var redundancy = given_redundancy
+  var celt_to_silk = given_celt_to_silk
+  var prefill = given_prefill
+  var data_at: i32 = 0
+  var ret: i32 = 0
+  let enc = stack(OpusCoder.Coder)
+  var start_band: i32 = 0
+  var redundancy_bytes: i32 = 0
+  // Number of bytes to use for redundancy frame
+  var redundant_rng: u32 = 0
+  let activity: i32 = OpusSizes.vad_no_decision
+  st.range_final = 0
+  let silk_enc = &st.silk_enc
+  let celt_enc = &st.celt_enc
+  var curr_bandwidth: i32 = st.bandwidth
+  var delay_compensation: i32
+  if st.application == 2051 {
+    delay_compensation = 0
+  } else {
+    delay_compensation = st.delay_compensation
+  }
+  let total_buffer: i32 = delay_compensation
+  let frame_rate: i32 = st.fs / frame_size else 0
+  // Mark as active if this noise frame is sufficiently loud
+  // For the first frame at a new SILK bandwidth
+  if st.silk_bw_switch != 0 {
+    redundancy = 1
+    celt_to_silk = 1
+    st.silk_bw_switch = 0
+    // Do a prefill without resetting the sampling rate control.
+    prefill = 2
+  }
+  // If we decided to go with CELT, make sure redundancy is off, no matter what
+  // we decided earlier.
+  if st.mode == OpusSizes.mode_celt_only {
+    redundancy = 0
+  }
+  if redundancy != 0 {
+    redundancy_bytes = compute_redundancy_bytes(max_data_bytes, st.bitrate_bps, frame_rate, st.stream_channels)
+    if redundancy_bytes == 0 {
+      redundancy = 0
+    }
+  }
+  // printf("%d %d %d %d\n", st->bitrate_bps, st->stream_channels, st->mode, curr_bandwidth);
+  let bytes_target: i32 = wrap(min(
+    wrap(max_data_bytes - redundancy_bytes),
+    wrap(st.bitrate_bps * frame_size) / wrap(st.fs * 8),
+  )
+      - 1)
+      else 0
+  data_at = wrap(data_at + 1)
+  let data_1 = &data[data_at..] else { return 0 }
+  OpusCoder.enc_init(&enc, &data_1, wrap(max_data_bytes - 1))
+  let pcm_buf = stack([i16; 2304])
+  let from_2 = st.delay_buffer[(st.encoder_buffer - total_buffer) * st.channels..] else { return 0 }
+  OpusMaths.copy(&pcm_buf, from_2, wrap(total_buffer * st.channels))
+  var hp_freq_smth1: i32
+  if st.mode == OpusSizes.mode_celt_only {
+    hp_freq_smth1 = wrap(SilkMaths.lin2log(60) << 8)
+  } else {
+    hp_freq_smth1 = silk_enc.state_fxx[0].s_cmn.variable_hp_smth1_q15
+  }
+  st.variable_hp_smth2_q15 = OpusMaths.smlawb(
+    st.variable_hp_smth2_q15,
+    wrap(hp_freq_smth1 - st.variable_hp_smth2_q15),
+    983,
+  )        // 983 is 0.015 in Q16
+  // convert from log scale to Hertz
+  let cutoff_hz: i32 = SilkMaths.log2lin(st.variable_hp_smth2_q15 >> 8)
+  if st.application == 2048 {
+    let pcm_buf_3 = &pcm_buf[total_buffer * st.channels..] else { return 0 }
+    hp_cutoff(pcm, cutoff_hz, &pcm_buf_3, &st.hp_mem, frame_size, st.channels, st.fs)
+  } else {
+    // write out high pass filtered clean signal
+    let pcm_buf_4 = &pcm_buf[total_buffer * st.channels..] else { return 0 }
+    dc_reject(pcm, 3, &pcm_buf_4, &st.hp_mem, frame_size, st.channels, st.fs)
+  }
+  // This should filter out both NaNs and ridiculous signals that could
+  // cause NaNs further down.
+  // DRED Encoder
+  // SILK processing
+  var hb_gain: i16 = 32767
+  var end: i32
+  if st.mode != OpusSizes.mode_celt_only {
+    // Distribute bits between SILK and CELT
+    let total_bit_rate: i32 = wrap(8 * bytes_target * frame_rate)
+    if st.mode == OpusSizes.mode_hybrid {
+      // Base rate for SILK
+      st.silk_mode.bit_rate = compute_silk_rate_for_hybrid(
+        total_bit_rate,
+        curr_bandwidth,
+        (if st.fs == 50 * frame_size then i32(1) else 0),
+        st.use_vbr,
+        st.silk_mode.lbrr_coded,
+        st.stream_channels,
+      )
+      // Increasingly attenuate high band when it gets allocated fewer bits
+      let celt_rate: i32 = wrap(total_bit_rate - st.silk_mode.bit_rate)
+      hb_gain = wrap(32767 - (OpusRoots.exp2(wrap((-celt_rate) * 1)) >> 1))        // 1 is 0.000976562 in Q10
+    } else {
+      // SILK gets all bits
+      st.silk_mode.bit_rate = total_bit_rate
+    }
+    // Surround masking for SILK
+    // Conservative rate reduction, we cut the masking in half
+    // Split the rate change between the SILK and CELT part for hybrid.
+    st.silk_mode.payload_size_ms = wrap(1000 * frame_size) / st.fs else 0
+    st.silk_mode.n_channels_api = st.channels
+    st.silk_mode.n_channels_internal = st.stream_channels
+    if curr_bandwidth == 1101 {
+      st.silk_mode.desired_internal_sample_rate = 8000
+    } else {
+      if curr_bandwidth == 1102 {
+        st.silk_mode.desired_internal_sample_rate = 12000
+      } else {
+        st.silk_mode.desired_internal_sample_rate = 16000
+      }
+    }
+    if st.mode == OpusSizes.mode_hybrid {
+      // Don't allow bandwidth reduction at lowest bitrates in hybrid mode
+      st.silk_mode.min_internal_sample_rate = 16000
+    } else {
+      st.silk_mode.min_internal_sample_rate = 8000
+    }
+    st.silk_mode.max_internal_sample_rate = 16000
+    if st.mode == OpusSizes.mode_silk_only {
+      var effective_max_rate: i32 = wrap(frame_rate * max_data_bytes * 8)
+      if frame_rate > 50 {
+        effective_max_rate = wrap(effective_max_rate * 2) / 3
+      }
+      if effective_max_rate < 8000 {
+        st.silk_mode.max_internal_sample_rate = 12000
+        st.silk_mode.desired_internal_sample_rate = min(12000, st.silk_mode.desired_internal_sample_rate)
+      }
+      if effective_max_rate < 7000 {
+        st.silk_mode.max_internal_sample_rate = 8000
+        st.silk_mode.desired_internal_sample_rate = min(8000, st.silk_mode.desired_internal_sample_rate)
+      }
+    }
+    st.silk_mode.use_cbr = if st.use_vbr == 0 then 1 else 0
+    // Call SILK encoder for the low band
+    // Max bits for SILK, counting ToC, redundancy bytes, and optionally redundancy.
+    st.silk_mode.max_bits = wrap((max_data_bytes - 1) * 8)
+    if redundancy != 0 and redundancy_bytes >= 2 {
+      // Counting 1 bit for redundancy position and 20 bits for flag+size (only for hybrid).
+      st.silk_mode.max_bits = wrap(st.silk_mode.max_bits - (redundancy_bytes * 8 + 1))
+      if st.mode == OpusSizes.mode_hybrid {
+        st.silk_mode.max_bits = wrap(st.silk_mode.max_bits - 20)
+      }
+    }
+    if st.silk_mode.use_cbr != 0 {
+      // When we're in CBR mode, but we have non-SILK data to encode, switch SILK to VBR with cap to
+      // save on complexity. Any variations will be absorbed by CELT and/or DRED and we can still
+      // produce a constant bitrate without wasting bits.
+      if st.mode == OpusSizes.mode_hybrid {
+        // Allow SILK to steal up to 25% of the remaining bits
+        let other_bits: i16 = wrap(max(
+          0,
+          wrap(st.silk_mode.max_bits - wrap(st.silk_mode.bit_rate * frame_size) / st.fs),
+        ))
+            else 0
+        st.silk_mode.max_bits = max(0, wrap(st.silk_mode.max_bits - wrap(i32(other_bits) * 3) / 4))
+        st.silk_mode.use_cbr = 0
+      }
+    } else {
+      // Constrained VBR.
+      if st.mode == OpusSizes.mode_hybrid {
+        // Compute SILK bitrate corresponding to the max total bits available
+        let max_bit_rate: i32 = compute_silk_rate_for_hybrid(
+          wrap(st.silk_mode.max_bits * st.fs) / frame_size,
+          curr_bandwidth,
+          (if st.fs == 50 * frame_size then i32(1) else 0),
+          st.use_vbr,
+          st.silk_mode.lbrr_coded,
+          st.stream_channels,
+        )
+            else 0
+        st.silk_mode.max_bits = wrap(max_bit_rate * frame_size) / st.fs else 0
+      }
+    }
+    var pcm_silk: [i16]
+    if prefill != 0 {
+      let zero = stack([i32(0)])
+      // Use a smooth onset for the SILK prefill to avoid the encoder trying to encode
+      // a discontinuity. The exact location is what we need to avoid leaving any "gap"
+      // in the audio when mixing with the redundant CELT frame. Here we can afford to
+      // overwrite st->delay_buffer because the only thing that uses it before it gets
+      // rewritten is tmp_prefill() and even then only the part after the ramp really
+      // gets used (rather than sent to the encoder and discarded)
+      let prefill_offset: i32 = wrap(st.channels * (st.encoder_buffer - st.delay_compensation - st.fs / 400))
+      let delay_buffer_5 = st.delay_buffer[prefill_offset..] else { return 0 }
+      let delay_buffer_6 = &st.delay_buffer[prefill_offset..] else { return 0 }
+      gain_fade(delay_buffer_5, &delay_buffer_6, 0, 32767, 120, st.fs / 400, st.channels, OpusModes.window, st.fs)
+      OpusMaths.clear(&st.delay_buffer, prefill_offset)
+      pcm_silk = st.delay_buffer
+      let _ = SilkEncoder.encode(&silk_enc, &st.silk_mode, pcm_silk, st.encoder_buffer, &enc, &zero, prefill, activity)
+      // Prevent a second switch in the real encode call.
+      st.silk_mode.opus_can_switch = 0
+    }
+    pcm_silk = pcm_buf[total_buffer * st.channels..] else { return 0 }
+    let n_bytes = stack([i32; 1])
+    ret = SilkEncoder.encode(&silk_enc, &st.silk_mode, pcm_silk, frame_size, &enc, &n_bytes, 0, activity)
+    if ret != 0 {
+      // fprintf (stderr, "SILK encode error: %d\n", ret);
+      // Handle error
+      return -3
+    }
+    // Extract SILK internal bandwidth for signaling in first byte
+    if st.mode == OpusSizes.mode_silk_only {
+      if st.silk_mode.internal_sample_rate == 8000 {
+        curr_bandwidth = 1101
+      } else {
+        if st.silk_mode.internal_sample_rate == 12000 {
+          curr_bandwidth = 1102
+        } else {
+          if st.silk_mode.internal_sample_rate == 16000 {
+            curr_bandwidth = 1103
+          }
+        }
+      }
+    } else {
+    }
+    st.silk_mode.opus_can_switch = if st.silk_mode.switch_ready != 0 and st.nonfinal_frame == 0 then 1 else 0
+    if n_bytes[0] == 0 {
+      st.range_final = 0
+      data[data_at - 1] = gen_toc(st.mode, st.fs / frame_size, curr_bandwidth, st.stream_channels) else { return 0 }
+      return 1
+    }
+    // FIXME: How do we allocate the redundancy for CBR?
+    if st.silk_mode.opus_can_switch != 0 {
+      redundancy_bytes = compute_redundancy_bytes(max_data_bytes, st.bitrate_bps, frame_rate, st.stream_channels)
+      redundancy = if redundancy_bytes != 0 then 1 else 0
+      celt_to_silk = 0
+      st.silk_bw_switch = 1
+    }
+  }
+  // CELT processing
+  var endband: i32 = 21
+  match curr_bandwidth {
+    1101 {
+      endband = 13
+    }
+    1102, 1103 {
+      endband = 17
+    }
+    1104 {
+      endband = 19
+    }
+    1105 {
+      endband = 21
+    }
+    else { }
+  }
+  celt_enc.end = endband
+  celt_enc.stream_channels = st.stream_channels
+  celt_enc.bitrate = -1
+  if st.mode != OpusSizes.mode_silk_only {
+    var celt_pred: i32 = 2
+    // We may still decide to disable prediction later
+    if st.silk_mode.reduced_dependency != 0 {
+      celt_pred = 0
+    }
+    celt_enc.disable_pf = if celt_pred <= 1 then 1 else 0
+    celt_enc.force_intra = if celt_pred == 0 then 1 else 0
+  }
+  let tmp_prefill = stack([i16; 240])
+  if st.mode != OpusSizes.mode_silk_only and st.mode != st.prev_mode and st.prev_mode > 0 {
+    let from_7 = st.delay_buffer[(st.encoder_buffer - total_buffer - st.fs / 400) * st.channels..] else { return 0 }
+    OpusMaths.copy(&tmp_prefill, from_7, wrap(st.channels * st.fs) / 400)
+  }
+  if st.channels * (st.encoder_buffer - (frame_size + total_buffer)) > 0 {
+    OpusMaths.move_within(
+      &st.delay_buffer,
+      0,
+      wrap(st.channels * frame_size),
+      wrap(st.channels * (st.encoder_buffer - frame_size - total_buffer)),
+    )
+    let to_8 = &st.delay_buffer[st.channels * (st.encoder_buffer - frame_size - total_buffer)..] else { return 0 }
+    let from_9 = pcm_buf[0..]
+    OpusMaths.copy(&to_8, from_9, wrap((frame_size + total_buffer) * st.channels))
+  } else {
+    let from_10 = pcm_buf[(frame_size + total_buffer - st.encoder_buffer) * st.channels..] else { return 0 }
+    OpusMaths.copy(&st.delay_buffer, from_10, wrap(st.encoder_buffer * st.channels))
+  }
+  // gain_fade() and stereo_fade() need to be after the buffer copying
+  // because we don't want any of this to affect the SILK part
+  if st.prev_hb_gain < 32767 or hb_gain < 32767 {
+    gain_fade(pcm_buf, &pcm_buf, st.prev_hb_gain, hb_gain, 120, frame_size, st.channels, OpusModes.window, st.fs)
+  }
+  st.prev_hb_gain = hb_gain
+  if st.mode != OpusSizes.mode_hybrid or st.stream_channels == 1 {
+    if equiv_rate > 32000 {
+      st.silk_mode.stereo_width_q14 = 16384
+    } else {
+      if equiv_rate < 16000 {
+        st.silk_mode.stereo_width_q14 = 0
+      } else {
+        st.silk_mode.stereo_width_q14 = wrap(16384
+            - wrap(2048 * wrap(i32(32000 - equiv_rate))) / wrap(equiv_rate - 14000))
+      }
+    }
+  }
+  if true and st.channels == 2 {
+    // Apply stereo width reduction (at low bitrates)
+    if st.hybrid_stereo_width_q14 < 16384 or st.silk_mode.stereo_width_q14 < 16384 {
+      var g1: i16 = st.hybrid_stereo_width_q14
+      var g2: i16 = wrap(st.silk_mode.stereo_width_q14)
+      g1 = if g1 == 16384 then 32767 else wrap(i16(i32(g1) << 1))
+      g2 = if g2 == 16384 then 32767 else wrap(i16(i32(g2) << 1))
+      stereo_fade(pcm_buf, &pcm_buf, g1, g2, 120, frame_size, st.channels, OpusModes.window, st.fs)
+      st.hybrid_stereo_width_q14 = wrap(st.silk_mode.stereo_width_q14)
+    }
+  }
+  if st.mode != OpusSizes.mode_celt_only
+      and OpusCoder.ec_tell(&enc) + 17 + 20 * (if st.mode == OpusSizes.mode_hybrid then i32(1) else 0) <= 8
+              * (max_data_bytes - 1) {
+    // For SILK mode, the redundancy is inferred from the length
+    if st.mode == OpusSizes.mode_hybrid {
+      OpusCoder.ec_enc_bit_logp(&enc, redundancy, 12)
+    }
+    if redundancy != 0 {
+      OpusCoder.ec_enc_bit_logp(&enc, celt_to_silk, 1)
+      var max_redundancy: i32
+      if st.mode == OpusSizes.mode_hybrid {
+        // Reserve the 8 bits needed for the redundancy length,
+        // and at least a few bits for CELT if possible
+        max_redundancy = wrap(max_data_bytes - 1 - (wrap(OpusCoder.ec_tell(&enc) + 8 + 3 + 7) >> 3))
+      } else {
+        max_redundancy = wrap(max_data_bytes - 1 - (wrap(OpusCoder.ec_tell(&enc) + 7) >> 3))
+      }
+      // Target the same bit-rate for redundancy as for the rest,
+      // up to a max of 257 bytes
+      redundancy_bytes = min(max_redundancy, redundancy_bytes)
+      redundancy_bytes = min(257, max(2, redundancy_bytes))
+      if st.mode == OpusSizes.mode_hybrid {
+        OpusCoder.ec_enc_uint(&enc, wrap(redundancy_bytes - 2), 256)
+      }
+    }
+  } else {
+    redundancy = 0
+  }
+  if redundancy == 0 {
+    st.silk_bw_switch = 0
+    redundancy_bytes = 0
+  }
+  if st.mode != OpusSizes.mode_celt_only {
+    start_band = 17
+  }
+  var nb_compr_bytes: i32
+  if st.mode == OpusSizes.mode_silk_only {
+    ret = wrap(OpusCoder.ec_tell(&enc) + 7) >> 3
+    OpusCoder.ec_enc_done(&enc)
+    nb_compr_bytes = ret
+  } else {
+    nb_compr_bytes = wrap(max_data_bytes - 1 - redundancy_bytes)
+    // Allow CELT to steal up to 25% of the remaining bits.
+    // But try to give CELT at least 5 bytes to prevent a mismatch with
+    // the redundancy signaling.
+    // Subject to the original max.
+    OpusCoder.ec_enc_shrink(&enc, wrap(nb_compr_bytes))
+  }
+  if st.mode == OpusSizes.mode_hybrid {
+    let info = stack(OpusModes.SilkInfo)
+    info.signal_type = st.silk_mode.signal_type
+    info.offset = st.silk_mode.offset
+    celt_enc.silk_info = info
+  }
+  var err: i32
+  // 5 ms redundant frame for CELT->SILK
+  if redundancy != 0 and celt_to_silk != 0 {
+    celt_enc.start = 0
+    celt_enc.vbr = 0
+    celt_enc.bitrate = -1
+    let data_11 = &data[data_at + nb_compr_bytes..] else { return 0 }
+    err = encode_alone(&celt_enc, pcm_buf, st.fs / 200, &data_11, redundancy_bytes)
+    if err < 0 {
+      return -3
+    }
+    redundant_rng = celt_enc.rng
+    CeltEncoder.encoder_reset(&celt_enc)
+  }
+  celt_enc.start = start_band
+  if st.mode != OpusSizes.mode_silk_only {
+    celt_enc.vbr = st.use_vbr
+    if st.mode == OpusSizes.mode_hybrid {
+      if st.use_vbr != 0 {
+        if st.bitrate_bps - st.silk_mode.bit_rate > 500 {
+          celt_enc.bitrate = min(wrap(st.bitrate_bps - st.silk_mode.bit_rate), wrap(260000 * celt_enc.channels))
+        }
+        celt_enc.constrained_vbr = 0
+      }
+    } else {
+      if st.use_vbr != 0 {
+        celt_enc.vbr = 1
+        celt_enc.constrained_vbr = st.vbr_constraint
+        if st.bitrate_bps > 500 {
+          celt_enc.bitrate = min(st.bitrate_bps, wrap(260000 * celt_enc.channels))
+        }
+      }
+    }
+    // When Using DRED CBR, we can actually make the CELT part VBR and have DRED pick up the slack.
+    if st.mode != st.prev_mode and st.prev_mode > 0 {
+      let dummy = stack([u8; 2])
+      CeltEncoder.encoder_reset(&celt_enc)
+      // Prefilling
+      let _ = encode_alone(&celt_enc, tmp_prefill, st.fs / 400, &dummy, 2)
+      celt_enc.disable_pf = if 0 <= 1 then 1 else 0
+      celt_enc.force_intra = 1
+    }
+    // If false, we already busted the budget and we'll end up with a "PLC frame"
+    if OpusCoder.ec_tell(&enc) <= 8 * nb_compr_bytes {
+      ret = CeltEncoder.encode_with_ec(&celt_enc, pcm_buf, frame_size, [], nb_compr_bytes, &enc)
+      if ret < 0 {
+        return -3
+      }
+      // Put CELT->SILK redundancy data in the right place.
+      if redundancy != 0 and celt_to_silk != 0 and st.mode == OpusSizes.mode_hybrid and nb_compr_bytes != ret {
+        OpusMaths.move_within(&data, wrap(data_at + ret), wrap(data_at + nb_compr_bytes), redundancy_bytes)
+        nb_compr_bytes = wrap(ret + redundancy_bytes)
+      }
+    }
+  }
+  // 5 ms redundant frame for SILK->CELT
+  if redundancy != 0 and celt_to_silk == 0 {
+    let dummy = stack([u8; 2])
+    let n2: i32 = st.fs / 200
+    let n4: i32 = st.fs / 400
+    CeltEncoder.encoder_reset(&celt_enc)
+    celt_enc.start = 0
+    celt_enc.disable_pf = if 0 <= 1 then 1 else 0
+    celt_enc.force_intra = 1
+    celt_enc.vbr = 0
+    celt_enc.bitrate = -1
+    if st.mode == OpusSizes.mode_hybrid {
+      // Shrink packet to what the encoder actually used.
+      nb_compr_bytes = ret
+      OpusCoder.ec_enc_shrink(&enc, wrap(nb_compr_bytes))
+    }
+    // NOTE: We could speed this up slightly (at the expense of code size) by just adding a function that prefills the buffer
+    let pcm_buf_12 = pcm_buf[st.channels * (frame_size - n2 - n4)..] else { return 0 }
+    let _ = encode_alone(&celt_enc, pcm_buf_12, n4, &dummy, 2)
+    let pcm_buf_13 = pcm_buf[st.channels * (frame_size - n2)..] else { return 0 }
+    let data_14 = &data[data_at + nb_compr_bytes..] else { return 0 }
+    err = encode_alone(&celt_enc, pcm_buf_13, n2, &data_14, redundancy_bytes)
+    if err < 0 {
+      return -3
+    }
+    redundant_rng = celt_enc.rng
+  }
+  // Signalling the mode in the first byte
+  wrap(data_at -= 1)
+  data[data_at] = gen_toc(st.mode, st.fs / frame_size, curr_bandwidth, st.stream_channels) else { return 0 }
+  st.range_final = enc.rng ^ redundant_rng
+  if to_celt != 0 {
+    st.prev_mode = OpusSizes.mode_celt_only
+  } else {
+    st.prev_mode = st.mode
+  }
+  st.prev_channels = st.stream_channels
+  st.prev_framesize = frame_size
+  st.first_ = 0
+  // DTX decision
+  // In the unlikely case that the SILK encoder busted its target, tell
+  // the decoder to call the PLC
+  if OpusCoder.ec_tell(&enc) > (max_data_bytes - 1) * 8 {
+    if max_data_bytes < 2 {
+      return -2
+    }
+    data[data_at + 1] = 0 else { return 0 }
+    ret = 1
+    st.range_final = 0
+  } else {
+    if st.mode == OpusSizes.mode_silk_only and redundancy == 0 {
+      // When in LPC only mode it's perfectly
+      // reasonable to strip off trailing zero bytes as
+      // the required range decoder behavior is to
+      // fill these in. This can't be done when the MDCT
+      // modes are used because the decoder needs to know
+      // the actual length for allocation purposes.
+      while ret > 2 and ((data[data_at + ret] == 0) else false) bound 65536 else { return 0 } {
+        wrap(ret -= 1)
+      }
+    }
+  }
+  // Count ToC and redundancy
+  ret = wrap(ret + (1 + redundancy_bytes))
+  let apply_padding: i32 = if st.use_vbr == 0 then 1 else 0
+  // Remaining space for DRED, accounting for cost the 3 extra bytes for code 3, padding length, and extension number.
+  // Account for the extra bytes required to signal large padding length.
+  // Check whether we actually have something to encode.
+  // Add temporary extension type and version.
+  // These bytes will be removed once extension is finalized.
+  // Avoids a warning about first_frame being unused.
+  if apply_padding != 0 {
+    let data_15 = &data[data_at..]
+    let is_16 = packet_pad(&data_15, ret, max_data_bytes) != 0
+    if is_16 {
+      return -3
+    }
+    ret = max_data_bytes
+  }
+  return ret
+}
+
+// Has the packet of [count] bytes at [data], which has one frame, become [wanted] bytes long, with bytes behind it that
+// say nothing (RFC 6716 §3.2.5). Returns 0, or less where that cannot be.
+positional fn packet_pad(data: &[u8], count: i32, wanted: i32) -> i32 {
+  if count == wanted { return 0 }
+  if count < 1 or count > wanted or wanted > 2000 or u64(wanted) > length(data) { return -1 }
+  // One byte more says that there is one frame, and with two more it says of padding too.
+  let more = wanted - count - 1
+  let long = if more == 0 then 0 else (more - 1) / 255 + 1
+  let from = 2 + long
+  let was = stack([u8; 2000])
+  for i in 0..count { was[i] = data[i] else { return -1 } }
+  data[0] = was[0] | 3 else { return -1 }
+  data[1] = if more == 0 then 1 else 0x41 else { return -1 }
+  if long > 0 {
+    for i in 0..long - 1 { data[2 + i] = 255 else { return -1 } }
+    data[1 + long] = more - 1 - 255 * (long - 1) else { return -1 }
+  }
+  for i in 1..count { data[from + i - 1] = was[i] else { return -1 } }
+  for i in from + count - 1..wanted { data[i] = 0 else { return -1 } }
+  return 0
+}
+
+/// What an encoder is for: talk, where understanding counts most, sound of any kind, or either with 4 ms less delay and
+/// without the speech half of the codec.
+export enum Use { talk sound quick }
+
+/// How an encoder works. [Encoder] keeps what [set] was given.
+export struct Settings {
+  bits: u32 in 500..=510000 = 32000        /// in a second
+  is_even: bool = false        /// whether all packets have the same length
+  is_bounded: bool = true      /// whether a packet can only take what the ones before it left over
+  effort: u32 in 0..=10 = 9    /// how long it searches
+  /// Whether it says what is most important of each packet again in the next one, if it expects losses.
+  repairs: bool = false
+  loss: u32 in 0..=100 = 0     /// how many packets of a hundred it expects to be lost
+  pauses: bool = false         /// whether silence gives packets of one byte, which need not be sent
+}
+
+/// Makes [e] an encoder for [rate] samples a second, 8000, 12000, 16000, 24000 or 48000, of one channel or two. Returns
+/// `false` for anything else.
+export fn open(e: &Encoder, rate: u32, channels: u32, use: Use) -> bool {
+  if channels == 0 or channels > 2 { return false }
+  let step: i32 = match rate { 48000 { 1 } 24000 { 2 } 16000 { 3 } 12000 { 4 } 8000 { 6 } else { return false } }
+  let count = i32(channels)
+  let own = 48000 / step
+  e = Encoder(channels = count, fs = own, stream_channels = count)
+  if SilkEncoder.init_encoder(&e.silk_enc, &e.silk_mode) != 0 { return false }
+  let m = &e.silk_mode
+  m.n_channels_api = count
+  m.n_channels_internal = count
+  m.api_sample_rate = own
+  m.max_internal_sample_rate = 16000
+  m.min_internal_sample_rate = 8000
+  m.desired_internal_sample_rate = 16000
+  m.payload_size_ms = 20
+  m.bit_rate = 25000
+  let c = &e.celt_enc
+  c = CeltEncoder.State(
+    channels = count,
+    stream_channels = count,
+    clip = 1,
+    upsample = step,
+    end = 21,
+    bitrate = -1,
+    constrained_vbr = 1,
+    lsb_depth = 24,
+    disable_inv = 0,
+  )
+  CeltEncoder.encoder_reset(&c)
+  e.application = match use {
+    talk { application_voip }
+    sound { application_audio }
+    quick { application_restricted_lowdelay }
+  }
+  e.bitrate_bps = 3000 + own * count
+  e.signal_type = automatic
+  e.user_bandwidth = automatic
+  e.max_bandwidth = bandwidth_full
+  e.force_channels = automatic
+  e.user_forced_mode = automatic
+  e.voice_ratio = -1
+  e.encoder_buffer = own / 100
+  e.lsb_depth = 24
+  e.delay_compensation = own / 250
+  e.hybrid_stereo_width_q14 = 1 << 14
+  e.prev_hb_gain = 32767
+  e.variable_hp_smth2_q15 = wrap(SilkMaths.lin2log(60) << 8)
+  e.first_ = 1
+  e.mode = OpusSizes.mode_hybrid
+  e.bandwidth = bandwidth_full
+  e.set(how = Settings())
+  return true
+}
+// The numbers of `opus_defines.h`.
+const automatic: i32 = -1000
+const bandwidth_full: i32 = 1105
+const application_voip: i32 = 2048
+const application_audio: i32 = 2049
+const application_restricted_lowdelay: i32 = 2051
+
+/// Has [e] work as [how] says from the next packet on.
+export fn set(e: &Encoder, how: Settings) {
+  e.user_bitrate_bps = min(i32(how.bits), 300000 * max(e.channels, 1))
+  e.use_vbr = if how.is_even then 0 else 1
+  e.vbr_constraint = if how.is_bounded then 1 else 0
+  e.silk_mode.complexity = i32(how.effort)
+  e.celt_enc.complexity = i32(how.effort)
+  e.fec_config = if how.repairs then 1 else 0
+  e.silk_mode.use_in_band_fec = e.fec_config
+  e.silk_mode.packet_loss_percentage = i32(how.loss)
+  e.celt_enc.loss_rate = i32(how.loss)
+  e.use_dtx = if how.pauses then 1 else 0
+}
+
+/// How many samples at the rate of [e] go in before the first of them comes out of a decoder.
+export fn delay_of(e: &Encoder) -> u32 {
+  let own = max(e.fs, 0)
+  return u32(own / 400 + (if e.application == application_restricted_lowdelay then 0 else own / 250))
+}
+
+/// Writes a packet for the samples of [pcm], those of two channels in turns, to [to], and returns its bytes: 2.5, 5, 10
+/// or 20 ms of them. A packet of one byte says that there is nothing to hear. Returns `none` for another length, and
+/// where [to] has no room: 1276 bytes are always enough.
+export fn encode(e: &Encoder, pcm: [i16], to: &[u8]) -> u32? {
+  if e.channels <= 0 or length(pcm) > 1920 { return none }
+  let count = i32(length(pcm)) / e.channels
+  let step = max(e.fs, 8000) / 400
+  if count * e.channels != i32(length(pcm)) { return none }
+  if count != step and count != 2 * step and count != 4 * step and count != 8 * step { return none }
+  let made = encode_native(&e, pcm, count, &to, i32(min(length(to), 1276)), 16)
+  return if made > 0 then u32(made) else none
+}
+
+workload voice(seed: u32 in 1..1000000, bits: u32 in 12000..=64000) {
+  let e = stack(Encoder)
+  if not e.open(rate = 48000, channels = 1, use = .talk) { return }
+  e.set(how = Settings(bits = bits))
+  let s = stack(Speaker(state = seed))
+  let pcm = stack([i16; 960])
+  let packet = stack([u8; 1276])
+  for i in 0..8 {
+    speak(&s, &pcm, 1)
+    let _ = e.encode(pcm = pcm, to = &packet)
+  }
+  speak(&s, &pcm, 1)
+  e.encode(pcm = pcm, to = &packet)
+}
+
+// A voice that is made up: pulses at 110 to 170 Hz that ring at two tones, with breath over them, and now and then nothing.
+struct Speaker { time: u32 = 0 phase: u32 = 0 state: u32 = 1 near: [i32; 2] far: [i32; 2] }
+
+positional fn speak(s: &Speaker, pcm: &[i16], channels: u32 in 1..=2) {
+  for i in 0..length(pcm) / channels {
+    let second = s.time / 48000
+    wrap(s.time += 1)
+    let is_quiet = s.time % 48000 > 36000
+    let step = 48000 / (110 + (second * 17 + s.time / 9600) % 61)
+    wrap(s.phase += 1)
+    s.state = wrap(s.state * 1664525 + 1013904223)
+    let breath = i32(s.state >> 23) - 256
+    var push: i32 = breath
+    if s.phase >= step {
+      s.phase = 0
+      push = 9000
+    }
+    if is_quiet { push = 0 }
+    let a = wrap(push + ((s.near[0] * 1980) >> 10) - ((s.near[1] * 990) >> 10))
+    s.near[1] = s.near[0]
+    s.near[0] = clamp(a, -200000, 200000)
+    let b = wrap(push + ((s.far[0] * 1820) >> 10) - ((s.far[1] * 960) >> 10))
+    s.far[1] = s.far[0]
+    s.far[0] = clamp(b, -200000, 200000)
+    let sound: i16 = i16(clamp(wrap(a + b) >> 3, -32768, 32767))
+    for c in 0..channels { pcm[i * channels + c] = if c == 0 then sound else sound >> 1 else { return } }
+  }
+}
+
+struct Pair { from: Encoder to: OpusDecoder.Decoder }
+
+// Codes 25 packets and decodes them again. Returns whether both sides stood the same behind each, and the sum of the bytes.
+positional fn there_and_back(p: &Pair, how: Settings, use: Use, channels: u32 in 1..=2, count: u32 in 1..=960) -> u32 {
+  if not p.from.open(rate = 48000, channels = channels, use = use) { return 0 }
+  if not p.to.open(rate = 48000, channels = channels) { return 0 }
+  p.from.set(how = how)
+  let s = stack(Speaker)
+  let pcm = stack([i16; 1920])
+  let packet = stack([u8; 1276])
+  var bytes: u32 = 0
+  for i in 0..25 {
+    speak(&s, &pcm[0..count * channels], channels)
+    let made = p.from.encode(pcm = pcm[0..count * channels], to = &packet) else { return 0 }
+    let back = stack([i16; 1920])
+    let got = p.to.decode(packet = packet[0..made] else "", pcm = &back, most = count, is_repair = false) else {
+      return 0
+    }
+    if got != count or (made > 1 and p.to.last_range != p.from.range_final) { return 0 }
+    bytes = sat(bytes + made)
+  }
+  return bytes
+}
+
+// The sum of the bytes holds on every machine, since all of this is counted in whole numbers.
+example {
+  // Speech at one channel.
+  let p = stack(Pair)
+  there_and_back(&p, Settings(bits = 14000), .talk, 1, 960) == 836
+}
+
+example {
+  // Both halves, with repairs.
+  let p = stack(Pair)
+  there_and_back(&p, Settings(bits = 28000, repairs = true, loss = 10), .talk, 1, 960) == 1470
+}
+
+example {
+  // Music in two channels, all packets of one length.
+  let p = stack(Pair)
+  there_and_back(&p, Settings(bits = 96000, is_even = true), .sound, 2, 960) == 6000
+}
+
+example {
+  // The quickest, 10 ms.
+  let p = stack(Pair)
+  there_and_back(&p, Settings(bits = 48000, effort = 5), .quick, 1, 480) == 1585
+}
+
+example {
+  // Speech with pauses.
+  let p = stack(Pair)
+  there_and_back(&p, Settings(bits = 16000, effort = 5, pauses = true), .talk, 1, 960) == 890
+}

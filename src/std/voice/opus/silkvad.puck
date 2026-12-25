@@ -1,4 +1,4 @@
-/// See the reference.
+/// Tells speech from noise in four bands, for the encoder of speech (§5.2.3.1 of RFC 6716). See `NOTICE.md`.
 module SilkVad
 
 /// Initialization of the Silk VAD
@@ -50,7 +50,7 @@ export positional fn vad_get_sa_q8(ps_enc_c: &SilkStates.EncoderState, p_in: [i1
   x_offset[1] = wrap(decimated_framelength + decimated_framelength2)
   x_offset[2] = wrap(x_offset[1] + decimated_framelength)
   x_offset[3] = wrap(x_offset[2] + decimated_framelength2)
-  let x = stack([i16; 360])
+  let x = stack([i16; 400])
   // 0-8 kHz to 0-4 kHz and 4-8 kHz
   let ana_state_1 = &ps_silk_vad.ana_state[0..]
   let x_2 = &x[x_offset[3]..] else { return 0 }

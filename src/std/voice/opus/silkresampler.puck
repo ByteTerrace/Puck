@@ -1,4 +1,4 @@
-/// See the reference.
+/// Brings speech from one rate to another. See `NOTICE.md`.
 module SilkResampler
 
 // The coefficients of a filter for fewer samples, by the number that [SilkStates.Resampler.coefs_nr] has.

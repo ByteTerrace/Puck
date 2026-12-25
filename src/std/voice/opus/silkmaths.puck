@@ -1,4 +1,4 @@
-/// See the reference.
+/// The arithmetic of the speech half of the codec of RFC 6716, in fixed point. See `NOTICE.md`.
 module SilkMaths
 
 /// See `silk_CLZ_FRAC` of the reference.

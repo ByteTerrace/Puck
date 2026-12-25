@@ -1,4 +1,4 @@
-/// See the reference.
+/// The bands of a spectrum of the codec of RFC 6716: their shapes, coded and decoded (§4.3.4). See `NOTICE.md`.
 module OpusBands
 
 /// See `band_ctx` of the reference.
@@ -1507,7 +1507,7 @@ export positional fn quant_all_bands(
           OpusMaths.copy(&x, x_save, n)
           OpusMaths.copy(&y, y_save, n)
           if i == start + 1 {
-            let norm_2_15 = &norm_2[norm_at..]
+            let norm_2_15 = &norm_2[norm_at..] else { return }
             let norm_2_16 = &norm_2[norm2_at..] else { return }
             special_hybrid_folding(&norm_2_15, &norm_2_16, start, m, dual_stereo)
           }

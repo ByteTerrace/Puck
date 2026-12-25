@@ -1,4 +1,4 @@
-/// See the reference.
+/// How loud a frame of speech is coded and what shape its noise gets (§5.2.3.3 of RFC 6716). See `NOTICE.md`.
 module SilkShaping
 
 // Compute gain to make warped filter coefficients have a zero mean log frequency response on a
@@ -90,6 +90,7 @@ export positional fn noise_shape_analysis(
   ps_enc_ctrl: &SilkStates.EncoderControl,
   pitch_res: [i16],
   x: [i16],
+  x_at: i32,
 ) {
   let ps_shape_st = &ps_enc.s_shape
   let scale = stack([i32(0)])
@@ -97,7 +98,7 @@ export positional fn noise_shape_analysis(
   let refl_coef_q16 = stack([i32; OpusSizes.max_shape_lpc_order])
   let ar_q24 = stack([i32; OpusSizes.max_shape_lpc_order])
   // Point to start of first LPC analysis block
-  var x_ptr_at: i32 = wrap(-ps_enc.s_cmn.la_shape)
+  var x_ptr_at: i32 = wrap(x_at - ps_enc.s_cmn.la_shape)
   // GAIN CONTROL
   var snr_adj_d_b_q7: i32 = ps_enc.s_cmn.snr_d_b_q7
   // Input quality is the average of the quality in the lowest two VAD bands

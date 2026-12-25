@@ -1,4 +1,4 @@
-/// See the reference.
+/// The shape of a band as pulses, and their number as one number (§4.3.4.2 of RFC 6716). See `NOTICE.md`.
 module OpusPulses
 
 const celt_pvq_u_data: [u32] = [

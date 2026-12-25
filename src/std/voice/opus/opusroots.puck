@@ -1,4 +1,4 @@
-/// See the reference.
+/// Roots, logarithms and angles in fixed point, as near as the format asks. See `NOTICE.md`.
 module OpusRoots
 
 /// 16-bit reciprocal

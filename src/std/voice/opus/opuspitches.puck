@@ -1,4 +1,4 @@
-/// See the reference.
+/// Finds the pitch of a sound, and the predictors that conceal a lost frame of music. See `NOTICE.md`.
 module OpusPitches
 
 positional fn xcorr_kernel(x: [i16], y: [i16], sum_: &[i32], len: i32) {
@@ -593,7 +593,7 @@ export positional fn celt_lpc(lpc: &[i16], ac: [i32], p: i32) {
 }
 
 /// See `celt_fir_c` of the reference.
-export positional fn fir(x: [i16], num: [i16], y: &[i16], n: i32, ord: i32) {
+export positional fn fir(x: [i16], x_at: i32, num: [i16], y: &[i16], n: i32, ord: i32) {
   let rnum = stack([i16; 24])
   var i: i32
   i = 0
@@ -604,11 +604,11 @@ export positional fn fir(x: [i16], num: [i16], y: &[i16], n: i32, ord: i32) {
   i = 0
   while i < n - 3 bound 65536 else { return } {
     let sum_ = stack([i32; 4])
-    sum_[0] = wrap(i32(x[i]) << 12) else { return }
-    sum_[1] = wrap(i32(x[i + 1]) << 12) else { return }
-    sum_[2] = wrap(i32(x[i + 2]) << 12) else { return }
-    sum_[3] = wrap(i32(x[i + 3]) << 12) else { return }
-    let x_1 = x[i - ord..] else { return }
+    sum_[0] = wrap(i32(x[x_at + i]) << 12) else { return }
+    sum_[1] = wrap(i32(x[x_at + (i + 1)]) << 12) else { return }
+    sum_[2] = wrap(i32(x[x_at + (i + 2)]) << 12) else { return }
+    sum_[3] = wrap(i32(x[x_at + (i + 3)]) << 12) else { return }
+    let x_1 = x[x_at + i - ord..] else { return }
     xcorr_kernel(rnum, x_1, &sum_, ord)
     y[i] = OpusMaths.sround16(sum_[0], 12) else { return }
     y[i + 1] = OpusMaths.sround16(sum_[1], 12) else { return }
@@ -617,9 +617,9 @@ export positional fn fir(x: [i16], num: [i16], y: &[i16], n: i32, ord: i32) {
     i = wrap(i + 4)
   }
   while i < n bound 65536 else { return } {
-    var sum_2: i32 = wrap(i32(x[i]) << 12) else 0
+    var sum_2: i32 = wrap(i32(x[x_at + i]) << 12) else 0
     for j in 0..ord {
-      sum_2 = OpusMaths.mac16_16(sum_2, rnum[j], x[i + j - ord]) else 0
+      sum_2 = OpusMaths.mac16_16(sum_2, rnum[j], x[x_at + (i + j - ord)]) else 0
     }
     y[i] = OpusMaths.sround16(sum_2, 12) else { return }
     wrap(i += 1)

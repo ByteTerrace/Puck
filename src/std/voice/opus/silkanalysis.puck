@@ -1,4 +1,4 @@
-/// See the reference.
+/// Correlations, predictors and what they leave over, for the encoder of speech. See `NOTICE.md`.
 module SilkAnalysis
 
 const freq_table_q16: [i16] = [
@@ -570,6 +570,7 @@ export positional fn warped_autocorrelation_fix(
 export positional fn ltp_analysis_filter(
   ltp_res: &[i16],
   x: [i16],
+  x_at: i32,
   ltpcoef_q14: [i16],
   pitch_l: [i32],
   inv_gains_q16: [i32],
@@ -578,7 +579,7 @@ export positional fn ltp_analysis_filter(
   pre_length: i32,
 ) {
   let btmp_q14 = stack([i16; OpusSizes.ltp_order])
-  var x_ptr_at: i32 = 0
+  var x_ptr_at: i32 = x_at
   var ltp_res_ptr_at: i32 = 0
   for k in 0..nb_subfr {
     var x_lag_ptr_at: i32 = wrap(x_ptr_at - pitch_l[k]) else 0

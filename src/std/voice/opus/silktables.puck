@@ -1,4 +1,4 @@
-/// See the reference.
+/// The tables of the speech half of the codec of RFC 6716 (§4.2.7). See `NOTICE.md`.
 module SilkTables
 
 /// The numbers with which the spectrum of a frame is coded: vectors to begin with, and what remains to be said of them.

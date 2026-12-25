@@ -1,4 +1,5 @@
-/// See the reference.
+/// What a frame of speech says beside its pulses, and the pulses, coded and decoded (§4.2.7 of RFC 6716). See
+/// `NOTICE.md`.
 module SilkCoding
 
 // shell coder; pulse-subframe length is hardcoded

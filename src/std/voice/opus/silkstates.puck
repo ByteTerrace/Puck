@@ -1,4 +1,4 @@
-/// See the reference.
+/// What the coder and the decoder of speech keep between frames. See `NOTICE.md`.
 module SilkStates
 
 /// See `_silk_resampler_state_struct` of the reference.

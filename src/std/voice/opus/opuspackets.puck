@@ -138,6 +138,17 @@ export positional fn length_of(packet: [u8]) -> u32? {
   return p.count * p.samples
 }
 
+/// Whether [packet] also carries what the packet before it said, as speech at fewer bits, for the case that that one is
+/// lost. Only packets with speech can.
+export positional fn has_repair(packet: [u8]) -> bool {
+  let p = stack(Packet)
+  if not parse(&p, packet) or p.mode == .music { return false }
+  let first = packet[p.frames[0].at] else { return false }
+  // Ahead of it stands a bit of activity for each 20 ms.
+  let steps = max(p.samples / 960, 1)
+  return (first >> (7 - steps)) & 1 != 0 or (p.stereo and (first >> (6 - 2 * steps)) & 1 != 0)
+}
+
 example {
   let p = stack(Packet)
   not parse(&p, "")
@@ -156,6 +167,8 @@ example {
   // More than 120 ms.
   not parse(&p, [0xFF, 7, 1, 1, 1, 1, 1, 1, 1])
   length_of([0xFD, 1, 2, 3, 4]) == 1920 and length_of([0xFD]) == 1920
+  // 20 ms of speech: a bit of activity, then the one that tells of a repair. Music has none.
+  has_repair([0x48, 0x40]) and not has_repair([0x48, 0xBF]) and not has_repair([0xFC, 0xFF]) and not has_repair("")
 }
 
 property(packet: [u8]) {

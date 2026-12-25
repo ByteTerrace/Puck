@@ -1,4 +1,4 @@
-/// See the reference.
+/// Decodes the music of the codec of RFC 6716 (§4.3), and goes on without a frame that is lost. See `NOTICE.md`.
 module CeltDecoder
 
 /// See `OpusCustomDecoder` of the reference.
@@ -466,7 +466,7 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
           ac[i] = wrap(ac[i] - OpusMaths.mult16_32_q15(wrap(2 * i * i), ac[i]))
           wrap(i += 1)
         }
-        let lpc_6 = &st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
+        let lpc_6 = &st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..] else { return }
         OpusPitches.celt_lpc(&lpc_6, ac, OpusSizes.celt_lpc_order)
         // For fixed-point, apply bandwidth expansion until we can guarantee that
         // no overflow can happen in the IIR filter. This means:
@@ -497,18 +497,24 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
       // of the region for which we're computing the excitation.
       // Compute the excitation for exc_length samples before the loss. We need the copy
       // because celt_fir() cannot filter in-place.
-      let exc_2_7 = exc_2[exc_at + OpusSizes.max_period - exc_length..] else { return }
-      let lpc_8 = st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
-      OpusPitches.fir(exc_2_7, lpc_8, &fir_tmp, exc_length, OpusSizes.celt_lpc_order)
-      let to_9 = &exc_2[exc_at + OpusSizes.max_period - exc_length..] else { return }
-      OpusMaths.copy(&to_9, fir_tmp, exc_length)
+      let lpc_7 = st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
+      OpusPitches.fir(
+        exc_2,
+        wrap(exc_at + OpusSizes.max_period - exc_length),
+        lpc_7,
+        &fir_tmp,
+        exc_length,
+        OpusSizes.celt_lpc_order,
+      )
+      let to_8 = &exc_2[exc_at + OpusSizes.max_period - exc_length..] else { return }
+      OpusMaths.copy(&to_8, fir_tmp, exc_length)
       // Check if the waveform is decaying, and if so how fast.
       // We do this to avoid adding energy when concealing in a segment
       // with decaying energy.
       var e1: i32 = 1
       var e2: i32 = 1
-      let exc_2_10 = exc_2[exc_at + (OpusSizes.max_period - exc_length)..] else { return }
-      let shift: i32 = max(0, wrap(2 * OpusMaths.zlog2(OpusRoots.maxabs16(exc_2_10, exc_length)) - 20))
+      let exc_2_9 = exc_2[exc_at + (OpusSizes.max_period - exc_length)..] else { return }
+      let shift: i32 = max(0, wrap(2 * OpusMaths.zlog2(OpusRoots.maxabs16(exc_2_9, exc_length)) - 20))
       let decay_length: i32 = exc_length >> 1
       i = 0
       while i < decay_length bound 65536 else { return } {
@@ -562,10 +568,10 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
       }
       // Apply the synthesis filter to convert the excitation back into
       // the signal domain.
-      let buf_11 = buf[OpusSizes.decode_buffer_size - n..] else { return }
-      let lpc_12 = st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
-      let buf_13 = &buf[OpusSizes.decode_buffer_size - n..] else { return }
-      OpusPitches.iir(buf_11, lpc_12, &buf_13, extrapolation_len, OpusSizes.celt_lpc_order, &lpc_mem)
+      let buf_10 = buf[OpusSizes.decode_buffer_size - n..] else { return }
+      let lpc_11 = st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..]
+      let buf_12 = &buf[OpusSizes.decode_buffer_size - n..] else { return }
+      OpusPitches.iir(buf_10, lpc_11, &buf_12, extrapolation_len, OpusSizes.celt_lpc_order, &lpc_mem)
       i = 0
       while i < extrapolation_len bound 65536 else { return } {
         buf[OpusSizes.decode_buffer_size - n + i] = OpusMaths.saturate(

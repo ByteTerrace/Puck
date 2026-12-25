@@ -84,7 +84,7 @@ export const trim_icdf: [u8] = [126, 124, 119, 109, 87, 41, 19, 9, 4, 2, 0]
 export const tapset_icdf: [u8] = [2, 1, 0]
 
 /// What an analysis of the signal says to the encoder. The encoder here has none, so `valid` stays 0.
-export struct Analysis { valid: i32 }
+export struct Analysis { valid: i32 = 0 }
 
 /// What the speech half says to the music half in a frame that has both.
-export struct SilkInfo { signal_type: i32 offset: i32 }
+export struct SilkInfo { signal_type: i32 = 0 offset: i32 = 0 }

@@ -1,4 +1,4 @@
-/// See the reference.
+/// Goes on with speech for a frame that is lost, and glues what comes after it. See `NOTICE.md`.
 module SilkConcealing
 
 const harm_att_q15: [i16] = [32440, 31130]

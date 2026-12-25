@@ -1,4 +1,4 @@
-/// See the reference.
+/// Sets the encoder of speech up for a rate, and turns two channels into a middle and a side. See `NOTICE.md`.
 module SilkControl
 
 // Control internal sampling rate
@@ -576,7 +576,9 @@ positional fn stereo_find_predictor(
 export positional fn stereo_lr_to_ms(
   state_: &SilkStates.StereoEncoder,
   x1: &[i16],
+  x1_at: i32,
   x2: &[i16],
+  x2_at: i32,
   ix: &[[i8; 3]],
   mid_only_flag: &[i8],
   mid_side_rates_bps: &[i32],
@@ -588,13 +590,13 @@ export positional fn stereo_lr_to_ms(
 ) {
   var total_rate_bps = given_total_rate_bps
   let pred_q13 = stack([i32; 2])
-  let mid_at: i32 = -2
+  let mid_at: i32 = wrap(x1_at - 2)
   let side = stack([i16; 322])
   var sum_: i32
   // Convert to basic mid/side signals
   for n in 0..wrap(frame_length + 2) {
-    sum_ = wrap(x1[n - 2] + i32(x2[n - 2])) else 0
-    let diff: i32 = wrap(x1[n - 2] - i32(x2[n - 2])) else 0
+    sum_ = wrap(x1[x1_at + (n - 2)] + i32(x2[x2_at + (n - 2)])) else 0
+    let diff: i32 = wrap(x1[x1_at + (n - 2)] - i32(x2[x2_at + (n - 2)])) else 0
     x1[mid_at + n] = wrap(OpusMaths.rshift_round(sum_, 1)) else { return }
     side[n] = OpusMaths.sat16(OpusMaths.rshift_round(diff, 1)) else { return }
   }
@@ -651,10 +653,9 @@ export positional fn stereo_lr_to_ms(
   mid_side_rates_bps[0] = OpusMaths.div32_var_q(total_rate_bps, wrap(851968 + frac_3_q16), 19) else { return }        // 851968 is 13 in Q16
   var width_q14: i32
   // If Mid bitrate below minimum, reduce stereo width
-  let is_6 = (mid_side_rates_bps[0] < min_mid_rate_bps) else false
-  if is_6 {
+  if mid_side_rates_bps[0] < min_mid_rate_bps {
     mid_side_rates_bps[0] = min_mid_rate_bps
-    mid_side_rates_bps[1] = wrap(total_rate_bps - mid_side_rates_bps[0])
+    mid_side_rates_bps[1] = wrap(total_rate_bps - mid_side_rates_bps[0]) else { return }
     // width = 4 * ( 2 * side_rate - min_rate ) / ( ( 1 + 3 * frac ) * min_rate )
     width_q14 = OpusMaths.div32_var_q(
       wrap((mid_side_rates_bps[1] << 1) - min_mid_rate_bps),
@@ -663,7 +664,7 @@ export positional fn stereo_lr_to_ms(
     )        // 65536 is 1 in Q16
     width_q14 = OpusMaths.limit(width_q14, 0, 16384)        // 16384 is 1 in Q14
   } else {
-    mid_side_rates_bps[1] = wrap(total_rate_bps - mid_side_rates_bps[0])
+    mid_side_rates_bps[1] = wrap(total_rate_bps - mid_side_rates_bps[0]) else { return }
     width_q14 = 16384        // 16384 is 1 in Q14
   }
   // Smoother
@@ -726,8 +727,7 @@ export positional fn stereo_lr_to_ms(
     }
   }
   // Make sure to keep on encoding until the tapered output has been transmitted
-  let is_7 = (mid_only_flag[0] == 1) else false
-  if is_7 {
+  if mid_only_flag[0] == 1 {
     state_.silent_side_len = wrap(state_.silent_side_len + (frame_length - OpusSizes.stereo_interp_len_ms * fs_k_hz))
     if state_.silent_side_len < OpusSizes.la_shape_ms * fs_k_hz {
       mid_only_flag[0] = 0
@@ -738,8 +738,7 @@ export positional fn stereo_lr_to_ms(
   } else {
     state_.silent_side_len = 0
   }
-  let is_8 = (mid_only_flag[0] == 0 and mid_side_rates_bps[1] < 1) else false
-  if is_8 {
+  if mid_only_flag[0] == 0 and mid_side_rates_bps[1] < 1 {
     mid_side_rates_bps[1] = 1
     mid_side_rates_bps[0] = max(1, wrap(total_rate_bps - mid_side_rates_bps[1]))
   }
@@ -764,10 +763,10 @@ export positional fn stereo_lr_to_ms(
     // Q11
     sum_ = wrap(wrap(x1[mid_at + n] + i32(x1[mid_at + (n + 2)]) + (i32(x1[mid_at + (n + 1)]) << 1)) << 9) else 0
     // Q8
-    sum_ = OpusMaths.smlawb(OpusMaths.smulwb(w_q24, side[n + 1]), sum_, pred0_q13)
+    sum_ = OpusMaths.smlawb(OpusMaths.smulwb(w_q24, side[n + 1]), sum_, pred0_q13) else 0
     // Q8
-    sum_ = OpusMaths.smlawb(sum_, wrap(i32(x1[mid_at + (n + 1)]) << 11), pred1_q13)
-    x2[n - 1] = OpusMaths.sat16(OpusMaths.rshift_round(sum_, 8)) else { return }
+    sum_ = OpusMaths.smlawb(sum_, wrap(i32(x1[mid_at + (n + 1)]) << 11), pred1_q13) else 0
+    x2[x2_at + (n - 1)] = OpusMaths.sat16(OpusMaths.rshift_round(sum_, 8)) else { return }
   }
   pred0_q13 = wrap(-pred_q13[0])
   pred1_q13 = wrap(-pred_q13[1])
@@ -776,10 +775,10 @@ export positional fn stereo_lr_to_ms(
     // Q11
     sum_ = wrap(wrap(x1[mid_at + n] + i32(x1[mid_at + (n + 2)]) + (i32(x1[mid_at + (n + 1)]) << 1)) << 9) else 0
     // Q8
-    sum_ = OpusMaths.smlawb(OpusMaths.smulwb(w_q24, side[n + 1]), sum_, pred0_q13)
+    sum_ = OpusMaths.smlawb(OpusMaths.smulwb(w_q24, side[n + 1]), sum_, pred0_q13) else 0
     // Q8
-    sum_ = OpusMaths.smlawb(sum_, wrap(i32(x1[mid_at + (n + 1)]) << 11), pred1_q13)
-    x2[n - 1] = OpusMaths.sat16(OpusMaths.rshift_round(sum_, 8)) else { return }
+    sum_ = OpusMaths.smlawb(sum_, wrap(i32(x1[mid_at + (n + 1)]) << 11), pred1_q13) else 0
+    x2[x2_at + (n - 1)] = OpusMaths.sat16(OpusMaths.rshift_round(sum_, 8)) else { return }
   }
   state_.pred_prev_q13[0] = wrap(pred_q13[0])
   state_.pred_prev_q13[1] = wrap(pred_q13[1])

@@ -1,4 +1,4 @@
-/// See the reference.
+/// Numbers near zero, coded by the law of Laplace (§4.3.2.1 of RFC 6716). See `NOTICE.md`.
 module OpusLaplace
 
 // The minimum number of guaranteed representable energy deltas (in one

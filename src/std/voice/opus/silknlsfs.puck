@@ -1,4 +1,5 @@
-/// See the reference.
+/// The spectrum of speech as line frequencies, brought to the numbers of the code books (§5.2.3.4 of RFC 6716). See
+/// `NOTICE.md`.
 module SilkNlsfs
 
 // Compute quantization errors for an LPC_order element input vector for a VQ codebook
