@@ -319,14 +319,13 @@ export positional fn counted(
 ) -> Checking.Found {
   let is_word = want.kind.is_integer() and not want.kind.is_signed()
   let a = Numbers.settled(&c, from, if is_word then want.kind else .u32, node)
-  if not a.kind.is_integer() { return never(&c, .bit_counts_of_other_types, node) }
+  if not c.goes_on() { return a }
+  if not a.kind.is_integer() {
+    TellTypes.no_bits(&c, node, a)
+    return Checking.Found()
+  }
   if not a.kind.is_signed() { return Numbers.counted(&c, op, a) }
-  let plain = first(for kind in stack([
-    Kinds.Kind.u8, .u16, .u32, .u64, .u128, .u256
-  ]) where kind.bytes() == a.kind.bytes() {
-    kind
-  })
-      else .u256
+  let plain = TellTypes.without_sign(a.kind)
   return Numbers.counted(&c, op, Numbers.converted(&c, a, plain, .wrap, node))
 }
 
@@ -387,6 +386,10 @@ export positional fn of_words(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return b }
+  if a.kind == .bool or b.kind == .bool {
+    TellTypes.no_number(&c, node, if a.kind == .bool then a else b)
+    return Checking.Found()
+  }
   let first = if Numbers.is_bare(b) then Numbers.settled(&c, a, settles(of, word), node) else a
   let both = pair(&c, first, b, false, node)
   if of.does == .turn { return Wordwise.turned(&c, of.op, both.a, both.b, node) }

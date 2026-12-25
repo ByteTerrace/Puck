@@ -1,0 +1,43 @@
+// edits mend it
+module Turned
+// says T001 placeholder "takes two `u32` or two `u64`, not `u16`" "(x << 3) | (x >> (bits(u16) - 3))"
+fn a(x: u16) -> u16 { return rotl(x, 3) }
+// says T001 placeholder "not `u8`" "(x >> 3) | (x << (bits(u8) - 3))"
+fn b(x: u8) -> u8 { return rotr(x, 3) }
+// says T001 placeholder "not `u128`" "by two shifts"
+fn c(x: u128) -> u128 { return rotl(x, 3) }
+// says T001 placeholder "not `i32`" "`wrap(u32(x))` has the same bits"
+fn d(x: i32) -> i32 { return rotl(x, 3) >> 2 }
+// says T001 placeholder "not `fixed64`" "wrap(u64(raw(x)))"
+fn e(x: fixed64) -> fixed64 { return rotl(x, 3) }
+// says T001 placeholder "not `float32`"
+fn f(x: float32) -> float32 { return rotl(x, 3) }
+// A `wrap` whose place says no type keeps the one that it has.
+// says T001 placeholder "not `i32`"
+fn g(x: i32) -> u32 { return rotl(wrap(x), 7) >> 9 }
+// says T001 placeholder "not `u32` and `u8`" "as in `u32(n)`"
+fn h(x: u32, n: u8) -> u32 { return rotl(x, n) }
+// says T001 placeholder "not `u64` and `i32`" "as in `wrap(u64(n))`"
+fn i(x: u64, n: i32) -> u64 { return rotr(x, n) }
+// says T001 placeholder "as in `wrap(u32(n))`"
+fn j(x: u32, n: u64) -> u32 { return wrap(rotl(x, n)) }
+fn k(to: &[u16], from: [u16]) {
+  // says T001 placeholder "not `u16`"
+  for i in 0..min(length(to), length(from)) { to[i] = rotl(from[i], 7) >> 9 }
+}
+
+// The other built-ins that take the bits of some types.
+// says T001 placeholder "`deposit` takes two `u32` or two `u64`, not `u16`"
+fn l(x: u16) -> u32 { return deposit(x, 3) }
+// says T001 placeholder "not `u64` and `u32`" "as in `u64(n)`"
+fn m(x: u64, y: u32) -> u64 { return extract(x, y) }
+// says T001 placeholder "`bswap` takes"
+fn n(x: i32) -> i32 { return bswap(x) }
+// says T001 placeholder "not of `fixed64`" "`raw(x)`"
+fn o(x: fixed64) -> u32 { return popcount(x) }
+// says T001 placeholder "integers of one type"
+fn p(x: u64, y: i64) -> u128 { return mul_wide(x, y) }
+// says T006 placeholder "an operand has type `bool`"
+fn q(x: u32) -> u32 { return rotl(true, 3) ^ x }
+// says T006 placeholder "an operand has type `bool`"
+fn r(x: u32) -> u32 { return rotl(x, true) }

@@ -1,0 +1,66 @@
+/// Rotations as parts of larger expressions, beside the same done bit by bit. Numbers that `rotl` does not take are
+/// turned as the message about them says.
+module TurnedInExpressions
+
+const most: u32 = 20
+
+// The bits of [x], one of `width` bits, each `by` places further up, and round at the end.
+positional fn moved(x: u64, width: u32 in 1..=bits(u64), by: u32) -> u64 {
+  var all: u64 = 0
+  for n in 0..width { if x / (1u64 << n) % 2 == 1 { all = wrap(all + (1u64 << ((n + by % width) % width))) } }
+  return all
+}
+
+fn shifted(x: u32) -> u32 { return rotl(x, 7) >> 9 }
+fn shifted_far(x: u64) -> u64 { return (rotr(x, 7) << 5) >> 9 }
+fn crossed(a: u32, b: u32) -> u32 { return rotl(a, 3) ^ rotr(b, 5) }
+fn nested(a: u32, b: u32) -> u32 { return rotl(~(rotr(a, 9) >> 3) & wrap(rotl(b, 1) + a), 30) }
+fn of_signed(x: i32) -> u32 { return rotl(wrap(u32(x)), 7) >> 9 }
+
+property(x: u64, a: u32, b: u32) {
+  shifted(x = a) == moved(a, 32, 7) / 512
+  shifted_far(x = x) == moved(x, 64, 57) % (1 << 59) / 16
+  crossed(a = a, b = b) == moved(a, 32, 3) ^ moved(b, 32, 27)
+  let sum: u32 = wrap(moved(b, 32, 1) + a)
+  let left: u32 = 0xFFFFFFFF - u32(moved(a, 32, 23) / 8 else 0)
+  nested(a = a, b = b) == moved(left & sum, 32, 30)
+  of_signed(x = wrap(a)) == moved(a, 32, 7) / 512
+}
+
+/// Turns what [from] holds and keeps the high bits.
+export fn turn_all(to: &[u32], from: [u32]) {
+  for i in 0..min(length(to), length(from)) { to[i] = rotl(from[i], 7) >> 9 }
+}
+
+property(seed: u32) {
+  let from = stack([u32; most])
+  let to = stack([u32; most])
+  for i in 0..most { from[i] = wrap(seed * (2 * i + 3)) }
+  turn_all(to = &to, from = from)
+  for i in 0..most { to[i] == moved(from[i], 32, 7) / 512 }
+}
+
+/// A count of another type.
+export fn by_byte(x: u32, n: u8) -> u32 { return rotl(x, u32(n)) }
+export fn by_signed(x: u32, n: i32) -> u32 { return rotl(x, wrap(u32(n))) }
+export fn by_long(x: u32, n: u64) -> u32 { return rotr(x, wrap(u32(n))) }
+
+property(x: u32, n: u8, m: u64) {
+  by_byte(x = x, n = n) == moved(x, 32, n)
+  by_signed(x = x, n = -i32(n)) == rotr(x, u32(n))
+  by_long(x = x, n = m) == moved(x, 32, 32 - u32(m % 32))
+}
+
+/// Other widths.
+export fn of_byte(x: u8) -> u8 { return (x << 3) | (x >> (bits(u8) - 3)) }
+export fn of_short(x: u16) -> u16 { return (x >> 3) | (x << (bits(u16) - 3)) }
+export fn of_two_words(x: u128) -> u128 { return (x << 3) | (x >> (bits(u128) - 3)) }
+export fn of_steps(x: fixed64) -> u64 { return rotl(wrap(u64(raw(x))), 3) }
+
+property(x: u8, y: u16, z: u128, w: fixed64) {
+  of_byte(x = x) == moved(x, 8, 3)
+  of_short(x = y) == moved(y, 16, 13)
+  of_two_words(x = z) == wrap(z * 8) + z / (1u128 << 125)
+  of_steps(x = w) == moved(wrap(u64(raw(w))), 64, 3)
+}
+example { of_short(x = 0x8001) == 0x3000 }

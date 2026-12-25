@@ -153,7 +153,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
 | `shl.wrap a n`, `shr a n` | Keep the low `w` bits after a left shift. Right shifts extend the sign for signed integers and fill with zeros otherwise. Prove `0 ≤ n < w` (`FIX08`). |
-| `rotl a n`, `rotr a n` | Rotate left or right by `n mod w` bits. Both operands are scalar `u32` or both `u64`. |
+| `rotl a n`, `rotr a n` | Rotate left or right by `n mod w` bits. Both operands are scalar `u32` or both `u64`. Other types are refused (`T001`). Turn a `u16` by two shifts, as in `(x << 3) \| (x >> 13)`. |
 | `isqrt a` | Return the greatest `r` of the same unsigned type with `r² ≤ a`. |
 | `bswap a` | Reverse bytes in each lane of `u16`, `u32`, `u64` or CPU `u32x4`. |
 | `popcount a`, `lzcnt a`, `tzcnt a` | Count ones, leading zeros or trailing zeros in the same unsigned type. Zero gives `0`, `w` or `w` respectively. A source can count the bits of a signed integer, which are those of the unsigned one with the same bits. |
