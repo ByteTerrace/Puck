@@ -1,9 +1,16 @@
 /// Joins equal ends of blocks: where two of them go to the same place and end with the same instructions, one goes to
 /// those of the other (cross jumping: Wulf and others, The Design of an Optimizing Compiler, 1975).
 ///
-/// A block that runs into the place without a jump keeps its end, so that its way stays as it is. The way back to the
-/// head of a loop is left alone: it would take a jump more in every turn. No common end begins where something still
-/// asks for the flags: the [Assembler] takes it that none go along on such a jump.
+/// A block that runs into the place without a jump keeps its end, so that its way stays as it is. The others only jump
+/// to an earlier step there, so one step in common is enough. Where all of them jump, one way takes a jump more, which
+/// three steps pay for. So does a way that leaves a common end by a jump in its middle, and there two steps are enough.
+/// Both are done only once: a second time it could be one more on the same way. A place where nothing but a `jmp`
+/// stands is no place to run into: [Jumps] has the others go where that leads.
+///
+/// The way back to the head of a loop is left alone: it would take a jump more in every turn. So is what stands in
+/// front of the gap that aligns such a head, for jumps that go behind the gap. No common end begins where something
+/// still asks for the flags: the [Assembler] takes it that none go along on such a jump. And none begins in front of
+/// what the code before it did already, which takes no instruction there and would take one behind a label.
 module Tails
 import Arenas
 import Assembler
@@ -17,13 +24,18 @@ const ret: u8 = named("ret")
 // How many ends of one place are compared with each other.
 const most_ends: u32 = 256
 
+// How many notes back it is looked for what is done already.
+const most_behind: u64 = 32
+
 positional fn named(name: [u8]) -> u8 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 
 // The end of a block that goes on at the note [to]: the note behind it, which is its jump if it [jumps], and the one of
-// the same place that was met before, from 1.
-struct End { at: u32 = 0 to: u32 = 0 before: u32 = 0 jumps: bool = false cut: bool = false kept: bool = false }
+// the same place that was met before, from 1. If it [runs], no jump comes behind it, there neither.
+struct End {
+  at: u32 = 0 to: u32 = 0 before: u32 = 0 jumps: bool = false runs: bool = false cut: bool = false kept: bool = false
+}
 
 struct Work {
   names: &[u32]         // By note what it holds of [Notes.Notes.outside], from 1.
@@ -33,10 +45,11 @@ struct Work {
   binds: &[u32]         // By note the label that is put in front of it, from 1.
 }
 
-/// Does the notes of [n] from [first] on, all in one list with those that seldom run.
-export positional fn run(n: &Notes.Notes, first: u32) {
+/// Does the notes of [n] from [first] on, all in one list with those that seldom run. If this is done [again], no way
+/// takes a jump more. Returns whether it joined some.
+export positional fn run(n: &Notes.Notes, first: u32, again: bool) -> bool {
   let notes = n.body.used()
-  let count = u32(length(notes)) else { return }
+  let count = u32(length(notes)) else { return false }
   let w = stack(Work)
   w.names = n.supply.zeros(count)
   w.heads = n.supply.zeros(count)
@@ -44,14 +57,14 @@ export positional fn run(n: &Notes.Notes, first: u32) {
   w.binds = n.supply.zeros(count)
   // Where each label leads, and one more, or 0 for the head of a loop.
   let places: &[u32] = n.supply.zeros(n.labels)
-  if n.supply.short { return }
+  if n.supply.short { return false }
   for k in 0..n.outside.count {
     let one = n.outside.get(k) else { break }
-    w.names[one.note] = k + 1 else { return }
+    w.names[one.note] = k + 1 else { return false }
   }
   for i in 0..count {
     if notes[i].what == .bind and notes[i].number == 0 {
-      places[notes[i].label] = wrap(behind(notes, i) + 1) else { return }
+      places[notes[i].label] = wrap(behind(notes, i) + 1) else { return false }
     }
   }
   for i in first..count {
@@ -66,17 +79,21 @@ export positional fn run(n: &Notes.Notes, first: u32) {
         and before.what != .align
         and Notes.goes_on(before) {
       let to = places[own.label] else 0
-      if to != 0 { add(&n, &w, End(at = i, to = to - 1)) }
+      if to == 0 { continue }
+      let there = notes[to - 1] else Assembler.Note()
+      let runs = there.what != .jump or there.row != Notes.jump_always
+      add(&n, &w, End(at = i, to = to - 1, runs = runs))
     }
   }
   var found = false
-  for head in w.heads { if head != 0 and join(&n, &w, notes, head, first) { found = true } }
-  if found { n.rearrange(w.gone, n.supply.zeros(count), w.binds) }
+  for head in w.heads { if head != 0 and join(&n, &w, notes, head, first, again) { found = true } }
+  if found { n.rearrange(w.gone, [], w.binds, []) }
+  return found
 }
 
-// The first note from [at] on that is no label.
+// The first note from [at] on that is no label. The gap in front of a loop is one: who jumps behind it does not run it.
 positional fn behind(notes: [Assembler.Note], at: u32) -> u32 {
-  return first(for i: u32 in at..length(notes) where notes[i].what != .bind and notes[i].what != .align) else at
+  return first(for i: u32 in at..length(notes) where notes[i].what != .bind) else at
 }
 
 positional fn add(n: &Notes.Notes, w: &Work, end: End) {
@@ -86,8 +103,17 @@ positional fn add(n: &Notes.Notes, w: &Work, end: End) {
   w.heads[end.to] = w.ends.count else { return }
 }
 
-// How many notes in front of [a] and in front of [b] are the same.
-positional fn common(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], a: u32, b: u32, first: u32) -> u32 {
+// How many notes in front of [a] and in front of [b] are the same. If it is [exact], no way takes more than before:
+// the common end has no jump on a condition, by which a way could leave it, and nothing in it is done already.
+positional fn common(
+  n: &Notes.Notes,
+  w: &Work,
+  notes: [Assembler.Note],
+  a: u32,
+  b: u32,
+  first: u32,
+  exact: bool,
+) -> u32 {
   var count: u32 = 0
   while count < min(a, b) - first bound nowhere {
     let i = a - count - 1
@@ -96,6 +122,7 @@ positional fn common(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], a: u32,
     if one.what == .bind or one.what == .align or not Notes.goes_on(one) or one != (notes[j] else Assembler.Note()) {
       break
     }
+    if one.what == .jump and exact { break }
     let x = w.names[i] else 0
     let y = w.names[j] else 0
     if (x == 0) != (y == 0) { break }
@@ -107,8 +134,47 @@ positional fn common(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], a: u32,
     }
     count += 1
   }
-  while count != 0 and is_asked(notes, a - count, a) bound nowhere { count -= 1 }
+  while count != 0
+      and (is_asked(notes, a - count, a)
+          or (exact and (is_done(notes, a - count, a) or is_done(notes, b - count, b)))) bound nowhere {
+    count -= 1
+  }
   return count
+}
+
+// Whether what the notes from [from] up to [end] ask for is done already by what stands in front of them, so that the
+// [Assembler] writes less than it does behind a label.
+positional fn is_done(notes: [Assembler.Note], from: u32, end: u32) -> bool {
+  for i in from..end {
+    let n = notes[i] else { break }
+    if n.what != .load and n.what != .sign { continue }
+    if has(notes[0..i], n) and not has(notes[from..i] else [], n) { return true }
+  }
+  return false
+}
+
+// Whether [before] leaves what [asked] is to give: the flags that tell a sign, or its number in its register.
+positional fn has(before: [Assembler.Note], asked: Assembler.Note) -> bool {
+  if asked.what == .sign { return Assembler.tells_behind(before, asked) }
+  var written: u32 = 0
+  for back in 1..=min(most_behind, length(before)) {
+    let n = before[length(before) - back]
+    if n.what == .bind or n.what == .align { return false }
+    if n.what == .jump or n.what == .sign { continue }
+    let is_zero = n.what == .instruction
+        and n.row == 0
+        and n.member == Assembler.with_xor
+        and n.count == 2
+        and n.a == n.b
+        and n.size >= 4
+    if (if n.what == .load then n.number == asked.number else is_zero and asked.number == 0)
+        and n.a == asked.a
+        and (written >> (n.a & 31)) & 1 == 0 {
+      return true
+    }
+    written = written | (if n.what == .load then 1u32 << (n.a & 31) else Assembler.effects(n).written)
+  }
+  return false
 }
 
 // Whether the notes from [from] up to [end] ask for flags that none of them sets.
@@ -124,8 +190,9 @@ positional fn is_asked(notes: [Assembler.Note], from: u32, end: u32) -> bool {
   return false
 }
 
-// Joins the ends that the list from [head] on has. Returns whether some were.
-positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], head: u32, first: u32) -> bool {
+// Joins the ends that the list from [head] on has, only with one that does not jump if this is done [again]. Returns
+// whether some were.
+positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], head: u32, first: u32, again: bool) -> bool {
   let all = stack(Lists.List(u32))
   for jumps in stack([false, true]) {
     var row = head
@@ -144,10 +211,13 @@ positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], head: u3
     var most: u32 = 0
     for j in 0..all.count {
       let other = w.ends.get(all.get(j) else nowhere) else { continue }
-      if j == k or other.cut { continue }
-      let same = common(&n, &w, notes, other.at, own.at, first)
+      if j == k or other.cut or (other.jumps and again) { continue }
       // Where the other one jumps too, this way takes two jumps in place of one.
-      if same < (if other.jumps then 3 else 2) or same <= most { continue }
+      var same = if again then 0 else common(&n, &w, notes, other.at, own.at, first, false)
+      if same < (if other.jumps then 3 else 2) {
+        same = if other.runs then common(&n, &w, notes, other.at, own.at, first, true) else 0
+      }
+      if same <= most { continue }
       most = same
       best = all.get(j) else nowhere
     }
@@ -194,9 +264,102 @@ example {
   n.bind(end, 0)
   n.put(ret, 4, 0, 0, 0)
   n.gather()
-  run(&n, 0)
+  let joined = run(&n, 0, false)
   let notes = n.body.used()
   // test, je, cmp, cmove, jmp, other:, cmp, cmove, common:, add, mov, sub, end:, ret
-  length(notes) == 14 and notes[4].what == .jump and notes[8].what == .bind
+  joined and length(notes) == 14 and notes[4].what == .jump and notes[8].what == .bind
   notes[4].label == notes[8].label and notes[3] == notes[7] and notes[9] == on("add", 1, 2)
+}
+
+// Two ways with [count] equal steps in front of one place. The first one jumps there. The second one jumps too, or runs
+// into it.
+positional fn two_ways(n: &Notes.Notes, count: u32, jumps: bool) {
+  let other = n.new_label()
+  let end = n.new_label()
+  n.add(on("test", 0, 0))
+  n.jump_if_so(.equal, other)
+  for k in 0..2 {
+    n.add(on("mov", 6, if k == 0 then 1 else 2))
+    for _ in 0..count { n.add(on("add", 1, 2)) }
+    if k == 0 or jumps { n.jump(end) }
+    if k == 0 { n.bind(other, 0) }
+  }
+  if jumps { n.add(on("mov", 7, 1)) }
+  n.bind(end, 0)
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  two_ways(&n, 1, false)
+  let joined = run(&n, 0, true)
+  let notes = n.body.used()
+  // One step is enough where the other way runs into the place: test, je, mov, jmp, other:, mov, common:, add, end:, ret
+  joined and length(notes) == 10 and notes[3].what == .jump and notes[6].what == .bind
+  notes[3].label == notes[6].label and notes[7] == on("add", 1, 2)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let few = stack(Notes.Notes)
+  let more = stack(Notes.Notes)
+  few.supply.open(&arena.source)
+  more.supply.open(&arena.source)
+  two_ways(&few, 2, true)
+  two_ways(&more, 3, true)
+  // Where both jump, one of them takes two jumps then: not for two steps, and only the first time.
+  not run(&few, 0, false) and not run(&more, 0, true) and run(&more, 0, false)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let other = n.new_label()
+  let end = n.new_label()
+  n.add(on("test", 0, 0))
+  n.jump_if_so(.equal, other)
+  n.load(1, 7)
+  n.jump(end)
+  n.bind(other, 0)
+  n.load(1, 7)
+  n.add(on("mov", 6, 2))
+  n.load(1, 7)
+  n.bind(end, 0)
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+  // The last one takes no instruction, and would take one behind a label.
+  not run(&n, 0, false)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let other = n.new_label()
+  let far = n.new_label()
+  let end = n.new_label()
+  n.bind(far, 0)
+  n.add(on("test", 0, 0))
+  n.jump_if_so(.equal, other)
+  for k in 0..2 {
+    n.add(on("cmp", 1, 2))
+    n.jump_if_so(.below, far)
+    if k == 0 {
+      n.jump(end)
+      n.bind(other, 0)
+    }
+  }
+  n.bind(end, 0)
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+  // The way from the first comparison to `far` takes a jump more then: only the first time.
+  not run(&n, 0, true) and run(&n, 0, false)
 }
