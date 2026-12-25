@@ -424,10 +424,13 @@ fn @other(%n: u64) -> (u64) effect sim {
 """
 
 const parts: u32 = 5
-// The first memory holds the code on its way through all passes.
-const first_bytes: u64 = 393216
-const part_bytes: u64 = 163840
-const all_bytes: u64 = first_bytes + (parts - 1) * part_bytes
+// Where the memories end in one buffer. The first one holds the code on its way through all passes, and the third one
+// what becomes the machine code.
+const passed_end: u64 = 458752
+const chosen_end: u64 = 589824
+const emitted_end: u64 = 884736
+const linked_end: u64 = 966656
+const all_bytes: u64 = 1048576
 
 // What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of
 // who asked for it.
@@ -448,26 +451,11 @@ positional fn made_beside(
   let l = &h.linker
   let bench = &l.bench
   l.target = of.target
-  lend(&h.shortages[0], &bench.code.arena, &buffer[0..first_bytes], if part == 0 then refused else 0)
-  lend(
-    &h.shortages[1],
-    &bench.chosen.arena,
-    &buffer[first_bytes..first_bytes + part_bytes],
-    if part == 1 then refused else 0,
-  )
-  lend(
-    &h.shortages[2],
-    &bench.emitting,
-    &buffer[first_bytes + part_bytes..first_bytes + 2 * part_bytes],
-    if part == 2 then refused else 0,
-  )
-  lend(
-    &h.shortages[3],
-    &l.arena,
-    &buffer[first_bytes + 2 * part_bytes..first_bytes + 3 * part_bytes],
-    if part == 3 then refused else 0,
-  )
-  lend(&h.shortages[4], &h.arena, &buffer[first_bytes + 3 * part_bytes..], if part == 4 then refused else 0)
+  lend(&h.shortages[0], &bench.code.arena, &buffer[0..passed_end], if part == 0 then refused else 0)
+  lend(&h.shortages[1], &bench.chosen.arena, &buffer[passed_end..chosen_end], if part == 1 then refused else 0)
+  lend(&h.shortages[2], &bench.emitting, &buffer[chosen_end..emitted_end], if part == 2 then refused else 0)
+  lend(&h.shortages[3], &l.arena, &buffer[emitted_end..linked_end], if part == 3 then refused else 0)
+  lend(&h.shortages[4], &h.arena, &buffer[linked_end..], if part == 4 then refused else 0)
   bench.code.room.open(&bench.code.arena.source)
   l.room.open(&l.arena.source)
   h.stays.open(&h.arena.source)
@@ -977,9 +965,9 @@ example {
   let buffer = stack([u8; all_bytes])
   made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text == ""
   let bench = &of.bench
-  bench.code.arena.over(&buffer[0..first_bytes])
-  bench.chosen.arena.over(&buffer[first_bytes..first_bytes + part_bytes])
-  bench.emitting.over(&buffer[first_bytes + part_bytes..first_bytes + 2 * part_bytes])
+  bench.code.arena.over(&buffer[0..passed_end])
+  bench.chosen.arena.over(&buffer[passed_end..chosen_end])
+  bench.emitting.over(&buffer[chosen_end..emitted_end])
   bench.code.room.open(&bench.code.arena.source)
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let nothing = stack(Stores.Store)

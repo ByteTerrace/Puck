@@ -33,7 +33,7 @@ export enum Part: u8 {
   element = 'e'        // 12 or of [open0, 4]
   fillers = 'F'        // with call @f, type u32 carried(%a) shared(%b)
   convention = 'C'     // win64 variadic
-  answers = 'a'        // guessed or mostly
+  answers = 'a'        // guessed, mostly or apart
   loop = 'L'           // a loop from its counter to where its body begins
 }
 
