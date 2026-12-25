@@ -82,7 +82,8 @@ export struct Program {
   code: Lists.List(u32)
   given: Lists.List(u32)
   turns: u32
-  ways: u32                   // How many flags are written twice as often as others, and which.
+  is_apart: bool              // Whether the numbers of the operations have gaps.
+  names: [u8]                 // The type of an operation: an enum, or whole numbers.
   // The machine that the model runs.
   regs: [u32; 3]
   memory: [u32; 8]
@@ -450,19 +451,34 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
       else if how < 3 then 17 + p.drawn.below(24)
       else 41 + p.drawn.below(60)
   let places = 1 + p.drawn.below(24)
+  p.is_apart = p.drawn.is_so(20)
+  let type = p.drawn.below(8)
+  p.names = if type < 4 then "Op"
+      else if type == 4 then "u8"
+      else if type == 5 then "u16"
+      else if type == 6 then "u32"
+      else "i32"
   for _ in 0..places {
     p.room.push(&p.code, p.drawn.below(count))
     p.room.push(&p.given, draw_number(&p))
   }
   draw_arms(&p, count)
-  let far_apart = p.drawn.is_so(20)
-  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\nenum Op: u8 {")
-  for k in 0..count {
-    p.sheet.count(" o", k)
-    p.sheet.count(" = ", if far_apart then k * 2 + 3 else k)
+  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n")
+  if is_enum(&p) {
+    p.sheet.put("enum Op: u8 {")
+    for k in 0..count {
+      p.sheet.count(" o", k)
+      p.sheet.count(" = ", number_of(&p, k))
+    }
+    p.sheet.put(" }\n")
   }
-  p.sheet.put(" }\nconst code: [Op] = [")
-  for k in 0..places { p.sheet.count(if k == 0 then ".o" else ", .o", p.code.get(k) else 0) }
+  p.sheet.put("const code: [")
+  p.sheet.put(p.names)
+  p.sheet.put("] = [")
+  for k in 0..places {
+    p.sheet.put(if k == 0 then "" else ", ")
+    put_operation(&p, &p.sheet, p.code.get(k) else 0, true)
+  }
   p.sheet.count("]\nconst given: [u", p.bits)
   p.sheet.put("] = [")
   for k in 0..places { p.sheet.count(if k == 0 then "" else ", ", p.given.get(k) else 0) }
@@ -480,6 +496,30 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.sheet.put("}\n")
 }
 
+positional fn is_enum(p: &Program) -> bool { return p.names == "Op" }
+
+positional fn number_of(p: &Program, k: u32) -> u32 { return if p.is_apart then sat(sat(k * 2) + 3) else k }
+
+// Writes the operation [k], as a value or as an arm names it.
+positional fn put_operation(p: &Program, to: &Sheets.Sheet, k: u32, as_value: bool) {
+  if is_enum(&p) { to.count(if as_value then ".o" else "o", k) } else { to.count("", number_of(&p, k)) }
+}
+
+// Writes what the arm of the operations from [first] on is for, [more] beside the first one.
+positional fn put_arm(p: &Program, first: u32, more: u32, count: u32) {
+  let last = sat(first + more)
+  if not is_enum(&p) and not p.is_apart and more != 0 and last < count {
+    // Its numbers are a range, which has two spellings.
+    p.body.count("", first)
+    p.body.count(if first % 2 == 0 then "..=" else "..", if first % 2 == 0 then last else sat(last + 1))
+    return
+  }
+  for j in 0..=min(more, 8) {
+    if j != 0 { p.body.put(", ") }
+    put_operation(&p, &p.body, (sat(first + j)) % clamp(count, 1, 200), false)
+  }
+}
+
 // Draws the arms and writes them to the body. An arm can stand for more than one operation, and be empty.
 positional fn draw_arms(p: &Program, count: u32) {
   for _ in 0..count { p.room.push(&p.arms, Arm()) }
@@ -492,7 +532,11 @@ positional fn draw_arms(p: &Program, count: u32) {
     let more = if q == 9 then min(1 + p.drawn.below(3), count - k - 1) else 0
     p.body.put("      ")
     let arm = stack(Arm(first = p.steps.count))
-    for j in 0..=more { p.body.count(if j == 0 then "o" else ", o", (first + k + j) % clamp(count, 1, 200)) }
+    if not is_enum(&p) and k + more + 1 >= count {
+      p.body.put("else")
+    } else {
+      put_arm(&p, (first + k) % clamp(count, 1, 200), more, count)
+    }
     if q == 1 {
       p.body.put(" { }\n")
     } else {
@@ -526,17 +570,31 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     put_type(&p, " memory: [u")
     p.sheet.put("; 8] }\n")
   }
+  if not is_enum(&p) {
+    // The compiler knows which numbers stand in the code, and refuses an arm for others. It knows nothing of what a
+    // function gives.
+    p.sheet.put("fn taken(op: ")
+    p.sheet.put(p.names)
+    p.sheet.put(") -> ")
+    p.sheet.put(p.names)
+    p.sheet.put(" { return op }\n")
+  }
   if p.is_worth {
-    p.sheet.put("fn worth(op: Op) -> u32 {\n  return match op {")
+    p.sheet.put("fn worth(op: ")
+    p.sheet.put(p.names)
+    p.sheet.put(") -> u32 {\n  return match op {")
     for k in 0..count {
-      p.sheet.count(" o", k)
+      p.sheet.put(" ")
+      if is_enum(&p) or k + 1 != count { put_operation(&p, &p.sheet, k, false) } else { p.sheet.put("else") }
       p.sheet.count(" { ", p.worth.get(k) else 0)
       p.sheet.put(" }")
     }
     p.sheet.put(" }\n}\n")
   }
   if p.style == .lent {
-    put_type(&p, "enum After: u8 { on = 0 next = 1 leave = 2 }\nfn step(s: &State, op: Op, k: u")
+    p.sheet.put("enum After: u8 { on = 0 next = 1 leave = 2 }\nfn step(s: &State, op: ")
+    p.sheet.put(p.names)
+    put_type(&p, ", k: u")
     p.sheet.put(") -> After {\n    match op {\n")
     p.sheet.put(p.body.text.used())
     p.sheet.put("    }\n  return .on\n}\n")
@@ -552,8 +610,11 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     p.sheet.put("  let s = stack(State)\n  s.a = a_in\n  s.b = b_in\n  s.c = c_in\n  s.at = at_in\n")
   }
   p.sheet.count("  var h: u32 = 0\n  for _ in 0..", p.turns)
-  put_name(&p, " {\n    let op = code[", "at")
-  put_name(&p, "] else .o0\n    let k = given[", "at")
+  put_name(&p, if is_enum(&p) then " {\n    let op = code[" else " {\n    let op = taken(op = code[", "at")
+  p.sheet.put("] else ")
+  put_operation(&p, &p.sheet, 0, true)
+  if not is_enum(&p) { p.sheet.put(")") }
+  put_name(&p, "\n    let k = given[", "at")
   put_name(&p, "] else 0\n    ", "at")
   put_name(&p, " = if ", "at")
   p.sheet.count(" >= ", sat(places - 1))

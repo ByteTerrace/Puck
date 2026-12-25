@@ -11,9 +11,10 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
 | `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
-| `machines` | Interpret the code of small machines: a `match` with up to 100 arms in a loop, flags, and shifts by unknown counts |
+| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
+| `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type |
 | `widecmp` | Compare wide numbers with each other and with constants |
 
 ## A model that shares a fault with the compiler
@@ -81,6 +82,10 @@ for structs reach:
 | It writes a block while a struct moved by one member is still read from it | By `turns`: 5 of 3,000 |
 | It looks for the first write on one side of a branch only | By `turns`: 10 of 3,000 |
 | `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
+
+In [the common ends of blocks](../compiler/tails.puck) `common` joins them though a jump
+in them still asks for flags: `machines` finds it, in 2 of 1,500 programs, and `bitops`
+and `turns` do not.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a
