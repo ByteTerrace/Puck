@@ -1,0 +1,74 @@
+/// Wide numbers that are read for the last time where they are multiplied or compared for equality. The instruction
+/// then writes the register of such a word, so nothing may read it behind that: not the second of two choices on one
+/// comparison, not the next product of a word that stands there twice, and not the next turn of a loop.
+module WordsThatEnd
+
+positional fn join(high: u64, low: u64) -> u128 { return (u128(high) << 64) | low }
+positional fn top(a: u128) -> u64 { return u64(a >> 64) }
+positional fn bottom(a: u128) -> u64 { return wrap(u64(a)) }
+
+// The product by words alone, and whether two numbers differ.
+positional fn by_words(a: u128, b: u128) -> u128 {
+  let low = u128(bottom(a)) * bottom(b)
+  let across: u64 = wrap(wrap(bottom(a) * top(b)) + wrap(top(a) * bottom(b)))
+  return wrap(low + (u128(across) << 64))
+}
+positional fn differ(a: u128, b: u128) -> bool { return ((top(a) ^ top(b)) | (bottom(a) ^ bottom(b))) != 0 }
+
+// Each works out what is right first, so that the operation is the last to read its numbers.
+positional fn product(a: u128, b: u128) -> bool {
+  let x = wrap(a + b)
+  let y = a ^ b
+  let right = by_words(x, y)
+  return wrap(x * y) == right
+}
+
+positional fn square(a: u128, b: u128) -> bool {
+  let x = wrap(a + b)
+  let right = by_words(x, x)
+  return wrap(x * x) == right
+}
+
+// The same word twice in one number, and in both.
+positional fn twins(h: u64, l: u64) -> bool {
+  let x = join(wrap(h + l), wrap(h + l))
+  let y = join(h ^ l, wrap(h + l))
+  let right = by_words(x, y)
+  return wrap(x * y) == right
+}
+
+// The product of each turn takes the place of the number that it was made of.
+positional fn power(a: u128, b: u128, turns: u32 in 0..=8) -> bool {
+  var right = a
+  for _ in 0..turns { right = by_words(right, b) }
+  var all = a
+  for _ in 0..turns { all = wrap(all * b) }
+  return all == right
+}
+
+// Two choices on one comparison, one for each word of what is chosen. The two that they choose from have no bit in
+// common, so that a wrong choice of either word shows.
+positional fn chosen(a: u128, b: u128, c: u128, d: u128) -> bool {
+  let x = wrap(a + c)
+  let y = wrap(b + c)
+  let other = ~(d | c)
+  let right = if differ(x, y) then other else c
+  return (if x == y then c else other) == right
+}
+
+// The choice of each turn takes the place of the number that it compared.
+positional fn settled(a: u128, b: u128, c: u128, turns: u32 in 0..=6) -> bool {
+  var right = a
+  for _ in 0..turns { right = if differ(right, b) then wrap(right + 1) else c }
+  var all = a
+  for _ in 0..turns { all = if all == b then c else wrap(all + 1) }
+  return all == right
+}
+
+property(a: u128, b: u128, turns: u32 in 0..=8) { product(a, b) and square(a, b) and power(a, b, turns) }
+
+property(h: u64, l: u64) { twins(h, l) }
+
+property(a: u128 in 0..4, b: u128 in 0..6, c: u128, d: u128, turns: u32 in 0..=6) {
+  chosen(a, b, c, d) and settled(a, b, c, turns)
+}

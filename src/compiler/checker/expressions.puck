@@ -6734,6 +6734,11 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     // Neither addresses nor floating-point numbers lie in the memory of a simulation.
     let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
     let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size), c.draft.code.no_values())
+    // The memory check knows a row of structs by its type, as it knows one struct.
+    if c.row(of.type).is.form == .record {
+      let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
+      c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = row))
+    }
     Begins.elements(&c, at, of.type, count)
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
     return if c.goes_on() then Places.view(&c, type, at, at, true) else at

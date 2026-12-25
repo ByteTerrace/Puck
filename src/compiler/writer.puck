@@ -7,6 +7,10 @@
 ///
 /// A value in the frame is read from a register that still has its word ([Reused]), if the operation writes none of its
 /// own there. So it is in a register for whoever asks, and the texts are those of a value that has one.
+///
+/// A register that a text takes for itself with `take` is the one of an operand where [Registers] says so
+/// ([Registers.Given.lent]): the operation is the last to read that value. Nothing is moved then, and the texts have no
+/// register of their own there.
 module Writer
 import Assembler
 import Forms
@@ -23,10 +27,14 @@ export struct Argument {
   operand: Operations.Operand
   use: u8              /// Which of the operands it is, or 255 for one that was made here.
   register: u8         /// Where it is by now, if not 255.
-  /// If not 255, it may share the register of the result, whatever was written before: then it changes places with this
-  /// operand of the operation, which has to serve where it does.
+  /// If not 255, it may share the register of the result, or lend its own to the texts, whatever was written before:
+  /// then it changes places with this operand of the operation, which has to serve where it does.
   other: u8
 }
+
+/// A register of the texts' own from a `take` on, which `taken` says there was: the operands of the operation that may
+/// lend it theirs, and the register of the one that did, each 255 if there is none.
+export struct Lent { first: u8 = 255 second: u8 = 255 register: u8 = 255 taken: bool = false }
 
 /// What the flags tell of the first number of a comparison, where the second one is zero.
 export enum Tells: u8 {
@@ -71,8 +79,10 @@ export struct Work {
   flags: Notes.Condition
   tells: Tells
   left: Notes.Condition  /// The condition that holds where the last operation with [Operations.Trait.asked] gives 1.
-  short: u32           /// The operation, and 1, that takes more registers for itself than it asked for.
+  short: u32           /// The operation, and 1, that needs more than it asked for ([lacks]).
   locals: [Local; 4]   // The labels of the texts.
+  lent: [Lent; 4]      // By register of the texts' own what its last `take` left.
+  alone: u8            // The registers of their own that the texts named before any `take`, a bit each.
   temps: u8            // How many registers the texts named, and how many more a line took, of each kind.
   vector_temps: u8
   staged: u8
@@ -187,7 +197,8 @@ positional fn writes_all(w: &Work) -> u32 {
   let temps = w.choice.temps.used()
   let more = u32(own.temps) + own.vector_temps
   for k in 0..more {
-    all = all | (1u32 << ((temps[u64(given.temps) + k] else 0) & 31))
+    let mine = temps[u64(given.temps) + k] else 0
+    if mine < 32 { all = all | (1u32 << (mine & 31)) }
   }
   let reloads = w.choice.reloads.used()
   for k in 0..given.count {
@@ -289,6 +300,8 @@ export positional fn begin(w: &Work, number: u32) {
   w.how = 0
   w.lane = 0
   w.locals = stack([Local; 4])
+  for k in 0..4 { w.lent[k] = Lent() }
+  w.alone = 0
   w.temps = 0
   w.vector_temps = 0
   w.staged = 0
@@ -327,15 +340,26 @@ positional fn name(w: &Work, r: u8) {
   own.writing = own.writing | (1u32 << (r & 31))
 }
 
+/// Whether the operation at hand takes the flags that the one before it left, and compares nothing itself
+/// ([Machine.Trait.beside]).
+export positional fn takes_flags(w: &Work) -> bool { return w.step().traits & .beside != .none }
+
+/// Says that the operation at hand needs what it did not ask for while the texts asked: a register of its own, or a
+/// comparison where it said that it takes the flags. No code comes of the function then.
+export positional fn lacks(w: &Work) { w.short = w.number + 1 else 0 }
+
 // The register `k` of its own, a vector if `vector`.
 positional fn temp(w: &Work, k: u8, vector: bool) -> u8 {
   if w.asking { return if vector then 16 else 0 }
   let given = w.choice.given[w.number] else { return 0 }
   let own = w.step()
   // What lies past its own is a register of the operation after it.
-  if k >= (if vector then own.vector_temps else own.temps) { w.short = w.number + 1 else 0 }
+  if k >= (if vector then own.vector_temps else own.temps) { w.lacks() }
   let past = if vector then u32(own.temps) else 0
-  return (w.choice.temps.used()[u64(given.temps) + past + k] else 0) & 31
+  let mine = w.choice.temps.used()[u64(given.temps) + past + k] else 0
+  // One that each `take` was to have from an operand is none ([Registers.Given.temps]).
+  if mine >= 32 { w.lacks() }
+  return mine & 31
 }
 
 // The next register for what an instruction needs in one.
@@ -369,8 +393,13 @@ positional fn named(w: &Work, what: u8) -> u8 {
     return w.temp(sat(what - Forms.vector_temp), true)
   }
   if what >= Forms.temp {
+    let own = w.lent[what & 3]
     w.temps = max(w.temps, sat(what - Forms.temp + 1))
-    return w.temp(sat(what - Forms.temp), false)
+    if not own.taken { w.alone = w.alone | (1u8 << (what & 3)) }
+    // It may be the register of an operand, which is read as long as the texts name it.
+    w.read(own.first, .none)
+    w.read(own.second, .none)
+    return if own.register != none_such then own.register else w.temp(sat(what - Forms.temp), false)
   }
   let k: u8 = sat(what - Forms.defined)
   let value = (w.defines[k] else Operations.Operand(value = 0)).value
@@ -675,6 +704,77 @@ positional fn move(w: &Work, l: Forms.Line) {
   w.writes(l)
 }
 
+// Whether argument `k` is a value of the operation that goes into a general register, and stands where the operation
+// has it.
+positional fn may_lend(w: &Work, k: u8) -> bool {
+  let a = w.args[k & 3]
+  return a.use != none_such and a.register == none_such and a.operand.value >= 0 and not w.shape(a.operand.value).vector
+}
+
+// The register of operand `use` of the operation if a `take` has it for the texts ([Registers.Given.lent]), or 255.
+positional fn lender(w: &Work, use: u8) -> u8 {
+  let o = w.uses[use] else { return none_such }
+  let given = w.choice.given[w.number] else { return none_such }
+  let own = w.choice.homes[o.value] else { return none_such }
+  let lent = own.in_register and own.number < 16 and (given.lent >> (own.number & 15)) & 1 != 0
+  return if lent then own.number & 15 else none_such
+}
+
+// Notes for [Registers] that the texts of the operation at hand would have a register of their own from an operand.
+// Where there is no room for one more such note, none of them lends.
+positional fn note(w: &Work, take: Machine.Take) {
+  let own = &w.steps[w.number] else { return }
+  if own.take == take or own.next_take == take { return }
+  if own.take.temp == Machine.nowhere {
+    own.take = take
+  } else if own.next_take.temp == Machine.nowhere {
+    own.next_take = take
+  } else {
+    own.take = Machine.Take(temp = own.take.temp)
+    own.next_take = Machine.Take(temp = own.next_take.temp)
+  }
+}
+
+// Has the register of its own that the line `l` names be the one of its operand `a`, or of `b`, which then changes
+// places with `a`, where [Registers] says so. Otherwise it gets `a` by `mov`. `both` says whether the two may change
+// places. A register that the texts named before is theirs for good: nobody lends to it.
+positional fn borrow(w: &Work, l: Forms.Line, a: u8, b: u8, both: bool) {
+  let k = l.a & 3
+  var own = Lent(taken = true)
+  if (w.alone >> k) & 1 == 0 {
+    if w.may_lend(a) { own.first = w.args[a & 3].use }
+    if both and w.may_lend(b) { own.second = w.args[b & 3].use }
+  }
+  w.lent[k] = own
+  let take = Machine.Take(temp = k, first = own.first, second = own.second)
+  if w.asking {
+    w.note(take)
+    w.move(l)
+    // What follows reads `b`, or `a` in its place.
+    if both {
+      w.read(w.args[b & 3].use, .none)
+      w.args[b & 3].other = w.args[a & 3].use
+    }
+    return
+  }
+  let noted = w.step()
+  var from = none_such
+  // Only a `take` that the step noted has an answer.
+  if noted.take == take or noted.next_take == take {
+    from = w.lender(own.first)
+    if from == none_such {
+      from = w.lender(own.second)
+      if from != none_such { w.swap(a, b) }
+    }
+  }
+  if from == none_such {
+    w.move(l)
+    return
+  }
+  w.lent[k].register = from
+  w.taken = w.taken | (1u32 << (from & 31))
+}
+
 /// Runs a text.
 export positional fn run(w: &Work, form: Forms.Form) { w.run_lines(u8(form)) }
 
@@ -694,12 +794,17 @@ positional fn run_lines(w: &Work, form: u32) {
       let (a, b) = (l.b & 3, l.c & 3)
       let to = l.a & 1
       let turns = l.traits & .member == .none or w.how == 0
-      if turns and w.is_in(b, to) and not Operations.is_memory(w.args[b].operand) and not w.is_in(a, to) {
-        w.swap(a, b)
+      // A number that takes the place of a value could need a register to come from.
+      let both = turns and w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0
+      if l.a & Forms.kind >= Forms.temp {
+        w.borrow(l, a, b, both)
+      } else {
+        if turns and w.is_in(b, to) and not Operations.is_memory(w.args[b].operand) and not w.is_in(a, to) {
+          w.swap(a, b)
+        }
+        w.move(l)
+        if both { w.exchangeable_in(a, b, to) }
       }
-      w.move(l)
-      // A number that takes its place could need a register to come from.
-      if turns and w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0 { w.exchangeable_in(a, b, to) }
     } else if l.what == .sign {
       let r = if is_argument(l.a) then w.need(l.a & 3, l.other, true, false) else w.named(l.a)
       let size = if l.traits & .sized != .none then w.size else l.size
