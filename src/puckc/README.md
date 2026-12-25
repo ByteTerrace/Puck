@@ -225,6 +225,9 @@ builds, restarts and momentarily empty files.
 `--text name=words` gives words. Both stay with the run directory, whose store has them as objects, listed in its file
 `data`. A name without anything behind its `=` takes them back.
 
+`--network` lets the world in the window send and get [letters](../../spec/input.md#9-letters-between-machines) over UDP.
+Without it a world can ask for that and gets nothing. `puckc page --serve --network` does the same for pages.
+
 ## A page of the web
 
     puckc page --serve

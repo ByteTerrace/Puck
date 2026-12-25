@@ -677,6 +677,9 @@ export fn end_sending(s: u64) { }
 export fn receive(s: u64, to: &[u8]) -> i64 { return -1 }
 export fn listen(at: ptr) -> u64 { return 0 }
 export fn accept(s: u64) -> u64 { return 0 }
+export fn open_letters(at: ptr) -> u64 { return 0 }
+export fn send_letter(s: u64, to: ptr, bytes: [u8]) { }
+export fn receive_letter(s: u64, from: ptr, to: &[u8]) -> i64 { return -1 }
 
 // ---- Arguments
 

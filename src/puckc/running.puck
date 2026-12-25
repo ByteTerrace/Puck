@@ -60,6 +60,7 @@ struct Options {
   web: bool
   // Whether to make the store of a page and play nothing ([prepare]).
   prepares: bool
+  network: bool
   given: Lists.List(Given)
 }
 
@@ -724,6 +725,10 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
+    if word == "--network" {
+      to.network = true
+      continue
+    }
     if word == "--fresh" {
       to.fresh = true
       continue
@@ -973,6 +978,7 @@ positional fn play_in(
   add(&m, &p, "run")
   add(&m, &p, p.root)
   add(&m, &p, "--follow")
+  if o.network { add(&m, &p, "--network") }
   add_number(&m, &p, "--ticks", o.ticks)
   add_number(&m, &p, "--frames", o.frames)
   add_number(&m, &p, "--cores", m.most)

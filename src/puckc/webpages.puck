@@ -48,6 +48,7 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var out = m.room.joined([home, "/out/page"])
   var port: u32 = 8080
   var serves = false
+  var letters = false
   var makes = true
   let more = stack(Lists.List(Shell.Path))
   var at: u64 = 0
@@ -57,6 +58,8 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     at += 1
     if word == "--serve" {
       serves = true
+    } else if word == "--network" {
+      letters = true
     } else if word == "--made" {
       makes = false
       serves = true
@@ -84,7 +87,7 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let code = make(&m, home, out, more.used())
     if code != 0 { return code }
   }
-  return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535)) else 0
+  return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535), letters) else 0
 }
 
 positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -> u32 {

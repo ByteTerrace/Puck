@@ -11,7 +11,7 @@ const lines: [Line] = [
   (
     "run",
     false,
-    "                                          [--end low] [--end web] [--data name=file] [--text name=words]"
+    "                                          [--end low] [--end web] [--data name=file] [--text name=words] [--network]"
   ),
   (
     "run",
@@ -162,7 +162,7 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
-  ("page", false, "puckc page [<folder>...] [--out <dir>] [--serve] [--made] [--port <n>]"),
+  ("page", false, "puckc page [<folder>...] [--out <dir>] [--serve] [--made] [--port <n>] [--network]"),
   (
     "page",
     false,

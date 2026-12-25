@@ -2,30 +2,32 @@
 /// else. Two headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). Each
 /// connection has a thread and one answer. The module is raw because sockets and threads take addresses.
 raw module PageServing
+import LetterServing
 import Os
+import Sending
 import Shell
 import Texts
 import Workspace
 import Xxh128
 
-struct Server { folder: ptr count: u64 }
+struct Server { folder: ptr count: u64 letters: bool }
 cell server
 
 const localhost: u32 = 0x7F000001
 const most_head: u64 = 8192
-// A browser opens some connections and asks nothing: how long (ns) such a one is waited for.
-const patience: u64 = 20000000000
 
 positional struct Type { end: [u8] name: [u8] }
 const types: [Type] = [
   (".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm")
 ]
 
-/// Answers for the files in [folder] at [port] until the end is asked for. Returns the exit code.
-export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535) -> u32 {
+/// Answers for the files in [folder] at [port] until the end is asked for, and with [letters] carries those of its
+/// worlds ([LetterServing]). Returns the exit code.
+export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535, letters: bool) -> u32 {
   let own = &Server(address(server))
   own.folder = address(folder)
   own.count = length(folder)
+  own.letters = letters
   let at = stack(16)
   store(u16, at, 2)      // AF_INET
   store(u16, at + 2, bswap(u16(port)))
@@ -73,7 +75,7 @@ fn answer(given: ptr) -> u32 {
 
 // The head of a request up to the empty line, or nothing.
 positional fn read_head(socket: u64, room: &[u8; most_head]) -> [u8] {
-  let until = sat(Os.now_ns() + patience)
+  let until = sat(Os.now_ns() + Sending.patience)
   var count: u64 = 0
   while Os.now_ns() < until and count < most_head unbounded {
     let got = Os.receive(s = socket, to = &room[count..])
@@ -88,29 +90,13 @@ positional fn read_head(socket: u64, room: &[u8; most_head]) -> [u8] {
   return ""
 }
 
-positional fn send(socket: u64, bytes: [u8]) -> bool {
-  var rest = bytes
-  let until = sat(Os.now_ns() + patience)
-  while length(rest) > 0 and Os.now_ns() < until unbounded {
-    let done = Os.send(s = socket, bytes = rest)
-    if done > 0 {
-      rest = rest[done..] else { return false }
-    } else if done == 0 or not Os.unfinished() {
-      return false
-    } else {
-      let _ = Os.poll(s = socket, sends = true, milliseconds = 200) else { return false }
-    }
-  }
-  return length(rest) == 0
-}
-
 // The headers that every answer has.
 const common: [u8] = "Cache-Control: no-cache\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n"
 
 positional fn refuse(socket: u64, status: [u8]) {
   let w = stack(Texts.Writer(to = stack([u8; 1024])))
   for text in stack(["HTTP/1.1 ", status, "\r\n", common, "Content-Length: 0\r\n\r\n"]) { w.write(text) }
-  let _ = send(socket, w.shortened())
+  let _ = Sending.send(socket, w.shortened())
 }
 
 positional fn reply(socket: u64, head: [u8]) {
@@ -120,7 +106,15 @@ positional fn reply(socket: u64, head: [u8]) {
     refuse(socket, "405 Method Not Allowed")
     return
   }
-  var target = Texts.nth_part(Texts.nth_part(line, ' ', 1), '?', 0)
+  let asked = Texts.nth_part(line, ' ', 1)
+  var target = Texts.nth_part(asked, '?', 0)
+  if target == "/mail" and LetterServing.is_asked(head) {
+    let is_open = Server(address(server)).letters
+    if not is_open or not LetterServing.serve(socket, head, asked) {
+      refuse(socket, "403 Forbidden")
+    }
+    return
+  }
   if target == "/" { target = "/index.html" }
   // The names of a page are plain, so no other path leads out of the folder.
   let is_plain = all(for c in target {
@@ -180,5 +174,5 @@ positional fn give(socket: u64, head: [u8], target: [u8], bytes: [u8], alone: bo
     w.write_number(length(bytes))
   }
   w.write("\r\n\r\n")
-  if send(socket, w.shortened()) and not is_same and not alone { let _ = send(socket, bytes) }
+  if Sending.send(socket, w.shortened()) and not is_same and not alone { let _ = Sending.send(socket, bytes) }
 }
