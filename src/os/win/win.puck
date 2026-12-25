@@ -2,6 +2,7 @@
 // Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 raw module Win implements Os
 import Devices
+import Mails
 import Speakers
 import Stages
 import Utf16
@@ -60,6 +61,14 @@ foreign win64 {
   fn adapter(packet: ptr) -> i32
   fn abilities(index: u32, flags: u32, out: ptr) -> u32
   fn get_state(index: u32, out: ptr) -> u32
+  fn begin_sockets(version: u16, data: ptr) -> i32
+  fn open_socket(family: i32, kind: i32, protocol: i32) -> u64
+  fn close_socket(s: u64)
+  fn set_mode(s: u64, command: u32, value: ptr) -> i32
+  fn bind_socket(s: u64, place: ptr, length: i32) -> i32
+  fn send_letter(s: u64, bytes: ptr, count: i32, flags: i32, place: ptr, length: i32) -> i32
+  fn take_letter(s: u64, bytes: ptr, count: i32, flags: i32, place: ptr, length: ptr) -> i32
+  fn last_error() -> i32
   fn nvidia_query(id: u32) -> ptr
   fn nvidia_start() -> i32
   fn nvidia_display(name: ptr, out: ptr) -> i32
@@ -112,6 +121,8 @@ struct SourceName { type: u32 size: u32 adapter: [u32; 2] source: u32 device: [u
 struct Adapter { device: [u16; 32] handle: u32 id: [u32; 2] source: u32 }
 struct Scan { adapter: u32 source: u32 in_blank: u8 line: u32 }
 struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_INFO_V1: bit 0 is 1 while VRR is active
+
+struct Place { family: u16 port: u16 address: u32 zero: u64 }       // sockaddr_in
 
 struct SurfaceInfo { type: u32 next: ptr flags: u32 instance: ptr window: ptr }
 
@@ -831,4 +842,93 @@ fn com(host: Host) -> Speakers.Entries {
     end = host.sym(library = "ole32.dll", symbol = "CoUninitialize"),
     create = host.sym(library = "ole32.dll", symbol = "CoCreateInstance"),
   )
+}
+
+// A socket for letters: which one it is, the port that it was opened for, and whether Winsock has begun.
+struct Postbox { socket: u64 port: u32 near: bool has_winsock: bool is_open: bool }
+
+positional fn sockets(host: Host, symbol: ptr) -> ptr { return host.sym(library = "ws2_32.dll", symbol = symbol) }
+
+// Closes what was opened for another port, and opens the one that is asked for. A port that is taken is asked for again
+// with the next tick.
+positional fn open_postbox(host: Host, b: &Postbox, port: u32, near: bool) {
+  if b.port == port and b.near == near and (b.is_open or port == 0) { return }
+  if b.is_open { close_socket(at = sockets(host, "closesocket"), s = b.socket) }
+  b.is_open = false
+  b.port = port
+  b.near = near
+  if port == 0 { return }
+  if not b.has_winsock {
+    if begin_sockets(at = sockets(host, "WSAStartup"), version = 0x0202, data = stack(512)) != 0 { return }
+    b.has_winsock = true
+  }
+  let s = open_socket(at = sockets(host, "socket"), family = 2, kind = 2, protocol = 17)
+  if s == greatest(u64) { return }
+  let place = stack(Place)
+  place.family = 2
+  place.port = bswap(u16(port & 0xFFFF))
+  place.address = if near then bswap(0x7F000001u32) else 0
+  let yes = stack([1u32])
+  if set_mode(at = sockets(host, "ioctlsocket"), s = s, command = 0x8004667E, value = address(yes)) != 0       // FIONBIO
+      or bind_socket(at = sockets(host, "bind"), s = s, place = address(place), length = 16) != 0 {
+    close_socket(at = sockets(host, "closesocket"), s = s)
+    return
+  }
+  b.socket = s
+  b.is_open = true
+}
+
+export fn post(host: Host, socket: &[u8; 64], box: ptr) {
+  let b = &Postbox(address(socket))
+  let letters = &Mails.Box(box)
+  open_postbox(host, &b, letters.port, letters.near)
+  if not b.is_open { return }
+  let to = sockets(host, "sendto")
+  for i in 0..letters.count {
+    let one = &letters.letters[i]
+    let place = stack(Place)
+    place.family = 2
+    place.port = bswap(one.port)
+    place.address = bswap(one.address)
+    let _ = send_letter(
+      at = to,
+      s = b.socket,
+      bytes = address(one.bytes),
+      count = one.length,
+      flags = 0,
+      place = address(place),
+      length = 16,
+    )
+  }
+}
+
+export fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool {
+  let b = &Postbox(address(socket))
+  let came = &Mails.Box(box)
+  came = Mails.Box()
+  if not b.is_open { return false }
+  let from = sockets(host, "recvfrom")
+  // Windows tells with the next letter that an earlier one found nobody, so a failure is not the end.
+  for i in 0..64 {
+    if came.count == Mails.letters_most { break }
+    let place = stack(Place)
+    let length = stack([16u32])
+    let room = stack([u8; Mails.bytes_most])
+    let got = take_letter(
+      at = from,
+      s = b.socket,
+      bytes = address(room),
+      count = Mails.bytes_most,
+      flags = 0,
+      place = address(place),
+      length = address(length),
+    )
+    if got >= 0 {
+      let text = room[0..got] else { continue }
+      came.add(address = bswap(place.address), port = bswap(place.port), bytes = text)
+    } else if last_error(at = sockets(host, "WSAGetLastError")) == 10035 {
+      break
+    }
+  }
+  return came.count != 0
 }

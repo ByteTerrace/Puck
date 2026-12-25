@@ -1,10 +1,11 @@
 /// What the world in the window asks of the machine besides its picture (`spec/input.md` §8): sound, the mouse for
-/// itself, and an end. The tick thread writes it after each tick of that world, the sound thread takes the sound, and
-/// the platform thread asks what to do with the mouse.
+/// itself, letters, and an end. The tick thread writes it after each tick of that world, the sound thread takes the
+/// sound, and the platform thread asks what to do with the mouse.
 ///
 /// Ticks come by the clock of the system, and the sound card has one of its own. So [take] goes a little faster or
 /// slower than the samples say, by as much as keeps the same number of them waiting, and by never more than one in 200.
 module Stages
+import Mails
 import Plans
 import Views
 
@@ -25,6 +26,9 @@ export struct Stage {
   written: u64         /// how many samples ever came,
   read: u64            /// and how many were taken
   samples: [i16x2; samples_most]
+  /// What the platform keeps of its socket, and room for the letters that came. Only the tick thread has both.
+  socket: [u8; 64]
+  box: Mails.Box
 }
 /// Set in [Stage.wishes] if the world has a seat for the keyboard.
 export const wish_keys: u32 = 1

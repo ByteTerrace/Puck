@@ -4,7 +4,7 @@
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--frames <n>] [--cores <k>]
+///     puck run <store> [<server>] [--record] [--follow] [--network] [--ticks <n>] [--frames <n>] [--cores <k>]
 ///       [--end low] [--owner <bond>]
 ///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
@@ -53,8 +53,8 @@ struct Asked {
   played: u32 in 0..=16 plays: [Replays.Play; 16]
 }
 
-// The flag of an Asked that --trial sets, beside Boots.recording and Boots.following.
-const trying: u32 = 4
+// The flag of an Asked that --trial sets, beside those of [Boots].
+const trying: u32 = 8
 
 entry(start: ptr) -> u32 {
   if Terminal.lacks() { return u32(Exit.refused) }
@@ -82,7 +82,7 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--ticks <n>] [--frames <n>] [--cores <k>]
+    puck run <store> [<server>] [--record] [--follow] [--network] [--ticks <n>] [--frames <n>] [--cores <k>]
       [--end low] [--owner <bond>]
       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
@@ -119,6 +119,7 @@ fn read_asked(to: &Asked) -> bool {
     wrap(i += 1)
     let flag = if word == "--record" then Boots.recording
         else if word == "--follow" then Boots.following
+        else if word == "--network" then Boots.networked
         else if word == "--trial" then trying
         else 0
     if flag != 0 {

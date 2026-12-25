@@ -13,6 +13,7 @@ import Identities
 import Inputs
 import Integers
 import Layouts
+import Mails
 import Migrations
 import Origins
 import Os
@@ -258,6 +259,7 @@ cell shared
 
 fn boot() -> ptr { return Shared(address(shared)).boot }
 fn follows() -> bool { return Boots.follow(boot = &Boots.Boot(boot())) }
+fn networked() -> bool { return Boots.Boot(boot()).flags & Boots.networked != 0 }
 fn counted() -> u64 { return Boots.Boot(boot()).ticks }
 
 // watch has no Host parameter, so cache the host wake entry point (`spec/abi.md` §5).
@@ -1318,6 +1320,7 @@ positional fn seat_players(node: &State, w: &World) {
   for k in 0..Players.most {
     if node.players.places[k].mark != 0 or not Devices.Connected(address(node.pads)).has(k) { continue }
     for s in 0..length(w.seats_of()) bound 65535 {
+      if let seat = &w.seats_of()[s] { if Devices.takes_mail(seat = &seat) { continue } }
       let place = node.free_place(&w, wrap(u32(s)), k) else { continue }
       node.players.sit(player = k, world = w.index, seat = wrap(u32(s)), place = place)
       break
@@ -1913,6 +1916,10 @@ positional fn seal_world(host: Host, node: &State, i: u32) {
     let state = arena(&g)
     put_routes(&line, &node, &p, state)
     put_players(&line, &node, &w, &p, state)
+    let mail = &Stages.Stage(stage()).box
+    let has_mail = networked()
+        and w.index == node.front
+        and Os.collect(host = host, socket = &Stages.Stage(stage()).socket, box = address(mail))
     Devices.commands(
       w = &line,
       state = &Devices.Connected(address(node.pads)),
@@ -1920,6 +1927,7 @@ positional fn seal_world(host: Host, node: &State, i: u32) {
       world = w.index,
       held = node.leaving_players(&w),
       p = &p,
+      mail = if has_mail then view_from_pointer([u8], address(mail), size(Mails.Box)) else "",
     )
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.has(w.index) then k.waiting(node.instants) else k.picks[0..0]
@@ -2148,6 +2156,10 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
   let has_mouse = keys and length(mouse) == 1 and mouse[0] != 0
   let wishes = (if keys then Stages.wish_keys else 0) | (if has_mouse then Stages.wish_mouse else 0)
   if wishes != to.wishes { let _ = atomic_exchange(u32, address(to.wishes), wishes) }
+  let mail = Stages.exported(p = &p, state = state, name = "mail")
+  if networked() and length(mail) == size(Mails.Box) {
+    Os.post(host = host, socket = &to.socket, box = address(mail))
+  }
   let over = Stages.exported(p = &p, state = state, name = "over")
   if length(over) == 1 and over[0] != 0 { stop(host = host, node = &node) }
 }

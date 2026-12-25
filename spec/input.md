@@ -324,6 +324,7 @@ Only recordings admit other seat types (`NOD03`).
   and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit the command when axes and buttons are all zero.
 - `[Gamepads.Gamepad?; n]` has n places. One without a player, or whose player has no device,
   gives `none`. A connected pad at rest is present. Omit the command only when all are empty.
+- [`Mails.Box`](../src/std/mails.puck) has one place, in which no player sits: the letters that came (§9).
 - [`Desks.Desk`](../src/std/desks.puck) has one place, with all that one player has at hand: keys, mouse and a pad.
   What went down and how far the mouse went counts since the last tick that took it. The cross of the pad counts as its
   left stick. Omit the command when nothing is touched.
@@ -376,8 +377,21 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 | `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. |
 | `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`Desks.Desk`](../src/std/desks.puck), and the focus. |
 | `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
+| `mail` | [`Mails.Box`](../src/std/mails.puck) | the letters that go out after this tick, and where the world wants to be reached (§9) |
 
 The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
 them. Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or
 slower, whichever keeps some 8 ms waiting when the next tick comes. Without samples there is silence. Runs of a counted
 number of ticks and nodes without a window play nothing. What is heard never comes back into a tick.
+
+## 9. Letters between machines
+
+A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
+come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
+`mail` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
+tick puts what came since the last one into the seat of the type `Mails.Box`. So the letters are input like that of a
+player: a recording has them, and a replay sends and needs none.
+
+Only the world in the window can do this, and only if the node was started with `--network`
+([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
+A page has no UDP. There the server of the page [carries the letters](web.md#10-letters).

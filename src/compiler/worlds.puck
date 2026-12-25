@@ -439,7 +439,11 @@ export positional fn is_seat(types: [Interfaces.Type], type: u32) -> bool {
   let one = types[each_record(types, type)] else { return false }
   let holds = Interfaces.is_record(one.form) or one.form == .member
   if of.form == .array { return holds and Interfaces.held_by(types, of.of) != none }
-  return holds and Interfaces.is_kept(types, type) and of.zero and length(of.start) == 0
+  return holds
+      and asking(types, type) == none
+      and Interfaces.is_given(types, type)
+      and of.zero
+      and length(of.start) == 0
 }
 
 positional fn seat(w: &Work, id: u32) {
@@ -556,7 +560,9 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
     }
     return nothing
   }
-  if what.form != .array and not Interfaces.is_kept(face.types, type) {
+  // The machine takes the letters of a world as they lie, and no other world reads them.
+  let is_mail = of.tree.own_name(id, 1) == "mail" and w.type_text(shown) == "Mails.Box"
+  if what.form != .array and not is_mail and not Interfaces.is_kept(face.types, type) {
     if report {
       let say = "A world cannot export `{a}`\nnote: The other world reads it as an optional value, and `{a}` cannot be one.\nhelp: Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field."
       w.tell(.T009, at, say, [w.type_text(shown)])
@@ -802,14 +808,14 @@ positional fn export_(w: &Work, id: u32) {
 
 // Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
 positional fn check_wish(w: &Work, id: u32, named: [u8], of: Shared) {
-  if named != "sound" and named != "mouse" and named != "over" { return }
+  if named != "sound" and named != "mouse" and named != "over" and named != "mail" { return }
   let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
   let is_sound = named == "sound"
-  let wants: [u8] = if is_sound then "[i16x2; " else "bool"
+  let wants: [u8] = if is_sound then "[i16x2; " else if named == "mail" then "Mails.Box" else "bool"
   let front = type[0..length(wants)] else ""
   if of.is == .state and front == wants and (is_sound or type == wants) { return }
-  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, and whether it is `over`.\nhelp: Export a field of that type, or choose another name."
-  w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, if is_sound then "[i16x2; N]" else "bool", type])
+  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, and the `mail` that it sends.\nhelp: Export a field of that type, or choose another name."
+  w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, if is_sound then "[i16x2; N]" else wants, type])
 }
 
 // Checks that an exported function takes the key of this world, with the type that it has in the others.

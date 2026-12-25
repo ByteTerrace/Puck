@@ -10,6 +10,7 @@ export const version: u32 = 6
 export const recording: u32 = 1
 /// Boot flag that lets each world adopt composer plans.
 export const following: u32 = 2
+export const networked: u32 = 4
 /// How many worlds a boot record can hold, which is how many places a node has.
 export const worlds_most: u32 = Identities.worlds_most
 // The last of the reasons.
@@ -23,7 +24,8 @@ export struct Boot {
   worlds: u32
   given: u32           /// how many [Given] follow the switches
   zero: u32
-  /// [recording]: record device seats; [following]: each world adopts composer plans; other bits must be zero
+  /// [recording]: record device seats; [following]: each world adopts composer plans; [networked]: the world in the
+  /// window may send and get letters; other bits must be zero
   flags: u32
   ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
   /// frames that the window draws without waiting for the display before the node ends, or 0 until quit
@@ -78,7 +80,7 @@ export fn is_valid(boot: &Boot) -> bool {
       or boot.reason < 1
       or boot.reason > in_place
       or boot.given > given_most
-      or boot.flags & ~(recording | following) != 0 {
+      or boot.flags & ~(recording | following | networked) != 0 {
     return false
   }
   let all = boot.switches()
@@ -154,7 +156,7 @@ property(kind: u32 in 0..=16) {
   if kind == 0 { boot.version = version - 1 }
   if kind == 1 { boot.reason = 0 }
   if kind == 2 { boot.reason = in_place + 1 }
-  if kind == 3 { boot.flags = 4 }
+  if kind == 3 { boot.flags = 8 }
   if kind == 4 { boot.bytes = wrap(u32(tried_bytes - 1)) }
   if kind == 5 { boot.worlds = 1 }
   if kind == 6 { a.plan[0] = 0 }

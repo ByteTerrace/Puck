@@ -3,6 +3,7 @@
 module Devices
 import Desks
 import Gamepads
+import Mails
 import Plans
 import Players
 import Refusals
@@ -194,16 +195,20 @@ fn changed(pad: &Pad, event: &Event) {
 // What a controller gives, and what the first player gives who sits in front of the machine.
 const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
 const whole_desk: [u8; 32] = layout(Desks.Desk)
+const mail_box: [u8; 32] = layout(Mails.Box)
 
 /// Returns [Refusals.Why.none] if every seat in [p] takes a controller or a desk, or [Refusals.Why.seat] otherwise.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
   return if all(for seat in p.seats {
-    seat.record == gamepad[..] or (seat.record == whole_desk[..] and seat.places == 0)
+    seat.record == gamepad[..] or (seat.places == 0 and (seat.record == whole_desk[..] or seat.record == mail_box[..]))
   }) then .none else .seat
 }
 
 /// Returns true if [seat] takes the keyboard and the mouse.
 export fn takes_desk(seat: &Plans.Seat) -> bool { return seat.record == whole_desk[..] }
+
+/// Returns true if [seat] takes letters, so that no player sits there.
+export fn takes_mail(seat: &Plans.Seat) -> bool { return seat.record == mail_box[..] }
 
 /// Returns true if slot [player] has a device.
 export fn has(state: &Connected, player: u32 in 0..4) -> bool {
@@ -211,8 +216,8 @@ export fn has(state: &Connected, player: u32 in 0..4) -> bool {
 }
 
 /// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
-/// place there. The device of a player with a bit in [held] is at rest, whatever it does. Omits a seat of a single
-/// record that is all zeros, and one of optional records without a device (INP05).
+/// place there, and the letters [mail] or none. The device of a player with a bit in [held] is at rest, whatever it
+/// does. Omits a seat of a single record that is all zeros, and one of optional records without a device (INP05).
 export fn commands(
   w: &Texts.Writer,
   state: &Connected,
@@ -220,6 +225,7 @@ export fn commands(
   world: u32,
   held: u32,
   p: &Plans.Plan,
+  mail: [u8],
 ) {
   let seats = p.seats
   let before = w.used
@@ -237,6 +243,14 @@ export fn commands(
           else state.entries[k]
       let gives = pads[k].x != 0 or pads[k].y != 0 or pads[k].buttons != 0
       told = told or (pads[k].assigned != 0 and (seats[i].places != 0 or gives))
+    }
+    if takes_mail(seat = &seats[i]) {
+      if length(mail) != seats[i].layout.bytes { continue }
+      wrap(count += 1)
+      w.write_value(wrap(u16(i)))
+      w.write_value(wrap(u16(seats[i].layout.bytes)))
+      w.write(mail)
+      continue
     }
     if takes_desk(seat = &seats[i]) {
       for k in 0..4 {
@@ -265,7 +279,7 @@ export fn commands(
       w.write_value(u64(pad.buttons))
     }
   }
-  w.to[before] = min(count, 4) else { return }
+  w.to[before] = min(count, 5) else { return }
 }
 
 // What [player] did since the last call. The cross of a gamepad counts as its left stick.
