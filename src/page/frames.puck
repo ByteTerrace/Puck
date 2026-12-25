@@ -3,8 +3,8 @@
 /// for the display, and the worlds tick meanwhile.
 ///
 /// The frame thread writes a whole frame into memory, and the page goes over that once. Of each program the page keeps
-/// the pipelines, the buffer of what the world shows and that of what its kernels work out, under the number 0 or 1. The
-/// swapchain thread has the page make those of a new program while the one before is drawn on.
+/// the pipelines, the buffer of what the world shows and that of what its kernels work out, under the number 0 or 1.
+/// The swapchain thread has the page make those of a new program while the one before is drawn on.
 raw module Frames
 import Bytes
 import Devices
@@ -165,7 +165,9 @@ fn prepare(host: Host, a: &Area, want: u64) {
   let bytes = host.object(digest = address(a.digest), length = length)
   p.fields = a.present
   p.schema = a.schema
-  if bytes != null and p.take(host, a.page, into, bytes, load(u64, length)) and made(at = a.page.made, which = into) != 0 {
+  if bytes != null
+      and p.take(host, a.page, into, bytes, load(u64, length))
+      and made(at = a.page.made, which = into) != 0 {
     p.program = bytes
     p.there = true
     a.ready_slot = into
@@ -173,7 +175,10 @@ fn prepare(host: Host, a: &Area, want: u64) {
     return
   }
   if bytes != null { host.release(object = bytes) }
-  say(host, "FRM10: this frame program is not drawn: a shader is missing, or the card makes no pipeline of it; the one before it is drawn on")
+  say(
+    host,
+    "FRM10: this frame program is not drawn: a shader is missing, or the card makes no pipeline of it; the one before it is drawn on",
+  )
   a.refused = want
   a.spare_free = true
 }
@@ -184,7 +189,9 @@ positional fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Progr
 positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
   if count < size(Program) { return false }
   let head = &Program(program)
-  if head.puck != 0x4B435550 or head.version != 0x044D5246 or head.target != 2 or head.passes > most_passes { return false }
+  if head.puck != 0x4B435550 or head.version != 0x044D5246 or head.target != 2 or head.passes > most_passes {
+    return false
+  }
   if count < size(Program) + u64(head.passes) * size(Pass) or p.fields > most_shown / 2 - 64 { return false }
   p.passes = head.passes
   p.depth = false
@@ -195,7 +202,12 @@ positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: pt
     if pass.mode == 1 { p.depth = true }
     if pass.mode == kernel_mode { words = sat(words + sat(u64(pass.vertices) * pass.instances)) }
   }
-  program(at = page.program, which = which, shown = PresentSlots.half(count = p.fields) + p.fields, work = sat(words * 4))
+  program(
+    at = page.program,
+    which = which,
+    shown = PresentSlots.half(count = p.fields) + p.fields,
+    work = sat(words * 4),
+  )
   for i in 0..head.passes {
     let pass = &Pass(pass_at(program, i))
     let first = stack(8)

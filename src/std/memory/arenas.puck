@@ -183,8 +183,8 @@ fn beginning(by: &Pages.System, first: u64) -> u64 {
 }
 
 /// Opens [of] by reserving [first] bytes through [by], rounded up to a multiple of [Pages.step], or 1 MiB at most with
-/// [guard] and 256 KiB at most for a system that is [Pages.System.flat]. No pages are committed yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be
-/// reserved. Keep [by] at a fixed address until [close].
+/// [guard] and 256 KiB at most for a system that is [Pages.System.flat]. No pages are committed yet. Returns `false` if
+/// the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address until [close].
 export fn open(of: &Arena, by: &Pages.System, first: u64) -> bool {
   return of.open_range(by = &by, bytes = beginning(by = &by, first = first))
 }

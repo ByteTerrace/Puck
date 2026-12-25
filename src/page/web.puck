@@ -1,5 +1,5 @@
-/// A page of the web as Os. What the page shows, and what it hears, [Frames](frames.puck) takes from it by the functions
-/// that [vulkan] leads to: there is no window to open.
+/// A page of the web as Os. What the page shows, and what it hears, [Frames](frames.puck) takes from it by the
+/// functions that [vulkan] leads to: there is no window to open.
 raw module Web implements Os
 
 /// The function of the page that finds the others, a `fn(name: ptr) -> ptr`.

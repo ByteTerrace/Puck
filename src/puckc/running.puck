@@ -922,13 +922,15 @@ positional fn play_in(
   if o.prepares { b.system = .web }
   let worlds = stack(Lists.List(Builds.World))
   if not compose_all(&m, &s, &b, &worlds) { return 1 }
-  let own: Programs.System = if o.prepares or Shell.system == "web" then .web else if Shell.system == "win"
-      then .windows
+  let own: Programs.System = if o.prepares or Shell.system == "web" then .web
+      else if Shell.system == "win" then .windows
       else .linux
   let plan = node(&m, &l, home, out, p.objects, o.headless, own)
   let program = launcher(&m, &l, home, out, own)
   if plan == "" or program == "" { return 1 }
-  p.launcher = m.room.joined([p.root, if o.prepares then "/puck.wasm" else if Shell.system == "win" then "/puck.exe" else "/puck", "\0"])
+  p.launcher = m.room.joined([
+    p.root, if o.prepares then "/puck.wasm" else if Shell.system == "win" then "/puck.exe" else "/puck", "\0"
+  ])
   let file = p.launcher[0..length(p.launcher) - 1] else ""
   let is_there = (m.read(file) else "") == program
   if not is_there and not m.write(file, program, true) {

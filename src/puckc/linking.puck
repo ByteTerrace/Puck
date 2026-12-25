@@ -1,6 +1,6 @@
-/// `puckc link`: an entry module and all that it imports as a program for Windows, Linux or a page of the web. Its code is
-/// that for every processor, or with `--upper` that of ISA 2 alone. Such a program says so and ends where that cannot
-/// run.
+/// `puckc link`: an entry module and all that it imports as a program for Windows, Linux or a page of the web. Its code
+/// is that for every processor, or with `--upper` that of ISA 2 alone. Such a program says so and ends where that
+/// cannot run.
 raw module Linking
 import Builds
 import Checkout

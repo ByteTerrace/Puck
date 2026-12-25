@@ -33,7 +33,11 @@ export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535
   let door = Os.listen(at = at)
   if door == 0 {
     let number = m.room.decimal(port)
-    return Workspace.refuse(first = "cannot listen on 127.0.0.1:", second = number, third = ", which another program may do; name another `--port`")
+    return Workspace.refuse(
+      first = "cannot listen on 127.0.0.1:",
+      second = number,
+      third = ", which another program may do; name another `--port`",
+    )
   }
   Shell.say("open http://127.0.0.1:")
   Shell.say_number(port)
@@ -147,7 +151,11 @@ positional fn reply(socket: u64, head: [u8]) {
     got = min(sat(got + part), length(bytes))
   }
   Os.close(file = file)
-  if got == size { give(socket, head, target, bytes, method == "HEAD") } else { refuse(socket, "500 Internal Server Error") }
+  if got == size {
+    give(socket, head, target, bytes, method == "HEAD")
+  } else {
+    refuse(socket, "500 Internal Server Error")
+  }
   if at != null { Os.release(at = at) }
 }
 
@@ -165,7 +173,8 @@ positional fn give(socket: u64, head: [u8], target: [u8], bytes: [u8], alone: bo
   w.write("ETag: ")
   w.write(tag.shortened())
   w.write("\r\nContent-Type: ")
-  w.write(first(for it in types where Texts.ends_with(text = target, end = it.end) { it.name }) else "application/octet-stream")
+  w.write(first(for it in types where Texts.ends_with(text = target, end = it.end) { it.name })
+      else "application/octet-stream")
   if not is_same {
     w.write("\r\nContent-Length: ")
     w.write_number(length(bytes))
