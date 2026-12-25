@@ -1,6 +1,7 @@
 /// `puckc hashes`: links the compiler and composes every world twice, with two numbers that the tables of the compiler
-/// hash from and with nothing kept from before, and compares the bytes. A hash may decide how long something takes and
-/// nothing else. The plan of a world names all of its code by digests, so there is no need to play it.
+/// hash from, on several cores and on one, and with nothing kept from before, and compares the bytes. A hash and the
+/// number of threads may decide how long something takes and nothing else. The plan of a world names all of its code by
+/// digests, so there is no need to play it.
 raw module Twice
 import Building
 import Coverage
@@ -39,6 +40,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     )
   }
   let was = m.system.secret
+  let most = m.most
   // Both have to be made, and nobody else wants them.
   m.shared = ""
   let folders = stack([Shell.Path; 2])
@@ -47,6 +49,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     folders[k] = Shell.Path(text = folder)
     clear(&m, folder)
     m.system.secret = seeds[k]
+    m.most = if k == 0 then most else 1
     let link = stack(Lists.List(Shell.Path))
     for part in parts {
       let path = m.room.joined([home, part])
@@ -62,6 +65,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     compose[2] = Shell.Path(text = folder)
     let is_made = Linking.link(&m, link.used()) == 0 and Building.compose(&m, compose) == 0
     m.system.secret = was
+    m.most = most
     if not is_made {
       Shell.warn("puckc: the compiler or the worlds are not made when the tables hash from ")
       Shell.warn(if k == 0 then "the first number" else "the second number")
@@ -77,7 +81,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say_number(length(first))
     Shell.say(" bytes\n")
   } else {
-    Shell.say("the two compilers differ: a hash decides something in src/compiler\n")
+    Shell.say("the two compilers differ: a hash or the order of threads decides something in src/compiler\n")
   }
   let one = plans_of(&m, folders[0].text)
   let two = plans_of(&m, folders[1].text)
@@ -88,7 +92,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     wrap(differ += 1)
     Shell.say("the plan of `")
     Shell.say(Paths.name_of(plan.text))
-    Shell.say("` is another with the other number\n")
+    Shell.say("` is another with the other number and one core\n")
   }
   Coverage.report(.plans, 1 + length(one), 0, 0, false)
   if differ != 0 or length(one) != length(two) { return 1 }

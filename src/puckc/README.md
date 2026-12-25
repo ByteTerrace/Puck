@@ -360,7 +360,8 @@ known by their texts, checked with their blocks, known by their code, tried or w
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
 it says how long each phase took. With `check --each` it says how many files of each kind there are and how many
 seconds their processes took for them, how many processes it started and how many files one ended, and how many
-marks and bytes of records there were. Images of several modules are made at the same
+marks and bytes of records there were. With `check` it says how long the check of the
+modules and the trial of their blocks took, and how many modules and blocks each thread had. Images of several modules are made at the same
 time, each on a thread of its own, so their parts together can take longer than the edit. Each has only its own
 functions from the last build, and none that another image makes just then. The machine code of the functions that
 an image or a program has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never

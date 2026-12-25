@@ -274,9 +274,9 @@ const lines: [Line] = [
   (
     "hashes",
     true,
-    "                                          the compiler hash from, and compare: a hash may decide how long something takes and"
+    "                                          the compiler hash from, on several cores and on one, and compare: these may decide how"
   ),
-  ("hashes", true, "                                          nothing else."),
+  ("hashes", true, "                                          long something takes and nothing else."),
   (
     "proofs",
     true,
