@@ -19,8 +19,9 @@ const nowhere: u32 = Pir.nowhere
 const most_deep: u32 = 6
 
 // What is asked in the loop: the branch [asks] goes to the region [some] while the parameter in the place [left] is not
-// 0. The loop goes on while [counted] and one more is less than [end], if that is something.
-struct Drain { asks: u32 some: u32 left: u32 counted: u32 end: u32 }
+// 0. The loop goes on while [counted] and one more is less than [end], if that is something, and while some are left
+// behind the turn, if it [stops] there.
+struct Drain { asks: u32 some: u32 left: u32 counted: u32 end: u32 stops: bool = false }
 
 /// Whether [c] has such a loop.
 export positional fn may_run(c: &Edited.Code) -> bool {
@@ -119,6 +120,15 @@ positional fn goes(
     return one and two
   }
   let body = c.step(at).region
+  // While some are left behind the turn, as the count of the copy says too.
+  let is_turned = step.op == .less
+  let rest = found_some(&c, c.end_read(body, drain.left), drain)
+  let asks_rest = found_some(&c, c.read_at(maker, if is_turned then 1 else 0), drain) == rest
+      and Ahead.small_of(&c, c.read_at(maker, if is_turned then 0 else 1)) == 0
+  if asks_rest and (is_turned or step.op == .greater or step.op == .unequal) {
+    drain.stops = true
+    return true
+  }
   let next = found_some(&c, c.read_at(maker, 0), drain)
   let end = c.stand(c.read_at(maker, 1))
   if step.op != .less or drain.end != nowhere or Ahead.is_in(&c, end, body) or not c.is_word(end) { return false }
@@ -187,7 +197,7 @@ positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(
       else Ahead.put(
         &c,
         Pir.Step(op = .less),
-        [Ahead.put(&c, Pir.Step(op = .subtract, mode = .wrap), [left, most], word, at), next],
+        [Ahead.put(&c, Pir.Step(op = .subtract), [left, most], word, at), next],
         truth,
         last,
       )
@@ -201,16 +211,40 @@ positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(
   let mids = stack(Lists.List(u32))
   wrap(c.copies += 1)
   for v in starts.used() { c.room.push(&mids, c.fresh(c.type(v), v, "^m", c.copies)) }
-  let row = Pir.Step(op = .branch, answers = .mostly, region = yes, other = none_left, mark = c.step(at).mark)
+  // Where the turns were counted, the copy has them, and the loop finds nothing left in its first one.
+  let counted = c.step(at).mean != 0
+  let row = Pir.Step(
+    op = .branch,
+    answers = .mostly,
+    region = yes,
+    other = none_left,
+    mark = c.step(at).mark,
+    mean = if counted then 2 else 0,
+  )
+  if counted {
+    if let own_row = &c.steps.used()[at] {
+      own_row.mean = 2
+      own_row.wrong = 0
+    }
+  }
   let around = c.add(row, [holds], mids.used(), at)
   for region in stack([yes, none_left]) { if let one = &c.regions.used()[region] { one.owner = around } }
   c.set_reads(at, mids.used())
   c.room.push(&copies, around)
-  if drain.end == nowhere { return }
-  // The rest of the turns, if there are some.
+  if not counts and not drain.stops { return }
+  // The rest of the turns, if there are some. The loop does one whatever it asks, so it is only left out where the copy
+  // ran.
+  var done = nowhere
+  if counts {
+    let begun = mids.get(drain.counted) else nowhere
+    done = Ahead.put(&c, Pir.Step(op = .at_least), [begun, drain.end], truth, at)
+  }
+  if drain.stops {
+    let rest = wide(&c, mids.get(drain.left) else nowhere, at)
+    let none_more = Ahead.put(&c, Pir.Step(op = .equal), [rest, zero], truth, at)
+    done = if done == nowhere then none_more else Ahead.put(&c, Pir.Step(op = .bits_or), [done, none_more], truth, at)
+  }
   let over = c.region(nowhere)
   let _ = c.append(Pir.Step(op = .yield), mids.used(), c.no_values(), over)
-  let begun = mids.get(drain.counted) else nowhere
-  let done = Ahead.put(&c, Pir.Step(op = .at_least), [begun, drain.end], truth, at)
-  let _ = Ahead.choose(&c, at, over, done)
+  let _ = Ahead.choose(&c, at, over, both(&c, holds, done, at))
 }

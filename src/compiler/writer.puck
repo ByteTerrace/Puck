@@ -58,6 +58,7 @@ export struct Work {
   saved: i32           /// How many registers the function saves,
   frame: i32           /// and the bytes that it takes below them.
   bare: bool           /// Whether there is no frame where the operation at hand runs: rsp is what it was at the start.
+  pushed: i32          /// How many registers are saved there.
   based: bool          /// Whether rbp says where the frame is. Else nothing but the saved registers lies in it.
   asking: bool
   known: Reused.Known  /// What the registers have of the frame behind the notes so far.
@@ -131,7 +132,7 @@ export positional fn at_slot(w: &Work, number: u32, words: u8) -> Notes.Spot {
   if number >= Machine.callers {
     let past = 8 * i64(number - Machine.callers)
     if w.based and not w.bare { return Notes.slot(5, sat(i32(16 + past)), words) }
-    return Notes.slot(4, sat(i32(8 + past + (if w.bare then 0 else 8 * i64(w.saved)))), words)
+    return Notes.slot(4, sat(i32(8 + past + (if w.bare then 0 else 8 * i64(w.pushed)))), words)
   }
   return Notes.slot(5, sat(i32(-8 * (i64(w.saved) + 1 + number))), words)
 }

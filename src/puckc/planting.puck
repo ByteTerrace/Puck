@@ -1,5 +1,6 @@
 /// `puckc plant`: plants simple mistakes in functions and tells which of them no `property` and no `example` notices.
 raw module Planting
+import Commands
 import Excerpts
 import Grammar
 import Lists
@@ -8,7 +9,9 @@ import Mistakes
 import Planted
 import Sessions
 import Shell
+import Shifts
 import Texts
+import TrialCrews
 import Tried
 import Usage
 import Workspace
@@ -52,7 +55,10 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   s.keeps = true
   if not s.check() or not t.check() { return no_memory() }
   let told = stack(Tried.Told)
-  for k in 0..s.parts.count { if asks(&s, k) and not s.test(k, true, &told) { return no_memory() } }
+  let asked = stack(Lists.List(u32))
+  for k in 0..s.parts.count { if asks(&s, k) { m.room.push(&asked, k) } }
+  let shares = stack(Lists.List(Shifts.Share))
+  if not TrialCrews.run(&s, asked.used(), true, Commands.deep_crew(&m), &told, &shares) { return no_memory() }
   for one in s.messages.used() {
     if one.remark { continue }
     let path = (s.sources.get(one.source) else Sessions.Source()).path

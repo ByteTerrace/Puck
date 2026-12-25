@@ -218,7 +218,7 @@ export positional fn low(s: &Sums, c: &Circuits.Circuit, word: Spans.Span, count
       }
     }
     if mine.count == 0 { continue }
-    s.room.sort(items = mine.used(), less = (a, b) { a < b })
+    s.room.sort_numbers(&mine.used())
     add(&s, &of, s.room.put_all(&s.parts, mine.used()), one.times)
   }
   of.plus = wrap(of.plus + own.plus)

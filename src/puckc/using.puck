@@ -106,7 +106,6 @@ positional fn list_things(a: &Answers.Answer, kind: u32, to: &Lists.List(Thing))
 
 // What the function is called in which the uses of [way] stand.
 positional fn place_name(a: &Answers.Answer, way: Uses.Way) -> [u8] {
-  if way.text == nowhere { return "the node" }
   let own = page(&a, way.text)
   let title = a.table.tree(own.source)[0].tree.titled(way.length)
   if title == "" { return own.name }
@@ -144,15 +143,6 @@ positional fn named(a: &Answers.Answer, c: &Often.Counts, kind: u32, most: u32) 
         use.runs = use.runs / sharing(&a, &c, x)
       }
       r.push(&all, use)
-    }
-    if callee != "" {
-      for x in c.outside.used() {
-        if x.name != callee { continue }
-        r.push(
-          &all,
-          Uses.Use(thing = k, way = greatest(u64), runs = x.runs, text = nowhere, length = 0, at = 0, count = 0),
-        )
-      }
     }
     if let thing = &things.used()[k] { thing.is_used = all.count != before }
   }

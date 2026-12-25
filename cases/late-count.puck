@@ -1,0 +1,142 @@
+/// A way that is never taken shifts by 177: where `b` comes from the table, `n24 < 8` does not hold. The compiler
+/// learns the number only once it has chosen to work out both sides, and no instruction holds such a count. Drawn by
+/// src/drawn.
+module LateCount
+enum Op: u8 {
+  o0 = 0 o1 = 1 o2 = 2 o3 = 3 o4 = 4 o5 = 5 o6 = 6 o7 = 7 o8 = 8 o9 = 9 o10 = 10 o11 = 11 o12 = 12 o13 = 13 o14 = 14
+  o15 = 15 o16 = 16
+}
+const code: [Op] = [.o0, .o0, .o0, .o1, .o0, .o0, .o0, .o0, .o0, .o0, .o0, .o0, .o0, .o0, .o0, .o0]
+const table0: [u8] = [177, 98, 19, 196, 117, 38, 215, 136]
+fn all(
+  a_in: u8,
+  b_in: u8,
+  c_in: u8,
+  at_in: u32,
+  is_a: u8,
+  is_b: u8,
+  is_c: u8,
+  is_set: u32,
+  is_at: u32,
+  is_h: u32,
+  is_m: u32,
+) -> u32 {
+  var a = a_in
+  var b = b_in
+  var at = at_in
+  var carry = false
+  var half = false
+  var zero = false
+  for _ in 0..1 {
+    let op = code[at] else .o0
+    match op {
+      o8 {
+        a = b
+      }
+      o9 {
+      }
+      o10, o11 {
+      }
+      o12 {
+      }
+      o13 {
+      }
+      o14, o15, o16 {
+      }
+      o0 {
+        half = true
+        if carry {
+          continue
+        }
+      }
+      o1 {
+        if not half {
+          b = table0[u32(0) & 7]
+        }
+        if not zero {
+          let v20 = a & b
+          zero = v20 == 0
+          b = b
+          a = b
+        }
+        let n24 = u32(b)
+        let v24 = if n24 < 8 then a << n24 else 0
+        a = v24
+      }
+      o2 {
+      }
+      o3 {
+      }
+      o4 { }
+      o5 { }
+      o6 {
+      }
+      o7 {
+        a = b
+      }
+    }
+  }
+  var bad: u32 = 0
+  if a != is_a { bad = bad | 1 }
+  return bad
+}
+fn far(
+  a_in: u8,
+  b_in: u8,
+  c_in: u8,
+  at_in: u32,
+  is_a: u8,
+  is_b: u8,
+  is_c: u8,
+  is_set: u32,
+  is_at: u32,
+  is_h: u32,
+  is_m: u32,
+  deep: u32 in 0..2,
+) -> u32 depth deep + 1 {
+  if deep > 0 {
+    return far(
+      a_in = a_in,
+      b_in = b_in,
+      c_in = c_in,
+      at_in = at_in,
+      is_a = is_a,
+      is_b = is_b,
+      is_c = is_c,
+      is_set = is_set,
+      is_at = is_at,
+      is_h = is_h,
+      is_m = is_m,
+      deep = deep - 1,
+    )
+  }
+  return all(
+    a_in = a_in,
+    b_in = b_in,
+    c_in = c_in,
+    at_in = at_in,
+    is_a = is_a,
+    is_b = is_b,
+    is_c = is_c,
+    is_set = is_set,
+    is_at = is_at,
+    is_h = is_h,
+    is_m = is_m,
+  )
+}
+example {
+  far(
+    a_in = 0,
+    b_in = 0,
+    c_in = 0,
+    at_in = 0,
+    is_a = 0,
+    is_b = 0,
+    is_c = 0,
+    is_set = 2,
+    is_at = 1,
+    is_h = 0,
+    is_m = 0,
+    deep = 1,
+  ) == 0
+}

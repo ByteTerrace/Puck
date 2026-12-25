@@ -75,6 +75,6 @@ place at the end.
 
 ## 6. The system behind it
 
-[`Surroundings`](../src/std/net/surroundings.puck) is a table of 38 functions that the program hands over at its start.
+[`Surroundings`](../src/std/net/surroundings.puck) is a table of 39 functions that the program hands over at its start.
 [`Native`](../src/net/native/native.puck) fills it on Windows and Linux, and
 [`PageSide`](../src/net/web/page_side.puck) in a page. A function that is missing answers as one that cannot.

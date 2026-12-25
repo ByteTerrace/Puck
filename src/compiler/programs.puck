@@ -489,7 +489,7 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   let rows = stack(Lists.List(Unwinding.Row))
   let unwind = stack(Lists.List(u8))
   let chains = stack(Lists.List(u32))
-  let stands = stack(Lists.List(Unwinding.Stand))
+  let frames = stack(Lists.List(u8))
   let functions = stack(Lists.List(Executables.Function))
   let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
   room.push(&names, 0)
@@ -501,20 +501,13 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
       begin = one.offset,
       size = wrap(u32(length(piece.bytes))),
       name = names.count,
-      stands = Spans.Span(at = stands.count),
+      frames = Spans.Span(at = frames.count),
     )
     for c in Pir.text(of = &m, symbol = piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)
     let steps = piece.steps
-    var last = Unwinding.Stand()
-    for c in piece.changes {
-      var next = Unwinding.stand(steps, c.stands, c.at)
-      last.at = c.at
-      if next == last { continue }
-      room.push(&stands, next)
-      last = next
-    }
-    row.stands.count = sat(stands.count - row.stands.at)
+    Unwinding.tell(&room, &frames, steps, piece.changes)
+    row.frames.count = sat(frames.count - row.frames.at)
     Unwinding.describe(
       r = &room,
       steps = steps,
@@ -563,7 +556,7 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   image.rows = rows.used()
   image.unwind = unwind.used()
   image.chains = chains.used()
-  image.stands = stands.used()
+  image.frames = frames.used()
   image.imports = imports.used()
   image.texts = texts.used()
   image.fixups = fixups.used()

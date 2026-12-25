@@ -219,7 +219,7 @@ positional fn console(r: &TrialRuns.Run) {
   let digest = stack([u8; 32])
   Sha256.hash(data = "arn:aws:iam::000000000000:user/somebody", out = digest)
   let pem = own.file(own.room.joined([r.folder, "/p256.pem"]), 65536) else ""
-  if pem == "" { return }
+  if not r.has_key or pem == "" { return }
   let text = stack(Lists.List(u8))
   for c in pem {
     if c == '\r' { continue }

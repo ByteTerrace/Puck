@@ -1119,10 +1119,14 @@ struct Trial {
   requests: u64                          // How often the first prover asked for memory the last time.
 }
 
+/// The prover that a program is tried with.
+export enum Prover: u8 { first = 0 other = 1 }
+
 /// Tries the program of [seed], and counts in [told] what is said of its line. Its text goes to [text]. The provers
 /// work in [desk] and in the arena of [code], which this empties. The first says nothing where that is too small, and
 /// the other is not asked. What the first notes on its way is looked at in [other].
 export positional fn tried(
+  prover: Prover,
   seed: u64,
   desk: &Arenas.Arena,
   other: &Arenas.Arena,
@@ -1152,19 +1156,22 @@ export positional fn tried(
   let little = nth(seed, little_at)
   let is_little = little & 3 == 0 or d.theme == .shifts
   let quick = if is_little or little & 4 == 0 then (little >> 16) % 200 else 20000
-  for turn in 0..(if is_little then 6u32 else 1) {
-    let most = BitProofs.Most(gates = if is_little then 100u32 << (2 * turn) else 400000, quick = quick)
-    let came = asked(&t, &d, &desk, &other, most, 0, &told, &text) else { continue }
-    if came != .right { return came }
-    break
-  }
-  // A request that is refused can cost an answer, and may not make one wrong.
-  let requests = t.requests
-  for turn in 0..shortages {
-    let refused = 1 + nth(little, turn) % max(requests, 1)
-    let most = BitProofs.Most(gates = 20000, quick = quick)
-    let came = asked(&t, &d, &desk, &other, most, refused, &told, &text) else { continue }
-    if came != .right { return came }
+  if prover == .first {
+    for turn in 0..(if is_little then 6u32 else 1) {
+      let most = BitProofs.Most(gates = if is_little then 100u32 << (2 * turn) else 400000, quick = quick)
+      let came = asked(&t, &d, &desk, &other, most, 0, &told, &text) else { continue }
+      if came != .right { return came }
+      break
+    }
+    // A request that is refused can cost an answer, and may not make one wrong.
+    let requests = t.requests
+    for turn in 0..shortages {
+      let refused = 1 + nth(little, turn) % max(requests, 1)
+      let most = BitProofs.Most(gates = 20000, quick = quick)
+      let came = asked(&t, &d, &desk, &other, most, refused, &told, &text) else { continue }
+      if came != .right { return came }
+    }
+    return .right
   }
   let came = asked_again(&t, &desk, &code, 0)
   if came != .right { return came }
@@ -1365,7 +1372,13 @@ example {
   texts.count == different and draws.count == different
 }
 
-property(seed: u64) {
+// The first prover takes long, so two blocks share the programs for it: each passes over those of the other one. Several
+// threads can try the blocks at the same time.
+property(seed: u64) { seed & 1 != 0 or is_right(.first, seed) }
+property(seed: u64) { seed & 1 == 0 or is_right(.first, seed) }
+property(seed: u64) { is_right(.other, seed) }
+
+positional fn is_right(prover: Prover, seed: u64) -> bool {
   let told = stack(Told)
   let desk = stack(Arenas.Arena)
   desk.over(stack([u8; 1 << 20]))
@@ -1373,7 +1386,7 @@ property(seed: u64) {
   other.over(stack([u8; 1 << 20]))
   let code = stack(Edited.Code)
   code.arena.over(stack([u8; 1 << 20]))
-  tried(seed, &desk, &other, &code, &told, stack(Texts.Writer(to = []))) == .right
+  return tried(prover, seed, &desk, &other, &code, &told, stack(Texts.Writer(to = []))) == .right
 }
 
 // ---- Where a line is used
