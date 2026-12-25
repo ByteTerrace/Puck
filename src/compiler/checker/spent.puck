@@ -32,8 +32,10 @@
 /// struct ([Checking.Fact]), and what is so of a struct is so of each one in a row of them, for that element: in a row
 /// that is a member, in one that a view shows and in one that the function made. That counts only for what it finds:
 /// what it puts there itself comes first, and so does what a call puts there, which says from where if the members
-/// alone leave that open. In a struct that it makes there is nothing until then. Where nobody tells, nothing is
-/// refused.
+/// alone leave that open. A call also says where it put what another view of the struct showed before it, and which
+/// views show memory that it gave back: those that became over behind what it or a call of its own put there, since
+/// what lay there from the start whoever called it knows. In a struct that it makes there is nothing until then. Where
+/// nobody tells, nothing is refused.
 ///
 /// What may lead to several places leads to each of them: one with members is known by the place in it, as a
 /// [Sort.part], and an element by a number that is not known may be each one of its row. The rows that this row lies in
