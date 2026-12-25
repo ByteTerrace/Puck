@@ -214,10 +214,9 @@ export fn remove_where(from: &List(T), predicate: fn(it: T) -> bool) -> u32 wher
   var kept: u32 = 0
   for i in 0..length(items) {
     let it = items[i]
-    if not predicate(it = it) {
-      items[kept] = it
-      kept += 1
-    }
+    // The place is written in any case, so that no processor has to guess what the rule says.
+    items[kept] = it
+    kept += if predicate(it = it) then 0 else 1
   }
   from = List(memory = own.memory, count = kept)
   return own.count - kept
