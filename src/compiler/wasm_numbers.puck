@@ -1,0 +1,567 @@
+/// The steps on one lane as WebAssembly: arithmetic, comparisons and conversions. What takes more than a few
+/// instructions is a helper ([WasmHelps]).
+module WasmNumbers
+import Kinds
+import Pir
+import WasmDesk
+import WasmRules
+
+const least_fixed: i64 = -greatest(i64)
+
+// The instruction for a step on numbers of 32 and 64 bits and on a `float32`, and that for whole numbers with a sign
+// where it is another one. `unreachable` is none.
+positional struct Plain {
+  op: Pir.Op
+  word: WasmRules.Op
+  long: WasmRules.Op
+  real: WasmRules.Op = .unreachable
+  word_signed: WasmRules.Op = .unreachable
+  long_signed: WasmRules.Op = .unreachable
+}
+const plain: [Plain] = [
+  (.add, .i32_add, .i64_add, .f32_add),
+  (.subtract, .i32_sub, .i64_sub, .f32_sub),
+  (.multiply, .i32_mul, .i64_mul, .f32_mul),
+  (.divide, .i32_div_u, .i64_div_u, .f32_div, .i32_div_s, .i64_div_s),
+  (.remainder, .i32_rem_u, .i64_rem_u, .unreachable, .i32_rem_s, .i64_rem_s),
+  (.bits_and, .i32_and, .i64_and),
+  (.bits_or, .i32_or, .i64_or),
+  (.bits_xor, .i32_xor, .i64_xor),
+  (.shift_left, .i32_shl, .i64_shl),
+  (.shift_right, .i32_shr_u, .i64_shr_u, .unreachable, .i32_shr_s, .i64_shr_s),
+  (.rotate_left, .i32_rotl, .i64_rotl),
+  (.rotate_right, .i32_rotr, .i64_rotr),
+  (.leading_zeros, .i32_clz, .i64_clz),
+  (.trailing_zeros, .i32_ctz, .i64_ctz),
+  (.count_ones, .i32_popcnt, .i64_popcnt),
+  (.equal, .i32_eq, .i64_eq, .f32_eq),
+  (.unequal, .i32_ne, .i64_ne, .f32_ne),
+  (.less, .i32_lt_u, .i64_lt_u, .f32_lt, .i32_lt_s, .i64_lt_s),
+  (.greater, .i32_gt_u, .i64_gt_u, .f32_gt, .i32_gt_s, .i64_gt_s),
+  (.at_most, .i32_le_u, .i64_le_u, .f32_le, .i32_le_s, .i64_le_s),
+  (.at_least, .i32_ge_u, .i64_ge_u, .f32_ge, .i32_ge_s, .i64_ge_s)
+]
+
+// The instruction that does [op] on numbers of [kind].
+positional fn plain_code(op: Pir.Op, kind: Kinds.Kind) -> WasmRules.Op {
+  let one = first(for it in plain where it.op == op) else { return .unreachable }
+  if kind == .float32 { return one.real }
+  let is_word = WasmDesk.type_of(kind) == .i32
+  let signed = if is_word then one.word_signed else one.long_signed
+  if kind.has_sign() and signed != .unreachable { return signed }
+  return if is_word then one.word else one.long
+}
+
+// The names of the helpers for a step that `saturate` stops at the ends of 64 bits, and of 128.
+positional fn stopping(op: Pir.Op, signed: bool) -> [u8] {
+  if op == .add { return if signed then "add_s" else "add_u" }
+  if op == .subtract { return if signed then "sub_s" else "sub_u" }
+  return if signed then "mul_s" else "mul_u"
+}
+positional fn stopping_double(op: Pir.Op, signed: bool) -> [u8] {
+  if op == .add { return if signed then "add_stop_s128" else "add_stop_u128" }
+  if op == .subtract { return if signed then "sub_stop_s128" else "sub_stop_u128" }
+  return if signed then "mul_stop_s128" else "mul_stop_u128"
+}
+
+// The least and the greatest number of a lane of [kind] with up to 32 bits.
+positional fn least_of(kind: Kinds.Kind) -> i64 {
+  if not kind.has_sign() { return 0 }
+  let least = -(1i64 << (sat(8 * kind.bytes() - 1) & 31))
+  return if kind == .fixed32 then least + 1 else least
+}
+export positional fn greatest_of(kind: Kinds.Kind) -> i64 {
+  let bits: u32 = 8 * kind.bytes()
+  let own: u32 = if kind.has_sign() then sat(bits - 1) else bits
+  return (1i64 << min(own, 62)) - 1
+}
+
+// Holds the `i64` on the stack to the numbers of [kind], and makes it one of them.
+positional fn hold(w: &WasmDesk.Work, kind: Kinds.Kind) {
+  w.long(least_of(kind))
+  w.long(greatest_of(kind))
+  w.help("clamp_s")
+  w.op(.i32_wrap_i64)
+}
+
+/// Adds, subtracts or multiplies.
+export positional fn sum(
+  w: &WasmDesk.Work,
+  step: Pir.Step,
+  kind: Kinds.Kind,
+  other: Kinds.Kind,
+  x: WasmDesk.Lane,
+  y: WasmDesk.Lane,
+) {
+  if kind == .float32 {
+    w.get(x.low)
+    w.get(y.low)
+    w.op(plain_code(step.op, kind))
+    return
+  }
+  let fixed = kind.is_fixed()
+  let stops = step.mode == .saturate or (fixed and step.mode == .proved)
+  let own = (w.value_type(w.operand(step, 0))).kind
+  if fixed and step.op == .multiply {
+    let shift = i64(if own != other then 62 else i64(kind.fraction()))
+    let is_known = x.low.known or y.low.known
+    let factor = if x.low.known then x.low.number else y.low.number
+    if is_known and factor != 0 and factor < 1 << 63 and factor & sat(factor - 1) == 0 {
+      // Times a power of two.
+      let more = i64(tzcnt(factor)) - shift
+      w.get_long(if x.low.known then y.low else x.low, if x.low.known then other else own)
+      w.long(abs(more))
+      w.help(if more >= 0 then "raise_s" else "near")
+      if kind == .fixed32 { hold(&w, kind) } else { above_least(&w, kind) }
+      return
+    }
+    w.get_long(x.low, own)
+    w.get_long(y.low, other)
+    w.long(if own != other then 62 else i64(kind.fraction()))
+    w.help("mul_round")
+    if kind == .fixed32 { hold(&w, kind) } else { above_least(&w, kind) }
+    return
+  }
+  if WasmDesk.parts(kind) == 2 {
+    w.get_lane(x, kind)
+    w.get_lane(y, kind)
+    if stops {
+      w.help(stopping_double(step.op, kind.has_sign()))
+    } else {
+      w.help(if step.op == .add then "add_128" else if step.op == .subtract then "sub_128" else "mul_128")
+    }
+    return
+  }
+  if WasmDesk.type_of(kind) == .i64 {
+    w.get(x.low)
+    w.get(y.low)
+    if stops {
+      w.help(stopping(step.op, kind.has_sign()))
+      above_least(&w, kind)
+    } else {
+      w.op(plain_code(step.op, kind))
+    }
+    return
+  }
+  if not stops {
+    w.get(x.low)
+    w.get(y.low)
+    w.op(plain_code(step.op, kind))
+    if step.mode == .wrap { w.trim(kind) }
+    return
+  }
+  // What 32 bits without a sign give in all can fill 64 bits, so that is held from above only.
+  w.get_long(x.low, kind)
+  w.get_long(y.low, kind)
+  if step.op == .multiply and not kind.has_sign() {
+    w.op(.i64_mul)
+    w.long(greatest_of(kind))
+    w.help("min_u")
+    w.op(.i32_wrap_i64)
+  } else {
+    w.op(plain_code(step.op, .i64))
+    hold(&w, kind)
+  }
+}
+
+// The least `i64` is no `fixed64`.
+positional fn above_least(w: &WasmDesk.Work, kind: Kinds.Kind) {
+  if kind != .fixed64 { return }
+  w.long(least_fixed)
+  w.help("max_s")
+}
+
+export positional fn divide(w: &WasmDesk.Work, step: Pir.Step, kind: Kinds.Kind, x: WasmDesk.Lane, y: WasmDesk.Lane) {
+  let signed = kind.has_sign()
+  let rest = step.op == .remainder
+  if kind == .float32 {
+    w.get(x.low)
+    w.get(y.low)
+    w.op(.f32_div)
+  } else if kind.is_fixed() {
+    w.get_long(x.low, kind)
+    w.get_long(y.low, kind)
+    w.long(kind.fraction())
+    w.help("div_round")
+    if kind == .fixed32 { hold(&w, kind) } else { above_least(&w, kind) }
+  } else if WasmDesk.parts(kind) == 2 {
+    w.get_lane(x, kind)
+    w.get_lane(y, kind)
+    w.help(if signed then "div_s128" else "div_u128")
+    if rest {
+      let high = w.scratch(.i64)
+      let low = w.scratch(.i64)
+      w.set(high)
+      w.set(low)
+      w.op(.drop)
+      w.op(.drop)
+      w.get(low)
+      w.get(high)
+    } else {
+      w.op(.drop)
+      w.op(.drop)
+    }
+  } else {
+    w.get(x.low)
+    w.get(y.low)
+    w.op(plain_code(step.op, kind))
+  }
+}
+
+/// Whether [op], a comparison, holds, as an `i32`.
+export positional fn compare(w: &WasmDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: WasmDesk.Lane, y: WasmDesk.Lane) {
+  if WasmDesk.parts(kind) == 2 {
+    if op == .equal or op == .unequal {
+      w.get(x.low)
+      w.get(y.low)
+      w.op(.i64_xor)
+      w.get(x.high)
+      w.get(y.high)
+      w.op(.i64_xor)
+      w.op(.i64_or)
+      w.op(.i64_eqz)
+    } else {
+      let turned = op == .greater or op == .at_most
+      w.get_lane(if turned then y else x, kind)
+      w.get_lane(if turned then x else y, kind)
+      w.help(if kind.has_sign() then "less_s128" else "less_u128")
+    }
+    if op == .unequal or op == .at_most or op == .at_least { w.op(.i32_eqz) }
+    return
+  }
+  w.get(x.low)
+  w.get(y.low)
+  w.op(plain_code(op, kind))
+}
+
+/// The smaller or the greater of two, of floating-point numbers the second where one is no number.
+export positional fn choose(w: &WasmDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: WasmDesk.Lane, y: WasmDesk.Lane) {
+  let test: Pir.Op = if op == .least then .less else .greater
+  if WasmDesk.parts(kind) == 1 {
+    w.get(x.low)
+    w.get(y.low)
+    compare(&w, test, kind, x, y)
+    w.op(.select)
+    return
+  }
+  let holds = w.scratch(.i32)
+  compare(&w, test, kind, x, y)
+  w.set(holds)
+  pick(&w, kind, x, y, holds)
+}
+
+/// [x] if [holds], else [y].
+export positional fn pick(
+  w: &WasmDesk.Work,
+  kind: Kinds.Kind,
+  x: WasmDesk.Lane,
+  y: WasmDesk.Lane,
+  holds: WasmDesk.Slot,
+) {
+  w.get(x.low)
+  w.get(y.low)
+  w.get(holds)
+  w.op(.select)
+  if WasmDesk.parts(kind) == 1 { return }
+  w.get(x.high)
+  w.get(y.high)
+  w.get(holds)
+  w.op(.select)
+}
+
+/// Does [op] on the bits of two lanes.
+export positional fn combine(w: &WasmDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: WasmDesk.Lane, y: WasmDesk.Lane) {
+  let code = plain_code(op, kind)
+  w.get(x.low)
+  w.get(y.low)
+  w.op(code)
+  if WasmDesk.parts(kind) == 1 { return }
+  w.get(x.high)
+  w.get(y.high)
+  w.op(code)
+}
+
+export positional fn shift(w: &WasmDesk.Work, step: Pir.Step, kind: Kinds.Kind, x: WasmDesk.Lane, y: WasmDesk.Lane) {
+  let left = step.op == .shift_left
+  if WasmDesk.parts(kind) == 2 {
+    // A product is mostly asked for its high word.
+    if y.low.known and y.low.number == 64 {
+      if left {
+        w.long(0)
+        w.get(x.low)
+        return
+      }
+      w.get(x.high)
+      if kind.has_sign() {
+        w.get(x.high)
+        w.long(63)
+        w.op(.i64_shr_s)
+      } else {
+        w.long(0)
+      }
+      return
+    }
+    w.get_lane(x, kind)
+    w.get(y.low)
+    w.help(if left then "shl_128" else if kind.has_sign() then "shr_s128" else "shr_u128")
+    return
+  }
+  w.get(x.low)
+  w.get(y.low)
+  w.op(plain_code(step.op, kind))
+  if left and WasmDesk.type_of(kind) == .i32 { w.trim(kind) }
+}
+
+/// A step on one number.
+export positional fn alone(w: &WasmDesk.Work, step: Pir.Step, kind: Kinds.Kind, x: WasmDesk.Lane) {
+  let op = step.op
+  let is_word = WasmDesk.type_of(kind) == .i32
+  if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
+    w.get(x.low)
+    w.op(plain_code(op, kind))
+  } else if op == .complement {
+    if kind == .bool {
+      w.get(x.low)
+      w.op(.i32_eqz)
+    } else if is_word {
+      w.get(x.low)
+      w.word(-1)
+      w.op(.i32_xor)
+      w.trim(kind)
+    } else {
+      let ones = WasmDesk.Slot(type = .i64, known = true, number = greatest(u64))
+      combine(&w, .bits_xor, kind, x, WasmDesk.Lane(low = ones, high = ones))
+    }
+  } else if op == .negate or op == .absolute {
+    negate(&w, op == .absolute, kind, x)
+  } else if op == .root {
+    if kind == .float32 {
+      w.get(x.low)
+      w.op(.f32_sqrt)
+      return
+    }
+    if WasmDesk.parts(kind) == 2 {
+      w.get_lane(x, kind)
+    } else {
+      let more = i64(kind.fraction())
+      w.get_long(x.low, kind)
+      w.long(more)
+      w.op(.i64_shl)
+      w.get_long(x.low, kind)
+      w.long(64 - more)
+      w.op(.i64_shr_u)
+    }
+    w.help("near_root")
+    if is_word { w.op(.i32_wrap_i64) }
+  } else if op == .whole_root {
+    w.get(x.low)
+    w.long(0)
+    w.help("isqrt")
+  } else {
+    // The bytes the other way round.
+    if kind == .u64 {
+      w.get(x.low)
+      w.help("turn_bytes")
+      return
+    }
+    w.get_long(x.low, kind)
+    w.help("turn_bytes")
+    w.long(if kind == .u16 then 48 else 32)
+    w.op(.i64_shr_u)
+    w.op(.i32_wrap_i64)
+  }
+}
+
+positional fn negate(w: &WasmDesk.Work, is_size: bool, kind: Kinds.Kind, x: WasmDesk.Lane) {
+  if kind == .float32 {
+    w.get(x.low)
+    w.op(if is_size then .f32_abs else .f32_neg)
+  } else if WasmDesk.parts(kind) == 2 {
+    w.get_lane(x, kind)
+    w.help(if is_size then "abs_128" else "neg_128")
+  } else if WasmDesk.type_of(kind) == .i64 {
+    // The least `unit64` becomes the greatest.
+    if kind == .unit64 {
+      let held = w.scratch(.i64)
+      w.get(x.low)
+      w.long(least_fixed)
+      w.help("max_s")
+      w.set(held)
+      minus(&w, is_size, held)
+    } else {
+      minus(&w, is_size, x.low)
+    }
+  } else {
+    minus(&w, is_size, x.low)
+  }
+}
+
+// 0 - [x], or for its size that only below zero.
+positional fn minus(w: &WasmDesk.Work, is_size: bool, x: WasmDesk.Slot) {
+  let kind: Kinds.Kind = if x.type == .i32 then .i32 else .i64
+  let zero = WasmDesk.Slot(type = x.type, known = true, number = 0)
+  w.get(zero)
+  w.get(x)
+  w.op(plain_code(.subtract, kind))
+  if not is_size { return }
+  w.get(x)
+  w.get(x)
+  w.get(zero)
+  w.op(plain_code(.less, kind))
+  w.op(.select)
+}
+
+// ---- conversions
+
+// Gets the lane [x] of [from], a whole number, as an `i64`, held to 64 bits with a sign if [signed], or else without.
+positional fn get_held(w: &WasmDesk.Work, from: Kinds.Kind, x: WasmDesk.Lane, signed: bool) {
+  if WasmDesk.parts(from) == 2 {
+    w.get_lane(x, from)
+    let had = from.has_sign()
+    w.help(if had then (if signed then "fit_ss" else "fit_su") else if signed then "fit_us" else "fit_uu")
+    return
+  }
+  w.get_long(x.low, from)
+  if from.has_sign() and not signed {
+    w.long(0)
+    w.help("max_s")
+  } else if not from.has_sign() and from.bytes() == 8 and signed {
+    w.long(greatest(i64))
+    w.help("min_u")
+  }
+}
+
+// Leaves [kind] of the number with a sign that is an `i64` on the stack, and fits.
+positional fn finish(w: &WasmDesk.Work, kind: Kinds.Kind) {
+  if WasmDesk.type_of(kind) == .i32 { w.op(.i32_wrap_i64) }
+  if WasmDesk.parts(kind) == 1 { return }
+  let low = w.scratch(.i64)
+  w.set(low)
+  w.get(low)
+  w.get(low)
+  w.long(63)
+  w.op(.i64_shr_s)
+}
+
+export positional fn convert(w: &WasmDesk.Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, x: WasmDesk.Lane) {
+  if op == .round or op == .floor {
+    w.get_long(x.low, from)
+    w.long(from.fraction())
+    if op == .round { w.help("near") } else { w.op(.i64_shr_s) }
+    finish(&w, to)
+    return
+  }
+  if op == .raw {
+    w.get(x.low)
+    if from == .float32 {
+      w.op(.i32_reinterpret_f32)
+    } else if to == .float32 {
+      w.op(.f32_reinterpret_i32)
+    } else {
+      above_least(&w, to)
+    }
+    return
+  }
+  if to == .float32 {
+    to_real(&w, from, x)
+    return
+  }
+  let is_whole = from.is_integer() or from == .bool or from == .ptr
+  if to.is_fixed() and is_whole {
+    let signed = from.has_sign()
+    get_held(&w, from, x, signed)
+    w.long(to.fraction())
+    if from.bytes() < 8 and to != .unit64 {
+      w.op(.i64_shl)
+    } else {
+      w.help(if signed then "raise_s" else "raise_u")
+    }
+    if to == .fixed32 { hold(&w, to) } else { above_least(&w, to) }
+    return
+  }
+  if to.is_fixed() {
+    w.get_long(x.low, from)
+    if from == .snorm16 {
+      w.help("unfold")
+    } else if from == .unit64 {
+      w.long(46)
+      w.help("near")
+    } else if to == .unit64 {
+      w.long(46)
+      w.help("raise_s")
+    }
+    if to == .fixed32 { hold(&w, to) }
+    return
+  }
+  if op != .narrow {
+    // The low bits, and before them those of the sign.
+    if WasmDesk.parts(to) == 2 {
+      w.get_long(x.low, from)
+      if WasmDesk.parts(from) == 2 {
+        w.get(x.high)
+      } else if from.has_sign() {
+        w.get_long(x.low, from)
+        w.long(63)
+        w.op(.i64_shr_s)
+      } else {
+        w.long(0)
+      }
+    } else if WasmDesk.type_of(to) == .i64 {
+      w.get_long(x.low, from)
+    } else {
+      w.get(x.low)
+      if WasmDesk.type_of(from) == .i64 { w.op(.i32_wrap_i64) }
+      w.trim(to)
+    }
+    return
+  }
+  if WasmDesk.parts(to) == 2 {
+    if WasmDesk.parts(from) == 2 {
+      w.get_lane(x, from)
+      w.help(if to.has_sign() then "stop_us128" else "stop_su128")
+    } else {
+      get_held(&w, from, x, to.has_sign())
+      if to.has_sign() { finish(&w, to) } else { w.long(0) }
+    }
+    return
+  }
+  let signed = to.has_sign()
+  get_held(&w, from, x, signed)
+  if WasmDesk.type_of(to) == .i64 { return }
+  if signed {
+    hold(&w, to)
+  } else {
+    w.long(greatest_of(to))
+    w.help("min_u")
+    w.op(.i32_wrap_i64)
+  }
+}
+
+positional fn to_real(w: &WasmDesk.Work, from: Kinds.Kind, x: WasmDesk.Lane) {
+  if WasmDesk.parts(from) == 2 {
+    w.get_lane(x, from)
+    w.help(if from.has_sign() then "float_s128" else "float_u128")
+    return
+  }
+  w.get(x.low)
+  w.op(if WasmDesk.type_of(from) == .i32 then (if from.has_sign() then .f32_convert_i32_s else .f32_convert_i32_u)
+      else if from.has_sign() then .f32_convert_i64_s
+      else .f32_convert_i64_u)
+  if from.is_fixed() {
+    w.real(sat(127 - from.fraction()) << 23)
+    w.op(.f32_mul)
+  } else if from == .snorm16 {
+    w.real(0x46FFFE00)
+    w.op(.f32_div)
+    // Not below -1.
+    let made = w.scratch(.f32)
+    let end = WasmDesk.Slot(type = .f32, known = true, number = 0xBF800000)
+    w.set(made)
+    w.get(made)
+    w.get(end)
+    w.get(made)
+    w.get(end)
+    w.op(.f32_gt)
+    w.op(.select)
+  }
+}

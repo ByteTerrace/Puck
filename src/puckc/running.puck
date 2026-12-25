@@ -31,6 +31,7 @@ import Sha256
 import Shell
 import Shelves
 import Supplies
+import Systems
 import Texts
 import Views
 import Workspace
@@ -42,24 +43,22 @@ const ended_hard: u32 = 6
 // to `run` and to all of its group. Only what comes later (ns) asks for the end at once.
 const one_asking: u64 = 1000000000
 const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
-const page_folders: [[u8]] = ["/src/node", "/src/os/os.puck", "/src/page"]
-// Where the files of a page have its launcher, its node and the objects of that ([WebPages]).
+/// Where the sources in a page have its launcher, its node and the objects of that ([WebPages]), since they have not
+/// what these are made of.
 export const shipped: [u8] = "/web"
+// What a store has of the worlds that play there, and of the release that it runs.
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
 const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt", "/process"]
 
 struct Options {
-  out: [u8]
-  fresh: bool
-  headless: bool
-  seed: [u8]
-  ticks: u64
-  frames: u64
-  low: bool
-  web: bool
-  // Whether to make the store of a page and play nothing ([prepare]).
-  prepares: bool
+  out: [u8] = ""
+  fresh: bool = false
+  headless: bool = false
+  seed: [u8] = ""
+  ticks: u64 = 0
+  frames: u64 = 0
+  low: bool = false
+  through: Images.Through = .nothing
 }
 
 // What plays: its store, and the program that runs it on a thread of its own.
@@ -72,7 +71,9 @@ struct Play {
   process: u32
   done: u32
   code: u32
-  web: bool      // Whether the images of the worlds go through WebAssembly.
+  seed: [u8]     // Its digits.
+  goes_on: bool  // Whether one of the worlds goes on from its save.
+  through: Images.Through  // Whether the images of the worlds go through WebAssembly.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
@@ -100,7 +101,7 @@ positional fn checked(
   return not Messages.say(&m, &s)
 }
 
-/// The launcher as a program of [system], or nothing once it said why there is none. A page has it already.
+/// The launcher as a program of [system], or nothing once it said why there is none.
 export positional fn launcher(
   m: &Shell.Shell,
   l: &Workspace.Library,
@@ -108,21 +109,9 @@ export positional fn launcher(
   out: [u8],
   system: Programs.System,
 ) -> [u8] {
-  if Shell.system == "web" { return m.read(m.room.joined([shipped, "/launcher.wasm"])) else "" }
-  let own: [u8] = if system == .windows then "win" else if system == .web then "web" else "linux"
+  if let there = m.read(m.room.joined([home, shipped, "/launcher", Systems.suffix_of(system)])) { return there }
   let paths = stack(Lists.List(Shell.Path))
-  let files = stack(Lists.List(Shell.Path))
-  // A file of the system stands in the place of the one with its name.
-  if system == .web { m.list(m.room.joined([home, "/src/stub/web/launcher"]), false, &files) }
-  m.list(m.room.joined([home, "/src/stub/", own]), false, &files)
-  m.list(m.room.joined([home, "/src/stub"]), false, &files)
-  m.list(m.room.joined([home, "/src/stub/test-root"]), false, &files)
-  for one in files.used() {
-    let is_release = Texts.ends_with(text = one.text, end = "/stub/root.puck")
-    if not Texts.ends_with(text = one.text, end = ".puck") or is_release { continue }
-    if any(for it in paths.used() { Paths.name_of(it.text) == Paths.name_of(one.text) }) { continue }
-    m.room.push(&paths, one)
-  }
+  Systems.launcher(&m, home, system, &paths)
   let s = stack(Sessions.Session)
   if not checked(&m, &l, &s, paths.used(), out) {
     s.close()
@@ -133,7 +122,7 @@ export positional fn launcher(
   var file: [u8] = ""
   if b.open(&m, out, "") {
     b.system = system
-    let name: [u8] = if system == .web then "the launcher of a page" else "the launcher"
+    let name = m.room.joined(["the launcher for ", Systems.word_of(system)])
     file = Linking.program(&m, &s, &b, name, Linking.entry_of(&s), system, false, false, &who)
   }
   b.close()
@@ -142,7 +131,7 @@ export positional fn launcher(
 }
 
 /// The digest of the plan of the node for [system], whose files are put into [objects], or nothing once it said why
-/// there is none. Without a window it draws nothing. A page has it already.
+/// there is none. Without a window it draws nothing.
 export positional fn node(
   m: &Shell.Shell,
   l: &Workspace.Library,
@@ -152,26 +141,16 @@ export positional fn node(
   headless: bool,
   system: Programs.System,
 ) -> [u8] {
-  if Shell.system == "web" { return shipped_node(&m, objects) }
-  let own: [u8] = if system == .windows then "/src/os/win/node.puck" else "/src/os/linux/node.puck"
-  let declared = m.room.joined([home, own])
+  if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, objects) }
+  let declared = m.room.joined([home, "/", Systems.declared_of(system)])
   let text = Workspace.text_at(&m, &l, declared) else { return "" }
-  if headless and system != .web {
-    let one = replaced(&m, text, "\n  Win()\n", "\n  Headless()\n")
-    Workspace.replace(&l, declared, replaced(&m, one, "\n  Linux()\n", "\n  Headless()\n"))
+  let windows = Systems.windows_of(system)
+  if headless and windows != "" {
+    let line = m.room.joined(["\n  ", windows, "\n"])
+    Workspace.replace(&l, declared, replaced(&m, text, line, "\n  Headless()\n"))
   }
   let paths = stack(Lists.List(Shell.Path))
-  if system == .web {
-    let files = stack(Lists.List(Shell.Path))
-    for part in page_folders { m.list_all(m.room.joined([home, part]), ".puck", &files) }
-    for one in files.used() {
-      // The one of the page stands in its place.
-      if not Texts.ends_with(text = one.text, end = "/node/frames.puck") { m.room.push(&paths, one) }
-    }
-    m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/src/os/os.puck"])))
-  } else {
-    for part in node_folders { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
-  }
+  Systems.node(&m, home, system, &paths)
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   b.doubts = true
@@ -183,7 +162,7 @@ export positional fn node(
     return ""
   }
   b.system = system
-  let name: [u8] = if system == .windows then "Windows" else if system == .web then "Page" else "Linux"
+  let name = Systems.node_of(system)
   var digest: [u8] = ""
   for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
@@ -197,18 +176,18 @@ export positional fn node(
   return digest
 }
 
-// Copies the objects of the node that a page has to [objects], and returns the digest of its plan.
-positional fn shipped_node(m: &Shell.Shell, objects: [u8]) -> [u8] {
+// Copies the objects of the node that came along to [objects], and returns the digest of its plan, whose digits are
+// [plan].
+positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8]) -> [u8] {
   let files = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([shipped, "/objects"]), false, &files)
+  m.list(m.room.joined([home, shipped, "/objects"]), false, &files)
   for one in files.used() {
     let to = m.room.joined([objects, "/", Paths.name_of(one.text)])
     if Shell.is_file(to) { continue }
     if not m.write(to, m.read(one.text) else "", false) { return "" }
   }
   let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
-  let text = m.read(m.room.joined([shipped, "/node"])) else ""
-  if not Texts.read_hex(text = text[0..2 * length(digest)] else "", to = &digest) { return "" }
+  if not Texts.read_hex(text = plan, to = &digest) { return "" }
   return digest
 }
 
@@ -378,7 +357,7 @@ positional fn remake(
       if follows and from != "" { let _ = Building.accept(&m, &s, one.world, from, p.objects) }
     }
     s.makes = true
-    b.is_through = p.web
+    b.through = p.through
     if Shelves.check(&m, &s, p.out) and not Messages.say(&m, &s) {
       let _ = compose_all(&m, &s, &b, stack(Lists.List(Builds.World)))
     }
@@ -428,7 +407,7 @@ positional fn install(
   m.room.push_all(&all, " 0\nstub win ")
   m.room.push_all(&all, none_yet)
   m.room.push_all(&all, " 0\nnode ")
-  m.room.push_all(&all, if b.system == .web then "web" else Shell.system)
+  m.room.push_all(&all, Systems.name_of(b.system))
   put_listed(&m, &all, node, length(b.object(node)))
   for one in worlds {
     m.room.push_all(&all, "world ")
@@ -649,7 +628,7 @@ positional fn edit(
   let b = stack(Builds.Build)
   if not s.open(by = &m.system) or not b.open(&m, p.out, p.objects) { return false }
   s.follow(&before)
-  b.is_through = p.web
+  b.through = p.through
   var is_done = false
   if Workspace.give(&m, &l, &s, paths) {
     Workspace.keep_library(&l, &library, &kept)
@@ -752,7 +731,9 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     } else if word == "--end" and next == "low" {
       to.low = true
     } else if word == "--end" and next == "web" {
-      to.web = true
+      to.through = .web
+    } else if word == "--end" and next == "wide" {
+      to.through = .wide
     } else {
       let _ = Workspace.refuse(
         first = "cannot take the option `",
@@ -778,7 +759,7 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
-  let code = play_in(&m, words, &told, &s, &b, &kept, false)
+  let code = play_in(&m, words, &told, &s, &b, &kept)
   // `puckc states` plays world after world.
   kept.close()
   b.close()
@@ -786,43 +767,43 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   return code
 }
 
-/// Makes the store in which a page plays the world in [folder] from its beginning, under [out], and returns where that
-/// is, or `none` once it said why there is none.
-export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8]) -> [u8]? {
+/// Makes the store in which [system] plays the world in [folder] from its beginning, under [out], and returns where
+/// that is, or `none` once it said why there is none.
+export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: Programs.System) -> [u8]? {
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
-  let kept = stack(Arenas.Arena)
-  let words = stack([Shell.Path; 5])
-  words[0].text = folder
-  words[1].text = "--fresh"
-  words[2].text = "--headless"
-  words[3].text = "--out"
-  words[4].text = out
-  let root = stack(Lists.List(u8))
-  let code = play_in(&m, words, &root, &s, &b, &kept, true)
-  kept.close()
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let p = stack(Play)
+  let worlds = stack(Lists.List(Builds.World))
+  // The seed of a new world is chance.
+  let o = stack(Options(out = out, fresh = true, headless = true))
+  let paths = stack(Lists.List(Shell.Path))
+  m.room.push(&paths, Shell.Path(text = folder))
+  let code = make_store(&m, &o, paths.used(), system, &l, &s, &b, &p, &worlds)
   b.close()
   s.close()
   if code != 0 { return none }
-  return root.used()
+  return p.root
 }
 
-// Does it with the memory that [play_with] gives back however the run ends: the program, what is made of it, and what
-// stays from one edit to the next.
-positional fn play_in(
+/// The name of the launcher in a store, without what the names of programs end in.
+export const launcher_name: [u8] = "/puck"
+
+// Makes the store of the worlds of [paths]: their plans, the node and the launcher for [system], and the release that
+// has all of them. The worlds are new, or go on from their saves. Returns 0, or the exit code once it said what is
+// wrong.
+positional fn make_store(
   m: &Shell.Shell,
-  words: [Shell.Path],
-  told: &Lists.List(u8),
+  o: &Options,
+  paths: [Shell.Path],
+  system: Programs.System,
+  l: &Workspace.Library,
   s: &Sessions.Session,
   b: &Builds.Build,
-  kept_arena: &Arenas.Arena,
-  prepares: bool,
+  p: &Play,
+  worlds: &Lists.List(Builds.World),
 ) -> u32 {
-  let o = stack(Options)
-  o.prepares = prepares
-  o.out = "out"
-  let paths = stack(Lists.List(Shell.Path))
-  if not read_options(&m, words, &o, &paths) { return 2 }
   let home = Workspace.home(&m)
   if home == "" {
     return Workspace.refuse(
@@ -831,24 +812,21 @@ positional fn play_in(
       third = "",
     )
   }
-  let l = stack(Workspace.Library)
-  Workspace.open_library(&m, &l)
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
+  if not Workspace.give(&m, &l, &s, paths) { return 2 }
   s.list()
   let names = families(&m, &s)
   if length(names) == 0 {
     let _ = Messages.say(&m, &s)
     return Workspace.refuse(first = "these paths declare no world", second = "", third = "")
   }
-  let p = stack(Play)
   let out = m.whole(o.out)
   p.out = out
   p.root = store_of(&m.room, out, names)
   p.objects = m.room.joined([p.root, "/objects"])
-  p.web = o.web
+  p.through = o.through
   if length(p.root) + Installs.deepest > Os.longest_path {
     return Workspace.refuse(
       first = "the paths of the files in `",
@@ -882,7 +860,6 @@ positional fn play_in(
     return Workspace.refuse(first = "a seed has 1 to 32 hexadecimal digits, not `", second = o.seed, third = "`")
   }
   if o.seed == "" { let _ = Os.random(to = &seed[0..4]) }
-  var goes_on = false
   let saved = stack(Lists.List(Saved))
   for name in names {
     let entry = stack(Installs.World)
@@ -903,13 +880,14 @@ positional fn play_in(
     }
     seed = entry.identity.nonce
     let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
-    goes_on = true
+    p.goes_on = true
     m.room.push(
       &saved,
       Saved(world = name.text, plan = m.room.hex(last.plan), before = plan_before(&m, p.root, &entry)),
     )
   }
-  if not make_again(&m, &l, &p, paths.used(), saved.used()) { return 1 }
+  p.seed = m.room.hex(seed)
+  if not make_again(&m, &l, &p, paths, saved.used()) { return 1 }
   for one in saved.used() {
     if Building.accept(&m, &s, one.world, one.plan, p.objects) { continue }
     return Workspace.refuse(first = "cannot read the plan of `", second = one.world, third = "`")
@@ -924,19 +902,13 @@ positional fn play_in(
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  b.is_through = o.web
-  if o.prepares { b.system = .web }
-  let worlds = stack(Lists.List(Builds.World))
+  b.system = system
+  b.through = o.through
   if not compose_all(&m, &s, &b, &worlds) { return 1 }
-  let own: Programs.System = if o.prepares or Shell.system == "web" then .web
-      else if Shell.system == "win" then .windows
-      else .linux
-  let plan = node(&m, &l, home, out, p.objects, o.headless, own)
-  let program = launcher(&m, &l, home, out, own)
+  let plan = node(&m, &l, home, out, p.objects, o.headless, system)
+  let program = launcher(&m, &l, home, out, system)
   if plan == "" or program == "" { return 1 }
-  p.launcher = m.room.joined([
-    p.root, if o.prepares then "/puck.wasm" else if Shell.system == "win" then "/puck.exe" else "/puck", "\0"
-  ])
+  p.launcher = m.room.joined([p.root, launcher_name, Systems.suffix_of(system), "\0"])
   let file = p.launcher[0..length(p.launcher) - 1] else ""
   let is_there = (m.read(file) else "") == program
   if not is_there and not m.write(file, program, true) {
@@ -946,11 +918,30 @@ positional fn play_in(
   if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
-  if o.prepares {
-    m.room.push_all(&told, p.root)
-    return 0
-  }
-  let text = m.room.hex(seed)
+  return 0
+}
+
+// Does it with the memory that [play_with] gives back however the run ends: the program, what is made of it, and what
+// stays from one edit to the next.
+positional fn play_in(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  told: &Lists.List(u8),
+  s: &Sessions.Session,
+  b: &Builds.Build,
+  kept_arena: &Arenas.Arena,
+) -> u32 {
+  let o = stack(Options(out = "out"))
+  let paths = stack(Lists.List(Shell.Path))
+  if not read_options(&m, words, &o, &paths) { return 2 }
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let p = stack(Play)
+  let worlds = stack(Lists.List(Builds.World))
+  let code = make_store(&m, &o, paths.used(), Systems.own, &l, &s, &b, &p, &worlds)
+  if code != 0 { return code }
+  let names = families(&m, &s)
+  let text = p.seed
   var digits = length(text)
   while digits > 1 bound 32 {
     if text[digits - 1] != '0' { break }
@@ -960,7 +951,7 @@ positional fn play_in(
   Shell.say(text[0..digits])
   Shell.say(", store ")
   Shell.say(p.root)
-  Shell.say(if goes_on then " (goes on from its save; --fresh begins again)\n" else "\n")
+  Shell.say(if p.goes_on then " (goes on from its save; --fresh begins again)\n" else "\n")
   add(&m, &p, "run")
   add(&m, &p, p.root)
   add(&m, &p, "--follow")
@@ -1059,7 +1050,13 @@ positional fn play_in(
   if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
-  if p.process == 0 { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
+  if p.process == 0 {
+    return Workspace.refuse(
+      first = "cannot start `",
+      second = Bytes.borrow_c_string(p = address(p.launcher)),
+      third = "`",
+    )
+  }
   if p.code != 0 and is_hard {
     Shell.warn("puckc: ended at once, as asked; the last save of the worlds may be the one before\n")
     return ended_hard
@@ -1168,8 +1165,7 @@ positional fn say_all(
 
 /// `puckc serve`: composes the worlds of some paths into the folder of `--out` after each change.
 export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let o = stack(Options)
-  o.out = "out"
+  let o = stack(Options(out = "out"))
   let paths = stack(Lists.List(Shell.Path))
   if not read_options(&m, words, &o, &paths) { return 2 }
   let _ = Os.listen_quit()

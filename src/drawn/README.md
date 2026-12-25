@@ -2,9 +2,9 @@
 
 `drawn` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](drawnprograms.puck) is a program of its own.
-It starts `puckc` through the [stub](../stub/README.md).
+It starts `puckc` through the [stub](../stub/README.md). With `--web` that runs each program as WebAssembly too.
 
-    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
+    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
@@ -18,7 +18,7 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `widecmp` | Compare wide numbers with each other and with constants |
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 | `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
-| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused, with `R016` or `T032` |
+| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused with `R016` |
 | `rows` | Go over views of 0 to 200 elements in larger buffers: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two. In half of them a `property` hands the same functions views at either end of a page |
 | `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch |
 

@@ -25,7 +25,6 @@
 /// and an access that leaves one of those is not seen.
 raw module TrialCode
 import Answered
-import Arenas
 import Backend
 import Bytes
 import Drawn
@@ -36,21 +35,17 @@ import Lists
 import Merged
 import Pages
 import Pir
-import Programs
-import Selection
 import Spans
-import Stores
 import Texts
+import TrialDesks
+import TrialPages
+import TrialWeb
 import Views
-import Wasm
-import WasmDepths
-import WasmReader
-import Weighed
+import WasmModules
 
 const nowhere: u32 = Pir.nowhere
 const page: u32 = 4096
 const cell_bytes: u32 = 64
-const pointer_bytes: u32 = 8
 // The bytes of the longest vector.
 const frame_step: u64 = 64
 // The most stack that a block may take. Whoever calls it has [Host.stack] in all.
@@ -62,16 +57,13 @@ export struct Host {
   release: ptr         /// `fn(copy: ptr)`: gives a copy back.
   /// `fn(target: ptr, frame: ptr, ended: ptr) -> u32`: calls it, and tells in an [Ended] how it ended.
   call: ptr
-  /// In a page, `fn(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64`: has the browser run a module of
-  /// WebAssembly with its constants at `base`, and writes the addresses of its functions to `to`. Returns a number, or
-  /// 0. There the WebAssembly is all that is tried. Elsewhere it is null.
-  module: ptr
-  drop: ptr            /// `fn(module: u64)`: takes that away.
+  browser: TrialPages.Browser  /// What runs the WebAssembly in a page, where that is all that is tried.
   stack: u64           /// How much stack the thread has.
   sha: bool            /// Whether the processor has the x86 SHA instructions.
   upper: bool          /// Whether the processor, or a browser, runs the code of the upper target.
   windows: bool
-  web: bool            /// Whether to try the WebAssembly too.
+  native: bool         /// Whether to try the machine code of this processor.
+  web: ptr             /// [TrialWeb.make], to try the WebAssembly too, or null.
   /// What code is told that asks the processor. It also says who made that and which one it is: the approximate steps
   /// of two makers give other floating-point numbers.
   answers: Answered.Answers
@@ -80,8 +72,11 @@ export struct Host {
 /// Whether [host] can run code.
 export positional fn is_there(host: Host) -> bool { return host.call != null }
 
-/// Whether that is machine code, and not what a browser runs alone.
-export positional fn has_processor(host: Host) -> bool { return host.call != null and host.module == null }
+/// Whether [host] is a page, where a browser runs the WebAssembly.
+export positional fn is_page(host: Host) -> bool { return host.browser.module != null }
+
+/// Whether [host] tries the WebAssembly.
+export positional fn tries_web(host: Host) -> bool { return host.web != null }
 
 /// How a call ended.
 export enum Way: u8 {
@@ -146,8 +141,7 @@ foreign puck {
   fn place(bytes: ptr, count: u64, executable: u64) -> ptr
   fn release(copy: ptr)
   fn call(target: ptr, frame: ptr, ended: ptr) -> u32
-  fn module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
-  fn drop(module: u64)
+  fn make_web(work: ptr, told: ptr) -> u32
 }
 
 /// The code for one instruction set.
@@ -161,30 +155,15 @@ export struct Image {
 /// What [isa] says of code that went through WebAssembly.
 export const web_isa: u32 = 3
 
-// The same blocks as WebAssembly. No processor is asked there, so the code can be another one from the beginning on.
-export struct Web {
-  merge: Merged.Merge
-  code: Edited.Code
-  made: Edited.Written
-  linker: Linker.Linker
-  linked: Linker.Linked
-  blocks: Lists.List(u32)
-  written: Wasm.Made
-  module: u64            // What the browser has of it,
-  turns: ptr             // and where the turns of its loops are counted.
-}
-
 /// The code of the blocks of a module. It is large and stays where it is while it is open.
 export struct Code {
   host: Host
-  merge: Merged.Merge
-  code: Edited.Code
-  made: Edited.Written
-  linker: Linker.Linker
-  low: Linker.Linked
-  upper: Linker.Linked
-  blocks: Lists.List(u32)        // The names of the functions around the blocks.
-  web: Web
+  desk: TrialDesks.Desk          // The code for every processor is what it has linked,
+  upper: Linker.Linked           // and this is that for the upper instructions.
+  web: TrialDesks.Desk           // The same blocks for WebAssembly, and what a browser has of them.
+  placed: TrialPages.Placed
+  /// Whether [web] has code of its own from the beginning on: that asks the processor, and in a page there is none.
+  is_apart: bool
   images: Lists.List(Image)      /// One for each instruction set, or one for both. None until [make] has made them.
   frame: &[u8]                   /// What the next call reads, and its report. [take_places] takes it.
   system: ptr                    // The [Pages.System] that gives the places.
@@ -194,253 +173,107 @@ export struct Code {
   ended: Ended                   /// How the last call ended.
 }
 
-/// Has [c] hold nothing.
-export positional fn clear(c: &Code) {
-  let empty = stack(Code)
-  c = empty
-}
-
 /// Opens [c], which holds nothing. Returns `false` if the system gives no memory.
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
   c.system = address(by)
   let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not c.merge.open(&by, 1 << 26) { return false }
-  c.ended.text = c.merge.room.zeros(240)
-  if not c.code.arena.open(by = &by, first = 1 << 26) {
-    return false
-  }
-  c.code.room.open(&c.code.arena.source)
-  c.code.rows.open(&c.merge.memory.source)
-  c.code.hold(&c.merge.to)
   let target = Backend.Target(executable = true, platform = platform, upper = false)
-  if host.web {
-    let w = &c.web
-    if not w.merge.open(&by, 1 << 26) or not w.code.arena.open(by = &by, first = 1 << 26) { return false }
-    w.code.room.open(&w.code.arena.source)
-    w.code.rows.open(&w.merge.memory.source)
-    w.code.hold(&w.merge.to)
-    if not w.linker.open(target = target, by = &by) { return false }
-  }
-  return c.linker.open(target = target, by = &by)
+  if not c.desk.open(target = target, by = &by) { return false }
+  c.ended.text = c.desk.merge.room.zeros(240)
+  return host.web == null or c.web.open(target = target, by = &by)
 }
 
 /// Gives back what [open] and [make] took.
 export fn close(c: &Code) {
   for one in c.images.used() { if one.base != 0 { release(at = c.host.release, copy = ptr(one.base)) } }
   for one in c.spaces.used() { system_of(&c)[0].release(at = ptr(one.at), bytes = one.bytes) }
-  c.linker.close()
-  c.code.arena.close()
-  c.merge.close()
-  if not c.host.web { return }
-  if c.web.module != 0 { drop(at = c.host.drop, module = c.web.module) }
-  c.web.module = 0
-  c.web.linker.close()
-  c.web.code.arena.close()
-  c.web.merge.close()
+  c.placed.take_away(c.host.browser)
+  c.desk.close()
+  if c.host.web != null { c.web.close() }
 }
 
 /// Begins with the module [m], which has the blocks and all that they call.
 export positional fn begin(c: &Code, m: &Pir.Module) {
-  Merged.begin(&c.merge, Pir.text(of = &m, symbol = m.name))
-  Merged.add(&c.merge, &m, true, 0, [])
-  Answered.tell(&c.merge.to, c.host.answers, &c.merge.room)
-  if not c.host.web { return }
-  Merged.begin(&c.web.merge, Pir.text(of = &m, symbol = m.name))
-  Merged.add(&c.web.merge, &m, true, 0, [])
+  c.desk.begin(&m)
+  c.is_apart = c.host.web != null and (not c.host.native or any(for step in m.steps.used() {
+            step.op == .processor or step.op == .enabled_state
+          }))
+  Answered.tell(&c.desk.merge.to, c.host.answers, &c.desk.merge.room)
+  if c.is_apart { c.web.begin(&m) }
 }
 
 /// Whether all that the code calls is there. A function of an interface has no body here.
 export fn is_whole(c: &Code) -> bool {
-  return not any(for one in c.merge.to.externals.used() { one.convention == .puck })
+  return not any(for one in c.desk.merge.to.externals.used() { one.convention == .puck })
 }
 
-positional fn put_name(g: &Merged.Merge, f: &Pir.Function, number: u32) -> Spans.Span {
-  let m = &g.to
-  let at = wrap(m.names.count - f.names.at)
-  g.room.push_all(&m.names, "v")
-  g.room.push_number(&m.names, number)
-  return Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
-}
-
-positional fn put_value(g: &Merged.Merge, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
-  let name = put_name(&g, &f, number)
-  g.room.push(&g.to.values, Pir.Value(type = type, name = name, step = step))
-}
-
-/// Puts a function around the block [name]. It takes the address of a frame, reads there what [leaves] say, and calls
-/// the block with that and the address of the frame, where the report lies. Behind the [bytes] of the frame it finds
-/// the addresses of what the block gets by an address ([lend]). Returns the number of the block for [run].
+/// Puts a function around the block [name] ([TrialDesks.put]). Behind the frame it finds the addresses that [lend] puts
+/// there. Returns the number of the block for [run].
 export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
-  if c.host.web { c.merge.room.push(&c.web.blocks, put_in(&c.web.merge, name, leaves, bytes)) }
-  return c.merge.room.put(&c.blocks, put_in(&c.merge, name, leaves, bytes))
-}
-
-// Puts that function into the module of [g], and returns its symbol.
-positional fn put_in(g: &Merged.Merge, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
-  let room = &g.room
-  let m = &g.to
-  let text = stack(Lists.List(u8))
-  room.push_all(&text, name)
-  room.push_all(&text, "'run")
-  let own = Merged.symbol_in(&room, &m, text.used())
-  let block = Merged.symbol_in(&room, &m, name)
-  let count = wrap(u32(length(leaves)))
-  let f = stack(Pir.Function)
-  f = Pir.begin(of = &m)
-  f.name = own
-  f.effect = .node
-  // Value 0 is the frame, then comes what each leaf has, and at last the line.
-  put_value(&g, &f, 0, Pir.single(kind = .ptr), nowhere)
-  var next = bytes
-  for k in 0..count {
-    let leaf = leaves[k] else { break }
-    put_value(&g, &f, k + 1, leaf.type, k)
-    room.push(&m.operands, 0)
-    let row = Pir.Step(
-      op = .load,
-      results = Spans.Span(at = k + 1, count = 1),
-      operands = Spans.Span(at = k, count = 1),
-      number = if leaf.points then next else leaf.at,
-    )
-    room.push(&m.steps, row)
-    if leaf.points { sat(next += pointer_bytes) }
-  }
-  let line = wrap(count + 1)
-  put_value(&g, &f, line, Pir.single(kind = .u32), count)
-  for k in 0..count { room.push(&m.operands, k + 1) }
-  room.push(&m.operands, 0)
-  let handed = Spans.Span(at = count, count = line)
-  let call = Pir.Step(op = .call, results = Spans.Span(at = line, count = 1), operands = handed, symbol = block)
-  room.push(&m.steps, call)
-  room.push(&m.operands, line)
-  room.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = wrap(2 * count + 1), count = 1)))
-  let whole = Pir.Region(params = Spans.Span(at = 0, count = 1), end = wrap(count + 2), owner = nowhere)
-  room.push(&m.regions, whole)
-  room.push(&m.params, Pir.Param())
-  f.params.count = 1
-  room.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = .u32)))
-  f.gives.count = 1
-  Pir.finish(of = &m, function = &f)
-  room.push(&m.functions, f)
-  return own
+  if c.is_apart { let _ = c.web.put(name, leaves, bytes) }
+  return c.desk.put(name, leaves, bytes)
 }
 
 /// Whether [make] had too little memory.
 export positional fn is_short(c: &Code) -> bool {
-  if c.merge.room.short or c.code.room.short or c.code.rows.short or c.linker.room.short { return true }
-  let w = &c.web
-  return c.host.web and (w.merge.room.short or w.code.room.short or w.code.rows.short or w.linker.room.short)
+  return c.desk.is_short() or (c.host.web != null and c.web.is_short())
 }
 
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
-  let has_processor = c.host.module == null
-  return (not has_processor or (c.weave([], &told) and c.link(&told))) and (not c.host.web or c.make_web(&told))
+  if c.host.native and not (c.weave([], &told) and c.link(&told)) { return false }
+  return c.host.web == null or c.lay_web(&told)
 }
 
-// Makes the module of WebAssembly of all blocks, reads it back, and puts the machine code of that behind the others.
-positional fn make_web(c: &Code, told: &Texts.Writer) -> bool {
-  let w = &c.web
-  let m = &w.merge.to
-  let room = &w.merge.room
-  if not Programs.weave(&w.code, &w.made, &m, w.blocks.used(), &w.linker, stack(Stores.Store), &told) { return false }
-  let names: &[[u8]] = room.zeros(w.blocks.count)
-  let exports: &[Wasm.Export] = room.zeros(w.blocks.count)
-  for k in 0..length(names) {
-    let symbol = w.blocks.get(k) else { break }
-    names[k] = Pir.text(of = &m, symbol = symbol)
-    exports[k] = Wasm.Export(name = room.joined(["e", room.decimal(k)]), symbol = symbol) else { break }
+// Has the module of WebAssembly of all blocks made. A browser runs that. Elsewhere it was read back, and the machine
+// code of it stands behind the others.
+positional fn lay_web(c: &Code, told: &Texts.Writer) -> bool {
+  let d = &c.web
+  if c.is_apart {
+    if not d.weave([], &told) { return false }
+  } else {
+    // Both have the same functions, which are woven already.
+    d.take_over(&c.desk)
   }
-  let by = &Weighed.system_of(&w.code.arena)[0] else { return false }
-  let work = stack(Arenas.Arena)
-  if not work.open(by = &by, first = 1 << 22) {
-    told.write("the system gives no memory for the code")
-    return false
+  let cells = d.merge.to.cells.count
+  let work = stack(TrialWeb.Work)
+  work.desk = address(d)
+  work.system = c.system
+  work.is_page = is_page(c.host)
+  work.is_wide = work.is_page and c.host.upper
+  if make_web(at = c.host.web, work = address(work), told = address(told)) == 0 { return false }
+  if work.is_page {
+    if not c.placed.place(c.host.browser, &d, &work.made, &told) { return false }
+    c.desk.merge.room.push(
+      &c.images,
+      Image(base = 0, isa = web_isa, offsets = c.placed.offsets, cells = c.placed.cells),
+    )
+    return not c.desk.merge.room.short
   }
-  w.written.counts = c.host.module != null
-  w.written.is_wide = c.host.module != null and c.host.upper
-  let is_made = Wasm.write(&room, &work, &w.linker, &m, exports, &told, &w.written)
-  work.close()
-  if not is_made { return false }
-  if c.host.module != null { return c.place_web(&told) }
-  let read = stack(Pir.Module)
-  if not WasmReader.read(&room, &w.code, &w.made, w.written.bytes, names, &m, &read, &told) { return false }
-  let cells = m.cells.count
-  m = read
-  for k in 0..length(names) { let _ = w.blocks.set(index = k, item = Merged.symbol_in(&room, &m, names[k])) }
-  let l = &w.linker
-  l.names = Selection.index(&l.room, &m)
-  if not Linker.link(&l, &m, w.blocks.used(), &w.linked, stack(Stores.Store), &told) { return false }
-  let from = w.linked.tables_at.get(Merged.symbol_in(&room, &m, WasmReader.memory_name)) else 0
-  let at = sat(sat(from - 1) + w.written.cells_at)
-  return c.lay_out(&m, &w.linked, w.blocks.used(), web_isa, at, cells * cell_bytes, &told)
+  d.index()
+  if not d.link(&d.linked, &told) { return false }
+  let memory = Merged.symbol_in(&d.merge.room, &d.merge.to, WasmModules.memory_name)
+  let from = d.linked.tables_at.get(memory) else 0
+  let at = sat(sat(from - 1) + work.made.cells_at)
+  return c.lay_out(&d, &d.linked, web_isa, Spans.Span(at = at, count = clamp(cells * cell_bytes)), &told)
 }
-
-// Has the browser run the module, with its constants in memory of the code.
-positional fn place_web(c: &Code, told: &Texts.Writer) -> bool {
-  let w = &c.web
-  let room = &w.merge.room
-  let bytes: &[u8] = room.zeros(u64(w.written.needs_bytes) + cell_bytes)
-  let skip = wrap(0 - u64(address(bytes))) % cell_bytes
-  let count = w.blocks.count
-  let to: &[u64] = room.zeros(count)
-  let offsets: &[u32] = room.zeros(count)
-  if room.short {
-    told.write("the system gives no memory for the code")
-    return false
-  }
-  let base = address(bytes) + skip
-  w.module = module(
-    at = c.host.module,
-    bytes = address(w.written.bytes),
-    count = length(w.written.bytes),
-    base = base,
-    to = address(to),
-    exports = count,
-  )
-  if w.module == 0 {
-    told.write("WEB02 The browser refuses the WebAssembly")
-    return false
-  }
-  w.turns = base + w.written.turns_at
-  let m = &w.merge.to
-  for k in 0..count {
-    let name = w.blocks.get(k) else { break }
-    let row = first_position(for f in m.functions.used() where f.name == name) else { continue }
-    // What lies behind an address is not known, and mostly little.
-    let kept = (w.written.needs[row] else WasmDepths.Need()).kept
-    let known = if kept >= WasmDepths.behind_pointer then kept - WasmDepths.behind_pointer else kept
-    if known <= WasmDepths.browser_stack { offsets[k] = wrap(u32(to[k] else 0) + 1) else { break } }
-  }
-  let own = view_from_pointer(&[u8], base + w.written.cells_at, cell_bytes * u64(min(w.merge.to.cells.count, 1 << 20)))
-  c.merge.room.push(&c.images, Image(base = 0, isa = web_isa, offsets = offsets, cells = own))
-  return not c.merge.room.short
-}
-
-// How many turns the loops of a call may take together in a page, some seconds of them.
-const most_turns: i64 = 1 << 31
 
 /// Puts small functions into those that call them, as a program has it. The functions [apart] stay what they are.
 /// Returns `false`, and tells why, where the code is wrong then.
-export positional fn weave(c: &Code, apart: [u32], told: &Texts.Writer) -> bool {
-  let m = &c.merge.to
-  return Programs.weave_apart(&c.code, &c.made, &m, c.blocks.used(), apart, &c.linker, stack(Stores.Store), &told)
-}
+export positional fn weave(c: &Code, apart: [u32], told: &Texts.Writer) -> bool { return c.desk.weave(apart, &told) }
 
 /// Makes the machine code of what [weave] left, and puts it where it can run. Returns `false`, and tells why, if there
 /// is none.
 export positional fn link(c: &Code, told: &Texts.Writer) -> bool {
-  let m = &c.merge.to
-  let l = &c.linker
-  l.names = Selection.index(&l.room, &m)
-  if not Linker.link(&l, &m, c.blocks.used(), &c.low, stack(Stores.Store), &told) { return false }
-  let differs = any(for one in l.low.used() { one.differs })
-  if not c.host.upper or not differs { return c.lay(&c.low, if differs then 1 else 0, &told) }
-  l.target.upper = true
-  if not Linker.link(&l, &m, c.blocks.used(), &c.upper, stack(Stores.Store), &told) { return false }
+  let d = &c.desk
+  d.index()
+  if not d.link(&d.linked, &told) { return false }
+  let differs = any(for one in d.linker.low.used() { one.differs })
+  if not c.host.upper or not differs { return c.lay(&d.linked, if differs then 1 else 0, &told) }
+  d.linker.target.upper = true
   // What this processor would run is told first.
-  return c.lay(&c.upper, 2, &told) and c.lay(&c.low, 1, &told)
+  return d.link(&c.upper, &told) and c.lay(&c.upper, 2, &told) and c.lay(&d.linked, 1, &told)
 }
 
 positional fn rounded(bytes: u32, to: u32 in 1..=4096) -> u64 in 0..=1 << 33 {
@@ -450,22 +283,22 @@ positional fn rounded(bytes: u32, to: u32 in 1..=4096) -> u64 in 0..=1 << 33 {
 // Has the host place what was linked: the code, the tables, the cells, and a slot that holds nothing. That is what a
 // function of a library or of the host is called through, so that a call of one ends with a fault at the address 0.
 positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer) -> bool {
-  return c.lay_out(&c.merge.to, &from, c.blocks.used(), isa, nowhere, 0, &told)
+  return c.lay_out(&c.desk, &from, isa, Spans.Span(at = nowhere), &told)
 }
 
-// The same for the code [from] of the [blocks] of [m]. Where the cells lie among the tables, they begin [cells_in] bytes
-// behind the first and have [cells_there].
+// The same for the code [from] of [d]. Where the cells lie among the tables, [inside] says where, in bytes behind the
+// first of these.
 positional fn lay_out(
   c: &Code,
-  m: &Pir.Module,
+  d: &TrialDesks.Desk,
   from: &Linker.Linked,
-  blocks: [u32],
   isa: u32,
-  cells_in: u32,
-  cells_there: u64,
+  inside: Spans.Span,
   told: &Texts.Writer,
 ) -> bool {
-  let room = &c.merge.room
+  let room = &c.desk.merge.room
+  let m = &d.merge.to
+  let blocks = d.blocks.used()
   let tables = rounded(from.text.count, page)
   let cells = tables + rounded(from.tables.count, cell_bytes)
   let slot = cells + cell_bytes * u64(m.cells.count)
@@ -507,9 +340,9 @@ positional fn lay_out(
     told.write("the system does not let the code run")
     return false
   }
-  let is_inside = cells_in != nowhere
-  let first = if is_inside then sat(tables + cells_in) else cells
-  let count = if is_inside then cells_there else slot - cells
+  let is_inside = inside.at != nowhere
+  let first = if is_inside then sat(tables + inside.at) else cells
+  let count = if is_inside then u64(inside.count) else slot - cells
   let own = view_from_pointer(&[u8], base + first, min(count, greatest(u32)))
   room.push(&c.images, Image(base = u64(base), isa = isa, offsets = offsets, cells = own))
   return not room.short
@@ -546,39 +379,22 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   let offset = one.offsets[nth] else 0
   if offset == 0 { return }
   let target = ptr(one.base) + (offset - 1)
-  let turns = if c.host.module == null then null else c.web.turns
-  if turns != null {
-    store(i64, turns, most_turns)
-    c.close_around(turns + 8)
+  let in_page = is_page(c.host)
+  if in_page {
+    let spans = stack([TrialPages.Span; TrialPages.most_spans])
+    var count: u32 in 0..=TrialPages.most_spans = 0
+    for place in c.places.used() {
+      if not place.is_taken or count >= TrialPages.most_spans { continue }
+      spans[count] = TrialPages.Span(at = place.at, bytes = place.bytes)
+      count += 1
+    }
+    c.placed.begin_call(spans[0..count])
   }
   c.ended.line = call(at = c.host.call, target = target, frame = address(c.frame), ended = address(c.ended))
-  if turns != null and c.ended.way == .fault {
-    if load(i64, turns) < 0 { c.ended.way = .endless }
-    c.ended.address = load(u64, turns + 8)
+  if in_page and c.ended.way == .fault {
+    if c.placed.is_endless() { c.ended.way = .endless }
+    c.ended.address = c.placed.past()
   }
-}
-
-// Has nothing in a page read or write around the places of the current block, whose pages all can be used there. [to]
-// is behind the count of the turns ([Wasm.Made]).
-positional fn close_around(c: &Code, to: ptr) {
-  var least = greatest(u64)
-  var most: u64 = 0
-  var count: u32 = 0
-  for one in c.places.used() {
-    if not one.is_taken or count + 2 > Wasm.most_ranges { continue }
-    let end = sat(one.at + one.bytes)
-    for from in stack([sat(one.at - page), end]) {
-      store(u64, to + 32 + 16 * u64(count), from)
-      store(u64, to + 40 + 16 * u64(count), sat(from + page))
-      least = min(least, from)
-      most = max(most, sat(from + page))
-      wrap(count += 1)
-    }
-  }
-  store(u64, to, 0)
-  store(u64, to + 8, least)
-  store(u64, to + 16, most)
-  store(u64, to + 24, count)
 }
 
 /// The address of the code of the block [nth] in [image], or null where this thread has no stack for it.
@@ -612,19 +428,19 @@ positional fn place_for(c: &Code, bytes: u64 in 0..=1 << 32) -> u32? {
     let all = Pages.whole(bytes = max(needed + 2 * page, least_space)) else { return none }
     let at = by.reserve(bytes = all)
     if at == null { return none }
-    c.merge.room.push(&c.spaces, Space(at = u64(at), bytes = all, used = page))
+    c.desk.merge.room.push(&c.spaces, Space(at = u64(at), bytes = all, used = page))
   }
   let space = &c.spaces.used()[sat(c.spaces.count - 1)] else { return none }
   let at: u64 = sat(space.at + space.used)
   if not by.commit(at = ptr(at), bytes = needed) { return none }
   space.used = sat(space.used + sat(needed + page))
-  return c.merge.room.put(&c.places, Place(at = at, bytes = needed, is_taken = true))
+  return c.desk.merge.room.put(&c.places, Place(at = at, bytes = needed, is_taken = true))
 }
 
 /// Has [Code.frame] be [bytes] zeros that begin on a multiple of the longest vector, for code that gets its addresses
 /// itself.
 export positional fn take_frame(c: &Code, bytes: u32) {
-  let all: &[u8] = c.merge.room.zeros(bytes + frame_step)
+  let all: &[u8] = c.desk.merge.room.zeros(bytes + frame_step)
   let past = u64(address(all)) % frame_step
   let from = if past == 0 then 0 else frame_step - past
   c.frame = &all[from..from + bytes] else &all[0..0]
@@ -639,15 +455,15 @@ export positional fn take_places(c: &Code, i: &Drawn.Inputs) -> bool {
     let leaf = i.leaves.get(k) else { break }
     if not leaf.points { continue }
     let place = place_for(&c, leaf.bytes) else { return false }
-    c.merge.room.push(&c.lent, Lent(leaf = k, place = place, at = 0, bytes = 0))
+    c.desk.merge.room.push(&c.lent, Lent(leaf = k, place = place, at = 0, bytes = 0))
   }
   let all = Integers.align_down(
-    x = u64(i.bytes) + u64(c.lent.count) * pointer_bytes + (frame_step - 1),
+    x = u64(i.bytes) + u64(c.lent.count) * TrialDesks.pointer_bytes + (frame_step - 1),
     to = frame_step,
   )
   let place = c.places.get(place_for(&c, min(all, 1 << 32)) else nowhere) else { return false }
   c.frame = view_from_pointer(&[u8], ptr(place.at) + sat(place.bytes - all), i.bytes)
-  return not c.merge.room.short
+  return not c.desk.merge.room.short
 }
 
 /// Puts what the input in [Code.frame] leads to by an address into pages of its own, so that it ends or begins there.
@@ -663,7 +479,7 @@ export positional fn lend(c: &Code, i: &Drawn.Inputs, side: Side) {
     Bytes.copy(to = ptr(at), from = address(from), count = bytes)
     one.at = at
     one.bytes = bytes
-    store(ptr, address(c.frame) + length(c.frame) + u64(k) * pointer_bytes, ptr(at))
+    store(ptr, address(c.frame) + length(c.frame) + u64(k) * TrialDesks.pointer_bytes, ptr(at))
   }
 }
 

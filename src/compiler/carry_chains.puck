@@ -1,0 +1,168 @@
+/// Puts the steps of a long sum beside each other, so that the carry goes from one to the next in the processor's flag
+/// ([Flags]):
+///
+///     let s0 = add_carry(a = a[0], b = b[0] ^ flip, carry = false)
+///     let s1 = add_carry(a = a[1], b = b[1] ^ flip, carry = s0.carry)      // `xor` writes the flags
+///
+/// What stands between two steps and writes the flags goes in front of the first one, if it needs nothing that a step
+/// gives. Otherwise it goes behind the last one, if no step needs it. So two sums in turns, of which one adds to what
+/// the other gives, come one behind the other too. Where neither can be, the chain ends, and the next one begins there.
+module CarryChains
+import Flags
+import Joins
+import Lists
+import Operations
+import Revisions
+
+// How many operations a chain can go through, and how many of them go in front of it: each holds a register there.
+const most_long: u32 = 96
+const most_early: u32 = 8
+
+enum Goes: u8 { stays = 0 early = 1 late = 2 }
+
+struct Window {
+  first: u32                   // The operation that begins the chain,
+  count: u32 in 0..=most_long  // and how many there are up to its last step.
+  goes: [Goes; 96]
+  steps: [bool; 96]            // Which ones are its steps,
+  follows: [bool; 96]          // and which ones need what a step gives.
+}
+
+/// Does the operations of [r], behind [Joins] and in front of [Flags].
+export positional fn run(r: &Revisions.Revision) {
+  let n = r.operations.count
+  let w = stack(Window)
+  var i: u32 = 0
+  while i < n bound greatest(u32) {
+    if not is_step(r.at(i)) {
+      sat(i += 1)
+      continue
+    }
+    w.first = i
+    find(&w, &r)
+    // Each time the chain is shorter by one step at least.
+    while w.count > 1 bound most_long + 1 {
+      let bad = part(&w, &r) else { break }
+      shorten(&w, bad)
+    }
+    if w.count > 1 { move(&w, &r) }
+    // What went behind the chain can have one too.
+    let late: u32 = count(for k in 0..w.count where w.goes[k] == .late)
+    sat(i += max(sat(w.count - late), 1))
+  }
+}
+
+// Whether [o] is a sum or a difference of words that can leave its carry in the flag.
+positional fn is_step(o: Operations.Operation) -> bool {
+  return o.code == .carry and o.kind == .u64 and o.op != .multiply
+}
+
+// Whether nothing moves over [o].
+positional fn is_wall(o: Operations.Operation) -> bool {
+  let c = o.code
+  return c == .label
+      or c == .jump
+      or c == .jump_unless
+      or c == .turn
+      or c == .leave
+      or c == .fault
+      or c == .call
+      or c == .atomic
+      or c == .parameters
+      or c == .enabled_state
+      or c == .buffer
+}
+
+// Finds the steps that begin with the first one of [w].
+positional fn find(w: &Window, r: &Revisions.Revision) {
+  var carry = r.define(r.at(w.first), 1)
+  w.count = 1
+  w.steps[0] = true
+  for k in 1..most_long {
+    let o = r.at(sat(w.first + k))
+    if carry < 0 or is_wall(o) { break }
+    w.steps[k] = is_step(o) and r.use(o, 2).value == carry
+    if w.steps[k] {
+      carry = r.define(o, 1)
+      w.count = k + 1
+    }
+  }
+}
+
+// Has the chain end with the last step in front of operation [bad].
+positional fn shorten(w: &Window, bad: u32 in 0..most_long) {
+  w.count = 1
+  for k in 1..bad { if w.steps[k] { w.count = k + 1 } }
+}
+
+// Whether operation [k] of the window reads what operation [from] defines.
+positional fn needs(w: &Window, r: &Revisions.Revision, k: u32, from: u32) -> bool {
+  let own = r.at(sat(w.first + k))
+  let other = r.at(sat(w.first + from))
+  return any(for u in r.uses(own) { u.value >= 0 and r.defines_at(other, u.value) != none })
+}
+
+// Whether the operations [k] and [from] of the window have to stay in their order for what they do to memory, or since
+// both write one value.
+positional fn meets(w: &Window, r: &Revisions.Revision, k: u32, from: u32) -> bool {
+  let one = r.at(sat(w.first + k))
+  let two = r.at(sat(w.first + from))
+  let (x, y) = (Joins.writes(one), Joins.writes(two))
+  let (reads_x, reads_y) = (Joins.reads(&r, one), Joins.reads(&r, two))
+  if (x and (y or reads_y)) or (y and reads_x) or (r.ordered and reads_x and reads_y) { return true }
+  return any(for v in r.defines(one) { v.value >= 0 and r.defines_at(two, v.value) != none })
+}
+
+// Says where each operation between the steps goes. Returns a place that the chain cannot come to, if there is one: the
+// first step that it cannot have stands there or behind it.
+positional fn part(w: &Window, r: &Revisions.Revision) -> u32 in 0..most_long? {
+  var early: u32 = 0
+  for k in 0..w.count {
+    w.goes[k] = .stays
+    w.follows[k] = any(for x in 0..k { (w.steps[x] or w.follows[x]) and needs(&w, &r, k, x) })
+    let waits = any(for x in 0..k { w.goes[x] == .late and needs(&w, &r, k, x) })
+    if w.steps[k] {
+      if waits { return k }
+      continue
+    }
+    let keeps = Flags.keeps(r.at(sat(w.first + k)))
+    if w.follows[k] {
+      if waits or not keeps { w.goes[k] = .late }
+    } else if not keeps {
+      w.goes[k] = .early
+    }
+  }
+  // What an early one needs is early too.
+  let count = w.count
+  for back in 0..count {
+    let k = count - 1 - back
+    if w.steps[k] or w.goes[k] != .stays or w.follows[k] { continue }
+    if any(for x in k + 1..count { w.goes[x] == .early and needs(&w, &r, x, k) }) { w.goes[k] = .early }
+  }
+  for k in 1..w.count {
+    if w.goes[k] == .early {
+      early += 1
+      if early > most_early { return k }
+    }
+    for x in 0..k {
+      // Of two that change places the second goes in front, or the first one behind.
+      let turns = (w.goes[k] == .early and w.goes[x] != .early) or (w.goes[x] == .late and w.goes[k] != .late)
+      if turns and meets(&w, &r, k, x) { return if w.goes[k] == .early then k else x }
+    }
+  }
+  return none
+}
+
+positional fn move(w: &Window, r: &Revisions.Revision) {
+  if not any(for k in 0..w.count { w.goes[k] != .stays }) { return }
+  let had = stack([Operations.Operation; 96])
+  for k in 0..w.count { had[k] = r.at(sat(w.first + k)) }
+  var at = w.first
+  for goes in stack([Goes.early, .stays, .late]) {
+    for k in 0..w.count {
+      if w.goes[k] != goes { continue }
+      r.set(at, had[k])
+      sat(at += 1)
+    }
+  }
+}

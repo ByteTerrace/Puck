@@ -10,6 +10,7 @@
 module Emitter
 import Arenas
 import Assembler
+import CarryChains
 import Choices
 import Flags
 import Frames
@@ -939,6 +940,7 @@ positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
     r.open(&f)
     done = Shortcuts.run(&r) and Joins.run(&r)
     if done {
+      CarryChains.run(&r)
       Flags.run(&r)
       Flags.turns(&r)
       Splits.run(&r)

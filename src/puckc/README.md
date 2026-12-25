@@ -240,8 +240,9 @@ line below takes the commands of `puckc` over the sources in the page, such as `
 file that one of them wrote.
 
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a program
-for one. No browser is needed to try them: `check` runs each test as WebAssembly too, `states` plays every world as that,
-and so does `run --end web`.
+for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
+that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
+what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
 
 ## What a save does again
 
@@ -358,13 +359,14 @@ keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says 
 how many lines with `=>` were settled and priced and how, each version of a function for itself, how many modules were
 known by their texts, checked with their blocks, known by their code, tried or without a key, and why, and how long the parts
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
-it says how long each phase took. With `check --each` it says how many files of each kind there are and how many
-seconds their processes took for them, how many processes it started and how many files one ended, and how many
-marks and bytes of records there were. Images of several modules are made at the same
-time, each on a thread of its own, so their parts together can take longer than the edit. Each has only its own
-functions from the last build, and none that another image makes just then. The machine code of the functions that
-an image or a program has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never
-hangs on how many there are.
+it says how long each phase took. It names the five modules whose check took longest, without the time for their lines
+with `=>`, which hangs on how many of these are known. With `check --each` it says how many files of each kind there
+are and how many seconds their processes took for them, how many processes it started and how many files one ended,
+and how many marks and bytes of records there were. Images of several modules are made at the same time, each on a
+thread of its own, so their parts together can take longer than the edit. Each has only its own functions from the
+last build, and none that another image makes just then. The machine code of the functions that an image or a program
+has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never hangs on how many
+there are.
 `PUCK_KEPT=prove` checks every module, proves and prices every line, tries every block and makes every program, image,
 function and shader again that was kept, and stops at the first that differs: then a key leaves something out. A result
 that differs goes from its file. `PUCK_GUARD=1` and `PUCK_PROOFS` try every block too. `PUCK_KEPT=doubt` shows that the
@@ -376,8 +378,8 @@ each, and compares it with a full build. Taking an edit back is the first save o
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
 
-`puckc states` plays each world twice, as machine code and as WebAssembly that became machine code again
-([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
+`puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
+WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.

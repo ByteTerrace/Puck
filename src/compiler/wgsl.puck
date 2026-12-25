@@ -20,7 +20,49 @@ import Texts
 const nowhere: u32 = ShaderCode.nowhere
 
 // The functions on 64 bits, and those that they call.
-const longs: [u8] = "fn add64(a: vec2u, b: vec2u) -> vec2u { let x = a.x + b.x; return vec2u(x, a.y + b.y + select(0u, 1u, x < a.x)); }\nfn sub64(a: vec2u, b: vec2u) -> vec2u { return vec2u(a.x - b.x, a.y - b.y - select(0u, 1u, a.x < b.x)); }\nfn wide(a: u32, b: u32) -> vec2u { let p = (a & 65535u) * (b & 65535u); let q = (a >> 16u) * (b & 65535u) + (p >> 16u); let r = (a & 65535u) * (b >> 16u) + (q & 65535u); return vec2u(a * b, (a >> 16u) * (b >> 16u) + (q >> 16u) + (r >> 16u)); }\nfn mul64(a: vec2u, b: vec2u) -> vec2u { let p = wide(a.x, b.x); return vec2u(p.x, p.y + a.x * b.y + a.y * b.x); }\nfn high64(a: vec2u, b: vec2u) -> vec2u { let p = wide(a.x, b.x); let q = add64(wide(a.y, b.x), vec2u(p.y, 0u)); let r = add64(wide(a.x, b.y), vec2u(q.x, 0u)); return add64(add64(wide(a.y, b.y), vec2u(q.y, 0u)), vec2u(r.y, 0u)); }\nfn high64s(a: vec2u, b: vec2u) -> vec2u { return sub64(sub64(high64(a, b), select(vec2u(), b, a.y >= 0x80000000u)), select(vec2u(), a, b.y >= 0x80000000u)); }\nfn shl64(a: vec2u, n: u32) -> vec2u { let m = n & 31u; if (n & 32u) != 0u { return vec2u(0u, a.x << m); } return vec2u(a.x << m, (a.y << m) | ((a.x >> 1u) >> (31u - m))); }\nfn shr64(a: vec2u, n: u32) -> vec2u { let m = n & 31u; if (n & 32u) != 0u { return vec2u(a.y >> m, 0u); } return vec2u((a.x >> m) | ((a.y << 1u) << (31u - m)), a.y >> m); }\nfn shr64s(a: vec2u, n: u32) -> vec2u { let m = n & 31u; let h = bitcast<i32>(a.y); if (n & 32u) != 0u { return vec2u(bitcast<u32>(h >> m), bitcast<u32>(h >> 31u)); } return vec2u((a.x >> m) | ((a.y << 1u) << (31u - m)), bitcast<u32>(h >> m)); }\nfn less64(a: vec2u, b: vec2u) -> bool { return a.y < b.y || (a.y == b.y && a.x < b.x); }\nfn less64s(a: vec2u, b: vec2u) -> bool { return less64(vec2u(a.x, a.y ^ 0x80000000u), vec2u(b.x, b.y ^ 0x80000000u)); }\nfn real64(a: vec2u) -> f32 { return f32(a.y) * 4294967296.0 + f32(a.x); }\nfn real64s(a: vec2u) -> f32 { if a.y >= 0x80000000u { return -real64(sub64(vec2u(), a)); } return real64(a); }\n"
+const longs: [u8] = """
+fn add64(a: vec2u, b: vec2u) -> vec2u { let x = a.x + b.x; return vec2u(x, a.y + b.y + select(0u, 1u, x < a.x)); }
+fn sub64(a: vec2u, b: vec2u) -> vec2u { return vec2u(a.x - b.x, a.y - b.y - select(0u, 1u, a.x < b.x)); }
+fn wide(a: u32, b: u32) -> vec2u {
+  let p = (a & 65535u) * (b & 65535u); let q = (a >> 16u) * (b & 65535u) + (p >> 16u);
+  let r = (a & 65535u) * (b >> 16u) + (q & 65535u);
+  return vec2u(a * b, (a >> 16u) * (b >> 16u) + (q >> 16u) + (r >> 16u));
+}
+fn mul64(a: vec2u, b: vec2u) -> vec2u { let p = wide(a.x, b.x); return vec2u(p.x, p.y + a.x * b.y + a.y * b.x); }
+fn high64(a: vec2u, b: vec2u) -> vec2u {
+  let p = wide(a.x, b.x); let q = add64(wide(a.y, b.x), vec2u(p.y, 0u));
+  let r = add64(wide(a.x, b.y), vec2u(q.x, 0u));
+  return add64(add64(wide(a.y, b.y), vec2u(q.y, 0u)), vec2u(r.y, 0u));
+}
+fn high64s(a: vec2u, b: vec2u) -> vec2u {
+  return sub64(sub64(high64(a, b), select(vec2u(), b, a.y >= 0x80000000u)), select(vec2u(), a, b.y >= 0x80000000u));
+}
+fn shl64(a: vec2u, n: u32) -> vec2u {
+  let m = n & 31u;
+  if (n & 32u) != 0u { return vec2u(0u, a.x << m); }
+  return vec2u(a.x << m, (a.y << m) | ((a.x >> 1u) >> (31u - m)));
+}
+fn shr64(a: vec2u, n: u32) -> vec2u {
+  let m = n & 31u;
+  if (n & 32u) != 0u { return vec2u(a.y >> m, 0u); }
+  return vec2u((a.x >> m) | ((a.y << 1u) << (31u - m)), a.y >> m);
+}
+fn shr64s(a: vec2u, n: u32) -> vec2u {
+  let m = n & 31u; let h = bitcast<i32>(a.y);
+  if (n & 32u) != 0u { return vec2u(bitcast<u32>(h >> m), bitcast<u32>(h >> 31u)); }
+  return vec2u((a.x >> m) | ((a.y << 1u) << (31u - m)), bitcast<u32>(h >> m));
+}
+fn less64(a: vec2u, b: vec2u) -> bool { return a.y < b.y || (a.y == b.y && a.x < b.x); }
+fn less64s(a: vec2u, b: vec2u) -> bool {
+  return less64(vec2u(a.x, a.y ^ 0x80000000u), vec2u(b.x, b.y ^ 0x80000000u));
+}
+fn real64(a: vec2u) -> f32 { return f32(a.y) * 4294967296.0 + f32(a.x); }
+fn real64s(a: vec2u) -> f32 { if a.y >= 0x80000000u { return -real64(sub64(vec2u(), a)); } return real64(a); }
+"""
+
+// A constant that is infinite or no number: WGSL refuses to work one out beforehand, and a call is worked out by the
+// card.
+const reals: [u8] = "fn real(a: u32) -> f32 { return bitcast<f32>(a); }\n"
 
 // What one lane is.
 enum Sort: u8 { truth = 0 unsigned = 1 signed = 2 real = 3 long = 4 long_signed = 5 }
@@ -73,6 +115,11 @@ positional fn hex(w: &Writer, n: u32) {
   say(&w, "u")
 }
 
+// Whether the bits of a [sort] are those of a number that WGSL has no constant for.
+positional fn is_no_number(sort: Sort, bits: u32) -> bool {
+  return sort == .real and bits & 0x7F800000 == 0x7F800000
+}
+
 // Writes lane [k] of the value [v].
 positional fn lane(w: &Writer, g: &ShaderCode.Graph, v: u32, k: u32) {
   let value = g.value(v)
@@ -99,7 +146,7 @@ positional fn lane(w: &Writer, g: &ShaderCode.Graph, v: u32, k: u32) {
     hex(&w, wrap(lane >> 32))
     say(&w, ")")
   } else {
-    say(&w, if sort == .real then "bitcast<f32>(" else "bitcast<i32>(")
+    say(&w, if is_no_number(sort, low) then "real(" else if sort == .real then "bitcast<f32>(" else "bitcast<i32>(")
     hex(&w, low)
     say(&w, ")")
   }
@@ -306,18 +353,22 @@ positional fn port_type(w: &Writer, type: Pir.Type) {
   if type.lanes > 1 { say(&w, ">") }
 }
 
-// The number of a built-in value in SPIR-V, its name here and its type.
-positional struct BuiltIn { number: u32 name: [u8] type: [u8] }
+// A built-in value, its name in WGSL and its type.
+positional struct BuiltIn { value: Spirv.BuiltIn name: [u8] type: [u8] }
 const built_ins: [BuiltIn] = [
-  (0, "position", "vec4<f32>"), (15, "position", "vec4<f32>"), (22, "frag_depth", "f32"),
-  (26, "workgroup_id", "vec3<u32>"), (27, "local_invocation_id", "vec3<u32>"),
-  (28, "global_invocation_id", "vec3<u32>"), (42, "vertex_index", "u32"), (43, "instance_index", "u32")
+  (.position, "position", "vec4<f32>"), (.frag_coord, "position", "vec4<f32>"), (.frag_depth, "frag_depth", "f32"),
+  (.workgroup_id, "workgroup_id", "vec3<u32>"), (.local_invocation_id, "local_invocation_id", "vec3<u32>"),
+  (.global_invocation_id, "global_invocation_id", "vec3<u32>"), (.vertex_index, "vertex_index", "u32"),
+  (.instance_index, "instance_index", "u32")
 ]
+
+// Whether [p] is the built-in value [value].
+positional fn is_built_in(p: ShaderWords.Port, value: Spirv.BuiltIn) -> bool { return p.built_in == u32(value) }
 
 positional fn port(w: &Writer, p: ShaderWords.Port, is_between: bool, name: [u8], nth: u64) {
   if p.built_in != nowhere {
     for one in built_ins {
-      if one.number != p.built_in { continue }
+      if not is_built_in(p, one.value) { continue }
       say(&w, "@builtin(")
       say(&w, one.name)
       say(&w, ") ")
@@ -340,7 +391,7 @@ positional fn port(w: &Writer, p: ShaderWords.Port, is_between: bool, name: [u8]
 
 // Reads lane [k] of an input.
 positional fn input(w: &Writer, p: ShaderWords.Port, nth: u32, k: u32) {
-  let turned = p.built_in == 42 or p.built_in == 43
+  let turned = is_built_in(p, .vertex_index) or is_built_in(p, .instance_index)
   if turned { say(&w, "bitcast<i32>(") }
   say(&w, "in")
   say_number(&w, nth)
@@ -388,7 +439,7 @@ positional fn node(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, n:
   }
   if n.what == .store_output {
     let p = o.outputs.get(own) else { return }
-    let is_position = p.built_in == 0
+    let is_position = is_built_in(p, .position)
     say(&w, "out.o")
     say_number(&w, own)
     say(&w, " = ")
@@ -546,11 +597,23 @@ positional fn find_far(w: &Writer, g: &ShaderCode.Graph) {
   }
 }
 
+// The same for any lane of a constant.
+positional fn is_far(sort: Sort, bits: u64x4) -> bool {
+  return is_no_number(sort, wrap(bits.x))
+      or is_no_number(sort, wrap(bits.y))
+      or is_no_number(sort, wrap(bits.z))
+      or is_no_number(sort, wrap(bits.w))
+}
+
 positional fn write_all(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside) {
   let is_compute = o.stage == .compute
   find_far(&w, &g)
   if o.members.count > 0 { say(&w, "requires immediate_address_space;\n") }
-  if any(for value in g.values.used() { is_long(sort_of(value.type)) }) { say(&w, longs) }
+  if any(for value in g.values.used() { is_long(sort_of(value.type)) }) {
+    say(&w, longs)
+    say(&w, "\n")
+  }
+  if any(for value in g.values.used() { value.constant and is_far(sort_of(value.type), value.bits) }) { say(&w, reals) }
   if o.members.count > 0 {
     var words: u32 = 0
     for one in o.members.used() { words = max(words, sat(one.offset / 4 + one.type.lanes)) }

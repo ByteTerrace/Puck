@@ -1,0 +1,111 @@
+/// Loops that show what [Abreast](../src/compiler/abreast.puck) does with several blocks a turn, with the way in and
+/// with the place where a store begins: `puckc measure LongLoops spec/longloops.puck` with the code of two compilers.
+/// Each length and each place is drawn anew, for a processor learns the jumps of one that comes again. `few` has what
+/// goes on without blocks and the first of them, `long` some around the 1,003 that other compilers were compared at.
+module LongLoops
+import Chance
+import Views
+
+const few: u32 = 48
+const many: u32 = 1050
+// The places in a line of 64 bytes at which a number of 32 bits can lie.
+const places: u32 = 16
+
+fn draw(to: &[T], seed: u64) where T in u32, u64 {
+  for i in 0..length(to) { to[i] = wrap(Chance.splitmix64(seed = seed, index = i)) }
+}
+
+/// Finds a number that comes last or not at all.
+export fn place_of(v: [u32], x: u32) -> u32? { return first_position(for it in v where it == x) }
+workload short(n: u32 in 1..=few) { place_of(v = stack([u32; few])[0..n], x = 1) }
+workload long(n: u32 in 950..=many) { place_of(v = stack([u32; many])[0..n], x = 1) }
+
+/// Adds up numbers, with a register for each two blocks.
+export fn sum(v: [u32]) -> u32 {
+  var all: u32 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([u32; few])
+  draw(to = a, seed = seed)
+  sum(v = a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([u32; many])
+  draw(to = a, seed = seed)
+  sum(v = a[0..n])
+}
+/// The same where the count is known: from 16 numbers on in lanes.
+export fn sum_of_24(v: &[u64; 24]) -> u64 {
+  var all: u64 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+workload(seed: u64) {
+  let a = stack([u64; 24])
+  draw(to = a, seed = seed)
+  sum_of_24(v = a)
+}
+
+/// Counts how often a number is less than the one before it, by one comparison for four of them.
+export fn descents(v: [u64]) -> u64 {
+  var all: u64 = 0
+  for i in 1..length(v) { all += (if v[i] < v[i - 1] then 1 else 0) }
+  return all
+}
+workload short(seed: u64, n: u32 in 1..=few) {
+  let a = stack([u64; few])
+  draw(to = a, seed = seed)
+  descents(v = a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=many) {
+  let a = stack([u64; many])
+  draw(to = a, seed = seed)
+  descents(v = a[0..n])
+}
+
+/// Changes numbers where they stand, from any place in a line on.
+export fn raise(to: &[u32], by: u32) { for i in 0..length(to) { to[i] = wrap(to[i] + by) } }
+workload short(n: u32 in 1..=few, at: u32 in 0..places, by: u32) {
+  let a = stack([u32; few + places])
+  raise(to = &a[at..at + n], by = by)
+}
+workload long(n: u32 in 950..=many, at: u32 in 0..places, by: u32) {
+  let a = stack([u32; many + places])
+  raise(to = &a[at..at + n], by = by)
+}
+
+/// Adds two rows into a third, whose stores take no index.
+export fn add(to: &[u32], a: [u32], b: [u32]) {
+  for i in 0..min(length(to), length(a), length(b)) { to[i] = wrap(a[i] + b[i]) }
+}
+workload long(n: u32 in 950..=many, at: u32 in 0..places) {
+  let a = stack([u32; many + places])
+  add(to = &stack([u32; many + places])[at..at + n], a = a[0..n], b = a[places..places + n])
+}
+
+/// Copies and fills by the library from any place in a line on,
+export fn copy_to(to: &[u32], from: [u32]) where length(from) <= length(to) { Views.copy_items(to = to, from = from) }
+workload short(n: u32 in 1..=few, at: u32 in 0..places) {
+  copy_to(to = &stack([u32; few + places])[at..at + n], from = stack([u32; few])[0..n])
+}
+workload long(n: u32 in 950..=many, at: u32 in 0..places) {
+  copy_to(to = &stack([u32; many + places])[at..at + n], from = stack([u32; many])[0..n])
+}
+export fn fill_to(to: &[u32], value: u32) { Views.fill(to = to, value = value) }
+workload short(n: u32 in 1..=few, at: u32 in 0..places, value: u32) {
+  fill_to(to = &stack([u32; few + places])[at..at + n], value = value)
+}
+workload long(n: u32 in 950..=many, at: u32 in 0..places, value: u32) {
+  fill_to(to = &stack([u32; many + places])[at..at + n], value = value)
+}
+
+/// and copies a few numbers and reads one that lies beside them. A store through a mask holds that up.
+export fn copy_and_read(row: &[u32; 32], from: [u32], at: u32 in 16..32) -> u32 where length(from) <= 16 {
+  Views.copy_items(to = row, from = from)
+  return row[at - 16] ^ row[at]
+}
+workload(n: u32 in 1..=8, at: u32 in 16..32) {
+  copy_and_read(row = stack([u32; 32]), from = stack([u32; 8])[0..n], at = at)
+}
