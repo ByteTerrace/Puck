@@ -1,0 +1,118 @@
+/// The questions in front of loops within loops: loop unswitching (Allen and Cocke, A Catalogue of Optimizing
+/// Transformations, 1971), for the ones that leave a turn nothing to do.
+///
+///     for y in 0..h { for x in 0..w { .. } }     // `if h > 0 { loop { if w > 0 { loop { .. } } } }`
+///
+/// Whether `w` allows a turn is the same in all turns of `y`, and where it does not these do nothing. So it is asked
+/// once, behind the question for `h` and in front of both loops. No way through the code has a step more by that.
+module Guards
+import Edited
+import Lists
+import Pir
+import Unused
+
+const nowhere: u32 = Pir.nowhere
+
+// The most steps that a question is made of.
+const most_steps: u32 = 8
+
+/// Puts each question of a loop in front of it that all turns answer alike, and without which they do nothing.
+export positional fn lift(c: &Edited.Code) {
+  let order = c.order(0)
+  if count(for at in order where c.step(at).op == .loop) < 2 { return }
+  let reads: &[u32] = c.room.zeros(c.values.count)
+  for at in order {
+    c.settle(at)
+    for v in c.reads(at) { if v < length(reads) { sat(reads[v] += 1) } }
+  }
+  // What stands in a loop goes in front of that first, and then in front of the one around.
+  for back in 1..=length(order) {
+    let at = order[length(order) - back]
+    if c.step(at).op == .loop { while lifted(&c, at, reads) bound most_steps { } }
+  }
+  for at in c.order(0) { c.settle(at) }
+}
+
+// Puts the question of the loop [at] in front of it. Returns whether it has one.
+positional fn lifted(c: &Edited.Code, at: u32, reads: [u32]) -> bool {
+  let loop_ = c.step(at)
+  // One without a limit may run for ever, which is something to do.
+  if loop_.number == 0 { return false }
+  var asks = nowhere
+  for one in c.own(loop_.region) {
+    let step = c.step(one)
+    if step.op == .branch and asks == nowhere {
+      asks = one
+    } else if step.op != .next and (step.region != 0 or Unused.acts(&c, one)) {
+      return false
+    }
+  }
+  let ask = c.step(asks)
+  if asks == nowhere or (ask.other != 0 and c.ends(ask.other).first != c.ends(ask.other).last) { return false }
+  let slots = stack(Lists.List(Edited.Slot))
+  c.slots(at, &slots)
+  // Without the other way each number stays what it was at the start, or nobody asks what it came to.
+  for own in slots.used() {
+    let given = Edited.place_in(c.gives(asks), own.next)
+    let next = if given == nowhere then own.next else c.end_read(ask.other, given)
+    if next != own.param and (reads[own.give] else 1) != 0 { return false }
+  }
+  if not goes_before(&c, c.read_at(asks, 0), at) { return false }
+  let condition = c.read_at(asks, 0)
+  c.dissolve(ask.region, asks)
+  for one in c.order(loop_.region) { c.settle(one) }
+  let gives = stack(Lists.List(u32))
+  let made = stack(Lists.List(u32))
+  wrap(c.copies += 1)
+  for own in slots.used() {
+    c.room.push(&gives, own.give)
+    c.room.push(&made, c.fresh(c.type(own.give), own.give, "^in", c.copies))
+  }
+  let yes = c.region(nowhere)
+  let no = if slots.count == 0 then 0 else c.region(nowhere)
+  let row = Pir.Step(op = .branch, answers = .learnt, region = yes, other = no, mark = ask.mark)
+  let around = c.add(row, [condition], gives.used(), at)
+  for region in stack([yes, no]) { if region != 0 { if let own = &c.regions.used()[region] { own.owner = around } } }
+  c.remove(at)
+  c.put_last(at, yes)
+  c.set_gives(at, made.used())
+  let _ = c.append(Pir.Step(op = .yield), made.used(), c.no_values(), yes)
+  if no != 0 {
+    let starts = stack(Lists.List(u32))
+    for own in slots.used() { c.room.push(&starts, own.start) }
+    let _ = c.append(Pir.Step(op = .yield), starts.used(), c.no_values(), no)
+  }
+  return true
+}
+
+// Moves the steps in the loop [at] that work out [value] in front of it. Returns `false` where they hang on what a turn
+// does, and leaves all as it is then.
+positional fn goes_before(c: &Edited.Code, value: u32, at: u32) -> bool {
+  let body = c.step(at).region
+  let steps = stack([u32; most_steps])
+  let open = stack(Lists.List(u32))
+  var count: u32 in 0..=most_steps = 0
+  c.room.push(&open, value)
+  while open.count > 0 bound nowhere {
+    let one = open.pop() else { break }
+    let maker = c.maker(one)
+    if maker == nowhere {
+      let region = (c.values.get(one) else Pir.Value()).region
+      let owner = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+      if owner != nowhere and (owner == at or c.within(owner, body)) { return false }
+      continue
+    }
+    if not c.within(maker, body) { continue }
+    let step = c.step(maker)
+    if not Edited.is_expression(step.op) or step.op == .prove or c.place(maker).region != body { return false }
+    steps[count] = maker else { return false }
+    count = min(count + 1, most_steps)
+    for v in c.reads(maker) { c.room.push(&open, v) }
+  }
+  // Each was found behind what reads it.
+  for back in 1..=count {
+    let one = steps[count - back] else { break }
+    if c.within(one, body) { c.move(one, at) }
+  }
+  return true
+}
