@@ -1,0 +1,65 @@
+/// Two structs that a loop carries. One side of a branch has them change places, and the other side gives one of them
+/// anew by a call. What the branch hands on for that one is a block that both sides write, and the end of the turn took
+/// it for the block of the turn, since nothing read that block behind the first write, which stands on the side of the
+/// call. On the other side the write came before the struct was read that changes places with it, and machine code gave
+/// one struct twice without a word.
+module BothSides
+struct S3 { m0: u64 m1: u64 m2: u64 m3: u64 m4: u64 m5: u64 m6: u64 m7: u64 }
+
+fn made(from: u64 in 0..1000) -> S3 {
+  return S3(
+    m0 = from,
+    m1 = from + 1,
+    m2 = from + 2,
+    m3 = from + 3,
+    m4 = from + 4,
+    m5 = from + 5,
+    m6 = from + 6,
+    m7 = from + 7,
+  )
+}
+
+fn is_made(s: S3, from: u64 in 0..1000) -> bool {
+  return s.m0 == from
+      and s.m1 == from + 1
+      and s.m2 == from + 2
+      and s.m3 == from + 3
+      and s.m4 == from + 4
+      and s.m5 == from + 5
+      and s.m6 == from + 6
+      and s.m7 == from + 7
+}
+
+// It calls itself, so that it stays a call.
+fn raised(s: S3, left: u32) -> S3 depth 3 bound 8 {
+  if left != 0 { return raised(s = s, left = left / 8) }
+  return made(from = min(s.m0, 899) + 100)
+}
+
+// The buffer keeps the function a call, which takes a struct by its address.
+fn all(x_in: S3, z_in: S3, other: S3, c: bool, x_is: u64 in 0..1000, z_is: u64 in 0..1000) -> u32 {
+  var x = x_in
+  var z = z_in
+  let v3 = stack([S3; 1])
+  v3[0] = x_in
+  for _ in 0..1 {
+    z = raised(s = z, left = 0)
+    if c {
+      let t = z
+      z = x
+      x = t
+    } else {
+      x = raised(s = other, left = 0)
+    }
+  }
+  var bad: u32 = 0
+  if not is_made(s = x, from = x_is) { bad = bad | 1 }
+  if not is_made(s = z, from = z_is) { bad = bad | 2 }
+  if not is_made(s = v3[0], from = 10) { bad = bad | 4 }
+  return bad
+}
+
+example {
+  all(x_in = made(from = 10), z_in = made(from = 20), other = made(from = 30), c = true, x_is = 120, z_is = 10) == 0
+  all(x_in = made(from = 10), z_in = made(from = 20), other = made(from = 30), c = false, x_is = 130, z_is = 120) == 0
+}

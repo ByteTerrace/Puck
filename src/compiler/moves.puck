@@ -250,3 +250,93 @@ example { arrives(0x9800DC, 1 << 8, false) }
 // the lowest that no move names. The first slot's value waits in it while the other one goes from slot to slot, and
 // that move must not take it as the register it goes through: it did once, and the second slot got its own value back.
 example { arrives(0xCD8BA9, 1 << 6, true) }
+
+// Where a property of vectors has the place `k`: four registers of 32 bytes and four slots of as many.
+positional fn wide_place(k: u32 in 0..8) -> Notes.Spot {
+  return if k < 4 then Notes.register(u8(16 + k)) else Notes.slot(5, -32 * i32(k - 3), 4)
+}
+
+// Where the 8-byte word `past` of a register, or of what lies at an offset from rbp, stands among those that a property
+// of vectors keeps: the general registers, four words for each vector register, the frame below rbp, and what lies at
+// rbp and above.
+positional fn wide_word(register: u8, past: u32 in 0..4) -> u32 {
+  return if register < 16 then u32(register) else 16 + 4 * (u32(register) - 16) + past
+}
+positional fn wide_word_at(disp: i32, past: u32 in 0..4) -> u32 {
+  let at = sat(disp + 8 * i32(past))
+  return if at < 0 then 80 + (u32(clamp(sat(-at), 0, 400)) >> 3) else 131 + (u32(clamp(at, 0, 72)) >> 3)
+}
+
+// The same as [arrives] for vectors of 32 bytes: each of eight places gets what the one that three bits of `drawn` name
+// held, and nothing else is another afterwards. Every value is followed word by word, so that one which is written over
+// in part shows: the room in the frame keeps a borrowed register and a ring's value side by side.
+positional fn wide_arrives(drawn: u32, free: u32, parked: bool) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let n = stack(Notes.Notes)
+  n.vexed = true
+  let moves = stack([Move; 8])
+  var count: u32 in 0..=8 = 0
+  for k in 0..8 {
+    let own = drawn >> (4 * k)
+    if own & 8 != 0 and count < 8 {
+      moves[count] = Move(to = wide_place(k), from = wide_place(own & 7))
+      count += 1
+    }
+  }
+  let fits = n.supply.run(from = &arena.source, work = () {
+    make_all(&n, &moves[0..count], Spare(free = free, parked = parked, disp = if parked then -400 else 0), false)
+  })
+
+  // What each word holds, told by the number of the one that had it first.
+  let holds = stack([u32; 144])
+  for i: u32 in 0..144 { holds[i] = i }
+  let made = n.body.used()
+  for one in made {
+    // An instruction reads all its words before it writes one.
+    let words = min(u32(one.size) / 8, 4)
+    let was = stack([u32; 4])
+    for past: u32 in 0..4 {
+      let from = (if one.b == Assembler.memory then wide_word_at(one.disp, past) else wide_word(one.b, past)) % 144
+      was[past] = holds[from]
+    }
+    for past: u32 in 0..4 {
+      if past >= words { break }
+      let to = (if one.a == Assembler.memory then wide_word_at(one.disp, past) else wide_word(one.a, past)) % 144
+      holds[to] = was[past]
+    }
+  }
+  for k: u32 in 0..8 {
+    let own = drawn >> (4 * k)
+    let from = if own & 8 != 0 then own & 7 else k
+    for past: u32 in 0..4 {
+      let at = (if k < 4 then wide_word(u8(16 + k), past) else wide_word_at(-32 * i32(k - 3), past)) % 144
+      let wanted = if from < 4 then wide_word(u8(16 + from), past) else wide_word_at(-32 * i32(from - 3), past)
+      if holds[at] != wanted { return false }
+    }
+  }
+  // What is no place keeps what it had: the general registers, the vector registers that are not free, and the frame but
+  // for the 16 words of the slots and, where there is room, its ten words.
+  for r: u32 in 0..16 { if holds[r] != r { return false } }
+  for r: u32 in 20..32 {
+    if (free >> r) & 1 != 0 { continue }
+    for past: u32 in 0..4 {
+      let at = (16 + 4 * (r - 16) + past) % 144
+      if holds[at] != at { return false }
+    }
+  }
+  for at: u32 in 80..144 {
+    let is_place = at >= 81 and at <= 96
+    let is_room = parked and at >= 121 and at <= 130
+    if not is_place and not is_room and holds[at] != at { return false }
+  }
+  return fits
+}
+property(drawn: u32, free: u32) { wide_arrives(drawn, (free & 0x30) << 16, true) }
+
+// Without room in the frame two free vector registers serve any moves, as for the general ones.
+property(drawn: u32) { wide_arrives(drawn, 0x30 << 16, false) }
+
+// The ring of four and the two slots that change places, of vectors: the one free register is the lowest that no move
+// names, and the move from slot to slot must not go through it while the first slot's value waits there.
+example { wide_arrives(0xCD8BA9, 1 << 20, true) }
