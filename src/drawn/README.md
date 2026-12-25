@@ -78,15 +78,17 @@ for structs reach:
 |---|---|
 | A part of a block is taken for another one, or the block is kept or shared too long | Yes |
 | `is_there` does not ask whether the other side of a branch still reads the block | Seldom, by `blocks`: 2 of 1,500 programs |
-| The end of a turn writes a block while an address that a branch chose may still lead to it | By `turns`: 188 of 3,000 |
-| It writes a block while a struct moved by one member is still read from it | By `turns`: 5 of 3,000 |
-| It looks for the first write on one side of a branch only | By `turns`: 10 of 3,000 |
+| The end of a turn writes a block while an address that a branch chose may still lead to it | By `turns`: 111 of 3,000 |
+| It writes a block while a struct moved by one member is still read from it | By `turns`: 4 of 3,000 |
+| It looks for the first write on one side of a branch only | By `turns`: 11 of 3,000 |
+| `is_late` does not ask whether something behind the first write reads what lay there | Seldom, by `turns`: 5 of 12,000 |
 | It does not ask what the other side of a later branch reads (`is_over` in `is_late`) | Seldom, by `turns`: 1 of 3,000 |
 | `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
 
-In [the common ends of blocks](../compiler/tails.puck) `common` joins them though a jump
-in them still asks for flags: `machines` finds it, in 2 of 1,500 programs, and `bitops`
-and `turns` do not.
+In [the common ends of blocks](../compiler/tails.puck) `machines` finds two: `common`
+joins them though a jump in them still asks for flags, or though they call different
+functions or read different tables. The second one it finds only since its arms call and
+read tables.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a
