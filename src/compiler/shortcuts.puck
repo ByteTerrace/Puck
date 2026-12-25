@@ -62,6 +62,7 @@ struct Search {
   given: Lists.List(Operations.Operand)
   copies: Lists.List(Copy)
   labels: &[u32]       // By operation the label that is put before it, or Machine.nothing.
+  fresh: Lists.List(u32)       // The operations of these labels, whose numbers come behind those of [places].
 }
 
 const no_way: Way = Way(
@@ -157,9 +158,9 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
   var changed = false
   for i: u32 in 0..n {
     firsts[i] = after.count
-    if i + 1 >= n { continue }
-    if s.ask_itself(i) { changed = true }
+    if i + 1 < n and s.ask_itself(i) { changed = true }
     let o = s.r.at(i)
+    if i + 1 >= n and o.code != .jump { continue }
     if o.code == .jump_unless {
       if let always = answered(o, s.r.uses(o), (u) { s.settled(u) }) {
         s.r.drop(i)
@@ -273,7 +274,11 @@ positional fn jump(to: i32, at: u32) -> Operations.Operation {
   return o
 }
 
-positional fn place(s: &Search, label: i32) -> u32 { return s.places[label] else 0 }
+// A path that goes back can meet a jump that has a new label by now.
+positional fn place(s: &Search, label: i32) -> u32 {
+  if let there = s.places[label] { return there }
+  return s.fresh.used()[i64(label) - length(s.places)] else 0
+}
 
 // The label at an operation, a new one if there is none.
 positional fn label(s: &Search, place: u32) -> i32 {
@@ -285,6 +290,7 @@ positional fn label(s: &Search, place: u32) -> i32 {
   let own = r.labels
   sat(r.labels += 1)
   s.labels[place] = own else { return 0 }
+  r.supply.push(&s.fresh, place)
   return wrap(i32(own))
 }
 

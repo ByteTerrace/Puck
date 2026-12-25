@@ -260,7 +260,8 @@ positional fn is_written(r: &Revisions.Revision, from: u32, to: u32, u: Operatio
   return any(for k in sat(from + 1)..to { r.defines_at(r.at(k), u.value) != none })
 }
 
-positional fn writes(o: Operations.Operation) -> bool {
+/// Whether it may write memory.
+export positional fn writes(o: Operations.Operation) -> bool {
   let c = o.code
   return c == .store
       or c == .update
@@ -270,8 +271,8 @@ positional fn writes(o: Operations.Operation) -> bool {
       or (c == .packed and (o.vector == .store or o.vector == .store_lanes))
 }
 
-// Whether it reads memory that something could write. Only [Operations.lookup] says that a read stays in a table.
-positional fn reads(r: &Revisions.Revision, o: Operations.Operation) -> bool {
+/// Whether it reads memory that something could write. Only [Operations.lookup] says that a read stays in a table.
+export positional fn reads(r: &Revisions.Revision, o: Operations.Operation) -> bool {
   return any(for u in r.uses(o) { u.value == Operations.memory })
 }
 
@@ -1502,7 +1503,7 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
     // wait there for the old value of `r`; they are no target, so the load goes in.
     unary { return if o.op == .count_ones and (size == 8 or kind == .u32) then first else 0 }
     label, jump, turn, moves, parameters, leave, call, load, store, update, atomic, address { return 0 }
-    address_of, buffer, divide, multiply_carryless, deposit, extract, enabled_state, fault { return 0 }
+    address_of, buffer, divide, multiply_carryless, deposit, extract, enabled_state, clear, fault { return 0 }
     accumulate { return 0 }
     bits {
       if size != 8 and kind != .u32 { return 0 }

@@ -257,7 +257,18 @@ export struct Cost {
   ran: u64                             // The instructions that were run for the question.
   /// Whether a call counts as the call alone, and not what the function takes that it calls.
   is_alone: bool
+  /// Whether functions were met that call each other, or themselves, of whose calls nobody said how many there are
+  /// ([tell]), while the usual time was asked for. It has all that their limit allows then, which says little.
+  is_deep: bool
+  /// Whether a loop had all the turns that its limit allows, though data can end it sooner, while the usual time was
+  /// asked for.
+  is_limited: bool
+  passes: &[u64]                       // By function how often it was called where that was counted,
+  entries: &[u64]                      // and by cycle of calls how often from outside of that, or 0.
 }
+
+/// How often the function [from] called [to], both by their symbols. For a call from outside of the code [from] is 0.
+export struct Passes { from: u32 to: u32 times: u64 }
 
 // ---- Opening
 
@@ -308,6 +319,8 @@ export fn open_beside(c: &Cost, of: &Cost, by: &Pages.System) -> bool {
   c.placed_at = of.placed_at
   c.begins = of.begins
   c.calls = of.calls
+  c.passes = of.passes
+  c.entries = of.entries
   c.is_shared = of.is_shared
   c.cores = of.cores
   if not c.arena.open(by = &by, first = 1 << 26) { return false }
@@ -327,6 +340,25 @@ positional fn begin_lists(c: &Cost) {
   c.room.push(&c.flips, Flip(number = 0, before = 0))
 }
 
+/// Says how often functions called each other in the runs that counted the branches and turns of the code. A function
+/// that calls itself then takes as many calls as there were for each one from outside, and not all that its limit
+/// allows.
+export positional fn tell(c: &Cost, passes: [Passes]) {
+  c.passes = c.room.zeros(length(c.placed))
+  c.entries = c.room.zeros(length(c.placed) + 1)
+  for one in passes {
+    let to = c.place_of(one.to) else { continue }
+    let called = c.placed[to] else { continue }
+    let own = c.passes[to] else { continue }
+    c.passes[to] = sat(own + one.times) else { continue }
+    let cycle = called.cycle
+    if cycle == 0 { continue }
+    if let from = c.place_of(one.from) { if let by = c.placed[from] { if by.cycle == cycle { continue } } }
+    let had = c.entries[cycle] else { continue }
+    c.entries[cycle] = sat(had + one.times) else { continue }
+  }
+}
+
 /// Gives back what [open] or [open_beside] took.
 export fn close(c: &Cost) {
   c.work_arena.close()
@@ -344,6 +376,8 @@ export fn renew(c: &Cost, elements: u64, turns: u64) {
   c.is_unknown = false
   c.is_endless = false
   c.is_turned = false
+  c.is_deep = false
+  c.is_limited = false
   c.is_enough = false
   c.is_tired = false
   c.ran = 0
@@ -1288,8 +1322,8 @@ positional fn forget_calls(c: &Cost, count: u32) {
   }
 }
 
-// Runs a function until it returns. On a cycle of calls each function is run once, and the dearest one stands for every
-// call that the limits of the cycle allow.
+// Runs a function until it returns. On a cycle of calls each function is run once and stands for as many calls as were
+// counted ([tell]), or the dearest one for every call that the limits of the cycle allow.
 positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound most_calls {
   let own = c.placed[place] else { return way }
   sat(c.open_calls += 1)
@@ -1303,6 +1337,15 @@ positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound m
   let weighed = c.weighed_of(way)
   let spent = c.spent_of(way)
   let logs = c.logs
+  let entries = if c.longest then 0 else (c.entries[own.cycle] else 0)
+  if entries != 0 {
+    c.cycle = own.cycle
+    let made = c.counted(place, way, entries, before, weighed, spent)
+    c.cycle = outer
+    sat(c.open_calls -= 1)
+    return made
+  }
+  if not c.longest { c.is_deep = true }
   let met = c.met
   c.cycle = own.cycle
   c.logs = false
@@ -1337,6 +1380,50 @@ positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound m
   if logs and more > 0 {
     let one = Spent(cycles = 0, times = sat(calls * 65536), before = c.spent_of(made), line = 0, since = spent)
     c.set_spent(made, c.room.put(&c.spent, one))
+  }
+  return made
+}
+
+// The same for the cycle of calls of the function at [place], which was entered so many times from outside: that call
+// runs from the state [way] on, which took [before] cycles and [weighed] until here, and what the others take is added.
+positional fn counted(
+  c: &Cost,
+  place: u32,
+  way: u32,
+  entries: u64,
+  before: u64,
+  weighed: u64,
+  spent: u32,
+) -> u32 depth deepest bound most_calls {
+  let cycle = c.cycle
+  let logs = c.logs
+  c.logs = false
+  var all: u64 = 0
+  var missed: u64 = 0
+  for k in 0..length(c.placed) {
+    let one = c.placed[k] else { break }
+    let times = c.passes[k] else 0
+    if k == place or one.cycle != cycle or not one.stands or times == 0 { continue }
+    let after = c.run(k, c.copy(way))
+    let part = share_of(65536, times, max(entries, 1))
+    sat(all += part_of(sat(c.cycles_of(after) - before), part, 16))
+    sat(missed += part_of(sat(c.weighed_of(after) - weighed), part, 16))
+    c.drop(after)
+  }
+  c.logs = logs
+  let made = c.run(place, way)
+  let took: u64 = sat(c.cycles_of(made) - before)
+  let by: u64 = sat(c.weighed_of(made) - weighed)
+  let more: u64 = sat(share_of(65536, c.passes[place] else 0, max(entries, 1)) - 65536)
+  sat(all += part_of(took, more, 16))
+  sat(missed += part_of(by, more, 16))
+  if let to = &c.state(made)[0] { Pipelines.count(&to, all, missed) }
+  if logs and all > 0 {
+    let times = sat(65536 + share_of(65536, all, max(took, 1)))
+    c.set_spent(
+      made,
+      c.room.put(&c.spent, Spent(cycles = 0, times = times, before = c.spent_of(made), line = 0, since = spent)),
+    )
   }
   return made
 }
@@ -1482,6 +1569,8 @@ positional fn rounds(
         c.is_turned = true
         data = true
         if c.turns != 0 { turns = clamp(c.turns, 2, max(turns, 2)) }
+      } else if not c.longest and any(for k in tests..c.tests.count { c.is_open_end(k) }) {
+        c.is_limited = true
       }
     }
     // The usual way through a turn can miss the jump that ends the loop, which then stands on a rarer one. The loop ends
@@ -1744,6 +1833,12 @@ positional fn is_always(c: &Cost, loop: Loop, tests: u32, which: u32, only: bool
     c.room.push(&c.waiting, falls)
   }
   return true
+}
+
+// Whether nobody knows when the test [which] ends its loop.
+positional fn is_open_end(c: &Cost, which: u32) -> bool {
+  let test = c.tests.get(which) else { return false }
+  return not test.faults and test.until == greatest(u64)
 }
 
 positional fn loosened(c: &Cost, loose: u32, name: i64) -> Pipelines.Loosened? {
@@ -2055,7 +2150,11 @@ positional fn put_line(c: &Cost, to: &Lists.List(Line), statement: u32, cycles: 
 
 // The picoseconds of [code], a function that calls none, with so many elements, as [about] says them, or with what is
 // [told] of its places.
-positional fn alone(code: [u8], elements: u64, told: [Linker.Told]) -> u64 {
+positional fn alone(code: [u8], elements: u64, told: [Linker.Told]) -> u64 { return within(code, elements, told, 0, 0) }
+
+// The same for one that calls itself up to [limit] times, if that is not 0, and was counted to do so [calls] times for
+// each call from outside, or 0 if nobody counted.
+positional fn within(code: [u8], elements: u64, told: [Linker.Told], limit: u64, calls: u64) -> u64 {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1048576]))
   let c = stack(Cost)
@@ -2074,9 +2173,20 @@ positional fn alone(code: [u8], elements: u64, told: [Linker.Told]) -> u64 {
   c.graph_of = c.room.zeros(1)
   c.calls = c.room.zeros(2)
   c.begin_lists()
+  if limit != 0 {
+    c.placed_at = stack([0u32, 1])
+    c.begins[0] = 1 else { return 0 }
+    placed[0].cycle = 1
+    c.calls[1] = limit else { return 0 }
+    // Three from outside, each of which led to as many.
+    if calls != 0 {
+      c.tell([Passes(from = 0, to = 1, times = 3), Passes(from = 1, to = 1, times = sat(sat(3 * calls) - 3))])
+    }
+  }
   c.renew(elements = elements, turns = 0)
   let time = c.about(0)
-  return if c.is_wrong or (elements != 0 and not c.is_unknown) then 0 else time
+  let is_known = (elements == 0 or c.is_unknown) and c.is_deep == (limit != 0 and calls == 0)
+  return if c.is_wrong or not is_known then 0 else time
 }
 
 // A loop costs the same whatever stands in front of it. This one copies words of 32 bits. No two of its turns in a row
@@ -2147,4 +2257,15 @@ example {
       ])
   }
   each[0] > 0 and each[1] > 2 * each[0]
+}
+
+// A function that calls itself, whose limit allows 1000 calls: it takes as many as were counted for each one from
+// outside. Where nobody counted, the time says so.
+example {
+  // test rdi, rdi; je end; sub rdi, 1; call itself; end: ret
+  let code: [u8] = [0x48, 0x85, 0xFF, 0x74, 0x09, 0x48, 0x83, 0xEF, 0x01, 0xE8, 0xF2, 0xFF, 0xFF, 0xFF, 0xC3]
+  let few_calls = within(code, 0, [], 1000, 5)
+  let more_calls = within(code, 0, [], 1000, 20)
+  let all_calls = within(code, 0, [], 1000, 0)
+  few_calls > 0 and more_calls > 3 * few_calls and more_calls < 5 * few_calls and all_calls > 40 * more_calls
 }

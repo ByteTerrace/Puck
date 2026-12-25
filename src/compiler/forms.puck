@@ -359,10 +359,43 @@ export enum Form: u16 {
   broad_lookup = 306
   broad_pairs_bytes = 307
   broad_multiply_halves = 308
+  // Shifts by a count for each lane.
+  whole_shift_left_each = 309
+  whole_shift_right_each = 310
+  whole_shift_right_each_signed = 311
+  broad_shift_left_each = 312
+  broad_shift_right_each = 313
+  broad_shift_right_each_signed = 314
+  broad_rotate_each = 315
+  // The sum with a carry of which the flag of another one hears nothing.
+  over_apart = 316
+  over_other = 317
+  // Counts a turn down in rcx, and no flag hears of it.
+  count_apart = 318
+  whole_words_and = 319
+  whole_words_or = 320
+  whole_words_xor = 321
+  broad_words_and = 322
+  broad_words_or = 323
+  broad_words_xor = 324
+  whole_upper = 325
+  whole_upper_signed = 326
+  broad_upper = 327
+  broad_upper_signed = 328
+  whole_odd = 329
+  broad_zeros_above = 330
+  whole_floats = 331
+  whole_roots = 332
+  broad_roots = 333
+  whole_doubles = 334
+  whole_roots_of_words = 335
+  broad_roots_of_words = 336
+  whole_less_if_over = 337
+  broad_less_if_over = 338
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 309
+export const named: u32 = 339
 
 positional struct Named { form: Form text: [u8] }
 
@@ -752,7 +785,57 @@ const texts: [Named] = [
   (.word_pack, "movq x b; movq y a; pshufb.16 x x y; movq d x"),
   (.broad_lookup, "pshufb.64 d a b"),
   (.broad_pairs_bytes, "pmaddubsw.64 d a b"),
-  (.broad_multiply_halves, "pmuludq.64 d a b")
+  (.broad_multiply_halves, "pmuludq.64 d a b"),
+  (.whole_shift_left_each, "psllvd+.32 d a b"),
+  (.whole_shift_right_each, "psrlvd+.32 d a b"),
+  (.whole_shift_right_each_signed, "psravd.32 d a b"),
+  (.broad_shift_left_each, "psllvw+.64 d a b"),
+  (.broad_shift_right_each, "psrlvw+.64 d a b"),
+  (.broad_shift_right_each_signed, "psravw+.64 d a b"),
+  (.broad_rotate_each, "prolvd+.64 d a b"),
+  (.over_apart, "take d a b; adcx d b"),
+  (.over_other, "take d a b; adox d b"),
+  (.count_apart, "lea d [a+n]; mov rcx d"),
+  (.whole_words_and, "extracti128.32 x a 1; pand.16 x x a; pshufd.16 y x 0x4E; pand.16 x x y; movq d x"),
+  (.whole_words_or, "extracti128.32 x a 1; por.16 x x a; pshufd.16 y x 0x4E; por.16 x x y; movq d x"),
+  (.whole_words_xor, "extracti128.32 x a 1; pxor.16 x x a; pshufd.16 y x 0x4E; pxor.16 x x y; movq d x"),
+  (
+    .broad_words_and,
+    "extracti64x4.64 x a 1; pandd.32 x x a; extracti128.32 y x 1; pand.16 x x y; pshufd.16 y x 0x4E; pand.16 x x y; movq d x"
+  ),
+  (
+    .broad_words_or,
+    "extracti64x4.64 x a 1; pord.32 x x a; extracti128.32 y x 1; por.16 x x y; pshufd.16 y x 0x4E; por.16 x x y; movq d x"
+  ),
+  (
+    .broad_words_xor,
+    "extracti64x4.64 x a 1; pxord.32 x x a; extracti128.32 y x 1; pxor.16 x x y; pshufd.16 y x 0x4E; pxor.16 x x y; movq d x"
+  ),
+  (.whole_upper, "pmulhuw.32 d a b"),
+  (.whole_upper_signed, "pmulhw.32 d a b"),
+  (.broad_upper, "pmulhuw.64 d a b"),
+  (.broad_upper_signed, "pmulhw.64 d a b"),
+  (.whole_odd, "pblendd.32 d a b 0xAA"),
+  (.broad_zeros_above, "plzcntd+.64 d a"),
+  (.whole_floats, "cvtdq2ps.32 d a"),
+  // The number next to the root is the root or one more. `x - n * n` then lies so near to zero that its top bit is the
+  // sign. No conversion or root is off by more than its rounding, which is the same on every processor (IEEE 754).
+  (
+    .whole_roots,
+    "psrld.32 x a 16; cvtdq2ps.32 x x; mulps.32 x x c; pand.32 y a b; cvtdq2ps.32 y y; addps.32 x x y; sqrtps.32 x x; cvtps2dq.32 x x; pminud.32 x x b; pmulld.32 y x x; psubd.32 y a y; psrld.32 y y 31; psubd.32 d x y"
+  ),
+  (
+    .broad_roots,
+    "cvtudq2ps.64 x a; sqrtps.64 x x; cvtps2dq.64 x x; pminud.64 x x b; pmulld.64 y x x; psubd.64 y a y; psrld.64 y y 31; psubd.64 d x y"
+  ),
+  (
+    .whole_doubles,
+    "psrlq.32 x a 32; por.32 x x c; subpd.32 x x c; pblendd.32 y a b 0xAA; subpd.32 y y b; addpd.32 d x y"
+  ),
+  (.whole_roots_of_words, "sqrtpd.32 x a; minpd.32 x x b; addpd.32 x x c; pxor.32 d x c"),
+  (.broad_roots_of_words, "cvtuqq2pd.64 x a; sqrtpd.64 x x; minpd.64 x x b; cvttpd2uqq.64 d x"),
+  (.whole_less_if_over, "pmuludq.32 y b b; psubq.32 y a y; psrlq.32 y y 63; psubq.32 d b y"),
+  (.broad_less_if_over, "pmuludq.64 y b b; psubq.64 y a y; psrlq.64 y y 63; psubq.64 d b y")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

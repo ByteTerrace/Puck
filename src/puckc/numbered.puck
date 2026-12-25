@@ -15,6 +15,7 @@ import Sorts
 import Spans
 import Stores
 import Symbols
+import Systems
 import Texts
 import Uses
 import Views
@@ -118,7 +119,7 @@ positional fn compile(
 ) -> bool {
   let r = &a.table.room
   let w = stack(Images.Work)
-  if not w.open(by = &m.system, system = if Shell.system == "win" then .windows else .linux) { return false }
+  if not w.open(by = &m.system, system = Systems.own) { return false }
   w.begin(name)
   w.add(&own, true, [])
   let roots = stack(Lists.List([u8]))
@@ -375,9 +376,7 @@ positional fn name_twice(a: &Answers.Answer, most: u32) {
     if value != "" { r.push(&all, Named(worth = value, page = n.page, name = n.of)) }
   }
   let sorted = &all.used()[0..all.count] else { return }
-  let scratch: &[u32] = r.zeros(2 * length(sorted))
-  if 2 * length(sorted) > length(scratch) { r.mark_short() return }
-  Sorts.sort_with_scratch(items = &sorted, scratch = &scratch, less = (x, y) { is_named_before(x, y) })
+  r.sort(items = &sorted, less = (x, y) { is_named_before(x, y) })
   let groups = stack(Lists.List(Spans.Span))
   for k in 0..u32(min(length(sorted), 1 << 24)) {
     let last = groups.get(groups.count - 1) else Spans.Span()
@@ -391,8 +390,7 @@ positional fn name_twice(a: &Answers.Answer, most: u32) {
   let count = count(for x in groups.used() where x.count > 1)
   if count == 0 { return }
   let order = &groups.used()[0..groups.count] else { return }
-  if 2 * length(order) > length(scratch) { r.mark_short() return }
-  Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) { x.count > y.count })
+  r.sort(items = &order, less = (x, y) { x.count > y.count })
   a.say("\nThe numbers that more than one constant names (")
   a.say(Columns.grouped(&r, count))
   a.say("). Each constant has its own row under `puckc uses constants`:\n")

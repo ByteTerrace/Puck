@@ -1,0 +1,51 @@
+/// The trials of `src/std/net`, `src/azure` and `src/aws` in a page, against the stand-ins that `nettrials serve` keeps
+/// open. Each door is an address of its own, so all of it goes through the rules of the browser for other origins
+/// (CORS).
+raw module PageTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureChains, AzureSignatures, AzureTools, AzureTrials, BlobStand, Bytes, Cpu, Credentials, Entra, EntraStand, CloudStand, Exchanges, Faults, Gates, Heaps, Jobs, Jwts, KeyVaults, ManagedIdentities, Memory, Os, PageSide, Pages, Pkce, S3, Secrets, SecretsManager, Stands, Storage, StorageTrials, Surroundings, ThingStand, TrialRuns, VectorTrials, Wires
+import AwsTrials
+import AzureTrials
+import Jobs
+import Lists
+import Os
+import PageSide
+import Stands
+import Surroundings
+import TrialRuns
+import VectorTrials
+
+entry(start: ptr) -> u32 {
+  PageSide.begin()
+  let base = &Jobs.open_base()[0] else { return 2 }
+  let side = &Jobs.open(&base)[0] else { return 2 }
+  let word = stack([u8; 1024])
+  let origins: &[[u8]] = base.room.zeros(Stands.doors)
+  for i in 0..u32(min(length(origins), 7)) {
+    origins[i] = base.room.copy(Os.argument(start = start, index = i, to = &word) else "")
+  }
+  let r = stack(TrialRuns.Run(
+    origins = origins,
+    folder = "",
+    side = address(side),
+    is_small = true,
+    spoken = Lists.List(memory = []),
+    names = Lists.List(memory = []),
+  ))
+  // The page comes back here from the sign-in for which it left.
+  if side.variable("PHASE") == "2" {
+    AzureTrials.arrived(&r)
+  } else {
+    VectorTrials.all(&r)
+    AzureTrials.page(&r)
+    AwsTrials.page(&r)
+    AzureTrials.leaves(&r)
+  }
+  side.begin()
+  Surroundings.say(side.room.joined([
+    "\n",
+    side.room.decimal(r.good),
+    " held, ",
+    side.room.decimal(r.bad),
+    " did not.\n"
+  ]))
+  return if r.bad == 0 then 0 else 1
+}

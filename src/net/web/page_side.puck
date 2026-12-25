@@ -1,0 +1,204 @@
+/// The table of [Surroundings] for a page of the web: `fetch` in place of connections, the ciphers of the browser
+/// (WebCrypto), and a window, a frame or the page itself for a sign-in. [net.js](net.js) has the functions behind it.
+///
+///     PageSide.begin()
+///
+/// at the start of a program is all that the modules of `src/std/net`, and those of the services on top of them, need.
+/// What a page must not have is missing here: a private key, a program of the visitor and a door for others. The module
+/// is raw because the table has addresses.
+raw module PageSide
+import Os
+import Pages
+import Surroundings
+
+foreign sysv "net" {
+  fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32) -> u64
+  fn answer_of(number: u64, to: ptr, room: u64) -> i64
+  fn more_of(number: u64, to: ptr, room: u64) -> i64
+  fn end_fetch(number: u64)
+  fn hmac_sha256(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
+  fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64) -> i64
+  fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
+}
+
+foreign sysv "page" { fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32 }
+
+fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
+
+/// Hands the functions of the page to [Surroundings].
+export fn begin() {
+  let at = Os.reserve(bytes = size(Surroundings.Table))
+  if at == null { return }
+  let t = &Surroundings.Table(at)
+  t.is_page = true
+  Surroundings.put(&t, .memory, address(memory))
+  Surroundings.put(&t, .now, address(now))
+  Surroundings.put(&t, .seconds, address(seconds))
+  Surroundings.put(&t, .sleep, address(sleep))
+  Surroundings.put(&t, .random, address(random))
+  Surroundings.put(&t, .variable, address(variable))
+  Surroundings.put(&t, .wait, address(wait))
+  Surroundings.put(&t, .wake, address(wake))
+  Surroundings.put(&t, .thread, address(thread))
+  Surroundings.put(&t, .file_open, address(open_file))
+  Surroundings.put(&t, .file_size, address(size_of))
+  Surroundings.put(&t, .file_read, address(read_at))
+  Surroundings.put(&t, .file_write, address(write_at))
+  Surroundings.put(&t, .file_close, address(close_file))
+  Surroundings.put(&t, .file_keep, address(keep_file))
+  Surroundings.put(&t, .file_remove, address(remove_file))
+  Surroundings.put(&t, .file_move, address(move_file))
+  Surroundings.put(&t, .fetch, address(fetch))
+  Surroundings.put(&t, .fetched, address(fetched))
+  Surroundings.put(&t, .fetch_read, address(fetch_read))
+  Surroundings.put(&t, .fetch_end, address(fetch_end))
+  Surroundings.put(&t, .hmac, address(hmac))
+  Surroundings.put(&t, .ask, address(visit))
+  Surroundings.put(&t, .keep, address(keep))
+  Surroundings.put(&t, .say, address(say))
+  Surroundings.take(at)
+}
+
+positional fn text(at: ptr, count: u64) -> [u8] {
+  return view_from_pointer([u8], at, if at == null then 0 else min(count, greatest(u32)))
+}
+
+positional fn space_at(at: ptr, count: u64) -> &[u8] {
+  return view_from_pointer(&[u8], at, if at == null then 0 else min(count, greatest(u32)))
+}
+
+fn now() -> u64 { return Os.now_ns() }
+
+fn seconds() -> u64 { return Os.unix_seconds() }
+
+fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
+
+fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
+
+fn variable(name: ptr, to: ptr, space: u64) -> i64 {
+  let all = stack([u8; 1024])
+  let value = Os.variable(name = name, to = &all) else { return -1 }
+  let room = &space_at(to, space)
+  if length(value) > length(room) { return -1 }
+  for i in 0..length(value) { room[i] = value[i] }
+  return i64(length(value))
+}
+
+fn wait(at_word: ptr, expected: u32, time: u64) {
+  let _ = Os.wait_u32(at = at_word, expected = expected, timeout = time)
+}
+
+fn wake(at_word: ptr, count: u32) { Os.wake(at = at_word, count = count) }
+
+// ---- Threads
+
+// The stacks of threads that have ended are taken again. A page never gives memory back, and an upload begins several.
+const most_stacks: u32 = 32
+
+struct Stack { top: ptr bytes: u64 is_free: bool start: ptr given: ptr }
+
+struct Stacks { all: [Stack; 32] count: u32 }
+
+cell stacks
+
+foreign puck { fn runs(given: ptr) -> u32 }
+
+fn thread(start: ptr, given: ptr, bytes: u64) -> u32 {
+  if load(ptr, address(stacks)) == null {
+    let at = Os.reserve(bytes = size(Stacks))
+    if at == null { return 0 }
+    store(ptr, address(stacks), at)
+  }
+  let own = &Stacks(load(ptr, address(stacks)))
+  let wanted = (max(min(bytes, 1 << 26), 65536) + 15) & ~15u64
+  for i in 0..most_stacks {
+    let one = &own.all[i]
+    if one.top != null and not (one.is_free and one.bytes >= wanted) { continue }
+    if one.top == null {
+      let at = Os.reserve(bytes = wanted)
+      if at == null { return 0 }
+      one.top = at + wanted
+      one.bytes = wanted
+    }
+    one.is_free = false
+    one.start = start
+    one.given = given
+    return begin_thread(start = address(run), given = address(one), stack = one.top)
+  }
+  return if Os.thread(start = start, given = given, stack = bytes) then 1 else 0
+}
+
+// Threads take turns here, so nobody begins one on this stack before this has returned.
+fn run(given: ptr) -> u32 {
+  let one = &Stack(given)
+  let code = runs(at = one.start, given = one.given)
+  one.is_free = true
+  return code
+}
+
+// ---- Files, which the page has in its memory
+
+fn open_file(path: ptr, how: u32) -> u64 {
+  if how == 0 { return Os.open_read(path = path) }
+  if how == 1 { let _ = Os.remove(path = path) }
+  return Os.open_over(path = path)
+}
+
+fn size_of(file: u64) -> i64 {
+  let size = Os.file_size(file = file) else { return -1 }
+  return i64(size) else -1
+}
+
+fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
+  if place > 0x7FFFFFFFFFFFFFFF or not Os.seek(file = file, at = place) { return -1 }
+  let got = Os.read(file = file, to = &space_at(bytes, count)) else { return -1 }
+  return i64(got) else -1
+}
+
+fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
+  if place > 0x7FFFFFFFFFFFFFFF or not Os.seek(file = file, at = place) { return -1 }
+  return if Os.write(file = file, bytes = text(bytes, count)) then (i64(count) else -1) else -1
+}
+
+fn close_file(file: u64) { Os.close(file = file) }
+
+fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
+  let _ = Os.remove(path = path)
+  let file = Os.open_new(path = path)
+  if file == 0 { return 0 }
+  let is_done = Os.write(file = file, bytes = text(bytes, count))
+  Os.close(file = file)
+  return if is_done then 1 else 0
+}
+
+fn remove_file(path: ptr) -> u32 { return if Os.remove(path = path) then 1 else 0 }
+
+fn move_file(from: ptr, to: ptr) -> u32 { return if Os.replace(from = from, to = to) then 1 else 0 }
+
+// ---- What the browser does
+
+fn fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32) -> u64 {
+  return begin_fetch(head = head, count = count, body = body, body_count = body_count, patience = patience)
+}
+
+fn fetched(number: u64, to: ptr, space: u64) -> i64 { return answer_of(number = number, to = to, room = space) }
+
+fn fetch_read(number: u64, to: ptr, space: u64) -> i64 { return more_of(number = number, to = to, room = space) }
+
+fn fetch_end(number: u64) { end_fetch(number = number) }
+
+fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
+  return hmac_sha256(key = key, key_count = key_count, data = data, count = count, to = to)
+}
+
+fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64) -> i64 {
+  return go(how = how, url = url, count = count, back = back, back_count = back_count, to = to, room = space)
+}
+
+fn keep(how: u32, name: ptr, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+  return kept(how = how, name = name, text = bytes, count = count, to = to, room = space)
+}
+
+fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
+  return if Os.warn(text = text(bytes, count)) then 1 else 0
+}

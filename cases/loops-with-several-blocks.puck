@@ -1,0 +1,423 @@
+/// Long loops do two or four blocks a turn, single blocks behind them and then a last one. Every length up to 300
+/// comes, at each of eight places in a buffer, and lengths around those from which on numbers of 8 and 16 bits go that
+/// way. What the loops say is held against the same worked out one number after the other in an order that no lanes
+/// have ([beside]). Some of the numbers end where memory does or begin there, as in `LoopsWhereMemoryEnds`.
+raw module LoopsWithSeveralBlocks
+import Views
+
+// ---- What the lanes gather and find
+
+fn sum_of(v: [T]) -> T where T in u8, u16, u32, u64 {
+  var all: T = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+
+fn most_of(v: [T]) -> T where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  var all = least(T)
+  for it in v { all = max(all, it) }
+  return all
+}
+
+fn least_of(v: [T]) -> T where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  var all = greatest(T)
+  for it in v { all = min(all, it) }
+  return all
+}
+
+// The greatest of those that are no greater than [x], which takes two steps from block to block.
+fn most_up_to(v: [T], x: T) -> T where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  var all = least(T)
+  for it in v { if it <= x { all = max(all, it) } }
+  return all
+}
+
+fn count_above(v: [T], x: T) -> u32 where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  return count(for it in v where it > x)
+}
+
+fn ones_of(v: [T]) -> u64 where T in u8, u16, u32, u64 {
+  var all: u64 = 0
+  for it in v { all = wrap(all + popcount(u64(it))) }
+  return all
+}
+
+fn first_of(v: [T], x: T) -> u32 where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  return first_position(for it in v where it == x) else 0xFFFFFFFF
+}
+
+fn meets(a: [T], b: [T]) -> bool where T in u8, u16, u32, u64 {
+  return any(for i in 0..min(length(a), length(b)) { a[i] & b[i] != 0 })
+}
+
+// ---- What they store
+
+fn set_all(to: &[T], x: T) where T in u8, u16, u32, u64, i8, i16, i32, i64 { for i in 0..length(to) { to[i] = x } }
+fn raise(to: &[T], x: T) where T in u8, u16, u32, u64 { for i in 0..length(to) { to[i] = wrap(to[i] + x) } }
+fn hold(to: &[T], a: T, b: T) where T in u8, u16, u32, u64, i8, i16, i32, i64 where a <= b {
+  for i in 0..length(to) { to[i] = clamp(to[i], a, b) }
+}
+fn take(to: &[T], from: [T]) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  for i in 0..min(length(to), length(from)) { to[i] = from[i] }
+}
+fn take_down(to: &[T], from: [T]) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  let n = min(length(to), length(from))
+  for k in 0..n { to[n - 1 - k] = from[n - 1 - k] }
+}
+fn add(to: &[T], b: [T]) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  for i in 0..min(length(to), length(b)) { to[i] = sat(to[i] + b[i]) }
+}
+fn add_both(to: &[T], a: [T], b: [T]) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  for i in 0..min(length(to), length(a), length(b)) { to[i] = sat(a[i] + b[i]) }
+}
+fn add_down(to: &[T], b: [T]) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  let n = min(length(to), length(b))
+  for k in 0..n { to[n - 1 - k] = sat(to[n - 1 - k] + b[n - 1 - k]) }
+}
+
+// The number [k] of [n] in another order: each two that lie beside each other have changed places.
+fn beside(k: u32, n: u32) -> u32 in 0..n where k < n {
+  let other = k ^ 1
+  if other < n { return other }
+  return k
+}
+
+fn draw(to: &[T], seed: u64) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  for i in 0..length(to) {
+    let one: u64 = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15)
+    to[i] = wrap(one >> 11)
+  }
+}
+
+// What the numbers [v] give one after the other, and whether the loops say the same.
+fn gathers(v: [T], x: T) -> bool where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  let n = u32(length(v)) else { return false }
+  var top = least(T)
+  var low = greatest(T)
+  var held = least(T)
+  var above: u32 = 0
+  var first: u32 = 0xFFFFFFFF
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it = v[at]
+    top = max(top, it)
+    low = min(low, it)
+    if it <= x { held = max(held, it) }
+    if it > x { wrap(above += 1) }
+    if it == x { first = min(first, at) }
+  }
+  return most_of(v = v) == top
+      and least_of(v = v) == low
+      and most_up_to(v = v, x = x) == held
+      and count_above(v = v, x = x) == above
+      and first_of(v = v, x = x) == first
+}
+
+fn adds_up(v: [T], w: [T]) -> bool where T in u8, u16, u32, u64 where length(w) == length(v) {
+  let n = u32(length(v)) else { return false }
+  var all: T = 0
+  var ones: u64 = 0
+  var meet = false
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    all = wrap(all + v[at])
+    ones = wrap(ones + popcount(u64(v[at])))
+    if v[at] & w[at] != 0 { meet = true }
+  }
+  return sum_of(v = v) == all and ones_of(v = v) == ones and meets(a = v, b = w) == meet
+}
+
+// Whether each place of [to] holds what it should behind each of the loops that store.
+fn stores(
+  to: &[T],
+  a: [T],
+  b: [T],
+  x: T,
+) -> bool where T in u8, u16, u32, u64, i8, i16, i32, i64 where length(a) == length(to) and length(b) == length(to) {
+  let n = u32(length(to)) else { return false }
+  take(to = &to, from = a)
+  for k in 0..n { if to[beside(k = k, n = n)] != a[beside(k = k, n = n)] { return false } }
+  add(to = &to, b = b)
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    if to[at] != sat(a[at] + b[at]) { return false }
+  }
+  take_down(to = &to, from = b)
+  for k in 0..n { if to[beside(k = k, n = n)] != b[beside(k = k, n = n)] { return false } }
+  add_down(to = &to, b = a)
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    if to[at] != sat(a[at] + b[at]) { return false }
+  }
+  set_all(to = &to, x = x)
+  for k in 0..n { if to[beside(k = k, n = n)] != x { return false } }
+  add_both(to = &to, a = a, b = b)
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    if to[at] != sat(a[at] + b[at]) { return false }
+  }
+  hold(to = &to, a = min(x, 3), b = max(x, 3))
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    if to[at] != clamp(sat(a[at] + b[at]), min(x, 3), max(x, 3)) { return false }
+  }
+  return true
+}
+
+// ---- Every length at every place
+
+const long: u32 = 300
+const room: u32 = long + 24
+
+fn tries(n: u32 in 0..=long, at: u32 in 0..8, x: T) -> bool where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  let a = stack([T; room])
+  let b = stack([T; room])
+  let to = stack([T; room])
+  draw(to = a, seed = wrap(u64(n) * 8 + at))
+  draw(to = b, seed = wrap(~u64(n) * 8 + at))
+  let own = &a[at..at + n]
+  if n != 0 { own[wrap(n * 7 + at) % n] = x }
+  for i in 0..room { to[i] = 99 }
+  if not gathers(v = own, x = x) { return false }
+  if not stores(to = &to[at..at + n], a = own, b = b[7 - at..7 - at + n], x = x) { return false }
+  return all(for i in 0..room where i < at or i >= at + n { to[i] == 99 })
+}
+
+property(n: u32 in 0..=long, at: u32 in 0..8) { tries(n = n, at = at, x = 77i32) }
+property(n: u32 in 0..=long, at: u32 in 0..8) { tries(n = n, at = at, x = 77u64) }
+
+fn sums(n: u32 in 0..=long, at: u32 in 0..8, x: T) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; room])
+  let b = stack([T; room])
+  draw(to = a, seed = wrap(u64(n) * 8 + at))
+  let own = a[at..at + n]
+  // One bit that both have, somewhere, or none.
+  if n % 3 != 0 { b[at + wrap(n * 5 + at) % n] = x }
+  return adds_up(v = own, w = b[at..at + n])
+}
+property(n: u32 in 0..=long, at: u32 in 0..8) {
+  sums(n = n, at = at, x = 1u32) and sums(n = n, at = at, x = 1u64)
+}
+
+// ---- The ends of memory
+
+const most: u32 = 2200
+
+// The last [n] numbers of [v], or its first ones.
+fn part_of(v: [T], n: u32, ends: bool) -> &[T] where T in u8, u16, u32, u64, i8, i16, i32, i64 where n <= length(v)
+    and length(result) == n {
+  let from = if ends then sat(length(v) - n) else 0
+  return view_from_pointer(&[T], address(v) + from * size(T), n)
+}
+
+// Bytes and numbers of 16 bits go in several blocks only from some more on: [n] of them at an end of [v].
+fn holds_at(
+  v: [u8],
+  n: u32 in 0..=most,
+  ends: bool,
+  x: T,
+) -> bool where T in u8, u16, u32, u64, i8, i16, i32, i64 where length(v) >= most {
+  let all = view_from_pointer([T], address(v) + length(v) % size(T), length(v) / size(T))
+  let count = min(n, length(all), most)
+  let own = part_of(v = all, n = count, ends = ends)
+  let a = stack([T; most])
+  let b = stack([T; most])
+  draw(to = a[0..count], seed = n)
+  draw(to = b[0..count], seed = ~u64(n))
+  return gathers(v = own, x = x) and stores(to = &own, a = a[0..count], b = b[0..count], x = x)
+}
+
+property(v: [u8; most], n: u32 in 0..=most, ends: bool, x: u8, kind: u32 in 0..8) {
+  match kind {
+    0 { holds_at(v = v, n = n, ends = ends, x = x) }
+    1 { holds_at(v = v, n = n, ends = ends, x = i8(x / 2)) }
+    2 { holds_at(v = v, n = n, ends = ends, x = u16(x)) }
+    3 { holds_at(v = v, n = n, ends = ends, x = i16(x)) }
+    4 { holds_at(v = v, n = n, ends = ends, x = u32(x)) }
+    5 { holds_at(v = v, n = n, ends = ends, x = i32(x)) }
+    6 { holds_at(v = v, n = n, ends = ends, x = u64(x)) }
+    else { holds_at(v = v, n = n, ends = ends, x = i64(x)) }
+  }
+}
+
+// Around the lengths at which bytes and numbers of 16 bits begin to go so.
+property(v: [u8; most], more: u32 in 0..150, ends: bool, x: u8, kind: u32 in 0..4) {
+  match kind {
+    0 { holds_at(v = v, n = 1020 + more, ends = ends, x = x) }
+    1 { holds_at(v = v, n = 2044 + more, ends = ends, x = x) }
+    2 { holds_at(v = v, n = 510 + more, ends = ends, x = u16(x)) }
+    else { holds_at(v = v, n = 508 + more, ends = ends, x = i16(x)) }
+  }
+}
+
+// ---- Within one buffer
+
+const wide: u32 = 1030
+
+// Moves [n] numbers up or down by [by] places, as if all were read first.
+property(n: u32 in 250..=420, by: i64 in -300..=300) {
+  let row = stack([u32; wide])
+  for i in 0..wide { row[i] = wrap(i * 77 + n) }
+  let from: i64 = 300
+  Views.copy_within(items = row, to = from + by, from = from, count = n)
+  for k in 0..wide {
+    let is_moved = k >= from + by and k < from + by + n
+    let was = if is_moved then k - by else k
+    row[k] == wrap(u32(was) * 77 + n)
+  }
+}
+
+// Copies [n] numbers to [by] places further up, one after the other: what lies before them comes again and again.
+fn comes_again(n: u32 in 0..=100, by: u32 in 1..=40, x: T) -> bool where T in u8, u16, u32, u64 {
+  let row = stack([T; 140])
+  for i in 0..140 { row[i] = wrap(T(i * 7) + x) }
+  take(to = &row[by..by + n], from = row[0..n])
+  return all(for i in 0..by + n { row[i] == wrap(T((i % by) * 7) + x) })
+}
+
+property(n: u32 in 0..=100, by: u32 in 1..=40) {
+  comes_again(n = n, by = by, x = 1u8) and comes_again(n = n, by = by, x = 1u16)
+  comes_again(n = n, by = by, x = 1u32) and comes_again(n = n, by = by, x = 1u64)
+}
+
+// ---- Where a long loop begins
+
+const far: u32 = 5000
+
+// Long rows of numbers whose stores begin at an address that they choose. [n] numbers lie [at] numbers behind the start
+// of a buffer, and what stands around them stays. Of the loops that store one does it, as [what] says.
+fn begins(n: u32 in 0..=far - 128, at: u32 in 0..64, what: u32 in 0..6, x: T) -> bool where T in u8, u16, u32, u64 {
+  let to = stack([T; far])
+  let a = stack([T; far])
+  draw(to = to, seed = n)
+  draw(to = a, seed = at)
+  let was = stack([T; far])
+  for i in 0..far { was[i] = to[i] }
+  let own = &to[at..at + n]
+  match what {
+    0 { set_all(to = own, x = x) }
+    1 { take(to = own, from = a[0..n]) }
+    2 { take_down(to = own, from = a[0..n]) }
+    3 { raise(to = own, x = x) }
+    4 { let _ = Views.copy_within(items = to, to = at, from = i64(at) + 3, count = n) }
+    else { let _ = Views.copy_within(items = to, to = at, from = 0, count = n) }
+  }
+  for k in 0..far {
+    let i = beside(k = k, n = far)
+    let is_there = i >= at and i < at + n
+    let want = if not is_there then was[i] else match what {
+          0 { x }
+          1, 2 { a[i - at] else 0 }
+          3 { wrap(was[i] + x) }
+          4 { was[i + 3] else 0 }
+          else { was[i - at] else 0 }
+        }
+    if to[i] != want { return false }
+  }
+  return true
+}
+
+property(more: u32 in 0..140, at: u32 in 0..64, what: u32 in 0..6, kind: u32 in 0..6) {
+  match kind {
+    0 { begins(n = 1020 + more, at = at, what = what, x = 77u8) }
+    1 { begins(n = 4090 + more, at = at, what = what, x = 77u8) }
+    2 { begins(n = 510 + more, at = at, what = what, x = 77u16) }
+    3 { begins(n = 2040 + more, at = at, what = what, x = 77u16) }
+    4 { begins(n = 1020 + more, at = at, what = what, x = 77u32) }
+    else { begins(n = 508 + more, at = at, what = what, x = 77u64) }
+  }
+}
+
+// ---- As many as the code knows
+
+property(seed: u64) {
+  let a = stack([u32; 519])
+  let b = stack([u32; 519])
+  let to = stack([u32; 519])
+  draw(to = a, seed = seed)
+  draw(to = b, seed = ~seed)
+  var all: u32 = 0
+  var top: u32 = 0
+  for i in 0..519 {
+    to[i] = wrap(a[i] + b[i])
+    all = wrap(all + a[i])
+    top = max(top, b[i])
+  }
+  var sum: u32 = 0
+  var high: u32 = 0
+  for k in 0..519 {
+    let at = beside(k = k, n = 519)
+    if to[at] != wrap(a[at] + b[at]) { return false }
+    sum = wrap(sum + a[at])
+    high = max(high, b[at])
+  }
+  sum == all and high == top
+}
+
+// ---- A row changed where it stands, whose first blocks overlap
+
+fn raise_even(to: &[u32], x: u32) { for i in 0..length(to) { if to[i] % 2 == 0 { to[i] = wrap(to[i] + x) } } }
+
+// Each number is raised once, from any place in a line on.
+property(n: u32 in 0..=1100, at: u32 in 0..=33, by: u32, even: bool) {
+  let a = stack([u32; 1200])
+  for i: u32 in 0..1200 { a[i] = i }
+  if even { raise_even(to = &a[at..at + n], x = by) } else { raise(to = &a[at..at + n], x = by) }
+  all(for i: u32 in 0..1200 {
+    a[i] == (if i >= at and i < at + n and not (even and i % 2 != 0) then wrap(i + by) else i)
+  })
+}
+
+fn raise_into(a: [u32], b: &[u32]) { for i in 0..min(length(a), length(b)) { b[i] = wrap(a[i] + 1) } }
+
+// What a turn wrote is read by the one that comes [back] turns later.
+property(n: u32 in 0..=1100, back: u32 in 1..=200, seed: u32, turned: bool) {
+  let a = stack([u32; 1400])
+  for i: u32 in 0..1400 { a[i] = wrap(seed * (i + 1)) }
+  let p = address(a[0])
+  // Each from a drawn place of a table, so that nobody sees that both lie in one buffer.
+  let places = stack([p, p + back * 4, p, p + back * 4])
+  let which: u32 = if turned then 2 else 0
+  raise_into(a = view_from_pointer([u32], places[which], n), b = view_from_pointer(&[u32], places[which + 1], n))
+  all(for i: u32 in 0..n { a[i + back] == wrap(wrap(seed * (i % back + 1)) + i / back + 1) })
+}
+
+// ---- Few numbers copied within one buffer
+
+// A copy from the first number on, and one from the last, do what one store after the other does, also where nobody sees
+// that both views lie in one buffer.
+fn copies_within(
+  n: u32 in 0..=40,
+  past: u32 in 0..=12,
+  up: bool,
+  down: bool,
+  turned: bool,
+  like: T,
+) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; 60])
+  let want = stack([T; 60])
+  for i: u32 in 0..60 {
+    a[i] = wrap(T(i * 77 + 1)) ^ like
+    want[i] = a[i]
+  }
+  let to = if up != turned then past else 0
+  let from = if up != turned then 0 else past
+  for k in 0..n {
+    let i = if down then n - 1 - k else k
+    want[to + i] = want[from + i]
+  }
+  let first = address(a[0]) + (if up then past else 0) * size(T)
+  let second = address(a[0]) + (if up then 0 else past) * size(T)
+  let places = stack([first, second, first])
+  let which: u32 = if turned then 1 else 0
+  let x = view_from_pointer(&[T], places[which], n)
+  let y = view_from_pointer([T], places[which + 1], n)
+  if down { for k in 0..n { x[n - 1 - k] = y[n - 1 - k] } } else { Views.copy_items(to = x, from = y) }
+  return all(for i in 0..60 { a[i] == want[i] })
+}
+property(n: u32 in 0..=40, past: u32 in 0..=12, up: bool, down: bool, turned: bool) {
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u8)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u16)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u32)
+  copies_within(n = n, past = past, up = up, down = down, turned = turned, like = 0u64)
+}

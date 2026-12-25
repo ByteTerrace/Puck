@@ -1,0 +1,80 @@
+# Credentials and storage
+
+What the modules of [`src/std/net`](../src/std/net) promise to a program, and what the section of a service has to give
+them. [Azure](../src/azure/README.md) and [AWS](../src/aws/README.md) are two such sections. No name of a vendor stands
+in the standard modules.
+
+None of it is for a world. What it does depends on the machine and on a service, so the checker refuses it in a
+simulation ([`E002`](../cases/refused/E002-net.puck)). What a world needs from outside comes to a tick as an input.
+
+## 1. A credential
+
+A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses of three functions and of its settings.
+
+| Function | Signature | Meaning |
+|---|---|---|
+| `gives` | `(job, own, want, to) -> u32` | gets a grant for what is wanted, or notes in the job why not. 1 if it did. |
+| `applies` | `(job, own, want, ask, grant) -> u32` | puts the grant on a request. 0 stands for `Authorization: Bearer`. |
+| `hears` | `(job, own, want, reply) -> u32` | reads a refusal (400, 401 or 403). 1 if a changed want is worth one more request. |
+
+- A grant holds for one `Want`: scope, origin, region, tenant and claims. It goes to `Want.origin` alone, compared by
+  scheme, host and port, on every try. No redirect is followed.
+- All jobs of a base share the kept grants, under the SHA-256 of the name and settings of the credential and of the
+  want. Grants on behalf of a caller have the token of that caller in it.
+- From `refresh_at` on one thread gets a new grant, and the others go on with the old one. Where a service names no such
+  time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. Nobody takes a grant with less than 30
+  seconds left. If that fails, the old one holds, and the next try is 30
+  seconds later.
+- After a refusal that `hears` understands there are two more requests at most.
+- A chain asks its members in their order. `unavailable` passes to the next one. Every other failure ends the chain. The
+  member that gave a grant puts it on the request and hears the answer. The reason names each member asked.
+
+## 2. A request
+
+| Rule | Value |
+|---|---|
+| TLS | that of the system, with its checks, always. No option turns it off. |
+| Without TLS | only to loopback and to the fixed addresses of metadata services ([`Trusted`](../src/std/net/trusted.puck)) |
+| Tried again | no connection, a broken answer, and 408, 429, 500, 502, 503, 504 |
+| Tries, pause | 4, and 0.8 s doubled each time, a fifth more or less; or `Retry-After` up to 60 s |
+| Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
+| Agent | `http-client/1.0`, unless the program sets another one |
+
+`Jobs.limit` bounds all that a job does. A proxy of `HTTPS_PROXY`, with an address in `http`
+and without a name and password, gets `CONNECT` for each host that `NO_PROXY` does not name, and nothing else.
+
+## 3. A service for storage
+
+A [`Box`](../src/std/net/storage.puck) has one function, `(job, own, act, call) -> u32`, for the twelve acts of
+`Storage.Act`. The service fills the fields of `Call` that belong to the act. It answers a condition that does not hold
+as `unmet`, a read of what did not change as `unchanged`, and a refusal as `refused`, once.
+
+A thing of more than a part (8 MiB) goes up in parts and appears with the last step. `download_file` takes all ranges by
+the tag of the first answer. It writes to `<path>.part`, notes the parts in `<path>.parts`, and moves the file into its
+place at the end.
+
+## 4. What is kept
+
+| Where | What | How |
+|---|---|---|
+| memory of the base | grants | wiped when they are replaced, and by `forget_all` and `close_base` |
+| memory of a job | requests and answers | wiped by `begin` and `close` |
+| a file, if the program calls `keep_in` | grants of credentials with `lasts` | Windows: DPAPI for the user. Linux: AES-256-GCM with a key in the keyring of the desktop, else refused, or with the consent of the program a file of mode 0600 |
+| `sessionStorage` of a page, if it calls `keep_in` | the same | open to every script of that origin, and gone with the window |
+| `~/.aws/sso/cache`, `~/.aws/login/cache` | sign-ins that the tools of AWS share | in the form of those tools |
+
+## 5. What it never does
+
+- It has no TLS and no operation with a private key of its own. Both are the system's.
+- It writes no log. A reason has no token, key or signature in it, and text of a service goes through a filter first.
+- It takes a token on trust in no place: what it reads from one is when it ends, and whether its nonce is that of this
+  sign-in. A server that has to know its caller must check the signature itself, or let the authority do that, as on
+  behalf of a caller.
+- In a page it takes no secret of an application, no certificate and no key of an account or a user.
+- It does not ask version 1 of the metadata service of AWS.
+
+## 6. The system behind it
+
+[`Surroundings`](../src/std/net/surroundings.puck) is a table of 38 functions that the program hands over at its start.
+[`Native`](../src/net/native/native.puck) fills it on Windows and Linux, and
+[`PageSide`](../src/net/web/page_side.puck) in a page. A function that is missing answers as one that cannot.

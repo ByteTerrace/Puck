@@ -83,11 +83,17 @@ export struct Answer {
   is_unknown: bool = false
   is_turned: bool = false
   is_endless: bool = false
+  is_limited: bool = false
+  is_deep: bool = false
   lines: [Costs.Line] = []
 }
 
 /// What a call usually takes, and at the longest.
-export struct Price { usual: CallTimes.Time = CallTimes.Time() longest: CallTimes.Time = CallTimes.Time() }
+export struct Price {
+  usual: CallTimes.Time = CallTimes.Time()
+  longest: CallTimes.Time = CallTimes.Time()
+  mark: CallTimes.Mark = .counted   /// What is known of the usual time.
+}
 
 /// Opens [b] for the code of the baseline target, or with [upper] for that of the other. Returns `false` if the system
 /// gives no memory.
@@ -364,6 +370,8 @@ export positional fn answer(cost: &Costs.Cost, of: Question, room: &Supplies.Sup
   to.is_unknown = cost.is_unknown
   to.is_turned = cost.is_turned
   to.is_endless = cost.is_endless
+  to.is_limited = cost.is_limited
+  to.is_deep = cost.is_deep
   to.lines = room.copy(all.used())
 }
 
@@ -448,7 +456,21 @@ export positional fn price(b: &Bench, symbol: u32) -> Price {
     usual = b.time(place, false)
     longest = b.time(place, true)
   }
-  return Price(usual = usual, longest = CallTimes.at_least(longest, usual))
+  // What any of the questions met is in the time.
+  var mark = CallTimes.Mark.counted
+  for one in b.answers.used() {
+    if one.of.place != place or one.of.longest or one.of.lines { continue }
+    if one.is_deep { mark = .depth }
+    if mark == .counted and (one.is_unknown or one.is_turned or one.is_limited) { mark = .guess }
+  }
+  if mark == .depth { usual = CallTimes.deep }
+  return Price(usual = usual, longest = CallTimes.at_least(longest, usual), mark = mark)
+}
+
+/// What is known of the time that [counted] gave last.
+export positional fn mark(b: &Bench) -> CallTimes.Mark {
+  let c = &b.cost
+  return if c.is_deep then .depth else if c.is_unknown or c.is_turned or c.is_limited then .guess else .counted
 }
 
 /// Whether a loop of the function at [place] runs as often as nobody knows, which [price] asked.

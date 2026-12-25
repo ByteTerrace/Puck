@@ -1,6 +1,7 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, Cas, Connections, Cpu, Faults, Gates, Http, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing
+raw module Channel takes Arenas, Boots, Bytes, Cas, Connections, Cpu, Faults, FramePrograms, Gates, Http, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, TickEnvs
 import Cas
+import FramePrograms
 import Http
 import Keys
 import Lists
@@ -351,7 +352,7 @@ const frame_pass: u64 = 84
 positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.List(Shell.Path)) -> bool {
   let p = stack(Plans.Plan)
   let memory: &[u64] = m.room.zeros(Plans.room(length = length(bytes)) / 8 + 1)
-  let why = p.open(bytes = bytes, memory = address(memory))
+  let why = p.open(bytes = bytes, memory = address(memory), target = u32(FramePrograms.Target.vulkan))
   if why != .none {
     let w = stack(Texts.Writer(to = stack([u8; 512])))
     Refusals.explain(w = &w, why = why)

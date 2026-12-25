@@ -1,0 +1,481 @@
+/// HTTP/1.1 (RFC 9112): one request at a time over a connection of the system, under its TLS, or by the `fetch` of a
+/// page, which speaks for itself. Take [Exchanges] to send something: that reads whole answers and tries again.
+///
+///     if not w.begin(&request, &room) or not w.answer(false, &room) { return w.trouble }
+///     let count = w.read(&part) else { return w.trouble }
+///     w.finish()
+///
+/// What comes is taken as from a stranger. A head has at most [most_head] bytes, a line of it ends with both of its
+/// bytes, and an answer with two lengths, or with a length and pieces, is refused, since others could read it
+/// differently. A redirect is an answer like any other, and nobody follows it here. The module is raw because it moves
+/// what has come within its room.
+raw module Wires
+import Bytes
+import Lists
+import Surroundings
+import Supplies
+import Texts
+import Trusted
+import Urls
+
+/// A line of a head.
+export struct Header { name: [u8] = "" value: [u8] = "" }
+
+/// What is asked for.
+export struct Request {
+  method: [u8] = ""
+  url: [u8] = ""               /// All of it, encoded.
+  headers: [Header] = []       /// Without `Host`, `Content-Length` and `Connection`, which are made here.
+  body: [u8] = ""
+  is_empty: bool = false       /// Whether it says a length of 0 where it has no body, as a `PUT` or a `POST` has to.
+  patience: u32 = 100000       /// How long (ms) nothing may come or go.
+  connecting: u32 = 30000      /// How long (ms) it may take to reach the host.
+  pin: [u8] = ""               /// The thumbprint of [Surroundings.secure], for the one kind of host that has it.
+  proxy: [u8] = ""             /// `http://host:port` of a proxy, or nothing. It never gets a request without TLS.
+}
+
+/// Why something did not work.
+export enum Trouble {
+  nothing
+  bad_address
+  not_allowed          /// It would go without TLS to where that is not allowed ([Trusted]).
+  bad_header           /// Something in the head has a byte that ends a line.
+  unknown_name
+  nobody_there
+  bad_proxy
+  no_tls
+  broken_tls
+  untrusted
+  other_name
+  expired
+  other_pin
+  broken               /// The connection ended too soon.
+  late                 /// Nothing came or went for too long.
+  malformed            /// The answer is no HTTP, or one that can be read in two ways.
+  long_head
+  no_memory
+  /// A page got no answer: the browser does not say whether the host or its CORS rules are the reason.
+  refused
+}
+
+/// Says [why] in words.
+export positional fn words_of(why: Trouble) -> [u8] {
+  return match why {
+    nothing { "nothing is wrong" }
+    bad_address { "the address is not one that a request can go to" }
+    not_allowed { "it would go without TLS to a host that is not this machine" }
+    bad_header { "a header has a byte in it that ends a line" }
+    unknown_name { "nobody knows the name of the host" }
+    nobody_there { "the host does not answer" }
+    bad_proxy { "the proxy does not let it through" }
+    no_tls { "the system has no library for TLS" }
+    broken_tls { "the handshake of TLS broke off" }
+    untrusted { "the system trusts no authority behind the certificate of the host" }
+    other_name { "the certificate is for another host" }
+    expired { "the certificate of the host is out of date" }
+    other_pin { "the certificate has another thumbprint than the one that was given" }
+    broken { "the connection broke off" }
+    late { "nothing came in time" }
+    malformed { "the answer is not well-formed HTTP" }
+    long_head { "the head of the answer is too long" }
+    no_memory { "there is no memory" }
+    refused { "the browser gave no answer: the host is not there, or its CORS rules do not name this page" }
+  }
+}
+
+/// The most bytes of a head.
+export const most_head: u64 = 65536
+
+const room_bytes: u64 = 131072
+const origin_bytes: u32 = 320
+
+/// A connection, and what came over it. Keep it where it is while it is open. [open] gives it its room.
+export struct Wire {
+  link: u64 = 0
+  is_secret: bool = false
+  origin: [u8; origin_bytes]   // Whom it is connected with, to use it once more.
+  origin_count: u32 in 0..=origin_bytes = 0
+  room: &[u8]                  // What has come and was not read, from [at] to [filled].
+  at: u64 = 0
+  filled: u64 = 0
+  patience: u32 = 100000
+  left: u64 = 0                // What is left of the body, or of the piece of it.
+  is_pieces: bool = false
+  is_first_piece: bool = false
+  is_open_end: bool = false    // The body goes on to the end of the connection.
+  is_done: bool = false
+  keeps: bool = false          // Whether the connection stays open behind this answer.
+  status: u32 = 0              /// The status of the answer.
+  headers: Lists.List(Header)  /// Its head.
+  trouble: Trouble = .nothing  /// Why the last call said `false` or `none`.
+}
+
+/// The bytes of the room that [open] takes.
+export const wire_bytes: u64 = room_bytes
+
+/// Has [w] put what comes into [room], of [wire_bytes] bytes.
+export positional fn open(w: &Wire, room: &[u8]) {
+  w = Wire(room = room, headers = Lists.List(memory = []))
+}
+
+positional fn fail(w: &Wire, why: Trouble) -> bool {
+  if w.trouble == .nothing { w.trouble = why }
+  return false
+}
+
+/// Lets go of the connection, and wipes what came over it.
+export positional fn close(w: &Wire) {
+  if Surroundings.is_page() { Surroundings.fetch_end(w.link) } else { Surroundings.hang_up(w.link) }
+  w.link = 0
+  w.is_secret = false
+  w.origin_count = 0
+  w.at = 0
+  w.filled = 0
+  w.keeps = false
+  Bytes.fill(to = address(w.room), value = 0, count = length(w.room))
+}
+
+positional fn in_time(milliseconds: u32) -> u64 { return sat(Surroundings.now() + u64(milliseconds) * 1000000) }
+
+positional fn send(w: &Wire, bytes: [u8]) -> bool {
+  let until = in_time(w.patience)
+  if Surroundings.send(w.link, bytes, until) { return true }
+  return fail(&w, if Surroundings.now() >= until then .late else .broken)
+}
+
+// What has come and was not read.
+positional fn come(w: &Wire) -> [u8] { return w.room[w.at..w.filled] else "" }
+
+// Has more come into the room, whose front it uses again. Returns 0 at the end of the connection.
+positional fn more(w: &Wire) -> u64? {
+  if w.at > 0 {
+    let rest = come(&w)
+    Bytes.copy(to = address(w.room), from = address(rest), count = length(rest))
+    w.at = 0
+    w.filled = length(rest)
+  }
+  let until = in_time(w.patience)
+  let to = &w.room[w.filled..] else { return none }
+  if length(to) == 0 {
+    let _ = fail(&w, .long_head)
+    return none
+  }
+  let got = Surroundings.receive(w.link, &to, until) else {
+    let _ = fail(&w, if Surroundings.now() >= until then .late else .broken)
+    return none
+  }
+  w.filled = min(sat(w.filled + got), length(w.room))
+  return got
+}
+
+positional fn told(met: Surroundings.Met) -> Trouble {
+  return match met {
+    there { .nothing }
+    unknown_name { .unknown_name }
+    nobody_there { .nobody_there }
+    no_tls { .no_tls }
+    broken_tls { .broken_tls }
+    untrusted { .untrusted }
+    other_name { .other_name }
+    expired { .expired }
+    other_pin { .other_pin }
+  }
+}
+
+positional fn has_break(text: [u8]) -> bool { return any(for c in text { (c < ' ' and c != '\t') or c == 127 }) }
+
+// Goes through [proxy] to the host [shown], by CONNECT of RFC 9110, section 9.3.6.
+positional fn through(w: &Wire, proxy: [u8], shown: [u8], room: &Supplies.Supply, until: u64) -> bool {
+  let at = stack(Urls.Url)
+  if not Urls.read(text = proxy, to = &at) or not Urls.has_scheme(url = &at, scheme = "http") {
+    return fail(&w, .bad_proxy)
+  }
+  let why = stack([Surroundings.Met.there])
+  w.link = Surroundings.connect(at.host, at.port, until, why)
+  if w.link == 0 { return fail(&w, .bad_proxy) }
+  if not send(&w, room.joined(["CONNECT ", shown, " HTTP/1.1\r\nHost: ", shown, "\r\n\r\n"])) { return false }
+  for _ in 0..256 {
+    let text = come(&w)
+    if let end = Texts.find(text = text, part = "\r\n\r\n") {
+      // Nothing may stand behind that: the host behind the proxy speaks only once it is spoken to.
+      let is_good = Texts.starts_with(text = text, front = "HTTP/1.")
+          and (text[8..12] else "") == " 200"
+          and end + 4 == length(text)
+      w.at = w.filled
+      return is_good or fail(&w, .bad_proxy)
+    }
+    if length(text) > 8192 { break }
+    let got = more(&w) else { break }
+    if got == 0 { break }
+  }
+  w.trouble = .bad_proxy
+  return false
+}
+
+// Whether the connection that is there goes to [origin] and is as quiet as one that waits.
+positional fn is_same(w: &Wire, origin: [u8]) -> bool {
+  return w.link != 0
+      and w.keeps
+      and w.is_done
+      and w.at == w.filled
+      and w.origin[0..w.origin_count] == origin
+      and Surroundings.is_calm(w.link)
+}
+
+/// Sends [q], over the connection of the request before if that goes to the same place and was kept.
+export positional fn begin(w: &Wire, q: &Request, room: &Supplies.Supply) -> bool {
+  w.trouble = .nothing
+  w.status = 0
+  w.headers = Lists.List(memory = [])
+  w.patience = q.patience
+  let url = stack(Urls.Url)
+  if not Urls.read(text = q.url, to = &url) or url.port == 0 { return fail(&w, .bad_address) }
+  if not Trusted.may_go(&url) { return fail(&w, .not_allowed) }
+  if q.method == "" or has_break(q.method) { return fail(&w, .bad_header) }
+  for one in q.headers {
+    let is_name = all(for c in one.name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '_' })
+    if one.name == "" or not is_name or has_break(one.value) { return fail(&w, .bad_header) }
+  }
+  if Surroundings.is_page() { return begin_fetch(&w, &q, &room) }
+  let is_secret = Urls.has_scheme(url = &url, scheme = "https")
+  let host = if url.is_v6 then room.joined(["[", url.host, "]"]) else url.host
+  let whole = room.joined([host, ":", room.decimal(url.port)])
+  let shown = if url.port == (if is_secret then 443 else 80) then host else whole
+  let head = stack(Lists.List(u8))
+  for text in stack([q.method, " ", if url.path == "" then "/" else url.path]) { room.push_all(&head, text) }
+  if url.query != "" {
+    room.push(&head, '?')
+    room.push_all(&head, url.query)
+  }
+  room.push_all(&head, " HTTP/1.1\r\nHost: ")
+  room.push_all(&head, shown)
+  if length(q.body) != 0 or q.is_empty {
+    room.push_all(&head, "\r\nContent-Length: ")
+    room.push_number(&head, length(q.body))
+  }
+  for one in q.headers { for text in stack(["\r\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
+  room.push_all(&head, "\r\n\r\n")
+  let origin = room.joined([if is_secret then "s" else "p", shown, "/", room.hex(q.pin), "/", q.proxy])
+  if room.short { return fail(&w, .no_memory) }
+  if not is_same(&w, origin) {
+    close(&w)
+    let until = in_time(q.connecting)
+    if q.proxy != "" and is_secret and not Trusted.is_near(url.host) {
+      if not through(&w, q.proxy, whole, &room, until) { return false }
+    } else {
+      let why = stack([Surroundings.Met.there])
+      w.link = Surroundings.connect(url.host, url.port, until, why)
+      if w.link == 0 { return fail(&w, told(why[0])) }
+    }
+    if is_secret {
+      let met = Surroundings.secure(w.link, url.host, q.pin, until)
+      if met != .there { return fail(&w, told(met)) }
+    }
+    if length(origin) <= origin_bytes {
+      for i in 0..length(origin) { w.origin[i] = origin[i] }
+      w.origin_count = u32(length(origin))
+    }
+  }
+  w.is_done = false
+  w.keeps = false
+  // A small body goes with the head in one piece.
+  if length(q.body) <= 16384 {
+    room.push_all(&head, q.body)
+    if room.short { return fail(&w, .no_memory) }
+    return send(&w, head.used())
+  }
+  return send(&w, head.used()) and send(&w, q.body)
+}
+
+positional fn begin_fetch(w: &Wire, q: &Request, room: &Supplies.Supply) -> bool {
+  close(&w)
+  let head = stack(Lists.List(u8))
+  for text in stack([q.method, " ", q.url]) { room.push_all(&head, text) }
+  for one in q.headers { for text in stack(["\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
+  if room.short { return fail(&w, .no_memory) }
+  w.is_done = false
+  w.link = Surroundings.fetch(head.used(), q.body, q.patience)
+  return w.link != 0 or fail(&w, .refused)
+}
+
+positional fn answer_fetch(w: &Wire, is_head: bool, room: &Supplies.Supply) -> bool {
+  let count = Surroundings.fetched(w.link, &w.room) else { return fail(&w, .refused) }
+  let r = stack(Texts.Cursor(rest = w.room[0..count] else ""))
+  w.status = u32(Texts.parse_u64(text = r.read_part('\n')) else 0) else 0
+  if w.status < 200 or w.status > 599 { return fail(&w, .malformed) }
+  while r.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = r.read_part('\n')))
+    let name = line.read_until(':') else { return fail(&w, .malformed) }
+    room.push(&w.headers, Header(name = room.copy(name), value = room.copy(Texts.trimmed(line.rest))))
+  }
+  if room.short { return fail(&w, .no_memory) }
+  w.is_done = is_head or w.status == 204 or w.status == 304
+  return true
+}
+
+/// Returns the value of the header [name] of the answer, or an empty text. Of several with that name it is the first.
+export positional fn header(w: &Wire, name: [u8]) -> [u8] {
+  for one in w.headers.used() { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
+  return ""
+}
+
+// Reads the head [text] up to its empty line.
+positional fn parse(w: &Wire, text: [u8], room: &Supplies.Supply) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  let line = r.read_until('\r') else { return fail(&w, .malformed) }
+  if not Texts.starts_with(text = line, front = "HTTP/1.") or length(line) < 12 { return fail(&w, .malformed) }
+  let is_old = line[7] == '0'
+  let digits = line[9..12]
+  if line[8] != ' ' or not all(for c in digits { Texts.is_digit(c = c) }) { return fail(&w, .malformed) }
+  w.status = u32(Texts.parse_u64(text = digits) else 0) else 0
+  if w.status < 100 or w.status > 599 { return fail(&w, .malformed) }
+  while r.rest != "\n\r\n" bound greatest(u32) {
+    if not r.consume_prefix("\n") { return fail(&w, .malformed) }
+    let row = r.read_until('\r') else { return fail(&w, .malformed) }
+    let field = stack(Texts.Cursor(rest = row))
+    let name = field.read_until(':') else { return fail(&w, .malformed) }
+    if name == "" or any(for c in name { c <= ' ' or c >= 127 }) or has_break(field.rest) {
+      return fail(&w, .malformed)
+    }
+    room.push(&w.headers, Header(name = room.copy(name), value = room.copy(Texts.trimmed(field.rest))))
+  }
+  if room.short { return fail(&w, .no_memory) }
+  let lengths = count(for one in w.headers.used() where Texts.is_same_word(a = one.name, b = "content-length"))
+  let codings = count(for one in w.headers.used() where Texts.is_same_word(a = one.name, b = "transfer-encoding"))
+  if lengths > 1 or codings > 1 or (lengths == 1 and codings == 1) { return fail(&w, .malformed) }
+  w.is_pieces = codings == 1
+  w.is_first_piece = w.is_pieces
+  if w.is_pieces and not Texts.is_same_word(a = header(&w, "transfer-encoding"), b = "chunked") {
+    return fail(&w, .malformed)
+  }
+  w.left = 0
+  if lengths == 1 { w.left = Texts.parse_u64(text = header(&w, "content-length")) else { return fail(&w, .malformed) } }
+  w.is_open_end = lengths == 0 and codings == 0
+  w.keeps = not is_old and not Texts.is_same_word(a = header(&w, "connection"), b = "close")
+  return true
+}
+
+/// Waits for the answer and reads its head. [is_head] says that the request was a `HEAD`, whose answer has the length
+/// of a body and none.
+export positional fn answer(w: &Wire, is_head: bool, room: &Supplies.Supply) -> bool {
+  if Surroundings.is_page() { return answer_fetch(&w, is_head, &room) }
+  // An answer that only says to go on (1xx) stands before the real one.
+  for _ in 0..8 {
+    w.headers = Lists.List(memory = [])
+    var end: u64 = 0
+    while end == 0 unbounded {
+      let text = come(&w)
+      if let at = Texts.find(text = text, part = "\r\n\r\n") {
+        end = at + 4
+        break
+      }
+      if length(text) > most_head { return fail(&w, .long_head) }
+      let got = more(&w) else { return false }
+      if got == 0 { return fail(&w, .broken) }
+    }
+    if not parse(&w, come(&w)[0..end] else "", &room) { return false }
+    w.at = min(sat(w.at + end), w.filled)
+    if w.status >= 200 {
+      if is_head or w.status == 204 or w.status == 304 {
+        w.left = 0
+        w.is_pieces = false
+        w.is_open_end = false
+      }
+      w.is_done = w.left == 0 and not w.is_pieces and not w.is_open_end
+      return true
+    }
+  }
+  return fail(&w, .malformed)
+}
+
+// Reads the line that says how long the next piece is (section 7.1).
+positional fn next_piece(w: &Wire) -> bool {
+  while true unbounded {
+    let text = come(&w)
+    let r = stack(Texts.Cursor(rest = text))
+    if w.is_first_piece or r.consume_prefix("\r\n") {
+      if let line = r.read_until('\n') {
+        if not Texts.ends_with(text = line, end = "\r") { return fail(&w, .malformed) }
+        let number = Texts.trimmed(Texts.nth_part(line, ';', 0))
+        if number == "" or length(number) > 15 { return fail(&w, .malformed) }
+        let size = Texts.parse_hexadecimal(text = number) else { return fail(&w, .malformed) }
+        let used = length(text) - length(r.rest) else 0
+        w.at = min(sat(w.at + used), w.filled)
+        w.left = u64(size) else { return fail(&w, .malformed) }
+        w.is_first_piece = false
+        return size != 0 or trailer(&w)
+      }
+    } else if length(text) >= 2 {
+      return fail(&w, .malformed)
+    }
+    if length(text) > 4096 { return fail(&w, .malformed) }
+    let got = more(&w) else { return false }
+    if got == 0 { return fail(&w, .broken) }
+  }
+  return false
+}
+
+// Passes over what stands behind the last piece, up to an empty line.
+positional fn trailer(w: &Wire) -> bool {
+  while true unbounded {
+    let text = come(&w)
+    var end: u64 = 0
+    if Texts.starts_with(text = text, front = "\r\n") {
+      end = 2
+    } else if let at = Texts.find(text = text, part = "\r\n\r\n") {
+      end = at + 4
+    }
+    if end > 0 {
+      w.at = min(sat(w.at + end), w.filled)
+      w.is_done = true
+      return true
+    }
+    if length(text) > 8192 { return fail(&w, .malformed) }
+    let got = more(&w) else { return false }
+    if got == 0 { return fail(&w, .broken) }
+  }
+  return false
+}
+
+/// Reads what is next of the body into [to]. Returns how much that is, 0 at its end, or `none` if it broke off.
+export positional fn read(w: &Wire, to: &[u8]) -> u64? {
+  if length(to) == 0 { return none }
+  if w.is_done { return 0 }
+  if Surroundings.is_page() {
+    let got = Surroundings.fetch_read(w.link, &to) else {
+      let _ = fail(&w, .broken)
+      return none
+    }
+    w.is_done = got == 0
+    return got
+  }
+  if w.is_pieces and w.left == 0 {
+    if not next_piece(&w) { return none }
+    if w.is_done { return 0 }
+  }
+  if w.at == w.filled {
+    let got = more(&w) else { return none }
+    if got == 0 {
+      if w.is_open_end {
+        w.is_done = true
+        return 0
+      }
+      let _ = fail(&w, .broken)
+      return none
+    }
+  }
+  let there = come(&w)
+  let some = min(min(length(there), length(to)), if w.is_open_end then length(there) else w.left)
+  Bytes.copy(to = address(to), from = address(there), count = some)
+  w.at = min(sat(w.at + some), w.filled)
+  if not w.is_open_end {
+    w.left = sat(w.left - some)
+    if w.left == 0 and not w.is_pieces { w.is_done = true }
+  }
+  return some
+}
+
+/// Ends with this answer. The connection stays for the next request if all of the answer was read.
+export positional fn finish(w: &Wire) {
+  if Surroundings.is_page() or not w.is_done or not w.keeps or w.is_open_end or w.trouble != .nothing { close(&w) }
+}

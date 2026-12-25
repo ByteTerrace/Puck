@@ -22,6 +22,7 @@ import Programs
 import Replays
 import Selection
 import Shell
+import Systems
 import Slices
 import Stores
 import Supplies
@@ -72,8 +73,11 @@ struct Row {
 export positional fn say(a: &Answers.Answer, c: &Often.Counts, m: &Shell.Shell, most: u32) -> u32 {
   let w = stack(Work)
   let l = stack(Linker.Linker)
-  let windows = Shell.system == "win"
-  let target = Backend.Target(executable = false, platform = if windows then .win64 else .sysv, upper = false)
+  let target = Backend.Target(
+    executable = false,
+    platform = if Systems.own == .windows then .win64 else .sysv,
+    upper = false,
+  )
   if not l.open(target = target, by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }

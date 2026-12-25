@@ -1,0 +1,47 @@
+/// The blocks of a loop in lanes stand behind the function, and there the code first needs a register that the function
+/// has to save. Where they find nothing they go back to a block at the front, which only they lead to: it is written
+/// before the code that makes the frame, and gives the frame back. The compiler knew no step of the frame there yet,
+/// and refused the function, on both targets.
+module BlocksBehind
+
+fn each(a: [u16], p0: u16, p1: u16, p2: u16, p3: u16, p4: u16, p5: u16) -> u32 {
+  let h = u32(first(for x in a where x >= p0) else 5)
+  return wrap(h + u32(p0) * 3 + u32(p1) * 4 + u32(p3) * 5 + u32(p4) * 6 + u32(p5) * 7)
+}
+
+// The same, one element after the other from the last one on.
+fn slowly(a: [u16], p0: u16, p1: u16, p2: u16, p3: u16, p4: u16, p5: u16) -> u32 {
+  var h: u32 = 5
+  for i in 0..length(a) { if a[length(a) - 1 - i] >= p0 { h = a[length(a) - 1 - i] } }
+  return wrap(h + u32(p0) * 3 + u32(p1) * 4 + u32(p3) * 5 + u32(p4) * 6 + u32(p5) * 7)
+}
+
+property(a: [u16; 100], n: u32 in 0..=100, m: u32 in 0..=100, p: u16, q: u16) {
+  each(a = a[0..n], p0 = p, p1 = q, p2 = p, p3 = p, p4 = q, p5 = 1) == slowly(
+        a = a[0..n],
+        p0 = p,
+        p1 = q,
+        p2 = p,
+        p3 = p,
+        p4 = q,
+        p5 = 1,
+      )
+  each(a = a[m..], p0 = q, p1 = p, p2 = q, p3 = 2, p4 = p, p5 = q) == slowly(
+        a = a[m..],
+        p0 = q,
+        p1 = p,
+        p2 = q,
+        p3 = 2,
+        p4 = p,
+        p5 = q,
+      )
+  each(a = a, p0 = 65535, p1 = p, p2 = q, p3 = q, p4 = 3, p5 = p) == slowly(
+        a = a,
+        p0 = 65535,
+        p1 = p,
+        p2 = q,
+        p3 = q,
+        p4 = 3,
+        p5 = p,
+      )
+}

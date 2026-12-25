@@ -17,7 +17,7 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
 import Os
 import Bytes
 import Cas
@@ -299,7 +299,10 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
   let resumes = any(for i in 0..l.worlds { not Views.is_zero(of = l.rows[i].newer) })
   l.reason = if asked.flags & trying != 0 or resumes then 2 else 1
   for i in 0..l.worlds { l.order[i] = i }
-  Sorts.sort(items = &l.order[0..l.worlds], less = (a, b) { l.rows[a].identity.is_less(&l.rows[b].identity) })
+  let spare = stack([u32 in 0..Boots.worlds_most; Boots.worlds_most])
+  Sorts.sort(items = &l.order[0..l.worlds], room = spare, less = (a, b) {
+    l.rows[a].identity.is_less(&l.rows[b].identity)
+  })
   return .good
 }
 

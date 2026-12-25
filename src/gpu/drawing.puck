@@ -3,38 +3,15 @@
 /// flight. Preparation targets the inactive slot and activates on a frame boundary so pipelines and buffers never
 /// mutate during recording.
 raw module Drawing
-import Bytes
 import Device
+import FramePrograms
 import Integers
 import PassTimes
 import PresentSlots
 import Texts
 import Vk
 
-const most_passes = PassTimes.most_passes
-const group_size: u32 = 64
-const kernel_mode: u32 = 2
 const frames: u64 = 2                // Frames in flight.
-const nothing: u32 = greatest(u32)     // Sentinel offset for passes that read no present fields.
-
-// Frame program binary format (`spec/frame.md` §4).
-
-const magic_puck: u32 = 0x4B435550      // PUCK
-const magic_frame: u32 = 0x044D5246     // FRM 04
-
-struct Program { puck: u32 frame: u32 target: u32 passes: u32 clear: [float32; 4] }
-struct Pass {
-  vertex: [u8; 32]
-  fragment: [u8; 32]
-  vertices: u32
-  instances: u32
-  shown: u32
-  depth: u32                         // 0 for color, 1 for depth, 2 for a compute pass.
-  blend: Blend
-}
-
-// Pass color blending mode.
-enum Blend: u32 { none = 0 over = 1 add = 2 }
 
 /// Image layout and synchronization role before or after a pipeline barrier.
 export enum Access {
@@ -63,7 +40,7 @@ export struct View {
 /// Cached graphics pipeline keyed by shader digests, blend/depth flags, and depth-attachment presence.
 export struct Pipeline { vertex: [u8; 32] fragment: [u8; 32] how: u64 handle: u64 }
 /// Pipeline array for one frame program (one entry per pass).
-export struct Pipelines { of: [Pipeline; most_passes] }
+export struct Pipelines { of: [Pipeline; FramePrograms.most_passes] }
 
 /// Prepared frame program slot holding its pipelines and mapped presentation buffer.
 export struct Prepared {
@@ -149,10 +126,6 @@ export enum Outcome {
   refused                        // Missing shader object, pipeline creation error, or allocation failure.
 }
 
-// Push constants per pass (`spec/frame.md` §3): buffer word offsets for current and prior halves, interpolation factor,
-// and framebuffer dimensions in pixels.
-struct Pushed { now: u32 before: u32 between: float32 width: float32 height: float32 work: u32 }
-
 // Every shader stage reads the buffers and the push constants.
 fn stages() -> Vk.ShaderStageFlags { return .vertex | .fragment | .compute }
 
@@ -188,7 +161,7 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
       return false
     }
   }
-  let range = stack(Vk.PushConstantRange(stages(), 0, size(Pushed)))
+  let range = stack(Vk.PushConstantRange(stages(), 0, size(FramePrograms.Pushed)))
   let info = Vk.PipelineLayoutCreateInfo(
     setLayoutCount = 1,
     pSetLayouts = address(w.shows),
@@ -268,14 +241,14 @@ fn pipeline_for(
   host: Host,
   d: &Device.Block,
   w: &Block,
-  pass: &Pass,
+  pass: &FramePrograms.Pass,
   deep: bool,
   number: u32,
   out: &Pipeline,
 ) -> Outcome {
-  let how = if pass.depth == kernel_mode then 16
+  let how = if pass.mode == FramePrograms.is_kernel then 16
       else if not deep then u32(pass.blend)
-      else u64(pass.blend) | 4 | (u64(pass.depth & 1) << 3)
+      else u64(pass.blend) | 4 | (u64(pass.mode & 1) << 3)
   let made = stack([u64; 1])
   made[0] = w.made.find(pass = &pass, how = how) else w.programs[0].uses.find(pass = &pass, how = how)
       else w.programs[1].uses.find(pass = &pass, how = how)
@@ -296,8 +269,8 @@ fn pipeline_for(
   return .ready
 }
 
-fn find(among: &Pipelines, pass: &Pass, how: u64) -> u64? {
-  for i in 0..most_passes {
+fn find(among: &Pipelines, pass: &FramePrograms.Pass, how: u64) -> u64? {
+  for i in 0..FramePrograms.most_passes {
     let p = &among.of[i]
     if p.handle != 0 and p.how == how and p.vertex == pass.vertex and p.fragment == pass.fragment { return p.handle }
   }
@@ -305,27 +278,27 @@ fn find(among: &Pipelines, pass: &Pass, how: u64) -> u64? {
 }
 
 fn holds(among: &Pipelines, handle: u64) -> bool {
-  return any(for i in 0..most_passes { among.of[i].handle == handle })
+  return any(for i in 0..FramePrograms.most_passes { among.of[i].handle == handle })
 }
 
 // Installs newly prepared pipelines into slot which and destroys displaced pipelines unused by either slot.
 fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   let uses = &w.programs[which & 1].uses
   let other = &w.programs[(which ^ 1) & 1].uses
-  for i in 0..most_passes {
+  for i in 0..FramePrograms.most_passes {
     let handle = uses.of[i].handle
     if handle == 0 or w.made.holds(handle) or other.holds(handle) { continue }
     d.vk.destroyPipeline(handle)
-    for j in i..most_passes { if uses.of[j].handle == handle { uses.of[j].handle = 0 } }
+    for j in i..FramePrograms.most_passes { if uses.of[j].handle == handle { uses.of[j].handle = 0 } }
   }
   uses = w.made
   Bytes.fill(to = address(w.made), value = 0, count = size(Pipelines))
 }
 
-fn make_pipeline(host: Host, d: &Device.Block, pass: &Pass, deep: bool, layout: u64, out: ptr) -> bool {
+fn make_pipeline(host: Host, d: &Device.Block, pass: &FramePrograms.Pass, deep: bool, layout: u64, out: ptr) -> bool {
   let modules = stack([u64; 2])
   var made = shader(host = host, d = &d, digest = address(pass.vertex), out = address(modules[0]))
-  if made and pass.depth == kernel_mode {
+  if made and pass.mode == FramePrograms.is_kernel {
     let info = Vk.ComputePipelineCreateInfo(
       flags = traits(d = &d),
       stage = stage_of(.compute, modules[0]),
@@ -367,7 +340,14 @@ struct States {
 }
 
 // A graphics pipeline: vertex-bufferless triangle list, dynamic viewport/scissor, no culling, 1 sample.
-fn make_drawing(d: &Device.Block, pass: &Pass, deep: bool, layout: u64, modules: [u64; 2], out: ptr) -> bool {
+fn make_drawing(
+  d: &Device.Block,
+  pass: &FramePrograms.Pass,
+  deep: bool,
+  layout: u64,
+  modules: [u64; 2],
+  out: ptr,
+) -> bool {
   let a = stack(States)
   a.stages[0] = stage_of(.vertex, modules[0])
   a.stages[1] = stage_of(.fragment, modules[1])
@@ -379,8 +359,8 @@ fn make_drawing(d: &Device.Block, pass: &Pass, deep: bool, layout: u64, modules:
   // Reverse-Z depth test (0 is infinitely far; greater_or_equal lets later passes overwrite coplanar geometry).
   // Blended passes disable depth writes so geometry drawn later remains visible.
   a.depth = Vk.PipelineDepthStencilStateCreateInfo(
-    depthTestEnable = if pass.depth != 0 then 1 else 0,
-    depthWriteEnable = if pass.depth != 0 and pass.blend == .none then 1 else 0,
+    depthTestEnable = if pass.mode != 0 then 1 else 0,
+    depthWriteEnable = if pass.mode != 0 and pass.blend == .none then 1 else 0,
     depthCompareOp = .greater_or_equal,
   )
   let behind: Vk.BlendFactor = if pass.blend == .over then .one_minus_src_alpha else .one
@@ -535,34 +515,16 @@ fn prepare_into(
   program: ptr,
   length: u64,
 ) -> Outcome {
-  if length < size(Program) { return .truncated }
-  let head = &Program(program)
-  if head.puck != magic_puck or head.frame != magic_frame or head.target != 1 { return .not_a_program }
-  let n = head.passes
-  if n > most_passes { return .unsupported }
-  if length < size(Program) + n * size(Pass) { return .truncated }
-  s.words = 0
-  s.depth = false
-  for i in 0..n {
-    let pass = &Pass(pass_at(program = program, i = i))
-    if (pass.shown != nothing and pass.shown >= s.fields) or pass.depth > kernel_mode or u32(pass.blend) > 2 {
-      return .not_a_program
-    }
-    if pass.depth == 1 { s.depth = true }
-    if pass.depth != kernel_mode { continue }
-    let count = pass.vertices
-    let stride = pass.instances
-    if count == 0
-        or count > group_size * greatest(u16)
-        or stride == 0
-        or stride > 8
-        or stride == 5
-        or stride == 7
-        or pass.blend != .none {
-      return .not_a_program
-    }
-    sat(s.words += sat(count * stride))
+  let needs = stack(FramePrograms.Needs)
+  match FramePrograms.check(program = program, length = length, target = .vulkan, fields = s.fields, to = &needs) {
+    none { }
+    truncated { return .truncated }
+    not_a_program { return .not_a_program }
+    unsupported { return .unsupported }
   }
+  s.words = needs.words
+  s.depth = needs.depth
+  let n = min(FramePrograms.Program(program).passes, FramePrograms.most_passes)
   if not make_layout(d = &d, w = &w) { return .refused }
   let set = w.sets[which & 1]
   let shown = wrap(shown_room(fields = s.fields) * frames)
@@ -575,60 +537,12 @@ fn prepare_into(
     return .refused
   }
   for i in 0..n {
-    let pass = &Pass(pass_at(program = program, i = i))
+    let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = program, i = i))
     let made = pipeline_for(host = host, d = &d, w = &w, pass = &pass, deep = s.depth, number = i, out = &w.made.of[i])
     if made != .ready { return made }
   }
   s.passes = n
   return .ready
-}
-
-fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + i * size(Pass) }
-
-// Presentation slot reading (`spec/layout.md` §10).
-
-struct Slot { read: Read previous: bool tick: u64 }
-enum Read {
-  nothing
-  whole
-  mismatched                     // Slot schema digest differs from the program's plan.
-}
-
-// Copies the presentation slot covering world time at (1/65,536-tick units) into into. The slot of tick t holds the
-// world at t - 1 and at t, and serves the times from t to t + 1. Falls back to the prior slot if a newer tick was
-// published after at.
-fn snapshot(s: &Prepared, region: ptr, at: u64, into: ptr, copy: &Slot) {
-  if region == null or into == null { return }
-  for attempt in 0..3 {
-    let latest = PresentSlots.Region(region).latest
-    let n = latest >> 2
-    if n == 0 { return }
-    copy.read = s.read_slot(region = region, i = latest & 3, n = n, into = into, copy = &copy)
-    if copy.read == .whole and at >> 16 < copy.tick {
-      // Try the other two slots for publication n - 1 unless overwritten by a newer tick.
-      for k in 1..3 {
-        let i = wrap((latest & 3) + k)
-        if s.read_slot(region = region, i = i, n = wrap(n - 1), into = into, copy = &copy) == .whole { break }
-      }
-    }
-    if copy.read != .nothing { return }
-  }
-}
-
-// Pins slot i if it holds publication n and copies both halves into into when schemas match.
-fn read_slot(s: &Prepared, region: ptr, i: u64, n: u64, into: ptr, copy: &Slot) -> Read {
-  let pinned = PresentSlots.try_pin_slot(region = region, i = i, n = n, count = s.fields)
-  if pinned == null { return .nothing }
-  let slot = &PresentSlots.Slot(pinned)
-  let same = slot.schema == s.schema
-  if same {
-    let halves = PresentSlots.both_states(slot = pinned, count = s.fields)
-    Bytes.copy(to = into, from = address(halves), count = length(halves))
-    copy.previous = slot.flags & 1 != 0
-    copy.tick = slot.tick
-  }
-  PresentSlots.unpin(slot = pinned)
-  return if same then .whole else .mismatched
 }
 
 // Command buffer recording.
@@ -648,9 +562,16 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   if v.commands == null { return .no_commands }
   let s = &w.programs[which & 1]
   if s.program == null { return .no_program }
-  let copy = stack(Slot)
+  let copy = stack(PresentSlots.Copied)
   let room = wrap(shown_room(fields = s.fields) * (v.frame & 1))
-  s.snapshot(region = region, at = at, into = if s.bytes == null then null else s.bytes + room, copy = &copy)
+  PresentSlots.copy_covering(
+    region = region,
+    schema = s.schema,
+    count = s.fields,
+    at = at,
+    into = if s.bytes == null then null else s.bytes + room,
+    found = &copy,
+  )
   // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
   let from = wrap(copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
@@ -674,7 +595,7 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   }
   let first = wrap(s.words * (v.frame & 1))
   let a = stack(Call)
-  a.pushed = Pushed(
+  a.pushed = FramePrograms.Pushed(
     now = 0,
     before = 0,
     between = float32(alpha) / 65536.0,
@@ -691,12 +612,12 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   let set = address(w.sets[which & 1])
   if ready and s.words != 0 {
     d.vk.cmdBindDescriptorSets(v.commands, .compute, w.layout, 0, 1, set, 0, null)
-    for i in 0..min(s.passes, most_passes) {
-      let pass = &Pass(pass_at(program = s.program, i = i))
-      if pass.depth != kernel_mode { continue }
+    for i in 0..min(s.passes, FramePrograms.most_passes) {
+      let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = s.program, i = i))
+      if pass.mode != FramePrograms.is_kernel { continue }
       t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
       take_up(d = &d, commands = v.commands, point = .compute, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
-      d.vk.cmdDispatch(v.commands, Integers.ceil_divide(a = pass.vertices, b = group_size), 1, 1)
+      d.vk.cmdDispatch(v.commands, Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size), 1, 1)
       t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end)
       let written = stack(Vk.MemoryBarrier2(
         srcStageMask = .compute_shader,
@@ -711,18 +632,18 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
       wrap(a.pushed.work += pass.vertices * pass.instances)
     }
   }
-  begin_rendering(d = &d, v = &v, deep = s.depth, clear = &Program(s.program).clear)
+  begin_rendering(d = &d, v = &v, deep = s.depth, clear = &FramePrograms.Program(s.program).clear)
   if s.shown.handle != 0 or s.work.handle != 0 {
     d.vk.cmdBindDescriptorSets(v.commands, .graphics, w.layout, 0, 1, set, 0, null)
   }
   a.pushed.work = first
-  for i in 0..min(s.passes, most_passes) {
-    let pass = &Pass(pass_at(program = s.program, i = i))
-    if pass.depth == kernel_mode {
+  for i in 0..min(s.passes, FramePrograms.most_passes) {
+    let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = s.program, i = i))
+    if pass.mode == FramePrograms.is_kernel {
       wrap(a.pushed.work += pass.vertices * pass.instances)
       continue
     }
-    if not ready or (pass.shown != nothing and copy.read != .whole) { continue }
+    if not ready or (pass.shown != FramePrograms.nothing and copy.read != .whole) { continue }
     t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
     take_up(d = &d, commands = v.commands, point = .graphics, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
     d.vk.cmdDraw(v.commands, pass.vertices, pass.instances, 0, 0)
@@ -735,17 +656,24 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
 
 // What the passes of a frame share: their push constants, and the byte offsets that those of one with present fields
 // are counted from.
-struct Call { pushed: Pushed base: u64 half: u64 layout: u64 }
+struct Call { pushed: FramePrograms.Pushed base: u64 half: u64 layout: u64 }
 
 // Binds the pipeline of a pass and pushes its constants.
-fn take_up(d: &Device.Block, commands: ptr, point: Vk.PipelineBindPoint, pass: &Pass, pipeline: u64, a: &Call) {
-  if pass.shown != nothing {
+fn take_up(
+  d: &Device.Block,
+  commands: ptr,
+  point: Vk.PipelineBindPoint,
+  pass: &FramePrograms.Pass,
+  pipeline: u64,
+  a: &Call,
+) {
+  if pass.shown != FramePrograms.nothing {
     let now = wrap(a.base + pass.shown)
     a.pushed.now = wrap(now / 4)
     a.pushed.before = wrap(wrap(now - a.half) / 4)
   }
   d.vk.cmdBindPipeline(commands, point, pipeline)
-  d.vk.cmdPushConstants(commands, a.layout, stages(), 0, size(Pushed), address(a.pushed))
+  d.vk.cmdPushConstants(commands, a.layout, stages(), 0, size(FramePrograms.Pushed), address(a.pushed))
 }
 
 // Begins dynamic rendering covering the entire view image, cleared to the program's clear color.

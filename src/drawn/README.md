@@ -2,9 +2,9 @@
 
 `drawn` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](drawnprograms.puck) is a program of its own.
-It starts `puckc` through the [stub](../stub/README.md).
+It starts `puckc` through the [stub](../stub/README.md). With `--web` that runs each program as WebAssembly too.
 
-    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
+    drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
@@ -18,8 +18,9 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `widecmp` | Compare wide numbers with each other and with constants |
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 | `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
-| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends |
-| `rows` | Go over views of 0 to 200 elements in larger buffers: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`. A `property` hands the same functions views at either end of a page |
+| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused with `R016` |
+| `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants. In half of them a `property` hands the same functions views at either end of a page |
+| `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch |
 
 ## A model that shares a fault with the compiler
 
@@ -142,6 +143,52 @@ view lies between numbers that would change the answer, and in one of four progr
 end of its buffer. A read past the end that changes nothing is not seen: no page behind
 the buffer is missing.
 
+Loops of 64 bytes do their last turns under a mask. Of mistakes in those `rows` finds, in 3,000 programs:
+
+| Planted | Found |
+|---|---|
+| The mask has a lane too many | 2,452 |
+| The last turns go without a mask | 2,359 |
+| The mask has a lane too few | 1,955 |
+| An `else` in a condition forgets the `if` around it | 442 |
+| Numbers that are kept store one lane more | 82 |
+| A lane that is left out becomes 0 and does not keep what it had | 68 |
+
+The long views are there for the loops that do several blocks a turn, which begin at 128 to 2,048 elements. Of mistakes
+in those, and in the lanes that shift by counts of their own, `rows` finds in 3,000 programs:
+
+| Planted | Found |
+|---|---|
+| Several blocks go on one block past the end | 215 |
+| Of four blocks a turn the fourth does what the third did | 143 |
+| Bytes turn round within 8, not within the 16 of a lane | 97 |
+| A table that turns bits round has two of them wrong | 53 |
+| What the second register gathered is lost | 41 |
+| Numbers turn the other way | 33 |
+| Without an instruction that turns numbers, their two shifts do not add up to a turn | 17 |
+| Half of a sum and 1 is rounded down | 17 |
+| A shift down of a number below 0 brings in zeros | 17 |
+| The place where a store goes on lies one block too low | 7 |
+| Of several blocks only the last one is asked whether the loop ends | Seldom: 3 |
+
+Raw code may share its memory with other threads, so the compiler takes nothing there for known. That
+is why only half of `rows`, and one in seven of `shared`, are raw modules with a `property` over a page: a kind
+that is raw throughout is blind to the passes that remember what memory holds.
+
+`shared` finds these in [what memory holds](../compiler/contents.puck), here in 6,000 programs:
+
+| Planted | Found |
+|---|---|
+| A store by another name that may lead to the same place forgets nothing | 443 |
+| What one side of a branch left is taken for both | 25 |
+| A call forgets nothing | 15 |
+| A store that went into one side of a branch forgets only its own place | 5 |
+| Of two places that share a part, neither forgets the other | Seldom: 1 |
+| A call in a loop does not count for the turns after it | Seldom: 2 in one draw, none in the next |
+| A store under a mask forgets nothing, or counts as whole | No |
+| A loop that writes by both names keeps what it held | No |
+| A read goes in front of a loop that may have no turn | No: it shows only where a page is missing |
+
 `choices` was made for two faults that people found: a way that was not taken read an element or
 divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong
 value as the machine code, since the steps were wrong already, so only a model could see it. Of
@@ -151,6 +198,19 @@ value as the machine code, since the steps were wrong already, so only a model c
 out: `(if k == 0 then a / 2 else b / c) * 4 else 1` gave 8 steps for 3, not 6. It leaves out a constant beside
 a `unit64` behind a `fixed64`, as in `a * sqrt(w * 0.5)`: there the constant counts as a `fixed64`, and in
 `sqrt(w * 0.5) * a` it does not.
+
+`steps` finds seven of ten mistakes in the rounding, in 6,000 programs:
+
+| Planted | Found |
+|---|---|
+| A sum of 128 bits forgets whether it is odd | 82 |
+| A half between two steps goes the wrong way: in a pair of words | 48 |
+| in a division | 30 |
+| in a product with a fraction | 20 |
+| in one word | 4 |
+| `floor` of a number below 0 | 22 |
+| The bits below a word are lost | Seldom: 2 |
+| The end that a sum stopped at, a quarter of a step in a root, `a > b * 2^s` one step off | No |
 
 In [jumps](../compiler/jumps.puck) `checked` finds a carry that is asked the wrong way round where the
 sum that fits jumps on, 28 times in 3,000 programs.

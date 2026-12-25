@@ -1,0 +1,31 @@
+/// Signs the visitor of a page in and puts what they typed into a container, as them. [index.html](index.html) runs it,
+/// with the names of the account in its first lines.
+raw module PageUpload takes Arenas, AzureBlobs, AzureSignatures, Bytes, Cpu, Credentials, Entra, Exchanges, Faults, Gates, Heaps, Jobs, Jwts, Memory, Os, PageSide, Pages, Pkce, Secrets, Storage, Surroundings, Wires
+import AzureBlobs
+import Credentials
+import Entra
+import Jobs
+import Os
+import PageSide
+import Storage
+import Surroundings
+
+entry(start: ptr) -> u32 {
+  PageSide.begin()
+  let base = &Jobs.open_base()[0] else { return 2 }
+  let j = &Jobs.open(&base)[0] else { return 2 }
+  let one = stack([u8; 65536])
+  let name = base.room.copy(Os.argument(start = start, index = 0, to = &one) else "")
+  let text = base.room.copy(Os.argument(start = start, index = 1, to = &one) else "")
+  let app = stack(Entra.App)
+  let who = stack(Credentials.Credential)
+  let box = stack(Storage.Box)
+  let thing = stack(Storage.Thing)
+  Entra.public_app(&app, base.room.copy(j.variable("TENANT")), base.room.copy(j.variable("CLIENT")))
+  let options = stack(Entra.Options(redirect = base.room.copy(j.variable("BACK"))))
+  let is_done = Entra.browser(&j, &who, &app, &options)
+      and AzureBlobs.open(&j, &box, j.variable("BLOBS"), j.variable("CONTAINER"), &who)
+      and Storage.put(&j, &box, name, text, &stack(Storage.How(kind = "text/plain; charset=utf-8")), &thing)
+  Surroundings.say(if is_done then j.room.joined([name, " is there\n"]) else j.room.joined([j.reason(), "\n"]))
+  return if is_done then 0 else 1
+}

@@ -1,0 +1,177 @@
+/// Has two long sums at once keep their carries in two flags. `adcx` adds with the carry flag and leaves the overflow
+/// flag alone, and `adox` does the same the other way round (Intel, New Instructions Supporting Large Integer
+/// Arithmetic, 2012):
+///
+///     w[j] += low half of x[j] * y, w[j + 1] += high half of x[j] * y, for each j
+///
+/// One sum behind the other holds all halves until the second begins ([CarryChains]). Where these are more than there
+/// are registers for, the steps of the second one go between those of the first, each as soon as it has what it adds.
+/// So a product is added right behind the instruction that made it.
+///
+/// That is for the baseline target. For Zen 4 the model has the two sums behind each other as the faster way for six
+/// numbers too, by 3 %.
+module TwoCarries
+import Flags
+import Joins
+import Lists
+import Machine
+import Operations
+import Revisions
+
+// From how many steps in each of the two on they go together: with six numbers and more each has twelve in registers
+// otherwise. Below that `add` and `adc` need no register that is 0, and no `xor` in front.
+const least_steps: u32 = 6
+const most_long: u32 = 128
+
+struct Pair {
+  first: u32                   // The operation that begins the first sum,
+  count: u32 in 0..=most_long  // and how many there are up to the last step of the second.
+  one: [bool; 128]             // Which ones are steps of the first sum,
+  two: [bool; 128]             // and which ones of the second.
+}
+
+/// Whether a function of [operations] can have two such sums, so that the targets differ.
+export positional fn may_run(operations: [Operations.Operation]) -> bool {
+  return count(for o in operations where is_step(o)) >= 2 * least_steps
+}
+
+/// Does the operations of [r], behind [CarryChains] and in front of [Flags].
+export positional fn run(r: &Revisions.Revision) {
+  let n = r.operations.count
+  if not may_run(r.operations.used()) { return }
+  r.count_reads()
+  let had = r.shapes
+  let values = length(had)
+  let shapes: &[Machine.Shape] = r.supply.zeros(values + n / (2 * least_steps) + 1)
+  for k in 0..length(shapes) { shapes[k] = had[k] else Machine.Shape() }
+  var free: i32 = i32(values) else { return }
+  let all = stack(Lists.List(Operations.Operation))
+  let p = stack(Pair)
+  var i: u32 = 0
+  while i < n bound greatest(u32) {
+    if is_step(r.at(i)) and find(&p, &r, i) {
+      weave(&all, &p, &r, free)
+      sat(free += 1)
+      sat(i += p.count)
+      continue
+    }
+    Revisions.add(&all, &r, r.at(i))
+    sat(i += 1)
+  }
+  if sat(u64(free)) == values { return }
+  r.operations = all
+  r.shapes = shapes
+}
+
+positional fn is_step(o: Operations.Operation) -> bool {
+  return o.code == .carry and o.kind == .u64 and o.op == .add and o.mode != .saturate
+}
+
+// Finds the two sums from operation [i] on. Returns `false` if there are none that can go together.
+positional fn find(p: &Pair, r: &Revisions.Revision, i: u32) -> bool {
+  p.first = i
+  p.count = 0
+  let one = steps(&r, i, 0, &p.one)
+  if one.count < least_steps { return false }
+  // The second one begins behind the last step of the first.
+  var next: u32 in 0..=most_long = one.last + 1
+  while next < most_long bound most_long {
+    let o = r.at(sat(i + next))
+    if is_step(o) { break }
+    if not Flags.keeps(o) { return false }
+    next += 1
+  }
+  if next >= most_long { return false }
+  let two = steps(&r, i, next, &p.two)
+  if two.count < least_steps { return false }
+  p.count = two.last + 1
+  // A step that goes to the front may not pass a write to what it reads.
+  let writes = any(for k in 0..p.count { Joins.writes(r.at(sat(i + k))) })
+  return not writes or not any(for k in 0..p.count { p.two[k] and Joins.reads(&r, r.at(sat(i + k))) })
+}
+
+struct Steps { count: u32 = 0 last: u32 in 0..most_long = 0 }
+
+// Notes in [to] the steps of the sum that begins at [at] in the window from operation [i] on, if nobody else asks for a
+// carry of it and nothing between them writes a flag.
+positional fn steps(r: &Revisions.Revision, i: u32, at: u32 in 0..most_long, to: &[bool; 128]) -> Steps {
+  for k in 0..most_long { to[k] = false }
+  if not Revisions.is(r.use(r.at(sat(i + at)), 2), 0) { return Steps() }
+  var made = Steps(count = 1, last = at)
+  to[at] = true
+  var carry = r.define(r.at(sat(i + at)), 1)
+  for k in at + 1..most_long {
+    if carry < 0 or r.read(carry) == 0 { return made }
+    let o = r.at(sat(i + k))
+    if is_step(o) and r.use(o, 2).value == carry {
+      if r.read(carry) != 1 { return Steps() }
+      carry = r.define(o, 1)
+      made = Steps(count = sat(made.count + 1), last = k)
+      to[k] = true
+    } else if not Flags.keeps(o) {
+      return Steps()
+    }
+  }
+  return Steps()
+}
+
+// Whether what operation [k] of the window reads is there, where [done] are written.
+positional fn is_ready(p: &Pair, r: &Revisions.Revision, k: u32 in 0..most_long, done: [bool; 128]) -> bool {
+  let own = r.at(sat(p.first + k))
+  return not any(for x in 0..k {
+    not done[x] and any(for u in r.uses(own) { u.value >= 0 and r.defines_at(r.at(sat(p.first + x)), u.value) != none })
+  })
+}
+
+// Writes the window to [to]. [free] is a value that is 0 there.
+positional fn weave(to: &Lists.List(Operations.Operation), p: &Pair, r: &Revisions.Revision, free: i32) {
+  var clear = Revisions.no_operation
+  clear.code = .clear
+  clear.kind = .u64
+  clear.at = r.at(p.first).at
+  clear.first = r.operands.count
+  clear.defines = 1
+  r.put(Operations.Operand(value = free))
+  Revisions.add(&to, &r, clear)
+  let done = stack([bool; 128])
+  var next: u32 in 0..=most_long = 0
+  for k in 0..p.count {
+    if p.two[k] { continue }
+    var o = r.at(sat(p.first + k))
+    if p.one[k] { o = step_of(&r, o, free, .none) } else { o.traits = o.traits | .keeps_carry }
+    Revisions.add(&to, &r, o)
+    done[k] = true
+    while next < p.count bound most_long {
+      if not p.two[next] {
+        next += 1
+        continue
+      }
+      if not is_ready(&p, &r, next, done) { break }
+      Revisions.add(&to, &r, step_of(&r, r.at(sat(p.first + next)), free, .over))
+      done[next] = true
+      next += 1
+    }
+  }
+}
+
+// The step [o] with its carry in a flag, and [free] where it adds 0.
+positional fn step_of(
+  r: &Revisions.Revision,
+  o: Operations.Operation,
+  free: i32,
+  flag: Operations.Trait,
+) -> Operations.Operation {
+  let none = Operations.Operand(value = free)
+  let a = r.use(o, 0)
+  let b = r.use(o, 1)
+  var made = o
+  made.first = r.operands.count
+  made.defines = 1
+  r.put(Operations.Operand(value = r.define(o, 0)))
+  r.put(if Revisions.is(a, 0) then none else a)
+  r.put(if Revisions.is(b, 0) then none else b)
+  r.put(Revisions.number(0))
+  for k in 3..o.uses { r.put(r.use(o, k)) }
+  made.traits = made.traits | .by_flag | .paired | flag
+  return made
+}

@@ -33,7 +33,7 @@ export enum Part: u8 {
   element = 'e'        // 12 or of [open0, 4]
   fillers = 'F'        // with call @f, type u32 carried(%a) shared(%b)
   convention = 'C'     // win64 variadic
-  answers = 'a'        // guessed or mostly
+  answers = 'a'        // guessed, mostly or apart
   loop = 'L'           // a loop from its counter to where its body begins
 }
 
@@ -152,6 +152,12 @@ export const all: [Row] = [
   ("lanes.lookup", .lanes_lookup, " v, v", .first, "A="),
   ("lanes.squeeze", .lanes_squeeze, " v, v", .first, "Fh"),
   ("bytes.pack", .bytes_pack, " v, v", .word, "wh"),
+  ("lanes.and", .lanes_and, " v", .lane, "A"),
+  ("lanes.or", .lanes_or, " v", .lane, "A"),
+  ("lanes.xor", .lanes_xor, " v", .lane, "A"),
+  ("lanes.upper", .lanes_upper, " v, v", .first, "A="),
+  ("lanes.zeros", .lanes_zeros, " v", .first, "A"),
+  ("lanes.roots", .lanes_roots, " v", .first, "A"),
   ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),
   ("crc32", .checksum, " v, v", .half_word, "hw"),
   ("neg", .negate, " v", .first, "G"),
