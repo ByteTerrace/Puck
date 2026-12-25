@@ -115,7 +115,9 @@ export struct Spread {
   whole: Operations.Operand
   is_broad: bool = false
 }
-export struct Later { label: u32 region: u32 }
+/// A region that stands behind the function: what ends the program, or a way that hands [results] on at the label
+/// [end].
+export struct Later { label: u32 region: u32 end: u32 = nowhere results: Spans.Span = Spans.Span() }
 export struct Early { marker: u32 operation: Operations.Operation }
 
 // The last `if` of a region and one of its arms, where what follows the `if` runs behind each arm for itself.
@@ -3777,6 +3779,13 @@ positional fn choice(s: &Work, m: &Pir.Module, step: Pir.Step) {
     s.mark(otherwise, false)
     return
   }
+  // In a loop it would stand among what other turns do.
+  if step.answers == .apart and s.preheader == 0 {
+    let gives = s.room.put_all(&s.lanes, results.used())
+    s.room.push(&s.later, Later(label = otherwise, region = step.other, end = end, results = gives))
+    s.mark(end, false)
+    return
+  }
   s.jump(end)
   s.mark(otherwise, step.answers == .mostly)
   s.arm(&m, step.other, results.used())
@@ -4073,7 +4082,14 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module) {
     let one = s.later.get(done) else { break }
     wrap(done += 1)
     s.mark(one.label, false)
-    s.region(&m, one.region)
+    if one.end == nowhere {
+      s.region(&m, one.region)
+      continue
+    }
+    let results = stack(Lists.List(Operations.Operand))
+    s.room.push_all(&results, one.results.of(s.lanes.used()) else [])
+    s.arm(&m, one.region, results.used())
+    s.jump(one.end)
   }
   // The constants of each outermost loop take the place that was left for them.
   let all = stack(Lists.List(Operations.Operation))

@@ -84,6 +84,8 @@ export enum Answers: u8 {
   learnt = 0           /// It learns to.
   guessed = 1          /// It depends on data.
   mostly = 2           /// The first way, nearly always.
+  /// It learns to, and the other way stands behind the function: the first one goes on without a jump.
+  apart = 3
 }
 
 /// More that is said of a step.

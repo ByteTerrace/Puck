@@ -734,6 +734,7 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
       answers {
         step.answers = if s.has(" guessed", step.answers == .guessed) then .guessed
             else if s.has(" mostly", step.answers == .mostly) then .mostly
+            else if s.has(" apart", step.answers == .apart) then .apart
             else .learnt
       }
       loop { s.loop_head(&step, own) }

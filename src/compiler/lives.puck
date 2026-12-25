@@ -187,10 +187,17 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
   let blocks = stack(Flow)
   if not blocks.flow(&f, &supply) { return false }
 
-  // Each way back to an earlier block is a loop of all blocks from there on.
+  // Each way back to an earlier block is a loop of all blocks from there on. But where one in front of these jumps in
+  // among them, the way comes back from what stands behind the function.
+  let entered: &[u32] = supply.zeros(blocks.count)
+  for k in 0..blocks.count {
+    let b: u32 = sat(u32(i64(blocks.count) - 1 - k))
+    let to = blocks.next(steps, b).x
+    if to > b and to < length(entered) { entered[to] = b + 1 }
+  }
   for b in 0..blocks.count {
     let back = blocks.next(steps, b).x
-    if back > b { continue }
+    if back > b or any(for one in (entered[back + 1..b + 1] else []) { one != 0 and one <= back }) { continue }
     for i in blocks.start(back)..blocks.start(b + 1) {
       l.depth[i] = min(l.depth[i] + 1, deepest) else { return false }
     }

@@ -184,6 +184,41 @@ const loops: [Loop] = [
         %out = convert u64, %r.3
 
     """,
+  ),
+  // A copy, and
+  Loop(
+    bytes = 4,
+    takes = "%v: ptr 4 by %n, %w: ptr 4 by %n, %n: u64",
+    body = """
+        %i.3 = loop bound 4294967295 ends carry(%i: u64 = %zero) -> (u64) {
+          %p = index %v, %i, 4
+          %q = index %w, %i, 4
+          %x = load u32, %q + 0
+          store %x, %p + 0
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2 while %more
+        }
+        %out = sub %i.3, %zero
+
+    """,
+  ),
+  // one number everywhere.
+  Loop(
+    bytes = 2,
+    takes = "%v: ptr 2 by %n, %w: ptr 2 by %n, %n: u64",
+    body = """
+        %x = load u16, %w + 0
+        %i.3 = loop bound 4294967295 ends carry(%i: u64 = %zero) -> (u64) {
+          %p = index %v, %i, 2
+          store %x, %p + 0
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2 while %more
+        }
+        %out = sub %i.3, %zero
+
+    """,
   )
 ]
 
@@ -251,8 +286,21 @@ positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
   supply.push_all(&made.names, body.names)
   Pir.finish(of = &made, function = &rows)
   if let first = &made.functions.used()[0] { first.take_code(rows) }
+  // The passes leave distances below zero behind an address, which no module that is read has.
+  let distances: &[i64] = supply.zeros(made.steps.count)
+  for k in 0..length(distances) {
+    let row = &made.steps.used()[k] else { return false }
+    if (row.op == .load or row.op == .store) and row.number < 0 {
+      distances[k] = row.number
+      row.number = 0
+    }
+  }
   if not Verifier.verify(of = &made, told = &told, from = &kept.source) or supply.short { return false }
-  if upper and not any(for step in body.steps { step.op == .load_lanes }) { return false }
+  for k in 0..length(distances) {
+    let row = &made.steps.used()[k] else { return false }
+    if distances[k] != 0 { row.number = distances[k] }
+  }
+  if upper and not any(for step in body.steps { step.op == .load_lanes or step.op == .store_lanes }) { return false }
 
   for n in 0..=most {
     let one = stack([u8; room])

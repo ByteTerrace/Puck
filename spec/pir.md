@@ -79,7 +79,8 @@ to the effect limits in §4.
   `float32` scalar or vector type. Angles use radians. `shade floor` and
   `shade nearest` saturate each lane to `i32` or `u32` and map NaN to the least value.
 - `if` may omit `else` only without results. `guessed` marks a
-  data-dependent branch and `mostly` a rare `else`. A fragment `discard`
+  data-dependent branch and `mostly` a rare `else`. With `apart` the `else` stands behind
+  the function, so that the first side needs no jump. A fragment `discard`
   stands alone before `yield` in a resultless `if` without `else` (`PIR05`).
 
 ### 3.1 Loops
