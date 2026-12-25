@@ -950,8 +950,9 @@ export struct Signature { by: u32 = 0 with: u32 = 0 }
 export struct View { of: u32 = 0 writes: bool = false one: bool = false open: bool = false }
 /// A view that a value leads to, over how many others.
 export struct Reach { deep: u32 = 0 view: View = View() }
-/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one].
-export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false }
+/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one]. With [asks]
+/// it is whether what such a view shows can lie there, as Escapes numbers what it asks.
+export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false asks: u32 = 0 }
 
 /// Why an expression is looked at without its code ([Looks]).
 export enum How: u8 {
@@ -1189,6 +1190,7 @@ export struct Checking {
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)
   holds: Maps.Map(Holding, bool)
+  takes: Lists.List(u32)         /// For each type 1 if its values hold no address, 2 if they do, and 0 if nobody asked.
   views: Lists.List(Reach)       /// The views that types lead to,
   views_of: Lists.List(Spans.Span)  /// and for each type its own there, or none where it was not asked for them.
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].

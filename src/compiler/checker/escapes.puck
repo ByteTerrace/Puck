@@ -43,7 +43,15 @@ const nowhere: u32 = Pir.nowhere
 // ---- What a type shows
 
 // Whether code that is given a value of [type] can take memory with it: it holds an address, as a source does.
-positional fn takes(c: &Checking.Checking, type: u32) -> bool { return nested_takes(&c, type) else true }
+// Worked out once for each type.
+positional fn takes(c: &Checking.Checking, type: u32) -> bool {
+  let known = c.takes.get(type) else 0
+  if known != 0 { return known == 2 }
+  let made = nested_takes(&c, type) else true
+  for _ in c.takes.count..max(c.takes.count, sat(type + 1)) { c.kept.push(&c.takes, 0) }
+  let _ = c.takes.set(index = type, item = if made then 2 else 1)
+  return made
+}
 
 positional fn nested_takes(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
@@ -125,7 +133,19 @@ positional fn nested_holds(
 // Whether what [view] shows can lie in a value of [type] after a call. A block that was [given] knows what a type is
 // that is left open here, and may take it apart.
 positional fn goes(c: &Checking.Checking, view: Checking.View, type: u32, given: bool) -> bool {
-  return nested_goes(&c, view, type, given) else true
+  if not Loans.views(&c, type) { return false }
+  if c.row(type).is.form != .record { return nested_goes(&c, view, type, given) else true }
+  let key = asked_as(view, type, given, 1)
+  if let known = Maps.get(of = &c.holds, key = key) { return known }
+  let made = nested_goes(&c, view, type, given) else true
+  if not Growable.put(into = &c.holds, key = key, value = made, from = &c.kept.from) { c.no_room() }
+  return made
+}
+
+// What a struct of [type] is asked about [view], once: [goes] if [which] is 1, and [goes_behind] if it is 2.
+positional fn asked_as(view: Checking.View, type: u32, given: bool, which: u32 in 1..=2) -> Checking.Holding {
+  let marks: u32 = (if view.writes then 4 else 0) + (if view.open then 8 else 0) + (if given then 16 else 0)
+  return Checking.Holding(type = type, of = view.of, one = view.one, asks = which + marks)
 }
 
 positional fn nested_goes(
@@ -150,7 +170,14 @@ positional fn nested_goes(
 
 // The same for what the views in a value of [type] show, however deep.
 positional fn goes_behind(c: &Checking.Checking, view: Checking.View, type: u32, given: bool) -> bool {
-  return nested_behind(&c, view, type, given) else true
+  // Whatever it holds, it takes two views to lie behind one.
+  if Loans.levels(&c, type) < 2 { return false }
+  if c.row(type).is.form != .record { return nested_behind(&c, view, type, given) else true }
+  let key = asked_as(view, type, given, 2)
+  if let known = Maps.get(of = &c.holds, key = key) { return known }
+  let made = nested_behind(&c, view, type, given) else true
+  if not Growable.put(into = &c.holds, key = key, value = made, from = &c.kept.from) { c.no_room() }
+  return made
 }
 
 positional fn nested_behind(
