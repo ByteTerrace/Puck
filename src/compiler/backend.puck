@@ -31,6 +31,7 @@ import Searches
 import Selection
 import Spans
 import StructCopies
+import TwoCarries
 import Unused
 import Values
 import Views
@@ -288,6 +289,8 @@ export positional fn make(
   if s.fault != .none { return }
   s.show(ordered = f.effect == .node, to = &made.function)
   made.function.outside = f.inbound != .puck
+  made.function.upper = target.upper
+  if TwoCarries.may_run(made.function.operations) { b.differs = true }
   Emitter.emit(&made, &b.emitting.source)
 }
 

@@ -859,6 +859,77 @@ positional fn has_code(text: [u8], part: [u8]) -> bool {
   return Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = part) != none
 }
 
+// Six halves of products go in with one carry, and six with another: `adcx` and `adox`, each behind the `mulx` that made
+// what it adds. The bytes of both have the same end, 0F 38 F6 behind the prefixes 66 and F3.
+const six_added: [u8] = """
+module sums
+
+fn @six(%w: ptr 48, %x: ptr 48, %by: u64) -> () effect sim {
+  %none = const bool false
+  %zero = const u64 0
+  %x0 = load u64, %x + 0
+  %p0 = mul.wide %by, %x0
+  %l0 = wrap u64, %p0
+  %w0 = load u64, %w + 0
+  %a0, %c0 = add.carry %w0, %l0, %none
+  %x1 = load u64, %x + 8
+  %p1 = mul.wide %by, %x1
+  %l1 = wrap u64, %p1
+  %w1 = load u64, %w + 8
+  %a1, %c1 = add.carry %w1, %l1, %c0
+  %x2 = load u64, %x + 16
+  %p2 = mul.wide %by, %x2
+  %l2 = wrap u64, %p2
+  %w2 = load u64, %w + 16
+  %a2, %c2 = add.carry %w2, %l2, %c1
+  %x3 = load u64, %x + 24
+  %p3 = mul.wide %by, %x3
+  %l3 = wrap u64, %p3
+  %w3 = load u64, %w + 24
+  %a3, %c3 = add.carry %w3, %l3, %c2
+  %x4 = load u64, %x + 32
+  %p4 = mul.wide %by, %x4
+  %l4 = wrap u64, %p4
+  %w4 = load u64, %w + 32
+  %a4, %c4 = add.carry %w4, %l4, %c3
+  %x5 = load u64, %x + 40
+  %p5 = mul.wide %by, %x5
+  %l5 = wrap u64, %p5
+  %w5 = load u64, %w + 40
+  %a5, %c5 = add.carry %w5, %l5, %c4
+  %far = const u128 64
+  %s0 = shr %p0, %far
+  %h0 = wrap u64, %s0
+  %s1 = shr %p1, %far
+  %h1 = wrap u64, %s1
+  %s2 = shr %p2, %far
+  %h2 = wrap u64, %s2
+  %s3 = shr %p3, %far
+  %h3 = wrap u64, %s3
+  %s4 = shr %p4, %far
+  %h4 = wrap u64, %s4
+  %s5 = shr %p5, %far
+  %h5 = wrap u64, %s5
+  %a6, %c6 = add.carry %h5, %zero, %c5
+  %b1, %d1 = add.carry %a1, %h0, %none
+  %b2, %d2 = add.carry %a2, %h1, %d1
+  %b3, %d3 = add.carry %a3, %h2, %d2
+  %b4, %d4 = add.carry %a4, %h3, %d3
+  %b5, %d5 = add.carry %a5, %h4, %d4
+  %b6, %d6 = add.carry %a6, %zero, %d5
+  store %a0, %w + 0
+  store %b1, %w + 8
+  store %b2, %w + 16
+  store %b3, %w + 24
+  store %b4, %w + 32
+  store %b5, %w + 40
+  store %b6, %x + 0
+  return
+}
+"""
+
+example { has_code(six_added, [0x0F, 0x38, 0xF6]) }
+
 // A bit that two operations read goes into both. This is `(x & ((1 << n) - 1)) | (1 << n)`: `bzhi rax, rdi, rsi`,
 // `bts rax, rsi` and `ret`.
 const end_marked: [u8] = [0xC4, 0xE2, 0xC8, 0xF5, 0xC7, 0x48, 0x0F, 0xAB, 0xF0, 0xC3]
