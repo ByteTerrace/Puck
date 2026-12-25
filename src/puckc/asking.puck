@@ -304,7 +304,11 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   if items.count == 0 or names.count > most_asked { return 0 }
   // Constants that are made of one of these stand for it under other names.
   let wanted = stack(Lists.List(Symbols.Name))
-  for n in items.used() { put_made_of(&a, n, all.used(), &wanted) }
+  for n in items.used() {
+    put_made_of(&a, n, all.used(), &wanted)
+    // An `else` takes a variant where nothing names that.
+    if n.member != "" and enum_of(&a, n) != nowhere { t.room.push(&wanted, whole_of(&a, n)) }
+  }
   if not check(&a, &m, wanted.used()) { return 1 }
   t.settle(links = true)
   for n in items.used() {
@@ -902,10 +906,86 @@ positional fn tell(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Name]) {
       a.say("\n")
     })
   }
+  if enum_of(&a, n) != nowhere { say_rest(&a, n, pages) }
   if is_item and kind == .Constant { say_through(&a, n, pages) }
   if is_item and page.made != 0 { say_versions(&a, n, &tree) }
   let does = effect else { return }
   if not Answers.is_shader(does) { say_time(&a, n) }
+}
+
+// The node of the enum that [n] is or that has the variant [n], or [nowhere].
+positional fn enum_of(a: &Answers.Answer, n: Symbols.Name) -> u32 {
+  let tree = &a.table.tree(page(&a, n.page).source)[0].tree
+  let whole = if n.member == "" then n.item else tree.parent(n.item)
+  return if tree.kind(whole) == .Enum then whole else nowhere
+}
+
+positional fn whole_of(a: &Answers.Answer, n: Symbols.Name) -> Symbols.Name {
+  var whole = n
+  whole.item = enum_of(&a, n)
+  whole.member = ""
+  return whole
+}
+
+// The `else` of a `match` over an enum, which begins at the byte [at] of the page [from] in its item [item], and how many
+// variants it takes.
+struct Rest { from: u32 at: u32 item: u32 takes: u32 }
+
+// Says each `match` whose `else` takes [n], a variant, or some variants of the enum [n].
+positional fn say_rest(a: &Answers.Answer, n: Symbols.Name, pages: [u32]) {
+  let t = &a.table
+  let whole = whole_of(&a, n)
+  let own = &t.tree(page(&a, n.page).source)[0].tree
+  let variants = sat(u32(count(for at in whole.item..own.node(whole.item).next where own.kind(at) == .EnumValue)))
+  let names = picked(&a, whole, .reads)
+  let all = stack(Lists.List(Rest))
+  each_page(names, pages, (from, to) {
+    let here = names[from..to] else []
+    let page = page(&a, (here[0] else Symbols.Reference()).from)
+    let tree = &t.tree(page.source)[0].tree
+    for node in page.node..tree.node(page.node).next {
+      if tree.kind(node) != .Match { continue }
+      var one = Rest(from = 0, at = nowhere, item = 0, takes = variants)
+      var is_named = false
+      // Behind what it asks stand the arms.
+      var part = tree.node(wrap(node + 1)).next
+      while part < tree.node(node).next bound nowhere {
+        if tree.kind(part) == .Otherwise { one.at = tree.span(part).start }
+        for name in part..max(part, tree.node(part).next) {
+          if tree.kind(name) == .Block { break }
+          if tree.kind(name) != .Name { continue }
+          let start = tree.span(name).start
+          let nth = first_position(for r in here where r.start == start) else { continue }
+          one.from = here[nth].from
+          one.item = here[nth].item
+          sat(one.takes -= 1)
+          is_named = is_named or here[nth].member == n.member
+        }
+        part = tree.node(part).next
+      }
+      // The names say over which enum it goes.
+      if one.at != nowhere and one.takes < variants and not is_named { t.room.push(&all, one) }
+    }
+  })
+  if all.count == 0 { return }
+  let says = if n.member != "" then (if all.count == 1 then " takes it" else " take it")
+      else if all.count == 1 then " takes variants"
+      else " take variants"
+  a.say_count("  The `else` of ", all.count, if all.count == 1 then " `match`" else " matches")
+  a.say(says)
+  a.say(":\n")
+  for one in all.used() {
+    a.say("    ")
+    a.say_where(one.from, one.at)
+    a.say("  ")
+    let name = t.tree(page(&a, one.from).source)[0].tree.titled(one.item)
+    a.say(if name == "" then page(&a, one.from).name else name)
+    if n.member == "" {
+      a.say_count("  ", one.takes, "")
+      a.say_count(" of ", variants, "")
+    }
+    a.say("\n")
+  }
 }
 
 positional fn m_joined(a: &Answers.Answer, first: [u8], second: [u8]) -> [u8] {

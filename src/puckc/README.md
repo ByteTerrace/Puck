@@ -98,6 +98,9 @@ takes a file at most every six hours, in the time at which the file was written.
 specific declaration it narrows the check to potential uses and their
 dependencies. A lookup cannot certify the whole program.
 
+Of an enum it also lists each `match` whose `else` takes some of the variants, and how
+many. Of a variant it lists those whose `else` takes that one, which no name there shows.
+
 `puckc reference src/std worlds` lists the modules in `out/reference/index.md`.
 [Referring](referring.puck) puts each name in `names.md` and groups functions by
 input and result in `types.md`. A count there is the most parameters of that type

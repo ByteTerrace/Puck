@@ -528,10 +528,11 @@ fn length_of(op: u8) -> u32 {
 - A number can be worked out by a call, as in `least(i32)..=-1` and `greatest(u8)`.
   An arm of a name with one other name in brackets is read as a variant and its
   value, so `(greatest(T))` needs brackets around it (`T039`).
-- `else` takes the rest. It stands last, and takes at least one number (`A012`).
-- Over an enum an `else` takes at least five variants (`A012`). Fewer are named,
-  so that the checker tells of a variant that is added later. Leave the `else`
-  out wherever each variant matters.
+- `else` takes the rest. It stands last, and takes at least one variant or one
+  number (`A012`).
+- To be told of a variant that is added later, leave the `else` out: then every
+  variant has an arm (`A010`). [`puckc ask`](../src/puckc/README.md#what-a-program-uses)
+  of an enum or a variant lists each `else` that takes it.
 - In an arm the value lies between the least and the greatest number that leads
   there: in the second one above `op - 0x40` needs no check.
 - The order of the other arms changes nothing. The arm is searched with about as
@@ -961,7 +962,7 @@ Use `At.shelf` without a type context and `.shelf` with one (`T037`).
 Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
 Variants have no order. A payload holds whole or fixed-point numbers, their vectors, booleans, enums
-or structs of these. A [`match`](#match) names all variants, or has an `else` for many, and
+or structs of these. A [`match`](#match) names all variants, or has an `else` for the rest, and
 can bind a payload with `deck(d)`.
 
 During [migration](layout.md#7-zeroing-and-what-migrations-derive),

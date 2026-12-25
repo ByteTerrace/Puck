@@ -22,10 +22,6 @@ const nowhere: u32 = Pir.nowhere
 /// The most variants that are tried one after the other. Among more it is searched.
 export const most_tried: u32 = 16
 
-// The most variants that an `else` leaves without a name. So few can be written, and then a variant that is added later
-// is missed there.
-const most_named: u64 = 4
-
 /// Whether [found] is one whole number, for which arms name numbers and ranges.
 export positional fn is_number(c: &Checking.Checking, found: Checking.Found) -> bool {
   let is = c.row(found.type).is
@@ -84,8 +80,6 @@ export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Fo
     if named != count { missing(&c, node, found.type) }
   } else if named == count {
     TellResults.idle_else(&c, rest)
-  } else if sat(count - named) <= most_named and c.goes_on() {
-    TellResults.short_else(&c, rest, unnamed(&c, node, found.type))
   }
 }
 
@@ -99,17 +93,6 @@ positional fn missing(c: &Checking.Checking, node: u32, type: u32) {
       return
     }
   }
-}
-
-// The variants of [type] that no arm of [node] names, with commas between.
-positional fn unnamed(c: &Checking.Checking, node: u32, type: u32) -> [u8] {
-  var all: [u8] = ""
-  for variant in c.variants(type) {
-    let text = c.text(variant.name)
-    if is_taken(&c, node, text) { continue }
-    all = if all == "" then text else c.kept.joined([all, ", ", text])
-  }
-  return all
 }
 
 // Whether an arm of [node] names the variant [text].
