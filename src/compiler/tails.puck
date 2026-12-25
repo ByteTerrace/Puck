@@ -2,11 +2,13 @@
 /// those of the other (cross jumping: Wulf and others, The Design of an Optimizing Compiler, 1975).
 ///
 /// A block that runs into the place without a jump keeps its end, so that its way stays as it is. The others only jump
-/// to an earlier step there. Where all of them jump, one way takes a jump more, which three steps pay for. So does a
-/// way that leaves a common end by a jump in its middle, and there two steps are enough. Both are done only the first
-/// time: later it could be one more on the same way. What costs no way a jump is done as long as there is some, and one
-/// step is enough for it, but not the first time: only then is it settled at which places nothing but a `jmp` is left.
-/// Such a one is no place to run into, since [Jumps] has the others go where that leads.
+/// to an earlier step there. Where all of them jump, one way takes a jump more, which three steps pay for. Which of
+/// them keeps its end then hangs on whether some way runs into the place. A place that only gives a frame back and goes
+/// on where some way runs in counts as one of these: where a frame ends says nothing of what a loop has in its line. So
+/// does a way that leaves a common end by a jump in its middle, and there two steps are enough. Both are done only the
+/// first time: later it could be one more on the same way. What costs no way a jump is done as long as there is some,
+/// and one step is enough for it, but not the first time: only then is it settled at which places nothing but a `jmp`
+/// is left. Such a one is no place to run into, since [Jumps] has the others go where that leads.
 ///
 /// The way back to the head of a loop is left alone: it would take a jump more in every turn. So is what stands in
 /// front of the gap that aligns such a head, for jumps that go behind the gap. No common end begins where something
@@ -87,11 +89,29 @@ export positional fn run(n: &Notes.Notes, first: u32, again: bool) -> bool {
   // A block mostly goes on further down, so the last place comes first: what is left at a place is known by then.
   for k in 0..count {
     let place: u32 = sat(count - 1 - k)
-    if (w.heads[place] else 0) != 0 and join(&n, &w, notes, place, first, again) { found = true }
+    if (w.heads[place] else 0) != 0 and join(&n, &w, notes, places, place, first, again) { found = true }
   }
   if found { n.rearrange(w.gone, [], w.binds, []) }
   return found
 }
+
+// Whether the note [place] begins a block that only gives a frame back and then goes on where some way runs in. That one
+// would run into this place if its own frame did not end earlier.
+positional fn is_entered(w: &Work, notes: [Assembler.Note], places: [u32], place: u32) -> bool {
+  let end = first(for i: u32 in place..length(notes) where not gives_back(notes[i]) { i }) else { return false }
+  if end == place or notes[end].what != .jump or notes[end].row != Notes.jump_always { return false }
+  let there = places[notes[end].label] else 0
+  if there == 0 { return false }
+  var row = w.heads[there - 1] else 0
+  while row != 0 bound nowhere {
+    let one = w.ends.get(wrap(row - 1)) else { break }
+    if not one.jumps { return true }
+    row = one.before
+  }
+  return false
+}
+
+positional fn gives_back(n: Assembler.Note) -> bool { return Assembler.stood(n) > Assembler.stands(n) }
 
 // The first note from [at] on that is no label. The gap in front of a loop is one: who jumps behind it does not run it.
 positional fn behind(notes: [Assembler.Note], at: u32) -> u32 {
@@ -209,7 +229,15 @@ positional fn is_asked(notes: [Assembler.Note], from: u32, end: u32) -> bool {
 
 // Joins the ends that go on at the note [place], only where no way takes a jump more if this is done [again]. Returns
 // whether some were.
-positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], place: u32, first: u32, again: bool) -> bool {
+positional fn join(
+  n: &Notes.Notes,
+  w: &Work,
+  notes: &[Assembler.Note],
+  places: [u32],
+  place: u32,
+  first: u32,
+  again: bool,
+) -> bool {
   if again and is_passed(&w, notes, place) { return false }
   let all = stack(Lists.List(u32))
   for jumps in stack([false, true]) {
@@ -221,7 +249,9 @@ positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], place: u
     }
   }
   var found = false
-  for k in 1..all.count {
+  // The first of them stays as it is, unless it stands for one that would run into the place.
+  let from: u32 = if is_entered(&w, notes, places, place) then 0 else 1
+  for k in from..all.count {
     let nth = all.get(k) else { break }
     let own = w.ends.get(nth) else { break }
     if not own.jumps or own.kept { continue }
@@ -330,6 +360,42 @@ example {
   two_ways(&more, 3, true)
   // Where both jump, one of them takes two jumps then: not for two steps, and only the first time.
   not run(&few, 0, false) and not run(&more, 0, true) and run(&more, 0, false)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  // Both ways jump to where the frame is given back, and from there it goes to a return. If a way whose frame ended
+  // earlier runs into that, the first one keeps the three steps, as without that frame, and else the last one.
+  for runs in stack([false, true]) {
+    let n = stack(Notes.Notes)
+    n.supply.open(&arena.source)
+    let other = n.new_label()
+    let gives = n.new_label()
+    let end = n.new_label()
+    n.add(on("test", 0, 0))
+    n.jump_if_so(.equal, other)
+    for k in 0..2 {
+      n.add(on("mov", 6, if k == 0 then 1 else 2))
+      for _ in 0..3 { n.add(on("add", 1, 2)) }
+      n.jump(gives)
+      if k == 0 { n.bind(other, 0) }
+    }
+    n.bind(gives, 0)
+    n.add(Assembler.stepped(on("mov", 4, 5), 1, 0))
+    n.jump(end)
+    n.add(on("mov", 7, 1))
+    if not runs { n.put(ret, 4, 0, 0, 0) }
+    n.bind(end, 0)
+    n.put(ret, 4, 0, 0, 0)
+    n.gather()
+    let joined = run(&n, 0, false)
+    // test, je, mov, common:, add, add, add, or test, je, mov, jmp common
+    let notes = n.body.used()
+    if not joined or length(notes) < 4 { return false }
+    if notes[3].what != (if runs then .bind else .jump) { return false }
+  }
+  true
 }
 
 // Two ways that load a number and take [count] equal steps to one place. The second one loads it twice.
