@@ -25,3 +25,53 @@ example {
   less_element(k = 1, b = 40, v = v) == 0
   less_element(k = 400000000, b = 40, v = v) == 0
 }
+
+// A choice in a way of a choice, of which each has a part that asks its own carry, or none that can leave the type. Beside
+// each other they are asked in one type.
+fn in_ways(k: u32, a: u32, w: u32, b: u8, v: [u32; 7]) -> u32 {
+  return (if w == 0 then (if k == 0 then a + 1 else u8(a)) - a
+      else if w == 1 then (if k == 0 then v[k] + 1 else a + 1) * (a - b)
+      else if w == 2 or w == 3 then a - 1
+      else a)
+      else 77
+}
+fn in_ways_model(k: u32, a: u32, w: u32, b: u8, v: [u32; 7]) -> u32 {
+  if w == 0 and k != 0 and a > 255 { return 77 }
+  let all: i128 = if w == 0 then (if k == 0 then 1 else 0)
+      else if w == 1 then (if k == 0 then i128(v[0]) + 1 else i128(a) + 1) * (i128(a) - b)
+      else if w < 4 then i128(a) - 1
+      else a
+  return u32(all) else 77
+}
+fn in_words(k: u32, w: u32, a: u64, b: u64, c: u64) -> u64 {
+  return a + (match w {
+        0 { (if k == 0 then b + 1 else c) + c }
+        1 { (match k { 0 { b } 1 { c } else { b + c + 1 } }) + 2 }
+        2, 3 { if k == 0 or k == 5 then b else c }
+        else { 1 + (if k == 0 then a / 2 else (if b < c then b + a else 7)) }
+      }) else 77
+}
+fn in_words_model(k: u32, w: u32, a: u64, b: u64, c: u64) -> u64 {
+  let x: u128 = a
+  let y: u128 = b
+  let z: u128 = c
+  let all: u128 = if w == 0 then wrap((if k == 0 then y + 1 else z) + z)
+      else if w == 1 then wrap((if k == 0 then y else if k == 1 then z else y + z + 1) + 2)
+      else if w < 4 then (if k == 0 or k == 5 then y else z)
+      else wrap(1 + (if k == 0 then x / 2 else if b < c then y + x else 7))
+  return u64(wrap(all + x)) else 77
+}
+fn near(which: u32, a: u64) -> u64 {
+  return if which == 0 then wrap(0 - (a & 3)) else if which == 1 then a & 3 else if which == 2 then a >> 1 else a
+}
+property(k: u32 in 0..6, a: u32, w: u32 in 0..6, b: u8, small: bool) {
+  let v = stack([1u32, 2, 0xFFFFFFFF, 4, 5, 6, 7])
+  let own = if small then a & 0x1FF else a
+  in_ways(k = k, a = own, w = w, b = b, v = v) == in_ways_model(k = k, a = own, w = w, b = b, v = v)
+}
+property(k: u32 in 0..7, w: u32 in 0..6, a: u64, b: u64, c: u64, which: u32 in 0..64) {
+  let x = near(which = which & 3, a = a)
+  let y = near(which = (which >> 2) & 3, a = b)
+  let z = near(which = which >> 4, a = c)
+  in_words(k = k, w = w, a = x, b = y, c = z) == in_words_model(k = k, w = w, a = x, b = y, c = z)
+}
