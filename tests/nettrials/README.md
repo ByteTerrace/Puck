@@ -4,7 +4,7 @@ A program with stand-ins for the services, which check what they get with [arith
 and tokens in it are made up.
 
 ```
-puckc link src/azure src/aws src/nettrials src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/nettrials.exe
+puckc link src/azure src/aws tests/nettrials src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/nettrials.exe
 out/nettrials.exe out/trial
 ```
 
@@ -21,8 +21,8 @@ the tools of a developer are played by files that the run writes.
 
 ```
 mkdir -p out/page/site
-puckc link src/azure src/aws src/net/web src/pagetrials src/nettrials/aws_trials.puck src/nettrials/azure_trials.puck src/nettrials/storage_trials.puck src/nettrials/vector_trials.puck src/nettrials/trial_runs.puck src/nettrials/signing_suite.puck src/nettrials/judges.puck src/nettrials/stands.puck src/nettrials/thing_stand.puck src/nettrials/entra_stand.puck src/nettrials/blob_stand.puck src/nettrials/cloud_stand.puck src/stub/gates.puck src/stub/faults.puck src/stub/web/os.puck --platform web --out out/page/site/page_trials.wasm
-cp src/pagetrials/index.html src/stub/web/system.js src/net/web/net.js src/net/web/back.html out/page/site
+puckc link src/azure src/aws src/net/web tests/pagetrials tests/nettrials/aws_trials.puck tests/nettrials/azure_trials.puck tests/nettrials/storage_trials.puck tests/nettrials/vector_trials.puck tests/nettrials/trial_runs.puck tests/nettrials/signing_suite.puck tests/nettrials/judges.puck tests/nettrials/stands.puck tests/nettrials/thing_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/blob_stand.puck tests/nettrials/cloud_stand.puck src/stub/gates.puck src/stub/faults.puck src/stub/web/os.puck --platform web --out out/page/site/page_trials.wasm
+cp tests/pagetrials/index.html src/stub/web/system.js src/net/web/net.js src/net/web/back.html out/page/site
 out/nettrials.exe serve out/page 18500 once
 ```
 

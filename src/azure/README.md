@@ -57,4 +57,4 @@ writes that agent (`saoid`) into its log and does not check it.
 
 ## Trials
 
-[The trials](../nettrials/README.md) say how to run all of it, and [`live`](live/README.md) what a real account needs.
+[The trials](../../tests/nettrials/README.md) say how to run all of it, and [`live`](live/README.md) what a real account needs.
