@@ -373,8 +373,60 @@ table, all commands end, and what is still held goes on only if it says where so
 
 A program that is no world takes the same stream: it opens a window by [`Os`](../src/os/os.puck), hands its ring and its
 [wishes](../src/std/hands/wishes.puck) to `pump`, and reads `Connected` as the node does ([`Devices`](../src/std/hands/devices.puck)).
-[`Focuses`](../src/std/hands/focuses.puck) says who hears a key where one window has several listeners.
 [`Glyphs`](../src/std/hands/glyphs.puck) has the word and the picture for a control on the device in the hands.
+
+### Who has the hands
+
+A window can show several *parts*: worlds of the node, views of a program that is no world, and pictures of other
+programs. They are a tree. A chat in the corner of a world and a world in the corner of a chat are the same two parts after
+they have traded their places. One router per node ([`Parts`](../src/std/hands/parts.puck), in `Connected.parts`) decides
+for all of them. It stands behind the ring and before every seat and every reader, so nothing goes around it.
+
+- Whoever draws the window calls `arrange` with the parts in the order in which they are drawn, the one in the main place
+  first: where each lies on what is around it, and which pixels its picture has. That is all it does for the router.
+  Reading back from the card is never needed: [`Mappings`](../src/std/hands/mappings.puck) says in fixed point which pixel
+  of which part lies under a point.
+- Each player has the hands on one part at a time, with keyboard, pad, touch and text together. Players at one window can
+  have them on different ones.
+- The hands go to another part by a press of the pointer on its picture, by a control of the player, or because the part
+  is not shown any more. A press beside every part gives them to the main place. No part can take them or ask for them.
+
+When the hands go over, the part before gets neutral input from that tick on: a device at rest, or none if nobody holds one.
+The player keeps the place there. Its recording has that input, so a replay needs to know nothing of parts. The next part
+starts with nothing in it. What was held at that moment is let go for the one and does not count for the other until it is
+pressed anew, and a stick or a trigger counts again once it was near to its rest. The release of a key goes to nobody then.
+
+A part can ask for these by its exports (§8), or a view by its [`Wishes`](../src/std/hands/wishes.puck), and has them only
+while it has the hands: the pointer for itself, the motion of the pads, text with an input method, and what the pads do.
+
+These it can never get:
+
+- the hands, or that a player does not get them back;
+- the controls of the player, below;
+- what is done on another part, or that there is one;
+- another program that is shown, if a world asks for that. Only a part that the player opened (`by_player`) can be one.
+
+The *controls of the player* are bound above all parts, on the keyboard, the buttons of a mouse and those of each pad, by
+a [table of the player](../src/std/hands/parts.puck): `mute`, `deafen`, `talk`, `trade`, `arrange` and `back`, and 16 more
+that a program can number. They work whoever has the hands. No part hears of a press or a release of them, also if the
+hands go over in between. On a screen without keys a part of the sort `control` is one: pressed, it is that command, and
+the hands stay where they are. A control belongs to the player only while somebody answers its command (`answers`).
+Otherwise it is an ordinary one, so a world alone in its window has the button that would trade. Commands of the player
+go to the program that answers (`Devices.mine_of`) and never into a tick.
+
+`back` returns the hands to the main place and the pointer from a part that has it for itself, which gets it again with the
+next press on it. `trade` lets the part with the hands, or the next one if the main one has them, change places with
+the main one, and gives all hands to that. Both are done within the stream, so the next event goes to the right one. By
+default they are Ctrl+Alt+Escape, and Ctrl+Alt+Enter or a tap on the button with the sign of the maker.
+
+What lies under the pointer without having the hands is only for who draws it (`Devices.hover`), as is a wheel that turns
+over it. It never goes into a tick. A world that shows a picture on a surface of its own asks in its tick with
+`Mappings.on_surface` and a ray in fixed point.
+
+A player can sit in up to four worlds of the window, which the table below counts as different players: `slot` is
+`4 × n + the place at the machine` for the `n`th of these worlds. A place is given when the hands first come there.
+[`puckc run --beside`](../src/puckc/README.md#playing-worlds) makes the first four worlds that run by themselves parts. The
+node shows the one in the main place, with its sound. It does not draw several at once.
 
 ### Where a player is
 

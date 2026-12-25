@@ -302,13 +302,24 @@ export fn change_table(r: &Reader, was: [Bind], now: [Bind], time: u32) {
   }
 }
 
-/// Tells in [given] what came of all since the last call, for a tick that began at [from] and takes [span]
-/// microseconds, and begins anew. The members of [given] that no control has stay as they are.
-export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000, given: &Given) {
-  let now = wrap(from + span)
+/// Lets act what only waited for its time until [now].
+export fn come(r: &Reader, binds: [Bind], now: u32) {
   for i in 0..min(length(binds), binds_most) {
     if r.rows[i].waits or r.rows[i].pends { r.come_due(binds = binds, i = i, now = now) }
   }
+}
+
+/// Returns which of the commands [of] began since the last call of this or of [take], which does not tell them then.
+export fn taken(r: &Reader, of: u32) -> u32 {
+  let some = r.began & of
+  r.began = r.began & ~of
+  return some
+}
+
+/// Tells in [given] what came of all since the last call, for a tick that began at [from] and takes [span]
+/// microseconds, and begins anew. The members of [given] that no control has stay as they are.
+export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000, given: &Given) {
+  r.come(binds = binds, now = wrap(from + span))
   given.on = r.on
   given.began = r.began
   given.ended = r.ended

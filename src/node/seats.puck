@@ -44,13 +44,21 @@ export fn takes_nobody(seat: &Plans.Seat) -> bool { return seat.record == words[
 /// What was heard of a player by the table of the world where that one is.
 export struct Meaning {
   reader: Bindings.Reader
+  turn: u32                   // Which hands that was, by [Parts.turn_of].
   world: u32                  // 1 + the world whose table it is, or 0.
   count: u32 in 0..=Bindings.binds_most
   binds: [Bindings.Bind; Bindings.binds_most]
 }
 
-// Goes over to the table of [world], which can be another one with each tick.
-fn follow(b: &Meaning, world: u32, binds: [Bindings.Bind], time: u32) {
+// Goes over to the table of [world], which can be another one with each tick. What was heard before the hands were
+// elsewhere is not true any more.
+fn follow(b: &Meaning, world: u32, turn: u32, binds: [Bindings.Bind], time: u32) {
+  if b.turn != turn {
+    Views.clear(of = view_from_pointer(&[u8], address(b.reader), size(Bindings.Reader)))
+    b.turn = turn
+    b.world = 0
+    b.count = 0
+  }
   let now = binds[0..min(length(binds), Bindings.binds_most)]
   let was = b.binds[0..b.count]
   let is_same = b.world == sat(world + 1)
@@ -79,12 +87,13 @@ export fn says(p: &Plans.Plan, state: [u8], name: [u8]) -> bool {
 
 /// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
 /// place there, what the first one wrote, and the letters [mail] or none. The device of a player with a bit in [held]
-/// is at rest, whatever it does. Omits a seat of a single record that is all zeros, and one of optional records without
-/// a device (INP05). Whoever was told of something at [now] is not told of it again.
+/// is at rest, whatever it does, and so is that of one whose hands are on another part of the window. Omits a seat of a
+/// single record that is all zeros, and one of optional records without a device (INP05). Whoever was told of something
+/// at [now] is not told of it again.
 export fn commands(
   w: &Texts.Writer,
   devices: &Devices.Connected,
-  meanings: &[Meaning; Players.most],
+  meanings: &[Meaning; Players.people],
   players: &Players.Table,
   world: u32,
   held: u32,
@@ -97,7 +106,7 @@ export fn commands(
   let before = w.used
   w.write_value(0u16)
   var count: u32 = 0
-  let has_first = players.places[0].mark != 0 and players.places[0].world == world
+  let has_first = has_hands(devices = &devices, players = &players, person = 0, world = world)
   let moves = says(p = &p, state = state, name = "motion")
   let writing = exported(p = &p, state = state, name = "writing")
   let writes = length(writing) == size(Typings.Writing) and Typings.Writing(address(writing)).on
@@ -136,26 +145,29 @@ export fn commands(
         if place.mark == 0 or place.world != world or place.seat != i or place.place >= seat.count() { continue }
         // An optional record begins with a byte that says whether it is there, and ends with the record.
         let own = to[place.place * u64(step)..][0..step] else { continue }
-        let has_device = devices.has(player = k)
+        let person = Players.person_of(k)
+        let has_device = devices.has(player = person)
+        let is_here = devices.parts.world_of(person) == Players.way_of(k)
         if seat.places != 0 and has_device { own[0] = 1 else { continue } }
         if seat.places != 0 and not has_device { continue }
         let record = own[step - of..] else { continue }
-        if held & (1 << k) == 0 and length(record) == of {
+        if held & (1 << k) == 0 and is_here and length(record) == of {
           if seat.record == pad[..] {
-            Gamepads.Gamepad(address(record)) = devices.pad_of(player = k, now = now, all = true)
+            Gamepads.Gamepad(address(record)) = devices.pad_of(player = person, now = now, all = true)
           } else if seat.record == desk[..] {
-            Desks.Desk(address(record)) = devices.desk_of(player = k, now = now, moves = moves)
+            Desks.Desk(address(record)) = devices.desk_of(player = person, now = now, moves = moves)
           } else {
-            follow(b = &meanings[k], world = world, binds = binds, time = now)
+            let heard = &meanings[person]
+            follow(b = &heard, world = world, turn = devices.parts.turn_of(person), binds = binds, time = now)
             Bindings.Given(address(record)) = devices.given_of(
-              reader = &meanings[k].reader,
-              binds = meanings[k].binds[0..meanings[k].count],
-              player = k,
+              reader = &heard.reader,
+              binds = heard.binds[0..heard.count],
+              player = person,
               now = now,
             )
           }
         }
-        devices.rest(player = k, now = now)
+        if is_here { devices.rest(player = person, now = now) }
       }
       is_told = not Views.is_zero(of = to)
     }
@@ -169,8 +181,20 @@ export fn commands(
   store(u16, place, u16(min(count, 65535)))
 }
 
+// Whether the hands of [person] are with a player in [world].
+fn has_hands(
+  devices: &Devices.Connected,
+  players: &Players.Table,
+  person: u32 in 0..Players.people,
+  world: u32,
+) -> bool {
+  let way: u32 in 0..Players.ways = devices.parts.world_of(person) else { return false }
+  let place = &players.places[Players.player_in(person, way)]
+  return place.mark != 0 and place.world == world
+}
+
 /// Says to the thread of the window what the players of [world] ask of the machine after a tick. [front] says whether
-/// that is the world in the window.
+/// the first one has the hands on it, or would have them with a place there.
 export fn wish(
   wishes: &Wishes.Wishes,
   devices: &Devices.Connected,
@@ -183,15 +207,17 @@ export fn wish(
 ) {
   let seats = p.seats
   let feel = exported(p = &p, state = state, name = "feel")
-  let feels = stack([Feels.Feel; Players.most])
-  let numbers = stack([u32; Players.most])
+  let feels = stack([Feels.Feel; Players.people])
+  let numbers = stack([u32; Players.people])
   var has_player = false
   var keys = false
-  for k in 0u32..Players.most {
-    let place = &players.places[k]
-    // What the others have said of their players stays.
-    feels[k] = wishes.feels[k]
+  for k in 0u32..Players.people {
+    // What the others have said of their players stays. No world moves the pad of somebody whose hands are elsewhere.
+    let way: u32? = devices.parts.world_of(k)
+    feels[k] = if way == none then Feels.at_rest(k) else wishes.feels[k]
     numbers[k] = if devices.entries[k].is_here then devices.entries[k].device else 0
+    let nth: u32 in 0..Players.ways = way else { continue }
+    let place = &players.places[Players.player_in(k, nth)]
     if place.mark == 0 or place.world != world { continue }
     has_player = true
     let one = feel[place.place * size(Feels.Feel)..][0..size(Feels.Feel)] else ""
@@ -201,8 +227,10 @@ export fn wish(
   if has_player { Wishes.feel(w = &wishes, devices = numbers, feels = &feels, now = now) }
   if not front { return }
   let some = stack([0u32])
-  if keys { some[0] = some[0] | Wishes.keys }
-  if keys and says(p = &p, state = state, name = "mouse") { some[0] = some[0] | Wishes.mouse }
+  // The controls of the player are keys too, where there are several parts.
+  if keys or devices.parts.count > 1 { some[0] = some[0] | Wishes.keys }
+  devices.parts.asks_alone = keys and says(p = &p, state = state, name = "mouse")
+  if devices.parts.is_alone() { some[0] = some[0] | Wishes.mouse }
   if says(p = &p, state = state, name = "motion") { some[0] = some[0] | Wishes.motion }
   let writing = exported(p = &p, state = state, name = "writing")
   if length(writing) == size(Typings.Writing) {

@@ -1,0 +1,239 @@
+/// How a picture is shown, and which of its pixels lies under a point: on a pane of the window, or on a surface in a
+/// world, such as a screen that shows another world. Nothing reads that back from the graphics card: whoever draws a
+/// picture and whoever asks for what a finger touched take the same [Pane] and [Picture].
+///
+/// All of it is in fixed point, so a world can ask in its tick, and every machine gets the same pixel.
+module Mappings
+import Vectors
+
+/// How a picture is turned or mirrored on its face.
+export enum Layout: u8 {
+  upright = 0
+  quarter = 1            /// Turned by a quarter, by a half and by three.
+  half = 2
+  three_quarters = 3
+  mirrored = 4           /// Left is right.
+  flipped = 5            /// Up is down.
+  transposed = 6         /// Across is down.
+  transversed = 7
+}
+/// What happens where the face has another shape than the picture: it is stretched, or has bars beside it, or the
+/// picture is cut.
+export enum Fit: u8 { stretch = 0 contain = 1 cover = 2 }
+
+/// Where a picture is shown on what lies around it: the window, or the picture of another part. All in parts of that,
+/// from its upper left corner on. A pane without a width or a height is not shown.
+export struct Pane {
+  at: fixed64x2 in -16..=16 = fixed64x2(0)
+  extent: fixed64x2 in 0..=16 = fixed64x2(0)
+  layout: Layout = .upright
+  fit: Fit = .stretch
+}
+
+/// A picture of [width] by [height] pixels, or the part of it that is shown, from [from] on. Without [shown] it is all.
+export struct Picture {
+  width: u32 in 0..=16384 = 0
+  height: u32 in 0..=16384 = 0
+  from: u32x2 in 0..=16384 = u32x2(0)
+  shown: u32x2 in 0..=16384 = u32x2(0)
+}
+
+/// A face in a world: its middle, and from there the way to its right and its upper edge. The two stand square on each
+/// other.
+export struct Surface { middle: fixed64x3 right: fixed64x3 up: fixed64x3 }
+
+/// A picture that is drawn bent, such as on the glass of an old television: where a point of the face lies on what was
+/// bent, x and y each as a sum of three. Who draws with a pass that has no such inverse shows it and takes no input.
+export struct Bend {
+  across: fixed64x3 in -64..=64 = (1, 0, 0)
+  down: fixed64x3 in -64..=64 = (0, 1, 0)
+}
+
+/// What a point lies on.
+export enum On: u8 {
+  nothing = 0     /// Beside the face, or the ray misses its plane.
+  picture = 1
+  bar = 2         /// Beside the picture, where the face has another shape.
+  rim = 3         /// Around what is bent.
+}
+/// A point on a picture in its pixels, from the upper left corner on. It says where it lies also beside the face, as
+/// something that is dragged out of it asks.
+export struct Hit { on: On = .nothing at: fixed64x2 = fixed64x2(0) }
+
+const most_pixels: u32 = 16384
+
+// The pixels of a picture that are shown.
+fn part_of(p: Picture) -> u32x2 in 1..=16384 {
+  let x = if p.shown.x != 0 then p.shown.x else sat(p.width - p.from.x)
+  let y = if p.shown.y != 0 then p.shown.y else sat(p.height - p.from.y)
+  return (max(x, 1), max(y, 1))
+}
+
+/// Whether a picture has pixels, and what is shown lies in it.
+export fn is_whole(p: Picture) -> bool {
+  if p.width == 0 or p.height == 0 or p.from.x >= p.width or p.from.y >= p.height { return false }
+  return p.shown.x <= p.width - p.from.x and p.shown.y <= p.height - p.from.y
+}
+
+fn is_inside(at: fixed64x2) -> bool { return at.x >= 0 and at.x < 1 and at.y >= 0 and at.y < 1 }
+
+fn turned(at: fixed64x2, layout: Layout) -> fixed64x2 {
+  return match layout {
+    upright { at }
+    quarter { (at.y, 1 - at.x) }
+    half { (1 - at.x, 1 - at.y) }
+    three_quarters { (1 - at.y, at.x) }
+    mirrored { (1 - at.x, at.y) }
+    flipped { (at.x, 1 - at.y) }
+    transposed { (at.y, at.x) }
+    transversed { (1 - at.y, 1 - at.x) }
+  }
+}
+
+/// The point of [picture] at [face], which goes from 0 to 1 over a face that is [shape] times as wide as it is high.
+export fn on_face(picture: Picture, face: fixed64x2, shape: fixed64, layout: Layout, fit: Fit, bend: Bend) -> Hit {
+  var hit = Hit(on = if is_inside(at = face) then .picture else .nothing)
+  if not is_whole(p = picture) { return Hit() }
+  let flat: fixed64x2 = (
+    face.x * bend.across.x + face.y * bend.across.y + bend.across.z,
+    face.x * bend.down.x + face.y * bend.down.y + bend.down.z
+  )
+  if hit.on == .picture and not is_inside(at = flat) { hit.on = .rim }
+  var at = turned(at = flat, layout = layout)
+  let part = part_of(p = picture)
+  if fit != .stretch {
+    // The picture sees a face that is turned by a quarter the other way round.
+    let is_over = layout == .quarter or layout == .three_quarters or layout == .transposed or layout == .transversed
+    let own = clamp(shape, 0.0001, 16384)
+    let wide = fixed64(part.x) / fixed64(part.y)
+    let ratio = clamp(if is_over then wide * own else wide / own, 0.0001, 16384)
+    let is_across = if fit == .contain then ratio < 1 else ratio > 1
+    if is_across { at.x = (at.x - 0.5) / ratio + 0.5 } else { at.y = (at.y - 0.5) * ratio + 0.5 }
+    if fit == .contain and hit.on == .picture and not is_inside(at = at) { hit.on = .bar }
+  }
+  hit.at = (fixed64(picture.from.x) + at.x * part.x, fixed64(picture.from.y) + at.y * part.y)
+  return hit
+}
+
+/// The point of [picture] under [point], on a [pane] of what has [around] pixels. A pane that is not shown has none.
+export fn on_pane(pane: Pane, picture: Picture, around: fixed64x2, point: fixed64x2) -> Hit {
+  let extent = pane.extent * around
+  let wide = extent.x
+  let high = extent.y
+  if wide <= 0 or high <= 0 { return Hit() }
+  let from = pane.at * around
+  let face: fixed64x2 = ((point.x - from.x) / wide, (point.y - from.y) / high)
+  let shape = wide / high
+  return on_face(picture = picture, face = face, shape = shape, layout = pane.layout, fit = pane.fit, bend = Bend())
+}
+
+/// The point of [picture] on a surface of a world where a ray meets it that goes from [from] to [toward]. A world asks
+/// in its tick, with a ray that came in with its input or that its own camera casts.
+export fn on_surface(
+  s: Surface,
+  picture: Picture,
+  from: fixed64x3,
+  toward: fixed64x3,
+  layout: Layout,
+  fit: Fit,
+  bend: Bend,
+) -> Hit {
+  let wide = Vectors.dot(a = s.right, b = s.right)
+  let high = Vectors.dot(a = s.up, b = s.up)
+  if wide <= 0 or high <= 0 { return Hit() }
+  let ahead = Vectors.cross3(a = s.right, b = s.up)
+  let slope = Vectors.dot(a = toward, b = ahead)
+  let away = Vectors.dot(a = s.middle - from, b = ahead)
+  // Along the plane, or the plane lies behind.
+  if slope == 0 or (slope > 0) != (away > 0) { return Hit() }
+  let there = from + toward * (away / slope) - s.middle
+  let face: fixed64x2 = (
+    Vectors.dot(a = there, b = s.right) / wide / 2 + 0.5,
+    0.5 - Vectors.dot(a = there, b = s.up) / high / 2
+  )
+  let shape = sqrt(wide) / max(sqrt(high), 0.0001)
+  return on_face(picture = picture, face = face, shape = shape, layout = layout, fit = fit, bend = bend)
+}
+
+const trial: Picture = Picture(width = 320, height = 200)
+
+example {
+  let half = Pane(at = (0.5, 0), extent = (0.5, 1))
+  let window: fixed64x2 = (1600, 800)
+  on_pane(pane = half, picture = trial, around = window, point = (1200, 400)) == Hit(on = .picture, at = (160, 100))
+  on_pane(pane = half, picture = trial, around = window, point = (800, 0)) == Hit(on = .picture, at = (0, 0))
+  // Beside it a point still has a place.
+  on_pane(pane = half, picture = trial, around = window, point = (400, 0)) == Hit(on = .nothing, at = (-160, 0))
+  on_pane(pane = Pane(), picture = trial, around = window, point = (0, 0)) == Hit()
+  // A square shows a wide picture with a bar above it, and cuts it at the sides.
+  let narrow = Pane(at = (0.5, 0), extent = (0.5, 1), fit = .contain)
+  on_pane(pane = narrow, picture = trial, around = window, point = (1200, 20)).on == .bar
+  on_pane(pane = narrow, picture = trial, around = window, point = (1200, 400)) == Hit(on = .picture, at = (160, 100))
+  let cut = Pane(at = (0.5, 0), extent = (0.5, 1), fit = .cover)
+  let corner = on_pane(pane = cut, picture = trial, around = window, point = (800, 0))
+  corner.on == .picture and abs(corner.at.x - 60) < 0.1 and corner.at.y == 0
+  // Only a part of the picture.
+  let shown = Picture(width = 320, height = 200, from = (100, 50), shown = (10, 20))
+  on_pane(pane = half, picture = shown, around = window, point = (1200, 400)) == Hit(on = .picture, at = (105, 60))
+  not is_whole(p = Picture(width = 320, height = 200, from = (315, 0), shown = (10, 20)))
+}
+
+// A screen in a world, four wide and two high, that stands at z = -5 and looks to +z.
+example {
+  let s = Surface(middle = (1, 2, -5), right = (2, 0, 0), up = (0, 1, 0))
+  let from: fixed64x3 = (1, 2, 5)
+  on_surface(
+    s = s,
+    picture = trial,
+    from = from,
+    toward = (0, 0, -1),
+    layout = .upright,
+    fit = .stretch,
+    bend = Bend(),
+  ) == Hit(on = .picture, at = (160, 100))
+  // Up and to the right by a half of each.
+  on_surface(
+    s = s,
+    picture = trial,
+    from = from,
+    toward = (0.1, 0.05, -1),
+    layout = .upright,
+    fit = .stretch,
+    bend = Bend(),
+  ).on == .picture
+  on_surface(
+    s = s,
+    picture = trial,
+    from = from,
+    toward = (0, 0, 1),
+    layout = .upright,
+    fit = .stretch,
+    bend = Bend(),
+  ) == Hit()
+  on_surface(
+    s = s,
+    picture = trial,
+    from = from,
+    toward = (1, 0, 0),
+    layout = .upright,
+    fit = .stretch,
+    bend = Bend(),
+  ) == Hit()
+  // The rim of a glass that is a little smaller than the face.
+  let glass = Bend(across = (1.25, 0, -0.125), down = (0, 1.25, -0.125))
+  on_face(picture = trial, face = (0.05, 0.5), shape = 1, layout = .upright, fit = .stretch, bend = glass).on == .rim
+  on_face(picture = trial, face = (0.5, 0.5), shape = 1, layout = .upright, fit = .stretch, bend = glass) == Hit(
+        on = .picture,
+        at = (160, 100),
+      )
+}
+
+// However a picture is turned, each corner of the face shows a corner of it, no two the same one, and its middle stays.
+property(n: u32 in 0..8, x: u32 in 0..=1, y: u32 in 0..=1) {
+  let layout = Layout(n) else { return false }
+  let square = Picture(width = 64, height = 64)
+  let at = on_face(picture = square, face = (x, y), shape = 1, layout = layout, fit = .contain, bend = Bend()).at
+  let other = on_face(picture = square, face = (1 - x, y), shape = 1, layout = layout, fit = .cover, bend = Bend()).at
+  (at.x == 0 or at.x == 64) and (at.y == 0 or at.y == 64) and at != other
+  on_face(picture = square, face = (0.5, 0.5), shape = 1, layout = layout, fit = .contain, bend = Bend()).at == (32, 32)
+}
