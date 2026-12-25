@@ -1737,6 +1737,14 @@ export positional fn called(c: &Checking, name: u32) -> Meaning {
   return what
 }
 
+/// The function [name] as a message calls it. What chooses among the functions of a constant ([Entries]) has no name in
+/// the source, and goes by that of the constant.
+export positional fn told_name(c: &Checking, name: u32) -> [u8] {
+  let text = c.names.text(name)
+  for k in 1..length(text) { if text[k] == '\'' and (text[k..k + 5] else "") == "'call" { return text[0..k] } }
+  return text
+}
+
 /// Whether the module has given [name] no meaning. The language may have.
 export positional fn is_unsaid(c: &Checking, name: u32) -> bool {
   let means = c.meaning(name).means

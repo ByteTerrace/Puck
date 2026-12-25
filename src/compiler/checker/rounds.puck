@@ -359,7 +359,7 @@ positional fn way(c: &Checking.Checking, at: u32) {
       for k in 0..length(way) {
         if k != 0 { c.kept.push_all(&c.module.data, " -> ") }
         let name = (c.functions.get(way[k]) else Checking.Function(outside = "")).name
-        c.kept.push_all(&c.module.data, c.names.text(name))
+        c.kept.push_all(&c.module.data, c.told_name(name))
       }
       return
     }

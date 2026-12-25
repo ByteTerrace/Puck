@@ -30,8 +30,8 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-/// How many more stretches of elements than functions there can be before a table of bytes says the number of the
-/// function: as many comparisons as that saves cost more than to read it.
+// How many more stretches of elements than functions there can be before a table of bytes says the number of the
+// function: as many comparisons as that saves cost more than to read it.
 const most_apart: u32 = 4
 
 // ---- What they take
@@ -241,6 +241,10 @@ export positional fn write(c: &Checking.Checking, at: u32) {
     return
   }
   if not c.goes_on() { return }
+  // The memory check asks which views are given where.
+  for nth in 0..length(made) {
+    c.kept.push(&c.returned, Checking.Returned(value = made[nth], node = own.node, region = 0, nth = wrap(u32(nth))))
+  }
   c.draft.end(0, Pir.Step(op = .leave), made)
 }
 
