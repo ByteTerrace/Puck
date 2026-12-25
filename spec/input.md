@@ -316,7 +316,8 @@ Linux reports window events and up to four evdev pads (four axes and buttons
 
 Assign each pad the first free slot of four until disconnect. Each slot
 represents one local player, even without a device. The keyboard and the
-mouse belong to the first one, who has a device once somebody uses them.
+mouse belong to the first one, who has a device once somebody uses them,
+and with a window also has a seat for them before.
 Only recordings admit other seat types (`NOD03`).
 
 - [`Gamepads.Gamepad`](../src/std/gamepads.puck) has one place. At each tick convert

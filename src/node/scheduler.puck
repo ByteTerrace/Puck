@@ -1318,9 +1318,14 @@ positional fn has_players(w: &World) -> bool {
 positional fn seat_players(node: &State, w: &World) {
   if not w.has_devices() { return }
   for k in 0..Players.most {
-    if node.players.places[k].mark != 0 or not Devices.Connected(address(node.pads)).has(k) { continue }
+    if node.players.places[k].mark != 0 { continue }
+    // Whoever sits in front of the window has a keyboard, before the first key. So the mouse can be given to the world.
+    let has_device = Devices.Connected(address(node.pads)).has(k)
+    let is_here = k == 0 and Os.windows() and counted() == 0
+    if not has_device and not is_here { continue }
     for s in 0..length(w.seats_of()) bound 65535 {
-      if let seat = &w.seats_of()[s] { if Devices.takes_mail(seat = &seat) { continue } }
+      let seat = &w.seats_of()[s] else { break }
+      if Devices.takes_mail(seat = &seat) or (not has_device and not Devices.takes_desk(seat = &seat)) { continue }
       let place = node.free_place(&w, wrap(u32(s)), k) else { continue }
       node.players.sit(player = k, world = w.index, seat = wrap(u32(s)), place = place)
       break

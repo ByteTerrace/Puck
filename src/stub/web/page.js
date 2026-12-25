@@ -330,7 +330,7 @@ async function start() {
     card.gone = async () => { say(1, 'The card is lost. The world begins again from its save.\n'); await player?.stop(); try { await open_card(); } catch (error) { say(2, `${error.message}\n`); } await play(folder); };
   };
   try { await open_card(); } catch (error) { say(2, `${error.message}. The worlds go on without a picture.\n`); }
-  globalThis.puck = { get player() { return player; }, get card() { return card; }, tell, Device, kept, isolated };
+  globalThis.puck = { get player() { return player; }, get card() { return card; }, tell, Device, kept, isolated, speaker };
   const step = () => { poll(); requestAnimationFrame(step); };
   requestAnimationFrame(step);
   // A page that is left has only what waits already: the world saves on hearing it, and each file goes to the browser at once.
