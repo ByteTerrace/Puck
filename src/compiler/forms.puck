@@ -367,30 +367,35 @@ export enum Form: u16 {
   broad_shift_right_each = 313
   broad_shift_right_each_signed = 314
   broad_rotate_each = 315
-  whole_words_and = 316
-  whole_words_or = 317
-  whole_words_xor = 318
-  broad_words_and = 319
-  broad_words_or = 320
-  broad_words_xor = 321
-  whole_upper = 322
-  whole_upper_signed = 323
-  broad_upper = 324
-  broad_upper_signed = 325
-  whole_odd = 326
-  broad_zeros_above = 327
-  whole_floats = 328
-  whole_roots = 329
-  broad_roots = 330
-  whole_doubles = 331
-  whole_roots_of_words = 332
-  broad_roots_of_words = 333
-  whole_less_if_over = 334
-  broad_less_if_over = 335
+  // The sum with a carry of which the flag of another one hears nothing.
+  over_apart = 316
+  over_other = 317
+  // Counts a turn down in rcx, and no flag hears of it.
+  count_apart = 318
+  whole_words_and = 319
+  whole_words_or = 320
+  whole_words_xor = 321
+  broad_words_and = 322
+  broad_words_or = 323
+  broad_words_xor = 324
+  whole_upper = 325
+  whole_upper_signed = 326
+  broad_upper = 327
+  broad_upper_signed = 328
+  whole_odd = 329
+  broad_zeros_above = 330
+  whole_floats = 331
+  whole_roots = 332
+  broad_roots = 333
+  whole_doubles = 334
+  whole_roots_of_words = 335
+  broad_roots_of_words = 336
+  whole_less_if_over = 337
+  broad_less_if_over = 338
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 336
+export const named: u32 = 339
 
 positional struct Named { form: Form text: [u8] }
 
@@ -788,6 +793,9 @@ const texts: [Named] = [
   (.broad_shift_right_each, "psrlvw+.64 d a b"),
   (.broad_shift_right_each_signed, "psravw+.64 d a b"),
   (.broad_rotate_each, "prolvd+.64 d a b"),
+  (.over_apart, "take d a b; adcx d b"),
+  (.over_other, "take d a b; adox d b"),
+  (.count_apart, "lea d [a+n]; mov rcx d"),
   (.whole_words_and, "extracti128.32 x a 1; pand.16 x x a; pshufd.16 y x 0x4E; pand.16 x x y; movq d x"),
   (.whole_words_or, "extracti128.32 x a 1; por.16 x x a; pshufd.16 y x 0x4E; por.16 x x y; movq d x"),
   (.whole_words_xor, "extracti128.32 x a 1; pxor.16 x x a; pshufd.16 y x 0x4E; pxor.16 x x y; movq d x"),

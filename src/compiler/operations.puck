@@ -49,6 +49,7 @@ export enum Code: u8 {
   fault = 29           /// Ends the program with the message at its operand.
   accumulate = 30      /// Adds the product of its last two operands to the pair before them, or takes it away.
   bits = 31            /// Does [Operation.bit].
+  clear = 32           /// Gives 0, with neither a carry nor an overflow in the flags.
 }
 
 /// What a [Code.bits] gives of its first operand. Numbers of 4 bytes or fewer, and the result, have zeros above them.
@@ -215,6 +216,9 @@ export flags Trait: u16 {
   asked = 256          /// Something behind it takes the truth value that it gives from the flags.
   broad = 512          /// Its vectors have 64 bytes.
   around = 1024        /// It stands around the part of the function that calls ([Splits]).
+  /// The [Code.carry] leaves the flag of another one alone ([TwoCarries]),
+  paired = 2048
+  over = 4096          /// and has its own in the overflow flag.
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].
@@ -285,6 +289,7 @@ export struct Function {
   outgoing: u32        /// The most slots that a call takes for its operands.
   ordered: bool        /// Whether other threads see the order of its reads.
   outside: bool        /// Whether code of others calls it.
+  upper: bool          /// Whether it is for the upper target.
 }
 
 /// The values that `o` defines, as operands.
