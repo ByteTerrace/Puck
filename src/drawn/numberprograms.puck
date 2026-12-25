@@ -59,10 +59,12 @@ export enum Makes: u8 {
   misses = 38
   handed = 39     // By a function.
   // Questions about the answers `A` and `B`.
-  is_no = 40
-  is_yes = 41
-  agrees = 42
-  differs = 43
+  is_not = 40
+  is_no = 41
+  denied = 42
+  is_yes = 43
+  agrees = 44
+  differs = 45
 }
 
 // Whether it is a question.
@@ -108,7 +110,9 @@ const spellings: [Spelling] = [
   Spelling(makes = .meets, text = "A & B != 0"),
   Spelling(makes = .misses, text = "A & B == 0"),
   Spelling(makes = .handed, text = "has#(x = A, bit = B)"),
-  Spelling(makes = .is_no, text = "((A) == false)"),
+  Spelling(makes = .is_not, text = "((A) == false)"),
+  Spelling(makes = .is_no, text = "((A) != true)"),
+  Spelling(makes = .denied, text = "(not (A))"),
   Spelling(makes = .is_yes, text = "((A) == true)"),
   Spelling(makes = .agrees, text = "((A) == (B))"),
   Spelling(makes = .differs, text = "((A) != (B))")
@@ -481,7 +485,7 @@ positional fn draw_asked(p: &Program, level: u32) -> u32 {
   if p.turns != 0 and p.drawn.is_so(15) {
     one.makes = .is_turn
     one.k = p.drawn.below(max(p.turns, 1))
-    return place(&p, one, false, level)
+    return asked_again(&p, place(&p, one, false, level), level)
   }
   one.a = pick(&p, false)
   one.b = pick(&p, true)
@@ -491,7 +495,17 @@ positional fn draw_asked(p: &Program, level: u32) -> u32 {
   }
   if one.makes == .is_set or one.makes == .is_clear { draw_counts(&p, &one) }
   if one.makes == .handed { p.is_handed = true }
-  return place(&p, one, p.drawn.is_so(20), level)
+  return asked_again(&p, place(&p, one, p.drawn.is_so(20), level), level)
+}
+
+// Now and then asks about the answer `own` itself, in one of the ways that say its opposite. A question's answer that is
+// compared once more is a value of its own, and what then asks about that value takes the question into itself: a test
+// of one bit became a comparison with the bit's number there once.
+positional fn asked_again(p: &Program, own: u32, level: u32) -> u32 {
+  if not p.drawn.is_so(if p.bit != 0 then 60 else 25) { return own }
+  let way = p.drawn.below(3)
+  let makes: Makes = if way == 0 then .is_not else if way == 1 then .is_no else .denied
+  return place(&p, Value(makes = makes, a = own), false, level)
 }
 
 positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
@@ -519,7 +533,7 @@ positional fn draw_values(p: &Program, level: u32) -> u32 {
   let count = p.drawn.below(5)
   var last = pick(&p, false)
   // One bit for several readers, which can take its number instead.
-  let is_shared = p.kind == .bits and p.drawn.is_so(40)
+  let is_shared = p.kind == .bits and p.drawn.is_so(60)
   if is_shared {
     let one = stack(Value(makes = .lone))
     draw_counts(&p, &one)
@@ -881,7 +895,7 @@ positional fn work(p: &Program, own: u32, n: u32, m: u32, turn: u32) {
       p.desk.work(.either, p.type)
     }
     given, known, less, same, other, more, at_most, at_least, is_set, is_clear, is_single, is_turn, all, any { return }
-    meets, misses, handed, is_no, is_yes, agrees, differs { return }
+    meets, misses, handed, is_no, is_yes, agrees, differs, is_not, denied { return }
   }
   keep(&p, own)
 }
@@ -907,10 +921,10 @@ positional fn with_lowest(p: &Program, a: u32, does: WideNumbers.Does) {
 positional fn is_so(p: &Program, one: Value, by: u32, turn: u32) -> bool {
   if one.makes == .is_turn { return turn != one.k }
   let first = state_word(&p, one.a, 0) != 0
+  if one.makes == .is_not or one.makes == .is_no or one.makes == .denied { return not first }
   let second = state_word(&p, one.b, 0) != 0
   if one.makes == .all { return first and second }
   if one.makes == .any { return first or second }
-  if one.makes == .is_no { return not first }
   if one.makes == .is_yes { return first }
   if one.makes == .agrees { return first == second }
   if one.makes == .differs { return first != second }

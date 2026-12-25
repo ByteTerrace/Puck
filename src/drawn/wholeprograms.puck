@@ -257,6 +257,10 @@ positional fn variable_at(p: &Program, at: u32) -> u32 {
   return 0
 }
 
+positional fn is_lent_at(p: &Program, at: u32) -> bool {
+  return (p.variables.get(variable_at(&p, at)) else Variable()).is_lent
+}
+
 const closed_steps: [Does] = [
   .copied, .copied, .copied, .put, .put, .changed, .changed, .changed_in, .changed_in, .picked, .picked, .chosen,
   .swapped, .swapped, .maybe, .wrapped, .members, .members, .repeated, .repeated, .divided, .divided, .moved, .moved,
@@ -310,6 +314,10 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 5 - level - leve
     one.c = place(&p, whole)
     one.k = p.drawn.below(max(variable.rows, 1))
     one.l = p.drawn.below(max(variable.rows, 1))
+  }
+  if does == .parted {
+    // The last read of the old one goes to memory where that place is lent.
+    for _ in 0..3 { if not is_lent_at(&p, one.c) { one.c = place(&p, whole) } }
   }
   one.times = p.drawn.below(by_argument + 1)
   one.asks = if p.drawn.below(2) == 1 then .d else .c

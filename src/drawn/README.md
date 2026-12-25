@@ -39,6 +39,13 @@ change places while it works, so try the small program on the compiler that you 
 A change to a kind gives other programs for the same seed. Keep a program that found
 a fault as a file in [cases](../../cases), not as a seed and a number.
 
+## Code that runs
+
+The example calls a function with literals, and the compiler can work out the answer
+from these and leave no code to try. So three in four programs call it through a
+function that calls itself, which stays a call. Before that, a wrong instruction in a
+small function never ran.
+
 ## Build it
 
     bootstrap/seed/puckc link src/drawn src/std src/puckc/shell.puck src/compiler/crews.puck src/compiler/kept_digests.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/drawn/drawn
@@ -61,7 +68,7 @@ for structs reach:
 | Planted | Found |
 |---|---|
 | A part of a block is taken for another one, or the block is kept or shared too long | Yes |
-| `is_there` does not ask whether the other side of a branch still reads the block | Not yet: the compiler that it builds is wrong, so the draw has to be wider |
+| `is_there` does not ask whether the other side of a branch still reads the block | Seldom, by `blocks`: 2 of 1,500 programs |
 | `is_there` does not ask whether a branch chose the block (`goes_on`) | Not decided: the code differs, and no wrong value is known |
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
