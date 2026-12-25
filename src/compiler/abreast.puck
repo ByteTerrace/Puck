@@ -2738,8 +2738,11 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, begins_anew: b
 // The way in asks once more, the registers have to begin and to come together, and one more loop ends. 32 blocks bring
 // that in where half a cycle a block is saved or where a block stores, and 64 where less is.
 //
-// A loop that reads two buffers or copies one has one block a turn. The model gives it 154 cycles in place of 205 for the
-// sum of two rows, and 160 in place of 191 for a copy, but a Steam Deck takes 420 and 427, and 373 and 377 (2026-12-25).
+// A Steam Deck timed bare loops over 4,032 bytes a row, with one block a turn and with two (2026-12-25). Two rows that are
+// read and tested take 227 cycles and 131 where they lie in the first cache, and as long either way in the second. So what
+// reads two rows and stores nothing has two blocks. A row that is added to another one takes 149 and 190, so it has one,
+// and so has all that reads two rows and stores. A copy takes 148 and 130, and 297 and 286 out of the second cache: it has
+// two where the count is known, for then they cost no question.
 //
 // On the upper target a block of 64 bytes takes the only unit that loads or stores so many for as long as the rest of a
 // turn takes. By the model two or four of them a turn are no faster, at any length.
@@ -2751,7 +2754,13 @@ positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several 
   if b.marking { return Several() }
   let does = work_of(&c, &l, &b, false)
   if does.other or b.unfit { return Several() }
-  if reads_two(&l) or (does.stores != 0 and does.loads != 0 and does.lanes == 0) { return Several() }
+  let two_rows = reads_two(&l)
+  if two_rows and does.stores != 0 { return Several() }
+  if does.stores != 0 and does.loads != 0 and does.lanes == 0 {
+    let known = l.last.terms.count == 0
+    return if known then Several(by = 2, line = long, aligns = not does.late) else Several()
+  }
+  if two_rows and l.leaves { return Several(by = 2, line = 2 * long) }
   if l.leaves {
     return if does.lanes <= 3 and does.lanes >= does.loads then Several(by = 4, line = 2 * long) else Several()
   }
@@ -2767,7 +2776,8 @@ positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several 
   }
   // In sixths of a cycle: three units work on lanes, and two load.
   let less = 6 * i64(does.chain) - max(2 * i64(does.lanes), 3 * i64(does.loads))
-  return if less < 2 then Several() else Several(by = 4, sums = 2, line = if less >= 3 then long else 2 * long)
+  if less < 2 { return Several() }
+  return Several(by = if two_rows then 2 else 4, sums = 2, line = if less >= 3 then long else 2 * long)
 }
 
 // One block of turns from [index] on, by lanes or by registers.
