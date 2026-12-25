@@ -3636,9 +3636,34 @@ positional fn shown_by(c: &Checking.Checking, w: &Work, one: Checking.Told, by: 
 // handed if that is not [nowhere].
 positional fn take_for(c: &Checking.Checking, w: &Work, from: u64, one: Checking.Told, only: u32) -> Seen {
   let made = take_new(&c, &w, from, one.from.within)
+  let_be(&c, &w, made, type_there(&c, &w, one.into))
   let set = bit(made)
   put(&c, &w.took, Block(name = one.from.within, set = set, only = only))
   return Seen(set = set)
+}
+
+// Has the memory [k], which was taken, be a row of structs if a view of [type] shows such. Nothing lies there but what
+// somebody put there.
+positional fn let_be(c: &Checking.Checking, w: &Work, k: u32, type: u32) {
+  let is = c.row(type).is
+  if is.form != .view or c.row(is.of).is.form != .record { return }
+  if let own = &w.things.used()[k] {
+    if own.sort != .taken { return }
+    own = shown_by_type(&c, own, type)
+    // Whoever took it stored there, also where others only read.
+    own.is_fixed = false
+    own.is_empty = true
+  }
+}
+
+// The type of the view at the place [spot] of the call at hand, or 0 if that is not known.
+positional fn type_there(c: &Checking.Checking, w: &Work, spot: Checking.Spot) -> u32 {
+  let row = row_at(&w, w.at)
+  if row.goes != .called or spot.key >= Checking.block_key or spot.deep > 1 { return 0 }
+  let own = c.functions.get(runs_here(&c, &w, row.by)) else { return 0 }
+  if spot.key >= Checking.result_key { return leaf_type(&c, own.gives.type, spot.key - Checking.result_key) }
+  let type = struct_of(&c, own, spot.key)
+  return if type == 0 then 0 else member_at(&c, type, spot.at & (loose - 1))
 }
 
 // The memory that the step or call at hand takes of the sources [from]. What it took in the last turn of a loop is
@@ -3660,6 +3685,13 @@ positional fn take_new(c: &Checking.Checking, w: &Work, from: u64, name: u32) ->
   // All that it took in turns before is one.
   if not any(for one in w.now.cells.used() { one.of == made or w.sets.has(whole(&w, one.set), made) }) { return made }
   let older = number(&c, &w, Thing(sort = .taken, of = w.at, at = sat(at + 1), from = from))
+  if let own = &w.things.used()[older] {
+    let like = w.thing(made)
+    own.type = like.type
+    own.holds = like.holds
+    own.stride = like.stride
+    own.is_empty = like.is_empty
+  }
   set_row(&c, &w.now.took, older, max(before, w.now.took.get(older) else 0))
   let had = stack(Lists.List(Cell))
   for k in 0..w.now.cells.count {
@@ -4688,6 +4720,13 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
       store(&c, &w, to.set, plus(to.at, one.by), Seen(set = from.set, at = from.at, over = over(&w, one.from)), 0)
     }
     room { taken(&c, &w, one) }
+    typed {
+      var left = (w.leads[one.to] else Lead()).set
+      while left != 0 bound nowhere {
+        let_be(&c, &w, PlaceSets.head(left), one.by)
+        left = w.sets.tail(left)
+      }
+    }
     used { use(&c, &w, one.from, one.to, .through) }
     given, counted { put(&c, &w.given, one) }
     runs { put(&c, &w.runs, one.to) }

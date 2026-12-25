@@ -664,7 +664,9 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     let has = is_address(&c, had)
     put(&c, .same, n.elsewhere, code.result(at))
     if has { tell_both(&c, .moved, had, code.result(at), 0) }
-    tell_both(&c, .room, code.read_at(at, 1), code.result(at), if has then had else nowhere)
+    let made = code.result(at)
+    tell_both(&c, .room, code.read_at(at, 1), made, if has then had else nowhere)
+    for one in c.roomed.used() { if one.value == made { tell(&c, .typed, 0, made, one.type) } }
   } else if op == .select and is_address(&c, code.result(at)) {
     // It is one of two ways, as if there was a branch.
     let asks = code.read_at(at, 0)
@@ -1315,7 +1317,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
           if join(&l, l.lends, from) { grows = true }
         }
         returned, room, used, param, given, counted, gets, answer { }
-        either, way, met, turns, again, over, runs, block, closed, done, decides, holds { }
+        either, way, met, turns, again, over, runs, block, closed, done, decides, holds, typed { }
         passed {
           let inside = c.insides.get(one.by) else 0
           let what = Checking.Origin(own = from.own & ~inside, lent = from.lent, out = from.out)

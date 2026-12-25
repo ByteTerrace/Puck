@@ -1,0 +1,31 @@
+// A row in a struct that lies in memory which a function took, or one that it calls.
+module RowsThatWereTaken
+import Arenas
+
+struct Slot { text: [u8] texts: [[u8]; 3] }
+
+export positional fn a_known_struct(big: &Arenas.Arena, small: &Arenas.Arena, j: u32 in 0..3) -> u8 {
+  let all = room([Slot; 4], &big.source) else { return 0 }
+  all[2].texts[j] = room([u8; 4], &small.source) else { return 0 }
+  small.reset(0)
+  return all[2].texts[1][0] else 0  // says E019 "A view is used here after `small.reset(0)`"
+}
+
+positional fn some(big: &Arenas.Arena) -> &[Slot] { return room([Slot; 4], &big.source) else [] }
+export positional fn by_a_call(big: &Arenas.Arena, small: &Arenas.Arena, j: u32 in 0..3) -> u8 {
+  let all = some(&big)
+  if length(all) < 3 { return 0 }
+  all[2].texts[j] = room([u8; 4], &small.source) else { return 0 }
+  small.reset(0)
+  return all[2].texts[1][0] else 0  // says E019 "A view is used here after `small.reset(0)`"
+}
+
+// Another member and another struct of the row are good.
+export positional fn another(big: &Arenas.Arena, small: &Arenas.Arena, j: u32 in 0..3) -> u8 {
+  let all = room([Slot; 4], &big.source) else { return 0 }
+  all[2].text = "abc"
+  all[1].texts[1] = "abc"
+  all[2].texts[j] = room([u8; 4], &small.source) else { return 0 }
+  small.reset(0)
+  return max(all[2].text[0] else 0, all[1].texts[1][0] else 0)
+}
