@@ -42,22 +42,18 @@ fn turns(v: [u32], x: u32, y: u32) -> u32 {
   var most: u32 in 0..=8 = 0
   for i in 0..length(v) {
     if x > i or v[i] > 8 { continue }
-    if y > i {
-      if y > 5 and v[i] > 6 { continue }
-      if y > 7 and v[i] > 4 { break }
-    } else if x > 0 and v[i] > 3 {
-      most = 1
-    }
+    if y > 5 and v[i] > 6 { continue }
+    if y > 7 and v[i] > 4 { break }
     most = v[i]
   }
   return most
 }
 // The length of a view in memory is read each time.
 struct Shown { v: [u32] }
-fn last(s: &Shown, x: u32, y: u32) -> u32 {
-  if x > 0 or length(s.v) < 3 { return 9 }
+fn many(s: &Shown, x: u32, y: u32) -> u64 in 0..=20 {
+  if x > 0 or length(s.v) > 20 { return 9 }
   if y > 0 and length(s.v) > 7 { return 8 }
-  return s.v[2]
+  return length(s.v)
 }
 example {
   let v = stack([u32; 4])
@@ -80,5 +76,6 @@ example {
   field(s = &s, x = 0, y = 1) == 1
   let shown = stack(Shown)
   shown.v = v
-  last(s = &shown, x = 0, y = 1) == 7
+  many(s = &shown, x = 0, y = 1) == 4
+  many(s = &shown, x = 1, y = 0) == 9
 }
