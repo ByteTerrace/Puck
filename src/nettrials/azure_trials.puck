@@ -1116,6 +1116,8 @@ export positional fn leaves(r: &TrialRuns.Run) {
     own.room.decimal(r.bad),
     " failed up to here\n"
   ]))
+  // What the page has said is still on its way to the stand-in.
+  Surroundings.sleep(3000)
   let _ = by_redirect(&r, &j)
   TrialRuns.hold(&r, "it should not come here", false, j.reason())
   TrialRuns.end_job(&j)
