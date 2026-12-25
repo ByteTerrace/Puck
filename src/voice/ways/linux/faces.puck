@@ -1,0 +1,899 @@
+/// A window of X11 for a program that paints itself, the words in it, and what else of the desktop the voice program
+/// needs. A desktop with Wayland shows it by XWayland. The calls are those of the module for Windows. Words of every
+/// script come from Pango, which draws into a mask by Cairo, and pads from [LinuxPads].
+///
+/// The module is raw because it calls functions by their addresses and reads what they fill.
+raw module Faces
+import Desks
+import Devices
+import LinuxPads
+import Os
+import Texts
+import Utf8
+import Wishes
+
+// Numbers of X.h, Xlib.h and XI2.h. An `unsigned long` is a u64, and an `XID` is one.
+foreign c {
+  fn p1(a: ptr) -> ptr
+  fn i1(a: ptr) -> i32
+  fn v1(a: ptr)
+  fn root_of(d: ptr, screen: i32) -> u64
+  fn whole(d: ptr, screen: i32) -> i32
+  fn known(d: ptr, name: ptr, only_if_there: i32) -> u64
+  fn make(d: ptr, parent: u64, x: i32, y: i32, w: u32, h: u32, edge: u32, edge_color: u64, ground: u64) -> u64
+  fn listen(d: ptr, w: u64, mask: i64) -> i32
+  fn change(d: ptr, w: u64, property: u64, type: u64, format: i32, mode: i32, data: ptr, count: i32) -> i32
+  fn protocols(d: ptr, w: u64, all: ptr, count: i32) -> i32
+  fn on_window(d: ptr, w: u64) -> i32
+  fn next_event(d: ptr, to: ptr) -> i32
+  fn typed_event(d: ptr, w: u64, type: i32, to: ptr) -> i32
+  fn filtered(event: ptr, w: u64) -> i32
+  fn paper_for(d: ptr, w: u64, mask: u64, values: ptr) -> ptr
+  fn image(
+    d: ptr,
+    visual: ptr,
+    depth: u32,
+    format: i32,
+    offset: i32,
+    data: ptr,
+    w: u32,
+    h: u32,
+    pad: i32,
+    row: i32,
+  ) -> ptr
+  fn put(d: ptr, w: u64, gc: ptr, of: ptr, from_x: i32, from_y: i32, x: i32, y: i32, wide: u32, high: u32) -> i32
+  fn attributes(d: ptr, w: u64, mask: u64, all: ptr) -> i32
+  fn place(d: ptr, w: u64, x: i32, y: i32, wide: u32, high: u32) -> i32
+  fn setting(d: ptr, program: ptr, option: ptr) -> ptr
+  fn repeats(d: ptr, on: i32, supported: ptr) -> i32
+  fn keymap(d: ptr, to: ptr) -> i32
+  fn set_locale(sort: i32, name: ptr) -> ptr
+  fn open_method(d: ptr, base: ptr, name: ptr, class: ptr) -> ptr
+  fn make_context(method: ptr, a: ptr, style: u64, b: ptr, w: u64, c: ptr, focus: u64, end: ptr) -> ptr
+  fn look_up(context: ptr, event: ptr, to: ptr, room: i32, key: ptr, status: ptr) -> i32
+  fn own_selection(d: ptr, what: u64, w: u64, time: u64) -> i32
+  fn owner_of(d: ptr, what: u64) -> u64
+  fn convert(d: ptr, what: u64, target: u64, property: u64, w: u64, time: u64) -> i32
+  fn property(
+    d: ptr,
+    w: u64,
+    what: u64,
+    first: i64,
+    count: i64,
+    deletes: i32,
+    type: u64,
+    to_type: ptr,
+    to_format: ptr,
+    to_count: ptr,
+    to_rest: ptr,
+    to: ptr,
+  ) -> i32
+  fn answer(d: ptr, w: u64, spreads: i32, mask: i64, event: ptr) -> i32
+  fn cookie(d: ptr, event: ptr) -> i32
+  fn free_cookie(d: ptr, event: ptr)
+  fn extension(d: ptr, name: ptr, code: ptr, event: ptr, error: ptr) -> i32
+  fn touch_version(d: ptr, major: ptr, minor: ptr) -> i32
+  fn touches(d: ptr, w: u64, masks: ptr, count: i32) -> i32
+  // Pango and Cairo.
+  fn sheet_for(data: ptr, format: i32, w: i32, h: i32, row: i32) -> ptr
+  fn face_from(name: ptr) -> ptr
+  fn p2(a: ptr, b: ptr)
+  fn set_text(of: ptr, text: ptr, count: i32)
+  fn set_flag(of: ptr, on: i32)
+  fn pixel_size(of: ptr, w: ptr, h: ptr)
+  fn at_index(of: ptr, index: i32, to: ptr)
+  fn index_at(of: ptr, x: i32, y: i32, index: ptr, behind: ptr) -> i32
+  // libc.
+  fn local_time(seconds: ptr, to: ptr) -> ptr
+}
+
+positional fn x11(name: ptr) -> ptr { return Os.symbol(library = "libX11.so.6", name = name) }
+positional fn xi(name: ptr) -> ptr { return Os.symbol(library = "libXi.so.6", name = name) }
+positional fn cairo(name: ptr) -> ptr { return Os.symbol(library = "libcairo.so.2", name = name) }
+positional fn pango(name: ptr) -> ptr { return Os.symbol(library = "libpango-1.0.so.0", name = name) }
+positional fn libc(name: ptr) -> ptr { return Os.symbol(library = "libc.so.6", name = name) }
+
+const fonts_most: u32 = 32
+export struct Font { size: u32 = 0 bold: bool = false of: ptr = null }
+const copied_most: u32 = 16384
+
+export struct Two { x: i32 = 0 y: i32 = 0 }
+
+export struct Face {
+  window: ptr = null                       /// Not null while there is a window.
+  wide: i32 = 0
+  high: i32 = 0
+  scale: u32 = 96                          /// Pixels in an inch, 96 being one to one.
+  is_painted: bool = true                  /// Whether the system still has what was shown last.
+  strip_painted: bool = true
+  focused: bool = false
+  strip_clicked: bool = false              /// Whether somebody clicked on the strip, and where.
+  strip_x: i32 = 0
+  strip_y: i32 = 0
+  is_closed: bool = false
+  is_down: bool = false                    // Nobody sees the window.
+  shown: bool = false
+  display: ptr = null
+  screen: i32 = 0
+  own: u64 = 0
+  strip: u64 = 0
+  gc: ptr = null
+  visual: ptr = null
+  depth: u32 = 24
+  method: ptr = null
+  context: ptr = null
+  ends: u64 = 0                            // Names that the server has numbers for.
+  utf8: u64 = 0
+  targets: u64 = 0
+  clipboard: u64 = 0
+  held: u64 = 0
+  touch_code: i32 = 0
+  fingers: [u32; 10]                       // The touch that each finger is, from 1 on.
+  poll: u64 = 0
+  pads: ptr = null
+  wishes: ptr = null
+  paper: ptr = null                        // A sheet that words are drawn on, its mask, and the words.
+  sheet: ptr = null
+  ink: ptr = null
+  layout: ptr = null
+  fonts: [Font; fonts_most]
+  next_font: u32 in 0..fonts_most = 0
+  copied: [u8; copied_most]
+  copied_count: u32 in 0..=copied_most = 0
+  asked_pads: u64 = 0
+}
+
+const paper_wide: i32 = 4096
+const paper_high: i32 = 256
+
+/// Opens the window, which [reveal] shows, with a title and a size in units of 1/96 inch.
+export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
+  // Input methods and the compose key go by the language of the user.
+  let _ = set_locale(at = libc("setlocale"), sort = 0, name = "")
+  let opens = x11("XOpenDisplay")
+  if opens == null { return false }
+  f.display = p1(at = opens, a = null)
+  let d = f.display
+  if d == null { return false }
+  f.screen = i1(at = x11("XDefaultScreen"), a = d)
+  let root = root_of(at = x11("XRootWindow"), d = d, screen = f.screen)
+  f.scale = 96
+  let dpi = setting(at = x11("XGetDefault"), d = d, program = "Xft", option = "dpi")
+  if dpi != null {
+    var n: u32 in 0..=9999 = 0
+    for i in 0..4 {
+      let c = load(u8, dpi + i)
+      if c < '0' or c > '9' { break }
+      n = min(n * 10 + (c - '0'), 9999)
+    }
+    if n >= 72 { f.scale = min(n, 960) }
+  }
+  f.wide = max(scaled(f, wide), 1)
+  f.high = max(scaled(f, high), 1)
+  f.own = make(
+    at = x11("XCreateSimpleWindow"),
+    d = d,
+    parent = root,
+    x = 0,
+    y = 0,
+    w = u32(max(f.wide, 1)),
+    h = u32(max(f.high, 1)),
+    edge = 0,
+    edge_color = 0,
+    ground = 0x10151C,
+  )
+  if f.own == 0 { return false }
+  f.window = address(f)
+  f.visual = visual_of(at = x11("XDefaultVisual"), d = d, screen = f.screen)
+  f.depth = u32(max(whole(at = x11("XDefaultDepth"), d = d, screen = f.screen), 1))
+  f.gc = paper_for(at = x11("XCreateGC"), d = d, w = f.own, mask = 0, values = null)
+  f.utf8 = name_of(d, "UTF8_STRING")
+  f.targets = name_of(d, "TARGETS")
+  f.clipboard = name_of(d, "CLIPBOARD")
+  f.held = name_of(d, "PUCK_VOICE")
+  let _ = change(
+    at = x11("XChangeProperty"),
+    d = d,
+    w = f.own,
+    property = name_of(d, "_NET_WM_NAME"),
+    type = f.utf8,
+    format = 8,
+    mode = 0,
+    data = address(title),
+    count = i32(min(length(title), 200)),
+  )
+  // WM_CLASS, by which a desktop knows whose window it is: two names, each with its end.
+  let class = "puck-voice\0puck-voice\0"
+  let _ = change(
+    at = x11("XChangeProperty"),
+    d = d,
+    w = f.own,
+    property = 67,
+    type = 31,
+    format = 8,
+    mode = 0,
+    data = address(class),
+    count = i32(length(class)),
+  )
+  let all = stack([u64; 1])
+  f.ends = name_of(d, "WM_DELETE_WINDOW")
+  all[0] = f.ends
+  let _ = protocols(at = x11("XSetWMProtocols"), d = d, w = f.own, all = address(all), count = 1)
+  // Keys, buttons, the pointer, what was laid bare, the size, and who has the keyboard.
+  let _ = listen(at = x11("XSelectInput"), d = d, w = f.own, mask = 0x228067)
+  let _ = repeats(at = x11("XkbSetDetectableAutoRepeat"), d = d, on = 1, supported = null)
+  f.method = open_method(at = x11("XOpenIM"), d = d, base = null, name = null, class = null)
+  if f.method != null {
+    f.context = make_context(
+      at = x11("XCreateIC"),
+      method = f.method,
+      a = "inputStyle",
+      style = 0x408,
+      b = "clientWindow",
+      w = f.own,
+      c = "focusWindow",
+      focus = f.own,
+      end = null,
+    )
+  }
+  open_touch(&f)
+  f.poll = u64(max(i1(at = x11("XConnectionNumber"), a = d), 0)) + 1
+  open_pads(&f)
+  return open_paper(&f)
+}
+foreign c { fn visual_of(d: ptr, screen: i32) -> ptr }
+
+positional fn name_of(d: ptr, name: ptr) -> u64 {
+  return known(at = x11("XInternAtom"), d = d, name = name, only_if_there = 0)
+}
+positional fn scaled(f: Face, units: i32) -> i32 { return i32(clamp(i64(units) * f.scale / 96, 0, 100000)) }
+
+// Fingers come by XInput 2.2. Without it the server makes a pointer of them.
+positional fn open_touch(f: &Face) {
+  let all = stack([i32; 4])
+  let asks = xi("XIQueryVersion")
+  if asks == null { return }
+  let is_there = extension(
+    at = x11("XQueryExtension"),
+    d = f.display,
+    name = "XInputExtension",
+    code = address(all),
+    event = address(all) + 4,
+    error = address(all) + 8,
+  )
+  let version = stack([2i32, 2])
+  if is_there == 0
+      or touch_version(at = asks, d = f.display, major = address(version), minor = address(version) + 4) != 0 {
+    return
+  }
+  // XIAllMasterDevices, with XI_TouchBegin, XI_TouchUpdate and XI_TouchEnd (18 to 20).
+  let bits = stack([0u8, 0, 0x1C, 0])
+  let mask = stack(16)
+  store(i32, mask, 1)
+  store(i32, mask + 4, 4)
+  store(ptr, mask + 8, address(bits))
+  let _ = touches(at = xi("XISelectEvents"), d = f.display, w = f.own, masks = mask, count = 1)
+  f.touch_code = all[0]
+}
+
+positional fn open_pads(f: &Face) {
+  let at_place = Os.reserve(bytes = LinuxPads.room())
+  let wishes = Os.reserve(bytes = size(Wishes.Wishes))
+  if at_place == null or wishes == null { return }
+  let pads = &LinuxPads.State(at_place)
+  pads.entries = LinuxPads.Entries(
+    open = libc("open"),
+    read = libc("read"),
+    write = libc("write"),
+    close = libc("close"),
+    ioctl = libc("ioctl"),
+    realpath = libc("realpath"),
+    opendir = libc("opendir"),
+    readdir = libc("readdir"),
+    closedir = libc("closedir"),
+    access = libc("access"),
+    inotify_init1 = libc("inotify_init1"),
+    inotify_add_watch = libc("inotify_add_watch"),
+    getenv = libc("getenv"),
+    lseek = libc("lseek"),
+    mmap = libc("mmap"),
+    munmap = libc("munmap"),
+  )
+  LinuxPads.open(s = &pads, now = Os.now_ns())
+  f.pads = at_place
+  f.wishes = wishes
+}
+
+positional fn open_paper(f: &Face) -> bool {
+  let makes = cairo("cairo_image_surface_create_for_data")
+  let lays = Os.symbol(library = "libpangocairo-1.0.so.0", name = "pango_cairo_create_layout")
+  if makes == null or lays == null { return false }
+  f.ink = Os.reserve(bytes = u64(paper_wide * paper_high))
+  if f.ink == null { return false }
+  // CAIRO_FORMAT_A8: a byte for each pixel, how much of it is covered.
+  f.sheet = sheet_for(at = makes, data = f.ink, format = 2, w = paper_wide, h = paper_high, row = paper_wide)
+  f.paper = p1(at = cairo("cairo_create"), a = f.sheet)
+  f.layout = p1(at = lays, a = f.paper)
+  set_flag(at = pango("pango_layout_set_single_paragraph_mode"), of = f.layout, on = 1)
+  return f.layout != null
+}
+
+/// Shows the window, or hides it.
+export positional fn reveal(f: &Face, shown: bool) {
+  let _ = on_window(at = x11(if shown then "XMapWindow" else "XUnmapWindow"), d = f.display, w = f.own)
+  let _ = i1(at = x11("XFlush"), a = f.display)
+  f.shown = shown
+  f.is_painted = false
+}
+
+/// Whether the window is put away, so that nobody sees it.
+export positional fn is_small(f: Face) -> bool { return f.shown and f.is_down }
+
+export positional fn close(f: &Face) {
+  if f.pads != null { LinuxPads.close(s = &LinuxPads.State(f.pads)) }
+  if f.display != null { let _ = i1(at = x11("XCloseDisplay"), a = f.display) }
+  f.pads = null
+  f.display = null
+  f.window = null
+}
+
+// ---- What the user does
+
+/// Takes what has happened into [ring], waiting for something until [until].
+export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
+  let d = f.display
+  if d == null { return }
+  let counts = x11("XPending")
+  let now = Os.now_ns()
+  if until > now and i1(at = counts, a = d) == 0 {
+    // A pad does not wake anybody here, so with one it is looked at 250 times a second.
+    let longest: u64 = if has_pads(f) then 4 else 1000
+    let _ = Os.poll(s = f.poll, sends = false, milliseconds = u32(min((until - now) / 1000000, longest)))
+  }
+  let e = stack(192)
+  let next = x11("XNextEvent")
+  while i1(at = counts, a = d) > 0 bound 4096 {
+    let _ = next_event(at = next, d = d, to = e)
+    if filtered(at = x11("XFilterEvent"), event = e, w = 0) != 0 { continue }
+    heard(&f, &ring, e)
+  }
+  if f.pads != null {
+    LinuxPads.pump(s = &LinuxPads.State(f.pads), ring = address(ring), wishes = f.wishes, now = Os.now_ns())
+  }
+}
+
+positional fn has_pads(f: Face) -> bool {
+  if f.pads == null { return false }
+  let s = &LinuxPads.State(f.pads)
+  for k in 0..length(s.opened) { if s.opened[k].is_used { return true } }
+  return false
+}
+
+positional fn tell(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i32) {
+  let _ = ring.put(kind = kind, code = code, device = 0, value = value, time = ring.time_at(Os.now_ns()))
+}
+
+positional fn spot(x: i32, y: i32) -> i32 {
+  return wrap(i32(wrap(u32(wrap(x)) & 0xFFFF) | (wrap(u32(wrap(y)) & 0xFFFF) << 16)))
+}
+
+positional fn heard(f: &Face, ring: &Devices.Ring, e: ptr) {
+  let own = load(u64, e + 32)
+  match load(i32, e) {
+    // A key, whose number is that of evdev and 8 more.
+    2, 3 {
+      let is_down = load(i32, e) == 2
+      let code = load(u32, e + 84)
+      if code >= 8 and code < 256 { tell(&ring, .key, u16(code - 8), if is_down then 1 else 0) }
+      if is_down { letters(&f, &ring, e) }
+    }
+    4, 5 {
+      let n = load(u32, e + 84)
+      let is_down = load(i32, e) == 4
+      if own == f.strip and f.strip != 0 {
+        if is_down {
+          f.strip_clicked = true
+          f.strip_x = load(i32, e + 64)
+          f.strip_y = load(i32, e + 68)
+        }
+        return
+      }
+      tell(&ring, .pointer, 0, spot(load(i32, e + 64), load(i32, e + 68)))
+      // The wheels are buttons 4 to 7 here.
+      if n >= 4 and n <= 7 {
+        if is_down { tell(&ring, .pointer, if n < 6 then 1 else 2, if n == 4 or n == 7 then 120 else -120) }
+        return
+      }
+      let which: u16 = if n == 2 then 3 else if n == 3 then 2 else if n > 7 then u16(min(n - 4, 16)) else 1
+      tell(&ring, .pointer_button, which, if is_down then 1 else 0)
+    }
+    6 { tell(&ring, .pointer, 0, spot(load(i32, e + 64), load(i32, e + 68))) }
+    9 {
+      f.focused = true
+      if f.context != null { v1(at = x11("XSetICFocus"), a = f.context) }
+    }
+    10 {
+      f.focused = false
+      tell(&ring, .window, u16(Devices.Told.blur), 0)
+    }
+    12 { if own == f.strip and f.strip != 0 { f.strip_painted = false } else { f.is_painted = false } }
+    18 { if own == f.own { f.is_down = true } }
+    19 { if own == f.own { f.is_down = false } }
+    22 {
+      let w = load(i32, e + 56)
+      let h = load(i32, e + 60)
+      if own != f.own or (w == f.wide and h == f.high) { return }
+      f.wide = clamp(w, 1, 32767)
+      f.high = clamp(h, 1, 32767)
+      f.is_painted = false
+      tell(&ring, .window, u16(Devices.Told.size), spot(f.high, f.wide))
+    }
+    30 { give(&f, e) }
+    33 {
+      if load(u64, e + 56) == f.ends {
+        tell(&ring, .window, u16(Devices.Told.close), 0)
+        f.is_closed = true
+      }
+    }
+    35 { finger(&f, &ring, e) }
+    else { }
+  }
+}
+
+positional fn letters(f: &Face, ring: &Devices.Ring, e: ptr) {
+  if f.context == null { return }
+  let to = stack([u8; 256])
+  let more = stack([u64; 2])
+  let count = look_up(
+    at = x11("Xutf8LookupString"),
+    context = f.context,
+    event = e,
+    to = address(to),
+    room = 256,
+    key = address(more),
+    status = address(more) + 8,
+  )
+  let text = to[0..u32(clamp(count, 0, 256))]
+  var at: u32 = 0
+  while at < length(text) bound 257 {
+    let c = Utf8.decode(bytes = text, at = at)
+    // With Ctrl a letter comes as a sign that nobody writes.
+    if c.scalar >= 32 and c.scalar != 127 {
+      let _ = ring.put_scalar(
+        kind = .text,
+        scalar = min(c.scalar, Utf8.scalar_end - 1),
+        time = ring.time_at(Os.now_ns()),
+      )
+    }
+    at = sat(at + max(c.length, 1))
+  }
+}
+
+// The whole part of a number of 64 bits (IEEE 754) that is a place in a window.
+positional fn whole_of(bits: u64) -> i32 {
+  let power = (bits >> 52) & 2047
+  if power < 1023 or power > 1037 { return 0 }
+  let part = (bits & 0xFFFFFFFFFFFFF) | 0x10000000000000
+  let n = i32((part >> (1075 - power)) & 32767)
+  return if bits >> 63 != 0 then -n else n
+}
+
+// XIDeviceEvent, behind the cookie of an event.
+positional fn finger(f: &Face, ring: &Devices.Ring, e: ptr) {
+  if load(i32, e + 32) != f.touch_code or f.touch_code == 0 { return }
+  if cookie(at = x11("XGetEventData"), d = f.display, event = e) == 0 { return }
+  let own = load(ptr, e + 48)
+  let sort = load(i32, e + 36)
+  if own != null and sort >= 18 and sort <= 20 {
+    let touch = wrap(load(u32, own + 56) + 1)
+    let x = whole_of(load(u64, own + 104))
+    let y = whole_of(load(u64, own + 112))
+    let wanted: u32 = if sort == 18 then 0 else touch
+    if let i = first(for i in 0..10u32 where f.fingers[i] == wanted) {
+      f.fingers[i] = if sort == 20 then 0 else touch
+      let phase: Devices.Phase = if sort == 18 then .begin else if sort == 19 then .move else .end
+      tell(&ring, .contact, Devices.contact_code(sort = .finger, id = i, phase = phase), spot(x, y))
+    }
+  }
+  free_cookie(at = x11("XFreeEventData"), d = f.display, event = e)
+}
+
+/// Whether the key at the place [n] is down. Under X11 that is so also if another program has the keyboard. Under
+/// Wayland a program hears only the keys that are meant for it.
+export positional fn is_held(n: u32) -> bool {
+  let at_face = load(ptr, address(current))
+  if at_face == null { return false }
+  let f = &Face(at_face)
+  let keys = stack([u8; 32])
+  if f.display == null or n > 247 { return false }
+  let _ = keymap(at = x11("XQueryKeymap"), d = f.display, to = address(keys))
+  let code = min(n, 247) + 8
+  return keys[code / 8] & (1u8 << (code & 7)) != 0
+}
+cell current
+
+// ---- What is shown
+
+/// Shows the part of [pixels] that changed. Each row of them has [step] pixels.
+export positional fn present(f: &Face, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
+  store(ptr, address(current), address(f))
+  if f.display == null or w <= 0 or h <= 0 { return }
+  blit(f, f.own, pixels, step, x, y, w, h)
+  f.is_painted = true
+}
+
+positional fn blit(f: Face, to: u64, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
+  if x < 0 or y < 0 or step <= 0 { return }
+  // Only whole rows that are there.
+  let from = pixels[u64(y) * u32(step)..] else []
+  let rows = min(u32(max(h, 0)), length(from) / u32(step))
+  if rows == 0 { return }
+  // ZPixmap, with 32 bits for each pixel.
+  let own = image(
+    at = x11("XCreateImage"),
+    d = f.display,
+    visual = f.visual,
+    depth = f.depth,
+    format = 2,
+    offset = 0,
+    data = address(from),
+    w = u32(step),
+    h = u32(rows),
+    pad = 32,
+    row = sat(step * 4),
+  )
+  if own == null { return }
+  let _ = put(
+    at = x11("XPutImage"),
+    d = f.display,
+    w = to,
+    gc = f.gc,
+    of = own,
+    from_x = x,
+    from_y = 0,
+    x = x,
+    y = y,
+    wide = u32(max(w, 0)),
+    high = u32(rows),
+  )
+  // The pixels are ours, so only what describes them goes.
+  let _ = i1(at = x11("XFree"), a = own)
+  let _ = i1(at = x11("XFlush"), a = f.display)
+}
+
+/// Shows a strip above all other windows, which takes neither the keyboard nor the pointer away from a game.
+export positional fn present_strip(f: &Face, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
+  let d = f.display
+  if d == null or w <= 0 or h <= 0 { return }
+  if f.strip == 0 {
+    f.strip = make(
+      at = x11("XCreateSimpleWindow"),
+      d = d,
+      parent = root_of(at = x11("XRootWindow"), d = d, screen = f.screen),
+      x = x,
+      y = y,
+      w = u32(max(w, 1)),
+      h = u32(max(h, 1)),
+      edge = 0,
+      edge_color = 0,
+      ground = 0x10151C,
+    )
+    if f.strip == 0 { return }
+    // XSetWindowAttributes with `override_redirect`: no desktop puts a frame around it or gives it the keyboard.
+    let more = stack([u64; 14])
+    more[11] = 1
+    let _ = attributes(at = x11("XChangeWindowAttributes"), d = d, w = f.strip, mask = 0x200, all = address(more))
+    let _ = listen(at = x11("XSelectInput"), d = d, w = f.strip, mask = 0x8004)
+  }
+  let _ = place(
+    at = x11("XMoveResizeWindow"),
+    d = d,
+    w = f.strip,
+    x = x,
+    y = y,
+    wide = u32(max(w, 1)),
+    high = u32(max(h, 1)),
+  )
+  let _ = on_window(at = x11("XMapRaised"), d = d, w = f.strip)
+  blit(f, f.strip, pixels, step, 0, 0, w, h)
+  f.strip_painted = true
+}
+
+export positional fn hide_strip(f: &Face) {
+  if f.strip != 0 and f.display != null { let _ = on_window(at = x11("XUnmapWindow"), d = f.display, w = f.strip) }
+}
+
+/// The size of the screen in pixels.
+export positional fn screen_size() -> Two {
+  let at_face = load(ptr, address(current))
+  if at_face == null { return Two() }
+  let f = &Face(at_face)
+  if f.display == null { return Two() }
+  return Two(
+    x = whole(at = x11("XDisplayWidth"), d = f.display, screen = f.screen),
+    y = whole(at = x11("XDisplayHeight"), d = f.display, screen = f.screen),
+  )
+}
+
+// ---- Words
+
+positional fn font_of(f: &Face, size: u32, bold: bool) -> ptr {
+  for i in 0..fonts_most {
+    if f.fonts[i].of != null and f.fonts[i].size == size and f.fonts[i].bold == bold { return f.fonts[i].of }
+  }
+  let i = f.next_font
+  f.next_font = (i + 1) % fonts_most
+  if f.fonts[i].of != null { v1(at = pango("pango_font_description_free"), a = f.fonts[i].of) }
+  // The size is in pixels, not in points.
+  let name = stack(Texts.Writer(to = stack([u8; 128])))
+  name.write("Noto Sans, Ubuntu, sans-serif ")
+  if bold { name.write("Semi-Bold ") }
+  name.write_number(min(size, 400))
+  name.write("px\0")
+  let own = face_from(at = pango("pango_font_description_from_string"), name = address(name.shortened()))
+  f.fonts[i].size = size
+  f.fonts[i].bold = bold
+  f.fonts[i].of = own
+  return own
+}
+
+positional fn lay(f: &Face, text: [u8], size: u32, bold: bool) {
+  p2(at = pango("pango_layout_set_font_description"), a = f.layout, b = font_of(&f, size, bold))
+  set_text(
+    at = pango("pango_layout_set_text"),
+    of = f.layout,
+    text = address(text),
+    count = i32(min(length(text), 8192)),
+  )
+}
+
+/// How wide [text] is in one line, and how high, with letters of [size] pixels.
+export positional fn measure(f: &Face, text: [u8], size: u32, bold: bool) -> Two {
+  if length(text) == 0 { return Two() }
+  lay(&f, text, size, bold)
+  let to = stack([i32; 2])
+  pixel_size(at = pango("pango_layout_get_pixel_size"), of = f.layout, w = address(to), h = address(to) + 4)
+  return Two(x = to[0], y = to[1])
+}
+
+/// Draws [text] into [to], a mask with [wide] bytes in each row and 255 for what is covered. Returns whether it could.
+export positional fn draw(f: &Face, text: [u8], size: u32, bold: bool, to: &[u8], wide: u32, high: u32) -> bool {
+  let w = min(wide, u32(paper_wide))
+  let h = min(high, u32(paper_high))
+  let ink = view_from_pointer(&[u8], f.ink, u64(paper_wide * paper_high))
+  v1(at = cairo("cairo_surface_flush"), a = f.sheet)
+  for y in 0..h { for x in 0..w { ink[y * u32(paper_wide) + x] = 0 else { return false } } }
+  v1(at = cairo("cairo_surface_mark_dirty"), a = f.sheet)
+  lay(&f, text, size, bold)
+  p2(at = Os.symbol(library = "libpangocairo-1.0.so.0", name = "pango_cairo_show_layout"), a = f.paper, b = f.layout)
+  v1(at = cairo("cairo_surface_flush"), a = f.sheet)
+  for y in 0..h { for x in 0..w { to[y * wide + x] = ink[y * u32(paper_wide) + x] else { return false } } }
+  return true
+}
+
+/// How far to the right the caret stands in front of the byte `at` of [text].
+export positional fn caret(f: &Face, text: [u8], at_byte: u64, size: u32, bold: bool) -> i32 {
+  if length(text) == 0 { return 0 }
+  lay(&f, text, size, bold)
+  // A rectangle in 1/1024 pixel, whose width is below zero for a letter that goes to the left.
+  let to = stack([i32; 4])
+  at_index(
+    at = pango("pango_layout_index_to_pos"),
+    of = f.layout,
+    index = i32(min(at_byte, length(text), 8192)),
+    to = address(to),
+  )
+  return to[0] / 1024
+}
+
+/// The byte of [text] that the caret goes in front of for a click at [x].
+export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool) -> u64 {
+  if length(text) == 0 { return 0 }
+  lay(&f, text, size, bold)
+  let to = stack([i32; 2])
+  let _ = index_at(
+    at = pango("pango_layout_xy_to_index"),
+    of = f.layout,
+    x = clamp(x, -32768, 32767) * 1024,
+    y = 0,
+    index = address(to),
+    behind = address(to) + 4,
+  )
+  // Behind a letter means so many letters further on.
+  var at = u32(max(to[0], 0))
+  for turn in 0..u32(clamp(to[1], 0, 16)) {
+    if at < length(text) { at = sat(at + max(Utf8.decode(bytes = text, at = at).length, 1)) }
+  }
+  return min(at, length(text))
+}
+
+// ---- The rest of the desktop
+
+/// The list of an input method stands where that puts it.
+export positional fn put_caret(f: &Face, x: i32, y: i32) { }
+
+/// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
+export positional fn open_link(url: [u8]) -> bool {
+  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
+  if not is_web or length(url) > 1000 { return false }
+  for c in url { if c <= 32 or c == 127 { return false } }
+  let own = stack([u8; 1024])
+  for i in 0..min(length(url), 1000) { own[i] = url[i] }
+  // `xdg-open` hands it over and ends.
+  return Os.run_program(path = "/usr/bin/xdg-open", arguments = own[0..length(url) + 1]) == 0
+}
+
+/// Puts [text] where another program can paste it from. This program gives it to who asks, as long as it runs.
+export positional fn copy(f: &Face, text: [u8]) {
+  let count = u32(min(length(text), copied_most))
+  for i in 0..count { f.copied[i] = text[i] }
+  f.copied_count = count
+  if f.display != null {
+    let _ = own_selection(at = x11("XSetSelectionOwner"), d = f.display, what = f.clipboard, w = f.own, time = 0)
+  }
+}
+
+// Answers a program that asks for what was copied here.
+positional fn give(f: &Face, e: ptr) {
+  let who = load(u64, e + 40)
+  let target = load(u64, e + 56)
+  let asked = load(u64, e + 64)
+  let place_ = if asked == 0 then target else asked
+  var is_given = false
+  if target == f.targets {
+    let all = stack([u64; 2])
+    all[0] = f.targets
+    all[1] = f.utf8
+    let _ = change(
+      at = x11("XChangeProperty"),
+      d = f.display,
+      w = who,
+      property = place_,
+      type = 4,
+      format = 32,
+      mode = 0,
+      data = address(all),
+      count = 2,
+    )
+    is_given = true
+  } else if target == f.utf8 {
+    let _ = change(
+      at = x11("XChangeProperty"),
+      d = f.display,
+      w = who,
+      property = place_,
+      type = f.utf8,
+      format = 8,
+      mode = 0,
+      data = address(f.copied),
+      count = i32(f.copied_count),
+    )
+    is_given = true
+  }
+  // XSelectionEvent.
+  let out = stack([u64; 24])
+  let to = address(out)
+  store(i32, to, 31)
+  store(u64, to + 32, who)
+  store(u64, to + 40, load(u64, e + 48))
+  store(u64, to + 48, target)
+  store(u64, to + 56, if is_given then place_ else 0)
+  store(u64, to + 64, load(u64, e + 72))
+  let _ = answer(at = x11("XSendEvent"), d = f.display, w = who, spreads = 0, mask = 0, event = to)
+  let _ = i1(at = x11("XFlush"), a = f.display)
+}
+
+/// Writes what another program has copied to [to] and returns its bytes. A program that does not answer in 300 ms has
+/// nothing.
+export positional fn paste(f: &Face, to: &[u8]) -> u64 {
+  let d = f.display
+  if d == null { return 0 }
+  let owner = owner_of(at = x11("XGetSelectionOwner"), d = d, what = f.clipboard)
+  if owner == 0 { return 0 }
+  if owner == f.own {
+    let count = min(u64(f.copied_count), length(to))
+    for i in 0..count { to[i] = f.copied[i] }
+    return count
+  }
+  let _ = convert(
+    at = x11("XConvertSelection"),
+    d = d,
+    what = f.clipboard,
+    target = f.utf8,
+    property = f.held,
+    w = f.own,
+    time = 0,
+  )
+  let e = stack(192)
+  let until = sat(Os.now_ns() + 300000000)
+  while typed_event(at = x11("XCheckTypedWindowEvent"), d = d, w = f.own, type = 31, to = e) == 0 bound 400 else {
+    return 0
+  } {
+    if Os.now_ns() > until { return 0 }
+    let _ = i1(at = x11("XFlush"), a = d)
+    let _ = Os.poll(s = f.poll, sends = false, milliseconds = 5)
+  }
+  if load(u64, e + 56) == 0 { return 0 }
+  let told = stack([u64; 5])
+  let at_told = address(told)
+  let status = property(
+    at = x11("XGetWindowProperty"),
+    d = d,
+    w = f.own,
+    what = f.held,
+    first = 0,
+    count = 4096,
+    deletes = 1,
+    type = f.utf8,
+    to_type = at_told,
+    to_format = at_told + 8,
+    to_count = at_told + 16,
+    to_rest = at_told + 24,
+    to = at_told + 32,
+  )
+  let from = ptr(told[4])
+  if status != 0 or from == null { return 0 }
+  let count = min(if told[1] & 0xFFFFFFFF == 8 then told[2] else 0, length(to), 16384)
+  for i in 0..count { to[i] = load(u8, from + i) else { break } }
+  let _ = i1(at = x11("XFree"), a = from)
+  return count
+}
+
+/// Has the program start with the desktop, or not any more, by a file of the XDG autostart. [line] is what starts it.
+export positional fn start_with_system(line: [u8], on: bool) -> bool {
+  let own = stack([u8; 1024])
+  let path = stack(Texts.Writer(to = stack([u8; 1024])))
+  if let folder = Os.variable(name = "XDG_CONFIG_HOME", to = &own) {
+    path.write(folder)
+  } else {
+    let home = Os.variable(name = "HOME", to = &own) else { return false }
+    path.write(home)
+    path.write("/.config")
+  }
+  path.write("/autostart")
+  let folder = stack([u8; 1024])
+  let front = path.shortened()
+  for i in 0..min(length(front), 1000) { folder[i] = front[i] }
+  let _ = Os.make_dir(path = address(folder))
+  path.write("/puck-voice.desktop\0")
+  let whole_path = path.shortened()
+  if length(whole_path) >= 1024 { return false }
+  let _ = Os.remove(path = address(whole_path))
+  if not on { return true }
+  let file = Os.open_new(path = address(whole_path))
+  if file == 0 { return false }
+  let text = stack(Texts.Writer(to = stack([u8; 2048])))
+  text.write("[Desktop Entry]\nType=Application\nName=Puck voice\nExec=")
+  text.write(line)
+  text.write("\n")
+  let is_kept = Os.write(file = file, bytes = text.shortened())
+  Os.close(file = file)
+  return is_kept
+}
+
+/// The hour and minute of a time in seconds since 1970 where this machine is, and how many days ago it was.
+export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }
+export positional fn day_of(seconds: u64) -> Day {
+  // `tm_gmtoff` of `struct tm` has the seconds that the clock here is in front of UTC at that time.
+  let time = stack([u64; 1])
+  let made = stack([u64; 8])
+  time[0] = min(seconds, 1 << 40)
+  let there = local_time(at = libc("localtime_r"), seconds = address(time), to = address(made))
+  let shift = if there == null then 0 else clamp(load(i64, address(made) + 40), -86400, 86400)
+  let own = clamp(i64(min(seconds, 1 << 40)) + shift, 0, 1 << 41)
+  let today = i64(min(Os.unix_seconds(), 1 << 40)) + shift
+  return Day(
+    hour = u32(own / 3600 % 24),
+    minute = u32(own / 60 % 60),
+    days = u32(clamp(today / 86400 - own / 86400, 0, 100000)),
+  )
+}
+
+/// Writes the path of this program to [to].
+export positional fn program_path(to: &[u8]) -> [u8] {
+  let own = stack([u8; 1024])
+  let path = Os.own_path(to = &own) else ""
+  let count = min(length(path), length(to))
+  for i in 0..count { to[i] = path[i] }
+  return to[0..count]
+}

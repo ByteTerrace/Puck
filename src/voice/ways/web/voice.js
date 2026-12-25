@@ -71,9 +71,10 @@ export function voice(program, canvas, field) {
 
   const read_pads = () => {
     const pad = [...navigator.getGamepads?.() ?? []].find(one => one?.mapping === 'standard');
-    if (!pad) return;
+    if (!pad) return false;
     pad.buttons.forEach((one, i) => { if (one.pressed !== (buttons[i] ?? false) && pad_bits[i] !== undefined) { buttons[i] = one.pressed; tell(kinds.button, pad_bits[i], one.pressed ? 1 : 0); } });
     pad.axes.slice(0, 4).forEach((value, i) => { const now = Math.round(value * 32767); if (now !== (axes[i] ?? 0)) { axes[i] = now; tell(kinds.axis, [0, 1, 3, 4][i], now); } });
+    return true;
   };
 
   // ---- Words
@@ -133,9 +134,10 @@ export function voice(program, canvas, field) {
     face_scale: () => scale,
     face_shown: () => document.visibilityState === 'visible' ? 1 : 0,
     face_wait: waits(async until => {
-      read_pads();
+      // A pad wakes nobody, so with one it is looked at in each frame.
+      const has_pad = read_pads();
       if (told.length || until_ms(until) <= 0) { await new Promise(done => document.visibilityState === 'visible' ? requestAnimationFrame(done) : setTimeout(done)); return; }
-      await news(until);
+      if (has_pad && document.visibilityState === 'visible') await Promise.race([news(until), new Promise(requestAnimationFrame)]); else await news(until);
     }),
     face_take: (to, room) => {
       const some = told.splice(0, room), bytes = new DataView(new ArrayBuffer(8 * some.length));

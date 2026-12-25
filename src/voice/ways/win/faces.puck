@@ -288,7 +288,9 @@ export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
   let now = Os.now_ns()
   if until > now {
     // QS_ALLINPUT, and MWMO_INPUTAVAILABLE for what was seen and not taken.
-    let ms = u32(min((until - now) / 1000000, 1000))
+    // A pad wakes nobody, so with one it is looked at 250 times a second.
+    let longest: u64 = if any(for k in 0..4 { f.pads[k].is_there }) then 4 else 1000
+    let ms = u32(min((until - now) / 1000000, longest))
     let _ = wait(at = user("MsgWaitForMultipleObjectsEx"), count = 0, all = null, ms = ms, mask = 0x4FF, flags = 4)
   }
   let m = stack(Posted)
