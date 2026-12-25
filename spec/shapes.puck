@@ -530,3 +530,114 @@ workload(seed: u32) {
   for i in 0..1024 { of[i] = wrap(wrap(seed + i) * 0x9E3779B1) }
   kept(of = of, end = 1 << 30)
 }
+
+// ---- One instruction for masks at a time. Where the name says chain, each step waits for the one before, and beside it
+// stand the same steps apart.
+
+/// 64 times how many of 16 numbers lie below a bound that the count before gives: a broadcast from a register, a
+/// comparison into a mask, `kmov` out of it and `popcnt`.
+export fn compared_chain(of: [u32], end: u32) -> u32 where length(of) == 16 {
+  var x = end
+  for _ in 0..64 {
+    var n: u32 = 0
+    for i in 0..16 { wrap(n += if of[i] < x then 1 else 0) }
+    x = wrap(n + 1)
+  }
+  return x
+}
+
+workload(end: u32 in 1..=17) { compared_chain(of = stack([u32; 16]), end = end) }
+
+/// The same with bounds that are counted.
+export fn compared_apart(of: [u32], end: u32) -> u32 where length(of) == 16 {
+  var x: u32 = 0
+  for k in 0..64 {
+    var n: u32 = 0
+    for i in 0..16 { wrap(n += if of[i] < wrap(end + k) then 1 else 0) }
+    x = x ^ n
+  }
+  return x
+}
+
+workload(end: u32 in 1..=17) { compared_apart(of = stack([u32; 16]), end = end) }
+
+/// 32 times the sum of the first numbers of a row, and the sum says how many the next one takes.
+export fn veiled_chain(of: [u32], first: u32) -> u32 where length(of) == 16 {
+  var n = first
+  for _ in 0..32 {
+    var sum = first
+    for x in of[0..min(n, 16)] { wrap(sum += x) }
+    n = sum
+  }
+  return n
+}
+
+// 12 numbers need a mask, 16 fill a block.
+workload through(n: u32 in 12..=12) { veiled_chain(of = stack([u32; 16]), first = n) }
+workload whole(n: u32 in 16..=16) { veiled_chain(of = stack([u32; 16]), first = n) }
+
+/// 32 rows of [n] numbers each, written one behind the other and never read.
+export fn veiled_stores(to: &[u32], n: u32 in 1..=16, with: u32) where length(to) == 512 {
+  for k in 0..32 {
+    let row = &to[k * 16..][0..n]
+    for i in 0..length(row) { row[i] = with }
+  }
+}
+
+workload through(with: u32, n: u32 in 15..=15) { veiled_stores(to = stack([u32; 512]), n = n, with = with) }
+workload whole(with: u32, n: u32 in 16..=16) { veiled_stores(to = stack([u32; 512]), n = n, with = with) }
+
+/// Whether any of 1024 numbers is another one, with a jump for each block and nothing found. The compiler takes the
+/// mask out with `kmovq` and tests that; it does not make `kortestq`.
+export fn asked(of: [u32], like: u32) -> bool where length(of) == 1024 { return any(for x in of { x != like }) }
+
+workload() { asked(of = stack([u32; 1024]), like = 0) }
+
+/// 32 times what stays of 16 numbers, moved together in their place, and the bound of the next time is one that was
+/// moved: from the mask through `vpcompressd` and a store to a load.
+export fn kept_chain(of: &[u32], end: u32) -> u32 {
+  var x = end
+  for _ in 0..32 {
+    var count: u32 = 0
+    for i in 0..min(length(of), 16) {
+      let it = of[i]
+      of[count] = it
+      count += if it < x then 1 else 0
+    }
+    x = wrap((of[0] else 0) + end)
+  }
+  return x
+}
+
+workload(end: u32 in 1..=9) { kept_chain(of = stack([u32; 16]), end = end) }
+
+/// Eight sums side by side over 1024 numbers, so that the units for vectors are what there is too little of.
+export fn held_twice(of: [u32]) -> u32 where length(of) == 1024 {
+  var sum: u32 = 0
+  for x in of {
+    let a: u32 = wrap(x + 0x9E3779B1)
+    let b: u32 = wrap(a ^ (a >> 7))
+    let c: u32 = wrap(b + (b << 3))
+    let d: u32 = wrap(c ^ (c >> 11))
+    wrap(sum += wrap(d + (d << 5)))
+  }
+  return sum
+}
+
+workload() { held_twice(of = stack([u32; 1024])) }
+
+/// 1024 numbers in the other order, and 1024 looked up in a table of 16. `vpermd` could do 16 of either at once, but
+/// the compiler makes one load and one store for each number.
+export fn turned(to: &[u32], of: [u32]) where length(to) == 1024 and length(of) == 1024 {
+  for i in 0..1024 { to[i] = of[1023 - i] }
+}
+
+workload() { turned(to = stack([u32; 1024]), of = stack([u32; 1024])) }
+
+export fn translated(to: &[u32], of: [u32], table: [u32]) where length(to) == 1024
+    and length(of) == 1024
+    and length(table) == 16 {
+  for i in 0..1024 { to[i] = table[of[i] & 15] }
+}
+
+workload() { translated(to = stack([u32; 1024]), of = stack([u32; 1024]), table = stack([u32; 16])) }

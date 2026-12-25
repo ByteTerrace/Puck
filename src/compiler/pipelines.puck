@@ -36,8 +36,8 @@ export struct Place {
   retired: i64 = 0  /// Of a store when it retired,
   left: i64 = 0     /// and when it left at the earliest: one goes in a cycle, in order.
   size: u8 = 0
-  /// Whether a store wrote only the lanes of a mask there. A load behind it is taken to wait as for one that covers it
-  /// in part: nobody measured that yet (`veiled` of spec/shapes.puck).
+  /// Whether a store wrote only the lanes of a mask there. A load behind it waits as for one that covers it in part: by
+  /// uops.info both take about 21 cycles on Zen 4, and 10 where the store has no mask.
   veiled: bool = false
 }
 
@@ -82,6 +82,7 @@ export struct State {
   order: u32 = 0
   writes: u32 = 0
   stored: u32 = 0
+  spread: u32 = 0  // How many loads took a vector of 32 bytes or more.
   slot: u32 = 0  /// In which slot of the first cycle the code begins.
   share: u32 = 0    // and how often that one is, in 65536ths.
   fooled: bool = false  /// Whether every guess is wrong.
@@ -537,14 +538,23 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
   let f = core.forward
   let full = p.size == 64
   let takes: i64 = if vector then core.vector else if slower then core.scaled else core.plain
-  let begun = free(&s, core.loads, from, if full then 3 else 1, core.levels)
+  // Zen 4 has three units for 64 bytes, and two that load other vectors.
+  let wide = core.upper and vector and p.size >= 32
+  let across: u32 = if wide then s.spread & 1 else 0
+  if wide { wrap(s.spread += 1) }
+  let begun = if full then free(&s, core.loads, from, 4 + across, core.levels)
+      else free(&s, if vector then core.widely else core.loads, from, 1 + across, core.levels)
   let at: i64 = wrap(begun + takes + (if full then 1 else 0))
   let count = min(s.stored, core.kept)
   for back in 0..count {
     let own = &s.kept[u32(wrap(s.stored - 1 - back)) % core.kept]
-    if own.where_.of != p.where_.of or own.where_.index != p.where_.index { continue }
+    if own.where_.of != p.where_.of { continue }
+    // Who writes the start of a row through a mask writes the end of a short one, and an element of it that is read right
+    // behind that lies there, whatever its index is: `veiled` of spec/shapes.puck, one shape on one machine.
+    let hides = own.veiled and own.where_.index == -1 and p.where_.index != -1
+    if own.where_.index != p.where_.index and not hides { continue }
     let begins: i64 = wrap(own.where_.at - p.where_.at)
-    if begins >= p.size or wrap(begins + own.size) <= 0 { continue }
+    if not hides and (begins >= p.size or wrap(begins + own.size) <= 0) { continue }
     if begins > 0 or wrap(begins + own.size) < p.size or own.veiled {
       // It waits until that store has left. A store behind this load leaves after it, so such loads go one by one.
       let more: i64 = if own.left > own.retired then f.split_more else 0
@@ -571,6 +581,14 @@ positional fn apart_for(s: &State, place: &Place) -> i64 in 1..=2 {
   let is_off = (place.where_.at + 8) & 15 != 0
   if place.size == 32 { return if is_off or s.stored & 1 == 0 then 2 else 1 }
   return if place.size == 16 and is_off and s.stored & 1 == 0 then 2 else 1
+}
+
+// How long the two units of Zen 4 hold a vector of [size] bytes that is stored: 2 cycles, and 4 for one of 64 bytes.
+// Across two lines it is half as long again: nobody knows where a vector lies, and of those of 64 bytes only one
+// place in 64 is a line of its own. Of 32 bytes every second one lies across, for which this takes twice as long. That is
+// as on the Steam Deck; the Steam Machine timed only those of 64 bytes.
+positional fn across_for(s: &State, size: u8) -> i64 in 2..=6 {
+  return if size == 64 then 6 else if size == 32 and s.stored & 1 == 0 then 4 else 2
 }
 
 /// Runs one instruction.
@@ -616,7 +634,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   if uses & .first_in != .nothing { inputs = max(inputs, s.ready[first]) }
   if i.veil & Instructions.masked != 0 {
     // What the mask leaves out stays as it was, or becomes zero.
-    inputs = max(inputs, s.ready[first_mask + (i.veil & Instructions.masked)])
+    inputs = max(inputs, wrap(s.ready[first_mask + (i.veil & Instructions.masked)] + f.veil))
     let keeps = uses & .reg_out != .nothing and uses & .reg_vector != .nothing and i.veil & Instructions.zeroing == 0
     if keeps { inputs = max(inputs, s.ready[reg]) }
   }
@@ -677,8 +695,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
     s.kept[s.stored % core.kept] = place
     wrap(s.stored += 1)
     if core.data != 0 { let _ = free(&s, core.data, done, 1, core.levels) }
-    // Zen 4 stores 64 bytes in four steps of its two units.
-    let takes = if i.size == 64 then 4 else if core.upper or not is_vector then 1 else apart_for(&s, &place)
+    let takes = if not is_vector then 1 else if core.upper then across_for(&s, i.size) else apart_for(&s, &place)
     var from = max(start, address_at)
     // Zen 2 has a unit for the addresses of stores, which takes no index. Such a store has one of those that load, but
     // where the instruction loads from there too, that was done with the load.
@@ -903,9 +920,9 @@ export positional fn join(m: &Machine, a: &State, b: &State) {
 
 // ---- What a Steam Deck took
 
-// The cycles, in tenths, that each of many copies of [code] takes on it in a row.
-positional fn each_of(code: [u8]) -> i64 {
-  let m = stack(Machine)
+// The cycles, in tenths, that each of many copies of [code] takes on [core] in a row.
+positional fn each_of(core: Cores.Core, code: [u8]) -> i64 {
+  let m = stack(Machine(core = core))
   let s = stack(State)
   begin(&s, 0, false)
   var half: u64 = 0
@@ -924,7 +941,42 @@ positional fn each_of(code: [u8]) -> i64 {
 }
 
 // Whether that is as many as were measured, up to a part of ten.
-positional fn took_about(code: [u8], tenths: i64) -> bool { return abs(each_of(code) - tenths) <= tenths / 10 }
+positional fn took_about(code: [u8], tenths: i64) -> bool {
+  return abs(each_of(Cores.low, code) - tenths) <= tenths / 10
+}
+
+// What uops.info and the Steam Machine measured on Zen 4 (2026-12-25), up to a part of eight.
+positional fn read_about(code: [u8], tenths: i64) -> bool {
+  return abs(each_of(Cores.high, code) - tenths) <= tenths / 8
+}
+
+example {
+  // vmovupd [rsp-64], ymm0; vmovupd ymm0, [rsp-64]
+  read_about([0xC5, 0xFD, 0x11, 0x44, 0x24, 0xC0, 0xC5, 0xFD, 0x10, 0x44, 0x24, 0xC0], 100)
+  // vmovdqu32 [rsp-64]{k1}, zmm0; vmovdqu32 zmm0, [rsp-64]
+  read_about([0x62, 0xF1, 0x7E, 0x49, 0x7F, 0x44, 0x24, 0xFF, 0x62, 0xF1, 0x7E, 0x48, 0x6F, 0x44, 0x24, 0xFF], 210)
+  // kmovq k1, rax; kmovq rax, k1
+  read_about([0xC4, 0xE1, 0xFB, 0x92, 0xC8, 0xC4, 0xE1, 0xFB, 0x93, 0xC1], 100)
+  // vmovq xmm0, rax; vmovq rax, xmm0
+  read_about([0xC4, 0xE1, 0xF9, 0x6E, 0xC0, 0xC4, 0xE1, 0xF9, 0x7E, 0xC0], 60)
+  // vpbroadcastq zmm0, rax; vmovq rax, xmm0
+  read_about([0x62, 0xF2, 0xFD, 0x48, 0x7C, 0xC0, 0xC4, 0xE1, 0xF9, 0x7E, 0xC0], 70)
+  // vpermb zmm0, zmm0, zmm1
+  read_about([0x62, 0xF2, 0x7D, 0x48, 0x8D, 0xC1], 50)
+}
+
+// So often each goes where none waits for another one, and for the two stores where they lie across lines of 64 bytes as
+// `across_for` says.
+example {
+  // `vmovupd [rsi], ymm0`; `vmovdqu32 [rsp-64], zmm0`; `vpcmpltub k1, zmm0, zmm1`
+  read_about([0xC5, 0xFD, 0x11, 0x06], 15)
+  read_about([0x62, 0xF1, 0x7E, 0x48, 0x7F, 0x44, 0x24, 0xFF], 30)
+  read_about([0x62, 0xF3, 0x7D, 0x48, 0x3E, 0xC9, 0x01], 10)
+  // kmovq k1, rax; kmovq rax, k1; kortestq k1, k1
+  read_about([0xC4, 0xE1, 0xFB, 0x92, 0xC8], 14)
+  read_about([0xC4, 0xE1, 0xFB, 0x93, 0xC1], 20)
+  read_about([0xC4, 0xE1, 0xF8, 0x98, 0xC9], 10)
+}
 
 // Loads that stores before them cover in part, timed on a Steam Deck on 2026-12-24 as copies in a row.
 example {
