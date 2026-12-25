@@ -35,6 +35,7 @@ import Supplied
 import Supplies
 import Swaps
 import Texts
+import Unwinding
 import Wasm
 import WasmReader
 import Worked
@@ -294,21 +295,24 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   room.push_all(&constants, linked.tables.used())
   align(&room, &constants, 4)
   let constants_at = pages(text.count)
-  let infos = stack(Lists.List(u32))
+  let rows = stack(Lists.List(Unwinding.Row))
+  let chains = stack(Lists.List(u32))
   for one in linked.functions.used() {
-    if not one.stands or length(one.piece.unwind) == 0 { continue }
-    room.push(&infos, constants.count)
-    room.push_all(&constants, one.piece.unwind)
+    if not one.stands { continue }
+    Unwinding.describe(
+      r = &room,
+      steps = one.piece.steps,
+      changes = one.piece.changes,
+      offset = one.offset,
+      size = sat(u32(length(one.piece.bytes))),
+      origin = Unwinding.Origin(code = 0, data = constants_at),
+      rows = &rows,
+      data = &constants,
+      chains = &chains,
+    )
   }
-  let rows_at: u32 = if infos.count == 0 then 0 else sat(constants_at + constants.count)
-  var nth: u32 = 0
-  for one in linked.functions.used() {
-    if not one.stands or length(one.piece.unwind) == 0 { continue }
-    put(&room, &constants, one.offset)
-    put(&room, &constants, sat(one.offset + length(one.piece.bytes)))
-    put(&room, &constants, sat(u64(constants_at) + (infos.get(nth) else 0)))
-    nth = sat(nth + 1)
-  }
+  let rows_at: u32 = if rows.count == 0 then 0 else sat(constants_at + constants.count)
+  for row in rows.used() { for word in stack([row.begin, row.end, row.info]) { put(&room, &constants, word) } }
   let slots_at = sat(constants_at + pages(constants.count))
   // The slots: functions of other modules, those of the system, the one that runs a loop on several cores, and cells.
   let table = stack(Lists.List(u8))
@@ -395,7 +399,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   room.push_all(&out, face.binding)
   let count = table.count / import_bytes
   for n in stack([
-    text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, infos.count, 0, 0
+    text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, rows.count, 0, 0
   ]) {
     put(&room, &out, n)
   }

@@ -201,7 +201,7 @@ example {
   made.code.frame == 16 + 64
   make_inbound(s = &s, called = 0, made = &made, from = &arena.source)
   made.code.fault == .none
-  length(made.code.unwind) != 0
+  made.code.changes.count != 0
   made.code.fixups.count == 1
   let begun = stack(Emitter.Made)
   make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)

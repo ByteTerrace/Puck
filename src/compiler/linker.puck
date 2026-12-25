@@ -30,6 +30,7 @@ import Spans
 import Stores
 import Supplies
 import Texts
+import Unwinding
 import Values
 import Thunks
 import Views
@@ -61,11 +62,11 @@ export struct Told { at: u32 mark: Notes.Mark number: u64 }
 export struct Piece {
   name: u32
   bytes: [u8]
-  unwind: [u8]
+  steps: [Unwinding.Step]        /// How it makes its frame,
+  changes: [Unwinding.Change]    /// and where in the code how much of that stands.
   fixups: [Fixup]
   constants: [Constant]
   told: [Told]           /// One that was kept from another build says nothing of where statements begin.
-  leaves: [u32]          /// Where it gives its frame back.
   line: u32              /// What it begins on a multiple of.
   frame: u64
   differs: bool          /// Whether the other target has code of its own.
@@ -293,9 +294,7 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
     }
   }
   let told = stack(Lists.List(Told))
-  let leaves = stack(Lists.List(u32))
   for one in c.told.used() {
-    if one.mark == .leave { l.room.push(&leaves, one.at) }
     if one.mark == .begin {
       let at = (made.function.operations[one.number] else Revisions.no_operation).at
       if at != 0 { l.room.push(&told, Told(at = one.at, mark = .begin, number = at)) }
@@ -314,11 +313,11 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
   return Piece(
     name = name,
     bytes = l.room.copy(c.bytes),
-    unwind = l.room.copy(c.unwind),
+    steps = l.room.copy(c.steps),
+    changes = l.room.copy(c.changes.used()),
     fixups = fixups.used(),
     constants = constants.used(),
     told = told.used(),
-    leaves = leaves.used(),
     line = max(c.line, 1),
     frame = c.frame,
     differs = false,
@@ -485,11 +484,11 @@ positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
   }
   let all = stack(KeptCode.Stored)
   all.bytes = one.bytes
-  all.unwind = one.unwind
+  all.steps = one.steps
+  all.changes = one.changes
   all.links = links.used()
   all.constants = constants.used()
   all.told = told.used()
-  all.leaves = one.leaves
   all.line = one.line
   all.frame = one.frame
   all.differs = one.differs
@@ -528,11 +527,11 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
   return Piece(
     name = name,
     bytes = all.bytes,
-    unwind = all.unwind,
+    steps = all.steps,
+    changes = all.changes,
     fixups = fixups.used(),
     constants = constants.used(),
     told = told.used(),
-    leaves = all.leaves,
     line = all.line,
     frame = all.frame,
     differs = all.differs,
