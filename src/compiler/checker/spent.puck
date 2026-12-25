@@ -1102,9 +1102,9 @@ positional fn facts_of(c: &Checking.Checking, type: u32, place: u32) -> [Checkin
   let all = &c.laid_facts.used()[from..] else []
   for k in 0..length(all) { all[k].like = first_like(&c, held, all[k].of) }
   let mark = c.draft.code.arena.mark()
-  Sorts.sort_with_scratch(items = all, scratch = c.draft.code.room.zeros(2 * length(all)), less = (a, b) {
-    a.like < b.like
-  }) else { c.no_room() }
+  Sorts.sort(items = all, room = c.draft.code.room.zeros(length(all)), less = (a, b) { a.like < b.like }) else {
+    c.no_room()
+  }
   c.draft.code.arena.reset(mark)
   var made = c.laid.get(place) else Checking.Laid(type = type)
   made.known = c.facts.count

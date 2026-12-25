@@ -71,9 +71,9 @@ Which of two neighbours to take:
   places where the lines of a text begin.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
   changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
-- [Sorts](collections/sorts.puck) for a stable order. Use `sort` up to 4,096 elements or give `sort_with_scratch`
-  two scratch numbers per element. If the checker cannot prove they fit, the call needs an `else`.
-  With a supply, its `sort` takes the scratch memory and remembers a shortage.
-  For `sort_by_key` give each key an ID and room for one spare key and ID.
+- [Sorts](collections/sorts.puck) for a stable order. `sort` takes a rule and room for as many elements again. If the
+  checker cannot prove that they fit, the call needs an `else`. With a supply, its `sort` takes that memory and
+  remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
+  Where the order is that of numbers, `sort_by_key` is the fastest: give each key an ID and room for one spare key and ID.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
