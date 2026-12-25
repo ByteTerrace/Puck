@@ -1,0 +1,13 @@
+module WithoutARule
+struct Pair { x: u32 y: u32 }
+fn is_before(a: T, b: T, less: fn(a: T, b: T) -> bool = none) -> bool where T in any {
+  if let rule = less { return rule(a = a, b = b) } else { return rank(a) < rank(b) }
+}
+fn through(a: T, b: T) -> bool where T in any { return is_before(a = a, b = b) }
+fn by_rule(a: Pair, b: Pair) -> bool { return is_before(a = a, b = b, less = (one, other) { one.x < other.x }) }
+// says T011 placeholder "Hand over a rule"
+fn bare(a: Pair, b: Pair) -> bool { return is_before(a = a, b = b) }
+// says T011 placeholder "`u128` has none"
+fn wide(a: u128, b: u128) -> bool { return is_before(a = a, b = b) }
+// says T011 placeholder "`Pair` has none"
+fn deeper(a: Pair, b: Pair) -> bool { return through(a = a, b = b) }

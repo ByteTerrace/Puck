@@ -1,0 +1,64 @@
+/// A world reads JSON that came as an input and writes its own state as JSON: without memory of its own, and without
+/// what the state keeps of its scripts.
+module JsonWorlds
+import Json
+
+export enum Mood { calm angry(u8) }
+struct Sheep { x: fixed64 = 0 mood: Mood = .calm }
+struct Order { move: i32 in -9..=9 names: [[u8; 2]; 2] = 0 }
+
+state {
+  flock: [Sheep; ..=4]
+  cells: [u8; 3] = 1
+  total: i64 = 0
+  text: [u8; 200]
+  length_of: u32 in 0..=200 = 0
+}
+
+script graze(id: flock.Id, sheep: &Sheep) {
+  wait 3
+  sheep.x = 1
+}
+
+export fn take(own: &State, order: [u8; 40]) -> bool {
+  let r = stack(Json.Reader(text = Json.look(order).written_as()))
+  let one = stack(Order(move = 0))
+  if not r.read(&one) { return false }
+  own.total = sat(own.total + one.move)
+  let _ = own.flock.add(Sheep(x = fixed64(one.move) / 2, mood = .angry(3)))
+  return true
+}
+
+struct Shown { total: i64 cells: [u8; 3] }
+
+tick {
+  let w = stack(Json.Writer(to = stack([u8; 200])))
+  let shown = stack(Shown(total = total, cells = cells))
+  let _ = w.write(shown)
+  let own = w.written() else { return }
+  for i in 0..min(length(own), 200) { text[i] = own[i] }
+  length_of = min(length(own), 200)
+}
+
+fn as_text(own: &State, to: &[u8]) -> u64 {
+  let w = stack(Json.Writer(to = &to))
+  let _ = w.write(own)
+  return w.used
+}
+
+example {
+  let s = stack(State)
+  take(own = &s, order = "{\"move\": -3}                            ")
+  not take(own = &s, order = "{\"move\": -30}                           ")
+  s.total == -3
+  tick(own = &s)
+  s.text[0..s.length_of] == "{\"total\":-3,\"cells\":[1,1,1]}"
+  s.length_of = 0
+  s.text = 0
+  let to = stack([u8; 1000])
+  let n = as_text(own = &s, to = &to)
+  let text = to[0..n] else { return false }
+  let doc = Json.look(text)
+  doc.at_pointer("/flock/0/x").fixed() == -1.5 and doc.at_pointer("/flock/0/mood/angry").whole() == 3
+  doc.member("total").whole() == -3 and doc.member("text").element(199).whole() == 0
+}

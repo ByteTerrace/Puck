@@ -334,7 +334,12 @@ export positional fn start_over(c: &Checking.Checking, node: u32) {
 }
 
 export positional fn raw(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T001, "`raw` needs a 64-bit fixed-point value or a vector of them\nplaceholder: 0")
+  stop(
+    &c,
+    node,
+    .T001,
+    "`raw` needs a 64-bit fixed-point value, a vector of them or a `float32`, and `float32_from_raw` a `u32`\nplaceholder: 0",
+  )
 }
 
 export positional fn root(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -1030,6 +1035,36 @@ export positional fn for_script(c: &Checking.Checking, node: u32) {
   b.more(at.start, at.end, "\nplaceholder: ")
 }
 
+/// Tells that `rank` in [node] is given a value of [type], which has no order of its own.
+export positional fn rank(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let is = c.row(type).is
+  c.told.book.tell(
+    .T011,
+    at.start,
+    at.end,
+    if is.form == .plain and is.lanes == 1
+        then "`rank` gives a `u64`, which cannot hold the order of `{a}`\nhelp: Compare the values, or take `rank` of a number of up to 64 bits.\nplaceholder: 0"
+        else "The values of `{a}` have no order of their own\nhelp: Take `rank` of a number, of a `bool` or of an enum without values, such as a member.\nplaceholder: 0",
+    name(&c, type),
+    "",
+  )
+}
+
+/// Tells that the call [node] asks for the order of [type], which has none, in place of the open type [open].
+export positional fn needs_rule(c: &Checking.Checking, node: u32, open: u32, type: u32) {
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .T011,
+    at.start,
+    at.end,
+    "Without a rule this call goes by the order that `{a}` has of its own, and `{b}` has none in a `u64`\nhelp: Hand over a rule that says which of two values comes first.\nplaceholder: 0",
+    c.text(c.row(open).is.name),
+    name(&c, type),
+  )
+}
+
 export positional fn hash(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T011, "`hash` needs a type with no views\nhelp: To hash text, use `MulCrc.hash`.\nplaceholder: 0")
 }
@@ -1698,6 +1733,25 @@ export positional fn no_member_of_open(c: &Checking.Checking, node: u32, open: u
   let at = c.tree.span(node)
   let words = "`{b}` cannot stand for `{a}`\nhelp: Hand over its parts, or write a function for this type.\nplaceholder: 0"
   c.told.book.tell(.T011, at.start, at.end, words, c.text(c.row(open).is.name), name(&c, type))
+}
+
+export positional fn no_data(c: &Checking.Checking, node: u32, type: u32, why: [u8]) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let words = "`{b}` has no form in JSON: {a}\nhelp: Hand over what it holds in another form, or give its module functions `read_json` and `write_json`.\nplaceholder: false"
+  c.told.book.tell(.T011, at.start, at.end, words, why, name(&c, type))
+}
+
+export positional fn no_file(c: &Checking.Checking, node: u32, why: [u8]) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(.N004, at.start, at.end, "This file cannot be read: {a}\nplaceholder: \"\"", why, "")
+}
+
+export positional fn no_constant(c: &Checking.Checking, node: u32, why: [u8]) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(.T001, at.start, at.end, "The constant cannot be made of this: {a}\nplaceholder: \"\"", why, "")
 }
 
 export positional fn no_view_of_table(c: &Checking.Checking, node: u32) -> Checking.Found {

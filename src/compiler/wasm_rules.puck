@@ -37,7 +37,7 @@ export enum Op: u16 {
   f64_sqrt = 0x9F
   i32_wrap_i64 = 0xA7 i64_extend_i32_s = 0xAC i64_extend_i32_u = 0xAD f32_convert_i32_s = 0xB2
   f32_convert_i32_u = 0xB3 f32_convert_i64_s = 0xB4 f32_convert_i64_u = 0xB5 f64_convert_i64_u = 0xBA
-  i32_reinterpret_f32 = 0xBC i32_extend8_s = 0xC0 i32_extend16_s = 0xC1
+  i32_reinterpret_f32 = 0xBC f32_reinterpret_i32 = 0xBE i32_extend8_s = 0xC0 i32_extend16_s = 0xC1
   i64_trunc_sat_f64_u = 0xFC07 memory_fill = 0xFC0B i64_add128 = 0xFC13 i64_sub128 = 0xFC14 i64_mul_wide_s = 0xFC15
   i64_mul_wide_u = 0xFC16
   v128_load = 0xFD00 v128_store = 0xFD0B v128_const = 0xFD0C i8x16_shuffle = 0xFD0D i8x16_swizzle = 0xFD0E
@@ -147,7 +147,8 @@ export const all: [Rule] = [
   (.f32_convert_i64_s, "f32.convert_i64_s", .plain, "l", "f"),
   (.f32_convert_i64_u, "f32.convert_i64_u", .plain, "l", "f"),
   (.f64_convert_i64_u, "f64.convert_i64_u", .plain, "l", "d"),
-  (.i32_reinterpret_f32, "i32.reinterpret_f32", .plain, "f", "i"), (.i32_extend8_s, "i32.extend8_s", .plain, "i", "i"),
+  (.i32_reinterpret_f32, "i32.reinterpret_f32", .plain, "f", "i"),
+  (.f32_reinterpret_i32, "f32.reinterpret_i32", .plain, "i", "f"), (.i32_extend8_s, "i32.extend8_s", .plain, "i", "i"),
   (.i32_extend16_s, "i32.extend16_s", .plain, "i", "i"),
   (.i64_trunc_sat_f64_u, "i64.trunc_sat_f64_u", .plain, "d", "l"), (.memory_fill, "memory.fill", .number, "lil", ""),
   (.i64_add128, "i64.add128", .plain, "llll", "ll"), (.i64_sub128, "i64.sub128", .plain, "llll", "ll"),

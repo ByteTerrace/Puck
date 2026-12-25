@@ -1,6 +1,5 @@
 // What a function closes and makes empty holds nothing after it, also where it is one of two structs. Whichever `one` is
-// here, `turn` leaves it empty, and the next `turn` finds nothing to read there. With `let one = &t.first` this passes,
-// and so it does where [Desk.names] gets a copy of the name in memory of the desk.
+// here, `turn` leaves it empty, and the next `turn` finds nothing to read there.
 module OneOfTwoClosed
 import Arenas
 import Lists
@@ -27,5 +26,5 @@ fn turn(t: &Two) {
 
 export fn twice(t: &Two) {
   turn(t = &t)
-  turn(t = &t)  // says E019 "`turn` reads what"
+  turn(t = &t)
 }

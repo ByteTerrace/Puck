@@ -75,7 +75,17 @@ positional fn praise(told: Tried.Told) {
     Shell.say(if told.upper then " as machine code for ISA 1 and ISA 2" else " as machine code for ISA 1")
     if told.web { Shell.say(" and") }
   }
-  Shell.say(if told.web then " as WebAssembly.\n" else ".\n")
+  Shell.say(if told.web then " as WebAssembly." else ".")
+  if told.stepped {
+    Shell.say(" The memory below the stack was overwritten behind each instruction")
+    if told.long > 0 {
+      Shell.say(", in ")
+      count_of(told.long, "block", "blocks")
+      Shell.say(" only behind the first ones")
+    }
+    Shell.say(".")
+  }
+  Shell.say("\n")
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
@@ -102,6 +112,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       options.json = true
     } else if word == "--web" {
       m.tries_web = true
+    } else if word == "--scribble" {
+      m.scribbles = true
     } else if word == "--each" {
       options.each = true
     } else if word == "--say" {

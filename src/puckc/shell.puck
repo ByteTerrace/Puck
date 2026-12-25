@@ -36,6 +36,7 @@ export struct Shell {
   doubts_kept: bool
   lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
+  scribbles: bool     /// Whether the memory below the stack is overwritten behind each instruction of a block.
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).

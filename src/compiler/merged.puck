@@ -371,9 +371,18 @@ export positional fn by_symbol(room: &Supplies.Supply, m: &Pir.Module) -> &[u32]
   return rows
 }
 
+// What of a module some functions reach.
+struct Kept {
+  functions: Lists.List(Pir.Function)
+  tables: Lists.List(Pir.Table)
+  cells: Lists.List(u32)
+  externals: Lists.List(Pir.External)
+}
+
 /// Leaves only the functions of [m] that [roots] reach, with the tables, cells and externals that these name. If
 /// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own. The
-/// code of the others goes away with them ([Edited.tidy]).
+/// code of the others goes away with them ([Edited.tidy]). The rows that [m] had for its functions are given back if it
+/// is the holder of [c], so a module that shares them with one that is still read takes [keep_shared].
 export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) {
   keep_with(&c, &m, roots, nearest, [])
 }
@@ -381,6 +390,38 @@ export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest
 /// The same for a module that does not have the steps of all of its functions. [named] has by the symbols of the others
 /// what their steps name.
 export positional fn keep_with(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool, named: [[u32]]) {
+  let kept = stack(Kept)
+  if not find_kept(&c, &m, roots, nearest, named, &kept) { return }
+  if c.holder.is(&m) { Growable.free(of = &m.functions, from = &c.rows.from) }
+  put_kept(&c, &m, &kept)
+}
+
+/// Does [keep] for a module that may share its rows with another one, which stays as it is. Returns `false`, and leaves
+/// [m] as it was, if there is no memory: then its functions may still be those of the other one.
+export positional fn keep_shared(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) -> bool {
+  let kept = stack(Kept)
+  if not find_kept(&c, &m, roots, nearest, [], &kept) { return false }
+  put_kept(&c, &m, &kept)
+  return true
+}
+
+positional fn put_kept(c: &Edited.Code, m: &Pir.Module, kept: &Kept) {
+  m.functions = kept.functions
+  m.tables = kept.tables
+  m.cells = kept.cells
+  m.externals = kept.externals
+  c.tidy(&m, true)
+}
+
+// Finds what [keep_with] leaves. Returns `false` if there is no memory.
+positional fn find_kept(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  roots: [u32],
+  nearest: bool,
+  named: [[u32]],
+  to: &Kept,
+) -> bool {
   let room = &c.room
   let kept = &c.rows
   let rows = by_symbol(&room, &m)
@@ -400,14 +441,10 @@ export positional fn keep_with(c: &Edited.Code, m: &Pir.Module, roots: [u32], ne
     let row = rows[symbol] else 0
     if row == 0 { continue }
     let f = m.functions.used()[row - 1] else { break }
-    if not Pir.show(of = &m, function = f, to = &body) { return }
+    if not Pir.show(of = &m, function = f, to = &body) { return false }
     for step in body.steps { put_named(&c, &m, &body, step, &waiting) }
     room.push_all(&waiting, named[symbol] else [])
   }
-  let functions = stack(Lists.List(Pir.Function))
-  let tables = stack(Lists.List(Pir.Table))
-  let cells = stack(Lists.List(u32))
-  let externals = stack(Lists.List(Pir.External))
   if nearest {
     let kinds: &[u32] = room.zeros(u64(m.symbols.count))
     for k in 0..m.tables.count {
@@ -423,24 +460,18 @@ export positional fn keep_with(c: &Edited.Code, m: &Pir.Module, roots: [u32], ne
     for one in m.cells.used() { own[one] = 1 else { break } }
     for symbol in found.used() {
       let row = rows[symbol] else 0
-      if row != 0 { if let one = m.functions.used()[row - 1] { kept.push(&functions, one) } }
+      if row != 0 { if let one = m.functions.used()[row - 1] { kept.push(&to.functions, one) } }
       let table = kinds[symbol] else 0
-      if table != 0 { if let one = m.tables.used()[table - 1] { kept.push(&tables, one) } }
-      if (own[symbol] else 0) != 0 { kept.push(&cells, symbol) }
+      if table != 0 { if let one = m.tables.used()[table - 1] { kept.push(&to.tables, one) } }
+      if (own[symbol] else 0) != 0 { kept.push(&to.cells, symbol) }
       let external = outside[symbol] else 0
-      if external != 0 { if let one = m.externals.used()[external - 1] { kept.push(&externals, one) } }
+      if external != 0 { if let one = m.externals.used()[external - 1] { kept.push(&to.externals, one) } }
     }
   } else {
-    for one in m.functions.used() { if (places[one.name] else 0) != 0 { kept.push(&functions, one) } }
-    for one in m.tables.used() { if (places[one.name] else 0) != 0 { kept.push(&tables, one) } }
-    for one in m.cells.used() { if (places[one] else 0) != 0 { kept.push(&cells, one) } }
-    for one in m.externals.used() { if (places[one.name] else 0) != 0 { kept.push(&externals, one) } }
+    for one in m.functions.used() { if (places[one.name] else 0) != 0 { kept.push(&to.functions, one) } }
+    for one in m.tables.used() { if (places[one.name] else 0) != 0 { kept.push(&to.tables, one) } }
+    for one in m.cells.used() { if (places[one] else 0) != 0 { kept.push(&to.cells, one) } }
+    for one in m.externals.used() { if (places[one.name] else 0) != 0 { kept.push(&to.externals, one) } }
   }
-  if room.short or kept.short { return }
-  if c.holder.is(&m) { Growable.free(of = &m.functions, from = &kept.from) }
-  m.functions = functions
-  m.tables = tables
-  m.cells = cells
-  m.externals = externals
-  c.tidy(&m, true)
+  return not room.short and not kept.short
 }

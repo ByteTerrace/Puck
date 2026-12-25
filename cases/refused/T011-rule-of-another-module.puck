@@ -1,0 +1,14 @@
+module Orders
+
+/// Whether [a] comes before [b], by the rule [less] or else by the order of their type.
+export fn is_before(a: T, b: T, less: fn(a: T, b: T) -> bool = none) -> bool where T in any {
+  if let rule = less { return rule(a = a, b = b) } else { return rank(a) < rank(b) }
+}
+
+module RuleOfAnotherModule
+import Orders
+struct Pair { x: u32 y: u32 }
+fn by_rule(a: Pair, b: Pair) -> bool { return Orders.is_before(a = a, b = b, less = (one, other) { one.x < other.x }) }
+// says T011 placeholder "`Pair` has none"
+fn bare(a: Pair, b: Pair) -> bool { return Orders.is_before(a = a, b = b) }
+fn number(a: i64, b: i64) -> bool { return Orders.is_before(a = a, b = b) }

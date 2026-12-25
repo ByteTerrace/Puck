@@ -301,7 +301,11 @@ positional fn weave_told(
   let holder = c.holder
   Supplied.run(&c, &to, &m)
   let _ = Swaps.run(&c, &to, &m)
-  Merged.keep(&c, &m, roots, false)
+  // Behind this the list of its functions is its own.
+  if not Merged.keep_shared(&c, &m, roots, false) {
+    let _ = is_sound(&c, &m, [], "making versions", &told)
+    return false
+  }
   if not is_sound(&c, &m, [], "making versions", &told) { return false }
   tell(watch, .versions)
   let stays: &[bool] = c.rows.zeros(m.symbols.count)

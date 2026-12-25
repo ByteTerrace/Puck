@@ -231,7 +231,8 @@ export const all: [Row] = [
   ("fault", .fault, " v", .nothing, "p"),
   ("yield", .yield, "S", .nothing, "."),
   ("next", .next, "Sw", .nothing, "."),
-  ("return", .leave, "S", .nothing, ".")
+  ("return", .leave, "S", .nothing, "."),
+  ("rank", .rank, " v", .word, "H")
 ]
 
 // Whether each row of [all] stands at the place that its operation numbers, from 1.

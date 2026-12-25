@@ -668,7 +668,9 @@ positional fn write_bare_type(p: &Pens.Pen, types: [Interfaces.Type], at: u32) d
         let _ = p.raw_bytes(count)
       }
     }
-    special, owner, open, zeroed, compared, zeroed_and_compared { let _ = p.raw_bytes(of.name) }
+    special, owner, open, zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked {
+      let _ = p.raw_bytes(of.name)
+    }
     record, begun, asking, given, named, member {
       if of.home != "" {
         let _ = p.raw_bytes(of.home)

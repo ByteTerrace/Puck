@@ -858,6 +858,9 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &Was
     i32_shr_s, i64_shr_s { w.signed_pair(&c, &n, .shift_right) }
     i32_wrap_i64 { w.push(&c, 'i', w.put(&c, .wrap, stack([w.take_whole(&c, 'l')]), half)) }
     i32_reinterpret_f32 { w.push(&c, 'i', w.put(&c, .raw, stack([w.take_whole(&c, 'f')]), half)) }
+    f32_reinterpret_i32 {
+      w.push(&c, 'f', w.put(&c, .raw, stack([w.take_whole(&c, 'i')]), Pir.single(kind = .float32)))
+    }
     i32_extend8_s { w.extend(&c, &n, .i8) }
     i32_extend16_s { w.extend(&c, &n, .i16) }
     i64_extend_i32_s { w.extend(&c, &n, .i32) }

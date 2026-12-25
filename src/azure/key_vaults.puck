@@ -14,7 +14,8 @@ import Credentials
 import Entra
 import Exchanges
 import Jobs
-import JsonTexts
+import JsonRooms
+import JsonTrees
 import Lists
 import ManagedIdentities
 import Secrets
@@ -28,6 +29,9 @@ const api: [u8] = "api-version=7.4"
 
 /// What is known of a secret, without its value.
 export struct Known { name: [u8] = "" id: [u8] = "" kind: [u8] = "" updated: u64 = 0 is_enabled: bool = true }
+
+// What a vault takes for a secret.
+struct Written { value: [u8] content_type: [u8] = "" as "contentType" }
 
 struct Reach { scope: [u8] tenant: [u8] }
 
@@ -84,7 +88,7 @@ positional fn call(
   method: [u8],
   url: [u8],
   body: [u8],
-  d: &JsonTexts.Document,
+  d: &JsonTrees.Tree,
 ) -> bool {
   j.clear()
   if Surroundings.is_page() {
@@ -110,16 +114,10 @@ positional fn call(
   let reply = stack(Exchanges.Reply)
   let want = stack(Credentials.Want(scope = own.scope, origin = vault, tenant = own.tenant))
   if not Credentials.send(&j, &who, &want, &ask, &reply) { return false }
-  let is_read = d.read(reply.body, &j.room)
+  let is_read = d.read_from(reply.body, &j.room)
   if reply.status >= 300 {
     let mistake = d.member(0, "error")
-    return Exchanges.refuse(
-      &j,
-      &reply,
-      what,
-      d.text_at(d.member(mistake, "code")),
-      d.text_at(d.member(mistake, "message")),
-    )
+    return Exchanges.refuse(&j, &reply, what, d.text(d.member(mistake, "code")), d.text(d.member(mistake, "message")))
   }
   return is_read or j.fail(.failed, [what, ": the answer cannot be read"])
 }
@@ -137,7 +135,7 @@ export positional fn get(
   name: [u8],
   version: [u8],
 ) -> Secrets.Secret {
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   if not is_name(name) or (version != "" and not is_name(version)) {
     let _ = j.fail(.wrong, ["`", name, "` is no name of a secret: it has letters, digits and `-`"])
     return Secrets.Secret()
@@ -163,13 +161,15 @@ export positional fn set(
   if not is_name(name) {
     return j.fail(.wrong, ["`", name, "` is no name of a secret: it has letters, digits and `-`"])
   }
-  let body = stack(Lists.List(u8))
-  j.room.push(&body, '{')
-  JsonTexts.put_member(&j.room, &body, "value", value)
-  if kind != "" { JsonTexts.put_member(&j.room, &body, "contentType", kind) }
-  j.room.push(&body, '}')
-  let d = stack(JsonTexts.Document)
-  return call(&j, vault, &who, "writing a secret", "PUT", address_of(&j, vault, name, ""), body.used(), &d)
+  let body: [u8] = JsonRooms.text_of(
+    value = Written(value = value, content_type = kind),
+    indent = 0,
+    more = &j.room,
+  ) else {
+    return j.fail(.wrong, ["writing a secret: its value or its kind is no text in UTF-8"])
+  }
+  let d = stack(JsonTrees.Tree)
+  return call(&j, vault, &who, "writing a secret", "PUT", address_of(&j, vault, name, ""), body, &d)
 }
 
 /// Deletes the secret [name]. A vault with soft delete keeps it for some days, and its name stays taken.
@@ -177,7 +177,7 @@ export positional fn remove(j: &Jobs.Job, vault: [u8], who: &Credentials.Credent
   if not is_name(name) {
     return j.fail(.wrong, ["`", name, "` is no name of a secret: it has letters, digits and `-`"])
   }
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   return call(&j, vault, &who, "deleting a secret", "DELETE", address_of(&j, vault, name, ""), "", &d)
 }
 
@@ -192,15 +192,15 @@ export positional fn list(
 ) -> bool {
   let first = j.room.joined([vault, "/secrets?maxresults=25&", api])
   let url = if next.rest == "" then first else next.rest
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   // The address of the next page comes from the service, and [Credentials] sends the token to the vault alone.
   if not call(&j, vault, &who, "listing the secrets", "GET", url, "", &d) { return false }
   let all = d.member(0, "value")
   var at = d.first_of(all)
-  while at != JsonTexts.nowhere bound greatest(u32) {
-    let id = d.text_at(d.member(at, "id"))
+  while at != JsonTrees.nowhere bound greatest(u32) {
+    let id = d.text(d.member(at, "id"))
     let own = d.member(at, "attributes")
-    let enabled = d.nodes.get(d.member(own, "enabled")) else JsonTexts.Node(kind = .yes)
+    let is_enabled = d.truth(d.member(own, "enabled")) else true
     let cut = stack(Texts.Cursor(rest = id))
     var name = ""
     while cut.rest != "" bound 64 { name = cut.read_part('/') }
@@ -209,9 +209,9 @@ export positional fn list(
       Known(
         name = name,
         id = id,
-        kind = d.text_at(d.member(at, "contentType")),
-        updated = d.number_at(d.member(own, "updated")) else 0,
-        is_enabled = enabled.kind == .yes,
+        kind = d.text(d.member(at, "contentType")),
+        updated = d.amount(d.member(own, "updated")) else 0,
+        is_enabled = is_enabled,
       ),
     )
     at = d.next(all, at)

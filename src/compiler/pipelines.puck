@@ -20,9 +20,6 @@ export struct Compared { left: Past = Past() right: Past = Past() wide: bool = f
 /// What a word of the frame holds.
 export struct Word { at: i64 = 0 value: Past = Past() there: bool = false }
 
-/// The most that an unknown value can be, as the comparisons on the way here have it.
-export struct Limit { of: i64 = 0 most: i64 = 0 }
-
 /// An address: a value, a scaled index and so many bytes.
 export struct Where { of: i64 = 0 index: i64 = 0 at: i64 = 0 }
 
@@ -102,7 +99,9 @@ export struct State {
   jumped: [u32; 256] = 0     // of the places of taken jumps, each once, the last one first. 0 is one that nobody knows.
   again: u32 = 0             // How often the last one was taken without another one between.
   words: [Word; 128]  // By the low bits of their place.
-  limits: [Limit; 32]
+  // The names of unknown values that the comparisons on the way here limit, or 0, and the most that each can be.
+  limited: [i64; 32] = 0
+  most_of: [i64; 32] = 0
 }
 
 /// The first name that is given out. Those before it are of the registers.
@@ -128,7 +127,7 @@ export positional fn begin(s: &State, slot: u32, fooled: bool) {
 positional fn begin_known(s: &State) {
   for k in 0..16 { s.registers[k] = Past(of = i64(k) + 1) }
   for k in 0..words { s.words[k] = Word() }
-  for k in 0..limits { s.limits[k] = Limit() }
+  for k in 0..limits { s.limited[k] = 0 }
   s.compared = Compared()
 }
 
@@ -171,9 +170,39 @@ export positional fn holds(c: Compared, opcode: u8) -> bool? {
 /// The most that the value [of] can be, or `none` if no comparison on the way here says it.
 export positional fn limit(s: &State, of: i64) -> i64? {
   if of == 0 { return none }
-  let own = s.limits[u32(of & 31)]
-  if own.of != of { return none }
-  return own.most
+  let k = first_position(for it in s.limited where it == of) else { return none }
+  return s.most_of[k]
+}
+
+// Whether a register or a word holds something that is counted from [of].
+positional fn is_held(s: &State, of: i64) -> bool {
+  return any(for one in s.registers { one.of == of }) or any(for one in s.words { one.there and one.value.of == of })
+}
+
+// Where the limit of [of] is kept, or can be: a name that nothing holds any more loses its own where no place is left.
+positional fn place_for(s: &State, of: i64) -> u32? {
+  if let own = first_position(for it in s.limited where it == of) { return own }
+  if let free = first_position(for it in s.limited where it == 0) { return free }
+  return first_position(for it in s.limited where not is_held(&s, it))
+}
+
+// Keeps that [of] is [most] at most. What is known does not hang on how many names were given out before.
+positional fn set_limit(s: &State, of: i64, most: i64) {
+  if of == 0 { return }
+  let at = place_for(&s, of) else { return }
+  s.limited[at] = of else { return }
+  s.most_of[at] = most else { return }
+}
+
+// The limit of what a register holds stays, whatever limits come and go beside it.
+example {
+  let s = stack(State)
+  begin(&s, 0, false)
+  let own = s.registers[7].of
+  set_limit(&s, own, 24)
+  for k in 0..200 { set_limit(&s, first_name + k, k) }
+  (limit(&s, own) else 0) == 24
+  (limit(&s, first_name + 199) else 0) == 199
 }
 
 positional fn set_word(s: &State, at: i64, value: Past) {
@@ -196,12 +225,8 @@ export positional fn meet(m: &Machine, s: &State, o: &State) {
   for r in 0..16 { if s.registers[r] != o.registers[r] { s.registers[r] = nobody(&m) } }
   for k in 0..words { if s.words[k].there and s.words[k] != o.words[k] { s.words[k] = Word() } }
   for k in 0..limits {
-    if s.limits[k].of == 0 { continue }
-    if o.limits[k].of != s.limits[k].of {
-      s.limits[k] = Limit()
-    } else {
-      s.limits[k].most = max(s.limits[k].most, o.limits[k].most)
-    }
+    if s.limited[k] == 0 { continue }
+    if let most = limit(&o, s.limited[k]) { s.most_of[k] = max(s.most_of[k], most) } else { s.limited[k] = 0 }
   }
   if s.compared != o.compared { s.compared = Compared() }
 }
@@ -221,7 +246,7 @@ export positional fn learn(s: &State, opcode: u8, taken: bool) {
   let most: i64 = wrap(wrap(number - (if below then 1 else 0)) - value.by)
   if most < 0 { return }
   if let had = limit(&s, value.of) { if had <= most { return } }
-  s.limits[u32(value.of & 31)] = Limit(of = value.of, most = most)
+  set_limit(&s, value.of, most)
 }
 
 /// Forgets what a call leaves in the registers that it may change, and the flags.
@@ -256,10 +281,7 @@ export positional fn know(s: &State, with: &Arguments) {
   for k in 0..6 {
     let r = min(argument_registers[k], 15)
     if with.of[k] == 0 { s.registers[r] = Past(by = with.by[k]) }
-    if with.of[k] == -2 {
-      let of = s.registers[r].of
-      s.limits[u32(of & 31)] = Limit(of = of, most = with.by[k])
-    }
+    if with.of[k] == -2 { set_limit(&s, s.registers[r].of, with.by[k]) }
   }
 }
 

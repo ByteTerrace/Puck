@@ -166,7 +166,7 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
   let c = &b.code
   let holder = c.holder
   Supplied.run(&c, &b.made, &m)
-  Merged.keep(&c, &m, roots, false)
+  let _ = Merged.keep_shared(&c, &m, roots, false)
   let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
   Views.fill(to = says, value = .kept | .stays)
   Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(Stores.Store))

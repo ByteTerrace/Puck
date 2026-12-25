@@ -1,8 +1,8 @@
 /// Each function has a way without its buffers, and works out an address in one of them that it reads or writes by
 /// later, behind the last operation that names a buffer. The frame has to stand until then. It was given back in front
 /// of the last reads of `chosen` and `returned`, which then read below the stack pointer: right as long as the system
-/// does not write there meanwhile, so the results alone do not show it. The emitter follows such addresses, and does
-/// not make the code of a function that reads by one behind its frame.
+/// does not write there meanwhile, so the results show it only under `check --scribble`. The emitter follows such
+/// addresses, and does not make the code of a function that reads by one behind its frame.
 module FramesGivenBack
 
 fn fill(to: &[u32], by: u32) -> u32 depth 2 {

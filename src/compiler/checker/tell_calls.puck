@@ -802,6 +802,30 @@ export positional fn missing_member(c: &Checking.Checking, type: u32, all: u32, 
   return Checking.Found()
 }
 
+/// Why a parameter cannot say `= none`.
+export enum Optional: u8 { fine = 0 elsewhere = 1 value = 2 second = 3 chosen = 4 }
+
+/// Tells `T033` for the parameter [node], which a call cannot leave out.
+export positional fn optional(c: &Checking.Checking, node: u32, why: Optional) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  let end = c.tree.span(c.part(node, 0)).end
+  let b = &c.told.book
+  let name = c.word(node, 0)
+  let say = match why {
+    fine, value {
+      "Only a block can be left out, and `none` stands for it\nhelp: Write `= none` behind a type such as `fn(a: u32) -> bool`, or have each call give `{a}`."
+    }
+    elsewhere { "Only a function that a module declares by `fn` can have a block that calls leave out" }
+    second { "A function can have one block that calls leave out, and `{a}` is another one" }
+    chosen {
+      "A function whose types are chosen from a list has no block that calls can leave out\nhelp: Use `where T in any`, or two functions."
+    }
+  }
+  b.tell(.T033, at.start, at.end, say, name, "")
+  b.more(end, at.end, "\nplaceholder: ")
+}
+
 export positional fn same_parameters(c: &Checking.Checking, first: u32, node: u32) {
   if not c.final_fault(node) { return }
   let wanted = c.child(first, .Parameters)

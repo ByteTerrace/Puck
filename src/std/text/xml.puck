@@ -1,7 +1,7 @@
 /// XML 1.0 as storage and token services answer in it: elements and their text, read into a list of nodes. It is no
 /// reader for all of XML. A document type (`<!DOCTYPE`) is refused, so no entity can be declared, and none stands for a
-/// file, another address or a text that grows without end. The prefixes of names are passed over, and attributes
-/// stay as they are.
+/// file, another address or a text that grows without end. The prefixes of names are passed over, and attributes stay
+/// as they are.
 ///
 ///     let d = stack(Xml.Document)
 ///     if not d.read(text, &room) { return false }
@@ -159,10 +159,15 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
       own.end = 1        // It has an element in it.
     }
     let place = d.nodes.count
-    room.push(&d.nodes, Node(
-      name = bare(name),
-      attributes = rest[size..min(end, length(rest))] else "",
-      text = "", end = if is_empty then sat(place + 1) else 0))
+    room.push(
+      &d.nodes,
+      Node(
+        name = bare(name),
+        attributes = rest[size..min(end, length(rest))] else "",
+        text = "",
+        end = if is_empty then sat(place + 1) else 0,
+      ),
+    )
     if room.short { return false }
     if not is_empty {
       open[depth] = place else { return false }

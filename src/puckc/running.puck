@@ -572,6 +572,12 @@ positional fn follow(m: &Shell.Shell, w: &Watch, s: &Sessions.Session) {
     put_file(&m, &all, one.path, one.text)
     if not one.named { room.push(&others, Shell.Path(text = room.copy(one.path))) }
   }
+  for one in s.files.used() {
+    let folder = Paths.folder_of((s.sources.get(one.source) else Sessions.Source()).path)
+    let path = if folder == "" then one.name else m.room.joined([folder, "/", one.name])
+    put_file(&m, &all, path, one.text)
+    room.push(&others, Shell.Path(text = room.copy(path)))
+  }
   w.others = others
   KeptDigests.hash(all.used(), w.seen)
 }
