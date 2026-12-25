@@ -1144,6 +1144,8 @@ export struct Checking {
   /// Whether an argument is asked which version of a function it means. Operands of two whole types say none then.
   chooses: bool
   tests: Lists.List(Test)
+  /// The argument that is worked out for a parameter whose type is left open: a name of a type in it says that one.
+  says_type: u32
   chosen: u32                    /// Which instance is checked, or [nowhere].
   span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.

@@ -3917,7 +3917,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if c.kind(callee) == .Select {
     let what = c.meant(c.part(callee, 0))
     let type = (c.structs.get(what.at) else Checking.Struct()).type
-    if what.means == .type and type == want.type {
+    if what.means == .type and type == want.type and node != c.says_type {
       return TellTypes.redundant(&c, node, callee)
     }
     if what.means == .type { return filling(&c, type, Records.selected(&c, callee), node) }
@@ -5995,6 +5995,7 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
         return TellCalls.order(&c, all, 0, to.params, led)
       }
       let is_changed = is_first and Records.may_change(&c, type.type)
+      if Opens.is_open(&c, Versions.type_at(&c, of, nth)) { c.says_type = ungrouped(&c, value) }
       let found = if is_first and whole.takes_element then element
           else standing(&c, if is_changed then lent(&c, value, type, true) else passed(&c, value, type))
       if not c.goes_on() { return found }
@@ -6044,6 +6045,7 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
       }
       // The value before the point is handed over as `&x` where that is what the function takes.
       let is_changed = is_first and Records.may_change(&c, type.type)
+      if Opens.is_open(&c, Versions.type_at(&c, of, nth)) { c.says_type = ungrouped(&c, value) }
       let is_drawn = is_measured and nth < 64 and (c.test.drawn >> nth) & 1 != 0
       let found = if is_drawn then local_named(&c, c.meaning(param.name).at, c.draft.here())
           else if is_first and whole.takes_element then element
@@ -6558,7 +6560,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if what.means == .module { return TellNames.missing_module_member(&c, node) }
   if what.means == .type {
     let type = (c.structs.get(what.at) else Checking.Struct()).type
-    if type == want.type { return TellTypes.redundant(&c, node, node) }
+    if type == want.type and node != c.says_type { return TellTypes.redundant(&c, node, node) }
     return Enums.named(&c, type, Records.selected(&c, node), node)
   }
   if Heirs.is_state(&c, base) { return of_before(&c, node, want) }
