@@ -25,6 +25,7 @@ import Checking
 import Expressions
 import Gains
 import Learned
+import Looks
 import Numbers
 import Peopled
 import Pir
@@ -74,6 +75,7 @@ export struct Loop {
   guesses: bool = false        /// Whether a trial is worth it. The one of a loop around this asks no more of it.
   is_plain: bool = false       /// Whether nothing is guessed of where its variables lie,
   strays: bool = false         /// since a guess did not hold in the walk before.
+  moves: u32 = 0               /// The first of what its trials take for steps, in [Checking.Checking.moves].
   known: u32 = 0               /// How many rows of [Learned.Learned.memory] there were in front of it.
 }
 
@@ -106,7 +108,8 @@ export positional fn start(c: &Checking.Checking, loop_: &Loop) {
       ),
     )
   }
-  loop_.guesses = unlimited(&c, &loop_) > 0 or (loop_.is_limited() and is_worthwhile(&c, &loop_))
+  loop_.guesses = not loop_.is_plain
+      and (unlimited(&c, &loop_) > 0 or (loop_.is_limited() and is_worthwhile(&c, &loop_)))
 }
 
 /// Whether a trial can say something of how much the variables gain.
@@ -224,6 +227,7 @@ export positional fn follows(c: &Checking.Checking, node: u32) -> bool {
         sum = Bounds.result(if is_less then .subtract else .add, sum, added(&c, term, place.type))
       }
     })
+    c.kept.push(&c.moves, Checking.Move(node = node, range = sum))
     let own = &c.locals.used()[at] else { return true }
     let gain = (gain_of(&c, own.value) else Gains.Gain()).add(Gains.step(sum))
     own.value = c.draft.value(c.draft.code.type(own.value), own.limits, own.label)
@@ -231,6 +235,32 @@ export positional fn follows(c: &Checking.Checking, node: u32) -> bool {
     return true
   }
   return false
+}
+
+/// Asks of the assignment [node], whose code stays, whether it adds what the trials of the loops around it took it to
+/// add.
+export positional fn moved(c: &Checking.Checking, node: u32) {
+  let is_kept = not c.tries and not c.turn.is_tried and c.told.book.mistakes.count == c.turn.told
+  // Where nothing gets nothing is added.
+  if not is_kept or c.learned.is_idle or not any(for one in c.moves.used() { one.node == node }) { return }
+  let to = Records.place(&c, c.target(node))
+  let look = Looks.mark(&c)
+  var sum = Bounds.Range()
+  var is_own = true
+  each_term(&c, node, (term, is_less) {
+    if not is_less and is_own and Records.names_local(&c, term, to.locals.at) {
+      is_own = false
+    } else {
+      sum = Bounds.result(if is_less then .subtract else .add, sum, added(&c, term, to.type))
+    }
+  })
+  Looks.undo(&c, look)
+  // What is not proved here may be anything, and what is wrong is told where the assignment is walked.
+  if not c.goes_on() { c.retry() }
+  for k in 0..c.moves.count {
+    let one = &c.moves.used()[k] else { break }
+    if one.node == node and not sum.within(one.range) { one.holds = false }
+  }
 }
 
 /// Where the number that [term] adds to a place of the type [to] lies: anywhere if that is not proved to be a number.
@@ -324,6 +354,7 @@ export positional fn begin(c: &Checking.Checking, loop_: &Loop, tries_pairs: boo
     pairs = if tries_pairs or checks then loop_.pairs else Spans.Span(),
     is_tried = c.turn.is_tried or tries_pairs,
     checks = checks,
+    told = c.told.book.mistakes.count,
   )
   for k in 0..loop_.merged.count {
     let steady = (c.ended.get(loop_.starts + k) else Checking.End()).steady
@@ -337,7 +368,7 @@ export positional fn begin(c: &Checking.Checking, loop_: &Loop, tries_pairs: boo
 /// found. Where something was refused its variables stand for what they were before, which says nothing.
 export positional fn note(c: &Checking.Checking) {
   let turn = c.turn
-  if turn.checks and (c.telling or not c.goes_on()) { return }
+  if turn.checks and (not c.goes_on() or c.told.book.mistakes.count != turn.told) { return }
   if c.tries {
     for k in 0..turn.merged.count {
       let at = c.merged.get(turn.merged.at + k) else nowhere

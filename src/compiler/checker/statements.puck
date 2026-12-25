@@ -1500,6 +1500,7 @@ positional fn takes_up(c: &Checking.Checking, node: u32) -> bool {
 
 positional fn assign(c: &Checking.Checking, node: u32) {
   if Turns.follows(&c, node) or not takes_up(&c, node) { return }
+  Turns.moved(&c, node)
   if c.migrates and Heirs.is_state(&c, Expressions.rooted(&c, c.target(node))) {
     TellEarlier.written(&c, node)
     return
@@ -3897,8 +3898,15 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   let exits = c.exits.count
   let before = stack(Turns.Loop(node = 0, body = 0, limit = 0, turns = 0))
   before = l
+  let moves = c.moves.count
+  let told = c.told.book.mistakes.count
+  l.moves = moves
   written_loop(&c, &l)
-  if not l.strays {
+  let is_proved = not l.strays and all(for one in (c.moves.used()[moves..] else []) { one.holds })
+  // Once something in it was told it is no code anyway.
+  let holds = is_proved or c.told.book.mistakes.count != told
+  c.moves.truncate(moves)
+  if holds {
     Looks.keep(&c, mark)
     return
   }
@@ -4048,6 +4056,7 @@ positional fn try_turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> bool
   c.telling = false
   c.tries = how == .gains
   c.gained.clear()
+  if c.tries { c.moves.truncate(l.moves) }
   let _ = nested_turn(&c, &l, how)
       else Went(region = 0, kept = Learned.Kept(), dead = false, ended = 0, told = 0, covered = 0)
   c.tries = false
