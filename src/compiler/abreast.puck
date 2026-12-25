@@ -2702,11 +2702,12 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, begins_anew: b
   for lanes in begun.used() { if lanes < length(far) { far[lanes] = 1 } }
   for at in c.own(trial) {
     let step = c.step(at)
-    if step.op == .load {
+    // Those through a mask too: who holds stores back has to know of every load behind one.
+    if step.op == .load or step.op == .load_lanes {
       wrap(made.loads += 1)
       if made.stores != 0 { made.late = true }
     }
-    if step.op == .store { wrap(made.stores += 1) }
+    if step.op == .store or step.op == .store_lanes { wrap(made.stores += 1) }
     if step.op == .branch or step.op == .loop { made.other = true }
     let all = weight(&c, at)
     wrap(made.lanes += all)

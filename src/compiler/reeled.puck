@@ -8,6 +8,10 @@
 /// middle of an element of the other, a neighbour would be read after it was written. So the new loop runs where the
 /// rows that the loop writes are apart from the others, which is asked in front of it, and else the loop as it was. The
 /// new one stays only if it gets lanes ([Ahead.settle]).
+///
+/// A turn of the new loop loads all that it needs before it stores, and one neighbour is done before the next one. That
+/// is what the turn did only where none of its loads stands behind a store to a row that it reads there, where each
+/// place is stored once, and where of a row that it writes it touches nothing but the neighbours that it stores.
 module Reeled
 import Ahead
 import Apart
@@ -96,6 +100,7 @@ positional fn may_go(c: &Edited.Code, l: &Apart.Loop) -> bool {
   if any(for at in c.order(0) { any(for v in c.reads(at) { Edited.place_in(c.gives(l.at), v) != nowhere }) }) {
     return false
   }
+  if not is_in_order(&l) { return false }
   let ends = 1i256 << 40
   return all(for own in l.accesses.used() {
     own.bytes == one.bytes
@@ -106,6 +111,26 @@ positional fn may_go(c: &Edited.Code, l: &Apart.Loop) -> bool {
         and own.near.plus < ends
         and Pir.single(kind = c.type(value_of(&c, own)).kind) == c.type(value_of(&c, own))
   })
+}
+
+// Whether a turn may as well load all before it stores, and do its neighbours one after the other.
+positional fn is_in_order(l: &Apart.Loop) -> bool {
+  let all = l.accesses.used()
+  // They are in the order of the turn.
+  for k in 0..length(all) {
+    let one = all[k]
+    for nth in 0..length(all) {
+      let store = all[nth]
+      if nth == k or not store.writes or store.near.base != one.near.base { continue }
+      if not one.writes and nth < k { return false }
+      if one.writes and store.near.plus == one.near.plus { return false }
+      // Both lie among the neighbours of one element.
+      let gap = sat(one.near.plus - store.near.plus)
+      let size = one.near.turn
+      if gap >= size or sat(gap + size) <= 0 { return false }
+    }
+  }
+  return true
 }
 
 // What [own] reads or writes.
@@ -213,13 +238,20 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop) -> u32 {
   return Ahead.worked_out(&c, &l, l.last, clamp(l.last.plus, -(1 << 40), 1 << 40) + 1, l.at)
 }
 
+// Whether two addresses of the loop lead into one buffer. [Apart.ask] only says that no turn meets another one there.
+positional fn has_other_ways(l: &Apart.Loop) -> bool {
+  return any(for one in l.accesses.used() {
+    any(for other in l.accesses.used() { one.near.base != other.near.base and one.whole.base == other.whole.base })
+  })
+}
+
 // Asks whether each row that the loop writes is apart from every other one.
 positional fn all_apart(c: &Edited.Code, l: &Apart.Loop) -> u32 {
   let at = l.at
   let truth = Pir.single(kind = .bool)
   let word = Pir.single(kind = .u64)
   var holds = Ahead.put(&c, Pir.Step(op = .constant, extra = c.lanes_of(1, truth)), c.no_values(), truth, at)
-  if l.meetings.count == 0 { return holds }
+  if l.meetings.count == 0 and not has_other_ways(&l) { return holds }
   let far = stack(Lists.List(u32))
   let starts = stack(Lists.List(u32))
   let bases = stack(Lists.List(u32))
