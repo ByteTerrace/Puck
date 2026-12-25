@@ -213,7 +213,8 @@ g3 32 << g5 + g7 - g2 1 >>u >>u
 fn near_root ll l lll
 g0 g1 @isqrt s2
 g0 g1 g2 g2 @mul_wide @sub_128 s4 s3
-g2 g2 0 g3 g4 @less_u128 wide + 0x7fffffffffffffff @min_u
+// The root of a product that stopped at the end of 128 bits is the greatest word, and has no room for one more.
+g2 0x7fffffffffffffff @min_u g2 0 g3 g4 @less_u128 wide + 0x7fffffffffffffff @min_u
 // The next 64 bits of the quotient of two numbers of 128, of which the second is greater and has its top bit, and the
 // rest (Knuth, The Art of Computer Programming 2, 4.3.1 D).
 fn next_word llll lll llllll
