@@ -1380,6 +1380,7 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
     magnitude { w.run(.broad_magnitude) }
     pairs { w.run(.broad_pairs) }
     multiply_signed { w.run(.broad_multiply_signed) }
+    multiply_halves { w.run(.broad_multiply_halves) }
     shift_left, shift_right, shift_right_signed {
       w.lane = sat(lanes - 1)
       w.run(if o.vector == .shift_left then .broad_shift_left

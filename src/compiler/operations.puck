@@ -114,23 +114,24 @@ export enum Vector: u8 {
   shift_right_signed = 42
   magnitude = 43       /// Each lane without its sign.
   pairs = 44           /// The products of lanes of 2 bytes, each two neighbours added.
-  multiply_signed = 45  /// The product of the low halves of each word.
-  choose_signed = 46          /// Each lane of the second or the third operand by the top bit of the first.
+  multiply_signed = 45  /// The whole product of the lower halves of each word,
+  multiply_halves = 46  /// and that without a sign. [multiply] gives the lower half of a product.
+  choose_signed = 47          /// Each lane of the second or the third operand by the top bit of the first.
   // What follows is there for 64 bytes alone ([Trait.broad]). A mask is the first of its operands.
-  total = 47           /// The sum of all lanes, which are words, in a general register.
-  compare = 48         /// The mask of the lanes that compare as [Operation.number] says ([Broad]).
-  choose = 49          /// Each lane of the second or the third operand by the mask,
-  keep = 50            /// or of the second one, or zero.
-  pack = 51            /// The lanes of the second operand that the mask has, one behind the other, and zeros.
-  load_lanes = 52      /// Reads the lanes of the mask, the second operand, and gives zeros in the others.
-  store_lanes = 53     /// Writes the lanes of the mask, the third operand.
-  first_lanes = 54     /// The mask of as many of the first lanes as the operand says.
-  which = 55           /// The bits of a mask in a general register.
-  mask_constant = 56   /// The mask that its operand is, or that of all lanes without one.
-  mask_and = 57
-  mask_or = 58
-  mask_xor = 59
-  mask_not = 60
+  total = 48           /// The sum of all lanes, which are words, in a general register.
+  compare = 49         /// The mask of the lanes that compare as [Operation.number] says ([Broad]).
+  choose = 50          /// Each lane of the second or the third operand by the mask,
+  keep = 51            /// or of the second one, or zero.
+  pack = 52            /// The lanes of the second operand that the mask has, one behind the other, and zeros.
+  load_lanes = 53      /// Reads the lanes of the mask, the second operand, and gives zeros in the others.
+  store_lanes = 54     /// Writes the lanes of the mask, the third operand.
+  first_lanes = 55     /// The mask of as many of the first lanes as the operand says.
+  which = 56           /// The bits of a mask in a general register.
+  mask_constant = 57   /// The mask that its operand is, or that of all lanes without one.
+  mask_and = 58
+  mask_or = 59
+  mask_xor = 60
+  mask_not = 61
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
