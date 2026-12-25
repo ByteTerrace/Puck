@@ -13,11 +13,9 @@ import Drawn
 import Edited
 import Equations
 import Grammar
-import Growable
 import Interpreter
 import Kinds
 import Lists
-import Maps
 import Merged
 import Pages
 import Pir
@@ -430,24 +428,6 @@ positional fn note_met(met: &Met, memory: [u8]) {
   }
 }
 
-// What came of an input that held: the steps that it took, which of the conditions it met, each a bit, and whether the
-// interpreter came to its end.
-struct Outcome { steps: u64 = 0 met: u32 = 0 tired: bool = false }
-
-// The conditions that held for the input that the test ran with, as [note_met] counts them.
-positional fn met_by(met: &Met, memory: [u8]) -> u32 {
-  var all: u32 = 0
-  for k in 0..met.asked { if (memory[Reports.conditions_at + k] else 0) != 0 { all = all | (1 << k) } }
-  return all
-}
-
-// Does for an input that comes again what the first run of it did, without the run.
-positional fn note_again(met: &Met, t: &Trial, was: Outcome) {
-  t.spent = sat(t.spent + was.steps)
-  t.tired = was.tired
-  for k in 0..met.asked { if (was.met >> k) & 1 != 0 { sat(met.counts[k] += 1) } }
-}
-
 positional fn is_lacking(met: &Met, needed: u32) -> bool {
   return any(for k in 0..met.asked { met.counts[k] < needed and not met.nevers[k] })
 }
@@ -602,11 +582,6 @@ export positional fn try_block(
   var is_cut = false
   // How many inputs the interpreter tried. The machine code goes on where that would take too long.
   var ran: u64 = 0
-  // What came of each input that held, by its mark. The generator makes many of them more than once, such as an empty
-  // view, and the same input comes out the same, so it is not run again. Not so where the module has cells, which keep
-  // what earlier calls left there.
-  let known = stack(Maps.Map(u128, Outcome))
-  let remembers = not is_few and m.cells.count == 0
   while place < count and not failed and image == nowhere bound greatest(u32) {
     let is_made = if is_few then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now)
     sat(place += 1)
@@ -617,24 +592,9 @@ export positional fn try_block(
       }
       let is_run = t.spent <= most_of_block
       if is_run { sat(ran += 1) }
-      let mark = if remembers then Drawn.mark(&now) else 0
-      if let was = known.get(mark) {
-        if is_run { met.note_again(&t, was) }
-        sat(met.tried += 1)
-      } else {
-        let before = t.spent
-        image = try_one(&room, &t, &code, &i, &now, f, is_run, &met)
-        failed = t.failed
-        if t.tired and t.nth == 0 { is_cut = true } else { sat(met.tried += 1) }
-        if remembers and not failed and image == nowhere and not is_cut {
-          let was = Outcome(
-            steps = sat(t.spent - before),
-            met = if is_run then met.met_by(t.run.memory) else 0,
-            tired = t.tired,
-          )
-          let _ = Growable.put(into = &known, key = mark, value = was, from = &room.from)
-        }
-      }
+      image = try_one(&room, &t, &code, &i, &now, f, is_run, &met)
+      failed = t.failed
+      if t.tired and t.nth == 0 { is_cut = true } else { sat(met.tried += 1) }
     } else if not is_few {
       is_missing = true
       if place == count and met.tried > 0 and met.tried < enough and count < most_drawn { sat(count += Drawn.cases) }
@@ -642,7 +602,6 @@ export positional fn try_block(
     }
     if place == count and not is_few and count < most_drawn and met.is_lacking(enough) { sat(count += Drawn.cases) }
   }
-  Growable.free_map(of = &known, from = &room.from)
   var is_all = is_few and not is_cut
   if not failed and image == nowhere and not is_few and not is_cut {
     // All of them too where they are quick by what the drawn ones took. That counts steps, so every machine tries the
