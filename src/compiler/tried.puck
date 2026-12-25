@@ -57,6 +57,8 @@ const names_at: i64 = 128
 // How many inputs have to meet the condition of a line for that to be tried, unless all that there are were tried, and
 // how many are drawn at most until so many do.
 const enough: u32 = 32
+// For how many the instructions of a block run one at a time, if they do. The same code runs for most of the others.
+const most_stepped: u64 = 4
 const most_drawn: u64 = 64 * Drawn.cases
 
 // How many inputs met each condition of an `identity`, and which of them no input can meet.
@@ -81,6 +83,8 @@ export struct Told {
   low: bool        /// Whether that was machine code for every processor,
   upper: bool      /// also the code for the upper target,
   web: bool        /// and WebAssembly.
+  stepped: bool    /// Whether instructions of it ran one at a time ([TrialCode.Host.steps]),
+  long: u32        /// and how many blocks had more of them than did.
 }
 
 /// Adds what [more] counts to [to].
@@ -97,6 +101,8 @@ export positional fn add(to: &Told, more: Told) {
   to.low = to.low or more.low
   to.upper = to.upper or more.upper
   to.web = to.web or more.web
+  to.stepped = to.stepped or more.stepped
+  to.long = sat(to.long + more.long)
 }
 
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
@@ -140,6 +146,7 @@ export struct Trial {
   // The block as machine code: its number in [TrialCode], from 1, or 0 where there is none.
   nth: u32
   lent: Lists.List(Spans.Span)  // For [Interpreter.Run.lent].
+  is_long: bool                 // Whether some call had more instructions than run one at a time.
 }
 
 /// A block that is to be tried: its place in the tests of its module, that of its function in the code, and its number
@@ -205,6 +212,7 @@ export positional fn try_nth(
   t.stop = .none
   t.line = 0
   t.nth = block.nth
+  t.is_long = false
   if used.sha and not host.sha and has_code(&t, &code, 0) {
     sat(told.no_sha += 1)
     t.nth = 0
@@ -214,11 +222,13 @@ export positional fn try_nth(
     told.low = told.low or host.native
     told.upper = told.upper or host.upper
     told.web = told.web or TrialCode.tries_web(host)
+    told.stepped = told.stepped or host.steps != 0
   } else {
     // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
     t.nth = 0
   }
   try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
+  if t.is_long { sat(told.long += 1) }
 }
 
 /// Opens [t] for calls of the functions of [m]. Returns `false` if the system gives no memory.
@@ -392,6 +402,7 @@ positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, ima
   for side in stack([TrialCode.Side.end, .start]) {
     code.lend(&i, side)
     code.run(image, sat(t.nth - 1))
+    t.is_long = t.is_long or code.ended.is_cut
     if code.ended.line != 0 or code.ended.way != .returned { return true }
     if not code.lends() { break }
   }
@@ -636,6 +647,7 @@ export positional fn try_block(
   }
   t.run.clear_cells()
   code.clear_cells()
+  code.ended.steps = code.host.steps
   let now = stack(Drawn.Input)
   if i.items.count == 0 {
     sat(told.examples += 1)
@@ -670,6 +682,7 @@ export positional fn try_block(
       }
       let is_run = t.spent <= most_of_block
       if is_run { sat(ran += 1) }
+      if met.tried >= most_stepped { code.ended.steps = 0 }
       image = try_one(&room, &t, &code, &i, &now, f, is_run, &met)
       failed = t.failed
       if t.tired and t.nth == 0 { is_cut = true } else { sat(met.tried += 1) }
@@ -1011,6 +1024,10 @@ positional fn write_code(
   if isa != 0 and not is_web { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
   if code.ended.way == .returned {
     r.push_all(&to, " fails here")
+    // A run at full speed may show nothing.
+    if code.ended.steps != 0 {
+      r.push_all(&to, ", with the memory below the stack overwritten behind each instruction,")
+    }
   } else if let out = code.beyond() {
     r.push_all(&to, " reached outside of a view here, at address 0x")
     let digits = stack([u8; 8])

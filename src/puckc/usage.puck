@@ -89,7 +89,7 @@ const lines: [Line] = [
     "                                          Without a field, tell why the world stopped: the tick that failed,"
   ),
   ("why", false, "                                          its line and the values there."),
-  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--web] [--say] [--reference <dir>]"),
+  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--say] [--reference <dir>]"),
   (
     "check",
     false,
@@ -122,6 +122,16 @@ const lines: [Line] = [
     "check",
     false,
     "                                          --web tries the blocks as WebAssembly too, as before a merge."
+  ),
+  (
+    "check",
+    false,
+    "                                          --scribble runs the first inputs of each block one instruction at"
+  ),
+  (
+    "check",
+    false,
+    "                                          a time and overwrites the memory below the stack behind each."
   ),
   ("check", false, "                                          --say writes into each file what the check says of it."),
   (

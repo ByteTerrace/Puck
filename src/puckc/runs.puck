@@ -54,6 +54,8 @@ const space_bytes: u64 = most_stack + 2 * behind_stack
 const page: u64 = 4096
 // The stack that the handlers of a thread have.
 const handler_stack: u64 = 65536
+// What a call has beside that if its instructions run one at a time: Windows tells of each below the stack pointer.
+const step_stack: u64 = 65536
 
 positional fn seat_at(nth: u32 in 0..Faults.ranges) -> ptr {
   return State(address(state)).seats + u64(nth) * size(Seat)
@@ -93,15 +95,45 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
     native = not is_page,
+    steps = 0,
     web = null,
     answers = Answered.told(asked()),
   )
   return true
 }
 
-/// Does what [host] does, and has [to] try the WebAssembly too if [web], or in a page, where nothing else runs.
-export fn host_of_trials(to: &TrialCode.Host, stack: u64, web: bool) -> bool {
+// How many instructions of a call run one at a time.
+const most_steps: u64 = 20000
+
+// Leaves 7 below the stack pointer and gives back what is there two instructions later.
+const probe: [u8] = [
+  0xC7, 0x44, 0x24, 0xC0, 7, 0, 0, 0,         // `mov dword [rsp - 64], 7`
+  0x90,                                       // nop
+  0x8B, 0x44, 0x24, 0xC0,                     // `mov eax, [rsp - 64]`
+  0xC3                                        // ret
+]
+
+// Whether the memory below the stack is overwritten here where instructions run one at a time, by a call like those of
+// the blocks. Where a system keeps something else there nothing would be, and every check would pass.
+fn can_scribble() -> bool {
+  let code = place(bytes = address(probe), count = length(probe), executable = length(probe))
+  if code == null { return false }
+  enter(seat = 0)
+  let ended = stack(TrialCode.Ended)
+  ended.text = stack([u8; 240])
+  ended.stack = page
+  ended.is_first = true
+  ended.steps = most_steps
+  let found = call(target = code, frame = null, ended = address(ended))
+  release(copy = code)
+  return ended.way == .returned and found != 7
+}
+
+/// Does what [host] does, and has [to] try the WebAssembly too if [web], or in a page, where nothing else runs. If it
+/// [scribbles], instructions run one at a time ([TrialCode.Host.steps]).
+export fn host_of_trials(to: &TrialCode.Host, stack: u64, web: bool, scribbles: bool) -> bool {
   if not host(to = &to, stack = stack) { return false }
+  if scribbles and to.native and can_scribble() { to.steps = most_steps }
   if web or not to.native { to.web = address(make_web) }
   return true
 }
@@ -188,7 +220,8 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let to = &view_from_pointer(&[TrialCode.Ended], ended, 1)[0]
   let seat = to.seat % Faults.ranges
   let s = &Seat(seat_at(seat))
-  if to.is_first or to.stack >= s.laid { let _ = lay_stack(&s, to.stack) }
+  let needed = if to.steps == 0 or to.stack == 0 then to.stack else sat(to.stack + step_stack)
+  if to.is_first or needed >= s.laid { let _ = lay_stack(&s, needed) }
   to.is_first = false
   let high = if s.laid == 0 then 0 else u64(s.space) + (space_bytes - behind_stack) else 0
   let low = sat(high - s.laid)
@@ -197,6 +230,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     let number = max(wrap(s.number + 1), 1)
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
+    let is_stepped = to.steps != 0 and Faults.step(place = seat, count = to.steps)
     let made: u32? = Faults.run_trial(
       place = seat,
       thread = Os.thread_id(),
@@ -207,8 +241,9 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       high = high,
     )
     atomic_exchange(u32, address(s.busy), 0)
-    if let there = made { return there }
     let fault = &Faults.Call(Faults.last(place = seat))
+    to.is_cut = is_stepped and made != none and fault.left == 0
+    if let there = made { return there }
     if fault.cause == .thread {
       if atomic_add(u32, address(s.ended), 0) != number {
         Os.sleep_ms(milliseconds = 1)
