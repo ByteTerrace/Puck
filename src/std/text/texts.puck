@@ -1210,44 +1210,6 @@ example {
   length(hexadecimal(value = 1u8, least = 64, capitals = false, to = &to)) == 64
 }
 
-/// Returns the eight decimal digits of [n], with zeros in front, as the bytes of a word: the first digit is the lowest
-/// byte, so that `store` puts them in their order. All are worked out at once.
-export positional fn eight_digits(n: u32 in 0..100000000) -> u64 {
-  // Two numbers of four digits, then four of two, then eight of one, each in its own part of the word. The products
-  // give the quotients by 100 and by 10 for all numbers that short.
-  let fours = u64(n / 10000) | (u64(n % 10000) << 32)
-  let hundreds = (wrap(fours * 10486) >> 20) & 0x7F0000007F
-  let twos = hundreds | (wrap(fours - hundreds * 100) << 16)
-  let ones = (wrap(twos * 103) >> 10) & 0xF000F000F000F
-  return wrap((ones | (wrap(twos - ones * 10) << 8)) + 0x3030303030303030)
-}
-
-/// Returns the number whose eight decimal digits are the bytes of [text], as [eight_digits] gives them, or `none` if
-/// one of them is no digit.
-export positional fn number_of_eight(text: u64) -> u32? {
-  let each = text ^ 0x3030303030303030
-  // A byte of 10 or more has its high bit set, or gets it.
-  if (wrap(each + 0x7676767676767676) | each) & 0x8080808080808080 != 0 { return none }
-  let twos: u64 = wrap(each * 10 + (each >> 8))
-  let sum: u64 = wrap((twos & 0xFF000000FF) * 0xF424000000064 + ((twos >> 16) & 0xFF000000FF) * 0x271000000001)
-  return wrap(u32(sum >> 32))
-}
-
-property(n: u32 in 0..100000000, at: u32 in 0..8, wrong: u8) {
-  let text = eight_digits(n)
-  var rest = text
-  var weight: u32 = 0
-  for _ in 0..8 {
-    let c: u8 = wrap(rest)
-    is_digit(c = c)
-    weight = wrap(weight * 10 + (c & 15))
-    rest = rest >> 8
-  }
-  weight == n and number_of_eight(text) == n
-  let bad = (text & ~(0xFFu64 << (8 * at))) | (u64(wrong) << (8 * at))
-  (number_of_eight(bad) != none) == is_digit(c = wrong)
-}
-
 // ---- Writing
 
 /// A room of a fixed size that text is put into, a piece after the other:

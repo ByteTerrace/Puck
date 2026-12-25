@@ -11,6 +11,7 @@
 /// arithmetic that wraps. Only [divide] and [divide_word] refuse a short view without writing. There are no negative
 /// numbers, but [subtract] from zero gives the two's complement in as many words as the result has.
 module BigIntegers
+import ByteBlocks
 import Chance
 import Primes
 import Texts
@@ -167,7 +168,7 @@ identity(a: [u64; 3], count: u64 in 0..=3) {
   compare(a = a[0..2], b = a) == 0 when a[2] == 0
 }
 
-workload usual(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
+workload short(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
   let n = u64(sums[which])
   let a = stack([u64; typical_most + 1])
   for i in 0..=typical_most { a[i] = seed ^ i }
@@ -272,7 +273,7 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
   return not carry and is_clear(a, n) and is_clear(b, n)
 }
 
-workload usual(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
+workload short(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
   let n = u64(sums[which])
   let a = stack([u64; typical_most + 1])
   for i in 0..=typical_most { a[i] = seed ^ i }
@@ -332,7 +333,7 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   return not borrow and fits
 }
 
-workload usual(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
+workload short(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
   let n = u64(sums[which])
   let a = stack([u64; typical_most + 1])
   for i in 0..=typical_most { a[i] = seed ^ i }
@@ -724,7 +725,7 @@ export fn multiply(a: [u64], b: [u64], out: &[u64]) -> bool {
 }
 
 // A literal of one word, in the room that every literal has.
-workload usual(seed: u64) { multiply(a = [seed], b = [seed >> 1], out = stack([u64; literal_words])) }
+workload short(seed: u64) { multiply(a = [seed], b = [seed >> 1], out = stack([u64; literal_words])) }
 
 workload words_4(seed: u64, n: u64 in 4..=4) {
   multiply(
@@ -763,7 +764,7 @@ export fn multiply_add(a: [u64], by: u64, plus: u64, out: &[u64]) -> bool {
 }
 
 // A literal of one word, in the room that every literal has.
-workload usual(seed: u64) {
+workload short(seed: u64) {
   let a = stack([u64; literal_words])
   a[0] = seed
   multiply_add(a = a, by = 10, plus = seed & 7, out = a)
@@ -840,7 +841,7 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
 }
 
 // Numbers of a few words.
-workload usual(seed: u64, by: u64 in 1..=greatest(u64), n: u32 in 1..=8) {
+workload short(seed: u64, by: u64 in 1..=greatest(u64), n: u32 in 1..=8) {
   let a = stack([u64; 8])
   for i in 0..n { a[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) }
   divide_word(a = a[0..n], by = by, quotient = stack([u64; 8])[0..n])
@@ -955,7 +956,7 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
   return true
 }
 
-workload usual(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
+workload short(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
   let n = u64(dividends[which])
   let a = stack([u64; typical_most])
   for i in 0..typical_most { a[i] = seed ^ i }
@@ -1020,7 +1021,7 @@ export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
 }
 
 // A literal of one word, in the room that every literal has.
-workload usual(seed: u64) {
+workload short(seed: u64) {
   let a = stack([u64; literal_words])
   a[0] = seed
   shift_left(a = a, by = seed & (word_bits - 1), out = stack([u64; literal_words]))
@@ -1186,13 +1187,16 @@ positional fn add_upper(to: &[u64], x: [u64], y: [u64], from: u64) {
   }
 }
 
+// A number of eight digits is less than this.
+const eight_digits: u64 = 100000000
+
 // Writes a group of [digits] digits, with zeros in front.
 positional fn write_group(to: &[u8; 19], n: u64) {
-  let upper_part = n / 10000000000000000
-  let rest = n % 10000000000000000
-  store(u32, to[0..4], wrap(u32(Texts.eight_digits(upper_part) >> 40)))
-  store(u64, to[3..11], Texts.eight_digits(rest / 100000000))
-  store(u64, to[11..19], Texts.eight_digits(rest % 100000000))
+  let upper_part = n / (eight_digits * eight_digits)
+  let rest = n % (eight_digits * eight_digits)
+  store(u32, to[0..4], wrap(u32(ByteBlocks.digits_of(upper_part) >> 40)))
+  store(u64, to[3..11], ByteBlocks.digits_of(rest / eight_digits))
+  store(u64, to[11..19], ByteBlocks.digits_of(rest % eight_digits))
 }
 
 // Writes the digits of the number that [f] is as a fraction of 10^(19 m), for m groups of [digits] digits. The words
@@ -1320,12 +1324,11 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
 // The number that the digits [text] are, at most [digits], or `none` if one is none.
 positional fn read_group(text: [u8]) -> u64? {
   if length(text) == digits {
-    // Zeros in front of the first three digits make them eight.
-    let front = (load(u64, text[0..8]) << 40) | 0x3030303030
-    let a = Texts.number_of_eight(front) else { return none }
-    let b = Texts.number_of_eight(load(u64, text[3..11])) else { return none }
-    let c = Texts.number_of_eight(load(u64, text[11..19])) else { return none }
-    return wrap((u64(a) * 100000000 + b) * 100000000 + c)
+    let front = ByteBlocks.behind_zeros(load(u64, text[0..8]), 3)
+    let a = ByteBlocks.eight_digits(front) else { return none }
+    let b = ByteBlocks.eight_digits(load(u64, text[3..11])) else { return none }
+    let c = ByteBlocks.eight_digits(load(u64, text[11..19])) else { return none }
+    return wrap((u64(a) * eight_digits + b) * eight_digits + c)
   }
   var all: u64 = 0
   for c in text {
