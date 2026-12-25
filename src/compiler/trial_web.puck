@@ -1,0 +1,46 @@
+/// Makes the WebAssembly of the blocks that [Tried] tries. [TrialCode] knows it by an address alone, so what machine
+/// code gives and what this gives are kept apart ([OwnCode.web]): whoever changes one of the two back ends has only
+/// that one tried again. The module is raw for that address.
+raw module TrialWeb
+import Merged
+import Pages
+import Pir
+import Texts
+import TrialDesks
+import Wasm
+import WasmModules
+
+/// What [make] works on, whose small functions are in those that call them already, and what it gives.
+export struct Work {
+  desk: ptr            /// The [TrialDesks.Desk] with the blocks.
+  system: ptr          /// The [Pages.System] that gives memory.
+  is_page: bool        /// Whether a browser takes the module, which has to count its turns then.
+  is_wide: bool        /// Whether it may use all that the upper target asks for.
+  made: Wasm.Made      /// The module.
+}
+
+/// Makes the module of the [Work] at [work]. Where there is no browser it is read back, and the desk has the functions
+/// that were read. Returns 0, and tells the [Texts.Writer] at [told] why, if there is none.
+export positional fn make(work: ptr, told: ptr) -> u32 {
+  let w = &view_from_pointer(&[Work], work, 1)[0]
+  let d = &view_from_pointer(&[TrialDesks.Desk], w.desk, 1)[0]
+  let why = &view_from_pointer(&[Texts.Writer], told, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], w.system, 1)[0]
+  return if written(&w, &d, &by, &why) then 1 else 0
+}
+
+positional fn written(w: &Work, d: &TrialDesks.Desk, by: &Pages.System, told: &Texts.Writer) -> bool {
+  let m = &d.merge.to
+  let room = &d.merge.room
+  let exports = Wasm.numbered(&room, d.blocks.used())
+  let order = Wasm.Order(is_wide = w.is_wide, counts = w.is_page)
+  if not Wasm.write(&room, &by, &d.linker, &m, exports, order, &told, &w.made) { return false }
+  if w.is_page { return true }
+  let names: &[[u8]] = room.zeros(d.blocks.count)
+  for k in 0..length(names) { names[k] = Pir.text(of = &m, symbol = d.blocks.get(k) else 0) }
+  let read = stack(Pir.Module)
+  if not WasmModules.read(&room, &d.code, &d.made, w.made.bytes, names, &m, &read, &told) { return false }
+  m = read
+  for k in 0..length(names) { let _ = d.blocks.set(index = k, item = Merged.symbol_in(&room, &m, names[k])) }
+  return true
+}

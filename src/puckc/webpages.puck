@@ -86,16 +86,15 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
     let text = m.read(from) else { return Workspace.cannot(&m, "read", from) }
     if not put(&m, m.room.joined([out, name]), text) { return 1 }
   }
+  // The worlds are apart, as the page shows them before anybody needs the rest.
+  let worlds = stack(Lists.List(u8))
+  if not add_folder(&m, home, "/worlds", ".puck", &worlds)
+      or not put(&m, m.room.joined([out, "/worlds"]), worlds.used()) {
+    return 1
+  }
   // The sources for an author: the library, what `explain` and `check` read, and the node, which no page makes itself.
   let all = stack(Lists.List(u8))
-  let files = stack(Lists.List(Shell.Path))
-  m.list_all(m.room.joined([home, "/src/std"]), ".puck", &files)
-  m.list_all(m.room.joined([home, "/explain"]), "", &files)
-  m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
-  for one in files.used() {
-    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
-    add(&m.room, &all, one.text[length(home)..] else one.text, text)
-  }
+  if not add_folder(&m, home, "/src/std", ".puck", &all) or not add_folder(&m, home, "/explain", "", &all) { return 1 }
   // [Shelves] looks for them there.
   add(&m.room, &all, "/bootstrap/seed/lines", known)
   let objects = m.room.joined([work, "/node"])
@@ -113,21 +112,13 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
     add(&m.room, &all, m.room.joined([Running.shipped, "/objects/", Paths.name_of(one.text)]), text)
   }
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
-  let digest = m.room.hex(Images.digest(&m.room, m.room.joined([program, launcher, all.used()])))
+  let digest = m.room.hex(Images.digest(&m.room, m.room.joined([program, launcher, worlds.used(), all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
-  return worlds(&m, home, out, work)
+  return plays(&m, home, out, work)
 }
 
-// Writes the sources of the worlds, and for each of their folders a store that a launcher plays as it is.
-positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 {
-  let sources = stack(Lists.List(u8))
-  let files = stack(Lists.List(Shell.Path))
-  m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
-  for one in files.used() {
-    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
-    add(&m.room, &sources, one.text[length(home)..] else one.text, text)
-  }
-  if not put(&m, m.room.joined([out, "/worlds"]), sources.used()) { return 1 }
+// Writes for each folder of worlds a store that a launcher plays as it is.
+positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)
   m.sort_paths(&folders.used())
@@ -159,6 +150,21 @@ positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 
     for text in stack([name, " ", Paths.name_of(root), "\n"]) { m.room.push_all(&plays, text) }
   }
   return if put(&m, m.room.joined([out, "/plays"]), plays.used()) then 0 else 1
+}
+
+// Puts the files of [folder] in the checkout [home] whose names end in [end] behind [to]. Returns `false`, and says so, if
+// one cannot be read.
+positional fn add_folder(m: &Shell.Shell, home: [u8], folder: [u8], end: [u8], to: &Lists.List(u8)) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(m.room.joined([home, folder]), end, &files)
+  for one in files.used() {
+    let text = m.read(one.text) else {
+      let _ = Workspace.cannot(&m, "read", one.text)
+      return false
+    }
+    add(&m.room, &to, one.text[length(home)..] else one.text, text)
+  }
+  return true
 }
 
 // Puts a line with the path and the bytes of [text] behind [to], and then the text.

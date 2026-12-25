@@ -9,6 +9,7 @@ import Os
 import Texts
 import TrialCode
 import TrialPages
+import TrialWeb
 
 // How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
 // its looks and asks no clock, so a computer that slept has not used up the time.
@@ -57,9 +58,17 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     upper = Cpu.isa_level() == 2,
     sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
-    web = is_page,
+    native = not is_page,
+    web = null,
     answers = Answered.told(asked()),
   )
+  return true
+}
+
+/// Does what [host] does, and has [to] try the WebAssembly too if [web], or in a page, where nothing else runs.
+export fn host_of_trials(to: &TrialCode.Host, stack: u64, web: bool) -> bool {
+  if not host(to = &to, stack = stack) { return false }
+  if web or not to.native { to.web = address(make_web) }
   return true
 }
 
@@ -82,6 +91,9 @@ fn asked() -> Answered.Answers {
   if all.extended.x >= 0x80000001 { all.more = cpuid(leaf = 0x80000001, subleaf = 0) }
   return all
 }
+
+// [host] does not lead here, so nothing that is kept of machine code follows from it.
+fn make_web(work: ptr, told: ptr) -> u32 { return TrialWeb.make(work, told) }
 
 fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   let at = Os.reserve(bytes = count)

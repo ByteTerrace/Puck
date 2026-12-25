@@ -149,7 +149,8 @@ const compiler = () => WebAssembly.compileStreaming(fetch('puckc.wasm'))
   .catch(async () => WebAssembly.compile(await load('puckc.wasm')));
 // What only an author needs comes when somebody edits or asks.
 const author_parts = later(async () => {
-  const [module, sources] = await Promise.all([compiler(), load('sources')]), files = unpack(sources);
+  const [module, sources, worlds] = await Promise.all([compiler(), load('sources'), load('worlds')]);
+  const files = unpack(worlds, unpack(sources));
   files.put('/web/launcher.wasm', await launcher_bytes());
   return { module, files };
 });
@@ -322,7 +323,7 @@ async function start() {
   await open_card();
   // The page begins with the world that stands first.
   const wanted = only ?? asks.get('world'), first = worlds.has(wanted) ? wanted : [...worlds.keys()][0];
-  if (!only) await open_editor(worlds, first);
+  if (!only) await open_editor();
   await play(first);
 
   // ---- What an author sees

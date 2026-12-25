@@ -21,7 +21,8 @@ which puts the new compiler into the [seed](../../../bootstrap/seed/README.md)
 once it has made itself again. After a change to what a [save keeps](../../../src/puckc/README.md#what-a-save-does-again),
 run `puckc edits`.
 
-Before a merge, `puckc states` compares each world's final state with
+Before a merge, `puckc check --web` tries the blocks as WebAssembly too, which a plain
+`check` leaves out. `puckc states` compares each world's final state with
 [states.txt](../../../spec/states.txt) and saves into running worlds,
 a mistake among the saves. For an intended change,
 use `puckc states --keep` and explain why in the commit. Trace unexpected changes

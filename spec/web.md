@@ -15,7 +15,8 @@ place, and nothing else is.
 | `launcher.wasm` | the launcher for every game |
 | `plays` | a line for each folder of worlds: its name and the name of its store |
 | `play/<folder>` | the store of these worlds, a bundle |
-| `puckc.wasm` `sources` `worlds` | for an author: the compiler, and the sources of the library, the node and the worlds as bundles |
+| `worlds` | the sources of the worlds, a bundle |
+| `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
 | `version` | the digest of all of it |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
@@ -26,8 +27,9 @@ A bundle has for each file a line `<path> <bytes>` and then its bytes.
 | `Content-Type: application/wasm` for modules | The compiler is compiled while it comes, and the browser keeps that code for the next visit. |
 | `Cache-Control: no-cache` and an `ETag` | A file that is still the same is not sent again. |
 
-`?world=<folder>` opens a world with its sources, and `?play=<folder>` the world alone. `seed=<hex>` begins it again with
-that seed. `alone` takes one thread and `low` the form of the code for every browser, as a check of both.
+The page opens the first world of `plays`. `?world=<folder>` opens another one with its sources, and `?play=<folder>` a
+world alone. `seed=<hex>` begins it again with that seed. `alone` takes one thread and `low` the form of the code for
+every browser, as a check of both.
 
 ## 2. Memory
 
@@ -36,21 +38,21 @@ to all modules in it. From the lowest:
 
 | Bytes | Content |
 |---|---|
-| 0–65535 | nothing. No browser stops a program that reads or writes there, as a system does. |
+| 0–65535 | nothing. A browser does not stop a program that reads or writes through a null address, as a system does. |
 | 65536–131071 | where the images are placed (§4), for helpers |
 | up to a multiple of 65536 | the stack of the first thread, as long as the module says |
 | what the module says | its constants and cells |
-| the rest | what the program [reserves](../src/stub/web/os.puck). The memory grows by it. |
+| the rest | what the program reserves, in [pieces](../src/std/memory/spaces.puck) of 65536 bytes. The memory grows by it. |
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
-([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/page/node.puck). The page gives a
-launcher at most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in 160 MiB, of which 96 MiB are the
-pools, and the compiler takes 128 MiB to build it.
+([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/page/node.puck). A launcher gets at
+most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
+160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
 
 `puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
-stack is the browser's: the code cannot see it, and `WasmDepths` counts 8 bytes for each local and 160 for each call,
-which is more than the engines take. The larger of both is held against the
-[budget](budget.md) of the thread. A browser that ends its own stack before that stops the tick with a
+stack is the browser's: the code cannot see it, and [`Wasm`](../src/compiler/wasm.puck) counts 8 bytes for each local
+and 160 for each call, which is more than the engines take. The larger of both is held against the [budget](budget.md)
+of the thread. A browser that ends its own stack before that stops the tick with a
 [fault](abi.md#9-a-fault-in-the-code-of-a-world).
 
 ## 3. Threads
@@ -71,6 +73,8 @@ the [atomic steps](pir.md#34-words-that-threads-share).
 
 A module is WebAssembly 3.0 as [`Wasm`](../src/compiler/wasm.puck) writes it, with memory64, table64, several results,
 bulk memory, `v128` and atomic instructions. It takes no relaxed instruction, whose result can differ between machines.
+[`WasmRules`](../src/compiler/wasm_rules.puck) is the one table of the instructions, held against the index of the
+specification.
 A program exports `entry`, and an image `e0`, `e1` and so on in the order of its [exports](image.md).
 
 | Import | What it is |
@@ -99,12 +103,14 @@ module is a custom one with the name `puck`, all of it `u32`:
 
 There are two forms of an image, the images of [ISA 1 and ISA 2](abi.md#1-the-puck-abi) in the plan. The upper one is
 for browsers with the wide arithmetic of 128 bits. `level` says 2 where `WebAssembly.validate` takes an `i64.add128`.
-Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --upper` makes a
-program of that form, which other browsers refuse.
+Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --upper` makes
+a program of that form, which other browsers refuse.
 
 `puckc` reads its own modules back ([`WasmReader`](../src/compiler/wasm_reader.puck)): it checks them as a browser does
-and makes machine code of them. So `puckc check` runs every test as WebAssembly too, and `puckc states` and
-`puckc run --end web` play worlds that went through it, all without a browser.
+and makes machine code of them. So `puckc check --web` runs every test as WebAssembly too, `puckc states` plays each
+world in both forms, and `puckc run` one with `--end web` or `--end wide`, all without a browser. What the
+[lines](../src/compiler/wasm_helps.puck) for one instruction of x86 say is held against V8 by
+[`tries.mjs`](../src/stub/web/tries.mjs), if somebody asks for it.
 
 ## 5. What a program calls
 
@@ -125,8 +131,9 @@ number is one that never comes. `~` marks what may let other threads run.
 | `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
+| `use_keys(names, count)` | the keys that the program wants, by their names in a browser with a blank behind each. The others do what they always do. |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
-| `take_events(to, most, bell) -> i32` | writes what the player did since (§7) |
+| `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
 | `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
@@ -150,9 +157,21 @@ each pass where a browser has none. The canvas shows sRGB. Depth is `depth32floa
 
 ## 7. Input
 
-An event is `{ u32 kind, u32 code, u32 device, i32 value }` with the numbers of
-[`Devices.Event`](../src/node/devices.puck). The page has the keyboard and touch or the mouse as device 1, for they are
-of one player, and the gamepads of the browser from 100 on, which have to be `standard`. The buttons are those of a gamepad on Linux.
+The page says what happened, 32 bytes for each thing, and [`Hands`](../src/page/hands.puck) makes the
+[events](input.md#7-devices-and-players) of a node of it, with the buttons of a gamepad on Linux:
+
+```
+0   u32 sort     1 a key, 2 a finger or the mouse, 3 a gamepad, 4 the page is hidden
+4   u32 way      0 it begins, 1 it moves, 2 it ends
+8   u32 id       the finger or gamepad, or the place of the key in `use_keys`, where all ones stand for every key
+12  u32 time     milliseconds
+16  i32 x, y     where a finger is in pixels, or the stick from -32767 to 32767, +y down
+24  u32 size     the shorter side of the picture in pixels
+28  u32 buttons  those of a gamepad, by bits in the order of a browser
+```
+
+The keyboard and touch or the mouse are device 1, for they are of one player. The gamepads are the devices from 100 on,
+and have to be `standard`.
 
 - The arrows and WASD are the stick. The space bar, Enter, E, Q, Shift left and right, Z, C, Backspace and Escape are the
   buttons south, east, north, west, the bumpers and triggers, select and start.
@@ -165,7 +184,7 @@ The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`,
 `running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were at
 one moment, and the [saves](release.md) hold as on a disk. It keeps the edited sources under `/worlds` and what the
 compiler made under `/out/c`, which goes with another `version`. A lock with the name `puck` lets one page keep files at
-a time.
+a time: a second one that is open plays, but keeps no saves and no edits, and says so.
 
 ## 9. Browsers
 
