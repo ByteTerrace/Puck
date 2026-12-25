@@ -564,7 +564,7 @@ fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32])
 /// need equal lengths. [room] and [room_ids] each need at least that many elements. Check the lengths before calling.
 /// Where just one of these facts is missing, an `else` on the call can handle it.
 ///
-/// Nearly sorted input costs about a tenth of random input, so keep the order of the last tick if you have it. Up to 48
+/// Nearly sorted input costs about a fifth of random input, so keep the order of the last tick if you have it. Up to 48
 /// other keys go through [sort], and more through radix sort by digits of 8 bits, of which it leaves out what is the
 /// same in all keys. It takes the highest two digits, or three of more than 16,384 keys, and the few keys that these
 /// leave in the wrong order go to their places by insertion. Only where many keys differ in lower digits alone does it
@@ -574,7 +574,11 @@ export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32])
     and length(keys) <= length(room_ids) {
   let n = length(keys)
   let all = Pairs(keys = keys, ids = ids)
-  if (n <= always_inserted or near(keys = keys)) and all.insert() { return }
+  if n <= always_inserted {
+    if all.insert() { return }
+  } else if let falls = near(keys = keys) {
+    if falls == 0 or all.insert() { return }
+  }
   if n <= few { all.together() return }
   let spare = Pairs(keys = room[0..n], ids = room_ids[0..n])
   var left = deciding(keys = keys)
@@ -589,7 +593,7 @@ export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32])
   let enough: u64 = if n <= many then 2 else 3
   if digits > enough and not alike(keys = keys, first = firsts[enough - 1]) {
     all.by_digits(spare = spare, firsts = firsts[0..enough])
-    if near(keys = keys) and all.insert() { return }
+    if let falls = near(keys = keys) { if falls == 0 or all.insert() { return } }
   }
   all.by_digits(spare = spare, firsts = firsts[0..digits])
 }
@@ -707,21 +711,24 @@ fn by_digits(all: Pairs, spare: Pairs, firsts: [u64 in 0..bits(u64)]) where leng
   if count % 2 == 1 { spare.copy(all) }
 }
 
-// Returns whether at most one of [nearly] adjacent pairs descends. In random input without ties, half descend.
-fn near(keys: [u64]) -> bool {
+// Returns how many adjacent pairs descend, or `none` if that is more than one of [nearly]. In random input without ties,
+// half descend.
+fn near(keys: [u64]) -> u64? {
   let n = length(keys)
   var down: u64 = 0
   for block in 0..n / part_keys + 1 {
     let part = keys[block * part_keys..min(block * part_keys + part_keys + 1, n)] else { break }
     // The key after a part is in it too. That it has no more, its length alone does not say to the price model.
     for i in 1..min(length(part), part_keys + 1) { down += (if part[i] < part[i - 1] then 1 else 0) }
-    if down > n / nearly { return false }
+    if down > n / nearly { return none }
   }
-  return true
+  return down
 }
 
-identity(keys: [u64]) {
-  near(keys = keys) == (count(for i in 1..length(keys) where keys[i] < keys[i - 1]) <= length(keys) / nearly)
+property(keys: [u64]) {
+  let falls = count(for i in 1..length(keys) where keys[i] < keys[i - 1])
+  let told = near(keys = keys) else { return falls > length(keys) / nearly }
+  told == falls and falls <= length(keys) / nearly
 }
 
 // Insertion sort, which gives up after the key with which the keys moved more than [places_each] places on average, so
@@ -730,11 +737,13 @@ fn insert(all: Pairs) -> bool {
   let keys = all.keys
   let n = length(keys)
   var gone: u64 = 0
-  var greatest = keys[0] else { return true }
+  var last = keys[0] else { return true }  // the key before the next one
   for i in 1..n {
-    let falls = keys[i] < greatest
-    greatest = max(greatest, keys[i])
-    if not falls { continue }
+    let key = keys[i]
+    if key >= last {
+      last = key
+      continue
+    }
     wrap(gone += all.sink(i))
     if gone > n * places_each { return false }
   }
