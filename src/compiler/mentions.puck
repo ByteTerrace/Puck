@@ -36,7 +36,8 @@ export struct Known {
   begins: u256  // The bits of the bytes that one of them begins with.
 }
 
-/// Puts the module [name] into [to], in memory of [room], in which the name stays too.
+/// Puts the module [name] into [to], in memory of [room]. The name is copied there, so that [to] shows nothing of
+/// whoever gave it: a session outlives the texts that its commands read.
 export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
   let names = to.names.used()
   let at = Growable.find_or_insert_text(
@@ -50,7 +51,7 @@ export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
     return
   }
   if at != to.names.count { return }
-  room.push(&to.names, name)
+  room.push(&to.names, room.copy(name))
   to.begins = to.begins | first_bit(name)
 }
 
