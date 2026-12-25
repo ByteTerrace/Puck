@@ -81,7 +81,8 @@ sources, and after an edit checks and makes only what differs. Commands have to 
 since the paths of the sources as they are named from there are part of what is compared. Any number of commands can use
 the folder at once. Only what `reference` keeps is of one tree, and `seed`, `hashes` and `times` take nothing from there.
 
-A command uses all cores of the machine, or as many as `--cores` says. Two threads of one core count as one. It checks
+A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
+processor: with twice as many as there are cores each core has two. It checks
 modules [at the same time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines
 with `=>` side by side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more
 takes memory for the modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four
@@ -184,13 +185,17 @@ with inputs that meet its condition.
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
+[spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
 cases are those of the block, drawn once and taken in a new order in every pass, since a processor learns jumps
-that come again. Their records are written and read once before each loop, no more than the first cache holds, unless
-one alone is large. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and a
-call finds them as the block left them.
+that come again. Their records are written and read once before each loop, and are no more than the first cache holds
+where 64 of them fit into it. A function over long arrays finds these in the second cache, and the price of the model
+has them in the first. `--near` gives each loop as few calls as it takes for their records to stay in the first one, and
+adds up as many loops for a sample; a call that reads more than half of it alone still leaves it. The command says how
+much a loop goes through. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and
+a call finds them as the block left them.
 
 A sample is a loop of n calls and one of 2n. What the longer one takes more is what n calls take, so the reads of the
 counters and the first turns count for nothing. `empty` is the same sample of a function that does nothing, and for
@@ -252,6 +257,13 @@ nothing. `puckc page --serve --network` does the same for pages. `--find mate.lo
 start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
 `mate.local:5030`. So a world, and a replay of it, knows only addresses.
 
+`--record` writes what the players do into a recording in the folder `saves` of the store, as an installed game does
+with its launcher. It needs the first tick, so begin with `--fresh`.
+
+`--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-hands) of the
+window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a pad with the sign of its maker, trades
+their places.
+
 ## A page of the web
 
     puckc page --serve
@@ -275,6 +287,11 @@ file that one of them wrote.
 for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
 that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
 what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
+
+`check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
+all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that
+memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
+apart too.
 
 ## What a save does again
 

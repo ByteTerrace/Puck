@@ -282,6 +282,8 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
   var item = c.first(all)
   var from: u32 = 0
   for at in 0..sat(u32(length(c.notes))) {
+    // What the compiler wrote lies in no source of the author.
+    if c.derived_at != 0 and tokens.token(at).start >= c.derived_at { break }
     while item < c.tree.node(all).next and c.tree.node(item).first <= at bound nowhere {
       from = tokens.token(at).start
       item = c.tree.node(item).next

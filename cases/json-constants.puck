@@ -1,0 +1,32 @@
+/// Constants whose value stands in a file of JSON or of text beside the source. They are worked out while the program
+/// is made, and lie in it like any other constant.
+module JsonConstants
+import Json
+
+export enum Sort { tool food(u32) }
+export enum Dish { soup bread }
+export struct Guard { sort: Sort at: fixed64 in -10..=10 = 0 }
+export struct Level { name: [u8] size: u32x2 in 1..=64 seed: u64 = 7 }
+export struct Settings { volume: u32 in 0..=100 = 80 is_full: bool = false scale: fixed64 = 1 }
+
+const prices: [u32; Dish] = Json.constant(file("json-files/prices.json"))
+export const page: [u8] = file("json-files/page.txt")
+const settings: Settings = Json.constant("{\"scale\": 1.25e0, \"is_full\": true}")
+const rows: [[u8; 3]; 2] = Json.constant("[[1,2,3],[4,5,6]]")
+const guards: [Guard] = Json.constant("[{\"sort\":\"tool\"},{\"sort\":{\"food\":3},\"at\":-1.5}]")
+const answer: u32 = Json.constant("4.2e1")
+const levels: [Level; 2] = Json.constant(file("json-files/levels.json"))
+
+fn price(of: Dish) -> u32 { return prices[of] }
+
+example {
+  price(of = .soup) == 3 and price(of = .bread) == 5
+  page == "A line,\nand \"another\" one.\n"
+  settings.scale == 1.25 and settings.is_full and settings.volume == 80
+  rows[1][2] == 6 and answer == 42
+  guards[1].sort == .food(3) and guards[1].at == -1.5 and guards[0].at == 0
+  levels[1].name == "h\u{F6}hle"
+      and levels[1].seed == greatest(u64)
+      and levels[0].seed == 7
+      and levels[0].size == (8, 6)
+}

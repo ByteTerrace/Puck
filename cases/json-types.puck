@@ -1,0 +1,356 @@
+/// Values of every kind of type go to JSON and come back by their type alone (`spec/json.md`).
+module JsonTypes
+import Chance
+import Json
+import Lists
+import Maps
+import Texts
+
+export enum Sort { tool food(u32) heavy as "very heavy" }
+export enum Number: i16 { none_yet = -1 zero = 0 few = 3 }
+export flags Use: u8 { read = 1 write = 2 run = 4 }
+export struct Move { by: i32x2 fast: bool = false }
+export struct Say { text_of: u16 as "text of" }
+export enum Event as "type" { moved(Move) said(Say) left as "gone" }
+export struct Span { low: u32 = 0 high: u32 = 0 } where low <= high
+export positional struct Pair { key: u8 text: u16 = 7 }
+
+struct Wholes { a: u8 b: i8 c: u16 d: i16 e: u32 f: i32 g: u64 h: i64 i: u128 j: i128 k: u256 l: i256 }
+struct Points { a: fixed64 b: unit64 c: fixed64x3 in -5..=5 d: unit64x2 }
+struct Limits { percent: u32 in 0..=100 below: i32 in -10..0 part: fixed64 in 0.5..=1 }
+struct Choices { a: Sort b: Sort c: Sort d: Number e: Use f: Use g: Event h: Event i: Event }
+struct Perhaps { a: u32? = none b: u32? = none c: Sort? = none d: Span? = none }
+struct Lacking { a: u32? = none b: [u8] = "" c: [u32] = [] d: u32? e: Json.Perhaps([u8]) = Json.Perhaps(of = []) }
+struct Grid { cells: [[u8; 3]; 2] pairs: [Pair; 2] = [(1, 2), (3, 4)] spans: [Span; 2] }
+struct Named { name: [u8] other: [u8] as "the \"other\"" }
+struct Held { numbers: Lists.List(u32) texts: Lists.List([u8]) line: Lists.List(u8) }
+struct Keyed { by_sort: Maps.Map(Number, u32) by_number: Maps.Map(i32, Span) by_name: Lists.List(Json.Entry(u32)) }
+struct All { wholes: Wholes points: Points limits: Limits choices: Choices perhaps: Perhaps }
+
+fn wholes(to: &Wholes, text: [u8]) -> bool { return stack(Json.Reader(text = text)).read(&to) }
+
+// What is written is the text that was read, with members in their order and nothing left out.
+example {
+  let v = stack(Wholes)
+  let text = "{\"a\":255,\"b\":-128,\"c\":65535,\"d\":-32768,\"e\":4294967295,\"f\":-2147483648,\"g\":18446744073709551615,\"h\":-9223372036854775808,\"i\":340282366920938463463374607431768211455,\"j\":-170141183460469231731687303715884105728,\"k\":115792089237316195423570985008687907853269984665640564039457584007913129639935,\"l\":-57896044618658097711785492504343953926634992332820282019728792003956564819968}"
+  wholes(to = &v, text = text)
+  v.a == 255 and v.b == -128 and v.h == least(i64) and v.k == greatest(u256) and v.l == least(i256)
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  w.write(v) and w.written() == text
+}
+
+example {
+  let v = stack(Points)
+  let r = stack(Json.Reader(text = " { \"d\" : [ -2 , 1.5e0 ] , \"a\" : -1.25 , \"b\":0.5,\"c\":[5,-5,0.1]}"))
+  r.read(&v)
+  v.a == -1.25 and v.b == 0.5unit64 and v.c == (5, -5, 0.1) and v.d == (-2, 1.5)
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  w.write(v) and w.written() == "{\"a\":-1.25,\"b\":0.5,\"c\":[5,-5,0.1],\"d\":[-2,1.5]}"
+}
+
+example {
+  let v = stack(Choices(
+    a = .tool,
+    b = .tool,
+    c = .tool,
+    d = .few,
+    e = .read,
+    f = .read,
+    g = .left,
+    h = .left,
+    i = .left,
+  ))
+  let text = "{\"a\":\"tool\",\"b\":{\"food\":12},\"c\":\"very heavy\",\"d\":\"none_yet\",\"e\":[\"read\",\"run\"],\"f\":[],\"g\":{\"type\":\"moved\",\"by\":[1,-2],\"fast\":true},\"h\":{\"type\":\"said\",\"text of\":9},\"i\":{\"type\":\"gone\"}}"
+  let r = stack(Json.Reader(text = text))
+  r.read(&v)
+  v.a == .tool and v.b == .food(12) and v.c == .heavy and v.d == .none_yet
+  v.e == .read | .run and v.f == Use(0)
+  v.g == .moved(Move(by = (1, -2), fast = true)) and v.h == .said(Say(text_of = 9)) and v.i == .left
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  w.write(v) and w.written() == text
+}
+
+example {
+  let v = stack(Perhaps(b = 5, c = .tool))
+  let r = stack(Json.Reader(text = "{\"a\":1,\"c\":{\"food\":3},\"d\":{\"high\":2,\"low\":1}}"))
+  r.read(&v)
+  v.a == 1 and v.b == 5 and v.c == .food(3) and v.d == Span(low = 1, high = 2)
+  let nothing = stack(Json.Reader(text = "{\"b\":null,\"d\":null}"))
+  nothing.read(&v) and v.a == 1 and v.b == none and v.d == none
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  // A member that begins with `none` is left out while it is that, and one that begins with nothing at all is written.
+  w.write(v) and w.written() == "{\"a\":1,\"c\":{\"food\":3}}"
+}
+
+example {
+  let w = stack(Json.Writer(to = stack([u8; 100])))
+  w.write(Lacking(b = "x", d = none)) and w.written() == "{\"b\":\"x\",\"d\":null}"
+  w.clear()
+  w.write_canonical(Lacking(a = 1, c = [2], d = 3, e = Json.Perhaps(of = ["y"])))
+  w.written() == "{\"a\":1,\"c\":[2],\"d\":3,\"e\":\"y\"}"
+  w.clear()
+  w.write(Perhaps()) and w.written() == "{}"
+}
+
+example {
+  let v = stack(Grid)
+  let text = "{\"cells\":[[1,2,3],[4,5,6]],\"pairs\":[[1,2],[9,10]],\"spans\":[{\"low\":1,\"high\":1},{\"low\":0,\"high\":7}]}"
+  let r = stack(Json.Reader(text = text))
+  r.read(&v)
+  v.cells[1][2] == 6 and v.pairs[1] == (9, 10) and v.spans[1].high == 7
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  w.write(v) and w.written() == text
+  let short = stack(Json.Reader(text = "{\"cells\":[[1,2,3],[4,5,6]],\"pairs\":[[1],[9]],\"spans\":[{},{}]}"))
+  short.read(&v) and v.pairs[0] == (1, 2) and v.pairs[1] == (9, 10)
+}
+
+example {
+  let v = stack(Named(name = "", other = ""))
+  let text = "{\"name\":\"a\u{E9}\\\"b\",\"the \\\"other\\\"\":\"\\u0001/\"}"
+  let r = stack(Json.Reader(text = text, room = stack([u8; 50])))
+  r.read(&v)
+  v.name == "a\u{E9}\"b" and v.other == "\u{1}/"
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  w.write(v) and w.written() == text
+}
+
+example {
+  let v = stack(Held)
+  v.numbers = Lists.List(memory = stack([u32; 4]))
+  v.texts = Lists.List(memory = stack([[u8]; 4]))
+  v.line = Lists.List(memory = stack([u8; 4]))
+  let text = "{\"numbers\":[1,2,3],\"texts\":[\"a\",\"\"],\"line\":\"abcd\"}"
+  let r = stack(Json.Reader(text = text))
+  r.read(&v)
+  v.numbers.used() == stack([1u32, 2, 3]) and v.line.used() == "abcd" and v.texts.count == 2
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  w.write(v) and w.written() == text
+  let long = stack(Json.Reader(text = "{\"numbers\":[1,2,3,4,5],\"texts\":[],\"line\":\"\"}"))
+  not long.read(&v) and long.fault == .room
+}
+
+example {
+  let v = stack(Keyed)
+  v.by_sort.entries = Lists.List(memory = stack([Maps.Entry(Number, u32); 8]))
+  v.by_sort.index.slots = stack([u64; 16])
+  v.by_number.entries = Lists.List(memory = stack([Maps.Entry(i32, Span); 8]))
+  v.by_number.index.slots = stack([u64; 16])
+  v.by_name = Lists.List(memory = stack([Json.Entry(u32); 8]))
+  let text = "{\"by_sort\":{\"few\":1,\"none_yet\":2},\"by_number\":{\"-7\":{\"low\":0,\"high\":1},\"12\":{\"low\":2,\"high\":3}},\"by_name\":{\"b\":1,\"a\":2}}"
+  let r = stack(Json.Reader(text = text))
+  r.read(&v)
+  v.by_sort.get(.none_yet) == 2 and v.by_number.get(-7) == Span(low = 0, high = 1) and v.by_name.count == 2
+  let w = stack(Json.Writer(to = stack([u8; 1000])))
+  w.write(v) and w.written() == text
+  let c = stack(Json.Writer(to = stack([u8; 1000])))
+  c.write_canonical(v)
+  c.written() == "{\"by_name\":{\"a\":2,\"b\":1},\"by_number\":{\"-7\":{\"high\":1,\"low\":0},\"12\":{\"high\":3,\"low\":2}},\"by_sort\":{\"few\":1,\"none_yet\":2}}"
+}
+
+// What a message says.
+fn limits_say(text: [u8], to: &[u8]) -> [u8] {
+  let v = stack(Limits(percent = 0, below = -1, part = 1))
+  let r = stack(Json.Reader(text = text))
+  return if r.read(&v) then "right" else r.message(&to)
+}
+
+example {
+  let to = stack([u8; 300])
+  limits_say(text = "{\"percent\":100,\"below\":-10,\"part\":0.5}", to = &to) == "right"
+  limits_say(
+    text = "{\"percent\":101}",
+    to = &to,
+  ) == "1:12: /percent: `percent` takes a whole number in 0..=100, and this is 101"
+  limits_say(
+    text = "{\"below\": 0}",
+    to = &to,
+  ) == "1:11: /below: `below` takes a whole number in -10..=-1, and this is 0"
+  limits_say(text = "{\"part\": 0.25}", to = &to) == "1:10: /part: `part` takes a number in 0.5..=1, and this is 0.25"
+  limits_say(
+    text = "{\"part\": \"no\"}",
+    to = &to,
+  ) == "1:10: /part: `part` takes a number in 0.5..=1, and this is \"no\""
+  limits_say(text = "{\"percent\":1,\"part\":1}", to = &to) == "1:22: `below` is missing"
+  limits_say(text = "{\"percemt\":1}", to = &to) == "1:2: `percemt` is no member that this has. Did you mean `percent`?"
+  limits_say(text = "{\"percent\":1,\n\"percent\":2}", to = &to) == "2:1: `percent` is there twice"
+  limits_say(text = "[1]", to = &to) == "1:1: This takes an object, and this is a list"
+}
+
+example {
+  let v = stack(Perhaps)
+  let to = stack([u8; 300])
+  let r = stack(Json.Reader(text = "{\"d\": {\"low\": 5, \"high\": 1}}"))
+  not r.read(&v) and r.message(&to) == "1:7: /d: The members of `d` do not lie to each other as they have to"
+  let more = stack(Json.Reader(text = "{\"x\": {\"low\": [5, \"high\"]}, \"a\": 7} ", allows = .unknown_names))
+  more.read(&v) and v.a == 7
+}
+
+// ---- Values that are drawn
+
+fn drawn(seed: u64, n: u32) -> u64 { return Chance.splitmix64(seed = seed, index = n) }
+
+// Fills every member of [v] with what its type allows, and the ends of that more often than chance does.
+positional fn fill(v: &All, seed: u64) {
+  let bits = drawn(seed = seed, n = 0)
+  let any = drawn(seed = seed, n = 1)
+  let w = &v.wholes
+  let edge = if bits & 1 == 0 then any else 0
+  w.a = wrap(u8(any))
+  w.b = if bits & 2 == 0 then least(i8) else wrap(i8(any))
+  w.c = wrap(u16(any))
+  w.d = if bits & 4 == 0 then least(i16) else wrap(i16(any))
+  w.e = wrap(u32(any))
+  w.f = if bits & 8 == 0 then least(i32) else wrap(i32(any))
+  w.g = ~edge
+  w.h = if bits & 16 == 0 then least(i64) else wrap(i64(any))
+  w.i = (u128(any) << 64) | edge
+  w.j = if bits & 32 == 0 then least(i128) else wrap(i128(any) * any)
+  w.k = if bits & 64 == 0 then greatest(u256) else u256(any) << 190
+  w.l = if bits & 128 == 0 then least(i256) else -(i256(any) << 100)
+  let p = &v.points
+  p.a = from_raw(wrap(i64(any)))
+  p.b = unit_from_raw(clamp(wrap(i64(any)), -(1 << 62), 1 << 62))
+  p.c = fixed64x3(from_raw(i64(any % 655360) - 327680))
+  p.d = (p.b, -p.b)
+  v.limits = Limits(percent = any % 101, below = i32(any % 10) - 10, part = 0.5 + from_raw(i64(any % 32769)))
+  let one: Event = if bits & 256 == 0 then .left
+      else if bits & 512 == 0 then .moved(Move(by = (w.f, -7), fast = bits & 1024 == 0))
+      else .said(Say(text_of = w.c))
+  let sort: Sort = if any % 3 == 0 then .tool else if any % 3 == 1 then .food(w.e) else .heavy
+  v.choices = Choices(
+    a = sort,
+    b = .heavy,
+    c = .food(0),
+    d = if bits & 2048 == 0 then .none_yet else .few,
+    e = if bits & 4096 == 0 then .read | .run else .write,
+    f = Use(0),
+    g = one,
+    h = .left,
+    i = one,
+  )
+  v.perhaps = Perhaps(
+    a = if bits & 8192 == 0 then none else w.e,
+    b = 0,
+    c = if bits & 16384 == 0 then none else sort,
+    d = if bits & 32768 == 0 then none else Span(low = w.a, high = 255),
+  )
+}
+
+// What is written is read as it was, in lines or without blanks.
+property(seed: u64, indent: u32 in 0..=3) {
+  let v = stack(All(
+    wholes = Wholes(a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0, j = 0, k = 0, l = 0),
+    points = Points(a = 0, b = 0, c = fixed64x3(0), d = unit64x2(0)),
+    limits = Limits(percent = 0, below = -1, part = 1),
+    choices = Choices(a = .tool, b = .tool, c = .tool, d = .few, e = .read, f = .read, g = .left, h = .left, i = .left),
+    perhaps = Perhaps(),
+  ))
+  let blank = stack(All(
+    wholes = v.wholes,
+    points = v.points,
+    limits = v.limits,
+    choices = v.choices,
+    perhaps = v.perhaps,
+  ))
+  fill(&v, seed)
+  let w = stack(Json.Writer(to = stack([u8; 4000]), indent = indent))
+  w.write(v)
+  let text = w.written() else { return false }
+  stack(Json.Reader(text = text)).check()
+  let r = stack(Json.Reader(text = text))
+  r.read(&blank)
+  blank.wholes == v.wholes and blank.points == v.points and blank.limits == v.limits
+  blank.choices == v.choices and blank.perhaps == v.perhaps
+}
+
+// A text that somebody changed at one place gives values that the type allows, or a message.
+property(seed: u64, at: u64, byte: u8) {
+  let v = stack(Limits(percent = 0, below = -1, part = 1))
+  let text = stack([u8; 45])
+  let from = "{\"percent\": 57, \"below\": -10, \"part\":0.75} "
+  for i in 0..45 { text[i] = from[i] else ' ' }
+  text[at % 45] = byte
+  let r = stack(Json.Reader(text = text))
+  if not r.read(&v) { return r.message(stack([u8; 200])) != "" }
+  let is_right = stack(Json.Reader(text = text)).check()
+  is_right and v.percent <= 100 and v.below < 0 and v.part >= 0.5 and v.part <= 1
+}
+
+// ---- What a reader can allow
+
+example {
+  let to = stack([u8; 300])
+  let text = "/* one */ {\"low\": 1, // the least\n \"low\": 2, \"high\": 3, }  // end"
+  let v = stack(Span)
+  let strict = stack(Json.Reader(text = text))
+  not strict.read(&v) and strict.message(&to) == "1:1: No value begins here"
+  let some = stack(Json.Reader(text = text, allows = .comments | .trailing_commas))
+  not some.read(&v) and some.message(&to) == "2:2: `low` is there twice"
+  let all = stack(Json.Reader(text = text, allows = .comments | .trailing_commas | .repeated_names))
+  all.read(&v) and v == Span(low = 2, high = 3)
+  let open = stack(Json.Reader(text = "{} /* no end", allows = .comments))
+  not open.read(&v) and open.message(&to) == "1:4: This remark has no end"
+  let long = stack(Json.Reader(text = "{\"low\": 1}", most_long = 9))
+  not long.read(&v) and long.fault == .long
+  let deep = stack(Json.Reader(text = "{\"x\":[[[1]]]}", allows = .unknown_names, most_deep = 3))
+  not deep.read(&v) and deep.message(&to) == "1:8: /x/0/0: Values stand in each other too deep"
+}
+
+// ---- JSON Lines
+
+example {
+  let r = stack(Json.Reader(text = "{\"low\":1,\"high\":2}\n{\"high\":4}\n\n{\"low\":3}\n"))
+  var sum: u32 = 0
+  while not r.is_done() bound 9 {
+    let one = stack(Span(high = 9))
+    if not r.read_next(&one) { return false }
+    let own = min(one.low, 9) * 100 + min(one.high, 9)
+    sum = sat(sum + own)
+  }
+  sum == 102 + 4 + 309
+  let w = stack(Json.Writer(to = stack([u8; 100])))
+  for k in 0..2u32 {
+    w.write(Span(low = k, high = 7))
+    w.end_line()
+  }
+  w.written() == "{\"low\":0,\"high\":7}\n{\"low\":1,\"high\":7}\n"
+}
+
+// ---- A form of one's own
+
+struct Look { ink: Colour paper: Colour? = none pens: [Colour; 2] }
+
+/// A colour, which JSON has as `"#0a0b0c"`.
+export struct Colour { red: u8 = 0 green: u8 = 0 blue: u8 = 0 }
+
+export positional fn read_json(r: &Json.Reader, to: &Colour, at: u64) -> u64 {
+  let own = r.read_text(at)
+  if own.end == 0 { return r.stop_in("", "a colour") }
+  let digits = own.text[1..] else ""
+  let bytes = stack([u8; 3])
+  if length(own.text) != 7 or own.text[0..1] != "#" or not Texts.read_hex(text = digits, to = bytes) {
+    return r.outside(at, "", "a colour such as `\"#0a0b0c\"`")
+  }
+  to = Colour(red = bytes[0], green = bytes[1], blue = bytes[2])
+  return own.end
+}
+
+export positional fn write_json(w: &Json.Writer, value: Colour, at: u64) -> u64 {
+  let line = stack(Texts.Writer(to = stack([u8; 7])))
+  line.write("#")
+  line.write_hex([value.red, value.green, value.blue])
+  return w.put_text(at, line.shortened())
+}
+
+example {
+  let v = stack(Look(ink = Colour()))
+  let text = "{\"ink\":\"#ff0010\",\"paper\":\"#ffffff\",\"pens\":[\"#000000\",\"#010203\"]}"
+  let r = stack(Json.Reader(text = text))
+  r.read(&v)
+  v.ink == Colour(red = 255, blue = 16) and v.pens[1].blue == 3
+  let w = stack(Json.Writer(to = stack([u8; 200])))
+  w.write(v) and w.written() == text
+  let bad = stack(Json.Reader(text = "{\"ink\":\"#ff00\"}"))
+  not bad.read(&v)
+  bad.message(stack([u8; 200])) == "1:8: /ink: `ink` takes a colour such as `\"#0a0b0c\"`, and this is \"#ff00\""
+}

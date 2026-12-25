@@ -24,7 +24,7 @@ tick {
     let pad = pads[i] else { continue }
     let walked = steps[i] else 0
     if way[i].waits { continue }
-    let now = if pad.buttons != 0 then sat(walked + 1) else walked
+    let now = if pad.buttons != .none then sat(walked + 1) else walked
     steps[i] = now
     // Whoever has made ten more steps goes through the door.
     if now != walked and now % 10 == 0 { let _ = way[i].ask(party = 7, walked = now) }
@@ -35,7 +35,7 @@ example {
   let own = stack(State)
   let pads = stack([Gamepads.Gamepad?; room])
   let way = stack([enter; room])
-  pads[2] = Gamepads.Gamepad(left_stick = (0, 0), buttons = 1)
+  pads[2] = Gamepads.Gamepad(left_stick = (0, 0), buttons = .south)
   enter(self = &own, who = 2, party = 7, walked = 9)
   tick(own = &own, pads = pads, way = way)
   (own.steps[2] else 0) == 10 and way[2].waits and own.steps[0] == none

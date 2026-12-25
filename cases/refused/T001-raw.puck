@@ -1,4 +1,4 @@
 // edits mend it
 module Main
 // says T001 placeholder
-fn f(x: float32) -> u32 { return raw(x) }
+fn f(x: u32) -> u32 { return raw(x) }

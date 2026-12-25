@@ -744,6 +744,10 @@ positional fn convert(w: &Writer.Work) {
 
 positional fn to_float(w: &Writer.Work) {
   let from = w.o.from
+  if w.o.op == .raw {
+    w.run(.move)
+    return
+  }
   if from == .u64 {
     w.run(.word_to_float)
     return
@@ -1376,6 +1380,13 @@ positional fn packed(w: &Writer.Work) {
     roots_of_words { .whole_roots_of_words }
     less_if_over { .whole_less_if_over }
     halves_turned { .whole_halves_turned }
+    widened { .whole_widened }
+    words_turned { .whole_words_turned }
+    named_lanes {
+      if o.kind.bytes() == 1 then .whole_named_bytes
+          else if o.kind.bytes() == 2 then .whole_named_shorts
+          else .whole_named_lanes
+    }
     else { .none }
   }
   if named != .none {

@@ -469,7 +469,7 @@ positional fn bound_of(s: &Work, value: u32, left: u32 in 0..=8) -> Bounds.Range
     let r = s.bound_of(a, less)
     return if op == .narrow then r.saturate(all) else exact(r, all)
   }
-  if op == .raw and not s.kind_of(a).is_float() { return exact(s.bound_of(a, less), all) }
+  if op == .raw and not s.kind_of(a).is_float() and not type.kind.is_float() { return exact(s.bound_of(a, less), all) }
   return all
 }
 
@@ -2120,6 +2120,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
   if op == .lanes_upper { s.upper_halves(step) }
   if op == .lanes_roots { s.roots_of(step) }
+  if op == .lanes_spread { s.spread_bits(step) }
   if op == .lanes_bits_turned {
     s.give_broad(
       value,
@@ -2154,7 +2155,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
-      or op.within(.lanes_and, .lanes_bits_turned)
+      or op.within(.lanes_and, .lanes_spread)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2295,6 +2296,10 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .lanes_reversed {
     s.lanes_turned(step)
+    return true
+  }
+  if op == .lanes_widened or op == .lanes_spread {
+    if op == .lanes_spread { s.spread_bits(step) } else { s.widen(step) }
     return true
   }
   if op == .bytes_pack {
@@ -2486,12 +2491,68 @@ positional fn zeros_above(s: &Work, step: Pir.Step) {
   s.set(result(step), [s.pack(.u64, .add, 0, [upper, lower])])
 }
 
+// Each `u32` of 16 bytes as a word.
+positional fn widen(s: &Work, step: Pir.Step) {
+  s.set(result(step), [s.pack(.u64, .widened, 0, [s.whole(s.read_at(step, 0), .u32, 4)])])
+}
+
+// A zero behind each bit: the bytes of the lower half of each word go to every second place, the upper half of each to
+// the byte behind it, and a look-up spreads four bits.
+positional fn spread_bits(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let from = s.type_of(value)
+  let broad = from.is_broad()
+  let a = s.read_at(step, 0)
+  let x = if broad then s.broad(a, from) else s.whole(a, .u64, 4)
+  let places = stack([u64; 8])
+  let table = stack([u64; 8])
+  for k in 0..8 {
+    places[k] = if k % 2 == 0 then 0x8003800280018000 else 0x800B800A80098008
+    table[k] = if k % 2 == 0 then 0x1514111005040100 else 0x5554515045444140
+  }
+  let count: u64 = if broad then 8 else 4
+  let order = if broad then s.broad_constant(.u64, places) else s.vector_constant(.u64, places[0..count])
+  let nibbles = if broad then s.broad_constant(.u64, table) else s.vector_constant(.u64, table[0..count])
+  let low = s.one_for_all(.u64, from, 0x0F0F0F0F0F0F0F0F)
+  let traits: Operations.Trait = if broad then .broad else .none
+  let made = stack([Operations.Operand; 4])
+  for k in 0..4 { made[k] = s.new_like(from) }
+  let row = Operations.Operation(traits = traits, code = .packed, kind = .u64)
+  let steps = stack([row, row, row, row])
+  steps[0].vector = .lookup
+  steps[1].vector = .shift_left
+  steps[1].number = 4
+  steps[2].vector = .bits_or
+  steps[3].vector = .bits_and
+  s.add(steps[0], [made[0]], [x, order])
+  s.add(steps[1], [made[1]], [made[0]])
+  s.add(steps[2], [made[2]], [made[0], made[1]])
+  s.add(steps[3], [made[3]], [made[2], low])
+  if broad {
+    s.give_broad(value, .u64, .lookup, 0, [nibbles, made[3]])
+  } else {
+    s.set(value, [s.pack(.u64, .lookup, 0, [nibbles, made[3]])])
+  }
+}
+
 // The lanes from the last to the first: in each half by a look-up of bytes, and then the halves.
 positional fn lanes_turned(s: &Work, step: Pir.Step) {
   let from = s.type_of(result(step))
   let x = s.whole(s.read_at(step, 0), held(from), from.lanes)
   let size: u64 = clamp(from.kind.bytes(), 1, 8)
   let order = stack([u64; 4])
+  if s.upper {
+    // One instruction takes a lane from anywhere there, and Zen 2 takes two for it.
+    if size == 8 {
+      s.set(result(step), [s.pack(.u64, .words_turned, 0, [x])])
+      return
+    }
+    for at: u64 in 0..32 {
+      if at % size == 0 { order[at / 8] = order[at / 8] | (((31 - at) / size) << (8 * (at % 8))) }
+    }
+    s.set(result(step), [s.pack(held(from), .named_lanes, 0, [s.vector_constant(.u64, order), x])])
+    return
+  }
   for k: u64 in 0..32 {
     let at = k % 16
     // Each lane is a power of two.
@@ -3658,7 +3719,8 @@ positional fn select_conversion(s: &Work, step: Pir.Step) {
   }
   // Every whole number is held in 64 bits, so that one which only gets wider is there already.
   let whole = from.is_integer() and to.is_integer()
-  let same = if op == .raw then from != .float32 and (to != .fixed64 or s.limits(a).low.near() > -signed_most - 1)
+  let same = if op == .raw
+      then from != .float32 and to != .float32 and (to != .fixed64 or s.limits(a).low.near() > -signed_most - 1)
       else if op == .convert
       then whole
           or (from == .fixed32 and to == .fixed64)

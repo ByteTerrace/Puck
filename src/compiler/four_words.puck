@@ -1,0 +1,347 @@
+/// Compares numbers of four words that lie in memory, and counts how often a comparison holds.
+///
+/// Whether one `u256` is less than another is the last borrow of four differences, which take eight loads of a word.
+/// The processors do two or three of these in a cycle. In a loop over rows the eight words are two vectors here:
+///
+///     equal   the lanes that both have in common are all four
+///     less    of the lanes in which either is less, the highest is one of the first number: read as numbers, the bits
+///             of `y > x` are more than those of `x > y`
+///
+/// Out of a loop and for numbers in registers the differences stay: they have the answer sooner. In code of a node only
+/// words that are loose ([Pir.Traits]) are read as one.
+///
+/// `if x < y { n += 1 }` made `n + 1` and chose. The comparison says by its carry whether to add 1, so it is added
+/// ([Flags]).
+module FourWords
+import Edited
+import Kinds
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+const top_bit: u128 = 1 << 63
+
+// Two numbers of four words, the lowest first, and whether the highest have a sign.
+struct Pair { x: [u32; 4] y: [u32; 4] signed: bool }
+
+/// Does the steps of [c], whose values are numbered. In code of a node, which is [ordered], other threads may see the
+/// order of what is not loose.
+export positional fn run(c: &Edited.Code, ordered: bool) {
+  let uses: &[u32] = c.room.zeros(c.values.count)
+  for at in c.order(0) { for v in c.reads(at) { if v < length(uses) { wrap(uses[v] += 1) } } }
+  for at in c.order(0) { if c.step(at).op == .loop { compare(&c, c.step(at).region, uses, ordered) } }
+  for at in c.order(0) { if counts(&c, at, uses) { c.changed = true } }
+  for at in c.order(0) { c.settle(at) }
+}
+
+positional fn put(c: &Edited.Code, like: u32, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
+  let value = c.fresh(type, nowhere, "four", wrap(c.values.count))
+  var own = row
+  own.mark = c.step(like).mark
+  let _ = c.add(own, reads, [value], at)
+  return value
+}
+
+positional fn constant(c: &Edited.Code, type: Pir.Type, number: u128, at: u32) -> u32 {
+  return put(&c, at, Pir.Step(op = .constant, extra = c.lanes_of(number, type)), c.no_values(), type, at)
+}
+
+// The number that [value] is, if that is a constant of one lane.
+positional fn number_of(c: &Edited.Code, value: u32) -> u128? {
+  let step = c.step(c.maker(c.stand(value)))
+  if step.op != .constant or c.type(value).lanes != 1 { return none }
+  return c.numbers.get(step.extra.at)
+}
+
+// ---- Two vectors in the place of eight words
+
+// Does the comparisons in the loop with the body [body].
+positional fn compare(c: &Edited.Code, body: u32, uses: [u32], ordered: bool) {
+  for at in c.order(body) {
+    let step = c.step(at)
+    let p = stack(Pair)
+    if step.op == .subtract_borrow and is_order(&c, at, uses, &p) and is_in_rows(&c, at, uses, p, ordered) {
+      c.replace(c.give_at(at, 1), less(&c, at, p))
+      c.remove(at)
+    } else if (step.op == .equal or step.op == .unequal)
+        and is_same(&c, at, uses, &p)
+        and is_in_rows(&c, at, uses, p, ordered) {
+      c.replace(c.result(at), same(&c, at, p))
+      c.remove(at)
+    }
+  }
+}
+
+positional fn is_alone(value: u32, uses: [u32]) -> bool { return (uses[value] else 2) == 1 }
+
+// Whether the borrow of [at] is that of four words, of which nothing reads the differences, and which [p] gets.
+positional fn is_order(c: &Edited.Code, at: u32, uses: [u32], p: &Pair) -> bool {
+  var here = at
+  for k in 0..4 {
+    let step = c.step(here)
+    let x = c.stand(c.read_at(here, 0))
+    if step.op != .subtract_borrow or c.type(x) != Pir.single(kind = .u64) { return false }
+    if (uses[c.give_at(here, 0)] else 1) != 0 { return false }
+    if k > 0 and not is_alone(c.give_at(here, 1), uses) { return false }
+    p.x[3 - k] = x
+    p.y[3 - k] = c.stand(c.read_at(here, 1))
+    let borrow = c.read_at(here, 2)
+    if k == 3 { return number_of(&c, borrow) == 0 and take_signs(&c, uses, &p) }
+    here = c.maker(c.stand(borrow))
+    if c.result(here) == c.stand(borrow) { return false }
+  }
+  return false
+}
+
+// Whether both highest words of [p] are plain, or have their sign turned: it takes that away.
+positional fn take_signs(c: &Edited.Code, uses: [u32], p: &Pair) -> bool {
+  let turned = is_turned(&c, p.x[3], uses)
+  if turned != is_turned(&c, p.y[3], uses) { return false }
+  if turned {
+    p.x[3] = c.stand(c.read_at(c.maker(p.x[3]), 0))
+    p.y[3] = c.stand(c.read_at(c.maker(p.y[3]), 0))
+    p.signed = true
+  }
+  return true
+}
+
+// Whether [value] is another one with its top bit turned, and nothing else reads it.
+positional fn is_turned(c: &Edited.Code, value: u32, uses: [u32]) -> bool {
+  let at = c.maker(value)
+  return c.step(at).op == .bits_xor and number_of(&c, c.read_at(at, 1)) == top_bit and is_alone(value, uses)
+}
+
+// Whether [at] asks if all of four words are the same, which [p] gets.
+positional fn is_same(c: &Edited.Code, at: u32, uses: [u32], p: &Pair) -> bool {
+  if number_of(&c, c.read_at(at, 1)) != 0 { return false }
+  // What is joined and not taken apart yet.
+  let left = stack([u32; 4])
+  var waiting: u32 in 0..=4 = 1
+  var found: u32 in 0..=4 = 0
+  left[0] = c.stand(c.read_at(at, 0))
+  while waiting > 0 bound 16 {
+    waiting = waiting - 1
+    let value = left[waiting]
+    let from = c.maker(value)
+    let op = c.step(from).op
+    if not is_alone(value, uses) or c.type(value) != Pir.single(kind = .u64) or found >= 4 { return false }
+    let x = c.stand(c.read_at(from, 0))
+    let y = c.stand(c.read_at(from, 1))
+    if op == .bits_xor {
+      p.x[found] = x
+      p.y[found] = y
+      found = found + 1
+    } else if op == .bits_or and waiting < 3 {
+      left[waiting] = x
+      left[waiting + 1] = y
+      waiting = waiting + 2
+    } else {
+      return false
+    }
+  }
+  if found != 4 or waiting != 0 { return false }
+  // Each word stands on the side of the address that the first one has there, and in its order.
+  let base = c.read_at(c.maker(p.x[0]), 0)
+  for k in 0..4 {
+    if c.read_at(c.maker(p.x[k]), 0) == base { continue }
+    let other = p.x[k]
+    p.x[k] = p.y[k]
+    p.y[k] = other
+  }
+  for k in 1..4 {
+    for back in 0..k {
+      let to = k - 1 - back
+      if place_of(&c, p.x[to]) <= place_of(&c, p.x[to + 1]) { break }
+      let (x, y) = (p.x[to], p.y[to])
+      p.x[to] = p.x[to + 1]
+      p.y[to] = p.y[to + 1]
+      p.x[to + 1] = x
+      p.y[to + 1] = y
+    }
+  }
+  return true
+}
+
+// Where the word [value] is read, behind its address.
+positional fn place_of(c: &Edited.Code, value: u32) -> i64 { return c.step(c.maker(value)).number }
+
+// Whether both numbers of [p] lie in memory, where nothing else reads their words, and nothing between the first load
+// and the last one can write there. All of them stand in the region of [at], in front of it.
+positional fn is_in_rows(c: &Edited.Code, at: u32, uses: [u32], p: Pair, ordered: bool) -> bool {
+  if not is_row(&c, at, uses, p.x, ordered) or not is_row(&c, at, uses, p.y, ordered) { return false }
+  var met: u32 = 0
+  var here = c.place(at).before
+  while here != nowhere bound nowhere {
+    let op = c.step(here).op
+    if any(for k in 0..4 { c.maker(p.x[k]) == here or c.maker(p.y[k]) == here }) { wrap(met += 1) }
+    if met == 8 { return true }
+    if met > 0 and op != .load and not Edited.is_expression(op) { return false }
+    here = c.place(here).before
+  }
+  return false
+}
+
+positional fn is_row(c: &Edited.Code, at: u32, uses: [u32], words: [u32; 4], ordered: bool) -> bool {
+  let first = c.maker(words[0])
+  for k in 0..4 {
+    let one = c.maker(words[k])
+    let step = c.step(one)
+    let fits = step.op == .load
+        and (not ordered or step.traits & .loose == .loose)
+        and step.extra.count == 0
+        and is_alone(words[k], uses)
+        and c.type(words[k]) == Pir.single(kind = .u64)
+        and c.place(one).region == c.place(at).region
+        and c.stand(c.read_at(one, 0)) == c.stand(c.read_at(first, 0))
+        and step.number == sat(c.step(first).number + 8 * i64(k))
+    if not fits { return false }
+  }
+  return true
+}
+
+// The four words as a vector, read where the last one of them was.
+positional fn row_of(c: &Edited.Code, at: u32, words: [u32; 4]) -> u32 {
+  var last = nowhere
+  var here = c.place(at).before
+  while here != nowhere and last == nowhere bound nowhere {
+    if any(for word in words { c.maker(word) == here }) { last = here }
+    here = c.place(here).before
+  }
+  let first = c.maker(words[0])
+  let type = Pir.vector(kind = .u64, lanes = 4)
+  let row = Pir.Step(op = .load, traits = c.step(first).traits, number = c.step(first).number)
+  return put(&c, last, row, [c.read_at(first, 0)], type, last)
+}
+
+positional fn marks(c: &Edited.Code, at: u32, op: Pir.Op, x: u32, y: u32) -> u32 {
+  let mask = put(&c, at, Pir.Step(op = op), [x, y], Pir.vector(kind = .u64, lanes = 4), at)
+  return put(&c, at, Pir.Step(op = .lanes_marks), [mask], Pir.single(kind = .u32), at)
+}
+
+// Whether the first number of [p] is the lesser one, in front of the step [at].
+positional fn less(c: &Edited.Code, at: u32, p: Pair) -> u32 {
+  let type = Pir.vector(kind = .u64, lanes = 4)
+  // The lanes are compared with a sign, so those without one are turned.
+  let signs = c.lanes_of(top_bit, type)
+  if p.signed { let _ = c.numbers.set(index = signs.at + 3, item = 0) }
+  let flip = put(&c, at, Pir.Step(op = .constant, extra = signs), c.no_values(), type, at)
+  let x = put(&c, at, Pir.Step(op = .bits_xor), [row_of(&c, at, p.x), flip], type, at)
+  let y = put(&c, at, Pir.Step(op = .bits_xor), [row_of(&c, at, p.y), flip], type, at)
+  let over = marks(&c, at, .lanes_above, x, y)
+  let under = marks(&c, at, .lanes_above, y, x)
+  return put(&c, at, Pir.Step(op = .less), [over, under], Pir.single(kind = .bool), at)
+}
+
+// The answer of [at], which asks whether both numbers of [p] are the same, or not.
+positional fn same(c: &Edited.Code, at: u32, p: Pair) -> u32 {
+  let common = marks(&c, at, .lanes_equal, row_of(&c, at, p.x), row_of(&c, at, p.y))
+  let whole = constant(&c, Pir.single(kind = .u32), 15, at)
+  // As an order it is a carry.
+  let op: Pir.Op = if c.step(at).op == .equal then .at_least else .less
+  return put(&c, at, Pir.Step(op = op), [common, whole], Pir.single(kind = .bool), at)
+}
+
+// ---- How often a comparison holds
+
+// Has [at] add what a comparison says, if it chooses by that alone between a number and one more. Returns whether it did.
+positional fn counts(c: &Edited.Code, at: u32, uses: [u32]) -> bool {
+  let step = c.step(at)
+  var nth: u32 = 0
+  var yes = c.stand(c.read_at(at, 1))
+  var no = c.stand(c.read_at(at, 2))
+  if step.op == .branch {
+    if step.other == 0 or not is_plain(&c, step.region) or not is_plain(&c, step.other) { return false }
+    // Of what it gives one number alone can depend on the way.
+    var differ: u32 = 0
+    for k in 0..c.give_count(at) {
+      if c.stand(c.end_read(step.region, k)) == c.stand(c.end_read(step.other, k)) { continue }
+      nth = k
+      wrap(differ += 1)
+    }
+    if differ != 1 { return false }
+    yes = c.stand(c.end_read(step.region, nth))
+    no = c.stand(c.end_read(step.other, nth))
+  } else if step.op != .select {
+    return false
+  }
+  let type = c.type(c.give_at(at, nth))
+  if type.lanes != 1 or (type.kind != .u32 and type.kind != .u64 and type.kind != .i64) { return false }
+  // Whether 1 more is what it takes where the comparison holds, and not where it does not.
+  var is_more = is_next(&c, yes, no)
+  if not is_more and not is_next(&c, no, yes) { return false }
+  let number = if is_more then no else yes
+  let own = c.maker(number)
+  if step.op == .branch and own != nowhere and (c.within(own, step.region) or c.within(own, step.other)) {
+    return false
+  }
+  var asks = c.stand(c.read_at(at, 0))
+  if is_not(&c, asks) and is_alone(asks, uses) {
+    asks = c.stand(c.read_at(c.maker(asks), 0))
+    is_more = not is_more
+  }
+  let from = c.maker(asks)
+  let by = c.step(from)
+  let is_borrow = by.op == .subtract_borrow or by.op == .add_carry
+  let kind = c.type(c.read_at(from, 0))
+  let is_carry = kind.lanes == 1 and (kind.kind == .u64 or (kind.kind == .u32 and not is_borrow))
+  if not is_carry or (not is_borrow and (not by.op.is_comparison() or by.op == .equal or by.op == .unequal)) {
+    return false
+  }
+  // Another reader takes the flag, and the sum writes it.
+  if (uses[asks] else 1) > 1 { return false }
+  let truth = Pir.single(kind = .bool)
+  var made = nowhere
+  if is_borrow and not is_more {
+    // One more, and the carry taken away from that.
+    let all = constant(&c, type, if type.kind == .u32 then greatest(u32) else greatest(u64), at)
+    made = c.fresh(type, nowhere, "four", wrap(c.values.count))
+    let left = c.fresh(truth, nowhere, "four", wrap(c.values.count))
+    let _ = c.add(Pir.Step(op = .subtract_borrow, mark = step.mark), [number, all, asks], [made, left], at)
+  } else {
+    var holds = asks
+    if not is_borrow {
+      // It stands in front of the sum, by the two forms that leave a carry.
+      let op = if is_more then by.op else by.op.opposite()
+      let turns = op == .greater or op == .at_most
+      let x = c.read_at(from, if turns then 1 else 0)
+      let y = c.read_at(from, if turns then 0 else 1)
+      holds = put(&c, at, Pir.Step(op = if turns then op.mirrored() else op), [x, y], truth, at)
+    }
+    let one = put(
+      &c,
+      at,
+      Pir.Step(op = .select),
+      [holds, constant(&c, type, 1, at), constant(&c, type, 0, at)],
+      type,
+      at,
+    )
+    made = put(&c, at, Pir.Step(op = .add, mode = .wrap), [number, one], type, at)
+  }
+  for k in 0..c.give_count(at) { c.replace(c.give_at(at, k), if k == nth then made else c.end_read(step.region, k)) }
+  c.remove(at)
+  return true
+}
+
+// Whether [value] says that another truth value does not hold.
+positional fn is_not(c: &Edited.Code, value: u32) -> bool {
+  let at = c.maker(value)
+  let op = c.step(at).op
+  let is_truth = c.type(c.read_at(at, 0)) == Pir.single(kind = .bool)
+  return is_truth and (op == .complement or (op == .equal and number_of(&c, c.read_at(at, 1)) == 0))
+}
+
+// Whether [region] does nothing but work out a number.
+positional fn is_plain(c: &Edited.Code, region: u32) -> bool {
+  let last = c.ends(region).last
+  return all(for at in c.own(region) { at == last or c.step(at).op == .constant or c.step(at).op == .add })
+}
+
+// Whether [value] is 1 more than [number].
+positional fn is_next(c: &Edited.Code, value: u32, number: u32) -> bool {
+  let at = c.maker(value)
+  let step = c.step(at)
+  return step.op == .add
+      and step.mode != .saturate
+      and c.stand(c.read_at(at, 0)) == number
+      and number_of(&c, c.read_at(at, 1)) == 1
+}

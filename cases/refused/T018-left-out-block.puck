@@ -1,0 +1,6 @@
+module TooFewBesideABlock
+fn use(a: u32, b: u32, f: fn(a: u32) -> u32 = none) -> u32 {
+  if let g = f { return g(a = a) } else { return b }
+}
+// says T018 placeholder "an argument for `b`"
+fn call() -> u32 { return use(a = 1) }

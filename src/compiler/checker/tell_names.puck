@@ -649,6 +649,7 @@ const common_builtins: [[u8]] = [
   "store",
   "next_random",
   "random_at",
+  "rank",
 ]
 
 const plain_types: [[u8]] = [
@@ -886,9 +887,26 @@ export positional fn no_source(c: &Checking.Checking, node: u32) {
   }
 }
 
+/// Tells `N001` where [node] names the block that a call can leave out, in the version of the function without it.
+/// Returns whether it did.
+export positional fn left_out(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
+  let own = c.functions.get(c.function) else { return false }
+  if not own.is_bare_one or c.word(c.optional_block(own.node), 0) != text or not c.fault(node) { return false }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .N001,
+    at.start,
+    at.end,
+    "A call can leave `{a}` out, and then there is none here\nhelp: Open it with `if let`, and use the name from there in the part behind it.\nplaceholder: 0",
+    text,
+    "",
+  )
+  return true
+}
+
 /// Tells `N001` or `N008` when [node] names something missing or something that is not a value.
 export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  if not fault_here(&c, node) { return Checking.Found() }
+  if left_out(&c, node, c.tree.text_of(node)) or not fault_here(&c, node) { return Checking.Found() }
   let at = c.tree.span(node)
   let what = c.meant(node)
   let text = c.tree.text_of(node)
@@ -1060,7 +1078,7 @@ positional fn no_position(c: &Checking.Checking, node: u32, callee: u32) -> Chec
 
 /// Tells `N001` when calling an unknown function or `State()` / `random(...)`.
 export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
-  if not fault_here(&c, node) { return Checking.Found() }
+  if left_out(&c, callee, c.tree.text_of(callee)) or not fault_here(&c, node) { return Checking.Found() }
   let call_span = c.tree.span(node)
   let at = c.tree.span(callee)
   let name = c.tree.text_of(callee)
@@ -1267,7 +1285,7 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
 
 /// Tells `N008` when calling a module constant or `N010` when calling an unexported module function.
 export positional fn not_module_function(c: &Checking.Checking, node: u32, callee: u32) -> Checking.Found {
-  if not fault_here(&c, node) { return Checking.Found() }
+  if left_out(&c, callee, c.tree.text_of(callee)) or not fault_here(&c, node) { return Checking.Found() }
   let call_span = c.tree.span(node)
   let at = c.tree.span(callee)
   let full = c.tree.text_of(callee)
@@ -2021,7 +2039,7 @@ export positional fn not_value_function(
   own: u32,
   type: u32,
 ) -> Checking.Found {
-  if not fault_here(&c, node) { return Checking.Found() }
+  if left_out(&c, callee, c.tree.text_of(callee)) or not fault_here(&c, node) { return Checking.Found() }
   let call_span = c.tree.span(node)
   let mtok = select_member_token(&c, callee)
   let name = if c.kind(callee) == .Select then Records.selected(&c, callee) else c.tree.text_of(callee)

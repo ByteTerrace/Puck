@@ -774,6 +774,13 @@ export fn cores() -> u32 in 1.. {
   return max(sum(for word in firsts { popcount(word) }), 1)
 }
 
+/// Returns the hardware threads that this process may use, at least 1: two for each core of most processors.
+export fn threads() -> u32 in 1.. {
+  let own = stack([u64; most_threads / 64])
+  let _ = sys_syscall(204, 0, most_threads / 8, address(own))      // sched_getaffinity
+  return max(sum(for word in own { popcount(word) }), 1)
+}
+
 // Returns the first hardware thread of the core of [thread], or [thread] where the kernel does not say.
 positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads {
   let path = stack([u8; 80])
@@ -911,6 +918,19 @@ foreign sysv {
   // that call. Otherwise the action that was there before hears the signal. The default one ends the process, because the
   // instruction runs again.
   fn fault_signal(signal: i32, information: ptr, context: ptr) {
+    if signal == single_step {
+      let now = load(u64, context + stack_pointer_at)
+      // On the stack of the call Linux leaves out 128 bytes and overwrites what is behind them.
+      let is_there = u64(context) < now and now - u64(context) < 1 << 20
+      let is_ours = Faults.stepped(
+        thread = thread_id(),
+        stack = context + stack_pointer_at,
+        next = context + instruction_pointer_at,
+        flags = context + flags_at,
+        free = if is_there then 128 else 4096,
+      )
+      if is_ours { return }
+    }
     let fault = stack(Faults.Call)
     fault.thread = thread_id()
     fault.instruction = load(ptr, context + instruction_pointer_at)
@@ -950,6 +970,7 @@ foreign sysv { fn earlier_action(signal: i32, information: ptr, context: ptr) }
 const stack_pointer_at: u64 = 160
 const instruction_pointer_at: u64 = 168
 const error_at: u64 = 192
+const flags_at: u64 = 176
 struct Action {
   handler: ptr
   waiting: [u64; 16]   // the signals that wait while the handler runs
@@ -964,7 +985,9 @@ const stop_request: i32 = 10                // SIGUSR1, for [stop]
 const illegal_instruction: i32 = 4
 const arithmetic_exception: i32 = 8
 const segmentation_fault: i32 = 11
-const faulting: [i32] = [illegal_instruction, arithmetic_exception, segmentation_fault, 7]       // 7 is SIGBUS
+const single_step: i32 = 5                  // SIGTRAP
+// 7 is SIGBUS.
+const faulting: [i32] = [illegal_instruction, arithmetic_exception, segmentation_fault, single_step, 7]
 const quits: [i32] = [15, 2, 1]             // SIGTERM, SIGINT and SIGHUP
 
 // The handlers that the signals [faulting] had before [hear_faults].

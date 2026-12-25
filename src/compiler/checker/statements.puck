@@ -637,11 +637,15 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
 positional fn walk(c: &Checking.Checking, guards: &Lists.List(Guard), node: u32, first: u32, rest: Rest) {
   var at = first
   var now = rest
+  var behind = nowhere
   let around = c.draft.standing()
   while at != nowhere and c.goes_on() bound nowhere {
     let next = c.after(node, at)
     // Behind a `wait` a script goes on later.
     if c.dead and c.is_script { return }
+    // Of an `if` about the block that a call can leave out the other part may go on.
+    if c.dead and behind != nowhere and Leads.settled(&c, c.function, behind) != 0 { return }
+    behind = at
     if c.dead {
       TellResults.unreachable(&c, at)
       return
@@ -1209,7 +1213,10 @@ positional fn measured(c: &Checking.Checking, node: u32) {
   let call = Expressions.ungrouped(&c, last)
   let to = if c.kind(call) == .Invoke then Leads.target(&c, call) else Checking.Meaning()
   let own = c.called(c.test.of)
-  if to.means != own.means or to.at != own.at { TellDeclared.workload_call(&c, node, c.names.text(c.test.of)) }
+  let bare = (c.functions.get(own.at) else Checking.Function(outside = "")).bare
+  if to.means != own.means or (to.at != own.at and to.at != bare) {
+    TellDeclared.workload_call(&c, node, c.names.text(c.test.of))
+  }
   c.test.call = call
   let _ = Expressions.expression(&c, call, want)
   if c.goes_on() { leave(&c, c.number(.u32, 0, c.draft.here())) }
@@ -1623,7 +1630,32 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   c.merged.truncate(merged.at)
 }
 
+// Walks through the part of the `if` [node] that this version of the function has: which one that is hangs on the call
+// alone ([Versions.without]). [has] is what [Leads.settled] says of it.
+positional fn given_part(c: &Checking.Checking, node: u32, has: u32 in 1..=2) {
+  let part = c.part(node, has)
+  if part == nowhere { return }
+  let meanings = c.meanings.count
+  if has == 1 {
+    let asked = c.part(node, 0)
+    let value = c.first(asked)
+    let what = c.meant(value)
+    let name = c.name(c.word(asked, 1))
+    c.note(value, what)
+    if not c.is_free(name) { TellDeclared.duplicate_name(&c, asked, c.names.text(name)) }
+    if not c.goes_on() { return }
+    if name != c.name("_") { c.mean(name, .local, what.at) }
+  }
+  if c.kind(part) == .If { let _ = statement(&c, part) } else { block(&c, part) }
+  c.forget(meanings)
+}
+
 positional fn nested_if(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
+  let has = Leads.settled(&c, c.function, node)
+  if has != 0 {
+    given_part(&c, node, has)
+    return
+  }
   let asked = c.part(node, 0)
   let binds = c.kind(asked) == .Let
   let own = if binds then asked_for(&c, asked) else Asked()
@@ -2248,6 +2280,12 @@ positional fn beyond(c: &Checking.Checking, node: u32) -> bool depth Checking.mo
 
 // Walks both ways of the `if` [node], of whose condition nobody knows what it is.
 positional fn either_way(c: &Checking.Checking, node: u32) {
+  let has = Leads.settled(&c, c.function, node)
+  if has != 0 {
+    c.why = .none
+    given_part(&c, node, has)
+    return
+  }
   c.why = .none
   let ask = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
   let merged = written(&c, node, c.tree.node(node).next, nowhere)

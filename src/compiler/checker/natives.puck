@@ -337,9 +337,10 @@ export positional fn counted(
   return Numbers.counted(&c, op, Numbers.converted(&c, a, plain, .wrap, node))
 }
 
-/// The steps of the fixed-point number [a], or the number of [kind] that has [a] steps.
+/// The steps of the fixed-point number [a], or the number of [kind] that has [a] steps. Of a `float32` they are its
+/// bits.
 export positional fn raw(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
-  let from: Kinds.Kind = if kind == .i64 then .fixed64 else .i64
+  let from: Kinds.Kind = if kind == .i64 then .fixed64 else if kind == .float32 then .u32 else .i64
   return Fixed.raw(&c, if Numbers.is_bare(a) then Numbers.settled(&c, a, from, node) else a, kind, node)
 }
 

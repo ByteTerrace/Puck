@@ -1,0 +1,67 @@
+// `rank` gives a word for each value, in the order of the values: for numbers with and without a sign, for fixed-point
+// numbers, truth values and the variants of an enum. The checker writes it out where it knows the type, and a later pass
+// for each type that a call puts in place of an open one. Both have to say the same.
+module RanksOfValues
+
+enum Way: i8 { back = -3 stay = 0 on = 4 }
+
+positional fn rank_of(it: T) -> u64 where T in any { return rank(it) }
+
+// The ends of the type, what lies beside them and around zero, or a drawn number.
+fn edge(k: u32, drawn: T) -> T where T in integer {
+  return match k {
+    0 { least(T) }
+    1 { least(T) + 1 }
+    2 { greatest(T) }
+    3 { greatest(T) - 1 }
+    4 { 0 }
+    5 { 1 }
+    6 { wrap(T(0) - 1) }
+    7 { wrap(T(1) << (bits(T) - 1)) }
+    else { drawn }
+  }
+}
+
+// Whether [a] and [b] and their words are in one order, and the least value has the least word.
+fn agrees(a: T, b: T) -> bool where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  return (a < b) == (rank(a) < rank(b))
+      and (a == b) == (rank(a) == rank(b))
+      and rank(a) == rank_of(a)
+      and rank(least(T)) == 0
+}
+
+property(a: T, b: T) {
+  for i in 0..9 { for j in 0..9 { agrees(a = edge(k = i, drawn = a), b = edge(k = j, drawn = b)) } }
+}
+
+fn agree_fixed(a: fixed64, b: fixed64) -> bool {
+  return (a < b) == (rank(a) < rank(b)) and (a == b) == (rank(a) == rank(b)) and rank(a) == rank_of(a)
+}
+
+property(a: i64, b: i64) {
+  for i in 0..9 {
+    for j in 0..9 { agree_fixed(a = from_raw(edge(k = i, drawn = a)), b = from_raw(edge(k = j, drawn = b))) }
+  }
+}
+
+fn agree_unit(a: unit64, b: unit64) -> bool {
+  return (a < b) == (rank(a) < rank(b)) and (a == b) == (rank(a) == rank(b)) and rank(a) == rank_of(a)
+}
+
+property(a: unit64, b: unit64) {
+  agree_unit(a = a, b = b)
+  agree_unit(a = a, b = a)
+}
+
+positional fn next(of: Way) -> Way { return match of { back { .stay } stay { .on } on { .back } } }
+
+example {
+  rank(Way.back) < rank(Way.stay) and rank(Way.stay) < rank(Way.on)
+  rank(Way.back) == rank_of(Way.back) and rank(Way.on) == rank_of(Way.on)
+  rank(next(.back)) == rank(Way.stay)
+  rank(false) == 0 and rank(true) == 1 and rank_of(true) == 1 and rank_of(false) == 0
+  rank(-1i8) == 127 and rank_of(-1i8) == 127
+  // A limit of the number changes nothing.
+  let few: u32 in 3..9 = 5
+  rank(few) == 5 and rank_of(few) == 5
+}

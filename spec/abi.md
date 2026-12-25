@@ -50,6 +50,21 @@ Views, references and tick state use implicit pointers. See
 [raw modules](lang.md#5-node-and-stub-code) for source restrictions and
 [mapping](image.md#5-the-two-phase-map-hostmap) for enforcement.
 
+### Below the stack pointer
+
+Code that reads below `rsp` gets the right value unless the system writes there just then, so its result shows nothing.
+Three things stand against it, and each sees what the others do not:
+
+| What | Covers | Does not see |
+|---|---|---|
+| [`InFrame`](../src/compiler/in_frame.puck) | has the frame stand for every operation whose address can lead into it, also one that was read from memory or came back from a call | a mistake in itself |
+| `goes_back` in the [emitter](../src/compiler/emitter.puck) | follows such addresses through the registers on all ways of the finished code, and refuses that | an address that was read back from memory |
+| `puckc check --scribble` | overwrites the memory below `rsp` behind each instruction of the machine code, so a wrong read of any kind gives a wrong result | ways that no trial takes, what comes behind the first 20,000 instructions of a call, and inputs of a block behind the first four |
+
+Windows puts the state of the thread below `rsp` when it stops for an instruction, and writes only those parts of the
+vector registers that are in use: the others keep what was there. Linux leaves out 128 bytes.
+[What hears the step](../src/stub/faults.puck) overwrites all of that which holds nothing.
+
 ### Entry points
 
 | Export | Signature | Meaning |
@@ -98,7 +113,8 @@ off       field
 56        D   node plan           running node plan hash
 88        u32 n                   world count
 92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names,
-                                  bit 2 'network': the world in the window may send and get letters (spec/input.md §9); all other bits zero
+                                  bit 2 'network': the world in the window may send and get letters (spec/input.md §9),
+                                  bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7); all other bits zero
 96        u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
 104       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
 112       u32 g                   data that is given, at most 16

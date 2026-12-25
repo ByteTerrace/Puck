@@ -274,6 +274,7 @@ export positional fn across_packed(w: &WasmDesk.Work, step: Pir.Step) {
       if nth_size(kind) == 3 { one_by_one(&w, a, v, false) } else { for half in 0..2 { zeros_above(&w, a, half, v) } }
     }
     lanes_roots { one_by_one(&w, a, v, true) }
+    lanes_spread { for half in 0..2 { spread_bits(&w, a, half, v) } }
     lanes_reversed {
       let size: u32 = clamp(kind.bytes(), 1, 8)
       let held = w.scratch(.v128)
@@ -371,6 +372,47 @@ positional fn zeros_above(w: &WasmDesk.Work, a: u32, half: u32, v: u32) {
   w.op(.i16x8_extadd_pairwise_i8x16_u)
   w.op(.i32x4_extadd_pairwise_i16x8_u)
   w.set(to)
+}
+
+// A zero behind each bit of the lower half of each word: twice as many parts go apart in each step.
+positional fn spread_bits(w: &WasmDesk.Work, a: u32, half: u32, v: u32) {
+  let to = w.slot_of(v, half)
+  get_half(&w, a, half)
+  w.long(0xFFFFFFFF)
+  w.op(.i64x2_splat)
+  w.op(.v128_and)
+  w.set(to)
+  let masks = stack([
+    i64(0x0000FFFF0000FFFF),
+    0x00FF00FF00FF00FF,
+    0x0F0F0F0F0F0F0F0F,
+    0x3333333333333333,
+    0x5555555555555555
+  ])
+  for k in 0..5 {
+    w.get(to)
+    w.get(to)
+    w.word(16 >> k)
+    w.op(.i64x2_shl)
+    w.op(.v128_or)
+    w.long(masks[k])
+    w.op(.i64x2_splat)
+    w.op(.v128_and)
+    w.set(to)
+  }
+}
+
+/// Each `u32` of a vector of 16 bytes as a word.
+export positional fn widened(w: &WasmDesk.Work, step: Pir.Step) {
+  let a = w.operand(step, 0)
+  let made: &[WasmDesk.Slot] = w.room.zeros(4)
+  for k in 0..length(made) {
+    made[k] = w.scratch(.i64)
+    w.get(w.lane_of(a, k).low)
+    w.widen(false)
+    w.set(made[k])
+  }
+  pack(&w, step.results.at, made)
 }
 
 // The square roots of the lanes, rounded down, or the zero bits from the top of each word, one after the other.

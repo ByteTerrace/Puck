@@ -1080,6 +1080,13 @@ export fn cores() -> u32 in 1.. {
   return max(count(for i in 0..length(used) where used[i].relation == is_core and used[i].threads & own != 0), 1)
 }
 
+/// Returns the hardware threads that this process may use, at least 1: two for each core of most processors.
+export fn threads() -> u32 in 1.. {
+  let masks = stack(16)
+  let _ = GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8)
+  return max(popcount(load(u64, masks)), 1)
+}
+
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
 
@@ -1156,10 +1163,38 @@ export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(qui
 // Offsets in CONTEXT (winnt.h).
 const stack_pointer_at: u64 = 152
 const instruction_pointer_at: u64 = 248
+const flags_at: u64 = 68
+const context_bytes: u64 = 1232               // Behind it is a CONTEXT_EX.
 // Exception codes (winnt.h).
 enum Exception: u32 {
   access_violation = 0xC0000005 in_page_error = 0xC0000006 illegal_instruction = 0xC000001D guard_page = 0x80000001
   integer_divide_by_zero = 0xC0000094 integer_overflow = 0xC0000095 privileged_instruction = 0xC0000096
+  single_step = 0x80000004
+}
+
+// The bytes of the parts 2 to 7 of the vector state (Intel SDM volume 1, 13.5), those of ISA 2 last.
+const part_bytes: [u64] = [256, 0, 0, 64, 512, 1024]
+
+// How many bytes below the stack pointer of the CONTEXT at [registers] Windows uses for nothing. The vector state comes
+// first there, with room for all of its parts, and only those in use are written. What is above the last of them
+// is free: up to 1.9 KB, and next to nothing where code of ISA 2 uses the last registers.
+fn free_below(registers: ptr) -> u64 {
+  // CONTEXT_XSTATE, and in the CONTEXT_EX the offset of the state from there.
+  if load(u32, registers + 48) & 0x40 == 0 { return 0 }
+  let more = registers + context_bytes
+  let state = more + load(i32, more + 16)
+  let used = load(u64, state)
+  // Others, as the shadow stack has one, lie behind those of the vectors.
+  if used >> 8 != 0 { return 0 }
+  let kept = load(u64, state + 8)
+  var end: u64 = 64
+  var last = end
+  for k in 0..length(part_bytes) {
+    if (kept >> (k + 2)) & 1 == 0 { continue }
+    end = sat(end + part_bytes[k])
+    if (used >> (k + 2)) & 1 != 0 { last = end }
+  }
+  return sat(load(u64, registers + stack_pointer_at) - u64(state + last))
 }
 
 foreign win64 {
@@ -1170,13 +1205,23 @@ foreign win64 {
     let record = load(ptr, given)
     let registers = load(ptr, given + 8)
     let exception = Exception(load(u32, record)) else { return 0 }
+    if exception == .single_step {
+      let is_ours = Faults.stepped(
+        thread = thread_id(),
+        stack = registers + stack_pointer_at,
+        next = registers + instruction_pointer_at,
+        flags = registers + flags_at,
+        free = free_below(registers = registers),
+      )
+      return if is_ours then -1 else 0
+    }
     let fault = stack(Faults.Call)
     fault.thread = thread_id()
     fault.instruction = load(ptr, record + 16)
     fault.cause = match exception {
       access_violation, in_page_error, guard_page { .memory }
       integer_divide_by_zero, integer_overflow { .division }
-      illegal_instruction, privileged_instruction { .instruction }
+      illegal_instruction, privileged_instruction, single_step { .instruction }
     }
     if fault.cause == .memory {
       // ExceptionInformation: 1 for a write, and the address.

@@ -72,6 +72,9 @@ export struct Host {
   upper: bool          /// Whether the processor, or a browser, runs the code of the upper target.
   windows: bool
   native: bool         /// Whether to try the machine code of this processor.
+  /// How many instructions of a call run one at a time, or 0. Behind each of them the memory below the stack pointer is
+  /// overwritten: the system may do that whenever it stops the program, and nobody would see it.
+  steps: u64
   web: ptr             /// [TrialWeb.make], to try the WebAssembly too, or null.
   /// What code is told that asks the processor. It also says who made that and which one it is: the approximate steps
   /// of two makers give other floating-point numbers.
@@ -106,6 +109,8 @@ export struct Ended {
   stack: u64
   is_first: bool
   address: u64         /// Where the memory lies that the call could not use, for a fault of that kind.
+  steps: u64           /// [Host.steps].
+  is_cut: bool         /// Whether the call had more instructions than those.
 }
 
 /// The end of its pages at which a view lies: no byte behind it can be reached, or none in front of it.
@@ -196,6 +201,7 @@ export struct Code {
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
   c.system = address(by)
+  c.ended.steps = host.steps
   let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
   let target = Backend.Target(executable = true, platform = platform, upper = false)
   if not c.desk.open(target = target, by = &by) { return false }
@@ -220,6 +226,7 @@ export positional fn open_beside(c: &Code, of: &Code, seat: u32, room: &Supplies
   own.open(&room.from)
   c.ended.text = own.zeros(240)
   c.ended.seat = seat
+  c.ended.steps = c.host.steps
   for k in 0..of.images.count {
     let one = &of.images.used()[k] else { break }
     var base = one.base
@@ -472,6 +479,7 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   c.ended.way = .returned
   c.ended.count = 0
   c.ended.address = 0
+  c.ended.is_cut = false
   let one = &c.images.used()[image] else { return }
   let offset = one.offsets[nth] else 0
   if offset == 0 { return }

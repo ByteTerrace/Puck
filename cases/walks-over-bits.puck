@@ -1,0 +1,139 @@
+/// A walk over the bits of a word takes one away in each turn, so it needs no count of its turns to end within a
+/// `bound` of as many. A smaller `bound`, or a turn that can leave the word as it was, still ends the program or takes
+/// the `else`.
+module WalksOverBits
+
+const over: u64 = 7777
+
+// The places of the bits, each weighed with how many came before it.
+fn slow(w: u64, bits: u32 in 1..=64) -> u64 {
+  var sum: u64 = 0
+  var nth: u64 = 1
+  for i in 0..bits {
+    if (w >> i) & 1 == 1 {
+      wrap(sum += nth * i)
+      wrap(nth += 1)
+    }
+  }
+  return sum
+}
+
+fn all(w: u64) -> u64 {
+  var word = w
+  var sum: u64 = 0
+  var nth: u64 = 1
+  while word != 0 bound 64 else { return over } {
+    wrap(sum += nth * tzcnt(word))
+    wrap(nth += 1)
+    word = word & (word - 1)
+  }
+  return sum
+}
+fn all_small(w: u8) -> u64 {
+  var word = w
+  var sum: u64 = 0
+  var nth: u64 = 1
+  while word != 0 bound 8 else { return over } {
+    wrap(sum += nth * tzcnt(word))
+    wrap(nth += 1)
+    word = word & (word - 1)
+  }
+  return sum
+}
+fn all_signed(w: i32) -> u64 {
+  var word = w
+  var sum: u64 = 0
+  var nth: u64 = 1
+  while word != 0 bound 32 else { return over } {
+    wrap(sum += nth * tzcnt(word))
+    wrap(nth += 1)
+    word = word & wrap(word - 1)
+  }
+  return sum
+}
+
+// One turn less than there can be bits.
+fn all_but_one(w: u64) -> u64 {
+  var word = w
+  var nth: u64 = 0
+  while word != 0 bound 63 else { return over } {
+    wrap(nth += 1)
+    word = word & (word - 1)
+  }
+  return nth
+}
+
+// Leaves early, and goes on on two ways.
+fn until(w: u64, end: u32) -> u64 {
+  var word = w
+  var sum: u64 = 0
+  while word != 0 bound 100 else { return over } {
+    let at = tzcnt(word)
+    if at == end { break }
+    word = word & (word - 1)
+    if at & 1 == 0 { continue }
+    wrap(sum += at)
+  }
+  return sum
+}
+
+// A turn that finds `stays` takes nothing away.
+fn stuck(w: u64, stays: u32) -> u64 {
+  var word = w
+  var nth: u64 = 0
+  while word != 0 bound 64 else { return over } {
+    wrap(nth += 1)
+    if tzcnt(word) == stays { continue }
+    word = word & (word - 1)
+  }
+  return nth
+}
+
+// Goes on though the word may be empty.
+fn beyond(w: u64, turns: u64) -> u64 {
+  var word = w
+  var nth: u64 = 0
+  while nth < turns bound 64 else { return over } {
+    wrap(nth += 1)
+    word = word & wrap(word - 1)
+  }
+  return wrap(nth + word)
+}
+
+// The other bits stand still.
+fn others(w: u64, more: u64) -> u64 {
+  var word = w
+  var nth: u64 = 0
+  while word != 0 bound 64 else { return over } {
+    wrap(nth += 1)
+    word = (word & wrap(word - 1)) | more
+  }
+  return nth
+}
+
+property(w: u64, k: u32 in 0..64) {
+  let few = w & ~(w >> k)
+  all(w = w) == slow(w = w, bits = 64)
+  all(w = few) == slow(w = few, bits = 64)
+  all_small(w = wrap(u8(w))) == slow(w = w & 255, bits = 8)
+  all_signed(w = wrap(i32(few))) == slow(w = few & greatest(u32), bits = 32)
+  all_but_one(w = w) == (if popcount(w) == 64 then over else popcount(w))
+  until(w = w, end = 64) == sum(for i in 0..64 where i & 1 == 1 and (w >> i) & 1 == 1 { u64(i) })
+  stuck(w = few, stays = k) == (if (few >> k) & 1 == 1 then over else popcount(few))
+  others(w = few, more = 0) == popcount(few)
+}
+
+example {
+  let full = greatest(u64)
+  all(w = full) == slow(w = full, bits = 64)
+  all_small(w = 255) == slow(w = 255, bits = 8)
+  all_signed(w = -1) == slow(w = greatest(u32), bits = 32)
+  all_signed(w = least(i32)) == 31
+  all_but_one(w = full) == over
+  all_but_one(w = full - 1) == 63
+  all(w = 0) == 0
+  until(w = full, end = 3) == 1
+  beyond(w = 5, turns = 64) == 64
+  beyond(w = 5, turns = 65) == over
+  others(w = 3, more = 8) == over
+}

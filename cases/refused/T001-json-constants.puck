@@ -1,0 +1,16 @@
+module Wrong
+import Json
+export struct Thing { name: [u8] price: u32 in 0..=100 }
+// says T001 placeholder "wrong-prices.json:2:26: /1/price: `price` takes a whole number in 0..=100, and this is 101"
+const things: [Thing] = Json.constant(file("wrong-prices.json"))
+// says T001 placeholder "1:2: `prise` is no member that this has. Did you mean `price`?"
+const thing: Thing = Json.constant("{\"prise\": 1}")
+// says T001 placeholder "1:7: /1: A `,` or the end has to follow a value"
+const some: [u32; 2] = Json.constant("[1, 2 3]")
+// says T001 placeholder "1:1: This takes a list of 2 elements, and this is a list"
+const more: [u32; 2] = Json.constant("[1, 2, 3]")
+// says N004 placeholder "no file of this name lies beside the source"
+const text: [u8] = file("no-such-file.txt")
+// says N004 placeholder "from the folder of the source down"
+const other: [u8] = file("../T001-json-constants.puck")
+fn price() -> u32 { return things[0].price }

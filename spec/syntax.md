@@ -83,6 +83,9 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `[]T`, `Vec<T>`, `&mut T` | `[T]` to read, `&[T]` to write, `&T` for one thing to change |
 | `List<u32>` | `Lists.List(u32)` |
 | `fn f<T>(x: T)` | `fn f(x: T) where T in any`, or `in integer`, `in zeroed`, `in key` |
+| `JSON.parse(text)`, `serde`, `#[serde(rename = "by-id")]` | `r.read(&item)` of a `Json.Reader`, by the type of `item` alone, and `by_id: u32 as "by-id"` ([JSON](json.md)) |
+| `include_str!("a.txt")` | `const text: [u8] = file("a.txt")`, and `Json.constant(file("a.json"))` for a value |
+| `fn sort(v, less = null)`, an overload | `less: fn(a: T, b: T) -> bool = none`, and `if let rule = less { ... } else { ... }` in it. Only a block can be left out, and `rank(x)` gives a `u64` in the order of the type |
 | `items.map(x => x + 1)` | `[for x in items { x + 1 }]` in constants, a loop elsewhere |
 | `items.find(...)`, `indexOf`, `filter(...).length` | `first(for x in v where ...)`, `first_position(...)`, `count(...)`, `any(...)`, `all(for x in v { ... })` |
 | `_mm256_movemask_epi8(...)`, `_mm256_shuffle_epi8`, `vpcompressb` | `positions(for b in block where b == ',')`, `look_up(table, b & 15)`, `pack(to, block, chosen)` over [blocks](lang.md#blocks) |

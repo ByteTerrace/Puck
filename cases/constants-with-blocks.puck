@@ -38,7 +38,20 @@ fn twice(by: u32) -> u64 {
   return wrap(all * 1000 + times)
 }
 
+struct Held { all: [u32; 3] }
+
+// A struct in the frame of a function is worked out like its other variables.
+fn from_struct() -> u32 {
+  let s = stack(Held)
+  s.all[1] = 7
+  s.all[2] = s.all[1] + 1
+  return wrap(s.all[2] * 10 + s.all[0])
+}
+
+const eighty: u32 = from_struct()
+
 example { diagonal == 0x40201 }
+example { eighty == 80 }
 example { third == 0x0404040404040404 }
 example { sum == 10 }
 example { two == 18044 }

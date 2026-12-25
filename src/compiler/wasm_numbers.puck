@@ -453,7 +453,13 @@ export positional fn convert(w: &WasmDesk.Work, op: Pir.Op, from: Kinds.Kind, to
   }
   if op == .raw {
     w.get(x.low)
-    if from == .float32 { w.op(.i32_reinterpret_f32) } else { above_least(&w, to) }
+    if from == .float32 {
+      w.op(.i32_reinterpret_f32)
+    } else if to == .float32 {
+      w.op(.f32_reinterpret_i32)
+    } else {
+      above_least(&w, to)
+    }
     return
   }
   if to == .float32 {

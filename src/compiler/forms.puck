@@ -394,10 +394,15 @@ export enum Form: u16 {
   broad_less_if_over = 338
   whole_halves_turned = 339
   broad_bits_turned = 340
+  whole_widened = 341
+  whole_words_turned = 342
+  whole_named_bytes = 343
+  whole_named_shorts = 344
+  whole_named_lanes = 345
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 341
+export const named: u32 = 346
 
 positional struct Named { form: Form text: [u8] }
 
@@ -839,7 +844,12 @@ const texts: [Named] = [
   (.whole_less_if_over, "pmuludq.32 y b b; psubq.32 y a y; psrlq.32 y y 63; psubq.32 d b y"),
   (.broad_less_if_over, "pmuludq.64 y b b; psubq.64 y a y; psrlq.64 y y 63; psubq.64 d b y"),
   (.whole_halves_turned, "perm2i128.32 d a a 1"),
-  (.broad_bits_turned, "gf2p8affineqb.64 d a b 0")
+  (.broad_bits_turned, "gf2p8affineqb.64 d a b 0"),
+  (.whole_widened, "pmovzxdq.32 d a"),
+  (.whole_words_turned, "permq.32 d a 0x1B"),
+  (.whole_named_bytes, "permb.32 d a b"),
+  (.whole_named_shorts, "permw.32 d a b"),
+  (.whole_named_lanes, "permd.32 d a b")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
