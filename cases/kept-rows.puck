@@ -149,3 +149,34 @@ example {
   r.names[2] = Lists.List(memory = stack([[u8]; 2]))
   other_list(&r, "abc") == 'a'
 }
+
+struct Ledger { a: Arenas.Arena row: [[u8]; 3] }
+
+// The function puts memory into the row by a number that is not known itself, and writes one element again after that
+// ended.
+export positional fn again_by_itself(l: &Ledger, i: u32 in 0..3) -> u8 {
+  l.row[i] = room([u8; 4], &l.a.source) else { return 0 }
+  l.a.reset(0)
+  let new = room([u8; 4], &l.a.source) else { return 0 }
+  new[0] = 3
+  l.row[1] = new
+  return l.row[1][0]
+}
+
+// Each turn of a loop writes the element after the memory of the row ended.
+export positional fn again_in_turns(l: &Ledger, i: u32 in 0..3, n: u32, text: [u8]) -> u8 {
+  l.row[1] = text
+  for _ in 0..n {
+    l.row[i] = room([u8; 4], &l.a.source) else { return 0 }
+    l.a.reset(0)
+    l.row[1] = text
+  }
+  return l.row[1][0] else 0
+}
+
+example {
+  let l = stack(Ledger)
+  l.a.over(stack([u8; 64]))
+  again_by_itself(&l, 2) == 3
+  again_in_turns(&l, 0, 2, "abc") == 'a'
+}

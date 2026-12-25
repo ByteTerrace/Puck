@@ -36,11 +36,12 @@
 ///
 /// What may lead to several places leads to each of them: one with members is known by the place in it, as a
 /// [Sort.part], and an element by a number that is not known may be each one of its row. So what the members of a
-/// struct say of such an element they say of each, and what the function found in the row is over at each, but for one
-/// at which it has put another view since. What the view of such an element showed may be what each one by a number
-/// that is known showed: what lies in the one lies in the other ([Thing.twins]), and it is over where one of them is. A
-/// choice hangs on what it asked, and so does what ends by it or in one arm ([Hang]). Where that is asked again it is
-/// known which way it went, until a loop turns.
+/// struct say of such an element they say of each. What the function found in the row is over at each element but one
+/// at which it has put another view, and what was put there by such a number at each but one at which it has put
+/// another view since that ended ([Cell.is_clear]). What the view of such an element showed may be what each one by a
+/// number that is known showed: what lies in the one lies in the other ([Thing.twins]), and it is over where one of
+/// them is. A choice hangs on what it asked, and so does what ends by it or in one arm ([Hang]). Where that is asked
+/// again it is known which way it went, until a loop turns.
 ///
 /// A set of places is one number however many they are ([PlaceSets]). Where something is not followed to its end, that
 /// is a [Checking.Gap], and `puckc check` names the function: nothing is let go without a word.
@@ -142,6 +143,8 @@ struct Cell {
   is_old_over: bool = false  // Whether [over] is only so of what lay there from the start.
   is_new: bool = false
   when: u32 = 0
+  // Whether nothing became over in the row that this one element lies in since the function put a view there for sure.
+  is_clear: bool = false
   is_later: bool = false  // Whether a call may have put one there, of which the members of its struct say what it shows.
   // The same where nothing else is known of the place, so that the view is known as what lay there from the start.
   is_filled: bool = false
@@ -1415,7 +1418,8 @@ positional fn meet(c: &Checking.Checking, w: &Work, to: &State, from: &State, wh
     own.far = all.at
     own.over = all.over
     own.is_old_over = (was.over == 0 or was.is_old_over) and (one.over == 0 or one.is_old_over)
-    if own.is_old_over != was.is_old_over { more = true }
+    own.is_clear = was.is_clear and one.is_clear
+    if own.is_old_over != was.is_old_over or own.is_clear != was.is_clear { more = true }
     if own.over != 0 and (hangs or (if_ != 0 and (was.over == 0 or one.over == 0))) {
       let ours = hang_of(&to, own.of, own.at).if_
       let theirs = hang_of(&from, own.of, own.at).if_
@@ -1592,15 +1596,14 @@ positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen
   let first = if is_alone then cell_at(&w.now, of, at) else 0
   let has_any = twins != 0 or has_some(&w.now, of)
   let count = if not has_any or first == nowhere then 0 else if is_alone then 1 else w.now.cells.count
-  let is_put = not is_alone and is_put_at(&w, of, at)
   for x in 0..count {
     let one = &w.now.cells.used()[u64(first) + x] else { break }
     let is_twin = one.of != of
     if (is_twin and not w.sets.has(twins, one.of)) or not meets(&c, own, one.at, at) { continue }
     is_there = true
-    // What lay in a row when the function began does not lie at an element where it put another view since.
-    let over = if is_put and one.at != at and one.is_old_over then 0 else one.over
-    seen = either_of(&c, &w, seen, Seen(set = one.set, at = one.far, over = over))
+    // What was over in a row does not lie at an element where the function put another view after that.
+    let is_before = one.over != 0 and not is_twin and one.at != at and is_past(&w, of, at, one.is_old_over)
+    seen = either_of(&c, &w, seen, Seen(set = one.set, at = one.far, over = if is_before then 0 else one.over))
     if one.is_later { seen = either_of(&c, &w, seen, Seen(set = bit(lying(&c, &w, .later, one.of, one.at)))) }
     if is_twin { continue }
     if own.is_empty {
@@ -1620,11 +1623,24 @@ positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen
   return seen
 }
 
-// Whether this function put a view at the place [at] of [of] for sure since it began, at that one place alone.
-positional fn is_put_at(w: &Work, of: u32, at: u32) -> bool {
+// Whether what is over in a row of the thing [of], at each element, is not so of the place [at]: the function has put
+// another view at that one place for sure, and what is over is only what it found in the row ([is_found]), or nothing
+// there became over since.
+positional fn is_past(w: &Work, of: u32, at: u32, is_found: bool) -> bool {
   if is_row(at) { return false }
   let one = w.now.cells.get(cell_at(&w.now, of, at)) else { return false }
-  return one.is_new and one.when == 0
+  return one.is_new and one.when == 0 and (is_found or one.is_clear)
+}
+
+// Notes that what lies at each element of the row at [at] in the thing [of] is over anew: no element that the function
+// put a view at before is clear of that ([Cell.is_clear]).
+positional fn unclear(c: &Checking.Checking, w: &Work, of: u32, at: u32) {
+  if not is_row(at) { return }
+  let held = w.thing(of)
+  for k in 0..w.now.cells.count {
+    let one = &w.now.cells.used()[k] else { break }
+    if one.of == of and one.is_clear and meets(&c, held, one.at, at) { one.is_clear = false }
+  }
 }
 
 // Puts the view [seen] where [set] leads, [at] into that. Only a place that is one for sure is another one then.
@@ -1644,6 +1660,7 @@ positional fn store_at(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen:
   let sort = w.thing(one).sort
   if is_one and at & loose == 0 and at != anywhere and (sort == .own or sort == .param) {
     var own = Cell(of = one, at = at, set = seen.set, far = seen.at, over = seen.over, is_new = true, when = when)
+    own.is_clear = when == 0
     // What leads to itself is known by its place.
     let shown = whole(&w, own.set)
     if w.sets.common(shown, set) != 0 {
@@ -1669,6 +1686,7 @@ positional fn store_at(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen:
       own.is_filled = had.is_filled
       own.is_told = had.is_told
       own.is_old_over = had.is_old_over and seen.over == 0
+      own.is_clear = had.is_clear
       if had.is_new and had.when == 0 { own.when = 0 }
     } else {
       own.doubt = w.now.ended
@@ -1701,6 +1719,7 @@ positional fn add_to(c: &Checking.Checking, w: &Work, of: u32, at: u32, seen: Se
     w.gap = .place
     return
   }
+  if seen.over != 0 { unclear(&c, &w, of, at) }
   let place = cell_at(&w.now, of, at)
   if place == nowhere {
     add_cell(&c, &w.now, Cell(of = of, at = at, set = seen.set, far = seen.at, over = seen.over, doubt = w.now.ended))
@@ -2038,6 +2057,7 @@ struct Ending { pools: u64 = 0 gone: u64 = 0 by: u64 = 0 since: u32 = 0 }
 
 // Has what lies at the place [one] be over, [if_] that is so, or what lay there from the start if it [is_old].
 positional fn be_over(c: &Checking.Checking, w: &Work, one: &Cell, if_: u32, is_old: bool) {
+  if not is_old { unclear(&c, &w, one.of, one.at) }
   one.is_old_over = is_old and (one.over == 0 or one.is_old_over)
   let had = if w.now.hangs.count == 0 then 0 else hang_of(&w.now, one.of, one.at).if_
   if one.over != 0 and (had == 0 or had == if_) { return }
@@ -3012,9 +3032,8 @@ positional fn read_group(c: &Checking.Checking, w: &Work, by: u32, one: Checking
       let nth = nth_place(&c, own, first, one.mask, cell.at)
       if nth == nowhere { continue }
       if cell.over != 0 {
-        // What lay in a row when the function began is read only at an element where it put no other view since.
-        let is_found = cell.is_old_over and is_row(cell.at)
-        let late = if is_found then nth_found(&c, &w, of, first, one.mask, cell.at) else nth
+        // What was over in a row is read only at an element where the function put no other view after that.
+        let late = if is_row(cell.at) then nth_late(&c, &w, of, first, one.mask, cell) else nth
         let spot = Checking.Spot(key = one.from.key, deep = one.from.deep, at = sat(one.from.at + 8 * (late % 256)))
         if late != nowhere { wrong(&c, &w, cell.over, by, .inside, spot) }
       }
@@ -3053,16 +3072,16 @@ positional fn nth_place(c: &Checking.Checking, own: Thing, first: u32, mask: u25
   return nowhere
 }
 
-// The same among the places where what the function found may still lie: those of the thing [of] at which it has not
-// put another view for sure.
-positional fn nth_found(c: &Checking.Checking, w: &Work, of: u32, first: u32, mask: u256, at: u32) -> u32 {
+// The same among the places of the thing [of] where what is over at [one], each element of a row, may lie: not those
+// at which the function put another view after that ([is_past]).
+positional fn nth_late(c: &Checking.Checking, w: &Work, of: u32, first: u32, mask: u256, one: Cell) -> u32 {
   let own = w.thing(of)
   var left = mask
   while left != 0 bound 256 {
     let nth: u32 = tzcnt(left)
     left = left & (left - 1)
     let place = shifted(first, 8 * nth)
-    if meets(&c, own, place, at) and not is_put_at(&w, of, place) { return nth }
+    if meets(&c, own, place, one.at) and not is_past(&w, of, place, one.is_old_over) { return nth }
   }
   return nowhere
 }
@@ -4125,7 +4144,9 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
         set_end(&c, &w.now, made, End(at = w.at, by = w.at))
         for x in 0..w.now.cells.count {
           if let cell = &w.now.cells.used()[x] {
-            if cell.over == 0 and w.sets.has(whole(&w, cell.set), made) {
+            if not w.sets.has(whole(&w, cell.set), made) { continue }
+            unclear(&c, &w, cell.of, cell.at)
+            if cell.over == 0 {
               cell.over = w.at
               cell.is_old_over = false
             }
