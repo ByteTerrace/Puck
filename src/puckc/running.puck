@@ -62,6 +62,7 @@ struct Options {
   prepares: bool
   network: bool
   given: Lists.List(Given)
+  kept: Lists.List(Given)
 }
 
 // Data that the worlds are given: how they call it, and the file or the words that it is.
@@ -752,16 +753,14 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.headless = true
     } else if word == "--frames" and number > 0 {
       to.frames = number
-    } else if word == "--data" or word == "--text" {
+    } else if word == "--data" or word == "--text" or word == "--keep" {
       let cut = first_position(for c in next where c == '=') else 0
       if cut == 0 or cut > 64 {
         let _ = Workspace.refuse(first = "`", second = word, third = "` takes a name, `=` and what it stands for")
         return false
       }
-      m.room.push(
-        &to.given,
-        Given(name = next[0..cut] else "", text = next[cut + 1..] else "", is_file = word == "--data"),
-      )
+      let one = Given(name = next[0..cut] else "", text = next[cut + 1..] else "", is_file = word == "--data")
+      if word == "--keep" { m.room.push(&to.kept, one) } else { m.room.push(&to.given, one) }
     } else if word == "--end" and next == "low" {
       to.low = true
     } else if word == "--end" and next == "web" {
@@ -1072,6 +1071,7 @@ positional fn play_in(
   other.close()
   watch.arena.close()
   if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
+  if o.kept.count != 0 { keep_exports(&m, &p, names, o.kept.used()) }
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
@@ -1163,6 +1163,35 @@ positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Builds.World], fami
     }
   }
   return false
+}
+
+// Writes what a world exports under a name of [kept] into the file that it says, as the last save has it, without the
+// zeros at its end.
+positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) {
+  for name in names {
+    let entry = stack(Installs.World)
+    if not entry_of(name.text, &entry) { continue }
+    let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
+    let s = stack(Sessions.Session)
+    if not s.open(by = &m.system) { return }
+    let bytes = m.read(m.room.joined([p.root, "/saves/", m.room.hex(c.snapshot)])) else ""
+    if Building.accept(&m, &s, name.text, m.room.hex(c.plan), p.objects)
+        and Images.digest(&m.room, bytes) == c.snapshot {
+      if let running = &s.running.used()[0] {
+        for one in running.plan.exports {
+          let file = first(for k in kept where k.name == one.key { k.text }) else { continue }
+          let all = Holdings.arena_of(bytes)[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
+          var end = length(all)
+          while end > 0 bound greatest(u32) {
+            if all[end - 1] != 0 { break }
+            end -= 1
+          }
+          if not m.write(file, all[0..end], false) { let _ = Workspace.cannot(&m, "write", file) }
+        }
+      }
+    }
+    s.close()
+  }
 }
 
 // Says what each world holds in its last save, and writes all of it to `state.txt`.
