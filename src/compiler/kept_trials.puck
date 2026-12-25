@@ -65,12 +65,24 @@ export struct Key { digest: [u8] = "" why: Why = .none }
 
 /// How the modules with blocks came out, and how many blocks they have.
 export struct Counts {
+  whole: u32         /// Modules that are known by the texts of all that they are made of ([KeptWholes]),
+  whole_blocks: u32
+  checked: u32       /// and those that were checked with their blocks instead.
+  merged: u32        /// Those whose code was put together with all that it calls, to try it or for the key of that.
   found: u32         /// Modules that are known to pass,
   found_blocks: u32
   tried: u32         /// and those that were tried.
   tried_blocks: u32
   asks: u32          /// Of these the ones without a key, by the reason ([Why]).
   lost: u32
+  remarked: u32      /// Modules that passed, and are not known by their texts since something was said of them,
+  open: u32          /// or since these texts do not say all ([KeptWholes]).
+}
+
+/// Counts a module that is known by its texts, with the blocks in [told].
+export positional fn count_whole(to: &Counts, told: Tried.Told) {
+  sat(to.whole += 1)
+  sat(to.whole_blocks += sat(sat(told.examples + told.properties) + told.identities))
 }
 
 /// Counts a module with the blocks in [told].
@@ -91,6 +103,14 @@ export positional fn count(to: &Counts, is_found: bool, why: Why, told: Tried.To
 export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
   return room.joined([
     "blocks: ",
+    room.decimal(of.whole_blocks),
+    " of ",
+    room.decimal(of.whole),
+    " modules known by their texts, ",
+    room.decimal(of.checked),
+    " checked with their blocks and ",
+    room.decimal(of.merged),
+    " put together; ",
     room.decimal(of.found_blocks),
     " of ",
     room.decimal(of.found),
@@ -102,7 +122,11 @@ export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
     room.decimal(of.asks),
     " ask for the processor or the time, ",
     room.decimal(of.lost),
-    " have code without a digest"
+    " have code without a digest; not kept by their texts: ",
+    room.decimal(of.remarked),
+    " with a remark, ",
+    room.decimal(of.open),
+    " whose texts do not say all"
   ])
 }
 
@@ -129,6 +153,13 @@ positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u32), bytes: [u8]
     for n in 0..4u32 { word = word | (u32(bytes[4 * k + n] else 0) << (8 * n)) }
     room.push(&to, word)
   }
+}
+
+/// What of [host] counts for a key, in memory of [room].
+export positional fn host_words(room: &Supplies.Supply, host: TrialCode.Host) -> [u32] {
+  let made = stack(Lists.List(u32))
+  put_host(&room, &made, host)
+  return made.used()
 }
 
 positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: TrialCode.Host) {
@@ -408,4 +439,6 @@ example {
   counts.count(true, .none, told)
   counts.count(false, .asks, told)
   counts.found == 1 and counts.found_blocks == 6 and counts.tried_blocks == 6 and counts.asks == 1
+  counts.count_whole(told)
+  counts.whole == 1 and counts.whole_blocks == 6 and counts.found == 1
 }
