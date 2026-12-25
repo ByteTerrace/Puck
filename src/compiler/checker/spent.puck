@@ -3893,6 +3893,31 @@ positional fn found_gone(c: &Checking.Checking, w: &Work, one: Checking.Told, se
   return gone
 }
 
+// Notes what the views showed from the start that lie in the things [set], at [first] and where [mask] has a bit from
+// there on: a thing each, so that it ends, and the place as one that may still hold it.
+positional fn note_places(c: &Checking.Checking, w: &Work, set: u64, first: u32, mask: u256) {
+  var left = known(&w, set)
+  while left != 0 bound nowhere {
+    let k = PlaceSets.head(left)
+    left = w.sets.tail(left)
+    let own = w.thing(k)
+    if own.sort != .param and own.sort != .own and not is_shown(own) { continue }
+    var bits = mask
+    for _ in 0..256 {
+      let far: u32 = if bits == 0 then 0 else 8 * tzcnt(bits)
+      let at = plus(first, far)
+      if at != anywhere and not is_vague(own, at) {
+        if cell_at(&w.now, k, at) == nowhere { add_cell(&c, &w.now, Cell(of = k, at = at, doubt = w.now.ended)) }
+        let cell = w.now.cells.get(cell_at(&w.now, k, at)) else Cell(of = k, at = at)
+        if is_old_view(&w, cell) { let _ = from_start(&c, &w, k, at) }
+      }
+      if bits == 0 { break }
+      bits = bits & (bits - 1)
+      if bits == 0 { break }
+    }
+  }
+}
+
 // The same for the things [set], as far into which as [at] says what the call is given leads.
 positional fn ending_in(
   c: &Checking.Checking,
@@ -3912,6 +3937,8 @@ positional fn ending_in(
     if since.at < 2 { note_ends(&c, &w, .ends, pools, since.when) }
     return Ending(pools = pools, since = since.at)
   }
+  // What the view at a place showed ends where nothing was read there yet: the place holds it still.
+  if one.from.deep == 1 and since.at == 0 { note_places(&c, &w, set, first, one.mask) }
   let gone = found_gone(&c, &w, one, set, at, first)
   var by: u64 = 0
   for k in 0..w.things.count {
