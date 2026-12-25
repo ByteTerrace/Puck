@@ -3010,6 +3010,25 @@ positional fn choice_of(
   node: u32,
   learnt: bool,
 ) -> Checking.Found {
+  let is_bare = Numbers.is_choice_of_bare(&c, one) and Numbers.is_choice_of_bare(&c, two)
+  let made = choice_between(&c, ask, one, two, yes, no, want, node, learnt)
+  if is_bare and made.gives == .value {
+    if let known = &c.draft.about.used()[made.value] { known.is_bare = true }
+  }
+  return made
+}
+
+positional fn choice_between(
+  c: &Checking.Checking,
+  ask: Checking.Found,
+  one: Checking.Found,
+  two: Checking.Found,
+  yes: u32,
+  no: u32,
+  want: Checking.Want,
+  node: u32,
+  learnt: bool,
+) -> Checking.Found {
   var a = one
   var b = two
   if not c.goes_on() { return Checking.Found() }

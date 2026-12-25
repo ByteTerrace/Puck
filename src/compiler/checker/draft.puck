@@ -40,6 +40,7 @@ export struct Known {
   asks: bool = false    /// Whether its step only runs where somebody asks for it, by what an operator is worth.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
   width_node: u32 = nowhere  /// The operation whose width matters if a later use widens this value.
+  is_bare: bool = false  /// Whether it is a choice between numbers without a type.
   is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it,
