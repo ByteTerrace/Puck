@@ -560,7 +560,8 @@ positional fn stand_all(k: &Walk, made: &Code, placed: [Assembler.Placed]) {
       stands = here
       ended = 0
     }
-    if stands == 0 and one.frame == 0 and writes_saved(one) {
+    // The start of a program for Linux calls without a frame, and nobody is there whose registers it would keep.
+    if length(k.operations) != 0 and stands == 0 and one.frame == 0 and writes_saved(one) {
       made.fault = .ways
       return
     }
