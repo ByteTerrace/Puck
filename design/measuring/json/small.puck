@@ -1,0 +1,162 @@
+/// Small documents, and one way to read them that is written by hand, for whoever compares:
+///
+///     puckc measure Small design/measuring/json src/std
+///     puckc measure Small.by_hand Small.read_item design/measuring/json src/std
+module Small
+import Json
+import Views
+
+/// A part of the small documents.
+export struct Item { id: u32 name: [u8] price: u32 in 0..=100 on: bool }
+/// A part of the small documents.
+export struct Size { x: fixed64 y: fixed64 }
+/// A part of the small documents.
+export struct Seller { name: [u8] city: [u8] since: u32 }
+/// A part of the small documents.
+export struct Full {
+  id: u32 name: [u8] price: u32 in 0..=100 on: bool tags: [[u8]] size: Size seller: Seller note: [u8] = ""
+}
+/// A part of the small documents.
+export struct Many { items: [Full] }
+
+/// 44 bytes.
+export const item: [u8] = "{\"id\":1234,\"name\":\"saw\",\"price\":5,\"on\":true}"
+/// 205 bytes.
+export const full: [u8] = "{\"id\":1234,\"name\":\"a long saw\",\"price\":5,\"on\":true,\"tags\":[\"wood\",\"metal\",\"tool\"],\"size\":{\"x\":12.5,\"y\":3},\"seller\":{\"name\":\"Ann Example\",\"city\":\"Somewhere\",\"since\":2019},\"note\":\"sold as it is, no returns\"}"
+/// One element of the document of 2 KB.
+export const one_of_many: [u8] = "{\"id\":1037,\"name\":\"thing number 1\",\"price\":7,\"on\":false,\"tags\":[\"a1\",\"wood\"],\"size\":{\"x\":1.5,\"y\":3},\"seller\":{\"name\":\"Ann\",\"city\":\"Somewhere\",\"since\":2001}}"
+
+struct Hand { text: [u8] at: u64 = 0 }
+
+fn after_blanks(h: &Hand) -> u8 {
+  let text = h.text
+  var at = h.at
+  while at < length(text) bound Views.most {
+    let c = text[at]
+    if c != ' ' and c != '\n' and c != '\t' and c != '\r' {
+      h.at = at
+      return c
+    }
+    at += 1
+  }
+  h.at = at
+  return 0
+}
+
+fn eat(h: &Hand, c: u8) -> bool {
+  if after_blanks(h = &h) != c { return false }
+  h.at = sat(h.at + 1)
+  return true
+}
+
+fn hand_text(h: &Hand) -> [u8]? {
+  if not eat(h = &h, c = '"') { return none }
+  let text = h.text
+  var at = h.at
+  while at < length(text) bound Views.most {
+    let c = text[at]
+    if c == '"' {
+      let own = h.text[h.at..at] else { return none }
+      h.at = at + 1
+      return own
+    }
+    if c == '\\' or c < ' ' { return none }
+    at += 1
+  }
+  return none
+}
+
+fn hand_number(h: &Hand) -> u32? {
+  let _ = after_blanks(h = &h)
+  let text = h.text
+  var at = h.at
+  var n: u32 = 0
+  while at < length(text) bound Views.most {
+    let digit: u8 = wrap(text[at] - '0')
+    if digit > 9 { break }
+    n = n * 10 + digit else { return none }
+    at += 1
+  }
+  if h.at == at { return none }
+  h.at = at
+  return n
+}
+
+fn hand_truth(h: &Hand) -> bool? {
+  let _ = after_blanks(h = &h)
+  if (h.text[h.at..][0..4] else "") == "true" {
+    h.at = sat(h.at + 4)
+    return true
+  }
+  if (h.text[h.at..][0..5] else "") == "false" {
+    h.at = sat(h.at + 5)
+    return false
+  }
+  return none
+}
+
+/// Reads [text] into [to] as somebody writes it by hand who needs only [Item]: byte by byte, without an escape in a
+/// text.
+export fn by_hand(text: [u8], to: &Item) -> bool {
+  let h = stack(Hand(text = text))
+  if not eat(h = &h, c = '{') { return false }
+  var seen: u32 = 0
+  while true bound 16 {
+    let name = hand_text(h = &h) else { return false }
+    if not eat(h = &h, c = ':') { return false }
+    if name == "id" {
+      to.id = hand_number(h = &h) else { return false }
+      seen = seen | 1
+    } else if name == "name" {
+      to.name = hand_text(h = &h) else { return false }
+      seen = seen | 2
+    } else if name == "price" {
+      let price = hand_number(h = &h) else { return false }
+      if price > 100 { return false }
+      to.price = price
+      seen = seen | 4
+    } else if name == "on" {
+      to.on = hand_truth(h = &h) else { return false }
+      seen = seen | 8
+    } else {
+      return false
+    }
+    if eat(h = &h, c = '}') { return seen == 15 and after_blanks(h = &h) == 0 }
+    if not eat(h = &h, c = ',') { return false }
+  }
+  return false
+}
+
+fn blank() -> Item { return Item(id = 0, name = "", price = 0, on = false) }
+
+/// Reads [text] by the type alone.
+export positional fn read_item(text: [u8], to: &Item) -> bool { return stack(Json.Reader(text = text)).read(&to) }
+
+example {
+  let one = stack(blank())
+  let other = stack(blank())
+  read_item(item, &one) and by_hand(text = item, to = &other) and one == other and one.id == 1234
+}
+
+workload() { read_item(item, &stack(blank())) }
+
+/// Does the same by hand.
+export positional fn read_by_hand(text: [u8], to: &Item) -> bool { return by_hand(text = text, to = &to) }
+
+workload() { read_by_hand(item, &stack(blank())) }
+
+/// Writes [value] into [to].
+export positional fn write_item(value: Item, to: &[u8]) -> bool { return stack(Json.Writer(to = &to)).write(value) }
+
+workload() { write_item(Item(id = 1234, name = "saw", price = 5, on = true), stack([u8; 64])) }
+
+/// Goes over [text] and keeps nothing.
+export positional fn check(text: [u8]) -> bool { return stack(Json.Reader(text = text)).check() }
+
+workload of_44() { check(item) }
+workload of_205() { check(full) }
+
+/// Takes one member out of [text].
+export positional fn look(text: [u8]) -> i128? { return Json.look(text).at_pointer("/seller/since").whole() }
+
+workload() { look(full) }
