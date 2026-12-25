@@ -406,8 +406,9 @@ positional fn scalar(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
       or step.op == .complement
       or (changes and whole and (from.is_integer() or from == .bool))
       or (whole and (step.op.within(.add, .multiply) or step.op.within(.least, .bits_xor)))
+      or (whole and (step.op == .shift_left or step.op == .shift_right))
   if not fits { return refuse(&b) }
-  if step.op.within(.add, .multiply) and step.mode == .proved { step.mode = .wrap }
+  if (step.op.within(.add, .multiply) or step.op == .shift_left) and step.mode == .proved { step.mode = .wrap }
   let here = b.to
   if b.ahead != nowhere { b.to = b.ahead }
   let made = put(&c, &b, step, reads.used(), c.type(value))
@@ -512,11 +513,76 @@ positional fn along(c: &Edited.Code, l: &Apart.Loop, b: &Block, condition: u32, 
   return if holds then x else y
 }
 
-// [value] shifted by a constant, or [Pir.nowhere] where lanes cannot.
-positional fn shifted(c: &Edited.Code, b: &Block, op: Pir.Op, value: u32, by: u32) -> u32 {
-  let bits = Facts.constant(&c, by) else { return refuse(&b) }
-  if bits < 0 or bits >= 8 * b.bytes { return refuse(&b) }
-  return two(&c, &b, op, value, number(&c, &b, b.lane, u128(max(bits, 0))))
+// [value] shifted by the count [by], or [Pir.nowhere] where lanes cannot. A count that is no constant is one for each
+// lane, for which lanes of 32 and 64 bits have an instruction, and on the upper target those of 16 bits too.
+positional fn shifted(c: &Edited.Code, l: &Apart.Loop, b: &Block, op: Pir.Op, value: u32, by: u32) -> u32 {
+  if let bits = Facts.constant(&c, by) {
+    if bits < 0 or bits >= 8 * b.bytes { return refuse(&b) }
+    return two(&c, &b, op, value, number(&c, &b, b.lane, u128(max(bits, 0))))
+  }
+  if not has_counts(&b) { return refuse(&b) }
+  return two(&c, &b, op, value, held_count(&c, &b, low(&c, &l, &b, by)))
+}
+
+// Whether there are shifts by a count for each lane.
+positional fn has_counts(b: &Block) -> bool { return b.bytes == 4 or b.bytes == 8 or (b.masks and b.bytes == 2) }
+
+// The lanes [counts], each of which is known to be less than the bits of a lane.
+positional fn held_count(c: &Edited.Code, b: &Block, counts: u32) -> u32 {
+  let ends = Spans.Span(at = c.numbers.count, count = 2)
+  c.room.push(&c.numbers, 0)
+  c.room.push(&c.numbers, 8 * clamp(b.bytes, 1, 8) - 1)
+  return put(&c, &b, Pir.Step(op = .prove, extra = ends), [counts], b.all)
+}
+
+// The lanes [value] rotated up by [by] each, or down.
+positional fn rotated(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32, by: u32, up: bool) -> u32 {
+  if not has_counts(&b) { return refuse(&b) }
+  let zero = all(&c, &b, 0)
+  let given = low(&c, &l, &b, by)
+  if b.masks and b.bytes >= 4 {
+    return two(&c, &b, .rotate_left, value, if up then given else two(&c, &b, .subtract, zero, given))
+  }
+  // What the one shift drops comes back by the other. By no bits both are the number itself.
+  let last = all(&c, &b, 8 * clamp(b.bytes, 1, 8) - 1)
+  let one = held_count(&c, &b, two(&c, &b, .bits_and, given, last))
+  let other = held_count(&c, &b, two(&c, &b, .bits_and, two(&c, &b, .subtract, zero, given), last))
+  let high = two(&c, &b, .shift_left, value, if up then one else other)
+  return two(&c, &b, .bits_or, high, two(&c, &b, .shift_right, value, if up then other else one))
+}
+
+// Half of the sum [value] of two numbers that lanes hold, rounded down, or up where the sum has one more, though lanes do
+// not hold the sum: the bits that both have, and half of those that one has. Anything else is [Pir.nowhere].
+positional fn mean_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> u32 {
+  var at = maker_past(&c, value)
+  var up = false
+  if not is_sum(&c, at) { return nowhere }
+  if (Facts.constant(&c, c.read_at(at, 1)) else 0) == 1 and is_sum(&c, maker_past(&c, c.read_at(at, 0))) {
+    at = maker_past(&c, c.read_at(at, 0))
+    up = true
+  }
+  let own = Bounds.between(0, b.top)
+  for v in c.reads(at) {
+    let range = l.facts.range(&c, v)
+    if range.is_empty() or not range.within(own) { return nowhere }
+  }
+  let x = exact(&c, &l, &b, c.read_at(at, 0))
+  let y = exact(&c, &l, &b, c.read_at(at, 1))
+  if b.unfit { return nowhere }
+  let half = two(&c, &b, .shift_right, two(&c, &b, .bits_xor, x, y), number(&c, &b, b.lane, 1))
+  if up { return two(&c, &b, .subtract, two(&c, &b, .bits_or, x, y), half) }
+  return two(&c, &b, .add, two(&c, &b, .bits_and, x, y), half)
+}
+
+// The step that makes [value], behind what only claims something of it.
+positional fn maker_past(c: &Edited.Code, value: u32) -> u32 {
+  var at = c.maker(value)
+  for _ in 0..4 { if c.step(at).op == .prove { at = c.maker(c.read_at(at, 0)) } }
+  return at
+}
+
+positional fn is_sum(c: &Edited.Code, at: u32) -> bool {
+  return c.step(at).op == .add and c.step(at).mode != .saturate and is_whole(c.type(c.result(at)))
 }
 
 positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> u32 {
@@ -590,12 +656,21 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     let range = l.facts.range(&c, value)
     if range.low.near() >= 0 and range.high.near() <= b.top { return low(&c, &l, &b, value) }
   }
-  if op == .shift_right and not type.kind.is_signed() { return shifted(&c, &b, op, exact(&c, &l, &b, x), y) }
+  if op == .shift_right and not type.kind.is_signed() {
+    if limit == 1 and type.kind.bytes() > b.bytes {
+      let mean = mean_of(&c, &l, &b, x)
+      if mean != nowhere { return mean }
+    }
+    return shifted(&c, &l, &b, op, exact(&c, &l, &b, x), y)
+  }
+  if whole and (op == .rotate_left or op == .rotate_right) and Facts.constant(&c, y) == none {
+    return rotated(&c, &l, &b, exact(&c, &l, &b, x), y, op == .rotate_left)
+  }
   if whole and op == .rotate_left and limit > 0 and limit < 8 * b.bytes {
     // Lanes only shift: what the one shift drops comes back by the other.
     let from = exact(&c, &l, &b, x)
     let back = number(&c, &b, b.lane, u128(max(8 * i128(b.bytes) - limit, 0)))
-    return two(&c, &b, .bits_or, shifted(&c, &b, .shift_left, from, y), two(&c, &b, .shift_right, from, back))
+    return two(&c, &b, .bits_or, shifted(&c, &l, &b, .shift_left, from, y), two(&c, &b, .shift_right, from, back))
   }
   if op == .convert or op == .wrap {
     let from = Bounds.whole(c.type(x)) else Bounds.between(0, 1)
@@ -673,7 +748,9 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
   if is_fixed(&c, &l, &b, value) {
     if type != b.lane { return spread(&c, &l, &b, value, .wrap) }
     // Lanes would work it out again in each block.
-    if op == .select or op == .complement { return exact(&c, &l, &b, value) }
+    if op == .select or op == .complement or op == .shift_left or op == .shift_right {
+      return exact(&c, &l, &b, value)
+    }
   }
   let whole = is_whole(type)
   // The low bits of a sum are those of the sum of low bits, with a sign or without.
@@ -688,7 +765,7 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
       or (plain and (op == .add or op == .subtract or (op == .multiply and multiplies))) {
     return two(&c, &b, op, low(&c, &l, &b, x), low(&c, &l, &b, y))
   }
-  if op == .shift_left { return shifted(&c, &b, op, low(&c, &l, &b, x), y) }
+  if op == .shift_left { return shifted(&c, &l, &b, op, low(&c, &l, &b, x), y) }
   if op == .multiply { return refuse(&b) }
   if op == .negate and whole { return two(&c, &b, .subtract, all(&c, &b, 0), low(&c, &l, &b, x)) }
   if op == .complement and whole { return two(&c, &b, .bits_xor, low(&c, &l, &b, x), all(&c, &b, b.top)) }
@@ -876,7 +953,11 @@ positional fn ordered(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) ->
     return extreme(&c, &b, .greatest, from, less)
   }
   if op == .shift_right {
-    let bits = Facts.constant(&c, y) else { return refuse(&b) }
+    let bits = Facts.constant(&c, y) else {
+      // Lanes of 64 bits have it on the upper target alone.
+      if not has_counts(&b) or (b.bytes == 8 and not b.masks) { return refuse(&b) }
+      return two_signed(&c, &b, Pir.Step(op = op), from, held_count(&c, &b, low(&c, &l, &b, y)))
+    }
     if bits < 0 or b.bytes == 1 { return refuse(&b) }
     let by = u32(clamp(bits, 0, 8 * i128(clamp(b.bytes, 1, 8)) - 1))
     return shifted_signed(&c, &b, from, by)

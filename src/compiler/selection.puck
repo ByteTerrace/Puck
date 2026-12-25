@@ -2023,11 +2023,21 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   }
   if op.is_binary() {
     if own.kind.is_signed() and s.select_broad_signed(step, own) { return true }
+    if op == .rotate_left and own.kind.bytes() >= 4 {
+      s.give_broad(value, kind, .rotate_each, 0, [s.broad(a, own), s.broad(b, own)])
+      return true
+    }
     let how = vector_form(if op == .multiply and kind == .u64 then .i32 else kind, op, step.mode) else {
       s.fault = .kind
       return true
     }
     if op == .shift_left or op == .shift_right {
+      if s.type_of(b).lanes > 1 {
+        if kind == .u8 { s.fault = .kind }
+        let each: Operations.Vector = if op == .shift_left then .shift_left_each else .shift_right_each
+        s.give_broad(value, kind, each, 0, [s.broad(a, own), s.broad(b, own)])
+        return true
+      }
       let by = s.one(b)
       if not is_number(by) { s.fault = .kind }
       if kind == .u8 {
@@ -2165,6 +2175,12 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     let held_sum = step.mode == .saturate and (kind == .u32 or kind == .u64)
     let works = form != none and not held_sum and (steady or not shift)
     let vector = form else .constant
+    if shift and s.type_of(b).lanes == type.lanes and u32(type.lanes) * type.kind.bytes() == 32 and type.lanes <= 8 {
+      // Each lane has a count of its own.
+      let each: Operations.Vector = if op == .shift_left then .shift_left_each else .shift_right_each
+      s.set(value, [s.pack(kind, each, 0, [s.whole(a, kind, type.lanes), s.whole(b, kind, type.lanes)])])
+      return true
+    }
     if works {
       let left = s.whole(a, kind, type.lanes)
       if shift and kind == .u8 {
@@ -2447,6 +2463,10 @@ positional fn select_signed(s: &Work, step: Pir.Step) -> bool {
   let how = signed_form(op, step.mode) else { return false }
   let x = s.whole(a, kind, type.lanes)
   if op == .shift_right {
+    if s.type_of(b).lanes == type.lanes and type.kind == .i32 {
+      s.set(value, [s.pack(kind, .shift_right_each_signed, 0, [x, s.whole(b, kind, type.lanes)])])
+      return true
+    }
     if s.type_of(b).lanes != 1 or not is_number(s.one(b)) or kind == .u8 { return false }
     s.set(value, [s.pack(kind, how, wrap(i32(s.one(b).number)), [x])])
     return true
@@ -2493,6 +2513,10 @@ positional fn select_broad_signed(s: &Work, step: Pir.Step, own: Pir.Type) -> bo
   let x = s.broad(s.read_at(step, 0), own)
   let b = s.read_at(step, 1)
   if step.op == .shift_right {
+    if s.type_of(b).lanes > 1 {
+      s.give_broad(value, kind, .shift_right_each_signed, 0, [x, s.broad(b, own)])
+      return true
+    }
     if not is_number(s.one(b)) or kind == .u8 { s.fault = .kind }
     s.give_broad(value, kind, how, wrap(i32(s.one(b).number)), [x])
     return true

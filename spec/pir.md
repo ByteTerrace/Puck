@@ -222,7 +222,9 @@ See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault r
 All four support `const load store add.wrap sub.wrap min max and or xor`
 and the `lanes.` operations above. The following limits apply to the
 additional operations Abreast emits directly. Shifts take a constant
-from zero up to but excluding the lane width in bits.
+from zero up to but excluding the lane width in bits, or lanes of the same type with a count
+for each. For the latter lanes have 32 or 64 bits, and those with a sign 32 on ISA 1. ISA 2 has 16 bits too, and
+`rotl` of lanes of 32 and 64 bits.
 
 | Vector | `add.sat sub.sat` | `mul.wrap` | `shl.wrap shr` |
 |---|---|---|---|
