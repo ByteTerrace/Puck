@@ -3,7 +3,9 @@
 /// Both ways refuse ill-formed text, a surrogate without its other half among it: a letter put in its place would name
 /// another file. Neither ends the text with a NUL.
 module Utf16
+import ByteBlocks
 import Utf8
+import Views
 
 // The scalars that one unit cannot hold take two surrogates. The first has the upper half of the 20 bits that are left
 // when this many are subtracted, and the second the lower half (RFC 2781, section 2.1).
@@ -30,6 +32,22 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   var at: u32 = 0
   var n: u32 = 0
   while at < length(text) bound greatest(u32) {
+    // Four letters of ASCII at a time.
+    if at + 4 <= length(text) and n + 4 <= length(to) {
+      let four = load(u32, text[at..])
+      if four & 0x80808080 == 0 {
+        store(u64, to[n..], ByteBlocks.spread(four))
+        wrap(at += 4)
+        wrap(n += 4)
+        continue
+      }
+    }
+    if text[at] < 0x80 {
+      to[n] = text[at] else { return none }
+      wrap(at += 1)
+      wrap(n += 1)
+      continue
+    }
     let one = Utf8.decode(bytes = text, at = at)
     if not one.valid { return none }
     wrap(at += one.length)
@@ -48,12 +66,37 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   return to[0..n]
 }
 
+// Names in ASCII.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 31])
+  for i in 0..31 { text[i] = 'a' + u8(i % 26) }
+  from_utf8(text = text[0..n], to = stack([u16; 64]))
+}
+
 /// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short. Then
 /// [to] begins with the scalars before that place, each whole, and is as it was behind them.
 export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
   var n: u32 = 0
   var high: u32 = 0      // the first half of a pair that waits for its second, or 0
-  for unit in units {
+  var at: u64 = 0
+  while at < length(units) bound Views.most {
+    // Four letters of ASCII at a time.
+    if at + 4 <= length(units) and high == 0 and n + 4 <= length(to) {
+      let four = load(u64, units[at..])
+      if four & 0xFF80FF80FF80FF80 == 0 {
+        store(u32, to[n..], ByteBlocks.narrowed(four))
+        at += 4
+        wrap(n += 4)
+        continue
+      }
+    }
+    let unit = units[at]
+    at += 1
+    if unit < 0x80 and high == 0 {
+      to[n] = u8(unit) else { return none }
+      wrap(n += 1)
+      continue
+    }
     let second = unit >= seconds and unit < seconds_end
     if second != (high != 0) { return none }
     if unit >= firsts and unit < seconds {
@@ -68,6 +111,13 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
   }
   if high != 0 { return none }
   return to[0..n] else none
+}
+
+// Names in ASCII.
+workload(n: u32 in 1..=31) {
+  let units = stack([u16; 31])
+  for i in 0..31 { units[i] = 'a' + u16(i % 26) }
+  to_utf8(units = units[0..n], to = stack([u8; 64]))
 }
 
 const some: [u16] = [0xE9, 0x65E5, 0xD83D, 0xDE00, '.']

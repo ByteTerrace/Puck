@@ -17,8 +17,7 @@ export enum Mark: u32 {
   untaken = 6          /// or where it does not.
   usual = 7            /// The label of the operation [Said.number], whose usual turns are known.
   width = 8            /// The instruction takes as long as [Said.number] bits do.
-  leave = 9            /// The function gives its frame back in front of this.
-  aside = 10           /// The code of the operation [Said.number] behind the function begins.
+  aside = 9            /// The code of the operation [Said.number] behind the function begins.
 }
 
 /// A mark in front of an instruction.

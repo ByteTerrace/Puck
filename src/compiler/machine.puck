@@ -47,6 +47,8 @@ export flags Trait: u8 {
   moves = 1            /// It can stand elsewhere among steps like it: it only works out what it defines.
   beside = 2           /// It stays behind the step before it, whose flags it takes: it compares nothing itself.
   reads = 4            /// It reads memory that other threads write, so that such reads stay in their order.
+  /// It stands around the part of the function that calls, on a way that can come to its end without that part.
+  around = 8
 }
 
 /// What a step asks for one of its operands.
