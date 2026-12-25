@@ -283,8 +283,9 @@ export positional fn statement_at(s: &Sessions.Session, m: &Pir.Module, placed: 
   return nowhere
 }
 
-/// `puckc ask <Module.function> --code [--upper]`: the machine code of a function beside its source.
-export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
+/// `puckc ask <Module.function> --code [--called] [--upper]`: the machine code of a function beside its source,
+/// compiled standalone or, if [called] says so, as a program has it that calls it ([Priced.make_called]).
+export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool, called: bool) -> u32 {
   let asked = (words[0] else Shell.Path()).text
   var dot: u64 = 0
   for k in 0..length(asked) { if asked[k] == '.' and dot == 0 { dot = k } }
@@ -328,20 +329,26 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   if not p.open(&m.system) { return 1 }
   let pools = stack(CallRecords.Pools)
   let with = stack(Worlds)
-  if pools.open(&m.system) {
+  // What the records and a `workload` say is of the function by itself.
+  if not called and pools.open(&m.system) {
     Codes.read_records(&m, &pools)
     ask_worlds(&s, &pools, part, module, function, upper, &with)
   }
   let blocks = stack(Lists.List(Workloads.Block))
-  Workloads.run(&s, part, &m.system, upper, false, plain(name), &blocks)
+  if not called { Workloads.run(&s, part, &m.system, upper, false, plain(name), &blocks) }
   let again = Codes.function(&s, part, name) else { return 1 }
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = again
-  if not b.open(&m.system, upper) or not b.make(&m.system, &s.merge.to, roots, false) {
-    return Workspace.refuse(first = b.trouble(), second = "", third = "")
+  let is_made = b.open(&m.system, upper)
+      and (if called then b.make_called(&m.system, &s.merge.room, &s.merge.to, again)
+          else b.make(&m.system, &s.merge.to, roots, false))
+  if not is_made {
+    let trouble = b.trouble()
+    let first = if trouble != "" then trouble else "a function that is given functions has no code of its own"
+    return Workspace.refuse(first = first, second = "", third = "")
   }
-  say_listing(&p, &s, &b, &pools, with, blocks.used(), part, module, function, again)
+  say_listing(&p, &s, &b, &pools, with, blocks.used(), part, module, function, again, called)
   Shell.say(p.text.used())
   b.close()
   s.close()
@@ -359,6 +366,7 @@ positional fn say_listing(
   module: [u8],
   function: [u8],
   symbol: u32,
+  called: bool,
 ) {
   let place = b.place(symbol) else { return }
   let placed = &b.linked.functions.used()[place] else { return }
@@ -376,15 +384,17 @@ positional fn say_listing(
   p.write(".")
   p.write(function)
   p.write(if b.upper then " for the upper target (Zen 4)" else " for the baseline target (Zen 2)")
-  p.write(", compiled standalone: ")
+  p.write(if called then ", as a program has it that calls it: " else ", compiled standalone: ")
   p.write_number(bytes)
   p.write(if bytes == 1 then " byte, " else " bytes, ")
   p.write_number(steps.count)
   p.write(if steps.count == 1 then " instruction; usual " else " instructions; usual ")
   write_price(&p, &b, price)
   if is_unknown { p.write(" (below, loops with unknown trip counts assume 100 iterations)") }
-  p.write("; its code with what it calls is ")
-  Codes.write_identity(&p, &b.linked)
+  if not called {
+    p.write("; its code with what it calls is ")
+    Codes.write_identity(&p, &b.linked)
+  }
   p.write("\n")
   // What the line before says knows of no cases: a quotient has 10 bits, and of two ways nobody knows which is usual.
   for one in blocks {
@@ -426,7 +436,7 @@ positional fn say_listing(
       write_ratio(&p, u128(pool.calls) * with.time, max(u128(pool.ticks) * 1000, 1), 2)
       p.write(" ns/tick)\n")
     }
-  } else {
+  } else if not called {
     p.write("No world call records call `")
     p.write(module)
     p.write(".")
