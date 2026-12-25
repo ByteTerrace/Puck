@@ -549,6 +549,9 @@ member](../cases/match-in-an-expression.puck). It runs where it stands and works
 out once what it asks. The place says its type, or else the first arm.
 Constants and the numbers of a type exclude it (`E002`).
 
+An arm can end with another `match`, or with an `if` that has an `else`. Their
+arms end in the same way, to [any depth](../cases/matches-in-arms.puck).
+
 An arm can have statements before its value. In the middle of an expression
 those run before all of it. So only names and numbers may stand in front of the
 `match`, no `and`, `or`, `if` or condition may decide whether it runs, and the

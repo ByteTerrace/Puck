@@ -16,6 +16,7 @@ import References
 import TellNames
 import TellTypes
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -303,29 +304,56 @@ export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
   return if c.kind(last) == .Match or c.kind(last) == .Block then last else nowhere
 }
 
-/// Whether [at] is the last statement of an arm of the `match` [node], whose value that arm has.
-export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
-  if c.kind(at) != .Value { return false }
+/// Whether the statement [at] has a way for each case: a `match`, or an `if` with an `else`. As the last statement of
+/// an arm it gives the value of that, and its own ways end as the arm does.
+export positional fn branches(c: &Checking.Checking, at: u32) -> bool {
+  return c.kind(at) == .Match or (c.kind(at) == .If and c.part(at, 2) != nowhere)
+}
+
+/// Whether [at] is the last statement of an arm of the `match` [node], or of a way through such a last statement.
+export positional fn ends(c: &Checking.Checking, node: u32, at: u32) -> bool {
   if c.kind(node) != .Match { return false }
-  var part = c.after(node, c.first(node))
-  while part != nowhere bound nowhere {
-    if last_of(&c, part) == at { return true }
-    part = c.after(node, part)
+  var whole = node
+  while branches(&c, whole) bound nowhere {
+    var part = c.after(whole, c.first(whole))
+    while part != nowhere and c.tree.node(part).next <= at bound nowhere { part = c.after(whole, part) }
+    if part == nowhere or part > at { return false }
+    whole = last_of(&c, part)
+    if whole == at { return true }
   }
   return false
 }
 
-/// The first arm of [node] that ends with a value, or [nowhere].
-export positional fn valued(c: &Checking.Checking, node: u32) -> u32 {
-  var part = c.after(node, c.first(node))
-  while part != nowhere and c.kind(last_of(&c, part)) != .Value bound nowhere { part = c.after(node, part) }
-  return part
+/// Whether [at] gives the value of the `match` [node].
+export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  return c.kind(at) == .Value and ends(&c, node, at)
 }
 
-/// The last statement of the arm [part], or [nowhere].
+/// The first arm of [node] that has a value on some way, or [nowhere].
+export positional fn valued(c: &Checking.Checking, node: u32) -> u32 {
+  return nested_valued(&c, node) else nowhere
+}
+
+positional fn nested_valued(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    let last = last_of(&c, part)
+    if c.kind(last) == .Value or (branches(&c, last) and valued(&c, last) != nowhere) { return part }
+    part = c.after(node, part)
+  }
+  return nowhere
+}
+
+/// The last statement of [part], an arm or a way of an `if`, or [nowhere].
 export positional fn last_of(c: &Checking.Checking, part: u32) -> u32 {
-  let block = c.child(part, .Block)
+  if c.kind(part) == .If { return part }
+  let block = if c.kind(part) == .Block then part else c.child(part, .Block)
   return c.part(block, max(c.count(block), 1) - 1)
+}
+
+/// The expression that the last statement [at] of an arm is, which for a `match` is all of it.
+export positional fn said_by(c: &Checking.Checking, at: u32) -> u32 {
+  return if c.kind(at) == .Value then c.first(at) else at
 }
 
 /// The value of the `match` that was worked out last.
@@ -347,11 +375,16 @@ export positional fn given(c: &Checking.Checking) -> Checking.Found {
 /// Whether each arm of the `match` [node] only says a value. Then [Expressions] works it out where it stands. The block
 /// of a call is walked when the whole expression was, and what an arm calls by a name is gone by then.
 export positional fn only_says(c: &Checking.Checking, node: u32) -> bool {
+  return nested_only_says(&c, node) else false
+}
+
+positional fn nested_only_says(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
   var part = c.after(node, c.first(node))
   while part != nowhere bound nowhere {
     let block = c.child(part, .Block)
     let one = c.first(block)
-    if c.count(block) != 1 or c.kind(one) != .Value or c.count(one) != 1 { return false }
+    let says = (c.kind(one) == .Value and c.count(one) == 1) or (c.kind(one) == .Match and only_says(&c, one))
+    if c.count(block) != 1 or not says { return false }
     let hands = any(for at in one..max(one, c.tree.node(one).next) { c.kind(at) == .Handed })
     if hands and names(&c, part) != 0 { return false }
     part = c.after(node, part)

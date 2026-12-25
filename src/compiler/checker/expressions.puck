@@ -2304,7 +2304,7 @@ positional fn arm_value(c: &Checking.Checking, all: &Arms, nth: u32) -> Checking
   let meanings = c.meanings.count
   Matches.narrow(&c, all.stretches, nth, all.own.one)
   bind_arm(&c, part, all.own.of)
-  let node = c.first(Matches.last_of(&c, part))
+  let node = Matches.said_by(&c, Matches.last_of(&c, part))
   let outer = Elses.aside(&c)
   let cuts = c.cuts
   c.cuts = false
@@ -6953,11 +6953,12 @@ positional fn has_signs(c: &Checking.Checking, node: u32) -> bool depth Checking
     let last = c.part(inner, wrap(first + 1))
     return (has_signs(&c, c.part(inner, first)) else false) and (has_signs(&c, last) else false)
   }
-  if kind != .Match { return false }
-  var part = Matches.valued(&c, inner)
+  if not Matches.branches(&c, inner) { return false }
+  var part = c.after(inner, c.first(inner))
   while part != nowhere bound nowhere {
     let last = Matches.last_of(&c, part)
-    if c.kind(last) == .Value and not (has_signs(&c, c.part(last, 0)) else false) { return false }
+    let gives = c.kind(last) == .Value or Matches.branches(&c, last)
+    if gives and not (has_signs(&c, Matches.said_by(&c, last)) else false) { return false }
     part = c.after(inner, part)
   }
   return true

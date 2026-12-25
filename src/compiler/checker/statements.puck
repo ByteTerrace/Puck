@@ -1870,9 +1870,28 @@ positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Foun
   Expressions.bind_arm(&c, part, of)
   nested_block(&c, c.child(part, .Block)) else { c.stop(.deep_statements, part) }
   c.forget(meanings)
-  let is_value = (c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)).node == node
-  if is_value and not c.dead and c.kind(Matches.last_of(&c, part)) != .Value {
-    TellTypes.empty_arm(&c, part)
+  let whole = (c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)).node
+  if not c.dead and (node == whole or Matches.ends(&c, whole, node)) { gives_one(&c, part) }
+}
+
+// Has the end of [part], an arm of a `match` that is a value or a way of an `if` there, give one. The arms of another
+// `match` are asked by themselves.
+positional fn gives_one(c: &Checking.Checking, part: u32) {
+  nested_gives_one(&c, part) else { c.stop(.deep_statements, part) }
+}
+
+positional fn nested_gives_one(c: &Checking.Checking, part: u32) depth Checking.most_nested bound Views.most {
+  let last = Matches.last_of(&c, part)
+  if c.kind(last) == .Value or c.kind(last) == .Match { return }
+  if not Matches.branches(&c, last) {
+    let goes = last != nowhere and (c.kind(last) == .Discard or (leaves(&c, last) else false))
+    if not goes { TellTypes.empty_arm(&c, part) }
+    return
+  }
+  var way = c.part(last, 1)
+  while way != nowhere bound nowhere {
+    gives_one(&c, way)
+    way = c.after(last, way)
   }
 }
 
