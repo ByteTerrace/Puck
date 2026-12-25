@@ -15,7 +15,7 @@ const settings: Settings = Json.constant("{\"scale\": 1.25e0, \"is_full\": true}
 const rows: [[u8; 3]; 2] = Json.constant("[[1,2,3],[4,5,6]]")
 const guards: [Guard] = Json.constant("[{\"sort\":\"tool\"},{\"sort\":{\"food\":3},\"at\":-1.5}]")
 const answer: u32 = Json.constant("4.2e1")
-const levels: [Level; 2] = Json.constant("[{\"name\":\"meadow\",\"size\":[8,6]},{\"size\":[4,4],\"name\":\"h\\u00f6hle\",\"seed\":18446744073709551615}]")
+const levels: [Level; 2] = Json.constant(file("json-files/levels.json"))
 
 fn price(of: Dish) -> u32 { return prices[of] }
 

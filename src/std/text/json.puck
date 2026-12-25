@@ -266,7 +266,8 @@ export positional fn into_list(r: &Reader, at: u64) -> u64 {
   if r.deep >= r.most_deep { return stop(&r, .deep, at) }
   r.deep += 1
   let next = past_blanks(&r, sat(at + 1))
-  return if next >= length(r.text) then stop(&r, .ended, next) else next
+  if next >= length(r.text) { return stop(&r, .ended, next) }
+  return if r.text[next] == '}' then stop(&r, .no_value, next) else next
 }
 
 /// Goes on behind an element that ends at [at]. Returns the place of the next one or of the `]`.
@@ -958,6 +959,9 @@ export positional fn written(w: &Writer) -> [u8]? {
   return w.to[0..w.used] else none
 }
 
+/// Ends a line, for JSON Lines: a value without an indent on each, which [read_next] reads one after the other.
+export positional fn end_line(w: &Writer) { w.used = put(&w, w.used, "\n") }
+
 /// Empties [w] for the next text.
 export positional fn clear(w: &Writer) {
   w.used = 0
@@ -1026,8 +1030,9 @@ export positional fn put_number(w: &Writer, at: u64, digits: [u8]) -> u64 {
 }
 
 // Writes the number that [digits] are as RFC 8785 has it, which is as the language JavaScript writes the nearest number
-// with 64 bits. Where that is another number, such as for one past 2^53, no program that reads the canonical form as it is
-// meant could give it back. So that is a fault, and such a number belongs into a text.
+// with 64 bits. A number with a point or an exponent is rounded to that, as long as it has no more than the 17 digits
+// that such a number needs at most. Any other that is not the same, such as a whole one past 2^53, is a fault and belongs
+// into a text: two documents that say different things would else have one form, and one signature.
 positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let own = Decimals.read(digits, 0)
   let bits = Decimals.bits_of(digits, own, Decimals.double) else {
@@ -1039,7 +1044,9 @@ positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let is_negative = own.is_negative and near.digits != 0
   let text = Decimals.written(near, is_negative, stack([u8; Texts.longest_number]))
   let again = Decimals.read(text, 0)
-  if own.is_cut or without_zeros(again) != without_zeros(own) { w.fault = .outside }
+  let is_rounded = any(for c in digits where c == '.' or c | 0x20 == 'e')
+  let is_short = own.digits < 100000000000000000 and not own.is_cut
+  if not (is_rounded and is_short) and (own.is_cut or without_zeros(again) != without_zeros(own)) { w.fault = .outside }
   return put(&w, at, text)
 }
 

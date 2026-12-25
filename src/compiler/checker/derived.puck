@@ -72,6 +72,11 @@ export positional fn stand_in(c: &Checking.Checking, at: u32, node: u32) -> u32 
   if not is_one(&c, whole) { return at }
   let types = &c.types[0] else { return at }
   let type = types.types(to.with)[0] else 0
+  // What the type is was told where it is wrong.
+  if type == 0 {
+    c.stop(.fault, node)
+    return nowhere
+  }
   let name = c.names.text(whole.name)
   for one in c.derived { if one.name == name and one.type == type { return c.meaning(c.name(one.made)).at } }
   let asks = stack(Work)
