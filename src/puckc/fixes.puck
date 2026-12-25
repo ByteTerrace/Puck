@@ -2,18 +2,15 @@
 raw module Fixes
 import Lists
 import OpenTexts
-import Said
 import Supplies
 import Texts
-
-const nowhere: u32 = greatest(u32)
 
 /// Answers with the fixes for what is wrong in the bytes from [start] to [end] of the document [of], and with one that
 /// makes all sure ones of the text at once. [kind] is the only sort that is asked for, if that says something.
 export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, kind: [u8]) -> bool {
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   let own = &d.document(of)[0] else {
-    d.write("]")
+    d.reply.write("]")
     return true
   }
   let r = &d.shell()[0].room
@@ -25,23 +22,23 @@ export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, 
       let one = all[k]
       if length(one.edits) == 0 or one.start > end or one.end < start { continue }
       // What nobody would write as it stands is no fix: the text is as it was then.
-      if not is_first { d.write(",") }
+      if not is_first { d.reply.write(",") }
       is_first = false
-      d.write("{\"title\":")
-      d.write_text(title(&r, text, one))
-      d.write(",\"kind\":\"quickfix\"")
-      if one.trust == .fix { d.write(",\"isPreferred\":true") }
-      d.write(",\"diagnostics\":[")
+      d.reply.write("{\"title\":")
+      d.reply.write_text(title(&r, text, one))
+      d.reply.write(",\"kind\":\"quickfix\"")
+      if one.trust == .fix { d.reply.write(",\"isPreferred\":true") }
+      d.reply.write(",\"diagnostics\":[")
       d.write_remark(text, all[k..])
-      d.write("],\"edit\":{\"changes\":{")
-      d.write_text(own.uri)
-      d.write(":[")
+      d.reply.write("],\"edit\":{\"changes\":{")
+      d.reply.write_text(own.uri)
+      d.reply.write(":[")
       d.write_edits(text, one.edits)
-      d.write("]}}}")
+      d.reply.write("]}}}")
     }
   }
   if kind != "" and not Texts.starts_with(text = kind, front = "source") {
-    d.write("]")
+    d.reply.write("]")
     return true
   }
   let sure = stack(Lists.List(OpenTexts.Edit))
@@ -51,14 +48,14 @@ export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, 
     if is_free { r.push_all(&sure, one.edits) }
   }
   if sure.count > 0 {
-    if not is_first { d.write(",") }
-    d.write("{\"title\":\"Make all sure fixes\",\"kind\":\"source.fixAll.puck\",\"edit\":{\"changes\":{")
-    d.write_text(own.uri)
-    d.write(":[")
+    if not is_first { d.reply.write(",") }
+    d.reply.write("{\"title\":\"Make all sure fixes\",\"kind\":\"source.fixAll.puck\",\"edit\":{\"changes\":{")
+    d.reply.write_text(own.uri)
+    d.reply.write(":[")
     d.write_edits(text, sure.used())
-    d.write("]}}}")
+    d.reply.write("]}}}")
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }
 

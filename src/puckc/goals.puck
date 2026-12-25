@@ -8,7 +8,6 @@ import Grammar
 import KeptModules
 import Lists
 import OpenTexts
-import Pir
 import Sessions
 import Shell
 import Supplies

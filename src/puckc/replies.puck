@@ -1,0 +1,134 @@
+/// The message that goes to an editor, by the Language Server Protocol, as it is written piece by piece, and places in
+/// a text as an editor counts them: lines and columns from 0, and columns in units of UTF-16. The module is raw because
+/// it knows a text by its address.
+raw module Replies
+import Excerpts
+import JsonRooms
+import Letters
+import Lists
+import Pages
+import Texts
+import Utf8
+import Views
+
+/// The message that is written, and those that others wait for behind it.
+export struct Reply {
+  pages: [Excerpts.Page; 3]
+  deep: u32            // How many of them are begun.
+  lined: u64           // The address of the text whose lines [starts] has, for the message under way.
+  lined_length: u64
+  starts: [u32]
+}
+
+/// Opens [r]. Returns `false` if the system gives no memory.
+export positional fn open(r: &Reply, by: &Pages.System) -> bool {
+  return all(for k in 0..length(r.pages) { r.pages[k].open(&by) })
+}
+
+positional fn page(r: &Reply) -> &[Excerpts.Page] where length(result) == 1 {
+  let at = clamp(r.deep, 1, 3)
+  return &r.pages[at - 1..at]
+}
+
+/// Begins a message. Another one may be under way, which goes on once this one is sent.
+export positional fn begin(r: &Reply) {
+  sat(r.deep += 1)
+  r.starts = []
+  r.lined = 0
+  let own = &page(&r)[0]
+  own.arena.reset(0)
+  own.room.open(&own.arena.source)
+  own.text = Lists.List(memory = [])
+  own.write("{\"jsonrpc\":\"2.0\",")
+}
+
+/// Ends it with a brace and sends it.
+export positional fn send(r: &Reply) {
+  let own = &page(&r)[0]
+  own.write("}")
+  if not own.room.short { Letters.send(own.text.used()) }
+  r.starts = []
+  r.lined = 0
+  sat(r.deep -= 1)
+}
+
+/// Puts [text] behind the message.
+export positional fn write(r: &Reply, text: [u8]) { page(&r)[0].write(text) }
+
+/// Puts [text] behind it as a string.
+export positional fn write_text(r: &Reply, text: [u8]) {
+  let own = &page(&r)[0]
+  JsonRooms.push_text(&own.text, JsonRooms.as_text(text, &own.room), &own.room)
+}
+
+/// Puts [number] behind it.
+export positional fn write_number(r: &Reply, number: u64) { page(&r)[0].write_number(number) }
+
+// Puts the place of the byte [at] of [text] behind it.
+positional fn write_place(r: &Reply, text: [u8], at: u32) {
+  let there = u64(address(text))
+  // One message has many places of one text.
+  if r.lined != there or r.lined_length != length(text) {
+    r.lined = there
+    r.lined_length = length(text)
+    r.starts = page(&r)[0].room.line_starts(text)
+  }
+  let line = line_in(r.starts, at)
+  let from = r.starts[line] else 0
+  write(&r, "{\"line\":")
+  write_number(&r, line)
+  write(&r, ",\"character\":")
+  write_number(&r, units(text[from..at] else ""))
+  write(&r, "}")
+}
+
+/// Puts the bytes [start] to [end] of [text] behind it as a range.
+export positional fn write_range(r: &Reply, text: [u8], start: u32, end: u32) {
+  write(&r, "{\"start\":")
+  write_place(&r, text, start)
+  write(&r, ",\"end\":")
+  write_place(&r, text, end)
+  write(&r, "}")
+}
+
+// ---- Places
+
+/// The line of the byte [at], from 0, of a text whose lines begin at [starts].
+export positional fn line_in(starts: [u32], at: u32) -> u32 {
+  return sat(u32(Views.partition_point(items = starts, before = (it) { it <= at })) - 1)
+}
+
+/// How many units of UTF-16 [text] has.
+export positional fn units(text: [u8]) -> u32 {
+  var count: u32 = 0
+  for c in text { if not Utf8.is_tail(c) { sat(count += if c >= 0xF0 then 2 else 1) } }
+  return count
+}
+
+example { units("aé😀") == 4 }
+
+/// The byte of [text] at the line [line] and the column [column], as an editor counts them.
+export positional fn byte_at(text: [u8], line: u32, column: u32) -> u32 {
+  var at: u64 = 0
+  var left = line
+  while left > 0 and at < length(text) bound greatest(u32) {
+    at = sat(at + Texts.end_of_part(text[at..], '\n') + 1)
+    left -= 1
+  }
+  var units = column
+  while units > 0 and at < length(text) bound greatest(u32) {
+    let c = text[at]
+    if c == '\n' { break }
+    let bytes: u32 = if c < 0x80 then 1 else if c < 0xE0 then 2 else if c < 0xF0 then 3 else 4
+    sat(units -= if bytes == 4 then 2 else 1)
+    at = sat(at + bytes)
+  }
+  return sat(u32(min(at, length(text))))
+}
+
+example {
+  let text = "é = 1\n😀 = 2\n"
+  byte_at(text, 0, 1) == 2 and byte_at(text, 1, 2) == 11
+  // Behind the end of a line and of the text one gets these ends.
+  byte_at(text, 0, 99) == 6 and byte_at(text, 9, 0) == 16
+}

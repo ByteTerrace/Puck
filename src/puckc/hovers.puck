@@ -3,6 +3,7 @@
 raw module Hovers
 import Answers
 import Documents
+import FileNames
 import Goals
 import Grammar
 import Lists
@@ -10,7 +11,6 @@ import OpenTexts
 import Supplies
 import Symbols
 import Texts
-import Views
 import Vocabulary
 
 const nowhere: u32 = greatest(u32)
@@ -99,11 +99,11 @@ export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   } else {
     return nothing(&d)
   }
-  d.write(",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":")
-  d.write_text(whole.used())
-  d.write("},\"range\":")
-  d.write_range(tree.tokens.source, place.start, place.end)
-  d.write("}")
+  d.reply.write(",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":")
+  d.reply.write_text(whole.used())
+  d.reply.write("},\"range\":")
+  d.reply.write_range(tree.tokens.source, place.start, place.end)
+  d.reply.write("}")
   return true
 }
 
@@ -151,7 +151,7 @@ positional fn find_word(d: &OpenTexts.Desk, tree: &Grammar.Tree, token: u32, to:
 
 /// Answers with nothing.
 export positional fn nothing(d: &OpenTexts.Desk) -> bool {
-  d.write(",\"result\":null")
+  d.reply.write(",\"result\":null")
   return true
 }
 
@@ -287,18 +287,18 @@ export positional fn put_comment(r: &Supplies.Supply, to: &Lists.List(u8), said:
 }
 
 positional fn write_location(d: &OpenTexts.Desk, path: [u8], file: u64, start: u32, end: u32) {
-  d.write("{\"uri\":")
+  d.reply.write("{\"uri\":")
   let known = &d.document(d.find_path(path))[0] else {
-    d.write_text(d.uri_of(path))
-    d.write(",\"range\":")
-    d.write_range(OpenTexts.text_at(file), start, end)
-    d.write("}")
+    d.reply.write_text(FileNames.uri_of(d.disk, path, &d.shell()[0].room))
+    d.reply.write(",\"range\":")
+    d.reply.write_range(OpenTexts.text_at(file), start, end)
+    d.reply.write("}")
     return
   }
-  d.write_text(known.uri)
-  d.write(",\"range\":")
-  d.write_range(OpenTexts.text_at(file), start, end)
-  d.write("}")
+  d.reply.write_text(known.uri)
+  d.reply.write(",\"range\":")
+  d.reply.write_range(OpenTexts.text_at(file), start, end)
+  d.reply.write("}")
 }
 
 /// Answers with where that is declared which the byte [at] of the document [of] names.
@@ -307,7 +307,7 @@ export positional fn definition(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   Goals.find(&d, of, at, &goal)
   if not goal.is_there { return nothing(&d) }
   let path = goal.path
-  d.write(",\"result\":")
+  d.reply.write(",\"result\":")
   write_location(&d, path, goal.file, goal.start, goal.end)
   return true
 }
@@ -320,17 +320,17 @@ export positional fn references(d: &OpenTexts.Desk, of: u32, at: u32, with_own: 
   let all = stack(Lists.List(Goals.Use))
   let r = &d.shell()[0].room
   Goals.uses(&d, of, &goal, &r, &all)
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   let has_own = with_own and goal.is_there and goal.path != ""
   if has_own { write_location(&d, goal.path, goal.file, goal.start, goal.end) }
   var is_first = not has_own
   for one in all.used() {
     if one.start == goal.start and one.path == goal.path { continue }
-    if not is_first { d.write(",") }
+    if not is_first { d.reply.write(",") }
     is_first = false
     write_location(&d, one.path, one.file, one.start, one.end)
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }
 
@@ -343,19 +343,19 @@ export positional fn highlight(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   let r = &d.shell()[0].room
   Goals.uses_in(&d, of, &goal, &r, &all)
   Goals.arguments_in(&d, of, &goal, &r, &all)
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   var is_first = true
   if goal.is_there and not goal.is_local and goal.path == own.path {
     r.push(&all, Goals.Use(path = goal.path, file = goal.file, start = goal.start, end = goal.end, use = 2))
   }
   for one in all.used() {
-    if not is_first { d.write(",") }
+    if not is_first { d.reply.write(",") }
     is_first = false
-    d.write("{\"range\":")
-    d.write_range(OpenTexts.text_at(own.file), one.start, one.end)
-    d.write("}")
+    d.reply.write("{\"range\":")
+    d.reply.write_range(OpenTexts.text_at(own.file), one.start, one.end)
+    d.reply.write("}")
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }
 
@@ -374,11 +374,11 @@ export positional fn prepare(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   // `state`, `begin` and `tick` are words.
   if not is_name(tree.tokens.text(token)) { return nothing(&d) }
   let place = tree.tokens.token(token)
-  d.write(",\"result\":{\"range\":")
-  d.write_range(tree.tokens.source, place.start, place.end)
-  d.write(",\"placeholder\":")
-  d.write_text(tree.tokens.text(token))
-  d.write("}")
+  d.reply.write(",\"result\":{\"range\":")
+  d.reply.write_range(tree.tokens.source, place.start, place.end)
+  d.reply.write(",\"placeholder\":")
+  d.reply.write_text(tree.tokens.text(token))
+  d.reply.write("}")
   return true
 }
 
@@ -453,15 +453,15 @@ positional fn rename_part(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, now: [
   if is_taken or not is_name(now) or not is_right {
     let why = if not is_right then "The text has a mistake, so its names are not sure"
         else r.joined(["`", now, if is_taken then "` stands here already" else "` is no name"])
-    d.write(",\"error\":{\"code\":-32803,\"message\":")
-    d.write_text(why)
-    d.write("}")
+    d.reply.write(",\"error\":{\"code\":-32803,\"message\":")
+    d.reply.write_text(why)
+    d.reply.write("}")
     return true
   }
   let all = stack(Lists.List(Goals.Use))
   r.push(&all, Goals.Use(path = goal.path, file = goal.file, start = goal.start, end = goal.end))
   Goals.uses(&d, of, &goal, &r, &all)
-  d.write(",\"result\":{\"changes\":{")
+  d.reply.write(",\"result\":{\"changes\":{")
   for k in 0..all.count {
     let one = all.get(k) else { break }
     if any(for had in 0..k { (all.get(had) else Goals.Use()).path == one.path }) { continue }
@@ -480,15 +480,15 @@ positional fn rename_part(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, now: [
         OpenTexts.Edit(start = end, end = end, text = r.joined([if there == nowhere then " from " else ", ", was])),
       )
     }
-    if k > 0 { d.write(",") }
-    var uri = d.uri_of(one.path)
+    if k > 0 { d.reply.write(",") }
+    var uri = FileNames.uri_of(d.disk, one.path, &d.shell()[0].room)
     if let known = &d.document(d.find_path(one.path))[0] { uri = known.uri }
-    d.write_text(uri)
-    d.write(":[")
+    d.reply.write_text(uri)
+    d.reply.write(":[")
     d.write_edits(OpenTexts.text_at(one.file), edits.used())
-    d.write("]")
+    d.reply.write("]")
   }
-  d.write("}}")
+  d.reply.write("}}")
   return true
 }
 
@@ -512,10 +512,10 @@ export positional fn rename(d: &OpenTexts.Desk, of: u32, at: u32, now: [u8]) -> 
     if any(for had in edits.used() { had.start == one.start }) { continue }
     r.push(&edits, OpenTexts.Edit(start = one.start, end = one.end, text = now))
   }
-  d.write(",\"result\":{\"changes\":{")
-  d.write_text(own.uri)
-  d.write(":[")
+  d.reply.write(",\"result\":{\"changes\":{")
+  d.reply.write_text(own.uri)
+  d.reply.write(":[")
   d.write_edits(OpenTexts.text_at(own.file), edits.used())
-  d.write("]}}")
+  d.reply.write("]}}")
   return true
 }

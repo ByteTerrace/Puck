@@ -7,6 +7,7 @@
 raw module Language
 import Completions
 import Errands
+import FileNames
 import Fixes
 import Goals
 import Grammar
@@ -16,8 +17,8 @@ import JsonTrees
 import Letters
 import Lists
 import OpenTexts
-import Os
 import Outlines
+import Replies
 import Shell
 import Supplies
 import Texts
@@ -161,18 +162,18 @@ positional fn answer(d: &OpenTexts.Desk, sort: Letters.Sort, body: [u8]) -> u32 
     return nowhere
   }
   if later(&d, &j, method, j.written(id), given) { return nowhere }
-  d.begin()
-  d.write("\"id\":")
-  d.write(j.written(id))
+  d.reply.begin()
+  d.reply.write("\"id\":")
+  d.reply.write(j.written(id))
   if method == "initialize" {
     initialize(&d, &j, given)
   } else if method == "shutdown" {
     d.is_done = true
-    d.write(",\"result\":null")
+    d.reply.write(",\"result\":null")
   } else if not request(&d, &j, method, given) {
-    d.write(",\"error\":{\"code\":-32601,\"message\":\"puckc has no such request\"}")
+    d.reply.write(",\"error\":{\"code\":-32601,\"message\":\"puckc has no such request\"}")
   }
-  d.send()
+  d.reply.send()
   return nowhere
 }
 
@@ -226,7 +227,7 @@ positional fn blocks_at(d: &OpenTexts.Desk, at: u32, line: u32, j: &JsonTrees.Tr
   let own = &d.document(at)[0] else { return Grammar.Span(0, 0) }
   if line == nowhere { return Grammar.Span(0, 0) }
   let tree = &OpenTexts.file_at(own.file)[0].tree
-  let byte = OpenTexts.byte_at(tree.tokens.source, number(&j, line), 0)
+  let byte = Replies.byte_at(tree.tokens.source, number(&j, line), 0)
   let item = Goals.item_at(&tree, byte)
   return if item == 0 then Grammar.Span(0, 0) else tree.span(item)
 }
@@ -307,8 +308,8 @@ positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) {
   var uri = j.text(j.member(given, "rootUri"))
   // An editor with several folders open has a server for each, and says which by the root.
   if uri == "" and j.first_of(folders) != nowhere { uri = j.text(j.member(j.first_of(folders), "uri")) }
-  let root = d.path_of(uri)
-  d.learn_disk(uri)
+  let root = FileNames.path_of(uri, &d.shell()[0].room)
+  FileNames.learn(&d.disk, uri)
   if root != "" { m.here = r.copy(root) }
   d.home = r.copy(Workspace.home(&m))
   if d.out == "" {
@@ -328,22 +329,22 @@ positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) {
   d.takes_snippets = is_true(&j, j.member(item, "snippetSupport"))
   d.traces = traces(value = j.text(j.member(given, "trace")))
   d.shows_progress = is_true(&j, j.at(given, ["capabilities", "window", "workDoneProgress"]))
-  d.write(",\"result\":{\"serverInfo\":{\"name\":\"puckc\"},\"capabilities\":{")
-  d.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
-  d.write("\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true,")
-  d.write("\"hoverProvider\":true,\"definitionProvider\":true,\"documentHighlightProvider\":true")
-  d.write(",\"referencesProvider\":true,\"workspaceSymbolProvider\":true")
-  d.write(",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.puck\"]}")
-  d.write(",\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[")
-  d.write(Tints.sorts)
-  d.write("],\"tokenModifiers\":[")
-  d.write(Tints.marks)
-  d.write("]}}")
-  d.write(",\"completionProvider\":{\"triggerCharacters\":[\".\"],\"resolveProvider\":true}")
-  d.write(",\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}")
-  d.write(",\"renameProvider\":{\"prepareProvider\":true}")
-  if has_lenses { d.write(",\"codeLensProvider\":{},\"executeCommandProvider\":{\"commands\":[\"puck.try\"]}") }
-  d.write("}}")
+  d.reply.write(",\"result\":{\"serverInfo\":{\"name\":\"puckc\"},\"capabilities\":{")
+  d.reply.write("\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},")
+  d.reply.write("\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true,")
+  d.reply.write("\"hoverProvider\":true,\"definitionProvider\":true,\"documentHighlightProvider\":true")
+  d.reply.write(",\"referencesProvider\":true,\"workspaceSymbolProvider\":true")
+  d.reply.write(",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.puck\"]}")
+  d.reply.write(",\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[")
+  d.reply.write(Tints.sorts)
+  d.reply.write("],\"tokenModifiers\":[")
+  d.reply.write(Tints.marks)
+  d.reply.write("]}}")
+  d.reply.write(",\"completionProvider\":{\"triggerCharacters\":[\".\"],\"resolveProvider\":true}")
+  d.reply.write(",\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}")
+  d.reply.write(",\"renameProvider\":{\"prepareProvider\":true}")
+  if has_lenses { d.reply.write(",\"codeLensProvider\":{},\"executeCommandProvider\":{\"commands\":[\"puck.try\"]}") }
+  d.reply.write("}}")
 }
 
 // Has the paths in [line], with a blank between them, be a program.
@@ -366,11 +367,11 @@ positional fn refuse_parked(d: &OpenTexts.Desk) {
     if at == 0 { break }
     let j = stack(JsonTrees.Tree)
     if read(&j, Letters.read(at)[0].body, &r) {
-      d.begin()
-      d.write("\"id\":")
-      d.write(j.written(j.member(0, "id")))
-      d.write(",\"error\":{\"code\":-32801,\"message\":\"The text changed meanwhile.\"}")
-      d.send()
+      d.reply.begin()
+      d.reply.write("\"id\":")
+      d.reply.write(j.written(j.member(0, "id")))
+      d.reply.write(",\"error\":{\"code\":-32801,\"message\":\"The text changed meanwhile.\"}")
+      d.reply.send()
     }
     Letters.drop(at)
   }
@@ -383,7 +384,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
   let version = j.written(j.at(given, ["textDocument", "version"]))
   if method == "textDocument/didChange" or method == "textDocument/didClose" { refuse_parked(&d) }
   if method == "textDocument/didOpen" {
-    var path = d.path_of(uri)
+    var path = FileNames.path_of(uri, &d.shell()[0].room)
     // A text that no file has yet is a program by itself.
     if path == "" { path = r.joined([m.here, "/", "untitled.puck"]) }
     let _ = d.open_document(uri, path, version, j.text(j.at(given, ["textDocument", "text"])))
@@ -402,7 +403,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
     let all = j.member(given, "changes")
     var one = j.first_of(all)
     while one != nowhere bound greatest(u32) {
-      let path = d.path_of(j.text(j.member(one, "uri")))
+      let path = FileNames.path_of(j.text(j.member(one, "uri")), &d.shell()[0].room)
       // What an editor has open counts, whatever the disk says.
       let is_known = d.newest(path) != 0 and OpenTexts.text_at(d.newest(path)) == (m.read(path) else "")
       if path != "" and d.find_path(path) == nowhere and not is_known {
@@ -439,5 +440,5 @@ positional fn changed(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, version: 
 
 // The byte of [text] at the place [at].
 positional fn place(j: &JsonTrees.Tree, text: [u8], at: u32) -> u32 {
-  return OpenTexts.byte_at(text, number(&j, j.member(at, "line")), number(&j, j.member(at, "character")))
+  return Replies.byte_at(text, number(&j, j.member(at, "line")), number(&j, j.member(at, "character")))
 }

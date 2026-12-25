@@ -17,6 +17,7 @@ import Kinds
 import Lists
 import OpenTexts
 import Outlines
+import Replies
 import Sessions
 import Supplies
 import Symbols
@@ -35,7 +36,6 @@ const is_field: u32 = 5
 const is_variable: u32 = 6
 const is_module: u32 = 9
 const is_property: u32 = 10
-const is_value: u32 = 12
 const is_enum: u32 = 13
 const is_word: u32 = 14
 const is_variant: u32 = 20
@@ -170,48 +170,48 @@ struct Candidate {
 }
 
 positional fn write_said(d: &OpenTexts.Desk, says: [u8]) {
-  d.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
-  d.write_text(says)
-  d.write("}")
+  d.reply.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
+  d.reply.write_text(says)
+  d.reply.write("}")
 }
 
 positional fn put(d: &OpenTexts.Desk, p: &Place, one: Candidate) {
   if one.label == "" { return }
-  if not p.is_first { d.write(",") }
+  if not p.is_first { d.reply.write(",") }
   p.is_first = false
-  d.write("{\"label\":")
-  d.write_text(one.label)
-  d.write(",\"kind\":")
-  d.write_number(one.sort)
+  d.reply.write("{\"label\":")
+  d.reply.write_text(one.label)
+  d.reply.write(",\"kind\":")
+  d.reply.write_number(one.sort)
   let word = stack(Vocabulary.Word("", .inner, "", ""))
   let is_words = one.data == ""
       and one.detail == ""
       and (one.sort == is_word or one.sort == is_struct or one.insert != "")
   if one.detail != "" {
-    d.write(",\"detail\":")
-    d.write_text(one.detail)
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(one.detail)
     if one.says != "" { write_said(&d, one.says) }
   } else if is_words and Vocabulary.find_any(one.label, one.sort == is_function, &word) {
-    d.write(",\"detail\":")
-    d.write_text(word.shows)
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(word.shows)
     write_said(&d, word.says)
   }
-  d.write(",\"sortText\":")
+  d.reply.write(",\"sortText\":")
   let r = &d.shell()[0].room
   let order = stack(Lists.List(u8))
   r.push(&order, one.order)
   r.push_all(&order, one.label)
-  d.write_text(order.used())
+  d.reply.write_text(order.used())
   if one.insert != "" and p.snippets and not p.is_called {
-    d.write(",\"insertTextFormat\":2,\"insertText\":")
-    d.write_text(one.insert)
+    d.reply.write(",\"insertTextFormat\":2,\"insertText\":")
+    d.reply.write_text(one.insert)
   }
   if one.data != "" {
-    d.write(",\"data\":")
-    d.write_text(one.data)
+    d.reply.write(",\"data\":")
+    d.reply.write_text(one.data)
   }
   if one.needs != "" { put_import(&d, &p, one.needs) }
-  d.write("}")
+  d.reply.write("}")
 }
 
 // The edit that imports the module [name] where the author writes, in its place among the others.
@@ -248,11 +248,11 @@ positional fn put_import(d: &OpenTexts.Desk, p: &Place, name: [u8]) {
   r.push_all(&edit, "import ")
   r.push_all(&edit, name)
   r.push(&edit, '\n')
-  d.write(",\"additionalTextEdits\":[{\"range\":")
-  d.write_range(p.text, at, at)
-  d.write(",\"newText\":")
-  d.write_text(edit.used())
-  d.write("}]")
+  d.reply.write(",\"additionalTextEdits\":[{\"range\":")
+  d.reply.write_range(p.text, at, at)
+  d.reply.write(",\"newText\":")
+  d.reply.write_text(edit.used())
+  d.reply.write("}]")
 }
 
 positional fn is_before(a: [u8], b: [u8]) -> bool {
@@ -504,7 +504,7 @@ export positional fn complete(d: &OpenTexts.Desk, of: u32, at: u32, snippets: bo
   let text = patched(&r, &p, start)
   let file = u64(Files.read(source = text, asked = .tree, by = &d.shell()[0].system))
   if file == 0 { return Hovers.nothing(&d) }
-  d.write(",\"result\":{\"isIncomplete\":false,\"items\":[")
+  d.reply.write(",\"result\":{\"isIncomplete\":false,\"items\":[")
   let home = tree.own_name(top, 1)
   let is_plan = tree.kind(top) == .World or tree.kind(top) == .Node
   if before == "." and is_plan {
@@ -514,7 +514,7 @@ export positional fn complete(d: &OpenTexts.Desk, of: u32, at: u32, snippets: bo
   } else {
     put_names(&d, &p, file, home, before, item, if is_front then 0 else top)
   }
-  d.write("]}")
+  d.reply.write("]}")
   OpenTexts.file_at(file)[0].arena.close()
   return true
 }
@@ -1199,9 +1199,9 @@ export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
     if places.count > 0 { r.push_all(&label, ", ") }
     let span = own.span(node)
     if is_named and own.own_name(node, 0) == named { nth = places.count }
-    let from = OpenTexts.units(label.used())
+    let from = Replies.units(label.used())
     r.push_all(&label, Outlines.one_line(&d, own.tokens.source[span.start..span.end] else ""))
-    r.push(&places, Grammar.Span(from, OpenTexts.units(label.used())))
+    r.push(&places, Grammar.Span(from, Replies.units(label.used())))
   }
   r.push(&label, ')')
   if kind != .Struct {
@@ -1211,28 +1211,28 @@ export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
       r.push_all(&label, head[arrow..])
     }
   }
-  d.write(",\"result\":{\"signatures\":[{\"label\":")
-  d.write_text(label.used())
+  d.reply.write(",\"result\":{\"signatures\":[{\"label\":")
+  d.reply.write_text(label.used())
   let said = Documents.said(&r, &own, goal.node)
   if said != "" {
-    d.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
+    d.reply.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
     let whole = stack(Lists.List(u8))
     Hovers.put_comment(&r, &whole, said)
-    d.write_text(whole.used())
-    d.write("}")
+    d.reply.write_text(whole.used())
+    d.reply.write("}")
   }
-  d.write(",\"parameters\":[")
+  d.reply.write(",\"parameters\":[")
   for n in 0..places.count {
     let one = places.get(n) else { break }
-    d.write(if n == 0 then "{\"label\":[" else ",{\"label\":[")
-    d.write_number(one.start)
-    d.write(",")
-    d.write_number(one.end)
-    d.write("]}")
+    d.reply.write(if n == 0 then "{\"label\":[" else ",{\"label\":[")
+    d.reply.write_number(one.start)
+    d.reply.write(",")
+    d.reply.write_number(one.end)
+    d.reply.write("]}")
   }
-  d.write("]}],\"activeSignature\":0,\"activeParameter\":")
-  d.write_number(nth)
-  d.write("}")
+  d.reply.write("]}],\"activeSignature\":0,\"activeParameter\":")
+  d.reply.write_number(nth)
+  d.reply.write("}")
   return true
 }
 
@@ -1240,7 +1240,7 @@ export positional fn signature(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
 export positional fn resolve(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) -> bool {
   let r = &d.shell()[0].room
   let whole = j.written(given)
-  d.write(",\"result\":")
+  d.reply.write(",\"result\":")
   let rest = stack(Texts.Cursor(rest = j.text(j.member(given, "data"))))
   let home = rest.read_part('\n')
   let name = rest.read_part('\n')
@@ -1251,14 +1251,14 @@ export positional fn resolve(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32)
   }
   let size = length(whole)
   if not goal.is_there or size < 2 {
-    d.write(whole)
+    d.reply.write(whole)
     return true
   }
-  d.write(whole[0..size - 1])
-  d.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
+  d.reply.write(whole[0..size - 1])
+  d.reply.write(",\"documentation\":{\"kind\":\"markdown\",\"value\":")
   let text = stack(Lists.List(u8))
   Hovers.put_goal(&r, &text, &goal)
-  d.write_text(text.used())
-  d.write("}}")
+  d.reply.write_text(text.used())
+  d.reply.write("}}")
   return true
 }

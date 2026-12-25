@@ -245,28 +245,28 @@ positional fn give_tried(d: &OpenTexts.Desk, e: &Errand) {
     d.take_trial(of, &e.facts, e.was, e.only)
     d.publish(of)
   }
-  d.begin()
+  d.reply.begin()
   if e.id != "" {
-    d.write("\"id\":")
-    d.write(e.id)
-    d.write(",\"result\":")
+    d.reply.write("\"id\":")
+    d.reply.write(e.id)
+    d.reply.write(",\"result\":")
   } else {
-    d.write("\"method\":\"puck/tried\",\"params\":")
+    d.reply.write("\"method\":\"puck/tried\",\"params\":")
   }
-  d.write("{\"uri\":")
-  d.write_text(e.uri)
-  d.write(if e.is_right then ",\"passed\":true,\"said\":" else ",\"passed\":false,\"said\":")
-  d.write_text(Texts.trimmed(e.heard.text.used()))
-  d.write(",\"failures\":[")
+  d.reply.write("{\"uri\":")
+  d.reply.write_text(e.uri)
+  d.reply.write(if e.is_right then ",\"passed\":true,\"said\":" else ",\"passed\":false,\"said\":")
+  d.reply.write_text(Texts.trimmed(e.heard.text.used()))
+  d.reply.write(",\"failures\":[")
   d.write_remarks(e.was, e.facts.remarks.used())
-  d.write("]}")
-  d.send()
+  d.reply.write("]}")
+  d.reply.send()
 }
 
 positional fn give_renamed(d: &OpenTexts.Desk, e: &Errand) {
-  d.begin()
-  d.write("\"id\":")
-  d.write(e.id)
+  d.reply.begin()
+  d.reply.write("\"id\":")
+  d.reply.write(e.id)
   // The author may have gone on meanwhile.
   var is_old = false
   for one in e.changed.used() {
@@ -274,26 +274,26 @@ positional fn give_renamed(d: &OpenTexts.Desk, e: &Errand) {
   }
   if not e.is_right or is_old {
     let said = Texts.trimmed(e.heard.text.used())
-    d.write(",\"error\":{\"code\":-32803,\"message\":")
+    d.reply.write(",\"error\":{\"code\":-32803,\"message\":")
     let why: [u8] = if is_old then "A text changed meanwhile. Rename it again."
         else if said == "" then "This name cannot be changed here."
         else first_mistake(said)
-    d.write_text(why)
-    d.write("}")
-    d.send()
+    d.reply.write_text(why)
+    d.reply.write("}")
+    d.reply.send()
     return
   }
-  d.write(",\"result\":{\"changes\":{")
+  d.reply.write(",\"result\":{\"changes\":{")
   for k in 0..e.changed.count {
     let one = e.changed.get(k) else { break }
-    if k > 0 { d.write(",") }
-    d.write_text(d.uri_known(one.path))
-    d.write(":[")
+    if k > 0 { d.reply.write(",") }
+    d.reply.write_text(d.uri_known(one.path))
+    d.reply.write(":[")
     write_changes(&d, one)
-    d.write("]")
+    d.reply.write("]")
   }
-  d.write("}}")
-  d.send()
+  d.reply.write("}}")
+  d.reply.send()
 }
 
 // The words of the first mistake in [said], which has all as a terminal shows it, or all of it.

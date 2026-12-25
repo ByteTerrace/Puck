@@ -1,10 +1,12 @@
 /// What an editor asks of a text that its tree alone knows: what it declares, which lines fold, and how it should be
 /// written. So these are there at once, also for a text that is half written.
 raw module Outlines
+import FileNames
 import Files
 import Grammar
 import Lists
 import OpenTexts
+import Replies
 import Symbols
 import Texts
 
@@ -45,33 +47,33 @@ positional fn name_of(tree: &Grammar.Tree, node: u32) -> [u8] {
 positional fn open_symbol(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32, name: [u8], is_first: bool) {
   let text = tree.tokens.source
   let span = tree.span(node)
-  if not is_first { d.write(",") }
-  d.write("{\"name\":")
-  d.write_text(if name == "" then "?" else name)
+  if not is_first { d.reply.write(",") }
+  d.reply.write("{\"name\":")
+  d.reply.write_text(if name == "" then "?" else name)
   let kind = tree.kind(node)
   // A test has no name, so the outline shows how it begins.
   if kind == .Example or kind == .Identity {
     let block = tree.child(node, .Block)
     let from = if block == nowhere then span.start else tree.span(block).start
-    d.write(",\"detail\":")
-    d.write_text(first_words(text[from..span.end] else ""))
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(first_words(text[from..span.end] else ""))
   } else if kind == .Function {
     let end = tree.child(node, .Block)
     var start = span.start
     if let at = tree.name_token(node) { start = tree.tokens.token(at).end }
     let head = text[start..if end == nowhere then span.end else tree.span(end).start] else ""
-    d.write(",\"detail\":")
-    d.write_text(one_line(&d, head))
+    d.reply.write(",\"detail\":")
+    d.reply.write_text(one_line(&d, head))
   }
-  d.write(",\"kind\":")
-  d.write_number(sort_of(kind))
-  d.write(",\"range\":")
-  d.write_range(text, span.start, span.end)
-  d.write(",\"selectionRange\":")
+  d.reply.write(",\"kind\":")
+  d.reply.write_number(sort_of(kind))
+  d.reply.write(",\"range\":")
+  d.reply.write_range(text, span.start, span.end)
+  d.reply.write(",\"selectionRange\":")
   let is_part = kind == .EnumValue or kind == .Field or kind == .Member
   let own = tree.own_token_of(id = node, kind = .Name, nth = 0) else tree.node(node).first
   let place = tree.tokens.token(if is_part then own else tree.name_token(node) else tree.node(node).first)
-  d.write_range(text, max(place.start, span.start), clamp(place.end, span.start, max(span.start, span.end)))
+  d.reply.write_range(text, max(place.start, span.start), clamp(place.end, span.start, max(span.start, span.end)))
 }
 
 // The first statement of a block, without what stands around it.
@@ -97,9 +99,9 @@ export positional fn one_line(d: &OpenTexts.Desk, text: [u8]) -> [u8] {
 
 /// Answers with what the text of the document [at] declares, each with what lies in it.
 export positional fn symbols(d: &OpenTexts.Desk, at: u32) -> bool {
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   let own = &d.document(at)[0] else {
-    d.write("]")
+    d.reply.write("]")
     return true
   }
   let tree = &OpenTexts.file_at(own.file)[0].tree
@@ -113,7 +115,7 @@ export positional fn symbols(d: &OpenTexts.Desk, at: u32) -> bool {
     }
     open_symbol(&d, &tree, top, tree.own_name(top, 1), is_first)
     is_first = false
-    d.write(",\"children\":[")
+    d.reply.write(",\"children\":[")
     var is_item = true
     var item = Symbols.next_item(&tree, top, nowhere)
     while item != nowhere bound nowhere {
@@ -122,23 +124,23 @@ export positional fn symbols(d: &OpenTexts.Desk, at: u32) -> bool {
       if name != "" and what != .Import and what != .Error and what != .Missing and what != .Takes and what != .Raw {
         open_symbol(&d, &tree, item, name, is_item)
         is_item = false
-        d.write(",\"children\":[")
+        d.reply.write(",\"children\":[")
         var is_part = true
         for part in item + 1..max(item + 1, tree.node(item).next) {
           let has_parts = what == .State or what == .Struct or what == .Enum
           if not has_parts or not Symbols.is_member(&tree, part) { continue }
           open_symbol(&d, &tree, part, tree.own_name(part, 0), is_part)
           is_part = false
-          d.write("}")
+          d.reply.write("}")
         }
-        d.write("]}")
+        d.reply.write("]}")
       }
       item = Symbols.next_item(&tree, top, item)
     }
-    d.write("]}")
+    d.reply.write("]}")
     top = tree.node(top).next
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }
 
@@ -148,7 +150,7 @@ const most_found: u32 = 200
 /// Answers with what the files of all programs declare whose name has the letters of [asked] in that order, those first
 /// whose name begins with it or has it as it is.
 export positional fn find_symbols(d: &OpenTexts.Desk, asked: [u8]) -> bool {
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   let seen = stack(Lists.List(Place))
   let r = &d.shell()[0].room
   for k in 0..d.programs.count {
@@ -185,8 +187,8 @@ export positional fn find_symbols(d: &OpenTexts.Desk, asked: [u8]) -> bool {
               and what != .Takes
               and what != .Raw
           if is_named and rank_of(name, asked) == rank {
-            if uri == "" { uri = d.uri_of(one.path) }
-            if found > 0 { d.write(",") }
+            if uri == "" { uri = FileNames.uri_of(d.disk, one.path, &d.shell()[0].room) }
+            if found > 0 { d.reply.write(",") }
             put_found(&d, &tree, item, name, if item == top then "" else home, uri)
             found += 1
           }
@@ -196,7 +198,7 @@ export positional fn find_symbols(d: &OpenTexts.Desk, asked: [u8]) -> bool {
       }
     }
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }
 
@@ -217,20 +219,20 @@ positional fn rank_of(name: [u8], asked: [u8]) -> u32 {
 }
 
 positional fn put_found(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32, name: [u8], home: [u8], uri: [u8]) {
-  d.write("{\"name\":")
-  d.write_text(name)
-  d.write(",\"kind\":")
-  d.write_number(sort_of(tree.kind(node)))
+  d.reply.write("{\"name\":")
+  d.reply.write_text(name)
+  d.reply.write(",\"kind\":")
+  d.reply.write_number(sort_of(tree.kind(node)))
   if home != "" {
-    d.write(",\"containerName\":")
-    d.write_text(home)
+    d.reply.write(",\"containerName\":")
+    d.reply.write_text(home)
   }
-  d.write(",\"location\":{\"uri\":")
-  d.write_text(uri)
-  d.write(",\"range\":")
+  d.reply.write(",\"location\":{\"uri\":")
+  d.reply.write_text(uri)
+  d.reply.write(",\"range\":")
   let place = tree.tokens.token(tree.name_token(node) else tree.node(node).first)
-  d.write_range(tree.tokens.source, place.start, place.end)
-  d.write("}}")
+  d.reply.write_range(tree.tokens.source, place.start, place.end)
+  d.reply.write("}}")
 }
 
 positional fn is_folding(kind: Grammar.SyntaxKind) -> bool {
@@ -246,9 +248,9 @@ positional fn is_folding(kind: Grammar.SyntaxKind) -> bool {
 
 /// Answers with the lines of the document [at] that fold: items, blocks, and comments of several lines.
 export positional fn folds(d: &OpenTexts.Desk, at: u32) -> bool {
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   let own = &d.document(at)[0] else {
-    d.write("]")
+    d.reply.write("]")
     return true
   }
   let tree = &OpenTexts.file_at(own.file)[0].tree
@@ -260,8 +262,8 @@ export positional fn folds(d: &OpenTexts.Desk, at: u32) -> bool {
     let folds = kind == .Block or kind == .Match or kind == .List or is_folding(kind)
     if not folds { continue }
     let span = tree.span(node)
-    let first = OpenTexts.line_in(starts, span.start)
-    let end = OpenTexts.line_in(starts, sat(span.end - 1))
+    let first = Replies.line_in(starts, span.start)
+    let end = Replies.line_in(starts, sat(span.end - 1))
     // The line with the closing brace stays.
     if end <= first + 1 or first == last { continue }
     last = first
@@ -286,30 +288,30 @@ export positional fn folds(d: &OpenTexts.Desk, at: u32) -> bool {
       from = nowhere
     }
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }
 
 positional fn put_fold(d: &OpenTexts.Desk, first: u32, end: u32, kind: [u8], is_first: bool) {
-  if not is_first { d.write(",") }
-  d.write("{\"startLine\":")
-  d.write_number(first)
-  d.write(",\"endLine\":")
-  d.write_number(end)
+  if not is_first { d.reply.write(",") }
+  d.reply.write("{\"startLine\":")
+  d.reply.write_number(first)
+  d.reply.write(",\"endLine\":")
+  d.reply.write_number(end)
   if kind != "" {
-    d.write(",\"kind\":\"")
-    d.write(kind)
-    d.write("\"")
+    d.reply.write(",\"kind\":\"")
+    d.reply.write(kind)
+    d.reply.write("\"")
   }
-  d.write("}")
+  d.reply.write("}")
 }
 
 /// Answers with the edit that writes the document [at] as `puckc format` does: only what differs, so that marks and
 /// cursors stay. A text with a mistake of the grammar stays as it is.
 export positional fn format(d: &OpenTexts.Desk, at: u32) -> bool {
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   let own = &d.document(at)[0] else {
-    d.write("]")
+    d.reply.write("]")
     return true
   }
   let text = OpenTexts.text_at(own.file)
@@ -319,18 +321,18 @@ export positional fn format(d: &OpenTexts.Desk, at: u32) -> bool {
     if length(file.mistakes) == 0 and file.text != text { put_edits(&d, text, file.text) }
     file.arena.close()
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }
 
 // Writes the edits that make [now] of [was], line by line.
 positional fn put_edits(d: &OpenTexts.Desk, was: [u8], now: [u8]) {
   let by = OpenTexts.change_of(was, now)
-  d.write("{\"range\":")
-  d.write_range(was, by.start, by.end)
-  d.write(",\"newText\":")
-  d.write_text(now[by.start..by.now_end] else "")
-  d.write("}")
+  d.reply.write("{\"range\":")
+  d.reply.write_range(was, by.start, by.end)
+  d.reply.write(",\"newText\":")
+  d.reply.write_text(now[by.start..by.now_end] else "")
+  d.reply.write("}")
 }
 
 // The words of a block that can be tried, or nothing.
@@ -345,9 +347,9 @@ export positional fn blocks(d: &OpenTexts.Desk, at: u32) -> bool { return put_bl
 export positional fn lenses(d: &OpenTexts.Desk, at: u32) -> bool { return put_blocks(&d, at, true) }
 
 positional fn put_blocks(d: &OpenTexts.Desk, at: u32, as_lens: bool) -> bool {
-  d.write(",\"result\":[")
+  d.reply.write(",\"result\":[")
   let own = &d.document(at)[0] else {
-    d.write("]")
+    d.reply.write("]")
     return true
   }
   let tree = &OpenTexts.file_at(own.file)[0].tree
@@ -361,32 +363,32 @@ positional fn put_blocks(d: &OpenTexts.Desk, at: u32, as_lens: bool) -> bool {
       let word = tried_word(tree.kind(item), &tree, item)
       let span = tree.span(item)
       if word != "" and word != "workload" {
-        if not is_first { d.write(",") }
+        if not is_first { d.reply.write(",") }
         is_first = false
-        d.write("{\"range\":")
-        d.write_range(text, span.start, if as_lens then span.start else span.end)
+        d.reply.write("{\"range\":")
+        d.reply.write_range(text, span.start, if as_lens then span.start else span.end)
         if as_lens {
-          d.write(",\"command\":{\"title\":\"Try this ")
-          d.write(word)
-          d.write("\",\"command\":\"puck.try\",\"arguments\":[")
-          d.write_text(own.uri)
-          d.write(",")
-          d.write_number(OpenTexts.line_in(starts, span.start))
-          d.write("]}")
+          d.reply.write(",\"command\":{\"title\":\"Try this ")
+          d.reply.write(word)
+          d.reply.write("\",\"command\":\"puck.try\",\"arguments\":[")
+          d.reply.write_text(own.uri)
+          d.reply.write(",")
+          d.reply.write_number(Replies.line_in(starts, span.start))
+          d.reply.write("]}")
         } else {
           let block = tree.child(item, .Block)
           let from = if block == nowhere then span.start else tree.span(block).start
-          d.write(",\"word\":")
-          d.write_text(word)
-          d.write(",\"begins\":")
-          d.write_text(first_words(text[from..span.end] else ""))
+          d.reply.write(",\"word\":")
+          d.reply.write_text(word)
+          d.reply.write(",\"begins\":")
+          d.reply.write_text(first_words(text[from..span.end] else ""))
         }
-        d.write("}")
+        d.reply.write("}")
       }
       item = Symbols.next_item(&tree, top, item)
     }
     top = tree.node(top).next
   }
-  d.write("]")
+  d.reply.write("]")
   return true
 }

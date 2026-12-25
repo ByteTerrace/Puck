@@ -1,0 +1,66 @@
+/// The names that files have for an editor, such as `file:///c%3A/a.puck`, and their paths.
+module FileNames
+import Arenas
+import Lists
+import Supplies
+import Texts
+import Urls
+
+const disk_front: [u8] = "file:///"
+
+/// How an editor writes a disk of Windows: `C` or `c`, and `:` or `%3A` behind that.
+export struct Disk { is_capital: bool = false is_plain: bool = false }
+
+/// Has [disk] be as the editor writes it in [uri], if that names a file on one. Each editor has its own way, and one
+/// that compares the names as texts takes a file with two of them for two files.
+export positional fn learn(disk: &Disk, uri: [u8]) {
+  if not Texts.starts_with(text = uri, front = disk_front) { return }
+  let rest = uri[length(disk_front)..] else ""
+  let letter = rest[0] else 0
+  let behind = rest[1..4] else ""
+  let is_plain = (rest[1] else 0) == ':'
+  if not Texts.is_letter(c = letter) or not (is_plain or behind == "%3A" or behind == "%3a") { return }
+  disk = Disk(is_capital = letter <= 'Z', is_plain = is_plain)
+}
+
+/// The name of the file [path], in memory of [room].
+export positional fn uri_of(disk: Disk, path: [u8], room: &Supplies.Supply) -> [u8] {
+  let made = stack(Lists.List(u8))
+  room.push_all(&made, if (path[0] else 0) == '/' then "file://" else disk_front)
+  // [path_of] has the letter of a disk as a capital.
+  let letter = path[0] else 0
+  let is_disk = letter >= 'A' and letter <= 'Z' and (path[1] else 0) == ':'
+  if is_disk {
+    room.push(&made, if disk.is_capital then letter else letter + ('a' - 'A'))
+    room.push_all(&made, if disk.is_plain then ":" else "%3A")
+  }
+  let rest = path[if is_disk then 2 else 0..] else ""
+  for c in rest { room.push_all(&made, Urls.encoded(c, true, stack([u8; 3]))) }
+  return made.used()
+}
+
+/// The path of the file that [uri] names, in memory of [room], or nothing if it is none of this machine.
+export positional fn path_of(uri: [u8], room: &Supplies.Supply) -> [u8] {
+  if not Texts.starts_with(text = uri, front = "file://") { return "" }
+  let rest = uri[7..] else ""
+  let own: &[u8] = room.zeros(length(rest))
+  let path = Urls.decode(text = rest, form = false, to = &own) else { return "" }
+  // `/C:/x` is `C:/x` on Windows. The letter of a disk is a capital there, whatever the editor writes.
+  if (path[0] else 0) != '/' or (path[2] else 0) != ':' { return path }
+  let letter = own[1] else 0
+  if letter >= 'a' and letter <= 'z' { if length(own) > 1 { own[1] = letter - ('a' - 'A') } }
+  return own[1..length(path)] else ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let disk = stack(Disk)
+  uri_of(disk, "C:/a b/é.puck", &room) == "file:///c%3A/a%20b/%C3%A9.puck"
+  learn(&disk, "file:///D:/x")
+  uri_of(disk, "C:/x", &room) == "file:///C:/x" and uri_of(disk, "/home/x", &room) == "file:///home/x"
+  path_of("file:///c%3A/a%20b/%C3%A9.puck", &room) == "C:/a b/é.puck" and path_of("file:///home/x", &room) == "/home/x"
+  path_of("untitled:Untitled-1", &room) == "" and path_of("file:///a%2", &room) == ""
+}

@@ -14,21 +14,20 @@
 /// The module is raw because files, sessions and letters are reached by their addresses.
 raw module OpenTexts
 import Arenas
-import Checker
 import Checkout
 import Commands
 import Comments
 import Crews
 import Excerpts
+import FileNames
 import Files
 import Grammar
-import JsonRooms
-import KeptModules
 import Letters
 import Lists
 import Os
 import Paths
 import References
+import Replies
 import Said
 import Sessions
 import Shell
@@ -36,7 +35,6 @@ import Shelves
 import Supplies
 import Symbols
 import Texts
-import Utf8
 import Views
 import Watches
 import Workspace
@@ -140,11 +138,7 @@ export struct Desk {
   shell_at: u64                     /// The address of the [Shell.Shell].
   arena: Arenas.Arena
   room: Supplies.Supply             /// For what lasts as long as the server.
-  pages: [Excerpts.Page; 3]         // The message that is written, and those that others wait for behind it.
-  deep: u32                         // How many of them are begun.
-  lined: u64                        // The address of the text whose lines [starts] has, for the message under way.
-  lined_length: u64
-  starts: [u32]
+  reply: Replies.Reply              /// The message to the editor that is written.
   box: Letters.Box
   home: [u8]                        /// The checkout that has the library, or nothing.
   out: [u8]                         /// The folder for what checks keep.
@@ -165,8 +159,7 @@ export struct Desk {
   takes_snippets: bool              /// Whether what is offered may have places to fill in.
   traces: bool                      /// Whether the editor wants to hear when a check begins and ends.
   shows_progress: bool              /// Whether the editor wants to know.
-  disk_is_capital: bool             // How the editor writes a disk of Windows: `C` or `c`,
-  disk_is_plain: bool               // and `:` or `%3A` behind that ([learn_disk]).
+  disk: FileNames.Disk              /// How the editor writes a disk of Windows.
   parked: Letters.Box               /// Questions that only the check of a whole program answers.
   office: u64                       /// The address of whoever does long work beside this.
   tries_saved: bool                 /// Whether the blocks of a text are tried once it is saved.
@@ -183,10 +176,7 @@ export positional fn shell(d: &Desk) -> &[Shell.Shell] where length(result) == 1
 /// Opens [d]. Returns `false` if the system gives no memory.
 export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
   d.shell_at = u64(address(m))
-  if not d.arena.open(by = &m.system, first = 1 << 24)
-      or not all(for k in 0..length(d.pages) { d.pages[k].open(&m.system) }) {
-    return false
-  }
+  if not d.arena.open(by = &m.system, first = 1 << 24) or not d.reply.open(&m.system) { return false }
   d.room.open(&d.arena.source)
   Letters.open(&d.box, &m.system)
   Letters.open(&d.parked, &m.system)
@@ -304,7 +294,7 @@ positional fn open_facts(d: &Desk, f: &Facts) -> bool {
 }
 
 /// Empties [f].
-export positional fn clear_facts(d: &Desk, f: &Facts) {
+positional fn clear_facts(d: &Desk, f: &Facts) {
   leave(&d, f.file)
   f.file = 0
   f.names = ""
@@ -319,7 +309,7 @@ export positional fn clear_facts(d: &Desk, f: &Facts) {
 
 /// Opens the document [uri] of the file [path] with [text]. Returns its number, or [nowhere] without memory.
 export positional fn open_document(d: &Desk, uri: [u8], path: [u8], version: [u8], text: [u8]) -> u32 {
-  learn_disk(&d, uri)
+  FileNames.learn(&d.disk, uri)
   let at = made_document(&d, uri, path)
   let own = &document(&d, at)[0] else { return nowhere }
   own.is_open = true
@@ -682,17 +672,17 @@ export positional fn hold(d: &Desk, at: u32, first: u32) -> bool {
   if not is_done and d.is_ended { p.is_stale = true }
   if not is_done and not d.is_ended {
     // There is no memory, or a path leads nowhere. Another text may help.
-    begin(&d)
-    write(&d, "\"method\":\"window/showMessage\",\"params\":{\"type\":1,\"message\":")
+    d.reply.begin()
+    d.reply.write("\"method\":\"window/showMessage\",\"params\":{\"type\":1,\"message\":")
     let words = stack(Lists.List(u8))
     m.room.push_all(&words, "Puck cannot check this program, and the output `Puck` says why:")
     for one in p.words {
       m.room.push(&words, ' ')
       m.room.push_all(&words, m.shown(one.text))
     }
-    write_text(&d, words.used())
-    write(&d, "}")
-    send(&d)
+    d.reply.write_text(words.used())
+    d.reply.write("}")
+    d.reply.send()
     p.is_stale = false
     for k in 0..d.documents.count { if let one = &document(&d, k)[0] { if one.program == at { one.is_new = false } } }
   }
@@ -965,12 +955,12 @@ export positional fn look(d: &Desk, at: u32) -> bool {
     clear_facts(&d, &own.part)
     // What names mean was not asked while only one item was looked at.
     if d.can_refresh {
-      begin(&d)
+      d.reply.begin()
       sat(d.answers += 1)
-      write(&d, "\"id\":\"tints")
-      write_number(&d, d.answers)
-      write(&d, "\",\"method\":\"workspace/semanticTokens/refresh\"")
-      send(&d)
+      d.reply.write("\"id\":\"tints")
+      d.reply.write_number(d.answers)
+      d.reply.write("\",\"method\":\"workspace/semanticTokens/refresh\"")
+      d.reply.send()
     }
   }
   if own.facts.is_right { accept(&d, at) }
@@ -1131,7 +1121,7 @@ export positional fn take_whole(d: &Desk, at: u32) {
     if k == nowhere {
       if not is_said { continue }
       // The editor hears of what is wrong in files that it has not opened too.
-      k = made_document(&d, uri_of(&d, entry.path), entry.path)
+      k = made_document(&d, FileNames.uri_of(d.disk, entry.path, &shell(&d)[0].room), entry.path)
       if let one = &document(&d, k)[0] { one.program = at }
     }
     let to = &document(&d, k)[0] else { continue }
@@ -1154,205 +1144,17 @@ export positional fn take_whole(d: &Desk, at: u32) {
 
 // ---- The protocol
 
-const disk_front: [u8] = "file:///"
-
-/// Has [uri_of] write a disk of Windows as the editor does in [uri], if that names a file on one. Each editor has its
-/// own way, and one that compares the names as texts takes a file with two of them for two files.
-export positional fn learn_disk(d: &Desk, uri: [u8]) {
-  if not Texts.starts_with(text = uri, front = disk_front) { return }
-  let rest = uri[length(disk_front)..] else ""
-  let letter = rest[0] else 0
-  let behind = rest[1..4] else ""
-  let is_plain = (rest[1] else 0) == ':'
-  if not Texts.is_letter(c = letter) or not (is_plain or behind == "%3A" or behind == "%3a") { return }
-  d.disk_is_capital = letter <= 'Z'
-  d.disk_is_plain = is_plain
-}
-
-/// The name of the file [path] in the protocol.
-export positional fn uri_of(d: &Desk, path: [u8]) -> [u8] {
-  let r = &shell(&d)[0].room
-  let made = stack(Lists.List(u8))
-  r.push_all(&made, if (path[0] else 0) == '/' then "file://" else disk_front)
-  // [path_of] has the letter of a disk as a capital.
-  let letter = path[0] else 0
-  let is_disk = letter >= 'A' and letter <= 'Z' and (path[1] else 0) == ':'
-  if is_disk {
-    r.push(&made, if d.disk_is_capital then letter else letter + ('a' - 'A'))
-    r.push_all(&made, if d.disk_is_plain then ":" else "%3A")
-  }
-  let rest = path[if is_disk then 2 else 0..] else ""
-  for c in rest {
-    let is_plain = Texts.is_letter(c = c)
-        or Texts.is_digit(c = c)
-        or c == '/'
-        or c == '.'
-        or c == '-'
-        or c == '_'
-        or c == '~'
-    if is_plain {
-      r.push(&made, c)
-    } else {
-      r.push(&made, '%')
-      r.push_all(
-        &made,
-        Texts.hexadecimal(value = c, least = 2, capitals = true, to = stack([u8; Texts.longest_number])),
-      )
-    }
-  }
-  return made.used()
-}
-
 /// The name that the editor uses for the file [path], if it has it open.
 export positional fn uri_known(d: &Desk, path: [u8]) -> [u8] {
   if let own = &document(&d, find_path(&d, path))[0] { return own.uri }
-  return uri_of(&d, path)
-}
-
-/// The path of the file that [uri] names, or nothing if it is none of this machine.
-export positional fn path_of(d: &Desk, uri: [u8]) -> [u8] {
-  if not Texts.starts_with(text = uri, front = "file://") { return "" }
-  let r = &shell(&d)[0].room
-  let made = stack(Lists.List(u8))
-  let rest = uri[7..] else ""
-  var k: u64 = 0
-  while k < length(rest) bound greatest(u32) {
-    let c = rest[k]
-    if c == '%' {
-      let read = Texts.parse_hexadecimal(text = rest[k + 1..sat(k + 3)] else "") else 63
-      r.push(&made, wrap(u8(read)))
-      k = sat(k + 3)
-      continue
-    }
-    r.push(&made, c)
-    k += 1
-  }
-  let path: [u8] = made.used()
-  // `/C:/x` is `C:/x` on Windows. The letter of a disk is a capital there, whatever the editor writes.
-  let is_disk = (path[0] else 0) == '/' and (path[2] else 0) == ':'
-  if not is_disk { return path }
-  let own = path[1..] else path
-  let letter = own[0] else 0
-  if letter < 'a' or letter > 'z' { return own }
-  let capital = stack(Lists.List(u8))
-  r.push(&capital, letter - ('a' - 'A'))
-  r.push_all(&capital, own[1..] else "")
-  return capital.used()
-}
-
-// The message that is written.
-positional fn page(d: &Desk) -> &[Excerpts.Page] where length(result) == 1 {
-  let at = clamp(d.deep, 1, 3)
-  return &d.pages[at - 1..at]
-}
-
-/// Begins a message. Another one may be under way, which goes on once this one is sent.
-export positional fn begin(d: &Desk) {
-  sat(d.deep += 1)
-  d.starts = []
-  d.lined = 0
-  let own = &page(&d)[0]
-  own.arena.reset(0)
-  own.room.open(&own.arena.source)
-  own.text = Lists.List(memory = [])
-  own.write("{\"jsonrpc\":\"2.0\",")
-}
-
-/// Ends it with a brace and sends it.
-export positional fn send(d: &Desk) {
-  let own = &page(&d)[0]
-  own.write("}")
-  if not own.room.short { Letters.send(own.text.used()) }
-  d.starts = []
-  d.lined = 0
-  sat(d.deep -= 1)
-}
-
-/// Puts [text] behind the message.
-export positional fn write(d: &Desk, text: [u8]) { page(&d)[0].write(text) }
-
-/// Puts [text] behind it as a string.
-export positional fn write_text(d: &Desk, text: [u8]) {
-  let own = &page(&d)[0]
-  JsonRooms.push_text(&own.text, JsonRooms.as_text(text, &own.room), &own.room)
-}
-
-/// Puts [number] behind it.
-export positional fn write_number(d: &Desk, number: u64) { page(&d)[0].write_number(number) }
-
-/// The line of the byte [at], from 0, of a text whose lines begin at [starts].
-export positional fn line_in(starts: [u32], at: u32) -> u32 {
-  return sat(u32(Views.partition_point(items = starts, before = (it) { it <= at })) - 1)
-}
-
-/// How many units of UTF-16 [text] has.
-export positional fn units(text: [u8]) -> u32 {
-  var count: u32 = 0
-  for c in text { if not Utf8.is_tail(c) { sat(count += if c >= 0xF0 then 2 else 1) } }
-  return count
-}
-
-example { units("aé😀") == 4 }
-
-/// Where a byte of [text] stands for an editor, which counts lines and columns from 0 and columns in UTF-16.
-export positional fn write_place(d: &Desk, text: [u8], at: u32) {
-  let there = u64(address(text))
-  // One message has many places of one text.
-  if d.lined != there or d.lined_length != length(text) {
-    d.lined = there
-    d.lined_length = length(text)
-    d.starts = page(&d)[0].room.line_starts(text)
-  }
-  let line = line_in(d.starts, at)
-  let from = d.starts[line] else 0
-  let column = units(text[from..at] else "")
-  page(&d)[0].write("{\"line\":")
-  page(&d)[0].write_number(line)
-  page(&d)[0].write(",\"character\":")
-  page(&d)[0].write_number(column)
-  page(&d)[0].write("}")
-}
-
-/// The bytes [start] to [end] of [text] as a range.
-export positional fn write_range(d: &Desk, text: [u8], start: u32, end: u32) {
-  page(&d)[0].write("{\"start\":")
-  write_place(&d, text, start)
-  page(&d)[0].write(",\"end\":")
-  write_place(&d, text, end)
-  page(&d)[0].write("}")
-}
-
-/// The byte of [text] at the line [line] and the column [column], as an editor counts them.
-export positional fn byte_at(text: [u8], line: u32, column: u32) -> u32 {
-  var at: u64 = 0
-  var left = line
-  while left > 0 and at < length(text) bound greatest(u32) {
-    at = sat(at + Texts.end_of_part(text[at..], '\n') + 1)
-    left -= 1
-  }
-  var units = column
-  while units > 0 and at < length(text) bound greatest(u32) {
-    let c = text[at]
-    if c == '\n' { break }
-    let bytes: u32 = if c < 0x80 then 1 else if c < 0xE0 then 2 else if c < 0xF0 then 3 else 4
-    sat(units -= if bytes == 4 then 2 else 1)
-    at = sat(at + bytes)
-  }
-  return sat(u32(min(at, length(text))))
-}
-
-example {
-  let text = "é = 1\n😀 = 2\n"
-  byte_at(text, 0, 1) == 2 and byte_at(text, 1, 2) == 11
-  // Behind the end of a line and of the text one gets these ends.
-  byte_at(text, 0, 99) == 6 and byte_at(text, 9, 0) == 16
+  return FileNames.uri_of(d.disk, path, &shell(&d)[0].room)
 }
 
 /// Writes all of [all], which were said of [text].
 export positional fn write_remarks(d: &Desk, text: [u8], all: [Remark]) {
   var is_first = true
   for k in 0..length(all) {
-    if not is_first { write(&d, ",") }
+    if not is_first { d.reply.write(",") }
     is_first = false
     write_remark(&d, text, all[k..])
   }
@@ -1361,17 +1163,17 @@ export positional fn write_remarks(d: &Desk, text: [u8], all: [Remark]) {
 /// Writes the first of [all], which was said of [text], as the protocol has it.
 export positional fn write_remark(d: &Desk, text: [u8], all: [Remark]) {
   let one = all[0] else { return }
-  write(&d, "{\"range\":")
-  write_range(&d, text, one.start, max(one.start, one.end))
-  write(&d, ",\"severity\":")
-  write(&d, if one.is_remark then "3" else "1")
-  write(&d, ",\"source\":\"puck\",\"code\":")
-  write_text(&d, one.code)
+  d.reply.write("{\"range\":")
+  d.reply.write_range(text, one.start, max(one.start, one.end))
+  d.reply.write(",\"severity\":")
+  d.reply.write(if one.is_remark then "3" else "1")
+  d.reply.write(",\"source\":\"puck\",\"code\":")
+  d.reply.write_text(one.code)
   // What nothing uses is shown pale.
-  if one.code == "E018" { write(&d, ",\"tags\":[1]") }
-  write(&d, ",\"message\":")
+  if one.code == "E018" { d.reply.write(",\"tags\":[1]") }
+  d.reply.write(",\"message\":")
   let whole = stack(Lists.List(u8))
-  let r = &page(&d)[0].room
+  let r = &shell(&d)[0].room
   r.push_all(&whole, one.problem)
   if one.note != "" {
     r.push_all(&whole, "\nnote: ")
@@ -1381,19 +1183,19 @@ export positional fn write_remark(d: &Desk, text: [u8], all: [Remark]) {
     r.push_all(&whole, "\nhelp: ")
     r.push_all(&whole, one.help)
   }
-  write_text(&d, whole.used())
-  write(&d, "}")
+  d.reply.write_text(whole.used())
+  d.reply.write("}")
 }
 
 /// Writes [edits] of [text] as the protocol has them.
 export positional fn write_edits(d: &Desk, text: [u8], edits: [Edit]) {
   for k in 0..length(edits) {
     let one = edits[k]
-    write(&d, if k == 0 then "{\"range\":" else ",{\"range\":")
-    write_range(&d, text, one.start, one.end)
-    write(&d, ",\"newText\":")
-    write_text(&d, one.text)
-    write(&d, "}")
+    d.reply.write(if k == 0 then "{\"range\":" else ",{\"range\":")
+    d.reply.write_range(text, one.start, one.end)
+    d.reply.write(",\"newText\":")
+    d.reply.write_text(one.text)
+    d.reply.write("}")
   }
 }
 
@@ -1455,17 +1257,17 @@ export positional fn publish(d: &Desk, at: u32) {
   let mark = m.arena.mark()
   let all = remarks_of(&d, at, &m.room)
   let text = text_at(if own.file != 0 then own.file else own.whole.file)
-  begin(&d)
-  write(&d, "\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
-  write_text(&d, own.uri)
+  d.reply.begin()
+  d.reply.write("\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
+  d.reply.write_text(own.uri)
   if own.is_open and own.version != "" {
-    write(&d, ",\"version\":")
-    write(&d, own.version)
+    d.reply.write(",\"version\":")
+    d.reply.write(own.version)
   }
-  write(&d, ",\"diagnostics\":[")
+  d.reply.write(",\"diagnostics\":[")
   write_remarks(&d, text, all)
-  write(&d, "]}")
-  send(&d)
+  d.reply.write("]}")
+  d.reply.send()
   m.arena.reset(mark)
 }
 
@@ -1480,13 +1282,13 @@ const look_at_one: [u8] = "look at one text"
 // Tells an editor that follows the server how [what] goes: that it begins, is done or was given up.
 positional fn trace(d: &Desk, what: [u8], how: [u8]) {
   if not d.traces { return }
-  begin(&d)
-  write(&d, "\"method\":\"$/logTrace\",\"params\":{\"message\":\"")
-  write(&d, what)
-  write(&d, ": ")
-  write(&d, how)
-  write(&d, "\"}")
-  send(&d)
+  d.reply.begin()
+  d.reply.write("\"method\":\"$/logTrace\",\"params\":{\"message\":\"")
+  d.reply.write(what)
+  d.reply.write(": ")
+  d.reply.write(how)
+  d.reply.write("\"}")
+  d.reply.send()
 }
 
 fn outcome(is_done: bool) -> [u8] { return if is_done then "done" else "given up" }
@@ -1505,25 +1307,25 @@ positional fn tell_progress(d: &Desk, is_over: bool) {
   d.told_at = now
   if not d.progress_open {
     d.progress_open = true
-    begin(&d)
-    write(&d, "\"id\":\"p")
-    write_number(&d, d.answers)
+    d.reply.begin()
+    d.reply.write("\"id\":\"p")
+    d.reply.write_number(d.answers)
     sat(d.answers += 1)
-    write(&d, "\",\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"puck\"}")
-    send(&d)
+    d.reply.write("\",\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"puck\"}")
+    d.reply.send()
     write_progress(&d, "begin", "")
   }
   write_progress(&d, "report", "")
 }
 
 positional fn write_progress(d: &Desk, kind: [u8], text: [u8]) {
-  begin(&d)
-  write(&d, "\"method\":\"$/progress\",\"params\":{\"token\":\"puck\",\"value\":{\"kind\":\"")
-  write(&d, kind)
-  write(&d, "\"")
-  if kind == "begin" { write(&d, ",\"title\":\"Puck: checking\"") }
-  write(&d, "}}")
-  send(&d)
+  d.reply.begin()
+  d.reply.write("\"method\":\"$/progress\",\"params\":{\"token\":\"puck\",\"value\":{\"kind\":\"")
+  d.reply.write(kind)
+  d.reply.write("\"")
+  if kind == "begin" { d.reply.write(",\"title\":\"Puck: checking\"") }
+  d.reply.write("}}")
+  d.reply.send()
 }
 
 // Looks at the next new text whose program was checked. Returns for how long (ns) nothing of that is to be done, which

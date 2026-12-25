@@ -5,7 +5,7 @@ import Goals
 import Grammar
 import Lists
 import OpenTexts
-import Symbols
+import Replies
 import Texts
 
 const nowhere: u32 = greatest(u32)
@@ -35,9 +35,9 @@ struct Seen { home: [u8] = "" name: [u8] = "" kind: Grammar.SyntaxKind = .Error 
 
 /// Answers with the sort of each name of the document [of].
 export positional fn tokens(d: &OpenTexts.Desk, of: u32) -> bool {
-  d.write(",\"result\":{\"data\":[")
+  d.reply.write(",\"result\":{\"data\":[")
   let own = &d.document(of)[0] else {
-    d.write("]}")
+    d.reply.write("]}")
     return true
   }
   let r = &d.shell()[0].room
@@ -55,25 +55,25 @@ export positional fn tokens(d: &OpenTexts.Desk, of: u32) -> bool {
     let one = all[k]
     if one.sort == nothing or (tree.tokens.kinds[k] else .End) != .Name { continue }
     let token = tree.tokens.token(sat(u32(k)))
-    let at = OpenTexts.line_in(starts, token.start)
+    let at = Replies.line_in(starts, token.start)
     let from = starts[at] else 0
     let front = tree.tokens.source[from..token.start] else ""
-    let place = OpenTexts.units(front)
-    if not is_first { d.write(",") }
+    let place = Replies.units(front)
+    if not is_first { d.reply.write(",") }
     is_first = false
-    d.write_number(sat(at - line))
-    d.write(",")
-    d.write_number(if at == line then sat(place - column) else place)
-    d.write(",")
-    d.write_number(sat(token.end - token.start))
-    d.write(",")
-    d.write_number(one.sort)
-    d.write(",")
-    d.write_number(one.marks)
+    d.reply.write_number(sat(at - line))
+    d.reply.write(",")
+    d.reply.write_number(if at == line then sat(place - column) else place)
+    d.reply.write(",")
+    d.reply.write_number(sat(token.end - token.start))
+    d.reply.write(",")
+    d.reply.write_number(one.sort)
+    d.reply.write(",")
+    d.reply.write_number(one.marks)
     line = at
     column = place
   }
-  d.write("]}")
+  d.reply.write("]}")
   return true
 }
 
