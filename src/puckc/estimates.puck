@@ -3,6 +3,7 @@ raw module Estimates
 import CallRecords
 import CallTimes
 import Codes
+import Columns
 import Excerpts
 import Instructions
 import Linker
@@ -105,8 +106,7 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
       }
       let row = &times.used()[best] else { break }
       let share = wrap(u64((u128(most) * 200 + whole) / max(u128(whole) * 2, 1)))
-      p.write(if share < 10 then "       " else if share < 100 then "      " else "     ")
-      p.write_number(share)
+      Columns.put_right(&p.room, &p.text, p.room.decimal(share), 8)
       p.write(" %  ")
       p.write(from.path)
       p.write(":")

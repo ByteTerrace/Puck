@@ -5,6 +5,7 @@
 raw module Editing
 import Arenas
 import Builds
+import Columns
 import Excerpts
 import Lists
 import Messages
@@ -382,7 +383,7 @@ positional fn say(m: &Shell.Shell, title: [u8], one: &Tally, modules: u32) {
     m.room.push_number(&line, amount.made)
     m.room.push(&line, '/')
     m.room.push_number(&line, amount.differs)
-    while line.count < sat(from + 12) bound 16 { m.room.push(&line, ' ') }
+    Columns.pad(&m.room, &line, from, 12)
   }
   let more = if one.numbered + one.again > 0
       then m.room.joined(["  numbers ", m.room.decimal(one.numbered), ", twice ", m.room.decimal(one.again)])
