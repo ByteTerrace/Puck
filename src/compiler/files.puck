@@ -83,6 +83,31 @@ export fn read(source: [u8], asked: Asked, by: &Pages.System) -> ptr {
   return null
 }
 
+/// Whether the parser takes [text], which is the source of [file] with the edits of a message, the first of them at the
+/// byte [first]: it has no mistake that [file] does not have, and that line has none that the parser leaves to the
+/// checker. Edits of which that is not so are no suggestion.
+export positional fn takes(file: &File, text: [u8], first: u32, by: &Pages.System) -> bool {
+  let made = read(source = text, asked = .tree, by = &by)
+  if u64(made) == 0 { return true }
+  let all = view_from_pointer(&[File], made, 1)
+  let now = &all[0]
+  let is_right = not any(for one in now.mistakes { not has(&file, one, now.words) }) and not now.tree.is_muddled(first)
+  now.arena.close()
+  return is_right
+}
+
+// Whether [file] has the mistake [one], somewhere, whose text is in [words].
+positional fn has(file: &File, one: Said.Mistake, words: [u8]) -> bool {
+  return any(for was in file.mistakes {
+    was.code == one.code and text_of(file.words, was.problem) == text_of(words, one.problem)
+  })
+}
+
+positional fn text_of(words: [u8], run: Said.Run) -> [u8] {
+  let from = words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
 // Makes what is [asked] of [source], in room from [from], and keeps it in the arena of [file].
 fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   let scanned = stack(Words.Scanned)

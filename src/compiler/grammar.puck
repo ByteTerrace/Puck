@@ -154,6 +154,12 @@ export positional fn parent(of: &Tree, id: u32) -> u32 {
   return nowhere
 }
 
+/// Whether the byte [at] of the source lies in a line of which the parser knows that something in it is wrong, though
+/// it makes nodes of it all: a name twice, or more behind a value that nothing takes.
+export positional fn is_muddled(of: &Tree, at: u32) -> bool {
+  return any(for one in of.muddled { one.start <= at and at <= one.end })
+}
+
 /// The byte of the source at which the node [id] begins.
 export positional fn start(of: &Tree, id: u32) -> u32 { return of.tokens.token(of.node(id).first).start }
 
@@ -2813,6 +2819,15 @@ example {
   made.tree.is(14, .Name, 14, 15, 15)
   made.tree.is(15, .Number, 17, 18, 16)
   made.tree.adds(12)
+}
+
+example {
+  // A value and a second one behind it are nodes, but no line that says something.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; Words.tried]))
+  let made = stack(Parsed)
+  read(source = "module M\nfn f(a: u32) -> u32 { a + 1  0 }\n", to = &made, from = &arena.source)
+  made.book.mistakes.count == 0 and made.tree.is_muddled(36) and not made.tree.is_muddled(3)
 }
 
 example {

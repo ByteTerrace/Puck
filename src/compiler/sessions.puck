@@ -2358,7 +2358,7 @@ export fn settle(s: &Session) {
 }
 
 /// Does of [settle] what needs no check, for a command that says its messages and tries no edit: one whose text cannot
-/// be read stays a placeholder, and no other is more than a suggestion.
+/// be read, or leaves a line that says nothing, stays a placeholder, and no other is more than a suggestion.
 export positional fn settle_texts(s: &Session) {
   if s.is_settled { return }
   s.is_settled = true
@@ -2368,18 +2368,13 @@ export positional fn settle_texts(s: &Session) {
     if not s.claims(source, at) { continue }
     let own = stack([u32; 1])
     own[0] = at
-    s.trust(at, if s.is_read(source, s.with_edits(source, own)) then .suggestion else .placeholder)
+    // What stands in front of the first edit stays where it is.
+    var first = greatest(u32)
+    for edit in s.edits_of(at) { first = min(first, edit.start) }
+    let file = file_at((s.sources.get(source) else Source()).file)
+    let is_taken = Files.takes(&file[0], s.with_edits(source, own), first, &s.system()[0])
+    s.trust(at, if is_taken then .suggestion else .placeholder)
   }
-}
-
-// Whether [text] in place of the source [at] has no mistake of the grammar that is not told already.
-positional fn is_read(s: &Session, at: u32, text: [u8]) -> bool {
-  let made = Files.read(source = text, asked = .tree, by = &s.system()[0])
-  if u64(made) == 0 { return true }
-  let file = file_at(u64(made))
-  let is_right = not any(for x in file[0].mistakes { is_new(&s, x, file[0].words) })
-  file[0].arena.close()
-  return is_right
 }
 
 positional fn edits_of(s: &Session, at: u32) -> [Said.Edit] {
