@@ -15,6 +15,237 @@ export positional fn is_packed(type: Pir.Type) -> bool {
   return Regions.is_full(type) or (type.kind == .u32 and type.lanes == 4)
 }
 
+// ---- Four lanes that are asked for together
+
+const most_joined: u32 = 24
+const deepest: u32 = 12
+
+/// Has a comparison of two vectors that is written lane by lane work in whole vectors:
+///
+///     (load(u64x4, v) & mask) == 0        // `(x.0 & mask) | (x.1 & mask) | .. == 0`, each `x` taken out of its register
+///
+/// The checker writes each lane out, so that what is proved of a number is proved of a lane. Where all four do the same
+/// to lanes of vectors that lie in registers, one step does it for all, and one instruction asks whether all of that is
+/// zero. Two vectors are equal where the bits in which they differ are none. Returns whether there was one.
+export positional fn whole(c: &Edited.Code) -> bool {
+  let order = c.order(0)
+  if not any(for at in order { c.step(at).op == .extract and is_packed(c.type(c.read_at(at, 0))) }) { return false }
+  let uses: &[u32] = c.room.zeros(c.values.count)
+  for at in order { for v in c.reads(at) { if v < length(uses) { wrap(uses[v] += 1) } } }
+  var any = false
+  for at in order {
+    let op = c.step(at).op
+    let asks_zero = (op == .equal or op == .unequal)
+        and is_word(c.type(c.read_at(at, 0)))
+        and is_zero(&c, c.read_at(at, 1))
+    if asks_zero and is_one_test(&c, at, uses) { any = true }
+    let is_root = (op == .bits_and or op == .bits_or) and c.type(c.result(at)) == Pir.single(kind = .bool)
+    if is_root and not is_inner(&c, order, at, uses) and is_one_question(&c, at, uses) { any = true }
+  }
+  if any { for at in c.order(0) { c.settle(at) } }
+  return any
+}
+
+positional fn is_zero(c: &Edited.Code, value: u32) -> bool {
+  let known = c.known(value)
+  return c.step(c.maker(value)).op == .constant and length(known) == 1 and known[0] == 0
+}
+
+// Whether the only step that reads what [at] makes joins it in the same way.
+positional fn is_inner(c: &Edited.Code, order: [u32], at: u32, uses: [u32]) -> bool {
+  let made = c.result(at)
+  if (uses[made] else 0) != 1 { return false }
+  return any(for other in order { c.step(other).op == c.step(at).op and any(for v in c.reads(other) { v == made }) })
+}
+
+// Puts what [op] joins to [value] into [to], but no more than [most_joined].
+positional fn leaves_of(c: &Edited.Code, op: Pir.Op, value: u32, uses: [u32], most: u32, to: &Lists.List(u32)) {
+  let open = stack(Lists.List(u32))
+  c.room.push(&open, value)
+  var parts: u32 = 1
+  while open.count != 0 bound 2 * most_joined + 2 {
+    let one = open.pop() else { return }
+    let at = c.maker(one)
+    let joins = c.step(at).op == op and (one == value or (uses[one] else 0) == 1)
+    if joins and parts < most {
+      parts += 1
+      c.room.push(&open, c.read_at(at, 0))
+      c.room.push(&open, c.read_at(at, 1))
+    } else {
+      c.room.push(&to, one)
+    }
+  }
+}
+
+// `(a.0 | a.1 | a.2 | a.3) == 0`, where each of the four is worked out alike.
+positional fn is_one_test(c: &Edited.Code, at: u32, uses: [u32]) -> bool {
+  let all = stack(Lists.List(u32))
+  leaves_of(&c, .bits_or, c.read_at(at, 0), uses, 4, &all)
+  if all.count != 4 or not in_lanes(&c, &all, []) { return false }
+  if all(for v in all.used() { c.step(c.maker(v)).op == .extract }) or not is_alike(&c, all.used(), uses, deepest) {
+    return false
+  }
+  c.set_reads(at, [together(&c, vector_of(&c, all.used(), at), at), c.read_at(at, 1)])
+  return true
+}
+
+// `a.0 == b.0 and a.1 == b.1 and ..`, or `a.0 != b.0 or ..`.
+positional fn is_one_question(c: &Edited.Code, at: u32, uses: [u32]) -> bool {
+  let step = c.step(at)
+  let asks: Pir.Op = if step.op == .bits_and then .equal else .unequal
+  let all = stack(Lists.List(u32))
+  leaves_of(&c, step.op, c.result(at), uses, most_joined, &all)
+  let xs = stack(Lists.List(u32))
+  let ys = stack(Lists.List(u32))
+  let others = stack(Lists.List(u32))
+  for v in all.used() {
+    let from = c.maker(v)
+    let x = c.read_at(from, 0)
+    let fits = c.step(from).op == asks and is_word(c.type(x)) and (uses[v] else 0) == 1 and xs.count < 4
+    if fits and lane_of(&c, x) < 4 {
+      c.room.push(&xs, x)
+      c.room.push(&ys, c.read_at(from, 1))
+    } else {
+      c.room.push(&others, v)
+    }
+  }
+  if xs.count != 4 or not in_lanes(&c, &xs, &ys.used()) { return false }
+  if not is_alike(&c, xs.used(), uses, deepest) or not is_alike(&c, ys.used(), uses, deepest) { return false }
+  let x = vector_of(&c, xs.used(), at)
+  let y = vector_of(&c, ys.used(), at)
+  let differ = put(&c, Pir.Step(op = .bits_xor, mark = step.mark), [x, y], c.type(x), at)
+  let zero = put(
+    &c,
+    Pir.Step(op = .constant, extra = c.lanes_of(0, Pir.lane(of = c.type(x)))),
+    c.no_values(),
+    Pir.lane(of = c.type(x)),
+    at,
+  )
+  let truth = Pir.single(kind = .bool)
+  var made = put(&c, Pir.Step(op = asks, mark = step.mark), [together(&c, differ, at), zero], truth, at)
+  for v in others.used() { made = put(&c, Pir.Step(op = step.op, mark = step.mark), [v, made], truth, at) }
+  c.replace(c.result(at), made)
+  c.remove(at)
+  return true
+}
+
+positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
+  let made = c.fresh(type, nowhere, "^v", wrap(c.values.count))
+  let _ = c.add(row, reads, [made], at)
+  return made
+}
+
+// The lanes of [vector] joined by `or`.
+positional fn together(c: &Edited.Code, vector: u32, at: u32) -> u32 {
+  let type = Pir.lane(of = c.type(vector))
+  var made = nowhere
+  for k in 0..4 {
+    let lane = put(&c, Pir.Step(op = .extract, number = k), [vector], type, at)
+    made = if k == 0 then lane else put(&c, Pir.Step(op = .bits_or), [made, lane], type, at)
+  }
+  return made
+}
+
+// The first lane that [value] is worked out from, or 4.
+positional fn lane_of(c: &Edited.Code, value: u32) -> u32 in 0..=4 {
+  var here = value
+  for _ in 0..deepest {
+    let at = c.maker(here)
+    let op = c.step(at).op
+    if op == .extract { return if is_packed(c.type(c.read_at(at, 0))) then min(wrap(u32(c.step(at).number)), 4) else 4 }
+    if at == nowhere or length(c.reads(at)) == 0 or length(c.reads(at)) > 2 { return 4 }
+    here = c.read_at(at, 0)
+  }
+  return 4
+}
+
+// Puts [all], and [beside] in the same way, in the order of their lanes. Returns `false` if some lane has none.
+positional fn in_lanes(c: &Edited.Code, all: &Lists.List(u32), beside: &[u32]) -> bool {
+  let was = stack([nowhere, nowhere, nowhere, nowhere])
+  let other = stack([nowhere, nowhere, nowhere, nowhere])
+  for k in 0..4 {
+    let v = all.get(k) else { return false }
+    let lane = lane_of(&c, v)
+    if lane >= 4 or was[lane] != nowhere { return false }
+    was[lane] = v
+    other[lane] = beside[k] else nowhere
+  }
+  for k in 0..4 {
+    let _ = all.set(index = k, item = was[k])
+    beside[k] = other[k] else { continue }
+  }
+  return true
+}
+
+// Whether the four values [all] are lanes of one vector in a register, in their order, one number each, or made of such
+// ones by the same step.
+positional fn is_alike(c: &Edited.Code, all: [u32], uses: [u32], left: u32 in 0..=deepest) -> bool depth deepest
+    + 1 bound 4096 {
+  let first = c.maker(all[0] else nowhere)
+  let step = c.step(first)
+  let type = c.type(all[0] else nowhere)
+  if length(all) != 4 or first == nowhere or not is_word(type) or left == 0 { return false }
+  for v in all { if c.maker(v) == nowhere or c.step(c.maker(v)).op != step.op or c.type(v) != type { return false } }
+  if step.op == .constant { return true }
+  if step.op == .extract {
+    let vector = c.read_at(first, 0)
+    let from = c.maker(vector)
+    // What is made of single numbers has these at hand.
+    if from == nowhere or c.step(from).op == .vector or c.type(vector) != Pir.vector(kind = type.kind, lanes = 4) {
+      return false
+    }
+    return all(for k in 0..4 { c.read_at(c.maker(all[k]), 0) == vector and c.step(c.maker(all[k])).number == k })
+  }
+  let shifts = step.op == .shift_left or step.op == .shift_right
+  let sums = step.op == .add or step.op == .subtract
+  let fits = step.op.within(.bits_and, .bits_xor)
+      or step.op == .complement
+      or shifts
+      or (sums and step.mode != .saturate)
+  if not fits { return false }
+  for v in all { if (uses[v] else 0) != 1 or c.step(c.maker(v)).mode != step.mode { return false } }
+  for nth: u32 in 0..u32(length(c.reads(first))) {
+    let reads = stack([nowhere, nowhere, nowhere, nowhere])
+    for k in 0..4 { reads[k] = c.read_at(c.maker(all[k]), nth) }
+    if shifts and nth == 1 {
+      // One count for all lanes.
+      let by = c.known(reads[0])[0] else { return false }
+      if not all(for v in reads { c.step(c.maker(v)).op == .constant and (c.known(v)[0] else 0) == by }) {
+        return false
+      }
+      if by >= 8 * u32(type.kind.bytes()) { return false }
+      continue
+    }
+    if not is_alike(&c, reads, uses, left - 1) { return false }
+  }
+  return true
+}
+
+// The vector of the values [all], for which [is_alike] holds, made in front of the step [at].
+positional fn vector_of(c: &Edited.Code, all: [u32], at: u32) -> u32 depth deepest + 1 bound 4096 {
+  let first = c.maker(all[0] else nowhere)
+  let step = c.step(first)
+  let type = Pir.vector(kind = c.type(all[0] else nowhere).kind, lanes = 4)
+  if step.op == .extract { return c.read_at(first, 0) }
+  if step.op == .constant {
+    let from = c.numbers.count
+    for v in all { c.room.push(&c.numbers, c.known(v)[0] else 0) }
+    return put(&c, Pir.Step(op = .constant, extra = Spans.Span(at = from, count = 4)), c.no_values(), type, at)
+  }
+  let reads = stack(Lists.List(u32))
+  for nth: u32 in 0..u32(length(c.reads(first))) {
+    if nth == 1 and (step.op == .shift_left or step.op == .shift_right) {
+      c.room.push(&reads, c.read_at(first, 1))
+      continue
+    }
+    let own = stack([nowhere, nowhere, nowhere, nowhere])
+    for k in 0..4 { own[k] = c.read_at(c.maker(all[k] else nowhere), nth) }
+    c.room.push(&reads, vector_of(&c, own, at))
+  }
+  let mode: Pir.Mode = if step.op == .add or step.op == .subtract then .wrap else step.mode
+  return put(&c, Pir.Step(op = step.op, mode = mode, mark = step.mark), reads.used(), type, at)
+}
+
 // ---- Four words of memory as one
 
 // A lane of a vector.
