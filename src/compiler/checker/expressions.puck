@@ -6190,11 +6190,21 @@ positional fn sampled(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Chec
   copy.callee = at
   copy.before = x
   if to.params.count > 64 { return never(&c, .calls_with_other_arguments, node) }
+  let settled = stack([i256?; 64])
   for nth in 0..to.params.count {
     let param = c.params.get(to.params.at + nth) else { break }
     let value = if nth < led then x else c.part(c.part(all, sat(nth - led)), 0)
     let type = param.type
-    if Handed.is_one(&c, type.type) or not is_prepared(&c, value) { continue }
+    if Handed.is_one(&c, type.type) { continue }
+    if not is_prepared(&c, value) {
+      // It stays in the copy, and what the function asks of others beside it goes by its number.
+      if type.kind.is_integer() and (c.kind(value) == .Number or c.kind(value) == .Name) {
+        let range = passed(&c, value, type).range
+        if not c.goes_on() { return Checking.Found() }
+        if nth < 64 and range.low == range.high { settled[nth] = range.low.held() }
+      }
+      continue
+    }
     if nth < 64 { copy.drawn = copy.drawn | (1 << nth) }
     let is_changed = nth < led and Records.may_change(&c, type.type)
     hand(&c, if is_changed then lent(&c, value, type, true) else passed(&c, value, type), type, false)
@@ -6226,7 +6236,7 @@ positional fn sampled(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Chec
       is_said = true,
       effect = .node,
       outside = "",
-      claims = Claims.asked_of(&c, to.claims, copy.drawn),
+      claims = Claims.asked_of(&c, to.claims, copy.drawn, settled),
     ),
   )
   c.kept.push(&c.tests, copy)
