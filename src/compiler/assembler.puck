@@ -111,7 +111,7 @@ positional fn fit(r: Instructions.Row, n: Note, kinds: u16) -> Fields? {
   let own = n.a | (u32(n.b) << 8) | (u32(n.c) << 16)
   return Fields(
     reg = u8((own >> (8 * t.reg)) & 15),
-    rm = u8((own >> (8 * t.rm)) & 15),
+    rm = if t.rm == 3 then r.rest else u8((own >> (8 * t.rm)) & 15),
     first = u8((own >> (8 * t.first)) & 15),
     low = t.bytes != 0 and any(for k in 0..3 { (t.bytes >> k) & 1 == 1 and ((own >> (8 * k)) & 0xFF) >> 2 == 1 }),
     apart = all and r.shorter.accepts != 0 and n.a != n.b,

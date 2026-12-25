@@ -167,6 +167,32 @@ const lines: [Line] = [
   ),
   ("link", false, "                                          `reference` does, and so does check."),
   (
+    "kept",
+    false,
+    "puckc kept [--older <days>] [--remove]    Tell how many files lie where commands keep what the next one can take,"
+  ),
+  (
+    "kept",
+    false,
+    "                                          by the compiler that made them and by the day they were taken last."
+  ),
+  (
+    "kept",
+    false,
+    "                                          The folder is that of --kept-at, or out/c of the checkout. --older"
+  ),
+  (
+    "kept",
+    false,
+    "                                          tells only of those that nobody took for so many days, and of drafts"
+  ),
+  (
+    "kept",
+    false,
+    "                                          older than an hour. With --remove they go. Whatever goes is made again"
+  ),
+  ("kept", false, "                                          when a command needs it."),
+  (
     "states",
     true,
     "puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,"
@@ -469,6 +495,54 @@ const lines: [Line] = [
     "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
+  ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
+  ("measure", false, "              [--baseline] [--tsc] [--seed n] [--budget s] [--json]"),
+  (
+    "measure",
+    false,
+    "                                          Time the calls that `workload` blocks stand for on this processor:"
+  ),
+  (
+    "measure",
+    false,
+    "                                          alone, and where each call waits for the one before, in cycles of the"
+  ),
+  (
+    "measure",
+    false,
+    "                                          core, beside the prices of the model. Of a function its blocks, of a"
+  ),
+  (
+    "measure",
+    false,
+    "                                          module or a path all of them, one line each. --against times the"
+  ),
+  (
+    "measure",
+    false,
+    "                                          same calls of a second function of that module and tells which takes"
+  ),
+  (
+    "measure",
+    false,
+    "                                          less. --lines does so for the two sides of the lines with `=>` behind"
+  ),
+  (
+    "measure",
+    false,
+    "                                          the function. --baseline takes the code for every processor, --tsc"
+  ),
+  (
+    "measure",
+    false,
+    "                                          counts time and not the core's cycles. --seed n draws other cases"
+  ),
+  (
+    "measure",
+    false,
+    "                                          and --budget s gives each row s seconds (2). --json prints JSON"
+  ),
+  ("measure", false, "                                          Lines."),
   ("facts", true, "puckc facts [\"<condition>\"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]"),
   (
     "facts",
