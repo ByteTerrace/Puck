@@ -1,8 +1,8 @@
-/// Plays what the passes over loops leave for the upper target, vectors of 64 bytes and masks, in the [Interpreter],
-/// against the loop as it was. So the steps for these are held to what they say, on any processor, and each byte that a
-/// loop reaches is known: the rows of a loop end where the memory of the program ends, and stand behind bytes that have
-/// to stay. A block that reads or writes one lane past its last turn goes [Interpreter.Stop.astray], which a processor
-/// shows only at the end of a page.
+/// Plays what the passes over loops leave, for the upper target vectors of 64 bytes and masks and for the other one
+/// several blocks of 32 bytes a turn, in the [Interpreter], against the loop as it was. So the steps for these are held
+/// to what they say, on any processor, and each byte that a loop reaches is known: the rows of a loop end where the
+/// memory of the program ends, and stand behind bytes that have to stay. A block that reads or writes one lane past its
+/// last turn goes [Interpreter.Stop.astray], which a processor shows only at the end of a page.
 module LaneTrials
 import Arenas
 import Backend
@@ -187,7 +187,8 @@ const loops: [Loop] = [
   )
 ]
 
-const most: u32 = 150
+// Up to as many elements, which for numbers of 32 bits is past the length from which on a turn has several blocks.
+const most: u32 = 300
 const room: u32 = 8 * (2 * most + 8)
 
 // What a run left: its answer, or that it did not come to the end.
@@ -217,9 +218,9 @@ positional fn played(m: &Pir.Module, memory: &[u8; room], bytes: u32 in 1..=8, n
   return left
 }
 
-// Whether the code that the passes make of loop number [nth] does the same as the loop itself, for each count up to
-// [most], and has vectors of 64 bytes and masks.
-positional fn plays(nth: u32 in 0..length(loops)) -> bool {
+// Whether the code that the passes make of loop number [nth] for the [upper] target or the other one does the same as
+// the loop itself, for each count up to [most]. For the upper one it has vectors of 64 bytes and masks.
+positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
   let own = loops[nth]
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 786432]))
@@ -238,7 +239,7 @@ positional fn plays(nth: u32 in 0..length(loops)) -> bool {
   bench.code.room.open(&bench.code.arena.source)
   let body = stack(Pir.Body)
   let f = m.functions.get(0) else { return false }
-  let target = Backend.Target(executable = false, platform = .win64, upper = true)
+  let target = Backend.Target(executable = false, platform = .win64, upper = upper)
   if not bench.passed(&m, Selection.index(&supply, &m), terms.used(), f, target, &body) { return false }
   // The same module with those steps.
   let rows = stack(Pir.begin(of = &made))
@@ -251,7 +252,7 @@ positional fn plays(nth: u32 in 0..length(loops)) -> bool {
   Pir.finish(of = &made, function = &rows)
   if let first = &made.functions.used()[0] { first.take_code(rows) }
   if not Verifier.verify(of = &made, told = &told, from = &kept.source) or supply.short { return false }
-  if not any(for step in body.steps { step.op == .load_lanes }) { return false }
+  if upper and not any(for step in body.steps { step.op == .load_lanes }) { return false }
 
   for n in 0..=most {
     let one = stack([u8; room])
@@ -275,4 +276,4 @@ positional fn plays(nth: u32 in 0..length(loops)) -> bool {
   return true
 }
 
-property(nth: u32 in 0..length(loops)) { plays(nth) }
+property(nth: u32 in 0..length(loops), upper: bool) { plays(nth, upper) }
