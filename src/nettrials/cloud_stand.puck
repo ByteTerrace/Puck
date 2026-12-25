@@ -4,7 +4,8 @@
 raw module CloudStand
 import Crcs
 import Dates
-import JsonTexts
+import JsonRooms
+import JsonTrees
 import Judges
 import Lists
 import Stands
@@ -420,7 +421,7 @@ positional fn tokens(t: &Stands.Talk) {
     return
   }
   if act == "AssumeRoleWithWebIdentity" {
-    let d = stack(JsonTexts.Document)
+    let d = stack(JsonTrees.Tree)
     if Stands.header(&t, "Authorization") != "" or not Stands.is_ticket(&t, Stands.field(&t, "WebIdentityToken"), &d) {
       refuse_query(&t, 400, "InvalidIdentityToken", "The token cannot be validated.")
       return
@@ -523,8 +524,8 @@ positional fn give_keys(t: &Stands.Talk, act: [u8], key: Stands.Key) {
 positional fn center_token(t: &Stands.Talk) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
-  let d = stack(JsonTexts.Document)
-  if not d.read(t.body, &j.room)
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(t.body, &j.room)
       or d.text_of("clientId") != "made-up-client"
       or d.text_of("clientSecret") != "made-up-word" {
     let _ = Stands.refuse_grant(&t, 401, "invalid_client", "the client is not registered")
@@ -558,7 +559,7 @@ positional fn center_token(t: &Stands.Talk) {
 }
 
 positional fn center_keys(t: &Stands.Talk) {
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   let j = &Stands.job_of(&t)[0]
   if not Stands.is_ticket(&t, Stands.header(&t, "x-amz-sso_bearer_token"), &d) or d.text_of("aud") != "sso" {
     let _ = Stands.answer(
@@ -599,12 +600,12 @@ positional fn console(t: &Stands.Talk) {
   let proof = Stands.header(&t, "DPoP")
   let front = Texts.nth_part(proof, '.', 0)
   let middle = Texts.nth_part(proof, '.', 1)
-  let head = stack(JsonTexts.Document)
-  let claims = stack(JsonTexts.Document)
-  let d = stack(JsonTexts.Document)
-  let is_read = head.read(Stands.from_base64(&t, front, .url), &j.room)
-      and claims.read(Stands.from_base64(&t, middle, .url), &j.room)
-      and d.read(t.body, &j.room)
+  let head = stack(JsonTrees.Tree)
+  let claims = stack(JsonTrees.Tree)
+  let d = stack(JsonTrees.Tree)
+  let is_read = head.read_from(Stands.from_base64(&t, front, .url), &j.room)
+      and claims.read_from(Stands.from_base64(&t, middle, .url), &j.room)
+      and d.read_from(t.body, &j.room)
   let own = head.member(0, "jwk")
   let is_good = is_read
       and head.text_of("typ") == "dpop+jwt"
@@ -613,8 +614,8 @@ positional fn console(t: &Stands.Talk) {
       and claims.text_of("htu") == j.room.joined([Stands.origin_of(&s, .cloud), "/v1/token"])
       and claims.text_of("jti") != ""
       and Judges.is_curve(
-        Stands.from_base64(&t, head.text_at(head.member(own, "x")), .url),
-        Stands.from_base64(&t, head.text_at(head.member(own, "y")), .url),
+        Stands.from_base64(&t, head.text(head.member(own, "x")), .url),
+        Stands.from_base64(&t, head.text(head.member(own, "y")), .url),
         j.room.joined([front, ".", middle]),
         Stands.from_base64(&t, Texts.nth_part(proof, '.', 2), .url),
       )
@@ -642,13 +643,13 @@ positional fn console(t: &Stands.Talk) {
 
 positional fn identities(t: &Stands.Talk, target: [u8]) {
   let j = &Stands.job_of(&t)[0]
-  let d = stack(JsonTexts.Document)
-  if not d.read(t.body, &j.room) { return }
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(t.body, &j.room) { return }
   let logins = d.member(0, "Logins")
-  if logins != JsonTexts.nowhere {
-    let own = stack(JsonTexts.Document)
+  if logins != JsonTrees.nowhere {
+    let own = stack(JsonTrees.Tree)
     let first = d.first_of(logins)
-    if not Stands.is_ticket(&t, d.text_at(first), &own) or own.text_of("kind") != "id" {
+    if not Stands.is_ticket(&t, d.text(first), &own) or own.text_of("kind") != "id" {
       refuse_json(&t, 400, "NotAuthorizedException", "Invalid login token.")
       return
     }
@@ -666,7 +667,7 @@ positional fn identities(t: &Stands.Talk, target: [u8]) {
     refuse_json(&t, 400, "ResourceNotFoundException", "Identity not found.")
     return
   }
-  let who = if logins == JsonTexts.nowhere then "guest" else "visitor"
+  let who = if logins == JsonTrees.nowhere then "guest" else "visitor"
   let key = mint(&t, j.room.joined(["arn:aws:sts::000000000000:assumed-role/", who, "/pool"]), 3600)
   let _ = Stands.answer(
     &t,
@@ -688,12 +689,14 @@ positional fn identities(t: &Stands.Talk, target: [u8]) {
   )
 }
 
+struct Told { name: [u8] as "Name" secret_string: [u8] as "SecretString" }
+
 positional fn secrets(t: &Stands.Talk, target: [u8]) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
   let v = stack(Verdict(who = "", code = "", body = ""))
-  let d = stack(JsonTexts.Document)
-  if not judge(&t, "secretsmanager", &v) or not d.read(t.body, &j.room) {
+  let d = stack(JsonTrees.Tree)
+  if not judge(&t, "secretsmanager", &v) or not d.read_from(t.body, &j.room) {
     refuse_json(&t, 400, if v.code == "" then "InvalidRequestException" else v.code, "The request is not signed well.")
     return
   }
@@ -713,12 +716,13 @@ positional fn secrets(t: &Stands.Talk, target: [u8]) {
     refuse_json(&t, 400, "ResourceNotFoundException", "Secrets Manager can't find the specified secret.")
     return
   }
-  let body = stack(Lists.List(u8))
-  j.room.push(&body, '{')
-  JsonTexts.put_member(&j.room, &body, "Name", name)
-  JsonTexts.put_member(&j.room, &body, "SecretString", own[0].pieces[0] else "")
-  j.room.push(&body, '}')
-  let _ = Stands.answer(&t, 200, "application/x-amz-json-1.1", body.used())
+  let body: [u8] = JsonRooms.text_of(
+    value = Told(name = name, secret_string = own[0].pieces[0] else ""),
+    indent = 0,
+    more = &j.room,
+  )
+      else ""
+  let _ = Stands.answer(&t, 200, "application/x-amz-json-1.1", body)
 }
 
 // ---- S3

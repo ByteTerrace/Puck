@@ -1,7 +1,8 @@
 /// A stand-in for Entra ID and for the endpoints that the hosts of Azure have for their identities. It checks what the
 /// documents of each grant say, and issues tokens that the other stand-ins of [Stands] know.
 raw module EntraStand
-import JsonTexts
+import JsonRooms
+import JsonTrees
 import Judges
 import Lists
 import Stands
@@ -84,7 +85,7 @@ positional fn prove(t: &Stands.Talk, whose: [u8]) -> bool? {
     let _ = Stands.refuse_grant(&t, 401, "invalid_client", "the kind of the assertion or the client is wrong")
     return none
   }
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   if Stands.is_ticket(&t, assertion, &d) {
     let is_known = d.text_of("sub") == machine
         or d.text_of("sub") == "pod"
@@ -111,12 +112,12 @@ positional fn prove(t: &Stands.Talk, whose: [u8]) -> bool? {
 positional fn fault_of(t: &Stands.Talk, assertion: [u8], client: [u8]) -> [u8] {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
-  let head = stack(JsonTexts.Document)
-  let claims = stack(JsonTexts.Document)
+  let head = stack(JsonTrees.Tree)
+  let claims = stack(JsonTrees.Tree)
   let front = Texts.nth_part(assertion, '.', 0)
   let middle = Texts.nth_part(assertion, '.', 1)
-  if not head.read(Stands.from_base64(&t, front, .url), &j.room)
-      or not claims.read(Stands.from_base64(&t, middle, .url), &j.room) {
+  if not head.read_from(Stands.from_base64(&t, front, .url), &j.room)
+      or not claims.read_from(Stands.from_base64(&t, middle, .url), &j.room) {
     return "the assertion is no JWT"
   }
   let way = head.text_of("alg")
@@ -129,8 +130,8 @@ positional fn fault_of(t: &Stands.Talk, assertion: [u8], client: [u8]) -> [u8] {
   if claims.text_of("aud") != wanted { return "the assertion is for another endpoint" }
   if claims.text_of("iss") != client or claims.text_of("sub") != client { return "the assertion is of another client" }
   let now = Stands.now(&t)
-  let until = claims.number_of("exp") else 0
-  if until <= now or until > now + 86400 or (claims.number_of("nbf") else greatest(u64)) > now + 300 {
+  let until = claims.amount_of("exp") else 0
+  if until <= now or until > now + 86400 or (claims.amount_of("nbf") else greatest(u64)) > now + 300 {
     return "the assertion does not hold now"
   }
   let once = &Stands.count_of(&s, claims.text_of("jti"))
@@ -147,6 +148,16 @@ positional fn fault_of(t: &Stands.Talk, assertion: [u8], client: [u8]) -> [u8] {
 
 // ---- The token endpoint
 
+struct Granted {
+  token_type: [u8]
+  expires_in: u64
+  refresh_in: u64? = none
+  scope: [u8]
+  access_token: [u8]
+  id_token: [u8] = ""
+  refresh_token: [u8] = ""
+}
+
 positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], life: u64) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
@@ -158,13 +169,13 @@ positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], li
     scope = if is_user then scope else "",
     life = life,
   ))
-  let body = stack(Lists.List(u8))
-  j.room.push(&body, '{')
-  JsonTexts.put_member(&j.room, &body, "token_type", "Bearer")
-  JsonTexts.put_number(&j.room, &body, "expires_in", life)
-  if life > 7200 { JsonTexts.put_number(&j.room, &body, "refresh_in", life / 2) }
-  JsonTexts.put_member(&j.room, &body, "scope", scope)
-  JsonTexts.put_member(&j.room, &body, "access_token", Stands.issue(&t, &ticket))
+  let body = stack(Granted(
+    token_type = "Bearer",
+    expires_in = life,
+    refresh_in = if life > 7200 then life / 2 else none,
+    scope = scope,
+    access_token = Stands.issue(&t, &ticket),
+  ))
   if is_user {
     let who = stack(Stands.Ticket(
       audience = Stands.field(&t, "client_id"),
@@ -172,7 +183,7 @@ positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], li
       kind = "id",
       nonce = nonce,
     ))
-    JsonTexts.put_member(&j.room, &body, "id_token", Stands.issue(&t, &who))
+    body.id_token = Stands.issue(&t, &who)
   }
   if is_asked(scope, "offline_access") {
     let code = j.room.joined(["made-up-refresh-", j.room.decimal(Stands.next(&t))])
@@ -192,11 +203,15 @@ positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], li
         is_used = false,
       ),
     )
-    JsonTexts.put_member(&j.room, &body, "refresh_token", code)
+    body.refresh_token = code
   }
-  j.room.push(&body, '}')
   Stands.tally(&t, "tokens")
-  let _ = Stands.answer(&t, 200, "application/json; charset=utf-8", body.used())
+  let _ = Stands.answer(
+    &t,
+    200,
+    "application/json; charset=utf-8",
+    JsonRooms.text_of(value = body, indent = 0, more = &j.room) else "",
+  )
 }
 
 positional fn pending(t: &Stands.Talk, kind: [u8], code: [u8]) -> &[Stands.Pending] {
@@ -230,7 +245,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     }
     grant(&t, scope, client, "", life)
   } else if kind == "urn:ietf:params:oauth:grant-type:jwt-bearer" {
-    let d = stack(JsonTexts.Document)
+    let d = stack(JsonTrees.Tree)
     let is_good = has_proof
         and Stands.field(&t, "requested_token_use") == "on_behalf_of"
         and Stands.is_ticket(&t, Stands.field(&t, "assertion"), &d)

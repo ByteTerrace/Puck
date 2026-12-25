@@ -108,6 +108,11 @@ Use `Json.Reader` where the shape is known and `Json.look` where a few things of
 often. What holds lists of any length, maps or texts with escapes is read by `JsonRooms.read_in`, which takes a
 supply.
 
+A program that answers requests reads a message where it lies. A member of the type `Json.Value` keeps the bytes that
+stand there, so an `id` goes back as it came, and `member` and `items` of it look further. In a tree `written` gives the
+same bytes. An answer is a struct that `write` puts into a room, and `JsonRooms.push_text` puts one text behind a list that
+grows. [Small](../design/measuring/json/small.puck) has both for a message of an editor.
+
 ## What is taken
 
 A text is taken if it is one value of the grammar of RFC 8259 with nothing but blanks around it, and is UTF-8. The
@@ -116,7 +121,7 @@ A text is taken if it is one value of the grammar of RFC 8259 with nothing but b
 | Text | What becomes of it |
 |---|---|
 | A name twice in one object | Refused (`repeated`). With `Allows.repeated_names` the last one counts. `check` alone does not look for it, and `look` takes the first one |
-| Half of a surrogate pair, such as `"\ud83d"` | Refused |
+| Half of a surrogate pair, such as `"\ud83d"` | Refused. With `Allows.halves` it becomes U+FFFD, as for the messages of an editor |
 | Bytes that are no UTF-8, a byte order mark, UTF-16 | Refused |
 | Numbers of any length and size | Taken by `check` and by a tree. A type refuses what it does not hold |
 | Members that the type has not | Refused (`unknown`), with the nearest name that it has. With `Allows.unknown_names` they are checked and passed by |

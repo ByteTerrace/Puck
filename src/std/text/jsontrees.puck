@@ -4,6 +4,10 @@
 ///     if not t.read(&r, &supply) { return r.message(&line) }
 ///     let token = t.text(t.member(0, "access_token"))
 ///     let first = t.whole(t.find(0, "/items/0/id")) else { return none }
+///     let line = t.whole(t.at(0, ["position", "line"])) else 0
+///
+/// What is not there has the number [nowhere], and of that comes nothing: no text, no number and no members. So
+/// questions can follow each other, and only the last one has to be looked at.
 ///
 /// The tree is a list of nodes in the order of the text, and a node is known by its number: 0 is the whole. Each says
 /// where the next one behind all that it holds begins, so a member is found by going from one to the next. In an object
@@ -28,7 +32,7 @@ import Views
 export const nowhere: u32 = greatest(u32)
 
 /// What a node is. [length] bytes from [at] on are the text that it is, or its number as it is written. An object and a
-/// list have the number of their members or elements there instead.
+/// list begin at [at], and [length] is the number of their members or elements.
 export struct Node {
   kind: Json.Kind = .nothing
   is_apart: bool = false      /// Whether its text lies in [Tree.texts], since it had escapes.
@@ -42,7 +46,8 @@ export struct Node {
 export struct Tree {
   source: [u8] = ""           /// The text that it was read from, which has to stay.
   nodes: Lists.List(Node)
-  texts: Lists.List(u8)       /// The texts with escapes, without these.
+  /// The texts with escapes, without these. In front of each stand four bytes with its place in [source].
+  texts: Lists.List(u8)
 }
 
 // An object or a list that is open: its node, and how many it has by now. Of an object the names have a bit each in
@@ -75,11 +80,12 @@ positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Indexes.Ind
     let c = r.text[at]
     let is_object = c == '{'
     if is_object or c == '[' {
+      let begins = at
       at = if is_object then r.into_object(at) else r.into_list(at)
       if at == 0 { return 0 }
       let own = Open(node = t.nodes.count, count = 0, is_object = is_object, is_doubtful = false, places = 0)
       if not open.push(own) { more.push(&open, own) }
-      more.push(&t.nodes, Node(kind = if is_object then .object else .list))
+      more.push(&t.nodes, Node(kind = if is_object then .object else .list, at = wrap(u32(begins))))
       if not r.is_end(at) {
         if is_object {
           at = read_name(&t, &r, at, &open, &more)
@@ -152,6 +158,11 @@ positional fn put_text(t: &Tree, own: Json.Text, at: u64, digest: u16, more: &Su
   let count: u32 = wrap(u32(length(own.text)))
   // Every escape is longer than what it says, so only a text without one takes its own length there and two quotes.
   let is_apart = sat(own.end - at) != u64(count) + 2
+  if is_apart {
+    let place = stack([u8; 4])
+    store(u32, place, wrap(u32(at)))
+    more.push_all(&t.texts, place)
+  }
   let node = Node(
     kind = .text,
     is_apart = is_apart,
@@ -229,6 +240,11 @@ positional fn has_same_digests(t: &Tree, at: u32, count: u32 in 0..=most_compare
   return false
 }
 
+/// Does what [read] does with a strict reader, for whoever does not ask what is wrong with [text].
+export positional fn read_from(t: &Tree, text: [u8], more: &Supplies.Supply) -> bool {
+  return read(&t, &stack(Json.Reader(text = text)), &more)
+}
+
 // ---- Asking
 
 /// Returns the node [at], or an empty one if it is not there.
@@ -300,6 +316,42 @@ export positional fn member(t: &Tree, at: u32, name: [u8]) -> u32 {
   }
   return found
 }
+
+/// Returns the member of a member of [from], as [names] lead there, or [nowhere].
+export positional fn at(t: &Tree, from: u32, names: [[u8]]) -> u32 {
+  var own = from
+  for name in names { own = member(&t, own, name) }
+  return own
+}
+
+/// Returns the text of the member [name] of the whole, or an empty one.
+export positional fn text_of(t: &Tree, name: [u8]) -> [u8] { return text(&t, member(&t, 0, name)) }
+
+/// Returns the bytes of [at] as they stand in the source, a text with its quotes, or nothing if it is not there.
+export positional fn written(t: &Tree, at: u32) -> [u8] {
+  let own = node(&t, at)
+  if own.kind == .nothing { return "" }
+  var from: u64 = own.at
+  if own.kind == .text {
+    if own.is_apart {
+      from = load(u32, t.texts.used()[sat(own.at - 4)..][0..4]) else { return "" }
+    } else {
+      from = sat(own.at - 1)
+    }
+  }
+  return Json.written_as(Json.Value(text = t.source, at = from))
+}
+
+/// Returns the whole number that [at] is, also if it is written as a text of digits, or `none`. A part behind a point
+/// is dropped. Services write their seconds in all these ways.
+export positional fn amount(t: &Tree, at: u32) -> u64? {
+  let kind = kind(&t, at)
+  if kind != .number and kind != .text { return none }
+  return Texts.parse_u64(text = Texts.nth_part(text_at(&t, at), '.', 0))
+}
+
+/// Returns that for the member [name] of the whole.
+export positional fn amount_of(t: &Tree, name: [u8]) -> u64? { return amount(&t, member(&t, 0, name)) }
 
 /// Returns the element [nth] of the list [at], from 0 on, or [nowhere].
 export positional fn element(t: &Tree, at: u32, nth: u32) -> u32 {
@@ -444,4 +496,29 @@ example {
   not t.read(&many, &own.more) and many.fault == .repeated
   let alone = stack(Json.Reader(text = "-7"))
   t.read(&alone, &own.more) and t.whole(0) == -7
+}
+
+// What a program that answers requests asks: the bytes of a value as they came, and members behind each other.
+example {
+  let own = stack(Tried)
+  begin(&own, stack([u8; 65536]))
+  let t = &own.tree
+  t.read_from(
+    "{\"id\": \"a\\n1\", \"params\": { \"at\": [1, {}, -2.5], \"t\\u0041\": \"x\\ud83d\\ude00\" }, \"left\": \"3599.5\"}",
+    &own.more,
+  )
+  t.written(t.at(0, ["id"])) == "\"a\\n1\"" and t.text_of("id") == "a\n1"
+  t.written(t.at(0, ["params", "at"])) == "[1, {}, -2.5]"
+      and t.written(t.element(t.at(0, ["params", "at"]), 2)) == "-2.5"
+  t.text(t.at(0, ["params", "tA"])) == "x\u{1F600}" and t.written(t.at(0, ["params", "tA"])) == "\"x\\ud83d\\ude00\""
+  t.at(0, ["params", "no", "such"]) == nowhere and t.written(nowhere) == ""
+  t.amount_of("left") == 3599 and t.amount_of("id") == none and t.amount(t.element(t.at(0, ["params", "at"]), 0)) == 1
+  not t.read_from("{\"id\": 1, \"a\": [1, 2}", &own.more) and t.text_of("id") == "" and not t.read_from("", &own.more)
+  let half = "\"a\\ud83d!\""
+  not t.read_from(half, &own.more)
+  t.read(&stack(Json.Reader(text = half, allows = .halves)), &own.more) and t.text(0) == "a\u{FFFD}!"
+  let line = stack(Lists.List(u8))
+  own.more.push_all(&line, "{\"id\":")
+  JsonRooms.push_text(&line, "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}", &own.more)
+  line.used() == "{\"id\":\"\\u0001\\u0001\\u0001\\u0001\\u0001\\u0001\""
 }

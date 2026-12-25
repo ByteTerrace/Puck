@@ -3,7 +3,10 @@
 ///     puckc measure Small design/measuring/json src/std
 ///     puckc measure Small.by_hand Small.read_item design/measuring/json src/std
 module Small
+import Arenas
 import Json
+import JsonTrees
+import Supplies
 import Views
 
 /// A part of the small documents.
@@ -160,3 +163,68 @@ workload of_205() { check(full) }
 export positional fn look(text: [u8]) -> i128? { return Json.look(text).at_pointer("/seller/since").whole() }
 
 workload() { look(full) }
+
+// ---- What a server does with a message
+
+/// A request of 153 bytes, as an editor sends them.
+export const request: [u8] = "{\"jsonrpc\":\"2.0\",\"id\":4711,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"file:///home/me/one.puck\"},\"position\":{\"line\":12,\"character\":7}}}"
+
+// What it says of where: the number of the line, or `none` if it is no such request.
+struct Request { id: Json.Value method: [u8] = "" params: Json.Value }
+
+/// Reads three members of [text] by a type, of which two stay as they stand there, and looks into one of them.
+export positional fn read_request(text: [u8]) -> u32? {
+  let own = stack(Request)
+  let r = stack(Json.Reader(text = text, allows = .unknown_names | .halves))
+  if not r.read(&own) or own.method != "textDocument/hover" or not own.id.is_there() { return none }
+  let line: u32 = own.params.member("position").member("line").whole() else { return none }
+  return line
+}
+
+example { read_request(request) == 12 and read_request("{") == none and read_request("{\"method\":\"x\"}") == none }
+
+workload() { read_request(request) }
+
+struct Tried { arena: Arenas.Arena more: Supplies.Supply tree: JsonTrees.Tree }
+
+/// Does the same with a tree in [room].
+export positional fn look_in_tree(text: [u8], room: &[u8]) -> u32? {
+  let own = stack(Tried)
+  own.arena.over(&room)
+  own.more.open(&own.arena.source)
+  let t = &own.tree
+  if not t.read_from(text, &own.more) or t.text_of("method") != "textDocument/hover" { return none }
+  if t.written(t.member(0, "id")) == "" { return none }
+  let line: u32 = t.whole(t.at(0, ["params", "position", "line"])) else { return none }
+  return line
+}
+
+example { look_in_tree(request, stack([u8; 4096])) == 12 }
+
+workload() { look_in_tree(request, stack([u8; 4096])) }
+
+const words: [u8] = "```puck\nexport positional fn read(r: &Reader, to: &T) -> bool\n```\nReads the text into `to`, any type.  All the text has to be \"one\" value."
+
+struct Place { line: u32 character: u32 }
+struct Range { start: Place end: Place }
+struct Contents { kind: [u8] value: [u8] }
+struct Hover { contents: Contents range: Range }
+struct Answer { jsonrpc: [u8] id: Json.Value result: Hover }
+
+/// Writes an answer of 300 bytes with the `id` as it came, and returns how long it is.
+export positional fn write_answer(id: Json.Value, told: [u8], to: &[u8]) -> u64 {
+  let w = stack(Json.Writer(to = &to))
+  let range = Range(start = Place(line = 12, character = 4), end = Place(line = 12, character = 19))
+  let contents = Contents(kind = "markdown", value = told)
+  let _ = w.write(Answer(jsonrpc = "2.0", id = id, result = Hover(contents = contents, range = range)))
+  return w.used
+}
+
+example {
+  let to = stack([u8; 400])
+  let n = write_answer(Json.look("4711"), words, &to)
+  n == 300
+  stack(Json.Reader(text = to[0..n])).check()
+}
+
+workload() { write_answer(Json.look("4711"), words, stack([u8; 400])) }

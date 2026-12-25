@@ -76,6 +76,24 @@ export fn text_of(value: T, indent: u32 in 0..=16, more: &Supplies.Supply) -> [u
 /// [text_of] does and for a number that has no form there ([Json.write_canonical]).
 export fn canonical_of(value: T, more: &Supplies.Supply) -> [u8]? where T in data { }
 
+/// Writes [text] in its quotes behind [to], with the escapes that it needs: for a text of JSON that grows piece by
+/// piece.
+export positional fn push_text(to: &Lists.List(u8), text: [u8], more: &Supplies.Supply) {
+  // Two quotes and all of it are what most texts take, and an escape has six bytes at most.
+  let least = 2 + length(text)
+  for bytes in stack([least, 6 * length(text) + 2]) {
+    more.reserve(&to, sat(to.count + bytes))
+    let all = to.memory
+    let w = stack(Json.Writer(to = all, used = to.count))
+    w.used = w.put_text(w.used, text)
+    if w.used <= length(all) and w.used <= Views.most {
+      to = Lists.List(memory = all, count = u32(w.used))
+      return
+    }
+  }
+  more.mark_short()
+}
+
 /// Returns [value] as something that is there, in memory of [more]. Without memory it is nothing.
 export positional fn some(value: T, more: &Supplies.Supply) -> Json.Perhaps(T) where T in zeroed {
   let one: &[T] = more.zeros(1)

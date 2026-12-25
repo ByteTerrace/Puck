@@ -83,6 +83,9 @@ export flags Allows: u32 {
   /// another one.
   repeated_names = 4
   unknown_names = 8     /// Members that the type has not. Their values are checked and passed by.
+  /// Half of a pair of surrogates, such as `"\\ud83d"`, which becomes U+FFFD. Editors and pages write one for a text
+  /// that somebody cut in the middle of a character.
+  halves = 16
 }
 
 /// What is wrong with a text.
@@ -503,6 +506,7 @@ export positional fn escape(r: &Reader, at: u64) -> Escaped {
   let mark = r.text[at + 6..at + 8] else ""
   let second = four_digits(r.text, sat(at + 8)) else 0
   if first >= Utf16.seconds or mark != "\\u" or second < Utf16.seconds or second >= Utf16.seconds_end {
+    if r.allows & .halves != .none { return Escaped(scalar = Utf8.replacement, end = sat(at + 6)) }
     return Escaped(end = stop(&r, .surrogate, at))
   }
   return Escaped(scalar = Utf16.joined(high = first, low = second), end = sat(at + 12))
@@ -1389,7 +1393,7 @@ example {
 /// What is asked for is found by passing by all in front of it, 64 bytes at a time. Of what is passed by only the texts
 /// and the brackets count, so a text that is no JSON there can go unnoticed: [check] tells. The text has no remarks. A
 /// value that is not there gives none of what it is asked, so the questions can follow each other.
-export struct Value { text: [u8] = "" at: u64 = greatest(u64) }
+export struct Value { text: [u8] = "" at: u64 = 0 }
 
 /// The kinds of values. [Kind.empty] is `null`.
 export enum Kind: u8 { nothing = 0 empty = 1 truth = 2 number = 3 text = 4 list = 5 object = 6 }
@@ -1447,7 +1451,7 @@ export positional fn items(v: Value) -> Items {
   let kind = kind(v)
   return Items(
     whole = v,
-    value = Value(text = v.text),
+    value = Value(text = v.text, at = greatest(u64)),
     is_object = kind == .object,
     behind = if kind == .object or kind == .list then v.at else greatest(u64),
   )
@@ -1456,7 +1460,7 @@ export positional fn items(v: Value) -> Items {
 /// Goes on to the next item, and returns whether there is one.
 export positional fn next(of: &Items) -> bool {
   let text = of.whole.text
-  let nothing = Value(text = text)
+  let nothing = Value(text = text, at = greatest(u64))
   // The one before is passed by only now, since it may be the last that somebody asks for.
   var at = if of.value.at == nothing.at then of.behind else blanks_end(text, past_value(text, of.value.at))
   of.value = nothing
@@ -1621,9 +1625,9 @@ property(seed: u64, n: u32 in 0..=200) {
 /// where there are two. For several members of one long object go over its [items], or ask [find] of these.
 export positional fn member(v: Value, name: [u8]) -> Value {
   let all = stack(items(v))
-  if not all.is_object { return Value(text = v.text) }
+  if not all.is_object { return Value(text = v.text, at = greatest(u64)) }
   while all.next() bound Views.most { if is_name(all.name, name) { return all.value } }
-  return Value(text = v.text)
+  return Value(text = v.text, at = greatest(u64))
 }
 
 // The last of four members.
@@ -1641,26 +1645,26 @@ export positional fn find(of: &Items, name: [u8]) -> Value {
   while of.next() bound Views.most { if is_name(of.name, name) { return of.value } }
   of = items(first)
   while of.next() and of.value.at <= start bound Views.most { if is_name(of.name, name) { return of.value } }
-  return Value(text = first.text)
+  return Value(text = first.text, at = greatest(u64))
 }
 
 /// Returns the element [nth] of the list [v], from 0 on.
 export positional fn element(v: Value, nth: u32) -> Value {
   let all = stack(items(v))
-  if all.is_object { return Value(text = v.text) }
+  if all.is_object { return Value(text = v.text, at = greatest(u64)) }
   var left = nth
   while all.next() bound Views.most {
     if left == 0 { return all.value }
     left -= 1
   }
-  return Value(text = v.text)
+  return Value(text = v.text, at = greatest(u64))
 }
 
 /// Returns the value that [pointer] leads to from [v] on, as RFC 6901 writes it: `/items/2/name`, with `~1` for a `/`
 /// in a name and `~0` for a `~`. An empty one is [v] itself.
 export positional fn at_pointer(v: Value, pointer: [u8]) -> Value {
   if pointer == "" { return v }
-  let nothing = Value(text = v.text)
+  let nothing = Value(text = v.text, at = greatest(u64))
   let r = stack(Texts.Cursor(rest = pointer))
   if not r.consume_prefix("/") { return nothing }
   var own = v
@@ -1693,7 +1697,7 @@ positional fn member_of(v: Value, part: [u8]) -> Value {
   if first_position(for c in part where c == '~') == none { return member(v, part) }
   let all = stack(items(v))
   while all.next() bound Views.most { if is_part(all.name, part) { return all.value } }
-  return Value(text = v.text)
+  return Value(text = v.text, at = greatest(u64))
 }
 
 /// Returns whether the [name] of a member, as it stands in the text, is [part] of a JSON Pointer.

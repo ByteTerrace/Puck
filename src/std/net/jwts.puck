@@ -6,7 +6,7 @@
 module Jwts
 import Base64
 import Jobs
-import JsonTexts
+import JsonTrees
 import Lists
 import Surroundings
 import Texts
@@ -70,9 +70,9 @@ positional fn signed(key: &Surroundings.Key, way: Surroundings.Way, message: [u8
 }
 
 /// Reads the claims of [token] into [to]. Returns `false` if it is no such token.
-export positional fn claims(j: &Jobs.Job, token: [u8], to: &JsonTexts.Document) -> bool {
+export positional fn claims(j: &Jobs.Job, token: [u8], to: &JsonTrees.Tree) -> bool {
   let text = Texts.nth_part(token, '.', 1)
   if text == "" { return false }
   let bytes = bytes_of(&j, text, .url) else { return false }
-  return to.read(bytes, &j.room)
+  return to.read_from(bytes, &j.room)
 }
