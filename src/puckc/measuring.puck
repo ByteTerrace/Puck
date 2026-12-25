@@ -32,6 +32,7 @@ import Samples
 import Sessions
 import Shell
 import Shelves
+import Shifts
 import Supplies
 import Swaps
 import Texts
@@ -340,7 +341,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let told = stack(Tried.Told)
   let asked = stack(Lists.List(u32))
   for one in modules.used() { m.room.push(&asked, one.part) }
-  let shares = stack(Lists.List(TrialCrews.Share))
+  let shares = stack(Lists.List(Shifts.Share))
   if not TrialCrews.run(&s, asked.used(), false, Commands.deep_crew(&m), &told, &shares) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }

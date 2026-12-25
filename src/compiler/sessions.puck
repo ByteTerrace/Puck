@@ -2589,7 +2589,7 @@ positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
 /// How the blocks of a module come out. Several modules can be looked at at the same time, each step of one behind the
 /// other: [begin_exam], [prepare], a [try_block] for each of [blocks], [end_exam] and [take_exam]. The first and the
 /// last one change the session that has the modules, so these are done one after the other, in the order of the
-/// modules. What is between them needs a session of its own ([open_desk]), and may be done on any thread.
+/// modules. What is between them needs a session of its own ([open_desks]), and may be done on any thread.
 export struct Exam {
   at: u32                               /// The module, in [Session.parts],
   is_open: bool                         /// whether there is anything to do for it,
@@ -2672,15 +2672,39 @@ export positional fn weight(s: &Session, x: &Exam) -> u64 {
   return all
 }
 
-/// Has [s], which is not open, look at the blocks of modules of [of] as that does itself. What the checker works out
-/// for it lies in memory of its own, the numbers of types too, so several of these can work at a time as long as nobody
-/// changes [of]. [close_desk] gives that back. Returns `false` if the system gives no memory.
-export positional fn open_desk(s: &Session, of: &Session) -> bool {
+/// Opens [count] sessions that can look at modules of [s] at the same time, and returns their addresses: [s] is the
+/// first one itself, and there may be fewer of the others if the system gives no memory. What the checker works out in
+/// one of those lies in memory of its own, the numbers of types too. They have the parts of [s], and each may change the
+/// one that it is at. They lie in [arena], and [close_desks] gives back what they took.
+export positional fn open_desks(s: &Session, count: u32, arena: &Arenas.Arena, room: &Supplies.Supply) -> [u64] {
+  let all = stack(Lists.List(u64))
+  room.push(&all, u64(address(s)))
+  // Whoever finds that out changes a part, and it hangs only on those that this one calls.
+  if count > 1 { for k in 0..s.parts.count { let _ = travels(&s, k) } }
+  for _ in 1..max(count, 1) {
+    let at = arena.take(size(Session))
+    if at == null or not view_from_pointer(&[Session], at, 1)[0].open_desk(&s) { break }
+    room.push(&all, u64(at))
+  }
+  return all.used()
+}
+
+/// Gives back what [open_desks] took, and what was made there.
+export positional fn close_desks(all: [u64]) {
+  let others = all[1..] else { return }
+  for at in others { view_from_pointer(&[Session], ptr(at), 1)[0].close_desk() }
+}
+
+positional fn open_desk(s: &Session, of: &Session) -> bool {
   let by = &of.system()[0]
   if not s.open_beside(&of, &by) { return false }
   s.nameable = of.nameable
   s.beyond = of.beyond
   s.mended = of.mended
+  s.makes = of.makes
+  s.before = of.before
+  s.shelf = of.shelf
+  s.held = of.held
   s.host = of.host
   s.front = of.front
   s.trials = of.trials
@@ -2693,8 +2717,7 @@ export positional fn open_desk(s: &Session, of: &Session) -> bool {
   return true
 }
 
-/// Gives back what [open_desk] took, and what was made there.
-export fn close_desk(s: &Session) ends s {
+fn close_desk(s: &Session) ends s {
   if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
   s.types = 0
   s.trial_arena.close()
@@ -2705,10 +2728,6 @@ export fn close_desk(s: &Session) ends s {
   s.spare = 0
   s.close_beside()
 }
-
-/// Notes of each module of [s] whether others may take its code, which [open_desk] needs: nobody finds that out while
-/// several look.
-export positional fn note_travels(s: &Session) { for k in 0..s.parts.count { let _ = travels(&s, k) } }
 
 /// Checks the module of [x] with its blocks, and makes the code of these unless it is known what comes of them.
 /// [Exam.blocks] has what is to be tried then.

@@ -22,6 +22,7 @@ import Runs
 import Sessions
 import Shell
 import Shelves
+import Shifts
 import Said
 import Texts
 import TrialCrews
@@ -205,7 +206,7 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
 }
 
 // Says what each thread did that tried blocks, if `PUCK_KEPT` asks for it.
-positional fn say_shares(m: &Shell.Shell, all: [TrialCrews.Share]) {
+positional fn say_shares(m: &Shell.Shell, all: [Shifts.Share]) {
   if not m.tells_kept { return }
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, "tried by ")
@@ -215,7 +216,7 @@ positional fn say_shares(m: &Shell.Shell, all: [TrialCrews.Share]) {
     if length(all) == 1 then " thread, as modules and blocks:" else " threads, as modules and blocks:",
   )
   for one in all {
-    m.room.push_all(&to, m.room.joined([" ", m.room.decimal(one.modules), "+", m.room.decimal(one.blocks)]))
+    m.room.push_all(&to, m.room.joined([" ", m.room.decimal(one.works), "+", m.room.decimal(one.parts)]))
   }
   m.room.push(&to, '\n')
   Shell.warn(to.used())
@@ -241,7 +242,7 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
     let from = s.sources.get(part.source) else { continue }
     if from.named { m.room.push(&all, k) }
   }
-  let shares = stack(Lists.List(TrialCrews.Share))
+  let shares = stack(Lists.List(Shifts.Share))
   if not TrialCrews.run(&s, all.used(), not is_wrong, Commands.deep_crew(&m), &told, &shares) { return false }
   say_shares(&m, shares.used())
   if s.trials != 0 { Shelves.give_held(&m, &s) }

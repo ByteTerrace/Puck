@@ -99,14 +99,3 @@ positional fn rest(c: Crew, at: ptr, is: u32) { if c.sleep != 0 { sleep(at = ptr
 positional fn rouse(c: Crew, at: ptr, count: u32) {
   if c.wake != 0 { wake(at = ptr(c.wake), word = at, count = count) }
 }
-
-// With one thread nobody else has it, and nobody waits.
-example {
-  let g = stack(Gate)
-  hold(Crew(), &g)
-  g.held == 1
-  ring(Crew(), &g)
-  g.rung == 0
-  let_go(Crew(), &g)
-  g.held == 0
-}

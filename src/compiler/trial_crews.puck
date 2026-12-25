@@ -2,23 +2,23 @@
 ///
 ///     TrialCrews.run(&session, modules.used(), true, crew, &told, &shares)
 ///
-/// A thread takes a block of a module whose code is made, or else makes the code of the next module. So one module with
-/// many blocks keeps no thread waiting, and neither do many modules with few. The modules that lead to the most text
-/// come first, since what is begun last has to be waited for.
+/// A module is work whose parts are its blocks ([Shifts]). To prepare it is to check it with its blocks and to make the
+/// machine code of these. The modules that lead to the most text come first.
 ///
 /// What a module works in while its blocks are tried, a session of its own, is what takes memory. There are as many of
-/// these desks as threads and a quarter more, so that a thread finds one while the last blocks of others still run.
-/// With one thread there is only the session that has the modules.
+/// these desks as threads and a quarter more, and the first one is the session that has the modules ([Sessions.open_desks]).
+/// With one thread there is only that session itself.
 ///
-/// Nothing hangs on how many threads there are or on which one is faster: what comes of a block follows from it alone,
-/// a module finds what was kept before the command and nothing that another one has just found out, and all of it is
-/// told at the end, in the order in which the modules were given ([Sessions.take_exam]).
+/// Nothing hangs on how many threads there are or on which one is faster: what comes of a block follows from it alone, a
+/// module finds what was kept before the command and nothing that another one has just found out, and all of it is told
+/// at the end, in the order in which the modules were given ([Sessions.take_exam]).
 raw module TrialCrews
 import Arenas
 import Crews
 import Lists
 import Pages
 import Sessions
+import Shifts
 import Supplies
 import TrialCode
 import Tried
@@ -26,138 +26,58 @@ import Tried
 const nowhere: u32 = greatest(u32)
 const most: u32 = 1 << 20
 
-// How far a module is.
-enum State: u8 {
-  waits = 0
-  open = 1       // Its code is made, and some of its blocks can be taken.
-  closed = 2     // Another thread makes its code, or all blocks are taken. Who does the last of them ends it.
+struct Work { exam: Sessions.Exam is_done: bool }
+
+// What the threads work with: the modules, the addresses of the sessions that are desks, and those of the benches.
+struct Shared { works: &[Work] desks: [u64] benches: &[u64] on: &[u32] }
+
+positional fn shared_at(given: ptr) -> &[Shared] where length(result) == 1 {
+  return view_from_pointer(&[Shared], given, 1)
 }
 
-struct Work {
-  exam: Sessions.Exam
-  state: State
-  desk: u32      // Where its session lies while it is not done,
-  next: u32      // which of its blocks is taken next,
-  left: u32      // and how many are not done.
+positional fn session_at(at: u64) -> &[Sessions.Session] where length(result) <= 1 {
+  return view_from_pointer(&[Sessions.Session], ptr(at), if at == 0 then 0 else 1)
 }
 
-// The address of the [Sessions.Session], or 0 where the system gave no memory for it.
-struct Desk { session: u64 is_taken: bool }
-
-/// What a thread did, for whoever asks.
-export struct Share { modules: u32 = 0 blocks: u32 = 0 }
-
-struct Shared {
-  crew: Crews.Crew
-  gate: Crews.Gate
-  works: &[Work]
-  order: [u32]          // The places in [works] of those with something to do.
-  next: u32             // Which of these is prepared next,
-  preparing: u32        // and how many are right now.
-  desks: &[Desk]        // The first one is the session that has the modules.
+positional fn bench_at(at: u64) -> &[Sessions.Bench] where length(result) <= 1 {
+  return view_from_pointer(&[Sessions.Bench], ptr(at), if at == 0 then 0 else 1)
 }
 
-struct Thread { shared: u64 bench: Sessions.Bench share: Share }
-
-positional fn session_of(s: &Shared, desk: u32) -> &[Sessions.Session] where length(result) <= 1 {
-  return session_at((s.desks[desk] else Desk(session = 0, is_taken = true)).session)
+fn prepare(given: ptr, work: u32, desk: u32, thread: u32) -> u32 {
+  let s = &shared_at(given)[0]
+  let one = &s.works[work] else { return 0 }
+  let session = &session_at(s.desks[desk] else 0)[0] else { return 0 }
+  session.prepare(&one.exam)
+  one.is_done = true
+  return u32(min(length(one.exam.blocks), most))
 }
 
-// What a thread does next: the block [block] of the work [work], or with [nowhere] for that its code. There is nothing
-// left where it [ends].
-struct Step { work: u32 = nowhere block: u32 = nowhere ends: bool = false }
-
-// Finds the next step for a thread that has the code of [own], or [nowhere] for none. The caller has the gate.
-positional fn choose(s: &Shared, own: u32) -> Step {
-  // The module that the thread has already, and then the one with the most blocks left.
-  var from = own
-  var is_open = false
-  if let one = &s.works[own] { is_open = one.state == .open }
-  if not is_open {
-    from = nowhere
-    var most_left: u32 = 0
-    for k in s.order {
-      let one = &s.works[k] else { break }
-      let left = sat(u32(min(length(one.exam.blocks), most)) - one.next)
-      if one.state == .open and left > most_left {
-        most_left = left
-        from = k
-      }
-    }
+fn try_block(given: ptr, work: u32, desk: u32, thread: u32, nth: u32) {
+  let s = &shared_at(given)[0]
+  let one = &s.works[work] else { return }
+  let session = &session_at(s.desks[desk] else 0)[0] else { return }
+  let b = &bench_at(s.benches[thread] else 0)[0] else {
+    one.exam.is_short = true
+    return
   }
-  if let one = &s.works[from] {
-    let block = one.next
-    one.next = sat(one.next + 1)
-    if one.next >= length(one.exam.blocks) { one.state = .closed }
-    return Step(work = from, block = block)
+  if (s.on[thread] else 0) != work + 1 {
+    if not b.take_module_of(&session) { one.exam.is_short = true }
+    s.on[thread] = work + 1 else { return }
   }
-  let next = s.order[s.next] else { return Step(ends = s.preparing == 0) }
-  for k in 0..length(s.desks) {
-    let desk = &s.desks[k] else { break }
-    if desk.is_taken or desk.session == 0 { continue }
-    desk.is_taken = true
-    s.next = sat(s.next + 1)
-    s.preparing = sat(s.preparing + 1)
-    if let one = &s.works[next] {
-      one.desk = wrap(u32(k))
-      one.state = .closed
-    }
-    return Step(work = next)
-  }
-  return Step()
+  // Of one without memory nothing is known, so nobody has to try the rest.
+  if not one.exam.is_short { b.try_block(&session, &one.exam, nth) }
 }
 
-// Gives back the desk of [one], all of whose blocks are done. The caller has the gate, and lets it go meanwhile.
-positional fn end(s: &Shared, one: &Work) {
-  Crews.let_go(s.crew, &s.gate)
-  if let session = &session_of(&s, one.desk)[0] { session.end_exam(&one.exam) }
-  Crews.hold(s.crew, &s.gate)
-  if let desk = &s.desks[one.desk] { desk.is_taken = false }
-  Crews.ring(s.crew, &s.gate)
+fn leave(given: ptr, thread: u32) {
+  let s = &shared_at(given)[0]
+  if let b = &bench_at(s.benches[thread] else 0)[0] { b.leave_module() }
+  if let on = &s.on[thread..u64(thread) + 1] { on[0] = 0 }
 }
 
-fn work_on(given: ptr) -> u32 {
-  let t = &view_from_pointer(&[Thread], given, 1)[0]
-  let s = &view_from_pointer(&[Shared], ptr(t.shared), 1)[0]
-  let b = &t.bench
-  var own = nowhere
-  Crews.hold(s.crew, &s.gate)
-  while true bound greatest(u32) {
-    let step = choose(&s, own)
-    if step.ends { break }
-    if step.work == nowhere {
-      Crews.wait(s.crew, &s.gate)
-      continue
-    }
-    let one = &s.works[step.work] else { break }
-    let session = &session_of(&s, one.desk)[0] else { break }
-    Crews.let_go(s.crew, &s.gate)
-    if step.block == nowhere {
-      session.prepare(&one.exam)
-      t.share.modules = sat(t.share.modules + 1)
-      Crews.hold(s.crew, &s.gate)
-      s.preparing = sat(s.preparing - 1)
-      one.left = u32(min(length(one.exam.blocks), most))
-      if one.left == 0 { end(&s, &one) } else { one.state = .open }
-      Crews.ring(s.crew, &s.gate)
-      continue
-    }
-    if own != step.work and not b.take_module_of(&session) { one.exam.is_short = true }
-    own = step.work
-    // Of one without memory nothing is known, so nobody has to try the rest.
-    if not one.exam.is_short { b.try_block(&session, &one.exam, step.block) }
-    t.share.blocks = sat(t.share.blocks + 1)
-    Crews.hold(s.crew, &s.gate)
-    one.left = sat(one.left - 1)
-    if one.left == 0 {
-      b.leave_module()
-      own = nowhere
-      end(&s, &one)
-    }
-  }
-  Crews.let_go(s.crew, &s.gate)
-  b.leave_module()
-  return 0
+fn end(given: ptr, work: u32, desk: u32, thread: u32) {
+  let s = &shared_at(given)[0]
+  let one = &s.works[work] else { return }
+  if let session = &session_at(s.desks[desk] else 0)[0] { session.end_exam(&one.exam) }
 }
 
 /// Checks the blocks of tests of the modules [all] of [s], which are checked, and tries them if [runs], or else only
@@ -170,7 +90,7 @@ export positional fn run(
   runs: bool,
   crew: Crews.Crew,
   told: &Tried.Told,
-  shares: &Lists.List(Share),
+  shares: &Lists.List(Shifts.Share),
 ) -> bool {
   // What a module works in is emptied for the next one, and the results lie beside that.
   let own = u64(address(s))
@@ -182,16 +102,11 @@ export positional fn run(
   return is_done
 }
 
-positional fn session_at(at: u64) -> &[Sessions.Session] where length(result) <= 1 {
-  return view_from_pointer(&[Sessions.Session], ptr(at), if at == 0 then 0 else 1)
-}
-
-// Does [x] from its beginning on, with the bench of the [Thread] at [by] and nothing beside it. Returns `false` if the system gives no memory.
+// Does [x] from its beginning on, with the bench at [by] and nothing beside it. Returns `false` if the system gives no memory.
 positional fn redo(own: u64, by: u64, x: &Sessions.Exam) -> bool {
   let s = &session_at(own)[0] else { return false }
   Sessions.begin_again(&x)
-  if by == 0 { return false }
-  let b = &view_from_pointer(&[Thread], ptr(by), 1)[0].bench
+  let b = &bench_at(by)[0] else { return false }
   s.prepare(&x)
   if not x.is_short and length(x.blocks) != 0 {
     if not b.take_module_of(&s) { x.is_short = true }
@@ -208,7 +123,7 @@ positional fn run_in(
   runs: bool,
   crew: Crews.Crew,
   told: &Tried.Told,
-  shares: &Lists.List(Share),
+  shares: &Lists.List(Shifts.Share),
   arena: &Arenas.Arena,
 ) -> bool {
   let s = &session_at(own)[0] else { return false }
@@ -216,7 +131,6 @@ positional fn run_in(
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let o = stack(Shared)
-  o.crew = crew
   o.works = room.zeros(length(all))
   if length(o.works) != length(all) { return false }
   let weights: &[u64] = room.zeros(length(all))
@@ -234,52 +148,46 @@ positional fn run_in(
     let y = weights[b] else 0
     x > y or (x == y and a < b)
   })
-  o.order = order.used()
-  // Whoever keeps what the checker works out has it in one session, with one table of types.
   let cores = if crew.call == 0 then 1 else max(crew.cores, 1)
-  let most_threads = if TrialCode.is_there(s.host) then min(cores, max(s.host.seats, 1)) else cores
-  let many = max(min(most_threads, 4 * order.count), 1)
-  let desks = if s.keeps or many == 1 then 1 else min(many + (many + 3) / 4, order.count)
-  o.desks = room.zeros(max(desks, 1))
-  let starts = stack(Lists.List(u64))
-  if room.short { return false }
+  let j = stack(Shifts.Job)
+  j.crew = crew
+  j.threads = if TrialCode.is_there(s.host) then min(cores, max(s.host.seats, 1)) else cores
+  j.order = order.used()
+  j.count = wrap(u32(length(all)))
+  j.given = address(o)
+  j.prepare = address(prepare)
+  j.part = address(try_block)
+  j.leave = address(leave)
+  j.end = address(end)
   let lacked = by.lacks
-  if length(o.desks) > 1 { s.note_travels() }
-  for k in 0..length(o.desks) {
-    let desk = &o.desks[k] else { break }
-    if k == 0 {
-      desk.session = own
-      continue
+  // Whoever keeps what the checker works out has it in one session, with one table of types.
+  let desks = if s.keeps or j.threads == 1 then 1 else min(j.threads + (j.threads + 3) / 4, order.count)
+  o.desks = s.open_desks(desks, &arena, &room)
+  j.desks = u32(min(length(o.desks), most))
+  o.benches = room.zeros(j.threads)
+  o.on = room.zeros(j.threads)
+  let bench_bytes = size(Sessions.Bench)
+  for k in 0..length(o.benches) {
+    let at = arena.take(bench_bytes)
+    if at == null { break }
+    if view_from_pointer(&[Sessions.Bench], at, 1)[0].open_bench(wrap(u32(k)), &by) {
+      o.benches[k] = u64(at) else { break }
     }
-    let at = arena.take(size(Sessions.Session))
-    if at == null { break }
-    if view_from_pointer(&[Sessions.Session], at, 1)[0].open_desk(&s) { desk.session = u64(at) }
   }
-  for k in 0..many {
-    let at = arena.take(size(Thread))
-    if at == null { break }
-    let one = &view_from_pointer(&[Thread], at, 1)[0]
-    one.shared = u64(address(o))
-    if one.bench.open_bench(k, &by) { room.push(&starts, u64(at)) }
-  }
-  if starts.count != 0 { Crews.run(crew, address(work_on), starts.used()) }
+  if room.short { return false }
+  let made = stack(Lists.List(Shifts.Share))
+  let _ = Shifts.run(&j, &room, &made)
+  s.room.push_all(&shares, made.used())
   // What had no memory beside the others is done once more alone, so none of that counts.
-  if many > 1 { by.lacks = lacked }
+  if j.threads > 1 { by.lacks = lacked }
   var is_whole = true
   for k in 0..length(o.works) {
     let one = &o.works[k] else { break }
-    if one.exam.is_open
-        and (one.exam.is_short or one.state == .waits)
-        and not redo(own, starts.get(0) else 0, &one.exam) {
-      is_whole = false
-    }
+    let is_lost = one.exam.is_open and (one.exam.is_short or not one.is_done)
+    if is_lost and not redo(own, o.benches[0] else 0, &one.exam) { is_whole = false }
     s.take_exam(&one.exam, &told)
   }
-  for at in starts.used() {
-    let one = &view_from_pointer(&[Thread], ptr(at), 1)[0]
-    s.room.push(&shares, one.share)
-    one.bench.close_bench()
-  }
-  for k in 1..u32(min(length(o.desks), most)) { if let one = &session_of(&o, k)[0] { one.close_desk() } }
+  for at in o.benches { if let b = &bench_at(at)[0] { b.close_bench() } }
+  Sessions.close_desks(o.desks)
   return is_whole and not s.room.short
 }

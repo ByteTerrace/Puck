@@ -9,6 +9,7 @@ import Mistakes
 import Planted
 import Sessions
 import Shell
+import Shifts
 import Texts
 import TrialCrews
 import Tried
@@ -56,7 +57,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let told = stack(Tried.Told)
   let asked = stack(Lists.List(u32))
   for k in 0..s.parts.count { if asks(&s, k) { m.room.push(&asked, k) } }
-  let shares = stack(Lists.List(TrialCrews.Share))
+  let shares = stack(Lists.List(Shifts.Share))
   if not TrialCrews.run(&s, asked.used(), true, Commands.deep_crew(&m), &told, &shares) { return no_memory() }
   for one in s.messages.used() {
     if one.remark { continue }
