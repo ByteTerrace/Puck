@@ -77,17 +77,16 @@ sources, and after an edit checks and makes only what differs. Commands have to 
 since the paths of the sources as they are named from there are part of what is compared. Any number of commands can use
 the folder at once. Only what `reference` keeps is of one tree, and `seed`, `hashes` and `times` take nothing from there.
 
-A command uses four cores at most, or as many as `--cores` says. It checks modules
-[at the same time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines with `=>`
-side by side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more takes memory for the
-modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four and 710 MB on eight, and
-a check of the library with nothing kept 110, 230 and 380 MB. A check of the compiler with all its blocks takes 1.1 GB on
-one core and MORE on eight. With more agents than a quarter of the cores, give each `PUCK_CORES=1`, or `--cores 1` for one
-command.
-`check --each` keeps all its cores at work all the time: it has a process for each, four unless a number is said, and
-over the cases of this checkout one of them held 120 MB at most. The
-ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share of the
-cores, rounded down. What comes out is the same with any number.
+A command uses four cores at most, or as many as `--cores` says. It checks modules [at the same
+time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines with `=>` side by
+side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more takes memory for the
+modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four and 710 MB on eight,
+and a check of the library with nothing kept 110, 230 and 380 MB. A check of the compiler with all its blocks takes
+1.1 GB on one core, 1.9 GB on four and 2.5 GB on eight. With more agents than a quarter of the cores, give each
+`PUCK_CORES=1`, or `--cores 1` for one command. `check --each` keeps all its cores at work all the time: it has a
+process for each, four unless a number is said, and over the cases of this checkout one of them held 120 MB at most.
+The ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share
+of the cores, rounded down. What comes out is the same with any number.
 
 No build takes anything away from the folder. It grows by what each edit makes anew: some megabytes for most, more
 than a hundred for one that changes what a module shows to most others, and some two hundred for each compiler. Whatever
