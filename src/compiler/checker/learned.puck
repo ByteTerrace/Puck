@@ -134,9 +134,9 @@ export struct Held {
   is_inside: bool = false
 }
 
-/// The way of a question that went from [from] to all that this is known to be no more than, in the turn [turn], when so
-/// much was known as [changes], [moves] and [facts] say. It [goes_round] where [from] is less than itself. By the ranges alone
-/// of those on the way, [from] and [ahead] is at most 0.
+/// The way of a question that went from [from] to all that this is known to be no more than, in the turn [turn], when
+/// so much was known as [changes], [moves] and [facts] say. It [goes_round] where [from] is less than itself. By the
+/// ranges alone of those on the way, [from] and [ahead] is at most 0.
 export struct Walk {
   from: u32 = nowhere
   turn: u32 = 0
