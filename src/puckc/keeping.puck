@@ -154,12 +154,13 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say_number(others)
     Shell.say("\n")
   }
-  if left == 0 { return 0 }
-  return Workspace.refuse(
-    first = "the system did not take away ",
-    second = m.room.decimal(left),
-    third = " of the files",
-  )
+  // A command that has one open, or that wrote it again, needs it now.
+  if left != 0 {
+    Shell.say("Files that another command holds or wrote again, and stay: ")
+    Shell.say_number(left)
+    Shell.say("\n")
+  }
+  return 0
 }
 
 // Whether [Options] want a file of the sort [sort] that nobody took for [unused] seconds.
